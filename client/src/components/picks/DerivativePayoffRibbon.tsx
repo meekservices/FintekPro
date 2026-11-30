@@ -12,15 +12,18 @@ import React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Activity, TrendingUp, ShieldAlert, LineChart, Zap } from "lucide-react";
+import { DerivativeMiniPayoffChart } from "./DerivativeMiniPayoffChart";
 
 interface DerivativePayoffRibbonProps {
 	pick: any;
 	onOpenSimulator?: (pick: any) => void;
+	showMiniChart?: boolean;
 }
 
 export const DerivativePayoffRibbon: React.FC<DerivativePayoffRibbonProps> = ({
 	pick,
 	onOpenSimulator,
+	showMiniChart = true,
 }) => {
 	const km = pick?.keyMetrics || {};
 	const strategy = km.strategy || km.derivativeStrategy || "DIRECTIONAL";
@@ -105,6 +108,19 @@ export const DerivativePayoffRibbon: React.FC<DerivativePayoffRibbonProps> = ({
 					</strong>
 				</div>
 			</div>
+
+			{/* Sensibull-style Inline SVG Payoff Profile */}
+			{showMiniChart && (
+				<DerivativeMiniPayoffChart
+					spotPrice={km.spotPrice || pick.recoPrice || 24500}
+					strategyName={strategy}
+					isCredit={km.isCreditStrategy || km.strategyType === "SELLER"}
+					breakeven={breakevens}
+					maxProfit={maxProfit}
+					maxLoss={maxLoss}
+					pop={pop}
+				/>
+			)}
 
 			{/* Strategy Greeks */}
 			<div className="pt-1.5 border-t border-purple-500/20 flex items-center justify-between text-[10px] text-muted-foreground font-mono">

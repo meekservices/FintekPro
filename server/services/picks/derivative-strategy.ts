@@ -486,8 +486,9 @@ export class DerivativeStrategy extends BaseStrategy {
 			const todayStr = new Date().toISOString().split("T")[0];
 
 			// ── Multi-Tenure Monthly Expiries (M1, M2, M3) Analysis ───────────────────
+			const isPutOriented = strategy.name.includes("Put") || strategy.outlook === "bearish";
 			const multiExpiryComparison = await derivativesService
-				.getMultiExpiryCalls(selectedSymbol)
+				.getMultiExpiryCalls(selectedSymbol, isPutOriented ? "PE" : "CE")
 				.catch(() => null);
 
 			const isIndexSymbol = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(
@@ -670,7 +671,12 @@ export class DerivativeStrategy extends BaseStrategy {
 				riskLevel: strategy.risk,
 				suitableFor: this.deriveSuitableFor(strategy.risk, "derivatives"),
 				timeHorizon: "ultra_short_term",
-				confidenceScore: this.getConfidenceScore("derivatives", 65, 100),
+				confidenceScore: this.getConfidenceScore(
+					"derivatives",
+					Math.round(payoff.pop * 0.7 + (payoff.allLegsTradeable ? 30 : 0)),
+					100,
+					Object.keys(payoff.greeks || {}).length + 4,
+				),
 				sectorCategory: isIndexSymbol ? "Index Derivatives" : "Stock Derivatives",
 				keyMetrics: {
 					strategy: strategy.name,
@@ -951,6 +957,29 @@ export class DerivativeStrategy extends BaseStrategy {
 				breakeven = Math.round((atmStrike - netPremium) * 100) / 100;
 				break;
 			}
+			case "Covered Call": {
+				// Synthetic Covered Call: Long deep-ITM Call (or underlying) + Short OTM Call
+				// k1 = ITM strike (atmStrike - 2 * strikeInterval), k2 = OTM strike (atmStrike + strikeInterval)
+				const kLong = atmStrike - 2 * strikeInterval;
+				const kShort = atmStrike + strikeInterval;
+				maxProfit = Math.round((kShort - kLong - netPremium) * lotSize);
+				maxLoss = totalNetPremium;
+				breakeven = Math.round((kLong + netPremium) * 100) / 100;
+				break;
+			}
+			case "Protective Collar": {
+				// Protective Collar: Long OTM Put (kPut = atmStrike - strikeInterval) + Short OTM Call (kCall = atmStrike + strikeInterval)
+				const kPut = atmStrike - strikeInterval;
+				const kCall = atmStrike + strikeInterval;
+				// If funded as credit or debit:
+				maxProfit = Math.round((kCall - atmStrike - netDebit) * lotSize);
+				maxLoss = Math.round((atmStrike - kPut + netDebit) * lotSize);
+				breakeven = [
+					Math.round((kPut - (netDebit < 0 ? Math.abs(netDebit) : -netDebit)) * 100) / 100,
+					Math.round((kCall + (netDebit < 0 ? Math.abs(netDebit) : -netDebit)) * 100) / 100,
+				];
+				break;
+			}
 			default: {
 				maxProfit = isCredit ? totalNetPremium : "Unlimited";
 				maxLoss = isCredit ? Math.round(strikeInterval * lotSize) : totalNetPremium;
@@ -1123,7 +1152,7 @@ export class DerivativeStrategy extends BaseStrategy {
 				: pool[idx];
 			const { symbol, spotPrice, lotSize, sector } = targetItem;
 
-			const targetExpiry = this.getUpcomingWeeklyExpiry(symbol);
+			const targetExpiry = this.getUpcomingExpiry(symbol);
 			const dteMs = new Date(targetExpiry).getTime() - Date.now();
 			const dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
@@ -1232,7 +1261,12 @@ export class DerivativeStrategy extends BaseStrategy {
 				riskLevel: strategy.risk,
 				suitableFor: this.deriveSuitableFor(strategy.risk, "derivatives"),
 				timeHorizon: "ultra_short_term",
-				confidenceScore: 65,
+				confidenceScore: this.getConfidenceScore(
+					"derivatives",
+					Math.round(payoff.pop * 0.7 + 30),
+					100,
+					Object.keys(payoff.greeks || {}).length + 4,
+				),
 				sectorCategory: sector,
 				keyMetrics: {
 					strategy: strategy.name,
@@ -1272,7 +1306,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					cashMarginRequiredPct: SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_MIN_PCT,
 					expiryDayELMPct: SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_SURCHARGE_PCT,
 					sebiCircularRef: SEBI_FNO_FRAMEWORK_2026.CIRCULAR_REF,
-					multiTenureComparison: await derivativesService.getMultiExpiryCalls(symbol).catch(() => null),
+					multiTenureComparison: await derivativesService.getMultiExpiryCalls(symbol, strategy.name.includes("Put") || strategy.outlook === "bearish" ? "PE" : "CE").catch(() => null),
 				},
 			};
 		} catch (err) {

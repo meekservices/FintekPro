@@ -20,6 +20,8 @@ import {
 	Activity,
 	Calculator,
 	Flame,
+	ShieldCheck,
+	Tag,
 } from "lucide-react";
 
 interface DailyPick {
@@ -451,6 +453,33 @@ export default function PickOfTheDayWidget() {
 										<p className="text-xs text-muted-foreground mt-1 line-clamp-2">
 											{pick.rationale}
 										</p>
+
+										{/* Mini Quant Factor Badges */}
+										{pick.keyMetrics && !["fixed_deposits", "sgb"].includes(pick.category) && (
+											<div className="flex items-center gap-1.5 mt-2 flex-wrap text-[10px]">
+												<span className="inline-flex items-center gap-0.5 text-muted-foreground font-semibold uppercase text-[9px]">
+													<Sparkles className="h-2.5 w-2.5 text-primary" /> Quant:
+												</span>
+												{pick.keyMetrics.piotroskiScore != null && (
+													<span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 font-mono font-medium">
+														<ShieldCheck className="h-2.5 w-2.5 text-emerald-600" />
+														F-Score {pick.keyMetrics.piotroskiScore}/9
+													</span>
+												)}
+												{pick.keyMetrics.peRatio != null && Number(pick.keyMetrics.peRatio) > 0 && (
+													<span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20 font-mono font-medium">
+														<Tag className="h-2.5 w-2.5 text-blue-600" />
+														P/E {Number(pick.keyMetrics.peRatio).toFixed(1)}x
+													</span>
+												)}
+												{pick.keyMetrics.rsi != null && (
+													<span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/20 font-mono font-medium">
+														<TrendingUp className="h-2.5 w-2.5 text-purple-600" />
+														RSI {Math.round(Number(pick.keyMetrics.rsi))}
+													</span>
+												)}
+											</div>
+										)}
 									</div>
 									<div
 										className={`w-2 h-2 rounded-full shrink-0 mt-1 ${statusColors[effectiveStatus] || "bg-muted"}`}

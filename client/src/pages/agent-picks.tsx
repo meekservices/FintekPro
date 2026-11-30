@@ -135,6 +135,7 @@ import { SlideToConfirmOrderModal } from "@/components/picks/SlideToConfirmOrder
 import { PartnerClientDispatchModal } from "@/components/picks/PartnerClientDispatchModal";
 import { MacroRegimeBanner, type MacroRegimeData } from "@/components/picks/MacroRegimeBanner";
 import { PickRiskRewardGauge } from "@/components/picks/PickRiskRewardGauge";
+import { PickDvmScorecard } from "@/components/picks/PickDvmScorecard";
 import { DerivativePayoffRibbon } from "@/components/picks/DerivativePayoffRibbon";
 import { FaspExplainabilityModal } from "@/components/picks/FaspExplainabilityModal";
 import { PickBasketComposer } from "@/components/picks/PickBasketComposer";
@@ -10915,7 +10916,7 @@ function PickCard({
 
 						{/* FASP-AI Risk/Reward Ratio & Visual Dynamic Gauge */}
 						{!isPreIpo && pick.recoPrice && pick.targetPrice && pick.stoplossPrice ? (
-							<div className="mt-3">
+							<div className="mt-3 space-y-2">
 								<PickRiskRewardGauge
 									recoPrice={pick.recoPrice}
 									currentPrice={effectiveLtp2}
@@ -10924,6 +10925,11 @@ function PickCard({
 									category={pick.category}
 									keyMetrics={pick.keyMetrics}
 									confidenceScore={pick.confidenceScore}
+								/>
+								<PickDvmScorecard
+									keyMetrics={pick.keyMetrics}
+									confidenceScore={pick.confidenceScore}
+									category={pick.category}
 								/>
 							</div>
 						) : null}

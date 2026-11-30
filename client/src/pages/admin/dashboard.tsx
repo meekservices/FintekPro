@@ -385,7 +385,7 @@ export default function AdminDashboard() {
 													<strong className="text-red-400 font-semibold">
 														{sufficiencyStats.criticalInsufficientCount} securities
 													</strong>{" "}
-													lack active prices or audited filings (AI recommendations & proposals auto-paused).
+													lack active prices or audited filings (AI recommendations & proposals paused for these {sufficiencyStats.criticalInsufficientCount} securities).
 												</span>
 											) : null}
 											{sufficiencyStats.staleWarningCount > 0 ? (
