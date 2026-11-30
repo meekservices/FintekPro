@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import axios from "axios";
 import {
 	S3Client,
@@ -468,10 +469,10 @@ class PolygonMarketService {
 				"https://api.exchangerate-api.com/v4/latest/USD",
 				{ timeout: 5000 },
 			);
-			return response.data.rates?.INR || 83.5;
+			return response.data.rates?.INR || 92.3200;
 		} catch (error) {
 			console.error("Error fetching USD/INR rate:", error);
-			return 83.5;
+			return 92.3200;
 		}
 	}
 

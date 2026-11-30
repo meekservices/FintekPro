@@ -190,7 +190,7 @@ function scoreGlobalStock(stock: any): number {
 	//
 	// Adjustment: only applied to USD-denominated global picks.
 	if (stock.currency === "USD" || stock.market === "us") {
-		const currentRate = Number(process.env.USD_INR_CURRENT || "84.5");
+		const currentRate = Number(process.env.USD_INR_CURRENT || "92.32");
 		const rate3mAgo = Number(process.env.USD_INR_3M || "83.0");
 		if (currentRate > 0 && rate3mAgo > 0) {
 			const depreciation = ((currentRate - rate3mAgo) / rate3mAgo) * 100;
@@ -272,7 +272,7 @@ export class GlobalStockStrategy extends BaseStrategy {
 						liveChangePercent = uRes.changePercent ?? null;
 						// Persist back to DB global_instruments (fire-and-forget)
 						const briefSnapshot = await getDailyMarketBriefLiveSnapshot("us").catch(() => null);
-						const fxRate = briefSnapshot?.currencies?.usdInr ?? 84.08;
+						const fxRate = briefSnapshot?.currencies?.usdInr ?? 92.3200;
 						const priceInr = Number.parseFloat((livePrice * fxRate).toFixed(2));
 						if (topStock.id) {
 							db.execute(sql`

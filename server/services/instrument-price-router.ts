@@ -208,7 +208,7 @@ export async function updateInstrumentPrice(
       // ── US & Global Stocks (Alpaca / Yahoo / Global Instruments) ─────────
       case "us_stock":
       case "global_equity": {
-        const fxRate = typeof update.metadata?.fxRate === "number" ? update.metadata.fxRate : 84.08;
+        const fxRate = typeof update.metadata?.fxRate === "number" ? update.metadata.fxRate : 92.3200;
         const priceInr = typeof update.metadata?.priceInr === "number"
           ? update.metadata.priceInr.toFixed(2)
           : (update.price * fxRate).toFixed(2);
@@ -266,7 +266,7 @@ export async function updateInstrumentPrice(
           : priceStr;
         const priceUsd = typeof update.metadata?.priceUsd === "number"
           ? update.metadata.priceUsd.toString()
-          : (update.price / 84.08).toFixed(4);
+          : (update.price / 92.3200).toFixed(4);
 
         const setPayload: Record<string, unknown> = {
           currentPrice: priceStr,

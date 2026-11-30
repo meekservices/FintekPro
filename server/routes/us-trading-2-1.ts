@@ -117,7 +117,7 @@ router.get(
 				try { prices = await alpacaMarketDataService.getSnapshots(paged); } catch { /* non-fatal — Yahoo fallback is inside getSnapshots */ }
 			}
 
-			const exchangeRate = await alpacaMarketDataService.getUsdInrRate().catch(() => 84.5);
+			const exchangeRate = await alpacaMarketDataService.getUsdInrRate().catch(() => 92.32);
 
 			const stocks = paged.map((sym) => {
 				const snap      = prices.get(sym);

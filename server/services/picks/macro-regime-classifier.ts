@@ -129,7 +129,7 @@ export class MacroRegimeClassifier {
 		const pe = inputs.nifty50PeRatio ?? 22.5;
 		const gSec = inputs.gSec10YYield ?? 6.85;
 		const crude = inputs.crudeBrentUsd ?? 74.0;
-		const usdInr = inputs.usdInrRate ?? 84.5;
+		const usdInr = inputs.usdInrRate ?? 92.3200;
 		const cpi = inputs.cpiInflationPct ?? 4.8;
 		const fiiTrend = inputs.fiiNetFlowTrend ?? "NEUTRAL";
 

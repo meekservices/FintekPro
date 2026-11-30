@@ -238,14 +238,14 @@ class UsRebalancingEngine {
 		];
 
 		try {
-			let fxRate = await polygonMarketService.getUsdInrRate().catch(() => 84.08);
+			let fxRate = await polygonMarketService.getUsdInrRate().catch(() => 92.32);
 			if (!fxRate || fxRate < 50 || fxRate > 150) {
 				try {
 					const { getDailyMarketBriefLiveSnapshot } = await import("./golden-pricing/GoldenPricingEngine");
 					const snap = await getDailyMarketBriefLiveSnapshot("us");
 					fxRate = snap.currencies.usdInr;
 				} catch {
-					fxRate = 84.08;
+					fxRate = 92.32;
 				}
 			}
 

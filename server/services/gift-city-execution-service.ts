@@ -113,7 +113,7 @@ export interface GiftCityApplicationResult {
 
 class GiftCityExecutionService {
 	private readonly VERSION = "1.0.0";
-	private readonly DEFAULT_FX_RATE = 84.50; // Reference RBI USD/INR
+	private readonly DEFAULT_FX_RATE = 92.3200; // Reference CCIL / FBIL USD/INR Spot
 	private readonly LRS_ANNUAL_CAP_USD = 250000;
 	private readonly TCS_THRESHOLD_INR = 700000;
 

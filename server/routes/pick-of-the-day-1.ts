@@ -218,7 +218,7 @@ router.get("/today", async (req, res) => {
 					yieldCurveSlope: latestMacro.yieldCurveSlope || "normal",
 					tenMinusTwoBps: latestMacro.tenMinusTwoBps ?? 18,
 					gsec10YYield: latestMacro.gsec10YYield ? Number(latestMacro.gsec10YYield) : 6.82,
-					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 84.15,
+					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 92.32,
 					aiPosture: lbl === "risk_on"
 						? "Alpha Momentum + High Beta"
 						: lbl === "risk_off"
@@ -304,7 +304,7 @@ router.get("/macro-regime", async (req, res) => {
 			yieldCurveSlope: "normal",
 			tenMinusTwoBps: 18,
 			gsec10YYield: 6.82,
-			usdInr: 84.15,
+			usdInr: 92.32,
 			isTradingDay: isMarketSessionDay,
 			marketStatus: nseStatus.isOpen ? "OPEN" : "CLOSED",
 			specialSession: specialSession || undefined,
@@ -331,7 +331,7 @@ router.get("/macro-regime", async (req, res) => {
 					yieldCurveSlope: latestMacro.yieldCurveSlope || "normal",
 					tenMinusTwoBps: latestMacro.tenMinusTwoBps ?? 18,
 					gsec10YYield: latestMacro.gsec10YYield ? Number(latestMacro.gsec10YYield) : 6.82,
-					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 84.15,
+					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 92.32,
 					isTradingDay: isMarketSessionDay,
 					marketStatus: nseStatus.isOpen ? "OPEN" : "CLOSED",
 					specialSession: specialSession || undefined,

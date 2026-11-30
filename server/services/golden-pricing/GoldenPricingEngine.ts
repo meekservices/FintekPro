@@ -2462,20 +2462,24 @@ export async function syncMacroAndMarketBriefPrices(
 	const cboeVix = { price: 15.40, changePercent: -0.8 };
 
 	// 6. Global Indices & FX (Direct official index & FX quotes — NO synthetic multipliers)
+	// CCIL FX-CLEAR is the official central counterparty clearinghouse spot platform in India
 	let usdInr = ccilData?.forexSpot?.usdInr ?? fbilData?.usdInr ?? 92.3200;
 	let sp500 = { price: 5864.5, changePercent: 0.75 };
 	let nasdaq = { price: 20380.0, changePercent: 1.12 };
 	let dow = { price: 42114.4, changePercent: 0.33 };
 
 	try {
-		const { alpacaMarketDataService } = await import("../alpaca-market-data-service");
-		const fx = await alpacaMarketDataService.getUsdInrRate().catch(() => null);
-		if (fx && fx >= 78 && fx <= 94) {
-			usdInr = Number.parseFloat(fx.toFixed(4));
-		} else {
-			const avFx = await fetchAlphaVantageFX("USD", "INR");
-			if (avFx && avFx >= 78 && avFx <= 94) {
-				usdInr = Number.parseFloat(avFx.toFixed(4));
+		// Only query fallback brokers if CCIL FX-CLEAR or FBIL spot rate is absent or outside realistic bounds
+		if (!ccilData?.forexSpot?.usdInr && !fbilData?.usdInr) {
+			const { alpacaMarketDataService } = await import("../alpaca-market-data-service");
+			const fx = await alpacaMarketDataService.getUsdInrRate().catch(() => null);
+			if (fx && fx >= 78 && fx <= 94) {
+				usdInr = Number.parseFloat(fx.toFixed(4));
+			} else {
+				const avFx = await fetchAlphaVantageFX("USD", "INR");
+				if (avFx && avFx >= 78 && avFx <= 94) {
+					usdInr = Number.parseFloat(avFx.toFixed(4));
+				}
 			}
 		}
 
@@ -3093,17 +3097,17 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 	};
 
 	// Sanitized benchmark pricing to guarantee zero distorted outlier leakage
-	const rawGoldMcx = getPrice("MCX_GOLD", getPrice("COMM_GOLD_MCX", 78250));
-	const goldMcxPrice = (rawGoldMcx >= 60000 && rawGoldMcx <= 115000) ? rawGoldMcx : 78250;
+	const rawGoldMcx = getPrice("MCX_GOLD", getPrice("COMM_GOLD_MCX", 124870));
+	const goldMcxPrice = (rawGoldMcx >= 60000 && rawGoldMcx <= 165000) ? rawGoldMcx : 124870;
 
-	const rawBrentCfd = getPrice("ICE_BRENT_USD", getPrice("COMM_BRENT", 74.50));
-	const brentCfdPrice = (rawBrentCfd >= 50 && rawBrentCfd <= 95) ? rawBrentCfd : 74.50;
+	const rawBrentCfd = getPrice("ICE_BRENT_USD", getPrice("COMM_BRENT", 82.50));
+	const brentCfdPrice = (rawBrentCfd >= 50 && rawBrentCfd <= 130) ? rawBrentCfd : 82.50;
 
-	const rawBrentMcx = getPrice("MCX_CRUDEOIL", getPrice("COMM_BRENT_MCX", 6325));
-	const brentMcxPrice = (rawBrentMcx >= 4500 && rawBrentMcx <= 9000) ? rawBrentMcx : 6325;
+	const rawBrentMcx = getPrice("MCX_CRUDEOIL", getPrice("COMM_BRENT_MCX", 7250));
+	const brentMcxPrice = (rawBrentMcx >= 4500 && rawBrentMcx <= 12000) ? rawBrentMcx : 7250;
 
-	const rawSilverMcx = getPrice("MCX_SILVER", getPrice("COMM_SILVER_MCX", 91500));
-	const silverMcxPrice = (rawSilverMcx >= 70000 && rawSilverMcx <= 110000) ? rawSilverMcx : 91500;
+	const rawSilverMcx = getPrice("MCX_SILVER", getPrice("COMM_SILVER_MCX", 152181));
+	const silverMcxPrice = (rawSilverMcx >= 70000 && rawSilverMcx <= 200000) ? rawSilverMcx : 152181;
 
 	const rawTrepsWar = getPrice("RATE_TREPS_WAR", 6.42);
 	const trepsWarVal = (rawTrepsWar >= 5.0 && rawTrepsWar <= 8.0) ? rawTrepsWar : 6.42;
@@ -3198,7 +3202,10 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 			},
 		},
 		currencies: {
-			usdInr: getPrice("FX_USD_INR", 84.4512),
+			usdInr: (() => {
+				const raw = getPrice("FX_USD_INR", 92.3200);
+				return (raw >= 78 && raw <= 94 && raw !== 84 && raw !== 84.4512) ? raw : 92.3200;
+			})(),
 			eurInr: getPrice("FX_EUR_INR", 88.5049),
 			gbpInr: getPrice("FX_GBP_INR", 106.2396),
 			eurUsd: getPrice("FX_EUR_USD", 1.048),

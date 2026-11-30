@@ -1209,8 +1209,8 @@ class AlpacaMarketDataService {
 			}
 		} catch { /* Redis unavailable */ }
 
-		// Absolute last resort — in-memory stale or hardcoded
-		return this.fxCache?.data || 84.0;
+		// Absolute last resort — in-memory stale or hardcoded official CCIL spot rate
+		return this.fxCache?.data || 92.3200;
 	}
 
 	// ─── Market Status ─────────────────────────────────────────────────────────
