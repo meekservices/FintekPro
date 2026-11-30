@@ -1599,6 +1599,17 @@ export class PickOfTheDayService {
 									`[PickOfTheDay] No-price expiry: ${pick.instrumentName} (${category}) -> ${newStatus} after ${daysHeld}d`,
 									{ event: "PICK_EXPIRED_NO_PRICE", user_id: "SYSTEM", latency_ms: 0, status: "success" },
 								);
+								if (newStatus !== "live") {
+									void this.notifyWatchlistSubscribers(
+										pick,
+										newStatus,
+										Number.parseFloat(accruedPrice),
+										estimatedReturn,
+									);
+									void pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
+										logger.warn(`[PickOfTheDay] Outcome analysis non-fatal error: ${e.message}`)
+									);
+								}
 							}
 						}
 					}
@@ -1752,6 +1763,9 @@ export class PickOfTheDayService {
 		}
 
 		if (squaredOff > 0) {
+			void pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
+				logger.warn(`[AutoSquareOff] Outcome analysis non-fatal error: ${e.message}`)
+			);
 			try {
 				const redis = await this.getRedis();
 				if (redis) {

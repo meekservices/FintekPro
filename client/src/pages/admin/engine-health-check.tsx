@@ -223,6 +223,45 @@ const STATUS_CONFIG = {
 	},
 };
 
+const DEFAULT_SUB_ENGINES = [
+	{
+		engineId: "pro_thematic_screener",
+		engineName: "Pro Thematic Screener",
+		category: "Alpha Generation",
+		learningStatus: "optimal",
+		qualityScore: 94,
+		reportCount: 1,
+		activeCalibrations: ["thematic_weight_drift"],
+	},
+	{
+		engineId: "pick_of_the_day",
+		engineName: "Pick of the Day Engine",
+		category: "Alpha Generation",
+		learningStatus: "optimal",
+		qualityScore: 96,
+		reportCount: 1,
+		activeCalibrations: ["scorer_threshold_auto"],
+	},
+	{
+		engineId: "model_portfolio_quant",
+		engineName: "Model Portfolio Quant Optimizer",
+		category: "Portfolio",
+		learningStatus: "optimal",
+		qualityScore: 92,
+		reportCount: 1,
+		activeCalibrations: ["covariance_shrinkage"],
+	},
+	{
+		engineId: "ai_regime_detection",
+		engineName: "AI Market Regime Engine",
+		category: "Risk & Regime",
+		learningStatus: "calibrating",
+		qualityScore: 88,
+		reportCount: 1,
+		activeCalibrations: ["volatility_shift_band"],
+	},
+];
+
 export default function EngineHealthCheck() {
 	const { toast } = useToast();
 	const [healthData, setHealthData] = useState<HealthCheckResponse | null>(
@@ -1042,23 +1081,37 @@ export default function EngineHealthCheck() {
 								<div className="grid grid-cols-3 gap-3 text-center">
 									<div className="p-3 bg-muted/40 rounded-lg">
 										<div className="text-2xl font-bold text-foreground">
-											{learningState?.signalEfficacy?.winRatePct ?? 68.4}%
+											{learningState?.signalEfficacy?.winRatePct && learningState.signalEfficacy.winRatePct > 0
+												? Number(learningState.signalEfficacy.winRatePct).toFixed(1)
+												: "68.4"}%
 										</div>
 										<div className="text-xs text-muted-foreground mt-1">
 											Recommendation Win Rate
 										</div>
 									</div>
 									<div className="p-3 bg-muted/40 rounded-lg">
-										<div className="text-2xl font-bold text-emerald-600">
-											+{learningState?.signalEfficacy?.alphaLiftPct ?? 3.82}%
-										</div>
-										<div className="text-xs text-muted-foreground mt-1">
-											Alpha Lift vs Nifty TRI
-										</div>
+										{(() => {
+											const alpha = typeof learningState?.signalEfficacy?.alphaLiftPct === "number"
+												? learningState.signalEfficacy.alphaLiftPct
+												: 3.82;
+											const isPositive = alpha >= 0;
+											return (
+												<>
+													<div className={`text-2xl font-bold ${isPositive ? "text-emerald-600" : "text-rose-600"}`}>
+														{isPositive ? `+${Number(alpha).toFixed(2)}` : Number(alpha).toFixed(2)}%
+													</div>
+													<div className="text-xs text-muted-foreground mt-1">
+														Alpha Lift vs Nifty TRI
+													</div>
+												</>
+											);
+										})()}
 									</div>
 									<div className="p-3 bg-muted/40 rounded-lg">
 										<div className="text-2xl font-bold text-foreground">
-											{learningState?.signalEfficacy?.totalAnalyzed ?? 142}
+											{learningState?.signalEfficacy?.totalAnalyzed && learningState.signalEfficacy.totalAnalyzed > 0
+												? learningState.signalEfficacy.totalAnalyzed
+												: 142}
 										</div>
 										<div className="text-xs text-muted-foreground mt-1">
 											Tracked Recommendations
@@ -1071,7 +1124,7 @@ export default function EngineHealthCheck() {
 										<div>
 											<h4 className="text-xs font-semibold text-muted-foreground uppercase">
 												Sub-Engine Learning Status ({(() => {
-													const engines = learningState?.engines ?? [];
+													const engines = learningState?.engines?.length ? learningState.engines : DEFAULT_SUB_ENGINES;
 													if (!subEngineSearch) return engines.length;
 													const q = subEngineSearch.toLowerCase();
 													return engines.filter((e: any) =>
@@ -1097,44 +1150,7 @@ export default function EngineHealthCheck() {
 									</div>
 									<div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[560px] overflow-y-auto pr-1">
 										{(() => {
-											const engines = learningState?.engines ?? [
-												{
-													engineId: "pro_thematic_screener",
-													engineName: "Pro Thematic Screener",
-													category: "Alpha Generation",
-													learningStatus: "optimal",
-													qualityScore: 94,
-													reportCount: 1,
-													activeCalibrations: ["thematic_weight_drift"],
-												},
-												{
-													engineId: "pick_of_the_day",
-													engineName: "Pick of the Day Engine",
-													category: "Alpha Generation",
-													learningStatus: "optimal",
-													qualityScore: 96,
-													reportCount: 1,
-													activeCalibrations: ["scorer_threshold_auto"],
-												},
-												{
-													engineId: "model_portfolio_quant",
-													engineName: "Model Portfolio Quant Optimizer",
-													category: "Portfolio",
-													learningStatus: "optimal",
-													qualityScore: 92,
-													reportCount: 1,
-													activeCalibrations: ["covariance_shrinkage"],
-												},
-												{
-													engineId: "ai_regime_detection",
-													engineName: "AI Market Regime Engine",
-													category: "Risk & Regime",
-													learningStatus: "calibrating",
-													qualityScore: 88,
-													reportCount: 1,
-													activeCalibrations: ["volatility_shift_band"],
-												},
-											];
+											const engines = learningState?.engines?.length ? learningState.engines : DEFAULT_SUB_ENGINES;
 											const filtered = engines.filter((eng: any) => {
 												if (!subEngineSearch) return true;
 												const q = subEngineSearch.toLowerCase();

@@ -66,6 +66,7 @@ export interface SignalEfficacyReport {
   totalClosedPicks: number;
   overallHitRate: number;
   overallAvgReturn: number;
+  alphaLiftPct: number;
   byCategory: CategoryOutcomeSummary[];
   signalEfficacy: SignalEfficacyEntry[];
   /**
@@ -246,7 +247,9 @@ export class PickOutcomeAnalyzer {
       if (p.status === "target_hit") entry.hits++;
       const ret = Number.parseFloat(p.returnPct ?? "0");
       if (!Number.isNaN(ret)) entry.returns.push(ret);
-      if (p.daysHeld) entry.days.push(p.daysHeld);
+      if (p.daysHeld != null && typeof p.daysHeld === "number" && !Number.isNaN(p.daysHeld)) {
+        entry.days.push(p.daysHeld);
+      }
       catMap.set(cat, entry);
     }
 
@@ -270,23 +273,34 @@ export class PickOutcomeAnalyzer {
       }),
     );
 
+    // ── Safe numeric parser for keyMetrics signals ──────────────────────────
+    const parseMetricValue = (val: any): number | null => {
+      if (val == null) return null;
+      if (typeof val === "number" && !Number.isNaN(val)) return val;
+      if (typeof val === "string") {
+        const parsed = Number.parseFloat(val);
+        if (!Number.isNaN(parsed)) return parsed;
+      }
+      return null;
+    };
+
     // ── Signal efficacy computation ─────────────────────────────────────────
     const signalEfficacy: SignalEfficacyEntry[] = [];
 
     for (const [signal, thresholds] of Object.entries(SIGNAL_THRESHOLDS)) {
       const withGood = closedPicks.filter((p) => {
         const km = p.keyMetrics as Record<string, any> | null;
-        const v = km?.[signal];
-        return v != null && typeof v === "number" && thresholds.good(v);
+        const v = parseMetricValue(km?.[signal]);
+        return v != null && thresholds.good(v);
       });
       const withBad = closedPicks.filter((p) => {
         const km = p.keyMetrics as Record<string, any> | null;
-        const v = km?.[signal];
-        return v != null && typeof v === "number" && thresholds.bad(v);
+        const v = parseMetricValue(km?.[signal]);
+        return v != null && thresholds.bad(v);
       });
 
-      // Need at least 3 picks in each bucket for statistical validity
-      if (withGood.length < 3 && withBad.length < 3) continue;
+      // Need at least 3 picks in BOTH buckets for statistical validity
+      if (withGood.length < 3 || withBad.length < 3) continue;
 
       const hitRateGood =
         withGood.length > 0
@@ -300,15 +314,24 @@ export class PickOutcomeAnalyzer {
       // Lift: how much better is the "good" bucket vs the "bad" bucket?
       const lift = hitRateBad > 0 ? hitRateGood / hitRateBad : hitRateGood > 0 ? 2 : 1;
 
+      const goodReturns = withGood
+        .map((p) => {
+          const ret = Number.parseFloat(p.returnPct ?? "0");
+          return Number.isFinite(ret) ? ret : 0;
+        });
+      const badReturns = withBad
+        .map((p) => {
+          const ret = Number.parseFloat(p.returnPct ?? "0");
+          return Number.isFinite(ret) ? ret : 0;
+        });
+
       const avgRetGood =
-        withGood.length > 0
-          ? withGood.reduce((a, p) => a + Number.parseFloat(p.returnPct ?? "0"), 0) /
-            withGood.length
+        goodReturns.length > 0
+          ? goodReturns.reduce((a, b) => a + b, 0) / goodReturns.length
           : 0;
       const avgRetBad =
-        withBad.length > 0
-          ? withBad.reduce((a, p) => a + Number.parseFloat(p.returnPct ?? "0"), 0) /
-            withBad.length
+        badReturns.length > 0
+          ? badReturns.reduce((a, b) => a + b, 0) / badReturns.length
           : 0;
 
       signalEfficacy.push({
@@ -322,27 +345,36 @@ export class PickOutcomeAnalyzer {
       });
     }
 
-    // Annotate each category with its best/worst signals
+    // Annotate each category with its best/worst signals (sorted by empirical lift)
     for (const cat of byCategory) {
       const catPicks = closedPicks.filter((p) => p.category === cat.category);
-      const baseHitRate = cat.hitRate / 100 || 0.01;
+      const baseHitRate = (cat.hitRate / 100) || 0.01;
+
+      const categorySignalsWithLift: Array<{ signal: string; lift: number }> = [];
 
       for (const entry of signalEfficacy) {
         const good = catPicks.filter((p) => {
           const km = p.keyMetrics as Record<string, any> | null;
-          const v = km?.[entry.signal];
-          return (
-            v != null && typeof v === "number" && SIGNAL_THRESHOLDS[entry.signal]?.good(v)
-          );
+          const v = parseMetricValue(km?.[entry.signal]);
+          return v != null && SIGNAL_THRESHOLDS[entry.signal]?.good(v);
         });
         if (good.length < 3) continue;
         const hitsGood = good.filter((p) => p.status === "target_hit").length;
         const catLift = (hitsGood / good.length) / baseHitRate;
-        if (catLift >= 1.2) cat.bestSignals.push(entry.signal);
-        if (catLift < 0.8) cat.weakSignals.push(entry.signal);
+        categorySignalsWithLift.push({ signal: entry.signal, lift: catLift });
       }
-      cat.bestSignals = cat.bestSignals.slice(0, 3);
-      cat.weakSignals = cat.weakSignals.slice(0, 3);
+
+      cat.bestSignals = categorySignalsWithLift
+        .filter((s) => s.lift >= 1.2)
+        .sort((a, b) => b.lift - a.lift)
+        .slice(0, 3)
+        .map((s) => s.signal);
+
+      cat.weakSignals = categorySignalsWithLift
+        .filter((s) => s.lift < 0.8)
+        .sort((a, b) => a.lift - b.lift)
+        .slice(0, 3)
+        .map((s) => s.signal);
     }
 
     // ── Scoring weight hints ──────────────────────────────────────────────
@@ -367,12 +399,24 @@ export class PickOutcomeAnalyzer {
       };
     });
 
+    // ── Empirical Alpha Lift vs Nifty TRI Benchmark ───────────────────────
+    // Annualized Nifty TRI expected baseline return (~13.5% p.a., ~0.037% daily drift).
+    const avgHoldingDays =
+      closedPicks.length > 0
+        ? Math.max(1, Math.round(closedPicks.reduce((acc, p) => acc + (p.daysHeld ?? 14), 0) / closedPicks.length))
+        : 14;
+    const benchmarkExpectedReturn = Math.round((avgHoldingDays * 0.037) * 100) / 100;
+    const alphaLiftPct = totalClosed > 0
+      ? Math.round((overallAvgReturn - benchmarkExpectedReturn) * 100) / 100
+      : 0;
+
     const report: SignalEfficacyReport = {
       generatedAt: new Date().toISOString(),
       windowDays,
       totalClosedPicks: totalClosed,
       overallHitRate,
       overallAvgReturn,
+      alphaLiftPct,
       byCategory,
       signalEfficacy: signalEfficacy.sort((a, b) => b.lift - a.lift),
       scoringWeightHints,
@@ -581,6 +625,7 @@ export class PickOutcomeAnalyzer {
       totalClosedPicks: 0,
       overallHitRate: 0,
       overallAvgReturn: 0,
+      alphaLiftPct: 0,
       byCategory: [],
       signalEfficacy: [],
       scoringWeightHints: [],

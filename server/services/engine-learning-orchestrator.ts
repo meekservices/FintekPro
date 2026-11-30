@@ -71,6 +71,7 @@ export interface EngineLearningState {
     alphaLabel: string;
     totalClosedPicksAnalyzed: number;
     rollingHitRatePct: number;
+    alphaLiftPct?: number;
     calibratedScorerThreshold: number;
     activeWeightOverridesCount: number;
     driftAlertsCount: number;
@@ -115,6 +116,7 @@ class EngineLearningOrchestrator {
   private recentCalibrations: EngineLearningState["recentCalibrations"] = [];
   private driftAlerts: EngineLearningState["driftAlerts"] = [];
   private isCycleRunning = false;
+  private lastEfficacyReport: SignalEfficacyReport | null = null;
 
   constructor() {
     void this.initializeConfig();
@@ -144,8 +146,23 @@ class EngineLearningOrchestrator {
         // Persist default config
         await this.persistConfig();
       }
+
+      // Also hydrate latest signal efficacy report
+      const reportRows = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, "pick_signal_efficacy_report"))
+        .limit(1);
+      if (reportRows.length > 0 && reportRows[0].value) {
+        this.lastEfficacyReport = reportRows[0].value as SignalEfficacyReport;
+        logger.info("[EngineLearningOrchestrator] Hydrated latest signal efficacy report", {
+          totalClosedPicks: this.lastEfficacyReport.totalClosedPicks,
+          overallHitRate: this.lastEfficacyReport.overallHitRate,
+          alphaLiftPct: this.lastEfficacyReport.alphaLiftPct,
+        });
+      }
     } catch (err: any) {
-      logger.warn("[EngineLearningOrchestrator] Failed to load config from DB, using defaults", {
+      logger.warn("[EngineLearningOrchestrator] Failed to load config/report from DB, using defaults", {
         error: err?.message,
       });
     }
@@ -611,6 +628,39 @@ class EngineLearningOrchestrator {
       });
     }
 
+    if (!this.lastEfficacyReport) {
+      try {
+        const reportRows = await db
+          .select()
+          .from(adminSettings)
+          .where(eq(adminSettings.key, "pick_signal_efficacy_report"))
+          .limit(1);
+        if (reportRows.length > 0 && reportRows[0].value) {
+          this.lastEfficacyReport = reportRows[0].value as SignalEfficacyReport;
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const totalClosed = this.lastEfficacyReport?.totalClosedPicks ?? 0;
+    const rollingHitRate = this.lastEfficacyReport?.overallHitRate ?? 0;
+    const alphaLift = this.lastEfficacyReport?.alphaLiftPct ?? 0;
+
+    let activeWeightOverridesCount = 0;
+    try {
+      const overrides = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, "pick_scoring_weight_overrides"))
+        .limit(1);
+      if (overrides.length > 0 && overrides[0].value) {
+        activeWeightOverridesCount = Object.keys(overrides[0].value as object).length;
+      }
+    } catch {
+      // Non-fatal
+    }
+
     return {
       isLearningModeActive: this.config.isLearningModeActive,
       learningModeLevel: this.config.learningModeLevel,
@@ -621,10 +671,11 @@ class EngineLearningOrchestrator {
       aggregateMetrics: {
         compositeAlphaQuality: alphaSignal.alphaQuality,
         alphaLabel: alphaSignal.alphaLabel,
-        totalClosedPicksAnalyzed: 0,
-        rollingHitRatePct: 0,
+        totalClosedPicksAnalyzed: totalClosed,
+        rollingHitRatePct: rollingHitRate,
+        alphaLiftPct: alphaLift,
         calibratedScorerThreshold: currentScorerThreshold,
-        activeWeightOverridesCount: 0,
+        activeWeightOverridesCount,
         driftAlertsCount: this.driftAlerts.length,
       },
       engines: engineHealths,
@@ -693,6 +744,9 @@ class EngineLearningOrchestrator {
       let efficacyReport: SignalEfficacyReport | undefined;
       try {
         efficacyReport = await pickOutcomeAnalyzer.analyzeOutcomes(90);
+        if (efficacyReport) {
+          this.lastEfficacyReport = efficacyReport;
+        }
       } catch (err: any) {
         logger.warn("[EngineLearningOrchestrator] Pick outcome analysis partial failure", { error: err?.message });
       }

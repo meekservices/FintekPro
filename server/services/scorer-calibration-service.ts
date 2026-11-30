@@ -60,7 +60,28 @@ class ScorerCalibrationService {
         }
       }
     } catch {
-      // Redis unavailable — use default
+      // Redis unavailable — fallback to DB/default
+    }
+
+    // 3. Persistent DB fallback (adminSettings)
+    try {
+      const { db } = await import("../db");
+      const { adminSettings } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const rows = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, REDIS_KEY))
+        .limit(1);
+      if (rows.length > 0 && rows[0].value) {
+        const val = typeof rows[0].value === "number" ? rows[0].value : parseInt(String(rows[0].value), 10);
+        if (!isNaN(val) && val >= MIN_FLOOR && val <= MAX_CAP) {
+          this._cachedThreshold = val;
+          return val;
+        }
+      }
+    } catch {
+      // DB unavailable — fallback to default
     }
 
     return DEFAULT_THRESHOLD;
@@ -116,7 +137,7 @@ class ScorerCalibrationService {
       action = previous === next ? "held" : "lowered";
     }
 
-    // Persist to Redis
+    // Persist to Redis & DB
     try {
       const { getSharedRedis } = await import("../utils/redis-client");
       const redis = await getSharedRedis();
@@ -125,6 +146,33 @@ class ScorerCalibrationService {
       }
     } catch {
       // Non-fatal — calibration still logged
+    }
+
+    try {
+      const { db } = await import("../db");
+      const { adminSettings } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const existing = await db
+        .select({ id: adminSettings.id })
+        .from(adminSettings)
+        .where(eq(adminSettings.key, REDIS_KEY))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(adminSettings)
+          .set({ value: next, updatedAt: new Date() })
+          .where(eq(adminSettings.key, REDIS_KEY));
+      } else {
+        await db
+          .insert(adminSettings)
+          .values({
+            key: REDIS_KEY,
+            value: next,
+            description: "Calibrated SCORER_MIN_THRESHOLD for Stock Strategy alpha generation",
+          });
+      }
+    } catch {
+      // Non-fatal
     }
 
     this._cachedThreshold = next;
