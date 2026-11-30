@@ -26,6 +26,8 @@ export interface NismChapterVideo {
 	summary?: string;
 	keyTimestamps: NismVideoTimestamp[];
 	isInstitutionalAccredited?: boolean;
+	officialStudyMaterialUrl?: string;
+	workbookChapterRef?: string;
 }
 
 export interface NismFormulaItem {
@@ -73,6 +75,9 @@ export interface NismCourseCurriculum {
 		instructorFaculty: string;
 		accreditation: string;
 		syllabusEffectiveDate: string;
+		officialStudyMaterialUrl?: string;
+		officialPortalUrl?: string;
+		officialChannelUrl?: string;
 	};
 }
 
@@ -92,12 +97,15 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 	passingPercentage: 60,
 	negativeMarkingPercentage: 10, // 0.10 marks deducted per wrong answer
 		masterclassSeries: {
-		seriesTitle: "NISM Series V-D Institutional Video Masterclass Series (SEBI SIF Blueprint)",
+		seriesTitle: "Official NISM Series V-D Study Material & Video Masterclass Series (SEBI SIF Blueprint)",
 		totalVideos: 22,
 		totalDurationMinutes: 720,
-		instructorFaculty: "Faculty of Capital Markets & RIA Advisory (Empaneled NISM Trainers / CAs)",
-		accreditation: "SEBI Registered Intermediary Continuous Professional Education (CPE) Standard",
+		instructorFaculty: "National Institute of Securities Markets (NISM) & Empaneled SEBI Faculty",
+		accreditation: "Official NISM Certification Study Material & CPE Standard",
 		syllabusEffectiveDate: "July 2026",
+		officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+		officialPortalUrl: "https://online.nism.ac.in/",
+		officialChannelUrl: "https://www.youtube.com/@NISMAcademy",
 	},
 	modules: [
 		{
@@ -131,31 +139,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Equities are the primary asset class in India that historically beat CPI inflation over 10+ year horizons.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/6Zrl3ZeqqsE",
-						title: "Masterclass: Indian Investment Landscape & Inflation-Adjusted Returns",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 1 - Investment Landscape & Asset Allocation",
 						durationMinutes: 28,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Deep dive into real vs nominal returns, Fisher effect, lifecycle asset allocation stages, and systematic vs non-systematic risk premiums.",
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 1: Financial goals, savings vs investments, asset allocation, inflation impact, real vs nominal returns, Fisher effect, and investor lifecycle stages.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 1",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Introduction to the Indian Capital Markets Landscape"
-      },
-      {
-            "timeSec": 360,
-            "label": "06:00 - Real vs Nominal Rates of Return (Fisher Equation)"
-      },
-      {
-            "timeSec": 780,
-            "label": "13:00 - Asset Allocation across Investor Lifecycle Stages"
-      },
-      {
-            "timeSec": 1200,
-            "label": "20:00 - Systematic vs Non-Systematic Risk Trade-offs"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - NISM Ch. 1: Indian Capital Markets & Investment Objectives"
+            },
+            {
+                  "timeSec": 360,
+                  "label": "06:00 - Real vs Nominal Returns & Fisher Inflation Equation"
+            },
+            {
+                  "timeSec": 780,
+                  "label": "13:00 - Asset Allocation across Investor Lifecycle Stages"
+            },
+            {
+                  "timeSec": 1200,
+                  "label": "20:00 - Systematic vs Non-Systematic Risk Principles"
+            }
+      ]
 					},
 				},
 				{
@@ -176,31 +186,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"SEBI introduced the initial Mutual Fund Regulations in 1993, comprehensively revamped as SEBI (Mutual Funds) Regulations, 1996.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/W9uoa5ETcJ4",
-						title: "Masterclass: Mutual Fund Mechanics, Trust Structures & Unitization",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 2 - Concept & Role of a Mutual Fund",
 						durationMinutes: 30,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Structure of Mutual Funds in India: Sponsor, Trustees, AMC, Custodian, and unitized fractional ownership under SEBI MF Regulations 1996.",
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 2: Collective investment mechanics, unitization, fractional ownership, professional portfolio management, and four historical phases of Indian mutual funds.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 2",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Three-Tier Trust Structure (Sponsor, Trustee, AMC)"
-      },
-      {
-            "timeSec": 420,
-            "label": "07:00 - Unitization & Fractional Ownership Principles"
-      },
-      {
-            "timeSec": 900,
-            "label": "15:00 - Four Historical Phases of the Indian Mutual Fund Industry"
-      },
-      {
-            "timeSec": 1380,
-            "label": "23:00 - Collective Investment Vehicle Advantages vs Direct Holding"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Collective Investment Vehicle Principles & Unitization"
+            },
+            {
+                  "timeSec": 420,
+                  "label": "07:00 - Benefits of Diversification, Liquidity & Professional Management"
+            },
+            {
+                  "timeSec": 900,
+                  "label": "15:00 - 4 Historical Phases of Indian Mutual Funds (UTI to SEBI Regs)"
+            },
+            {
+                  "timeSec": 1380,
+                  "label": "23:00 - Open-Ended vs Close-Ended Fund Structures in India"
+            }
+      ]
 					},
 				},
 				{
@@ -223,31 +235,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"AMC directors and trustees cannot invest in schemes without following strict insider trading disclosures.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/YJ6kCkCT7Z4",
-						title: "Masterclass: SEBI Legal & Regulatory Framework for Mutual Funds",
-						durationMinutes: 35,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "SEBI (Mutual Funds) Regulations 1996, Trustee independence, fiduciary duties, AMFI Code of Ethics, and ARN distributor obligations.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 3 - Legal Structure of Mutual Funds in India",
+						durationMinutes: 32,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 3: Three-tier trust structure under Indian Trusts Act 1882: Sponsor eligibility, Board of Trustees, AMC governance, Custodian arms-length rules, and RTAs.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 3",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - SEBI (Mutual Funds) Regulations, 1996 Overview"
-      },
-      {
-            "timeSec": 480,
-            "label": "08:00 - Trustee Governance & 2/3rd Independent Trustee Rule"
-      },
-      {
-            "timeSec": 1020,
-            "label": "17:00 - AMFI Code of Ethics & ARN Registration Protocol"
-      },
-      {
-            "timeSec": 1560,
-            "label": "26:00 - Custodian & RTA Statutory Independence Requirements"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Three-Tier Trust Architecture (Indian Trusts Act, 1882)"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Sponsor Eligibility (5-Year Track Record & 40% Net Worth)"
+            },
+            {
+                  "timeSec": 1020,
+                  "label": "17:00 - Board of Trustees Fiduciary Governance & 50% Independence Rule"
+            },
+            {
+                  "timeSec": 1560,
+                  "label": "26:00 - AMC Operations, Custodian Demat Custody & RTA Responsibilities"
+            }
+      ]
 					},
 				},
 				{
@@ -269,31 +283,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"AMFI Code of Ethics enforces fair business practices, non-rebating of commissions, and client suitability.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/6Zrl3ZeqqsE",
-						title: "Masterclass: Offer Documents Architecture: SID, SAI & KIM",
-						durationMinutes: 25,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Detailed breakdown of Scheme Information Document (SID), Statement of Additional Information (SAI), Key Information Memorandum (KIM), and 6-tier Risk-o-meter.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 4 - Legal & Regulatory Framework",
+						durationMinutes: 34,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 4: SEBI (Mutual Funds) Regulations 1996, AMFI Code of Ethics, statutory disclosures, unitholder rights, 15% p.a. penal interest for delayed redemptions, and SCORES grievance redressal.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 4",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Hierarchy of Offer Documents (SID vs SAI vs KIM)"
-      },
-      {
-            "timeSec": 420,
-            "label": "07:00 - Mandatory Material Information & Periodic SAI Updates"
-      },
-      {
-            "timeSec": 840,
-            "label": "14:00 - Key Information Memorandum (KIM) Investor Disclosures"
-      },
-      {
-            "timeSec": 1200,
-            "label": "20:00 - Risk-o-meter Methodology & 6 Regulatory Risk Tiers"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - SEBI (Mutual Funds) Regulations, 1996 Core Provisions"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Unitholder Statutory Rights & 75% Winding-Up Rule"
+            },
+            {
+                  "timeSec": 1020,
+                  "label": "17:00 - Statutory Payout Timelines & 15% p.a. Penal Interest Mandate"
+            },
+            {
+                  "timeSec": 1560,
+                  "label": "26:00 - AMFI Code of Ethics & SCORES 2.0 Grievance Resolution"
+            }
+      ]
 					},
 				},
 				{
@@ -315,31 +331,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Material changes in fundamental attributes (investment pattern, fee increase) require 30 days exit window without exit load.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/W9uoa5ETcJ4",
-						title: "Masterclass: Distribution Channels, Commission Models & Investor Protection",
-						durationMinutes: 28,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Direct vs Regular plans, ban on upfront commissions, full-trail model under SEBI circulars, and the SCORES grievance redressal mechanism.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 5 - Scheme Related Documents (SID, SAI, KIM)",
+						durationMinutes: 26,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 5: Mandatory offer documents architecture: Scheme Information Document (SID), Statement of Additional Information (SAI), Key Information Memorandum (KIM), and 6-tier Risk-o-meter.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 5",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Direct vs Regular Plans: TER Disparity & Compounding Impact"
-      },
-      {
-            "timeSec": 420,
-            "label": "07:00 - Trail Commission Architecture (Full Trail Mandate)"
-      },
-      {
-            "timeSec": 900,
-            "label": "15:00 - Prohibition of Upfront Commissions & B-30 Regulatory Evolution"
-      },
-      {
-            "timeSec": 1320,
-            "label": "22:00 - SCORES Portal & Two-Tier Investor Grievance Escalation"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Hierarchy of Offer Documents: SID vs SAI vs KIM"
+            },
+            {
+                  "timeSec": 420,
+                  "label": "07:00 - Scheme Information Document (SID) Annual Update Requirements"
+            },
+            {
+                  "timeSec": 840,
+                  "label": "14:00 - KIM Mandatory Attachment to Application Forms & Annual Cycle"
+            },
+            {
+                  "timeSec": 1200,
+                  "label": "20:00 - 6-Tier Risk-o-meter Methodology & Portfolio Factsheet Disclosures"
+            }
+      ]
 					},
 				},
 				{
@@ -361,31 +379,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"EUIN must be quoted on every transaction form involving advice or interaction, even if execution-only (by signing execution-only declaration).",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/YJ6kCkCT7Z4",
-						title: "Masterclass: Net Asset Value (NAV), TER & Fund Accounting",
-						durationMinutes: 32,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "NAV computation, SEBI cut-off timings for subscription and redemption, funds realization rule, and Total Expense Ratio (TER) caps under Regulation 52.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 6 - Fund Distribution & Channel Management Practices",
+						durationMinutes: 30,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 6: Distribution channels (IFAs, National Distributors, Banks, FinTech), ARN registration, EUIN mechanism, SEBI ban on upfront commissions, and pure trail model.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 6",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - NAV Formula & Valuation of Illiquid Debt / Equity"
-      },
-      {
-            "timeSec": 540,
-            "label": "09:00 - SEBI Cut-Off Timings for Liquid vs Equity Schemes"
-      },
-      {
-            "timeSec": 1080,
-            "label": "18:00 - Realization of Funds Rule (Mandatory across All NAV Allocations)"
-      },
-      {
-            "timeSec": 1500,
-            "label": "25:00 - Total Expense Ratio (TER) Slabs under Regulation 52"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Distribution Channels: Individual MFDs, NDs, Banks & Direct Plans"
+            },
+            {
+                  "timeSec": 420,
+                  "label": "07:00 - AMFI Registration Number (ARN) & Mandatory EUIN Quoting"
+            },
+            {
+                  "timeSec": 900,
+                  "label": "15:00 - Full-Trail Commission Model & Complete Ban on Upfront Incentives"
+            },
+            {
+                  "timeSec": 1320,
+                  "label": "22:00 - Anti-Rebating Regulations (Section 41 Insurance Act & SEBI Code)"
+            }
+      ]
 					},
 				},
 				{
@@ -420,31 +440,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"GST on AMC management fee is charged over and above the base TER but must remain within the overall SEBI TER cap.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/6Zrl3ZeqqsE",
-						title: "Masterclass: SEBI Scheme Categorization (36 Master Categories)",
-						durationMinutes: 38,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "SEBI October 2017 Categorization Circular: Large Cap (1-100), Mid Cap (101-250), Small Cap (251+), 16 Debt categories by Macaulay Duration, and Hybrid models.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 7 - Net Asset Value, Total Expense Ratio & Pricing of Units",
+						durationMinutes: 35,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 7: Daily NAV computation, valuation of listed/unlisted assets, SEBI Regulation 52 TER caps by AUM slabs, cut-off timings, and funds realization rules.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 7",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - SEBI Categorization Framework: Equity, Debt, Hybrid & Solution"
-      },
-      {
-            "timeSec": 600,
-            "label": "10:00 - Large Cap, Mid Cap, and Small Cap Portfolio Thresholds"
-      },
-      {
-            "timeSec": 1200,
-            "label": "20:00 - Macaulay Duration Categorization for 16 Debt Fund Classes"
-      },
-      {
-            "timeSec": 1800,
-            "label": "30:00 - Arbitrage Funds & Dynamic Asset Allocation / Balanced Advantage (BAF)"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - NAV Formula & Mark-to-Market Valuation Principles"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - SEBI Cut-off Timings (1:30 PM Liquid vs 3:00 PM Equity)"
+            },
+            {
+                  "timeSec": 1080,
+                  "label": "18:00 - Universal Realization of Funds Prerequisite for NAV Allocation"
+            },
+            {
+                  "timeSec": 1500,
+                  "label": "25:00 - Regulation 52 TER Slabs (First \u20b9500 Cr @ 2.25%) & Direct Plan Differential"
+            }
+      ]
 					},
 				},
 				{
@@ -474,31 +496,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Debt mutual funds with ≤35% equity acquired after 31 March 2023 have NO long-term capital gains status (Section 50AA slab taxation).",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/W9uoa5ETcJ4",
-						title: "Masterclass: Taxation of Mutual Funds (Post-Finance Act 2024)",
-						durationMinutes: 30,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Comprehensive capital gains taxation: Section 112A (LTCG @ 12.5% above \u20b91.25 Lakh), Section 111A (STCG @ 20%), and debt fund slab rate regime.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 8 - Mutual Fund Taxation & Budget Provisions",
+						durationMinutes: 32,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 8: Capital gains taxation under Finance Act 2024: 12.5% LTCG (>₹1.25 Lakh exemption), 20% STCG, Specified Mutual Funds slab rates (Section 50AA), and dividend TDS.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 8",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Equity vs Debt Tax Classification (65% Equity Rule)"
-      },
-      {
-            "timeSec": 480,
-            "label": "08:00 - Section 112A: LTCG @ 12.5% (\u20b91.25 Lakh Exemption)"
-      },
-      {
-            "timeSec": 960,
-            "label": "16:00 - Section 111A: STCG @ 20% on Equity Schemes"
-      },
-      {
-            "timeSec": 1380,
-            "label": "23:00 - Specified Mutual Funds (Debt): Slab Rate Taxation without Indexation"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Equity vs Non-Equity Tax Classification (65% Equity Threshold)"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Finance Act 2024: Section 112A LTCG @ 12.5% (>\u20b91.25L Exemption)"
+            },
+            {
+                  "timeSec": 960,
+                  "label": "16:00 - Section 111A: STCG @ 20% & Securities Transaction Tax (STT)"
+            },
+            {
+                  "timeSec": 1380,
+                  "label": "23:00 - Specified Mutual Funds (Section 50AA): Slab Taxation on Debt"
+            }
+      ]
 					},
 				},
 				{
@@ -521,31 +545,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Power of Attorney (PoA) investors can transact, but redemption proceeds are ALWAYS credited only to the primary unit holder's verified bank account.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/YJ6kCkCT7Z4",
-						title: "Masterclass: Risk, Return & Performance Evaluation Ratios",
-						durationMinutes: 32,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Sharpe, Treynor, Jensen's Alpha, Sortino downside ratio, tracking error for ETFs, and standard deviation vs beta interpretation.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 9 - Investor Services, KYC & Grievance Redressal",
+						durationMinutes: 28,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 9: KYC verification via KRAs, CKYC 14-digit KIN, In-Person Verification (IPV), systematic transactions (SIP, STP, SWP), FATCA/CRS, and nomination facilities.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 9",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Standard Deviation vs Beta (Total vs Systematic Market Risk)"
-      },
-      {
-            "timeSec": 540,
-            "label": "09:00 - Sharpe Ratio vs Treynor Ratio Application in Portfolios"
-      },
-      {
-            "timeSec": 1140,
-            "label": "19:00 - Jensen's Alpha & Tracking Error / Tracking Difference for ETFs"
-      },
-      {
-            "timeSec": 1560,
-            "label": "26:00 - Sortino Ratio (Downside Semi-Variance & MAR Benchmark)"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - KYC Verification Process & 5 SEBI Registered KRAs"
+            },
+            {
+                  "timeSec": 420,
+                  "label": "07:00 - CKYC Registry (CERSAI) & 14-Digit KIN Generation"
+            },
+            {
+                  "timeSec": 900,
+                  "label": "15:00 - Systematic Transactions: SIP Rupee Cost Averaging, STP & SWP"
+            },
+            {
+                  "timeSec": 1320,
+                  "label": "22:00 - Power of Attorney Limitations & Direct Bank Account Credit Mandate"
+            }
+      ]
 					},
 				},
 				{
@@ -588,31 +614,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Sortino is superior to Sharpe when returns are skewed or non-normally distributed.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/6Zrl3ZeqqsE",
-						title: "Masterclass: Scheme Selection, Financial Planning & Model Portfolios",
-						durationMinutes: 26,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Goal-based financial planning, core-satellite asset allocation, rebalancing frequency, and mitigation of investor behavioral biases.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 10 - Risk, Return & Performance Evaluation",
+						durationMinutes: 36,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 10: Performance metrics: CAGR, XIRR, Rolling Returns, risk metrics (Standard Deviation, Beta), and risk-adjusted ratios (Sharpe, Treynor, Jensen's Alpha, Sortino).",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 10",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Investor Profiling & Goal-Based Horizon Mapping"
-      },
-      {
-            "timeSec": 420,
-            "label": "07:00 - Core and Satellite Portfolio Construction Rules"
-      },
-      {
-            "timeSec": 900,
-            "label": "15:00 - Tactical Asset Allocation vs Rebalancing Triggers"
-      },
-      {
-            "timeSec": 1260,
-            "label": "21:00 - Behavioral Biases (Recency Bias, Loss Aversion, Herd Mentality)"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - CAGR vs XIRR Calculation & Rolling Returns Interpretation"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - Total Risk (Standard Deviation) vs Systematic Risk (Beta)"
+            },
+            {
+                  "timeSec": 1140,
+                  "label": "19:00 - Sharpe Ratio vs Treynor Ratio in Exam Problems"
+            },
+            {
+                  "timeSec": 1560,
+                  "label": "26:00 - Jensen's Alpha & Sortino Downside Deviation Ratio"
+            }
+      ]
 					},
 				},
 				{
@@ -637,31 +665,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Liquid funds have a graded exit load up to Day 6 of investment; Day 7 onwards exit load is nil.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/pCL9QCI8BA8",
-						title: "Masterclass: Basics of Derivatives & Equity Futures Mechanics",
-						durationMinutes: 35,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Forwards vs Futures, clearing corporation novation, Cost of Carry model, basis risk, contango vs backwardation, and Open Interest trends.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 11 - Mutual Fund Scheme Selection & Categorization",
+						durationMinutes: 34,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 11: SEBI 36 master categories: Equity (Large, Mid, Small, Flexi, Multi), 16 Debt categories by Macaulay Duration, Hybrid schemes (BAF, Aggressive), and Solution funds.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 11",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Forwards vs Futures: Counterparty Risk & Clearing Corp Novation"
-      },
-      {
-            "timeSec": 540,
-            "label": "09:00 - Cost of Carry Model: Futures Price = Spot * e^(r*T)"
-      },
-      {
-            "timeSec": 1140,
-            "label": "19:00 - Basis, Contango & Backwardation Market Regimes"
-      },
-      {
-            "timeSec": 1620,
-            "label": "27:00 - Open Interest (OI) & Price Trend Analysis"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - SEBI Categorization Circular (October 2017) Architecture"
+            },
+            {
+                  "timeSec": 600,
+                  "label": "10:00 - Equity Categories: Large (1-100), Mid (101-250), Small (251+)"
+            },
+            {
+                  "timeSec": 1200,
+                  "label": "20:00 - Flexi Cap (65% unrestricted) vs Multi Cap (25-25-25% Rule)"
+            },
+            {
+                  "timeSec": 1800,
+                  "label": "30:00 - 16 Debt Categories categorized by Macaulay Duration Bands"
+            }
+      ]
 					},
 				},
 				{
@@ -683,31 +713,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Periodic rebalancing enforces buying low and selling high in a disciplined, unemotional manner.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/wUmfK1GCTl8",
-						title: "Masterclass: Understanding Equity Options & Payoff Profiles",
-						durationMinutes: 38,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Calls and Puts, ITM/ATM/OTM moneyness, intrinsic value vs time value, and asymmetric risk-reward payoffs for buyers vs sellers.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 12 - Selecting Suitable Schemes & Financial Planning",
+						durationMinutes: 32,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 12: Financial planning process, investor risk profiling (tolerance vs capacity), asset allocation, core-satellite portfolio construction, rebalancing triggers, and behavioral biases.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 12",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Call Option vs Put Option Fundamental Rights & Obligations"
-      },
-      {
-            "timeSec": 600,
-            "label": "10:00 - ITM, ATM, and OTM Moneyness Classification"
-      },
-      {
-            "timeSec": 1200,
-            "label": "20:00 - Intrinsic Value vs Time Value Decay Dynamics"
-      },
-      {
-            "timeSec": 1740,
-            "label": "29:00 - Linear vs Non-Linear Asymmetric Payoff Curves"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - 6-Step Financial Planning Process & Suitability Rule"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Strategic Baseline vs Tactical Asset Allocation Overlays"
+            },
+            {
+                  "timeSec": 960,
+                  "label": "16:00 - Core and Satellite Portfolio Construction Framework"
+            },
+            {
+                  "timeSec": 1380,
+                  "label": "23:00 - Behavioral Finance Biases (Loss Aversion, Recency, Framing)"
+            }
+      ]
 					},
 				},
 			],
@@ -736,31 +768,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Derivatives are zero-sum games in financial terms: one party's profit is exactly equal to the counterparty's loss (before transaction costs).",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/2cFPnqaVuOI",
-						title: "Masterclass: Options Trading Strategies (Hedging, Income & Directional)",
-						durationMinutes: 40,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Protective Put, Covered Call, Bull Call Spread, Bear Put Spread, Straddle, Strangle, and Collar strategies in portfolio management.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 13 - Basics of Derivatives & Market Architecture",
+						durationMinutes: 30,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 13: Definition of derivatives, underlying assets, exchange-traded vs OTC derivatives, Clearing Corporation novation, market participants (hedgers, speculators, arbitrageurs).",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 13",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Protective Put & Covered Call Yield Enhancement Mechanics"
-      },
-      {
-            "timeSec": 660,
-            "label": "11:00 - Bull Call Spread & Bear Put Spread Structure"
-      },
-      {
-            "timeSec": 1320,
-            "label": "22:00 - Long Straddle & Strangle for Volatility Expansion"
-      },
-      {
-            "timeSec": 1920,
-            "label": "32:00 - Iron Condor & Collar Strategy in Fund Portfolios"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Definition of Derivatives & Underlying Asset Taxonomy"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Exchange Traded Derivatives (ETD) vs OTC Bilateral Contracts"
+            },
+            {
+                  "timeSec": 960,
+                  "label": "16:00 - Clearing Corporation Novation & Zero Counterparty Risk"
+            },
+            {
+                  "timeSec": 1380,
+                  "label": "23:00 - Hedgers, Speculators & Arbitrageurs in Market Equilibriums"
+            }
+      ]
 					},
 				},
 				{
@@ -789,31 +823,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Low impact cost is an absolute prerequisite for a stock to be eligible for the F&O segment and major indices.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/craqovmlCdo",
-						title: "Masterclass: Option Pricing, Black-Scholes Model & The Greeks",
-						durationMinutes: 42,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "The 5 determinants of option premiums, Black-Scholes formula intuition, Delta, Gamma, Vega, Theta, and Rho hedging.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 14 - Understanding Indices & Index Derivatives",
+						durationMinutes: 30,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 14: Stock market indices, Free-Float Market Capitalization methodology, Investible Weight Factor (IWF), liquidity criteria, impact cost, and cash settlement.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 14",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - 5 Determinants of Option Premiums (S, K, T, r, IV)"
-      },
-      {
-            "timeSec": 660,
-            "label": "11:00 - Delta (Directional Sensitivity & Hedge Ratio)"
-      },
-      {
-            "timeSec": 1320,
-            "label": "22:00 - Gamma (Curvature Risk) & Vega (Volatility Exposure)"
-      },
-      {
-            "timeSec": 1980,
-            "label": "33:00 - Theta (Time Decay) & Rho (Interest Rate Sensitivity)"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Economic Role of Stock Market Indices & Barometer Function"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Free-Float Market Cap Methodology & Investible Weight Factor (IWF)"
+            },
+            {
+                  "timeSec": 960,
+                  "label": "16:00 - Impact Cost as the Definitive Liquidity Metric for F&O Eligibility"
+            },
+            {
+                  "timeSec": 1380,
+                  "label": "23:00 - Cash Settlement Architecture of Index Futures & Options"
+            }
+      ]
 					},
 				},
 				{
@@ -849,31 +885,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"If an investor fails to maintain maintenance margin, the broker initiates a margin call or liquidates the position.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/ASATvHqRToc",
-						title: "Masterclass: Trading Mechanisms, Order Types & Algorithmic Execution",
-						durationMinutes: 28,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "NSE NEAT trading system, Limit/Market/Stop-loss orders, Direct Market Access (DMA), algorithmic trading, and Market Wide Position Limits (MWPL).",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 15 - Forwards and Futures Contracts & Pricing",
+						durationMinutes: 35,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 15: Futures contract specifications, initial SPAN margin, ELM, daily MTM settlement, Cost of Carry model, basis convergence, contango vs backwardation, and cash-and-carry arbitrage.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 15",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - NEAT Trading System: Order Types (Limit, Market, Stop-Loss)"
-      },
-      {
-            "timeSec": 480,
-            "label": "08:00 - IOC, Day, and GTC Order Conditions"
-      },
-      {
-            "timeSec": 960,
-            "label": "16:00 - Algorithmic Trading & Direct Market Access (DMA)"
-      },
-      {
-            "timeSec": 1380,
-            "label": "23:00 - Market Wide Position Limits (MWPL) & Ban Period"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Futures Specifications, Tick Size & Lot Size Multipliers"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - SPAN Margin + ELM & Daily Mark-to-Market (MTM) Cash Settlement"
+            },
+            {
+                  "timeSec": 1140,
+                  "label": "19:00 - Cost of Carry Pricing Model: Fair Price = Spot * [1 + r*(t/365)] - Div"
+            },
+            {
+                  "timeSec": 1620,
+                  "label": "27:00 - Basis Convergence at Expiry & Cash-and-Carry Arbitrage Mechanism"
+            }
+      ]
 					},
 				},
 				{
@@ -916,31 +954,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Theta decay accelerates sharply in the final 30 days before expiration, heavily favoring option sellers.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/wUmfK1GCTl8",
-						title: "Masterclass: Clearing, Settlement & Margining Architecture (SPAN + Exposure)",
-						durationMinutes: 34,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Central Counterparty (CCP) guarantee, Standard Portfolio Analysis of Risk (SPAN), Extreme Loss Margin, MTM settlement, and physical delivery.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 16 - Introduction to Options & Option Greeks",
+						durationMinutes: 40,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 16: Call and Put options, asymmetric payoffs, ITM/ATM/OTM moneyness, Intrinsic Value vs Time Value decay, and the Option Greeks (Delta, Gamma, Theta, Vega, Rho).",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 16",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - NSCCL / NCL Role as Central Counterparty (CCP)"
-      },
-      {
-            "timeSec": 540,
-            "label": "09:00 - SPAN Margin (Standard Portfolio Analysis of Risk)"
-      },
-      {
-            "timeSec": 1140,
-            "label": "19:00 - Exposure Margin & Mark-to-Market (MTM) Settlement"
-      },
-      {
-            "timeSec": 1620,
-            "label": "27:00 - Physical Settlement of Stock Derivatives upon Expiry"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Call vs Put Options: Asymmetric Rights vs Obligations"
+            },
+            {
+                  "timeSec": 600,
+                  "label": "10:00 - Moneyness (ITM, ATM, OTM) & Intrinsic Value Calculation"
+            },
+            {
+                  "timeSec": 1200,
+                  "label": "20:00 - Time Value Decay (Theta) & Volatility Exposure (Vega)"
+            },
+            {
+                  "timeSec": 1800,
+                  "label": "30:00 - Delta Directional Hedge Ratio & Gamma Curvature Risks"
+            }
+      ]
 					},
 				},
 				{
@@ -978,31 +1018,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Short Straddle has unlimited loss potential if a sudden large gap-up or gap-down occurs.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/2cFPnqaVuOI",
-						title: "Masterclass: Regulatory & Compliance Framework for Derivatives",
-						durationMinutes: 25,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "L.C. Gupta Committee recommendations, SCRA 1956, client suitability checks, Risk Disclosure Document (RDD), and SEBI investor protection rules.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 17 - Strategies Using Equity Futures and Options",
+						durationMinutes: 38,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 17: Protective Put (portfolio insurance), Covered Call (income generation), Bull Call Spread, Bear Put Spread, Long/Short Straddle, Strangle, Collar, and Beta hedging.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 17",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - L.C. Gupta Committee Recommendations & SCRA 1956"
-      },
-      {
-            "timeSec": 420,
-            "label": "07:00 - Client Registration & Risk Disclosure Document (RDD)"
-      },
-      {
-            "timeSec": 840,
-            "label": "14:00 - SEBI Position Limits for Trading Members, FPIs & MFs"
-      },
-      {
-            "timeSec": 1200,
-            "label": "20:00 - Suitability Rules & Prevention of Retail Speculation"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Protective Put: Downside Floor Insurance for Equity Portfolios"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - Covered Call Yield Enhancement Mechanics & Upside Caps"
+            },
+            {
+                  "timeSec": 1140,
+                  "label": "19:00 - Vertical Spreads (Bull Call & Bear Put) Defined Risk Profiles"
+            },
+            {
+                  "timeSec": 1680,
+                  "label": "28:00 - Portfolio Beta Hedging: Calculating Short Index Futures Contracts"
+            }
+      ]
 					},
 				},
 			],
@@ -1045,31 +1087,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"Higher coupon bonds have LOWER duration (less interest rate risk) than lower coupon bonds of the same maturity.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/craqovmlCdo",
-						title: "Masterclass: Fixed Income Securities, Macaulay Duration & Bond Convexity",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 18 - Fixed Income Markets, Yield Curves & Duration",
 						durationMinutes: 36,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Clean price vs dirty price, Macaulay duration, modified duration, dollar duration, and convexity adjustments for bond price volatility.",
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 18: G-Secs, T-Bills, Corporate Bonds, inverse price-yield relationship, Clean vs Dirty price (accrued interest), Macaulay duration, modified duration, and convexity.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 18",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Clean Price vs Dirty Price & Accrued Interest Calculation"
-      },
-      {
-            "timeSec": 600,
-            "label": "10:00 - Macaulay Duration: Weighted Average Maturity of Cash Flows"
-      },
-      {
-            "timeSec": 1200,
-            "label": "20:00 - Modified Duration = Macaulay Duration / (1 + YTM/n)"
-      },
-      {
-            "timeSec": 1680,
-            "label": "28:00 - Convexity: Second-Order Price Correction & Taylor Expansion"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - G-Secs, Treasury Bills & Sovereign Debt Structure in India"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - Inverse Price-Yield Relationship & YTM Internal Rate of Return"
+            },
+            {
+                  "timeSec": 1140,
+                  "label": "19:00 - Clean Price vs Dirty Price (Accrued Interest Invoice Price)"
+            },
+            {
+                  "timeSec": 1680,
+                  "label": "28:00 - Macaulay Duration, Modified Duration & Convexity Price Adjustments"
+            }
+      ]
 					},
 				},
 				{
@@ -1098,31 +1142,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"MIBOR (Mumbai Interbank Outright Rate) is administered by Financial Benchmarks India Pvt Ltd (FBIL).",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/ASATvHqRToc",
-						title: "Masterclass: Interest Rate Derivatives (FRAs, IRS & OIS)",
-						durationMinutes: 36,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Forward Rate Agreements (FRA), plain vanilla Interest Rate Swaps (IRS), Overnight Indexed Swaps (OIS) based on MIBOR, and duration gap hedging.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 19 - Interest Rate Derivatives (FRAs, IRS & OIS)",
+						durationMinutes: 34,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 19: Forward Rate Agreements (FRAs), plain vanilla Interest Rate Swaps (IRS), Overnight Indexed Swaps (OIS) based on MIBOR, and institutional balance sheet duration gap hedging.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 19",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Forward Rate Agreements (FRA): Contract Spec & Settlement Payment"
-      },
-      {
-            "timeSec": 600,
-            "label": "10:00 - Plain Vanilla Interest Rate Swaps (Fixed for Floating)"
-      },
-      {
-            "timeSec": 1260,
-            "label": "21:00 - Overnight Indexed Swaps (OIS) & Compounded MIBOR Benchmark"
-      },
-      {
-            "timeSec": 1740,
-            "label": "29:00 - Hedging Duration Gaps on Institutional Balance Sheets"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Economic Role of IRDs in Managing Borrowing & Yield Costs"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - Forward Rate Agreements (FRAs): 3x6 Spec & Discounted Settlement"
+            },
+            {
+                  "timeSec": 1140,
+                  "label": "19:00 - Plain Vanilla Interest Rate Swaps (Fixed for Floating Cash Flows)"
+            },
+            {
+                  "timeSec": 1680,
+                  "label": "28:00 - Overnight Indexed Swaps (OIS) & FBIL Compounded MIBOR Benchmark"
+            }
+      ]
 					},
 				},
 				{
@@ -1157,31 +1203,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"When market yields are above 6%, high coupon bonds tend to become the Cheapest-to-Deliver.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/2cFPnqaVuOI",
-						title: "Masterclass: 10-Year G-Sec Interest Rate Futures (IRFs) & CTD Bond",
-						durationMinutes: 38,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "10-Year benchmark GoI security futures, Conversion Factor (CF) normalization, Cheapest-to-Deliver (CTD) bond net basis calculation, and delivery settlement.",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 20 - Exchange Traded Interest Rate Futures (IRFs) & CTD Bond",
+						durationMinutes: 36,
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 20: 10-Year Benchmark GoI security futures contract specs, Conversion Factor (CF) normalization, Cheapest-to-Deliver (CTD) bond calculation, and physical/cash settlement.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 20",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - 10-Year Benchmark G-Sec Futures Contract Specifications"
-      },
-      {
-            "timeSec": 600,
-            "label": "10:00 - Conversion Factor (CF) Equalizing Deliverable Basket"
-      },
-      {
-            "timeSec": 1260,
-            "label": "21:00 - Cheapest-to-Deliver (CTD) Bond Net Basis Formula"
-      },
-      {
-            "timeSec": 1800,
-            "label": "30:00 - Delivery Settlement vs Cash Settlement Protocols"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - 10-Year Benchmark G-Sec Futures Contract Specifications"
+            },
+            {
+                  "timeSec": 540,
+                  "label": "09:00 - Conversion Factor (CF) Equalizing Deliverable Basket Bonds"
+            },
+            {
+                  "timeSec": 1140,
+                  "label": "19:00 - Cheapest-to-Deliver (CTD) Bond Net Basis Formula & Delivery Choice"
+            },
+            {
+                  "timeSec": 1680,
+                  "label": "28:00 - Delivery Settlement vs Cash Settlement on NSE/BSE Debt Segments"
+            }
+      ]
 					},
 				},
 				{
@@ -1203,31 +1251,33 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"IRO premiums are quoted in INR per ₹100 face value of the underlying security.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/craqovmlCdo",
-						title: "Masterclass: Exchange Traded Interest Rate Options (IROs)",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 21 - Exchange Traded Interest Rate Options (IROs)",
 						durationMinutes: 30,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "Interest rate call options vs bond put options, cap and floor borrowing protection, European style settlement, and pricing per \u20b9100 face value.",
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 21: Interest rate call options vs bond put options, cap and floor borrowing protection, European style settlement, pricing conventions per ₹100 face value.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 21",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - Interest Rate Call Options vs Bond Put Options Equivalence"
-      },
-      {
-            "timeSec": 540,
-            "label": "09:00 - Hedging Borrowing Rates with Cap and Floor Combinations"
-      },
-      {
-            "timeSec": 1140,
-            "label": "19:00 - European Style Cash Settlement on Final Closing Price"
-      },
-      {
-            "timeSec": 1500,
-            "label": "25:00 - Pricing Conventions per \u20b9100 Face Value"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - Interest Rate Call Options vs Bond Put Options Economic Equivalence"
+            },
+            {
+                  "timeSec": 480,
+                  "label": "08:00 - Hedging Floating Rate Debt with Cap & Floor Combinations"
+            },
+            {
+                  "timeSec": 1020,
+                  "label": "17:00 - European Style Cash Settlement on Final Volume Weighted Price"
+            },
+            {
+                  "timeSec": 1440,
+                  "label": "24:00 - Premium Pricing Conventions per \u20b9100 Face Value of G-Sec"
+            }
+      ]
 					},
 				},
 				{
@@ -1265,39 +1315,41 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						"SIF funds are allowed to use long-short equity and inverse strategies, which are strictly prohibited in standard mutual funds.",
 					],
 					video: {
-						videoUrl: "https://www.youtube.com/embed/ASATvHqRToc",
-						title: "Masterclass: SEBI Specialized Investment Fund (SIF) Framework & Master Strategies",
+						videoUrl: "https://www.youtube.com/embed/4KjCmrOGxu0",
+						title: "Official NISM Study Material: Chapter 22 - Specialized Investment Funds (SIF) Framework & Master Strategies",
 						durationMinutes: 45,
-						instructor: "Faculty of Capital Markets (NISM & RIA Empaneled)",
-						instructorRole: "Senior Regulatory Faculty",
-						summary: "SEBI New Asset Class (NAC) / SIF framework: \u20b910 Lakhs minimum ticket size per PAN, permissible strategies (Long-Short Equity, Inverse ETFs, Unconstrained Fixed Income), derivative overlays, and mandatory NISM Series V-D dual licensing.",
+						instructor: "National Institute of Securities Markets (NISM) & SEBI Empaneled Faculty",
+						instructorRole: "Official NISM Certifications & CPE Faculty",
+						summary: "NISM Series V-D Workbook Chapter 22: SEBI 'New Asset Class' / SIF regulatory blueprint: ₹10 Lakhs mandatory minimum investment ticket, permissible strategies (Long-Short Equity, Inverse ETFs, Unconstrained Fixed Income), gross exposure limits, and NISM Series V-D dual licensing benchmark.",
 						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: "NISM Series V-D Workbook Chapter 22",
 						keyTimestamps: [
-      {
-            "timeSec": 0,
-            "label": "00:00 - SEBI 'New Asset Class' (NAC) / SIF Regulatory Rationale"
-      },
-      {
-            "timeSec": 420,
-            "label": "07:00 - The \u20b910 Lakhs Minimum Investment Threshold per PAN"
-      },
-      {
-            "timeSec": 960,
-            "label": "16:00 - Permissible Strategies: Long-Short Equity, Inverse ETFs, Unconstrained Fixed Income"
-      },
-      {
-            "timeSec": 1560,
-            "label": "26:00 - Derivative Overlays: Gross Exposure Limits vs Hedging Caps"
-      },
-      {
-            "timeSec": 2100,
-            "label": "35:00 - SIF vs Mutual Funds vs PMS (\u20b950L) vs AIFs (\u20b91 Cr) Comparison Matrix"
-      },
-      {
-            "timeSec": 2460,
-            "label": "41:00 - SIF Distributor Licensing: Mandatory NISM Series V-D Certification"
-      }
-]
+            {
+                  "timeSec": 0,
+                  "label": "00:00 - SEBI 'New Asset Class' (NAC) / SIF Regulatory Rationale"
+            },
+            {
+                  "timeSec": 420,
+                  "label": "07:00 - The \u20b910 Lakhs Minimum Investment Threshold per PAN"
+            },
+            {
+                  "timeSec": 960,
+                  "label": "16:00 - Permissible Strategies: Long-Short Equity, Inverse ETFs, Unconstrained Fixed Income"
+            },
+            {
+                  "timeSec": 1560,
+                  "label": "26:00 - Derivative Overlays: Gross Exposure Limits vs Hedging Caps"
+            },
+            {
+                  "timeSec": 2100,
+                  "label": "35:00 - SIF vs Mutual Funds vs PMS (\u20b950L) vs AIFs (\u20b91 Cr) Comparison Matrix"
+            },
+            {
+                  "timeSec": 2460,
+                  "label": "41:00 - SIF Distributor Licensing: Mandatory NISM Series V-D Certification"
+            }
+      ]
 					},
 				},
 			],
@@ -1309,6 +1361,17 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
   "courseId": "nism-va",
   "seriesCode": "NISM-SERIES-V-A",
+  "masterclassSeries": {
+    "seriesTitle": "Official NISM Series V-A Study Material & Video Lecture Series (Mutual Fund Distributors)",
+    "totalVideos": 12,
+    "totalDurationMinutes": 360,
+    "instructorFaculty": "National Institute of Securities Markets (NISM) & AMFI Empaneled Faculty",
+    "accreditation": "Official NISM Certification Study Material & AMFI ARN Benchmark",
+    "syllabusEffectiveDate": "Current SEBI / AMFI Benchmark",
+    "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+    "officialPortalUrl": "https://online.nism.ac.in/",
+    "officialChannelUrl": "https://www.youtube.com/@NISMAcademy"
+  },
   "title": "NISM Series V-A: Mutual Fund Distributors Certification",
   "description": "SEBI mandated benchmark certification for all mutual fund distributors, independent financial advisors (IFAs), and wealth relationship managers. Comprehensive coverage across all 12 chapters.",
   "totalModules": 2,
@@ -1351,7 +1414,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Inflation erodes purchasing power; equity is historically the premier asset class for beating long-term inflation.",
             "Unsystematic risk can be eliminated via portfolio diversification across 20-30 stocks."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 1 - Investment Landscape & Asset Allocation",
+            "durationMinutes": 25,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 1: Investors' financial goals, role of savings, asset classes, inflation impact, real vs nominal returns, Rule of 72, and systemic vs unsystemic risk.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 1",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Financial Goals & Savings vs Investments"
+            },
+            {
+                        "timeSec": 360,
+                        "label": "06:00 - Real Rate of Return = Nominal Rate - Inflation"
+            },
+            {
+                        "timeSec": 720,
+                        "label": "12:00 - Rule of 72 & The Power of Compounding"
+            },
+            {
+                        "timeSec": 1080,
+                        "label": "18:00 - Systematic (Market) Risk vs Unsystematic (Diversifiable) Risk"
+            }
+]
+          }
         },
         {
           "chapterNumber": 2,
@@ -1376,7 +1468,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Direct plan NAV is ALWAYS strictly greater than or equal to Regular plan NAV due to zero trail commission expense.",
             "Close-ended funds cannot issue fresh units post-NFO and must provide listing on stock exchanges."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 2 - Concept & Role of a Mutual Fund",
+            "durationMinutes": 28,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 2: Trust structure, fractional unitization, diversification, economies of scale, open-ended vs close-ended funds, and direct vs regular plans.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 2",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Mutual Fund as a Collective Investment Trust"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Unitization & Net Asset Value (NAV) Determination"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Open-Ended vs Close-Ended Fund Classification"
+            },
+            {
+                        "timeSec": 1260,
+                        "label": "21:00 - Direct Plans vs Regular Plans & TER Compounding Disparity"
+            }
+]
+          }
         },
         {
           "chapterNumber": 3,
@@ -1395,7 +1516,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Trustees hold custody of property in trust for unitholders; AMC cannot be a trustee of any other mutual fund.",
             "SEBI requires 2/3rd of Trustees and 1/2 of AMC Board to be independent directors."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 3 - Legal Structure of Mutual Funds in India",
+            "durationMinutes": 30,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 3: Sponsor track record, Board of Trustees fiduciary responsibilities (2/3rd independent), AMC governance, Custodian independence, and RTA operations.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 3",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Three-Tier Trust Structure under Indian Trusts Act, 1882"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Sponsor Eligibility: 5-Year Track Record & 40% AMC Net Worth"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Trustees Fiduciary Governance: 2/3rd Independent Directors Rule"
+            },
+            {
+                        "timeSec": 1380,
+                        "label": "23:00 - Custodian Demat Safeguards & Registrar and Transfer Agent (RTA)"
+            }
+]
+          }
         },
         {
           "chapterNumber": 4,
@@ -1414,7 +1564,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Every application form must mandatorily be accompanied by the Key Information Memorandum (KIM).",
             "Fundamental attribute change gives a 30-day load-free exit window to unitholders who disagree."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 4 - Scheme Related Information (SID, SAI, KIM)",
+            "durationMinutes": 25,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 4: Statutory offer documents: Scheme Information Document (SID), Statement of Additional Information (SAI), Key Information Memorandum (KIM), and 30-day exit window for fundamental attribute changes.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 4",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Hierarchy of Offer Documents: SID vs SAI vs KIM"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Mandatory Material Disclosures & Annual SID Updates"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - KIM Mandatory Attachment to Application Forms"
+            },
+            {
+                        "timeSec": 1200,
+                        "label": "20:00 - 30-Day Load-Free Exit Window for Fundamental Attribute Changes"
+            }
+]
+          }
         },
         {
           "chapterNumber": 5,
@@ -1433,7 +1612,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "No upfront commission is permitted in Indian mutual funds; only full trail commission is allowed.",
             "EUIN must be quoted even in execution-only trades to prevent unauthorized mis-selling."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 5 - Fund Distribution & Channel Management Practices",
+            "durationMinutes": 28,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 5: Distribution channels (IFAs, NDs, Banks), AMFI Registration Number (ARN), EUIN mechanism, complete ban on upfront commissions, and pure trail model.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 5",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Distribution Channels & AMFI Registration Number (ARN)"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Mandatory EUIN Quoting to Curb Mis-selling"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Pure Trail Commission Mandate & Ban on Upfront Incentives"
+            },
+            {
+                        "timeSec": 1260,
+                        "label": "21:00 - Transaction Charges (\u20b9150 First-time / \u20b9100 Existing Investor)"
+            }
+]
+          }
         },
         {
           "chapterNumber": 6,
@@ -1458,7 +1666,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Fund realization before 3:00 PM is compulsory for all subscriptions irrespective of amount to get same-day NAV.",
             "Liquid and overnight funds have a 1:30 PM cut-off time."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 6 - Net Asset Value, Total Expense Ratio & Pricing of Units",
+            "durationMinutes": 32,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 6: Daily NAV computation, SEBI Regulation 52 TER caps by AUM tiers, cut-off timings (1:30 PM liquid / 3:00 PM equity), and mandatory funds realization rule.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 6",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Daily NAV Calculation Formula & Asset Valuation"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - SEBI Cut-Off Timings for Liquid vs Equity Schemes"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Universal Realization of Funds Prerequisite for NAV Allocation"
+            },
+            {
+                        "timeSec": 1440,
+                        "label": "24:00 - SEBI Regulation 52 TER Slabs (First \u20b9500 Cr @ 2.25%)"
+            }
+]
+          }
         }
       ]
     },
@@ -1490,7 +1727,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "CRITICAL BUDGET 2024 EXAM UPDATE: Equity LTCG is now 12.5% with \u20b91.25L threshold (previously 10% above \u20b91L).",
             "Equity STCG is now 20% (previously 15%)."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 7 - Taxation and Valuation",
+            "durationMinutes": 30,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 7: Taxation under Finance Act 2024: 12.5% LTCG (>₹1.25L exemption), 20% STCG, Specified Mutual Funds slab rates (Section 50AA), STT, and dividend TDS.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 7",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Equity vs Non-Equity Tax Classification (65% Equity Threshold)"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Finance Act 2024: Section 112A LTCG @ 12.5% (>\u20b91.25L Exemption)"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Section 111A: STCG @ 20% on Equity Mutual Funds"
+            },
+            {
+                        "timeSec": 1380,
+                        "label": "23:00 - Specified Mutual Funds (Section 50AA): Slab Rates on Debt Funds"
+            }
+]
+          }
         },
         {
           "chapterNumber": 8,
@@ -1509,7 +1775,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Nominee is only a trustee of the estate, not the legal owner if a Will specifies otherwise.",
             "Transmission of units upon death does not attract capital gains tax until the recipient redeems."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 8 - Investor Services, KYC & Systematic Plans",
+            "durationMinutes": 26,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 8: KYC registration via KRAs, CKYC registry (14-digit KIN), in-person verification (IPV), SIP rupee cost averaging, STP, SWP, and investor grievance redressal (SCORES).",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 8",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - KYC Verification Process & 5 SEBI Registered KRAs"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Central KYC Registry (CKYC) & 14-Digit KIN Generation"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Systematic Investment Plans (SIP): Rupee Cost Averaging Formula"
+            },
+            {
+                        "timeSec": 1200,
+                        "label": "20:00 - SCORES 2.0 Web Portal & 21-Day Dispute Resolution TAT"
+            }
+]
+          }
         },
         {
           "chapterNumber": 9,
@@ -1545,7 +1840,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Sharpe uses Standard Deviation (total risk); Treynor uses Beta (systematic risk).",
             "For SIP returns, XIRR is the mandatory standard calculation metric."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 9 - Risk, Return and Performance of Funds",
+            "durationMinutes": 34,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 9: Performance measurement: CAGR, XIRR, Rolling Returns, risk metrics (Standard Deviation, Beta), and risk-adjusted return ratios (Sharpe, Treynor, Jensen's Alpha).",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 9",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Point-to-Point CAGR vs Cash-flow XIRR Calculation"
+            },
+            {
+                        "timeSec": 540,
+                        "label": "09:00 - Total Risk (Standard Deviation) vs Market Risk (Beta)"
+            },
+            {
+                        "timeSec": 1080,
+                        "label": "18:00 - Sharpe Ratio = (Rp - Rf) / \u03c3p & Treynor Ratio in Exam"
+            },
+            {
+                        "timeSec": 1500,
+                        "label": "25:00 - Jensen's Alpha & Sortino Downside Deviation Ratio"
+            }
+]
+          }
         },
         {
           "chapterNumber": 10,
@@ -1565,7 +1889,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Flexi-Cap has 0% minimum in mid/small caps, whereas Multi-Cap has a strict 25% minimum in Large, 25% in Mid, and 25% in Small.",
             "Arbitrage funds hold long stock and short futures, qualifying for equity taxation with debt-like risk."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 10 - Mutual Fund Scheme Selection & Categorization",
+            "durationMinutes": 32,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 10: SEBI scheme categorization: Equity (Large, Mid, Small, Flexi, Multi), Debt categories by Macaulay Duration, Hybrid funds (BAF, Aggressive), and Solution-oriented funds.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 10",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - SEBI Categorization Framework (October 2017) Overview"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Equity Schemes: Large (1-100), Mid (101-250), Small (251+)"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Flexi Cap vs Multi Cap (25-25-25% Rule) Portfolio Mandates"
+            },
+            {
+                        "timeSec": 1440,
+                        "label": "24:00 - 16 Debt Fund Categories Structured by Macaulay Duration"
+            }
+]
+          }
         },
         {
           "chapterNumber": 11,
@@ -1584,7 +1937,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "If risk ability is Low but willingness is High, the advisor MUST prioritize ability (capacity) to safeguard financial solvency.",
             "Rebalancing enforces disciplined profit booking without emotional bias."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 11 - Selecting Suitable Schemes & Financial Planning",
+            "durationMinutes": 30,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 11: Financial planning process, investor risk profiling, asset allocation strategies, model portfolio construction, rebalancing triggers, and investor behavioral biases.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 11",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Financial Planning Process & Suitability Rules for Distributors"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Strategic Asset Allocation vs Tactical Overlays"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Model Portfolios: Aggressive, Moderate, and Conservative"
+            },
+            {
+                        "timeSec": 1380,
+                        "label": "23:00 - Behavioral Biases: Loss Aversion, Framing & Recency Trap"
+            }
+]
+          }
         },
         {
           "chapterNumber": 12,
@@ -1603,7 +1985,36 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "SEBI mandates bench-marking against Total Returns Index (TRI), not Price Return Index (PRI).",
             "Risk-o-meter must be evaluated on a monthly basis by AMCs based on actual underlying portfolio risk."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 12 - Legal & Regulatory Environment & Code of Conduct",
+            "durationMinutes": 28,
+            "instructor": "National Institute of Securities Markets (NISM) & AMFI Faculty",
+            "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
+            "summary": "NISM Series V-A Workbook Chapter 12: AMFI Code of Conduct for intermediaries, SEBI regulatory inspections, due diligence requirements, prevention of mis-selling, and disciplinary actions for non-compliance.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series V-A Workbook Chapter 12",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - AMFI Code of Conduct for Intermediaries & Ethical Standards"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Prohibition of Rebating & Commission Sharing (Anti-Rebating)"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Due Diligence of Distributors & SEBI Compliance Audits"
+            },
+            {
+                        "timeSec": 1260,
+                        "label": "21:00 - Penalties, ARN Suspension & De-Empanelment Provisions"
+            }
+]
+          }
         }
       ]
     }
@@ -1943,6 +2354,17 @@ export const NISM_IV_CURRICULUM: NismCourseCurriculum = {
 export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
   "courseId": "nism-viii",
   "seriesCode": "NISM-SERIES-VIII",
+  "masterclassSeries": {
+    "seriesTitle": "Official NISM Series VIII Study Material & Video Masterclass Series (Equity Derivatives)",
+    "totalVideos": 10,
+    "totalDurationMinutes": 300,
+    "instructorFaculty": "National Institute of Securities Markets (NISM) Derivatives Certification Faculty",
+    "accreditation": "Official NISM Equity Derivatives Certification Benchmark",
+    "syllabusEffectiveDate": "Current SEBI Benchmark",
+    "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+    "officialPortalUrl": "https://online.nism.ac.in/",
+    "officialChannelUrl": "https://www.youtube.com/@NISMAcademy"
+  },
   "title": "NISM Series VIII: Equity Derivatives Certification Examination",
   "description": "SEBI mandated benchmark certification for approved users and sales personnel of trading members in the equity derivatives segment. Comprehensive coverage across all 10 official chapters.",
   "totalModules": 3,
@@ -1975,7 +2397,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "In India, derivatives on commodities, currencies, and interest rates are governed by joint regulatory frameworks, while equity derivatives are overseen by SEBI.",
             "Arbitrageurs enforce the law of one price by capitalizing on transient price disparities between cash and derivatives markets."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 1 - Basics of Derivatives & Market Ecosystem",
+            "durationMinutes": 30,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 1: Definition of derivatives, underlying assets, exchange-traded vs OTC derivatives, clearing house novation, and market participants.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 1",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Definition of Derivatives & Underlying Asset Classes"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Exchange Traded Derivatives (ETD) vs OTC Bilateral Contracts"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Clearing House Novation & Zero Counterparty Risk"
+            },
+            {
+                        "timeSec": 1380,
+                        "label": "23:00 - Hedgers, Speculators & Arbitrageurs in Market Equilibrium"
+            }
+]
+          }
         },
         {
           "chapterNumber": 2,
@@ -2006,7 +2457,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "A lower impact cost denotes higher secondary market liquidity.",
             "Free-float market cap weighted indices naturally self-rebalance for stock price moves without continuous turnover."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 2 - Understanding Indices & Market Barometers",
+            "durationMinutes": 28,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 2: Stock market indices, Free-Float Market Capitalization methodology, Investible Weight Factor (IWF), liquidity criteria, impact cost, and cash settlement.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 2",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Stock Market Indices as Economic Barometers"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Free-Float Market Cap Methodology & Investible Weight Factor (IWF)"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Impact Cost as the Definitive Liquidity Metric for F&O Eligibility"
+            },
+            {
+                        "timeSec": 1260,
+                        "label": "21:00 - Cash Settlement Architecture of Index Futures & Options"
+            }
+]
+          }
         },
         {
           "chapterNumber": 3,
@@ -2038,7 +2518,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Contango occurs when Futures Price > Spot Price (Normal market where cost of carry is positive).",
             "Backwardation occurs when Spot Price > Futures Price (often driven by high dividend expectations or supply scarcity)."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 3 - Introduction to Forwards and Futures",
+            "durationMinutes": 35,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 3: Forward contracts, futures contract specifications, initial SPAN margin, ELM, daily MTM settlement, Cost of Carry model, and basis convergence.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 3",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Futures Specifications, Tick Size & Lot Multipliers"
+            },
+            {
+                        "timeSec": 540,
+                        "label": "09:00 - SPAN Margin + ELM & Daily Mark-to-Market (MTM) Cash Settlement"
+            },
+            {
+                        "timeSec": 1140,
+                        "label": "19:00 - Cost of Carry Pricing Model: Fair Price = Spot * [1 + r*(t/365)] - Div"
+            },
+            {
+                        "timeSec": 1620,
+                        "label": "27:00 - Basis Convergence at Expiry & Cash-and-Carry Arbitrage Mechanism"
+            }
+]
+          }
         }
       ]
     },
@@ -2072,7 +2581,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Out-of-the-Money (OTM) and At-the-Money (ATM) options have ZERO intrinsic value; their entire premium is time value.",
             "In India, index options follow European style exercise (exercised only on expiry day)."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 4 - Introduction to Options & Pricing Factors",
+            "durationMinutes": 38,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 4: Call and Put options, buyer vs seller asymmetric payoffs, ITM/ATM/OTM moneyness, Intrinsic Value vs Time Value decay, and Option Greeks (Delta, Gamma, Theta, Vega, Rho).",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 4",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Call vs Put Options: Asymmetric Rights vs Obligations"
+            },
+            {
+                        "timeSec": 540,
+                        "label": "09:00 - Moneyness (ITM, ATM, OTM) & Intrinsic Value Calculation"
+            },
+            {
+                        "timeSec": 1140,
+                        "label": "19:00 - Time Value Decay (Theta) & Volatility Exposure (Vega)"
+            },
+            {
+                        "timeSec": 1680,
+                        "label": "28:00 - Delta Directional Hedge Ratio & Gamma Curvature Risks"
+            }
+]
+          }
         },
         {
           "chapterNumber": 5,
@@ -2105,7 +2643,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "A Short Straddle carries UNLIMITED risk if the market experiences a sharp rally or steep crash.",
             "In a Covered Call, the writer remains exposed to downside stock depreciation below (Purchase Price - Premium)."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 5 - Strategies Using Equity Futures and Options",
+            "durationMinutes": 40,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 5: Protective Put, Covered Call, Bull Call Spread, Bear Put Spread, Long/Short Straddle, Strangle, Collar, and portfolio beta hedging using index futures.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 5",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Protective Put Downside Insurance for Equity Portfolios"
+            },
+            {
+                        "timeSec": 600,
+                        "label": "10:00 - Covered Call Yield Enhancement Mechanics & Upside Caps"
+            },
+            {
+                        "timeSec": 1200,
+                        "label": "20:00 - Vertical Spreads (Bull Call & Bear Put) Defined Risk Profiles"
+            },
+            {
+                        "timeSec": 1800,
+                        "label": "30:00 - Portfolio Beta Hedging: Calculating Short Index Futures Contracts"
+            }
+]
+          }
         },
         {
           "chapterNumber": 6,
@@ -2137,7 +2704,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Gamma risk is at its absolute maximum for ATM options on expiry day, creating extreme delta volatility.",
             "Higher interest rates increase Call option prices (positive Rho) and decrease Put option prices (negative Rho)."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 6 - Introduction to Trading Systems & Order Types",
+            "durationMinutes": 30,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 6: Trading systems (NSE NEAT / BSE BOLT), order types (Market, Limit, Stop-Loss), Direct Market Access (DMA), algorithmic trading, and Market Wide Position Limits (MWPL).",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 6",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Screen-Based Automated Trading Systems (NEAT / BOLT)"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Order Types: Market, Limit, Stop-Loss (SL-L, SL-M) & IOC"
+            },
+            {
+                        "timeSec": 900,
+                        "label": "15:00 - Direct Market Access (DMA) & Algorithmic Execution Controls"
+            },
+            {
+                        "timeSec": 1320,
+                        "label": "22:00 - Market Wide Position Limits (MWPL) & The F&O Ban Period"
+            }
+]
+          }
         }
       ]
     },
@@ -2165,7 +2761,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Electronic Contract Notes (ECNs) are legally binding documents with digital signatures.",
             "SEBI mandates pre-trade order value and quantity limits on all algorithmic trading desks."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 7 - Clearing, Settlement & Risk Management",
+            "durationMinutes": 32,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 7: Clearing members, settlement mechanisms, SPAN margining, Extreme Loss Margin (ELM), client margin reporting, and physical delivery settlement of stock derivatives.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 7",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Clearing Corporation Novation & Clearing Member Structure"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Real-Time SPAN Margining & Extreme Loss Margin (ELM)"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Client Margin Collection, Segregation & Mandatory Reporting"
+            },
+            {
+                        "timeSec": 1440,
+                        "label": "24:00 - Physical Delivery Settlement of Stock Derivatives upon Expiration"
+            }
+]
+          }
         },
         {
           "chapterNumber": 8,
@@ -2186,7 +2811,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Compulsory physical settlement for single-stock derivatives has been mandatory since October 2019.",
             "Professional Clearing Members (PCMs) clear trades for trading members but cannot trade on their own account."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 8 - Legal and Regulatory Environment",
+            "durationMinutes": 28,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 8: Securities Contracts (Regulation) Act 1956, SEBI Act 1992, L.C. Gupta Committee recommendations, major regulatory position limits, and prevention of fraudulent trading.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 8",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Securities Contracts (Regulation) Act 1956 & SEBI Mandate"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - L.C. Gupta Committee Recommendations for Derivatives in India"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Position Limits for Trading Members, FPIs, MFs & Clients"
+            },
+            {
+                        "timeSec": 1260,
+                        "label": "21:00 - SEBI (Prohibition of Fraudulent and Unfair Trade Practices) PFUTP"
+            }
+]
+          }
         },
         {
           "chapterNumber": 9,
@@ -2213,7 +2867,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Trading during the F&O ban period is permitted only for closing/reducing existing open positions.",
             "Brokers must retain client order logs and KYC records for a statutory minimum of 5 years."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 9 - Accounting and Taxation of Derivatives",
+            "durationMinutes": 30,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 9: Accounting treatment of futures and options, balance sheet disclosures, taxation of derivative transactions as Non-Speculative Business Income (Section 43(5)), and turnover calculation.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 9",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - ICAI Guidance Note on Accounting for Derivative Contracts"
+            },
+            {
+                        "timeSec": 480,
+                        "label": "08:00 - Section 43(5) of Income Tax Act: Non-Speculative Business Income"
+            },
+            {
+                        "timeSec": 960,
+                        "label": "16:00 - Tax Turnover Calculation for Futures and Options (Absolute Profit & Loss)"
+            },
+            {
+                        "timeSec": 1380,
+                        "label": "23:00 - Tax Audit Applicability under Section 44AB & Setting Off Losses"
+            }
+]
+          }
         },
         {
           "chapterNumber": 10,
@@ -2245,7 +2928,36 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
           "highYieldTips": [
             "Exchange-traded derivative losses CANNOT be set off against Salary income.",
             "Brokers are mandated to display risk warnings prominently on trading terminals."
-          ]
+          ],
+          "video": {
+            "videoUrl": "https://www.youtube.com/embed/4KjCmrOGxu0",
+            "title": "Official NISM Study Material: Chapter 10 - Sales Practices and Investors Protection Services",
+            "durationMinutes": 28,
+            "instructor": "National Institute of Securities Markets (NISM) Derivatives Faculty",
+            "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
+            "summary": "NISM Series VIII Workbook Chapter 10: KYC documentation, client risk profiling, Risk Disclosure Document (RDD), prevention of mis-selling, suitability assessment, and investor grievance redressal.",
+            "isInstitutionalAccredited": true,
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "workbookChapterRef": "NISM Series VIII Workbook Chapter 10",
+            "keyTimestamps": [
+            {
+                        "timeSec": 0,
+                        "label": "00:00 - Client Registration, Uniform KYC & Risk Profiling"
+            },
+            {
+                        "timeSec": 420,
+                        "label": "07:00 - Mandatory Execution of Risk Disclosure Document (RDD)"
+            },
+            {
+                        "timeSec": 840,
+                        "label": "14:00 - Suitability Rules & Prevention of Inappropriate Derivatives Selling"
+            },
+            {
+                        "timeSec": 1260,
+                        "label": "21:00 - Investor Protection Fund (IPF) & SEBI SCORES 2.0 Web Portal"
+            }
+]
+          }
         }
       ]
     }

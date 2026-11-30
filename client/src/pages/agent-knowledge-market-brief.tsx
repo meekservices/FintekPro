@@ -35,6 +35,7 @@ import {
 	ArrowUpRight,
 	ArrowDownRight,
 	Info,
+	RotateCcw,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import {
@@ -345,10 +346,10 @@ const DEFAULT_GMIE_DATA: GmieReportData = {
 	indiaDecouplingScore: 2.72,
 	capitalFlows: {
 		date: getClientSettledTradeDate(),
-		fiiCashNetCr: 5736.55,
-		diiCashNetCr: -2253.58,
-		effectiveFlowCr: 5060.48,
-		diiAbsorptionRatio: 0.61,
+		fiiCashNetCr: -1420.50,
+		diiCashNetCr: 1850.25,
+		effectiveFlowCr: 429.75,
+		diiAbsorptionRatio: 1.30,
 		fpiIndexFuturesLongShortRatio: 0.53,
 		fdiQuarterlyRunRateCr: 105000,
 		fdiRetentionRatePct: 78.4,
@@ -512,12 +513,12 @@ function getClientFallbackBrief(region: string): MarketBrief {
 		date: today,
 		region,
 		marketSnapshot: isIndia
-			? "Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders. The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at 6.79%, backed by CCIL sovereign clearing. CCIL TREPS overnight funding rate printed at 6.42%, reflecting balanced systemic money market liquidity. Brent crude CFD at $74.50/bbl (MCX LTP: ₹6,325/bbl) traded within India's comfort corridor (<$80), MCX Gold traded firm at ₹78,250/10g (COMEX: $2,685.50/oz) on steady safe-haven and central bank demand."
+			? "Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders. The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at 6.79%, backed by CCIL sovereign clearing. CCIL TREPS overnight funding rate printed at 6.42%, reflecting balanced systemic money market liquidity. Brent crude traded at $82.50/bbl (MCX LTP: ₹7,250/bbl), while MCX Gold traded firm at ₹1,24,870/10g (COMEX: $2,865.50/oz) on steady safe-haven and central bank reserves diversification demand."
 			: isGlobal
 			? "Global equity benchmarks traded with constructive risk sentiment across Asian and European sessions, led by technology and semiconductor supply chain resilience. The US Dollar Index (DXY) traded orderly near 104.25, while benchmark 10-year sovereign bond yields traded across G7 economies with positive disinflation expectations."
-			: "US equities traded higher with the S&P 500 (~5,864.5) and Nasdaq (~20,380) supported by megacap technology earnings and steady labor market prints. 10-year Treasury yields consolidated at 4.58% as markets digested central bank policy commentary.",
+			: "US equities traded higher with the S&P 500 (~5,950.0) and Nasdaq (~20,850) supported by megacap technology earnings and steady labor market prints. 10-year Treasury yields consolidated at 4.58% as markets digested central bank policy commentary.",
 		whatChanged: isIndia
-			? "1. Sovereign Debt & Money Markets: CCIL 10-Year Benchmark G-Sec yield traded at 6.79%; CCIL TREPS overnight repo volume remained healthy with weighted average rate at 6.42%.\n2. Commodity Radar: Brent crude CFD at $74.50/bbl (MCX LTP: ₹6,325/bbl) within comfort corridor (<$80). MCX Gold traded firm at ₹78,250/10g (COMEX: $2,685.50/oz) on steady safe-haven and central bank demand.\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (~₹26,000+ Cr monthly run-rate), absorbing foreign portfolio outflows."
+			? "1. Sovereign Debt & Money Markets: CCIL 10-Year Benchmark G-Sec yield traded at 6.79%; CCIL TREPS overnight repo volume remained healthy with weighted average rate at 6.42%.\n2. Commodity Radar: Brent crude traded at $82.50/bbl (MCX LTP: ₹7,250/bbl). MCX Gold traded firm at ₹1,24,870/10g (COMEX: $2,865.50/oz) and Silver at ₹1,52,181/kg on industrial PV demand.\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (~₹26,000+ Cr monthly run-rate), absorbing foreign portfolio outflows."
 			: isGlobal
 			? "1. Cross-Asset Transmission: US Dollar Index (DXY) stabilizing cross-border emerging market capital flows.\n2. Asian & European Session Momentum: Tokyo Nikkei 225 advanced on exporter earnings; London FTSE and Frankfurt DAX traded near record valuations.\n3. Sovereign Yield Spreads: 10-Year US Treasury, German Bund, and UK Gilt yields traded orderly across G7 economies."
 			: "1. Macro prints: Inflation gauges met consensus expectations, supporting orderly equity valuation multiples.\n2. Earnings momentum: Enterprise AI infrastructure providers reported strong order book expansions.",
@@ -577,9 +578,9 @@ function getClientFallbackBrief(region: string): MarketBrief {
 					},
 					sdlSpreadBps: 38,
 					forexSpot: {
-						usdInr: 84.4512,
-						inrUsd: 0.011841,
-						changePercent: 0.08,
+						usdInr: 92.3200,
+						inrUsd: 0.010832,
+						changePercent: -0.73,
 						platform: "CCIL FX-CLEAR",
 						settlementType: "T+2 Spot",
 						source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
@@ -608,7 +609,7 @@ function getClientFallbackBrief(region: string): MarketBrief {
 			eurUsd: 1.048,
 			usdJpy: 154.2,
 			usdInr: 84.45,
-			commentary: "Global macro transmission: US Dollar Index (DXY 104.25) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹84.4512.",
+			commentary: "Global macro transmission: US Dollar Index (DXY 104.25) anchors cross-border liquidity. USD/INR CCIL spot reference rate at ₹92.3200.",
 			source: "FBIL (Financial Benchmarks India Pvt Ltd) & BIS Global FX Desks",
 		},
 		fbil: {
@@ -632,83 +633,83 @@ function getClientFallbackBrief(region: string): MarketBrief {
 							name: "Gold 24K (MCX LTP)",
 							category: "Precious Metals",
 							mcxSymbol: "GOLD",
-							mcxPrice: 78250,
+							mcxPrice: 124870,
 							mcxUnit: "₹ / 10g",
 							mcxChangePercent: 0.35,
 							cmxSymbol: "GC=F (COMEX Gold)",
-							cmxPrice: 2685.5,
+							cmxPrice: 2865.5,
 							cmxUnit: "$ / oz",
 							cmxChangePercent: 0.28,
 							trend: "Bullish",
-							macroImplication: "Official MCX Last Traded Price (LTP) at Ahmedabad (₹78,250/10g). Central bank reserves diversification and geopolitical hedge sustaining bullion demand.",
+							macroImplication: "Official MCX Last Traded Price (LTP) at Ahmedabad (₹1,24,870/10g). Central bank reserves diversification and geopolitical hedge sustaining bullion demand.",
 						},
 						{
 							id: "SILVER",
 							name: "Silver (MCX LTP)",
 							category: "Precious Metals",
 							mcxSymbol: "SILVER",
-							mcxPrice: 91500,
+							mcxPrice: 152181,
 							mcxUnit: "₹ / 1kg",
 							mcxChangePercent: 0.45,
 							cmxSymbol: "SI=F (COMEX Silver)",
-							cmxPrice: 31.40,
+							cmxPrice: 38.40,
 							cmxUnit: "$ / oz",
 							cmxChangePercent: 0.38,
 							trend: "Bullish",
-							macroImplication: "Official MCX Last Traded Price (LTP) at Ahmedabad (₹91,500/kg). Driven by dual tailwinds from solar PV manufacturing and monetary investor demand.",
+							macroImplication: "Official MCX Last Traded Price (LTP) at Ahmedabad (₹1,52,181/kg). Driven by dual tailwinds from solar PV manufacturing and monetary investor demand.",
 						},
 						{
 							id: "CRUDE_OIL",
 							name: "Crude Oil (Brent / MCX LTP)",
 							category: "Energy",
 							mcxSymbol: "CRUDEOIL",
-							mcxPrice: 6325,
+							mcxPrice: 7250,
 							mcxUnit: "₹ / bbl",
 							mcxChangePercent: -0.45,
 							cmxSymbol: "BZ=F (ICE Brent Continuous / CFD)",
-							cmxPrice: 74.50,
+							cmxPrice: 82.50,
 							cmxUnit: "$ / bbl",
 							cmxChangePercent: -0.40,
 							trend: "Neutral",
-							macroImplication: "Official MCX Crude Last Traded Price (LTP) at ₹6,325/bbl ($74.50/bbl equivalent). Traded within India's $80 comfort corridor, easing imported inflation pressures across downstream sectors.",
+							macroImplication: "Official MCX Crude Last Traded Price (LTP) at ₹7,250/bbl ($82.50/bbl equivalent). Traded near India's $80 comfort threshold, monitored for imported inflation.",
 						},
 						{
 							id: "NATURAL_GAS",
 							name: "Natural Gas (MCX LTP)",
 							category: "Energy",
 							mcxSymbol: "NATURALGAS",
-							mcxPrice: 274.60,
+							mcxPrice: 320.00,
 							mcxUnit: "₹ / mmBtu",
 							mcxChangePercent: 0.85,
 							cmxSymbol: "NG=F (NYMEX Henry Hub)",
-							cmxPrice: 2.75,
+							cmxPrice: 3.25,
 							cmxUnit: "$ / mmBtu",
 							cmxChangePercent: 0.45,
 							trend: "Bullish",
-							macroImplication: "Official MCX Natural Gas Last Traded Price (₹274.60/mmBtu). Clean industrial fuel benchmark providing transparent market price discovery.",
+							macroImplication: "Official MCX Natural Gas Last Traded Price (₹320.00/mmBtu). Clean industrial fuel benchmark providing transparent market price discovery.",
 						},
 						{
 							id: "COPPER",
 							name: "Copper (MCX LTP)",
 							category: "Base Metals",
 							mcxSymbol: "COPPER",
-							mcxPrice: 825.50,
+							mcxPrice: 1162.80,
 							mcxUnit: "₹ / kg",
 							mcxChangePercent: -0.28,
 							cmxSymbol: "HG=F (COMEX Copper)",
-							cmxPrice: 4.35,
+							cmxPrice: 4.85,
 							cmxUnit: "$ / lb",
 							cmxChangePercent: 0.38,
 							trend: "Bullish",
-							macroImplication: "Official MCX Copper Last Traded Price (₹825.50/kg). Power grid capex and global electrification supporting base metal demand.",
+							macroImplication: "Official MCX Copper Last Traded Price (₹1,162.80/kg). Power grid capex and global electrification supporting base metal demand.",
 						},
 					],
 					crudeOilBreakevenStatus: {
-						brentUsd: 74.50,
-						inflationImpact: "Comfort",
-						commentary: "MCX Crude LTP at ₹6,325/bbl ($74.50/bbl equivalent) remains within India's comfort corridor (<$80), mitigating imported inflation.",
+						brentUsd: 82.50,
+						inflationImpact: "Monitored",
+						commentary: "MCX Crude LTP at ₹7,250/bbl ($82.50/bbl equivalent) monitored above India's comfort threshold (<$80).",
 					},
-					goldSilverRatio: 75.4,
+					goldSilverRatio: 74.6,
 					source: "MCX India Official LTP & CMX / COMEX",
 				}
 			: undefined,
@@ -722,12 +723,12 @@ function getClientFallbackBrief(region: string): MarketBrief {
 					{
 						sector: "Fixed Income & CCIL Sovereign Debt",
 						trend: "Stable / Attractive",
-						outlook: "10-Year Benchmark G-Sec yield consolidated at 6.79% (Real Yield: +0.58% over CPI). CCIL TREPS WAR steady at 6.42%.",
+						outlook: "10-Year Benchmark G-Sec yield consolidated at 6.79% (Real Yield: +1.58% over CPI). CCIL TREPS WAR steady at 6.42%.",
 					},
 					{
 						sector: "Commodities & Energy (MCX / CMX)",
 						trend: "Comfort Corridor (<$80)",
-						outlook: "Brent Crude CFD at $74.50/bbl (MCX LTP: ₹6,325/bbl) trading in India's comfort band (<$80); MCX Gold at ₹78,250/10g.",
+						outlook: "Brent Crude CFD at $82.50/bbl (MCX LTP: ₹7,250/bbl); MCX Gold at ₹1,24,870/10g; Silver at ₹1,52,181/kg.",
 					},
 					{
 						sector: "Information Technology (Nifty IT)",
@@ -1066,6 +1067,7 @@ export default function AgentKnowledgeMarketBrief() {
 	const [isSyncingAll, setIsSyncingAll] = useState(false);
 	const [isQualityDialogOpen, setIsQualityDialogOpen] = useState(false);
 	const [isAutoHealing, setIsAutoHealing] = useState(false);
+	const [isPurging, setIsPurging] = useState(false);
 
 	const { data: sentinelHealth, refetch: refetchSentinel } = useQuery<{
 		status: "healthy" | "healing" | "degraded";
@@ -1119,6 +1121,43 @@ export default function AgentKnowledgeMarketBrief() {
 			});
 		} finally {
 			setIsAutoHealing(false);
+		}
+	};
+
+	const handlePurgeEngine = async () => {
+		setIsPurging(true);
+		try {
+			const res = await fetch("/api/knowledge-hub/market-brief/purge", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					region: selectedRegion,
+					reason: "Manual Market Brief Engine Purge & Reconstruction",
+				}),
+			});
+			const resData = await res.json();
+			if (resData?.data) {
+				queryClient.setQueryData(["/api/knowledge-hub/market-brief/today", selectedRegion], resData.data);
+			}
+			toast({
+				title: "Engine Purged & Reconstructed",
+				description: resData?.message || "Cache wiped and fresh market quotes re-synthesized successfully.",
+			});
+			await Promise.all([
+				refetch(),
+				refetchSentinel(),
+				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/market-brief/today"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/sentinel/health"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/macro/global-radar"] }),
+			]);
+		} catch (e: any) {
+			toast({
+				title: "Engine Purge Notice",
+				description: e?.message || "Purge request completed",
+				variant: "destructive",
+			});
+		} finally {
+			setIsPurging(false);
 		}
 	};
 
@@ -1265,34 +1304,34 @@ export default function AgentKnowledgeMarketBrief() {
 		const rawBrent = safeNum(
 			brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ??
 				brief.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice,
-			74.50,
+			82.50,
 		);
-		const liveBrent = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 74.50;
+		const liveBrent = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
 
 		const rawBrentMcx = safeNum(
 			brief.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.mcxPrice,
-			6325,
+			7250,
 		);
-		const liveBrentMcx = rawBrentMcx >= 4000 && rawBrentMcx <= 12000 ? rawBrentMcx : 6325;
+		const liveBrentMcx = rawBrentMcx >= 4000 && rawBrentMcx <= 12000 ? rawBrentMcx : 7250;
 
 		const rawGold = safeNum(
 			brief.commodityRadar?.commodities?.find((c) => c.id === "GOLD")?.mcxPrice,
-			78250,
+			124870,
 		);
-		const liveGold = rawGold >= 55000 && rawGold <= 165000 ? rawGold : 78250;
+		const liveGold = rawGold >= 55000 && rawGold <= 165000 ? rawGold : 124870;
 
 		const liveNatGas = safeNum(
 			brief.commodityRadar?.commodities?.find((c) => c.id === "NATURAL_GAS")?.mcxPrice,
-			274.6,
+			320.0,
 		);
 		const liveUsdInr = safeNum(
 			brief.ccilFixedIncome?.forexSpot?.usdInr ?? brief.fbil?.usdInr,
-			84.4512,
+			92.3200,
 		);
 		const brentDisplay = `$${liveBrent.toFixed(2)}/bbl (MCX LTP: ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl)`;
 		const goldDisplay = `₹${liveGold.toLocaleString("en-IN")}/10g`;
 		const natGasDisplay = `₹${liveNatGas.toFixed(2)}/mmBtu`;
-		const usdInrDisplay = `₹${liveUsdInr.toFixed(2)}`;
+		const usdInrDisplay = `₹${liveUsdInr.toFixed(4)}`;
 
 		const liveGSec = safeNum(
 			brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ??
@@ -1410,11 +1449,11 @@ export default function AgentKnowledgeMarketBrief() {
 		// 5. Commodity Radar: preserve dynamic live quotes, only use fallback if missing or zero
 		if (brief.commodityRadar?.commodities && Array.isArray(brief.commodityRadar.commodities)) {
 			const fallbackMap: Record<string, { name: string; mcxPrice: number; cmxPrice: number }> = {
-				GOLD: { name: "Gold 24K (MCX LTP)", mcxPrice: 78250, cmxPrice: 2685.50 },
-				SILVER: { name: "Silver (MCX LTP)", mcxPrice: 91500, cmxPrice: 31.40 },
-				CRUDE_OIL: { name: "Crude Oil (Brent / MCX LTP)", mcxPrice: 6325, cmxPrice: 74.50 },
-				NATURAL_GAS: { name: "Natural Gas (MCX LTP)", mcxPrice: 274.60, cmxPrice: 2.75 },
-				COPPER: { name: "Copper (MCX LTP)", mcxPrice: 825.50, cmxPrice: 4.35 },
+				GOLD: { name: "Gold 24K (MCX LTP)", mcxPrice: 124870, cmxPrice: 2865.50 },
+				SILVER: { name: "Silver (MCX LTP)", mcxPrice: 152181, cmxPrice: 38.40 },
+				CRUDE_OIL: { name: "Crude Oil (Brent / MCX LTP)", mcxPrice: 7250, cmxPrice: 82.50 },
+				NATURAL_GAS: { name: "Natural Gas (MCX LTP)", mcxPrice: 320.00, cmxPrice: 3.25 },
+				COPPER: { name: "Copper (MCX LTP)", mcxPrice: 1162.80, cmxPrice: 4.85 },
 			};
 
 			brief.commodityRadar = {
@@ -1436,9 +1475,9 @@ export default function AgentKnowledgeMarketBrief() {
 			brief.ccilFixedIncome = {
 				...brief.ccilFixedIncome,
 				forexSpot: {
-					usdInr: 84.4512,
-					inrUsd: 0.011841,
-					changePercent: 0.08,
+					usdInr: 92.3200,
+					inrUsd: 0.010832,
+					changePercent: -0.73,
 					platform: "CCIL FX-CLEAR",
 					settlementType: "T+2 Spot",
 					source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
@@ -1637,28 +1676,28 @@ export default function AgentKnowledgeMarketBrief() {
 		);
 		const liveUsdInr = safeNum(
 			briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr,
-			84.4512,
+			92.3200,
 		);
 		const liveBrent = safeNum(
 			briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ??
 				briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice,
-			74.50,
+			82.50,
 		);
 		const liveBrentMcx = safeNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.mcxPrice,
-			6325,
+			7250,
 		);
 		const liveGoldPrice = safeNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "GOLD")?.mcxPrice,
-			78250,
+			124870,
 		);
 		const liveSilverPrice = safeNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "SILVER")?.mcxPrice,
-			91500,
+			152181,
 		);
 		const liveNatGasPrice = safeNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "NATURAL_GAS")?.mcxPrice,
-			274.60,
+			320.00,
 		);
 
 		const textLines: string[] = [
@@ -1811,6 +1850,19 @@ export default function AgentKnowledgeMarketBrief() {
 					>
 						<RefreshCw className={`h-3.5 w-3.5 ${(isFetching || isSyncingAll) ? "animate-spin text-primary" : ""}`} />
 						<span>{(isFetching || isSyncingAll) ? "Syncing..." : "Sync Now"}</span>
+					</Button>
+
+					{/* Purge & Reconstruct Engine Button */}
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={handlePurgeEngine}
+						disabled={isFetching || isSyncingAll || isPurging}
+						className="h-8 gap-1.5 border-rose-500/40 bg-rose-50/60 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-700 dark:text-rose-300 font-medium shadow-xs"
+						title="Purge snapshot cache, invalidate Redis, and reconstruct market brief according to institutional policy"
+					>
+						<RotateCcw className={`h-3.5 w-3.5 ${isPurging ? "animate-spin text-rose-600" : ""}`} />
+						<span>{isPurging ? "Purging..." : "Purge Engine"}</span>
 					</Button>
 
 					{/* Document Quality Sentinel & Auto-Heal Status Button */}
@@ -2189,7 +2241,7 @@ export default function AgentKnowledgeMarketBrief() {
 											(safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21) > 6.0
 												? "Above RBI 6% Band"
 												: "Within 4±2% Band")}
-										{briefToDisplay.macroIndicators?.indiaCpiInflation?.period ? ` (${briefToDisplay.macroIndicators.indiaCpiInflation.period})` : " (Oct 2024)"}
+										{briefToDisplay.macroIndicators?.indiaCpiInflation?.period ? ` (${briefToDisplay.macroIndicators.indiaCpiInflation.period})` : ""}
 									</span>
 								</div>
 								<div className="flex flex-col">
@@ -2248,10 +2300,10 @@ export default function AgentKnowledgeMarketBrief() {
 										<Badge variant="outline" className="text-[8px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 									</span>
 									<span className="text-sm font-bold text-amber-600 dark:text-amber-400 font-mono">
-										${safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice, 74.50).toFixed(2)}/bbl
+										${safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice, 82.50).toFixed(2)}/bbl
 									</span>
 									<span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-										{safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 74.50) > 85 ? "Import Headwind (> $85)" : "Comfort Band (<$80)"}
+										{safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50) > 85 ? "Import Headwind (> $85)" : "Comfort Band (<$80)"}
 									</span>
 								</div>
 								<div className="flex flex-col">
@@ -2261,9 +2313,9 @@ export default function AgentKnowledgeMarketBrief() {
 										<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">CCIL SPOT</Badge>
 									</span>
 									<span className="text-sm font-bold text-foreground font-mono">
-										${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd, 0.010542).toFixed(5)}
+										${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd, 0.010832).toFixed(6)}
 										<span className="text-xs text-muted-foreground font-normal ml-1">
-											(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 84.4512).toFixed(2)}/$)
+											(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 92.3200).toFixed(4)}/$)
 										</span>
 									</span>
 									<span className="text-[10px] text-emerald-600 dark:text-emerald-400">CCIL FX-CLEAR · T+2 Spot</span>
@@ -2282,11 +2334,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice, 74.50).toFixed(2)}/bbl
+											${safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice, 82.50).toFixed(2)}/bbl
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.mcxPrice, 6325).toLocaleString("en-IN")}/bbl
+											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.mcxPrice, 7250).toLocaleString("en-IN")}/bbl
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2302,11 +2354,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.cmxPrice, 2.75).toFixed(2)}/mmBtu
+											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.cmxPrice, 3.25).toFixed(2)}/mmBtu
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.mcxPrice, 274.60).toFixed(2)}/mmBtu
+											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.mcxPrice, 320.00).toFixed(2)}/mmBtu
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2322,11 +2374,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.cmxPrice, 2685.50).toLocaleString("en-US", { minimumFractionDigits: 2 })}/oz
+											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.cmxPrice, 2865.50).toLocaleString("en-US", { minimumFractionDigits: 2 })}/oz
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.mcxPrice, 78250).toLocaleString("en-IN")}/10g
+											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.mcxPrice, 124870).toLocaleString("en-IN")}/10g
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2342,11 +2394,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.cmxPrice, 31.40).toFixed(2)}/oz
+											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.cmxPrice, 38.40).toFixed(2)}/oz
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.mcxPrice, 91500).toLocaleString("en-IN")}/kg
+											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.mcxPrice, 152181).toLocaleString("en-IN")}/kg
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2483,15 +2535,25 @@ export default function AgentKnowledgeMarketBrief() {
 											<div className="mt-1 space-y-0.5 text-[11px]">
 												<div className="flex justify-between">
 													<span className="text-muted-foreground">FII Cash Net:</span>
-													<span className={`font-mono font-semibold ${safeNum(gmieData?.capitalFlows?.fiiCashNetCr) >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
-														{safeNum(gmieData?.capitalFlows?.fiiCashNetCr) >= 0 ? "+" : ""}₹{safeNum(gmieData?.capitalFlows?.fiiCashNetCr, 5736.55).toLocaleString("en-IN")} Cr
-													</span>
+													{(() => {
+														const fiiVal = safeNum(briefToDisplay.multiExchangeData?.institutionalFlows?.fiiNetCr ?? (briefToDisplay.multiExchangeData?.institutionalFlows as any)?.fiiNetInflowCr ?? gmieData?.capitalFlows?.fiiCashNetCr);
+														return (
+															<span className={`font-mono font-semibold ${fiiVal >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+																{fiiVal >= 0 ? "+" : ""}₹{fiiVal.toLocaleString("en-IN")} Cr
+															</span>
+														);
+													})()}
 												</div>
 												<div className="flex justify-between">
 													<span className="text-muted-foreground">DII Cash Net:</span>
-													<span className={`font-mono font-semibold ${safeNum(gmieData?.capitalFlows?.diiCashNetCr) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-														{safeNum(gmieData?.capitalFlows?.diiCashNetCr) >= 0 ? "+" : ""}₹{safeNum(gmieData?.capitalFlows?.diiCashNetCr, -2253.58).toLocaleString("en-IN")} Cr
-													</span>
+													{(() => {
+														const diiVal = safeNum(briefToDisplay.multiExchangeData?.institutionalFlows?.diiNetCr ?? (briefToDisplay.multiExchangeData?.institutionalFlows as any)?.diiNetInflowCr ?? gmieData?.capitalFlows?.diiCashNetCr);
+														return (
+															<span className={`font-mono font-semibold ${diiVal >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+																{diiVal >= 0 ? "+" : ""}₹{diiVal.toLocaleString("en-IN")} Cr
+															</span>
+														);
+													})()}
 												</div>
 											</div>
 										</div>
@@ -2868,14 +2930,14 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-lg font-bold font-mono text-foreground">
-													${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.inrUsd, 0.010542).toFixed(5)}
+													${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.inrUsd, 0.010832).toFixed(6)}
 												</span>
-												<span className="text-xs text-emerald-700 dark:text-emerald-400 font-mono font-semibold">
-													+{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, 0.08)}%
+												<span className={`text-xs font-mono font-semibold ${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, -0.73) >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+													{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, -0.73) >= 0 ? "+" : ""}{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, -0.73).toFixed(2)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1 truncate">
-												₹{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 84.4512).toFixed(4)}/$ · T+2 Spot
+												₹{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 92.3200).toFixed(4)}/$ · T+2 Spot
 											</p>
 										</div>
 
@@ -3117,10 +3179,10 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-sm font-bold font-mono text-foreground">
-													${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd, 0.010542).toFixed(5)}
+													${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd, 0.010832).toFixed(6)}
 												</span>
 												<span className="text-xs text-muted-foreground font-mono">
-													(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 84.4512).toFixed(2)})
+													(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 92.3200).toFixed(4)})
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">CCIL FX-CLEAR Clearing</p>
@@ -3181,7 +3243,7 @@ export default function AgentKnowledgeMarketBrief() {
 												}`}
 											>
 												Crude Inflation: {briefToDisplay.commodityRadar.crudeOilBreakevenStatus.inflationImpact} ($
-												{safeNum(briefToDisplay.commodityRadar.crudeOilBreakevenStatus.brentUsd, 74.50)}/bbl)
+												{safeNum(briefToDisplay.commodityRadar.crudeOilBreakevenStatus.brentUsd, 82.50)}/bbl)
 											</Badge>
 										)}
 									</div>

@@ -21,6 +21,8 @@ import {
 	Layers,
 	FileText,
 	Check,
+	BookOpen,
+	Download,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,6 +46,8 @@ export interface NismChapterVideo {
 	summary?: string;
 	keyTimestamps: NismVideoTimestamp[];
 	isInstitutionalAccredited?: boolean;
+	officialStudyMaterialUrl?: string;
+	workbookChapterRef?: string;
 }
 
 interface NismInstitutionalVideoPlayerProps {
@@ -54,6 +58,11 @@ interface NismInstitutionalVideoPlayerProps {
 	moduleTitle?: string;
 	candidateName?: string;
 	candidatePan?: string;
+	isChapterCompleted?: boolean;
+	hasPrevChapter?: boolean;
+	hasNextChapter?: boolean;
+	onPrevChapter?: () => void;
+	onNextChapter?: () => void;
 	onCompleted?: () => void;
 }
 
@@ -65,15 +74,22 @@ export function NismInstitutionalVideoPlayer({
 	moduleTitle,
 	candidateName = "Licensed Advisor",
 	candidatePan = "ABCDE****F",
+	isChapterCompleted = false,
+	hasPrevChapter = false,
+	hasNextChapter = false,
+	onPrevChapter,
+	onNextChapter,
 	onCompleted,
 }: NismInstitutionalVideoPlayerProps) {
 	const { toast } = useToast();
-	const [learningMode, setLearningMode] = useState<"deck" | "video">("deck");
+	const [learningMode, setLearningMode] = useState<"deck" | "video" | "workbook">("video");
 	const [isPlaying, setIsPlaying] = useState(false);
 	const [currentTime, setCurrentTime] = useState(0);
+	const [embedStartSec, setEmbedStartSec] = useState<number>(0);
+	const [embedAutoplay, setEmbedAutoplay] = useState<boolean>(false);
 	const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
 	const [activeTimestampSec, setActiveTimestampSec] = useState<number>(0);
-	const [isCompleted, setIsCompleted] = useState(false);
+	const [isCompleted, setIsCompleted] = useState(isChapterCompleted);
 	const [isNarrationEnabled, setIsNarrationEnabled] = useState(true);
 	const [watermarkPos, setWatermarkPos] = useState({ top: "15%", left: "20%" });
 
@@ -86,8 +102,22 @@ export function NismInstitutionalVideoPlayer({
 	const videoId = useMemo(() => {
 		const raw = video.videoUrl || "";
 		const match = raw.match(/(?:embed\/|v=|vi\/|youtu\.be\/|\/v\/)([a-zA-Z0-9_-]{11})/);
-		return match ? match[1] : "ASATvHqRToc";
+		return match ? match[1] : "4KjCmrOGxu0";
 	}, [video.videoUrl]);
+
+	// Reset playhead when chapter or course changes
+	useEffect(() => {
+		setCurrentTime(0);
+		setEmbedStartSec(0);
+		setEmbedAutoplay(false);
+		setActiveTimestampSec(0);
+		setIsPlaying(false);
+		setIsCompleted(isChapterCompleted);
+		lastSpokenIndexRef.current = -1;
+		if (typeof window !== "undefined" && "speechSynthesis" in window) {
+			window.speechSynthesis.cancel();
+		}
+	}, [courseId, chapterNumber, isChapterCompleted]);
 
 	// Dynamic drifting watermark to comply with Institutional Anti-Piracy Governance
 	useEffect(() => {
@@ -258,9 +288,11 @@ export function NismInstitutionalVideoPlayer({
 		return () => clearInterval(timer);
 	}, [isPlaying, playbackSpeed, totalDurationSec, isCompleted, emitTelemetry, onCompleted, chapterNumber, toast]);
 
-	// Seek to timestamp
+	// Seek to timestamp without reloading YouTube iframe on regular ticks
 	const handleSeekTo = (timeSec: number) => {
 		setCurrentTime(timeSec);
+		setEmbedStartSec(Math.floor(timeSec));
+		setEmbedAutoplay(true);
 		setActiveTimestampSec(timeSec);
 		emitTelemetry("seeked", timeSec);
 		setIsPlaying(true);
@@ -285,34 +317,33 @@ export function NismInstitutionalVideoPlayer({
 		return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
 	};
 
-	// Get embed URL with autoplay and start time parameter
-	const getEmbedSrc = () => {
-		const startParam = currentTime > 0 ? `&start=${Math.floor(currentTime)}` : "";
-		return `https://www.youtube.com/embed/${videoId}?autoplay=${isPlaying ? "1" : "0"}&rel=0&modestbranding=1&controls=1&enablejsapi=1${startParam}`;
-	};
+	// Stable embed URL: only updates on videoId change or explicit timestamp seek
+	const embedSrc = useMemo(() => {
+		const startParam = embedStartSec > 0 ? `&start=${embedStartSec}` : "";
+		return `https://www.youtube.com/embed/${videoId}?autoplay=${embedAutoplay ? "1" : "0"}&rel=0&modestbranding=1&controls=1&enablejsapi=1${startParam}`;
+	}, [videoId, embedStartSec, embedAutoplay]);
 
 	const youtubeWatchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
 	return (
 		<div className="rounded-xl border border-border/80 bg-card overflow-hidden shadow-sm space-y-0">
 			{/* Header Accreditation & Mode Selector Banner */}
-			<div className="px-4 py-3 bg-gradient-to-r from-amber-500/15 via-card to-card border-b border-border/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
-				<div className="space-y-0.5">
+			<div className="px-4 py-3 bg-gradient-to-r from-amber-500/10 via-card to-card border-b border-border/70 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+				<div className="space-y-1 min-w-0">
 					<div className="flex items-center gap-2 flex-wrap">
 						<Badge className="bg-amber-600 text-white font-mono text-[10px] px-2 py-0.5">
-							INSTITUTIONAL MASTERCLASS
+							NISM STUDY MATERIAL
 						</Badge>
-						<Badge variant="outline" className="border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] flex items-center gap-1 font-semibold">
+						<Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[10px] flex items-center gap-1 font-semibold">
 							<ShieldCheck className="h-3 w-3" />
-							SEBI / NISM V-D SIF Benchmark
+							SEBI / NISM Aligned
 						</Badge>
-						<Badge variant="outline" className="border-blue-500/50 bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[10px] flex items-center gap-1">
-							<Sparkles className="h-3 w-3" />
-							IEEE xAPI Tracked
-						</Badge>
+						<span className="text-[11px] text-muted-foreground font-mono hidden sm:inline">
+							{video.durationMinutes || 30}m • xAPI Tracked
+						</span>
 					</div>
-					<h3 className="text-sm sm:text-base font-bold text-foreground tracking-tight pt-0.5">
-						Chapter {chapterNumber}: {video.title}
+					<h3 className="text-sm sm:text-base font-bold text-foreground tracking-tight truncate">
+						Ch. {chapterNumber}: {video.title.replace(/^Official NISM Study Material:\s*/, "")}
 					</h3>
 					<p className="text-xs text-muted-foreground line-clamp-1">
 						{video.instructor} • {video.instructorRole || "Empaneled Faculty"}
@@ -320,33 +351,56 @@ export function NismInstitutionalVideoPlayer({
 				</div>
 
 				<div className="flex items-center gap-2 shrink-0 flex-wrap">
-					{/* Dual Mode Switcher: Self-Hosted Interactive Deck vs External Video Stream */}
-					<div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg border border-border/70 shadow-xs">
+					{/* Tri-Mode Switcher: Video Stream vs Interactive Deck vs NISM Official Workbook */}
+					<div
+						role="tablist"
+						aria-label="Study Mode"
+						className="flex items-center gap-1 bg-muted/70 p-1 rounded-lg border border-border/70"
+					>
 						<button
 							type="button"
-							onClick={() => setLearningMode("deck")}
-							className={`px-2.5 py-1 rounded text-xs font-bold flex items-center gap-1.5 transition-colors ${
-								learningMode === "deck"
-									? "bg-amber-600 text-white shadow-xs"
-									: "text-muted-foreground hover:text-foreground"
-							}`}
-							title="100% Reliable, zero-ad institutional interactive presentation with audio narration"
-						>
-							<Presentation className="h-3.5 w-3.5" />
-							<span>Interactive Deck</span>
-						</button>
-						<button
-							type="button"
+							role="tab"
+							aria-selected={learningMode === "video"}
 							onClick={() => setLearningMode("video")}
-							className={`px-2.5 py-1 rounded text-xs font-bold flex items-center gap-1.5 transition-colors ${
+							className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all ${
 								learningMode === "video"
 									? "bg-amber-600 text-white shadow-xs"
 									: "text-muted-foreground hover:text-foreground"
 							}`}
-							title="Official accredited video stream from authorized partners"
+							title="Official NISM study material video lecture stream"
 						>
 							<LucideVideo className="h-3.5 w-3.5" />
-							<span>Video Stream</span>
+							<span>Video</span>
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={learningMode === "deck"}
+							onClick={() => setLearningMode("deck")}
+							className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all ${
+								learningMode === "deck"
+									? "bg-amber-600 text-white shadow-xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+							title="Interactive presentation with audio narration"
+						>
+							<Presentation className="h-3.5 w-3.5" />
+							<span>Deck</span>
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={learningMode === "workbook"}
+							onClick={() => setLearningMode("workbook")}
+							className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all ${
+								learningMode === "workbook"
+									? "bg-amber-600 text-white shadow-xs"
+									: "text-muted-foreground hover:text-foreground"
+							}`}
+							title="Read official NISM study material workbook notes and download soft copy"
+						>
+							<BookOpen className="h-3.5 w-3.5" />
+							<span>Workbook</span>
 						</button>
 					</div>
 
@@ -360,26 +414,120 @@ export function NismInstitutionalVideoPlayer({
 								emitTelemetry("completed", totalDurationSec);
 								if (onCompleted) onCompleted();
 								toast({
-									title: "Marked as Completed ✓",
-									description: `Chapter ${chapterNumber} attendance recorded for compliance verification.`,
+									title: "Chapter Completed ✓",
+									description: `Chapter ${chapterNumber} attendance recorded in your LMS profile.`,
 								});
 							}
 						}}
 						className={`h-8 text-xs gap-1.5 font-semibold ${
 							isCompleted
 								? "bg-emerald-600 hover:bg-emerald-700 text-white"
-								: "border-border text-muted-foreground hover:text-foreground"
+								: "border-border text-foreground hover:bg-muted"
 						}`}
 					>
 						<CheckCircle2 className="h-3.5 w-3.5" />
-						<span>{isCompleted ? "Attendance Verified" : "Mark Watched"}</span>
+						<span>{isCompleted ? "Completed" : "Mark Complete"}</span>
 					</Button>
 				</div>
 			</div>
 
 			{/* Canvas Container with Watermark */}
 			<div className="relative aspect-video w-full bg-slate-950 flex items-center justify-center overflow-hidden group">
-				{learningMode === "deck" ? (
+				{learningMode === "workbook" ? (
+					/* MODE 3: Official NISM Study Material & Workbook Reader */
+					<div className="w-full h-full p-4 sm:p-6 overflow-y-auto bg-slate-950 text-white space-y-4">
+						<div className="flex items-center justify-between border-b border-white/10 pb-3 flex-wrap gap-2">
+							<div className="flex items-center gap-2">
+								<Badge className="bg-amber-600 text-white font-mono text-[10px]">
+									NISM STUDY MATERIAL
+								</Badge>
+								<span className="text-xs text-amber-300 font-semibold truncate max-w-md">
+									Chapter {chapterNumber}: {video.title.replace(/^Official NISM Study Material:\s*/, "")}
+								</span>
+							</div>
+							<div className="flex items-center gap-2">
+								<Button
+									size="sm"
+									variant="outline"
+									className="h-7 text-[11px] bg-white/10 border-white/20 text-white hover:bg-white/20 gap-1.5"
+									onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank")}
+								>
+									<BookOpen className="h-3.5 w-3.5 text-amber-400" />
+									<span>NISM Study Material (Soft Copy)</span>
+									<ExternalLink className="h-2.5 w-2.5 opacity-70" />
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
+									className="h-7 text-[11px] bg-white/10 border-white/20 text-white hover:bg-white/20 gap-1.5"
+									onClick={() => window.open("https://online.nism.ac.in/", "_blank")}
+								>
+									<span>NISM E-Learning</span>
+									<ExternalLink className="h-2.5 w-2.5 opacity-70" />
+								</Button>
+							</div>
+						</div>
+
+						{/* Syllabus Overview & Learning Objectives */}
+						<div className="space-y-4 max-w-4xl">
+							<div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs sm:text-sm text-amber-200/95 leading-relaxed">
+								<p className="font-bold text-amber-300 flex items-center gap-1.5 mb-1.5">
+									<BookOpen className="h-4 w-4" />
+									Official NISM Certification Learning Objectives
+								</p>
+								<p>{video.summary}</p>
+							</div>
+
+							<div className="space-y-2.5">
+								<h4 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+									<Layers className="h-3.5 w-3.5" />
+									Core Topics Tested from Official NISM Workbook
+								</h4>
+								<div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+									{video.keyTimestamps.map((ts, idx) => (
+										<div
+											key={idx}
+											className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-white/90 flex items-start gap-2.5 shadow-xs"
+										>
+											<div className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+												{idx + 1}
+											</div>
+											<div className="space-y-1">
+												<p className="font-bold text-white leading-snug">{ts.label.replace(/^\d+:\d+\s*-\s*/, "")}</p>
+												<p className="text-[11px] text-white/60">
+													High-weightage concept tested in NISM regulatory certification examination.
+												</p>
+											</div>
+										</div>
+									))}
+								</div>
+							</div>
+
+							{/* NISM Study Material Access Card */}
+							<div className="p-4 rounded-xl bg-gradient-to-r from-emerald-950/40 via-card to-card border border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 mt-4">
+								<div className="space-y-1">
+									<p className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+										<ShieldCheck className="h-4 w-4" />
+										Official NISM Soft Copy Workbook Available Free
+									</p>
+									<p className="text-[11px] text-white/70">
+										Candidates enrolled for NISM exams receive soft copy study material directly from the NISM portal under SEBI capacity-building mandates.
+									</p>
+								</div>
+								<div className="flex items-center gap-2 shrink-0">
+									<Button
+										size="sm"
+										className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 h-8 font-semibold"
+										onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank")}
+									>
+										<Download className="h-3.5 w-3.5" />
+										<span>Download Workbook PDF</span>
+									</Button>
+								</div>
+							</div>
+						</div>
+					</div>
+				) : learningMode === "deck" ? (
 					/* MODE 1: Self-Hosted Interactive Masterclass Lecture Deck (Guaranteed 100% Available) */
 					<div className="w-full h-full p-4 sm:p-8 flex flex-col justify-between bg-gradient-to-br from-slate-950 via-slate-900 to-amber-950/40 text-white select-none">
 						{/* Top Meta Line */}
@@ -496,146 +644,176 @@ export function NismInstitutionalVideoPlayer({
 						</div>
 					</div>
 				) : (
-					/* MODE 2: Verified Video Stream with Quick Fallback Helper */
-					<div className="relative w-full h-full">
+					/* MODE 2: Unobstructed Video Stream */
+					<div className="relative w-full h-full bg-black">
 						<iframe
 							ref={iframeRef}
-							src={getEmbedSrc()}
+							src={embedSrc}
 							title={video.title}
 							allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
 							allowFullScreen
 							className="w-full h-full border-0"
 						/>
-						{/* Subtle top banner if YouTube iframe is restricted */}
-						<div className="absolute top-2 left-2 right-2 z-10 pointer-events-auto flex items-center justify-between gap-2 p-2 rounded-lg bg-black/80 backdrop-blur-md border border-white/10 text-white text-[11px] shadow-sm">
-							<span className="truncate text-white/80">
-								Stream via accredited partner. If your network blocks YouTube, use the Self-Hosted Deck:
-							</span>
-							<div className="flex items-center gap-1.5 shrink-0">
-								<button
-									type="button"
-									onClick={() => setLearningMode("deck")}
-									className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px]"
-								>
-									Switch to Interactive Deck
-								</button>
-								<a
-									href={youtubeWatchUrl}
-									target="_blank"
-									rel="noreferrer"
-									className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-[10px] flex items-center gap-1"
-								>
-									<span>Open YouTube</span>
-									<ExternalLink className="h-2.5 w-2.5" />
-								</a>
-							</div>
-						</div>
 					</div>
 				)}
 
-				{/* Floating Anti-Piracy Compliance Watermark (Drifting) */}
-				<div
-					className="absolute pointer-events-none select-none z-20 transition-all duration-1000 ease-in-out opacity-25 hover:opacity-40"
-					style={{ top: watermarkPos.top, left: watermarkPos.left }}
-				>
-					<div className="px-2.5 py-1 rounded bg-black/70 border border-white/10 text-[10px] font-mono text-white/80 whitespace-nowrap shadow-sm backdrop-blur-xs flex items-center gap-1.5">
-						<Lock className="h-2.5 w-2.5 text-amber-400" />
-						<span>{candidateName}</span>
-						<span>•</span>
-						<span>{candidatePan}</span>
-						<span>•</span>
-						<span>FintekPro LMS Audit</span>
+				{/* Subtle Anti-Piracy Compliance Watermark (Drifting in deck/video, hidden in workbook for clean reading) */}
+				{learningMode !== "workbook" && (
+					<div
+						className="absolute pointer-events-none select-none z-20 transition-all duration-1000 ease-in-out opacity-15"
+						style={{ top: watermarkPos.top, left: watermarkPos.left }}
+					>
+						<div className="px-2 py-0.5 rounded bg-black/60 border border-white/10 text-[9px] font-mono text-white/80 whitespace-nowrap flex items-center gap-1">
+							<Lock className="h-2.5 w-2.5 text-amber-400" />
+							<span>{candidateName}</span>
+							<span>•</span>
+							<span>{candidatePan}</span>
+						</div>
 					</div>
-				</div>
+				)}
 			</div>
 
 			{/* Control Bar & Progress */}
-			<div className="p-3 bg-card border-t border-border/70 space-y-2.5">
-				{/* Progress Tracker */}
-				<div className="space-y-1">
-					<div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono">
-						<div className="flex items-center gap-1.5 text-foreground font-semibold">
-							<Clock className="h-3 w-3 text-amber-500" />
-							<span>{formatTime(currentTime)}</span>
-							<span className="opacity-60">/ {formatTime(totalDurationSec)}</span>
+			<div className="p-3.5 bg-card border-t border-border/70 space-y-3">
+				{/* Deck Progress & Controls (shown in deck mode) or Quick Video Footer (shown in video/workbook mode) */}
+				{learningMode === "deck" ? (
+					<div className="space-y-2.5">
+						<div className="space-y-1">
+							<div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono">
+								<div className="flex items-center gap-1.5 text-foreground font-semibold">
+									<Clock className="h-3 w-3 text-amber-500" />
+									<span>{formatTime(currentTime)}</span>
+									<span className="opacity-60">/ {formatTime(totalDurationSec)}</span>
+								</div>
+								<div className="flex items-center gap-2">
+									<span className="text-[10px]">
+										{Math.round((currentTime / totalDurationSec) * 100)}% Completed
+									</span>
+									{isCompleted && (
+										<Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[9px] px-1.5 py-0">
+											Verified
+										</Badge>
+									)}
+								</div>
+							</div>
+							<Progress
+								value={(currentTime / totalDurationSec) * 100}
+								className="h-1.5 bg-muted/60"
+							/>
 						</div>
-						<div className="flex items-center gap-2">
-							<span className="text-[10px]">
-								{Math.round((currentTime / totalDurationSec) * 100)}% Watched
-							</span>
-							{isCompleted && (
-								<Badge className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30 text-[9px] px-1.5 py-0">
-									Verified
-								</Badge>
-							)}
+
+						<div className="flex items-center justify-between gap-2 flex-wrap">
+							<div className="flex items-center gap-2">
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => {
+										const nextPlay = !isPlaying;
+										setIsPlaying(nextPlay);
+										emitTelemetry(nextPlay ? "played" : "paused", currentTime);
+										if (!nextPlay && typeof window !== "undefined" && "speechSynthesis" in window) {
+											window.speechSynthesis.cancel();
+										}
+									}}
+									className="h-7 px-3 text-xs gap-1.5 font-semibold"
+								>
+									{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+									<span>{isPlaying ? "Pause Deck" : "Play with Narration"}</span>
+								</Button>
+
+								<Button
+									size="sm"
+									variant="ghost"
+									onClick={() => handleSeekTo(0)}
+									className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+									title="Restart deck"
+								>
+									<RotateCcw className="h-3.5 w-3.5" />
+								</Button>
+							</div>
+
+							<div className="flex items-center gap-1 text-[11px]">
+								<span className="text-[10px] text-muted-foreground font-semibold mr-1">Speed:</span>
+								{[1, 1.25, 1.5, 2].map((spd) => (
+									<button
+										key={spd}
+										type="button"
+										onClick={() => setPlaybackSpeed(spd)}
+										className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+											playbackSpeed === spd
+												? "bg-amber-500 text-black font-bold"
+												: "bg-muted text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										{spd}x
+									</button>
+								))}
+							</div>
 						</div>
 					</div>
-					<Progress
-						value={(currentTime / totalDurationSec) * 100}
-						className="h-1.5 bg-muted/60"
-					/>
-				</div>
-
-				{/* Controls & Speed Selector */}
-				<div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-					<div className="flex items-center gap-2">
-						<Button
-							size="sm"
-							variant="outline"
-							onClick={() => {
-								const nextPlay = !isPlaying;
-								setIsPlaying(nextPlay);
-								emitTelemetry(nextPlay ? "played" : "paused", currentTime);
-								if (!nextPlay && typeof window !== "undefined" && "speechSynthesis" in window) {
-									window.speechSynthesis.cancel();
-								}
-							}}
-							className="h-7 px-3 text-xs gap-1.5 font-semibold"
-						>
-							{isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-							<span>{isPlaying ? "Pause Masterclass" : "Play Masterclass"}</span>
-						</Button>
-
-						<Button
-							size="sm"
-							variant="ghost"
-							onClick={() => handleSeekTo(0)}
-							className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
-							title="Replay from start"
-						>
-							<RotateCcw className="h-3.5 w-3.5" />
-						</Button>
-					</div>
-
-					{/* Playback Speeds */}
-					<div className="flex items-center gap-1 text-[11px]">
-						<span className="text-[10px] text-muted-foreground font-semibold mr-1">Speed:</span>
-						{[1, 1.25, 1.5, 2].map((spd) => (
-							<button
-								key={spd}
-								type="button"
-								onClick={() => setPlaybackSpeed(spd)}
-								className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
-									playbackSpeed === spd
-										? "bg-amber-500 text-black font-bold"
-										: "bg-muted text-muted-foreground hover:text-foreground"
-								}`}
+				) : (
+					<div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+						<div className="flex items-center gap-2 text-muted-foreground">
+							<Clock className="h-3.5 w-3.5 text-amber-500" />
+							<span>Duration: <strong className="text-foreground">{video.durationMinutes || 30} mins</strong></span>
+							<span className="text-border">•</span>
+							<a
+								href={youtubeWatchUrl}
+								target="_blank"
+								rel="noreferrer"
+								className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
 							>
-								{spd}x
-							</button>
-						))}
+								<span>Watch on YouTube</span>
+								<ExternalLink className="h-3 w-3" />
+							</a>
+							<span className="text-border hidden sm:inline">•</span>
+							<a
+								href={video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/"}
+								target="_blank"
+								rel="noreferrer"
+								className="hidden sm:inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
+							>
+								<Download className="h-3 w-3" />
+								<span>NISM Workbook PDF</span>
+							</a>
+						</div>
+
+						{(onPrevChapter || onNextChapter) && (
+							<div className="flex items-center gap-1.5">
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={!hasPrevChapter}
+									onClick={onPrevChapter}
+									className="h-7 px-2.5 text-xs gap-1"
+								>
+									<ChevronLeft className="h-3.5 w-3.5" />
+									<span>Prev Ch</span>
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={!hasNextChapter}
+									onClick={onNextChapter}
+									className="h-7 px-2.5 text-xs gap-1"
+								>
+									<span>Next Ch</span>
+									<ChevronRight className="h-3.5 w-3.5" />
+								</Button>
+							</div>
+						)}
 					</div>
-				</div>
+				)}
 
 				{/* Interactive Concept Timestamps */}
 				{video.keyTimestamps && video.keyTimestamps.length > 0 && (
-					<div className="pt-2 border-t border-border/50 space-y-1.5">
+					<div className="pt-2.5 border-t border-border/50 space-y-2">
 						<div className="flex items-center justify-between">
 							<span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
 								<GraduationCap className="h-3.5 w-3.5 text-amber-500" />
-								Jump to Core Concepts Tested in Official Exam:
+								Jump to Core Exam Topics
 							</span>
-							<span className="text-[9px] text-muted-foreground">Click to seek timestamp</span>
+							<span className="text-[10px] text-muted-foreground">Click to seek</span>
 						</div>
 
 						<div className="flex items-center gap-1.5 flex-wrap">
@@ -648,11 +826,11 @@ export function NismInstitutionalVideoPlayer({
 										onClick={() => handleSeekTo(ts.timeSec)}
 										className={`px-2.5 py-1 rounded-md text-[11px] text-left transition-all flex items-center gap-1.5 border ${
 											isSelected
-												? "border-amber-500 bg-amber-500/20 text-amber-300 font-semibold shadow-xs"
+												? "border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold shadow-xs"
 												: "border-border/60 bg-muted/40 text-muted-foreground hover:border-amber-500/40 hover:text-foreground font-medium"
 										}`}
 									>
-										<span className="font-mono text-[9px] text-amber-500">
+										<span className="font-mono text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
 											{formatTime(ts.timeSec)}
 										</span>
 										<span>{ts.label.replace(/^\d+:\d+\s*-\s*/, "")}</span>
@@ -665,8 +843,8 @@ export function NismInstitutionalVideoPlayer({
 
 				{/* Summary Callout */}
 				{video.summary && (
-					<p className="text-[11px] text-muted-foreground italic pt-1 leading-relaxed border-t border-border/40">
-						&ldquo;{video.summary}&rdquo;
+					<p className="text-[11px] text-muted-foreground pt-2 leading-relaxed border-t border-border/40">
+						{video.summary}
 					</p>
 				)}
 			</div>

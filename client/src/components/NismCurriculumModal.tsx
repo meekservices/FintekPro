@@ -155,10 +155,10 @@ export function NismCurriculumModal({
 					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
 						<div className="space-y-1">
 							<div className="flex items-center gap-2">
-								<Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-400 font-mono text-[11px] px-2 py-0.5">
+								<Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400 font-mono text-[11px] px-2 py-0.5">
 									{curriculum?.seriesCode || courseId.toUpperCase()}
 								</Badge>
-								<Badge variant="outline" className="border-emerald-500/50 bg-emerald-500/10 text-emerald-400 text-[11px] px-2 py-0.5">
+								<Badge variant="outline" className="border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[11px] px-2 py-0.5">
 									Official SEBI / NISM Blueprint
 								</Badge>
 							</div>
@@ -191,7 +191,18 @@ export function NismCurriculumModal({
 							<Button
 								size="sm"
 								variant="outline"
-								className="h-6 text-[11px] border-amber-500/50 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 gap-1 px-2 font-medium"
+								className="h-6 text-[11px] border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 gap-1 px-2 font-medium"
+								onClick={() => window.open("https://www.nism.ac.in/certification/study-material/", "_blank")}
+								title="Download official NISM study material workbook soft copy"
+							>
+								<BookOpen className="h-3 w-3" />
+								<span>NISM Study Material</span>
+								<ExternalLink className="h-2.5 w-2.5 opacity-60" />
+							</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								className="h-6 text-[11px] border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 gap-1 px-2 font-medium"
 								onClick={() => {
 									onClose();
 									window.open(
@@ -244,10 +255,10 @@ export function NismCurriculumModal({
 				{/* Body: 2 Columns (Left: Chapter List, Right: Active Chapter Study Guide) */}
 				<div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
 					{/* Left: Chapter Index Sidebar */}
-					<div className="w-full md:w-80 border-b md:border-b-0 md:border-r border-border/60 bg-card/30 flex flex-col shrink-0">
+					<div className="w-full md:w-80 max-h-52 md:max-h-none border-b md:border-b-0 md:border-r border-border/60 bg-card/30 flex flex-col shrink-0">
 						<div className="p-2.5 bg-muted/40 border-b border-border/60 text-[11px] font-semibold text-muted-foreground flex justify-between items-center">
 							<span>SYLLABUS CHAPTERS ({filteredChapters.length})</span>
-							<span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold">Total 22 Chapters</span>
+							<span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold">Total {allChapters.length} Chapters</span>
 						</div>
 						<ScrollArea className="flex-1 p-2">
 							<div className="space-y-1">
@@ -323,7 +334,7 @@ export function NismCurriculumModal({
 
 									{/* Key Concepts Section */}
 									<div className="space-y-3">
-										<h3 className="text-sm font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+										<h3 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
 											<Layers className="h-4 w-4" />
 											Core Concepts Tested in Official Exam
 										</h3>

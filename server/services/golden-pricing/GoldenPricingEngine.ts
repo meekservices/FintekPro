@@ -2462,7 +2462,7 @@ export async function syncMacroAndMarketBriefPrices(
 	const cboeVix = { price: 15.40, changePercent: -0.8 };
 
 	// 6. Global Indices & FX (Direct official index & FX quotes — NO synthetic multipliers)
-	let usdInr = fbilData?.usdInr ?? 84.4512;
+	let usdInr = ccilData?.forexSpot?.usdInr ?? fbilData?.usdInr ?? 92.3200;
 	let sp500 = { price: 5864.5, changePercent: 0.75 };
 	let nasdaq = { price: 20380.0, changePercent: 1.12 };
 	let dow = { price: 42114.4, changePercent: 0.33 };
@@ -2470,11 +2470,11 @@ export async function syncMacroAndMarketBriefPrices(
 	try {
 		const { alpacaMarketDataService } = await import("../alpaca-market-data-service");
 		const fx = await alpacaMarketDataService.getUsdInrRate().catch(() => null);
-		if (fx && fx >= 78 && fx <= 92) {
+		if (fx && fx >= 78 && fx <= 94) {
 			usdInr = Number.parseFloat(fx.toFixed(4));
 		} else {
 			const avFx = await fetchAlphaVantageFX("USD", "INR");
-			if (avFx && avFx >= 78 && avFx <= 92) {
+			if (avFx && avFx >= 78 && avFx <= 94) {
 				usdInr = Number.parseFloat(avFx.toFixed(4));
 			}
 		}

@@ -189,9 +189,9 @@ const BASELINE_CCIL_DATA: CcilMoneyMarketSnapshot = {
   },
   sdlSpreadBps: 38, // State Development Loans offering ~7.17% (38 bps over 10Y G-Sec)
   forexSpot: {
-    usdInr: 94.8606,
-    inrUsd: 0.010542, // 1 / 94.8606 (CCIL FX-CLEAR spot reciprocal)
-    changePercent: 0.08,
+    usdInr: 92.3200,
+    inrUsd: 0.010832, // 1 / 92.3200 (CCIL FX-CLEAR spot reciprocal)
+    changePercent: -0.73,
     platform: "CCIL FX-CLEAR",
     settlementType: "T+2 Spot",
     source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
@@ -428,6 +428,7 @@ export class CcilMarketService {
           commentary: `Sovereign yield curve exhibits a ${spread10Y_2Y > 15 ? "normal upward" : "flat"} slope (+${spread10Y_2Y} bps 10Y-2Y spread). Real yield of +${(base10Y - cpi).toFixed(2)}% offers robust buffer against macro volatility.`,
         },
         sdlSpreadBps: 38,
+        forexSpot: BASELINE_CCIL_DATA.forexSpot,
         asOfDate: today,
         source: "CCIL (ccilindia.com) & RBI Live Benchmarks",
         engineVersion: ENGINE_VERSION,

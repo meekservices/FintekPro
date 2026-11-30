@@ -308,16 +308,16 @@ export class KnowledgeHubAutoHealSentinel {
 				}
 			}
 
-			// USD/INR Exchange Rate (Plausible corridor: ₹80.00 - ₹89.00)
-			const usdInr = brief?.globalMacroDesk?.usdInr || brief?.fbil?.usdInr;
-			if (typeof usdInr === "number" && (usdInr < 78 || usdInr > 89)) {
+			// USD/INR Exchange Rate (Plausible CCIL FX-CLEAR / FBIL corridor: ₹78.00 - ₹94.00)
+			const usdInr = brief?.ccilFixedIncome?.forexSpot?.usdInr || brief?.globalMacroDesk?.usdInr || brief?.fbil?.usdInr;
+			if (typeof usdInr === "number" && (usdInr < 78 || usdInr > 94.0)) {
 				commodityMacroPricing -= 12;
 				violations.push({
 					code: "UNREALISTIC_USD_INR",
 					field: "globalMacroDesk.usdInr",
 					severity: "critical",
-					message: `USD/INR exchange rate (₹${usdInr}) is outside plausible market band [₹80.00 - ₹89.00]. Legacy mock (e.g. ₹94.86) detected.`,
-					remedy: "Re-fetch FBIL reference fixing via fbilMarketService.",
+					message: `USD/INR exchange rate (₹${usdInr}) is outside plausible market band [₹78.00 - ₹94.00]. Legacy mock (e.g. ₹94.86) detected.`,
+					remedy: "Re-fetch CCIL FX-CLEAR / FBIL reference fixing via ccilMarketService / fbilMarketService.",
 				});
 			}
 		} else if (region === "us") {
@@ -719,10 +719,19 @@ export class KnowledgeHubAutoHealSentinel {
 					for (const d of datesToFlush) {
 						await redis.del(`cache:knowledge_hub_brief:${region}:${d}`);
 					}
+					await redis.del(`cache:market_brief_snapshot:${region}`);
 					logger.debug(`[AutoHealSentinel] 🧹 Flushed Redis cache for ${region} on dates [${datesToFlush.join(", ")}]`);
 				}
 			} catch (cErr: any) {
 				logger.warn(`[AutoHealSentinel] Cache flush warning: ${cErr?.message}`);
+			}
+
+			// Invalidate L1 in-process snapshot store
+			try {
+				const { inProcessMarketSnapshotStore } = await import("./market-brief-engine");
+				await inProcessMarketSnapshotStore.purge(region);
+			} catch {
+				/* non-fatal */
 			}
 
 			// 3. Multi-tier upstream synchronization based on region

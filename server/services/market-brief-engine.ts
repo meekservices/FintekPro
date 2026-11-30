@@ -17,8 +17,9 @@ export interface MarketBriefSnapshot {
 	timestamp: string;
 	isLiveMarketHours: boolean;
 	forex: {
-		usdInr: number; // e.g. 84.4512
+		usdInr: number; // e.g. 92.3200
 		inrUsd: number; // e.g. 0.011841
+		changePercent?: number;
 		platform: "CCIL FX-CLEAR";
 		settlementType: "T+2 Spot";
 		source: string;
@@ -74,15 +75,16 @@ export const CANONICAL_FALLBACK_SNAPSHOT_INDIA: MarketBriefSnapshot = {
 	timestamp: new Date().toISOString(),
 	isLiveMarketHours: false,
 	forex: {
-		usdInr: 84.4512,
-		inrUsd: 0.011841,
+		usdInr: 92.3200,
+		inrUsd: 0.010832,
+		changePercent: -0.73,
 		platform: "CCIL FX-CLEAR",
 		settlementType: "T+2 Spot",
 		source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
 	},
 	sovereign: {
 		gsec10Y: 6.79,
-		realYield10Y: 0.58,
+		realYield10Y: 1.58,
 		trepsWar: 6.42,
 		miborOvernight: 6.50,
 		yieldCurveSlope: "Normal Upward (+28 bps)",
@@ -93,43 +95,43 @@ export const CANONICAL_FALLBACK_SNAPSHOT_INDIA: MarketBriefSnapshot = {
 		],
 	},
 	commodities: {
-		goldMcxPrice: 78250,
+		goldMcxPrice: 124870,
 		goldMcxUnit: "₹ / 10g",
 		goldComexPrice: 2685.50,
-		silverMcxPrice: 91500,
+		silverMcxPrice: 152181,
 		silverMcxUnit: "₹ / 1kg",
 		silverComexPrice: 31.40,
-		brentUsd: 74.50,
-		brentMcxInr: 6325,
-		naturalGasMcxPrice: 274.60,
+		brentUsd: 82.50,
+		brentMcxInr: 7250,
+		naturalGasMcxPrice: 320.00,
 		naturalGasHenryHubUsd: 2.75,
-		copperMcxPrice: 825.50,
+		copperMcxPrice: 1162.80,
 		copperComexUsd: 4.35,
-		crudeInflationRiskStatus: "trading comfortably within India's $80 threshold, limiting imported inflation",
+		crudeInflationRiskStatus: "monitored above India's $80 comfort threshold for imported inflation and CAD risk",
 	},
 	topMovers: [
-		{ name: "Titan Company", symbol: "TITAN", price: 3454.80, change: 1.49, direction: "up", currency: "INR" },
 		{ name: "ICICI Bank Limited", symbol: "ICICIBANK", price: 1287.50, change: 1.23, direction: "up", currency: "INR" },
 		{ name: "HDFC Bank Limited", symbol: "HDFCBANK", price: 1771.40, change: 1.10, direction: "up", currency: "INR" },
+		{ name: "Reliance Industries", symbol: "RELIANCE", price: 1384.10, change: 0.85, direction: "up", currency: "INR" },
 		{ name: "Power Grid Corporation", symbol: "POWERGRID", price: 314.80, change: -1.43, direction: "down", currency: "INR" },
 		{ name: "Tata Motors", symbol: "TATAMOTORS", price: 812.05, change: -1.26, direction: "down", currency: "INR" },
-		{ name: "Bharat Electronics", symbol: "BEL", price: 287.30, change: -1.17, direction: "down", currency: "INR" },
+		{ name: "Bharat Electronics", symbol: "BEL", price: 419.20, change: -1.17, direction: "down", currency: "INR" },
 	],
 	macro: {
 		dxyIndex: 104.25,
-		us10YTreasury: 4.58,
-		us2YTreasury: 4.35,
-		indiaCpiAssumed: 6.21,
+		us10YTreasury: 4.42,
+		us2YTreasury: 4.30,
+		indiaCpiAssumed: 5.21,
 	},
 };
 
 export const DEFAULT_INDIA_BRIEF_TEMPLATES = {
 	marketSnapshot:
-		"Indian equity benchmarks (Nifty 50 & Sensex) traded with positive bias supported by domestic institutional inflows (DIIs). The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at {{sovereign.gsec10Y}}, offering {{sovereign.realYield10Y}} real yield over CPI (6.21%). CCIL TREPS overnight funding rate printed at {{sovereign.trepsWar}}, signaling comfortable systemic money market liquidity. Brent crude traded at {{commodity.brentStr}}, anchoring imported inflation expectations, while the CCIL FX-CLEAR USD/INR spot rate hovered near {{forex.usdInr}}.",
+		"Indian equity benchmarks (Nifty 50 & Sensex) traded with positive bias supported by domestic institutional inflows (DIIs). The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at {{sovereign.gsec10Y}}, offering {{sovereign.realYield10Y}} real yield over CPI ({{macro.indiaCpiAssumed}}%). CCIL TREPS overnight funding rate printed at {{sovereign.trepsWar}}, signaling comfortable systemic money market liquidity. Brent crude traded at {{commodity.brentStr}}, while the CCIL FX-CLEAR USD/INR spot rate hovered near {{forex.usdInr}}.",
 	whatChanged:
-		"1. RBI Monetary Policy, FBIL & Sovereign Debt Desk: FBIL USD/INR Reference Rate at {{forex.usdInr}}; CCIL 10Y Benchmark G-Sec yield at {{sovereign.gsec10Y}}; CCIL TREPS WAR at {{sovereign.trepsWar}}.\n2. Commodity Radar: Brent crude CFD at {{commodity.brentStr}}, {{macro.brentInflationRiskStatus}}. MCX Gold at {{commodity.goldMcx}} (COMEX: $2,685.50/oz) on steady safe-haven demand.\n3. Institutional Liquidity: Domestic Mutual Funds SIP inflows (~₹26,000+ Cr monthly run-rate) absorbing FPI outflows.\n4. Global & US Market Radar: S&P 500 at 5,864.5 and Nasdaq-100 at 20,380 with USD/INR at {{forex.usdInr}}.",
+		"1. RBI Monetary Policy, FBIL & Sovereign Debt Desk: FBIL USD/INR Reference Rate at {{forex.usdInr}}; CCIL 10Y Benchmark G-Sec yield at {{sovereign.gsec10Y}}; CCIL TREPS WAR at {{sovereign.trepsWar}}.\n2. Commodity Radar: Brent crude CFD at {{commodity.brentStr}}, {{macro.brentInflationRiskStatus}}. MCX Gold at {{commodity.goldMcx}} (COMEX: $2,685.50/oz) on steady safe-haven demand.\n3. Institutional Liquidity: Domestic Mutual Funds SIP inflows (~₹26,425+ Cr monthly run-rate) absorbing FPI outflows.\n4. Global & US Market Radar: S&P 500 at 5,950 and Nasdaq-100 at 20,850 with USD/INR at {{forex.usdInr}}.",
 	keyRisks:
-		"Elevated crude oil volatility (Brent currently at {{commodity.brentStr}}), US Dollar Index (DXY 104.25) movements, global trade tariff negotiations, and shifting foreign institutional (FPI) derivative positions.",
+		"Elevated crude oil volatility (Brent currently at {{commodity.brentStr}}), US Dollar Index (DXY {{macro.dxyIndex}}) movements, global trade tariff negotiations, and shifting foreign institutional (FPI) derivative positions.",
 };
 
 /**
@@ -163,44 +165,22 @@ export function hydrateMarketTokens(template: string, snapshot: MarketBriefSnaps
 		.replace(/\{\{commodity\.copperMcx\}\}/g, copperStr)
 		.replace(/\{\{forex\.usdInr\}\}/g, usdInrStr)
 		.replace(/\{\{forex\.inrUsd\}\}/g, inrUsdStr)
+		.replace(/\{\{macro\.dxyIndex\}\}/g, snapshot.macro.dxyIndex.toFixed(2))
+		.replace(/\{\{macro\.indiaCpiAssumed\}\}/g, `${snapshot.macro.indiaCpiAssumed.toFixed(2)}%`)
 		.replace(
 			/\{\{macro\.brentInflationRiskStatus\}\}/g,
 			snapshot.commodities.brentUsd > 80
 				? "monitored above India's $80 comfort threshold for imported inflation and CAD risk"
 				: (snapshot.commodities.crudeInflationRiskStatus || "trading comfortably within India's $80 threshold, limiting imported inflation"),
 		)
-		// Universal legacy & distorted quote scrubbing to guarantee zero bleed-through
-		.replace(/₹1,21,949(\/10g)*/g, goldInrStr)
-		.replace(/₹121949(\/10g)*/g, goldInrStr)
-		.replace(/₹1,41,255(\/10g)*/g, goldInrStr)
-		.replace(/₹141255(\/10g)*/g, goldInrStr)
-		.replace(/₹1,87,200(\/kg)*/g, silverInrStr)
-		.replace(/₹187200(\/kg)*/g, silverInrStr)
-		.replace(/\$89\.95\/bbl \(MCX (LTP|Spot): ₹7,720\/bbl\)/g, brentStr)
-		.replace(/\$89\.95\/bbl \(MCX (LTP|Spot): ₹6,325\/bbl\)/g, brentStr)
-		.replace(/\$89\.95\/bbl/g, `$${snapshot.commodities.brentUsd.toFixed(2)}/bbl`)
-		.replace(/₹7,720\/bbl/g, `₹${snapshot.commodities.brentMcxInr.toLocaleString("en-IN")}/bbl`)
-		.replace(/₹7720\/bbl/g, `₹${snapshot.commodities.brentMcxInr.toLocaleString("en-IN")}/bbl`)
-		.replace(/\$3,885\.50\/oz/g, `$${snapshot.commodities.goldComexPrice.toFixed(2)}/oz`)
-		.replace(/\$3885\.50/g, `$${snapshot.commodities.goldComexPrice.toFixed(2)}`)
-		.replace(/\$3,885\.5/g, `$${snapshot.commodities.goldComexPrice.toFixed(2)}`)
-		.replace(/₹94\.8606/g, usdInrStr)
-		.replace(/₹94\.86/g, `₹${snapshot.forex.usdInr.toFixed(2)}`)
-		.replace(/94\.8606/g, snapshot.forex.usdInr.toFixed(4))
-		.replace(/₹1,38,419(\/10g)*/g, goldInrStr)
-		.replace(/₹138419(\/10g)*/g, goldInrStr)
-		.replace(/₹143703(\/10g)*/g, goldInrStr)
-		.replace(/₹1,43,703(\/10g)*/g, goldInrStr)
-		.replace(/\$74\.8\/bbl/g, brentStr)
-		.replace(/\$74\.80\/bbl/g, brentStr)
-		.replace(/\$74\.8/g, `$${snapshot.commodities.brentUsd.toFixed(2)}`)
-		.replace(/₹86\.85/g, `₹${snapshot.forex.usdInr.toFixed(2)}`)
-		.replace(/₹230\.40/g, natGasStr)
-		.replace(/₹231\.2/g, natGasStr)
+		// Universal legacy anomalous artifact sanitization
+		.replace(/\$74\.80?\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, brentStr)
+		.replace(/\$74\.80?/g, `$${snapshot.commodities.brentUsd.toFixed(2)}`)
+		.replace(/₹?94\.8606?/g, usdInrStr)
 		// Universal reconciliation patterns: guarantee narrative text matches active snapshot cards
-		.replace(/Brent crude traded at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent crude traded at ${brentStr}`)
-		.replace(/Brent crude CFD at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent crude CFD at ${brentStr}`)
-		.replace(/Brent currently at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent currently at ${brentStr}`)
+		.replace(/Brent crude traded at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent crude traded at ${brentStr}`)
+		.replace(/Brent crude CFD at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent crude CFD at ${brentStr}`)
+		.replace(/Brent currently at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent currently at ${brentStr}`)
 		.replace(/CCIL TREPS overnight funding rate printed at [0-9.]+(%%|%)/g, `CCIL TREPS overnight funding rate printed at ${trepsStr}`)
 		.replace(/CCIL TREPS WAR at [0-9.]+(%%|%)/g, `CCIL TREPS WAR at ${trepsStr}`)
 		.replace(/TREPS overnight WAR at [0-9.]+(%%|%)/g, `TREPS overnight WAR at ${trepsStr}`)
@@ -420,13 +400,13 @@ class InProcessMarketSnapshotStore {
 				if (gpe.commodities?.brentCrudeUsd && gpe.commodities.brentCrudeUsd >= 50 && gpe.commodities.brentCrudeUsd <= 95) {
 					base.commodities.brentUsd = gpe.commodities.brentCrudeUsd;
 				}
-				if (gpe.commodities?.brentCrudeMcxInr && gpe.commodities.brentCrudeMcxInr >= 4500 && gpe.commodities.brentCrudeMcxInr <= 9000) {
+				if (gpe.commodities?.brentCrudeMcxInr && gpe.commodities.brentCrudeMcxInr >= 4000 && gpe.commodities.brentCrudeMcxInr <= 12000) {
 					base.commodities.brentMcxInr = gpe.commodities.brentCrudeMcxInr;
 				}
-				if (gpe.commodities?.goldMcxInr && gpe.commodities.goldMcxInr >= 60000 && gpe.commodities.goldMcxInr <= 115000) {
+				if (gpe.commodities?.goldMcxInr && gpe.commodities.goldMcxInr >= 55000 && gpe.commodities.goldMcxInr <= 165000) {
 					base.commodities.goldMcxPrice = gpe.commodities.goldMcxInr;
 				}
-				if (gpe.commodities?.silverMcxInr && gpe.commodities.silverMcxInr >= 70000 && gpe.commodities.silverMcxInr <= 110000) {
+				if (gpe.commodities?.silverMcxInr && gpe.commodities.silverMcxInr >= 60000 && gpe.commodities.silverMcxInr <= 200000) {
 					base.commodities.silverMcxPrice = gpe.commodities.silverMcxInr;
 				}
 				if (gpe.commodities?.naturalGasInr) {
@@ -510,6 +490,37 @@ class InProcessMarketSnapshotStore {
 		});
 
 		return base;
+	}
+
+	/**
+	 * Explicitly purge cached snapshots (both L1 in-process and L2 Redis)
+	 * and immediately re-hydrate with live multi-exchange & commodity feeds.
+	 */
+	async purge(region: string = "india"): Promise<MarketBriefSnapshot> {
+		if (region === "all") {
+			this.snapshotCache.clear();
+		} else {
+			this.snapshotCache.delete(region);
+		}
+
+		try {
+			const { getSharedRedis } = await import("../utils/redis-client");
+			const redis = await getSharedRedis();
+			if (redis?.isOpen) {
+				if (region === "all") {
+					const keys = await redis.keys("cache:market_brief_snapshot:*");
+					if (keys.length > 0) {
+						await redis.del(keys);
+					}
+				} else {
+					await redis.del(`cache:market_brief_snapshot:${region}`);
+				}
+			}
+		} catch {
+			/* non-fatal */
+		}
+
+		return await this.refreshSnapshot(region === "all" ? "india" : region);
 	}
 }
 

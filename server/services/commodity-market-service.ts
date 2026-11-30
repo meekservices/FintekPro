@@ -452,7 +452,7 @@ export class CommodityMarketService {
       }
 
       // Resolve live USD/INR rate for commodity parity conversion
-      let usdInrRate = 86.85;
+      let usdInrRate = 92.3200;
       try {
         const { fbilMarketService } = await import("./fbil-market-service");
         const fbilRes = await fbilMarketService.getFbilBenchmarks();
@@ -623,7 +623,7 @@ export class CommodityMarketService {
       if (!rows || rows.length === 0) return null;
 
       const items: CommodityItem[] = [];
-      let usdInrRate = 84.4512;
+      let usdInrRate = 92.3200;
       try {
         const { fbilMarketService } = await import("./fbil-market-service");
         const fbilRes = await fbilMarketService.getFbilBenchmarks();

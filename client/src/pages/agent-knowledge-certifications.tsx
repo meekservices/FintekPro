@@ -286,10 +286,33 @@ export default function AgentKnowledgeCertifications() {
 	const [curriculumCourseId, setCurriculumCourseId] = useState<string>("nism-vd");
 
 	// Video Masterclass Hub state
-	const [videoCourseId, setVideoCourseId] = useState<string>("nism-vd");
-	const [videoActiveChapterNum, setVideoActiveChapterNum] = useState<number>(22);
+	const [videoCourseId, setVideoCourseId] = useState<string>("nism-va");
+	const [videoActiveChapterNum, setVideoActiveChapterNum] = useState<number>(1);
+	const [playlistSearch, setPlaylistSearch] = useState<string>("");
+	const [completedChaptersByCourse, setCompletedChaptersByCourse] = useState<Record<string, number[]>>(() => {
+		try {
+			const saved = localStorage.getItem("fintekpro_nism_completed_chapters");
+			return saved ? JSON.parse(saved) : {};
+		} catch {
+			return {};
+		}
+	});
 
-	const { data: videoCurriculumData } = useQuery<{ success: boolean; curriculum: any }>({
+	const markVideoChapterCompleted = (cId: string, chNum: number) => {
+		setCompletedChaptersByCourse((prev) => {
+			const current = prev[cId] || [];
+			if (current.includes(chNum)) return prev;
+			const updated = { ...prev, [cId]: [...current, chNum] };
+			try {
+				localStorage.setItem("fintekpro_nism_completed_chapters", JSON.stringify(updated));
+			} catch {
+				// Ignore storage quota errors
+			}
+			return updated;
+		});
+	};
+
+	const { data: videoCurriculumData, isLoading: isVideoCurriculumLoading } = useQuery<{ success: boolean; curriculum: any }>({
 		queryKey: [`/api/knowledge-hub/nism/courses/${videoCourseId}/curriculum`],
 		queryFn: async () => {
 			const res = await apiRequest("GET", `/api/knowledge-hub/nism/courses/${encodeURIComponent(videoCourseId)}/curriculum`);
@@ -303,12 +326,29 @@ export default function AgentKnowledgeCertifications() {
 		return videoCurriculumData.curriculum.modules.flatMap((m: any) => m.chapters || []);
 	}, [videoCurriculumData]);
 
+	const filteredVideoChapters = useMemo(() => {
+		if (!playlistSearch.trim()) return videoChapters;
+		const q = playlistSearch.toLowerCase().trim();
+		return videoChapters.filter(
+			(ch: any) =>
+				ch.title?.toLowerCase().includes(q) ||
+				ch.moduleTitle?.toLowerCase().includes(q) ||
+				`ch ${ch.chapterNumber}`.includes(q) ||
+				`chapter ${ch.chapterNumber}`.includes(q),
+		);
+	}, [videoChapters, playlistSearch]);
+
 	const activeVideoChapter = useMemo(() => {
 		return (
 			videoChapters.find((c: any) => c.chapterNumber === videoActiveChapterNum) ||
 			videoChapters[0]
 		);
 	}, [videoChapters, videoActiveChapterNum]);
+
+	const activeChapterIndex = useMemo(() => {
+		if (!activeVideoChapter) return -1;
+		return videoChapters.findIndex((c: any) => c.chapterNumber === activeVideoChapter.chapterNumber);
+	}, [videoChapters, activeVideoChapter]);
 
 	// IRDAI Exam state
 	const [pospExamOpen, setPospExamOpen] = useState(false);
@@ -952,17 +992,24 @@ export default function AgentKnowledgeCertifications() {
 				</div>
 
 				<div className="flex items-center gap-2 flex-wrap">
-					<Link href="/agent/knowledge-hub/study-notes?courseId=nism-vd">
-						<Badge variant="outline" className="border-amber-500/60 text-amber-600 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1 flex items-center gap-1.5 text-xs font-bold cursor-pointer transition-colors shadow-xs">
-							<Play className="h-3.5 w-3.5 fill-current" />
-							🎬 NISM V-D Video Tutorial
-						</Badge>
-					</Link>
-					<Badge variant="outline" className="border-emerald-500/40 text-emerald-400 bg-emerald-500/10 px-3 py-1 flex items-center gap-1.5 text-xs">
+					<Button
+						size="sm"
+						variant="outline"
+						className="h-7 border-amber-500/50 text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 flex items-center gap-1.5 text-xs font-semibold"
+						onClick={() => {
+							setVideoCourseId("nism-vd");
+							setVideoActiveChapterNum(1);
+							setActiveTab("videos");
+						}}
+					>
+						<Play className="h-3 w-3 fill-current" />
+						<span>NISM V-D Masterclass</span>
+					</Button>
+					<Badge variant="outline" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-1 flex items-center gap-1.5 text-xs">
 						<Sparkles className="h-3.5 w-3.5" />
 						LTI 1.3 LMS Active
 					</Badge>
-					<Badge variant="outline" className="border-amber-500/40 text-amber-400 bg-amber-500/10 px-3 py-1 flex items-center gap-1.5 text-xs">
+					<Badge variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 flex items-center gap-1.5 text-xs">
 						<LucideShield className="h-3.5 w-3.5" />
 						IRDAI Compliant
 					</Badge>
@@ -1038,8 +1085,8 @@ export default function AgentKnowledgeCertifications() {
 						<GraduationCap className="h-4 w-4" />
 						NISM Academy
 					</TabsTrigger>
-					<TabsTrigger value="videos" className="data-[state=active]:bg-amber-600 data-[state=active]:text-white flex items-center gap-1.5 text-xs sm:text-sm font-bold">
-						<Play className="h-4 w-4 fill-current text-amber-300" />
+					<TabsTrigger value="videos" className="data-[state=active]:bg-amber-600 data-[state=active]:text-white flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+						<Play className="h-4 w-4 fill-current" />
 						Video Masterclass
 					</TabsTrigger>
 					<TabsTrigger value="irdai" className="data-[state=active]:bg-amber-600 data-[state=active]:text-white flex items-center gap-1.5 text-xs sm:text-sm">
@@ -1094,6 +1141,7 @@ export default function AgentKnowledgeCertifications() {
 							<Button
 								className="bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold h-10 px-4 shadow-sm flex items-center gap-2"
 								onClick={() => {
+									setVideoCourseId("nism-vd");
 									setVideoActiveChapterNum(22);
 									setActiveTab("videos");
 								}}
@@ -1417,64 +1465,142 @@ export default function AgentKnowledgeCertifications() {
 				</TabsContent>
 
 				{/* TAB: NISM Masterclass Video Hub */}
-				<TabsContent value="videos" className="space-y-6">
-					{/* Institutional Video Header Banner */}
-					<div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-amber-600/20 via-card to-emerald-600/15 border-2 border-amber-500/50 shadow-sm">
-						<div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-							<div className="space-y-2">
+				<TabsContent value="videos" className="space-y-4">
+					{/* Streamlined Course Bar & Official NISM Resources */}
+					<div className="p-4 rounded-xl bg-gradient-to-r from-amber-500/10 via-card to-emerald-500/10 border border-border/80 shadow-xs space-y-3">
+						<div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+							<div className="space-y-1">
 								<div className="flex items-center gap-2 flex-wrap">
-									<Badge className="bg-amber-600 text-white font-mono text-xs px-2.5 py-0.5">
-										SEBI SIF BLUEPRINT (2026)
+									<Badge className="bg-amber-600 text-white font-mono text-[10px] px-2 py-0.5">
+										NISM STUDY MATERIAL
 									</Badge>
-									<Badge variant="outline" className="border-amber-500/60 bg-amber-500/15 text-amber-600 dark:text-amber-300 font-bold text-xs flex items-center gap-1">
-										<Play className="h-3 w-3 fill-current text-amber-600 dark:text-amber-400" />
-										22 Accredited Video Masterclasses
-									</Badge>
-									<Badge variant="outline" className="border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold text-xs flex items-center gap-1">
-										<LucideShield className="h-3 w-3 text-emerald-500" />
-										IEEE xAPI Telemetry & Anti-Piracy Watermarking
-									</Badge>
+									<span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+										<LucideShield className="h-3.5 w-3.5" />
+										SEBI Mandated Workbook Curriculum
+									</span>
 								</div>
-								<h2 className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight flex items-center gap-2">
-									<span>NISM Series V-D: Specialized Investment Funds (SIF) Video Masterclass Series</span>
+								<h2 className="text-lg sm:text-xl font-bold text-foreground tracking-tight">
+									{videoCourseId === "nism-va"
+										? "NISM Series V-A: Mutual Fund Distributors"
+										: videoCourseId === "nism-viii"
+										? "NISM Series VIII: Equity Derivatives"
+										: "NISM Series V-D: Specialized Investment Funds (SIF)"}
 								</h2>
-								<p className="text-xs sm:text-sm text-muted-foreground max-w-3xl leading-relaxed">
-									Comprehensive institutional masterclasses curated specifically for SEBI&apos;s Specialized Investment Fund distributor certification. Covers the ₹10 Lakhs ticket size mandate, Long-Short strategies, Inverse/Leveraged ETFs, 10-Year G-Sec IRFs, and portfolio immunization.
-								</p>
 							</div>
 
 							<div className="flex items-center gap-2 flex-wrap shrink-0">
 								<Button
+									size="sm"
 									variant="outline"
-									className="border-amber-500/60 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-xs sm:text-sm font-semibold h-10 px-3.5"
-									onClick={() => window.open(`/agent/knowledge-hub/study-notes?courseId=nism-vd&chapter=${activeVideoChapter?.chapterNumber || 22}`, "_blank")}
+									className="border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs font-semibold h-9 px-3"
+									onClick={() => safeOpenUrl("https://www.nism.ac.in/certification/study-material/")}
+									title="Download official NISM study material workbook soft copy"
 								>
-									<BookOpen className="h-4 w-4 mr-1.5" />
-									<span>Study Notes & Formulas</span>
+									<BookOpen className="h-3.5 w-3.5 mr-1.5" />
+									<span>Soft Copy Workbook</span>
 									<ExternalLink className="h-3 w-3 ml-1.5 opacity-70" />
 								</Button>
 								<Button
-									className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold h-10 px-4 shadow-sm flex items-center gap-1.5"
-									onClick={() => handleStartNismPracticeTest("nism-vd", "paper-1", "practice")}
+									size="sm"
+									variant="outline"
+									className="border-border hover:bg-muted text-xs font-semibold h-9 px-3"
+									onClick={() => safeOpenUrl(`/agent/knowledge-hub/study-notes?courseId=${videoCourseId}&chapter=${activeVideoChapter?.chapterNumber || 1}`)}
 								>
-									<Target className="h-4 w-4" />
-									<span>Launch SIF Mock Exam</span>
+									<FileText className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
+									<span>Study Notes</span>
 								</Button>
+								<Button
+									size="sm"
+									className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold h-9 px-3.5 shadow-xs flex items-center gap-1.5"
+									onClick={() => handleStartNismPracticeTest(videoCourseId, "paper-1", "practice")}
+								>
+									<Target className="h-3.5 w-3.5" />
+									<span>Mock Exam</span>
+								</Button>
+							</div>
+						</div>
+
+						{/* Course Switcher Pills & Quick Portal Links */}
+						<div className="pt-2.5 border-t border-border/50 flex flex-wrap items-center justify-between gap-2.5">
+							<div className="flex items-center gap-1.5 flex-wrap">
+								{[
+									{ id: "nism-va", label: "Series V-A (Mutual Funds)", chapters: 12 },
+									{ id: "nism-vd", label: "Series V-D (SIF Benchmark)", chapters: 22 },
+									{ id: "nism-viii", label: "Series VIII (Derivatives)", chapters: 10 },
+								].map((crs) => (
+									<Button
+										key={crs.id}
+										size="sm"
+										variant={videoCourseId === crs.id ? "default" : "outline"}
+										onClick={() => {
+											setVideoCourseId(crs.id);
+											setVideoActiveChapterNum(1);
+											setPlaylistSearch("");
+										}}
+										className={`h-8 text-xs font-semibold ${
+											videoCourseId === crs.id
+												? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
+												: "border-border/70 hover:bg-muted"
+										}`}
+									>
+										<span>{crs.label}</span>
+										<Badge variant="secondary" className="ml-1.5 text-[10px] px-1.5 py-0">
+											{crs.chapters} Ch
+										</Badge>
+									</Button>
+								))}
+							</div>
+
+							<div className="flex items-center gap-2.5 text-xs text-muted-foreground">
+								<a href="https://online.nism.ac.in/" target="_blank" rel="noreferrer" className="hover:underline text-blue-600 dark:text-blue-400 font-medium flex items-center gap-1">
+									<span>NISM E-Learning</span>
+									<ExternalLink className="h-3 w-3" />
+								</a>
+								<span>•</span>
+								<a href="https://www.youtube.com/@NISMAcademy" target="_blank" rel="noreferrer" className="hover:underline text-amber-600 dark:text-amber-400 font-medium">
+									@NISMAcademy
+								</a>
 							</div>
 						</div>
 					</div>
 
 					{/* Split Screen Masterclass Workspace */}
-					<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+					<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 						{/* Left 8 Cols: Institutional Video Player & Active Chapter Specs */}
-						<div className="lg:col-span-8 space-y-6">
-							{activeVideoChapter?.video ? (
+						<div className="lg:col-span-8 space-y-5">
+							{isVideoCurriculumLoading ? (
+								<Card className="border-border overflow-hidden">
+									<div className="p-4 border-b border-border/60 space-y-2">
+										<Skeleton className="h-4 w-40" />
+										<Skeleton className="h-5 w-72" />
+									</div>
+									<Skeleton className="aspect-video w-full rounded-none" />
+									<div className="p-4 space-y-2">
+										<Skeleton className="h-4 w-full" />
+										<Skeleton className="h-4 w-2/3" />
+									</div>
+								</Card>
+							) : activeVideoChapter?.video ? (
 								<NismInstitutionalVideoPlayer
 									video={activeVideoChapter.video}
 									courseId={videoCourseId}
 									chapterNumber={activeVideoChapter.chapterNumber}
 									chapterTitle={activeVideoChapter.title}
 									moduleTitle={activeVideoChapter.moduleTitle}
+									isChapterCompleted={(completedChaptersByCourse[videoCourseId] || []).includes(activeVideoChapter.chapterNumber)}
+									hasPrevChapter={activeChapterIndex > 0}
+									hasNextChapter={activeChapterIndex >= 0 && activeChapterIndex < videoChapters.length - 1}
+									onPrevChapter={() => {
+										if (activeChapterIndex > 0) {
+											setVideoActiveChapterNum(videoChapters[activeChapterIndex - 1].chapterNumber);
+										}
+									}}
+									onNextChapter={() => {
+										if (activeChapterIndex >= 0 && activeChapterIndex < videoChapters.length - 1) {
+											setVideoActiveChapterNum(videoChapters[activeChapterIndex + 1].chapterNumber);
+										}
+									}}
+									onCompleted={() => markVideoChapterCompleted(videoCourseId, activeVideoChapter.chapterNumber)}
 								/>
 							) : (
 								<Card className="p-8 text-center border-border">
@@ -1495,7 +1621,7 @@ export default function AgentKnowledgeCertifications() {
 													Exam Weightage: {activeVideoChapter.weightage}
 												</Badge>
 											</div>
-											<Badge variant="outline" className="border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 text-xs">
+											<Badge variant="outline" className="border-emerald-500/40 text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 text-xs">
 												SEBI Accredited Content
 											</Badge>
 										</div>
@@ -1509,7 +1635,7 @@ export default function AgentKnowledgeCertifications() {
 									<CardContent className="pt-4 space-y-4">
 										{/* Key Concepts */}
 										<div>
-											<h4 className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-2 flex items-center gap-1.5">
+											<h4 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-2 flex items-center gap-1.5">
 												<Layers className="h-3.5 w-3.5" />
 												Core Exam Concepts & Regulatory Mandates
 											</h4>
@@ -1551,53 +1677,76 @@ export default function AgentKnowledgeCertifications() {
 							)}
 						</div>
 
-						{/* Right 4 Cols: 22-Chapter Interactive Playlist */}
+						{/* Right 4 Cols: Searchable Course Playlist with Progress */}
 						<div className="lg:col-span-4 space-y-3">
 							<Card className="border-border bg-card shadow-sm sticky top-20">
-								<CardHeader className="pb-3 border-b border-border/60">
+								<CardHeader className="pb-3 border-b border-border/60 space-y-2.5">
 									<div className="flex items-center justify-between">
 										<CardTitle className="text-sm font-bold flex items-center gap-2">
 											<Play className="h-4 w-4 text-amber-500 fill-current" />
-											<span>Course Playlist</span>
+											<span>Course Syllabus</span>
 										</CardTitle>
-										<Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-300 text-xs font-mono">
-											{videoChapters.length} Chapters
+										<Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-mono">
+											{(completedChaptersByCourse[videoCourseId] || []).length} / {videoChapters.length} Done
 										</Badge>
 									</div>
-									<CardDescription className="text-xs">
-										Click any chapter to launch high-definition masterclass
-									</CardDescription>
+
+									{/* Course Completion Progress Bar */}
+									{videoChapters.length > 0 && (
+										<div className="space-y-1">
+											<Progress
+												value={((completedChaptersByCourse[videoCourseId] || []).length / videoChapters.length) * 100}
+												className="h-1.5 bg-muted"
+											/>
+										</div>
+									)}
+
+									{/* Playlist Search Filter */}
+									<div className="relative">
+										<Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+										<Input
+											value={playlistSearch}
+											onChange={(e) => setPlaylistSearch(e.target.value)}
+											placeholder="Filter chapters or modules..."
+											className="pl-8 h-8 text-xs bg-background"
+										/>
+									</div>
 								</CardHeader>
 								<CardContent className="p-2">
-									<ScrollArea className="h-[calc(100vh-280px)] max-h-[680px] pr-2">
+									<ScrollArea className="h-[calc(100vh-320px)] max-h-[620px] pr-2">
 										<div className="space-y-1.5">
-											{videoChapters.map((ch: any) => {
+											{filteredVideoChapters.map((ch: any) => {
 												const isCurrent = ch.chapterNumber === activeVideoChapter?.chapterNumber;
+												const isDone = (completedChaptersByCourse[videoCourseId] || []).includes(ch.chapterNumber);
 												return (
 													<button
 														key={ch.chapterNumber}
 														type="button"
 														onClick={() => setVideoActiveChapterNum(ch.chapterNumber)}
-														className={`w-full text-left p-3 rounded-xl text-xs transition-all flex items-start gap-2.5 ${
+														className={`w-full text-left p-2.5 rounded-lg text-xs transition-all flex items-start gap-2.5 ${
 															isCurrent
-																? "bg-amber-500/15 border-2 border-amber-500/60 shadow-xs text-foreground"
-																: "bg-muted/30 hover:bg-muted/60 border border-border/50 text-muted-foreground hover:text-foreground"
+																? "bg-amber-500/15 border border-amber-500/60 shadow-xs text-foreground"
+																: "bg-muted/30 hover:bg-muted/60 border border-transparent hover:border-border/50 text-muted-foreground hover:text-foreground"
 														}`}
 													>
 														<div className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-bold ${
 															isCurrent
 																? "bg-amber-600 text-white"
+																: isDone
+																? "bg-emerald-600 text-white"
 																: "bg-muted text-muted-foreground"
 														}`}>
 															{isCurrent ? (
 																<Play className="h-3 w-3 fill-current" />
+															) : isDone ? (
+																<CheckCircle2 className="h-3.5 w-3.5" />
 															) : (
 																ch.chapterNumber
 															)}
 														</div>
 														<div className="flex-1 min-w-0">
 															<div className="flex items-center justify-between gap-1 mb-0.5">
-																<span className="font-semibold truncate text-[11px] text-foreground">
+																<span className={`truncate text-[11px] ${isCurrent ? "font-bold text-foreground" : "font-medium text-foreground"}`}>
 																	Ch. {ch.chapterNumber}: {ch.title}
 																</span>
 															</div>
@@ -1605,10 +1754,10 @@ export default function AgentKnowledgeCertifications() {
 																<span>Mod {ch.moduleNumber}</span>
 																<span>•</span>
 																<span>{ch.video?.durationMinutes || 25}m</span>
-																{ch.video?.isInstitutionalAccredited && (
+																{isDone && (
 																	<>
 																		<span>•</span>
-																		<span className="text-emerald-500 font-medium">Accredited</span>
+																		<span className="text-emerald-600 dark:text-emerald-400 font-medium">Done</span>
 																	</>
 																)}
 															</div>
@@ -1616,6 +1765,11 @@ export default function AgentKnowledgeCertifications() {
 													</button>
 												);
 											})}
+											{filteredVideoChapters.length === 0 && (
+												<div className="py-8 text-center text-xs text-muted-foreground">
+													No chapters match &ldquo;{playlistSearch}&rdquo;.
+												</div>
+											)}
 										</div>
 									</ScrollArea>
 								</CardContent>

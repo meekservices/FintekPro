@@ -63,4 +63,47 @@ describe("NISM Series V-D Video Masterclasses & Telemetry", () => {
 		expect(res.success).toBe(true);
 		expect(res.progressUpdated).toBe(true);
 	});
+
+	it("returns full 12-chapter curriculum with official NISM study material videos for NISM Series V-A", () => {
+		const curriculum = nismCurriculumService.getCurriculum("nism-va");
+		expect(curriculum).not.toBeNull();
+		expect(curriculum?.courseId).toBe("nism-va");
+		expect(curriculum?.totalChapters).toBe(12);
+		expect(curriculum?.masterclassSeries).toBeDefined();
+		expect(curriculum?.masterclassSeries?.totalVideos).toBe(12);
+		expect(curriculum?.masterclassSeries?.officialStudyMaterialUrl).toBe("https://www.nism.ac.in/certification/study-material/");
+
+		const allChapters = curriculum!.modules.flatMap((m) => m.chapters);
+		expect(allChapters.length).toBe(12);
+
+		for (const ch of allChapters) {
+			expect(ch.video).toBeDefined();
+			expect(ch.video?.videoUrl).toBeTruthy();
+			expect(ch.video?.title).toContain("Official NISM Study Material");
+			expect(ch.video?.durationMinutes).toBeGreaterThan(0);
+			expect(ch.video?.keyTimestamps.length).toBeGreaterThan(0);
+			expect(ch.video?.isInstitutionalAccredited).toBe(true);
+		}
+	});
+
+	it("returns full 10-chapter curriculum with official NISM study material videos for NISM Series VIII", () => {
+		const curriculum = nismCurriculumService.getCurriculum("nism-viii");
+		expect(curriculum).not.toBeNull();
+		expect(curriculum?.courseId).toBe("nism-viii");
+		expect(curriculum?.totalChapters).toBe(10);
+		expect(curriculum?.masterclassSeries).toBeDefined();
+		expect(curriculum?.masterclassSeries?.totalVideos).toBe(10);
+
+		const allChapters = curriculum!.modules.flatMap((m) => m.chapters);
+		expect(allChapters.length).toBe(10);
+
+		for (const ch of allChapters) {
+			expect(ch.video).toBeDefined();
+			expect(ch.video?.videoUrl).toBeTruthy();
+			expect(ch.video?.title).toContain("Official NISM Study Material");
+			expect(ch.video?.durationMinutes).toBeGreaterThan(0);
+			expect(ch.video?.keyTimestamps.length).toBeGreaterThan(0);
+			expect(ch.video?.isInstitutionalAccredited).toBe(true);
+		}
+	});
 });

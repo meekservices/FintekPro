@@ -155,11 +155,11 @@ export class KnowledgeHubService {
 	getDefaultTopMovers(region: string = "india") {
 		if (region === "india") {
 			return [
-				{ name: "ICICI Bank Limited", symbol: "ICICIBANK", price: 1527.0, change: 1.80, direction: "up" as const, currency: "INR" },
-				{ name: "HDFC Bank Limited", symbol: "HDFCBANK", price: 771.25, change: 1.48, direction: "up" as const, currency: "INR" },
-				{ name: "Bharti Airtel", symbol: "BHARTIARTL", price: 2084.0, change: 1.32, direction: "up" as const, currency: "INR" },
-				{ name: "Tata Motors", symbol: "TATAMOTORS", price: 287.0, change: -2.28, direction: "down" as const, currency: "INR" },
-				{ name: "Power Grid Corporation", symbol: "POWERGRID", price: 255.75, change: -2.07, direction: "down" as const, currency: "INR" },
+				{ name: "ICICI Bank Limited", symbol: "ICICIBANK", price: 1287.5, change: 1.80, direction: "up" as const, currency: "INR" },
+				{ name: "HDFC Bank Limited", symbol: "HDFCBANK", price: 1771.4, change: 1.48, direction: "up" as const, currency: "INR" },
+				{ name: "Bharti Airtel", symbol: "BHARTIARTL", price: 1684.0, change: 1.32, direction: "up" as const, currency: "INR" },
+				{ name: "Tata Motors", symbol: "TATAMOTORS", price: 812.05, change: -1.28, direction: "down" as const, currency: "INR" },
+				{ name: "Reliance Industries", symbol: "RELIANCE", price: 1384.1, change: -0.85, direction: "down" as const, currency: "INR" },
 				{ name: "Adani Enterprises", symbol: "ADANIENT", price: 2686.8, change: -1.70, direction: "down" as const, currency: "INR" },
 			];
 		}
@@ -252,7 +252,7 @@ export class KnowledgeHubService {
 		let commodityRadar: any = brief.commodityRadar || null;
 		let multiExchangeData: any = brief.multiExchangeData || null;
 		let amcConsensus: any = brief.amcConsensus || null;
-		const liveUsdInr = goldenSnapshot?.currencies?.usdInr ?? (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 84.4512;
+		const liveUsdInr = goldenSnapshot?.currencies?.usdInr ?? (brief.ccilFixedIncome as any)?.forexSpot?.usdInr ?? (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 92.3200;
 
 		if (isIndia) {
 			// 1. Fixed Income: enrich with latest live GPE or CCIL benchmarks
@@ -288,9 +288,9 @@ export class KnowledgeHubService {
 					},
 					sdlSpreadBps: 38,
 					forexSpot: {
-						usdInr: goldenSnapshot?.currencies?.usdInr ?? 84.4512,
-						inrUsd: Number((1 / (goldenSnapshot?.currencies?.usdInr ?? 84.4512)).toFixed(6)),
-						changePercent: 0.08,
+						usdInr: liveUsdInr,
+						inrUsd: Number((1 / liveUsdInr).toFixed(6)),
+						changePercent: -0.73,
 						platform: "CCIL FX-CLEAR",
 						settlementType: "T+2 Spot",
 						source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
@@ -465,7 +465,7 @@ export class KnowledgeHubService {
 			const us10YLive = goldenSnapshot.fixedIncome?.us10YTreasury ?? 4.58;
 			const us2YLive = goldenSnapshot.fixedIncome?.us2YTreasury ?? 4.35;
 			const dxyLive = goldenSnapshot.currencies?.dxy ?? 104.25;
-			const usdInrLive = goldenSnapshot.currencies?.usdInr ?? 84.4512;
+			const usdInrLive = goldenSnapshot.currencies?.usdInr ?? 92.3200;
 			const spreadBps = Math.round((us10YLive - us2YLive) * 100);
 			const spDir = sp500Live.changePercent >= 0 ? "positive" : "defensive";
 			brief.marketSnapshot = `US equity benchmarks traded with ${spDir} bias. S&P 500 at ${sp500Live.price.toLocaleString("en-US")} (${sp500Live.changePercent >= 0 ? "+" : ""}${sp500Live.changePercent.toFixed(2)}%), Nasdaq-100 at ${ndxLive.price.toLocaleString("en-US")} (${ndxLive.changePercent >= 0 ? "+" : ""}${ndxLive.changePercent.toFixed(2)}%), Dow Jones at ${dowLive.price.toLocaleString("en-US")}. The 10-Year US Treasury yield consolidated near ${us10YLive}%, with the 10Y–2Y spread at ${spreadBps >= 0 ? "+" : ""}${spreadBps} bps indicating ${spreadBps >= 0 ? "normal" : "inverted"} curve conditions. US Dollar Index (DXY) traded at ${dxyLive.toFixed(2)}, while the USD/INR reference rate stood at ₹${usdInrLive.toFixed(2)}, supporting RBI LRS overseas investment allocations.`;
@@ -481,7 +481,7 @@ export class KnowledgeHubService {
 			const bundLive = goldenSnapshot.fixedIncome?.bund10YYield ?? 2.35;
 			const giltLive = goldenSnapshot.fixedIncome?.gilt10YYield ?? 4.25;
 			const jgbLive = goldenSnapshot.fixedIncome?.jgb10YYield ?? 1.15;
-			const liveUsdInrRate = goldenSnapshot.currencies?.usdInr ?? 84.4512;
+			const liveUsdInrRate = goldenSnapshot.currencies?.usdInr ?? 92.3200;
 			const eurUsdLive = goldenSnapshot.currencies?.eurInr
 				? parseFloat((goldenSnapshot.currencies.eurInr / liveUsdInrRate).toFixed(4))
 				: 1.048;
@@ -498,13 +498,13 @@ export class KnowledgeHubService {
 		const gsecYieldStr = ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent
 			? `${ccilFixedIncome.sovereignYields[0].yieldPercent}%`
 			: `${goldenSnapshot?.fixedIncome?.gsec10YYield ?? 6.79}%`;
-		const brentPriceNum = commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? goldenSnapshot?.commodities?.brentCrudeUsd ?? 74.50;
-		const wtiPriceNum = goldenSnapshot?.commodities?.wtiCrudeUsd ?? 92.0;
+		const brentPriceNum = commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? goldenSnapshot?.commodities?.brentCrudeUsd ?? 82.50;
+		const wtiPriceNum = goldenSnapshot?.commodities?.wtiCrudeUsd ?? 78.0;
 		const brentStr = `$${brentPriceNum}/bbl`;
 		const goldStr = commodityRadar?.commodities?.[0]?.mcxPrice
 			? `₹${commodityRadar.commodities[0].mcxPrice.toLocaleString("en-IN")}/10g`
-			: `₹${(goldenSnapshot?.commodities?.goldMcxInr ?? 78250).toLocaleString("en-IN")}/10g`;
-		const comexGoldUsd = commodityRadar?.commodities?.find((c: any) => c.id === "GOLD")?.cmxPrice ?? goldenSnapshot?.commodities?.goldComexUsd ?? 2685.50;
+			: `₹${(goldenSnapshot?.commodities?.goldMcxInr ?? 124870).toLocaleString("en-IN")}/10g`;
+		const comexGoldUsd = commodityRadar?.commodities?.find((c: any) => c.id === "GOLD")?.cmxPrice ?? goldenSnapshot?.commodities?.goldComexUsd ?? 2865.50;
 		const isElevatedCrude = brentPriceNum > 85;
 		// US fixed income dynamic values for sector highlights
 		const liveUs10Y = goldenSnapshot?.fixedIncome?.us10YTreasury ?? 4.42;
@@ -729,8 +729,8 @@ export class KnowledgeHubService {
 		const region = brief.region || "india";
 		const isIndia = region === "india";
 		const syncSnapshot = CANONICAL_FALLBACK_SNAPSHOT_INDIA;
-		const rawBrent = brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? brief.globalMacroDesk?.wtiCrudeUsd ?? 74.50;
-		const brentPriceNum = rawBrent >= 50 && rawBrent <= 95 ? rawBrent : 74.50;
+		const rawBrent = brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? brief.globalMacroDesk?.wtiCrudeUsd ?? 82.50;
+		const brentPriceNum = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
 		const isElevatedCrude = brentPriceNum > 80;
 
 		let topMovers = brief.topMovers && brief.topMovers.length > 0 ? brief.topMovers : null;
@@ -764,7 +764,7 @@ export class KnowledgeHubService {
 						trend: isElevatedCrude ? "Elevated Input Pressure" : "Benign Comfort Band",
 						outlook: `Brent Crude at $${brentPriceNum}/bbl (${isElevatedCrude ? "above" : "within"} India comfort band <$80); MCX Gold at ₹${(() => {
 							const rawG = brief.commodityRadar?.commodities?.find((c: any) => c.id === "GOLD")?.mcxPrice;
-							return (typeof rawG === "number" && rawG >= 60000 && rawG <= 115000 ? rawG : 78250).toLocaleString("en-IN");
+							return (typeof rawG === "number" && rawG >= 55000 && rawG <= 165000 ? rawG : 124870).toLocaleString("en-IN");
 						})()}/10g.`,
 					},
 					{
@@ -827,7 +827,7 @@ export class KnowledgeHubService {
 			};
 		});
 
-		const liveUsdInr = (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 84.4512;
+		const liveUsdInr = (brief.ccilFixedIncome as any)?.forexSpot?.usdInr ?? (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 92.3200;
 
 		const defaultCcil = isIndia
 			? {
@@ -1287,27 +1287,27 @@ export class KnowledgeHubService {
 		const rawTreps = Number(ccilFixedIncome?.treps?.weightedAverageRate ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 6.42);
 		const trepsRateStr = (rawTreps >= 5.0 && rawTreps <= 8.0 ? rawTreps : 6.42).toFixed(2);
 
-		const rawBrent = Number(commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? goldenSnapshot?.commodities?.brentCrudeUsd ?? 74.50);
-		const brentPriceNum = rawBrent >= 50 && rawBrent <= 95 ? rawBrent : 74.50;
+		const rawBrent = Number(commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? goldenSnapshot?.commodities?.brentCrudeUsd ?? 82.50);
+		const brentPriceNum = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
 
-		const rawBrentMcx = Number(commodityRadar?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.mcxPrice ?? goldenSnapshot?.commodities?.brentCrudeMcxInr ?? 6325);
-		const brentMcxSpotNum = rawBrentMcx >= 4500 && rawBrentMcx <= 9000 ? rawBrentMcx : 6325;
+		const rawBrentMcx = Number(commodityRadar?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.mcxPrice ?? goldenSnapshot?.commodities?.brentCrudeMcxInr ?? 7250);
+		const brentMcxSpotNum = rawBrentMcx >= 4000 && rawBrentMcx <= 12000 ? rawBrentMcx : 7250;
 
 		const brentStr = `$${brentPriceNum.toFixed(2)}/bbl (MCX LTP: ₹${brentMcxSpotNum.toLocaleString("en-IN")}/bbl)`;
 
-		const rawGold = Number(commodityRadar?.commodities?.[0]?.mcxPrice ?? goldenSnapshot?.commodities?.goldMcxInr ?? 78250);
-		const goldPriceNum = rawGold >= 60000 && rawGold <= 115000 ? rawGold : 78250;
+		const rawGold = Number(commodityRadar?.commodities?.[0]?.mcxPrice ?? goldenSnapshot?.commodities?.goldMcxInr ?? 124870);
+		const goldPriceNum = rawGold >= 55000 && rawGold <= 165000 ? rawGold : 124870;
 		const goldStr = `₹${goldPriceNum.toLocaleString("en-IN")}/10g`;
 		const isElevatedB = Number(brentPriceNum) > 85;
 
-		const sp500 = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "SPX") || { price: 5864.5, changePercent: 0.75 };
-		const nasdaq = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX") || { price: 20380.0, changePercent: 1.12 };
+		const sp500 = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "SPX") || { price: 5950.0, changePercent: 0.75 };
+		const nasdaq = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX") || { price: 20850.0, changePercent: 1.12 };
 		const dow = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "DJI") || { price: 42114.4, changePercent: 0.33 };
-		const usdInr = goldenSnapshot?.currencies?.usdInr ?? 84.4512;
+		const usdInr = goldenSnapshot?.currencies?.usdInr ?? ccilFixedIncome?.forexSpot?.usdInr ?? 92.3200;
 		const us10Y = goldenSnapshot?.fixedIncome?.us10YTreasury ?? 4.42;
 		const us2Y = goldenSnapshot?.fixedIncome?.us2YTreasury ?? 4.30;
 
-		const liveCpiNum = Number(goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ?? 6.21);
+		const liveCpiNum = Number(goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ?? 5.21);
 		const gsecNum = Number(gsecYieldStr);
 		const realYieldStr = `${gsecNum - liveCpiNum >= 0 ? "+" : ""}${(gsecNum - liveCpiNum).toFixed(2)}%`;
 
@@ -1395,7 +1395,7 @@ export class KnowledgeHubService {
 				}
 			: null;
 
-		const liveUsdInrRate = goldenSnapshot?.currencies?.usdInr ?? usdInr ?? 84.4512;
+		const liveUsdInrRate = goldenSnapshot?.currencies?.usdInr ?? usdInr ?? 92.3200;
 
 		const defaultGlobalMacroDesk = {
 			dxyIndex: goldenSnapshot?.currencies?.dxy ?? 104.25,
@@ -1499,17 +1499,17 @@ export class KnowledgeHubService {
 
 		const gsecYieldStr = "6.79";
 		const trepsRateStr = "6.42";
-		const brentPriceNum = 74.50;
-		const brentStr = "$74.50/bbl (MCX LTP: ₹6,325/bbl)";
-		const goldStr = "₹78,250/10g";
-		const usdInr = 84.4512;
+		const brentPriceNum = 82.50;
+		const brentStr = "$82.50/bbl (MCX LTP: ₹7,250/bbl)";
+		const goldStr = "₹1,24,870/10g";
+		const usdInr = 92.3200;
 		const us10Y = 4.58;
 		const us2Y = 4.35;
-		const sp500 = { price: 5864.5, changePercent: 0.75 };
-		const nasdaq = { price: 20380.0, changePercent: 1.12 };
+		const sp500 = { price: 5950.0, changePercent: 0.75 };
+		const nasdaq = { price: 20850.0, changePercent: 1.12 };
 		const goldenSnapshot: any = {
-			currencies: { dxy: 104.25, usdInr: 84.4512 },
-			macroIndicators: { indiaCpiInflation: { value: 6.21, unit: "% YoY", period: "Oct 2024", source: "MoSPI", status: "Above RBI 6% Upper Band" } },
+			currencies: { dxy: 104.25, usdInr: 92.3200 },
+			macroIndicators: { indiaCpiInflation: { value: 5.21, unit: "% YoY", period: "Latest Official", source: "MoSPI", status: "Within RBI 4+/-2% Band" } },
 			fixedIncome: { bund10YYield: 2.35, gilt10YYield: 4.25 },
 		};
 
@@ -1572,57 +1572,67 @@ export class KnowledgeHubService {
 		});
 	}
 
-	async getTodaysBrief(region: string = "india") {
+	async getTodaysBrief(region: string = "india", forceRefresh: boolean = false) {
 		const t0 = Date.now();
 		const tz = region === "india" ? "Asia/Kolkata" : region === "us" ? "America/New_York" : "UTC";
 		const today = new Date().toLocaleDateString("en-CA", { timeZone: tz });
 		const cacheKey = `cache:knowledge_hub_brief:${region}:${today}`;
 
-		// Tier 2: Check distributed L2 Redis cache before triggering DB query
-		try {
-			const { getSharedRedis } = await import("../utils/redis-client");
-			const redis = await getSharedRedis();
-			if (redis?.isOpen) {
-				const cached = await redis.get(cacheKey);
-				if (cached) {
-					const parsed = JSON.parse(cached);
-					if (parsed && parsed.marketSnapshot) {
-						return parsed;
+		// Tier 2: Check distributed L2 Redis cache before triggering DB query (unless forceRefresh is requested)
+		if (!forceRefresh) {
+			try {
+				const { getSharedRedis } = await import("../utils/redis-client");
+				const redis = await getSharedRedis();
+				if (redis?.isOpen) {
+					const cached = await redis.get(cacheKey);
+					if (cached) {
+						const parsed = JSON.parse(cached);
+						if (parsed && parsed.marketSnapshot) {
+							return parsed;
+						}
 					}
 				}
+			} catch {
+				/* non-fatal fallback to DB */
 			}
-		} catch {
-			/* non-fatal fallback to DB */
 		}
 
 		let result: any = null;
 		try {
-			// 1. Check if published brief exists for today
-			const briefs = await db
-				.select()
-				.from(marketBriefs)
-				.where(
-					and(
-						eq(marketBriefs.date, today),
-						eq(marketBriefs.region, region),
-						eq(marketBriefs.status, "published"),
-					),
-				)
-				.orderBy(desc(marketBriefs.version))
-				.limit(1);
-
-			if (briefs.length > 0 && briefs[0]) {
-				const formatted = await this.formatBriefForClient(briefs[0]);
-				if (formatted && formatted.marketSnapshot) {
-					result = formatted;
-				}
-			}
-
-			// 2. Automatically generate and publish today's brief so it is never missing
-			if (!result) {
+			// 1. If forceRefresh is requested, regenerate immediately from live feeds
+			if (forceRefresh) {
 				const generated = await this.generateAndPublishDailyBrief(region, today);
 				if (generated && generated.marketSnapshot) {
 					result = generated;
+				}
+			} else {
+				// Otherwise check if published brief exists for today
+				const briefs = await db
+					.select()
+					.from(marketBriefs)
+					.where(
+						and(
+							eq(marketBriefs.date, today),
+							eq(marketBriefs.region, region),
+							eq(marketBriefs.status, "published"),
+						),
+					)
+					.orderBy(desc(marketBriefs.version))
+					.limit(1);
+
+				if (briefs.length > 0 && briefs[0]) {
+					const formatted = await this.formatBriefForClient(briefs[0]);
+					if (formatted && formatted.marketSnapshot) {
+						result = formatted;
+					}
+				}
+
+				// 2. Automatically generate and publish today's brief so it is never missing
+				if (!result) {
+					const generated = await this.generateAndPublishDailyBrief(region, today);
+					if (generated && generated.marketSnapshot) {
+						result = generated;
+					}
 				}
 			}
 		} catch (err: any) {
@@ -1694,6 +1704,40 @@ export class KnowledgeHubService {
 		});
 
 		return result;
+	}
+
+	/**
+	 * Explicitly purge the in-process snapshot store and Redis cache,
+	 * re-generate today's brief from live feeds, and return the fresh brief.
+	 */
+	async purgeBriefCache(region: string = "india") {
+		// 1. Purge snapshot store
+		try {
+			const { inProcessMarketSnapshotStore } = await import("./market-brief-engine");
+			await inProcessMarketSnapshotStore.purge(region);
+		} catch {
+			/* non-fatal */
+		}
+
+		// 2. Invalidate Redis cache keys
+		try {
+			const { getSharedRedis } = await import("../utils/redis-client");
+			const redis = await getSharedRedis();
+			if (redis?.isOpen) {
+				if (region === "all") {
+					const keys = await redis.keys("cache:knowledge_hub_brief:*");
+					if (keys.length > 0) await redis.del(keys);
+				} else {
+					const keys = await redis.keys(`cache:knowledge_hub_brief:${region}:*`);
+					if (keys.length > 0) await redis.del(keys);
+				}
+			}
+		} catch {
+			/* non-fatal */
+		}
+
+		// 3. Force re-generation and publication
+		return await this.getTodaysBrief(region === "all" ? "india" : region, true);
 	}
 
 	async getLatestApprovedBrief(region: string = "india") {

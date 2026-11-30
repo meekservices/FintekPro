@@ -49,26 +49,14 @@ router.get(
 	"/market-brief/today",
 	asyncHandler(async (req, res) => {
 		const region = (req.query.region as string) || "india";
-		const forceRefresh = req.query.forceRefresh === "true" || req.query.refresh === "true";
-		if (forceRefresh) {
-			try {
-				const { getSharedRedis } = await import("../utils/redis-client");
-				const redis = await getSharedRedis();
-				if (redis?.isOpen) {
-					const todayStr = new Date().toISOString().split("T")[0];
-					await redis.del(`cache:knowledge_hub_brief:${region}:${todayStr}`);
-					await redis.del(`cache:market_brief_snapshot:${region}`);
-				}
-				const { goldenPricingEngine } = await import("../services/golden-pricing/GoldenPricingEngine");
-				await goldenPricingEngine.getDailyMarketBriefLiveSnapshot(region, true);
-				const { inProcessMarketSnapshotStore } = await import("../services/market-brief-engine");
-				await inProcessMarketSnapshotStore.refreshSnapshot(region);
-				await knowledgeHubService.generateAndPublishDailyBrief(region);
-			} catch (rfErr: any) {
-				logger.warn(`[KnowledgeHubRoutes] Market brief force refresh notice: ${rfErr?.message}`);
-			}
+		const isPurgeOrForce = req.query.purge === "true" || req.query.forceRefresh === "true" || req.query.refresh === "true";
+		
+		let brief: any;
+		if (isPurgeOrForce) {
+			brief = await knowledgeHubService.purgeBriefCache(region);
+		} else {
+			brief = await knowledgeHubService.getTodaysBrief(region);
 		}
-		const brief = await knowledgeHubService.getTodaysBrief(region);
 
 		if (brief && (req as any).user) {
 			knowledgeHubService.logAuditEvent({
@@ -107,6 +95,35 @@ router.get(
 		res.json({
 			...responseBrief,
 			qualityAudit,
+		});
+	}),
+);
+
+router.post(
+	"/market-brief/purge",
+	asyncHandler(async (req, res) => {
+		const region = (req.body?.region as string) || (req.query?.region as string) || "india";
+		logger.info(`[KnowledgeHubRoutes] 🔄 Manual purge and reconstruction requested for region [${region}]`);
+		
+		// 1. Purge caches and regenerate brief from live feeds
+		const freshBrief = await knowledgeHubService.purgeBriefCache(region);
+
+		// 2. Run sentinel auto-heal to audit and cure any residual anomalies
+		const healResult = await knowledgeHubAutoHealSentinel.autoHeal(region, {
+			force: true,
+			reason: "Manual Market Brief Engine Purge & Reconstruction",
+		});
+
+		const finalBrief = healResult.healedBrief || freshBrief;
+		const qualityAudit = healResult.report || knowledgeHubAutoHealSentinel.auditBrief(finalBrief, region);
+
+		res.json({
+			success: true,
+			message: `Market brief engine successfully purged and reconstructed for ${region}.`,
+			data: {
+				...finalBrief,
+				qualityAudit,
+			},
 		});
 	}),
 );

@@ -68,8 +68,8 @@ const CACHE_TTL_SECONDS = 900; // 15 minutes
 
 // Institutional baseline for resilience when external endpoints are unreachable
 const BASELINE_FBIL_DATA: FbilBenchmarkData = {
-	usdInr: 84.4512,
-	usdInrChangePercent: 0.08,
+	usdInr: 92.3200,
+	usdInrChangePercent: -0.73,
 	usdInrFixingDate: new Date().toISOString().split("T")[0],
 	miborOvernight: 6.50,
 	mibor14D: 6.65,
@@ -195,7 +195,7 @@ export class FbilMarketService {
 			const yahooFinance = (await import("yahoo-finance2")).default;
 			yahooFinance.suppressNotices(["yahooSurvey"]);
 			const q = await yahooFinance.quote("USDINR=X");
-			if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice >= 78 && q.regularMarketPrice <= 92) {
+			if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice >= 78 && q.regularMarketPrice <= 94) {
 				liveUsdInr = Number(q.regularMarketPrice.toFixed(4));
 				if (typeof q.regularMarketChangePercent === "number") {
 					usdInrChange = Number(q.regularMarketChangePercent.toFixed(2));
@@ -207,7 +207,7 @@ export class FbilMarketService {
 			logger.debug(`[FbilMarketService] Yahoo Finance USDINR=X fetch notice: ${yErr?.message}`);
 		}
 
-		// 2. Query CCIL Market Service for sovereign debt & TREPS
+		// 2. Query CCIL Market Service for sovereign debt, TREPS & CCIL FX-CLEAR Spot
 		let gsec10Y = BASELINE_FBIL_DATA.gsec10YYield;
 		let gsec5Y = BASELINE_FBIL_DATA.gsec5YYield;
 		let trepsWAR = BASELINE_FBIL_DATA.trepsOvernightWAR;
@@ -226,6 +226,13 @@ export class FbilMarketService {
 				if (cd.treps?.weightedAverageRate) trepsWAR = cd.treps.weightedAverageRate;
 				if (cd.treps?.totalVolumeCr) trepsVol = cd.treps.totalVolumeCr;
 				if (cd.fbilMiborOvernight) miborOvernight = cd.fbilMiborOvernight;
+				if (cd.forexSpot?.usdInr && cd.forexSpot.usdInr >= 78 && cd.forexSpot.usdInr <= 94) {
+					liveUsdInr = Number(cd.forexSpot.usdInr.toFixed(4));
+					if (typeof cd.forexSpot.changePercent === "number") {
+						usdInrChange = Number(cd.forexSpot.changePercent.toFixed(2));
+					}
+					isLiveQuote = true;
+				}
 			}
 		} catch (ccilErr: any) {
 			logger.debug(`[FbilMarketService] CCIL fetch notice: ${ccilErr?.message}`);
