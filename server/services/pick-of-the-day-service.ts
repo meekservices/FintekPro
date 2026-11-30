@@ -59,6 +59,7 @@ import { SGBStrategy } from "./picks/sgb-strategy";
 import { REITInvITStrategy } from "./picks/reit-invit-strategy";
 import { FixedDepositStrategy } from "./picks/fixed-deposit-strategy";
 import { CommodityStrategy } from "./picks/commodity-strategy";
+import { CurrencyIrdStrategy } from "./picks/currency-ird-strategy";
 
 export type PickCategory =
 	| "listed_stocks"
@@ -72,7 +73,8 @@ export type PickCategory =
 	| "fixed_deposits"
 	| "sgb"
 	| "derivatives"
-	| "commodities";
+	| "commodities"
+	| "currency_derivatives";
 
 
 export type PickStatus = "live" | "target_hit" | "stoploss_hit" | "expired";
@@ -90,8 +92,13 @@ export function isPickExpired(
 	if (!expiryDateStr) return false;
 	const dateOnly = expiryDateStr.split("T")[0];
 	const isIntraday = timeHorizon === "intraday" || timeHorizon === "intra_day";
+	const isCdsIrd = category === "currency_derivatives";
 	const isDerivative = category === "derivatives";
-	const cutoff = isIntraday || isDerivative ? "T15:30:00+05:30" : "T23:59:59+05:30";
+	const cutoff = isCdsIrd
+		? "T17:00:00+05:30"
+		: isIntraday || isDerivative
+			? "T15:30:00+05:30"
+			: "T23:59:59+05:30";
 	const expiryTs = new Date(`${dateOnly}${cutoff}`).getTime();
 	return Date.now() > expiryTs;
 }
@@ -287,6 +294,7 @@ export class PickOfTheDayService {
 		this.strategies.set("reits_invits", new REITInvITStrategy());
 		this.strategies.set("fixed_deposits", new FixedDepositStrategy());
 		this.strategies.set("commodities", new CommodityStrategy());
+		this.strategies.set("currency_derivatives", new CurrencyIrdStrategy());
 	}
 
 	private getStrategy(category: PickCategory): IPickStrategy {
@@ -450,6 +458,7 @@ export class PickOfTheDayService {
 			"fixed_deposits",
 			"derivatives",
 			"commodities",
+			"currency_derivatives",
 		];
 
 		if (macroRegimeData?.categoryWeightMultipliers) {

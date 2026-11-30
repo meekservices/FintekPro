@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollableTabsList } from "@/components/ScrollableTabsList";
+import { UpstoxCurrencyIrdPanel } from "./UpstoxCurrencyIrdPanel";
 import {
 	Building2,
 	IndianRupee,
@@ -347,6 +348,7 @@ export function MSEIData() {
 							</div>
 						</CardContent>
 					</Card>
+					<UpstoxCurrencyIrdPanel />
 				</TabsContent>
 
 				<TabsContent value="derivatives" data-testid="msei-derivatives">

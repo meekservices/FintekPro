@@ -398,6 +398,8 @@ export default function StorePage() {
 		const regulations: Record<string, string> = {
 			mutual_funds_direct: "SEBI (Mutual Funds) Regulations, 1996",
 			derivatives_fo: "SEBI (Securities Contracts) Rules - F&O Segment",
+			currency_derivatives: "SEBI / RBI Currency Derivatives Segment (NCD_FO / BCD_FO)",
+			interest_rate_derivatives: "SEBI / RBI Interest Rate Futures Framework (NCD_FO / BCD_FO)",
 			unlisted_securities: "SEBI Unlisted Securities Trading Guidelines",
 			aif_cat1:
 				"SEBI (Alternative Investment Funds) Regulations, 2012 - Category I",
@@ -659,7 +661,7 @@ export default function StorePage() {
 		const isLocked = isProductLocked(product);
 
 		/** Provider source badge rendered inside the card header */
-		const ProviderBadge = () => {
+		const renderProviderBadge = () => {
 			if (product.providerSource === "UPSTOX") {
 				return (
 					<Badge className="bg-purple-600 text-white text-[10px] px-2 py-0.5 font-semibold tracking-wide flex items-center gap-1">
@@ -727,7 +729,7 @@ export default function StorePage() {
 									Premium
 								</Badge>
 							)}
-							<ProviderBadge />
+							{renderProviderBadge()}
 						</div>
 						<Button
 							variant="ghost"

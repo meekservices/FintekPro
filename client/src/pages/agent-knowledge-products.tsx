@@ -78,6 +78,8 @@ const productTypeOptions = [
 	{ value: "etf", label: "ETFs & Passives" },
 	{ value: "stock", label: "Stocks" },
 	{ value: "bond", label: "Bonds & NCDs" },
+	{ value: "currency_derivatives", label: "Currency & IRD (CDS)" },
+	{ value: "interest_rate_derivatives", label: "Interest Rate Futures (IRF)" },
 	{ value: "insurance", label: "Insurance" },
 ];
 

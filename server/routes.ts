@@ -128,6 +128,7 @@ import truthscreenEaadhaarRouter from "./routes/truthscreen-eaadhaar-routes";
 import { registerAIInvestmentOrchestratorRoutes } from "./routes/ai-investment-orchestrator-routes";
 import { registerBBPSPanConsentRoutes } from "./routes/bbps-pan-consent";
 import { registerCommoditiesMarketRoutes } from "./routes/commodities-market";
+import { registerCurrencyDerivativesRoutes } from "./routes/currency-derivatives-routes";
 import { registerM2PCardRoutes } from "./routes/m2p-card-routes";
 import { registerMFEnrichmentRoutes } from "./routes/mf-enrichment-routes";
 import { registerProfitOptimizedRoutes } from "./routes/profit-optimized-routes";
@@ -561,6 +562,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	registerAIInvestmentOrchestratorRoutes(app);
 	registerBBPSPanConsentRoutes(app);
 	registerCommoditiesMarketRoutes(app);
+	registerCurrencyDerivativesRoutes(app);
 	registerM2PCardRoutes(app);
 	registerMFEnrichmentRoutes(app);
 	registerProfitOptimizedRoutes(app);

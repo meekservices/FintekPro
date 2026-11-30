@@ -651,31 +651,53 @@ class UpstoxMarketDataService {
 
   /**
    * Resolves a symbol or ISIN to its canonical Upstox instrument key.
-   * If the symbol is not in memory, performs a fast DB lookup against listed_stocks.
+   * Supports NSE/BSE equities, MCX commodities, F&O, and Currency/IRD segments (NCD_FO, BCD_FO).
+   * If the symbol is not in memory, performs a fast DB lookup against derivative_contracts / listed_stocks.
    */
   async resolveInstrumentKey(
     symbolOrIsin: string,
-    exchange: "NSE" | "BSE" | "MCX" = "NSE"
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO" = "NSE"
   ): Promise<string> {
     const upper = symbolOrIsin.toUpperCase();
-    if (upper.startsWith("NSE_") || upper.startsWith("BSE_") || upper.startsWith("MCX_")) return upper;
+    if (
+      upper.startsWith("NSE_") ||
+      upper.startsWith("BSE_") ||
+      upper.startsWith("MCX_") ||
+      upper.startsWith("NCD_FO|") ||
+      upper.startsWith("BCD_FO|")
+    ) {
+      return upper;
+    }
     if (exchange === "MCX" || upper.startsWith("COMMODITY-") || upper.startsWith("MCX-") || MCX_SYMBOL_TO_KEY[upper]) {
       return toMcxKey(upper);
     }
     if (DERIVATIVE_UNDERLYING_MAP[upper]) return DERIVATIVE_UNDERLYING_MAP[upper];
-    if (/^IN[A-Z0-9]{10}$/.test(upper)) return `${exchange}_EQ|${upper}`;
-    if (SYMBOL_TO_ISIN[upper]) return `${exchange}_EQ|${SYMBOL_TO_ISIN[upper]}`;
+    if (/^IN[A-Z0-9]{10}$/.test(upper)) {
+      const eqExchange = exchange === "NCD_FO" || exchange === "BCD_FO" ? "NSE" : exchange;
+      return `${eqExchange}_EQ|${upper}`;
+    }
+    if (SYMBOL_TO_ISIN[upper]) {
+      const eqExchange = exchange === "NCD_FO" || exchange === "BCD_FO" ? "NSE" : exchange;
+      return `${eqExchange}_EQ|${SYMBOL_TO_ISIN[upper]}`;
+    }
 
-    // Fast check for derivative contracts (e.g., NIFTY26MAR24000CE)
-    if (upper.includes("CE") || upper.includes("PE") || upper.includes("FUT")) {
+    // Fast check for derivative contracts (F&O, Currency Derivatives, and Interest Rate Futures)
+    const isCdsExchange = exchange === "NCD_FO" || exchange === "BCD_FO";
+    if (isCdsExchange || upper.includes("CE") || upper.includes("PE") || upper.includes("FUT")) {
       try {
         const { db } = await import("../db");
         const { derivativeContracts } = await import("@shared/schema");
-        const { eq } = await import("drizzle-orm");
+        const { and, eq } = await import("drizzle-orm");
+        const whereClause = isCdsExchange
+          ? and(
+              eq(derivativeContracts.tradingsymbol, upper),
+              eq(derivativeContracts.exchange, exchange)
+            )
+          : eq(derivativeContracts.tradingsymbol, upper);
         const [contract] = await db
           .select({ instrumentKey: derivativeContracts.instrumentKey })
           .from(derivativeContracts)
-          .where(eq(derivativeContracts.tradingsymbol, upper))
+          .where(whereClause)
           .limit(1);
         if (contract?.instrumentKey) return contract.instrumentKey;
       } catch {
@@ -2014,6 +2036,116 @@ class UpstoxMarketDataService {
 
     logger.info(`Derivative contracts sync completed: ${synced} synced, ${failed} failed`);
     return { synced, failed };
+  }
+
+  /**
+   * Syncs Currency Derivatives (FUTCUR/OPTCUR) and Interest Rate Derivatives (FUTIRT/OPTIRT)
+   * from Upstox's public BOD instrument master for NCD_FO (NSE CDS) and BCD_FO (BSE CDS).
+   *
+   * Purpose   : Populates `derivative_contracts` with Upstox CDS & IRF contracts via Drizzle ORM.
+   * Inputs    : segments (default ["NCD_FO", "BCD_FO"]), optional underlyings filter
+   * Outputs   : { synced: number; skipped: number; failed: number }
+   * Edge cases: Returns { synced: 0, skipped: 0, failed: 1 } on network/parse error without crashing.
+   */
+  async syncCurrencyAndIrdContracts(
+    segments: Array<"NCD_FO" | "BCD_FO"> = ["NCD_FO", "BCD_FO"],
+    underlyings?: string[]
+  ): Promise<{ synced: number; skipped: number; failed: number }> {
+    let synced = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    try {
+      const { gunzipSync } = await import("zlib");
+      const resp = await axios.get<ArrayBuffer>(
+        "https://assets.upstox.com/market-feed/instruments/exchange/complete.json.gz",
+        { responseType: "arraybuffer", timeout: 30000 }
+      );
+      const rawJson = gunzipSync(Buffer.from(resp.data)).toString("utf-8");
+      const instruments = JSON.parse(rawJson) as Array<Record<string, any>>;
+
+      const targetSegments = new Set<string>(segments);
+      const underlyingFilter = underlyings?.length
+        ? new Set(underlyings.map((u) => u.toUpperCase()))
+        : null;
+
+      const { db } = await import("../db");
+      const { derivativeContracts } = await import("@shared/schema");
+      const { sql } = await import("drizzle-orm");
+
+      for (const inst of instruments) {
+        const segment = String(inst.segment || "");
+        if (!targetSegments.has(segment)) continue;
+
+        const underlyingSym = String(inst.underlying_symbol || inst.name || "").toUpperCase();
+        if (underlyingFilter && !underlyingFilter.has(underlyingSym)) {
+          skipped++;
+          continue;
+        }
+
+        const expiryMs = Number(inst.expiry);
+        const expiryDate = Number.isFinite(expiryMs) && expiryMs > 0
+          ? new Date(expiryMs).toISOString().slice(0, 10)
+          : String(inst.expiry || "").slice(0, 10);
+
+        if (!inst.instrument_key || !inst.trading_symbol || !expiryDate) {
+          skipped++;
+          continue;
+        }
+
+        try {
+          const tradingsymbol = String(inst.trading_symbol).toUpperCase();
+          await db
+            .insert(derivativeContracts)
+            .values({
+              instrumentKey: String(inst.instrument_key),
+              exchange: segment,
+              exchangeToken: inst.exchange_token ? String(inst.exchange_token) : null,
+              tradingsymbol,
+              name: String(inst.name || underlyingSym || tradingsymbol),
+              underlyingKey: inst.underlying_key ? String(inst.underlying_key) : null,
+              underlyingSymbol: underlyingSym || tradingsymbol,
+              instrumentType: String(inst.instrument_type || "FUTCUR"),
+              strikePrice: inst.strike_price != null ? String(inst.strike_price) : null,
+              optionType: tradingsymbol.endsWith("CE") ? "CE" : tradingsymbol.endsWith("PE") ? "PE" : null,
+              expiryDate,
+              lotSize: Number(inst.lot_size) || 1,
+              tickSize: inst.tick_size != null ? String(inst.tick_size) : "0.0025",
+              isActive: true,
+              metadata: { segment, assetType: inst.asset_type || "CUR" },
+              source: "upstox",
+            })
+            .onConflictDoUpdate({
+              target: [derivativeContracts.instrumentKey],
+              set: {
+                tradingsymbol: sql`EXCLUDED.tradingsymbol`,
+                strikePrice: sql`EXCLUDED.strike_price`,
+                lotSize: sql`EXCLUDED.lot_size`,
+                isActive: true,
+                updatedAt: sql`NOW()`,
+              },
+            });
+          synced++;
+        } catch (rowErr: any) {
+          failed++;
+          logger.warn(`[UpstoxMarketData] Failed to upsert CDS contract ${inst.instrument_key}: ${rowErr?.message}`);
+        }
+      }
+
+      logger.info(`[UpstoxMarketData] CDS/IRD contract sync completed`, {
+        event: "UPSTOX_CDS_SYNC_COMPLETE",
+        synced,
+        skipped,
+        failed,
+      });
+    } catch (err: any) {
+      failed++;
+      logger.error(`[UpstoxMarketData] CDS/IRD master sync failed: ${err?.message}`, {
+        event: "UPSTOX_CDS_SYNC_ERROR",
+      });
+    }
+
+    return { synced, skipped, failed };
   }
 
   // ── Private Helpers ────────────────────────────────────────────────────────

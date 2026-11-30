@@ -101,6 +101,8 @@ const CAPABILITY_TO_GROUP: Record<BrokerCapability, string> = {
 	GOLD_ETF:       "gold",          // Gold ETF → gold allocation bucket
 	COMMODITY:      "commodity",     // MCX commodity → commodity bucket
 	NPS:            "pension",       // NPS Tier I/II → pension bucket
+	CURRENCY_DERIVATIVES: "DERIVATIVES",
+	INTEREST_RATE_DERIVATIVES: "DERIVATIVES",
 	NOTIONAL_ORDER: "OTHER",
 };
 

@@ -503,13 +503,17 @@ class UpstoxWsStreamingService extends EventEmitter {
     const direct = this.latestTicks.get(clean);
     if (direct) return direct;
 
-    // 2. Prefixed match (NSE_EQ / BSE_EQ / NSE_INDEX)
+    // 2. Prefixed match (NSE_EQ / BSE_EQ / NSE_INDEX / NCD_FO / BCD_FO)
     const nseEq = this.latestTicks.get(`NSE_EQ|${clean}`);
     if (nseEq) return nseEq;
     const bseEq = this.latestTicks.get(`BSE_EQ|${clean}`);
     if (bseEq) return bseEq;
     const nseIndex = this.latestTicks.get(`NSE_INDEX|${clean}`);
     if (nseIndex) return nseIndex;
+    const ncdFo = this.latestTicks.get(`NCD_FO|${clean}`);
+    if (ncdFo) return ncdFo;
+    const bcdFo = this.latestTicks.get(`BCD_FO|${clean}`);
+    if (bcdFo) return bcdFo;
 
     // 3. Match keys ending with |${clean}
     for (const [key, tick] of this.latestTicks.entries()) {

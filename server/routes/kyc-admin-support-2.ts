@@ -527,6 +527,37 @@ export function registerKYCAdminSupporPart2Routes(app: Express): void {
 				});
 			}
 
+			// ── Virtual: Currency & Interest Rate Derivatives (Upstox NCD_FO / BCD_FO) ─
+			if (
+				!categoryNames.has("currency & interest rate derivatives") &&
+				!categoryNames.has("currency derivatives")
+			) {
+				virtualCategories.push({
+					id: "virtual-currency-ird",
+					name: "Currency & Interest Rate Derivatives",
+					slug: "currency-derivatives",
+					description: "NSE & BSE Currency Futures/Options (USDINR, EURINR, GBPINR, JPYINR) & Interest Rate Futures via Upstox",
+					icon: "ArrowRightLeft",
+					displayOrder: 52,
+					isActive: true,
+					isEnabled: true,
+					comingSoonMessage: null,
+					providerSource: "UPSTOX",
+					subcategories: [
+						{
+							id: "cds-currency",
+							name: "Currency Futures & Options",
+							description: "NCD_FO / BCD_FO currency pairs (USDINR, EURINR, GBPINR, JPYINR)",
+						},
+						{
+							id: "cds-ird",
+							name: "Interest Rate Futures (IRF)",
+							description: "G-Sec, 91-Day T-Bill & Overnight MIBOR futures on NSE/BSE CDS",
+						},
+					],
+				});
+			}
+
 			// Combine real and virtual categories
 			const combinedCategories = [...allCategories, ...virtualCategories];
 
@@ -1579,6 +1610,134 @@ export function registerKYCAdminSupporPart2Routes(app: Express): void {
 				}
 			} catch (e) {
 				console.warn("[Store Products] Curated MF merge failed:", e);
+			}
+
+			// ── Virtual: Upstox Currency & Interest Rate Derivatives (NCD_FO / BCD_FO) ─
+			try {
+				if (
+					!category ||
+					[
+						"currency-derivatives",
+						"virtual-currency-ird",
+						"Currency & Interest Rate Derivatives",
+					].includes(category as string)
+				) {
+					const { derivativeContracts } = await import("@shared/schema");
+					const { and, asc, eq, inArray } = await import("drizzle-orm");
+					const syncedCds = await db
+						.select()
+						.from(derivativeContracts)
+						.where(
+							and(
+								inArray(derivativeContracts.exchange, ["NCD_FO", "BCD_FO"]),
+								eq(derivativeContracts.isActive, true),
+							),
+						)
+						.orderBy(asc(derivativeContracts.expiryDate))
+						.limit(20);
+
+					const cdsCatalog =
+						syncedCds.length > 0
+							? syncedCds.map((c) => ({
+									id: `cds-${c.instrumentKey.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase()}`,
+									name: `${c.name} (${c.tradingsymbol})`,
+									shortDescription: `${c.exchange} • ${c.instrumentType} • Lot: ${c.lotSize} • Exp: ${c.expiryDate}`,
+									description: `${c.name} traded on ${c.exchange} (${c.instrumentKey}). Instrument Type: ${c.instrumentType}. Lot size: ${c.lotSize}.`,
+									categoryId: "virtual-currency-ird",
+									categoryName: "Currency & Interest Rate Derivatives",
+									subcategoryId: c.instrumentType.toUpperCase().includes("IRT") ? "cds-ird" : "cds-currency",
+									subcategoryName: c.instrumentType.toUpperCase().includes("IRT")
+										? "Interest Rate Futures (IRF)"
+										: "Currency Futures & Options",
+									productType: c.instrumentType.toUpperCase().includes("IRT")
+										? "interest_rate_derivatives"
+										: "currency_derivatives",
+									kycProductCode: "currency_derivatives",
+									planType: "direct",
+									provider: `Upstox (${c.exchange})`,
+									minimumInvestment: 2000,
+									expectedReturns: 12.0,
+									riskLevel: "high",
+									features: [
+										`Exchange: ${c.exchange}`,
+										`Key: ${c.instrumentKey}`,
+										`Lot Size: ${c.lotSize}`,
+										`Expiry: ${c.expiryDate}`,
+									],
+									isActive: true,
+									isFeatured: c.underlyingSymbol === "USDINR" || c.instrumentType.toUpperCase().includes("IRT"),
+									providerSource: "UPSTOX" as const,
+								}))
+							: [
+									{
+										id: "cds-usdinr-fut",
+										name: "USD/INR Currency Futures (NSE CDS)",
+										shortDescription: "NCD_FO • FUTCUR • Lot: $1,000 • Upstox Live",
+										description: "Exchange-traded USD/INR currency futures on NSE Currency Derivatives Segment (NCD_FO) via Upstox.",
+										categoryId: "virtual-currency-ird",
+										categoryName: "Currency & Interest Rate Derivatives",
+										subcategoryId: "cds-currency",
+										subcategoryName: "Currency Futures & Options",
+										productType: "currency_derivatives",
+										kycProductCode: "currency_derivatives",
+										planType: "direct",
+										provider: "Upstox (NCD_FO)",
+										minimumInvestment: 2500,
+										expectedReturns: 12.0,
+										riskLevel: "high",
+										features: ["Exchange: NCD_FO", "Underlying: USDINR", "SEBI/RBI Regulated"],
+										isActive: true,
+										isFeatured: true,
+										providerSource: "UPSTOX" as const,
+									},
+									{
+										id: "cds-eurinr-fut",
+										name: "EUR/INR Currency Futures (NSE CDS)",
+										shortDescription: "NCD_FO • FUTCUR • Lot: €1,000 • Upstox Live",
+										description: "Exchange-traded EUR/INR currency futures on NSE Currency Derivatives Segment (NCD_FO) via Upstox.",
+										categoryId: "virtual-currency-ird",
+										categoryName: "Currency & Interest Rate Derivatives",
+										subcategoryId: "cds-currency",
+										subcategoryName: "Currency Futures & Options",
+										productType: "currency_derivatives",
+										kycProductCode: "currency_derivatives",
+										planType: "direct",
+										provider: "Upstox (NCD_FO)",
+										minimumInvestment: 2800,
+										expectedReturns: 11.5,
+										riskLevel: "high",
+										features: ["Exchange: NCD_FO", "Underlying: EURINR", "SEBI/RBI Regulated"],
+										isActive: true,
+										isFeatured: false,
+										providerSource: "UPSTOX" as const,
+									},
+									{
+										id: "cds-654gs2032-irf",
+										name: "10Y G-Sec Interest Rate Futures (NSE CDS)",
+										shortDescription: "NCD_FO • FUTIRT • Sovereign Yield Hedge • Upstox Live",
+										description: "Exchange-traded Interest Rate Futures on 10-Year Government Securities (NCD_FO) via Upstox.",
+										categoryId: "virtual-currency-ird",
+										categoryName: "Currency & Interest Rate Derivatives",
+										subcategoryId: "cds-ird",
+										subcategoryName: "Interest Rate Futures (IRF)",
+										productType: "interest_rate_derivatives",
+										kycProductCode: "currency_derivatives",
+										planType: "direct",
+										provider: "Upstox (NCD_FO)",
+										minimumInvestment: 5000,
+										expectedReturns: 9.5,
+										riskLevel: "medium",
+										features: ["Exchange: NCD_FO", "Instrument: FUTIRT", "Interest Rate Hedge"],
+										isActive: true,
+										isFeatured: true,
+										providerSource: "UPSTOX" as const,
+									},
+								];
+
+					mergedProducts = [...mergedProducts, ...cdsCatalog];
+				}
+			} catch (cdsErr) {
+				console.warn("[Store Products] Upstox CDS/IRD merge failed:", cdsErr);
 			}
 
 			// ── Top Rated Corporate Fixed Deposits ────────────────────────────────

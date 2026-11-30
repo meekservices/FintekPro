@@ -84,8 +84,13 @@ FintekPro enforces two mutually exclusive algorithmic execution tracks based on 
 
 In accordance with SEBI/Exchange Broker API Security Directives:
 1. **Zero Permanent Password/Token Storage**: FintekPro never stores unencrypted client broker passwords, PINs, or perpetual API credentials.
-2. **Mandatory Daily Token Expiration**: All client OAuth tokens (e.g. Upstox API v2 access tokens) automatically expire at the end of each trading session (15:30 IST).
+2. **Mandatory Daily Token Expiration**: All client OAuth tokens (e.g. Upstox API v2/v3 access tokens) automatically expire at the end of each trading session (`15:30 IST` for Equity/Equity F&O; `17:00 IST` for Currency Derivatives `NCD_FO`/`BCD_FO` and Interest Rate Derivatives `FUTIRT`/`OPTIRT`).
 3. **Morning 2FA Re-Authentication**: Clients desiring active algorithmic rebalancing sweeps must re-authorize their broker session each trading day via mandatory two-factor authentication (TOTP/Biometric). No automated trade can fire on an unauthenticated or expired token.
+4. **SEBI Retail Algo Circular Compliance (`SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013`)**:
+   - **Primary + Secondary Whitelisted Static IP**: All API order dispatches originate from whitelisted primary and redundant secondary static IPs to prevent session drops during Cloud Run failover.
+   - **10 Orders-Per-Second (OPS) Threshold**: Rate-limited to $\le 10$ orders/sec per exchange for streamlined retail execution; any strategy exceeding 10 OPS must hold formal exchange strategy registration.
+   - **White-Box vs. Black-Box Classification**: Transparent/replicable rules are classified as **White-Box**; proprietary non-replicable strategies are classified as **Black-Box** and require **SEBI Research Analyst (RA)** registration + time-stamped research reports.
+   - **Mandatory Algo ID Tagging**: Every automated order carries a unique exchange-issued `algoId` tag.
 
 ---
 
@@ -95,8 +100,17 @@ In accordance with SEBI/Exchange Broker API Security Directives:
    - No user may enable algorithmic trading without completing an approved SEBI-compliant **Investor Risk Profile (IRP)** within the prior 12 months.
 2. **Risk Category Mapping**:
    - **Conservative**: Restricted strictly to Arbitrage, Sovereign Green/Gold Bonds, and Liquid ETF rebalancing. Derivative strategies are hard-locked.
-   - **Moderate**: Permitted Long-Only Canonical Model Portfolios (Large-cap / Multi-cap) with whole share quantization.
-   - **Aggressive**: Permitted Multi-Leg Hedged Option Strategies (Bull Call Spreads, Bear Put Spreads, Iron Condors). Naked short option strategies are **strictly prohibited across all risk tiers**.
+   - **Moderate**: Permitted Long-Only Canonical Model Portfolios (Large-cap / Multi-cap) with whole share quantization, plus **hedging-only** Currency Derivatives (against documented RBI/FEMA FX exposure) and Interest Rate Futures (DV01 duration hedging of existing debt portfolios).
+   - **Aggressive**: Permitted Multi-Leg Hedged Option Strategies (Bull Call Spreads, Bear Put Spreads, Iron Condors) across Equity F&O and Currency Options (`OPTCUR`), as well as directional/spread Interest Rate Derivatives (`FUTIRT`/`OPTIRT`). Naked short option strategies are **strictly prohibited across all risk tiers**.
+
+### 5.3 Currency Derivatives (CDS) & Interest Rate Derivatives (IRD) Algo Governance
+All client-facing algorithmic or systematic strategies touching `NCD_FO` / `BCD_FO` must additionally comply with FintekPro's separate segment SOPs:
+- **Currency Derivatives (`FINTEK-POL-SOP-CDS-2026-01`)**:
+  - Mandatory **RBI / FEMA Underlying FX Exposure Declaration** (`EXPOSURE_DECLARATION_REQUIRED`) and notional cap validation (`declaredLimitUsd`) prior to any INR-pair (`USDINR`, `EURINR`, `GBPINR`, `JPYINR`) order dispatch.
+  - Client-level open interest limits: **USD 10M** (or 6% OI) for `USDINR` and **USD 5M** equivalent for cross-INR pairs; FBIL 12:30 PM reference rate binding; `09:00–17:00 IST` trading window.
+- **Interest Rate Derivatives (`FINTEK-POL-SOP-IRD-2026-01`)**:
+  - **Exempt from RBI/FEMA FX exposure declarations**; permitted for G-Sec (`654GS2032`), 91-Day T-Bill (`91DTB`), and MIBOR/OIS duration hedging (`DV01` engine `CDS_IRD_ENGINE_v1.0.0`) or systematic rate views.
+  - Client-level position limit: **₹200 Crore** (or 3% OI); `09:00–17:00 IST` trading window; ₹2,00,000 face-value lot multiples enforced.
 
 ---
 
@@ -127,7 +141,16 @@ flowchart TD
 6. **Sector Concentration Cap**: Single sector exposure cannot exceed **25.00%**.
 7. **Derivative Margin & ELM Surcharge**: Enforces +2% Extreme Loss Margin (ELM) surcharge on expiry days; hard-blocks naked options.
 8. **Integer Share Quantization**: Indian exchange fractional share avoidance; sizes are quantized down to integer units, routing fractional residuals to liquid cash drag.
-9. **Collateral Sequencing**: Phase 1 **SELL/TRIM** legs execute first to release collateral before Phase 2 **BUY/ADD** legs execute, preventing margin shortfall penalties.
+9. **Collateral & Margin-Optimized Leg Sequencing**:
+   - *Equity Cash Rebalancing*: Phase 1 **SELL/TRIM** legs execute first to release collateral before Phase 2 **BUY/ADD** legs execute, preventing margin shortfall penalties.
+   - *Multi-Leg F&O & Currency (`OPTCUR`) Spreads*: **BUY (long/hedge) legs execute BEFORE SELL (short/write) legs** (`sequenceOptionBasketLegs`) so the clearing corporation immediately grants 60–75% SPAN margin reduction.
+
+### 6.1 Execution Alpha, Auto-Slicing & Compliant Monetization Levers
+1. **Exchange Freeze-Limit Auto-Slicing**: Orders exceeding exchange freeze quantities are automatically split into child orders (`slice: true`) via `sliceOrderByFreezeLimit`, eliminating freeze rejections and reducing market impact.
+2. **Midpoint Limit Chasing**: Within the 30 bps slippage cap, adaptive limit orders step 1–2 ticks toward bid/ask midpoint to save 5–15 bps per fill.
+3. **T-2 Expiry Rollover & Trailing Profit-Lock**: Currency (`USDINR`), IRD (`654GS2032` DV01 hedges), and index spread positions support automated T-2 expiry rollover and volatility-adjusted trailing stop-losses (`evaluateRolloverAndTrailingStop`).
+4. **Signed Webhook Bridge (TradingView → 9-Gate RMS)**: External signals received via HMAC-signed webhooks must pass the full 9-Gate RMS, daily 2FA session check, static IP binding, and `algoId` tagging before dispatch.
+5. **Live Forward-Testing Paper Sandbox**: Clients may validate White-Box strategies on live market ticks in paper mode prior to capital deployment without violating SEBI's ban on historical backtest marketing.
 
 ---
 

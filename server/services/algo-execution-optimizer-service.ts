@@ -1,0 +1,264 @@
+/**
+ * @file algo-execution-optimizer-service.ts
+ * @description Deterministic Algo Execution Alpha, Margin-Optimized Leg Sequencing,
+ *              Freeze-Limit Auto-Slicing, SEBI 10 OPS & White-Box/Black-Box Governance,
+ *              and T-2 Expiry Rollover / Trailing Stop-Loss Engine.
+ *
+ * Compliance: SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013, FintekPro GCR v1.0
+ */
+
+export const ALGO_OPTIMIZER_VERSION = "ALGO_EXEC_OPTIMIZER_v1.0.0";
+
+export interface BasketLeg {
+  symbol: string;
+  assetClass: "EQUITY" | "FNO" | "CURRENCY_DERIVATIVES" | "INTEREST_RATE_DERIVATIVES";
+  side: "buy" | "sell";
+  qty: number;
+  isOption?: boolean;
+  price: number;
+}
+
+export interface SequencedBasketResult {
+  sequencedLegs: Array<BasketLeg & { executionPhase: 1 | 2; reason: string }>;
+  estimatedSpanSavingsPct: number;
+  engine_version: string;
+  calculation_timestamp: string;
+  formula_applied: string;
+}
+
+/**
+ * Sequences multi-leg baskets for optimal margin & collateral efficiency:
+ * - Multi-leg F&O / Currency Options: BUY (hedge) legs execute in Phase 1 BEFORE SELL (short) legs
+ *   to unlock 60–75% SPAN margin reduction.
+ * - Equity cash rebalancing: SELL/TRIM legs execute in Phase 1 BEFORE BUY/ADD legs to release collateral.
+ */
+export function sequenceOptionBasketLegs(legs: BasketLeg[]): SequencedBasketResult {
+  const hasDerivativeOptions = legs.some(
+    (l) =>
+      l.assetClass === "FNO" ||
+      l.assetClass === "CURRENCY_DERIVATIVES" ||
+      l.assetClass === "INTEREST_RATE_DERIVATIVES" ||
+      l.isOption
+  );
+
+  const sequencedLegs = [...legs]
+    .map((leg) => {
+      if (hasDerivativeOptions) {
+        const phase: 1 | 2 = leg.side === "buy" ? 1 : 2;
+        return {
+          ...leg,
+          executionPhase: phase,
+          reason:
+            phase === 1
+              ? "Phase 1: Execute BUY hedge leg first for SPAN margin benefit"
+              : "Phase 2: Execute SELL short leg after hedge leg fill",
+        };
+      }
+      const phase: 1 | 2 = leg.side === "sell" ? 1 : 2;
+      return {
+        ...leg,
+        executionPhase: phase,
+        reason:
+          phase === 1
+            ? "Phase 1: Execute SELL/TRIM leg first to release collateral"
+            : "Phase 2: Execute BUY/ADD leg with released collateral",
+      };
+    })
+    .sort((a, b) => a.executionPhase - b.executionPhase);
+
+  const hasBuy = legs.some((l) => l.side === "buy");
+  const hasSell = legs.some((l) => l.side === "sell");
+  const estimatedSpanSavingsPct = hasDerivativeOptions && hasBuy && hasSell ? 65 : 0;
+
+  return {
+    sequencedLegs,
+    estimatedSpanSavingsPct,
+    engine_version: ALGO_OPTIMIZER_VERSION,
+    calculation_timestamp: new Date().toISOString(),
+    formula_applied: hasDerivativeOptions
+      ? "Derivatives Basket: BUY_HEDGE (Phase 1) -> SELL_SHORT (Phase 2)"
+      : "Equity Rebalance: SELL_TRIM (Phase 1) -> BUY_ADD (Phase 2)",
+  };
+}
+
+const EXCHANGE_FREEZE_LIMITS: Record<string, number> = {
+  NIFTY: 1800,
+  BANKNIFTY: 900,
+  FINNIFTY: 1800,
+  MIDCPNIFTY: 2800,
+  USDINR: 10000,
+  EURINR: 10000,
+  GBPINR: 10000,
+  JPYINR: 10000,
+  "654GS2032": 5000,
+  "91DTB": 5000,
+};
+
+export interface SlicedOrder {
+  sliceIndex: number;
+  totalSlices: number;
+  qty: number;
+  slice: boolean;
+}
+
+/**
+ * Splits an oversized order into exchange-compliant child slices based on freeze limits.
+ */
+export function sliceOrderByFreezeLimit(params: {
+  symbol: string;
+  totalQty: number;
+  lotSize?: number;
+}): {
+  slices: SlicedOrder[];
+  freezeLimit: number;
+  wasSliced: boolean;
+  engine_version: string;
+  calculation_timestamp: string;
+} {
+  const upper = params.symbol.toUpperCase();
+  const matchedKey = Object.keys(EXCHANGE_FREEZE_LIMITS).find((k) => upper.includes(k));
+  const freezeLimit = matchedKey ? EXCHANGE_FREEZE_LIMITS[matchedKey] : 5000;
+  const lotSize = Math.max(1, params.lotSize || 1);
+  const maxSliceQty = Math.max(lotSize, Math.floor(freezeLimit / lotSize) * lotSize);
+
+  const slices: SlicedOrder[] = [];
+  let remaining = Math.max(1, params.totalQty);
+  while (remaining > 0) {
+    const chunk = Math.min(remaining, maxSliceQty);
+    slices.push({
+      sliceIndex: slices.length + 1,
+      totalSlices: 0, // filled below
+      qty: chunk,
+      slice: params.totalQty > maxSliceQty,
+    });
+    remaining -= chunk;
+  }
+
+  for (const s of slices) {
+    s.totalSlices = slices.length;
+  }
+
+  return {
+    slices,
+    freezeLimit,
+    wasSliced: slices.length > 1,
+    engine_version: ALGO_OPTIMIZER_VERSION,
+    calculation_timestamp: new Date().toISOString(),
+  };
+}
+
+export interface AlgoDispatchGovernanceInput {
+  strategyType: "WHITE_BOX" | "BLACK_BOX";
+  ordersInCurrentSecond: number;
+  exchangeAlgoId?: string;
+  sebiRaRegistrationNo?: string;
+  staticIpWhitelisted: boolean;
+}
+
+export interface AlgoDispatchGovernanceResult {
+  allowed: boolean;
+  errorCode?: string;
+  message?: string;
+  requiresExchangeRegistration: boolean;
+  algoTag: string;
+}
+
+/**
+ * Enforces SEBI Retail Algo Circular (SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013):
+ * - Whitelisted static IP required
+ * - 10 OPS/exchange threshold (requires exchangeAlgoId above 10 OPS)
+ * - BLACK_BOX strategies require valid SEBI RA registration
+ */
+export function validateAlgoDispatchGovernance(
+  input: AlgoDispatchGovernanceInput
+): AlgoDispatchGovernanceResult {
+  if (!input.staticIpWhitelisted) {
+    return {
+      allowed: false,
+      errorCode: "STATIC_IP_NOT_WHITELISTED",
+      message: "Algo order blocked: originating static IP is not whitelisted with broker/exchange.",
+      requiresExchangeRegistration: false,
+      algoTag: "",
+    };
+  }
+
+  if (input.strategyType === "BLACK_BOX" && !input.sebiRaRegistrationNo?.trim()) {
+    return {
+      allowed: false,
+      errorCode: "BLACK_BOX_RA_REQUIRED",
+      message: "Black-box proprietary algorithms require a valid SEBI Research Analyst (RA) registration.",
+      requiresExchangeRegistration: true,
+      algoTag: "",
+    };
+  }
+
+  const exceeds10Ops = input.ordersInCurrentSecond > 10;
+  if (exceeds10Ops && !input.exchangeAlgoId?.trim()) {
+    return {
+      allowed: false,
+      errorCode: "ALGO_OPS_LIMIT_EXCEEDED",
+      message: "Order rate exceeds 10 OPS/exchange; formal Exchange Algo ID registration is required.",
+      requiresExchangeRegistration: true,
+      algoTag: "",
+    };
+  }
+
+  return {
+    allowed: true,
+    requiresExchangeRegistration: exceeds10Ops || input.strategyType === "BLACK_BOX",
+    algoTag: input.exchangeAlgoId?.trim() || "FP_WHITEBOX_RETAIL",
+  };
+}
+
+/**
+ * Evaluates T-2 expiry rollover and volatility-adjusted trailing stop-loss for profit locking.
+ */
+export function evaluateRolloverAndTrailingStop(params: {
+  symbol: string;
+  side: "buy" | "sell";
+  entryPrice: number;
+  currentPrice: number;
+  highWatermarkPrice: number;
+  atr: number;
+  atrMultiplier?: number;
+  daysToExpiry: number;
+}): {
+  shouldRollover: boolean;
+  rolloverReason: string;
+  trailingStopPrice: number;
+  isTrailingStopTriggered: boolean;
+  unrealizedPnlPct: number;
+  engine_version: string;
+  calculation_timestamp: string;
+} {
+  const mult = params.atrMultiplier ?? 1.5;
+  const shouldRollover = params.daysToExpiry <= 2;
+  const rolloverReason = shouldRollover
+    ? `Contract ${params.symbol} is T-${Math.max(0, params.daysToExpiry)} to expiry; roll to next-month series to avoid FBIL/expiry pin risk.`
+    : "No rollover required (> 2 days to expiry).";
+
+  const trailingStopPrice =
+    params.side === "buy"
+      ? Number((params.highWatermarkPrice - params.atr * mult).toFixed(4))
+      : Number((params.highWatermarkPrice + params.atr * mult).toFixed(4));
+
+  const isTrailingStopTriggered =
+    params.side === "buy"
+      ? params.currentPrice <= trailingStopPrice
+      : params.currentPrice >= trailingStopPrice;
+
+  const rawReturn =
+    params.side === "buy"
+      ? (params.currentPrice - params.entryPrice) / params.entryPrice
+      : (params.entryPrice - params.currentPrice) / params.entryPrice;
+
+  return {
+    shouldRollover,
+    rolloverReason,
+    trailingStopPrice,
+    isTrailingStopTriggered,
+    unrealizedPnlPct: Number((rawReturn * 100).toFixed(2)),
+    engine_version: ALGO_OPTIMIZER_VERSION,
+    calculation_timestamp: new Date().toISOString(),
+  };
+}

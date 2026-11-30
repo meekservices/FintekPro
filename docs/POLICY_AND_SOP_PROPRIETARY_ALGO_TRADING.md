@@ -88,7 +88,11 @@ To avoid punitive exchange charges under NSE/BSE circulars:
 
 ### 3.4 Strict Price Band & Fat-Finger Prevention
 - **Price Band Guard**: No order may be dispatched at a price deviating more than **1.0%** from the Last Traded Price (LTP).
-- **Hard Single-Order Rupee Cap**: Maximum single-order value is hard-capped at **₹15,00,000** for equity cash and **₹25,00,000** for index derivative contracts, unless overridden with dual-partner cryptographic authorization.
+- **Hard Single-Order Rupee Cap**: Maximum single-order value is hard-capped at **₹15,00,000** for equity cash, **₹25,00,000** for index derivative and currency derivative (`NCD_FO`/`BCD_FO`) contracts, and **₹50,00,000** for Interest Rate Derivatives (`FUTIRT`/`OPTIRT`), unless overridden with dual-partner cryptographic authorization.
+- **Currency & IRD Segment Controls**:
+  - **Currency Derivatives (`FINTEK-POL-SOP-CDS-2026-01`)**: Proprietary FX strategies operate within `09:00–17:00 IST` under SEBI client/member OI limits (USD 10M / 6% OI for `USDINR`; USD 5M for cross-INR pairs) and RBI ETCD/FEMA compliance attestations.
+  - **Interest Rate Derivatives (`FINTEK-POL-SOP-IRD-2026-01`)**: Proprietary G-Sec (`654GS2032`), 91-Day T-Bill (`91DTB`), and MIBOR/OIS strategies operate within `09:00–17:00 IST` under SEBI ₹200 Crore / 3% OI limits and DV01/duration risk caps (exempt from FX exposure declarations).
+- **Basket Margin Optimization & Freeze-Limit Slicing**: Multi-leg proprietary option spreads must dispatch long/hedge legs prior to short legs (`sequenceOptionBasketLegs`) and auto-slice orders exceeding exchange freeze quantities (`sliceOrderByFreezeLimit`).
 
 ---
 
@@ -116,7 +120,7 @@ flowchart LR
    - The strategy must demonstrate zero unhandled exceptions, correct rate-limiting, error recovery, and proper response to synthetic exchange circuit halts.
 4. **Exchange Algorithmic Registration (Algo ID) & Static IP Binding**:
    - Every algorithm must be documented with its technical flowchart, logic specification, and mock test logs, and registered with the clearing broker / exchange to receive an authorized **Exchange Strategy / Algo ID**.
-   - All live algorithmic dispatches must originate strictly from **exchange-registered, whitelisted static IP addresses** hosted in secure Indian data center facilities.
+   - All live algorithmic dispatches must originate strictly from **exchange-registered, whitelisted primary and redundant secondary static IP addresses** hosted in secure Indian data center facilities, with real-time **10 OPS/exchange** rate monitoring.
 
 ---
 

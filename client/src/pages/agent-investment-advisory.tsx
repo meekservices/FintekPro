@@ -43,6 +43,7 @@ import { Separator } from "@/components/ui/separator";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { UpstoxCurrencyIrdPanel } from "@/components/dashboard/UpstoxCurrencyIrdPanel";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
 	Popover,
@@ -63,6 +64,7 @@ import { useDropzone } from "react-dropzone";
 import { cn } from "@/lib/utils";
 import {
 	Brain,
+	ArrowRightLeft,
 	TrendingUp,
 	TrendingDown,
 	BarChart3,
@@ -625,6 +627,13 @@ export default function AgentInvestmentAdvisory() {
 		},
 	});
 
+	const [cdsTradePick, setCdsTradePick] = useState<{
+		symbol: string;
+		side: "buy" | "sell";
+		limitPrice: string;
+		assetClass: "CURRENCY_DERIVATIVES" | "INTEREST_RATE_DERIVATIVES";
+	} | null>(null);
+
 	const uploadCSVMutation = useMutation({
 		mutationFn: async (file: File) => {
 			const formData = new FormData();
@@ -1103,10 +1112,11 @@ export default function AgentInvestmentAdvisory() {
 										{filteredClients.map((client) => {
 											const isSelected = selectedClientId === client.uuid;
 											return (
-												<div
+												<button
+													type="button"
 													key={client.uuid || client.id}
 													className={cn(
-														"flex items-center gap-2 px-2 py-2 cursor-pointer rounded-sm hover:bg-accent",
+														"w-full text-left flex items-center gap-2 px-2 py-2 cursor-pointer rounded-sm hover:bg-accent",
 														isSelected && "bg-accent",
 													)}
 													onClick={() => {
@@ -1160,15 +1170,16 @@ export default function AgentInvestmentAdvisory() {
 																client.uuid?.slice(0, 8) + "..."}
 														</span>
 													</div>
-												</div>
+												</button>
 											);
 										})}
 									</div>
 								)}
 							</ScrollArea>
 							<div className="border-t p-1">
-								<div
-									className="flex items-center gap-2 px-2 py-2 cursor-pointer rounded-sm hover:bg-accent"
+								<button
+									type="button"
+									className="w-full text-left flex items-center gap-2 px-2 py-2 cursor-pointer rounded-sm hover:bg-accent"
 									onClick={() => {
 										setClientSearchOpen(false);
 										setShowNewClientDialog(true);
@@ -1176,7 +1187,7 @@ export default function AgentInvestmentAdvisory() {
 								>
 									<UserPlus className="h-4 w-4" />
 									<span className="text-sm">Add New Client</span>
-								</div>
+								</button>
 							</div>
 						</PopoverContent>
 					</Popover>
@@ -2746,6 +2757,7 @@ TCS     Tata Consultancy        25      3850.00"
 								{ id: "etfs", label: "ETFs", icon: BarChart3 },
 								{ id: "gold", label: "Gold/SGBs", icon: Target },
 								{ id: "reits", label: "REITs/InvITs", icon: Building2 },
+								{ id: "currency_derivatives", label: "Currency & IRD", icon: ArrowRightLeft },
 							].map((product) => {
 								const Icon = product.icon;
 								const isSelected = selectedProductTypes.includes(product.id);
@@ -2906,6 +2918,34 @@ TCS     Tata Consultancy        25      3850.00"
 											<p className="text-muted-foreground mb-1">AI Rationale</p>
 											<p className="text-xs line-clamp-3">{pick.aiRationale}</p>
 										</div>
+
+										{((pick as any).productType === "currency_derivatives" ||
+											(pick as any).category === "currency_derivatives" ||
+											selectedProductTypes.includes("currency_derivatives")) && (
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												className="w-full"
+												onClick={() => {
+													const sym = (pick.symbol || "USDINR").toUpperCase();
+													const isIrd =
+														sym.includes("GS") || sym.includes("DTB") || sym.includes("MIBOR");
+													setCdsTradePick({
+														symbol: sym,
+														side: pick.signal === "SELL" ? "sell" : "buy",
+														limitPrice: String(pick.currentPrice || ""),
+														assetClass: isIrd
+															? "INTEREST_RATE_DERIVATIVES"
+															: "CURRENCY_DERIVATIVES",
+													});
+												}}
+												data-testid={`button-trade-cds-${pick.symbol}`}
+											>
+												<ArrowRightLeft className="h-3.5 w-3.5 mr-1.5" />
+												Trade / Hedge in CDS &amp; IRD
+											</Button>
+										)}
 									</CardContent>
 								</Card>
 							))}
@@ -2927,6 +2967,27 @@ TCS     Tata Consultancy        25      3850.00"
 							</CardContent>
 						</Card>
 					)}
+					<Dialog open={Boolean(cdsTradePick)} onOpenChange={(open) => !open && setCdsTradePick(null)}>
+						<DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+							<DialogHeader>
+								<DialogTitle className="flex items-center gap-2">
+									<ArrowRightLeft className="h-5 w-5 text-blue-600" />
+									Execute / Hedge in Currency &amp; IRD ({cdsTradePick?.symbol})
+								</DialogTitle>
+								<DialogDescription>
+									Pre-filled from AI Advisory Pick. Review margin, RBI/FEMA exposure declaration, and order parameters before submitting.
+								</DialogDescription>
+							</DialogHeader>
+							{cdsTradePick && (
+								<UpstoxCurrencyIrdPanel
+									initialSymbol={cdsTradePick.symbol}
+									initialSide={cdsTradePick.side}
+									initialLimitPrice={cdsTradePick.limitPrice}
+									initialAssetClass={cdsTradePick.assetClass}
+								/>
+							)}
+						</DialogContent>
+					</Dialog>
 				</TabsContent>
 
 				<TabsContent value="alerts" className="space-y-4">

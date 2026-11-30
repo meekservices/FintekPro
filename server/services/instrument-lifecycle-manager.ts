@@ -1109,6 +1109,45 @@ export class InstrumentLifecycleManager {
 	}
 
 	// ── Full sweep: runs all tasks ────────────────────────────────────────────
+	/**
+	 * Marks expired derivative contracts (NSE_FO, NCD_FO, BCD_FO, MCX_FO) inactive
+	 * and counts T-2 rollover candidates for CDS/IRD risk management.
+	 */
+	async sweepExpiredDerivatives(): Promise<{ deactivatedCount: number; t2RolloverCount: number }> {
+		const today = new Date().toISOString().slice(0, 10);
+		const t2Date = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+		try {
+			const { derivativeContracts } = await import("@shared/schema");
+			const { lt, lte, gte } = await import("drizzle-orm");
+
+			const deactivated = await db
+				.update(derivativeContracts)
+				.set({ isActive: false, updatedAt: new Date() })
+				.where(and(eq(derivativeContracts.isActive, true), lt(derivativeContracts.expiryDate, today)))
+				.returning({ id: derivativeContracts.id });
+
+			const t2Rows = await db
+				.select({ id: derivativeContracts.id })
+				.from(derivativeContracts)
+				.where(
+					and(
+						eq(derivativeContracts.isActive, true),
+						inArray(derivativeContracts.exchange, ["NCD_FO", "BCD_FO"]),
+						gte(derivativeContracts.expiryDate, today),
+						lte(derivativeContracts.expiryDate, t2Date)
+					)
+				);
+
+			return {
+				deactivatedCount: deactivated.length,
+				t2RolloverCount: t2Rows.length,
+			};
+		} catch (err: any) {
+			logger.warn(`[InstrumentLifecycle] Derivative expiry sweep skipped: ${err?.message}`);
+			return { deactivatedCount: 0, t2RolloverCount: 0 };
+		}
+	}
+
 	async runFullSweep(): Promise<{
 		promoted: LifecycleTransition[];
 		listed: LifecycleTransition[];

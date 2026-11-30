@@ -18,6 +18,8 @@ interface SchedulerStatus {
 		mfEnriched: number;
 		stocksEnriched: number;
 		navMetricsUpdated: number;
+		cdsIrdSynced?: number;
+		cdsIrdExpired?: number;
 		duration: number;
 	} | null;
 }
@@ -211,6 +213,17 @@ class DataEnrichmentScheduler {
 					"[DataEnrichmentScheduler] Extraction failed:",
 					error.message,
 				);
+			}
+
+			try {
+				const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+				const { instrumentLifecycleManager } = await import("./instrument-lifecycle-manager");
+				const syncRes = await upstoxMarketDataService.syncCurrencyAndIrdContracts(["NCD_FO", "BCD_FO"]);
+				const expRes = await instrumentLifecycleManager.sweepExpiredDerivatives();
+				(stats as any).cdsIrdSynced = syncRes.synced;
+				(stats as any).cdsIrdExpired = expRes.deactivatedCount;
+			} catch (error: any) {
+				logger.warn("[DataEnrichmentScheduler] CDS/IRD lifecycle sync skipped:", error.message);
 			}
 
 			stats.duration = Date.now() - startTime;

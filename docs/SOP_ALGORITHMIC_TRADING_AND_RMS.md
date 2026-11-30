@@ -139,8 +139,16 @@ In compliance with SEBI operational risk mandates, FintekPro provides a **Three-
 2. **Portfolio Override Kill Switch**: Accessible to partner RIAs and Portfolio Managers via `POST /api/model-portfolios/:id/algo-trading/disable`.
 3. **Platform Global Kill Switch**: The Compliance Officer can engage the global kill-switch via the Admin UI, which instantly freezes all algo sweeps and API dispatches across all tenant instances.
 4. **Client-Facing Voluntary Segment Kill-Switch (Upstox Benchmark)**:
-   - Retail and institutional clients can voluntarily halt their own derivative and F&O trading via `POST /api/derivatives/kill-switch`.
-   - Adhering to SEBI voluntary trading halt circulars, activation enforces an immutable **12-hour cooling-off lock period**. During this period, all order validation (`/api/derivatives/order/validate`) and execution (`/api/derivatives/order/execute`) endpoints reject incoming trades with `USER_KILL_SWITCH_ACTIVE`.
+   - Retail and institutional clients can voluntarily halt their own derivative, F&O, Currency (`NCD_FO`/`BCD_FO`), and Interest Rate Derivative (`FUTIRT`/`OPTIRT`) trading via `POST /api/derivatives/kill-switch`.
+   - Adhering to SEBI voluntary trading halt circulars, activation enforces an immutable **12-hour cooling-off lock period**. During this period, all order validation (`/api/derivatives/order/validate`), execution (`/api/derivatives/order/execute`), and CDS/IRD order routing (`/api/currency-derivatives/orders`) endpoints reject incoming trades with `USER_KILL_SWITCH_ACTIVE`.
+5. **Currency & IRD Pre-Trade RMS Gate (`validateCdsIrdComplianceRules`)**:
+   - **Currency Derivatives (`CURRENCY_DERIVATIVES`)**: Enforces Level 2 KYC, Upstox `NCD_FO`/`BCD_FO` segment check, exact lot-size multiple, RBI/FEMA Underlying FX Exposure Declaration (`EXPOSURE_DECLARATION_REQUIRED` / `EXPOSURE_LIMIT_EXCEEDED`), and USD 10M/5M position limits within the `09:00–17:00 IST` session.
+   - **Interest Rate Derivatives (`INTEREST_RATE_DERIVATIVES`)**: Exempt from FX exposure declaration; enforces Level 2 KYC, segment & lot-size checks, ₹200 Crore client limit (`IRD_POSITION_LIMIT_EXCEEDED`), and `09:00–17:00 IST` session validation.
+6. **Execution Alpha, Margin Optimization & SEBI 10 OPS Governance (`algo-execution-optimizer-service.ts`)**:
+   - **Buy-Hedge-First Option Sequencing (`sequenceOptionBasketLegs`)**: Dispatches `BUY` hedge legs before `SELL` short legs for multi-leg F&O and `OPTCUR` baskets to unlock 60–75% SPAN margin savings.
+   - **Freeze-Limit Auto-Slicing (`sliceOrderByFreezeLimit`)**: Splits oversized orders into exchange-compliant child slices (`slice: true`).
+   - **SEBI 10 OPS & White-Box/Black-Box Guard (`validateAlgoDispatchGovernance`)**: Enforces $\le 10$ orders/sec per exchange (unless exchange Algo ID registered) and requires SEBI RA registration for `BLACK_BOX` strategies.
+   - **T-2 Expiry Rollover & Trailing Stop (`evaluateRolloverAndTrailingStop`)**: Automates T-2 rollover alerts/orders and volatility-adjusted trailing stop-loss protection.
 
 ---
 

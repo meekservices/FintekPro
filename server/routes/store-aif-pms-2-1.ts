@@ -12,6 +12,7 @@ import {
 	insertPmsMasterSchema,
 	mutualFunds,
 	instrumentMaster,
+	derivativeContracts,
 	clientPortfolioAif,
 	clientPortfolioPms,
 	clientPortfolioMld,
@@ -33,6 +34,7 @@ import {
 	lte,
 	or,
 	isNotNull,
+	inArray,
 } from "drizzle-orm";
 import { z } from "zod";
 import { requireAdmin, requireAuth } from "../middleware/roleMiddleware";
@@ -392,6 +394,47 @@ router.get("/products/search", async (req, res) => {
 					identifier: inst.isin || inst.symbol,
 					isin: inst.isin,
 					symbol: inst.symbol,
+				})),
+			);
+		}
+
+		// Search Upstox Currency & Interest Rate Derivatives (NCD_FO / BCD_FO)
+		if (
+			productType === "all" ||
+			productType === "currency_derivatives" ||
+			productType === "interest_rate_derivatives"
+		) {
+			const cdsResults = await db
+				.select()
+				.from(derivativeContracts)
+				.where(
+					and(
+						inArray(derivativeContracts.exchange, ["NCD_FO", "BCD_FO"]),
+						eq(derivativeContracts.isActive, true),
+						or(
+							ilike(derivativeContracts.tradingsymbol, `%${searchQuery}%`),
+							ilike(derivativeContracts.underlyingSymbol, `%${searchQuery}%`),
+							ilike(derivativeContracts.name, `%${searchQuery}%`),
+						),
+					),
+				)
+				.limit(limitNum);
+
+			results.push(
+				...cdsResults.map((c) => ({
+					id: c.id,
+					name: `${c.name} (${c.tradingsymbol})`,
+					productType: c.instrumentType.toUpperCase().includes("IRT")
+						? "interest_rate_derivatives"
+						: "currency_derivatives",
+					category: c.exchange,
+					issuer: `Upstox (${c.exchange})`,
+					currentPrice: null,
+					returns1y: null,
+					returns3y: null,
+					riskLevel: "high",
+					identifier: c.instrumentKey,
+					symbol: c.tradingsymbol,
 				})),
 			);
 		}

@@ -11,6 +11,7 @@ import {
 	Target,
 	Shield as LucideShield,
 	ArrowRight,
+	ArrowRightLeft,
 	Sparkles,
 	BarChart3,
 	Landmark,
@@ -75,6 +76,7 @@ const categoryIcons: Record<string, any> = {
 	sgb: Coins,
 	derivatives: Activity,
 	commodities: Flame,
+	currency_derivatives: ArrowRightLeft,
 };
 
 const categoryLabels: Record<string, string> = {
@@ -89,6 +91,7 @@ const categoryLabels: Record<string, string> = {
 	sgb: "Sovereign Gold Bond",
 	derivatives: "Derivatives",
 	commodities: "Commodities",
+	currency_derivatives: "Currency & IRD",
 };
 
 const statusColors: Record<string, string> = {

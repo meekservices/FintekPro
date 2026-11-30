@@ -41,6 +41,8 @@ export class UpstoxAdapter extends BaseBroker {
     "SGB",
     "MF",
     "PMS",
+    "CURRENCY_DERIVATIVES",
+    "INTEREST_RATE_DERIVATIVES",
   ];
 
   private _client: AxiosInstance | null = null;
@@ -203,13 +205,42 @@ export class UpstoxAdapter extends BaseBroker {
     const price = orderType === "MARKET" ? 0 : (order.limitPrice ?? 0);
     // G-Secs, T-Bills, Bonds, and SGBs strictly require Delivery ("D") on Indian exchanges
     const orderAssetClass = (order as any).assetClass;
+    const isCurrencyOrIrd =
+      order.capability === "CURRENCY_DERIVATIVES" ||
+      order.capability === "INTEREST_RATE_DERIVATIVES" ||
+      orderAssetClass === "CURRENCY_DERIVATIVES" ||
+      orderAssetClass === "INTEREST_RATE_DERIVATIVES";
     const isDebt = orderAssetClass === "BOND" || orderAssetClass === "SGB" || Boolean(order.meta?.isDebt);
     const product = isDebt ? "D" : ((order.meta?.product as string) || "D"); // 'D' = Delivery, 'I' = Intraday
     const validity = order.timeInForce === "ioc" ? "IOC" : "DAY";
 
-    // Dynamic resolution of symbol to official Upstox instrument token: NSE_EQ|{ISIN}
-    const exchange = (order.meta?.exchange as "NSE" | "BSE") || "NSE";
+    const customToken =
+      (order.meta?.userToken as string) ||
+      (order.meta?.clientToken as string) ||
+      (order.meta?.token as string);
+
+    // Dynamic resolution of symbol to official Upstox instrument token:
+    // e.g. NSE_EQ|{ISIN}, NCD_FO|{token}, BCD_FO|{token}
+    const defaultExchange = isCurrencyOrIrd ? "NCD_FO" : "NSE";
+    const exchange = (order.meta?.exchange as "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO") || defaultExchange;
+
+    if (isCurrencyOrIrd && order.meta?.skipProfileCheck !== true) {
+      const cdsExchange = exchange === "BCD_FO" ? "BCD_FO" : "NCD_FO";
+      const segmentCheck = await this.verifyCdsSegmentEnabled(cdsExchange, customToken);
+      if (!segmentCheck.enabled) {
+        throw new BrokerError(
+          this.brokerId,
+          "CDS_SEGMENT_NOT_ENABLED",
+          `Upstox account does not have ${cdsExchange} (Currency & Interest Rate Derivatives) enabled. Enabled exchanges: ${segmentCheck.enabledExchanges.join(", ") || "none"}`,
+          false
+        );
+      }
+    }
+
     const isinOrSym = await upstoxMarketDataService.resolveInstrumentKey(order.symbol, exchange);
+    if (isCurrencyOrIrd && order.meta?.skipLotSizeCheck !== true) {
+      await this.validateCdsLotSize(isinOrSym, qty);
+    }
     const internalTag = order.idempotencyKey || `fp-${Date.now()}`;
 
     // Upstox API v3 Upgrade SOP: Default to v3 endpoints unless legacy v2 is explicitly requested
@@ -239,14 +270,13 @@ export class UpstoxAdapter extends BaseBroker {
       }
     }
 
-    const customToken =
-      (order.meta?.userToken as string) ||
-      (order.meta?.clientToken as string) ||
-      (order.meta?.token as string);
-
     const activeClient = this.getClient(customToken);
 
-    const auditProductType = isDebt ? (orderAssetClass === "SGB" ? "bond" : "bond") : "equity";
+    const auditProductType = isCurrencyOrIrd
+      ? (order.capability === "INTEREST_RATE_DERIVATIVES" ? "interest_rate_derivatives" : "currency_derivatives")
+      : isDebt
+        ? (orderAssetClass === "SGB" ? "bond" : "bond")
+        : "equity";
 
     // SEBI Immutable Pre-Order Audit Hook
     await orderAuditHook.logOrderEvent({
@@ -438,18 +468,29 @@ export class UpstoxAdapter extends BaseBroker {
       const activeClient = this.getClient(customToken);
       const resp = await activeClient.get("/portfolio/short-term-positions");
       const positions = resp.data?.data || [];
-      return positions.map((p: any) => ({
-        symbol: p.trading_symbol || p.symbol,
-        providerSymbol: p.instrument_token,
-        assetClass: "EQUITY_IN",
-        name: p.trading_symbol || p.symbol,
-        quantity: Number(p.quantity ?? 0),
-        averageCost: Number(p.average_price ?? 0),
-        currentPrice: Number(p.last_price ?? 0),
-        unrealizedPnl: Number(p.pnl ?? 0),
-        currency: "INR",
-        _raw: p,
-      }));
+      return positions.map((p: any) => {
+        const token = String(p.instrument_token || "");
+        const exch = String(p.exchange || "");
+        let assetClass: BrokerCapability = "EQUITY_IN";
+        if (exch === "NCD_FO" || exch === "BCD_FO" || token.startsWith("NCD_FO|") || token.startsWith("BCD_FO|")) {
+          const instType = String(p.instrument_type || "").toUpperCase();
+          assetClass = instType.includes("IRT") ? "INTEREST_RATE_DERIVATIVES" : "CURRENCY_DERIVATIVES";
+        } else if (exch === "NSE_FO" || exch === "BSE_FO" || token.startsWith("NSE_FO|") || token.startsWith("BSE_FO|")) {
+          assetClass = "FNO";
+        }
+        return {
+          symbol: p.trading_symbol || p.symbol,
+          providerSymbol: token,
+          assetClass,
+          name: p.trading_symbol || p.symbol,
+          quantity: Number(p.quantity ?? 0),
+          averageCost: Number(p.average_price ?? 0),
+          currentPrice: Number(p.last_price ?? 0),
+          unrealizedPnl: Number(p.pnl ?? 0),
+          currency: "INR",
+          _raw: p,
+        };
+      });
     } catch {
       return [];
     }
@@ -551,6 +592,72 @@ export class UpstoxAdapter extends BaseBroker {
     const activeClient = this.getClient(customToken);
     const resp = await activeClient.get("/user/profile");
     return resp.data?.data;
+  }
+
+  /**
+   * Verifies whether Currency & Interest Rate Derivatives (NCD_FO / BCD_FO) are enabled
+   * on the user's Upstox account via /user/profile exchanges list.
+   *
+   * Purpose   : Pre-flight guard before routing CDS/IRF orders to Upstox.
+   * Inputs    : targetSegment ("NCD_FO" | "BCD_FO"), optional customToken
+   * Outputs   : { enabled: boolean; enabledExchanges: string[] }
+   * Edge cases: Returns { enabled: false, enabledExchanges: [] } if profile fetch fails or exchanges missing.
+   */
+  async verifyCdsSegmentEnabled(
+    targetSegment: "NCD_FO" | "BCD_FO" = "NCD_FO",
+    customToken?: string
+  ): Promise<{ enabled: boolean; enabledExchanges: string[] }> {
+    try {
+      const profile = await this.getProfile(customToken);
+      const rawExchanges: unknown = profile?.exchanges;
+      const enabledExchanges = Array.isArray(rawExchanges)
+        ? rawExchanges.map((ex) => String(ex).toUpperCase())
+        : [];
+      const acceptedCodes = targetSegment === "BCD_FO"
+        ? new Set(["BCD", "BCD_FO", "BSECDS", "BSE_CD"])
+        : new Set(["NCD", "NCD_FO", "CDS", "NSECDS", "NSE_CD"]);
+      const enabled = enabledExchanges.some((ex) => acceptedCodes.has(ex));
+      return { enabled, enabledExchanges };
+    } catch (err: any) {
+      logger.warn(`[UpstoxAdapter] CDS segment check failed: ${err?.message}`, {
+        event: "UPSTOX_CDS_PROFILE_CHECK_FAILED",
+        targetSegment,
+      });
+      return { enabled: false, enabledExchanges: [] };
+    }
+  }
+
+  /**
+   * Validates that an order quantity is a valid multiple of the CDS/IRF contract's lot size.
+   *
+   * Purpose   : Prevents exchange rejections for NCD_FO / BCD_FO orders with invalid lot multiples.
+   * Inputs    : instrumentKey (e.g. "NCD_FO|123456"), qty (integer)
+   * Outputs   : void (throws BrokerError with INVALID_LOT_SIZE on mismatch)
+   * Edge cases: No-ops gracefully if the contract is not yet synced in derivative_contracts.
+   */
+  async validateCdsLotSize(instrumentKey: string, qty: number): Promise<void> {
+    try {
+      const { db } = await import("../../../db");
+      const { derivativeContracts } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const [contract] = await db
+        .select({ lotSize: derivativeContracts.lotSize, tradingsymbol: derivativeContracts.tradingsymbol })
+        .from(derivativeContracts)
+        .where(eq(derivativeContracts.instrumentKey, instrumentKey))
+        .limit(1);
+
+      if (contract && contract.lotSize > 1 && qty % contract.lotSize !== 0) {
+        throw new BrokerError(
+          this.brokerId,
+          "INVALID_LOT_SIZE",
+          `Quantity ${qty} for ${contract.tradingsymbol} must be a multiple of lot size ${contract.lotSize}.`,
+          false
+        );
+      }
+    } catch (err) {
+      if (err instanceof BrokerError) throw err;
+      // Non-fatal if DB lookup is unavailable
+    }
   }
 
   /**

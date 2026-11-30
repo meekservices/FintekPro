@@ -179,6 +179,8 @@ export class InvestmentRouter {
 			AIF: "AIF",
 			BOND: "BOND",
 			CRYPTO: "CRYPTO",
+			CURRENCY_DERIVATIVES: "CURRENCY_DERIVATIVES",
+			INTEREST_RATE_DERIVATIVES: "INTEREST_RATE_DERIVATIVES",
 			NOTIONAL_ORDER: "NOTIONAL_ORDER",
 			// Legacy aliases
 			mutual_fund: "MF",
@@ -187,6 +189,13 @@ export class InvestmentRouter {
 			equity_in: "EQUITY_IN",
 			us_equity: "EQUITY_US",
 			etf: "EQUITY_US",
+			currency: "CURRENCY_DERIVATIVES",
+			currency_derivatives: "CURRENCY_DERIVATIVES",
+			cds: "CURRENCY_DERIVATIVES",
+			ird: "INTEREST_RATE_DERIVATIVES",
+			irf: "INTEREST_RATE_DERIVATIVES",
+			interest_rate_derivatives: "INTEREST_RATE_DERIVATIVES",
+			interest_rate_futures: "INTEREST_RATE_DERIVATIVES",
 		};
 		const cap = map[assetClass];
 		if (!cap) {

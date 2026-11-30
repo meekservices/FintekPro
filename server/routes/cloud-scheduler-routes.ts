@@ -382,6 +382,42 @@ router.post("/potd-square-off-intraday", async (_req: Request, res: Response) =>
 });
 
 /**
+ * POST /api/cron/cds-ird-lifecycle
+ * Daily BOD sync for Upstox Currency & IRD contracts (NCD_FO / BCD_FO) and expired contract deactivation.
+ */
+router.post("/cds-ird-lifecycle", async (_req: Request, res: Response) => {
+	const t0 = Date.now();
+	try {
+		const { upstoxMarketDataService } = await import("../services/upstox-market-data-service");
+		const { instrumentLifecycleManager } = await import("../services/instrument-lifecycle-manager");
+		const syncRes = await upstoxMarketDataService.syncCurrencyAndIrdContracts(["NCD_FO", "BCD_FO"]);
+		const expiryRes = await instrumentLifecycleManager.sweepExpiredDerivatives();
+
+		res.json({
+			success: true,
+			data: {
+				synced: syncRes.synced,
+				skipped: syncRes.skipped,
+				failed: syncRes.failed,
+				deactivatedExpired: expiryRes.deactivatedCount,
+				t2RolloverCandidates: expiryRes.t2RolloverCount,
+			},
+			meta: {
+				latency_ms: Date.now() - t0,
+				timestamp: new Date().toISOString(),
+				version: "cloud-scheduler@1.0.0",
+			},
+		});
+	} catch (err: any) {
+		res.status(500).json({
+			success: false,
+			error: "CDS_IRD_LIFECYCLE_FAILED",
+			message: err?.message || "Failed to run CDS/IRD lifecycle sync",
+		});
+	}
+});
+
+/**
  * GET /api/cron/status
  * Health status and last execution timestamp of scheduled background jobs.
  */

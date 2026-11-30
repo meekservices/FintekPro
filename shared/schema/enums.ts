@@ -55,7 +55,8 @@ export const pickCategoryEnum = pgEnum("pick_category", [
   "fixed_deposits",
   "sgb",
   "derivatives",
-  "commodities"
+  "commodities",
+  "currency_derivatives"
 ]);
 
 export const pickStatusEnum = pgEnum("pick_status", [

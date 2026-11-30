@@ -33,6 +33,8 @@ export type BrokerCapability =
 	| "INVIT"           // Infrastructure Investment Trust
 	| "GOLD_ETF"        // Gold ETF (exchange-traded, tracks MCX gold)
 	| "COMMODITY"       // Commodity contracts (MCX: gold, silver, crude)
+	| "CURRENCY_DERIVATIVES"      // Currency futures & options (NSE NCD_FO / BSE BCD_FO)
+	| "INTEREST_RATE_DERIVATIVES" // Interest rate futures & options (G-Sec / T-Bill / MIBOR on NCD_FO / BCD_FO)
 	| "NPS"             // National Pension System (Tier I / Tier II)
 	| "NOTIONAL_ORDER"; // Fractional / notional (dollar/rupee-value) order
 

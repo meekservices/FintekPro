@@ -76,6 +76,7 @@ import {
 	AlertCircle,
 	ArrowUpRight,
 	ArrowDownRight,
+	ArrowRightLeft,
 	Percent,
 	History,
 	Trophy,
@@ -363,6 +364,7 @@ const categoryIcons: Record<string, ComponentType<{ className?: string }>> = {
 	sgb: Coins,
 	derivatives: Activity,
 	commodities: Flame,
+	currency_derivatives: ArrowRightLeft,
 };
 
 const categoryLabels: Record<string, string> = {
@@ -380,6 +382,7 @@ const categoryLabels: Record<string, string> = {
 	sgb: "SGBs",
 	derivatives: "Derivatives (F&O)",
 	commodities: "Commodities (MCX/NCDEX)",
+	currency_derivatives: "Currency & IRD (NCD_FO/BCD_FO)",
 };
 
 // Currency helper for global stocks (USD) vs domestic (INR)
@@ -580,6 +583,7 @@ const allCategories = [
 	{ key: "sgb", label: "SGBs", icon: Coins },
 	{ key: "derivatives", label: "F&O", icon: Activity },
 	{ key: "commodities", label: "Commodities", icon: Flame },
+	{ key: "currency_derivatives", label: "Currency & IRD", icon: ArrowRightLeft },
 ] as const;
 
 
