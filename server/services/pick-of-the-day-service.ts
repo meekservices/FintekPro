@@ -848,18 +848,18 @@ export class PickOfTheDayService {
 						}
 					}
 
-					// ── Market Holiday & Cutoff Guard Rail: Intraday Calls Forbidden on Holidays or Past 12:30 IST ──
+					// ── Market Holiday & Cutoff Guard Rail: Intraday Calls Forbidden on Holidays or Past 3:15 PM IST ──
 					const isMarketTradingDay = this.isNSETradingDay(today);
 					const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 					const nowIST = new Date(Date.now() + IST_OFFSET_MS);
 					const currentHourIST = nowIST.getUTCHours();
 					const currentMinIST = nowIST.getUTCMinutes();
 					const isPastIntradayCutoff =
-						currentHourIST > 12 || (currentHourIST === 12 && currentMinIST > 30);
+						currentHourIST > 15 || (currentHourIST === 15 && currentMinIST > 15);
 
 					if (pick.timeHorizon === "intraday") {
 						if (!isMarketTradingDay || isPastIntradayCutoff) {
-							const reason = !isMarketTradingDay ? "NSE closed (holiday/weekend)" : "past 12:30 PM IST cutoff";
+							const reason = !isMarketTradingDay ? "NSE closed (holiday/weekend)" : "past 3:15 PM IST market cutoff";
 							logger.warn(
 								`⚠️ [PickOfTheDay] Intraday guard rail triggered (${reason}): suppressed intraday call for ${pick.instrumentName} (${pick.symbol}) on ${today}. Converting to ultra_short_term with 7-day validity.`,
 								{
@@ -890,7 +890,7 @@ export class PickOfTheDayService {
 								logger.info(
 									`⚠️ [PickOfTheDay] Derivative candidate ${pick.instrumentName} blocked by concentration (${crossAsset.reason}). Retrying with benchmark NIFTY...`,
 								);
-								const altPick = await (strategy as any).generate(
+								const rawAlt = await (strategy as any).generate(
 									{
 										today,
 										regime: regimeForContext,
@@ -900,6 +900,7 @@ export class PickOfTheDayService {
 									},
 									"NIFTY",
 								);
+								const altPick = Array.isArray(rawAlt) ? rawAlt[0] : rawAlt;
 								if (altPick) {
 									const altCross = evaluateCrossAssetConcentration(altPick, generated);
 									if (altCross.allowed) {
@@ -1832,10 +1833,13 @@ export class PickOfTheDayService {
 			.where(eq(dailyPicks.recoDate, today))
 			.orderBy(desc(dailyPicks.id));
 
-		// Dedup guard: keep only the latest pick per (category, symbol || instrumentName)
+		// Dedup guard: keep only the latest pick per (category, identifier)
+		// For derivatives, identifier includes instrumentId / instrumentName to preserve distinct strategy calls
 		const seen = new Map<string, (typeof picks)[0]>();
 		for (const p of picks) {
-			const identifier = (p.symbol || p.instrumentName || String(p.id ?? "")).trim().toLowerCase();
+			const identifier = (p.category === "derivatives"
+				? (p.instrumentId || p.instrumentName || p.symbol || String(p.id ?? ""))
+				: (p.symbol || p.instrumentName || String(p.id ?? ""))).trim().toLowerCase();
 			const key = `${p.category}|||${identifier}`;
 			if (!seen.has(key)) seen.set(key, p);
 		}
@@ -2361,8 +2365,12 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 		];
 
 		const identityOrs = [eq(dailyPicks.instrumentName, pick.instrumentName)];
-		if (pick.symbol) identityOrs.push(eq(dailyPicks.symbol, pick.symbol));
 		if (pick.instrumentId) identityOrs.push(eq(dailyPicks.instrumentId, pick.instrumentId));
+		// For single-instrument categories (e.g. 1 pick per stock/MF per day), symbol match prevents duplicate recommendations.
+		// For derivatives, multiple calls can exist on the same underlying (e.g. Intraday vs Weekly on NIFTY) with distinct instrumentId/instrumentName.
+		if (pick.category !== "derivatives" && pick.symbol) {
+			identityOrs.push(eq(dailyPicks.symbol, pick.symbol));
+		}
 
 		const existing = await db
 			.select({ id: dailyPicks.id })
@@ -2621,10 +2629,13 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 			)
 			.orderBy(desc(dailyPicks.id));
 
-		// Dedup guard: keep only the latest pick per (category, symbol || instrumentName)
+		// Dedup guard: keep only the latest pick per (category, identifier)
+		// For derivatives, identifier includes instrumentId / instrumentName to preserve distinct strategy calls
 		const seen = new Map<string, (typeof picks)[0]>();
 		for (const p of picks) {
-			const identifier = (p.symbol || p.instrumentName || String(p.id ?? "")).trim().toLowerCase();
+			const identifier = (p.category === "derivatives"
+				? (p.instrumentId || p.instrumentName || p.symbol || String(p.id ?? ""))
+				: (p.symbol || p.instrumentName || String(p.id ?? ""))).trim().toLowerCase();
 			const key = `${p.category}|||${identifier}`;
 			if (!seen.has(key)) seen.set(key, p);
 		}

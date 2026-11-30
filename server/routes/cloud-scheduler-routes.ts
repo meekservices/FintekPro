@@ -228,6 +228,160 @@ router.post("/mospi-cpi-sync", async (_req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/cron/potd-daily-generate
+ * Triggers automated daily Pick of the Day generation across all 12 asset classes and multi-horizon F&O.
+ */
+router.post("/potd-daily-generate", async (req: Request, res: Response) => {
+	const t0 = Date.now();
+	const bypassHolidayGuard = Boolean(req.body?.bypassHolidayGuard || req.body?.force);
+	const dateOverride = req.body?.dateOverride as string | undefined;
+
+	try {
+		const { pickOfTheDayService } = await import("../services/pick-of-the-day-service");
+		const picks = await pickOfTheDayService.generateDailyPicks({
+			bypassHolidayGuard,
+			dateOverride,
+		});
+		const latencyMs = Date.now() - t0;
+
+		logger.info("[CloudScheduler] ✅ Daily POTD generation executed via Cloud Scheduler", {
+			event: "SCHEDULER_POTD_GENERATE_SUCCESS",
+			picks_count: picks.length,
+			bypass_holiday: bypassHolidayGuard,
+			latency_ms: latencyMs,
+			status: "success",
+		});
+
+		res.json({
+			success: true,
+			data: {
+				picksCount: picks.length,
+				picksSummary: picks.map((p) => ({
+					id: p.id,
+					category: p.category,
+					symbol: p.symbol,
+					timeHorizon: p.timeHorizon,
+					status: p.status,
+				})),
+			},
+			meta: {
+				latency_ms: latencyMs,
+				timestamp: new Date().toISOString(),
+				version: "cloud-scheduler@1.0.0",
+			},
+		});
+	} catch (err: any) {
+		const latencyMs = Date.now() - t0;
+		logger.error("[CloudScheduler] ❌ Daily POTD generation failed", {
+			event: "SCHEDULER_POTD_GENERATE_ERROR",
+			error: err?.message,
+			latency_ms: latencyMs,
+			status: "failed",
+		});
+
+		res.status(500).json({
+			success: false,
+			error: "POTD_GENERATE_FAILED",
+			message: err?.message || "Internal server error generating daily picks",
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * POST /api/cron/potd-refresh-live
+ * Refreshes live prices, trailing stop-losses, MTM, and target/stoploss checks for all open picks.
+ */
+router.post("/potd-refresh-live", async (_req: Request, res: Response) => {
+	const t0 = Date.now();
+
+	try {
+		const { pickOfTheDayService } = await import("../services/pick-of-the-day-service");
+		const result = await pickOfTheDayService.refreshLivePicks();
+		const latencyMs = Date.now() - t0;
+
+		logger.info("[CloudScheduler] ✅ POTD live price refresh executed via Cloud Scheduler", {
+			event: "SCHEDULER_POTD_REFRESH_SUCCESS",
+			updated: result.updated,
+			errors: result.errors,
+			latency_ms: latencyMs,
+			status: "success",
+		});
+
+		res.json({
+			success: true,
+			data: result,
+			meta: {
+				latency_ms: latencyMs,
+				timestamp: new Date().toISOString(),
+				version: "cloud-scheduler@1.0.0",
+			},
+		});
+	} catch (err: any) {
+		const latencyMs = Date.now() - t0;
+		logger.error("[CloudScheduler] ❌ POTD live price refresh failed", {
+			event: "SCHEDULER_POTD_REFRESH_ERROR",
+			error: err?.message,
+			latency_ms: latencyMs,
+			status: "failed",
+		});
+
+		res.status(500).json({
+			success: false,
+			error: "POTD_REFRESH_FAILED",
+			message: err?.message || "Internal server error refreshing pick prices",
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * POST /api/cron/potd-square-off-intraday
+ * Auto squares off open intraday momentum and 0-DTE derivative picks before market close (3:25 PM IST).
+ */
+router.post("/potd-square-off-intraday", async (_req: Request, res: Response) => {
+	const t0 = Date.now();
+
+	try {
+		const { pickOfTheDayService } = await import("../services/pick-of-the-day-service");
+		const result = await pickOfTheDayService.squareOffIntradayPicks();
+		const latencyMs = Date.now() - t0;
+
+		logger.info("[CloudScheduler] ✅ POTD intraday auto square-off executed via Cloud Scheduler", {
+			event: "SCHEDULER_POTD_SQUARE_OFF_SUCCESS",
+			squared_off: result.squaredOff,
+			latency_ms: latencyMs,
+			status: "success",
+		});
+
+		res.json({
+			success: true,
+			data: result,
+			meta: {
+				latency_ms: latencyMs,
+				timestamp: new Date().toISOString(),
+				version: "cloud-scheduler@1.0.0",
+			},
+		});
+	} catch (err: any) {
+		const latencyMs = Date.now() - t0;
+		logger.error("[CloudScheduler] ❌ POTD intraday square-off failed", {
+			event: "SCHEDULER_POTD_SQUARE_OFF_ERROR",
+			error: err?.message,
+			latency_ms: latencyMs,
+			status: "failed",
+		});
+
+		res.status(500).json({
+			success: false,
+			error: "POTD_SQUARE_OFF_FAILED",
+			message: err?.message || "Internal server error squaring off intraday picks",
+			retryable: true,
+		});
+	}
+});
+
+/**
  * GET /api/cron/status
  * Health status and last execution timestamp of scheduled background jobs.
  */

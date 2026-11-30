@@ -573,5 +573,79 @@ describe("POTD Derivative Engine - Multi-Leg & Option Seller Strategies", () => 
 			expect(quote?.price).toBeGreaterThan(0);
 		});
 	});
+
+	// ── 9. Multi-Call & Multi-Time Horizon Slate Generation ──────────────────
+	describe("9. Multi-Call & Multi-Time Horizon Slate Generation", () => {
+		const mockContext = {
+			today: "2026-11-30",
+			recentIds: new Set<string>(),
+			service: {
+				generateRationale: async (p: any) =>
+					`Structured investment thesis for ${p.name}. Targets verified institutional payoffs.`,
+			} as any,
+		};
+
+		it("selectStrategy honors preferredType BUYER and SELLER", () => {
+			const buyerStrat = selectStrategy(25000, 18, [25000], undefined, "NIFTY", "BUYER");
+			expect(buyerStrat.strategyType).toBe("BUYER");
+
+			const sellerStrat = selectStrategy(25000, 18, [25000], undefined, "NIFTY", "SELLER");
+			expect(sellerStrat.strategyType).toBe("SELLER");
+		});
+
+		it("generates fallback picks for all 3 distinct horizons with proper tags and labels", async () => {
+			const intraday = await strategyEngine.generateFallbackPick(mockContext, undefined, "intraday", "BUYER");
+			expect(intraday).not.toBeNull();
+			expect(intraday?.timeHorizon).toBe("intraday");
+			expect(intraday?.instrumentName).toContain("(Intraday)");
+			expect(intraday?.instrumentId).toContain("INTRADAY");
+
+			const weekly = await strategyEngine.generateFallbackPick(mockContext, undefined, "ultra_short_term", "SELLER");
+			expect(weekly).not.toBeNull();
+			expect(weekly?.timeHorizon).toBe("ultra_short_term");
+			expect(weekly?.instrumentName).toContain("(Weekly)");
+			expect(weekly?.instrumentId).toContain("WEEKLY");
+
+			const monthly = await strategyEngine.generateFallbackPick(mockContext, undefined, "short_term");
+			expect(monthly).not.toBeNull();
+			expect(monthly?.timeHorizon).toBe("short_term");
+			expect(monthly?.instrumentName).toContain("(Monthly)");
+			expect(monthly?.instrumentId).toContain("MONTHLY");
+		});
+
+		it("generates a multi-call slate covering Intraday, Weekly, and Monthly time horizons", async () => {
+			const result = await strategyEngine.generate(mockContext);
+			expect(result).not.toBeNull();
+			expect(Array.isArray(result)).toBe(true);
+
+			const picks = result as any[];
+			expect(picks.length).toBeGreaterThanOrEqual(3);
+
+			const horizons = picks.map((p) => p.timeHorizon);
+			expect(horizons).toContain("intraday");
+			expect(horizons).toContain("ultra_short_term");
+			expect(horizons).toContain("short_term");
+
+			// All picks must have unique instrumentId and instrumentName
+			const ids = new Set(picks.map((p) => p.instrumentId));
+			expect(ids.size).toBe(picks.length);
+
+			const names = new Set(picks.map((p) => p.instrumentName));
+			expect(names.size).toBe(picks.length);
+
+			// At least one Option Buyer and one Option Seller
+			const stratTypes = picks.map((p) => p.keyMetrics?.strategyType);
+			expect(stratTypes).toContain("BUYER");
+			expect(stratTypes).toContain("SELLER");
+		});
+
+		it("supports single symbolOverride returning a single pick for targeted calls", async () => {
+			const single = await strategyEngine.generate(mockContext, "NIFTY");
+			expect(single).not.toBeNull();
+			expect(Array.isArray(single)).toBe(false);
+			expect((single as any)?.symbol).toBe("NIFTY");
+			expect((single as any)?.instrumentName).toContain("NIFTY");
+		});
+	});
 });
 

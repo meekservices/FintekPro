@@ -21,6 +21,9 @@ describe("Cloud Scheduler & Webhook Trigger Router (/api/cron)", () => {
 		expect(paths).toContain("/sentinel-sweep");
 		expect(paths).toContain("/fii-flow-sync");
 		expect(paths).toContain("/mospi-cpi-sync");
+		expect(paths).toContain("/potd-daily-generate");
+		expect(paths).toContain("/potd-refresh-live");
+		expect(paths).toContain("/potd-square-off-intraday");
 		expect(paths).toContain("/status");
 	});
 

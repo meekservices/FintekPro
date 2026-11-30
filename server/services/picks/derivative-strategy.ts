@@ -370,9 +370,10 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 export function selectStrategy(
 	spotPrice: number,
 	iv: number,
-	recentCloses: number[],
+	recentCloses: number[] = [],
 	recentIds?: Set<string>,
 	symbol?: string,
+	preferredType?: "BUYER" | "SELLER",
 ): DerivativeStrategyDef {
 	// Asset-class aware IV normalization (Index vs Single-Stock F&O)
 	const upperSym = (symbol || "").toUpperCase();
@@ -384,7 +385,9 @@ export function selectStrategy(
 		iv > highIvCutoff ? "high" : iv < lowIvCutoff ? "low" : "normal";
 
 	let volPreference: "buy" | "sell";
-	if (volRegime === "high") {
+	if (preferredType) {
+		volPreference = preferredType === "SELLER" ? "sell" : "buy";
+	} else if (volRegime === "high") {
 		volPreference = "sell";
 	} else if (volRegime === "low") {
 		volPreference = "buy";
@@ -423,9 +426,14 @@ export function selectStrategy(
 		return 0;
 	};
 
+	const filterByType = (s: DerivativeStrategyDef) => {
+		if (!preferredType) return true;
+		return s.strategyType === preferredType;
+	};
+
 	// 1. Exact volPreference + exact outlook
 	const exact = STRATEGY_CATALOGUE
-		.filter((s) => s.volPreference === volPreference && s.outlook === outlook)
+		.filter((s) => s.volPreference === volPreference && s.outlook === outlook && filterByType(s))
 		.sort(sortByDefinedRisk);
 	const freshExact = exact.filter((s) => !isRecent(s));
 	if (freshExact.length > 0) return freshExact[0];
@@ -433,7 +441,7 @@ export function selectStrategy(
 
 	// 2. Exact volPreference + neutral outlook
 	const neutralMatch = STRATEGY_CATALOGUE
-		.filter((s) => s.volPreference === volPreference && s.outlook === "neutral")
+		.filter((s) => s.volPreference === volPreference && s.outlook === "neutral" && filterByType(s))
 		.sort(sortByDefinedRisk);
 	const freshNeutral = neutralMatch.filter((s) => !isRecent(s));
 	if (freshNeutral.length > 0) return freshNeutral[0];
@@ -441,32 +449,156 @@ export function selectStrategy(
 
 	// 3. Fallback: Any fresh strategy matching volPreference
 	const anyVolFresh = STRATEGY_CATALOGUE
-		.filter((s) => s.volPreference === volPreference && !isRecent(s))
+		.filter((s) => s.volPreference === volPreference && filterByType(s) && !isRecent(s))
 		.sort(sortByDefinedRisk);
 	if (anyVolFresh.length > 0) return anyVolFresh[0];
 
 	// 4. Any fresh strategy overall
-	const anyFresh = STRATEGY_CATALOGUE.filter((s) => !isRecent(s)).sort(sortByDefinedRisk);
-	return anyFresh[0] || STRATEGY_CATALOGUE[0];
+	const anyFresh = STRATEGY_CATALOGUE.filter((s) => filterByType(s) && !isRecent(s)).sort(sortByDefinedRisk);
+	return anyFresh[0] || STRATEGY_CATALOGUE.find(filterByType) || STRATEGY_CATALOGUE[0];
 }
 
 export class DerivativeStrategy extends BaseStrategy {
 	category: PickCategory = "derivatives";
 
-	async generate(context: StrategyContext, symbolOverride?: string): Promise<DailyPickData | null> {
+	/**
+	 * Institutional F&O Pick Engine: Generates multi-call F&O recommendations across distinct
+	 * time horizons (Intraday Momentum, Weekly Expiry Income, and Monthly Positional Swing)
+	 * with defined-risk multi-leg option strategies aligned to SEBI Derivatives Framework 2026.
+	 */
+	async generate(context: StrategyContext, symbolOverride?: string): Promise<DailyPickData | DailyPickData[] | null> {
+		const { lotSizes = {} } = await derivativesService.getAvailableSymbols().catch(() => ({ lotSizes: {} as Record<string, number> }));
+
+		// ── Single symbol override (e.g. from concentration fallback or explicit single request) ──
+		if (symbolOverride) {
+			const single = await this.generateCandidate({
+				symbol: symbolOverride,
+				timeHorizon: "ultra_short_term",
+				context,
+				lotSizes,
+			});
+			if (single) return single;
+			return this.generateFallbackPick(context, symbolOverride, "ultra_short_term");
+		}
+
+		// ── Full Institutional Multi-Horizon Slate ──────────────────────────────────────────────
+		const results: DailyPickData[] = [];
+		const istDay = Math.floor((Date.now() + 5.5 * 3600000) / 86400000);
+
+		// 1. Intraday Momentum Call: Liquid Benchmark Index (NIFTY / BANKNIFTY) — Option Buyer
+		const intradaySymbol = istDay % 2 === 0 ? "NIFTY" : "BANKNIFTY";
 		try {
-			const { lotSizes } = await derivativesService.getAvailableSymbols();
-			const candidateIndices = ["NIFTY", "BANKNIFTY", "RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK"];
-			const freshIndices = candidateIndices.filter(
-				(sym) => !context.recentIds.has(sym) && !context.recentIds.has(sym.toLowerCase()),
+			let intradayPick = await this.generateCandidate({
+				symbol: intradaySymbol,
+				timeHorizon: "intraday",
+				persona: "BUYER",
+				context,
+				lotSizes,
+			});
+			if (!intradayPick) {
+				intradayPick = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
+			}
+			if (intradayPick) results.push(intradayPick);
+		} catch (err) {
+			logger.warn(`[DerivativeStrategy] Intraday call generation error: ${err}`);
+			const fb = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
+			if (fb) results.push(fb);
+		}
+
+		// 2. Weekly Expiry Income Spread: Liquid Benchmark Index (BANKNIFTY / NIFTY) — Option Seller
+		const weeklySymbol = intradaySymbol === "NIFTY" ? "BANKNIFTY" : "NIFTY";
+		try {
+			let weeklyPick = await this.generateCandidate({
+				symbol: weeklySymbol,
+				timeHorizon: "ultra_short_term",
+				persona: "SELLER",
+				context,
+				lotSizes,
+			});
+			if (!weeklyPick) {
+				weeklyPick = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
+			}
+			if (weeklyPick) results.push(weeklyPick);
+		} catch (err) {
+			logger.warn(`[DerivativeStrategy] Weekly call generation error: ${err}`);
+			const fb = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
+			if (fb) results.push(fb);
+		}
+
+		// 3. Monthly Positional Swing: Liquid Single-Stock F&O or Monthly Index
+		const stockPool = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK"];
+		const freshStockPool = stockPool.filter((s) => !context.recentIds.has(s) && !context.recentIds.has(s.toLowerCase()));
+		const activeStockPool = freshStockPool.length > 0 ? freshStockPool : stockPool;
+		const monthlyStockSymbol = activeStockPool[istDay % activeStockPool.length];
+
+		try {
+			let monthlyPick = await this.generateCandidate({
+				symbol: monthlyStockSymbol,
+				timeHorizon: "short_term",
+				context,
+				lotSizes,
+			});
+			// If stock was banned or untradeable, fallback to NIFTY monthly contract
+			if (!monthlyPick) {
+				monthlyPick = await this.generateCandidate({
+					symbol: "NIFTY",
+					timeHorizon: "short_term",
+					context,
+					lotSizes,
+				});
+			}
+			if (!monthlyPick) {
+				monthlyPick = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
+			}
+			if (monthlyPick) results.push(monthlyPick);
+		} catch (err) {
+			logger.warn(`[DerivativeStrategy] Monthly call generation error: ${err}`);
+			const fb = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
+			if (fb) results.push(fb);
+		}
+
+		if (results.length > 0) return results;
+
+		// Emergency safety net
+		const emergencyPick = await this.generateFallbackPick(context, "NIFTY", "ultra_short_term");
+		return emergencyPick ? [emergencyPick] : null;
+	}
+
+	/**
+	 * Generates a single institutional derivative pick for a given underlying symbol and time horizon.
+	 */
+	public async generateCandidate(params: {
+		symbol: string;
+		timeHorizon: "intraday" | "ultra_short_term" | "short_term";
+		persona?: "BUYER" | "SELLER";
+		context: StrategyContext;
+		lotSizes?: Record<string, number>;
+	}): Promise<DailyPickData | null> {
+		try {
+			const { symbol: rawSymbol, timeHorizon, persona, context } = params;
+			const selectedSymbol = rawSymbol.toUpperCase();
+			const lotSizes = params.lotSizes || {};
+
+			const isIndexSymbol = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(
+				selectedSymbol,
 			);
-			const indexSymbols = freshIndices.length > 0 ? freshIndices : candidateIndices;
 
-			// Deterministic rotation by IST day-of-year (honors symbolOverride if passed)
-			const istDay = Math.floor((Date.now() + 5.5 * 3600000) / 86400000);
-			const selectedSymbol = symbolOverride || indexSymbols[istDay % indexSymbols.length];
+			// ── SEBI F&O Ban & MWPL Guardrail ──────────────────────────────────────────
+			if (!isIndexSymbol) {
+				const banStatus = await derivativesService.checkFnoBanStatus(selectedSymbol).catch(() => ({ isBanned: false, mwplPct: 0, reason: undefined as string | undefined }));
+				if (banStatus.isBanned) {
+					logger.warn(
+						`[DerivativeStrategy] 🛑 SEBI F&O Ban VETO: ${selectedSymbol} is in F&O ban or exceeds 85% MWPL (${banStatus.reason || "MWPL breached"}). Disqualifying single-stock call.`,
+						{ symbol: selectedSymbol, mwplPct: banStatus.mwplPct },
+					);
+					return null;
+				}
+			}
 
-			const chain = await derivativesService.getOptionsChain(selectedSymbol);
+			const chain = await derivativesService.getOptionsChain(selectedSymbol).catch(() => null);
+			if (!chain || !chain.underlyingValue || chain.underlyingValue <= 0) {
+				return null;
+			}
 			const spotPrice = chain.underlyingValue;
 			const lotSize =
 				lotSizes[selectedSymbol] ||
@@ -477,13 +609,28 @@ export class DerivativeStrategy extends BaseStrategy {
 
 			const strikeInterval = this.getStrikeInterval(selectedSymbol, spotPrice);
 			const atmStrike = Math.round(spotPrice / strikeInterval) * strikeInterval;
-			const atmCall = chain.options?.calls?.find((c) => c.strikePrice === atmStrike);
+			const atmCall = chain.options?.calls?.find((c: any) => c.strikePrice === atmStrike);
 			const iv = atmCall?.impliedVolatility || 18;
 
 			const recentCloses: number[] = await this.buildRecentCloses(chain, selectedSymbol, spotPrice);
-			let strategy = selectStrategy(spotPrice, iv, recentCloses, context.recentIds, selectedSymbol);
+			let strategy = selectStrategy(spotPrice, iv, recentCloses, context.recentIds, selectedSymbol, persona);
 
 			const todayStr = new Date().toISOString().split("T")[0];
+
+			// ── Expiry Selection ────────────────────────────────────────────────────────
+			let targetExpiry: string;
+			if (timeHorizon === "short_term") {
+				targetExpiry = this.getUpcomingExpiry(selectedSymbol, new Date(), true);
+				if (!isIndexSymbol) {
+					const stockExpiries = await derivativesService.getExpiryDates(selectedSymbol).catch(() => []);
+					const validMonthly = stockExpiries.find((ed: string) => ed >= todayStr);
+					if (validMonthly) targetExpiry = validMonthly;
+				}
+			} else {
+				targetExpiry =
+					chain.expiryDates?.find((ed: string) => ed >= todayStr) ||
+					this.getUpcomingExpiry(selectedSymbol, new Date(), false);
+			}
 
 			// ── Multi-Tenure Monthly Expiries (M1, M2, M3) Analysis ───────────────────
 			const isPutOriented = strategy.name.includes("Put") || strategy.outlook === "bearish";
@@ -491,47 +638,12 @@ export class DerivativeStrategy extends BaseStrategy {
 				.getMultiExpiryCalls(selectedSymbol, isPutOriented ? "PE" : "CE")
 				.catch(() => null);
 
-			const isIndexSymbol = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(
-				selectedSymbol.toUpperCase(),
-			);
-
-			// ── SEBI F&O Ban & MWPL Guardrail ──────────────────────────────────────────
-			// Single-stock underlyings exceeding 85% of Market-Wide Position Limit (MWPL)
-			// or currently in the official exchange F&O ban period are disqualified to protect
-			// clients from trade execution rejection or emergency square-off penalty risks.
-			if (!isIndexSymbol) {
-				const banStatus = await derivativesService.checkFnoBanStatus(selectedSymbol);
-				if (banStatus.isBanned) {
-					logger.warn(
-						`[DerivativeStrategy] 🛑 SEBI F&O Ban VETO: ${selectedSymbol} is in F&O ban or exceeds 85% MWPL (${banStatus.reason || "MWPL breached"}). Auto-routing to benchmark NIFTY.`,
-						{ symbol: selectedSymbol, mwplPct: banStatus.mwplPct },
-					);
-					return this.generateFallbackPick(context, "NIFTY");
-				}
-			}
-
-			// Profit-optimized tenure selection:
-			// Option Buyers benefit from Next Month (M2) to avoid rapid final-week theta crush.
-			// Option Sellers benefit from This Month (M1) to maximize theta cash-flow capture.
-			let targetExpiry =
-				chain.expiryDates?.find((ed: string) => ed >= todayStr) ||
-				this.getUpcomingExpiry(selectedSymbol);
-
-			// Single-stock options: strictly enforce valid monthly Thursday expiry from exchange calendar
-			if (!isIndexSymbol) {
-				const stockExpiries = await derivativesService.getExpiryDates(selectedSymbol);
-				const validMonthly = stockExpiries.find((ed: string) => ed >= todayStr);
-				if (validMonthly) {
-					targetExpiry = validMonthly;
-				}
-			}
-
-			if (multiExpiryComparison?.calls && multiExpiryComparison.calls.length >= 2) {
+			if (timeHorizon === "short_term" && multiExpiryComparison?.calls && multiExpiryComparison.calls.length >= 2) {
 				if (strategy.strategyType === "BUYER") {
-					const m2 = multiExpiryComparison.calls.find((c) => c.tenure === "next_month");
+					const m2 = multiExpiryComparison.calls.find((c: any) => c.tenure === "next_month");
 					if (m2?.expiryDate) targetExpiry = m2.expiryDate;
 				} else {
-					const m1 = multiExpiryComparison.calls.find((c) => c.tenure === "near_month");
+					const m1 = multiExpiryComparison.calls.find((c: any) => c.tenure === "near_month");
 					if (m1?.expiryDate) targetExpiry = m1.expiryDate;
 				}
 			}
@@ -553,8 +665,6 @@ export class DerivativeStrategy extends BaseStrategy {
 			);
 
 			// ── SEBI Institutional Tail-Risk Guardrail ──────────────────────────────
-			// Option Seller strategies (Credit/Income) must strictly be hedged multi-leg spreads
-			// Auto-wrap protection wings if an unhedged setup was reached.
 			if (strategy.strategyType === "SELLER" && payoff.maxLoss === "Unlimited") {
 				logger.warn(
 					`[DerivativeStrategy] Option seller strategy '${strategy.name}' has unhedged risk; auto-wrapping protection wings for SEBI client safety.`,
@@ -580,24 +690,32 @@ export class DerivativeStrategy extends BaseStrategy {
 			}
 
 			// ── Tradeability & Liquidity Guardrail ──────────────────────────────────
-			// Single-stock option calls must have 100% verified tradeable legs on the live exchange.
-			// If any leg is unlisted or has 0 open interest/volume, reject the single-stock candidate
-			// and auto-switch to liquid benchmark index (NIFTY/BANKNIFTY).
 			if (!isIndexSymbol && (!payoff.allLegsTradeable || chain?.dataSource === "synthetic")) {
 				logger.warn(
-					`[DerivativeStrategy] 🛑 Tradeability VETO: ${selectedSymbol} ${strategy.name} contains unlisted or zero-liquidity leg(s). Discarding single-stock call to protect client execution. Auto-switching to benchmark index.`,
+					`[DerivativeStrategy] 🛑 Tradeability VETO: ${selectedSymbol} ${strategy.name} contains unlisted or zero-liquidity leg(s).`,
 					{ symbol: selectedSymbol, untradeableCount: payoff.untradeableLegsCount },
 				);
-				return this.generateFallbackPick(context);
+				return null;
 			}
 
 			if (payoff.totalNetPremium <= 0) {
-				return this.generateFallbackPick(context);
+				return null;
 			}
 
 			const entryPrice = payoff.totalNetPremium;
-			const targetPrice = Math.round(entryPrice * strategy.targetMult * 100) / 100;
-			const stoplossPrice = Math.round(entryPrice * strategy.slMult * 100) / 100;
+			let targetMult = strategy.targetMult;
+			let slMult = strategy.slMult;
+			if (timeHorizon === "intraday") {
+				if (strategy.strategyType === "BUYER") {
+					targetMult = Math.min(strategy.targetMult, 1.5);
+					slMult = Math.max(strategy.slMult, 0.5);
+				} else {
+					targetMult = Math.max(strategy.targetMult, 0.5);
+					slMult = Math.min(strategy.slMult, 1.5);
+				}
+			}
+			const targetPrice = Math.round(entryPrice * targetMult * 100) / 100;
+			const stoplossPrice = Math.round(entryPrice * slMult * 100) / 100;
 
 			const highIvBenchmark = isIndexSymbol ? 22 : 32;
 			const lowIvBenchmark = isIndexSymbol ? 14 : 20;
@@ -609,9 +727,20 @@ export class DerivativeStrategy extends BaseStrategy {
 						? "Low IV (Option Buyer favored)"
 						: "Normal IV (Balanced Theta)";
 
+			const horizonTag = timeHorizon === "intraday" ? "INTRADAY" : timeHorizon === "ultra_short_term" ? "WEEKLY" : "MONTHLY";
+			const horizonLabel = timeHorizon === "intraday" ? "Intraday" : timeHorizon === "ultra_short_term" ? "Weekly" : "Monthly";
+			const instrumentId = `${selectedSymbol}_${horizonTag}_${strategy.name.replace(/\s+/g, '_').toUpperCase()}`;
+			const instrumentName = `${selectedSymbol} ${strategy.name} (${horizonLabel})`;
+
+			const executionGuidance = timeHorizon === "intraday"
+				? `Minimum execution order is 1 Lot (${lotSize} units). Intraday breakout call: strict stoploss at ₹${stoplossPrice}, square off before 3:15 PM IST. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+				: timeHorizon === "ultra_short_term"
+					? `Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry income spread: harvest theta decay through Thursday expiry. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+					: `Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O: target monthly trend continuation. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
+
 			const rationale = await context.service.generateRationale({
 				category: "derivatives",
-				name: `${selectedSymbol} ${strategy.name}`,
+				name: instrumentName,
 				symbol: selectedSymbol,
 				strategy: strategy.name,
 				outlook: strategy.outlook,
@@ -632,7 +761,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					maxLossPerLot: payoff.maxLoss,
 					allLegsTradeable: true,
 					isTradeable: true,
-					executionGuidance: `Minimum execution order is 1 Lot (${lotSize} units). Orders must be in exact multiples of ${lotSize}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`,
+					executionGuidance,
 					strikePrice: atmStrike,
 					volPreference: strategy.volPreference,
 					legs: payoff.legs,
@@ -642,13 +771,14 @@ export class DerivativeStrategy extends BaseStrategy {
 					pop: payoff.pop,
 					marginRequired: payoff.marginRequired,
 					dte,
+					timeHorizon,
+					horizonLabel,
 				},
 			});
 
-			// Final safety sanity check
 			if (strategy.strategyType === "SELLER" && payoff.maxLoss === "Unlimited") {
 				logger.error(
-					`🛑 [DerivativeStrategy] Hard Risk Breach: Option seller strategy '${strategy.name}' has unhedged unlimited loss. Rejected by institutional tail-risk gate.`,
+					`🛑 [DerivativeStrategy] Hard Risk Breach: Option seller strategy '${strategy.name}' has unhedged unlimited loss.`,
 					{ event: "UNHEDGED_OPTION_SELLER_BLOCKED", symbol: selectedSymbol, strategy: strategy.name },
 				);
 				return null;
@@ -656,8 +786,8 @@ export class DerivativeStrategy extends BaseStrategy {
 
 			return {
 				category: "derivatives",
-				instrumentId: selectedSymbol,
-				instrumentName: `${selectedSymbol} ${strategy.name}`,
+				instrumentId,
+				instrumentName,
 				symbol: selectedSymbol,
 				exchange: "NSE",
 				recoDate: context.today,
@@ -670,7 +800,7 @@ export class DerivativeStrategy extends BaseStrategy {
 				rationale,
 				riskLevel: strategy.risk,
 				suitableFor: this.deriveSuitableFor(strategy.risk, "derivatives"),
-				timeHorizon: "ultra_short_term",
+				timeHorizon,
 				confidenceScore: this.getConfidenceScore(
 					"derivatives",
 					Math.round(payoff.pop * 0.7 + (payoff.allLegsTradeable ? 30 : 0)),
@@ -692,7 +822,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					maxLossPerLot: payoff.maxLoss,
 					allLegsTradeable: payoff.allLegsTradeable,
 					isTradeable: payoff.allLegsTradeable,
-					executionGuidance: `Minimum execution order is 1 Lot (${lotSize} units). Orders must be in exact multiples of ${lotSize}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`,
+					executionGuidance,
 					strikePrice: atmStrike,
 					spotPrice,
 					premiumPerUnit: payoff.netPremium,
@@ -711,6 +841,8 @@ export class DerivativeStrategy extends BaseStrategy {
 					pop: payoff.pop,
 					probabilityOfProfit: payoff.pop,
 					dte,
+					timeHorizon,
+					horizonLabel,
 					marginRequired: payoff.marginRequired,
 					greeks: payoff.greeks,
 					regulatoryNote: `${SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_DISCLAIMER} ${SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_DISCLAIMER}`,
@@ -721,11 +853,10 @@ export class DerivativeStrategy extends BaseStrategy {
 				},
 			};
 		} catch (error) {
-			logger.error(
-				"[DerivativeStrategy] NSE API error, using curated fallback with computed legs:",
-				error instanceof Error ? error : new Error(String(error)),
+			logger.warn(
+				`[DerivativeStrategy] Candidate generation failed for ${params.symbol} (${params.timeHorizon}): ${error instanceof Error ? error.message : String(error)}`,
 			);
-			return this.generateFallbackPick(context, symbolOverride);
+			return null;
 		}
 	}
 
@@ -1052,7 +1183,7 @@ export class DerivativeStrategy extends BaseStrategy {
 	 * SEBI Framework Enforcement: Single-stock options are strictly monthly (last Thursday).
 	 * Weekly expiries are ONLY permitted on designated benchmark indices (NIFTY on NSE, SENSEX on BSE).
 	 */
-	public getUpcomingExpiry(symbol = "NIFTY", now = new Date()): string {
+	public getUpcomingExpiry(symbol = "NIFTY", now = new Date(), forceMonthly = false): string {
 		const upper = symbol.toUpperCase();
 		const isBse = upper === "SENSEX" || upper === "BANKEX";
 		const exchange = isBse ? "BSE" : "NSE";
@@ -1070,7 +1201,7 @@ export class DerivativeStrategy extends BaseStrategy {
 
 		// Weekly expiries are ONLY permitted on designated benchmark indices (NIFTY on NSE, SENSEX on BSE).
 		// Single-stock options & monthly-only indices (BANKNIFTY, FINNIFTY, MIDCPNIFTY): strictly monthly last Thursday!
-		const isWeeklyAllowed = upper === "NIFTY" || upper === "SENSEX";
+		const isWeeklyAllowed = !forceMonthly && (upper === "NIFTY" || upper === "SENSEX");
 
 		if (!isWeeklyAllowed) {
 			const endCurrent = new Date(Date.UTC(istDate.getUTCFullYear(), istDate.getUTCMonth() + 1, 0));
@@ -1118,11 +1249,13 @@ export class DerivativeStrategy extends BaseStrategy {
 	}
 
 	/**
-	 * Fallback pick with fully calculated legs and payoff.
+	 * Fallback pick with fully calculated legs and payoff across horizons.
 	 */
-	private async generateFallbackPick(
+	public async generateFallbackPick(
 		context: StrategyContext,
 		symbolOverride?: string,
+		timeHorizon: "intraday" | "ultra_short_term" | "short_term" = "ultra_short_term",
+		persona?: "BUYER" | "SELLER",
 	): Promise<DailyPickData | null> {
 		try {
 			const FALLBACK_INDEX = [
@@ -1138,25 +1271,37 @@ export class DerivativeStrategy extends BaseStrategy {
 					lotSize: SEBI_FNO_FRAMEWORK_2026.LOT_SIZES.BANKNIFTY ?? 30,
 					sector: "Banking Index Derivatives",
 				},
+				{
+					symbol: "RELIANCE",
+					spotPrice: 2900,
+					lotSize: 250,
+					sector: "Stock Derivatives",
+				},
 			];
 
-			const freshFallbacks = FALLBACK_INDEX.filter(
-				(f) => !context.recentIds.has(f.symbol) && !context.recentIds.has(f.symbol.toLowerCase()),
-			);
-			const pool = freshFallbacks.length > 0 ? freshFallbacks : FALLBACK_INDEX;
+			let targetItem = FALLBACK_INDEX[0];
+			if (symbolOverride) {
+				targetItem = FALLBACK_INDEX.find((f) => f.symbol === symbolOverride.toUpperCase()) || {
+					symbol: symbolOverride.toUpperCase(),
+					spotPrice: 24500,
+					lotSize: 65,
+					sector: "Index Derivatives",
+				};
+			} else if (timeHorizon === "intraday") {
+				targetItem = FALLBACK_INDEX[0]; // NIFTY
+			} else if (timeHorizon === "ultra_short_term") {
+				targetItem = FALLBACK_INDEX[1]; // BANKNIFTY
+			} else {
+				targetItem = FALLBACK_INDEX[2]; // RELIANCE
+			}
 
-			const istDay = Math.floor((Date.now() + 5.5 * 3600000) / 86400000);
-			const idx = istDay % pool.length;
-			const targetItem = symbolOverride
-				? (FALLBACK_INDEX.find((f) => f.symbol === symbolOverride) || pool[idx])
-				: pool[idx];
 			const { symbol, spotPrice, lotSize, sector } = targetItem;
-
-			const targetExpiry = this.getUpcomingExpiry(symbol);
+			const forceMonthly = timeHorizon === "short_term";
+			const targetExpiry = this.getUpcomingExpiry(symbol, new Date(), forceMonthly);
 			const dteMs = new Date(targetExpiry).getTime() - Date.now();
 			const dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
-			let strategy = selectStrategy(spotPrice, 18, [spotPrice], context.recentIds, symbol);
+			let strategy = selectStrategy(spotPrice, 18, [spotPrice], context.recentIds, symbol, persona);
 			const strikeInterval = this.getStrikeInterval(symbol, spotPrice);
 			const atmStrike = Math.round(spotPrice / strikeInterval) * strikeInterval;
 
@@ -1195,12 +1340,34 @@ export class DerivativeStrategy extends BaseStrategy {
 			}
 
 			const entryPrice = payoff.totalNetPremium;
-			const targetPrice = Math.round(entryPrice * strategy.targetMult * 100) / 100;
-			const stoplossPrice = Math.round(entryPrice * strategy.slMult * 100) / 100;
+			let targetMult = strategy.targetMult;
+			let slMult = strategy.slMult;
+			if (timeHorizon === "intraday") {
+				if (strategy.strategyType === "BUYER") {
+					targetMult = Math.min(strategy.targetMult, 1.5);
+					slMult = Math.max(strategy.slMult, 0.5);
+				} else {
+					targetMult = Math.max(strategy.targetMult, 0.5);
+					slMult = Math.min(strategy.slMult, 1.5);
+				}
+			}
+			const targetPrice = Math.round(entryPrice * targetMult * 100) / 100;
+			const stoplossPrice = Math.round(entryPrice * slMult * 100) / 100;
+
+			const horizonTag = timeHorizon === "intraday" ? "INTRADAY" : timeHorizon === "ultra_short_term" ? "WEEKLY" : "MONTHLY";
+			const horizonLabel = timeHorizon === "intraday" ? "Intraday" : timeHorizon === "ultra_short_term" ? "Weekly" : "Monthly";
+			const instrumentId = `${symbol}_${horizonTag}_${strategy.name.replace(/\s+/g, '_').toUpperCase()}`;
+			const instrumentName = `${symbol} ${strategy.name} (${horizonLabel})`;
+
+			const executionGuidance = timeHorizon === "intraday"
+				? `Minimum execution order is 1 Lot (${lotSize} units). Intraday breakout call: strict stoploss at ₹${stoplossPrice}, square off before 3:15 PM IST. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+				: timeHorizon === "ultra_short_term"
+					? `Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry income spread: harvest theta decay through Thursday expiry. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+					: `Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O: target monthly trend continuation. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
 
 			const rationale = await context.service.generateRationale({
 				category: "derivatives",
-				name: `${symbol} ${strategy.name}`,
+				name: instrumentName,
 				symbol,
 				strategy: strategy.name,
 				outlook: strategy.outlook,
@@ -1219,7 +1386,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					maxLossPerLot: payoff.maxLoss,
 					allLegsTradeable: true,
 					isTradeable: true,
-					executionGuidance: `Minimum execution order is 1 Lot (${lotSize} units). Orders must be in exact multiples of ${lotSize}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`,
+					executionGuidance,
 					strikePrice: atmStrike,
 					approxIV: 18,
 					legs: payoff.legs,
@@ -1229,13 +1396,12 @@ export class DerivativeStrategy extends BaseStrategy {
 					pop: payoff.pop,
 					marginRequired: payoff.marginRequired,
 					dte,
+					timeHorizon,
+					horizonLabel,
 					dataSource: "fallback_curated",
 				},
 			});
 
-			// ── SEBI Institutional Tail-Risk Guardrail ──────────────────────────────
-			// Option Seller strategies (Credit/Income) must strictly be hedged multi-leg spreads
-			// and can NEVER expose clients to "Unlimited" max loss.
 			if (strategy.strategyType === "SELLER" && payoff.maxLoss === "Unlimited") {
 				logger.error(
 					`🛑 [DerivativeStrategy] Hard Risk Breach: Option seller strategy '${strategy.name}' has unhedged unlimited loss. Rejected by institutional tail-risk gate.`,
@@ -1246,8 +1412,8 @@ export class DerivativeStrategy extends BaseStrategy {
 
 			return {
 				category: "derivatives",
-				instrumentId: symbol,
-				instrumentName: `${symbol} ${strategy.name}`,
+				instrumentId,
+				instrumentName,
 				symbol,
 				exchange: "NSE",
 				recoDate: context.today,
@@ -1260,7 +1426,7 @@ export class DerivativeStrategy extends BaseStrategy {
 				rationale,
 				riskLevel: strategy.risk,
 				suitableFor: this.deriveSuitableFor(strategy.risk, "derivatives"),
-				timeHorizon: "ultra_short_term",
+				timeHorizon,
 				confidenceScore: this.getConfidenceScore(
 					"derivatives",
 					Math.round(payoff.pop * 0.7 + 30),
@@ -1282,7 +1448,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					maxLossPerLot: payoff.maxLoss,
 					allLegsTradeable: true,
 					isTradeable: true,
-					executionGuidance: `Minimum execution order is 1 Lot (${lotSize} units). Orders must be in exact multiples of ${lotSize}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`,
+					executionGuidance,
 					strikePrice: atmStrike,
 					spotPrice,
 					premiumPerUnit: payoff.netPremium,
@@ -1300,6 +1466,8 @@ export class DerivativeStrategy extends BaseStrategy {
 					pop: payoff.pop,
 					probabilityOfProfit: payoff.pop,
 					dte,
+					timeHorizon,
+					horizonLabel,
 					marginRequired: payoff.marginRequired,
 					greeks: payoff.greeks,
 					regulatoryNote: `${SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_DISCLAIMER} ${SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_DISCLAIMER}`,
@@ -1346,7 +1514,7 @@ export class DerivativeStrategy extends BaseStrategy {
 		try {
 			// 1. If pick with keyMetrics.legs is provided, compute live MTM from legs
 			if (pick?.keyMetrics?.legs && Array.isArray(pick.keyMetrics.legs) && pick.keyMetrics.legs.length > 0) {
-				const symbol = (pick.symbol || instrumentId.split(" ")[0] || "NIFTY").toUpperCase();
+				const symbol = (pick.symbol || instrumentId.split(/[ _]/)[0] || "NIFTY").toUpperCase();
 				let spotPrice = 0;
 
 				try {
@@ -1417,7 +1585,7 @@ export class DerivativeStrategy extends BaseStrategy {
 			}
 
 			// 2. Fallback when only instrumentId is given (e.g. underlying symbol)
-			const cleanSymbol = (instrumentId || "").toUpperCase().split(" ")[0];
+			const cleanSymbol = (instrumentId || "").toUpperCase().split(/[ _]/)[0];
 			if (cleanSymbol) {
 				const spot = await derivativesService.getSpotPrice(cleanSymbol).catch(() => null);
 				if (spot && spot > 0) return spot;
