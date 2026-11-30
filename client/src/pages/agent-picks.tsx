@@ -58,6 +58,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { calculateIpoListingGain } from "@shared/calculations";
 import { MarketChart } from "@/components/dashboard/market-chart";
+import { UpstoxCurrencyIrdPanel } from "@/components/dashboard/UpstoxCurrencyIrdPanel";
 import {
 	TrendingUp,
 	TrendingDown,
@@ -1722,6 +1723,15 @@ export default function AgentPicksPage() {
 		null,
 	);
 	const [faspModalPick, setFaspModalPick] = useState<DailyPick | null>(null);
+	const [cdsTradePick, setCdsTradePick] = useState<DailyPick | null>(null);
+	useEffect(() => {
+		const handler = (e: Event) => {
+			const detail = (e as CustomEvent<DailyPick>).detail;
+			if (detail) setCdsTradePick(detail);
+		};
+		window.addEventListener("fintekpro:open-cds-trade", handler);
+		return () => window.removeEventListener("fintekpro:open-cds-trade", handler);
+	}, []);
 	const [, navigate] = useLocation();
 	const [selectedPickIds, setSelectedPickIds] = useState<Set<number>>(
 		new Set(),
@@ -9041,6 +9051,30 @@ export default function AgentPicksPage() {
 				onClose={() => setFaspModalPick(null)}
 				pick={faspModalPick}
 			/>
+			<Dialog open={Boolean(cdsTradePick)} onOpenChange={(open) => !open && setCdsTradePick(null)}>
+				<DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2">
+							<ArrowRightLeft className="h-5 w-5 text-blue-600" />
+							Execute / Hedge in Currency &amp; IRD ({cdsTradePick?.symbol || cdsTradePick?.instrumentName})
+						</DialogTitle>
+					</DialogHeader>
+					{cdsTradePick && (
+						<UpstoxCurrencyIrdPanel
+							initialSymbol={(cdsTradePick as any).instrumentId || cdsTradePick.symbol || "USDINR"}
+							initialSide={
+								(cdsTradePick.keyMetrics as any)?.isInterestRateDerivative ? "sell" : "buy"
+							}
+							initialLimitPrice={String(cdsTradePick.recoPrice || "")}
+							initialAssetClass={
+								(cdsTradePick.keyMetrics as any)?.isInterestRateDerivative
+									? "INTEREST_RATE_DERIVATIVES"
+									: "CURRENCY_DERIVATIVES"
+							}
+						/>
+					)}
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }
@@ -10790,6 +10824,48 @@ function PickCard({
 											{pick.keyMetrics?.trend && (
 												<span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded font-semibold border border-emerald-200 dark:border-emerald-800">
 													{pick.keyMetrics.trend}
+												</span>
+											)}
+										</div>
+									)}
+									{pick.category === "currency_derivatives" && (
+										<div className="flex items-center gap-1.5 flex-wrap">
+											{pick.exchange && (
+												<span className="text-[10px] bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 px-2 py-0.5 rounded font-bold border border-blue-300 dark:border-blue-800 flex items-center gap-1">
+													<ArrowRightLeft className="h-3 w-3" />
+													{pick.exchange}
+												</span>
+											)}
+											{(pick.keyMetrics as any)?.fbilReferenceRate && (
+												<span className="text-[10px] text-muted-foreground px-1.5 py-0.5 rounded bg-muted/60 border font-mono">
+													FBIL: ₹{(pick.keyMetrics as any).fbilReferenceRate}
+												</span>
+											)}
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												className="h-5 px-2 text-[10px]"
+												onClick={(e) => {
+													e.stopPropagation();
+													window.dispatchEvent(
+														new CustomEvent("fintekpro:open-cds-trade", { detail: pick }),
+													);
+												}}
+											>
+												Trade / Hedge
+											</Button>
+										</div>
+									)}
+									{(pick.keyMetrics as any)?.regulatoryMetadata?.badgeLabel && (
+										<div className="flex items-center gap-1.5 flex-wrap">
+											<span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border font-medium">
+												{(pick.keyMetrics as any).regulatoryMetadata.badgeLabel}
+											</span>
+											{(pick.keyMetrics as any)?.entryRange && (
+												<span className="text-[10px] text-muted-foreground font-mono">
+													Entry: ₹{(pick.keyMetrics as any).entryRange.low}–₹
+													{(pick.keyMetrics as any).entryRange.high}
 												</span>
 											)}
 										</div>

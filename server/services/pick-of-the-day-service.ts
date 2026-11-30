@@ -33,6 +33,7 @@ import type { EnrichedStockSnapshot } from "./screener/enriched-stock-data";
 import { marketRegimeDetector } from "./risk";
 import { aiGovernanceEngine } from "./ai-governance";
 import { marketHolidayService } from "./market-holiday-service";
+import { enrichPickWithRegulatoryMetadata } from "./picks/potd-regulatory-enrichment";
 import { FaspAIv2Service } from "./fasp-ai-v2-service";
 import { pickOutcomeAnalyzer } from "./pick-outcome-analyzer";
 import { telemetryBus } from "./engine-telemetry-bus";
@@ -501,6 +502,7 @@ export class PickOfTheDayService {
 						: [];
 
 				for (let pick of picks) {
+					pick = enrichPickWithRegulatoryMetadata(pick);
 					// ── FASP-AI v2.0: Compute multi-factor confidence ──────────────────────
 					const rawScore = Math.max(pick.confidenceScore ?? 60, 60);
 					const confidence = FaspAIv2Service.computeConfidence({
