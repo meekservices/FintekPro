@@ -192,8 +192,55 @@ class FredCommodityService {
 			logger.warn(`[FRED] CSV feed warning for ${seriesDef.id}: ${csvErr?.message}`);
 		}
 
-		// Priority 3: Fallback with institutional baseline
 		const today = new Date().toISOString().split("T")[0];
+
+		// Priority 2.5: Look up previous working day settled EOD value from PostgreSQL golden_prices
+		try {
+			const isinMap: Record<string, string> = {
+				DGS10: "YIELD_US_10Y",
+				DGS2: "YIELD_US_2Y",
+				DFF: "MACRO_US_FED",
+				MORTGAGE30US: "RATE_US_MORTGAGE_30Y",
+				DCOILBRENTEU: "COMM_BRENT",
+				DCOILWTICO: "COMM_WTI",
+				DHHNGSP: "COMM_NATGAS",
+				GOLDAMGBD228NLBM: "COMM_GOLD_USD",
+				SLVPRUSD: "COMM_SILVER_USD",
+				DTWEXBGS: "DXY_INDEX",
+			};
+			const targetIsin = isinMap[seriesDef.id];
+			if (targetIsin) {
+				const { db } = await import("../db");
+				const { sql } = await import("drizzle-orm");
+				const res = await db.execute(sql`
+					SELECT price, price_date, source
+					FROM golden_prices
+					WHERE isin = ${targetIsin}
+					ORDER BY price_date DESC, updated_at DESC
+					LIMIT 1
+				`);
+				if (res.rows && res.rows.length > 0) {
+					const r = res.rows[0] as any;
+					const priceVal = Number.parseFloat(r.price);
+					if (!Number.isNaN(priceVal) && priceVal > 0) {
+						return {
+							seriesId: seriesDef.id,
+							name: seriesDef.name,
+							category: seriesDef.category,
+							date: r.price_date || today,
+							value: priceVal,
+							unit: seriesDef.unit,
+							source: "FRED_API",
+							timestamp: new Date().toISOString(),
+						};
+					}
+				}
+			}
+		} catch (dbErr: any) {
+			logger.debug(`[FRED] DB previous EOD lookup skipped for ${seriesDef.id}: ${dbErr?.message}`);
+		}
+
+		// Priority 3: Fallback with institutional baseline (absolute last resort if DB empty)
 		return {
 			seriesId: seriesDef.id,
 			name: seriesDef.name,

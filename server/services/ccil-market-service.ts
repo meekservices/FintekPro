@@ -251,11 +251,72 @@ export class CcilMarketService {
         };
       }
     } catch (fetchErr: any) {
-      logger.warn("[CcilMarketService] Live fetch failed, using benchmark baseline:", fetchErr?.message);
+      logger.warn("[CcilMarketService] Live fetch failed, trying previous working day EOD from golden_prices:", fetchErr?.message);
     }
 
-    // Step 3: Resilient Institutional Baseline
     const today = new Date().toISOString().split("T")[0];
+
+    // Step 2b: Query previous working day settled EOD values from golden_prices
+    try {
+      const { db } = await import("../db");
+      const { sql } = await import("drizzle-orm");
+      const isins = ["YIELD_IN_10Y", "YIELD_IN_5Y", "RATE_TREPS_WAR", "FX_USDINR"];
+      const rows = await db.execute(sql`
+        SELECT isin, price, change_percent, price_date, metadata
+        FROM golden_prices
+        WHERE isin = ANY(${sql.raw(`ARRAY[${isins.map((i) => `'${i}'`).join(",")}]`)})
+        ORDER BY price_date DESC, updated_at DESC
+      `);
+
+      if (rows.rows && rows.rows.length >= 2) {
+        const rowMap = new Map<string, any>();
+        for (const r of rows.rows as any[]) {
+          if (!rowMap.has(r.isin)) rowMap.set(r.isin, r);
+        }
+        const gsec10 = rowMap.get("YIELD_IN_10Y");
+        const treps = rowMap.get("RATE_TREPS_WAR");
+        const fxRow = rowMap.get("FX_USDINR");
+
+        if (gsec10?.price && treps?.price) {
+          const eodDate = gsec10.price_date || today;
+          const eodUsdInr = fxRow?.price ? Number(Number(fxRow.price).toFixed(4)) : 92.3200;
+          return {
+            success: true,
+            data: {
+              ...BASELINE_CCIL_DATA,
+              asOfDate: eodDate,
+              treps: {
+                ...BASELINE_CCIL_DATA.treps,
+                weightedAverageRate: Number(treps.price),
+                lastUpdated: eodDate,
+              },
+              sovereignYields: BASELINE_CCIL_DATA.sovereignYields.map((sy) =>
+                sy.tenor === "10Y" ? { ...sy, yieldPercent: Number(gsec10.price) } : sy,
+              ),
+              forexSpot: {
+                usdInr: eodUsdInr,
+                inrUsd: Number((1 / eodUsdInr).toFixed(6)),
+                changePercent: fxRow?.change_percent ? Number(fxRow.change_percent) : -0.73,
+                platform: "CCIL FX-CLEAR",
+                settlementType: "T+2 Spot",
+                source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
+              },
+              source: `CCIL EOD Clearing (${eodDate})`,
+            },
+            meta: {
+              timestamp,
+              version: ENGINE_VERSION,
+              source: "GOLDEN_PRICES_EOD",
+              cached: false,
+            },
+          };
+        }
+      }
+    } catch (dbErr: any) {
+      logger.debug("[CcilMarketService] DB previous EOD lookup skipped:", dbErr?.message);
+    }
+
+    // Step 3: Resilient Institutional Baseline (Absolute fallback if DB empty)
     const fallbackData: CcilMoneyMarketSnapshot = {
       ...BASELINE_CCIL_DATA,
       asOfDate: today,

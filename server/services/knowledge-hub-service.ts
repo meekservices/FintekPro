@@ -1658,6 +1658,33 @@ export class KnowledgeHubService {
 		}
 
 		if (!result) {
+			// Query previous working day's latest published brief from DB
+			try {
+				const prevBriefs = await db
+					.select()
+					.from(marketBriefs)
+					.where(
+						and(
+							eq(marketBriefs.region, region),
+							eq(marketBriefs.status, "published"),
+						),
+					)
+					.orderBy(desc(marketBriefs.date), desc(marketBriefs.version))
+					.limit(1);
+
+				if (prevBriefs.length > 0 && prevBriefs[0]) {
+					const formatted = await this.formatBriefForClient(prevBriefs[0]);
+					if (formatted && formatted.marketSnapshot) {
+						console.info(`[KnowledgeHubService] Serving previous working day EOD brief (${prevBriefs[0].date}) for ${region}`);
+						result = formatted;
+					}
+				}
+			} catch (dbErr: any) {
+				console.warn(`[KnowledgeHubService] Previous working day brief query warning: ${dbErr?.message}`);
+			}
+		}
+
+		if (!result) {
 			const fallback = this.getFallbackDailyBrief(region, today);
 			try {
 				const realTime = await this.getRealTimeTopMovers(region);
