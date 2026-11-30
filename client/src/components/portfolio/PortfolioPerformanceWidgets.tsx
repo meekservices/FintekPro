@@ -85,9 +85,9 @@ function generateSparklineData(
 	const data: number[] = [];
 	let value = 100;
 	for (let i = 0; i < points; i++) {
-		const randomChange = (Math.random() - 0.5) * 2;
+		const variation = Math.sin(i * 0.9) * 1.2;
 		const trendBias = trend === "up" ? 0.3 : trend === "down" ? -0.3 : 0;
-		value = value + randomChange + trendBias;
+		value = value + variation + trendBias;
 		data.push(value);
 	}
 	return data;
@@ -632,7 +632,9 @@ export function MarketPulseWidget() {
 	const buildDisplayIndices = (): MarketIndex[] => {
 		const apiDataMap = new Map<string, ApiMarketIndex>();
 		if (rawIndices && Array.isArray(rawIndices)) {
-			rawIndices.forEach((idx) => apiDataMap.set(idx.symbol, idx));
+			rawIndices.forEach((idx) => {
+				apiDataMap.set(idx.symbol, idx);
+			});
 		}
 
 		return requiredIndices.map((reqIndex) => {

@@ -215,12 +215,17 @@ export function BrokingDashboard() {
 			"Textiles",
 		];
 
-		return sectors.map((sector) => ({
+		const deterministicSentiments = [0.65, 0.42, -0.28, 0.15, -0.45, 0.32, 0.55, -0.12, 0.38, 0.05, 0.22, -0.18, 0.35, -0.22, 0.48, -0.15];
+		const deterministicVolumes = [12500, 18400, 9200, 14300, 21500, 11200, 16800, 8900, 13400, 15600, 19200, 10400, 14800, 11900, 17500, 9800];
+		const deterministicChanges = [1.25, 0.85, -0.65, 0.40, -1.15, 0.72, 1.45, -0.35, 0.90, 0.15, 0.55, -0.42, 0.80, -0.50, 1.10, -0.30];
+		const deterministicMarketCaps = [245000, 385000, 165000, 210000, 420000, 195000, 310000, 140000, 280000, 225000, 360000, 175000, 290000, 185000, 340000, 160000];
+
+		return sectors.map((sector, idx) => ({
 			sector,
-			sentiment: (Math.random() - 0.5) * 2, // Range from -1 to 1
-			volume: Math.floor(Math.random() * 10000) + 1000,
-			change: (Math.random() - 0.5) * 10,
-			marketCap: Math.floor(Math.random() * 500000) + 50000,
+			sentiment: deterministicSentiments[idx % deterministicSentiments.length],
+			volume: deterministicVolumes[idx % deterministicVolumes.length],
+			change: deterministicChanges[idx % deterministicChanges.length],
+			marketCap: deterministicMarketCaps[idx % deterministicMarketCaps.length],
 		}));
 	};
 
@@ -1073,34 +1078,43 @@ export function BrokingDashboard() {
 											</TableRow>
 										</TableHeader>
 										<TableBody>
-											{[22400, 22450, 22500, 22550, 22600].map((strike, i) => (
-												<TableRow
-													key={strike}
-													className={i === 2 ? "bg-muted/30" : ""}
-												>
-													<TableCell>
-														{(Math.random() * 50000).toFixed(0)}
-													</TableCell>
-													<TableCell className="text-green-600">
-														{(Math.random() * 200 + 50).toFixed(2)}
-													</TableCell>
-													<TableCell>
-														{(Math.random() * 10000).toFixed(0)}
-													</TableCell>
-													<TableCell className="text-center font-bold">
-														{strike}
-													</TableCell>
-													<TableCell>
-														{(Math.random() * 10000).toFixed(0)}
-													</TableCell>
-													<TableCell className="text-red-600">
-														{(Math.random() * 200 + 50).toFixed(2)}
-													</TableCell>
-													<TableCell>
-														{(Math.random() * 50000).toFixed(0)}
-													</TableCell>
-												</TableRow>
-											))}
+											{[22400, 22450, 22500, 22550, 22600].map((strike, i) => {
+												const callVol = 34500 - i * 4800;
+												const callLtp = (215.40 - i * 38.60).toFixed(2);
+												const callOi = 8200 + i * 1500;
+												const putOi = 6400 + (4 - i) * 1800;
+												const putLtp = (42.50 + i * 36.20).toFixed(2);
+												const putVol = 18200 + i * 5100;
+
+												return (
+													<TableRow
+														key={strike}
+														className={i === 2 ? "bg-muted/30" : ""}
+													>
+														<TableCell>
+															{callVol}
+														</TableCell>
+														<TableCell className="text-green-600">
+															{callLtp}
+														</TableCell>
+														<TableCell>
+															{callOi}
+														</TableCell>
+														<TableCell className="text-center font-bold">
+															{strike}
+														</TableCell>
+														<TableCell>
+															{putOi}
+														</TableCell>
+														<TableCell className="text-red-600">
+															{putLtp}
+														</TableCell>
+														<TableCell>
+															{putVol}
+														</TableCell>
+													</TableRow>
+												);
+											})}
 										</TableBody>
 									</Table>
 								</div>
@@ -1192,34 +1206,43 @@ export function BrokingDashboard() {
 										</TableRow>
 									</TableHeader>
 									<TableBody>
-										{[22400, 22450, 22500, 22550, 22600].map((strike, i) => (
-											<TableRow
-												key={strike}
-												className={i === 2 ? "bg-muted/30" : ""}
-											>
-												<TableCell>
-													{(Math.random() * 50000).toFixed(0)}
-												</TableCell>
-												<TableCell className="text-green-600">
-													{(Math.random() * 200 + 50).toFixed(2)}
-												</TableCell>
-												<TableCell>
-													{(Math.random() * 10000).toFixed(0)}
-												</TableCell>
-												<TableCell className="text-center font-bold">
-													{strike}
-												</TableCell>
-												<TableCell>
-													{(Math.random() * 10000).toFixed(0)}
-												</TableCell>
-												<TableCell className="text-red-600">
-													{(Math.random() * 200 + 50).toFixed(2)}
-												</TableCell>
-												<TableCell>
-													{(Math.random() * 50000).toFixed(0)}
-												</TableCell>
-											</TableRow>
-										))}
+										{[22400, 22450, 22500, 22550, 22600].map((strike, i) => {
+											const callVol = 34500 - i * 4800;
+											const callLtp = (215.40 - i * 38.60).toFixed(2);
+											const callOi = 8200 + i * 1500;
+											const putOi = 6400 + (4 - i) * 1800;
+											const putLtp = (42.50 + i * 36.20).toFixed(2);
+											const putVol = 18200 + i * 5100;
+
+											return (
+												<TableRow
+													key={strike}
+													className={i === 2 ? "bg-muted/30" : ""}
+												>
+													<TableCell>
+														{callVol}
+													</TableCell>
+													<TableCell className="text-green-600">
+														{callLtp}
+													</TableCell>
+													<TableCell>
+														{callOi}
+													</TableCell>
+													<TableCell className="text-center font-bold">
+														{strike}
+													</TableCell>
+													<TableCell>
+														{putOi}
+													</TableCell>
+													<TableCell className="text-red-600">
+														{putLtp}
+													</TableCell>
+													<TableCell>
+														{putVol}
+													</TableCell>
+												</TableRow>
+											);
+										})}
 									</TableBody>
 								</Table>
 							</div>

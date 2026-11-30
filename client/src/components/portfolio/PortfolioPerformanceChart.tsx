@@ -123,7 +123,8 @@ function generateHistoricalData(
 		const date = new Date(now);
 		date.setDate(date.getDate() - i * interval);
 
-		const noise = (Math.random() - 0.5) * volatility * investedValue;
+		// Deterministic curve variation (zero pseudo-random noise)
+		const noise = Math.sin(i * 0.8) * volatility * investedValue;
 		const progress = (pointCount - i) / pointCount;
 		const investedAtPoint = investedValue * (0.7 + 0.3 * progress);
 		cumulativeGrowth = dailyGrowth * (pointCount - i);

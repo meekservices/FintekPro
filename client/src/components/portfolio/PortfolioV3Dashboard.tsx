@@ -241,9 +241,9 @@ export function PortfolioV3Dashboard({
 			const progress = i / dataPoints;
 			const portfolioValue =
 				baseValue *
-				(1 + (gainLossPercent / 100) * progress + (Math.random() - 0.5) * 0.02);
+				(1 + (gainLossPercent / 100) * progress + Math.sin(i * 0.6) * 0.01);
 			const benchmarkValue =
-				baseValue * (1 + 0.12 * progress + (Math.random() - 0.5) * 0.01);
+				baseValue * (1 + 0.12 * progress + Math.cos(i * 0.4) * 0.005);
 
 			data.push({
 				date: format(date, selectedPeriod === "1D" ? "HH:mm" : "MMM dd"),

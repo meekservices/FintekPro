@@ -389,8 +389,8 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 					const brentBuffer = 80 - brentVal;
 					const isBrentElevated = brentVal > 80;
 
-					const usdInrVal = report.macroRegimeSummary.usdInrRate || 94.86;
-					const inrUsdVal = usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "0.01054";
+					const usdInrVal = report.macroRegimeSummary.usdInrRate || 92.32;
+					const inrUsdVal = usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "0.01083";
 
 					return (
 						<div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 text-xs">
@@ -446,8 +446,8 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 					const brentStr = String(report.pillars?.[0]?.observedValue || "$74.50/bbl");
 					const brentMatch = brentStr.match(/\$([0-9.]+)/);
 					const brentVal = brentMatch ? parseFloat(brentMatch[1]) : 74.50;
-					const usdInrVal = report.macroRegimeSummary.usdInrRate || 94.86;
-					const inrUsdVal = usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "0.01054";
+					const usdInrVal = report.macroRegimeSummary.usdInrRate || 92.32;
+					const inrUsdVal = usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "0.01083";
 
 					return (
 						<div className="grid grid-cols-2 md:grid-cols-4 gap-3">

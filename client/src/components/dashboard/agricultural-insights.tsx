@@ -110,15 +110,14 @@ export function AgriculturalInsights() {
 			const date = new Date();
 			date.setDate(date.getDate() - i);
 
-			// Simulate price fluctuation
-			const volatility = 0.05; // 5% volatility
-			const randomFactor = 1 + (Math.random() - 0.5) * volatility;
-			const price = currentPrice * randomFactor;
+			// Deterministic historical progression (zero pseudo-randomness)
+			const deterministicFactor = 1 + Math.sin(i * 0.35) * 0.025;
+			const price = currentPrice * deterministicFactor;
 
 			data.push({
 				date: date.toLocaleDateString(),
 				price: price.toFixed(2),
-				volume: Math.floor(Math.random() * 50000) + 10000,
+				volume: 25000 + Math.round(Math.cos(i * 0.5) * 12000),
 				commodity: commodity.name,
 			});
 		}
@@ -269,7 +268,7 @@ export function AgriculturalInsights() {
 				<CardContent>
 					<div className="flex flex-wrap gap-4">
 						<div className="flex flex-col space-y-2">
-							<label className="text-sm font-medium">Category</label>
+							<span className="text-sm font-medium">Category</span>
 							<Select
 								value={selectedCategory}
 								onValueChange={setSelectedCategory}
@@ -287,7 +286,7 @@ export function AgriculturalInsights() {
 							</Select>
 						</div>
 						<div className="flex flex-col space-y-2">
-							<label className="text-sm font-medium">Timeframe</label>
+							<span className="text-sm font-medium">Timeframe</span>
 							<Select
 								value={selectedTimeframe}
 								onValueChange={setSelectedTimeframe}

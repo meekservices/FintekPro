@@ -3429,7 +3429,7 @@ export default function Portfolio() {
 																				FY {2016 + i}
 																			</div>
 																			<div className="text-sm font-bold text-purple-600">
-																				₹{1.5 - Math.random() * 0.3}L
+																				₹{(1.5 - (8 - i) * 0.05).toFixed(2)}L
 																			</div>
 																		</div>
 																		<DynamicBarColumn
