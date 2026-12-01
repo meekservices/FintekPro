@@ -161,7 +161,15 @@ export class MultiExchangeMarketService {
 		let indiaVix = gpeVix?.price || 13.85;
 		let cboeVix = gpeCboeVix?.price || 15.4;
 
-		if (process.env.NODE_ENV !== "test") {
+		let nseOpen = false;
+		try {
+			const { marketHolidayService } = await import("./market-holiday-service");
+			nseOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+		} catch {
+			// Default closed if unknown
+		}
+
+		if (process.env.NODE_ENV !== "test" && nseOpen) {
 			try {
 				const { indianApiService } = await import("./indian-api-service");
 				const idxPromise = indianApiService.getIndices();
@@ -181,7 +189,7 @@ export class MultiExchangeMarketService {
 			}
 		}
 
-		// 2. BSE Market Breadth — live from DB marketBreadthService (database-backed)
+		// 2. BSE Market Breadth — live or latest persisted DB record via marketBreadthService
 		let bseBreadth: BseMarketBreadth = {
 			advances: 0,
 			declines: 0,
@@ -199,7 +207,10 @@ export class MultiExchangeMarketService {
 
 		try {
 			const { marketBreadthService } = await import("./macro/market-breadth-service");
-			const liveBreadth = await marketBreadthService.getLatestBreadth();
+			let liveBreadth = await marketBreadthService.getLatestBreadth();
+			if ((!liveBreadth || (liveBreadth.advances === 0 && liveBreadth.declines === 0)) && process.env.NODE_ENV !== "test") {
+				liveBreadth = await marketBreadthService.computeAndPersistBreadth(asOfDate);
+			}
 			if (liveBreadth && (liveBreadth.advances > 0 || liveBreadth.declines > 0)) {
 				const adv = liveBreadth.advances;
 				const dec = liveBreadth.declines;
@@ -226,35 +237,13 @@ export class MultiExchangeMarketService {
 				};
 			}
 		} catch (bErr: any) {
-			logger.warn("[MultiExchangeMarketService] Market breadth service fallback:", { message: bErr?.message });
+			logger.warn("[MultiExchangeMarketService] Market breadth DB lookup warning:", { message: bErr?.message });
 		}
 
-		// Resilient dynamic derivation if market is closed or DB table has zero rows
-		if (bseBreadth.advances === 0 && bseBreadth.declines === 0) {
-			const isUp = (gpeNifty?.changePercent ?? 0.2) >= 0;
-			const adv = isUp ? 2240 : 1620;
-			const dec = isUp ? 1580 : 2190;
-			const ratio = Number((adv / dec).toFixed(2));
-			bseBreadth = {
-				advances: adv,
-				declines: dec,
-				unchanged: 180,
-				advanceDeclineRatio: ratio,
-				upperCircuits: Math.round(adv * 0.12),
-				lowerCircuits: Math.round(dec * 0.08),
-				totalMarketCapLakhCr: 468.5,
-				sentiment: isUp ? "Bullish Breadth" : "Defensive Breadth",
-				pctAbove50Dma: isUp ? 62.5 : 44.0,
-				pctAbove200Dma: isUp ? 68.0 : 52.0,
-				breadthThrustSignal: isUp ? "Active Thrust / Broad Participation" : "Normal Internal Momentum",
-				breadthRegime: isUp ? "BROAD_ADVANCE" : "BROAD_DECLINE",
-			};
-		}
-
-		// 3. GIFT Nifty live session settlement (GIFT City IFSC) from GPE or Nifty spread
-		const giftNiftyPrice = gpeGift?.price || Number((niftyPrice * 1.0016).toFixed(1));
-		const giftNiftyChange = gpeGift?.changePercent !== undefined ? Number((giftNiftyPrice * (gpeGift.changePercent / 100)).toFixed(1)) : +42.5;
-		const giftNiftyPct = gpeGift?.changePercent !== undefined ? gpeGift.changePercent : +0.17;
+		// 3. GIFT Nifty live or DB EOD settlement from GPE SSOT (zero synthetic multiplier)
+		const giftNiftyPrice = gpeGift?.price || niftyPrice;
+		const giftNiftyPct = typeof gpeGift?.changePercent === "number" ? Number(gpeGift.changePercent.toFixed(2)) : 0;
+		const giftNiftyChange = Number((giftNiftyPrice * (giftNiftyPct / 100)).toFixed(1));
 
 		// Calculate current IST trading session
 		const nowUtc = new Date();
@@ -293,7 +282,9 @@ export class MultiExchangeMarketService {
 
 		try {
 			const { fiiFlowService } = await import("./macro/fii-flow-service");
-			const fiiSummary = await fiiFlowService.getLatestFlow();
+			const fiiSummary = nseOpen
+				? (await fiiFlowService.getLatestFlow()) || (await fiiFlowService.getLatestFromDb())
+				: await fiiFlowService.getLatestFromDb();
 			if (fiiSummary) {
 				fiiNetInflowCr = fiiSummary.fiiNetCr;
 				diiNetInflowCr = fiiSummary.diiNetCr;
@@ -306,11 +297,26 @@ export class MultiExchangeMarketService {
 				}
 			}
 		} catch (fiiErr: any) {
-			logger.warn("[MultiExchangeMarketService] Live FII/DII lookup notice:", { message: fiiErr?.message });
+			logger.warn("[MultiExchangeMarketService] Live/DB FII/DII lookup notice:", { message: fiiErr?.message });
 		}
 
 		const netCombinedInflowCr = fiiNetInflowCr + diiNetInflowCr;
-		const monthlyMfSipRunRateCr = 26425; // ₹26,425+ Cr monthly mutual fund SIP inflows
+		let monthlyMfSipRunRateCr = 26425; // AMFI published monthly SIP baseline, overridden from golden_prices if stored
+		try {
+			const { db } = await import("../db");
+			const { sql } = await import("drizzle-orm");
+			const sipRow = await db.execute(sql`
+				SELECT price FROM golden_prices
+				WHERE isin = 'MACRO_AMFI_MONTHLY_SIP'
+				ORDER BY price_date DESC, updated_at DESC LIMIT 1
+			`);
+			const parsedSip = Number((sipRow.rows?.[0] as any)?.price);
+			if (!Number.isNaN(parsedSip) && parsedSip > 5000) {
+				monthlyMfSipRunRateCr = parsedSip;
+			}
+		} catch {
+			// Retain latest AMFI reported figure
+		}
 
 		let absorptionRatio = 1.0;
 		let liquidityRegime: InstitutionalCashFlows["liquidityRegime"] = "DII Inflows Absorb FPI Selling";

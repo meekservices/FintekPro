@@ -24,6 +24,8 @@
 
 import { pool } from "../../db";
 import { logger } from "../../logger";
+import { withDistributedLock } from "../../utils/distributed-lock";
+import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
 import { corporateActionsAdjustmentWorker } from "./corporate-actions-adjustment-worker";
 
 export interface NseRawCorporateAction {
@@ -76,13 +78,71 @@ const BROWSER_HEADERS: Record<string, string> = {
 	Referer: "https://www.nseindia.com/companies-listing/corporate-filings-actions",
 };
 
+const ISO_ISIN_REGEX = /^[A-Z]{2}[A-Z0-9]{10}$/;
+
+function isValidCanonicalIsin(val?: string | null): val is string {
+	if (!val) return false;
+	const clean = val.trim().toUpperCase();
+	return ISO_ISIN_REGEX.test(clean) && !clean.startsWith("INE_NSE_");
+}
+
+function splitCsvLine(line: string): string[] {
+	const cols: string[] = [];
+	let current = "";
+	let inQuotes = false;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (ch === "\"") {
+			if (inQuotes && line[i + 1] === "\"") {
+				current += "\"";
+				i++;
+			} else {
+				inQuotes = !inQuotes;
+			}
+		} else if (ch === "," && !inQuotes) {
+			cols.push(current.trim());
+			current = "";
+		} else {
+			current += ch;
+		}
+	}
+	cols.push(current.trim());
+	return cols;
+}
+
+/**
+ * Computes milliseconds until the next occurrence of `hourIst:minuteIst` in IST (UTC+05:30).
+ */
+function msUntilNextIstTime(hourIst: number, minuteIst: number): number {
+	const nowMs = Date.now();
+	const istOffsetMs = 5.5 * 60 * 60 * 1000;
+	const istNow = new Date(nowMs + istOffsetMs);
+	const targetIst = new Date(
+		Date.UTC(
+			istNow.getUTCFullYear(),
+			istNow.getUTCMonth(),
+			istNow.getUTCDate(),
+			hourIst,
+			minuteIst,
+			0,
+			0,
+		),
+	);
+	let delta = targetIst.getTime() - istOffsetMs - nowMs;
+	if (delta <= 0) {
+		delta += 24 * 60 * 60 * 1000;
+	}
+	return delta;
+}
+
 export class NseCorporateActionsIngestionService {
 	private isIngesting: boolean = false;
+	private timeoutHandle: NodeJS.Timeout | null = null;
 	private intervalHandle: NodeJS.Timeout | null = null;
 	private cookieJar: string | null = null;
 	private cookieExpiresAt: number = 0;
 
-	// In-memory symbol -> ISIN cache for fast batch lookups
+	// In-memory symbol -> ISIN cache for fast batch lookups (validated 12-char ISINs only)
 	private symbolToIsinMap = new Map<string, string>();
 
 	/**
@@ -123,48 +183,55 @@ export class NseCorporateActionsIngestionService {
 	}
 
 	/**
-	 * Resolves an NSE Symbol to its canonical ISIN from the database.
+	 * Resolves an NSE Symbol to its canonical 12-char ISO ISIN from authoritative tables.
+	 * Never fabricates synthetic `INE_NSE_*` pseudo-ISINs. Returns null when unresolved.
 	 */
-	public async resolveIsin(symbol: string): Promise<string> {
+	public async resolveIsin(symbol: string): Promise<string | null> {
 		const cleanSym = symbol.trim().toUpperCase();
-		if (this.symbolToIsinMap.has(cleanSym)) {
-			return this.symbolToIsinMap.get(cleanSym)!;
+		if (!cleanSym) return null;
+
+		const cached = this.symbolToIsinMap.get(cleanSym);
+		if (cached && isValidCanonicalIsin(cached)) {
+			return cached;
 		}
 
 		try {
-			// Check listed_stocks table first
-			const query = `
-				SELECT isin FROM listed_stocks
-				WHERE UPPER(symbol) = $1 AND isin IS NOT NULL AND isin != ''
-				LIMIT 1
-			`;
-			const res = await pool.query(query, [cleanSym]);
-			if (res.rows.length > 0 && res.rows[0].isin) {
-				const isin = res.rows[0].isin.trim();
-				this.symbolToIsinMap.set(cleanSym, isin);
-				return isin;
-			}
+			// Check canonical lookup chain:
+			// isin_registry -> symbol_mapping -> company_rename_log -> listed_stocks -> golden_prices
+			const queries = [
+				`SELECT isin FROM isin_registry WHERE UPPER(nse_symbol) = $1 AND is_active = true AND isin IS NOT NULL LIMIT 1`,
+				`SELECT isin FROM symbol_mapping WHERE UPPER(provider_symbol) = $1 AND is_active = true AND isin IS NOT NULL LIMIT 1`,
+				`SELECT isin FROM company_rename_log WHERE (UPPER(old_symbol) = $1 OR UPPER(new_symbol) = $1) AND isin IS NOT NULL ORDER BY detected_at DESC LIMIT 1`,
+				`SELECT isin FROM listed_stocks WHERE UPPER(symbol) = $1 AND isin IS NOT NULL LIMIT 1`,
+				`SELECT isin FROM golden_prices WHERE UPPER(symbol) = $1 AND isin IS NOT NULL LIMIT 1`,
+			];
 
-			// Fallback check in golden_prices
-			const gQuery = `
-				SELECT isin FROM golden_prices
-				WHERE UPPER(symbol) = $1 AND isin IS NOT NULL AND isin != ''
-				LIMIT 1
-			`;
-			const gRes = await pool.query(gQuery, [cleanSym]);
-			if (gRes.rows.length > 0 && gRes.rows[0].isin) {
-				const isin = gRes.rows[0].isin.trim();
-				this.symbolToIsinMap.set(cleanSym, isin);
-				return isin;
+			for (const q of queries) {
+				try {
+					const res = await pool.query(q, [cleanSym]);
+					const candidate = res.rows[0]?.isin;
+					if (isValidCanonicalIsin(candidate)) {
+						const canonicalIsin = candidate.trim().toUpperCase();
+						this.symbolToIsinMap.set(cleanSym, canonicalIsin);
+						return canonicalIsin;
+					}
+				} catch {
+					// Continue down authoritative fallback chain if table absent
+				}
 			}
 		} catch {
 			// Non-fatal DB lookup error
 		}
 
-		// Fallback deterministic pseudo-ISIN for unknown symbols
-		const fallbackIsin = `INE_NSE_${cleanSym}`;
-		this.symbolToIsinMap.set(cleanSym, fallbackIsin);
-		return fallbackIsin;
+		// Final deterministic check against KNOWN_COMPANY_RENAMES / runtime rename cache
+		const renameMatch = resolveCanonicalEquityIdentity({ symbol: cleanSym });
+		if (renameMatch && isValidCanonicalIsin(renameMatch.isin)) {
+			const canonicalIsin = renameMatch.isin.trim().toUpperCase();
+			this.symbolToIsinMap.set(cleanSym, canonicalIsin);
+			return canonicalIsin;
+		}
+
+		return null;
 	}
 
 	/**
@@ -217,13 +284,14 @@ export class NseCorporateActionsIngestionService {
 		ratio?: string;
 		adjustmentFactor: number;
 		dividendAmount?: number;
+		unparsedRatio?: boolean;
 	} {
 		const s = subject.toLowerCase();
 
 		// 1. Stock Split / Sub-Division
 		if (s.includes("split") || s.includes("sub-division") || s.includes("sub division") || s.includes("face value")) {
-			// Pattern A: "Face value from Rs 10 to Rs 2" or "from Rs. 10 to Rs. 1"
-			const fvMatch = s.match(/(?:from|fv)?\s*rs\.?\s*(\d+(?:\.\d+)?)\s*(?:to|-)\s*rs\.?\s*(\d+(?:\.\d+)?)/i);
+			// Pattern A: "Face value from Rs 10 to Rs 2" or "from Rs. 10/- each to Rs. 1/- each"
+			const fvMatch = s.match(/(?:from|fv)?\s*rs\.?\s*(\d+(?:\.\d+)?)\s*(?:\/-)?(?:\s*each)?\s*(?:to|-|into)\s*rs\.?\s*(\d+(?:\.\d+)?)/i);
 			if (fvMatch) {
 				const oldFv = parseFloat(fvMatch[1]);
 				const newFv = parseFloat(fvMatch[2]);
@@ -245,7 +313,8 @@ export class NseCorporateActionsIngestionService {
 				}
 			}
 
-			return { actionType: "SPLIT", ratio: "10:1", adjustmentFactor: 0.1 };
+			// Never guess split ratio when unparsed — leave factor at 1.0 so worker marks skipped for manual review
+			return { actionType: "SPLIT", ratio: undefined, adjustmentFactor: 1.0, unparsedRatio: true };
 		}
 
 		// 2. Bonus Issue
@@ -259,8 +328,8 @@ export class NseCorporateActionsIngestionService {
 					return { actionType: "BONUS", ratio: `${num}:${den}`, adjustmentFactor: factor };
 				}
 			}
-			// Default 1:1 bonus if unspecified
-			return { actionType: "BONUS", ratio: "1:1", adjustmentFactor: 0.5 };
+			// Never guess 1:1 bonus when unparsed — leave factor at 1.0 so worker skips scaling
+			return { actionType: "BONUS", ratio: undefined, adjustmentFactor: 1.0, unparsedRatio: true };
 		}
 
 		// 3. Dividend
@@ -354,8 +423,8 @@ export class NseCorporateActionsIngestionService {
 			const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
 			if (lines.length <= 1) return [];
 
-			// Parse header
-			const header = lines[0].split(",").map((h) => h.trim().toUpperCase());
+			// Quote-safe CSV header + row parsing (handles commas inside quoted company/subject strings)
+			const header = splitCsvLine(lines[0]).map((h) => h.toUpperCase());
 			const symIdx = header.findIndex((h) => h.includes("SYMBOL") || h.includes("SECURITY CODE"));
 			const purpIdx = header.findIndex((h) => h.includes("PURPOSE") || h.includes("SUBJECT"));
 			const exDateIdx = header.findIndex((h) => h.includes("EX-DATE") || h.includes("EX_DATE"));
@@ -364,7 +433,7 @@ export class NseCorporateActionsIngestionService {
 			const rawList: NseRawCorporateAction[] = [];
 
 			for (let i = 1; i < lines.length; i++) {
-				const row = lines[i].split(",").map((c) => c.replace(/^"|"$/g, "").trim());
+				const row = splitCsvLine(lines[i]);
 				const symbol = row[symIdx !== -1 ? symIdx : 0];
 				const subject = row[purpIdx !== -1 ? purpIdx : 4] || "";
 				const exDate = row[exDateIdx !== -1 ? exDateIdx : 5] || "";
@@ -413,24 +482,32 @@ export class NseCorporateActionsIngestionService {
 		let sourceUsed = "NSE_JSON";
 
 		try {
-			// Attempt Tier 1: NSE JSON API
-			try {
-				rawList = await this.fetchFromNseJsonApi();
-				logger.info(`[NseCorpActions] Fetched ${rawList.length} items from NSE JSON API`, {
-					event: "NSE_JSON_FETCH_SUCCESS",
-					count: rawList.length,
-				});
-			} catch (tier1Err: any) {
-				logger.warn(`[NseCorpActions] Tier 1 JSON API failed (${tier1Err?.message}), trying Tier 2 Archives CSV...`, {
-					event: "NSE_TIER1_FALLBACK",
-				});
-				// Attempt Tier 2: Archives CSV
+			// Attempt Tier 1: NSE JSON API (skip when running on Cloud Run datacenter IPs where nseindia.com blocks)
+			if (process.env.K_SERVICE) {
 				sourceUsed = "NSE_ARCHIVES_CSV";
 				rawList = await this.fetchFromNseArchivesCsv();
-				logger.info(`[NseCorpActions] Fetched ${rawList.length} items from NSE Archives CSV`, {
+				logger.info(`[NseCorpActions] Fetched ${rawList.length} items from NSE Archives CSV (Cloud Run mode)`, {
 					event: "NSE_CSV_FETCH_SUCCESS",
 					count: rawList.length,
 				});
+			} else {
+				try {
+					rawList = await this.fetchFromNseJsonApi();
+					logger.info(`[NseCorpActions] Fetched ${rawList.length} items from NSE JSON API`, {
+						event: "NSE_JSON_FETCH_SUCCESS",
+						count: rawList.length,
+					});
+				} catch (tier1Err: any) {
+					logger.warn(`[NseCorpActions] Tier 1 JSON API failed (${tier1Err?.message}), trying Tier 2 Archives CSV...`, {
+						event: "NSE_TIER1_FALLBACK",
+					});
+					sourceUsed = "NSE_ARCHIVES_CSV";
+					rawList = await this.fetchFromNseArchivesCsv();
+					logger.info(`[NseCorpActions] Fetched ${rawList.length} items from NSE Archives CSV`, {
+						event: "NSE_CSV_FETCH_SUCCESS",
+						count: rawList.length,
+					});
+				}
 			}
 
 			if (rawList.length === 0) {
@@ -446,6 +523,7 @@ export class NseCorporateActionsIngestionService {
 
 			// Process and parse items
 			const parsedActions: ParsedCorporateAction[] = [];
+			let unresolvedCount = 0;
 			for (const raw of rawList) {
 				const symbol = (raw.symbol || "").trim().toUpperCase();
 				const exDateIso = this.parseNseDate(raw.exDate);
@@ -453,7 +531,26 @@ export class NseCorporateActionsIngestionService {
 
 				const recordDateIso = this.parseNseDate(raw.recDate);
 				const parsed = this.parsePurpose(raw.subject || "");
+				if (parsed.unparsedRatio) {
+					logger.warn(`[NseCorpActions] Unparsed split/bonus ratio for ${symbol} (${exDateIso}) — recorded at F=1.0 without synthetic ratio`, {
+						event: "NSE_CORP_ACTION_UNPARSED_RATIO",
+						symbol,
+						exDate: exDateIso,
+						subject: raw.subject,
+					});
+				}
+
 				const isin = await this.resolveIsin(symbol);
+				if (!isin) {
+					unresolvedCount++;
+					logger.warn(`[NseCorpActions] Skipping corporate action for unresolved symbol ${symbol} (no canonical ISIN)`, {
+						event: "NSE_CORP_ACTION_UNRESOLVED_ISIN",
+						symbol,
+						exDate: exDateIso,
+						subject: raw.subject,
+					});
+					continue;
+				}
 
 				parsedActions.push({
 					symbol,
@@ -466,6 +563,13 @@ export class NseCorporateActionsIngestionService {
 					dividendAmount: parsed.dividendAmount,
 					purpose: raw.subject || parsed.actionType,
 					source: sourceUsed,
+				});
+			}
+
+			if (unresolvedCount > 0) {
+				logger.warn(`[NseCorpActions] Skipped ${unresolvedCount} corporate actions with unresolved ISINs`, {
+					event: "NSE_CORP_ACTIONS_UNRESOLVED_SUMMARY",
+					unresolvedCount,
 				});
 			}
 
@@ -561,24 +665,30 @@ export class NseCorporateActionsIngestionService {
 
 	/**
 	 * Starts the automated daily NSE corporate actions crawler.
-	 * Runs daily at 07:30 AM IST (before 08:30 AM adjustment pass and 09:15 AM market open).
-	 * Also runs an initial pass 45 seconds after startup.
+	 * Schedules execution at 07:30 AM IST (cluster-locked across Cloud Run pods),
+	 * plus a startup warm sweep when no lock contention is active.
 	 */
 	public startDailyScheduler(): void {
-		if (this.intervalHandle) return;
+		if (this.timeoutHandle || this.intervalHandle) return;
 
-		// Initial sweep 45s after startup
-		setTimeout(() => {
-			void this.ingestAndTriggerAdjustments();
-		}, 45_000);
+		const runLocked = () => {
+			void withDistributedLock("cron:nse-corp-actions-ingest", 3600, async () => {
+				await this.ingestAndTriggerAdjustments();
+			});
+		};
 
-		// Daily interval (24 hours)
-		this.intervalHandle = setInterval(() => {
-			void this.ingestAndTriggerAdjustments();
-		}, 24 * 60 * 60 * 1000);
+		const delayMs = msUntilNextIstTime(7, 30);
+		this.timeoutHandle = setTimeout(() => {
+			this.timeoutHandle = null;
+			runLocked();
+			this.intervalHandle = setInterval(runLocked, 24 * 60 * 60 * 1000);
+			this.intervalHandle.unref?.();
+		}, delayMs);
+		this.timeoutHandle.unref?.();
 
-		logger.info("[NseCorpActions] Automated daily NSE corporate actions crawler started", {
+		logger.info("[NseCorpActions] Daily corporate actions crawler scheduled for 07:30 IST", {
 			event: "NSE_CORP_ACTIONS_SCHEDULER_STARTED",
+			nextRunInMinutes: Math.round(delayMs / 60000),
 		});
 	}
 
@@ -586,6 +696,10 @@ export class NseCorporateActionsIngestionService {
 	 * Stops the crawler scheduler.
 	 */
 	public stopDailyScheduler(): void {
+		if (this.timeoutHandle) {
+			clearTimeout(this.timeoutHandle);
+			this.timeoutHandle = null;
+		}
 		if (this.intervalHandle) {
 			clearInterval(this.intervalHandle);
 			this.intervalHandle = null;

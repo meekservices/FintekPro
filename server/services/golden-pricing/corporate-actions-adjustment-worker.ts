@@ -10,6 +10,7 @@
 
 import { pool } from "../../db";
 import { logger } from "../../logger";
+import { withDistributedLock } from "../../utils/distributed-lock";
 import { goldenPricingEngine } from "./GoldenPricingEngine";
 
 export interface PendingCorporateAction {
@@ -36,7 +37,30 @@ export interface AdjustmentResult {
 	error?: string;
 }
 
+function msUntilNextIstClock(hourIst: number, minuteIst: number): number {
+	const nowMs = Date.now();
+	const istOffsetMs = 5.5 * 60 * 60 * 1000;
+	const istNow = new Date(nowMs + istOffsetMs);
+	const targetIst = new Date(
+		Date.UTC(
+			istNow.getUTCFullYear(),
+			istNow.getUTCMonth(),
+			istNow.getUTCDate(),
+			hourIst,
+			minuteIst,
+			0,
+			0,
+		),
+	);
+	let delta = targetIst.getTime() - istOffsetMs - nowMs;
+	if (delta <= 0) {
+		delta += 24 * 60 * 60 * 1000;
+	}
+	return delta;
+}
+
 export class CorporateActionsAdjustmentWorker {
+	private timeoutHandle: NodeJS.Timeout | null = null;
 	private intervalHandle: NodeJS.Timeout | null = null;
 	private isProcessing: boolean = false;
 
@@ -52,15 +76,21 @@ export class CorporateActionsAdjustmentWorker {
 		dividendAmount?: number | string | null,
 		cumPrice?: number | null,
 	): number {
-		if (explicitFactor && Number(explicitFactor) > 0 && Number(explicitFactor) <= 2) {
-			return Number(explicitFactor);
+		const type = (actionType || "").toUpperCase();
+		const expNum = explicitFactor != null ? Number(explicitFactor) : NaN;
+		// Allow explicit factor override EXCEPT when DIVIDEND stored default 1.0 and cumPrice is supplied for extraordinary-dividend calc
+		if (
+			Number.isFinite(expNum) &&
+			expNum > 0 &&
+			expNum <= 2 &&
+			!(type === "DIVIDEND" && expNum === 1 && dividendAmount && Number(dividendAmount) > 0 && cumPrice && cumPrice > 0)
+		) {
+			return expNum;
 		}
 
-		const type = (actionType || "").toUpperCase();
-
 		// Parse ratio e.g. "1:2", "2:1", "10:1", "1:10"
-		let num = 1;
-		let den = 1;
+		let num = 0;
+		let den = 0;
 		if (ratioStr && ratioStr.includes(":")) {
 			const parts = ratioStr.split(":").map((p) => parseFloat(p.trim()));
 			if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) && parts[0] > 0 && parts[1] > 0) {
@@ -70,36 +100,32 @@ export class CorporateActionsAdjustmentWorker {
 		}
 
 		if (type === "SPLIT") {
-			// e.g., 10:1 split (1 share of FV 10 becomes 10 shares of FV 1):
-			// or 1:2 split (1 share becomes 2 shares)
-			// Old shares = 1, New shares = max(num, den) if one of them is 1
+			if (num <= 0 || den <= 0) return 1.0;
 			if (num > den) {
-				// e.g. "10:1" -> 1 share becomes 10 -> Factor = 1/10 = 0.1
+				// e.g. "10:1" or FV "10:2" -> Factor = den / num
 				return Math.round((den / num) * 100000000) / 100000000;
-			} else if (den > num) {
-				// e.g. "1:2" -> 1 share becomes 2 -> Factor = 1/2 = 0.5
+			}
+			if (den > num) {
+				// e.g. "1:2" -> Factor = num / den
 				return Math.round((num / den) * 100000000) / 100000000;
 			}
 			return 1.0;
 		}
 
 		if (type === "BONUS") {
-			// e.g. "1:1" bonus (1 bonus share for 1 existing share) -> 1 share becomes 2 -> Factor = 1/(1+1) = 0.5
-			// e.g. "1:2" bonus (1 bonus for 2 existing) -> 2 shares become 3 -> Factor = 2/(1+2) = 0.66666667
-			// e.g. "2:1" bonus (2 bonus for 1 existing) -> 1 share becomes 3 -> Factor = 1/(2+1) = 0.33333333
-			let bonusShares = num;
-			let existingShares = den;
-			if (num > 10 || den > 10) {
-				// Safety check for malformed ratio
-				return 0.5;
+			if (num <= 0 || den <= 0) {
+				return 1.0;
 			}
+			const bonusShares = num;
+			const existingShares = den;
 			const factor = existingShares / (bonusShares + existingShares);
 			return Math.round(factor * 100000000) / 100000000;
 		}
 
 		if (type === "DIVIDEND" && dividendAmount && Number(dividendAmount) > 0 && cumPrice && cumPrice > 0) {
 			const div = Number(dividendAmount);
-			if (div < cumPrice) {
+			// NSE/SEBI standard: only extraordinary dividends (>= 2% of cum-date closing price) adjust historical series
+			if (div < cumPrice && div / cumPrice >= 0.02) {
 				const factor = (cumPrice - div) / cumPrice;
 				return Math.round(factor * 100000000) / 100000000;
 			}
@@ -177,12 +203,29 @@ export class CorporateActionsAdjustmentWorker {
 		const client = await pool.connect();
 
 		try {
+			// Look up the cum-date closing price strictly prior to ex_date (required for extraordinary dividend factor)
+			let cumPrice: number | null = null;
+			if ((action.actionType || "").toUpperCase() === "DIVIDEND" && action.dividendAmount && Number(action.dividendAmount) > 0) {
+				const cumRes = await client.query(
+					`SELECT price FROM golden_prices
+					 WHERE isin = $1 AND price_date < $2::date
+					 ORDER BY price_date DESC
+					 LIMIT 1`,
+					[action.isin, action.exDate],
+				);
+				const rawCum = cumRes.rows[0]?.price;
+				if (rawCum != null && Number.isFinite(Number(rawCum)) && Number(rawCum) > 0) {
+					cumPrice = Number(rawCum);
+				}
+			}
+
 			// Calculate factor
 			const factor = this.calculateAdjustmentFactor(
 				action.actionType,
 				action.ratio,
 				action.adjustmentFactor,
 				action.dividendAmount,
+				cumPrice,
 			);
 
 			if (factor <= 0 || factor > 1.5 || factor === 1.0) {
@@ -240,17 +283,23 @@ export class CorporateActionsAdjustmentWorker {
 					[action.id, action.isin, priceDateStr, origPrice, adjPrice, factor],
 				);
 
-				// Update golden_prices table
+				// Update golden_prices table while preserving immutable unadjusted raw OHLCV & cumulative multiplier
 				await client.query(
 					`UPDATE golden_prices
-					 SET price = $1,
+					 SET raw_price = COALESCE(raw_price, price),
+					     raw_open = COALESCE(raw_open, open_price),
+					     raw_high = COALESCE(raw_high, high_price),
+					     raw_low = COALESCE(raw_low, low_price),
+					     raw_volume = COALESCE(raw_volume, volume),
+					     cumulative_adj_factor = ROUND((COALESCE(cumulative_adj_factor, 1.0) * $6)::numeric, 8),
+					     price = $1,
 					     open_price = $2,
 					     high_price = $3,
 					     low_price = $4,
 					     volume = $5,
 					     updated_at = NOW()
-					 WHERE id = $6`,
-					[adjPrice, adjOpen, adjHigh, adjLow, adjVol, row.id],
+					 WHERE id = $7`,
+					[adjPrice, adjOpen, adjHigh, adjLow, adjVol, factor, row.id],
 				);
 
 				rowsAdjusted++;
@@ -389,24 +438,30 @@ export class CorporateActionsAdjustmentWorker {
 	}
 
 	/**
-	 * Starts the daily corporate action adjustment scheduler (runs daily at 08:30 AM IST / 03:00 UTC).
-	 * Also runs an initial pass 20s after boot.
+	 * Starts the daily corporate action adjustment scheduler at 08:30 AM IST (03:00 UTC),
+	 * guarded by a cluster-wide distributed lock across Cloud Run instances.
 	 */
 	public startDailyScheduler(): void {
-		if (this.intervalHandle) return;
+		if (this.timeoutHandle || this.intervalHandle) return;
 
-		// Initial sweep 20s after startup
-		setTimeout(() => {
-			void this.processPendingCorporateActions();
-		}, 20_000);
+		const runLocked = () => {
+			void withDistributedLock("cron:corp-actions-adjust", 3600, async () => {
+				await this.processPendingCorporateActions();
+			});
+		};
 
-		// Daily interval (24 hours)
-		this.intervalHandle = setInterval(() => {
-			void this.processPendingCorporateActions();
-		}, 24 * 60 * 60 * 1000);
+		const delayMs = msUntilNextIstClock(8, 30);
+		this.timeoutHandle = setTimeout(() => {
+			this.timeoutHandle = null;
+			runLocked();
+			this.intervalHandle = setInterval(runLocked, 24 * 60 * 60 * 1000);
+			this.intervalHandle.unref?.();
+		}, delayMs);
+		this.timeoutHandle.unref?.();
 
-		logger.info("[CorpActionsWorker] Daily corporate actions adjustment scheduler started", {
+		logger.info("[CorpActionsWorker] Daily corporate actions adjustment scheduler scheduled for 08:30 IST", {
 			event: "CORP_ACTIONS_SCHEDULER_STARTED",
+			nextRunInMinutes: Math.round(delayMs / 60000),
 		});
 	}
 
@@ -414,6 +469,10 @@ export class CorporateActionsAdjustmentWorker {
 	 * Stops the recurring scheduler.
 	 */
 	public stopDailyScheduler(): void {
+		if (this.timeoutHandle) {
+			clearTimeout(this.timeoutHandle);
+			this.timeoutHandle = null;
+		}
 		if (this.intervalHandle) {
 			clearInterval(this.intervalHandle);
 			this.intervalHandle = null;

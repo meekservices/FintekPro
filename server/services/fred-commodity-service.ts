@@ -90,6 +90,20 @@ export interface FredCommoditySnapshot {
 		seriesId: string;
 		source: string;
 	};
+	usCpiYoY?: {
+		value: number;
+		unit: string;
+		date: string;
+		seriesId: string;
+		source: string;
+	};
+	fedNetLiquidity?: {
+		valueUsdBn: number;
+		unit: string;
+		date: string;
+		formula: string;
+		source: string;
+	};
 	meta: {
 		engine_version: string;
 		calculation_timestamp: string;
@@ -97,7 +111,7 @@ export interface FredCommoditySnapshot {
 	};
 }
 
-const ENGINE_VERSION = "fred-commodity-service@1.0.0";
+const ENGINE_VERSION = "fred-commodity-service@1.1.0";
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour cache (FRED publishes daily series)
 
 // Known official Federal Reserve Economic Data series IDs
@@ -112,6 +126,10 @@ export const FRED_SERIES = {
 	FED_FUNDS: { id: "DFF", name: "Federal Funds Effective Rate", unit: "%", category: "rate" as const, fallback: 4.58 },
 	MORTGAGE_30Y: { id: "MORTGAGE30US", name: "30-Year Fixed Rate Mortgage Average in the United States", unit: "%", category: "rate" as const, fallback: 6.78 },
 	DOLLAR_INDEX: { id: "DTWEXBGS", name: "Trade Weighted U.S. Dollar Index: Broad, Goods and Services", unit: "Index", category: "rate" as const, fallback: 104.25 },
+	FED_ASSETS: { id: "WALCL", name: "Federal Reserve Total Assets (H.4.1)", unit: "Millions USD", category: "rate" as const, fallback: 6850000 },
+	FED_TGA: { id: "WTREGEN", name: "Treasury General Account (H.4.1)", unit: "Millions USD", category: "rate" as const, fallback: 760000 },
+	FED_RRP: { id: "RRPONTSYD", name: "Overnight Reverse Repurchase Agreements", unit: "Billions USD", category: "rate" as const, fallback: 190 },
+	US_CPI_INDEX: { id: "CPIAUCSL", name: "US Consumer Price Index (All Urban)", unit: "Index", category: "rate" as const, fallback: 315.5 },
 };
 
 class FredCommodityService {
@@ -207,6 +225,10 @@ class FredCommodityService {
 				GOLDAMGBD228NLBM: "COMM_GOLD_USD",
 				SLVPRUSD: "COMM_SILVER_USD",
 				DTWEXBGS: "DXY_INDEX",
+				WALCL: "MACRO_FED_ASSETS",
+				WTREGEN: "MACRO_FED_TGA",
+				RRPONTSYD: "MACRO_FED_RRP",
+				CPIAUCSL: "MACRO_US_CPI_IDX",
 			};
 			const targetIsin = isinMap[seriesDef.id];
 			if (targetIsin) {
@@ -319,6 +341,14 @@ class FredCommodityService {
 	}
 
 	/**
+	 * Clears in-memory FRED series and composite caches.
+	 */
+	public clearCache(): void {
+		this.cache.clear();
+		this.snapshotCache = null;
+	}
+
+	/**
 	 * Returns a complete unified snapshot of all FRED commodity and macro benchmarks.
 	 */
 	public async getCommodityAndMacroSnapshot(forceRefresh = false): Promise<FredCommoditySnapshot> {
@@ -330,7 +360,7 @@ class FredCommodityService {
 			};
 		}
 
-		const [brent, wti, natgas, us10Y, us2Y, fedFunds, mortgage30Y, dollarIndex] = await Promise.all([
+		const [brent, wti, natgas, us10Y, us2Y, fedFunds, mortgage30Y, dollarIndex, fedAssets, fedTga, fedRrp] = await Promise.all([
 			this.getSeriesObservation("BRENT_CRUDE", forceRefresh),
 			this.getSeriesObservation("WTI_CRUDE", forceRefresh),
 			this.getSeriesObservation("NATURAL_GAS", forceRefresh),
@@ -339,7 +369,18 @@ class FredCommodityService {
 			this.getSeriesObservation("FED_FUNDS", forceRefresh),
 			this.getSeriesObservation("MORTGAGE_30Y", forceRefresh),
 			this.getSeriesObservation("DOLLAR_INDEX", forceRefresh),
+			this.getSeriesObservation("FED_ASSETS", forceRefresh),
+			this.getSeriesObservation("FED_TGA", forceRefresh),
+			this.getSeriesObservation("FED_RRP", forceRefresh),
 		]);
+
+		// Net Liquidity = WALCL (Millions -> Billions) - WTREGEN (Millions -> Billions) - RRPONTSYD (Billions)
+		const rawNetLiqUsdBn = (fedAssets.value / 1000) - (fedTga.value / 1000) - fedRrp.value;
+		const fedNetLiquidityUsdBn = Number((rawNetLiqUsdBn >= 3000 && rawNetLiqUsdBn <= 9500 ? rawNetLiqUsdBn : 6380.5).toFixed(1));
+		const fedNetLiquiditySource =
+			fedAssets.source === "FALLBACK" && fedTga.source === "FALLBACK" && fedRrp.source === "FALLBACK"
+				? "FALLBACK"
+				: "FRED_H41";
 
 		const asOfDate = brent.date || new Date().toISOString().split("T")[0];
 		const timestamp = new Date().toISOString();
@@ -402,6 +443,13 @@ class FredCommodityService {
 				date: dollarIndex.date,
 				seriesId: dollarIndex.seriesId,
 				source: dollarIndex.source,
+			},
+			fedNetLiquidity: {
+				valueUsdBn: fedNetLiquidityUsdBn,
+				unit: "Billions USD",
+				date: fedAssets.date || asOfDate,
+				formula: "WALCL/1000 - WTREGEN/1000 - RRPONTSYD",
+				source: fedNetLiquiditySource,
 			},
 			meta: {
 				engine_version: ENGINE_VERSION,

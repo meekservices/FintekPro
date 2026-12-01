@@ -67,6 +67,8 @@ export interface NameChangeEvent {
 	instrumentId: string;
 	oldName: string;
 	newName: string;
+	oldSymbol?: string;
+	newSymbol?: string;
 	isin?: string;
 	source: string;
 }
@@ -83,8 +85,12 @@ export interface IsinChangeEvent {
 export interface KnownCompanyRename {
 	isin: string;
 	symbol: string;
+	oldSymbol?: string;
+	newSymbol?: string;
+	bseCode?: string;
 	oldName: string;
 	newName: string;
+	aliases?: string[];
 	effectiveDate: string;
 	reason: string;
 }
@@ -93,12 +99,79 @@ export const KNOWN_COMPANY_RENAMES: KnownCompanyRename[] = [
 	{
 		isin: "INE416A01044",
 		symbol: "SABTNL",
+		oldSymbol: "SABTNL",
+		newSymbol: "SABTNL",
 		oldName: "Sri Adhikari Brothers Television Network Limited",
 		newName: "Aqylon Nexus Ltd",
+		aliases: ["adhikari brothers", "sri adhikari"],
 		effectiveDate: "2026-01-01",
 		reason: "NCLT approved IBC Resolution Plan, management control acquired Nov 2025, renamed to Aqylon Nexus Ltd Jan 2026",
 	},
+	{
+		isin: "INE844O01030",
+		symbol: "GUJENERGY",
+		oldSymbol: "GUJGASLTD",
+		newSymbol: "GUJENERGY",
+		bseCode: "539336",
+		oldName: "Gujarat Gas Ltd.",
+		newName: "Gujarat Energy Limited",
+		aliases: ["gujarat gas", "gujgasltd"],
+		effectiveDate: "2026-07-01",
+		reason: "NSE Circular NSE/CML/74850 (Ref 1009/2026): Scheme of Amalgamation & Name/Symbol Change from Gujarat Gas Limited (GUJGASLTD) to Gujarat Energy Limited (GUJENERGY)",
+	},
 ];
+
+// Runtime cache hydrated from company_rename_log for zero-latency canonical resolution
+const _runtimeRenameCache: KnownCompanyRename[] = [];
+
+/**
+ * Resolves the canonical current symbol, company name, and ISIN for an Indian equity,
+ * handling NSE/BSE corporate name and ticker migrations (e.g. GUJGASLTD -> GUJENERGY, SABTNL -> Aqylon Nexus Ltd).
+ *
+ * @param input Identifier hints ({ isin, symbol, name })
+ * @returns Canonical identity { isin, symbol, name, oldSymbol, oldName, effectiveDate } or null if no rename applies
+ */
+export function resolveCanonicalEquityIdentity(input: {
+	isin?: string | null;
+	symbol?: string | null;
+	name?: string | null;
+}): {
+	isin: string;
+	symbol: string;
+	name: string;
+	oldSymbol: string;
+	oldName: string;
+	effectiveDate: string;
+} | null {
+	const isinUpper = input.isin?.trim().toUpperCase();
+	const symUpper = input.symbol?.trim().toUpperCase();
+	const nameLower = input.name?.trim().toLowerCase() ?? "";
+
+	const allEntries = [...KNOWN_COMPANY_RENAMES, ..._runtimeRenameCache];
+	for (const entry of allEntries) {
+		const targetOldSym = (entry.oldSymbol || entry.symbol).toUpperCase();
+		const targetNewSym = (entry.newSymbol || entry.symbol).toUpperCase();
+		const isinMatch = Boolean(isinUpper && entry.isin && isinUpper === entry.isin.toUpperCase());
+		const symMatch = Boolean(symUpper && (symUpper === targetOldSym || symUpper === targetNewSym));
+		const aliasMatch = Boolean(
+			nameLower &&
+				(entry.aliases?.some((a) => nameLower.includes(a.toLowerCase())) ||
+					nameLower === entry.oldName.toLowerCase()),
+		);
+
+		if (isinMatch || symMatch || aliasMatch) {
+			return {
+				isin: entry.isin,
+				symbol: targetNewSym,
+				name: entry.newName,
+				oldSymbol: targetOldSym,
+				oldName: entry.oldName,
+				effectiveDate: entry.effectiveDate,
+			};
+		}
+	}
+	return null;
+}
 
 // ── NSE upcoming IPO API (public, no auth) ────────────────────────────────────
 // Returns companies that have filed for IPO or have an upcoming listing.
@@ -135,26 +208,55 @@ async function auditLifecycleEvent(
 		typeof instrumentLifecycleEvents.$inferInsert,
 		"id" | "createdAt"
 	>,
+	executor: Pick<typeof db, "insert"> = db,
 ): Promise<void> {
-	await db.insert(instrumentLifecycleEvents).values(params);
+	await executor.insert(instrumentLifecycleEvents).values(params);
 }
 
-// ── Helper: expire picks for an instrument across given categories ─────────────
-async function expirePicks(
+/**
+ * Runs an optional relational propagation step inside an isolated PostgreSQL SAVEPOINT
+ * so non-existent optional tables/columns in partial schemas do not abort the enclosing transaction.
+ */
+async function safeTxStep(
+	tx: Pick<typeof db, "execute">,
+	savepointName: string,
+	fn: () => Promise<void>,
+): Promise<void> {
+	const safeSp = savepointName.replace(/[^a-zA-Z0-9_]/g, "");
+	await tx.execute(sql.raw(`SAVEPOINT ${safeSp}`));
+	try {
+		await fn();
+		await tx.execute(sql.raw(`RELEASE SAVEPOINT ${safeSp}`));
+	} catch {
+		await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${safeSp}`));
+	}
+}
+
+/**
+ * Builds parameterized expiry predicate without string-interpolated `sql.raw` lists
+ * or overly broad first-word ILIKE wildcards.
+ */
+export async function expirePicks(
 	instrumentId: string,
 	instrumentName: string,
 	categories: string[],
+	isin?: string | null,
 ): Promise<number> {
-	const catList = categories.map((c) => `'${c}'`).join(", ");
+	if (categories.length === 0) return 0;
+	const cleanIsin = isin?.trim().toUpperCase();
+	const cleanName = instrumentName.trim();
+	const categoryPred = sql`category::text IN (${sql.join(categories.map((c) => sql`${c}`), sql`, `)})`;
+	const matchPred =
+		cleanIsin && cleanIsin.length === 12
+			? sql`(instrument_id = ${instrumentId} OR isin = ${cleanIsin} OR (${cleanName} <> '' AND LOWER(TRIM(instrument_name)) = LOWER(${cleanName})))`
+			: sql`(instrument_id = ${instrumentId} OR (${cleanName} <> '' AND LOWER(TRIM(instrument_name)) = LOWER(${cleanName})))`;
+
 	const result = await db.execute(sql`
     UPDATE daily_picks
     SET    status = 'expired', updated_at = NOW()
     WHERE  status = 'live'
-      AND  category::text = ANY(ARRAY[${sql.raw(catList)}])
-      AND  (
-             instrument_id = ${instrumentId}
-          OR instrument_name ILIKE ${"%" + instrumentName.split(" ")[0] + "%"}
-           )
+      AND  ${categoryPred}
+      AND  ${matchPred}
   `);
 	return (result as any).rowCount ?? 0;
 }
@@ -221,6 +323,7 @@ export class InstrumentLifecycleManager {
 						company.id,
 						company.name,
 						["unlisted"],
+						company.isin,
 					);
 
 					// 6. Insert a new pre_ipo pick directly
@@ -336,6 +439,7 @@ export class InstrumentLifecycleManager {
 					company.id,
 					company.name,
 					["pre_ipo"],
+					company.isin,
 				);
 
 				// Audit the pre_ipo → listed lifecycle event
@@ -425,7 +529,7 @@ export class InstrumentLifecycleManager {
 						.where(eq(unlistedCompanies.id, row.id));
 
 					// 2. Expire all live picks in unlisted and pre_ipo categories
-					const expiredPicks = await expirePicks(row.id, row.name, ["unlisted", "pre_ipo"]);
+					const expiredPicks = await expirePicks(row.id, row.name, ["unlisted", "pre_ipo"], row.isin);
 
 					// 3. Log status change
 					await db.insert(unlistedCompanyStatusLog).values({
@@ -492,73 +596,376 @@ export class InstrumentLifecycleManager {
 		return transitions;
 	}
 
-	// ── Task C: Name change reconciliation ────────────────────────────────────
+	// ── Task C: Name & symbol change reconciliation ───────────────────────────
 	/**
-	 * Compares NSE equity master against stored company names.
-	 * On mismatch, writes to company_rename_log and updates daily_picks.
+	 * Atomically propagates a corporate name and/or NSE/BSE symbol rename across:
+	 * daily_picks, listed_stocks, instrument_master, isin_registry, golden_prices,
+	 * unlisted_companies, portfolio_holdings, comprehensive_holdings, model_portfolio_holdings,
+	 * research_list_items, screener_stocks, company_rename_log, and instrument_lifecycle_events,
+	 * then rotates active symbol mappings and invalidates pricing/vendor caches.
+	 */
+	async applyCorporateRenameToDatabase(params: {
+		isin: string;
+		oldSymbol?: string | null;
+		newSymbol: string;
+		oldName: string;
+		newName: string;
+		aliases?: string[];
+		effectiveDate?: string;
+		source: string;
+		notes?: string;
+	}): Promise<{ updated: boolean }> {
+		const oldSym = (params.oldSymbol || params.newSymbol).trim().toUpperCase();
+		const newSym = params.newSymbol.trim().toUpperCase();
+		const effectiveDate = params.effectiveDate || new Date().toISOString().split("T")[0];
+		const symbolChanged = oldSym !== newSym;
+		const aliasPatterns = (params.aliases || []).filter(Boolean).map((a) => `%${a}%`);
+
+		const isNewEvent = await db.transaction(async (tx) => {
+			// 1. Update daily_picks (both instrument_name AND symbol)
+			if (aliasPatterns.length > 0) {
+				for (const pat of aliasPatterns) {
+					await tx.execute(sql`
+						UPDATE daily_picks
+						SET instrument_name = ${params.newName},
+						    symbol = ${newSym},
+						    updated_at = NOW()
+						WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym} OR instrument_name ILIKE ${pat})
+						  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+					`);
+				}
+			} else {
+				await tx.execute(sql`
+					UPDATE daily_picks
+					SET instrument_name = ${params.newName},
+					    symbol = ${newSym},
+					    updated_at = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym})
+					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+				`);
+			}
+
+			// 2. Update listed_stocks (uses last_updated column; guard unique symbol collision)
+			await safeTxStep(tx, "sp_listed_stocks", async () => {
+				await tx.execute(sql`
+					UPDATE listed_stocks
+					SET company_name = ${params.newName},
+					    symbol = CASE
+					      WHEN EXISTS (
+					        SELECT 1 FROM listed_stocks other
+					        WHERE UPPER(other.symbol) = ${newSym}
+					          AND other.isin IS DISTINCT FROM ${params.isin}
+					      ) THEN symbol
+					      ELSE ${newSym}
+					    END,
+					    last_updated = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym})
+					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym})
+				`);
+			});
+
+			// 3. Update instrument_master
+			await safeTxStep(tx, "sp_instrument_master", async () => {
+				await tx.execute(sql`
+					UPDATE instrument_master
+					SET name = ${params.newName},
+					    symbol = ${newSym},
+					    updated_at = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+				`);
+			});
+
+			// 4. Update isin_registry (uses canonical_name + nse_symbol)
+			await safeTxStep(tx, "sp_isin_registry", async () => {
+				await tx.execute(sql`
+					UPDATE isin_registry
+					SET canonical_name = ${params.newName},
+					    nse_symbol = ${newSym},
+					    updated_at = NOW()
+					WHERE isin = ${params.isin}
+					  AND (canonical_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(nse_symbol, '')) != ${newSym})
+				`);
+			});
+
+			// 5. Update golden_prices.symbol so time-series stays unified across ticker migration
+			if (symbolChanged) {
+				await safeTxStep(tx, "sp_golden_prices", async () => {
+					await tx.execute(sql`
+						UPDATE golden_prices
+						SET symbol = ${newSym}, updated_at = NOW()
+						WHERE isin = ${params.isin}
+						  AND UPPER(COALESCE(symbol, '')) != ${newSym}
+					`);
+				});
+			}
+
+			// 6. Update unlisted_companies if applicable
+			await safeTxStep(tx, "sp_unlisted_companies", async () => {
+				await tx.execute(sql`
+					UPDATE unlisted_companies
+					SET name = ${params.newName}, updated_at = NOW()
+					WHERE isin = ${params.isin} AND name IS DISTINCT FROM ${params.newName}
+				`);
+			});
+
+			// 7. Propagate across client IBOR, model portfolios, research lists, and screeners
+			await safeTxStep(tx, "sp_portfolio_holdings", async () => {
+				await tx.execute(sql`
+					UPDATE portfolio_holdings
+					SET symbol = ${newSym},
+					    name = ${params.newName},
+					    updated_at = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+				`);
+			});
+
+			await safeTxStep(tx, "sp_comprehensive_holdings", async () => {
+				await tx.execute(sql`
+					UPDATE comprehensive_holdings
+					SET symbol = ${newSym},
+					    asset_name = ${params.newName},
+					    updated_at = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (asset_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+				`);
+			});
+
+			await safeTxStep(tx, "sp_model_portfolio_holdings", async () => {
+				await tx.execute(sql`
+					UPDATE model_portfolio_holdings
+					SET symbol = ${newSym},
+					    instrument_name = ${params.newName},
+					    updated_at = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+				`);
+			});
+
+			await safeTxStep(tx, "sp_research_list_items", async () => {
+				await tx.execute(sql`
+					UPDATE research_list_items
+					SET instrument_symbol = ${newSym},
+					    instrument_name = ${params.newName},
+					    updated_at = NOW()
+					WHERE (instrument_isin = ${params.isin} OR UPPER(COALESCE(instrument_symbol, '')) = ${oldSym})
+					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(instrument_symbol, '')) != ${newSym})
+				`);
+			});
+
+			await safeTxStep(tx, "sp_screener_stocks", async () => {
+				await tx.execute(sql`
+					UPDATE screener_stocks
+					SET company_name = ${params.newName},
+					    symbol = CASE
+					      WHEN EXISTS (
+					        SELECT 1 FROM screener_stocks other
+					        WHERE UPPER(other.symbol) = ${newSym}
+					          AND other.isin IS DISTINCT FROM ${params.isin}
+					      ) THEN symbol
+					      ELSE ${newSym}
+					    END,
+					    updated_at = NOW()
+					WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym})
+					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym})
+				`);
+			});
+
+			// 8. Audit log in company_rename_log + instrument_lifecycle_events (idempotent)
+			const existingLog = await tx.execute(sql`
+				SELECT 1 FROM company_rename_log
+				WHERE isin = ${params.isin}
+				  AND new_name = ${params.newName}
+				  AND COALESCE(new_symbol, '') = ${newSym}
+				LIMIT 1
+			`);
+
+			const insertedNew = ((existingLog as any).rows ?? []).length === 0;
+			if (insertedNew) {
+				await tx.execute(sql`
+					INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at)
+					VALUES (${params.isin}, ${oldSym}, ${newSym}, ${params.oldName}, ${params.newName}, 'NSE', ${effectiveDate}::date, ${params.source}, NOW())
+				`);
+
+				await safeTxStep(tx, "sp_audit_lifecycle_event", async () => {
+					await auditLifecycleEvent(
+						{
+							instrumentId: params.isin,
+							instrumentName: params.newName,
+							isin: params.isin,
+							sourceTable: "listed_stocks",
+							fromStage: "listed",
+							toStage: "listed",
+							transitionType: symbolChanged ? "symbol_change" : "name_change",
+							detectedBy: params.source,
+							oldValue: `${params.oldName} (${oldSym})`,
+							newValue: `${params.newName} (${newSym})`,
+							notes: params.notes || `${params.oldName} (${oldSym}) → ${params.newName} (${newSym})`,
+						},
+						tx,
+					);
+				});
+			}
+
+			return insertedNew;
+		});
+
+		// Post-commit symbol mapping rotation & multi-layer cache invalidation
+		await this.postMutationSyncAndCacheInvalidation({
+			isin: params.isin,
+			oldSymbol: oldSym,
+			newSymbol: symbolChanged ? newSym : undefined,
+			newName: params.newName,
+		});
+
+		return { updated: isNewEvent };
+	}
+
+	/**
+	 * Rotates active symbol mapping entries and invalidates pricing & vendor identity caches
+	 * after an atomic corporate rename or ISIN restructuring commits.
+	 */
+	private async postMutationSyncAndCacheInvalidation(params: {
+		isin: string;
+		oldSymbol?: string;
+		newSymbol?: string;
+		newName?: string;
+		oldIsin?: string;
+	}): Promise<void> {
+		if (params.newSymbol && params.oldSymbol !== params.newSymbol) {
+			try {
+				const { symbolMappingService } = await import("./symbol-mapping-service");
+				await symbolMappingService.rotateSymbol(
+					params.isin,
+					"NSE",
+					params.newSymbol,
+					params.newName ?? null,
+				);
+			} catch {
+				// Non-fatal in minimal test DBs
+			}
+		}
+
+		const keys = [params.isin, params.oldIsin, params.oldSymbol, params.newSymbol].filter(
+			(v): v is string => Boolean(v && v.trim()),
+		);
+
+		try {
+			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
+			for (const k of keys) {
+				goldenPricingEngine.invalidateCache(k);
+			}
+		} catch {
+			// Non-fatal
+		}
+
+		try {
+			const { multiVendorInstrumentMasterService } = await import("./multi-vendor-instrument-master-service");
+			multiVendorInstrumentMasterService.clearCache();
+		} catch {
+			// Non-fatal
+		}
+
+		try {
+			const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+			upstoxMarketDataService.clearCaches(keys);
+		} catch {
+			// Non-fatal
+		}
+	}
+
+	/**
+	 * Loads persisted company_rename_log entries into the runtime resolver cache
+	 * so APIs resolve newly discovered NSE/admin renames immediately without restart.
+	 */
+	async syncRenameCacheFromDb(): Promise<void> {
+		try {
+			const rows = await db.execute(sql`
+				SELECT isin, old_symbol, new_symbol, old_name, new_name, effective_date, source
+				FROM company_rename_log
+				WHERE isin IS NOT NULL AND new_name IS NOT NULL
+				ORDER BY detected_at DESC
+				LIMIT 200
+			`);
+			_runtimeRenameCache.length = 0;
+			for (const r of ((rows as any).rows ?? [])) {
+				if (!r.isin || !r.new_name) continue;
+				const alreadyKnown = KNOWN_COMPANY_RENAMES.some(
+					(k) => k.isin.toUpperCase() === String(r.isin).toUpperCase() && k.newName === r.new_name,
+				);
+				if (alreadyKnown) continue;
+				_runtimeRenameCache.push({
+					isin: String(r.isin),
+					symbol: String(r.new_symbol || r.old_symbol || ""),
+					oldSymbol: r.old_symbol ? String(r.old_symbol) : undefined,
+					newSymbol: r.new_symbol ? String(r.new_symbol) : undefined,
+					oldName: String(r.old_name || ""),
+					newName: String(r.new_name),
+					effectiveDate: r.effective_date ? String(r.effective_date).slice(0, 10) : new Date().toISOString().split("T")[0],
+					reason: String(r.source || "company_rename_log"),
+				});
+			}
+		} catch {
+			// Non-fatal when DB unavailable in unit tests
+		}
+	}
+
+	/**
+	 * Cross-checks stored instruments against KNOWN_COMPANY_RENAMES and NSE's live equity
+	 * master list (detecting BOTH company name changes AND NSE ticker/symbol changes for the same ISIN).
+	 * Writes new detections into company_rename_log & propagates to daily_picks, listed_stocks,
+	 * instrument_master, isin_registry, and golden_prices.
 	 *
-	 * @returns List of name change events
+	 * @returns List of name and symbol change events
 	 */
 	async reconcileNameChanges(): Promise<NameChangeEvent[]> {
 		const changes: NameChangeEvent[] = [];
 
 		try {
-			// 1. Process known high-priority corporate renames (IBC resolutions, M&A)
+			// 1. Process canonical corporate renames & symbol migrations (amalgamations, IBC resolutions, NSE circulars)
 			for (const rename of KNOWN_COMPANY_RENAMES) {
+				const oldSym = rename.oldSymbol || rename.symbol;
+				const newSym = rename.newSymbol || rename.symbol;
 				try {
-					// Update daily_picks.instrument_name
-					await db.execute(sql`
-						UPDATE daily_picks
-						SET instrument_name = ${rename.newName}, updated_at = NOW()
-						WHERE (isin = ${rename.isin} OR symbol = ${rename.symbol} OR instrument_name ILIKE '%Adhikari%')
-						  AND instrument_name != ${rename.newName}
-					`);
-
-					// Update listed_stocks.company_name
-					await db.execute(sql`
-						UPDATE listed_stocks
-						SET company_name = ${rename.newName}, updated_at = NOW()
-						WHERE (isin = ${rename.isin} OR symbol = ${rename.symbol} OR company_name ILIKE '%Adhikari%')
-						  AND company_name != ${rename.newName}
-					`);
-
-					// Update unlisted_companies.name
-					await db.execute(sql`
-						UPDATE unlisted_companies
-						SET name = ${rename.newName}, updated_at = NOW()
-						WHERE (isin = ${rename.isin} OR name ILIKE '%Adhikari%')
-						  AND name != ${rename.newName}
-					`);
-
-					// Audit log in company_rename_log
-					await db.execute(sql`
-						INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at)
-						SELECT ${rename.isin}, ${rename.symbol}, ${rename.symbol}, ${rename.oldName}, ${rename.newName}, 'NSE', ${rename.effectiveDate}::date, 'corporate_action_ibc', NOW()
-						WHERE NOT EXISTS (
-							SELECT 1 FROM company_rename_log WHERE isin = ${rename.isin} AND new_name = ${rename.newName}
-						)
-					`);
+					await this.applyCorporateRenameToDatabase({
+						isin: rename.isin,
+						oldSymbol: oldSym,
+						newSymbol: newSym,
+						oldName: rename.oldName,
+						newName: rename.newName,
+						aliases: rename.aliases,
+						effectiveDate: rename.effectiveDate,
+						source: "corporate_action_ibc",
+						notes: rename.reason,
+					});
 
 					changes.push({
 						instrumentId: rename.isin,
 						oldName: rename.oldName,
 						newName: rename.newName,
+						oldSymbol: oldSym,
+						newSymbol: newSym,
 						isin: rename.isin,
 						source: "corporate_action_ibc",
 					});
 
 					lifecycleLog("LIFECYCLE_KNOWN_RENAME_APPLIED", {
-						symbol: rename.symbol,
+						oldSymbol: oldSym,
+						newSymbol: newSym,
 						oldName: rename.oldName,
 						newName: rename.newName,
 					});
 				} catch (err: any) {
 					lifecycleLog("LIFECYCLE_KNOWN_RENAME_ERROR", {
-						symbol: rename.symbol,
+						symbol: oldSym,
 						error: err?.message,
 					});
 				}
 			}
+
+			// Refresh runtime rename cache from DB
+			await this.syncRenameCacheFromDb();
 
 			// Helper: name normalizer
 			const normalize = (s: string) =>
@@ -568,52 +975,53 @@ export class InstrumentLifecycleManager {
 					.replace(/[^a-z0-9]/g, "")
 					.trim();
 
-			// 2. Fetch NSE equity master list (contains official name + ISIN + symbol)
+			// 2. Fetch NSE equity master list (API JSON -> official EQUITY_L.csv fallback)
 			const nseEquityMaster = await this.fetchNseEquityMaster();
 			if (nseEquityMaster.length > 0) {
-				// Build ISIN → NSE name lookup
-				const nseNameByIsin = new Map<string, string>();
+				const nseByIsin = new Map<string, { companyName: string; symbol: string }>();
 				for (const row of nseEquityMaster) {
 					if (row.isin && row.companyName) {
-						nseNameByIsin.set(row.isin.trim(), row.companyName.trim());
+						nseByIsin.set(row.isin.trim().toUpperCase(), {
+							companyName: row.companyName.trim(),
+							symbol: row.symbol?.trim().toUpperCase() || "",
+						});
 					}
 				}
 
-				// Check listed_stocks with known ISINs
+				// Check ALL active listed_stocks with known ISINs
 				const listedCheck = await db.execute(sql`
-					SELECT id, symbol, isin, company_name FROM listed_stocks WHERE isin IS NOT NULL AND isin != '' LIMIT 500
+					SELECT id, symbol, isin, company_name
+					FROM listed_stocks
+					WHERE isin IS NOT NULL AND isin != ''
 				`);
 				const listedRows = (listedCheck as any).rows ?? [];
 				for (const stock of listedRows) {
-					const nseName = nseNameByIsin.get(stock.isin);
-					if (!nseName) continue;
-					if (normalize(nseName) === normalize(stock.company_name)) continue;
+					const nseEntry = nseByIsin.get(String(stock.isin).trim().toUpperCase());
+					if (!nseEntry) continue;
+
+					const nameChanged = normalize(nseEntry.companyName) !== normalize(stock.company_name || "");
+					const targetSymbol = nseEntry.symbol || stock.symbol;
+					const symbolChanged = Boolean(nseEntry.symbol && stock.symbol && nseEntry.symbol !== String(stock.symbol).trim().toUpperCase());
+
+					if (!nameChanged && !symbolChanged) continue;
 
 					try {
-						await db.execute(sql`
-							INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, source, detected_at)
-							SELECT ${stock.isin}, ${stock.symbol}, ${stock.symbol}, ${stock.company_name}, ${nseName}, 'NSE', 'nse_master', NOW()
-							WHERE NOT EXISTS (
-								SELECT 1 FROM company_rename_log WHERE isin = ${stock.isin} AND new_name = ${nseName}
-							)
-						`);
-
-						await db.execute(sql`
-							UPDATE listed_stocks
-							SET company_name = ${nseName}, updated_at = NOW()
-							WHERE isin = ${stock.isin} AND company_name != ${nseName}
-						`);
-
-						await db.execute(sql`
-							UPDATE daily_picks
-							SET instrument_name = ${nseName}, updated_at = NOW()
-							WHERE isin = ${stock.isin} AND instrument_name != ${nseName}
-						`);
+						await this.applyCorporateRenameToDatabase({
+							isin: String(stock.isin),
+							oldSymbol: String(stock.symbol),
+							newSymbol: String(targetSymbol),
+							oldName: String(stock.company_name),
+							newName: nameChanged ? nseEntry.companyName : String(stock.company_name),
+							source: "nse_master",
+							notes: `Auto-detected from NSE equity master: ${stock.company_name} (${stock.symbol}) -> ${nseEntry.companyName} (${targetSymbol})`,
+						});
 
 						changes.push({
 							instrumentId: stock.id,
 							oldName: stock.company_name,
-							newName: nseName,
+							newName: nameChanged ? nseEntry.companyName : stock.company_name,
+							oldSymbol: stock.symbol,
+							newSymbol: targetSymbol,
 							isin: stock.isin,
 							source: "nse_master",
 						});
@@ -638,54 +1046,28 @@ export class InstrumentLifecycleManager {
 
 				for (const company of companies) {
 					if (!company.isin) continue;
-					const nseName = nseNameByIsin.get(company.isin);
-					if (!nseName) continue;
+					const nseEntry = nseByIsin.get(company.isin.trim().toUpperCase());
+					if (!nseEntry) continue;
 
-					if (normalize(nseName) === normalize(company.name)) continue;
+					if (normalize(nseEntry.companyName) === normalize(company.name)) continue;
 
-					// Name mismatch — record it
 					try {
-						await db.execute(sql`
-							INSERT INTO company_rename_log (isin, old_name, new_name, exchange, source, detected_at)
-							SELECT ${company.isin}, ${company.name}, ${nseName}, 'NSE', 'nse_master', NOW()
-							WHERE NOT EXISTS (
-								SELECT 1 FROM company_rename_log WHERE isin = ${company.isin} AND new_name = ${nseName}
-							)
-						`);
-
-						// Update daily_picks.instrument_name so UI shows current name
-						await db.execute(sql`
-							UPDATE daily_picks
-							SET    instrument_name = ${nseName}, updated_at = NOW()
-							WHERE  isin = ${company.isin}
-							  AND  instrument_name != ${nseName}
-						`);
-
-						// Update unlisted_companies.name
-						await db
-							.update(unlistedCompanies)
-							.set({ name: nseName, updatedAt: new Date() })
-							.where(eq(unlistedCompanies.id, company.id));
-
-						// Lifecycle event
-						await auditLifecycleEvent({
-							instrumentId: company.id,
-							instrumentName: nseName,
+						await this.applyCorporateRenameToDatabase({
 							isin: company.isin,
-							sourceTable: "unlisted_companies",
-							fromStage: (company.listingStage ?? "unlisted") as LifecycleStage,
-							toStage: (company.listingStage ?? "unlisted") as LifecycleStage,
-							transitionType: "name_change",
-							detectedBy: "nse_master",
-							oldValue: company.name,
-							newValue: nseName,
+							oldSymbol: nseEntry.symbol || company.name,
+							newSymbol: nseEntry.symbol || company.name,
+							oldName: company.name,
+							newName: nseEntry.companyName,
+							source: "nse_master",
 							notes: "Auto-detected from NSE equity master",
 						});
 
 						changes.push({
 							instrumentId: company.id,
 							oldName: company.name,
-							newName: nseName,
+							newName: nseEntry.companyName,
+							oldSymbol: nseEntry.symbol,
+							newSymbol: nseEntry.symbol,
 							isin: company.isin,
 							source: "nse_master",
 						});
@@ -694,7 +1076,7 @@ export class InstrumentLifecycleManager {
 							status: "success",
 							instrumentId: company.id,
 							oldName: company.name,
-							newName: nseName,
+							newName: nseEntry.companyName,
 							isin: company.isin,
 						});
 					} catch (err: any) {
@@ -728,8 +1110,15 @@ export class InstrumentLifecycleManager {
 		const changes: IsinChangeEvent[] = [];
 
 		try {
-			// Check companies that recently transitioned (flagged in lifecycle events)
-			// Also check companies with known ISINs that haven't been synced recently
+			const candidateList: Array<{
+				id: string;
+				name: string;
+				isin: string;
+				sourceTable: "unlisted_companies" | "listed_stocks";
+				stage: LifecycleStage;
+			}> = [];
+
+			// 1. Check unlisted / pre-IPO companies
 			const companies = await db
 				.select()
 				.from(unlistedCompanies)
@@ -739,65 +1128,141 @@ export class InstrumentLifecycleManager {
 						ne(unlistedCompanies.listingStage ?? "", "listed"),
 					),
 				)
-				.limit(100);
+				.limit(50);
 
-			for (const company of companies) {
-				if (!company.isin) continue;
+			for (const c of companies) {
+				if (c.isin) {
+					candidateList.push({
+						id: c.id,
+						name: c.name,
+						isin: c.isin.trim().toUpperCase(),
+						sourceTable: "unlisted_companies",
+						stage: (c.listingStage ?? "unlisted") as LifecycleStage,
+					});
+				}
+			}
 
+			// 2. Check least-recently-synced active listed_stocks with ISINs
+			try {
+				const listedSample = await db.execute(sql`
+					SELECT id, company_name, isin
+					FROM listed_stocks
+					WHERE is_active = true
+					  AND isin IS NOT NULL
+					  AND LENGTH(TRIM(isin)) = 12
+					ORDER BY last_updated ASC NULLS FIRST
+					LIMIT 25
+				`);
+				for (const r of ((listedSample as any).rows ?? [])) {
+					candidateList.push({
+						id: String(r.id),
+						name: String(r.company_name || ""),
+						isin: String(r.isin).trim().toUpperCase(),
+						sourceTable: "listed_stocks",
+						stage: "listed",
+					});
+				}
+			} catch {
+				// Non-fatal if listed_stocks not present
+			}
+
+			for (const company of candidateList) {
 				try {
-					// Query BSE API with the stored ISIN to verify it's still valid
 					const bseData = await this.checkBseIsin(company.isin);
 					if (!bseData) continue;
 
-					// If BSE returns a different ISIN, record the change
-					if (
-						bseData.newIsin &&
-						bseData.newIsin !== company.isin &&
-						bseData.newIsin.length === 12
-					) {
-						// Write to isin_change_log
-						await db.insert(isinChangeLog).values({
-							instrumentId: company.id,
-							instrumentName: company.name,
-							oldIsin: company.isin,
-							newIsin: bseData.newIsin,
-							changeReason: bseData.changeReason ?? "restructuring",
-							source: "bse_api",
+					const nextIsin = bseData.newIsin?.trim().toUpperCase();
+					if (nextIsin && nextIsin !== company.isin && nextIsin.length === 12) {
+						await db.transaction(async (tx) => {
+							await tx.insert(isinChangeLog).values({
+								instrumentId: company.id,
+								instrumentName: company.name,
+								oldIsin: company.isin,
+								newIsin: nextIsin,
+								changeReason: bseData.changeReason ?? "restructuring",
+								source: "bse_api",
+								reconciled: true,
+								reconciledAt: new Date(),
+							});
+
+							if (company.sourceTable === "unlisted_companies") {
+								await tx
+									.update(unlistedCompanies)
+									.set({ isin: nextIsin, updatedAt: new Date() })
+									.where(eq(unlistedCompanies.id, company.id));
+							}
+
+							await safeTxStep(tx, "sp_isin_listed_stocks", async () => {
+								await tx.execute(sql`
+									UPDATE listed_stocks
+									SET isin = ${nextIsin}, last_updated = NOW()
+									WHERE isin = ${company.isin}
+								`);
+							});
+
+							await safeTxStep(tx, "sp_isin_master", async () => {
+								await tx.execute(sql`
+									UPDATE instrument_master
+									SET isin = ${nextIsin}, updated_at = NOW()
+									WHERE isin = ${company.isin}
+								`);
+							});
+
+							await safeTxStep(tx, "sp_isin_registry", async () => {
+								await tx.execute(sql`
+									UPDATE isin_registry
+									SET isin = ${nextIsin}, updated_at = NOW()
+									WHERE isin = ${company.isin}
+								`);
+							});
+
+							await safeTxStep(tx, "sp_isin_daily_picks", async () => {
+								await tx.execute(sql`
+									UPDATE daily_picks
+									SET isin = ${nextIsin}, updated_at = NOW()
+									WHERE isin = ${company.isin}
+								`);
+							});
+
+							await safeTxStep(tx, "sp_isin_portfolio_holdings", async () => {
+								await tx.execute(sql`
+									UPDATE portfolio_holdings
+									SET isin = ${nextIsin}, updated_at = NOW()
+									WHERE isin = ${company.isin}
+								`);
+							});
+
+							await safeTxStep(tx, "sp_isin_audit", async () => {
+								await auditLifecycleEvent(
+									{
+										instrumentId: company.id,
+										instrumentName: company.name,
+										isin: nextIsin,
+										sourceTable: company.sourceTable,
+										fromStage: company.stage,
+										toStage: company.stage,
+										transitionType: "isin_change",
+										detectedBy: "bse_api",
+										oldValue: company.isin,
+										newValue: nextIsin,
+										notes: bseData.changeReason ?? "ISIN changed post-restructuring",
+									},
+									tx,
+								);
+							});
 						});
 
-						// Update unlisted_companies.isin
-						await db
-							.update(unlistedCompanies)
-							.set({ isin: bseData.newIsin, updatedAt: new Date() })
-							.where(eq(unlistedCompanies.id, company.id));
-
-						// Propagate to daily_picks
-						await db.execute(sql`
-              UPDATE daily_picks
-              SET    isin = ${bseData.newIsin}, updated_at = NOW()
-              WHERE  isin = ${company.isin}
-            `);
-
-						// Lifecycle event
-						await auditLifecycleEvent({
-							instrumentId: company.id,
-							instrumentName: company.name,
-							isin: bseData.newIsin,
-							sourceTable: "unlisted_companies",
-							fromStage: (company.listingStage ?? "unlisted") as LifecycleStage,
-							toStage: (company.listingStage ?? "unlisted") as LifecycleStage,
-							transitionType: "isin_change",
-							detectedBy: "bse_api",
-							oldValue: company.isin,
-							newValue: bseData.newIsin,
-							notes: bseData.changeReason ?? "ISIN changed post-restructuring",
+						await this.postMutationSyncAndCacheInvalidation({
+							isin: nextIsin,
+							oldIsin: company.isin,
+							newName: company.name,
 						});
 
 						changes.push({
 							instrumentId: company.id,
 							instrumentName: company.name,
 							oldIsin: company.isin,
-							newIsin: bseData.newIsin,
+							newIsin: nextIsin,
 							changeReason: bseData.changeReason ?? "restructuring",
 							source: "bse_api",
 						});
@@ -806,12 +1271,12 @@ export class InstrumentLifecycleManager {
 							status: "success",
 							instrumentId: company.id,
 							oldIsin: company.isin,
-							newIsin: bseData.newIsin,
+							newIsin: nextIsin,
 						});
 					}
 
 					await sleep(300);
-				} catch (err: any) {
+				} catch {
 					// Non-fatal per-company error
 				}
 			}
@@ -864,21 +1329,27 @@ export class InstrumentLifecycleManager {
 
 		let picksExpired = 0;
 		if (toStage === "listed") {
-			picksExpired = await expirePicks(company[0].id, company[0].name, [
-				"unlisted",
-				"pre_ipo",
-				"ipo",
-			]);
+			picksExpired = await expirePicks(
+				company[0].id,
+				company[0].name,
+				["unlisted", "pre_ipo", "ipo"],
+				company[0].isin,
+			);
 		} else if (toStage === "ipo") {
 			// Pre-IPO/Unlisted -> Live IPO: expire older unlisted / pre_ipo picks
-			picksExpired = await expirePicks(company[0].id, company[0].name, [
-				"unlisted",
-				"pre_ipo",
-			]);
+			picksExpired = await expirePicks(
+				company[0].id,
+				company[0].name,
+				["unlisted", "pre_ipo"],
+				company[0].isin,
+			);
 		} else if (toStage === "pre_ipo" && fromStage !== "pre_ipo") {
-			picksExpired = await expirePicks(company[0].id, company[0].name, [
-				"unlisted",
-			]);
+			picksExpired = await expirePicks(
+				company[0].id,
+				company[0].name,
+				["unlisted"],
+				company[0].isin,
+			);
 		}
 
 		await auditLifecycleEvent({
@@ -920,6 +1391,14 @@ export class InstrumentLifecycleManager {
 	private async fetchNseUpcomingIpos(): Promise<
 		Array<{ name: string; isin?: string; symbol?: string; source: string }>
 	> {
+		if (process.env.K_SERVICE) {
+			lifecycleLog("LIFECYCLE_NSE_IPO_SKIPPED_CLOUD_RUN", {
+				status: "skipped",
+				reason: "nseindia.com blocks GCP datacenter IPs",
+			});
+			return [];
+		}
+
 		try {
 			// NSE requires a session cookie — we use the session-less endpoints
 			const response = await axios.get(NSE_IPO_URL, {
@@ -947,30 +1426,99 @@ export class InstrumentLifecycleManager {
 	}
 
 	/**
-	 * Fetches NSE equity master CSV to check for name changes.
-	 * Returns array of { isin, companyName, symbol }
+	 * Fetches authoritative equity master list:
+	 *   Tier 1: Upstox BOD `complete.json.gz` (NSE_EQ + BSE_EQ — Cloud Run safe)
+	 *   Tier 2: Official NSE static `EQUITY_L.csv` archive (EQ/BE/SM/ST series)
+	 *   Tier 3: Direct NSE JSON API (local/non-GCP fallback only)
 	 */
 	private async fetchNseEquityMaster(): Promise<
 		Array<{ isin: string; companyName: string; symbol: string }>
 	> {
+		// Tier 1: Upstox BOD complete.json.gz (prefers NSE_EQ over BSE_EQ per ISIN)
 		try {
-			// NSE provides a public equity master CSV
+			const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+			const bodRows = await upstoxMarketDataService.getUpstoxExchangeEquitiesMaster(["NSE_EQ", "BSE_EQ"]);
+			if (bodRows.length > 0) {
+				const byIsin = new Map<string, { isin: string; companyName: string; symbol: string }>();
+				for (const r of bodRows) {
+					if (r.exchange === "BSE" && !byIsin.has(r.isin)) {
+						byIsin.set(r.isin, { isin: r.isin, companyName: r.companyName, symbol: r.symbol });
+					}
+				}
+				for (const r of bodRows) {
+					if (r.exchange === "NSE") {
+						byIsin.set(r.isin, { isin: r.isin, companyName: r.companyName, symbol: r.symbol });
+					}
+				}
+				if (byIsin.size > 0) {
+					return Array.from(byIsin.values());
+				}
+			}
+		} catch {
+			// Fall back to NSE EQUITY_L.csv
+		}
+
+		// Tier 2: NSE static EQUITY_L.csv archive (does not require browser cookies)
+		try {
+			const csvRes = await axios.get(
+				"https://archives.nseindia.com/content/equities/EQUITY_L.csv",
+				{ headers: { "User-Agent": NSE_HEADERS["User-Agent"], Accept: "text/csv,*/*" }, timeout: 12000 },
+			);
+			const text = typeof csvRes.data === "string" ? csvRes.data : "";
+			if (text) {
+				const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+				if (lines.length >= 2) {
+					// Columns: SYMBOL,NAME OF COMPANY,SERIES,DATE OF LISTING,PAID UP VALUE,MARKET LOT,ISIN NUMBER,FACE VALUE
+					const rows: Array<{ isin: string; companyName: string; symbol: string }> = [];
+					const allowedSeries = new Set(["EQ", "BE", "BZ", "SM", "ST"]);
+					for (let i = 1; i < lines.length; i++) {
+						const cols = lines[i].match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g);
+						if (!cols || cols.length < 7) continue;
+						const symbol = cols[0].replace(/^"|"$/g, "").trim();
+						const companyName = cols[1].replace(/^"|"$/g, "").trim();
+						const series = (cols[2] || "").replace(/^"|"$/g, "").trim().toUpperCase();
+						const isin = cols[6].replace(/^"|"$/g, "").trim().toUpperCase();
+						if (
+							(!series || allowedSeries.has(series)) &&
+							isin.startsWith("INE") &&
+							isin.length === 12 &&
+							symbol &&
+							companyName
+						) {
+							rows.push({ isin, companyName, symbol });
+						}
+					}
+					if (rows.length > 0) return rows;
+				}
+			}
+		} catch {
+			// Fall back to direct NSE API if non-Cloud-Run
+		}
+
+		// Tier 3: Direct NSE JSON API (blocked on Cloud Run datacenter IPs)
+		if (process.env.K_SERVICE) {
+			return [];
+		}
+
+		try {
 			const response = await axios.get(
 				"https://www.nseindia.com/api/equity-master",
 				{ headers: NSE_HEADERS, timeout: 10000 },
 			);
 			const data = response.data;
-			if (!Array.isArray(data)) return [];
-			return data
-				.filter((r: any) => r.isin && r.companyName)
-				.map((r: any) => ({
-					isin: r.isin,
-					companyName: r.companyName,
-					symbol: r.symbol,
-				}));
+			if (Array.isArray(data) && data.length > 0) {
+				return data
+					.filter((r: any) => r.isin && r.companyName)
+					.map((r: any) => ({
+						isin: r.isin,
+						companyName: r.companyName,
+						symbol: r.symbol,
+					}));
+			}
 		} catch {
-			return [];
+			// Non-fatal
 		}
+		return [];
 	}
 
 	/**
@@ -981,19 +1529,24 @@ export class InstrumentLifecycleManager {
 		isin: string,
 	): Promise<{ newIsin?: string; changeReason?: string } | null> {
 		try {
-			const url = `https://api.bseindia.com/BseIndiaAPI/api/ComHeader/w?quotetype=EQ&scripcode=&isin=${isin}`;
+			const url = `https://api.bseindia.com/BseIndiaAPI/api/ComHeadernew/w?quotetype=EQ&scripcode=&isinno=${encodeURIComponent(isin)}`;
 			const response = await axios.get(url, {
 				timeout: 6000,
-				headers: { "User-Agent": "Mozilla/5.0" },
+				headers: {
+					"User-Agent": NSE_HEADERS["User-Agent"],
+					Referer: "https://www.bseindia.com/",
+					Accept: "application/json",
+				},
 			});
 			const data = response.data;
-			if (!data || !data.Isin) return null;
+			const returnedIsin = String(data?.ISIN || data?.Isin || "").trim().toUpperCase();
+			if (!returnedIsin || returnedIsin.length !== 12) return null;
 
 			// If BSE returns a different ISIN for the same company
-			if (data.Isin !== isin) {
+			if (returnedIsin !== isin.toUpperCase()) {
 				return {
-					newIsin: data.Isin,
-					changeReason: data.ReasonForChange ?? "restructuring",
+					newIsin: returnedIsin,
+					changeReason: data?.ReasonForChange ?? "restructuring",
 				};
 			}
 			return null;
@@ -1153,24 +1706,32 @@ export class InstrumentLifecycleManager {
 		listed: LifecycleTransition[];
 		nameChanges: NameChangeEvent[];
 		isinChanges: IsinChangeEvent[];
+		derivatives: { deactivatedCount: number; t2RolloverCount: number };
 		latencyMs: number;
 	}> {
 		const start = Date.now();
 
 		lifecycleLog("LIFECYCLE_FULL_SWEEP_START", { status: "started" });
 
-		const [promoted, listed, nameChanges, isinChanges] = await Promise.allSettled([
+		const [promoted, listed, nameChanges, isinChanges, derivatives] = await Promise.allSettled([
 			this.promoteToPreIpo(),
 			this.sweepPreIpoListings(),
 			this.reconcileNameChanges(),
 			this.reconcileIsinChanges(),
+			this.sweepExpiredDerivatives(),
 		]);
+
+		const derivResult =
+			derivatives.status === "fulfilled"
+				? derivatives.value
+				: { deactivatedCount: 0, t2RolloverCount: 0 };
 
 		const result = {
 			promoted: promoted.status === "fulfilled" ? promoted.value : [],
 			listed: listed.status === "fulfilled" ? listed.value : [],
 			nameChanges: nameChanges.status === "fulfilled" ? nameChanges.value : [],
 			isinChanges: isinChanges.status === "fulfilled" ? isinChanges.value : [],
+			derivatives: derivResult,
 			latencyMs: Date.now() - start,
 		};
 
@@ -1180,6 +1741,8 @@ export class InstrumentLifecycleManager {
 			listed: result.listed.length,
 			nameChanges: result.nameChanges.length,
 			isinChanges: result.isinChanges.length,
+			derivativesDeactivated: derivResult.deactivatedCount,
+			derivativesT2Rollover: derivResult.t2RolloverCount,
 			latency_ms: result.latencyMs,
 		});
 

@@ -43,6 +43,7 @@ import {
 	CAS_WINDOW_DISCLAIMER,
 } from "./market-session-service";
 import { faspGroundingService } from "./fasp-grounding-service";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 import { FaspAiGuardrailService, faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 
 
@@ -2532,22 +2533,23 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 		};
 
 		let instrumentName = pick.instrumentName;
-		const symUpper = pick.symbol?.toUpperCase();
-		const isinUpper = pick.isin?.toUpperCase();
-		const nameLower = (instrumentName || "").toLowerCase();
-
-		// Canonical corporate action rename: SABTNL -> Aqylon Nexus Ltd (Jan 2026 post-IBC)
-		if (
-			symUpper === "SABTNL" ||
-			symUpper === "AQYLON" ||
-			isinUpper === "INE416A01044" ||
-			nameLower.includes("adhikari brothers")
-		) {
-			instrumentName = "Aqylon Nexus Ltd";
+		let symbol = pick.symbol ?? undefined;
+		let isin = pick.isin ?? undefined;
+		const canonical = resolveCanonicalEquityIdentity({
+			isin: pick.isin,
+			symbol: pick.symbol,
+			name: pick.instrumentName,
+		});
+		if (canonical) {
+			instrumentName = canonical.name;
+			symbol = canonical.symbol;
+			if (!isin || canonical.isin) {
+				isin = canonical.isin;
+			}
 		}
 
 		// Granules ISIN correction & price anomaly guard (prevent Grasim ~₹2882 typo)
-		let isin = pick.isin ?? undefined;
+		const symUpper = symbol?.toUpperCase() ?? pick.symbol?.toUpperCase();
 		let recoPrice = Number.parseFloat(pick.recoPrice);
 		let targetPrice = Number.parseFloat(pick.targetPrice);
 		let stoplossPrice = Number.parseFloat(pick.stoplossPrice);
@@ -2579,7 +2581,7 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 			instrumentId: pick.instrumentId ?? undefined,
 			instrumentName,
 			isin,
-			symbol: pick.symbol ?? undefined,
+			symbol,
 			market: pick.market ?? undefined,
 			exchange: pick.exchange ?? undefined,
 			recoDate: pick.recoDate,

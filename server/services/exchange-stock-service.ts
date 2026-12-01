@@ -1337,9 +1337,9 @@ class ExchangeStockService {
 			},
 			{ symbol: "MGL", bseCode: "539957", companyName: "Mahanagar Gas Ltd." },
 			{
-				symbol: "GUJGASLTD",
+				symbol: "GUJENERGY",
 				bseCode: "539336",
-				companyName: "Gujarat Gas Ltd.",
+				companyName: "Gujarat Energy Limited",
 			},
 		];
 	}

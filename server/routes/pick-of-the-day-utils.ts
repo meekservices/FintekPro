@@ -13,6 +13,7 @@ import { eq, sql, inArray, and } from "drizzle-orm";
 import { calculateSuggestedAllocation, isPickExpired } from "../services/pick-of-the-day-service";
 import { upstoxMarketDataService } from "../services/upstox-market-data-service";
 import { mapToBroadSector, BROAD_SECTORS } from "../services/picks/stock-strategy";
+import { resolveCanonicalEquityIdentity } from "../services/instrument-lifecycle-manager";
 
 import { REGULATORY_DISCLAIMER } from "../utils/compliance-utils";
 export { REGULATORY_DISCLAIMER };
@@ -83,13 +84,21 @@ export async function getLiveInstrumentPrice(
 				const sym = pick.symbol;
 				let isin = pick.isin;
 
-				// Granules ISIN correction & SABTNL corporate rename check
+				// Granules ISIN correction & canonical corporate rename/symbol resolution
 				if (sym?.toUpperCase() === "GRANULES") {
 					isin = "INE101D01020";
 					pick.isin = "INE101D01020";
 				}
-				if (sym?.toUpperCase() === "SABTNL" || isin?.toUpperCase() === "INE416A01044") {
-					pick.instrumentName = "Aqylon Nexus Ltd";
+				const canonical = resolveCanonicalEquityIdentity({
+					isin,
+					symbol: sym,
+					name: pick.instrumentName,
+				});
+				if (canonical) {
+					pick.instrumentName = canonical.name;
+					pick.symbol = canonical.symbol;
+					isin = canonical.isin;
+					pick.isin = canonical.isin;
 				}
 
 				// 0. Check pre-fetched Upstox batch quote map first (instant 0ms in-memory hit)
@@ -603,27 +612,33 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 		"commodities",
 	]);
 
-	// ── Pre-Phase Pass: Canonical Name & Instrument Sanitization ──
+	// ── Pre-Phase Pass: Canonical Name, Symbol & Instrument Sanitization ──
 	for (const pick of picks) {
 		const symUpper = pick.symbol?.toUpperCase();
-		const isinUpper = pick.isin?.toUpperCase();
 		const nameLower = (pick.instrumentName || "").toLowerCase();
+		const canonical = resolveCanonicalEquityIdentity({
+			isin: pick.isin,
+			symbol: pick.symbol,
+			name: pick.instrumentName,
+		});
 
-		// 1. Corporate rename: SABTNL -> Aqylon Nexus Ltd (effective Jan 2026 post-IBC)
-		if (
-			symUpper === "SABTNL" ||
-			symUpper === "AQYLON" ||
-			isinUpper === "INE416A01044" ||
-			nameLower.includes("adhikari brothers")
-		) {
-			if (pick.instrumentName !== "Aqylon Nexus Ltd") {
-				pick.instrumentName = "Aqylon Nexus Ltd";
+		// 1. Canonical corporate rename / symbol migration (e.g. GUJGASLTD -> GUJENERGY, SABTNL -> Aqylon Nexus Ltd)
+		if (canonical) {
+			const nameDiffers = pick.instrumentName !== canonical.name;
+			const symDiffers = pick.symbol?.toUpperCase() !== canonical.symbol;
+			if (nameDiffers || symDiffers) {
+				pick.instrumentName = canonical.name;
+				pick.symbol = canonical.symbol;
+				pick.isin = canonical.isin;
 				if (pick.id) {
 					db.execute(sql`
 						UPDATE daily_picks
-						SET instrument_name = 'Aqylon Nexus Ltd', updated_at = NOW()
+						SET instrument_name = ${canonical.name},
+						    symbol = ${canonical.symbol},
+						    isin = ${canonical.isin},
+						    updated_at = NOW()
 						WHERE id = ${pick.id}
-					`).catch((err) => logger.warn('[PickUtils] DB write-back failed', { error: String(err) }));
+					`).catch((err) => logger.warn('[PickUtils] DB rename write-back failed', { error: String(err) }));
 				}
 			}
 		}
@@ -792,7 +807,8 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 			.map((p) => {
 				const symUpper = p.symbol?.toUpperCase();
 				if (symUpper === "GRANULES") return "INE101D01020";
-				if (symUpper === "SABTNL" || symUpper === "AQYLON") return "INE416A01044";
+				const canonical = resolveCanonicalEquityIdentity({ isin: p.isin, symbol: p.symbol, name: p.instrumentName });
+				if (canonical) return canonical.isin;
 				return p.isin || p.symbol;
 			})
 			.filter(Boolean);

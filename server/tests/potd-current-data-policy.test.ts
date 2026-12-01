@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { toNseKey, toBseKey, SYMBOL_TO_ISIN } from "../services/upstox-market-data-service";
-import { KNOWN_COMPANY_RENAMES } from "../services/instrument-lifecycle-manager";
+import { KNOWN_COMPANY_RENAMES, resolveCanonicalEquityIdentity } from "../services/instrument-lifecycle-manager";
 import { pickOfTheDayService } from "../services/pick-of-the-day-service";
 
 describe("POTD Current Data Policy & Corporate Action Tests", () => {
@@ -72,6 +72,52 @@ describe("POTD Current Data Policy & Corporate Action Tests", () => {
 		expect(transformed.targetPrice).toBe(920);
 		expect(transformed.stoplossPrice).toBe(795);
 		expect(transformed.status).toBe("live");
+	});
+
+	it("maps GUJGASLTD and GUJENERGY to INE844O01030 and registers Gujarat Energy rename", () => {
+		expect(SYMBOL_TO_ISIN.GUJGASLTD).toBe("INE844O01030");
+		expect(SYMBOL_TO_ISIN.GUJENERGY).toBe("INE844O01030");
+		expect(toNseKey("GUJENERGY")).toBe("NSE_EQ|INE844O01030");
+		expect(toBseKey("GUJENERGY")).toBe("BSE_EQ|INE844O01030");
+
+		const gujRename = KNOWN_COMPANY_RENAMES.find(
+			(r) => r.isin === "INE844O01030" || r.oldSymbol === "GUJGASLTD",
+		);
+		expect(gujRename).toBeDefined();
+		expect(gujRename?.newSymbol).toBe("GUJENERGY");
+		expect(gujRename?.newName).toBe("Gujarat Energy Limited");
+
+		const resolved = resolveCanonicalEquityIdentity({
+			symbol: "GUJGASLTD",
+			name: "Gujarat Gas Ltd.",
+		});
+		expect(resolved?.symbol).toBe("GUJENERGY");
+		expect(resolved?.name).toBe("Gujarat Energy Limited");
+		expect(resolved?.isin).toBe("INE844O01030");
+	});
+
+	it("transforms GUJGASLTD pick to display 'Gujarat Energy Limited' and symbol 'GUJENERGY'", () => {
+		const rawPick: any = {
+			id: 2601,
+			category: "listed_stocks",
+			instrumentId: "gujgas-id",
+			instrumentName: "Gujarat Gas Ltd.",
+			isin: "INE844O01030",
+			symbol: "GUJGASLTD",
+			recoDate: "2026-11-15",
+			recoPrice: "251.3900",
+			targetPrice: "276.5300",
+			stoplossPrice: "238.8200",
+			currentPrice: "254.0000",
+			status: "live",
+			expiryDate: "2026-12-31",
+			keyMetrics: {},
+		};
+
+		const transformed = (pickOfTheDayService as any).transformPick(rawPick);
+		expect(transformed.instrumentName).toBe("Gujarat Energy Limited");
+		expect(transformed.symbol).toBe("GUJENERGY");
+		expect(transformed.isin).toBe("INE844O01030");
 	});
 });
 

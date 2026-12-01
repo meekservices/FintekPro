@@ -233,34 +233,48 @@ export class CcilMarketService {
       logger.warn("[CcilMarketService] Cache check failed, proceeding to live fetch:", err?.message);
     }
 
-    // Step 2: Live Fetch Attempt from RBI / CCIL Public Feeds
+    // Step 2: Live Fetch Attempt during open session, else check DB EOD first
+    let ccilOpen = false;
     try {
-      const liveSnapshot = await this.fetchLiveOrEnrichedSnapshot();
-      if (liveSnapshot) {
-        // Save to Redis
-        await distributedCache.setJson(CACHE_KEY, liveSnapshot, CACHE_TTL_SECONDS);
-        return {
-          success: true,
-          data: liveSnapshot,
-          meta: {
-            timestamp,
-            version: ENGINE_VERSION,
-            source: liveSnapshot.source,
-            cached: false,
-          },
-        };
+      const { marketHolidayService } = await import("./market-holiday-service");
+      ccilOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+    } catch {
+      ccilOpen = false;
+    }
+
+    if (ccilOpen) {
+      try {
+        const liveSnapshot = await this.fetchLiveOrEnrichedSnapshot();
+        if (liveSnapshot) {
+          await distributedCache.setJson(CACHE_KEY, liveSnapshot, CACHE_TTL_SECONDS);
+          return {
+            success: true,
+            data: liveSnapshot,
+            meta: {
+              timestamp,
+              version: ENGINE_VERSION,
+              source: liveSnapshot.source,
+              cached: false,
+            },
+          };
+        }
+      } catch (fetchErr: any) {
+        logger.warn("[CcilMarketService] Live fetch failed, trying previous working day EOD from golden_prices:", fetchErr?.message);
       }
-    } catch (fetchErr: any) {
-      logger.warn("[CcilMarketService] Live fetch failed, trying previous working day EOD from golden_prices:", fetchErr?.message);
     }
 
     const today = new Date().toISOString().split("T")[0];
 
-    // Step 2b: Query previous working day settled EOD values from golden_prices
+    // Step 2b: Query previous working day settled EOD values across all CCIL/FBIL curve keys from golden_prices
     try {
       const { db } = await import("../db");
       const { sql } = await import("drizzle-orm");
-      const isins = ["YIELD_IN_10Y", "YIELD_IN_5Y", "RATE_TREPS_WAR", "FX_USDINR"];
+      const isins = [
+        "YIELD_IN_10Y", "YIELD_IN_5Y", "YIELD_IN_2Y", "RATE_TREPS_WAR",
+        "RATE_FBIL_MIBOR", "TBILL_IN_91D", "TBILL_IN_182D", "TBILL_IN_364D",
+        "SPREAD_IN_SDL_10Y", "LIQ_SYSTEMIC_LAF", "FX_USDINR", "FX_USD_INR",
+        "MACRO_IN_CPI", "MACRO_INDIA_CPI",
+      ];
       const rows = await db.execute(sql`
         SELECT isin, price, change_percent, price_date, metadata
         FROM golden_prices
@@ -274,35 +288,75 @@ export class CcilMarketService {
           if (!rowMap.has(r.isin)) rowMap.set(r.isin, r);
         }
         const gsec10 = rowMap.get("YIELD_IN_10Y");
+        const gsec5 = rowMap.get("YIELD_IN_5Y");
+        const gsec2 = rowMap.get("YIELD_IN_2Y");
         const treps = rowMap.get("RATE_TREPS_WAR");
-        const fxRow = rowMap.get("FX_USDINR");
+        const mibor = rowMap.get("RATE_FBIL_MIBOR");
+        const fxRow = rowMap.get("FX_USDINR") || rowMap.get("FX_USD_INR");
+        const cpiRow = rowMap.get("MACRO_IN_CPI") || rowMap.get("MACRO_INDIA_CPI");
 
         if (gsec10?.price && treps?.price) {
-          const eodDate = gsec10.price_date || today;
+          const eodDate = gsec10.price_date ? String(gsec10.price_date).slice(0, 10) : today;
           const eodUsdInr = fxRow?.price ? Number(Number(fxRow.price).toFixed(4)) : 92.3200;
+          const y10 = Number(gsec10.price);
+          const y5 = gsec5?.price ? Number(gsec5.price) : Number((y10 - 0.07).toFixed(2));
+          const y2 = gsec2?.price ? Number(gsec2.price) : Number((y10 - 0.28).toFixed(2));
+          const cpiVal = cpiRow?.price ? Number(cpiRow.price) : 6.21;
+          const spreadBps = Math.round((y10 - y2) * 100);
+          const trepsVol = Number(treps?.metadata?.totalVolumeCr ?? BASELINE_CCIL_DATA.treps.totalVolumeCr);
+          const lafLiq = rowMap.get("LIQ_SYSTEMIC_LAF")?.price
+            ? Number(rowMap.get("LIQ_SYSTEMIC_LAF").price)
+            : BASELINE_CCIL_DATA.systemicLiquidityCr;
+          const sdlSpread = rowMap.get("SPREAD_IN_SDL_10Y")?.price
+            ? Number(rowMap.get("SPREAD_IN_SDL_10Y").price)
+            : BASELINE_CCIL_DATA.sdlSpreadBps;
+
+          const eodSnapshot: CcilMoneyMarketSnapshot = {
+            ...BASELINE_CCIL_DATA,
+            asOfDate: eodDate,
+            fbilMiborOvernight: mibor?.price ? Number(mibor.price) : BASELINE_CCIL_DATA.fbilMiborOvernight,
+            systemicLiquidityCr: lafLiq,
+            sdlSpreadBps: sdlSpread,
+            treps: {
+              ...BASELINE_CCIL_DATA.treps,
+              weightedAverageRate: Number(treps.price),
+              totalVolumeCr: trepsVol,
+              lastUpdated: eodDate,
+            },
+            sovereignYields: BASELINE_CCIL_DATA.sovereignYields.map((sy) =>
+              sy.tenor === "10Y"
+                ? { ...sy, yieldPercent: y10, lastUpdated: eodDate }
+                : sy.tenor === "5Y"
+                  ? { ...sy, yieldPercent: y5, lastUpdated: eodDate }
+                  : sy.tenor === "2Y"
+                    ? { ...sy, yieldPercent: y2, lastUpdated: eodDate }
+                    : { ...sy, lastUpdated: eodDate },
+            ),
+            tBills: BASELINE_CCIL_DATA.tBills.map((tb) => {
+              const key = tb.tenor === "91D" ? "TBILL_IN_91D" : tb.tenor === "182D" ? "TBILL_IN_182D" : "TBILL_IN_364D";
+              const r = rowMap.get(key);
+              return r?.price ? { ...tb, cutoffYield: Number(r.price), lastAuctionDate: eodDate } : { ...tb, lastAuctionDate: eodDate };
+            }),
+            yieldCurveAnalysis: {
+              tenor10Y_minus_2Y_bps: spreadBps,
+              slope: spreadBps > 15 ? "Normal Upward" : spreadBps >= 0 ? "Flat" : "Inverted",
+              realYield10Y: Number((y10 - cpiVal).toFixed(2)),
+              cpiInflationAssumed: cpiVal,
+              commentary: `Sovereign yield curve reflects ${spreadBps > 15 ? "normal upward" : "flat"} slope (${spreadBps >= 0 ? "+" : ""}${spreadBps} bps 10Y–2Y). Real yield at ${(y10 - cpiVal) >= 0 ? "+" : ""}${(y10 - cpiVal).toFixed(2)}% over CPI (${cpiVal.toFixed(2)}%) based on settled EOD (${eodDate}).`,
+            },
+            forexSpot: {
+              usdInr: eodUsdInr,
+              inrUsd: Number((1 / eodUsdInr).toFixed(6)),
+              changePercent: fxRow?.change_percent ? Number(fxRow.change_percent) : 0,
+              platform: "CCIL FX-CLEAR",
+              settlementType: "T+2 Spot",
+              source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
+            },
+            source: `CCIL EOD Clearing (${eodDate})`,
+          };
           return {
             success: true,
-            data: {
-              ...BASELINE_CCIL_DATA,
-              asOfDate: eodDate,
-              treps: {
-                ...BASELINE_CCIL_DATA.treps,
-                weightedAverageRate: Number(treps.price),
-                lastUpdated: eodDate,
-              },
-              sovereignYields: BASELINE_CCIL_DATA.sovereignYields.map((sy) =>
-                sy.tenor === "10Y" ? { ...sy, yieldPercent: Number(gsec10.price) } : sy,
-              ),
-              forexSpot: {
-                usdInr: eodUsdInr,
-                inrUsd: Number((1 / eodUsdInr).toFixed(6)),
-                changePercent: fxRow?.change_percent ? Number(fxRow.change_percent) : -0.73,
-                platform: "CCIL FX-CLEAR",
-                settlementType: "T+2 Spot",
-                source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
-              },
-              source: `CCIL EOD Clearing (${eodDate})`,
-            },
+            data: eodSnapshot,
             meta: {
               timestamp,
               version: ENGINE_VERSION,
@@ -314,6 +368,22 @@ export class CcilMarketService {
       }
     } catch (dbErr: any) {
       logger.debug("[CcilMarketService] DB previous EOD lookup skipped:", dbErr?.message);
+    }
+
+    // If off-market and DB EOD lookup above didn't return yet, try live/enriched once as cold-boot hydrate
+    if (!ccilOpen) {
+      try {
+        const enriched = await this.fetchLiveOrEnrichedSnapshot();
+        if (enriched) {
+          return {
+            success: true,
+            data: enriched,
+            meta: { timestamp, version: ENGINE_VERSION, source: enriched.source, cached: false },
+          };
+        }
+      } catch {
+        // Proceed to baseline fallback
+      }
     }
 
     // Step 3: Resilient Institutional Baseline (Absolute fallback if DB empty)
@@ -457,7 +527,14 @@ export class CcilMarketService {
         /* non-fatal Upstox CDS/IRD enrichment fallback */
       }
 
-      const cpi = 4.20;
+      let cpi = 6.21;
+      try {
+        const { indiaCpiService } = await import("./macro/india-cpi-service");
+        const cpiRep = await indiaCpiService.getLatestCpiReport(base10Y, repoRate);
+        if (cpiRep?.headlineCpi && cpiRep.headlineCpi > 0) cpi = cpiRep.headlineCpi;
+      } catch {
+        // fallback to 6.21
+      }
       const spread10Y_2Y = Math.round((base10Y - base2Y) * 100);
 
       const today = new Date().toISOString().split("T")[0];

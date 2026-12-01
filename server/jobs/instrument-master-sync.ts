@@ -77,6 +77,7 @@ async function syncListedStocks(): Promise<number> {
       ls.is_active, COALESCE(ls.data_source,'nse'), NOW(), NOW()
     FROM listed_stocks ls WHERE ls.isin IS NOT NULL AND ls.company_name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
+      symbol=EXCLUDED.symbol,
       name=EXCLUDED.name, sub_type=EXCLUDED.sub_type, category=EXCLUDED.category,
       last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
       updated_at=NOW()

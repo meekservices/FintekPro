@@ -1588,10 +1588,18 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 
 			const runSweep = async () => {
 				try {
-					console.log("[LifecycleSweep] 🔄 Running unlisted & pre-IPO lifecycle sweep...");
+					console.log("[LifecycleSweep] 🔄 Running full instrument lifecycle & corporate rename sweep...");
 					await instrumentLifecycleManager.sweepListedStockOverlap();
 					await instrumentLifecycleManager.sweepPreIpoListings();
-					console.log("[LifecycleSweep] ✅ Lifecycle sweep completed");
+					const [nameChanges, isinChanges] = await Promise.allSettled([
+						instrumentLifecycleManager.reconcileNameChanges(),
+						instrumentLifecycleManager.reconcileIsinChanges(),
+					]);
+					console.log(
+						`[LifecycleSweep] ✅ Lifecycle sweep completed (` +
+						`${nameChanges.status === "fulfilled" ? nameChanges.value.length : 0} name/symbol updates, ` +
+						`${isinChanges.status === "fulfilled" ? isinChanges.value.length : 0} ISIN updates)`,
+					);
 				} catch (err: any) {
 					console.warn("[LifecycleSweep] ⚠️ Sweep failed (non-fatal):", err?.message);
 				}

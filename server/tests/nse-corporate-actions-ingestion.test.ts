@@ -9,8 +9,10 @@
  *  - Daily crawler scheduler lifecycle (start/stop)
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { nseCorporateActionsIngestionService } from "../services/golden-pricing/nse-corporate-actions-ingestion-service";
+import { corporateActionsAdjustmentWorker } from "../services/golden-pricing/corporate-actions-adjustment-worker";
+import { pool } from "../db";
 
 describe("Automated NSE Corporate Actions Ingestion Service", () => {
 	describe("Purpose & Economic Adjustment Factor Parsing", () => {
@@ -108,6 +110,59 @@ describe("Automated NSE Corporate Actions Ingestion Service", () => {
 			expect(nseCorporateActionsIngestionService.parseNseDate("-")).toBeNull();
 			expect(nseCorporateActionsIngestionService.parseNseDate("")).toBeNull();
 			expect(nseCorporateActionsIngestionService.parseNseDate(null)).toBeNull();
+		});
+	});
+
+	describe("P0 Zero-Fabrication Safety Guards", () => {
+		beforeEach(() => {
+			vi.restoreAllMocks();
+		});
+
+		it("does NOT guess 10:1 split or 1:1 bonus when ratio is missing from subject", () => {
+			const unparsedSplit = nseCorporateActionsIngestionService.parsePurpose(
+				"Stock Split / Sub-Division approved by Board",
+			);
+			expect(unparsedSplit.actionType).toBe("SPLIT");
+			expect(unparsedSplit.ratio).toBeUndefined();
+			expect(unparsedSplit.adjustmentFactor).toBe(1.0);
+			expect(unparsedSplit.unparsedRatio).toBe(true);
+
+			const unparsedBonus = nseCorporateActionsIngestionService.parsePurpose(
+				"Consideration of Bonus Issue of equity shares",
+			);
+			expect(unparsedBonus.actionType).toBe("BONUS");
+			expect(unparsedBonus.ratio).toBeUndefined();
+			expect(unparsedBonus.adjustmentFactor).toBe(1.0);
+			expect(unparsedBonus.unparsedRatio).toBe(true);
+		});
+
+		it("returns null instead of fabricating INE_NSE_* pseudo-ISIN for unknown symbol", async () => {
+			const querySpy = vi.spyOn(pool, "query").mockResolvedValue({ rows: [], rowCount: 0 } as any);
+			const isin = await nseCorporateActionsIngestionService.resolveIsin("UNKNOWN_XYZ_999");
+			expect(isin).toBeNull();
+			expect(querySpy).toHaveBeenCalled();
+		});
+
+		it("computes extraordinary dividend factor (>=2% of cumPrice) even when explicitFactor is 1.0", () => {
+			// Rs 50 extraordinary dividend on Rs 500 cum-price => (500 - 50) / 500 = 0.9
+			const extraFactor = corporateActionsAdjustmentWorker.calculateAdjustmentFactor(
+				"DIVIDEND",
+				null,
+				1.0,
+				50,
+				500,
+			);
+			expect(extraFactor).toBe(0.9);
+
+			// Ordinary Rs 2 dividend on Rs 500 cum-price (0.4% < 2%) => remains 1.0
+			const ordinaryFactor = corporateActionsAdjustmentWorker.calculateAdjustmentFactor(
+				"DIVIDEND",
+				null,
+				1.0,
+				2,
+				500,
+			);
+			expect(ordinaryFactor).toBe(1.0);
 		});
 	});
 

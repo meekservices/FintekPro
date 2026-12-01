@@ -303,4 +303,113 @@ router.get(
 	},
 );
 
+// ── POST /rename ──────────────────────────────────────────────────────────────
+/**
+ * Registers and propagates an NSE/BSE corporate name & symbol change
+ * across daily_picks, listed_stocks, instrument_master, isin_registry,
+ * golden_prices, company_rename_log, and instrument_lifecycle_events.
+ */
+router.post("/rename", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const {
+			isin,
+			oldSymbol,
+			newSymbol,
+			oldName,
+			newName,
+			effectiveDate,
+			aliases,
+			reason,
+		} = req.body as {
+			isin: string;
+			oldSymbol?: string;
+			newSymbol: string;
+			oldName: string;
+			newName: string;
+			effectiveDate?: string;
+			aliases?: string[];
+			reason?: string;
+		};
+
+		if (!isin || !newSymbol || !oldName || !newName) {
+			return res.status(400).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: {
+					error_code: "MISSING_PARAMS",
+					message: "isin, newSymbol, oldName, and newName are required",
+					retryable: false,
+				},
+			});
+		}
+
+		const result = await instrumentLifecycleManager.applyCorporateRenameToDatabase({
+			isin,
+			oldSymbol,
+			newSymbol,
+			oldName,
+			newName,
+			effectiveDate,
+			aliases,
+			source: "admin",
+			notes: reason,
+		});
+		await instrumentLifecycleManager.syncRenameCacheFromDb();
+
+		return res.json({
+			success: true,
+			data: { ...result, isin, oldSymbol: oldSymbol || newSymbol, newSymbol, newName },
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: {
+				error_code: "CORPORATE_RENAME_FAILED",
+				message: err?.message ?? "Failed to apply corporate rename",
+				retryable: false,
+			},
+		});
+	}
+});
+
+// ── GET /renames ──────────────────────────────────────────────────────────────
+/**
+ * Lists corporate name & symbol migrations from company_rename_log.
+ */
+router.get("/renames", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const page = Math.max(1, Number(req.query.page) || 1);
+		const limit = Math.min(100, Number(req.query.limit) || 50);
+		const offset = (page - 1) * limit;
+
+		const rowsRes = await db.execute(sql`
+			SELECT id, isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at
+			FROM company_rename_log
+			ORDER BY detected_at DESC
+			LIMIT ${limit} OFFSET ${offset}
+		`);
+
+		return res.json({
+			success: true,
+			data: (rowsRes as any).rows ?? [],
+			meta: { timestamp: new Date().toISOString(), version: "1.0", page, limit },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: {
+				error_code: "RENAMES_FETCH_FAILED",
+				message: err?.message,
+				retryable: false,
+			},
+		});
+	}
+});
+
 export default router;

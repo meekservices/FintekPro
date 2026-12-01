@@ -173,6 +173,13 @@ export class GlobalMarketIntelligenceEngine {
   private readonly engineVersion = GMIE_VERSION;
 
   /**
+   * Purges cached GMIE intelligence report so next fetch pulls fresh Live/DB EOD feeds.
+   */
+  purgeCache(): void {
+    _cachedReport = null;
+  }
+
+  /**
    * Main orchestrator: generates the complete Global Market Intelligence Report.
    */
   async getIntelligenceReport(forceRefresh = false): Promise<ComprehensiveIntelligenceReport> {
@@ -265,12 +272,18 @@ export class GlobalMarketIntelligenceEngine {
   async evaluateCapitalFlows(): Promise<CapitalFlowsSnapshot> {
     const today = new Date().toISOString().split("T")[0];
 
-    // Fetch domestic daily FII/DII summary
+    // Fetch domestic daily FII/DII summary (Live during open market, settled DB EOD when closed)
     let fiiDii: FiiDiiSummary | null = null;
     try {
-      fiiDii = await fiiFlowService.syncAndPersistDailyFlow();
+      const { marketHolidayService } = await import("../market-holiday-service");
+      if (marketHolidayService.getMarketStatus("NSE").isOpen) {
+        fiiDii = await fiiFlowService.syncAndPersistDailyFlow();
+      } else {
+        fiiDii = await fiiFlowService.getLatestFromDb();
+      }
     } catch (err: any) {
-      logger.warn("[GMIE] Primary FII sync failed; using fallback estimates", { error: err?.message });
+      logger.warn("[GMIE] Primary FII lookup failed; falling back to DB EOD", { error: err?.message });
+      fiiDii = await fiiFlowService.getLatestFromDb().catch(() => null);
     }
 
     const fiiCashNet = fiiDii?.fiiNetCr ?? -1250.0;
@@ -286,18 +299,33 @@ export class GlobalMarketIntelligenceEngine {
     }
 
     // FPI Index Futures Long/Short ratio (Deterministic institutional derivatives positioning)
-    // Dynamic ingestion from fiiFlowService with live short-squeeze tripwire detection (< 0.22)
     const fpiLongShortRatio = fiiDii?.fpiIndexFuturesLongShortRatio ?? 0.38;
     const fpiLongContracts = fiiDii?.fpiIndexFuturesLongContracts ?? 45000;
     const fpiShortContracts = fiiDii?.fpiIndexFuturesShortContracts ?? 115000;
     const shortSqueezeAlert = fiiDii?.shortSqueezeAlert ?? (fpiLongShortRatio <= 0.22);
 
-    // FDI monthly/quarterly run rate (RBI Bulletin baseline: ~$4.2 Bn / month ≈ ₹35,000 Cr)
-    const fdiQuarterlyRunRateCr = 105000.0;
-    const fdiRetentionRatePct = 78.4; // 78.4% retained; remainder repatriation/disinvestment
-
-    // US Fed Net Liquidity (Assets - TGA - RRP in USD Billions)
-    const fedNetLiquidityUsdBn = 6380.5;
+    // FDI monthly/quarterly run rate from golden_prices if present, else RBI Bulletin latest print
+    let fdiQuarterlyRunRateCr = 105000.0;
+    let fdiRetentionRatePct = 78.4;
+    // US Fed Net Liquidity (Assets - TGA - RRP in USD Billions) from FRED / GPE SSOT / DB EOD
+    let fedNetLiquidityUsdBn = 6380.5;
+    try {
+      const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+      const gpe = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot("india");
+      if (gpe?.fixedIncome?.fedNetLiquidityUsdBn) {
+        fedNetLiquidityUsdBn = gpe.fixedIncome.fedNetLiquidityUsdBn;
+      }
+    } catch {
+      try {
+        const { fredCommodityService } = await import("../fred-commodity-service");
+        const fredSnap = await fredCommodityService.getCommodityAndMacroSnapshot();
+        if (fredSnap?.fedNetLiquidity?.valueUsdBn) {
+          fedNetLiquidityUsdBn = fredSnap.fedNetLiquidity.valueUsdBn;
+        }
+      } catch {
+        // Retain fallback
+      }
+    }
 
     let sentiment: "STRONG_ACCUMULATION" | "DISTRIBUTION" | "NEUTRAL" = "NEUTRAL";
     if (effectiveFlow > 1000 || diiAbsorptionRatio > 1.8 || shortSqueezeAlert) {
@@ -347,14 +375,33 @@ export class GlobalMarketIntelligenceEngine {
   }
 
   /**
-   * Evaluates early morning overnight lead-lag transmission indicators.
+   * Evaluates early morning overnight lead-lag transmission indicators from GPE SSOT & Multi-Exchange feeds.
    */
   async evaluateOvernightTransmission(): Promise<OvernightTransmission> {
-    let giftSpread = 24.5; // bps
-    let nasdaqChangePct = 0.85;
-    let brentChangePct = -0.65;
-    let us10YChangeBps = -2.4;
-    let dxyChangePct = -0.15;
+    let giftSpread = 0; // bps
+    let nasdaqChangePct = 0;
+    let brentChangePct = 0;
+    let us10YChangeBps = 0;
+    let dxyChangePct = 0;
+
+    try {
+      const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+      const gpe = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot("india");
+      const ndx = gpe?.indices?.global?.find((i) => i.symbol === "NDX");
+      if (typeof ndx?.changePercent === "number") nasdaqChangePct = Number(ndx.changePercent.toFixed(2));
+      if (typeof gpe?.commodities?.brentCrude?.changePercent === "number") {
+        brentChangePct = Number(gpe.commodities.brentCrude.changePercent.toFixed(2));
+      }
+      if (typeof gpe?.currencies?.dxyChangePercent === "number") {
+        dxyChangePct = Number(gpe.currencies.dxyChangePercent.toFixed(2));
+      }
+      const us10YEntry = gpe?.fixedIncome?.sovereignYields?.find((y) => y.tenor === "10Y");
+      if (typeof us10YEntry?.changeBps === "number") {
+        us10YChangeBps = us10YEntry.changeBps;
+      }
+    } catch {
+      // Non-fatal fallback to multiExchange
+    }
 
     try {
       // Non-blocking fetch with 1.5s resilience timeout
@@ -363,7 +410,7 @@ export class GlobalMarketIntelligenceEngine {
         setTimeout(() => reject(new Error("MultiExchangeSnapshot timeout")), 1500)
       );
       const multi: any = await Promise.race([fetchPromise, timeoutPromise]);
-      if (multi?.giftNifty) {
+      if (multi?.giftNifty && typeof multi.giftNifty.spreadOverNiftyBps === "number") {
         giftSpread = multi.giftNifty.spreadOverNiftyBps;
       }
     } catch {

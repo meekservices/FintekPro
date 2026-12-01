@@ -592,6 +592,59 @@ export async function runStartupSchemaRepairs() {
 				console.log(`  🏢 [POTD Corporate Action] Renamed SABTNL to 'Aqylon Nexus Ltd' across ${sabtnlPicksRes.rowCount ?? 0} pick(s) and ${sabtnlStockRes.rowCount ?? 0} listed stock(s).`);
 			}
 
+			// 1b. Rename Gujarat Gas Limited (GUJGASLTD) -> Gujarat Energy Limited (GUJENERGY, ISIN INE844O01030, effective Jul 2026)
+			const gujPicksRes = await migPool.query(`
+				UPDATE daily_picks
+				SET instrument_name = 'Gujarat Energy Limited',
+				    symbol = 'GUJENERGY',
+				    isin = COALESCE(NULLIF(isin, ''), 'INE844O01030'),
+				    updated_at = NOW()
+				WHERE (isin = 'INE844O01030' OR UPPER(symbol) = 'GUJGASLTD' OR instrument_name ILIKE '%Gujarat Gas%')
+				  AND (instrument_name IS DISTINCT FROM 'Gujarat Energy Limited' OR UPPER(COALESCE(symbol, '')) != 'GUJENERGY');
+			`);
+			const gujStockRes = await migPool.query(`
+				UPDATE listed_stocks
+				SET company_name = 'Gujarat Energy Limited',
+				    symbol = CASE
+				      WHEN EXISTS (
+				        SELECT 1 FROM listed_stocks other
+				        WHERE UPPER(other.symbol) = 'GUJENERGY'
+				          AND other.isin IS DISTINCT FROM 'INE844O01030'
+				      ) THEN symbol
+				      ELSE 'GUJENERGY'
+				    END,
+				    last_updated = NOW()
+				WHERE (isin = 'INE844O01030' OR UPPER(symbol) = 'GUJGASLTD' OR company_name ILIKE '%Gujarat Gas%')
+				  AND (company_name IS DISTINCT FROM 'Gujarat Energy Limited' OR UPPER(symbol) != 'GUJENERGY');
+			`);
+			await migPool.query(`
+				UPDATE instrument_master
+				SET name = 'Gujarat Energy Limited', symbol = 'GUJENERGY', updated_at = NOW()
+				WHERE (isin = 'INE844O01030' OR UPPER(COALESCE(symbol, '')) = 'GUJGASLTD')
+				  AND (name IS DISTINCT FROM 'Gujarat Energy Limited' OR UPPER(COALESCE(symbol, '')) != 'GUJENERGY');
+			`).catch(() => {});
+			await migPool.query(`
+				UPDATE isin_registry
+				SET canonical_name = 'Gujarat Energy Limited', nse_symbol = 'GUJENERGY', updated_at = NOW()
+				WHERE isin = 'INE844O01030'
+				  AND (canonical_name IS DISTINCT FROM 'Gujarat Energy Limited' OR UPPER(COALESCE(nse_symbol, '')) != 'GUJENERGY');
+			`).catch(() => {});
+			await migPool.query(`
+				UPDATE golden_prices
+				SET symbol = 'GUJENERGY', updated_at = NOW()
+				WHERE isin = 'INE844O01030' AND UPPER(COALESCE(symbol, '')) != 'GUJENERGY';
+			`).catch(() => {});
+			await migPool.query(`
+				INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at)
+				SELECT 'INE844O01030', 'GUJGASLTD', 'GUJENERGY', 'Gujarat Gas Ltd.', 'Gujarat Energy Limited', 'NSE', '2026-07-01'::date, 'corporate_action_ibc', NOW()
+				WHERE NOT EXISTS (
+					SELECT 1 FROM company_rename_log WHERE isin = 'INE844O01030' AND new_name = 'Gujarat Energy Limited' AND COALESCE(new_symbol, '') = 'GUJENERGY'
+				);
+			`).catch(() => {});
+			if ((gujPicksRes.rowCount ?? 0) > 0 || (gujStockRes.rowCount ?? 0) > 0) {
+				console.log(`  🏢 [POTD Corporate Action] Migrated GUJGASLTD -> GUJENERGY ('Gujarat Energy Limited') across ${gujPicksRes.rowCount ?? 0} pick(s) and ${gujStockRes.rowCount ?? 0} listed stock(s).`);
+			}
+
 			// 2. Repair Granules India Ltd ISIN (INE101D01020) and purge contaminated Grasim quote (> 2000)
 			const granulesPicksRes = await migPool.query(`
 				UPDATE daily_picks
@@ -7269,6 +7322,14 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       WHERE category != 'derivatives'
         AND stoploss_price::numeric >= target_price::numeric
         AND reco_price::numeric > 0;
+
+      -- ── Golden Prices Raw OHLCV Preservation Columns (Split/Bonus Auditability) ──
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_price DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_open DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_high DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_low DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_volume DECIMAL(20, 0);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS cumulative_adj_factor DECIMAL(14, 8) DEFAULT 1.0;
 
       -- ── Golden Prices Symbol & Commodity Alias Repair (Bhavcopy Audit) ──
       UPDATE golden_prices gp

@@ -213,12 +213,13 @@ export async function resolveAndBackfillHoldingISINs(): Promise<ResolverResult> 
       if (!name) { skipped++; continue; }
 
       try {
-        // Match mutual_funds by name; prefer Regular Plan Growth (GCR distributor rule)
+        // Match active, non-stale mutual_funds by name; prefer Regular Plan Growth (GCR distributor rule)
         const matchResult = await db.execute(sql`
           SELECT isin, scheme_code, sub_category, plan_type
           FROM mutual_funds
           WHERE
             isin IS NOT NULL
+            AND LOWER(COALESCE(scheme_status, 'active')) NOT IN ('stale', 'wound_up', 'merged', 'closed')
             AND (
               LOWER(scheme_name) = LOWER(${name})
               OR LOWER(scheme_name) LIKE LOWER(${`${name}%`})

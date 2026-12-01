@@ -397,6 +397,8 @@ export const SYMBOL_TO_ISIN: Record<string, string> = {
   SYNGENE: "INE398R01022",
   SABTNL: "INE416A01044",
   AQYLON: "INE416A01044",
+  GUJENERGY: "INE844O01030",
+  GUJGASLTD: "INE844O01030",
   EMBASSY: "INE041025011",
   MINDSPACE: "INE0CCU25019",
   BIRET: "INE0FDU25010",
@@ -478,6 +480,29 @@ class UpstoxMarketDataService {
   /** 2-Tier Caching & In-Flight Deduplication for high performance */
   private quoteCache = new Map<string, { quote: UpstoxQuote; expiresAt: number }>();
   private inFlightQuotes = new Map<string, Promise<UpstoxServiceResult<UpstoxQuote>>>();
+  private bodMasterCache: { expiresAt: number; data: Array<Record<string, any>> } | null = null;
+
+  /**
+   * Clears cached quote and BOD instrument master entries (used after corporate renames/ISIN updates).
+   */
+  public clearCaches(symbolsOrIsins?: string[]): void {
+    if (!symbolsOrIsins || symbolsOrIsins.length === 0) {
+      this.quoteCache.clear();
+      this.bodMasterCache = null;
+      return;
+    }
+    const upperTargets = new Set(symbolsOrIsins.map((s) => s.trim().toUpperCase()));
+    for (const key of this.quoteCache.keys()) {
+      const upperKey = key.toUpperCase();
+      for (const target of upperTargets) {
+        if (upperKey.includes(target)) {
+          this.quoteCache.delete(key);
+          break;
+        }
+      }
+    }
+    this.bodMasterCache = null;
+  }
 
   /** Exponential backoff delays (ms): 400ms → 800ms → 1600ms */
   private readonly RETRY_DELAYS = [400, 800, 1600];
@@ -2062,6 +2087,92 @@ class UpstoxMarketDataService {
   }
 
   /**
+   * Downloads and caches Upstox's daily BOD instrument master (`complete.json.gz`, 60m TTL).
+   * Shared across derivative contract sync and exchange equity security master reconciliation.
+   */
+  private async fetchCompleteBodMaster(): Promise<Array<Record<string, any>>> {
+    if (this.bodMasterCache && this.bodMasterCache.expiresAt > Date.now()) {
+      return this.bodMasterCache.data;
+    }
+    const { gunzipSync } = await import("zlib");
+    const resp = await axios.get<ArrayBuffer>(
+      "https://assets.upstox.com/market-feed/instruments/exchange/complete.json.gz",
+      { responseType: "arraybuffer", timeout: 30000 }
+    );
+    const rawJson = gunzipSync(Buffer.from(resp.data)).toString("utf-8");
+    const instruments = JSON.parse(rawJson) as Array<Record<string, any>>;
+    if (Array.isArray(instruments) && instruments.length > 0) {
+      this.bodMasterCache = {
+        data: instruments,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      };
+    }
+    return Array.isArray(instruments) ? instruments : [];
+  }
+
+  /**
+   * Extracts active listed equities from Upstox BOD master for NSE_EQ / BSE_EQ.
+   * Bypassing Cloud Run IP blocks on direct nseindia.com scraping.
+   */
+  async getUpstoxExchangeEquitiesMaster(
+    segments: Array<"NSE_EQ" | "BSE_EQ"> = ["NSE_EQ", "BSE_EQ"]
+  ): Promise<
+    Array<{
+      isin: string;
+      symbol: string;
+      companyName: string;
+      exchange: string;
+      instrumentKey: string;
+    }>
+  > {
+    try {
+      const instruments = await this.fetchCompleteBodMaster();
+      const targetSegments = new Set<string>(segments);
+      const result: Array<{
+        isin: string;
+        symbol: string;
+        companyName: string;
+        exchange: string;
+        instrumentKey: string;
+      }> = [];
+
+      for (const inst of instruments) {
+        const segment = String(inst.segment || "");
+        if (!targetSegments.has(segment)) continue;
+
+        const instType = String(inst.instrument_type || "").toUpperCase();
+        if (instType && instType !== "EQ" && instType !== "BE" && instType !== "SM" && instType !== "ST") {
+          continue;
+        }
+
+        const isin = String(inst.isin || "").trim().toUpperCase();
+        const symbol = String(inst.trading_symbol || "").trim().toUpperCase();
+        const companyName = String(inst.name || inst.short_name || symbol).trim();
+        const instrumentKey = String(inst.instrument_key || "").trim();
+
+        if (isin.startsWith("INE") && isin.length === 12 && symbol && companyName && instrumentKey) {
+          result.push({
+            isin,
+            symbol,
+            companyName,
+            exchange: segment === "BSE_EQ" ? "BSE" : "NSE",
+            instrumentKey,
+          });
+        }
+      }
+
+      logger.info(`[UpstoxMarketData] Extracted ${result.length} active equities from BOD complete.json.gz`, {
+        event: "UPSTOX_BOD_EQUITIES_EXTRACTED",
+        count: result.length,
+      });
+      return result;
+    } catch (err: any) {
+      logger.warn(`[UpstoxMarketData] Failed to extract BOD equities: ${err?.message}`);
+      return [];
+    }
+  }
+
+  /**
    * Syncs Currency Derivatives (FUTCUR/OPTCUR) and Interest Rate Derivatives (FUTIRT/OPTIRT)
    * from Upstox's public BOD instrument master for NCD_FO (NSE CDS) and BCD_FO (BSE CDS).
    *
@@ -2079,13 +2190,7 @@ class UpstoxMarketDataService {
     let failed = 0;
 
     try {
-      const { gunzipSync } = await import("zlib");
-      const resp = await axios.get<ArrayBuffer>(
-        "https://assets.upstox.com/market-feed/instruments/exchange/complete.json.gz",
-        { responseType: "arraybuffer", timeout: 30000 }
-      );
-      const rawJson = gunzipSync(Buffer.from(resp.data)).toString("utf-8");
-      const instruments = JSON.parse(rawJson) as Array<Record<string, any>>;
+      const instruments = await this.fetchCompleteBodMaster();
 
       const targetSegments = new Set<string>(segments);
       const underlyingFilter = underlyings?.length

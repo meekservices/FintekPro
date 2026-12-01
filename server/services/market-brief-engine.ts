@@ -70,6 +70,8 @@ export interface MarketBriefSnapshot {
 	};
 	multiExchange?: MultiExchangeSnapshot;
 	cdsIrdPulse?: InstitutionalCdsIrdBriefPulse;
+	dataMode?: "LIVE" | "EOD_SETTLED";
+	settledAsOfDate?: string;
 	provenance?: {
 		indicesSource: string;
 		fxSource: string;
@@ -390,23 +392,54 @@ class InProcessMarketSnapshotStore {
 			/* non-fatal */
 		}
 
-		// 2. Try Golden Pricing Engine for CCIL and MCX benchmarks
+		// 2. Try Golden Pricing Engine for CCIL, FX, Macro, and MCX benchmarks (Live during market hours, DB EOD off-market)
+		let nseOpen = false;
+		try {
+			const { marketHolidayService } = await import("./market-holiday-service");
+			const nseStatus = marketHolidayService.getMarketStatus("NSE");
+			nseOpen = nseStatus.isOpen;
+			base.isLiveMarketHours = nseOpen;
+			base.dataMode = nseOpen ? "LIVE" : "EOD_SETTLED";
+			base.settledAsOfDate = nseOpen
+				? base.asOfDate
+				: marketHolidayService.getLatestSettledTradingDate("NSE");
+		} catch {
+			base.dataMode = "EOD_SETTLED";
+		}
+
 		try {
 			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
 			const gpe = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot(region, false);
 			if (gpe) {
+				if (gpe.dataMode) base.dataMode = gpe.dataMode;
+				if (gpe.settledAsOfDate) base.settledAsOfDate = gpe.settledAsOfDate;
 				if (gpe.currencies?.usdInr) {
 					base.forex.usdInr = gpe.currencies.usdInr;
 					base.forex.inrUsd = Number((1 / gpe.currencies.usdInr).toFixed(6));
 				}
+				if (gpe.currencies?.dxy) base.macro.dxyIndex = gpe.currencies.dxy;
+				if (gpe.macroIndicators?.indiaCpiInflation?.value) {
+					base.macro.indiaCpiAssumed = gpe.macroIndicators.indiaCpiInflation.value;
+				}
+				if (gpe.fixedIncome?.us10YTreasury) base.macro.us10YTreasury = gpe.fixedIncome.us10YTreasury;
+				if (gpe.fixedIncome?.us2YTreasury) base.macro.us2YTreasury = gpe.fixedIncome.us2YTreasury;
 				if (gpe.fixedIncome?.gsec10YYield) {
 					base.sovereign.gsec10Y = gpe.fixedIncome.gsec10YYield;
 					base.sovereign.realYield10Y = parseFloat((gpe.fixedIncome.gsec10YYield - base.macro.indiaCpiAssumed).toFixed(2));
 				}
-				if (gpe.fixedIncome?.trepsWar && gpe.fixedIncome.trepsWar >= 5.0 && gpe.fixedIncome.trepsWar <= 8.0) {
+				if (gpe.fixedIncome?.trepsWar && gpe.fixedIncome.trepsWar >= 4.5 && gpe.fixedIncome.trepsWar <= 8.5) {
 					base.sovereign.trepsWar = gpe.fixedIncome.trepsWar;
 				}
-				if (gpe.commodities?.brentCrudeUsd && gpe.commodities.brentCrudeUsd >= 50 && gpe.commodities.brentCrudeUsd <= 95) {
+				if (gpe.fixedIncome?.sovereignYields && gpe.fixedIncome.sovereignYields.length > 0) {
+					base.sovereign.sovereignYields = gpe.fixedIncome.sovereignYields.map((s) => ({
+						tenor: s.tenor,
+						securityName: s.securityName,
+						yieldPercent: s.yieldPercent,
+						changeBps: s.changeBps,
+						cleanPrice: s.cleanPrice ?? 101.0,
+					}));
+				}
+				if (gpe.commodities?.brentCrudeUsd && gpe.commodities.brentCrudeUsd >= 40 && gpe.commodities.brentCrudeUsd <= 130) {
 					base.commodities.brentUsd = gpe.commodities.brentCrudeUsd;
 				}
 				if (gpe.commodities?.brentCrudeMcxInr && gpe.commodities.brentCrudeMcxInr >= 4000 && gpe.commodities.brentCrudeMcxInr <= 12000) {
@@ -497,12 +530,13 @@ class InProcessMarketSnapshotStore {
 			fetchedAt: Date.now(),
 		});
 
-		// Persist to distributed L2 Redis cache (60-second TTL)
+		// Persist to distributed L2 Redis cache (60s during live market hours, 1800s off-market)
 		try {
 			const { getSharedRedis } = await import("../utils/redis-client");
 			const redis = await getSharedRedis();
 			if (redis?.isOpen) {
-				await redis.setEx(`cache:market_brief_snapshot:${region}`, 60, JSON.stringify(base));
+				const ttl = base.isLiveMarketHours ? 60 : 1800;
+				await redis.setEx(`cache:market_brief_snapshot:${region}`, ttl, JSON.stringify(base));
 			}
 		} catch {
 			/* non-fatal */

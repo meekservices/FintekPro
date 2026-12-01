@@ -1170,6 +1170,8 @@ export default function AgentKnowledgeMarketBrief() {
 				refetch(),
 				refetchSentinel(),
 				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/sentinel/health"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/macro/global-radar"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/macro/intelligence/summary"] }),
 			]);
 		} catch (e: any) {
 			toast({
@@ -1207,6 +1209,7 @@ export default function AgentKnowledgeMarketBrief() {
 				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/market-brief/today"] }),
 				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/sentinel/health"] }),
 				queryClient.invalidateQueries({ queryKey: ["/api/macro/global-radar"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/macro/intelligence/summary"] }),
 			]);
 		} catch (e: any) {
 			toast({
@@ -1252,6 +1255,20 @@ export default function AgentKnowledgeMarketBrief() {
 				}
 			} catch (err) {
 				console.warn("fetch failed:", err);
+			}
+
+			try {
+				const dbEodRes = await fetch(
+					`/api/knowledge-hub/market-briefs?region=${selectedRegion}&status=published&limit=1`,
+				);
+				if (dbEodRes.ok) {
+					const archived = await dbEodRes.json();
+					if (Array.isArray(archived) && archived[0]?.marketSnapshot) {
+						return archived[0];
+					}
+				}
+			} catch (dbErr) {
+				console.warn("DB EOD brief archive fallback failed:", dbErr);
 			}
 
 			return getClientFallbackBrief(selectedRegion);
@@ -1601,18 +1618,6 @@ export default function AgentKnowledgeMarketBrief() {
 			if (dynamicList.length > 0) {
 				brief.topMovers = dynamicList;
 			}
-		} else if (
-			selectedRegion === "india" &&
-			(!brief.topMovers || brief.topMovers.length === 0)
-		) {
-			brief.topMovers = [
-				{ name: "Titan Company", symbol: "TITAN", price: 3454.80, change: 1.49, direction: "up", currency: "INR" },
-				{ name: "ICICI Bank Limited", symbol: "ICICIBANK", price: 1287.50, change: 1.23, direction: "up", currency: "INR" },
-				{ name: "HDFC Bank Limited", symbol: "HDFCBANK", price: 1771.40, change: 1.10, direction: "up", currency: "INR" },
-				{ name: "Power Grid Corporation", symbol: "POWERGRID", price: 314.80, change: -1.43, direction: "down", currency: "INR" },
-				{ name: "Tata Motors", symbol: "TATAMOTORS", price: 812.05, change: -1.26, direction: "down", currency: "INR" },
-				{ name: "Bharat Electronics", symbol: "BEL", price: 287.30, change: -1.17, direction: "down", currency: "INR" },
-			];
 		}
 
 		// Auto-heal stale trade dates in institutional flows if older than settled trading day
@@ -2227,20 +2232,20 @@ export default function AgentKnowledgeMarketBrief() {
 								const rawDeclines = bseBreadth?.declines;
 								const hasValidBreadth = typeof rawAdvances === "number" && typeof rawDeclines === "number" && (rawAdvances > 0 || rawDeclines > 0);
 
-								const advances = hasValidBreadth ? rawAdvances : 32;
-								const declines = hasValidBreadth ? rawDeclines : 18;
-								const total = advances + declines;
-								const advPct = total > 0 ? Math.round((advances / total) * 100) : 64;
+								const advances = hasValidBreadth ? rawAdvances : null;
+								const declines = hasValidBreadth ? rawDeclines : null;
+								const total = advances !== null && declines !== null ? advances + declines : 0;
+								const advPct = total > 0 && advances !== null ? Math.round((advances / total) * 100) : 50;
 								const decPct = 100 - advPct;
 								const adRatio = bseBreadth?.advanceDeclineRatio
 									? Number(bseBreadth.advanceDeclineRatio).toFixed(2)
-									: declines > 0
+									: declines !== null && declines > 0 && advances !== null
 										? (advances / declines).toFixed(2)
-										: "1.78";
+										: "—";
 
-								const indiaVix = volPulse?.indiaVix ? Number(volPulse.indiaVix).toFixed(2) : "13.85";
-								const sentimentText = bseBreadth?.sentiment || "Tone: Bullish Bias (+0.63%)";
-								const volRegime = volPulse?.regime || "Benign (VIX < 15)";
+								const indiaVix = volPulse?.indiaVix ? Number(volPulse.indiaVix).toFixed(2) : "—";
+								const sentimentText = hasValidBreadth ? (bseBreadth?.sentiment || "Neutral Breadth") : "Breadth Settled / Pending";
+								const volRegime = volPulse?.regime || "Normal Regime";
 
 								return (
 									<div className="p-3.5 rounded-xl border border-border bg-card/60 shadow-xs space-y-3">
@@ -2265,13 +2270,13 @@ export default function AgentKnowledgeMarketBrief() {
 											<div className="sm:col-span-2 space-y-1.5">
 												<div className="flex items-center justify-between text-xs">
 													<span className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-														<TrendingUp className="h-3.5 w-3.5" /> Advances: {advances.toLocaleString("en-IN")}
+														<TrendingUp className="h-3.5 w-3.5" /> Advances: {advances !== null ? advances.toLocaleString("en-IN") : "—"}
 													</span>
 													<span className="font-mono text-xs text-muted-foreground font-semibold">
-														A/D Ratio: {adRatio}x
+														A/D Ratio: {adRatio !== "—" ? `${adRatio}x` : "—"}
 													</span>
 													<span className="font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1">
-														Declines: {declines.toLocaleString("en-IN")} <TrendingDown className="h-3.5 w-3.5" />
+														Declines: {declines !== null ? declines.toLocaleString("en-IN") : "—"} <TrendingDown className="h-3.5 w-3.5" />
 													</span>
 												</div>
 												<div className="h-2 w-full rounded-full bg-rose-200 dark:bg-rose-950 overflow-hidden flex">
@@ -2709,7 +2714,7 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 										</div>
 										<div className="pt-2 border-t border-border/60 text-[10px] text-muted-foreground truncate" title={gmieData?.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver}>
-											Driver: <span className="text-foreground font-medium">{gmieData?.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver || "AMFI SIP ₹26.5k Cr/mo"}</span>
+											Driver: <span className="text-foreground font-medium">{gmieData?.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver || (briefToDisplay.multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ? `AMFI SIP ₹${briefToDisplay.multiExchangeData.institutionalFlows.monthlyMfSipRunRateCr.toLocaleString("en-IN")} Cr/mo` : "Domestic MF SIP Absorption")}</span>
 										</div>
 									</div>
 
@@ -2805,9 +2810,16 @@ export default function AgentKnowledgeMarketBrief() {
 												<TrendingUp className="h-5 w-5 text-blue-500" />
 												Top Movers & Key Benchmarks
 											</h3>
-											<Badge variant="outline" className="text-[10px] font-mono tracking-tight bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 flex items-center gap-1.5">
-												<span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-												UPSTOX LIVE NSE
+											<Badge
+												variant="outline"
+												className={`text-[10px] font-mono tracking-tight flex items-center gap-1.5 ${
+													marketStatus.status === "OPEN"
+														? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+														: "bg-slate-500/10 text-muted-foreground border-border"
+												}`}
+											>
+												<span className={`w-1.5 h-1.5 rounded-full ${marketStatus.status === "OPEN" ? "bg-emerald-500 animate-pulse" : "bg-slate-400"}`} />
+												{marketStatus.status === "OPEN" ? "UPSTOX LIVE NSE" : `SETTLED EOD · ${(briefToDisplay as any)?.meta?.settledAsOfDate || safeFormatDate(briefToDisplay.date)}`}
 											</Badge>
 										</div>
 
@@ -2816,14 +2828,14 @@ export default function AgentKnowledgeMarketBrief() {
 											<Badge variant="secondary" className="text-[11px] font-mono font-medium hidden md:inline-flex gap-1.5 bg-muted/80 text-foreground border border-border">
 												<span>NSE/BSE Breadth:</span>
 												<span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-													{safeNum(briefToDisplay.multiExchangeData?.bseBreadth?.advances, 2240).toLocaleString("en-IN")} Adv
+													{briefToDisplay.multiExchangeData?.bseBreadth?.advances ? `${briefToDisplay.multiExchangeData.bseBreadth.advances.toLocaleString("en-IN")} Adv` : "— Adv"}
 												</span>
 												<span>/</span>
 												<span className="text-rose-600 dark:text-rose-400 font-semibold">
-													{safeNum(briefToDisplay.multiExchangeData?.bseBreadth?.declines, 1580).toLocaleString("en-IN")} Dec
+													{briefToDisplay.multiExchangeData?.bseBreadth?.declines ? `${briefToDisplay.multiExchangeData.bseBreadth.declines.toLocaleString("en-IN")} Dec` : "— Dec"}
 												</span>
 												<span className="text-muted-foreground">
-													({safeNum(briefToDisplay.multiExchangeData?.bseBreadth?.advanceDeclineRatio, 1.42).toFixed(2)}:1)
+													({briefToDisplay.multiExchangeData?.bseBreadth?.advanceDeclineRatio ? `${Number(briefToDisplay.multiExchangeData.bseBreadth.advanceDeclineRatio).toFixed(2)}:1` : "—"})
 												</span>
 											</Badge>
 

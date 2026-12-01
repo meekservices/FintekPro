@@ -80,7 +80,9 @@ export class AmcResearchService {
 
 		let niftyPrice = 24785;
 		let gsecYield = 6.79;
-		let brentUsd = 74.50;
+		let brentUsd = 82.50;
+		let indiaCpi = 6.21;
+		let monthlySipCr = 26425;
 		try {
 			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
 			const goldenSnapshot = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot("india");
@@ -89,10 +91,18 @@ export class AmcResearchService {
 				if (liveNifty?.price) niftyPrice = liveNifty.price;
 				if (goldenSnapshot.fixedIncome?.gsec10YYield) gsecYield = goldenSnapshot.fixedIncome.gsec10YYield;
 				if (goldenSnapshot.commodities?.brentCrudeUsd) brentUsd = goldenSnapshot.commodities.brentCrudeUsd;
+				if (goldenSnapshot.macroIndicators?.indiaCpiInflation?.value) indiaCpi = goldenSnapshot.macroIndicators.indiaCpiInflation.value;
+			}
+			const { multiExchangeMarketService } = await import("./multi-exchange-market-service");
+			const meRes = await multiExchangeMarketService.getMultiExchangeSnapshot(asOfDate);
+			if (meRes?.success && meRes.data?.institutionalFlows?.monthlyMfSipRunRateCr) {
+				monthlySipCr = meRes.data.institutionalFlows.monthlyMfSipRunRateCr;
 			}
 		} catch {
 			// Non-fatal fallback
 		}
+
+		const realYield10Y = Number((gsecYield - indiaCpi).toFixed(2));
 
 		// Nifty 50 forward multiples derived from live index price and consensus forward earnings
 		const consensusForwardEps = 1148; // FY26E consensus EPS
@@ -115,7 +125,7 @@ export class AmcResearchService {
 			recommendedDurationBand: "3 to 5 Years",
 			recommendedCategory: "Target Maturity Gilt Funds, Banking & PSU Debt, and Corporate Bond Funds",
 			sovereignCurveStance: "Neutral / Lock-in Carry",
-			rationale: `With the 10-Year Benchmark G-Sec yield at ${gsecYield.toFixed(2)}% and real yields attractive over CPI inflation, fund managers recommend locking in duration in the 3–5 year segment to capture carry while mitigating duration risk from state loan supply.`,
+			rationale: `With the 10-Year Benchmark G-Sec yield at ${gsecYield.toFixed(2)}% and real yield at ${realYield10Y >= 0 ? "+" : ""}${realYield10Y.toFixed(2)}% over CPI (${indiaCpi.toFixed(2)}%), fund managers recommend locking in duration in the 3–5 year segment to capture carry while mitigating duration risk from state loan supply.`,
 		};
 
 		const thematicRotations: AmcThematicRotation[] = [
@@ -146,9 +156,9 @@ export class AmcResearchService {
 		];
 
 		const advisorTalkingPoints = [
-			"Counsel investors against stopping SIPs: Systematic domestic inflows (~₹26,000+ Cr monthly) provide a powerful structural floor against foreign institutional outflows.",
+			`Counsel investors against stopping SIPs: Systematic domestic inflows (₹${monthlySipCr.toLocaleString("en-IN")} Cr monthly run-rate) provide a structural floor against foreign institutional outflows.`,
 			"Tilt fresh equity allocations toward large-cap and multi-asset funds where risk-adjusted margin of safety is superior to overstretched small-cap baskets.",
-			`Deploy surplus liquid cash into 3–5 year Target Maturity Gilt funds to lock in attractive ~${gsecYield.toFixed(2)}% sovereign yields before systemic rate cuts.`,
+			`Deploy surplus liquid cash into 3–5 year Target Maturity Gilt funds to lock in ~${gsecYield.toFixed(2)}% sovereign yields (${realYield10Y >= 0 ? "+" : ""}${realYield10Y.toFixed(2)}% real carry over CPI).`,
 			`Brent crude at $${brentUsd.toFixed(2)}/bbl remains monitored against India's comfort threshold (<$80/bbl).`,
 		];
 

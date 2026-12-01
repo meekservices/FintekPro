@@ -228,21 +228,21 @@ export class KnowledgeHubService {
 		// GPE sync so the brief indices reflect intraday live prices rather than the
 		// previous night's closing snapshot stored in golden_prices.
 		let goldenSnapshot: any = null;
+		let isNseMarketHours = false;
+		let settledAsOfDate = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 		try {
+			isNseMarketHours = marketHolidayService.getMarketStatus("NSE").isOpen;
+			settledAsOfDate = isNseMarketHours
+				? settledAsOfDate
+				: marketHolidayService.getLatestSettledTradingDate("NSE");
 			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
-			const nowUtcMs = Date.now();
-			const nowUtcH = new Date(nowUtcMs).getUTCHours();
-			const nowUtcM = new Date(nowUtcMs).getUTCMinutes();
-			const nowDayOfWeek = new Date(nowUtcMs).getUTCDay(); // 0=Sun, 6=Sat
-			const utcMinutes = nowUtcH * 60 + nowUtcM;
-			// NSE market window: 09:15–15:30 IST = 03:45–10:00 UTC; Mon–Fri only
-			const isNseMarketHours =
-				nowDayOfWeek >= 1 && nowDayOfWeek <= 5 &&
-				utcMinutes >= 225 && utcMinutes <= 600; // 3h45m–10h00m UTC
-			// Force refresh during market hours so live index prices flow through
+			// Force refresh only when NSE trading session is open
 			goldenSnapshot = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot(region, isNseMarketHours);
+			if (goldenSnapshot?.settledAsOfDate) {
+				settledAsOfDate = goldenSnapshot.settledAsOfDate;
+			}
 			if (isNseMarketHours) {
-				console.info(`[KnowledgeHubService] P1-C: NSE market hours — forced GPE refresh for live indices (UTC ${nowUtcH}:${String(nowUtcM).padStart(2, "0")})`);
+				console.info(`[KnowledgeHubService] NSE market hours active — refreshed GPE snapshot for live indices`);
 			}
 		} catch (err: any) {
 			console.warn("[KnowledgeHubService] GoldenPricingEngine brief snapshot fallback:", err?.message);
@@ -255,58 +255,68 @@ export class KnowledgeHubService {
 		const liveUsdInr = goldenSnapshot?.currencies?.usdInr ?? (brief.ccilFixedIncome as any)?.forexSpot?.usdInr ?? (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 92.3200;
 
 		if (isIndia) {
-			// 1. Fixed Income: enrich with latest live GPE or CCIL benchmarks
+			// 1. Fixed Income: enrich with CCIL Market Service (which checks Live -> DB EOD) merged with GPE
+			try {
+				const { ccilMarketService } = await import("./ccil-market-service");
+				const ccilRes = await ccilMarketService.getSovereignBenchmarks();
+				if (ccilRes.success && ccilRes.data) {
+					ccilFixedIncome = ccilRes.data;
+				}
+			} catch (err: any) {
+				console.warn("[KnowledgeHubService] CCIL sovereign fetch failed:", err?.message);
+			}
+
 			if (goldenSnapshot?.fixedIncome) {
 				const gfi = goldenSnapshot.fixedIncome;
+				const prevCurve = ccilFixedIncome;
+				const baseYields = gfi.sovereignYields?.length ? gfi.sovereignYields : prevCurve?.sovereignYields;
+				const y10 = baseYields?.find((y: any) => y.tenor === "10Y")?.yieldPercent ?? gfi.gsec10YYield;
+				const y2 = baseYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? Number((y10 - 0.28).toFixed(2));
+				const spreadBps = Math.round((y10 - y2) * 100);
+				const cpiVal = goldenSnapshot.macroIndicators?.indiaCpiInflation?.value ?? prevCurve?.yieldCurveAnalysis?.cpiInflationAssumed ?? 6.21;
+				const computedRealYield = Number((y10 - cpiVal).toFixed(2));
+
 				ccilFixedIncome = {
-					fbilMiborOvernight: 6.5,
-					systemicLiquidityCr: -35000,
-					liquidityStatus: "Balanced",
-					treps: gfi.trepsData || {
+					fbilMiborOvernight: prevCurve?.fbilMiborOvernight ?? 6.5,
+					systemicLiquidityCr: prevCurve?.systemicLiquidityCr ?? -35000,
+					liquidityStatus: prevCurve?.liquidityStatus ?? "Balanced",
+					treps: gfi.trepsData || prevCurve?.treps || {
 						weightedAverageRate: gfi.trepsWar,
 						totalVolumeCr: 485200,
-						minRate: 6.25,
-						maxRate: 6.55,
+						minRate: Number((gfi.trepsWar - 0.15).toFixed(2)),
+						maxRate: Number((gfi.trepsWar + 0.12).toFixed(2)),
 						marketCondition: "BALANCED",
 					},
-					sovereignYields: gfi.sovereignYields || [
-						{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: gfi.gsec10YYield, changeBps: -1.5, cleanPrice: 101.85 },
-						{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: gfi.gsec5YYield, changeBps: -1.0, cleanPrice: 101.42 },
-						{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: 6.51, changeBps: -0.8, cleanPrice: 100.55 },
+					sovereignYields: baseYields || [
+						{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: gfi.gsec10YYield, changeBps: 0, cleanPrice: 101.85 },
+						{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: gfi.gsec5YYield, changeBps: 0, cleanPrice: 101.42 },
+						{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: y2, changeBps: 0, cleanPrice: 100.55 },
 					],
-					tBills: gfi.tBills || [
-						{ tenor: "91D", cutoffYield: 6.54, changeBps: -1.2 },
-						{ tenor: "182D", cutoffYield: 6.61, changeBps: -0.5 },
-						{ tenor: "364D", cutoffYield: 6.65, changeBps: -0.2 },
+					tBills: gfi.tBills?.length ? gfi.tBills : prevCurve?.tBills || [
+						{ tenor: "91D", cutoffYield: 6.54, changeBps: 0 },
+						{ tenor: "182D", cutoffYield: 6.61, changeBps: 0 },
+						{ tenor: "364D", cutoffYield: 6.65, changeBps: 0 },
 					],
 					yieldCurveAnalysis: {
-						tenor10Y_minus_2Y_bps: 28,
-						slope: "Normal Upward",
-						realYield10Y: gfi.realYield10Y,
-						cpiInflationAssumed: goldenSnapshot.macroIndicators?.indiaCpiInflation?.value ?? 6.21,
-						commentary: `Sovereign yield curve reflects normal upward slope. Real yield of +${gfi.realYield10Y}% over CPI inflation offers carry buffer.`,
+						tenor10Y_minus_2Y_bps: prevCurve?.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps ?? spreadBps,
+						slope: spreadBps > 15 ? "Normal Upward" : spreadBps >= 0 ? "Flat" : "Inverted",
+						realYield10Y: computedRealYield,
+						cpiInflationAssumed: cpiVal,
+						commentary: `Sovereign yield curve reflects ${spreadBps > 15 ? "normal upward" : "flat"} slope (${spreadBps >= 0 ? "+" : ""}${spreadBps} bps 10Y–2Y). Real yield of ${computedRealYield >= 0 ? "+" : ""}${computedRealYield.toFixed(2)}% over CPI (${cpiVal.toFixed(2)}%) offers carry buffer.`,
 					},
-					sdlSpreadBps: 38,
-					forexSpot: {
+					sdlSpreadBps: prevCurve?.sdlSpreadBps ?? 38,
+					forexSpot: prevCurve?.forexSpot || {
 						usdInr: liveUsdInr,
 						inrUsd: Number((1 / liveUsdInr).toFixed(6)),
-						changePercent: -0.73,
+						changePercent: 0,
 						platform: "CCIL FX-CLEAR",
 						settlementType: "T+2 Spot",
 						source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
 					},
-					source: "CCIL Sovereign Clearing & Golden Pricing Engine",
+					source: isNseMarketHours
+						? "CCIL Sovereign Clearing & Golden Pricing Engine"
+						: `CCIL Sovereign Settled EOD (${settledAsOfDate})`,
 				};
-			} else {
-				try {
-					const { ccilMarketService } = await import("./ccil-market-service");
-					const ccilRes = await ccilMarketService.getSovereignBenchmarks();
-					if (ccilRes.success && ccilRes.data) {
-						ccilFixedIncome = ccilRes.data;
-					}
-				} catch (err: any) {
-					console.warn("[KnowledgeHubService] CCIL sovereign fetch failed:", err?.message);
-				}
 			}
 
 			// 2. Commodity Radar: ALWAYS fetch latest live quotes (commodityMarketService + GPE)
@@ -454,7 +464,8 @@ export class KnowledgeHubService {
 			const sensexPts = `${Math.abs(sensex.changePercent).toFixed(2)}% to ${sensex.price.toLocaleString("en-IN")}`;
 			const bankStr = bankNifty ? ` Nifty Bank traded at ${bankNifty.price.toLocaleString("en-IN")} (${bankNifty.changePercent >= 0 ? "+" : ""}${bankNifty.changePercent.toFixed(2)}%).` : "";
 
-			brief.marketSnapshot = `Indian equity benchmarks traded with ${nifty.changePercent >= 0 ? "positive" : "defensive"} momentum today. Frontline index Nifty 50 ${niftyDir} ${niftyPts}, while the 30-share BSE Sensex consolidated, ${sensexDir} ${sensexPts}.${bankStr} The benchmark 10-year Indian Government Bond (G-Sec) yield traded at ${gsecRate}%, backed by CCIL sovereign clearing, offering a +${realYield}% real yield cushion over CPI inflation (${cpiRate}% YoY). Money market liquidity remained balanced with CCIL TREPS overnight weighted average rate (WAR) printing at ${trepsRate}%. Domestic institutional inflows (DIIs) provided strong underlying liquidity support through ongoing mutual fund SIP commitments (~₹26,000+ Cr monthly run-rate).`;
+			const monthlySipCr = Number(multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ?? 26425);
+			brief.marketSnapshot = `Indian equity benchmarks traded with ${nifty.changePercent >= 0 ? "positive" : "defensive"} momentum today. Frontline index Nifty 50 ${niftyDir} ${niftyPts}, while the 30-share BSE Sensex consolidated, ${sensexDir} ${sensexPts}.${bankStr} The benchmark 10-year Indian Government Bond (G-Sec) yield traded at ${gsecRate}%, backed by CCIL sovereign clearing, offering a ${realYield >= 0 ? "+" : ""}${realYield}% real yield cushion over CPI inflation (${cpiRate}% YoY). Money market liquidity remained balanced with CCIL TREPS overnight weighted average rate (WAR) printing at ${trepsRate}%. Domestic institutional inflows (DIIs) provided strong underlying liquidity support through ongoing mutual fund SIP commitments (₹${monthlySipCr.toLocaleString("en-IN")} Cr monthly run-rate).`;
 		}
 
 		// ── US: Dynamic narrative rewrite using live GoldenPricingEngine snapshot ──
@@ -754,8 +765,10 @@ export class KnowledgeHubService {
 			sources: brief.sources || sources,
 			meta: {
 				lastRefreshedAt: new Date().toISOString(),
-				engineVersion: "market-brief-engine@3.0.0-zero-redis",
+				engineVersion: "market-brief-engine@3.1.0-ssot",
 				isDynamicFeed: true,
+				dataMode: goldenSnapshot?.dataMode || (isNseMarketHours ? "LIVE" : "EOD_SETTLED"),
+				settledAsOfDate,
 			},
 		};
 	}
@@ -1348,6 +1361,9 @@ export class KnowledgeHubService {
 		const gsecNum = Number(gsecYieldStr);
 		const realYieldStr = `${gsecNum - liveCpiNum >= 0 ? "+" : ""}${(gsecNum - liveCpiNum).toFixed(2)}%`;
 
+		const liveSipRunRateCr = Number(multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ?? 26425);
+		const liveSipStr = `₹${liveSipRunRateCr.toLocaleString("en-IN")} Cr`;
+
 		let marketSnapshot = isIndia
 			? `Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders. The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at ${gsecYieldStr}%, backed by CCIL sovereign clearing, offering ${realYieldStr} real yield over CPI (${liveCpiNum.toFixed(2)}%). CCIL TREPS overnight funding rate printed at ${trepsRateStr}%, reflecting balanced systemic money market liquidity. Brent crude traded at ${brentStr}${isElevatedB ? ", remaining elevated above India's $80 comfort threshold and keeping imported inflation risks active" : " in the domestic comfort band"}.`
 			: `US equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} momentum today. The S&P 500 Index stood at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), while the tech-heavy Nasdaq 100 traded at ${nasdaq.price.toLocaleString("en-US")} (${nasdaq.changePercent >= 0 ? "+" : ""}${nasdaq.changePercent}%), driven by hyperscaler AI datacenter capex and megacap earnings resilience. The Dow Jones Industrial Average consolidated at ${dow.price.toLocaleString("en-US")} (${dow.changePercent >= 0 ? "+" : ""}${dow.changePercent}%). In fixed income, the benchmark 10-year US Treasury yield stood at ${us10Y}%, maintaining an upward term spread over the 2-Year Treasury (${us2Y}%). The USD/INR conversion rate hovered at ₹${usdInr}, providing strong wealth preservation and currency translation tailwinds for Indian investors allocating overseas via RBI LRS.`;
@@ -1368,7 +1384,7 @@ export class KnowledgeHubService {
 						const sensexPts = `${Math.abs(sensex.netChange).toFixed(1)} pts (${sensex.percentChange >= 0 ? "+" : ""}${sensex.percentChange.toFixed(2)}%) to ${sensex.price.toLocaleString("en-IN")}`;
 						const bankStr = bankNifty ? ` Nifty Bank traded at ${bankNifty.price.toLocaleString("en-IN")} (${bankNifty.percentChange >= 0 ? "+" : ""}${bankNifty.percentChange.toFixed(2)}%).` : "";
 
-						marketSnapshot = `Indian equity benchmarks traded with ${nifty.netChange >= 0 ? "positive" : "defensive"} momentum today. Frontline index Nifty 50 ${niftyDir} ${niftyPts}, while the 30-share BSE Sensex consolidated, ${sensexDir} ${sensexPts}.${bankStr} The benchmark 10-year Indian Government Bond (G-Sec) yield hovered near ${gsecYieldStr}%, backed by CCIL sovereign clearing, offering resilient real yield spreads (${realYieldStr} over CPI). CCIL TREPS overnight weighted average rate printed at ${trepsRateStr}%, signaling comfortable money market liquidity. Brent crude traded at ${brentStr}, anchoring imported inflation expectations. Domestic institutional inflows (DIIs) provided strong underlying liquidity support through ongoing mutual fund SIP commitments (~₹26,000+ Cr monthly run-rate).`;
+						marketSnapshot = `Indian equity benchmarks traded with ${nifty.netChange >= 0 ? "positive" : "defensive"} momentum today. Frontline index Nifty 50 ${niftyDir} ${niftyPts}, while the 30-share BSE Sensex consolidated, ${sensexDir} ${sensexPts}.${bankStr} The benchmark 10-year Indian Government Bond (G-Sec) yield hovered near ${gsecYieldStr}%, backed by CCIL sovereign clearing, offering resilient real yield spreads (${realYieldStr} over CPI). CCIL TREPS overnight weighted average rate printed at ${trepsRateStr}%, signaling comfortable money market liquidity. Brent crude traded at ${brentStr}, anchoring imported inflation expectations. Domestic institutional inflows (DIIs) provided strong underlying liquidity support through ongoing mutual fund SIP commitments (${liveSipStr} monthly run-rate).`;
 					}
 				}
 			} catch (idxErr: any) {
@@ -1381,7 +1397,7 @@ export class KnowledgeHubService {
 				isElevatedB
 					? `Brent crude traded firm at ${brentStr}, staying above India's $80 comfort threshold and elevating imported inflation and CAD risks. MCX Gold printed at ${goldStr} on sustained safe-haven demand.`
 					: `Brent crude consolidated at ${brentStr} within India's comfort threshold (<$80), reducing CAD and imported inflation risks. MCX Gold traded firm on steady consumer and central bank demand.`
-			}\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (~₹26,000+ Cr monthly run-rate), absorbing foreign portfolio outflows.\n4. Global & US Market Radar: S&P 500 traded at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), Nasdaq 100 at ${nasdaq.price.toLocaleString("en-US")}, and USD/INR held steady at ₹${usdInr}.`
+			}\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (${liveSipStr} monthly run-rate), absorbing foreign portfolio outflows.\n4. Global & US Market Radar: S&P 500 traded at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), Nasdaq 100 at ${nasdaq.price.toLocaleString("en-US")}, and USD/INR held steady at ₹${usdInr}.`
 			: `1. Equity Benchmarks & AI Tech Momentum: S&P 500 (${sp500.price.toLocaleString("en-US")}) and Nasdaq 100 (${nasdaq.price.toLocaleString("en-US")}) supported by cloud hyperscaler enterprise AI demand and resilient corporate balance sheets.\n2. Treasury Yields & FOMC Stance: US 10-Year Treasury yield traded orderly near ${us10Y}%, maintaining a normal term premium over 2-year notes (${us2Y}%).\n3. Currency & Cross-Border LRS Dynamics: USD/INR reference rate at ₹${usdInr}, delivering continuous dollar purchasing-power resilience for overseas-diversified portfolios.`;
 
 		const keyRisks = isIndia
@@ -1664,7 +1680,32 @@ export class KnowledgeHubService {
 					}
 				}
 
-				// 2. Automatically generate and publish today's brief so it is never missing
+				// 1b. During off-market / weekend / holiday hours, serve the latest settled trading day's published DB brief BEFORE regenerating
+				const isIndiaMarketOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+				if (!result && (region !== "india" || !isIndiaMarketOpen)) {
+					const settledDate = region === "india" ? marketHolidayService.getLatestSettledTradingDate("NSE") : today;
+					const settledBriefs = await db
+						.select()
+						.from(marketBriefs)
+						.where(
+							and(
+								eq(marketBriefs.region, region),
+								eq(marketBriefs.status, "published"),
+							),
+						)
+						.orderBy(desc(marketBriefs.date), desc(marketBriefs.version))
+						.limit(1);
+
+					if (settledBriefs.length > 0 && settledBriefs[0]) {
+						const formatted = await this.formatBriefForClient(settledBriefs[0]);
+						if (formatted && formatted.marketSnapshot) {
+							console.info(`[KnowledgeHubService] Off-market (${settledDate}) — serving DB settled brief (${settledBriefs[0].date}) for ${region}`);
+							result = formatted;
+						}
+					}
+				}
+
+				// 2. Automatically generate and publish today's brief if DB has no valid settled brief yet
 				if (!result) {
 					const generated = await this.generateAndPublishDailyBrief(region, today);
 					if (generated && generated.marketSnapshot) {
@@ -1737,15 +1778,13 @@ export class KnowledgeHubService {
 			result = fallback;
 		}
 
-		// Cache in Redis (30s during market hours, 1800s off-market)
+		// Cache in Redis (30s during NSE trading hours, 1800s off-market/holiday)
 		if (result && result.marketSnapshot) {
 			try {
 				const { getSharedRedis } = await import("../utils/redis-client");
 				const redis = await getSharedRedis();
 				if (redis?.isOpen) {
-					const nowDay = new Date().getUTCDay();
-					const nowMin = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
-					const isMarketHours = nowDay >= 1 && nowDay <= 5 && nowMin >= 225 && nowMin <= 600;
+					const isMarketHours = marketHolidayService.getMarketStatus("NSE").isOpen;
 					const ttl = isMarketHours ? 30 : 1800;
 					await redis.setEx(cacheKey, ttl, JSON.stringify(result));
 				}
@@ -1775,7 +1814,31 @@ export class KnowledgeHubService {
 	 * re-generate today's brief from live feeds, and return the fresh brief.
 	 */
 	async purgeBriefCache(region: string = "india") {
-		// 1. Purge snapshot store
+		// 1. Purge Golden Pricing Engine, FRED, GMTE, GMIE, and MarketBrief snapshot caches
+		try {
+			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
+			goldenPricingEngine.purgeBriefSnapshotCache();
+		} catch {
+			/* non-fatal */
+		}
+		try {
+			const { fredCommodityService } = await import("./fred-commodity-service");
+			fredCommodityService.clearCache();
+		} catch {
+			/* non-fatal */
+		}
+		try {
+			const { globalMacroTransmissionService } = await import("./macro/global-macro-transmission-service");
+			await globalMacroTransmissionService.purgeCache();
+		} catch {
+			/* non-fatal */
+		}
+		try {
+			const { globalMarketIntelligenceEngine } = await import("./macro/global-market-intelligence-engine");
+			globalMarketIntelligenceEngine.purgeCache();
+		} catch {
+			/* non-fatal */
+		}
 		try {
 			const { inProcessMarketSnapshotStore } = await import("./market-brief-engine");
 			await inProcessMarketSnapshotStore.purge(region);

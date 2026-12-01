@@ -90,18 +90,30 @@ export interface GlobalMacroReport {
 		dxyBand?: string;
 		fiiDiiFlowSentiment: string;
 		giftNiftyBias: string;
+		gsec10YYield?: number;
+		us10YTreasury?: number;
+		indiaCpi?: number;
+		realYield10Y?: number;
+		monthlyMfSipRunRateCr?: number;
+		fiiNetCr?: number;
+		diiNetCr?: number;
+		brentSource?: string;
+		fxSource?: string;
 	};
 	disclaimers: string[];
 	meta: {
 		engine_version: string;
 		calculation_timestamp: string;
 		cached: boolean;
+		dataMode?: "LIVE" | "EOD_SETTLED";
+		asOfDate?: string;
 	};
 }
 
-const ENGINE_VERSION = "GMTE-v1.0.0";
+const ENGINE_VERSION = "GMTE-v1.1.0";
 const CACHE_KEY = "macro:global_transmission:composite:v1";
-const CACHE_TTL_SECONDS = 900; // 15 minutes
+const CACHE_TTL_MARKET_OPEN_SECONDS = 120; // 2 minutes during live session
+const CACHE_TTL_OFF_MARKET_SECONDS = 1800; // 30 minutes when serving settled DB EOD
 
 export class GlobalMacroTransmissionService {
 	private static instance: GlobalMacroTransmissionService;
@@ -115,12 +127,27 @@ export class GlobalMacroTransmissionService {
 	}
 
 	/**
+	 * Clears the cached Global Macro Transmission report (Redis).
+	 */
+	public async purgeCache(dateStr?: string): Promise<void> {
+		try {
+			await distributedCache.del(CACHE_KEY);
+			if (dateStr) {
+				await distributedCache.del(`${CACHE_KEY}:${dateStr}`);
+			}
+		} catch {
+			// Non-fatal
+		}
+	}
+
+	/**
 	 * Computes the unified Global Macro Transmission Composite Report across all 5 pillars.
-	 * Supports optional dateStr for audit-safe historical day-end reconstruction.
+	 * Enforces Live Feed during open market hours and settled DB EOD from PostgreSQL during off-market hours.
 	 */
 	public async getGlobalMacroReport(forceRefresh = false, dateStr?: string): Promise<GlobalMacroReport> {
 		const t0 = Date.now();
-		const isHistorical = Boolean(dateStr && dateStr !== new Date().toISOString().split("T")[0]);
+		const todayIso = new Date().toISOString().split("T")[0];
+		const isHistorical = Boolean(dateStr && dateStr !== todayIso);
 		const cacheKey = isHistorical ? `${CACHE_KEY}:${dateStr}` : CACHE_KEY;
 
 		// Check cache first unless forced refresh is requested
@@ -138,38 +165,81 @@ export class GlobalMacroTransmissionService {
 			}
 		}
 
-		// ── Step 1: Ingestion of Underlying Feeds & Golden Pricing Snapshot ──
+		// Determine market hours status via official exchange holiday calendar
+		let nseOpen = true;
+		let settledDate = todayIso;
+		try {
+			const { marketHolidayService } = await import("../market-holiday-service");
+			nseOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+			settledDate = nseOpen ? todayIso : marketHolidayService.getLatestSettledTradingDate("NSE");
+		} catch {
+			// Default to conservative today
+		}
+
+		// ── Step 1: Load PostgreSQL golden_prices EOD (for historical OR off-market DB EOD anchor) ──
+		let dbPrices: Record<string, number> = {};
+		let dbAsOfDate = settledDate;
+		try {
+			const { db } = await import("../../db");
+			const { sql } = await import("drizzle-orm");
+			const targetIsins = [
+				"FX_USDINR", "FX_USD_INR", "COMM_BRENT", "ICE_BRENT_USD",
+				"FX_DXY", "DXY_INDEX", "YIELD_IN_10Y", "YIELD_US_10Y",
+				"MACRO_IN_CPI", "MACRO_INDIA_CPI", "IDX_GIFT_NIFTY", "IDX_NIFTY_50", "IDX_NASDAQ",
+			];
+			const dbRows = isHistorical && dateStr
+				? await db.execute(sql`
+					SELECT isin, price, price_date FROM golden_prices
+					WHERE price_date <= ${dateStr}::date
+					  AND isin = ANY(${sql.raw(`ARRAY[${targetIsins.map((i) => `'${i}'`).join(",")}]`)})
+					ORDER BY price_date DESC, updated_at DESC
+				`)
+				: await db.execute(sql`
+					SELECT isin, price, price_date FROM golden_prices
+					WHERE isin = ANY(${sql.raw(`ARRAY[${targetIsins.map((i) => `'${i}'`).join(",")}]`)})
+					ORDER BY price_date DESC, updated_at DESC
+				`);
+
+			for (const r of (dbRows.rows as any[])) {
+				if (dbPrices[r.isin] === undefined && r.price !== null) {
+					const parsed = Number(r.price);
+					if (!Number.isNaN(parsed) && parsed !== 0) {
+						dbPrices[r.isin] = parsed;
+						if (r.isin === "YIELD_IN_10Y" && r.price_date) {
+							dbAsOfDate = String(r.price_date).slice(0, 10);
+						}
+					}
+				}
+			}
+		} catch (dbErr: any) {
+			logger.warn("[GlobalMacroTransmissionService] DB golden_prices EOD lookup warning:", { error: dbErr?.message });
+		}
+
+		// ── Step 1b: Ingestion of Underlying SSOT Golden Pricing Snapshot & Supporting Feeds ──
 		let goldenSnapshot: any = null;
 		try {
 			const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
-			goldenSnapshot = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot("india");
+			goldenSnapshot = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot("india", forceRefresh && nseOpen);
 		} catch (gErr: any) {
 			logger.warn("[GlobalMacroTransmissionService] GoldenPricing snapshot fallback:", { error: gErr?.message });
 		}
 
-		// Historical audit-safe price reconstruction from PostgreSQL golden_prices if dateStr is specified
-		let historicalPrices: Record<string, number> = {};
-		if (isHistorical && dateStr) {
-			try {
-				const { db } = await import("../../db");
-				const { sql } = await import("drizzle-orm");
-				const histRows = await db.execute(sql`
-					SELECT isin, price FROM golden_prices
-					WHERE price_date = ${dateStr}::date
-				`);
-				for (const r of (histRows.rows as any[])) {
-					historicalPrices[r.isin] = Number(r.price);
-				}
-			} catch (dbErr: any) {
-				logger.warn("[GlobalMacroTransmissionService] Historical golden_prices lookup warning:", { error: dbErr?.message });
-			}
-		}
-
-		const [commodityRes, ccilRes, fiiRes, exchangeRates] = await Promise.allSettled([
+		const [commodityRes, ccilRes, fiiRes, multiRes, exchangeRates] = await Promise.allSettled([
 			commodityMarketService.getCommodityBenchmarks(),
 			ccilMarketService.getSovereignBenchmarks(),
-			indianApiService.getLatestFIIDII(),
-			this.currencyService.fetchExchangeRates("USD").catch(() => ({ INR: 94.8606 })),
+			(async () => {
+				const { fiiFlowService } = await import("./fii-flow-service");
+				if (nseOpen) {
+					const live = await fiiFlowService.getLatestFlow();
+					if (live) return live;
+				}
+				return await fiiFlowService.getLatestFromDb();
+			})(),
+			(async () => {
+				const { multiExchangeMarketService } = await import("../multi-exchange-market-service");
+				return await multiExchangeMarketService.getMultiExchangeSnapshot();
+			})(),
+			this.currencyService.fetchExchangeRates("USD").catch(() => null),
 		]);
 
 		const commodityData: CommodityMarketSnapshot | undefined =
@@ -182,30 +252,33 @@ export class GlobalMacroTransmissionService {
 				? ccilRes.value.data
 				: undefined;
 
-		const fiiData =
-			fiiRes.status === "fulfilled" && fiiRes.value.success
-				? fiiRes.value.data
-				: { fii: { buy: 0, sell: 0, net: 0 }, dii: { buy: 0, sell: 0, net: 0 } };
+		const fiiSummary = fiiRes.status === "fulfilled" ? fiiRes.value : null;
+		const multiSnap =
+			multiRes.status === "fulfilled" && multiRes.value?.success ? multiRes.value.data : undefined;
 
-		// Authoritative Anchor: CCIL FX-CLEAR & FBIL reference rate (94.8606 benchmark)
+		// Authoritative FX Anchor: GPE SSOT (live or DB EOD) -> DB EOD -> CCIL/FBIL -> CurrencyService
 		const rawUsdInr =
-			historicalPrices["FX_USD_INR"] ??
+			(isHistorical ? dbPrices["FX_USDINR"] ?? dbPrices["FX_USD_INR"] : undefined) ??
 			goldenSnapshot?.currencies?.usdInr ??
+			dbPrices["FX_USDINR"] ??
+			dbPrices["FX_USD_INR"] ??
+			ccilData?.forexSpot?.usdInr ??
 			(exchangeRates.status === "fulfilled" && exchangeRates.value?.INR
 				? Number(exchangeRates.value.INR)
-				: 94.8606);
-		const usdInr = rawUsdInr >= 70.0 && rawUsdInr <= 110.0 ? rawUsdInr : 94.8606;
+				: 92.32);
+		const usdInr = rawUsdInr >= 70.0 && rawUsdInr <= 110.0 ? rawUsdInr : 92.32;
 
 		// ── Step 2: Pillar 1 — Energy & Commodities Transmission (Weight: 25%) ──
-		// Authoritative Anchor: GPE Brent Crude CFD price matching Golden Pricing Engine
+		// SSOT Alignment: Always match GoldenPricingEngine / CommodityMarketService Brent CFD
 		const brentPrice =
-			historicalPrices["COMM_BRENT"] ??
-			historicalPrices["ICE_BRENT_USD"] ??
+			(isHistorical ? dbPrices["COMM_BRENT"] ?? dbPrices["ICE_BRENT_USD"] : undefined) ??
 			goldenSnapshot?.commodities?.brentCrude?.cfdPriceUsd ??
 			goldenSnapshot?.commodities?.brentCrudeUsd ??
 			commodityData?.crudeOilBreakevenStatus?.brentUsd ??
 			commodityData?.commodities.find((c) => c.id === "CRUDE_OIL")?.cmxPrice ??
-			74.50;
+			dbPrices["COMM_BRENT"] ??
+			dbPrices["ICE_BRENT_USD"] ??
+			82.50;
 
 		let pillar1Score = 75;
 		let p1Status: PillarScore["status"] = "FAVORABLE";
@@ -221,7 +294,7 @@ export class GlobalMacroTransmissionService {
 		}
 
 		const copperTrend = commodityData?.commodities.find((c) => c.id === "COPPER")?.trend || "Neutral";
-		const p1Details = `Brent crude at $${brentPrice.toFixed(1)}/bbl (${brentPrice <= 80 ? "inside" : "above"} India $80 comfort threshold). Dr. Copper trend: ${copperTrend}.`;
+		const p1Details = `Brent crude at $${brentPrice.toFixed(2)}/bbl (${brentPrice <= 80 ? "inside" : "above"} India $80 comfort threshold). Dr. Copper trend: ${copperTrend}.`;
 
 		const pillar1: PillarScore = {
 			pillarId: "P1_ENERGY_COMMODITIES",
@@ -230,23 +303,23 @@ export class GlobalMacroTransmissionService {
 			weight: 0.25,
 			status: p1Status,
 			keyMetric: "Brent Crude (USD/bbl)",
-			observedValue: `$${brentPrice.toFixed(1)}/bbl`,
+			observedValue: `$${brentPrice.toFixed(2)}/bbl`,
 			benchmarkThreshold: "< $80.0/bbl Comfort Band",
 			details: p1Details,
 		};
 
 		// ── Step 3: Pillar 2 — Currency & Dollar Index Transmission (Weight: 20%) ──
-		let dxyPrice = 104.25;
-		let dxyBand = "neutral";
-		try {
-			const { dollarIndexService } = await import("./dollar-index-service");
-			const dxySnap = await dollarIndexService.getDollarIndexSnapshot(forceRefresh);
-			dxyPrice = historicalPrices["FX_DXY"] ?? historicalPrices["DXY_INDEX"] ?? goldenSnapshot?.currencies?.dxy ?? dxySnap.price;
-			dxyBand = dxySnap.regime.band;
-		} catch (dErr: any) {
-			logger.warn("[GlobalMacroTransmissionService] DollarIndex snapshot fallback:", { error: dErr?.message });
-			dxyPrice = historicalPrices["FX_DXY"] ?? historicalPrices["DXY_INDEX"] ?? goldenSnapshot?.currencies?.dxy ?? (usdInr > 87.0 ? 104.5 : usdInr > 86.0 ? 103.2 : 101.8);
-			dxyBand = dxyPrice > 105.0 ? "strong" : dxyPrice > 98.0 ? "neutral" : "weak";
+		let dxyPrice = goldenSnapshot?.currencies?.dxy ?? dbPrices["FX_DXY"] ?? dbPrices["DXY_INDEX"] ?? 104.25;
+		let dxyBand = dxyPrice > 105.0 ? "strong" : dxyPrice > 98.0 ? "neutral" : "weak";
+		if (!isHistorical) {
+			try {
+				const { dollarIndexService } = await import("./dollar-index-service");
+				const dxySnap = await dollarIndexService.getDollarIndexSnapshot(forceRefresh);
+				dxyPrice = goldenSnapshot?.currencies?.dxy ?? dxySnap.price ?? dxyPrice;
+				dxyBand = dxySnap.regime.band;
+			} catch (dErr: any) {
+				logger.warn("[GlobalMacroTransmissionService] DollarIndex snapshot fallback:", { error: dErr?.message });
+			}
 		}
 
 		let pillar2Score = 70;
@@ -274,19 +347,21 @@ export class GlobalMacroTransmissionService {
 			keyMetric: "DXY Index & USD/INR",
 			observedValue: `DXY ${dxyPrice.toFixed(2)} | ₹${usdInr.toFixed(2)}`,
 			benchmarkThreshold: "DXY < 104.0 (Orderly FX)",
-			details: `US Dollar Index (DXY) trading at ${dxyPrice.toFixed(2)} (${dxyBand.toUpperCase()} regime). USD/INR at ₹${usdInr.toFixed(2)} (FBIL reference rate). ${dxyPrice <= 104.0 ? "Orderly dollar dynamics support stable foreign capital allocations." : "Elevated dollar index exerts depreciation pressure on emerging market currencies."}`,
+			details: `US Dollar Index (DXY) trading at ${dxyPrice.toFixed(2)} (${dxyBand.toUpperCase()} regime). USD/INR at ₹${usdInr.toFixed(2)} (CCIL / FBIL reference rate). ${dxyPrice <= 104.0 ? "Orderly dollar dynamics support stable foreign capital allocations." : "Elevated dollar index exerts depreciation pressure on emerging market currencies."}`,
 		};
 
 		// ── Step 4: Pillar 3 — Sovereign Yield Spread & Carry Buffer (Weight: 20%) ──
 		const gsecYield =
-			historicalPrices["YIELD_IN_10Y"] ??
+			(isHistorical ? dbPrices["YIELD_IN_10Y"] : undefined) ??
 			goldenSnapshot?.fixedIncome?.gsec10YYield ??
 			ccilData?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent ??
+			dbPrices["YIELD_IN_10Y"] ??
 			6.79;
 		const us10YBenchmark =
-			historicalPrices["YIELD_US_10Y"] ??
+			(isHistorical ? dbPrices["YIELD_US_10Y"] : undefined) ??
 			goldenSnapshot?.fixedIncome?.us10YTreasury ??
-			4.58; // Standard US Treasury baseline
+			dbPrices["YIELD_US_10Y"] ??
+			4.42;
 		const spreadBps = Math.round((gsecYield - us10YBenchmark) * 100);
 
 		let pillar3Score = 75;
@@ -304,9 +379,10 @@ export class GlobalMacroTransmissionService {
 
 		// Real Yield over Domestic CPI: Nominal 10Y G-Sec Yield minus Domestic CPI Inflation Rate
 		const indiaCpi =
-			historicalPrices["MACRO_IN_CPI"] ??
-			historicalPrices["MACRO_INDIA_CPI"] ??
+			(isHistorical ? dbPrices["MACRO_IN_CPI"] ?? dbPrices["MACRO_INDIA_CPI"] : undefined) ??
 			goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ??
+			dbPrices["MACRO_IN_CPI"] ??
+			dbPrices["MACRO_INDIA_CPI"] ??
 			6.21;
 		const realYield10Y = Math.round((gsecYield - indiaCpi) * 100) / 100;
 		const pillar3: PillarScore = {
@@ -318,12 +394,13 @@ export class GlobalMacroTransmissionService {
 			keyMetric: "10Y Yield Spread",
 			observedValue: `+${spreadBps} bps (G-Sec ${gsecYield.toFixed(2)}% vs UST ${us10YBenchmark.toFixed(2)}%)`,
 			benchmarkThreshold: "> +250 bps Carry Buffer",
-			details: `Sovereign spread of +${spreadBps} bps provides robust buffer against capital flight. Real yield of +${realYield10Y.toFixed(2)}% over CPI provides attractive bond ballast.`,
+			details: `Sovereign spread of ${spreadBps >= 0 ? "+" : ""}${spreadBps} bps provides buffer against capital flight. Real yield of ${realYield10Y >= 0 ? "+" : ""}${realYield10Y.toFixed(2)}% over CPI (${indiaCpi.toFixed(2)}%) anchors domestic bond ballast.`,
 		};
 
 		// ── Step 5: Pillar 4 — Institutional Liquidity Transmission (Weight: 20%) ──
-		const fiiNetCr = Number(fiiData?.fii?.net || 0);
-		const diiNetCr = Number(fiiData?.dii?.net || 0);
+		const fiiNetCr = Number(fiiSummary?.fiiNetCr ?? multiSnap?.institutionalFlows?.fiiNetInflowCr ?? 0);
+		const diiNetCr = Number(fiiSummary?.diiNetCr ?? multiSnap?.institutionalFlows?.diiNetInflowCr ?? 0);
+		const monthlyMfSipRunRateCr = Number(multiSnap?.institutionalFlows?.monthlyMfSipRunRateCr ?? 26425);
 		let pillar4Score = 70;
 		let p4Status: PillarScore["status"] = "NEUTRAL";
 
@@ -349,14 +426,44 @@ export class GlobalMacroTransmissionService {
 			benchmarkThreshold: "DII SIP Absorption >= 1.0x FII Outflow",
 			details:
 				fiiNetCr >= 0
-					? "Foreign Institutional Investors (FIIs) are net buyers, providing direct tailwind to frontline large caps."
-					: `Domestic mutual funds (~₹26,000+ Cr monthly SIPs) absorb foreign selling with net DII buying of ₹${diiNetCr.toLocaleString("en-IN")} Cr.`,
+					? `Foreign Institutional Investors (FIIs) are net buyers (+₹${fiiNetCr.toLocaleString("en-IN")} Cr), reinforced by DII flows (₹${diiNetCr.toLocaleString("en-IN")} Cr) and ₹${monthlyMfSipRunRateCr.toLocaleString("en-IN")} Cr monthly MF SIP inflows.`
+					: `Domestic mutual funds (₹${monthlyMfSipRunRateCr.toLocaleString("en-IN")} Cr/mo SIP run-rate) absorb foreign selling with net DII buying of ₹${diiNetCr.toLocaleString("en-IN")} Cr.`,
 		};
 
 		// ── Step 6: Pillar 5 — Global Equity Cues & GIFT Nifty Momentum (Weight: 15%) ──
-		let pillar5Score = 72;
-		let p5Status: PillarScore["status"] = "FAVORABLE";
-		const p5Details = "GIFT Nifty indicative trading signals positive-to-stable morning opening momentum. Global index correlation remains within historical beta boundaries.";
+		const giftChangePct = Number(
+			multiSnap?.giftNifty?.percentChange ??
+				goldenSnapshot?.indices?.indian?.find((i: any) => i.symbol === "GIFTNIFTY")?.changePercent ??
+				0,
+		);
+		const nasdaqChangePct = Number(
+			goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX")?.changePercent ?? 0,
+		);
+		const compositeCuePct = giftChangePct * 0.7 + nasdaqChangePct * 0.3;
+
+		let pillar5Score = 65;
+		let p5Status: PillarScore["status"] = "NEUTRAL";
+		let giftNiftyBiasLabel = `Flat (${giftChangePct >= 0 ? "+" : ""}${giftChangePct.toFixed(2)}%)`;
+
+		if (compositeCuePct >= 0.35) {
+			pillar5Score = Math.min(95, Math.round(74 + compositeCuePct * 15));
+			p5Status = "FAVORABLE";
+			giftNiftyBiasLabel = `Positive (${giftChangePct >= 0 ? "+" : ""}${giftChangePct.toFixed(2)}%)`;
+		} else if (compositeCuePct >= -0.25) {
+			pillar5Score = 66;
+			p5Status = "NEUTRAL";
+			giftNiftyBiasLabel = `Rangebound (${giftChangePct >= 0 ? "+" : ""}${giftChangePct.toFixed(2)}%)`;
+		} else if (compositeCuePct >= -0.8) {
+			pillar5Score = 48;
+			p5Status = "CAUTION";
+			giftNiftyBiasLabel = `Mildly Soft (${giftChangePct.toFixed(2)}%)`;
+		} else {
+			pillar5Score = Math.max(25, Math.round(40 + compositeCuePct * 10));
+			p5Status = "UNFAVORABLE";
+			giftNiftyBiasLabel = `Risk-Off (${giftChangePct.toFixed(2)}%)`;
+		}
+
+		const p5Details = `GIFT Nifty ${giftNiftyBiasLabel} paired with Nasdaq 100 overnight move (${nasdaqChangePct >= 0 ? "+" : ""}${nasdaqChangePct.toFixed(2)}%). Composite opening momentum reflects settled global beta transmission.`;
 
 		const pillar5: PillarScore = {
 			pillarId: "P5_GLOBAL_CUES",
@@ -364,8 +471,8 @@ export class GlobalMacroTransmissionService {
 			score: pillar5Score,
 			weight: 0.15,
 			status: p5Status,
-			keyMetric: "GIFT Nifty Opening Bias",
-			observedValue: "Firm Positive (+0.25% to +0.40%)",
+			keyMetric: "GIFT Nifty & Nasdaq Cues",
+			observedValue: giftNiftyBiasLabel,
 			benchmarkThreshold: "GIFT Nifty Gap < ±1.0%",
 			details: p5Details,
 		};
@@ -458,10 +565,19 @@ export class GlobalMacroTransmissionService {
 				dxyIndex: dxyPrice,
 				dxyBand,
 				fiiDiiFlowSentiment: fiiNetCr >= 0 ? "FII Net Buyer" : "DII SIP Absorption Active",
-				giftNiftyBias: "Positive (+0.25% to +0.40%)",
+				giftNiftyBias: giftNiftyBiasLabel,
+				gsec10YYield: gsecYield,
+				us10YTreasury: us10YBenchmark,
+				indiaCpi,
+				realYield10Y,
+				monthlyMfSipRunRateCr,
+				fiiNetCr,
+				diiNetCr,
+				brentSource: goldenSnapshot?.provenance?.mcxSource || commodityData?.source || "GPE_SSOT",
+				fxSource: goldenSnapshot?.provenance?.fxSource || ccilData?.forexSpot?.platform || "CCIL_FX_CLEAR",
 			},
 			disclaimers: [
-				"Global Macro Transmission Engine (GMTE-v1.0.0) is an automated decision support system.",
+				"Global Macro Transmission Engine (GMTE-v1.1.0) is an automated decision support system.",
 				"Macro factor sensitivities are statistical and historical; they do not constitute guaranteed returns or autonomous trading mandates.",
 				"SEBI (Investment Advisers) Regulations, 2013: All asset allocation recommendations must be confirmed by a licensed RIA/CA.",
 			],
@@ -469,12 +585,15 @@ export class GlobalMacroTransmissionService {
 				engine_version: ENGINE_VERSION,
 				calculation_timestamp: new Date().toISOString(),
 				cached: false,
+				dataMode: !isHistorical && nseOpen ? "LIVE" : "EOD_SETTLED",
+				asOfDate: isHistorical ? dateStr : goldenSnapshot?.settledAsOfDate || dbAsOfDate || settledDate,
 			},
 		};
 
-		// Write to distributed cache
+		// Write to distributed cache with market-hours-aware TTL
 		try {
-			await distributedCache.setJson(CACHE_KEY, report, CACHE_TTL_SECONDS);
+			const ttl = !isHistorical && nseOpen ? CACHE_TTL_MARKET_OPEN_SECONDS : CACHE_TTL_OFF_MARKET_SECONDS;
+			await distributedCache.setJson(cacheKey, report, ttl);
 		} catch {
 			// Cache write notice
 		}

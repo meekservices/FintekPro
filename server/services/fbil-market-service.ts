@@ -135,6 +135,32 @@ export class FbilMarketService {
 			}
 		}
 
+		let isNseOpen = false;
+		try {
+			const { marketHolidayService } = await import("./market-holiday-service");
+			isNseOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+		} catch {
+			isNseOpen = false;
+		}
+
+		// When market is closed and not forced, check DB EOD first to avoid hitting live endpoints
+		if (!forceRefresh && !isNseOpen) {
+			const dbEod = await this.getLatestEodFromDb();
+			if (dbEod) {
+				await distributedCache.setJson(CACHE_KEY, dbEod, CACHE_TTL_SECONDS);
+				return {
+					success: true,
+					data: dbEod,
+					meta: {
+						timestamp,
+						version: ENGINE_VERSION,
+						source: dbEod.source,
+						cached: false,
+					},
+				};
+			}
+		}
+
 		// Live fetch
 		try {
 			const live = await this.fetchLiveFbilRates();
@@ -159,6 +185,20 @@ export class FbilMarketService {
 			logger.warn(`[FbilMarketService] Live fetch error: ${liveErr?.message}`);
 		}
 
+		const dbFallback = await this.getLatestEodFromDb();
+		if (dbFallback) {
+			return {
+				success: true,
+				data: dbFallback,
+				meta: {
+					timestamp,
+					version: ENGINE_VERSION,
+					source: "GOLDEN_PRICES_EOD",
+					cached: false,
+				},
+			};
+		}
+
 		const today = new Date().toISOString().split("T")[0];
 		const fallback: FbilBenchmarkData = {
 			...BASELINE_FBIL_DATA,
@@ -176,6 +216,66 @@ export class FbilMarketService {
 				cached: false,
 			},
 		};
+	}
+
+	/**
+	 * Reads the latest settled FBIL/CCIL benchmark row set from golden_prices PostgreSQL table.
+	 */
+	private async getLatestEodFromDb(): Promise<FbilBenchmarkData | null> {
+		try {
+			const { db } = await import("../db");
+			const { sql } = await import("drizzle-orm");
+			const isins = [
+				"FX_USDINR", "FX_USD_INR", "FX_EURINR", "FX_EUR_INR",
+				"FX_GBPINR", "FX_GBP_INR", "YIELD_IN_10Y", "YIELD_IN_5Y",
+				"RATE_TREPS_WAR", "RATE_FBIL_MIBOR", "RATE_FBIL_MIBOR_14D",
+				"RATE_FBIL_MIBOR_1M", "RATE_FBIL_MIBOR_3M", "MACRO_IN_CPI", "MACRO_INDIA_CPI",
+			];
+			const rows = await db.execute(sql`
+				SELECT isin, price, change_percent, price_date
+				FROM golden_prices
+				WHERE isin = ANY(${sql.raw(`ARRAY[${isins.map((i) => `'${i}'`).join(",")}]`)})
+				ORDER BY price_date DESC, updated_at DESC
+			`);
+			if (!rows.rows || rows.rows.length < 2) return null;
+
+			const map = new Map<string, any>();
+			for (const r of rows.rows as any[]) {
+				if (!map.has(r.isin)) map.set(r.isin, r);
+			}
+			const usdRow = map.get("FX_USDINR") || map.get("FX_USD_INR");
+			const gsecRow = map.get("YIELD_IN_10Y");
+			if (!usdRow?.price && !gsecRow?.price) return null;
+
+			const eodDate = String(usdRow?.price_date || gsecRow?.price_date || new Date().toISOString().split("T")[0]).slice(0, 10);
+			const gsec10 = gsecRow?.price ? Number(gsecRow.price) : BASELINE_FBIL_DATA.gsec10YYield;
+			const cpi = Number((map.get("MACRO_IN_CPI") || map.get("MACRO_INDIA_CPI"))?.price ?? 6.21);
+			const usdInr = usdRow?.price ? Number(Number(usdRow.price).toFixed(4)) : BASELINE_FBIL_DATA.usdInr;
+
+			return {
+				...BASELINE_FBIL_DATA,
+				usdInr,
+				usdInrChangePercent: usdRow?.change_percent ? Number(usdRow.change_percent) : 0,
+				usdInrFixingDate: eodDate,
+				eurInr: Number((map.get("FX_EURINR") || map.get("FX_EUR_INR"))?.price ?? BASELINE_FBIL_DATA.eurInr),
+				gbpInr: Number((map.get("FX_GBPINR") || map.get("FX_GBP_INR"))?.price ?? BASELINE_FBIL_DATA.gbpInr),
+				gsec10YYield: gsec10,
+				gsec5YYield: map.get("YIELD_IN_5Y")?.price ? Number(map.get("YIELD_IN_5Y").price) : Number((gsec10 - 0.07).toFixed(2)),
+				trepsOvernightWAR: map.get("RATE_TREPS_WAR")?.price ? Number(map.get("RATE_TREPS_WAR").price) : BASELINE_FBIL_DATA.trepsOvernightWAR,
+				miborOvernight: map.get("RATE_FBIL_MIBOR")?.price ? Number(map.get("RATE_FBIL_MIBOR").price) : BASELINE_FBIL_DATA.miborOvernight,
+				mibor14D: map.get("RATE_FBIL_MIBOR_14D")?.price ? Number(map.get("RATE_FBIL_MIBOR_14D").price) : BASELINE_FBIL_DATA.mibor14D,
+				mibor1M: map.get("RATE_FBIL_MIBOR_1M")?.price ? Number(map.get("RATE_FBIL_MIBOR_1M").price) : BASELINE_FBIL_DATA.mibor1M,
+				mibor3M: map.get("RATE_FBIL_MIBOR_3M")?.price ? Number(map.get("RATE_FBIL_MIBOR_3M").price) : BASELINE_FBIL_DATA.mibor3M,
+				realYield10Y: Number((gsec10 - cpi).toFixed(2)),
+				cpiAssumed: cpi,
+				asOfDate: eodDate,
+				source: `FBIL & CCIL Settled EOD (${eodDate})`,
+				isLive: false,
+				status: "OFFICIAL_FIXING",
+			};
+		} catch {
+			return null;
+		}
 	}
 
 	/**

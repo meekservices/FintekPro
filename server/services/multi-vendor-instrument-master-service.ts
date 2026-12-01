@@ -129,25 +129,43 @@ export class MultiVendorInstrumentMasterService {
     instrumentType?: string;
   }): Promise<MultiVendorInstrumentProfile | null> {
     const isinClean = params.isin?.trim().toUpperCase();
-    const symbolClean = params.symbol?.trim().toUpperCase();
+    const rawSymbolClean = params.symbol?.trim().toUpperCase();
+    let symbolClean = rawSymbolClean;
     const amfiCode = params.amfiCode ? Number(params.amfiCode) : undefined;
 
     if (!isinClean && !symbolClean && !amfiCode) {
       return null;
     }
 
-    const cacheKey = `mv:${isinClean || ""}:${symbolClean || ""}:${amfiCode || ""}`;
+    // Normalize legacy corporate symbols (e.g. GUJGASLTD -> GUJENERGY + canonical ISIN)
+    let resolvedIsinHint = isinClean;
+    if (symbolClean) {
+      try {
+        const { resolveCanonicalEquityIdentity } = await import("./instrument-lifecycle-manager");
+        const canonical = resolveCanonicalEquityIdentity({ symbol: symbolClean, isin: resolvedIsinHint });
+        if (canonical) {
+          symbolClean = canonical.symbol;
+          if (!resolvedIsinHint && canonical.isin) {
+            resolvedIsinHint = canonical.isin;
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    const cacheKey = `mv:${resolvedIsinHint || ""}:${symbolClean || ""}:${amfiCode || ""}`;
     const cached = cacheGet(cacheKey);
     if (cached !== undefined) return cached;
 
     try {
       // 1. Query isin_registry first (canonical source)
       let isinRow: ISINRegistryRecord | undefined;
-      if (isinClean && isinClean.length >= 12) {
+      if (resolvedIsinHint && resolvedIsinHint.length >= 12) {
         const rows = await db
           .select()
           .from(isinRegistry)
-          .where(and(eq(isinRegistry.isin, isinClean), eq(isinRegistry.isActive, true)))
+          .where(and(eq(isinRegistry.isin, resolvedIsinHint), eq(isinRegistry.isActive, true)))
           .limit(1);
         isinRow = rows[0];
       } else if (amfiCode) {
@@ -168,14 +186,14 @@ export class MultiVendorInstrumentMasterService {
 
       // 2. Query financial_instruments_cache if not in isin_registry or to get live prices
       let cacheRow: FinancialInstrumentsCache | undefined;
-      if (!isinRow && (symbolClean || isinClean)) {
+      if (!isinRow && (symbolClean || resolvedIsinHint)) {
         const rows = await db
           .select()
           .from(financialInstrumentsCache)
           .where(
             or(
               symbolClean ? eq(financialInstrumentsCache.symbol, symbolClean) : undefined,
-              isinClean ? eq(financialInstrumentsCache.isin, isinClean) : undefined,
+              resolvedIsinHint ? eq(financialInstrumentsCache.isin, resolvedIsinHint) : undefined,
             ),
           )
           .limit(1);
@@ -184,15 +202,18 @@ export class MultiVendorInstrumentMasterService {
 
       // 3. Query canonical instrument_master if not in isin_registry or financial_instruments_cache
       let masterRow: any;
-      if (!isinRow && !cacheRow && (symbolClean || isinClean)) {
+      if (!isinRow && !cacheRow && (symbolClean || resolvedIsinHint)) {
         const { instrumentMaster } = await import("@shared/schema");
         const rows = await db
           .select()
           .from(instrumentMaster)
           .where(
-            or(
-              isinClean ? eq(instrumentMaster.isin, isinClean) : undefined,
-              symbolClean ? eq(instrumentMaster.symbol, symbolClean) : undefined,
+            and(
+              eq(instrumentMaster.isActive, true),
+              or(
+                resolvedIsinHint ? eq(instrumentMaster.isin, resolvedIsinHint) : undefined,
+                symbolClean ? eq(instrumentMaster.symbol, symbolClean) : undefined,
+              ),
             ),
           )
           .limit(1);
@@ -200,12 +221,13 @@ export class MultiVendorInstrumentMasterService {
       }
 
       if (!isinRow && !cacheRow && !masterRow) {
-        // Fallback: Synthesize deterministic profile if symbol exists
-        if (symbolClean) {
-          const profile = this.synthesizeDefaultProfile(symbolClean, params.instrumentType);
-          cacheSet(cacheKey, profile);
-          return profile;
-        }
+        // Zero synthetic vendor profiles: reject unverified / delisted / unknown symbols safely
+        logger.warn("[MultiVendorMaster] Unverified or inactive instrument rejected", {
+          event: "MULTI_VENDOR_UNVERIFIED_INSTRUMENT",
+          isin: resolvedIsinHint,
+          symbol: symbolClean,
+          amfiCode,
+        });
         cacheSet(cacheKey, null);
         return null;
       }
@@ -567,85 +589,6 @@ export class MultiVendorInstrumentMasterService {
         advisoryOnly: true,
         riskDisclaimer:
           "AI advisory operates strictly as a Decision Support System. Order placement and collateral pledging require explicit investor authorization or advisor approval.",
-      },
-      engine_version: this.ENGINE_VERSION,
-      calculation_timestamp: new Date().toISOString(),
-    };
-  }
-
-  private synthesizeDefaultProfile(
-    symbol: string,
-    instrumentType: string = "stock",
-  ): MultiVendorInstrumentProfile {
-    const isStock = !instrumentType.toLowerCase().includes("fund");
-    return {
-      symbol,
-      canonicalName: symbol,
-      instrumentType: isStock ? "stock" : "mutual_fund",
-      country: "IN",
-      currency: "INR",
-      primaryVendor: isStock ? "UPSTOX" : "IRIS",
-      supportedVendors: isStock ? ["UPSTOX", "SMALLCASE"] : ["IRIS", "AMFI", "BSE_STAR_MF"],
-      vendors: {
-        iris: {
-          supported: !isStock,
-          tradingEnabled: !isStock,
-          pricingEnabled: !isStock,
-          collateralLendingEnabled: !isStock,
-        },
-        upstox: {
-          supported: isStock,
-          vendorIdentifier: `NSE_EQ|${symbol}`,
-          exchange: "NSE",
-          tradingEnabled: isStock,
-          pricingEnabled: isStock,
-          collateralLendingEnabled: false,
-        },
-        smallcase: {
-          supported: isStock,
-          tradingEnabled: isStock,
-          pricingEnabled: false,
-          collateralLendingEnabled: isStock,
-        },
-        alpaca: {
-          supported: false,
-          tradingEnabled: false,
-          pricingEnabled: false,
-          collateralLendingEnabled: false,
-        },
-        amfi: {
-          supported: !isStock,
-          tradingEnabled: false,
-          pricingEnabled: !isStock,
-          collateralLendingEnabled: false,
-        },
-        bseStar: {
-          supported: !isStock,
-          tradingEnabled: !isStock,
-          pricingEnabled: false,
-          collateralLendingEnabled: false,
-        },
-      },
-      pricingRouting: {
-        primaryQuoteVendor: isStock ? "UPSTOX" : "AMFI",
-        feedType: isStock ? "REAL_TIME_STREAM" : "DAILY_NAV",
-      },
-      executionRouting: {
-        primaryExecutionVendor: isStock ? "UPSTOX" : "IRIS",
-        supportsFractional: false,
-        supportsSip: !isStock,
-        orderType: isStock ? "EXCHANGE_DMA" : "RTA_ORDER",
-        requiresAdvisorApproval: true,
-      },
-      collateralLending: {
-        isEligible: true,
-        recommendedVendor: isStock ? "SMALLCASE" : "IRIS",
-        maxLtvPercent: 50.0,
-        lienMechanism: isStock ? "GATEWAY_SDK" : "TPIN_OTP",
-      },
-      regulatoryDisclosures: {
-        advisoryOnly: true,
-        riskDisclaimer: "Market investments are subject to market risks. Advisor approval is mandatory.",
       },
       engine_version: this.ENGINE_VERSION,
       calculation_timestamp: new Date().toISOString(),

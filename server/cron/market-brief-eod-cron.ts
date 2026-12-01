@@ -41,7 +41,7 @@ export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodEx
 					logger.warn(`[MarketBriefEodCron] Golden pricing snapshot notice for ${region}: ${gpErr?.message}`);
 				}
 
-				// 1b. For India, synchronize daily FII/DII institutional flows
+				// 1b. For India, synchronize daily FII/DII institutional flows & market breadth
 				if (region === "india") {
 					try {
 						const { fiiFlowService } = await import("../services/macro/fii-flow-service");
@@ -49,11 +49,31 @@ export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodEx
 					} catch (fErr: any) {
 						logger.debug(`[MarketBriefEodCron] FII flow sync notice: ${fErr?.message}`);
 					}
+					try {
+						const { marketBreadthService } = await import("../services/macro/market-breadth-service");
+						await marketBreadthService.computeAndPersistBreadth(today);
+					} catch (bErr: any) {
+						logger.debug(`[MarketBriefEodCron] Market breadth sync notice: ${bErr?.message}`);
+					}
 				}
 
 				// 2. Generate, format, and upsert daily market brief in DB
 				const { knowledgeHubService } = await import("../services/knowledge-hub-service");
 				const brief = await knowledgeHubService.generateAndPublishDailyBrief(region, today);
+
+				// 3. For India, synchronize GMTE Cockpit & GMIE intelligence DB snapshots after GPE & FII/DII commit
+				if (region === "india") {
+					try {
+						const { globalMacroTransmissionService } = await import("../services/macro/global-macro-transmission-service");
+						const { globalMarketIntelligenceEngine } = await import("../services/macro/global-market-intelligence-engine");
+						await Promise.allSettled([
+							globalMacroTransmissionService.getGlobalMacroReport(true),
+							globalMarketIntelligenceEngine.getIntelligenceReport(true),
+						]);
+					} catch (mErr: any) {
+						logger.debug(`[MarketBriefEodCron] GMTE/GMIE EOD snapshot notice: ${mErr?.message}`);
+					}
+				}
 
 				logger.info(`[MarketBriefEodCron] ✅ EOD brief persisted for ${region} (v${brief?.version ?? 1}) on ${today}`);
 				return {

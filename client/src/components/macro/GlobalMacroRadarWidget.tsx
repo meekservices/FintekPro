@@ -10,7 +10,7 @@
  */
 
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 	Globe2,
 	Flame,
@@ -88,11 +88,22 @@ interface GlobalMacroReport {
 		usdInrRate: number;
 		fiiDiiFlowSentiment: string;
 		giftNiftyBias: string;
+		gsec10YYield?: number;
+		us10YTreasury?: number;
+		indiaCpi?: number;
+		realYield10Y?: number;
+		monthlyMfSipRunRateCr?: number;
+		fiiNetCr?: number;
+		diiNetCr?: number;
+		brentSource?: string;
+		fxSource?: string;
 	};
 	disclaimers: string[];
 	meta: {
 		engine_version: string;
 		calculation_timestamp: string;
+		dataMode?: "LIVE" | "EOD_SETTLED";
+		asOfDate?: string;
 	};
 }
 
@@ -117,6 +128,7 @@ interface StressTestResponse {
 }
 
 export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {}) {
+	const queryClient = useQueryClient();
 	const [activeScenario, setActiveScenario] = useState<string>("OIL_SPIKE_95");
 	const [isRefreshing, setIsRefreshing] = useState(false);
 	const [isAuditOpen, setIsAuditOpen] = useState(false);
@@ -246,7 +258,11 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 				? `/api/macro/global-radar?refresh=true&date=${encodeURIComponent(asOfDate)}`
 				: "/api/macro/global-radar?refresh=true";
 			await fetch(url);
-			await refetch();
+			await Promise.all([
+				refetch(),
+				queryClient.invalidateQueries({ queryKey: ["/api/macro/intelligence/summary"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/market-brief/today"] }),
+			]);
 		} catch (err) {
 			console.warn("Macro radar refresh error:", err);
 		} finally {
@@ -328,7 +344,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 			<CardHeader className="pb-3">
 				<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
 					<div className="space-y-1">
-						<div className="flex items-center gap-2">
+						<div className="flex items-center gap-2 flex-wrap">
 							<div className="p-1.5 rounded-lg bg-primary/10 text-primary">
 								<Globe2 className="h-5 w-5" />
 							</div>
@@ -336,6 +352,21 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 								Global Macro Transmission Cockpit
 							</CardTitle>
 							{getBiasBadge(report.macroBias)}
+							{report.meta?.dataMode && (
+								<Badge
+									variant="outline"
+									className={cn(
+										"text-[10px] font-mono",
+										report.meta.dataMode === "LIVE"
+											? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+											: "bg-slate-500/10 text-muted-foreground border-border",
+									)}
+								>
+									{report.meta.dataMode === "LIVE"
+										? "LIVE FEED"
+										: `EOD SETTLED${report.meta.asOfDate ? ` · ${report.meta.asOfDate}` : ""}`}
+								</Badge>
+							)}
 						</div>
 						<CardDescription className="text-xs sm:text-sm text-muted-foreground">
 							Real-time multi-factor transmission analysis: Brent Crude, Sovereign Spreads, FII Liquidity, and Currency Velocity.
@@ -423,8 +454,10 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 								<div>
 									<div className="text-[10px] text-muted-foreground uppercase font-semibold">Sovereign 10Y Spread</div>
 									<div className="font-mono font-bold text-teal-600">
-										+{report.macroRegimeSummary.sovereignSpreadBps} bps{" "}
-										<span className="text-[10px] text-muted-foreground font-normal">vs US 10Y</span>
+										{report.macroRegimeSummary.sovereignSpreadBps >= 0 ? "+" : ""}{report.macroRegimeSummary.sovereignSpreadBps} bps{" "}
+										<span className="text-[10px] text-muted-foreground font-normal">
+											({report.macroRegimeSummary.gsec10YYield ? `${report.macroRegimeSummary.gsec10YYield.toFixed(2)}% vs UST ${report.macroRegimeSummary.us10YTreasury?.toFixed(2) ?? "—"}%` : "vs US 10Y"})
+										</span>
 									</div>
 								</div>
 							</div>
@@ -432,9 +465,19 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 								<div className="h-2 w-2 rounded-full bg-emerald-500" />
 								<div>
 									<div className="text-[10px] text-muted-foreground uppercase font-semibold">10Y Sovereign Real Carry</div>
-									<div className="font-mono font-bold text-emerald-600">
-										+0.58% <span className="text-[10px] text-muted-foreground font-normal">over CPI (6.21%)</span>
-									</div>
+									{(() => {
+										const cpi = report.macroRegimeSummary.indiaCpi;
+										const gsec = report.macroRegimeSummary.gsec10YYield;
+										const realCarry = report.macroRegimeSummary.realYield10Y ?? (gsec && cpi ? Number((gsec - cpi).toFixed(2)) : null);
+										return (
+											<div className="font-mono font-bold text-emerald-600">
+												{realCarry !== null ? `${realCarry >= 0 ? "+" : ""}${realCarry.toFixed(2)}%` : "—"}{" "}
+												<span className="text-[10px] text-muted-foreground font-normal">
+													{cpi !== undefined ? `over CPI (${cpi.toFixed(2)}%)` : "over MoSPI CPI"}
+												</span>
+											</div>
+										);
+									})()}
 								</div>
 							</div>
 						</div>
@@ -443,11 +486,12 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 
 				{/* ── 4 Top-Level Metric Gauges ── */}
 				{(() => {
-					const brentStr = String(report.pillars?.[0]?.observedValue || "$74.50/bbl");
+					const brentStr = String(report.pillars?.[0]?.observedValue || "");
 					const brentMatch = brentStr.match(/\$([0-9.]+)/);
-					const brentVal = brentMatch ? parseFloat(brentMatch[1]) : 74.50;
-					const usdInrVal = report.macroRegimeSummary.usdInrRate || 92.32;
-					const inrUsdVal = usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "0.01083";
+					const brentVal = brentMatch ? parseFloat(brentMatch[1]) : null;
+					const usdInrVal = report.macroRegimeSummary.usdInrRate;
+					const inrUsdVal = usdInrVal && usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "—";
+					const sipCr = report.macroRegimeSummary.monthlyMfSipRunRateCr;
 
 					return (
 						<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -462,18 +506,18 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 										variant="outline"
 										className={cn(
 											"text-[10px] py-0 px-1.5",
-											brentVal > 85
+											brentVal !== null && brentVal > 85
 												? "bg-rose-500/10 text-rose-600 border-rose-500/20"
-												: brentVal > 80
+												: brentVal !== null && brentVal > 80
 												? "bg-amber-500/10 text-amber-600 border-amber-500/20"
 												: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
 										)}
 									>
-										{brentVal > 85 ? "Import Headwind" : brentVal > 80 ? "Monitored Band" : "Comfort Band"}
+										{brentVal !== null && brentVal > 85 ? "Import Headwind" : brentVal !== null && brentVal > 80 ? "Monitored Band" : "Comfort Band"}
 									</Badge>
 								</div>
 								<div className="text-lg font-bold text-foreground">
-									{report.pillars[0]?.observedValue}
+									{report.pillars[0]?.observedValue ?? "—"}
 								</div>
 								<div className="text-[11px] text-muted-foreground">
 									Threshold: {report.pillars[0]?.benchmarkThreshold}
@@ -492,7 +536,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 									</Badge>
 								</div>
 								<div className="text-lg font-bold text-foreground">
-									+{report.macroRegimeSummary.sovereignSpreadBps} bps
+									{report.macroRegimeSummary.sovereignSpreadBps >= 0 ? "+" : ""}{report.macroRegimeSummary.sovereignSpreadBps} bps
 								</div>
 								<div className="text-[11px] text-muted-foreground">
 									CCIL 10Y vs US 10Y UST
@@ -514,7 +558,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 									{report.macroRegimeSummary.fiiDiiFlowSentiment}
 								</div>
 								<div className="text-[11px] text-muted-foreground">
-									~₹26k+ Cr Monthly SIP Run-rate
+									{sipCr ? `₹${sipCr.toLocaleString("en-IN")} Cr Monthly SIP Run-rate` : "Domestic MF SIP Absorption"}
 								</div>
 							</div>
 
@@ -526,11 +570,11 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 										Forex Rate (CCIL / FBIL)
 									</span>
 									<Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-emerald-500/10 text-emerald-600 border-emerald-500/20 font-bold">
-										CCIL SPOT
+										{report.meta?.dataMode === "LIVE" ? "CCIL SPOT" : "CCIL EOD"}
 									</Badge>
 								</div>
 								<div className="text-lg font-bold text-foreground">
-									₹{usdInrVal.toFixed(2)}
+									{usdInrVal ? `₹${usdInrVal.toFixed(2)}` : "—"}
 								</div>
 								<div className="text-[11px] text-muted-foreground">
 									CCIL FX-CLEAR · T+2 (${inrUsdVal})

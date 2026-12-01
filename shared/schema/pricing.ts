@@ -39,6 +39,13 @@ export const goldenPrices = pgTable("golden_prices", {
   highPrice: decimal("high_price", { precision: 20, scale: 6 }),
   lowPrice: decimal("low_price", { precision: 20, scale: 6 }),
   volume: decimal("volume", { precision: 20, scale: 0 }),
+  // Immutable unadjusted OHLCV preserved prior to split/bonus/dividend scaling
+  rawPrice: decimal("raw_price", { precision: 20, scale: 6 }),
+  rawOpen: decimal("raw_open", { precision: 20, scale: 6 }),
+  rawHigh: decimal("raw_high", { precision: 20, scale: 6 }),
+  rawLow: decimal("raw_low", { precision: 20, scale: 6 }),
+  rawVolume: decimal("raw_volume", { precision: 20, scale: 0 }),
+  cumulativeAdjFactor: decimal("cumulative_adj_factor", { precision: 14, scale: 8 }).default("1.0"),
   changePercent: decimal("change_percent", { precision: 10, scale: 4 }),
   source: varchar("source", { length: 50 }).notNull(),
   confidenceScore: integer("confidence_score").default(50).notNull(),

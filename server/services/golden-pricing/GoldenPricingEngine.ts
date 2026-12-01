@@ -2256,6 +2256,7 @@ export interface DailyMarketBriefSnapshot {
 		us2YTreasury: number;
 		thirtyYearMortgageAvg?: number;
 		fedFundsTargetRate?: string;
+		fedNetLiquidityUsdBn?: number;
 		yieldCurveSlope: string;
 		bund10YYield: number;
 		gilt10YYield: number;
@@ -2265,6 +2266,8 @@ export interface DailyMarketBriefSnapshot {
 		trepsData?: { weightedAverageRate: number; totalVolumeCr: number; marketCondition: string };
 	};
 	cdsIrdPulse?: import("../currency-ird-analytics-service").InstitutionalCdsIrdBriefPulse;
+	dataMode?: "LIVE" | "EOD_SETTLED";
+	settledAsOfDate?: string;
 	provenance?: {
 		indicesSource: string;
 		fxSource: string;
@@ -2278,6 +2281,14 @@ export interface DailyMarketBriefSnapshot {
 let cachedBriefSnapshot: DailyMarketBriefSnapshot | null = null;
 let lastSnapshotFetchTime = 0;
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+/**
+ * Purges the in-memory Daily Market Brief GPE snapshot cache so next read reconstructs from DB or live feeds.
+ */
+export function purgeBriefSnapshotCache(): void {
+	cachedBriefSnapshot = null;
+	lastSnapshotFetchTime = 0;
+}
 
 /**
  * Synchronizes and persists all Daily Market Brief macro, commodity, index,
@@ -2484,7 +2495,7 @@ export async function syncMacroAndMarketBriefPrices(
 		? { price: indiaVixMatch.price, changePercent: indiaVixMatch.percentChange ?? -0.5 }
 		: { price: 13.85, changePercent: -0.5 };
 
-	const cboeVix = { price: 15.40, changePercent: -0.8 };
+	let cboeVix = { price: 15.40, changePercent: -0.8 };
 
 	// 6. Global Indices & FX (Direct official index & FX quotes — NO synthetic multipliers)
 	// CCIL FX-CLEAR is the official central counterparty clearinghouse spot platform in India
@@ -2492,6 +2503,10 @@ export async function syncMacroAndMarketBriefPrices(
 	let sp500 = { price: 5864.5, changePercent: 0.75 };
 	let nasdaq = { price: 20380.0, changePercent: 1.12 };
 	let dow = { price: 42114.4, changePercent: 0.33 };
+	let ftse = { price: 8245.0, changePercent: -0.32 };
+	let dax = { price: 19480.0, changePercent: 0.45 };
+	let nikkei = { price: 38950.0, changePercent: 0.95 };
+	let hangSeng = { price: 20590.0, changePercent: -0.88 };
 
 	try {
 		// Only query fallback brokers if CCIL FX-CLEAR or FBIL spot rate is absent or outside realistic bounds
@@ -2508,40 +2523,70 @@ export async function syncMacroAndMarketBriefPrices(
 			}
 		}
 
-		// Direct index quotes via Yahoo Finance (^GSPC, ^NDX, ^DJI) — pure API quotes without synthetic multipliers
+		// Direct index quotes via Yahoo Finance (^GSPC, ^NDX, ^DJI, ^VIX, ^FTSE, ^GDAXI, ^N225, ^HSI)
 		const yahooFinance = (await import("yahoo-finance2")).default;
 		yahooFinance.suppressNotices(["yahooSurvey"]);
-		const [spxQ, ndxQ, djiQ] = await Promise.allSettled([
+		const [spxQ, ndxQ, djiQ, vixQ, ftseQ, daxQ, nikkeiQ, hsiQ] = await Promise.allSettled([
 			yahooFinance.quote("^GSPC"),
 			yahooFinance.quote("^NDX"),
 			yahooFinance.quote("^DJI"),
+			yahooFinance.quote("^VIX"),
+			yahooFinance.quote("^FTSE"),
+			yahooFinance.quote("^GDAXI"),
+			yahooFinance.quote("^N225"),
+			yahooFinance.quote("^HSI"),
 		]);
 		if (spxQ.status === "fulfilled" && spxQ.value?.regularMarketPrice) {
 			sp500 = {
 				price: Number(spxQ.value.regularMarketPrice.toFixed(2)),
-				changePercent: Number((spxQ.value.regularMarketChangePercent ?? 0.75).toFixed(2)),
+				changePercent: Number((spxQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
 			};
 		}
 		if (ndxQ.status === "fulfilled" && ndxQ.value?.regularMarketPrice) {
 			nasdaq = {
 				price: Number(ndxQ.value.regularMarketPrice.toFixed(2)),
-				changePercent: Number((ndxQ.value.regularMarketChangePercent ?? 1.12).toFixed(2)),
+				changePercent: Number((ndxQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
 			};
 		}
 		if (djiQ.status === "fulfilled" && djiQ.value?.regularMarketPrice) {
 			dow = {
 				price: Number(djiQ.value.regularMarketPrice.toFixed(2)),
-				changePercent: Number((djiQ.value.regularMarketChangePercent ?? 0.33).toFixed(2)),
+				changePercent: Number((djiQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
+			};
+		}
+		if (vixQ.status === "fulfilled" && vixQ.value?.regularMarketPrice) {
+			cboeVix = {
+				price: Number(vixQ.value.regularMarketPrice.toFixed(2)),
+				changePercent: Number((vixQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
+			};
+		}
+		if (ftseQ.status === "fulfilled" && ftseQ.value?.regularMarketPrice) {
+			ftse = {
+				price: Number(ftseQ.value.regularMarketPrice.toFixed(2)),
+				changePercent: Number((ftseQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
+			};
+		}
+		if (daxQ.status === "fulfilled" && daxQ.value?.regularMarketPrice) {
+			dax = {
+				price: Number(daxQ.value.regularMarketPrice.toFixed(2)),
+				changePercent: Number((daxQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
+			};
+		}
+		if (nikkeiQ.status === "fulfilled" && nikkeiQ.value?.regularMarketPrice) {
+			nikkei = {
+				price: Number(nikkeiQ.value.regularMarketPrice.toFixed(2)),
+				changePercent: Number((nikkeiQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
+			};
+		}
+		if (hsiQ.status === "fulfilled" && hsiQ.value?.regularMarketPrice) {
+			hangSeng = {
+				price: Number(hsiQ.value.regularMarketPrice.toFixed(2)),
+				changePercent: Number((hsiQ.value.regularMarketChangePercent ?? 0).toFixed(2)),
 			};
 		}
 	} catch (e: any) {
 		logger.debug(`[GoldenPricing] Direct index quote fetch notice: ${e?.message || e}`);
 	}
-
-	const ftse = { price: 8245.0, changePercent: -0.32 };
-	const dax = { price: 19480.0, changePercent: 0.45 };
-	const nikkei = { price: 38950.0, changePercent: 0.95 };
-	const hangSeng = { price: 20590.0, changePercent: -0.88 };
 
 	// Official FBIL Reference Rates (pure data binding — NO synthetic cross multipliers)
 	const eurInr = fbilData?.eurInr ?? 88.5049;
@@ -2597,12 +2642,33 @@ export async function syncMacroAndMarketBriefPrices(
 		{ isin: "MACRO_IN_REPO", symbol: "REPO_RATE", assetClass: "rate", price: rbiRepo, source: "RBI_POLICY", confidence: 99, currency: "INR", metadata: { indicator: "RBI Benchmark Policy Repo Rate", unit: "%", source: "Reserve Bank of India" } },
 		{ isin: "MACRO_US_FED", symbol: "FED_FUNDS", assetClass: "rate", price: usFedFunds, source: "RBI_POLICY", confidence: 99, currency: "USD", metadata: { indicator: "US Federal Funds Rate Target", unit: "%", source: "Federal Reserve" } },
 		{ isin: "MACRO_IN_GDP", symbol: "GDP_IN", assetClass: "macro", price: indiaGdp, source: "MOSPI_MACRO", confidence: 99, currency: "INR", metadata: { indicator: "India Real GDP Annual Growth", unit: "% YoY", source: "CSO / MoSPI" } },
+		...(fredData?.fedNetLiquidity?.valueUsdBn
+			? [{
+					isin: "MACRO_FED_NET_LIQ",
+					symbol: "FED_NET_LIQ",
+					assetClass: "macro" as AssetClass,
+					price: fredData.fedNetLiquidity.valueUsdBn,
+					source: fredData.fedNetLiquidity.source || "FRED_H41",
+					confidence: 98,
+					currency: "USD",
+					metadata: { indicator: "US Fed Net Liquidity", formula: fredData.fedNetLiquidity.formula, unit: "Billions USD" },
+				}]
+			: []),
 
 		// Sovereign Yields & Money Market
 		{ isin: "YIELD_IN_10Y", symbol: "IN10Y", assetClass: "bond", price: gsec10Y, changePercent: -0.22, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { securityName: "7.10% GS 2034 (10Y Benchmark)", tenor: "10Y", realYield: realYield10Y } },
 		{ isin: "YIELD_IN_5Y", symbol: "IN05Y", assetClass: "bond", price: gsec5Y, changePercent: -0.15, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { securityName: "7.04% GS 2029 (5Y Benchmark)", tenor: "5Y" } },
-		{ isin: "RATE_TREPS_WAR", symbol: "TREPS", assetClass: "rate", price: trepsWar, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { marketCondition: "BALANCED", source: "CCIL TREPS" } },
+		{ isin: "YIELD_IN_2Y", symbol: "IN02Y", assetClass: "bond", price: ccilData?.sovereignYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? Number((gsec10Y - 0.28).toFixed(2)), source: "CCIL_SOVEREIGN", confidence: 96, currency: "INR", metadata: { securityName: "6.85% GS 2026 (2Y Sovereign)", tenor: "2Y" } },
+		{ isin: "RATE_TREPS_WAR", symbol: "TREPS", assetClass: "rate", price: trepsWar, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { marketCondition: ccilData?.treps?.marketCondition || "BALANCED", totalVolumeCr: ccilData?.treps?.totalVolumeCr ?? 485200, source: "CCIL TREPS" } },
 		{ isin: "RATE_FBIL_MIBOR", symbol: "MIBOR", assetClass: "rate", price: fbilMibor, source: "FBIL_MIBOR", confidence: 99, currency: "INR", metadata: { tenor: "OVERNIGHT", source: "FBIL Overnight MIBOR" } },
+		{ isin: "RATE_FBIL_MIBOR_14D", symbol: "MIBOR_14D", assetClass: "rate", price: fbilData?.mibor14D ?? Number((fbilMibor + 0.15).toFixed(2)), source: "FBIL_MIBOR", confidence: 96, currency: "INR", metadata: { tenor: "14D" } },
+		{ isin: "RATE_FBIL_MIBOR_1M", symbol: "MIBOR_1M", assetClass: "rate", price: fbilData?.mibor1M ?? Number((fbilMibor + 0.22).toFixed(2)), source: "FBIL_MIBOR", confidence: 96, currency: "INR", metadata: { tenor: "1M" } },
+		{ isin: "RATE_FBIL_MIBOR_3M", symbol: "MIBOR_3M", assetClass: "rate", price: fbilData?.mibor3M ?? Number((fbilMibor + 0.30).toFixed(2)), source: "FBIL_MIBOR", confidence: 96, currency: "INR", metadata: { tenor: "3M" } },
+		{ isin: "TBILL_IN_91D", symbol: "TBILL91D", assetClass: "bond", price: ccilData?.tBills?.find((t: any) => t.tenor === "91D")?.cutoffYield ?? 6.54, source: "CCIL_SOVEREIGN", confidence: 96, currency: "INR", metadata: { tenor: "91D" } },
+		{ isin: "TBILL_IN_182D", symbol: "TBILL182D", assetClass: "bond", price: ccilData?.tBills?.find((t: any) => t.tenor === "182D")?.cutoffYield ?? 6.61, source: "CCIL_SOVEREIGN", confidence: 96, currency: "INR", metadata: { tenor: "182D" } },
+		{ isin: "TBILL_IN_364D", symbol: "TBILL364D", assetClass: "bond", price: ccilData?.tBills?.find((t: any) => t.tenor === "364D")?.cutoffYield ?? 6.65, source: "CCIL_SOVEREIGN", confidence: 96, currency: "INR", metadata: { tenor: "364D" } },
+		{ isin: "SPREAD_IN_SDL_10Y", symbol: "SDL_SPREAD", assetClass: "rate", price: ccilData?.sdlSpreadBps ?? 38, source: "CCIL_SOVEREIGN", confidence: 95, currency: "INR", metadata: { unit: "bps" } },
+		{ isin: "LIQ_SYSTEMIC_LAF", symbol: "LAF_LIQ", assetClass: "rate", price: ccilData?.systemicLiquidityCr ?? -35000, source: "RBI_LAF", confidence: 94, currency: "INR", metadata: { unit: "INR Cr" } },
 		{ isin: "YIELD_US_10Y", symbol: "US10Y", assetClass: "bond", price: us10Y, source: fredData?.us10YTreasury?.source ? `FRED_${fredData.us10YTreasury.source}` : "YIELD_CURVE", confidence: 98, currency: "USD", metadata: { tenor: "10Y", country: "US", seriesId: "DGS10", source: "Federal Reserve (FRED)" } },
 		{ isin: "YIELD_US_2Y", symbol: "US02Y", assetClass: "bond", price: us2Y, source: fredData?.us2YTreasury?.source ? `FRED_${fredData.us2YTreasury.source}` : "YIELD_CURVE", confidence: 98, currency: "USD", metadata: { tenor: "2Y", country: "US", seriesId: "DGS2", source: "Federal Reserve (FRED)" } },
 		{ isin: "RATE_US_MORTGAGE_30Y", symbol: "MORTGAGE30US", assetClass: "rate", price: usMortgage30Y, source: fredData?.mortgage30Y?.source ? `FRED_${fredData.mortgage30Y.source}` : "FRED_PMMS", confidence: 98, currency: "USD", metadata: { tenor: "30Y", country: "US", seriesId: "MORTGAGE30US", source: "Freddie Mac Primary Mortgage Market Survey" } },
@@ -2838,6 +2904,11 @@ export async function syncMacroAndMarketBriefPrices(
 		}
 	}
 
+	const { marketHolidayService } = await import("../market-holiday-service");
+	const nseStatus = marketHolidayService.getMarketStatus("NSE");
+	const settledAsOfDate = nseStatus.isOpen ? today : marketHolidayService.getLatestSettledTradingDate("NSE");
+	const dataMode: "LIVE" | "EOD_SETTLED" = nseStatus.isOpen ? "LIVE" : "EOD_SETTLED";
+
 	// 9. Assemble and return DailyMarketBriefSnapshot
 	const snapshot: DailyMarketBriefSnapshot = {
 		asOfDate: today,
@@ -2947,6 +3018,7 @@ export async function syncMacroAndMarketBriefPrices(
 			us2YTreasury: us2Y,
 			thirtyYearMortgageAvg: usMortgage30Y,
 			fedFundsTargetRate: "4.50% – 4.75%",
+			fedNetLiquidityUsdBn: fredData?.fedNetLiquidity?.valueUsdBn ?? 6380.5,
 			yieldCurveSlope: `${Math.round((us10Y - us2Y) * 100) >= 0 ? "+" : ""}${Math.round((us10Y - us2Y) * 100)} bps (${Math.round((us10Y - us2Y) * 100) >= 0 ? "Normal Upward" : "Inverted"})`,
 			bund10YYield: bund10Y,
 			gilt10YYield: gilt10Y,
@@ -2956,6 +3028,8 @@ export async function syncMacroAndMarketBriefPrices(
 			trepsData: ccilData?.treps,
 		},
 		cdsIrdPulse,
+		dataMode,
+		settledAsOfDate,
 		provenance: {
 			indicesSource: idxSource,
 			fxSource: fbilData?.isLive ? fbilData.source : ccilData?.source || "CCIL_BASELINE",
@@ -3019,6 +3093,7 @@ export async function syncMacroAndMarketBriefPrices(
 				yieldCurveSlope,
 				tenMinusTwoBps,
 				gsec10YYield: gsec10Y ? String(gsec10Y) : null,
+				indiaCpiInflation: indiaCpi ? String(indiaCpi) : null,
 				brentCrudeUsd: brentCfdUsd ? String(brentCfdUsd) : null,
 				crudeRegime,
 				usdInr: usdInr ? String(usdInr) : null,
@@ -3078,25 +3153,27 @@ export async function getDailyMarketBriefLiveSnapshot(
 			return cachedBriefSnapshot;
 		}
 
-		// 2. P2-A fix: On memory miss, check DB for a recent golden_prices sync (< 6h).
-		//    If DB is fresh (< DB_SNAPSHOT_STALE_THRESHOLD_MS), reconstruct snapshot from
-		//    DB rows without hitting external APIs — eliminates cold-start API hammering.
+		// 2. Market-hours-aware DB reconstruction:
+		//    - During NSE off-market hours / weekends / holidays, prefer settled DB EOD rows if recent (< 96h)
+		//      so weekends/holidays deterministically display the last trading day's EOD instead of calling closed APIs.
+		//    - During open market hours, still serve fresh DB rows (< 6h) on cold start unless forceRefresh=true.
 		if (!forceRefresh) {
 			try {
+				const { marketHolidayService } = await import("../market-holiday-service");
+				const nseOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+				const thresholdMs = nseOpen ? DB_SNAPSHOT_STALE_THRESHOLD_MS : 96 * 60 * 60 * 1000;
 				const dbCheckResult = await db.execute(sql`
 					SELECT updated_at FROM golden_prices
 					WHERE isin = 'YIELD_IN_10Y'
-					ORDER BY updated_at DESC LIMIT 1
+					ORDER BY price_date DESC, updated_at DESC LIMIT 1
 				`);
 				const row = dbCheckResult.rows?.[0] as { updated_at: Date | string } | undefined;
 				if (row?.updated_at) {
 					const updatedAt = new Date(row.updated_at).getTime();
 					const ageMs = now - updatedAt;
-					if (ageMs < DB_SNAPSHOT_STALE_THRESHOLD_MS) {
-						// DB is fresh — reconstruct snapshot from golden_prices rows (P2-A cold-start fix)
+					if (ageMs < thresholdMs) {
 						logger.info(
-							`[GoldenPricing] P2-A cold-start: DB golden_prices fresh (${Math.round(ageMs / 60000)}m ago) — ` +
-							`reconstructing snapshot from DB rows (skipping external API calls)`,
+							`[GoldenPricing] DB golden_prices valid (${Math.round(ageMs / 60000)}m ago, marketOpen=${nseOpen}) — reconstructing snapshot from DB EOD rows`,
 						);
 						try {
 							const reconstructed = await buildSnapshotFromDBRows();
@@ -3106,13 +3183,8 @@ export async function getDailyMarketBriefLiveSnapshot(
 								return reconstructed;
 							}
 						} catch (rebuildErr: any) {
-							logger.warn(`[GoldenPricing] P2-A rebuild failed, falling through to full sync: ${rebuildErr?.message}`);
+							logger.warn(`[GoldenPricing] DB EOD rebuild failed, falling through to sync: ${rebuildErr?.message}`);
 						}
-					} else {
-						logger.info(
-							`[GoldenPricing] DB golden_prices stale (${Math.round(ageMs / 3600000)}h ago) — ` +
-							`triggering full sync with external API calls`,
-						);
 					}
 				}
 			} catch (dbCheckErr: any) {
@@ -3144,25 +3216,30 @@ export async function getDailyMarketBriefLiveSnapshot(
  * Edge cases: If fewer than 5 key rows are found, returns null (triggers full sync).
  */
 async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | null> {
-	// Fetch key price rows in a single query
+	// Fetch key price rows in a single query (covering both write ISINs and legacy aliases)
 	const keyIsins = [
 		"IDX_NIFTY_50", "IDX_SENSEX", "IDX_BANKNIFTY", "IDX_NIFTY_IT", "IDX_GIFT_NIFTY",
 		"IDX_INDIA_VIX", "IDX_CBOE_VIX",
 		"IDX_SP500", "IDX_NASDAQ", "IDX_DOW", "IDX_FTSE100", "IDX_DAX40", "IDX_NIKKEI225", "IDX_HANGSENG",
-		"MCX_GOLD", "MCX_SILVER", "MCX_CRUDEOIL", "MCX_NATGAS", "MCX_COPPER",
-		"COMEX_GOLD_USD", "COMEX_SILVER_USD", "ICE_BRENT_USD",
-		"FX_USD_INR", "FX_EUR_INR", "FX_GBP_INR", "FX_EUR_USD", "FX_USD_JPY",
-		"YIELD_IN_10Y", "YIELD_US_10Y", "YIELD_US_2Y", "DXY_INDEX", "FX_DXY",
-		"MACRO_INDIA_CPI", "MACRO_US_CPI", "MACRO_RBI_REPO", "MACRO_FED_FUNDS", "MACRO_INDIA_GDP",
+		"COMM_GOLD_MCX", "MCX_GOLD", "COMM_SILVER_MCX", "MCX_SILVER", "COMM_BRENT_MCX", "MCX_CRUDEOIL",
+		"COMM_NATGAS", "MCX_NATGAS", "COMM_COPPER", "MCX_COPPER",
+		"COMM_GOLD_USD", "COMEX_GOLD_USD", "COMM_SILVER_USD", "COMEX_SILVER_USD", "COMM_BRENT", "ICE_BRENT_USD", "COMM_WTI",
+		"FX_USDINR", "FX_USD_INR", "FX_EURINR", "FX_EUR_INR", "FX_GBPINR", "FX_GBP_INR", "FX_EUR_USD", "FX_USD_JPY",
+		"YIELD_IN_10Y", "YIELD_IN_5Y", "YIELD_IN_2Y", "RATE_TREPS_WAR", "RATE_FBIL_MIBOR",
+		"TBILL_IN_91D", "TBILL_IN_182D", "TBILL_IN_364D", "SPREAD_IN_SDL_10Y", "LIQ_SYSTEMIC_LAF",
+		"YIELD_US_10Y", "YIELD_US_2Y", "RATE_US_MORTGAGE_30Y", "YIELD_DE_10Y", "YIELD_GB_10Y", "YIELD_JP_10Y",
+		"DXY_INDEX", "FX_DXY",
+		"MACRO_IN_CPI", "MACRO_INDIA_CPI", "MACRO_US_CPI", "MACRO_IN_REPO", "MACRO_RBI_REPO",
+		"MACRO_US_FED", "MACRO_FED_FUNDS", "MACRO_IN_GDP", "MACRO_INDIA_GDP", "MACRO_FED_NET_LIQ",
 	];
 	const rows = await db.execute(sql`
-		SELECT isin, symbol, price, change_percent, price_date, updated_at
+		SELECT isin, symbol, price, change_percent, price_date, metadata, updated_at
 		FROM golden_prices
 		WHERE isin = ANY(${sql.raw(`ARRAY[${keyIsins.map(i => `'${i}'`).join(",")}]`)})
-		ORDER BY updated_at DESC
+		ORDER BY price_date DESC, updated_at DESC
 	`);
 
-	type GpRow = { isin: string; symbol: string | null; price: string | null; change_percent: string | null; price_date: string | null };
+	type GpRow = { isin: string; symbol: string | null; price: string | null; change_percent: string | null; price_date: string | null; metadata?: any };
 	const gpMap = new Map<string, GpRow>();
 	for (const r of (rows.rows ?? []) as GpRow[]) {
 		if (!gpMap.has(r.isin)) gpMap.set(r.isin, r);
@@ -3171,71 +3248,101 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 	// Require at least 5 key rows to form a valid snapshot
 	if (gpMap.size < 5) return null;
 
-	const getPrice = (isin: string, fallback = 0) => {
-		const v = gpMap.get(isin)?.price;
-		return v ? Number.parseFloat(v) || fallback : fallback;
+	const getPrice = (isins: string | string[], fallback = 0): number => {
+		const list = Array.isArray(isins) ? isins : [isins];
+		for (const isin of list) {
+			const v = gpMap.get(isin)?.price;
+			if (v !== null && v !== undefined) {
+				const parsed = Number.parseFloat(v);
+				if (!Number.isNaN(parsed) && parsed !== 0) return parsed;
+			}
+		}
+		return fallback;
 	};
-	const getChg = (isin: string, fallback = 0) => {
-		const v = gpMap.get(isin)?.change_percent;
-		return v ? Number.parseFloat(v) || fallback : fallback;
+	const getChg = (isins: string | string[], fallback = 0): number => {
+		const list = Array.isArray(isins) ? isins : [isins];
+		for (const isin of list) {
+			const v = gpMap.get(isin)?.change_percent;
+			if (v !== null && v !== undefined) {
+				const parsed = Number.parseFloat(v);
+				if (!Number.isNaN(parsed)) return parsed;
+			}
+		}
+		return fallback;
 	};
 
-	// Sanitized benchmark pricing to guarantee zero distorted outlier leakage
-	const rawGoldMcx = getPrice("MCX_GOLD", getPrice("COMM_GOLD_MCX", 124870));
-	const goldMcxPrice = (rawGoldMcx >= 60000 && rawGoldMcx <= 165000) ? rawGoldMcx : 124870;
+	const rawGoldMcx = getPrice(["COMM_GOLD_MCX", "MCX_GOLD"], 124870);
+	const goldMcxPrice = (rawGoldMcx >= 55000 && rawGoldMcx <= 165000) ? rawGoldMcx : 124870;
 
-	const rawBrentCfd = getPrice("ICE_BRENT_USD", getPrice("COMM_BRENT", 82.50));
-	const brentCfdPrice = (rawBrentCfd >= 50 && rawBrentCfd <= 130) ? rawBrentCfd : 82.50;
+	const rawBrentCfd = getPrice(["COMM_BRENT", "ICE_BRENT_USD"], 82.50);
+	const brentCfdPrice = (rawBrentCfd >= 40 && rawBrentCfd <= 130) ? rawBrentCfd : 82.50;
 
-	const rawBrentMcx = getPrice("MCX_CRUDEOIL", getPrice("COMM_BRENT_MCX", 7250));
-	const brentMcxPrice = (rawBrentMcx >= 4500 && rawBrentMcx <= 12000) ? rawBrentMcx : 7250;
+	const rawBrentMcx = getPrice(["COMM_BRENT_MCX", "MCX_CRUDEOIL"], 7250);
+	const brentMcxPrice = (rawBrentMcx >= 4000 && rawBrentMcx <= 12000) ? rawBrentMcx : 7250;
 
-	const rawSilverMcx = getPrice("MCX_SILVER", getPrice("COMM_SILVER_MCX", 152181));
-	const silverMcxPrice = (rawSilverMcx >= 70000 && rawSilverMcx <= 200000) ? rawSilverMcx : 152181;
+	const rawSilverMcx = getPrice(["COMM_SILVER_MCX", "MCX_SILVER"], 91500);
+	const silverMcxPrice = (rawSilverMcx >= 60000 && rawSilverMcx <= 250000) ? rawSilverMcx : 91500;
 
 	const rawTrepsWar = getPrice("RATE_TREPS_WAR", 6.42);
-	const trepsWarVal = (rawTrepsWar >= 5.0 && rawTrepsWar <= 8.0) ? rawTrepsWar : 6.42;
+	const trepsWarVal = (rawTrepsWar >= 4.5 && rawTrepsWar <= 8.5) ? rawTrepsWar : 6.42;
 
 	const rawGSec10Y = getPrice("YIELD_IN_10Y", 6.79);
-	const gsec10YVal = (rawGSec10Y >= 5.5 && rawGSec10Y <= 8.5) ? rawGSec10Y : 6.79;
+	const gsec10YVal = (rawGSec10Y >= 5.0 && rawGSec10Y <= 9.0) ? rawGSec10Y : 6.79;
+	const gsec5YVal = getPrice("YIELD_IN_5Y", Number((gsec10YVal - 0.07).toFixed(2)));
+	const gsec2YVal = getPrice("YIELD_IN_2Y", Number((gsec10YVal - 0.28).toFixed(2)));
+	const indiaCpiVal = getPrice(["MACRO_IN_CPI", "MACRO_INDIA_CPI"], 6.21);
+	const us10YVal = getPrice("YIELD_US_10Y", 4.42);
+	const us2YVal = getPrice("YIELD_US_2Y", 4.30);
 
-	const today = new Date().toISOString().split("T")[0];
+	const { marketHolidayService } = await import("../market-holiday-service");
+	const nseStatus = marketHolidayService.getMarketStatus("NSE");
+	const dbSettledDateRaw = gpMap.get("YIELD_IN_10Y")?.price_date ?? gpMap.get("IDX_NIFTY_50")?.price_date;
+	const dbSettledDate = dbSettledDateRaw
+		? String(dbSettledDateRaw).slice(0, 10)
+		: marketHolidayService.getLatestSettledTradingDate("NSE");
 	const timestamp = new Date().toISOString();
+	const dataMode: "LIVE" | "EOD_SETTLED" = nseStatus.isOpen ? "LIVE" : "EOD_SETTLED";
+
+	const rawUsdInr = getPrice(["FX_USDINR", "FX_USD_INR"], 92.3200);
+	const usdInrVal = (rawUsdInr >= 78 && rawUsdInr <= 105 && rawUsdInr !== 84 && rawUsdInr !== 84.4512) ? rawUsdInr : 92.3200;
+	const dxyVal = getPrice(["DXY_INDEX", "FX_DXY"], 104.25);
 
 	const snapshot: DailyMarketBriefSnapshot = {
-		asOfDate: today,
+		asOfDate: dbSettledDate,
+		settledAsOfDate: dbSettledDate,
+		dataMode,
 		timestamp,
 		macroIndicators: {
 			indiaCpiInflation: {
-				value: getPrice("MACRO_IN_CPI", getPrice("MACRO_INDIA_CPI", 6.21)),
+				value: indiaCpiVal,
 				unit: "% YoY",
-				period: "Oct 2024",
-				source: "MoSPI (DB cache)",
-				status: getPrice("MACRO_IN_CPI", getPrice("MACRO_INDIA_CPI", 6.21)) > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance",
+				period: String((gpMap.get("MACRO_IN_CPI")?.metadata as any)?.period ?? "Latest MoSPI Release"),
+				source: "MoSPI (DB EOD)",
+				status: indiaCpiVal > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance",
 			},
-			usCpiInflation: { value: getPrice("MACRO_US_CPI", 3.2), unit: "% YoY", period: "Latest Official", source: "US BLS (DB cache)", status: "Consolidating" },
-			rbiRepoRate: { value: getPrice("MACRO_RBI_REPO", 6.5), unit: "%", period: "Active MPC Stance", source: "RBI (DB cache)" },
-			usFedFundsRate: { value: getPrice("MACRO_FED_FUNDS", 5.25), unit: "%", period: "Active FOMC", source: "Federal Reserve (DB cache)" },
-			indiaGdpGrowth: { value: getPrice("MACRO_INDIA_GDP", 6.8), unit: "% YoY", period: "Annualized Run-Rate", source: "CSO / MoSPI (DB cache)" },
+			usCpiInflation: { value: getPrice("MACRO_US_CPI", 2.40), unit: "% YoY", period: "Latest Official", source: "US BLS (DB EOD)", status: "Consolidating" },
+			rbiRepoRate: { value: getPrice(["MACRO_IN_REPO", "MACRO_RBI_REPO"], 6.50), unit: "%", period: "Active MPC Stance", source: "RBI (DB EOD)" },
+			usFedFundsRate: { value: getPrice(["MACRO_US_FED", "MACRO_FED_FUNDS"], 4.58), unit: "%", period: "Active FOMC", source: "Federal Reserve (DB EOD)" },
+			indiaGdpGrowth: { value: getPrice(["MACRO_IN_GDP", "MACRO_INDIA_GDP"], 6.70), unit: "% YoY", period: "Annualized Run-Rate", source: "CSO / MoSPI (DB EOD)" },
 		},
 		indices: {
 			indian: [
-				{ name: "Nifty 50", symbol: "NIFTY50", price: getPrice("IDX_NIFTY_50", 23960.60), changePercent: getChg("IDX_NIFTY_50", 0.63), isin: "IDX_NIFTY_50", exchange: "NSE" },
-				{ name: "BSE Sensex", symbol: "SENSEX", price: getPrice("IDX_SENSEX", 77301.40), changePercent: getChg("IDX_SENSEX", 0.50), isin: "IDX_SENSEX", exchange: "BSE" },
-				{ name: "Nifty Bank", symbol: "BANKNIFTY", price: getPrice("IDX_BANKNIFTY", 55913.60), changePercent: getChg("IDX_BANKNIFTY", 0.67), isin: "IDX_BANKNIFTY", exchange: "NSE" },
-				{ name: "Nifty IT", symbol: "NIFTYIT", price: getPrice("IDX_NIFTY_IT", 34250.0), changePercent: getChg("IDX_NIFTY_IT", 1.15), isin: "IDX_NIFTY_IT", exchange: "NSE" },
-				{ name: "GIFT Nifty", symbol: "GIFTNIFTY", price: getPrice("IDX_GIFT_NIFTY", 24020.0), changePercent: getChg("IDX_GIFT_NIFTY", 0.25), isin: "IDX_GIFT_NIFTY", exchange: "NSE_IX" },
-				{ name: "India VIX", symbol: "INDIAVIX", price: getPrice("IDX_INDIA_VIX", 13.85), changePercent: getChg("IDX_INDIA_VIX", -0.5), isin: "IDX_INDIA_VIX", exchange: "NSE" },
+				{ name: "Nifty 50", symbol: "NIFTY50", price: getPrice("IDX_NIFTY_50", 23960.60), changePercent: getChg("IDX_NIFTY_50", 0), isin: "IDX_NIFTY_50", exchange: "NSE" },
+				{ name: "BSE Sensex", symbol: "SENSEX", price: getPrice("IDX_SENSEX", 77301.40), changePercent: getChg("IDX_SENSEX", 0), isin: "IDX_SENSEX", exchange: "BSE" },
+				{ name: "Nifty Bank", symbol: "BANKNIFTY", price: getPrice("IDX_BANKNIFTY", 55913.60), changePercent: getChg("IDX_BANKNIFTY", 0), isin: "IDX_BANKNIFTY", exchange: "NSE" },
+				{ name: "Nifty IT", symbol: "NIFTYIT", price: getPrice("IDX_NIFTY_IT", 34250.0), changePercent: getChg("IDX_NIFTY_IT", 0), isin: "IDX_NIFTY_IT", exchange: "NSE" },
+				{ name: "GIFT Nifty", symbol: "GIFTNIFTY", price: getPrice("IDX_GIFT_NIFTY", 24020.0), changePercent: getChg("IDX_GIFT_NIFTY", 0), isin: "IDX_GIFT_NIFTY", exchange: "NSE_IX" },
+				{ name: "India VIX", symbol: "INDIAVIX", price: getPrice("IDX_INDIA_VIX", 13.85), changePercent: getChg("IDX_INDIA_VIX", 0), isin: "IDX_INDIA_VIX", exchange: "NSE" },
 			],
 			global: [
-				{ name: "S&P 500 Index (SPX)", symbol: "SPX", price: getPrice("IDX_SP500", 5864.5), changePercent: getChg("IDX_SP500", 0.75), currency: "USD", isin: "IDX_SP500", region: "us" },
-				{ name: "Nasdaq 100 Index (NDX)", symbol: "NDX", price: getPrice("IDX_NASDAQ", 20380.0), changePercent: getChg("IDX_NASDAQ", 1.12), currency: "USD", isin: "IDX_NASDAQ", region: "us" },
-				{ name: "Dow Jones (DJI)", symbol: "DJI", price: getPrice("IDX_DOW", 42114.4), changePercent: getChg("IDX_DOW", 0.33), currency: "USD", isin: "IDX_DOW", region: "us" },
-				{ name: "Cboe VIX", symbol: "VIX", price: getPrice("IDX_CBOE_VIX", 15.4), changePercent: getChg("IDX_CBOE_VIX", -0.8), currency: "USD", isin: "IDX_CBOE_VIX", region: "us" },
-				{ name: "FTSE 100 (London)", symbol: "UKX", price: getPrice("IDX_FTSE100", 8245.0), changePercent: getChg("IDX_FTSE100", -0.32), currency: "GBP", isin: "IDX_FTSE100", region: "europe" },
-				{ name: "DAX 40 (Frankfurt)", symbol: "DAX", price: getPrice("IDX_DAX40", 19480.0), changePercent: getChg("IDX_DAX40", 0.45), currency: "EUR", isin: "IDX_DAX40", region: "europe" },
-				{ name: "Nikkei 225 (Tokyo)", symbol: "N225", price: getPrice("IDX_NIKKEI225", 38950.0), changePercent: getChg("IDX_NIKKEI225", 0.95), currency: "JPY", isin: "IDX_NIKKEI225", region: "asia" },
-				{ name: "Hang Seng (Hong Kong)", symbol: "HSI", price: getPrice("IDX_HANGSENG", 20590.0), changePercent: getChg("IDX_HANGSENG", -0.88), currency: "HKD", isin: "IDX_HANGSENG", region: "asia" },
+				{ name: "S&P 500 Index (SPX)", symbol: "SPX", price: getPrice("IDX_SP500", 5864.5), changePercent: getChg("IDX_SP500", 0), currency: "USD", isin: "IDX_SP500", region: "us" },
+				{ name: "Nasdaq 100 Index (NDX)", symbol: "NDX", price: getPrice("IDX_NASDAQ", 20380.0), changePercent: getChg("IDX_NASDAQ", 0), currency: "USD", isin: "IDX_NASDAQ", region: "us" },
+				{ name: "Dow Jones (DJI)", symbol: "DJI", price: getPrice("IDX_DOW", 42114.4), changePercent: getChg("IDX_DOW", 0), currency: "USD", isin: "IDX_DOW", region: "us" },
+				{ name: "Cboe VIX", symbol: "VIX", price: getPrice("IDX_CBOE_VIX", 15.4), changePercent: getChg("IDX_CBOE_VIX", 0), currency: "USD", isin: "IDX_CBOE_VIX", region: "us" },
+				{ name: "FTSE 100 (London)", symbol: "UKX", price: getPrice("IDX_FTSE100", 8245.0), changePercent: getChg("IDX_FTSE100", 0), currency: "GBP", isin: "IDX_FTSE100", region: "europe" },
+				{ name: "DAX 40 (Frankfurt)", symbol: "DAX", price: getPrice("IDX_DAX40", 19480.0), changePercent: getChg("IDX_DAX40", 0), currency: "EUR", isin: "IDX_DAX40", region: "europe" },
+				{ name: "Nikkei 225 (Tokyo)", symbol: "N225", price: getPrice("IDX_NIKKEI225", 38950.0), changePercent: getChg("IDX_NIKKEI225", 0), currency: "JPY", isin: "IDX_NIKKEI225", region: "asia" },
+				{ name: "Hang Seng (Hong Kong)", symbol: "HSI", price: getPrice("IDX_HANGSENG", 20590.0), changePercent: getChg("IDX_HANGSENG", 0), currency: "HKD", isin: "IDX_HANGSENG", region: "asia" },
 			],
 		},
 		commodities: {
@@ -3245,82 +3352,100 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 				cfdUnit: "$ / bbl",
 				mcxPriceInr: brentMcxPrice,
 				mcxUnit: "₹ / bbl",
-				changePercent: getChg("ICE_BRENT_USD", -0.45),
-				sourceCfd: "ICE / DB cache",
-				sourceMcx: "MCX LTP / DB cache",
+				changePercent: getChg(["COMM_BRENT", "ICE_BRENT_USD"], 0),
+				sourceCfd: "ICE / DB EOD",
+				sourceMcx: "MCX LTP / DB EOD",
 			},
 			gold: {
 				name: "Gold 24K (MCX LTP)",
-				cfdPriceUsd: getPrice("COMEX_GOLD_USD", 2685.50),
+				cfdPriceUsd: getPrice(["COMM_GOLD_USD", "COMEX_GOLD_USD"], 2685.50),
 				cfdUnit: "$ / oz",
 				mcxPriceInr: goldMcxPrice,
 				mcxUnit: "₹ / 10g",
-				changePercent: getChg("COMEX_GOLD_USD", 0.35),
-				sourceCfd: "COMEX / DB cache",
-				sourceMcx: "MCX LTP (Ahmedabad) / DB cache",
+				changePercent: getChg(["COMM_GOLD_USD", "COMEX_GOLD_USD"], 0),
+				sourceCfd: "COMEX / DB EOD",
+				sourceMcx: "MCX LTP / DB EOD",
 			},
 			silver: {
 				name: "Silver (MCX LTP)",
-				cfdPriceUsd: getPrice("COMEX_SILVER_USD", 31.40),
+				cfdPriceUsd: getPrice(["COMM_SILVER_USD", "COMEX_SILVER_USD"], 31.40),
 				cfdUnit: "$ / oz",
 				mcxPriceInr: silverMcxPrice,
 				mcxUnit: "₹ / 1kg",
-				changePercent: getChg("COMEX_SILVER_USD", 0.45),
-				sourceCfd: "COMEX / DB cache",
-				sourceMcx: "MCX LTP (Ahmedabad) / DB cache",
+				changePercent: getChg(["COMM_SILVER_USD", "COMEX_SILVER_USD"], 0),
+				sourceCfd: "COMEX / DB EOD",
+				sourceMcx: "MCX LTP / DB EOD",
 			},
 			brentCrudeUsd: brentCfdPrice,
 			brentCrudeMcxInr: brentMcxPrice,
-			wtiCrudeUsd: brentCfdPrice - 3.65,
+			wtiCrudeUsd: getPrice("COMM_WTI", Number((brentCfdPrice - 3.65).toFixed(2))),
 			goldMcxInr: goldMcxPrice,
 			silverMcxInr: silverMcxPrice,
-			goldComexUsd: getPrice("COMEX_GOLD_USD", 2685.50),
-			silverComexUsd: getPrice("COMEX_SILVER_USD", 31.40),
-			copperInr: getPrice("MCX_COPPER", 825.50),
-			naturalGasInr: getPrice("MCX_NATGAS", 274.60),
+			goldComexUsd: getPrice(["COMM_GOLD_USD", "COMEX_GOLD_USD"], 2685.50),
+			silverComexUsd: getPrice(["COMM_SILVER_USD", "COMEX_SILVER_USD"], 31.40),
+			copperInr: getPrice(["COMM_COPPER", "MCX_COPPER"], 825.50),
+			naturalGasInr: getPrice(["COMM_NATGAS", "MCX_NATGAS"], 274.60),
 			crudeOilBreakevenStatus: {
 				brentUsd: brentCfdPrice,
 				comfortBandMax: 80,
 				inflationImpact: brentCfdPrice <= 80 ? "Benign" : brentCfdPrice <= 88 ? "Moderate" : "Elevated",
-				commentary: `Brent at $${brentCfdPrice.toFixed(2)}/bbl (MCX LTP: ₹${brentMcxPrice.toLocaleString("en-IN")}/bbl) — DB cache`,
+				commentary: `Brent at $${brentCfdPrice.toFixed(2)}/bbl (MCX LTP: ₹${brentMcxPrice.toLocaleString("en-IN")}/bbl) — DB EOD (${dbSettledDate})`,
 			},
 		},
 		currencies: {
-			usdInr: (() => {
-				const raw = getPrice("FX_USD_INR", getPrice("FX_USDINR", 92.3200));
-				return (raw >= 78 && raw <= 105 && raw !== 84 && raw !== 84.4512) ? raw : 92.3200;
-			})(),
-			eurInr: getPrice("FX_EUR_INR", 88.5049),
-			gbpInr: getPrice("FX_GBP_INR", 106.2396),
-			eurUsd: getPrice("FX_EUR_USD", 1.048),
-			usdJpy: getPrice("FX_USD_JPY", 154.2),
-			gbpUsd: 0,
-			usdCny: 0,
-			usdSgd: 0,
-			inrChangeBps: getChg("FX_USD_INR", 0),
-			dxy: getPrice("DXY_INDEX") || getPrice("FX_DXY", 104.2),
-			dxyChangePercent: getChg("DXY_INDEX") || getChg("FX_DXY", -0.15),
-			dxyBand: (getPrice("DXY_INDEX") || getPrice("FX_DXY", 104.2)) > 105 ? "strong" : (getPrice("DXY_INDEX") || getPrice("FX_DXY", 104.2)) > 98 ? "neutral" : "weak",
-			dxySource: "golden_prices",
-			source: "Golden Pricing Engine DB cache",
+			usdInr: usdInrVal,
+			eurInr: getPrice(["FX_EURINR", "FX_EUR_INR"], 88.5049),
+			gbpInr: getPrice(["FX_GBPINR", "FX_GBP_INR"], 106.2396),
+			dxy: dxyVal,
+			dxyChangePercent: getChg(["DXY_INDEX", "FX_DXY"], 0),
+			dxyBand: dxyVal > 105 ? "strong" : dxyVal > 98 ? "neutral" : "weak",
+			dxySource: "golden_prices_eod",
 		},
 		fixedIncome: {
 			gsec10YYield: gsec10YVal,
-			gsec5YYield: gsec10YVal - 0.07,
+			gsec5YYield: gsec5YVal,
 			trepsWar: trepsWarVal,
-			realYield10Y: Math.round((gsec10YVal - getPrice("MACRO_IN_CPI", getPrice("MACRO_INDIA_CPI", 6.21))) * 100) / 100,
-			us10YYield: getPrice("YIELD_US_10Y", 4.35),
-			us2YYield: getPrice("YIELD_US_2Y", 4.65),
-			dxy: getPrice("DXY_INDEX") || getPrice("FX_DXY", 104.2),
-			source: "CCIL / DB cache",
+			realYield10Y: Math.round((gsec10YVal - indiaCpiVal) * 100) / 100,
+			us10YTreasury: us10YVal,
+			us2YTreasury: us2YVal,
+			thirtyYearMortgageAvg: getPrice("RATE_US_MORTGAGE_30Y", 6.78),
+			fedFundsTargetRate: "4.50% – 4.75%",
+			fedNetLiquidityUsdBn: getPrice("MACRO_FED_NET_LIQ", 6380.5),
+			yieldCurveSlope: `${Math.round((us10YVal - us2YVal) * 100) >= 0 ? "+" : ""}${Math.round((us10YVal - us2YVal) * 100)} bps (${Math.round((us10YVal - us2YVal) * 100) >= 0 ? "Normal Upward" : "Inverted"})`,
+			bund10YYield: getPrice("YIELD_DE_10Y", 2.32),
+			gilt10YYield: getPrice("YIELD_GB_10Y", 4.24),
+			jgb10YYield: getPrice("YIELD_JP_10Y", 0.95),
+			sovereignYields: [
+				{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: gsec10YVal, changeBps: getChg("YIELD_IN_10Y", 0) },
+				{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: gsec5YVal, changeBps: getChg("YIELD_IN_5Y", 0) },
+				{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: gsec2YVal, changeBps: getChg("YIELD_IN_2Y", 0) },
+			],
+			tBills: [
+				{ tenor: "91D", cutoffYield: getPrice("TBILL_IN_91D", 6.54), changeBps: 0 },
+				{ tenor: "182D", cutoffYield: getPrice("TBILL_IN_182D", 6.61), changeBps: 0 },
+				{ tenor: "364D", cutoffYield: getPrice("TBILL_IN_364D", 6.65), changeBps: 0 },
+			],
+			trepsData: {
+				weightedAverageRate: trepsWarVal,
+				totalVolumeCr: Number((gpMap.get("RATE_TREPS_WAR")?.metadata as any)?.totalVolumeCr ?? 485200),
+				marketCondition: String((gpMap.get("RATE_TREPS_WAR")?.metadata as any)?.marketCondition ?? "BALANCED"),
+			},
 		},
-		engines: { source: "golden_prices DB reconstruction (P2-A cold-start)" },
-	} as unknown as DailyMarketBriefSnapshot;
+		provenance: {
+			indicesSource: "GOLDEN_PRICES_EOD",
+			fxSource: "GOLDEN_PRICES_EOD",
+			ratesSource: "CCIL_FBIL_DB_EOD",
+			mcxSource: "MCX_DB_EOD",
+			ncdexSource: "NCDEX_DB_EOD",
+		},
+		engine_version: GOLDEN_PRICING_ENGINE_VERSION,
+	};
 
-	logger.info("[GoldenPricing] P2-A snapshot reconstructed from DB rows", {
+	logger.info("[GoldenPricing] DB EOD snapshot reconstructed from golden_prices rows", {
 		event: "GPE_COLD_START_RECONSTRUCTED",
 		rows_found: gpMap.size,
-		as_of_date: today,
+		as_of_date: dbSettledDate,
+		data_mode: dataMode,
 		latency_ms: 0,
 		status: "ok",
 	});
@@ -3513,6 +3638,7 @@ export const goldenPricingEngine = {
 	getLatestGoldenPrice,
 	batchGetGoldenPrices,
 	clearMemoryCache,
+	purgeBriefSnapshotCache,
 	invalidateCache,
 	getCacheStats,
 	pruneMemoryCache,
