@@ -604,18 +604,18 @@ export class KnowledgeHubService {
 		if (commodityRadar?.commodities && Array.isArray(commodityRadar.commodities)) {
 			commodityRadar.commodities = commodityRadar.commodities.map((item: any) => {
 				const fallbackMcx =
-					item.id === "GOLD" ? (snapshot.commodities?.goldMcxPrice ?? 78250) :
-					item.id === "SILVER" ? (snapshot.commodities?.silverMcxPrice ?? 91500) :
-					item.id === "CRUDE_OIL" ? (snapshot.commodities?.brentMcxInr ?? 6325) :
-					item.id === "NATURAL_GAS" ? (snapshot.commodities?.naturalGasMcxPrice ?? 274.60) :
-					item.id === "COPPER" ? (snapshot.commodities?.copperMcxPrice ?? 825.50) : 0;
+					item.id === "GOLD" ? (snapshot.commodities?.goldMcxPrice ?? 124870) :
+					item.id === "SILVER" ? (snapshot.commodities?.silverMcxPrice ?? 152181) :
+					item.id === "CRUDE_OIL" ? (snapshot.commodities?.brentMcxInr ?? 7250) :
+					item.id === "NATURAL_GAS" ? (snapshot.commodities?.naturalGasMcxPrice ?? 320.00) :
+					item.id === "COPPER" ? (snapshot.commodities?.copperMcxPrice ?? 1162.80) : 0;
 
 				const fallbackCmx =
-					item.id === "GOLD" ? (snapshot.commodities?.goldComexPrice ?? 2685.50) :
-					item.id === "SILVER" ? (snapshot.commodities?.silverComexPrice ?? 31.40) :
-					item.id === "CRUDE_OIL" ? (snapshot.commodities?.brentUsd ?? 74.50) :
-					item.id === "NATURAL_GAS" ? (snapshot.commodities?.naturalGasHenryHubUsd ?? 2.75) :
-					item.id === "COPPER" ? (snapshot.commodities?.copperComexUsd ?? 4.35) : 0;
+					item.id === "GOLD" ? (snapshot.commodities?.goldComexPrice ?? 2865.50) :
+					item.id === "SILVER" ? (snapshot.commodities?.silverComexPrice ?? 38.40) :
+					item.id === "CRUDE_OIL" ? (snapshot.commodities?.brentUsd ?? 82.50) :
+					item.id === "NATURAL_GAS" ? (snapshot.commodities?.naturalGasHenryHubUsd ?? 3.25) :
+					item.id === "COPPER" ? (snapshot.commodities?.copperComexUsd ?? 4.85) : 0;
 
 				const defaultName =
 					item.id === "GOLD" ? "Gold 24K (MCX LTP)" :
@@ -631,6 +631,26 @@ export class KnowledgeHubService {
 					cmxPrice: item.cmxPrice && item.cmxPrice > 0 ? item.cmxPrice : fallbackCmx,
 				};
 			});
+
+			// Strict SSOT: Synchronize crude item and crudeOilBreakevenStatus
+			const crudeItem = commodityRadar.commodities.find((c: any) => c.id === "CRUDE_OIL");
+			if (crudeItem) {
+				const resolvedBrent = crudeItem.cmxPrice && crudeItem.cmxPrice >= 40 && crudeItem.cmxPrice <= 130
+					? crudeItem.cmxPrice
+					: (commodityRadar.crudeOilBreakevenStatus?.brentUsd ?? snapshot.commodities?.brentUsd ?? 82.50);
+				crudeItem.cmxPrice = resolvedBrent;
+				if (!commodityRadar.crudeOilBreakevenStatus) {
+					commodityRadar.crudeOilBreakevenStatus = {
+						brentUsd: resolvedBrent,
+						indiaComfortBandMaxUsd: 80.0,
+						inflationImpact: resolvedBrent < 80 ? "Benign" : resolvedBrent <= 88 ? "Moderate" : "Elevated",
+						commentary: `Brent crude at $${resolvedBrent.toFixed(2)}/bbl ${resolvedBrent <= 80 ? "is within" : "monitored above"} India's comfort threshold (<$80/bbl).`,
+					};
+				} else {
+					commodityRadar.crudeOilBreakevenStatus.brentUsd = resolvedBrent;
+					commodityRadar.crudeOilBreakevenStatus.inflationImpact = resolvedBrent < 80 ? "Benign" : resolvedBrent <= 88 ? "Moderate" : "Elevated";
+				}
+			}
 		}
 
 		if (ccilFixedIncome && !ccilFixedIncome.forexSpot) {

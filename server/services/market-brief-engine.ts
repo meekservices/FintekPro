@@ -45,8 +45,8 @@ export interface MarketBriefSnapshot {
 		silverMcxPrice: number; // 91500 (Ahmedabad 1kg)
 		silverMcxUnit: string;
 		silverComexPrice: number; // 31.40
-		brentUsd: number; // 74.50 (CFD)
-		brentMcxInr: number; // 6325 (MCX LTP)
+		brentUsd: number; // 82.50 (CFD)
+		brentMcxInr: number; // 7250 (MCX LTP)
 		naturalGasMcxPrice: number; // 274.60 (MCX pure spot, no subsidy distortion)
 		naturalGasHenryHubUsd: number; // 2.75
 		copperMcxPrice: number; // 825.50 (Thane)
@@ -432,7 +432,12 @@ class InProcessMarketSnapshotStore {
 				if (gold?.cmxPrice && gold.cmxPrice >= 1800 && gold.cmxPrice <= 3800) base.commodities.goldComexPrice = gold.cmxPrice;
 				if (silver?.mcxPrice && silver.mcxPrice >= 60000 && silver.mcxPrice <= 200000) base.commodities.silverMcxPrice = silver.mcxPrice;
 				if (silver?.cmxPrice && silver.cmxPrice >= 15 && silver.cmxPrice <= 60) base.commodities.silverComexPrice = silver.cmxPrice;
-				if (crude?.cmxPrice && crude.cmxPrice >= 40 && crude.cmxPrice <= 130) base.commodities.brentUsd = crude.cmxPrice;
+				const resolvedBrent = (crude?.cmxPrice && crude.cmxPrice >= 40 && crude.cmxPrice <= 130)
+					? crude.cmxPrice
+					: (commRes.data.crudeOilBreakevenStatus?.brentUsd && commRes.data.crudeOilBreakevenStatus.brentUsd >= 40 && commRes.data.crudeOilBreakevenStatus.brentUsd <= 130)
+					? commRes.data.crudeOilBreakevenStatus.brentUsd
+					: null;
+				if (resolvedBrent) base.commodities.brentUsd = resolvedBrent;
 				if (crude?.mcxPrice && crude.mcxPrice >= 4000 && crude.mcxPrice <= 12000) base.commodities.brentMcxInr = crude.mcxPrice;
 				if (gas?.mcxPrice && gas.mcxPrice >= 100 && gas.mcxPrice <= 800) base.commodities.naturalGasMcxPrice = gas.mcxPrice;
 				if (gas?.cmxPrice && gas.cmxPrice >= 1.0 && gas.cmxPrice <= 10.0) base.commodities.naturalGasHenryHubUsd = gas.cmxPrice;

@@ -2424,8 +2424,8 @@ export async function syncMacroAndMarketBriefPrices(
 	const jgb10Y = 0.95;
 
 	// 4. Resolve Commodities (Global CFD in USD and Domestic MCX Official Spot in INR)
-	const brentCfdUsd = commData?.crudeOilBreakevenStatus?.brentUsd ?? fredData?.brentCrude?.price ?? 74.50;
-	const brentMcxInr = commData?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.mcxPrice ?? 6325;
+	const brentCfdUsd = commData?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.cmxPrice ?? commData?.crudeOilBreakevenStatus?.brentUsd ?? fredData?.brentCrude?.price ?? 82.50;
+	const brentMcxInr = commData?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.mcxPrice ?? 7250;
 	const wtiUsd = fredData?.wtiCrude?.price ?? 70.85;
 	const goldMcxInr = commData?.commodities?.find((c: any) => c.id === "GOLD")?.mcxPrice ?? 78250;
 	const silverMcxInr = commData?.commodities?.find((c: any) => c.id === "SILVER")?.mcxPrice ?? 91500;

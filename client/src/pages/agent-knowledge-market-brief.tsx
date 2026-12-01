@@ -1302,8 +1302,8 @@ export default function AgentKnowledgeMarketBrief() {
 		}
 
 		const rawBrent = safeNum(
-			brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ??
-				brief.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice,
+			brief.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice ??
+				brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd,
 			82.50,
 		);
 		const liveBrent = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
@@ -1446,27 +1446,44 @@ export default function AgentKnowledgeMarketBrief() {
 			}
 		}
 
-		// 5. Commodity Radar: preserve dynamic live quotes, only use fallback if missing or zero
-		if (brief.commodityRadar?.commodities && Array.isArray(brief.commodityRadar.commodities)) {
+		// 5. Commodity Radar: preserve dynamic live quotes, strictly harmonize Brent crude SSOT
+		if (brief.commodityRadar) {
 			const fallbackMap: Record<string, { name: string; mcxPrice: number; cmxPrice: number }> = {
 				GOLD: { name: "Gold 24K (MCX LTP)", mcxPrice: 124870, cmxPrice: 2865.50 },
 				SILVER: { name: "Silver (MCX LTP)", mcxPrice: 152181, cmxPrice: 38.40 },
-				CRUDE_OIL: { name: "Crude Oil (Brent / MCX LTP)", mcxPrice: 7250, cmxPrice: 82.50 },
+				CRUDE_OIL: { name: "Crude Oil (Brent / MCX LTP)", mcxPrice: liveBrentMcx, cmxPrice: liveBrent },
 				NATURAL_GAS: { name: "Natural Gas (MCX LTP)", mcxPrice: 320.00, cmxPrice: 3.25 },
 				COPPER: { name: "Copper (MCX LTP)", mcxPrice: 1162.80, cmxPrice: 4.85 },
 			};
 
+			const mappedCommodities = Array.isArray(brief.commodityRadar.commodities)
+				? brief.commodityRadar.commodities.map((item) => {
+						const fb = fallbackMap[item.id];
+						const isCrude = item.id === "CRUDE_OIL";
+						return {
+							...item,
+							name: item.name || fb?.name || item.name,
+							mcxPrice: isCrude ? liveBrentMcx : safeNum(item.mcxPrice, fb?.mcxPrice ?? 0),
+							cmxPrice: isCrude ? liveBrent : safeNum(item.cmxPrice, fb?.cmxPrice ?? 0),
+						};
+				  })
+				: [];
+
+			const crudeBe = brief.commodityRadar.crudeOilBreakevenStatus || {
+				brentUsd: liveBrent,
+				indiaComfortBandMaxUsd: 80.0,
+				inflationImpact: liveBrent < 80 ? "Benign" : liveBrent <= 88 ? "Moderate" : "Elevated",
+				commentary: `MCX Crude LTP at ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl ($${liveBrent.toFixed(2)}/bbl equivalent) ${liveBrent > 80 ? "monitored above" : "within"} India's comfort threshold (<$80).`,
+			};
+
 			brief.commodityRadar = {
 				...brief.commodityRadar,
-				commodities: brief.commodityRadar.commodities.map((item) => {
-					const fb = fallbackMap[item.id];
-					return {
-						...item,
-						name: item.name || fb?.name || item.name,
-						mcxPrice: safeNum(item.mcxPrice, fb?.mcxPrice ?? 0),
-						cmxPrice: safeNum(item.cmxPrice, fb?.cmxPrice ?? 0),
-					};
-				}),
+				commodities: mappedCommodities,
+				crudeOilBreakevenStatus: {
+					...crudeBe,
+					brentUsd: liveBrent,
+					inflationImpact: liveBrent < 80 ? "Benign" : liveBrent <= 88 ? "Moderate" : "Elevated",
+				},
 			};
 		}
 
@@ -1679,8 +1696,8 @@ export default function AgentKnowledgeMarketBrief() {
 			92.3200,
 		);
 		const liveBrent = safeNum(
-			briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ??
-				briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice,
+			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice ??
+				briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd,
 			82.50,
 		);
 		const liveBrentMcx = safeNum(
@@ -2300,10 +2317,10 @@ export default function AgentKnowledgeMarketBrief() {
 										<Badge variant="outline" className="text-[8px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 									</span>
 									<span className="text-sm font-bold text-amber-600 dark:text-amber-400 font-mono">
-										${safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice, 82.50).toFixed(2)}/bbl
+										${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50).toFixed(2)}/bbl
 									</span>
 									<span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-										{safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50) > 85 ? "Import Headwind (> $85)" : "Comfort Band (<$80)"}
+										{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50) > 85 ? "Import Headwind (> $85)" : "Comfort Band (<$80)"}
 									</span>
 								</div>
 								<div className="flex flex-col">
@@ -2334,7 +2351,7 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice, 82.50).toFixed(2)}/bbl
+											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50).toFixed(2)}/bbl
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
@@ -3243,7 +3260,7 @@ export default function AgentKnowledgeMarketBrief() {
 												}`}
 											>
 												Crude Inflation: {briefToDisplay.commodityRadar.crudeOilBreakevenStatus.inflationImpact} ($
-												{safeNum(briefToDisplay.commodityRadar.crudeOilBreakevenStatus.brentUsd, 82.50)}/bbl)
+												{safeNum(briefToDisplay.commodityRadar.crudeOilBreakevenStatus.brentUsd, 82.50).toFixed(2)}/bbl)
 											</Badge>
 										)}
 									</div>

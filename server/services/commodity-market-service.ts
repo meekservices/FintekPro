@@ -130,18 +130,18 @@ const BASELINE_COMMODITIES: CommodityItem[] = [
     name: "Crude Oil (MCX LTP)",
     category: "Energy",
     mcxSymbol: "CRUDEOIL",
-    mcxPrice: 6325,
+    mcxPrice: 7250,
     mcxUnit: "₹ / bbl",
     mcxChangePercent: -0.45,
     cmxSymbol: "BZ=F (ICE Brent Continuous / CFD)",
-    cmxPrice: 74.50,
+    cmxPrice: 82.50,
     cmxUnit: "$ / bbl",
     cmxChangePercent: -0.40,
     trend: "Neutral",
     deliveryCenter: "NA (MCX LTP)",
     priceType: "LTP",
     macroImplication:
-      "Official MCX Crude Last Traded Price (LTP). Traded within India's $80 comfort threshold, limiting imported inflation pressures across downstream petrochemical and tyre sectors.",
+      "Official MCX Crude Last Traded Price (LTP) at ₹7,250/bbl ($82.50/bbl equivalent). Traded near India's $80 comfort threshold, monitored for imported inflation.",
     lastUpdated: new Date().toISOString().split("T")[0],
   },
   {
@@ -742,7 +742,10 @@ export class CommodityMarketService {
     const gold = items.find((c) => c.id === "GOLD") || BASELINE_COMMODITIES[0];
     const silver = items.find((c) => c.id === "SILVER") || BASELINE_COMMODITIES[1];
 
-    const brentPrice = crude.cmxPrice || 74.50;
+    const brentPrice = crude.cmxPrice && crude.cmxPrice >= 40 && crude.cmxPrice <= 130 ? crude.cmxPrice : 82.50;
+    // Strict SSOT: synchronize crude item and breakeven status
+    crude.cmxPrice = brentPrice;
+    if (!crude.mcxPrice || crude.mcxPrice <= 0) crude.mcxPrice = 7250;
     const inflationImpact: "Benign" | "Moderate" | "Elevated" =
       brentPrice < 80 ? "Benign" : brentPrice <= 88 ? "Moderate" : "Elevated";
 
