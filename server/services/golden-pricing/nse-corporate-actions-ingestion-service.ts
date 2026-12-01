@@ -524,6 +524,44 @@ export class NseCorporateActionsIngestionService {
 			// Process and parse items
 			const parsedActions: ParsedCorporateAction[] = [];
 			let unresolvedCount = 0;
+			const persistQuarantine = async (params: {
+				symbol: string;
+				isin: string | null;
+				actionType: string;
+				exDateIso: string;
+				recordDateIso: string | null;
+				subject: string;
+				reason: string;
+				raw: NseRawCorporateAction;
+			}) => {
+				try {
+					await pool.query(
+						`INSERT INTO corporate_actions_quarantine
+							(symbol, isin, action_type, ex_date, record_date, purpose, reason, source, raw_payload, status, created_at, updated_at)
+						 VALUES ($1, $2, $3, $4::date, $5::date, $6, $7, $8, $9::jsonb, 'quarantined', NOW(), NOW())
+						 ON CONFLICT (symbol, ex_date, action_type) DO UPDATE SET
+							isin = COALESCE(EXCLUDED.isin, corporate_actions_quarantine.isin),
+							purpose = EXCLUDED.purpose,
+							reason = EXCLUDED.reason,
+							raw_payload = EXCLUDED.raw_payload,
+							updated_at = NOW()`,
+						[
+							params.symbol,
+							params.isin,
+							params.actionType,
+							params.exDateIso,
+							params.recordDateIso,
+							params.subject,
+							params.reason,
+							sourceUsed,
+							JSON.stringify(params.raw),
+						],
+					);
+				} catch {
+					// Non-fatal in minimal test schemas
+				}
+			};
+
 			for (const raw of rawList) {
 				const symbol = (raw.symbol || "").trim().toUpperCase();
 				const exDateIso = this.parseNseDate(raw.exDate);
@@ -531,23 +569,44 @@ export class NseCorporateActionsIngestionService {
 
 				const recordDateIso = this.parseNseDate(raw.recDate);
 				const parsed = this.parsePurpose(raw.subject || "");
+				const isin = await this.resolveIsin(symbol);
+
 				if (parsed.unparsedRatio) {
-					logger.warn(`[NseCorpActions] Unparsed split/bonus ratio for ${symbol} (${exDateIso}) — recorded at F=1.0 without synthetic ratio`, {
+					logger.warn(`[NseCorpActions] Unparsed split/bonus ratio for ${symbol} (${exDateIso}) — quarantined for Maker-Checker review`, {
 						event: "NSE_CORP_ACTION_UNPARSED_RATIO",
 						symbol,
 						exDate: exDateIso,
 						subject: raw.subject,
 					});
+					await persistQuarantine({
+						symbol,
+						isin,
+						actionType: parsed.actionType,
+						exDateIso,
+						recordDateIso,
+						subject: raw.subject || "",
+						reason: "unparsed_ratio",
+						raw,
+					});
 				}
 
-				const isin = await this.resolveIsin(symbol);
 				if (!isin) {
 					unresolvedCount++;
-					logger.warn(`[NseCorpActions] Skipping corporate action for unresolved symbol ${symbol} (no canonical ISIN)`, {
+					logger.warn(`[NseCorpActions] Quarantining corporate action for unresolved symbol ${symbol} (no canonical ISIN)`, {
 						event: "NSE_CORP_ACTION_UNRESOLVED_ISIN",
 						symbol,
 						exDate: exDateIso,
 						subject: raw.subject,
+					});
+					await persistQuarantine({
+						symbol,
+						isin: null,
+						actionType: parsed.actionType,
+						exDateIso,
+						recordDateIso,
+						subject: raw.subject || "",
+						reason: "unresolved_isin",
+						raw,
 					});
 					continue;
 				}

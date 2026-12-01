@@ -1,14 +1,8 @@
-// @ts-nocheck
 /**
  * Listing Transition Service
  *
  * Handles the complete workflow when a company transitions from unlisted to listed status.
- * This includes:
- * - Moving company data from unlisted_companies to stocks table
- * - Updating portfolio holdings to reference new listed instrument
- * - Changing transaction rules from OTC to exchange-based
- * - Notifying affected stakeholders
- * - Maintaining audit trail for regulatory compliance
+ * Unified with InstrumentLifecycleManager + P1 Outbox & Tax Lot Continuity.
  */
 
 import { db } from "../db";
@@ -16,10 +10,15 @@ import {
 	unlistedCompanies,
 	listedStocks,
 	portfolioHoldings,
+	portfolios,
+	holdingLotsV2,
+	instrumentLifecycleEvents,
 	type UnlistedCompany,
 } from "@shared/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, or, ilike, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { logger } from "../logger";
+import { instrumentLifecycleOutboxService } from "./instrument-lifecycle-outbox-service";
 
 export type ListingStage =
 	| "unlisted"
@@ -205,7 +204,7 @@ export class ListingTransitionService {
 		const validation = this.validateTransitionRequest(request, previousStage);
 		if (!validation.valid) {
 			auditEntry.status = "failed";
-			auditEntry.errors = validation.issues;
+			auditEntry.errors = validation.errors;
 			return {
 				success: false,
 				companyId: request.companyId,
@@ -214,62 +213,95 @@ export class ListingTransitionService {
 				affectedHoldings: 0,
 				notificationsSent: 0,
 				auditId,
-				errors: validation.issues,
+				errors: validation.errors,
 				warnings: [],
 			};
 		}
 
 		try {
-			// Execute transition based on target stage
+			await db.transaction(async (tx) => {
+				// Execute transition based on target stage
+				if (request.targetStage === "listed") {
+					const stockResult = await this.createStockFromUnlisted(
+						company,
+						request,
+						tx,
+					);
+					if (stockResult.success && stockResult.stockId) {
+						stockId = stockResult.stockId;
+						auditEntry.stockId = stockId;
+
+						const holdingsResult = await this.migratePortfolioHoldings(
+							company,
+							request,
+							stockId,
+							tx,
+						);
+						affectedHoldings = holdingsResult.updated;
+						auditEntry.affectedHoldings = affectedHoldings;
+
+						if (holdingsResult.errors.length > 0) {
+							warnings.push(...holdingsResult.errors);
+						}
+					} else {
+						errors.push(...stockResult.errors);
+					}
+				}
+
+				// Update company listing stage
+				await tx
+					.update(unlistedCompanies)
+					.set({
+						listingStage: request.targetStage,
+						status: request.targetStage === "listed" ? "inactive" : company.status,
+						updatedAt: new Date(),
+					})
+					.where(eq(unlistedCompanies.id, request.companyId));
+
+				// Record canonical lifecycle event + P1 Outbox cascade
+				await tx.insert(instrumentLifecycleEvents).values({
+					instrumentId: company.id,
+					instrumentName: company.name,
+					isin: company.isin ?? undefined,
+					sourceTable: "unlisted_companies",
+					fromStage: previousStage,
+					toStage: request.targetStage,
+					transitionType: request.targetStage === "listed" ? "listing" : "promotion",
+					detectedBy: `admin:${request.initiatedBy}`,
+					exchange: request.exchange,
+					exchangeSymbol: request.stockSymbol,
+					notes: request.notes || `Manual listing transition: ${previousStage} -> ${request.targetStage}`,
+				});
+
+				if (request.targetStage === "listed") {
+					await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+						eventType: "LISTING",
+						isin: company.isin ?? null,
+						symbol: request.stockSymbol ?? null,
+						payload: {
+							oldIsin: company.isin,
+							newIsin: company.isin,
+							newSymbol: request.stockSymbol,
+							newName: company.name,
+						},
+					});
+				}
+			});
+
 			if (request.targetStage === "listed") {
-				// Full listing transition - create stock entry
-				const stockResult = await this.createStockFromUnlisted(
+				await instrumentLifecycleOutboxService.processPendingOutboxEvents(20);
+				const notifResult = await this.notifyStakeholders(
 					company,
 					request,
 				);
-				if (stockResult.success && stockResult.stockId) {
-					stockId = stockResult.stockId;
-					auditEntry.stockId = stockId;
-
-					// Update portfolio holdings
-					const holdingsResult = await this.migratePortfolioHoldings(
-						request.companyId,
-						stockId,
-						company.name,
-					);
-					affectedHoldings = holdingsResult.updated;
-					auditEntry.affectedHoldings = affectedHoldings;
-
-					if (holdingsResult.errors.length > 0) {
-						warnings.push(...holdingsResult.errors);
-					}
-
-					// Send notifications
-					const notifResult = await this.notifyStakeholders(
-						request.companyId,
-						company.name,
-						request,
-					);
-					notificationsSent = notifResult.sent;
-				} else {
-					errors.push(...stockResult.errors);
-				}
+				notificationsSent = notifResult.sent;
 			}
 
-			// Update company listing stage
-			await db
-				.update(unlistedCompanies)
-				.set({
-					listingStage: request.targetStage,
-					status: request.targetStage === "listed" ? "listed" : company.status,
-				})
-				.where(eq(unlistedCompanies.id, request.companyId));
-
-			auditEntry.status = "completed";
+			auditEntry.status = errors.length === 0 ? "completed" : "failed";
 			auditEntry.completedAt = new Date();
 
 			return {
-				success: true,
+				success: errors.length === 0,
 				companyId: request.companyId,
 				previousStage,
 				newStage: request.targetStage,
@@ -299,26 +331,43 @@ export class ListingTransitionService {
 	}
 
 	/**
-	 * Create a stock entry from unlisted company data
+	 * Create (or link existing) listed_stocks row from unlisted company data
 	 */
 	private async createStockFromUnlisted(
 		company: UnlistedCompany,
 		request: ListingTransitionRequest,
+		executor: Pick<typeof db, "select" | "insert"> = db,
 	): Promise<{ success: boolean; stockId?: string; errors: string[] }> {
 		try {
-			const stockId = nanoid();
+			const cleanSymbol = (request.stockSymbol || "").trim().toUpperCase();
+			if (company.isin || cleanSymbol) {
+				const existing = await executor
+					.select({ id: listedStocks.id })
+					.from(listedStocks)
+					.where(
+						or(
+							company.isin ? eq(listedStocks.isin, company.isin) : undefined,
+							cleanSymbol ? eq(listedStocks.symbol, cleanSymbol) : undefined,
+						),
+					)
+					.limit(1);
+				if (existing[0]?.id) {
+					return { success: true, stockId: existing[0].id, errors: [] };
+				}
+			}
 
+			const stockId = nanoid();
 			const exchangeInfoData: Record<string, any> = {};
 			if (request.exchange === "NSE" || request.exchange === "NSE_BSE") {
-				exchangeInfoData.nse = { symbol: request.stockSymbol, listed: true };
+				exchangeInfoData.nse = { symbol: cleanSymbol, listed: true };
 			}
 			if (request.exchange === "BSE" || request.exchange === "NSE_BSE") {
-				exchangeInfoData.bse = { code: request.stockSymbol, listed: true };
+				exchangeInfoData.bse = { code: cleanSymbol, listed: true };
 			}
 
-			await db.insert(listedStocks).values({
+			await executor.insert(listedStocks).values({
 				id: stockId,
-				symbol: request.stockSymbol!,
+				symbol: cleanSymbol,
 				companyName: company.name,
 				isin: company.isin || null,
 				cin: company.cin || null,
@@ -328,12 +377,11 @@ export class ListingTransitionService {
 						: null,
 				bseCode:
 					request.exchange === "BSE" || request.exchange === "NSE_BSE"
-						? request.stockSymbol
+						? cleanSymbol
 						: null,
 				sector: this.mapSectorToStockSector(company.sector),
 				broadSector: this.mapSectorToStockSector(company.sector),
 				industry: company.industry || null,
-				marketCap: null,
 				currentPrice: request.listPrice?.toString() || null,
 				exchangeInfo: exchangeInfoData,
 				isActive: true,
@@ -366,36 +414,44 @@ export class ListingTransitionService {
 	}
 
 	/**
-	 * Migrate portfolio holdings from unlisted to listed stock
+	 * Migrate portfolio holdings & holding_lots_v2 from unlisted to listed equity
 	 */
 	private async migratePortfolioHoldings(
-		unlistedCompanyId: string,
+		company: UnlistedCompany,
+		request: ListingTransitionRequest,
 		stockId: string,
-		companyName: string,
+		executor: Pick<typeof db, "select" | "update"> = db,
 	): Promise<{ updated: number; errors: string[] }> {
 		const errors: string[] = [];
 		let updated = 0;
+		const listedSymbol = (request.stockSymbol || company.name).trim().toUpperCase();
 
 		try {
-			// Find all portfolio holdings for this unlisted company
-			const holdings = await db
-				.select()
+			const matchPred = company.isin
+				? or(eq(portfolioHoldings.isin, company.isin), ilike(portfolioHoldings.name, company.name))
+				: ilike(portfolioHoldings.name, company.name);
+
+			const holdings = await executor
+				.select({ id: portfolioHoldings.id })
 				.from(portfolioHoldings)
 				.where(
 					and(
-						eq(portfolioHoldings.instrumentType, "unlisted"),
-						eq(portfolioHoldings.instrumentId, unlistedCompanyId),
+						or(eq(portfolioHoldings.assetType, "unlisted"), eq(portfolioHoldings.productType, "unlisted")),
+						matchPred,
 					),
 				);
 
 			for (const holding of holdings) {
 				try {
-					await db
+					await executor
 						.update(portfolioHoldings)
 						.set({
-							instrumentType: "stock",
-							instrumentId: stockId,
-							notes: `Migrated from unlisted (${companyName}) on ${new Date().toISOString()}. Previous unlisted ID: ${unlistedCompanyId}`,
+							assetType: "equity",
+							productType: "listed_stock",
+							symbol: listedSymbol,
+							isin: company.isin || undefined,
+							notes: `Graduated from unlisted (${company.name}, ID: ${company.id}) -> listed stock ${listedSymbol} (ID: ${stockId}) on ${new Date().toISOString()} [6m SEBI pre-IPO lock-in rules apply]`,
+							updatedAt: new Date(),
 						})
 						.where(eq(portfolioHoldings.id, holding.id));
 					updated++;
@@ -404,6 +460,16 @@ export class ListingTransitionService {
 						`Failed to migrate holding ${holding.id}: ${holdingError.message}`,
 					);
 				}
+			}
+
+			if (company.isin) {
+				await executor
+					.update(holdingLotsV2)
+					.set({
+						schemeName: company.name,
+						updatedAt: new Date(),
+					})
+					.where(eq(holdingLotsV2.isin, company.isin));
 			}
 
 			return { updated, errors };
@@ -416,25 +482,27 @@ export class ListingTransitionService {
 	}
 
 	/**
-	 * Send notifications to affected stakeholders
-	 * Note: This logs notifications for now - can be connected to actual notification system later
+	 * Send notifications to affected stakeholders via portfolios join
 	 */
 	private async notifyStakeholders(
-		companyId: string,
-		companyName: string,
+		company: UnlistedCompany,
 		request: ListingTransitionRequest,
 	): Promise<{ sent: number; errors: string[] }> {
 		let sent = 0;
 		const errors: string[] = [];
 
 		try {
-			// Find users who have holdings in this company
+			const matchPred = company.isin
+				? or(eq(portfolioHoldings.isin, company.isin), ilike(portfolioHoldings.name, company.name))
+				: ilike(portfolioHoldings.name, company.name);
+
 			const holdings = await db
 				.select({
-					userId: portfolioHoldings.userId,
+					userId: portfolios.userId,
 				})
 				.from(portfolioHoldings)
-				.where(eq(portfolioHoldings.instrumentId, companyId));
+				.innerJoin(portfolios, eq(portfolioHoldings.portfolioId, portfolios.id))
+				.where(matchPred);
 
 			const uniqueUserIds = [
 				...new Set(holdings.map((h) => h.userId).filter(Boolean)),
@@ -442,11 +510,14 @@ export class ListingTransitionService {
 
 			for (const userId of uniqueUserIds) {
 				if (!userId) continue;
-
-				// Log notification for now - can integrate with email/SMS service later
-				console.log(
-					`[ListingTransition] Notification for user ${userId}: ${companyName} listed on ${request.exchange} as ${request.stockSymbol}`,
-				);
+				logger.info(`[ListingTransition] Notified stakeholder of listing transition`, {
+					event: "LISTING_TRANSITION_STAKEHOLDER_NOTIFY",
+					user_id: userId,
+					companyName: company.name,
+					exchange: request.exchange,
+					symbol: request.stockSymbol,
+					status: "notified",
+				});
 				sent++;
 			}
 

@@ -1585,28 +1585,31 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 			const { instrumentLifecycleManager } = await import(
 				"../services/instrument-lifecycle-manager"
 			);
+			const { lifecycleCacheCoherencyService } = await import(
+				"../services/lifecycle-cache-coherency-service"
+			);
+			await lifecycleCacheCoherencyService.initSubscription();
 
 			const runSweep = async () => {
 				try {
-					console.log("[LifecycleSweep] 🔄 Running full instrument lifecycle & corporate rename sweep...");
-					await instrumentLifecycleManager.sweepListedStockOverlap();
-					await instrumentLifecycleManager.sweepPreIpoListings();
-					const [nameChanges, isinChanges] = await Promise.allSettled([
-						instrumentLifecycleManager.reconcileNameChanges(),
-						instrumentLifecycleManager.reconcileIsinChanges(),
-					]);
+					console.log("[LifecycleSweep] 🔄 Running full P1 instrument lifecycle, cross-asset & outbox sweep...");
+					const summary = await instrumentLifecycleManager.runFullSweep();
 					console.log(
 						`[LifecycleSweep] ✅ Lifecycle sweep completed (` +
-						`${nameChanges.status === "fulfilled" ? nameChanges.value.length : 0} name/symbol updates, ` +
-						`${isinChanges.status === "fulfilled" ? isinChanges.value.length : 0} ISIN updates)`,
+						`${summary.nameChanges.length} renames, ` +
+						`${summary.isinChanges.length} ISINs, ` +
+						`${summary.fixedIncome.maturedCount} bonds matured, ` +
+						`${summary.mutualFunds.renamesPropagated}/${summary.mutualFunds.staleRetired} MF syncs, ` +
+						`${summary.delistings.quarantinedOrDelistedCount} delistings, ` +
+						`${summary.outbox.succeeded} outbox cascades)`,
 					);
 				} catch (err: any) {
 					console.warn("[LifecycleSweep] ⚠️ Sweep failed (non-fatal):", err?.message);
 				}
 			};
 
-			// Run immediately on startup
-			await runSweep();
+			// Run immediately on startup (guarded by cluster lock)
+			await runWithClusterLock("cron:instrument-lifecycle-sweep", 7200, runSweep);
 
 			// Run daily at 7:00 AM IST (01:30 UTC)
 			const msUntilNext0130UTC = (): number => {
@@ -1618,8 +1621,10 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 			};
 
 			setTimeout(() => {
-				void runSweep();
-				setInterval(() => { void runSweep(); }, 24 * 60 * 60 * 1000);
+				void runWithClusterLock("cron:instrument-lifecycle-sweep", 7200, runSweep);
+				setInterval(() => {
+					void runWithClusterLock("cron:instrument-lifecycle-sweep", 7200, runSweep);
+				}, 24 * 60 * 60 * 1000);
 			}, msUntilNext0130UTC());
 
 			console.log(

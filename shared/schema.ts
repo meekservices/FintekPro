@@ -12230,8 +12230,9 @@ export const insertIrisPmsAifProductSchema = createInsertSchema(irisPmsAifProduc
 // Admin API allows runtime upsert (no redeploy needed for new instruments).
 // ─────────────────────────────────────────────────────────────────────────────
 export const isinRegistry = pgTable("isin_registry", {
-  // ── Primary key ─────────────────────────────────────────────────────────
+  // ── Primary key & Immutable Surrogate ID ────────────────────────────────
   isin:              text("isin").primaryKey(),           // ISO 6166 (e.g. INF174K01RZ6, US46090E1038)
+  instrumentUid:     varchar("instrument_uid", { length: 64 }), // Immutable surrogate security ID across ISIN/symbol changes
 
   // ── Canonical identity ───────────────────────────────────────────────────
   canonicalName:     text("canonical_name").notNull(),    // Official fund/stock name

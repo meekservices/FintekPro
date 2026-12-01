@@ -25,6 +25,8 @@ import { instrumentLifecycleManager } from "../services/instrument-lifecycle-man
 import { instrumentLifecycleEvents, isinChangeLog } from "@shared/schema";
 import { desc, sql } from "drizzle-orm";
 import { requireAdmin } from "../middleware/roleMiddleware";
+import { lifecycleGovernanceService } from "../services/lifecycle-governance-service";
+import { iborReconciliationService } from "../services/ibor-reconciliation-service";
 
 const router = Router();
 
@@ -408,6 +410,168 @@ router.get("/renames", requireAdmin, async (req: Request, res: Response) => {
 				message: err?.message,
 				retryable: false,
 			},
+		});
+	}
+});
+
+// ── P2: Maker-Checker Governance, Quarantine & IBOR Reconciliation Routes ─────
+
+router.get("/governance", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const status = typeof req.query.status === "string" ? req.query.status : undefined;
+		const page = Math.max(1, Number(req.query.page) || 1);
+		const limit = Math.min(100, Number(req.query.limit) || 25);
+		const result = await lifecycleGovernanceService.listQueue({ status, page, limit });
+		return res.json({
+			success: true,
+			data: result.items,
+			meta: { timestamp: new Date().toISOString(), version: "1.0", page: result.page, limit: result.limit, total: result.total },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "GOVERNANCE_LIST_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+router.post("/governance/propose", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const makerId = String((req as any).user?.id ?? "unknown");
+		const { eventType, isin, symbol, instrumentName, primarySource, secondarySource, payload } = req.body || {};
+		if (!eventType || !primarySource) {
+			return res.status(400).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: { error_code: "MISSING_PARAMS", message: "eventType and primarySource are required", retryable: false },
+			});
+		}
+		const created = await lifecycleGovernanceService.proposeAction({
+			eventType,
+			isin,
+			symbol,
+			instrumentName,
+			primarySource,
+			secondarySource,
+			payload: payload || {},
+			makerId,
+		});
+		return res.status(201).json({
+			success: true,
+			data: created,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "GOVERNANCE_PROPOSE_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+router.post("/governance/:id/decision", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const checkerId = String((req as any).user?.id ?? "unknown");
+		const { decision, decisionNotes } = req.body || {};
+		if (decision !== "approved" && decision !== "rejected") {
+			return res.status(400).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: { error_code: "INVALID_DECISION", message: "decision must be 'approved' or 'rejected'", retryable: false },
+			});
+		}
+		const result = await lifecycleGovernanceService.decideAction({
+			id: req.params.id,
+			checkerId,
+			decision,
+			decisionNotes,
+		});
+		if (!result.success) {
+			const code = result.status === "not_found" ? 404 : result.status === "conflict" ? 409 : 400;
+			return res.status(code).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: { error_code: "GOVERNANCE_DECISION_BLOCKED", message: result.message, retryable: false },
+			});
+		}
+		return res.json({
+			success: true,
+			data: result,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "GOVERNANCE_DECISION_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+router.get("/quarantine", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const status = typeof req.query.status === "string" ? req.query.status : "quarantined";
+		const page = Math.max(1, Number(req.query.page) || 1);
+		const limit = Math.min(100, Number(req.query.limit) || 25);
+		const result = await lifecycleGovernanceService.listQuarantinedActions({ status, page, limit });
+		return res.json({
+			success: true,
+			data: result.items,
+			meta: { timestamp: new Date().toISOString(), version: "1.0", page: result.page, limit: result.limit, total: result.total },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "QUARANTINE_LIST_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+router.get("/reconciliation", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const status = typeof req.query.status === "string" ? req.query.status : "open";
+		const page = Math.max(1, Number(req.query.page) || 1);
+		const limit = Math.min(100, Number(req.query.limit) || 25);
+		const result = await iborReconciliationService.listBreaks({ status, page, limit });
+		return res.json({
+			success: true,
+			data: result.items,
+			meta: { timestamp: new Date().toISOString(), version: "1.0", page: result.page, limit: result.limit, total: result.total },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "RECONCILIATION_LIST_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+router.post("/reconciliation/run", requireAdmin, async (_req: Request, res: Response) => {
+	try {
+		const summary = await iborReconciliationService.runDailyReconciliation();
+		return res.json({
+			success: true,
+			data: summary,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "RECONCILIATION_RUN_FAILED", message: err?.message ?? "Unknown error", retryable: false },
 		});
 	}
 });

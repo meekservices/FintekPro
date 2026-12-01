@@ -7323,6 +7323,121 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         AND stoploss_price::numeric >= target_price::numeric
         AND reco_price::numeric > 0;
 
+      -- ── P1: Immutable Surrogate UID, Bi-Temporal Symbology, Outbox & Raw HMP OHLCV ──
+      ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS instrument_uid VARCHAR(64);
+      ALTER TABLE isin_registry ADD COLUMN IF NOT EXISTS instrument_uid VARCHAR(64);
+      UPDATE instrument_master SET instrument_uid = 'UID_' || UPPER(isin) WHERE instrument_uid IS NULL AND isin IS NOT NULL;
+      UPDATE isin_registry SET instrument_uid = 'UID_' || UPPER(isin) WHERE instrument_uid IS NULL AND isin IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_instrument_master_uid ON instrument_master (instrument_uid);
+      CREATE INDEX IF NOT EXISTS idx_isin_registry_uid ON isin_registry (instrument_uid);
+
+      ALTER TABLE historical_market_prices ADD COLUMN IF NOT EXISTS raw_open NUMERIC(18, 4);
+      ALTER TABLE historical_market_prices ADD COLUMN IF NOT EXISTS raw_high NUMERIC(18, 4);
+      ALTER TABLE historical_market_prices ADD COLUMN IF NOT EXISTS raw_low NUMERIC(18, 4);
+      ALTER TABLE historical_market_prices ADD COLUMN IF NOT EXISTS raw_close NUMERIC(18, 4);
+      ALTER TABLE historical_market_prices ADD COLUMN IF NOT EXISTS raw_volume BIGINT;
+      ALTER TABLE historical_market_prices ADD COLUMN IF NOT EXISTS cumulative_adj_factor NUMERIC(14, 8) DEFAULT 1.0;
+
+      CREATE TABLE IF NOT EXISTS instrument_identifier_history (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        instrument_uid VARCHAR(64) NOT NULL,
+        id_type VARCHAR(30) NOT NULL,
+        id_value VARCHAR(120) NOT NULL,
+        exchange VARCHAR(20) NOT NULL DEFAULT 'NSE',
+        valid_from DATE NOT NULL,
+        valid_to DATE,
+        is_primary BOOLEAN NOT NULL DEFAULT true,
+        source VARCHAR(50) NOT NULL DEFAULT 'system',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_iih_uid_type ON instrument_identifier_history (instrument_uid, id_type, is_primary);
+      CREATE INDEX IF NOT EXISTS idx_iih_value ON instrument_identifier_history (id_value, id_type);
+
+      CREATE TABLE IF NOT EXISTS instrument_lifecycle_outbox (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        event_type VARCHAR(40) NOT NULL,
+        instrument_uid VARCHAR(64),
+        isin VARCHAR(20),
+        symbol VARCHAR(50),
+        payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        attempts NUMERIC(4, 0) NOT NULL DEFAULT 0,
+        last_error VARCHAR(500),
+        processed_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ilo_status_created ON instrument_lifecycle_outbox (status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_ilo_isin_type ON instrument_lifecycle_outbox (isin, event_type);
+
+      -- ── P0 Quarantine + P2 Governance Queue, IBOR Reconciliation & Screener Raw OHLCV ──
+      ALTER TABLE screener_price_history ADD COLUMN IF NOT EXISTS raw_open DECIMAL(15, 2);
+      ALTER TABLE screener_price_history ADD COLUMN IF NOT EXISTS raw_high DECIMAL(15, 2);
+      ALTER TABLE screener_price_history ADD COLUMN IF NOT EXISTS raw_low DECIMAL(15, 2);
+      ALTER TABLE screener_price_history ADD COLUMN IF NOT EXISTS raw_close DECIMAL(15, 2);
+      ALTER TABLE screener_price_history ADD COLUMN IF NOT EXISTS raw_volume DECIMAL(20, 0);
+      ALTER TABLE screener_price_history ADD COLUMN IF NOT EXISTS cumulative_adj_factor DECIMAL(14, 8) DEFAULT 1.0;
+
+      CREATE TABLE IF NOT EXISTS corporate_actions_quarantine (
+        id SERIAL PRIMARY KEY,
+        symbol VARCHAR(50) NOT NULL,
+        isin VARCHAR(20),
+        action_type VARCHAR(30) NOT NULL,
+        ex_date DATE NOT NULL,
+        record_date DATE,
+        purpose TEXT,
+        reason VARCHAR(120) NOT NULL,
+        source VARCHAR(50) NOT NULL DEFAULT 'NSE_ARCHIVES_CSV',
+        raw_payload JSONB DEFAULT '{}'::jsonb,
+        status VARCHAR(20) NOT NULL DEFAULT 'quarantined',
+        resolved_by VARCHAR(100),
+        resolved_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_caq_sym_exdate_type ON corporate_actions_quarantine (symbol, ex_date, action_type);
+      CREATE INDEX IF NOT EXISTS idx_caq_status ON corporate_actions_quarantine (status);
+
+      CREATE TABLE IF NOT EXISTS lifecycle_governance_queue (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        event_type VARCHAR(40) NOT NULL,
+        isin VARCHAR(20),
+        symbol VARCHAR(50),
+        instrument_name VARCHAR(255),
+        primary_source VARCHAR(60) NOT NULL,
+        secondary_source VARCHAR(60),
+        dual_verified BOOLEAN NOT NULL DEFAULT false,
+        payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+        status VARCHAR(30) NOT NULL DEFAULT 'pending_checker',
+        maker_id VARCHAR(100) NOT NULL,
+        checker_id VARCHAR(100),
+        decision_notes VARCHAR(500),
+        decided_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_lgq_status_created ON lifecycle_governance_queue (status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_lgq_isin_type ON lifecycle_governance_queue (isin, event_type);
+
+      CREATE TABLE IF NOT EXISTS ibor_reconciliation_breaks (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id VARCHAR(100),
+        portfolio_id VARCHAR(100),
+        isin VARCHAR(20),
+        symbol VARCHAR(50),
+        break_type VARCHAR(50) NOT NULL,
+        external_source VARCHAR(50) NOT NULL,
+        internal_quantity NUMERIC(15, 4) NOT NULL DEFAULT 0,
+        external_quantity NUMERIC(15, 4) NOT NULL DEFAULT 0,
+        delta_quantity NUMERIC(15, 4) NOT NULL DEFAULT 0,
+        suspected_ratio NUMERIC(10, 4),
+        status VARCHAR(20) NOT NULL DEFAULT 'open',
+        resolution_notes VARCHAR(500),
+        detected_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        resolved_at TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_irb_status_detected ON ibor_reconciliation_breaks (status, detected_at);
+      CREATE INDEX IF NOT EXISTS idx_irb_user_isin ON ibor_reconciliation_breaks (user_id, isin);
+
       -- ── Golden Prices Raw OHLCV Preservation Columns (Split/Bonus Auditability) ──
       ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_price DECIMAL(20, 6);
       ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_open DECIMAL(20, 6);

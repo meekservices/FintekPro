@@ -35,7 +35,20 @@ import { logger } from "../logger";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export type LifecycleStage = "unlisted" | "pre_ipo" | "ipo" | "privately_listed" | "listed" | "inactive" | "growth" | "mature";
+export type LifecycleStage =
+	| "unlisted"
+	| "pre_ipo"
+	| "ipo"
+	| "privately_listed"
+	| "listed"
+	| "transitioned_to_listed"
+	| "delisted"
+	| "suspended"
+	| "matured"
+	| "merged"
+	| "inactive"
+	| "growth"
+	| "mature";
 
 export type TransitionType =
 	| "promotion"      // unlisted → pre_ipo
@@ -46,6 +59,10 @@ export type TransitionType =
 	| "symbol_change"
 	| "merger"
 	| "demerger"
+	| "delisting"
+	| "maturity"
+	| "mf_merger"
+	| "mf_stale"
 	| "admin_override";
 
 export interface LifecycleTransition {
@@ -772,7 +789,7 @@ export class InstrumentLifecycleManager {
 				`);
 			});
 
-			// 8. Audit log in company_rename_log + instrument_lifecycle_events (idempotent)
+			// 8. Audit log in company_rename_log + instrument_lifecycle_events + bi-temporal/outbox (idempotent)
 			const existingLog = await tx.execute(sql`
 				SELECT 1 FROM company_rename_log
 				WHERE isin = ${params.isin}
@@ -806,25 +823,58 @@ export class InstrumentLifecycleManager {
 						tx,
 					);
 				});
+
+				const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+				const uid = await instrumentLifecycleOutboxService.ensureInstrumentUid(tx, params.isin);
+				await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
+					instrumentUid: uid,
+					idType: "ISIN",
+					idValue: params.isin,
+					exchange: "NSE",
+					validFrom: effectiveDate,
+					source: params.source,
+				});
+				await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
+					instrumentUid: uid,
+					idType: "NSE_SYMBOL",
+					idValue: newSym,
+					exchange: "NSE",
+					validFrom: effectiveDate,
+					source: params.source,
+				});
+				await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+					eventType: "RENAME",
+					instrumentUid: uid,
+					isin: params.isin,
+					symbol: newSym,
+					payload: {
+						oldSymbol: oldSym,
+						newSymbol: newSym,
+						oldName: params.oldName,
+						newName: params.newName,
+						effectiveDate,
+					},
+				});
 			}
 
 			return insertedNew;
 		});
 
-		// Post-commit symbol mapping rotation & multi-layer cache invalidation
+		// Post-commit symbol mapping rotation, outbox drain & multi-layer cache invalidation
 		await this.postMutationSyncAndCacheInvalidation({
 			isin: params.isin,
 			oldSymbol: oldSym,
 			newSymbol: symbolChanged ? newSym : undefined,
 			newName: params.newName,
+			drainOutbox: isNewEvent,
 		});
 
 		return { updated: isNewEvent };
 	}
 
 	/**
-	 * Rotates active symbol mapping entries and invalidates pricing & vendor identity caches
-	 * after an atomic corporate rename or ISIN restructuring commits.
+	 * Rotates active symbol mapping entries, drains P1 outbox cascades,
+	 * and invalidates pricing & vendor identity caches after an atomic commit.
 	 */
 	private async postMutationSyncAndCacheInvalidation(params: {
 		isin: string;
@@ -832,7 +882,17 @@ export class InstrumentLifecycleManager {
 		newSymbol?: string;
 		newName?: string;
 		oldIsin?: string;
+		drainOutbox?: boolean;
 	}): Promise<void> {
+		if (params.drainOutbox) {
+			try {
+				const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+				await instrumentLifecycleOutboxService.processPendingOutboxEvents(25);
+			} catch {
+				// Non-fatal in minimal test DBs
+			}
+		}
+
 		if (params.newSymbol && params.oldSymbol !== params.newSymbol) {
 			try {
 				const { symbolMappingService } = await import("./symbol-mapping-service");
@@ -847,31 +907,50 @@ export class InstrumentLifecycleManager {
 			}
 		}
 
-		const keys = [params.isin, params.oldIsin, params.oldSymbol, params.newSymbol].filter(
-			(v): v is string => Boolean(v && v.trim()),
-		);
-
 		try {
-			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
-			for (const k of keys) {
-				goldenPricingEngine.invalidateCache(k);
+			const { lifecycleCacheCoherencyService } = await import("./lifecycle-cache-coherency-service");
+			await lifecycleCacheCoherencyService.broadcastInvalidation({
+				eventType: params.oldIsin ? "ISIN_CHANGE" : "RENAME",
+				isin: params.isin,
+				oldIsin: params.oldIsin,
+				symbol: params.newSymbol,
+				oldSymbol: params.oldSymbol,
+			});
+		} catch {
+			// Fallback to direct local cache clears
+			try {
+				const { invalidateISINCache } = await import("./isin-registry-service");
+				invalidateISINCache();
+			} catch {
+				// Non-fatal
 			}
-		} catch {
-			// Non-fatal
-		}
 
-		try {
-			const { multiVendorInstrumentMasterService } = await import("./multi-vendor-instrument-master-service");
-			multiVendorInstrumentMasterService.clearCache();
-		} catch {
-			// Non-fatal
-		}
+			const keys = [params.isin, params.oldIsin, params.oldSymbol, params.newSymbol].filter(
+				(v): v is string => Boolean(v && v.trim()),
+			);
 
-		try {
-			const { upstoxMarketDataService } = await import("./upstox-market-data-service");
-			upstoxMarketDataService.clearCaches(keys);
-		} catch {
-			// Non-fatal
+			try {
+				const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
+				for (const k of keys) {
+					goldenPricingEngine.invalidateCache(k);
+				}
+			} catch {
+				// Non-fatal
+			}
+
+			try {
+				const { multiVendorInstrumentMasterService } = await import("./multi-vendor-instrument-master-service");
+				multiVendorInstrumentMasterService.clearCache();
+			} catch {
+				// Non-fatal
+			}
+
+			try {
+				const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+				upstoxMarketDataService.clearCaches(keys);
+			} catch {
+				// Non-fatal
+			}
 		}
 	}
 
@@ -1250,12 +1329,34 @@ export class InstrumentLifecycleManager {
 									tx,
 								);
 							});
+
+							const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+							const uid = await instrumentLifecycleOutboxService.ensureInstrumentUid(tx, nextIsin);
+							await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
+								instrumentUid: uid,
+								idType: "ISIN",
+								idValue: nextIsin,
+								exchange: "BSE",
+								validFrom: new Date().toISOString().slice(0, 10),
+								source: "bse_api",
+							});
+							await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+								eventType: "ISIN_CHANGE",
+								instrumentUid: uid,
+								isin: nextIsin,
+								payload: {
+									oldIsin: company.isin,
+									newIsin: nextIsin,
+									newName: company.name,
+								},
+							});
 						});
 
 						await this.postMutationSyncAndCacheInvalidation({
 							isin: nextIsin,
 							oldIsin: company.isin,
 							newName: company.name,
+							drainOutbox: true,
 						});
 
 						changes.push({
@@ -1701,30 +1802,399 @@ export class InstrumentLifecycleManager {
 		}
 	}
 
+	/**
+	 * Cross-Asset Maturity Sweep (P1):
+	 * Retires matured fixed-income securities (`bond_catalog` / `instrument_master`),
+	 * expires active picks in fixed-income categories, emits audit + outbox events,
+	 * and counts T-7 upcoming maturities for advisor notifications.
+	 */
+	async sweepMaturedBondsAndFds(): Promise<{ maturedCount: number; upcomingT7Count: number }> {
+		let maturedCount = 0;
+		let upcomingT7Count = 0;
+
+		try {
+			const maturedBonds = await db.execute(sql`
+				SELECT id, isin, bond_name, instrument_type, maturity_date, status
+				FROM bond_catalog
+				WHERE maturity_date IS NOT NULL
+				  AND maturity_date < CURRENT_DATE
+				  AND status NOT IN ('archived', 'unpublished')
+				LIMIT 100
+			`);
+
+			for (const b of ((maturedBonds as any).rows ?? [])) {
+				try {
+					const isin = String(b.isin || "").trim().toUpperCase();
+					const bondName = String(b.bond_name || isin);
+					const matDate = b.maturity_date instanceof Date ? b.maturity_date.toISOString().slice(0, 10) : String(b.maturity_date);
+
+					await db.transaction(async (tx) => {
+						await tx.execute(sql`
+							UPDATE bond_catalog
+							SET status = 'archived',
+							    unpublish_reason = ${`Matured on ${matDate}`},
+							    unpublished_at = NOW(),
+							    updated_at = NOW()
+							WHERE id = ${b.id}
+						`);
+
+						if (isin) {
+							await safeTxStep(tx, "sp_mat_im", async () => {
+								await tx.execute(sql`
+									UPDATE instrument_master
+									SET is_active = false, updated_at = NOW()
+									WHERE isin = ${isin} AND is_active = true
+								`);
+							});
+						}
+
+						await safeTxStep(tx, "sp_mat_audit", async () => {
+							await auditLifecycleEvent(
+								{
+									instrumentId: String(b.id),
+									instrumentName: bondName,
+									isin: isin || undefined,
+									sourceTable: "bond_catalog",
+									fromStage: "listed",
+									toStage: "matured",
+									transitionType: "maturity",
+									detectedBy: "maturity_sweep",
+									effectiveDate: matDate,
+									notes: `Fixed-income instrument matured on ${matDate}`,
+								},
+								tx,
+							);
+						});
+
+						const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+						await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+							eventType: "MATURITY",
+							isin: isin || null,
+							payload: { bondId: b.id, bondName, maturityDate: matDate },
+						});
+					});
+
+					await expirePicks(String(b.id), bondName, ["bonds", "sgb", "fd"], isin);
+					maturedCount++;
+				} catch {
+					// Continue processing remaining matured bonds
+				}
+			}
+
+			// Count T-7 upcoming maturities
+			const t7Res = await db.execute(sql`
+				SELECT COUNT(*)::int AS cnt
+				FROM bond_catalog
+				WHERE maturity_date >= CURRENT_DATE
+				  AND maturity_date <= CURRENT_DATE + INTERVAL '7 days'
+				  AND status = 'published'
+			`);
+			upcomingT7Count = Number((t7Res as any).rows?.[0]?.cnt ?? 0);
+		} catch (err: any) {
+			logger.warn(`[InstrumentLifecycle] Bond/FD maturity sweep skipped: ${err?.message}`);
+		}
+
+		return { maturedCount, upcomingT7Count };
+	}
+
+	/**
+	 * Cross-Asset Mutual Fund Lifecycle Sweep (P1):
+	 * Propagates AMFI scheme renames from `scheme_rename_log` and stale/wound-up statuses
+	 * from `mutual_funds` to `instrument_master`, `isin_registry`, `daily_picks`, and IBOR outbox.
+	 */
+	async sweepMutualFundLifecycle(): Promise<{ renamesPropagated: number; staleRetired: number }> {
+		let renamesPropagated = 0;
+		let staleRetired = 0;
+
+		try {
+			// 1. Propagate recent AMFI scheme renames detected by mf-sync-scheduler
+			const recentRenames = await db.execute(sql`
+				SELECT DISTINCT ON (scheme_code) id, isin, scheme_code, old_name, new_name, detected_at
+				FROM scheme_rename_log
+				WHERE detected_at >= NOW() - INTERVAL '30 days'
+				ORDER BY scheme_code, detected_at DESC
+				LIMIT 100
+			`);
+
+			for (const r of ((recentRenames as any).rows ?? [])) {
+				const isin = r.isin ? String(r.isin).trim().toUpperCase() : null;
+				const newName = String(r.new_name || "").trim();
+				const schemeCode = String(r.scheme_code || "").trim();
+				if (!newName || (!isin && !schemeCode)) continue;
+
+				try {
+					const updRes = await db.execute(sql`
+						UPDATE instrument_master
+						SET name = ${newName}, updated_at = NOW()
+						WHERE (${isin ? sql`isin = ${isin}` : sql`false`} OR symbol = ${schemeCode})
+						  AND name IS DISTINCT FROM ${newName}
+					`);
+					if (((updRes as any).rowCount ?? 0) > 0) {
+						if (isin) {
+							await db.execute(sql`
+								UPDATE isin_registry
+								SET canonical_name = ${newName}, updated_at = NOW()
+								WHERE isin = ${isin} AND canonical_name IS DISTINCT FROM ${newName}
+							`).catch(() => {});
+						}
+						const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+						await instrumentLifecycleOutboxService.enqueueOutboxEvent(db, {
+							eventType: "MF_MERGER",
+							isin,
+							symbol: schemeCode,
+							payload: { oldName: r.old_name, newName, schemeCode },
+						});
+						renamesPropagated++;
+					}
+				} catch {
+					// Continue
+				}
+			}
+
+			// 2. Retire stale/wound-up/merged mutual fund schemes from active catalogs & live picks
+			const inactiveMfs = await db.execute(sql`
+				SELECT mf.scheme_code, mf.scheme_name, mf.isin, mf.scheme_status
+				FROM mutual_funds mf
+				WHERE LOWER(COALESCE(mf.scheme_status, 'active')) IN ('stale', 'wound_up', 'merged', 'closed')
+				  AND mf.isin IS NOT NULL
+				  AND EXISTS (
+				    SELECT 1 FROM instrument_master im
+				    WHERE im.isin = mf.isin AND im.is_active = true
+				  )
+				LIMIT 100
+			`);
+
+			for (const mf of ((inactiveMfs as any).rows ?? [])) {
+				try {
+					const isin = String(mf.isin).trim().toUpperCase();
+					const schemeName = String(mf.scheme_name || isin);
+					const schemeCode = String(mf.scheme_code || "");
+
+					await db.transaction(async (tx) => {
+						await safeTxStep(tx, "sp_mf_im", async () => {
+							await tx.execute(sql`
+								UPDATE instrument_master SET is_active = false, updated_at = NOW()
+								WHERE isin = ${isin} AND is_active = true
+							`);
+						});
+						await safeTxStep(tx, "sp_mf_ir", async () => {
+							await tx.execute(sql`
+								UPDATE isin_registry SET is_active = false, updated_at = NOW()
+								WHERE isin = ${isin} AND is_active = true
+							`);
+						});
+						await safeTxStep(tx, "sp_mf_audit", async () => {
+							await auditLifecycleEvent(
+								{
+									instrumentId: schemeCode || isin,
+									instrumentName: schemeName,
+									isin,
+									sourceTable: "mutual_funds",
+									fromStage: "listed",
+									toStage: String(mf.scheme_status) === "merged" ? "merged" : "inactive",
+									transitionType: String(mf.scheme_status) === "merged" ? "mf_merger" : "mf_stale",
+									detectedBy: "mf_lifecycle_sweep",
+									notes: `MF scheme status transitioned to ${mf.scheme_status}`,
+								},
+								tx,
+							);
+						});
+					});
+
+					await expirePicks(schemeCode || isin, schemeName, ["mutual_funds"], isin);
+					staleRetired++;
+				} catch {
+					// Continue
+				}
+			}
+		} catch (err: any) {
+			logger.warn(`[InstrumentLifecycle] MF lifecycle sweep skipped: ${err?.message}`);
+		}
+
+		return { renamesPropagated, staleRetired };
+	}
+
+	/**
+	 * Listed Equity Delisting & Suspension Sweep (P1):
+	 * Compares active `listed_stocks` (stale >5 days without Bhavcopy/price refresh) against
+	 * the authoritative Upstox BOD `NSE_EQ`/`BSE_EQ` feed. Only executes when BOD returns
+	 * >= 1000 active equities to prevent false positives on transient feed failures.
+	 */
+	async sweepDelistedEquities(): Promise<{ quarantinedOrDelistedCount: number }> {
+		let quarantinedOrDelistedCount = 0;
+
+		try {
+			const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+			const bodRows = await upstoxMarketDataService.getUpstoxExchangeEquitiesMaster(["NSE_EQ", "BSE_EQ"]);
+			// Strict safety gate: never evaluate delisting against partial/failed BOD downloads
+			if (bodRows.length < 1000) {
+				return { quarantinedOrDelistedCount: 0 };
+			}
+
+			const activeBodIsins = new Set(bodRows.map((r) => r.isin.trim().toUpperCase()));
+
+			const staleListed = await db.execute(sql`
+				SELECT id, symbol, isin, company_name
+				FROM listed_stocks
+				WHERE is_active = true
+				  AND isin IS NOT NULL
+				  AND isin LIKE 'INE%'
+				  AND LENGTH(TRIM(isin)) = 12
+				  AND last_updated IS NOT NULL
+				  AND last_updated < NOW() - INTERVAL '5 days'
+				LIMIT 150
+			`);
+
+			for (const stock of ((staleListed as any).rows ?? [])) {
+				const isin = String(stock.isin).trim().toUpperCase();
+				if (activeBodIsins.has(isin)) continue;
+
+				const symbol = String(stock.symbol || "").trim().toUpperCase();
+				const companyName = String(stock.company_name || symbol);
+
+				try {
+					await db.transaction(async (tx) => {
+						await tx.execute(sql`
+							UPDATE listed_stocks
+							SET is_active = false, last_updated = NOW()
+							WHERE id = ${stock.id}
+						`);
+
+						await safeTxStep(tx, "sp_delist_im", async () => {
+							await tx.execute(sql`
+								UPDATE instrument_master
+								SET is_active = false, updated_at = NOW()
+								WHERE isin = ${isin} AND is_active = true
+							`);
+						});
+
+						await safeTxStep(tx, "sp_delist_icr", async () => {
+							await tx.execute(sql`
+								UPDATE instrument_consensus_records
+								SET consensus_status = 'under_review',
+								    quarantine_reason = 'Absent from active NSE/BSE BOD master and stale >5d',
+								    updated_at = NOW()
+								WHERE isin = ${isin}
+							`);
+						});
+
+						await safeTxStep(tx, "sp_delist_audit", async () => {
+							await auditLifecycleEvent(
+								{
+									instrumentId: String(stock.id),
+									instrumentName: companyName,
+									isin,
+									sourceTable: "listed_stocks",
+									fromStage: "listed",
+									toStage: "delisted",
+									transitionType: "delisting",
+									detectedBy: "upstox_bod_delist_sweep",
+									exchange: "NSE",
+									exchangeSymbol: symbol,
+									notes: `Inactive >5d and absent from NSE_EQ/BSE_EQ active master (${symbol})`,
+								},
+								tx,
+							);
+						});
+
+						const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+						await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+							eventType: "DELISTING",
+							isin,
+							symbol,
+							payload: { stockId: stock.id, symbol, companyName },
+						});
+					});
+
+					if (symbol) {
+						try {
+							const { symbolMappingService } = await import("./symbol-mapping-service");
+							await symbolMappingService.deactivateMapping(isin, "NSE");
+						} catch {
+							// Non-fatal
+						}
+					}
+
+					await expirePicks(String(stock.id), companyName, ["stocks"], isin);
+					quarantinedOrDelistedCount++;
+					if (quarantinedOrDelistedCount >= 50) break;
+				} catch {
+					// Continue
+				}
+			}
+		} catch (err: any) {
+			logger.warn(`[InstrumentLifecycle] Delisting sweep skipped: ${err?.message}`);
+		}
+
+		return { quarantinedOrDelistedCount };
+	}
+
 	async runFullSweep(): Promise<{
 		promoted: LifecycleTransition[];
 		listed: LifecycleTransition[];
 		nameChanges: NameChangeEvent[];
 		isinChanges: IsinChangeEvent[];
 		derivatives: { deactivatedCount: number; t2RolloverCount: number };
+		fixedIncome: { maturedCount: number; upcomingT7Count: number };
+		mutualFunds: { renamesPropagated: number; staleRetired: number };
+		delistings: { quarantinedOrDelistedCount: number };
+		outbox: { processed: number; succeeded: number; failed: number; quarantined: number };
+		iborReconciliation: { positionsCompared: number; breaksDetected: number; unrecordedCorpActionCandidates: number };
 		latencyMs: number;
 	}> {
 		const start = Date.now();
 
 		lifecycleLog("LIFECYCLE_FULL_SWEEP_START", { status: "started" });
 
-		const [promoted, listed, nameChanges, isinChanges, derivatives] = await Promise.allSettled([
-			this.promoteToPreIpo(),
-			this.sweepPreIpoListings(),
-			this.reconcileNameChanges(),
-			this.reconcileIsinChanges(),
-			this.sweepExpiredDerivatives(),
-		]);
+		const [promoted, listed, nameChanges, isinChanges, derivatives, fixedIncome, mutualFunds, delistings] =
+			await Promise.allSettled([
+				this.promoteToPreIpo(),
+				this.sweepPreIpoListings(),
+				this.reconcileNameChanges(),
+				this.reconcileIsinChanges(),
+				this.sweepExpiredDerivatives(),
+				this.sweepMaturedBondsAndFds(),
+				this.sweepMutualFundLifecycle(),
+				this.sweepDelistedEquities(),
+			]);
+
+		let outboxResult = { processed: 0, succeeded: 0, failed: 0, quarantined: 0 };
+		try {
+			const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+			outboxResult = await instrumentLifecycleOutboxService.processPendingOutboxEvents(100);
+		} catch {
+			// Non-fatal
+		}
+
+		let iborReconResult = { positionsCompared: 0, breaksDetected: 0, unrecordedCorpActionCandidates: 0 };
+		try {
+			const { iborReconciliationService } = await import("./ibor-reconciliation-service");
+			const summary = await iborReconciliationService.runDailyReconciliation();
+			iborReconResult = {
+				positionsCompared: summary.positionsCompared,
+				breaksDetected: summary.breaksDetected,
+				unrecordedCorpActionCandidates: summary.unrecordedCorpActionCandidates,
+			};
+		} catch {
+			// Non-fatal
+		}
 
 		const derivResult =
 			derivatives.status === "fulfilled"
 				? derivatives.value
 				: { deactivatedCount: 0, t2RolloverCount: 0 };
+		const fiResult =
+			fixedIncome.status === "fulfilled"
+				? fixedIncome.value
+				: { maturedCount: 0, upcomingT7Count: 0 };
+		const mfResult =
+			mutualFunds.status === "fulfilled"
+				? mutualFunds.value
+				: { renamesPropagated: 0, staleRetired: 0 };
+		const delistResult =
+			delistings.status === "fulfilled"
+				? delistings.value
+				: { quarantinedOrDelistedCount: 0 };
 
 		const result = {
 			promoted: promoted.status === "fulfilled" ? promoted.value : [],
@@ -1732,6 +2202,11 @@ export class InstrumentLifecycleManager {
 			nameChanges: nameChanges.status === "fulfilled" ? nameChanges.value : [],
 			isinChanges: isinChanges.status === "fulfilled" ? isinChanges.value : [],
 			derivatives: derivResult,
+			fixedIncome: fiResult,
+			mutualFunds: mfResult,
+			delistings: delistResult,
+			outbox: outboxResult,
+			iborReconciliation: iborReconResult,
 			latencyMs: Date.now() - start,
 		};
 
@@ -1742,7 +2217,12 @@ export class InstrumentLifecycleManager {
 			nameChanges: result.nameChanges.length,
 			isinChanges: result.isinChanges.length,
 			derivativesDeactivated: derivResult.deactivatedCount,
-			derivativesT2Rollover: derivResult.t2RolloverCount,
+			bondsMatured: fiResult.maturedCount,
+			mfRenames: mfResult.renamesPropagated,
+			mfStaleRetired: mfResult.staleRetired,
+			equitiesDelisted: delistResult.quarantinedOrDelistedCount,
+			outboxProcessed: outboxResult.succeeded,
+			iborBreaksDetected: iborReconResult.breaksDetected,
 			latency_ms: result.latencyMs,
 		});
 

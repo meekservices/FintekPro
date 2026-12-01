@@ -305,6 +305,124 @@ export class CorporateActionsAdjustmentWorker {
 				rowsAdjusted++;
 			}
 
+			// 1b. Preserve raw OHLCV and compute adj_close in historical_market_prices (inside SAVEPOINT)
+			await client.query("SAVEPOINT sp_hmp_adjust");
+			try {
+				await client.query(
+					`UPDATE historical_market_prices
+					 SET raw_open = COALESCE(raw_open, open),
+					     raw_high = COALESCE(raw_high, high),
+					     raw_low = COALESCE(raw_low, low),
+					     raw_close = COALESCE(raw_close, close),
+					     raw_volume = COALESCE(raw_volume, volume),
+					     cumulative_adj_factor = ROUND((COALESCE(cumulative_adj_factor, 1.0) * $1)::numeric, 8),
+					     adj_close = ROUND((COALESCE(adj_close, close) * $1)::numeric, 4),
+					     close = ROUND((close * $1)::numeric, 4),
+					     is_corporate_action_adjusted = true
+					 WHERE isin = $2 AND price_date < $3::date`,
+					[factor, action.isin, action.exDate],
+				);
+				await client.query("RELEASE SAVEPOINT sp_hmp_adjust");
+			} catch {
+				await client.query("ROLLBACK TO SAVEPOINT sp_hmp_adjust");
+			}
+
+			// 1c. Preserve raw OHLCV and scale screener_price_history (inside SAVEPOINT)
+			if (action.symbol) {
+				await client.query("SAVEPOINT sp_sph_adjust");
+				try {
+					await client.query(
+						`UPDATE screener_price_history
+						 SET raw_open = COALESCE(raw_open, open),
+						     raw_high = COALESCE(raw_high, high),
+						     raw_low = COALESCE(raw_low, low),
+						     raw_close = COALESCE(raw_close, close),
+						     raw_volume = COALESCE(raw_volume, volume),
+						     cumulative_adj_factor = ROUND((COALESCE(cumulative_adj_factor, 1.0) * $1)::numeric, 8),
+						     open = ROUND((open * $1)::numeric, 2),
+						     high = ROUND((high * $1)::numeric, 2),
+						     low = ROUND((low * $1)::numeric, 2),
+						     close = ROUND((close * $1)::numeric, 2),
+						     adj_close = ROUND((COALESCE(adj_close, close) * $1)::numeric, 2),
+						     volume = CASE WHEN volume IS NOT NULL THEN ROUND((volume / $1)::numeric, 0) ELSE NULL END
+						 WHERE UPPER(symbol) = UPPER($2) AND date < $3::date`,
+						[factor, action.symbol, action.exDate],
+					);
+					await client.query("RELEASE SAVEPOINT sp_sph_adjust");
+				} catch {
+					await client.query("ROLLBACK TO SAVEPOINT sp_sph_adjust");
+				}
+
+				// Mark screener_derived_metrics for this symbol for incremental recompute
+				await client.query("SAVEPOINT sp_sdm_stale");
+				try {
+					await client.query(
+						`UPDATE screener_derived_metrics SET last_calculated = NULL WHERE UPPER(symbol) = UPPER($1)`,
+						[action.symbol],
+					);
+					await client.query("RELEASE SAVEPOINT sp_sdm_stale");
+				} catch {
+					await client.query("ROLLBACK TO SAVEPOINT sp_sdm_stale");
+				}
+			}
+
+			// 1d. Recompute log returns in asset_returns_history for this ISIN from adjusted golden_prices
+			await client.query("SAVEPOINT sp_arh_recompute");
+			try {
+				await client.query(
+					`INSERT INTO asset_returns_history (isin, symbol, asset_class, return_date, daily_return, price, previous_price, source, created_at)
+					 SELECT gp.isin,
+					        gp.symbol,
+					        gp.asset_class,
+					        gp.price_date,
+					        LN(gp.price::numeric / NULLIF(LAG(gp.price::numeric) OVER (ORDER BY gp.price_date), 0))::numeric(12, 8),
+					        gp.price,
+					        LAG(gp.price::numeric) OVER (ORDER BY gp.price_date),
+					        'corp_action_recompute',
+					        NOW()
+					 FROM golden_prices gp
+					 WHERE gp.isin = $1 AND gp.price::numeric > 0
+					 ON CONFLICT (isin, return_date) DO UPDATE SET
+					   daily_return = EXCLUDED.daily_return,
+					   price = EXCLUDED.price,
+					   previous_price = EXCLUDED.previous_price,
+					   source = EXCLUDED.source
+					 WHERE EXCLUDED.previous_price IS NOT NULL AND EXCLUDED.previous_price > 0`,
+					[action.isin],
+				);
+				await client.query("RELEASE SAVEPOINT sp_arh_recompute");
+			} catch {
+				await client.query("ROLLBACK TO SAVEPOINT sp_arh_recompute");
+			}
+
+			// 1e. Enqueue P1 Outbox event for IBOR holdings & Income Tax Act FIFO tax lot continuity
+			await client.query("SAVEPOINT sp_ca_outbox");
+			try {
+				const eventType = (action.actionType || "SPLIT").toUpperCase();
+				await client.query(
+					`INSERT INTO instrument_lifecycle_outbox
+						(event_type, instrument_uid, isin, symbol, payload, status, attempts, created_at)
+					 VALUES ($1, $2, $3, $4, $5::jsonb, 'pending', 0, NOW())`,
+					[
+						eventType,
+						`UID_${action.isin.trim().toUpperCase()}`,
+						action.isin,
+						action.symbol || null,
+						JSON.stringify({
+							corporateActionId: action.id,
+							actionType: eventType,
+							factor,
+							ratio: action.ratio,
+							exDate: action.exDate,
+							dividendAmount: action.dividendAmount,
+						}),
+					],
+				);
+				await client.query("RELEASE SAVEPOINT sp_ca_outbox");
+			} catch {
+				await client.query("ROLLBACK TO SAVEPOINT sp_ca_outbox");
+			}
+
 			// 2. Mark corporate action as applied
 			await client.query(
 				`UPDATE corporate_actions
@@ -318,9 +436,20 @@ export class CorporateActionsAdjustmentWorker {
 
 			await client.query("COMMIT");
 
-			// Invalidate golden pricing in-memory cache for this ISIN
+			// Process P1 IBOR + FIFO tax lot cascade immediately post-commit
 			try {
-				goldenPricingEngine.invalidateCache(action.isin);
+				const { instrumentLifecycleOutboxService } = await import("../instrument-lifecycle-outbox-service");
+				await instrumentLifecycleOutboxService.processPendingOutboxEvents(25);
+			} catch (_) {}
+
+			// Broadcast P2 cross-pod cache invalidation
+			try {
+				const { lifecycleCacheCoherencyService } = await import("../lifecycle-cache-coherency-service");
+				await lifecycleCacheCoherencyService.broadcastInvalidation({
+					eventType: "CORP_ACTION",
+					isin: action.isin,
+					symbol: action.symbol,
+				});
 			} catch (_) {}
 
 			const durationMs = Date.now() - startTime;

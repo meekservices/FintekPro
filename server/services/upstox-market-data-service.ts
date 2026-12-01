@@ -2173,17 +2173,14 @@ class UpstoxMarketDataService {
   }
 
   /**
-   * Syncs Currency Derivatives (FUTCUR/OPTCUR) and Interest Rate Derivatives (FUTIRT/OPTIRT)
-   * from Upstox's public BOD instrument master for NCD_FO (NSE CDS) and BCD_FO (BSE CDS).
-   *
-   * Purpose   : Populates `derivative_contracts` with Upstox CDS & IRF contracts via Drizzle ORM.
-   * Inputs    : segments (default ["NCD_FO", "BCD_FO"]), optional underlyings filter
-   * Outputs   : { synced: number; skipped: number; failed: number }
-   * Edge cases: Returns { synced: 0, skipped: 0, failed: 1 } on network/parse error without crashing.
+   * Shared BOD derivative contract upsert helper across CDS/IRD (`NCD_FO`/`BCD_FO`) and
+   * Equity/Index/Commodity F&O (`NSE_FO`/`BSE_FO`/`MCX_FO`) segments.
    */
-  async syncCurrencyAndIrdContracts(
-    segments: Array<"NCD_FO" | "BCD_FO"> = ["NCD_FO", "BCD_FO"],
-    underlyings?: string[]
+  private async upsertDerivativeSegmentContracts(
+    segments: string[],
+    underlyings?: string[],
+    maxContracts: number = 10000,
+    logPrefix: string = "UPSTOX_CDS",
   ): Promise<{ synced: number; skipped: number; failed: number }> {
     let synced = 0;
     let skipped = 0;
@@ -2202,6 +2199,7 @@ class UpstoxMarketDataService {
       const { sql } = await import("drizzle-orm");
 
       for (const inst of instruments) {
+        if (synced >= maxContracts) break;
         const segment = String(inst.segment || "");
         if (!targetSegments.has(segment)) continue;
 
@@ -2256,24 +2254,52 @@ class UpstoxMarketDataService {
           synced++;
         } catch (rowErr: any) {
           failed++;
-          logger.warn(`[UpstoxMarketData] Failed to upsert CDS contract ${inst.instrument_key}: ${rowErr?.message}`);
+          logger.warn(`[UpstoxMarketData] Failed to upsert contract ${inst.instrument_key}: ${rowErr?.message}`);
         }
       }
 
-      logger.info(`[UpstoxMarketData] CDS/IRD contract sync completed`, {
-        event: "UPSTOX_CDS_SYNC_COMPLETE",
+      logger.info(`[UpstoxMarketData] Derivative contract sync (${segments.join(",")}) completed`, {
+        event: `${logPrefix}_SYNC_COMPLETE`,
         synced,
         skipped,
         failed,
       });
     } catch (err: any) {
       failed++;
-      logger.error(`[UpstoxMarketData] CDS/IRD master sync failed: ${err?.message}`, {
-        event: "UPSTOX_CDS_SYNC_ERROR",
+      logger.error(`[UpstoxMarketData] Derivative master sync failed: ${err?.message}`, {
+        event: `${logPrefix}_SYNC_ERROR`,
       });
     }
 
     return { synced, skipped, failed };
+  }
+
+  /**
+   * Syncs Currency Derivatives (FUTCUR/OPTCUR) and Interest Rate Derivatives (FUTIRT/OPTIRT)
+   * from Upstox's public BOD instrument master for NCD_FO (NSE CDS) and BCD_FO (BSE CDS).
+   *
+   * Purpose   : Populates `derivative_contracts` with Upstox CDS & IRF contracts via Drizzle ORM.
+   * Inputs    : segments (default ["NCD_FO", "BCD_FO"]), optional underlyings filter
+   * Outputs   : { synced: number; skipped: number; failed: number }
+   * Edge cases: Returns { synced: 0, skipped: 0, failed: 1 } on network/parse error without crashing.
+   */
+  async syncCurrencyAndIrdContracts(
+    segments: Array<"NCD_FO" | "BCD_FO"> = ["NCD_FO", "BCD_FO"],
+    underlyings?: string[]
+  ): Promise<{ synced: number; skipped: number; failed: number }> {
+    return this.upsertDerivativeSegmentContracts(segments, underlyings, 10000, "UPSTOX_CDS");
+  }
+
+  /**
+   * Syncs Equity/Index/Commodity F&O contracts (`NSE_FO`, `BSE_FO`, `MCX_FO`) from Upstox BOD `complete.json.gz`.
+   * Closes the P0 unified BOD master coverage gap beyond currency/IRD segments.
+   */
+  async syncExtendedDerivativesMaster(
+    segments: Array<"NSE_FO" | "BSE_FO" | "MCX_FO"> = ["NSE_FO", "BSE_FO", "MCX_FO"],
+    underlyings?: string[],
+    maxContracts: number = 5000,
+  ): Promise<{ synced: number; skipped: number; failed: number }> {
+    return this.upsertDerivativeSegmentContracts(segments, underlyings, maxContracts, "UPSTOX_EXTENDED_FO");
   }
 
   /**

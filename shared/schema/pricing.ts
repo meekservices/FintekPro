@@ -316,3 +316,30 @@ export const mcxCommodityQuotes = pgTable("mcx_commodity_quotes", {
 export type McxCommodityQuote = typeof mcxCommodityQuotes.$inferSelect;
 export type InsertMcxCommodityQuote = typeof mcxCommodityQuotes.$inferInsert;
 export const insertMcxCommodityQuoteSchema = createInsertSchema(mcxCommodityQuotes).omit({ id: true, createdAt: true, updatedAt: true });
+
+// ── 10. corporate_actions_quarantine ─────────────────────────────────────────
+// Dead-letter quarantine for NSE/BSE corporate actions with unresolved ISINs,
+// unparsed split/bonus ratios, or extraordinary magnitudes requiring Maker-Checker review.
+export const corporateActionsQuarantine = pgTable("corporate_actions_quarantine", {
+  id: serial("id").primaryKey(),
+  symbol: varchar("symbol", { length: 50 }).notNull(),
+  isin: varchar("isin", { length: 20 }),
+  actionType: varchar("action_type", { length: 30 }).notNull(),
+  exDate: date("ex_date").notNull(),
+  recordDate: date("record_date"),
+  purpose: text("purpose"),
+  reason: varchar("reason", { length: 120 }).notNull(), // unresolved_isin | unparsed_ratio | extreme_factor
+  source: varchar("source", { length: 50 }).default("NSE_ARCHIVES_CSV").notNull(),
+  rawPayload: jsonb("raw_payload").default({}),
+  status: varchar("status", { length: 20 }).default("quarantined").notNull(), // quarantined | resolved | dismissed
+  resolvedBy: varchar("resolved_by", { length: 100 }),
+  resolvedAt: timestamp("resolved_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_caq_sym_exdate_type").on(table.symbol, table.exDate, table.actionType),
+  index("idx_caq_status").on(table.status),
+]);
+
+export type CorporateActionQuarantine = typeof corporateActionsQuarantine.$inferSelect;
+export type InsertCorporateActionQuarantine = typeof corporateActionsQuarantine.$inferInsert;

@@ -80,6 +80,13 @@ export const historicalMarketPrices = pgTable(
     low: numeric("low", { precision: 18, scale: 4 }),
     close: numeric("close", { precision: 18, scale: 4 }).notNull(),
     adjClose: numeric("adj_close", { precision: 18, scale: 4 }),
+    // Immutable raw unadjusted OHLCV prior to corporate action adjustments
+    rawOpen: numeric("raw_open", { precision: 18, scale: 4 }),
+    rawHigh: numeric("raw_high", { precision: 18, scale: 4 }),
+    rawLow: numeric("raw_low", { precision: 18, scale: 4 }),
+    rawClose: numeric("raw_close", { precision: 18, scale: 4 }),
+    rawVolume: bigint("raw_volume", { mode: "number" }),
+    cumulativeAdjFactor: numeric("cumulative_adj_factor", { precision: 14, scale: 8 }).default("1.0"),
     volume: bigint("volume", { mode: "number" }),
     change: numeric("change", { precision: 18, scale: 4 }),
     changePercent: numeric("change_percent", { precision: 10, scale: 4 }),
@@ -231,3 +238,127 @@ export const insertInstrumentQuarantineLogSchema = createInsertSchema(instrument
 
 export type InstrumentQuarantineLog = typeof instrumentQuarantineLogs.$inferSelect;
 export type InsertInstrumentQuarantineLog = z.infer<typeof insertInstrumentQuarantineLogSchema>;
+
+/**
+ * Bi-Temporal Instrument Identifier History
+ * Tracks historical ISIN, ticker symbol, exchange token, and scheme code validity intervals
+ * keyed to an immutable surrogate `instrument_uid`.
+ */
+export const instrumentIdentifierHistory = pgTable(
+  "instrument_identifier_history",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    instrumentUid: varchar("instrument_uid", { length: 64 }).notNull(),
+    idType: varchar("id_type", { length: 30 }).notNull(), // ISIN | NSE_SYMBOL | BSE_CODE | AMFI_CODE | SCHEME_CODE | UPSTOX_KEY
+    idValue: varchar("id_value", { length: 120 }).notNull(),
+    exchange: varchar("exchange", { length: 20 }).default("NSE").notNull(),
+    validFrom: date("valid_from").notNull(),
+    validTo: date("valid_to"), // null = currently active identifier
+    isPrimary: boolean("is_primary").default(true).notNull(),
+    source: varchar("source", { length: 50 }).default("system").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_iih_uid_type").on(table.instrumentUid, table.idType, table.isPrimary),
+    index("idx_iih_value").on(table.idValue, table.idType),
+  ]
+);
+
+export type InstrumentIdentifierHistoryRecord = typeof instrumentIdentifierHistory.$inferSelect;
+export type InsertInstrumentIdentifierHistory = typeof instrumentIdentifierHistory.$inferInsert;
+
+/**
+ * Transactional Outbox for Instrument Lifecycle & Corporate Action Cascade
+ * Ensures IBOR holdings, tax lots, orders, proposals, watchlists, and screeners
+ * stay synchronized transactionally/idempotently without tightly coupling services.
+ */
+export const instrumentLifecycleOutbox = pgTable(
+  "instrument_lifecycle_outbox",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    eventType: varchar("event_type", { length: 40 }).notNull(), // RENAME | ISIN_CHANGE | SPLIT | BONUS | DIVIDEND | MERGER | DEMERGER | MATURITY | DELISTING | MF_MERGER | MF_STALE | LISTING
+    instrumentUid: varchar("instrument_uid", { length: 64 }),
+    isin: varchar("isin", { length: 20 }),
+    symbol: varchar("symbol", { length: 50 }),
+    payload: jsonb("payload").default({}).notNull(),
+    status: varchar("status", { length: 20 }).default("pending").notNull(), // pending | processing | completed | failed | quarantined
+    attempts: numeric("attempts", { precision: 4, scale: 0 }).default("0").notNull(),
+    lastError: varchar("last_error", { length: 500 }),
+    processedAt: timestamp("processed_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_ilo_status_created").on(table.status, table.createdAt),
+    index("idx_ilo_isin_type").on(table.isin, table.eventType),
+  ]
+);
+
+export type InstrumentLifecycleOutboxEvent = typeof instrumentLifecycleOutbox.$inferSelect;
+export type InsertInstrumentLifecycleOutboxEvent = typeof instrumentLifecycleOutbox.$inferInsert;
+
+/**
+ * Dual-Source Maker-Checker Governance Queue (P2)
+ * Gates high-impact ISIN changes, mergers, demergers, delistings, and extreme corporate
+ * action factors behind dual-source corroboration and independent Maker != Checker sign-off.
+ */
+export const lifecycleGovernanceQueue = pgTable(
+  "lifecycle_governance_queue",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    eventType: varchar("event_type", { length: 40 }).notNull(), // ISIN_CHANGE | DELISTING | MERGER | DEMERGER | CORP_ACTION_OVERRIDE | RENAME
+    isin: varchar("isin", { length: 20 }),
+    symbol: varchar("symbol", { length: 50 }),
+    instrumentName: varchar("instrument_name", { length: 255 }),
+    primarySource: varchar("primary_source", { length: 60 }).notNull(),
+    secondarySource: varchar("secondary_source", { length: 60 }),
+    dualVerified: boolean("dual_verified").default(false).notNull(),
+    payload: jsonb("payload").default({}).notNull(),
+    status: varchar("status", { length: 30 }).default("pending_checker").notNull(), // pending_checker | approved | rejected
+    makerId: varchar("maker_id", { length: 100 }).notNull(),
+    checkerId: varchar("checker_id", { length: 100 }),
+    decisionNotes: varchar("decision_notes", { length: 500 }),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_lgq_status_created").on(table.status, table.createdAt),
+    index("idx_lgq_isin_type").on(table.isin, table.eventType),
+  ]
+);
+
+export type LifecycleGovernanceItem = typeof lifecycleGovernanceQueue.$inferSelect;
+export type InsertLifecycleGovernanceItem = typeof lifecycleGovernanceQueue.$inferInsert;
+
+/**
+ * Daily IBOR vs Depository/Broker Reconciliation Breaks (P2)
+ * Compares internal `portfolio_holdings` against external depository/CAS/broker feeds
+ * (`external_holdings`) to catch unrecorded bonus/split/demerger share credits early.
+ */
+export const iborReconciliationBreaks = pgTable(
+  "ibor_reconciliation_breaks",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: varchar("user_id", { length: 100 }),
+    portfolioId: varchar("portfolio_id", { length: 100 }),
+    isin: varchar("isin", { length: 20 }),
+    symbol: varchar("symbol", { length: 50 }),
+    breakType: varchar("break_type", { length: 50 }).notNull(), // quantity_mismatch | unrecorded_corp_action_credit | missing_internal_holding | isin_mismatch
+    externalSource: varchar("external_source", { length: 50 }).notNull(), // CDSL | NSDL | CAS | UPSTOX | ALPACA
+    internalQuantity: numeric("internal_quantity", { precision: 15, scale: 4 }).default("0").notNull(),
+    externalQuantity: numeric("external_quantity", { precision: 15, scale: 4 }).default("0").notNull(),
+    deltaQuantity: numeric("delta_quantity", { precision: 15, scale: 4 }).default("0").notNull(),
+    suspectedRatio: numeric("suspected_ratio", { precision: 10, scale: 4 }),
+    status: varchar("status", { length: 20 }).default("open").notNull(), // open | investigating | resolved | dismissed
+    resolutionNotes: varchar("resolution_notes", { length: 500 }),
+    detectedAt: timestamp("detected_at").defaultNow().notNull(),
+    resolvedAt: timestamp("resolved_at"),
+  },
+  (table) => [
+    index("idx_irb_status_detected").on(table.status, table.detectedAt),
+    index("idx_irb_user_isin").on(table.userId, table.isin),
+  ]
+);
+
+export type IborReconciliationBreak = typeof iborReconciliationBreaks.$inferSelect;
+export type InsertIborReconciliationBreak = typeof iborReconciliationBreaks.$inferInsert;

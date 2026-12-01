@@ -170,6 +170,7 @@ export type InstrumentAssetClass = (typeof InstrumentAssetClassEnum.enumValues)[
 
 export const instrumentMaster = pgTable("instrument_master", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  instrumentUid: varchar("instrument_uid", { length: 64 }), // Immutable surrogate FIGI-style security ID
   isin: varchar("isin").notNull().unique(),
   symbol: varchar("symbol"),
   isinPrefix: varchar("isin_prefix", { length: 3 }),
