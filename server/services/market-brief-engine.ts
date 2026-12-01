@@ -11,6 +11,7 @@
 
 import { telemetryBus } from "./engine-telemetry-bus";
 import type { MultiExchangeSnapshot } from "./multi-exchange-market-service";
+import type { InstitutionalCdsIrdBriefPulse } from "./currency-ird-analytics-service";
 
 export interface MarketBriefSnapshot {
 	asOfDate: string;
@@ -68,6 +69,14 @@ export interface MarketBriefSnapshot {
 		indiaCpiAssumed: number;
 	};
 	multiExchange?: MultiExchangeSnapshot;
+	cdsIrdPulse?: InstitutionalCdsIrdBriefPulse;
+	provenance?: {
+		indicesSource: string;
+		fxSource: string;
+		ratesSource: string;
+		mcxSource: string;
+		ncdexSource: string;
+	};
 }
 
 export const CANONICAL_FALLBACK_SNAPSHOT_INDIA: MarketBriefSnapshot = {
@@ -412,9 +421,27 @@ class InProcessMarketSnapshotStore {
 				if (gpe.commodities?.naturalGasInr) {
 					base.commodities.naturalGasMcxPrice = gpe.commodities.naturalGasInr;
 				}
+				if (gpe.cdsIrdPulse) {
+					base.cdsIrdPulse = gpe.cdsIrdPulse;
+				}
+				if (gpe.provenance) {
+					base.provenance = gpe.provenance;
+				}
 			}
 		} catch {
 			/* non-fatal */
+		}
+
+		if (!base.cdsIrdPulse && region === "india") {
+			try {
+				const { getInstitutionalDerivativesBriefPulse } = await import("./currency-ird-analytics-service");
+				base.cdsIrdPulse = await getInstitutionalDerivativesBriefPulse({
+					usdInrSpot: base.forex.usdInr,
+					rbiRepoRate: 6.50,
+				});
+			} catch {
+				/* non-fatal */
+			}
 		}
 
 		// 3. Try Commodity Market Service for authoritative live MCX / COMEX quotes

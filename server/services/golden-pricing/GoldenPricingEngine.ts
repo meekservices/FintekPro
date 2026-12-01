@@ -2264,6 +2264,14 @@ export interface DailyMarketBriefSnapshot {
 		tBills?: Array<{ tenor: string; cutoffYield: number; changeBps: number }>;
 		trepsData?: { weightedAverageRate: number; totalVolumeCr: number; marketCondition: string };
 	};
+	cdsIrdPulse?: import("../currency-ird-analytics-service").InstitutionalCdsIrdBriefPulse;
+	provenance?: {
+		indicesSource: string;
+		fxSource: string;
+		ratesSource: string;
+		mcxSource: string;
+		ncdexSource: string;
+	};
 	engine_version: string;
 }
 
@@ -2323,19 +2331,36 @@ export async function syncMacroAndMarketBriefPrices(
 	}
 
 	let idxSource = "INDIAN_API";
+	// Tier 0: Upstox licensed NSE/BSE index feed (strict hierarchy: UPSTOX > ANGEL_ONE > INDIAN_API)
 	try {
-		const { angelOneAdapter } = await import("../adapters/angel-one-adapter");
-		if (angelOneAdapter.isReady()) {
-			const angelIndices = await angelOneAdapter.getIndices();
-			if (angelIndices && angelIndices.length > 0) {
-				idxData = angelIndices.map((i) => ({ name: i.name, price: i.price, percentChange: i.changePercent }));
-				idxSource = "ANGEL_ONE";
+		if (upstoxMarketDataService.isReady()) {
+			const upstoxIndices = await upstoxMarketDataService.getBenchmarkIndices();
+			if (upstoxIndices.success && upstoxIndices.data && upstoxIndices.data.length > 0) {
+				idxData = upstoxIndices.data.map((i) => ({ name: i.name, price: i.price, percentChange: i.changePercent }));
+				idxSource = "UPSTOX";
 			}
 		}
-	} catch (angelErr: any) {
-		logger.debug(`[GoldenPricing] Angel One index sync notice: ${angelErr?.message || angelErr}`);
+	} catch (upstoxIdxErr: any) {
+		logger.debug(`[GoldenPricing] Upstox index sync notice: ${upstoxIdxErr?.message || upstoxIdxErr}`);
 	}
 
+	// Tier 1: Angel One SmartAPI benchmark index fallback
+	if (!idxData || idxData.length === 0) {
+		try {
+			const { angelOneAdapter } = await import("../adapters/angel-one-adapter");
+			if (angelOneAdapter.isReady()) {
+				const angelIndices = await angelOneAdapter.getIndices();
+				if (angelIndices && angelIndices.length > 0) {
+					idxData = angelIndices.map((i) => ({ name: i.name, price: i.price, percentChange: i.changePercent }));
+					idxSource = "ANGEL_ONE";
+				}
+			}
+		} catch (angelErr: any) {
+			logger.debug(`[GoldenPricing] Angel One index sync notice: ${angelErr?.message || angelErr}`);
+		}
+	}
+
+	// Tier 2: IndianAPI fallback
 	if (!idxData || idxData.length === 0) {
 		try {
 			const { indianApiService } = await import("../indian-api-service");
@@ -2473,11 +2498,11 @@ export async function syncMacroAndMarketBriefPrices(
 		if (!ccilData?.forexSpot?.usdInr && !fbilData?.usdInr) {
 			const { alpacaMarketDataService } = await import("../alpaca-market-data-service");
 			const fx = await alpacaMarketDataService.getUsdInrRate().catch(() => null);
-			if (fx && fx >= 78 && fx <= 94) {
+			if (fx && fx >= 78 && fx <= 105) {
 				usdInr = Number.parseFloat(fx.toFixed(4));
 			} else {
 				const avFx = await fetchAlphaVantageFX("USD", "INR");
-				if (avFx && avFx >= 78 && avFx <= 94) {
+				if (avFx && avFx >= 78 && avFx <= 105) {
 					usdInr = Number.parseFloat(avFx.toFixed(4));
 				}
 			}
@@ -2537,6 +2562,20 @@ export async function syncMacroAndMarketBriefPrices(
 		dxyConfidence = dxySnap.confidence;
 	} catch (dxyErr: any) {
 		logger.debug(`[GoldenPricing] Dollar Index service fetch warning: ${dxyErr?.message}`);
+	}
+
+	// 6b. Institutional Upstox Currency Derivatives (NCD_FO / BCD_FO) & IRD (FUTIRT) Pulse
+	let cdsIrdPulse: import("../currency-ird-analytics-service").InstitutionalCdsIrdBriefPulse | undefined;
+	try {
+		const { getInstitutionalDerivativesBriefPulse } = await import("../currency-ird-analytics-service");
+		cdsIrdPulse = await getInstitutionalDerivativesBriefPulse({
+			usdInrSpot: usdInr,
+			eurInrSpot: eurInr,
+			gbpInrSpot: gbpInr,
+			rbiRepoRate: rbiRepo,
+		});
+	} catch (cdsErr: any) {
+		logger.debug(`[GoldenPricing] CDS/IRD pulse notice: ${cdsErr?.message}`);
 	}
 
 	// 7. Prepare list of items to persist into PostgreSQL golden_prices
@@ -2600,18 +2639,55 @@ export async function syncMacroAndMarketBriefPrices(
 		{ isin: "COMM_COPPER", symbol: "COPPER", assetClass: "commodity", price: copperInr, changePercent: 0.42, source: "UPSTOX_MCX", confidence: 98, currency: "INR", metadata: { unit: "INR / kg", name: "Copper (MCX)", category: "Base Metals", market: "MCX", cfdUsd: copperCfdUsd } },
 		{ isin: "COMM_NATGAS", symbol: "NATGAS", assetClass: "commodity", price: naturalGasInr, changePercent: -0.85, source: "UPSTOX_MCX", confidence: 98, currency: "INR", metadata: { unit: "INR / mmBtu", name: "Natural Gas (MCX)", category: "Energy", market: "MCX", cfdUsd: naturalGasCfdUsd, fredSeriesId: fredData?.naturalGas?.seriesId ?? "DHHNGSP" } },
 
-		// Agricultural Commodities (NCDEX Bhavcopy)
-		{ isin: "COMM_JEERA", symbol: "JEERA", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "JEERA")?.price ?? 25450, changePercent: 0.67, source: "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Jeera (Cumin Seed)", category: "Agriculture", deliveryCenter: "Unjha", exchange: "NCDEX" } },
-		{ isin: "COMM_TURMERIC", symbol: "TURMERIC", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "TURMERIC")?.price ?? 13850, changePercent: 0.95, source: "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Turmeric Farmer Polished", category: "Agriculture", deliveryCenter: "Nizamabad", exchange: "NCDEX" } },
-		{ isin: "COMM_COCUDAKL", symbol: "COCUDAKL", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "COCUDAKL")?.price ?? 2840, changePercent: 0.89, source: "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Cottonseed Oilcake", category: "Agriculture", deliveryCenter: "Akola", exchange: "NCDEX" } },
-		{ isin: "COMM_GUARSEED", symbol: "GUARSEED", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "GUARSEED")?.price ?? 5280, changePercent: -0.66, source: "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Guar Seed 10MT", category: "Agriculture", deliveryCenter: "Jodhpur", exchange: "NCDEX" } },
+		// Agricultural Commodities (Angel One Live NCDEX -> Bhavcopy fallback)
+		{ isin: "COMM_JEERA", symbol: "JEERA", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "JEERA")?.price ?? 25450, changePercent: ncdexData?.commodities?.find((c: any) => c.id === "JEERA")?.changePercent ?? 0.67, source: ncdexData?.source === "ANGEL_ONE_SMARTAPI" ? "ANGEL_ONE_NCDEX" : "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Jeera (Cumin Seed)", category: "Agriculture", deliveryCenter: "Unjha", exchange: "NCDEX" } },
+		{ isin: "COMM_TURMERIC", symbol: "TURMERIC", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "TURMERIC")?.price ?? 13850, changePercent: ncdexData?.commodities?.find((c: any) => c.id === "TURMERIC")?.changePercent ?? 0.95, source: ncdexData?.source === "ANGEL_ONE_SMARTAPI" ? "ANGEL_ONE_NCDEX" : "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Turmeric Farmer Polished", category: "Agriculture", deliveryCenter: "Nizamabad", exchange: "NCDEX" } },
+		{ isin: "COMM_COCUDAKL", symbol: "COCUDAKL", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "COCUDAKL")?.price ?? 2840, changePercent: ncdexData?.commodities?.find((c: any) => c.id === "COCUDAKL")?.changePercent ?? 0.89, source: ncdexData?.source === "ANGEL_ONE_SMARTAPI" ? "ANGEL_ONE_NCDEX" : "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Cottonseed Oilcake", category: "Agriculture", deliveryCenter: "Akola", exchange: "NCDEX" } },
+		{ isin: "COMM_GUARSEED", symbol: "GUARSEED", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "GUARSEED")?.price ?? 5280, changePercent: ncdexData?.commodities?.find((c: any) => c.id === "GUARSEED")?.changePercent ?? -0.66, source: ncdexData?.source === "ANGEL_ONE_SMARTAPI" ? "ANGEL_ONE_NCDEX" : "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Guar Seed 10MT", category: "Agriculture", deliveryCenter: "Jodhpur", exchange: "NCDEX" } },
 
-		// Currencies / FX
-		{ isin: "FX_USDINR", symbol: "USDINR", assetClass: "currency", price: usdInr, changePercent: 0.05, source: "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "USD/INR", name: "US Dollar / Indian Rupee" } },
-		{ isin: "FX_EURINR", symbol: "EURINR", assetClass: "currency", price: eurInr, changePercent: -0.12, source: "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "EUR/INR", name: "Euro / Indian Rupee" } },
-		{ isin: "FX_GBPINR", symbol: "GBPINR", assetClass: "currency", price: gbpInr, changePercent: 0.18, source: "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "GBP/INR", name: "British Pound / Indian Rupee" } },
+		// Currencies / FX & Upstox CDS / IRD Settled Benchmarks
+		{ isin: "FX_USDINR", symbol: "USDINR", assetClass: "currency", price: usdInr, changePercent: 0.05, source: fbilData?.isLive ? "UPSTOX_CDS_FBIL" : "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "USD/INR", name: "US Dollar / Indian Rupee" } },
+		{ isin: "FX_EURINR", symbol: "EURINR", assetClass: "currency", price: eurInr, changePercent: -0.12, source: fbilData?.isLive ? "UPSTOX_CDS_FBIL" : "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "EUR/INR", name: "Euro / Indian Rupee" } },
+		{ isin: "FX_GBPINR", symbol: "GBPINR", assetClass: "currency", price: gbpInr, changePercent: 0.18, source: fbilData?.isLive ? "UPSTOX_CDS_FBIL" : "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "GBP/INR", name: "British Pound / Indian Rupee" } },
 		{ isin: "FX_DXY", symbol: "DXY", assetClass: "currency", price: dxy, changePercent: dxyChangePercent, source: dxySource, confidence: dxyConfidence, currency: "USD", metadata: { name: "US Dollar Index", code: "DXY", regime: dxyBand } },
 		{ isin: "DXY_INDEX", symbol: "DXY", assetClass: "index", price: dxy, changePercent: dxyChangePercent, source: dxySource, confidence: dxyConfidence, currency: "USD", metadata: { name: "US Dollar Index", code: "DXY", regime: dxyBand } },
+		...(cdsIrdPulse
+			? [
+					...cdsIrdPulse.currencyFutures.map((cf) => ({
+						isin: `FUTCUR_${cf.underlying}`,
+						symbol: cf.tradingsymbol,
+						assetClass: "currency" as AssetClass,
+						price: cf.futuresPrice,
+						changePercent: cf.changePercent,
+						source: cf.priceType === "MODEL_INDICATIVE" ? "CDS_BASELINE" : "UPSTOX_NCD_FO",
+						confidence: cf.priceType === "MODEL_INDICATIVE" ? 85 : 98,
+						currency: "INR",
+						metadata: {
+							pair: cf.underlying,
+							exchange: cf.exchange,
+							expiryDate: cf.expiryDate,
+							basis: cf.basis,
+							annualizedCarryPct: cf.annualizedCarryPct,
+							openInterest: cf.openInterest,
+						},
+					})),
+					{
+						isin: "FUTIRT_10Y",
+						symbol: cdsIrdPulse.interestRateDerivatives.tenYearIrfSymbol,
+						assetClass: "bond" as AssetClass,
+						price: cdsIrdPulse.interestRateDerivatives.tenYearIrfCleanPrice,
+						source: cdsIrdPulse.interestRateDerivatives.priceType === "MODEL_INDICATIVE" ? "IRD_BASELINE" : "UPSTOX_NCD_FO",
+						confidence: cdsIrdPulse.interestRateDerivatives.priceType === "MODEL_INDICATIVE" ? 85 : 98,
+						currency: "INR",
+						metadata: {
+							impliedYieldPct: cdsIrdPulse.interestRateDerivatives.impliedTenYearYtmPct,
+							dv01PerLotInr: cdsIrdPulse.interestRateDerivatives.dv01PerLotInr,
+							expiryDate: cdsIrdPulse.interestRateDerivatives.expiryDate,
+							openInterest: cdsIrdPulse.interestRateDerivatives.openInterest,
+						},
+					},
+				]
+			: []),
 	];
 
 	// Top US Megacap Equities
@@ -2878,6 +2954,14 @@ export async function syncMacroAndMarketBriefPrices(
 			sovereignYields: ccilData?.sovereignYields,
 			tBills: ccilData?.tBills,
 			trepsData: ccilData?.treps,
+		},
+		cdsIrdPulse,
+		provenance: {
+			indicesSource: idxSource,
+			fxSource: fbilData?.isLive ? fbilData.source : ccilData?.source || "CCIL_BASELINE",
+			ratesSource: ccilData?.source || "CCIL_SOVEREIGN",
+			mcxSource: commData?.source || "MCX_BENCHMARK",
+			ncdexSource: ncdexData?.source || "NCDEX_BHAVCOPY",
 		},
 		engine_version: GOLDEN_PRICING_ENGINE_VERSION,
 	};
@@ -3203,8 +3287,8 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 		},
 		currencies: {
 			usdInr: (() => {
-				const raw = getPrice("FX_USD_INR", 92.3200);
-				return (raw >= 78 && raw <= 94 && raw !== 84 && raw !== 84.4512) ? raw : 92.3200;
+				const raw = getPrice("FX_USD_INR", getPrice("FX_USDINR", 92.3200));
+				return (raw >= 78 && raw <= 105 && raw !== 84 && raw !== 84.4512) ? raw : 92.3200;
 			})(),
 			eurInr: getPrice("FX_EUR_INR", 88.5049),
 			gbpInr: getPrice("FX_GBP_INR", 106.2396),

@@ -115,6 +115,54 @@ interface MarketBrief {
 		};
 		source: string;
 	};
+	cdsIrdPulse?: {
+		asOfTimestamp: string;
+		engineVersion: string;
+		source: string;
+		isLiveExchangeFeed: boolean;
+		currencyFutures: Array<{
+			underlying: string;
+			tradingsymbol: string;
+			exchange: "NCD_FO" | "BCD_FO";
+			expiryDate: string;
+			spotRate: number;
+			futuresPrice: number;
+			basis: number;
+			annualizedCarryPct: number;
+			changePercent: number;
+			openInterest?: number;
+			volume?: number;
+			priceType: "LIVE_LTP" | "OFFICIAL_CLOSE" | "MODEL_INDICATIVE";
+		}>;
+		usdInrOptionsSurface: {
+			atmStrike: number;
+			atmIvPct: number;
+			pcr: number;
+			callResistanceStrike: number;
+			putSupportStrike: number;
+			expiryDate: string;
+			isIndicative: boolean;
+		};
+		interestRateDerivatives: {
+			tenYearIrfSymbol: string;
+			tenYearIrfCleanPrice: number;
+			impliedTenYearYtmPct: number;
+			dv01PerLotInr: number;
+			spreadOverRepoBps: number;
+			tbill91DYieldPct: number;
+			openInterest?: number;
+			volume?: number;
+			expiryDate: string;
+			priceType: "LIVE_LTP" | "OFFICIAL_CLOSE" | "MODEL_INDICATIVE";
+		};
+	};
+	provenance?: {
+		indicesSource: string;
+		fxSource: string;
+		ratesSource: string;
+		mcxSource: string;
+		ncdexSource: string;
+	};
 	usFixedIncome?: {
 		tenYearTreasury: number;
 		twoYearTreasury: number;
@@ -245,6 +293,16 @@ interface MarketBrief {
 			cboeVix: number;
 			regime: string;
 			advisoryTakeaway: string;
+		};
+		equityDerivatives?: {
+			niftyPcr: number;
+			bankNiftyPcr: number;
+			niftyMaxPainStrike: number;
+			niftyAtmIv: number;
+			callResistanceStrike: number;
+			putSupportStrike: number;
+			isLive: boolean;
+			source: string;
 		};
 		sourcesUsed?: string[];
 	};
@@ -2235,6 +2293,39 @@ export default function AgentKnowledgeMarketBrief() {
 												</div>
 											</div>
 										</div>
+										{meData?.equityDerivatives && (
+											<div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-[11px]">
+												<div className="flex flex-wrap items-center gap-3 font-mono">
+													<span className="text-muted-foreground">
+														NIFTY PCR: <strong className="text-foreground">{safeNum(meData.equityDerivatives.niftyPcr, 1.0).toFixed(2)}</strong>
+													</span>
+													<span className="text-muted-foreground">
+														BANKNIFTY PCR: <strong className="text-foreground">{safeNum(meData.equityDerivatives.bankNiftyPcr, 0.94).toFixed(2)}</strong>
+													</span>
+													<span className="text-muted-foreground">
+														Max Pain: <strong className="text-foreground">{meData.equityDerivatives.niftyMaxPainStrike.toLocaleString("en-IN")}</strong>
+													</span>
+													<span className="text-muted-foreground">
+														ATM IV: <strong className="text-foreground">{safeNum(meData.equityDerivatives.niftyAtmIv, 13.5).toFixed(2)}%</strong>
+													</span>
+													<span className="text-muted-foreground">
+														OI Band: <strong className="text-foreground">{meData.equityDerivatives.putSupportStrike.toLocaleString("en-IN")}–{meData.equityDerivatives.callResistanceStrike.toLocaleString("en-IN")}</strong>
+													</span>
+												</div>
+												<Badge variant="outline" className="text-[9px] px-1.5 py-0 border-blue-400 text-blue-700 dark:text-blue-300 font-semibold">
+													{meData.equityDerivatives.source}
+												</Badge>
+											</div>
+										)}
+										{briefToDisplay.provenance && (
+											<div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-border/40 text-[10px] text-muted-foreground">
+												<span className="font-semibold text-foreground">Feed Provenance:</span>
+												<Badge variant="outline" className="text-[9px] px-1.5 py-0">Indices: {briefToDisplay.provenance.indicesSource}</Badge>
+												<Badge variant="outline" className="text-[9px] px-1.5 py-0">FX/CDS: {briefToDisplay.provenance.fxSource}</Badge>
+												<Badge variant="outline" className="text-[9px] px-1.5 py-0">MCX: {briefToDisplay.provenance.mcxSource}</Badge>
+												<Badge variant="outline" className="text-[9px] px-1.5 py-0">NCDEX: {briefToDisplay.provenance.ncdexSource}</Badge>
+											</div>
+										)}
 									</div>
 								);
 							})()}
@@ -3034,6 +3125,102 @@ export default function AgentKnowledgeMarketBrief() {
 											</p>
 										</div>
 									</div>
+
+									{/* NSE CDS Currency Derivatives & IRD Benchmarks (Upstox NCD_FO) */}
+									{briefToDisplay.cdsIrdPulse && (
+										<div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+											{(() => {
+												const usdFut = briefToDisplay.cdsIrdPulse.currencyFutures?.[0];
+												const opt = briefToDisplay.cdsIrdPulse.usdInrOptionsSurface;
+												const ird = briefToDisplay.cdsIrdPulse.interestRateDerivatives;
+												return (
+													<>
+														{usdFut && (
+															<div className="p-3 rounded-lg bg-card/90 border border-blue-200 dark:border-blue-800/60 shadow-xs">
+																<div className="flex items-center justify-between">
+																	<span className="text-xs text-muted-foreground font-medium">
+																		{usdFut.tradingsymbol} ({usdFut.exchange})
+																	</span>
+																	<Badge
+																		variant="outline"
+																		className="text-[9px] px-1.5 py-0 border-blue-400 text-blue-700 dark:text-blue-300 font-semibold"
+																	>
+																		{usdFut.priceType === "MODEL_INDICATIVE" ? "INDICATIVE" : "NSE CDS LIVE"}
+																	</Badge>
+																</div>
+																<div className="mt-1 flex items-baseline gap-2">
+																	<span className="text-base font-bold font-mono text-foreground">
+																		₹{safeNum(usdFut.futuresPrice, 92.42).toFixed(4)}
+																	</span>
+																	<span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+																		Basis {usdFut.basis >= 0 ? "+" : ""}
+																		{usdFut.basis.toFixed(4)} ({usdFut.annualizedCarryPct.toFixed(2)}% ann.)
+																	</span>
+																</div>
+																<p className="text-[11px] text-muted-foreground mt-1">
+																	Spot: ₹{safeNum(usdFut.spotRate, 92.32).toFixed(4)} · Exp: {usdFut.expiryDate}
+																</p>
+															</div>
+														)}
+
+														{opt && (
+															<div className="p-3 rounded-lg bg-card/90 border border-blue-200 dark:border-blue-800/60 shadow-xs">
+																<div className="flex items-center justify-between">
+																	<span className="text-xs text-muted-foreground font-medium">
+																		USD/INR Options Surface
+																	</span>
+																	<Badge
+																		variant="outline"
+																		className="text-[9px] px-1.5 py-0 border-indigo-400 text-indigo-700 dark:text-indigo-300 font-semibold"
+																	>
+																		{opt.isIndicative ? "BLACK-76" : "OPTCUR LIVE"}
+																	</Badge>
+																</div>
+																<div className="mt-1 flex items-baseline gap-2">
+																	<span className="text-base font-bold font-mono text-foreground">
+																		IV {safeNum(opt.atmIvPct, 4.2).toFixed(2)}%
+																	</span>
+																	<span className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300">
+																		PCR {safeNum(opt.pcr, 1.0).toFixed(2)}
+																	</span>
+																</div>
+																<p className="text-[11px] text-muted-foreground mt-1">
+																	OI Range: ₹{opt.putSupportStrike.toFixed(2)} (Sup) – ₹{opt.callResistanceStrike.toFixed(2)} (Res)
+																</p>
+															</div>
+														)}
+
+														{ird && (
+															<div className="p-3 rounded-lg bg-card/90 border border-blue-200 dark:border-blue-800/60 shadow-xs">
+																<div className="flex items-center justify-between">
+																	<span className="text-xs text-muted-foreground font-medium">
+																		10Y G-Sec IRF ({ird.tenYearIrfSymbol})
+																	</span>
+																	<Badge
+																		variant="outline"
+																		className="text-[9px] px-1.5 py-0 border-emerald-400 text-emerald-700 dark:text-emerald-300 font-semibold"
+																	>
+																		{ird.priceType === "MODEL_INDICATIVE" ? "YTM MODEL" : "FUTIRT LIVE"}
+																	</Badge>
+																</div>
+																<div className="mt-1 flex items-baseline gap-2">
+																	<span className="text-base font-bold font-mono text-foreground">
+																		₹{safeNum(ird.tenYearIrfCleanPrice, 99.85).toFixed(2)}
+																	</span>
+																	<span className="text-[11px] font-mono text-blue-700 dark:text-blue-300">
+																		Implied YTM {safeNum(ird.impliedTenYearYtmPct, 6.57).toFixed(2)}%
+																	</span>
+																</div>
+																<p className="text-[11px] text-muted-foreground mt-1">
+																	DV01/Lot: ₹{safeNum(ird.dv01PerLotInr, 100).toFixed(2)} · 91D T-Bill: {safeNum(ird.tbill91DYieldPct, 6.54).toFixed(2)}%
+																</p>
+															</div>
+														)}
+													</>
+												);
+											})()}
+										</div>
+									)}
 
 									{briefToDisplay.ccilFixedIncome.yieldCurveAnalysis?.commentary && (
 										<p className="text-xs text-blue-950 dark:text-blue-100 bg-blue-100/60 dark:bg-blue-950/50 p-2.5 rounded-lg border border-blue-300 dark:border-blue-800 font-medium">

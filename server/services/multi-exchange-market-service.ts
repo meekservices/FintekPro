@@ -92,12 +92,24 @@ export interface VolatilityPulse {
 	advisoryTakeaway: string;
 }
 
+export interface EquityDerivativesPulse {
+	niftyPcr: number;
+	bankNiftyPcr: number;
+	niftyMaxPainStrike: number;
+	niftyAtmIv: number;
+	callResistanceStrike: number;
+	putSupportStrike: number;
+	isLive: boolean;
+	source: string;
+}
+
 export interface MultiExchangeSnapshot {
 	bseBreadth: BseMarketBreadth;
 	giftNifty: GiftNiftyIndicator;
 	institutionalFlows: InstitutionalCashFlows;
 	ncdexAgriPulse: NcdexAgriPulse;
 	volatilityPulse: VolatilityPulse;
+	equityDerivatives?: EquityDerivativesPulse;
 	asOfDate: string;
 	engineVersion: string;
 	calculationTimestamp: string;
@@ -417,12 +429,48 @@ export class MultiExchangeMarketService {
 					: `India VIX elevated at ${indiaVix.toFixed(2)}; advise clients to maintain defensive allocations and stagger lumpsum investments.`,
 		};
 
+		// Equity Derivatives Options Pulse (NIFTY & BANKNIFTY PCR / Max Pain / ATM IV via Upstox)
+		let equityDerivatives: EquityDerivativesPulse | undefined;
+		if (process.env.NODE_ENV !== "test") {
+			try {
+				const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+				if (upstoxMarketDataService.isReady()) {
+					const timeout = <T>(p: Promise<T>) =>
+						Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))]);
+					const [niftyOpt, bnfOpt] = await Promise.allSettled([
+						timeout(upstoxMarketDataService.getIndexOptionChainMetrics("NIFTY")),
+						timeout(upstoxMarketDataService.getIndexOptionChainMetrics("BANKNIFTY")),
+					]);
+					if (niftyOpt.status === "fulfilled" && niftyOpt.value?.success && niftyOpt.value.data) {
+						const nd = niftyOpt.value.data;
+						const bnfPcr =
+							bnfOpt.status === "fulfilled" && bnfOpt.value?.success && bnfOpt.value.data
+								? bnfOpt.value.data.pcr
+								: 0.94;
+						equityDerivatives = {
+							niftyPcr: nd.pcr,
+							bankNiftyPcr: bnfPcr,
+							niftyMaxPainStrike: nd.maxPainStrike,
+							niftyAtmIv: nd.atmIv,
+							callResistanceStrike: nd.callResistanceStrike,
+							putSupportStrike: nd.putSupportStrike,
+							isLive: true,
+							source: "Upstox NSE Option Chain v2",
+						};
+					}
+				}
+			} catch {
+				/* non-fatal equity options fallback */
+			}
+		}
+
 		const snapshot: MultiExchangeSnapshot = {
 			bseBreadth,
 			giftNifty,
 			institutionalFlows,
 			ncdexAgriPulse,
 			volatilityPulse,
+			equityDerivatives,
 			asOfDate,
 			engineVersion: this.engineVersion,
 			calculationTimestamp,
@@ -431,9 +479,9 @@ export class MultiExchangeMarketService {
 				"BSE India Daily Summary & Market Breadth",
 				"NSE IX (GIFT City IFSC) GIFT Nifty Futures",
 				"CCIL Sovereign & Money Market Desk",
-				"NCDEX Agri Commodity Benchmarks",
+				"Angel One SmartAPI (MCX & NCDEX Live)",
+				"Upstox Licensed NSE/BSE, F&O & CDS Feed",
 				"Cboe Volatility Index (VIX)",
-				"Upstox Licensed NSE/BSE Feed",
 			],
 		};
 

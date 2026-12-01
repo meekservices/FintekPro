@@ -241,10 +241,15 @@ class NcdexMarketService {
   ): Promise<NcdexServiceResult<NcdexMarketSnapshot>> {
     const timestamp = new Date().toISOString();
 
-    // Step 1: Distributed Cache Check
+    // Step 1: Distributed Cache Check (skip stale non-live cache if Angel One is configured)
     try {
       const cached = await distributedCache.getJson<NcdexMarketSnapshot>(CACHE_KEY);
-      if (cached && cached.commodities && cached.commodities.length > 0) {
+      if (
+        cached &&
+        cached.commodities &&
+        cached.commodities.length > 0 &&
+        (!angelOneAdapter.isReady() || cached.source === "ANGEL_ONE_SMARTAPI")
+      ) {
         return {
           success: true,
           data: cached,
@@ -260,8 +265,8 @@ class NcdexMarketService {
       logger.debug(`[NCDEX] Redis check warning: ${err?.message}`);
     }
 
-    // Step 2: Live Angel One SmartAPI Feed (ncx_fo)
-    if (angelOneAdapter.isConfigured()) {
+    // Step 2: Live Angel One SmartAPI Feed (ncx_fo with dynamic front-month resolution)
+    if (angelOneAdapter.isReady()) {
       try {
         const liveQuotes = await angelOneAdapter.getNcdexQuotes();
         if (liveQuotes && liveQuotes.length > 0) {
@@ -269,7 +274,7 @@ class NcdexMarketService {
           const snapshot = this.buildSnapshot(liveItems, "ANGEL_ONE_SMARTAPI");
           await distributedCache.setJson(CACHE_KEY, snapshot, 60); // 1 min hot cache during active market
           if (options.persistToDb) {
-            await this.persistToDatabase(liveItems);
+            await this.persistToDatabase(liveItems, "angel_one_ncdex");
           }
           return {
             success: true,
@@ -333,7 +338,10 @@ class NcdexMarketService {
   /**
    * Persists NCDEX agricultural commodities to PostgreSQL master `commodities` table.
    */
-  private async persistToDatabase(items: NcdexCommodityItem[]): Promise<void> {
+  private async persistToDatabase(
+    items: NcdexCommodityItem[],
+    dataSource: string = "ncdex_bhavcopy"
+  ): Promise<void> {
     try {
       const { db } = await import("../db");
       const { commodities } = await import("@shared/schema");
@@ -356,8 +364,8 @@ class NcdexMarketService {
             currency: "INR",
             hasFutures: true,
             isPublished: true,
-            dataSource: "ncdex_bhavcopy",
-            source: "NCDEX",
+            dataSource,
+            source: dataSource === "angel_one_ncdex" ? "ANGEL_ONE_NCDEX" : "NCDEX",
             lastUpdated: new Date(),
             updatedAt: new Date(),
           })
@@ -369,7 +377,7 @@ class NcdexMarketService {
               previousClose: item.previousClose.toString(),
               dayChange: item.change.toString(),
               dayChangePercent: item.changePercent.toString(),
-              dataSource: "ncdex_bhavcopy",
+              dataSource,
               lastUpdated: new Date(),
               updatedAt: new Date(),
             },
@@ -396,10 +404,11 @@ class NcdexMarketService {
 
     return NCDEX_BASELINE_COMMODITIES.map((base) => {
       const meta = ANGEL_NCDEX_BENCHMARK_TOKENS[base.id];
+      const baseSym = (meta?.tradingSymbol || base.tradingSymbol).toUpperCase();
       const match =
         (meta && quoteByToken.get(meta.symbolToken)) ||
-        (meta && quoteBySymbol.get(meta.tradingSymbol.toUpperCase())) ||
-        quoteBySymbol.get(base.tradingSymbol.toUpperCase());
+        quoteBySymbol.get(baseSym) ||
+        quotes.find((q) => q.tradingSymbol?.toUpperCase().startsWith(baseSym));
 
       if (match && match.ltp > 0) {
         const prevClose = match.close > 0 ? match.close : base.previousClose;
@@ -410,6 +419,7 @@ class NcdexMarketService {
 
         return {
           ...base,
+          tradingSymbol: match.tradingSymbol || base.tradingSymbol,
           price: match.ltp,
           previousClose: prevClose,
           change,

@@ -52,7 +52,7 @@ import {
 
 export interface UpstoxQuote {
   symbol: string;
-  exchange: "NSE" | "BSE" | "MCX";
+  exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO";
   isin?: string;
   last_price: number;
   previous_close?: number;
@@ -61,11 +61,34 @@ export interface UpstoxQuote {
   low_price?: number;
   close_price?: number;
   volume?: number;
+  open_interest?: number;
   change?: number;
   change_percent?: number;
   timestamp: number;
   data_source: "UPSTOX";
   engine_version: string;
+}
+
+export interface UpstoxCdsIrdQuote {
+  underlying: string;
+  instrumentKey: string;
+  tradingsymbol: string;
+  exchange: "NCD_FO" | "BCD_FO";
+  instrumentType: string;
+  expiryDate: string;
+  lotSize: number;
+  ltp: number;
+  previousClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  change?: number;
+  changePercent?: number;
+  volume?: number;
+  openInterest?: number;
+  isLive: boolean;
+  priceType: "LIVE_LTP" | "OFFICIAL_CLOSE" | "INDICATIVE";
+  dataSource: "UPSTOX" | "UPSTOX_WS_V3";
 }
 
 export interface UpstoxMCXQuote {
@@ -789,7 +812,7 @@ class UpstoxMarketDataService {
 
   private async _getCachedQuote(
     symbolOrIsin: string,
-    exchange: "NSE" | "BSE" | "MCX"
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO"
   ): Promise<UpstoxQuote | null> {
     const key = `${exchange}:${symbolOrIsin.toUpperCase()}`;
     const now = Date.now();
@@ -822,7 +845,7 @@ class UpstoxMarketDataService {
 
   private async _setCachedQuote(
     symbolOrIsin: string,
-    exchange: "NSE" | "BSE" | "MCX",
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO",
     quote: UpstoxQuote
   ): Promise<void> {
     const key = `${exchange}:${symbolOrIsin.toUpperCase()}`;
@@ -856,7 +879,7 @@ class UpstoxMarketDataService {
    */
   async getLTP(
     symbol: string,
-    exchange: "NSE" | "BSE" | "MCX" = "NSE"
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO" = "NSE"
   ): Promise<UpstoxServiceResult<UpstoxQuote>> {
     const t0 = Date.now();
     if (!this.isReady()) return this._inactive<UpstoxQuote>();
@@ -943,7 +966,7 @@ class UpstoxMarketDataService {
    */
   async getBatchQuotes(
     symbols: string[],
-    exchange: "NSE" | "BSE" = "NSE"
+    exchange: "NSE" | "BSE" | "NCD_FO" | "BCD_FO" = "NSE"
   ): Promise<UpstoxServiceResult<Map<string, UpstoxQuote>>> {
     const t0 = Date.now();
     if (!this.isReady()) return this._inactive<Map<string, UpstoxQuote>>();
@@ -1041,7 +1064,7 @@ class UpstoxMarketDataService {
    */
   async getFullQuote(
     symbolOrIsin: string,
-    exchange: "NSE" | "BSE" | "MCX" = "NSE"
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO" = "NSE"
   ): Promise<UpstoxServiceResult<UpstoxQuote>> {
     const t0 = Date.now();
     if (!this.isReady()) return this._inactive<UpstoxQuote>();
@@ -1102,7 +1125,7 @@ class UpstoxMarketDataService {
    */
   async getQuote(
     symbol: string,
-    exchange: "NSE" | "BSE" | "MCX" = "NSE"
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO" = "NSE"
   ): Promise<UpstoxServiceResult<UpstoxQuote>> {
     return this.getFullQuote(symbol, exchange);
   }
@@ -2148,11 +2171,432 @@ class UpstoxMarketDataService {
     return { synced, skipped, failed };
   }
 
+  /**
+   * Resolves front-month active Currency Derivatives (FUTCUR) & Interest Rate Derivatives (FUTIRT)
+   * contracts from `derivative_contracts` and fetches live ticks (WS hot cache -> REST batch).
+   *
+   * Purpose   : Provides institutional live FX & IRD futures quotes for Market Brief & Treasury desks.
+   * Inputs    : Optional array of target underlyings (defaults to USDINR, EURINR, GBPINR, JPYINR, 654GS2032, 91DTB)
+   * Outputs   : UpstoxServiceResult<Record<string, UpstoxCdsIrdQuote>>
+   * Edge cases: Returns inactive result if UPSTOX_ACCESS_TOKEN missing; gracefully handles empty contract master.
+   */
+  async getCurrencyAndIrdQuotes(
+    underlyings: string[] = ["USDINR", "EURINR", "GBPINR", "JPYINR", "654GS2032", "91DTB"]
+  ): Promise<UpstoxServiceResult<Record<string, UpstoxCdsIrdQuote>>> {
+    const t0 = Date.now();
+    if (!this.isReady()) return this._inactive<Record<string, UpstoxCdsIrdQuote>>();
+
+    try {
+      const { db } = await import("../db");
+      const { derivativeContracts } = await import("@shared/schema");
+      const { and, asc, eq, gte, inArray } = await import("drizzle-orm");
+      const { upstoxWsStreamingService } = await import("./upstox-ws-streaming-service");
+
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await db
+        .select({
+          instrumentKey: derivativeContracts.instrumentKey,
+          exchange: derivativeContracts.exchange,
+          tradingsymbol: derivativeContracts.tradingsymbol,
+          underlyingSymbol: derivativeContracts.underlyingSymbol,
+          instrumentType: derivativeContracts.instrumentType,
+          expiryDate: derivativeContracts.expiryDate,
+          lotSize: derivativeContracts.lotSize,
+        })
+        .from(derivativeContracts)
+        .where(
+          and(
+            inArray(derivativeContracts.exchange, ["NCD_FO", "BCD_FO"]),
+            inArray(derivativeContracts.instrumentType, ["FUTCUR", "FUTIRT", "IRF"]),
+            eq(derivativeContracts.isActive, true),
+            gte(derivativeContracts.expiryDate, today)
+          )
+        )
+        .orderBy(asc(derivativeContracts.expiryDate), asc(derivativeContracts.exchange));
+
+      // Pick nearest-expiry contract per requested underlying (plus any 10Y G-Sec / T-Bill IRF)
+      const targetSet = new Set(underlyings.map((u) => u.toUpperCase()));
+      const selected = new Map<string, typeof rows[number]>();
+      for (const r of rows) {
+        const u = (r.underlyingSymbol || "").toUpperCase();
+        if (targetSet.has(u) && !selected.has(u)) {
+          selected.set(u, r);
+        } else if (
+          (r.instrumentType === "FUTIRT" || r.instrumentType === "IRF") &&
+          !selected.has("10Y_IRF") &&
+          (u.includes("GS") || u.includes("GSEC"))
+        ) {
+          selected.set("10Y_IRF", r);
+        }
+      }
+
+      if (selected.size === 0) {
+        return { success: true, data: {}, meta: this._meta(t0) };
+      }
+
+      const results: Record<string, UpstoxCdsIrdQuote> = {};
+      const missingKeys: Array<{ keyId: string; row: typeof rows[number] }> = [];
+
+      // Check 0ms WebSocket hot cache first
+      for (const [keyId, row] of selected.entries()) {
+        const wsFull = upstoxWsStreamingService.getLatestQuote(row.instrumentKey);
+        const wsTick = wsFull || upstoxWsStreamingService.getTick(row.instrumentKey);
+        const tickAge = wsTick?.timestamp ? Date.now() - new Date(wsTick.timestamp).getTime() : Number.MAX_SAFE_INTEGER;
+        if (wsTick && wsTick.ltp > 0 && tickAge < 60_000) {
+          results[keyId] = {
+            underlying: row.underlyingSymbol.toUpperCase(),
+            instrumentKey: row.instrumentKey,
+            tradingsymbol: row.tradingsymbol,
+            exchange: (row.exchange === "BCD_FO" ? "BCD_FO" : "NCD_FO"),
+            instrumentType: row.instrumentType,
+            expiryDate: row.expiryDate,
+            lotSize: row.lotSize || 1,
+            ltp: wsTick.ltp,
+            previousClose: wsTick.cp,
+            change: wsTick.change,
+            changePercent: wsTick.changePercent,
+            volume: wsFull?.vtt,
+            openInterest: wsFull?.oi,
+            isLive: true,
+            priceType: "LIVE_LTP",
+            dataSource: "UPSTOX_WS_V3",
+          };
+        } else {
+          missingKeys.push({ keyId, row });
+        }
+      }
+
+      // Fetch remaining contracts in one REST /market-quote/quotes batch call
+      if (missingKeys.length > 0) {
+        const keysParam = missingKeys.map((m) => m.row.instrumentKey).join(",");
+        const quoteRes = await this._withRetry<Record<string, any>>(async () => {
+          const res = await this.client!.get("/market-quote/quotes", {
+            params: { instrument_key: keysParam },
+          });
+          return {
+            success: true,
+            data: res.data?.data ?? {},
+            meta: this._meta(t0),
+          };
+        }, t0);
+
+        if (quoteRes.success && quoteRes.data) {
+          const quoteEntries = Object.entries(quoteRes.data);
+          for (const { keyId, row } of missingKeys) {
+            const matched =
+              quoteRes.data[row.instrumentKey] ||
+              quoteEntries.find(
+                ([k, val]: [string, any]) =>
+                  val?.instrument_token === row.instrumentKey ||
+                  k.toUpperCase().includes(row.tradingsymbol.toUpperCase())
+              )?.[1];
+            if (!matched) continue;
+            const ltp = Number(matched.last_price ?? matched.ohlc?.close ?? 0);
+            if (ltp <= 0) continue;
+            const prevClose = matched.ohlc?.close ? Number(matched.ohlc.close) : undefined;
+            const change =
+              matched.net_change !== undefined && matched.net_change !== null
+                ? Number(matched.net_change)
+                : prevClose
+                  ? Number((ltp - prevClose).toFixed(4))
+                  : undefined;
+            const changePct =
+              prevClose && prevClose > 0 && change !== undefined
+                ? Number(((change / prevClose) * 100).toFixed(2))
+                : undefined;
+
+            results[keyId] = {
+              underlying: row.underlyingSymbol.toUpperCase(),
+              instrumentKey: row.instrumentKey,
+              tradingsymbol: row.tradingsymbol,
+              exchange: row.exchange === "BCD_FO" ? "BCD_FO" : "NCD_FO",
+              instrumentType: row.instrumentType,
+              expiryDate: row.expiryDate,
+              lotSize: row.lotSize || 1,
+              ltp,
+              previousClose: prevClose,
+              open: matched.ohlc?.open ? Number(matched.ohlc.open) : undefined,
+              high: matched.ohlc?.high ? Number(matched.ohlc.high) : undefined,
+              low: matched.ohlc?.low ? Number(matched.ohlc.low) : undefined,
+              change,
+              changePercent: changePct,
+              volume: matched.volume ? Number(matched.volume) : undefined,
+              openInterest: matched.oi ? Number(matched.oi) : undefined,
+              isLive: Boolean(matched.last_price),
+              priceType: matched.last_price ? "LIVE_LTP" : "OFFICIAL_CLOSE",
+              dataSource: "UPSTOX",
+            };
+          }
+        }
+      }
+
+      return { success: true, data: results, meta: this._meta(t0) };
+    } catch (err: any) {
+      logger.warn(`[UpstoxMarketData] getCurrencyAndIrdQuotes fallback: ${err?.message}`);
+      return {
+        success: false,
+        error: {
+          error_code: "UPSTOX_CDS_QUOTE_FAILED",
+          message: err?.message || "Failed fetching CDS/IRD quotes",
+          retryable: true,
+        },
+        meta: this._meta(t0),
+      };
+    }
+  }
+
+  /**
+   * Fetches flagship Indian benchmark indices via Upstox REST/WebSocket (Tier 0 licensed feed).
+   */
+  async getBenchmarkIndices(): Promise<
+    UpstoxServiceResult<
+      Array<{
+        name: string;
+        symbol: string;
+        instrumentKey: string;
+        price: number;
+        changePercent: number;
+        exchange: "NSE" | "BSE";
+      }>
+    >
+  > {
+    const t0 = Date.now();
+    if (!this.isReady()) return this._inactive();
+
+    const targets: Array<{ name: string; symbol: string; key: string; exchange: "NSE" | "BSE" }> = [
+      { name: "Nifty 50", symbol: "NIFTY 50", key: "NSE_INDEX|Nifty 50", exchange: "NSE" },
+      { name: "BSE Sensex", symbol: "SENSEX", key: "BSE_INDEX|SENSEX", exchange: "BSE" },
+      { name: "Nifty Bank", symbol: "NIFTY BANK", key: "NSE_INDEX|Nifty Bank", exchange: "NSE" },
+      { name: "Nifty IT", symbol: "NIFTY IT", key: "NSE_INDEX|Nifty IT", exchange: "NSE" },
+      { name: "India VIX", symbol: "INDIA VIX", key: "NSE_INDEX|India VIX", exchange: "NSE" },
+    ];
+
+    try {
+      const res = await this._withRetry<Record<string, any>>(async () => {
+        const qRes = await this.client!.get("/market-quote/quotes", {
+          params: { instrument_key: targets.map((t) => t.key).join(",") },
+        });
+        return {
+          success: true,
+          data: qRes.data?.data ?? {},
+          meta: this._meta(t0),
+        };
+      }, t0);
+
+      if (!res.success || !res.data) {
+        return { success: false, error: res.error, meta: this._meta(t0) };
+      }
+
+      const entries = Object.entries(res.data);
+      const mapped: Array<{
+        name: string;
+        symbol: string;
+        instrumentKey: string;
+        price: number;
+        changePercent: number;
+        exchange: "NSE" | "BSE";
+      }> = [];
+
+      for (const target of targets) {
+        const colonKey = target.key.replace("|", ":");
+        const raw =
+          res.data[target.key] ||
+          res.data[colonKey] ||
+          entries.find(([, v]: [string, any]) => v?.instrument_token === target.key)?.[1];
+        const ltp = Number(raw?.last_price ?? raw?.ohlc?.close ?? 0);
+        if (ltp <= 0) continue;
+        const prevClose = Number(raw?.ohlc?.close ?? 0);
+        const netChg =
+          raw?.net_change !== undefined && raw?.net_change !== null
+            ? Number(raw.net_change)
+            : prevClose > 0
+              ? ltp - prevClose
+              : 0;
+        const chgBase = prevClose > 0 ? prevClose : ltp - netChg;
+        const changePercent = chgBase > 0 ? Number(((netChg / chgBase) * 100).toFixed(2)) : 0;
+        mapped.push({
+          name: target.name,
+          symbol: target.symbol,
+          instrumentKey: target.key,
+          price: Number(ltp.toFixed(2)),
+          changePercent,
+          exchange: target.exchange,
+        });
+      }
+
+      return { success: true, data: mapped, meta: this._meta(t0) };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: {
+          error_code: "UPSTOX_INDICES_FAILED",
+          message: err?.message || "Failed fetching Upstox benchmark indices",
+          retryable: true,
+        },
+        meta: this._meta(t0),
+      };
+    }
+  }
+
+  /**
+   * Computes live Equity Index Option Chain microstructure metrics (PCR, Max Pain, ATM IV, OI Walls)
+   * from Upstox GET /v2/option/chain for NIFTY or BANKNIFTY.
+   */
+  async getIndexOptionChainMetrics(
+    symbol: "NIFTY" | "BANKNIFTY" = "NIFTY"
+  ): Promise<
+    UpstoxServiceResult<{
+      symbol: "NIFTY" | "BANKNIFTY";
+      spotPrice: number;
+      pcr: number;
+      maxPainStrike: number;
+      atmIv: number;
+      callResistanceStrike: number;
+      putSupportStrike: number;
+    }>
+  > {
+    const t0 = Date.now();
+    if (!this.isReady()) return this._inactive();
+
+    const chainRes = await this.getOptionChain(symbol);
+    if (!chainRes.success || !chainRes.data || chainRes.data.length === 0) {
+      return {
+        success: false,
+        error: chainRes.error || {
+          error_code: "NO_OPTION_CHAIN",
+          message: `No option chain data returned for ${symbol}`,
+          retryable: true,
+        },
+        meta: this._meta(t0),
+      };
+    }
+
+    const rows = chainRes.data;
+    const spotPrice =
+      rows.find((r) => r.underlying_spot_price && r.underlying_spot_price > 0)?.underlying_spot_price ??
+      rows[Math.floor(rows.length / 2)].strike_price;
+
+    let totalCeOi = 0;
+    let totalPeOi = 0;
+    let maxCeOi = -1;
+    let maxPeOi = -1;
+    let callResistanceStrike = spotPrice;
+    let putSupportStrike = spotPrice;
+
+    for (const row of rows) {
+      const ceOi = row.call_options?.market_data?.oi ?? 0;
+      const peOi = row.put_options?.market_data?.oi ?? 0;
+      totalCeOi += ceOi;
+      totalPeOi += peOi;
+      if (ceOi > maxCeOi) {
+        maxCeOi = ceOi;
+        callResistanceStrike = row.strike_price;
+      }
+      if (peOi > maxPeOi) {
+        maxPeOi = peOi;
+        putSupportStrike = row.strike_price;
+      }
+    }
+
+    // Compute Max Pain strike: expiry strike minimizing total option buyer intrinsic payout
+    let minPain = Number.POSITIVE_INFINITY;
+    let maxPainStrike = spotPrice;
+    for (const candidate of rows) {
+      const k = candidate.strike_price;
+      let totalPain = 0;
+      for (const r of rows) {
+        const ceOi = r.call_options?.market_data?.oi ?? 0;
+        const peOi = r.put_options?.market_data?.oi ?? 0;
+        if (k > r.strike_price) totalPain += (k - r.strike_price) * ceOi;
+        if (k < r.strike_price) totalPain += (r.strike_price - k) * peOi;
+      }
+      if (totalPain < minPain) {
+        minPain = totalPain;
+        maxPainStrike = k;
+      }
+    }
+
+    // Resolve ATM strike Implied Volatility (%)
+    let atmRow = rows[0];
+    let minDist = Number.POSITIVE_INFINITY;
+    for (const r of rows) {
+      const dist = Math.abs(r.strike_price - spotPrice);
+      if (dist < minDist) {
+        minDist = dist;
+        atmRow = r;
+      }
+    }
+    const ceIv = atmRow?.call_options?.option_greeks?.iv ?? 0;
+    const peIv = atmRow?.put_options?.option_greeks?.iv ?? 0;
+    const rawIv = ceIv > 0 && peIv > 0 ? (ceIv + peIv) / 2 : ceIv || peIv || 13.5;
+    const atmIv = Number((rawIv <= 1 ? rawIv * 100 : rawIv).toFixed(2));
+
+    const rowPcr = rows.find((r) => typeof r.pcr === "number" && r.pcr > 0)?.pcr;
+    const pcr = totalCeOi > 0 ? Number((totalPeOi / totalCeOi).toFixed(2)) : Number((rowPcr ?? 1.0).toFixed(2));
+
+    return {
+      success: true,
+      data: {
+        symbol,
+        spotPrice: Number(spotPrice.toFixed(2)),
+        pcr,
+        maxPainStrike,
+        atmIv,
+        callResistanceStrike,
+        putSupportStrike,
+      },
+      meta: this._meta(t0),
+    };
+  }
+
+  /**
+   * Returns active front-month NCD_FO / BCD_FO instrument keys for WebSocket pre-subscription.
+   */
+  async getActiveCdsIrdInstrumentKeys(
+    underlyings: string[] = ["USDINR", "EURINR", "GBPINR", "JPYINR", "654GS2032", "91DTB"]
+  ): Promise<string[]> {
+    try {
+      const { db } = await import("../db");
+      const { derivativeContracts } = await import("@shared/schema");
+      const { and, asc, eq, gte, inArray } = await import("drizzle-orm");
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await db
+        .select({
+          instrumentKey: derivativeContracts.instrumentKey,
+          underlyingSymbol: derivativeContracts.underlyingSymbol,
+        })
+        .from(derivativeContracts)
+        .where(
+          and(
+            inArray(derivativeContracts.exchange, ["NCD_FO", "BCD_FO"]),
+            inArray(derivativeContracts.instrumentType, ["FUTCUR", "FUTIRT", "IRF"]),
+            eq(derivativeContracts.isActive, true),
+            gte(derivativeContracts.expiryDate, today)
+          )
+        )
+        .orderBy(asc(derivativeContracts.expiryDate));
+
+      const targetSet = new Set(underlyings.map((u) => u.toUpperCase()));
+      const seen = new Set<string>();
+      const keys: string[] = [];
+      for (const r of rows) {
+        const u = (r.underlyingSymbol || "").toUpperCase();
+        if (targetSet.has(u) && !seen.has(u)) {
+          seen.add(u);
+          keys.push(r.instrumentKey);
+        }
+      }
+      return keys;
+    } catch {
+      return [];
+    }
+  }
+
   // ── Private Helpers ────────────────────────────────────────────────────────
 
   private _mapLtp(
     symbol: string,
-    exchange: "NSE" | "BSE" | "MCX",
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO",
     raw: any
   ): UpstoxQuote {
     return {
@@ -2171,7 +2615,7 @@ class UpstoxMarketDataService {
 
   private _mapFullQuote(
     symbol: string,
-    exchange: "NSE" | "BSE" | "MCX",
+    exchange: "NSE" | "BSE" | "MCX" | "NCD_FO" | "BCD_FO",
     raw: any
   ): UpstoxQuote {
     const lastPrice = Number(raw.last_price ?? 0);
@@ -2204,6 +2648,7 @@ class UpstoxMarketDataService {
       low_price: raw.ohlc?.low ? Number(raw.ohlc.low) : undefined,
       close_price: prevClose,
       volume: raw.volume ? Number(raw.volume) : undefined,
+      open_interest: raw.oi ? Number(raw.oi) : undefined,
       change,
       change_percent: changePct,
       timestamp: Date.now(),

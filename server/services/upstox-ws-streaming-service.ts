@@ -210,6 +210,7 @@ class UpstoxWsStreamingService extends EventEmitter {
         logger.info("[UpstoxWS] Connection established — resubscribing instruments...");
         this.emit("connected");
         this.resubscribeAll();
+        void this.subscribeCoreMacroBenchmarks();
       });
 
       this.ws.on("message", (raw: Buffer) => {
@@ -248,6 +249,32 @@ class UpstoxWsStreamingService extends EventEmitter {
     this.authenticated = false;
     this.reconnectAttempts = 0;
     logger.info("[UpstoxWS] Disconnected cleanly");
+  }
+
+  /**
+   * Pre-subscribes flagship NSE/BSE benchmark indices and active NCD_FO/BCD_FO Currency & IRD
+   * contracts so Market Brief and Treasury engines always have 0ms live ticks in memory.
+   */
+  async subscribeCoreMacroBenchmarks(): Promise<void> {
+    try {
+      const indexKeys = [
+        "NSE_INDEX|Nifty 50",
+        "BSE_INDEX|SENSEX",
+        "NSE_INDEX|Nifty Bank",
+        "NSE_INDEX|Nifty IT",
+        "NSE_INDEX|India VIX",
+      ];
+      this.subscribe(indexKeys, "full");
+
+      const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+      const cdsKeys = await upstoxMarketDataService.getActiveCdsIrdInstrumentKeys();
+      if (cdsKeys.length > 0) {
+        this.subscribe(cdsKeys, "full");
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.debug(`[UpstoxWS] Core macro pre-subscription notice: ${msg}`);
+    }
   }
 
   private scheduleReconnect(): void {
@@ -503,17 +530,21 @@ class UpstoxWsStreamingService extends EventEmitter {
     const direct = this.latestTicks.get(clean);
     if (direct) return direct;
 
-    // 2. Prefixed match (NSE_EQ / BSE_EQ / NSE_INDEX / NCD_FO / BCD_FO)
+    // 2. Prefixed match (NSE_EQ / BSE_EQ / NSE_INDEX / BSE_INDEX / NCD_FO / BCD_FO / MCX_FO)
     const nseEq = this.latestTicks.get(`NSE_EQ|${clean}`);
     if (nseEq) return nseEq;
     const bseEq = this.latestTicks.get(`BSE_EQ|${clean}`);
     if (bseEq) return bseEq;
     const nseIndex = this.latestTicks.get(`NSE_INDEX|${clean}`);
     if (nseIndex) return nseIndex;
+    const bseIndex = this.latestTicks.get(`BSE_INDEX|${clean}`);
+    if (bseIndex) return bseIndex;
     const ncdFo = this.latestTicks.get(`NCD_FO|${clean}`);
     if (ncdFo) return ncdFo;
     const bcdFo = this.latestTicks.get(`BCD_FO|${clean}`);
     if (bcdFo) return bcdFo;
+    const mcxFo = this.latestTicks.get(`MCX_FO|${clean}`);
+    if (mcxFo) return mcxFo;
 
     // 3. Match keys ending with |${clean}
     for (const [key, tick] of this.latestTicks.entries()) {

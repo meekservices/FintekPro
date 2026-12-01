@@ -9,6 +9,7 @@ import {
   calculateIrdHedge,
   computeBlack76Greeks,
   estimateMarginAndCharges,
+  getInstitutionalDerivativesBriefPulse,
   getLiveQuoteAndBasis,
   saveExposureDeclaration,
   validateCdsIrdComplianceRules,
@@ -269,5 +270,100 @@ describe("Upstox Currency & Interest Rate Derivatives (NCD_FO / BCD_FO)", () => 
     });
     expect(overLimit.allowed).toBe(false);
     expect(overLimit.errorCode).toBe("EXPOSURE_LIMIT_EXCEEDED");
+  });
+
+  it("synthesizes live Upstox CDS/IRD institutional brief pulse with implied G-Sec yield", async () => {
+    vi.spyOn(upstoxMarketDataService, "isReady").mockReturnValue(true);
+    vi.spyOn(upstoxMarketDataService, "getCurrencyAndIrdQuotes").mockResolvedValue({
+      success: true,
+      data: {
+        USDINR: {
+          underlying: "USDINR",
+          instrumentKey: "NCD_FO|9001",
+          tradingsymbol: "USDINR26DECFUT",
+          exchange: "NCD_FO",
+          instrumentType: "FUTCUR",
+          expiryDate: "2026-12-28",
+          lotSize: 1,
+          ltp: 92.48,
+          changePercent: -0.25,
+          openInterest: 425000,
+          volume: 120000,
+          isLive: true,
+          priceType: "LIVE_LTP",
+          dataSource: "UPSTOX",
+        },
+        "654GS2032": {
+          underlying: "654GS2032",
+          instrumentKey: "NCD_FO|9002",
+          tradingsymbol: "654GS203226DECFUT",
+          exchange: "NCD_FO",
+          instrumentType: "FUTIRT",
+          expiryDate: "2026-12-31",
+          lotSize: 1,
+          ltp: 99.15,
+          openInterest: 18500,
+          volume: 4200,
+          isLive: true,
+          priceType: "LIVE_LTP",
+          dataSource: "UPSTOX",
+        },
+      },
+      meta: { timestamp: new Date().toISOString(), version: "1.0.0", source: "UPSTOX" },
+    });
+
+    const pulse = await getInstitutionalDerivativesBriefPulse({
+      usdInrSpot: 92.32,
+      rbiRepoRate: 6.5,
+    });
+
+    expect(pulse.isLiveExchangeFeed).toBe(true);
+    expect(pulse.source).toContain("NCD_FO");
+    const usdFut = pulse.currencyFutures.find((f) => f.underlying === "USDINR");
+    expect(usdFut?.futuresPrice).toBe(92.48);
+    expect(usdFut?.basis).toBeCloseTo(0.16, 4);
+    expect(usdFut?.priceType).toBe("LIVE_LTP");
+    expect(pulse.interestRateDerivatives.tenYearIrfCleanPrice).toBe(99.15);
+    expect(pulse.interestRateDerivatives.impliedTenYearYtmPct).toBeGreaterThan(6.5);
+    expect(pulse.interestRateDerivatives.priceType).toBe("LIVE_LTP");
+    expect(pulse.usdInrOptionsSurface.pcr).toBeGreaterThan(0);
+  });
+
+  it("computes NIFTY option chain PCR, Max Pain strike, ATM IV, and OI walls via Upstox", async () => {
+    vi.spyOn(upstoxMarketDataService, "isReady").mockReturnValue(true);
+    vi.spyOn(upstoxMarketDataService, "getOptionChain").mockResolvedValue({
+      success: true,
+      data: [
+        {
+          strike_price: 24000,
+          underlying_spot_price: 24210,
+          call_options: { market_data: { oi: 10000 }, option_greeks: { iv: 12.1 } },
+          put_options: { market_data: { oi: 180000 }, option_greeks: { iv: 12.8 } },
+        },
+        {
+          strike_price: 24200,
+          underlying_spot_price: 24210,
+          call_options: { market_data: { oi: 90000 }, option_greeks: { iv: 13.4 } },
+          put_options: { market_data: { oi: 110000 }, option_greeks: { iv: 13.6 } },
+        },
+        {
+          strike_price: 24500,
+          underlying_spot_price: 24210,
+          call_options: { market_data: { oi: 200000 }, option_greeks: { iv: 14.2 } },
+          put_options: { market_data: { oi: 15000 }, option_greeks: { iv: 14.5 } },
+        },
+      ],
+      meta: { timestamp: new Date().toISOString(), version: "1.0.0", source: "UPSTOX" },
+    });
+
+    const metrics = await upstoxMarketDataService.getIndexOptionChainMetrics("NIFTY");
+    expect(metrics.success).toBe(true);
+    expect(metrics.data?.spotPrice).toBe(24210);
+    // Total Put OI = 305,000; Total Call OI = 300,000 => PCR = 1.02
+    expect(metrics.data?.pcr).toBe(1.02);
+    expect(metrics.data?.maxPainStrike).toBe(24200);
+    expect(metrics.data?.callResistanceStrike).toBe(24500);
+    expect(metrics.data?.putSupportStrike).toBe(24000);
+    expect(metrics.data?.atmIv).toBe(13.5);
   });
 });

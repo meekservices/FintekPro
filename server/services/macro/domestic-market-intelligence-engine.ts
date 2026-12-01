@@ -351,8 +351,29 @@ export class DomesticMarketIntelligenceEngine {
       }
     }
 
-    const niftyPcr = 1.12; // Healthy base above 1.0
-    const bankNiftyPcr = 0.94;
+    let niftyPcr = 1.12; // Healthy base above 1.0
+    let bankNiftyPcr = 0.94;
+    let niftyMaxPainStrike: number | undefined;
+    try {
+      const { upstoxMarketDataService } = await import("../upstox-market-data-service");
+      if (upstoxMarketDataService.isReady() && process.env.NODE_ENV !== "test") {
+        const timeout = <T>(p: Promise<T>) =>
+          Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))]);
+        const [niftyOpt, bnfOpt] = await Promise.allSettled([
+          timeout(upstoxMarketDataService.getIndexOptionChainMetrics("NIFTY")),
+          timeout(upstoxMarketDataService.getIndexOptionChainMetrics("BANKNIFTY")),
+        ]);
+        if (niftyOpt.status === "fulfilled" && niftyOpt.value?.success && niftyOpt.value.data) {
+          niftyPcr = niftyOpt.value.data.pcr;
+          niftyMaxPainStrike = niftyOpt.value.data.maxPainStrike;
+        }
+        if (bnfOpt.status === "fulfilled" && bnfOpt.value?.success && bnfOpt.value.data) {
+          bankNiftyPcr = bnfOpt.value.data.pcr;
+        }
+      }
+    } catch {
+      /* fallback to baseline PCR */
+    }
     let derivativesSentiment: DomesticMicroFactors["derivativesStructure"]["derivativesSentiment"] = "HEALTHY_EXPANSION";
 
     if (shortSqueezeAlert || niftyPcr >= 1.30) {
@@ -423,15 +444,23 @@ export class DomesticMarketIntelligenceEngine {
     const mcxCrudeSpotPrice = crudeItem?.mcxPrice ?? 5850;
     const copperSpotPrice = copperItem?.mcxPrice ?? 845;
 
-    // Dynamic NCDEX Agri Mandi Food Inflation Pulse
+    // Dynamic NCDEX Agri Food Inflation Pulse (Angel One Live NCDEX -> Bhavcopy fallback)
     let ncdexAgriPulse: DomesticMicroFactors["domesticCommodities"]["ncdexAgriPulse"] = "STABLE";
     try {
-      const { ncdexBhavcopyService } = await import("../ncdex-bhavcopy-service");
-      const mandiBenchmarks = ncdexBhavcopyService.fetchMandiSpotRecords(new Date().toISOString().split("T")[0]);
-      if (mandiBenchmarks.length > 0) {
-        const avgAgriChange = mandiBenchmarks.reduce((acc: number, m: any) => acc + (m.changePercent || 0), 0) / mandiBenchmarks.length;
-        if (avgAgriChange > 2.0) ncdexAgriPulse = "FOOD_INFLATION_WATCH";
-        else if (avgAgriChange < -1.0) ncdexAgriPulse = "COOLING";
+      const { ncdexMarketService } = await import("../ncdex-market-service");
+      const ncdexRes = await ncdexMarketService.getAgriculturalBenchmarks({ persistToDb: false });
+      const avgAgri = ncdexRes.data?.agriInflationIndex?.averageChangePercent;
+      if (typeof avgAgri === "number") {
+        if (avgAgri > 1.5) ncdexAgriPulse = "FOOD_INFLATION_WATCH";
+        else if (avgAgri < -1.0) ncdexAgriPulse = "COOLING";
+      } else {
+        const { ncdexBhavcopyService } = await import("../ncdex-bhavcopy-service");
+        const mandiBenchmarks = ncdexBhavcopyService.fetchMandiSpotRecords(new Date().toISOString().split("T")[0]);
+        if (mandiBenchmarks.length > 0) {
+          const avgAgriChange = mandiBenchmarks.reduce((acc: number, m: any) => acc + (m.changePercent || 0), 0) / mandiBenchmarks.length;
+          if (avgAgriChange > 2.0) ncdexAgriPulse = "FOOD_INFLATION_WATCH";
+          else if (avgAgriChange < -1.0) ncdexAgriPulse = "COOLING";
+        }
       }
     } catch {
       // Non-blocking fallback
@@ -467,6 +496,7 @@ export class DomesticMarketIntelligenceEngine {
       derivativesStructure: {
         niftyPcr,
         bankNiftyPcr,
+        niftyMaxPainStrike,
         fpiIndexFuturesLongShortRatio: fpiLsRatio,
         shortSqueezeAlert,
         derivativesSentiment,

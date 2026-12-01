@@ -720,10 +720,27 @@ export class KnowledgeHubService {
 			status: "LIVE",
 		};
 
+		const cdsIrdPulse = goldenSnapshot?.cdsIrdPulse || snapshot?.cdsIrdPulse || null;
+		const provenance = goldenSnapshot?.provenance || snapshot?.provenance || null;
+		if (ccilFixedIncome && cdsIrdPulse) {
+			ccilFixedIncome = {
+				...ccilFixedIncome,
+				irdBenchmarks: cdsIrdPulse.interestRateDerivatives,
+				fxDerivatives: {
+					currencyFutures: cdsIrdPulse.currencyFutures,
+					usdInrOptionsSurface: cdsIrdPulse.usdInrOptionsSurface,
+					source: cdsIrdPulse.source,
+					isLiveExchangeFeed: cdsIrdPulse.isLiveExchangeFeed,
+				},
+			};
+		}
+
 		return {
 			...brief,
 			topMovers: formattedMovers,
 			ccilFixedIncome,
+			cdsIrdPulse,
+			provenance,
 			fbil: brief.fbil || defaultFbil,
 			usFixedIncome: brief.usFixedIncome || defaultUsFixedIncome,
 			globalMacroDesk: brief.globalMacroDesk || defaultGlobalMacroDesk,

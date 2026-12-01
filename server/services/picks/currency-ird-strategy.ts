@@ -31,7 +31,7 @@ const DEFAULT_CDS_CANDIDATES: CdsCandidate[] = [
     exchange: "NCD_FO",
     instrumentType: "FUTCUR",
     lotSize: 1,
-    price: 84.45,
+    price: 92.42,
     isIrd: false,
   },
   {
@@ -41,7 +41,7 @@ const DEFAULT_CDS_CANDIDATES: CdsCandidate[] = [
     exchange: "NCD_FO",
     instrumentType: "FUTCUR",
     lotSize: 1,
-    price: 91.2,
+    price: 96.90,
     isIrd: false,
   },
   {

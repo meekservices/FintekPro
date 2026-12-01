@@ -403,30 +403,14 @@ export class CommodityMarketService {
    */
   private async fetchLiveQuotes(): Promise<CommodityItem[] | null> {
     try {
-      // Tier 0: Direct licensed MCX live quotes via Angel One SmartAPI (Primary)
+      // Tier 0: Direct licensed MCX live batch quotes via Angel One SmartAPI (Primary)
       let angelMcxQuotes: Record<string, any> = {};
       try {
         const { angelOneAdapter } = await import("./adapters/angel-one-adapter");
         if (angelOneAdapter.isReady()) {
-          const commodityIds = ["GOLD", "SILVER", "CRUDE_OIL", "NATURAL_GAS", "COPPER"];
-          const angelResults = await Promise.allSettled(
-            commodityIds.map((id) => angelOneAdapter.getMcxQuote(id))
-          );
-          for (const res of angelResults) {
-            if (res.status === "fulfilled" && res.value && res.value.price > 0) {
-              angelMcxQuotes[res.value.id] = {
-                price: res.value.price,
-                changePercent: res.value.changePercent,
-                close: res.value.close,
-                open: res.value.open,
-                high: res.value.high,
-                low: res.value.low,
-                source: "ANGEL_ONE",
-              };
-            }
-          }
+          angelMcxQuotes = await angelOneAdapter.getMcxQuotesBatch();
           if (Object.keys(angelMcxQuotes).length > 0) {
-            logger.info("[CommodityMarketService] Fetched live MCX quotes from Angel One SmartAPI", {
+            logger.info("[CommodityMarketService] Fetched live MCX batch quotes from Angel One SmartAPI", {
               commodities: Object.keys(angelMcxQuotes),
             });
           }
@@ -435,9 +419,9 @@ export class CommodityMarketService {
         logger.debug("[CommodityMarketService] Angel One MCX fetch notice:", angelErr?.message);
       }
 
-      // Tier 0.5: Upstox MCX secondary fallback
+      // Tier 0.5: Upstox MCX secondary fallback (fills any missing MCX contracts per-symbol)
       let upstoxMcxQuotes: Record<string, any> = {};
-      if (Object.keys(angelMcxQuotes).length === 0) {
+      if (Object.keys(angelMcxQuotes).length < 5) {
         try {
           const { upstoxMarketDataService } = await import("./upstox-market-data-service");
           if (upstoxMarketDataService.isReady()) {

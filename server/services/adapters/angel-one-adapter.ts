@@ -349,6 +349,20 @@ export class AngelOneAdapter {
   private readonly baseUrl = "https://apiconnect.angelone.in";
   private session: AngelOneAuthSession | null = null;
   private isAuthenticating = false;
+  private activeContractsCache = new Map<
+    string,
+    {
+      items: Array<{
+        id: string;
+        name: string;
+        exchange: "MCX" | "NCX";
+        tradingSymbol: string;
+        symbolToken: string;
+        unit?: string;
+      }>;
+      expiresAt: number;
+    }
+  >();
 
   private constructor() {}
 
@@ -462,20 +476,119 @@ export class AngelOneAdapter {
     }
   }
 
-  // ── Market Quotes (NCDEX / NCX Segment) ─────────────────────────────────────
+  // ── Dynamic Front-Month Contract Discovery & Batch Quote Helper ─────────────
+
+  private _parseAngelExpiryScore(tradingSymbol: string): number {
+    // Matches standard Angel One derivative format e.g. GOLD05FEB26FUT or CRUDEOIL19DEC26FUT
+    const m = tradingSymbol.toUpperCase().match(/(\d{2})([A-Z]{3})(\d{2})FUT$/);
+    if (!m) return Number.MAX_SAFE_INTEGER;
+    const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+    const monIdx = months.indexOf(m[2]);
+    if (monIdx === -1) return Number.MAX_SAFE_INTEGER;
+    const year = 2000 + Number(m[3]);
+    const day = Number(m[1]);
+    return Date.UTC(year, monIdx, day);
+  }
 
   /**
-   * Fetches live market quotes for NCDEX agricultural contracts.
-   * Based on SmartAPI Market Data API:
-   * POST /rest/secure/angelbroking/market/v1/quote/
-   *
-   * @param tokens Array of Angel One NCDEX symbol tokens (e.g. ["508001", "508002"])
+   * Resolves active front-month futures contracts on MCX or NCX via SmartAPI searchScrip
+   * (cached for 4 hours), falling back to static benchmark tokens if search yields none.
    */
-  public async getNcdexQuotes(
-    tokens: string[] = Object.values(ANGEL_NCDEX_BENCHMARK_TOKENS).map((t) => t.symbolToken)
+  public async resolveActiveCommodityContracts(exchange: "MCX" | "NCX"): Promise<
+    Array<{
+      id: string;
+      name: string;
+      exchange: "MCX" | "NCX";
+      tradingSymbol: string;
+      symbolToken: string;
+      unit?: string;
+    }>
+  > {
+    const cached = this.activeContractsCache.get(exchange);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.items;
+    }
+
+    const baseCatalog =
+      exchange === "MCX"
+        ? Object.values(ANGEL_MCX_BENCHMARK_TOKENS).map((m) => ({
+            id: m.id,
+            name: m.name,
+            exchange: "MCX" as const,
+            baseSymbol: m.tradingSymbol,
+            fallbackToken: m.symbolToken,
+            unit: m.unit,
+          }))
+        : Object.values(ANGEL_NCDEX_BENCHMARK_TOKENS).map((m) => ({
+            id: m.id,
+            name: m.name,
+            exchange: "NCX" as const,
+            baseSymbol: m.tradingSymbol,
+            fallbackToken: m.symbolToken,
+            unit: "₹ / quintal",
+          }));
+
+    const nowMs = Date.now() - 86_400_000; // allow today's expiry until EOD
+    const resolved = await Promise.all(
+      baseCatalog.map(async (entry) => {
+        try {
+          const hits = await this.searchScrip(exchange, entry.baseSymbol);
+          if (hits && hits.length > 0) {
+            const futures = hits
+              .filter((h) => {
+                const sym = (h.tradingSymbol || "").toUpperCase();
+                return (
+                  sym.startsWith(entry.baseSymbol.toUpperCase()) &&
+                  sym.endsWith("FUT") &&
+                  !sym.endsWith("CE") &&
+                  !sym.endsWith("PE") &&
+                  // Avoid mini/micro variants when standard contract exists
+                  /^[A-Z0-9]+\d{2}[A-Z]{3}\d{2}FUT$/.test(sym) &&
+                  sym.replace(/\d{2}[A-Z]{3}\d{2}FUT$/, "") === entry.baseSymbol.toUpperCase()
+                );
+              })
+              .map((h) => ({ ...h, expiryMs: this._parseAngelExpiryScore(h.tradingSymbol) }))
+              .filter((h) => h.expiryMs >= nowMs)
+              .sort((a, b) => a.expiryMs - b.expiryMs);
+
+            if (futures.length > 0) {
+              return {
+                id: entry.id,
+                name: entry.name,
+                exchange: entry.exchange,
+                tradingSymbol: futures[0].tradingSymbol,
+                symbolToken: futures[0].symbolToken,
+                unit: entry.unit,
+              };
+            }
+          }
+        } catch {
+          // Fall back to baseline token below
+        }
+        return {
+          id: entry.id,
+          name: entry.name,
+          exchange: entry.exchange,
+          tradingSymbol: entry.baseSymbol,
+          symbolToken: entry.fallbackToken,
+          unit: entry.unit,
+        };
+      })
+    );
+
+    this.activeContractsCache.set(exchange, {
+      items: resolved,
+      expiresAt: Date.now() + 4 * 3600 * 1000,
+    });
+    return resolved;
+  }
+
+  private async _fetchSegmentQuotes(
+    exchange: "MCX" | "NCX",
+    tokens: string[]
   ): Promise<AngelOneQuoteItem[]> {
     const token = await this.getActiveToken();
-    if (!token) {
+    if (!token || tokens.length === 0) {
       return [];
     }
 
@@ -484,7 +597,7 @@ export class AngelOneAdapter {
       const payload = {
         mode: "FULL",
         exchangeTokens: {
-          NCX: tokens,
+          [exchange]: tokens,
         },
       };
 
@@ -509,7 +622,7 @@ export class AngelOneAdapter {
 
       const fetched: any[] = resp.data?.data?.fetched || [];
       return fetched.map((item) => ({
-        exchange: "NCX",
+        exchange,
         tradingSymbol: item.tradingSymbol || "",
         symbolToken: item.symbolToken || "",
         ltp: Number(item.ltp || 0),
@@ -528,9 +641,26 @@ export class AngelOneAdapter {
       }));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(`[AngelOne] getNcdexQuotes failed: ${msg}`);
+      logger.warn(`[AngelOne] ${exchange} batch quotes failed: ${msg}`);
       return [];
     }
+  }
+
+  // ── Market Quotes (NCDEX / NCX Segment) ─────────────────────────────────────
+
+  /**
+   * Fetches live market quotes for NCDEX agricultural contracts.
+   * Dynamically resolves active front-month NCX contracts when tokens are omitted.
+   *
+   * @param tokens Optional array of Angel One NCDEX symbol tokens
+   */
+  public async getNcdexQuotes(tokens?: string[]): Promise<AngelOneQuoteItem[]> {
+    let targetTokens = tokens;
+    if (!targetTokens || targetTokens.length === 0) {
+      const active = await this.resolveActiveCommodityContracts("NCX");
+      targetTokens = active.map((c) => c.symbolToken);
+    }
+    return this._fetchSegmentQuotes("NCX", targetTokens);
   }
 
   /**
@@ -702,71 +832,77 @@ export class AngelOneAdapter {
 
   /**
    * Fetches live market quotes for MCX commodity contracts (Gold, Silver, Crude Oil, Natural Gas, Copper).
-   * Based on SmartAPI Market Data API:
-   * POST /rest/secure/angelbroking/market/v1/quote/
+   * Dynamically resolves active front-month MCX contracts when tokens are omitted.
    *
-   * @param tokens Array of Angel One MCX symbol tokens
+   * @param tokens Optional array of Angel One MCX symbol tokens
    */
-  public async getMcxQuotes(
-    tokens: string[] = Object.values(ANGEL_MCX_BENCHMARK_TOKENS).map((t) => t.symbolToken)
-  ): Promise<AngelOneQuoteItem[]> {
-    const token = await this.getActiveToken();
-    if (!token) {
-      return [];
+  public async getMcxQuotes(tokens?: string[]): Promise<AngelOneQuoteItem[]> {
+    let targetTokens = tokens;
+    if (!targetTokens || targetTokens.length === 0) {
+      const active = await this.resolveActiveCommodityContracts("MCX");
+      targetTokens = active.map((c) => c.symbolToken);
     }
+    return this._fetchSegmentQuotes("MCX", targetTokens);
+  }
 
-    try {
-      const apiKey = process.env.ANGEL_API_KEY!;
-      const payload = {
-        mode: "FULL",
-        exchangeTokens: {
-          MCX: tokens,
-        },
+  /**
+   * Batch fetches live front-month MCX commodity quotes keyed by canonical commodity ID.
+   */
+  public async getMcxQuotesBatch(): Promise<
+    Record<
+      string,
+      {
+        id: string;
+        name: string;
+        tradingSymbol: string;
+        symbolToken: string;
+        price: number;
+        changePercent: number;
+        close: number;
+        open: number;
+        high: number;
+        low: number;
+        volume?: number;
+        openInterest?: number;
+        exchFeedTime?: string;
+        source: "ANGEL_ONE";
+      }
+    >
+  > {
+    if (!this.isReady()) return {};
+    const active = await this.resolveActiveCommodityContracts("MCX");
+    const quotes = await this._fetchSegmentQuotes(
+      "MCX",
+      active.map((c) => c.symbolToken)
+    );
+    const byToken = new Map(quotes.map((q) => [q.symbolToken, q]));
+    const bySym = new Map(quotes.map((q) => [q.tradingSymbol.toUpperCase(), q]));
+    const out: Record<string, any> = {};
+
+    for (const contract of active) {
+      const q = byToken.get(contract.symbolToken) || bySym.get(contract.tradingSymbol.toUpperCase());
+      if (!q || q.ltp <= 0) continue;
+      const prevClose = q.close > 0 ? q.close : q.open > 0 ? q.open : q.ltp;
+      const changePercent =
+        prevClose > 0 ? Math.round(((q.ltp - prevClose) / prevClose) * 10000) / 100 : 0;
+      out[contract.id] = {
+        id: contract.id,
+        name: contract.name,
+        tradingSymbol: q.tradingSymbol || contract.tradingSymbol,
+        symbolToken: q.symbolToken || contract.symbolToken,
+        price: q.ltp,
+        changePercent,
+        close: q.close,
+        open: q.open,
+        high: q.high,
+        low: q.low,
+        volume: q.totalTradedVolume,
+        openInterest: q.opnInterest,
+        exchFeedTime: q.exchFeedTime,
+        source: "ANGEL_ONE" as const,
       };
-
-      const resp = await axios.post(
-        `${this.baseUrl}/rest/secure/angelbroking/market/v1/quote/`,
-        payload,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            "X-UserType": "USER",
-            "X-SourceID": "WEB",
-            "X-ClientLocalIP": "127.0.0.1",
-            "X-ClientPublicIP": process.env.ANGEL_STATIC_IP || "8.231.118.86",
-            "X-MACAddress": "02:00:00:00:00:00",
-            "X-PrivateKey": apiKey,
-          },
-          timeout: 8_000,
-        }
-      );
-
-      const fetched: any[] = resp.data?.data?.fetched || [];
-      return fetched.map((item) => ({
-        exchange: "MCX",
-        tradingSymbol: item.tradingSymbol || "",
-        symbolToken: item.symbolToken || "",
-        ltp: Number(item.ltp || 0),
-        open: Number(item.open || 0),
-        high: Number(item.high || 0),
-        low: Number(item.low || 0),
-        close: Number(item.close || 0),
-        lastTradedQty: item.lastTradedQty ? Number(item.lastTradedQty) : undefined,
-        exchFeedTime: item.exchFeedTime,
-        totalTradedVolume: item.totalTradedVolume ? Number(item.totalTradedVolume) : undefined,
-        totalTradedValue: item.totalTradedValue ? Number(item.totalTradedValue) : undefined,
-        opnInterest: item.opnInterest ? Number(item.opnInterest) : undefined,
-        totBuyQuan: item.totBuyQuan ? Number(item.totBuyQuan) : undefined,
-        totSellQuan: item.totSellQuan ? Number(item.totSellQuan) : undefined,
-        depth: item.depth,
-      }));
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(`[AngelOne] getMcxQuotes failed: ${msg}`);
-      return [];
     }
+    return out;
   }
 
   /**
@@ -790,16 +926,20 @@ export class AngelOneAdapter {
   } | null> {
     if (!this.isReady()) return null;
 
+    const batch = await this.getMcxQuotesBatch();
+    if (batch[commodityId]) {
+      return batch[commodityId];
+    }
+
     const meta = ANGEL_MCX_BENCHMARK_TOKENS[commodityId];
     let tradingSymbol = meta?.tradingSymbol || commodityId;
     let symbolToken = meta?.symbolToken;
 
-    if (!symbolToken) {
-      const searchRes = await this.searchScrip("MCX", commodityId);
-      if (searchRes && searchRes.length > 0) {
-        tradingSymbol = searchRes[0].tradingSymbol;
-        symbolToken = searchRes[0].symbolToken;
-      }
+    const searchRes = await this.searchScrip("MCX", tradingSymbol);
+    if (searchRes && searchRes.length > 0) {
+      const fut = searchRes.find((s) => s.tradingSymbol.toUpperCase().endsWith("FUT")) || searchRes[0];
+      tradingSymbol = fut.tradingSymbol;
+      symbolToken = fut.symbolToken;
     }
 
     if (!symbolToken) return null;
@@ -807,26 +947,6 @@ export class AngelOneAdapter {
     try {
       const ltpData = await this.getLtpData("MCX", tradingSymbol, symbolToken);
       if (!ltpData || !ltpData.ltp || ltpData.ltp <= 0) {
-        const batch = await this.getMcxQuotes([symbolToken]);
-        if (batch.length > 0 && batch[0].ltp > 0) {
-          const item = batch[0];
-          const prevClose = item.close || item.open || item.ltp;
-          const changePercent = prevClose > 0 ? Math.round(((item.ltp - prevClose) / prevClose) * 10000) / 100 : 0;
-          return {
-            id: commodityId,
-            name: meta?.name || commodityId,
-            tradingSymbol: item.tradingSymbol,
-            symbolToken,
-            price: item.ltp,
-            changePercent,
-            close: item.close,
-            open: item.open,
-            high: item.high,
-            low: item.low,
-            volume: item.totalTradedVolume,
-            source: "ANGEL_ONE",
-          };
-        }
         return null;
       }
 

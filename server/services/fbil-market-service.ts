@@ -188,23 +188,52 @@ export class FbilMarketService {
 		const today = new Date().toISOString().split("T")[0];
 		let liveUsdInr = BASELINE_FBIL_DATA.usdInr;
 		let usdInrChange = BASELINE_FBIL_DATA.usdInrChangePercent;
+		let liveEurInr = BASELINE_FBIL_DATA.eurInr;
+		let liveGbpInr = BASELINE_FBIL_DATA.gbpInr;
+		let liveJpyInr = BASELINE_FBIL_DATA.jpyInr;
 		let isLiveQuote = false;
+		let fxSourceLabel = BASELINE_FBIL_DATA.source;
 
-		// 1. Try Yahoo Finance USDINR=X
+		// 0. Try Upstox NSE CDS Front-Month FUTCUR (SEBI-licensed exchange feed)
 		try {
-			const yahooFinance = (await import("yahoo-finance2")).default;
-			yahooFinance.suppressNotices(["yahooSurvey"]);
-			const q = await yahooFinance.quote("USDINR=X");
-			if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice >= 78 && q.regularMarketPrice <= 94) {
-				liveUsdInr = Number(q.regularMarketPrice.toFixed(4));
-				if (typeof q.regularMarketChangePercent === "number") {
-					usdInrChange = Number(q.regularMarketChangePercent.toFixed(2));
+			const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+			if (upstoxMarketDataService.isReady()) {
+				const cdsRes = await upstoxMarketDataService.getCurrencyAndIrdQuotes(["USDINR", "EURINR", "GBPINR", "JPYINR"]);
+				if (cdsRes.success && cdsRes.data) {
+					const u = cdsRes.data["USDINR"];
+					if (u && u.ltp >= 78 && u.ltp <= 105) {
+						liveUsdInr = Number(u.ltp.toFixed(4));
+						if (typeof u.changePercent === "number") usdInrChange = u.changePercent;
+						isLiveQuote = true;
+						fxSourceLabel = `Upstox NSE CDS (${u.tradingsymbol}) & FBIL Benchmark`;
+					}
+					if (cdsRes.data["EURINR"]?.ltp) liveEurInr = Number(cdsRes.data["EURINR"].ltp.toFixed(4));
+					if (cdsRes.data["GBPINR"]?.ltp) liveGbpInr = Number(cdsRes.data["GBPINR"].ltp.toFixed(4));
+					if (cdsRes.data["JPYINR"]?.ltp) liveJpyInr = Number(cdsRes.data["JPYINR"].ltp.toFixed(2));
 				}
-				isLiveQuote = true;
-				logger.info(`[FbilMarketService] Live USD/INR fetched via Yahoo Finance: ₹${liveUsdInr} (${usdInrChange}%)`);
 			}
-		} catch (yErr: any) {
-			logger.debug(`[FbilMarketService] Yahoo Finance USDINR=X fetch notice: ${yErr?.message}`);
+		} catch (uErr: any) {
+			logger.debug(`[FbilMarketService] Upstox CDS quote notice: ${uErr?.message}`);
+		}
+
+		// 1. Try Yahoo Finance USDINR=X as secondary spot tracker
+		if (!isLiveQuote) {
+			try {
+				const yahooFinance = (await import("yahoo-finance2")).default;
+				yahooFinance.suppressNotices(["yahooSurvey"]);
+				const q = await yahooFinance.quote("USDINR=X");
+				if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice >= 78 && q.regularMarketPrice <= 105) {
+					liveUsdInr = Number(q.regularMarketPrice.toFixed(4));
+					if (typeof q.regularMarketChangePercent === "number") {
+						usdInrChange = Number(q.regularMarketChangePercent.toFixed(2));
+					}
+					isLiveQuote = true;
+					fxSourceLabel = "FBIL Fixing / Interbank Spot Live Feed";
+					logger.info(`[FbilMarketService] Live USD/INR fetched via Yahoo Finance: ₹${liveUsdInr} (${usdInrChange}%)`);
+				}
+			} catch (yErr: any) {
+				logger.debug(`[FbilMarketService] Yahoo Finance USDINR=X fetch notice: ${yErr?.message}`);
+			}
 		}
 
 		// 2. Query CCIL Market Service for sovereign debt, TREPS & CCIL FX-CLEAR Spot
@@ -226,7 +255,7 @@ export class FbilMarketService {
 				if (cd.treps?.weightedAverageRate) trepsWAR = cd.treps.weightedAverageRate;
 				if (cd.treps?.totalVolumeCr) trepsVol = cd.treps.totalVolumeCr;
 				if (cd.fbilMiborOvernight) miborOvernight = cd.fbilMiborOvernight;
-				if (cd.forexSpot?.usdInr && cd.forexSpot.usdInr >= 78 && cd.forexSpot.usdInr <= 94) {
+				if (cd.forexSpot?.usdInr && cd.forexSpot.usdInr >= 78 && cd.forexSpot.usdInr <= 105 && !isLiveQuote) {
 					liveUsdInr = Number(cd.forexSpot.usdInr.toFixed(4));
 					if (typeof cd.forexSpot.changePercent === "number") {
 						usdInrChange = Number(cd.forexSpot.changePercent.toFixed(2));
@@ -264,14 +293,14 @@ export class FbilMarketService {
 			cpiAssumed: cpi,
 			tenorZcyc: BASELINE_FBIL_DATA.tenorZcyc, // Official CCIL ZCYC Sovereign Curve (pure data binding)
 			asOfDate: today,
-			source: isLiveQuote ? "FBIL Fixing / Interbank Spot Live Feed" : BASELINE_FBIL_DATA.source,
+			source: isLiveQuote ? fxSourceLabel : BASELINE_FBIL_DATA.source,
 			engineVersion: ENGINE_VERSION,
 			isLive: isLiveQuote,
 			status: isLiveQuote ? "LIVE" : "OFFICIAL_FIXING",
-			// Official FBIL Published Cross-Currency Reference Rates (pure data binding — NO synthetic cross multipliers)
-			eurInr: BASELINE_FBIL_DATA.eurInr,
-			gbpInr: BASELINE_FBIL_DATA.gbpInr,
-			jpyInr: BASELINE_FBIL_DATA.jpyInr,
+			// Official FBIL / NSE CDS Cross-Currency Reference Rates (pure data binding — NO synthetic cross multipliers)
+			eurInr: liveEurInr,
+			gbpInr: liveGbpInr,
+			jpyInr: liveJpyInr,
 			aedInr: BASELINE_FBIL_DATA.aedInr,
 			rubInr: BASELINE_FBIL_DATA.rubInr,
 			methodologyVersion: "FBIL Reference Rates Methodology Version 6 (September 15, 2026)",

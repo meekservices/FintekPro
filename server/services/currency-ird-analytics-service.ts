@@ -33,36 +33,36 @@ export interface BenchmarkReference {
 const BENCHMARKS: Record<string, BenchmarkReference> = {
   USDINR: {
     underlying: "USDINR",
-    spotRate: 84.38,
-    fbilReferenceRate: 84.3825,
-    futuresPrice: 84.45,
+    spotRate: 92.32,
+    fbilReferenceRate: 92.32,
+    futuresPrice: 92.42,
     lotSizeUnits: 1000,
     strikeStep: 0.25,
     defaultVolatility: 0.042,
     isIrd: false,
-    faceValuePerLotInr: 84450,
+    faceValuePerLotInr: 92420,
   },
   EURINR: {
     underlying: "EURINR",
-    spotRate: 91.05,
-    fbilReferenceRate: 91.065,
-    futuresPrice: 91.2,
+    spotRate: 96.75,
+    fbilReferenceRate: 96.75,
+    futuresPrice: 96.90,
     lotSizeUnits: 1000,
     strikeStep: 0.25,
     defaultVolatility: 0.068,
     isIrd: false,
-    faceValuePerLotInr: 91200,
+    faceValuePerLotInr: 96900,
   },
   GBPINR: {
     underlying: "GBPINR",
-    spotRate: 107.4,
-    fbilReferenceRate: 107.415,
-    futuresPrice: 107.55,
+    spotRate: 116.14,
+    fbilReferenceRate: 116.14,
+    futuresPrice: 116.30,
     lotSizeUnits: 1000,
     strikeStep: 0.25,
     defaultVolatility: 0.072,
     isIrd: false,
-    faceValuePerLotInr: 107550,
+    faceValuePerLotInr: 116300,
   },
   JPYINR: {
     underlying: "JPYINR",
@@ -221,7 +221,10 @@ export function computeBlack76Greeks(params: {
 /**
  * Resolves live tick + FBIL reference rate and Spot-Futures basis for a CDS/IRD symbol.
  */
-export function getLiveQuoteAndBasis(symbolOrKey: string): {
+export function getLiveQuoteAndBasis(
+  symbolOrKey: string,
+  overrides?: { spotRate?: number; fbilReferenceRate?: number; futuresPrice?: number }
+): {
   symbol: string;
   underlying: string;
   ltp: number;
@@ -240,14 +243,24 @@ export function getLiveQuoteAndBasis(symbolOrKey: string): {
     Object.keys(BENCHMARKS).find((k) => upper.includes(k)) || "USDINR";
   const ref = BENCHMARKS[underlyingKey];
 
+  const spotRate = overrides?.spotRate && overrides.spotRate > 0 ? overrides.spotRate : ref.spotRate;
+  const fbilReferenceRate =
+    overrides?.fbilReferenceRate && overrides.fbilReferenceRate > 0
+      ? overrides.fbilReferenceRate
+      : spotRate;
   const tick = upstoxWsStreamingService.getTick(symbolOrKey);
-  const ltp = tick?.ltp && tick.ltp > 0 ? tick.ltp : ref.futuresPrice;
-  const change = tick?.change ?? Number((ltp - ref.spotRate).toFixed(4));
+  const ltp =
+    tick?.ltp && tick.ltp > 0
+      ? tick.ltp
+      : overrides?.futuresPrice && overrides.futuresPrice > 0
+        ? overrides.futuresPrice
+        : ref.futuresPrice;
+  const change = tick?.change ?? Number((ltp - spotRate).toFixed(4));
   const changePercent =
-    tick?.changePercent ?? Number(((change / ref.spotRate) * 100).toFixed(2));
-  const basis = Number((ltp - ref.spotRate).toFixed(4));
+    tick?.changePercent ?? Number(((change / spotRate) * 100).toFixed(2));
+  const basis = Number((ltp - spotRate).toFixed(4));
   // Assume 30-day front-month carry for annualized basis indication
-  const annualizedCarryPct = Number((((ltp - ref.spotRate) / ref.spotRate) * (365 / 30) * 100).toFixed(2));
+  const annualizedCarryPct = Number((((ltp - spotRate) / spotRate) * (365 / 30) * 100).toFixed(2));
 
   return {
     symbol: symbolOrKey,
@@ -255,11 +268,11 @@ export function getLiveQuoteAndBasis(symbolOrKey: string): {
     ltp,
     change,
     changePercent,
-    fbilReferenceRate: ref.fbilReferenceRate,
-    spotRate: ref.spotRate,
+    fbilReferenceRate,
+    spotRate,
     basis,
     annualizedCarryPct,
-    isLiveTick: Boolean(tick?.ltp),
+    isLiveTick: Boolean(tick?.ltp) || Boolean(overrides?.futuresPrice && overrides.futuresPrice > 0),
     engine_version: ENGINE_VERSION,
     calculation_timestamp: new Date().toISOString(),
   };
@@ -785,7 +798,7 @@ export async function validateCdsIrdComplianceRules(params: {
   if (isIrd) {
     // 1 lot IRF = ₹2,00,000 face value (if qty in lots) or ₹100 face value per unit
     const orderNotionalInr = Number((params.qty * 200000 * (unitPrice / 100)).toFixed(2));
-    const orderNotionalUsd = Number((orderNotionalInr / 84.45).toFixed(2));
+    const orderNotionalUsd = Number((orderNotionalInr / BENCHMARKS.USDINR.spotRate).toFixed(2));
     const maxIrdClientLimitInr = 2_000_000_000; // ₹200 Crore SEBI client limit
 
     if (orderNotionalInr > maxIrdClientLimitInr) {
@@ -860,5 +873,204 @@ export async function validateCdsIrdComplianceRules(params: {
     orderNotionalInr,
     orderNotionalUsd,
     isWithinIstTradingHours,
+  };
+}
+
+export interface InstitutionalCdsIrdBriefPulse {
+  asOfTimestamp: string;
+  engineVersion: string;
+  source: string;
+  isLiveExchangeFeed: boolean;
+  currencyFutures: Array<{
+    underlying: string;
+    tradingsymbol: string;
+    exchange: "NCD_FO" | "BCD_FO";
+    expiryDate: string;
+    spotRate: number;
+    futuresPrice: number;
+    basis: number;
+    annualizedCarryPct: number;
+    changePercent: number;
+    openInterest?: number;
+    volume?: number;
+    priceType: "LIVE_LTP" | "OFFICIAL_CLOSE" | "MODEL_INDICATIVE";
+  }>;
+  usdInrOptionsSurface: {
+    atmStrike: number;
+    atmIvPct: number;
+    pcr: number;
+    callResistanceStrike: number;
+    putSupportStrike: number;
+    expiryDate: string;
+    isIndicative: boolean;
+  };
+  interestRateDerivatives: {
+    tenYearIrfSymbol: string;
+    tenYearIrfCleanPrice: number;
+    impliedTenYearYtmPct: number;
+    dv01PerLotInr: number;
+    spreadOverRepoBps: number;
+    tbill91DYieldPct: number;
+    openInterest?: number;
+    volume?: number;
+    expiryDate: string;
+    priceType: "LIVE_LTP" | "OFFICIAL_CLOSE" | "MODEL_INDICATIVE";
+  };
+}
+
+/**
+ * Generates an institutional-grade Currency Derivatives (FUTCUR/OPTCUR) & Interest Rate
+ * Derivatives (FUTIRT) microstructure snapshot from Upstox NCD_FO / BCD_FO feeds
+ * for consumption by MarketBriefEngine, GoldenPricingEngine, and Fixed Income / FX Desks.
+ */
+export async function getInstitutionalDerivativesBriefPulse(params?: {
+  usdInrSpot?: number;
+  eurInrSpot?: number;
+  gbpInrSpot?: number;
+  rbiRepoRate?: number;
+}): Promise<InstitutionalCdsIrdBriefPulse> {
+  const nowIso = new Date().toISOString();
+  const repoRate = params?.rbiRepoRate ?? 6.50;
+  let liveQuotes: Record<string, any> = {};
+  let hasLiveExchangeFeed = false;
+
+  try {
+    const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+    if (upstoxMarketDataService.isReady()) {
+      const res = await upstoxMarketDataService.getCurrencyAndIrdQuotes([
+        "USDINR",
+        "EURINR",
+        "GBPINR",
+        "JPYINR",
+        "654GS2032",
+        "91DTB",
+      ]);
+      if (res.success && res.data && Object.keys(res.data).length > 0) {
+        liveQuotes = res.data;
+        hasLiveExchangeFeed = Object.values(liveQuotes).some((q: any) => q?.ltp > 0);
+      }
+    }
+  } catch (err: any) {
+    logger.debug(`[CurrencyIrdAnalytics] Live Upstox CDS/IRD pulse notice: ${err?.message}`);
+  }
+
+  const pairs: Array<{ underlying: string; spotOverride?: number }> = [
+    { underlying: "USDINR", spotOverride: params?.usdInrSpot },
+    { underlying: "EURINR", spotOverride: params?.eurInrSpot },
+    { underlying: "GBPINR", spotOverride: params?.gbpInrSpot },
+    { underlying: "JPYINR" },
+  ];
+
+  const currencyFutures = pairs.map(({ underlying, spotOverride }) => {
+    const ref = BENCHMARKS[underlying];
+    const q = liveQuotes[underlying];
+    const spotRate = spotOverride && spotOverride > 0 ? spotOverride : ref.spotRate;
+    const futuresPrice = q?.ltp && q.ltp > 0 ? q.ltp : Number((spotRate + 0.12).toFixed(4));
+    const basis = Number((futuresPrice - spotRate).toFixed(4));
+    const annualizedCarryPct = Number((((futuresPrice - spotRate) / spotRate) * (365 / 30) * 100).toFixed(2));
+    return {
+      underlying,
+      tradingsymbol: q?.tradingsymbol || `${underlying} FUT`,
+      exchange: (q?.exchange || "NCD_FO") as "NCD_FO" | "BCD_FO",
+      expiryDate: q?.expiryDate || new Date(Date.now() + 25 * 86400_000).toISOString().slice(0, 10),
+      spotRate: Number(spotRate.toFixed(4)),
+      futuresPrice: Number(futuresPrice.toFixed(4)),
+      basis,
+      annualizedCarryPct,
+      changePercent: q?.changePercent ?? 0,
+      openInterest: q?.openInterest,
+      volume: q?.volume,
+      priceType: (q?.priceType || "MODEL_INDICATIVE") as "LIVE_LTP" | "OFFICIAL_CLOSE" | "MODEL_INDICATIVE",
+    };
+  });
+
+  // Build USDINR Option Chain Surface (ATM IV, PCR, OI Walls)
+  const usdFut = currencyFutures[0];
+  let atmStrike = Math.round(usdFut.futuresPrice / 0.25) * 0.25;
+  let atmIvPct = 4.2;
+  let pcr = 1.0;
+  let callResistanceStrike = atmStrike + 0.75;
+  let putSupportStrike = atmStrike - 0.75;
+  let optExpiry = usdFut.expiryDate;
+  let isIndicative = true;
+
+  try {
+    const chain = await buildOptionChain({ underlying: "USDINR", exchange: "NCD_FO" });
+    pcr = chain.pcr;
+    optExpiry = chain.expiryDate;
+    isIndicative = chain.isIndicative;
+    const atmRow = chain.rows.find((r) => r.isAtm) || chain.rows[Math.floor(chain.rows.length / 2)];
+    if (atmRow) {
+      atmStrike = atmRow.strike;
+      atmIvPct = atmRow.ce?.iv || atmRow.pe?.iv || 4.2;
+    }
+    let maxCeOi = -1;
+    let maxPeOi = -1;
+    for (const r of chain.rows) {
+      if ((r.ce?.oi || 0) > maxCeOi) {
+        maxCeOi = r.ce?.oi || 0;
+        callResistanceStrike = r.strike;
+      }
+      if ((r.pe?.oi || 0) > maxPeOi) {
+        maxPeOi = r.pe?.oi || 0;
+        putSupportStrike = r.strike;
+      }
+    }
+  } catch {
+    /* keep deterministic surface */
+  }
+
+  // Solve Market-Implied Yield from Active 10Y G-Sec IRF & 91D T-Bill IRF
+  const irfQuote = liveQuotes["654GS2032"] || liveQuotes["10Y_IRF"];
+  const tbillQuote = liveQuotes["91DTB"];
+  const tenYearRef = BENCHMARKS["654GS2032"];
+  const tenYearPrice = irfQuote?.ltp && irfQuote.ltp > 50 ? irfQuote.ltp : tenYearRef.futuresPrice;
+  const irfHedge = calculateIrdHedge({
+    irfSymbol: irfQuote?.tradingsymbol || "654GS2032",
+    irfPrice: tenYearPrice,
+    couponPct: tenYearRef.couponPct ?? 6.54,
+    maturityYears: tenYearRef.maturityYears ?? 6.5,
+    portfolioValueInr: 10_000_000,
+    portfolioModifiedDuration: 5.2,
+  });
+
+  const tbillRef = BENCHMARKS["91DTB"];
+  const tbillPrice = tbillQuote?.ltp && tbillQuote.ltp > 80 ? tbillQuote.ltp : tbillRef.futuresPrice;
+  const tbillHedge = calculateIrdHedge({
+    irfSymbol: tbillQuote?.tradingsymbol || "91DTB",
+    irfPrice: tbillPrice,
+    couponPct: 0,
+    maturityYears: 0.25,
+    portfolioValueInr: 10_000_000,
+    portfolioModifiedDuration: 0.24,
+  });
+
+  return {
+    asOfTimestamp: nowIso,
+    engineVersion: ENGINE_VERSION,
+    source: hasLiveExchangeFeed ? "Upstox NSE CDS (NCD_FO / BCD_FO)" : "FintekPro CDS/IRD Deterministic Baseline",
+    isLiveExchangeFeed: hasLiveExchangeFeed,
+    currencyFutures,
+    usdInrOptionsSurface: {
+      atmStrike,
+      atmIvPct,
+      pcr,
+      callResistanceStrike,
+      putSupportStrike,
+      expiryDate: optExpiry,
+      isIndicative,
+    },
+    interestRateDerivatives: {
+      tenYearIrfSymbol: irfQuote?.tradingsymbol || "654GS2032 FUT",
+      tenYearIrfCleanPrice: Number(tenYearPrice.toFixed(4)),
+      impliedTenYearYtmPct: Number(irfHedge.impliedYieldPct.toFixed(2)),
+      dv01PerLotInr: irfHedge.contractDv01PerLotInr,
+      spreadOverRepoBps: Math.round((irfHedge.impliedYieldPct - repoRate) * 100),
+      tbill91DYieldPct: Number(tbillHedge.impliedYieldPct.toFixed(2)),
+      openInterest: irfQuote?.openInterest,
+      volume: irfQuote?.volume,
+      expiryDate: irfQuote?.expiryDate || usdFut.expiryDate,
+      priceType: (irfQuote?.priceType || "MODEL_INDICATIVE") as "LIVE_LTP" | "OFFICIAL_CLOSE" | "MODEL_INDICATIVE",
+    },
   };
 }

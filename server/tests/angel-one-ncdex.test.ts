@@ -4,7 +4,7 @@
  * Tests for Angel One SmartAPI Adapter & NCDEX Agricultural Commodity Integration.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   base32Decode,
   generateTOTP,
@@ -76,10 +76,32 @@ describe("Angel One SmartAPI Adapter — RFC 6238 TOTP & Config", () => {
     }
   });
 
-  it("exposes Angel One MCX quote retrieval and scrip search methods", () => {
+  it("exposes Angel One MCX batch & contract discovery methods", () => {
     expect(typeof angelOneAdapter.getMcxQuotes).toBe("function");
+    expect(typeof angelOneAdapter.getMcxQuotesBatch).toBe("function");
     expect(typeof angelOneAdapter.getMcxQuote).toBe("function");
+    expect(typeof angelOneAdapter.resolveActiveCommodityContracts).toBe("function");
     expect(typeof angelOneAdapter.searchScrip).toBe("function");
+  });
+
+  it("picks nearest non-expired front-month futures via resolveActiveCommodityContracts", async () => {
+    (angelOneAdapter as any).activeContractsCache.clear();
+    const searchSpy = vi.spyOn(angelOneAdapter, "searchScrip").mockImplementation(async (_exch, sym) => {
+      if (sym === "CRUDEOIL") {
+        return [
+          { exchange: "MCX", tradingSymbol: "CRUDEOIL19FEB27FUT", symbolToken: "999002" },
+          { exchange: "MCX", tradingSymbol: "CRUDEOIL18DEC26FUT", symbolToken: "999001" },
+          { exchange: "MCX", tradingSymbol: "CRUDEOILM18DEC26FUT", symbolToken: "999003" },
+        ];
+      }
+      return [];
+    });
+
+    const contracts = await angelOneAdapter.resolveActiveCommodityContracts("MCX");
+    const crude = contracts.find((c) => c.id === "CRUDE_OIL");
+    expect(crude?.tradingSymbol).toBe("CRUDEOIL18DEC26FUT");
+    expect(crude?.symbolToken).toBe("999001");
+    searchSpy.mockRestore();
   });
 });
 

@@ -396,12 +396,67 @@ export class CcilMarketService {
       // Sanity guardrail: In the active MPC policy corridor, Repo Rate is 6.00% - 7.50%
       const repoRate = rawRepoRate >= 6.0 && rawRepoRate <= 7.5 ? rawRepoRate : 6.50;
 
-      // Adjust benchmark yields relative to current repo rate
-      const base10Y = Number((repoRate + 0.29).toFixed(2)); // ~6.79% when repo is 6.50%
+      // Baseline curve from RBI repo rate, overridden below by live Upstox IRD (FUTIRT) implied yields when active
+      let base10Y = Number((repoRate + 0.29).toFixed(2));
+      let base10YCleanPrice = 101.85;
       const base5Y = Number((repoRate + 0.14).toFixed(2));
       const base2Y = Number((repoRate + 0.01).toFixed(2));
-      const base91D = Number((repoRate + 0.04).toFixed(2));
+      let base91D = Number((repoRate + 0.04).toFixed(2));
       const trepsWAR = Number((repoRate - 0.08).toFixed(2));
+      let liveForexSpot = BASELINE_CCIL_DATA.forexSpot;
+      let irdSourceSuffix = "";
+
+      try {
+        const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+        if (upstoxMarketDataService.isReady()) {
+          const cdsRes = await upstoxMarketDataService.getCurrencyAndIrdQuotes(["USDINR", "654GS2032", "91DTB"]);
+          if (cdsRes.success && cdsRes.data) {
+            const { calculateIrdHedge } = await import("./currency-ird-analytics-service");
+            const irf = cdsRes.data["654GS2032"] || cdsRes.data["10Y_IRF"];
+            if (irf && irf.ltp >= 80 && irf.ltp <= 120) {
+              const solved = calculateIrdHedge({
+                irfSymbol: irf.tradingsymbol,
+                irfPrice: irf.ltp,
+                couponPct: 6.54,
+                maturityYears: 6.5,
+                portfolioValueInr: 10_000_000,
+                portfolioModifiedDuration: 5.2,
+              });
+              if (solved.impliedYieldPct >= 5.0 && solved.impliedYieldPct <= 9.0) {
+                base10Y = Number(solved.impliedYieldPct.toFixed(2));
+                base10YCleanPrice = Number(irf.ltp.toFixed(2));
+                irdSourceSuffix = " + Upstox NSE CDS IRF";
+              }
+            }
+            const tbill = cdsRes.data["91DTB"];
+            if (tbill && tbill.ltp >= 85 && tbill.ltp <= 100) {
+              const solvedTb = calculateIrdHedge({
+                irfSymbol: tbill.tradingsymbol,
+                irfPrice: tbill.ltp,
+                couponPct: 0,
+                maturityYears: 0.25,
+                portfolioValueInr: 10_000_000,
+                portfolioModifiedDuration: 0.24,
+              });
+              if (solvedTb.impliedYieldPct >= 4.5 && solvedTb.impliedYieldPct <= 9.0) {
+                base91D = Number(solvedTb.impliedYieldPct.toFixed(2));
+              }
+            }
+            const usdFut = cdsRes.data["USDINR"];
+            if (usdFut && usdFut.ltp >= 78 && usdFut.ltp <= 105 && liveForexSpot) {
+              liveForexSpot = {
+                ...liveForexSpot,
+                usdInr: Number(usdFut.ltp.toFixed(4)),
+                inrUsd: Number((1 / usdFut.ltp).toFixed(6)),
+                changePercent: usdFut.changePercent ?? liveForexSpot.changePercent,
+              };
+            }
+          }
+        }
+      } catch {
+        /* non-fatal Upstox CDS/IRD enrichment fallback */
+      }
+
       const cpi = 4.20;
       const spread10Y_2Y = Math.round((base10Y - base2Y) * 100);
 
@@ -428,7 +483,7 @@ export class CcilMarketService {
             yieldPercent: base10Y,
             changeBps: -1.2,
             previousYieldPercent: Number((base10Y + 0.012).toFixed(3)),
-            cleanPrice: 101.85,
+            cleanPrice: base10YCleanPrice,
             lastUpdated: today,
           },
           {
@@ -489,9 +544,9 @@ export class CcilMarketService {
           commentary: `Sovereign yield curve exhibits a ${spread10Y_2Y > 15 ? "normal upward" : "flat"} slope (+${spread10Y_2Y} bps 10Y-2Y spread). Real yield of +${(base10Y - cpi).toFixed(2)}% offers robust buffer against macro volatility.`,
         },
         sdlSpreadBps: 38,
-        forexSpot: BASELINE_CCIL_DATA.forexSpot,
+        forexSpot: liveForexSpot,
         asOfDate: today,
-        source: "CCIL (ccilindia.com) & RBI Live Benchmarks",
+        source: `CCIL (ccilindia.com) & RBI Live Benchmarks${irdSourceSuffix}`,
         engineVersion: ENGINE_VERSION,
       };
     } catch {
