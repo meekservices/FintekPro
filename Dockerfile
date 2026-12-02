@@ -64,6 +64,7 @@ RUN npm install --omit=dev --no-fund --legacy-peer-deps && \
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server/proto ./server/proto
 COPY --from=builder /app/server/proto ./dist/proto
+COPY --from=builder /app/server/services/nism-*.json ./server/services/
 
 # Expose the Cloud Run expected port
 EXPOSE 8080
