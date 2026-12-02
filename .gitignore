@@ -152,3 +152,8 @@ update_twilio.js
 test-meta-whatsapp.js
 *.pgdump
 *.tmp
+
+# NISM bulk exported video binaries & local YouTube secrets (YouTube streams used in prod)
+exports/
+client/public/videos/
+.env.youtube

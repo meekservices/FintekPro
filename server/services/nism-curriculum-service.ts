@@ -7,8 +7,13 @@
  * Complies with FintekPro Global Coding Rules (GCR v1.0 + FASP-AI v1.0).
  */
 
+import fs from "fs";
+import path from "path";
 import { DEFAULT_COURSES, type NismCourse } from "./nism-lms-service";
 import { NISM_PRACTICE_BANK } from "./nism-question-bank";
+import { NISM_VD_SUBCHAPTERS_DATA, type NismSubchapterVideoItem } from "./nism-vd-subchapters";
+
+export type { NismSubchapterVideoItem };
 
 export interface NismVideoTimestamp {
 	timeSec: number;
@@ -28,6 +33,9 @@ export interface NismChapterVideo {
 	isInstitutionalAccredited?: boolean;
 	officialStudyMaterialUrl?: string;
 	workbookChapterRef?: string;
+	youtubeChannelUrl?: string;
+	youtubeVideoId?: string;
+	youtubeUrl?: string;
 }
 
 export interface NismFormulaItem {
@@ -47,6 +55,7 @@ export interface NismCurriculumChapter {
 	formulas?: NismFormulaItem[];
 	highYieldTips: string[];
 	video?: NismChapterVideo;
+	subchapters?: NismSubchapterVideoItem[];
 }
 
 export interface NismCurriculumModule {
@@ -67,10 +76,12 @@ export interface NismCourseCurriculum {
 	examDurationMinutes: number;
 	passingPercentage: number;
 	negativeMarkingPercentage: number;
+	preamble?: NismCurriculumChapter;
 	modules: NismCurriculumModule[];
 	masterclassSeries?: {
 		seriesTitle: string;
 		totalVideos: number;
+		totalSubchapterVideos?: number;
 		totalDurationMinutes: number;
 		instructorFaculty: string;
 		accreditation: string;
@@ -2973,16 +2984,16 @@ class NismCurriculumService {
 	getCurriculum(courseId: string): NismCourseCurriculum | null {
 		const cId = (courseId || "").toLowerCase().trim();
 		if (cId === "nism-vd" || cId === "nism-series-v-d") {
-			return NISM_VD_CURRICULUM;
+			return this.getEnrichedVdCurriculum();
 		}
 		if (cId === "nism-va" || cId === "nism-series-v-a") {
-			return NISM_VA_CURRICULUM;
+			return this.enrichCourseWithYoutubeLinks(NISM_VA_CURRICULUM);
 		}
 		if (cId === "nism-iv" || cId === "nism-series-iv") {
-			return NISM_IV_CURRICULUM;
+			return this.enrichCourseWithYoutubeLinks(NISM_IV_CURRICULUM);
 		}
 		if (cId === "nism-viii" || cId === "nism-series-viii") {
-			return NISM_VIII_CURRICULUM;
+			return this.enrichCourseWithYoutubeLinks(NISM_VIII_CURRICULUM);
 		}
 
 		if (this.curriculumCache.has(cId)) {
@@ -3015,11 +3026,211 @@ class NismCurriculumService {
 	}
 
 	/**
+	 * Enrich any NISM course with multi-course YouTube links (`nism-all-youtube-links.json`)
+	 * and ensure each chapter carries standardized video metadata for the portal player.
+	 */
+	private enrichCourseWithYoutubeLinks(base: NismCourseCurriculum): NismCourseCurriculum {
+		const youtubeChannelUrl =
+			process.env.FINTEKPRO_YOUTUBE_CHANNEL_URL || "https://www.youtube.com/channel/UCmYaciIu5DxAZ5w0ydgjomg";
+
+		let allCourseLinks: Record<
+			string,
+			Record<string, { youtubeVideoId?: string; youtubeUrl?: string }>
+		> = {};
+		try {
+			const allPath = path.resolve(process.cwd(), "server/services/nism-all-youtube-links.json");
+			if (fs.existsSync(allPath)) {
+				allCourseLinks = JSON.parse(fs.readFileSync(allPath, "utf8"));
+			}
+		} catch {
+			// Optional multi-course YouTube manifest
+		}
+
+		const courseYtMap = allCourseLinks[base.courseId] || {};
+		return {
+			...base,
+			masterclassSeries: base.masterclassSeries
+				? { ...base.masterclassSeries, officialChannelUrl: youtubeChannelUrl }
+				: {
+						seriesTitle: `${base.title} — Institutional Video Masterclass`,
+						totalVideos: base.totalChapters,
+						totalDurationMinutes: base.totalChapters * 15,
+						instructorFaculty: "FintekPro Institutional Academy",
+						accreditation: `${base.seriesCode} Regulatory Curriculum`,
+						syllabusEffectiveDate: "Current SEBI Benchmark",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialPortalUrl: "https://online.nism.ac.in/",
+						officialChannelUrl: youtubeChannelUrl,
+				  },
+			modules: base.modules.map((mod) => ({
+				...mod,
+				chapters: mod.chapters.map((ch) => {
+					const ov = courseYtMap[String(ch.chapterNumber)];
+					const resolvedYoutubeId = ov?.youtubeVideoId || undefined;
+					const existingVideoUrl = ch.video?.videoUrl || "";
+					const sanitizedExistingUrl = existingVideoUrl.includes("4KjCmrOGxu0")
+						? youtubeChannelUrl
+						: existingVideoUrl || youtubeChannelUrl;
+					const baseVideo: NismChapterVideo = ch.video || {
+						videoUrl: resolvedYoutubeId ? `https://www.youtube.com/embed/${resolvedYoutubeId}` : youtubeChannelUrl,
+						title: `Official NISM Study Material: Chapter ${ch.chapterNumber} - ${ch.title}`,
+						durationMinutes: 15,
+						instructor: "FintekPro Institutional Academy",
+						instructorRole: `${base.seriesCode} Certification Faculty`,
+						summary: ch.overview,
+						isInstitutionalAccredited: true,
+						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						workbookChapterRef: `${base.seriesCode} Chapter ${ch.chapterNumber}`,
+						keyTimestamps: [
+							{ timeSec: 0, label: `00:00 - ${ch.title}` },
+						],
+					};
+					return {
+						...ch,
+						video: {
+							...baseVideo,
+							videoUrl: resolvedYoutubeId
+								? `https://www.youtube.com/embed/${resolvedYoutubeId}`
+								: sanitizedExistingUrl,
+							youtubeChannelUrl,
+							youtubeVideoId: resolvedYoutubeId || baseVideo.youtubeVideoId,
+							youtubeUrl: ov?.youtubeUrl || baseVideo.youtubeUrl || youtubeChannelUrl,
+						},
+					};
+				}),
+			})),
+		};
+	}
+
+	/**
+	 * Enrich NISM-Series-V-D with official September 2026 Workbook Preamble,
+	 * all 172 subchapter micro-videos, and FintekPro YouTube channel wiring.
+	 */
+	private getEnrichedVdCurriculum(): NismCourseCurriculum {
+		if (this.curriculumCache.has("__nism_vd_enriched__")) {
+			return this.curriculumCache.get("__nism_vd_enriched__")!;
+		}
+
+		const youtubeChannelUrl =
+			process.env.FINTEKPRO_YOUTUBE_CHANNEL_URL || "https://www.youtube.com/channel/UCmYaciIu5DxAZ5w0ydgjomg";
+
+		let youtubeOverrides: Record<string, { youtubeVideoId?: string; youtubeStartSec?: number; youtubeUrl?: string }> = {};
+		try {
+			const ytPath = path.resolve(process.cwd(), "server/services/nism-vd-youtube-links.json");
+			if (fs.existsSync(ytPath)) {
+				youtubeOverrides = JSON.parse(fs.readFileSync(ytPath, "utf8"));
+			}
+		} catch {
+			// Optional YouTube sync manifest
+		}
+
+		const attachYt = (sub: NismSubchapterVideoItem): NismSubchapterVideoItem => {
+			const ov = youtubeOverrides[sub.code];
+			if (!ov) return sub;
+			return {
+				...sub,
+				youtubeVideoId: ov.youtubeVideoId || sub.youtubeVideoId,
+				youtubeStartSec: typeof ov.youtubeStartSec === "number" ? ov.youtubeStartSec : sub.youtubeStartSec,
+				youtubeUrl:
+					ov.youtubeUrl ||
+					(ov.youtubeVideoId ? `https://www.youtube.com/watch?v=${ov.youtubeVideoId}` : sub.youtubeUrl),
+			};
+		};
+
+		const preambleSubs = NISM_VD_SUBCHAPTERS_DATA.preamble.subchapters.map(attachYt);
+		const preambleChapter: NismCurriculumChapter = {
+			chapterNumber: 0,
+			moduleNumber: 0,
+			moduleTitle: NISM_VD_SUBCHAPTERS_DATA.preamble.moduleTitle,
+			title: NISM_VD_SUBCHAPTERS_DATA.preamble.title,
+			weightage: NISM_VD_SUBCHAPTERS_DATA.preamble.weightage,
+			overview: NISM_VD_SUBCHAPTERS_DATA.preamble.overview,
+			keyConcepts: preambleSubs.flatMap((s) => s.keyPoints).slice(0, 6),
+			highYieldTips: [
+				"Refer to Workbook Version September 2026 for examinations on or after November 26, 2026.",
+				"Exam Format: 150 MCQs (1 mark each) in 3 hours • Passing score: 60% (90/150) • Negative marking: 10% (-0.10 per wrong answer).",
+				"Test centre workstations provide Microsoft Excel or LibreOffice for numericals.",
+			],
+			subchapters: preambleSubs,
+			video: {
+				videoUrl: preambleSubs[0]?.videoUrl || "/videos/nism-vd/ch00_sub0_1.mp4",
+				title: "Preamble: Workbook Scope, Exam Pattern & Syllabus Weightages (Sept 2026)",
+				durationMinutes: Math.max(2, Math.round(preambleSubs.reduce((acc, s) => acc + s.durationSeconds, 0) / 60)),
+				instructor: "FintekPro Institutional Academy • NISM Series V-D Faculty",
+				instructorRole: "Official Sept 2026 Workbook Curriculum",
+				summary: NISM_VD_SUBCHAPTERS_DATA.preamble.overview,
+				isInstitutionalAccredited: true,
+				officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+				workbookChapterRef: "NISM Series V-D Workbook (Sept 2026) Pages 1–16",
+				youtubeChannelUrl,
+				youtubeVideoId: preambleSubs[0]?.youtubeVideoId,
+				youtubeUrl: preambleSubs[0]?.youtubeUrl || youtubeChannelUrl,
+				keyTimestamps: preambleSubs.map((s, idx) => ({
+					timeSec: idx * 35,
+					label: `${s.code} - ${s.title}`,
+					description: s.keyPoints[0],
+				})),
+			},
+		};
+
+		const pdfChaptersByNum = new Map(
+			NISM_VD_SUBCHAPTERS_DATA.chapters.map((c) => [c.chapterNumber, c]),
+		);
+
+		const enrichedModules: NismCurriculumModule[] = NISM_VD_CURRICULUM.modules.map((mod) => ({
+			...mod,
+			chapters: mod.chapters.map((ch) => {
+				const pdfCh = pdfChaptersByNum.get(ch.chapterNumber);
+				const subs = (pdfCh?.subchapters || []).map(attachYt);
+				const firstSub = subs[0];
+				const totalSec = subs.reduce((acc, s) => acc + s.durationSeconds, 0);
+				return {
+					...ch,
+					title: pdfCh?.title || ch.title,
+					weightage: pdfCh ? `${pdfCh.weightageMarks} Marks (~${((pdfCh.weightageMarks / 150) * 100).toFixed(1)}%)` : ch.weightage,
+					subchapters: subs,
+					video: ch.video
+						? {
+								...ch.video,
+								videoUrl: firstSub?.videoUrl || ch.video.videoUrl,
+								durationMinutes: totalSec > 0 ? Math.max(2, Math.round(totalSec / 60)) : ch.video.durationMinutes,
+								workbookChapterRef: `NISM Series V-D Workbook (Sept 2026) Chapter ${ch.chapterNumber}`,
+								youtubeChannelUrl,
+								youtubeVideoId: firstSub?.youtubeVideoId,
+								youtubeUrl: firstSub?.youtubeUrl || youtubeChannelUrl,
+						  }
+						: undefined,
+				};
+			}),
+		}));
+
+		const enriched: NismCourseCurriculum = {
+			...NISM_VD_CURRICULUM,
+			preamble: preambleChapter,
+			modules: enrichedModules,
+			masterclassSeries: {
+				...NISM_VD_CURRICULUM.masterclassSeries!,
+				seriesTitle: "NISM Series V-D (Sept 2026 Workbook) — Preamble + 22 Chapters • 175 Micro-Lessons",
+				totalVideos: 22,
+				totalSubchapterVideos: NISM_VD_SUBCHAPTERS_DATA.totalVideos,
+				syllabusEffectiveDate: "September 2026 (Exam Effective Nov 26, 2026)",
+				officialChannelUrl: youtubeChannelUrl,
+			},
+		};
+
+		this.curriculumCache.set("__nism_vd_enriched__", enriched);
+		return enriched;
+	}
+
+	/**
 	 * Retrieve single chapter notes and exam guide
 	 */
 	getChapter(courseId: string, chapterNumber: number): NismCurriculumChapter | null {
 		const curr = this.getCurriculum(courseId);
 		if (!curr) return null;
+		if (chapterNumber === 0 && curr.preamble) {
+			return curr.preamble;
+		}
 		for (const mod of curr.modules) {
 			const found = mod.chapters.find((ch) => ch.chapterNumber === chapterNumber);
 			if (found) return found;

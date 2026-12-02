@@ -1,0 +1,17 @@
+{
+  "0.1": {
+    "youtubeVideoId": "W8-mdH-CRvE",
+    "youtubeStartSec": 3,
+    "youtubeUrl": "https://www.youtube.com/watch?v=W8-mdH-CRvE&t=3s"
+  },
+  "0.2": {
+    "youtubeVideoId": "W8-mdH-CRvE",
+    "youtubeStartSec": 32,
+    "youtubeUrl": "https://www.youtube.com/watch?v=W8-mdH-CRvE&t=32s"
+  },
+  "0.3": {
+    "youtubeVideoId": "W8-mdH-CRvE",
+    "youtubeStartSec": 55,
+    "youtubeUrl": "https://www.youtube.com/watch?v=W8-mdH-CRvE&t=55s"
+  }
+}

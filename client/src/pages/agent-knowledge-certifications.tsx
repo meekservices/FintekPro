@@ -102,6 +102,7 @@ interface NismCourseProgress {
 	courseId: string;
 	seriesCode: string;
 	title: string;
+	description?: string;
 	category: string;
 	cpeCredits: number;
 	durationHours: number;
@@ -322,8 +323,10 @@ export default function AgentKnowledgeCertifications() {
 	});
 
 	const videoChapters = useMemo(() => {
-		if (!videoCurriculumData?.curriculum?.modules) return [];
-		return videoCurriculumData.curriculum.modules.flatMap((m: any) => m.chapters || []);
+		const curr = videoCurriculumData?.curriculum;
+		if (!curr?.modules) return [];
+		const modChapters = curr.modules.flatMap((m: any) => m.chapters || []);
+		return curr.preamble ? [curr.preamble, ...modChapters] : modChapters;
 	}, [videoCurriculumData]);
 
 	const filteredVideoChapters = useMemo(() => {
@@ -334,7 +337,12 @@ export default function AgentKnowledgeCertifications() {
 				ch.title?.toLowerCase().includes(q) ||
 				ch.moduleTitle?.toLowerCase().includes(q) ||
 				`ch ${ch.chapterNumber}`.includes(q) ||
-				`chapter ${ch.chapterNumber}`.includes(q),
+				`chapter ${ch.chapterNumber}`.includes(q) ||
+				(ch.chapterNumber === 0 && "preamble".includes(q)) ||
+				(ch.subchapters || []).some(
+					(s: any) =>
+						s.title?.toLowerCase().includes(q) || s.code?.toLowerCase().includes(q),
+				),
 		);
 	}, [videoChapters, playlistSearch]);
 
@@ -998,7 +1006,7 @@ export default function AgentKnowledgeCertifications() {
 						className="h-7 border-amber-500/50 text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 flex items-center gap-1.5 text-xs font-semibold"
 						onClick={() => {
 							setVideoCourseId("nism-vd");
-							setVideoActiveChapterNum(1);
+							setVideoActiveChapterNum(0);
 							setActiveTab("videos");
 						}}
 					>
@@ -1124,7 +1132,7 @@ export default function AgentKnowledgeCertifications() {
 								</Badge>
 								<Badge variant="outline" className="border-amber-500/60 bg-amber-500/15 text-amber-600 dark:text-amber-300 font-bold text-xs flex items-center gap-1">
 									<Play className="h-3 w-3 fill-current text-amber-600 dark:text-amber-400" />
-									22 Video Tutorials Active
+									Preamble + 22 Ch Active
 								</Badge>
 								<Badge variant="outline" className="border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold text-xs">
 									SIF & Derivatives Framework
@@ -1142,18 +1150,18 @@ export default function AgentKnowledgeCertifications() {
 								className="bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold h-10 px-4 shadow-sm flex items-center gap-2"
 								onClick={() => {
 									setVideoCourseId("nism-vd");
-									setVideoActiveChapterNum(22);
+									setVideoActiveChapterNum(0);
 									setActiveTab("videos");
 								}}
 							>
 								<Play className="h-4 w-4 fill-current" />
-								<span>Watch Video Tutorials (22 Ch.)</span>
+								<span>Watch Masterclass (Preamble + 22 Ch)</span>
 							</Button>
 							<Button
 								variant="outline"
 								className="border-border text-xs sm:text-sm font-semibold h-10 px-3.5 hover:bg-muted"
 								onClick={() => {
-									window.open("/agent/knowledge-hub/study-notes?courseId=nism-vd", "_blank");
+									safeOpenUrl("/agent/knowledge-hub/study-notes?courseId=nism-vd");
 								}}
 							>
 								<ExternalLink className="h-3.5 w-3.5 mr-1 text-amber-500" />
@@ -1200,8 +1208,8 @@ export default function AgentKnowledgeCertifications() {
 							</div>
 						</div>
 
-						{/* Horizontal scrolling Category Tabs */}
-						<div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs no-scrollbar">
+						{/* Wrapping Category Filter Tabs */}
+						<div className="flex flex-wrap items-center gap-1.5 text-xs">
 							{[
 								{ id: "all", label: "All Series", count: nismCourses.length },
 								{ id: "Distribution", label: "Distribution", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("distribut")).length },
@@ -1293,10 +1301,17 @@ export default function AgentKnowledgeCertifications() {
 															<Target className="h-3 w-3 text-amber-600 dark:text-amber-400" />
 															{course.availableMocksCount || 3} Mocks Available
 														</Badge>
-														{(course.courseId?.toLowerCase().includes("vd") || course.seriesCode?.toLowerCase().includes("v-d")) && (
-															<Badge className="text-xs bg-amber-500/20 text-amber-600 dark:text-amber-300 border-amber-500/40 flex items-center gap-1 font-bold">
+														{(course.courseId?.toLowerCase() === "nism-vd" ||
+															course.courseId?.toLowerCase() === "nism-va" ||
+															course.courseId?.toLowerCase() === "nism-viii" ||
+															course.courseId?.toLowerCase() === "nism-iv") && (
+															<Badge className="text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40 flex items-center gap-1 font-bold">
 																<Play className="h-3 w-3 fill-current text-amber-600 dark:text-amber-400" />
-																22 Video Tutorials
+																{course.courseId?.toLowerCase() === "nism-vd"
+																	? "Preamble + 22 Ch (175 Videos)"
+																	: course.courseId?.toLowerCase() === "nism-va"
+																	? "Video Academy (12 Ch)"
+																	: "Video Academy (10 Ch)"}
 															</Badge>
 														)}
 													</div>
@@ -1313,7 +1328,7 @@ export default function AgentKnowledgeCertifications() {
 												)}
 											</div>
 											<CardDescription className="text-xs text-muted-foreground line-clamp-2 mt-2">
-												Duration: {course.durationHours} hrs estimated. Required for regulatory distributor and advisory compliance.
+												{course.description || `Duration: ${course.durationHours} hrs estimated. Regulatory certification aligned to NISM & SEBI standards.`}
 											</CardDescription>
 										</CardHeader>
 
@@ -1335,7 +1350,9 @@ export default function AgentKnowledgeCertifications() {
 														Mock Papers
 													</span>
 													<span className="font-semibold text-amber-700 dark:text-amber-400 mt-0.5 text-xs truncate">
-														{course.availableMocksCount || 3} Papers ({course.totalPracticeQuestions || 100} Qs)
+														{(course.totalPracticeQuestions ?? 100) < 10
+															? `Practice Bank (${course.totalPracticeQuestions} Qs)`
+															: `${course.availableMocksCount || 3} Papers (${course.totalPracticeQuestions || 100} Qs)`}
 													</span>
 												</div>
 												<div className="flex flex-col pl-1">
@@ -1388,28 +1405,33 @@ export default function AgentKnowledgeCertifications() {
 													size="sm"
 													className="border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
 													onClick={() => {
-														window.open(
+														safeOpenUrl(
 															`/agent/knowledge-hub/study-notes?courseId=${encodeURIComponent(course.courseId)}`,
-															"_blank",
 														);
 													}}
 												>
 													<BookOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-													<span>{course.courseId === "nism-vd" ? "Study Notes & 22 Videos" : "Study Guide & Notes"}</span>
+													<span>{course.courseId === "nism-vd" ? "Study Notes & 175 Videos" : "Study Guide & Notes"}</span>
 													<ExternalLink className="h-3 w-3 ml-0.5 opacity-60" />
 												</Button>
 
-												{(course.courseId?.toLowerCase().includes("vd") || course.seriesCode?.toLowerCase().includes("v-d")) && (
+												{["nism-vd", "nism-va", "nism-viii", "nism-iv"].includes((course.courseId || "").toLowerCase()) && (
 													<Button
 														size="sm"
 														className="bg-amber-600 hover:bg-amber-700 text-white h-8 flex items-center gap-1.5 text-xs font-bold px-3 shadow-xs"
 														onClick={() => {
-															setVideoActiveChapterNum(22);
+															const targetCid = (course.courseId || "nism-vd").toLowerCase();
+															setVideoCourseId(targetCid);
+															setVideoActiveChapterNum(targetCid === "nism-vd" ? 0 : 1);
 															setActiveTab("videos");
 														}}
 													>
 														<Play className="h-3.5 w-3.5 fill-current" />
-														<span>🎬 Video Tutorial</span>
+														<span>
+															{(course.courseId || "").toLowerCase() === "nism-vd"
+																? "🎬 Video Academy (Sept 2026)"
+																: "🎬 Video Academy"}
+														</span>
 													</Button>
 												)}
 
@@ -1484,6 +1506,8 @@ export default function AgentKnowledgeCertifications() {
 										? "NISM Series V-A: Mutual Fund Distributors"
 										: videoCourseId === "nism-viii"
 										? "NISM Series VIII: Equity Derivatives"
+										: videoCourseId === "nism-iv"
+										? "NISM Series IV: Interest Rate Derivatives"
 										: "NISM Series V-D: Specialized Investment Funds (SIF)"}
 								</h2>
 							</div>
@@ -1526,7 +1550,8 @@ export default function AgentKnowledgeCertifications() {
 								{[
 									{ id: "nism-va", label: "Series V-A (Mutual Funds)", chapters: 12 },
 									{ id: "nism-vd", label: "Series V-D (SIF Benchmark)", chapters: 22 },
-									{ id: "nism-viii", label: "Series VIII (Derivatives)", chapters: 10 },
+									{ id: "nism-viii", label: "Series VIII (Equity Deriv)", chapters: 10 },
+									{ id: "nism-iv", label: "Series IV (Interest Rate Deriv)", chapters: 10 },
 								].map((crs) => (
 									<Button
 										key={crs.id}
@@ -1534,7 +1559,7 @@ export default function AgentKnowledgeCertifications() {
 										variant={videoCourseId === crs.id ? "default" : "outline"}
 										onClick={() => {
 											setVideoCourseId(crs.id);
-											setVideoActiveChapterNum(1);
+											setVideoActiveChapterNum(crs.id === "nism-vd" ? 0 : 1);
 											setPlaylistSearch("");
 										}}
 										className={`h-8 text-xs font-semibold ${
@@ -1552,13 +1577,14 @@ export default function AgentKnowledgeCertifications() {
 							</div>
 
 							<div className="flex items-center gap-2.5 text-xs text-muted-foreground">
-								<a href="https://online.nism.ac.in/" target="_blank" rel="noreferrer" className="hover:underline text-blue-600 dark:text-blue-400 font-medium flex items-center gap-1">
-									<span>NISM E-Learning</span>
+								<a href={videoCurriculumData?.curriculum?.masterclassSeries?.officialChannelUrl || "https://www.youtube.com/channel/UCmYaciIu5DxAZ5w0ydgjomg"} target="_blank" rel="noreferrer" className="hover:underline text-red-600 dark:text-red-400 font-semibold flex items-center gap-1">
+									<span>FintekPro YouTube</span>
 									<ExternalLink className="h-3 w-3" />
 								</a>
 								<span>•</span>
-								<a href="https://www.youtube.com/@NISMAcademy" target="_blank" rel="noreferrer" className="hover:underline text-amber-600 dark:text-amber-400 font-medium">
-									@NISMAcademy
+								<a href="https://online.nism.ac.in/" target="_blank" rel="noreferrer" className="hover:underline text-blue-600 dark:text-blue-400 font-medium flex items-center gap-1">
+									<span>NISM E-Learning</span>
+									<ExternalLink className="h-3 w-3" />
 								</a>
 							</div>
 						</div>
@@ -1587,6 +1613,7 @@ export default function AgentKnowledgeCertifications() {
 									chapterNumber={activeVideoChapter.chapterNumber}
 									chapterTitle={activeVideoChapter.title}
 									moduleTitle={activeVideoChapter.moduleTitle}
+									subchapters={activeVideoChapter.subchapters || []}
 									isChapterCompleted={(completedChaptersByCourse[videoCourseId] || []).includes(activeVideoChapter.chapterNumber)}
 									hasPrevChapter={activeChapterIndex > 0}
 									hasNextChapter={activeChapterIndex >= 0 && activeChapterIndex < videoChapters.length - 1}
@@ -1626,7 +1653,9 @@ export default function AgentKnowledgeCertifications() {
 											</Badge>
 										</div>
 										<CardTitle className="text-lg font-bold text-foreground mt-2">
-											Chapter {activeVideoChapter.chapterNumber}: {activeVideoChapter.title}
+											{activeVideoChapter.chapterNumber === 0
+												? `Preamble: ${activeVideoChapter.title}`
+												: `Chapter ${activeVideoChapter.chapterNumber}: ${activeVideoChapter.title}`}
 										</CardTitle>
 										<CardDescription className="text-xs sm:text-sm leading-relaxed mt-1">
 											{activeVideoChapter.overview}
@@ -1666,7 +1695,7 @@ export default function AgentKnowledgeCertifications() {
 																<span>{f.name}</span>
 																<code className="bg-blue-100 dark:bg-blue-900/50 px-1.5 py-0.5 rounded text-[11px] font-mono">{f.formula}</code>
 															</div>
-															<p className="text-[11px] text-muted-foreground">{f.description}</p>
+															<p className="text-[11px] text-muted-foreground leading-relaxed">{f.explanation || f.description}</p>
 														</div>
 													))}
 												</div>
@@ -1718,6 +1747,10 @@ export default function AgentKnowledgeCertifications() {
 											{filteredVideoChapters.map((ch: any) => {
 												const isCurrent = ch.chapterNumber === activeVideoChapter?.chapterNumber;
 												const isDone = (completedChaptersByCourse[videoCourseId] || []).includes(ch.chapterNumber);
+												const hasLiveYoutube = Boolean(
+													(ch.video?.youtubeVideoId && ch.video.youtubeVideoId !== "4KjCmrOGxu0") ||
+													ch.subchapters?.some((s: any) => s.youtubeVideoId && s.youtubeVideoId !== "4KjCmrOGxu0"),
+												);
 												return (
 													<button
 														key={ch.chapterNumber}
@@ -1745,15 +1778,28 @@ export default function AgentKnowledgeCertifications() {
 															)}
 														</div>
 														<div className="flex-1 min-w-0">
-															<div className="flex items-center justify-between gap-1 mb-0.5">
+															<div className="flex items-center justify-between gap-1.5 mb-0.5">
 																<span className={`truncate text-[11px] ${isCurrent ? "font-bold text-foreground" : "font-medium text-foreground"}`}>
-																	Ch. {ch.chapterNumber}: {ch.title}
+																	{ch.chapterNumber === 0 ? "Preamble: Workbook & Exam Blueprint" : `Ch. ${ch.chapterNumber}: ${ch.title}`}
+																</span>
+																<span
+																	className={`shrink-0 text-[9px] px-1.5 py-0.2 rounded font-mono font-semibold ${
+																		hasLiveYoutube
+																			? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+																			: "bg-muted text-muted-foreground border border-border/50"
+																	}`}
+																>
+																	{hasLiveYoutube ? "HD Live" : "Deck"}
 																</span>
 															</div>
 															<div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-																<span>Mod {ch.moduleNumber}</span>
+																<span>{ch.chapterNumber === 0 ? "Preamble" : `Mod ${ch.moduleNumber}`}</span>
 																<span>•</span>
-																<span>{ch.video?.durationMinutes || 25}m</span>
+																<span>
+																	{ch.subchapters?.length
+																		? `${ch.subchapters.length} subchapters`
+																		: `${ch.video?.durationMinutes || 25}m`}
+																</span>
 																{isDone && (
 																	<>
 																		<span>•</span>

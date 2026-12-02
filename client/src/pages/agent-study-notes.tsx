@@ -56,6 +56,11 @@ const SUPPORTED_COURSES = [
 		seriesCode: "NISM Series VIII",
 		title: "Equity Derivatives Certification Examination",
 	},
+	{
+		id: "nism-iv",
+		seriesCode: "NISM Series IV",
+		title: "Interest Rate Derivatives Certification Examination",
+	},
 ];
 
 export default function AgentStudyNotesPage() {
@@ -254,6 +259,14 @@ export default function AgentStudyNotesPage() {
 											<span>{c.title}</span>
 										</SelectItem>
 									))}
+									{!SUPPORTED_COURSES.some((c) => c.id === courseId) && data?.curriculum && (
+										<SelectItem value={courseId} className="text-xs">
+											<span className="font-bold text-amber-700 dark:text-amber-400 mr-1.5">
+												{data.curriculum.seriesCode}:
+											</span>
+											<span>{data.curriculum.title}</span>
+										</SelectItem>
+									)}
 								</SelectContent>
 							</Select>
 
@@ -312,8 +325,9 @@ export default function AgentStudyNotesPage() {
 								className="h-8 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold gap-1.5 shadow-sm"
 								onClick={() =>
 									window.open(
-										`/agent/knowledge-hub/practice-test?courseId=${courseId}&paper=paper-1`,
+										`/agent/knowledge-hub/practice-test?courseId=${encodeURIComponent(courseId)}&paper=paper-1`,
 										"_blank",
+										"noopener,noreferrer",
 									)
 								}
 							>
@@ -468,7 +482,9 @@ export default function AgentStudyNotesPage() {
 									</div>
 
 									<h1 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-										Chapter {activeChapter.chapterNumber}: {activeChapter.title}
+										{activeChapter.chapterNumber === 0
+											? `Preamble: ${activeChapter.title}`
+											: `Chapter ${activeChapter.chapterNumber}: ${activeChapter.title}`}
 									</h1>
 									<p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
 										{activeChapter.overview}
@@ -567,6 +583,14 @@ export default function AgentStudyNotesPage() {
 									</div>
 								</div>
 
+								{/* Institutional Regulatory Disclaimer */}
+								<div className="p-3.5 rounded-xl bg-muted/40 border border-border/70 flex items-start gap-2.5 text-xs text-muted-foreground leading-relaxed">
+									<ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+									<span>
+										<strong className="text-foreground">SEBI / NISM Regulatory Education Disclaimer:</strong> Study notes, formulas, and practice scenarios are curated strictly for regulatory examination preparation aligned with official NISM workbooks. This material is not personalized investment advice; investments in the securities market are subject to market risks.
+									</span>
+								</div>
+
 								{/* Chapter Navigation Footer */}
 								<div className="pt-8 border-t border-border/70 flex flex-col sm:flex-row items-center justify-between gap-4">
 									<div className="flex items-center gap-2 w-full sm:w-auto">
@@ -606,8 +630,9 @@ export default function AgentStudyNotesPage() {
 												size="sm"
 												onClick={() =>
 													window.open(
-														`/agent/knowledge-hub/practice-test?courseId=${courseId}&paper=paper-1`,
+														`/agent/knowledge-hub/practice-test?courseId=${encodeURIComponent(courseId)}&paper=paper-1`,
 														"_blank",
+														"noopener,noreferrer",
 													)
 												}
 												className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 flex-1 sm:flex-initial"

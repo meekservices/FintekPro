@@ -48,6 +48,24 @@ export interface NismChapterVideo {
 	isInstitutionalAccredited?: boolean;
 	officialStudyMaterialUrl?: string;
 	workbookChapterRef?: string;
+	youtubeChannelUrl?: string;
+	youtubeVideoId?: string;
+	youtubeUrl?: string;
+}
+
+export interface NismSubchapterLesson {
+	code: string;
+	subchapterNumber: number;
+	title: string;
+	pageRange: string;
+	videoUrl: string;
+	youtubeVideoId?: string;
+	youtubeStartSec?: number;
+	youtubeUrl?: string;
+	durationSeconds: number;
+	subTopics?: string[];
+	keyPoints: string[];
+	formulas?: string[];
 }
 
 interface NismInstitutionalVideoPlayerProps {
@@ -64,6 +82,9 @@ interface NismInstitutionalVideoPlayerProps {
 	onPrevChapter?: () => void;
 	onNextChapter?: () => void;
 	onCompleted?: () => void;
+	subchapters?: NismSubchapterLesson[];
+	activeSubchapterCode?: string;
+	onSelectSubchapter?: (sub: NismSubchapterLesson) => void;
 }
 
 export function NismInstitutionalVideoPlayer({
@@ -80,6 +101,9 @@ export function NismInstitutionalVideoPlayer({
 	onPrevChapter,
 	onNextChapter,
 	onCompleted,
+	subchapters = [],
+	activeSubchapterCode,
+	onSelectSubchapter,
 }: NismInstitutionalVideoPlayerProps) {
 	const { toast } = useToast();
 	const [learningMode, setLearningMode] = useState<"deck" | "video" | "workbook">("video");
@@ -92,18 +116,48 @@ export function NismInstitutionalVideoPlayer({
 	const [isCompleted, setIsCompleted] = useState(isChapterCompleted);
 	const [isNarrationEnabled, setIsNarrationEnabled] = useState(true);
 	const [watermarkPos, setWatermarkPos] = useState({ top: "15%", left: "20%" });
+	const [internalSubCode, setInternalSubCode] = useState<string | undefined>(activeSubchapterCode);
+	const [preferLocalMp4, setPreferLocalMp4] = useState(false);
+	const [videoLoadFailed, setVideoLoadFailed] = useState(false);
 
-	const totalDurationSec = (video.durationMinutes || 30) * 60;
+	useEffect(() => {
+		setInternalSubCode(activeSubchapterCode || subchapters[0]?.code);
+		setPreferLocalMp4(false);
+		setVideoLoadFailed(false);
+	}, [courseId, chapterNumber, activeSubchapterCode, subchapters]);
+
+	const activeSubchapter = useMemo(() => {
+		if (!subchapters.length) return undefined;
+		const code = activeSubchapterCode || internalSubCode;
+		return subchapters.find((s) => s.code === code) || subchapters[0];
+	}, [subchapters, activeSubchapterCode, internalSubCode]);
+
+	const resolvedVideoUrl = activeSubchapter?.videoUrl || video.videoUrl || "";
+	const isLocalMp4 = resolvedVideoUrl.endsWith(".mp4") || resolvedVideoUrl.startsWith("/videos/");
+	const resolvedYoutubeId = activeSubchapter?.youtubeVideoId || video.youtubeVideoId;
+
+	const totalDurationSec = activeSubchapter?.durationSeconds || (video.durationMinutes || 30) * 60;
 	const iframeRef = useRef<HTMLIFrameElement>(null);
+	const htmlVideoRef = useRef<HTMLVideoElement>(null);
 	const lastTelemetryTimeRef = useRef<number>(0);
 	const lastSpokenIndexRef = useRef<number>(-1);
 
-	// Extract standard 11-char YouTube video ID
+	// Sync playback speed to native HTML5 video
+	useEffect(() => {
+		if (htmlVideoRef.current) {
+			htmlVideoRef.current.playbackRate = playbackSpeed;
+		}
+	}, [playbackSpeed, resolvedVideoUrl]);
+
+	// Extract standard 11-char YouTube video ID when URL is YouTube (excluding placeholder IDs)
 	const videoId = useMemo(() => {
-		const raw = video.videoUrl || "";
-		const match = raw.match(/(?:embed\/|v=|vi\/|youtu\.be\/|\/v\/)([a-zA-Z0-9_-]{11})/);
-		return match ? match[1] : "4KjCmrOGxu0";
-	}, [video.videoUrl]);
+		const rawId = resolvedYoutubeId
+			? resolvedYoutubeId
+			: (resolvedVideoUrl.match(/(?:embed\/|v=|vi\/|youtu\.be\/|\/v\/)([a-zA-Z0-9_-]{11})/)?.[1] || "");
+		return rawId === "4KjCmrOGxu0" ? "" : rawId;
+	}, [resolvedYoutubeId, resolvedVideoUrl]);
+
+	const useYoutubeIframe = !!videoId && (!isLocalMp4 || !preferLocalMp4);
 
 	// Reset playhead when chapter or course changes
 	useEffect(() => {
@@ -319,11 +373,31 @@ export function NismInstitutionalVideoPlayer({
 
 	// Stable embed URL: only updates on videoId change or explicit timestamp seek
 	const embedSrc = useMemo(() => {
+		if (!videoId) return "";
 		const startParam = embedStartSec > 0 ? `&start=${embedStartSec}` : "";
 		return `https://www.youtube.com/embed/${videoId}?autoplay=${embedAutoplay ? "1" : "0"}&rel=0&modestbranding=1&controls=1&enablejsapi=1${startParam}`;
 	}, [videoId, embedStartSec, embedAutoplay]);
 
-	const youtubeWatchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+	const youtubeWatchUrl =
+		activeSubchapter?.youtubeUrl ||
+		video.youtubeUrl ||
+		(videoId ? `https://www.youtube.com/watch?v=${videoId}` : video.youtubeChannelUrl || "https://www.youtube.com/channel/UCmYaciIu5DxAZ5w0ydgjomg");
+
+	const handleSelectSub = (sub: NismSubchapterLesson) => {
+		setInternalSubCode(sub.code);
+		setCurrentTime(0);
+		setVideoLoadFailed(false);
+		if (typeof sub.youtubeStartSec === "number") {
+			setEmbedStartSec(sub.youtubeStartSec);
+			setEmbedAutoplay(true);
+		}
+		if (onSelectSubchapter) onSelectSubchapter(sub);
+	};
+
+	const activeSubIdx = useMemo(
+		() => (activeSubchapter ? subchapters.findIndex((s) => s.code === activeSubchapter.code) : -1),
+		[activeSubchapter, subchapters],
+	);
 
 	return (
 		<div className="rounded-xl border border-border/80 bg-card overflow-hidden shadow-sm space-y-0">
@@ -343,10 +417,12 @@ export function NismInstitutionalVideoPlayer({
 						</span>
 					</div>
 					<h3 className="text-sm sm:text-base font-bold text-foreground tracking-tight truncate">
-						Ch. {chapterNumber}: {video.title.replace(/^Official NISM Study Material:\s*/, "")}
+						{activeSubchapter
+							? `${activeSubchapter.code}: ${activeSubchapter.title}`
+							: `${chapterNumber === 0 ? "Preamble" : `Ch. ${chapterNumber}`}: ${video.title.replace(/^Official NISM Study Material:\s*/, "")}`}
 					</h3>
 					<p className="text-xs text-muted-foreground line-clamp-1">
-						{video.instructor} • {video.instructorRole || "Empaneled Faculty"}
+						{video.instructor} • {activeSubchapter ? `${activeSubchapter.pageRange} • ${Math.max(1, Math.round(activeSubchapter.durationSeconds))}s micro-lesson` : video.instructorRole || "Empaneled Faculty"}
 					</p>
 				</div>
 
@@ -442,7 +518,7 @@ export function NismInstitutionalVideoPlayer({
 									NISM STUDY MATERIAL
 								</Badge>
 								<span className="text-xs text-amber-300 font-semibold truncate max-w-md">
-									Chapter {chapterNumber}: {video.title.replace(/^Official NISM Study Material:\s*/, "")}
+									{chapterNumber === 0 ? "Preamble" : `Chapter ${chapterNumber}`}: {video.title.replace(/^Official NISM Study Material:\s*/, "")}
 								</span>
 							</div>
 							<div className="flex items-center gap-2">
@@ -450,7 +526,7 @@ export function NismInstitutionalVideoPlayer({
 									size="sm"
 									variant="outline"
 									className="h-7 text-[11px] bg-white/10 border-white/20 text-white hover:bg-white/20 gap-1.5"
-									onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank")}
+									onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank", "noopener,noreferrer")}
 								>
 									<BookOpen className="h-3.5 w-3.5 text-amber-400" />
 									<span>NISM Study Material (Soft Copy)</span>
@@ -460,7 +536,7 @@ export function NismInstitutionalVideoPlayer({
 									size="sm"
 									variant="outline"
 									className="h-7 text-[11px] bg-white/10 border-white/20 text-white hover:bg-white/20 gap-1.5"
-									onClick={() => window.open("https://online.nism.ac.in/", "_blank")}
+									onClick={() => window.open("https://online.nism.ac.in/", "_blank", "noopener,noreferrer")}
 								>
 									<span>NISM E-Learning</span>
 									<ExternalLink className="h-2.5 w-2.5 opacity-70" />
@@ -518,7 +594,7 @@ export function NismInstitutionalVideoPlayer({
 									<Button
 										size="sm"
 										className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 h-8 font-semibold"
-										onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank")}
+										onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank", "noopener,noreferrer")}
 									>
 										<Download className="h-3.5 w-3.5" />
 										<span>Download Workbook PDF</span>
@@ -537,7 +613,7 @@ export function NismInstitutionalVideoPlayer({
 									{activeSlide.badge}
 								</Badge>
 								<span className="text-xs text-white/70 font-medium">
-									Chapter {chapterNumber} • {moduleTitle || "SIF Masterclass"}
+									{chapterNumber === 0 ? "Preamble" : `Chapter ${chapterNumber}`} • {moduleTitle || "NISM Masterclass"}
 								</span>
 							</div>
 
@@ -581,7 +657,7 @@ export function NismInstitutionalVideoPlayer({
 									</h2>
 								</div>
 								<p className="text-xs text-amber-300/80 font-mono">
-									Target SEBI Curriculum • Chapter {chapterNumber}
+									Target SEBI Curriculum • {chapterNumber === 0 ? "Preamble Blueprint" : `Chapter ${chapterNumber}`}
 								</p>
 							</div>
 
@@ -644,30 +720,106 @@ export function NismInstitutionalVideoPlayer({
 						</div>
 					</div>
 				) : (
-					/* MODE 2: Unobstructed Video Stream */
-					<div className="relative w-full h-full bg-black">
-						<iframe
-							ref={iframeRef}
-							src={embedSrc}
-							title={video.title}
-							allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-							allowFullScreen
-							className="w-full h-full border-0"
-						/>
+					/* MODE 2: Native Watermarked Institutional MP4 Stream or YouTube Embed */
+					<div className="relative w-full h-full bg-black select-none">
+						{useYoutubeIframe && embedSrc ? (
+							<iframe
+								ref={iframeRef}
+								src={embedSrc}
+								title={activeSubchapter?.title || video.title}
+								allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+								allowFullScreen
+								className="w-full h-full border-0"
+							/>
+						) : resolvedVideoUrl &&
+						  !resolvedVideoUrl.includes("4KjCmrOGxu0") &&
+						  !resolvedVideoUrl.includes("youtube.com/channel/") &&
+						  !videoLoadFailed ? (
+							<video
+								ref={htmlVideoRef}
+								key={resolvedVideoUrl}
+								src={resolvedVideoUrl}
+								controls
+								controlsList="nodownload noremoteplayback"
+								disablePictureInPicture
+								playsInline
+								preload="metadata"
+								onError={() => setVideoLoadFailed(true)}
+								onContextMenu={(e) => e.preventDefault()}
+								onPlay={() => emitTelemetry("played", htmlVideoRef.current?.currentTime || 0)}
+								onPause={() => emitTelemetry("paused", htmlVideoRef.current?.currentTime || 0)}
+								onSeeked={() => emitTelemetry("seeked", htmlVideoRef.current?.currentTime || 0)}
+								onEnded={() => {
+									emitTelemetry("completed", totalDurationSec);
+									if (activeSubIdx >= 0 && activeSubIdx < subchapters.length - 1) {
+										handleSelectSub(subchapters[activeSubIdx + 1]);
+									} else if (!isCompleted) {
+										setIsCompleted(true);
+										if (onCompleted) onCompleted();
+									}
+								}}
+								className="w-full h-full object-contain bg-slate-950"
+							>
+								<track kind="captions" label="English" srcLang="en" default />
+							</video>
+						) : (
+							<div className="w-full h-full p-6 flex flex-col items-center justify-center text-center bg-gradient-to-br from-slate-950 via-slate-900 to-amber-950/30 text-white space-y-4">
+								<div className="w-12 h-12 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center">
+									<Presentation className="h-6 w-6 text-amber-400" />
+								</div>
+								<div className="space-y-1.5 max-w-lg">
+									<Badge className="bg-amber-600/20 text-amber-300 border border-amber-500/40 font-mono text-[10px]">
+										SCHEDULED ON FINTEKPRO YOUTUBE QUEUE
+									</Badge>
+									<h4 className="text-sm sm:text-base font-bold text-white">
+										{activeSubchapter
+											? `${activeSubchapter.code}: ${activeSubchapter.title}`
+											: `${chapterNumber === 0 ? "Preamble" : `Chapter ${chapterNumber}`}: ${video.title.replace(/^Official NISM Study Material:\s*/, "")}`}
+									</h4>
+									<p className="text-xs text-white/70 leading-relaxed">
+										This studio HD episode is queued in our daily YouTube publish pipeline. Meanwhile, study the complete chapter right here using the interactive narrated Lecture Deck or official NISM Workbook notes.
+									</p>
+								</div>
+								<div className="flex items-center gap-2.5 flex-wrap justify-center">
+									<Button
+										size="sm"
+										onClick={() => {
+											setLearningMode("deck");
+											setIsPlaying(true);
+											emitTelemetry("played", 0);
+										}}
+										className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold gap-1.5 h-8"
+									>
+										<Presentation className="h-3.5 w-3.5" />
+										<span>Launch Narrated Study Deck</span>
+									</Button>
+									<Button
+										size="sm"
+										variant="outline"
+										onClick={() => setLearningMode("workbook")}
+										className="bg-white/10 border-white/20 text-white hover:bg-white/20 text-xs font-semibold gap-1.5 h-8"
+									>
+										<BookOpen className="h-3.5 w-3.5" />
+										<span>Open Official Workbook</span>
+									</Button>
+								</div>
+							</div>
+						)}
 					</div>
 				)}
 
-				{/* Subtle Anti-Piracy Compliance Watermark (Drifting in deck/video, hidden in workbook for clean reading) */}
+				{/* Subtle Anti-Piracy fintekpro.com Logo Watermark (Drifting in deck/video, hidden in workbook for clean reading) */}
 				{learningMode !== "workbook" && (
 					<div
-						className="absolute pointer-events-none select-none z-20 transition-all duration-1000 ease-in-out opacity-15"
+						className="absolute pointer-events-none select-none z-20 transition-all duration-1000 ease-in-out opacity-25"
 						style={{ top: watermarkPos.top, left: watermarkPos.left }}
 					>
-						<div className="px-2 py-0.5 rounded bg-black/60 border border-white/10 text-[9px] font-mono text-white/80 whitespace-nowrap flex items-center gap-1">
-							<Lock className="h-2.5 w-2.5 text-amber-400" />
-							<span>{candidateName}</span>
+						<div className="px-2.5 py-1 rounded-md bg-white/85 border border-slate-300/40 text-[9px] font-mono text-slate-900 whitespace-nowrap flex items-center gap-1.5 shadow-sm">
+							<img src="/favicon.png" alt="fintekpro.com" className="h-3.5 w-3.5 object-contain" />
+							<span className="font-bold">fintekpro.com</span>
 							<span>•</span>
-							<span>{candidatePan}</span>
+							<Lock className="h-2.5 w-2.5 text-amber-600" />
+							<span>{candidateName} ({candidatePan})</span>
 						</div>
 					</div>
 				)}
@@ -753,19 +905,38 @@ export function NismInstitutionalVideoPlayer({
 					</div>
 				) : (
 					<div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-						<div className="flex items-center gap-2 text-muted-foreground">
+						<div className="flex items-center gap-2 text-muted-foreground flex-wrap">
 							<Clock className="h-3.5 w-3.5 text-amber-500" />
-							<span>Duration: <strong className="text-foreground">{video.durationMinutes || 30} mins</strong></span>
+							<span>
+								Duration:{" "}
+								<strong className="text-foreground">
+									{activeSubchapter
+										? `${activeSubchapter.durationSeconds}s (${subchapters.length} subchapters in Ch. ${chapterNumber})`
+										: `${video.durationMinutes || 30} mins`}
+								</strong>
+							</span>
 							<span className="text-border">•</span>
 							<a
 								href={youtubeWatchUrl}
 								target="_blank"
 								rel="noreferrer"
-								className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+								className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline font-semibold"
 							>
-								<span>Watch on YouTube</span>
+								<span>FintekPro YouTube</span>
 								<ExternalLink className="h-3 w-3" />
 							</a>
+							{isLocalMp4 && videoId && (
+								<>
+									<span className="text-border">•</span>
+									<button
+										type="button"
+										onClick={() => setPreferLocalMp4((v) => !v)}
+										className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+									>
+										{preferLocalMp4 ? "Switch to FintekPro YouTube" : "Play Local Protected MP4"}
+									</button>
+								</>
+							)}
 							<span className="text-border hidden sm:inline">•</span>
 							<a
 								href={video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/"}
@@ -802,6 +973,57 @@ export function NismInstitutionalVideoPlayer({
 								</Button>
 							</div>
 						)}
+					</div>
+				)}
+
+				{/* Subchapter Micro-Lessons Switcher (when chapter has PDF subchapters) */}
+				{subchapters.length > 0 && (
+					<div className="pt-2.5 border-t border-border/50 space-y-2">
+						<div className="flex items-center justify-between flex-wrap gap-2">
+							<span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+								<Layers className="h-3.5 w-3.5 text-emerald-500" />
+								Subchapter Micro-Videos ({subchapters.length} Lessons • Sept 2026 Workbook)
+							</span>
+							<div className="flex items-center gap-1">
+								{[1, 1.25, 1.5, 2].map((spd) => (
+									<button
+										key={spd}
+										type="button"
+										onClick={() => setPlaybackSpeed(spd)}
+										className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+											playbackSpeed === spd
+												? "bg-amber-500 text-black font-bold"
+												: "bg-muted text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										{spd}x
+									</button>
+								))}
+							</div>
+						</div>
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+							{subchapters.map((sub) => {
+								const isSubActive = activeSubchapter?.code === sub.code;
+								return (
+									<button
+										key={sub.code}
+										type="button"
+										onClick={() => handleSelectSub(sub)}
+										className={`px-2.5 py-1.5 rounded-lg text-[11px] text-left transition-all flex items-center justify-between gap-2 border ${
+											isSubActive
+												? "border-amber-500 bg-amber-500/15 text-amber-900 dark:text-amber-200 font-semibold shadow-xs"
+												: "border-border/60 bg-muted/30 text-muted-foreground hover:border-amber-500/40 hover:text-foreground font-medium"
+										}`}
+									>
+										<span className="truncate">
+											<span className="font-mono text-amber-600 dark:text-amber-400 mr-1.5">{sub.code}</span>
+											{sub.title}
+										</span>
+										<span className="font-mono text-[10px] shrink-0 opacity-75">{sub.durationSeconds}s</span>
+									</button>
+								);
+							})}
+						</div>
 					</div>
 				)}
 
@@ -847,6 +1069,14 @@ export function NismInstitutionalVideoPlayer({
 						{video.summary}
 					</p>
 				)}
+
+				{/* Regulatory & Educational Compliance Footer */}
+				<div className="pt-2 border-t border-border/40 flex items-center gap-2 text-[10px] text-muted-foreground leading-snug">
+					<AlertCircle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+					<span>
+						SEBI / NISM Regulatory Education Only — Aligned to official NISM workbook syllabus for distributor &amp; advisor preparation. Not personalized investment advice. Securities market investments are subject to market risks.
+					</span>
+				</div>
 			</div>
 		</div>
 	);

@@ -37,6 +37,7 @@ export interface AgentCourseProgress {
 	courseId: string;
 	seriesCode: string;
 	title: string;
+	description?: string;
 	category: string;
 	cpeCredits: number;
 	durationHours: number;
@@ -815,6 +816,7 @@ export class NismLmsService {
 					c.id as course_id,
 					c.series_code,
 					c.title,
+					c.description,
 					c.category,
 					c.cpe_credits,
 					c.duration_hours,
@@ -848,6 +850,7 @@ export class NismLmsService {
 				courseId: r.course_id,
 				seriesCode: r.series_code,
 				title: r.title,
+				description: r.description || DEFAULT_COURSES.find(c => c.id === r.course_id)?.description,
 				category: r.category,
 				cpeCredits: Number(r.cpe_credits),
 				durationHours: Number(r.duration_hours),
@@ -873,6 +876,7 @@ export class NismLmsService {
 				courseId: c.id,
 				seriesCode: c.seriesCode,
 				title: c.title,
+				description: c.description,
 				category: c.category,
 				cpeCredits: c.cpeCredits,
 				durationHours: c.durationHours,

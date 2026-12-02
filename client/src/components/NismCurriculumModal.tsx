@@ -52,6 +52,7 @@ export interface NismCurriculumChapter {
 	formulas?: NismFormulaItem[];
 	highYieldTips: string[];
 	video?: NismChapterVideo;
+	subchapters?: any[];
 }
 
 export interface NismCurriculumModule {
@@ -72,6 +73,7 @@ export interface NismCourseCurriculum {
 	examDurationMinutes: number;
 	passingPercentage: number;
 	negativeMarkingPercentage: number;
+	preamble?: NismCurriculumChapter;
 	modules: NismCurriculumModule[];
 	masterclassSeries?: {
 		seriesTitle: string;
@@ -112,10 +114,11 @@ export function NismCurriculumModal({
 
 	const curriculum = data?.curriculum;
 
-	// All chapters flattened for quick lookup
+	// All chapters flattened for quick lookup (including Preamble when present)
 	const allChapters = React.useMemo(() => {
 		if (!curriculum?.modules) return [];
-		return curriculum.modules.flatMap((m) => m.chapters);
+		const modChapters = curriculum.modules.flatMap((m) => m.chapters);
+		return curriculum.preamble ? [curriculum.preamble, ...modChapters] : modChapters;
 	}, [curriculum]);
 
 	// Filtered chapters
@@ -328,6 +331,7 @@ export function NismCurriculumModal({
 												chapterNumber={activeChapter.chapterNumber}
 												chapterTitle={activeChapter.title}
 												moduleTitle={activeChapter.moduleTitle}
+												subchapters={activeChapter.subchapters || []}
 											/>
 										</div>
 									)}

@@ -17,3 +17,6 @@ docs
 *.gz
 tsc_errors.txt
 diagnostics_output.txt
+exports/
+client/public/videos/
+.env.youtube
