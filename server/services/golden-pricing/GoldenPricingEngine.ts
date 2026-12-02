@@ -869,7 +869,12 @@ export async function fetchUSStockPrice(symbol: string): Promise<RawPrice | null
 						}
 					}
 				}
-			} catch {}
+			} catch (err) {
+				logger.debug("[GoldenPricing] FMP US stock quote lookup failed", {
+					symbol: cleanSym,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
 
 			return null;
 		},
@@ -990,7 +995,12 @@ async function fetchUnlistedPrice(
 				}
 			}
 		}
-	} catch {}
+	} catch (err) {
+		logger.debug("[GoldenPricing] CredHive unlisted quote lookup failed", {
+			isin,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
 
 	if (job.lastRoundPrice) {
 		const liquidityDiscount = 0.3;

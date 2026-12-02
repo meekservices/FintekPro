@@ -13,6 +13,9 @@
 
 export const TAIL_RISK_ENGINE_VERSION = "1.1.0";
 
+import { telemetryBus } from "../engine-telemetry-bus";
+import { centralMacroContextBus } from "../macro/central-macro-context-bus";
+
 export interface PortfolioAssetInput {
 	symbol: string;
 	assetClass: "LARGE_CAP" | "MID_CAP" | "SMALL_CAP" | "BANKING" | "IT" | "PHARMA" | "AUTO" | "DEBT" | "GOLD";
@@ -256,7 +259,9 @@ export function calculateTailRiskAndStress(
 	customTimestamp?: string,
 	additionalScenarios?: MacroScenarioDefinition[],
 ): TailRiskAnalysisResult {
+	const t0 = Date.now();
 	const timestamp = customTimestamp || new Date().toISOString();
+	const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 
 	if (!assets || assets.length === 0) {
 		return {
@@ -459,6 +464,18 @@ export function calculateTailRiskAndStress(
 	if (recommendations.length === 0) {
 		recommendations.push("Portfolio exhibits healthy resilience across tested historical macro stress scenarios.");
 	}
+
+	telemetryBus.report({
+		engineId: "tail-risk-stress",
+		engineName: "Tail-Risk & Macro Stress Engine",
+		category: "Risk & Regime",
+		reportedAt: timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: robustnessScore,
+		itemsProcessed: assets.length,
+		errorCount: 0,
+		meta: { riskClassification, macroRegime: macroCtx.macroRegime, scenariosTested: scenarios.length },
+	});
 
 	return {
 		engine_version: TAIL_RISK_ENGINE_VERSION,

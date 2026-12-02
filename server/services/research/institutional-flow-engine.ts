@@ -15,6 +15,9 @@
 
 export const INSTITUTIONAL_FLOW_ENGINE_VERSION = "1.0.0";
 
+import { telemetryBus } from "../engine-telemetry-bus";
+import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
+
 export interface BlockDealRecord {
 	date: string;
 	clientName: string;
@@ -81,8 +84,11 @@ export function analyzeInstitutionalFlow(
 	input: InstitutionalFlowInput,
 	customTimestamp?: string,
 ): InstitutionalFlowResult {
+	const t0 = Date.now();
 	const timestamp = customTimestamp || new Date().toISOString();
-	const { symbol, blockDeals30d, promoterPledgePct, promoterHoldingChangeMoM, mutualFundHoldingChangeMoM } = input;
+	const canonical = resolveCanonicalEquityIdentity({ symbol: input.symbol });
+	const { blockDeals30d, promoterPledgePct, promoterHoldingChangeMoM, mutualFundHoldingChangeMoM } = input;
+	const symbol = canonical?.symbol || input.symbol;
 
 	let totalBuyCr = 0;
 	let totalSellCr = 0;
@@ -201,6 +207,18 @@ export function analyzeInstitutionalFlow(
 
 	const explanation = `Institutional Sentiment: ${classification.replace(/_/g, " ")} (${score}/100). Net Block Flow: ₹${netBlockFlowCr > 0 ? "+" : ""}${netBlockFlowCr} Cr.` +
 		(promoterPledgePct ? ` Promoter Pledge: ${promoterPledgePct}%.` : "");
+
+	telemetryBus.report({
+		engineId: "institutional-flow",
+		engineName: "Institutional Flow & Block Deal Engine",
+		category: "Alpha Generation",
+		reportedAt: timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: 95,
+		itemsProcessed: blockDeals30d.length || 1,
+		errorCount: 0,
+		meta: { symbol, classification, score },
+	});
 
 	return {
 		engine_version: INSTITUTIONAL_FLOW_ENGINE_VERSION,

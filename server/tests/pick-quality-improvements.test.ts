@@ -10,14 +10,17 @@
  *   7. Multi-asset signal efficacy tracking in PickOutcomeAnalyzer
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { db } from "../db";
 import { FixedDepositStrategy } from "../services/picks/fixed-deposit-strategy";
 import { ETFStrategy } from "../services/picks/etf-strategy";
 import { SGBStrategy } from "../services/picks/sgb-strategy";
+import { REITInvITStrategy } from "../services/picks/reit-invit-strategy";
 import { BondStrategy } from "../services/picks/bond-strategy";
 import { DerivativeStrategy } from "../services/picks/derivative-strategy";
 import { StockStrategy } from "../services/picks/stock-strategy";
 import { pickOfTheDayService } from "../services/pick-of-the-day-service";
+import { enrichPicksWithDataSource } from "../routes/pick-of-the-day-utils";
 
 describe("Multi-Segment Pick Quality Improvements", () => {
 	describe("1. SGB Strategy Math & 2026 Benchmark Precision", () => {
@@ -67,12 +70,36 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			expect(bankScore).toBeGreaterThan(nbfcScore);
 		});
 
+		afterEach(() => {
+			vi.restoreAllMocks();
+		});
+
 		it("calculates accurate quarterly compounding maturity rather than simple interest", async () => {
 			const principal = 100_000;
-			const rate = 8.0;
-			const tenureMonths = 24; // 2 years
 			// Quarterly compounding: 100000 * (1 + 8/400)^(4*2) = 100000 * (1.02)^8 ≈ 117,165.94
 			// Simple interest would give 100000 * (1 + 0.16) = 116,000 (underestimation of ₹1,165)
+			vi.spyOn(db, "select").mockReturnValue({
+				from: () => ({
+					where: () => ({
+						orderBy: () => ({
+							limit: async () => [
+								{
+									id: "fd-hdfc-2y",
+									name: "HDFC Bank FD - 2 Year",
+									issuer: "HDFC Bank",
+									interestRate: "8.0",
+									tenure: "24",
+									category: "FD",
+									assetClass: "fixed_deposit",
+									creditRating: "AAA",
+									isBank: true,
+								},
+							],
+						}),
+					}),
+				}),
+			} as any);
+
 			const mockContext: any = {
 				today: "2026-11-27",
 				recentIds: new Set<string>(),
@@ -84,8 +111,8 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			const pick = await fdStrat.generate(mockContext);
 			expect(pick).not.toBeNull();
 			if (pick) {
-				const expectedCompounded = Math.round(principal * Math.pow(1 + (pick.keyMetrics as any).interestRate / 400, 4 * ((pick.keyMetrics as any).tenure.includes("36") ? 3 : (pick.keyMetrics as any).tenure.includes("24") ? 2 : 1)));
-				expect(pick.targetPrice).toBeGreaterThan(principal);
+				const expectedCompounded = Math.round(principal * Math.pow(1 + 8.0 / 400, 4 * 2) * 100) / 100;
+				expect(pick.targetPrice).toBe(expectedCompounded);
 				expect((pick.keyMetrics as any).compoundingFrequency).toBe("Quarterly");
 				expect((pick.keyMetrics as any).annualizedYieldAPY).toBeGreaterThan((pick.keyMetrics as any).interestRate);
 			}
@@ -246,6 +273,62 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			const subScore = bondStrat.score(subordinatedBond);
 
 			expect(seniorScore).toBeGreaterThan(subScore);
+		});
+	});
+
+	describe("7. Institutional Fail-Closed Guards (Zero Synthetic Fabrication)", () => {
+		const dummyCtx: any = {
+			today: "2026-12-02",
+			regime: "NORMAL",
+			recentIds: new Set<string>(),
+			service: pickOfTheDayService,
+		};
+
+		it("REITInvITStrategy fails closed (returns null) instead of using synthetic pool when DB is empty/unavailable", async () => {
+			const reitStrat = new REITInvITStrategy();
+			const res = await reitStrat.generate(dummyCtx);
+			expect(res).toBeNull();
+		});
+
+		it("FixedDepositStrategy fails closed (returns null) when DB has no FD rows and ALLOW_SYNTHETIC_FD_FALLBACK is unset", async () => {
+			const prev = process.env.ALLOW_SYNTHETIC_FD_FALLBACK;
+			delete process.env.ALLOW_SYNTHETIC_FD_FALLBACK;
+			try {
+				const fdStrat = new FixedDepositStrategy();
+				const res = await fdStrat.generate(dummyCtx);
+				expect(res).toBeNull();
+			} finally {
+				if (prev !== undefined) process.env.ALLOW_SYNTHETIC_FD_FALLBACK = prev;
+			}
+		});
+
+		it("SGBStrategy fails closed when live/golden gold price is unavailable instead of returning hardcoded 12487", async () => {
+			const sgbStrat = new SGBStrategy();
+			vi.spyOn(sgbStrat, "getLivePrice").mockResolvedValue(null);
+			const res = await sgbStrat.generate(dummyCtx);
+			expect(res).toBeNull();
+		});
+
+		it("enrichPicksWithDataSource preserves valid ₹82,500 Gold MCX prices instead of clamping to stale ₹78,250", async () => {
+			const goldPick: any = {
+				id: 9901,
+				category: "commodities",
+				instrumentId: "GOLD",
+				instrumentName: "MCX Gold Futures",
+				symbol: "GOLD",
+				recoDate: "2026-12-02",
+				recoPrice: "81000.00",
+				targetPrice: "85050.00",
+				stoplossPrice: "78975.00",
+				currentPrice: "82500.00",
+				status: "live",
+				expiryDate: "2026-12-31",
+				keyMetrics: {},
+			};
+
+			const { picks } = await enrichPicksWithDataSource([goldPick]);
+			expect(Number(picks[0].currentPrice)).not.toBe(78250);
+			expect(Number(picks[0].currentPrice)).toBeGreaterThanOrEqual(82500);
 		});
 	});
 });

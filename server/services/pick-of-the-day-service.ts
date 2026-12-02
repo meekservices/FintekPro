@@ -37,6 +37,7 @@ import { enrichPickWithRegulatoryMetadata } from "./picks/potd-regulatory-enrich
 import { FaspAIv2Service } from "./fasp-ai-v2-service";
 import { pickOutcomeAnalyzer } from "./pick-outcome-analyzer";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { scorerCalibrationService } from "./scorer-calibration-service";
 import {
 	isClosingAuctionWindow,
@@ -416,11 +417,18 @@ export class PickOfTheDayService {
 			/* non-fatal fallback */
 		}
 
-		// ── Engine Telemetry Bus: read shared regime for richer context ──
-		// The regime from AIRegimeDetectionEngine is shared via the bus so all
-		// engines use the same signal (bull/bear/sideways/high_vol/unknown).
+		// ── Engine Telemetry Bus + Central Macro Context Bus (CMCB v1.0) ──
+		// Unifies AIRegimeDetectionEngine telemetry with CMCB top-down macro tripwires.
 		const sharedRegime = telemetryBus.getLatestRegime();
-		const regimeForContext = (isBlackSwan || isVixBreached) ? "BLACK_SWAN" : (sharedRegime !== "unknown" ? sharedRegime : "NORMAL");
+		const centralMacro = centralMacroContextBus.getSynchronousSnapshot();
+		const hasCriticalNegativeTripwire = centralMacro.tripwires.some(
+			(t) => t.status === "BREACH_CRITICAL" && t.impactOnIndia === "HEADWIND",
+		);
+		const regimeForContext = (isBlackSwan || isVixBreached || hasCriticalNegativeTripwire)
+			? "BLACK_SWAN"
+			: centralMacro.macroRegime === "GLOBAL_RISK_OFF" || centralMacro.macroRegime === "LIQUIDITY_CONTRACTION"
+				? "bear"
+				: (sharedRegime !== "unknown" ? sharedRegime : "NORMAL");
 
 		// ── Alpha Self-Calibration: fetch calibrated min threshold ──
 		const calibratedMinThreshold = await scorerCalibrationService.getMinThreshold();

@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable no-console */
 /**
  * Stock Enrichment Service
  * Auto-fills missing data in listed_stocks using existing FintekPro APIs:
@@ -14,6 +15,8 @@ import { credhiveService } from "./credhive-service";
 import { finnhubService } from "./finnhub-service";
 import { exchangeStockService } from "./exchange-stock-service";
 import { mapToBroadSector } from "../utils/sector-consolidation";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 export interface EnrichmentProgress {
 	status: "idle" | "running" | "complete" | "error";
@@ -126,6 +129,17 @@ class StockEnrichmentService {
 
 			this.progress.status = "complete";
 			this.progress.completedAt = new Date();
+			telemetryBus.report({
+				engineId: "stock-enrichment-service",
+				engineName: "Stock Financial Enrichment Service",
+				category: "Data Quality",
+				reportedAt: this.progress.completedAt.toISOString(),
+				latencyMs: this.progress.startedAt ? this.progress.completedAt.getTime() - this.progress.startedAt.getTime() : 0,
+				qualityScore: this.progress.failed === 0 ? 96 : 75,
+				itemsProcessed: this.progress.processed,
+				errorCount: this.progress.failed,
+				meta: { enriched: this.progress.enriched },
+			});
 			console.log(
 				`[StockEnrichment] Complete: ${this.progress.enriched} enriched, ${this.progress.failed} failed`,
 			);
@@ -144,6 +158,8 @@ class StockEnrichmentService {
 	async enrichSingleStock(
 		stock: typeof listedStocks.$inferSelect,
 	): Promise<EnrichmentResult> {
+		const canonical = resolveCanonicalEquityIdentity({ symbol: stock.symbol, isin: stock.isin, name: stock.companyName });
+		const symbol = canonical?.symbol || stock.symbol;
 		const fieldsEnriched: string[] = [];
 		let primarySource = "local";
 		const updateData: Partial<typeof listedStocks.$inferInsert> = {};

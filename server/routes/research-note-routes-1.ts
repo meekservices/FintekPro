@@ -42,6 +42,12 @@ import { unlistedCompanies, companyFinancials } from "@shared/schema";
 import { objectStorageClient } from "../objectStorage";
 import { buildUnlistedReportData } from "./research-note-routes-2";
 import { isListedEntity } from "../utils/listed-entity-registry";
+import { resolveCanonicalEquityIdentity } from "../services/instrument-lifecycle-manager";
+import { unifiedInstrumentConsensusService } from "../services/unified-instrument-consensus-service";
+import { telemetryBus } from "../services/engine-telemetry-bus";
+import { faspAiGuardrailService } from "../services/fasp-ai-guardrail-service";
+import { aiGovernanceEngine } from "../services/ai-governance";
+import { centralMacroContextBus } from "../services/macro/central-macro-context-bus";
 
 const REPORT_BUCKET =
 	process.env.PRIVATE_OBJECT_DIR?.split("/")[1] ||
@@ -395,8 +401,11 @@ async function upsertInstrumentCache(opts: {
 }
 
 export async function buildReportData(
-	symbol: string,
+	rawSymbol: string,
 ): Promise<ReportData & { dataQuality: any }> {
+	const t0 = Date.now();
+	const canonicalIdentity = resolveCanonicalEquityIdentity({ symbol: rawSymbol });
+	const symbol = canonicalIdentity?.symbol || rawSymbol;
 	const dbResult = await resolveFromDB(symbol);
 	const resolvedExternally = !dbResult;
 	const company = dbResult ?? (await resolveCompany(symbol));
@@ -538,6 +547,54 @@ export async function buildReportData(
 		upsidePotential: upside,
 	});
 
+	// Cross-Engine Sync: Register Research rating in UICS (ASQB Quarantine) & enforce governance/guardrails
+	const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+	const sharedRegime = telemetryBus.getLatestRegime();
+	const consensusEval = await unifiedInstrumentConsensusService
+		.evaluateConsensus({
+			symbol: cleanSym,
+			isin: (company as any)?.isin || canonicalIdentity?.isin || undefined,
+			instrumentName: company.name,
+			signals: {
+				research: {
+					rating: rating.rating,
+					score: rating.score,
+					rationale: rating.rationale,
+					updatedAt: new Date().toISOString(),
+				},
+			},
+		})
+		.catch(() => null);
+
+	if (consensusEval && !consensusEval.isBuyAllowed && (rating.rating === "BUY" || rating.rating === "STRONG BUY")) {
+		rating.rating = "HOLD";
+		rating.rationale = `${rating.rationale} [UICS ASQB Quarantine: ${consensusEval.quarantineReason || "Cross-desk divergence capped at HOLD"}]`;
+	}
+
+	const auditedRationale = faspAiGuardrailService.auditOutbound(rating.rationale, {
+		userId: "research-desk",
+		riskProfile: "medium",
+		factorsConsidered: ["Fundamentals", "Valuation", "Momentum", macroCtx.macroRegime],
+		confidenceScore: rating.score,
+		modelVersion: "research-note-v2.0",
+	});
+	rating.rationale = auditedRationale.scrubbedText;
+
+	const govDecision = await aiGovernanceEngine.validateAndResolve({
+		user_id: "research-desk",
+		query: `Research Note rating for ${cleanSym}`,
+		ai_output: {
+			recommendation: `${rating.rating}: ${rating.rationale}`,
+			confidence_score: Math.min(1, Math.max(0, rating.score / 100)),
+			factors_considered: ["Fundamentals", "Valuation", "Momentum", macroCtx.macroRegime],
+			model_version: "research-note-v2.0",
+		},
+		user_profile: { risk_profile: "medium", investment_horizon: "long" },
+	});
+	if (govDecision.decision === "BLOCK" && (rating.rating === "BUY" || rating.rating === "STRONG BUY")) {
+		rating.rating = "HOLD";
+	}
+
 	const levels = financials.price
 		? priceLevels(financials.price)
 		: {
@@ -611,6 +668,26 @@ export async function buildReportData(
 
 	// Extract historical data from screener result (stored on the financials source object)
 	const screenerData = (financialsResult as any)._screenerData ?? null;
+
+	telemetryBus.report({
+		engineId: "research-metrics-engine",
+		engineName: "Research Note & Valuation Engine",
+		category: "Alpha Generation",
+		reportedAt: new Date().toISOString(),
+		latencyMs: Date.now() - t0,
+		qualityScore: financials.price ? 95 : 65,
+		itemsProcessed: 1,
+		errorCount: 0,
+		meta: {
+			symbol: cleanSym,
+			rating: rating.rating,
+			score: rating.score,
+			uicsBuyAllowed: consensusEval?.isBuyAllowed ?? true,
+			sharedRegime,
+			macroRegime: macroCtx.macroRegime,
+			governanceDecision: govDecision.decision,
+		},
+	});
 
 	return {
 		symbol: nseSymbol,

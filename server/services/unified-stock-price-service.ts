@@ -25,6 +25,7 @@ import axios from "axios";
 import { fetchGFQuote } from "./google-finance-service";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 yahooFinance.suppressNotices(["yahooSurvey"]);
 
@@ -246,9 +247,11 @@ class UnifiedStockPriceService {
 	 * Get stock price for a single symbol
 	 */
 	async getPrice(
-		symbol: string,
+		rawSymbol: string,
 		exchange?: "NSE" | "BSE",
 	): Promise<StockPrice | null> {
+		const canonical = resolveCanonicalEquityIdentity({ symbol: rawSymbol });
+		const symbol = canonical?.symbol || rawSymbol;
 		const cached = this.getFromCache(symbol, exchange);
 		if (cached) {
 			return cached;
@@ -324,19 +327,37 @@ class UnifiedStockPriceService {
 		};
 
 		const toFetch: string[] = [];
+		const canonicalToOriginals = new Map<string, string[]>();
 
-		for (const symbol of symbols) {
-			const cached = this.getFromCache(symbol, exchange);
+		for (const rawSym of symbols) {
+			const canonicalSym = resolveCanonicalEquityIdentity({ symbol: rawSym })?.symbol || rawSym;
+			const cached = this.getFromCache(canonicalSym, exchange);
 			if (cached) {
-				result.prices.set(symbol, cached);
+				result.prices.set(rawSym, cached);
 				result.fromCache++;
 			} else {
-				toFetch.push(symbol);
+				if (!canonicalToOriginals.has(canonicalSym)) {
+					canonicalToOriginals.set(canonicalSym, []);
+					toFetch.push(canonicalSym);
+				}
+				canonicalToOriginals.get(canonicalSym)!.push(rawSym);
 			}
 		}
 
+		const mirrorAliases = (res: BatchResult): BatchResult => {
+			for (const [canonicalSym, originals] of canonicalToOriginals.entries()) {
+				const found = res.prices.get(canonicalSym);
+				const errMsg = res.errors.get(canonicalSym);
+				for (const orig of originals) {
+					if (found && !res.prices.has(orig)) res.prices.set(orig, found);
+					if (errMsg && !res.errors.has(orig)) res.errors.set(orig, errMsg);
+				}
+			}
+			return res;
+		};
+
 		if (toFetch.length === 0) {
-			return result;
+			return mirrorAliases(result);
 		}
 
 		// -1. Upstox WebSocket Hot In-Memory Ticks (Tier -1 — sub-millisecond, zero network)
@@ -365,7 +386,7 @@ class UnifiedStockPriceService {
 		}
 
 		if (remainingAfterWs.length === 0) {
-			return result;
+			return mirrorAliases(result);
 		}
 
 		// 0. Upstox Batch Quotes (Tier 0 — instant licensed feed)
@@ -412,7 +433,7 @@ class UnifiedStockPriceService {
 		// Filter for remaining symbols that need fallback
 		let remainingToFetch = toFetch.filter((s) => !result.prices.has(s));
 		if (remainingToFetch.length === 0) {
-			return result;
+			return mirrorAliases(result);
 		}
 
 		// 1. Angel One SmartAPI Fallback (Tier 1 — Licensed SEBI broker feed)
@@ -442,7 +463,7 @@ class UnifiedStockPriceService {
 		// Re-check remaining symbols after Angel One
 		remainingToFetch = remainingToFetch.filter((s) => !result.prices.has(s));
 		if (remainingToFetch.length === 0) {
-			return result;
+			return mirrorAliases(result);
 		}
 
 		// 2. IndianAPI Batch Fallback (Tier 2 — secondary aggregator, after Upstox and Angel One)
@@ -483,7 +504,7 @@ class UnifiedStockPriceService {
 		// Re-check remaining symbols after IndianAPI batch
 		remainingToFetch = remainingToFetch.filter((s) => !result.prices.has(s));
 		if (remainingToFetch.length === 0) {
-			return result;
+			return mirrorAliases(result);
 		}
 
 		// eslint-disable-next-line no-console
@@ -516,7 +537,7 @@ class UnifiedStockPriceService {
 			}
 		}
 
-		return result;
+		return mirrorAliases(result);
 	}
 
 	private isProviderCoolingDown(provider: string): boolean {

@@ -23,6 +23,7 @@ import {
   type CashFlow as XirrCashFlow,
 } from "./xirr-calculator";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 export interface AssetReturns {
 	assetId: string;
@@ -257,6 +258,7 @@ export class ReturnForecastingEngine {
 	 * Calculate comprehensive return metrics
 	 */
 	calculateReturnMetrics(asset: AssetReturns): ReturnMetrics {
+		const t0 = Date.now();
 		const holdingPeriodYears = this.getYearsDifference(
 			asset.inceptionDate,
 			new Date(),
@@ -270,13 +272,27 @@ export class ReturnForecastingEngine {
 		);
 		const annualizedReturn = holdingPeriodYears > 1 ? cagr : absoluteReturn;
 
-		return {
+		const metrics: ReturnMetrics = {
 			cagr: Math.round(cagr * 100) / 100,
 			absoluteReturn: Math.round(absoluteReturn * 100) / 100,
 			annualizedReturn: Math.round(annualizedReturn * 100) / 100,
 			totalGain: Math.round(totalGain * 100) / 100,
 			holdingPeriodYears: Math.round(holdingPeriodYears * 100) / 100,
 		};
+
+		telemetryBus.report({
+			engineId: "return-forecasting-engine",
+			engineName: "Return Forecasting & Monte Carlo Engine",
+			category: "Risk & Regime",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: 95,
+			itemsProcessed: 1,
+			errorCount: 0,
+			meta: { cagr: metrics.cagr, holdingPeriodYears: metrics.holdingPeriodYears },
+		});
+
+		return metrics;
 	}
 
 	/**

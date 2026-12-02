@@ -2,6 +2,7 @@
 import { db } from "../db";
 import { mfSchemeStockHoldings, mutualFunds } from "@shared/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 interface PortfolioFund {
 	mfIsin: string;
@@ -140,6 +141,7 @@ export class OverlapIntelligenceEngine {
 	async calculateDiversificationScore(
 		funds: PortfolioFund[],
 	): Promise<DiversificationScore> {
+		const t0 = Date.now();
 		if (!funds.length) {
 			return {
 				score: 100,
@@ -249,6 +251,18 @@ export class OverlapIntelligenceEngine {
 		else if (finalScore >= 60) grade = "GOOD";
 		else if (finalScore >= 40) grade = "FAIR";
 		else grade = "POOR";
+
+		telemetryBus.report({
+			engineId: "overlap-intelligence-engine",
+			engineName: "Mutual Fund Overlap Intelligence",
+			category: "Portfolio",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: finalScore,
+			itemsProcessed: funds.length,
+			errorCount: 0,
+			meta: { grade, penaltiesCount: penalties.length },
+		});
 
 		return {
 			score: finalScore,

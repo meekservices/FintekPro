@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { db } from "../../db";
 import {
 	listedStocks,
@@ -7,6 +8,8 @@ import {
 } from "@shared/schema";
 import { eq, and, sql, isNull, lte, or } from "drizzle-orm";
 import { getProviderRegistry } from "../screener/data-provider-registry";
+import { telemetryBus } from "../engine-telemetry-bus";
+import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
 
 interface BackfillResult {
 	processed: number;
@@ -88,6 +91,7 @@ async function pushToRetryQueue(
 export async function runHistoricalBackfill(
 	batchSize: number = 5,
 ): Promise<BackfillResult> {
+	const t0 = Date.now();
 	const result: BackfillResult = {
 		processed: 0,
 		skipped: 0,
@@ -132,7 +136,8 @@ export async function runHistoricalBackfill(
 			const fromDate = instrument.historicalEndDate || fiveYearsAgo;
 			const toDate = today;
 
-			const fmpSymbol = `${instrument.symbol}.NS`;
+			const canonical = resolveCanonicalEquityIdentity({ symbol: instrument.symbol });
+			const fmpSymbol = `${canonical?.symbol || instrument.symbol}.NS`;
 			const { result: prices } = await registry.getHistoricalPrices(
 				fmpSymbol,
 				fromDate,
@@ -262,6 +267,18 @@ export async function runHistoricalBackfill(
 		`Processed: ${result.processed}, Records: ${result.totalRecords}, Skipped: ${result.skipped}, Errors: ${result.errors}, Retried: ${result.retried}`,
 		result.totalRecords,
 	);
+
+	telemetryBus.report({
+		engineId: "historical-backfill-service",
+		engineName: "Historical Time-Series Backfill",
+		category: "Data Quality",
+		reportedAt: new Date().toISOString(),
+		latencyMs: Date.now() - t0,
+		qualityScore: result.errors === 0 ? 96 : Math.max(40, 95 - result.errors * 10),
+		itemsProcessed: result.processed,
+		errorCount: result.errors,
+		meta: { totalRecords: result.totalRecords, retried: result.retried },
+	});
 
 	return result;
 }

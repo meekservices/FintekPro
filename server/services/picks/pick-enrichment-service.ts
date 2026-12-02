@@ -1,0 +1,1241 @@
+import { logger } from "../../logger";
+import { db } from "../../db";
+import {
+	listedStocks,
+	mutualFunds,
+	bondCatalog,
+	unlistedCompanies,
+	globalInstruments,
+	instrumentMaster,
+	dailyPicks,
+} from "@shared/schema";
+import { eq, sql, inArray, and } from "drizzle-orm";
+import { calculateSuggestedAllocation, isPickExpired } from "../pick-of-the-day-service";
+import { upstoxMarketDataService } from "../upstox-market-data-service";
+import { mapToBroadSector, BROAD_SECTORS } from "./stock-strategy";
+import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
+
+import { REGULATORY_DISCLAIMER } from "../../utils/compliance-utils";
+export { REGULATORY_DISCLAIMER };
+
+export const DATA_SOURCES: Record<
+	string,
+	{ name: string; type: string; refreshInterval: string }
+> = {
+	listed_stocks: {
+		name: "Live Exchange Feed (NSE/BSE)",
+		type: "Real-time Live LTP",
+		refreshInterval: "Live Tick / Market Hours",
+	},
+	mutual_funds: {
+		name: "AMFI NAV Service",
+		type: "End-of-day NAV",
+		refreshInterval: "Daily after 11:30 PM IST",
+	},
+	bonds: {
+		name: "NSE/BSE Bond Catalog",
+		type: "Daily pricing",
+		refreshInterval: "Daily",
+	},
+	global_stocks: {
+		name: "Alpha Vantage / Yahoo Finance",
+		type: "Near real-time",
+		refreshInterval: "Every 30 minutes",
+	},
+	etfs: {
+		name: "NSE/Yahoo Finance",
+		type: "Near real-time",
+		refreshInterval: "Every 30 minutes",
+	},
+	reits_invits: {
+		name: "NSE India / Yahoo Finance",
+		type: "Daily pricing",
+		refreshInterval: "Every 6 hours",
+	},
+	sgb: {
+		name: "RBI / Gold Spot Price",
+		type: "Gold-linked valuation",
+		refreshInterval: "Daily",
+	},
+	unlisted: {
+		name: "FintekPro OTC Desk",
+		type: "Dealer quote",
+		refreshInterval: "On update",
+	},
+	derivatives: {
+		name: "NSE F&O Data / Options Chain",
+		type: "Real-time (15-min delay)",
+		refreshInterval: "Every 4 hours",
+	},
+	fixed_deposits: {
+		name: "RBI / Issuer Rate Cards",
+		type: "Current interest rates",
+		refreshInterval: "Weekly",
+	},
+};
+
+export async function getLiveInstrumentPrice(
+	pick: any,
+	batchMap?: Map<string, any>,
+): Promise<number | null> {
+	try {
+		switch (pick.category) {
+			case "listed_stocks": {
+				const sym = pick.symbol;
+				let isin = pick.isin;
+
+				// Granules ISIN correction & canonical corporate rename/symbol resolution
+				if (sym?.toUpperCase() === "GRANULES") {
+					isin = "INE101D01020";
+					pick.isin = "INE101D01020";
+				}
+				const canonical = resolveCanonicalEquityIdentity({
+					isin,
+					symbol: sym,
+					name: pick.instrumentName,
+				});
+				if (canonical) {
+					pick.instrumentName = canonical.name;
+					pick.symbol = canonical.symbol;
+					isin = canonical.isin;
+					pick.isin = canonical.isin;
+				}
+
+				// 0. Check pre-fetched Upstox batch quote map first (instant 0ms in-memory hit)
+				if (batchMap && (isin || sym)) {
+					const cached = (isin ? batchMap.get(isin.toUpperCase()) : null) || (sym ? batchMap.get(sym.toUpperCase()) : null);
+					if (cached?.last_price && cached.last_price > 0) {
+						// Outlier check: Granules is an API pharma stock trading under 1500; Grasim quote (~2882) was an ISIN typo
+						if (sym?.toUpperCase() === "GRANULES" && cached.last_price > 2000) {
+							logger.warn("[POTD] Rejecting outlier batch price > 2000 for GRANULES");
+						} else {
+							pick.priceDataSource = "Live Exchange Feed";
+							pick.dataFreshness = "live";
+							return cached.last_price;
+						}
+					}
+				}
+
+				// 0.5 Check Shared Redis Price Cache (< 1ms)
+				if (sym || isin) {
+					try {
+						const { getSharedRedis } = await import("../../utils/redis-client");
+						const redis = await getSharedRedis();
+						if (redis) {
+							const id = (sym || isin)!.toUpperCase();
+							const rVal = await redis.get(`golden:price:${id}`) || await redis.get(`upstox:quote:NSE:${id}`);
+							if (rVal) {
+								const parsed = JSON.parse(rVal);
+								const price = parsed.last_price || parsed.price;
+								if (price && price > 0) {
+									pick.priceDataSource = parsed.source || "Live Exchange Feed (Redis)";
+									pick.dataFreshness = "live";
+									return price;
+								}
+							}
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] Redis cache read failed", {
+							event: "PICK_UTILS_REDIS_READ_ERROR",
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+
+				// 1. Upstox Licensed Live Exchange Feed (Priority 1 for real-time market hours)
+				if (upstoxMarketDataService.isReady()) {
+					const queryTarget = sym?.toUpperCase() === "GRANULES" ? "INE101D01020" : (isin || sym);
+					if (queryTarget) {
+						try {
+							const uRes = await upstoxMarketDataService.getQuote(queryTarget, "NSE");
+							if (uRes.success && uRes.data?.last_price && uRes.data.last_price > 0) {
+								if (sym?.toUpperCase() === "GRANULES" && uRes.data.last_price > 2000) {
+									logger.warn("[POTD] Rejecting outlier Upstox price > 2000 for GRANULES");
+								} else {
+									pick.priceDataSource = "Live Exchange Feed";
+									pick.dataFreshness = "live";
+									return uRes.data.last_price;
+								}
+							}
+						} catch { /* proceed to DB/Yahoo */ }
+					}
+				}
+
+				let row: any[] = [];
+				try {
+					row = await db
+						.select({
+							currentPrice: listedStocks.currentPrice,
+							symbol: listedStocks.symbol,
+							isin: listedStocks.isin,
+							bseCode: listedStocks.bseCode,
+						})
+						.from(listedStocks)
+						.where(eq(listedStocks.id, pick.instrumentId))
+						.limit(1);
+				} catch { /* DB read skipped if instrumentId invalid */ }
+
+				// If DB has ISIN and first call didn't have it, retry Upstox with ISIN
+				const dbIsin = sym?.toUpperCase() === "GRANULES"
+					? "INE101D01020"
+					: (canonical?.isin || row[0]?.isin);
+				if (upstoxMarketDataService.isReady() && dbIsin && !isin) {
+					try {
+						const uRes = await upstoxMarketDataService.getQuote(dbIsin, "NSE");
+						if (uRes.success && uRes.data?.last_price && uRes.data.last_price > 0) {
+							if (sym?.toUpperCase() === "GRANULES" && uRes.data.last_price > 2000) {
+								// skip outlier
+							} else {
+								pick.priceDataSource = "Live Exchange Feed";
+								pick.dataFreshness = "live";
+								return uRes.data.last_price;
+							}
+						}
+					} catch { /* proceed */ }
+				}
+
+				const dbPrice = row[0]?.currentPrice ? Number.parseFloat(row[0].currentPrice) : null;
+				if (dbPrice && dbPrice > 0) {
+					// Guard against contaminated Grasim price in DB for Granules
+					if (sym?.toUpperCase() === "GRANULES" && dbPrice > 2000) {
+						logger.warn("[POTD] Stored DB price for GRANULES is contaminated (>2000), falling back to Golden Pricing");
+					} else {
+						return dbPrice;
+					}
+				}
+
+				// Stale or missing in DB — consult Golden Pricing Engine (Upstox -> Bhavcopy -> IndianAPI -> Yahoo)
+				const symbolForGp = sym?.toUpperCase() === "GRANULES"
+					? "GRANULES"
+					: (canonical?.symbol || row[0]?.symbol || pick.symbol);
+				if (symbolForGp) {
+					try {
+						const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+						const gpRes = await goldenPricingEngine.getAuthoritativePrice({
+							isin: dbIsin || pick.isin,
+							symbol: symbolForGp,
+							assetClass: "equity",
+						});
+						if (gpRes?.price && gpRes.price > 0) {
+							pick.priceDataSource = gpRes.source || "Golden Pricing Engine";
+							pick.dataFreshness = "live";
+							return gpRes.price;
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] GoldenPricing fallback failed", {
+							event: "PICK_UTILS_GOLDEN_PRICING_ERROR",
+							symbol: symbolForGp,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+
+				// DB price missing/zero — try Yahoo Finance live feed (.NS for NSE, .BO for BSE symbol/scrip code)
+				const symbolForYf = sym?.toUpperCase() === "GRANULES"
+					? "GRANULES"
+					: (canonical?.symbol || row[0]?.symbol || pick.symbol);
+				const bseCodeForYf = row[0]?.bseCode || canonical?.bseCode;
+				if (symbolForYf || bseCodeForYf) {
+					try {
+						const yahooFinance = (await import("yahoo-finance2")).default;
+						const q = (symbolForYf ? await (yahooFinance as any).quote(`${symbolForYf}.NS`).catch(() => null) : null)
+							|| (symbolForYf ? await (yahooFinance as any).quote(`${symbolForYf}.BO`).catch(() => null) : null)
+							|| (bseCodeForYf ? await (yahooFinance as any).quote(`${bseCodeForYf}.BO`).catch(() => null) : null);
+						const yPrice = q?.regularMarketPrice ?? q?.ask;
+						if (yPrice && Number.isFinite(Number(yPrice)) && Number(yPrice) > 0) {
+							const lp = Math.round(Number(yPrice) * 100) / 100;
+							// Write back to DB so next request uses cached price
+							db.update(listedStocks)
+								.set({ currentPrice: String(lp) })
+								.where(eq(listedStocks.id, pick.instrumentId))
+								.catch((err) => logger.warn('[PickUtils] DB price write-back failed', { error: String(err) }));
+							return lp;
+						}
+					} catch { /* Yahoo Finance unavailable */ }
+				}
+				return null;
+			}
+			case "mutual_funds": {
+				let nav: number | null = null;
+				try {
+					const row = await db
+						.select({ nav: mutualFunds.nav })
+						.from(mutualFunds)
+						.where(eq(mutualFunds.schemeCode, pick.instrumentId))
+						.limit(1);
+					nav = row[0]?.nav ? Number.parseFloat(row[0].nav) : null;
+				} catch (err) {
+					logger.debug("[PickUtils] MF DB NAV lookup failed", {
+						event: "PICK_UTILS_MF_DB_ERROR",
+						instrumentId: pick.instrumentId,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+				if (nav && nav > 0) return nav;
+				// Fallback to MFAPI if DB is missing or zero
+				if (pick.instrumentId && /^\d+$/.test(String(pick.instrumentId))) {
+					try {
+						const mfRes = await fetch(`https://api.mfapi.in/mf/${pick.instrumentId}/latest`, {
+							signal: AbortSignal.timeout(2500),
+						});
+						if (mfRes.ok) {
+							const mData = (await mfRes.json()) as any;
+							if (mData?.data?.[0]?.nav) {
+								return Number.parseFloat(mData.data[0].nav);
+							}
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] MFAPI fallback failed", {
+							event: "PICK_UTILS_MFAPI_ERROR",
+							instrumentId: pick.instrumentId,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+				return null;
+			}
+			case "bonds": {
+				const row = await db
+					.select({ cleanPrice: bondCatalog.cleanPrice, isin: bondCatalog.isin })
+					.from(bondCatalog)
+					.where(eq(bondCatalog.id, pick.instrumentId))
+					.limit(1);
+				const clean = row[0]?.cleanPrice ? Number.parseFloat(row[0].cleanPrice) : null;
+				if (clean && clean > 0) return clean;
+
+				// Try golden prices for bond by ISIN
+				const bondIsin = pick.isin || row[0]?.isin;
+				if (bondIsin) {
+					try {
+						const { getLatestGoldenPrice } = await import("../golden-pricing/GoldenPricingEngine");
+						const gpRow = await getLatestGoldenPrice(bondIsin);
+						const gpPrice = gpRow?.price ? Number.parseFloat(gpRow.price) : 0;
+						if (gpPrice > 0) {
+							pick.priceDataSource = "Golden Pricing (Bond ISIN)";
+							pick.dataFreshness = "live";
+							return gpPrice;
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] Bond golden price lookup failed", {
+							event: "PICK_UTILS_BOND_GOLDEN_ERROR",
+							isin: bondIsin,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+				return null;
+			}
+			case "unlisted": {
+				const row = await db
+					.select({ publishedBuyPrice: unlistedCompanies.publishedBuyPrice })
+					.from(unlistedCompanies)
+					.where(eq(unlistedCompanies.id, pick.instrumentId))
+					.limit(1);
+				return row[0]?.publishedBuyPrice
+					? Number.parseFloat(row[0].publishedBuyPrice)
+					: null;
+			}
+			case "etfs": {
+				const queryTarget = pick.isin || pick.symbol;
+				if (batchMap && queryTarget) {
+					const cached = (pick.isin ? batchMap.get(pick.isin.toUpperCase()) : null) || (pick.symbol ? batchMap.get(pick.symbol.toUpperCase()) : null);
+					if (cached?.last_price && cached.last_price > 0) {
+						pick.priceDataSource = "Live Exchange Feed";
+						pick.dataFreshness = "live";
+						return cached.last_price;
+					}
+				}
+				if (upstoxMarketDataService.isReady() && queryTarget) {
+					try {
+						const uRes = await upstoxMarketDataService.getQuote(queryTarget, "NSE");
+						if (uRes.success && uRes.data?.last_price && uRes.data.last_price > 0) {
+							pick.priceDataSource = "Live Exchange Feed";
+							pick.dataFreshness = "live";
+							return uRes.data.last_price;
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] ETF Upstox quote failed", {
+							event: "PICK_UTILS_ETF_UPSTOX_ERROR",
+							target: queryTarget,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+				// If numeric scheme code, fetch latest NAV from MFAPI
+				const code = pick.symbol || pick.instrumentId;
+				if (code && /^\d+$/.test(String(code))) {
+					try {
+						const mfRes = await fetch(`https://api.mfapi.in/mf/${code}/latest`, {
+							signal: AbortSignal.timeout(2500),
+						});
+						if (mfRes.ok) {
+							const mData = (await mfRes.json()) as any;
+							if (mData?.data?.[0]?.nav) {
+								const nav = Number.parseFloat(mData.data[0].nav);
+								if (nav > 0) {
+									pick.priceDataSource = "AMFI NAV Service";
+									pick.dataFreshness = "live";
+									return nav;
+								}
+							}
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] ETF MFAPI fallback failed", {
+							event: "PICK_UTILS_ETF_MFAPI_ERROR",
+							code,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+				let row: any[] = [];
+				try {
+					row = await db
+						.select({ lastPrice: instrumentMaster.lastPrice })
+						.from(instrumentMaster)
+						.where(eq(instrumentMaster.id, pick.instrumentId))
+						.limit(1);
+				} catch (err) {
+					logger.debug("[PickUtils] ETF instrumentMaster lookup failed", {
+						event: "PICK_UTILS_ETF_MASTER_ERROR",
+						instrumentId: pick.instrumentId,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+				return row[0]?.lastPrice ? Number.parseFloat(row[0].lastPrice) : null;
+			}
+			case "global_stocks": {
+				let row: any[] = [];
+				try {
+					row = await db
+						.select({ lastPrice: globalInstruments.lastPrice, symbol: globalInstruments.symbol })
+						.from(globalInstruments)
+						.where(eq(globalInstruments.id, pick.instrumentId))
+						.limit(1);
+				} catch (err) {
+					logger.debug("[PickUtils] Global stock DB lookup failed", {
+						event: "PICK_UTILS_GLOBAL_DB_ERROR",
+						instrumentId: pick.instrumentId,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+				const dbPrice = row[0]?.lastPrice ? Number.parseFloat(row[0].lastPrice) : null;
+				if (dbPrice && dbPrice > 0) return dbPrice;
+
+				// Stale or missing — resolve through Golden Pricing Engine (Alpaca -> Alpha Vantage -> Yahoo Finance)
+				const sym = pick.symbol || row[0]?.symbol;
+				if (sym) {
+					try {
+						const { fetchUSStockPrice } = await import("../golden-pricing/GoldenPricingEngine");
+						const uRes = await fetchUSStockPrice(sym);
+						if (uRes?.price && uRes.price > 0) {
+							pick.priceDataSource = uRes.source;
+							pick.dataFreshness = "live";
+							return uRes.price;
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] US stock quote lookup failed", {
+							event: "PICK_UTILS_US_QUOTE_ERROR",
+							symbol: sym,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+				return null;
+			}
+			case "reits_invits": {
+				const queryTarget = pick.isin || pick.symbol;
+				if (batchMap && queryTarget) {
+					const cached = (pick.isin ? batchMap.get(pick.isin.toUpperCase()) : null) || (pick.symbol ? batchMap.get(pick.symbol.toUpperCase()) : null);
+					if (cached?.last_price && cached.last_price > 0) {
+						pick.priceDataSource = "Live Exchange Feed";
+						pick.dataFreshness = "live";
+						return cached.last_price;
+					}
+				}
+				if (upstoxMarketDataService.isReady() && !batchMap && queryTarget) {
+					try {
+						const uRes = await upstoxMarketDataService.getLTP(queryTarget, "NSE");
+						if (uRes.success && uRes.data?.last_price && uRes.data.last_price > 0) {
+							pick.priceDataSource = "Live Exchange Feed";
+							pick.dataFreshness = "live";
+							return uRes.data.last_price;
+						}
+					} catch (err) {
+						logger.debug("[PickUtils] REIT Upstox quote failed", {
+							event: "PICK_UTILS_REIT_UPSTOX_ERROR",
+							target: queryTarget,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+				const result = await db.execute(sql`
+          SELECT current_price FROM reits WHERE id::text = ${pick.instrumentId}
+          UNION ALL SELECT current_price FROM invits WHERE id::text = ${pick.instrumentId}
+          LIMIT 1
+        `);
+				const reitRow = (result as any).rows?.[0] || (result as any)[0];
+				const dbReitPrice = reitRow?.current_price ? Number.parseFloat(reitRow.current_price) : null;
+				if (dbReitPrice && dbReitPrice > 0) return dbReitPrice;
+				// DB stale — try Yahoo Finance with NSE suffix (REITs like INDIGRID, EMBASSY trade on NSE)
+				const reitSym = pick.symbol;
+				if (reitSym) {
+					try {
+						const yahooFinance = (await import("yahoo-finance2")).default;
+						const q = await (yahooFinance as any).quote(`${reitSym}.NS`).catch(() => null);
+						const yPrice = q?.regularMarketPrice;
+						if (yPrice && Number.isFinite(Number(yPrice)) && Number(yPrice) > 0) {
+							return Math.round(Number(yPrice) * 100) / 100;
+						}
+					} catch { /* Yahoo Finance unavailable */ }
+				}
+				return null;
+			}
+			case "sgb": {
+				// Priority 0: Authoritative Gold benchmark from Golden Pricing Engine (MCX & COMEX)
+				try {
+					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
+					if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 40000) {
+						pick.priceDataSource = "MCX India (Golden Engine)";
+						pick.dataFreshness = "live";
+						return Math.round((bench.gold.mcxPriceInr / 10) * 10) / 10;
+					}
+				} catch (err) {
+					logger.debug("[PickUtils] SGB golden benchmark lookup failed", {
+						event: "PICK_UTILS_SGB_GOLDEN_ERROR",
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+
+				let goldResult: any = null;
+				try {
+					goldResult = await db.execute(sql`
+            SELECT price AS current_price, last_updated FROM commodity_prices WHERE symbol = 'GOLD' ORDER BY last_updated DESC LIMIT 1
+          `);
+				} catch {
+					goldResult = { rows: [] };
+				}
+				const goldRow = (goldResult as any).rows?.[0] || (goldResult as any)[0];
+				if (goldRow?.current_price) {
+					const priceVal = Number.parseFloat(goldRow.current_price);
+					const ageHours = goldRow.last_updated
+						? (Date.now() - new Date(goldRow.last_updated).getTime()) / 3600000
+						: 999;
+					// Only use DB gold price if fresh (< 7 days) and in expected INR/gram range
+					if (priceVal > 4000 && ageHours < 168) return priceVal;
+				}
+				// DB stale — fetch gold from Yahoo Finance (GC=F + USDINR=X)
+				try {
+					const yahooFinance = (await import("yahoo-finance2")).default;
+					const [gcQ, usdInrQ] = await Promise.all([
+						(yahooFinance as any).quote("GC=F").catch(() => null),
+						(yahooFinance as any).quote("USDINR=X").catch(() => null),
+					]);
+					const goldUsd = gcQ?.regularMarketPrice;
+					const usdInr = usdInrQ?.regularMarketPrice ?? 83.5;
+					if (goldUsd && Number.isFinite(goldUsd) && goldUsd > 1000) {
+						return Math.round((goldUsd * usdInr / 31.1035) * 10) / 10;
+					}
+				} catch { /* Yahoo Finance unavailable */ }
+				return null;
+			}
+			case "derivatives": {
+				// For derivatives: return current option strategy value (premium * lotSize)
+				const derivSym = pick.symbol || pick.instrumentId;
+				if (!derivSym) return null;
+				try {
+					const km = typeof pick.keyMetrics === "string" ? JSON.parse(pick.keyMetrics) : (pick.keyMetrics || {});
+					const lotSize: number = Number(km.lotSize) || ({ NIFTY: 25, BANKNIFTY: 15, FINNIFTY: 40 } as Record<string, number>)[derivSym] || 50;
+
+					// If recommendation is brand new (Day 0), baseline to entry price unless market is actively moving with verified quotes
+					const isDay0 = (pick.daysHeld ?? 0) === 0;
+
+					const { derivativesService } = await import("../derivatives-service");
+					const chain = await (derivativesService as any).getOptionsChain(derivSym);
+
+					// If strategy has defined legs, price the exact portfolio of legs from options chain
+					if (Array.isArray(km.legs) && km.legs.length > 0 && chain?.options) {
+						let totalUnitValue = 0;
+						let allLegsFound = true;
+
+						for (const leg of km.legs) {
+							const list = String(leg.type).toUpperCase() === "CE" ? chain.options.calls : chain.options.puts;
+							const opt = list?.find((o: any) => o.strikePrice === leg.strikePrice);
+							if (opt?.lastPrice && opt.lastPrice > 0) {
+								const qty = Number(leg.quantity || 1);
+								// For credit / seller legs (SELL), cost to close is positive debit
+								// For buyer legs (BUY), value to close is recovery (credit)
+								if (String(leg.action).toUpperCase() === "SELL") {
+									totalUnitValue += opt.lastPrice * qty;
+								} else {
+									totalUnitValue -= opt.lastPrice * qty;
+								}
+							} else {
+								allLegsFound = false;
+								break;
+							}
+						}
+
+						if (allLegsFound && totalUnitValue > 0) {
+							return Math.round(totalUnitValue * lotSize * 100) / 100;
+						}
+					}
+
+					// Single leg or fallback strike lookup
+					const strikePrice: number = km.strikePrice;
+					const strategy: string = km.strategy || "Long Call";
+					const callOption = strikePrice && chain?.options?.calls?.find((c: any) => c.strikePrice === strikePrice);
+					const putOption = strikePrice && chain?.options?.puts?.find((p: any) => p.strikePrice === strikePrice);
+					const callPrice = callOption?.lastPrice || 0;
+					const putPrice = putOption?.lastPrice || 0;
+
+					let premiumNow = 0;
+					if (strategy.includes("Straddle") || strategy.includes("Strangle")) {
+						premiumNow = callPrice + putPrice;
+					} else if (strategy.toLowerCase().includes("put") || strategy.toLowerCase().includes("bear")) {
+						premiumNow = putPrice;
+					} else if (strategy.toLowerCase().includes("call") || strategy.toLowerCase().includes("bull")) {
+						premiumNow = callPrice;
+					}
+
+					if (premiumNow > 0) {
+						return Math.round(premiumNow * lotSize * 100) / 100;
+					}
+
+					// If option chain quotes are offline/incomplete:
+					// On Day 0, return recoPrice (entry price) so return is 0.00% without distortion.
+					// Never synthesize artificial spot * 0.0045 which creates phantom gains/losses.
+					if (isDay0 && pick.recoPrice) {
+						return Number.parseFloat(pick.recoPrice);
+					}
+					return null;
+				} catch { return null; }
+			}
+			case "fixed_deposits": {
+				// FDs don't have a market price — return the stored recoPrice (principal investment)
+				return pick.recoPrice ? Number.parseFloat(pick.recoPrice) : 100_000;
+			}
+			case "commodities": {
+				const commSym = (pick.symbol || "").toUpperCase();
+				try {
+					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
+					if (commSym === "GOLD" || commSym.includes("GOLD")) {
+						const mcxGold = bench?.gold?.mcxPriceInr;
+						if (mcxGold && mcxGold >= 40000 && mcxGold <= 250000) {
+							pick.priceDataSource = "MCX India (Golden Engine / Angel One)";
+							pick.dataFreshness = "live";
+							return mcxGold;
+						}
+					}
+					if (commSym === "SILVER" || commSym.includes("SILVER")) {
+						const mcxSilver = bench?.silver?.mcxPriceInr;
+						if (mcxSilver && mcxSilver >= 40000 && mcxSilver <= 300000) {
+							pick.priceDataSource = "MCX India (Golden Engine)";
+							pick.dataFreshness = "live";
+							return mcxSilver;
+						}
+					}
+					if (commSym === "CRUDEOIL" || commSym === "CRUDE_OIL" || commSym === "CRUDE") {
+						const mcxCrude = bench?.brentCrude?.mcxPriceInr;
+						if (mcxCrude && mcxCrude >= 2500 && mcxCrude <= 15000) {
+							pick.priceDataSource = "MCX India (Golden Engine)";
+							pick.dataFreshness = "live";
+							return mcxCrude;
+						}
+					}
+				} catch (err) {
+					logger.warn("[PickUtils] Commodity benchmark fetch failed", {
+						event: "PICK_UTILS_COMMODITY_ERROR",
+						symbol: commSym,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+				return null;
+			}
+			default:
+				return null;
+		}
+
+	} catch (err) {
+		logger.warn("[PickUtils] Live instrument price lookup failed", {
+			event: "PICK_UTILS_LIVE_PRICE_ERROR",
+			category: pick?.category,
+			symbol: pick?.symbol,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return null;
+	}
+}
+
+export async function enrichPicksWithDataSource(picks: any[]) {
+	const categoryLastUpdated: Record<string, string> = {};
+	const now = new Date();
+	const expiredPickIds: number[] = [];
+	const picksToUpdateInDb: {
+		id: number;
+		currentPrice: string;
+		returnPct: string;
+		daysHeld: number;
+		status: string;
+	}[] = [];
+
+	// ── PHASE 1 & 2 run in parallel: price enrichment + secondary metrics ─────
+	// Phase 1: live price fetch, 2s hard cap (reduced from 4s to avoid timer drift
+	//          under event loop saturation from 24 concurrent HTTP connections).
+	//          Only fetches price for categories that have market APIs.
+	// Phase 2: RSI/ROIC/screener DB lookups, 2s cap total
+	// Both run concurrently — total = max(2s, 2s) = 2s
+	const PRICE_TIMEOUT_MS     = 2000;
+	const SECONDARY_TIMEOUT_MS = 2000;
+
+	// Categories with market/NAV/catalog price resolution
+	const LIVE_PRICE_CATEGORIES = new Set([
+		"listed_stocks",
+		"global_stocks",
+		"mutual_funds",
+		"reits_invits",
+		"sgb",
+		"bonds",
+		"unlisted",
+		"etfs",
+		"derivatives",
+		"fixed_deposits",
+		"commodities",
+	]);
+
+	// ── Pre-Phase Pass: Canonical Name, Symbol & Instrument Sanitization ──
+	for (const pick of picks) {
+		const symUpper = pick.symbol?.toUpperCase();
+		const nameLower = (pick.instrumentName || "").toLowerCase();
+		const canonical = resolveCanonicalEquityIdentity({
+			isin: pick.isin,
+			symbol: pick.symbol,
+			name: pick.instrumentName,
+		});
+
+		// 1. Canonical corporate rename / symbol migration (e.g. GUJGASLTD -> GUJENERGY, SABTNL -> AQYLON / Aqylon Nexus Ltd)
+		if (canonical) {
+			const nameDiffers = pick.instrumentName !== canonical.name;
+			const symDiffers = pick.symbol?.toUpperCase() !== canonical.symbol;
+			const isinDiffers = Boolean(canonical.isin && pick.isin?.toUpperCase() !== canonical.isin.toUpperCase());
+			if (nameDiffers || symDiffers || isinDiffers) {
+				pick.instrumentName = canonical.name;
+				pick.symbol = canonical.symbol;
+				pick.isin = canonical.isin;
+				if (pick.id) {
+					db.execute(sql`
+						UPDATE daily_picks
+						SET instrument_name = ${canonical.name},
+						    symbol = ${canonical.symbol},
+						    isin = ${canonical.isin},
+						    updated_at = NOW()
+						WHERE id = ${pick.id}
+					`).catch((err) => logger.warn('[PickUtils] DB rename write-back failed', { error: String(err) }));
+				}
+			}
+		}
+
+		// 2. Granules ISIN and contaminated price sanitization (dynamic Golden Pricing resolution)
+		if (symUpper === "GRANULES") {
+			if (pick.isin !== "INE101D01020") {
+				pick.isin = "INE101D01020";
+				if (pick.id) {
+					db.execute(sql`
+						UPDATE daily_picks
+						SET isin = 'INE101D01020', updated_at = NOW()
+						WHERE id = ${pick.id}
+					`).catch((err) => logger.warn('[PickUtils] DB write-back failed', { error: String(err) }));
+				}
+			}
+			const curP = Number(pick.currentPrice);
+			if (curP > 2000) {
+				try {
+					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+					const gpRes = await goldenPricingEngine.getAuthoritativePrice({
+						isin: "INE101D01020",
+						symbol: "GRANULES",
+						assetClass: "equity",
+					});
+					const resolved = gpRes?.price && gpRes.price > 0 && gpRes.price <= 2000 ? gpRes.price : null;
+					if (resolved) {
+						pick.currentPrice = resolved;
+						if (Number(pick.recoPrice) > 2000) {
+							pick.recoPrice = resolved.toFixed(4);
+							pick.targetPrice = (resolved * 1.1).toFixed(4);
+							pick.stoplossPrice = (resolved * 0.95).toFixed(4);
+							pick.returnPct = "0.00";
+							pick.status = "live";
+						}
+						if (pick.id) {
+							db.execute(sql`
+								UPDATE daily_picks
+								SET current_price = ${resolved.toFixed(4)},
+								    reco_price = CASE WHEN reco_price > 2000 THEN ${resolved.toFixed(4)} ELSE reco_price END,
+								    target_price = CASE WHEN target_price > 2000 THEN ${(resolved * 1.1).toFixed(4)} ELSE target_price END,
+								    stoploss_price = CASE WHEN stoploss_price > 2000 THEN ${(resolved * 0.95).toFixed(4)} ELSE stoploss_price END,
+								    status = 'live',
+								    updated_at = NOW()
+								WHERE id = ${pick.id}
+							`).catch((err) => logger.warn('[PickUtils] DB write-back failed', { error: String(err) }));
+						}
+					}
+				} catch (err) {
+					logger.warn("[PickUtils] Dynamic Granules outlier repair failed", {
+						event: "PICK_UTILS_GRANULES_REPAIR_ERROR",
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+			}
+		}
+
+		// 3. Bond Name Disambiguation: Prevent corporate bond clean prices from appearing as equity stock calls
+		if (pick.category === "bonds" && pick.instrumentName) {
+			const name = pick.instrumentName.trim();
+			const hasDebtTag = /\b(NCD|Bond|Bonds|G-Sec|SDL|GS|Debenture)\b/i.test(name);
+			if (!hasDebtTag) {
+				const disambiguated = `${name} Corporate Bond (NCD)`;
+				pick.instrumentName = disambiguated;
+				if (pick.id) {
+					db.execute(sql`
+						UPDATE daily_picks
+						SET instrument_name = ${disambiguated}, updated_at = NOW()
+						WHERE id = ${pick.id}
+					`).catch((err) => logger.warn('[PickUtils] DB Bond disambiguation failed', { error: String(err) }));
+				}
+			}
+		}
+
+		// 4. Commodity Unit-Mismatch & Extreme Outlier Repair (resolves authoritative MCX Gold dynamically — no hardcoded static spot)
+		if (pick.category === "commodities" && (symUpper === "GOLD" || nameLower.includes("gold"))) {
+			const curP = Number(pick.currentPrice || 0);
+			const recoP = Number(pick.recoPrice || 0);
+			const hasUnitMismatchOrOutlier =
+				(recoP > 0 && recoP < 40000) ||
+				(curP > 0 && (curP < 40000 || curP > 250000));
+
+			if (hasUnitMismatchOrOutlier) {
+				try {
+					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
+					const authoritativeGold = bench?.gold?.mcxPriceInr;
+					if (authoritativeGold && authoritativeGold >= 40000 && authoritativeGold <= 250000) {
+						if (recoP > 0 && recoP < 40000) {
+							pick.recoPrice = authoritativeGold;
+							pick.currentPrice = authoritativeGold;
+							pick.targetPrice = Number((authoritativeGold * 1.05).toFixed(2));
+							pick.stoplossPrice = (authoritativeGold * 0.975).toFixed(2);
+							pick.returnPct = 0.00;
+							pick.status = "live";
+							if (pick.id) {
+								db.execute(sql`
+									UPDATE daily_picks
+									SET reco_price = ${authoritativeGold.toFixed(4)},
+									    current_price = ${authoritativeGold.toFixed(4)},
+									    target_price = ${(authoritativeGold * 1.05).toFixed(4)},
+									    stoploss_price = ${(authoritativeGold * 0.975).toFixed(4)},
+									    return_pct = '0.00',
+									    status = 'live',
+									    updated_at = NOW()
+									WHERE id = ${pick.id}
+								`).catch((err) => logger.warn('[PickUtils] DB Gold recalibration failed', { error: String(err) }));
+							}
+						} else {
+							pick.currentPrice = authoritativeGold;
+							pick.returnPct = recoP > 0 ? Number((((authoritativeGold - recoP) / recoP) * 100).toFixed(2)) : 0;
+							if (pick.status === "target_hit" && authoritativeGold < Number(pick.targetPrice)) {
+								pick.status = "live";
+								pick.stoplossPrice = (recoP * 0.975).toFixed(2);
+							}
+							if (pick.id) {
+								const slToSave = pick.stoplossPrice
+									? String(pick.stoplossPrice)
+									: (recoP > 0 ? (recoP * 0.975).toFixed(4) : (authoritativeGold * 0.975).toFixed(4));
+								db.execute(sql`
+									UPDATE daily_picks
+									SET current_price = ${authoritativeGold.toFixed(4)},
+									    return_pct = ${pick.returnPct.toString()},
+									    status = ${pick.status},
+									    stoploss_price = ${slToSave},
+									    updated_at = NOW()
+									WHERE id = ${pick.id}
+								`).catch((err) => logger.warn('[PickUtils] DB Gold outlier clamp failed', { error: String(err) }));
+							}
+						}
+					}
+				} catch (err) {
+					logger.warn("[PickUtils] Dynamic Gold outlier repair failed", {
+						event: "PICK_UTILS_GOLD_REPAIR_ERROR",
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
+			}
+		}
+	}
+
+	// Pre-batch Upstox Live quotes for all equity/etf/reit picks in a single call (sub-100ms, avoids 429)
+	let upstoxBatchMap = new Map<string, any>();
+	if (upstoxMarketDataService.isReady()) {
+		const upstoxSymbols = picks
+			.filter((p) => p.category === "listed_stocks" || p.category === "etfs" || p.category === "reits_invits")
+			.map((p) => {
+				const symUpper = p.symbol?.toUpperCase();
+				if (symUpper === "GRANULES") return "INE101D01020";
+				const canonical = resolveCanonicalEquityIdentity({ isin: p.isin, symbol: p.symbol, name: p.instrumentName });
+				if (canonical) return canonical.isin;
+				return p.isin || p.symbol;
+			})
+			.filter(Boolean);
+		if (upstoxSymbols.length > 0) {
+			try {
+				const bRes = await upstoxMarketDataService.getBatchQuotes(upstoxSymbols, "NSE");
+				if (bRes.success && bRes.data) {
+					upstoxBatchMap = bRes.data;
+				}
+			} catch (err) {
+				logger.warn("[PickEnrich] Upstox batch pre-fetch warning:", { error: String(err) });
+			}
+		}
+	}
+
+	await Promise.all([
+	// ── Phase 1: live price fetch (2s cap per pick, market categories only) ──────
+	Promise.all(
+		picks.map(async (pick) => {
+			// Expiry check (respects intraday & derivative 15:30 IST market close)
+			if (pick.status === "live" && pick.expiryDate) {
+				if (isPickExpired(pick.expiryDate, pick.timeHorizon, pick.category)) {
+					pick.status = "expired";
+					if (pick.id) expiredPickIds.push(pick.id);
+				}
+			}
+
+			// Days held
+			if (pick.recoDate) {
+				pick.daysHeld = Math.floor(
+					(now.getTime() - new Date(pick.recoDate).getTime()) /
+						(1000 * 60 * 60 * 24),
+				);
+			}
+
+			// Live price fetch — only for market categories with real-time APIs
+			if ((pick.instrumentId || pick.symbol || pick.isin) && LIVE_PRICE_CATEGORIES.has(pick.category)) {
+				try {
+					const freshPrice = await Promise.race([
+						getLiveInstrumentPrice(pick, upstoxBatchMap),
+						new Promise<null>((resolve) =>
+							setTimeout(() => resolve(null), PRICE_TIMEOUT_MS),
+						),
+					]);
+					if (freshPrice !== null && freshPrice > 0) {
+						if (pick.symbol?.toUpperCase() === "GRANULES" && freshPrice > 2000) {
+							logger.warn(`[PickEnrich] Rejected outlier quote ₹${freshPrice} for GRANULES`);
+						} else {
+							pick.currentPrice = freshPrice;
+							pick.lastPriceUpdate = now.toISOString();
+
+							const recoPrice = pick.recoPrice ? Number.parseFloat(pick.recoPrice) : 0;
+							const targetPrice = pick.targetPrice ? Number.parseFloat(pick.targetPrice) : 0;
+							const stoplossPrice = pick.stoplossPrice ? Number.parseFloat(pick.stoplossPrice) : 0;
+							const isCreditStrategy = (pick.keyMetrics as any)?.isCreditStrategy === true ||
+								(pick.category === "derivatives" && targetPrice < recoPrice && recoPrice > 0);
+
+							if (recoPrice > 0) {
+								if ((pick.daysHeld ?? 0) === 0 && Math.abs(freshPrice - recoPrice) < 0.01) {
+									pick.returnPct = 0;
+								} else {
+									pick.returnPct = Number.parseFloat(
+										isCreditStrategy
+											? (((recoPrice - freshPrice) / recoPrice) * 100).toFixed(2)
+											: (((freshPrice - recoPrice) / recoPrice) * 100).toFixed(2),
+									);
+								}
+							}
+
+							let newStatus = pick.status || "live";
+							if (pick.status === "live") {
+								if (isCreditStrategy) {
+									if (targetPrice > 0 && freshPrice <= targetPrice) newStatus = "target_hit";
+									else if (stoplossPrice > 0 && freshPrice >= stoplossPrice) newStatus = "stoploss_hit";
+								} else {
+									if (targetPrice > 0 && freshPrice >= targetPrice) newStatus = "target_hit";
+									else if (stoplossPrice > 0 && freshPrice <= stoplossPrice) newStatus = "stoploss_hit";
+								}
+							}
+							if (newStatus !== pick.status) pick.status = newStatus;
+
+							if (pick.id) {
+								picksToUpdateInDb.push({
+									id: pick.id,
+									currentPrice: freshPrice.toString(),
+									returnPct: pick.returnPct?.toString() ?? "0",
+									daysHeld: pick.daysHeld ?? 0,
+									status: pick.status,
+								});
+							}
+						}
+					}
+				} catch { /* price fetch failed — skip, show last known price */ }
+			}
+		}),
+	),
+
+	// ── Phase 2 (parallel with Phase 1): RSI, ROIC, screener metrics ──────────
+	Promise.race([
+		Promise.all(
+			picks.map(async (pick) => {
+				// ── Data source metadata (sync — no I/O) ──────────────────────
+				const source = DATA_SOURCES[pick.category];
+				if (!pick.priceDataSource || pick.priceDataSource === "Unknown") {
+					pick.priceDataSource = source?.name || "Unknown";
+				}
+				if (!pick.priceDataType || pick.priceDataType === "Unknown") {
+					pick.priceDataType = source?.type || "Unknown";
+				}
+				if (!pick.priceRefreshInterval || pick.priceRefreshInterval === "Unknown") {
+					pick.priceRefreshInterval = source?.refreshInterval || "Unknown";
+				}
+
+				if (!pick.lastPriceUpdate && (pick.updatedAt || pick.statusUpdatedAt)) {
+					const updatedAt =
+						pick.statusUpdatedAt || pick.updatedAt;
+					pick.lastPriceUpdate = updatedAt;
+					const cat = pick.category;
+					if (
+						!categoryLastUpdated[cat] ||
+						new Date(updatedAt) > new Date(categoryLastUpdated[cat])
+					) {
+						categoryLastUpdated[cat] = updatedAt;
+					}
+				}
+
+				if (!pick.dataFreshness || pick.dataFreshness === "unknown") {
+					const ageHours = pick.lastPriceUpdate
+						? (Date.now() - new Date(pick.lastPriceUpdate).getTime()) / (1000 * 60 * 60)
+						: null;
+					pick.dataFreshness =
+						ageHours === null ? "unknown"
+						: ageHours < 1    ? "live"
+						: ageHours < 6    ? "recent"
+						: ageHours < 24   ? "delayed"
+						:                   "stale";
+				}
+
+				if (pick.category !== "listed_stocks" || !pick.symbol) return;
+				const km = typeof pick.keyMetrics === "string"
+					? JSON.parse(pick.keyMetrics)
+					: (pick.keyMetrics ? { ...pick.keyMetrics } : {});
+				const needsRsi = km.rsi == null;
+				const needsRoic = km.roic == null;
+				const needsBeta = km.beta == null;
+				const needsSharpe = km.sharpe == null;
+				const needsReturn = km.returns1y == null;
+				const needsAllocation = km.suggestedAllocation == null;
+				const needsBroadSector = km.broadSector == null;
+
+				if (needsAllocation) {
+					km.suggestedAllocation = calculateSuggestedAllocation(
+						pick.category,
+						pick.riskLevel || "medium",
+						pick.confidenceScore || 70,
+						km,
+					);
+				}
+
+				let metricsUpdated = false;
+				try {
+					// ── Broad Sector Backfill ──
+					if (needsBroadSector) {
+						const lsRow = await db.execute(sql`
+							SELECT sector, broad_sector, industry
+							FROM listed_stocks
+							WHERE symbol = ${pick.symbol} OR symbol = ${pick.symbol.toUpperCase()}
+							LIMIT 1
+						`).catch(() => ({ rows: [] }));
+						const row = (lsRow as any).rows?.[0];
+						const rawSector = row?.broad_sector || row?.sector || row?.industry;
+						if (rawSector) {
+							const mappedBs = mapToBroadSector(rawSector);
+							const bsMeta = BROAD_SECTORS.find((b) => b.id === mappedBs);
+							km.broadSector = mappedBs;
+							if (bsMeta) {
+								km.broadSectorLabel = bsMeta.label;
+								km.broadSectorIcon = bsMeta.icon;
+								km.broadSectorColor = bsMeta.color;
+							}
+							if (!km.sector && row?.sector) km.sector = row.sector;
+							metricsUpdated = true;
+						}
+					}
+					// ── ROIC ──
+					if (needsRoic) {
+						const screenerRoic = await db.execute(
+							sql`SELECT roic FROM screener_key_metrics WHERE symbol = ${pick.symbol.toUpperCase()} AND roic IS NOT NULL ORDER BY date DESC LIMIT 1`,
+						).catch(() => ({ rows: [] }));
+						const skRow = (screenerRoic as any).rows?.[0];
+						if (skRow?.roic != null) {
+							km.roic = Number.parseFloat(skRow.roic);
+							metricsUpdated = true;
+						} else {
+							const stockRow = await db.execute(
+								sql`SELECT roce FROM listed_stocks WHERE symbol = ${pick.symbol} AND roce IS NOT NULL LIMIT 1`,
+							).catch(() => ({ rows: [] }));
+							const row = (stockRow as any).rows?.[0];
+							if (row?.roce != null) { km.roic = Number.parseFloat(row.roce); metricsUpdated = true; }
+						}
+					}
+					// ── RSI ──
+					if (needsRsi) {
+						const screenerRsi = await db.execute(
+							sql`SELECT rsi_14 FROM screener_technical_indicators WHERE symbol = ${pick.symbol.toUpperCase()} AND rsi_14 IS NOT NULL ORDER BY date DESC LIMIT 1`,
+						).catch(() => ({ rows: [] }));
+						const srRow = (screenerRsi as any).rows?.[0];
+						if (srRow?.rsi_14 != null) {
+							km.rsi = Math.round(Number.parseFloat(srRow.rsi_14) * 100) / 100;
+							metricsUpdated = true;
+						} else {
+							const cutoff = new Date();
+							cutoff.setDate(cutoff.getDate() - 35);
+							const gpRows = await db.execute(sql`
+								SELECT price FROM golden_prices
+								WHERE symbol = ${pick.symbol}
+								  AND price_date >= ${cutoff.toISOString().split("T")[0]}
+								ORDER BY price_date ASC
+								LIMIT 40
+							`).catch(() => ({ rows: [] }));
+							const closes = ((gpRows as any).rows || [])
+								.map((r: any) => Number.parseFloat(r.price))
+								.filter((n: number) => Number.isFinite(n));
+							if (closes.length >= 15) {
+								let gains = 0, losses = 0;
+								for (let i = closes.length - 14; i < closes.length; i++) {
+									const diff = closes[i] - closes[i - 1];
+									if (diff > 0) gains += diff; else losses += Math.abs(diff);
+								}
+								km.rsi = losses === 0 ? 100 : Math.round((100 - 100 / (1 + gains / 14 / (losses / 14))) * 100) / 100;
+								metricsUpdated = true;
+							}
+							// Yahoo Finance fallback skipped — too slow. DB data preferred.
+						}
+					}
+					// ── Beta / Sharpe / Returns (screener_derived_metrics) ──
+					if (needsBeta || needsSharpe || needsReturn) {
+						const dmRow = await db.execute(sql`
+							SELECT return_1y, return_3y, beta, sharpe_ratio_1y, max_drawdown_1y, volatility_30d
+							FROM screener_derived_metrics
+							WHERE symbol = ${pick.symbol.toUpperCase()}
+							LIMIT 1
+						`).catch(() => ({ rows: [] }));
+						const r = (dmRow as any).rows?.[0];
+						if (r) {
+							if (needsReturn && r.return_1y != null) { km.returns1y = Math.round(Number(r.return_1y) * 10000) / 10000; metricsUpdated = true; }
+							if (r.return_3y != null && km.returns3y == null) { km.returns3y = Math.round(Number(r.return_3y) * 10000) / 10000; metricsUpdated = true; }
+							if (needsBeta && r.beta != null) { km.beta = Math.round(Number(r.beta) * 10000) / 10000; metricsUpdated = true; }
+							if (needsSharpe && r.sharpe_ratio_1y != null) { km.sharpe = Math.round(Number(r.sharpe_ratio_1y) * 10000) / 10000; metricsUpdated = true; }
+							if (r.max_drawdown_1y != null && km.maxDrawdown == null) { km.maxDrawdown = Math.round(Number(r.max_drawdown_1y) * 10000) / 10000; metricsUpdated = true; }
+						}
+					}
+					pick.keyMetrics = km;
+					if (metricsUpdated && pick.id) {
+						db.update(dailyPicks).set({ keyMetrics: km, updatedAt: new Date() }).where(eq(dailyPicks.id, pick.id)).catch((err) => logger.warn('[PickUtils] DB write-back failed', { error: String(err) }));
+					}
+				} catch (err) {
+					logger.warn(`[PickEnrich] Secondary enrichment failed for ${pick.symbol}:`, { error: String(err) });
+				}
+			}),
+		),
+		new Promise<void>((resolve) => setTimeout(resolve, SECONDARY_TIMEOUT_MS)),
+	]),
+	]); // ← closes outer Promise.all([ Phase1, Phase2 ]) — both run concurrently
+
+	if (expiredPickIds.length > 0) {
+		try {
+			// Use Drizzle's update method instead of raw SQL to avoid ANY() error
+			await db
+				.update(dailyPicks)
+				.set({ status: "expired", updatedAt: new Date() })
+				.where(
+					and(
+						inArray(dailyPicks.id, expiredPickIds),
+						eq(dailyPicks.status, "live" as any),
+					),
+				);
+		} catch (err) {
+			logger.warn("[PickOfDay] Failed to auto-expire picks in DB:",
+				{ error: err instanceof Error ? err.message : String(err) });
+		}
+	}
+
+	if (picksToUpdateInDb.length > 0) {
+		// Fire-and-forget price sync — log failures instead of silently swallowing
+		Promise.all(
+			picksToUpdateInDb.map((u) =>
+				db
+					.update(dailyPicks)
+					.set({
+						currentPrice: u.currentPrice,
+						returnPct: u.returnPct,
+						daysHeld: u.daysHeld,
+						status: u.status as any,
+						updatedAt: new Date(),
+					})
+					.where(eq(dailyPicks.id, u.id))
+					.catch((err) =>
+						logger.warn(
+							`[PickEnrich] DB price update failed for pick ${u.id}:`,
+							err,
+						),
+					),
+			),
+		).catch((err) =>
+			logger.error("[PickEnrich] Batch price update error:", err),
+		);
+	}
+
+	// Live LTP powered by Upstox (currentPrice) and returnPct for every instrument across all categories
+	for (const pick of picks) {
+		let cur = Number.parseFloat(pick.currentPrice);
+		let reco = Number.parseFloat(pick.recoPrice);
+
+		// Outlier guard for Granules (prevent Grasim contamination without hardcoded fallback price)
+		if (pick.symbol?.toUpperCase() === "GRANULES" && cur > 2000) {
+			cur = Number.isFinite(reco) && reco > 0 && reco <= 2000 ? reco : NaN;
+			pick.currentPrice = Number.isFinite(cur) ? cur : undefined;
+			pick.returnPct = 0;
+		}
+
+		if (Number.isFinite(cur) && cur > 0) {
+			pick.currentPrice = cur;
+			const isCredit = (pick.keyMetrics as any)?.isCreditStrategy === true ||
+				(pick.category === "derivatives" && Number(pick.targetPrice) < reco && reco > 0);
+			if ((pick.returnPct == null || Number.isNaN(Number(pick.returnPct))) && Number.isFinite(reco) && reco > 0) {
+				if ((pick.daysHeld ?? 0) === 0 && Math.abs(cur - reco) < 0.01) {
+					pick.returnPct = 0;
+				} else {
+					pick.returnPct = Number.parseFloat(
+						isCredit
+							? (((reco - cur) / reco) * 100).toFixed(2)
+							: (((cur - reco) / reco) * 100).toFixed(2),
+					);
+				}
+			}
+			if (!pick.priceDataSource) {
+				pick.priceDataSource = "Live Exchange Feed";
+				pick.dataFreshness = "live";
+			}
+		} else if (Number.isFinite(reco) && reco > 0) {
+			// Fallback: When real-time market quote is offline or instrument is unquoted/at reco
+			pick.currentPrice = reco;
+			if (pick.returnPct == null || Number.isNaN(Number(pick.returnPct))) {
+				pick.returnPct = 0;
+			}
+			pick.isLtpFallback = true;
+			if (!pick.priceDataSource) {
+				pick.priceDataSource = "Exchange Reference";
+				pick.dataFreshness = "recent";
+			}
+		}
+	}
+
+	return { picks, categoryLastUpdated };
+}

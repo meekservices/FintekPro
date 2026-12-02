@@ -12,6 +12,7 @@ import {
 } from "./tax-regime-config";
 import { stockIntersectionAnalysisService } from "./stock-intersection-analysis-service";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 export interface HarvestableLot {
 	lotId: string;
@@ -218,6 +219,19 @@ export class TaxLossHarvestingScanner {
 			}),
 		);
 
+		const calcTimestamp = new Date().toISOString();
+		telemetryBus.report({
+			engineId: "tax-loss-harvesting",
+			engineName: "Tax-Loss Harvesting Engine",
+			category: "Portfolio",
+			reportedAt: calcTimestamp,
+			latencyMs: Date.now() - startTime,
+			qualityScore: 95,
+			itemsProcessed: candidateLots.length,
+			errorCount: 0,
+			meta: { portfolioId, totalPotentialTaxSavings },
+		});
+
 		return {
 			portfolioId,
 			totalPortfolioValue: Math.round(totalPortfolioValue * 100) / 100,
@@ -241,7 +255,7 @@ export class TaxLossHarvestingScanner {
 				formulaApplied: "Tax Savings = Unrealized Loss × Applicable Asset Tax Rate × (1 + 0.04 Cess)",
 			},
 			engineVersion: "FASP-AI-v1.0",
-			calculationTimestamp: new Date().toISOString(),
+			calculationTimestamp: calcTimestamp,
 			disclaimer: "Tax-loss harvesting suggestions are for decision support only. Final execution requires investor authorization and review with a qualified Chartered Accountant (CA).",
 		};
 	}

@@ -5,25 +5,7 @@ import {
 	pickOfTheDayService,
 	PickCategory,
 } from "../services/pick-of-the-day-service";
-import { db } from "../db";
-import {
-	dailyPicks,
-	listedStocks,
-	mutualFunds,
-	bondCatalog,
-	unlistedCompanies,
-	globalInstruments,
-	instrumentMaster,
-	sgbPrimaryIssues,
-	pickWatchlist,
-	pickPriceAlerts,
-	investmentProposals,
-	investmentProposalItems,
-	userNotifications,
-	commodities,
-} from "@shared/schema";
-import { eq, like, or, sql, desc, and, count } from "drizzle-orm";
-import nodemailer from "nodemailer";
+import { pickOperationsService } from "../services/picks/pick-operations-service";
 import { z } from "zod";
 import { requireAuth, requireAdmin } from "../middleware/roleMiddleware";
 import {
@@ -73,244 +55,10 @@ const router = Router();
 router.get("/search/products", requireAuth, async (req, res) => {
 	try {
 		const { q, category } = req.query;
-		const searchTerm = `%${q}%`;
-		const results: any[] = [];
-
-		switch (category) {
-			case "listed_stocks": {
-				const stockResults = await db
-					.select({
-						id: listedStocks.id,
-						name: listedStocks.companyName,
-						symbol: listedStocks.symbol,
-						isin: listedStocks.isin,
-						price: listedStocks.currentPrice,
-						sector: listedStocks.sector,
-					})
-					.from(listedStocks)
-					.where(
-						or(
-							sql`${listedStocks.companyName} ILIKE ${searchTerm}`,
-							sql`${listedStocks.symbol} ILIKE ${searchTerm}`,
-							sql`${listedStocks.isin} ILIKE ${searchTerm}`,
-						),
-					)
-					.limit(20);
-				results.push(
-					...stockResults.map((s) => ({ ...s, type: "listed_stocks" })),
-				);
-				break;
-			}
-
-			case "mutual_funds": {
-				const mfResults = await db
-					.select({
-						id: mutualFunds.schemeCode,
-						name: mutualFunds.schemeName,
-						symbol: mutualFunds.schemeCode,
-						price: mutualFunds.nav,
-						fundHouse: mutualFunds.fundHouse,
-					})
-					.from(mutualFunds)
-					.where(sql`${mutualFunds.schemeName} ILIKE ${searchTerm}`)
-					.limit(20);
-				results.push(...mfResults.map((m) => ({ ...m, type: "mutual_funds" })));
-				break;
-			}
-
-			case "bonds": {
-				const bondResults = await db
-					.select({
-						id: bondCatalog.id,
-						name: bondCatalog.name,
-						isin: bondCatalog.isin,
-						price: bondCatalog.cleanPrice,
-						issuer: bondCatalog.issuerName,
-						couponRate: bondCatalog.couponRate,
-					})
-					.from(bondCatalog)
-					.where(
-						or(
-							sql`${bondCatalog.name} ILIKE ${searchTerm}`,
-							sql`${bondCatalog.isin} ILIKE ${searchTerm}`,
-							sql`${bondCatalog.issuerName} ILIKE ${searchTerm}`,
-						),
-					)
-					.limit(20);
-				results.push(...bondResults.map((b) => ({ ...b, type: "bonds" })));
-				break;
-			}
-
-			case "global_stocks": {
-				const globalResults = await db
-					.select({
-						id: globalInstruments.id,
-						name: globalInstruments.name,
-						symbol: globalInstruments.symbol,
-						price: globalInstruments.lastPrice,
-						exchange: globalInstruments.exchange,
-						market: globalInstruments.market,
-					})
-					.from(globalInstruments)
-					.where(
-						or(
-							sql`${globalInstruments.name} ILIKE ${searchTerm}`,
-							sql`${globalInstruments.symbol} ILIKE ${searchTerm}`,
-						),
-					)
-					.limit(20);
-				results.push(
-					...globalResults.map((g) => ({ ...g, type: "global_stocks" })),
-				);
-				break;
-			}
-
-			case "etfs": {
-				const etfResults = await db
-					.select({
-						id: instrumentMaster.id,
-						name: instrumentMaster.name,
-						symbol: instrumentMaster.symbol,
-						isin: instrumentMaster.isin,
-						price: instrumentMaster.lastPrice,
-						issuer: instrumentMaster.issuer,
-					})
-					.from(instrumentMaster)
-					.where(
-						and(
-							eq(instrumentMaster.category, "ETF"),
-							or(
-								sql`${instrumentMaster.name} ILIKE ${searchTerm}`,
-								sql`${instrumentMaster.symbol} ILIKE ${searchTerm}`,
-							),
-						),
-					)
-					.limit(20);
-				results.push(...etfResults.map((e) => ({ ...e, type: "etfs" })));
-				break;
-			}
-
-			case "sgb": {
-				const sgbResults = await db
-					.select({
-						id: sgbPrimaryIssues.id,
-						name: sgbPrimaryIssues.seriesName,
-						maturityDate: sgbPrimaryIssues.maturityDate,
-					})
-					.from(sgbPrimaryIssues)
-					.where(sql`${sgbPrimaryIssues.seriesName} ILIKE ${searchTerm}`)
-					.limit(20);
-				results.push(...sgbResults.map((s) => ({ ...s, type: "sgb" })));
-				break;
-			}
-
-			case "unlisted": {
-				const unlistedResults = await db
-					.select({
-						id: unlistedCompanies.id,
-						name: unlistedCompanies.name,
-						isin: unlistedCompanies.isin,
-						price: unlistedCompanies.publishedBuyPrice,
-						sector: unlistedCompanies.sector,
-					})
-					.from(unlistedCompanies)
-					.where(
-						or(
-							sql`${unlistedCompanies.name} ILIKE ${searchTerm}`,
-							sql`${unlistedCompanies.isin} ILIKE ${searchTerm}`,
-						),
-					)
-					.limit(20);
-				results.push(
-					...unlistedResults.map((u) => ({ ...u, type: "unlisted" })),
-				);
-				break;
-			}
-
-			case "reits_invits": {
-				const reitResults = await db
-					.select({
-						id: instrumentMaster.id,
-						name: instrumentMaster.name,
-						symbol: instrumentMaster.symbol,
-						isin: instrumentMaster.isin,
-						price: instrumentMaster.lastPrice,
-						issuer: instrumentMaster.issuer,
-					})
-					.from(instrumentMaster)
-					.where(
-						and(
-							or(
-								eq(instrumentMaster.category, "REIT"),
-								eq(instrumentMaster.category, "InvIT"),
-								sql`LOWER(${instrumentMaster.assetClass}) LIKE '%reit%'`,
-								sql`LOWER(${instrumentMaster.assetClass}) LIKE '%invit%'`,
-							),
-							or(
-								sql`${instrumentMaster.name} ILIKE ${searchTerm}`,
-								sql`${instrumentMaster.symbol} ILIKE ${searchTerm}`,
-							),
-						),
-					)
-					.limit(20);
-				results.push(
-					...reitResults.map((r) => ({ ...r, type: "reits_invits" })),
-				);
-				break;
-			}
-
-			case "fixed_deposits": {
-				const fdResults = await db
-					.select({
-						id: instrumentMaster.id,
-						name: instrumentMaster.name,
-						symbol: instrumentMaster.symbol,
-						issuer: instrumentMaster.issuer,
-					})
-					.from(instrumentMaster)
-					.where(
-						and(
-							or(
-								eq(instrumentMaster.category, "FD"),
-								eq(instrumentMaster.assetClass, "fixed_deposit"),
-								sql`LOWER(${instrumentMaster.category}) = 'fixed deposit'`,
-							),
-							or(
-								sql`${instrumentMaster.name} ILIKE ${searchTerm}`,
-								sql`${instrumentMaster.issuer} ILIKE ${searchTerm}`,
-							),
-						),
-					)
-					.limit(20);
-				results.push(
-					...fdResults.map((f) => ({ ...f, type: "fixed_deposits" })),
-				);
-				break;
-			}
-
-			case "commodities": {
-				const commodityResults = await db
-					.select({
-						id: commodities.id,
-						name: commodities.name,
-						symbol: commodities.symbol,
-						price: commodities.currentPrice,
-						category: commodities.commodityType,
-					})
-					.from(commodities)
-					.where(
-						or(
-							sql`${commodities.name} ILIKE ${searchTerm}`,
-							sql`${commodities.symbol} ILIKE ${searchTerm}`,
-						),
-					)
-					.limit(20);
-				results.push(
-					...commodityResults.map((c) => ({ ...c, type: "commodities" })),
-				);
-				break;
-			}
-		}
+		const results = await pickOperationsService.searchProducts(
+			String(category || ""),
+			String(q || ""),
+		);
 
 		res.json({ success: true, results });
 	} catch (error) {
@@ -329,21 +77,7 @@ router.get("/watchlist", requireAuth, async (req, res) => {
 	try {
 		const userId = (req as any).user.id;
 
-		const watchlistItems = await db
-			.select({
-				watchlistId: pickWatchlist.id,
-				pickId: pickWatchlist.pickId,
-				addedAt: pickWatchlist.addedAt,
-				notes: pickWatchlist.notes,
-				priceAlertEnabled: pickWatchlist.priceAlertEnabled,
-				alertThreshold: pickWatchlist.alertThreshold,
-				alertType: pickWatchlist.alertType,
-				pick: dailyPicks,
-			})
-			.from(pickWatchlist)
-			.innerJoin(dailyPicks, eq(pickWatchlist.pickId, dailyPicks.id))
-			.where(eq(pickWatchlist.userId, userId))
-			.orderBy(desc(pickWatchlist.addedAt));
+		const watchlistItems = await pickOperationsService.getUserWatchlist(userId);
 
 		res.json({ success: true, watchlist: watchlistItems });
 	} catch (error) {
@@ -368,43 +102,18 @@ router.post("/watchlist/add", requireAuth, async (req, res) => {
 		}
 
 		const userId = (req as any).user.id;
-		const { pickId, notes, priceAlertEnabled, alertThreshold, alertType } =
-			parseResult.data;
+		const outcome = await pickOperationsService.addToWatchlist(userId, parseResult.data);
 
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId));
-		if (!pick) {
+		if (outcome.status === "not_found") {
 			return res.status(404).json({ success: false, error: "Pick not found" });
 		}
-
-		const existing = await db
-			.select()
-			.from(pickWatchlist)
-			.where(
-				and(eq(pickWatchlist.userId, userId), eq(pickWatchlist.pickId, pickId)),
-			);
-
-		if (existing.length > 0) {
+		if (outcome.status === "duplicate") {
 			return res
 				.status(400)
 				.json({ success: false, error: "Pick already in watchlist" });
 		}
 
-		const [item] = await db
-			.insert(pickWatchlist)
-			.values({
-				userId,
-				pickId,
-				notes,
-				priceAlertEnabled: priceAlertEnabled || false,
-				alertThreshold: alertThreshold?.toString(),
-				alertType,
-			})
-			.returning();
-
-		res.json({ success: true, watchlistItem: item });
+		res.json({ success: true, watchlistItem: outcome.item });
 	} catch (error) {
 		console.error("[API] Error adding to watchlist:", error);
 		res
@@ -422,14 +131,9 @@ router.delete("/watchlist/:pickId", requireAuth, async (req, res) => {
 			return res.status(400).json({ success: false, error: "Invalid pick ID" });
 		}
 
-		const deleted = await db
-			.delete(pickWatchlist)
-			.where(
-				and(eq(pickWatchlist.userId, userId), eq(pickWatchlist.pickId, pickId)),
-			)
-			.returning();
+		const removed = await pickOperationsService.removeFromWatchlist(userId, pickId);
 
-		if (deleted.length === 0) {
+		if (!removed) {
 			return res
 				.status(404)
 				.json({ success: false, error: "Pick not found in watchlist" });
@@ -464,19 +168,11 @@ router.patch("/watchlist/:pickId/alert", requireAuth, async (req, res) => {
 				});
 		}
 
-		const { priceAlertEnabled, alertThreshold, alertType } = parseResult.data;
-
-		const [updated] = await db
-			.update(pickWatchlist)
-			.set({
-				priceAlertEnabled,
-				alertThreshold: alertThreshold?.toString(),
-				alertType,
-			})
-			.where(
-				and(eq(pickWatchlist.userId, userId), eq(pickWatchlist.pickId, pickId)),
-			)
-			.returning();
+		const updated = await pickOperationsService.updateWatchlistAlert(
+			userId,
+			pickId,
+			parseResult.data,
+		);
 
 		if (!updated) {
 			return res
@@ -497,18 +193,7 @@ router.patch("/watchlist/:pickId/alert", requireAuth, async (req, res) => {
 
 router.get("/diversification", requireAuth, async (req, res) => {
 	try {
-		const livePicks = await db
-			.select({
-				id: dailyPicks.id,
-				category: dailyPicks.category,
-				instrumentName: dailyPicks.instrumentName,
-				sectorCategory: dailyPicks.sectorCategory,
-				riskLevel: dailyPicks.riskLevel,
-				timeHorizon: dailyPicks.timeHorizon,
-				confidenceScore: dailyPicks.confidenceScore,
-			})
-			.from(dailyPicks)
-			.where(eq(dailyPicks.status, "live"));
+		const livePicks = await pickOperationsService.getLiveDiversificationPicks();
 
 		const sectorDistribution: Record<
 			string,
@@ -627,11 +312,7 @@ router.get("/:id/download-note", async (req: Request, res: Response) => {
 	}
 
 	try {
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId))
-			.limit(1);
+		const pick = await pickOperationsService.getPickById(pickId);
 
 		if (!pick) {
 			return res.status(404).json({ success: false, error_code: "PICK_NOT_FOUND", message: "Pick not found", retryable: false });
@@ -649,10 +330,7 @@ router.get("/:id/download-note", async (req: Request, res: Response) => {
 					rawUrl = pdfResult.url;
 					storagePath = pdfResult.storagePath;
 					const updatedMetrics = { ...metrics, pdfUrl: rawUrl, pdfStoragePath: storagePath };
-					await db
-						.update(dailyPicks)
-						.set({ keyMetrics: updatedMetrics, updatedAt: new Date() })
-						.where(eq(dailyPicks.id, pickId));
+					await pickOperationsService.updatePickPdfMetadata(pickId, updatedMetrics);
 				}
 			} catch (genErr: any) {
 				logger.warn(`[PickDownloadNote] On-demand PDF generation/upload error for pick ${pickId}: ${genErr?.message}`);

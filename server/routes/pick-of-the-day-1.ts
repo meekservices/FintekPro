@@ -4,25 +4,7 @@ import {
 	PickCategory,
 } from "../services/pick-of-the-day-service";
 import { pickOutcomeAnalyzer } from "../services/pick-outcome-analyzer";
-import { db } from "../db";
-import {
-	dailyPicks,
-	listedStocks,
-	mutualFunds,
-	bondCatalog,
-	unlistedCompanies,
-	globalInstruments,
-	instrumentMaster,
-	sgbPrimaryIssues,
-	pickWatchlist,
-	pickPriceAlerts,
-	investmentProposals,
-	investmentProposalItems,
-	userNotifications,
-	macroRegimeSnapshots,
-} from "@shared/schema";
-import { eq, like, or, sql, desc, and, count } from "drizzle-orm";
-import nodemailer from "nodemailer";
+import { pickOperationsService } from "../services/picks/pick-operations-service";
 import { z } from "zod";
 import { requireAuth, requireAdmin } from "../middleware/roleMiddleware";
 import {
@@ -94,7 +76,11 @@ function applyConfidenceDecay(picks: any[]): any[] {
 					? { ...pick.keyMetrics, confidenceDecayPct: Math.round(ageRatio * 100) }
 					: pick.keyMetrics,
 			};
-		} catch {
+		} catch (err) {
+			logger.debug("[API/Picks] Confidence decay skipped for pick", {
+				pickId: pick?.id,
+				error: err instanceof Error ? err.message : String(err),
+			});
 			return pick;
 		}
 	});
@@ -195,16 +181,13 @@ router.get("/today", async (req, res) => {
 			tenMinusTwoBps: 28,
 			gsec10YYield: briefSnap?.sovereign?.gsec10Y ?? 6.79,
 			usdInr: briefSnap?.forex?.usdInr ?? 94.86,
+			isFallbackSnapshot: !briefSnap,
 			aiPosture: "Alpha Momentum + Disciplined Risk",
 			postureSummary: "Constructive macro environment. Engine favors high-conviction momentum leaders, selective F&O hedging, and growth compounders.",
 		};
 
 		try {
-			const [latestMacro] = await db
-				.select()
-				.from(macroRegimeSnapshots)
-				.orderBy(desc(macroRegimeSnapshots.snapshotDate))
-				.limit(1);
+			const latestMacro = await pickOperationsService.getLatestMacroRegimeSnapshot();
 
 			if (latestMacro) {
 				const lbl = latestMacro.regimeLabel || "risk_on";
@@ -219,6 +202,7 @@ router.get("/today", async (req, res) => {
 					tenMinusTwoBps: latestMacro.tenMinusTwoBps ?? 18,
 					gsec10YYield: latestMacro.gsec10YYield ? Number(latestMacro.gsec10YYield) : 6.82,
 					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 92.32,
+					isFallbackSnapshot: false,
 					aiPosture: lbl === "risk_on"
 						? "Alpha Momentum + High Beta"
 						: lbl === "risk_off"
@@ -313,11 +297,7 @@ router.get("/macro-regime", async (req, res) => {
 		};
 
 		try {
-			const [latestMacro] = await db
-				.select()
-				.from(macroRegimeSnapshots)
-				.orderBy(desc(macroRegimeSnapshots.snapshotDate))
-				.limit(1);
+			const latestMacro = await pickOperationsService.getLatestMacroRegimeSnapshot();
 
 			if (latestMacro) {
 				const lbl = latestMacro.regimeLabel || "risk_on";
@@ -397,17 +377,14 @@ router.get("/live", async (req, res) => {
 		// Exclude picks that were just auto-expired by enrichment (expiryDate passed)
 		const picks = allPicks.filter((p) => p.status !== "expired");
 
-		const lastUpdated = await db
-			.select({ maxUpdated: sql<string>`MAX(updated_at)` })
-			.from(dailyPicks)
-			.where(eq(dailyPicks.status, "live"));
+		const maxUpdated = await pickOperationsService.getLastPickRefreshTimestamp(true);
 
 		res.json({
 			success: true,
 			count: picks.length,
 			picks,
 			categoryLastUpdated,
-			lastRefreshedAt: lastUpdated[0]?.maxUpdated || new Date().toISOString(),
+			lastRefreshedAt: maxUpdated || new Date().toISOString(),
 			dataSources: DATA_SOURCES,
 			disclaimer: REGULATORY_DISCLAIMER,
 			meta: {
@@ -451,15 +428,13 @@ router.get("/history", async (req, res) => {
 router.get("/stats", async (req, res) => {
 	try {
 		const stats = await pickOfTheDayService.getPerformanceStats();
-		const lastUpdated = await db
-			.select({ maxUpdated: sql<string>`MAX(updated_at)` })
-			.from(dailyPicks);
+		const maxUpdated = await pickOperationsService.getLastPickRefreshTimestamp(false);
 
 		res.json({
 			success: true,
 			stats,
 			asOfDate: new Date().toISOString(),
-			lastDataRefresh: lastUpdated[0]?.maxUpdated || new Date().toISOString(),
+			lastDataRefresh: maxUpdated || new Date().toISOString(),
 			dataSources: DATA_SOURCES,
 			disclaimer: REGULATORY_DISCLAIMER,
 		});
@@ -517,11 +492,7 @@ router.post("/catchup", requireAuth, async (req, res) => {
 				generated: 0,
 			});
 		}
-		const categoryCounts = await db
-			.select({ category: dailyPicks.category, cnt: sql`COUNT(*)` })
-			.from(dailyPicks)
-			.where(eq(dailyPicks.recoDate, today))
-			.groupBy(dailyPicks.category);
+		const categoryCounts = await pickOperationsService.getCategoryCountsForDate(today);
 
 		const existingCategories = new Set(
 			categoryCounts.map((r: any) => r.category),
@@ -588,20 +559,11 @@ router.get("/admin/list", requireAdmin, async (req, res) => {
 	try {
 		const { category, status, limit = "50" } = req.query;
 
-		const conditions = [];
-		if (category && category !== "all") {
-			conditions.push(eq(dailyPicks.category, category as any));
-		}
-		if (status && status !== "all") {
-			conditions.push(eq(dailyPicks.status, status as any));
-		}
-
-		const picks = await db
-			.select()
-			.from(dailyPicks)
-			.where(conditions.length > 0 ? and(...conditions) : undefined)
-			.orderBy(desc(dailyPicks.recoDate), desc(dailyPicks.id))
-			.limit(Number.parseInt(limit as string));
+		const picks = await pickOperationsService.listAdminPicks({
+			category: category as string | undefined,
+			status: status as string | undefined,
+			limit: Number.parseInt(limit as string),
+		});
 
 		const { picks: enrichedPicks } = await enrichPicksWithDataSource(picks);
 
@@ -615,10 +577,7 @@ router.get("/admin/list", requireAdmin, async (req, res) => {
 router.get("/admin/:id", requireAdmin, async (req, res) => {
 	try {
 		const { id } = req.params;
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, Number.parseInt(id)));
+		const pick = await pickOperationsService.getPickById(Number.parseInt(id));
 
 		if (!pick) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
@@ -650,30 +609,22 @@ router.post("/admin/create", requireAdmin, async (req, res) => {
 			keyMetrics,
 		} = req.body;
 
-		const recoDate = new Date().toISOString().split("T")[0];
-
-		const [newPick] = await db
-			.insert(dailyPicks)
-			.values({
-				category,
-				instrumentId,
-				instrumentName,
-				isin,
-				symbol,
-				market,
-				recoDate,
-				recoPrice: recoPrice.toString(),
-				targetPrice: targetPrice.toString(),
-				stoplossPrice: stoplossPrice.toString(),
-				currentPrice: recoPrice.toString(),
-				expiryDate,
-				rationale,
-				riskLevel: riskLevel || "medium",
-				suitableFor: suitableFor || ["Balanced"],
-				keyMetrics: keyMetrics || {},
-				generatedBy: "manual",
-			})
-			.returning();
+		const newPick = await pickOperationsService.createManualPick({
+			category,
+			instrumentId,
+			instrumentName,
+			isin,
+			symbol,
+			market,
+			recoPrice,
+			targetPrice,
+			stoplossPrice,
+			expiryDate,
+			rationale,
+			riskLevel,
+			suitableFor,
+			keyMetrics,
+		});
 
 		res.json({ success: true, pick: newPick });
 	} catch (error) {
@@ -685,21 +636,7 @@ router.post("/admin/create", requireAdmin, async (req, res) => {
 router.patch("/admin/:id", requireAdmin, async (req, res) => {
 	try {
 		const { id } = req.params;
-		const updates = req.body;
-
-		if (updates.recoPrice) updates.recoPrice = updates.recoPrice.toString();
-		if (updates.targetPrice)
-			updates.targetPrice = updates.targetPrice.toString();
-		if (updates.stoplossPrice)
-			updates.stoplossPrice = updates.stoplossPrice.toString();
-		if (updates.currentPrice)
-			updates.currentPrice = updates.currentPrice.toString();
-
-		const [updated] = await db
-			.update(dailyPicks)
-			.set(updates)
-			.where(eq(dailyPicks.id, Number.parseInt(id)))
-			.returning();
+		const updated = await pickOperationsService.updatePickById(Number.parseInt(id), req.body);
 
 		if (!updated) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
@@ -716,10 +653,7 @@ router.delete("/admin/:id", requireAdmin, async (req, res) => {
 	try {
 		const { id } = req.params;
 
-		const [deleted] = await db
-			.delete(dailyPicks)
-			.where(eq(dailyPicks.id, Number.parseInt(id)))
-			.returning();
+		const deleted = await pickOperationsService.deletePickById(Number.parseInt(id));
 
 		if (!deleted) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
@@ -743,17 +677,7 @@ router.delete("/admin/today", requireAdmin, async (req, res) => {
 		const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 		const todayIST = new Date(Date.now() + IST_OFFSET_MS).toISOString().split("T")[0];
 
-		const conditions = [
-			sql`(${dailyPicks.recoDate} = ${todayIST} OR ${dailyPicks.recoDate} = CURRENT_DATE)`
-		];
-		if (category) {
-			conditions.push(eq(dailyPicks.category, category as any));
-		}
-
-		const deleted = await db
-			.delete(dailyPicks)
-			.where(and(...conditions))
-			.returning();
+		const deleted = await pickOperationsService.deleteTodayPicks(todayIST, category);
 
 		logger.info(`[Admin] Deleted ${deleted.length} picks for today (${todayIST}), category: ${category || 'all'}`);
 		res.json({ success: true, count: deleted.length, message: `Deleted ${deleted.length} picks for today` });
@@ -792,10 +716,7 @@ router.post("/admin/force-generate", requireAdmin, async (req, res) => {
 
 		if (overwrite) {
 			// Delete today's picks first so fresh ones are created
-			const deleted = await db
-				.delete(dailyPicks)
-				.where(eq(dailyPicks.recoDate, todayIST))
-				.returning();
+			const deleted = await pickOperationsService.deletePicksByRecoDate(todayIST);
 			logger.info(`[ForceGenerate] Cleared ${deleted.length} existing picks for ${todayIST}`);
 		}
 
@@ -803,11 +724,7 @@ router.post("/admin/force-generate", requireAdmin, async (req, res) => {
 		await pickOfTheDayService.generateDailyPicks({ bypassHolidayGuard: true });
 
 		// Count what was created
-		const [result] = await db
-			.select({ count: sql<number>`COUNT(*)` })
-			.from(dailyPicks)
-			.where(eq(dailyPicks.recoDate, todayIST));
-		const picksGenerated = Number(result?.count ?? 0);
+		const picksGenerated = await pickOperationsService.countPicksByRecoDate(todayIST);
 
 		logger.info("[API] Response info", {
 			event: "PICKS_FORCE_GENERATE_COMPLETE",

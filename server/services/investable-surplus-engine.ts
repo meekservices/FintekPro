@@ -15,6 +15,7 @@ import {
 import { eq, and, desc } from "drizzle-orm";
 import { callPython } from "../clients/python-client";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 // PRD Section 6: Client Segmentation Thresholds (in INR)
 const SEGMENT_THRESHOLDS = {
@@ -441,6 +442,18 @@ export class InvestableSurplusEngine {
 			latency_ms: Date.now() - startTime,
 			status: "success",
 			pythonEnhanced,
+		});
+
+		telemetryBus.report({
+			engineId: "investable-surplus-engine",
+			engineName: "Investable Surplus & Cashflow Engine",
+			category: "Compliance",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - startTime,
+			qualityScore: confidenceScore,
+			itemsProcessed: 1,
+			errorCount: 0,
+			meta: { userId, surplusStability, pythonEnhanced },
 		});
 
 		return {

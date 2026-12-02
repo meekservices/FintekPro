@@ -9,6 +9,23 @@ describe("Instrument Lifecycle P0 Institutional Guarantees", () => {
     multiVendorInstrumentMasterService.clearCache();
   });
 
+  it("maps legacy corporate ticker SABTNL, BSE scrip 530943, and old ISIN INE416A01044 to AQYLON and INE416A01051", () => {
+    for (const input of [
+      { symbol: "SABTNL" },
+      { symbol: "530943" },
+      { isin: "INE416A01044" },
+      { symbol: "AQYLON" },
+    ]) {
+      const resolved = resolveCanonicalEquityIdentity(input);
+      expect(resolved).not.toBeNull();
+      expect(resolved?.symbol).toBe("AQYLON");
+      expect(resolved?.oldSymbol).toBe("SABTNL");
+      expect(resolved?.bseCode).toBe("530943");
+      expect(resolved?.name).toBe("Aqylon Nexus Ltd");
+      expect(resolved?.isin).toBe("INE416A01051");
+    }
+  });
+
   it("maps legacy corporate ticker GUJGASLTD cleanly to GUJENERGY and INE844O01030", () => {
     const resolved = resolveCanonicalEquityIdentity({ symbol: "GUJGASLTD" });
     expect(resolved).not.toBeNull();

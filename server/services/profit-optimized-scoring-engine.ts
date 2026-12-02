@@ -22,6 +22,7 @@ import {
 	MODE_WEIGHTINGS,
 	RECOMMENDATION_MODE,
 } from "@shared/profit-optimized-scoring";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 const RISK_HIERARCHY: Record<RiskLevel, number> = {
 	conservative: 1,
@@ -860,6 +861,7 @@ class ProfitOptimizedScoringEngine {
 		clientProfile: ClientProfile,
 		mode: RecommendationMode = RECOMMENDATION_MODE.BALANCED,
 	): ScoredProduct[] {
+		const t0 = Date.now();
 		const scoredProducts: ScoredProduct[] = [];
 
 		for (const product of products) {
@@ -890,6 +892,18 @@ class ProfitOptimizedScoringEngine {
 		scoredProducts.sort((a, b) => b.finalScore.total - a.finalScore.total);
 		scoredProducts.forEach((p, idx) => (p.ranking = idx + 1));
 
+		telemetryBus.report({
+			engineId: "profit-optimized-scoring-engine",
+			engineName: "Profit-Optimized Quant Scoring Engine",
+			category: "Alpha Generation",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: scoredProducts.length > 0 ? 95 : 80,
+			itemsProcessed: scoredProducts.length,
+			errorCount: 0,
+			meta: { mode, inputProducts: products.length },
+		});
+
 		return scoredProducts;
 	}
 
@@ -903,6 +917,7 @@ class ProfitOptimizedScoringEngine {
 		mode: RecommendationMode = RECOMMENDATION_MODE.BALANCED,
 		regime: string = "sideways",
 	): Promise<ScoredProduct[]> {
+		const t0 = Date.now();
 		const eligibleProducts: Array<{ product: InvestmentProduct; suitability: SuitabilityScore }> = [];
 		for (const product of products) {
 			const suitability = this.calculateSuitabilityScore(product, clientProfile);
@@ -995,6 +1010,18 @@ class ProfitOptimizedScoringEngine {
 
 		scoredProducts.sort((a, b) => b.finalScore.total - a.finalScore.total);
 		scoredProducts.forEach((p, idx) => (p.ranking = idx + 1));
+
+		telemetryBus.report({
+			engineId: "profit-optimized-scoring-engine",
+			engineName: "Profit-Optimized Quant Scoring Engine",
+			category: "Alpha Generation",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: scoredProducts.length > 0 ? 95 : 80,
+			itemsProcessed: scoredProducts.length,
+			errorCount: 0,
+			meta: { mode, inputProducts: products.length },
+		});
 
 		return scoredProducts;
 	}

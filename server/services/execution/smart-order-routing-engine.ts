@@ -12,6 +12,7 @@
  */
 
 import { telemetryBus } from "../engine-telemetry-bus";
+import { centralMacroContextBus } from "../macro/central-macro-context-bus";
 
 export const SOR_ENGINE_VERSION = "1.2.0";
 
@@ -117,6 +118,9 @@ export interface SorRoutingPlan {
 		fillWeightedAveragePrice: number;
 		liquidityDepthAvailable: number;
 		totalSlicesCount: number;
+		macroRegime?: string;
+		overnightOpeningBias?: string;
+		sorSlippageToleranceBps?: number;
 	};
 }
 
@@ -164,7 +168,16 @@ export function generateSmartRoutingPlan(
 ): SorRoutingPlan {
 	const t0 = Date.now();
 	const timestamp = customTimestamp || new Date().toISOString();
-	const { symbol, side, quantity, nseBook, bseBook, maxAllowedImpactCostBps = 35 } = request;
+	const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+	const effectiveMacroSlippageBps = macroCtx.fleetDirectives?.sorSlippageToleranceBps ?? 35;
+	const {
+		symbol,
+		side,
+		quantity,
+		nseBook,
+		bseBook,
+		maxAllowedImpactCostBps = request.maxAllowedImpactCostBps ?? effectiveMacroSlippageBps,
+	} = request;
 
 	if (!Number.isFinite(quantity) || quantity <= 0) {
 		throw new Error(`Invalid SOR order quantity: ${quantity}. Must be > 0.`);
@@ -314,6 +327,9 @@ export function generateSmartRoutingPlan(
 			fillWeightedAveragePrice: fillWap,
 			liquidityDepthAvailable: relevantDepth.reduce((a, b) => a + b.quantity, 0),
 			totalSlicesCount: recommendedSlices.length,
+			macroRegime: macroCtx.macroRegime,
+			overnightOpeningBias: macroCtx.overnightOpeningBias,
+			sorSlippageToleranceBps: maxAllowedImpactCostBps,
 		},
 	};
 
@@ -326,6 +342,11 @@ export function generateSmartRoutingPlan(
 		qualityScore: impactCostBps <= maxAllowedImpactCostBps ? 100 : 75,
 		itemsProcessed: 1,
 		errorCount: 0,
+		meta: {
+			macroRegime: macroCtx.macroRegime,
+			overnightOpeningBias: macroCtx.overnightOpeningBias,
+			impactCostBps,
+		},
 	});
 
 	return plan;

@@ -1,31 +1,9 @@
 import { Router, Request, Response, NextFunction } from "express";
-import {
-	pickOfTheDayService,
-	PickCategory,
-} from "../services/pick-of-the-day-service";
-import { db } from "../db";
-import {
-	dailyPicks,
-	listedStocks,
-	mutualFunds,
-	bondCatalog,
-	unlistedCompanies,
-	globalInstruments,
-	instrumentMaster,
-	sgbPrimaryIssues,
-	pickWatchlist,
-	pickPriceAlerts,
-	investmentProposals,
-	investmentProposalItems,
-	userNotifications,
-	riskProfiles,
-	portfolios,
-	portfolioHoldings,
-} from "@shared/schema";
-import { eq, like, or, sql, desc, and, count } from "drizzle-orm";
+import { pickOfTheDayService } from "../services/pick-of-the-day-service";
+import { pickOperationsService } from "../services/picks/pick-operations-service";
 import nodemailer from "nodemailer";
 import { z } from "zod";
-import { requireAuth, requireAdmin } from "../middleware/roleMiddleware";
+import { requireAuth } from "../middleware/roleMiddleware";
 import { REGULATORY_DISCLAIMER } from "./pick-of-the-day-utils";
 import { logger } from "../logger";
 
@@ -69,13 +47,7 @@ const router = Router();
 router.get("/", requireAuth, async (req, res) => {
 	try {
 		const { category, sync } = req.query;
-		let query = db.select().from(dailyPicks);
-
-		if (category) {
-			query = query.where(eq(dailyPicks.category, category as any)) as any;
-		}
-
-		const picks = await query.orderBy(desc(dailyPicks.recoDate));
+		const picks = await pickOperationsService.listAllPicks(category as string | undefined);
 
 		// Optional sync if requested (e.g. from admin or specialized trigger)
 		if (sync === "true") {
@@ -136,118 +108,11 @@ router.get("/", requireAuth, async (req, res) => {
 
 router.get("/stats/enhanced", requireAuth, async (req, res) => {
 	try {
-		const overallResult = await db.execute(sql`
-      SELECT
-        COUNT(*) as total_picks,
-        COUNT(*) FILTER (WHERE status = 'live') as live_picks,
-        COUNT(*) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')) as completed_picks,
-        COUNT(*) FILTER (WHERE status = 'target_hit') as target_hits,
-        COUNT(*) FILTER (WHERE status = 'stoploss_hit') as stoploss_hits,
-        COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_return,
-        COALESCE(AVG(days_held) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_days_held
-      FROM daily_picks
-    `);
-
-		const r =
-			(overallResult as any).rows?.[0] || (overallResult as any)[0] || {};
-		const completedCount = Number.parseInt(r.completed_picks || "0");
-		const targetHitsCount = Number.parseInt(r.target_hits || "0");
-		const hitRate =
-			completedCount > 0 ? (targetHitsCount / completedCount) * 100 : 0;
-
-		const catResult = await db.execute(sql`
-      SELECT
-        category,
-        COUNT(*) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')) as total,
-        COUNT(*) FILTER (WHERE status = 'target_hit') as target_hits,
-        COUNT(*) FILTER (WHERE status = 'stoploss_hit') as stoploss_hits,
-        COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_return
-      FROM daily_picks
-      GROUP BY category
-    `);
-
-		const categoryStats: Record<string, any> = {};
-		for (const cr of (catResult as any).rows || catResult) {
-			const total = Number.parseInt(cr.total || "0");
-			const th = Number.parseInt(cr.target_hits || "0");
-			categoryStats[cr.category] = {
-				total,
-				targetHits: th,
-				stoplossHits: Number.parseInt(cr.stoploss_hits || "0"),
-				avgReturn:
-					Math.round(Number.parseFloat(cr.avg_return || "0") * 100) / 100,
-				hitRate: total > 0 ? Math.round((th / total) * 100 * 100) / 100 : 0,
-			};
-		}
-
-		const monthResult = await db.execute(sql`
-      SELECT
-        SUBSTRING(reco_date, 1, 7) as month,
-        COUNT(*) as picks,
-        COUNT(*) FILTER (WHERE status = 'target_hit') as hits,
-        COALESCE(AVG(return_pct::numeric), 0) as avg_return
-      FROM daily_picks
-      WHERE status IN ('target_hit','stoploss_hit','expired')
-      GROUP BY SUBSTRING(reco_date, 1, 7)
-      ORDER BY month
-    `);
-
-		const monthlyPerformance: Record<string, any> = {};
-		for (const mr of (monthResult as any).rows || monthResult) {
-			const picks = Number.parseInt(mr.picks || "0");
-			monthlyPerformance[mr.month] = {
-				picks,
-				hitRate:
-					picks > 0
-						? Math.round(
-								(Number.parseInt(mr.hits || "0") / picks) * 100 * 100,
-							) / 100
-						: 0,
-				avgReturn:
-					Math.round(Number.parseFloat(mr.avg_return || "0") * 100) / 100,
-			};
-		}
-
-		const confResult = await db.execute(sql`
-      SELECT
-        (COALESCE(confidence_score, 70) / 10) * 10 as bucket,
-        COUNT(*) as predictions,
-        COUNT(*) FILTER (WHERE status = 'target_hit') as correct
-      FROM daily_picks
-      WHERE status IN ('target_hit','stoploss_hit','expired')
-      GROUP BY bucket
-      ORDER BY bucket
-    `);
-
-		const confidenceAccuracy: Record<
-			number,
-			{ predictions: number; correct: number }
-		> = {};
-		for (const cr of (confResult as any).rows || confResult) {
-			confidenceAccuracy[Number.parseInt(cr.bucket)] = {
-				predictions: Number.parseInt(cr.predictions || "0"),
-				correct: Number.parseInt(cr.correct || "0"),
-			};
-		}
+		const stats = await pickOperationsService.getEnhancedStats();
 
 		res.json({
 			success: true,
-			stats: {
-				overall: {
-					totalPicks: Number.parseInt(r.total_picks || "0"),
-					livePicks: Number.parseInt(r.live_picks || "0"),
-					completedPicks: completedCount,
-					targetHits: targetHitsCount,
-					stoplossHits: Number.parseInt(r.stoploss_hits || "0"),
-					hitRate: Math.round(hitRate * 100) / 100,
-					avgReturn:
-						Math.round(Number.parseFloat(r.avg_return || "0") * 100) / 100,
-					avgDaysHeld: Math.round(Number.parseFloat(r.avg_days_held || "0")),
-				},
-				byCategory: categoryStats,
-				monthlyTrend: monthlyPerformance,
-				confidenceCalibration: confidenceAccuracy,
-			},
+			stats,
 		});
 	} catch (error) {
 		logger.error("[API] Error fetching enhanced stats:", error instanceof Error ? error : new Error(String(error)));
@@ -275,145 +140,22 @@ router.post("/add-to-proposal", requireAuth, async (req, res) => {
 		}
 
 		const userId = (req as any).user.id;
-		const { pickId, proposalId, amount, notes } = parseResult.data;
+		const result = await pickOperationsService.addPickToProposal(userId, parseResult.data);
 
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId));
-		if (!pick) {
-			return res.status(404).json({ success: false, error: "Pick not found" });
+		if (!result.ok) {
+			return res.status(result.statusCode).json({
+				success: false,
+				...(result.error_code ? { error_code: result.error_code } : {}),
+				...(result.error ? { error: result.error } : {}),
+				...(result.message ? { message: result.message } : {}),
+			});
 		}
-
-		let targetProposalId = proposalId;
-		let proposalClientId: string | null = null;
-
-		if (targetProposalId) {
-			const [existingProposal] = await db
-				.select()
-				.from(investmentProposals)
-				.where(eq(investmentProposals.id, targetProposalId));
-
-			if (!existingProposal) {
-				return res
-					.status(404)
-					.json({ success: false, error: "Proposal not found" });
-			}
-
-			if (
-				existingProposal.agentId !== userId &&
-				existingProposal.clientId !== userId
-			) {
-				return res
-					.status(403)
-					.json({
-						success: false,
-						error: "You do not have access to this proposal",
-					});
-			}
-			proposalClientId = existingProposal.clientId;
-		} else {
-			const existingDraft = await db
-				.select()
-				.from(investmentProposals)
-				.where(
-					and(
-						eq(investmentProposals.agentId, userId),
-						eq(investmentProposals.status, "pending"),
-					),
-				)
-				.limit(1);
-
-			if (existingDraft.length > 0) {
-				targetProposalId = existingDraft[0].id;
-				proposalClientId = existingDraft[0].clientId;
-			} else {
-				const newId = `PICK-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
-				const [newProposal] = await db
-					.insert(investmentProposals)
-					.values({
-						id: newId,
-						clientId: userId,
-						agentId: userId,
-						proposalSource: "agent",
-						title: "Pick of the Day Proposal",
-						description: "Investment proposal based on recommended picks",
-						recommendations: [],
-						totalInvestmentAmount: "0",
-						status: "pending",
-					})
-					.returning();
-				targetProposalId = newProposal.id;
-				proposalClientId = newProposal.clientId;
-			}
-		}
-
-		// ── SEBI IA Reg 17 Hard Suitability Gate (COMPLIANCE §2.2 / RISK §2) ──
-		const targetClientId = proposalClientId || userId;
-		if (targetClientId) {
-			const [clientProfile] = await db
-				.select()
-				.from(riskProfiles)
-				.where(eq(riskProfiles.userId, targetClientId))
-				.orderBy(desc(riskProfiles.updatedAt))
-				.limit(1);
-
-			if (clientProfile) {
-				const RISK_TIER_RANK: Record<string, number> = {
-					conservative: 1,
-					low: 1,
-					moderate: 2,
-					medium: 2,
-					moderately_high: 3,
-					aggressive: 4,
-					high: 4,
-					very_aggressive: 5,
-					very_high: 5,
-				};
-				const clientRank = RISK_TIER_RANK[clientProfile.riskTolerance?.toLowerCase() ?? "moderate"] ?? 2;
-				const pickRank = RISK_TIER_RANK[pick.riskLevel?.toLowerCase() ?? "medium"] ?? 2;
-
-				if (pickRank > clientRank) {
-					logger.warn(
-						`🛑 [SuitabilityGate] Proposal addition blocked for client ${targetClientId}: pick ${pick.symbol || pick.instrumentName} risk (${pick.riskLevel}) exceeds client risk profile (${clientProfile.riskTolerance}).`,
-						{ event: "SUITABILITY_BREACH_BLOCKED", pickId, clientId: targetClientId },
-					);
-					return res.status(403).json({
-						success: false,
-						error_code: "SUITABILITY_BREACH",
-						message: `Suitability Breach: Pick risk level (${pick.riskLevel}) exceeds client assessed risk capacity (${clientProfile.riskTolerance}). Under SEBI Reg 17, higher-risk assets cannot be allocated without client re-profiling.`,
-					});
-				}
-			}
-		}
-
-		const productType = getProductTypeFromCategory(pick.category);
-		const productCode =
-			pick.isin || pick.symbol || pick.instrumentId || pick.id.toString();
-
-		const itemId = `ITEM-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
-
-		const [proposalItem] = await db
-			.insert(investmentProposalItems)
-			.values({
-				id: itemId,
-				proposalId: targetProposalId,
-				productType,
-				productCode,
-				productName: pick.instrumentName,
-				category: pick.category,
-				recommendedAmount: amount?.toString() || "10000",
-				allocationPercentage: "0",
-				selectionReason: pick.rationale,
-				expectedOutcome: `Target: ${pick.targetPrice}, Stoploss: ${pick.stoplossPrice}`,
-			})
-			.returning();
 
 		res.json({
 			success: true,
 			message: "Pick added to proposal",
-			proposalId: targetProposalId,
-			proposalItem,
+			proposalId: result.proposalId,
+			proposalItem: result.item,
 		});
 	} catch (error) {
 		logger.error("[API] Error adding pick to proposal:", error instanceof Error ? error : new Error(String(error)));
@@ -422,21 +164,6 @@ router.post("/add-to-proposal", requireAuth, async (req, res) => {
 			.json({ success: false, error: "Failed to add to proposal" });
 	}
 });
-
-function getProductTypeFromCategory(category: string): string {
-	const mapping: Record<string, string> = {
-		listed_stocks: "equity",
-		mutual_funds: "mutual_fund",
-		bonds: "bond",
-		global_stocks: "global_equity",
-		etfs: "etf",
-		sgb: "sgb",
-		unlisted: "unlisted_equity",
-		reits_invits: "reit_invit",
-		fixed_deposits: "fixed_deposit",
-	};
-	return mapping[category] || "other";
-}
 
 // ==========================================
 // SHARE FUNCTIONALITY (Email/WhatsApp)
@@ -459,10 +186,7 @@ router.post("/share", requireAuth, async (req, res) => {
 			parseResult.data;
 		const user = (req as any).user;
 
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId));
+		const pick = await pickOperationsService.getPickById(pickId);
 		if (!pick) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
 		}
@@ -569,10 +293,7 @@ router.get("/:id/suitability", requireAuth, async (req, res) => {
 			timeHorizon: clientTimeHorizon,
 		} = req.query;
 
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId));
+		const pick = await pickOperationsService.getPickById(pickId);
 		if (!pick) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
 		}
@@ -757,16 +478,7 @@ router.get("/alerts/history", requireAuth, async (req, res) => {
 		const userId = (req as any).user.id;
 		const limit = Number.parseInt(req.query.limit as string) || 50;
 
-		const alerts = await db
-			.select({
-				alert: pickPriceAlerts,
-				pick: dailyPicks,
-			})
-			.from(pickPriceAlerts)
-			.innerJoin(dailyPicks, eq(pickPriceAlerts.pickId, dailyPicks.id))
-			.where(eq(pickPriceAlerts.userId, userId))
-			.orderBy(desc(pickPriceAlerts.createdAt))
-			.limit(limit);
+		const alerts = await pickOperationsService.getUserAlertHistory(userId, limit);
 
 		res.json({ success: true, alerts });
 	} catch (error) {
@@ -959,10 +671,7 @@ router.get("/:id/basket-payload", async (req: Request, res: Response) => {
 		const broker = ((req.query.broker as string) || "upstox").toLowerCase();
 		const capital = req.query.capital ? Number.parseFloat(req.query.capital as string) : undefined;
 
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId));
+		const pick = await pickOperationsService.getPickById(pickId);
 
 		if (!pick) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
@@ -1266,39 +975,18 @@ router.post("/:id/portfolio-fit", async (req: Request, res: Response) => {
 			return res.status(400).json({ success: false, error: "Invalid pick ID" });
 		}
 
-		const [pick] = await db
-			.select()
-			.from(dailyPicks)
-			.where(eq(dailyPicks.id, pickId));
+		const pick = await pickOperationsService.getPickById(pickId);
 
 		if (!pick) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
 		}
 
 		const { portfolioId, userHoldings: directHoldings, totalPortfolioValue } = req.body || {};
-		let resolvedHoldings: any[] = [];
-
-		if (Array.isArray(directHoldings) && directHoldings.length > 0) {
-			resolvedHoldings = directHoldings;
-		} else if (portfolioId) {
-			resolvedHoldings = await db
-				.select()
-				.from(portfolioHoldings)
-				.where(eq(portfolioHoldings.portfolioId, portfolioId));
-		} else if ((req as any).user?.id) {
-			const [userPortfolio] = await db
-				.select()
-				.from(portfolios)
-				.where(eq(portfolios.userId, (req as any).user.id))
-				.limit(1);
-
-			if (userPortfolio) {
-				resolvedHoldings = await db
-					.select()
-					.from(portfolioHoldings)
-					.where(eq(portfolioHoldings.portfolioId, userPortfolio.id));
-			}
-		}
+		const resolvedHoldings = await pickOperationsService.resolvePortfolioHoldings({
+			userId: (req as any).user?.id,
+			portfolioId,
+			directHoldings,
+		});
 
 		const totalValue =
 			Number(totalPortfolioValue) ||
@@ -1440,135 +1128,16 @@ router.get("/performance-track-record", async (req: Request, res: Response) => {
 		const categoryFilter = req.query.category as string | undefined;
 		const horizonFilter = req.query.timeHorizon as string | undefined;
 
-		// Overall closed picks aggregation
-		const overallResult = await db.execute(sql`
-			SELECT
-				COUNT(*)::int AS total_picks,
-				COUNT(*) FILTER (WHERE status = 'live')::int AS live_picks,
-				COUNT(*) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired'))::int AS completed_picks,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS target_hits,
-				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoploss_hits,
-				COUNT(*) FILTER (WHERE status = 'expired')::int AS expired_count,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status = 'target_hit'), 0)::numeric AS avg_win_return,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status = 'stoploss_hit'), 0)::numeric AS avg_loss_return,
-				COALESCE(MAX(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS max_win,
-				COALESCE(MIN(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS max_loss,
-				COALESCE(AVG(days_held) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_days_held
-			FROM daily_picks
-			WHERE (${categoryFilter ? sql`category = ${categoryFilter}` : sql`1=1`})
-			  AND (${horizonFilter ? sql`time_horizon = ${horizonFilter}` : sql`1=1`})
-		`);
-
-		const r = (overallResult as any).rows?.[0] || (overallResult as any)[0] || {};
-		const totalPicks = Number(r.total_picks) || 0;
-		const livePicks = Number(r.live_picks) || 0;
-		const completedPicks = Number(r.completed_picks) || 0;
-		const targetHits = Number(r.target_hits) || 0;
-		const stoplossHits = Number(r.stoploss_hits) || 0;
-		const expiredCount = Number(r.expired_count) || 0;
-		const avgReturn = Math.round(Number(r.avg_return) * 100) / 100;
-		const avgWinReturn = Math.round(Number(r.avg_win_return) * 100) / 100;
-		const avgLossReturn = Math.round(Number(r.avg_loss_return) * 100) / 100;
-		const maxWin = Math.round(Number(r.max_win) * 100) / 100;
-		const maxLoss = Math.round(Number(r.max_loss) * 100) / 100;
-		const avgDaysHeld = Math.round(Number(r.avg_days_held) * 10) / 10;
-
-		const winRatePct = completedPicks > 0 ? Math.round((targetHits / completedPicks) * 10000) / 100 : 0;
-
-		// Calculate profit factor: sum(positive returns) / abs(sum(negative returns))
-		const returnsResult = await db.execute(sql`
-			SELECT return_pct::numeric AS ret
-			FROM daily_picks
-			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
-			  AND return_pct IS NOT NULL
-			  AND (${categoryFilter ? sql`category = ${categoryFilter}` : sql`1=1`})
-			  AND (${horizonFilter ? sql`time_horizon = ${horizonFilter}` : sql`1=1`})
-		`);
-
-		const retRows = (returnsResult as any).rows || returnsResult || [];
-		let sumGains = 0;
-		let sumLosses = 0;
-		for (const row of retRows) {
-			const retVal = Number(row.ret) || 0;
-			if (retVal > 0) sumGains += retVal;
-			if (retVal < 0) sumLosses += Math.abs(retVal);
-		}
-		const profitFactor = sumLosses > 0
-			? Math.round((sumGains / sumLosses) * 100) / 100
-			: sumGains > 0 ? 99.9 : 0;
-
-		// Time Horizon Breakdown
-		const horizonResult = await db.execute(sql`
-			SELECT
-				COALESCE(time_horizon, 'short_term') AS horizon,
-				COUNT(*)::int AS total,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS hits,
-				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoplosses,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return
-			FROM daily_picks
-			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
-			GROUP BY COALESCE(time_horizon, 'short_term')
-		`);
-
-		const byTimeHorizon: Record<string, any> = {};
-		for (const hr of (horizonResult as any).rows || horizonResult || []) {
-			const tot = Number(hr.total) || 0;
-			const h = Number(hr.hits) || 0;
-			byTimeHorizon[hr.horizon] = {
-				total: tot,
-				hits: h,
-				stoplosses: Number(hr.stoplosses) || 0,
-				hitRate: tot > 0 ? Math.round((h / tot) * 10000) / 100 : 0,
-				avgReturn: Math.round(Number(hr.avg_return) * 100) / 100,
-			};
-		}
-
-		// Category Breakdown
-		const catResult = await db.execute(sql`
-			SELECT
-				category,
-				COUNT(*)::int AS total,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS hits,
-				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoplosses,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return
-			FROM daily_picks
-			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
-			GROUP BY category
-		`);
-
-		const byCategory: Record<string, any> = {};
-		for (const cr of (catResult as any).rows || catResult || []) {
-			const tot = Number(cr.total) || 0;
-			const h = Number(cr.hits) || 0;
-			byCategory[cr.category] = {
-				total: tot,
-				hits: h,
-				stoplosses: Number(cr.stoplosses) || 0,
-				hitRate: tot > 0 ? Math.round((h / tot) * 10000) / 100 : 0,
-				avgReturn: Math.round(Number(cr.avg_return) * 100) / 100,
-			};
-		}
+		const { summary, byTimeHorizon, byCategory } =
+			await pickOperationsService.getPerformanceTrackRecord({
+				categoryFilter,
+				horizonFilter,
+			});
 
 		res.json({
 			success: true,
 			data: {
-				summary: {
-					totalPicks,
-					completedPicks,
-					livePicks,
-					targetHits,
-					stoplossHits,
-					expiredCount,
-					winRatePct,
-					profitFactor,
-					avgReturnPct: avgReturn,
-					avgWinReturnPct: avgWinReturn,
-					avgLossReturnPct: avgLossReturn,
-					maxWinPct: maxWin,
-					maxLossPct: maxLoss,
-					avgDaysHeld,
-				},
+				summary,
 				byTimeHorizon,
 				byCategory,
 				verificationProof: {

@@ -147,11 +147,17 @@ class AiAdvisoryDecisionService {
 				CREATE INDEX IF NOT EXISTS idx_ai_adv_ledger_timestamp ON ai_advisory_decision_ledger(timestamp DESC);
 			`);
 
-			// Seed initial baseline records if table is currently empty
-			const countResult = await db.execute(sql`SELECT COUNT(*)::int as count FROM ai_advisory_decision_ledger`);
-			const count = Number((countResult.rows[0] as { count?: number | string } | undefined)?.count || 0);
+			// Seed initial demo baseline records ONLY in explicit non-production demo mode
+			const allowDemoSeeds =
+				process.env.NODE_ENV !== "production" && process.env.ENABLE_DEMO_SEEDS === "true";
+			const countResult = allowDemoSeeds
+				? await db.execute(sql`SELECT COUNT(*)::int as count FROM ai_advisory_decision_ledger`)
+				: null;
+			const count = countResult
+				? Number((countResult.rows[0] as { count?: number | string } | undefined)?.count || 0)
+				: -1;
 
-			if (count === 0) {
+			if (allowDemoSeeds && count === 0) {
 				const baselineDecisions = [
 					{
 						id: "aage_evt_001",

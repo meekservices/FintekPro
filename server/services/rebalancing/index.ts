@@ -10,6 +10,9 @@ import { taxEstimationEngine } from "../tax";
 import { apseEngine } from "../simulation";
 import { stressTestingInterceptor } from "../stress-testing";
 import { aiGovernanceEngine } from "../ai-governance";
+import { marketRegimeDetector } from "../risk";
+import { telemetryBus } from "../engine-telemetry-bus";
+import { centralMacroContextBus } from "../macro/central-macro-context-bus";
 
 export class RebalancePlanner {
 	/**
@@ -20,15 +23,28 @@ export class RebalancePlanner {
 		currentAllocation: AssetWeight[],
 		targetModel: PortfolioTargetModel,
 	): Promise<RebalanceEvaluationOutput> {
+		const t0 = Date.now();
 		const rebalanceAuditId = uuidv4();
 		const auditTraceContext = {
 			trigger: "drift_threshold",
 			governanceDecision: "PENDING",
 		};
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 
 		try {
 			// 24.1 Systemic Resilience: Suspend automated rebalancing during extreme volatility
 			if (marketRegimeDetector.detectBlackSwanEvent()) {
+				telemetryBus.report({
+					engineId: "rebalancing-engine",
+					engineName: "Autonomous Rebalance Planner",
+					category: "Portfolio",
+					reportedAt: new Date().toISOString(),
+					latencyMs: Date.now() - t0,
+					qualityScore: 95,
+					itemsProcessed: 1,
+					errorCount: 0,
+					meta: { decision: "BLOCK", reason: "BLACK_SWAN", macroRegime: macroCtx.macroRegime },
+				});
 				return {
 					status: "BLOCK",
 					audit_id: rebalanceAuditId,
@@ -131,6 +147,22 @@ export class RebalancePlanner {
 				auditTraceContext.trigger,
 			);
 
+			telemetryBus.report({
+				engineId: "rebalancing-engine",
+				engineName: "Autonomous Rebalance Planner",
+				category: "Portfolio",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: 98,
+				itemsProcessed: plan.actions?.length ?? 1,
+				errorCount: 0,
+				meta: {
+					decision: "APPROVE_PENDING_USER",
+					macroRegime: macroCtx.macroRegime,
+					rebalancingBandMultiplier: macroCtx.fleetDirectives.rebalancingBandMultiplier,
+				},
+			});
+
 			return {
 				status: "APPROVE_PENDING_USER", // Forces Human-In-The-Loop Execution Guard
 				plan,
@@ -140,6 +172,17 @@ export class RebalancePlanner {
 			};
 		} catch (e: any) {
 			logger.error("[APRE ROOT FAULT]", e);
+			telemetryBus.report({
+				engineId: "rebalancing-engine",
+				engineName: "Autonomous Rebalance Planner",
+				category: "Portfolio",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: 40,
+				itemsProcessed: 0,
+				errorCount: 1,
+				meta: { error: e?.message ?? String(e) },
+			});
 			return {
 				status: "BLOCK",
 				audit_id: rebalanceAuditId,

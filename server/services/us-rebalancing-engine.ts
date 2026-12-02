@@ -10,6 +10,8 @@ import { alpacaMarketDataService as polygonMarketService } from "./alpaca-market
 import { usOrderNotificationService } from "./us-order-notification-service";
 import { callPython } from "../clients/python-client";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 
 interface AllocationTarget {
 	conservative: { equity: number; debt: number; gold: number; cash: number };
@@ -194,6 +196,19 @@ class UsRebalancingEngine {
 			latency_ms: Date.now() - startTime,
 			status: "success",
 			pythonEnhanced,
+		});
+
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+		telemetryBus.report({
+			engineId: "us-rebalancing-engine",
+			engineName: "US Cross-Border Rebalancing Engine",
+			category: "Execution & Rebalancing",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - startTime,
+			qualityScore: pythonEnhanced ? 96 : 88,
+			itemsProcessed: suggestedTrades.length,
+			errorCount: 0,
+			meta: { userId, riskScore, macroRegime: macroCtx.macroRegime },
 		});
 
 		return {

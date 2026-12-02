@@ -60,7 +60,11 @@ function getGSec10YYield(): number {
 					logger.info(`[BondStrategy] G-Sec 10Y refreshed (CCIL Sovereign): ${yield10Y}%`);
 					return;
 				}
-			} catch {}
+			} catch (ccilErr) {
+				logger.debug("[BondStrategy] CCIL sovereign benchmark lookup failed, trying FBIL/Yahoo", {
+					error: ccilErr instanceof Error ? ccilErr.message : String(ccilErr),
+				});
+			}
 
 			// Priority 2: FBIL benchmark API
 			let yield10Y = await fetchFBILYield();

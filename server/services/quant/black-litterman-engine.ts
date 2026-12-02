@@ -2,6 +2,7 @@ import { db } from "../../db";
 import { quantRunLog } from "@shared/schema";
 import { logger } from "../../logger";
 import { telemetryBus } from "../engine-telemetry-bus";
+import { centralMacroContextBus } from "../macro/central-macro-context-bus";
 import type { MVOResult } from "./mvo-engine";
 
 export interface ViewSignal {
@@ -230,6 +231,25 @@ class BlackLittermanEngine {
 	): Promise<BLResult> {
 		const startTime = Date.now();
 		const fullConfig = { ...DEFAULT_BL_CONFIG, ...config };
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+		// Merge CMCB macro asset tilts cleanly as low-confidence background REGIME views if caller did not specify a REGIME view for that category
+		const augmentedViews: ViewSignal[] = [...views];
+		const mvoTilts = macroCtx.fleetDirectives?.mvoAssetTilts ?? {};
+		const existingRegimeCategories = new Set(
+			views.filter((v) => v.source === "REGIME").map((v) => v.category),
+		);
+		for (const cat of mvoResult.categories) {
+			const tilt = mvoTilts[cat];
+			if (typeof tilt === "number" && tilt !== 0 && !existingRegimeCategories.has(cat)) {
+				augmentedViews.push({
+					category: cat,
+					direction: tilt > 0 ? "BULLISH" : "BEARISH",
+					magnitude: Math.min(0.03, Math.abs(tilt) * 0.003),
+					confidence: 0.35,
+					source: "REGIME",
+				});
+			}
+		}
 		const {
 			categories,
 			covarianceMatrix,
@@ -249,7 +269,7 @@ class BlackLittermanEngine {
 			);
 
 			const { P, Q, Omega } = this.buildViewMatrices(
-				views,
+				augmentedViews,
 				categories,
 				impliedReturns,
 				blCovMatrix,
@@ -325,6 +345,10 @@ class BlackLittermanEngine {
 				qualityScore: 95,
 				itemsProcessed: categories.length,
 				errorCount: 0,
+				meta: {
+					macroRegime: macroCtx.macroRegime,
+					augmentedViewsCount: augmentedViews.length,
+				},
 			});
 
 			return {

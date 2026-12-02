@@ -21,6 +21,11 @@ import {
 	getEnrichedStockSnapshot,
 	getEnrichedStockSnapshots,
 } from "./screener/enriched-stock-data";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
+import { aiGovernanceEngine } from "./ai-governance";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 export type RebalanceReason =
 	| "DRIFT_THRESHOLD_EXCEEDED"
@@ -188,7 +193,10 @@ class RebalancingEngine {
 	private readonly CONCENTRATION_THRESHOLD = 30;
 
 	async analyzeAndRebalance(input: RebalanceInput): Promise<RebalanceAnalysis> {
-		const driftThreshold = input.driftThreshold ?? this.DEFAULT_DRIFT_THRESHOLD;
+		const t0 = Date.now();
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+		const bandMultiplier = Math.max(0.8, Math.min(1.5, macroCtx.fleetDirectives?.rebalancingBandMultiplier ?? 1));
+		const driftThreshold = input.driftThreshold ?? +(this.DEFAULT_DRIFT_THRESHOLD * bandMultiplier).toFixed(2);
 
 		let targetAllocations = input.targetAllocations;
 		if (!targetAllocations) {
@@ -359,8 +367,10 @@ class RebalancingEngine {
 						.filter((p) => p.weight >= 1) // only positions ≥1% of portfolio
 						.slice(0, 10)                  // cap at 10 to avoid API overload
 						.map(async (pos) => {
-							const reasons = await getEnrichedRebalanceReasons(pos.symbol);
-							return { symbol: pos.symbol, weight: pos.weight, reasons };
+							const canonical = resolveCanonicalEquityIdentity({ symbol: pos.symbol });
+							const canonicalSym = canonical?.symbol || pos.symbol;
+							const reasons = await getEnrichedRebalanceReasons(canonicalSym);
+							return { symbol: canonicalSym, weight: pos.weight, reasons };
 						}),
 				);
 
@@ -377,37 +387,99 @@ class RebalancingEngine {
 			}
 		} catch { /* non-fatal — stock signal check is best-effort */ }
 
-		const allRecommendations = [
+		const rawRecommendations = [
 			...recommendations,
 			...alphaUpgradeRecs,
 			...stockSignalRecs,
 		];
 
+		const riskTier: "low" | "medium" | "high" =
+			(input.riskScore ?? 50) <= 35 ? "low" : (input.riskScore ?? 50) >= 70 ? "high" : "medium";
+		const mappedHorizon: "short" | "medium" | "long" =
+			(input.investmentHorizon ?? 5) <= 2 ? "short" : (input.investmentHorizon ?? 5) >= 5 ? "long" : "medium";
+
+		const allRecommendations = rawRecommendations.map((rec) =>
+			faspAiGuardrailService.auditOutbound(rec, {
+				userId: "system-rebalance",
+				riskProfile: riskTier,
+				factorsConsidered: ["Drift Analysis", "Tax Impact", "Concentration Guardrail", macroCtx.macroRegime],
+				confidenceScore: 85,
+				modelVersion: REBALANCING_ENGINE_VERSION,
+			}).scrubbedText,
+		);
+
+		const aageCheck = await aiGovernanceEngine.validateAndResolve({
+			user_id: "system-rebalance",
+			query: `Portfolio rebalancing analysis (${input.segment || "retail"})`,
+			ai_output: {
+				recommendation: allRecommendations.join(" | ") || "Portfolio allocation within target bands.",
+				confidence_score: 0.85,
+				factors_considered: ["Drift", "Tax Efficiency", "Concentration Risk", macroCtx.macroRegime],
+				model_version: REBALANCING_ENGINE_VERSION,
+			},
+			user_profile: {
+				risk_profile: riskTier,
+				investment_horizon: mappedHorizon,
+				kyc_status: "verified",
+				user_segment:
+					input.segment === "retail" || input.segment === "hni" || input.segment === "corporate"
+						? input.segment
+						: "unknown",
+			},
+		});
+
+		const effectiveNeedsRebalance = aageCheck.decision === "BLOCK" ? false : needsRebalance;
+		const effectiveUrgency = aageCheck.decision === "BLOCK" ? "none" : urgency;
+		const effectiveTrades = aageCheck.decision === "BLOCK" ? [] : trades;
+		const finalRecommendations =
+			aageCheck.decision === "BLOCK"
+				? ["AAGE Governance Block: Rebalance halted pending policy/suitability review."]
+				: allRecommendations;
+
 		const result: RebalanceAnalysis = {
-			needsRebalance,
-			urgency,
+			needsRebalance: effectiveNeedsRebalance,
+			urgency: effectiveUrgency,
 			driftAnalysis,
-			trades,
+			trades: effectiveTrades,
 			summary,
 			constraints: constraintAnalysis,
-			recommendations: allRecommendations,
+			recommendations: finalRecommendations,
 			engine_version: REBALANCING_ENGINE_VERSION,
 			calculation_timestamp: new Date().toISOString(),
 		};
+
+		telemetryBus.report({
+			engineId: "rebalancing-engine",
+			engineName: "Rebalancing Engine",
+			category: "Execution & Rebalancing",
+			reportedAt: result.calculation_timestamp,
+			latencyMs: Date.now() - t0,
+			qualityScore: aageCheck.decision === "BLOCK" ? 70 : 95,
+			itemsProcessed: effectiveTrades.length,
+			errorCount: 0,
+			meta: {
+				macroRegime: macroCtx.macroRegime,
+				governanceDecision: aageCheck.decision,
+				needsRebalance: effectiveNeedsRebalance,
+				urgency: effectiveUrgency,
+			},
+		});
 
 		// PM-REB-1 FIX: Emit structured log for rebalance audit trail.
 		// FASP-AI v1.0: every advisory output must be logged.
 		logger.info("[RebalancingEngine] REBALANCE_ANALYSIS_COMPLETED", {
 			event: "REBALANCE_ANALYSIS_COMPLETED",
 			engine_version: REBALANCING_ENGINE_VERSION,
-			needs_rebalance: needsRebalance,
-			urgency,
-			trade_count: trades.length,
+			needs_rebalance: effectiveNeedsRebalance,
+			urgency: effectiveUrgency,
+			trade_count: effectiveTrades.length,
 			total_buy_value: summary.totalBuyValue,
 			total_sell_value: summary.totalSellValue,
 			estimated_total_tax: summary.estimatedTotalTax,
 			risk_score: input.riskScore,
 			segment: input.segment,
+			macro_regime: macroCtx.macroRegime,
+			governance_decision: aageCheck.decision,
 			calculation_timestamp: result.calculation_timestamp,
 		});
 

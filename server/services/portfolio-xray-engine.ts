@@ -4,6 +4,9 @@
  * Deterministic calculation of Asset Allocation, Expense Drag, and Risk Metrics.
  */
 
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
+
 export interface PortfolioBreakdownInput {
 	equityMutualFunds: number; // in ₹
 	directStocks: number;      // in ₹
@@ -52,6 +55,8 @@ export interface PortfolioXRayResult {
 }
 
 export function computePortfolioXRay(input: PortfolioBreakdownInput): PortfolioXRayResult {
+	const t0 = Date.now();
+	const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 	const equityMF = Math.max(0, Number(input.equityMutualFunds) || 0);
 	const stocks = Math.max(0, Number(input.directStocks) || 0);
 	const debt = Math.max(0, Number(input.debtAndFD) || 0);
@@ -190,9 +195,22 @@ export function computePortfolioXRay(input: PortfolioBreakdownInput): PortfolioX
 		formattedTotal = `₹${(totalValue / 100000).toFixed(2)} Lakhs`;
 	}
 
+	const calcTimestamp = new Date().toISOString();
+	telemetryBus.report({
+		engineId: "portfolio-xray-engine",
+		engineName: "Portfolio 360 X-Ray Engine",
+		category: "Portfolio",
+		reportedAt: calcTimestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: 95,
+		itemsProcessed: 1,
+		errorCount: 0,
+		meta: { healthScore: score, healthCategory, riskProfile, macroRegime: macroCtx.macroRegime },
+	});
+
 	return {
 		engine_version: "FASP-XRAY-1.0",
-		calculation_timestamp: new Date().toISOString(),
+		calculation_timestamp: calcTimestamp,
 		inputs_used: input,
 		summary: {
 			totalPortfolioValue: totalValue,

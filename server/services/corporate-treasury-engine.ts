@@ -8,6 +8,8 @@ import {
 } from "@shared/schema";
 import { assetAllocationOptimizer } from "./asset-allocation-optimizer";
 import { returnForecastingEngine } from "./return-forecasting-engine";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 
 export interface TreasuryBucket {
 	name: string;
@@ -308,6 +310,8 @@ class CorporateTreasuryEngine {
 	}
 
 	analyzeTreasury(input: TreasuryInput): TreasuryAnalysis {
+		const t0 = Date.now();
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 		const bucketAllocations = this.allocateToBuckets(input);
 		const productRecommendations = this.generateProductRecommendations(
 			bucketAllocations,
@@ -329,6 +333,18 @@ class CorporateTreasuryEngine {
 			riskMetrics,
 			complianceChecks,
 		);
+
+		telemetryBus.report({
+			engineId: "corporate-treasury-engine",
+			engineName: "Corporate Treasury & SEBI Policy Engine",
+			category: "Compliance",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: 96,
+			itemsProcessed: bucketAllocations.length,
+			errorCount: 0,
+			meta: { totalCorpus: input.totalCorpus, macroRegime: macroCtx.macroRegime },
+		});
 
 		return {
 			totalCorpus: input.totalCorpus,

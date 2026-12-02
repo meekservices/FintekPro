@@ -24,6 +24,10 @@ import { mfSchemeHoldingsService } from "./mf-scheme-holdings-service";
 import { monteCarloGoalSimulator } from "./monte-carlo-goal-simulator";
 import { taxLossHarvestingScanner } from "./tax-loss-harvesting-scanner";
 import { portfolioBacktestService } from "./portfolio-backtest-service";
+import { aiGovernanceEngine } from "./ai-governance";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 
 export type AllocationMode = "AI_DRIVEN" | "MANUAL";
 
@@ -508,6 +512,8 @@ export class ProposalOrchestrator {
 		sessionId: string,
 		agentId: string,
 	): Promise<OptimizationResult> {
+		const t0 = Date.now();
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 		const [session] = await db
 			.select()
 			.from(advisorySessions)
@@ -554,13 +560,58 @@ export class ProposalOrchestrator {
 			session,
 			investmentAmount,
 		);
-		const richRationale = ProposalOrchestrator.buildRichRationale(
+		const rawRationale = ProposalOrchestrator.buildRichRationale(
 			allocations,
 			expectedReturn,
 			confidenceScore,
 			riskCategory,
 			session.sessionPurpose,
 		);
+		const riskTier: "low" | "medium" | "high" =
+			riskCategory === "conservative" ? "low" : riskCategory === "aggressive" ? "high" : "medium";
+		const horizonTier: "short" | "medium" | "long" =
+			session.sessionPurpose === "retirement_review" ? "long" : "medium";
+
+		const auditedRationale = faspAiGuardrailService.auditOutbound(rawRationale, {
+			userId: session.clientId || agentId,
+			riskProfile: riskTier,
+			factorsConsidered: ["Risk Profile", "Sharpe Ratio", "Alpha", macroCtx.macroRegime],
+			confidenceScore,
+			modelVersion: "FASP-AI-v2.0",
+		});
+		const richRationale = auditedRationale.scrubbedText;
+
+		const govDecision = await aiGovernanceEngine.validateAndResolve({
+			user_id: session.clientId || agentId,
+			query: `Proposal optimization (${session.sessionPurpose})`,
+			ai_output: {
+				recommendation: richRationale,
+				confidence_score: Math.min(1, Math.max(0.4, confidenceScore / 100)),
+				factors_considered: ["Risk Profile", "Suitability", "Sharpe Ratio", macroCtx.macroRegime],
+				model_version: "FASP-AI-v2.0",
+			},
+			user_profile: {
+				risk_profile: riskTier,
+				investment_horizon: horizonTier,
+				kyc_status: session.suitabilityCheckPassed ? "verified" : "pending",
+				user_segment: "retail",
+			},
+		});
+
+		if (govDecision.decision === "BLOCK") {
+			telemetryBus.report({
+				engineId: "proposal-orchestrator",
+				engineName: "Advisory Proposal Orchestrator",
+				category: "AI Orchestration",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: 60,
+				itemsProcessed: 0,
+				errorCount: 1,
+				meta: { decision: "BLOCK", sessionId, macroRegime: macroCtx.macroRegime },
+			});
+			throw new Error(`Proposal blocked by AAGE compliance guardrails (audit_id: ${govDecision.audit_id})`);
+		}
 
 		const proposalId = `AI-${nanoid(8).toUpperCase()}`;
 
@@ -634,6 +685,18 @@ export class ProposalOrchestrator {
 				confidenceScore,
 				modelVersion: "FASP-AI-v2.0",
 			},
+		});
+
+		telemetryBus.report({
+			engineId: "proposal-orchestrator",
+			engineName: "Advisory Proposal Orchestrator",
+			category: "AI Orchestration",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: Math.min(100, confidenceScore),
+			itemsProcessed: allocations.length,
+			errorCount: 0,
+			meta: { decision: govDecision.decision, proposalId, macroRegime: macroCtx.macroRegime },
 		});
 
 		return {

@@ -7,6 +7,7 @@ import {
 import { eq, and } from "drizzle-orm";
 import { callPython } from "../clients/python-client";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 export type WhatIfMode = "static" | "interactive";
 
@@ -55,6 +56,7 @@ export class WhatIfSimulatorEngine {
 		mode: WhatIfMode,
 		assumptions?: WhatIfAssumptions,
 	): Promise<WhatIfResult> {
+		const t0 = Date.now();
 		const [proposal] = await db
 			.select()
 			.from(investmentProposals)
@@ -114,6 +116,19 @@ export class WhatIfSimulatorEngine {
 			status: "success",
 		});
 
+		const calcTimestamp = new Date().toISOString();
+		telemetryBus.report({
+			engineId: "proposal-whatif-engine",
+			engineName: "Proposal What-If Simulator Engine",
+			category: "Portfolio",
+			reportedAt: calcTimestamp,
+			latencyMs: Date.now() - t0,
+			qualityScore: 95,
+			itemsProcessed: scenarios.length,
+			errorCount: 0,
+			meta: { proposalId, mode },
+		});
+
 		return {
 			proposalId,
 			mode,
@@ -121,7 +136,7 @@ export class WhatIfSimulatorEngine {
 			scenarios,
 			generatedAt: new Date(),
 			engineVersion: "whatif-simulator-v2.0",
-			calculationTimestamp: new Date().toISOString(),
+			calculationTimestamp: calcTimestamp,
 			pythonEnhanced: true,
 		};
 	}

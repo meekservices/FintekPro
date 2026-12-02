@@ -328,7 +328,12 @@ export class ETFStrategy extends BaseStrategy {
 						if (uRes.success && uRes.data?.last_price && uRes.data.last_price > 0) {
 							return uRes.data.last_price;
 						}
-					} catch {}
+					} catch (uErr) {
+						logger.debug("[ETFStrategy] Upstox LTP lookup failed, trying fallback", {
+							symbol,
+							error: uErr instanceof Error ? uErr.message : String(uErr),
+						});
+					}
 				}
 
 				const quote = await unifiedStockPriceService.getPrice(symbol, "NSE");

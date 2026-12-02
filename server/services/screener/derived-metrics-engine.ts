@@ -14,6 +14,7 @@ import {
 } from "./returns-calculator";
 import { FinancialMetricsCalculator } from "../financial-metrics-calculator";
 import { valuationConeService } from "./valuation-cone-service";
+import { telemetryBus } from "../engine-telemetry-bus";
 
 const finCalc = new FinancialMetricsCalculator();
 
@@ -379,6 +380,7 @@ export async function recalculateAllMetrics(): Promise<{
 	processed: number;
 	errors: number;
 }> {
+	const t0 = Date.now();
 	let processed = 0;
 	let errors = 0;
 
@@ -515,6 +517,18 @@ export async function recalculateAllMetrics(): Promise<{
 	} catch (normErr: any) {
 		console.error("[DerivedMetrics] market_cap_category normalization error:", normErr?.message);
 	}
+
+	telemetryBus.report({
+		engineId: "derived-metrics-engine",
+		engineName: "Screener Derived Metrics Engine",
+		category: "Data Quality",
+		reportedAt: new Date().toISOString(),
+		latencyMs: Date.now() - t0,
+		qualityScore: errors === 0 ? 96 : Math.max(40, 96 - errors * 15),
+		itemsProcessed: processed,
+		errorCount: errors,
+		meta: { phase: "runMagicFormulaAndCAGRPass" },
+	});
 
 	return { processed, errors };
 }
@@ -732,6 +746,7 @@ export async function runOHLCVReturnPass(): Promise<{ processed: number; errors:
  * @returns {{ processed: number; errors: number }}
  */
 export async function runMagicFormulaAndCAGRPass(): Promise<{ processed: number; errors: number }> {
+	const t0 = Date.now();
 	let processed = 0;
 	let errors = 0;
 
@@ -842,6 +857,18 @@ export async function runMagicFormulaAndCAGRPass(): Promise<{ processed: number;
 		console.error(`[DerivedMetrics] Magic Formula rank error: ${mfErr?.message}`);
 		errors++;
 	}
+
+	telemetryBus.report({
+		engineId: "derived-metrics-engine",
+		engineName: "Screener Derived Metrics Engine",
+		category: "Data Quality",
+		reportedAt: new Date().toISOString(),
+		latencyMs: Date.now() - t0,
+		qualityScore: errors === 0 ? 96 : Math.max(40, 96 - errors * 15),
+		itemsProcessed: processed,
+		errorCount: errors,
+		meta: { phase: "runMagicFormulaAndCAGRPass" },
+	});
 
 	return { processed, errors };
 }

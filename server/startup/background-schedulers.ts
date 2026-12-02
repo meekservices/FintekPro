@@ -1931,6 +1931,27 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 			console.log("[SelfImprovement] 🤖 Autonomous engine learning & performance audit scheduler active");
 		});
 
+		// ─── Central Macro Context Bus (CMCB v1.0) Live Refresh Scheduler ──────
+		runStartupTask("Central Macro Context Bus Refresh Scheduler", async () => {
+			const { centralMacroContextBus } = await import(
+				"../services/macro/central-macro-context-bus"
+			);
+			const refreshMacroBus = async () => {
+				try {
+					await centralMacroContextBus.getLiveContext(true);
+				} catch (err: any) {
+					console.warn("[CMCB] Scheduled refresh warning (non-fatal):", err?.message);
+				}
+			};
+			setTimeout(() => {
+				void refreshMacroBus();
+			}, 10_000);
+			setInterval(() => {
+				void refreshMacroBus();
+			}, 5 * 60 * 1000);
+			console.log("[CMCB] 🌐 Central Macro Context Bus scheduled refresh active (every 5m)");
+		});
+
 		// ─── Database & Market Data Guardrails (Automated Session Purge & F&O Sync) ────
 		runStartupTask("Database & Market Data Guardrails", async () => {
 			const { db } = await import("../db");

@@ -13,18 +13,23 @@ describe("POTD Current Data Policy & Corporate Action Tests", () => {
 		expect(SYMBOL_TO_ISIN.GRANULES).not.toBe("INE101A01026");
 	});
 
-	it("includes SABTNL and AQYLON in SYMBOL_TO_ISIN and KNOWN_COMPANY_RENAMES", () => {
-		expect(SYMBOL_TO_ISIN.SABTNL).toBe("INE416A01044");
-		expect(SYMBOL_TO_ISIN.AQYLON).toBe("INE416A01044");
+	it("includes SABTNL, AQYLON, and BSE 530943 in SYMBOL_TO_ISIN and KNOWN_COMPANY_RENAMES", () => {
+		expect(SYMBOL_TO_ISIN.SABTNL).toBe("INE416A01051");
+		expect(SYMBOL_TO_ISIN.AQYLON).toBe("INE416A01051");
+		expect(SYMBOL_TO_ISIN["530943"]).toBe("INE416A01051");
+		expect(toNseKey("AQYLON")).toBe("NSE_EQ|INE416A01051");
+		expect(toBseKey("530943")).toBe("BSE_EQ|INE416A01051");
 
 		const sabtnlRename = KNOWN_COMPANY_RENAMES.find(
-			(r) => r.isin === "INE416A01044" || r.symbol === "SABTNL",
+			(r) => r.isin === "INE416A01051" || r.oldIsin === "INE416A01044" || r.oldSymbol === "SABTNL",
 		);
 		expect(sabtnlRename).toBeDefined();
 		expect(sabtnlRename?.newName).toBe("Aqylon Nexus Ltd");
+		expect(sabtnlRename?.newSymbol).toBe("AQYLON");
+		expect(sabtnlRename?.bseCode).toBe("530943");
 	});
 
-	it("transforms SABTNL pick to display current name 'Aqylon Nexus Ltd'", () => {
+	it("transforms SABTNL pick to display current name 'Aqylon Nexus Ltd', symbol 'AQYLON', and ISIN 'INE416A01051'", () => {
 		const rawPick: any = {
 			id: 2529,
 			category: "listed_stocks",
@@ -44,7 +49,8 @@ describe("POTD Current Data Policy & Corporate Action Tests", () => {
 
 		const transformed = (pickOfTheDayService as any).transformPick(rawPick);
 		expect(transformed.instrumentName).toBe("Aqylon Nexus Ltd");
-		expect(transformed.isin).toBe("INE416A01044");
+		expect(transformed.symbol).toBe("AQYLON");
+		expect(transformed.isin).toBe("INE416A01051");
 	});
 
 	it("sanitizes Granules India price and resets contaminated price > 2000", () => {

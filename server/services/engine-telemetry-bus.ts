@@ -162,6 +162,16 @@ class EngineTelemetryBus {
       { id: "corporate-treasury-engine", name: "Corporate Treasury & SEBI Policy Engine", category: "Compliance" },
       { id: "tds-withholding-engine", name: "TDS Withholding & Tax Optimization Engine", category: "Compliance" },
       { id: "portfolio-xray-engine", name: "Portfolio 360 X-Ray Engine", category: "Portfolio" },
+      { id: "ai-ml-scoring-engine", name: "AI/ML Quantitative Scoring Engine", category: "AI Orchestration" },
+      { id: "black-litterman-engine", name: "Black-Litterman Tactical Overlay Engine", category: "Portfolio" },
+      { id: "fail-orchestrator", name: "FintekPro AI Lifecycle Orchestrator", category: "AI Orchestration" },
+      { id: "unified-ai-recommendation-engine", name: "Unified AI Recommendation Engine", category: "AI Orchestration" },
+      { id: "ai-stock-recommendation", name: "AI Stock Recommendation Service", category: "Alpha Generation" },
+      { id: "proposal-orchestrator", name: "Advisory Proposal Orchestrator", category: "AI Orchestration" },
+      { id: "alpaca-trading-engine", name: "Alpaca Global Trading Engine", category: "Transaction" },
+      { id: "iris-transaction-engine", name: "IRIS Transaction Engine", category: "Transaction" },
+      { id: "transaction-automation-engine", name: "Transaction Automation Engine", category: "Transaction" },
+      { id: "transaction-orchestrator", name: "Unified Transaction Orchestrator", category: "Transaction" },
     ];
     for (const eng of coreEngines) {
       this._meta.set(eng.id, { name: eng.name, category: eng.category });

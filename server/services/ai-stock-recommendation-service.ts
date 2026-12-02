@@ -27,6 +27,13 @@ import { getFinancialData } from "../modules/research/dataService";
 import { indianApiService } from "./indian-api-service";
 import { marketHolidayService } from "./market-holiday-service";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { aiGovernanceEngine } from "./ai-governance";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
+import { scorerCalibrationService } from "./scorer-calibration-service";
 
 export interface StockRecommendation {
 	id: string;
@@ -200,6 +207,7 @@ class AIStockRecommendationService {
 	async getSmartRecommendations(
 		filters: StockRecommendationFilters = {},
 	): Promise<StockRecommendation[]> {
+		const t0 = Date.now();
 		const {
 			sectors = [],
 			marketCap = [],
@@ -359,6 +367,125 @@ class AIStockRecommendationService {
 				}
 			} catch (err) {
 				logger.warn("[AI Recommendations] Live LTP enrich warning:", { error: String(err) });
+			}
+
+			// Cross-Engine Institutional Sync: Canonical symbol normalization, UICS quarantine, AAGE & FASP guardrails
+			const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+			const calibratedThreshold = await scorerCalibrationService.getMinThreshold().catch(() => 65);
+			const syncedRecommendations: StockRecommendation[] = [];
+
+			for (const rec of recommendations) {
+				const canonical = resolveCanonicalEquityIdentity({
+					symbol: rec.symbol,
+					name: rec.companyName,
+				});
+				rec.symbol = canonical?.symbol || rec.symbol;
+				rec.companyName = canonical?.name || rec.companyName;
+
+				const deskScore = Math.min(100, Math.max(0, Math.round(rec.confidence || rec.fintekproRating * 20)));
+				const uicsSignalRating =
+					rec.signal === "strong_buy"
+						? "STRONG BUY"
+						: rec.signal === "buy"
+							? "BUY"
+							: rec.signal === "hold"
+								? "HOLD"
+								: rec.signal === "sell"
+									? "SELL"
+									: "STRONG SELL";
+
+				const evalRes = await unifiedInstrumentConsensusService
+					.evaluateConsensus({
+						symbol: rec.symbol,
+						instrumentName: rec.companyName,
+						signals: {
+							research: {
+								rating: uicsSignalRating,
+								score: deskScore,
+								rationale: rec.reasoning?.[0] || `${rec.symbol} equity model score ${deskScore}`,
+								updatedAt: new Date().toISOString(),
+							},
+						},
+					})
+					.catch(() => null);
+
+				if (evalRes && !evalRes.isBuyAllowed && (rec.signal === "buy" || rec.signal === "strong_buy")) {
+					rec.signal = "hold";
+					rec.reasoning = [
+						...(rec.reasoning || []),
+						`UICS Quarantine Downgrade: ${evalRes.quarantineReason || "Cross-desk divergence capped at HOLD"}`,
+					];
+					if (!signalTypes.includes("hold")) continue;
+				} else if (
+					(rec.signal === "buy" || rec.signal === "strong_buy") &&
+					deskScore < calibratedThreshold &&
+					rec.fintekproRating < 5
+				) {
+					rec.signal = "hold";
+					if (!signalTypes.includes("hold")) continue;
+				}
+
+				if (Array.isArray(rec.reasoning) && rec.reasoning.length > 0) {
+					rec.reasoning = rec.reasoning.map((r) =>
+						faspAiGuardrailService.auditOutbound(r, {
+							userId: "stock-rec-desk",
+							riskProfile: riskLevel === "aggressive" ? "high" : riskLevel === "conservative" ? "low" : "medium",
+							factorsConsidered: ["Fundamentals", "Technicals", macroCtx.macroRegime],
+							confidenceScore: rec.confidence,
+							modelVersion: "ai-stock-rec-v3.0",
+						}).scrubbedText,
+					);
+				}
+
+				syncedRecommendations.push(rec);
+			}
+
+			recommendations = syncedRecommendations;
+
+			const mappedRisk: "low" | "medium" | "high" =
+				riskLevel === "conservative" ? "low" : riskLevel === "aggressive" ? "high" : "medium";
+			const mappedHorizon: "short" | "medium" | "long" =
+				effectiveTimeHorizon === "intraday" || effectiveTimeHorizon === "ultra_short_term" || effectiveTimeHorizon === "short_term"
+					? "short"
+					: effectiveTimeHorizon === "long_term"
+						? "long"
+						: "medium";
+
+			const govCheck = await aiGovernanceEngine.validateAndResolve({
+				user_id: "stock-rec-desk",
+				query: `Smart stock recommendations (${riskLevel}, ${effectiveTimeHorizon})`,
+				ai_output: {
+					recommendation: recommendations.slice(0, 3).map((r) => `${r.symbol}:${r.signal}`).join(", ") || "No qualifying equity calls",
+					confidence_score: recommendations.length > 0 ? Math.min(1, Math.max(0.5, (recommendations[0].confidence || 75) / 100)) : 0.75,
+					factors_considered: ["Fundamentals", "Technicals", "Calibrated Threshold", macroCtx.macroRegime],
+					model_version: "ai-stock-rec-v3.0",
+				},
+				user_profile: {
+					risk_profile: mappedRisk,
+					investment_horizon: mappedHorizon,
+					kyc_status: "verified",
+					user_segment: "retail",
+				},
+			});
+
+			telemetryBus.report({
+				engineId: "ai-stock-recommendation",
+				engineName: "AI Stock Recommendation Service",
+				category: "Alpha Generation",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: govCheck.decision === "BLOCK" ? 60 : recommendations.length > 0 ? 92 : 75,
+				itemsProcessed: recommendations.length,
+				errorCount: 0,
+				meta: {
+					macroRegime: macroCtx.macroRegime,
+					calibratedThreshold,
+					governanceDecision: govCheck.decision,
+				},
+			});
+
+			if (govCheck.decision === "BLOCK") {
+				return [];
 			}
 
 			logger.info("[FASP-AI] Advice generated", {

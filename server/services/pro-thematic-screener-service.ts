@@ -40,6 +40,8 @@ import {
 } from "@shared/schema";
 import { eq, desc, asc, and, or, gte, gt, sql, inArray, isNotNull, isNull } from "drizzle-orm";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 export interface ScreenerRunResult {
   categorySlug: string;
@@ -114,11 +116,13 @@ export class ProThematicScreenerService {
 
     const totalConstituents = results.reduce((acc, r) => acc + r.constituentsCount, 0);
     const latencyMs = Date.now() - t0;
+    const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 
     logger.info("[ProThematicScreener] Screening pipeline completed", {
       event: "PRO_SCREENER_COMPLETE",
       totalCategories: results.length,
       totalConstituents,
+      macroRegime: macroCtx.macroRegime,
       latency_ms: latencyMs,
     });
 
@@ -134,6 +138,8 @@ export class ProThematicScreenerService {
       meta: {
         totalCategories: results.length,
         engineVersion: this.ENGINE_VERSION,
+        macroRegime: macroCtx.macroRegime,
+        screenerSectorFilter: macroCtx.fleetDirectives?.screenerSectorFilter ?? [],
         activeSlugs: results.map((r) => r.categorySlug),
       },
     });
@@ -154,26 +160,34 @@ export class ProThematicScreenerService {
     const timestamp = new Date();
 
     // High-performance batch upsert of ranked constituents (eliminates N+1 loop)
-    const rowsToInsert = rawCandidates.map((c, idx) => ({
-      categorySlug: slug,
-      symbol: c.symbol,
-      isin: c.isin || null,
-      companyName: c.companyName,
-      sector: c.sector || "General",
-      marketCapCategory: normalizeMarketCap(c.marketCapCategory),
-      rank: idx + 1,
-      primaryMetricLabel: c.primaryMetricLabel,
-      primaryMetricValue: c.primaryMetricValue,
-      secondaryMetricLabel: c.secondaryMetricLabel || null,
-      secondaryMetricValue: c.secondaryMetricValue || null,
-      targetPrice: c.targetPrice ? String(c.targetPrice) : null,
-      upsidePercent: c.upsidePercent ? String(c.upsidePercent) : null,
-      fScore: c.fScore ?? null,
-      themeBadge: c.themeBadge || null,
-      technicalSignal: c.technicalSignal || null,
-      engineVersion: this.ENGINE_VERSION,
-      calculationTimestamp: timestamp,
-    }));
+    // Enforce canonical symbol/ISIN lifecycle identity before persistence
+    const rowsToInsert = rawCandidates.map((c, idx) => {
+      const canonical = resolveCanonicalEquityIdentity({
+        symbol: c.symbol,
+        isin: c.isin,
+        name: c.companyName,
+      });
+      return {
+        categorySlug: slug,
+        symbol: canonical?.symbol || c.symbol,
+        isin: canonical?.isin || c.isin || null,
+        companyName: canonical?.name || c.companyName,
+        sector: c.sector || "General",
+        marketCapCategory: normalizeMarketCap(c.marketCapCategory),
+        rank: idx + 1,
+        primaryMetricLabel: c.primaryMetricLabel,
+        primaryMetricValue: c.primaryMetricValue,
+        secondaryMetricLabel: c.secondaryMetricLabel || null,
+        secondaryMetricValue: c.secondaryMetricValue || null,
+        targetPrice: c.targetPrice ? String(c.targetPrice) : null,
+        upsidePercent: c.upsidePercent ? String(c.upsidePercent) : null,
+        fScore: c.fScore ?? null,
+        themeBadge: c.themeBadge || null,
+        technicalSignal: c.technicalSignal || null,
+        engineVersion: this.ENGINE_VERSION,
+        calculationTimestamp: timestamp,
+      };
+    });
 
     if (rowsToInsert.length > 0) {
       await db

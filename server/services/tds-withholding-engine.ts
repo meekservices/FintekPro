@@ -25,6 +25,7 @@
  */
 
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 export const TDS_ENGINE_VERSION = "2.0.0-FA2025";
 
@@ -279,6 +280,18 @@ export function calculateResidentTds(
     engine_version: TDS_ENGINE_VERSION, latency_ms: Date.now() - startTs, status: "success",
   });
 
+  telemetryBus.report({
+    engineId: "tds-withholding-engine",
+    engineName: "TDS Withholding & Tax Optimization Engine",
+    category: "Compliance",
+    reportedAt: calculationTimestamp,
+    latencyMs: Date.now() - startTs,
+    qualityScore: 100,
+    itemsProcessed: 1,
+    errorCount: 0,
+    meta: { incomeType, tdsApplicable, panFurnished },
+  });
+
   return result;
 }
 
@@ -380,6 +393,18 @@ export function calculateNriTds(
     category, gross_amount: grossAmount, dtaa_applied: dtaaApplied,
     tds_amount: tdsAmount, engine_version: TDS_ENGINE_VERSION,
     latency_ms: Date.now() - startTs, status: "success",
+  });
+
+  telemetryBus.report({
+    engineId: "tds-withholding-engine",
+    engineName: "TDS Withholding & Tax Optimization Engine",
+    category: "Compliance",
+    reportedAt: calculationTimestamp,
+    latencyMs: Date.now() - startTs,
+    qualityScore: 100,
+    itemsProcessed: 1,
+    errorCount: 0,
+    meta: { category, dtaaApplied },
   });
 
   return result;

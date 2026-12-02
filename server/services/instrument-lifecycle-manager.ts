@@ -101,6 +101,7 @@ export interface IsinChangeEvent {
 
 export interface KnownCompanyRename {
 	isin: string;
+	oldIsin?: string;
 	symbol: string;
 	oldSymbol?: string;
 	newSymbol?: string;
@@ -114,15 +115,17 @@ export interface KnownCompanyRename {
 
 export const KNOWN_COMPANY_RENAMES: KnownCompanyRename[] = [
 	{
-		isin: "INE416A01044",
-		symbol: "SABTNL",
+		isin: "INE416A01051",
+		oldIsin: "INE416A01044",
+		symbol: "AQYLON",
 		oldSymbol: "SABTNL",
-		newSymbol: "SABTNL",
+		newSymbol: "AQYLON",
+		bseCode: "530943",
 		oldName: "Sri Adhikari Brothers Television Network Limited",
 		newName: "Aqylon Nexus Ltd",
-		aliases: ["adhikari brothers", "sri adhikari"],
-		effectiveDate: "2026-01-01",
-		reason: "NCLT approved IBC Resolution Plan, management control acquired Nov 2025, renamed to Aqylon Nexus Ltd Jan 2026",
+		aliases: ["adhikari brothers", "sri adhikari", "aqylon nexus", "sabtnl"],
+		effectiveDate: "2026-02-11",
+		reason: "NSE Circular NSE/CML/72650 (Ref 0190/2026, eff. Feb 11 2026): Sri Adhikari Brothers Television Network Limited (SABTNL) renamed to Aqylon Nexus Limited (AQYLON, BSE Scrip Code 530943 / Scrip ID AQYLON); ISIN updated INE416A01044 -> INE416A01051 on 10:1 face value split (NSE/CML/73034, eff. Mar 5 2026)",
 	},
 	{
 		isin: "INE844O01030",
@@ -154,7 +157,9 @@ export function resolveCanonicalEquityIdentity(input: {
 	name?: string | null;
 }): {
 	isin: string;
+	oldIsin?: string;
 	symbol: string;
+	bseCode?: string;
 	name: string;
 	oldSymbol: string;
 	oldName: string;
@@ -168,18 +173,30 @@ export function resolveCanonicalEquityIdentity(input: {
 	for (const entry of allEntries) {
 		const targetOldSym = (entry.oldSymbol || entry.symbol).toUpperCase();
 		const targetNewSym = (entry.newSymbol || entry.symbol).toUpperCase();
-		const isinMatch = Boolean(isinUpper && entry.isin && isinUpper === entry.isin.toUpperCase());
-		const symMatch = Boolean(symUpper && (symUpper === targetOldSym || symUpper === targetNewSym));
+		const isinMatch = Boolean(
+			isinUpper &&
+				((entry.isin && isinUpper === entry.isin.toUpperCase()) ||
+					(entry.oldIsin && isinUpper === entry.oldIsin.toUpperCase())),
+		);
+		const symMatch = Boolean(
+			symUpper &&
+				(symUpper === targetOldSym ||
+					symUpper === targetNewSym ||
+					(entry.bseCode && symUpper === entry.bseCode.toUpperCase())),
+		);
 		const aliasMatch = Boolean(
 			nameLower &&
 				(entry.aliases?.some((a) => nameLower.includes(a.toLowerCase())) ||
-					nameLower === entry.oldName.toLowerCase()),
+					nameLower === entry.oldName.toLowerCase() ||
+					nameLower === entry.newName.toLowerCase()),
 		);
 
 		if (isinMatch || symMatch || aliasMatch) {
 			return {
 				isin: entry.isin,
+				oldIsin: entry.oldIsin,
 				symbol: targetNewSym,
+				bseCode: entry.bseCode,
 				name: entry.newName,
 				oldSymbol: targetOldSym,
 				oldName: entry.oldName,
@@ -623,6 +640,8 @@ export class InstrumentLifecycleManager {
 	 */
 	async applyCorporateRenameToDatabase(params: {
 		isin: string;
+		oldIsin?: string | null;
+		bseCode?: string | null;
 		oldSymbol?: string | null;
 		newSymbol: string;
 		oldName: string;
@@ -632,23 +651,28 @@ export class InstrumentLifecycleManager {
 		source: string;
 		notes?: string;
 	}): Promise<{ updated: boolean }> {
+		const newIsin = params.isin.trim().toUpperCase();
+		const oldIsin = params.oldIsin ? params.oldIsin.trim().toUpperCase() : null;
 		const oldSym = (params.oldSymbol || params.newSymbol).trim().toUpperCase();
 		const newSym = params.newSymbol.trim().toUpperCase();
+		const bseCode = params.bseCode?.trim() || null;
 		const effectiveDate = params.effectiveDate || new Date().toISOString().split("T")[0];
 		const symbolChanged = oldSym !== newSym;
+		const isinChanged = Boolean(oldIsin && oldIsin !== newIsin);
 		const aliasPatterns = (params.aliases || []).filter(Boolean).map((a) => `%${a}%`);
 
 		const isNewEvent = await db.transaction(async (tx) => {
-			// 1. Update daily_picks (both instrument_name AND symbol)
+			// 1. Update daily_picks (instrument_name, symbol, and canonical ISIN)
 			if (aliasPatterns.length > 0) {
 				for (const pat of aliasPatterns) {
 					await tx.execute(sql`
 						UPDATE daily_picks
 						SET instrument_name = ${params.newName},
 						    symbol = ${newSym},
+						    isin = ${newIsin},
 						    updated_at = NOW()
-						WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym} OR instrument_name ILIKE ${pat})
-						  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+						WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(symbol) = ${oldSym} OR instrument_name ILIKE ${pat})
+						  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 					`);
 				}
 			} else {
@@ -656,13 +680,14 @@ export class InstrumentLifecycleManager {
 					UPDATE daily_picks
 					SET instrument_name = ${params.newName},
 					    symbol = ${newSym},
+					    isin = ${newIsin},
 					    updated_at = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym})
-					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(symbol) = ${oldSym})
+					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			}
 
-			// 2. Update listed_stocks (uses last_updated column; guard unique symbol collision)
+			// 2. Update listed_stocks (uses last_updated column; guard unique symbol/isin collisions)
 			await safeTxStep(tx, "sp_listed_stocks", async () => {
 				await tx.execute(sql`
 					UPDATE listed_stocks
@@ -671,13 +696,23 @@ export class InstrumentLifecycleManager {
 					      WHEN EXISTS (
 					        SELECT 1 FROM listed_stocks other
 					        WHERE UPPER(other.symbol) = ${newSym}
-					          AND other.isin IS DISTINCT FROM ${params.isin}
+					          AND other.isin IS DISTINCT FROM ${newIsin}
+					          AND (${oldIsin}::text IS NULL OR other.isin IS DISTINCT FROM ${oldIsin})
 					      ) THEN symbol
 					      ELSE ${newSym}
 					    END,
+					    isin = CASE
+					      WHEN EXISTS (
+					        SELECT 1 FROM listed_stocks other
+					        WHERE UPPER(other.isin) = ${newIsin}
+					          AND UPPER(other.symbol) NOT IN (${oldSym}, ${newSym})
+					      ) THEN isin
+					      ELSE ${newIsin}
+					    END,
+					    bse_code = COALESCE(NULLIF(bse_code, ''), ${bseCode}),
 					    last_updated = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym})
-					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(symbol) = ${oldSym})
+					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin} OR (${bseCode}::text IS NOT NULL AND COALESCE(bse_code, '') = ''))
 				`);
 			});
 
@@ -687,9 +722,10 @@ export class InstrumentLifecycleManager {
 					UPDATE instrument_master
 					SET name = ${params.newName},
 					    symbol = ${newSym},
+					    isin = ${newIsin},
 					    updated_at = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
-					  AND (name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			});
 
@@ -699,20 +735,35 @@ export class InstrumentLifecycleManager {
 					UPDATE isin_registry
 					SET canonical_name = ${params.newName},
 					    nse_symbol = ${newSym},
+					    bse_code = COALESCE(bse_code, CASE WHEN ${bseCode}::text ~ '^\d+$' THEN ${bseCode}::integer ELSE NULL END),
 					    updated_at = NOW()
-					WHERE isin = ${params.isin}
+					WHERE isin = ${newIsin}
 					  AND (canonical_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(nse_symbol, '')) != ${newSym})
 				`);
+				if (isinChanged && oldIsin) {
+					await tx.execute(sql`
+						UPDATE isin_registry
+						SET isin = ${newIsin},
+						    canonical_name = ${params.newName},
+						    nse_symbol = ${newSym},
+						    bse_code = COALESCE(bse_code, CASE WHEN ${bseCode}::text ~ '^\d+$' THEN ${bseCode}::integer ELSE NULL END),
+						    updated_at = NOW()
+						WHERE isin = ${oldIsin}
+						  AND NOT EXISTS (SELECT 1 FROM isin_registry existing WHERE existing.isin = ${newIsin})
+					`);
+				}
 			});
 
-			// 5. Update golden_prices.symbol so time-series stays unified across ticker migration
-			if (symbolChanged) {
+			// 5. Update golden_prices.symbol & isin so time-series stays unified across ticker/ISIN migration
+			if (symbolChanged || isinChanged) {
 				await safeTxStep(tx, "sp_golden_prices", async () => {
 					await tx.execute(sql`
 						UPDATE golden_prices
-						SET symbol = ${newSym}, updated_at = NOW()
-						WHERE isin = ${params.isin}
-						  AND UPPER(COALESCE(symbol, '')) != ${newSym}
+						SET symbol = ${newSym},
+						    isin = ${newIsin},
+						    updated_at = NOW()
+						WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}))
+						  AND (UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 					`);
 				});
 			}
@@ -721,8 +772,9 @@ export class InstrumentLifecycleManager {
 			await safeTxStep(tx, "sp_unlisted_companies", async () => {
 				await tx.execute(sql`
 					UPDATE unlisted_companies
-					SET name = ${params.newName}, updated_at = NOW()
-					WHERE isin = ${params.isin} AND name IS DISTINCT FROM ${params.newName}
+					SET name = ${params.newName}, isin = ${newIsin}, updated_at = NOW()
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}))
+					  AND (name IS DISTINCT FROM ${params.newName} OR isin IS DISTINCT FROM ${newIsin})
 				`);
 			});
 
@@ -732,9 +784,10 @@ export class InstrumentLifecycleManager {
 					UPDATE portfolio_holdings
 					SET symbol = ${newSym},
 					    name = ${params.newName},
+					    isin = ${newIsin},
 					    updated_at = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
-					  AND (name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			});
 
@@ -743,9 +796,10 @@ export class InstrumentLifecycleManager {
 					UPDATE comprehensive_holdings
 					SET symbol = ${newSym},
 					    asset_name = ${params.newName},
+					    isin = ${newIsin},
 					    updated_at = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
-					  AND (asset_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (asset_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			});
 
@@ -754,9 +808,10 @@ export class InstrumentLifecycleManager {
 					UPDATE model_portfolio_holdings
 					SET symbol = ${newSym},
 					    instrument_name = ${params.newName},
+					    isin = ${newIsin},
 					    updated_at = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(COALESCE(symbol, '')) = ${oldSym})
-					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(COALESCE(symbol, '')) = ${oldSym})
+					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(symbol, '')) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			});
 
@@ -765,9 +820,10 @@ export class InstrumentLifecycleManager {
 					UPDATE research_list_items
 					SET instrument_symbol = ${newSym},
 					    instrument_name = ${params.newName},
+					    instrument_isin = ${newIsin},
 					    updated_at = NOW()
-					WHERE (instrument_isin = ${params.isin} OR UPPER(COALESCE(instrument_symbol, '')) = ${oldSym})
-					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(instrument_symbol, '')) != ${newSym})
+					WHERE (instrument_isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND instrument_isin = ${oldIsin}) OR UPPER(COALESCE(instrument_symbol, '')) = ${oldSym})
+					  AND (instrument_name IS DISTINCT FROM ${params.newName} OR UPPER(COALESCE(instrument_symbol, '')) != ${newSym} OR UPPER(COALESCE(instrument_isin, '')) != ${newIsin})
 				`);
 			});
 
@@ -779,20 +835,29 @@ export class InstrumentLifecycleManager {
 					      WHEN EXISTS (
 					        SELECT 1 FROM screener_stocks other
 					        WHERE UPPER(other.symbol) = ${newSym}
-					          AND other.isin IS DISTINCT FROM ${params.isin}
+					          AND other.isin IS DISTINCT FROM ${newIsin}
+					          AND (${oldIsin}::text IS NULL OR other.isin IS DISTINCT FROM ${oldIsin})
 					      ) THEN symbol
 					      ELSE ${newSym}
 					    END,
+					    isin = CASE
+					      WHEN EXISTS (
+					        SELECT 1 FROM screener_stocks other
+					        WHERE UPPER(other.isin) = ${newIsin}
+					          AND UPPER(other.symbol) NOT IN (${oldSym}, ${newSym})
+					      ) THEN isin
+					      ELSE ${newIsin}
+					    END,
 					    updated_at = NOW()
-					WHERE (isin = ${params.isin} OR UPPER(symbol) = ${oldSym})
-					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym})
+					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(symbol) = ${oldSym})
+					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			});
 
 			// 8. Audit log in company_rename_log + instrument_lifecycle_events + bi-temporal/outbox (idempotent)
 			const existingLog = await tx.execute(sql`
 				SELECT 1 FROM company_rename_log
-				WHERE isin = ${params.isin}
+				WHERE isin = ${newIsin}
 				  AND new_name = ${params.newName}
 				  AND COALESCE(new_symbol, '') = ${newSym}
 				LIMIT 1
@@ -802,15 +867,15 @@ export class InstrumentLifecycleManager {
 			if (insertedNew) {
 				await tx.execute(sql`
 					INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at)
-					VALUES (${params.isin}, ${oldSym}, ${newSym}, ${params.oldName}, ${params.newName}, 'NSE', ${effectiveDate}::date, ${params.source}, NOW())
+					VALUES (${newIsin}, ${oldSym}, ${newSym}, ${params.oldName}, ${params.newName}, 'NSE', ${effectiveDate}::date, ${params.source}, NOW())
 				`);
 
 				await safeTxStep(tx, "sp_audit_lifecycle_event", async () => {
 					await auditLifecycleEvent(
 						{
-							instrumentId: params.isin,
+							instrumentId: newIsin,
 							instrumentName: params.newName,
-							isin: params.isin,
+							isin: newIsin,
 							sourceTable: "listed_stocks",
 							fromStage: "listed",
 							toStage: "listed",
@@ -825,11 +890,11 @@ export class InstrumentLifecycleManager {
 				});
 
 				const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
-				const uid = await instrumentLifecycleOutboxService.ensureInstrumentUid(tx, params.isin);
+				const uid = await instrumentLifecycleOutboxService.ensureInstrumentUid(tx, newIsin);
 				await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
 					instrumentUid: uid,
 					idType: "ISIN",
-					idValue: params.isin,
+					idValue: newIsin,
 					exchange: "NSE",
 					validFrom: effectiveDate,
 					source: params.source,
@@ -842,14 +907,27 @@ export class InstrumentLifecycleManager {
 					validFrom: effectiveDate,
 					source: params.source,
 				});
+				if (bseCode) {
+					await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
+						instrumentUid: uid,
+						idType: "BSE_CODE",
+						idValue: bseCode,
+						exchange: "BSE",
+						validFrom: effectiveDate,
+						source: params.source,
+					});
+				}
 				await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
 					eventType: "RENAME",
 					instrumentUid: uid,
-					isin: params.isin,
+					isin: newIsin,
 					symbol: newSym,
 					payload: {
 						oldSymbol: oldSym,
 						newSymbol: newSym,
+						oldIsin,
+						newIsin,
+						bseCode,
 						oldName: params.oldName,
 						newName: params.newName,
 						effectiveDate,
@@ -862,9 +940,11 @@ export class InstrumentLifecycleManager {
 
 		// Post-commit symbol mapping rotation, outbox drain & multi-layer cache invalidation
 		await this.postMutationSyncAndCacheInvalidation({
-			isin: params.isin,
+			isin: newIsin,
+			oldIsin: oldIsin ?? undefined,
 			oldSymbol: oldSym,
 			newSymbol: symbolChanged ? newSym : undefined,
+			bseCode: bseCode ?? undefined,
 			newName: params.newName,
 			drainOutbox: isNewEvent,
 		});
@@ -880,6 +960,7 @@ export class InstrumentLifecycleManager {
 		isin: string;
 		oldSymbol?: string;
 		newSymbol?: string;
+		bseCode?: string;
 		newName?: string;
 		oldIsin?: string;
 		drainOutbox?: boolean;
@@ -902,6 +983,14 @@ export class InstrumentLifecycleManager {
 					params.newSymbol,
 					params.newName ?? null,
 				);
+				if (params.bseCode) {
+					await symbolMappingService.rotateSymbol(
+						params.isin,
+						"BSE",
+						params.bseCode,
+						params.newName ?? null,
+					);
+				}
 			} catch {
 				// Non-fatal in minimal test DBs
 			}
@@ -1009,6 +1098,8 @@ export class InstrumentLifecycleManager {
 				try {
 					await this.applyCorporateRenameToDatabase({
 						isin: rename.isin,
+						oldIsin: rename.oldIsin,
+						bseCode: rename.bseCode,
 						oldSymbol: oldSym,
 						newSymbol: newSym,
 						oldName: rename.oldName,

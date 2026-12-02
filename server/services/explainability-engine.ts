@@ -11,6 +11,7 @@
 import { getEnrichedStockSnapshot } from "./screener/enriched-stock-data";
 import { callPython } from "../clients/python-client";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 // ============================================================================
 // TYPES & INTERFACES
@@ -285,6 +286,7 @@ export class ExplainabilityEngine {
 	explainProductRecommendation(
 		request: ExplainabilityRequest,
 	): ProductExplanation {
+		const t0 = Date.now();
 		const {
 			clientProfile,
 			product,
@@ -330,6 +332,22 @@ export class ExplainabilityEngine {
 				suitability,
 			);
 		}
+
+		telemetryBus.report({
+			engineId: "explainability-engine",
+			engineName: "Explainability & Governance Layer Engine",
+			category: "Compliance",
+			reportedAt: explanation.generatedAt,
+			latencyMs: Date.now() - t0,
+			qualityScore: 95,
+			itemsProcessed: 1,
+			errorCount: 0,
+			meta: {
+				productCode: product.productCode,
+				recommendation: recommendation.action,
+				confidence: recommendation.confidence,
+			},
+		});
 
 		return explanation;
 	}

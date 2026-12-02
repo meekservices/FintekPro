@@ -7,6 +7,7 @@ import {
 	investableSurplus,
 	users,
 } from "@shared/schema";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 interface RiskQuestionAnswer {
 	questionId: string;
@@ -165,6 +166,7 @@ class RiskSuitabilityEngine {
 	async calculateRiskScore(
 		answers: RiskQuestionAnswer[],
 	): Promise<RiskAssessmentResult> {
+		const t0 = Date.now();
 		const categoryScores: Record<
 			string,
 			{ totalScore: number; count: number }
@@ -211,6 +213,18 @@ class RiskSuitabilityEngine {
 		const reviewMonths = this.getReviewMonthsByRisk(riskCategory);
 		const nextReviewDate = new Date();
 		nextReviewDate.setMonth(nextReviewDate.getMonth() + reviewMonths);
+
+		telemetryBus.report({
+			engineId: "risk-suitability-engine",
+			engineName: "Risk Suitability & Profiling Engine",
+			category: "Compliance",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: 98,
+			itemsProcessed: answers.length || 1,
+			errorCount: 0,
+			meta: { riskScore: normalizedRiskScore, riskCategory },
+		});
 
 		return {
 			riskScore: normalizedRiskScore,

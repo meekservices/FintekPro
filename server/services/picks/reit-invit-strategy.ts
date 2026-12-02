@@ -6,23 +6,6 @@ import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import { unifiedStockPriceService } from "../unified-stock-price-service";
 
-
-// Reference prices for known REITs/InvITs — used as fallback when live API & DB current_price are NULL/0.
-// Calibrated to current NSE trading levels.
-const REIT_REFERENCE_PRICES: Record<string, number> = {
-	EMBASSY: 420,
-	MINDSPACE: 501,
-	BROOKFIELD: 265,
-	NEXUSSELECT: 142,
-	INDIGRID: 155,
-	IRB: 65,
-	POWERGRID: 110,
-	NHIT: 115,
-	JIOINVIT: 250,
-	ORIENTGREEN: 90,
-	BHINVIT: 105,
-};
-
 /**
  * Phase 1 fix: Score a REIT/InvIT by multiple signals.
  * Previously score() returned a hardcoded 60.
@@ -81,7 +64,7 @@ export class REITInvITStrategy extends BaseStrategy {
 
 	async generate(context: StrategyContext): Promise<DailyPickData | null> {
 		try {
-			// ── Try fetching from reits/invits tables; fall back to synthetic pool ──
+			// ── Fetch active REITs & InvITs from authoritative DB tables (fail closed if empty) ──
 			let all: any[] = [];
 			try {
 				const reitsList = await db.execute(sql`
@@ -106,30 +89,19 @@ export class REITInvITStrategy extends BaseStrategy {
         LIMIT 20
       `);
 				all = (reitsList.rows || []) as any[];
-			} catch {
-				// reits/invits tables not yet in production — use reference prices
-				all = [];
+			} catch (dbErr) {
+				logger.warn("[REITInvITStrategy] Failed querying reits/invits tables — skipping category", {
+					event: "REIT_INVIT_DB_QUERY_ERROR",
+					error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+				});
+				return null;
 			}
 
-			// Synthetic fallback when DB tables empty or missing
 			if (all.length === 0) {
-				const synthPool = Object.entries(REIT_REFERENCE_PRICES).map(
-					([symbol, price]) => ({
-						id: `synth_${symbol}`,
-						name: symbol,
-						symbol,
-						isin: null,
-						sector: symbol.includes("GRID") || symbol.includes("IRB") || symbol.includes("POWER") || symbol.includes("NHIT") || symbol.includes("JIO") || symbol.includes("ORIENT") || symbol.includes("BH") ? "Infrastructure" : "Commercial",
-						currentPrice: price,
-						faceValue: price,
-						distributionYield: "7.5",
-						debtCoverageRatio: "1.6",
-						occupancyRate: symbol.includes("GRID") ? null : "92",
-						type: symbol.includes("GRID") || symbol.includes("IRB") || symbol.includes("POWER") || symbol.includes("NHIT") || symbol.includes("JIO") || symbol.includes("ORIENT") || symbol.includes("BH") ? "InvIT" : "REIT",
-					}),
-				);
-				all = synthPool;
-				logger.info(`[REITInvITStrategy] Using synthetic REIT pool of ${all.length} instruments (reits/invits tables empty)`);
+				logger.warn("[REITInvITStrategy] reits/invits tables returned 0 active rows — failing closed (no synthetic pool)", {
+					event: "REIT_INVIT_TABLE_EMPTY",
+				});
+				return null;
 			}
 
 			// Rotate & dedup — skip those picked in recent lookback
@@ -143,18 +115,21 @@ export class REITInvITStrategy extends BaseStrategy {
 			const top = scored[0].r;
 			const topScore = scored[0].score;
 
-			// Ensure recommendation is born with TRUE live market price (never stale synthetic reference)
-			const liveAtGen = await this.getLivePrice(String(top.id || top.symbol)).catch(() => null);
+			// Ensure recommendation is born with TRUE live or DB market price (never hardcoded static price)
+			const liveAtGen = await this.getLivePrice(String(top.id || top.symbol)).catch((err) => {
+				logger.debug("[REITInvITStrategy] Live price check failed at generation", {
+					symbol: top.symbol,
+					error: err instanceof Error ? err.message : String(err),
+				});
+				return null;
+			});
 			const dbPrice = Number.parseFloat(String(top.currentPrice || "0"));
-			const refPrice =
-				REIT_REFERENCE_PRICES[top.symbol as string] ??
-				Number.parseFloat(String(top.faceValue || "0"));
 			const currentPrice =
 				liveAtGen && Number.isFinite(liveAtGen) && liveAtGen > 0
 					? liveAtGen
 					: dbPrice > 0
 						? dbPrice
-						: refPrice;
+						: 0;
 
 			if (currentPrice <= 0) {
 				// eslint-disable-next-line no-console
@@ -245,13 +220,17 @@ export class REITInvITStrategy extends BaseStrategy {
 	async getLivePrice(instrumentId: string): Promise<number | null> {
 		if (instrumentId.startsWith("synth_")) {
 			const symbol = instrumentId.replace("synth_", "");
-			// Try live exchange price first via unifiedStockPriceService
+			// Try live exchange price via unifiedStockPriceService (never fall back to static reference prices)
 			try {
 				const quote = await unifiedStockPriceService.getPrice(symbol, "NSE");
 				if (quote && Number.isFinite(quote.price) && quote.price > 0) return quote.price;
-			} catch {}
-			const refPrice = REIT_REFERENCE_PRICES[symbol];
-			return refPrice != null ? refPrice : null;
+			} catch (err) {
+				logger.debug("[REITInvITStrategy] Live exchange lookup failed for legacy synth REIT id", {
+					symbol,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+			return null;
 		}
 
 		try {
@@ -265,13 +244,22 @@ export class REITInvITStrategy extends BaseStrategy {
 				try {
 					const quote = await unifiedStockPriceService.getPrice(reitRow.symbol, "NSE");
 					if (quote && Number.isFinite(quote.price) && quote.price > 0) return quote.price;
-				} catch {}
+				} catch (err) {
+					logger.debug("[REITInvITStrategy] Live exchange lookup failed", {
+						symbol: reitRow.symbol,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 			}
 			if (reitRow?.current_price) {
 				return Number.parseFloat(reitRow.current_price);
 			}
 			return null;
-		} catch {
+		} catch (err) {
+			logger.warn("[REITInvITStrategy] DB lookup failed in getLivePrice", {
+				instrumentId,
+				error: err instanceof Error ? err.message : String(err),
+			});
 			return null;
 		}
 	}

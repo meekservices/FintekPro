@@ -566,30 +566,110 @@ export async function runStartupSchemaRepairs() {
 			console.warn("  ⚠️ [ConsensusRepair] Non-fatal error retiring contradictory picks:", err?.message?.slice(0, 100));
 		}
 
-		// ── GCR v1.0 / POTD Policy: Corporate Renames (SABTNL -> Aqylon Nexus Ltd) & Quote Contamination Repair (GRANULES) ──
+		// ── GCR v1.0 / POTD Policy: Corporate Renames (SABTNL -> AQYLON / Aqylon Nexus Ltd, GUJGASLTD -> GUJENERGY) & Quote Contamination Repair (GRANULES) ──
 		try {
-			// 1. Rename Sri Adhikari Brothers Television Network Limited -> Aqylon Nexus Ltd (effective Jan 2026 post-IBC)
+			// 1. Migrate Sri Adhikari Brothers Television Network Limited (SABTNL, INE416A01044)
+			//    -> Aqylon Nexus Ltd (AQYLON on NSE & BSE, BSE Scrip Code 530943, post-split ISIN INE416A01051)
 			const sabtnlPicksRes = await migPool.query(`
 				UPDATE daily_picks
-				SET instrument_name = 'Aqylon Nexus Ltd', updated_at = NOW()
-				WHERE (symbol = 'SABTNL' OR isin = 'INE416A01044' OR instrument_name ILIKE '%Adhikari%')
-				  AND instrument_name != 'Aqylon Nexus Ltd';
+				SET instrument_name = 'Aqylon Nexus Ltd',
+				    symbol = 'AQYLON',
+				    isin = 'INE416A01051',
+				    updated_at = NOW()
+				WHERE (
+					UPPER(COALESCE(symbol, '')) IN ('SABTNL', 'AQYLON', '530943')
+					OR isin IN ('INE416A01044', 'INE416A01051')
+					OR instrument_name ILIKE '%Adhikari%'
+					OR instrument_name ILIKE '%Aqylon%'
+				)
+				  AND (
+					instrument_name IS DISTINCT FROM 'Aqylon Nexus Ltd'
+					OR UPPER(COALESCE(symbol, '')) != 'AQYLON'
+					OR UPPER(COALESCE(isin, '')) != 'INE416A01051'
+				  );
 			`);
 			const sabtnlStockRes = await migPool.query(`
 				UPDATE listed_stocks
-				SET company_name = 'Aqylon Nexus Ltd', last_updated = NOW()
-				WHERE (symbol = 'SABTNL' OR isin = 'INE416A01044' OR company_name ILIKE '%Adhikari%')
-				  AND company_name != 'Aqylon Nexus Ltd';
+				SET company_name = 'Aqylon Nexus Ltd',
+				    symbol = CASE
+				      WHEN EXISTS (
+				        SELECT 1 FROM listed_stocks other
+				        WHERE UPPER(other.symbol) = 'AQYLON'
+				          AND other.isin NOT IN ('INE416A01044', 'INE416A01051')
+				      ) THEN symbol
+				      ELSE 'AQYLON'
+				    END,
+				    isin = CASE
+				      WHEN EXISTS (
+				        SELECT 1 FROM listed_stocks other
+				        WHERE other.isin = 'INE416A01051'
+				          AND UPPER(other.symbol) NOT IN ('SABTNL', 'AQYLON')
+				      ) THEN isin
+				      ELSE 'INE416A01051'
+				    END,
+				    bse_code = COALESCE(NULLIF(bse_code, ''), '530943'),
+				    last_updated = NOW()
+				WHERE (
+					UPPER(symbol) IN ('SABTNL', 'AQYLON')
+					OR isin IN ('INE416A01044', 'INE416A01051')
+					OR bse_code = '530943'
+					OR company_name ILIKE '%Adhikari%'
+					OR company_name ILIKE '%Aqylon%'
+				)
+				  AND (
+					company_name IS DISTINCT FROM 'Aqylon Nexus Ltd'
+					OR UPPER(symbol) != 'AQYLON'
+					OR UPPER(COALESCE(isin, '')) != 'INE416A01051'
+					OR COALESCE(bse_code, '') != '530943'
+				  );
 			`);
 			await migPool.query(`
-				INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, source, detected_at)
-				SELECT 'INE416A01044', 'SABTNL', 'SABTNL', 'Sri Adhikari Brothers Television Network Limited', 'Aqylon Nexus Ltd', 'NSE', 'corporate_action_ibc', NOW()
+				UPDATE instrument_master
+				SET name = 'Aqylon Nexus Ltd', symbol = 'AQYLON', isin = 'INE416A01051', updated_at = NOW()
+				WHERE (isin IN ('INE416A01044', 'INE416A01051') OR UPPER(COALESCE(symbol, '')) = 'SABTNL')
+				  AND (name IS DISTINCT FROM 'Aqylon Nexus Ltd' OR UPPER(COALESCE(symbol, '')) != 'AQYLON' OR UPPER(COALESCE(isin, '')) != 'INE416A01051');
+			`).catch(() => {});
+			await migPool.query(`
+				UPDATE isin_registry
+				SET canonical_name = 'Aqylon Nexus Ltd', nse_symbol = 'AQYLON', bse_code = COALESCE(bse_code, 530943), updated_at = NOW()
+				WHERE isin = 'INE416A01051'
+				  AND (canonical_name IS DISTINCT FROM 'Aqylon Nexus Ltd' OR UPPER(COALESCE(nse_symbol, '')) != 'AQYLON' OR bse_code IS NULL);
+			`).catch(() => {});
+			await migPool.query(`
+				UPDATE isin_registry
+				SET isin = 'INE416A01051', canonical_name = 'Aqylon Nexus Ltd', nse_symbol = 'AQYLON', bse_code = COALESCE(bse_code, 530943), updated_at = NOW()
+				WHERE isin = 'INE416A01044'
+				  AND NOT EXISTS (SELECT 1 FROM isin_registry existing WHERE existing.isin = 'INE416A01051');
+			`).catch(() => {});
+			await migPool.query(`
+				UPDATE golden_prices
+				SET symbol = 'AQYLON', isin = 'INE416A01051', updated_at = NOW()
+				WHERE (isin IN ('INE416A01044', 'INE416A01051') OR UPPER(COALESCE(symbol, '')) = 'SABTNL')
+				  AND (UPPER(COALESCE(symbol, '')) != 'AQYLON' OR UPPER(COALESCE(isin, '')) != 'INE416A01051');
+			`).catch(() => {});
+			await migPool.query(`
+				UPDATE symbol_mapping
+				SET isin = 'INE416A01051',
+				    provider_symbol = CASE WHEN provider = 'NSE' THEN 'AQYLON' WHEN provider = 'BSE' THEN '530943' ELSE provider_symbol END,
+				    provider_name = 'Aqylon Nexus Ltd',
+				    last_verified_at = NOW()
+				WHERE (isin IN ('INE416A01044', 'INE416A01051') OR UPPER(provider_symbol) = 'SABTNL')
+				  AND NOT (provider = 'NSE' AND provider_symbol = 'AQYLON' AND isin = 'INE416A01051')
+				  AND NOT EXISTS (
+				    SELECT 1 FROM symbol_mapping existing
+				    WHERE existing.isin = 'INE416A01051' AND existing.provider = symbol_mapping.provider
+				      AND existing.id IS DISTINCT FROM symbol_mapping.id
+				  );
+			`).catch(() => {});
+			await migPool.query(`
+				INSERT INTO company_rename_log (isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at)
+				SELECT 'INE416A01051', 'SABTNL', 'AQYLON', 'Sri Adhikari Brothers Television Network Limited', 'Aqylon Nexus Ltd', 'NSE', '2026-02-11'::date, 'corporate_action_ibc', NOW()
 				WHERE NOT EXISTS (
-					SELECT 1 FROM company_rename_log WHERE isin = 'INE416A01044' AND new_name = 'Aqylon Nexus Ltd'
+					SELECT 1 FROM company_rename_log WHERE isin = 'INE416A01051' AND new_name = 'Aqylon Nexus Ltd' AND COALESCE(new_symbol, '') = 'AQYLON'
 				);
 			`).catch(() => {});
 			if ((sabtnlPicksRes.rowCount ?? 0) > 0 || (sabtnlStockRes.rowCount ?? 0) > 0) {
-				console.log(`  🏢 [POTD Corporate Action] Renamed SABTNL to 'Aqylon Nexus Ltd' across ${sabtnlPicksRes.rowCount ?? 0} pick(s) and ${sabtnlStockRes.rowCount ?? 0} listed stock(s).`);
+				console.log(`  🏢 [POTD Corporate Action] Migrated SABTNL -> AQYLON ('Aqylon Nexus Ltd', BSE: 530943, ISIN: INE416A01051) across ${sabtnlPicksRes.rowCount ?? 0} pick(s) and ${sabtnlStockRes.rowCount ?? 0} listed stock(s).`);
 			}
 
 			// 1b. Rename Gujarat Gas Limited (GUJGASLTD) -> Gujarat Energy Limited (GUJENERGY, ISIN INE844O01030, effective Jul 2026)

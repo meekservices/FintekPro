@@ -13,6 +13,9 @@
 
 export const EXIT_ENGINE_VERSION = "1.0.0";
 
+import { telemetryBus } from "../engine-telemetry-bus";
+import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
+
 export interface PositionInput {
 	symbol: string;
 	entryDate: string;      // ISO format YYYY-MM-DD
@@ -116,8 +119,11 @@ export function evaluateExitStrategy(
 	position: PositionInput,
 	customTimestamp?: string,
 ): ExitAnalysisResult {
+	const t0 = Date.now();
 	const timestamp = customTimestamp || new Date().toISOString();
-	const { symbol, entryPrice, currentPrice, quantity, bars } = position;
+	const canonical = resolveCanonicalEquityIdentity({ symbol: position.symbol });
+	const { entryPrice, currentPrice, quantity, bars } = position;
+	const symbol = canonical?.symbol || position.symbol;
 
 	const unrealizedGainPct = entryPrice > 0 ? +(((currentPrice - entryPrice) / entryPrice) * 100).toFixed(2) : 0;
 	const unrealizedPnlInr = +((currentPrice - entryPrice) * quantity).toFixed(2);
@@ -222,6 +228,18 @@ export function evaluateExitStrategy(
 
 	const distanceToStopPct =
 		currentPrice > 0 ? +(((currentPrice - effectiveStopLoss) / currentPrice) * 100).toFixed(2) : 0;
+
+	telemetryBus.report({
+		engineId: "exit-strategy-engine",
+		engineName: "Algorithmic Exit Strategy Engine",
+		category: "Execution & Rebalancing",
+		reportedAt: timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: 95,
+		itemsProcessed: 1,
+		errorCount: 0,
+		meta: { symbol, action, urgency },
+	});
 
 	return {
 		engine_version: EXIT_ENGINE_VERSION,

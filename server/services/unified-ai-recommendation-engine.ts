@@ -30,6 +30,9 @@ import { nanoid } from "nanoid";
 import { getEnrichedStockSnapshot } from "./screener/enriched-stock-data";
 import { callPython } from "../clients/python-client";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { db } from "../db";
 import { mutualFundMetrics } from "@shared/schema";
 import { eq, desc } from "drizzle-orm";
@@ -506,8 +509,10 @@ class UnifiedAIRecommendationEngine {
 			excludeIds?: string[];
 		},
 	): Promise<RecommendationResult> {
+		const t0 = Date.now();
 		const trackingId = nanoid();
 		const maxRecs = options?.maxRecommendations || 10;
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 
 		// Filter products by category if specified
 		let filteredProducts = products;
@@ -538,11 +543,33 @@ class UnifiedAIRecommendationEngine {
 		);
 
 		// Filter to only recommended products (include both strong_buy and buy!)
-		const recommended = ranked.filter(
-			(r) =>
-				(r.analysis.recommendation === "strong_buy" || r.analysis.recommendation === "buy") &&
-				r.analysis.suitabilityScore >= 60,
-		);
+		// Cross-Engine Sync: Canonicalize equity symbols & enforce UICS quarantine before recommending
+		const recommended: RankedProduct[] = [];
+		for (const r of ranked) {
+			if ((r.analysis.recommendation !== "strong_buy" && r.analysis.recommendation !== "buy") || r.analysis.suitabilityScore < 60) {
+				continue;
+			}
+			if (r.product.category === "stocks" || r.product.category === "etfs" || r.product.category === "reits") {
+				const rawSym = r.product.ticker || r.product.id;
+				if (rawSym) {
+					const canonical = resolveCanonicalEquityIdentity({
+						symbol: rawSym,
+						isin: r.product.isin,
+						name: r.product.name,
+					});
+					const canonicalSym = canonical?.symbol || rawSym;
+					const check = await unifiedInstrumentConsensusService.isBuyAllowed(canonicalSym).catch(() => ({ allowed: true, reason: "" }));
+					if (!check.allowed) {
+						logger.warn("[UnifiedAIRecommendationEngine] Equity excluded by UICS ASQB quarantine", {
+							symbol: canonicalSym,
+							reason: check.reason,
+						});
+						continue;
+					}
+				}
+			}
+			recommended.push(r);
+		}
 
 		// Calculate summary metrics
 		const avgScore =
@@ -605,6 +632,17 @@ class UnifiedAIRecommendationEngine {
 				user_id: clientProfile.id || "SYSTEM",
 				audit_id: govDecision.audit_id,
 			});
+			telemetryBus.report({
+				engineId: "unified-ai-recommendation-engine",
+				engineName: "Unified AI Recommendation Engine",
+				category: "AI Orchestration",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: 60,
+				itemsProcessed: 0,
+				errorCount: 0,
+				meta: { decision: "BLOCK", macroRegime: macroCtx.macroRegime },
+			});
 			return {
 				recommendations: [],
 				summary: {
@@ -625,6 +663,22 @@ class UnifiedAIRecommendationEngine {
 
 		// Track the recommendation
 		await this.trackRecommendation(trackingId, clientProfile, recommended);
+
+		telemetryBus.report({
+			engineId: "unified-ai-recommendation-engine",
+			engineName: "Unified AI Recommendation Engine",
+			category: "AI Orchestration",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: recommended.length > 0 ? Math.min(100, Math.round(avgScore)) : 80,
+			itemsProcessed: recommended.length,
+			errorCount: 0,
+			meta: {
+				decision: govDecision.decision,
+				macroRegime: macroCtx.macroRegime,
+				totalAnalyzed: filteredProducts.length,
+			},
+		});
 
 		return {
 			recommendations: recommended,

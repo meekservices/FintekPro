@@ -11,6 +11,8 @@ import { checkRiskBudget, type RiskReport } from "./portfolio-risk-guard";
 import { computeGuardedPortfolioWeights, type PortfolioStockCandidate } from "../../shared/portfolio-guardrails";
 import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 import { aiGovernanceEngine } from "./ai-governance";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
+import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 /**
  * BUG-2 FIX: Risk-free rate sourced dynamically from DB admin_settings.
@@ -224,15 +226,20 @@ export class AIPortfolioOptimizer {
 			normal:   {},  // no adjustment
 		};
 		let regime = (cfg.regime ?? "normal").toLowerCase();
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 		// Cross-Engine Synergy: Pull shared macro regime if regime is default "normal"
 		if (regime === "normal") {
 			const sharedRegime = telemetryBus.getLatestRegime();
 			if (sharedRegime && sharedRegime !== "unknown") {
 				regime = sharedRegime.toLowerCase();
 				cfg.regime = regime;
+			} else if (macroCtx.macroRegime === "GLOBAL_RISK_OFF" || macroCtx.macroRegime === "LIQUIDITY_CONTRACTION") {
+				regime = "bear";
+				cfg.regime = regime;
 			}
 		}
 		const regimeFactor = REGIME_FACTORS[regime] ?? {};
+		const macroMvoTilts = macroCtx.fleetDirectives?.mvoAssetTilts ?? {};
 
 		// Cross-Engine Synergy: Ingest thematic screener synergy map for high-conviction candidate boost
 		let synergyMap = new Map<string, any>();
@@ -244,21 +251,32 @@ export class AIPortfolioOptimizer {
 			});
 		}
 
-		// Clone candidates with regime factor and thematic screener synergy conviction
+		// Clone candidates with canonical identity, regime factor, CMCB macro tilts, and thematic screener synergy conviction
 		const adjustedCandidates = candidates.map(c => {
 			const rFactor = regimeFactor[c.assetClass] ?? 1.0;
 			let synergyMultiplier = 1.0;
-			const sym = (c.symbol || "").toUpperCase();
-			if (sym && synergyMap.has(sym)) {
-				const syn = synergyMap.get(sym);
-				if (syn?.scoreBonus && syn.scoreBonus > 0) {
-					// Apply synergy conviction bonus: e.g. 10 pt bonus adds up to 10% expected return conviction
-					synergyMultiplier = 1.0 + Math.min(syn.scoreBonus / 100, 0.15);
-				}
+			const canonical = resolveCanonicalEquityIdentity({ symbol: c.symbol });
+			const sym = (canonical?.symbol || c.symbol || "").toUpperCase();
+			const syn = (sym && synergyMap.get(sym)) || ((c.symbol && synergyMap.get(c.symbol.toUpperCase())) ?? null);
+			if (syn?.scoreBonus && syn.scoreBonus > 0) {
+				// Apply synergy conviction bonus: e.g. 10 pt bonus adds up to 10% expected return conviction
+				synergyMultiplier = 1.0 + Math.min(syn.scoreBonus / 100, 0.15);
 			}
+			const macroTiltPct =
+				c.assetClass === "listed_stocks" || c.assetClass === "equity" || c.assetClass === "large_cap" || c.assetClass === "mid_cap" || c.assetClass === "small_cap"
+					? (macroMvoTilts.Domestic_Equities ?? 0)
+					: c.assetClass === "international"
+						? (macroMvoTilts.US_Equities ?? 0)
+						: c.assetClass === "gold"
+							? (macroMvoTilts.Sovereign_Gold ?? 0)
+							: c.assetClass === "debt" || c.assetClass === "gilt"
+								? (macroMvoTilts.Fixed_Income ?? 0)
+								: 0;
+			const macroFactor = Math.max(0.85, Math.min(1.15, 1 + macroTiltPct / 100));
 			return {
 				...c,
-				expectedReturn: c.expectedReturn * rFactor * synergyMultiplier,
+				symbol: sym || c.symbol,
+				expectedReturn: c.expectedReturn * rFactor * synergyMultiplier * macroFactor,
 			};
 		});
 
@@ -395,6 +413,7 @@ export class AIPortfolioOptimizer {
 			errorCount: 0,
 			meta: {
 				regime: cfg.regime,
+				macroRegime: macroCtx.macroRegime,
 				sharpeRatio: portfolioMetrics.sharpeRatio,
 				diversificationRatio: portfolioMetrics.diversificationRatio,
 				selfHealed,

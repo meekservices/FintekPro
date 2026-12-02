@@ -22,6 +22,7 @@ import { probe42Service } from "../../services/probe42-service";
 import { indianApiService } from "../../services/indian-api-service";
 import type { CredhiveFinancialStatement } from "../../services/credhive-service";
 import { BoundedCache } from "../../utils/bounded-cache";
+import { resolveCanonicalEquityIdentity } from "../../services/instrument-lifecycle-manager";
 
 
 export interface FinancialData {
@@ -2583,10 +2584,12 @@ async function fetchPythonReturns(
  * Returns both the financial data and metadata about which source was used.
  */
 export async function getFinancialData(
-	symbol: string,
+	rawSymbol: string,
 ): Promise<FinancialData & { _fundamentalsSource: FundamentalsSource }> {
+	const canonicalSym = resolveCanonicalEquityIdentity({ symbol: rawSymbol })?.symbol || rawSymbol;
+	const symbol = canonicalSym;
 	const nseSymbol = toNseSymbol(symbol);
-	const cached = cache.get(symbol);
+	const cached = cache.get(symbol) ?? cache.get(rawSymbol);
 	if (cached && cached.expiresAt > Date.now()) {
 		// Overlay any fresh historical tables from histCache (tables are not stored in the 15-min result cache)
 		const cachedHist = getHistCached(nseSymbol);
@@ -2608,12 +2611,33 @@ export async function getFinancialData(
 		return { ...(cached.data as any), _screenerData: mergedScreener };
 	}
 
-	// Step 1: Always fetch live price from NSE (fast, lightweight, has own 5-min cookie cache)
-	// Step 2: Always read DB fundamentals (fast DB query — always do this)
-	const [nseResult, dbResult] = await Promise.allSettled([
+	// Step 1: Fetch live NSE price + Golden Pricing Engine authoritative LTP + DB fundamentals concurrently
+	const gpPromise = import("../../services/golden-pricing/GoldenPricingEngine")
+		.then(({ goldenPricingEngine }) =>
+			goldenPricingEngine.getAuthoritativePrice({
+				symbol: canonicalSym,
+				assetClass: "equity",
+				exchange: symbol.toUpperCase().endsWith(".BO") ? "BSE" : "NSE",
+			}),
+		)
+		.catch(() => null);
+
+	const [nseResult, dbResult, gpResult] = await Promise.allSettled([
 		fetchFromNSE(nseSymbol),
 		fetchFromDB(nseSymbol),
+		gpPromise,
 	]);
+
+	// Inject Golden Pricing authoritative price if NSE quote failed or is missing price
+	const gpVal = gpResult.status === "fulfilled" ? gpResult.value : null;
+	if (
+		gpVal?.price &&
+		gpVal.price > 0 &&
+		nseResult.status === "fulfilled" &&
+		(nseResult.value.price === null || gpVal.source === "UPSTOX_GOLDEN_ENGINE")
+	) {
+		nseResult.value.price = gpVal.price;
+	}
 
 	const dbData: DBData =
 		dbResult.status === "fulfilled"

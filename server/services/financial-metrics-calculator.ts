@@ -3,6 +3,7 @@
 import { db } from "../db";
 import * as schema from "@shared/schema";
 import { eq, and, desc, sql } from "drizzle-orm";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 interface FinancialData {
 	revenue?: number;
@@ -1189,6 +1190,17 @@ export async function writeMetricsToHoldings(
 			);
 
 		const { logger } = await import("../logger");
+		telemetryBus.report({
+			engineId: "financial-metrics-calculator",
+			engineName: "Financial Metrics Calculator",
+			category: "Data Quality",
+			reportedAt: new Date().toISOString(),
+			latencyMs: 1,
+			qualityScore: 98,
+			itemsProcessed: 1,
+			errorCount: 0,
+			meta: { isin, sharpeRatio: metrics.sharpeRatio ?? null },
+		});
 		logger.info(
 			`METRICS_WRITTEN_TO_HOLDINGS isin=${isin} sharpe=${metrics.sharpeRatio} alpha=${metrics.alpha} engine_version=${FINANCIAL_METRICS_ENGINE_VERSION}`,
 			{ event: "METRICS_WRITTEN_TO_HOLDINGS", isin, engine_version: FINANCIAL_METRICS_ENGINE_VERSION },
@@ -1231,11 +1243,23 @@ export function withEngineVersion<T extends number | null>(
   metric: string,
   value: T,
 ): MetricResult<T> {
+  const calculationTimestamp = new Date().toISOString();
+  telemetryBus.report({
+    engineId: "financial-metrics-calculator",
+    engineName: "Financial Metrics Calculator",
+    category: "Data Quality",
+    reportedAt: calculationTimestamp,
+    latencyMs: 0,
+    qualityScore: 98,
+    itemsProcessed: 1,
+    errorCount: 0,
+    meta: { metric },
+  });
   return {
     metric,
     value,
     engine_version: FINANCIAL_METRICS_ENGINE_VERSION,
-    calculation_timestamp: new Date().toISOString(),
+    calculation_timestamp: calculationTimestamp,
   };
 }
 

@@ -39,6 +39,7 @@ import { getFinancialData } from "../../modules/research/dataService";
 import { momentumSignal } from "../../modules/research/technicalEngine";
 import { priceToTargetUpside } from "../../modules/research/valuationEngine";
 import { unifiedInstrumentConsensusService } from "../unified-instrument-consensus-service";
+import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
 import type { DailyMarketBriefSnapshot } from "../golden-pricing/GoldenPricingEngine";
 
 // ── Macro context cache for AI grounding ─────────────────────────────────────
@@ -1493,12 +1494,18 @@ export class StockStrategy extends BaseStrategy {
 				{ marketCap: topStock.marketCap },
 			);
 
+			const canonicalTop = resolveCanonicalEquityIdentity({
+				isin: topStock.isin,
+				symbol: topStock.symbol,
+				name: topStock.companyName,
+			});
+
 			return {
 				category: "listed_stocks",
 				instrumentId: topStock.id,
-				instrumentName: topStock.companyName || topStock.symbol,
-				isin: topStock.isin || undefined,
-				symbol: topStock.symbol,
+				instrumentName: canonicalTop?.name || topStock.companyName || topStock.symbol,
+				isin: canonicalTop?.isin || topStock.isin || undefined,
+				symbol: canonicalTop?.symbol || topStock.symbol,
 				exchange,
 				recoDate: context.today,
 				recoPrice: currentPrice,
@@ -2542,16 +2549,29 @@ export class StockStrategy extends BaseStrategy {
 	 */
 	async getLivePrice(instrumentId: string): Promise<number | null> {
 		try {
-			// Fetch stock base data (ISIN, symbol, currentPrice fallback, exchange)
+			// Fetch stock base data (ISIN, symbol, bseCode, currentPrice fallback, exchange)
 			const stockRow = await db
-				.select({ currentPrice: listedStocks.currentPrice, isin: listedStocks.isin, symbol: listedStocks.symbol, exchange: listedStocks.exchange })
+				.select({
+					currentPrice: listedStocks.currentPrice,
+					isin: listedStocks.isin,
+					symbol: listedStocks.symbol,
+					bseCode: listedStocks.bseCode,
+					exchange: listedStocks.exchange,
+				})
 				.from(listedStocks)
 				.where(eq(listedStocks.id, instrumentId))
 				.limit(1);
 
 			if (!stockRow[0]) return null;
 
-			const { isin, symbol, currentPrice: fallbackPrice, exchange: stockExchange } = stockRow[0];
+			const { currentPrice: fallbackPrice, exchange: stockExchange, bseCode } = stockRow[0];
+			const canonical = resolveCanonicalEquityIdentity({
+				isin: stockRow[0].isin,
+				symbol: stockRow[0].symbol,
+			});
+			const isin = canonical?.isin || stockRow[0].isin;
+			const symbol = canonical?.symbol || stockRow[0].symbol;
+			const resolvedBseCode = canonical?.bseCode || bseCode;
 
 			// ── Market hours check (used by Tier 0 + Tier 1) ────────────────────────
 			const nowUtcH = new Date().getUTCHours();
@@ -2646,9 +2666,9 @@ export class StockStrategy extends BaseStrategy {
 				if (symbol.endsWith(".NS") || symbol.endsWith(".BO")) {
 					candidates.push(symbol);
 				} else if (stockExchange === "BSE") {
-					candidates.push(`${cleanSym}.BO`, `${cleanSym}.NS`);
+					candidates.push(`${cleanSym}.BO`, ...(resolvedBseCode ? [`${resolvedBseCode}.BO`] : []), `${cleanSym}.NS`);
 				} else {
-					candidates.push(`${cleanSym}.NS`, `${cleanSym}-SM.NS`, `${cleanSym}.BO`);
+					candidates.push(`${cleanSym}.NS`, `${cleanSym}-SM.NS`, `${cleanSym}.BO`, ...(resolvedBseCode ? [`${resolvedBseCode}.BO`] : []));
 				}
 
 				for (const candSymbol of candidates) {
@@ -3096,15 +3116,20 @@ export class StockStrategy extends BaseStrategy {
 		}
 
 		const exchange = top.nseCode ? "NSE" : top.bseCode ? "BSE" : "NSE";
+		const canonicalFallback = resolveCanonicalEquityIdentity({
+			isin: top.isin,
+			symbol: top.symbol,
+			name: top.companyName,
+		});
 		const broadSector = mapToBroadSector(top.sector);
 		const bsMeta = BROAD_SECTORS.find((b) => b.id === broadSector) ?? BROAD_SECTORS[0];
 
 		return {
 			category: "listed_stocks",
 			instrumentId: top.id,
-			instrumentName: top.companyName || top.symbol,
-			isin: top.isin || undefined,
-			symbol: top.symbol,
+			instrumentName: canonicalFallback?.name || top.companyName || top.symbol,
+			isin: canonicalFallback?.isin || top.isin || undefined,
+			symbol: canonicalFallback?.symbol || top.symbol,
 			exchange,
 			recoDate: context.today,
 			recoPrice: currentPrice,

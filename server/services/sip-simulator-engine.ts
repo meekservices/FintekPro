@@ -1,4 +1,5 @@
 import { overlapIntelligenceEngine } from "./overlap-intelligence-engine";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 interface PortfolioFund {
 	mfIsin: string;
@@ -46,6 +47,7 @@ export class SIPSimulatorEngine {
 	}
 
 	async simulateSIP(input: SIPSimulationInput): Promise<SIPSimulationResult> {
+		const t0 = Date.now();
 		const { sipAmount, candidateFunds, existingPortfolio, horizonMonths } =
 			input;
 
@@ -133,6 +135,18 @@ export class SIPSimulatorEngine {
 			sipRouting.sipRouting,
 			scoreImprovement,
 		);
+
+		telemetryBus.report({
+			engineId: "sip-simulator-engine",
+			engineName: "SIP Simulator Engine",
+			category: "Portfolio",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: 95,
+			itemsProcessed: candidateFunds.length || 1,
+			errorCount: 0,
+			meta: { horizonMonths, scoreImprovement, sipAmount },
+		});
 
 		return {
 			horizonMonths,

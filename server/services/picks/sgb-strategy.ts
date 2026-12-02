@@ -45,8 +45,15 @@ export class SGBStrategy extends BaseStrategy {
 			const top = freshSgb[0];
 			let currentPrice = Number.parseFloat(String(top.issuePrice ?? "0"));
 			if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
-				const liveGold = await this.getLivePrice("");
-				currentPrice = liveGold && liveGold > 0 ? liveGold : 7400;
+				const liveGold = await this.getLivePrice(String(top.id || ""));
+				if (!liveGold || liveGold <= 0) {
+					logger.warn("[SGBStrategy] No authoritative live gold/SGB price available — skipping pick", {
+						event: "SGB_NO_LIVE_PRICE",
+						instrument: top.name,
+					});
+					return null;
+				}
+				currentPrice = liveGold;
 			}
 			const sgbInterestRate = 2.5; // RBI fixed semi-annual coupon on SGBs
 
@@ -133,7 +140,13 @@ export class SGBStrategy extends BaseStrategy {
 				if (quote?.price && quote.price > 4000 && quote.price < 25000) {
 					return Math.round(quote.price * 100) / 100;
 				}
-			} catch { /* proceed to bullion spot */ }
+			} catch (err) {
+				logger.debug("[SGBStrategy] Secondary SGB quote lookup failed, falling back to bullion spot", {
+					event: "SGB_SECONDARY_QUOTE_ERROR",
+					symbol: instrumentId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
 		}
 
 		// Tier 1: Authoritative Gold benchmark from Golden Pricing Engine
@@ -143,7 +156,12 @@ export class SGBStrategy extends BaseStrategy {
 			if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 40000) {
 				return Math.round((bench.gold.mcxPriceInr / 10) * 10) / 10;
 			}
-		} catch { /* proceed to DB */ }
+		} catch (err) {
+			logger.debug("[SGBStrategy] GoldenPricing benchmark lookup failed", {
+				event: "SGB_GOLDEN_BENCHMARK_ERROR",
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
 
 		// Tier 1: Direct golden_prices query (SSOT — no commodity_prices)
 		try {
@@ -231,21 +249,36 @@ export class SGBStrategy extends BaseStrategy {
 				if (goldUsdOz && Number.isFinite(goldUsdOz) && goldUsdOz > 1000) {
 					// Convert: USD/troy-oz → INR/gram (1 troy oz = 31.1035 g)
 					goldPrice = Math.round((goldUsdOz * usdInr / 31.1035) * 10) / 10;
-					// Persist to golden_prices (SSOT) for next lookup — no commodity_prices writes
+					// Persist 10g MCX-equivalent price to golden_prices (consistent with >40000 10g convention)
+					const goldPrice10g = Math.round(goldPrice * 10 * 100) / 100;
 					const today = new Date().toISOString().split("T")[0];
 					db.execute(sql`
 						INSERT INTO golden_prices (isin, symbol, asset_class, price, price_date, source, confidence_score, created_at, updated_at)
-						VALUES ('COMEX_GOLD_USD', 'COMEX_GOLD', 'commodity', ${String(goldPrice)}, ${today}, 'yahoo_finance', 60, NOW(), NOW())
+						VALUES ('COMEX_GOLD_USD', 'COMEX_GOLD', 'commodity', ${String(goldPrice10g)}, ${today}, 'yahoo_finance', 60, NOW(), NOW())
 						ON CONFLICT (isin, price_date) DO UPDATE
 						SET price = EXCLUDED.price, updated_at = NOW(), confidence_score = EXCLUDED.confidence_score
-					`).catch(() => {});
+					`).catch((err) => {
+						logger.debug("[SGBStrategy] golden_prices write-back skipped", {
+							error: err instanceof Error ? err.message : String(err),
+						});
+					});
 				}
-			} catch { /* Yahoo Finance unavailable */ }
+			} catch (err) {
+				logger.debug("[SGBStrategy] Yahoo GC=F fallback failed", {
+					event: "SGB_YAHOO_FALLBACK_ERROR",
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
 		}
 
-		// Fallback gold price benchmark (per gram, approximate MCX Gold rate in INR)
-		// Canonical 2026 gold price range: ₹9,500–13,000/gram (MCX 10g benchmark: ₹124,870). SGB is priced per gram.
-		const currentPrice = goldPrice && goldPrice > 1000 ? goldPrice : 12_487;
+		// Fail closed if no authoritative live/golden gold price is available (zero synthetic prices)
+		if (!goldPrice || !Number.isFinite(goldPrice) || goldPrice <= 1000) {
+			logger.warn("[SGBStrategy] No live/golden gold price available for secondary SGB pick — skipping", {
+				event: "SGB_NO_AUTHORITATIVE_PRICE",
+			});
+			return null;
+		}
+		const currentPrice = goldPrice;
 
 		// SGB target: strictly enforce 2:1 Risk-to-Reward invariant via getDynamicTargetStoploss
 		const { targetPct, stoplossPct } = this.getDynamicTargetStoploss("sgb");

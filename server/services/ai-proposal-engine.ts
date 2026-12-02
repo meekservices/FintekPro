@@ -32,6 +32,8 @@ import { eq, and, desc, sql, ne } from "drizzle-orm";
 import { callPython } from "../clients/python-client";
 import { aiMFRecommendationService } from "./ai-mf-recommendation-service";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 // GoogleGenerativeAI imported from gemini service if needed
 
 const SEBI_DISCLAIMER = `This investment proposal is generated using an AI-assisted analytical system based on information provided by the client and available market data. The recommendations are not investment advice, do not assure returns, and are subject to market risks. Final investment decisions shall be taken by the client after independent evaluation.`;
@@ -854,6 +856,8 @@ export class AIProposalEngine {
 		userId: string,
 		diagnosticsId: string,
 	): Promise<RecommendationInput[]> {
+		const t0 = Date.now();
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 		const diagnostics = await db
 			.select()
 			.from(portfolioDiagnostics)
@@ -1208,8 +1212,31 @@ export class AIProposalEngine {
 				user_id: diag.userId || userId,
 				audit_id: govDecision.audit_id,
 			});
+			telemetryBus.report({
+				engineId: "ai-proposal-engine",
+				engineName: "AI Proposal & Asset Allocation Engine",
+				category: "AI Orchestration",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: 60,
+				itemsProcessed: 0,
+				errorCount: 0,
+				meta: { decision: "BLOCK", macroRegime: macroCtx.macroRegime },
+			});
 			return [];
 		}
+
+		telemetryBus.report({
+			engineId: "ai-proposal-engine",
+			engineName: "AI Proposal & Asset Allocation Engine",
+			category: "AI Orchestration",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - t0,
+			qualityScore: Math.round(avgConfidence * 100),
+			itemsProcessed: sorted.length,
+			errorCount: 0,
+			meta: { decision: govDecision.decision, macroRegime: macroCtx.macroRegime },
+		});
 
 		return sorted;
 	}

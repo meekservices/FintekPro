@@ -137,12 +137,19 @@ export class FixedDepositStrategy extends BaseStrategy {
 				return this.buildPick(context, topFd);
 			}
 
-			// ── 4. Fallback: synthetic FD from well-known issuers ───────────────────
+			// ── 4. Fail closed in production when DB has no verified FD rate cards ──
+			if (process.env.ALLOW_SYNTHETIC_FD_FALLBACK !== "true") {
+				logger.warn("[FixedDepositStrategy] No verified FD instruments found in instrument_master — failing closed (no synthetic FD fallback)", {
+					event: "FD_UNIVERSE_EMPTY",
+				});
+				return null;
+			}
+
 			const freshSynth = this.filterRecentPicks(SYNTHETIC_FD_POOL, context.recentIds);
 			const synth = freshSynth[0];
 
 			logger.info(
-				`[FixedDepositStrategy] No DB instruments found. Using synthetic FD: ${synth.name}`,
+				`[FixedDepositStrategy] ALLOW_SYNTHETIC_FD_FALLBACK=true; using fallback FD: ${synth.name}`,
 			);
 
 			const unitInvestment = 100_000; // ₹1 lakh as unit for price representation

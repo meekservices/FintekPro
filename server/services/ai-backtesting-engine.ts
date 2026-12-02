@@ -10,6 +10,7 @@ import { eq, and, gte, lte, desc, sql, asc, between } from "drizzle-orm";
 import { aiAnalyticsEngine } from "./ai-analytics-engine";
 import { callPython } from "../clients/python-client";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 
 export interface BacktestConfig {
 	assetClass?: string;
@@ -417,6 +418,18 @@ export class AIBacktestingEngine {
 			latency_ms: Date.now() - startTime,
 			status: "success",
 			pythonEnhanced,
+		});
+
+		telemetryBus.report({
+			engineId: "ai-backtesting-engine",
+			engineName: "AI Multi-Asset Backtesting Engine",
+			category: "Alpha Generation",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - startTime,
+			qualityScore: totalTrades > 0 ? Math.min(100, Math.max(50, Math.round(winRate * 100))) : 75,
+			itemsProcessed: totalTrades,
+			errorCount: 0,
+			meta: { sharpeRatio: finalSharpe, winRate, pythonEnhanced },
 		});
 
 		return {
