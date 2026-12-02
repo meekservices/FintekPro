@@ -93,6 +93,8 @@ export interface ScoringResult {
 	modelVersion: string;
 	modelName: string;
 	regime?: string;
+	engine_version: string;
+	calculation_timestamp: string;
 }
 
 export interface TrainingConfig {
@@ -215,6 +217,7 @@ class AIMLScoringEngine {
 	}
 
 	async trainModel(config: TrainingConfig): Promise<ScoringModel> {
+		const t0 = Date.now();
 		const maxStumps = config.maxStumps ?? 50;
 		const learningRate = config.learningRate ?? 0.1;
 		const minSamples = config.minSamples ?? 10; // lowered from 30 — initial training needs fewer samples
@@ -242,9 +245,17 @@ class AIMLScoringEngine {
 		const featureStdDevs: Record<string, number> = {};
 
 		for (const fname of featureNames) {
-			const vals = examples.map((ex) => ex.features[fname] ?? 0);
-			featureMeans[fname] = ss.mean(vals);
-			const std = vals.length > 1 ? ss.standardDeviation(vals) : 1;
+			const observedVals = examples
+				.map((ex) => ex.features[fname])
+				.filter((v): v is number => v !== undefined && v !== null && Number.isFinite(v));
+			const meanVal = observedVals.length > 0 ? ss.mean(observedVals) : 0;
+			featureMeans[fname] = meanVal;
+			const imputedVals = examples.map((ex) =>
+				ex.features[fname] !== undefined && Number.isFinite(ex.features[fname])
+					? ex.features[fname]
+					: meanVal,
+			);
+			const std = imputedVals.length > 1 ? ss.standardDeviation(imputedVals) : 1;
 			featureStdDevs[fname] = std === 0 ? 1 : std;
 		}
 
@@ -253,7 +264,11 @@ class AIMLScoringEngine {
 		for (let i = 0; i < n; i++) {
 			const row: number[] = [];
 			for (const fname of featureNames) {
-				const raw = examples[i].features[fname] ?? 0;
+				const rawVal = examples[i].features[fname];
+				const raw =
+					rawVal !== undefined && Number.isFinite(rawVal)
+						? rawVal
+						: featureMeans[fname];
 				row.push(
 					this.standardizeFeature(
 						raw,
@@ -430,20 +445,27 @@ class AIMLScoringEngine {
 			`✅ [AIMLScoringEngine] Trained model for ${assetClass}: RMSE=${rmse.toFixed(4)}, R²=${model.trainingMetrics.r2.toFixed(4)}, DA=${(directionalAccuracy * 100).toFixed(1)}%, samples=${n}`,
 		);
 
-		// PM-ML-1 FIX: Emit structured telemetry for ops dashboard visibility
+		// Emit structured telemetry for ops dashboard visibility
 		try {
-			const { engineTelemetryBus } = await import("./engine-telemetry-bus");
-			engineTelemetryBus.report({
-				engine: "ai-ml-scoring-engine",
-				event: "MODEL_TRAINED",
-				model_version: modelVersion,
-				asset_class: assetClass,
-				rmse,
-				mae,
-				r2: model.trainingMetrics.r2,
-				directional_accuracy: directionalAccuracy,
-				sample_size: n,
-				timestamp: new Date().toISOString(),
+			const { telemetryBus } = await import("./engine-telemetry-bus");
+			telemetryBus.report({
+				engineId: "ai-ml-scoring-engine",
+				engineName: "AI ML Scoring Engine",
+				category: "AI & ML",
+				reportedAt: new Date().toISOString(),
+				latencyMs: Date.now() - t0,
+				qualityScore: Math.min(100, Math.max(25, Math.round(directionalAccuracy * 100))),
+				itemsProcessed: n,
+				errorCount: 0,
+				meta: {
+					event: "MODEL_TRAINED",
+					model_version: modelVersion,
+					asset_class: assetClass,
+					rmse,
+					mae,
+					r2: model.trainingMetrics.r2,
+					directional_accuracy: directionalAccuracy,
+				},
 			});
 		} catch { /* telemetry is best-effort */ }
 
@@ -537,10 +559,15 @@ class AIMLScoringEngine {
 
 		const featureContributions: Record<string, number> = {};
 		for (const stump of model.stumps) {
-			const rawVal = features[stump.featureName] ?? 0;
+			const featMean = model.featureMeans[stump.featureName] ?? 0;
+			const rawCandidate = features[stump.featureName];
+			const rawVal =
+				rawCandidate !== undefined && Number.isFinite(rawCandidate)
+					? rawCandidate
+					: featMean;
 			const stdVal = this.standardizeFeature(
 				rawVal,
-				model.featureMeans[stump.featureName] ?? 0,
+				featMean,
 				model.featureStdDevs[stump.featureName] ?? 1,
 			);
 			const prediction =
@@ -595,6 +622,8 @@ class AIMLScoringEngine {
 			modelVersion: model.version,
 			modelName: model.name,
 			regime,
+			engine_version: "ai-ml-scoring-v1.1",
+			calculation_timestamp: new Date().toISOString(),
 		};
 	}
 
@@ -872,10 +901,15 @@ class AIMLScoringEngine {
 			if (alreadyStandardized) {
 				featureVal = features[stump.featureName] ?? 0;
 			} else {
-				const rawVal = features[stump.featureName] ?? 0;
+				const featMean = featureMeans[stump.featureName] ?? 0;
+				const rawCandidate = features[stump.featureName];
+				const rawVal =
+					rawCandidate !== undefined && Number.isFinite(rawCandidate)
+						? rawCandidate
+						: featMean;
 				featureVal = this.standardizeFeature(
 					rawVal,
-					featureMeans[stump.featureName] ?? 0,
+					featMean,
 					featureStdDevs[stump.featureName] ?? 1,
 				);
 			}

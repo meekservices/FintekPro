@@ -78,14 +78,43 @@ export class FaspAiGuardrailService {
 				}
 			}
 
-			// Mask Indian Aadhaar (12 digits with or without spaces)
-			const aadhaarMatches = res.match(/\b\d{4}\s?\d{4}\s?\d{4}\b/g);
+			// Mask Indian Aadhaar (12 digits with optional spaces or hyphens)
+			const aadhaarMatches = res.match(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g);
 			if (aadhaarMatches) {
 				for (const aadh of aadhaarMatches) {
-					const digits = aadh.replace(/\s+/g, "");
+					const digits = aadh.replace(/[\s-]+/g, "");
 					const masked = `********${digits.slice(8)}`;
 					res = res.replace(aadh, masked);
 					maskedFields.push("Aadhaar");
+				}
+			}
+
+			// Mask 16-digit Demat BO IDs
+			const boIdMatches = res.match(/\b\d{16}\b/g);
+			if (boIdMatches) {
+				for (const bo of boIdMatches) {
+					res = res.replace(bo, `************${bo.slice(-4)}`);
+					maskedFields.push("DematBOID");
+				}
+			}
+
+			// Mask Indian IFSC codes (e.g. HDFC0001234)
+			const ifscMatches = res.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/g);
+			if (ifscMatches) {
+				for (const ifsc of ifscMatches) {
+					res = res.replace(ifsc, `${ifsc.slice(0, 4)}0******`);
+					maskedFields.push("IFSC");
+				}
+			}
+
+			// Mask Email addresses
+			const emailMatches = res.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g);
+			if (emailMatches) {
+				for (const email of emailMatches) {
+					const [local, domain] = email.split("@");
+					const maskedLocal = local.length > 2 ? `${local.slice(0, 2)}***` : "***";
+					res = res.replace(email, `${maskedLocal}@${domain}`);
+					maskedFields.push("Email");
 				}
 			}
 
@@ -99,6 +128,13 @@ export class FaspAiGuardrailService {
 					maskedFields.push("Phone");
 				}
 			}
+
+			// Mask Bank Account numbers (9-18 digits in bank/account contexts)
+			const bankAcctRegex = /\b(?:account|acct|a\/c|bank)\s*(?:no\.?|number|#|:)?\s*(\d{9,18})\b/gi;
+			res = res.replace(bankAcctRegex, (full, acct: string) => {
+				maskedFields.push("BankAccount");
+				return full.replace(acct, `${"*".repeat(acct.length - 4)}${acct.slice(-4)}`);
+			});
 
 			return res;
 		};
@@ -161,20 +197,22 @@ export class FaspAiGuardrailService {
 			}
 		}
 
-		// Ensure mandatory compliance disclaimer is attached
+		// Ensure mandatory compliance disclaimer is attached (require actual risk disclosure, not incidental "SEBI" mention)
 		const hasDisclaimer =
-			scrubbedText.includes("SEBI") ||
-			scrubbedText.includes("FASP-AI") ||
-			scrubbedText.includes("decision support");
+			scrubbedText.includes("FASP-AI v1.0 Regulatory Notice") ||
+			scrubbedText.includes("subject to market risks") ||
+			scrubbedText.includes("educational and professional decision support");
 
 		if (!hasDisclaimer) {
 			scrubbedText = `${scrubbedText.trim()}\n\n---\n*${FaspAiGuardrailService.MANDATORY_DISCLAIMER}*`;
 		}
 
-		const confidenceScore = Math.max(
-			50,
-			Math.min(99, options.confidenceScore ?? (violations.length > 0 ? 82 : 96)),
-		);
+		const rawConfidence = options.confidenceScore ?? (violations.length > 0 ? 70 : 96);
+		const confidenceScore = Math.max(0, Math.min(99, rawConfidence));
+		const lowConfidenceDowngrade = confidenceScore < 60;
+		if (lowConfidenceDowngrade && !scrubbedText.includes("human advisor")) {
+			scrubbedText = `${scrubbedText.trim()}\n\n*Advisory Note: Confidence score (${confidenceScore}%) is below threshold; please consult a SEBI-registered human advisor (RIA/CA) before acting.*`;
+		}
 
 		const explainability: ExplainabilityMetadata = {
 			engine_version: options.modelVersion || FaspAiGuardrailService.ENGINE_VERSION,
@@ -215,7 +253,7 @@ export class FaspAiGuardrailService {
 			regulatoryNotes: violations.length > 0
 				? `MODIFIED BY AAGE: ${violations.join(", ")} scrubbed to risk-aware phrasing.`
 				: "SEBI IA Reg 17 suitability compliant.",
-			humanAdvisorReviewRequired: violations.length > 0,
+			humanAdvisorReviewRequired: violations.length > 0 || lowConfidenceDowngrade,
 			modelVersion: explainability.engine_version,
 			source: "api",
 		}).catch((err) => {
@@ -223,14 +261,16 @@ export class FaspAiGuardrailService {
 		});
 
 		return {
-			approved: violations.length === 0,
+			approved: violations.length === 0 && !lowConfidenceDowngrade,
 			scrubbedText,
 			deterministicViolations: violations,
 			explainability,
 			warning:
 				violations.length > 0
 					? `Scrubbed ${violations.length} prohibited deterministic phrase(s): ${violations.join(", ")}`
-					: undefined,
+					: lowConfidenceDowngrade
+						? `Low confidence (${confidenceScore}% < 60%) — downgraded to human advisor review`
+						: undefined,
 		};
 	}
 

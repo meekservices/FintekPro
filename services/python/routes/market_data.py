@@ -868,7 +868,7 @@ async def indian_market_movers(_: TokenPayload = Depends(verify_token)):
 
 
 @router.get("/health")
-async def market_data_health():
+async def market_data_health(_: TokenPayload = Depends(verify_token)):
     providers = {}
     try:
         import yfinance as yf
@@ -900,7 +900,7 @@ async def market_data_health():
 
 
 @router.get("/google-finance/test")
-async def test_google_finance(symbol: str = "RELIANCE", exchange: str = "NSE"):
+async def test_google_finance(symbol: str = "RELIANCE", exchange: str = "NSE", _: TokenPayload = Depends(verify_token)):
     """Quick connectivity test for Google Finance data for a given symbol."""
     from .google_finance import fetch_gf_quote, fetch_gf_metrics
     import time

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query, Body
 from auth import verify_token, TokenPayload
 from database import db_conn
+from config import RF_ANNUAL, TRADING_DAYS
 import pandas as pd
 import numpy as np
 from scipy.optimize import brentq
@@ -8,9 +9,6 @@ from typing import Optional, List, Dict, Any
 from datetime import date, datetime
 
 router = APIRouter(prefix="/api/mf", tags=["mf-analytics"])
-
-RF_ANNUAL = 0.0715  # India 10Y G-Sec rate (Mar 2026)
-TRADING_DAYS = 252
 
 
 # ---------------------------------------------------------------------------
@@ -70,13 +68,21 @@ def _risk_metrics(nav_series: pd.Series) -> Dict:
     ann_vol = float(daily_ret.std(ddof=1) * np.sqrt(TRADING_DAYS))
     rf_daily = RF_ANNUAL / TRADING_DAYS
 
-    # Sharpe (use 1Y CAGR if available, else full period)
+    # Align Sharpe & Sortino window consistently with volatility window
     one_y = _cagr(nav_series, 1)
-    sharpe_return = (one_y / 100) if one_y is not None else full_cagr
-    sharpe = round((sharpe_return - RF_ANNUAL) / ann_vol, 4) if ann_vol > 1e-8 else None
+    if one_y is not None and len(daily_ret) >= 252:
+        ret_window = daily_ret.iloc[-252:]
+        window_vol = float(ret_window.std(ddof=1) * np.sqrt(TRADING_DAYS))
+        sharpe_return = one_y / 100.0
+    else:
+        ret_window = daily_ret
+        window_vol = ann_vol
+        sharpe_return = full_cagr
 
-    # Sortino — downside deviation using Rf as MAR
-    below_rf = np.minimum(daily_ret.values - rf_daily, 0.0)
+    sharpe = round((sharpe_return - RF_ANNUAL) / window_vol, 4) if window_vol > 1e-8 else None
+
+    # Sortino — downside deviation using daily compounded Rf as MAR on matching window
+    below_rf = np.minimum(ret_window.values - rf_daily, 0.0)
     downside_dev = float(np.sqrt(np.mean(below_rf ** 2)) * np.sqrt(TRADING_DAYS))
     sortino = round((sharpe_return - RF_ANNUAL) / downside_dev, 4) if downside_dev > 1e-8 else None
 
@@ -783,9 +789,7 @@ async def amfi_enrich(
     try:
         import httpx
     except ImportError:
-        import subprocess
-        subprocess.run(["pip", "install", "httpx"], capture_output=True)
-        import httpx
+        return {"error": "httpx package is not installed in Python runtime"}
 
     try:
         # Fetch AMFI data
@@ -1478,18 +1482,27 @@ async def compute_derived_metrics(
             # Proxy benchmark returns (approx 1Y) from market_index_nav
             bm_rows = await conn.fetch(
                 """
-                SELECT index_id,
-                  ROUND(
-                    (LAST_VALUE(close_value) OVER (PARTITION BY index_id ORDER BY nav_date
-                     ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-                    / FIRST_VALUE(close_value) OVER (PARTITION BY index_id ORDER BY nav_date
-                     ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-                    - 1) * 100, 4
-                  ) AS approx_1y_return
-                FROM market_index_nav
-                WHERE nav_date >= CURRENT_DATE - INTERVAL '370 days'
-                GROUP BY index_id, close_value, nav_date
-                HAVING COUNT(*) OVER (PARTITION BY index_id) >= 100
+                WITH windowed AS (
+                    SELECT
+                        index_id,
+                        COUNT(*) OVER (PARTITION BY index_id) AS obs_count,
+                        ROUND(
+                            (LAST_VALUE(close_value) OVER (
+                                PARTITION BY index_id ORDER BY nav_date
+                                ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+                            )
+                            / NULLIF(FIRST_VALUE(close_value) OVER (
+                                PARTITION BY index_id ORDER BY nav_date
+                                ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+                            ), 0) - 1) * 100,
+                            4
+                        ) AS approx_1y_return
+                    FROM market_index_nav
+                    WHERE nav_date >= CURRENT_DATE - INTERVAL '370 days'
+                )
+                SELECT DISTINCT index_id, approx_1y_return
+                FROM windowed
+                WHERE obs_count >= 100
                 LIMIT 500
                 """
             )

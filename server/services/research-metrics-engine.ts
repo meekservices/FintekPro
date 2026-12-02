@@ -61,9 +61,11 @@ export interface ListPerformance {
 	dataStatus?: "calculated" | "insufficient_data";
 }
 
+import { DEFAULT_INDIA_10Y_GSEC_YIELD, NSE_TRADING_DAYS_PER_YEAR } from "../config/market-assumptions";
+
 export class ResearchMetricsEngine {
-	private readonly DEFAULT_RISK_FREE_RATE = 0.065;
-	private readonly TRADING_DAYS_PER_YEAR = 252;
+	private readonly DEFAULT_RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD;
+	private readonly TRADING_DAYS_PER_YEAR = NSE_TRADING_DAYS_PER_YEAR;
 	private readonly BENCHMARK_RETURNS = {
 		nifty50: 0.12,
 		niftyNext50: 0.14,
@@ -88,22 +90,23 @@ export class ResearchMetricsEngine {
 		return (1 + avgReturn) ** periodsPerYear - 1;
 	}
 
-	calculateVolatility(returns: number[], annualize: boolean = true): number {
+	calculateVolatility(returns: number[], annualize: boolean = true, periodsPerYear: number = 12): number {
 		if (returns.length < 2) return 0;
 		const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
 		const squaredDiffs = returns.map((r) => (r - mean) ** 2);
 		const variance =
 			squaredDiffs.reduce((a, b) => a + b, 0) / (returns.length - 1);
 		const stdDev = Math.sqrt(variance);
-		return annualize ? stdDev * Math.sqrt(12) : stdDev;
+		return annualize ? stdDev * Math.sqrt(periodsPerYear) : stdDev;
 	}
 
 	calculateSharpeRatio(
 		returns: number[],
 		riskFreeRate: number = this.DEFAULT_RISK_FREE_RATE,
+		periodsPerYear: number = 12,
 	): number {
-		const annualizedReturn = this.calculateAnnualizedReturn(returns);
-		const volatility = this.calculateVolatility(returns);
+		const annualizedReturn = this.calculateAnnualizedReturn(returns, periodsPerYear);
+		const volatility = this.calculateVolatility(returns, true, periodsPerYear);
 		if (volatility === 0) return 0;
 		return (annualizedReturn - riskFreeRate) / volatility;
 	}
@@ -111,12 +114,18 @@ export class ResearchMetricsEngine {
 	calculateSortinoRatio(
 		returns: number[],
 		riskFreeRate: number = this.DEFAULT_RISK_FREE_RATE,
+		periodsPerYear: number = 12,
 	): number {
-		const annualizedReturn = this.calculateAnnualizedReturn(returns);
-		const negativeReturns = returns.filter((r) => r < 0);
-		if (negativeReturns.length === 0) return annualizedReturn > 0 ? 999 : 0;
+		if (returns.length === 0) return 0;
+		const annualizedReturn = this.calculateAnnualizedReturn(returns, periodsPerYear);
+		const marPerPeriod = Math.pow(1 + riskFreeRate, 1 / periodsPerYear) - 1;
+		const downsideSqSum = returns.reduce((sum, r) => {
+			const diff = r - marPerPeriod;
+			return diff < 0 ? sum + diff * diff : sum;
+		}, 0);
+		if (downsideSqSum === 0) return annualizedReturn > riskFreeRate ? 999 : 0;
 
-		const downsideDeviation = this.calculateVolatility(negativeReturns);
+		const downsideDeviation = Math.sqrt(downsideSqSum / returns.length) * Math.sqrt(periodsPerYear);
 		if (downsideDeviation === 0) return 0;
 		return (annualizedReturn - riskFreeRate) / downsideDeviation;
 	}
@@ -627,10 +636,12 @@ export class ResearchMetricsEngine {
 
 		try {
 			const pyRes = await callPython<
-				Array<{ id: string; ratios: Record<string, number | null> }>
+				| Array<{ id: string; ratios: Record<string, number | null> }>
+				| { results?: Array<{ id: string; ratios: Record<string, number | null> }> }
 			>("/api/analytics/batch-metrics", "POST", { instruments });
 
-			if (Array.isArray(pyRes) && pyRes.length > 0) {
+			const parsedResults = Array.isArray(pyRes) ? pyRes : pyRes?.results;
+			if (Array.isArray(parsedResults) && parsedResults.length > 0) {
 				logger.info("[ResearchMetricsEngine] Batch metrics calculated via python-service", {
 					event: "BATCH_METRICS_CALCULATED",
 					count: instruments.length,
@@ -639,7 +650,7 @@ export class ResearchMetricsEngine {
 					provider: "python-service",
 				});
 				return {
-					results: pyRes,
+					results: parsedResults,
 					engineVersion: "research-metrics-v2.0",
 					calculationTimestamp: new Date().toISOString(),
 					pythonEnhanced: true,

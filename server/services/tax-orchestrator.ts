@@ -1,6 +1,7 @@
-// @ts-nocheck
 import { randomUUID } from "crypto";
 import { aiService } from "./ai-service";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import { logger } from "../logger";
 import type {
 	TaxSession,
 	InsertTaxSession,
@@ -48,13 +49,14 @@ export class TaxOrchestrator {
 			validationIssuesCount: 0 as number | null,
 		};
 
-		// Get AI suggestions for ITR form and tax regime
-		const itrSuggestion = await this.suggestItrForm({
-			panNumber: data.panNumber,
-		});
-		const regimeSuggestion = await this.suggestTaxRegime({
-			panNumber: data.panNumber,
-		});
+		// Get AI suggestions for ITR form and tax regime (PII stripped before LLM inference)
+		const sanitizedProfile = faspAiGuardrailService.sanitizeInbound({
+			panMasked: `${data.panNumber.slice(0, 5)}****${data.panNumber.slice(9)}`,
+			assessmentYear: data.assessmentYear,
+			financialYear: data.financialYear,
+		}).sanitized;
+		const itrSuggestion = await this.suggestItrForm(sanitizedProfile);
+		const regimeSuggestion = await this.suggestTaxRegime(sanitizedProfile);
 
 		// For now, create in-memory session (will implement database storage)
 		const session: TaxSession = {
@@ -113,9 +115,10 @@ export class TaxOrchestrator {
 		confidence: number;
 	}> {
 		try {
+			const safeProfile = faspAiGuardrailService.sanitizeInbound(userProfile || {}).sanitized;
 			const prompt = `You are a tax expert AI. Based on the user profile, suggest the most appropriate ITR form.
       
-User Profile: ${JSON.stringify(userProfile)}
+User Profile: ${JSON.stringify(safeProfile)}
 
 Analyze:
 1. Income sources and types
@@ -154,7 +157,7 @@ Respond with JSON only:
 				confidence: Math.max(0.1, Math.min(1.0, result.confidence || 0.7)),
 			};
 		} catch (error) {
-			console.error("AI ITR form suggestion error:", error);
+			logger.error("[TaxOrchestrator] AI ITR form suggestion error", { error: error instanceof Error ? error.message : String(error) });
 			return {
 				form: "ITR-1",
 				reason: "Default selection - AI analysis unavailable",
@@ -170,9 +173,10 @@ Respond with JSON only:
 		estimatedSavings: number;
 	}> {
 		try {
+			const safeProfile = faspAiGuardrailService.sanitizeInbound(userProfile || {}).sanitized;
 			const prompt = `You are a tax optimization expert. Analyze the user profile and recommend the best tax regime.
 
-User Profile: ${JSON.stringify(userProfile)}
+User Profile: ${JSON.stringify(safeProfile)}
 
 Tax Regimes:
 1. Old Regime: Higher tax rates but allows deductions under 80C, 80D, HRA, etc.
@@ -209,7 +213,7 @@ Respond with JSON only:
 				estimatedSavings: Math.max(0, result.estimatedSavings || 0),
 			};
 		} catch (error) {
-			console.error("AI tax regime suggestion error:", error);
+			logger.error("[TaxOrchestrator] AI tax regime suggestion error", { error: error instanceof Error ? error.message : String(error) });
 			return {
 				regime: "new",
 				reason: "New regime recommended as default - AI analysis unavailable",
@@ -250,11 +254,10 @@ Respond with JSON only:
 				severity: "warning",
 				message:
 					"Salary income appears higher than previous year. Please verify Form 16 details.",
-				fixHint: "Check your Form 16 for the correct annual salary amount",
-				autoFixable: false,
-				status: "open",
+				details: null,
+				suggestedAction: "Check your Form 16 for the correct annual salary amount",
+				isResolved: false,
 				resolvedAt: null,
-				resolvedBy: null,
 				createdAt: new Date(),
 			},
 			{
@@ -265,12 +268,11 @@ Respond with JSON only:
 				severity: "suggestion",
 				message:
 					"You can claim additional ₹1,50,000 deduction under Section 80C",
-				fixHint:
+				details: null,
+				suggestedAction:
 					"Consider investments in ELSS, PPF, or life insurance to maximize tax savings",
-				autoFixable: true,
-				status: "open",
+				isResolved: false,
 				resolvedAt: null,
-				resolvedBy: null,
 				createdAt: new Date(),
 			},
 		];
@@ -352,8 +354,8 @@ Respond with JSON only:
 			progressMap[step as keyof typeof progressMap] || 0;
 
 		// In real implementation, update database
-		console.log(
-			`Session ${sessionId} updated to step ${step} (${completionPercentage}% complete)`,
+		logger.info(
+			`[TaxOrchestrator] Session ${sessionId} updated to step ${step} (${completionPercentage}% complete)`,
 		);
 	}
 
@@ -383,34 +385,50 @@ Respond with JSON only:
 		});
 	}
 
-	// Submit ITR for filing
+	// Submit ITR for filing — FASP-AI v1.0: AI NEVER autonomously files taxes without verified CA/user sign-off
 	async submitFiling(
 		sessionId: string,
 		itrJson: string,
 		verificationMethod: string,
+		options?: { caApprovedBy?: string; userConfirmed?: boolean; idempotencyKey?: string },
 	): Promise<FilingRecord> {
-		// Simulate filing submission
+		if (!options?.userConfirmed || !options?.caApprovedBy) {
+			logger.warn("[TaxOrchestrator] Blocked autonomous tax filing without explicit user + CA approval", {
+				event: "TAX_FILING_BLOCKED_APPROVAL_REQUIRED",
+				sessionId,
+			});
+			throw new Error("FASP-AI Compliance Block: Tax filing requires explicit user confirmation and CA approval (caApprovedBy + userConfirmed).");
+		}
+		if (!itrJson || itrJson.trim().length === 0) {
+			throw new Error("Cannot submit empty ITR JSON payload.");
+		}
 		const filingRecord: FilingRecord = {
 			id: randomUUID(),
 			sessionId,
-			acknowledgmentNumber: `ITR${Date.now()}${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
-			receiptNumber: `REC${Date.now()}`,
+			acknowledgmentNumber: null as unknown as string,
+			receiptNumber: `DRAFT-${randomUUID().slice(0, 8).toUpperCase()}`,
 			filingDate: new Date(),
 			itrForm: "ITR-1",
 			taxRegime: "new",
-			totalIncome: "850000.00",
-			taxLiability: "45000.00",
-			refundAmount: "12500.00",
+			totalIncome: "0.00",
+			taxLiability: "0.00",
+			refundAmount: "0.00",
 			taxPayable: "0.00",
-			status: "filed",
+			status: "pending_portal_submission",
 			verificationDate: null,
 			itrJsonUrl: null,
 			itrPdfUrl: null,
 			itrVUrl: null,
+			zohoInvoiceId: null,
+			zohoSyncedAt: null,
+			zohoSyncStatus: null,
 			processingErrors: [],
 			apiResponse: {
-				success: true,
-				message: "ITR filed successfully",
+				success: false,
+				requiresExternalPortalSubmission: true,
+				verificationMethod,
+				approvedBy: options.caApprovedBy,
+				message: "Prepared for verified Income Tax e-Filing Portal submission",
 				timestamp: new Date().toISOString(),
 			},
 			createdAt: new Date(),

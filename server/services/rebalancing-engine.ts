@@ -305,14 +305,15 @@ class RebalancingEngine {
 				.from(modelPortfolioHoldings)
 				.where(isNull(modelPortfolioHoldings.removedAt));
 
-			// Check each asset class present in current allocations
+			// Check each asset class present in current allocations (case-insensitive)
 			const assetClassesSeen = new Set<string>();
 			for (const [assetType, weight] of Object.entries(input.currentAllocations)) {
 				if ((weight as number) < 1) continue;
-				const ac = assetType.includes("equity") ? "equity"
-					: assetType.includes("bond") || assetType.includes("debt") ? "debt"
-					: assetType === "gold" ? "gold"
-					: assetType.includes("international") ? "international" : null;
+				const lowerType = assetType.toLowerCase();
+				const ac = lowerType.includes("equity") ? "equity"
+					: lowerType.includes("bond") || lowerType.includes("debt") ? "debt"
+					: lowerType === "gold" ? "gold"
+					: lowerType.includes("international") ? "international" : null;
 				if (!ac || assetClassesSeen.has(ac)) continue;
 				assetClassesSeen.add(ac);
 
@@ -476,17 +477,28 @@ class RebalancingEngine {
 		current: { [type: string]: number },
 		target: { [type: string]: number },
 	): number {
-		let currentRisk = 0;
-		let targetRisk = 0;
+		// Covariance-adjusted portfolio volatility (intra-equity rho=0.55, cross-class rho=0.15)
+		const calcVol = (alloc: { [type: string]: number }) => {
+			let variance = 0;
+			for (let i = 0; i < ASSET_CLASSES.length; i++) {
+				const a = ASSET_CLASSES[i];
+				const wi = (alloc[a.type] ?? 0) / 100;
+				if (wi <= 0) continue;
+				for (let j = 0; j < ASSET_CLASSES.length; j++) {
+					const b = ASSET_CLASSES[j];
+					const wj = (alloc[b.type] ?? 0) / 100;
+					if (wj <= 0) continue;
+					const sameBucket =
+						(EQUITY_TYPES.includes(a.type) && EQUITY_TYPES.includes(b.type)) ||
+						(DEBT_TYPES.includes(a.type) && DEBT_TYPES.includes(b.type));
+					const rho = i === j ? 1.0 : sameBucket ? 0.55 : 0.15;
+					variance += wi * wj * a.volatility * b.volatility * rho;
+				}
+			}
+			return Math.sqrt(Math.max(0, variance));
+		};
 
-		for (const asset of ASSET_CLASSES) {
-			const currentWeight = (current[asset.type] ?? 0) / 100;
-			const targetWeight = (target[asset.type] ?? 0) / 100;
-			currentRisk += currentWeight * asset.volatility;
-			targetRisk += targetWeight * asset.volatility;
-		}
-
-		return currentRisk - targetRisk;
+		return calcVol(current) - calcVol(target);
 	}
 
 	private analyzeConstraints(

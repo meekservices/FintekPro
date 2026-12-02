@@ -1,4 +1,5 @@
 import { logger } from "../../logger";
+import { getSharedRedis } from "../../utils/redis-client";
 
 export interface PreTradeRiskEvaluationInput {
 	userId: string;
@@ -65,13 +66,27 @@ export class RiskEngine {
 	}
 
 	/**
-	 * Activates the Global Emergency Kill Switch across all algo and execution desks.
+	 * Activates the Global Emergency Kill Switch across all algo and execution desks (synced to Redis if available).
 	 */
 	activateGlobalKillSwitch(reason: string, activatedBy: string) {
 		this.isKillSwitchActive = true;
 		this.killSwitchReason = reason;
 		this.killSwitchActivatedAt = new Date().toISOString();
 		this.killSwitchActivatedBy = activatedBy;
+
+		void getSharedRedis()
+			.then((redis) =>
+				redis?.set(
+					"risk_engine:global_kill_switch",
+					JSON.stringify({
+						active: true,
+						reason,
+						activatedAt: this.killSwitchActivatedAt,
+						activatedBy,
+					}),
+				),
+			)
+			.catch(() => {});
 
 		logger.error("[RiskEngine] 🚨 GLOBAL KILL SWITCH ACTIVATED 🚨", {
 			event: "GLOBAL_KILL_SWITCH_ACTIVATED",
@@ -88,6 +103,9 @@ export class RiskEngine {
 	 */
 	deactivateGlobalKillSwitch(deactivatedBy: string) {
 		this.isKillSwitchActive = false;
+		void getSharedRedis()
+			.then((redis) => redis?.del("risk_engine:global_kill_switch"))
+			.catch(() => {});
 		logger.warn("[RiskEngine] Global Kill Switch deactivated", {
 			event: "GLOBAL_KILL_SWITCH_DEACTIVATED",
 			deactivated_by: deactivatedBy,
@@ -180,11 +198,25 @@ export class RiskEngine {
 
 		const checksPassed: string[] = [];
 
-		// Gate 0a: Global Kill Switch Check (SEBI AI/ML Mandate)
+		// Gate 0a: Global Kill Switch Check (SEBI AI/ML Mandate — local + distributed Redis)
 		if (this.isKillSwitchActive) {
 			throw new Error(
 				`GLOBAL_KILL_SWITCH_ACTIVE: Automated trading is currently halted platform-wide (${this.killSwitchReason}).`,
 			);
+		}
+		try {
+			const redis = await getSharedRedis();
+			const remoteKs = redis ? await redis.get("risk_engine:global_kill_switch") : null;
+			if (remoteKs) {
+				const parsed = JSON.parse(remoteKs);
+				if (parsed?.active) {
+					throw new Error(
+						`GLOBAL_KILL_SWITCH_ACTIVE: Automated trading is currently halted platform-wide (${parsed.reason || "distributed kill switch"}).`,
+					);
+				}
+			}
+		} catch (ksErr: any) {
+			if (ksErr?.message?.includes("GLOBAL_KILL_SWITCH_ACTIVE")) throw ksErr;
 		}
 		checksPassed.push("GLOBAL_KILL_SWITCH_CLEAR");
 
@@ -253,7 +285,7 @@ export class RiskEngine {
 	}
 
 	/**
-	 * Pre-trade risk validations (backwards-compatible alias for existing callers).
+	 * Pre-trade risk validations (backwards-compatible alias for existing callers — defaults to INR).
 	 */
 	async evaluateTrade(
 		userId: string,
@@ -261,6 +293,7 @@ export class RiskEngine {
 		notionalValue: number,
 		currentPositionValue: number,
 		dailyTradeCount: number,
+		currency: "INR" | "USD" = "INR",
 	) {
 		const res = await this.evaluatePreTradeRisk({
 			userId,
@@ -268,7 +301,7 @@ export class RiskEngine {
 			notionalValue,
 			currentPositionValue,
 			dailyTradeCount,
-			currency: "USD",
+			currency,
 		});
 		return res.approved;
 	}
@@ -296,11 +329,19 @@ export class RiskEngine {
 	}
 
 	/**
-	 * Asynchronous periodic check for suspicious activity.
+	 * Asynchronous periodic check for suspicious velocity / structuring activity.
 	 */
-	async scanForSuspiciousActivity(userId: string) {
-		logger.info(`[RiskEngine] Scanning for suspicious activity for user ${userId}`);
-		return false; // False = no suspicious activity found
+	async scanForSuspiciousActivity(userId: string): Promise<boolean> {
+		const dailyCount = this.getDailyTradeCount(userId);
+		const userKs = this.getUserKillSwitchStatus(userId);
+		const suspicious = dailyCount >= Math.floor(this.MAX_DAILY_TRADES * 0.8) || userKs.active;
+		logger.info(`[RiskEngine] Suspicious activity scan for user ${userId}`, {
+			event: "AML_SURVEILLANCE_SCAN",
+			user_id: userId,
+			dailyCount,
+			suspicious,
+		});
+		return suspicious;
 	}
 }
 

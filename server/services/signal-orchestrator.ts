@@ -1,4 +1,3 @@
-// @ts-nocheck
 import type { DailyPickData } from "./pick-of-the-day-service";
 import type { RebalanceRecommendation } from "./agent-prospect-wizard-service";
 
@@ -36,7 +35,9 @@ export interface OrchestratedRecommendation {
 		| "REDUCE"
 		| "INCREASE"
 		| "HOLD_COST_FILTER"
-		| "HOLD_RISK_LIMIT";
+		| "HOLD_RISK_LIMIT"
+		| "PROFIT_BOOK"
+		| "TAX_LOSS_HARVEST";
 }
 
 export interface GovernanceRule {
@@ -49,6 +50,8 @@ export interface GovernanceRule {
 		| "SWITCH"
 		| "REDUCE"
 		| "INCREASE"
+		| "PROFIT_BOOK"
+		| "TAX_LOSS_HARVEST"
 		| "NONE";
 	resolvedAction: OrchestratedAction;
 	priority: "high" | "medium" | "low";
@@ -211,6 +214,7 @@ class SignalOrchestrator {
 	private governanceRules: GovernanceRule[];
 	private toleranceBands: ToleranceBandConfig;
 	private auditLog: SignalAuditEntry[] = [];
+	private static readonly MAX_AUDIT_LOG = 2000;
 
 	constructor(rules?: GovernanceRule[], toleranceBands?: ToleranceBandConfig) {
 		this.governanceRules = rules
@@ -425,21 +429,31 @@ class SignalOrchestrator {
 			| "INCREASE"
 			| "HOLD_COST_FILTER"
 			| "HOLD_RISK_LIMIT"
+			| "PROFIT_BOOK"
+			| "TAX_LOSS_HARVEST"
 			| "NONE",
 	): GovernanceRule | null {
-		const mappedSignal =
-			rebalanceSignal === "HOLD_COST_FILTER"
-				? "HOLD"
-				: rebalanceSignal === "HOLD_RISK_LIMIT"
-					? "HOLD"
-					: rebalanceSignal;
+		// NEVER override risk-limit or cost-filter holds into BUY
+		if (rebalanceSignal === "HOLD_RISK_LIMIT" || rebalanceSignal === "HOLD_COST_FILTER") {
+			return {
+				id: `PROTECTIVE_${rebalanceSignal}`,
+				potdSignal,
+				rebalanceSignal: "HOLD",
+				resolvedAction: "HOLD",
+				priority: "high",
+				description:
+					rebalanceSignal === "HOLD_RISK_LIMIT"
+						? "Rebalance risk-limit gate takes strict precedence over POTD BUY"
+						: "Rebalance minimum-ticket/cost filter preserved over POTD BUY",
+				enabled: true,
+			};
+		}
 		return (
 			this.governanceRules.find(
 				(r) =>
 					r.enabled &&
 					r.potdSignal === potdSignal &&
-					(r.rebalanceSignal === rebalanceSignal ||
-						r.rebalanceSignal === mappedSignal),
+					r.rebalanceSignal === rebalanceSignal,
 			) || null
 		);
 	}
@@ -567,6 +581,9 @@ class SignalOrchestrator {
 		governanceRuleId: string,
 		confidenceScore: number | undefined,
 	): void {
+		if (this.auditLog.length >= SignalOrchestrator.MAX_AUDIT_LOG) {
+			this.auditLog.shift();
+		}
 		this.auditLog.push({
 			timestamp: new Date(),
 			instrumentName,

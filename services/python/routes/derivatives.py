@@ -14,7 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
 import yfinance as yf
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from auth import TokenPayload, verify_token
 
 try:
     from .quandl_data import fetch_quandl_futures, is_futures_symbol
@@ -129,7 +131,7 @@ def _fetch_nse_spot(internal: str) -> Optional[Dict[str, Any]]:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @router.get("/derivatives/global-futures")
-async def get_global_futures():
+async def get_global_futures(_: TokenPayload = Depends(verify_token)):
     """
     Returns latest quotes for ~30 global futures across equity indices, commodities,
     bonds, FX, and agricultural markets.
@@ -142,7 +144,7 @@ async def get_global_futures():
          and any symbols Quandl couldn't price.
     """
     symbols = list(GLOBAL_FUTURES.keys())
-    loop    = asyncio.get_event_loop()
+    loop    = asyncio.get_running_loop()
     output  = []
     priced: set = set()
 
@@ -181,7 +183,7 @@ async def get_global_futures():
 
 
 @router.post("/derivatives/nse-spot")
-async def get_nse_spot(payload: dict):
+async def get_nse_spot(payload: dict, _: TokenPayload = Depends(verify_token)):
     """
     Returns real-time spot prices for NSE indices (NIFTY, BANKNIFTY, FINNIFTY …)
     and individual NSE/BSE equities (RELIANCE, TCS …) via yfinance.
@@ -193,7 +195,7 @@ async def get_nse_spot(payload: dict):
         return {"results": {}}
 
     results: Dict[str, Any] = {}
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
 
     def fetch_one(sym: str):
         return sym, _fetch_nse_spot(sym)

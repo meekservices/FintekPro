@@ -10,6 +10,7 @@ POST /api/forecasting/sip-simulate
 """
 from fastapi import APIRouter, Depends, Body
 from auth import verify_token, TokenPayload
+from config import RF_ANNUAL, TRADING_DAYS
 import numpy as np
 from scipy.optimize import brentq
 from scipy import stats
@@ -17,9 +18,6 @@ from typing import Optional, Dict, Any, List
 from datetime import date, timedelta
 
 router = APIRouter(prefix="/api/forecasting", tags=["forecasting"])
-
-RF_ANNUAL = 0.0715      # India 10Y G-Sec (Mar 2026)
-TRADING_DAYS = 252
 
 
 # ---------------------------------------------------------------------------
@@ -164,8 +162,11 @@ async def return_forecast(
             corpus = current_val * np.exp(paths.cumsum(axis=1)[:, -1])
             mean_val = float(np.mean(corpus))
             p5  = float(np.percentile(corpus, 5))
+            p10 = float(np.percentile(corpus, 10))
             p25 = float(np.percentile(corpus, 25))
+            p50 = float(np.percentile(corpus, 50))
             p75 = float(np.percentile(corpus, 75))
+            p90 = float(np.percentile(corpus, 90))
             p95 = float(np.percentile(corpus, 95))
             prob_loss = float((corpus < purchase_val).mean() * 100)
             # Normal distribution CI for annotation
@@ -175,8 +176,11 @@ async def return_forecast(
                 "expectedValue": round(expected_val, 2),
                 "monteCarloMean": round(mean_val, 2),
                 "p5": round(p5, 2),
+                "p10": round(p10, 2),
                 "p25": round(p25, 2),
+                "p50": round(p50, 2),
                 "p75": round(p75, 2),
+                "p90": round(p90, 2),
                 "p95": round(p95, 2),
                 "probabilityOfLoss": round(prob_loss, 2),
                 "expectedReturn": round((expected_val / current_val - 1) * 100, 2) if current_val else 0,

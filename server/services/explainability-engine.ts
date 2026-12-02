@@ -345,32 +345,55 @@ export class ExplainabilityEngine {
 		let pythonEnhanced = false;
 
 		try {
-			// Query ML scoring engine for feature attributions
+			// Query ML scoring engine with canonical /api/ml/score schema ({ assetClass, assets })
 			const prodAny = request.product as any;
+			const assetClassMap: Record<string, string> = {
+				stock: "listed_stocks",
+				equity: "listed_stocks",
+				mutual_fund: "mutual_funds",
+				bond: "bonds",
+				unlisted: "unlisted",
+			};
 			const pyScore = await callPython<any>("/api/ml/score", "POST", {
-				productType: request.product.productType,
-				productCode: request.product.productCode,
-				features: {
-					pe_ratio: prodAny.financialMetrics?.peRatio ?? 20,
-					pb_ratio: prodAny.financialMetrics?.pbRatio ?? 3,
-					roe: prodAny.financialMetrics?.roe ?? 15,
-					cagr_3y: request.product.historicalReturns?.returns3Year ?? 12,
-					sharpe: prodAny.riskMetrics?.sharpeRatio ?? 1.2,
-					volatility: prodAny.riskMetrics?.volatility ?? 18,
-					debt_equity: prodAny.financialMetrics?.debtToEquity ?? 0.5,
-				},
+				assetClass: assetClassMap[String(request.product.productType).toLowerCase()] || "all",
+				assets: [
+					{
+						id: request.product.productCode,
+						pe: prodAny.financialMetrics?.peRatio ?? null,
+						pb: prodAny.financialMetrics?.pbRatio ?? null,
+						roe: prodAny.financialMetrics?.roe ?? null,
+						returns1y: request.product.historicalReturns?.returns1Year ?? null,
+						returns3y: request.product.historicalReturns?.returns3Year ?? null,
+						sharpeRatio: prodAny.riskMetrics?.sharpeRatio ?? null,
+						volatility: prodAny.riskMetrics?.volatility ?? null,
+						debtToEquity: prodAny.financialMetrics?.debtToEquity ?? null,
+					},
+				],
 			});
 
-			if (pyScore && (pyScore.featureContributions || pyScore.score !== undefined)) {
+			const scored = pyScore?.results?.[0] ?? pyScore;
+			if (scored && (scored.featureContributions || scored.predictedReturn !== undefined || scored.score !== undefined)) {
 				pythonEnhanced = true;
-				if (pyScore.featureContributions && Array.isArray(pyScore.featureContributions)) {
-					for (const fc of pyScore.featureContributions) {
+				const contribs = scored.featureContributions;
+				if (Array.isArray(contribs)) {
+					for (const fc of contribs) {
 						baseExplanation.reasons.push({
 							category: "return_potential",
 							weight: Math.round(Math.abs(fc.weight || 10) * 10),
 							description: `ML Feature Attribution: ${fc.feature} contributed ${fc.weight > 0 ? "+" : ""}${fc.weight}% to the recommendation score.`,
 							impact: fc.weight >= 0 ? "positive" : "negative",
 							dataPoints: { feature: fc.feature, contribution: fc.weight },
+						});
+					}
+				} else if (contribs && typeof contribs === "object") {
+					for (const [feature, weight] of Object.entries(contribs)) {
+						const w = Number(weight) || 0;
+						baseExplanation.reasons.push({
+							category: "return_potential",
+							weight: Math.round(Math.abs(w) * 10),
+							description: `ML Feature Attribution: ${feature} contributed ${w > 0 ? "+" : ""}${w.toFixed(2)}% to the predicted return.`,
+							impact: w >= 0 ? "positive" : "negative",
+							dataPoints: { feature, contribution: w },
 						});
 					}
 				}
@@ -1333,17 +1356,26 @@ export class ExplainabilityEngine {
 	): RiskBudgetAnalysis {
 		const totalRiskBudget =
 			this.mapRiskToleranceToLevel(client.riskTolerance) * 10;
+		if (!products || products.length === 0) {
+			return {
+				totalRiskBudget,
+				utilizedRisk: 0,
+				utilizationPercentage: 0,
+				riskContributors: [],
+				recommendation: "No products provided for risk budget analysis",
+			};
+		}
 		const utilizedRisk =
 			products.reduce((sum, p) => sum + p.riskLevel * 2, 0) / products.length;
 
 		return {
 			totalRiskBudget,
 			utilizedRisk,
-			utilizationPercentage: Math.round((utilizedRisk / totalRiskBudget) * 100),
+			utilizationPercentage: totalRiskBudget > 0 ? Math.round((utilizedRisk / totalRiskBudget) * 100) : 0,
 			riskContributors: products.map((p) => ({
 				assetClass: p.productType,
 				riskContribution: p.riskLevel * 2,
-				percentage: Math.round(((p.riskLevel * 2) / utilizedRisk) * 100),
+				percentage: utilizedRisk > 0 ? Math.round(((p.riskLevel * 2) / utilizedRisk) * 100) : 0,
 			})),
 			recommendation:
 				utilizedRisk < totalRiskBudget
@@ -1356,10 +1388,10 @@ export class ExplainabilityEngine {
 		client: ClientProfile,
 		products: ProductData[],
 	): GoalContribution[] {
+		const avgReturn = products.length > 0
+			? products.reduce((sum, p) => sum + p.expectedReturn, 0) / products.length
+			: 0;
 		return client.goals.map((goal) => {
-			const avgReturn =
-				products.reduce((sum, p) => sum + p.expectedReturn, 0) /
-				products.length;
 			const yearsToGoal = Math.max(
 				1,
 				(new Date(goal.targetDate).getTime() - Date.now()) /

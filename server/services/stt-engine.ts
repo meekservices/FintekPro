@@ -27,9 +27,11 @@ import { logger } from "../logger";
 // Engine versioning — bump when any rate or formula changes
 // Budget 2024 = Finance Act 2024, assented 16 August 2024
 // ─────────────────────────────────────────────────────────────────────────────
-export const STT_ENGINE_VERSION = "1.1.0-FA2024";
-// Finance Act 2024, Chapter IV, Section 144: Effective date for F&O STT hike is 1 October 2024 (Notification No. 106/2024)
+export const STT_ENGINE_VERSION = "1.2.0-FA2026";
+// Finance Act 2024 effective date for F&O STT hike: 1 October 2024 (Notification No. 106/2024)
 const EFFECTIVE_DATE_FO_FA2024 = "2024-10-01";
+// Finance Act 2026 effective date for F&O STT hike: 1 April 2026 (0.05% futures, 0.15% options)
+const EFFECTIVE_DATE_FO_FA2026 = "2026-04-01";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // STT Rate Table (Income Tax Act, Chapter VII, Section 98)
@@ -45,6 +47,7 @@ export type SttProductType =
   | "equity_intraday"
   | "fo_futures"
   | "fo_options"
+  | "fo_options_exercise"
   | "mf_equity_redemption";
 
 export type SttPayerSide = "buy" | "sell" | "both";
@@ -110,12 +113,26 @@ export const STT_RATES: Record<SttProductType, SttRateSpec> = {
    * ★ Budget 2024: increased from 0.0625% → 0.1% effective 1 October 2024 (Notification 106/2024)
    */
   fo_options: {
-    rate: 0.001,                 // 0.1% ← Budget 2024 (was 0.000625 / 0.0625%)
+    rate: 0.001,                 // 0.1% ← Budget 2024 (FA 2026 = 0.0015 / 0.15%)
     payerSide: "sell",
     basis: "option_premium",
     statuteSection: "Section 98, Table, Item 2(a) — Options on securities",
-    regulatoryNote: "Seller pays 0.1% STT on option premium (not notional value). Budget 2024 increased from 0.0625% effective 1 Oct 2024.",
+    regulatoryNote: "Seller pays STT on option premium (0.1% FA 2024, 0.15% w.e.f. 1 Apr 2026).",
     effectiveSince: EFFECTIVE_DATE_FO_FA2024,
+  },
+
+  /**
+   * F&O Options Exercised (ITM)
+   * Rate: 0.125% (FA 2024) / 0.15% (FA 2026) on intrinsic/settlement value — BUYER (exerciser) pays
+   * Section 98, Table, Item 2(c)
+   */
+  fo_options_exercise: {
+    rate: 0.00125,               // 0.125% on intrinsic value (0.15% w.e.f. 1 Apr 2026)
+    payerSide: "buy",
+    basis: "transaction_value",
+    statuteSection: "Section 98, Table, Item 2(c) — Exercised options",
+    regulatoryNote: "Purchaser pays STT on settlement/intrinsic value upon exercise.",
+    effectiveSince: "2013-06-01",
   },
 
   /**
@@ -198,6 +215,7 @@ export function calculateStt(
   transactionValue: number,
   optionPremium?: number,
   userId?: string,
+  tradeDate?: string,
 ): SttCalculationResult {
   const startTs = Date.now();
   const event = "STT_CALCULATION";
@@ -210,14 +228,29 @@ export function calculateStt(
     );
   }
 
-  if (transactionValue < 0) {
+  if (!Number.isFinite(transactionValue) || transactionValue < 0) {
     throw Object.assign(
       new Error(`transactionValue must be ≥ 0, got ${transactionValue}`),
       { error_code: "INVALID_AMOUNT", retryable: false },
     );
   }
+  if (optionPremium !== undefined && (!Number.isFinite(optionPremium) || optionPremium < 0)) {
+    throw Object.assign(
+      new Error(`optionPremium must be ≥ 0, got ${optionPremium}`),
+      { error_code: "INVALID_AMOUNT", retryable: false },
+    );
+  }
 
-  const spec = STT_RATES[productType];
+  const baseSpec = STT_RATES[productType];
+  const effectiveDateStr = tradeDate || new Date().toISOString().slice(0, 10);
+  const isPostFa2026 = effectiveDateStr >= EFFECTIVE_DATE_FO_FA2026;
+  let effectiveRate = baseSpec.rate;
+  if (isPostFa2026) {
+    if (productType === "fo_futures") effectiveRate = 0.0005; // 0.05% (Budget 2026)
+    else if (productType === "fo_options") effectiveRate = 0.0015; // 0.15% (Budget 2026)
+    else if (productType === "fo_options_exercise") effectiveRate = 0.0015; // 0.15% (Budget 2026)
+  }
+  const spec = { ...baseSpec, rate: effectiveRate };
   const calculationTimestamp = new Date().toISOString();
 
   // ── Determine basis amount ─────────────────────────────────────────────────
@@ -253,9 +286,11 @@ export function calculateStt(
   ];
 
   const budgetChange =
-    productType === "fo_futures" ? "Budget 2024: rate doubled from 0.01% to 0.02% (effective 23 Jul 2024)" :
-    productType === "fo_options" ? "Budget 2024: rate increased from 0.0625% to 0.1% on premium (effective 23 Jul 2024)" :
-    undefined;
+    productType === "fo_futures"
+      ? (isPostFa2026 ? "Budget 2026: futures STT raised to 0.05% (effective 1 Apr 2026)" : "Budget 2024: rate doubled from 0.01% to 0.02% (effective 1 Oct 2024)")
+      : productType === "fo_options"
+        ? (isPostFa2026 ? "Budget 2026: options premium STT raised to 0.15% (effective 1 Apr 2026)" : "Budget 2024: rate increased from 0.0625% to 0.1% on premium (effective 1 Oct 2024)")
+        : undefined;
 
   const result: SttCalculationResult = {
     buyerStt,
@@ -370,6 +405,7 @@ export function sttEngineSelfTest(): { pass: true; engine_version: string } {
     product: SttProductType;
     txValue: number;
     optionPremium?: number;
+    tradeDate?: string;
     expectedTotal: number;
     description: string;
   }> = [
@@ -377,16 +413,27 @@ export function sttEngineSelfTest(): { pass: true; engine_version: string } {
     { product: "equity_delivery",     txValue: 100000, expectedTotal: 200,    description: "Equity delivery: 0.1% both sides" },
     // Equity intraday ₹1,00,000 → 0.025% seller = ₹25
     { product: "equity_intraday",     txValue: 100000, expectedTotal: 25,     description: "Equity intraday: 0.025% sell only" },
-    // F&O Futures ₹5,62,500 → 0.02% seller = ₹112.5 (Budget 2024)
-    { product: "fo_futures",          txValue: 562500, expectedTotal: 112.5,  description: "F&O Futures: 0.02% sell only (Budget 2024)" },
-    // F&O Options premium ₹2,250 → 0.1% seller = ₹2.25 (Budget 2024)
-    { product: "fo_options",          txValue: 0, optionPremium: 2250, expectedTotal: 2.25, description: "F&O Options: 0.1% on premium (Budget 2024)" },
+    // F&O Futures ₹5,62,500 (FA 2024 pre-Apr-2026 date) → 0.02% seller = ₹112.5
+    { product: "fo_futures",          txValue: 562500, tradeDate: "2025-11-01", expectedTotal: 112.5,  description: "F&O Futures: 0.02% sell only (Budget 2024)" },
+    // F&O Futures ₹1,00,000 (FA 2026 post-Apr-2026 date) → 0.05% seller = ₹50
+    { product: "fo_futures",          txValue: 100000, tradeDate: "2026-06-01", expectedTotal: 50,     description: "F&O Futures: 0.05% sell only (Budget 2026)" },
+    // F&O Options premium ₹2,250 (FA 2024) → 0.1% seller = ₹2.25
+    { product: "fo_options",          txValue: 0, optionPremium: 2250, tradeDate: "2025-11-01", expectedTotal: 2.25, description: "F&O Options: 0.1% on premium (Budget 2024)" },
+    // F&O Options premium ₹2,000 (FA 2026) → 0.15% seller = ₹3.00
+    { product: "fo_options",          txValue: 0, optionPremium: 2000, tradeDate: "2026-06-01", expectedTotal: 3,    description: "F&O Options: 0.15% on premium (Budget 2026)" },
     // MF redemption ₹1,00,000 → 0.001% seller = ₹1
     { product: "mf_equity_redemption",txValue: 100000, expectedTotal: 1,      description: "MF equity redemption: 0.001% sell only" },
-  ];
+  ] as Array<{
+    product: SttProductType;
+    txValue: number;
+    optionPremium?: number;
+    tradeDate?: string;
+    expectedTotal: number;
+    description: string;
+  }>;
 
   for (const tc of cases) {
-    const result = calculateStt(tc.product, tc.txValue, tc.optionPremium);
+    const result = calculateStt(tc.product, tc.txValue, tc.optionPremium, undefined, tc.tradeDate);
     if (Math.abs(result.totalStt - tc.expectedTotal) > 0.001) {
       throw new Error(
         `STT self-test FAILED [${tc.description}]: expected ₹${tc.expectedTotal}, got ₹${result.totalStt}. Engine version: ${STT_ENGINE_VERSION}`,

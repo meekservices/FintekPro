@@ -192,8 +192,10 @@ export class GlobalMarketIntelligenceEngine {
     try {
       logger.info("[GMIE] Generating Global Market Intelligence Snapshot...");
 
+      const feedStats = { live: 0, total: 0 };
+
       // 1. Gather Capital Flows
-      const flows = await this.evaluateCapitalFlows();
+      const flows = await this.evaluateCapitalFlows(feedStats);
 
       // 2. Gather Overnight Transmission & GIFT Nifty Cues
       const transmission = await this.evaluateOvernightTransmission();
@@ -212,8 +214,10 @@ export class GlobalMarketIntelligenceEngine {
 
       // 7. Ingest MSCI Factor Attribution & Country Market Report
       let msciReport: MsciGlobalCountryReport | undefined;
+      feedStats.total += 1;
       try {
         msciReport = await msciFactorService.getGlobalCountryReport(forceRefresh);
+        if (msciReport) feedStats.live += 1;
       } catch (msciErr: any) {
         logger.warn("[GMIE] MSCI Factor report fetch skipped", { error: msciErr?.message });
       }
@@ -249,8 +253,10 @@ export class GlobalMarketIntelligenceEngine {
         expiresAt: Date.now() + CACHE_TTL_MS,
       };
 
-      // Telemetry report
-      this.reportTelemetry(latencyMs, 100, 0);
+      // Dynamic quality score from live feed ratio
+      const liveRatio = feedStats.total > 0 ? feedStats.live / feedStats.total : 1;
+      const dynamicQualityScore = Math.max(50, Math.min(100, Math.round(50 + liveRatio * 50)));
+      this.reportTelemetry(latencyMs, dynamicQualityScore, feedStats.total - feedStats.live);
 
       // Non-blocking persistent audit write-back
       this.persistSignalAudit(report).catch((err) => {
@@ -269,11 +275,12 @@ export class GlobalMarketIntelligenceEngine {
   /**
    * Evaluates comprehensive capital flows (FII Cash, DII Absorption, FDI, Fed Net Liquidity).
    */
-  async evaluateCapitalFlows(): Promise<CapitalFlowsSnapshot> {
+  async evaluateCapitalFlows(feedStats?: { live: number; total: number }): Promise<CapitalFlowsSnapshot> {
     const today = new Date().toISOString().split("T")[0];
 
     // Fetch domestic daily FII/DII summary (Live during open market, settled DB EOD when closed)
     let fiiDii: FiiDiiSummary | null = null;
+    if (feedStats) feedStats.total += 1;
     try {
       const { marketHolidayService } = await import("../market-holiday-service");
       if (marketHolidayService.getMarketStatus("NSE").isOpen) {
@@ -281,9 +288,11 @@ export class GlobalMarketIntelligenceEngine {
       } else {
         fiiDii = await fiiFlowService.getLatestFromDb();
       }
+      if (fiiDii && feedStats) feedStats.live += 1;
     } catch (err: any) {
       logger.warn("[GMIE] Primary FII lookup failed; falling back to DB EOD", { error: err?.message });
       fiiDii = await fiiFlowService.getLatestFromDb().catch(() => null);
+      if (fiiDii && feedStats) feedStats.live += 1;
     }
 
     const fiiCashNet = fiiDii?.fiiNetCr ?? -1250.0;

@@ -109,6 +109,7 @@ export interface FixedIncomeProfile {
 }
 
 export interface SebiLookthroughCompliance {
+	overallStatus: "COMPLIANT" | "NON_COMPLIANT";
 	singleStockCapBreached: boolean;
 	singleSectorCapBreached: boolean;
 	breaches: string[];
@@ -647,9 +648,17 @@ export class PortfolioXrayEngine {
 					.select()
 					.from(mfSchemeStockHoldings)
 					.where(inArray(mfSchemeStockHoldings.mfIsin, cleanIds))
-					.orderBy(desc(mfSchemeStockHoldings.holdingPercentage));
+					.orderBy(desc(mfSchemeStockHoldings.holdingDate), desc(mfSchemeStockHoldings.holdingPercentage));
 
+				// Filter strictly to the latest holdingDate per mfIsin so multi-month disclosures are never summed together
+				const latestDateByIsin = new Map<string, string>();
 				for (const r of rows) {
+					const d = r.holdingDate ? String(r.holdingDate) : "";
+					if (!latestDateByIsin.has(r.mfIsin)) {
+						latestDateByIsin.set(r.mfIsin, d);
+					}
+					if (d !== latestDateByIsin.get(r.mfIsin)) continue;
+
 					const existing = dbHoldingsMap.get(r.mfIsin) || [];
 					existing.push({
 						symbol: r.stockSymbol,
@@ -925,9 +934,12 @@ export class PortfolioXrayEngine {
 			}
 		}
 
+		const singleStockCapBreached = breaches.some((b) => b.includes("Single Issuer") || b.includes("effective portfolio weight"));
+		const singleSectorCapBreached = breaches.some((b) => b.includes("Sector exposure cap"));
 		return {
-			singleStockCapBreached: breaches.some((b) => b.includes("Single Issuer") || b.includes("effective portfolio weight")),
-			singleSectorCapBreached: breaches.some((b) => b.includes("Sector exposure cap")),
+			overallStatus: singleStockCapBreached || singleSectorCapBreached ? "NON_COMPLIANT" : "COMPLIANT",
+			singleStockCapBreached,
+			singleSectorCapBreached,
 			breaches,
 			warnings,
 			statutoryNotes,
@@ -996,6 +1008,7 @@ export class PortfolioXrayEngine {
 			topHoldings: [],
 			fundOverlapMatrix: [],
 			sebiCompliance: {
+				overallStatus: "COMPLIANT",
 				singleStockCapBreached: false,
 				singleSectorCapBreached: false,
 				breaches: [],

@@ -67,6 +67,7 @@ export interface DiscrepancyItem {
 
 export interface TradeReconciliationReport {
 	id: string;
+	engine_version: string;
 	reconciliationDate: string;
 	periodStart: string;
 	periodEnd: string;
@@ -147,18 +148,33 @@ export class TradeReconciliationEngine {
 			const paymentRecon = await db.execute(sql`
 				SELECT 
 					COUNT(*)::int AS total_payments,
-					COUNT(CASE WHEN payment_status = 'completed' OR payment_status = 'SUCCESS' OR payment_status = 'COMPLETED' THEN 1 END)::int AS success_payments
+					COUNT(CASE WHEN payment_status = 'completed' OR payment_status = 'SUCCESS' OR payment_status = 'COMPLETED' THEN 1 END)::int AS success_payments,
+					COALESCE(SUM(CAST(amount AS numeric)), 0)::float8 AS total_volume_inr
 				FROM unified_orders
 				WHERE created_at >= ${start} AND created_at <= ${end}
-			`).catch(() => ({ rows: [{ total_payments: 0, success_payments: 0 }] }));
+			`);
 
 			const totalPg = Number(paymentRecon.rows[0]?.total_payments || 0);
 			const successPg = Number(paymentRecon.rows[0]?.success_payments || 0);
 
 			venueBreakdown.CASHFREE_PG.totalOrders = totalPg;
 			venueBreakdown.CASHFREE_PG.matchedOrders = successPg;
+			venueBreakdown.CASHFREE_PG.discrepancies = Math.max(0, totalPg - successPg);
 		} catch (err: any) {
-			logger.warn(`[TradeReconciliationEngine] PG recon fallback: ${err.message}`);
+			logger.error(`[TradeReconciliationEngine] PG recon query failed (fail-closed): ${err.message}`);
+			discrepancies.push({
+				id: `disc_pg_err_${Date.now()}`,
+				venue: "CASHFREE_PG",
+				orderId: "PG_RECON_QUERY",
+				discrepancyType: "STATUS_MISMATCH",
+				severity: "high",
+				internalValue: "QUERY_FAILED",
+				brokerValue: err.message,
+				difference: "Payment gateway ledger query failed",
+				recommendedAction: "FLAG_FOR_COMPLIANCE_REVIEW",
+				status: "open",
+				detectedAt: new Date().toISOString(),
+			});
 		}
 
 		// ── 2. Reconcile Mutual Funds / IRIS (mf_orders) ──────────────────────────────
@@ -170,7 +186,7 @@ export class TradeReconciliationEngine {
 					COUNT(CASE WHEN status = 'pending' AND created_at < NOW() - INTERVAL '48 hours' THEN 1 END)::int AS stuck_orders
 				FROM mf_orders
 				WHERE created_at >= ${start} AND created_at <= ${end}
-			`).catch(() => ({ rows: [{ total_mf_orders: 0, successful_orders: 0, stuck_orders: 0 }] }));
+			`);
 
 			const totalMf = Number(mfRecon.rows[0]?.total_mf_orders || 0);
 			const matchedMf = Number(mfRecon.rows[0]?.successful_orders || 0);
@@ -198,7 +214,20 @@ export class TradeReconciliationEngine {
 				venueBreakdown.KFINTECH_IRIS.discrepancies += stuckMf;
 			}
 		} catch (err: any) {
-			logger.warn(`[TradeReconciliationEngine] MF recon query fallback: ${err.message}`);
+			logger.error(`[TradeReconciliationEngine] MF recon query failed (fail-closed): ${err.message}`);
+			discrepancies.push({
+				id: `disc_mf_err_${Date.now()}`,
+				venue: "KFINTECH_IRIS",
+				orderId: "MF_RECON_QUERY",
+				discrepancyType: "STATUS_MISMATCH",
+				severity: "high",
+				internalValue: "QUERY_FAILED",
+				brokerValue: err.message,
+				difference: "MF order ledger query failed",
+				recommendedAction: "FLAG_FOR_COMPLIANCE_REVIEW",
+				status: "open",
+				detectedAt: new Date().toISOString(),
+			});
 		}
 
 		// ── 3. Reconcile US Equities (Alpaca) ─────────────────────────────
@@ -210,7 +239,7 @@ export class TradeReconciliationEngine {
 					COUNT(CASE WHEN status = 'rejected' OR status = 'cancelled' THEN 1 END)::int AS terminal_orders
 				FROM us_orders
 				WHERE created_at >= ${start} AND created_at <= ${end}
-			`).catch(() => ({ rows: [{ total_us_orders: 0, filled_orders: 0, terminal_orders: 0 }] }));
+			`);
 
 			const totalAlpaca = Number(alpacaRecon.rows[0]?.total_us_orders || 0);
 			const filledAlpaca = Number(alpacaRecon.rows[0]?.filled_orders || 0);
@@ -218,7 +247,20 @@ export class TradeReconciliationEngine {
 			venueBreakdown.ALPACA_US.totalOrders = totalAlpaca;
 			venueBreakdown.ALPACA_US.matchedOrders = filledAlpaca;
 		} catch (err: any) {
-			logger.warn(`[TradeReconciliationEngine] Alpaca recon fallback: ${err.message}`);
+			logger.error(`[TradeReconciliationEngine] Alpaca recon query failed (fail-closed): ${err.message}`);
+			discrepancies.push({
+				id: `disc_alpaca_err_${Date.now()}`,
+				venue: "ALPACA_US",
+				orderId: "ALPACA_RECON_QUERY",
+				discrepancyType: "STATUS_MISMATCH",
+				severity: "high",
+				internalValue: "QUERY_FAILED",
+				brokerValue: err.message,
+				difference: "US order ledger query failed",
+				recommendedAction: "FLAG_FOR_COMPLIANCE_REVIEW",
+				status: "open",
+				detectedAt: new Date().toISOString(),
+			});
 		}
 
 		// ── 4. Reconcile Unlisted Orders ─────────────────────────────────
@@ -229,7 +271,7 @@ export class TradeReconciliationEngine {
 					COUNT(CASE WHEN deal_status = 'COMPLETED' THEN 1 END)::int AS completed_deals
 				FROM unlisted_deals
 				WHERE created_at >= ${start} AND created_at <= ${end}
-			`).catch(() => ({ rows: [{ total_deals: 0, completed_deals: 0 }] }));
+			`);
 
 			const totalUnlisted = Number(unlistedRecon.rows[0]?.total_deals || 0);
 			const completedUnlisted = Number(unlistedRecon.rows[0]?.completed_deals || 0);
@@ -237,7 +279,20 @@ export class TradeReconciliationEngine {
 			venueBreakdown.UNLISTED_DESK.totalOrders = totalUnlisted;
 			venueBreakdown.UNLISTED_DESK.matchedOrders = completedUnlisted;
 		} catch (err: any) {
-			logger.warn(`[TradeReconciliationEngine] Unlisted recon fallback: ${err.message}`);
+			logger.error(`[TradeReconciliationEngine] Unlisted recon query failed (fail-closed): ${err.message}`);
+			discrepancies.push({
+				id: `disc_unlisted_err_${Date.now()}`,
+				venue: "UNLISTED_DESK",
+				orderId: "UNLISTED_RECON_QUERY",
+				discrepancyType: "STATUS_MISMATCH",
+				severity: "medium",
+				internalValue: "QUERY_FAILED",
+				brokerValue: err.message,
+				difference: "Unlisted desk ledger query failed",
+				recommendedAction: "FLAG_FOR_COMPLIANCE_REVIEW",
+				status: "open",
+				detectedAt: new Date().toISOString(),
+			});
 		}
 
 		// ── 5. Aggregate Summary Statistics ──────────────────────────────
@@ -279,6 +334,7 @@ export class TradeReconciliationEngine {
 
 		const report: TradeReconciliationReport = {
 			id: reportId,
+			engine_version: this.ENGINE_VERSION,
 			reconciliationDate: end.toISOString().split("T")[0],
 			periodStart: start.toISOString(),
 			periodEnd: end.toISOString(),
@@ -299,6 +355,10 @@ export class TradeReconciliationEngine {
 			generatedAt: new Date().toISOString(),
 			generatedBy: triggeredBy,
 		};
+
+		for (const d of discrepancies) {
+			this.activeDiscrepancies.set(d.id, d);
+		}
 
 		this.reportsHistory.unshift(report);
 		if (this.reportsHistory.length > 30) {

@@ -11,6 +11,7 @@ Endpoints:
 from fastapi import APIRouter, Depends, Body
 from auth import verify_token, TokenPayload
 from database import db_conn
+from config import RF_ANNUAL
 import numpy as np
 import pandas as pd
 from scipy.optimize import brentq, minimize
@@ -18,8 +19,6 @@ from typing import List, Optional
 from datetime import date, datetime
 
 router = APIRouter(prefix="/api/fixed-income", tags=["fixed-income"])
-
-RF_ANNUAL = 0.0715   # India 10Y G-Sec, Mar 2026
 
 # ── Bond Mathematics ─────────────────────────────────────────────────────────
 
@@ -140,8 +139,10 @@ async def bond_analytics(
         settlement_days = int(payload.get("settlementDays", 1))
 
         periods = max(1, round(years * freq))
-        accrued_fraction = 0.0
-        accrued_interest = face * coupon_rate / freq * accrued_fraction
+        days_since_coupon = float(payload.get("daysSinceLastCoupon", settlement_days))
+        period_days = 365.0 / max(1, freq)
+        accrued_fraction = max(0.0, min(1.0, (days_since_coupon % period_days) / period_days))
+        accrued_interest = face * (coupon_rate / freq) * accrued_fraction
 
         clean_price_input = payload.get("cleanPrice")
         ytm_input = payload.get("ytm")
@@ -154,7 +155,9 @@ async def bond_analytics(
             clean_price = float(clean_price_input)
             dirty_price = clean_price + accrued_interest
             ytm_pct = _ytm_solve(dirty_price, face, coupon_rate, periods, freq)
-            ytm = ytm_pct / 100 if ytm_pct is not None else 0
+            if ytm_pct is None:
+                return {"error": "YTM solver failed to converge for provided cleanPrice and coupon parameters"}
+            ytm = ytm_pct / 100
         else:
             return {"error": "Provide either cleanPrice or ytm"}
 
@@ -169,7 +172,7 @@ async def bond_analytics(
         price_up_100bp = dirty_price * (-mod_dur * 0.01 + 0.5 * convex * 0.01 ** 2)
         price_down_100bp = dirty_price * (mod_dur * 0.01 + 0.5 * convex * 0.01 ** 2)
 
-        spread_over_gsec = round((ytm - RF_ANNUAL) * 100, 2) if ytm_pct else None
+        spread_over_gsec = round((ytm - RF_ANNUAL) * 10_000, 2) if ytm_pct is not None else None
 
         return {
             "cleanPrice": round(clean_price, 4),
@@ -222,7 +225,10 @@ async def batch_bond_analytics(
             elif clean_price_input is not None:
                 clean_price = float(clean_price_input)
                 ytm_pct = _ytm_solve(clean_price, face, coupon_rate, periods, freq)
-                ytm = ytm_pct / 100 if ytm_pct else 0
+                if ytm_pct is None:
+                    results.append({"id": bond.get("id"), "error": "YTM solver did not converge"})
+                    continue
+                ytm = ytm_pct / 100
             else:
                 results.append({"id": bond.get("id"), "error": "Provide cleanPrice or ytm"})
                 continue
@@ -240,7 +246,7 @@ async def batch_bond_analytics(
                 "modifiedDuration": round(mod_dur, 4),
                 "dv01": round(dv01, 6),
                 "convexity": round(convex, 6),
-                "spreadOverGsecBps": round((ytm - RF_ANNUAL) * 100, 2),
+                "spreadOverGsecBps": round((ytm - RF_ANNUAL) * 10_000, 2),
             })
         except Exception as e:
             results.append({"id": bond.get("id"), "error": str(e)})
@@ -354,22 +360,71 @@ async def treasury_optimize(
         total_pct = sum(bucket_pcts.values())
         bucket_pcts = {k: v / total_pct for k, v in bucket_pcts.items()}
 
-        # Select best products per bucket
-        products = pd.DataFrame(TREASURY_PRODUCTS)
+        # Select best products per bucket and solve optimal weights via scipy SLSQP
+        products = pd.DataFrame(TREASURY_PRODUCTS).reset_index(drop=True)
+        n_prod = len(products)
+        prod_yields = products["yield"].values / 100.0
+        prod_vols = products["vol"].values / 100.0
+        after_tax_yields = np.array([
+            (row["yield"] * (1 - tax_bracket) if row["rating"] != "SOV" else row["yield"]) / 100.0
+            for _, row in products.iterrows()
+        ])
+        risk_av = 6.0 if risk_tol == "conservative" else (4.0 if risk_tol == "balanced" else 2.5)
+        w0 = np.array([
+            bucket_pcts[row["bucket"]] / max(1, (products["bucket"] == row["bucket"]).sum())
+            for _, row in products.iterrows()
+        ])
+        w0 = w0 / w0.sum()
+
+        slsqp_constraints = [{"type": "eq", "fun": lambda w: w.sum() - 1.0}]
+        for bkt in BUCKET_ORDER:
+            idx = products.index[products["bucket"] == bkt].tolist()
+            if idx:
+                target_bkt = bucket_pcts[bkt]
+                slsqp_constraints.append({
+                    "type": "ineq",
+                    "fun": lambda w, ids=idx, tgt=target_bkt: (w[ids].sum() - (tgt * 0.85)),
+                })
+                if bkt in ("operational", "short_term"):
+                    continue
+                slsqp_constraints.append({
+                    "type": "ineq",
+                    "fun": lambda w, ids=idx, tgt=target_bkt: ((tgt * 1.15) - w[ids].sum()),
+                })
+        liquid_ids = products.index[products["bucket"].isin(["operational", "short_term"])].tolist()
+        if liquid_ids:
+            slsqp_constraints.append({"type": "ineq", "fun": lambda w, ids=liquid_ids: w[ids].sum() - min_liq_pct})
+
+        opt_res = minimize(
+            lambda w: float(-(w @ after_tax_yields) + (risk_av / 2.0) * np.sum((w * prod_vols) ** 2)),
+            w0,
+            method="SLSQP",
+            bounds=[(0.0, 0.15)] * n_prod,
+            constraints=slsqp_constraints,
+            options={"maxiter": 300, "ftol": 1e-8},
+        )
+        opt_w = np.clip(opt_res.x if opt_res.success else w0, 0.0, 0.15)
+        opt_w = opt_w / max(opt_w.sum(), 1e-8)
+
         recommendations = []
         bucket_summary = []
         weighted_yield = 0.0
 
         for bucket in BUCKET_ORDER:
-            bucket_products = products[products["bucket"] == bucket].sort_values("yield", ascending=False)
-            bucket_amount = corpus * bucket_pcts[bucket]
+            bucket_mask = products["bucket"] == bucket
+            bucket_prods = products[bucket_mask]
+            bucket_weights = opt_w[bucket_mask.values]
+            actual_bkt_pct = float(bucket_weights.sum())
+            bucket_amount = corpus * actual_bkt_pct
             bucket_alloc = []
 
-            for _, prod in bucket_products.head(3).iterrows():
-                alloc_pct = 1.0 / min(3, len(bucket_products))
-                alloc_amount = bucket_amount * alloc_pct
+            for (idx_row, prod), pw in sorted(zip(bucket_prods.iterrows(), bucket_weights), key=lambda x: -x[1]):
+                if pw < 0.005:
+                    continue
+                alloc_amount = corpus * float(pw)
+                alloc_pct = float(pw) / max(actual_bkt_pct, 1e-8)
                 after_tax_yield = prod["yield"] * (1 - tax_bracket) if prod["rating"] != "SOV" else prod["yield"]
-                weighted_yield += (alloc_amount / corpus) * prod["yield"]
+                weighted_yield += float(pw) * prod["yield"]
 
                 bucket_alloc.append({
                     "productType": prod["type"],
@@ -393,9 +448,9 @@ async def treasury_optimize(
             bucket_summary.append({
                 "bucket": bucket,
                 "amount": round(bucket_amount, 2),
-                "allocationPct": round(bucket_pcts[bucket] * 100, 2),
+                "allocationPct": round(actual_bkt_pct * 100, 2),
                 "products": bucket_alloc,
-                "avgYield": round(float(bucket_products.head(3)["yield"].mean()), 3),
+                "avgYield": round(float(bucket_prods["yield"].mean()), 3),
             })
 
         benchmark_yield = RF_ANNUAL * 100

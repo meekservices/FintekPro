@@ -1,3 +1,5 @@
+import { DEFAULT_INDIA_10Y_GSEC_YIELD } from "../../config/market-assumptions";
+
 export interface BacktestConfig {
 	windowYears: number;
 	rollingStepDays: number;
@@ -28,7 +30,7 @@ export interface BacktestResult {
 const DEFAULT_CONFIG: BacktestConfig = {
 	windowYears: 3,
 	rollingStepDays: 30,
-	riskFreeRate: 0.0715, // India 10Y G-Sec as of Mar 2026 — update periodically
+	riskFreeRate: DEFAULT_INDIA_10Y_GSEC_YIELD, // Canonical India 10Y G-Sec SSOT
 	benchmarkReturn: 0.12,
 };
 

@@ -423,11 +423,12 @@ export class InvestableSurplusEngine {
 		let pythonEnhanced = false;
 		try {
 			const pyAmc = await callPython<any>(
-				`/api/analytics/amc-breakdown?clientId=${encodeURIComponent(userId)}`,
+				`/api/analytics/portfolio-summary?user_id=${encodeURIComponent(userId)}`,
 				"GET",
 			);
-			if (pyAmc?.breakdown && Array.isArray(pyAmc.breakdown)) {
-				amcBreakdown = pyAmc.breakdown;
+			const rawBreakdown = pyAmc?.amc_breakdown ?? pyAmc?.breakdown;
+			if (Array.isArray(rawBreakdown)) {
+				amcBreakdown = rawBreakdown;
 				pythonEnhanced = true;
 			}
 		} catch (err) {

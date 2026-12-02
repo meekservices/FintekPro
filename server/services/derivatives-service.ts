@@ -1302,15 +1302,28 @@ class DerivativesService {
 			r = riskFreeRate,
 			sigma = volatility;
 
-		if (T <= 0)
+		if (S <= 0 || K <= 0) {
 			return {
-				delta: optionType === "call" ? (S > K ? 1 : 0) : S < K ? -1 : 0,
+				delta: 0,
 				gamma: 0,
 				theta: 0,
 				vega: 0,
 				rho: 0,
-				impliedVolatility: volatility * 100,
+				impliedVolatility: 0,
 			};
+		}
+
+		if (T <= 0 || sigma <= 0) {
+			const discountedK = T > 0 ? K * Math.exp(-r * T) : K;
+			return {
+				delta: optionType === "call" ? (S > discountedK ? 1 : 0) : S < discountedK ? -1 : 0,
+				gamma: 0,
+				theta: 0,
+				vega: 0,
+				rho: 0,
+				impliedVolatility: Math.max(0, volatility) * 100,
+			};
+		}
 
 		const d1 =
 			(Math.log(S / K) + (r + sigma ** 2 / 2) * T) / (sigma * Math.sqrt(T));
@@ -1727,8 +1740,11 @@ class DerivativesService {
 	): number {
 		const T = dte / 365;
 		const r = 0.065;
-		if (T <= 0)
-			return type === "call" ? Math.max(0, S - K) : Math.max(0, K - S);
+		if (S <= 0 || K <= 0) return 0;
+		if (T <= 0 || sigma <= 0) {
+			const discK = T > 0 ? K * Math.exp(-r * T) : K;
+			return Math.round(Math.max(0, type === "call" ? S - discK : discK - S) * 100) / 100;
+		}
 		const d1 =
 			(Math.log(S / K) + (r + sigma ** 2 / 2) * T) / (sigma * Math.sqrt(T));
 		const d2 = d1 - sigma * Math.sqrt(T);

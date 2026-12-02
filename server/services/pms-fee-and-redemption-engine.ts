@@ -8,7 +8,7 @@
  *    - FIXED_ONLY: 2.00% p.a. Fixed, 0% Performance Fee.
  *    - HYBRID_BALANCED: 1.00% p.a. Fixed, 10% Hurdle, 15% Carry with HWM.
  *    - PURE_PERFORMANCE: 0.00% Fixed, 8% Hurdle, 20% Carry with HWM.
- *    - ADVISORY_UPSTOX_DIRECT: 0.50% p.a. Advisory, ₹20/trade, 0 bps Custody.
+ *    - ADVISORY_UPSTOX_DIRECT: 2.00% p.a. Advisory, ₹20/trade, 0 bps Custody.
  *
  * 2. High Water Mark (HWM) Performance Fee Crystallization:
  *    - Strict compliance with SEBI (Portfolio Managers) Regulations, 2020.
@@ -251,8 +251,15 @@ export class PmsFeeAndRedemptionEngine {
       portfolioAmount,
     } = input;
 
+    if (startingNav <= 0 || currentNav < 0 || holdingPeriodDays < 0 || portfolioAmount <= 0) {
+      throw new Error("Invalid HWM fee calculation input: NAV/portfolioAmount must be positive and holdingPeriodDays >= 0.");
+    }
+
     const annualizedFactor = holdingPeriodDays / 365;
-    const hurdleMultiplier = 1 + (hurdleRatePct / 100) * annualizedFactor;
+    // Compound multi-year hurdle rates (> 365d), linear pro-rata within 1 year
+    const hurdleMultiplier = holdingPeriodDays > 365
+      ? Math.pow(1 + hurdleRatePct / 100, annualizedFactor)
+      : 1 + (hurdleRatePct / 100) * annualizedFactor;
     const hurdleBenchmarkNav = Number((startingNav * hurdleMultiplier).toFixed(4));
     const effectiveThresholdNav = Math.max(highWaterMarkNav, hurdleBenchmarkNav);
 
@@ -330,8 +337,8 @@ export class PmsFeeAndRedemptionEngine {
         }
       }
 
-      // 3. GST (18% on fixed fee, performance fee, and brokerage)
-      const taxableFees = fixedFee + performanceFee + trades * 20;
+      // 3. GST (18% on fixed fee, performance fee, brokerage, and CDSL DP charges)
+      const taxableFees = fixedFee + performanceFee + brokerageAndTxCharges;
       const gstAmount = Number(((taxableFees * 18) / 100).toFixed(2));
 
       // 4. Totals

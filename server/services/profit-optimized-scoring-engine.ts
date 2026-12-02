@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import {
 	InvestmentProduct,
 	UnifiedProductType,
@@ -912,6 +913,17 @@ class ProfitOptimizedScoringEngine {
 
 		if (eligibleProducts.length === 0) return [];
 
+		// Check FAIL global kill switch in async ML path
+		try {
+			const { failOrchestrator } = await import("./fail-orchestrator");
+			if (await failOrchestrator.checkKillSwitch()) {
+				this.killSwitchActive = true;
+				this.killSwitchReason = "FAIL Orchestrator global kill switch active";
+			}
+		} catch {
+			// Best-effort sync with FAIL kill switch
+		}
+
 		// Attempt Python ML Scoring (GradientBoostingRegressor)
 		const pythonScoresMap = new Map<string, { predictedReturn: number; confidence: number }>();
 		try {
@@ -920,12 +932,12 @@ class ProfitOptimizedScoringEngine {
 				const raw = product.raw_data || {};
 				return {
 					id: product.product_id,
-					pe: Number(raw.pe || raw.peRatio || raw.priceToEarnings || 25),
-					returns1y: Number(raw.returns1y || raw.return_1y || 12),
-					returns3y: Number(raw.returns3y || raw.return_3y || 15),
-					volatility: Number(product.volatility_proxy || 0.18),
-					sharpeRatio: Number(raw.sharpe || raw.sharpeRatio || 1.1),
-					yield: Number(raw.yield || raw.dividendYield || 0),
+					pe: Number(raw.pe ?? raw.peRatio ?? raw.priceToEarnings ?? 25),
+					returns1y: Number(raw.returns1y ?? raw.return_1y ?? 12),
+					returns3y: Number(raw.returns3y ?? raw.return_3y ?? 15),
+					volatility: Number(product.volatility_proxy ?? 0.18),
+					sharpeRatio: Number(raw.sharpe ?? raw.sharpeRatio ?? 1.1),
+					yield: Number(raw.yield ?? raw.dividendYield ?? 0),
 					confidenceScore: 0.85,
 				};
 			});
@@ -936,14 +948,20 @@ class ProfitOptimizedScoringEngine {
 				regime,
 			});
 
-			if (pyResult && Array.isArray(pyResult.scoredAssets)) {
-				for (const item of pyResult.scoredAssets) {
-					if (item.id) {
-						pythonScoresMap.set(item.id, {
-							predictedReturn: Number(item.predictedReturn ?? item.predicted_return ?? 0),
-							confidence: Number(item.confidence ?? 0.8),
-						});
-					}
+			const scoredItems = Array.isArray(pyResult?.results)
+				? pyResult.results
+				: Array.isArray(pyResult?.scoredAssets)
+					? pyResult.scoredAssets
+					: [];
+
+			for (const item of scoredItems) {
+				if (item.id) {
+					const rawConf = Number(item.confidence ?? 0.8);
+					const normalizedConf = rawConf > 1 ? rawConf / 100 : rawConf;
+					pythonScoresMap.set(item.id, {
+						predictedReturn: Number(item.predictedReturn ?? item.predicted_return ?? 0),
+						confidence: Math.min(1, Math.max(0, normalizedConf)),
+					});
 				}
 			}
 		} catch (err) {
@@ -986,7 +1004,7 @@ class ProfitOptimizedScoringEngine {
 	): AgentOverride {
 		const fullOverride: AgentOverride = {
 			...override,
-			overrideId: `ovr_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+			overrideId: `ovr_${Date.now()}_${randomUUID().slice(0, 8)}`,
 			timestamp: new Date(),
 		};
 
@@ -1007,7 +1025,7 @@ class ProfitOptimizedScoringEngine {
 	): RecommendationAuditLog {
 		const log: RecommendationAuditLog = {
 			...params,
-			logId: `log_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+			logId: `log_${Date.now()}_${randomUUID().slice(0, 8)}`,
 			timestamp: new Date(),
 		};
 

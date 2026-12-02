@@ -38,6 +38,8 @@ export interface ExplainResult {
 	regime?: string;
 	regimeImpact: string;
 	explanation: string;
+	regulatoryDisclaimer: string;
+	userId?: string;
 }
 
 export interface SimilarPattern {
@@ -362,29 +364,44 @@ class AIXAIEngine {
 			predictedReturn,
 			regime,
 		);
+		const regulatoryDisclaimer =
+			"FASP-AI v1.0 Regulatory Notice: Decision support only. Quantitative factor attributions are subject to market volatility and do not guarantee future returns or constitute autonomous execution advice.";
+
+		const safePredictedReturnPct = Number.isFinite(predictedReturn)
+			? Math.round(predictedReturn * 1000) / 10
+			: 0;
+		const safeConfidence = Number.isFinite(Number(confidence))
+			? Math.round(Number(confidence))
+			: 0;
+		const safeCalibratedConfidence = Number.isFinite(Number(calibratedConfidence))
+			? Math.round(Number(calibratedConfidence))
+			: 0;
 
 		const result: ExplainResult = {
 			pickId,
 			assetName: pick.instrumentName || pick.symbol || "Security",
 			assetClass,
-			predictedReturn: Number.isFinite(predictedReturn) ? Math.round(predictedReturn * 1000) / 10 : 12.5,
-			confidence: Math.round(Number(confidence) || 75),
-			calibratedConfidence: Math.round(Number(calibratedConfidence) || 75),
+			predictedReturn: safePredictedReturnPct,
+			confidence: safeConfidence,
+			calibratedConfidence: safeCalibratedConfidence,
 			baselineScore: Math.round(Number(baselineScore) || 50),
 			featureContributions,
 			topPositiveDrivers,
 			topNegativeDrivers,
 			regime: regime || "sideways",
 			regimeImpact,
-			explanation: explanation || "Analysis indicates solid fundamentals and positive risk-reward profile.",
+			explanation: explanation || "Analysis indicates quantitative factor attribution across available fundamentals.",
+			regulatoryDisclaimer,
+			userId: "system",
 		};
 
-		// PM-XAI-1 FIX: FASP-AI v1.0 — every AI advisory output must be logged.
+		// FASP-AI v1.0 — every AI advisory output must be logged.
 		// Required fields: event, user_id, input_context, output_summary, model_version, timestamp.
 		try {
 			const { logger } = await import("../logger");
 			logger.info("[AIXAI] AI_ADVICE_GENERATED", {
 				event: "AI_ADVICE_GENERATED",
+				user_id: "system",
 				pick_id: pickId,
 				instrument: pick.instrumentName,
 				input_context: {
@@ -395,8 +412,8 @@ class AIXAIEngine {
 				},
 				output_summary: {
 					predicted_return_pct: +(predictedReturn * 100).toFixed(2),
-					confidence,
-					calibrated_confidence: calibratedConfidence,
+					confidence: safeConfidence,
+					calibrated_confidence: safeCalibratedConfidence,
 					top_driver: topPositiveDrivers[0]?.featureName ?? null,
 				},
 				model_version: modelUsed ? "ai-ml-scoring-engine" : "rule-based-xai",

@@ -271,10 +271,42 @@ class AutoKycVerificationEngine {
 			mcaVerified,
 		});
 
+		const panData = panResult.status === "fulfilled" ? panResult.value?.data : undefined;
+		const bankData = bankResult.status === "fulfilled" ? bankResult.value?.data : undefined;
+
+		const normalizeName = (s: string) =>
+			s
+				.toUpperCase()
+				.replace(/[^A-Z\s]/g, " ")
+				.split(/\s+/)
+				.filter((t) => t.length >= 2);
+		const submittedTokens = new Set(normalizeName(panName));
+
+		const verifiedPanName = String(
+			panData?.registeredName || panData?.fullName || panData?.name || "",
+		).trim();
+		const panNameMismatch =
+			verifiedPanName.length >= 3 &&
+			submittedTokens.size > 0 &&
+			!normalizeName(verifiedPanName).some((tok) => submittedTokens.has(tok));
+
+		const verifiedBankName = String(
+			bankData?.accountHolderName || bankData?.beneficiaryName || bankData?.nameAtBank || "",
+		).trim();
+		const bankNameMismatch =
+			verifiedBankName.length >= 3 &&
+			submittedTokens.size > 0 &&
+			!normalizeName(verifiedBankName).some((tok) => submittedTokens.has(tok));
+
+		const verifiedPanDob = String(panData?.dob || panData?.dateOfBirth || "").trim();
+		const dobMismatch =
+			Boolean(dob && verifiedPanDob && dob.trim() !== verifiedPanDob);
+
+		const identityMatchPassed = !panNameMismatch && !bankNameMismatch && !dobMismatch;
+
 		// ── Compute KYC level ─────────────────────────────────────────────────────
-		// Level 1: PAN + Bank (mandatory). Aadhaar strengthens but isn't always mandatory
-		// if CKYC is found (CKYC contains verified address).
-		const hasLevel1 = panVerified && bankVerified;
+		// Level 1: PAN + Bank + identity name/DOB match (mandatory).
+		const hasLevel1 = panVerified && bankVerified && identityMatchPassed;
 		// Level 2: Level 1 + CKYC found OR Aadhaar verified
 		const hasLevel2 = hasLevel1 && (ckycFound || aadhaarVerified);
 
@@ -325,6 +357,9 @@ class AutoKycVerificationEngine {
 		const failureReasons: string[] = [];
 		if (!panVerified) failureReasons.push("PAN verification failed");
 		if (!bankVerified) failureReasons.push("Bank account verification failed");
+		if (panNameMismatch) failureReasons.push("Name does not match verified PAN record");
+		if (bankNameMismatch) failureReasons.push("Bank account holder name does not match submitted identity");
+		if (dobMismatch) failureReasons.push("Date of birth does not match verified PAN record");
 
 		await kycRateLimiterService.incrementCounter(limitKey, userId);
 

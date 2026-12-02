@@ -188,7 +188,7 @@ router.post(
 );
 
 router.post("/api/python/quant/backtest", requireAuth, async (req, res) => {
-	return proxyToPython(req, res, "/api/mf/backtest", "backtest");
+	return proxyToPython(req, res, "/api/quant/backtest", "backtest");
 });
 
 router.post(

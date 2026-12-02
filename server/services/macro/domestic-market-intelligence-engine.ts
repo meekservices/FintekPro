@@ -154,14 +154,19 @@ export class DomesticMarketIntelligenceEngine {
     try {
       logger.info("[DMIE] Generating Domestic Market Intelligence Report...");
 
-      // 1. Gather Domestic Macro Factors
-      const macroFactors = await this.evaluateDomesticMacro();
+      const feedStats = { live: 0, total: 0 };
+
+      // 1. Gather Domestic Macro & Liquidity Factors
+      const macroFactors = await this.evaluateDomesticMacro(feedStats);
 
       // 2. Gather Domestic Micro & Market Structure Factors
-      const microFactors = await this.evaluateDomesticMicro();
+      const microFactors = await this.evaluateDomesticMicro(feedStats);
 
       // 3. Compute Domestic Composite Health Score
       const domesticComposite = this.computeDomesticComposite(macroFactors, microFactors);
+
+      const liveRatio = feedStats.total > 0 ? feedStats.live / feedStats.total : 1;
+      const dynamicConfidence = Math.max(40, Math.min(96, Math.round(45 + liveRatio * 51)));
 
       const latencyMs = Date.now() - t0;
       const timestamp = new Date().toISOString();
@@ -173,7 +178,7 @@ export class DomesticMarketIntelligenceEngine {
         macroFactors,
         microFactors,
         faspAdvisorySummary: {
-          confidence_score: 92,
+          confidence_score: dynamicConfidence,
           factors_considered: [
             "RBI Repo Rate & Systemic Liquidity",
             "India CPI Inflation & Real Policy Rate",
@@ -184,7 +189,7 @@ export class DomesticMarketIntelligenceEngine {
             "India VIX Volatility Surface",
           ],
           formula_applied: "Domestic Score = 0.35 * MacroHealth + 0.35 * MarketBreadth + 0.15 * DomesticSIPBuffer + 0.15 * DerivativesHealth",
-          intermediate_steps: `Macro: ${macroFactors.inflation.realPolicyRatePct > 0 ? "Positive real rate" : "Negative real rate"}; Breadth: ${microFactors.marketBreadth.advanceDeclineRatio} ADR; SIP Inflow: ₹${macroFactors.domesticLiquidity.monthlyMfSipInflowCr.toLocaleString("en-IN")} Cr; VIX: ${microFactors.volatility.indiaVix}.`,
+          intermediate_steps: `Live feeds: ${feedStats.live}/${feedStats.total}; Macro: ${macroFactors.inflation.realPolicyRatePct > 0 ? "Positive real rate" : "Negative real rate"}; Breadth: ${microFactors.marketBreadth.advanceDeclineRatio} ADR; SIP Inflow: ₹${macroFactors.domesticLiquidity.monthlyMfSipInflowCr.toLocaleString("en-IN")} Cr; VIX: ${microFactors.volatility.indiaVix}.`,
           regulatory_disclaimer: "SEBI Compliance: Internal quantitative market intelligence analytics only. Decision support system — not autonomous execution or deterministic return assurance.",
         },
         meta: {
@@ -199,7 +204,8 @@ export class DomesticMarketIntelligenceEngine {
         expiresAt: Date.now() + CACHE_TTL_MS,
       };
 
-      this.reportTelemetry(latencyMs, domesticComposite.domesticScore, 0);
+      const telemetryQuality = Math.min(domesticComposite.domesticScore, Math.round(50 + liveRatio * 50));
+      this.reportTelemetry(latencyMs, telemetryQuality, feedStats.total - feedStats.live);
       return report;
     } catch (err: any) {
       const latencyMs = Date.now() - t0;
@@ -212,13 +218,15 @@ export class DomesticMarketIntelligenceEngine {
   /**
    * Evaluates all domestic Indian macro-economic and sovereign liquidity indicators.
    */
-  async evaluateDomesticMacro(): Promise<DomesticMacroFactors> {
+  async evaluateDomesticMacro(feedStats?: { live: number; total: number }): Promise<DomesticMacroFactors> {
     // 1. Ingest CCIL sovereign debt and money market data
     let ccilData: CcilMoneyMarketSnapshot | null = null;
+    if (feedStats) feedStats.total += 1;
     try {
       const res = await ccilMarketService.getSovereignBenchmarks();
       if (res?.success && res.data) {
         ccilData = res.data;
+        if (feedStats) feedStats.live += 1;
       }
     } catch (err: any) {
       logger.warn("[DMIE] CCIL service fetch fallback:", { error: err?.message });
@@ -226,6 +234,7 @@ export class DomesticMarketIntelligenceEngine {
 
     const repoRate = 6.50; // Current RBI policy repo rate
     let cpiInflation = 6.21; // Domestic CPI inflation benchmark (Latest MoSPI release: Oct 2024 = 6.21%)
+    if (feedStats) feedStats.total += 1;
     try {
       const { indiaCpiService } = await import("./india-cpi-service");
       const cpiReport = await indiaCpiService.getLatestCpiReport(
@@ -234,6 +243,7 @@ export class DomesticMarketIntelligenceEngine {
       );
       if (cpiReport?.headlineCpi && cpiReport.headlineCpi > 0) {
         cpiInflation = cpiReport.headlineCpi;
+        if (feedStats) feedStats.live += 1;
       }
     } catch (cpiErr: any) {
       logger.debug("[DMIE] India CPI service fetch fallback:", { error: cpiErr?.message });
@@ -253,8 +263,12 @@ export class DomesticMarketIntelligenceEngine {
 
     // 2. Ingest Domestic Institutional Flows (DII)
     let fiiDii: FiiDiiSummary | null = null;
+    if (feedStats) feedStats.total += 1;
     try {
       fiiDii = await fiiFlowService.getLatestFlow();
+      if (fiiDii) {
+        if (feedStats) feedStats.live += 1;
+      }
     } catch (err: any) {
       logger.warn("[DMIE] FII/DII flow fetch fallback:", { error: err?.message });
     }
@@ -308,11 +322,13 @@ export class DomesticMarketIntelligenceEngine {
   /**
    * Evaluates domestic micro indicators: market breadth, technicals, derivatives, and sector rotation.
    */
-  async evaluateDomesticMicro(): Promise<DomesticMicroFactors> {
+  async evaluateDomesticMicro(feedStats?: { live: number; total: number }): Promise<DomesticMicroFactors> {
     // 1. Market Breadth & Technicals
     let breadth: MarketBreadthSummary;
+    if (feedStats) feedStats.total += 1;
     try {
       breadth = await marketBreadthService.getLatestBreadth();
+      if (feedStats) feedStats.live += 1;
     } catch {
       breadth = {
         date: new Date().toISOString().split("T")[0],
@@ -425,10 +441,12 @@ export class DomesticMarketIntelligenceEngine {
 
     // 4. MCX / NCDEX Commodities
     let commoditySnap: CommodityMarketSnapshot | null = null;
+    if (feedStats) feedStats.total += 1;
     try {
       const res = await commodityMarketService.getCommodityBenchmarks();
       if (res.success && res.data) {
         commoditySnap = res.data;
+        if (feedStats) feedStats.live += 1;
       }
     } catch {
       // Fallback

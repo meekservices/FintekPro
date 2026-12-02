@@ -405,10 +405,17 @@ class CorporateTreasuryEngine {
 			shortTermPercent +
 			mediumTermPercent +
 			strategicPercent;
-		operationalPercent = (operationalPercent / total) * 100;
-		shortTermPercent = (shortTermPercent / total) * 100;
-		mediumTermPercent = (mediumTermPercent / total) * 100;
-		strategicPercent = (strategicPercent / total) * 100;
+		if (total <= 0) {
+			operationalPercent = 25;
+			shortTermPercent = 30;
+			mediumTermPercent = 25;
+			strategicPercent = 20;
+		} else {
+			operationalPercent = (operationalPercent / total) * 100;
+			shortTermPercent = (shortTermPercent / total) * 100;
+			mediumTermPercent = (mediumTermPercent / total) * 100;
+			strategicPercent = (strategicPercent / total) * 100;
+		}
 
 		const allocations: BucketAllocation[] = [];
 
@@ -494,7 +501,7 @@ class CorporateTreasuryEngine {
 			if (index === 0) {
 				allocationPercent = Math.min(maxPerProduct, remainingPercent * 0.5);
 			} else if (index === sortedProducts.length - 1) {
-				allocationPercent = remainingPercent;
+				allocationPercent = Math.min(maxPerProduct, remainingPercent);
 			} else {
 				allocationPercent = Math.min(maxPerProduct, remainingPercent * 0.4);
 			}
@@ -762,6 +769,19 @@ class CorporateTreasuryEngine {
 			}))
 			.sort((a, b) => b.amount - a.amount);
 
+		if (totalValue <= 0 || counterpartyExposure.length === 0) {
+			return {
+				overallRiskScore: 0,
+				creditRisk: 0,
+				interestRateRisk: 0,
+				liquidityRisk: 0,
+				concentrationRisk: 0,
+				counterpartyExposure: [],
+				durationGap: 0,
+				worstCaseDrawdown: 0,
+			};
+		}
+
 		const maxExposure = Math.max(...counterpartyExposure.map((c) => c.percent));
 		concentrationRisk =
 			maxExposure > 40 ? 8 : maxExposure > 30 ? 5 : maxExposure > 20 ? 3 : 1;
@@ -996,7 +1016,7 @@ class CorporateTreasuryEngine {
 
 		if (input.objectives.taxEfficiency) {
 			recommendations.push(
-				"Review tax-efficient options like tax-free bonds and debt funds with indexation benefits.",
+				"Review tax-efficient options like sovereign/tax-free bonds and arbitrage funds (noting Finance Act 2023 Section 50AA abolished debt mutual fund indexation).",
 			);
 		}
 

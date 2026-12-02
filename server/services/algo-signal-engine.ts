@@ -466,7 +466,7 @@ class AlgoSignalEngine {
 		let rsiScore = 0;
 		if (rsi14 < 30)
 			rsiScore = +(1 - rsi14 / 30).toFixed(3); // oversold → buy
-		else if (rsi14 > 70) rsiScore = -((rsi14 - 70) / 30).toFixed(3); // overbought → sell
+		else if (rsi14 > 70) rsiScore = +(-((rsi14 - 70) / 30)).toFixed(3); // overbought → sell
 
 		// Momentum + Price Volume Action (PVA) Wyckoff confirmation
 		const momentumRaw = Math.max(-1, Math.min(1, momentum20d / 15)); // 15% → ±1
@@ -1062,6 +1062,7 @@ class AlgoBacktestEngine {
 		}
 
 		const closes = bars.map((b) => b.close);
+		const opens = bars.map((b) => b.open ?? b.close);
 		const highs = bars.map((b) => b.high);
 		const lows = bars.map((b) => b.low);
 		const volumes = bars.map((b) => b.volume);
@@ -1130,9 +1131,10 @@ class AlgoBacktestEngine {
 							: (tradeEntry - rawExitPrice) / tradeEntry;
 					const grossPnl = investedCapital * grossReturnPct;
 
-					// Entry Frictions
+					// Entry Frictions (delivery STT applies on BOTH buy & sell for Indian equities)
 					let entrySlippage = 0;
 					let entryBrokerage = 0;
+					let entryStt = 0;
 					let entryExch = 0;
 					let entrySebi = 0;
 					let entryStamp = 0;
@@ -1141,6 +1143,7 @@ class AlgoBacktestEngine {
 					if (includeFriction) {
 						entrySlippage = investedCapital * slippagePct;
 						entryBrokerage = Math.min(brokeragePerTrade, investedCapital * 0.0005);
+						entryStt = market === "india" ? investedCapital * sttRate : 0;
 						entryExch = investedCapital * exchangeFeeRate;
 						entrySebi = investedCapital * sebiFeeRate;
 						entryStamp = investedCapital * stampDutyRate;
@@ -1154,7 +1157,7 @@ class AlgoBacktestEngine {
 					let exitExch = 0;
 					let exitSebi = 0;
 					let exitGst = 0;
-					const exitNotional = investedCapital + grossPnl;
+					const exitNotional = Math.max(0, investedCapital + grossPnl);
 
 					if (includeFriction) {
 						exitSlippage = exitNotional * slippagePct;
@@ -1166,7 +1169,7 @@ class AlgoBacktestEngine {
 					}
 
 					const tradeBrokerage = entryBrokerage + exitBrokerage;
-					const tradeStt = exitStt;
+					const tradeStt = entryStt + exitStt;
 					const tradeExch = entryExch + exitExch;
 					const tradeSebi = entrySebi + exitSebi;
 					const tradeStamp = entryStamp;
@@ -1221,21 +1224,31 @@ class AlgoBacktestEngine {
 				}
 			}
 
-			// Entry condition
+			// Entry condition — fill at next bar's open to avoid same-bar close look-ahead bias
 			if (!inTrade && isActionable && i < btEndIdx) {
 				inTrade = true;
-				tradeEntry = closes[i];
-				tradeDate = dates[i];
+				tradeEntry = opens[i + 1] > 0 ? opens[i + 1] : closes[i];
+				tradeDate = dates[i + 1] || dates[i];
 				tradeSignal = direction;
 			}
 
-			peakCapital = Math.max(peakCapital, capital);
-			const drawdown = peakCapital > 0 ? ((capital - peakCapital) / peakCapital) * 100 : 0;
+			// Mark-to-market intra-trade equity curve so volatility/drawdowns reflect open-position risk
+			let mtmEquity = capital;
+			if (inTrade && tradeEntry > 0) {
+				const openRet =
+					tradeSignal === "buy"
+						? (closes[i] - tradeEntry) / tradeEntry
+						: (tradeEntry - closes[i]) / tradeEntry;
+				mtmEquity = capital + capital * positionSizeFrac * openRet;
+			}
+
+			peakCapital = Math.max(peakCapital, mtmEquity);
+			const drawdown = peakCapital > 0 ? ((mtmEquity - peakCapital) / peakCapital) * 100 : 0;
 			maxDrawdown = Math.min(maxDrawdown, drawdown);
 
 			equityCurve.push({
 				date: dates[i],
-				portfolioValue: +capital.toFixed(2),
+				portfolioValue: +mtmEquity.toFixed(2),
 				benchmarkValue: +(config.initialCapital * (closes[i] / benchmarkStart)).toFixed(2),
 				drawdown: +drawdown.toFixed(2),
 			});

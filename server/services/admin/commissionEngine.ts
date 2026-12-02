@@ -1,6 +1,8 @@
 import { logger } from "../../logger";
 import { db } from "../../db";
 import { agentCommissions } from "../../../shared/schema/agents";
+import { eq } from "drizzle-orm";
+import { calculateResidentTds } from "../tds-withholding-engine";
 
 interface TradeData {
 	agentId: string;
@@ -29,9 +31,8 @@ export class CommissionEngine {
 		US_STOCK:       0,    // zero commission model
 	};
 
-	// Standard TDS on commission income: 10% above ₹15,000/yr (Section 194H)
-	// This engine applies a flat 10% rate; advisor-level threshold tracking is handled by TDSWithholdingEngine.
-	private readonly TDS_RATE = 0.10;
+	// Standard TDS on commission income: 2% above ₹20,000/yr (Section 194H, FA 2024/2025)
+	private readonly TDS_RATE = 0.02;
 
 	/**
 	 * Calculates the gross commission amount for a trade.
@@ -83,13 +84,39 @@ export class CommissionEngine {
 	 * Outputs: void (logs error if DB write fails)
 	 * Edge cases: SELL trades skip (no commission). Commission = 0 also skips.
 	 */
-	async recordCommission(tradeId: string, trade: TradeData): Promise<void> {
+	async recordCommission(
+		tradeId: string,
+		trade: TradeData & { cumulativeFyCommission?: number; panFurnished?: boolean; isRiaAdvisedClient?: boolean },
+	): Promise<void> {
+		if (trade.isRiaAdvisedClient) {
+			logger.warn("[CommissionEngine] Blocked distribution commission for SEBI RIA fee-only client (Reg 22)", {
+				event: "COMMISSION_BLOCKED_RIA_CHINESE_WALL",
+				tradeId,
+				agentId: trade.agentId,
+			});
+			return;
+		}
 		const grossCommission = this.calculateCommission(trade);
 		if (grossCommission <= 0) return;
 
 		const t0 = Date.now();
 		try {
-			const tdsAmount     = Math.round(grossCommission * this.TDS_RATE * 100) / 100;
+			// Idempotency check on orderId
+			const existing = await db
+				.select({ id: agentCommissions.id })
+				.from(agentCommissions)
+				.where(eq(agentCommissions.orderId, tradeId))
+				.limit(1);
+			if (existing.length > 0) return;
+
+			const tdsCalc = calculateResidentTds(
+				"commission_brokerage",
+				grossCommission,
+				trade.cumulativeFyCommission ?? grossCommission,
+				trade.panFurnished ?? true,
+				trade.agentId,
+			);
+			const tdsAmount     = tdsCalc.tdsAmount;
 			const netCommission = Math.round((grossCommission - tdsAmount) * 100) / 100;
 			const bps           = this.commissionRates[trade.productClass] || 0;
 			const ratePercent   = (bps / 100).toFixed(2);
@@ -139,6 +166,7 @@ export class CommissionEngine {
 				message:    error?.message ?? String(error),
 				latency_ms: Date.now() - t0,
 			});
+			throw error;
 		}
 	}
 }

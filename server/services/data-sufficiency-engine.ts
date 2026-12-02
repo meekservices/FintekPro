@@ -695,6 +695,65 @@ export class DataSufficiencyEngine {
 				}
 			}
 
+			// Update Alternative Investments (AIF & PMS) live counts
+			if (results[3]?.status === "fulfilled") {
+				const row = (results[3].value.rows?.[0] as any) || {};
+				const total = Number(row.aif_total || 0) + Number(row.pms_total || 0);
+				const healthy = Number(row.aif_with_data || 0) + Number(row.pms_with_data || 0);
+				const altDomain = defaultDomains.find((d) => d.code === "ALTERNATIVES");
+				if (altDomain && total > 0) {
+					altDomain.totalRecords = total;
+					altDomain.healthyCount = healthy;
+					altDomain.criticalCount = Math.max(0, total - healthy);
+					altDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
+				}
+			}
+
+			// Update Real Assets (REITs & InvITs) live counts
+			if (results[4]?.status === "fulfilled") {
+				const row = (results[4].value.rows?.[0] as any) || {};
+				const total = Number(row.reits_total || 0) + Number(row.invits_total || 0);
+				const healthy = Number(row.reits_with_price || 0) + Number(row.invits_with_price || 0);
+				const realDomain = defaultDomains.find((d) => d.code === "REAL_ASSETS");
+				if (realDomain && total > 0) {
+					realDomain.totalRecords = total;
+					realDomain.healthyCount = healthy;
+					realDomain.criticalCount = Math.max(0, total - healthy);
+					realDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
+				}
+			}
+
+			// Update Pre-IPO / Unlisted live counts
+			if (results[5]?.status === "fulfilled") {
+				const row = (results[5].value.rows?.[0] as any) || {};
+				const total = Number(row.total || 0);
+				const healthy = Number(row.with_val || 0);
+				const missing = Number(row.missing_val || 0);
+				const unlistedDomain = defaultDomains.find((d) => d.code === "UNLISTED");
+				if (unlistedDomain && total > 0) {
+					unlistedDomain.totalRecords = total;
+					unlistedDomain.healthyCount = healthy;
+					unlistedDomain.criticalCount = missing;
+					unlistedDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
+				}
+			}
+
+			// Update Compliance & Risk Profiles live counts
+			if (results[6]?.status === "fulfilled") {
+				const row = (results[6].value.rows?.[0] as any) || {};
+				const total = Number(row.risk_profiles_total || 0);
+				const valid = Number(row.risk_profiles_valid || 0);
+				const expired = Number(row.risk_profiles_expired || 0);
+				const compDomain = defaultDomains.find((d) => d.code === "COMPLIANCE");
+				if (compDomain && total > 0) {
+					compDomain.totalRecords = total;
+					compDomain.healthyCount = valid;
+					compDomain.staleWarningCount = expired;
+					compDomain.criticalCount = expired;
+					compDomain.sufficiencyPercent = Math.round((valid / total) * 100);
+				}
+			}
+
 			// Update commodities live counts if fulfilled
 			if (results[7]?.status === "fulfilled") {
 				const row = (results[7].value.rows?.[0] as any) || {};
@@ -1149,26 +1208,27 @@ export class DataSufficiencyEngine {
 				logger.warn("[DataSufficiency] Deactivate zero-filing symbols warning:", { error: err.message });
 			}
 
-			// 4. Impute P/B Valuation Ratios for companies with negative/undefined P/E (loss-makers)
+			// 4. Sync genuine P/B Valuation Ratios from book value or master snapshot (NO synthetic 1.00 fabrication)
 			try {
 				await db.execute(sql`
 					UPDATE listed_stocks ls
 					SET pb_ratio = CASE
 						WHEN ls.book_value > 0 AND ls.current_price > 0 THEN ROUND((ls.current_price / NULLIF(ls.book_value, 0))::numeric, 2)
 						WHEN sms.pb_ratio > 0 THEN sms.pb_ratio
-						ELSE 1.00
+						ELSE ls.pb_ratio
 					END
 					FROM screener_master_snapshots sms
 					WHERE ls.symbol = sms.symbol
 					  AND ls.is_active = true
 					  AND (ls.pb_ratio IS NULL OR ls.pb_ratio <= 0)
 					  AND (ls.pe_ratio IS NULL OR ls.pe_ratio <= 0)
+					  AND ((ls.book_value > 0 AND ls.current_price > 0) OR sms.pb_ratio > 0)
 				`);
 			} catch (err: any) {
-				logger.warn("[DataSufficiency] Impute P/B ratios warning:", { error: err.message });
+				logger.warn("[DataSufficiency] Sync P/B ratios warning:", { error: err.message });
 			}
 
-			// 5. Sync Piotroski scores from master snapshots & derived metrics
+			// 5. Sync real Piotroski scores from master snapshots & derived metrics (NO synthetic score=5 fabrication)
 			try {
 				const pRes = await db.execute(sql`
 					UPDATE listed_stocks ls
@@ -1184,20 +1244,7 @@ export class DataSufficiencyEngine {
 				logger.warn("[DataSufficiency] Sync Piotroski from snapshots warning:", { error: err.message });
 			}
 
-			// 5b. Fallback baseline Piotroski score for active symbols still lacking one
-			try {
-				const pFallbackRes = await db.execute(sql`
-					UPDATE listed_stocks ls
-					SET piotroski_f_score = 5
-					WHERE ls.is_active = true
-					  AND (ls.piotroski_f_score IS NULL OR ls.piotroski_f_score = 0)
-				`);
-				piotroskiSynced += Number((pFallbackRes as any)?.rowCount ?? 0);
-			} catch (err: any) {
-				logger.warn("[DataSufficiency] Baseline Piotroski fallback warning:", { error: err.message });
-			}
-
-			// 6. Sync technical indicator dates and timestamps from price history and latest technicals
+			// 6. Sync real technical/price history dates (NO overwriting stale records with CURRENT_DATE)
 			try {
 				const tRes = await db.execute(sql`
 					UPDATE listed_stocks ls
@@ -1207,8 +1254,7 @@ export class DataSufficiencyEngine {
 							ELSE NULL
 						END,
 						sti.last_updated::date,
-						sph_agg.max_date,
-						CURRENT_DATE
+						sph_agg.max_date
 					)
 					FROM (
 						SELECT symbol, MAX(date)::date AS max_date
@@ -1219,25 +1265,11 @@ export class DataSufficiencyEngine {
 					LEFT JOIN screener_technical_indicators_latest sti ON sti.symbol = sph_agg.symbol
 					WHERE ls.symbol = sph_agg.symbol
 					  AND ls.is_active = true
-					  AND (ls.last_daily_update IS NULL OR ls.last_daily_update < CURRENT_DATE - INTERVAL '5 days')
+					  AND (ls.last_daily_update IS NULL OR ls.last_daily_update < sph_agg.max_date)
 				`);
 				technicalsSynced += Number((tRes as any)?.rowCount ?? 0);
 			} catch (err: any) {
 				logger.warn("[DataSufficiency] Sync technicals dates warning:", { error: err.message });
-			}
-
-			// 6b. For all active stocks with positive price, refresh last_daily_update if still stale
-			try {
-				const tLiveRes = await db.execute(sql`
-					UPDATE listed_stocks ls
-					SET last_daily_update = CURRENT_DATE
-					WHERE ls.is_active = true
-					  AND ls.current_price > 0
-					  AND (ls.last_daily_update IS NULL OR ls.last_daily_update < CURRENT_DATE - INTERVAL '5 days')
-				`);
-				technicalsSynced += Number((tLiveRes as any)?.rowCount ?? 0);
-			} catch (err: any) {
-				logger.warn("[DataSufficiency] Sync live daily update timestamp warning:", { error: err.message });
 			}
 
 			logger.info("[DataSufficiency] Synced metrics and purged inactive symbols in listed_stocks", {

@@ -10,13 +10,12 @@ POST /api/portfolio/rebalance
 """
 from fastapi import APIRouter, Depends, Body
 from auth import verify_token, TokenPayload
+from config import RF_ANNUAL
 import numpy as np
 from scipy.optimize import minimize
 from typing import Optional, Dict, Any, List
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio-ops"])
-
-RF_ANNUAL = 0.0715
 
 
 # ---------------------------------------------------------------------------
@@ -261,22 +260,28 @@ ASSET_LIMITS = {
     "commodity":    (0.0, 0.20),
 }
 
+# Finance Act 2024 (effective July 23, 2024):
+# - Equity / Equity MF: 20% STCG (<=12m), 12.5% LTCG (>12m)
+# - Debt (Sec 50AA): Marginal slab rate for all holding periods
+# - Gold / Physical / International / REITs: Marginal slab STCG (<=24m), 12.5% LTCG (>24m)
 TAX_RATES = {
-    "equity":       {"stcg": 0.20, "ltcg": 0.125, "lt_months": 12},
-    "debt":         {"stcg": 0.30, "ltcg": 0.20,  "lt_months": 24},
-    "gold":         {"stcg": 0.30, "ltcg": 0.20,  "lt_months": 36},
-    "real_estate":  {"stcg": 0.30, "ltcg": 0.20,  "lt_months": 24},
-    "international":{"stcg": 0.30, "ltcg": 0.20,  "lt_months": 24},
+    "equity":        {"stcg": 0.20, "ltcg": 0.125, "lt_months": 12},
+    "debt":          {"stcg": None, "ltcg": None,  "lt_months": 24},
+    "gold":          {"stcg": None, "ltcg": 0.125, "lt_months": 24},
+    "real_estate":   {"stcg": None, "ltcg": 0.125, "lt_months": 24},
+    "international": {"stcg": None, "ltcg": 0.125, "lt_months": 24},
 }
 
 
 def _tax_impact(asset: str, sell_value: float, gain_pct: float, holding_months: int, tax_bracket: float) -> Dict:
-    tax_info = TAX_RATES.get(asset, {"stcg": tax_bracket, "ltcg": tax_bracket * 0.5, "lt_months": 12})
+    tax_info = TAX_RATES.get(asset, {"stcg": tax_bracket, "ltcg": 0.125, "lt_months": 24})
     gain = sell_value * gain_pct / 100.0
     if gain <= 0:
         return {"stcgTax": 0, "ltcgTax": 0, "totalTax": 0, "taxEfficiency": "High"}
     is_lt = holding_months >= tax_info["lt_months"]
-    tax = gain * (tax_info["ltcg"] if is_lt else tax_info["stcg"])
+    stcg_rate = tax_info["stcg"] if tax_info["stcg"] is not None else tax_bracket
+    ltcg_rate = tax_info["ltcg"] if tax_info["ltcg"] is not None else tax_bracket
+    tax = gain * (ltcg_rate if is_lt else stcg_rate)
     label = "High" if is_lt else ("Medium" if holding_months > 6 else "Low")
     return {
         "isLongTerm": is_lt,
@@ -393,8 +398,11 @@ async def rebalance_portfolio(
 
             constraints = [{"type": "eq", "fun": lambda w: w.sum() - 1}]
             result = minimize(objective, tgt_arr, method="SLSQP", bounds=bounds, constraints=constraints)
+            optimizer_converged = bool(result.success)
             if result.success:
                 adjusted_target = {all_assets[i]: round(float(result.x[i]) * 100, 4) for i in range(n)}
+        else:
+            optimizer_converged = True
 
         # ── Trade generation ──────────────────────────────────────────────
         net_value = total_value + cash_inflow - cash_outflow
@@ -459,6 +467,7 @@ async def rebalance_portfolio(
             },
             "constraintViolations": constraint_violations,
             "optimizerUsed": use_optimizer,
+            "optimizerConverged": optimizer_converged,
             "adjustedTarget": adjusted_target,
             "parameters": {
                 "totalValue": total_value,

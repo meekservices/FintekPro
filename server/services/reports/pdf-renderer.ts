@@ -133,23 +133,42 @@ export class PortfolioReportPDFRenderer {
 
 			if (mfHoldings.length === 0) return;
 
+			const schemeCodes = mfHoldings
+				.map((h) => String((h as any).schemeCode ?? h.isin ?? h.symbol ?? ""))
+				.filter(Boolean);
 			const factorResult = await callPython<any>(
 				"/api/factor/batch-fund-factors",
 				"POST",
 				{
-					funds: mfHoldings.map((h) => ({
-						isin: h.isin ?? h.symbol,
-						name: h.symbol,
-					})),
-					lookback_months: 36,
+					schemeCodes,
+					model: "carhart4",
+					lookbackDays: 36 * 21,
 				},
 			);
 
 			if (!factorResult || factorResult.error || !factorResult.results?.length)
 				return;
 
+			const nameByCode = new Map<string, string>();
+			for (const h of mfHoldings) {
+				const code = String((h as any).schemeCode ?? h.isin ?? h.symbol ?? "");
+				if (code) nameByCode.set(code, h.symbol || h.isin || code);
+			}
+			const normalizedResults = factorResult.results.map((r: any) => ({
+				...r,
+				fund: {
+					name: r.fund?.name ?? nameByCode.get(String(r.schemeCode || "")) ?? r.schemeCode,
+					isin: r.fund?.isin ?? r.schemeCode,
+				},
+				alpha: r.alphaAnnual ?? r.alpha,
+				beta_market: r.betas?.Rm_Rf ?? r.beta_market,
+				beta_smb: r.betas?.SMB ?? r.beta_smb,
+				beta_hml: r.betas?.HML ?? r.beta_hml,
+				beta_mom: r.betas?.MOM ?? r.beta_mom,
+			}));
+
 			this.addNewPage();
-			this.renderFactorAttribution(factorResult.results);
+			this.renderFactorAttribution(normalizedResults);
 		} catch {
 			// sidecar unavailable — skip section silently
 		}

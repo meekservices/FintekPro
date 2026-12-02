@@ -54,7 +54,7 @@ interface SuitabilityCheck {
 class RiskSuitabilityEngine {
 	private static instance: RiskSuitabilityEngine;
 	/** PM-RISK-1: version bump when scoring methodology, weights, or thresholds change */
-	private static readonly ENGINE_VERSION = "risk-suitability-v1.1";
+	private static readonly ENGINE_VERSION = "risk-suitability-v1.2";
 
 	private readonly riskCategoryThresholds = {
 		conservative: { min: 0, max: 25 },
@@ -374,7 +374,21 @@ class RiskSuitabilityEngine {
 
 	async getProductEligibility(userId: string): Promise<ProductEligibility[]> {
 		const riskProfile = await this.getRiskProfile(userId);
-		const riskScore = riskProfile?.riskScore || 50;
+		const isExpired = !riskProfile || this.isRiskProfileExpired(riskProfile.assessmentDate);
+		if (!riskProfile || isExpired) {
+			return Object.entries(this.productRiskMatrix).map(([productType, config]) => ({
+				productType,
+				eligible: false,
+				reason: !riskProfile
+					? "SEBI_RISK_PROFILE_MISSING: Complete mandatory risk profiling before viewing product eligibility."
+					: "SEBI_RISK_PROFILE_EXPIRED: Risk assessment exceeds 365 days and requires renewal.",
+				riskLevel: config.riskLevel,
+				minRiskScore: config.minScore,
+				maxRiskScore: config.maxScore,
+				clientSegmentRequired: config.segments,
+			}));
+		}
+		const riskScore = riskProfile.riskScore;
 
 		const segment = await db
 			.select()
@@ -428,8 +442,6 @@ class RiskSuitabilityEngine {
 		const recommendations: string[] = [];
 
 		const riskProfile = await this.getRiskProfile(userId);
-		const riskScore = riskProfile?.riskScore || 50;
-		const riskCategory = riskProfile?.riskCategory || "moderate";
 
 		const productConfig = this.productRiskMatrix[productType];
 		if (!productConfig) {
@@ -446,20 +458,35 @@ class RiskSuitabilityEngine {
 			};
 		}
 
-		// SEBI IA Regulation 17(c) Suitability Mandate: Risk Profile 365-Day Expiry Check
-		const isExpired = this.isRiskProfileExpired(riskProfile?.assessmentDate);
-		const isHighRiskProduct =
-			productType === "algo_trading" ||
-			productType === "algo_trading_derivatives" ||
-			productType === "derivatives" ||
-			productConfig?.riskLevel === "very_high";
+		// SEBI IA Regulation 17: Fail CLOSED when risk profile is missing
+		if (!riskProfile) {
+			return {
+				productId,
+				productType,
+				suitable: false,
+				riskProfileMatch: false,
+				clientSegmentMatch: false,
+				investmentCapacityMatch: false,
+				warnings: [
+					"SEBI_RISK_PROFILE_MISSING: Mandatory client risk assessment has not been completed.",
+				],
+				recommendations: [
+					"Complete your SEBI IA Reg 17 risk profiling questionnaire before evaluating product suitability.",
+				],
+				suitabilityScore: 0,
+			};
+		}
 
-		if (isExpired && isHighRiskProduct) {
+		const riskScore = riskProfile.riskScore;
+
+		// SEBI IA Regulation 17(c) Suitability Mandate: Risk Profile 365-Day Expiry Check (fail-closed)
+		const isExpired = this.isRiskProfileExpired(riskProfile.assessmentDate);
+		if (isExpired) {
 			warnings.push(
-				"SEBI_RISK_PROFILE_EXPIRED: Your risk assessment is older than 365 days. Annual renewal is legally mandated under SEBI IA Regulations before executing high-risk algorithmic strategies.",
+				"SEBI_RISK_PROFILE_EXPIRED: Your risk assessment is older than 365 days. Annual renewal is legally mandated under SEBI IA Regulations before executing investments.",
 			);
 			recommendations.push(
-				"Please complete your mandatory annual risk profiling refresh to resume algorithmic execution.",
+				"Please complete your mandatory annual risk profiling refresh to unlock product suitability.",
 			);
 		}
 
@@ -543,7 +570,11 @@ class RiskSuitabilityEngine {
 		suitabilityScore = Math.max(0, Math.min(100, suitabilityScore));
 
 		const suitable =
-			riskProfileMatch && clientSegmentMatch && suitabilityScore >= 60;
+			!isExpired &&
+			riskProfileMatch &&
+			clientSegmentMatch &&
+			investmentCapacityMatch &&
+			suitabilityScore >= 60;
 
 		return {
 			productId,

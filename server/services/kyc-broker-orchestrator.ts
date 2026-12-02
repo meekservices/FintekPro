@@ -317,12 +317,28 @@ class KycBrokerOrchestrator {
     cached: boolean;
   }> {
     const startTs = Date.now();
-    const { userId, brokerId, segment, brokerDelta, ipAddress } = req;
+    const { userId, brokerId, segment, brokerDelta, ipAddress, actorId, investorAuthorizationEventId } = req;
+
+    // Step 0 — Agent authorization guard (SEBI/FASP-AI accountability)
+    if (actorId && actorId !== userId && !investorAuthorizationEventId) {
+      throw Object.assign(
+        new Error("Investor authorization event ID is required when an agent submits on behalf of a client"),
+        { retryable: false, error_code: "INVESTOR_AUTH_REQUIRED" }
+      );
+    }
 
     // Step 1 — Consent before share (hard stop if fails)
-    const fieldNames = Object.keys(brokerDelta).length > 0
-      ? Object.keys(brokerDelta)
-      : ["full_legal_name", "date_of_birth", "mobile_number", "email"];
+    const baselineFields = [
+      "full_legal_name",
+      "date_of_birth",
+      "mobile_number",
+      "email",
+      "pan_number",
+      "bank_account_number",
+      "ifsc_code",
+      "current_address",
+    ];
+    const fieldNames = Array.from(new Set([...baselineFields, ...Object.keys(brokerDelta)]));
     await ensureConsentBeforeShare(userId, brokerId, fieldNames, ipAddress);
 
     // Step 2 — Idempotency check
@@ -443,6 +459,11 @@ class KycBrokerOrchestrator {
       }
     };
 
+    const presencePlaceholder = (encrypted: string | null | undefined): string | undefined => {
+      if (!encrypted) return undefined;
+      return decrypt ? decryptField(encrypted) : "[VERIFIED_IN_VAULT]";
+    };
+
     return {
       userId: vault.userId,
       // Identity (non-sensitive for diff)
@@ -450,12 +471,12 @@ class KycBrokerOrchestrator {
       nationality:     vault.nationality ?? undefined,
       taxResidencyCountries: vault.taxResidencyCountries ?? [],
       // Contact
-      email:           decrypt ? decryptField(vault.encryptedEmail) : undefined,
-      mobileNumber:    decrypt ? decryptField(vault.encryptedMobile) : undefined,
-      // PII (only decrypted for submission)
-      fullLegalName:   decryptField(vault.encryptedFullName),
-      dateOfBirth:     decryptField(vault.encryptedDateOfBirth),
-      gender:          decryptField(vault.encryptedGender) as "M" | "F" | "O" | undefined,
+      email:           presencePlaceholder(vault.encryptedEmail),
+      mobileNumber:    presencePlaceholder(vault.encryptedMobile),
+      // PII (presence checked for diff, only decrypted for submission)
+      fullLegalName:   presencePlaceholder(vault.encryptedFullName),
+      dateOfBirth:     presencePlaceholder(vault.encryptedDateOfBirth),
+      gender:          (decrypt ? decryptField(vault.encryptedGender) : vault.encryptedGender ? "M" : undefined) as "M" | "F" | "O" | undefined,
       // Financial
       annualIncomeBand:       vault.annualIncomeBand ?? undefined,
       netWorthBand:           vault.netWorthBand ?? undefined,
@@ -463,18 +484,18 @@ class KycBrokerOrchestrator {
       riskProfileCategory:    vault.riskProfileCategory ?? undefined,
       investmentObjective:    vault.investmentObjective ?? undefined,
       sourceOfFunds:          vault.sourceOfFunds ?? undefined,
-      // India-specific (decrypted only for submission)
-      bankAccountNumber: decryptField(vault.encryptedBankAccountNumber),
-      ifscCode:          decryptField(vault.encryptedIfscCode),
+      // India-specific (presence checked for diff, decrypted only for submission)
+      bankAccountNumber: presencePlaceholder(vault.encryptedBankAccountNumber),
+      ifscCode:          presencePlaceholder(vault.encryptedIfscCode),
       dematAccountLinked: vault.dematAccountLinked ?? false,
       segmentActivations: vault.segmentActivations as Record<string, string[]> | undefined,
       nomineeDetails:     vault.nomineeDetails as Record<string, unknown> | undefined,
-      // Current address (decrypt for submission)
-      currentAddress: decrypt && vault.encryptedAddress ? {
-        line1: decryptField(vault.encryptedAddress),
-        city:  decryptField(vault.encryptedCity),
-        state: decryptField(vault.encryptedState),
-        pincode: decryptField(vault.encryptedPincode),
+      // Current address (presence checked for diff, decrypt for submission)
+      currentAddress: vault.encryptedAddress ? {
+        line1: decrypt ? decryptField(vault.encryptedAddress) : "[VERIFIED_IN_VAULT]",
+        city:  decrypt ? decryptField(vault.encryptedCity) : "[VERIFIED_IN_VAULT]",
+        state: decrypt ? decryptField(vault.encryptedState) : "[VERIFIED_IN_VAULT]",
+        pincode: decrypt ? decryptField(vault.encryptedPincode) : "[VERIFIED_IN_VAULT]",
         country: "India",
       } : undefined,
       // US fields — ONLY set if explicitly in vault and decrypt=true

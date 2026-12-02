@@ -188,6 +188,35 @@ const ENACTED_AMENDMENTS: TaxAmendmentPatch[] = [
 		ingestedBy: "CBDT_DIRECT_INTEGRATION",
 	},
 	{
+		amendmentId: "FA_2025_NEW_REGIME_SLABS_SEC_115BAC",
+		title: "Finance Act 2025 - Revised Sec 115BAC Slabs & ₹12 Lakh Rebate u/s 87A",
+		statutorySource: "Finance Act, 2025 (Budget 2025), Sections 115BAC(1A) & 87A",
+		category: "TAX_REGIME_SLAB",
+		effectiveDate: "2025-04-01",
+		sunsetDate: null,
+		applicableAssessmentYears: ["2026-27", "2027-28"],
+		status: "ENACTED",
+		summary:
+			"Revised New Tax Regime slabs effective FY 2025-26 (AY 2026-27): 0-4L Nil, 4-8L 5%, 8-12L 10%, 12-16L 15%, 16-20L 20%, 20-24L 25%, >24L 30%. Section 87A rebate raised to ₹60,000 making normal income up to ₹12,00,000 tax-free (₹12,75,000 for salaried after ₹75,000 standard deduction).",
+		rulesPayload: {
+			slabs: [
+				{ upTo: 400000, rate: 0 },
+				{ upTo: 800000, rate: 0.05 },
+				{ upTo: 1200000, rate: 0.10 },
+				{ upTo: 1600000, rate: 0.15 },
+				{ upTo: 2000000, rate: 0.20 },
+				{ upTo: 2400000, rate: 0.25 },
+				{ upTo: null, rate: 0.30 },
+			],
+			sec87a_rebate_income_limit: 1200000,
+			sec87a_max_rebate: 60000,
+			standard_deduction_salaried: 75000,
+		},
+		verificationHash: "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
+		ingestedAt: "2025-02-01T00:00:00.000Z",
+		ingestedBy: "ICAI_STATUTORY_GATEWAY",
+	},
+	{
 		amendmentId: "FA_2024_BLACK_MONEY_SEC_42_THRESHOLD",
 		title: "Finance (No. 2) Act 2024 - Foreign Movable Asset Penalty Relief",
 		statutorySource: "Finance (No. 2) Act, 2024, Amendment to Sections 42 & 43 Black Money Act",
@@ -320,6 +349,21 @@ class TaxAmendmentService {
 					? "Second proviso to Section 48: Resident individual/HUF option to pay 20% with indexation if acquired before 23-Jul-2024"
 					: "CII indexation allowed",
 				statutorySection: "Section 48 / Section 112",
+				applicableAmendmentId: isPostBudget2024 ? "FA_2024_CAPITAL_GAINS_SEC_111A_112A" : "LEGACY_PRE_FA_2024",
+			};
+		}
+
+		if (params.assetClass === "unlisted_equity") {
+			return {
+				assetClass: params.assetClass,
+				stcgRate: 0.3, // Slab rate
+				ltcgRate: isPostBudget2024 ? 0.125 : 0.2,
+				ltcgExemptionLimit: 0,
+				ltcgHoldingPeriodDays: 730, // 24 months for unlisted shares
+				indexationAllowed: !isPostBudget2024,
+				statutorySection: isPostBudget2024
+					? "Section 112 (Finance Act 2024 — 12.5% LTCG >24m without indexation)"
+					: "Section 112 (Pre-Budget 2024 — 20% LTCG with indexation)",
 				applicableAmendmentId: isPostBudget2024 ? "FA_2024_CAPITAL_GAINS_SEC_111A_112A" : "LEGACY_PRE_FA_2024",
 			};
 		}

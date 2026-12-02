@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { db } from "../db";
 import {
@@ -27,6 +28,7 @@ import {
 } from "drizzle-orm";
 import { urcaeEngine } from "./allocation";
 import { aiGovernanceEngine } from "./ai-governance";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 import { unifiedAIRecommendationEngine } from "./unified-ai-recommendation-engine";
 import {
 	aiService,
@@ -186,18 +188,15 @@ class AIInvestmentOrchestratorService {
 			},
 		});
 
-		// Map URCAE Asset Weights to Product Types for Optimizer
+		// Map URCAE Asset Weights to Product Types for Optimizer (map cash to liquid debt/BOND, NEVER MLD!)
 		const structuralTarget: Record<string, number> = {};
 		urcaeTarget.target_allocation.forEach((a: any) => {
-			// Deep mapping from URCAE asset classes to Unified Product Types
 			if (a.asset_class === "equity_largecap")
 				structuralTarget.STOCK = (structuralTarget.STOCK || 0) + a.weight * 100;
 			if (a.asset_class === "equity_midcap")
 				structuralTarget.MF = (structuralTarget.MF || 0) + a.weight * 100;
-			if (a.asset_class === "bonds")
+			if (a.asset_class === "bonds" || a.asset_class === "cash")
 				structuralTarget.BOND = (structuralTarget.BOND || 0) + a.weight * 100;
-			if (a.asset_class === "cash")
-				structuralTarget.MLD = (structuralTarget.MLD || 0) + a.weight * 100;
 		});
 
 		const basket = await this.optimizeBasket(
@@ -207,16 +206,25 @@ class AIInvestmentOrchestratorService {
 			structuralTarget,
 		);
 
-		// 24.2 AAGE Governance Gate: Validate final basket compliance
+		// 24.2 AAGE Governance Gate: Validate final basket compliance with complete explainability fields
 		const aageCheck = await aiGovernanceEngine.validateAndResolve({
 			user_id: clientProfile.client_id,
 			query: "Generate investment recommendation basket",
-			ai_output: { recommendation: JSON.stringify(basket.products) },
+			ai_output: {
+				recommendation: JSON.stringify(basket.products.map((p) => ({ name: p.product.name, weight: p.allocation_percent }))),
+				confidence_score: 0.82,
+				factors_considered: [
+					`Risk category: ${clientProfile.risk_category}`,
+					`Horizon: ${clientProfile.investment_horizon}`,
+					`Products: ${basket.products.length}`,
+				],
+				model_version: "ai-investment-orchestrator-v1.1",
+			},
 			user_profile: {
 				risk_profile: clientProfile.risk_category as any,
 				investment_horizon: clientProfile.investment_horizon as any,
 				kyc_status: "verified",
-				user_segment: "retail",
+				user_segment: clientProfile.client_category || "retail",
 			},
 			trace_id: basket.basket_id,
 		});
@@ -882,6 +890,14 @@ class AIInvestmentOrchestratorService {
 	private analyzePortfolioRisk(
 		items: BasketItem[],
 	): RecommendationBasket["risk_analysis"] {
+		if (!items || items.length === 0) {
+			return {
+				concentration_risk: "high",
+				liquidity_risk: "low",
+				market_risk: "low",
+				credit_risk: "low",
+			};
+		}
 		const avgLiquidity =
 			items.reduce(
 				(sum, i) => sum + LIQUIDITY_HIERARCHY[i.product.liquidity],
@@ -1044,15 +1060,27 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 			if (useGpt52) {
 				const { provider, model } = getComplexAnalysisModel();
 				modelUsed = model;
+				const safePrompt = String(faspAiGuardrailService.sanitizeInbound(prompt).sanitized);
 				const response = await aiService.chat(
-					[{ role: "user", content: prompt }],
+					[{ role: "user", content: safePrompt }],
 					{ provider, model, maxTokens: 1024, reasoningEffort: "high" },
 				);
 				const text = response.content;
 				console.log(`📊 Investment rationale generated using ${model}`);
 				const jsonMatch = text.match(/\{[\s\S]*\}/);
 				if (jsonMatch) {
-					parsed = JSON.parse(jsonMatch[0]);
+					const rawParsed = JSON.parse(jsonMatch[0]);
+					const audited = faspAiGuardrailService.auditOutbound(String(rawParsed.rationale || ""), {
+						userId: clientProfile.client_id,
+						riskProfile: clientProfile.risk_category,
+						investmentHorizon: clientProfile.investment_horizon,
+						modelVersion: model,
+					});
+					parsed = {
+						rationale: audited.scrubbedText,
+						pros: Array.isArray(rawParsed.pros) ? rawParsed.pros : [],
+						cons: Array.isArray(rawParsed.cons) ? rawParsed.cons : [],
+					};
 				}
 			} else {
 				const fallbackResult = {

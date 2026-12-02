@@ -1,6 +1,8 @@
 import { storage } from "./storage";
+import { logger } from "./logger";
 import { generateChatResponse } from "./gemini-service";
 import { functionRegistry } from "./chat-function-registry";
+import { faspAiGuardrailService } from "./services/fasp-ai-guardrail-service";
 import type {
 	User,
 	ChatSession,
@@ -24,11 +26,13 @@ export class ChatOrchestrator {
 
 User Context:
 - Name: ${user.firstName || "User"} ${user.lastName || ""}
-- Email: ${user.email}
 `;
 
 		if (userProfile) {
-			prompt += `- PAN: ${userProfile.panNumber || "Not provided"}
+			const maskedPan = userProfile.panNumber
+				? `${String(userProfile.panNumber).slice(0, 5)}****${String(userProfile.panNumber).slice(9)}`
+				: "Not provided";
+			prompt += `- PAN (Masked): ${maskedPan}
 - City: ${userProfile.city || "Not provided"}
 `;
 		}
@@ -107,7 +111,9 @@ Compliance Rules:
 				: null,
 			userProfile: userProfile
 				? {
-						panNumber: userProfile.panNumber,
+						panMasked: userProfile.panNumber
+							? `${String(userProfile.panNumber).slice(0, 5)}****${String(userProfile.panNumber).slice(9)}`
+							: null,
 						city: userProfile.city,
 						state: userProfile.state,
 					}
@@ -178,15 +184,17 @@ How can I assist you today?`,
 			userProfile,
 		};
 
-		// Get conversation history
+		// Get conversation history and strip PII before LLM inference (DPDP Act 2023)
 		const messages = await storage.getChatMessages(sessionId);
 		const conversationHistory = messages.map((m) => ({
 			role: m.role as "user" | "assistant" | "system",
-			content: m.content,
+			content: faspAiGuardrailService.sanitizeInbound(m.content).sanitized as string,
 		}));
 
-		// Build system prompt
-		const systemPrompt = this.buildSystemPrompt(context);
+		// Build system prompt (already PII-masked)
+		const systemPrompt = faspAiGuardrailService.sanitizeInbound(
+			this.buildSystemPrompt(context),
+		).sanitized as string;
 
 		// Get available functions
 		const functions = functionRegistry.getFunctions();
@@ -212,16 +220,26 @@ How can I assist you today?`,
 				);
 			}
 
-			// Save assistant message
+			// Save assistant message after outbound FASP-AI guardrail audit
+			const rawResponseText =
+				response.text ||
+				"I apologize, but I encountered an error. Please try again.";
+			const auditedResponse = faspAiGuardrailService.auditOutbound(rawResponseText, {
+				userId,
+				riskProfile: (userProfile as any)?.riskProfile || userProfile?.riskTolerance || "moderate",
+				investmentHorizon: userProfile?.investmentTimeHorizon || "medium",
+				modelVersion: "chat-orchestrator-v1.1",
+				inputContext: "FintekPro AI chat inquiry",
+			});
+
 			const assistantMsg = await this.createAssistantMessage(
 				sessionId,
-				response.text ||
-					"I apologize, but I encountered an error. Please try again.",
+				auditedResponse.scrubbedText,
 			);
 
 			return assistantMsg;
 		} catch (error) {
-			console.error("Chat error:", error);
+			logger.error("[ChatOrchestrator] Chat error", { error: error instanceof Error ? error.message : String(error) });
 			const errorMsg = await this.createAssistantMessage(
 				sessionId,
 				"I apologize, but I encountered an error processing your request. Please try again or rephrase your question.",

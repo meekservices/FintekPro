@@ -17,6 +17,8 @@ import {
 import { eq, and, desc, asc, sql } from "drizzle-orm";
 import { callPython } from "../clients/python-client";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { computeXIRR } from "./xirr-calculator";
 
 interface SIPCalculationResult {
 	requiredSipAmount: number;
@@ -68,14 +70,9 @@ export class GoalPlanningEngine {
 			yearsRemaining,
 		);
 
-		// BUG-GOAL-1 FIX: Use real (inflation-adjusted) return rate for SIP computation.
-		// Using nominal rate overstates the purchasing power of future SIP contributions
-		// and under-states the required SIP amount shown to investors.
-		// Real return = ((1 + nominal) / (1 + inflation)) - 1  [Fisher equation]
-		const nominalMonthlyRate = expectedReturnRate / 100 / 12;
-		const realAnnualRate =
-			((1 + expectedReturnRate / 100) / (1 + inflationRate / 100)) - 1;
-		const monthlyRate = realAnnualRate / 12; // real monthly rate for SIP formula
+		// Target is already inflation-adjusted (future nominal ₹), so compound using nominal monthly rate
+		// (matching calculateGoalProjection and calculateLumpsumForGoal — no double inflation discount!)
+		const monthlyRate = Math.pow(1 + expectedReturnRate / 100, 1 / 12) - 1;
 
 		const futureValueOfCurrentSavings =
 			currentSavings * (1 + monthlyRate) ** monthsRemaining;
@@ -511,14 +508,13 @@ export class GoalPlanningEngine {
 
 		const { goal, investments, projection } = goalDetails;
 
-		let totalCurrentValue = Number.parseFloat(
-			goal.currentAmount?.toString() || "0",
+		// Prevent double-counting linked investments on repeated updateGoalProgress calls
+		const linkedTotal = investments.reduce(
+			(sum, inv) => sum + Number.parseFloat(inv.currentValue?.toString() || "0"),
+			0,
 		);
-		for (const inv of investments) {
-			totalCurrentValue += Number.parseFloat(
-				inv.currentValue?.toString() || "0",
-			);
-		}
+		const storedCurrent = Number.parseFloat(goal.currentAmount?.toString() || "0");
+		const totalCurrentValue = investments.length > 0 ? linkedTotal : storedCurrent;
 
 		const [updated] = await db
 			.update(financialGoals)
@@ -786,17 +782,32 @@ export class GoalPlanningEngine {
 			logger.warn(`[GoalPlanningEngine] Python SIP simulate failed, falling back to TS: ${err}`);
 		}
 
-		// Deterministic TS fallback
-		const tsResult = this.calculateSIPForGoal(
-			params.targetCorpus ?? 1000000,
-			existingCorpus,
-			params.horizonMonths,
-			params.expectedReturn,
-			inflationRate,
-		);
-
-		const totalInvested = existingCorpus + params.sipAmount * params.horizonMonths;
-		const wealthGained = Math.max(0, tsResult.expectedCorpus - totalInvested);
+		// Deterministic TS fallback (supports stepUpPct & real XIRR calculation)
+		const monthlyRate = Math.pow(1 + params.expectedReturn / 100, 1 / 12) - 1;
+		let corpus = existingCorpus;
+		let totalInvested = existingCorpus;
+		let currentSip = params.sipAmount;
+		const cashflows: Array<{ date: Date; amount: number }> = [];
+		const baseDate = new Date();
+		if (existingCorpus > 0) {
+			cashflows.push({ date: baseDate, amount: -existingCorpus });
+		}
+		for (let m = 1; m <= params.horizonMonths; m++) {
+			if (m > 1 && (m - 1) % 12 === 0 && stepUpPct > 0) {
+				currentSip = currentSip * (1 + stepUpPct / 100);
+			}
+			corpus = (corpus + currentSip) * (1 + monthlyRate);
+			totalInvested += currentSip;
+			const cfDate = new Date(baseDate.getTime());
+			cfDate.setUTCMonth(cfDate.getUTCMonth() + m - 1);
+			cashflows.push({ date: cfDate, amount: -currentSip });
+		}
+		const endDate = new Date(baseDate.getTime());
+		endDate.setUTCMonth(endDate.getUTCMonth() + params.horizonMonths);
+		cashflows.push({ date: endDate, amount: corpus });
+		const xirrPct = totalInvested > 0 ? computeXIRR(cashflows) * 100 : null;
+		const finalCorpus = Math.round(corpus);
+		const wealthGained = Math.max(0, finalCorpus - Math.round(totalInvested));
 
 		logger.info({
 			event: "GOAL_PROJECTION_SIMULATED",
@@ -804,19 +815,29 @@ export class GoalPlanningEngine {
 			status: "success",
 			provider: "node-fallback",
 		});
+		telemetryBus.report({
+			engineId: "goal-planning-engine",
+			engineName: "Goal Planning & Inflation Engine",
+			category: "Portfolio",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - startTime,
+			qualityScore: 85,
+			itemsProcessed: params.horizonMonths,
+			errorCount: 0,
+		});
 
 		return {
 			summary: {
-				totalInvested,
-				finalCorpus: tsResult.expectedCorpus,
+				totalInvested: Math.round(totalInvested),
+				finalCorpus,
 				wealthGained,
-				inflationAdjustedCorpus: Math.round(tsResult.expectedCorpus / ((1 + inflationRate / 100) ** (params.horizonMonths / 12))),
+				inflationAdjustedCorpus: Math.round(finalCorpus / ((1 + inflationRate / 100) ** (params.horizonMonths / 12))),
 				totalReturnPct: totalInvested > 0 ? Math.round((wealthGained / totalInvested) * 10000) / 100 : 0,
-				xirr: params.expectedReturn,
+				xirr: xirrPct !== null && Number.isFinite(xirrPct) ? Math.round(xirrPct * 100) / 100 : null,
 				monthsToGoal: params.horizonMonths,
 			},
 			parameters: params,
-			engineVersion: "goal-planning-v2.0",
+			engineVersion: "goal-planning-v2.1",
 			calculationTimestamp: new Date().toISOString(),
 			pythonEnhanced: false,
 		};

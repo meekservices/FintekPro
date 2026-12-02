@@ -18,8 +18,9 @@ export class KycEngine {
 				throw new Error("Invalid PAN format");
 			}
 
-			// 2. Fetch CKYC status
-			logger.debug(`[KycEngine] Fetching CKYC status for ${pan}`);
+			// 2. Fetch CKYC status (PAN masked in logs per PMLA/DPDP Act 2023)
+			const maskedPan = pan.length >= 10 ? `${pan.slice(0, 5)}****${pan.slice(-1)}` : "**********";
+			logger.debug(`[KycEngine] Fetching CKYC status for ${maskedPan}`);
 			const ckycResponse = await ckycProviderAdapter.searchCkycStatus({
 				pan,
 				dob,

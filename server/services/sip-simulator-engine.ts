@@ -65,23 +65,16 @@ export class SIPSimulatorEngine {
 		// Calculate total invested
 		const totalInvested = sipAmount * horizonMonths;
 
-		// Simulate portfolio growth month by month
+		// Simulate portfolio growth month by month (fixed quadratic addition bug)
 		const monthlySnapshots: MonthlySnapshot[] = [];
-		let projectedPortfolio = [...existingPortfolio];
+		let projectedPortfolio = existingPortfolio.map((f) => ({ ...f }));
 		let runningTotal = 0;
 		let currentScore = startingScore.score;
 
 		for (let month = 1; month <= horizonMonths; month++) {
 			runningTotal += sipAmount;
 
-			// Calculate new weights based on SIP additions
-			// This is a simplified projection - actual values would vary with market performance
-			const totalPortfolioValue =
-				projectedPortfolio.reduce((sum, f) => sum + (f.currentValue || 0), 0) +
-				runningTotal;
-
 			if (sipRouting.sipRouting.length > 0) {
-				// Update portfolio with SIP allocations
 				for (const routing of sipRouting.sipRouting) {
 					const existingFund = projectedPortfolio.find(
 						(f) => f.mfIsin === routing.fundIsin,
@@ -93,41 +86,41 @@ export class SIPSimulatorEngine {
 						projectedPortfolio.push({
 							mfIsin: routing.fundIsin,
 							name: routing.fund,
-							portfolioWeight: (routing.amount / totalPortfolioValue) * 100,
-							currentValue: routing.amount * month,
+							portfolioWeight: 0,
+							currentValue: routing.amount,
 						});
 					}
 				}
 
-				// Recalculate weights
 				const newTotalValue = projectedPortfolio.reduce(
 					(sum, f) => sum + (f.currentValue || 0),
 					0,
 				);
-				projectedPortfolio = projectedPortfolio.map((f) => ({
-					...f,
-					portfolioWeight: ((f.currentValue || 0) / newTotalValue) * 100,
-				}));
+				if (newTotalValue > 0) {
+					projectedPortfolio = projectedPortfolio.map((f) => ({
+						...f,
+						portfolioWeight: ((f.currentValue || 0) / newTotalValue) * 100,
+					}));
+				}
 			}
 
-			// Calculate diversification improvement
-			// Score improves as new SIPs distribute to lower-overlap funds
-			const improvementRate = this.calculateImprovementRate(
-				horizonMonths,
-				sipRouting.sipRouting.length,
-			);
-			const monthlyImprovement =
-				improvementRate * (1 - Math.exp(-month / (horizonMonths / 3)));
-			currentScore = Math.min(
-				100,
-				startingScore.score + monthlyImprovement * (month / horizonMonths) * 20,
-			);
+			// Recompute true look-through diversification at checkpoints (month 1, every 6m, and final month)
+			if (month === 1 || month === horizonMonths || month % 6 === 0) {
+				try {
+					const evalScore = await overlapIntelligenceEngine.calculateDiversificationScore(projectedPortfolio);
+					currentScore = evalScore.score;
+				} catch {
+					// Retain last computed score if DB unavailable
+				}
+			}
+
+			const overlapReduction = Math.max(0, Math.round((currentScore - startingScore.score) * 10) / 10);
 
 			monthlySnapshots.push({
 				month,
 				totalInvested: runningTotal,
 				diversificationScore: Math.round(currentScore),
-				overlapReduction: Math.round((1 - Math.exp(-month / 12)) * 100) / 10,
+				overlapReduction,
 			});
 		}
 

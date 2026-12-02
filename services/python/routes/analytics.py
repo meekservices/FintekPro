@@ -11,10 +11,10 @@ router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 @router.get("/portfolio-summary")
 async def portfolio_summary(
-    user_id: Optional[int] = Query(None, description="Target user ID (agent use). Defaults to caller."),
+    user_id: Optional[str] = Query(None, description="Target user ID (agent use). Defaults to caller."),
     token: TokenPayload = Depends(verify_token),
 ):
-    target_id = user_id if (user_id and token.role in ("agent", "admin")) else token.user_id
+    target_id = str(user_id) if (user_id and token.role in ("agent", "admin")) else str(token.user_id)
 
     async with db_conn() as conn:
         rows = await conn.fetch(
@@ -101,11 +101,11 @@ async def portfolio_summary(
 
 @router.get("/capital-gains")
 async def capital_gains(
-    user_id: Optional[int] = Query(None),
+    user_id: Optional[str] = Query(None),
     financial_year: str = Query("2025-26", description="e.g. 2025-26"),
     token: TokenPayload = Depends(verify_token),
 ):
-    target_id = user_id if (user_id and token.role in ("agent", "admin")) else token.user_id
+    target_id = str(user_id) if (user_id and token.role in ("agent", "admin")) else str(token.user_id)
 
     fy_parts = financial_year.split("-")
     fy_start_year = int(fy_parts[0])
@@ -123,19 +123,20 @@ async def capital_gains(
                 t.nav,
                 t.amount,
                 t.transaction_date,
-                h.asset_class,
-                h.amc_name
+                COALESCE(h.asset_class, mf.category) AS asset_class,
+                COALESCE(h.amc_name, mf.fund_house) AS amc_name
             FROM mf_transactions t
             LEFT JOIN (
                 SELECT DISTINCT isin, asset_class, amc_name
                 FROM comprehensive_holdings
                 WHERE user_id = $1
             ) h ON h.isin = t.isin
+            LEFT JOIN mutual_funds mf ON mf.isin = t.isin
             WHERE t.user_id = $1
-              AND t.transaction_date <= $3
+              AND t.transaction_date <= $2
             ORDER BY t.isin, t.transaction_date
             """,
-            target_id, fy_start, fy_end,
+            target_id, fy_end,
         )
 
     if not txns:
@@ -166,9 +167,12 @@ async def capital_gains(
 
         buy_lots = list(buys[["transaction_date", "units", "nav"]].itertuples(index=False))
         buy_queue = [[row.transaction_date, float(row.units), float(row.nav)] for row in buy_lots]
-        asset_class = group["asset_class"].iloc[0] or "EQUITY"
+        asset_class = group["asset_class"].iloc[0]
         amc = group["amc_name"].iloc[0]
         scheme = group["scheme_name"].iloc[0]
+        if not asset_class:
+            sname = str(scheme or "").upper()
+            asset_class = "DEBT" if any(k in sname for k in ("LIQUID", "DEBT", "BOND", "GILT", "OVERNIGHT", "TREASURY", "CORPORATE", "DYNAMIC BOND", "ULTRA SHORT")) else "EQUITY"
         is_equity = "EQUITY" in str(asset_class).upper()
         # Finance Act 2024: Equity LTCG > 365 days; Debt/Gold/International LTCG > 730 days (24 months)
         stcg_hold_days = 365 if is_equity else 730
@@ -226,10 +230,10 @@ async def capital_gains(
         "ltcg_debt": round(ltcg_debt, 2),
         "total_gains": round(stcg_equity + ltcg_equity + stcg_debt + ltcg_debt, 2),
         "tax_estimate": {
-            "stcg_equity_tax": round(stcg_equity * 0.20, 2),
-            "ltcg_equity_tax": round(max(0, ltcg_equity - 125000) * 0.125, 2),
-            "stcg_debt_tax": round(stcg_debt * 0.30, 2),
-            "ltcg_debt_tax": round(ltcg_debt * 0.125, 2),
+            "stcg_equity_tax": round(max(0.0, stcg_equity) * 0.20, 2),
+            "ltcg_equity_tax": round(max(0.0, ltcg_equity - 125000) * 0.125, 2),
+            "stcg_debt_tax": round(max(0.0, stcg_debt) * 0.30, 2),
+            "ltcg_debt_tax": round(max(0.0, ltcg_debt) * 0.30, 2),
         },
         "details": sorted(results, key=lambda x: x["sell_date"], reverse=True),
     }
@@ -237,13 +241,13 @@ async def capital_gains(
 
 @router.get("/amc-breakdown")
 async def amc_breakdown(
-    agent_id: Optional[int] = Query(None),
+    agent_id: Optional[str] = Query(None),
     token: TokenPayload = Depends(verify_token),
 ):
     if token.role not in ("agent", "admin"):
         return {"error": "Agent or admin role required"}
 
-    target_agent = agent_id or token.user_id
+    target_agent = str(agent_id) if agent_id else str(token.user_id)
 
     async with db_conn() as conn:
         rows = await conn.fetch(

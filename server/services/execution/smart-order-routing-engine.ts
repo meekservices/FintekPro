@@ -11,14 +11,19 @@
  * - JSDoc documentation on all exported functions.
  */
 
-export const SOR_ENGINE_VERSION = "1.1.0";
+import { telemetryBus } from "../engine-telemetry-bus";
+
+export const SOR_ENGINE_VERSION = "1.2.0";
 
 /**
- * Aligns price to standard Indian exchange tick size (NSE & BSE minimum price variation ₹0.05).
+ * Aligns price to standard Indian exchange tick size (NSE ₹0.01 for < ₹250 where applicable, default ₹0.05).
  */
 export function alignToTick(price: number, tick = 0.05): number {
-	if (price <= 0) return 0.05;
-	return +(Math.round(price / tick) * tick).toFixed(2);
+	if (!Number.isFinite(price) || price <= 0) return tick;
+	const tickPaise = Math.max(1, Math.round(tick * 100));
+	const pricePaise = Math.round(price * 100);
+	const alignedPaise = Math.round(pricePaise / tickPaise) * tickPaise;
+	return +(Math.max(tickPaise, alignedPaise) / 100).toFixed(2);
 }
 
 /**
@@ -117,17 +122,20 @@ export interface SorRoutingPlan {
 
 /**
  * Calculates weighted average execution price from order book depth.
+ * Depth-overflow penalty is strictly adverse: higher price for BUY (+0.8%), lower price for SELL (-0.8%).
  */
 function simulateFillAcrossDepth(
 	levels: DepthLevel[],
 	neededQty: number,
 	fallbackPrice: number,
+	side: "BUY" | "SELL",
 ): { avgPrice: number; filledQty: number } {
 	let remaining = neededQty;
 	let totalCost = 0;
 	let filled = 0;
 
 	for (const level of levels) {
+		if (level.quantity <= 0 || level.price <= 0) continue;
 		const take = Math.min(remaining, level.quantity);
 		totalCost += take * level.price;
 		filled += take;
@@ -136,8 +144,7 @@ function simulateFillAcrossDepth(
 	}
 
 	if (remaining > 0) {
-		// Slippage penalty for orders exceeding depth
-		const penaltyMultiplier = 1.008; // 0.8% slippage penalty
+		const penaltyMultiplier = side === "BUY" ? 1.008 : 0.992; // 0.8% adverse slippage
 		totalCost += remaining * (fallbackPrice * penaltyMultiplier);
 		filled += remaining;
 	}
@@ -150,17 +157,21 @@ function simulateFillAcrossDepth(
 
 /**
  * Computes Smart Order Routing plan with NBBO exchange selection, SEBI impact cost, and execution slices.
- *
- * @param request - Order requirements and live NSE/BSE order books
- * @param customTimestamp - Evaluation timestamp (defaults to current date)
- * @returns Fully deterministic routing plan and slice schedule
  */
 export function generateSmartRoutingPlan(
 	request: SorOrderRequest,
 	customTimestamp?: string,
 ): SorRoutingPlan {
+	const t0 = Date.now();
 	const timestamp = customTimestamp || new Date().toISOString();
 	const { symbol, side, quantity, nseBook, bseBook, maxAllowedImpactCostBps = 35 } = request;
+
+	if (!Number.isFinite(quantity) || quantity <= 0) {
+		throw new Error(`Invalid SOR order quantity: ${quantity}. Must be > 0.`);
+	}
+	if (!nseBook || (nseBook.bids.length === 0 && nseBook.asks.length === 0 && nseBook.lastTradedPrice <= 0)) {
+		throw new Error(`Invalid NSE order book for ${symbol}: empty depth and no LTP.`);
+	}
 
 	const nseBestBid = nseBook.bids[0]?.price ?? nseBook.lastTradedPrice;
 	const nseBestAsk = nseBook.asks[0]?.price ?? nseBook.lastTradedPrice;
@@ -192,21 +203,39 @@ export function generateSmartRoutingPlan(
 
 	const activeBook = selectedExchange === "BSE" && bseBook ? bseBook : nseBook;
 	const relevantDepth = side === "BUY" ? activeBook.asks : activeBook.bids;
-	const idealMidPrice = nseMid;
+	const nbboBestBid = bseBestBid !== undefined ? Math.max(nseBestBid, bseBestBid) : nseBestBid;
+	const nbboBestAsk = bseBestAsk !== undefined ? Math.min(nseBestAsk, bseBestAsk) : nseBestAsk;
+	const idealMidPrice = (nbboBestBid + nbboBestAsk) / 2;
 
-	// Simulate depth fill
+	// Simulate depth fill on selected venue with directional adverse overflow penalty
+	const selectedBestAsk = selectedExchange === "BSE" && bseBestAsk ? bseBestAsk : nseBestAsk;
+	const selectedBestBid = selectedExchange === "BSE" && bseBestBid ? bseBestBid : nseBestBid;
 	const { avgPrice: fillWap } = simulateFillAcrossDepth(
 		relevantDepth,
 		quantity,
-		side === "BUY" ? nseBestAsk : nseBestBid,
+		side === "BUY" ? selectedBestAsk : selectedBestBid,
+		side,
 	);
 
-	// SEBI Impact Cost Formula: |Execution Price - Ideal Mid Price| / Ideal Mid Price * 100
-	const impactCostPct = idealMidPrice > 0 ? +(Math.abs(fillWap - idealMidPrice) / idealMidPrice * 100).toFixed(3) : 0;
+	// SEBI Directional Impact Cost Formula:
+	// BUY: (FillWAP - NBBO_Mid) / NBBO_Mid * 100; SELL: (NBBO_Mid - FillWAP) / NBBO_Mid * 100
+	const rawSignedImpact = idealMidPrice > 0
+		? (side === "BUY" ? (fillWap - idealMidPrice) / idealMidPrice : (idealMidPrice - fillWap) / idealMidPrice) * 100
+		: 0;
+	const impactCostPct = +Math.max(0, rawSignedImpact).toFixed(3);
 	const impactCostBps = +(impactCostPct * 100).toFixed(1);
 
-	// Determine if slicing is recommended (TWAP slicing)
-	const isSlicingRecommended = impactCostBps > maxAllowedImpactCostBps || quantity >= 5000;
+	const sqRtImpactPct = activeBook.dayVolume > 0
+		? calculateSquareRootImpact(0.015, quantity, activeBook.dayVolume)
+		: 0;
+
+	// Determine if slicing is recommended (TWAP slicing) using impact threshold, square-root impact, or ADV participation
+	const advParticipation = activeBook.dayVolume > 0 ? quantity / activeBook.dayVolume : 0;
+	const isSlicingRecommended =
+		impactCostBps > maxAllowedImpactCostBps ||
+		sqRtImpactPct * 100 > maxAllowedImpactCostBps ||
+		advParticipation > 0.05 ||
+		quantity >= 5000;
 	const recommendedSlices: OrderSlice[] = [];
 
 	if (isSlicingRecommended) {
@@ -247,7 +276,7 @@ export function generateSmartRoutingPlan(
 		? "Routed via Upstox API v2: Optimal low-latency direct connectivity to NSE equity segment."
 		: "Routed via Dhan HQ API: Superior BSE order routing and zero-brokerage delivery configuration.";
 
-	return {
+	const plan: SorRoutingPlan = {
 		engine_version: SOR_ENGINE_VERSION,
 		calculation_timestamp: timestamp,
 		symbol,
@@ -280,12 +309,25 @@ export function generateSmartRoutingPlan(
 			hasBseBook: Boolean(bseBook),
 		},
 		formula_applied:
-			"SEBI_IMPACT_COST = |FillWAP - IdealMid| / IdealMid * 10,000 bps | NBBO(NSE, BSE) | TWAP_Slice(3m intervals)",
+			"SEBI_IMPACT_COST = Directional(FillWAP, NBBO_Mid) / NBBO_Mid * 10,000 bps | NBBO(NSE, BSE) | TWAP_Slice(ADV & 3m intervals)",
 		intermediate_steps: {
 			fillWeightedAveragePrice: fillWap,
 			liquidityDepthAvailable: relevantDepth.reduce((a, b) => a + b.quantity, 0),
 			totalSlicesCount: recommendedSlices.length,
 		},
 	};
+
+	telemetryBus.report({
+		engineId: "smart-order-routing",
+		engineName: "Smart Order Routing Engine",
+		category: "Transaction",
+		reportedAt: timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: impactCostBps <= maxAllowedImpactCostBps ? 100 : 75,
+		itemsProcessed: 1,
+		errorCount: 0,
+	});
+
+	return plan;
 }
 

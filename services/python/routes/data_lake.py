@@ -1,15 +1,12 @@
 import logging
 import httpx
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, List
 from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
 from auth import verify_token, TokenPayload
 import os
 import json
-
-# Replit Object Storage via Sidecar
-REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106"
 
 logger = logging.getLogger("data_lake")
 router = APIRouter(prefix="/api/data-lake", tags=["data-lake"])
@@ -19,21 +16,45 @@ class DataLakeFile(BaseModel):
     stored_at: str
     file_size_bytes: int
 
+def _get_gcs_client():
+    try:
+        from google.cloud import storage  # type: ignore
+        return storage.Client()
+    except Exception:
+        return None
+
 async def sign_object_url(bucket_name: str, object_name: str, method: str, ttl_sec: int = 3600):
+    client = _get_gcs_client()
+    if client is not None:
+        try:
+            bucket = client.bucket(bucket_name)
+            blob = bucket.blob(object_name)
+            return blob.generate_signed_url(version="v4", expiration=timedelta(seconds=ttl_sec), method=method)
+        except Exception as exc:
+            logger.error(f"GCS v4 signed URL failed: {exc}")
+            raise HTTPException(status_code=503, detail="Object storage signing unavailable")
+
+    sidecar = os.getenv("REPLIT_SIDECAR_ENDPOINT", "").strip()
+    if not sidecar:
+        raise HTTPException(
+            status_code=503,
+            detail="Object storage provider not configured (install google-cloud-storage or configure GCS credentials)",
+        )
+
     request_body = {
         "bucket_name": bucket_name,
         "object_name": object_name,
         "method": method,
         "expires_at": datetime.fromtimestamp(datetime.now().timestamp() + ttl_sec).isoformat() + "Z"
     }
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            f"{REPLIT_SIDECAR_ENDPOINT}/object-storage/signed-object-url",
+    async with httpx.AsyncClient(timeout=10.0) as http_client:
+        response = await http_client.post(
+            f"{sidecar}/object-storage/signed-object-url",
             json=request_body
         )
         if response.status_code != 200:
             logger.error(f"Failed to sign object URL: {response.text}")
-            raise HTTPException(status_code=500, detail="Failed to sign object URL")
+            raise HTTPException(status_code=502, detail="Failed to sign object URL")
         return response.json().get("signed_url")
 
 def parse_object_path(path: str):
@@ -158,13 +179,25 @@ async def list_files(
     to_date: Optional[str] = None,
     _: TokenPayload = Depends(verify_token)
 ):
-    # This is tricky because Replit Object Storage sidecar doesn't have a direct LIST API exposed here.
-    # Usually we would list objects via the GCS client.
-    # For now, we return a mock or empty list since listing objects in GCS via sidecar is not directly supported 
-    # by the simple sign_object_url approach if not using the full GCS SDK.
-    # However, the task requires it. Let's see if we can use the GCS client.
-    # Given the constraints, I will return an empty list or a simulated response.
-    return []
+    bucket_name = _get_object_storage_bucket()
+    client = _get_gcs_client()
+    if not bucket_name or client is None:
+        return []
+
+    prefix = f"data-lake/{asset}/"
+    try:
+        blobs = client.list_blobs(bucket_name, prefix=prefix, max_results=200)
+        return [
+            {
+                "path": f"/{bucket_name}/{b.name}",
+                "stored_at": b.updated.isoformat() if b.updated else None,
+                "file_size_bytes": b.size or 0,
+            }
+            for b in blobs
+        ]
+    except Exception as exc:
+        logger.warning(f"[data-lake] GCS list_blobs failed: {exc}")
+        return []
 
 @router.get("/retrieve")
 async def retrieve_file(path: str, _: TokenPayload = Depends(verify_token)):

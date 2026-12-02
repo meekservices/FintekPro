@@ -19,6 +19,7 @@
  * - FintekPro GCR v1.0 + FASP-AI v3.1
  */
 
+import { createHash, randomUUID } from "crypto";
 import { logger } from "../logger";
 import { upstoxAdapter } from "./mpal/adapters/upstoxAdapter";
 
@@ -191,7 +192,7 @@ export class MultiAssetCustodyOrchestrator {
    * Enforces SEBI universal NAV cut-off times and mandatory 2FA OTP for redemptions
    */
   async routeMutualFundOrder(request: RouteMfOrderRequest): Promise<RouteMfOrderResponse> {
-    const orderId = `MF-ORD-${Date.now()}`;
+    const orderId = `MF-ORD-${Date.now()}-${randomUUID().slice(0, 6)}`;
     logger.info(`[CustodyOrchestrator] Routing MF order ${orderId} for ${request.fundName} (₹${request.amount})`, {
       userId: request.userId,
       amount: request.amount,
@@ -271,7 +272,7 @@ export class MultiAssetCustodyOrchestrator {
    * Enforces SEBI Regulation 23(2) ₹50 Lakh minimum floor
    */
   async routePmsOrder(request: RoutePmsOrderRequest): Promise<RoutePmsOrderResponse> {
-    const orderId = `PMS-ORD-${Date.now()}`;
+    const orderId = `PMS-ORD-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const minPmsFloor = 50_00_000;
 
     if (request.investmentAmount < minPmsFloor) {
@@ -319,7 +320,7 @@ export class MultiAssetCustodyOrchestrator {
    * Enforces SEBI Regulation 10(c) ₹1 Crore statutory commitment floor
    */
   async routeAifOrder(request: RouteAifOrderRequest): Promise<RouteAifOrderResponse> {
-    const orderId = `AIF-ORD-${Date.now()}`;
+    const orderId = `AIF-ORD-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const standardMinCommitment = request.aifCategory === "ANGEL_FUND" ? 25_00_000 : 1_00_00_000;
 
     // 1. Validate Accredited Investor Certificate Expiry (if claiming lower commitment)
@@ -398,6 +399,9 @@ export class MultiAssetCustodyOrchestrator {
    */
   calculateCustodyAndExecutionEconomics(input: CustodyEconomicsInput): CustodyEconomicsComparison {
     const { aum, product } = input;
+    if (!Number.isFinite(aum) || aum <= 0) {
+      throw new Error("AUM must be a positive finite number");
+    }
     const trades = input.annualTrades ?? 120; // Default 10 trades/month
 
     // 1. Upstox Direct Model
@@ -472,16 +476,39 @@ export class MultiAssetCustodyOrchestrator {
     userId: string;
     remitterAccountNumber: string;
     remitterIfsc: string;
-    whitelistedAccounts: { accountNumberMasked: string; ifscCode: string; isVerified: boolean }[];
+    whitelistedAccounts: {
+      accountNumberMasked: string;
+      accountNumber?: string;
+      accountNumberHash?: string;
+      ifscCode: string;
+      isVerified: boolean;
+    }[];
   }): Promise<{ isWhitelisted: boolean; reason?: string }> {
     const { remitterAccountNumber, remitterIfsc, whitelistedAccounts } = params;
-    const cleanRemitterAcct = remitterAccountNumber.trim();
+    const cleanRemitterAcct = remitterAccountNumber.trim().replace(/\s+/g, "");
     const cleanIfsc = remitterIfsc.trim().toUpperCase();
+
+    if (cleanRemitterAcct.length < 6 || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      return {
+        isWhitelisted: false,
+        reason: "PMLA Third-Party Payment Breach: Invalid remitter account length or IFSC format.",
+      };
+    }
+
+    const remitterHash = createHash("sha256").update(cleanRemitterAcct).digest("hex");
+    const last4 = cleanRemitterAcct.slice(-4);
 
     const match = whitelistedAccounts.find((acc) => {
       if (!acc.isVerified) return false;
-      const last4 = cleanRemitterAcct.slice(-4);
-      return acc.accountNumberMasked.endsWith(last4) && acc.ifscCode.toUpperCase() === cleanIfsc;
+      if (acc.ifscCode.trim().toUpperCase() !== cleanIfsc) return false;
+      if (acc.accountNumberHash) {
+        return acc.accountNumberHash === remitterHash;
+      }
+      if (acc.accountNumber) {
+        return acc.accountNumber.trim().replace(/\s+/g, "") === cleanRemitterAcct;
+      }
+      const masked = acc.accountNumberMasked.trim();
+      return masked.length >= 6 && masked.endsWith(last4);
     });
 
     if (!match) {

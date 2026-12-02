@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { db } from "../db";
 import {
 	mutualFunds,
@@ -32,9 +33,11 @@ interface RelativeMetrics {
 	trackingError: number | null;
 }
 
-const RISK_FREE_RATE = 0.06;
-const MIN_DATA_POINTS = 252;
-const TRADING_DAYS_PER_YEAR = 252;
+import { DEFAULT_INDIA_10Y_GSEC_YIELD, NSE_TRADING_DAYS_PER_YEAR } from "../config/market-assumptions";
+
+const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD;
+const MIN_DATA_POINTS = NSE_TRADING_DAYS_PER_YEAR;
+const TRADING_DAYS_PER_YEAR = NSE_TRADING_DAYS_PER_YEAR;
 const MIN_BENCHMARK_CONFIDENCE = 0.7;
 
 class MfRelativeMetricsEngine {

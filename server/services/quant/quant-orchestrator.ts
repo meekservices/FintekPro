@@ -628,40 +628,45 @@ class QuantOrchestrator {
 
 		if (!py || py.error || !py.predictions) return null;
 
-		const predictions = (py.predictions as any[]).map((p) => ({
-			category: p.category,
-			breachProbability: p.breachProbability,
-			predictedDrift: p.driftVelocity ?? 0,
-			predictedDriftDirection: (p.breachProbability > 0.5
-				? "OVERWEIGHT"
-				: "STABLE") as "OVERWEIGHT" | "UNDERWEIGHT" | "STABLE",
-			timeToBreachDays: p.daysToBreachMean ?? null,
-			confidence: p.rSquared ?? 0.5,
-			// Type cast: Python model provides predictions without full DriftFeatures internals;
-			// features here serve as explainability metadata only, not for downstream ML scoring.
-			features: {
-				category: p.category ?? "",
-				currentWeight: p.currentWeight ?? 0,
-				targetWeight: p.targetWeight ?? 0,
-				currentDrift: p.currentDrift ?? 0,
-				historicalDriftMean: p.historicalDriftMean ?? 0,
-				historicalDriftStd: p.historicalDriftStd ?? 0,
-				driftVelocity: p.driftVelocity ?? 0,
-				driftAcceleration: p.driftAcceleration ?? 0,
-				categoryVolatility: p.categoryVolatility ?? 12,
-				daysSinceLastRebalance: p.daysSinceLastRebalance ?? 0,
-				marketRegime: (p.marketRegime ?? "NORMAL") as "LOW_VOL" | "NORMAL" | "HIGH_VOL" | "CRISIS",
-			},
-			triggerPreemptive: p.breachProbability >= policyTrigger,
-		}));
+		const predictions = (py.predictions as any[]).map((p) => {
+			const signedDrift = (p.currentDrift ?? 0) + (p.driftVelocity ?? 0);
+			const direction: "OVERWEIGHT" | "UNDERWEIGHT" | "STABLE" =
+				p.breachProbability > 0.5
+					? signedDrift < 0
+						? "UNDERWEIGHT"
+						: "OVERWEIGHT"
+					: "STABLE";
+			return {
+				category: p.category,
+				breachProbability: p.breachProbability,
+				predictedDrift: p.driftVelocity ?? 0,
+				predictedDriftDirection: direction,
+				timeToBreachDays: p.daysToBreachMean ?? null,
+				confidence: p.rSquared ?? 0.5,
+				features: {
+					category: p.category ?? "",
+					currentWeight: p.currentWeight ?? 0,
+					targetWeight: p.targetWeight ?? 0,
+					currentDrift: p.currentDrift ?? 0,
+					historicalDriftMean: p.historicalDriftMean ?? 0,
+					historicalDriftStd: p.historicalDriftStd ?? 0,
+					driftVelocity: p.driftVelocity ?? 0,
+					driftAcceleration: p.driftAcceleration ?? 0,
+					categoryVolatility: p.categoryVolatility ?? 12,
+					daysSinceLastRebalance: p.daysSinceLastRebalance ?? 0,
+					marketRegime: (p.marketRegime ?? "NORMAL") as "LOW_VOL" | "NORMAL" | "HIGH_VOL" | "CRISIS",
+				},
+				triggerPreemptive: p.breachProbability >= policyTrigger,
+			};
+		});
 
 		const highRisk = predictions
 			.filter((p) => p.triggerPreemptive)
 			.map((p) => p.category);
+		// Union breach probability: 1 - Π(1 - p_i)
 		const portfolioBreachProb =
 			predictions.length > 0
-				? predictions.reduce((s, p) => s + p.breachProbability, 0) /
-					predictions.length
+				? 1 - predictions.reduce((prod, p) => prod * (1 - Math.min(1, Math.max(0, p.breachProbability))), 1)
 				: 0;
 
 		return {
@@ -678,21 +683,23 @@ class QuantOrchestrator {
 		categories: string[],
 	): Record<string, number> {
 		const allocations: Record<string, number> = {};
+		const remainders: Array<{ cat: string; frac: number }> = [];
 		let total = 0;
 
 		for (const cat of categories) {
-			const pct = Math.round((weights[cat] || 0) * 100);
-			allocations[cat] = pct;
-			total += pct;
+			const exact = Math.max(0, (weights[cat] || 0) * 100);
+			const floored = Math.floor(exact);
+			allocations[cat] = floored;
+			total += floored;
+			remainders.push({ cat, frac: exact - floored });
 		}
 
-		if (total !== 100 && total > 0) {
-			const maxCat = Object.entries(allocations).sort(
-				([, a], [, b]) => b - a,
-			)[0];
-			if (maxCat) {
-				allocations[maxCat[0]] += 100 - total;
-			}
+		// Hamilton (largest-remainder) integer apportionment so delta distributes ±1% fairly without breaching position caps
+		let diff = 100 - total;
+		remainders.sort((a, b) => b.frac - a.frac);
+		for (let i = 0; i < remainders.length && diff > 0; i++) {
+			allocations[remainders[i].cat] += 1;
+			diff -= 1;
 		}
 
 		return allocations;
@@ -787,11 +794,13 @@ class QuantOrchestrator {
 			return false;
 		}
 		try {
+			const dummyReturns = (mean: number, vol: number) =>
+				Array.from({ length: 25 }, (_, i) => mean + (i % 2 === 0 ? vol : -vol) * 0.5);
 			const dummyAssets = [
-				{ category: "LARGE_CAP", expectedReturn: 0.12, volatility: 0.15 },
-				{ category: "MID_CAP", expectedReturn: 0.15, volatility: 0.18 },
-				{ category: "DEBT", expectedReturn: 0.07, volatility: 0.04 },
-				{ category: "GOLD", expectedReturn: 0.09, volatility: 0.11 },
+				{ category: "LARGE_CAP", returns: dummyReturns(0.0005, 0.012), currentWeight: 0.4 },
+				{ category: "MID_CAP", returns: dummyReturns(0.0006, 0.015), currentWeight: 0.2 },
+				{ category: "DEBT", returns: dummyReturns(0.0003, 0.003), currentWeight: 0.3 },
+				{ category: "GOLD", returns: dummyReturns(0.00035, 0.008), currentWeight: 0.1 },
 			];
 			const res = await callPython<any>("/api/quant/mvo", "POST", {
 				assets: dummyAssets,

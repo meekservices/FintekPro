@@ -40,25 +40,36 @@ export class KycOrchestrator {
 		}
 	}
 
+	private maskPan(pan?: string | null): string | null {
+		if (!pan || pan.length < 10) return pan ? "**********" : null;
+		return `${pan.slice(0, 5)}****${pan.slice(-1)}`;
+	}
+
+	private maskAadhaar(aadhaar?: string | null): string | null {
+		if (!aadhaar) return null;
+		const digits = aadhaar.replace(/\D/g, "");
+		return digits.length >= 4 ? `********${digits.slice(-4)}` : "************";
+	}
+
 	private mapToIiflSchema(user: any, profile: any) {
-		// Skeleton mapping for IIFL (Indian Market)
+		// Masked PMLA-compliant prefill mapping for IIFL (Indian Market)
 		return {
 			client_name: `${profile.firstName} ${profile.lastName}`,
-			pan_number: profile.panNumber,
-			aadhaar_number: profile.aadhaarNumber, // FintekPro internal field
+			pan_masked: this.maskPan(profile.panNumber),
+			aadhaar_masked: this.maskAadhaar(profile.aadhaarNumber),
 			resident_status: "RESIDENT_INDIAN",
 			segment_activation: ["EQUITY", "DERIVATIVES", "CURRENCY"],
 		};
 	}
 
 	private mapToIciciSchema(user: any, profile: any) {
-		// Skeleton mapping for ICICI Direct
+		// Masked PMLA-compliant prefill mapping for ICICI Direct
 		return {
 			name: profile.firstName,
 			middle_name: profile.middleName || "",
 			last_name: profile.lastName,
 			dob: profile.dateOfBirth,
-			pan: profile.panNumber,
+			pan_masked: this.maskPan(profile.panNumber),
 			email: user.email,
 		};
 	}

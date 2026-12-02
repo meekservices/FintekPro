@@ -407,10 +407,13 @@ class InProcessMarketSnapshotStore {
 			base.dataMode = "EOD_SETTLED";
 		}
 
+		let liveFeedsLoaded = 0;
+
 		try {
 			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");
 			const gpe = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot(region, false);
 			if (gpe) {
+				liveFeedsLoaded++;
 				if (gpe.dataMode) base.dataMode = gpe.dataMode;
 				if (gpe.settledAsOfDate) base.settledAsOfDate = gpe.settledAsOfDate;
 				if (gpe.currencies?.usdInr) {
@@ -472,9 +475,12 @@ class InProcessMarketSnapshotStore {
 					usdInrSpot: base.forex.usdInr,
 					rbiRepoRate: 6.50,
 				});
+				if (base.cdsIrdPulse) liveFeedsLoaded++;
 			} catch {
 				/* non-fatal */
 			}
+		} else if (base.cdsIrdPulse) {
+			liveFeedsLoaded++;
 		}
 
 		// 3. Try Commodity Market Service for authoritative live MCX / COMEX quotes
@@ -482,6 +488,7 @@ class InProcessMarketSnapshotStore {
 			const { commodityMarketService } = await import("./commodity-market-service");
 			const commRes = await commodityMarketService.getCommodityBenchmarks();
 			if (commRes.success && commRes.data?.commodities) {
+				liveFeedsLoaded++;
 				const gold = commRes.data.commodities.find((c) => c.id === "GOLD");
 				const silver = commRes.data.commodities.find((c) => c.id === "SILVER");
 				const crude = commRes.data.commodities.find((c) => c.id === "CRUDE_OIL");
@@ -520,6 +527,7 @@ class InProcessMarketSnapshotStore {
 			const multiSnap = await multiExchangeMarketService.getMultiExchangeSnapshot();
 			if (multiSnap?.success && multiSnap.data) {
 				base.multiExchange = multiSnap.data;
+				liveFeedsLoaded++;
 			}
 		} catch {
 			/* non-fatal */
@@ -543,16 +551,18 @@ class InProcessMarketSnapshotStore {
 		}
 
 		// 5. Operational Telemetry Bus Reporting
+		const totalExpectedFeeds = 4;
+		const dynamicQualityScore = Math.max(50, Math.min(100, Math.round(52 + (liveFeedsLoaded / totalExpectedFeeds) * 48)));
 		telemetryBus.report({
 			engineId: "market-brief-engine",
 			engineName: "Daily Market Brief Engine",
 			category: "AI Orchestration",
 			reportedAt: new Date().toISOString(),
 			latencyMs: Date.now() - t0,
-			qualityScore: 98,
+			qualityScore: dynamicQualityScore,
 			itemsProcessed: 1,
-			errorCount: 0,
-			meta: { region, timestamp: base.timestamp },
+			errorCount: liveFeedsLoaded === 0 ? 1 : 0,
+			meta: { region, timestamp: base.timestamp, liveFeedsLoaded, totalExpectedFeeds },
 		});
 
 		return base;

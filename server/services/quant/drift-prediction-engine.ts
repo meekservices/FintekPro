@@ -41,6 +41,7 @@ export interface DriftPredictionConfig {
 	lookbackDays: number;
 	emaAlpha: number;
 	volatilityMultiplier: number;
+	predictionHorizonDays?: number;
 }
 
 const DEFAULT_CONFIG: DriftPredictionConfig = {
@@ -292,9 +293,6 @@ class DriftPredictionEngine {
 		const acceleration = features.driftAcceleration;
 
 		const momentum = velocity + 0.5 * acceleration;
-		const volAdjustment =
-			features.categoryVolatility * config.volatilityMultiplier;
-
 		const regimeMultiplier =
 			features.marketRegime === "CRISIS"
 				? 2.0
@@ -304,12 +302,11 @@ class DriftPredictionEngine {
 						? 1.0
 						: 0.7;
 
-		const predicted = currentDrift + momentum * regimeMultiplier * 5;
-
+		// Horizon projection (days) smoothed by emaAlpha against historical mean
+		const rawProjected = currentDrift + momentum * regimeMultiplier * 5;
+		const smoothed = alpha * rawProjected + (1 - alpha) * (features.historicalDriftMean || currentDrift);
 		const timeFactor = Math.min(features.daysSinceLastRebalance / 30, 3);
-		const timeAdjusted = predicted + currentDrift * 0.01 * timeFactor;
-
-		return timeAdjusted;
+		return smoothed + currentDrift * 0.01 * timeFactor;
 	}
 
 	private computeBreachProbability(
@@ -318,59 +315,42 @@ class DriftPredictionEngine {
 		toleranceBandPct: number,
 		config: DriftPredictionConfig,
 	): number {
-		// If current drift has already reached or breached the tolerance band, probability is 1.0
 		if (Math.abs(features.currentDrift) >= toleranceBandPct) {
 			return 1.0;
 		}
 
-		// Remaining distance to band
-		const minDistance = toleranceBandPct - Math.abs(features.currentDrift);
-		if (minDistance <= 0) return 1.0;
-
-		const driftStd = Math.max(
-			features.historicalDriftStd,
-			features.categoryVolatility * 5,
+		// Consistent percentage-point std: convert annual decimal vol (e.g. 0.20) to 30d % drift vol
+		const dailyVolPct = (features.categoryVolatility <= 1 ? features.categoryVolatility * 100 : features.categoryVolatility) / Math.sqrt(252);
+		const horizonDays = Math.max(1, config.predictionHorizonDays || 30);
+		const horizonDriftStd = Math.max(
+			0.1,
+			features.historicalDriftStd || 0,
+			dailyVolPct * Math.sqrt(horizonDays) * 0.5,
 		);
 
-		if (driftStd === 0) return 0.0;
-
-		const zScore = minDistance / driftStd;
-
-		const baseProbability = 1 - this.normalCDF(zScore);
-
-		const velocityFactor = Math.abs(features.driftVelocity) > 0.5 ? 1.3 : 1.0;
-		const regimeFactor =
-			features.marketRegime === "CRISIS"
-				? 1.5
-				: features.marketRegime === "HIGH_VOL"
-					? 1.2
-					: 1.0;
-		const timeFactor =
-			1 + Math.min(features.daysSinceLastRebalance / 90, 1) * 0.3;
-
-		const adjustedProbability = Math.min(
-			baseProbability * velocityFactor * regimeFactor * timeFactor,
-			1.0,
-		);
-
-		if (Math.abs(predictedDrift) > toleranceBandPct) {
-			return Math.max(adjustedProbability, 0.8);
-		}
-
-		return adjustedProbability;
+		const meanDrift = predictedDrift;
+		// Two-sided normal exceedance probability: P(D > +B) + P(D < -B)
+		const pUpper = 1 - this.normalCDF((toleranceBandPct - meanDrift) / horizonDriftStd);
+		const pLower = this.normalCDF((-toleranceBandPct - meanDrift) / horizonDriftStd);
+		return Math.min(1.0, Math.max(0.0, pUpper + pLower));
 	}
 
 	private estimateTimeToBreachDays(
 		features: DriftFeatures,
 		toleranceBandPct: number,
 	): number | null {
-		const distanceToBreach = toleranceBandPct - Math.abs(features.currentDrift);
-		if (distanceToBreach <= 0) return 0;
+		const current = features.currentDrift;
+		if (Math.abs(current) >= toleranceBandPct) return 0;
 
-		const driftRate = Math.abs(features.driftVelocity);
-		if (driftRate < 0.001) return null;
+		const v = features.driftVelocity;
+		if (Math.abs(v) < 0.001) return null;
 
-		return Math.round(distanceToBreach / driftRate);
+		// Only estimate time to breach when velocity moves TOWARD the nearer/active band
+		const targetBoundary = v > 0 ? toleranceBandPct : -toleranceBandPct;
+		const signedDistance = targetBoundary - current;
+		if (signedDistance / v <= 0) return null;
+
+		return Math.round(signedDistance / v);
 	}
 
 	private computeConfidence(features: DriftFeatures): number {

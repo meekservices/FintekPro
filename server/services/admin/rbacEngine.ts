@@ -3,7 +3,17 @@ import { db } from "../../db";
 import { users } from "@shared/schema";
 import { eq } from "drizzle-orm";
 
-export type Role = "USER" | "AGENT" | "ADMIN";
+export type Role =
+	| "USER"
+	| "CLIENT"
+	| "AGENT"
+	| "SUB_AGENT"
+	| "PARTNER"
+	| "CA"
+	| "RIA"
+	| "COMPLIANCE_OFFICER"
+	| "ADMIN"
+	| "SUPERADMIN";
 
 export enum Action {
 	VIEW_PORTFOLIO = "VIEW_PORTFOLIO",
@@ -15,11 +25,23 @@ export enum Action {
 }
 
 export class RbacEngine {
-	// Define base policies
+	// Define base policies with Maker-Checker separation (SEBI/RBI governance)
 	private policies: Record<Role, Action[]> = {
 		USER: [Action.VIEW_PORTFOLIO, Action.EXECUTE_TRADE],
+		CLIENT: [Action.VIEW_PORTFOLIO, Action.EXECUTE_TRADE],
 		AGENT: [Action.VIEW_PORTFOLIO, Action.VIEW_COMMISSION],
+		SUB_AGENT: [Action.VIEW_PORTFOLIO, Action.VIEW_COMMISSION],
+		PARTNER: [Action.VIEW_PORTFOLIO, Action.VIEW_COMMISSION, Action.MANAGE_AGENTS],
+		CA: [Action.VIEW_PORTFOLIO, Action.VIEW_COMMISSION],
+		RIA: [Action.VIEW_PORTFOLIO],
+		COMPLIANCE_OFFICER: [Action.VIEW_PORTFOLIO, Action.APPROVE_KYC, Action.OVERRIDE_RISK],
 		ADMIN: [
+			Action.VIEW_PORTFOLIO,
+			Action.APPROVE_KYC,
+			Action.MANAGE_AGENTS,
+			Action.VIEW_COMMISSION,
+		],
+		SUPERADMIN: [
 			Action.VIEW_PORTFOLIO,
 			Action.EXECUTE_TRADE,
 			Action.APPROVE_KYC,
@@ -45,17 +67,27 @@ export class RbacEngine {
 				return false;
 			}
 
-			// If user has a role column, use it. For now, we simulate role from user data.
-			// Default to USER if no role specified.
-			const role: Role = (user.role as Role) || "USER";
-
-			const allowedActions = this.policies[role];
+			// Normalize DB lowercase role strings (e.g. "admin", "partner") to uppercase policy keys
+			const normalizedRole = (user.role ? String(user.role).trim().toUpperCase() : "USER") as Role;
+			const allowedActions = this.policies[normalizedRole];
+			if (!allowedActions) {
+				logger.warn(`[RBAC] Unknown role "${user.role}" for user ${userId} — denying ${action}`);
+				return false;
+			}
 			const hasPermission = allowedActions.includes(action);
 
 			if (!hasPermission) {
 				logger.warn(
-					`[RBAC] Access denied: User ${userId} (${role}) attempted ${action}`,
+					`[RBAC] Access denied: User ${userId} (${normalizedRole}) attempted ${action}`,
 				);
+			} else if (action === Action.OVERRIDE_RISK || action === Action.APPROVE_KYC) {
+				logger.info("[RBAC] Privileged compliance check granted", {
+					event: "RBAC_PRIVILEGED_CHECK",
+					user_id: userId,
+					role: normalizedRole,
+					action,
+					status: "granted",
+				});
 			}
 
 			return hasPermission;

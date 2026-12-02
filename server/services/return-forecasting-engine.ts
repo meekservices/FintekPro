@@ -531,26 +531,33 @@ export class ReturnForecastingEngine {
 
 			let confidenceBand: { p10: number; p50: number; p90: number } | undefined;
 
-			// Priority 1: Python sidecar — real Monte Carlo p10/p50/p90
+			// Priority 1: Python sidecar — real 5000-path Monte Carlo p10/p50/p90 via return-forecast
 			try {
-				const sipPayload = {
-					initial_amount: asset.currentValue ?? 0,
-					monthly_sip: (asset as any).monthlyInvestment ?? 0,
-					expected_return_pct: expectedReturn,
-					years,
-					step_up_pct: 0,
-				};
 				const pyResult = await callPython<any>(
-					"/api/forecasting/sip-simulate",
+					"/api/forecasting/return-forecast",
 					"POST",
-					sipPayload,
+					{
+						assetType: asset.assetType || "mutual_fund",
+						currentValue: asset.currentValue ?? 0,
+						purchaseValue: (asset as any).purchaseValue ?? asset.currentValue ?? 0,
+						annualReturn: expectedReturn,
+						annualVolatility: volatility,
+						horizons: [years],
+						simulations: 5000,
+					},
 				);
-				if (pyResult && pyResult.corpus_p50 != null && !pyResult.error) {
-					confidenceBand = {
-						p10: Math.round(pyResult.corpus_p10 ?? lowValue),
-						p50: Math.round(pyResult.corpus_p50),
-						p90: Math.round(pyResult.corpus_p90 ?? highValue),
-					};
+				const fp = Array.isArray(pyResult?.forwardProjections)
+					? pyResult.forwardProjections[0]
+					: null;
+				if (fp && !pyResult.error) {
+					const p50 = fp.p50 ?? fp.monteCarloMean ?? fp.expectedValue;
+					if (p50 != null) {
+						confidenceBand = {
+							p10: Math.round(fp.p10 ?? fp.p5 ?? lowValue),
+							p50: Math.round(p50),
+							p90: Math.round(fp.p90 ?? fp.p95 ?? highValue),
+						};
+					}
 				}
 			} catch {
 				// sidecar unavailable — fall through to TS Monte Carlo

@@ -593,13 +593,13 @@ class EngineLearningOrchestrator {
       const category = s?.category ?? def?.category ?? "Background Services";
       const hasLiveReports = Boolean(s && s.reportCount > 0);
 
-      const health: EngineHealthStatus["health"] = hasLiveReports ? s!.health : "healthy";
-      const qualityScore = hasLiveReports ? s!.avgQualityScore : 90;
+      const health: EngineHealthStatus["health"] = hasLiveReports ? s!.health : "unknown";
+      const qualityScore = hasLiveReports ? s!.avgQualityScore : 0;
       const reportCount = hasLiveReports ? s!.reportCount : 0;
       const lastReportedAt = hasLiveReports ? s!.lastReportedAt : null;
 
       let learningStatus: EngineLearningHealth["learningStatus"] = "optimal";
-      if (health === "degraded") {
+      if (!hasLiveReports || health === "degraded") {
         learningStatus = "calibrating";
       } else if (health === "critical") {
         learningStatus = "drift_detected";

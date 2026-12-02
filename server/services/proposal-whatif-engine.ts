@@ -280,15 +280,23 @@ export class WhatIfSimulatorEngine {
 				},
 			);
 
-			if (pyResult?.summary && pyResult?.snapshots?.length) {
+			const snapshots = pyResult?.monthlySnapshots ?? pyResult?.snapshots;
+			if (pyResult?.summary && Array.isArray(snapshots) && snapshots.length) {
 				const snapAt = (months: number): number => {
-					const snap = pyResult.snapshots.find((s: any) => s.month >= months);
+					const snap = snapshots.find((s: any) => s.month >= months);
 					return snap ? Math.round(snap.corpus) : 0;
 				};
 				const finalCorpus = Math.round(
 					pyResult.summary.finalCorpus ?? totalAmount,
 				);
-				const xirr = pyResult.summary.xirr ?? annualReturn / 100;
+				// Python returns xirr in percent (e.g. 12.0); normalize to decimal
+				const rawXirr = pyResult.summary.xirr;
+				const xirr =
+					rawXirr != null
+						? Number(rawXirr) > 1
+							? Number(rawXirr) / 100
+							: Number(rawXirr)
+						: annualReturn / 100;
 				return {
 					scenarioName,
 					projectedValue1Y:

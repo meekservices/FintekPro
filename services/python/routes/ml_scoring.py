@@ -21,10 +21,11 @@ from database import db_conn
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import KFold, cross_val_score
+from sklearn.model_selection import TimeSeriesSplit, KFold, cross_val_score
 from sklearn.metrics import r2_score, mean_squared_error
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 import time
 import json
 from typing import List, Optional
@@ -106,9 +107,33 @@ async def train_model_internal(
         if not available_features:
             return {"error": "No usable features found in training data"}
 
-        y = df["_target"].values
-        X_scaled, scaler, means = _impute_and_scale(df, available_features)
+        # Sort chronologically ascending for zero-leakage TimeSeriesSplit CV
+        df_sorted = df.iloc[::-1].reset_index(drop=True)
+        X_raw = df_sorted[available_features].apply(pd.to_numeric, errors="coerce").values
+        y = df_sorted["_target"].values
 
+        base_gbr = GradientBoostingRegressor(
+            n_estimators=n_estimators,
+            max_depth=max_depth,
+            learning_rate=learning_rate,
+            subsample=0.8,
+            random_state=42,
+            validation_fraction=0.1,
+            n_iter_no_change=20,
+            tol=1e-4,
+        )
+        cv_pipeline = make_pipeline(
+            SimpleImputer(strategy="mean"),
+            StandardScaler(),
+            base_gbr,
+        )
+
+        n_splits = max(2, min(n_folds, len(records) // 5))
+        tscv = TimeSeriesSplit(n_splits=n_splits)
+        cv_r2   = cross_val_score(cv_pipeline, X_raw, y, cv=tscv, scoring="r2")
+        cv_rmse = np.sqrt(-cross_val_score(cv_pipeline, X_raw, y, cv=tscv, scoring="neg_mean_squared_error"))
+
+        X_scaled, scaler, means = _impute_and_scale(df_sorted, available_features)
         model = GradientBoostingRegressor(
             n_estimators=n_estimators,
             max_depth=max_depth,
@@ -119,11 +144,6 @@ async def train_model_internal(
             n_iter_no_change=20,
             tol=1e-4,
         )
-
-        kf = KFold(n_splits=min(n_folds, len(records) // 5), shuffle=True, random_state=42)
-        cv_r2   = cross_val_score(model, X_scaled, y, cv=kf, scoring="r2")
-        cv_rmse = np.sqrt(-cross_val_score(model, X_scaled, y, cv=kf, scoring="neg_mean_squared_error"))
-
         model.fit(X_scaled, y)
 
         y_pred           = model.predict(X_scaled)
@@ -199,18 +219,20 @@ def _feature_contributions(model: GradientBoostingRegressor,
                             feature_cols: List[str],
                             means: dict) -> dict:
     """
-    Approximate SHAP-like contribution: iterate through feature importances
-    and multiply by signed deviation from mean (scaled). Quick but not exact SHAP.
+    Mean-ablation contribution on z-score standardized space matching model.fit(X_scaled).
     """
-    x_filled = {f: float(x_raw.get(f, means.get(f, 0)) or means.get(f, 0)) for f in feature_cols}
+    x_filled = {}
+    for f in feature_cols:
+        val = pd.to_numeric(x_raw.get(f, np.nan), errors="coerce")
+        x_filled[f] = float(means.get(f, 0.0) if np.isnan(val) else val)
     x_arr = np.array([x_filled[f] for f in feature_cols]).reshape(1, -1)
-    x_scaled = scaler.transform(x_arr)[0]
+    x_scaled = scaler.transform(x_arr)
 
-    base_pred = float(model.predict(x_arr)[0])
+    base_pred = float(model.predict(x_scaled)[0])
     contributions = {}
     for i, feat in enumerate(feature_cols):
-        x_mod = x_arr.copy()
-        x_mod[0, i] = scaler.mean_[i]
+        x_mod = x_scaled.copy()
+        x_mod[0, i] = 0.0  # z-score = 0 corresponds to training sample mean
         ablated = float(model.predict(x_mod)[0])
         contributions[feat] = round(base_pred - ablated, 6)
 
@@ -283,6 +305,13 @@ async def score_assets(
                 "assetClass": asset_class,
             }
 
+        is_stale = _is_stale(key)
+        if is_stale:
+            trained = await train_model_internal(asset_class=asset_class)
+            if "error" in trained and key not in MODEL_CACHE:
+                return {"error": f"Model cache stale and retrain failed: {trained['error']}", "assetClass": asset_class}
+            is_stale = _is_stale(key)
+
         entry = MODEL_CACHE[key]
         model = entry["model"]
         scaler = entry["scaler"]
@@ -322,6 +351,7 @@ async def score_assets(
             "assetClass": asset_class,
             "scored": len(results),
             "regime": regime,
+            "stale": is_stale,
             "modelVersion": "py-sklearn-v1",
             "cachedModelR2": entry["metadata"].get("cvR2Mean"),
             "results": results,
@@ -398,21 +428,22 @@ async def cross_validate(
             except Exception:
                 continue
 
-        df = pd.DataFrame(records)
-        available_features = [f for f in FEATURE_KEYS if f in df.columns and df[f].notna().sum() > 5]
-        y = df["_target"].values
-        X_scaled, _, _ = _impute_and_scale(df, available_features)
+        df_sorted = pd.DataFrame(records).iloc[::-1].reset_index(drop=True)
+        available_features = [f for f in FEATURE_KEYS if f in df_sorted.columns and df_sorted[f].notna().sum() > 5]
+        X_raw = df_sorted[available_features].apply(pd.to_numeric, errors="coerce").values
+        y = df_sorted["_target"].values
 
-        model = GradientBoostingRegressor(n_estimators=200, max_depth=4, learning_rate=0.05,
-                                          subsample=0.8, random_state=42)
-
-        kf = KFold(n_splits=min(n_folds, max(2, len(records) // 5)), shuffle=True, random_state=42)
+        tscv = TimeSeriesSplit(n_splits=min(n_folds, max(2, len(records) // 5)))
         fold_results = []
-        for fold_i, (train_idx, test_idx) in enumerate(kf.split(X_scaled)):
-            m = GradientBoostingRegressor(n_estimators=200, max_depth=4, learning_rate=0.05,
-                                          subsample=0.8, random_state=42)
-            m.fit(X_scaled[train_idx], y[train_idx])
-            y_pred = m.predict(X_scaled[test_idx])
+        for fold_i, (train_idx, test_idx) in enumerate(tscv.split(X_raw)):
+            pipe = make_pipeline(
+                SimpleImputer(strategy="mean"),
+                StandardScaler(),
+                GradientBoostingRegressor(n_estimators=200, max_depth=4, learning_rate=0.05,
+                                          subsample=0.8, random_state=42),
+            )
+            pipe.fit(X_raw[train_idx], y[train_idx])
+            y_pred = pipe.predict(X_raw[test_idx])
             fold_r2 = float(r2_score(y[test_idx], y_pred))
             fold_rmse = float(np.sqrt(mean_squared_error(y[test_idx], y_pred)))
             fold_dir = float(np.mean(np.sign(y_pred) == np.sign(y[test_idx])))

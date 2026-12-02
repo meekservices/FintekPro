@@ -1,6 +1,7 @@
 import { db } from "../../db";
 import { quantRunLog } from "@shared/schema";
 import { logger } from "../../logger";
+import { telemetryBus } from "../engine-telemetry-bus";
 import type { MVOResult } from "./mvo-engine";
 
 export interface ViewSignal {
@@ -25,6 +26,7 @@ export interface BLResult {
 	tacticalTilts: Record<string, number>;
 	categories: string[];
 	modelVersion: string;
+	calculation_timestamp?: string;
 }
 
 const DEFAULT_BL_CONFIG: BLConfig = {
@@ -84,6 +86,9 @@ class BlackLittermanEngine {
 	buildViewMatrices(
 		views: ViewSignal[],
 		categories: string[],
+		impliedReturns?: number[],
+		covMatrix?: number[][],
+		tau = 0.05,
 	): { P: number[][]; Q: number[]; Omega: number[][] } {
 		const resolvedViews: Array<{ view: ViewSignal; catIdx: number }> = [];
 		for (const v of views) {
@@ -106,10 +111,17 @@ class BlackLittermanEngine {
 		const Omega: number[][] = Array.from({ length: k }, () => Array(k).fill(0));
 
 		resolvedViews.forEach(({ view, catIdx }, vi) => {
-			P[vi][catIdx] = view.direction === "BULLISH" ? 1 : -1;
-			Q[vi] = view.magnitude * (view.direction === "BULLISH" ? 1 : -1);
-			const uncertainty = 1 / Math.max(view.confidence, 0.1);
-			Omega[vi][vi] = uncertainty * uncertainty * 0.01;
+			// P[vi][catIdx] is ALWAYS +1 for single-asset views; direction flips Q relative to equilibrium π!
+			P[vi][catIdx] = 1;
+			const eqReturn = impliedReturns?.[catIdx] ?? 0;
+			const signedTilt = Math.abs(view.magnitude) * (view.direction === "BULLISH" ? 1 : -1);
+			Q[vi] = eqReturn + signedTilt;
+
+			// He & Litterman (1999) / Idzorek uncertainty scaling proportional to asset variance P(τΣ)P^T
+			const assetVar = covMatrix?.[catIdx]?.[catIdx] ?? 0.025;
+			const conf = Math.min(1, Math.max(0.1, view.confidence));
+			const alphaScale = (1 - conf) / conf + 0.1;
+			Omega[vi][vi] = Math.max(1e-6, alphaScale * tau * assetVar);
 		});
 
 		return { P, Q, Omega };
@@ -181,7 +193,6 @@ class BlackLittermanEngine {
 
 		const posteriorReturns: number[] = new Array(n).fill(0);
 		for (let i = 0; i < n; i++) {
-			const sum = tauSigmaInvPi[i] + PtOmegaInvQ[i];
 			for (let j = 0; j < n; j++) {
 				posteriorReturns[i] +=
 					posteriorCov[i][j] * (tauSigmaInvPi[j] + PtOmegaInvQ[j]);
@@ -237,7 +248,13 @@ class BlackLittermanEngine {
 				fullConfig.riskAversion,
 			);
 
-			const { P, Q, Omega } = this.buildViewMatrices(views, categories);
+			const { P, Q, Omega } = this.buildViewMatrices(
+				views,
+				categories,
+				impliedReturns,
+				blCovMatrix,
+				fullConfig.tau,
+			);
 
 			const posteriorReturns = this.computePosteriorReturns(
 				impliedReturns,
@@ -298,6 +315,18 @@ class BlackLittermanEngine {
 				`[BL] Tactical overlay complete in ${runTimeMs}ms. Views: ${views.length}, Active tilts: ${Object.values(tacticalTilts).filter((t) => Math.abs(t) > 0.001).length}`,
 			);
 
+			const nowIso = new Date().toISOString();
+			telemetryBus.report({
+				engineId: "black-litterman-engine",
+				engineName: "Black-Litterman Tactical Overlay Engine",
+				category: "Portfolio",
+				reportedAt: nowIso,
+				latencyMs: runTimeMs,
+				qualityScore: 95,
+				itemsProcessed: categories.length,
+				errorCount: 0,
+			});
+
 			return {
 				posteriorReturns,
 				posteriorWeights: posteriorWeightsMap,
@@ -306,6 +335,7 @@ class BlackLittermanEngine {
 				tacticalTilts,
 				categories,
 				modelVersion,
+				calculation_timestamp: nowIso,
 			};
 		} catch (error: any) {
 			const runTimeMs = Date.now() - startTime;
@@ -363,7 +393,9 @@ class BlackLittermanEngine {
 		const augmented = matrix.map((row, i) => {
 			const identityRow = Array(n).fill(0);
 			identityRow[i] = 1;
-			return [...row, ...identityRow];
+			// Add Tikhonov/Ridge jitter on diagonal to stabilize near-singular matrices
+			const stabilized = row.map((v, j) => (i === j ? v + 1e-8 : v));
+			return [...stabilized, ...identityRow];
 		});
 
 		for (let col = 0; col < n; col++) {

@@ -27,6 +27,15 @@ export class CommissionWaterfallEngine {
 		transactionAmount: number;
 		sellingPartnerId: string;
 	}): Promise<{ success: boolean; ledgerEntries?: any[]; error?: string }> {
+		// Idempotency guard: prevent duplicate ledger + wallet crediting for same transactionId
+		const existingTx = await db
+			.select()
+			.from(partnerCommissionLedger)
+			.where(eq(partnerCommissionLedger.transactionId, data.transactionId));
+		if (existingTx.length > 0) {
+			return { success: true, ledgerEntries: existingTx };
+		}
+
 		// ── CA Marketplace Special Handling ─────────────────────────────────────
 		if (data.productType === "ca_consultation") {
 			return this.processCaMarketplaceCommission(data);
@@ -75,125 +84,144 @@ export class CommissionWaterfallEngine {
 		const intermediatePctEach =
 			intermediateCount > 0 ? subPartnerPct / intermediateCount : 0;
 
-		let totalAllocated = 0;
+		return await db.transaction(async (tx) => {
+			let totalAllocated = 0;
 
-		for (let i = 0; i < chainLength; i++) {
-			const partner = partnerChain[i];
-			let pct: number;
-			let waterfallLevel: string;
+			for (let i = 0; i < chainLength; i++) {
+				const partner = partnerChain[i];
+				let pct: number;
+				let waterfallLevel: string;
 
-			if (i === 0) {
-				// Seller / frontline partner (sales support)
-				pct = agentPct;
-				waterfallLevel = `L${chainLength}`;
-			} else if (i === chainLength - 1) {
-				// Root master partner at top of chain
-				pct = masterPartnerPct;
-				waterfallLevel = "L1";
-			} else {
-				// Intermediate levels — split subPartnerPct equally
-				pct = intermediatePctEach;
-				waterfallLevel = `L${chainLength - i}`;
+				if (i === 0) {
+					pct = agentPct;
+					waterfallLevel = `L${chainLength}`;
+				} else if (i === chainLength - 1) {
+					pct = masterPartnerPct;
+					waterfallLevel = "L1";
+				} else {
+					pct = intermediatePctEach;
+					waterfallLevel = `L${chainLength - i}`;
+				}
+
+				if (pct <= 0) continue;
+
+				const commissionAmount = Math.round(((totalCommission * pct) / 100) * 100) / 100;
+				totalAllocated += pct;
+
+				const kycGated =
+					partner.kyc_status !== "VERIFIED" && partner.kycStatus !== "VERIFIED";
+
+				// TDS withholding under Section 194H (2% w.e.f. Oct 1, 2024 with PAN, 20% without PAN)
+				const rawPan = partner.pan_number || partner.pan || partner.panNumber;
+				const hasPan = Boolean(rawPan && String(rawPan).trim().length === 10);
+
+				// Query YTD cumulative gross commissions and TDS already deducted for accurate threshold & catch-up
+				const fyStart = new Date().getMonth() < 3
+					? new Date(new Date().getFullYear() - 1, 3, 1)
+					: new Date(new Date().getFullYear(), 3, 1);
+				const [ytdAgg] = await tx
+					.select({
+						priorGross: sql<string>`COALESCE(SUM(CAST(${partnerCommissionLedger.commissionAmount} AS numeric)), 0)`,
+					})
+					.from(partnerCommissionLedger)
+					.where(
+						and(
+							eq(partnerCommissionLedger.partnerId, partner.id),
+							sql`${partnerCommissionLedger.createdAt} >= ${fyStart}`,
+						),
+					);
+				const priorGross = Number.parseFloat(ytdAgg?.priorGross || "0") || 0;
+				const cumulativeFyIncome = priorGross + commissionAmount;
+
+				const { calculateResidentTds } = await import("./tds-withholding-engine");
+				const tdsResult = calculateResidentTds(
+					"commission_brokerage",
+					commissionAmount,
+					cumulativeFyIncome,
+					hasPan,
+					partner.id,
+				);
+				const tdsAmount = tdsResult.tdsAmount;
+				const netPayout = Math.round((commissionAmount - tdsAmount) * 100) / 100;
+
+				const [entry] = await tx
+					.insert(partnerCommissionLedger)
+					.values({
+						partnerId: partner.id,
+						transactionId: data.transactionId,
+						orderId: data.orderId || null,
+						productType: data.productType,
+						transactionAmount: data.transactionAmount.toString(),
+						commissionAmount: commissionAmount.toFixed(2),
+						commissionRuleId: rule.id,
+						waterfallLevel,
+						status: kycGated ? "PENDING" : "ELIGIBLE",
+						kycGated,
+						metadata: {
+							pctApplied: pct,
+							ruleId: rule.id,
+							chainPosition: i,
+							chainLength,
+							dynamicAllocation: true,
+							grossCommission: commissionAmount,
+							cumulativeFyIncome,
+							tdsDeducted: tdsAmount,
+							tdsRate: tdsResult.rateApplied,
+							tdsSection: "194H",
+							netPayout,
+							hasPan,
+						},
+					})
+					.returning();
+
+				ledgerEntries.push(entry);
+
+				if (!kycGated) {
+					await this.creditWallet(partner.id, netPayout, tx);
+				}
 			}
 
-			if (pct <= 0) continue;
+			const unallocated = 100 - totalAllocated - platformPct;
+			const platformAmount =
+				(totalCommission * (platformPct + Math.max(unallocated, 0))) / 100;
 
-			const commissionAmount = Math.round(((totalCommission * pct) / 100) * 100) / 100;
-			totalAllocated += pct;
-
-			const kycGated =
-				partner.kyc_status !== "VERIFIED" && partner.kycStatus !== "VERIFIED";
-
-			// TDS withholding under Section 194H (Finance Act 2024: 5% with PAN, 20% without PAN)
-			const hasPan = Boolean((partner.pan || partner.panNumber)?.toString().trim().length === 10);
-			const { calculateResidentTds } = await import("./tds-withholding-engine");
-			const tdsResult = calculateResidentTds(
-				"commission_brokerage",
-				commissionAmount,
-				commissionAmount,
-				hasPan,
-				partner.id,
-			);
-			const tdsAmount = tdsResult.tdsAmount;
-			const netPayout = Math.round((commissionAmount - tdsAmount) * 100) / 100;
-
-			const [entry] = await db
-				.insert(partnerCommissionLedger)
-				.values({
-					partnerId: partner.id,
-					transactionId: data.transactionId,
-					orderId: data.orderId || null,
-					productType: data.productType,
-					transactionAmount: data.transactionAmount.toString(),
-					commissionAmount: commissionAmount.toFixed(2),
-					commissionRuleId: rule.id,
-					waterfallLevel,
-					status: kycGated ? "PENDING" : "ELIGIBLE",
-					kycGated,
-					metadata: {
-						pctApplied: pct,
-						ruleId: rule.id,
-						chainPosition: i,
-						chainLength,
-						dynamicAllocation: true,
-						grossCommission: commissionAmount,
-						tdsDeducted: tdsAmount,
-						tdsRate: tdsResult.rateApplied,
-						tdsSection: "194H",
-						netPayout,
-						hasPan,
-					},
-				})
-				.returning();
-
-			ledgerEntries.push(entry);
-
-			if (!kycGated) {
-				await this.creditWallet(partner.id, netPayout);
+			if (platformAmount > 0) {
+				const [platformEntry] = await tx
+					.insert(partnerCommissionLedger)
+					.values({
+						partnerId: "PLATFORM",
+						transactionId: data.transactionId,
+						orderId: data.orderId || null,
+						productType: data.productType,
+						transactionAmount: data.transactionAmount.toString(),
+						commissionAmount: platformAmount.toFixed(2),
+						commissionRuleId: rule.id,
+						waterfallLevel: "PLATFORM",
+						status: "ELIGIBLE",
+						kycGated: false,
+						metadata: {
+							pctApplied: platformPct + Math.max(unallocated, 0),
+							rollupFromMissingLevels: unallocated > 0,
+						},
+					})
+					.returning();
+				ledgerEntries.push(platformEntry);
 			}
-		}
 
-		// Any unallocated rolls to platform (handles missing levels gracefully)
-		const unallocated = 100 - totalAllocated - platformPct;
-		const platformAmount =
-			(totalCommission * (platformPct + Math.max(unallocated, 0))) / 100;
-
-		if (platformAmount > 0) {
-			const [platformEntry] = await db
-				.insert(partnerCommissionLedger)
-				.values({
-					partnerId: "PLATFORM",
-					transactionId: data.transactionId,
-					orderId: data.orderId || null,
-					productType: data.productType,
-					transactionAmount: data.transactionAmount.toString(),
-					commissionAmount: platformAmount.toFixed(2),
-					commissionRuleId: rule.id,
-					waterfallLevel: "PLATFORM",
-					status: "ELIGIBLE",
-					kycGated: false,
-					metadata: {
-						pctApplied: platformPct + Math.max(unallocated, 0),
-						rollupFromMissingLevels: unallocated > 0,
-					},
-				})
-				.returning();
-			ledgerEntries.push(platformEntry);
-		}
-
-		return { success: true, ledgerEntries };
+			return { success: true, ledgerEntries };
+		});
 	}
 
-	// Resolve the partner chain from selling partner up to root
+	// Resolve the partner chain from selling partner up to root (includes pan_number for 194H TDS)
 	async resolvePartnerChain(partnerId: string): Promise<any[]> {
 		const result = await db.execute(sql`
       WITH RECURSIVE chain AS (
         SELECT id, company_name, partner_level, hierarchy_partner_type,
-               parent_partner_id, kyc_status, hierarchy_status, 0 as depth
+               parent_partner_id, kyc_status, hierarchy_status, pan_number, 0 as depth
         FROM partners WHERE id = ${partnerId}
         UNION ALL
         SELECT p.id, p.company_name, p.partner_level, p.hierarchy_partner_type,
-               p.parent_partner_id, p.kyc_status, p.hierarchy_status, c.depth + 1
+               p.parent_partner_id, p.kyc_status, p.hierarchy_status, p.pan_number, c.depth + 1
         FROM partners p
         INNER JOIN chain c ON c.parent_partner_id = p.id
         WHERE c.depth < 10
@@ -204,16 +232,16 @@ export class CommissionWaterfallEngine {
 		return rows || [];
 	}
 
-	// Credit wallet
-	async creditWallet(partnerId: string, amount: number): Promise<void> {
-		const existing = await db
+	// Credit wallet (supports transaction executor)
+	async creditWallet(partnerId: string, amount: number, executor: any = db): Promise<void> {
+		const existing = await executor
 			.select()
 			.from(partnerWallets)
 			.where(eq(partnerWallets.partnerId, partnerId))
 			.limit(1);
 
 		if (existing.length === 0) {
-			await db.insert(partnerWallets).values({
+			await executor.insert(partnerWallets).values({
 				partnerId,
 				balance: amount.toFixed(2),
 				totalCredited: amount.toFixed(2),
@@ -221,7 +249,7 @@ export class CommissionWaterfallEngine {
 				lastTransactionAt: new Date(),
 			});
 		} else {
-			await db
+			await executor
 				.update(partnerWallets)
 				.set({
 					balance: sql`${partnerWallets.balance} + ${amount.toFixed(2)}::decimal`,
@@ -233,24 +261,15 @@ export class CommissionWaterfallEngine {
 		}
 	}
 
-	// Debit wallet (for payouts)
+	// Debit wallet atomically (prevents TOCTOU negative balance race)
 	async debitWallet(
 		partnerId: string,
 		amount: number,
 	): Promise<{ success: boolean; error?: string }> {
-		const [wallet] = await db
-			.select()
-			.from(partnerWallets)
-			.where(eq(partnerWallets.partnerId, partnerId))
-			.limit(1);
-
-		if (!wallet) return { success: false, error: "Wallet not found" };
-
-		const currentBalance = Number.parseFloat(wallet.balance?.toString() || "0");
-		if (currentBalance < amount)
-			return { success: false, error: "Insufficient balance" };
-
-		await db
+		if (!Number.isFinite(amount) || amount <= 0) {
+			return { success: false, error: "Debit amount must be > 0" };
+		}
+		const updated = await db
 			.update(partnerWallets)
 			.set({
 				balance: sql`${partnerWallets.balance} - ${amount.toFixed(2)}::decimal`,
@@ -258,8 +277,17 @@ export class CommissionWaterfallEngine {
 				lastTransactionAt: new Date(),
 				updatedAt: new Date(),
 			})
-			.where(eq(partnerWallets.partnerId, partnerId));
+			.where(
+				and(
+					eq(partnerWallets.partnerId, partnerId),
+					sql`${partnerWallets.balance} >= ${amount.toFixed(2)}::decimal`,
+				),
+			)
+			.returning();
 
+		if (updated.length === 0) {
+			return { success: false, error: "Wallet not found or insufficient balance" };
+		}
 		return { success: true };
 	}
 

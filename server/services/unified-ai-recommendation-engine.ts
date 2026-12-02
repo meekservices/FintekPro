@@ -537,10 +537,10 @@ class UnifiedAIRecommendationEngine {
 			},
 		);
 
-		// Filter to only recommended products
+		// Filter to only recommended products (include both strong_buy and buy!)
 		const recommended = ranked.filter(
 			(r) =>
-				r.analysis.recommendation === "buy" &&
+				(r.analysis.recommendation === "strong_buy" || r.analysis.recommendation === "buy") &&
 				r.analysis.suitabilityScore >= 60,
 		);
 
@@ -580,7 +580,7 @@ class UnifiedAIRecommendationEngine {
 			}
 		}
 
-		await aiGovernanceEngine.validateAndResolve({
+		const govDecision = await aiGovernanceEngine.validateAndResolve({
 			user_id: clientProfile.id || "SYSTEM",
 			query: "unified_product_recommendation",
 			ai_output: {
@@ -589,15 +589,39 @@ class UnifiedAIRecommendationEngine {
 					"No product recommendations generated.",
 				confidence_score: Math.min(1, Math.max(0, avgScore / 100 || 0.75)),
 				factors_considered: ["Product Score", "Risk Alignment", "Horizon Alignment", "Diversification"],
-				model_version: "unified-ai-recommendation-v1.0",
+				model_version: "unified-ai-recommendation-v1.1",
 			},
 			user_profile: {
 				risk_profile: mappedRisk,
 				investment_horizon: mappedHorizon,
-				kyc_status: "verified",
+				kyc_status: clientProfile.kycTier ? "verified" : "pending",
 				user_segment: "retail",
 			},
 		});
+
+		if (govDecision.decision === "BLOCK") {
+			logger.warn("[UnifiedAIRecommendationEngine] Blocked by AAGE governance", {
+				event: "UNIFIED_AI_REC_AAGE_BLOCKED",
+				user_id: clientProfile.id || "SYSTEM",
+				audit_id: govDecision.audit_id,
+			});
+			return {
+				recommendations: [],
+				summary: {
+					totalAnalyzed: filteredProducts.length,
+					recommended: 0,
+					averageScore: 0,
+					diversificationScore: 0,
+				},
+				clientSuitability: {
+					riskAlignment: 0,
+					horizonAlignment: 0,
+					kycCompliant: false,
+				},
+				generatedAt: new Date().toISOString(),
+				trackingId,
+			};
+		}
 
 		// Track the recommendation
 		await this.trackRecommendation(trackingId, clientProfile, recommended);
@@ -654,15 +678,16 @@ class UnifiedAIRecommendationEngine {
 			const result = await callPython<any>(
 				"/api/regime/detect",
 				"POST",
-				{ lookback_days: 90 },
+				{ lookbackDays: 90 },
 				undefined,
 				3000, // 3-second fast timeout
 			);
-			if (result?.regime) {
+			const regimeLabel = result?.regimeLabel ?? result?.regime;
+			if (regimeLabel) {
 				this._regimeCache = {
 					data: {
-						regime: result.regime,
-						signal_score: result.signal_score ?? 0,
+						regime: regimeLabel,
+						signal_score: result.signalScore ?? result.signal_score ?? 0,
 						confidence: result.confidence ?? 0,
 					},
 					fetchedAt: Date.now(),
@@ -723,7 +748,7 @@ class UnifiedAIRecommendationEngine {
 		const regime = await this.fetchRegimeFromPython();
 
 		if (!regime) {
-			return { ...base, modelUsed: "python_sidecar" };
+			return { ...base, modelUsed: "rule_based" };
 		}
 
 		const adj: Record<string, { ret: number; risk: number; conf: number }> = {
@@ -1073,12 +1098,18 @@ Valuation:
 		}
 
 		if (clientProfile) {
+			const safeProfile = faspAiGuardrailService.sanitizeInbound({
+				riskProfile: clientProfile.riskProfile,
+				investmentHorizon: clientProfile.investmentHorizon,
+				kycTier: clientProfile.kycTier,
+				ageBand: clientProfile.age ? (clientProfile.age < 35 ? "under_35" : clientProfile.age < 55 ? "35_55" : "55_plus") : undefined,
+			}).sanitized;
 			prompt += `
 Client Profile:
-- Risk Profile: ${clientProfile.riskProfile}
-- Investment Horizon: ${clientProfile.investmentHorizon} years
-- KYC Tier: ${clientProfile.kycTier}
-${clientProfile.age ? `- Age: ${clientProfile.age}` : ""}
+- Risk Profile: ${safeProfile.riskProfile}
+- Investment Horizon: ${safeProfile.investmentHorizon} years
+- KYC Tier: ${safeProfile.kycTier}
+${safeProfile.ageBand ? `- Age Band: ${safeProfile.ageBand}` : ""}
 `;
 		}
 

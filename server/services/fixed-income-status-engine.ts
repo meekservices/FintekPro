@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { db } from "../db";
+import { logger } from "../logger";
 import { corporateBonds, fixedIncomeStatusLog } from "@shared/schema";
 import { eq, sql, and, isNotNull, lte, gte } from "drizzle-orm";
 
@@ -297,10 +298,10 @@ export class FixedIncomeStatusEngine {
 			}
 		}
 
-		console.log(
+		logger.info(
 			`[FixedIncomeStatusEngine] Daily refresh complete: ${processed} processed, ${changed} changed`,
 		);
-		console.log(
+		logger.info(
 			`[FixedIncomeStatusEngine] Status distribution: ${sellable} SELLABLE, ${visible} VISIBLE, ${hidden} HIDDEN`,
 		);
 
@@ -339,7 +340,7 @@ export class FixedIncomeStatusEngine {
       SELECT 
         instrument_status,
         COUNT(*) as count
-      FROM bond_catalog
+      FROM corporate_bonds
       WHERE trading_status = 'active'
       GROUP BY instrument_status
     `);

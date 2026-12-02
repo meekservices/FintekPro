@@ -864,6 +864,12 @@ export class AIProposalEngine {
 		}
 
 		const diag = diagnostics[0];
+		const [riskProfile] = await db
+			.select()
+			.from(clientRiskProfiles)
+			.where(eq(clientRiskProfiles.userId, userId))
+			.orderBy(desc(clientRiskProfiles.updatedAt))
+			.limit(1);
 		const recommendations: RecommendationInput[] = [];
 
 		const snapshot = diag.portfolioSnapshot as any;
@@ -1155,38 +1161,55 @@ export class AIProposalEngine {
 		const mappedRisk =
 			riskProfile?.riskTolerance === "conservative"
 				? "low"
-				: riskProfile?.riskTolerance === "aggressive"
+				: riskProfile?.riskTolerance === "aggressive" || riskProfile?.riskTolerance === "very_aggressive"
 					? "high"
 					: "medium";
+		const horizonYears = riskProfile?.timeHorizonYears ?? 5;
+		const mappedHorizon = horizonYears <= 2 ? "short" : horizonYears >= 5 ? "long" : "medium";
+		const avgConfidence =
+			sorted.length > 0
+				? Math.min(1, Math.max(0, sorted.reduce((s, r) => s + (r.confidenceScore ?? 0.75), 0) / sorted.length))
+				: 0.75;
 
 		for (const rec of sorted) {
 			const audit = faspAiGuardrailService.auditOutbound(rec.rationale || "", {
-				userId: diagnostics?.userId || "SYSTEM",
+				userId: diag.userId || userId,
 				riskProfile: mappedRisk,
+				investmentHorizon: mappedHorizon,
 				factorsConsidered: ["Portfolio Diagnostics", "Risk Tolerance", "Asset Allocation"],
-				modelVersion: "ai-proposal-engine-v1.0",
+				confidenceScore: Math.round(avgConfidence * 100),
+				modelVersion: "ai-proposal-engine-v2.0",
 			});
 			rec.rationale = audit.scrubbedText;
 		}
 
-		await aiGovernanceEngine.validateAndResolve({
-			user_id: diagnostics?.userId || "SYSTEM",
+		const govDecision = await aiGovernanceEngine.validateAndResolve({
+			user_id: diag.userId || userId,
 			query: "portfolio_proposal_recommendations",
 			ai_output: {
 				recommendation:
 					sorted.map((r) => r.rationale).join(" | ") ||
 					"No portfolio changes recommended at this time.",
-				confidence_score: 0.85,
+				confidence_score: avgConfidence,
 				factors_considered: ["Asset Allocation", "Risk Tolerance", "Cash Deployment"],
-				model_version: "ai-proposal-engine-v1.0",
+				model_version: "ai-proposal-engine-v2.0",
 			},
 			user_profile: {
 				risk_profile: mappedRisk,
-				investment_horizon: "medium",
+				investment_horizon: mappedHorizon,
 				kyc_status: "verified",
 				user_segment: "retail",
 			},
 		});
+
+		if (govDecision.decision === "BLOCK") {
+			logger.warn("[AiProposalEngine] Recommendations blocked by AAGE governance", {
+				event: "AI_PROPOSAL_AAGE_BLOCKED",
+				user_id: diag.userId || userId,
+				audit_id: govDecision.audit_id,
+			});
+			return [];
+		}
 
 		return sorted;
 	}
@@ -1941,23 +1964,24 @@ export class AIProposalEngine {
 
 			if (isEquity) {
 				if (daysHeld > 365) {
-					taxRate = 10; // LTCG — 10% above ₹1L
+					taxRate = 12.5; // Finance (No. 2) Act 2024: 12.5% LTCG above ₹1.25L
 					taxType = "LTCG (Equity)";
-					rationaleNote = `Held ${Math.floor(daysHeld / 365)}y ${daysHeld % 365}d — qualifies for LTCG at 10% (above ₹1L exemption).`;
+					rationaleNote = `Held ${Math.floor(daysHeld / 365)}y ${daysHeld % 365}d — qualifies for LTCG at 12.5% (above ₹1.25L exemption).`;
 				} else {
-					taxRate = 15; // STCG — 15%
+					taxRate = 20; // Finance (No. 2) Act 2024: 20% STCG
 					taxType = "STCG (Equity)";
-					rationaleNote = `Held only ${daysHeld} days — STCG at 15% applies. Consider waiting for LTCG threshold (${365 - daysHeld} more days).`;
+					rationaleNote = `Held only ${daysHeld} days — STCG at 20% applies. Consider waiting for LTCG threshold (${365 - daysHeld} more days).`;
 				}
 			} else {
-				if (daysHeld > 365) {
-					taxRate = 20; // LTCG — 20% with indexation (simplified)
-					taxType = "LTCG (Debt, with indexation)";
-					rationaleNote = `Held ${Math.floor(daysHeld / 365)}y ${daysHeld % 365}d — LTCG at 20% with indexation benefit.`;
+				// Debt MFs acquired on/after Apr 1, 2023 are taxed at slab rate u/s 50AA (no indexation); bonds LTCG 12.5% (>24m)
+				if (daysHeld > 730) {
+					taxRate = 30;
+					taxType = "Deemed STCG / Slab (Debt Sec 50AA)";
+					rationaleNote = `Held ${Math.floor(daysHeld / 365)}y ${daysHeld % 365}d — specified debt mutual funds are taxed at marginal slab rate u/s 50AA (indexation abolished).`;
 				} else {
-					taxRate = 30; // STCG — added to slab income
+					taxRate = 30;
 					taxType = "STCG (Debt, slab rate)";
-					rationaleNote = `Held only ${daysHeld} days — STCG at income slab rate (~30%). Consider holding beyond 1 year for indexation benefit.`;
+					rationaleNote = `Held ${daysHeld} days — short-term debt gains are taxed at marginal income slab rate (~30%).`;
 				}
 			}
 

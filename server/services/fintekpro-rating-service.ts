@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { db } from "../db";
 import {
@@ -1131,8 +1132,9 @@ Focus on: investment suitability, key risks, and potential. Be factual and balan
 		features: Record<string, number>,
 	): Promise<{ predictedReturn: number; confidence: number } | null> {
 		try {
+			const pyAssetClass = assetClass === "mutual_fund" ? "mutual_funds" : "listed_stocks";
 			const result = await callPython<any>("/api/ml/score", "POST", {
-				assetClass,
+				assetClass: pyAssetClass,
 				assets: [{ id, ...features }],
 				regime: "sideways",
 			});

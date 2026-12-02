@@ -1501,7 +1501,7 @@ async function persistJitBatchAsync(batch: Array<{
 					symbol: item.symbol,
 					date: today,
 					dcf: item.dcfValue.toString(),
-					stockPrice: "0",
+					stockPrice: null,
 					upsidePercent: item.dcfUpside.toString(),
 					lastUpdated: new Date(),
 				})
@@ -1510,28 +1510,6 @@ async function persistJitBatchAsync(batch: Array<{
 					set: {
 						dcf: item.dcfValue.toString(),
 						upsidePercent: item.dcfUpside.toString(),
-						lastUpdated: new Date(),
-					},
-				});
-
-			await db.insert(screenerAnalystConsensus)
-				.values({
-					symbol: item.symbol,
-					consensusRating: item.analystRating,
-					avgTarget: item.avgTarget.toString(),
-					upsidePct: item.analystUpside.toString(),
-					analystCount: 8,
-					buyCount: item.analystRating.includes("Buy") ? 6 : 2,
-					holdCount: item.analystRating === "Hold" ? 4 : 2,
-					sellCount: item.analystRating.includes("Sell") ? 4 : 0,
-					lastUpdated: new Date(),
-				})
-				.onConflictDoUpdate({
-					target: screenerAnalystConsensus.symbol,
-					set: {
-						consensusRating: item.analystRating,
-						avgTarget: item.avgTarget.toString(),
-						upsidePct: item.analystUpside.toString(),
 						lastUpdated: new Date(),
 					},
 				});

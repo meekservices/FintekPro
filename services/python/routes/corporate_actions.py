@@ -197,45 +197,46 @@ async def apply_adjustments(_: TokenPayload = Depends(verify_token)):
         """)
         
         applied_count = 0
-        for ca in pending:
-            ca_id = ca['id']
-            isin = ca['isin']
-            ex_date = ca['ex_date']
-            factor = float(ca['adjustment_factor'])
-            
-            # Update golden_prices
-            # We need to log adjustments too. 
-            # First, fetch rows to be adjusted for the audit log
-            prices_to_adjust = await conn.fetch("""
-                SELECT price_date, price, open_price, high_price, low_price
-                FROM golden_prices
-                WHERE isin = $1 AND price_date < $2
-            """, isin, ex_date)
-            
-            if prices_to_adjust:
-                for p in prices_to_adjust:
-                    await conn.execute("""
-                        INSERT INTO price_adjustments (
-                            corporate_action_id, isin, price_date, original_price, adjusted_price, adjustment_factor
-                        ) VALUES ($1, $2, $3, $4, $5, $6)
-                    """, ca_id, isin, p['price_date'], p['price'], float(p['price']) * factor, factor)
-                
-                await conn.execute("""
-                    UPDATE golden_prices SET
-                        price = price * $3,
-                        open_price = open_price * $3,
-                        high_price = high_price * $3,
-                        low_price = low_price * $3
+        async with conn.transaction():
+            for ca in pending:
+                ca_id = ca['id']
+                isin = ca['isin']
+                ex_date = ca['ex_date']
+                factor = float(ca['adjustment_factor'])
+
+                if factor <= 0:
+                    continue
+
+                prices_to_adjust = await conn.fetch("""
+                    SELECT price_date, price, open_price, high_price, low_price
+                    FROM golden_prices
                     WHERE isin = $1 AND price_date < $2
-                """, isin, ex_date, factor)
-            
-            await conn.execute("""
-                UPDATE corporate_actions SET
-                    is_applied_to_golden_prices = true,
-                    applied_at = NOW()
-                WHERE id = $1
-            """, ca_id)
-            applied_count += 1
+                """, isin, ex_date)
+
+                if prices_to_adjust:
+                    for p in prices_to_adjust:
+                        await conn.execute("""
+                            INSERT INTO price_adjustments (
+                                corporate_action_id, isin, price_date, original_price, adjusted_price, adjustment_factor
+                            ) VALUES ($1, $2, $3, $4, $5, $6)
+                        """, ca_id, isin, p['price_date'], p['price'], float(p['price']) * factor, factor)
+
+                    await conn.execute("""
+                        UPDATE golden_prices SET
+                            price = price * $3,
+                            open_price = open_price * $3,
+                            high_price = high_price * $3,
+                            low_price = low_price * $3
+                        WHERE isin = $1 AND price_date < $2
+                    """, isin, ex_date, factor)
+
+                await conn.execute("""
+                    UPDATE corporate_actions SET
+                        is_applied_to_golden_prices = true,
+                        applied_at = NOW()
+                    WHERE id = $1
+                """, ca_id)
+                applied_count += 1
             
         if applied_count > 0:
             # Trigger daily returns run to recompute with new prices

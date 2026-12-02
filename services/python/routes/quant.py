@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Body
 from auth import verify_token, TokenPayload
 from database import db_conn
+from config import RF_ANNUAL, RF_MONTHLY
 import pandas as pd
 import numpy as np
 from scipy.optimize import brentq, minimize
@@ -41,7 +42,7 @@ def _ewma_returns_and_cov(
     returns_matrix: np.ndarray,
     ewma_span: int = 60,
     shrinkage: float = 0.1,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Compute EWMA expected returns and Ledoit-Wolf shrunk covariance matrix.
     returns_matrix: shape (n_assets, T_observations) — daily returns
@@ -125,6 +126,11 @@ def _mvo_slsqp(
 
     res = minimize(obj, x0, jac=obj_grad, method="SLSQP", bounds=bounds,
                    constraints=constraints, options={"maxiter": max_iter, "ftol": tol})
+
+    if not res.success:
+        opt_w = np.clip(current_weights, min_pos, max_pos)
+        opt_w /= opt_w.sum()
+        return opt_w, res
 
     opt_w = np.clip(res.x[:n], min_pos, max_pos)
     opt_w /= opt_w.sum()
@@ -342,7 +348,7 @@ async def mvo_optimize(
         port_return = float(mu_annual @ opt_weights)
         port_variance = float(opt_weights @ cov_annual @ opt_weights)
         port_vol = float(np.sqrt(port_variance))
-        rf = 0.0715
+        rf = RF_ANNUAL
         sharpe = (port_return - rf) / port_vol if port_vol > 1e-8 else 0.0
         turnover = float(np.abs(opt_weights - current_weights).sum() / 2)
 
@@ -399,9 +405,13 @@ async def bl_optimize(
         else:
             strategic_weights /= strategic_weights.sum()
 
-        # Prefer annualised covariance for correct scale
-        cov_data = mvo.get("annualizedCovarianceMatrix") or mvo.get("covarianceMatrix")
-        sigma = np.array(cov_data, dtype=float)
+        # Prefer annualised covariance; scale up daily covariance if needed
+        if mvo.get("annualizedCovarianceMatrix") is not None:
+            sigma = np.array(mvo["annualizedCovarianceMatrix"], dtype=float)
+        else:
+            sigma = np.array(mvo["covarianceMatrix"], dtype=float)
+            if sigma.size > 0 and np.max(np.diag(sigma)) < 0.01:
+                sigma = sigma * 252.0
 
         risk_aversion = float(config.get("riskAversion", 3.0))
         tau = float(config.get("tau", 0.05))
@@ -510,8 +520,8 @@ async def compute_backtest_metrics(
         weights = payload["weights"]
         monthly_returns = payload["monthlyReturns"]
         benchmark_weights = payload.get("benchmarkWeights", {})
-        rf_annual = 0.0715
-        rf_monthly = rf_annual / 12
+        rf_annual = RF_ANNUAL
+        rf_monthly = RF_MONTHLY
 
         categories = [c for c in weights if c in monthly_returns]
         if not categories:
@@ -714,8 +724,6 @@ _PROFILE_CONSTRAINTS = {
     "very_aggressive":   {"min_eq": 0.75, "max_eq": 0.95, "min_debt": 0.00, "max_debt": 0.15, "max_alt": 0.25, "min_liq": 0.00},
 }
 
-RF_ANNUAL = 0.0715
-
 
 def _get_risk_profile(risk_score: int) -> str:
     if risk_score <= 25: return "very_conservative"
@@ -777,6 +785,8 @@ def _run_mvo(bounds, constraints, risk_aversion: float = 3.0) -> np.ndarray:
 
     res = minimize(obj, w0, method="SLSQP", bounds=bounds, constraints=constraints,
                    options={"maxiter": 1000, "ftol": 1e-10})
+    if not res.success:
+        return w0
     w_opt = np.clip(res.x, 0, 1)
     s = w_opt.sum()
     return w_opt / s if s > 1e-8 else w0

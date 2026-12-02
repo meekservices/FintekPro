@@ -143,7 +143,14 @@ export class UserIntentPrewarmEngine {
 	private readonly engineVersion = USER_INTENT_ENGINE_VERSION;
 	private readonly localCache = new InMemoryContextCache();
 	private readonly CONTEXT_TTL_MS = 15 * 60 * 1000; // 15-minute TTL
-	private readonly PSEUDONYM_SALT = process.env.SESSION_SECRET || "fintekpro_dpdp_salt_v1";
+	private readonly PSEUDONYM_SALT = (() => {
+		const secret = process.env.DPDP_PSEUDONYM_SALT || process.env.SESSION_SECRET;
+		if (!secret) {
+			logger.warn("[UserIntentPrewarmEngine] DPDP_PSEUDONYM_SALT/SESSION_SECRET unset — using ephemeral CSPRNG boot salt");
+			return crypto.randomBytes(32).toString("hex");
+		}
+		return secret;
+	})();
 
 	/**
 	 * DPDP Act 2023 Pseudonymization:

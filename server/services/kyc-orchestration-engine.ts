@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { db } from "../db";
 import { eq, and, asc, sql } from "drizzle-orm";
@@ -954,7 +955,9 @@ export class KycOrchestrationEngine {
 					`[KYC-ENGINE] manual_ckyc — marking as PENDING_MANUAL_REVIEW`,
 				);
 				return {
-					success: true,
+					success: false,
+					errorCode: "PENDING_MANUAL_REVIEW",
+					errorMessage: "CKYC requires manual verification by compliance team",
 					data: {
 						verified: false,
 						source: "manual_ckyc",

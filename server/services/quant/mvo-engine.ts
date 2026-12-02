@@ -36,16 +36,16 @@ function strHash(str: string): number {
   return h >>> 0;
 }
 
-/** Daily seed: stable within one calendar day (UTC), different each day */
+/** Deterministic category seed (independent of UTC calendar date — GCR §3.1) */
 function dailySeed(category: string): number {
-  const dayOfYear = Math.floor(Date.now() / 86_400_000); // days since epoch
-  return (strHash(category) ^ dayOfYear) >>> 0;
+  return strHash(category) >>> 0;
 }
 
 export interface AssetData {
 	category: string;
 	returns: number[];
 	currentWeight: number;
+	beta?: number;
 	sector?: string;
 	instrumentType?: string;
 }
@@ -140,11 +140,15 @@ class MVOEngine {
 	private computeSampleCovariance(returnSeries: number[][]): number[][] {
 		const n = returnSeries.length;
 		const T = Math.min(...returnSeries.map((r) => r.length));
+		if (T <= 1) {
+			return Array.from({ length: n }, (_, i) =>
+				Array.from({ length: n }, (_, j) => (i === j ? 1e-4 : 0)),
+			);
+		}
 
-		const means = returnSeries.map((r) => {
-			const slice = r.slice(0, T);
-			return slice.reduce((s, v) => s + v, 0) / T;
-		});
+		// Align from the trailing end (most recent T overlapping periods)
+		const aligned = returnSeries.map((r) => r.slice(-T));
+		const means = aligned.map((slice) => slice.reduce((s, v) => s + v, 0) / T);
 
 		const cov: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
 
@@ -152,13 +156,14 @@ class MVOEngine {
 			for (let j = i; j < n; j++) {
 				let sum = 0;
 				for (let t = 0; t < T; t++) {
-					sum +=
-						(returnSeries[i][t] - means[i]) * (returnSeries[j][t] - means[j]);
+					sum += (aligned[i][t] - means[i]) * (aligned[j][t] - means[j]);
 				}
 				const value = sum / (T - 1);
 				cov[i][j] = value;
 				cov[j][i] = value;
 			}
+			// Floor diagonal variance for PSD numerical stability
+			cov[i][i] = Math.max(cov[i][i], 1e-8);
 		}
 
 		return cov;
@@ -1067,9 +1072,10 @@ class MVOEngine {
 
 	private hashInput(categories: string[], config: MVOConfig): string {
 		const str = JSON.stringify({
-			categories: categories.sort(),
+			categories: [...categories].sort(),
 			ra: config.riskAversion,
 			si: config.shrinkageIntensity,
+			es: config.ewmaSpan,
 		});
 		let hash = 0;
 		for (let i = 0; i < str.length; i++) {

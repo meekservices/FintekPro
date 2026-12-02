@@ -1,9 +1,12 @@
 // @ts-nocheck
 import { db } from "../db";
+import { logger } from "../logger";
 import * as schema from "@shared/schema";
 import { eq, and } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { createHash } from "crypto";
+import { createHmac, createHash, randomBytes } from "crypto";
+
+const EPHEMERAL_KYC_LINK_KEY = randomBytes(32).toString("hex");
 
 export type KycEntityType =
 	| "INDIVIDUAL"
@@ -251,10 +254,9 @@ class KycOrchestratorService {
 				isActive: true,
 			});
 		} catch (dbErr: any) {
-			console.error(
-				"[KYC_ORCHESTRATOR] Failed to persist session to DB:",
-				dbErr?.message,
-			);
+			logger.error("[KYC_ORCHESTRATOR] Failed to persist session to DB", {
+				error: dbErr?.message,
+			});
 		}
 
 		return state;
@@ -381,7 +383,8 @@ class KycOrchestratorService {
 				initiatedBy === "agent" &&
 				AGENT_BLOCKED_STEPS.includes(candidateStep)
 			) {
-				continue;
+				// Fail-closed: pause workflow at mandatory investor-only step instead of skipping past it
+				return candidateStep;
 			}
 
 			if (candidateStep === "aml_screening" && stepStatus.aml_screened) {
@@ -395,8 +398,27 @@ class KycOrchestratorService {
 	}
 
 	computeAmlResult(screeningData: any): AmlCheckResult {
-		const score =
-			screeningData?.riskProfile?.riskScore || screeningData?.aml_score || 10;
+		if (!screeningData || typeof screeningData !== "object") {
+			return {
+				aml_score: 100,
+				pep: false,
+				sanctions: false,
+				risk_level: "CRITICAL",
+				video_kyc_required: true,
+				screening_id: `scr_missing_${nanoid(12)}`,
+				source: "mock",
+				factors: [
+					{
+						type: "unscreened",
+						description: "AML screening payload missing — fail-closed mandatory Video KYC review required",
+						severity: "critical",
+					},
+				],
+			};
+		}
+
+		const rawScore = screeningData?.riskProfile?.riskScore ?? screeningData?.aml_score;
+		const score = typeof rawScore === "number" && Number.isFinite(rawScore) ? rawScore : 80;
 		const pep =
 			screeningData?.pepMatch?.length > 0 || screeningData?.pep === true;
 		const sanctions =
@@ -564,13 +586,12 @@ class KycOrchestratorService {
 				complianceImpact: "major",
 			});
 		} catch (dbErr: any) {
-			console.error(
-				"[KYC_AUDIT] Failed to persist audit event to DB:",
-				dbErr?.message,
-			);
+			logger.error("[KYC_AUDIT] Failed to persist audit event to DB", {
+				error: dbErr?.message,
+			});
 		}
 
-		console.log(`[KYC_AUDIT] ${params.action}`, {
+		logger.info(`[KYC_AUDIT] ${params.action}`, {
 			userId: params.userId,
 			step: params.step,
 			performedBy: params.performedBy,
@@ -586,8 +607,11 @@ class KycOrchestratorService {
 	}
 
 	generateCustomerKycLink(sessionId: string, userId: string): string {
-		// Stable hash — no timestamp so the same session always produces the same link
-		const token = createHash("sha256")
+		const secret = process.env.ENCRYPTION_MASTER_KEY || process.env.SESSION_SECRET;
+		if (!secret && process.env.NODE_ENV === "production") {
+			throw new Error("ENCRYPTION_MASTER_KEY or SESSION_SECRET must be configured to sign KYC links");
+		}
+		const token = createHmac("sha256", secret || EPHEMERAL_KYC_LINK_KEY)
 			.update(`${sessionId}:${userId}`)
 			.digest("hex")
 			.substring(0, 32);

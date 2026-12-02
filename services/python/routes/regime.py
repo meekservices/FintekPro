@@ -15,9 +15,10 @@ Endpoints:
   POST /api/regime/detect-batch   — detect regime for a range of dates (backtesting)
 """
 
-from fastapi import APIRouter, Depends, Body, Query
+from fastapi import APIRouter, Depends, Body, Query, HTTPException
 from auth import verify_token, TokenPayload
 from database import db_conn
+from config import RF_DAILY
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -29,8 +30,6 @@ from datetime import date, timedelta
 from typing import Optional
 
 router = APIRouter(prefix="/api/regime", tags=["regime-detection"])
-
-RF_DAILY = 0.0715 / 252
 
 REGIME_LABELS = ["bull", "bear", "sideways", "high_vol"]
 
@@ -219,8 +218,11 @@ def _gmm_regime(returns_series: np.ndarray, n_components: int = 4) -> dict:
             else:
                 component_labels.append("sideways")
 
-        gmm_label = component_labels[int(probs.argmax())]
-        gmm_probs = {component_labels[i]: round(float(probs[i]), 4) for i in range(n_components)}
+        gmm_probs: dict[str, float] = {}
+        for i in range(n_components):
+            lbl = component_labels[i]
+            gmm_probs[lbl] = round(gmm_probs.get(lbl, 0.0) + float(probs[i]), 4)
+        gmm_label = max(gmm_probs, key=gmm_probs.get) if gmm_probs else component_labels[int(probs.argmax())]
 
         return {"gmmRegime": gmm_label, "gmmProbs": gmm_probs}
 
@@ -256,10 +258,12 @@ async def detect_regime(
             async with db_conn() as conn:
                 rows = await conn.fetch(
                     """
-                    SELECT nav_date, nav FROM market_index_nav
-                    WHERE index_code IN ('NIFTY50', 'NSEI')
-                      AND nav_date >= (CURRENT_DATE - ($1 || ' days')::INTERVAL)
-                    ORDER BY nav_date ASC
+                    SELECT mn.nav_date, mn.close_value AS nav
+                    FROM market_index_nav mn
+                    JOIN market_indices mi ON mi.id = mn.index_id
+                    WHERE mi.index_code IN ('NIFTY50', 'NSEI')
+                      AND mn.nav_date >= (CURRENT_DATE - ($1 || ' days')::INTERVAL)
+                    ORDER BY mn.nav_date ASC
                     LIMIT $2
                     """,
                     str(lookback + 30), lookback + 30,
@@ -279,13 +283,10 @@ async def detect_regime(
                     )
 
             if not rows or len(rows) < 20:
-                base = 22000.0
-                prices = np.array([
-                    base * (1 + np.random.randn() * 0.01)
-                    for _ in range(lookback)
-                ])
-                prices = np.cumprod(1 + np.diff(prices) / prices[:-1])
-                prices = np.insert(prices, 0, base)
+                raise HTTPException(
+                    status_code=422,
+                    detail="Insufficient historical NIFTY price data for regime detection (fail-closed; no synthetic random walk)",
+                )
             else:
                 df = pd.DataFrame([dict(r) for r in rows])
                 df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
@@ -408,9 +409,9 @@ async def regime_history(
                 FROM ai_regime_history
                 WHERE regime_date >= (CURRENT_DATE - ($1 || ' days')::INTERVAL)
                 ORDER BY regime_date DESC
-                LIMIT $1
+                LIMIT $2
                 """,
-                days,
+                str(days), days,
             )
 
         if not rows:

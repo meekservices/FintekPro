@@ -19,14 +19,23 @@ Decimal.set({
 export { Decimal };
 
 export class FinancialMath {
-	/** Convert input to Decimal safely */
+	/** Convert input to Decimal safely — rejects NaN / Infinity */
 	static d(value: string | number | Decimal): Decimal {
-		if (value instanceof Decimal) return value;
+		if (value instanceof Decimal) {
+			if (!value.isFinite()) throw new Error("FinancialMath: Non-finite Decimal input");
+			return value;
+		}
 		if (typeof value === "number") {
+			if (!Number.isFinite(value)) {
+				throw new Error(`FinancialMath: Non-finite numeric input (${value})`);
+			}
 			// Protect against float serialization artifacts by using string
 			return new Decimal(value.toString());
 		}
-		return new Decimal(value || "0");
+		const str = (value || "0").trim();
+		const dec = new Decimal(str);
+		if (!dec.isFinite()) throw new Error(`FinancialMath: Non-finite string input (${str})`);
+		return dec;
 	}
 
 	/** Exact addition */
@@ -56,7 +65,11 @@ export class FinancialMath {
 
 	/** Convert Rupee amount to Paisa (integer subunit for zero-drift ledger storage) */
 	static toPaisa(rupees: string | number | Decimal): number {
-		return FinancialMath.d(rupees).times(100).round().toNumber();
+		const paisa = FinancialMath.d(rupees).times(100).round().toNumber();
+		if (!Number.isSafeInteger(paisa)) {
+			throw new Error(`FinancialMath: Paisa value exceeds safe integer range (${paisa})`);
+		}
+		return paisa;
 	}
 
 	/** Convert Paisa back to Rupee Decimal */
@@ -75,9 +88,12 @@ export class FinancialMath {
 		turnover: string | number | Decimal,
 		rateBps: number,
 	): Decimal {
+		const t = FinancialMath.d(turnover);
+		if (t.isNegative()) throw new Error("FinancialMath: STT turnover must be >= 0");
+		if (!Number.isFinite(rateBps) || rateBps < 0) throw new Error("FinancialMath: STT rateBps must be >= 0");
 		const rate = new Decimal(rateBps).dividedBy(10000);
 		// Indian STT rounds to the nearest whole rupee (round half up or even per exchange rules)
-		return FinancialMath.d(turnover).times(rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+		return t.times(rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
 	}
 
 	/**
@@ -91,8 +107,11 @@ export class FinancialMath {
 		turnover: string | number | Decimal,
 		rateBps: number,
 	): Decimal {
+		const t = FinancialMath.d(turnover);
+		if (t.isNegative()) throw new Error("FinancialMath: Stamp Duty turnover must be >= 0");
+		if (!Number.isFinite(rateBps) || rateBps < 0) throw new Error("FinancialMath: Stamp Duty rateBps must be >= 0");
 		const rate = new Decimal(rateBps).dividedBy(10000);
-		return FinancialMath.d(turnover).times(rate).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+		return t.times(rate).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 	}
 
 	/**
@@ -108,7 +127,7 @@ export class FinancialMath {
 		const e = FinancialMath.d(endValue);
 		const y = FinancialMath.d(years);
 
-		if (s.isZero() || y.isZero() || s.isNegative()) {
+		if (s.lte(0) || y.lte(0) || e.isNegative()) {
 			return new Decimal(0);
 		}
 

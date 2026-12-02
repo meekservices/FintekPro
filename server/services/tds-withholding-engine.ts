@@ -26,7 +26,7 @@
 
 import { logger } from "../logger";
 
-export const TDS_ENGINE_VERSION = "1.0.0-FA2024";
+export const TDS_ENGINE_VERSION = "2.0.0-FA2025";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Resident Rate Specs (Section 193 / 194 / 194A / 194K)
@@ -77,10 +77,10 @@ export const TDS_MF_INCOME: TdsRateSpec = {
 };
 
 export const TDS_COMMISSION_BROKERAGE: TdsRateSpec = {
-  rate: 0.05, rateWithoutPan: 0.20, thresholdPerFY: 15_000,
-  statuteSection: "Section 194H — Commission or Brokerage",
-  description: "TDS on partner commission / agency payouts. 5% standard, 20% without PAN. Threshold ₹15,000 p.a.",
-  effectiveSince: "2001-06-01",
+  rate: 0.02, rateWithoutPan: 0.20, thresholdPerFY: 20_000,
+  statuteSection: "Section 194H — Commission or Brokerage (FA 2024 / FA 2025)",
+  description: "TDS on partner commission / agency payouts. Reduced from 5% to 2% w.e.f. 1 Oct 2024 (Finance Act 2024); threshold ₹20,000 w.e.f. 1 Apr 2025 (Finance Act 2025). 20% without PAN.",
+  effectiveSince: "2024-10-01",
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -126,6 +126,13 @@ export const DTAA_INTEREST_RATES: Record<string, number> = {
 /** DTAA dividend rate table */
 export const DTAA_DIVIDEND_RATES: Record<string, number> = {
   USA: 0.15, UK: 0.15, UAE: 0.10, SINGAPORE: 0.10, MAURITIUS: 0.05,
+  NETHERLANDS: 0.10, GERMANY: 0.10, FRANCE: 0.10, JAPAN: 0.10,
+  CANADA: 0.15, AUSTRALIA: 0.15, LUXEMBOURG: 0.10, IRELAND: 0.10, SWITZERLAND: 0.10,
+};
+
+/** DTAA royalty / FTS rate table */
+export const DTAA_ROYALTY_RATES: Record<string, number> = {
+  USA: 0.15, UK: 0.15, UAE: 0.10, SINGAPORE: 0.10, MAURITIUS: 0.15,
   NETHERLANDS: 0.10, GERMANY: 0.10, FRANCE: 0.10, JAPAN: 0.10,
   CANADA: 0.15, AUSTRALIA: 0.15, LUXEMBOURG: 0.10, IRELAND: 0.10, SWITZERLAND: 0.10,
 };
@@ -218,18 +225,28 @@ export function calculateResidentTds(
   cumulativeFyIncome: number,
   panFurnished = true,
   userId?: string,
+  tdsAlreadyDeductedFY = 0,
 ): TdsCalculationResult {
   const startTs = Date.now();
   const calculationTimestamp = new Date().toISOString();
 
-  if (paymentAmount < 0) throw Object.assign(new Error("paymentAmount must be >= 0"), { error_code: "INVALID_AMOUNT", retryable: false });
+  if (!Number.isFinite(paymentAmount) || paymentAmount < 0) {
+    throw Object.assign(new Error("paymentAmount must be finite and >= 0"), { error_code: "INVALID_AMOUNT", retryable: false });
+  }
+  if (!Number.isFinite(cumulativeFyIncome) || cumulativeFyIncome < 0) {
+    throw Object.assign(new Error("cumulativeFyIncome must be finite and >= 0"), { error_code: "INVALID_AMOUNT", retryable: false });
+  }
 
   const spec = RESIDENT_RATE_MAP[incomeType];
   const effectiveRate    = panFurnished ? spec.rate : spec.rateWithoutPan;
   const thresholdCrossed = cumulativeFyIncome > spec.thresholdPerFY;
   const tdsApplicable    = thresholdCrossed;
-  const tdsAmount        = tdsApplicable ? Math.round(paymentAmount * effectiveRate * 100) / 100 : 0;
-  const netAmount        = paymentAmount - tdsAmount;
+  // Statutory cumulative FY catch-up: once threshold is crossed, TDS applies to full cumulative FY income minus prior TDS deducted (capped at current payment)
+  const rawCumulativeTds = Math.max(0, cumulativeFyIncome * effectiveRate - Math.max(0, tdsAlreadyDeductedFY));
+  const tdsAmount        = tdsApplicable
+    ? Math.min(paymentAmount, Math.round(rawCumulativeTds * 100) / 100)
+    : 0;
+  const netAmount        = Math.round((paymentAmount - tdsAmount) * 100) / 100;
 
   const steps = [
     `Income type: ${incomeType} | ${spec.statuteSection}`,
@@ -299,23 +316,34 @@ export function calculateNriTds(
 
   if (dtaaCountry) {
     const key = dtaaCountry.toUpperCase();
-    const isDividend = category.includes("dividend");
-    const treatyRate = isDividend ? DTAA_DIVIDEND_RATES[key] : DTAA_INTEREST_RATES[key];
+    let treatyRate: number | undefined;
+    if (category === "fpi_equity_dividend" || category === "nri_dividend" || category === "nri_mf_income") {
+      treatyRate = DTAA_DIVIDEND_RATES[key];
+    } else if (category === "fpi_bond_interest" || category === "nri_bond_interest") {
+      treatyRate = DTAA_INTEREST_RATES[key];
+    } else if (category === "royalty_technical_fees") {
+      treatyRate = DTAA_ROYALTY_RATES[key];
+    } else {
+      // Capital gains (nri_equity_ltcg / nri_equity_stcg): India retains source taxation under most treaties (except specific grandfathered regimes)
+      treatyRate = undefined;
+    }
+
     if (treatyRate !== undefined && treatyRate < baseRate) {
       baseRate = treatyRate;
       dtaaApplied = true;
-      dtaaNote = `DTAA India-${dtaaCountry}: treaty rate ${(treatyRate * 100).toFixed(1)}% (domestic ${(spec.rateWithoutDtaa * 100).toFixed(0)}%)`;
+      dtaaNote = `DTAA India-${dtaaCountry}: treaty rate ${(treatyRate * 100).toFixed(1)}% all-inclusive u/s 90(2) (domestic ${(spec.rateWithoutDtaa * 100).toFixed(0)}%)`;
     } else {
       dtaaNote = treatyRate === undefined
-        ? `No DTAA entry for "${dtaaCountry}" — domestic rate applied`
+        ? `No beneficial DTAA cap for ${category} (${dtaaCountry}) — domestic rate applied`
         : `DTAA rate ${(treatyRate * 100).toFixed(1)}% not lower than domestic — domestic rate applied`;
     }
   }
 
-  const surchargeRate = spec.surchargeApplicable
+  // Section 90(2): DTAA treaty rate is all-inclusive (no surcharge or cess added on top of DTAA rate)
+  const surchargeRate = !dtaaApplied && spec.surchargeApplicable
     ? grossIncome > 10_000_000 ? 0.15 : grossIncome > 5_000_000 ? 0.10 : 0
     : 0;
-  const cessRate = spec.educationCessApplicable ? 0.04 : 0;
+  const cessRate = !dtaaApplied && spec.educationCessApplicable ? 0.04 : 0;
 
   const baseTax      = grossAmount * baseRate;
   const surchargeAmt = baseTax * surchargeRate;
@@ -374,14 +402,13 @@ export function tdsEngineSelfTest(): { pass: true; engine_version: string; scena
     { label: "Dividend above threshold → 10%", run: () => calculateResidentTds("dividend", 10000, 10000, true).tdsAmount, expected: 1000 },
     // 4. No PAN: bond interest ₹10,000, cumulative ₹20,000 → 20% = ₹2,000
     { label: "No PAN → 20% rate", run: () => calculateResidentTds("bond_interest_listed", 10000, 20000, false).tdsAmount, expected: 2000 },
-    // 5. FPI dividend Mauritius DTAA 5%, income < ₹50L → 5% flat, no surcharge/cess (fpi_equity_dividend has cess)
-    //    ₹1,00,000 × 5% × 1.04 (cess) = ₹5,200
-    { label: "FPI dividend Mauritius DTAA 5% + 4% cess", run: () => calculateNriTds("fpi_equity_dividend", 100000, "Mauritius", 4000000).tdsAmount, expected: 5200 },
+    // 5. FPI dividend Mauritius DTAA 5% all-inclusive u/s 90(2) (no surcharge/cess on DTAA rate)
+    { label: "FPI dividend Mauritius DTAA 5% all-inclusive", run: () => calculateNriTds("fpi_equity_dividend", 100000, "Mauritius", 4000000).tdsAmount, expected: 5000 },
     // 6. NRI bond interest: no DTAA → 20% + 4% cess (income < 50L, no surcharge)
     //    ₹1,00,000 × 20% = ₹20,000; cess = ₹800; total = ₹20,800
     { label: "NRI bond interest: no DTAA, no surcharge → 20% + 4% cess", run: () => calculateNriTds("nri_bond_interest", 100000, undefined, 3000000).tdsAmount, expected: 20800 },
-    // 7. Commission brokerage: Section 194H, ₹20,000 > ₹15,000 threshold → 5% = ₹1,000
-    { label: "Commission brokerage Section 194H: threshold crossed → 5%", run: () => calculateResidentTds("commission_brokerage", 20000, 20000, true).tdsAmount, expected: 1000 },
+    // 7. Commission brokerage: Section 194H (FA 2024: 2%, FA 2025 threshold: ₹20,000) → ₹25,000 × 2% = ₹500
+    { label: "Commission brokerage Section 194H: threshold crossed → 2%", run: () => calculateResidentTds("commission_brokerage", 25000, 25000, true).tdsAmount, expected: 500 },
   ];
 
   for (const tc of cases) {

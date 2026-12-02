@@ -348,17 +348,25 @@ export class AmcPortfolioDeltaEngine {
 			return cached.data;
 		}
 
-		// Ensure we have sample seeded deltas if table is currently empty
-		await this.seedSampleDeltasIfEmpty();
+		// Only seed sample deltas in explicit dev demo mode — never fabricate data in production
+		if (process.env.NODE_ENV === "development" && process.env.SEED_SAMPLE_DELTAS === "true") {
+			await this.seedSampleDeltasIfEmpty();
+		}
 
-		// Fetch all deltas for the target date or latest available date
+		// Fetch all deltas for the target date or latest available date (scoped prev_date to targetDate)
 		const latestDateResult = await db.execute(sql`
-			SELECT MAX(as_of_date) as max_date, MIN(previous_as_of_date) as prev_date
+			SELECT MAX(as_of_date) as max_date
 			FROM mf_amc_portfolio_deltas
 		`);
 		const dateRow = (latestDateResult as any).rows?.[0];
 		const targetDate = asOfDate || (dateRow?.max_date ? String(dateRow.max_date).split("T")[0] : new Date().toISOString().split("T")[0]);
-		const prevDate = dateRow?.prev_date ? String(dateRow.prev_date).split("T")[0] : "";
+		const prevDateResult = await db.execute(sql`
+			SELECT MIN(previous_as_of_date) as prev_date
+			FROM mf_amc_portfolio_deltas
+			WHERE as_of_date = ${targetDate}
+		`);
+		const prevRow = (prevDateResult as any).rows?.[0];
+		const prevDate = prevRow?.prev_date ? String(prevRow.prev_date).split("T")[0] : "";
 
 		const deltas = await db
 			.select()

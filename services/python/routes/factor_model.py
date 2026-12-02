@@ -12,14 +12,13 @@ Endpoints:
 from fastapi import APIRouter, Depends, Body, Query
 from auth import verify_token, TokenPayload
 from database import db_conn
+from config import RF_DAILY
 import numpy as np
 import pandas as pd
 from scipy import stats
 from typing import List, Optional
 
 router = APIRouter(prefix="/api/factor", tags=["factor-model"])
-
-RF_DAILY = 0.0715 / 252   # India 10Y G-Sec, daily
 
 
 # ── Factor Regression ─────────────────────────────────────────────────────────
@@ -37,6 +36,8 @@ def _ols_factor_regression(
     excess_fund = fund_returns - rf_daily
     n = len(excess_fund)
     k = factor_matrix.shape[1]
+    if n <= k + 1 or k == 0:
+        return {"error": f"Insufficient observations ({n}) for {k} factors"}
 
     X = np.column_stack([np.ones(n), factor_matrix])
     try:
@@ -150,7 +151,8 @@ async def fund_factor_regression(
         factor_returns_input = payload.get("factorReturns")
 
         if fund_returns_input:
-            fund_ret = np.array(fund_returns_input, dtype=float)
+            fund_ret_raw = np.array(fund_returns_input, dtype=float)
+            fund_df = None
         elif scheme_code:
             async with db_conn() as conn:
                 rows = await conn.fetch(
@@ -166,16 +168,19 @@ async def fund_factor_regression(
             if not rows or len(rows) < 30:
                 return {"error": f"Insufficient NAV history for {scheme_code}"}
 
-            df = pd.DataFrame([dict(r) for r in rows]).sort_values("nav_date")
-            df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-            fund_ret = df["nav"].pct_change().dropna().values
+            fund_df = pd.DataFrame([dict(r) for r in rows]).sort_values("nav_date")
+            fund_df["nav"] = pd.to_numeric(fund_df["nav"], errors="coerce")
+            fund_df["nav_date"] = pd.to_datetime(fund_df["nav_date"])
+            fund_df = fund_df.dropna(subset=["nav", "nav_date"])
+            fund_ret_series = fund_df.set_index("nav_date")["nav"].pct_change().dropna()
+            fund_ret_raw = fund_ret_series.values
         else:
             return {"error": "Provide schemeCode or fundReturns"}
 
         if factor_returns_input:
             factor_df = pd.DataFrame(factor_returns_input)
-            min_len = min(len(fund_ret), len(factor_df))
-            fund_ret = fund_ret[-min_len:]
+            min_len = min(len(fund_ret_raw), len(factor_df))
+            fund_ret = fund_ret_raw[-min_len:]
             factor_df = factor_df.iloc[-min_len:]
 
             if model == "capm":
@@ -193,15 +198,17 @@ async def fund_factor_regression(
             async with db_conn() as conn:
                 index_rows = await conn.fetch(
                     """
-                    SELECT index_code, nav_date, nav
-                    FROM market_index_nav
-                    WHERE nav_date >= (CURRENT_DATE - INTERVAL '$1 days')
-                    ORDER BY nav_date
+                    SELECT mi.index_code, mn.nav_date, mn.close_value AS nav
+                    FROM market_index_nav mn
+                    JOIN market_indices mi ON mi.id = mn.index_id
+                    WHERE mn.nav_date >= (CURRENT_DATE - ($1 || ' days')::INTERVAL)
+                    ORDER BY mn.nav_date
                     """,
-                    lookback + 60,
+                    str(lookback + 60),
                 )
 
             if not index_rows:
+                fund_ret = fund_ret_raw
                 market_ret = np.zeros(len(fund_ret)) + RF_DAILY
                 factors = market_ret[:, np.newaxis]
                 names = ["Rm_Rf"]
@@ -212,10 +219,6 @@ async def fund_factor_regression(
                 pivot = idx_df.pivot(index="nav_date", columns="index_code", values="nav").sort_index()
                 proxy_factors = _build_proxy_factors(pivot)
 
-                min_len = min(len(fund_ret), len(proxy_factors))
-                fund_ret = fund_ret[-min_len:]
-                proxy_factors = proxy_factors.iloc[-min_len:]
-
                 if model == "capm":
                     cols = ["Rm_Rf"] if "Rm_Rf" in proxy_factors.columns else list(proxy_factors.columns[:1])
                 elif model == "ff3":
@@ -223,7 +226,18 @@ async def fund_factor_regression(
                 else:
                     cols = [c for c in ["Rm_Rf", "SMB", "HML", "MOM"] if c in proxy_factors.columns]
 
-                factors = proxy_factors[cols].values
+                if fund_df is not None and not proxy_factors.empty:
+                    # Inner-join on exact nav_date so fund holidays never misalign factor dates
+                    fund_series = fund_df.set_index("nav_date")["nav"].pct_change().dropna().rename("__fund__")
+                    aligned = pd.concat([fund_series, proxy_factors[cols]], axis=1, join="inner").dropna()
+                    if len(aligned) < 15:
+                        return {"error": f"Insufficient aligned trading dates ({len(aligned)}) for factor regression"}
+                    fund_ret = aligned["__fund__"].values
+                    factors = aligned[cols].values
+                else:
+                    min_len = min(len(fund_ret_raw), len(proxy_factors))
+                    fund_ret = fund_ret_raw[-min_len:]
+                    factors = proxy_factors[cols].iloc[-min_len:].values
                 names = cols
 
         regression = _ols_factor_regression(fund_ret, factors, names)
@@ -271,10 +285,11 @@ async def batch_fund_factors(
             )
             index_rows = await conn.fetch(
                 """
-                SELECT index_code, nav_date, nav
-                FROM market_index_nav
-                WHERE nav_date >= (CURRENT_DATE - ($1 || ' days')::INTERVAL)
-                ORDER BY nav_date
+                SELECT mi.index_code, mn.nav_date, mn.close_value AS nav
+                FROM market_index_nav mn
+                JOIN market_indices mi ON mi.id = mn.index_id
+                WHERE mn.nav_date >= (CURRENT_DATE - ($1 || ' days')::INTERVAL)
+                ORDER BY mn.nav_date
                 """,
                 str(lookback + 60),
             )
@@ -288,6 +303,8 @@ async def batch_fund_factors(
             proxy_factors = _build_proxy_factors(pivot)
 
         nav_df = pd.DataFrame([dict(r) for r in nav_rows])
+        if nav_df.empty:
+            return {"model": model, "fundsProcessed": 0, "modelVersion": "py-factor-v1", "results": []}
         nav_df["nav"] = pd.to_numeric(nav_df["nav"], errors="coerce")
         nav_df["nav_date"] = pd.to_datetime(nav_df["nav_date"])
 
@@ -298,9 +315,10 @@ async def batch_fund_factors(
                 results.append({"schemeCode": sc, "error": "Insufficient NAV data"})
                 continue
 
-            fund_ret = fund_df["nav"].pct_change().dropna().values
+            fund_series = fund_df.set_index("nav_date")["nav"].pct_change().dropna().rename("__fund__")
 
             if proxy_factors.empty:
+                fund_ret = fund_series.values
                 factors = np.zeros((len(fund_ret), 1))
                 names = ["Rm_Rf"]
             else:
@@ -311,10 +329,13 @@ async def batch_fund_factors(
                 else:
                     cols = [c for c in ["Rm_Rf", "SMB", "HML", "MOM"] if c in proxy_factors.columns]
 
-                names = cols or ["Rm_Rf"]
-                min_len = min(len(fund_ret), len(proxy_factors))
-                fund_ret = fund_ret[-min_len:]
-                factors = proxy_factors[names].iloc[-min_len:].values
+                names = cols or list(proxy_factors.columns[:1])
+                aligned = pd.concat([fund_series, proxy_factors[names]], axis=1, join="inner").dropna()
+                if len(aligned) < 15:
+                    results.append({"schemeCode": sc, "error": "Insufficient aligned dates"})
+                    continue
+                fund_ret = aligned["__fund__"].values
+                factors = aligned[names].values
 
             reg = _ols_factor_regression(fund_ret, factors, names)
             reg["schemeCode"] = sc

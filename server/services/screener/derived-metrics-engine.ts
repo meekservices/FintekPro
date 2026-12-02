@@ -554,9 +554,6 @@ export async function runOHLCVReturnPass(): Promise<{ processed: number; errors:
 				])
 			);
 
-			let returnPassProcessed = 0;
-			let returnPassErrors = 0;
-
 			for (const symbol of symbols) {
 				try {
 					// Fetch last 5 years of OHLCV

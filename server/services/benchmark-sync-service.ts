@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import yahooFinance from "yahoo-finance2";
 import { db } from "../db";
 import { marketIndices, marketIndexNav } from "@shared/schema";
@@ -23,8 +24,10 @@ const INDEX_SYMBOL_MAPPINGS: IndexSymbolMapping[] = [
 	{ indexCode: "SENSEX", yahooSymbol: "^BSESN" },
 ];
 
+import { DEFAULT_INDIA_10Y_GSEC_YIELD } from "../config/market-assumptions";
+
 const YEARS_OF_HISTORY = 5;
-const RISK_FREE_RATE = 0.06;
+const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD;
 
 class BenchmarkSyncService {
 	private static instance: BenchmarkSyncService;

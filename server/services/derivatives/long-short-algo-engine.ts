@@ -446,8 +446,8 @@ class LongShortAlgoEngine {
 		const sellLegs = signal.legs.filter((l) => l.action === "SELL");
 		const orderedLegs = [...buyLegs, ...sellLegs];
 
-		const basketId = `BSK-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 1000)}`;
-		const clientApprovalToken = `tk_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
+		const basketId = `BSK-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+		const clientApprovalToken = `tk_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 		const idempotencyKey = `fp-ls-basket-${basketId}`;
 
 		const sequencedLegs = orderedLegs.map((leg) => {
@@ -490,6 +490,8 @@ class LongShortAlgoEngine {
 		basket: StagedBasketOrder;
 		userId: string;
 		confirmedVia: "CLIENT_1CLICK_AUTH" | "ADVISOR_PORTAL_SIGN_OFF";
+		clientApprovalToken?: string;
+		paperMode?: boolean;
 		brokerAccount?: string;
 	}): Promise<{
 		success: boolean;
@@ -506,7 +508,20 @@ class LongShortAlgoEngine {
 		auditRecord: any;
 	}> {
 		const t0 = Date.now();
-		const { basket, userId, confirmedVia } = params;
+		const { basket, userId, confirmedVia, clientApprovalToken, paperMode = false } = params;
+
+		if (!basket || !Array.isArray(basket.sequencedLegs) || basket.sequencedLegs.length === 0) {
+			throw new Error("EXECUTION_VALIDATION_FAILED: Staged basket has no legs.");
+		}
+		if (!Number.isFinite(basket.lots) || basket.lots <= 0) {
+			throw new Error("EXECUTION_VALIDATION_FAILED: Basket lots must be > 0.");
+		}
+		if (clientApprovalToken && clientApprovalToken !== basket.clientApprovalToken) {
+			throw new Error("AUTHORIZATION_FAILED: Invalid clientApprovalToken for staged basket.");
+		}
+		if (!upstoxAdapter.isConfigured() && !paperMode) {
+			throw new Error("BROKER_NOT_CONFIGURED: Upstox F&O adapter is not configured and paperMode is disabled.");
+		}
 
 		const executedOrders: Array<{
 			tradingsymbol: string;
@@ -516,8 +531,9 @@ class LongShortAlgoEngine {
 			positionId?: string;
 			status: string;
 		}> = [];
+		const newlyOpenedLegIds: Array<{ positionId: string; leg: typeof basket.sequencedLegs[number]; key: string }> = [];
 
-		// Execute sequentially (BUY legs first, then SELL legs)
+		// Execute sequentially (BUY legs first, then SELL legs) — fail closed and unwind on leg failure
 		for (const leg of basket.sequencedLegs) {
 			const legIdempotencyKey = `${basket.idempotencyKey}-${leg.tradingsymbol}-${leg.action}`;
 
@@ -540,7 +556,6 @@ class LongShortAlgoEngine {
 				continue;
 			}
 
-			// Optional Upstox live order dispatch when broker adapter is configured
 			let brokerOrderId: string | undefined = undefined;
 			if (upstoxAdapter.isConfigured()) {
 				try {
@@ -556,6 +571,7 @@ class LongShortAlgoEngine {
 						timeInForce: "day",
 						meta: {
 							basketId: basket.basketId,
+							segment: "NSE_FO",
 							strategyType: basket.strategyType,
 							pairName: basket.pairName,
 							confirmedVia,
@@ -563,15 +579,47 @@ class LongShortAlgoEngine {
 					});
 					brokerOrderId = res.brokerOrderId;
 				} catch (brokerErr: any) {
-					logger.warn(`[LongShortAlgoEngine] Upstox broker leg dispatch non-fatal: ${brokerErr.message}`);
+					logger.error("[LongShortAlgoEngine] Broker leg rejected — initiating fail-closed unwind", {
+						event: "LONG_SHORT_LEG_REJECTED",
+						basketId: basket.basketId,
+						tradingsymbol: leg.tradingsymbol,
+						error: brokerErr?.message,
+					});
+					// Attempt best-effort unwind of previously executed legs to avoid naked exposure
+					for (const opened of newlyOpenedLegIds) {
+						try {
+							await upstoxAdapter.placeOrder({
+								idempotencyKey: `${opened.key}-UNWIND`,
+								userId,
+								symbol: opened.leg.tradingsymbol,
+								capability: "EQUITY_IN",
+								side: opened.leg.action === "BUY" ? "sell" : "buy",
+								type: "market",
+								qty: opened.leg.totalQuantity,
+								timeInForce: "day",
+								meta: { basketId: basket.basketId, segment: "NSE_FO", unwind: true },
+							});
+							await db
+								.update(derivativePositions)
+								.set({ status: "UNWOUND" })
+								.where(eq(derivativePositions.id, opened.positionId));
+						} catch (unwindErr: any) {
+							logger.error("[LongShortAlgoEngine] CRITICAL: Unwind leg failed", {
+								positionId: opened.positionId,
+								error: unwindErr?.message,
+							});
+						}
+					}
+					throw new Error(`BROKER_ORDER_REJECTED: Leg ${leg.tradingsymbol} failed (${brokerErr?.message}). Prior legs unwound.`);
 				}
 			}
 
-			// Insert position
+			// Insert position only after confirmed broker execution (or explicit paperMode)
+			const positionId = randomUUID();
 			const [position] = await db
 				.insert(derivativePositions)
 				.values({
-					id: randomUUID(),
+					id: positionId,
 					userId,
 					instrumentKey: `NSE_FO|${leg.tradingsymbol}`,
 					tradingsymbol: leg.tradingsymbol,
@@ -584,19 +632,20 @@ class LongShortAlgoEngine {
 					currentPrice: leg.currentPrice.toString(),
 					unrealizedPnl: "0",
 					realizedPnl: "0",
-					status: "OPEN",
+					status: paperMode && !brokerOrderId ? "PAPER" : "OPEN",
 					idempotencyKey: legIdempotencyKey,
-					source: brokerOrderId ? `upstox:${brokerOrderId}` : "fintekpro_long_short_algo",
+					source: brokerOrderId ? `upstox:${brokerOrderId}` : "fintekpro_long_short_paper",
 				})
 				.returning();
 
+			newlyOpenedLegIds.push({ positionId: position.id, leg, key: legIdempotencyKey });
 			executedOrders.push({
 				tradingsymbol: leg.tradingsymbol,
 				side: leg.action,
 				quantity: leg.totalQuantity,
 				price: leg.currentPrice,
 				positionId: position.id,
-				status: "FILLED",
+				status: paperMode && !brokerOrderId ? "PAPER_FILLED" : "FILLED",
 			});
 		}
 

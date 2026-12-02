@@ -43,6 +43,9 @@ export interface RegimeDetectionResult {
 		shortSqueezeRisk?: boolean;
 		breadthVsIndexDelta?: number;
 	};
+	engine_version?: string;
+	calculation_timestamp?: string;
+	isSynthetic?: boolean;
 }
 
 export interface RegimeHistoryEntry {
@@ -59,6 +62,7 @@ export class AIRegimeDetectionEngine {
 	private readonly L1_CACHE_TTL_MS = 5 * 60 * 1000; // 5-minute in-process memory cache
 
 	async detectCurrentRegime(): Promise<RegimeDetectionResult> {
+		const t0 = Date.now();
 		// Tier 1: Check in-process L1 memory cache (fast, non-blocking, zero I/O)
 		if (this.l1Cache && Date.now() - this.l1Cache.timestamp < this.L1_CACHE_TTL_MS) {
 			return this.l1Cache.data;
@@ -81,7 +85,7 @@ export class AIRegimeDetectionEngine {
 		}
 
 		try {
-			const priceData = await this.fetchNiftyPrices(120);
+			const priceData = await this.fetchNiftyPrices(250);
 
 			if (priceData.length < 10) {
 				return this.generateDefaultRegime();
@@ -351,7 +355,6 @@ export class AIRegimeDetectionEngine {
 						)
 					: 0;
 
-			const t0 = Date.now();
 			let divergenceType: "BEARISH_BREADTH_DIVERGENCE" | "BULLISH_BREADTH_DIVERGENCE" | "COHERENT_CONFIRMATION" = "COHERENT_CONFIRMATION";
 			if (niftyChange > 0.3 && (breadth.ratio < 0.85 || breadth.pctAbove50DMA < 42)) {
 				divergenceType = "BEARISH_BREADTH_DIVERGENCE";
@@ -387,6 +390,9 @@ export class AIRegimeDetectionEngine {
 					shortSqueezeRisk,
 					breadthVsIndexDelta: Math.round((breadth.ratio - 1) * 100) / 100,
 				},
+				engine_version: "ai-regime-detection-v1.1",
+				calculation_timestamp: new Date().toISOString(),
+				isSynthetic: false,
 			};
 
 			// ── Regime Propagation: publish to telemetry bus ──
@@ -863,6 +869,9 @@ export class AIRegimeDetectionEngine {
 				shortSqueezeRisk: false,
 				breadthVsIndexDelta: 0,
 			},
+			engine_version: "ai-regime-detection-v1.1",
+			calculation_timestamp: new Date().toISOString(),
+			isSynthetic: true,
 		};
 	}
 }

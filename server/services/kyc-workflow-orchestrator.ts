@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 /**
  * KYC Workflow Orchestrator
@@ -632,7 +633,11 @@ export class KYCWorkflowOrchestrator {
 				userAgent,
 			);
 			if (!consentResult.success) {
-				console.warn("⚠️  Consent recording failed, but continuing...");
+				return {
+					success: false,
+					step: "consent_recording_failed",
+					error: consentResult.error || "DPDP consent recording failed — cannot issue KYC reuse token",
+				};
 			}
 
 			// Step 5: Generate Reuse Token
@@ -749,7 +754,11 @@ export class KYCWorkflowOrchestrator {
 				userAgent,
 			);
 			if (!consentResult.success) {
-				console.warn("⚠️  Consent recording failed, but continuing...");
+				return {
+					success: false,
+					step: "consent_recording_failed",
+					error: consentResult.error || "DPDP consent recording failed — cannot complete KYC workflow",
+				};
 			}
 
 			// Step 7: Generate Reuse Token
@@ -864,7 +873,7 @@ export class KYCWorkflowOrchestrator {
 					canResume: true,
 					resumeData: {
 						vaultId: vaultRecord.id,
-						panTokenized: vaultRecord.panTokenized,
+						panTokenized: vaultRecord.tokenizedPan,
 						ckycKinNumber: vaultRecord.ckycKinNumber,
 					},
 					message:
@@ -1050,7 +1059,11 @@ export class KYCWorkflowOrchestrator {
 						userAgent,
 					);
 					if (!consentResult.success) {
-						console.warn("⚠️  Consent recording failed during resume");
+						return {
+							success: false,
+							step: "consent_recording_failed",
+							error: consentResult.error || "DPDP consent recording failed during workflow resume",
+						};
 					}
 
 					const tokenResult = await this.generateReuseToken(

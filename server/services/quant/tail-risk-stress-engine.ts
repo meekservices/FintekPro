@@ -304,17 +304,90 @@ export function calculateTailRiskAndStress(
 	const equityPct = +(equityWeight * normFactor * 100).toFixed(1);
 	const debtGoldPct = +(debtGoldWeight * normFactor * 100).toFixed(1);
 
-	// 2. Compute Parametric & Fat-Tailed CVaR Metrics
-	// Baseline Indian equity annualized volatility: ~16% for large-cap, higher for mid/small
-	const baseVolDaily = (0.165 * weightedBeta) / Math.sqrt(252);
-	const var95Daily = +(1.645 * baseVolDaily * 100).toFixed(2);
-	const var99Daily = +(2.326 * baseVolDaily * 100).toFixed(2);
-	const var95Monthly = +(var95Daily * Math.sqrt(21)).toFixed(2);
+	// 2. Compute Empirical Historical VaR / Cornish-Fisher CVaR when daily return series exist,
+	//    falling back to correlation-aware multi-asset parametric volatility otherwise.
+	const assetsWithHistory = assets.filter(
+		(a) => Array.isArray(a.historicalDailyReturns) && a.historicalDailyReturns.length >= 20,
+	);
+	let var95Daily: number;
+	let var99Daily: number;
+	let var95Monthly: number;
+	let cvar95: number;
+	let cvar99: number;
+	let tailThicknessMultiplier = 1.35;
+	let formulaUsed =
+		"CVaR_ES = E[Loss | Loss > VaR_alpha] | Multi-Asset Parametric + Cornish-Fisher Kurtosis Expansion | Matrix Stress Testing";
 
-	// CVaR (Expected Shortfall) incorporates Cornish-Fisher fat-tail expansion
-	const tailThicknessMultiplier = 1.35; // Indian market kurtosis factor
-	const cvar95 = +(var95Daily * tailThicknessMultiplier).toFixed(2);
-	const cvar99 = +(var99Daily * tailThicknessMultiplier * 1.15).toFixed(2);
+	if (assetsWithHistory.length > 0 && assetsWithHistory.length === assets.length) {
+		const minLen = Math.min(...assetsWithHistory.map((a) => a.historicalDailyReturns!.length));
+		const portfolioDailyReturns: number[] = [];
+		for (let t = 0; t < minLen; t++) {
+			let rPort = 0;
+			for (const a of assetsWithHistory) {
+				const series = a.historicalDailyReturns!;
+				const idx = series.length - minLen + t;
+				rPort += a.weight * normFactor * series[idx];
+			}
+			portfolioDailyReturns.push(rPort);
+		}
+
+		const n = portfolioDailyReturns.length;
+		const mean = portfolioDailyReturns.reduce((s, r) => s + r, 0) / n;
+		const variance = portfolioDailyReturns.reduce((s, r) => s + (r - mean) ** 2, 0) / Math.max(1, n - 1);
+		const std = Math.sqrt(variance);
+		const skewness = std > 1e-12
+			? portfolioDailyReturns.reduce((s, r) => s + ((r - mean) / std) ** 3, 0) / n
+			: 0;
+		const excessKurtosis = std > 1e-12
+			? portfolioDailyReturns.reduce((s, r) => s + ((r - mean) / std) ** 4, 0) / n - 3
+			: 0;
+
+		// Cornish-Fisher quantile adjustment for fat tails & negative skew
+		const cfZ = (z: number): number =>
+			z +
+			((z * z - 1) * skewness) / 6 +
+			((z * z * z - 3 * z) * Math.max(0, excessKurtosis)) / 24 -
+			((2 * z * z * z - 5 * z) * skewness * skewness) / 36;
+
+		const sortedLosses = [...portfolioDailyReturns].map((r) => -r).sort((a, b) => a - b);
+		const idx95 = Math.min(n - 1, Math.max(0, Math.floor(n * 0.95)));
+		const idx99 = Math.min(n - 1, Math.max(0, Math.floor(n * 0.99)));
+
+		const histVar95 = Math.max(0, sortedLosses[idx95]);
+		const histVar99 = Math.max(histVar95, sortedLosses[idx99]);
+		const cfVar95 = Math.max(0, -(mean - Math.abs(cfZ(1.645)) * std));
+		const cfVar99 = Math.max(cfVar95, -(mean - Math.abs(cfZ(2.326)) * std));
+
+		var95Daily = +(Math.max(histVar95, cfVar95) * 100).toFixed(2);
+		var99Daily = +(Math.max(histVar99, cfVar99, var95Daily / 100 * 1.15) * 100).toFixed(2);
+		var95Monthly = +(var95Daily * Math.sqrt(21)).toFixed(2);
+
+		const tail95 = sortedLosses.slice(idx95);
+		const tail99 = sortedLosses.slice(idx99);
+		const histEs95 = tail95.length > 0 ? tail95.reduce((s, x) => s + x, 0) / tail95.length : histVar95 * 1.25;
+		const histEs99 = tail99.length > 0 ? tail99.reduce((s, x) => s + x, 0) / tail99.length : histVar99 * 1.3;
+
+		cvar95 = +Math.max(var95Daily * 1.15, histEs95 * 100).toFixed(2);
+		cvar99 = +Math.max(var99Daily * 1.15, cvar95 * 1.1, histEs99 * 100).toFixed(2);
+		tailThicknessMultiplier = var95Daily > 0 ? +(cvar95 / var95Daily).toFixed(2) : 1.35;
+		formulaUsed =
+			"Historical_ES_CVaR + Empirical Cornish-Fisher (Skewness/Kurtosis) | Matrix Stress Testing across Historical & GMIE Forward Tripwire Crises";
+	} else {
+		// Correlation-adjusted parametric model (equity-defensive diversification rho=0.1, intra-equity rho=0.55)
+		const equityVol = 0.165 * (equityWeight > 0 ? (weightedBetaSum - debtGoldWeight * 0.1) / equityWeight : weightedBeta);
+		const defVol = 0.065;
+		const wEq = equityWeight * normFactor;
+		const wDef = debtGoldWeight * normFactor;
+		const portAnnualVol = Math.sqrt(
+			Math.max(0.0001, (wEq * Math.max(0.05, equityVol)) ** 2 + (wDef * defVol) ** 2 + 2 * 0.1 * wEq * Math.max(0.05, equityVol) * wDef * defVol),
+		);
+		const baseVolDaily = portAnnualVol / Math.sqrt(252);
+		var95Daily = +(1.645 * baseVolDaily * 100).toFixed(2);
+		var99Daily = +(2.326 * baseVolDaily * 100).toFixed(2);
+		var95Monthly = +(var95Daily * Math.sqrt(21)).toFixed(2);
+		cvar95 = +(var95Daily * tailThicknessMultiplier).toFixed(2);
+		cvar99 = +(var99Daily * tailThicknessMultiplier * 1.15).toFixed(2);
+	}
 
 	// 3. Run Historical & GMIE Forward Tripwire Macro Stress Testing
 	const scenarios = additionalScenarios && additionalScenarios.length > 0
@@ -405,8 +478,7 @@ export function calculateTailRiskAndStress(
 			totalWeight: +totalWeight.toFixed(2),
 			scenariosTested: scenarios.length,
 		},
-		formula_applied:
-			"CVaR_ES = E[Loss | Loss > VaR_alpha] | Cornish-Fisher Kurtosis Expansion | Matrix Stress Testing across Historical & GMIE Forward Tripwire Crises",
+		formula_applied: formulaUsed,
 		intermediate_steps: {
 			weightedBeta,
 			equityAllocationPct: equityPct,
