@@ -13,6 +13,7 @@ import {
 	capitalGainsTaxReminders,
 	portfolios,
 	mfOrders,
+	holdingLotsV2,
 } from "@shared/schema";
 import { eq, and, sql, inArray, gte, lte } from "drizzle-orm";
 import type { InsertCapitalGainsTaxReminder } from "@shared/schema";
@@ -158,6 +159,40 @@ export class CapitalGainsCalculatorService {
 
 			const { stcgRate, ltcgRate, thresholdDays } = await this.getTaxRates();
 
+			// Tier-1 Institutional FIFO Source: load open tax lots from `holding_lots_v2`
+			// so corporate actions (bonus/split/demerger COA & preserved dates) govern CGT per tax lot.
+			const lotsByPortfolioIsin = new Map<string, any[]>();
+			const lotsByHoldingId = new Map<string, any[]>();
+			const portfolioIds = userPortfolios.map((p) => p.id).filter(Boolean);
+			if (holdingLotsV2 && portfolioIds.length > 0) {
+				try {
+					const lotRows = await db
+						.select()
+						.from(holdingLotsV2)
+						.where(
+							and(
+								inArray(holdingLotsV2.portfolioId, portfolioIds),
+								inArray(holdingLotsV2.status, ["active", "partial", "partially_sold"]),
+							),
+						);
+					for (const lot of lotRows) {
+						const rem = Number.parseFloat(String(lot.remainingUnits ?? lot.units ?? "0"));
+						if (!Number.isFinite(rem) || rem <= 0) continue;
+						const pKey = `${lot.portfolioId}::${String(lot.isin || "").trim().toUpperCase()}`;
+						const arr = lotsByPortfolioIsin.get(pKey) || [];
+						arr.push(lot);
+						lotsByPortfolioIsin.set(pKey, arr);
+						if (lot.holdingId) {
+							const hArr = lotsByHoldingId.get(String(lot.holdingId)) || [];
+							hArr.push(lot);
+							lotsByHoldingId.set(String(lot.holdingId), hArr);
+						}
+					}
+				} catch {
+					// Fall back cleanly to portfolio_holdings summary if lot table is unavailable
+				}
+			}
+
 			let totalSTCG = 0;
 			let totalLTCG = 0;
 			const holdingsBreakdown: HoldingBreakdownItem[] = [];
@@ -177,6 +212,68 @@ export class CapitalGainsCalculatorService {
 				const priceSource: "market" | "estimate" = hasMarketPrice
 					? "market"
 					: "estimate";
+
+				const isinKey = `${holding.portfolioId}::${String(holding.isin || "").trim().toUpperCase()}`;
+				const matchedLots =
+					lotsByHoldingId.get(String(holding.id)) ||
+					(holding.isin ? lotsByPortfolioIsin.get(isinKey) : undefined) ||
+					[];
+
+				if (matchedLots.length > 0) {
+					let lotQtySum = 0;
+					let lotCostSum = 0;
+					let weightedDaysSum = 0;
+					let holdingUnrealizedGain = 0;
+					let holdingUnrealizedTax = 0;
+					let stcgGainForHolding = 0;
+					let ltcgGainForHolding = 0;
+
+					for (const lot of matchedLots) {
+						const lQty = Number.parseFloat(String(lot.remainingUnits ?? lot.units ?? "0"));
+						if (!Number.isFinite(lQty) || lQty <= 0) continue;
+						const lCost = Number.parseFloat(String(lot.costPerUnit ?? avgPrice ?? "0"));
+						const lPurchaseDate = lot.purchaseDate ? new Date(lot.purchaseDate) : new Date();
+						const lDays = Math.floor(
+							(Date.now() - lPurchaseDate.getTime()) / (1000 * 60 * 60 * 24),
+						);
+						const lIsStcg = lDays <= thresholdDays;
+						const lGain = hasMarketPrice ? (currentPrice - lCost) * lQty : 0;
+						const lTax = hasMarketPrice && lGain > 0 ? lGain * (lIsStcg ? stcgRate : ltcgRate) : 0;
+
+						lotQtySum += lQty;
+						lotCostSum += lCost * lQty;
+						weightedDaysSum += lDays * lQty;
+						holdingUnrealizedGain += lGain;
+						holdingUnrealizedTax += lTax;
+
+						if (hasMarketPrice && lGain > 0) {
+							if (lIsStcg) {
+								stcgGainForHolding += lGain;
+								totalSTCG += lGain;
+							} else {
+								ltcgGainForHolding += lGain;
+								totalLTCG += lGain;
+							}
+						}
+					}
+
+					const effectiveQty = lotQtySum > 0 ? lotQtySum : quantity;
+					const effectiveAvgPrice = lotQtySum > 0 ? lotCostSum / lotQtySum : avgPrice;
+					const effectiveDays = lotQtySum > 0 ? Math.round(weightedDaysSum / lotQtySum) : 0;
+
+					holdingsBreakdown.push({
+						symbol: holding.symbol ?? "",
+						quantity: effectiveQty,
+						avgPrice: Math.round(effectiveAvgPrice * 10000) / 10000,
+						currentPrice,
+						priceSource,
+						holdingPeriodDays: effectiveDays,
+						type: stcgGainForHolding >= ltcgGainForHolding && effectiveDays <= thresholdDays ? "STCG" : "LTCG",
+						unrealizedGain: Math.round(holdingUnrealizedGain * 100) / 100,
+						unrealizedTax: Math.round(holdingUnrealizedTax * 100) / 100,
+					});
+					continue;
+				}
 
 				const unrealizedGain = hasMarketPrice
 					? (currentPrice - avgPrice) * quantity

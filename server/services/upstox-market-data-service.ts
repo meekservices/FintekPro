@@ -2150,7 +2150,7 @@ class UpstoxMarketDataService {
         const companyName = String(inst.name || inst.short_name || symbol).trim();
         const instrumentKey = String(inst.instrument_key || "").trim();
 
-        if (isin.startsWith("INE") && isin.length === 12 && symbol && companyName && instrumentKey) {
+        if ((isin.startsWith("INE") || isin.startsWith("INF")) && isin.length === 12 && symbol && companyName && instrumentKey) {
           result.push({
             isin,
             symbol,

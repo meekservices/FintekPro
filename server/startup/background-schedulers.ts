@@ -1611,11 +1611,11 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 			// Run immediately on startup (guarded by cluster lock)
 			await runWithClusterLock("cron:instrument-lifecycle-sweep", 7200, runSweep);
 
-			// Run daily at 7:00 AM IST (01:30 UTC)
-			const msUntilNext0130UTC = (): number => {
+			// Run daily at 9:00 AM IST (03:30 UTC) — strictly AFTER 7:30 AM NSE CA Ingestion & 8:30 AM Adjustment Worker
+			const msUntilNext0330UTC = (): number => {
 				const now = new Date();
 				const next = new Date();
-				next.setUTCHours(1, 30, 0, 0); // 7:00 AM IST
+				next.setUTCHours(3, 30, 0, 0); // 9:00 AM IST
 				if (next <= now) next.setTime(next.getTime() + 24 * 60 * 60 * 1000);
 				return next.getTime() - now.getTime();
 			};
@@ -1625,10 +1625,10 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 				setInterval(() => {
 					void runWithClusterLock("cron:instrument-lifecycle-sweep", 7200, runSweep);
 				}, 24 * 60 * 60 * 1000);
-			}, msUntilNext0130UTC());
+			}, msUntilNext0330UTC());
 
 			console.log(
-				`[LifecycleSweep] ⏰ Daily lifecycle sweep scheduled — next run in ${Math.round(msUntilNext0130UTC() / 60000)} min (7:00 AM IST)`,
+				`[LifecycleSweep] ⏰ Daily lifecycle sweep scheduled — next run in ${Math.round(msUntilNext0330UTC() / 60000)} min (9:00 AM IST)`,
 			);
 		});
 
@@ -1960,7 +1960,14 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 				try {
 					console.log("📈 [DerivativeGuard] Syncing active F&O derivative contracts...");
 					const count = await upstoxMarketDataService.syncDerivativeContracts();
-					console.log(`📈 [DerivativeGuard] Active derivative contracts synced: ${count} contracts`);
+					const extResult = await upstoxMarketDataService.syncExtendedDerivativesMaster([
+						"NSE_FO",
+						"BSE_FO",
+						"MCX_FO",
+					]);
+					console.log(
+						`📈 [DerivativeGuard] Active derivative contracts synced: ${count} core + ${extResult.synced} extended F&O contracts`,
+					);
 				} catch (err: any) {
 					console.warn("[DerivativeGuard] F&O sync error (non-fatal):", err?.message);
 				}

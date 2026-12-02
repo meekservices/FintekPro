@@ -25,6 +25,7 @@ import { db } from "./db";
 import { users, unlistedCompanies } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { isProductionEnvironment } from "./utils/enrichment-guard";
+import { withDistributedLock } from "./utils/distributed-lock";
 import { logger } from "./logger";
 
 export function initializeUnlistedCrons(): void {
@@ -201,99 +202,58 @@ export function initializeUnlistedCrons(): void {
 		return;
 	}
 
-	// ── Daily listing transition sweep — 7 AM IST (1:30 AM UTC) ─────────────────
+	// ── Daily listing transition sweep — 7:00 AM IST (distributed lock) ─────────
 	cron.schedule(
-		"30 1 * * *",
+		"0 7 * * *",
 		async () => {
-			console.log(
-				"[CRON][ListingTracker] Running daily listing transition sweep...",
-			);
-			try {
-				const results = await unlistedListingTracker.runTransitionSweep();
+			await withDistributedLock("cron:unlisted-listing-sweep", 3600, async () => {
 				console.log(
-					`[CRON][ListingTracker] Sweep complete: ${results.length} transitioned`,
+					"[CRON][ListingTracker] Running daily listing transition sweep...",
 				);
-				results.forEach((r) =>
+				try {
+					const results = await unlistedListingTracker.runTransitionSweep();
 					console.log(
-						`  ✅ ${r.companyName} → ${r.exchange}:${r.nseSymbol} (${r.listedOn}), ${r.picksExpired} pick(s) expired`,
-					),
-				);
-			} catch (err) {
-				console.error("[CRON][ListingTracker] Daily sweep failed:", err);
-			}
+						`[CRON][ListingTracker] Sweep complete: ${results.length} transitioned`,
+					);
+					results.forEach((r) =>
+						console.log(
+							`  ✅ ${r.companyName} → ${r.exchange}:${r.nseSymbol} (${r.listedOn}), ${r.picksExpired} pick(s) expired`,
+						),
+					);
+				} catch (err) {
+					console.error("[CRON][ListingTracker] Daily sweep failed:", err);
+				}
+			});
 		},
 		{ timezone: "Asia/Kolkata" },
 	);
 	console.log(
-		"📋 [ListingTracker] Daily listing transition sweep scheduled at 7:00 AM IST",
+		"📋 [ListingTracker] Daily listing transition sweep scheduled at 7:00 AM IST (clustered)",
 	);
 
-	// ── Pre-IPO promotion sweep — 9 AM & 6 PM IST ────────────────────────────────
-	// Detects unlisted companies that have filed DRHP or announced IPO date
-	// and promotes them to pre_ipo stage.
+	// ── Evening Pre-IPO promotion sweep — 6:00 PM IST (distributed lock) ────────
+	// Note: Morning sweep, Name reconciliation & ISIN reconciliation run inside
+	// background-schedulers.ts's unified `cron:instrument-lifecycle-sweep` at 9:00 AM IST.
 	cron.schedule(
-		"30 3 * * *", // 9:00 AM IST = 3:30 UTC
+		"0 18 * * *",
 		async () => {
-			console.log("[CRON][LifecycleManager] Morning pre_ipo promotion sweep...");
-			try {
-				const promoted = await instrumentLifecycleManager.promoteToPreIpo();
-				console.log(
-					`[CRON][LifecycleManager] Promotion sweep: ${promoted.length} promoted to pre_ipo`,
-				);
-			} catch (err) {
-				console.error("[CRON][LifecycleManager] Morning promotion sweep failed:", err);
-			}
-		},
-		{ timezone: "Asia/Kolkata" },
-	);
-
-	cron.schedule(
-		"30 12 * * *", // 6:00 PM IST = 12:30 UTC
-		async () => {
-			console.log("[CRON][LifecycleManager] Evening pre_ipo promotion sweep...");
-			try {
-				const promoted = await instrumentLifecycleManager.promoteToPreIpo();
-				console.log(
-					`[CRON][LifecycleManager] Evening sweep: ${promoted.length} promoted to pre_ipo`,
-				);
-			} catch (err) {
-				console.error("[CRON][LifecycleManager] Evening promotion sweep failed:", err);
-			}
+			await withDistributedLock("cron:unlisted-preipo-evening", 1800, async () => {
+				console.log("[CRON][LifecycleManager] Evening pre_ipo promotion sweep...");
+				try {
+					const promoted = await instrumentLifecycleManager.promoteToPreIpo();
+					console.log(
+						`[CRON][LifecycleManager] Evening sweep: ${promoted.length} promoted to pre_ipo`,
+					);
+				} catch (err) {
+					console.error("[CRON][LifecycleManager] Evening promotion sweep failed:", err);
+				}
+			});
 		},
 		{ timezone: "Asia/Kolkata" },
 	);
 
 	console.log(
-		"🔄 [LifecycleManager] Pre-IPO promotion sweep scheduled at 9:00 AM & 6:00 PM IST",
-	);
-
-	// ── Weekly name + ISIN reconciliation — Sunday 2 AM IST ──────────────────────
-	// Compares NSE equity master against stored company names and ISIN.
-	cron.schedule(
-		"0 20 * * 6", // Sunday 2:00 AM IST = Saturday 20:30 UTC
-		async () => {
-			console.log(
-				"[CRON][LifecycleManager] Weekly name/ISIN reconciliation...",
-			);
-			try {
-				const [nameChanges, isinChanges] = await Promise.allSettled([
-					instrumentLifecycleManager.reconcileNameChanges(),
-					instrumentLifecycleManager.reconcileIsinChanges(),
-				]);
-				console.log(
-					`[CRON][LifecycleManager] Reconcile done: ` +
-					`${(nameChanges as any).value?.length ?? 0} name changes, ` +
-					`${(isinChanges as any).value?.length ?? 0} ISIN changes`,
-				);
-			} catch (err) {
-				console.error("[CRON][LifecycleManager] Reconciliation failed:", err);
-			}
-		},
-		{ timezone: "Asia/Kolkata" },
-	);
-
-	console.log(
-		"🔍 [LifecycleManager] Weekly name/ISIN reconciliation scheduled at Sunday 2:00 AM IST",
+		"🔄 [LifecycleManager] Evening Pre-IPO promotion sweep scheduled at 6:00 PM IST (clustered; morning & name/ISIN sweeps consolidated into background-schedulers 9:00 AM IST)",
 	);
 
 	// ── Expired unlisted listings / buy-requests — every 12 hours ─────────────

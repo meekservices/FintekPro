@@ -180,6 +180,7 @@ export const priceAdjustments = pgTable("price_adjustments", {
   index("idx_price_adj_isin").on(table.isin),
   index("idx_price_adj_corp_action").on(table.corporateActionId),
   index("idx_price_adj_date").on(table.priceDate),
+  uniqueIndex("uq_price_adj_ca_isin_date").on(table.corporateActionId, table.isin, table.priceDate),
 ]);
 
 export type PriceAdjustment = typeof priceAdjustments.$inferSelect;

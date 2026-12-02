@@ -69,14 +69,17 @@ async function syncMutualFunds(): Promise<number> {
 async function syncListedStocks(): Promise<number> {
   return runUpsert("listed_stocks", sql`
     INSERT INTO instrument_master
-      (isin, symbol, name, asset_class, sub_type, category,
+      (isin, instrument_uid, symbol, name, asset_class, sub_type, category,
        last_price, price_updated_at, is_active, source, created_at, updated_at)
     SELECT
-      ls.isin, ls.symbol, ls.company_name, 'equity',
+      ls.isin,
+      CASE WHEN LENGTH(TRIM(ls.isin)) = 12 AND UPPER(TRIM(ls.isin)) ~ '^(IN|US|XS|LU|IE|GB)[A-Z0-9]{10}$' AND UPPER(TRIM(ls.isin)) NOT LIKE 'INE_NSE_%' THEN 'UID_' || UPPER(TRIM(ls.isin)) ELSE NULL END,
+      ls.symbol, ls.company_name, 'equity',
       ls.market_cap, ls.sector, ls.current_price::text, ls.last_updated,
       ls.is_active, COALESCE(ls.data_source,'nse'), NOW(), NOW()
     FROM listed_stocks ls WHERE ls.isin IS NOT NULL AND ls.company_name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
+      instrument_uid=COALESCE(instrument_master.instrument_uid, EXCLUDED.instrument_uid),
       symbol=EXCLUDED.symbol,
       name=EXCLUDED.name, sub_type=EXCLUDED.sub_type, category=EXCLUDED.category,
       last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
@@ -87,15 +90,18 @@ async function syncListedStocks(): Promise<number> {
 async function syncBonds(): Promise<number> {
   return runUpsert("bond_catalog", sql`
     INSERT INTO instrument_master
-      (isin, symbol, name, asset_class, sub_type, category, issuer,
+      (isin, instrument_uid, symbol, name, asset_class, sub_type, category, issuer,
        last_price, price_updated_at, is_active, source, created_at, updated_at)
     SELECT
-      bc.isin, COALESCE(bc.security_code, bc.isin), bc.bond_name, 'bond',
+      bc.isin,
+      CASE WHEN LENGTH(TRIM(bc.isin)) = 12 AND UPPER(TRIM(bc.isin)) ~ '^(IN|US|XS|LU|IE|GB)[A-Z0-9]{10}$' AND UPPER(TRIM(bc.isin)) NOT LIKE 'INE_NSE_%' THEN 'UID_' || UPPER(TRIM(bc.isin)) ELSE NULL END,
+      COALESCE(bc.security_code, bc.isin), bc.bond_name, 'bond',
       bc.instrument_type, bc.instrument_type, bc.issuer_name,
       COALESCE(bc.current_price, bc.clean_price)::text, bc.updated_at,
       (bc.status='published'), COALESCE(bc.source,'nse'), NOW(), NOW()
     FROM bond_catalog bc WHERE bc.isin IS NOT NULL AND bc.bond_name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
+      instrument_uid=COALESCE(instrument_master.instrument_uid, EXCLUDED.instrument_uid),
       name=EXCLUDED.name, sub_type=EXCLUDED.sub_type, issuer=EXCLUDED.issuer,
       last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
       is_active=EXCLUDED.is_active, updated_at=NOW()
@@ -975,6 +981,22 @@ export async function syncInstrumentMaster() {
   await run("governmentSecurities", syncGovernmentSecurities);
   await run("curatedStore", syncCuratedStoreProducts);
   await run("vendorMappings", syncVendorMappings);
+
+  // Ensure every canonical ISO-6166 ISIN row in instrument_master carries a non-null `instrument_uid`
+  try {
+    await db.execute(sql`
+      UPDATE instrument_master
+      SET instrument_uid = 'UID_' || UPPER(TRIM(isin)),
+          updated_at = NOW()
+      WHERE instrument_uid IS NULL
+        AND isin IS NOT NULL
+        AND LENGTH(TRIM(isin)) = 12
+        AND UPPER(TRIM(isin)) ~ '^(IN|US|XS|LU|IE|GB)[A-Z0-9]{10}$'
+        AND UPPER(TRIM(isin)) NOT LIKE 'INE_NSE_%'
+    `);
+  } catch (e: any) {
+    logger.warn("instrument_master UID backfill skipped", { event: "IM_UID_BACKFILL_SKIP", error: String(e?.message) });
+  }
 
   r.total =
     r.mutualFunds +

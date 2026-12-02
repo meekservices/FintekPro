@@ -78,12 +78,19 @@ export class CorporateActionsAdjustmentWorker {
 	): number {
 		const type = (actionType || "").toUpperCase();
 		const expNum = explicitFactor != null ? Number(explicitFactor) : NaN;
-		// Allow explicit factor override EXCEPT when DIVIDEND stored default 1.0 and cumPrice is supplied for extraordinary-dividend calc
+		// Allow explicit factor override EXCEPT when DIVIDEND/RIGHTS stored default 1.0 and cumPrice is supplied
 		if (
 			Number.isFinite(expNum) &&
 			expNum > 0 &&
-			expNum <= 2 &&
-			!(type === "DIVIDEND" && expNum === 1 && dividendAmount && Number(dividendAmount) > 0 && cumPrice && cumPrice > 0)
+			expNum <= 100 &&
+			!(
+				(type === "DIVIDEND" || type === "RIGHTS") &&
+				expNum === 1 &&
+				dividendAmount &&
+				Number(dividendAmount) > 0 &&
+				cumPrice &&
+				cumPrice > 0
+			)
 		) {
 			return expNum;
 		}
@@ -97,6 +104,14 @@ export class CorporateActionsAdjustmentWorker {
 				num = parts[0];
 				den = parts[1];
 			}
+		}
+
+		if (type === "REVERSE_SPLIT" || type === "CONSOLIDATION") {
+			if (num <= 0 || den <= 0 || num === den) return 1.0;
+			// Reverse split consolidates multiple shares into fewer shares -> price multiplies (factor > 1.0)
+			const larger = Math.max(num, den);
+			const smaller = Math.min(num, den);
+			return Math.round((larger / smaller) * 100000000) / 100000000;
 		}
 
 		if (type === "SPLIT") {
@@ -120,6 +135,16 @@ export class CorporateActionsAdjustmentWorker {
 			const existingShares = den;
 			const factor = existingShares / (bonusShares + existingShares);
 			return Math.round(factor * 100000000) / 100000000;
+		}
+
+		if (type === "RIGHTS" && num > 0 && den > 0 && dividendAmount && Number(dividendAmount) > 0 && cumPrice && cumPrice > 0) {
+			const rightsPrice = Number(dividendAmount);
+			if (rightsPrice < cumPrice) {
+				// Theoretical Ex-Rights Price (TERP): (existing * cumPrice + rights * rightsPrice) / (existing + rights)
+				const terp = (den * cumPrice + num * rightsPrice) / (den + num);
+				const factor = terp / cumPrice;
+				return Math.round(factor * 100000000) / 100000000;
+			}
 		}
 
 		if (type === "DIVIDEND" && dividendAmount && Number(dividendAmount) > 0 && cumPrice && cumPrice > 0) {
@@ -203,9 +228,14 @@ export class CorporateActionsAdjustmentWorker {
 		const client = await pool.connect();
 
 		try {
-			// Look up the cum-date closing price strictly prior to ex_date (required for extraordinary dividend factor)
+			// Look up the cum-date closing price strictly prior to ex_date (required for extraordinary dividend & TERP rights factor)
+			const upperActionType = (action.actionType || "").toUpperCase();
 			let cumPrice: number | null = null;
-			if ((action.actionType || "").toUpperCase() === "DIVIDEND" && action.dividendAmount && Number(action.dividendAmount) > 0) {
+			if (
+				(upperActionType === "DIVIDEND" || upperActionType === "RIGHTS") &&
+				action.dividendAmount &&
+				Number(action.dividendAmount) > 0
+			) {
 				const cumRes = await client.query(
 					`SELECT price FROM golden_prices
 					 WHERE isin = $1 AND price_date < $2::date
@@ -228,17 +258,50 @@ export class CorporateActionsAdjustmentWorker {
 				cumPrice,
 			);
 
-			if (factor <= 0 || factor > 1.5 || factor === 1.0) {
-				logger.warn(`[CorpActionsWorker] Invalid or identity adjustment factor ${factor} for action #${action.id}, marking skipped`, {
-					actionId: action.id,
-					isin: action.isin,
-					factor,
-				});
+			if (factor <= 0 || factor > 100 || factor === 1.0) {
+				const autoSkippable =
+					factor === 1.0 &&
+					(upperActionType === "DIVIDEND" || upperActionType === "BUYBACK" || upperActionType === "OTHER");
 
-				await client.query(
-					`UPDATE corporate_actions SET is_applied_to_golden_prices = true, updated_at = NOW() WHERE id = $1`,
-					[action.id],
-				);
+				if (autoSkippable) {
+					logger.info(`[CorpActionsWorker] Unscaled non-dilution action ${upperActionType} (${factor}) for #${action.id}, marking applied`, {
+						actionId: action.id,
+						isin: action.isin,
+						factor,
+					});
+					await client.query(
+						`UPDATE corporate_actions SET is_applied_to_golden_prices = true, updated_at = NOW() WHERE id = $1`,
+						[action.id],
+					);
+				} else {
+					logger.warn(`[CorpActionsWorker] ${upperActionType} action #${action.id} (${action.isin}) has pending/unparsed factor=${factor}; leaving unapplied & quarantining for Maker-Checker review`, {
+						actionId: action.id,
+						isin: action.isin,
+						actionType: upperActionType,
+						factor,
+					});
+					try {
+						await client.query(
+							`INSERT INTO corporate_actions_quarantine (
+								symbol, isin, action_type, ex_date, purpose, reason, source, status, created_at, updated_at
+							 ) VALUES ($1, $2, $3, $4::date, $5, $6, 'adjustment_worker', 'quarantined', NOW(), NOW())
+							 ON CONFLICT (symbol, ex_date, action_type) DO UPDATE SET
+								isin = COALESCE(EXCLUDED.isin, corporate_actions_quarantine.isin),
+								reason = EXCLUDED.reason,
+								updated_at = NOW()`,
+							[
+								action.symbol || action.isin,
+								action.isin,
+								upperActionType,
+								action.exDate,
+								`${upperActionType} awaiting explicit Maker-Checker factor/COA ratio`,
+								factor === 1.0 ? "missing_ratio_or_terms" : "out_of_bounds_factor",
+							],
+						);
+					} catch {
+						// Non-fatal in minimal test schemas
+					}
+				}
 
 				return {
 					actionId: action.id,
@@ -275,11 +338,12 @@ export class CorporateActionsAdjustmentWorker {
 				const adjVol = row.volume ? Math.round(Number(row.volume) / factor) : null;
 				const priceDateStr = row.price_date instanceof Date ? row.price_date.toISOString().slice(0, 10) : String(row.price_date);
 
-				// Log adjustment in audit trail table
+				// Log adjustment in audit trail table (idempotent under unique constraint uq_price_adj_ca_isin_date)
 				await client.query(
 					`INSERT INTO price_adjustments (
 						corporate_action_id, isin, price_date, original_price, adjusted_price, adjustment_factor, applied_at
-					 ) VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+					 ) VALUES ($1, $2, $3, $4, $5, $6, NOW())
+					 ON CONFLICT (corporate_action_id, isin, price_date) DO NOTHING`,
 					[action.id, action.isin, priceDateStr, origPrice, adjPrice, factor],
 				);
 

@@ -7176,6 +7176,13 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       CREATE INDEX IF NOT EXISTS idx_price_adj_isin        ON price_adjustments (isin);
       CREATE INDEX IF NOT EXISTS idx_price_adj_corp_action ON price_adjustments (corporate_action_id);
       CREATE INDEX IF NOT EXISTS idx_price_adj_date        ON price_adjustments (price_date);
+      DELETE FROM price_adjustments a
+      USING price_adjustments b
+      WHERE a.id > b.id
+        AND a.corporate_action_id IS NOT DISTINCT FROM b.corporate_action_id
+        AND a.isin = b.isin
+        AND a.price_date = b.price_date;
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_price_adj_ca_isin_date ON price_adjustments (corporate_action_id, isin, price_date);
 
       -- ── admin_ai_audit_logs (Admin Copilot universal audit trail) ──────────
       CREATE TABLE IF NOT EXISTS admin_ai_audit_logs (

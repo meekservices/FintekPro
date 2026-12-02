@@ -160,4 +160,33 @@ describe("P1 Institutional Security Master & IBOR Tax Continuity", () => {
     expect(summary.outbox.succeeded).toBe(5);
     expect(summary.iborReconciliation.breaksDetected).toBe(1);
   });
+
+  it("scales Reverse Split / Share Consolidation FIFO lots (factor > 1.0) while preserving cost basis", () => {
+    // 1:5 reverse split / consolidation (factor = 5): 1000 shares @ Rs 20 -> 200 shares @ Rs 100
+    const revRes = computeSplitOrBonusLotAdjustment({
+      actionType: "SPLIT",
+      factor: 5,
+      units: 1000,
+      remainingUnits: 500,
+      costPerUnit: 20,
+    });
+
+    expect(revRes.newUnits).toBe(200);
+    expect(revRes.newRemainingUnits).toBe(100);
+    expect(revRes.newCostPerUnit).toBe(100);
+    expect(revRes.newTotalCost).toBe(20000);
+  });
+
+  it("throws explicitly when DEMERGER lacks a statutory COA apportionment ratio in (0, 1)", () => {
+    expect(() =>
+      computeMergerOrDemergerLotAdjustment({
+        mode: "DEMERGER",
+        units: 100,
+        remainingUnits: 100,
+        costPerUnit: 1000,
+        purchaseDate: "2021-03-01",
+        childIsin: "INE888B01022",
+      }),
+    ).toThrow(/coaApportionmentRatio/i);
+  });
 });

@@ -24,6 +24,18 @@ describe("P2 Governance, IBOR Reconciliation & Cross-Pod Coherency", () => {
     const missingInternal = classifyReconciliationBreak({ internalQty: 0, externalQty: 50 });
     expect(missingInternal?.breakType).toBe("missing_internal_holding");
     expect(missingInternal?.deltaQty).toBe(50);
+
+    const missingExternal = classifyReconciliationBreak({ internalQty: 25, externalQty: 0 });
+    expect(missingExternal?.breakType).toBe("missing_external_custody");
+    expect(missingExternal?.deltaQty).toBe(-25);
+
+    const isinMismatch = classifyReconciliationBreak({
+      internalQty: 100,
+      externalQty: 100,
+      internalIsin: "INE002A01018",
+      externalIsin: "INE002A01026",
+    });
+    expect(isinMismatch?.breakType).toBe("isin_mismatch");
   });
 
   it("enforces dual-source flag & strict Maker !== Checker four-eyes separation", async () => {
@@ -70,6 +82,78 @@ describe("P2 Governance, IBOR Reconciliation & Cross-Pod Coherency", () => {
     expect(selfDecision.success).toBe(false);
     expect(selfDecision.status).toBe("conflict");
     expect(selfDecision.message).toContain("Checker cannot be the same user as Maker");
+  });
+
+  it("executes approved ISIN_CHANGE & DELISTING actions via InstrumentLifecycleManager when Checker approves", async () => {
+    const { instrumentLifecycleManager } = await import("../services/instrument-lifecycle-manager");
+    const isinSpy = vi
+      .spyOn(instrumentLifecycleManager, "executeApprovedIsinMigration")
+      .mockResolvedValueOnce(undefined);
+    const delistSpy = vi
+      .spyOn(instrumentLifecycleManager, "executeApprovedDelisting")
+      .mockResolvedValueOnce(undefined);
+
+    vi.spyOn(db, "transaction").mockImplementation(async (fn: any) =>
+      fn({ execute: vi.fn().mockResolvedValue({ rows: [] }) }),
+    );
+    const execSpy = vi.spyOn(db, "execute").mockResolvedValueOnce({
+      rows: [
+        {
+          id: "gov-isin-1",
+          event_type: "ISIN_CHANGE",
+          isin: "INE844O01022",
+          symbol: "OLDCO",
+          instrument_name: "Old Co Ltd",
+          payload: { oldIsin: "INE844O01022", newIsin: "INE844O01030" },
+          status: "pending_checker",
+          maker_id: "maker-1",
+        },
+      ],
+    } as any);
+
+    const isinRes = await lifecycleGovernanceService.decideAction({
+      id: "gov-isin-1",
+      checkerId: "checker-2",
+      decision: "approved",
+    });
+    expect(isinRes.success).toBe(true);
+    expect(isinRes.status).toBe("approved");
+    expect(isinSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        oldIsin: "INE844O01022",
+        newIsin: "INE844O01030",
+        source: "governance:checker-2",
+      }),
+    );
+
+    execSpy.mockResolvedValueOnce({
+      rows: [
+        {
+          id: "gov-delist-1",
+          event_type: "DELISTING",
+          isin: "INE111X01011",
+          symbol: "DELISTCO",
+          instrument_name: "Delist Co Ltd",
+          payload: { stockId: "stk-9", companyName: "Delist Co Ltd" },
+          status: "pending_checker",
+          maker_id: "maker-1",
+        },
+      ],
+    } as any);
+
+    const delistRes = await lifecycleGovernanceService.decideAction({
+      id: "gov-delist-1",
+      checkerId: "checker-2",
+      decision: "approved",
+    });
+    expect(delistRes.success).toBe(true);
+    expect(delistSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stockId: "stk-9",
+        isin: "INE111X01011",
+        detectedBy: "governance:checker-2",
+      }),
+    );
   });
 
   it("degrades cleanly in Zero-Redis mode while invalidating local caches", async () => {

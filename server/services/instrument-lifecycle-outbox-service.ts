@@ -85,7 +85,7 @@ export function computeSplitOrBonusLotAdjustment(params: {
 }): SplitBonusLotAdjustmentResult {
   const { actionType, factor, units, remainingUnits, costPerUnit, allotmentDate } = params;
 
-  if (!Number.isFinite(factor) || factor <= 0 || factor >= 1.5 || factor === 1) {
+  if (!Number.isFinite(factor) || factor <= 0 || factor > 100 || factor === 1) {
     return {
       newUnits: roundTo(units, 6),
       newRemainingUnits: roundTo(remainingUnits, 6),
@@ -95,16 +95,27 @@ export function computeSplitOrBonusLotAdjustment(params: {
   }
 
   if (actionType === "SPLIT") {
+    // Supports both forward splits (factor < 1, e.g. 0.1 for 10:1) and reverse splits/consolidations (factor > 1, e.g. 5 for 1:5)
     const multiplier = 1 / factor;
     const newUnits = roundTo(units * multiplier, 6);
     const newRemainingUnits = roundTo(remainingUnits * multiplier, 6);
     const newCostPerUnit = roundTo(costPerUnit * factor, 4);
-    const newTotalCost = roundTo(units * costPerUnit, 2); // Total historical cost remains invariant on split
+    const newTotalCost = roundTo(units * costPerUnit, 2); // Total historical cost remains invariant on split/consolidation
     return {
       newUnits,
       newRemainingUnits,
       newCostPerUnit,
       newTotalCost,
+    };
+  }
+
+  // BONUS: factor must strictly represent share expansion (< 1)
+  if (factor > 1) {
+    return {
+      newUnits: roundTo(units, 6),
+      newRemainingUnits: roundTo(remainingUnits, 6),
+      newCostPerUnit: roundTo(costPerUnit, 4),
+      newTotalCost: roundTo(units * costPerUnit, 2),
     };
   }
 
@@ -132,7 +143,7 @@ export function computeSplitOrBonusLotAdjustment(params: {
  * Purpose   : Computes parent & resulting child lot quantities/costs while preserving original purchase_date.
  * Inputs    : mode ('MERGER' | 'DEMERGER'), ratio/COA apportionment, original lot details
  * Outputs   : MergerDemergerLotAdjustmentResult
- * Edge cases: Bounds COA apportionment strictly inside (0, 1) to protect cost conservation.
+ * Edge cases: Throws if DEMERGER `coaApportionmentRatio` is missing/outside (0, 1) instead of fabricating an arbitrary split.
  */
 export function computeMergerOrDemergerLotAdjustment(params: {
   mode: "MERGER" | "DEMERGER";
@@ -142,7 +153,7 @@ export function computeMergerOrDemergerLotAdjustment(params: {
   purchaseDate: string;
   swapRatio?: number; // new shares per 1 existing share
   childIsin?: string;
-  coaApportionmentRatio?: number; // fraction [0..1] of cost transferred to demerged child
+  coaApportionmentRatio?: number; // fraction (0..1) of cost transferred to demerged child
   allotmentRatio?: number; // child shares per 1 parent share
 }): MergerDemergerLotAdjustmentResult {
   const { units, remainingUnits, costPerUnit, purchaseDate } = params;
@@ -162,11 +173,11 @@ export function computeMergerOrDemergerLotAdjustment(params: {
     };
   }
 
-  // DEMERGER: Cost of Acquisition apportioned between parent & resulting company; original purchaseDate preserved
-  const coa =
-    params.coaApportionmentRatio && params.coaApportionmentRatio > 0 && params.coaApportionmentRatio < 1
-      ? params.coaApportionmentRatio
-      : 0.25;
+  // DEMERGER: Strict CBDT cost-of-acquisition ratio required — never fabricate 0.25 silently
+  const coa = params.coaApportionmentRatio;
+  if (coa == null || !Number.isFinite(coa) || coa <= 0 || coa >= 1) {
+    throw new Error("Demerger requires explicit coaApportionmentRatio strictly within (0, 1)");
+  }
   const allotment = params.allotmentRatio && params.allotmentRatio > 0 ? params.allotmentRatio : 1;
 
   const parentNewCostPerUnit = roundTo(costPerUnit * (1 - coa), 4);
@@ -352,16 +363,27 @@ export class InstrumentLifecycleOutboxService {
     let quarantined = 0;
 
     try {
-      const pendingRes = await db.execute(sql`
-        SELECT id, event_type, instrument_uid, isin, symbol, payload, attempts
-        FROM instrument_lifecycle_outbox
-        WHERE status IN ('pending', 'failed')
-          AND attempts < 3
-        ORDER BY created_at ASC
-        LIMIT ${batchSize}
-      `);
+      // Atomic multi-pod claim using SKIP LOCKED inside a transaction
+      const claimedRes = await db.transaction(async (claimTx) => {
+        return await claimTx.execute(sql`
+          WITH claimed AS (
+            SELECT id
+            FROM instrument_lifecycle_outbox
+            WHERE status IN ('pending', 'failed')
+              AND attempts < 3
+            ORDER BY created_at ASC
+            LIMIT ${batchSize}
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE instrument_lifecycle_outbox o
+          SET status = 'processing'
+          FROM claimed
+          WHERE o.id = claimed.id
+          RETURNING o.id, o.event_type, o.instrument_uid, o.isin, o.symbol, o.payload, o.attempts
+        `);
+      });
 
-      const rows = (pendingRes as any).rows ?? [];
+      const rows = (claimedRes as any).rows ?? [];
       if (rows.length === 0) {
         return { processed: 0, succeeded: 0, failed: 0, quarantined: 0 };
       }
@@ -373,10 +395,6 @@ export class InstrumentLifecycleOutboxService {
         const payload = (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) || {};
 
         try {
-          await db.execute(sql`
-            UPDATE instrument_lifecycle_outbox SET status = 'processing' WHERE id = ${eventId}
-          `);
-
           await db.transaction(async (tx) => {
             await this.dispatchOutboxEvent(tx, {
               id: eventId,
@@ -505,112 +523,135 @@ export class InstrumentLifecycleOutboxService {
     const oldSym = (p.oldSymbol || newSym || "").trim().toUpperCase();
     const newName = p.newName ? String(p.newName) : null;
 
-    if (newIsin && newName) {
+    if (newIsin || oldIsin) {
+      await safeOutboxStep(tx, "sp_ob_core_holdings", async () => {
+        await tx.execute(sql`
+          UPDATE portfolio_holdings
+          SET isin = COALESCE(${newIsin || null}, isin),
+              symbol = COALESCE(${newSym || null}, symbol),
+              name = COALESCE(${newName}, name),
+              updated_at = NOW()
+          WHERE isin = ${oldIsin || newIsin} OR (${oldSym !== ""} AND UPPER(COALESCE(symbol, '')) = ${oldSym})
+        `);
+      });
+
       await safeOutboxStep(tx, "sp_ob_ext_holdings", async () => {
         await tx.execute(sql`
           UPDATE external_holdings
-          SET symbol = ${newSym || oldSym},
-              name = ${newName},
-              isin = ${newIsin},
+          SET symbol = COALESCE(${newSym || oldSym || null}, symbol),
+              name = COALESCE(${newName}, name),
+              isin = COALESCE(${newIsin || null}, isin),
               updated_at = NOW()
-          WHERE isin = ${oldIsin} OR UPPER(COALESCE(symbol, '')) = ${oldSym}
+          WHERE isin = ${oldIsin || newIsin} OR (${oldSym !== ""} AND UPPER(COALESCE(symbol, '')) = ${oldSym})
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_mf_holdings", async () => {
         await tx.execute(sql`
           UPDATE mf_holdings
-          SET scheme_name = ${newName}, isin = ${newIsin}, updated_at = NOW()
-          WHERE isin = ${oldIsin}
+          SET scheme_name = COALESCE(${newName}, scheme_name),
+              isin = COALESCE(${newIsin || null}, isin),
+              updated_at = NOW()
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_bond_holdings", async () => {
         await tx.execute(sql`
           UPDATE bond_holdings
-          SET bond_name = ${newName}, isin = ${newIsin}, updated_at = NOW()
-          WHERE isin = ${oldIsin}
+          SET bond_name = COALESCE(${newName}, bond_name),
+              isin = COALESCE(${newIsin || null}, isin),
+              updated_at = NOW()
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_reit_holdings", async () => {
         await tx.execute(sql`
           UPDATE reit_invit_holdings
-          SET symbol = ${newSym || oldSym}, asset_name = ${newName}, updated_at = NOW()
-          WHERE UPPER(symbol) = ${oldSym}
+          SET symbol = COALESCE(${newSym || oldSym || null}, symbol),
+              asset_name = COALESCE(${newName}, asset_name),
+              updated_at = NOW()
+          WHERE ${oldSym !== ""} AND UPPER(symbol) = ${oldSym}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_lots", async () => {
         await tx.execute(sql`
           UPDATE holding_lots_v2
-          SET isin = ${newIsin},
+          SET isin = COALESCE(${newIsin || null}, isin),
               scheme_name = COALESCE(${newName}, scheme_name),
               updated_at = NOW()
-          WHERE isin = ${oldIsin}
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_ptx", async () => {
         await tx.execute(sql`
           UPDATE portfolio_transactions
-          SET isin = ${newIsin},
-              symbol = ${newSym || oldSym},
+          SET isin = COALESCE(${newIsin || null}, isin),
+              symbol = COALESCE(${newSym || oldSym || null}, symbol),
               scheme_name = COALESCE(${newName}, scheme_name),
               updated_at = NOW()
-          WHERE isin = ${oldIsin} OR UPPER(COALESCE(symbol, '')) = ${oldSym}
+          WHERE isin = ${oldIsin || newIsin} OR (${oldSym !== ""} AND UPPER(COALESCE(symbol, '')) = ${oldSym})
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_mptx", async () => {
         await tx.execute(sql`
           UPDATE model_portfolio_transactions
-          SET isin = ${newIsin},
-              instrument_name = ${newName},
+          SET isin = COALESCE(${newIsin || null}, isin),
+              instrument_name = COALESCE(${newName}, instrument_name),
               updated_at = NOW()
-          WHERE isin = ${oldIsin}
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_mf_orders", async () => {
         await tx.execute(sql`
           UPDATE mf_orders
-          SET scheme_name = ${newName}, isin = ${newIsin}, updated_at = NOW()
-          WHERE isin = ${oldIsin}
+          SET scheme_name = COALESCE(${newName}, scheme_name),
+              isin = COALESCE(${newIsin || null}, isin),
+              updated_at = NOW()
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_bond_orders", async () => {
         await tx.execute(sql`
           UPDATE bond_orders
-          SET bond_name = ${newName}, isin = ${newIsin}, updated_at = NOW()
-          WHERE isin = ${oldIsin}
+          SET bond_name = COALESCE(${newName}, bond_name),
+              isin = COALESCE(${newIsin || null}, isin),
+              updated_at = NOW()
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_ai_prop_items", async () => {
         await tx.execute(sql`
           UPDATE ai_proposal_items
-          SET scheme_name = ${newName}, isin = ${newIsin}
-          WHERE isin = ${oldIsin} OR switch_from_isin = ${oldIsin}
+          SET scheme_name = COALESCE(${newName}, scheme_name),
+              isin = COALESCE(${newIsin || null}, isin)
+          WHERE isin = ${oldIsin || newIsin} OR switch_from_isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_prop_holdings", async () => {
         await tx.execute(sql`
           UPDATE proposal_holdings
-          SET security_name = ${newName}, isin = ${newIsin}
-          WHERE isin = ${oldIsin}
+          SET security_name = COALESCE(${newName}, security_name),
+              isin = COALESCE(${newIsin || null}, isin)
+          WHERE isin = ${oldIsin || newIsin}
         `);
       });
 
       await safeOutboxStep(tx, "sp_ob_screener_snaps", async () => {
         await tx.execute(sql`
           UPDATE screener_master_snapshots
-          SET company_name = ${newName},
-              isin = ${newIsin},
+          SET company_name = COALESCE(${newName}, company_name),
+              isin = COALESCE(${newIsin || null}, isin),
               last_synced_at = NOW()
-          WHERE isin = ${oldIsin} OR UPPER(symbol) = ${oldSym}
+          WHERE isin = ${oldIsin || newIsin} OR (${oldSym !== ""} AND UPPER(symbol) = ${oldSym})
         `);
       });
     }
@@ -643,7 +684,7 @@ export class InstrumentLifecycleOutboxService {
       corporateActionId: string | number;
     },
   ): Promise<void> {
-    if (!params.isin || params.factor <= 0 || params.factor >= 1.5 || params.factor === 1) {
+    if (!params.isin || !Number.isFinite(params.factor) || params.factor <= 0 || params.factor > 100 || params.factor === 1) {
       return;
     }
 
@@ -653,91 +694,91 @@ export class InstrumentLifecycleOutboxService {
     const allotmentDate = params.recordDate || params.exDate;
     const idempTag = `CA_${params.actionType}_${params.corporateActionId}`;
 
-    // Guard idempotency: skip if any lot already tagged for this corporate action
-    await safeOutboxStep(tx, "sp_ob_lot_ca", async () => {
-      const lotsRes = await tx.execute(sql`
-        SELECT id, portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
-               isin, folio_number, scheme_name, amc_code, purchase_date,
-               units, cost_per_unit, remaining_units, transaction_id
-        FROM holding_lots_v2
-        WHERE isin = ${params.isin}
-          AND purchase_date < ${params.exDate}::date
-          AND COALESCE(status, 'active') IN ('active', 'partially_sold')
-          AND COALESCE(is_locked, false) = false
-      `);
+    // Strict execution inside enclosing outbox transaction — failures bubble up for retry/quarantine
+    // Includes BOTH 'partial' (used by holding-lots-storage-service / fifo-lot-ledger-service) and 'partially_sold'
+    const lotsRes = await tx.execute(sql`
+      SELECT id, portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
+             isin, folio_number, scheme_name, amc_code, purchase_date,
+             units, cost_per_unit, remaining_units, transaction_id
+      FROM holding_lots_v2
+      WHERE isin = ${params.isin}
+        AND purchase_date < ${params.exDate}::date
+        AND COALESCE(status, 'active') IN ('active', 'partial', 'partially_sold')
+        AND COALESCE(is_locked, false) = false
+    `);
 
-      const lots = (lotsRes as any).rows ?? [];
-      for (const lot of lots) {
-        const units = Number(lot.units ?? 0);
-        const remainingUnits = Number(lot.remaining_units ?? units);
-        const costPerUnit = Number(lot.cost_per_unit ?? 0);
-        if (units <= 0 || remainingUnits <= 0) continue;
+    const lots = (lotsRes as any).rows ?? [];
+    for (const lot of lots) {
+      const units = Number(lot.units ?? 0);
+      const remainingUnits = Number(lot.remaining_units ?? units);
+      const costPerUnit = Number(lot.cost_per_unit ?? 0);
+      if (units <= 0 || remainingUnits <= 0) continue;
 
-        const calc = computeSplitOrBonusLotAdjustment({
-          actionType: params.actionType,
-          factor: params.factor,
-          units,
-          remainingUnits,
-          costPerUnit,
-          bonusShares,
-          existingShares,
-          allotmentDate,
-        });
+      const calc = computeSplitOrBonusLotAdjustment({
+        actionType: params.actionType,
+        factor: params.factor,
+        units,
+        remainingUnits,
+        costPerUnit,
+        bonusShares,
+        existingShares,
+        allotmentDate,
+      });
 
-        if (params.actionType === "SPLIT") {
-          const splitMarker = `${idempTag}_${lot.id}`;
-          const alreadyDone = String(lot.transaction_id || "").includes(idempTag);
-          if (alreadyDone) continue;
+      if (params.actionType === "SPLIT") {
+        const splitMarker = `${idempTag}_${lot.id}`;
+        const alreadyDone = String(lot.transaction_id || "").includes(idempTag);
+        if (alreadyDone) continue;
 
-          await tx.execute(sql`
-            UPDATE holding_lots_v2
-            SET units = ${calc.newUnits},
-                remaining_units = ${calc.newRemainingUnits},
-                cost_per_unit = ${calc.newCostPerUnit},
-                total_cost = ${calc.newTotalCost},
-                transaction_id = COALESCE(transaction_id || '|', '') || ${splitMarker},
-                transaction_description = COALESCE(transaction_description || ' | ', '') || ${`Adjusted for ${params.ratio || params.factor} SPLIT on ${params.exDate}`},
-                updated_at = NOW()
-            WHERE id = ${lot.id}
-          `);
-        } else if (calc.bonusUnitsToCreate && calc.bonusUnitsToCreate > 0) {
-          const bonusTxId = `${idempTag}_${lot.id}`;
-          const dupCheck = await tx.execute(sql`
-            SELECT 1 FROM holding_lots_v2 WHERE transaction_id = ${bonusTxId} LIMIT 1
-          `);
-          if (((dupCheck as any).rows ?? []).length > 0) continue;
+        await tx.execute(sql`
+          UPDATE holding_lots_v2
+          SET units = ${calc.newUnits},
+              remaining_units = ${calc.newRemainingUnits},
+              cost_per_unit = ${calc.newCostPerUnit},
+              total_cost = ${calc.newTotalCost},
+              transaction_id = COALESCE(transaction_id || '|', '') || ${splitMarker},
+              transaction_description = COALESCE(transaction_description || ' | ', '') || ${`Adjusted for ${params.ratio || params.factor} SPLIT on ${params.exDate}`},
+              updated_at = NOW()
+          WHERE id = ${lot.id}
+        `);
+      } else if (calc.bonusUnitsToCreate && calc.bonusUnitsToCreate > 0) {
+        const bonusTxId = `${idempTag}_${lot.id}`;
+        const dupCheck = await tx.execute(sql`
+          SELECT 1 FROM holding_lots_v2 WHERE transaction_id = ${bonusTxId} LIMIT 1
+        `);
+        if (((dupCheck as any).rows ?? []).length > 0) continue;
 
-          await tx.execute(sql`
-            INSERT INTO holding_lots_v2 (
-              portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
-              isin, folio_number, scheme_name, amc_code, purchase_date, purchase_date_source,
-              transaction_type, transaction_id, units, remaining_units, cost_per_unit, total_cost,
-              transaction_description, status, created_at, updated_at
-            ) VALUES (
-              ${lot.portfolio_id}, ${lot.holding_id}, ${lot.user_id}, ${lot.prospect_id}, ${lot.created_by_agent_id},
-              ${lot.isin}, ${lot.folio_number}, ${lot.scheme_name}, ${lot.amc_code}, ${allotmentDate}::date, 'corporate_action_allotment',
-              'bonus', ${bonusTxId}, ${calc.bonusUnitsToCreate}, ${calc.bonusUnitsToCreate}, 0, 0,
-              ${`Bonus allotment (${params.ratio || params.factor}) ex-${params.exDate} [s.55(2)(aa) zero cost]`}, 'active', NOW(), NOW()
-            )
-          `);
-        }
+        await tx.execute(sql`
+          INSERT INTO holding_lots_v2 (
+            portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
+            isin, folio_number, scheme_name, amc_code, purchase_date, purchase_date_source,
+            transaction_type, transaction_id, units, remaining_units, cost_per_unit, total_cost,
+            transaction_description, status, created_at, updated_at
+          ) VALUES (
+            ${lot.portfolio_id}, ${lot.holding_id}, ${lot.user_id}, ${lot.prospect_id}, ${lot.created_by_agent_id},
+            ${lot.isin}, ${lot.folio_number}, ${lot.scheme_name}, ${lot.amc_code}, ${allotmentDate}::date, 'corporate_action_allotment',
+            'bonus', ${bonusTxId}, ${calc.bonusUnitsToCreate}, ${calc.bonusUnitsToCreate}, 0, 0,
+            ${`Bonus allotment (${params.ratio || params.factor}) ex-${params.exDate} [s.55(2)(aa) zero cost]`}, 'active', NOW(), NOW()
+          )
+        `);
       }
+    }
 
-      // Scale aggregate portfolio_holdings position quantity & average cost inversely
-      const multiplier = 1 / params.factor;
-      await tx.execute(sql`
-        UPDATE portfolio_holdings
-        SET quantity = ROUND((quantity * ${multiplier})::numeric, 4),
-            avg_price = CASE
-              WHEN avg_price IS NOT NULL THEN ROUND((avg_price * ${params.factor})::numeric, 4)
-              ELSE NULL
-            END,
-            notes = COALESCE(notes || ' | ', '') || ${`${params.actionType} ${params.ratio || params.factor} adjusted ex-${params.exDate}`},
-            updated_at = NOW()
-        WHERE isin = ${params.isin}
-          AND COALESCE(notes, '') NOT LIKE ${`%${params.actionType}%ex-${params.exDate}%`}
-      `);
-    });
+    // Scale aggregate pre-ex-date portfolio_holdings position quantity & average cost inversely
+    const multiplier = 1 / params.factor;
+    await tx.execute(sql`
+      UPDATE portfolio_holdings
+      SET quantity = ROUND((quantity * ${multiplier})::numeric, 4),
+          avg_price = CASE
+            WHEN avg_price IS NOT NULL THEN ROUND((avg_price * ${params.factor})::numeric, 4)
+            ELSE NULL
+          END,
+          notes = COALESCE(notes || ' | ', '') || ${`${params.actionType} ${params.ratio || params.factor} adjusted ex-${params.exDate}`},
+          updated_at = NOW()
+      WHERE isin = ${params.isin}
+        AND (purchase_date IS NULL OR purchase_date::date < ${params.exDate}::date)
+        AND COALESCE(notes, '') NOT LIKE ${`%${params.actionType}%ex-${params.exDate}%`}
+    `);
   }
 
   /**
@@ -757,92 +798,111 @@ export class InstrumentLifecycleOutboxService {
       newName?: string;
     },
   ): Promise<void> {
-    if (!params.isin || !params.childIsin) return;
+    if (!params.isin || !params.childIsin) {
+      throw new Error(`${params.mode} cascade requires both parent isin and childIsin`);
+    }
 
-    await safeOutboxStep(tx, "sp_ob_merger_demerger", async () => {
-      const lotsRes = await tx.execute(sql`
-        SELECT id, portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
-               isin, folio_number, scheme_name, amc_code, purchase_date,
-               units, cost_per_unit, remaining_units
-        FROM holding_lots_v2
-        WHERE isin = ${params.isin}
-          AND COALESCE(status, 'active') IN ('active', 'partially_sold')
-          AND COALESCE(is_locked, false) = false
-      `);
+    const lotsRes = await tx.execute(sql`
+      SELECT id, portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
+             isin, folio_number, scheme_name, amc_code, purchase_date,
+             units, cost_per_unit, remaining_units
+      FROM holding_lots_v2
+      WHERE isin = ${params.isin}
+        AND COALESCE(status, 'active') IN ('active', 'partial', 'partially_sold')
+        AND COALESCE(is_locked, false) = false
+    `);
 
-      for (const lot of ((lotsRes as any).rows ?? [])) {
-        const purchaseDate =
-          lot.purchase_date instanceof Date
-            ? lot.purchase_date.toISOString().slice(0, 10)
-            : String(lot.purchase_date);
-        const calc = computeMergerOrDemergerLotAdjustment({
-          mode: params.mode,
-          units: Number(lot.units ?? 0),
-          remainingUnits: Number(lot.remaining_units ?? lot.units ?? 0),
-          costPerUnit: Number(lot.cost_per_unit ?? 0),
-          purchaseDate,
-          swapRatio: params.swapRatio,
-          childIsin: params.childIsin,
-          coaApportionmentRatio: params.coaApportionmentRatio,
-          allotmentRatio: params.allotmentRatio,
-        });
-
-        if (params.mode === "MERGER") {
-          await tx.execute(sql`
-            UPDATE holding_lots_v2
-            SET isin = ${params.childIsin},
-                scheme_name = COALESCE(${params.newName ?? null}, scheme_name),
-                units = ${calc.parentNewUnits},
-                remaining_units = ${calc.parentNewRemainingUnits},
-                cost_per_unit = ${calc.parentNewCostPerUnit},
-                total_cost = ${calc.parentNewTotalCost},
-                transaction_description = COALESCE(transaction_description || ' | ', '') || ${`Merged ${params.isin} -> ${params.childIsin} (date preserved u/s 47(vii))`},
-                updated_at = NOW()
-            WHERE id = ${lot.id}
-          `);
-        } else if (calc.childUnits && calc.childUnits > 0) {
-          const childTxId = `CA_DEMERGER_${params.outboxId}_${lot.id}`;
-          const dupCheck = await tx.execute(sql`
-            SELECT 1 FROM holding_lots_v2 WHERE transaction_id = ${childTxId} LIMIT 1
-          `);
-          if (((dupCheck as any).rows ?? []).length > 0) continue;
-
-          await tx.execute(sql`
-            UPDATE holding_lots_v2
-            SET cost_per_unit = ${calc.parentNewCostPerUnit},
-                total_cost = ${calc.parentNewTotalCost},
-                updated_at = NOW()
-            WHERE id = ${lot.id}
-          `);
-
-          await tx.execute(sql`
-            INSERT INTO holding_lots_v2 (
-              portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
-              isin, folio_number, scheme_name, amc_code, purchase_date, purchase_date_source,
-              transaction_type, transaction_id, units, remaining_units, cost_per_unit, total_cost,
-              transaction_description, status, created_at, updated_at
-            ) VALUES (
-              ${lot.portfolio_id}, ${lot.holding_id}, ${lot.user_id}, ${lot.prospect_id}, ${lot.created_by_agent_id},
-              ${params.childIsin}, ${lot.folio_number}, ${params.newName || lot.scheme_name}, ${lot.amc_code},
-              ${calc.preservedPurchaseDate}::date, 'demerger_coa_preserved',
-              'switch_in', ${childTxId}, ${calc.childUnits}, ${calc.childUnits}, ${calc.childCostPerUnit ?? 0}, ${calc.childTotalCost ?? 0},
-              ${`Demerger allotment from ${params.isin} (holding period preserved u/s 2(42A))`}, 'active', NOW(), NOW()
-            )
-          `);
-        }
-      }
+    for (const lot of ((lotsRes as any).rows ?? [])) {
+      const purchaseDate =
+        lot.purchase_date instanceof Date
+          ? lot.purchase_date.toISOString().slice(0, 10)
+          : String(lot.purchase_date);
+      const calc = computeMergerOrDemergerLotAdjustment({
+        mode: params.mode,
+        units: Number(lot.units ?? 0),
+        remainingUnits: Number(lot.remaining_units ?? lot.units ?? 0),
+        costPerUnit: Number(lot.cost_per_unit ?? 0),
+        purchaseDate,
+        swapRatio: params.swapRatio,
+        childIsin: params.childIsin,
+        coaApportionmentRatio: params.coaApportionmentRatio,
+        allotmentRatio: params.allotmentRatio,
+      });
 
       if (params.mode === "MERGER") {
         await tx.execute(sql`
-          UPDATE portfolio_holdings
+          UPDATE holding_lots_v2
           SET isin = ${params.childIsin},
-              symbol = COALESCE(${params.newSymbol ?? null}, symbol),
-              name = COALESCE(${params.newName ?? null}, name),
+              scheme_name = COALESCE(${params.newName ?? null}, scheme_name),
+              units = ${calc.parentNewUnits},
+              remaining_units = ${calc.parentNewRemainingUnits},
+              cost_per_unit = ${calc.parentNewCostPerUnit},
+              total_cost = ${calc.parentNewTotalCost},
+              transaction_description = COALESCE(transaction_description || ' | ', '') || ${`Merged ${params.isin} -> ${params.childIsin} (date preserved u/s 47(vii))`},
               updated_at = NOW()
-          WHERE isin = ${params.isin}
+          WHERE id = ${lot.id}
+        `);
+      } else if (calc.childUnits && calc.childUnits > 0) {
+        const childTxId = `CA_DEMERGER_${params.outboxId}_${lot.id}`;
+        const dupCheck = await tx.execute(sql`
+          SELECT 1 FROM holding_lots_v2 WHERE transaction_id = ${childTxId} LIMIT 1
+        `);
+        if (((dupCheck as any).rows ?? []).length > 0) continue;
+
+        await tx.execute(sql`
+          UPDATE holding_lots_v2
+          SET cost_per_unit = ${calc.parentNewCostPerUnit},
+              total_cost = ${calc.parentNewTotalCost},
+              updated_at = NOW()
+          WHERE id = ${lot.id}
+        `);
+
+        await tx.execute(sql`
+          INSERT INTO holding_lots_v2 (
+            portfolio_id, holding_id, user_id, prospect_id, created_by_agent_id,
+            isin, folio_number, scheme_name, amc_code, purchase_date, purchase_date_source,
+            transaction_type, transaction_id, units, remaining_units, cost_per_unit, total_cost,
+            transaction_description, status, created_at, updated_at
+          ) VALUES (
+            ${lot.portfolio_id}, ${lot.holding_id}, ${lot.user_id}, ${lot.prospect_id}, ${lot.created_by_agent_id},
+            ${params.childIsin}, ${lot.folio_number}, ${params.newName || lot.scheme_name}, ${lot.amc_code},
+            ${calc.preservedPurchaseDate}::date, 'demerger_coa_preserved',
+            'switch_in', ${childTxId}, ${calc.childUnits}, ${calc.childUnits}, ${calc.childCostPerUnit ?? 0}, ${calc.childTotalCost ?? 0},
+            ${`Demerger allotment from ${params.isin} (holding period preserved u/s 2(42A))`}, 'active', NOW(), NOW()
+          )
         `);
       }
-    });
+    }
+
+    if (params.mode === "MERGER") {
+      const swap = params.swapRatio && params.swapRatio > 0 ? params.swapRatio : 1;
+      await tx.execute(sql`
+        UPDATE portfolio_holdings
+        SET isin = ${params.childIsin},
+            symbol = COALESCE(${params.newSymbol ?? null}, symbol),
+            name = COALESCE(${params.newName ?? null}, name),
+            quantity = ROUND((quantity * ${swap})::numeric, 4),
+            avg_price = CASE
+              WHEN avg_price IS NOT NULL THEN ROUND((avg_price / ${swap})::numeric, 4)
+              ELSE NULL
+            END,
+            notes = COALESCE(notes || ' | ', '') || ${`Merged ${params.isin} -> ${params.childIsin} (swap ${swap})`},
+            updated_at = NOW()
+        WHERE isin = ${params.isin}
+      `);
+    } else if (params.coaApportionmentRatio && params.coaApportionmentRatio > 0 && params.coaApportionmentRatio < 1) {
+      const parentFactor = 1 - params.coaApportionmentRatio;
+      await tx.execute(sql`
+        UPDATE portfolio_holdings
+        SET avg_price = CASE
+              WHEN avg_price IS NOT NULL THEN ROUND((avg_price * ${parentFactor})::numeric, 4)
+              ELSE NULL
+            END,
+            notes = COALESCE(notes || ' | ', '') || ${`Demerger COA adjusted (child ${params.childIsin}, ratio ${params.coaApportionmentRatio})`},
+            updated_at = NOW()
+        WHERE isin = ${params.isin}
+      `);
+    }
   }
 
   /**

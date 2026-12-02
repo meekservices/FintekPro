@@ -183,21 +183,10 @@ export class LifecycleGovernanceService {
     }
 
     const payload = (typeof item.payload === "string" ? JSON.parse(item.payload) : item.payload) || {};
-
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`
-        UPDATE lifecycle_governance_queue
-        SET status = 'approved',
-            checker_id = ${params.checkerId},
-            decision_notes = ${params.decisionNotes ?? "Approved by Checker"},
-            decided_at = NOW(),
-            updated_at = NOW()
-        WHERE id = ${params.id}
-      `);
-    });
-
-    // Execute approved lifecycle action cleanly
     const eventType = String(item.event_type) as GovernanceEventType;
+
+    // Validate & execute approved lifecycle action BEFORE marking status = 'approved'
+    // so a transient failure does not falsely finalize the governance item.
     if (eventType === "RENAME" && item.isin && payload.newSymbol && payload.newName) {
       const { instrumentLifecycleManager } = await import("./instrument-lifecycle-manager");
       await instrumentLifecycleManager.applyCorporateRenameToDatabase({
@@ -209,6 +198,46 @@ export class LifecycleGovernanceService {
         effectiveDate: payload.effectiveDate,
         source: `governance:${params.checkerId}`,
         notes: params.decisionNotes,
+      });
+    } else if (eventType === "ISIN_CHANGE") {
+      const oldIsin = String(payload.oldIsin || item.isin || "").trim().toUpperCase();
+      const newIsin = String(payload.newIsin || "").trim().toUpperCase();
+      if (!oldIsin || oldIsin.length !== 12 || !newIsin || newIsin.length !== 12 || oldIsin === newIsin) {
+        return {
+          success: false,
+          status: "invalid_payload",
+          message: "ISIN_CHANGE requires distinct 12-character oldIsin and newIsin in payload",
+        };
+      }
+      const { instrumentLifecycleManager } = await import("./instrument-lifecycle-manager");
+      await instrumentLifecycleManager.executeApprovedIsinMigration({
+        instrumentId: payload.instrumentId ? String(payload.instrumentId) : undefined,
+        instrumentName: String(payload.instrumentName || item.instrument_name || item.symbol || newIsin),
+        oldIsin,
+        newIsin,
+        symbol: item.symbol ? String(item.symbol) : payload.symbol ? String(payload.symbol) : undefined,
+        sourceTable: payload.sourceTable === "unlisted_companies" ? "unlisted_companies" : "listed_stocks",
+        stage: (payload.stage as any) || "listed",
+        changeReason: payload.changeReason ? String(payload.changeReason) : "governance_approved",
+        source: `governance:${params.checkerId}`,
+      });
+    } else if (eventType === "DELISTING") {
+      const targetIsin = String(payload.isin || item.isin || "").trim().toUpperCase();
+      if (!targetIsin || targetIsin.length !== 12) {
+        return {
+          success: false,
+          status: "invalid_payload",
+          message: "DELISTING requires a valid 12-character ISIN",
+        };
+      }
+      const { instrumentLifecycleManager } = await import("./instrument-lifecycle-manager");
+      await instrumentLifecycleManager.executeApprovedDelisting({
+        stockId: payload.stockId ? String(payload.stockId) : targetIsin,
+        isin: targetIsin,
+        symbol: item.symbol ? String(item.symbol) : payload.symbol ? String(payload.symbol) : undefined,
+        companyName: String(payload.companyName || item.instrument_name || item.symbol || targetIsin),
+        detectedBy: `governance:${params.checkerId}`,
+        notes: params.decisionNotes || "Delisting approved by Checker",
       });
     } else if (eventType === "MERGER" || eventType === "DEMERGER") {
       const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
@@ -240,8 +269,28 @@ export class LifecycleGovernanceService {
       }
     }
 
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`
+        UPDATE lifecycle_governance_queue
+        SET status = 'approved',
+            checker_id = ${params.checkerId},
+            decision_notes = ${params.decisionNotes ?? "Approved by Checker"},
+            decided_at = NOW(),
+            updated_at = NOW()
+        WHERE id = ${params.id}
+          AND status = 'pending_checker'
+      `);
+    });
+
     await lifecycleCacheCoherencyService.broadcastInvalidation({
-      eventType: eventType === "RENAME" ? "RENAME" : "CORP_ACTION",
+      eventType:
+        eventType === "RENAME"
+          ? "RENAME"
+          : eventType === "ISIN_CHANGE"
+            ? "ISIN_CHANGE"
+            : eventType === "DELISTING"
+              ? "DELISTING"
+              : "CORP_ACTION",
       isin: item.isin ? String(item.isin) : null,
       symbol: item.symbol ? String(item.symbol) : null,
     });

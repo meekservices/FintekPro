@@ -164,6 +164,40 @@ describe("Automated NSE Corporate Actions Ingestion Service", () => {
 			);
 			expect(ordinaryFactor).toBe(1.0);
 		});
+		it("parses Reverse Split / Consolidation with factor > 1.0 and computes RIGHTS TERP", () => {
+			const revFv = nseCorporateActionsIngestionService.parsePurpose(
+				"Consolidation of Face Value from Rs 1 to Rs 10",
+			);
+			expect(revFv.actionType).toBe("SPLIT");
+			expect(revFv.ratio).toBe("1:10");
+			expect(revFv.adjustmentFactor).toBe(10);
+
+			const revRatio = nseCorporateActionsIngestionService.parsePurpose("Share Consolidation 1:5");
+			expect(revRatio.actionType).toBe("SPLIT");
+			expect(revRatio.adjustmentFactor).toBe(5);
+
+			expect(corporateActionsAdjustmentWorker.calculateAdjustmentFactor("REVERSE_SPLIT", "1:5")).toBe(5);
+
+			// Rights 1:4 @ Rs 100 when cum-price is Rs 200 -> TERP = (4*200 + 1*100)/5 = 180 -> Factor = 180/200 = 0.9
+			const terpFactor = corporateActionsAdjustmentWorker.calculateAdjustmentFactor(
+				"RIGHTS",
+				"1:4",
+				1.0,
+				100,
+				200,
+			);
+			expect(terpFactor).toBe(0.9);
+		});
+
+		it("distinguishes DEMERGER vs MERGER and flags them for Maker-Checker COA/swap review", () => {
+			const demerger = nseCorporateActionsIngestionService.parsePurpose("Scheme of Demerger of Resulting Co");
+			expect(demerger.actionType).toBe("DEMERGER");
+			expect(demerger.requiresGovernanceReview).toBe(true);
+
+			const merger = nseCorporateActionsIngestionService.parsePurpose("Amalgamation and Merger with Parent");
+			expect(merger.actionType).toBe("MERGER");
+			expect(merger.requiresGovernanceReview).toBe(true);
+		});
 	});
 
 	describe("Crawler Scheduler Lifecycle", () => {

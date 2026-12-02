@@ -46,7 +46,7 @@ export interface NseRawCorporateAction {
 export interface ParsedCorporateAction {
 	symbol: string;
 	isin: string;
-	actionType: "SPLIT" | "BONUS" | "DIVIDEND" | "RIGHTS" | "BUYBACK" | "MERGER" | "OTHER";
+	actionType: "SPLIT" | "BONUS" | "DIVIDEND" | "RIGHTS" | "BUYBACK" | "MERGER" | "DEMERGER" | "OTHER";
 	exDate: string; // YYYY-MM-DD
 	recordDate?: string; // YYYY-MM-DD
 	ratio?: string;
@@ -280,41 +280,45 @@ export class NseCorporateActionsIngestionService {
 	 * Parses announcement subject/purpose to extract Action Type, economic ratio, and adjustment factor.
 	 */
 	public parsePurpose(subject: string): {
-		actionType: "SPLIT" | "BONUS" | "DIVIDEND" | "RIGHTS" | "BUYBACK" | "MERGER" | "OTHER";
+		actionType: "SPLIT" | "BONUS" | "DIVIDEND" | "RIGHTS" | "BUYBACK" | "MERGER" | "DEMERGER" | "OTHER";
 		ratio?: string;
 		adjustmentFactor: number;
 		dividendAmount?: number;
 		unparsedRatio?: boolean;
+		requiresGovernanceReview?: boolean;
 	} {
 		const s = subject.toLowerCase();
+		const isConsolidation = s.includes("consolidation") || s.includes("reverse split") || s.includes("reverse-split");
 
-		// 1. Stock Split / Sub-Division
-		if (s.includes("split") || s.includes("sub-division") || s.includes("sub division") || s.includes("face value")) {
-			// Pattern A: "Face value from Rs 10 to Rs 2" or "from Rs. 10/- each to Rs. 1/- each"
+		// 1. Stock Split / Sub-Division / Reverse Split Consolidation
+		if (isConsolidation || s.includes("split") || s.includes("sub-division") || s.includes("sub division") || s.includes("face value")) {
+			// Pattern A: "Face value from Rs 10 to Rs 2" OR reverse split "from Rs 1 to Rs 10"
 			const fvMatch = s.match(/(?:from|fv)?\s*rs\.?\s*(\d+(?:\.\d+)?)\s*(?:\/-)?(?:\s*each)?\s*(?:to|-|into)\s*rs\.?\s*(\d+(?:\.\d+)?)/i);
 			if (fvMatch) {
 				const oldFv = parseFloat(fvMatch[1]);
 				const newFv = parseFloat(fvMatch[2]);
-				if (oldFv > 0 && newFv > 0 && oldFv > newFv) {
+				if (oldFv > 0 && newFv > 0 && oldFv !== newFv) {
+					// Forward split (oldFv > newFv): factor < 1; Reverse split/consolidation (oldFv < newFv): factor > 1
 					const factor = Math.round((newFv / oldFv) * 100000000) / 100000000;
 					const ratio = `${oldFv}:${newFv}`;
 					return { actionType: "SPLIT", ratio, adjustmentFactor: factor };
 				}
 			}
 
-			// Pattern B: "Split 1:2" or "10:1"
+			// Pattern B: "Split 1:2", "10:1", or "Consolidation 1:5"
 			const ratioMatch = s.match(/(\d+)\s*[:/]\s*(\d+)/);
 			if (ratioMatch) {
 				const num = parseFloat(ratioMatch[1]);
 				const den = parseFloat(ratioMatch[2]);
 				if (num > 0 && den > 0) {
-					const factor = corporateActionsAdjustmentWorker.calculateAdjustmentFactor("SPLIT", `${num}:${den}`);
+					const workerType = isConsolidation ? "REVERSE_SPLIT" : "SPLIT";
+					const factor = corporateActionsAdjustmentWorker.calculateAdjustmentFactor(workerType, `${num}:${den}`);
 					return { actionType: "SPLIT", ratio: `${num}:${den}`, adjustmentFactor: factor };
 				}
 			}
 
-			// Never guess split ratio when unparsed — leave factor at 1.0 so worker marks skipped for manual review
-			return { actionType: "SPLIT", ratio: undefined, adjustmentFactor: 1.0, unparsedRatio: true };
+			// Never guess split ratio when unparsed — leave factor at 1.0 so worker quarantines for manual review
+			return { actionType: "SPLIT", ratio: undefined, adjustmentFactor: 1.0, unparsedRatio: true, requiresGovernanceReview: true };
 		}
 
 		// 2. Bonus Issue
@@ -328,8 +332,8 @@ export class NseCorporateActionsIngestionService {
 					return { actionType: "BONUS", ratio: `${num}:${den}`, adjustmentFactor: factor };
 				}
 			}
-			// Never guess 1:1 bonus when unparsed — leave factor at 1.0 so worker skips scaling
-			return { actionType: "BONUS", ratio: undefined, adjustmentFactor: 1.0, unparsedRatio: true };
+			// Never guess 1:1 bonus when unparsed — leave factor at 1.0 for Maker-Checker review
+			return { actionType: "BONUS", ratio: undefined, adjustmentFactor: 1.0, unparsedRatio: true, requiresGovernanceReview: true };
 		}
 
 		// 3. Dividend
@@ -343,11 +347,19 @@ export class NseCorporateActionsIngestionService {
 			return { actionType: "DIVIDEND", dividendAmount: amount, adjustmentFactor: 1.0 };
 		}
 
-		// 4. Rights Issue
+		// 4. Rights Issue (parse ratio + optional subscription price for TERP computation)
 		if (s.includes("rights")) {
 			const rMatch = s.match(/(\d+)\s*[:/]\s*(\d+)/);
 			const ratio = rMatch ? `${rMatch[1]}:${rMatch[2]}` : undefined;
-			return { actionType: "RIGHTS", ratio, adjustmentFactor: 1.0 };
+			const priceMatch = s.match(/(?:@|at|price(?:\s+of)?)\s*rs\.?\s*(\d+(?:\.\d+)?)/i) || s.match(/rs\.?\s*(\d+(?:\.\d+)?)/i);
+			const rightsPrice = priceMatch ? parseFloat(priceMatch[1]) : undefined;
+			return {
+				actionType: "RIGHTS",
+				ratio,
+				dividendAmount: rightsPrice && rightsPrice > 0 ? rightsPrice : undefined,
+				adjustmentFactor: 1.0,
+				requiresGovernanceReview: !(ratio && rightsPrice && rightsPrice > 0),
+			};
 		}
 
 		// 5. Buyback
@@ -355,9 +367,12 @@ export class NseCorporateActionsIngestionService {
 			return { actionType: "BUYBACK", adjustmentFactor: 1.0 };
 		}
 
-		// 6. Merger / Demerger
-		if (s.includes("amalgamation") || s.includes("merger") || s.includes("demerger") || s.includes("arrangement")) {
-			return { actionType: "MERGER", adjustmentFactor: 1.0 };
+		// 6. Demerger / Spin-off vs Merger / Amalgamation (always requires Maker-Checker COA/swap ratio)
+		if (s.includes("demerger") || s.includes("spin-off") || s.includes("spinoff")) {
+			return { actionType: "DEMERGER", adjustmentFactor: 1.0, requiresGovernanceReview: true };
+		}
+		if (s.includes("amalgamation") || s.includes("merger") || s.includes("arrangement")) {
+			return { actionType: "MERGER", adjustmentFactor: 1.0, requiresGovernanceReview: true };
 		}
 
 		return { actionType: "OTHER", adjustmentFactor: 1.0 };
@@ -571,11 +586,18 @@ export class NseCorporateActionsIngestionService {
 				const parsed = this.parsePurpose(raw.subject || "");
 				const isin = await this.resolveIsin(symbol);
 
-				if (parsed.unparsedRatio) {
-					logger.warn(`[NseCorpActions] Unparsed split/bonus ratio for ${symbol} (${exDateIso}) — quarantined for Maker-Checker review`, {
-						event: "NSE_CORP_ACTION_UNPARSED_RATIO",
+				if (parsed.unparsedRatio || parsed.requiresGovernanceReview) {
+					const qReason = parsed.unparsedRatio
+						? "unparsed_ratio"
+						: parsed.actionType === "RIGHTS"
+							? "rights_missing_subscription_price"
+							: "ma_requires_coa_or_swap_ratio";
+					logger.warn(`[NseCorpActions] ${parsed.actionType} for ${symbol} (${exDateIso}) requires Maker-Checker review (${qReason}) — quarantined`, {
+						event: "NSE_CORP_ACTION_QUARANTINED",
 						symbol,
 						exDate: exDateIso,
+						actionType: parsed.actionType,
+						reason: qReason,
 						subject: raw.subject,
 					});
 					await persistQuarantine({
@@ -585,7 +607,7 @@ export class NseCorporateActionsIngestionService {
 						exDateIso,
 						recordDateIso,
 						subject: raw.subject || "",
-						reason: "unparsed_ratio",
+						reason: qReason,
 						raw,
 					});
 				}

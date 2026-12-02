@@ -1177,11 +1177,144 @@ export class InstrumentLifecycleManager {
 		return changes;
 	}
 
-	// ── Task D: ISIN change reconciliation ───────────────────────────────────
+	// ── Task D: ISIN change reconciliation & Checker execution ────────────────
+	/**
+	 * Executes an approved or dual-source-verified ISIN migration transactionally
+	 * across security master, picks, holdings, bi-temporal identifiers, and outbox.
+	 */
+	async executeApprovedIsinMigration(params: {
+		instrumentId?: string;
+		instrumentName: string;
+		oldIsin: string;
+		newIsin: string;
+		symbol?: string;
+		sourceTable?: "unlisted_companies" | "listed_stocks";
+		stage?: LifecycleStage;
+		changeReason?: string;
+		source?: string;
+	}): Promise<void> {
+		const oldIsin = params.oldIsin.trim().toUpperCase();
+		const newIsin = params.newIsin.trim().toUpperCase();
+		const instrumentId = params.instrumentId || oldIsin;
+		const sourceTable = params.sourceTable ?? "listed_stocks";
+		const stage: LifecycleStage = params.stage ?? "listed";
+		const changeReason = params.changeReason ?? "restructuring";
+		const source = params.source ?? "bse_api";
+
+		await db.transaction(async (tx) => {
+			await tx.insert(isinChangeLog).values({
+				instrumentId,
+				instrumentName: params.instrumentName,
+				oldIsin,
+				newIsin,
+				changeReason,
+				source,
+				reconciled: true,
+				reconciledAt: new Date(),
+			});
+
+			if (sourceTable === "unlisted_companies" && params.instrumentId) {
+				await tx
+					.update(unlistedCompanies)
+					.set({ isin: newIsin, updatedAt: new Date() })
+					.where(eq(unlistedCompanies.id, params.instrumentId));
+			}
+
+			await safeTxStep(tx, "sp_isin_listed_stocks", async () => {
+				await tx.execute(sql`
+					UPDATE listed_stocks
+					SET isin = ${newIsin}, last_updated = NOW()
+					WHERE isin = ${oldIsin}
+				`);
+			});
+
+			await safeTxStep(tx, "sp_isin_master", async () => {
+				await tx.execute(sql`
+					UPDATE instrument_master
+					SET isin = ${newIsin}, updated_at = NOW()
+					WHERE isin = ${oldIsin}
+				`);
+			});
+
+			await safeTxStep(tx, "sp_isin_registry", async () => {
+				await tx.execute(sql`
+					UPDATE isin_registry
+					SET isin = ${newIsin}, updated_at = NOW()
+					WHERE isin = ${oldIsin}
+				`);
+			});
+
+			await safeTxStep(tx, "sp_isin_daily_picks", async () => {
+				await tx.execute(sql`
+					UPDATE daily_picks
+					SET isin = ${newIsin}, updated_at = NOW()
+					WHERE isin = ${oldIsin}
+				`);
+			});
+
+			await safeTxStep(tx, "sp_isin_portfolio_holdings", async () => {
+				await tx.execute(sql`
+					UPDATE portfolio_holdings
+					SET isin = ${newIsin}, updated_at = NOW()
+					WHERE isin = ${oldIsin}
+				`);
+			});
+
+			await safeTxStep(tx, "sp_isin_audit", async () => {
+				await auditLifecycleEvent(
+					{
+						instrumentId,
+						instrumentName: params.instrumentName,
+						isin: newIsin,
+						sourceTable,
+						fromStage: stage,
+						toStage: stage,
+						transitionType: "isin_change",
+						detectedBy: source,
+						oldValue: oldIsin,
+						newValue: newIsin,
+						notes: changeReason,
+					},
+					tx,
+				);
+			});
+
+			const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+			const uid = await instrumentLifecycleOutboxService.ensureInstrumentUid(tx, newIsin);
+			await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
+				instrumentUid: uid,
+				idType: "ISIN",
+				idValue: newIsin,
+				exchange: "NSE",
+				validFrom: new Date().toISOString().slice(0, 10),
+				source,
+			});
+			await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+				eventType: "ISIN_CHANGE",
+				instrumentUid: uid,
+				isin: newIsin,
+				symbol: params.symbol ?? null,
+				payload: {
+					oldIsin,
+					newIsin,
+					newName: params.instrumentName,
+				},
+			});
+		});
+
+		await this.postMutationSyncAndCacheInvalidation({
+			isin: newIsin,
+			oldIsin,
+			newName: params.instrumentName,
+			newSymbol: params.symbol,
+			drainOutbox: true,
+		});
+	}
+
 	/**
 	 * Detects ISIN changes by cross-checking BSE ISIN API against stored ISINs.
-	 * Very rare — happens after restructuring, demergers, rights issues.
-	 * Writes to isin_change_log and propagates changes to daily_picks.
+	 * Uncorroborated single-source listed ISIN transitions are routed through Maker-Checker
+	 * (`lifecycleGovernanceService.proposeAction`) instead of mutating client IBOR directly.
 	 *
 	 * @returns List of ISIN change events
 	 */
@@ -1192,6 +1325,7 @@ export class InstrumentLifecycleManager {
 			const candidateList: Array<{
 				id: string;
 				name: string;
+				symbol?: string;
 				isin: string;
 				sourceTable: "unlisted_companies" | "listed_stocks";
 				stage: LifecycleStage;
@@ -1224,7 +1358,7 @@ export class InstrumentLifecycleManager {
 			// 2. Check least-recently-synced active listed_stocks with ISINs
 			try {
 				const listedSample = await db.execute(sql`
-					SELECT id, company_name, isin
+					SELECT id, company_name, symbol, isin
 					FROM listed_stocks
 					WHERE is_active = true
 					  AND isin IS NOT NULL
@@ -1236,6 +1370,7 @@ export class InstrumentLifecycleManager {
 					candidateList.push({
 						id: String(r.id),
 						name: String(r.company_name || ""),
+						symbol: r.symbol ? String(r.symbol).trim().toUpperCase() : undefined,
 						isin: String(r.isin).trim().toUpperCase(),
 						sourceTable: "listed_stocks",
 						stage: "listed",
@@ -1245,6 +1380,15 @@ export class InstrumentLifecycleManager {
 				// Non-fatal if listed_stocks not present
 			}
 
+			// Preload secondary active exchange master for dual-source verification of listed ISIN shifts
+			let secondaryActiveIsins = new Set<string>();
+			try {
+				const masterRows = await this.fetchNseEquityMaster();
+				secondaryActiveIsins = new Set(masterRows.map((m) => m.isin.trim().toUpperCase()));
+			} catch {
+				// Non-fatal; listed single-source hits will route to Maker-Checker governance
+			}
+
 			for (const company of candidateList) {
 				try {
 					const bseData = await this.checkBseIsin(company.isin);
@@ -1252,111 +1396,55 @@ export class InstrumentLifecycleManager {
 
 					const nextIsin = bseData.newIsin?.trim().toUpperCase();
 					if (nextIsin && nextIsin !== company.isin && nextIsin.length === 12) {
-						await db.transaction(async (tx) => {
-							await tx.insert(isinChangeLog).values({
-								instrumentId: company.id,
-								instrumentName: company.name,
-								oldIsin: company.isin,
-								newIsin: nextIsin,
-								changeReason: bseData.changeReason ?? "restructuring",
-								source: "bse_api",
-								reconciled: true,
-								reconciledAt: new Date(),
-							});
+						const dualVerifiedListed =
+							company.sourceTable === "listed_stocks" && secondaryActiveIsins.has(nextIsin);
 
-							if (company.sourceTable === "unlisted_companies") {
-								await tx
-									.update(unlistedCompanies)
-									.set({ isin: nextIsin, updatedAt: new Date() })
-									.where(eq(unlistedCompanies.id, company.id));
-							}
+						if (company.sourceTable === "listed_stocks" && !dualVerifiedListed) {
+							// Route single-source listed ISIN mutation to Maker-Checker queue
+							const { lifecycleGovernanceService } = await import("./lifecycle-governance-service");
+							const existingPending = await db.execute(sql`
+								SELECT id FROM lifecycle_governance_queue
+								WHERE event_type = 'ISIN_CHANGE'
+								  AND isin = ${company.isin}
+								  AND status = 'pending_checker'
+								LIMIT 1
+							`).catch(() => ({ rows: [] }));
 
-							await safeTxStep(tx, "sp_isin_listed_stocks", async () => {
-								await tx.execute(sql`
-									UPDATE listed_stocks
-									SET isin = ${nextIsin}, last_updated = NOW()
-									WHERE isin = ${company.isin}
-								`);
-							});
-
-							await safeTxStep(tx, "sp_isin_master", async () => {
-								await tx.execute(sql`
-									UPDATE instrument_master
-									SET isin = ${nextIsin}, updated_at = NOW()
-									WHERE isin = ${company.isin}
-								`);
-							});
-
-							await safeTxStep(tx, "sp_isin_registry", async () => {
-								await tx.execute(sql`
-									UPDATE isin_registry
-									SET isin = ${nextIsin}, updated_at = NOW()
-									WHERE isin = ${company.isin}
-								`);
-							});
-
-							await safeTxStep(tx, "sp_isin_daily_picks", async () => {
-								await tx.execute(sql`
-									UPDATE daily_picks
-									SET isin = ${nextIsin}, updated_at = NOW()
-									WHERE isin = ${company.isin}
-								`);
-							});
-
-							await safeTxStep(tx, "sp_isin_portfolio_holdings", async () => {
-								await tx.execute(sql`
-									UPDATE portfolio_holdings
-									SET isin = ${nextIsin}, updated_at = NOW()
-									WHERE isin = ${company.isin}
-								`);
-							});
-
-							await safeTxStep(tx, "sp_isin_audit", async () => {
-								await auditLifecycleEvent(
-									{
+							if (!((existingPending as any).rows?.length > 0)) {
+								await lifecycleGovernanceService.proposeAction({
+									eventType: "ISIN_CHANGE",
+									isin: company.isin,
+									symbol: company.symbol ?? null,
+									instrumentName: company.name,
+									primarySource: "bse_api",
+									secondarySource: null,
+									payload: {
 										instrumentId: company.id,
 										instrumentName: company.name,
-										isin: nextIsin,
+										symbol: company.symbol ?? null,
+										oldIsin: company.isin,
+										newIsin: nextIsin,
 										sourceTable: company.sourceTable,
-										fromStage: company.stage,
-										toStage: company.stage,
-										transitionType: "isin_change",
-										detectedBy: "bse_api",
-										oldValue: company.isin,
-										newValue: nextIsin,
-										notes: bseData.changeReason ?? "ISIN changed post-restructuring",
+										stage: company.stage,
+										changeReason: bseData.changeReason ?? "restructuring",
 									},
-									tx,
-								);
-							});
+									makerId: "system:instrument_lifecycle_reconciler",
+								});
+							}
+							await sleep(300);
+							continue;
+						}
 
-							const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
-							const uid = await instrumentLifecycleOutboxService.ensureInstrumentUid(tx, nextIsin);
-							await instrumentLifecycleOutboxService.recordBiTemporalIdentifier(tx, {
-								instrumentUid: uid,
-								idType: "ISIN",
-								idValue: nextIsin,
-								exchange: "BSE",
-								validFrom: new Date().toISOString().slice(0, 10),
-								source: "bse_api",
-							});
-							await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
-								eventType: "ISIN_CHANGE",
-								instrumentUid: uid,
-								isin: nextIsin,
-								payload: {
-									oldIsin: company.isin,
-									newIsin: nextIsin,
-									newName: company.name,
-								},
-							});
-						});
-
-						await this.postMutationSyncAndCacheInvalidation({
-							isin: nextIsin,
+						await this.executeApprovedIsinMigration({
+							instrumentId: company.id,
+							instrumentName: company.name,
 							oldIsin: company.isin,
-							newName: company.name,
-							drainOutbox: true,
+							newIsin: nextIsin,
+							symbol: company.symbol,
+							sourceTable: company.sourceTable,
+							stage: company.stage,
+							changeReason: bseData.changeReason ?? "restructuring",
+							source: dualVerifiedListed ? "bse_api+exchange_master" : "bse_api",
 						});
 
 						changes.push({
@@ -1365,7 +1453,7 @@ export class InstrumentLifecycleManager {
 							oldIsin: company.isin,
 							newIsin: nextIsin,
 							changeReason: bseData.changeReason ?? "restructuring",
-							source: "bse_api",
+							source: dualVerifiedListed ? "bse_api+exchange_master" : "bse_api",
 						});
 
 						lifecycleLog("LIFECYCLE_ISIN_CHANGE_DETECTED", {
@@ -1532,6 +1620,46 @@ export class InstrumentLifecycleManager {
 	 *   Tier 2: Official NSE static `EQUITY_L.csv` archive (EQ/BE/SM/ST series)
 	 *   Tier 3: Direct NSE JSON API (local/non-GCP fallback only)
 	 */
+	private async fetchNseEquityCsvOnly(): Promise<
+		Array<{ isin: string; companyName: string; symbol: string }>
+	> {
+		try {
+			const csvRes = await axios.get(
+				"https://archives.nseindia.com/content/equities/EQUITY_L.csv",
+				{ headers: { "User-Agent": NSE_HEADERS["User-Agent"], Accept: "text/csv,*/*" }, timeout: 12000 },
+			);
+			const text = typeof csvRes.data === "string" ? csvRes.data : "";
+			if (!text) return [];
+
+			const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+			if (lines.length < 2) return [];
+
+			// Columns: SYMBOL,NAME OF COMPANY,SERIES,DATE OF LISTING,PAID UP VALUE,MARKET LOT,ISIN NUMBER,FACE VALUE
+			const rows: Array<{ isin: string; companyName: string; symbol: string }> = [];
+			const allowedSeries = new Set(["EQ", "BE", "BZ", "SM", "ST"]);
+			for (let i = 1; i < lines.length; i++) {
+				const cols = lines[i].match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g);
+				if (!cols || cols.length < 7) continue;
+				const symbol = cols[0].replace(/^"|"$/g, "").trim();
+				const companyName = cols[1].replace(/^"|"$/g, "").trim();
+				const series = (cols[2] || "").replace(/^"|"$/g, "").trim().toUpperCase();
+				const isin = cols[6].replace(/^"|"$/g, "").trim().toUpperCase();
+				if (
+					(!series || allowedSeries.has(series)) &&
+					(isin.startsWith("INE") || isin.startsWith("INF")) &&
+					isin.length === 12 &&
+					symbol &&
+					companyName
+				) {
+					rows.push({ isin, companyName, symbol });
+				}
+			}
+			return rows;
+		} catch {
+			return [];
+		}
+	}
+
 	private async fetchNseEquityMaster(): Promise<
 		Array<{ isin: string; companyName: string; symbol: string }>
 	> {
@@ -1560,41 +1688,8 @@ export class InstrumentLifecycleManager {
 		}
 
 		// Tier 2: NSE static EQUITY_L.csv archive (does not require browser cookies)
-		try {
-			const csvRes = await axios.get(
-				"https://archives.nseindia.com/content/equities/EQUITY_L.csv",
-				{ headers: { "User-Agent": NSE_HEADERS["User-Agent"], Accept: "text/csv,*/*" }, timeout: 12000 },
-			);
-			const text = typeof csvRes.data === "string" ? csvRes.data : "";
-			if (text) {
-				const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-				if (lines.length >= 2) {
-					// Columns: SYMBOL,NAME OF COMPANY,SERIES,DATE OF LISTING,PAID UP VALUE,MARKET LOT,ISIN NUMBER,FACE VALUE
-					const rows: Array<{ isin: string; companyName: string; symbol: string }> = [];
-					const allowedSeries = new Set(["EQ", "BE", "BZ", "SM", "ST"]);
-					for (let i = 1; i < lines.length; i++) {
-						const cols = lines[i].match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g);
-						if (!cols || cols.length < 7) continue;
-						const symbol = cols[0].replace(/^"|"$/g, "").trim();
-						const companyName = cols[1].replace(/^"|"$/g, "").trim();
-						const series = (cols[2] || "").replace(/^"|"$/g, "").trim().toUpperCase();
-						const isin = cols[6].replace(/^"|"$/g, "").trim().toUpperCase();
-						if (
-							(!series || allowedSeries.has(series)) &&
-							isin.startsWith("INE") &&
-							isin.length === 12 &&
-							symbol &&
-							companyName
-						) {
-							rows.push({ isin, companyName, symbol });
-						}
-					}
-					if (rows.length > 0) return rows;
-				}
-			}
-		} catch {
-			// Fall back to direct NSE API if non-Cloud-Run
-		}
+		const csvRows = await this.fetchNseEquityCsvOnly();
+		if (csvRows.length > 0) return csvRows;
 
 		// Tier 3: Direct NSE JSON API (blocked on Cloud Run datacenter IPs)
 		if (process.env.K_SERVICE) {
@@ -2015,10 +2110,91 @@ export class InstrumentLifecycleManager {
 	}
 
 	/**
-	 * Listed Equity Delisting & Suspension Sweep (P1):
-	 * Compares active `listed_stocks` (stale >5 days without Bhavcopy/price refresh) against
-	 * the authoritative Upstox BOD `NSE_EQ`/`BSE_EQ` feed. Only executes when BOD returns
-	 * >= 1000 active equities to prevent false positives on transient feed failures.
+	 * Executes an approved or dual-source-verified listed equity/ETF/REIT/InvIT delisting
+	 * atomically across listed_stocks, instrument_master, consensus records, picks, and outbox.
+	 */
+	async executeApprovedDelisting(params: {
+		stockId: string;
+		isin: string;
+		symbol?: string;
+		companyName: string;
+		detectedBy?: string;
+		notes?: string;
+	}): Promise<void> {
+		const isin = params.isin.trim().toUpperCase();
+		const symbol = (params.symbol || "").trim().toUpperCase();
+		const companyName = params.companyName || symbol || isin;
+
+		await db.transaction(async (tx) => {
+			await tx.execute(sql`
+				UPDATE listed_stocks
+				SET is_active = false, last_updated = NOW()
+				WHERE isin = ${isin}
+			`);
+
+			await safeTxStep(tx, "sp_delist_im", async () => {
+				await tx.execute(sql`
+					UPDATE instrument_master
+					SET is_active = false, updated_at = NOW()
+					WHERE isin = ${isin} AND is_active = true
+				`);
+			});
+
+			await safeTxStep(tx, "sp_delist_icr", async () => {
+				await tx.execute(sql`
+					UPDATE instrument_consensus_records
+					SET consensus_status = 'under_review',
+					    quarantine_reason = ${params.notes || "Absent from active NSE/BSE BOD master and stale >5d"},
+					    updated_at = NOW()
+					WHERE isin = ${isin}
+				`);
+			});
+
+			await safeTxStep(tx, "sp_delist_audit", async () => {
+				await auditLifecycleEvent(
+					{
+						instrumentId: params.stockId,
+						instrumentName: companyName,
+						isin,
+						sourceTable: "listed_stocks",
+						fromStage: "listed",
+						toStage: "delisted",
+						transitionType: "delisting",
+						detectedBy: params.detectedBy || "upstox_bod_delist_sweep",
+						exchange: "NSE",
+						exchangeSymbol: symbol || undefined,
+						notes: params.notes || `Inactive >5d and absent from NSE_EQ/BSE_EQ active master (${symbol})`,
+					},
+					tx,
+				);
+			});
+
+			const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
+			await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
+				eventType: "DELISTING",
+				isin,
+				symbol: symbol || null,
+				payload: { stockId: params.stockId, symbol, companyName },
+			});
+		});
+
+		if (symbol) {
+			try {
+				const { symbolMappingService } = await import("./symbol-mapping-service");
+				await symbolMappingService.deactivateMapping(isin, "NSE");
+			} catch {
+				// Non-fatal
+			}
+		}
+
+		await expirePicks(params.stockId, companyName, ["stocks"], isin);
+	}
+
+	/**
+	 * Listed Equity & ETF/REIT/InvIT Delisting & Suspension Sweep (P1/P2):
+	 * Compares active `listed_stocks` (`INE*` equities & `INF*` ETFs/REITs/InvITs stale >5d)
+	 * against Upstox BOD `NSE_EQ`/`BSE_EQ` (`>= 1000` instruments) and secondary NSE `EQUITY_L.csv`.
+	 * Single-source detections route to `lifecycle_governance_queue` (Maker-Checker) rather than auto-delisting.
 	 */
 	async sweepDelistedEquities(): Promise<{ quarantinedOrDelistedCount: number }> {
 		let quarantinedOrDelistedCount = 0;
@@ -2032,13 +2208,15 @@ export class InstrumentLifecycleManager {
 			}
 
 			const activeBodIsins = new Set(bodRows.map((r) => r.isin.trim().toUpperCase()));
+			const nseCsvRows = await this.fetchNseEquityCsvOnly();
+			const nseCsvIsins = new Set(nseCsvRows.map((r) => r.isin.trim().toUpperCase()));
 
 			const staleListed = await db.execute(sql`
 				SELECT id, symbol, isin, company_name
 				FROM listed_stocks
 				WHERE is_active = true
 				  AND isin IS NOT NULL
-				  AND isin LIKE 'INE%'
+				  AND (isin LIKE 'INE%' OR isin LIKE 'INF%')
 				  AND LENGTH(TRIM(isin)) = 12
 				  AND last_updated IS NOT NULL
 				  AND last_updated < NOW() - INTERVAL '5 days'
@@ -2051,71 +2229,49 @@ export class InstrumentLifecycleManager {
 
 				const symbol = String(stock.symbol || "").trim().toUpperCase();
 				const companyName = String(stock.company_name || symbol);
+				const stillInNseCsv = nseCsvIsins.has(isin);
+				// Dual-source confirmed delisting requires corroboration from both Upstox BOD & NSE CSV (for INE* equities)
+				const dualSourceConfirmed =
+					isin.startsWith("INE") && nseCsvIsins.size >= 1000 && !stillInNseCsv;
 
 				try {
-					await db.transaction(async (tx) => {
-						await tx.execute(sql`
-							UPDATE listed_stocks
-							SET is_active = false, last_updated = NOW()
-							WHERE id = ${stock.id}
-						`);
+					if (!dualSourceConfirmed) {
+						const { lifecycleGovernanceService } = await import("./lifecycle-governance-service");
+						const existingPending = await db.execute(sql`
+							SELECT id FROM lifecycle_governance_queue
+							WHERE event_type = 'DELISTING'
+							  AND isin = ${isin}
+							  AND status = 'pending_checker'
+							LIMIT 1
+						`).catch(() => ({ rows: [] }));
 
-						await safeTxStep(tx, "sp_delist_im", async () => {
-							await tx.execute(sql`
-								UPDATE instrument_master
-								SET is_active = false, updated_at = NOW()
-								WHERE isin = ${isin} AND is_active = true
-							`);
-						});
-
-						await safeTxStep(tx, "sp_delist_icr", async () => {
-							await tx.execute(sql`
-								UPDATE instrument_consensus_records
-								SET consensus_status = 'under_review',
-								    quarantine_reason = 'Absent from active NSE/BSE BOD master and stale >5d',
-								    updated_at = NOW()
-								WHERE isin = ${isin}
-							`);
-						});
-
-						await safeTxStep(tx, "sp_delist_audit", async () => {
-							await auditLifecycleEvent(
-								{
-									instrumentId: String(stock.id),
-									instrumentName: companyName,
+						if (!((existingPending as any).rows?.length > 0)) {
+							await lifecycleGovernanceService.proposeAction({
+								eventType: "DELISTING",
+								isin,
+								symbol: symbol || null,
+								instrumentName: companyName,
+								primarySource: "upstox_bod",
+								secondarySource: null,
+								payload: {
+									stockId: String(stock.id),
 									isin,
-									sourceTable: "listed_stocks",
-									fromStage: "listed",
-									toStage: "delisted",
-									transitionType: "delisting",
-									detectedBy: "upstox_bod_delist_sweep",
-									exchange: "NSE",
-									exchangeSymbol: symbol,
-									notes: `Inactive >5d and absent from NSE_EQ/BSE_EQ active master (${symbol})`,
+									symbol,
+									companyName,
+									stillInNseCsv,
 								},
-								tx,
-							);
-						});
-
-						const { instrumentLifecycleOutboxService } = await import("./instrument-lifecycle-outbox-service");
-						await instrumentLifecycleOutboxService.enqueueOutboxEvent(tx, {
-							eventType: "DELISTING",
+								makerId: "system:delisting_sweep",
+							});
+						}
+					} else {
+						await this.executeApprovedDelisting({
+							stockId: String(stock.id),
 							isin,
 							symbol,
-							payload: { stockId: stock.id, symbol, companyName },
+							companyName,
+							detectedBy: "upstox_bod+nse_csv_delist_sweep",
 						});
-					});
-
-					if (symbol) {
-						try {
-							const { symbolMappingService } = await import("./symbol-mapping-service");
-							await symbolMappingService.deactivateMapping(isin, "NSE");
-						} catch {
-							// Non-fatal
-						}
 					}
-
-					await expirePicks(String(stock.id), companyName, ["stocks"], isin);
 					quarantinedOrDelistedCount++;
 					if (quarantinedOrDelistedCount >= 50) break;
 				} catch {
