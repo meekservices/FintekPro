@@ -370,21 +370,23 @@ async function main() {
     console.warn("Phase Q-2 (DB efficiency indexes) non-fatal error:", idxErr?.message);
   }
 
-  // ── Phase R — Screener Master Snapshot Rebuild ──────────────────────────────
-  // Rebuilds screener_master_snapshots for all active symbols.
-  // This pre-joins 8 screener sub-tables into 1 denormalized snapshot per symbol,
-  // enabling zero-join screener queries and single-batch POTD candidate scoring.
-  // Non-fatal: a failure here degrades performance but does not block startup.
-  console.log("Phase R — rebuilding screener master snapshots...");
-  try {
-    const { screenerMasterSnapshotService } = await import("../services/screener/screener-master-snapshot-service");
-    const snapResult = await screenerMasterSnapshotService.rebuildFullSnapshot();
-    console.log(`  ✅ [Phase R] Master snapshots rebuilt: ${snapResult.succeeded}/${snapResult.total} succeeded, ${snapResult.failed} failed.`);
-    if (snapResult.failedSymbols.length > 0) {
-      console.warn(`  ⚠️ [Phase R] Failed symbols: ${snapResult.failedSymbols.slice(0, 10).join(", ")}${snapResult.failedSymbols.length > 10 ? "..." : ""}`);
+  // ── Phase R — Screener Master Snapshot Rebuild (opt-in only) ────────────────
+  // Full symbol-by-symbol snapshot backfill is handled by enrichment jobs and can
+  // exceed the 5-minute schema-repair job timeout; run here only when opted in.
+  if (process.env.RUN_SNAPSHOT_REBUILD === "true") {
+    console.log("Phase R — rebuilding screener master snapshots...");
+    try {
+      const { screenerMasterSnapshotService } = await import("../services/screener/screener-master-snapshot-service");
+      const snapResult = await screenerMasterSnapshotService.rebuildFullSnapshot();
+      console.log(`  ✅ [Phase R] Master snapshots rebuilt: ${snapResult.succeeded}/${snapResult.total} succeeded, ${snapResult.failed} failed.`);
+      if (snapResult.failedSymbols.length > 0) {
+        console.warn(`  ⚠️ [Phase R] Failed symbols: ${snapResult.failedSymbols.slice(0, 10).join(", ")}${snapResult.failedSymbols.length > 10 ? "..." : ""}`);
+      }
+    } catch (snapErr: any) {
+      console.warn("Phase R (screener master snapshot rebuild) non-fatal error:", snapErr?.message?.slice(0, 100));
     }
-  } catch (snapErr: any) {
-    console.warn("Phase R (screener master snapshot rebuild) non-fatal error:", snapErr?.message?.slice(0, 100));
+  } else {
+    console.log("Phase R — skipping full screener snapshot backfill during schema-repair gate (handled by enrichment jobs).");
   }
 
   // ── Phase S: Ensure SEBI Risk Assessment Questions ─────────────────────────
