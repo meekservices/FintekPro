@@ -431,9 +431,10 @@ export default function ResearchNoteGenerator() {
 		if (recentSearches.length > 0) return;
 		(async () => {
 			try {
-				const res = await fetch("/api/research-note/stored", { credentials: "include" });
-				if (!res.ok) return;
-				const reports: { label: string; key: string }[] = await res.json();
+				const reports = (await apiRequest("/api/research-note/stored", "GET")) as {
+					label: string;
+					key: string;
+				}[];
 				// Extract unique symbols from report labels (format: "SYMBOL - Company Name" or just "SYMBOL")
 				const seen = new Set<string>();
 				const hydrated: CompanySearchResult[] = [];
@@ -570,16 +571,7 @@ export default function ResearchNoteGenerator() {
 				endpoint = `/api/research-note/generate/${type}`;
 				body = { symbol: symbolToAnalyse, cin, isUnlisted };
 			}
-			const res = await fetch(endpoint, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-				credentials: "include",
-			});
-			if (!res.ok) {
-				const err = await res.json();
-				throw new Error(err.error || "Generation failed");
-			}
+			const res = (await apiRequest(endpoint, "POST", body)) as Response;
 			const blob = await res.blob();
 			const cd = res.headers.get("Content-Disposition") || "";
 			const match = cd.match(/filename="(.+?)"/);

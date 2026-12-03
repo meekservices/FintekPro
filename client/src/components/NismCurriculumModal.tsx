@@ -195,7 +195,7 @@ export function NismCurriculumModal({
 								size="sm"
 								variant="outline"
 								className="h-6 text-[11px] border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 gap-1 px-2 font-medium"
-								onClick={() => window.open("https://www.nism.ac.in/certification/study-material/", "_blank")}
+								onClick={() => window.open("https://www.nism.ac.in/buy-study-material-3/", "_blank")}
 								title="Download official NISM study material workbook soft copy"
 							>
 								<BookOpen className="h-3 w-3" />

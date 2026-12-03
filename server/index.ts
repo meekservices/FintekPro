@@ -483,17 +483,21 @@ setupGracefulShutdown(server);
 
 				const token = (req.session as any).csrfToken;
 
-				// Force-save the session so the token is persisted in the store.
+				// Force-save the session BEFORE responding so the token is persisted in
+				// Redis/Postgres before any client retry hits /api/*.
 				// This is critical for users going through the X-Session-ID fallback
 				// path, where resave:false prevents automatic persistence.
 				if (isNew) {
 					req.session.save((err) => {
-						if (err)
+						if (err) {
 							logger.warn(
 								"[CSRF] Failed to save session after token generation:",
 								err,
 							);
+						}
+						res.json({ csrfToken: token });
 					});
+					return;
 				}
 
 				res.json({ csrfToken: token });

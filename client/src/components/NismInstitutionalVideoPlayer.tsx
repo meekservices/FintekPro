@@ -526,7 +526,7 @@ export function NismInstitutionalVideoPlayer({
 									size="sm"
 									variant="outline"
 									className="h-7 text-[11px] bg-white/10 border-white/20 text-white hover:bg-white/20 gap-1.5"
-									onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank", "noopener,noreferrer")}
+									onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/buy-study-material-3/", "_blank", "noopener,noreferrer")}
 								>
 									<BookOpen className="h-3.5 w-3.5 text-amber-400" />
 									<span>NISM Study Material (Soft Copy)</span>
@@ -594,7 +594,7 @@ export function NismInstitutionalVideoPlayer({
 									<Button
 										size="sm"
 										className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 h-8 font-semibold"
-										onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/", "_blank", "noopener,noreferrer")}
+										onClick={() => window.open(video.officialStudyMaterialUrl || "https://www.nism.ac.in/buy-study-material-3/", "_blank", "noopener,noreferrer")}
 									>
 										<Download className="h-3.5 w-3.5" />
 										<span>Download Workbook PDF</span>
@@ -939,7 +939,7 @@ export function NismInstitutionalVideoPlayer({
 							)}
 							<span className="text-border hidden sm:inline">•</span>
 							<a
-								href={video.officialStudyMaterialUrl || "https://www.nism.ac.in/certification/study-material/"}
+								href={video.officialStudyMaterialUrl || "https://www.nism.ac.in/buy-study-material-3/"}
 								target="_blank"
 								rel="noreferrer"
 								className="hidden sm:inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-medium"

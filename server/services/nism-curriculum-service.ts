@@ -114,7 +114,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 		instructorFaculty: "National Institute of Securities Markets (NISM) & Empaneled SEBI Faculty",
 		accreditation: "Official NISM Certification Study Material & CPE Standard",
 		syllabusEffectiveDate: "July 2026",
-		officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+		officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 		officialPortalUrl: "https://online.nism.ac.in/",
 		officialChannelUrl: "https://www.youtube.com/@NISMAcademy",
 	},
@@ -157,7 +157,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 1: Financial goals, savings vs investments, asset allocation, inflation impact, real vs nominal returns, Fisher effect, and investor lifecycle stages.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 1",
 						keyTimestamps: [
             {
@@ -204,7 +204,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 2: Collective investment mechanics, unitization, fractional ownership, professional portfolio management, and four historical phases of Indian mutual funds.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 2",
 						keyTimestamps: [
             {
@@ -253,7 +253,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 3: Three-tier trust structure under Indian Trusts Act 1882: Sponsor eligibility, Board of Trustees, AMC governance, Custodian arms-length rules, and RTAs.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 3",
 						keyTimestamps: [
             {
@@ -301,7 +301,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 4: SEBI (Mutual Funds) Regulations 1996, AMFI Code of Ethics, statutory disclosures, unitholder rights, 15% p.a. penal interest for delayed redemptions, and SCORES grievance redressal.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 4",
 						keyTimestamps: [
             {
@@ -349,7 +349,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 5: Mandatory offer documents architecture: Scheme Information Document (SID), Statement of Additional Information (SAI), Key Information Memorandum (KIM), and 6-tier Risk-o-meter.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 5",
 						keyTimestamps: [
             {
@@ -397,7 +397,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 6: Distribution channels (IFAs, National Distributors, Banks, FinTech), ARN registration, EUIN mechanism, SEBI ban on upfront commissions, and pure trail model.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 6",
 						keyTimestamps: [
             {
@@ -458,7 +458,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 7: Daily NAV computation, valuation of listed/unlisted assets, SEBI Regulation 52 TER caps by AUM slabs, cut-off timings, and funds realization rules.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 7",
 						keyTimestamps: [
             {
@@ -514,7 +514,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 8: Capital gains taxation under Finance Act 2024: 12.5% LTCG (>₹1.25 Lakh exemption), 20% STCG, Specified Mutual Funds slab rates (Section 50AA), and dividend TDS.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 8",
 						keyTimestamps: [
             {
@@ -563,7 +563,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 9: KYC verification via KRAs, CKYC 14-digit KIN, In-Person Verification (IPV), systematic transactions (SIP, STP, SWP), FATCA/CRS, and nomination facilities.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 9",
 						keyTimestamps: [
             {
@@ -632,7 +632,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 10: Performance metrics: CAGR, XIRR, Rolling Returns, risk metrics (Standard Deviation, Beta), and risk-adjusted ratios (Sharpe, Treynor, Jensen's Alpha, Sortino).",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 10",
 						keyTimestamps: [
             {
@@ -683,7 +683,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 11: SEBI 36 master categories: Equity (Large, Mid, Small, Flexi, Multi), 16 Debt categories by Macaulay Duration, Hybrid schemes (BAF, Aggressive), and Solution funds.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 11",
 						keyTimestamps: [
             {
@@ -731,7 +731,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 12: Financial planning process, investor risk profiling (tolerance vs capacity), asset allocation, core-satellite portfolio construction, rebalancing triggers, and behavioral biases.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 12",
 						keyTimestamps: [
             {
@@ -786,7 +786,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 13: Definition of derivatives, underlying assets, exchange-traded vs OTC derivatives, Clearing Corporation novation, market participants (hedgers, speculators, arbitrageurs).",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 13",
 						keyTimestamps: [
             {
@@ -841,7 +841,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 14: Stock market indices, Free-Float Market Capitalization methodology, Investible Weight Factor (IWF), liquidity criteria, impact cost, and cash settlement.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 14",
 						keyTimestamps: [
             {
@@ -903,7 +903,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 15: Futures contract specifications, initial SPAN margin, ELM, daily MTM settlement, Cost of Carry model, basis convergence, contango vs backwardation, and cash-and-carry arbitrage.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 15",
 						keyTimestamps: [
             {
@@ -972,7 +972,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 16: Call and Put options, asymmetric payoffs, ITM/ATM/OTM moneyness, Intrinsic Value vs Time Value decay, and the Option Greeks (Delta, Gamma, Theta, Vega, Rho).",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 16",
 						keyTimestamps: [
             {
@@ -1036,7 +1036,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 17: Protective Put (portfolio insurance), Covered Call (income generation), Bull Call Spread, Bear Put Spread, Long/Short Straddle, Strangle, Collar, and Beta hedging.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 17",
 						keyTimestamps: [
             {
@@ -1105,7 +1105,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 18: G-Secs, T-Bills, Corporate Bonds, inverse price-yield relationship, Clean vs Dirty price (accrued interest), Macaulay duration, modified duration, and convexity.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 18",
 						keyTimestamps: [
             {
@@ -1160,7 +1160,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 19: Forward Rate Agreements (FRAs), plain vanilla Interest Rate Swaps (IRS), Overnight Indexed Swaps (OIS) based on MIBOR, and institutional balance sheet duration gap hedging.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 19",
 						keyTimestamps: [
             {
@@ -1221,7 +1221,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 20: 10-Year Benchmark GoI security futures contract specs, Conversion Factor (CF) normalization, Cheapest-to-Deliver (CTD) bond calculation, and physical/cash settlement.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 20",
 						keyTimestamps: [
             {
@@ -1269,7 +1269,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 21: Interest rate call options vs bond put options, cap and floor borrowing protection, European style settlement, pricing conventions per ₹100 face value.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 21",
 						keyTimestamps: [
             {
@@ -1333,7 +1333,7 @@ export const NISM_VD_CURRICULUM: NismCourseCurriculum = {
 						instructorRole: "Official NISM Certifications & CPE Faculty",
 						summary: "NISM Series V-D Workbook Chapter 22: SEBI 'New Asset Class' / SIF regulatory blueprint: ₹10 Lakhs mandatory minimum investment ticket, permissible strategies (Long-Short Equity, Inverse ETFs, Unconstrained Fixed Income), gross exposure limits, and NISM Series V-D dual licensing benchmark.",
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: "NISM Series V-D Workbook Chapter 22",
 						keyTimestamps: [
             {
@@ -1379,7 +1379,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
     "instructorFaculty": "National Institute of Securities Markets (NISM) & AMFI Empaneled Faculty",
     "accreditation": "Official NISM Certification Study Material & AMFI ARN Benchmark",
     "syllabusEffectiveDate": "Current SEBI / AMFI Benchmark",
-    "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+    "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
     "officialPortalUrl": "https://online.nism.ac.in/",
     "officialChannelUrl": "https://www.youtube.com/@NISMAcademy"
   },
@@ -1434,7 +1434,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 1: Investors' financial goals, role of savings, asset classes, inflation impact, real vs nominal returns, Rule of 72, and systemic vs unsystemic risk.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 1",
             "keyTimestamps": [
             {
@@ -1488,7 +1488,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 2: Trust structure, fractional unitization, diversification, economies of scale, open-ended vs close-ended funds, and direct vs regular plans.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 2",
             "keyTimestamps": [
             {
@@ -1536,7 +1536,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 3: Sponsor track record, Board of Trustees fiduciary responsibilities (2/3rd independent), AMC governance, Custodian independence, and RTA operations.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 3",
             "keyTimestamps": [
             {
@@ -1584,7 +1584,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 4: Statutory offer documents: Scheme Information Document (SID), Statement of Additional Information (SAI), Key Information Memorandum (KIM), and 30-day exit window for fundamental attribute changes.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 4",
             "keyTimestamps": [
             {
@@ -1632,7 +1632,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 5: Distribution channels (IFAs, NDs, Banks), AMFI Registration Number (ARN), EUIN mechanism, complete ban on upfront commissions, and pure trail model.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 5",
             "keyTimestamps": [
             {
@@ -1686,7 +1686,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 6: Daily NAV computation, SEBI Regulation 52 TER caps by AUM tiers, cut-off timings (1:30 PM liquid / 3:00 PM equity), and mandatory funds realization rule.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 6",
             "keyTimestamps": [
             {
@@ -1747,7 +1747,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 7: Taxation under Finance Act 2024: 12.5% LTCG (>₹1.25L exemption), 20% STCG, Specified Mutual Funds slab rates (Section 50AA), STT, and dividend TDS.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 7",
             "keyTimestamps": [
             {
@@ -1795,7 +1795,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 8: KYC registration via KRAs, CKYC registry (14-digit KIN), in-person verification (IPV), SIP rupee cost averaging, STP, SWP, and investor grievance redressal (SCORES).",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 8",
             "keyTimestamps": [
             {
@@ -1860,7 +1860,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 9: Performance measurement: CAGR, XIRR, Rolling Returns, risk metrics (Standard Deviation, Beta), and risk-adjusted return ratios (Sharpe, Treynor, Jensen's Alpha).",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 9",
             "keyTimestamps": [
             {
@@ -1909,7 +1909,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 10: SEBI scheme categorization: Equity (Large, Mid, Small, Flexi, Multi), Debt categories by Macaulay Duration, Hybrid funds (BAF, Aggressive), and Solution-oriented funds.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 10",
             "keyTimestamps": [
             {
@@ -1957,7 +1957,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 11: Financial planning process, investor risk profiling, asset allocation strategies, model portfolio construction, rebalancing triggers, and investor behavioral biases.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 11",
             "keyTimestamps": [
             {
@@ -2005,7 +2005,7 @@ export const NISM_VA_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Mutual Fund Certifications Directorate",
             "summary": "NISM Series V-A Workbook Chapter 12: AMFI Code of Conduct for intermediaries, SEBI regulatory inspections, due diligence requirements, prevention of mis-selling, and disciplinary actions for non-compliance.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series V-A Workbook Chapter 12",
             "keyTimestamps": [
             {
@@ -2372,7 +2372,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
     "instructorFaculty": "National Institute of Securities Markets (NISM) Derivatives Certification Faculty",
     "accreditation": "Official NISM Equity Derivatives Certification Benchmark",
     "syllabusEffectiveDate": "Current SEBI Benchmark",
-    "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+    "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
     "officialPortalUrl": "https://online.nism.ac.in/",
     "officialChannelUrl": "https://www.youtube.com/@NISMAcademy"
   },
@@ -2417,7 +2417,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 1: Definition of derivatives, underlying assets, exchange-traded vs OTC derivatives, clearing house novation, and market participants.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 1",
             "keyTimestamps": [
             {
@@ -2477,7 +2477,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 2: Stock market indices, Free-Float Market Capitalization methodology, Investible Weight Factor (IWF), liquidity criteria, impact cost, and cash settlement.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 2",
             "keyTimestamps": [
             {
@@ -2538,7 +2538,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 3: Forward contracts, futures contract specifications, initial SPAN margin, ELM, daily MTM settlement, Cost of Carry model, and basis convergence.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 3",
             "keyTimestamps": [
             {
@@ -2601,7 +2601,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 4: Call and Put options, buyer vs seller asymmetric payoffs, ITM/ATM/OTM moneyness, Intrinsic Value vs Time Value decay, and Option Greeks (Delta, Gamma, Theta, Vega, Rho).",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 4",
             "keyTimestamps": [
             {
@@ -2663,7 +2663,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 5: Protective Put, Covered Call, Bull Call Spread, Bear Put Spread, Long/Short Straddle, Strangle, Collar, and portfolio beta hedging using index futures.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 5",
             "keyTimestamps": [
             {
@@ -2724,7 +2724,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 6: Trading systems (NSE NEAT / BSE BOLT), order types (Market, Limit, Stop-Loss), Direct Market Access (DMA), algorithmic trading, and Market Wide Position Limits (MWPL).",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 6",
             "keyTimestamps": [
             {
@@ -2781,7 +2781,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 7: Clearing members, settlement mechanisms, SPAN margining, Extreme Loss Margin (ELM), client margin reporting, and physical delivery settlement of stock derivatives.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 7",
             "keyTimestamps": [
             {
@@ -2831,7 +2831,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 8: Securities Contracts (Regulation) Act 1956, SEBI Act 1992, L.C. Gupta Committee recommendations, major regulatory position limits, and prevention of fraudulent trading.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 8",
             "keyTimestamps": [
             {
@@ -2887,7 +2887,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 9: Accounting treatment of futures and options, balance sheet disclosures, taxation of derivative transactions as Non-Speculative Business Income (Section 43(5)), and turnover calculation.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 9",
             "keyTimestamps": [
             {
@@ -2948,7 +2948,7 @@ export const NISM_VIII_CURRICULUM: NismCourseCurriculum = {
             "instructorRole": "Official NISM Equity Derivatives Certification Directorate",
             "summary": "NISM Series VIII Workbook Chapter 10: KYC documentation, client risk profiling, Risk Disclosure Document (RDD), prevention of mis-selling, suitability assessment, and investor grievance redressal.",
             "isInstitutionalAccredited": true,
-            "officialStudyMaterialUrl": "https://www.nism.ac.in/certification/study-material/",
+            "officialStudyMaterialUrl": "https://www.nism.ac.in/buy-study-material-3/",
             "workbookChapterRef": "NISM Series VIII Workbook Chapter 10",
             "keyTimestamps": [
             {
@@ -3058,7 +3058,7 @@ class NismCurriculumService {
 						instructorFaculty: "FintekPro Institutional Academy",
 						accreditation: `${base.seriesCode} Regulatory Curriculum`,
 						syllabusEffectiveDate: "Current SEBI Benchmark",
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						officialPortalUrl: "https://online.nism.ac.in/",
 						officialChannelUrl: youtubeChannelUrl,
 				  },
@@ -3079,7 +3079,7 @@ class NismCurriculumService {
 						instructorRole: `${base.seriesCode} Certification Faculty`,
 						summary: ch.overview,
 						isInstitutionalAccredited: true,
-						officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+						officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 						workbookChapterRef: `${base.seriesCode} Chapter ${ch.chapterNumber}`,
 						keyTimestamps: [
 							{ timeSec: 0, label: `00:00 - ${ch.title}` },
@@ -3160,7 +3160,7 @@ class NismCurriculumService {
 				instructorRole: "Official Sept 2026 Workbook Curriculum",
 				summary: NISM_VD_SUBCHAPTERS_DATA.preamble.overview,
 				isInstitutionalAccredited: true,
-				officialStudyMaterialUrl: "https://www.nism.ac.in/certification/study-material/",
+				officialStudyMaterialUrl: "https://www.nism.ac.in/buy-study-material-3/",
 				workbookChapterRef: "NISM Series V-D Workbook (Sept 2026) Pages 1–16",
 				youtubeChannelUrl,
 				youtubeVideoId: preambleSubs[0]?.youtubeVideoId,

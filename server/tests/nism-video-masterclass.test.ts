@@ -72,7 +72,7 @@ describe("NISM Series V-D Video Masterclasses & Telemetry", () => {
 		expect(curriculum?.totalChapters).toBe(12);
 		expect(curriculum?.masterclassSeries).toBeDefined();
 		expect(curriculum?.masterclassSeries?.totalVideos).toBe(12);
-		expect(curriculum?.masterclassSeries?.officialStudyMaterialUrl).toBe("https://www.nism.ac.in/certification/study-material/");
+		expect(curriculum?.masterclassSeries?.officialStudyMaterialUrl).toBe("https://www.nism.ac.in/buy-study-material-3/");
 
 		const allChapters = curriculum!.modules.flatMap((m) => m.chapters);
 		expect(allChapters.length).toBe(12);

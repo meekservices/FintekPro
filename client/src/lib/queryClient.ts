@@ -56,7 +56,11 @@ export function clearPinDeviceToken() {
 
 export async function fetchCsrfToken(): Promise<string | null> {
 	try {
-		const res = await fetch("/api/csrf-token", { credentials: "include" });
+		const sid = getStoredSessionId();
+		const res = await fetch("/api/csrf-token", {
+			credentials: "include",
+			headers: sid ? { "X-Session-ID": sid } : undefined,
+		});
 		if (res.ok) {
 			const data = await res.json();
 			csrfToken = data.csrfToken;

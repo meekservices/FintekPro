@@ -411,36 +411,43 @@ class CachedPgSessionStore extends PgSessionBase {
 	override set(sid: string, sess: any, fn?: (err?: any) => void): void {
 		this.memCache.set(sid, { sess, cachedAt: Date.now() });
 
-		// Write to L2 Redis with 30-day TTL matching cookie
-		if (process.env.REDIS_URL) {
-			import("./utils/redis-client")
-				.then(({ getSharedRedis }) => getSharedRedis())
-				.then((redis) => {
-					if (redis?.isOpen) {
-						return redis.setEx(`sess:${sid}`, 30 * 86400, JSON.stringify(sess));
-					}
-				})
-				.catch(() => {});
-		}
+		const redisPromise: Promise<void> = process.env.REDIS_URL
+			? import("./utils/redis-client")
+					.then(({ getSharedRedis }) => getSharedRedis())
+					.then(async (redis) => {
+						if (redis?.isOpen) {
+							await redis.setEx(
+								`sess:${sid}`,
+								30 * 86400,
+								JSON.stringify(sess),
+							);
+						}
+					})
+					.catch(() => {})
+			: Promise.resolve();
 
-		try {
-			super.set(sid, sess, (err: any) => {
-				if (err) {
-					console.error(
-						`[SessionStore] ⚠️ Error writing session ${sid.slice(0, 8)}... to DB:`,
-						err?.message || String(err),
-					);
-					// Non-fatal: session is stored in memCache & Redis, so requests across pods succeed
-					if (fn) return fn(null);
-				}
-				if (fn) fn(null);
-			});
-		} catch (syncErr: any) {
-			console.error(
-				`[SessionStore] ⚠️ Synchronous error in session set: ${syncErr?.message || syncErr}`,
-			);
+		const pgPromise = new Promise<void>((resolve) => {
+			try {
+				super.set(sid, sess, (err: any) => {
+					if (err) {
+						console.error(
+							`[SessionStore] ⚠️ Error writing session ${sid.slice(0, 8)}... to DB:`,
+							err?.message || String(err),
+						);
+					}
+					resolve();
+				});
+			} catch (syncErr: any) {
+				console.error(
+					`[SessionStore] ⚠️ Synchronous error in session set: ${syncErr?.message || syncErr}`,
+				);
+				resolve();
+			}
+		});
+
+		Promise.allSettled([redisPromise, pgPromise]).then(() => {
 			if (fn) fn(null);
-		}
+		});
 	}
 
 	override destroy(sid: string, fn?: (err?: any) => void): void {

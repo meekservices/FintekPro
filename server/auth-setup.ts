@@ -178,8 +178,19 @@ export async function setupAuth(app: Express) {
 				(req as any).user = user;
 				(req as any).isAuthenticated = () => true;
 
-				// Populate req.session with stored session data if it exists
-				if (req.session) {
+				// Rebind req.session to rawSid via store.createSession so req.session.id === rawSid
+				// (Object.assign alone leaves req.session.id locked to the initial ephemeral sid,
+				// causing req.session.save() in /api/csrf-token to write to the wrong store key).
+				if (
+					typeof (sessionStore as any).createSession === "function" &&
+					sessionData?.cookie
+				) {
+					const clonedSession = {
+						...sessionData,
+						cookie: { ...sessionData.cookie },
+					};
+					(sessionStore as any).createSession(req, clonedSession);
+				} else if (req.session) {
 					Object.assign(req.session, sessionData);
 				}
 

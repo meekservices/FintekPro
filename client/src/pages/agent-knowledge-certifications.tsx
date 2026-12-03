@@ -1517,7 +1517,7 @@ export default function AgentKnowledgeCertifications() {
 									size="sm"
 									variant="outline"
 									className="border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs font-semibold h-9 px-3"
-									onClick={() => safeOpenUrl("https://www.nism.ac.in/certification/study-material/")}
+									onClick={() => safeOpenUrl("https://www.nism.ac.in/buy-study-material-3/")}
 									title="Download official NISM study material workbook soft copy"
 								>
 									<BookOpen className="h-3.5 w-3.5 mr-1.5" />
