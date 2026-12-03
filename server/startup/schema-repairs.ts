@@ -1447,7 +1447,7 @@ before_state JSONB,
           DO $$ 
           BEGIN
               IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'pick_category') THEN
-                  CREATE TYPE pick_category AS ENUM ('listed_stocks', 'mutual_funds', 'bonds', 'unlisted', 'pre_ipo', 'global_stocks', 'etfs', 'reits_invits', 'fixed_deposits', 'sgb', 'derivatives', 'commodities');
+                  CREATE TYPE pick_category AS ENUM ('listed_stocks', 'mutual_funds', 'bonds', 'unlisted', 'pre_ipo', 'global_stocks', 'etfs', 'reits_invits', 'fixed_deposits', 'sgb', 'derivatives', 'commodities', 'currency_derivatives');
               ELSE
                   -- Idempotent: add pre_ipo if missing (for existing DBs)
                   IF NOT EXISTS (SELECT 1 FROM pg_enum WHERE enumtypid = 'pick_category'::regtype AND enumlabel = 'pre_ipo') THEN
@@ -1456,6 +1456,10 @@ before_state JSONB,
                   -- Idempotent: add commodities if missing (for existing DBs)
                   IF NOT EXISTS (SELECT 1 FROM pg_enum WHERE enumtypid = 'pick_category'::regtype AND enumlabel = 'commodities') THEN
                       ALTER TYPE pick_category ADD VALUE 'commodities';
+                  END IF;
+                  -- Idempotent: add currency_derivatives if missing (for existing DBs)
+                  IF NOT EXISTS (SELECT 1 FROM pg_enum WHERE enumtypid = 'pick_category'::regtype AND enumlabel = 'currency_derivatives') THEN
+                      ALTER TYPE pick_category ADD VALUE 'currency_derivatives';
                   END IF;
               END IF;
               IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'pick_status') THEN
@@ -1561,6 +1565,49 @@ BEGIN
 			console.log("✅ daily_picks schema verified and updated");
 		} catch (e: any) {
 			console.error("[Migration] daily_picks table error:", e?.message);
+		}
+
+		// 20b. fasp_advisory_outputs immutable audit trail table
+		try {
+			await migDb.execute(migSql`
+          CREATE TABLE IF NOT EXISTS fasp_advisory_outputs (
+            id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id VARCHAR REFERENCES users(id),
+            advisor_id VARCHAR REFERENCES users(id),
+            advisory_type VARCHAR NOT NULL,
+            input_context JSONB NOT NULL,
+            user_segment VARCHAR NOT NULL,
+            recommendation TEXT NOT NULL,
+            output_snapshot JSONB NOT NULL,
+            model_version VARCHAR NOT NULL DEFAULT 'FASP-AI-v2.0',
+            base_model VARCHAR NOT NULL DEFAULT 'gemini-2.5-flash',
+            confidence_score INTEGER NOT NULL,
+            confidence_breakdown JSONB,
+            confidence_threshold INTEGER NOT NULL,
+            meets_threshold BOOLEAN NOT NULL,
+            factors_scored JSONB,
+            sebi_circular_ref VARCHAR,
+            human_review_required BOOLEAN DEFAULT FALSE,
+            advisor_action VARCHAR DEFAULT 'pending',
+            advisor_action_at TIMESTAMP,
+            advisor_modification TEXT,
+            advisor_notes TEXT,
+            is_regulator_auditable BOOLEAN DEFAULT TRUE,
+            source VARCHAR DEFAULT 'api',
+            created_at TIMESTAMP DEFAULT NOW(),
+            updated_at TIMESTAMP DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_fasp_user ON fasp_advisory_outputs (user_id);
+          CREATE INDEX IF NOT EXISTS idx_fasp_advisor ON fasp_advisory_outputs (advisor_id);
+          CREATE INDEX IF NOT EXISTS idx_fasp_type ON fasp_advisory_outputs (advisory_type);
+          CREATE INDEX IF NOT EXISTS idx_fasp_segment ON fasp_advisory_outputs (user_segment);
+          CREATE INDEX IF NOT EXISTS idx_fasp_action ON fasp_advisory_outputs (advisor_action);
+          CREATE INDEX IF NOT EXISTS idx_fasp_created ON fasp_advisory_outputs (created_at);
+          CREATE INDEX IF NOT EXISTS idx_fasp_meets_threshold ON fasp_advisory_outputs (meets_threshold);
+        `);
+			console.log("✅ fasp_advisory_outputs schema verified and updated");
+		} catch (e: any) {
+			console.error("[Migration] fasp_advisory_outputs table error:", e?.message);
 		}
 
 		// 21. Alpaca Integration Tables

@@ -340,7 +340,12 @@ export class FaspAIv2Service {
 
       return record.id;
     } catch (err) {
-      logger.error("FASP_LOG_FAILED", {error: (err as Error).message });
+      const pgErr = err as any;
+      logger.error("FASP_LOG_FAILED", {
+        error: pgErr?.message || String(err),
+        cause: pgErr?.cause?.message,
+        code: pgErr?.cause?.code || pgErr?.code,
+      });
       // Non-fatal — don't block the advisory response
       return "log-failed";
     }

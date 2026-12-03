@@ -82,10 +82,12 @@ export class CurrencyIrdStrategy extends BaseStrategy {
       const expiryDate = new Date(Date.now() + 25 * 86400_000).toISOString().slice(0, 10);
       const recoDate = new Date().toISOString().slice(0, 10);
 
-      return selected.map((top) => {
-        const quote = getLiveQuoteAndBasis(top.symbol);
-        const livePrice = quote.ltp > 0 ? quote.ltp : top.price;
-        const targetMult = top.isIrd ? 1.015 : 1.012;
+      return selected
+        .map((top) => {
+          const quote = getLiveQuoteAndBasis(top.symbol);
+          const livePrice = quote.isLiveTick ? quote.ltp : top.price;
+          if (!livePrice || livePrice <= 0) return null;
+          const targetMult = top.isIrd ? 1.015 : 1.012;
         const slMult = top.isIrd ? 0.992 : 0.994;
         const targetPrice = Number((livePrice * targetMult).toFixed(4));
         const stoplossPrice = Number((livePrice * slMult).toFixed(4));
@@ -132,8 +134,9 @@ export class CurrencyIrdStrategy extends BaseStrategy {
             scoringVersion: "CDS_IRD_POTD_v1.1",
             threshold: 70,
           },
-        };
-      });
+        } as DailyPickData;
+      })
+      .filter((p): p is DailyPickData => p !== null);
     } catch (err: any) {
       logger.warn(`[CurrencyIrdStrategy] Generation warning: ${err?.message}`);
       return null;
@@ -192,20 +195,40 @@ export class CurrencyIrdStrategy extends BaseStrategy {
         .limit(10);
 
       if (rows.length > 0) {
-        return rows.map((r) => ({
-          symbol: r.tradingsymbol,
-          instrumentKey: r.instrumentKey,
-          name: `${r.name} (${r.tradingsymbol})`,
-          exchange: (r.exchange === "BCD_FO" ? "BCD_FO" : "NCD_FO") as "NCD_FO" | "BCD_FO",
-          instrumentType: r.instrumentType,
-          lotSize: r.lotSize,
-          price: r.underlyingSymbol === "USDINR" ? 84.45 : r.underlyingSymbol === "EURINR" ? 91.2 : 99.5,
-          isIrd: r.instrumentType.toUpperCase().includes("IRT"),
-        }));
+        const liveCandidates = rows
+          .map((r) => {
+            const liveQuote = getLiveQuoteAndBasis(r.tradingsymbol);
+            if (!liveQuote.isLiveTick || liveQuote.ltp <= 0) {
+              return null;
+            }
+            return {
+              symbol: r.tradingsymbol,
+              instrumentKey: r.instrumentKey,
+              name: `${r.name} (${r.tradingsymbol})`,
+              exchange: (r.exchange === "BCD_FO" ? "BCD_FO" : "NCD_FO") as "NCD_FO" | "BCD_FO",
+              instrumentType: r.instrumentType,
+              lotSize: r.lotSize,
+              price: liveQuote.ltp,
+              isIrd: r.instrumentType.toUpperCase().includes("IRT"),
+            };
+          })
+          .filter((c): c is CdsCandidate => c !== null);
+
+        if (liveCandidates.length > 0) {
+          return liveCandidates;
+        }
+        logger.warn("[CurrencyIrdStrategy] Active CDS/IRD rows found but zero live WebSocket ticks available — failing closed");
+        return [];
       }
-    } catch {
-      // Fallback to flagship CDS benchmarks
+    } catch (err: any) {
+      logger.warn(`[CurrencyIrdStrategy] Failed to query derivative_contracts: ${err?.message}`);
     }
-    return DEFAULT_CDS_CANDIDATES;
+    if (process.env.ALLOW_SYNTHETIC_CDS_FALLBACK === "true") {
+      return DEFAULT_CDS_CANDIDATES;
+    }
+    logger.warn("[CurrencyIrdStrategy] No verified live CDS/IRD contracts found — failing closed", {
+      event: "CDS_UNIVERSE_EMPTY",
+    });
+    return [];
   }
 }

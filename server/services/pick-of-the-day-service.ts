@@ -960,6 +960,7 @@ export class PickOfTheDayService {
 					}
 
 					// ── Bear-Case Critique Agent (Devil's Advocate) ──────────────────────
+					let blockedByBearCase = false;
 					try {
 						const { runBearCaseCritique } = await import("./picks/bear-case-critique-agent");
 						const critique = await runBearCaseCritique(pick, {
@@ -978,8 +979,28 @@ export class PickOfTheDayService {
 								`🔍 [PickOfTheDay] Bear-case critique for ${pick.instrumentName}: ${critique.flags.join("; ")}${critique.downgradedSignal ? " (downgraded strong_buy -> buy)" : ""}`,
 							);
 						}
+						const hasSubOptimalRr = critique.flags.some((f) =>
+							f.startsWith("Sub-optimal R:R ratio"),
+						);
+						if (hasSubOptimalRr) {
+							sectorGateBlocked++;
+							blockedByBearCase = true;
+							logger.warn(
+								`🛑 [PickOfTheDay] Institutional R:R Gate VETO: rejecting ${pick.instrumentName} (${category}) — ${critique.flags.find((f) => f.startsWith("Sub-optimal R:R ratio"))}`,
+								{
+									event: "PICK_REJECTED_SUBOPTIMAL_RR",
+									category,
+									instrument: pick.instrumentName,
+									symbol: pick.symbol,
+									flags: critique.flags,
+								},
+							);
+						}
 					} catch (critiqueErr) {
 						logger.warn(`[PickOfTheDay] Bear-case critique skipped (non-fatal): ${critiqueErr}`);
+					}
+					if (blockedByBearCase) {
+						continue;
 					}
 
 					await this.savePick(pick);

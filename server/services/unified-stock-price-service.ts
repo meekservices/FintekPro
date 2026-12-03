@@ -164,25 +164,29 @@ class UnifiedStockPriceService {
 	 */
 	private writeToDb(price: StockPrice): void {
 		const sym = price.symbol.toUpperCase();
-		db.execute(sql`
+		const listedUpdate = db.execute(sql`
       UPDATE listed_stocks
       SET
         current_price     = ${price.price},
         previous_close    = COALESCE(${price.previousClose ?? null}, previous_close),
         day_change_percent= COALESCE(${price.changePercent ?? null}, day_change_percent),
         last_updated      = NOW()
-      WHERE symbol = ${sym};
-
+      WHERE symbol = ${sym}
+    `);
+		const screenerUpdate = db.execute(sql`
       UPDATE screener_master_snapshots
       SET
         current_price      = ${price.price},
         previous_close     = COALESCE(${price.previousClose ?? null}, previous_close),
         day_change_percent = COALESCE(${price.changePercent ?? null}, day_change_percent),
         updated_at         = NOW()
-      WHERE symbol = ${sym};
-    `)
-			.then(() => {
-				this.metrics.dbWritebacks++;
+      WHERE symbol = ${sym}
+    `);
+		Promise.allSettled([listedUpdate, screenerUpdate])
+			.then((results) => {
+				if (results.some((r) => r.status === "fulfilled")) {
+					this.metrics.dbWritebacks++;
+				}
 			})
 			.catch((e: any) => {
 				// Non-critical — just log quietly

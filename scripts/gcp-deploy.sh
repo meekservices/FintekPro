@@ -410,12 +410,13 @@ gcloud run jobs update fintekpro-picks \
     --project=$PROJECT_ID \
     --region=$REGION \
     --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+    $VPC_CONNECTOR_FLAG \
     --memory=4Gi \
     --cpu=2 \
-    --set-env-vars="NODE_OPTIONS=--max-old-space-size=3072" \
+    --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072" \
     --command="node" \
     --args="dist/jobs/picks.js" \
-    --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,GROQ_API_KEY=GROQ_API_KEY:latest,CEREBRAS_API_KEY=CEREBRAS_API_KEY:latest,CLOUDFLARE_API_KEY=CLOUDFLARE_API_KEY:latest,CLOUDFLARE_ACCOUNT_ID=CLOUDFLARE_ACCOUNT_ID:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,FMP_API_KEY=FMP_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
+    --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,PYTHON_SERVICE_URL=PYTHON_SERVICE_URL:latest,PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,GROQ_API_KEY=GROQ_API_KEY:latest,CEREBRAS_API_KEY=CEREBRAS_API_KEY:latest,CLOUDFLARE_API_KEY=CLOUDFLARE_API_KEY:latest,CLOUDFLARE_ACCOUNT_ID=CLOUDFLARE_ACCOUNT_ID:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,FMP_API_KEY=FMP_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
     --max-retries=1 \
     --task-timeout=1200 \
     2>&1 | tail -3
@@ -428,12 +429,13 @@ if gcloud run jobs describe fintekpro-picks-refresh --project=$PROJECT_ID --regi
       --project=$PROJECT_ID \
       --region=$REGION \
       --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      $VPC_CONNECTOR_FLAG \
       --memory=2Gi \
       --cpu=2 \
-      --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536" \
+      --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
       --command="node" \
       --args="dist/jobs/picks.js,--action=refresh" \
-      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest" \
+      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,PYTHON_SERVICE_URL=PYTHON_SERVICE_URL:latest,PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest" \
       --max-retries=1 \
       --task-timeout=600 \
       2>&1 | tail -3
@@ -443,12 +445,13 @@ else
       --project=$PROJECT_ID \
       --region=$REGION \
       --set-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      $VPC_CONNECTOR_FLAG \
       --memory=2Gi \
       --cpu=2 \
-      --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536" \
+      --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
       --command="node" \
       --args="dist/jobs/picks.js,--action=refresh" \
-      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest" \
+      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,PYTHON_SERVICE_URL=PYTHON_SERVICE_URL:latest,PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest" \
       --max-retries=1 \
       --task-timeout=600 \
       2>&1 | tail -3

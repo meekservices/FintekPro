@@ -330,5 +330,99 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			expect(Number(picks[0].currentPrice)).not.toBe(78250);
 			expect(Number(picks[0].currentPrice)).toBeGreaterThanOrEqual(82500);
 		});
+
+		it("StockStrategy.pickBestStockFallback rejects <= ₹50 penny stocks (SABTNL) and returns null instead of publishing junk", async () => {
+			const stockStrat = new StockStrategy();
+			vi.spyOn(db, "select").mockReturnValue({
+				from: () => ({
+					where: () => ({
+						orderBy: () => ({
+							limit: async () => [
+								{
+									id: "penny-sabtnl",
+									symbol: "SABTNL",
+									companyName: "Sri Adhikari Brothers Television Network Limited",
+									currentPrice: "62.00", // stale DB price > 50
+									nseCode: "EQ",
+									analystRating: "Strong Buy",
+									returns1Y: "120",
+									averageVolume: "10000",
+									marketCapCategory: "Small Cap",
+								},
+							],
+						}),
+					}),
+				}),
+			} as any);
+			vi.spyOn(stockStrat, "score").mockResolvedValue(95);
+			// Live market price resolves to ₹11.91 (penny stock)
+			vi.spyOn(stockStrat, "getLivePrice").mockResolvedValue(11.91);
+
+			const res = await (stockStrat as any).pickBestStockFallback(dummyCtx);
+			expect(res).toBeNull();
+		});
+
+		it("GlobalStockStrategy rejects ETFs (QQQ) and fails closed when DB has no eligible equity rows", async () => {
+			const { GlobalStockStrategy } = await import("../services/picks/global-stock-strategy");
+			const prev = process.env.ALLOW_SYNTHETIC_GLOBAL_FALLBACK;
+			delete process.env.ALLOW_SYNTHETIC_GLOBAL_FALLBACK;
+			try {
+				vi.spyOn(db, "execute").mockResolvedValue({
+					rows: [
+						{ id: "qqq-etf", name: "Invesco QQQ Trust (NASDAQ-100)", symbol: "QQQ", lastPrice: "510", market: "us" },
+					],
+				} as any);
+				const gStrat = new GlobalStockStrategy();
+				const res = await gStrat.generate(dummyCtx);
+				expect(res).toBeNull();
+			} finally {
+				if (prev !== undefined) process.env.ALLOW_SYNTHETIC_GLOBAL_FALLBACK = prev;
+			}
+		});
+
+		it("CurrencyIrdStrategy fails closed (returns null) when derivative_contracts DB has no live rows", async () => {
+			const { CurrencyIrdStrategy } = await import("../services/picks/currency-ird-strategy");
+			const prev = process.env.ALLOW_SYNTHETIC_CDS_FALLBACK;
+			delete process.env.ALLOW_SYNTHETIC_CDS_FALLBACK;
+			try {
+				vi.spyOn(db, "select").mockReturnValue({
+					from: () => ({
+						where: () => ({
+							orderBy: () => ({
+								limit: async () => [],
+							}),
+						}),
+					}),
+				} as any);
+				const cStrat = new CurrencyIrdStrategy();
+				const res = await cStrat.generate(dummyCtx);
+				expect(res).toBeNull();
+			} finally {
+				if (prev !== undefined) process.env.ALLOW_SYNTHETIC_CDS_FALLBACK = prev;
+			}
+		});
+
+		it("DerivativeStrategy intraday and credit spreads both enforce >= 1.50x Risk-to-Reward", async () => {
+			const derivStrat = new DerivativeStrategy();
+			const stubCtx: any = {
+				...dummyCtx,
+				service: {
+					generateRationale: async () => "Institutional derivative payoff rationale.",
+				},
+			};
+			const intraday = await derivStrat.generateFallbackPick(stubCtx, undefined, "intraday", "BUYER");
+			expect(intraday).not.toBeNull();
+			if (intraday) {
+				const rr = (intraday.targetPrice - intraday.recoPrice) / Math.max(intraday.recoPrice - intraday.stoplossPrice, 0.01);
+				expect(rr).toBeGreaterThanOrEqual(1.49);
+			}
+
+			const weeklySeller = await derivStrat.generateFallbackPick(stubCtx, undefined, "ultra_short_term", "SELLER");
+			expect(weeklySeller).not.toBeNull();
+			if (weeklySeller) {
+				const rr = (weeklySeller.recoPrice - weeklySeller.targetPrice) / Math.max(weeklySeller.stoplossPrice - weeklySeller.recoPrice, 0.01);
+				expect(rr).toBeGreaterThanOrEqual(1.49);
+			}
+		});
 	});
 });

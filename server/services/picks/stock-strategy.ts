@@ -1308,12 +1308,17 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
-			// Gate 2: Fetch live price at generation time
+			// Gate 2: Fetch live price at generation time and re-enforce institutional ₹50 floor
 			const liveAtGeneration = await this.getLivePrice(topStock.id).catch(() => null);
 			const currentPrice = (liveAtGeneration ?? 0) > 0
 				? liveAtGeneration!
 				: Number.parseFloat(topStock.currentPrice || "0");
-			if (currentPrice <= 0) continue;
+			if (!Number.isFinite(currentPrice) || currentPrice <= 50) {
+				logger.warn(
+					`[StockStrategy] Candidate ${topStock.symbol} (${broadSector.label}): live/effective price ₹${currentPrice} <= ₹50 institutional floor. Disqualifying.`,
+				);
+				continue;
+			}
 
 			const volatility = topStock.volatility
 				? Number.parseFloat(topStock.volatility)
@@ -2943,18 +2948,25 @@ export class StockStrategy extends BaseStrategy {
 						eq(listedStocks.isPublished, true),
 						sql`${listedStocks.currentPrice} IS NOT NULL`,
 						sql`CAST(${listedStocks.currentPrice} AS DECIMAL) > 50`,
-						// Circuit breaker: same guard as primary sector picks
+						// Circuit breaker: same guard as primary sector picks (exclude circuit-locked stocks)
 						sql`(
 							${listedStocks.dayChangePercent} IS NULL
 							OR (
 								CAST(${listedStocks.dayChangePercent} AS DECIMAL) > -9.5
 								AND CAST(${listedStocks.dayChangePercent} AS DECIMAL) < 9.5
+								AND NOT (
+									(CAST(${listedStocks.dayChangePercent} AS DECIMAL) >= 4.88 AND CAST(${listedStocks.dayChangePercent} AS DECIMAL) <= 5.10)
+									OR (CAST(${listedStocks.dayChangePercent} AS DECIMAL) >= 9.85 AND CAST(${listedStocks.dayChangePercent} AS DECIMAL) <= 10.10)
+								)
 							)
 						)`,
+						// Minimum volume / liquidity guard (institutional turnover checked post live price too)
 						sql`(
 							${listedStocks.averageVolume} IS NULL
-							OR CAST(${listedStocks.averageVolume} AS DECIMAL) > 0
+							OR CAST(${listedStocks.averageVolume} AS DECIMAL) >= 25000
 						)`,
+						// Exclude Trade-for-Trade / Surveillance / SME series (BE, BZ, SZ, SM, ST, Z)
+						sql`(${listedStocks.nseCode} IS NULL OR ${listedStocks.nseCode} NOT IN ('BE', 'BZ', 'SZ', 'SM', 'ST', 'Z'))`,
 					),
 				)
 				.orderBy(
@@ -2970,10 +2982,16 @@ export class StockStrategy extends BaseStrategy {
 				)
 				.limit(20);
 		} catch (dbErr: any) {
-			logger.warn(`[StockStrategy/fallback] DB query for fallback candidates failed (${dbErr?.message}). Utilizing curated blue-chip fallback basket.`);
+			logger.warn(`[StockStrategy/fallback] DB query for fallback candidates failed (${dbErr?.message}).`);
 		}
 
 		if (!candidates || candidates.length === 0) {
+			if (process.env.ALLOW_CURATED_STOCK_FALLBACK !== "true") {
+				logger.warn("[StockStrategy/fallback] No eligible institutional fallback stocks in DB — failing closed", {
+					event: "STOCK_FALLBACK_FAIL_CLOSED",
+				});
+				return null;
+			}
 			candidates = StockStrategy.CURATED_BLUECHIP_FALLBACKS;
 		}
 
@@ -3002,8 +3020,6 @@ export class StockStrategy extends BaseStrategy {
 		}
 
 		// ── #6: Pre-fetch enriched snapshots for fallback pool ────────────────────
-		// Previously score(s, null) was called, losing RSI, ROE, EPS growth, beta,
-		// composite score signals. Fallback picks now score with full signal coverage.
 		const fallbackSymbols = pool.map(s => s.symbol).filter((x): x is string => Boolean(x));
 		let fallbackEnriched: Map<string, EnrichedStockSnapshot> = new Map();
 		try {
@@ -3024,153 +3040,272 @@ export class StockStrategy extends BaseStrategy {
 			)
 		).sort((a, b) => b.score - a.score);
 
-		const { s: top } = scored[0];
-		const topFallbackEnriched = top.symbol ? fallbackEnriched.get(top.symbol.toUpperCase()) ?? null : null;
-		// Fetch live price for fallback pick too — same staleness fix as primary path
-		const liveAtGeneration = await this.getLivePrice(top.id).catch(() => null);
-		const currentPrice = (liveAtGeneration ?? 0) > 0
-			? liveAtGeneration!
-			: Number.parseFloat(top.currentPrice || "0");
-		if (currentPrice <= 0) return null;
+		const effectiveMinThreshold = Math.max(context.minThreshold ?? SCORER_MIN_THRESHOLD, 45);
+		const STOCK_SCORE_MAX = 120;
+		const MIN_QUALIFYING_RAW_SCORE = 40;
+		const SURVEILLANCE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z"]);
 
-		const volatility = top.volatility
-			? Number.parseFloat(top.volatility)
-			: undefined;
+		for (const candidate of scored.slice(0, 10)) {
+			const { s: top, score: topScore } = candidate;
 
-		const horizonInfo = this.deriveStockTimeHorizon({
-			stock: top,
-			volatility: volatility ?? 20,
-			rsi: topFallbackEnriched?.technicals?.rsi ?? null,
-			roic: topFallbackEnriched?.fundamentals?.roic ?? null,
-			existingCount: 0,
-			shortTermCount: 0,
-			mediumTermCount: 0,
-			today: context.today,
-		});
-
-		const { targetPct, stoplossPct, atrPct: atrPctFb } = this.getDynamicTargetStoploss(
-			"listed_stocks",
-			volatility,
-			currentPrice,
-			horizonInfo.timeHorizon,
-		);
-		const targetPrice = Math.round(currentPrice * (1 + targetPct) * 100) / 100;
-		const stoplossPrice =
-			Math.round(currentPrice * (1 - stoplossPct) * 100) / 100;
-
-		// Invariant Check: Long positions require SL < CMP < Target and SL < Target
-		if (stoplossPrice >= currentPrice || targetPrice <= currentPrice || stoplossPrice >= targetPrice) {
-			logger.warn(
-				`[StockStrategy/fallback] ${top.symbol}: Inverted price bounds (CMP: ${currentPrice}, SL: ${stoplossPrice}, Target: ${targetPrice}). Returning null.`,
-			);
-			return null;
-		}
-
-		// Upside guard: 1.5% for intraday, 5% for positional swing
-		const remainingUpside = (targetPrice - currentPrice) / currentPrice;
-		const minUpside = horizonInfo.timeHorizon === "intraday" ? 0.015 : 0.05;
-		if (remainingUpside < minUpside) {
-			logger.warn(`[StockStrategy/fallback] ${top.symbol}: upside ${(remainingUpside * 100).toFixed(1)}% < ${(minUpside * 100)}% minimum. Returning null.`);
-			return null;
-		}
-
-		// Reward-to-Risk gate: minimum 1.5:1 (1.8:1 for intraday)
-		const minRr = horizonInfo.timeHorizon === "intraday" ? 1.8 : 1.5;
-		const rrRatio = (targetPrice - currentPrice) / Math.max(currentPrice - stoplossPrice, 0.01);
-		if (rrRatio < minRr) {
-			logger.warn(
-				`[StockStrategy/fallback] ${top.symbol}: R:R ratio ${rrRatio.toFixed(2)} < ${minRr} minimum. Discarding.`,
-			);
-			return null;
-		}
-
-		const riskLevel = this.getRiskLevel(volatility ?? 20);
-		const STOCK_SCORE_MAX = 120; // consistent with primary sector path
-		const confidenceScore = this.getConfidenceScore("listed_stocks", scored[0].score, STOCK_SCORE_MAX);
-		const suggestedAllocation = calculateSuggestedAllocation(
-			"listed_stocks",
-			riskLevel,
-			confidenceScore,
-			{ marketCap: top.marketCap },
-		);
-
-		// Template rationale — no AI needed
-		const pe = top.peRatio ? ` P/E ${Number.parseFloat(top.peRatio).toFixed(1)}x,` : "";
-		const ret1y = top.returns1Y ? ` +${Number.parseFloat(top.returns1Y).toFixed(1)}% 1Y return,` : "";
-		let rationale =
-			`${top.companyName || top.symbol} (${top.sector || "Equity"}) shows quant-positive signals:${pe}${ret1y}` +
-			` analyst rating: ${top.analystRating || "not rated"}. Entry at ₹${currentPrice.toFixed(2)},` +
-			` target ₹${targetPrice.toFixed(2)} (+${(targetPct * 100).toFixed(1)}%), stop-loss ₹${stoplossPrice.toFixed(2)}.` +
-			` Market risk applies. This is a quantitative signal — please validate with your advisor.`;
-
-		let fallbackMarqueeSummary: string | null = null;
-		try {
-			const { marqueeBrokerageService } = await import("../screener/marquee-brokerage-service");
-			const mRef = await marqueeBrokerageService.getMarqueeReference(top.symbol, currentPrice);
-			if (mRef?.quotingSummary) {
-				fallbackMarqueeSummary = mRef.quotingSummary;
-				rationale += ` • Institutional Peer View: ${mRef.quotingSummary}`;
+			// Gate 1: Quant score & quality tier floor (identical to primary sector path)
+			if (topScore < effectiveMinThreshold) {
+				logger.warn(
+					`[StockStrategy/fallback] ${top.symbol}: quant score ${topScore} < threshold ${effectiveMinThreshold}. Stopping fallback search (fail-closed).`,
+				);
+				break;
 			}
-		} catch {
-			// Non-blocking fallback
+			const rawQuantScore = Math.min(100, Math.round((topScore / STOCK_SCORE_MAX) * 100));
+			if (rawQuantScore < MIN_QUALIFYING_RAW_SCORE) {
+				logger.warn(
+					`[StockStrategy/fallback] ${top.symbol}: raw score ${rawQuantScore}/100 < ${MIN_QUALIFYING_RAW_SCORE}. Skipping.`,
+				);
+				continue;
+			}
+
+			// Gate 1b: Surveillance & SME symbol exclusion
+			const seriesFlag = String(top.nseCode || (top as any).series || "").toUpperCase();
+			if (SURVEILLANCE_SERIES.has(seriesFlag) || (top.symbol && top.symbol.endsWith("-SM"))) {
+				logger.warn(`[StockStrategy/fallback] ${top.symbol}: surveillance/SME series '${seriesFlag}'. Skipping.`);
+				continue;
+			}
+
+			// Gate 1c: Circuit lock exclusion
+			const dayChg = top.dayChangePercent != null ? Number.parseFloat(String(top.dayChangePercent)) : null;
+			if (
+				dayChg != null &&
+				Number.isFinite(dayChg) &&
+				(dayChg <= -9.5 ||
+					dayChg >= 9.5 ||
+					(dayChg >= 4.88 && dayChg <= 5.10) ||
+					(dayChg >= 9.85 && dayChg <= 10.10))
+			) {
+				logger.warn(`[StockStrategy/fallback] ${top.symbol}: circuit-locked (${dayChg}%). Skipping.`);
+				continue;
+			}
+
+			const topFallbackEnriched = top.symbol ? fallbackEnriched.get(top.symbol.toUpperCase()) ?? null : null;
+
+			// Gate 2: Fetch live price and enforce post-live-price > ₹50 penny-stock floor
+			const liveAtGeneration = await this.getLivePrice(top.id).catch(() => null);
+			const currentPrice = (liveAtGeneration ?? 0) > 0
+				? liveAtGeneration!
+				: Number.parseFloat(top.currentPrice || "0");
+			if (!Number.isFinite(currentPrice) || currentPrice <= 50) {
+				logger.warn(
+					`[StockStrategy/fallback] ${top.symbol}: live price ₹${currentPrice} <= ₹50 institutional floor. Skipping.`,
+				);
+				continue;
+			}
+
+			// Gate 2b: Institutional liquidity floor (>= ₹1 Cr daily turnover when averageVolume is known)
+			const avgVol = top.averageVolume != null ? Number.parseFloat(String(top.averageVolume)) : null;
+			const isLargeCap =
+				String(top.marketCapCategory || "").toLowerCase().includes("large") ||
+				String(top.marketCap || "").toLowerCase().includes("large");
+			if (avgVol != null && Number.isFinite(avgVol)) {
+				const dailyTurnoverInr = avgVol * currentPrice;
+				if (!isLargeCap && dailyTurnoverInr < 10_000_000) {
+					logger.warn(
+						`[StockStrategy/fallback] ${top.symbol}: illiquid daily turnover ₹${Math.round(dailyTurnoverInr)} < ₹1 Cr floor. Skipping.`,
+					);
+					continue;
+				}
+			}
+
+			const volatility = top.volatility
+				? Number.parseFloat(top.volatility)
+				: undefined;
+
+			const horizonInfo = this.deriveStockTimeHorizon({
+				stock: top,
+				volatility: volatility ?? 20,
+				rsi: topFallbackEnriched?.technicals?.rsi ?? null,
+				roic: topFallbackEnriched?.fundamentals?.roic ?? null,
+				existingCount: 0,
+				shortTermCount: 0,
+				mediumTermCount: 0,
+				today: context.today,
+			});
+
+			const { targetPct, stoplossPct, atrPct: atrPctFb } = this.getDynamicTargetStoploss(
+				"listed_stocks",
+				volatility,
+				currentPrice,
+				horizonInfo.timeHorizon,
+			);
+			const targetPrice = Math.round(currentPrice * (1 + targetPct) * 100) / 100;
+			const stoplossPrice =
+				Math.round(currentPrice * (1 - stoplossPct) * 100) / 100;
+
+			// Invariant Check: Long positions require SL < CMP < Target and SL < Target
+			if (stoplossPrice >= currentPrice || targetPrice <= currentPrice || stoplossPrice >= targetPrice) {
+				logger.warn(
+					`[StockStrategy/fallback] ${top.symbol}: Inverted price bounds (CMP: ${currentPrice}, SL: ${stoplossPrice}, Target: ${targetPrice}). Skipping.`,
+				);
+				continue;
+			}
+
+			// Gate 3: Cross-Engine Consensus Verification (UICS / Research Note alignment)
+			const qualityTier =
+				rawQuantScore >= 80 ? "Premium"
+				: rawQuantScore >= 60 ? "Strong"
+				: rawQuantScore >= 40 ? "Good"
+				: "Weak";
+			const consensusCheck = await this.verifyResearchConsensus(
+				top,
+				topFallbackEnriched,
+				currentPrice,
+				targetPrice,
+				topScore,
+				rawQuantScore,
+				qualityTier,
+			);
+			if (!consensusCheck.allowed) {
+				logger.warn(
+					`[StockStrategy/fallback] 🛡️ UICS VETO: ${top.symbol} rejected (${consensusCheck.rating} ${consensusCheck.score}/100: ${consensusCheck.reason}). Skipping.`,
+				);
+				continue;
+			}
+
+			// Gate 4: Upside guard (1.5% for intraday, 5% for positional swing)
+			const remainingUpside = (targetPrice - currentPrice) / currentPrice;
+			const minUpside = horizonInfo.timeHorizon === "intraday" ? 0.015 : 0.05;
+			if (remainingUpside < minUpside) {
+				logger.warn(`[StockStrategy/fallback] ${top.symbol}: upside ${(remainingUpside * 100).toFixed(1)}% < ${(minUpside * 100)}% minimum. Skipping.`);
+				continue;
+			}
+
+			// Gate 5: Institutional Reward-to-Risk gate (min 1.8:1 matching primary path)
+			const rrRatio = (targetPrice - currentPrice) / Math.max(currentPrice - stoplossPrice, 0.01);
+			if (rrRatio < 1.8) {
+				logger.warn(
+					`[StockStrategy/fallback] ${top.symbol}: R:R ratio ${rrRatio.toFixed(2)} < 1.8 minimum. Skipping.`,
+				);
+				continue;
+			}
+
+			// Gate 6: Negative return trap (-15% 1Y drawdown with weak momentum)
+			const ret1YNum = top.returns1Y ? Number.parseFloat(top.returns1Y) : (topFallbackEnriched?.performance?.return1Y ?? 0);
+			const fbRsi = topFallbackEnriched?.technicals?.rsi ?? null;
+			if (ret1YNum <= -15 && (fbRsi ? fbRsi < 40 : true)) {
+				logger.warn(
+					`[StockStrategy/fallback] ${top.symbol}: Severe 1Y drawdown (${ret1YNum.toFixed(1)}%) with weak momentum. Skipping.`,
+				);
+				continue;
+			}
+
+			// Gate 7: Opening gap slippage guard
+			const prevClose = top.previousClose ? Number.parseFloat(top.previousClose) : null;
+			if (prevClose && prevClose > 0 && currentPrice > prevClose) {
+				const gapPct = (currentPrice - prevClose) / prevClose;
+				const expectedUpsideFromPrev = (targetPrice - prevClose) / prevClose;
+				const upsideConsumed = expectedUpsideFromPrev > 0 ? gapPct / expectedUpsideFromPrev : 0;
+				if (gapPct >= 0.035 || (expectedUpsideFromPrev > 0 && upsideConsumed > 0.35 && gapPct >= 0.015)) {
+					logger.warn(
+						`[StockStrategy/fallback] ⚠️ Gate 7 Slippage VETO: ${top.symbol} gap ${(gapPct * 100).toFixed(2)}%. Skipping.`,
+					);
+					continue;
+				}
+			}
+
+			// Gate 8: Corporate event blackout check
+			const eventBlackout = await this.checkCorporateEventBlackout(top.symbol, context.today);
+			if (eventBlackout.blacklisted) {
+				logger.warn(
+					`[StockStrategy/fallback] 🛡️ Gate 8 Event Blackout VETO: ${top.symbol} (${eventBlackout.reason}). Skipping.`,
+				);
+				continue;
+			}
+
+			const riskLevel = this.getRiskLevel(volatility ?? 20);
+			const confidenceScore = this.getConfidenceScore("listed_stocks", topScore, STOCK_SCORE_MAX);
+			const suggestedAllocation = calculateSuggestedAllocation(
+				"listed_stocks",
+				riskLevel,
+				confidenceScore,
+				{ marketCap: top.marketCap },
+			);
+
+			// Template rationale — no AI needed
+			const pe = top.peRatio ? ` P/E ${Number.parseFloat(top.peRatio).toFixed(1)}x,` : "";
+			const ret1y = top.returns1Y ? ` +${Number.parseFloat(top.returns1Y).toFixed(1)}% 1Y return,` : "";
+			let rationale =
+				`${top.companyName || top.symbol} (${top.sector || "Equity"}) shows quant-positive signals:${pe}${ret1y}` +
+				` analyst rating: ${top.analystRating || "not rated"}. Entry at ₹${currentPrice.toFixed(2)},` +
+				` target ₹${targetPrice.toFixed(2)} (+${(targetPct * 100).toFixed(1)}%), stop-loss ₹${stoplossPrice.toFixed(2)}.` +
+				` Market risk applies. This is a quantitative signal — please validate with your advisor.`;
+
+			let fallbackMarqueeSummary: string | null = null;
+			try {
+				const { marqueeBrokerageService } = await import("../screener/marquee-brokerage-service");
+				const mRef = await marqueeBrokerageService.getMarqueeReference(top.symbol, currentPrice);
+				if (mRef?.quotingSummary) {
+					fallbackMarqueeSummary = mRef.quotingSummary;
+					rationale += ` • Institutional Peer View: ${mRef.quotingSummary}`;
+				}
+			} catch {
+				// Non-blocking fallback
+			}
+
+			const exchange = top.nseCode ? "NSE" : top.bseCode ? "BSE" : "NSE";
+			const canonicalFallback = resolveCanonicalEquityIdentity({
+				isin: top.isin,
+				symbol: top.symbol,
+				name: top.companyName,
+			});
+			const broadSector = mapToBroadSector(top.sector);
+			const bsMeta = BROAD_SECTORS.find((b) => b.id === broadSector) ?? BROAD_SECTORS[0];
+
+			return {
+				category: "listed_stocks",
+				instrumentId: top.id,
+				instrumentName: canonicalFallback?.name || top.companyName || top.symbol,
+				isin: canonicalFallback?.isin || top.isin || undefined,
+				symbol: canonicalFallback?.symbol || top.symbol,
+				exchange,
+				recoDate: context.today,
+				recoPrice: currentPrice,
+				targetPrice,
+				stoplossPrice,
+				currentPrice,
+				status: "live",
+				expiryDate: this.getExpiryDate(horizonInfo.validityDays),
+				rationale,
+				riskLevel,
+				suitableFor: this.deriveSuitableFor(riskLevel, "listed_stocks"),
+				timeHorizon: horizonInfo.timeHorizon,
+				confidenceScore,
+				sectorCategory: top.sector || bsMeta.label,
+				keyMetrics: {
+					cmp: currentPrice,
+					pe: top.peRatio ? Number.parseFloat(top.peRatio) : undefined,
+					returns1y: top.returns1Y ? Number.parseFloat(top.returns1Y) : undefined,
+					volatility,
+					sector: top.sector || bsMeta.label,
+					broadSector: bsMeta.id,
+					broadSectorLabel: bsMeta.label,
+					broadSectorIcon: bsMeta.icon,
+					broadSectorColor: bsMeta.color,
+					marketCap: top.marketCap || undefined,
+					analystRating: top.analystRating || undefined,
+					roic: topFallbackEnriched?.fundamentals?.roic ?? null,
+					rsi: topFallbackEnriched?.technicals?.rsi ?? null,
+					suggestedAllocation,
+					rawQuantScore,
+					qualityTier,
+					atr14Pct: atrPctFb,
+					rewardToRiskRatio: Math.round(rrRatio * 100) / 100,
+					stockRegime: (top as any).stockRegime ?? (topFallbackEnriched as any)?.stockRegime ?? "CONSOLIDATION_BASE",
+					marqueeQuotingSummary: fallbackMarqueeSummary,
+				},
+			};
 		}
 
-		const exchange = top.nseCode ? "NSE" : top.bseCode ? "BSE" : "NSE";
-		const canonicalFallback = resolveCanonicalEquityIdentity({
-			isin: top.isin,
-			symbol: top.symbol,
-			name: top.companyName,
+		logger.warn("[StockStrategy/fallback] Zero fallback candidates passed institutional gates — failing closed", {
+			event: "STOCK_FALLBACK_NO_QUALIFYING_CANDIDATE",
 		});
-		const broadSector = mapToBroadSector(top.sector);
-		const bsMeta = BROAD_SECTORS.find((b) => b.id === broadSector) ?? BROAD_SECTORS[0];
-
-		return {
-			category: "listed_stocks",
-			instrumentId: top.id,
-			instrumentName: canonicalFallback?.name || top.companyName || top.symbol,
-			isin: canonicalFallback?.isin || top.isin || undefined,
-			symbol: canonicalFallback?.symbol || top.symbol,
-			exchange,
-			recoDate: context.today,
-			recoPrice: currentPrice,
-			targetPrice,
-			stoplossPrice,
-			currentPrice,
-			status: "live",
-			expiryDate: this.getExpiryDate(horizonInfo.validityDays),
-			rationale,
-			riskLevel,
-			suitableFor: this.deriveSuitableFor(riskLevel, "listed_stocks"),
-			timeHorizon: horizonInfo.timeHorizon,
-			confidenceScore,
-			sectorCategory: top.sector || bsMeta.label,
-			keyMetrics: {
-				cmp: currentPrice,
-				pe: top.peRatio ? Number.parseFloat(top.peRatio) : undefined,
-				returns1y: top.returns1Y ? Number.parseFloat(top.returns1Y) : undefined,
-				volatility,
-				sector: top.sector || bsMeta.label,
-				broadSector: bsMeta.id,
-				broadSectorLabel: bsMeta.label,
-				broadSectorIcon: bsMeta.icon,
-				broadSectorColor: bsMeta.color,
-				marketCap: top.marketCap || undefined,
-				analystRating: top.analystRating || undefined,
-				roic: topFallbackEnriched?.fundamentals?.roic ?? null,
-				rsi: topFallbackEnriched?.technicals?.rsi ?? null,
-				suggestedAllocation,
-				rawQuantScore: Math.min(100, Math.round((scored[0].score / STOCK_SCORE_MAX) * 100)),
-				qualityTier:
-					Math.round((scored[0].score / STOCK_SCORE_MAX) * 100) >= 80 ? "Premium"
-					: Math.round((scored[0].score / STOCK_SCORE_MAX) * 100) >= 60 ? "Strong"
-					: Math.round((scored[0].score / STOCK_SCORE_MAX) * 100) >= 40 ? "Good"
-					: "Weak",
-				atr14Pct: atrPctFb,
-				rewardToRiskRatio: Math.round(rrRatio * 100) / 100,
-				stockRegime: (top as any).stockRegime ?? (topFallbackEnriched as any)?.stockRegime ?? "CONSOLIDATION_BASE",
-				marqueeQuotingSummary: fallbackMarqueeSummary,
-			},
-		};
+		return null;
 	}
 
 	/**

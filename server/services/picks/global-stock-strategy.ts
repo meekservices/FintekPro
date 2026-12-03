@@ -209,7 +209,7 @@ export class GlobalStockStrategy extends BaseStrategy {
 	async generate(context: StrategyContext): Promise<DailyPickData | null> {
 		try {
 			// Phase 1 fix: ORDER BY meaningful signals (momentum + market cap), not RANDOM()
-			// Wrap in nested try-catch: missing columns (pe_ratio etc.) fall through to GLOBAL_FALLBACK_POOL
+			// Exclude ETFs / index trusts (QQQ, SPY, etc.) — they belong in ETFs, not global_stocks
 			let rows: any[] = [];
 			try {
 				const dbStocks = await db.execute(sql`
@@ -220,7 +220,12 @@ export class GlobalStockStrategy extends BaseStrategy {
                market_cap        as "marketCap",
                analyst_rating    as "analystRating"
         FROM global_instruments
-        WHERE last_price IS NOT NULL AND last_price::numeric > 0
+        WHERE last_price IS NOT NULL
+          AND last_price::numeric > 0
+          AND COALESCE(category, '') NOT ILIKE '%etf%'
+          AND name NOT ILIKE '%ETF%'
+          AND name NOT ILIKE '%Trust%'
+          AND UPPER(symbol) NOT IN ('QQQ', 'SPY', 'VOO', 'VTI', 'IWM', 'DIA', 'GLD', 'TLT')
         ORDER BY
           COALESCE(returns_1y::numeric, 0) DESC,
           COALESCE(market_cap::numeric, 0) DESC
@@ -228,25 +233,43 @@ export class GlobalStockStrategy extends BaseStrategy {
       `);
 				rows = (dbStocks.rows || []) as any[];
 			} catch {
-				// DB table missing or has different schema — fall through to curated pool
 				rows = [];
-				// Simpler fallback query using only core columns
 				try {
 					const simple = await db.execute(sql`
           SELECT id, name, symbol, exchange, market, sector, currency,
                  last_price as "lastPrice"
           FROM global_instruments
-          WHERE last_price IS NOT NULL AND last_price::numeric > 0
+          WHERE last_price IS NOT NULL
+            AND last_price::numeric > 0
+            AND name NOT ILIKE '%ETF%'
+            AND name NOT ILIKE '%Trust%'
+            AND UPPER(symbol) NOT IN ('QQQ', 'SPY', 'VOO', 'VTI', 'IWM', 'DIA', 'GLD', 'TLT')
           LIMIT 20
         `);
 					rows = (simple.rows || []) as any[];
 				} catch {
-					// Table doesn't exist at all — use GLOBAL_FALLBACK_POOL
+					rows = [];
 				}
 			}
 
-			// If DB has data, use it; otherwise fall back to curated pool
-			const candidates = rows.length > 0 ? rows : GLOBAL_FALLBACK_POOL;
+			const NON_EQUITY_GLOBAL_ETFS = new Set(["QQQ", "SPY", "VOO", "VTI", "IWM", "DIA", "GLD", "TLT"]);
+			rows = rows.filter((r) => {
+				const sym = String(r.symbol || "").toUpperCase();
+				const nm = String(r.name || "").toLowerCase();
+				return !NON_EQUITY_GLOBAL_ETFS.has(sym) && !nm.includes(" etf") && !nm.includes("trust");
+			});
+
+			// Fail closed in production when global_instruments has no eligible equity rows
+			let candidates = rows;
+			if (candidates.length === 0) {
+				if (process.env.ALLOW_SYNTHETIC_GLOBAL_FALLBACK !== "true") {
+					logger.warn("[GlobalStockStrategy] No verified equity rows in global_instruments — failing closed", {
+						event: "GLOBAL_EQUITY_UNIVERSE_EMPTY",
+					});
+					return null;
+				}
+				candidates = GLOBAL_FALLBACK_POOL;
+			}
 
 			// Filter recently-picked IDs and rotate candidate pool if exhausted
 			const pool = this.filterRecentPicks(candidates, context.recentIds);

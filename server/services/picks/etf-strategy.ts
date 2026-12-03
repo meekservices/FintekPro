@@ -171,8 +171,6 @@ export class ETFStrategy extends BaseStrategy {
 						// Phase 1 fix: exclude liquid/overnight ETFs (not suitable investment picks)
 						sql`${instrumentMaster.name} NOT ILIKE '%liquid%'`,
 						sql`${instrumentMaster.name} NOT ILIKE '%overnight%'`,
-						// ── Fix 7: Minimum daily volume filter (NULL-safe) ────────────────────
-						sql`(volume IS NULL OR volume::bigint >= 50000)`,
 					),
 				)
 				.limit(100);

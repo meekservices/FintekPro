@@ -159,6 +159,7 @@ function calculateProbabilityOfProfit(
 // ─── Comprehensive Strategy Catalogue (Buyers & Sellers) ─────────────────────
 export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 	// ── Option Seller Strategies (Credit / Theta Decay / Income) ──────────────
+	// All seller strategies enforce >= 1.50x R:R (e.g. target 35% cost-to-close / +65% gain vs 40% adverse SL = 1.625x)
 	{
 		name: "Bull Put Spread",
 		outlook: "bullish",
@@ -166,7 +167,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "medium",
 		targetMult: 0.35,
-		slMult: 1.8,
+		slMult: 1.4,
 		description: "Credit Put Spread: Sells ATM/OTM Put and buys lower OTM Put to harvest theta decay in an upward or consolidating market.",
 		legs: [
 			{ action: "SELL", type: "PE", strikeOffsetSteps: 0 },
@@ -180,7 +181,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "medium",
 		targetMult: 0.35,
-		slMult: 1.8,
+		slMult: 1.4,
 		description: "Credit Call Spread: Sells ATM/OTM Call and buys higher OTM Call to harvest theta decay in a downward or range-bound market.",
 		legs: [
 			{ action: "SELL", type: "CE", strikeOffsetSteps: 0 },
@@ -194,7 +195,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "medium",
 		targetMult: 0.35,
-		slMult: 1.75,
+		slMult: 1.4,
 		description: "4-Legged Range Seller: Sells OTM Put spread and OTM Call spread simultaneously for defined-risk theta decay.",
 		legs: [
 			{ action: "BUY", type: "PE", strikeOffsetSteps: -2 },
@@ -210,7 +211,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "medium",
 		targetMult: 0.4,
-		slMult: 1.7,
+		slMult: 1.35,
 		description: "ATM Theta Harvester: Sells ATM Straddle and buys OTM wings for defined-risk maximum theta decay.",
 		legs: [
 			{ action: "BUY", type: "PE", strikeOffsetSteps: -1 },
@@ -226,7 +227,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "high",
 		targetMult: 0.4,
-		slMult: 1.8,
+		slMult: 1.35,
 		description: "High IV Range Seller: Sells OTM Put and OTM Call to capture aggressive volatility crush during elevated IV.",
 		legs: [
 			{ action: "SELL", type: "PE", strikeOffsetSteps: -1 },
@@ -239,8 +240,8 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		volPreference: "sell",
 		strategyType: "SELLER",
 		risk: "high",
-		targetMult: 0.45,
-		slMult: 1.75,
+		targetMult: 0.4,
+		slMult: 1.35,
 		description: "Pure Theta Harvester: Sells ATM Call and ATM Put for maximum theta cash flow where price pin is anticipated.",
 		legs: [
 			{ action: "SELL", type: "CE", strikeOffsetSteps: 0 },
@@ -255,7 +256,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		volPreference: "buy",
 		strategyType: "BUYER",
 		risk: "medium",
-		targetMult: 1.6,
+		targetMult: 1.8,
 		slMult: 0.5,
 		description: "Debit Call Spread: Buys ATM Call and sells higher OTM Call for capped-risk upside momentum.",
 		legs: [
@@ -269,7 +270,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		volPreference: "buy",
 		strategyType: "BUYER",
 		risk: "medium",
-		targetMult: 1.6,
+		targetMult: 1.8,
 		slMult: 0.5,
 		description: "Debit Put Spread: Buys ATM Put and sells lower OTM Put for capped-risk downside momentum.",
 		legs: [
@@ -310,7 +311,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "BUYER",
 		risk: "high",
 		targetMult: 1.8,
-		slMult: 0.45,
+		slMult: 0.5,
 		description: "Long Straddle: Buys ATM Call and Put ahead of high-volatility binary events.",
 		legs: [
 			{ action: "BUY", type: "CE", strikeOffsetSteps: 0 },
@@ -324,7 +325,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "BUYER",
 		risk: "high",
 		targetMult: 1.8,
-		slMult: 0.4,
+		slMult: 0.5,
 		description: "Long Strangle: Buys OTM Call and OTM Put for cheap participation in large range expansions.",
 		legs: [
 			{ action: "BUY", type: "CE", strikeOffsetSteps: 1 },
@@ -338,7 +339,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "medium",
 		targetMult: 0.4,
-		slMult: 1.8,
+		slMult: 1.35,
 		description: "Covered Call: Sells OTM Call against held underlying or deep-ITM Future for synthetic equity cash flow.",
 		legs: [
 			{ action: "BUY", type: "CE", strikeOffsetSteps: -2 },
@@ -352,7 +353,7 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		strategyType: "SELLER",
 		risk: "medium",
 		targetMult: 0.35,
-		slMult: 1.6,
+		slMult: 1.4,
 		description: "Protective Collar: Buys protective OTM Put funded by selling an OTM Call to establish a strict downside floor.",
 		legs: [
 			{ action: "BUY", type: "PE", strikeOffsetSteps: -1 },
@@ -360,6 +361,36 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		],
 	},
 ];
+
+/**
+ * Computes institutional target/stop multipliers guaranteeing >= 1.50x R:R
+ * across both intraday and positional/weekly option structures.
+ */
+function computeDerivativeTargets(
+	entryPrice: number,
+	strategy: DerivativeStrategyDef,
+	isCredit: boolean,
+	timeHorizon: string,
+): { targetPrice: number; stoplossPrice: number; rrRatio: number } {
+	let targetMult = strategy.targetMult;
+	let slMult = strategy.slMult;
+	if (timeHorizon === "intraday") {
+		if (strategy.strategyType === "BUYER") {
+			// Enforce >= 1.60x R:R on intraday long option structures (1.80x target vs 0.50x stop => 0.80 / 0.50 = 1.60x)
+			targetMult = Math.max(1.8, Math.min(strategy.targetMult, 1.9));
+			slMult = Math.max(strategy.slMult, 0.5);
+		} else {
+			targetMult = Math.max(strategy.targetMult, 0.4);
+			slMult = Math.min(strategy.slMult, 1.35);
+		}
+	}
+	const targetPrice = Math.round(entryPrice * targetMult * 100) / 100;
+	const stoplossPrice = Math.round(entryPrice * slMult * 100) / 100;
+	const reward = isCredit ? entryPrice - targetPrice : targetPrice - entryPrice;
+	const risk = isCredit ? stoplossPrice - entryPrice : entryPrice - stoplossPrice;
+	const rrRatio = risk > 0 ? reward / risk : 0;
+	return { targetPrice, stoplossPrice, rrRatio };
+}
 
 /**
  * Selects the optimal derivatives strategy based on:
@@ -703,19 +734,19 @@ export class DerivativeStrategy extends BaseStrategy {
 			}
 
 			const entryPrice = payoff.totalNetPremium;
-			let targetMult = strategy.targetMult;
-			let slMult = strategy.slMult;
-			if (timeHorizon === "intraday") {
-				if (strategy.strategyType === "BUYER") {
-					targetMult = Math.min(strategy.targetMult, 1.5);
-					slMult = Math.max(strategy.slMult, 0.5);
-				} else {
-					targetMult = Math.max(strategy.targetMult, 0.5);
-					slMult = Math.min(strategy.slMult, 1.5);
-				}
+			const { targetPrice, stoplossPrice, rrRatio } = computeDerivativeTargets(
+				entryPrice,
+				strategy,
+				payoff.isCredit,
+				timeHorizon,
+			);
+			if (rrRatio < 1.5) {
+				logger.warn(
+					`🛑 [DerivativeStrategy] Sub-optimal R:R (${rrRatio.toFixed(2)}x < 1.50x) for ${selectedSymbol} ${strategy.name}. Rejecting.`,
+					{ event: "DERIVATIVE_RR_REJECTED", symbol: selectedSymbol, strategy: strategy.name, rrRatio },
+				);
+				return null;
 			}
-			const targetPrice = Math.round(entryPrice * targetMult * 100) / 100;
-			const stoplossPrice = Math.round(entryPrice * slMult * 100) / 100;
 
 			const highIvBenchmark = isIndexSymbol ? 22 : 32;
 			const lowIvBenchmark = isIndexSymbol ? 14 : 20;
@@ -1340,19 +1371,19 @@ export class DerivativeStrategy extends BaseStrategy {
 			}
 
 			const entryPrice = payoff.totalNetPremium;
-			let targetMult = strategy.targetMult;
-			let slMult = strategy.slMult;
-			if (timeHorizon === "intraday") {
-				if (strategy.strategyType === "BUYER") {
-					targetMult = Math.min(strategy.targetMult, 1.5);
-					slMult = Math.max(strategy.slMult, 0.5);
-				} else {
-					targetMult = Math.max(strategy.targetMult, 0.5);
-					slMult = Math.min(strategy.slMult, 1.5);
-				}
+			const { targetPrice, stoplossPrice, rrRatio } = computeDerivativeTargets(
+				entryPrice,
+				strategy,
+				payoff.isCredit,
+				timeHorizon,
+			);
+			if (rrRatio < 1.5) {
+				logger.warn(
+					`🛑 [DerivativeStrategy/fallback] Sub-optimal R:R (${rrRatio.toFixed(2)}x < 1.50x) for ${symbol} ${strategy.name}. Rejecting.`,
+					{ event: "DERIVATIVE_RR_REJECTED", symbol, strategy: strategy.name, rrRatio },
+				);
+				return null;
 			}
-			const targetPrice = Math.round(entryPrice * targetMult * 100) / 100;
-			const stoplossPrice = Math.round(entryPrice * slMult * 100) / 100;
 
 			const horizonTag = timeHorizon === "intraday" ? "INTRADAY" : timeHorizon === "ultra_short_term" ? "WEEKLY" : "MONTHLY";
 			const horizonLabel = timeHorizon === "intraday" ? "Intraday" : timeHorizon === "ultra_short_term" ? "Weekly" : "Monthly";
