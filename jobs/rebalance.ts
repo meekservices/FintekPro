@@ -49,13 +49,14 @@
  */
 
 import { logger } from "../server/logger";
+import { withDistributedLock } from "../server/utils/distributed-lock";
 
 const JOB_NAME = "fintekpro-rebalance";
 const VERSION = "1.0.0";
 const ENGINE_VERSION = "FASP-AI-v3.0";
 const START_TIME = Date.now();
 
-async function run(): Promise<void> {
+async function runJobBody(): Promise<void> {
 	logger.info(`[${JOB_NAME}] Starting autonomous portfolio rebalance job`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -320,6 +321,14 @@ async function teardownAndExit(exitCode: number): Promise<void> {
 		// Non-fatal pool teardown
 	}
 	process.exit(exitCode);
+}
+
+async function run(): Promise<void> {
+	const { executed } = await withDistributedLock("job:fintekpro-rebalance", 1200, runJobBody);
+	if (!executed) {
+		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
+		await teardownAndExit(0);
+	}
 }
 
 run();

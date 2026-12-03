@@ -61,10 +61,14 @@ RUN npm install --omit=dev --no-fund --legacy-peer-deps && \
     echo "⚠️  [AUDIT] Security vulnerabilities found — review before prod deployment"
 
 # Copy compiled assets from builder
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/server/proto ./server/proto
-COPY --from=builder /app/server/proto ./dist/proto
-COPY --from=builder /app/server/services/nism-*.json ./server/services/
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/server/proto ./server/proto
+COPY --from=builder --chown=node:node /app/server/proto ./dist/proto
+COPY --from=builder --chown=node:node /app/server/services/nism-*.json ./server/services/
+
+RUN chown -R node:node /app
+
+USER node
 
 # Expose the Cloud Run expected port
 EXPOSE 8080

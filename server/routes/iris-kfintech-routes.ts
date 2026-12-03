@@ -2371,10 +2371,10 @@ export function registerIrisKfintechRoutes(app: Express): void {
 		async (req, res) => {
 			const t0 = Date.now();
 			try {
-				const advisorId   = (req as any).user?.id ?? "unknown";
-				const advisorRole = (req as any).user?.roles?.[0] ?? "";
-				const allowed     = ["admin", "agent", "advisor", "super_admin", "ria"];
-				if (!allowed.includes(advisorRole)) {
+				const advisorId = (req as any).user?.id ?? "unknown";
+				const { hasRole } = await import("../middleware/auth");
+				const allowed = ["admin", "agent", "advisor", "superadmin", "super_admin", "ria", "master_agent"];
+				if (!hasRole((req as any).user, allowed)) {
 					return res.status(403).json({ success: false, message: "Only SEBI-registered advisors may approve rebalancing proposals." });
 				}
 

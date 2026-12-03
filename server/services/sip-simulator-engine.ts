@@ -32,6 +32,13 @@ interface SIPSimulationResult {
 	monthlySnapshots: MonthlySnapshot[];
 	sipRouting: Array<{ fund: string; fundIsin: string; amount: number }>;
 	riskDisclosure: string;
+	engine_version: string;
+	calculation_timestamp: string;
+	explainability: {
+		inputs_used: Record<string, unknown>;
+		formula_applied: string;
+		intermediate_steps: string[];
+	};
 }
 
 export class SIPSimulatorEngine {
@@ -163,6 +170,22 @@ export class SIPSimulatorEngine {
 			})),
 			riskDisclosure:
 				"Past performance is not indicative of future results. Investment in mutual funds is subject to market risks. This simulation is for educational purposes only and does not guarantee any specific outcome.",
+			engine_version: "sip-simulator@1.1.0",
+			calculation_timestamp: new Date().toISOString(),
+			explainability: {
+				inputs_used: {
+					sipAmount,
+					horizonMonths,
+					candidateFundCount: candidateFunds.length,
+					existingFundCount: existingPortfolio.length,
+				},
+				formula_applied: "Iterative look-through portfolio weight projection & HHI/overlap diversification delta",
+				intermediate_steps: [
+					`Baseline diversification score = ${startingScore.score}`,
+					`Total projected SIP capital = ₹${totalInvested}`,
+					`Projected diversification score at month ${horizonMonths} = ${endScore} (delta ${scoreImprovement})`,
+				],
+			},
 		};
 	}
 

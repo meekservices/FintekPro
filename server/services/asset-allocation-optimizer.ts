@@ -9,6 +9,7 @@
  */
 
 import { benchmarkCorrelationService } from "./quant/benchmark-correlation-service";
+import { createMulberry32, hashSeedFromInputs } from "../utils/deterministic-prng";
 
 export interface AssetClass {
 	type: string;
@@ -1016,6 +1017,12 @@ class AssetAllocationOptimizer {
 		const n = ASSET_CLASSES.length;
 		let bestWeights = new Array(n).fill(100 / n);
 		let bestSharpe = Number.NEGATIVE_INFINITY;
+		const nextUniform = createMulberry32(
+			hashSeedFromInputs({
+				constraints,
+				bounds: Array.from(bounds.entries()),
+			}),
+		);
 
 		for (let trial = 0; trial < 20; trial++) {
 			let weights: number[];
@@ -1026,7 +1033,7 @@ class AssetAllocationOptimizer {
 				weights = new Array(n).fill(0);
 				for (let i = 0; i < n; i++) {
 					const b = bounds.get(this.assetTypes[i])!;
-					weights[i] = b.min + Math.random() * (b.max - b.min);
+					weights[i] = b.min + nextUniform() * (b.max - b.min);
 				}
 			}
 

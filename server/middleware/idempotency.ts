@@ -114,7 +114,6 @@ export async function requireIdempotencyKey(
       return;
     }
   } catch (err: unknown) {
-    // Non-fatal — allow request through if DB check fails
     logger.error("IDEMPOTENCY_CHECK_FAILED", {
       event:      "IDEMPOTENCY_CHECK_FAILED",
       user_id:    userId,
@@ -122,6 +121,14 @@ export async function requireIdempotencyKey(
       retryable:  true,
       error:      err instanceof Error ? err.message : String(err),
     });
+    res.status(503).json({
+      success:    false,
+      error_code: "IDEMPOTENCY_UNAVAILABLE",
+      message:    "Idempotency verification temporarily unavailable. Please retry safely with the same X-Idempotency-Key.",
+      retryable:  true,
+      meta: { timestamp: new Date().toISOString(), version: "1.0" },
+    });
+    return;
   }
 
   next();

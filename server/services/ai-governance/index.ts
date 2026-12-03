@@ -34,8 +34,8 @@ import { ExplainabilityValidator } from "./validators/explainability-validator";
 import { aiGovernanceAuditLogger, logger } from "../../logger";
 import { aiAdvisoryDecisionService } from "../ai-advisory-decision-service";
 
-/** FASP-AI §21.1: confidence threshold below which recommendation is downgraded. */
-const LOW_CONFIDENCE_THRESHOLD = 0.5;
+/** FASP-AI §21.1: confidence threshold below which recommendation is downgraded (aligned with ExplainabilityValidator & FaspAiGuardrailService). */
+const LOW_CONFIDENCE_THRESHOLD = 0.6;
 
 export class AIGovernanceDecisionEngine {
 	private validators = [

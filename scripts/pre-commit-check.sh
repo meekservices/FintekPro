@@ -19,10 +19,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
-# ── Emergency bypass (must be explicit, leaves log entry) ────────────────────
+# ── Emergency bypass (blocked in CI and on main/master; must be explicit) ────
 if [[ "${SKIP_PRECOMMIT:-0}" == "1" ]]; then
+  CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'unknown')"
+  if [[ "${CI:-false}" == "true" ]] || [[ "$CURRENT_BRANCH" == "main" ]] || [[ "$CURRENT_BRANCH" == "master" ]]; then
+    echo "❌ [pre-commit] SKIP_PRECOMMIT=1 is prohibited in CI or on branch '$CURRENT_BRANCH'."
+    exit 1
+  fi
   echo "⚠️  [pre-commit] SKIP_PRECOMMIT=1 — gate bypassed. Audit entry logged."
-  echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") BYPASS user=$(git config user.email) commit=$(git rev-parse --short HEAD 2>/dev/null || echo 'N/A')" \
+  echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") BYPASS user=$(git config user.email) branch=$CURRENT_BRANCH commit=$(git rev-parse --short HEAD 2>/dev/null || echo 'N/A')" \
     >> "$PROJECT_ROOT/.precommit-bypass.log"
   exit 0
 fi

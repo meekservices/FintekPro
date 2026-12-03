@@ -39,6 +39,7 @@ function getUserRoles(
 	const normalizedRoles = (rawRoles || ["user"]).map((r: string) => {
 		if (r === "agent") return "sales_support";
 		if (r === "sub_agent") return "client_support";
+		if (r === "super_admin") return "superadmin";
 		return r;
 	});
 

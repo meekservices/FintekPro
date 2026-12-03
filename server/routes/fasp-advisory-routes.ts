@@ -12,6 +12,7 @@
 import { Router, type Request, type Response } from "express";
 import { faspGroundingService, SEBI_MANDATORY_DISCLAIMERS } from "../services/fasp-grounding-service";
 import { logger } from "../logger";
+import { requireAuth } from "../middleware/auth";
 
 export const faspAdvisoryRouter = Router();
 
@@ -19,7 +20,7 @@ export const faspAdvisoryRouter = Router();
  * POST /api/advisory/grounded-insights
  * Generates a grounded, SEBI-compliant research thesis for any stock or mutual fund.
  */
-faspAdvisoryRouter.post("/grounded-insights", async (req: Request, res: Response) => {
+faspAdvisoryRouter.post("/grounded-insights", requireAuth, async (req: Request, res: Response) => {
 	const t0 = Date.now();
 	try {
 		const {

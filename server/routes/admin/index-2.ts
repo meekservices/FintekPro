@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express, Response } from "express";
 import { db } from "../../db";
 import { sql, desc, eq } from "drizzle-orm";
@@ -20,6 +21,7 @@ import { beneficialOwnershipService } from "../../services/beneficial-ownership-
 import { sebiScoresService } from "../../services/sebi-scores-service";
 import { mfReturnsSyncService } from "../../services/mf-returns-sync-service";
 import { requireAdmin } from "../../middleware/roleMiddleware";
+import { canAccessTargetUser, isAdminUser } from "../../middleware/auth";
 
 let _agentNotifTableReady = false;
 async function ensureAgentNotificationsTable() {
@@ -143,6 +145,9 @@ export function registerAdminPanelPart2Routes(app: Express): void {
 					.status(404)
 					.json({ success: false, error: "Complaint not found" });
 			}
+			if (!canAccessTargetUser((req as any).user, (complaint as any).clientId)) {
+				return res.status(403).json({ success: false, error: "Access denied" });
+			}
 			res.json({ success: true, data: complaint });
 		} catch (error: any) {
 			res.status(500).json({ success: false, error: error.message });
@@ -165,6 +170,9 @@ export function registerAdminPanelPart2Routes(app: Express): void {
 					.status(404)
 					.json({ success: false, error: "Complaint not found" });
 			}
+			if (!canAccessTargetUser((req as any).user, (complaint as any).clientId)) {
+				return res.status(403).json({ success: false, error: "Access denied" });
+			}
 			res.json({ success: true, data: complaint });
 		} catch (error: any) {
 			res.status(500).json({ success: false, error: error.message });
@@ -177,6 +185,9 @@ export function registerAdminPanelPart2Routes(app: Express): void {
 			return res
 				.status(401)
 				.json({ success: false, error: "Authentication required" });
+		}
+		if (!canAccessTargetUser((req as any).user, req.params.clientId) && !isAdminUser((req as any).user)) {
+			return res.status(403).json({ success: false, error: "Access denied" });
 		}
 		try {
 			const complaints = sebiScoresService.getClientComplaints(

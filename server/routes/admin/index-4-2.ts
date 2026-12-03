@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express, Response } from "express";
 import { db } from "../../db";
 import { sql, desc, eq } from "drizzle-orm";
@@ -21,6 +22,7 @@ import { beneficialOwnershipService } from "../../services/beneficial-ownership-
 import { sebiScoresService } from "../../services/sebi-scores-service";
 import { mfReturnsSyncService } from "../../services/mf-returns-sync-service";
 import { requireAdmin } from "../../middleware/roleMiddleware";
+import { requireAuth, canAccessTargetUser, hasRole } from "../../middleware/auth";
 
 let _agentNotifTableReady = false;
 async function ensureAgentNotificationsTable() {
@@ -90,9 +92,12 @@ export function registerAdminPanelPart4Sub2Routes(app: Express): void {
 	);
 
 	// CKYC compliance check for trading/investment activities
-	app.get("/api/ckyc/:userId/compliance", async (req, res) => {
+	app.get("/api/ckyc/:userId/compliance", requireAuth, async (req, res) => {
 		try {
 			const { userId } = req.params;
+			if (!canAccessTargetUser(req.user, userId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const ckycRecord = await storage.getCkycRecord(userId);
 
 			if (!ckycRecord) {

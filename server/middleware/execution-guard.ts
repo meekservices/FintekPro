@@ -100,6 +100,10 @@ const EXECUTION_ENDPOINTS = [
 	"/api/stocks/orders",
 	"/api/us-trading/order",
 	"/api/cart/checkout",
+	"/api/loans",
+	"/api/pms",
+	"/api/aif",
+	"/api/unlisted",
 ];
 
 function isExecutionEndpoint(path: string): boolean {

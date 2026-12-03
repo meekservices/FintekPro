@@ -10,6 +10,7 @@
  */
 
 import crypto from "crypto";
+import { logger } from "../logger";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16; // 128 bits
@@ -38,26 +39,23 @@ function getMasterKey(): string {
 	const key = process.env.FIELD_ENCRYPTION_KEY;
 
 	if (!key) {
-		// Fall back to SESSION_SECRET (stable across restarts, already required for session management)
+		if (process.env.NODE_ENV === "production") {
+			throw new EncryptionError(
+				"FIELD_ENCRYPTION_KEY environment variable must be configured in production",
+			);
+		}
+		// Non-production fallback only
 		const sessionSecret = process.env.SESSION_SECRET;
 		if (sessionSecret && sessionSecret.length >= 32) {
-			if (process.env.NODE_ENV !== "production") {
-				console.warn(
-					"⚠️ [ENCRYPTION] Using SESSION_SECRET as field encryption key. Set FIELD_ENCRYPTION_KEY for stronger isolation.",
-				);
-			}
+			logger.warn(
+				"⚠️ [ENCRYPTION] Using SESSION_SECRET as dev field encryption key. Set FIELD_ENCRYPTION_KEY for isolation.",
+			);
 			return sessionSecret.substring(0, 64);
 		}
-		// Last resort: dev-only default key
-		if (process.env.NODE_ENV === "development" || !process.env.NODE_ENV) {
-			console.warn(
-				"⚠️ [ENCRYPTION] Using default encryption key. Set FIELD_ENCRYPTION_KEY in production!",
-			);
-			return "dev-encryption-key-do-not-use-in-prod-32chars";
-		}
-		throw new EncryptionError(
-			"FIELD_ENCRYPTION_KEY or SESSION_SECRET environment variable is not set",
+		logger.warn(
+			"⚠️ [ENCRYPTION] Using default dev encryption key. Set FIELD_ENCRYPTION_KEY in production!",
 		);
+		return "dev-encryption-key-do-not-use-in-prod-32chars";
 	}
 
 	if (key.length < 32) {

@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express, Response } from "express";
 import { db } from "../../db";
 import { sql, desc, eq } from "drizzle-orm";
@@ -21,6 +22,7 @@ import { beneficialOwnershipService } from "../../services/beneficial-ownership-
 import { sebiScoresService } from "../../services/sebi-scores-service";
 import { mfReturnsSyncService } from "../../services/mf-returns-sync-service";
 import { requireAdmin } from "../../middleware/roleMiddleware";
+import { requireAuth, requireAgent, canAccessTargetUser, hasRole } from "../../middleware/auth";
 
 let _agentNotifTableReady = false;
 async function ensureAgentNotificationsTable() {
@@ -56,9 +58,12 @@ export function registerAdminPanelPart5Sub1Routes(app: Express): void {
 	// Admin Dashboard - Overview statistics
 
 	// Revenue Analytics API
-	app.put("/api/kyc-progress", async (req, res) => {
+	app.put("/api/kyc-progress", requireAuth, async (req, res) => {
 		try {
-			const userId = req.user?.id || "central-test-user"; // Get from session
+			const userId = (req.user as any)?.id;
+			if (!userId) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
 			const {
 				currentStep,
 				completedSteps,
@@ -350,9 +355,12 @@ export function registerAdminPanelPart5Sub1Routes(app: Express): void {
 	);
 
 	// Get agent for a specific client
-	app.get("/api/client/:clientId/agent", async (req, res) => {
+	app.get("/api/client/:clientId/agent", requireAuth, async (req, res) => {
 		try {
 			const { clientId } = req.params;
+			if (!canAccessTargetUser(req.user, clientId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const { relationshipType } = req.query;
 
 			const agentRelationship = await storage.getAgentForClient(
@@ -374,9 +382,12 @@ export function registerAdminPanelPart5Sub1Routes(app: Express): void {
 	});
 
 	// Get clients for a specific agent
-	app.get("/api/agent/:agentId/clients", async (req, res) => {
+	app.get("/api/agent/:agentId/clients", requireAgent, async (req, res) => {
 		try {
 			const { agentId } = req.params;
+			if (!canAccessTargetUser(req.user, agentId)) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const clientRelationships = await storage.getClientsForAgent(agentId);
 
 			res.json(clientRelationships);
@@ -387,9 +398,12 @@ export function registerAdminPanelPart5Sub1Routes(app: Express): void {
 	});
 
 	// Automatically populate EUIN/ARN for API calls (utility endpoint)
-	app.get("/api/client/:clientId/euin-arn", async (req, res) => {
+	app.get("/api/client/:clientId/euin-arn", requireAuth, async (req, res) => {
 		try {
 			const { clientId } = req.params;
+			if (!canAccessTargetUser(req.user, clientId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const agentRelationship = await storage.getAgentForClient(clientId);
 
 			if (!agentRelationship) {

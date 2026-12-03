@@ -29,6 +29,7 @@
  */
 
 import { logger } from "../server/logger";
+import { withDistributedLock } from "../server/utils/distributed-lock";
 
 const JOB_NAME = "fintekpro-picks";
 const VERSION = "1.1.0";
@@ -39,7 +40,7 @@ const actionArg =
 	process.argv.find((a) => a.startsWith("--action="))?.split("=")[1]?.toLowerCase() ||
 	"generate";
 
-async function run(): Promise<void> {
+async function runJobBody(): Promise<void> {
 	logger.info(`[${JOB_NAME}] Starting pick execution job (action: ${actionArg})`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -163,6 +164,14 @@ async function run(): Promise<void> {
 		}
 
 		process.exit(1);
+	}
+}
+
+async function run(): Promise<void> {
+	const { executed } = await withDistributedLock(`job:fintekpro-picks:${actionArg}`, 600, runJobBody);
+	if (!executed) {
+		logger.info(`[${JOB_NAME}] Skipped (action=${actionArg}) — distributed lock held by another execution`);
+		process.exit(0);
 	}
 }
 

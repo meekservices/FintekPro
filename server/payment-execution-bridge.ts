@@ -18,7 +18,8 @@
 import { orderManagementService } from "./order-management-service";
 import { db } from "./db";
 import { unifiedOrders } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, ne, notInArray } from "drizzle-orm";
+import Decimal from "decimal.js";
 import { logger } from "./logger";
 
 export interface PaymentCallbackData {
@@ -115,8 +116,8 @@ class PaymentExecutionBridge {
 					);
 				}
 
-				if (Math.abs(expectedAmount - Number(amount)) > 0.01) {
-					// Use floating point tolerance
+				if (new Decimal(expectedAmount).minus(amount).abs().gt("0.01")) {
+					// Decimal-exact 1 paisa tolerance check
 					console.error(
 						`[PaymentBridge] SECURITY ALERT: ${paymentType} payment amount mismatch for order ${orderId}. Expected: ${expectedAmount}, Received: ${amount}, Gateway: ${paymentGateway}, TxnID: ${transactionId}`,
 					);
@@ -205,6 +206,34 @@ class PaymentExecutionBridge {
 					console.log(
 						`[PaymentBridge] Initial partial payment completed for order ${orderId}, paid: ₹${amount.toLocaleString()}, balance pending: ₹${orderMetadata.balanceAmount?.toLocaleString()}`,
 					);
+				}
+
+				// Atomic idempotency claim: ensure only ONE concurrent callback transitions paymentStatus to 'completed'
+				const [claimedOrder] = await db
+					.update(unifiedOrders)
+					.set({
+						paymentStatus: "completed",
+						updatedAt: new Date(),
+					})
+					.where(
+						and(
+							eq(unifiedOrders.id, orderId),
+							ne(unifiedOrders.paymentStatus, "completed"),
+							notInArray(unifiedOrders.status, ["executed", "settled", "completed"]),
+						),
+					)
+					.returning();
+
+				if (!claimedOrder) {
+					console.log(
+						`[PaymentBridge] Concurrent callback detected for already-claimed order ${orderId}, skipping duplicate execution`,
+					);
+					return {
+						success: true,
+						orderId,
+						executionStatus: order.status,
+						message: "Order already processed",
+					};
 				}
 
 				await orderManagementService.updateOrderStatus({
@@ -385,11 +414,30 @@ class PaymentExecutionBridge {
 				actorType: "system",
 			});
 
-			// TODO: Call BSE Star API to execute MF order
-			// const bseResponse = await bseStarService.placeOrder(...);
+			if (
+				process.env.NODE_ENV === "production" ||
+				process.env.ALLOW_SIMULATED_EXCHANGE !== "true"
+			) {
+				await orderManagementService.updateOrderStatus({
+					orderId,
+					status: "pending_manual_processing",
+					executionStatus: "queued_for_ops",
+					notes: "BSE Star API execution requires advisor/ops confirmation; simulated MF execution disabled.",
+					actorId: "system",
+					actorType: "system",
+				});
 
-			// For now, simulate success
-			const externalOrderId = `BSE-${Date.now()}`;
+				return {
+					success: false,
+					orderId,
+					executionStatus: "pending_manual_processing",
+					message: "BSE Star integration not active — queued for manual ops execution",
+					error: "BSE_STAR_INTEGRATION_NOT_CONFIGURED",
+				};
+			}
+
+			// Non-prod sandbox-only simulation
+			const externalOrderId = `SIM-BSE-${Date.now()}`;
 
 			await orderManagementService.updateOrderStatus({
 				orderId,

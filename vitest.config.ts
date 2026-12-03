@@ -10,7 +10,7 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "lcov"],
       include: ["server/**/*.ts"],
-      exclude: ["server/tests/**", "server/routes/**"],
+      exclude: ["server/tests/**"],
     },
   },
   resolve: {

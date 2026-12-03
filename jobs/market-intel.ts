@@ -18,12 +18,13 @@
  */
 
 import { logger } from "../server/logger";
+import { withDistributedLock } from "../server/utils/distributed-lock";
 
 const JOB_NAME = "fintekpro-market-intel";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
-async function run(): Promise<void> {
+async function runJobBody(): Promise<void> {
 	logger.info(`[${JOB_NAME}] Starting EOD market intelligence job`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -146,6 +147,14 @@ async function run(): Promise<void> {
 		}
 
 		process.exit(1);
+	}
+}
+
+async function run(): Promise<void> {
+	const { executed } = await withDistributedLock("job:fintekpro-market-intel", 1800, runJobBody);
+	if (!executed) {
+		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
+		process.exit(0);
 	}
 }
 

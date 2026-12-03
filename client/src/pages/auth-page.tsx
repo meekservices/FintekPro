@@ -568,12 +568,12 @@ export default function AuthPage() {
 		},
 	});
 
-	// Force logout all sessions for the user
+	// Force logout all sessions for the user (requires password proof)
 	const forceLogoutMutation = useMutation({
-		mutationFn: async (identifier: string) => {
+		mutationFn: async (payload: { identifier: string; password?: string }) => {
 			const response = await apiRequest("/api/sessions/force-logout", {
 				method: "POST",
-				body: JSON.stringify({ identifier }),
+				body: JSON.stringify(payload),
 			});
 			return response;
 		},
@@ -1159,7 +1159,10 @@ export default function AuthPage() {
 	// Handle session conflict - force logout and login fresh
 	const handleForceLogout = () => {
 		if (pendingLoginData) {
-			forceLogoutMutation.mutate(pendingLoginData.identifier);
+			forceLogoutMutation.mutate({
+				identifier: pendingLoginData.identifier,
+				password: pendingLoginData.password,
+			});
 		}
 	};
 

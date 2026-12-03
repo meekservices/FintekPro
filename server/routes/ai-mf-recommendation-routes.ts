@@ -4,7 +4,9 @@ import { liveMFDataService } from "../services/live-mf-data-service";
 import { db } from "../db";
 import { storeCategories } from "@shared/schema";
 import { eq, or } from "drizzle-orm";
-import { requireAdmin } from "../middleware/auth";
+import { requireAdmin, requireAuth } from "../middleware/auth";
+import { faspAiGuardrailService, FaspAiGuardrailService } from "../services/fasp-ai-guardrail-service";
+import { logger } from "../logger";
 
 const router = Router();
 
@@ -26,7 +28,7 @@ async function isMFCategoryEnabled(): Promise<boolean> {
 		if (categories.length === 0) return true;
 		return categories[0].isEnabled !== false;
 	} catch (e) {
-		console.warn("[AI MF] Error checking category status:", e);
+		logger.warn("[AI MF] Error checking category status", { error: String(e) });
 		return true; // Default to enabled on error
 	}
 }
@@ -64,10 +66,23 @@ router.get("/api/ai-mf/recommendations", async (req, res) => {
 				onlyTopRated: true,
 			});
 
+		const audit = faspAiGuardrailService.auditOutbound(
+			`Generated ${recommendations.length} mutual fund recommendations for category=${category || "all"}, riskLevel=${riskLevel || "moderate"}.`,
+			{
+				userId: (req as any).user?.id || "anonymous",
+				riskProfile: (riskLevel as string) || "moderate",
+				inputContext: "GET /api/ai-mf/recommendations",
+				factorsConsidered: ["AMFI Category", "Risk Profile", "AMC Diversification", "Tradability"],
+				modelVersion: "ai-mf-recommender@2.0",
+			},
+		);
+
 		res.json({
 			success: true,
 			count: recommendations.length,
 			recommendations,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			explainability: audit.explainability,
 			metadata: {
 				filters: {
 					category,
@@ -76,11 +91,12 @@ router.get("/api/ai-mf/recommendations", async (req, res) => {
 					maxFundsPerAMC,
 					minAMCs,
 				},
+				disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 				generatedAt: new Date().toISOString(),
 			},
 		});
 	} catch (error: any) {
-		console.error("Error getting MF recommendations:", error);
+		logger.error("Error getting MF recommendations:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to generate recommendations",
@@ -100,17 +116,31 @@ router.get("/api/ai-mf/recommendations/live-nav", async (req, res) => {
 				onlyTopRated: true,
 			});
 
+		const audit = faspAiGuardrailService.auditOutbound(
+			`Generated ${recommendations.length} live-NAV MF recommendations for riskLevel=${riskLevel || "moderate"}.`,
+			{
+				userId: (req as any).user?.id || "anonymous",
+				riskProfile: (riskLevel as string) || "moderate",
+				inputContext: "GET /api/ai-mf/recommendations/live-nav",
+				factorsConsidered: ["Live MFAPI NAV", "Category Rank", "Risk Profile"],
+				modelVersion: "ai-mf-recommender@2.0",
+			},
+		);
+
 		res.json({
 			success: true,
 			count: recommendations.length,
 			recommendations,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			explainability: audit.explainability,
 			metadata: {
 				navSource: "MFAPI",
+				disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 				generatedAt: new Date().toISOString(),
 			},
 		});
 	} catch (error: any) {
-		console.error("Error getting MF recommendations with live NAV:", error);
+		logger.error("Error getting MF recommendations with live NAV:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to generate recommendations",
@@ -126,18 +156,31 @@ router.get("/api/ai-mf/exit-recommendations", async (req, res) => {
 		const recommendations =
 			await aiMFRecommendationService.getExitRecommendations(userHoldings);
 
+		const audit = faspAiGuardrailService.auditOutbound(
+			`Evaluated ${recommendations.length} mutual fund exit candidates based on rolling category benchmark underperformance.`,
+			{
+				userId: (req as any).user?.id || "anonymous",
+				inputContext: "GET /api/ai-mf/exit-recommendations",
+				factorsConsidered: ["Rolling CAGR vs Benchmark", "Exit Load Window"],
+				modelVersion: "ai-mf-recommender@2.0",
+			},
+		);
+
 		res.json({
 			success: true,
 			count: recommendations.length,
 			recommendations,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			explainability: audit.explainability,
 			metadata: {
 				type: "exit",
 				reason: "Underperforming CAGR vs category average",
+				disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 				generatedAt: new Date().toISOString(),
 			},
 		});
 	} catch (error: any) {
-		console.error("Error getting exit recommendations:", error);
+		logger.error("Error getting exit recommendations:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to generate exit recommendations",
@@ -150,19 +193,32 @@ router.get("/api/ai-mf/commodity-fof", async (req, res) => {
 		const recommendations =
 			await aiMFRecommendationService.getCommodityFOFRecommendations();
 
+		const audit = faspAiGuardrailService.auditOutbound(
+			`Generated ${recommendations.length} commodity FoF allocation options.`,
+			{
+				userId: (req as any).user?.id || "anonymous",
+				inputContext: "GET /api/ai-mf/commodity-fof",
+				factorsConsidered: ["Gold/Silver Diversification", "Expense Ratio", "Tracking Liquidity"],
+				modelVersion: "ai-mf-recommender@2.0",
+			},
+		);
+
 		res.json({
 			success: true,
 			count: recommendations.length,
 			recommendations,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			explainability: audit.explainability,
 			metadata: {
 				type: "commodity_fof",
 				includes: ["Gold FOF", "Silver FOF", "Commodity Funds"],
 				allocationSuggestion: "5-10% of portfolio",
+				disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 				generatedAt: new Date().toISOString(),
 			},
 		});
 	} catch (error: any) {
-		console.error("Error getting commodity FOF recommendations:", error);
+		logger.error("Error getting commodity FOF recommendations:", error);
 		res.status(500).json({
 			success: false,
 			error:
@@ -191,7 +247,7 @@ router.get("/api/ai-mf/nav/:schemeCode", async (req, res) => {
 			});
 		}
 	} catch (error: any) {
-		console.error("Error fetching NAV:", error);
+		logger.error("Error fetching NAV:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to fetch NAV",
@@ -199,7 +255,7 @@ router.get("/api/ai-mf/nav/:schemeCode", async (req, res) => {
 	}
 });
 
-router.post("/api/ai-mf/analyze-portfolio", async (req, res) => {
+router.post("/api/ai-mf/analyze-portfolio", requireAuth, async (req, res) => {
 	try {
 		const { holdings } = req.body;
 
@@ -222,7 +278,7 @@ router.post("/api/ai-mf/analyze-portfolio", async (req, res) => {
 			},
 		});
 	} catch (error: any) {
-		console.error("Error analyzing portfolio:", error);
+		logger.error("Error analyzing portfolio:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to analyze portfolio",
@@ -230,7 +286,7 @@ router.post("/api/ai-mf/analyze-portfolio", async (req, res) => {
 	}
 });
 
-router.get("/api/ai-mf/proposal-recommendations", async (req, res) => {
+router.get("/api/ai-mf/proposal-recommendations", requireAuth, async (req, res) => {
 	try {
 		const { riskCategory, investmentAmount } = req.query;
 
@@ -259,9 +315,22 @@ router.get("/api/ai-mf/proposal-recommendations", async (req, res) => {
 				investmentAmount: Number.parseFloat(investmentAmount as string),
 			});
 
+		const audit = faspAiGuardrailService.auditOutbound(
+			`Generated proposal MF allocation for riskCategory=${riskCategory}, amount=${investmentAmount}.`,
+			{
+				userId: (req as any).user?.id || "anonymous",
+				riskProfile: riskCategory as string,
+				inputContext: "GET /api/ai-mf/proposal-recommendations",
+				factorsConsidered: ["Client Risk Category", "Investment Horizon", "Asset Class Split"],
+				modelVersion: "ai-mf-recommender@2.0",
+			},
+		);
+
 		res.json({
 			success: true,
 			recommendations,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			explainability: audit.explainability,
 			metadata: {
 				riskCategory,
 				investmentAmount: Number.parseFloat(investmentAmount as string),
@@ -270,11 +339,12 @@ router.get("/api/ai-mf/proposal-recommendations", async (req, res) => {
 					recommendations.debtFunds.length +
 					recommendations.hybridFunds.length +
 					recommendations.commodityFunds.length,
+				disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 				generatedAt: new Date().toISOString(),
 			},
 		});
 	} catch (error: any) {
-		console.error("Error getting proposal recommendations:", error);
+		logger.error("Error getting proposal recommendations:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to generate proposal recommendations",
@@ -283,7 +353,7 @@ router.get("/api/ai-mf/proposal-recommendations", async (req, res) => {
 });
 
 // Unified AI recommendation endpoint - combines stocks, mutual funds, and bonds
-router.post("/api/ai/unified-recommendations", async (req, res) => {
+router.post("/api/ai/unified-recommendations", requireAuth, async (req, res) => {
 	try {
 		const {
 			riskCategory = "moderate",
@@ -390,9 +460,22 @@ router.post("/api/ai/unified-recommendations", async (req, res) => {
 			},
 		};
 
+		const unifiedAudit = faspAiGuardrailService.auditOutbound(
+			`Generated unified multi-asset allocation for riskCategory=${riskCategory}, investmentAmount=${investmentAmount}, totalFunds=${unifiedRecommendations.summary.totalFunds}.`,
+			{
+				userId: (req as any).user?.id || clientId || "anonymous",
+				riskProfile: riskCategory,
+				inputContext: "POST /api/ai/unified-recommendations",
+				factorsConsidered: ["Client Risk Category", "Multi-Asset Allocation Weights", "Historical Risk-Return Range"],
+				modelVersion: "ai-mf-recommender@2.0",
+			},
+		);
+
 		res.json({
 			success: true,
 			recommendations: unifiedRecommendations,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			explainability: unifiedAudit.explainability,
 			metadata: {
 				riskCategory,
 				investmentAmount,
@@ -402,12 +485,11 @@ router.post("/api/ai/unified-recommendations", async (req, res) => {
 				clientId,
 				generatedAt: new Date().toISOString(),
 				fintekproVersion: "2.0",
-				disclaimer:
-					"These recommendations are based on AI analysis and historical data. Past performance does not guarantee future results. Please consult a financial advisor before investing.",
+				disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 			},
 		});
 	} catch (error: any) {
-		console.error("Error getting unified recommendations:", error);
+		logger.error("Error getting unified recommendations:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to generate unified recommendations",
@@ -433,7 +515,7 @@ router.get("/api/ai-mf/live-data/status", async (req, res) => {
 	}
 });
 
-router.post("/api/ai-mf/live-data/refresh", async (req, res) => {
+router.post("/api/ai-mf/live-data/refresh", requireAdmin, async (req, res) => {
 	try {
 		const success = await liveMFDataService.refreshCache();
 		const stats = liveMFDataService.getCacheStats();
@@ -480,7 +562,7 @@ router.get("/api/ai-mf/live-data/nav/:schemeCode", async (req, res) => {
 	}
 });
 
-router.post("/api/ai-mf/live-data/sync-database", async (req, res) => {
+router.post("/api/ai-mf/live-data/sync-database", requireAdmin, async (req, res) => {
 	try {
 		const { schemeCodes, limit } = req.body;
 		const codesToSync = schemeCodes || undefined;
@@ -498,7 +580,7 @@ router.post("/api/ai-mf/live-data/sync-database", async (req, res) => {
 	}
 });
 
-router.post("/api/ai-mf/live-data/sync-new-funds", async (req, res) => {
+router.post("/api/ai-mf/live-data/sync-new-funds", requireAdmin, async (req, res) => {
 	try {
 		const added = await liveMFDataService.syncNewFundsFromAmfi();
 
@@ -527,7 +609,7 @@ router.get("/api/ai-mf/live-data/enhanced/:schemeCode", async (req, res) => {
 });
 
 // NAV History Sync routes
-router.post("/api/ai-mf/nav-history/sync/:schemeCode", async (req, res) => {
+router.post("/api/ai-mf/nav-history/sync/:schemeCode", requireAdmin, async (req, res) => {
 	try {
 		const { schemeCode } = req.params;
 		const { maxDays } = req.body;
@@ -550,7 +632,7 @@ router.post("/api/ai-mf/nav-history/sync/:schemeCode", async (req, res) => {
 	}
 });
 
-router.post("/api/ai-mf/nav-history/sync-all", async (req, res) => {
+router.post("/api/ai-mf/nav-history/sync-all", requireAdmin, async (req, res) => {
 	try {
 		const { limit } = req.body;
 		const { mfDataSyncService } = await import(
@@ -691,7 +773,7 @@ router.get("/api/ai-mf/exit-load/:schemeCode", async (req, res) => {
 	}
 });
 
-router.post("/api/ai-mf/withdrawal-summary", async (req, res) => {
+router.post("/api/ai-mf/withdrawal-summary", requireAuth, async (req, res) => {
 	try {
 		const {
 			schemeCode,
@@ -811,8 +893,8 @@ router.post(
 
 			const status = AIMFRecommendationService.getOverseasInvestmentStatus();
 
-			console.log(
-				`[Regulatory] Admin ${req.user?.email} updated overseas investment status:`,
+			logger.info(
+				`[Regulatory] Admin ${req.user?.email} updated overseas investment status`,
 				status,
 			);
 
@@ -830,7 +912,7 @@ router.post(
 
 export function registerAIMFRecommendationRoutes(app: any) {
 	app.use(router);
-	console.log(
+	logger.info(
 		"✅ AI MF Recommendation routes registered (with live data support)",
 	);
 }

@@ -39,10 +39,21 @@ const MFA_TTL_MS = 8 * 60 * 60 * 1000;
  */
 const MFA_EXEMPT_PATHS = new Set([
 	"/api/login",
+	"/api/login/verify-otp",
+	"/api/login/verify-pin",
 	"/api/register",
 	"/api/logout",
+	"/api/user",
+	"/api/sessions/check",
+	"/api/sessions/force-logout",
 	"/api/auth/webauthn/authenticate",
 	"/api/auth/webauthn/authenticate/options",
+	"/api/auth/webauthn/authenticate/verify",
+	"/api/auth/webauthn/register",
+	"/api/auth/webauthn/register/options",
+	"/api/auth/webauthn/register/verify",
+	"/api/auth/webauthn/credentials",
+	"/api/mfa/setup-totp",
 	"/api/mfa/verify-totp",
 	"/api/mfa/status",
 	"/api/csrf-token",
@@ -66,13 +77,17 @@ export function requireMFA(
 	// Skip if not authenticated (handled by auth middleware)
 	if (!req.user?.id) return next();
 
-	// Skip exempt paths
-	if (MFA_EXEMPT_PATHS.has(req.path)) return next();
+	// Skip exempt paths (use full path including mount prefix)
+	const fullPath = `${req.baseUrl || ""}${req.path}`.replace(/\/+$/, "") || "/";
+	if (MFA_EXEMPT_PATHS.has(fullPath) || MFA_EXEMPT_PATHS.has(req.path)) {
+		return next();
+	}
 
 	// Get user role(s)
-	const userRoles: string[] = (req.user as any).roles || [
+	const rawRoles: string[] = (req.user as any).roles || [
 		(req.user as any).role || "user",
 	];
+	const userRoles = rawRoles.map((r) => (r === "super_admin" ? "superadmin" : r));
 	const needsMFA = userRoles.some((role) => MFA_REQUIRED_ROLES.has(role));
 
 	if (!needsMFA) return next();

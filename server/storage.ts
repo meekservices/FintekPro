@@ -361,15 +361,11 @@ class CachedPgSessionStore extends PgSessionBase {
 	}
 
 	override get(sid: string, fn: (err: any, session?: any) => void): void {
-		// Tier 1: Check L1 local in-memory cache
 		const cached = this.memCache.get(sid);
 		const now = Date.now();
 
-		if (cached && now - cached.cachedAt < this.CACHE_TTL_MS) {
-			return process.nextTick(() => fn(null, cached.sess));
-		}
-
-		// Tier 2: Check L2 Redis cluster store (across all Cloud Run pods)
+		// When Redis is active across Cloud Run pods, query L2 Redis FIRST so
+		// session invalidations (logout / force-logout) on another pod take effect immediately.
 		if (process.env.REDIS_URL) {
 			import("./utils/redis-client")
 				.then(({ getSharedRedis }) => getSharedRedis())
@@ -377,10 +373,10 @@ class CachedPgSessionStore extends PgSessionBase {
 					if (redis?.isOpen) {
 						return redis.get(`sess:${sid}`);
 					}
-					return null;
+					return undefined;
 				})
 				.then((redisVal) => {
-					if (redisVal) {
+					if (typeof redisVal === "string") {
 						try {
 							const parsed = JSON.parse(redisVal);
 							this.memCache.set(sid, { sess: parsed, cachedAt: now });
@@ -389,15 +385,26 @@ class CachedPgSessionStore extends PgSessionBase {
 							// fall through
 						}
 					}
-					this.getFallbackDb(sid, cached, fn);
+					if (redisVal === null) {
+						// Confirmed absent in Redis; evict stale L1 cache and verify DB
+						this.memCache.delete(sid);
+					}
+					this.getFallbackDb(sid, redisVal === null ? undefined : cached, fn);
 				})
 				.catch(() => {
+					if (cached && now - cached.cachedAt < this.CACHE_TTL_MS) {
+						return fn(null, cached.sess);
+					}
 					this.getFallbackDb(sid, cached, fn);
 				});
 			return;
 		}
 
-		// Tier 3: Check L3 PostgreSQL
+		// Single-pod / Zero-Redis mode: check L1 local in-memory cache then PostgreSQL
+		if (cached && now - cached.cachedAt < this.CACHE_TTL_MS) {
+			return process.nextTick(() => fn(null, cached.sess));
+		}
+
 		this.getFallbackDb(sid, cached, fn);
 	}
 

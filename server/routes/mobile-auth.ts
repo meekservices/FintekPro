@@ -27,10 +27,20 @@ import { logger } from "../logger";
 
 export const mobileAuthRouter = Router();
 
-const JWT_SECRET =
-	process.env.JWT_MOBILE_SECRET ||
-	process.env.SESSION_SECRET ||
-	"fintekpro-mobile-secret";
+function getMobileJwtSecret(): string {
+	const secret =
+		process.env.JWT_MOBILE_SECRET ||
+		process.env.SESSION_SECRET ||
+		(process.env.NODE_ENV !== "production"
+			? "fintekpro-mobile-dev-secret"
+			: undefined);
+	if (!secret) {
+		throw new Error(
+			"JWT_MOBILE_SECRET or SESSION_SECRET must be configured in production.",
+		);
+	}
+	return secret;
+}
 const JWT_EXPIRY = "30d";
 const ISSUER = "fintekpro-mobile";
 
@@ -46,14 +56,16 @@ interface MobileJwtPayload {
 function signMobileToken(
 	payload: Omit<MobileJwtPayload, "iat" | "exp">,
 ): string {
-	return jwt.sign(payload, JWT_SECRET, {
+	return jwt.sign(payload, getMobileJwtSecret(), {
 		expiresIn: JWT_EXPIRY,
 		issuer: ISSUER,
 	});
 }
 
 function verifyMobileToken(token: string): MobileJwtPayload {
-	return jwt.verify(token, JWT_SECRET, { issuer: ISSUER }) as MobileJwtPayload;
+	return jwt.verify(token, getMobileJwtSecret(), {
+		issuer: ISSUER,
+	}) as MobileJwtPayload;
 }
 
 /**
@@ -183,6 +195,7 @@ mobileAuthRouter.post("/token", async (req: Request, res: Response) => {
 				"sub_agent",
 				"partner",
 				"admin",
+				"superadmin",
 				"super_admin",
 			].includes(r),
 		);

@@ -1,5 +1,5 @@
 # Stage 1: Build environment
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -15,7 +15,7 @@ COPY . .
 RUN npm install -g tsx
 
 # Stage 2: Production runtime
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
@@ -27,7 +27,10 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 # Copy all source files (required for tsx to run workers/enrichment-worker.ts)
-COPY . .
+COPY --chown=node:node . .
+RUN chown -R node:node /app
+
+USER node
 
 ENV NODE_ENV=production \
     PORT=8002

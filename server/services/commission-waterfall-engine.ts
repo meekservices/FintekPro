@@ -7,6 +7,7 @@ import {
 	fintekproCaRegistry,
 } from "@shared/schema";
 import { eq, and, sql, desc } from "drizzle-orm";
+import Decimal from "decimal.js";
 import { logger } from "../logger";
 
 export class CommissionWaterfallEngine {
@@ -27,15 +28,6 @@ export class CommissionWaterfallEngine {
 		transactionAmount: number;
 		sellingPartnerId: string;
 	}): Promise<{ success: boolean; ledgerEntries?: any[]; error?: string }> {
-		// Idempotency guard: prevent duplicate ledger + wallet crediting for same transactionId
-		const existingTx = await db
-			.select()
-			.from(partnerCommissionLedger)
-			.where(eq(partnerCommissionLedger.transactionId, data.transactionId));
-		if (existingTx.length > 0) {
-			return { success: true, ledgerEntries: existingTx };
-		}
-
 		// ── CA Marketplace Special Handling ─────────────────────────────────────
 		if (data.productType === "ca_consultation") {
 			return this.processCaMarketplaceCommission(data);
@@ -64,49 +56,54 @@ export class CommissionWaterfallEngine {
 			return { success: false, error: "Could not resolve partner chain" };
 		}
 
-		const totalCommission = data.transactionAmount;
-		const ledgerEntries: any[] = [];
+		const totalCommissionDec = new Decimal(data.transactionAmount || 0);
+		const agentPctDec = new Decimal(rule.agentPct?.toString() || "0");
+		const subPartnerPctDec = new Decimal(rule.subPartnerPct?.toString() || "0");
+		const masterPartnerPctDec = new Decimal(rule.masterPartnerPct?.toString() || "0");
+		const platformPctDec = new Decimal(rule.platformPct?.toString() || "0");
 
-		const agentPct = Number.parseFloat(rule.agentPct?.toString() || "0");
-		const subPartnerPct = Number.parseFloat(
-			rule.subPartnerPct?.toString() || "0",
-		);
-		const masterPartnerPct = Number.parseFloat(
-			rule.masterPartnerPct?.toString() || "0",
-		);
-		const platformPct = Number.parseFloat(rule.platformPct?.toString() || "0");
-
-		// GAP 1 FIX: Dynamic level-to-percentage mapping based on chain position
-		// chain[0] = seller (bottom of chain), chain[last] = root master (top of chain)
-		// Intermediate levels share subPartnerPct equally
 		const chainLength = partnerChain.length;
-		const intermediateCount = Math.max(chainLength - 2, 0); // levels between seller and root
-		const intermediatePctEach =
-			intermediateCount > 0 ? subPartnerPct / intermediateCount : 0;
+		const intermediateCount = Math.max(chainLength - 2, 0);
+		const intermediatePctEachDec =
+			intermediateCount > 0 ? subPartnerPctDec.div(intermediateCount) : new Decimal(0);
 
 		return await db.transaction(async (tx) => {
-			let totalAllocated = 0;
+			// Transactional idempotency check prevents duplicate concurrent ledger writes
+			const existingTx = await tx
+				.select()
+				.from(partnerCommissionLedger)
+				.where(eq(partnerCommissionLedger.transactionId, data.transactionId));
+			if (existingTx.length > 0) {
+				return { success: true, ledgerEntries: existingTx };
+			}
+
+			const ledgerEntries: any[] = [];
+			let totalAllocatedPctDec = new Decimal(0);
 
 			for (let i = 0; i < chainLength; i++) {
 				const partner = partnerChain[i];
-				let pct: number;
+				let pctDec: Decimal;
 				let waterfallLevel: string;
 
 				if (i === 0) {
-					pct = agentPct;
+					pctDec = agentPctDec;
 					waterfallLevel = `L${chainLength}`;
 				} else if (i === chainLength - 1) {
-					pct = masterPartnerPct;
+					pctDec = masterPartnerPctDec;
 					waterfallLevel = "L1";
 				} else {
-					pct = intermediatePctEach;
+					pctDec = intermediatePctEachDec;
 					waterfallLevel = `L${chainLength - i}`;
 				}
 
-				if (pct <= 0) continue;
+				if (pctDec.lte(0)) continue;
 
-				const commissionAmount = Math.round(((totalCommission * pct) / 100) * 100) / 100;
-				totalAllocated += pct;
+				const commissionDec = totalCommissionDec
+					.mul(pctDec)
+					.div(100)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+				const commissionAmount = commissionDec.toNumber();
+				totalAllocatedPctDec = totalAllocatedPctDec.plus(pctDec);
 
 				const kycGated =
 					partner.kyc_status !== "VERIFIED" && partner.kycStatus !== "VERIFIED";
@@ -142,7 +139,10 @@ export class CommissionWaterfallEngine {
 					partner.id,
 				);
 				const tdsAmount = tdsResult.tdsAmount;
-				const netPayout = Math.round((commissionAmount - tdsAmount) * 100) / 100;
+				const netPayoutDec = commissionDec
+					.minus(tdsAmount)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+				const netPayout = netPayoutDec.toNumber();
 
 				const [entry] = await tx
 					.insert(partnerCommissionLedger)
@@ -151,14 +151,14 @@ export class CommissionWaterfallEngine {
 						transactionId: data.transactionId,
 						orderId: data.orderId || null,
 						productType: data.productType,
-						transactionAmount: data.transactionAmount.toString(),
-						commissionAmount: commissionAmount.toFixed(2),
+						transactionAmount: totalCommissionDec.toFixed(2),
+						commissionAmount: commissionDec.toFixed(2),
 						commissionRuleId: rule.id,
 						waterfallLevel,
 						status: kycGated ? "PENDING" : "ELIGIBLE",
 						kycGated,
 						metadata: {
-							pctApplied: pct,
+							pctApplied: pctDec.toNumber(),
 							ruleId: rule.id,
 							chainPosition: i,
 							chainLength,
@@ -181,11 +181,17 @@ export class CommissionWaterfallEngine {
 				}
 			}
 
-			const unallocated = 100 - totalAllocated - platformPct;
-			const platformAmount =
-				(totalCommission * (platformPct + Math.max(unallocated, 0))) / 100;
+			const unallocatedDec = Decimal.max(
+				0,
+				new Decimal(100).minus(totalAllocatedPctDec).minus(platformPctDec),
+			);
+			const effectivePlatformPctDec = platformPctDec.plus(unallocatedDec);
+			const platformAmountDec = totalCommissionDec
+				.mul(effectivePlatformPctDec)
+				.div(100)
+				.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 
-			if (platformAmount > 0) {
+			if (platformAmountDec.gt(0)) {
 				const [platformEntry] = await tx
 					.insert(partnerCommissionLedger)
 					.values({
@@ -193,15 +199,15 @@ export class CommissionWaterfallEngine {
 						transactionId: data.transactionId,
 						orderId: data.orderId || null,
 						productType: data.productType,
-						transactionAmount: data.transactionAmount.toString(),
-						commissionAmount: platformAmount.toFixed(2),
+						transactionAmount: totalCommissionDec.toFixed(2),
+						commissionAmount: platformAmountDec.toFixed(2),
 						commissionRuleId: rule.id,
 						waterfallLevel: "PLATFORM",
 						status: "ELIGIBLE",
 						kycGated: false,
 						metadata: {
-							pctApplied: platformPct + Math.max(unallocated, 0),
-							rollupFromMissingLevels: unallocated > 0,
+							pctApplied: effectivePlatformPctDec.toNumber(),
+							rollupFromMissingLevels: unallocatedDec.gt(0),
 						},
 					})
 					.returning();
@@ -232,33 +238,30 @@ export class CommissionWaterfallEngine {
 		return rows || [];
 	}
 
-	// Credit wallet (supports transaction executor)
+	// Credit wallet atomically using ON CONFLICT DO UPDATE (race-safe across concurrent credits)
 	async creditWallet(partnerId: string, amount: number, executor: any = db): Promise<void> {
-		const existing = await executor
-			.select()
-			.from(partnerWallets)
-			.where(eq(partnerWallets.partnerId, partnerId))
-			.limit(1);
-
-		if (existing.length === 0) {
-			await executor.insert(partnerWallets).values({
+		const amountStr = new Decimal(amount)
+			.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+			.toFixed(2);
+		const now = new Date();
+		await executor
+			.insert(partnerWallets)
+			.values({
 				partnerId,
-				balance: amount.toFixed(2),
-				totalCredited: amount.toFixed(2),
+				balance: amountStr,
+				totalCredited: amountStr,
 				totalDebited: "0.00",
-				lastTransactionAt: new Date(),
+				lastTransactionAt: now,
+			})
+			.onConflictDoUpdate({
+				target: partnerWallets.partnerId,
+				set: {
+					balance: sql`${partnerWallets.balance} + ${amountStr}::decimal`,
+					totalCredited: sql`${partnerWallets.totalCredited} + ${amountStr}::decimal`,
+					lastTransactionAt: now,
+					updatedAt: now,
+				},
 			});
-		} else {
-			await executor
-				.update(partnerWallets)
-				.set({
-					balance: sql`${partnerWallets.balance} + ${amount.toFixed(2)}::decimal`,
-					totalCredited: sql`${partnerWallets.totalCredited} + ${amount.toFixed(2)}::decimal`,
-					lastTransactionAt: new Date(),
-					updatedAt: new Date(),
-				})
-				.where(eq(partnerWallets.partnerId, partnerId));
-		}
 	}
 
 	// Debit wallet atomically (prevents TOCTOU negative balance race)
@@ -487,77 +490,100 @@ export class CommissionWaterfallEngine {
 				referrerPartnerId = referrer?.id || null;
 			}
 
-			const ledgerEntries: any[] = [];
-			const totalAmount = data.transactionAmount;
+			const totalAmountDec = new Decimal(data.transactionAmount || 0);
+			const platformPctDec = new Decimal(platformPct);
+			const referralPctDec = new Decimal(referralPct);
+			const platformAmountDec = totalAmountDec
+				.mul(platformPctDec)
+				.div(100)
+				.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+			const allocatedToReferrerDec =
+				referrerPartnerId && referralPctDec.gt(0)
+					? totalAmountDec
+							.mul(referralPctDec)
+							.div(100)
+							.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+					: new Decimal(0);
+			const caPayoutAmountDec = totalAmountDec
+				.minus(platformAmountDec)
+				.minus(allocatedToReferrerDec)
+				.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+			const caPayoutPct = new Decimal(100)
+				.minus(platformPctDec)
+				.minus(referrerPartnerId ? referralPctDec : 0)
+				.toNumber();
 
-			// 3. Platform Payout
-			const platformAmount = (totalAmount * platformPct) / 100;
-			const [platformEntry] = await db
-				.insert(partnerCommissionLedger)
-				.values({
-					partnerId: "PLATFORM",
-					transactionId: data.transactionId,
-					orderId: data.orderId || null,
-					productType: "ca_consultation",
-					transactionAmount: totalAmount.toString(),
-					commissionAmount: platformAmount.toFixed(2),
-					waterfallLevel: "PLATFORM",
-					status: "ELIGIBLE",
-					metadata: { pctApplied: platformPct, type: "marketplace_fee" },
-				})
-				.returning();
-			ledgerEntries.push(platformEntry);
+			const ledgerEntries = await db.transaction(async (tx) => {
+				const existingTx = await tx
+					.select()
+					.from(partnerCommissionLedger)
+					.where(eq(partnerCommissionLedger.transactionId, data.transactionId));
+				if (existingTx.length > 0) {
+					return existingTx;
+				}
 
-			// 4. Referrer Payout (if exists)
-			let allocatedToReferrer = 0;
-			if (referrerPartnerId && referralPct > 0) {
-				allocatedToReferrer = (totalAmount * referralPct) / 100;
-				const [referrerEntry] = await db
+				const entries: any[] = [];
+
+				const [platformEntry] = await tx
 					.insert(partnerCommissionLedger)
 					.values({
-						partnerId: referrerPartnerId,
+						partnerId: "PLATFORM",
 						transactionId: data.transactionId,
 						orderId: data.orderId || null,
 						productType: "ca_consultation",
-						transactionAmount: totalAmount.toString(),
-						commissionAmount: allocatedToReferrer.toFixed(2),
-						waterfallLevel: "REFERRAL",
+						transactionAmount: totalAmountDec.toFixed(2),
+						commissionAmount: platformAmountDec.toFixed(2),
+						waterfallLevel: "PLATFORM",
 						status: "ELIGIBLE",
-						metadata: { pctApplied: referralPct, type: "referral_bonus" },
+						metadata: { pctApplied: platformPct, type: "marketplace_fee" },
 					})
 					.returning();
-				ledgerEntries.push(referrerEntry);
-				await this.creditWallet(referrerPartnerId, allocatedToReferrer);
-			}
+				entries.push(platformEntry);
 
-			// 5. CA Payout (Remainder)
-			const caPayoutPct =
-				100 - platformPct - (referrerPartnerId ? referralPct : 0);
-			const caPayoutAmount = (totalAmount * caPayoutPct) / 100;
+				if (referrerPartnerId && allocatedToReferrerDec.gt(0)) {
+					const [referrerEntry] = await tx
+						.insert(partnerCommissionLedger)
+						.values({
+							partnerId: referrerPartnerId,
+							transactionId: data.transactionId,
+							orderId: data.orderId || null,
+							productType: "ca_consultation",
+							transactionAmount: totalAmountDec.toFixed(2),
+							commissionAmount: allocatedToReferrerDec.toFixed(2),
+							waterfallLevel: "REFERRAL",
+							status: "ELIGIBLE",
+							metadata: { pctApplied: referralPct, type: "referral_bonus" },
+						})
+						.returning();
+					entries.push(referrerEntry);
+					await this.creditWallet(referrerPartnerId, allocatedToReferrerDec.toNumber(), tx);
+				}
 
-			const [caEntry] = await db
-				.insert(partnerCommissionLedger)
-				.values({
-					partnerId: data.sellingPartnerId,
-					transactionId: data.transactionId,
-					orderId: data.orderId || null,
-					productType: "ca_consultation",
-					transactionAmount: totalAmount.toString(),
-					commissionAmount: caPayoutAmount.toFixed(2),
-					waterfallLevel: "L1",
-					status: "ELIGIBLE",
-					metadata: { pctApplied: caPayoutPct, type: "ca_payout" },
-				})
-				.returning();
-			ledgerEntries.push(caEntry);
+				const [caEntry] = await tx
+					.insert(partnerCommissionLedger)
+					.values({
+						partnerId: data.sellingPartnerId,
+						transactionId: data.transactionId,
+						orderId: data.orderId || null,
+						productType: "ca_consultation",
+						transactionAmount: totalAmountDec.toFixed(2),
+						commissionAmount: caPayoutAmountDec.toFixed(2),
+						waterfallLevel: "L1",
+						status: "ELIGIBLE",
+						metadata: { pctApplied: caPayoutPct, type: "ca_payout" },
+					})
+					.returning();
+				entries.push(caEntry);
 
-			await this.creditWallet(data.sellingPartnerId, caPayoutAmount);
+				await this.creditWallet(data.sellingPartnerId, caPayoutAmountDec.toNumber(), tx);
+				return entries;
+			});
 
 			logger.info("[Commission] CA Marketplace transaction processed", {
 				transactionId: data.transactionId,
-				platformAmount,
-				caPayoutAmount,
-				referrerAmount: allocatedToReferrer,
+				platformAmount: platformAmountDec.toNumber(),
+				caPayoutAmount: caPayoutAmountDec.toNumber(),
+				referrerAmount: allocatedToReferrerDec.toNumber(),
 			});
 
 			return { success: true, ledgerEntries };

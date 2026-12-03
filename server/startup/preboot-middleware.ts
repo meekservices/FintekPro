@@ -79,7 +79,7 @@ export function registerPrebootMiddleware(app: Express) {
 			// Skip health probes from the audit log — they generate high-frequency noise
 			const skipPaths = ["/api/health", "/api/boot-status"];
 			if (skipPaths.includes(req.path)) return;
-			logger.info(JSON.stringify({
+			logger.info("API_REQUEST", {
 				event: "API_REQUEST",
 				method: req.method,
 				path: req.path,
@@ -89,7 +89,7 @@ export function registerPrebootMiddleware(app: Express) {
 				ip: req.ip,
 				request_id: res.locals.requestId,
 				user_agent: req.get("user-agent")?.slice(0, 80),
-			}));
+			});
 		});
 		next();
 	});

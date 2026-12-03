@@ -1,7 +1,10 @@
+import { createMulberry32, hashSeedFromInputs } from "../../utils/deterministic-prng";
+
 export interface MonteCarloConfig {
 	portfolioVolatility: number; // e.g. 0.18 for 18%
 	expectedAnnualReturn: number; // e.g. 0.10 for 10%
 	timeHorizonYears: number;
+	seed?: number;
 }
 
 export interface MonteCarloResult {
@@ -34,6 +37,16 @@ export class MonteCarloSimulator {
 			dt;
 		const diffusion = config.portfolioVolatility * Math.sqrt(dt);
 
+		const seed =
+			typeof config.seed === "number" && Number.isFinite(config.seed)
+				? config.seed
+				: hashSeedFromInputs({
+						v: config.portfolioVolatility,
+						r: config.expectedAnnualReturn,
+						h: config.timeHorizonYears,
+					});
+		const nextUniform = createMulberry32(seed);
+
 		for (let sim = 0; sim < this.NUM_SIMULATIONS; sim++) {
 			let currentValue = 1.0; // Start proxy at $1
 			let localPeak = 1.0;
@@ -41,7 +54,7 @@ export class MonteCarloSimulator {
 
 			for (let day = 0; day < this.TRADING_DAYS_PER_YEAR; day++) {
 				// Standard normal random variable using Box-Muller transform
-				const z = this.generateStandardNormal();
+				const z = this.generateStandardNormal(nextUniform);
 
 				currentValue = currentValue * Math.exp(drift + diffusion * z);
 
@@ -90,11 +103,11 @@ export class MonteCarloSimulator {
 	}
 
 	// Box-Muller transform for standard normal distribution Z-scores
-	private generateStandardNormal(): number {
+	private generateStandardNormal(nextUniform: () => number): number {
 		let u = 0,
 			v = 0;
-		while (u === 0) u = Math.random();
-		while (v === 0) v = Math.random();
+		while (u === 0) u = nextUniform();
+		while (v === 0) v = nextUniform();
 		return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
 	}
 }

@@ -1,13 +1,47 @@
 // @ts-nocheck
+/* eslint-disable no-console */
 import { Router, Request, Response } from "express";
 import { errorTrackingService } from "../services/error-tracking-service";
 import { errorWebhookService } from "../services/error-webhook-service";
 import { errorSpikeDetectionService } from "../services/error-spike-detection-service";
 import { errorDigestService } from "../services/error-digest-service";
 import { errorIngestionSchema } from "../../shared/schema";
+import { requireAdmin } from "../middleware/roleMiddleware";
 import { z } from "zod";
 
 const router = Router();
+
+function isSafeWebhookUrl(rawUrl: string): boolean {
+	try {
+		const parsed = new URL(rawUrl);
+		if (parsed.protocol !== "https:") return false;
+		const host = parsed.hostname.toLowerCase();
+		if (
+			host === "localhost" ||
+			host === "0.0.0.0" ||
+			host === "::1" ||
+			host.startsWith("127.") ||
+			host.startsWith("10.") ||
+			host.startsWith("192.168.") ||
+			host.startsWith("169.254.") ||
+			/^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+			host.endsWith(".internal") ||
+			host.endsWith(".local")
+		) {
+			return false;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+router.use((req, res, next) => {
+	if (req.method === "POST" && (req.path === "/ingest" || req.path === "/feedback")) {
+		return next();
+	}
+	return requireAdmin(req, res, next);
+});
 
 router.post("/ingest", async (req: Request, res: Response) => {
 	try {
@@ -169,6 +203,12 @@ router.post("/webhooks", async (req: Request, res: Response) => {
 				});
 		}
 
+		if (!isSafeWebhookUrl(webhookUrl)) {
+			return res
+				.status(400)
+				.json({ error: "webhookUrl must be a valid public HTTPS URL" });
+		}
+
 		const webhook = await errorWebhookService.createWebhookConfig({
 			name,
 			provider,
@@ -200,6 +240,12 @@ router.patch("/webhooks/:id", async (req: Request, res: Response) => {
 			triggerModules,
 			cooldownMinutes,
 		} = req.body;
+
+		if (webhookUrl && !isSafeWebhookUrl(webhookUrl)) {
+			return res
+				.status(400)
+				.json({ error: "webhookUrl must be a valid public HTTPS URL" });
+		}
 
 		const updated = await errorWebhookService.updateWebhookConfig(
 			req.params.id,

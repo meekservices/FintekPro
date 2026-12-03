@@ -134,16 +134,17 @@ export function subdomainDetection(
 	}
 
 	// Development-only override - NEVER allow in production
-	// Allow override via query params (enabled in production for Cloud Run compatibility)
-	if (req.query.portal) {
-		const portalStr = String(req.query.portal);
-		subdomain = portalStr === "agent" ? "partner" : portalStr;
-	} else if (req.query.admin === "true") {
-		subdomain = "admin";
-	} else if (req.query.ca === "true") {
-		subdomain = "ca";
-	} else if (req.query.partner === "true" || req.query.agent === "true") {
-		subdomain = "partner";
+	if (process.env.NODE_ENV !== "production") {
+		if (req.query.portal) {
+			const portalStr = String(req.query.portal);
+			subdomain = portalStr === "agent" ? "partner" : portalStr;
+		} else if (req.query.admin === "true") {
+			subdomain = "admin";
+		} else if (req.query.ca === "true") {
+			subdomain = "ca";
+		} else if (req.query.partner === "true" || req.query.agent === "true") {
+			subdomain = "partner";
+		}
 	}
 
 	// Set flags on request
@@ -193,7 +194,9 @@ export async function requireAdminPortal(
 	// Third check: User must have admin role
 	const userRoles = req.user.roles || [];
 	const isAdmin =
-		userRoles.includes("admin") || userRoles.includes("super_admin");
+		userRoles.includes("admin") ||
+		userRoles.includes("superadmin") ||
+		userRoles.includes("super_admin");
 
 	if (!isAdmin) {
 		return res.status(403).json({

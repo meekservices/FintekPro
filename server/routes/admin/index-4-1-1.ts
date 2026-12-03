@@ -1,4 +1,5 @@
 // @ts-nocheck
+/* eslint-disable no-console */
 import { Express, Response } from "express";
 import { db } from "../../db";
 import { sql, desc, eq } from "drizzle-orm";
@@ -22,7 +23,7 @@ import { sebiScoresService } from "../../services/sebi-scores-service";
 import { mfReturnsSyncService } from "../../services/mf-returns-sync-service";
 import { requireAdmin } from "../../middleware/roleMiddleware";
 import { digilockerService } from "../../services/digilockerService";
-import { hasRole } from "../../middleware/auth";
+import { hasRole, requireAuth, canAccessTargetUser } from "../../middleware/auth";
 import {
 	insertCkycRecordSchema,
 	insertCkycDocumentSchema,
@@ -759,9 +760,12 @@ System Security Data:`;
 	// ============ CKYC (Central KYC Registry) API ROUTES ============
 
 	// Get CKYC record for a user
-	app.get("/api/ckyc/:userId", async (req, res) => {
+	app.get("/api/ckyc/:userId", requireAuth, async (req, res) => {
 		try {
 			const { userId } = req.params;
+			if (!canAccessTargetUser(req.user, userId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const ckycRecord = await storage.getCkycRecord(userId);
 
 			if (!ckycRecord) {
@@ -776,10 +780,14 @@ System Security Data:`;
 	});
 
 	// Create or update CKYC record
-	app.post("/api/ckyc", async (req, res) => {
+	app.post("/api/ckyc", requireAuth, async (req, res) => {
 		try {
 			const { useDigiLocker, useBSE, panNumber, ...bodyData } = req.body;
-			let dataToSubmit = { ...bodyData };
+			const authUserId = (req.user as any)?.id;
+			if (bodyData.userId && !canAccessTargetUser(req.user, bodyData.userId)) {
+				return res.status(403).json({ error: "Access denied for target user CKYC" });
+			}
+			let dataToSubmit = { ...bodyData, userId: bodyData.userId || authUserId };
 
 			// If DigiLocker auto-population is requested, fetch and merge data
 			if (useDigiLocker && req.user?.id) {
@@ -904,10 +912,13 @@ System Security Data:`;
 	});
 
 	// Upload CKYC document
-	app.post("/api/ckyc/:userId/documents", async (req, res) => {
+	app.post("/api/ckyc/:userId/documents", requireAuth, async (req, res) => {
 		try {
 			const { userId } = req.params;
-			const documentData = insertCkycDocumentSchema.parse(req.body);
+			if (!canAccessTargetUser(req.user, userId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
+			const documentData = insertCkycDocumentSchema.parse({ ...req.body, userId });
 
 			const document = await storage.addCkycDocument(documentData);
 

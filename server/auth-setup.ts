@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
 import { Express, Request, Response, NextFunction } from "express";
+import crypto from "crypto";
 import session from "express-session";
 import passport from "passport";
 import { storage } from "./storage";
@@ -33,6 +34,57 @@ export function isAuthenticated(
 		.json({ error: "Unauthorized", message: "Please log in to continue" });
 }
 
+export function getSessionSecret(): string {
+	const sessionSecret =
+		process.env.SESSION_SECRET ||
+		(!process.env.NODE_ENV || process.env.NODE_ENV !== "production"
+			? process.env.REPL_ID || `fintek-dev-session-${process.env.USER || "local"}`
+			: undefined);
+
+	if (!sessionSecret) {
+		throw new Error("SESSION_SECRET must be configured in production.");
+	}
+	return sessionSecret;
+}
+
+/**
+ * Sign a session ID in express-session/cookie-signature format (`s:<sid>.<hmac>`).
+ */
+export function signSessionId(sid: string): string {
+	const sig = crypto
+		.createHmac("sha256", getSessionSecret())
+		.update(sid)
+		.digest("base64")
+		.replace(/=+$/, "");
+	return `s:${sid}.${sig}`;
+}
+
+/**
+ * Verify a signed session ID (`s:<sid>.<hmac>`) using constant-time comparison.
+ * Returns the raw session ID if valid, or null if unsigned/tampered.
+ */
+export function verifySignedSessionId(signedValue: string): string | null {
+	if (!signedValue || typeof signedValue !== "string") return null;
+	if (!signedValue.startsWith("s:")) return null;
+
+	const withoutPrefix = signedValue.slice(2);
+	const dotIdx = withoutPrefix.lastIndexOf(".");
+	if (dotIdx <= 0) return null;
+
+	const rawSid = withoutPrefix.slice(0, dotIdx);
+	const providedSig = withoutPrefix.slice(dotIdx + 1);
+	if (!rawSid || !providedSig) return null;
+
+	const expectedFull = signSessionId(rawSid);
+	const expectedSig = expectedFull.slice(2 + rawSid.length + 1);
+
+	const providedBuf = Buffer.from(providedSig, "utf8");
+	const expectedBuf = Buffer.from(expectedSig, "utf8");
+	if (providedBuf.length !== expectedBuf.length) return null;
+
+	return crypto.timingSafeEqual(providedBuf, expectedBuf) ? rawSid : null;
+}
+
 export async function setupAuth(app: Express) {
 	// 1. Session Store Configuration
 	// We use the centralized storage.sessionStore instance to ensure pool consistency
@@ -63,15 +115,7 @@ export async function setupAuth(app: Express) {
 		// No domain attribute: cookie is host-only, scoped to exact subdomain.
 	};
 
-	const sessionSecret =
-		process.env.SESSION_SECRET ||
-		(!process.env.NODE_ENV || process.env.NODE_ENV !== "production"
-			? process.env.REPL_ID || `fintek-dev-session-${process.env.USER || "local"}`
-			: undefined);
-
-	if (!sessionSecret) {
-		throw new Error("SESSION_SECRET must be configured in production.");
-	}
+	const sessionSecret = getSessionSecret();
 
 	// 3. Register Session Middleware
 	app.use(
@@ -91,29 +135,24 @@ export async function setupAuth(app: Express) {
 	app.use(passport.initialize());
 	app.use(passport.session());
 
-	// 5. X-Session-ID Fallback Middleware
-	// When cookie-based auth fails (due to CDN proxying, SameSite issues, etc.),
-	// the client can send the raw session ID as an X-Session-ID header.
-	// SECURITY: We validate the session exists in the PostgreSQL store AND has a
-	// valid passport.user before restoring it. The session ID is the same one
-	// signed and stored by express-session, so forgery is prevented (session must
-	// already be in the DB).
+	// 5. X-Session-ID Fallback Middleware (HMAC-verified only; query string params rejected)
 	app.use(async (req: Request, res: Response, next: NextFunction) => {
 		// Skip if already authenticated via cookie
 		if (req.isAuthenticated()) {
 			return next();
 		}
 
-		const headerSessionId = (req.headers["x-session-id"] || req.query.sid || req.query.session_id) as string | undefined;
+		const headerSessionId = req.headers["x-session-id"] as string | undefined;
 		if (!headerSessionId) {
 			return next();
 		}
 
 		try {
-			// Strip the "s:" prefix if present (express-session signed format)
-			const rawSid = headerSessionId.startsWith("s:")
-				? headerSessionId.slice(2).split(".")[0]
-				: headerSessionId;
+			const rawSid = verifySignedSessionId(headerSessionId);
+			if (!rawSid) {
+				console.warn("[X-SESSION-ID] Rejected unsigned or invalid X-Session-ID header");
+				return next();
+			}
 
 			// Get the session directly from the PostgreSQL store
 			(sessionStore as any).get(rawSid, async (err: any, sessionData: any) => {
@@ -144,9 +183,6 @@ export async function setupAuth(app: Express) {
 					Object.assign(req.session, sessionData);
 				}
 
-				console.log(
-					`[X-SESSION-ID] Restored session for user ${user.id} via header (cookie bypass)`,
-				);
 				next();
 			});
 		} catch (e) {
@@ -195,26 +231,24 @@ export async function setupAuth(app: Express) {
 
 	console.log("✅ [AUTH_SETUP] Session and Passport middleware initialized!");
 
-	// 8. Session Debug Endpoint — safe to expose, returns non-sensitive info
+	// 8. Session Debug Endpoint — disabled in production, authenticated-only in non-prod
 	app.get("/api/session-debug", (req: Request, res: Response) => {
+		if (process.env.NODE_ENV === "production") {
+			return res.status(404).json({ error: "Not found" });
+		}
+		if (!req.isAuthenticated() || !req.user) {
+			return res.status(401).json({ error: "Unauthorized" });
+		}
 		const hasSession = !!req.session;
-		const sessionID = req.sessionID || null;
-		const passportUser = (req.session as any)?.passport?.user || null;
 		const portalType = (req.session as any)?.portalType || null;
 		const isAuth = req.isAuthenticated();
 		const userId = (req as any).user?.id || null;
-		const cookieHeader = req.headers.cookie || "(no cookie sent)";
+		const cookieHeader = req.headers.cookie || "";
 		const hasFintekCookie = cookieHeader.includes("fintekpro.sid");
 		const hasSessionHeader = !!req.headers["x-session-id"];
 
-		console.log(
-			`[SESSION_DEBUG] sid=${sessionID} | passport.user=${passportUser} | isAuth=${isAuth} | portal=${portalType} | cookie=${hasFintekCookie} | header=${hasSessionHeader}`,
-		);
-
 		res.json({
 			hasSession,
-			sessionID,
-			passportUser,
 			portalType,
 			isAuthenticated: isAuth,
 			userId,

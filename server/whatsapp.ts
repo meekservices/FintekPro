@@ -562,7 +562,9 @@ export class WhatsAppService {
 		}
 
 		if (!this.isReady) {
-			console.log(`📱 WhatsApp OTP for ${mobile}: ${otp} (WhatsApp not ready)`);
+			console.log(
+				`📱 WhatsApp OTP skipped for ***${mobile.slice(-4)} (WhatsApp client not ready)`,
+			);
 			return false;
 		}
 

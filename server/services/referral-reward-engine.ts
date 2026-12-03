@@ -11,6 +11,8 @@
 import { db } from "../db";
 import { userReferrals, partnerWallets } from "@shared/schema";
 import { eq, and, sql } from "drizzle-orm";
+import { commissionWaterfallEngine } from "./commission-waterfall-engine";
+import { logger } from "../logger";
 
 const DEFAULT_KYC_REWARD = 100; // ₹100 flat on KYC completion
 const DEFAULT_FIRST_INVESTMENT_REWARD = 250; // ₹250 flat on first investment
@@ -33,45 +35,50 @@ export class ReferralRewardEngine {
 		refereeId: string,
 	): Promise<{ credited: boolean; amount?: number; error?: string }> {
 		try {
-			const [referral] = await db
-				.select()
-				.from(userReferrals)
-				.where(
-					and(
-						eq(userReferrals.refereeId, refereeId),
-						eq(userReferrals.status, "registered"),
-					),
-				)
-				.limit(1);
+			const result = await db.transaction(async (tx) => {
+				const [referral] = await tx
+					.select()
+					.from(userReferrals)
+					.where(
+						and(
+							eq(userReferrals.refereeId, refereeId),
+							eq(userReferrals.status, "registered"),
+						),
+					)
+					.for("update")
+					.limit(1);
 
-			if (!referral) return { credited: false };
+				if (!referral) return { credited: false };
 
-			const rewardAmount =
-				Number.parseFloat(referral.referrerRewardAmount?.toString() || "0") ||
-				DEFAULT_KYC_REWARD;
+				const rewardAmount =
+					Number.parseFloat(referral.referrerRewardAmount?.toString() || "0") ||
+					DEFAULT_KYC_REWARD;
 
-			await db
-				.update(userReferrals)
-				.set({
-					status: "kyc_complete",
-					kycCompletedAt: new Date(),
-					referrerRewardAmount: rewardAmount.toFixed(2),
-				})
-				.where(eq(userReferrals.id, referral.id));
+				await tx
+					.update(userReferrals)
+					.set({
+						status: "kyc_complete",
+						kycCompletedAt: new Date(),
+						referrerRewardAmount: rewardAmount.toFixed(2),
+					})
+					.where(eq(userReferrals.id, referral.id));
 
-			await this.creditReferrerWallet(
-				referral.referrerId,
-				rewardAmount,
-				"kyc_complete",
-				referral.id,
-			);
+				await commissionWaterfallEngine.creditWallet(
+					referral.referrerId,
+					rewardAmount,
+					tx,
+				);
+				return { credited: true, amount: rewardAmount, referrerId: referral.referrerId };
+			});
 
-			console.log(
-				`[ReferralReward] KYC reward ₹${rewardAmount} credited to referrer ${referral.referrerId} for referee ${refereeId}`,
-			);
-			return { credited: true, amount: rewardAmount };
+			if (result.credited) {
+				logger.info(
+					`[ReferralReward] KYC reward ₹${result.amount} credited to referrer ${result.referrerId} for referee ${refereeId}`,
+				);
+			}
+			return { credited: result.credited, amount: result.amount };
 		} catch (error) {
-			console.error("[ReferralReward] processKycComplete error:", error);
+			logger.error("[ReferralReward] processKycComplete error:", error);
 			return { credited: false, error: String(error) };
 		}
 	}
@@ -84,46 +91,51 @@ export class ReferralRewardEngine {
 		refereeId: string,
 	): Promise<{ credited: boolean; amount?: number; error?: string }> {
 		try {
-			const [referral] = await db
-				.select()
-				.from(userReferrals)
-				.where(
-					and(
-						eq(userReferrals.refereeId, refereeId),
-						eq(userReferrals.status, "kyc_complete"),
-					),
-				)
-				.limit(1);
+			const result = await db.transaction(async (tx) => {
+				const [referral] = await tx
+					.select()
+					.from(userReferrals)
+					.where(
+						and(
+							eq(userReferrals.refereeId, refereeId),
+							eq(userReferrals.status, "kyc_complete"),
+						),
+					)
+					.for("update")
+					.limit(1);
 
-			if (!referral) return { credited: false };
+				if (!referral) return { credited: false };
 
-			const rewardAmount =
-				Number.parseFloat(referral.refereeRewardAmount?.toString() || "0") ||
-				DEFAULT_FIRST_INVESTMENT_REWARD;
+				const rewardAmount =
+					Number.parseFloat(referral.refereeRewardAmount?.toString() || "0") ||
+					DEFAULT_FIRST_INVESTMENT_REWARD;
 
-			await db
-				.update(userReferrals)
-				.set({
-					status: "rewarded",
-					firstInvestmentAt: new Date(),
-					referrerRewardPaidAt: new Date(),
-					refereeRewardAmount: rewardAmount.toFixed(2),
-				})
-				.where(eq(userReferrals.id, referral.id));
+				await tx
+					.update(userReferrals)
+					.set({
+						status: "rewarded",
+						firstInvestmentAt: new Date(),
+						referrerRewardPaidAt: new Date(),
+						refereeRewardAmount: rewardAmount.toFixed(2),
+					})
+					.where(eq(userReferrals.id, referral.id));
 
-			await this.creditReferrerWallet(
-				referral.referrerId,
-				rewardAmount,
-				"first_investment",
-				referral.id,
-			);
+				await commissionWaterfallEngine.creditWallet(
+					referral.referrerId,
+					rewardAmount,
+					tx,
+				);
+				return { credited: true, amount: rewardAmount, referrerId: referral.referrerId };
+			});
 
-			console.log(
-				`[ReferralReward] First-investment reward ₹${rewardAmount} credited to referrer ${referral.referrerId}`,
-			);
-			return { credited: true, amount: rewardAmount };
+			if (result.credited) {
+				logger.info(
+					`[ReferralReward] First-investment reward ₹${result.amount} credited to referrer ${result.referrerId}`,
+				);
+			}
+			return { credited: result.credited, amount: result.amount };
 		} catch (error) {
-			console.error("[ReferralReward] processFirstInvestment error:", error);
+			logger.error("[ReferralReward] processFirstInvestment error:", error);
 			return { credited: false, error: String(error) };
 		}
 	}
@@ -165,7 +177,7 @@ export class ReferralRewardEngine {
 					.where(eq(partnerWallets.partnerId, referrerId));
 			}
 		} catch (error) {
-			console.error(
+			logger.error(
 				`[ReferralReward] Failed to credit wallet for referrer ${referrerId}:`,
 				error,
 			);

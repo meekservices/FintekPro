@@ -7,6 +7,8 @@ import {
 	partnerAuditLogs,
 } from "@shared/schema";
 import { eq, and, sql, desc } from "drizzle-orm";
+import Decimal from "decimal.js";
+import { logger } from "../logger";
 
 export class CommissionDisputeService {
 	private static instance: CommissionDisputeService;
@@ -178,44 +180,52 @@ export class CommissionDisputeService {
 				const results: any[] = [];
 
 				for (const entry of toReverse) {
-					const amount = Number.parseFloat(entry.amount?.toString() || "0");
+					const amountDec = new Decimal(entry.amount?.toString() || "0").toDecimalPlaces(
+						2,
+						Decimal.ROUND_HALF_EVEN,
+					);
+					const amount = amountDec.toNumber();
 
 					const wallet = await tx
 						.select()
 						.from(partnerWallets)
 						.where(eq(partnerWallets.partnerId, data.partnerId))
+						.for("update")
 						.limit(1);
 
-					const walletBalance =
+					const walletBalanceDec =
 						wallet.length > 0
-							? Number.parseFloat(wallet[0].balance?.toString() || "0")
-							: 0;
+							? new Decimal(wallet[0].balance?.toString() || "0")
+							: new Decimal(0);
 					let walletDebited = false;
 					let negativeCarry = 0;
 
-					if (walletBalance >= amount) {
+					if (walletBalanceDec.gte(amountDec)) {
 						await tx
 							.update(partnerWallets)
 							.set({
-								balance: sql`${partnerWallets.balance} - ${amount.toFixed(2)}::decimal`,
-								totalDebited: sql`${partnerWallets.totalDebited} + ${amount.toFixed(2)}::decimal`,
+								balance: sql`${partnerWallets.balance} - ${amountDec.toFixed(2)}::decimal`,
+								totalDebited: sql`${partnerWallets.totalDebited} + ${amountDec.toFixed(2)}::decimal`,
 								lastTransactionAt: new Date(),
 								updatedAt: new Date(),
 							})
 							.where(eq(partnerWallets.partnerId, data.partnerId));
 						walletDebited = true;
-					} else if (walletBalance > 0) {
+					} else if (walletBalanceDec.gt(0)) {
 						await tx
 							.update(partnerWallets)
 							.set({
 								balance: sql`0.00`,
-								totalDebited: sql`${partnerWallets.totalDebited} + ${walletBalance.toFixed(2)}::decimal`,
+								totalDebited: sql`${partnerWallets.totalDebited} + ${walletBalanceDec.toFixed(2)}::decimal`,
 								lastTransactionAt: new Date(),
 								updatedAt: new Date(),
 							})
 							.where(eq(partnerWallets.partnerId, data.partnerId));
 						walletDebited = true;
-						negativeCarry = amount - walletBalance;
+						negativeCarry = amountDec
+							.minus(walletBalanceDec)
+							.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+							.toNumber();
 					} else {
 						negativeCarry = amount;
 					}
@@ -258,7 +268,7 @@ export class CommissionDisputeService {
 
 			return { success: true, reversals };
 		} catch (e: any) {
-			console.error("Reversal processing error:", e);
+			logger.error("Reversal processing error:", e);
 			return { success: false, error: "Failed to process reversal" };
 		}
 	}

@@ -115,17 +115,23 @@ router.get(
 			const offset = (page - 1) * limit;
 			const resolvedFilter = req.query.resolved === "true";
 			const severityParam = (req.query.severity as string) ?? "CRITICAL,HIGH";
-			const severities = severityParam.split(",").map((s) => s.trim());
+			const severities = severityParam
+				.split(",")
+				.map((s) => s.trim())
+				.filter(Boolean);
 			const clientIdParam = req.query.clientId as string | undefined;
 			const typeParam = req.query.type as string | undefined;
 
-			const severityList = severities.map((s) => `'${s}'`).join(",");
+			const severityList =
+				severities.length > 0
+					? sql.join(severities.map((s) => sql`${s}`), sql`, `)
+					: sql`'CRITICAL', 'HIGH'`;
 
 			const rows = await db.execute(sql`
       SELECT d.*, u.email, u.name
       FROM portfolio_holding_discrepancies d
       LEFT JOIN users u ON u.id = d.client_id
-      WHERE d.severity = ANY(ARRAY[${sql.raw(severityList)}]::text[])
+      WHERE d.severity = ANY(ARRAY[${severityList}]::text[])
         AND d.resolved = ${resolvedFilter}
         ${clientIdParam ? sql`AND d.client_id = ${clientIdParam}` : sql``}
         ${typeParam ? sql`AND d.discrepancy_type = ${typeParam}` : sql``}
@@ -138,7 +144,7 @@ router.get(
 			const countResult = await db.execute(sql`
       SELECT COUNT(*)::int AS total
       FROM portfolio_holding_discrepancies d
-      WHERE d.severity = ANY(ARRAY[${sql.raw(severityList)}]::text[])
+      WHERE d.severity = ANY(ARRAY[${severityList}]::text[])
         AND d.resolved = ${resolvedFilter}
         ${clientIdParam ? sql`AND d.client_id = ${clientIdParam}` : sql``}
         ${typeParam ? sql`AND d.discrepancy_type = ${typeParam}` : sql``}

@@ -2,6 +2,8 @@
 import { Router } from "express";
 import { webauthnService } from "../services/webauthn-service";
 import { authEventBus, type RiskLevel } from "../services/auth-event-bus";
+import { markMFAVerified } from "../middleware/mfa-enforcement";
+import { logger } from "../logger";
 
 const router = Router();
 
@@ -50,7 +52,7 @@ router.post("/register/options", requireAuth, async (req, res) => {
 
 		res.json(options);
 	} catch (err: any) {
-		console.error("[WebAuthn] Registration options error:", err);
+		logger.error("[WebAuthn] Registration options error:", err);
 		res
 			.status(500)
 			.json({
@@ -93,7 +95,7 @@ router.post("/register/verify", requireAuth, async (req, res) => {
 			deviceType: credential.deviceType,
 		});
 	} catch (err: any) {
-		console.error("[WebAuthn] Registration verify error:", err);
+		logger.error("[WebAuthn] Registration verify error:", err);
 		res
 			.status(400)
 			.json({ error: err.message || "Registration verification failed" });
@@ -114,7 +116,7 @@ router.post("/authenticate/options", requireAuth, async (req, res) => {
 		const options = await webauthnService.getAuthenticationOptions(userId);
 		res.json(options);
 	} catch (err: any) {
-		console.error("[WebAuthn] Auth options error:", err);
+		logger.error("[WebAuthn] Auth options error:", err);
 		res
 			.status(400)
 			.json({
@@ -143,6 +145,7 @@ router.post("/authenticate/verify", requireAuth, async (req, res) => {
 		);
 
 		(req.session as any).biometricVerifiedAt = new Date().toISOString();
+		markMFAVerified(req);
 		req.session!.save(() => {});
 
 		authEventBus.emit("AUTH_SUCCESS", {
@@ -183,7 +186,7 @@ router.post("/authenticate/verify", requireAuth, async (req, res) => {
 					: null,
 		});
 	} catch (err: any) {
-		console.error("[WebAuthn] Auth verify error:", err);
+		logger.error("[WebAuthn] Auth verify error:", err);
 		res
 			.status(400)
 			.json({ error: err.message || "Authentication verification failed" });

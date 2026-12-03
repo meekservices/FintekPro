@@ -5,6 +5,7 @@ export const FEE_CALCULATOR_ENGINE_VERSION = "2.0.0-SEBI-MASTER-CIRCULAR-2026";
 import { db } from "../db";
 import { platformFeeConfig, type PlatformFeeConfig } from "@shared/schema";
 import { eq, and, isNull, lte, or, gte } from "drizzle-orm";
+import Decimal from "decimal.js";
 
 /**
  * SEBI Master Circular for Investment Advisers (effective Feb 6, 2026)
@@ -79,6 +80,11 @@ export interface FeeBreakdown {
 	/** GCR Financial Logic Integrity */
 	engine_version: string;
 	calculation_timestamp: string;
+	explainability?: {
+		inputs_used: Record<string, unknown>;
+		formula_applied: string;
+		intermediate_steps: string[];
+	};
 }
 
 class FeeCalculatorService {
@@ -509,47 +515,63 @@ class FeeCalculatorService {
 			valueAdded: 0,
 		};
 
-		let totalFees = 0;
-		let totalGst = 0;
-		let totalWaivers = 0;
+		let totalFeesDec = new Decimal(0);
+		let totalGstDec = new Decimal(0);
+		let totalWaiversDec = new Decimal(0);
 
 		for (const fee of calculatedFees) {
-			totalFees += fee.baseAmount;
-			totalGst += fee.gstAmount;
-			totalWaivers += fee.waiverAmount;
+			totalFeesDec = totalFeesDec.plus(fee.baseAmount);
+			totalGstDec = totalGstDec.plus(fee.gstAmount);
+			totalWaiversDec = totalWaiversDec.plus(fee.waiverAmount);
 
 			switch (fee.category) {
 				case "regulatory":
-					breakdown.regulatory += fee.totalAmount;
+					breakdown.regulatory = new Decimal(breakdown.regulatory).plus(fee.totalAmount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 					break;
 				case "platform":
-					breakdown.platform += fee.totalAmount;
+					breakdown.platform = new Decimal(breakdown.platform).plus(fee.totalAmount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 					break;
 				case "advisory":
-					breakdown.advisory += fee.totalAmount;
+					breakdown.advisory = new Decimal(breakdown.advisory).plus(fee.totalAmount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 					break;
 				case "document":
-					breakdown.document += fee.totalAmount;
+					breakdown.document = new Decimal(breakdown.document).plus(fee.totalAmount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 					break;
 				case "convenience":
-					breakdown.convenience += fee.totalAmount;
+					breakdown.convenience = new Decimal(breakdown.convenience).plus(fee.totalAmount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 					break;
 				case "value_added":
-					breakdown.valueAdded += fee.totalAmount;
+					breakdown.valueAdded = new Decimal(breakdown.valueAdded).plus(fee.totalAmount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 					break;
 			}
 		}
+
+		const totalFees = totalFeesDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+		const totalGst = totalGstDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+		const totalWaivers = totalWaiversDec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+		const grandTotal = totalFeesDec.plus(totalGstDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 
 		return {
 			transactionAmount: totalAmount,
 			productType: productTypes.length === 1 ? productTypes[0] : "mixed",
 			investorTier,
 			fees: calculatedFees,
-			totalFees: Math.round(totalFees * 100) / 100,
-			totalGst: Math.round(totalGst * 100) / 100,
-			totalWaivers: Math.round(totalWaivers * 100) / 100,
-			grandTotal: Math.round((totalFees + totalGst) * 100) / 100,
+			totalFees,
+			totalGst,
+			totalWaivers,
+			grandTotal,
 			breakdown,
+			engine_version: FEE_CALCULATOR_ENGINE_VERSION,
+			calculation_timestamp: new Date().toISOString(),
+			explainability: {
+				inputs_used: { totalAmount, productTypes, investorTier, feeCount: calculatedFees.length },
+				formula_applied: "SEBI Master Circular 2026 / Statutory Fee Schedule + 18% GST on taxable fee lines",
+				intermediate_steps: [
+					`Aggregated ${calculatedFees.length} fee components across [${productTypes.join(", ")}]`,
+					`Base Fees = ${totalFees}, GST = ${totalGst}, Waivers = ${totalWaivers}`,
+					`Grand Total = Base Fees + GST = ${grandTotal}`,
+				],
+			},
 		};
 	}
 

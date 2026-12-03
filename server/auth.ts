@@ -5,9 +5,10 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { Express, Response } from "express";
 import session from "express-session";
-import { createHash, scrypt, randomBytes, timingSafeEqual } from "crypto";
+import { createHash, scrypt, randomBytes, randomInt, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { storage } from "./storage";
+import { signSessionId } from "./auth-setup";
 import { User as UserType, userTrustedDevices, users } from "@shared/schema";
 import { STATUTORY_ROLES } from "@shared/roles";
 import { db } from "./db";
@@ -109,7 +110,7 @@ function normalizeIdentifier(identifier: string): string {
 }
 
 function generateOtp(): string {
-	return Math.floor(100000 + Math.random() * 900000).toString();
+	return randomInt(100000, 1000000).toString();
 }
 
 function isProductionRuntime(): boolean {
@@ -130,14 +131,13 @@ function isTesterAccount(
 function canUseFixedTesterOtp(
 	user: Pick<UserType, "userId" | "email" | "roles">,
 ): boolean {
-	return (
-		(process.env.ALLOW_TESTER_BYPASS === "true" || !isProductionRuntime()) &&
-		isTesterAccount(user)
-	);
+	if (isProductionRuntime()) return false;
+	return isTesterAccount(user);
 }
 
 function getTargetPortal(req: any): string {
-	return (req.query.portal ||
+	const queryPortal = !isProductionRuntime() ? req.query.portal : undefined;
+	return (queryPortal ||
 		req.headers["x-portal-context"] ||
 		req.session?.targetPortal ||
 		req.subdomain ||
@@ -150,8 +150,8 @@ function canAccessPortal(
 ): boolean {
 	const userRoles = user.roles || [];
 
-	// Tester role has universal access to all portals (QA/dev use only)
-	if (userRoles.includes("tester")) return true;
+	// Tester role universal access is strictly restricted to non-production runtimes
+	if (!isProductionRuntime() && userRoles.includes("tester")) return true;
 
 	// NOTE: The canonical role name in shared/roles.ts is "superadmin" (no underscore).
 	// Both variants are checked here for backward compatibility.
@@ -502,7 +502,7 @@ export function registerAuthRoutes(app: Express) {
 							otpDelivered = true;
 							deliveryChannel = "TEST_BYPASS";
 							console.log(
-								`🧪 Skipping OTP delivery for test account - use OTP: ${otp}`,
+								`🧪 Skipping OTP delivery for non-prod test account user=${user.id}`,
 							);
 						} else {
 							const channelOrder = await getOtpChannelOrder(user.id);
@@ -605,8 +605,8 @@ export function registerAuthRoutes(app: Express) {
 
 	app.post("/api/register", async (req, res) => {
 		try {
-			const { fullName, email, mobile, password, portalType, username } =
-				req.body;
+			const { fullName, email, mobile, password, username, firstName: rawFirst, middleName, lastName: rawLast, panNumber, dateOfBirth } =
+				req.body || {};
 
 			// Check for duplicate by username (legacy) or email
 			const lookupKey = username || email;
@@ -621,31 +621,39 @@ export function registerAuthRoutes(app: Express) {
 			const userId = await generateUniqueUserId(email);
 
 			// Split fullName into firstName / lastName
-			let firstName: string | undefined;
-			let lastName: string | undefined;
-			if (fullName) {
+			let firstName: string | undefined = typeof rawFirst === "string" ? rawFirst.trim() : undefined;
+			let lastName: string | undefined = typeof rawLast === "string" ? rawLast.trim() : undefined;
+			if (typeof fullName === "string" && fullName.trim()) {
 				const parts = fullName.trim().split(/\s+/);
 				firstName = parts[0];
 				lastName = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
 			}
 
-			const hashedPassword = password
+			const hashedPassword = typeof password === "string" && password.length > 0
 				? await hashPassword(password)
 				: undefined;
 
+			// Strict allowlist: never spread req.body or accept roles / verification flags from client
 			const user = await storage.createUser({
-				...req.body,
 				userId,
+				...(typeof email === "string" && email.trim() ? { email: email.trim().toLowerCase() } : {}),
+				...(typeof mobile === "string" && mobile.trim() ? { mobile: mobile.trim() } : {}),
+				...(typeof username === "string" && username.trim() ? { username: username.trim() } : {}),
 				...(firstName !== undefined && { firstName }),
+				...(typeof middleName === "string" && middleName.trim() ? { middleName: middleName.trim() } : {}),
 				...(lastName !== undefined && { lastName }),
-				...(hashedPassword !== undefined && { password: hashedPassword }),
-				roles: req.body.roles || ["client"],
-				source: "api",
+				...(typeof panNumber === "string" && panNumber.trim() ? { panNumber: panNumber.trim().toUpperCase() } : {}),
+				...(typeof dateOfBirth === "string" && dateOfBirth.trim() ? { dateOfBirth: dateOfBirth.trim() } : {}),
+				password: hashedPassword || (await hashPassword(randomBytes(24).toString("hex"))),
+				roles: ["client"],
+				isEmailVerified: false,
+				isMobileVerified: false,
 			});
 
 			req.login(user, (err) => {
 				if (err) return res.status(500).send(err);
-				res.status(201).json(user);
+				const { password: _pw, loginPin: _pin, ...safeUser } = user as any;
+				res.status(201).json(safeUser);
 			});
 		} catch (err) {
 			console.error("[/api/register] Error:", err);
@@ -706,7 +714,7 @@ export function registerAuthRoutes(app: Express) {
 			if (fixedTesterOtpEnabled) {
 				sent = true;
 				console.log(
-					`🧪 Test account detected - skipping OTP delivery, use fixed OTP: ${otp}`,
+					`🧪 Non-prod test account detected — skipping OTP delivery for user=${user.id}`,
 				);
 			} else {
 				if (otpType === "email") {
@@ -756,7 +764,7 @@ export function registerAuthRoutes(app: Express) {
 			const { identifier, otp } = req.body;
 			const normalizedIdentifier = normalizeIdentifier(identifier);
 			console.log(
-				`[VERIFY_OTP] Request: identifier=${identifier} (normalized=${normalizedIdentifier}), otp=${otp}`,
+				`[VERIFY_OTP] Request for user identifier=${normalizedIdentifier ? `***${normalizedIdentifier.slice(-4)}` : "missing"}`,
 			);
 
 			if (!identifier || !otp) {
@@ -936,10 +944,9 @@ export function registerAuthRoutes(app: Express) {
 						sameSite: "none" as const,
 						path: "/",
 					};
-					const sessionId = `s:${(req as any).sessionID}.${(req as any).session?.cookie}`;
 					// Use express-session's built-in cookie setter by touching session
 					(req.session as any).touch?.();
-					console.log(`[VERIFY_OTP] Session ID after login: ${req.sessionID}`);
+					console.log(`[VERIFY_OTP] Login session established for user ${updatedUser.id}`);
 
 					// Capture the PIN device token returned by trustCurrentPinDevice.
 					// It will be embedded in the response body so the client can store it
@@ -988,7 +995,7 @@ export function registerAuthRoutes(app: Express) {
 							// SESSION ID FALLBACK: Include the signed session ID in the response body.
 							// The client stores this in sessionStorage and sends it as X-Session-ID header
 							// on all subsequent requests. This bypasses cookie/CDN issues entirely.
-							sessionId: req.sessionID ? `s:${req.sessionID}` : undefined,
+							sessionId: req.sessionID ? signSessionId(req.sessionID) : undefined,
 							// PIN DEVICE TOKEN FALLBACK: Sent in body because Chrome 3PCD may block
 							// the fintekpro_pin_device cookie. Client stores in localStorage and sends
 							// as X-Pin-Device-Token header so isTrustedPinDevice() can still verify.
@@ -1381,7 +1388,7 @@ export function registerAuthRoutes(app: Express) {
 							loginCount: user.loginCount,
 							isPinSet: user.isPinSet,
 							// SESSION ID FALLBACK: Include signed session ID for X-Session-ID header fallback
-							sessionId: req.sessionID ? `s:${req.sessionID}` : undefined,
+							sessionId: req.sessionID ? signSessionId(req.sessionID) : undefined,
 						},
 						"Login successful",
 					);
@@ -1523,30 +1530,52 @@ export function registerAuthRoutes(app: Express) {
 		}
 	});
 
-	// Force logout all sessions for a user
+	// Force logout all sessions for a user (requires active matching/admin session OR valid password proof)
 	app.post("/api/sessions/force-logout", async (req, res) => {
 		try {
-			const { identifier } = req.body;
+			const { identifier, password } = req.body || {};
 
-			if (!identifier) {
+			if (!identifier && !(req.isAuthenticated() && req.user)) {
 				return apiResponse.badRequest(res, "Identifier is required");
 			}
 
-			// Find user by identifier
-			let user;
-			if (identifier.includes("@")) {
-				user = await storage.getUserByEmail(identifier);
-			} else if (identifier.startsWith("FTP")) {
-				user = await storage.getUserByUserId(identifier);
-			} else {
-				user = await storage.getUserByMobile(identifier);
+			// Find user by identifier (or fall back to currently authenticated user)
+			let user: UserType | undefined;
+			if (identifier) {
+				if (identifier.includes("@")) {
+					user = await storage.getUserByEmail(identifier);
+				} else if (identifier.startsWith("FTP")) {
+					user = await storage.getUserByUserId(identifier);
+				} else {
+					user = await storage.getUserByMobile(identifier);
+				}
+			} else if (req.user?.id) {
+				user = await storage.getUser(req.user.id);
 			}
 
 			if (!user) {
-				return apiResponse.success(
+				return apiResponse.unauthorized(res, "Invalid credentials");
+			}
+
+			const authUser = req.isAuthenticated() ? (req.user as UserType) : undefined;
+			const isSelf = authUser && authUser.id === user.id;
+			const isAdmin =
+				authUser &&
+				(authUser.roles || []).some((r) =>
+					["admin", "superadmin", "super_admin"].includes(r),
+				);
+
+			let passwordVerified = false;
+			if (!isSelf && !isAdmin) {
+				if (typeof password === "string" && password.length > 0 && user.password) {
+					passwordVerified = await comparePasswords(password, user.password);
+				}
+			}
+
+			if (!isSelf && !isAdmin && !passwordVerified) {
+				return apiResponse.unauthorized(
 					res,
-					{ destroyedSessions: 0 },
-					"All sessions terminated",
+					"Authentication or valid password proof is required to terminate sessions",
 				);
 			}
 
@@ -1554,16 +1583,31 @@ export function registerAuthRoutes(app: Express) {
 				`[Force Logout] Terminating all sessions for user ID: ${user.id}`,
 			);
 
-			// Delete all sessions for this user
+			// Delete all sessions for this user in PostgreSQL and Redis
 			const result = await db.execute(sql`
         DELETE FROM sessions
         WHERE sess->'passport'->>'user' = ${user.id}
+        RETURNING sid
       `);
+			const deletedRows = ((result as any).rows ?? []) as Array<{ sid: string }>;
+			if (process.env.REDIS_URL && deletedRows.length > 0) {
+				try {
+					const { getSharedRedis } = await import("./utils/redis-client");
+					const redis = await getSharedRedis();
+					if (redis?.isOpen) {
+						await Promise.all(
+							deletedRows.map((row) => redis.del(`sess:${row.sid}`)),
+						);
+					}
+				} catch {
+					/* best-effort Redis eviction */
+				}
+			}
 
 			return apiResponse.success(
 				res,
 				{
-					destroyedSessions: (result as any).rowCount || 0,
+					destroyedSessions: (result as any).rowCount || deletedRows.length || 0,
 				},
 				"All sessions terminated successfully",
 			);
@@ -1736,11 +1780,16 @@ export function registerAuthRoutes(app: Express) {
 
 			// Check if user has agent/admin role
 			const userRoles = req.user.roles || [];
-			if (
-				!userRoles.includes("agent") &&
-				!userRoles.includes("admin") &&
-				!userRoles.includes("super_admin")
-			) {
+			const isAdminCaller =
+				userRoles.includes("admin") ||
+				userRoles.includes("superadmin") ||
+				userRoles.includes("super_admin") ||
+				userRoles.includes("master_agent");
+			const isAgentCaller =
+				userRoles.includes("agent") ||
+				userRoles.includes("partner") ||
+				isAdminCaller;
+			if (!isAgentCaller) {
 				return apiResponse.forbidden(res, "Agent access required");
 			}
 
@@ -1751,10 +1800,18 @@ export function registerAuthRoutes(app: Express) {
 				return apiResponse.notFound(res, "User not found");
 			}
 
-			// Fetch agent data for API integration codes
+			// Fetch agent data for API integration codes & enforce ownership for non-admin callers
 			let agentData = null;
+			let isAssignedAgent = false;
 			try {
 				const agentRelationship = await storage.getAgentForClient(userId);
+				if (
+					agentRelationship &&
+					(String((agentRelationship as any).agentId) === String(req.user.id) ||
+						String(agentRelationship.agent?.id) === String(req.user.id))
+				) {
+					isAssignedAgent = true;
+				}
 				if (agentRelationship?.agent) {
 					agentData = {
 						euinNumber: agentRelationship.agent.euinNumber,
@@ -1764,6 +1821,18 @@ export function registerAuthRoutes(app: Express) {
 				}
 			} catch (error) {
 				console.log("No agent assigned or error fetching agent data:", error);
+			}
+
+			if (
+				!isAdminCaller &&
+				String(req.user.id) !== String(userId) &&
+				!isAssignedAgent &&
+				String((user as any).assignedAgentId) !== String(req.user.id)
+			) {
+				return apiResponse.forbidden(
+					res,
+					"You are not authorized to access this client's profile",
+				);
 			}
 
 			return apiResponse.success(res, {

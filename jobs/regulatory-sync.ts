@@ -28,12 +28,13 @@
 
 import { logger } from "../server/logger";
 import { regulatoryIngestionService } from "../server/services/regulatory-ingestion-service";
+import { withDistributedLock } from "../server/utils/distributed-lock";
 
 const JOB_NAME = "fintekpro-regulatory-sync";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
-export async function run(): Promise<void> {
+async function runJobBody(): Promise<void> {
   logger.info(`[${JOB_NAME}] Starting autonomous regulatory sync cycle`, {
     event: "REGULATORY_JOB_START",
     job_name: JOB_NAME,
@@ -63,6 +64,14 @@ export async function run(): Promise<void> {
       stack: error.stack,
     });
     process.exit(1);
+  }
+}
+
+export async function run(): Promise<void> {
+  const { executed } = await withDistributedLock("job:fintekpro-regulatory-sync", 1800, runJobBody);
+  if (!executed) {
+    logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
+    process.exit(0);
   }
 }
 

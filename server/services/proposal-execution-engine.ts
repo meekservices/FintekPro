@@ -715,37 +715,42 @@ export class ProposalExecutionEngine {
 		const order = this.orders.get(orderId);
 		if (!order) return;
 
+		if (
+			process.env.NODE_ENV === "production" ||
+			process.env.ALLOW_SIMULATED_EXCHANGE !== "true"
+		) {
+			order.executionStatus = "failed";
+			for (const item of order.items) {
+				item.status = "failed";
+			}
+			this.orders.set(orderId, order);
+			throw new Error(
+				"Direct exchange execution bridge is required; simulated proposal execution is disabled.",
+			);
+		}
+
 		order.executionStatus = "processing";
 		order.executionStartedAt = new Date();
 
-		// Simulate execution for each item
+		// Sandbox-only simulated execution
 		for (const item of order.items) {
 			item.status = "processing";
+			setTimeout(() => {
+				item.status = "completed";
+				item.transactionId = `SIM-TXN-${Date.now()}`;
+				item.folioNumber = `SIM-FOLIO-${orderId.slice(0, 8).toUpperCase()}`;
+				item.executedAt = new Date();
+				item.nav = 100;
+				item.units = item.amount / item.nav;
 
-			// Simulate successful execution (in real implementation, call BSE/NSE APIs)
-			setTimeout(
-				() => {
-					item.status = "completed";
-					item.transactionId = `TXN-${Date.now()}-${Math.random().toString(36).substring(7)}`;
-					item.folioNumber = `FOLIO-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-					item.executedAt = new Date();
-					item.nav = 100 + Math.random() * 50;
-					item.units = item.amount / (item.nav || 100);
-
-					// Check if all items completed
-					const allCompleted = order.items.every(
-						(i) => i.status === "completed",
-					);
-					if (allCompleted) {
-						order.executionStatus = "completed";
-						order.executionCompletedAt = new Date();
-						order.paymentStatus = "completed";
-					}
-
-					this.orders.set(orderId, order);
-				},
-				1000 + Math.random() * 2000,
-			);
+				const allCompleted = order.items.every((i) => i.status === "completed");
+				if (allCompleted) {
+					order.executionStatus = "completed";
+					order.executionCompletedAt = new Date();
+					order.paymentStatus = "completed";
+				}
+				this.orders.set(orderId, order);
+			}, 500);
 		}
 
 		this.orders.set(orderId, order);

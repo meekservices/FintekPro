@@ -152,6 +152,9 @@ const PII_PATTERNS: [RegExp, string][] = [
 	[/\b[A-Z]{4}0[A-Z0-9]{6}\b/g, "[IFSC-REDACTED]"],
 	// Bank account-like numbers: 9-18 consecutive digits
 	[/(?<![.\d])\d{9,18}(?![.\d])/g, "[ACCOUNT-REDACTED]"],
+	// Sensitive auth keys in logs (otp, password, token, secret, authorization)
+	[/("(?:otp|password|loginPin|pin|token|secret|apiKey|accessToken|refreshToken)"\s*:\s*")[^"]*(")/gi, "$1[SECRET-REDACTED]$2"],
+	[/\b(otp|password|pin|token|secret)\s*=\s*[^\s,;]+/gi, "$1=[SECRET-REDACTED]"],
 ];
 
 function scrubPii(raw: string): string {

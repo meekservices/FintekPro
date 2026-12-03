@@ -18,6 +18,8 @@ import { startBackgroundSchedulers } from "./startup/background-schedulers";
 import { validateRuntimeEnv } from "./config/runtime-env";
 import { registerPrebootMiddleware } from "./startup/preboot-middleware";
 import { markSchemaReady } from "./utils/schema-gate";
+import { setupGracefulShutdown } from "./graceful-shutdown";
+import { errorHandler, notFoundHandler } from "./middleware/error-handler";
 import {
 	authLimiter,
 	otpLimiter,
@@ -38,15 +40,15 @@ validateRuntimeEnv();
 // ============================================================================
 
 process.on("uncaughtException", (err) => {
-	logger.error("❌ [FATAL] Uncaught Exception:", err);
-	// Recovery actions are handled by auto-recovery-service if initialized
+	logger.error("❌ [FATAL] Uncaught Exception — initiating shutdown:", err);
+	setTimeout(() => process.exit(1), 1000).unref();
 });
 
 process.on("unhandledRejection", (reason, promise) => {
 	logger.error(
 		"❌ [FATAL] Unhandled Rejection",
 		{ promise: String(promise) },
-		new Error(String(reason)),
+		reason instanceof Error ? reason : new Error(String(reason)),
 	);
 });
 
@@ -128,6 +130,8 @@ const server = app.listen(PORT, "0.0.0.0", () => {
 server.requestTimeout   = 30_000;  // 30s hard cap on any single request
 server.keepAliveTimeout = 65_000;  // 65s > Cloud Run 60s idle timeout
 server.headersTimeout   = 66_000;  // 66s > keepAliveTimeout (required by Node)
+
+setupGracefulShutdown(server);
 
 // ============================================================================
 // PHASE 3: ASYNC BOOT SEQUENCE
@@ -497,6 +501,15 @@ server.headersTimeout   = 66_000;  // 66s > keepAliveTimeout (required by Node)
 
 			// Apply CSRF protection after session/auth middleware
 			app.use("/api", createCsrfProtection());
+
+			// Response PII masking middleware (masks PAN, Aadhaar, bank numbers on JSON responses)
+			const { sensitiveDataMaskingMiddleware } = await import("./middleware/sensitive-data-masking");
+			app.use("/api", sensitiveDataMaskingMiddleware);
+
+			// SEBI CSCRF 2023 Clause 4.3 MFA enforcement for privileged admin/compliance APIs
+			const { requireMFA } = await import("./middleware/mfa-enforcement");
+			app.use("/api/admin", requireMFA);
+			app.use("/api/compliance", requireMFA);
 
 			// ── Auth + OTP rate limiters (must be after session, before routes serve) ──
 			// tightest limits: 20 req/15min on all auth, 5 req/15min on OTP send only
@@ -936,6 +949,10 @@ server.headersTimeout   = 66_000;  // 66s > keepAliveTimeout (required by Node)
 				}
 			})();
 		}
+
+		// Centralized API 404 & error handlers (must come after all API routes)
+		app.use("/api", notFoundHandler);
+		app.use(errorHandler);
 
 		startBackgroundSchedulers();
 	} catch (error: any) {

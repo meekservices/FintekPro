@@ -1,10 +1,24 @@
 import { Request, Response, NextFunction } from "express";
 
+function normalizeRoleName(role: string): string {
+	return role === "super_admin" ? "superadmin" : role;
+}
+
 export const hasRole = (user: any, requiredRoles: string[]): boolean => {
 	if (!user) return false;
 
-	const userRoles = user.roles || (user.role ? [user.role] : []);
-	return requiredRoles.some((role) => userRoles.includes(role));
+	const rawRoles: string[] = user.roles || (user.role ? [user.role] : []);
+	const userRoles = rawRoles.map(normalizeRoleName);
+	const normalizedRequired = requiredRoles.map(normalizeRoleName);
+	return normalizedRequired.some((role) => userRoles.includes(role));
+};
+
+export const isAdminUser = (user: any): boolean =>
+	hasRole(user, ["admin", "superadmin", "master_agent"]);
+
+export const canAccessTargetUser = (user: any, targetUserId: string): boolean => {
+	if (!user || !targetUserId) return false;
+	return String(user.id) === String(targetUserId) || isAdminUser(user);
 };
 
 export const requireAgent = async (
@@ -16,7 +30,7 @@ export const requireAgent = async (
 		return res.status(401).json({ message: "Authentication required" });
 	}
 
-	if (!hasRole(req.user, ["agent", "partner", "admin", "superadmin"])) {
+	if (!hasRole(req.user, ["agent", "master_agent", "partner", "admin", "superadmin"])) {
 		return res
 			.status(403)
 			.json({ message: "Agent, partner, or admin access required" });

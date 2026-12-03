@@ -159,18 +159,19 @@ if [ "${SKIP_PREDEPLOY_MIGRATIONS:-0}" != "1" ]; then
       --image=$IMAGE_URL \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --vpc-connector=$VPC_CONNECTOR \
+      $VPC_CONNECTOR_FLAG \
       --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
       --command="node" \
       --args="dist/startup/schema-repairs-runner.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest" \
-      --quiet || true
+      --quiet
 
   echo "⏳ [Pre-Deploy Gate] Executing schema migrations job (waiting for completion)..."
   if gcloud run jobs execute fintekpro-schema-repairs --project=$PROJECT_ID --region=$REGION --wait --quiet; then
     echo "✅ [Pre-Deploy Gate] Schema migrations applied successfully!"
   else
-    echo "⚠️  [Pre-Deploy Gate] Pre-deploy schema repair had non-zero exit (continuing with caution)"
+    echo "❌ [Pre-Deploy Gate] Pre-deploy schema repair failed — aborting web deploy"
+    exit 1
   fi
 fi
 
@@ -192,7 +193,7 @@ gcloud run deploy $SERVICE_NAME \
     $VPC_CONNECTOR_FLAG \
     --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/health \
     --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
-    --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=true,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=true,INDIAN_API_BASE_URL=https://analyst.indianapi.in" \
+    --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=false,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,RUN_BACKGROUND_SCHEDULERS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=false,INDIAN_API_BASE_URL=https://analyst.indianapi.in" \
     --set-secrets="\
 ${REDIS_SECRET_FLAG}\
 ${LINKEDIN_SECRET_FLAG}\
@@ -354,7 +355,7 @@ gcloud run jobs update fintekpro-schema-repairs \
     --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
     --project=$PROJECT_ID \
     --region=$REGION \
-    --vpc-connector=$VPC_CONNECTOR \
+    $VPC_CONNECTOR_FLAG \
     --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
     --command="node" \
     --args="dist/startup/schema-repairs-runner.js" \

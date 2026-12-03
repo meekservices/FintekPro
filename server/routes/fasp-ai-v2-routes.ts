@@ -21,9 +21,11 @@ import { faspAdvisoryOutputs, portfolioDriftAlerts } from "@shared/schema";
 import { eq, desc, count, and } from "drizzle-orm";
 import { FaspAIv2Service } from "../services/fasp-ai-v2-service";
 import { logger } from "../logger";
+import { requireAuth, requireAgent, requireAdmin, canAccessTargetUser } from "../middleware/auth";
 import { z } from "zod";
 
 const router = Router();
+router.use(requireAuth);
 
 // ─── Input validation schemas ──────────────────────────────────────────────
 
@@ -42,7 +44,7 @@ const feedbackSchema = z.object({
  * @inputs  outputId (param), action, modification?, notes? (body)
  * @outputs { success, outputId, action, timestamp }
  */
-router.post("/advisory/:outputId/feedback", async (req: Request, res: Response) => {
+router.post("/advisory/:outputId/feedback", requireAgent, async (req: Request, res: Response) => {
   const start = Date.now();
   try {
     const { outputId } = req.params;
@@ -223,6 +225,14 @@ router.get("/audit-trail/:userId", async (req: Request, res: Response) => {
   const start = Date.now();
   try {
     const { userId } = req.params;
+    if (!canAccessTargetUser((req as any).user, userId)) {
+      return res.status(403).json({
+        success: false,
+        error_code: "FORBIDDEN",
+        message: "Access denied for target user audit trail",
+        retryable: false,
+      });
+    }
     const page = Math.max(1, parseInt(String(req.query.page ?? "1")));
     const limit = Math.min(100, parseInt(String(req.query.limit ?? "20")));
     const offset = (page - 1) * limit;
@@ -329,7 +339,7 @@ router.get("/confidence/breakdown/:outputId", async (req: Request, res: Response
  * Get FASP-AI v2.0 advisory stats for the admin dashboard.
  * Returns total outputs, acceptance rate, avg confidence, open drift alerts.
  */
-router.get("/stats", async (_req: Request, res: Response) => {
+router.get("/stats", requireAdmin, async (_req: Request, res: Response) => {
   const start = Date.now();
   try {
     const [outputStats, driftStats] = await Promise.all([

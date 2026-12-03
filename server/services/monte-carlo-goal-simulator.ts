@@ -1,4 +1,5 @@
 import { logger } from "../logger";
+import { createMulberry32, hashSeedFromInputs } from "../utils/deterministic-prng";
 
 export interface MonteCarloSimulationInput {
 	targetAmount: number;
@@ -56,10 +57,15 @@ export interface MonteCarloSimulationResult {
 	disclaimer: string;
 }
 
-// Pseudo-random normal generator with Box-Muller transform
+// Seeded pseudo-random normal generator with Box-Muller transform
 class NormalDistribution {
 	private usePrevious = false;
 	private y2 = 0;
+	private readonly nextUniform: () => number;
+
+	constructor(seed: number) {
+		this.nextUniform = createMulberry32(seed);
+	}
 
 	next(): number {
 		if (this.usePrevious) {
@@ -72,8 +78,8 @@ class NormalDistribution {
 		let w = 0;
 
 		do {
-			x1 = 2.0 * Math.random() - 1.0;
-			x2 = 2.0 * Math.random() - 1.0;
+			x1 = 2.0 * this.nextUniform() - 1.0;
+			x2 = 2.0 * this.nextUniform() - 1.0;
 			w = x1 * x1 + x2 * x2;
 		} while (w >= 1.0 || w === 0);
 
@@ -118,7 +124,20 @@ export class MonteCarloGoalSimulator {
 			targetAmount * Math.pow(1 + annualInflation, yearsRemaining),
 		);
 
-		const normal = new NormalDistribution();
+		const seed =
+			typeof input.seed === "number" && Number.isFinite(input.seed)
+				? input.seed
+				: hashSeedFromInputs({
+						targetAmount,
+						currentSavings,
+						monthlySip,
+						months,
+						iterations,
+						annualReturn,
+						annualVol,
+						annualInflation,
+					});
+		const normal = new NormalDistribution(seed);
 		let successCount = 0;
 		let maxObservedDrawdownPct = 0;
 

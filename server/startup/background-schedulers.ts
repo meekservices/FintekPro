@@ -667,8 +667,8 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 				};
 
 				setTimeout(async () => {
-					await runBatch();
-					setInterval(runBatch, DAILY_MS);
+					await runWithClusterLock("cron:fmp-priority-enrichment", 1800, runBatch);
+					setInterval(() => runWithClusterLock("cron:fmp-priority-enrichment", 1800, runBatch), DAILY_MS);
 				}, Math.max(nextRun.getTime() - nowMs, 1000));
 
 				console.log(`[FMPEnrich] 📅 Scheduled next run at ${nextRun.toISOString()}`);
@@ -768,12 +768,12 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 					}
 				};
 
-				// Run immediately on boot
-				await runSentinelPass();
+				// Run immediately on boot (guarded by cluster lock)
+				await runWithClusterLock("cron:screener-freshness-sentinel", 1800, runSentinelPass);
 
 				// Re-run every 60 minutes to maintain permanent freshness without manual admin intervention
 				const HOURLY_MS = 60 * 60 * 1000;
-				setInterval(runSentinelPass, HOURLY_MS);
+				setInterval(() => runWithClusterLock("cron:screener-freshness-sentinel", 1800, runSentinelPass), HOURLY_MS);
 				console.log("[FreshnessSentinel] 🕒 Autonomous hourly freshness sentinel scheduled (every 60m).");
 			} catch (err: any) {
 				console.warn("[FreshnessSentinel] Sentinel initialization failed:", err?.message);

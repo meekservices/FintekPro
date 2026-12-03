@@ -9,6 +9,7 @@
 
 import axios from "axios";
 import * as crypto from "crypto";
+import { logger } from "../logger";
 
 // Environment configuration - Use BSE_ENVIRONMENT for BSE-specific production flag
 const IS_PRODUCTION = process.env.BSE_ENVIRONMENT === "production";
@@ -113,10 +114,10 @@ class BSEUCCService {
 					"BSE API credentials (BSE_USER_ID, BSE_PASSWORD, BSE_MEMBER_ID, BSE_PASS_KEY) must be configured in production",
 				);
 			}
-			console.warn("⚠️ BSE API credentials not configured");
-			console.warn("⚠️ UCC creation will use mock responses in development");
+			logger.warn("⚠️ BSE API credentials not configured");
+			logger.warn("⚠️ UCC creation will use mock responses in development");
 		} else {
-			console.log("✅ BSE UCC service initialized with valid credentials");
+			logger.info("✅ BSE UCC service initialized with valid credentials");
 		}
 	}
 
@@ -174,11 +175,11 @@ class BSEUCCService {
 			// Parse BSE response
 			return this.parseBSEResponse(response.data);
 		} catch (error: any) {
-			console.error("BSE UCC creation error:", error);
+			logger.error("BSE UCC creation error:", error);
 
 			// If API call failed in development, return mock
 			if (USE_MOCKS && !this.hasCredentials) {
-				console.warn("⚠️ BSE API call failed, using mock response");
+				logger.warn("⚠️ BSE API call failed, using mock response");
 				return this.mockUCCCreation(request);
 			}
 
@@ -302,8 +303,11 @@ class BSEUCCService {
 			.reduce((sum, char) => sum + char.charCodeAt(0), 0);
 		const mockUCC = `MOCK${String(panHash % 100000000).padStart(8, "0")}`;
 
-		console.log(`🔧 [MOCK] Creating UCC for PAN: ${request.panNumber}`);
-		console.log(`🔧 [MOCK] Generated UCC: ${mockUCC}`);
+		const maskedPan = request.panNumber
+			? `${request.panNumber.slice(0, 2)}******${request.panNumber.slice(-2)}`
+			: "***";
+		logger.info(`🔧 [MOCK] Creating UCC for PAN: ${maskedPan}`);
+		logger.info(`🔧 [MOCK] Generated UCC: ${mockUCC}`);
 
 		return {
 			success: true,

@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express, Response } from "express";
 import { db } from "../../db";
 import { sql, desc, eq } from "drizzle-orm";
@@ -20,6 +21,7 @@ import { beneficialOwnershipService } from "../../services/beneficial-ownership-
 import { sebiScoresService } from "../../services/sebi-scores-service";
 import { mfReturnsSyncService } from "../../services/mf-returns-sync-service";
 import { requireAdmin } from "../../middleware/roleMiddleware";
+import { requireAuth, requireAgent, canAccessTargetUser, hasRole } from "../../middleware/auth";
 import { maskPan, maskEmail, maskMobile } from "../../utils/pii-utils";
 
 let _agentNotifTableReady = false;
@@ -56,9 +58,12 @@ export function registerAdminPanelPart4Sub1Sub2Routes(app: Express): void {
 	// Admin Dashboard - Overview statistics
 
 	// Revenue Analytics API
-	app.get("/api/ckyc/:userId/documents", async (req, res) => {
+	app.get("/api/ckyc/:userId/documents", requireAuth, async (req, res) => {
 		try {
 			const { userId } = req.params;
+			if (!canAccessTargetUser(req.user, userId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const documents = await storage.getCkycDocuments(userId);
 			res.json(documents);
 		} catch (error) {
@@ -68,9 +73,12 @@ export function registerAdminPanelPart4Sub1Sub2Routes(app: Express): void {
 	});
 
 	// Get CKYC status history
-	app.get("/api/ckyc/:userId/history", async (req, res) => {
+	app.get("/api/ckyc/:userId/history", requireAuth, async (req, res) => {
 		try {
 			const { userId } = req.params;
+			if (!canAccessTargetUser(req.user, userId) && !hasRole(req.user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ error: "Access denied" });
+			}
 			const history = await storage.getCkycStatusHistory(userId);
 			res.json(history);
 		} catch (error) {
@@ -80,10 +88,16 @@ export function registerAdminPanelPart4Sub1Sub2Routes(app: Express): void {
 	});
 
 	// Agent CKYC API endpoints for care agents
-	app.get("/api/agent/ckyc-clients", async (req, res) => {
+	app.get("/api/agent/ckyc-clients", requireAgent, async (req, res) => {
 		try {
 			const records = await storage.getAllCkycRecords();
-			res.json(records);
+			const masked = records.map((r: any) => ({
+				...r,
+				panNumber: r.panNumber ? maskPan(r.panNumber) : r.panNumber,
+				email: r.email ? maskEmail(r.email) : r.email,
+				mobile: r.mobile ? maskMobile(r.mobile) : r.mobile,
+			}));
+			res.json(masked);
 		} catch (error) {
 			console.error("Error fetching CKYC clients for agent:", error);
 			res.status(500).json({ error: "Failed to fetch CKYC clients" });
@@ -102,7 +116,7 @@ export function registerAdminPanelPart4Sub1Sub2Routes(app: Express): void {
 		}
 	});
 
-	app.post("/api/agent/notifications/:id/read", async (req: any, res) => {
+	app.post("/api/agent/notifications/:id/read", requireAgent, async (req: any, res) => {
 		try {
 			await storage.markAgentNotificationRead(req.params.id);
 			res.json({ success: true });
@@ -112,7 +126,7 @@ export function registerAdminPanelPart4Sub1Sub2Routes(app: Express): void {
 		}
 	});
 
-	app.post("/api/agent/ckyc/notifications", async (req, res) => {
+	app.post("/api/agent/ckyc/notifications", requireAgent, async (req, res) => {
 		try {
 			const notificationData = {
 				...req.body,

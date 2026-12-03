@@ -5,14 +5,17 @@
 #   If a build exceeds 10 min, it means caching is broken or npm install regressed.
 #
 # Bypasses local gcloud tarfile crash on macOS ARM by cloning from GitHub directly.
+substitutions:
+  _BRANCH_NAME: 'main'
+
 steps:
 
-# Step 1: Clone source from GitHub (shallow, main branch only)
+# Step 1: Clone source from GitHub (shallow, target branch)
 - name: 'gcr.io/cloud-builders/git'
   args:
   - clone
   - '--depth=1'
-  - '--branch=main'
+  - '--branch=${_BRANCH_NAME}'
   - 'https://github.com/meekservices/FintekPro.git'
   - '/workspace/app'
 
@@ -37,7 +40,6 @@ steps:
     docker build \
       --cache-from asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache \
       --build-arg BUILDKIT_INLINE_CACHE=1 \
-      --build-arg CACHE_BUST="$(date +%s)" \
       -t asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest \
       -t asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache \
       /workspace/app

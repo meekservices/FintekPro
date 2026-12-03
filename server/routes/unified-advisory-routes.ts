@@ -7,12 +7,17 @@
 import { Router, Request, Response } from "express";
 import { unifiedAdvisoryService } from "../services/unified-advisory-service";
 import { ProductType } from "@shared/unified-advisory-types";
+import { requireAgent, canAccessTargetUser, hasRole } from "../middleware/auth";
+import { logger } from "../logger";
 
 const router = Router();
 
 router.get("/eligibility/:clientId", async (req: Request, res: Response) => {
 	try {
 		const { clientId } = req.params;
+		if (!canAccessTargetUser((req as any).user, clientId) && !hasRole((req as any).user, ["agent", "master_agent", "partner"])) {
+			return res.status(403).json({ success: false, error: "Access denied" });
+		}
 
 		const validation =
 			await unifiedAdvisoryService.validateTriggerConditions(clientId);
@@ -48,7 +53,7 @@ router.get("/eligibility/:clientId", async (req: Request, res: Response) => {
 				: null,
 		});
 	} catch (error: any) {
-		console.error("[Unified Advisory] Eligibility check failed:", error);
+		logger.error("[Unified Advisory] Eligibility check failed:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to check eligibility",
@@ -59,6 +64,9 @@ router.get("/eligibility/:clientId", async (req: Request, res: Response) => {
 router.get("/portfolio/:clientId", async (req: Request, res: Response) => {
 	try {
 		const { clientId } = req.params;
+		if (!canAccessTargetUser((req as any).user, clientId) && !hasRole((req as any).user, ["agent", "master_agent", "partner"])) {
+			return res.status(403).json({ success: false, error: "Access denied" });
+		}
 		const portfolio =
 			await unifiedAdvisoryService.getPortfolioSummary(clientId);
 
@@ -75,7 +83,7 @@ router.get("/portfolio/:clientId", async (req: Request, res: Response) => {
 			portfolio,
 		});
 	} catch (error: any) {
-		console.error("[Unified Advisory] Portfolio fetch failed:", error);
+		logger.error("[Unified Advisory] Portfolio fetch failed:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to fetch portfolio",
@@ -88,7 +96,11 @@ router.post(
 	async (req: Request, res: Response) => {
 		try {
 			const { clientId } = req.params;
-			const { productTypes, count, agentId } = req.body;
+			if (!canAccessTargetUser((req as any).user, clientId) && !hasRole((req as any).user, ["agent", "master_agent", "partner"])) {
+				return res.status(403).json({ success: false, error: "Access denied" });
+			}
+			const { productTypes, count } = req.body;
+			const agentId = (req as any).user?.id;
 
 			if (
 				!productTypes ||
@@ -136,7 +148,7 @@ router.post(
 				generatedAt: new Date().toISOString(),
 			});
 		} catch (error: any) {
-			console.error(
+			logger.error(
 				"[Unified Advisory] Recommendation generation failed:",
 				error,
 			);
@@ -192,10 +204,11 @@ router.get("/disclosures/:productType", async (req: Request, res: Response) => {
 	}
 });
 
-router.post("/approve/:decisionId", async (req: Request, res: Response) => {
+router.post("/approve/:decisionId", requireAgent, async (req: Request, res: Response) => {
 	try {
 		const { decisionId } = req.params;
-		const { clientId, agentId } = req.body;
+		const { clientId } = req.body;
+		const agentId = (req as any).user?.id;
 
 		if (!clientId || !agentId) {
 			return res.status(400).json({
@@ -222,10 +235,11 @@ router.post("/approve/:decisionId", async (req: Request, res: Response) => {
 	}
 });
 
-router.post("/reject/:decisionId", async (req: Request, res: Response) => {
+router.post("/reject/:decisionId", requireAgent, async (req: Request, res: Response) => {
 	try {
 		const { decisionId } = req.params;
-		const { clientId, agentId, reason } = req.body;
+		const { clientId, reason } = req.body;
+		const agentId = (req as any).user?.id;
 
 		if (!clientId || !agentId) {
 			return res.status(400).json({
@@ -277,7 +291,7 @@ router.post("/create-proposal", async (req: Request, res: Response) => {
 			message: "Investment proposal created successfully",
 		});
 	} catch (error: any) {
-		console.error("[Unified Advisory] Proposal creation failed:", error);
+		logger.error("[Unified Advisory] Proposal creation failed:", error);
 		res.status(500).json({
 			success: false,
 			error: error.message || "Failed to create proposal",

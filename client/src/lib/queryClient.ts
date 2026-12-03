@@ -345,6 +345,15 @@ export async function apiRequest(
 	if (isMutatingRequest && csrfToken) {
 		requestHeaders["X-CSRF-Token"] = csrfToken;
 	}
+	if (
+		isMutatingRequest &&
+		!requestHeaders["X-Idempotency-Key"] &&
+		!requestHeaders["x-idempotency-key"] &&
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		requestHeaders["X-Idempotency-Key"] = crypto.randomUUID();
+	}
 
 	let res = await fetch(url, {
 		method: method.toUpperCase(),
@@ -365,7 +374,7 @@ export async function apiRequest(
 			data.code === "CSRF_ERROR"
 		) {
 			if (data.code === "CSRF_TOKEN_INVALID" || data.code === "CSRF_ERROR") {
-				clearCsrfToken();
+				csrfToken = null;
 			}
 
 			await fetchCsrfToken();

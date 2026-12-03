@@ -18,6 +18,7 @@
  */
 
 import { logger } from "../server/logger";
+import { withDistributedLock } from "../server/utils/distributed-lock";
 
 const JOB_NAME = "fintekpro-premarket-watchdog";
 const VERSION = "1.0.0";
@@ -30,7 +31,7 @@ interface DiagnosticItem {
 	details?: string;
 }
 
-async function run(): Promise<void> {
+async function runJobBody(): Promise<void> {
 	logger.info(`[${JOB_NAME}] Starting pre-market health watchdog`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -386,6 +387,14 @@ async function run(): Promise<void> {
 		}
 
 		process.exit(1);
+	}
+}
+
+async function run(): Promise<void> {
+	const { executed } = await withDistributedLock("job:fintekpro-premarket-watchdog", 300, runJobBody);
+	if (!executed) {
+		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
+		process.exit(0);
 	}
 }
 

@@ -137,6 +137,7 @@ import { registerSandboxITReportRoutes } from "./routes/sandbox-it-report";
 import { registerSandboxWebhookRoutes } from "./routes/sandbox-webhooks";
 import { registerSecurityMasterCreditRatingRoutes } from "./routes/security-master-credit-ratings";
 import { requireAdmin, requireAuth } from "./middleware/roleMiddleware";
+import { hasRole, requireAgent } from "./middleware/auth";
 import researchNoteRouter from "./routes/research-note-routes";
 import researchWorkspaceRouter from "./routes/research-workspace";
 import smallcaseRouter from "./routes/smallcase-routes";
@@ -295,13 +296,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   */
 
 	// Search users API (Admin & Agent)
-	app.get("/api/users/search", async (req, res) => {
-		if (!req.isAuthenticated()) return apiResponse.unauthorized(res);
+	app.get("/api/users/search", requireAgent, async (req, res) => {
 
 		try {
 			const query = ((req.query.q as string) || "").trim();
 			const roles = ((req.query.roles as string) || "")
 				.split(",")
+				.map((r) => r.trim())
 				.filter(Boolean);
 
 			if (!query && roles.length === 0) {
@@ -325,7 +326,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 			}
 
 			if (roles.length > 0) {
-				const roleClause = sql`${users.roles} ?| array[${sql.raw(roles.map((r) => `'${r}'`).join(","))}]`;
+				const roleParams = sql.join(roles.map((r) => sql`${r}`), sql`, `);
+				const roleClause = sql`${users.roles} ?| array[${roleParams}]::text[]`;
 				whereClause = whereClause ? and(whereClause, roleClause) : roleClause;
 			}
 
@@ -359,7 +361,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
 	// Basic admin stats
 	app.get("/api/admin/stats", async (req, res) => {
-		if (!req.isAuthenticated() || !req.user?.roles?.includes("admin")) {
+		if (!req.isAuthenticated() || !hasRole(req.user, ["admin", "superadmin"])) {
 			return apiResponse.unauthorized(res);
 		}
 
@@ -487,7 +489,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	// Specialized registrations
 	registerAppointmentManagementRoutes(app);
 	registerReportsInlineRoutes(app);
-	app.use("/api/admin/mutual-funds", adminMutualFundsRouter);
+	app.use("/api/admin/mutual-funds", requireAdmin, adminMutualFundsRouter);
 	app.use(adminESignRouter);
 	app.use(adminAadhaarRouter);
 	app.use("/api/admin/dsa-loans", adminDsaLoanRouter);
@@ -498,7 +500,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	// Mounted missing admin/governance/database routes
 	app.use("/api/admin/agent-payouts", adminAgentPayoutRouter);
 	app.use("/api/admin/database", adminDatabaseRouter);
-	app.use("/api/admin/global-instruments", adminGlobalInstrumentsRouter);
+	app.use("/api/admin/global-instruments", requireAdmin, adminGlobalInstrumentsRouter);
 	app.use("/api/admin/instruments/lifecycle", adminInstrumentLifecycleRouter);
 	app.use(instrumentsRouter); // /api/instruments/search + /api/instruments/price/:isin (proposal builder ISIN lookup)
 	app.use("/api/instruments", unifiedInstrumentsRouter); // /api/instruments/unified (unified catalog — mutual exclusivity guaranteed)
@@ -531,7 +533,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	// ── Universal instrument screener: MF, Bonds, ETFs ──────────────────────
 	app.use("/api/screener", instrumentScreenerRouter);
 	// ── FASP Grounded Advisory & Research ──────────────────────────────────
-	app.use("/api/advisory", faspAdvisoryRouter);
+	app.use("/api/advisory", aiLimiter, faspAdvisoryRouter);
 
 	app.use("/api/live-mf", liveMFDataRouter);
 	app.use("/api/tester/diagnostics", testerDiagnosticsRoutes);
