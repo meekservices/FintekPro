@@ -1,5 +1,6 @@
 import { telemetryBus } from "./engine-telemetry-bus";
 import { logger } from "../logger";
+import { Decimal, FinancialMath } from "../core/finance/math-engine";
 import type {
 	TaxCalculationRequest,
 	TaxCalculationResponse,
@@ -11,7 +12,19 @@ import type {
 } from "@shared/schema/tax-calculator";
 
 /** GCR: bump when any slab, deduction limit, or formula changes */
-export const INDIAN_TAX_CALCULATOR_ENGINE_VERSION = "1.0.0-AY2026-27";
+export const INDIAN_TAX_CALCULATOR_ENGINE_VERSION = "2.0.0-DECIMAL-AY2026-27";
+
+function d(val: number | undefined | null): Decimal {
+	return FinancialMath.d(val ?? 0);
+}
+
+function roundRupee(val: Decimal): number {
+	return val.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toNumber();
+}
+
+function roundTwo(val: Decimal): number {
+	return val.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+}
 
 interface ITRCalculationResponse {
 	success: boolean;
@@ -224,15 +237,15 @@ export class IndianTaxCalculator {
 	}
 
 	private computeGrossIncome(income: IncomeDetails): number {
-		return (
-			(income.salaryIncome || 0) +
-			(income.businessIncome || 0) +
-			(income.capitalGains || 0) +
-			(income.otherIncome || 0) +
-			(income.interestIncome || 0) +
-			(income.rentalIncome || 0) +
-			(income.dividendIncome || 0)
-		);
+		return FinancialMath.add(
+			income.salaryIncome || 0,
+			income.businessIncome || 0,
+			income.capitalGains || 0,
+			income.otherIncome || 0,
+			income.interestIncome || 0,
+			income.rentalIncome || 0,
+			income.dividendIncome || 0,
+		).toNumber();
 	}
 
 	private computeDeductionsOldRegime(
@@ -242,80 +255,76 @@ export class IndianTaxCalculator {
 		isSuperSeniorCitizen: boolean,
 		hasSalary: boolean,
 	): number {
-		let total = 0;
+		let total = new Decimal(0);
 
 		if (hasSalary) {
-			total += Math.min(deductions.standardDeduction || 0, 50000);
+			total = total.plus(Decimal.min(d(deductions.standardDeduction), 50000));
 		}
 
-		total += Math.min(deductions.professionalTax || 0, 250000);
-		total += Math.min(deductions.section80C || 0, 150000);
-		total += Math.min(deductions.homeLoanInterest || 0, 200000);
+		total = total.plus(Decimal.min(d(deductions.professionalTax), 250000));
+		total = total.plus(Decimal.min(d(deductions.section80C), 150000));
+		total = total.plus(Decimal.min(d(deductions.homeLoanInterest), 200000));
 
-		if (isSuperSeniorCitizen || isSeniorCitizen) {
-			total += Math.min(deductions.section80D || 0, 50000);
-		} else {
-			total += Math.min(deductions.section80D || 0, 25000);
-		}
+		const sec80DCap = isSuperSeniorCitizen || isSeniorCitizen ? 50000 : 25000;
+		total = total.plus(Decimal.min(d(deductions.section80D), sec80DCap));
 
-		total += deductions.section80G || 0;
-		total += deductions.otherDeductions || 0;
+		total = total.plus(d(deductions.section80G));
+		total = total.plus(d(deductions.otherDeductions));
 
-		return total;
+		return total.toNumber();
 	}
 
 	private computeDeductionsOldRegimeWizard(
 		wizardData: WizardData,
 		hasSalary: boolean,
 	): number {
-		let total = 0;
+		let total = new Decimal(0);
 		const isSenior = wizardData.isSeniorCitizen || false;
 		const isSuperSenior = wizardData.isSuperSeniorCitizen || false;
 
 		if (hasSalary) {
-			total += Math.min(wizardData.standardDeduction || 0, 50000);
+			total = total.plus(Decimal.min(d(wizardData.standardDeduction), 50000));
 		}
 
-		total += Math.min(wizardData.professionalTax || 0, 250000);
+		total = total.plus(Decimal.min(d(wizardData.professionalTax), 250000));
 
-		const combined80C = Math.min(
-			(wizardData.section80C || 0) +
-				(wizardData.section80CCC || 0) +
-				(wizardData.section80CCD1 || 0),
+		const combined80C = Decimal.min(
+			FinancialMath.add(
+				wizardData.section80C || 0,
+				wizardData.section80CCC || 0,
+				wizardData.section80CCD1 || 0,
+			),
 			150000,
 		);
-		total += combined80C;
+		total = total.plus(combined80C);
 
-		total += Math.min(wizardData.section80CCD1B || 0, 50000);
+		total = total.plus(Decimal.min(d(wizardData.section80CCD1B), 50000));
 
-		const salaryForNPS = wizardData.salaryIncome || 0;
-		total += Math.min(wizardData.section80CCD2 || 0, salaryForNPS * 0.1);
+		const salaryForNPS = d(wizardData.salaryIncome);
+		total = total.plus(Decimal.min(d(wizardData.section80CCD2), salaryForNPS.times("0.1")));
 
-		if (isSuperSenior || isSenior) {
-			total += Math.min(wizardData.section80D || 0, 50000);
-		} else {
-			total += Math.min(wizardData.section80D || 0, 25000);
-		}
+		const sec80DCap = isSuperSenior || isSenior ? 50000 : 25000;
+		total = total.plus(Decimal.min(d(wizardData.section80D), sec80DCap));
 
-		total += Math.min(wizardData.section80DD || 0, 125000);
-		total += Math.min(wizardData.section80DDB || 0, 100000);
-		total += wizardData.section80E || 0;
-		total += Math.min(wizardData.section80EEA || 0, 150000);
-		total += Math.min(wizardData.section80EEB || 0, 150000);
-		total += wizardData.section80G || 0;
-		total += Math.min(wizardData.section80GG || 0, 60000);
+		total = total.plus(Decimal.min(d(wizardData.section80DD), 125000));
+		total = total.plus(Decimal.min(d(wizardData.section80DDB), 100000));
+		total = total.plus(d(wizardData.section80E));
+		total = total.plus(Decimal.min(d(wizardData.section80EEA), 150000));
+		total = total.plus(Decimal.min(d(wizardData.section80EEB), 150000));
+		total = total.plus(d(wizardData.section80G));
+		total = total.plus(Decimal.min(d(wizardData.section80GG), 60000));
 
 		if (isSuperSenior || isSenior) {
-			total += Math.min(wizardData.section80TTB || 0, 50000);
+			total = total.plus(Decimal.min(d(wizardData.section80TTB), 50000));
 		} else {
-			total += Math.min(wizardData.section80TTA || 0, 10000);
+			total = total.plus(Decimal.min(d(wizardData.section80TTA), 10000));
 		}
 
-		total += Math.min(wizardData.section80U || 0, 125000);
-		total += Math.min(wizardData.homeLoanInterest || 0, 200000);
-		total += wizardData.otherDeductions || 0;
+		total = total.plus(Decimal.min(d(wizardData.section80U), 125000));
+		total = total.plus(Decimal.min(d(wizardData.homeLoanInterest), 200000));
+		total = total.plus(d(wizardData.otherDeductions));
 
-		return total;
+		return total.toNumber();
 	}
 
 	private computeDeductionsNewRegime(hasSalary: boolean): number {
@@ -326,10 +335,11 @@ export class IndianTaxCalculator {
 		wizardData: WizardData,
 		hasSalary: boolean,
 	): number {
-		let total = hasSalary ? 75000 : 0;
-		const salaryForNPS = wizardData.salaryIncome || 0;
-		total += Math.min(wizardData.section80CCD2 || 0, salaryForNPS * 0.14);
-		return total;
+		const base = new Decimal(hasSalary ? 75000 : 0);
+		const salaryForNPS = d(wizardData.salaryIncome);
+		return base
+			.plus(Decimal.min(d(wizardData.section80CCD2), salaryForNPS.times("0.14")))
+			.toNumber();
 	}
 
 	private computeIndividualTaxOldRegime(
@@ -341,29 +351,30 @@ export class IndianTaxCalculator {
 		if (isSuperSeniorCitizen) exemptionLimit = 500000;
 		else if (isSeniorCitizen) exemptionLimit = 300000;
 
-		if (taxableIncome <= exemptionLimit) return 0;
+		const taxableDec = d(taxableIncome);
+		if (taxableDec.lte(exemptionLimit)) return 0;
 
-		let tax = 0;
-		let remaining = taxableIncome;
+		let tax = new Decimal(0);
+		let remaining = taxableDec;
 
-		if (remaining > 1000000) {
-			tax += (remaining - 1000000) * 0.3;
-			remaining = 1000000;
+		if (remaining.gt(1000000)) {
+			tax = tax.plus(remaining.minus(1000000).times("0.3"));
+			remaining = new Decimal(1000000);
 		}
-		if (remaining > 500000) {
-			tax += (remaining - 500000) * 0.2;
-			remaining = 500000;
+		if (remaining.gt(500000)) {
+			tax = tax.plus(remaining.minus(500000).times("0.2"));
+			remaining = new Decimal(500000);
 		}
-		if (remaining > exemptionLimit) {
-			tax += (remaining - exemptionLimit) * 0.05;
-		}
-
-		if (taxableIncome <= 500000) {
-			const rebate = Math.min(tax, 12500);
-			tax -= rebate;
+		if (remaining.gt(exemptionLimit)) {
+			tax = tax.plus(remaining.minus(exemptionLimit).times("0.05"));
 		}
 
-		return Math.max(0, tax);
+		if (taxableDec.lte(500000)) {
+			const rebate = Decimal.min(tax, 12500);
+			tax = tax.minus(rebate);
+		}
+
+		return Decimal.max(0, tax).toNumber();
 	}
 
 	/**
@@ -373,41 +384,42 @@ export class IndianTaxCalculator {
 	 * 87A rebate: ₹60,000 for taxable income ≤ ₹12,00,000 (effective nil tax up to ₹12L)
 	 */
 	private computeIndividualTaxNewRegimeAY2026(taxableIncome: number): number {
-		if (taxableIncome <= 400000) return 0;
+		const taxableDec = d(taxableIncome);
+		if (taxableDec.lte(400000)) return 0;
 
-		let tax = 0;
-		let remaining = taxableIncome;
+		let tax = new Decimal(0);
+		let remaining = taxableDec;
 
-		if (remaining > 2400000) {
-			tax += (remaining - 2400000) * 0.3;
-			remaining = 2400000;
+		if (remaining.gt(2400000)) {
+			tax = tax.plus(remaining.minus(2400000).times("0.3"));
+			remaining = new Decimal(2400000);
 		}
-		if (remaining > 2000000) {
-			tax += (remaining - 2000000) * 0.25;
-			remaining = 2000000;
+		if (remaining.gt(2000000)) {
+			tax = tax.plus(remaining.minus(2000000).times("0.25"));
+			remaining = new Decimal(2000000);
 		}
-		if (remaining > 1600000) {
-			tax += (remaining - 1600000) * 0.2;
-			remaining = 1600000;
+		if (remaining.gt(1600000)) {
+			tax = tax.plus(remaining.minus(1600000).times("0.2"));
+			remaining = new Decimal(1600000);
 		}
-		if (remaining > 1200000) {
-			tax += (remaining - 1200000) * 0.15;
-			remaining = 1200000;
+		if (remaining.gt(1200000)) {
+			tax = tax.plus(remaining.minus(1200000).times("0.15"));
+			remaining = new Decimal(1200000);
 		}
-		if (remaining > 800000) {
-			tax += (remaining - 800000) * 0.1;
-			remaining = 800000;
+		if (remaining.gt(800000)) {
+			tax = tax.plus(remaining.minus(800000).times("0.1"));
+			remaining = new Decimal(800000);
 		}
-		if (remaining > 400000) {
-			tax += (remaining - 400000) * 0.05;
-		}
-
-		if (taxableIncome <= 1200000) {
-			const rebate = Math.min(tax, 60000);
-			tax -= rebate;
+		if (remaining.gt(400000)) {
+			tax = tax.plus(remaining.minus(400000).times("0.05"));
 		}
 
-		return Math.max(0, tax);
+		if (taxableDec.lte(1200000)) {
+			const rebate = Decimal.min(tax, 60000);
+			tax = tax.minus(rebate);
+		}
+
+		return Decimal.max(0, tax).toNumber();
 	}
 
 	/**
@@ -417,37 +429,38 @@ export class IndianTaxCalculator {
 	 * 87A rebate: ₹25,000 for taxable income ≤ ₹7,00,000
 	 */
 	private computeIndividualTaxNewRegimeAY2025(taxableIncome: number): number {
-		if (taxableIncome <= 300000) return 0;
+		const taxableDec = d(taxableIncome);
+		if (taxableDec.lte(300000)) return 0;
 
-		let tax = 0;
-		let remaining = taxableIncome;
+		let tax = new Decimal(0);
+		let remaining = taxableDec;
 
-		if (remaining > 1500000) {
-			tax += (remaining - 1500000) * 0.3;
-			remaining = 1500000;
+		if (remaining.gt(1500000)) {
+			tax = tax.plus(remaining.minus(1500000).times("0.3"));
+			remaining = new Decimal(1500000);
 		}
-		if (remaining > 1200000) {
-			tax += (remaining - 1200000) * 0.2;
-			remaining = 1200000;
+		if (remaining.gt(1200000)) {
+			tax = tax.plus(remaining.minus(1200000).times("0.2"));
+			remaining = new Decimal(1200000);
 		}
-		if (remaining > 1000000) {
-			tax += (remaining - 1000000) * 0.15;
-			remaining = 1000000;
+		if (remaining.gt(1000000)) {
+			tax = tax.plus(remaining.minus(1000000).times("0.15"));
+			remaining = new Decimal(1000000);
 		}
-		if (remaining > 700000) {
-			tax += (remaining - 700000) * 0.1;
-			remaining = 700000;
+		if (remaining.gt(700000)) {
+			tax = tax.plus(remaining.minus(700000).times("0.1"));
+			remaining = new Decimal(700000);
 		}
-		if (remaining > 300000) {
-			tax += (remaining - 300000) * 0.05;
-		}
-
-		if (taxableIncome <= 700000) {
-			const rebate = Math.min(tax, 25000);
-			tax -= rebate;
+		if (remaining.gt(300000)) {
+			tax = tax.plus(remaining.minus(300000).times("0.05"));
 		}
 
-		return Math.max(0, tax);
+		if (taxableDec.lte(700000)) {
+			const rebate = Decimal.min(tax, 25000);
+			tax = tax.minus(rebate);
+		}
+
+		return Decimal.max(0, tax).toNumber();
 	}
 
 	private computeIndividualTaxNewRegime(
@@ -461,7 +474,7 @@ export class IndianTaxCalculator {
 	}
 
 	private computeFirmTax(taxableIncome: number): number {
-		return taxableIncome * 0.3;
+		return d(taxableIncome).times("0.3").toNumber();
 	}
 
 	private computeCompanyTax(
@@ -469,16 +482,17 @@ export class IndianTaxCalculator {
 		companySection?: "115BAA" | "115BAB" | "normal",
 		companyTurnover?: number,
 	): number {
+		const t = d(taxableIncome);
 		if (companySection === "115BAB") {
-			return taxableIncome * 0.15;
+			return t.times("0.15").toNumber();
 		}
 		if (companySection === "115BAA") {
-			return taxableIncome * 0.22;
+			return t.times("0.22").toNumber();
 		}
 		if (companyTurnover !== undefined && companyTurnover <= 4000000000) {
-			return taxableIncome * 0.25;
+			return t.times("0.25").toNumber();
 		}
-		return taxableIncome * 0.3;
+		return t.times("0.3").toNumber();
 	}
 
 	private computeSurchargeIndividual(
@@ -497,34 +511,37 @@ export class IndianTaxCalculator {
 			rate = 0.25;
 		}
 
-		let surcharge = basicTax * rate;
+		const basicTaxDec = d(basicTax);
+		const rateDec = d(rate);
+		let surcharge = basicTaxDec.times(rateDec);
 
 		if (rate > 0) {
 			const prevThreshold = this.getSurchargeThreshold(rate);
-			const taxAtThreshold = this.computeTaxAtThreshold(
-				prevThreshold,
-				regime,
-				assessmentYear,
+			const taxAtThreshold = d(
+				this.computeTaxAtThreshold(prevThreshold, regime, assessmentYear),
 			);
-			const prevRate = this.getPrevSurchargeRate(rate);
-			const prevSurcharge = taxAtThreshold * prevRate;
-			const prevCess = (taxAtThreshold + prevSurcharge) * 0.04;
-			const totalAtThreshold = taxAtThreshold + prevSurcharge + prevCess;
+			const prevRate = d(this.getPrevSurchargeRate(rate));
+			const prevSurcharge = taxAtThreshold.times(prevRate);
+			const prevCess = taxAtThreshold.plus(prevSurcharge).times("0.04");
+			const totalAtThreshold = taxAtThreshold.plus(prevSurcharge).plus(prevCess);
 
-			const currentTaxBeforeCess = basicTax + surcharge;
-			const currentCess = currentTaxBeforeCess * 0.04;
-			const totalCurrent = currentTaxBeforeCess + currentCess;
+			const currentTaxBeforeCess = basicTaxDec.plus(surcharge);
+			const currentCess = currentTaxBeforeCess.times("0.04");
+			const totalCurrent = currentTaxBeforeCess.plus(currentCess);
 
-			const incomeAboveThreshold = taxableIncome - prevThreshold;
-			if (totalCurrent - totalAtThreshold > incomeAboveThreshold) {
-				surcharge = Math.max(
+			const incomeAboveThreshold = d(taxableIncome).minus(prevThreshold);
+			if (totalCurrent.minus(totalAtThreshold).gt(incomeAboveThreshold)) {
+				surcharge = Decimal.max(
 					0,
-					totalAtThreshold + incomeAboveThreshold - basicTax - basicTax * 0.04,
+					totalAtThreshold
+						.plus(incomeAboveThreshold)
+						.minus(basicTaxDec)
+						.minus(basicTaxDec.times("0.04")),
 				);
 			}
 		}
 
-		return surcharge;
+		return surcharge.toNumber();
 	}
 
 	private getSurchargeThreshold(rate: number): number {
@@ -558,7 +575,7 @@ export class IndianTaxCalculator {
 		taxableIncome: number,
 	): number {
 		if (taxableIncome > 10000000) {
-			return basicTax * 0.12;
+			return d(basicTax).times("0.12").toNumber();
 		}
 		return 0;
 	}
@@ -570,13 +587,14 @@ export class IndianTaxCalculator {
 	): number {
 		const isConcessional =
 			companySection === "115BAA" || companySection === "115BAB";
+		const b = d(basicTax);
 
 		if (isConcessional) {
-			if (taxableIncome > 100000000) return basicTax * 0.12;
-			if (taxableIncome > 10000000) return basicTax * 0.07;
+			if (taxableIncome > 100000000) return b.times("0.12").toNumber();
+			if (taxableIncome > 10000000) return b.times("0.07").toNumber();
 		} else {
-			if (taxableIncome > 100000000) return basicTax * 0.12;
-			if (taxableIncome > 10000000) return basicTax * 0.1;
+			if (taxableIncome > 100000000) return b.times("0.12").toNumber();
+			if (taxableIncome > 10000000) return b.times("0.1").toNumber();
 		}
 		return 0;
 	}
@@ -650,7 +668,7 @@ export class IndianTaxCalculator {
 					ay,
 				);
 			} else {
-				basicTax = taxableIncome * 0.3;
+				basicTax = d(taxableIncome).times("0.3").toNumber();
 				surcharge = this.computeSurchargeIndividual(
 					basicTax,
 					taxableIncome,
@@ -659,7 +677,7 @@ export class IndianTaxCalculator {
 				);
 			}
 		} else if (this.isTrustOrInstitution(entityType)) {
-			basicTax = taxableIncome * 0.3;
+			basicTax = d(taxableIncome).times("0.3").toNumber();
 			surcharge = this.computeSurchargeIndividual(
 				basicTax,
 				taxableIncome,
@@ -684,21 +702,27 @@ export class IndianTaxCalculator {
 			);
 		}
 
-		const cess = Math.round((basicTax + surcharge) * 0.04);
-		const totalTax = Math.round(basicTax + surcharge + cess);
+		const basicTaxDec = d(basicTax);
+		const surchargeDec = d(surcharge);
+		const cess = roundRupee(basicTaxDec.plus(surchargeDec).times("0.04"));
+		const totalTax = roundRupee(basicTaxDec.plus(surchargeDec).plus(cess));
+		const taxPaidDec = d(taxPaid);
 
-		const taxPayable = Math.max(0, totalTax - taxPaid);
-		const refundAmount = Math.max(0, taxPaid - totalTax);
+		const taxPayable = Decimal.max(0, new Decimal(totalTax).minus(taxPaidDec)).toNumber();
+		const refundAmount = Decimal.max(0, taxPaidDec.minus(totalTax)).toNumber();
 
+		const grossIncomeDec = d(grossIncome);
 		const effectiveTaxRate =
-			grossIncome > 0 ? Math.round((totalTax / grossIncome) * 10000) / 100 : 0;
+			grossIncomeDec.gt(0)
+				? roundTwo(new Decimal(totalTax).dividedBy(grossIncomeDec).times(100))
+				: 0;
 
 		return {
-			totalIncome: Math.round(grossIncome),
-			taxableIncome: Math.round(taxableIncome),
-			totalDeductions: Math.round(totalDeductions),
-			taxLiability: Math.round(totalTax),
-			taxPaid: Math.round(taxPaid),
+			totalIncome: roundRupee(grossIncomeDec),
+			taxableIncome: roundRupee(d(taxableIncome)),
+			totalDeductions: roundRupee(d(totalDeductions)),
+			taxLiability: totalTax,
+			taxPaid: roundRupee(taxPaidDec),
 			refundAmount: Math.round(refundAmount),
 			taxPayable: Math.round(taxPayable),
 			effectiveTaxRate,
@@ -853,14 +877,23 @@ export class IndianTaxCalculator {
 			);
 
 			if (data) {
-				const totalRelief = relief89 + foreignTaxCredit;
-				if (totalRelief > 0) {
-					data.taxLiability = Math.max(0, data.taxLiability - totalRelief);
-					data.taxPayable = Math.max(0, data.taxLiability - data.taxPaid);
-					data.refundAmount = Math.max(0, data.taxPaid - data.taxLiability);
+				const totalRelief = FinancialMath.add(relief89, foreignTaxCredit);
+				if (totalRelief.gt(0)) {
+					data.taxLiability = Decimal.max(
+						0,
+						d(data.taxLiability).minus(totalRelief),
+					).toNumber();
+					data.taxPayable = Decimal.max(
+						0,
+						d(data.taxLiability).minus(d(data.taxPaid)),
+					).toNumber();
+					data.refundAmount = Decimal.max(
+						0,
+						d(data.taxPaid).minus(d(data.taxLiability)),
+					).toNumber();
 					data.effectiveTaxRate =
 						grossIncome > 0
-							? Math.round((data.taxLiability / grossIncome) * 10000) / 100
+							? roundTwo(d(data.taxLiability).dividedBy(d(grossIncome)).times(100))
 							: 0;
 				}
 			}
@@ -1179,222 +1212,283 @@ export class IndianTaxCalculator {
 		const ded = req.deductions || {};
 		const tp = req.taxesPaid || {};
 
-		// 1. Gross Salary
-		const grossSalary =
-			(sal.basicSalary || 0) +
-			(sal.dearnessAllowance || 0) +
-			(sal.hraReceived || 0) +
-			(sal.specialAllowance || 0) +
-			(sal.ltaReceived || 0) +
-			(sal.otherAllowances || 0) +
-			(sal.perquisites || 0);
+		// 1. Gross Salary (Decimal precision)
+		const grossSalaryDec = FinancialMath.add(
+			sal.basicSalary || 0,
+			sal.dearnessAllowance || 0,
+			sal.hraReceived || 0,
+			sal.specialAllowance || 0,
+			sal.ltaReceived || 0,
+			sal.otherAllowances || 0,
+			sal.perquisites || 0,
+		);
+		const grossSalary = grossSalaryDec.toNumber();
 
 		// Standard deduction on salary
-		let salaryStdDed = 0;
-		if (grossSalary > 0) {
+		let salaryStdDedDec = new Decimal(0);
+		if (grossSalaryDec.gt(0)) {
 			if (regime === "new") {
-				salaryStdDed = Math.min(grossSalary, ay === "2024-25" ? 50000 : 75000);
+				salaryStdDedDec = Decimal.min(
+					grossSalaryDec,
+					ay === "2024-25" ? 50000 : 75000,
+				);
 			} else {
-				salaryStdDed = Math.min(grossSalary, 50000);
+				salaryStdDedDec = Decimal.min(grossSalaryDec, 50000);
 			}
 		}
+		const salaryStdDed = salaryStdDedDec.toNumber();
 
 		// HRA exemption (old regime only)
-		let hraExemption = 0;
+		let hraExemptionDec = new Decimal(0);
 		if (regime === "old" && (sal.hraReceived || 0) > 0 && (sal.rentPaidPerYear || 0) > 0) {
-			const salForHra = (sal.basicSalary || 0) + (sal.dearnessAllowance || 0);
-			const pctLimit = sal.isMetroCity ? 0.5 * salForHra : 0.4 * salForHra;
-			const rentMinus10 = Math.max(0, (sal.rentPaidPerYear || 0) - 0.1 * salForHra);
-			hraExemption = Math.min(sal.hraReceived || 0, pctLimit, rentMinus10);
+			const salForHra = FinancialMath.add(sal.basicSalary || 0, sal.dearnessAllowance || 0);
+			const pctLimit = salForHra.times(sal.isMetroCity ? "0.5" : "0.4");
+			const rentMinus10 = Decimal.max(
+				0,
+				d(sal.rentPaidPerYear).minus(salForHra.times("0.1")),
+			);
+			hraExemptionDec = Decimal.min(d(sal.hraReceived), pctLimit, rentMinus10);
 		}
-
-		const profTax = regime === "old" ? sal.professionalTax || 0 : 0;
-		const netSalaryIncome = Math.max(0, grossSalary - salaryStdDed - hraExemption - profTax);
+		const profTaxDec = regime === "old" ? d(sal.professionalTax) : new Decimal(0);
+		const netSalaryIncomeDec = Decimal.max(
+			0,
+			grossSalaryDec.minus(salaryStdDedDec).minus(hraExemptionDec).minus(profTaxDec),
+		);
+		const netSalaryIncome = netSalaryIncomeDec.toNumber();
 
 		// 2. House Property Income
-		let netHousePropertyIncome = 0;
+		let netHousePropertyIncomeDec = new Decimal(0);
 		if (hp.isSelfOccupied) {
 			// In old regime, home loan interest u/s 24b creates negative income up to 2L
 			if (regime === "old") {
-				netHousePropertyIncome = -Math.min(hp.homeLoanInterestSec24b || 0, 200000);
-			} else {
-				netHousePropertyIncome = 0; // Nil in new regime for self-occupied
+				netHousePropertyIncomeDec = Decimal.min(
+					d(hp.homeLoanInterestSec24b),
+					200000,
+				).negated();
 			}
 		} else {
-			const nav = Math.max(0, (hp.grossAnnualRent || 0) - (hp.municipalTaxesPaid || 0));
-			const stdDed24a = 0.3 * nav;
-			const hpCalc = nav - stdDed24a - (hp.homeLoanInterestSec24b || 0);
-			netHousePropertyIncome = Math.max(-200000, hpCalc);
+			const nav = Decimal.max(
+				0,
+				d(hp.grossAnnualRent).minus(d(hp.municipalTaxesPaid)),
+			);
+			const stdDed24a = nav.times("0.3");
+			const hpCalc = nav.minus(stdDed24a).minus(d(hp.homeLoanInterestSec24b));
+			netHousePropertyIncomeDec = Decimal.max(-200000, hpCalc);
 		}
+		const netHousePropertyIncome = netHousePropertyIncomeDec.toNumber();
 
-		// 3. Capital Gains
-		// Special rate capital gains:
-		const stcg111ARate = ay === "2024-25" ? 0.15 : 0.20;
-		const stcg111ATax = (cg.stcgEquity111A || 0) * stcg111ARate;
+		// 3. Capital Gains (Decimal precision)
+		const stcg111ARate = new Decimal(ay === "2024-25" ? "0.15" : "0.20");
+		const stcg111ATaxDec = d(cg.stcgEquity111A).times(stcg111ARate);
 
 		const ltcg112AExemption = ay === "2024-25" ? 100000 : 125000;
-		const ltcg112ARate = ay === "2024-25" ? 0.10 : 0.125;
-		const ltcg112ATaxableGains = Math.max(0, (cg.ltcgEquity112A || 0) - ltcg112AExemption);
-		const ltcg112ATax = ltcg112ATaxableGains * ltcg112ARate;
+		const ltcg112ARate = new Decimal(ay === "2024-25" ? "0.10" : "0.125");
+		const ltcg112ATaxableGainsDec = Decimal.max(
+			0,
+			d(cg.ltcgEquity112A).minus(ltcg112AExemption),
+		);
+		const ltcg112ATaxDec = ltcg112ATaxableGainsDec.times(ltcg112ARate);
 
-		const ltcgNormalTax = (cg.ltcgNormal20 || 0) * 0.20 + (cg.ltcgNormal12_5 || 0) * 0.125;
-		const totalSpecialRateCgTax = stcg111ATax + ltcg112ATax + ltcgNormalTax;
+		const ltcgNormalTaxDec = d(cg.ltcgNormal20)
+			.times("0.20")
+			.plus(d(cg.ltcgNormal12_5).times("0.125"));
+		const totalSpecialRateCgTaxDec = stcg111ATaxDec
+			.plus(ltcg112ATaxDec)
+			.plus(ltcgNormalTaxDec);
 
-		const totalCgGains =
-			(cg.stcgEquity111A || 0) +
-			(cg.ltcgEquity112A || 0) +
-			(cg.stcgSlabRate || 0) +
-			(cg.ltcgNormal20 || 0) +
-			(cg.ltcgNormal12_5 || 0);
+		const totalCgGainsDec = FinancialMath.add(
+			cg.stcgEquity111A || 0,
+			cg.ltcgEquity112A || 0,
+			cg.stcgSlabRate || 0,
+			cg.ltcgNormal20 || 0,
+			cg.ltcgNormal12_5 || 0,
+		);
+		const totalCgGains = totalCgGainsDec.toNumber();
 
 		// 4. Business Income
-		const netBusinessIncome = biz.netProfit || 0;
+		const netBusinessIncomeDec = d(biz.netProfit);
+		const netBusinessIncome = netBusinessIncomeDec.toNumber();
 
 		// 5. Other Sources
-		let pensionStdDed = 0;
+		let pensionStdDedDec = new Decimal(0);
 		if ((os.familyPension || 0) > 0) {
 			const maxPenDed = regime === "new" ? (ay === "2024-25" ? 15000 : 25000) : 15000;
-			pensionStdDed = Math.min((os.familyPension || 0) / 3, maxPenDed);
+			pensionStdDedDec = Decimal.min(d(os.familyPension).dividedBy(3), maxPenDed);
 		}
-		const netPension = Math.max(0, (os.familyPension || 0) - pensionStdDed);
+		const netPensionDec = Decimal.max(0, d(os.familyPension).minus(pensionStdDedDec));
 
-		const lotteryTax = (os.lotteryWinningsSec115BB || 0) * 0.30;
-		const cryptoTax = (os.vdaCryptoSec115BBH || 0) * 0.30;
-		const totalSpecialRateOsTax = lotteryTax + cryptoTax;
+		const lotteryTaxDec = d(os.lotteryWinningsSec115BB).times("0.30");
+		const cryptoTaxDec = d(os.vdaCryptoSec115BBH).times("0.30");
+		const totalSpecialRateOsTaxDec = lotteryTaxDec.plus(cryptoTaxDec);
 
-		const normalOtherSources =
-			(os.savingsBankInterest || 0) +
-			(os.fixedDepositInterest || 0) +
-			(os.dividendIncome || 0) +
-			netPension +
-			(os.anyOtherIncome || 0);
+		const normalOtherSourcesDec = FinancialMath.add(
+			os.savingsBankInterest || 0,
+			os.fixedDepositInterest || 0,
+			os.dividendIncome || 0,
+			netPensionDec,
+			os.anyOtherIncome || 0,
+		);
 
-		const netOtherSourcesIncome =
-			normalOtherSources + (os.lotteryWinningsSec115BB || 0) + (os.vdaCryptoSec115BBH || 0);
+		const netOtherSourcesIncomeDec = normalOtherSourcesDec
+			.plus(d(os.lotteryWinningsSec115BB))
+			.plus(d(os.vdaCryptoSec115BBH));
+		const netOtherSourcesIncome = netOtherSourcesIncomeDec.toNumber();
 
 		// Normal Gross Total Income (eligible for slab & general deductions)
-		let normalGTI = netSalaryIncome + (cg.stcgSlabRate || 0) + netBusinessIncome + normalOtherSources;
-		if (netHousePropertyIncome < 0) {
-			normalGTI = Math.max(0, normalGTI + netHousePropertyIncome);
+		let normalGTIDec = netSalaryIncomeDec
+			.plus(d(cg.stcgSlabRate))
+			.plus(netBusinessIncomeDec)
+			.plus(normalOtherSourcesDec);
+		if (netHousePropertyIncomeDec.lt(0)) {
+			normalGTIDec = Decimal.max(0, normalGTIDec.plus(netHousePropertyIncomeDec));
 		} else {
-			normalGTI += netHousePropertyIncome;
+			normalGTIDec = normalGTIDec.plus(netHousePropertyIncomeDec);
 		}
+		const normalGTI = normalGTIDec.toNumber();
 
 		// Total Gross Total Income (including special rate heads)
-		const grossTotalIncome =
-			netSalaryIncome +
-			Math.max(0, netHousePropertyIncome) +
-			totalCgGains +
-			netBusinessIncome +
-			netOtherSourcesIncome;
+		const grossTotalIncomeDec = netSalaryIncomeDec
+			.plus(Decimal.max(0, netHousePropertyIncomeDec))
+			.plus(totalCgGainsDec)
+			.plus(netBusinessIncomeDec)
+			.plus(netOtherSourcesIncomeDec);
+		const grossTotalIncome = grossTotalIncomeDec.toNumber();
 
 		// 6. Chapter VI-A Deductions
-		let totalEligibleDeductions = 0;
+		let totalEligibleDeductionsDec = new Decimal(0);
 		if (regime === "new") {
 			// In new regime, ONLY employer NPS 80CCD(2) is allowed (up to 14% of Basic + DA)
-			const salBase = (sal.basicSalary || 0) + (sal.dearnessAllowance || 0);
-			if (salBase > 0 && (sal.employerNps80CCD2 || 0) > 0) {
-				totalEligibleDeductions = Math.min(sal.employerNps80CCD2 || 0, salBase * 0.14);
+			const salBase = FinancialMath.add(sal.basicSalary || 0, sal.dearnessAllowance || 0);
+			if (salBase.gt(0) && (sal.employerNps80CCD2 || 0) > 0) {
+				totalEligibleDeductionsDec = Decimal.min(
+					d(sal.employerNps80CCD2),
+					salBase.times("0.14"),
+				);
 			}
 		} else {
 			// Old Regime Deductions
-			const sec80C = Math.min(ded.section80C || 0, 150000);
-			const sec80DSelf = Math.min(ded.section80DSelf || 0, isSenior || isSuperSenior ? 50000 : 25000);
-			const sec80DParents = Math.min(ded.section80DParents || 0, ded.isParentsSeniorCitizen ? 50000 : 25000);
-			const sec80CCD1B = Math.min(ded.section80CCD1B_NPS || 0, 50000);
-			const salBase = (sal.basicSalary || 0) + (sal.dearnessAllowance || 0);
-			const sec80CCD2 = salBase > 0 ? Math.min(sal.employerNps80CCD2 || 0, salBase * 0.10) : 0;
-			const sec80E = ded.section80E_EducationLoan || 0;
-			const sec80G = ded.section80G_Donations || 0;
-			const secInterest = isSenior || isSuperSenior
-				? Math.min(ded.section80TTB_SeniorSavings || 0, 50000)
-				: Math.min(ded.section80TTA_Savings || 0, 10000);
-			const secOther = ded.otherDeductions || 0;
+			const sec80C = Decimal.min(d(ded.section80C), 150000);
+			const sec80DSelf = Decimal.min(
+				d(ded.section80DSelf),
+				isSenior || isSuperSenior ? 50000 : 25000,
+			);
+			const sec80DParents = Decimal.min(
+				d(ded.section80DParents),
+				ded.isParentsSeniorCitizen ? 50000 : 25000,
+			);
+			const sec80CCD1B = Decimal.min(d(ded.section80CCD1B_NPS), 50000);
+			const salBase = FinancialMath.add(sal.basicSalary || 0, sal.dearnessAllowance || 0);
+			const sec80CCD2 = salBase.gt(0)
+				? Decimal.min(d(sal.employerNps80CCD2), salBase.times("0.10"))
+				: new Decimal(0);
+			const sec80E = d(ded.section80E_EducationLoan);
+			const sec80G = d(ded.section80G_Donations);
+			const secInterest =
+				isSenior || isSuperSenior
+					? Decimal.min(d(ded.section80TTB_SeniorSavings), 50000)
+					: Decimal.min(d(ded.section80TTA_Savings), 10000);
+			const secOther = d(ded.otherDeductions);
 
-			const sumDed = sec80C + sec80DSelf + sec80DParents + sec80CCD1B + sec80CCD2 + sec80E + sec80G + secInterest + secOther;
-			totalEligibleDeductions = Math.min(sumDed, normalGTI);
+			const sumDed = FinancialMath.add(
+				sec80C,
+				sec80DSelf,
+				sec80DParents,
+				sec80CCD1B,
+				sec80CCD2,
+				sec80E,
+				sec80G,
+				secInterest,
+				secOther,
+			);
+			totalEligibleDeductionsDec = Decimal.min(sumDed, normalGTIDec);
 		}
+		const totalEligibleDeductions = totalEligibleDeductionsDec.toNumber();
 
-		const normalTaxableIncome = Math.max(0, normalGTI - totalEligibleDeductions);
-		const specialRateTaxableGains =
-			(cg.stcgEquity111A || 0) +
-			ltcg112ATaxableGains +
-			(cg.ltcgNormal20 || 0) +
-			(cg.ltcgNormal12_5 || 0) +
-			(os.lotteryWinningsSec115BB || 0) +
-			(os.vdaCryptoSec115BBH || 0);
+		const normalTaxableIncomeDec = Decimal.max(
+			0,
+			normalGTIDec.minus(totalEligibleDeductionsDec),
+		);
+		const normalTaxableIncome = normalTaxableIncomeDec.toNumber();
+		const specialRateTaxableGainsDec = FinancialMath.add(
+			cg.stcgEquity111A || 0,
+			ltcg112ATaxableGainsDec,
+			cg.ltcgNormal20 || 0,
+			cg.ltcgNormal12_5 || 0,
+			os.lotteryWinningsSec115BB || 0,
+			os.vdaCryptoSec115BBH || 0,
+		);
+		const specialRateTaxableGains = specialRateTaxableGainsDec.toNumber();
 
-		const totalTaxableIncome = normalTaxableIncome + specialRateTaxableGains;
+		const totalTaxableIncomeDec = normalTaxableIncomeDec.plus(
+			specialRateTaxableGainsDec,
+		);
+		const totalTaxableIncome = totalTaxableIncomeDec.toNumber();
 
 		// 7. Normal Slab Tax & Slab Breakdown
 		const slabBreakdown: SlabBreakdownItem[] = [];
-		let normalSlabTax = 0;
+		let normalSlabTaxDec = new Decimal(0);
 		const config = this.getYearConfig(ay);
 
-		if (regime === "new") {
-			const slabs = config.newRegime.slabs;
-			for (let i = 0; i < slabs.length; i++) {
-				const s = slabs[i];
-				if (normalTaxableIncome > s.min) {
-					const slabUpper = s.max ?? normalTaxableIncome;
-					const taxableInSlab = Math.min(normalTaxableIncome, slabUpper) - s.min;
-					const taxInSlab = (taxableInSlab * s.rate) / 100;
-					normalSlabTax += taxInSlab;
-					slabBreakdown.push({
-						slabRange: s.max ? `₹${(s.min / 100000).toFixed(1)}L – ₹${(s.max / 100000).toFixed(1)}L` : `Above ₹${(s.min / 100000).toFixed(1)}L`,
-						ratePercent: s.rate,
-						taxableAmountInSlab: taxableInSlab,
-						taxAmount: taxInSlab,
-					});
-				}
-			}
-		} else {
-			const slabs = isSuperSenior
-				? config.oldRegime.slabs.superSeniorAbove80
-				: isSenior
-				? config.oldRegime.slabs.senior60to80
-				: config.oldRegime.slabs.below60;
+		const activeSlabs =
+			regime === "new"
+				? config.newRegime.slabs
+				: isSuperSenior
+					? config.oldRegime.slabs.superSeniorAbove80
+					: isSenior
+						? config.oldRegime.slabs.senior60to80
+						: config.oldRegime.slabs.below60;
 
-			for (const s of slabs) {
-				if (normalTaxableIncome > s.min) {
-					const slabUpper = s.max ?? normalTaxableIncome;
-					const taxableInSlab = Math.min(normalTaxableIncome, slabUpper) - s.min;
-					const taxInSlab = (taxableInSlab * s.rate) / 100;
-					normalSlabTax += taxInSlab;
-					slabBreakdown.push({
-						slabRange: s.max ? `₹${(s.min / 100000).toFixed(1)}L – ₹${(s.max / 100000).toFixed(1)}L` : `Above ₹${(s.min / 100000).toFixed(1)}L`,
-						ratePercent: s.rate,
-						taxableAmountInSlab: taxableInSlab,
-						taxAmount: taxInSlab,
-					});
-				}
+		for (const s of activeSlabs) {
+			if (normalTaxableIncomeDec.gt(s.min)) {
+				const slabUpper = s.max != null ? d(s.max) : normalTaxableIncomeDec;
+				const taxableInSlabDec = Decimal.min(normalTaxableIncomeDec, slabUpper).minus(
+					s.min,
+				);
+				const taxInSlabDec = taxableInSlabDec.times(s.rate).dividedBy(100);
+				normalSlabTaxDec = normalSlabTaxDec.plus(taxInSlabDec);
+				slabBreakdown.push({
+					slabRange: s.max
+						? `₹${(s.min / 100000).toFixed(1)}L – ₹${(s.max / 100000).toFixed(1)}L`
+						: `Above ₹${(s.min / 100000).toFixed(1)}L`,
+					ratePercent: s.rate,
+					taxableAmountInSlab: taxableInSlabDec.toNumber(),
+					taxAmount: taxInSlabDec.toNumber(),
+				});
 			}
 		}
+		const normalSlabTax = normalSlabTaxDec.toNumber();
 
-		const specialRateTax = totalSpecialRateCgTax + totalSpecialRateOsTax;
-		const taxBeforeRebate = normalSlabTax + specialRateTax;
+		const specialRateTaxDec = totalSpecialRateCgTaxDec.plus(totalSpecialRateOsTaxDec);
+		const specialRateTax = specialRateTaxDec.toNumber();
+		const taxBeforeRebateDec = normalSlabTaxDec.plus(specialRateTaxDec);
+		const taxBeforeRebate = taxBeforeRebateDec.toNumber();
 
 		// 8. Section 87A Rebate with Marginal Relief
-		let rebate87A = 0;
+		let rebate87ADec = new Decimal(0);
 		if (regime === "new") {
 			const limit = config.newRegime.rebate87ALimit;
 			const maxRebate = config.newRegime.rebate87AMaxAmount;
-			if (totalTaxableIncome <= limit) {
-				rebate87A = Math.min(taxBeforeRebate, maxRebate);
+			if (totalTaxableIncomeDec.lte(limit)) {
+				rebate87ADec = Decimal.min(taxBeforeRebateDec, maxRebate);
 			} else {
 				// Marginal relief in new regime: tax payable cannot exceed income in excess of rebate threshold
-				const excessIncome = totalTaxableIncome - limit;
-				if (taxBeforeRebate > excessIncome) {
-					rebate87A = Math.max(0, taxBeforeRebate - excessIncome);
+				const excessIncomeDec = totalTaxableIncomeDec.minus(limit);
+				if (taxBeforeRebateDec.gt(excessIncomeDec)) {
+					rebate87ADec = Decimal.max(
+						0,
+						taxBeforeRebateDec.minus(excessIncomeDec),
+					);
 				}
 			}
 		} else {
-			if (totalTaxableIncome <= 500000) {
-				rebate87A = Math.min(normalSlabTax, 12500);
+			if (totalTaxableIncomeDec.lte(500000)) {
+				rebate87ADec = Decimal.min(normalSlabTaxDec, 12500);
 			}
 		}
+		const rebate87A = rebate87ADec.toNumber();
 
-		const taxAfterRebate = Math.max(0, taxBeforeRebate - rebate87A);
+		const taxAfterRebateDec = Decimal.max(0, taxBeforeRebateDec.minus(rebate87ADec));
+		const taxAfterRebate = taxAfterRebateDec.toNumber();
 
 		// 9. Surcharge with Marginal Relief
 		let surchargeRate = 0;
@@ -1403,64 +1497,126 @@ export class IndianTaxCalculator {
 		else if (totalTaxableIncome > 10000000) surchargeRate = 0.15;
 		else if (totalTaxableIncome > 5000000) surchargeRate = 0.10;
 
-		let surchargeAmount = taxAfterRebate * surchargeRate;
-		let marginalReliefAmount = 0;
+		let surchargeAmountDec = taxAfterRebateDec.times(d(surchargeRate));
+		let marginalReliefAmountDec = new Decimal(0);
 
 		if (surchargeRate > 0) {
-			const threshold = surchargeRate === 0.37 ? 50000000 : surchargeRate === 0.25 ? 20000000 : surchargeRate === 0.15 ? 10000000 : 5000000;
-			const excessIncome = totalTaxableIncome - threshold;
-			const taxAtThreshold = this.computeTaxAtThreshold(threshold, regime, ay);
-			const prevSurchargeRate = surchargeRate === 0.37 ? 0.25 : surchargeRate === 0.25 ? 0.15 : surchargeRate === 0.15 ? 0.10 : 0;
-			const taxPlusSurchargeAtThreshold = taxAtThreshold * (1 + prevSurchargeRate);
-			const currentTaxPlusSurcharge = taxAfterRebate + surchargeAmount;
+			const threshold =
+				surchargeRate === 0.37
+					? 50000000
+					: surchargeRate === 0.25
+						? 20000000
+						: surchargeRate === 0.15
+							? 10000000
+							: 5000000;
+			const excessIncomeDec = totalTaxableIncomeDec.minus(threshold);
+			const taxAtThresholdDec = d(
+				this.computeTaxAtThreshold(threshold, regime, ay),
+			);
+			const prevSurchargeRate =
+				surchargeRate === 0.37
+					? 0.25
+					: surchargeRate === 0.25
+						? 0.15
+						: surchargeRate === 0.15
+							? 0.10
+							: 0;
+			const taxPlusSurchargeAtThresholdDec = taxAtThresholdDec.times(
+				new Decimal(1).plus(d(prevSurchargeRate)),
+			);
+			const currentTaxPlusSurchargeDec =
+				taxAfterRebateDec.plus(surchargeAmountDec);
 
-			if (currentTaxPlusSurcharge - taxPlusSurchargeAtThreshold > excessIncome) {
-				marginalReliefAmount = currentTaxPlusSurcharge - (taxPlusSurchargeAtThreshold + excessIncome);
-				surchargeAmount = Math.max(0, surchargeAmount - marginalReliefAmount);
+			if (
+				currentTaxPlusSurchargeDec
+					.minus(taxPlusSurchargeAtThresholdDec)
+					.gt(excessIncomeDec)
+			) {
+				marginalReliefAmountDec = currentTaxPlusSurchargeDec.minus(
+					taxPlusSurchargeAtThresholdDec.plus(excessIncomeDec),
+				);
+				surchargeAmountDec = Decimal.max(
+					0,
+					surchargeAmountDec.minus(marginalReliefAmountDec),
+				);
 			}
 		}
+		const surchargeAmount = surchargeAmountDec.toNumber();
+		const marginalReliefAmount = marginalReliefAmountDec.toNumber();
 
 		// 10. Health & Education Cess (4%)
-		const healthAndEducationCess = Math.round((taxAfterRebate + surchargeAmount) * 0.04);
-		const totalTaxLiability = Math.round(taxAfterRebate + surchargeAmount + healthAndEducationCess);
+		const healthAndEducationCessDec = taxAfterRebateDec
+			.plus(surchargeAmountDec)
+			.times("0.04")
+			.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+		const healthAndEducationCess = healthAndEducationCessDec.toNumber();
+		const totalTaxLiabilityDec = taxAfterRebateDec
+			.plus(surchargeAmountDec)
+			.plus(healthAndEducationCessDec)
+			.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+		const totalTaxLiability = totalTaxLiabilityDec.toNumber();
 
 		// 11. Advance Tax & Interest (234A/B/C)
-		const totalTdsTcs = (tp.tdsSalary || 0) + (tp.tdsOtherThanSalary || 0) + (tp.tcsDeducted || 0);
-		const assessedTax = Math.max(0, totalTaxLiability - totalTdsTcs);
+		const totalTdsTcsDec = FinancialMath.add(
+			tp.tdsSalary || 0,
+			tp.tdsOtherThanSalary || 0,
+			tp.tcsDeducted || 0,
+		);
+		const assessedTaxDec = Decimal.max(0, totalTaxLiabilityDec.minus(totalTdsTcsDec));
 
-		let interestSec234A = 0;
+		const interestSec234A = 0;
 		let interestSec234B = 0;
 		let interestSec234C = 0;
 
-		if (assessedTax >= 10000) {
-			const q1 = tp.advanceTaxQ1 || 0;
-			const q2 = tp.advanceTaxQ2 || 0;
-			const q3 = tp.advanceTaxQ3 || 0;
-			const q4 = tp.advanceTaxQ4 || 0;
-			const totalAdvanceTax = q1 + q2 + q3 + q4;
+		if (assessedTaxDec.gte(10000)) {
+			const q1 = d(tp.advanceTaxQ1);
+			const q2 = d(tp.advanceTaxQ2);
+			const q3 = d(tp.advanceTaxQ3);
+			const q4 = d(tp.advanceTaxQ4);
+			const totalAdvanceTax = FinancialMath.add(q1, q2, q3, q4);
 
 			// 234C Deferment of installments
-			const sf1 = Math.max(0, 0.15 * assessedTax - q1);
-			const sf2 = Math.max(0, 0.45 * assessedTax - (q1 + q2));
-			const sf3 = Math.max(0, 0.75 * assessedTax - (q1 + q2 + q3));
-			const sf4 = Math.max(0, assessedTax - totalAdvanceTax);
-			interestSec234C = Math.round((sf1 * 0.01 * 3) + (sf2 * 0.01 * 3) + (sf3 * 0.01 * 3) + (sf4 * 0.01 * 1));
+			const sf1 = Decimal.max(0, assessedTaxDec.times("0.15").minus(q1));
+			const sf2 = Decimal.max(0, assessedTaxDec.times("0.45").minus(q1.plus(q2)));
+			const sf3 = Decimal.max(
+				0,
+				assessedTaxDec.times("0.75").minus(q1.plus(q2).plus(q3)),
+			);
+			const sf4 = Decimal.max(0, assessedTaxDec.minus(totalAdvanceTax));
+			interestSec234C = roundRupee(
+				sf1
+					.times("0.03")
+					.plus(sf2.times("0.03"))
+					.plus(sf3.times("0.03"))
+					.plus(sf4.times("0.01")),
+			);
 
 			// 234B Default in payment of 90% advance tax
-			if (totalAdvanceTax < 0.90 * assessedTax) {
-				const shortfall234B = assessedTax - totalAdvanceTax;
-				interestSec234B = Math.round(shortfall234B * 0.01 * 3); // Standard 3-month Q1 evaluation
+			if (totalAdvanceTax.lt(assessedTaxDec.times("0.90"))) {
+				const shortfall234B = assessedTaxDec.minus(totalAdvanceTax);
+				interestSec234B = roundRupee(shortfall234B.times("0.03")); // Standard 3-month Q1 evaluation
 			}
 		}
 
 		const totalInterestPenalties = interestSec234A + interestSec234B + interestSec234C;
-		const totalTaxAndInterest = totalTaxLiability + totalInterestPenalties;
-		const totalTaxesPaid = totalTdsTcs + (tp.advanceTaxQ1 || 0) + (tp.advanceTaxQ2 || 0) + (tp.advanceTaxQ3 || 0) + (tp.advanceTaxQ4 || 0) + (tp.selfAssessmentTax || 0);
+		const totalTaxAndInterestDec = totalTaxLiabilityDec.plus(totalInterestPenalties);
+		const totalTaxAndInterest = totalTaxAndInterestDec.toNumber();
+		const totalTaxesPaidDec = FinancialMath.add(
+			totalTdsTcsDec,
+			tp.advanceTaxQ1 || 0,
+			tp.advanceTaxQ2 || 0,
+			tp.advanceTaxQ3 || 0,
+			tp.advanceTaxQ4 || 0,
+			tp.selfAssessmentTax || 0,
+		);
+		const totalTaxesPaid = totalTaxesPaidDec.toNumber();
 
-		const netBalance = totalTaxAndInterest - totalTaxesPaid;
-		const netTaxPayable = netBalance > 0 ? netBalance : 0;
-		const netRefundDue = netBalance < 0 ? Math.abs(netBalance) : 0;
-		const effectiveTaxRatePercent = totalTaxableIncome > 0 ? Number(((totalTaxLiability / totalTaxableIncome) * 100).toFixed(2)) : 0;
+		const netBalanceDec = totalTaxAndInterestDec.minus(totalTaxesPaidDec);
+		const netTaxPayable = netBalanceDec.gt(0) ? netBalanceDec.toNumber() : 0;
+		const netRefundDue = netBalanceDec.lt(0) ? netBalanceDec.abs().toNumber() : 0;
+		const effectiveTaxRatePercent = totalTaxableIncomeDec.gt(0)
+			? roundTwo(totalTaxLiabilityDec.dividedBy(totalTaxableIncomeDec).times(100))
+			: 0;
 
 		const resultData: TaxCalculationResultData = {
 			assessmentYear: ay,
@@ -1569,9 +1725,16 @@ export class IndianTaxCalculator {
 
 		const oldTotalTax = oldCalc.totalTaxLiability;
 		const newTotalTax = newCalc.totalTaxLiability;
-		const savingsAmount = Math.abs(oldTotalTax - newTotalTax);
-		const higherTax = Math.max(oldTotalTax, newTotalTax);
-		const savingsPercentage = higherTax > 0 ? Number(((savingsAmount / higherTax) * 100).toFixed(1)) : 0;
+		const savingsAmountDec = d(oldTotalTax).minus(d(newTotalTax)).abs();
+		const savingsAmount = savingsAmountDec.toNumber();
+		const higherTaxDec = Decimal.max(d(oldTotalTax), d(newTotalTax));
+		const savingsPercentage = higherTaxDec.gt(0)
+			? savingsAmountDec
+					.dividedBy(higherTaxDec)
+					.times(100)
+					.toDecimalPlaces(1, Decimal.ROUND_HALF_EVEN)
+					.toNumber()
+			: 0;
 		const optimalRegime = oldTotalTax <= newTotalTax ? "old" : "new";
 
 		let breakEvenDeductionRequired: number | undefined;
@@ -1580,7 +1743,7 @@ export class IndianTaxCalculator {
 		if (optimalRegime === "new") {
 			// Estimate additional deduction needed under old regime
 			// Assuming top marginal slab of 30% (+4% cess = 31.2%)
-			breakEvenDeductionRequired = Math.round(savingsAmount / 0.312);
+			breakEvenDeductionRequired = roundRupee(savingsAmountDec.dividedBy("0.312"));
 			advisoryNote = `Under the New Regime (${ay}), you save ₹${savingsAmount.toLocaleString("en-IN")} (${savingsPercentage}% lower tax). To make the Old Regime financially beneficial, you would need additional eligible Chapter VI-A deductions of at least ₹${breakEvenDeductionRequired.toLocaleString("en-IN")}.`;
 		} else {
 			advisoryNote = `Under the Old Regime (${ay}), your deductions (80C, 80D, HRA, Home Loan) save you ₹${savingsAmount.toLocaleString("en-IN")} compared to the default New Regime.`;

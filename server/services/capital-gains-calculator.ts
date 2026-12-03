@@ -20,6 +20,33 @@ import type { InsertCapitalGainsTaxReminder } from "@shared/schema";
 import { exitLoadService } from "./exit-load-service";
 import { getTaxRatesForAsset, CESS_RATE, type TaxAssetClass } from "./tax-regime-config";
 import { logger } from "../logger";
+import { Decimal, FinancialMath } from "../core/finance/math-engine";
+
+export const CAPITAL_GAINS_ENGINE_VERSION = "2.0.0-DECIMAL";
+
+/** Helper to safely parse numeric strings/numbers to Decimal (fallback 0 on non-finite) */
+function toDecSafe(value: unknown, fallback = 0): Decimal {
+	if (value instanceof Decimal) return value.isFinite() ? value : new Decimal(fallback);
+	if (typeof value === "number") {
+		return Number.isFinite(value) ? FinancialMath.d(value) : new Decimal(fallback);
+	}
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (!trimmed) return new Decimal(fallback);
+		try {
+			const d = new Decimal(trimmed);
+			return d.isFinite() ? d : new Decimal(fallback);
+		} catch {
+			return new Decimal(fallback);
+		}
+	}
+	return new Decimal(fallback);
+}
+
+/** Round Decimal money value to 2 decimal places using Banker's Rounding */
+function roundMoney(value: Decimal): number {
+	return value.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+}
 
 /** Typed row for the holdings breakdown array */
 interface HoldingBreakdownItem {
@@ -40,6 +67,8 @@ interface CapitalGainsBreakdown {
 	stcgTax: number;
 	ltcgTax: number;
 	totalTaxLiability: number;
+	engine_version?: string;
+	calculation_timestamp?: string;
 	holdings: {
 		symbol: string;
 		quantity: number;
@@ -59,6 +88,8 @@ interface RealizedGainsBreakdown {
 	stcgTax: number;
 	ltcgTax: number;
 	totalTaxLiability: number;
+	engine_version?: string;
+	calculation_timestamp?: string;
 	trades: {
 		orderId: string;
 		schemeName: string;
@@ -82,6 +113,8 @@ interface CombinedGainsBreakdown {
 		totalTaxLiability: number;
 	};
 	fiscalYear: string;
+	engine_version?: string;
+	calculation_timestamp?: string;
 }
 
 interface QuarterlyReminderData {
@@ -193,22 +226,31 @@ export class CapitalGainsCalculatorService {
 				}
 			}
 
-			let totalSTCG = 0;
-			let totalLTCG = 0;
+			let totalSTCG = new Decimal(0);
+			let totalLTCG = new Decimal(0);
+			const stcgRateDec = FinancialMath.d(stcgRate);
+			const ltcgRateDec = FinancialMath.d(ltcgRate);
 			const holdingsBreakdown: HoldingBreakdownItem[] = [];
 
 			for (const holding of flattenedHoldings) {
-				const quantity = Number.parseFloat(holding.quantity?.toString() || "0");
-				const avgPrice = Number.parseFloat(holding.avgPrice?.toString() || "0");
+				const quantityDec = toDecSafe(holding.quantity?.toString() || "0");
+				const avgPriceDec = toDecSafe(holding.avgPrice?.toString() || "0");
+				const quantity = quantityDec.toNumber();
+				const avgPrice = avgPriceDec.toNumber();
 
 				// Schema stores current value as 'currentValue' (not 'currentPrice')
-				const dbCurrentPrice = (holding as any).currentPrice != null
-					? Number.parseFloat(String((holding as any).currentPrice))
-					: holding.currentValue != null
-						? Number.parseFloat(holding.currentValue.toString()) / Math.max(quantity, 1)
-						: null;
-				const hasMarketPrice = dbCurrentPrice !== null && dbCurrentPrice > 0;
-				const currentPrice = hasMarketPrice ? dbCurrentPrice : avgPrice;
+				const dbCurrentPriceDec =
+					(holding as any).currentPrice != null
+						? toDecSafe((holding as any).currentPrice)
+						: holding.currentValue != null
+							? toDecSafe(holding.currentValue.toString()).dividedBy(
+									Decimal.max(quantityDec, 1),
+								)
+							: null;
+				const hasMarketPrice =
+					dbCurrentPriceDec !== null && dbCurrentPriceDec.gt(0);
+				const currentPriceDec = hasMarketPrice ? dbCurrentPriceDec : avgPriceDec;
+				const currentPrice = currentPriceDec.toNumber();
 				const priceSource: "market" | "estimate" = hasMarketPrice
 					? "market"
 					: "estimate";
@@ -220,64 +262,85 @@ export class CapitalGainsCalculatorService {
 					[];
 
 				if (matchedLots.length > 0) {
-					let lotQtySum = 0;
-					let lotCostSum = 0;
-					let weightedDaysSum = 0;
-					let holdingUnrealizedGain = 0;
-					let holdingUnrealizedTax = 0;
-					let stcgGainForHolding = 0;
-					let ltcgGainForHolding = 0;
+					let lotQtySum = new Decimal(0);
+					let lotCostSum = new Decimal(0);
+					let weightedDaysSum = new Decimal(0);
+					let holdingUnrealizedGain = new Decimal(0);
+					let holdingUnrealizedTax = new Decimal(0);
+					let stcgGainForHolding = new Decimal(0);
+					let ltcgGainForHolding = new Decimal(0);
 
 					for (const lot of matchedLots) {
-						const lQty = Number.parseFloat(String(lot.remainingUnits ?? lot.units ?? "0"));
-						if (!Number.isFinite(lQty) || lQty <= 0) continue;
-						const lCost = Number.parseFloat(String(lot.costPerUnit ?? avgPrice ?? "0"));
-						const lPurchaseDate = lot.purchaseDate ? new Date(lot.purchaseDate) : new Date();
+						const lQty = toDecSafe(lot.remainingUnits ?? lot.units ?? "0");
+						if (!lQty.isFinite() || lQty.lte(0)) continue;
+						const lCost = toDecSafe(lot.costPerUnit ?? avgPrice ?? "0");
+						const lPurchaseDate = lot.purchaseDate
+							? new Date(lot.purchaseDate)
+							: new Date();
 						const lDays = Math.floor(
 							(Date.now() - lPurchaseDate.getTime()) / (1000 * 60 * 60 * 24),
 						);
 						const lIsStcg = lDays <= thresholdDays;
-						const lGain = hasMarketPrice ? (currentPrice - lCost) * lQty : 0;
-						const lTax = hasMarketPrice && lGain > 0 ? lGain * (lIsStcg ? stcgRate : ltcgRate) : 0;
+						const lGain = hasMarketPrice
+							? currentPriceDec.minus(lCost).times(lQty)
+							: new Decimal(0);
+						const lTax =
+							hasMarketPrice && lGain.gt(0)
+								? lGain.times(lIsStcg ? stcgRateDec : ltcgRateDec)
+								: new Decimal(0);
 
-						lotQtySum += lQty;
-						lotCostSum += lCost * lQty;
-						weightedDaysSum += lDays * lQty;
-						holdingUnrealizedGain += lGain;
-						holdingUnrealizedTax += lTax;
+						lotQtySum = lotQtySum.plus(lQty);
+						lotCostSum = lotCostSum.plus(lCost.times(lQty));
+						weightedDaysSum = weightedDaysSum.plus(lQty.times(lDays));
+						holdingUnrealizedGain = holdingUnrealizedGain.plus(lGain);
+						holdingUnrealizedTax = holdingUnrealizedTax.plus(lTax);
 
-						if (hasMarketPrice && lGain > 0) {
+						if (hasMarketPrice && lGain.gt(0)) {
 							if (lIsStcg) {
-								stcgGainForHolding += lGain;
-								totalSTCG += lGain;
+								stcgGainForHolding = stcgGainForHolding.plus(lGain);
+								totalSTCG = totalSTCG.plus(lGain);
 							} else {
-								ltcgGainForHolding += lGain;
-								totalLTCG += lGain;
+								ltcgGainForHolding = ltcgGainForHolding.plus(lGain);
+								totalLTCG = totalLTCG.plus(lGain);
 							}
 						}
 					}
 
-					const effectiveQty = lotQtySum > 0 ? lotQtySum : quantity;
-					const effectiveAvgPrice = lotQtySum > 0 ? lotCostSum / lotQtySum : avgPrice;
-					const effectiveDays = lotQtySum > 0 ? Math.round(weightedDaysSum / lotQtySum) : 0;
+					const effectiveQty = lotQtySum.gt(0) ? lotQtySum.toNumber() : quantity;
+					const effectiveAvgPrice = lotQtySum.gt(0)
+						? lotCostSum
+								.dividedBy(lotQtySum)
+								.toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN)
+								.toNumber()
+						: avgPrice;
+					const effectiveDays = lotQtySum.gt(0)
+						? weightedDaysSum
+								.dividedBy(lotQtySum)
+								.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN)
+								.toNumber()
+						: 0;
 
 					holdingsBreakdown.push({
 						symbol: holding.symbol ?? "",
 						quantity: effectiveQty,
-						avgPrice: Math.round(effectiveAvgPrice * 10000) / 10000,
+						avgPrice: effectiveAvgPrice,
 						currentPrice,
 						priceSource,
 						holdingPeriodDays: effectiveDays,
-						type: stcgGainForHolding >= ltcgGainForHolding && effectiveDays <= thresholdDays ? "STCG" : "LTCG",
-						unrealizedGain: Math.round(holdingUnrealizedGain * 100) / 100,
-						unrealizedTax: Math.round(holdingUnrealizedTax * 100) / 100,
+						type:
+							stcgGainForHolding.gte(ltcgGainForHolding) &&
+							effectiveDays <= thresholdDays
+								? "STCG"
+								: "LTCG",
+						unrealizedGain: roundMoney(holdingUnrealizedGain),
+						unrealizedTax: roundMoney(holdingUnrealizedTax),
 					});
 					continue;
 				}
 
-				const unrealizedGain = hasMarketPrice
-					? (currentPrice - avgPrice) * quantity
-					: 0;
+				const unrealizedGainDec = hasMarketPrice
+					? currentPriceDec.minus(avgPriceDec).times(quantityDec)
+					: new Decimal(0);
 
 				const purchaseDate = holding.purchaseDate
 					? new Date(holding.purchaseDate)
@@ -289,15 +352,17 @@ export class CapitalGainsCalculatorService {
 				);
 
 				const isSTCG = holdingPeriodDays <= thresholdDays;
-				const taxRate = isSTCG ? stcgRate : ltcgRate;
-				const unrealizedTax =
-					hasMarketPrice && unrealizedGain > 0 ? unrealizedGain * taxRate : 0;
+				const taxRateDec = isSTCG ? stcgRateDec : ltcgRateDec;
+				const unrealizedTaxDec =
+					hasMarketPrice && unrealizedGainDec.gt(0)
+						? unrealizedGainDec.times(taxRateDec)
+						: new Decimal(0);
 
-				if (hasMarketPrice && unrealizedGain > 0) {
+				if (hasMarketPrice && unrealizedGainDec.gt(0)) {
 					if (isSTCG) {
-						totalSTCG += unrealizedGain;
+						totalSTCG = totalSTCG.plus(unrealizedGainDec);
 					} else {
-						totalLTCG += unrealizedGain;
+						totalLTCG = totalLTCG.plus(unrealizedGainDec);
 					}
 				}
 
@@ -309,29 +374,33 @@ export class CapitalGainsCalculatorService {
 					priceSource,
 					holdingPeriodDays,
 					type: isSTCG ? ("STCG" as const) : ("LTCG" as const),
-					unrealizedGain,
-					unrealizedTax,
+					unrealizedGain: roundMoney(unrealizedGainDec),
+					unrealizedTax: roundMoney(unrealizedTaxDec),
 				});
 			}
 
 			const equityRates = getTaxRatesForAsset("equity");
-			const ltcgExemption = Math.min(
-				equityRates.ltcgExemption,
-				Math.max(0, totalLTCG),
+			const zero = new Decimal(0);
+			const ltcgExemption = Decimal.min(
+				FinancialMath.d(equityRates.ltcgExemption),
+				Decimal.max(zero, totalLTCG),
 			);
-			const taxableLTCG = Math.max(0, totalLTCG - ltcgExemption);
-			const baseStcgTax = totalSTCG * stcgRate;
-			const baseLtcgTax = taxableLTCG * ltcgRate;
-			const stcgTax = baseStcgTax * (1 + CESS_RATE);
-			const ltcgTax = baseLtcgTax * (1 + CESS_RATE);
-			const totalTaxLiability = stcgTax + ltcgTax;
+			const taxableLTCG = Decimal.max(zero, totalLTCG.minus(ltcgExemption));
+			const cessMultiplier = new Decimal(1).plus(FinancialMath.d(CESS_RATE));
+			const baseStcgTax = totalSTCG.times(stcgRateDec);
+			const baseLtcgTax = taxableLTCG.times(ltcgRateDec);
+			const stcgTax = baseStcgTax.times(cessMultiplier);
+			const ltcgTax = baseLtcgTax.times(cessMultiplier);
+			const totalTaxLiability = stcgTax.plus(ltcgTax);
 
 			return {
-				stcgAmount: Math.round(totalSTCG * 100) / 100,
-				ltcgAmount: Math.round(totalLTCG * 100) / 100,
-				stcgTax: Math.round(stcgTax * 100) / 100,
-				ltcgTax: Math.round(ltcgTax * 100) / 100,
-				totalTaxLiability: Math.round(totalTaxLiability * 100) / 100,
+				stcgAmount: roundMoney(totalSTCG),
+				ltcgAmount: roundMoney(totalLTCG),
+				stcgTax: roundMoney(stcgTax),
+				ltcgTax: roundMoney(ltcgTax),
+				totalTaxLiability: roundMoney(totalTaxLiability),
+				engine_version: CAPITAL_GAINS_ENGINE_VERSION,
+				calculation_timestamp: new Date().toISOString(),
 				holdings: holdingsBreakdown,
 			};
 		} catch (error) {
@@ -380,26 +449,20 @@ export class CapitalGainsCalculatorService {
 					),
 				);
 
-			let totalSTCG = 0;
-			let totalLTCG = 0;
+			let totalSTCG = new Decimal(0);
+			let totalLTCG = new Decimal(0);
 			const trades: RealizedGainsBreakdown["trades"] = [];
 
 			for (const order of settledSellOrders) {
-				const realizedGain = Number.parseFloat(
-					order.realizedGain?.toString() || "0",
-				);
-				const taxableGain = Number.parseFloat(
-					order.taxableGain?.toString() || "0",
-				);
-				const estimatedTax = Number.parseFloat(
-					order.estimatedTax?.toString() || "0",
-				);
+				const realizedGainDec = toDecSafe(order.realizedGain?.toString() || "0");
+				const taxableGainDec = toDecSafe(order.taxableGain?.toString() || "0");
+				const estimatedTaxDec = toDecSafe(order.estimatedTax?.toString() || "0");
 				const gainType = (order.gainType || "STCG") as "STCG" | "LTCG";
 
 				if (gainType === "STCG") {
-					totalSTCG += realizedGain;
+					totalSTCG = totalSTCG.plus(realizedGainDec);
 				} else {
-					totalLTCG += realizedGain;
+					totalLTCG = totalLTCG.plus(realizedGainDec);
 				}
 
 				trades.push({
@@ -408,28 +471,36 @@ export class CapitalGainsCalculatorService {
 					isin: order.isin || undefined,
 					saleDate: order.settledAt?.toISOString().split("T")[0] || "",
 					type: gainType,
-					realizedGain,
-					taxableGain,
-					estimatedTax,
+					realizedGain: roundMoney(realizedGainDec),
+					taxableGain: roundMoney(taxableGainDec),
+					estimatedTax: roundMoney(estimatedTaxDec),
 				});
 			}
 
-			const baseStcgTax = totalSTCG > 0 ? totalSTCG * stcgRate : 0;
+			const zero = new Decimal(0);
+			const stcgRateDec = FinancialMath.d(stcgRate);
+			const ltcgRateDec = FinancialMath.d(ltcgRate);
+			const baseStcgTax = totalSTCG.gt(0) ? totalSTCG.times(stcgRateDec) : zero;
 			const equityRates = getTaxRatesForAsset("equity");
-			const ltcgExemption = Math.min(
-				equityRates.ltcgExemption,
-				Math.max(0, totalLTCG),
+			const ltcgExemption = Decimal.min(
+				FinancialMath.d(equityRates.ltcgExemption),
+				Decimal.max(zero, totalLTCG),
 			);
-			const baseLtcgTax = Math.max(0, totalLTCG - ltcgExemption) * ltcgRate;
-			const stcgTax = baseStcgTax * (1 + CESS_RATE);
-			const ltcgTax = baseLtcgTax * (1 + CESS_RATE);
+			const baseLtcgTax = Decimal.max(zero, totalLTCG.minus(ltcgExemption)).times(
+				ltcgRateDec,
+			);
+			const cessMultiplier = new Decimal(1).plus(FinancialMath.d(CESS_RATE));
+			const stcgTax = baseStcgTax.times(cessMultiplier);
+			const ltcgTax = baseLtcgTax.times(cessMultiplier);
 
 			return {
-				stcgAmount: Math.round(totalSTCG * 100) / 100,
-				ltcgAmount: Math.round(totalLTCG * 100) / 100,
-				stcgTax: Math.round(stcgTax * 100) / 100,
-				ltcgTax: Math.round(ltcgTax * 100) / 100,
-				totalTaxLiability: Math.round((stcgTax + ltcgTax) * 100) / 100,
+				stcgAmount: roundMoney(totalSTCG),
+				ltcgAmount: roundMoney(totalLTCG),
+				stcgTax: roundMoney(stcgTax),
+				ltcgTax: roundMoney(ltcgTax),
+				totalTaxLiability: roundMoney(stcgTax.plus(ltcgTax)),
+				engine_version: CAPITAL_GAINS_ENGINE_VERSION,
+				calculation_timestamp: new Date().toISOString(),
 				trades,
 			};
 		} catch (error) {
@@ -449,35 +520,40 @@ export class CapitalGainsCalculatorService {
 			this.calculateRealizedGains(userId, fy),
 		]);
 
-		const totalStcg = unrealized.stcgAmount + realized.stcgAmount;
-		const totalLtcg = unrealized.ltcgAmount + realized.ltcgAmount;
+		const zero = new Decimal(0);
+		const totalStcg = FinancialMath.add(unrealized.stcgAmount, realized.stcgAmount);
+		const totalLtcg = FinancialMath.add(unrealized.ltcgAmount, realized.ltcgAmount);
 		const { stcgRate, ltcgRate } = await this.getTaxRates();
 		const equityRates = getTaxRatesForAsset("equity");
+		const cessMultiplier = new Decimal(1).plus(FinancialMath.d(CESS_RATE));
 
 		// Unified single ₹1.25L exemption applied across the combined portfolio for the FY
-		const ltcgExemption = Math.min(
-			equityRates.ltcgExemption,
-			Math.max(0, totalLtcg),
+		const ltcgExemption = Decimal.min(
+			FinancialMath.d(equityRates.ltcgExemption),
+			Decimal.max(zero, totalLtcg),
 		);
-		const taxableCombinedLtcg = Math.max(0, totalLtcg - ltcgExemption);
-		const combinedStcgTax =
-			Math.round(totalStcg * stcgRate * (1 + CESS_RATE) * 100) / 100;
-		const combinedLtcgTax =
-			Math.round(taxableCombinedLtcg * ltcgRate * (1 + CESS_RATE) * 100) / 100;
-		const combinedTotalTax =
-			Math.round((combinedStcgTax + combinedLtcgTax) * 100) / 100;
+		const taxableCombinedLtcg = Decimal.max(zero, totalLtcg.minus(ltcgExemption));
+		const combinedStcgTax = Decimal.max(zero, totalStcg)
+			.times(FinancialMath.d(stcgRate))
+			.times(cessMultiplier);
+		const combinedLtcgTax = taxableCombinedLtcg
+			.times(FinancialMath.d(ltcgRate))
+			.times(cessMultiplier);
+		const combinedTotalTax = roundMoney(combinedStcgTax) + roundMoney(combinedLtcgTax);
 
 		return {
 			unrealized,
 			realized,
 			combined: {
-				stcgAmount: Math.round(totalStcg * 100) / 100,
-				ltcgAmount: Math.round(totalLtcg * 100) / 100,
-				stcgTax: combinedStcgTax,
-				ltcgTax: combinedLtcgTax,
-				totalTaxLiability: combinedTotalTax,
+				stcgAmount: roundMoney(totalStcg),
+				ltcgAmount: roundMoney(totalLtcg),
+				stcgTax: roundMoney(combinedStcgTax),
+				ltcgTax: roundMoney(combinedLtcgTax),
+				totalTaxLiability: roundMoney(FinancialMath.d(combinedTotalTax)),
 			},
 			fiscalYear: fy,
+			engine_version: CAPITAL_GAINS_ENGINE_VERSION,
+			calculation_timestamp: new Date().toISOString(),
 		};
 	}
 
@@ -513,36 +589,42 @@ export class CapitalGainsCalculatorService {
 				const dueYear = dueMonth <= 3 ? fyEndYear : fyStartYear;
 				const dueDate = `${dueYear}-${month}-${day}`;
 
-				// Calculate cumulative tax liability for this quarter
-				const cumulativeTaxLiability = annualTaxLiability * schedule.percentage;
+				// Calculate cumulative tax liability for this quarter in Decimal precision
+				const pctDec = FinancialMath.d(schedule.percentage);
+				const cumulativeTaxDec = FinancialMath.d(annualTaxLiability).times(pctDec);
+				const estStcgDec = FinancialMath.d(gainsBreakdown.stcgAmount).times(pctDec);
+				const estLtcgDec = FinancialMath.d(gainsBreakdown.ltcgAmount).times(pctDec);
 
 				const reminderData: QuarterlyReminderData = {
 					quarter: schedule.quarter,
 					dueDate,
-					estimatedSTCG: gainsBreakdown.stcgAmount * schedule.percentage,
-					estimatedLTCG: gainsBreakdown.ltcgAmount * schedule.percentage,
-					totalTaxLiability: cumulativeTaxLiability,
-					cumulativePercentage: schedule.percentage * 100,
+					estimatedSTCG: roundMoney(estStcgDec),
+					estimatedLTCG: roundMoney(estLtcgDec),
+					totalTaxLiability: roundMoney(cumulativeTaxDec),
+					cumulativePercentage: pctDec.times(100).toNumber(),
 				};
 
 				reminders.push(reminderData);
 
-				// Create database record
+				// Create database record (stored in paisa string)
 				reminderRecords.push({
 					userId,
 					subscriptionId,
 					quarter: schedule.quarter,
 					financialYear,
 					dueDate,
-					estimatedSTCG: Math.round(
-						reminderData.estimatedSTCG * 100,
-					).toString(),
-					estimatedLTCG: Math.round(
-						reminderData.estimatedLTCG * 100,
-					).toString(),
-					totalTaxLiability: Math.round(
-						cumulativeTaxLiability * 100,
-					).toString(),
+					estimatedSTCG: estStcgDec
+						.times(100)
+						.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN)
+						.toFixed(0),
+					estimatedLTCG: estLtcgDec
+						.times(100)
+						.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN)
+						.toFixed(0),
+					totalTaxLiability: cumulativeTaxDec
+						.times(100)
+						.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN)
+						.toFixed(0),
 					status: "pending",
 				});
 			}
@@ -681,8 +763,8 @@ export class CapitalGainsCalculatorService {
 	} {
 		// Allow passing a sale date for accurate STCG/LTCG calculation at redemption time
 		const referenceDate = saleDate ? new Date(saleDate) : new Date();
-		let ltcgUnits = 0;
-		let stcgUnits = 0;
+		let ltcgUnitsDec = new Decimal(0);
+		let stcgUnitsDec = new Decimal(0);
 		const breakdown: Array<{
 			date: string;
 			units: number;
@@ -697,11 +779,12 @@ export class CapitalGainsCalculatorService {
 					(1000 * 60 * 60 * 24),
 			);
 			const type: "LTCG" | "STCG" = holdingDays >= 365 ? "LTCG" : "STCG";
+			const lotUnitsDec = FinancialMath.d(lot.units);
 
 			if (type === "LTCG") {
-				ltcgUnits += lot.units;
+				ltcgUnitsDec = ltcgUnitsDec.plus(lotUnitsDec);
 			} else {
-				stcgUnits += lot.units;
+				stcgUnitsDec = stcgUnitsDec.plus(lotUnitsDec);
 			}
 
 			breakdown.push({
@@ -713,8 +796,8 @@ export class CapitalGainsCalculatorService {
 		}
 
 		return {
-			ltcgUnits,
-			stcgUnits,
+			ltcgUnits: ltcgUnitsDec.toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toNumber(),
+			stcgUnits: stcgUnitsDec.toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toNumber(),
 			lotsBreakdown: breakdown,
 			referenceDate: referenceDate.toISOString().split("T")[0],
 		};
@@ -751,8 +834,11 @@ export class CapitalGainsCalculatorService {
 		stcgAmount: number;
 	}> {
 		const today = new Date();
-		const unitsToRedeem = redemptionAmount / currentNav;
-		let remainingUnits = unitsToRedeem;
+		const currentNavDec = FinancialMath.d(currentNav);
+		const unitsToRedeemDec = currentNavDec.gt(0)
+			? FinancialMath.d(redemptionAmount).dividedBy(currentNavDec)
+			: new Decimal(0);
+		let remainingUnits = unitsToRedeemDec;
 
 		const consumedLots: Array<{
 			purchaseDate: string;
@@ -763,9 +849,9 @@ export class CapitalGainsCalculatorService {
 			exitLoadSource: "database" | "generic";
 		}> = [];
 
-		let totalExitLoad = 0;
-		let ltcgAmount = 0;
-		let stcgAmount = 0;
+		let totalExitLoadDec = new Decimal(0);
+		let ltcgAmountDec = new Decimal(0);
+		let stcgAmountDec = new Decimal(0);
 
 		const sortedLots = [...lots].sort(
 			(a, b) =>
@@ -773,16 +859,17 @@ export class CapitalGainsCalculatorService {
 		);
 
 		for (const lot of sortedLots) {
-			if (remainingUnits <= 0) break;
+			if (remainingUnits.lte(0)) break;
 
-			const unitsFromThisLot = Math.min(remainingUnits, lot.units);
+			const lotUnitsDec = FinancialMath.d(lot.units);
+			const unitsFromThisLotDec = Decimal.min(remainingUnits, lotUnitsDec);
 			const purchaseDate = new Date(lot.purchaseDate);
 			const holdingDays = Math.floor(
 				(today.getTime() - purchaseDate.getTime()) / (1000 * 60 * 60 * 24),
 			);
 			const taxType: "LTCG" | "STCG" = holdingDays >= 365 ? "LTCG" : "STCG";
 
-			const lotValue = unitsFromThisLot * currentNav;
+			const lotValue = roundMoney(unitsFromThisLotDec.times(currentNavDec));
 			let exitLoadAmount = 0;
 			let hasExitLoad = false;
 			let exitLoadSource: "database" | "generic" = "generic";
@@ -805,32 +892,36 @@ export class CapitalGainsCalculatorService {
 				);
 			}
 
-			const gain = (currentNav - lot.nav) * unitsFromThisLot;
-			if (taxType === "LTCG") {
-				ltcgAmount += Math.max(0, gain);
-			} else {
-				stcgAmount += Math.max(0, gain);
+			const gainDec = currentNavDec
+				.minus(FinancialMath.d(lot.nav))
+				.times(unitsFromThisLotDec);
+			if (gainDec.gt(0)) {
+				if (taxType === "LTCG") {
+					ltcgAmountDec = ltcgAmountDec.plus(gainDec);
+				} else {
+					stcgAmountDec = stcgAmountDec.plus(gainDec);
+				}
 			}
 
 			consumedLots.push({
 				purchaseDate: lot.purchaseDate,
-				units: unitsFromThisLot,
+				units: unitsFromThisLotDec.toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toNumber(),
 				taxType,
 				hasExitLoad,
 				exitLoadAmount,
 				exitLoadSource,
 			});
 
-			totalExitLoad += exitLoadAmount;
-			remainingUnits -= unitsFromThisLot;
+			totalExitLoadDec = totalExitLoadDec.plus(FinancialMath.d(exitLoadAmount));
+			remainingUnits = remainingUnits.minus(unitsFromThisLotDec);
 		}
 
 		return {
-			unitsToRedeem,
+			unitsToRedeem: unitsToRedeemDec.toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN).toNumber(),
 			consumedLots,
-			totalExitLoad,
-			ltcgAmount,
-			stcgAmount,
+			totalExitLoad: roundMoney(totalExitLoadDec),
+			ltcgAmount: roundMoney(ltcgAmountDec),
+			stcgAmount: roundMoney(stcgAmountDec),
 		};
 	}
 }

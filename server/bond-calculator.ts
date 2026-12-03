@@ -12,7 +12,10 @@
  * and convexity. Newton-Raphson is the fallback.
  */
 
+import { Decimal, FinancialMath } from "./core/finance/math-engine";
 import { callPython } from "./clients/python-client";
+
+export const BOND_CALCULATOR_ENGINE_VERSION = "2.0.0-DECIMAL";
 
 /**
  * Calculate days between two dates
@@ -37,14 +40,14 @@ export function calculateAccruedInterest(params: {
 		params;
 
 	// Days per period
-	const daysPerPeriod: Record<typeof frequency, number> = {
-		annual: 365,
-		semi_annual: 182.5,
-		quarterly: 91.25,
-		monthly: 30.42,
+	const daysPerPeriod: Record<typeof frequency, string> = {
+		annual: "365",
+		semi_annual: "182.5",
+		quarterly: "91.25",
+		monthly: "30.42",
 	};
 
-	const daysSinceLastCoupon = daysBetween(lastCouponDate, settlementDate);
+	const daysSinceLastCoupon = new Decimal(daysBetween(lastCouponDate, settlementDate));
 	const periodsPerYear: Record<typeof frequency, number> = {
 		annual: 1,
 		semi_annual: 2,
@@ -52,12 +55,14 @@ export function calculateAccruedInterest(params: {
 		monthly: 12,
 	};
 
-	const couponPerPeriod =
-		(faceValue * (couponRate / 100)) / periodsPerYear[frequency];
-	const accruedInterest =
-		couponPerPeriod * (daysSinceLastCoupon / daysPerPeriod[frequency]);
+	const couponPerPeriod = FinancialMath.d(faceValue)
+		.times(FinancialMath.d(couponRate).dividedBy(100))
+		.dividedBy(periodsPerYear[frequency]);
+	const accruedInterest = couponPerPeriod.times(
+		daysSinceLastCoupon.dividedBy(daysPerPeriod[frequency]),
+	);
 
-	return Math.round(accruedInterest * 100) / 100;
+	return accruedInterest.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 }
 
 const FREQ_MAP: Record<string, number> = {
@@ -135,32 +140,55 @@ export async function calculateYieldToMaturity(params: {
 	});
 	if (pyResult) return pyResult.ytmPct;
 
-	// Newton-Raphson fallback
-	const n = FREQ_MAP[frequency] ?? 2;
-	const totalPeriods = yearsToMaturity * n;
-	const couponPayment = (faceValue * (couponRate / 100)) / n;
-	let ytm =
-		(couponPayment * n + (faceValue - currentPrice) / yearsToMaturity) /
-		currentPrice;
+	// Newton-Raphson fallback in 28-digit Decimal precision
+	if (currentPrice <= 0 || yearsToMaturity <= 0 || faceValue <= 0) return 0;
+	const n = new Decimal(FREQ_MAP[frequency] ?? 2);
+	const yearsDec = FinancialMath.d(yearsToMaturity);
+	const totalPeriods = yearsDec.times(n).round().toNumber();
+	const fvDec = FinancialMath.d(faceValue);
+	const priceDec = FinancialMath.d(currentPrice);
+	const couponPayment = fvDec
+		.times(FinancialMath.d(couponRate).dividedBy(100))
+		.dividedBy(n);
+	let ytm = couponPayment
+		.times(n)
+		.plus(fvDec.minus(priceDec).dividedBy(yearsDec))
+		.dividedBy(priceDec);
+	const tol = new Decimal("0.000001");
 
 	for (let i = 0; i < 100; i++) {
-		const ytmPerPeriod = ytm / n;
-		let pv = 0;
-		for (let t = 1; t <= totalPeriods; t++)
-			pv += couponPayment / (1 + ytmPerPeriod) ** t;
-		pv += faceValue / (1 + ytmPerPeriod) ** totalPeriods;
-		let dpv = 0;
-		for (let t = 1; t <= totalPeriods; t++)
-			dpv += (-t * couponPayment) / (n * (1 + ytmPerPeriod) ** (t + 1));
-		dpv +=
-			(-totalPeriods * faceValue) /
-			(n * (1 + ytmPerPeriod) ** (totalPeriods + 1));
-		const newYtm = ytm - (pv - currentPrice) / dpv;
-		if (Math.abs(newYtm - ytm) < 0.000001)
-			return Math.round(newYtm * 10000) / 100;
+		const ytmPerPeriod = ytm.dividedBy(n);
+		const onePlusYtm = new Decimal(1).plus(ytmPerPeriod);
+		if (onePlusYtm.lte(0)) break;
+
+		let pv = new Decimal(0);
+		for (let t = 1; t <= totalPeriods; t++) {
+			pv = pv.plus(couponPayment.dividedBy(Decimal.pow(onePlusYtm, t)));
+		}
+		pv = pv.plus(fvDec.dividedBy(Decimal.pow(onePlusYtm, totalPeriods)));
+
+		let dpv = new Decimal(0);
+		for (let t = 1; t <= totalPeriods; t++) {
+			dpv = dpv.plus(
+				couponPayment
+					.times(-t)
+					.dividedBy(n.times(Decimal.pow(onePlusYtm, t + 1))),
+			);
+		}
+		dpv = dpv.plus(
+			fvDec
+				.times(-totalPeriods)
+				.dividedBy(n.times(Decimal.pow(onePlusYtm, totalPeriods + 1))),
+		);
+		if (dpv.isZero() || !dpv.isFinite()) break;
+
+		const newYtm = ytm.minus(pv.minus(priceDec).dividedBy(dpv));
+		if (newYtm.minus(ytm).abs().lt(tol)) {
+			return newYtm.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+		}
 		ytm = newYtm;
 	}
-	return Math.round(ytm * 10000) / 100;
+	return ytm.times(100).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 }
 
 /**
@@ -172,10 +200,15 @@ export function calculateCurrentYield(params: {
 	couponRate: number; // Annual coupon rate as percentage
 }): number {
 	const { faceValue, currentPrice, couponRate } = params;
-	const annualCoupon = faceValue * (couponRate / 100);
-	const currentYield = (annualCoupon / currentPrice) * 100;
+	if (currentPrice <= 0) return 0;
+	const annualCoupon = FinancialMath.d(faceValue).times(
+		FinancialMath.d(couponRate).dividedBy(100),
+	);
+	const currentYield = annualCoupon
+		.dividedBy(FinancialMath.d(currentPrice))
+		.times(100);
 
-	return Math.round(currentYield * 100) / 100;
+	return currentYield.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 }
 
 /**
@@ -201,22 +234,31 @@ export async function calculateMacaulayDuration(params: {
 	});
 	if (pyResult) return pyResult.macaulayDuration;
 
-	// TS fallback
-	const n = FREQ_MAP[frequency] ?? 2;
-	const totalPeriods = yearsToMaturity * n;
-	const couponPayment = (faceValue * (couponRate / 100)) / n;
-	const ytmPerPeriod = yieldToMaturity / 100 / n;
-	let pvCashFlows = 0,
-		weightedPv = 0;
+	// TS fallback in Decimal precision
+	const n = new Decimal(FREQ_MAP[frequency] ?? 2);
+	const totalPeriods = FinancialMath.d(yearsToMaturity).times(n).round().toNumber();
+	const fvDec = FinancialMath.d(faceValue);
+	const couponPayment = fvDec
+		.times(FinancialMath.d(couponRate).dividedBy(100))
+		.dividedBy(n);
+	const ytmPerPeriod = FinancialMath.d(yieldToMaturity).dividedBy(100).dividedBy(n);
+	const onePlusYtm = new Decimal(1).plus(ytmPerPeriod);
+
+	let pvCashFlows = new Decimal(0);
+	let weightedPv = new Decimal(0);
 	for (let t = 1; t <= totalPeriods; t++) {
-		const pv = couponPayment / (1 + ytmPerPeriod) ** t;
-		pvCashFlows += pv;
-		weightedPv += (t / n) * pv;
+		const pv = couponPayment.dividedBy(Decimal.pow(onePlusYtm, t));
+		pvCashFlows = pvCashFlows.plus(pv);
+		weightedPv = weightedPv.plus(new Decimal(t).dividedBy(n).times(pv));
 	}
-	const pvFace = faceValue / (1 + ytmPerPeriod) ** totalPeriods;
-	pvCashFlows += pvFace;
-	weightedPv += (totalPeriods / n) * pvFace;
-	return Math.round((weightedPv / pvCashFlows) * 1000) / 1000;
+	const pvFace = fvDec.dividedBy(Decimal.pow(onePlusYtm, totalPeriods));
+	pvCashFlows = pvCashFlows.plus(pvFace);
+	weightedPv = weightedPv.plus(new Decimal(totalPeriods).dividedBy(n).times(pvFace));
+	if (pvCashFlows.isZero()) return 0;
+	return weightedPv
+		.dividedBy(pvCashFlows)
+		.toDecimalPlaces(3, Decimal.ROUND_HALF_EVEN)
+		.toNumber();
 }
 
 /**
@@ -251,12 +293,15 @@ export async function calculateModifiedDuration(params: {
 		if (pyResult) return pyResult.modifiedDuration;
 	}
 
-	// TS fallback
-	const n = FREQ_MAP[frequency] ?? 2;
-	return (
-		Math.round((macaulayDuration / (1 + yieldToMaturity / 100 / n)) * 1000) /
-		1000
+	// TS fallback in Decimal precision
+	const n = new Decimal(FREQ_MAP[frequency] ?? 2);
+	const denom = new Decimal(1).plus(
+		FinancialMath.d(yieldToMaturity).dividedBy(100).dividedBy(n),
 	);
+	return FinancialMath.d(macaulayDuration)
+		.dividedBy(denom)
+		.toDecimalPlaces(3, Decimal.ROUND_HALF_EVEN)
+		.toNumber();
 }
 
 /**
@@ -279,21 +324,23 @@ export function calculateBondPrice(params: {
 		monthly: 12,
 	};
 
-	const n = periodsPerYear[frequency];
-	const totalPeriods = yearsToMaturity * n;
-	const couponPayment = (faceValue * (couponRate / 100)) / n;
-	const ytmPerPeriod = yieldToMaturity / 100 / n;
+	const n = new Decimal(periodsPerYear[frequency]);
+	const totalPeriods = FinancialMath.d(yearsToMaturity).times(n).round().toNumber();
+	const fvDec = FinancialMath.d(faceValue);
+	const couponPayment = fvDec
+		.times(FinancialMath.d(couponRate).dividedBy(100))
+		.dividedBy(n);
+	const ytmPerPeriod = FinancialMath.d(yieldToMaturity).dividedBy(100).dividedBy(n);
+	const onePlusYtm = new Decimal(1).plus(ytmPerPeriod);
 
-	// Calculate present value of coupon payments
-	let price = 0;
+	let price = new Decimal(0);
 	for (let t = 1; t <= totalPeriods; t++) {
-		price += couponPayment / (1 + ytmPerPeriod) ** t;
+		price = price.plus(couponPayment.dividedBy(Decimal.pow(onePlusYtm, t)));
 	}
 
-	// Add present value of face value
-	price += faceValue / (1 + ytmPerPeriod) ** totalPeriods;
+	price = price.plus(fvDec.dividedBy(Decimal.pow(onePlusYtm, totalPeriods)));
 
-	return Math.round(price * 100) / 100;
+	return price.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 }
 
 /**
@@ -319,30 +366,40 @@ export async function calculateConvexity(params: {
 	});
 	if (pyResult) return pyResult.convexity;
 
-	// TS fallback
-	const n = FREQ_MAP[frequency] ?? 2;
-	const totalPeriods = yearsToMaturity * n;
-	const couponPayment = (faceValue * (couponRate / 100)) / n;
-	const ytmPerPeriod = yieldToMaturity / 100 / n;
-	const bondPrice = calculateBondPrice({
-		faceValue,
-		couponRate,
-		yieldToMaturity,
-		yearsToMaturity,
-		frequency,
-	});
-	let convexitySum = 0;
-	for (let t = 1; t <= totalPeriods; t++) {
-		const pv = couponPayment / (1 + ytmPerPeriod) ** t;
-		convexitySum += pv * t * (t + 1);
-	}
-	const pvFace = faceValue / (1 + ytmPerPeriod) ** totalPeriods;
-	convexitySum += pvFace * totalPeriods * (totalPeriods + 1);
-	return (
-		Math.round(
-			(convexitySum / (bondPrice * (1 + ytmPerPeriod) ** 2 * n * n)) * 1000,
-		) / 1000
+	// TS fallback in Decimal precision
+	const n = new Decimal(FREQ_MAP[frequency] ?? 2);
+	const totalPeriods = FinancialMath.d(yearsToMaturity).times(n).round().toNumber();
+	const fvDec = FinancialMath.d(faceValue);
+	const couponPayment = fvDec
+		.times(FinancialMath.d(couponRate).dividedBy(100))
+		.dividedBy(n);
+	const ytmPerPeriod = FinancialMath.d(yieldToMaturity).dividedBy(100).dividedBy(n);
+	const onePlusYtm = new Decimal(1).plus(ytmPerPeriod);
+	const bondPrice = FinancialMath.d(
+		calculateBondPrice({
+			faceValue,
+			couponRate,
+			yieldToMaturity,
+			yearsToMaturity,
+			frequency,
+		}),
 	);
+	if (bondPrice.isZero()) return 0;
+
+	let convexitySum = new Decimal(0);
+	for (let t = 1; t <= totalPeriods; t++) {
+		const pv = couponPayment.dividedBy(Decimal.pow(onePlusYtm, t));
+		convexitySum = convexitySum.plus(pv.times(t).times(t + 1));
+	}
+	const pvFace = fvDec.dividedBy(Decimal.pow(onePlusYtm, totalPeriods));
+	convexitySum = convexitySum.plus(
+		pvFace.times(totalPeriods).times(totalPeriods + 1),
+	);
+	const denom = bondPrice.times(Decimal.pow(onePlusYtm, 2)).times(n).times(n);
+	return convexitySum
+		.dividedBy(denom)
+		.toDecimalPlaces(3, Decimal.ROUND_HALF_EVEN)
+		.toNumber();
 }
 
 /**
@@ -392,7 +449,9 @@ export function calculateTotalCouponIncome(params: {
 	};
 
 	const n = periodsPerYear[frequency];
-	const couponPerPeriod = (faceValue * (couponRate / 100)) / n;
+	const couponPerPeriod = FinancialMath.d(faceValue)
+		.times(FinancialMath.d(couponRate).dividedBy(100))
+		.dividedBy(n);
 
 	// Calculate number of coupon payments received
 	const monthsDiff =
@@ -400,9 +459,66 @@ export function calculateTotalCouponIncome(params: {
 		(currentDate.getMonth() - purchaseDate.getMonth());
 
 	const monthsPerPeriod = 12 / n;
-	const periodsElapsed = Math.floor(monthsDiff / monthsPerPeriod);
+	const periodsElapsed = Math.max(0, Math.floor(monthsDiff / monthsPerPeriod));
 
-	const totalCouponIncome = couponPerPeriod * periodsElapsed;
+	const totalCouponIncome = couponPerPeriod.times(periodsElapsed);
 
-	return Math.round(totalCouponIncome * 100) / 100;
+	return totalCouponIncome.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
+}
+
+/**
+ * Institutional explained bond valuation summary adhering to FintekPro GCR v1.0.
+ */
+export async function calculateBondAnalyticsExplained(params: {
+	faceValue: number;
+	currentPrice: number;
+	couponRate: number;
+	yearsToMaturity: number;
+	frequency: "annual" | "semi_annual" | "quarterly" | "monthly";
+}) {
+	const calculation_timestamp = new Date().toISOString();
+	const ytmPct = await calculateYieldToMaturity(params);
+	const currentYieldPct = calculateCurrentYield({
+		faceValue: params.faceValue,
+		currentPrice: params.currentPrice,
+		couponRate: params.couponRate,
+	});
+	const macaulayDurationYears = await calculateMacaulayDuration({
+		faceValue: params.faceValue,
+		couponRate: params.couponRate,
+		yieldToMaturity: ytmPct,
+		yearsToMaturity: params.yearsToMaturity,
+		frequency: params.frequency,
+	});
+	const modifiedDurationYears = await calculateModifiedDuration({
+		macaulayDuration: macaulayDurationYears,
+		yieldToMaturity: ytmPct,
+		frequency: params.frequency,
+		faceValue: params.faceValue,
+		couponRate: params.couponRate,
+		yearsToMaturity: params.yearsToMaturity,
+	});
+	const convexity = await calculateConvexity({
+		faceValue: params.faceValue,
+		couponRate: params.couponRate,
+		yieldToMaturity: ytmPct,
+		yearsToMaturity: params.yearsToMaturity,
+		frequency: params.frequency,
+	});
+
+	return {
+		ytmPct,
+		currentYieldPct,
+		macaulayDurationYears,
+		modifiedDurationYears,
+		convexity,
+		engine_version: BOND_CALCULATOR_ENGINE_VERSION,
+		calculation_timestamp,
+		inputs_used: { ...params },
+		formula_applied: "DCF Bond Pricing P = SUM(C / (1 + y/n)^t) + FV / (1 + y/n)^N",
+		intermediate_steps: {
+			frequencyPerYear: FREQ_MAP[params.frequency] ?? 2,
+			roundingMode: "ROUND_HALF_EVEN (28 sig digits internal)",
+		},
+	};
 }

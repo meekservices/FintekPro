@@ -21,12 +21,14 @@
  * Accuracy: matches Excel XIRR function to within 0.001% for standard cases.
  */
 
+import { Decimal, FinancialMath } from "../core/finance/math-engine";
+
 export interface CashFlow {
   date: Date;
   amount: number; // positive = investment (outflow), negative = redemption (inflow)
 }
 
-export const XIRR_ENGINE_VERSION = "2.0.0-ROBUST";
+export const XIRR_ENGINE_VERSION = "2.1.0-DECIMAL";
 
 export interface XIRRExplainedResult {
   xirr: number;
@@ -36,6 +38,17 @@ export interface XIRRExplainedResult {
   iterations: number;
   npvAtSolution: number;
   isConverged: boolean;
+  inputs_used?: {
+    cashFlowCount: number;
+    guess: number;
+    firstDate: string | null;
+    lastDate: string | null;
+  };
+  formula_applied?: string;
+  intermediate_steps?: {
+    dayCountBasis: string;
+    roundingMode: string;
+  };
 }
 
 /**
@@ -88,28 +101,60 @@ export function computeXIRRExplained(cashflows: CashFlow[], guess = 0.1): XIRREx
   const sorted = [...cashflows].sort((a, b) => a.date.getTime() - b.date.getTime());
   const t0 = sorted[0].date.getTime();
 
-  /** f(r) = sum of discounted cash flows */
-  const f = (r: number): number => {
-    if (r <= -1) return Number.POSITIVE_INFINITY;
-    return sorted.reduce((sum, c) => {
-      const t = (c.date.getTime() - t0) / (365.25 * 86400000);
-      return sum + c.amount / Math.pow(1 + r, t);
-    }, 0);
+  const MS_PER_YEAR = new Decimal("365.25").times(86400000);
+  const flowEntries = sorted.map((c) => ({
+    amount: FinancialMath.d(c.amount),
+    t: new Decimal(c.date.getTime() - t0).dividedBy(MS_PER_YEAR),
+  }));
+
+  const inputsUsed = {
+    cashFlowCount: flowEntries.length,
+    guess,
+    firstDate: sorted[0].date.toISOString(),
+    lastDate: sorted[sorted.length - 1].date.toISOString(),
+  };
+  const formulaApplied = "SUM(CF_i / (1 + r)^((t_i - t_0) / 365.25)) = 0";
+  const intermediateSteps = {
+    dayCountBasis: "ACT/365.25",
+    roundingMode: "ROUND_HALF_EVEN (28 sig digits internal)",
   };
 
-  /** f'(r) = derivative */
-  const df = (r: number): number => {
-    if (r <= -1) return Number.NEGATIVE_INFINITY;
-    return sorted.reduce((sum, c) => {
-      const t = (c.date.getTime() - t0) / (365.25 * 86400000);
-      return sum - (t * c.amount) / Math.pow(1 + r, t + 1);
-    }, 0);
+  /** f(r) = sum of discounted cash flows in 28-digit Decimal precision */
+  const f = (r: Decimal): Decimal | null => {
+    if (r.lte(-1)) return null;
+    const base = new Decimal(1).plus(r);
+    let sum = new Decimal(0);
+    for (const c of flowEntries) {
+      const denom = Decimal.pow(base, c.t);
+      if (!denom.isFinite() || denom.isZero()) return null;
+      sum = sum.plus(c.amount.dividedBy(denom));
+    }
+    return sum;
   };
+
+  /** f'(r) = derivative in 28-digit Decimal precision */
+  const df = (r: Decimal): Decimal | null => {
+    if (r.lte(-1)) return null;
+    const base = new Decimal(1).plus(r);
+    let sum = new Decimal(0);
+    for (const c of flowEntries) {
+      const denom = Decimal.pow(base, c.t.plus(1));
+      if (!denom.isFinite() || denom.isZero()) return null;
+      sum = sum.minus(c.t.times(c.amount).dividedBy(denom));
+    }
+    return sum;
+  };
+
+  const tol = new Decimal("1e-8");
+  const dfMin = new Decimal("1e-12");
+  const minRate = new Decimal("-0.999");
+  const maxRate = new Decimal("20.0");
+  const npvTolerance = new Decimal("1.0");
 
   // Tier 1: Try Newton-Raphson with multiple starting guesses
   const candidateGuesses = [guess, 0.05, 0.25, -0.15, 0.60, -0.50, 1.5];
   for (const g of candidateGuesses) {
-    let rate = g;
+    let rate = FinancialMath.d(g);
     let converged = false;
     let iters = 0;
 
@@ -118,59 +163,72 @@ export function computeXIRRExplained(cashflows: CashFlow[], guess = 0.1): XIRREx
       const fv = f(rate);
       const dfv = df(rate);
 
-      if (Math.abs(dfv) < 1e-12 || !isFinite(dfv)) break;
+      if (!fv || !dfv || dfv.abs().lt(dfMin) || !dfv.isFinite()) break;
 
-      const next = rate - fv / dfv;
-      if (Math.abs(next - rate) < 1e-8) {
+      const next = rate.minus(fv.dividedBy(dfv));
+      if (next.minus(rate).abs().lt(tol)) {
         rate = next;
         converged = true;
         break;
       }
       rate = next;
-      if (rate < -0.999) rate = -0.999;
-      if (rate > 20.0) { rate = 20.0; break; } // prevent runaway positive divergence
+      if (rate.lt(minRate)) rate = minRate;
+      if (rate.gt(maxRate)) {
+        rate = maxRate;
+        break; // prevent runaway positive divergence
+      }
     }
 
-    if (converged && isFinite(rate) && !isNaN(rate) && Math.abs(f(rate)) < 1.0) {
+    const finalNpv = converged && rate.isFinite() ? f(rate) : null;
+    if (converged && finalNpv && finalNpv.abs().lt(npvTolerance)) {
       return {
-        xirr: Math.round(rate * 10000) / 10000,
+        xirr: rate.toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN).toNumber(),
         engine_version: XIRR_ENGINE_VERSION,
         calculation_timestamp: timestamp,
         convergedMethod: "newton_raphson",
         iterations: iters,
-        npvAtSolution: Math.round(f(rate) * 100) / 100,
+        npvAtSolution: finalNpv.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
         isConverged: true,
+        inputs_used: inputsUsed,
+        formula_applied: formulaApplied,
+        intermediate_steps: intermediateSteps,
       };
     }
   }
 
   // Tier 2: Robust Bisection Fallback on bracket [-0.999, 10.0]
-  let low = -0.999;
-  let high = 10.0;
+  let low = new Decimal("-0.999");
+  let high = new Decimal("10.0");
   let fLow = f(low);
   let fHigh = f(high);
 
-  if (fLow * fHigh <= 0) {
-    let mid = 0;
+  if (fLow && fHigh && fLow.times(fHigh).lte(0)) {
+    let mid = new Decimal(0);
     let bisectionIters = 0;
+    const fTol = new Decimal("1e-5");
+    const stepTol = new Decimal("1e-7");
     for (let i = 0; i < 100; i++) {
       bisectionIters++;
-      mid = (low + high) / 2;
+      mid = low.plus(high).dividedBy(2);
       const fMid = f(mid);
+      if (!fMid) break;
 
-      if (Math.abs(fMid) < 1e-5 || (high - low) / 2 < 1e-7) {
+      if (fMid.abs().lt(fTol) || high.minus(low).dividedBy(2).lt(stepTol)) {
         return {
-          xirr: Math.round(mid * 10000) / 10000,
+          xirr: mid.toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN).toNumber(),
           engine_version: XIRR_ENGINE_VERSION,
           calculation_timestamp: timestamp,
           convergedMethod: "bisection",
           iterations: bisectionIters,
-          npvAtSolution: Math.round(fMid * 100) / 100,
+          npvAtSolution: fMid.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber(),
           isConverged: true,
+          inputs_used: inputsUsed,
+          formula_applied: formulaApplied,
+          intermediate_steps: intermediateSteps,
         };
       }
 
-      if (fLow * fMid < 0) {
+      if (fLow.times(fMid).lt(0)) {
         high = mid;
         fHigh = fMid;
       } else {
@@ -188,6 +246,9 @@ export function computeXIRRExplained(cashflows: CashFlow[], guess = 0.1): XIRREx
     iterations: 100,
     npvAtSolution: 0,
     isConverged: false,
+    inputs_used: inputsUsed,
+    formula_applied: formulaApplied,
+    intermediate_steps: intermediateSteps,
   };
 }
 
@@ -221,7 +282,7 @@ export function computeCAGR(
   years: number
 ): number {
   if (beginValue <= 0 || endValue <= 0 || years <= 0) return 0;
-  return Math.pow(endValue / beginValue, 1 / years) - 1;
+  return FinancialMath.calculateCAGR(beginValue, endValue, years).toNumber();
 }
 
 // ── Max Drawdown ──────────────────────────────────────────────────────────────
@@ -234,14 +295,15 @@ export function computeCAGR(
  */
 export function computeMaxDrawdown(series: number[]): number {
   if (series.length < 2) return 0;
-  let peak = series[0];
-  let maxDD = 0;
-  for (const val of series) {
-    if (val > peak) peak = val;
-    const dd = peak > 0 ? (peak - val) / peak : 0;
-    if (dd > maxDD) maxDD = dd;
+  let peak = FinancialMath.d(series[0]);
+  let maxDD = new Decimal(0);
+  for (const raw of series) {
+    const val = FinancialMath.d(raw);
+    if (val.gt(peak)) peak = val;
+    const dd = peak.gt(0) ? peak.minus(val).dividedBy(peak) : new Decimal(0);
+    if (dd.gt(maxDD)) maxDD = dd;
   }
-  return Math.round(maxDD * 10000) / 10000;
+  return maxDD.toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN).toNumber();
 }
 
 // ── Sharpe Ratio ─────────────────────────────────────────────────────────────
@@ -258,13 +320,23 @@ export function computeSharpe(
   periodsPerYear = 252
 ): number {
   if (returns.length < 2) return 0;
-  const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
-  const variance = returns.reduce((s, r) => s + Math.pow(r - mean, 2), 0) / (returns.length - 1);
-  const stdDev = Math.sqrt(variance);
-  if (stdDev < 1e-10) return 0;
-  const annualReturn = mean * periodsPerYear;
-  const annualStdDev = stdDev * Math.sqrt(periodsPerYear);
-  return Math.round(((annualReturn - riskFreeRate) / annualStdDev) * 100) / 100;
+  const decReturns = returns.map((r) => FinancialMath.d(r));
+  const n = new Decimal(decReturns.length);
+  const sum = decReturns.reduce((s, r) => s.plus(r), new Decimal(0));
+  const mean = sum.dividedBy(n);
+  const variance = decReturns
+    .reduce((s, r) => s.plus(r.minus(mean).pow(2)), new Decimal(0))
+    .dividedBy(decReturns.length - 1);
+  const stdDev = variance.sqrt();
+  if (stdDev.lt(new Decimal("1e-10"))) return 0;
+  const ppy = FinancialMath.d(periodsPerYear);
+  const annualReturn = mean.times(ppy);
+  const annualStdDev = stdDev.times(ppy.sqrt());
+  return annualReturn
+    .minus(FinancialMath.d(riskFreeRate))
+    .dividedBy(annualStdDev)
+    .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    .toNumber();
 }
 
 // ── SIP Returns ──────────────────────────────────────────────────────────────

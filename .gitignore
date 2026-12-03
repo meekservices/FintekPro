@@ -138,9 +138,13 @@ shared/**/*.map
 
 .env.local
 
-# TSC diagnostic dumps
+# TSC diagnostic dumps & binaries
+cloud-sql-proxy
+diagnostics_output.txt
+ts_errors.txt
 tsc_errors*.txt
 tsc_*_errors*.txt
+tsc_output.txt
 
 # Antigravity artifacts
 artifacts/
