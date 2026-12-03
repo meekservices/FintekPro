@@ -149,11 +149,32 @@ export class SGBStrategy extends BaseStrategy {
 			}
 		}
 
-		// Tier 1: Authoritative Gold benchmark from Golden Pricing Engine
+		// Tier 1: Direct golden_prices SSOT query first (MCX_GOLD_SPOT / COMM_GOLD_MCX / GOLD > ₹85,000/10g)
+		try {
+			const { goldenPrices } = await import("../../../shared/schema");
+			const { desc, or, eq, inArray, and } = await import("drizzle-orm");
+			const gpRows = await db.select({ price: goldenPrices.price })
+				.from(goldenPrices)
+				.where(and(
+					or(
+						inArray(goldenPrices.isin, ["MCX_GOLD_SPOT", "COMM_GOLD_MCX", "MCX_GOLD"]),
+						inArray(goldenPrices.symbol, ["GOLD", "MCX_GOLD", "COMEX_GOLD"]),
+					),
+					eq(goldenPrices.assetClass, "commodity"),
+				))
+				.orderBy(desc(goldenPrices.priceDate))
+				.limit(1);
+			if (gpRows.length > 0 && gpRows[0].price) {
+				const goldPriceRaw = Number.parseFloat(gpRows[0].price);
+				if (goldPriceRaw > 85000) return Math.round((goldPriceRaw / 10) * 10) / 10;
+			}
+		} catch { /* non-fatal */ }
+
+		// Tier 2: Authoritative Gold benchmark from Golden Pricing Engine (reject stale <= ₹85,000/10g fallback)
 		try {
 			const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
 			const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
-			if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 40000) {
+			if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 85000) {
 				return Math.round((bench.gold.mcxPriceInr / 10) * 10) / 10;
 			}
 		} catch (err) {
@@ -162,27 +183,6 @@ export class SGBStrategy extends BaseStrategy {
 				error: err instanceof Error ? err.message : String(err),
 			});
 		}
-
-		// Tier 1: Direct golden_prices query (SSOT — no commodity_prices)
-		try {
-			const { goldenPrices } = await import("../../../shared/schema");
-			const { desc, or, eq, and } = await import("drizzle-orm");
-			const gpRows = await db.select({ price: goldenPrices.price })
-				.from(goldenPrices)
-				.where(and(
-					or(
-						eq(goldenPrices.symbol, "MCX_GOLD"),
-						eq(goldenPrices.symbol, "COMEX_GOLD"),
-					),
-					eq(goldenPrices.assetClass, "commodity"),
-				))
-				.orderBy(desc(goldenPrices.priceDate))
-				.limit(1);
-			if (gpRows.length > 0 && gpRows[0].price) {
-				const goldPriceRaw = Number.parseFloat(gpRows[0].price);
-				if (goldPriceRaw > 40000) return Math.round((goldPriceRaw / 10) * 10) / 10;
-			}
-		} catch { /* non-fatal */ }
 
 		return null;
 	}
@@ -197,41 +197,40 @@ export class SGBStrategy extends BaseStrategy {
 	): Promise<DailyPickData | null> {
 		let goldPrice: number | null = null;
 
-		// Tier 0: Authoritative Gold benchmark from Golden Pricing Engine (MCX & COMEX)
+		// Tier 0: Direct golden_prices query as SSOT (reject stale <= ₹85,000/10g fallback)
 		try {
-			const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
-			const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
-			if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 40000) {
-				goldPrice = Math.round((bench.gold.mcxPriceInr / 10) * 10) / 10;
+			const { goldenPrices } = await import("../../../shared/schema");
+			const { desc, or, inArray, eq, and } = await import("drizzle-orm");
+			const gpRows = await db.select({ price: goldenPrices.price, priceDate: goldenPrices.priceDate })
+				.from(goldenPrices)
+				.where(and(
+					or(
+						inArray(goldenPrices.isin, ["MCX_GOLD_SPOT", "COMM_GOLD_MCX", "MCX_GOLD"]),
+						inArray(goldenPrices.symbol, ["GOLD", "MCX_GOLD", "COMEX_GOLD"]),
+					),
+					eq(goldenPrices.assetClass, "commodity"),
+				))
+				.orderBy(desc(goldenPrices.priceDate))
+				.limit(1);
+			if (gpRows.length > 0 && gpRows[0].price) {
+				const priceVal = Number.parseFloat(gpRows[0].price);
+				const priceDate = gpRows[0].priceDate ? new Date(gpRows[0].priceDate) : null;
+				const ageHours = priceDate ? (Date.now() - priceDate.getTime()) / 3600000 : 999;
+				if (priceVal > 85000 && ageHours < 168) {
+					goldPrice = Math.round((priceVal / 10) * 10) / 10;
+				}
 			}
-		} catch { /* proceed to DB / Yahoo */ }
+		} catch { /* non-fatal */ }
 
-		// Tier 1: Direct golden_prices query as SSOT fallback (replaces commodity_prices)
+		// Tier 1: Authoritative Gold benchmark from Golden Pricing Engine (reject stale <= ₹85,000/10g)
 		if (!goldPrice) {
 			try {
-				const { goldenPrices } = await import("../../../shared/schema");
-				const { desc, or, eq, and } = await import("drizzle-orm");
-				const gpRows = await db.select({ price: goldenPrices.price, priceDate: goldenPrices.priceDate })
-					.from(goldenPrices)
-					.where(and(
-						or(
-							eq(goldenPrices.symbol, "MCX_GOLD"),
-							eq(goldenPrices.symbol, "COMEX_GOLD"),
-						),
-						eq(goldenPrices.assetClass, "commodity"),
-					))
-					.orderBy(desc(goldenPrices.priceDate))
-					.limit(1);
-				if (gpRows.length > 0 && gpRows[0].price) {
-					const priceVal = Number.parseFloat(gpRows[0].price);
-					// Accept DB price only if reasonable (gold in INR > 40000/10g) and within 7 days
-					const priceDate = gpRows[0].priceDate ? new Date(gpRows[0].priceDate) : null;
-					const ageHours = priceDate ? (Date.now() - priceDate.getTime()) / 3600000 : 999;
-					if (priceVal > 40000 && ageHours < 168) {
-						goldPrice = Math.round((priceVal / 10) * 10) / 10;
-					}
+				const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
+				const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
+				if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 85000) {
+					goldPrice = Math.round((bench.gold.mcxPriceInr / 10) * 10) / 10;
 				}
-			} catch { /* non-fatal */ }
+			} catch { /* proceed to Yahoo */ }
 		}
 
 		// Tier 2: Yahoo Finance GC=F (gold futures in USD) converted to INR

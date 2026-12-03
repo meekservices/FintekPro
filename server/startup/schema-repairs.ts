@@ -1604,6 +1604,7 @@ BEGIN
           CREATE INDEX IF NOT EXISTS idx_fasp_action ON fasp_advisory_outputs (advisor_action);
           CREATE INDEX IF NOT EXISTS idx_fasp_created ON fasp_advisory_outputs (created_at);
           CREATE INDEX IF NOT EXISTS idx_fasp_meets_threshold ON fasp_advisory_outputs (meets_threshold);
+          ALTER TABLE fasp_advisory_outputs ALTER COLUMN id SET DEFAULT gen_random_uuid();
         `);
 			console.log("✅ fasp_advisory_outputs schema verified and updated");
 		} catch (e: any) {
@@ -2311,6 +2312,33 @@ crypto_status VARCHAR,
 				"[Migration] instrument_master volume:",
 				e?.message?.slice(0, 120),
 			);
+		}
+		for (const colDdl of [
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS instrument_uid VARCHAR(64)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS isin_prefix VARCHAR(3)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS instrument_family VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS issuer_type VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS primary_regulator VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS secondary_regulator VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS compliance_regime VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS sub_type VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS region VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS country VARCHAR(2)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS market_type VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS price_source VARCHAR(100)",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS price_updated_at TIMESTAMP",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS is_perpetual BOOLEAN DEFAULT FALSE",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS is_structured BOOLEAN DEFAULT FALSE",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS is_gold_linked BOOLEAN DEFAULT FALSE",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS is_convertible BOOLEAN DEFAULT FALSE",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS is_secured BOOLEAN DEFAULT FALSE",
+			"ALTER TABLE instrument_master ADD COLUMN IF NOT EXISTS has_equity_flag BOOLEAN DEFAULT FALSE",
+		]) {
+			try {
+				await migDb.execute(migSql.raw(colDdl));
+			} catch (e: any) {
+				console.warn("[Migration] instrument_master column repair:", e?.message?.slice(0, 120));
+			}
 		}
 		try {
 			await migDb.execute(

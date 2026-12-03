@@ -1704,6 +1704,7 @@ Provide analysis as JSON with these fields:
 		cacheKey?: string;
 		cacheTtlMinutes?: number;
 		systemPrompt?: string;
+		capability?: AICapability;
 		responseParser?: (text: string) => T;
 		fallback?: () => T;
 	}): Promise<{
@@ -1711,7 +1712,7 @@ Provide analysis as JSON with these fields:
 		modelUsed: AIProvider | "fallback";
 		cacheHit: boolean;
 	}> {
-		const { prompt, category, systemPrompt, responseParser, fallback } =
+		const { prompt, category, systemPrompt, capability, responseParser, fallback } =
 			options;
 
 		const cacheKey =
@@ -1746,7 +1747,7 @@ Provide analysis as JSON with these fields:
 					{ role: "user", content: prompt },
 				],
 				{
-					capability: AICapability.SUPERIOR,
+					capability: capability ?? AICapability.SUPERIOR,
 					temperature: 0.3,
 					maxTokens: 3000,
 				},

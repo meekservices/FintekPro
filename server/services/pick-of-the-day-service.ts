@@ -2209,55 +2209,37 @@ export class PickOfTheDayService {
 	}
 
 	async generateRationale(params: RationaleParams): Promise<string> {
-		// Retry AI call with exponential backoff (max 2 attempts with 4.5s deadline)
-		// Falls back to rule-based rationale if attempts fail or timeout (ensures lightning-fast daily pick generation)
-		const MAX_ATTEMPTS = 2;
-		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-			try {
-				const prompt = this.buildRationalePrompt(params);
-				const category = params.category || "stocks";
-				const runPromptPromise = unifiedAIRecommendationEngine.runPrompt<string>({
-					prompt,
-					category,
-					responseParser: (text: string) => text,
-					fallback: () => this.generateFallbackRationale(params),
-				});
-				const { result } = await Promise.race([
-					runPromptPromise,
-					new Promise<{ result: string; modelUsed: any; cacheHit: boolean }>((_, reject) =>
-						setTimeout(() => reject(new Error("AI rationale generation timeout (4500ms)")), 4500),
-					),
-				]);
-				const rawResult = result || this.generateFallbackRationale(params);
-				const resultStr =
-					typeof rawResult === "string" ? rawResult : JSON.stringify(rawResult);
-				return this.extractRationaleText(resultStr);
-			} catch (error) {
-				const errorMsg = error instanceof Error ? error.message : String(error);
-				const isNonRetryable = 
-					errorMsg.includes("429") ||
-					errorMsg.includes("Resource has been exhausted") ||
-					errorMsg.includes("All providers failed") ||
-					errorMsg.includes("404");
-				const isLastAttempt = attempt === MAX_ATTEMPTS || isNonRetryable;
-				if (isLastAttempt) {
-					logger.warn(
-						`[PickOfTheDay] AI rationale failed (${errorMsg}) — using rule-based fallback`,
-						{ event: "AI_RATIONALE_FALLBACK", attempt, error: errorMsg, retryable: false },
-					);
-					return this.generateFallbackRationale(params);
-				}
-				// 1.5s delay before retry
-				const delayMs = 1500;
-				logger.warn(
-					`[PickOfTheDay] AI rationale attempt ${attempt} failed, retrying in ${delayMs}ms`,
-					{ event: "AI_RATIONALE_RETRY", attempt, delayMs, error: errorMsg, retryable: true },
-				);
-				await new Promise((r) => setTimeout(r, delayMs));
-			}
+		// Single-pass fast AI call (uses OPTIMIZED speed chain so healthy fast providers respond in <1.5s)
+		// with hard 4.5s deadline and instant deterministic fallback (avoids 10.5s retry stalls).
+		try {
+			const { AICapability } = await import("./ai-service");
+			const prompt = this.buildRationalePrompt(params);
+			const category = params.category || "stocks";
+			const runPromptPromise = unifiedAIRecommendationEngine.runPrompt<string>({
+				prompt,
+				category,
+				capability: AICapability.OPTIMIZED,
+				responseParser: (text: string) => text,
+				fallback: () => this.generateFallbackRationale(params),
+			});
+			const { result } = await Promise.race([
+				runPromptPromise,
+				new Promise<{ result: string; modelUsed: any; cacheHit: boolean }>((_, reject) =>
+					setTimeout(() => reject(new Error("AI rationale generation timeout (4500ms)")), 4500),
+				),
+			]);
+			const rawResult = result || this.generateFallbackRationale(params);
+			const resultStr =
+				typeof rawResult === "string" ? rawResult : JSON.stringify(rawResult);
+			return this.extractRationaleText(resultStr);
+		} catch (error) {
+			const errorMsg = error instanceof Error ? error.message : String(error);
+			logger.warn(
+				`[PickOfTheDay] AI rationale fast-fallback (${errorMsg}) — using deterministic institutional rationale`,
+				{ event: "AI_RATIONALE_FALLBACK", attempt: 1, error: errorMsg, retryable: false },
+			);
+			return this.generateFallbackRationale(params);
 		}
-		// TypeScript: unreachable but satisfies return type
-		return this.generateFallbackRationale(params);
 	}
 
 	private buildRationalePrompt(params: RationaleParams): string {

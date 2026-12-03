@@ -161,7 +161,20 @@ export class ETFStrategy extends BaseStrategy {
 	async generate(context: StrategyContext): Promise<DailyPickData[] | DailyPickData | null> {
 		try {
 			const etfs = await db
-				.select()
+				.select({
+					id: instrumentMaster.id,
+					isin: instrumentMaster.isin,
+					symbol: instrumentMaster.symbol,
+					name: instrumentMaster.name,
+					assetClass: instrumentMaster.assetClass,
+					category: instrumentMaster.category,
+					issuer: instrumentMaster.issuer,
+					sector: instrumentMaster.sector,
+					exchange: instrumentMaster.exchange,
+					lastPrice: instrumentMaster.lastPrice,
+					currency: instrumentMaster.currency,
+					riskLevel: instrumentMaster.riskLevel,
+				})
 				.from(instrumentMaster)
 				.where(
 					and(

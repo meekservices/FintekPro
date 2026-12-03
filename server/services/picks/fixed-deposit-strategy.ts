@@ -109,7 +109,20 @@ export class FixedDepositStrategy extends BaseStrategy {
 			let fds: any[] = [];
 			try {
 				fds = await db
-					.select()
+					.select({
+						id: instrumentMaster.id,
+						isin: instrumentMaster.isin,
+						symbol: instrumentMaster.symbol,
+						name: instrumentMaster.name,
+						category: instrumentMaster.category,
+						assetClass: instrumentMaster.assetClass,
+						issuer: instrumentMaster.issuer,
+						creditRating: instrumentMaster.creditRating,
+						riskLevel: instrumentMaster.riskLevel,
+						updatedAt: instrumentMaster.updatedAt,
+						interestRate: sql<string | null>`interest_rate`,
+						tenure: sql<string | null>`tenure_months::text`,
+					})
 					.from(instrumentMaster)
 					.where(
 						or(

@@ -19,6 +19,7 @@
  *           SEBI/HO/MRD/MRD-PoD-1/P/CIR/2023/107 (AI in Financial Services)
  */
 
+import { randomUUID } from "crypto";
 import { db } from "../db";
 import { faspAdvisoryOutputs, portfolioDriftAlerts } from "@shared/schema";
 import { eq, desc } from "drizzle-orm";
@@ -309,6 +310,7 @@ export class FaspAIv2Service {
       const [record] = await db
         .insert(faspAdvisoryOutputs)
         .values({
+          id: randomUUID(),
           userId: payload.userId,
           advisorId: payload.advisorId,
           advisoryType: payload.advisoryType,

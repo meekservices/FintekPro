@@ -491,11 +491,34 @@ export async function getLiveInstrumentPrice(
 				return null;
 			}
 			case "sgb": {
-				// Priority 0: Authoritative Gold benchmark from Golden Pricing Engine (MCX & COMEX)
+				// Priority 0: Authoritative golden_prices SSOT (MCX_GOLD_SPOT / COMM_GOLD_MCX / GOLD > ₹85,000/10g)
+				try {
+					const gpRes = await db.execute(sql`
+            SELECT price
+            FROM golden_prices
+            WHERE (isin IN ('MCX_GOLD_SPOT', 'COMM_GOLD_MCX', 'MCX_GOLD') OR UPPER(symbol) IN ('GOLD', 'MCX_GOLD', 'COMEX_GOLD'))
+              AND asset_class = 'commodity'
+              AND price IS NOT NULL
+              AND price::numeric > 85000
+            ORDER BY price_date DESC, updated_at DESC
+            LIMIT 1
+          `);
+					const gpRow = (gpRes as any).rows?.[0] || (gpRes as any)[0];
+					if (gpRow?.price) {
+						const gpVal = Number.parseFloat(gpRow.price);
+						if (gpVal > 85000) {
+							pick.priceDataSource = "Golden Pricing (MCX Bullion)";
+							pick.dataFreshness = "live";
+							return Math.round((gpVal / 10) * 10) / 10;
+						}
+					}
+				} catch { /* fall through */ }
+
+				// Priority 1: Authoritative Gold benchmark from Golden Pricing Engine (reject stale <= ₹85,000/10g baseline)
 				try {
 					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
 					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
-					if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 40000) {
+					if (bench?.gold?.mcxPriceInr && bench.gold.mcxPriceInr > 85000) {
 						pick.priceDataSource = "MCX India (Golden Engine)";
 						pick.dataFreshness = "live";
 						return Math.round((bench.gold.mcxPriceInr / 10) * 10) / 10;

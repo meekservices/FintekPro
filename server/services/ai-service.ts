@@ -763,29 +763,27 @@ export class AIService {
 						error.message?.toLowerCase().includes("rate limit");
 
 					if (is429) {
-						if (attempt < MAX_RETRIES) {
-								const delay = (attempt + 1) * 3000;
-								logger.warn(`[AIService] Rate limit (429) hit for ${provider}. Retrying in ${delay}ms...`, {
-									event: "AI_RATE_LIMIT_RETRY", provider, model, attempt, delay_ms: delay, user_id: userId,
-								});
-								await new Promise((resolve) => setTimeout(resolve, delay));
-								attempt++;
-							continue;
+						const isQuotaExhausted =
+							error.message?.toLowerCase().includes("quota") ||
+							error.message?.includes("RESOURCE_EXHAUSTED");
+						const hasFallbackRemaining = finalChain.length > 1;
+						// Fast-fail straight to fallback providers instead of sleeping 3s inside latency-sensitive flows
+						if (isQuotaExhausted || hasFallbackRemaining || attempt >= MAX_RETRIES) {
+							if (isQuotaExhausted || attempt >= MAX_RETRIES) {
+								this.markProviderUnhealthy(provider);
+							}
+							logAiProviderErrorThrottled(provider, model, error, status, attempt, {
+								capability,
+								feature,
+								options,
+							});
+							this.releaseSlot(provider);
+							break; // Immediately advance to next provider in chain
 						}
-						logger.error(`[AIService] Max retries reached for ${provider} after 429. Marking unhealthy.`, {
-							event: "AI_PROVIDER_MAX_RETRIES", provider, model, attempt, user_id: userId,
-						});
-
-						// Only ingest to error tracker once max retries are reached
-						logAiProviderErrorThrottled(provider, model, error, status, attempt, {
-							capability,
-							feature,
-							options,
-						});
-
-						this.markProviderUnhealthy(provider);
-						this.releaseSlot(provider);
-						break; // Move to next provider
+						const delay = (attempt + 1) * 1000;
+						await new Promise((resolve) => setTimeout(resolve, delay));
+						attempt++;
+						continue;
 					}
 
 					// Non-429 or non-retryable failure: ingest throttled error
