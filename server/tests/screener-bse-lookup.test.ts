@@ -151,15 +151,9 @@ describe("BSE-Only Screener Resolution & NSE Listed-on-BSE Handling", () => {
 		expect(insertedValues[0]?.isPublished).toBe(true);
 	});
 
-	it("queryScreener falls back to listed_stocks when snapshot returns 0 rows for a BSE-only search", async () => {
-		// 1. queryScreenerFromMaster queries (count, rows, sectors, industries, marketCaps) -> 0 total
+	it("queryScreener routes search queries through listed_stocks so BSE-only and unsnapshotted stocks are never shadowed", async () => {
+		// Search bypasses screenerMasterSnapshots and queries listed_stocks directly (rows, count, sectors, industries, marketCaps)
 		mockSelect
-			.mockReturnValueOnce(makeSelectChain([{ count: 0 }]))
-			.mockReturnValueOnce(makeSelectChain([]))
-			.mockReturnValueOnce(makeSelectChain([]))
-			.mockReturnValueOnce(makeSelectChain([]))
-			.mockReturnValueOnce(makeSelectChain([]))
-			// 2. Fallback queryScreener on listed_stocks (rows, count, sectors, industries, marketCaps)
 			.mockReturnValueOnce(
 				makeSelectChain([
 					{
