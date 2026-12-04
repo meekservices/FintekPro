@@ -490,10 +490,14 @@ async function queryScreenerFromMaster(
 	}
 
 	const whereClause = conditions.length > 0 ? and(...conditions) : sql`true`;
+	const searchTermUpper = filters.search?.trim().toUpperCase();
+	const masterOrderBy = searchTermUpper
+		? sql`CASE WHEN UPPER(${screenerMasterSnapshots.symbol}) = ${searchTermUpper} THEN 0 WHEN UPPER(COALESCE(${screenerMasterSnapshots.isin}, '')) = ${searchTermUpper} THEN 1 WHEN UPPER(${screenerMasterSnapshots.symbol}) LIKE ${searchTermUpper + "%"} THEN 2 WHEN UPPER(COALESCE(${screenerMasterSnapshots.companyName}, '')) LIKE ${searchTermUpper + "%"} THEN 3 ELSE 4 END ASC, ${sortExpr}`
+		: sortExpr;
 
 	const [countRes, rows, sectors, industries, marketCaps] = await Promise.all([
 		db.select({ count: sql<number>`count(*)::int` }).from(screenerMasterSnapshots).where(whereClause),
-		db.select().from(screenerMasterSnapshots).where(whereClause).orderBy(sortExpr).limit(limit).offset(offset),
+		db.select().from(screenerMasterSnapshots).where(whereClause).orderBy(masterOrderBy).limit(limit).offset(offset),
 		db.selectDistinct({ value: screenerMasterSnapshots.sector }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.sector)),
 		db.selectDistinct({ value: screenerMasterSnapshots.industry }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.industry)),
 		db.selectDistinct({ value: screenerMasterSnapshots.marketCapCategory }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.marketCapCategory)),
@@ -966,6 +970,11 @@ export async function queryScreener(
 			sortExpr = sql`${screenerDerivedMetrics.compositeScore}::numeric DESC NULLS LAST`;
 	}
 
+	const fallbackSearchUpper = filters.search?.trim().toUpperCase();
+	const fallbackOrderBy = fallbackSearchUpper
+		? sql`CASE WHEN UPPER(${listedStocks.symbol}) = ${fallbackSearchUpper} THEN 0 WHEN UPPER(COALESCE(${listedStocks.isin}, '')) = ${fallbackSearchUpper} OR ${listedStocks.bseCode} = ${fallbackSearchUpper} THEN 1 WHEN UPPER(${listedStocks.symbol}) LIKE ${fallbackSearchUpper + "%"} THEN 2 WHEN UPPER(COALESCE(${listedStocks.companyName}, '')) LIKE ${fallbackSearchUpper + "%"} THEN 3 ELSE 4 END ASC, ${sortExpr}`
+		: sortExpr;
+
 	const baseQuery = db
 		.select({
 			// Core
@@ -1312,7 +1321,7 @@ export async function queryScreener(
 				...(hasShareholdingFilters ? shareholdingConditions : []),
 			),
 		)
-		.orderBy(sortExpr)
+		.orderBy(fallbackOrderBy)
 		.limit(limit)
 		.offset(offset);
 
