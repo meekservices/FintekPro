@@ -43,6 +43,10 @@ import { recalculateAllMetrics, runOHLCVReturnPass } from "../services/screener/
 import { ingestPriceHistory, ingestBenchmarkSymbols } from "../services/screener/screener-price-history-service";
 import { fmpUsageMonitor } from "../services/screener/fmp-usage-monitor";
 import {
+	portfolioBacktestService,
+	type BacktestConstituent,
+} from "../services/portfolio-backtest-service";
+import {
 	runPriorityEnrichmentBatch,
 	enrichSingleTier,
 	getExtendedEnrichmentProgress,
@@ -57,6 +61,11 @@ import {
 	runShareholdingBatchJob,
 } from "../services/screener/shareholding-service";
 import { valuationConeService } from "../services/screener/valuation-cone-service";
+import {
+	getInstitutionalTearSheet,
+	getInstitutionalComparison,
+	getSectorAiOutlook,
+} from "../services/screener/institutional-tearsheet-service";
 import { xbrlEarningsIngestionWorker } from "../services/corporate-filings/xbrl-ingestion-worker";
 import { totalReturnIndexService } from "../services/portfolio/total-return-index-service";
 import { screenerCache, stockDetailCache, statsCache } from "../utils/lean-cache";
@@ -134,6 +143,10 @@ router.get("/api/screener/stocks", async (req, res) => {
 			minCompositeScore: p("minCompositeScore"), maxCompositeScore: p("maxCompositeScore"),
 			minFintekRating: pi("minFintekRating"),
 			minPiotroski: pi("minPiotroski"), maxPiotroski: pi("maxPiotroski"),
+			minAnalystUpside: p("minAnalystUpside"),
+			maxBeneishMScore: p("maxBeneishMScore"),
+			minCashConversion: p("minCashConversion"),
+			fnoBuildup: f.fnoBuildup as string,
 			technicalRating: f.technicalRating as string,
 			stockRegime: f.stockRegime as string,
 			pvaClassification: (f.pvaClassification || f.pva) as string,
@@ -172,6 +185,7 @@ router.get("/api/screener/stocks", async (req, res) => {
 				console.log(
 					`[Screener] Auto-added "${filters.search}" from exchange — re-querying`,
 				);
+				invalidateDistributionCache();
 				const retryResult = await queryScreener(filters);
 				return res.json({ ...retryResult, autoAdded: true });
 			}
@@ -219,6 +233,146 @@ router.get("/api/screener/stocks/:symbol", async (req, res) => {
 		res.json(result);
 	} catch (err: any) {
 		res.status(500).json({ error: "Failed to get stock detail", message: err.message });
+	}
+});
+
+/**
+ * POST /api/screener/stocks/compare
+ * Side-by-side institutional comparison for 2-4 equities (Valuation Cones, Targets,
+ * Forensics, Smart-Money Flow, Risk Ratios).
+ */
+router.post("/api/screener/stocks/compare", async (req, res) => {
+	try {
+		const rawSymbols = (req.body as { symbols?: unknown })?.symbols;
+		if (!Array.isArray(rawSymbols) || rawSymbols.length < 2) {
+			return res.status(400).json({
+				success: false,
+				error_code: "INVALID_COMPARE_SYMBOLS",
+				message: "Provide between 2 and 4 stock symbols to compare.",
+				retryable: false,
+			});
+		}
+		const symbols = rawSymbols
+			.map((s) => String(s || "").trim().toUpperCase())
+			.filter(Boolean)
+			.slice(0, 4);
+
+		const cacheKey = `compare:${symbols.slice().sort().join(",")}`;
+		const cached = stockDetailCache.get(cacheKey);
+		if (cached) {
+			return res.json(cached);
+		}
+
+		const userId = (req as { user?: { id?: string } }).user?.id;
+		const data = await getInstitutionalComparison(symbols, userId);
+
+		const payload = {
+			success: true,
+			data,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: data.engine_version,
+			},
+		};
+		stockDetailCache.set(cacheKey, payload, 60_000);
+		return res.json(payload);
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to compare equities";
+		return res.status(500).json({
+			success: false,
+			error_code: "COMPARISON_ERROR",
+			message,
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * GET /api/screener/stocks/:symbol/sector-outlook
+ * Lazy-loaded AI sector trends, expansion initiatives & outlook (6h cached).
+ */
+router.get("/api/screener/stocks/:symbol/sector-outlook", async (req, res) => {
+	try {
+		const sym = req.params.symbol.toUpperCase().replace(/\.(NS|BO)$/i, "");
+		const cacheKey = `sector-outlook:${sym}`;
+		const cached = stockDetailCache.get(cacheKey);
+		if (cached) {
+			return res.json(cached);
+		}
+
+		const userId = (req as { user?: { id?: string } }).user?.id;
+		const data = await getSectorAiOutlook(sym, userId);
+		if (!data) {
+			return res.status(404).json({
+				success: false,
+				error_code: "STOCK_NOT_FOUND",
+				message: `Stock ${sym} not found`,
+				retryable: false,
+			});
+		}
+
+		const payload = {
+			success: true,
+			data,
+			meta: { timestamp: new Date().toISOString(), version: data.engine_version },
+		};
+		stockDetailCache.set(cacheKey, payload, 6 * 60 * 60 * 1000);
+		return res.json(payload);
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to generate sector outlook";
+		return res.status(500).json({
+			success: false,
+			error_code: "SECTOR_OUTLOOK_ERROR",
+			message,
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * GET /api/screener/stocks/:symbol/tearsheet
+ * Returns unified institutional equity tear-sheet (Valuation Cones, Bear/Base/Bull Targets,
+ * Historical Statements, Forensics, Institutional Flow, Pivots, Thesis & Risks).
+ */
+router.get("/api/screener/stocks/:symbol/tearsheet", async (req, res) => {
+	try {
+		res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
+		const sym = req.params.symbol.toUpperCase().replace(/\.(NS|BO)$/i, "");
+		const cacheKey = `tearsheet:${sym}`;
+		const cached = stockDetailCache.get(cacheKey);
+		if (cached) {
+			return res.json(cached);
+		}
+
+		const userId = (req as { user?: { id?: string } }).user?.id;
+		const data = await getInstitutionalTearSheet(sym, userId);
+		if (!data) {
+			return res.status(404).json({
+				success: false,
+				error_code: "STOCK_NOT_FOUND",
+				message: `Stock ${sym} not found in universe`,
+				retryable: false,
+			});
+		}
+
+		const payload = {
+			success: true,
+			data,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: data.engine_version,
+			},
+		};
+		stockDetailCache.set(cacheKey, payload, 60_000);
+		return res.json(payload);
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to build institutional tear-sheet";
+		return res.status(500).json({
+			success: false,
+			error_code: "TEARSHEET_BUILD_ERROR",
+			message,
+			retryable: true,
+		});
 	}
 });
 
@@ -1503,6 +1657,108 @@ router.post("/api/screener/admin/enrich/gemini", async (req, res) => {
 		});
 	} catch (err: any) {
 		res.status(500).json({ error_code: "GEMINI_ENRICH_ERROR", message: err.message, retryable: true });
+	}
+});
+
+/**
+ * POST /api/screener/basket/backtest
+ * Executes deterministic multi-asset basket backtesting for Screener selections and Compare baskets.
+ */
+router.post("/api/screener/basket/backtest", async (req, res) => {
+	const t0 = Date.now();
+	const userId = (req as any).user?.id || "anonymous";
+	try {
+		const {
+			strategyName,
+			constituents,
+			period = "3Y",
+			mode = "lumpsum",
+			initialAmount = 1_000_000,
+			monthlySipAmount = 25_000,
+			rebalanceFrequency = "quarterly",
+			benchmarkCode = "NIFTY50",
+		} = req.body || {};
+
+		if (!Array.isArray(constituents) || constituents.length === 0 || constituents.length > 25) {
+			return res.status(400).json({
+				success: false,
+				error_code: "INVALID_BASKET_CONSTITUENTS",
+				message: "Provide between 1 and 25 constituents to run a basket backtest.",
+				retryable: false,
+			});
+		}
+
+		const normalized: BacktestConstituent[] = constituents.map((c: any, idx: number) => ({
+			symbol: String(c.symbol || c.schemeCode || c.isin || `ITEM_${idx + 1}`).trim().toUpperCase(),
+			name: String(c.name || c.symbol || `Holding ${idx + 1}`).trim(),
+			isin: c.isin ? String(c.isin) : undefined,
+			schemeCode: c.schemeCode ? String(c.schemeCode) : undefined,
+			type: c.type || "stock",
+			assetClass: c.assetClass || (c.type === "debt" ? "debt" : c.type === "gold" ? "gold" : "equity"),
+			weight: Number(c.weight) > 0 ? Number(c.weight) : 100 / constituents.length,
+		}));
+
+		const totalWeight = normalized.reduce((s, c) => s + c.weight, 0);
+		if (totalWeight <= 0) {
+			return res.status(400).json({
+				success: false,
+				error_code: "INVALID_WEIGHTS",
+				message: "Constituent weights must sum to a positive value.",
+				retryable: false,
+			});
+		}
+		const scaled = normalized.map((c) => ({
+			...c,
+			weight: Number(((c.weight / totalWeight) * 100).toFixed(2)),
+		}));
+
+		const report = await portfolioBacktestService.executeBacktest(
+			strategyName || `Screener Basket (${scaled.map((c) => c.symbol).slice(0, 4).join(", ")})`,
+			scaled,
+			{
+				period,
+				mode,
+				initialAmount: Number(initialAmount) || 1_000_000,
+				monthlySipAmount: Number(monthlySipAmount) || 25_000,
+				rebalanceFrequency,
+				benchmarkCode,
+				userId: userId === "anonymous" ? undefined : userId,
+			},
+		);
+
+		console.log(JSON.stringify({
+			event: "SCREENER_BASKET_BACKTEST",
+			user_id: userId,
+			constituents_count: scaled.length,
+			period,
+			mode,
+			latency_ms: Date.now() - t0,
+			status: "success",
+		}));
+
+		return res.json({
+			success: true,
+			data: report,
+			meta: {
+				timestamp: report.calculationTimestamp,
+				version: report.engineVersion,
+				decision_support_only: true,
+			},
+		});
+	} catch (err: any) {
+		console.error(JSON.stringify({
+			event: "SCREENER_BASKET_BACKTEST_ERROR",
+			user_id: userId,
+			latency_ms: Date.now() - t0,
+			status: "error",
+			error: err?.message,
+		}));
+		return res.status(500).json({
+			success: false,
+			error_code: "BASKET_BACKTEST_FAILED",
+			message: err?.message || "Failed to execute screener basket backtest",
+			retryable: true,
+		});
 	}
 });
 

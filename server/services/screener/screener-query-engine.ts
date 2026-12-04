@@ -21,6 +21,8 @@ import {
 	or,
 	ilike,
 	isNotNull,
+	isNull,
+	ne,
 	inArray,
 } from "drizzle-orm";
 import {
@@ -38,6 +40,7 @@ import {
 import { getModelPortfolioBadges } from "../screener-curated-data";
 import { parseScreenerQuery } from "./screener-in-query-parser";
 import { SmartBackfillService } from "./smart-backfill-service";
+import { computeUnifiedEquitySignal } from "./unified-equity-signal";
 
 export interface ScreenerFilters {
 	query?: string; // Natural Screener.in syntax query (e.g. "Market Capitalization > 500 AND P/E < 25 AND ROCE > 15%")
@@ -77,6 +80,10 @@ export interface ScreenerFilters {
 	minFintekRating?: number;
 	minPiotroski?: number;     // 0-9; e.g. minPiotroski=7 → quality stocks
 	maxPiotroski?: number;
+	minAnalystUpside?: number; // % upside vs consensus target
+	maxBeneishMScore?: number; // e.g. -1.78 → clean earnings quality
+	minCashConversion?: number; // e.g. 0.8 → OCF / Net Profit >= 80%
+	fnoBuildup?: string;       // LONG_BUILDUP | SHORT_BUILDUP | SHORT_COVERING | LONG_UNWINDING
 	technicalRating?: string;  // 'Strong Buy' | 'Buy' | 'Neutral' | 'Sell' | 'Strong Sell'
 
 	// ── Return filters (computed nightly from OHLCV history) ──────────────────
@@ -238,6 +245,11 @@ export interface ScreenerResult {
 	pvaClassification?: string | null;
 	pvaScore?: number | null;
 
+	// Unified Institutional Research Signal
+	unifiedScore?: number;
+	unifiedRating?: string;
+	valuationSignal?: string;
+	blendedUpsidePct?: number | null;
 	// 52W Range
 	weekHigh52: string | null;
 	weekLow52: string | null;
@@ -259,6 +271,53 @@ export interface ScreenerResponse {
 		macroSectors?: string[];
 		taxonomy?: Array<{ macroSector: string; subSectors: string[] }>;
 	};
+}
+
+function attachPvaAndUnifiedSignal(s: ScreenerResult): ScreenerResult {
+	const curVol = s.volume ? parseFloat(s.volume) : 0;
+	const avgVol = (s as any).averageVolume ? parseFloat((s as any).averageVolume) : 0;
+	const dayChg = s.dayChangePercent ? parseFloat(s.dayChangePercent) : 0;
+	let pvaClassification: string | null = s.pvaClassification || null;
+	let pvaScore: number | null = s.pvaScore ?? null;
+
+	if (!pvaClassification && avgVol > 0 && curVol > 0) {
+		const rvol = curVol / avgVol;
+		if (rvol >= 1.4 && dayChg >= 0.5) {
+			pvaClassification = "INSTITUTIONAL_ACCUMULATION";
+			pvaScore = Math.min(95, Math.round(75 + (rvol - 1) * 8));
+		} else if (rvol >= 1.4 && dayChg <= -0.5) {
+			pvaClassification = "INSTITUTIONAL_DISTRIBUTION";
+			pvaScore = Math.max(15, Math.round(30 - (rvol - 1) * 8));
+		} else if (rvol <= 0.65 && dayChg >= 0.5) {
+			pvaClassification = "EXHAUSTION_RALLY";
+			pvaScore = 40;
+		} else if (rvol <= 0.70 && dayChg >= -2.0 && dayChg <= 0.2) {
+			pvaClassification = "ABSORPTION_PULLBACK";
+			pvaScore = 70;
+		}
+	}
+
+	const unified = computeUnifiedEquitySignal({
+		symbol: s.symbol,
+		compositeScore: s.compositeScore ? parseFloat(s.compositeScore) : null,
+		dcfUpsidePercent: s.dcfUpsidePercent ? parseFloat(s.dcfUpsidePercent) : null,
+		analystUpsidePct: s.analystUpsidePct ? parseFloat(s.analystUpsidePct) : null,
+		grahamUpsidePct: s.grahamUpside ? parseFloat(s.grahamUpside) : null,
+		peRatio: s.peRatio ? parseFloat(s.peRatio) : null,
+		roe: s.roe ? parseFloat(s.roe) : null,
+		piotroskiScore: s.piotroskiScore,
+	});
+
+	return {
+		...s,
+		pvaClassification,
+		pvaScore,
+		unifiedScore: unified.unifiedScore,
+		unifiedRating: unified.unifiedRating,
+		valuationSignal: unified.valuationSignal,
+		blendedUpsidePct: unified.blendedUpsidePct,
+		modelPortfolios: getModelPortfolioBadges(s.symbol || (s as any).isin),
+	} as ScreenerResult;
 }
 
 /**
@@ -303,8 +362,14 @@ async function queryScreenerFromMaster(
 		conditions.push(eq(screenerMasterSnapshots.industry, filters.industry));
 	if (filters.marketCapCategory)
 		conditions.push(eq(screenerMasterSnapshots.marketCapCategory, filters.marketCapCategory));
-	if (filters.exchange)
-		conditions.push(eq(screenerMasterSnapshots.exchange, filters.exchange));
+	if (filters.exchange) {
+		const exUp = filters.exchange.trim().toUpperCase();
+		// BSE / BSE_ONLY queries need bse_code/nse_code awareness and unsnapshotted BSE scrips from listed_stocks
+		if (exUp === "BSE" || exUp === "BSE_ONLY") {
+			return null;
+		}
+		conditions.push(ilike(screenerMasterSnapshots.exchange, exUp));
+	}
 
 	if (filters.search) {
 		conditions.push(
@@ -366,6 +431,10 @@ async function queryScreenerFromMaster(
 	if (filters.minFintekRating != null) conditions.push(gte(screenerMasterSnapshots.fintekRating, filters.minFintekRating));
 	if (filters.minPiotroski != null) conditions.push(gte(screenerMasterSnapshots.piotroskiScore, filters.minPiotroski));
 	if (filters.maxPiotroski != null) conditions.push(lte(screenerMasterSnapshots.piotroskiScore, filters.maxPiotroski));
+	if (filters.minAnalystUpside != null) conditions.push(gte(screenerMasterSnapshots.analystUpsidePct, filters.minAnalystUpside.toString()));
+	if (filters.maxBeneishMScore != null) conditions.push(lte(screenerMasterSnapshots.beneishMScore, filters.maxBeneishMScore.toString()));
+	if (filters.minCashConversion != null) conditions.push(gte(screenerMasterSnapshots.cashFlowConversionRatio, filters.minCashConversion.toString()));
+	if (filters.fnoBuildup) conditions.push(eq(screenerMasterSnapshots.fnoBuildup, filters.fnoBuildup));
 	if (filters.technicalRating) conditions.push(eq(screenerMasterSnapshots.technicalRating, filters.technicalRating));
 	if (filters.stockRegime) conditions.push(eq(screenerMasterSnapshots.stockRegime, filters.stockRegime));
 
@@ -431,8 +500,8 @@ async function queryScreenerFromMaster(
 	]);
 
 	const total = Number(countRes[0]?.count || 0);
-	if (total === 0 && conditions.length === 0) {
-		return null; // Empty table — signal fallback
+	if (total === 0) {
+		return null; // Empty snapshot or symbol (e.g. BSE-only / newly graduated stock) not yet snapshotted -> fall back to listed_stocks
 	}
 
 	const stocks: ScreenerResult[] = rows.map((s) => ({
@@ -575,37 +644,7 @@ async function queryScreenerFromMaster(
 		weekLow52: s.weekLow52 != null ? s.weekLow52.toString() : null,
 	}));
 
-	const enrichedStocks = enrichStocksJIT(stocks).map((s) => {
-		const curVol = s.volume ? parseFloat(s.volume) : 0;
-		const avgVol = (s as any).averageVolume ? parseFloat((s as any).averageVolume) : 0;
-		const dayChg = s.dayChangePercent ? parseFloat(s.dayChangePercent) : 0;
-		let pvaClassification: string | null = (s as any).pvaClassification || null;
-		let pvaScore: number | null = (s as any).pvaScore || null;
-
-		if (!pvaClassification && avgVol > 0 && curVol > 0) {
-			const rvol = curVol / avgVol;
-			if (rvol >= 1.4 && dayChg >= 0.5) {
-				pvaClassification = "INSTITUTIONAL_ACCUMULATION";
-				pvaScore = Math.min(95, Math.round(75 + (rvol - 1) * 8));
-			} else if (rvol >= 1.4 && dayChg <= -0.5) {
-				pvaClassification = "INSTITUTIONAL_DISTRIBUTION";
-				pvaScore = Math.max(15, Math.round(30 - (rvol - 1) * 8));
-			} else if (rvol <= 0.65 && dayChg >= 0.5) {
-				pvaClassification = "EXHAUSTION_RALLY";
-				pvaScore = 40;
-			} else if (rvol <= 0.70 && dayChg >= -2.0 && dayChg <= 0.2) {
-				pvaClassification = "ABSORPTION_PULLBACK";
-				pvaScore = 70;
-			}
-		}
-
-		return {
-			...s,
-			pvaClassification,
-			pvaScore,
-			modelPortfolios: getModelPortfolioBadges(s.symbol || (s as any).isin),
-		};
-	});
+	const enrichedStocks = enrichStocksJIT(stocks).map(attachPvaAndUnifiedSignal);
 
 	let resultStocks = enrichedStocks;
 	if (filters.pvaClassification && filters.pvaClassification !== "all") {
@@ -707,15 +746,47 @@ export async function queryScreener(
 		conditions.push(
 			eq(listedStocks.marketCapCategory, filters.marketCapCategory),
 		);
-	if (filters.exchange)
-		conditions.push(eq(listedStocks.exchange, filters.exchange));
+	if (filters.exchange) {
+		const exUp = filters.exchange.trim().toUpperCase();
+		if (exUp === "BSE_ONLY") {
+			conditions.push(
+				and(
+					or(
+						ilike(listedStocks.exchange, "BSE"),
+						and(isNotNull(listedStocks.bseCode), ne(listedStocks.bseCode, "")),
+					),
+					or(isNull(listedStocks.nseCode), eq(listedStocks.nseCode, "")),
+				),
+			);
+		} else if (exUp === "BSE") {
+			conditions.push(
+				or(
+					ilike(listedStocks.exchange, "%BSE%"),
+					and(isNotNull(listedStocks.bseCode), ne(listedStocks.bseCode, "")),
+				),
+			);
+		} else if (exUp === "NSE") {
+			conditions.push(
+				or(
+					ilike(listedStocks.exchange, "%NSE%"),
+					and(isNotNull(listedStocks.nseCode), ne(listedStocks.nseCode, "")),
+				),
+			);
+		} else {
+			conditions.push(ilike(listedStocks.exchange, filters.exchange));
+		}
+	}
 
 	if (filters.search) {
+		const searchPattern = `%${filters.search.trim()}%`;
 		conditions.push(
 			or(
-				ilike(listedStocks.symbol, `%${filters.search}%`),
-				ilike(listedStocks.companyName, `%${filters.search}%`),
-				ilike(listedStocks.isin, `%${filters.search}%`),
+				ilike(listedStocks.symbol, searchPattern),
+				ilike(listedStocks.companyName, searchPattern),
+				ilike(listedStocks.isin, searchPattern),
+				ilike(listedStocks.bseCode, searchPattern),
+				ilike(listedStocks.nseCode, searchPattern),
+				ilike(listedStocks.cin, searchPattern),
 			),
 		);
 	}
@@ -782,6 +853,12 @@ export async function queryScreener(
 		derivedConditions.push(gte(screenerDerivedMetrics.piotroskiScore, filters.minPiotroski));
 	if (filters.maxPiotroski != null)
 		derivedConditions.push(lte(screenerDerivedMetrics.piotroskiScore, filters.maxPiotroski));
+	if (filters.maxBeneishMScore != null)
+		derivedConditions.push(lte(screenerDerivedMetrics.beneishMScore, filters.maxBeneishMScore.toString()));
+	if (filters.minCashConversion != null)
+		derivedConditions.push(gte(screenerDerivedMetrics.cashFlowConversionRatio, filters.minCashConversion.toString()));
+	if (filters.minAnalystUpside != null)
+		conditions.push(sql`${screenerAnalystConsensus.upsidePct}::numeric >= ${filters.minAnalystUpside}`);
 	if (filters.technicalRating)
 		derivedConditions.push(eq(screenerDerivedMetrics.technicalRating, filters.technicalRating));
 	// Return filters — all from derived_metrics, recalculated nightly
@@ -896,7 +973,7 @@ export async function queryScreener(
 			companyName: listedStocks.companyName,
 			sector: sql<string>`COALESCE(NULLIF(${listedStocks.sector}, ''), NULLIF(${listedStocks.broadSector}, ''), NULLIF(${listedStocks.industry}, ''), 'Diversified')`,
 			industry: listedStocks.industry,
-			exchange: listedStocks.exchange,
+			exchange: sql<string>`CASE WHEN NULLIF(${listedStocks.nseCode}, '') IS NULL AND NULLIF(${listedStocks.bseCode}, '') IS NOT NULL THEN 'BSE' ELSE COALESCE(NULLIF(${listedStocks.exchange}, ''), 'NSE') END`,
 			currentPrice: listedStocks.currentPrice,
 			// Market cap: NULLIF(0) ensures zero values don't block the fallback chain.
 			marketCapValue: sql<string>`NULLIF(COALESCE(NULLIF(${screenerKeyMetrics.marketCap}::numeric, 0), NULLIF(${listedStocks.marketCapValue}::numeric, 0)), 0)`,
@@ -1327,37 +1404,7 @@ export async function queryScreener(
 		}
 	}
 
-	const enrichedStocks = enrichStocksJIT(uniqueStocks as ScreenerResult[]).map((s) => {
-		const curVol = s.volume ? parseFloat(s.volume) : 0;
-		const avgVol = (s as any).averageVolume ? parseFloat((s as any).averageVolume) : 0;
-		const dayChg = s.dayChangePercent ? parseFloat(s.dayChangePercent) : 0;
-		let pvaClassification: string | null = (s as any).pvaClassification || null;
-		let pvaScore: number | null = (s as any).pvaScore || null;
-
-		if (!pvaClassification && avgVol > 0 && curVol > 0) {
-			const rvol = curVol / avgVol;
-			if (rvol >= 1.4 && dayChg >= 0.5) {
-				pvaClassification = "INSTITUTIONAL_ACCUMULATION";
-				pvaScore = Math.min(95, Math.round(75 + (rvol - 1) * 8));
-			} else if (rvol >= 1.4 && dayChg <= -0.5) {
-				pvaClassification = "INSTITUTIONAL_DISTRIBUTION";
-				pvaScore = Math.max(15, Math.round(30 - (rvol - 1) * 8));
-			} else if (rvol <= 0.65 && dayChg >= 0.5) {
-				pvaClassification = "EXHAUSTION_RALLY";
-				pvaScore = 40;
-			} else if (rvol <= 0.70 && dayChg >= -2.0 && dayChg <= 0.2) {
-				pvaClassification = "ABSORPTION_PULLBACK";
-				pvaScore = 70;
-			}
-		}
-
-		return {
-			...s,
-			pvaClassification,
-			pvaScore,
-			modelPortfolios: getModelPortfolioBadges(s.symbol || (s as any).isin),
-		};
-	});
+	const enrichedStocks = enrichStocksJIT(uniqueStocks as ScreenerResult[]).map(attachPvaAndUnifiedSignal);
 
 	let resultStocks = enrichedStocks;
 	if (filters.pvaClassification && filters.pvaClassification !== "all") {
@@ -1525,14 +1572,22 @@ async function persistJitBatchAsync(batch: Array<{
 	}
 }
 
-export async function getStockDetail(symbol: string) {
+export async function getStockDetail(rawSymbol: string) {
+	const cleanSym = rawSymbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
 	const [stock] = await db
 		.select()
 		.from(listedStocks)
-		.where(eq(listedStocks.symbol, symbol))
+		.where(
+			or(
+				sql`UPPER(${listedStocks.symbol}) = ${cleanSym}`,
+				sql`UPPER(COALESCE(${listedStocks.isin}, '')) = ${cleanSym}`,
+				eq(listedStocks.bseCode, cleanSym),
+			),
+		)
 		.limit(1);
 
 	if (!stock) return null;
+	const symbol = stock.symbol;
 
 	const [financials, derived, technical, shareholding, analystConsensus, dcfValuation, masterSnapshot] = await Promise.all([
 		db.select().from(screenerFinancials)

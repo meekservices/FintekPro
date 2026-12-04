@@ -48,6 +48,8 @@ import { telemetryBus } from "../services/engine-telemetry-bus";
 import { faspAiGuardrailService } from "../services/fasp-ai-guardrail-service";
 import { aiGovernanceEngine } from "../services/ai-governance";
 import { centralMacroContextBus } from "../services/macro/central-macro-context-bus";
+import { getInstitutionalTearSheet } from "../services/screener/institutional-tearsheet-service";
+import { resolveReportBranding } from "../modules/research/brandingResolver";
 
 const REPORT_BUCKET =
 	process.env.PRIVATE_OBJECT_DIR?.split("/")[1] ||
@@ -497,7 +499,7 @@ export async function buildReportData(
 
 	// Step 2: Fetch peers (with live sector average), shareholding and commentary in parallel
 	// Pass target stock's own ROE/PE/PB so sector average includes it
-	const [peersAndAvgResult, shareholdingResult] = await Promise.allSettled([
+	const [peersAndAvgResult, shareholdingResult, tearSheetResult] = await Promise.allSettled([
 		fetchPeersAndAverage(
 			effectiveSector,
 			nseSymbol,
@@ -506,6 +508,10 @@ export async function buildReportData(
 			(financials as any).pbRatio ?? null,
 		),
 		fetchShareholding(nseSymbol),
+		Promise.race([
+			getInstitutionalTearSheet(cleanSym),
+			new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+		]),
 	]);
 
 	const peersAndAvg =
@@ -516,6 +522,8 @@ export async function buildReportData(
 	const sectorAvg = peersAndAvg.sectorAvg;
 	const shareholding =
 		shareholdingResult.status === "fulfilled" ? shareholdingResult.value : null;
+	const tearSheet =
+		tearSheetResult.status === "fulfilled" ? tearSheetResult.value : null;
 
 	// AI commentary (non-blocking)
 	let commentary = null;
@@ -546,6 +554,10 @@ export async function buildReportData(
 		momentumScore: momentum,
 		upsidePotential: upside,
 	});
+	if (tearSheet?.unifiedSignal) {
+		rating.score = tearSheet.unifiedSignal.unifiedScore;
+		rating.rating = tearSheet.rating.rating;
+	}
 
 	// Cross-Engine Sync: Register Research rating in UICS (ASQB Quarantine) & enforce governance/guardrails
 	const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
@@ -727,6 +739,34 @@ export async function buildReportData(
 		profitCagr3Y: screenerData?.profitCagr3Y ?? null,
 		profitCagr5Y: screenerData?.profitCagr5Y ?? null,
 		marqueeBrokerageViews,
+		institutionalPack: tearSheet
+			? {
+					unifiedScore: tearSheet.unifiedSignal.unifiedScore,
+					valuationSignal: tearSheet.unifiedSignal.valuationSignal,
+					confidenceScore: tearSheet.advisoryGovernance.confidence_score,
+					forensics: {
+						piotroskiScore: tearSheet.forensics.piotroskiScore,
+						altmanZScore: tearSheet.forensics.altmanZScore,
+						beneishMScore: tearSheet.forensics.beneishMScore,
+						cashFlowConversionRatio: tearSheet.forensics.cashFlowConversionRatio,
+						cfoToEbitda: tearSheet.forensics.cfoToEbitda,
+						evaSpread: tearSheet.forensics.evaSpread,
+					},
+					valuationCone3Y: tearSheet.valuationCone?.pe3Y
+						? {
+								currentMultiple: tearSheet.valuationCone.pe3Y.currentMultiple,
+								median: tearSheet.valuationCone.pe3Y.median,
+								valuationStatus: tearSheet.valuationCone.pe3Y.valuationStatus,
+								percentileRank: tearSheet.valuationCone.pe3Y.percentileRank,
+							}
+						: null,
+					institutionalFlow: {
+						score: tearSheet.institutionalFlow.institutionalSentimentScore,
+						classification: tearSheet.institutionalFlow.classification,
+						netBlockFlowCr: tearSheet.institutionalFlow.blockDealSummary.netBlockFlowCr,
+					},
+				}
+			: undefined,
 		keyPoints: {
 			pros: screenerData?.pros ?? [],
 			cons: screenerData?.cons ?? [],
@@ -820,6 +860,7 @@ router.post("/preview", async (req: Request, res: Response) => {
 			profitCagr3Y: data.profitCagr3Y,
 			profitCagr5Y: data.profitCagr5Y,
 			marqueeBrokerageViews: data.marqueeBrokerageViews,
+			institutionalPack: data.institutionalPack,
 			keyPoints: (data as any).keyPoints ?? { pros: [], cons: [] },
 		});
 	} catch (err: any) {
@@ -876,7 +917,11 @@ router.post("/generate/ppt", async (req: Request, res: Response) => {
 		const { symbol } = req.body;
 		if (!symbol?.trim())
 			return res.status(400).json({ error: "Symbol is required" });
-		const data = await buildReportData(symbol.trim());
+		const [data, branding] = await Promise.all([
+			buildReportData(symbol.trim()),
+			resolveReportBranding(req),
+		]);
+		if (branding) data.branding = branding;
 		const buffer = await generatePPT(data);
 		const safeName = data.companyName.replace(/[^a-zA-Z0-9]/g, "_");
 		res.setHeader(
@@ -898,7 +943,11 @@ router.post("/generate/pdf", async (req: Request, res: Response) => {
 		const { symbol } = req.body;
 		if (!symbol?.trim())
 			return res.status(400).json({ error: "Symbol is required" });
-		const data = await buildReportData(symbol.trim());
+		const [data, branding] = await Promise.all([
+			buildReportData(symbol.trim()),
+			resolveReportBranding(req),
+		]);
+		if (branding) data.branding = branding;
 		const buffer = await generatePDF(data);
 		const safeName = data.companyName.replace(/[^a-zA-Z0-9]/g, "_");
 		storeReportInObjectStorage(

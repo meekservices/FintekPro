@@ -49,6 +49,10 @@ import { IRIS_PRODUCT_REGISTRY } from "../services/iris/irisProductRegistry";
 import { multiAssetPerformanceService } from "../services/multi-asset-performance-service";
 import { multiVendorInstrumentMasterService } from "../services/multi-vendor-instrument-master-service";
 import { queryScreener } from "../services/screener/screener-query-engine";
+import {
+  getNonEquityTearSheet,
+  type SupportedNonEquityType,
+} from "../services/screener/non-equity-tearsheet-service";
 
 export const instrumentScreenerRouter = Router();
 
@@ -1770,6 +1774,72 @@ instrumentScreenerRouter.get("/instruments/filters", async (_req: Request, res: 
     },
     meta: { timestamp: new Date().toISOString(), version: ENGINE_VERSION },
   });
+});
+
+// ─── GET /api/screener/instruments/:id/tearsheet ─────────────────────────────
+/** Institutional non-equity tear-sheet endpoint for Mutual Funds, Bonds/NCDs, REITs/InvITs, and ETFs. */
+instrumentScreenerRouter.get("/instruments/:id/tearsheet", async (req: Request, res: Response) => {
+  const start = Date.now();
+  const { id } = req.params;
+  const rawType = String(req.query.type || "mutual_fund").toLowerCase();
+  const allowed: SupportedNonEquityType[] = ["mutual_fund", "bond", "debt", "reit_invit", "etf"];
+  const normalizedType: SupportedNonEquityType =
+    rawType === "debt_instrument" ? "debt" : (rawType as SupportedNonEquityType);
+
+  if (!allowed.includes(normalizedType)) {
+    return res.status(400).json({
+      success: false,
+      error_code: "UNSUPPORTED_TEARSHEET_TYPE",
+      message: "Supported tear-sheet types: mutual_fund, bond, debt, reit_invit, etf",
+      retryable: false,
+    });
+  }
+
+  try {
+    const tearSheet = await getNonEquityTearSheet(id, normalizedType);
+    if (!tearSheet) {
+      return res.status(404).json({
+        success: false,
+        error_code: "NOT_FOUND",
+        message: `${normalizedType} '${id}' not found`,
+        retryable: false,
+      });
+    }
+
+    logger.info("Non-equity tear-sheet served", {
+      event: "NON_EQUITY_TEARSHEET_SERVED",
+      id,
+      type: normalizedType,
+      latency_ms: Date.now() - start,
+      status: "success",
+    });
+
+    return res.json({
+      success: true,
+      data: tearSheet,
+      meta: {
+        timestamp: tearSheet.calculation_timestamp,
+        version: tearSheet.engine_version,
+        disclaimer: tearSheet.advisoryGovernance.disclaimer,
+      },
+    });
+  } catch (err: any) {
+    logger.error("Non-equity tear-sheet error", {
+      event: "NON_EQUITY_TEARSHEET_ERROR",
+      id,
+      type: normalizedType,
+      message: err?.message,
+      latency_ms: Date.now() - start,
+      status: "error",
+    });
+    return res.status(500).json({
+      success: false,
+      error_code: "NON_EQUITY_TEARSHEET_ERROR",
+      message: err?.message || "Failed to generate non-equity tear-sheet",
+      retryable: true,
+      meta: { timestamp: new Date().toISOString(), version: ENGINE_VERSION },
+    });
+  }
 });
 
 // ─── GET /api/screener/instruments/:id ───────────────────────────────────────

@@ -434,6 +434,13 @@ export class UnlistedListingTracker {
           `);
 					const picksExpired = (expiredResult as any).rowCount ?? 0;
 
+					// Ensure graduated equity is immediately indexed in listed_stocks & screener_master_snapshots
+					import("./exchange-stock-service")
+						.then(({ exchangeStockService }) =>
+							exchangeStockService.lookupAndAddStock(company.isin || detected.symbol),
+						)
+						.catch(() => {});
+
 					const transition: ListingTransition = {
 						companyId: company.id,
 						companyName: company.name,
@@ -550,6 +557,12 @@ export class UnlistedListingTracker {
       UPDATE daily_picks SET status = 'expired', updated_at = NOW()
       WHERE category = 'unlisted' AND status = 'live' AND instrument_id = ${company.id}
     `);
+
+		import("./exchange-stock-service")
+			.then(({ exchangeStockService }) =>
+				exchangeStockService.lookupAndAddStock(company.isin || detected.symbol),
+			)
+			.catch(() => {});
 
 		return {
 			companyId: company.id,

@@ -110,6 +110,17 @@ export function initializeUnlistedCrons(): void {
 			} else {
 				console.log("[ListingTracker] Known-listed cleanup: no stale picks found");
 			}
+
+			// Ensure graduated LISTED_ENTITY_REGISTRY companies (e.g. NSE listed on BSE) exist in listed_stocks & screener
+			try {
+				const { exchangeStockService } = await import("./services/exchange-stock-service");
+				const ensuredCount = await exchangeStockService.ensureGraduatedListedStocks();
+				if (ensuredCount > 0) {
+					console.log(`[ListingTracker] Seeded ${ensuredCount} graduated BSE/NSE stock(s) into Screener universe`);
+				}
+			} catch (seedErr: any) {
+				console.warn("[ListingTracker] Graduated stocks ensure skipped:", seedErr?.message);
+			}
 		} catch (err: any) {
 			console.error("[ListingTracker] Known-listed startup cleanup failed:", err?.message);
 		}

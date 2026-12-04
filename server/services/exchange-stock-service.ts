@@ -5,6 +5,11 @@ import { listedStocks } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
 import { indianApiService } from "./indian-api-service";
 import { logger } from "../logger";
+import {
+	LISTED_ENTITY_REGISTRY,
+	screenListedEntity,
+} from "../utils/listed-entity-registry";
+import { screenerMasterSnapshotService } from "./screener/screener-master-snapshot-service";
 
 interface BseScripData {
 	symbol: string;
@@ -1688,6 +1693,8 @@ class ExchangeStockService {
 								scrip.symbol,
 							);
 							if (stockData) {
+								stockData.exchange = "BSE";
+								stockData.bseCode = scrip.bseCode || stockData.bseCode;
 								// Use company name from catalogue if available
 								if (scrip.companyName && scrip.companyName !== scrip.symbol) {
 									stockData.companyName = scrip.companyName;
@@ -1700,6 +1707,22 @@ class ExchangeStockService {
 									stockData.industry = scrip.industry;
 								}
 								const result = await this.upsertStock(stockData);
+								if (result === "added") {
+									this.bseProgress.added++;
+								} else {
+									this.bseProgress.updated++;
+								}
+							} else if (scrip.symbol && scrip.bseCode) {
+								// Persist BSE-only catalog entry even if Yahoo Finance chart quote is unavailable
+								const result = await this.upsertStock({
+									symbol: scrip.symbol,
+									companyName: scrip.companyName || scrip.symbol,
+									isin: scrip.isin,
+									exchange: "BSE",
+									bseCode: scrip.bseCode,
+									sector: scrip.industry,
+									industry: scrip.industry,
+								});
 								if (result === "added") {
 									this.bseProgress.added++;
 								} else {
@@ -1749,28 +1772,148 @@ class ExchangeStockService {
 		action?: "added" | "updated";
 		stock?: ExchangeStockData;
 	}> {
-		const symbol = query
-			.trim()
-			.toUpperCase()
-			.replace(/[^A-Z0-9&\-]/g, "");
+		const rawQuery = query.trim();
+		const rawQueryUpper = rawQuery.toUpperCase();
+		const symbol = rawQueryUpper.replace(/[^A-Z0-9&\-]/g, "");
 		if (!symbol || symbol.length < 2) return { found: false };
 
 		try {
-   // eslint-disable-next-line no-console
+			// eslint-disable-next-line no-console
 			console.log(
 				`[Exchange Service] Auto-lookup: "${symbol}" (from query: "${query}")`,
 			);
 
-			// Try NSE first
-			let stockData = await this.getNSEStockDetails(symbol);
+			let stockData: ExchangeStockData | null = null;
 
-			// If NSE fails and query looks like a name (has spaces or >8 chars), try BSE via Yahoo Finance
-			if (!stockData && (query.includes(" ") || query.length > 8)) {
+			// 0. Resolve graduated entities from canonical LISTED_ENTITY_REGISTRY first (e.g. National Stock Exchange / NSE on BSE)
+			const registryCheck = screenListedEntity({
+				name: rawQueryUpper === "NSE" ? "National Stock Exchange of India Limited" : rawQuery,
+				isin: /^INE/i.test(rawQueryUpper) ? rawQueryUpper : undefined,
+				cin: /^[LU][0-9]{5}/i.test(rawQueryUpper) ? rawQueryUpper : undefined,
+			});
+
+			// 1. Try NSE (skip for known BSE-only graduated entities like National Stock Exchange itself)
+			const isKnownBseOnlyGraduated = Boolean(
+				registryCheck.isListed &&
+				registryCheck.entry &&
+				registryCheck.entry.listedOn.toUpperCase().includes("BSE") &&
+				!registryCheck.entry.listedOn.toUpperCase().includes("NSE"),
+			);
+
+			if (!isKnownBseOnlyGraduated) {
+				stockData = await this.getNSEStockDetails(symbol);
+			}
+
+			// 2. Try BSE catalogue match (by symbol, BSE scrip code, ISIN, or company name — any query length)
+			if (!stockData) {
+				const bseScrips = await this.getAllBSESymbols().catch(() => []);
+				const matchedBse = bseScrips.find(
+					(s) =>
+						s.symbol.toUpperCase() === symbol ||
+						s.bseCode === symbol ||
+						(s.isin && s.isin.toUpperCase() === rawQueryUpper) ||
+						(rawQuery.length >= 4 && s.companyName.toUpperCase().includes(rawQueryUpper)),
+				);
+				if (matchedBse) {
+					stockData = await this.getBSEStockDetails(
+						matchedBse.bseCode,
+						matchedBse.symbol,
+					).catch(() => null);
+					if (stockData) {
+						stockData.exchange = "BSE";
+						stockData.bseCode = matchedBse.bseCode;
+						stockData.isin = matchedBse.isin || stockData.isin;
+						if (matchedBse.companyName) stockData.companyName = matchedBse.companyName;
+						if (matchedBse.industry) {
+							stockData.sector = stockData.sector || matchedBse.industry;
+							stockData.industry = stockData.industry || matchedBse.industry;
+						}
+					} else {
+						stockData = {
+							symbol: matchedBse.symbol,
+							companyName: matchedBse.companyName || matchedBse.symbol,
+							isin: matchedBse.isin,
+							exchange: "BSE",
+							bseCode: matchedBse.bseCode,
+							sector: matchedBse.industry,
+							industry: matchedBse.industry,
+						};
+					}
+				}
+			}
+
+			// 3. Direct BSE symbol attempt (for <= 8 char BSE-only tickers missing from NSE)
+			if (!stockData && !isKnownBseOnlyGraduated) {
 				stockData = await this.getBSEStockDetails("", symbol).catch(() => null);
 			}
 
+			// 4. External search fallback (Yahoo Finance India .BO / .NS name-to-symbol resolution)
 			if (!stockData) {
-    // eslint-disable-next-line no-console
+				try {
+					const { searchExternal } = await import("../modules/research/resolver");
+					const extMatches = await searchExternal(rawQuery);
+					const best = extMatches[0];
+					if (best) {
+						stockData =
+							best.exchange === "BSE"
+								? await this.getBSEStockDetails(best.bse_code || "", best.symbol).catch(() => null)
+								: await this.getNSEStockDetails(best.symbol).catch(() => null);
+						if (!stockData) {
+							stockData = {
+								symbol: best.symbol,
+								companyName: best.company_name || rawQuery,
+								exchange: best.exchange === "BSE" ? "BSE" : "NSE",
+								bseCode: best.bse_code || undefined,
+								nseCode: best.nse_code || undefined,
+								sector: best.sector || undefined,
+							};
+						}
+					}
+				} catch {
+					// Best-effort external fallback
+				}
+			}
+
+			// 5. Fallback for graduated entities in LISTED_ENTITY_REGISTRY (e.g. NSE listed on BSE 24 Sep 2026)
+			if (!stockData && registryCheck.isListed && registryCheck.entry) {
+				const entry = registryCheck.entry;
+				const derivedSymbol =
+					entry.cin === "U67120MH1992PLC069769" || /national stock exchange/i.test(entry.name)
+						? "NSE"
+						: entry.name
+								.replace(/\b(limited|ltd|india|private|pvt)\b/gi, "")
+								.replace(/[^a-zA-Z0-9]/g, "")
+								.toUpperCase()
+								.slice(0, 12);
+				const isBse = entry.listedOn.toUpperCase().includes("BSE") && !entry.listedOn.toUpperCase().includes("NSE");
+				const unlistedSnap = await db.execute(sql`
+					SELECT sector, industry, published_buy_price, published_sell_price, total_shares
+					FROM unlisted_companies
+					WHERE (isin = ${entry.isin || ""} OR cin = ${entry.cin || ""})
+					LIMIT 1
+				`).catch(() => ({ rows: [] }));
+				const uRow = ((unlistedSnap as any).rows || [])[0];
+				const refPrice = Number(uRow?.published_sell_price || uRow?.published_buy_price || 0) || undefined;
+				const totalShares = Number(uRow?.total_shares || 0) || undefined;
+				const mcapCr = refPrice && totalShares ? (refPrice * totalShares) / 1e7 : undefined;
+
+				stockData = {
+					symbol: derivedSymbol,
+					companyName: entry.name,
+					isin: entry.isin,
+					exchange: isBse ? "BSE" : "NSE",
+					nseCode: isBse ? undefined : "EQ",
+					sector: uRow?.sector || "Financial Services",
+					industry: uRow?.industry || "Market Infrastructure & Exchanges",
+					currentPrice: refPrice,
+					previousClose: refPrice,
+					marketCapValue: mcapCr,
+					marketCap: this.determineMarketCapCategory(refPrice && totalShares ? refPrice * totalShares : undefined),
+				};
+			}
+
+			if (!stockData) {
+				// eslint-disable-next-line no-console
 				console.log(
 					`[Exchange Service] Auto-lookup: "${symbol}" not found on NSE/BSE`,
 				);
@@ -1779,51 +1922,51 @@ class ExchangeStockService {
 
 			const action = await this.upsertStock(stockData);
 
-			// Publish auto-added stocks so they appear in all searches
-			if (action === "added") {
-				await db.execute(
-					sql`UPDATE listed_stocks SET is_published = true WHERE symbol = ${stockData.symbol}`,
-				);
-			}
+			// Publish auto-added stocks and synchronize snapshot so Screener finds them immediately
+			await db.execute(
+				sql`UPDATE listed_stocks SET is_published = true, is_active = true WHERE symbol = ${stockData.symbol}`,
+			);
+			await screenerMasterSnapshotService.upsertSnapshot(stockData.symbol).catch(() => {});
 
-			// Mirror into screener_stocks
-			await db.execute(sql`
-        INSERT INTO listed_stocks (symbol, company_name, exchange, isin, sector, industry, market_cap_category, country, currency, is_active, current_price, market_cap_value, data_source, created_at, last_updated)
-        VALUES (
-          ${stockData.symbol},
-          ${stockData.companyName},
-          ${stockData.exchange || "NSE"},
-          ${stockData.isin || null},
-          ${stockData.sector || null},
-          ${stockData.industry || null},
-          ${stockData.marketCap || null},
-          'IN', 'INR', true,
-          ${stockData.currentPrice || null},
-          ${stockData.marketCapValue || null},
-          'auto_lookup',
-          NOW(), NOW()
-        )
-        ON CONFLICT (symbol) DO UPDATE SET
-          company_name = EXCLUDED.company_name,
-          current_price = EXCLUDED.current_price,
-          market_cap_value = EXCLUDED.market_cap_value,
-          sector = COALESCE(EXCLUDED.sector, listed_stocks.sector),
-          last_updated = NOW()
-      `);
-
-   // eslint-disable-next-line no-console
+			// eslint-disable-next-line no-console
 			console.log(
-				`[Exchange Service] Auto-lookup: "${symbol}" ${action} in database`,
+				`[Exchange Service] Auto-lookup: "${symbol}" -> ${stockData.symbol} (${stockData.exchange}) ${action} in database`,
 			);
 			return { found: true, action, stock: stockData };
 		} catch (err: any) {
-   // eslint-disable-next-line no-console
+			// eslint-disable-next-line no-console
 			console.warn(
 				`[Exchange Service] Auto-lookup failed for "${query}":`,
 				err.message,
 			);
 			return { found: false };
 		}
+	}
+
+	/**
+	 * Ensures graduated listed companies from LISTED_ENTITY_REGISTRY (especially BSE-only
+	 * graduations like National Stock Exchange of India Limited) exist as active listed_stocks
+	 * and screener_master_snapshots entries so they appear in Screener.
+	 */
+	async ensureGraduatedListedStocks(): Promise<number> {
+		let ensured = 0;
+		for (const entry of LISTED_ENTITY_REGISTRY) {
+			if (!entry.isin) continue;
+			try {
+				const existing = await db
+					.select({ symbol: listedStocks.symbol })
+					.from(listedStocks)
+					.where(eq(listedStocks.isin, entry.isin))
+					.limit(1);
+				if (existing.length > 0) continue;
+
+				const res = await this.lookupAndAddStock(entry.isin);
+				if (res.found) ensured++;
+			} catch {
+				// Non-fatal per graduated entity
+			}
+		}
+		return ensured;
 	}
 
 	private async upsertStock(
@@ -1835,15 +1978,20 @@ class ExchangeStockService {
 			.where(eq(listedStocks.symbol, data.symbol))
 			.limit(1);
 
+		const resolvedExchange =
+			data.exchange || (data.nseCode ? "NSE" : data.bseCode ? "BSE" : "NSE");
+
 		const stockRecord = {
 			symbol: data.symbol,
 			companyName: data.companyName,
 			isin: data.isin,
 			bseCode: data.bseCode,
 			nseCode: data.nseCode,
+			exchange: resolvedExchange,
 			sector: data.sector,
 			industry: data.industry,
 			marketCap: data.marketCap,
+			marketCapCategory: data.marketCap || undefined,
 			marketCapValue: data.marketCapValue?.toString(),
 			currentPrice: data.currentPrice?.toString(),
 			previousClose: data.previousClose?.toString(),
@@ -1858,6 +2006,7 @@ class ExchangeStockService {
 			returns1Y: data.returns1Y?.toString(),
 			returns3Y: data.returns3Y?.toString(),
 			analystRating: data.analystRating,
+			isActive: true,
 			lastUpdated: new Date(),
 		};
 
@@ -1866,15 +2015,15 @@ class ExchangeStockService {
 				.update(listedStocks)
 				.set(stockRecord)
 				.where(eq(listedStocks.symbol, data.symbol));
+			await screenerMasterSnapshotService.upsertSnapshot(data.symbol).catch(() => {});
 			return "updated";
 		}
-		// Auto-publish stocks that arrive with valid price data.
-		// Only stocks with no price are held as unpublished for admin review.
-		const hasValidPrice = data.currentPrice != null && data.currentPrice > 50;
+		const hasValidPrice = data.currentPrice != null && data.currentPrice > 0;
 		await db.insert(listedStocks).values({
 			...stockRecord,
 			isPublished: hasValidPrice,
 		});
+		await screenerMasterSnapshotService.upsertSnapshot(data.symbol).catch(() => {});
 		return "added";
 	}
 

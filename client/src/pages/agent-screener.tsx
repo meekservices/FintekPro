@@ -76,10 +76,28 @@ import {
 	Server,
 	Download,
 	AlertCircle,
+	FileText,
+	GitCompare,
+	BookmarkPlus,
 } from "lucide-react";
 import { ScreenerInQuerySection } from "@/components/screener/ScreenerInQuerySection";
 import { ScreenerProsConsBox } from "@/components/screener/ScreenerProsConsBox";
 import { StockDetailDialog } from "@/components/screener/StockDetailDialog";
+import { UnlistedTearSheetDialog } from "@/components/screener/tearsheet/UnlistedTearSheetDialog";
+import { StockComparisonDialog } from "@/components/screener/tearsheet/StockComparisonDialog";
+import {
+	SaveToResearchListDialog,
+	type ResearchListTargetItem,
+} from "@/components/screener/tearsheet/SaveToResearchListDialog";
+import {
+	InstrumentTearSheetDialog,
+	type InstrumentTearSheetTarget,
+} from "@/components/screener/tearsheet/InstrumentTearSheetDialog";
+import {
+	BasketBacktestDialog,
+	type BasketConstituentInput,
+} from "@/components/screener/tearsheet/BasketBacktestDialog";
+import { loadSavedExportBranding } from "@/components/screener/tearsheet/ExportBrandingDialog";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -439,7 +457,7 @@ function ScoreBreakdownTooltip({ stock }: { stock: any }) {
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<div className="cursor-help">
-						<ScoreBadge score={stock.compositeScore} label="Composite" />
+						<ScoreBadge score={String(stock.unifiedScore ?? stock.compositeScore ?? "")} label="Unified Score" />
 					</div>
 				</TooltipTrigger>
 				<TooltipContent side="left" className="w-56 p-3">
@@ -515,11 +533,17 @@ function ScoreBreakdownTooltip({ stock }: { stock: any }) {
 						</div>
 						<Separator />
 						<div className="flex items-center justify-between text-xs font-semibold">
-							<span>Composite</span>
+							<span>Unified Score</span>
 							<span>
-								{Number.parseFloat(stock.compositeScore || "0").toFixed(1)}
+								{stock.unifiedScore ?? Number.parseFloat(stock.compositeScore || "0").toFixed(1)}
 							</span>
 						</div>
+						{stock.unifiedScore != null && stock.compositeScore != null && (
+							<div className="flex items-center justify-between text-[10px] text-muted-foreground">
+								<span>Base Composite</span>
+								<span>{Number.parseFloat(stock.compositeScore).toFixed(1)}</span>
+							</div>
+						)}
 					</div>
 				</TooltipContent>
 			</Tooltip>
@@ -664,6 +688,7 @@ export default function AgentScreener() {
 	const [showFilters, setShowFilters] = useState(true);
 	const [expandedStock, setExpandedStock] = useState<string | null>(null);
 	const [detailStock, setDetailStock] = useState<any | null>(null);
+	const [detailUnlisted, setDetailUnlisted] = useState<any | null>(null);
 	const [chartStock, setChartStock] = useState<any | null>(null);
 
 	const [dbSearch, setDbSearch] = useState(() => {
@@ -676,6 +701,7 @@ export default function AgentScreener() {
 	const [dbMacroSector, setDbMacroSector] = useState("");
 	const [dbSubSector, setDbSubSector] = useState("");
 	const [dbMarketCap, setDbMarketCap] = useState("");
+	const [dbExchange, setDbExchange] = useState("");
 	const [dbStockRegime, setDbStockRegime] = useState("");
 	const [dbPvaClassification, setDbPvaClassification] = useState("");
 	const [dbMinPE, setDbMinPE] = useState("");
@@ -685,6 +711,20 @@ export default function AgentScreener() {
 	const [dbMaxDE, setDbMaxDE] = useState("");
 	const [dbMinRating, setDbMinRating] = useState("");
 	const [dbMinScore, setDbMinScore] = useState("");
+	const [dbMinPiotroski, setDbMinPiotroski] = useState("");
+	const [dbMinUpside, setDbMinUpside] = useState("");
+	const [dbMaxPledged, setDbMaxPledged] = useState("");
+	const [dbMaxBeneish, setDbMaxBeneish] = useState("");
+	const [dbMinCashConv, setDbMinCashConv] = useState("");
+	const [dbFnoBuildup, setDbFnoBuildup] = useState("");
+	const [compareSymbols, setCompareSymbols] = useState<string[]>([]);
+	const [isCompareOpen, setIsCompareOpen] = useState(false);
+	const [quickDownloadingSym, setQuickDownloadingSym] = useState<string | null>(null);
+	const [saveToListItems, setSaveToListItems] = useState<ResearchListTargetItem[]>([]);
+	const [isSaveToListOpen, setIsSaveToListOpen] = useState(false);
+	const [instrumentTearSheet, setInstrumentTearSheet] = useState<InstrumentTearSheetTarget | null>(null);
+	const [backtestConstituents, setBacktestConstituents] = useState<BasketConstituentInput[]>([]);
+	const [isBacktestOpen, setIsBacktestOpen] = useState(false);
 	const [dbSortBy, setDbSortBy] = useState("compositeScore");
 	const [dbSortOrder, setDbSortOrder] = useState<"asc" | "desc">("desc");
 	const [dbPage, setDbPage] = useState(1);
@@ -856,6 +896,7 @@ export default function AgentScreener() {
 		if (dbSubSector) params.set("subSector", dbSubSector);
 		else if (dbSector) params.set("sector", dbSector);
 		if (dbMarketCap) params.set("marketCapCategory", dbMarketCap);
+		if (dbExchange) params.set("exchange", dbExchange);
 		if (dbStockRegime) params.set("stockRegime", dbStockRegime);
 		if (dbPvaClassification) params.set("pvaClassification", dbPvaClassification);
 		if (dbMinPE) params.set("minPE", dbMinPE);
@@ -865,6 +906,12 @@ export default function AgentScreener() {
 		if (dbMaxDE) params.set("maxDebtToEquity", dbMaxDE);
 		if (dbMinRating) params.set("minFintekRating", dbMinRating);
 		if (dbMinScore) params.set("minCompositeScore", dbMinScore);
+		if (dbMinPiotroski) params.set("minPiotroski", dbMinPiotroski);
+		if (dbMinUpside) params.set("minAnalystUpside", dbMinUpside);
+		if (dbMaxPledged) params.set("maxPledged", dbMaxPledged);
+		if (dbMaxBeneish) params.set("maxBeneishMScore", dbMaxBeneish);
+		if (dbMinCashConv) params.set("minCashConversion", dbMinCashConv);
+		if (dbFnoBuildup) params.set("fnoBuildup", dbFnoBuildup);
 		if (dbSortBy) params.set("sortBy", dbSortBy);
 		params.set("sortOrder", dbSortOrder);
 		return params.toString();
@@ -899,7 +946,12 @@ export default function AgentScreener() {
 			"Piotroski Score",
 			"Altman Z-Score",
 			"1Y Return (%)",
-			"FintekPro Score"
+			"Composite Score",
+			"Unified Score",
+			"Unified Rating",
+			"Valuation Signal",
+			"Consensus Target (₹)",
+			"Target Upside (%)"
 		];
 
 		const rows = stocks.map((s: any) => [
@@ -924,7 +976,12 @@ export default function AgentScreener() {
 			s.piotroskiScore ?? "",
 			s.altmanZScore || "",
 			s.return1Y ? (Number(s.return1Y) * 100).toFixed(2) : "",
-			s.compositeScore || ""
+			s.compositeScore || "",
+			s.unifiedScore ?? "",
+			s.unifiedRating || "",
+			s.valuationSignal || "",
+			s.analystAvgTarget || "",
+			s.analystUpsidePct || ""
 		]);
 
 		const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r: any) => r.join(","))].join("\n");
@@ -951,14 +1008,22 @@ export default function AgentScreener() {
 			dbSubSector,
 			dbSector,
 			dbMarketCap,
+			dbExchange,
 			dbStockRegime,
 			dbPvaClassification,
 			dbMinPE,
 			dbMaxPE,
+			dbMaxPEG,
 			dbMinROE,
 			dbMaxDE,
 			dbMinRating,
 			dbMinScore,
+			dbMinPiotroski,
+			dbMinUpside,
+			dbMaxPledged,
+			dbMaxBeneish,
+			dbMinCashConv,
+			dbFnoBuildup,
 			dbSortBy,
 			dbSortOrder,
 		],
@@ -1626,6 +1691,7 @@ export default function AgentScreener() {
 		setDbSubSector("");
 		setDbSector("");
 		setDbMarketCap("");
+		setDbExchange("");
 		setDbStockRegime("");
 		setDbPvaClassification("");
 		setDbMinPE("");
@@ -1635,14 +1701,83 @@ export default function AgentScreener() {
 		setDbMaxDE("");
 		setDbMinRating("");
 		setDbMinScore("");
+		setDbMinPiotroski("");
+		setDbMinUpside("");
+		setDbMaxPledged("");
+		setDbMaxBeneish("");
+		setDbMinCashConv("");
+		setDbFnoBuildup("");
 		setDbPage(1);
 	};
 
-	const handleAddToProposal = (item: any, type: string) => {
-		toast({
-			title: "Added to Advisory Proposal",
-			description: `${item.name || item.symbol} (${type}) added to client proposal draft.`,
+	const toggleCompareSymbol = (symbol: string) => {
+		const sym = symbol.toUpperCase();
+		setCompareSymbols((prev) => {
+			if (prev.includes(sym)) return prev.filter((s) => s !== sym);
+			if (prev.length >= 4) {
+				toast({
+					title: "Comparison Limit (Max 4)",
+					description: "Remove a stock from the comparison tray before adding another.",
+				});
+				return prev;
+			}
+			return [...prev, sym];
 		});
+	};
+
+	const handleQuickPdf = async (symbol: string) => {
+		try {
+			setQuickDownloadingSym(symbol);
+			const branding = loadSavedExportBranding();
+			const res = (await apiRequest("/api/research-note/generate/onepager", "POST", {
+				symbol,
+				...(branding ? { branding } : {}),
+			})) as Response;
+			const blob = await res.blob();
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = `${symbol}_Institutional_OnePager.pdf`;
+			a.click();
+			URL.revokeObjectURL(url);
+			toast({
+				title: "One-Pager Ready",
+				description: `Downloaded 1-page institutional tear-sheet for ${symbol}.`,
+			});
+		} catch (err: any) {
+			toast({
+				title: "Export Failed",
+				description: err?.message || "Could not generate 1-pager PDF",
+				variant: "destructive",
+			});
+		} finally {
+			setQuickDownloadingSym(null);
+		}
+	};
+
+	const handleAddToProposal = (item: any, type: string) => {
+		const normalizedType = type.toLowerCase().includes("unlisted")
+			? "unlisted"
+			: type.toLowerCase().includes("reit") || type.toLowerCase().includes("invit")
+				? "reit_invit"
+				: type.toLowerCase().includes("sif")
+					? "sif"
+					: type.toLowerCase().includes("smallcase")
+						? "smallcase"
+						: "stock";
+		const sym = String(item.symbol || item.cin || item.id || item.name || "ITEM");
+		setSaveToListItems([
+			{
+				id: String(item.id || sym),
+				symbol: sym,
+				name: String(item.companyName || item.name || sym),
+				instrumentType: normalizedType,
+				isin: item.isin || null,
+				currentPrice: item.currentPrice ?? item.publishedBuyPrice ?? null,
+				notes: `Added from FintekPro ${type} Screener`,
+			},
+		]);
+		setIsSaveToListOpen(true);
 	};
 
 	const activeFilterCount = [
@@ -1651,6 +1786,7 @@ export default function AgentScreener() {
 		dbSubSector,
 		dbSector,
 		dbMarketCap,
+		dbExchange,
 		dbStockRegime,
 		dbPvaClassification,
 		dbMinPE,
@@ -1660,6 +1796,12 @@ export default function AgentScreener() {
 		dbMaxDE,
 		dbMinRating,
 		dbMinScore,
+		dbMinPiotroski,
+		dbMinUpside,
+		dbMaxPledged,
+		dbMaxBeneish,
+		dbMinCashConv,
+		dbFnoBuildup,
 	].filter(Boolean).length;
 
 	return (
@@ -2007,7 +2149,21 @@ export default function AgentScreener() {
 																<td className="py-2 px-3 text-xs text-muted-foreground">{(mfPage-1)*25+i+1}</td>
 																<td className="py-2 px-3 text-xs font-medium max-w-[240px]">
 																	<div className="flex items-center gap-1.5 flex-wrap">
-																		<span className="truncate" title={f.schemeName}>{f.schemeName}</span>
+																		<button
+																			type="button"
+																			onClick={() => setInstrumentTearSheet({
+																				id: String(f.schemeCode ?? f.id),
+																				symbol: String(f.schemeCode ?? ""),
+																				name: f.schemeName,
+																				instrumentType: "mutual_fund",
+																				isin: f.isin || null,
+																				currentPrice: f.nav ? Number(f.nav) : null,
+																			})}
+																			className="truncate text-left font-medium hover:text-primary hover:underline transition-colors"
+																			title={`Open Tear-Sheet for ${f.schemeName}`}
+																		>
+																			{f.schemeName}
+																		</button>
 																		{Array.isArray(f.modelPortfolios) && f.modelPortfolios.length > 0 && (
 																			<span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded text-[9px] font-semibold border border-amber-500/30" title={`Held in Model Portfolio: ${f.modelPortfolios.join(', ')}`}>
 																				⭐ {f.modelPortfolios[0]}
@@ -2110,7 +2266,21 @@ export default function AgentScreener() {
 																<td className="py-2 px-3 text-xs text-muted-foreground">{(bondPage-1)*25+i+1}</td>
 																<td className="py-2 px-3 text-xs font-medium max-w-[240px]">
 																	<div className="flex items-center gap-1.5 flex-wrap">
-																		<span className="truncate" title={b.name}>{b.name}</span>
+																		<button
+																			type="button"
+																			onClick={() => setInstrumentTearSheet({
+																				id: String(b.isin ?? b.id),
+																				symbol: b.isin,
+																				name: b.name,
+																				instrumentType: "bond",
+																				isin: b.isin || null,
+																				currentPrice: b.currentPrice ? Number(b.currentPrice) : null,
+																			})}
+																			className="truncate text-left font-medium hover:text-primary hover:underline transition-colors"
+																			title={`Open Tear-Sheet for ${b.name}`}
+																		>
+																			{b.name}
+																		</button>
 																		{Array.isArray(b.modelPortfolios) && b.modelPortfolios.length > 0 && (
 																			<span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded text-[9px] font-semibold border border-amber-500/30" title={`Held in Model Portfolio: ${b.modelPortfolios.join(', ')}`}>
 																				⭐ {b.modelPortfolios[0]}
@@ -2192,7 +2362,21 @@ export default function AgentScreener() {
 															<tr key={e.id ?? e.symbol} className="hover:bg-muted/30 transition-colors">
 																<td className="py-2 px-3 text-xs font-mono font-semibold">
 																	<div className="flex items-center gap-1.5 flex-wrap">
-																		<span>{e.symbol}</span>
+																		<button
+																			type="button"
+																			onClick={() => setInstrumentTearSheet({
+																				id: String(e.symbol ?? e.id),
+																				symbol: e.symbol,
+																				name: e.companyName || e.symbol,
+																				instrumentType: "etf",
+																				isin: e.isin || null,
+																				currentPrice: e.currentPrice ? Number(e.currentPrice) : null,
+																			})}
+																			className="hover:text-primary hover:underline transition-colors"
+																			title={`Open Tear-Sheet for ${e.symbol}`}
+																		>
+																			{e.symbol}
+																		</button>
 																		{Array.isArray(e.modelPortfolios) && e.modelPortfolios.length > 0 && (
 																			<span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded text-[9px] font-semibold border border-amber-500/30 font-sans" title={`Held in Model Portfolio: ${e.modelPortfolios.join(', ')}`}>
 																				⭐ {e.modelPortfolios[0]}
@@ -2457,7 +2641,21 @@ export default function AgentScreener() {
 																	<td className="py-2 px-3 text-xs text-muted-foreground">{(reitPage - 1) * 25 + i + 1}</td>
 																	<td className="py-2 px-3 text-xs font-medium max-w-[240px]">
 																		<div className="flex items-center gap-1.5 flex-wrap">
-																			<span className="font-semibold text-foreground truncate" title={r.name}>{r.name}</span>
+																			<button
+																				type="button"
+																				onClick={() => setInstrumentTearSheet({
+																					id: String(r.symbol ?? r.id),
+																					symbol: r.symbol,
+																					name: r.name,
+																					instrumentType: "reit_invit",
+																					isin: r.isinCode || r.isin || null,
+																					currentPrice: r.currentPrice ? Number(r.currentPrice) : null,
+																				})}
+																				className="font-semibold text-foreground truncate text-left hover:text-primary hover:underline transition-colors"
+																				title={`Open Tear-Sheet for ${r.name}`}
+																			>
+																				{r.name}
+																			</button>
 																			{Array.isArray(r.modelPortfolios) && r.modelPortfolios.length > 0 && (
 																				<span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded text-[9px] font-semibold border border-amber-500/30" title={`Held in Model Portfolio: ${r.modelPortfolios.join(', ')}`}>
 																					⭐ {r.modelPortfolios[0]}
@@ -2653,7 +2851,14 @@ export default function AgentScreener() {
 															<tr key={u.id ?? u.cin} className="hover:bg-muted/30 transition-colors">
 																<td className="py-2 px-3 text-xs text-muted-foreground">{(unlistedPage - 1) * 25 + i + 1}</td>
 																<td className="py-2 px-3 text-xs font-medium max-w-[220px]">
-																	<div className="font-semibold text-foreground truncate" title={u.name}>{u.name}</div>
+																	<button
+																		type="button"
+																		onClick={() => setDetailUnlisted(u)}
+																		className="text-left hover:underline font-semibold text-foreground truncate block max-w-full"
+																		title={`Open Institutional Research Tear-Sheet for ${u.name}`}
+																	>
+																		{u.name}
+																	</button>
 																	<div className="text-[10px] text-muted-foreground truncate">{u.cin || u.industry || "—"}</div>
 																</td>
 																<td className="py-2 px-3 text-xs text-muted-foreground">{u.sector ?? "—"}</td>
@@ -2683,6 +2888,16 @@ export default function AgentScreener() {
 																</td>
 																<td className="py-2 px-3 text-center text-xs">
 																	<div className="flex items-center justify-center gap-1">
+																		<Button
+																			variant="ghost"
+																			size="sm"
+																			className="h-6 px-1.5 text-[10px] text-primary hover:bg-primary/10"
+																			title="Open Unlisted Research Tear-Sheet & PDF/PPT"
+																			onClick={() => setDetailUnlisted(u)}
+																		>
+																			<FileText className="h-3.5 w-3.5 mr-0.5" />
+																			Research
+																		</Button>
 																		<Button
 																			variant="ghost"
 																			size="sm"
@@ -3544,7 +3759,7 @@ export default function AgentScreener() {
 										<div className="relative w-60">
 											<Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
 											<Input
-												placeholder="Search symbol or company..."
+												placeholder="Search symbol, company, ISIN, or BSE code..."
 												className="pl-7 h-7 text-xs"
 												value={dbSearch}
 												onChange={(e) => {
@@ -3753,6 +3968,28 @@ export default function AgentScreener() {
 											</div>
 											<div className="space-y-1">
 												<Label className="text-[10px] text-muted-foreground block font-medium">
+													Exchange
+												</Label>
+												<Select
+													value={dbExchange || "all"}
+													onValueChange={(v) => {
+														setDbExchange(v === "all" ? "" : v);
+														setDbPage(1);
+													}}
+												>
+													<SelectTrigger className="h-7 text-xs w-full">
+														<SelectValue placeholder="All Exchanges" />
+													</SelectTrigger>
+													<SelectContent>
+														<SelectItem value="all">All (NSE + BSE)</SelectItem>
+														<SelectItem value="NSE">NSE Listed</SelectItem>
+														<SelectItem value="BSE">BSE Listed (All)</SelectItem>
+														<SelectItem value="BSE_ONLY">BSE Exclusive</SelectItem>
+													</SelectContent>
+												</Select>
+											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
 													Micro-Regime
 												</Label>
 												<Select
@@ -3913,6 +4150,108 @@ export default function AgentScreener() {
 													}}
 												/>
 											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
+													Min F-Score (0-9)
+												</Label>
+												<Input
+													type="number"
+													min={0}
+													max={9}
+													placeholder="7"
+													className="h-7 text-xs w-full"
+													value={dbMinPiotroski}
+													onChange={(e) => {
+														setDbMinPiotroski(e.target.value);
+														setDbPage(1);
+													}}
+												/>
+											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
+													Min Target Upside %
+												</Label>
+												<Input
+													type="number"
+													placeholder="15"
+													className="h-7 text-xs w-full"
+													value={dbMinUpside}
+													onChange={(e) => {
+														setDbMinUpside(e.target.value);
+														setDbPage(1);
+													}}
+												/>
+											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
+													Max Pledge %
+												</Label>
+												<Input
+													type="number"
+													placeholder="5"
+													className="h-7 text-xs w-full"
+													value={dbMaxPledged}
+													onChange={(e) => {
+														setDbMaxPledged(e.target.value);
+														setDbPage(1);
+													}}
+												/>
+											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
+													Max Beneish M-Score
+												</Label>
+												<Input
+													type="number"
+													step="0.1"
+													placeholder="-1.78"
+													className="h-7 text-xs w-full"
+													value={dbMaxBeneish}
+													onChange={(e) => {
+														setDbMaxBeneish(e.target.value);
+														setDbPage(1);
+													}}
+												/>
+											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
+													Min Cash Conv. (OCF/PAT)
+												</Label>
+												<Input
+													type="number"
+													step="0.1"
+													placeholder="0.8"
+													className="h-7 text-xs w-full"
+													value={dbMinCashConv}
+													onChange={(e) => {
+														setDbMinCashConv(e.target.value);
+														setDbPage(1);
+													}}
+												/>
+											</div>
+											<div className="space-y-1">
+												<Label className="text-[10px] text-muted-foreground block font-medium">
+													F&O Buildup
+												</Label>
+												<Select
+													value={dbFnoBuildup}
+													onValueChange={(v) => {
+														setDbFnoBuildup(v === "all" ? "" : v);
+														setDbPage(1);
+													}}
+												>
+													<SelectTrigger className="h-7 text-xs w-full">
+														<SelectValue placeholder="All" />
+													</SelectTrigger>
+													<SelectContent>
+														<SelectItem value="all">All</SelectItem>
+														<SelectItem value="LONG_BUILDUP">Long Buildup</SelectItem>
+														<SelectItem value="SHORT_COVERING">Short Covering</SelectItem>
+														<SelectItem value="SHORT_BUILDUP">Short Buildup</SelectItem>
+														<SelectItem value="LONG_UNWINDING">Long Unwinding</SelectItem>
+													</SelectContent>
+												</Select>
+											</div>
 										</div>
 										<div className="flex items-center justify-end pt-1 border-t border-border/50">
 											<Button
@@ -3955,6 +4294,11 @@ export default function AgentScreener() {
 										{dbMarketCap && (
 											<button type="button" onClick={() => { setDbMarketCap(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 text-[10px] hover:bg-violet-500/20 transition-colors">
 												Cap: {dbMarketCap} <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
+										{dbExchange && (
+											<button type="button" onClick={() => { setDbExchange(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] hover:bg-amber-500/20 transition-colors font-medium">
+												Exchange: {dbExchange === "BSE_ONLY" ? "BSE Exclusive" : dbExchange} <span className="text-[9px] opacity-70">✕</span>
 											</button>
 										)}
 										{dbStockRegime && (
@@ -4002,11 +4346,138 @@ export default function AgentScreener() {
 												Score ≥ {dbMinScore} <span className="text-[9px] opacity-70">✕</span>
 											</button>
 										)}
+										{dbMinPiotroski && (
+											<button type="button" onClick={() => { setDbMinPiotroski(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] hover:bg-emerald-500/20 transition-colors">
+												Piotroski ≥ {dbMinPiotroski} <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
+										{dbMinUpside && (
+											<button type="button" onClick={() => { setDbMinUpside(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 text-[10px] hover:bg-cyan-500/20 transition-colors">
+												Upside ≥ {dbMinUpside}% <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
+										{dbMaxPledged && (
+											<button type="button" onClick={() => { setDbMaxPledged(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] hover:bg-amber-500/20 transition-colors">
+												Pledge ≤ {dbMaxPledged}% <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
+										{dbMaxBeneish && (
+											<button type="button" onClick={() => { setDbMaxBeneish(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] hover:bg-emerald-500/20 transition-colors">
+												Beneish ≤ {dbMaxBeneish} <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
+										{dbMinCashConv && (
+											<button type="button" onClick={() => { setDbMinCashConv(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] hover:bg-emerald-500/20 transition-colors">
+												OCF/PAT ≥ {dbMinCashConv} <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
+										{dbFnoBuildup && (
+											<button type="button" onClick={() => { setDbFnoBuildup(""); setDbPage(1); }} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-600 dark:text-purple-400 text-[10px] hover:bg-purple-500/20 transition-colors">
+												F&O: {dbFnoBuildup.replace(/_/g, " ")} <span className="text-[9px] opacity-70">✕</span>
+											</button>
+										)}
 										<button type="button" onClick={resetDbFilters} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-[10px] hover:bg-muted/80 transition-colors ml-1">
 											Clear all
 										</button>
 									</div>
 								)}
+								{/* ── Institutional Multi-Stock Comparison Tray ─────────────── */}
+								{compareSymbols.length > 0 && (
+									<div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-primary/30 bg-primary/5">
+										<div className="flex items-center gap-1.5 flex-wrap">
+											<span className="text-xs font-semibold text-primary flex items-center gap-1">
+												<GitCompare className="h-3.5 w-3.5" />
+												Compare ({compareSymbols.length}/4):
+											</span>
+											{compareSymbols.map((sym) => (
+												<Badge
+													key={sym}
+													variant="secondary"
+													className="text-[10px] font-mono gap-1 cursor-pointer"
+													onClick={() => toggleCompareSymbol(sym)}
+													title="Click to remove"
+												>
+													{sym}
+													<X className="h-2.5 w-2.5" />
+												</Badge>
+											))}
+										</div>
+										<div className="flex items-center gap-1.5">
+											<Button
+												variant="ghost"
+												size="sm"
+												className="h-7 text-xs"
+												onClick={() => setCompareSymbols([])}
+											>
+												Clear
+											</Button>
+											<Button
+												variant="outline"
+												size="sm"
+												className="h-7 text-xs"
+												onClick={() => {
+													const eqWt = Number((100 / compareSymbols.length).toFixed(2));
+													setBacktestConstituents(
+														compareSymbols.map((sym) => {
+															const st = (dbScreenerData?.stocks || []).find(
+																(s: any) => String(s.symbol).toUpperCase() === sym,
+															);
+															return {
+																symbol: sym,
+																name: st?.companyName || sym,
+																type: "stock",
+																isin: st?.isin || null,
+																weight: eqWt,
+															};
+														}),
+													);
+													setIsBacktestOpen(true);
+												}}
+											>
+												<TrendingUp className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+												Backtest
+											</Button>
+											<Button
+												variant="outline"
+												size="sm"
+												className="h-7 text-xs"
+												onClick={() => {
+													const items: ResearchListTargetItem[] = compareSymbols.map((sym) => {
+														const st = (dbScreenerData?.stocks || []).find(
+															(s: any) => String(s.symbol).toUpperCase() === sym,
+														);
+														return {
+															id: sym,
+															symbol: sym,
+															name: st?.companyName || sym,
+															instrumentType: "stock",
+															isin: st?.isin || null,
+															currentPrice: st?.currentPrice ?? null,
+															targetPrice: st?.analystAvgTarget ?? null,
+															upsidePercent: st?.analystUpsidePct ?? null,
+															fScore: st?.piotroskiScore ?? null,
+														};
+													});
+													setSaveToListItems(items);
+													setIsSaveToListOpen(true);
+												}}
+											>
+												<BookmarkPlus className="h-3.5 w-3.5 mr-1 text-primary" />
+												Save to List
+											</Button>
+											<Button
+												size="sm"
+												className="h-7 text-xs"
+												disabled={compareSymbols.length < 2}
+												onClick={() => setIsCompareOpen(true)}
+											>
+												<GitCompare className="h-3.5 w-3.5 mr-1" />
+												Compare Side-by-Side
+											</Button>
+										</div>
+									</div>
+								)}
+
 								{/* ── Pagination bar ─────────────────────────────────────────── */}
 								<div className="flex items-center justify-between text-xs">
 									<div className="flex items-center gap-3 text-muted-foreground">
@@ -4070,6 +4541,9 @@ export default function AgentScreener() {
 													<table className="w-full text-xs sm:text-sm border-collapse">
 														<thead className="bg-muted/40 text-muted-foreground sticky top-0 z-10 border-b">
 															<tr>
+																<th className="py-2.5 px-2 text-center font-medium text-xs w-8" title="Select 2-4 stocks to compare">
+																	<GitCompare className="h-3.5 w-3.5 mx-auto opacity-70" />
+																</th>
 																<th className="py-2.5 px-3 text-left font-medium text-xs uppercase tracking-wider w-8">
 																	#
 																</th>
@@ -4107,7 +4581,12 @@ export default function AgentScreener() {
 																	align="right"
 																/>
 																<DbSortableHeader
-																	label="Score / Rating"
+																	label="Target / Signal"
+																	sortKey="analystUpside"
+																	align="right"
+																/>
+																<DbSortableHeader
+																	label="Score / Quality"
 																	sortKey="compositeScore"
 																	align="center"
 																/>
@@ -4144,6 +4623,20 @@ export default function AgentScreener() {
 																			className="hover:bg-muted/30 transition-colors cursor-pointer group"
 																			onClick={() => setDetailStock(stock)}
 																		>
+																			{/* Compare Checkbox */}
+																			<td
+																				className="py-2.5 px-2 text-center align-top pt-3"
+																				onClick={(e) => e.stopPropagation()}
+																			>
+																				<input
+																					type="checkbox"
+																					checked={compareSymbols.includes(String(stock.symbol).toUpperCase())}
+																					onChange={() => toggleCompareSymbol(stock.symbol)}
+																					aria-label={`Select ${stock.symbol} for comparison`}
+																					className="h-3.5 w-3.5 accent-primary cursor-pointer rounded"
+																				/>
+																			</td>
+
 																			{/* S.No */}
 																			<td className="py-2.5 px-3 text-xs text-muted-foreground align-top pt-3 font-mono">
 																				{(dbPage - 1) * dbLimit + index + 1}
@@ -4165,6 +4658,18 @@ export default function AgentScreener() {
 																						>
 																							{stock.symbol}
 																						</Badge>
+																						{stock.exchange && (
+																							<Badge
+																								variant="secondary"
+																								className={`text-[9px] py-0 px-1 h-4 font-mono ${
+																									String(stock.exchange).toUpperCase() === "BSE"
+																										? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+																										: "bg-slate-500/10 text-muted-foreground"
+																								}`}
+																							>
+																								{String(stock.exchange).toUpperCase()}
+																							</Badge>
+																						)}
 																						<MarketCapBadge
 																							category={stock.marketCapCategory}
 																						/>
@@ -4340,13 +4845,85 @@ export default function AgentScreener() {
 																				</div>
 																			</td>
 
-																			{/* Score & Rating (Stacked) */}
-																			<td className="py-2.5 px-3 text-center align-top">
-																				<div className="flex justify-center">
-																					<ScoreBreakdownTooltip stock={stock} />
+																			{/* Target Price & Valuation Signal (Stacked) */}
+																			<td className="py-2.5 px-3 text-right align-top">
+																				<div className="font-mono font-semibold text-xs sm:text-sm">
+																					{stock.analystUpsidePct != null ? (
+																						<span
+																							className={
+																								Number(stock.analystUpsidePct) >= 10
+																									? "text-emerald-600 dark:text-emerald-400"
+																									: Number(stock.analystUpsidePct) < 0
+																										? "text-red-500"
+																										: "text-foreground"
+																							}
+																						>
+																							{Number(stock.analystUpsidePct) >= 0 ? "+" : ""}
+																							{Number(stock.analystUpsidePct).toFixed(1)}%
+																						</span>
+																					) : (
+																						<span className="text-muted-foreground">-</span>
+																					)}
 																				</div>
-																				<div className="mt-1 flex justify-center scale-90 origin-center">
-																					<RatingStars rating={stock.fintekRating} />
+																				<div className="text-[10px] mt-0.5 flex justify-end gap-1 items-center">
+																					{stock.analystAvgTarget && (
+																						<span className="font-mono text-muted-foreground">
+																							₹{Math.round(Number(stock.analystAvgTarget)).toLocaleString("en-IN")}
+																						</span>
+																					)}
+																					{stock.valuationSignal && (
+																						<span
+																							className={`text-[9px] font-semibold px-1 rounded ${
+																								stock.valuationSignal === "DEEP_DISCOUNT" || stock.valuationSignal === "UNDERVALUED"
+																									? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+																									: stock.valuationSignal === "OVERVALUED"
+																										? "bg-red-500/10 text-red-600 dark:text-red-300"
+																										: "bg-muted text-muted-foreground"
+																							}`}
+																						>
+																							{String(stock.valuationSignal).replace(/_/g, " ").replace("DEEP DISCOUNT", "DISCOUNT")}
+																						</span>
+																					)}
+																				</div>
+																			</td>
+
+																			{/* Score, Unified Rating & Piotroski F-Score (Stacked) */}
+																			<td className="py-2.5 px-3 text-center align-top">
+																				<div className="flex items-center justify-center gap-1">
+																					<ScoreBreakdownTooltip stock={stock} />
+																					{stock.piotroskiScore != null && (
+																						<span
+																							className={`text-[9px] font-mono font-semibold px-1 py-0.5 rounded border ${
+																								stock.piotroskiScore >= 7
+																									? "border-emerald-500/40 text-emerald-600 bg-emerald-500/10"
+																									: stock.piotroskiScore <= 3
+																										? "border-red-500/40 text-red-500 bg-red-500/10"
+																										: "border-border text-muted-foreground"
+																							}`}
+																							title="Piotroski F-Score (0-9)"
+																						>
+																							F:{stock.piotroskiScore}
+																						</span>
+																					)}
+																				</div>
+																				<div className="mt-1 flex items-center justify-center gap-1">
+																					{stock.unifiedRating ? (
+																						<span
+																							className={`text-[9px] font-bold px-1.5 py-0 rounded ${
+																								stock.unifiedRating.includes("BUY")
+																									? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+																									: stock.unifiedRating.includes("SELL")
+																										? "bg-red-500/15 text-red-600 dark:text-red-300"
+																										: "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+																							}`}
+																						>
+																							{stock.unifiedRating}
+																						</span>
+																					) : (
+																						<div className="scale-90 origin-center">
+																							<RatingStars rating={stock.fintekRating} />
+																						</div>
+																					)}
 																				</div>
 																			</td>
 
@@ -4357,11 +4934,25 @@ export default function AgentScreener() {
 																						variant="outline"
 																						size="sm"
 																						className="h-7 px-2.5 text-xs font-semibold flex items-center gap-1 bg-primary/10 hover:bg-primary text-primary hover:text-primary-foreground border-primary/20 shadow-xs transition-colors"
-																						title="View Deep Dive Analysis"
+																						title="Open Institutional Tear-Sheet"
 																						onClick={() => setDetailStock(stock)}
 																					>
 																						<Eye className="h-3.5 w-3.5" />
-																						<span>View</span>
+																						<span>Tear-Sheet</span>
+																					</Button>
+																					<Button
+																						variant="ghost"
+																						size="sm"
+																						className="h-7 w-7 p-0 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+																						title="Download 1-Page Institutional PDF"
+																						disabled={quickDownloadingSym === stock.symbol}
+																						onClick={() => handleQuickPdf(stock.symbol)}
+																					>
+																						{quickDownloadingSym === stock.symbol ? (
+																							<Loader2 className="h-3.5 w-3.5 animate-spin" />
+																						) : (
+																							<FileText className="h-3.5 w-3.5" />
+																						)}
 																					</Button>
 																					<Button
 																						variant="ghost"
@@ -4501,30 +5092,75 @@ export default function AgentScreener() {
 															onClick={() => setDetailStock(stock)}
 														>
 															<CardContent className="p-4">
-																<div className="flex items-start justify-between mb-2">
-																	<div className="flex-1 min-w-0">
-																		<div
-																			className="font-semibold text-sm truncate"
-																			title={stock.companyName}
-																		>
-																			{stock.companyName}
-																		</div>
-																		<div className="flex items-center gap-1.5 mt-0.5">
-																			<Badge
-																				variant="outline"
-																				className="font-mono text-[10px] py-0 px-1 h-4"
+																<div className="flex items-start justify-between mb-2 gap-2">
+																	<div className="flex items-start gap-2 flex-1 min-w-0">
+																		<input
+																			type="checkbox"
+																			checked={compareSymbols.includes(String(stock.symbol).toUpperCase())}
+																			onChange={() => toggleCompareSymbol(stock.symbol)}
+																			onClick={(e) => e.stopPropagation()}
+																			aria-label={`Select ${stock.symbol} for comparison`}
+																			className="h-3.5 w-3.5 mt-1 accent-primary cursor-pointer rounded shrink-0"
+																		/>
+																		<div className="flex-1 min-w-0">
+																			<div
+																				className="font-semibold text-sm truncate"
+																				title={stock.companyName}
 																			>
-																				{stock.symbol}
-																			</Badge>
-																			<MarketCapBadge
-																				category={stock.marketCapCategory}
-																			/>
+																				{stock.companyName}
+																			</div>
+																			<div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+																				<Badge
+																					variant="outline"
+																					className="font-mono text-[10px] py-0 px-1 h-4"
+																				>
+																					{stock.symbol}
+																				</Badge>
+																				<MarketCapBadge
+																					category={stock.marketCapCategory}
+																				/>
+																				{stock.piotroskiScore != null && (
+																					<Badge variant="outline" className="text-[9px] font-mono py-0 px-1 h-4">
+																						F:{stock.piotroskiScore}
+																					</Badge>
+																				)}
+																			</div>
 																		</div>
 																	</div>
-																	<RatingStars rating={stock.fintekRating} />
+																	<div className="flex flex-col items-end gap-1 shrink-0">
+																		{stock.unifiedRating ? (
+																			<span
+																				className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+																					stock.unifiedRating.includes("BUY")
+																						? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+																						: stock.unifiedRating.includes("SELL")
+																							? "bg-red-500/15 text-red-600 dark:text-red-300"
+																							: "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+																				}`}
+																			>
+																				{stock.unifiedRating}
+																			</span>
+																		) : (
+																			<RatingStars rating={stock.fintekRating} />
+																		)}
+																	</div>
 																</div>
-																<div className="text-xs text-muted-foreground mb-3 truncate">
-																	{stock.sector || "N/A"}
+																<div className="text-xs text-muted-foreground mb-3 truncate flex items-center justify-between gap-2">
+																	<span className="truncate">{stock.sector || "N/A"}</span>
+																	{stock.analystUpsidePct != null && (
+																		<span
+																			className={`font-mono font-semibold shrink-0 ${
+																				Number(stock.analystUpsidePct) >= 10
+																					? "text-emerald-600 dark:text-emerald-400"
+																					: Number(stock.analystUpsidePct) < 0
+																						? "text-red-500"
+																						: "text-foreground"
+																			}`}
+																		>
+																			Target: {Number(stock.analystUpsidePct) >= 0 ? "+" : ""}
+																			{Number(stock.analystUpsidePct).toFixed(1)}%
+																		</span>
+																	)}
 																</div>
 																<div className="grid grid-cols-3 gap-2 text-center">
 																	<div className="bg-muted/50 rounded p-1.5">
@@ -4549,13 +5185,44 @@ export default function AgentScreener() {
 																		</div>
 																		<div className="flex justify-center">
 																			<ScoreBadge
-																				score={stock.compositeScore}
-																				label="Composite"
+																				score={String(stock.unifiedScore ?? stock.compositeScore ?? "")}
+																				label="Unified Score"
 																			/>
 																		</div>
 																	</div>
 																</div>
-																<div className="flex items-center justify-between mt-2 pt-2 border-t">
+																<div className="flex items-center justify-between mt-2 pt-2 border-t gap-2">
+																	<div className="flex items-center gap-1">
+																		<Button
+																			variant="outline"
+																			size="sm"
+																			className="h-6 px-2 text-[10px]"
+																			onClick={(e) => {
+																				e.stopPropagation();
+																				setDetailStock(stock);
+																			}}
+																		>
+																			<Eye className="h-3 w-3 mr-1" />
+																			Tear-Sheet
+																		</Button>
+																		<Button
+																			variant="ghost"
+																			size="sm"
+																			className="h-6 w-6 p-0 text-blue-600 dark:text-blue-400"
+																			title="Download 1-Page PDF"
+																			disabled={quickDownloadingSym === stock.symbol}
+																			onClick={(e) => {
+																				e.stopPropagation();
+																				handleQuickPdf(stock.symbol);
+																			}}
+																		>
+																			{quickDownloadingSym === stock.symbol ? (
+																				<Loader2 className="h-3 w-3 animate-spin" />
+																			) : (
+																				<FileText className="h-3 w-3" />
+																			)}
+																		</Button>
+																	</div>
 																	<Button
 																		variant="ghost"
 																		size="sm"
@@ -4577,28 +5244,6 @@ export default function AgentScreener() {
 																		<Bot className="h-3 w-3 mr-1" />
 																		AI Copilot
 																	</Button>
-																	<div className="flex gap-1 flex-wrap">
-																		<ScoreBadge
-																			score={stock.qualityScore}
-																			label="Quality"
-																		/>
-																		<ScoreBadge
-																			score={stock.growthScore}
-																			label="Growth"
-																		/>
-																		<ScoreBadge
-																			score={stock.valueScore}
-																			label="Value"
-																		/>
-																		<ScoreBadge
-																			score={stock.momentumScore}
-																			label="Momentum"
-																		/>
-																		<ScoreBadge
-																			score={stock.riskScore}
-																			label="Risk"
-																		/>
-																	</div>
 																</div>
 															</CardContent>
 														</Card>
@@ -5920,7 +6565,7 @@ export default function AgentScreener() {
 				</DialogContent>
 			</Dialog>
 
-			{/* ── Universal Stock Deep-Dive Detail Dialog ─────────────────────── */}
+			{/* ── Universal Stock Deep-Dive Institutional Tear-Sheet ───────────── */}
 			<StockDetailDialog
 				stock={detailStock}
 				stockDetail={stockDetail}
@@ -5928,6 +6573,132 @@ export default function AgentScreener() {
 				isOpen={!!detailStock}
 				onClose={() => setDetailStock(null)}
 				handleOpenChat={handleOpenChat}
+				onSelectPeerSymbol={(peerSymbol) => {
+					const found = (dbScreenerData?.stocks || []).find(
+						(s: any) => String(s.symbol).toUpperCase() === peerSymbol.toUpperCase(),
+					);
+					setDetailStock(
+						found || {
+							symbol: peerSymbol.toUpperCase(),
+							companyName: peerSymbol.toUpperCase(),
+						},
+					);
+				}}
+				onSaveToResearchList={(st, ts) => {
+					setSaveToListItems([
+						{
+							id: String(st.symbol),
+							symbol: String(st.symbol),
+							name: String(ts?.companyName || st.companyName || st.symbol),
+							instrumentType: "stock",
+							isin: st.isin || null,
+							currentPrice: ts?.currentPrice ?? st.currentPrice ?? null,
+							targetPrice: ts?.priceTarget?.blended ?? st.analystAvgTarget ?? null,
+							upsidePercent: ts?.priceTarget?.upside ?? st.analystUpsidePct ?? null,
+							fScore: ts?.forensics?.piotroskiScore ?? st.piotroskiScore ?? null,
+							themeBadge: ts?.unifiedSignal?.valuationSignal ?? null,
+						},
+					]);
+					setIsSaveToListOpen(true);
+				}}
+			/>
+
+			{/* ── Unlisted & Pre-IPO Institutional Research Tear-Sheet ───────── */}
+			<UnlistedTearSheetDialog
+				company={detailUnlisted}
+				isOpen={!!detailUnlisted}
+				onClose={() => setDetailUnlisted(null)}
+				handleOpenChat={handleOpenChat}
+			/>
+
+			{/* ── Non-Equity Institutional Tear-Sheet (MF / Bond / REIT / ETF) ─ */}
+			<InstrumentTearSheetDialog
+				target={instrumentTearSheet}
+				isOpen={!!instrumentTearSheet}
+				onClose={() => setInstrumentTearSheet(null)}
+				handleOpenChat={handleOpenChat}
+				onSaveToResearchList={(ts) => {
+					setSaveToListItems([
+						{
+							id: String(ts.identifier),
+							symbol: String(ts.identifier),
+							name: String(ts.name),
+							instrumentType:
+								ts.instrumentType === "mutual_fund"
+									? "mf"
+									: ts.instrumentType === "bond" || ts.instrumentType === "debt"
+										? "bond"
+										: ts.instrumentType === "reit_invit"
+											? "reit_invit"
+											: "etf",
+							isin: ts.isin || null,
+							currentPrice:
+								ts.mutualFundDetails?.nav ??
+								ts.bondDetails?.currentPrice ??
+								ts.reitInvitDetails?.currentPrice ??
+								ts.etfDetails?.currentPrice ??
+								null,
+							notes: `Saved from FintekPro ${ts.category || ts.instrumentType} Institutional Tear-Sheet (Score: ${ts.quantScore?.overall ?? "N/A"}/100)`,
+						},
+					]);
+					setIsSaveToListOpen(true);
+				}}
+			/>
+
+			{/* ── Multi-Stock Side-by-Side Institutional Comparison ──────────── */}
+			<StockComparisonDialog
+				symbols={compareSymbols}
+				isOpen={isCompareOpen}
+				onClose={() => setIsCompareOpen(false)}
+				onOpenTearSheet={(sym) => {
+					setIsCompareOpen(false);
+					const found = (dbScreenerData?.stocks || []).find(
+						(s: any) => String(s.symbol).toUpperCase() === sym.toUpperCase(),
+					);
+					setDetailStock(found || { symbol: sym, companyName: sym });
+				}}
+				onSaveBasketToList={(cmpItems) => {
+					setSaveToListItems(
+						cmpItems.map((it) => ({
+							id: String(it.symbol),
+							symbol: String(it.symbol),
+							name: String(it.companyName || it.symbol),
+							instrumentType: "stock",
+							currentPrice: it.currentPrice ?? null,
+							targetPrice: it.priceTarget?.blended ?? null,
+							upsidePercent: it.priceTarget?.upside ?? null,
+							fScore: it.forensics?.piotroskiScore ?? null,
+							themeBadge: it.unifiedSignal?.valuationSignal ?? null,
+						})),
+					);
+					setIsSaveToListOpen(true);
+				}}
+				onBacktestBasket={(cmpItems) => {
+					const eqWt = Number((100 / Math.max(1, cmpItems.length)).toFixed(2));
+					setBacktestConstituents(
+						cmpItems.map((it) => ({
+							symbol: String(it.symbol),
+							name: String(it.companyName || it.symbol),
+							type: "stock",
+							weight: eqWt,
+						})),
+					);
+					setIsBacktestOpen(true);
+				}}
+			/>
+
+			{/* ── Institutional Basket Backtest Simulation Dialog ────────────── */}
+			<BasketBacktestDialog
+				constituents={backtestConstituents}
+				isOpen={isBacktestOpen}
+				onClose={() => setIsBacktestOpen(false)}
+			/>
+
+			{/* ── Save to Research List & Proposal Persistence Dialog ──────── */}
+			<SaveToResearchListDialog
+				items={saveToListItems}
+				isOpen={isSaveToListOpen}
+				onClose={() => setIsSaveToListOpen(false)}
 			/>
 		</div>
 	);

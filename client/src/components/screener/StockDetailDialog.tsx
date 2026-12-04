@@ -36,9 +36,26 @@ import {
 	ExternalLink,
 	MessageSquare,
 	LineChart,
+	Download,
+	Presentation,
+	ShieldCheck,
+	BookmarkPlus,
+	Palette,
 } from "lucide-react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import { MarketChart } from "@/components/dashboard/market-chart";
 import { ScreenerProsConsBox } from "./ScreenerProsConsBox";
+import { ValuationConesTab } from "./tearsheet/ValuationConesTab";
+import { FinancialsForensicsTab } from "./tearsheet/FinancialsForensicsTab";
+import { InstitutionalFlowTab } from "./tearsheet/InstitutionalFlowTab";
+import {
+	ExportBrandingDialog,
+	loadSavedExportBranding,
+	type ExportBrandingOverrides,
+} from "./tearsheet/ExportBrandingDialog";
+import type { TearSheetData } from "./tearsheet/types";
 
 function formatNum(val: string | number | null | undefined, decimals = 2): string {
 	if (val == null || val === "") return "-";
@@ -153,6 +170,8 @@ export interface StockDetailDialogProps {
 	isOpen: boolean;
 	onClose: () => void;
 	handleOpenChat: (instrument: any) => void;
+	onSelectPeerSymbol?: (symbol: string) => void;
+	onSaveToResearchList?: (stock: any, tearSheet: TearSheetData | null) => void;
 }
 
 export function StockDetailDialog({
@@ -162,10 +181,71 @@ export function StockDetailDialog({
 	isOpen,
 	onClose,
 	handleOpenChat,
+	onSelectPeerSymbol,
+	onSaveToResearchList,
 }: StockDetailDialogProps) {
 	const [showAllBrokerages, setShowAllBrokerages] = React.useState(false);
 	const [brokerageTierFilter, setBrokerageTierFilter] = React.useState<"ALL" | "UPGRADES" | "GLOBAL_BULGE_BRACKET" | "DOMESTIC_TIER_1">("ALL");
 	const [activeTab, setActiveTab] = React.useState<string>("desk");
+	const [downloadingType, setDownloadingType] = React.useState<"pdf" | "ppt" | "onepager" | null>(null);
+	const [customBranding, setCustomBranding] = React.useState<ExportBrandingOverrides | undefined>(() =>
+		loadSavedExportBranding(),
+	);
+	const [isBrandDialogOpen, setIsBrandDialogOpen] = React.useState(false);
+	const { toast } = useToast();
+
+	const cleanSym = (stock?.symbol || "").trim().toUpperCase();
+	React.useEffect(() => {
+		setShowAllBrokerages(false);
+		setBrokerageTierFilter("ALL");
+		setActiveTab("desk");
+	}, [cleanSym]);
+	const { data: tearSheetRes, isLoading: tearSheetLoading } = useQuery<{
+		success: boolean;
+		data: TearSheetData;
+	}>({
+		queryKey: [`/api/screener/stocks/${cleanSym}/tearsheet`],
+		enabled: isOpen && !!cleanSym,
+		staleTime: 60_000,
+	});
+	const tearSheet = tearSheetRes?.data ?? null;
+
+	const exportMutation = useMutation({
+		mutationFn: async (type: "pdf" | "ppt" | "onepager") => {
+			if (!cleanSym) throw new Error("No symbol selected");
+			setDownloadingType(type);
+			const res = (await apiRequest(`/api/research-note/generate/${type}`, "POST", {
+				symbol: cleanSym,
+				...(customBranding ? { branding: customBranding } : {}),
+			})) as Response;
+			const blob = await res.blob();
+			const cd = res.headers.get("Content-Disposition") || "";
+			const match = cd.match(/filename="(.+?)"/);
+			const filename = match
+				? match[1]
+				: `${cleanSym}_Institutional_${type}.${type === "ppt" ? "pptx" : "pdf"}`;
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = filename;
+			a.click();
+			URL.revokeObjectURL(url);
+		},
+		onSuccess: (_d, type) => {
+			toast({
+				title: "Institutional Report Ready",
+				description: `Downloaded ${type.toUpperCase()} research pack for ${cleanSym}.`,
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Export Failed",
+				description: err.message || "Could not generate research report",
+				variant: "destructive",
+			});
+		},
+		onSettled: () => setDownloadingType(null),
+	});
 
 	// Dynamically compute institutional coverage basket
 	const dynamicCoverageCount = (() => {
@@ -217,11 +297,11 @@ export function StockDetailDialog({
 					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
 						<div>
 							<DialogTitle className="text-lg font-bold flex items-center gap-2 flex-wrap">
-								<span>{stock.companyName}</span>
+								<span>{stockDetail?.stock?.companyName || tearSheet?.companyName || stock.companyName}</span>
 								<Badge variant="outline" className="font-mono text-xs font-semibold">
 									{stock.symbol}
 								</Badge>
-								<MarketCapBadge category={stock.marketCapCategory} />
+								<MarketCapBadge category={stock.marketCapCategory || stockDetail?.stock?.marketCapCategory} />
 								{Array.isArray(stock.modelPortfolios) && stock.modelPortfolios.length > 0 && (
 									<Badge
 										variant="outline"
@@ -240,25 +320,107 @@ export function StockDetailDialog({
 									<span>• Regime: {stock.stockRegime.replace(/_/g, " ")}</span>
 								)}
 								<span className="font-mono font-semibold text-foreground">
-									• CMP: {formatCurrency(stock.currentPrice)}
+									• CMP: {formatCurrency(stock.currentPrice ?? stockDetail?.stock?.currentPrice ?? tearSheet?.currentPrice)}
 								</span>
 								<span className="font-mono text-muted-foreground">
-									• Mkt Cap: {formatMarketCap(stock.marketCapValue)}
+									• Mkt Cap: {formatMarketCap(stock.marketCapValue ?? stockDetail?.stock?.marketCapValue)}
 								</span>
 							</DialogDescription>
 						</div>
-						<div className="flex items-center gap-2">
+						<div className="flex items-center gap-1.5 flex-wrap">
+							{tearSheet?.rating && (
+								<Badge
+									variant="outline"
+									className={`text-[10px] font-bold px-2 py-0.5 ${
+										tearSheet.rating.rating.includes("BUY")
+											? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40"
+											: tearSheet.rating.rating.includes("SELL")
+												? "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/40"
+												: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40"
+									}`}
+									title={`Confidence: ${tearSheet.advisoryGovernance.confidence_score}%`}
+								>
+									{tearSheet.rating.rating} ({tearSheet.rating.score}/100)
+								</Badge>
+							)}
 							<Button
 								variant="outline"
+								size="sm"
+								className="h-8 text-xs font-medium"
+								disabled={exportMutation.isPending}
+								onClick={() => exportMutation.mutate("onepager")}
+								title="Download 1-Page Institutional Tear-Sheet PDF"
+							>
+								{downloadingType === "onepager" ? (
+									<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+								) : (
+									<Download className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+								)}
+								1-Pager PDF
+							</Button>
+							<Button
+								variant="outline"
+								size="sm"
+								className="h-8 text-xs font-medium"
+								disabled={exportMutation.isPending}
+								onClick={() => exportMutation.mutate("pdf")}
+								title="Download 3-Page Institutional Research Report PDF"
+							>
+								{downloadingType === "pdf" ? (
+									<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+								) : (
+									<FileText className="h-3.5 w-3.5 mr-1 text-primary" />
+								)}
+								Research PDF
+							</Button>
+							<Button
+								variant="outline"
+								size="sm"
+								className="h-8 text-xs font-medium"
+								disabled={exportMutation.isPending}
+								onClick={() => exportMutation.mutate("ppt")}
+								title="Download 10-Slide Institutional Research Presentation (.pptx)"
+							>
+								{downloadingType === "ppt" ? (
+									<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+								) : (
+									<Presentation className="h-3.5 w-3.5 mr-1 text-orange-500" />
+								)}
+								PPTX
+							</Button>
+							<Button
+								variant={customBranding ? "secondary" : "ghost"}
+								size="sm"
+								className="h-8 text-xs font-medium"
+								onClick={() => setIsBrandDialogOpen(true)}
+								title="Configure RIA / Advisor white-label branding on PDF & PPTX exports"
+							>
+								<Palette className="h-3.5 w-3.5 mr-1 text-primary" />
+								Brand
+							</Button>
+							{onSaveToResearchList && (
+								<Button
+									variant="outline"
+									size="sm"
+									className="h-8 text-xs font-medium"
+									onClick={() => onSaveToResearchList(stock, tearSheet)}
+									title="Save to Research List or Draft Proposal"
+								>
+									<BookmarkPlus className="h-3.5 w-3.5 mr-1 text-primary" />
+									Save to List
+								</Button>
+							)}
+							<Button
+								variant="ghost"
 								size="sm"
 								className="h-8 text-xs font-medium"
 								onClick={() => {
 									window.open(`/agent/research/generate?symbol=${stock.symbol}`, "_blank");
 								}}
-								title="Open full institutional research note for this stock"
+								title="Open standalone Research Note page with AI commentary"
 							>
-								<FileText className="h-3.5 w-3.5 mr-1 text-primary" />
-								Full Research Report
+								<ExternalLink className="h-3.5 w-3.5 mr-1 text-muted-foreground" />
+								Full Page
 							</Button>
 							<Button
 								variant="secondary"
@@ -284,7 +446,27 @@ export function StockDetailDialog({
 					</div>
 				</DialogHeader>
 
-				<div className="space-y-4">
+				<Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-3">
+					<TabsList className="grid grid-cols-2 sm:grid-cols-4 h-auto p-1 bg-muted/60">
+						<TabsTrigger value="desk" className="text-xs py-1.5 gap-1.5">
+							<Landmark className="h-3.5 w-3.5" />
+							Overview & Desk
+						</TabsTrigger>
+						<TabsTrigger value="valuation" className="text-xs py-1.5 gap-1.5">
+							<Target className="h-3.5 w-3.5" />
+							Valuation Cones
+						</TabsTrigger>
+						<TabsTrigger value="financials" className="text-xs py-1.5 gap-1.5">
+							<ShieldCheck className="h-3.5 w-3.5" />
+							Financials & Forensics
+						</TabsTrigger>
+						<TabsTrigger value="institutional" className="text-xs py-1.5 gap-1.5">
+							<Users className="h-3.5 w-3.5" />
+							Smart Money & F&O
+						</TabsTrigger>
+					</TabsList>
+
+					<TabsContent value="desk" className="space-y-4 mt-0">
 					{/* Interactive Price & Volume Chart */}
 					<div className="border rounded-lg bg-card/70 p-2 shadow-xs">
 						<MarketChart
@@ -476,92 +658,103 @@ export function StockDetailDialog({
 										</Badge>
 									</div>
 									<div className="space-y-1.5 text-xs">
-										{stock.analystAvgTarget ? (
-											<>
-												<div className="flex justify-between items-center">
-													<span className="text-muted-foreground">Analyst Rating</span>
-													{stock.analystConsensusRating && (
-														<Badge variant="outline" className={`text-[9px] h-4 font-semibold ${stock.analystConsensusRating === 'Strong Buy' || stock.analystConsensusRating === 'Buy' ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/40' : stock.analystConsensusRating === 'Sell' || stock.analystConsensusRating === 'Strong Sell' ? 'border-red-500 text-red-600 dark:text-red-400 bg-red-50/50 dark:bg-red-950/40' : 'border-slate-400 text-slate-600 dark:text-slate-400'}`}>
-															{stock.analystConsensusRating}
-														</Badge>
-													)}
-												</div>
-												<div className="flex justify-between">
-													<span className="text-muted-foreground">Avg Target (12M)</span>
-													<span className="font-mono font-semibold">₹{Number.parseFloat(stock.analystAvgTarget).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
-												</div>
-												<div className="flex justify-between">
-													<span className="text-muted-foreground">Analyst Upside</span>
-													<span className={`font-mono font-semibold ${stock.analystUpsidePct && Number.parseFloat(stock.analystUpsidePct) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
-														{stock.analystUpsidePct ? `${Number.parseFloat(stock.analystUpsidePct) > 0 ? "+" : ""}${Number.parseFloat(stock.analystUpsidePct).toFixed(1)}%` : "-"}
-													</span>
-												</div>
-												<div className="flex justify-between items-center">
-													<span className="text-muted-foreground">Coverage Basket</span>
-													<div className="flex items-center gap-1.5">
-														<span className="font-mono font-semibold text-foreground">
-															{dynamicCoverageCount} inst.
+										{(() => {
+											const avgTarget = stock.analystAvgTarget ?? stockDetail?.analystConsensus?.avgTarget;
+											const consensusRating = stock.analystConsensusRating ?? stockDetail?.analystConsensus?.consensusRating;
+											const upsidePct = stock.analystUpsidePct ?? stockDetail?.analystConsensus?.upsidePct;
+											return avgTarget ? (
+												<>
+													<div className="flex justify-between items-center">
+														<span className="text-muted-foreground">Analyst Rating</span>
+														{consensusRating && (
+															<Badge variant="outline" className={`text-[9px] h-4 font-semibold ${consensusRating === 'Strong Buy' || consensusRating === 'Buy' ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/40' : consensusRating === 'Sell' || consensusRating === 'Strong Sell' ? 'border-red-500 text-red-600 dark:text-red-400 bg-red-50/50 dark:bg-red-950/40' : 'border-slate-400 text-slate-600 dark:text-slate-400'}`}>
+																{consensusRating}
+															</Badge>
+														)}
+													</div>
+													<div className="flex justify-between">
+														<span className="text-muted-foreground">Avg Target (12M)</span>
+														<span className="font-mono font-semibold">₹{Number.parseFloat(avgTarget).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
+													</div>
+													<div className="flex justify-between">
+														<span className="text-muted-foreground">Analyst Upside</span>
+														<span className={`font-mono font-semibold ${upsidePct && Number.parseFloat(upsidePct) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
+															{upsidePct ? `${Number.parseFloat(upsidePct) > 0 ? "+" : ""}${Number.parseFloat(upsidePct).toFixed(1)}%` : "-"}
 														</span>
-														<Badge
-															variant="outline"
-															className={`text-[9px] px-1 py-0 font-medium ${
-																dynamicCoverageCount >= 25
-																	? "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30"
+													</div>
+													<div className="flex justify-between items-center">
+														<span className="text-muted-foreground">Coverage Basket</span>
+														<div className="flex items-center gap-1.5">
+															<span className="font-mono font-semibold text-foreground">
+																{dynamicCoverageCount} inst.
+															</span>
+															<Badge
+																variant="outline"
+																className={`text-[9px] px-1 py-0 font-medium ${
+																	dynamicCoverageCount >= 25
+																		? "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30"
+																		: dynamicCoverageCount >= 15
+																		? "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30"
+																		: dynamicCoverageCount >= 8
+																		? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+																		: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+																}`}
+															>
+																{dynamicCoverageCount >= 25
+																	? "Extensive"
 																	: dynamicCoverageCount >= 15
-																	? "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30"
+																	? "Broad"
 																	: dynamicCoverageCount >= 8
-																	? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-																	: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
-															}`}
-														>
-															{dynamicCoverageCount >= 25
-																? "Extensive"
-																: dynamicCoverageCount >= 15
-																? "Broad"
-																: dynamicCoverageCount >= 8
-																? "Standard"
-																: "Niche"}
+																	? "Standard"
+																	: "Niche"}
+															</Badge>
+														</div>
+													</div>
+												</>
+											) : (
+												<p className="text-muted-foreground text-xs">Awaiting consensus run</p>
+											);
+										})()}
+										{(stock.dcfUpsidePercent ?? stockDetail?.dcfValuation?.upsidePercent) && (() => {
+											const dcfUps = Number.parseFloat(stock.dcfUpsidePercent ?? stockDetail?.dcfValuation?.upsidePercent);
+											return (
+												<div className="mt-2 pt-2 border-t space-y-1.5">
+													<div className="flex justify-between items-center">
+														<span className="text-muted-foreground">DCF Intrinsic vs CMP</span>
+														<span className={`font-mono font-semibold ${dcfUps > 15 ? 'text-emerald-600 dark:text-emerald-400' : dcfUps < -15 ? 'text-red-500 dark:text-red-400' : ''}`}>
+															{`${dcfUps > 0 ? "+" : ""}${dcfUps.toFixed(1)}%`}
+														</span>
+													</div>
+													<div className="flex justify-between items-center">
+														<span className="text-muted-foreground">Valuation Signal</span>
+														<Badge variant="outline" className={`text-[9px] h-4 ${dcfUps > 15 ? 'border-emerald-500 text-emerald-600 bg-emerald-50/50 dark:bg-emerald-950/40' : dcfUps < -15 ? 'border-red-500 text-red-600 bg-red-50/50 dark:bg-red-950/40' : 'border-blue-400 text-blue-600 bg-blue-50/40'}`}>
+															{dcfUps > 15 ? 'Undervalued' : dcfUps < -15 ? 'Overvalued' : 'Fair Value'}
 														</Badge>
 													</div>
 												</div>
-											</>
-										) : (
-											<p className="text-muted-foreground text-xs">Awaiting consensus run</p>
-										)}
-										{stock.dcfUpsidePercent && (
-											<div className="mt-2 pt-2 border-t space-y-1.5">
-												<div className="flex justify-between items-center">
-													<span className="text-muted-foreground">DCF Intrinsic vs CMP</span>
-													<span className={`font-mono font-semibold ${Number.parseFloat(stock.dcfUpsidePercent) > 15 ? 'text-emerald-600 dark:text-emerald-400' : Number.parseFloat(stock.dcfUpsidePercent) < -15 ? 'text-red-500 dark:text-red-400' : ''}`}>
-														{`${Number.parseFloat(stock.dcfUpsidePercent) > 0 ? "+" : ""}${Number.parseFloat(stock.dcfUpsidePercent).toFixed(1)}%`}
-													</span>
-												</div>
-												<div className="flex justify-between items-center">
-													<span className="text-muted-foreground">Valuation Signal</span>
-													<Badge variant="outline" className={`text-[9px] h-4 ${Number.parseFloat(stock.dcfUpsidePercent) > 15 ? 'border-emerald-500 text-emerald-600 bg-emerald-50/50 dark:bg-emerald-950/40' : Number.parseFloat(stock.dcfUpsidePercent) < -15 ? 'border-red-500 text-red-600 bg-red-50/50 dark:bg-red-950/40' : 'border-blue-400 text-blue-600 bg-blue-50/40'}`}>
-														{Number.parseFloat(stock.dcfUpsidePercent) > 15 ? 'Undervalued' : Number.parseFloat(stock.dcfUpsidePercent) < -15 ? 'Overvalued' : 'Fair Value'}
-													</Badge>
-												</div>
-											</div>
-										)}
-										{stock.forwardPe && (
+											);
+										})()}
+										{(stock.forwardPe ?? stockDetail?.financials?.[0]?.forwardPe) && (
 											<div className="mt-2 pt-2 border-t">
 												<div className="flex justify-between items-center">
 													<span className="text-muted-foreground">Forward P/E (1Y)</span>
-													<span className="font-mono font-semibold">{Number.parseFloat(stock.forwardPe).toFixed(1)}×</span>
+													<span className="font-mono font-semibold">{Number.parseFloat(stock.forwardPe ?? stockDetail?.financials?.[0]?.forwardPe).toFixed(1)}×</span>
 												</div>
 											</div>
 										)}
-										{stock.returnVsNifty1Y && (
-											<div className="mt-2 pt-2 border-t">
-												<div className="flex justify-between">
-													<span className="text-muted-foreground">α vs NIFTY (1Y)</span>
-													<span className={`font-mono font-semibold ${Number.parseFloat(stock.returnVsNifty1Y) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
-														{`${Number.parseFloat(stock.returnVsNifty1Y) > 0 ? "+" : ""}${(Number.parseFloat(stock.returnVsNifty1Y) * 100).toFixed(1)}%`}
-													</span>
+										{(stock.returnVsNifty1Y ?? stockDetail?.derivedMetrics?.returnVsNifty1Y) && (() => {
+											const alpha = Number.parseFloat(stock.returnVsNifty1Y ?? stockDetail?.derivedMetrics?.returnVsNifty1Y);
+											return (
+												<div className="mt-2 pt-2 border-t">
+													<div className="flex justify-between">
+														<span className="text-muted-foreground">α vs NIFTY (1Y)</span>
+														<span className={`font-mono font-semibold ${alpha > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
+															{`${alpha > 0 ? "+" : ""}${(alpha * 100).toFixed(1)}%`}
+														</span>
+													</div>
 												</div>
-											</div>
-										)}
+											);
+										})()}
 									</div>
 								</div>
 
@@ -1333,8 +1526,79 @@ export function StockDetailDialog({
 					) : (
 						<p className="text-sm text-muted-foreground text-center py-6">Could not load details</p>
 					)}
-				</div>
+					</TabsContent>
+
+					<TabsContent value="valuation" className="mt-0">
+						{tearSheetLoading ? (
+							<div className="flex items-center justify-center gap-2 text-sm text-muted-foreground py-12">
+								<Loader2 className="h-5 w-5 animate-spin text-primary" />
+								Computing 3Y/5Y Valuation Cones & Bear/Base/Bull Scenario Targets...
+							</div>
+						) : tearSheet ? (
+							<ValuationConesTab
+								tearSheet={tearSheet}
+								currentPrice={Number(stock.currentPrice ?? stockDetail?.stock?.currentPrice ?? tearSheet.currentPrice ?? 0) || null}
+							/>
+						) : (
+							<p className="text-sm text-muted-foreground text-center py-8">
+								Valuation cone data unavailable for {stock.symbol}.
+							</p>
+						)}
+					</TabsContent>
+
+					<TabsContent value="financials" className="mt-0">
+						{tearSheetLoading ? (
+							<div className="flex items-center justify-center gap-2 text-sm text-muted-foreground py-12">
+								<Loader2 className="h-5 w-5 animate-spin text-primary" />
+								Loading Forensic Quality Scores & Multi-Year Statements...
+							</div>
+						) : tearSheet ? (
+							<FinancialsForensicsTab tearSheet={tearSheet} />
+						) : (
+							<p className="text-sm text-muted-foreground text-center py-8">
+								Financial statements unavailable for {stock.symbol}.
+							</p>
+						)}
+					</TabsContent>
+
+					<TabsContent value="institutional" className="mt-0">
+						{tearSheetLoading ? (
+							<div className="flex items-center justify-center gap-2 text-sm text-muted-foreground py-12">
+								<Loader2 className="h-5 w-5 animate-spin text-primary" />
+								Analyzing Institutional Holdings, SAST Disclosures & F&O Positioning...
+							</div>
+						) : tearSheet ? (
+							<InstitutionalFlowTab
+								tearSheet={tearSheet}
+								stockDetail={stockDetail}
+								onSelectPeerSymbol={onSelectPeerSymbol}
+							/>
+						) : (
+							<p className="text-sm text-muted-foreground text-center py-8">
+								Institutional flow data unavailable for {stock.symbol}.
+							</p>
+						)}
+					</TabsContent>
+				</Tabs>
+
+				{tearSheet && (
+					<div className="border-t pt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+						<span>
+							Engine v{tearSheet.engine_version} · Confidence: {tearSheet.advisoryGovernance.confidence_score}%
+							{tearSheet.advisoryGovernance.lowConfidenceDowngrade ? " (Downgraded to HOLD — advisor review advised)" : ""}
+						</span>
+						<span className="font-mono truncate max-w-full">
+							{tearSheet.formula_applied}
+						</span>
+					</div>
+				)}
 			</DialogContent>
+			<ExportBrandingDialog
+				isOpen={isBrandDialogOpen}
+				onClose={() => setIsBrandDialogOpen(false)}
+				branding={customBranding}
+				onApply={(next) => setCustomBranding(next)}
+			/>
 		</Dialog>
 	);
 }

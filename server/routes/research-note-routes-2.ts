@@ -42,6 +42,7 @@ import { logger } from "../logger";
 import { CURATED_PRE_IPOS, CURATED_LIVE_IPOS } from "./pre-ipo";
 import { buildReportData } from "./research-note-routes-1";
 import { isListedEntity } from "../utils/listed-entity-registry";
+import { resolveReportBranding } from "../modules/research/brandingResolver";
 
 export function unlistedDataToReportData(data: any): ReportData {
 	return {
@@ -100,6 +101,9 @@ router.post("/generate/onepager", async (req: Request, res: Response) => {
 			reportData = await buildReportData(queryTarget);
 		}
 
+		const branding = await resolveReportBranding(req);
+		if (branding) reportData.branding = branding;
+
 		const buffer = await generateOnePager(reportData);
 		const safeName = reportData.companyName.replace(/[^a-zA-Z0-9]/g, "_");
 		res.setHeader("Content-Type", "application/pdf");
@@ -121,6 +125,8 @@ router.post("/generate/onepager-unlisted", async (req: Request, res: Response) =
 		if (!cin?.trim()) return res.status(400).json({ error: "CIN is required" });
 		const raw = await buildUnlistedReportData(cin.trim());
 		const reportData = unlistedDataToReportData(raw);
+		const branding = await resolveReportBranding(req);
+		if (branding) reportData.branding = branding;
 		const buffer = await generateOnePager(reportData);
 		const safeName = reportData.companyName.replace(/[^a-zA-Z0-9]/g, "_");
 		res.setHeader("Content-Type", "application/pdf");
@@ -973,6 +979,8 @@ router.post("/generate/pdf-unlisted", async (req: Request, res: Response) => {
 		if (!cin?.trim()) return res.status(400).json({ error: "CIN is required" });
 		const data = await buildUnlistedReportData(cin.trim());
 		const reportData = unlistedDataToReportData(data);
+		const branding = await resolveReportBranding(req);
+		if (branding) reportData.branding = branding;
 		const buffer = await generatePDF(reportData);
 		const safeName = data.companyName.replace(/[^a-zA-Z0-9]/g, "_");
 		res.setHeader("Content-Type", "application/pdf");
@@ -995,6 +1003,8 @@ router.post("/generate/ppt-unlisted", async (req: Request, res: Response) => {
 		if (!cin?.trim()) return res.status(400).json({ error: "CIN is required" });
 		const data = await buildUnlistedReportData(cin.trim());
 		const reportData = unlistedDataToReportData(data);
+		const branding = await resolveReportBranding(req);
+		if (branding) reportData.branding = branding;
 		const buffer = await generatePPT(reportData);
 		const safeName = data.companyName.replace(/[^a-zA-Z0-9]/g, "_");
 		res.setHeader(

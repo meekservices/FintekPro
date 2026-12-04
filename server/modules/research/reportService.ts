@@ -69,6 +69,85 @@ export interface ReportData {
 	profitCagr3Y: number | null;
 	profitCagr5Y: number | null;
 	marqueeBrokerageViews?: any;
+	institutionalPack?: {
+		unifiedScore?: number;
+		valuationSignal?: string;
+		confidenceScore?: number;
+		forensics?: {
+			piotroskiScore?: number | null;
+			altmanZScore?: number | null;
+			beneishMScore?: number | null;
+			cashFlowConversionRatio?: number | null;
+			cfoToEbitda?: number | null;
+			evaSpread?: number | null;
+		};
+		valuationCone3Y?: {
+			currentMultiple: number;
+			median: number;
+			valuationStatus: string;
+			percentileRank: number;
+		} | null;
+		institutionalFlow?: {
+			score: number;
+			classification: string;
+			netBlockFlowCr: number;
+		} | null;
+	};
+	branding?: ReportBranding;
+}
+
+export interface ReportBranding {
+	firmName?: string;
+	advisorName?: string;
+	sebiRegNumber?: string;
+	arnCode?: string;
+	euinNumber?: string;
+	tagline?: string;
+	primaryColor?: string;
+	darkColor?: string;
+	contactLine?: string;
+	customDisclaimer?: string;
+}
+
+function sanitizeHexColor(hex: string | undefined, fallback: string): string {
+	if (!hex) return fallback;
+	const clean = hex.trim().replace(/^#/, "");
+	return /^[0-9a-fA-F]{6}$/.test(clean) ? clean.toUpperCase() : fallback;
+}
+
+/**
+ * Resolves white-label RIA / distributor branding overrides with safe defaults.
+ */
+function resolveReportBrandTheme(data: ReportData) {
+	const b = data.branding || {};
+	const firmTitle = b.firmName?.trim() || "FintekPro Research";
+	const regParts = [
+		b.advisorName?.trim() || null,
+		b.sebiRegNumber?.trim() ? `SEBI Reg: ${b.sebiRegNumber.trim()}` : null,
+		b.arnCode?.trim() ? `ARN: ${b.arnCode.trim()}` : null,
+		b.euinNumber?.trim() ? `EUIN: ${b.euinNumber.trim()}` : null,
+	].filter(Boolean) as string[];
+	const credentialsLine = regParts.join("  ·  ");
+	const subtitleLine =
+		credentialsLine || b.tagline?.trim() || "Institutional Research Note";
+	const footerLabel =
+		[firmTitle, b.sebiRegNumber?.trim() || b.arnCode?.trim(), b.contactLine?.trim()]
+			.filter(Boolean)
+			.join("  ·  ");
+	const primaryHex = sanitizeHexColor(b.primaryColor, BRAND_COLOR);
+	const darkHex = sanitizeHexColor(b.darkColor, BRAND_DARK);
+
+	return {
+		firmTitle,
+		credentialsLine,
+		subtitleLine,
+		footerLabel,
+		customDisclaimer: b.customDisclaimer?.trim() || "",
+		primaryHex,
+		darkHex,
+		pdfPrimary: `#${primaryHex}`,
+		pdfDark: `#${darkHex}`,
+	};
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -142,11 +221,14 @@ function displayUpside(data: ReportData): string {
 // ─── PPT ──────────────────────────────────────────────────────────────────────
 
 export async function generatePPT(data: ReportData): Promise<Buffer> {
+	const brand = resolveReportBrandTheme(data);
+	const BRAND_COLOR = brand.primaryHex;
+	const BRAND_DARK = brand.darkHex;
 	const PptxCtor = (PptxGenJS as any).default ?? PptxGenJS;
 	const ppt = new PptxCtor();
 	ppt.layout = "LAYOUT_WIDE";
-	ppt.author = "FintekPro Research";
-	ppt.company = "FintekPro Research";
+	ppt.author = brand.firmTitle;
+	ppt.company = brand.firmTitle;
 	ppt.subject = `${data.companyName} Research Note`;
 
 	const rc = ratingColour(data.rating.rating);
@@ -166,15 +248,18 @@ export async function generatePPT(data: ReportData): Promise<Buffer> {
 		fill: { color: BRAND_DARK },
 		line: { color: BRAND_DARK },
 	});
-	s1.addText("FintekPro Research", {
-		x: 0.4,
-		y: 0.3,
-		w: 7,
-		h: 0.35,
-		fontSize: 12,
-		color: "94A3B8",
-		italic: true,
-	});
+	s1.addText(
+		brand.credentialsLine ? `${brand.firmTitle}  ·  ${brand.credentialsLine}` : brand.firmTitle,
+		{
+			x: 0.4,
+			y: 0.3,
+			w: 7,
+			h: 0.35,
+			fontSize: 11,
+			color: "94A3B8",
+			italic: true,
+		},
+	);
 	s1.addText(data.companyName, {
 		x: 0.4,
 		y: 0.9,
@@ -1909,10 +1994,41 @@ export async function generatePPT(data: ReportData): Promise<Buffer> {
 		});
 	});
 
+	// Institutional Forensics & Valuation Cone strip on Slide 9 (when present)
+	if (data.institutionalPack) {
+		const ip = data.institutionalPack;
+		const fParts = [
+			ip.forensics?.piotroskiScore != null ? `Piotroski: ${ip.forensics.piotroskiScore}/9` : null,
+			ip.forensics?.altmanZScore != null ? `Altman Z: ${ip.forensics.altmanZScore.toFixed(2)}` : null,
+			ip.forensics?.beneishMScore != null ? `Beneish M: ${ip.forensics.beneishMScore.toFixed(2)}` : null,
+			ip.valuationCone3Y ? `3Y P/E Cone: ${ip.valuationCone3Y.valuationStatus.replace(/_/g, " ")} (${ip.valuationCone3Y.percentileRank.toFixed(0)}th pct)` : null,
+			ip.institutionalFlow ? `Flow: ${ip.institutionalFlow.score}/100 (${ip.institutionalFlow.classification.replace(/_/g, " ")})` : null,
+		].filter(Boolean);
+		if (fParts.length > 0) {
+			s9.addShape(ppt.ShapeType.rect, {
+				x: 0.4,
+				y: 6.72,
+				w: 12.4,
+				h: 0.35,
+				fill: { color: ALT_ROW },
+				line: { color: "BFDBFE", width: 0.5 },
+			});
+			s9.addText(`Institutional Signals: ${fParts.join("  ·  ")}`, {
+				x: 0.5,
+				y: 6.76,
+				w: 12.2,
+				h: 0.28,
+				fontSize: 8.5,
+				bold: true,
+				color: BRAND_DARK,
+			});
+		}
+	}
+
 	// ── Slide 10: Closing ─────────────────────────────────────────────────────
 	const s10 = ppt.addSlide();
 	s10.background = { color: BRAND_DARK };
-	s10.addText("FintekPro Research", {
+	s10.addText(brand.firmTitle, {
 		x: 0.5,
 		y: 2.2,
 		w: 12,
@@ -1922,26 +2038,31 @@ export async function generatePPT(data: ReportData): Promise<Buffer> {
 		color: WHITE,
 		align: "center",
 	});
-	s10.addText("Institutional Research  ·  Investment Advisory", {
+	s10.addText(brand.subtitleLine, {
 		x: 0.5,
 		y: 3.0,
 		w: 12,
 		h: 0.4,
-		fontSize: 14,
+		fontSize: 13,
 		color: "CBD5E1",
 		align: "center",
 	});
-	s10.addText(data.generatedAt, {
-		x: 0.5,
-		y: 3.5,
-		w: 12,
-		h: 0.3,
-		fontSize: 11,
-		color: "94A3B8",
-		align: "center",
-	});
 	s10.addText(
-		"Disclaimer: This research note is prepared by FintekPro Research for informational purposes only and does not constitute investment advice or a solicitation to buy or sell securities. Past performance is not indicative of future results. Investors must conduct their own due diligence and consult a SEBI-registered investment advisor before making investment decisions.",
+		data.institutionalPack?.confidenceScore != null
+			? `${data.generatedAt}  ·  Model Confidence: ${data.institutionalPack.confidenceScore}%`
+			: data.generatedAt,
+		{
+			x: 0.5,
+			y: 3.5,
+			w: 12,
+			h: 0.3,
+			fontSize: 11,
+			color: "94A3B8",
+			align: "center",
+		},
+	);
+	s10.addText(
+		`SEBI FASP-AI v1.0 Decision Support Notice: Quantitative scores, valuation ranges, and research highlights are analytical decision-support tools prepared by ${brand.firmTitle} for informational purposes only and do not constitute investment advice or guaranteed returns. Past performance is not indicative of future results. Consult a SEBI-registered investment advisor before making investment decisions.${brand.customDisclaimer ? " " + brand.customDisclaimer : ""}`,
 		{
 			x: 1.0,
 			y: 5.5,
@@ -1962,6 +2083,7 @@ export async function generatePPT(data: ReportData): Promise<Buffer> {
 // ─── PDF ──────────────────────────────────────────────────────────────────────
 
 export async function generatePDF(data: ReportData): Promise<Buffer> {
+	const brand = resolveReportBrandTheme(data);
 	return new Promise((resolve, reject) => {
 		const doc = new PDFDocument({ size: "A4", margin: 45 });
 		const chunks: Buffer[] = [];
@@ -1980,17 +2102,17 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 
 		// ── PAGE 1 ─────────────────────────────────────────────────────────────
 		// Header strip
-		doc.rect(0, 0, W, 72).fill("#0f3460");
+		doc.rect(0, 0, W, 72).fill(brand.pdfDark);
 		doc
 			.fillColor("#FFFFFF")
 			.fontSize(18)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 45, 16);
+			.text(brand.firmTitle, 45, 16);
 		doc
 			.fontSize(10)
 			.font("Helvetica")
 			.fillColor("#94A3B8")
-			.text("Institutional Research Note", 45, 42);
+			.text(brand.subtitleLine, 45, 42);
 		doc
 			.fontSize(9)
 			.fillColor("#64748B")
@@ -2183,15 +2305,15 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 		const fY1 = doc.page.height - 55;
 		doc.rect(0, fY1, W, 55).fill("#F1F5F9");
 		doc
-			.fillColor("#1a56db")
+			.fillColor(brand.pdfPrimary)
 			.fontSize(10)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 45, fY1 + 10);
+			.text(brand.firmTitle, 45, fY1 + 10);
 		doc
 			.fillColor("#475569")
 			.fontSize(8)
 			.font("Helvetica")
-			.text("Institutional Research  ·  Investment Advisory", 45, fY1 + 25);
+			.text(brand.subtitleLine, 45, fY1 + 25);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(7)
@@ -2201,12 +2323,12 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 		// ── PAGE 2 ─────────────────────────────────────────────────────────────
 		doc.addPage();
 
-		doc.rect(0, 0, W, 30).fill("#0f3460");
+		doc.rect(0, 0, W, 30).fill(brand.pdfDark);
 		doc
 			.fillColor("#FFFFFF")
 			.fontSize(11)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 45, 9);
+			.text(brand.firmTitle, 45, 9);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(9)
@@ -2605,10 +2727,10 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 		const fY2 = doc.page.height - 40;
 		doc.rect(0, fY2, W, 40).fill("#F1F5F9");
 		doc
-			.fillColor("#1a56db")
+			.fillColor(brand.pdfPrimary)
 			.fontSize(9)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 45, fY2 + 10);
+			.text(brand.footerLabel, 45, fY2 + 10);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(7)
@@ -2618,12 +2740,12 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 		// ── PAGE 3 (Historical Financials) — conditional ───────────────────────
 		if (data.plHistory && data.plHistory.rows.length > 0) {
 			doc.addPage();
-			doc.rect(0, 0, W, 30).fill("#0f3460");
+			doc.rect(0, 0, W, 30).fill(brand.pdfDark);
 			doc
 				.fillColor("#FFFFFF")
 				.fontSize(11)
 				.font("Helvetica-Bold")
-				.text("FintekPro Research", 45, 9);
+				.text(brand.firmTitle, 45, 9);
 			doc
 				.fillColor("#94A3B8")
 				.fontSize(9)
@@ -2871,10 +2993,10 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 			const fYH = doc.page.height - 40;
 			doc.rect(0, fYH, W, 40).fill("#F1F5F9");
 			doc
-				.fillColor("#1a56db")
+				.fillColor(brand.pdfPrimary)
 				.fontSize(9)
 				.font("Helvetica-Bold")
-				.text("FintekPro Research", 45, fYH + 10);
+				.text(brand.footerLabel, 45, fYH + 10);
 			doc
 				.fillColor("#94A3B8")
 				.fontSize(7)
@@ -2885,12 +3007,12 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 		// ── PAGE 3 ─────────────────────────────────────────────────────────────
 		doc.addPage();
 
-		doc.rect(0, 0, W, 30).fill("#0f3460");
+		doc.rect(0, 0, W, 30).fill(brand.pdfDark);
 		doc
 			.fillColor("#FFFFFF")
 			.fontSize(11)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 45, 9);
+			.text(brand.firmTitle, 45, 9);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(9)
@@ -3143,15 +3265,53 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 			}
 		}
 
+		// Institutional Forensics & Valuation Cone Box (Page 3)
+		if (data.institutionalPack && y3 < doc.page.height - 130) {
+			const ip = data.institutionalPack;
+			const parts = [
+				ip.forensics?.piotroskiScore != null ? `Piotroski: ${ip.forensics.piotroskiScore}/9` : null,
+				ip.forensics?.altmanZScore != null ? `Altman Z: ${ip.forensics.altmanZScore.toFixed(2)}` : null,
+				ip.forensics?.beneishMScore != null ? `Beneish M: ${ip.forensics.beneishMScore.toFixed(2)}` : null,
+				ip.forensics?.cashFlowConversionRatio != null
+					? `OCF/PAT: ${(Math.abs(ip.forensics.cashFlowConversionRatio) <= 1.5 ? ip.forensics.cashFlowConversionRatio * 100 : ip.forensics.cashFlowConversionRatio).toFixed(0)}%`
+					: null,
+				ip.valuationCone3Y
+					? `3Y P/E Cone: ${ip.valuationCone3Y.currentMultiple.toFixed(1)}x vs ${ip.valuationCone3Y.median.toFixed(1)}x med (${ip.valuationCone3Y.valuationStatus.replace(/_/g, " ")})`
+					: null,
+				ip.institutionalFlow
+					? `Flow: ${ip.institutionalFlow.score}/100 (${ip.institutionalFlow.classification.replace(/_/g, " ")})`
+					: null,
+			].filter(Boolean);
+
+			if (parts.length > 0) {
+				doc.rect(45, y3, PW, 30).fill("#EFF6FF").stroke("#BFDBFE");
+				doc
+					.fillColor("#0f3460")
+					.fontSize(8)
+					.font("Helvetica-Bold")
+					.text("Institutional Forensics, Valuation Cone & Smart-Money Signals", 52, y3 + 4);
+				doc
+					.fillColor("#1e293b")
+					.fontSize(7.5)
+					.font("Helvetica")
+					.text(parts.join("   ·   "), 52, y3 + 15, { width: PW - 14 });
+				y3 += 36;
+			}
+		}
+
 		doc
 			.moveTo(45, y3)
 			.lineTo(W - 45, y3)
 			.stroke("#E2E8F0");
 		y3 += 8;
 
-		// Disclaimer
+		// Disclaimer (SEBI FASP-AI v1.0)
+		const confSuffix =
+			data.institutionalPack?.confidenceScore != null
+				? ` Model Confidence: ${data.institutionalPack.confidenceScore}%.`
+				: "";
 		const disclaimer =
-			"Disclaimer: This research note has been prepared by FintekPro Research for informational purposes only. It does not constitute investment advice, a solicitation, or an offer to buy or sell any security. The information herein is based on publicly available data and sources believed to be reliable, but no warranty is given as to its accuracy or completeness. Investors should conduct their own due diligence and consult a SEBI-registered investment adviser before making any investment decisions. Past performance is not indicative of future results. FintekPro Research shall not be liable for any loss arising from the use of this report.";
+			`SEBI FASP-AI v1.0 Decision Support Notice: This institutional research note is an analytical decision-support output prepared by ${brand.firmTitle} for informational purposes only and does not constitute personalized investment advice or guaranteed returns.${confSuffix}${brand.customDisclaimer ? ` ${brand.customDisclaimer}` : ""} Investors should conduct independent due diligence and consult a SEBI-registered investment adviser before acting. Past performance is not indicative of future results.`;
 		doc.rect(45, y3, PW, 1).fill("#E2E8F0");
 		y3 += 6;
 		doc
@@ -3164,10 +3324,10 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 		const fY3 = doc.page.height - 40;
 		doc.rect(0, fY3, W, 40).fill("#F1F5F9");
 		doc
-			.fillColor("#1a56db")
+			.fillColor(brand.pdfPrimary)
 			.fontSize(9)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 45, fY3 + 10);
+			.text(brand.footerLabel, 45, fY3 + 10);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(7)
@@ -3181,6 +3341,7 @@ export async function generatePDF(data: ReportData): Promise<Buffer> {
 // ─── ONE PAGER ────────────────────────────────────────────────────────────────
 
 export async function generateOnePager(data: ReportData): Promise<Buffer> {
+	const brand = resolveReportBrandTheme(data);
 	return new Promise((resolve, reject) => {
 		const doc = new PDFDocument({ size: "A4", margin: 40 });
 		const chunks: Buffer[] = [];
@@ -3198,17 +3359,23 @@ export async function generateOnePager(data: ReportData): Promise<Buffer> {
 				: "#dc2626";
 
 		// Header
-		doc.rect(0, 0, W, 58).fill("#0f3460");
+		doc.rect(0, 0, W, 58).fill(brand.pdfDark);
 		doc
 			.fillColor("#FFFFFF")
 			.fontSize(16)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 40, 10);
+			.text(brand.firmTitle, 40, 10);
 		doc
 			.fontSize(10)
 			.font("Helvetica")
 			.fillColor("#CBD5E1")
-			.text("Quick Reference Note  ·  One Pager", 40, 32);
+			.text(
+				brand.credentialsLine
+					? `Quick Reference Note  ·  ${brand.credentialsLine}`
+					: "Quick Reference Note  ·  One Pager",
+				40,
+				32,
+			);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(8)
@@ -3442,20 +3609,41 @@ export async function generateOnePager(data: ReportData): Promise<Buffer> {
 			y += 16;
 		}
 
+		// Institutional Forensics & Cone strip for One Pager
+		if (data.institutionalPack && y < doc.page.height - 64) {
+			const ip = data.institutionalPack;
+			const items = [
+				ip.forensics?.piotroskiScore != null ? `Piotroski: ${ip.forensics.piotroskiScore}/9` : null,
+				ip.forensics?.altmanZScore != null ? `Altman Z: ${ip.forensics.altmanZScore.toFixed(2)}` : null,
+				ip.forensics?.beneishMScore != null ? `Beneish M: ${ip.forensics.beneishMScore.toFixed(2)}` : null,
+				ip.valuationCone3Y ? `3Y P/E Cone: ${ip.valuationCone3Y.valuationStatus.replace(/_/g, " ")}` : null,
+				ip.institutionalFlow ? `Flow: ${ip.institutionalFlow.score}/100` : null,
+			].filter(Boolean);
+			if (items.length > 0) {
+				doc.rect(40, y, PW, 18).fill("#EFF6FF").stroke("#BFDBFE");
+				doc
+					.fillColor("#0f3460")
+					.fontSize(7.5)
+					.font("Helvetica-Bold")
+					.text(`Signals: ${items.join("  ·  ")}`, 46, y + 5, { width: PW - 12 });
+				y += 22;
+			}
+		}
+
 		// Footer
 		const fY = doc.page.height - 38;
 		doc.rect(0, fY, W, 38).fill("#F1F5F9");
 		doc
-			.fillColor("#1a56db")
+			.fillColor(brand.pdfPrimary)
 			.fontSize(9)
 			.font("Helvetica-Bold")
-			.text("FintekPro Research", 40, fY + 8);
+			.text(brand.footerLabel, 40, fY + 8);
 		doc
 			.fillColor("#94A3B8")
 			.fontSize(7)
 			.font("Helvetica-Oblique")
 			.text(
-				"For informational use only. Not investment advice. Consult your financial advisor.",
+				`SEBI FASP-AI v1.0 Decision Support Notice: Analytical output only, not investment advice. Consult a SEBI-registered advisor.${brand.customDisclaimer ? ` ${brand.customDisclaimer}` : ""}`,
 				40,
 				fY + 22,
 				{ width: PW },

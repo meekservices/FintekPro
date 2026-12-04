@@ -326,7 +326,15 @@ export class BseBhavcopyService {
 				const updateCases = batch.map((r) => {
 					const change = r.close - r.prevClose;
 					const changePct = r.prevClose > 0 ? (change / r.prevClose) * 100 : 0;
+					const cleanSym =
+						r.scripName
+							.replace(/[^A-Za-z0-9&\-]/g, "")
+							.toUpperCase()
+							.slice(0, 20) || r.scripCode;
 					return sql`SELECT 
+						${cleanSym}::varchar AS symbol,
+						${r.scripName.trim() || cleanSym}::text AS company_name,
+						${r.scripGroup.toUpperCase()}::varchar AS scrip_group,
 						${r.scripCode}::varchar AS scrip_code,
 						${r.isin || null}::varchar AS isin_code,
 						${r.close.toFixed(2)}::numeric AS price,
@@ -351,6 +359,33 @@ export class BseBhavcopyService {
 					FROM batch_data bd
 					WHERE (bd.isin_code IS NOT NULL AND ls.isin = bd.isin_code)
 					   OR (ls.bse_code = bd.scrip_code)
+				`);
+
+				// Insert BSE-only equities not yet present in listed_stocks so they appear in Screener
+				await db.execute(sql`
+					WITH batch_data AS (${unionSql})
+					INSERT INTO listed_stocks (
+						symbol, company_name, isin, bse_code, nse_code, exchange,
+						current_price, previous_close, day_change, day_change_percent,
+						average_volume, country, currency, is_active, is_published,
+						data_source, last_updated, created_at
+					)
+					SELECT
+						bd.symbol, bd.company_name, bd.isin_code, bd.scrip_code, NULL, 'BSE',
+						bd.price, bd.prev_close, bd.day_change, bd.day_change_percent,
+						bd.vol, 'IN', 'INR', true, true,
+						'bse_bhavcopy', NOW(), NOW()
+					FROM batch_data bd
+					WHERE bd.symbol != ''
+					  AND bd.price > 0
+					  AND bd.scrip_group IN ('A', 'B', 'T', 'S', 'M', 'X', 'P')
+					  AND NOT EXISTS (
+						SELECT 1 FROM listed_stocks ex
+						WHERE UPPER(ex.symbol) = bd.symbol
+						   OR (bd.isin_code IS NOT NULL AND UPPER(ex.isin) = UPPER(bd.isin_code))
+						   OR ex.bse_code = bd.scrip_code
+					  )
+					ON CONFLICT DO NOTHING
 				`);
 
 				updatedCount += batch.length;
