@@ -80,6 +80,7 @@ if (showAuthUrl) {
   const scopes = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
   ].join(" ");
   const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   u.searchParams.set("client_id", clientId);
@@ -203,11 +204,16 @@ async function uploadVideoWithThumb(token, mp4Path, thumbPath, snippet, srtPath 
       );
       if (capInit.ok) {
         const capUrl = capInit.headers.get("location");
-        await fetch(capUrl, {
+        const capPut = await fetch(capUrl, {
           method: "PUT",
-          headers: { "Content-Type": "application/octet-stream" },
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
           body: fs.readFileSync(srtPath),
         });
+        if (!capPut.ok) {
+          console.warn(`Caption PUT warning for ${uploaded.id} (${capPut.status}): ${await capPut.text()}`);
+        }
+      } else {
+        console.warn(`Caption init warning for ${uploaded.id} (${capInit.status}): ${await capInit.text()}`);
       }
     } catch (e) {
       console.warn(`Caption upload warning for ${uploaded.id}: ${e.message}`);
@@ -254,6 +260,36 @@ function syncSubchaptersToAcademy(chapterIds) {
   return mapped;
 }
 
+/**
+ * Build valid YouTube Scrubber Chapters from manifest subchapters:
+ * - Always anchors the first chapter to 00:00
+ * - Deduplicates identical timestamps and merges gaps <10s so YouTube activates chapters
+ */
+function buildValidYouTubeChapters(subchapters) {
+  if (!Array.isArray(subchapters) || subchapters.length === 0) return [];
+  const groups = [];
+  for (const s of subchapters) {
+    const rawSec = Number.isFinite(s.startSec) ? s.startSec : 0;
+    const sec = groups.length === 0 ? 0 : rawSec;
+    const prev = groups[groups.length - 1];
+    if (prev && sec - prev.sec < 10) {
+      prev.items.push(s);
+    } else {
+      groups.push({ sec, items: [s] });
+    }
+  }
+  const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+  return groups.map((g) => {
+    const first = g.items[0];
+    const last = g.items[g.items.length - 1];
+    if (g.items.length === 1) {
+      return `${fmt(g.sec)} ${first.code} ${first.title} (${first.pageRange})`;
+    }
+    const summaryTitle = g.items.map((x) => x.title).join(" & ").slice(0, 78);
+    return `${fmt(g.sec)} ${first.code}–${last.code} ${summaryTitle}`;
+  });
+}
+
 async function main() {
   const token = await resolveAccessToken();
   const chManifest = JSON.parse(fs.readFileSync(CH_MANIFEST_PATH, "utf8"));
@@ -282,7 +318,8 @@ async function main() {
     const key = String(ch.chapterNumber);
     if (onlySet.size > 0 && !onlySet.has(key)) continue;
     const thumbFile = ch.chapterNumber === 0 ? "ch00_preamble.png" : `ch${String(ch.chapterNumber).padStart(2, "0")}.png`;
-    const thumbPath = path.join(CH_DIR, "thumbnails", thumbFile);
+    const customThumbPath = path.join(ROOT, "assets/youtube/thumbnails", thumbFile);
+    const thumbPath = fs.existsSync(customThumbPath) ? customThumbPath : path.join(CH_DIR, "thumbnails", thumbFile);
 
     if (applyThumbnailsOnly) {
       const existingId = chapterIds[key];
@@ -309,28 +346,39 @@ async function main() {
     const mp4Path = ov.mp4Path && fs.existsSync(ov.mp4Path) ? ov.mp4Path : path.join(CH_DIR, ch.fileName);
     const defaultSrt = path.join(CH_DIR, "captions", `${ch.chapterNumber === 0 ? "ch00_preamble" : `ch${String(ch.chapterNumber).padStart(2, "0")}`}.srt`);
     const srtPath = ov.srtPath && fs.existsSync(ov.srtPath) ? ov.srtPath : defaultSrt;
-    const chLabel = ch.chapterNumber === 0 ? "Preamble" : `Chapter ${ch.chapterNumber}`;
-    const title = `NISM Series V-D | ${chLabel}: ${ch.title} (Sept 2026)`.slice(0, 99);
+    const chLabel = ch.chapterNumber === 0 ? "Preamble" : `Ch ${ch.chapterNumber}`;
+    const cleanTitle = ch.title.replace(/^Preamble:\s*/i, "").trim();
+    const minLabel = Math.max(2, Math.round((ch.durationSec || 90) / 60));
+    const title = ch.chapterNumber === 0
+      ? `NISM Series V-D Exam Blueprint & Syllabus (MF-SIF Sept 2026 Quick Overview)`.slice(0, 99)
+      : `NISM Series V-D ${chLabel}: ${cleanTitle} (${minLabel}-Min Revision | 2026)`.slice(0, 99);
+    const validChapters = buildValidYouTubeChapters(ch.subchapters);
     const description = [
+      `Quick ${minLabel}-minute exam revision for NISM Series V-D (${chLabel}: ${cleanTitle}).`,
+      "",
       `Official NISM-Series-V-D: Mutual Fund – Specialized Investment Fund (MF-SIF) Distributors Certification`,
-      `Workbook Version: September 2026 (Effective Nov 26, 2026) | ${chLabel}: ${ch.title}`,
+      `Workbook Version: September 2026 (Effective Nov 26, 2026)`,
       "",
-      "Subchapter Chapters & Timestamps:",
-      ...ch.subchapters.map((s) => `${s.timestamp} ${s.code} ${s.title} (${s.pageRange})`),
+      "Chapters:",
+      ...validChapters,
       "",
-      `Interactive Mock Exams & LMS Progress: https://partner.fintekpro.com`,
-      `Channel: ${channelUrl}`,
+      ...(playlistId ? [`Full Course Playlist: https://www.youtube.com/playlist?list=${playlistId}`] : []),
+      `Interactive Mock Exams, Practice MCQs & LMS Progress: https://partner.fintekpro.com`,
+      `Subscribe to FintekPro Academy: https://www.youtube.com/@fintekpro`,
       "",
-      "© fintekpro.com — Educational material aligned with official NISM Sept 2026 Workbook. Mutual fund & securities investments are subject to market risks.",
+      "© FintekPro (fintekpro.com) — Educational material aligned with official NISM Sept 2026 Workbook. Mutual fund & securities investments are subject to market risks.",
+      "",
+      "#NISMSeriesVD #MFSIF #MutualFundDistributor",
     ].join("\n");
 
     const oldId = chapterIds[key];
     const ytId = await uploadVideoWithThumb(token, mp4Path, thumbPath, {
       title,
       description,
-      tags: ["NISM Series V-D", "MF-SIF", "FintekPro", "SEBI Certification", chLabel],
+      tags: ["NISM Series V-D", "MF-SIF", "Mutual Fund Distributor", "NISM Quick Revision", "NISM Sept 2026", "FintekPro", "FintekPro Academy", "SEBI Certification", chLabel, cleanTitle.slice(0, 40)],
       categoryId: "27",
       defaultLanguage: "en-IN",
+      defaultAudioLanguage: "en-IN",
     }, srtPath);
 
     if (!dryRun) {

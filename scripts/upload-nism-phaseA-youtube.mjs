@@ -83,8 +83,27 @@ async function uploadVideo(token, item) {
     body: JSON.stringify({
       snippet: {
         title: item.title.slice(0, 100),
-        description: `${item.title}\n\nFintekPro Institutional Academy — SEBI / NISM Certification Prep.\nEducational purposes only; securities investments are subject to market risks.`,
+        description: [
+          item.title,
+          "",
+          `Series: ${item.playlist}`,
+          "FintekPro Academy — SEBI & NISM Certification Quick Revision & Institutional Q&A.",
+          "",
+          "Interactive Mock Exams, Practice MCQs & LMS Progress: https://partner.fintekpro.com",
+          "Subscribe to FintekPro Academy: https://www.youtube.com/@fintekpro",
+          "",
+          "© FintekPro (fintekpro.com) — Educational purposes only; mutual fund and securities investments are subject to market risks.",
+          "",
+          item.courseId === "nism-va"
+            ? "#NISMSeriesVA #MutualFundDistributor #FintekPro"
+            : item.courseId === "nism-viii"
+              ? "#NISMSeriesVIII #EquityDerivatives #FintekPro"
+              : "#NISMSeriesIV #InterestRateDerivatives #FintekPro",
+        ].join("\n"),
+        tags: ["NISM", item.playlist, "SEBI Certification", "NISM Exam Prep", "FintekPro", "FintekPro Academy", `Chapter ${item.ch}`],
         categoryId: "27",
+        defaultLanguage: "en-IN",
+        defaultAudioLanguage: "en-IN",
       },
       status: { privacyStatus: "public", selfDeclaredMadeForKids: false },
     }),
@@ -107,7 +126,14 @@ async function uploadVideo(token, item) {
     });
     if (capRes.ok) {
       const capUrl = capRes.headers.get("location");
-      await fetch(capUrl, { method: "PUT", headers: { "Content-Type": "text/plain" }, body: fs.readFileSync(srtPath) });
+      const capPut = await fetch(capUrl, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain" },
+        body: fs.readFileSync(srtPath),
+      });
+      if (!capPut.ok) console.warn(`Caption PUT warning for ${uploaded.id} (${capPut.status}): ${await capPut.text()}`);
+    } else {
+      console.warn(`Caption init warning for ${uploaded.id} (${capRes.status}): ${await capRes.text()}`);
     }
   }
   return uploaded.id;
