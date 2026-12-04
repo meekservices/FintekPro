@@ -268,9 +268,15 @@ class AIStockRecommendationService {
 				.orderBy(sql`${listedStocks.marketCapValue} DESC NULLS LAST`)
 				.limit(100);
 
+			// 1. SEBI Surveillance, Penny Price Floor & Micro-Cap Guardrail
+			const SURVEILLANCE_SERIES = new Set(["BE", "BZ", "SM", "ST", "XT", "Z"]);
 			const allowMicroCap = marketCap.some((m) => m.toLowerCase().includes("micro"));
+			const restrictSmallCap = marketCap.some((m) => m.toLowerCase().includes("small"));
 			eligibleStocks = eligibleStocks.filter((s: any) => {
-				if (!s.currentPrice || Number.parseFloat(s.currentPrice) <= 0) return false;
+				const priceNum = Number.parseFloat(s.currentPrice || "0");
+				if (!Number.isFinite(priceNum) || priceNum < (restrictSmallCap || allowMicroCap ? 10 : 20)) return false;
+				const seriesFlag = String(s.series || "").trim().toUpperCase();
+				if (SURVEILLANCE_SERIES.has(seriesFlag)) return false;
 				if (!allowMicroCap && resolveMarketCapCategory(s) === "Micro Cap") return false;
 				return true;
 			});
@@ -291,6 +297,16 @@ class AIStockRecommendationService {
 				eligibleStocks = researchedPool;
 			}
 
+			// Active Macro Volatility Gate: avoid speculative intraday during RISK_OFF / contraction regimes
+			const preMacroCtx = centralMacroContextBus.getSynchronousSnapshot();
+			const isMacroStress =
+				preMacroCtx.macroRegime === "GLOBAL_RISK_OFF" ||
+				preMacroCtx.macroRegime === "LIQUIDITY_CONTRACTION" ||
+				preMacroCtx.macroRegime === "RISK_OFF";
+			if (isMacroStress && effectiveTimeHorizon === "intraday") {
+				effectiveTimeHorizon = "ultra_short_term";
+			}
+
 			if (eligibleStocks.length < 10) {
 				const defaultPool = await this.getDefaultStockPool();
 				eligibleStocks = [
@@ -300,12 +316,49 @@ class AIStockRecommendationService {
 			}
 
 			const stocksWithLiveData = await this.enhanceWithLiveData(eligibleStocks);
-			const scoredStocks = stocksWithLiveData.map((stock) =>
+			// Post-live quote Guardrail: exclude circuit-locked counters (>= 9.5%) & illiquid counters (< ₹50L turnover when volume known)
+			const liquidNonCircuitStocks = stocksWithLiveData.filter((s: any) => {
+				const dayChg = Math.abs(Number(s?.liveData?.dayChangePercent ?? 0));
+				if (dayChg >= 9.5) return false;
+				const vol = Number(s?.liveData?.volume ?? s?.averageVolume ?? 0);
+				const ltp = Number(s?.liveData?.currentPrice ?? s?.currentPrice ?? 0);
+				if (vol > 0 && ltp > 0 && vol * ltp < 5_000_000) return false;
+				return true;
+			});
+			const finalStockPool =
+				liquidNonCircuitStocks.length >= Math.min(maxResults, 5)
+					? liquidNonCircuitStocks
+					: stocksWithLiveData;
+
+			const scoredStocks = finalStockPool.map((stock) =>
 				this.scoreStock(stock, riskLevel),
 			);
 			scoredStocks.sort((a, b) => b.totalScore - a.totalScore);
 
-			const topStocks = scoredStocks.slice(0, maxResults * 2);
+			// Guardrail: Sector Diversification Cap when "All Sectors" mode is active (max 3 per sector for baskets >=5)
+			let topStocks: ScoredStock[] = [];
+			if (sectors.length === 0 && maxResults >= 5) {
+				const sectorCounts = new Map<string, number>();
+				const targetPoolSize = maxResults * 2;
+				for (const item of scoredStocks) {
+					const secKey = String(item.stock?.sector || "Other").trim();
+					const cnt = sectorCounts.get(secKey) || 0;
+					if (cnt < 3) {
+						topStocks.push(item);
+						sectorCounts.set(secKey, cnt + 1);
+					}
+					if (topStocks.length >= targetPoolSize) break;
+				}
+				if (topStocks.length < maxResults) {
+					const selectedSyms = new Set(topStocks.map((t) => t.stock.symbol));
+					for (const item of scoredStocks) {
+						if (!selectedSyms.has(item.stock.symbol)) topStocks.push(item);
+						if (topStocks.length >= targetPoolSize) break;
+					}
+				}
+			} else {
+				topStocks = scoredStocks.slice(0, maxResults * 2);
+			}
 
 			let recommendations: StockRecommendation[] = [];
 
@@ -409,7 +462,17 @@ class AIStockRecommendationService {
 					rec.fintekproRating = Math.min(rec.fintekproRating, 3);
 					if (!signalTypes.includes("hold")) continue;
 				} else {
-					// Recompute dynamic signal & rating after UICS verification
+					// Macro stress regime risk throttling: cap confidence & add caution factor
+					if (isMacroStress) {
+						rec.confidence = Math.min(rec.confidence, 82);
+						rec.riskFactors = Array.from(
+							new Set([
+								...(rec.riskFactors || []),
+								`Elevated macro volatility regime (${macroCtx.macroRegime}) — stagger entry & maintain strict SL`,
+							]),
+						).slice(0, 3);
+					}
+					// Recompute dynamic signal & rating after UICS + macro verification
 					const dyn = computeDynamicInstrumentSignal({
 						currentPrice: rec.currentPrice,
 						entryPrice: rec.entryPrice,
@@ -2009,6 +2072,16 @@ Provide analysis in JSON format:
 		// Ensure stopLoss is strictly below currentPrice and valid (at least 5% risk buffer)
 		if (stopLoss >= currentPrice || stopLoss <= 0) {
 			stopLoss = Math.round(currentPrice * 0.94 * 100) / 100; // safe 6% stop loss floor
+		}
+		// Risk-to-Reward Guardrail: enforce >= 1.50x R:R when signaling buy/strong_buy
+		if (targetPrice > currentPrice && stopLoss < currentPrice) {
+			const rewardPerShare = targetPrice - currentPrice;
+			const riskPerShare = currentPrice - stopLoss;
+			const rrRatio = riskPerShare > 0 ? rewardPerShare / riskPerShare : 0;
+			if (rrRatio < 1.5 && (signal === "buy" || signal === "strong_buy")) {
+				const maxRiskPct = Math.max(0.03, Math.min(0.1, rewardPerShare / currentPrice / 1.6));
+				stopLoss = Math.round(currentPrice * (1 - maxRiskPct) * 100) / 100;
+			}
 		}
 
 		const timeHorizonDays: Record<string, number> = {

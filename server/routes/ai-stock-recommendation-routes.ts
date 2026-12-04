@@ -10,6 +10,10 @@ import { eq, or } from "drizzle-orm";
 import { logger } from "../logger";
 import { FaspAIv2Service } from "../services/fasp-ai-v2-service";
 import { marketHolidayService } from "../services/market-holiday-service";
+import {
+	faspAiGuardrailService,
+	FaspAiGuardrailService,
+} from "../services/fasp-ai-guardrail-service";
 
 // Helper to check if Stocks category is enabled for recommendations
 async function isStocksCategoryEnabled(): Promise<boolean> {
@@ -197,6 +201,12 @@ export function registerAIStockRecommendationRoutes(app: Express): void {
 				}
 
 				const filters = filtersSchema.parse(req.body);
+				const sanitizedInput = faspAiGuardrailService.sanitizeInbound({
+					sectors: filters.sectors,
+					marketCap: filters.marketCap,
+					riskLevel: filters.riskLevel,
+					timeHorizon: filters.timeHorizon,
+				});
 				const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 				const todayIST = new Date(Date.now() + IST_OFFSET_MS)
 					.toISOString()
@@ -227,10 +237,24 @@ export function registerAIStockRecommendationRoutes(app: Express): void {
 					),
 				);
 
+				const audit = faspAiGuardrailService.auditOutbound(
+					`Generated ${recommendations.length} AI stock portfolio recommendations (${filters.riskLevel || "moderate"}, ${filters.timeHorizon || "medium_term"}).`,
+					{
+						userId: (req as any).user?.id || "advisor",
+						riskProfile: filters.riskLevel || "moderate",
+						investmentHorizon: filters.timeHorizon || "medium_term",
+						inputContext: sanitizedInput.sanitized,
+						factorsConsidered: ["Fundamentals", "Technicals", "UICS Consensus", "APRE §5.2 Weight Limits", "R:R >= 1.50x"],
+						modelVersion: "FASP-AI-v3.0",
+					},
+				);
+
 				res.json({
 					success: true,
 					count: recommendations.length,
 					generatedAt: new Date().toISOString(),
+					disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+					explainability: audit.explainability,
 					meta: {
 						timestamp: new Date().toISOString(),
 						version: "FASP-AI-v3.0",
@@ -277,6 +301,7 @@ export function registerAIStockRecommendationRoutes(app: Express): void {
 				res.json({
 					success: true,
 					count: recommendations.length,
+					disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
 					meta: {
 						timestamp: new Date().toISOString(),
 						version: "FASP-AI-v3.0",

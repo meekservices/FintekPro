@@ -46,6 +46,7 @@ import {
 import { faspGroundingService } from "./fasp-grounding-service";
 import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 import { FaspAiGuardrailService, faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import {
 	isPickExpiredAt,
 	isWithinHorizonPlusOneMonth,
@@ -742,6 +743,79 @@ export class PickOfTheDayService {
 							{ instrument: pick.instrumentName, upsidePct, liveRemainingUpsidePct, minUpside, category },
 						);
 						continue;
+					}
+
+					// ── Guardrail 4: Centralized Risk-to-Reward Floor (>= 1.50x) ─────────
+					const DIRECTIONAL_RR_CATEGORIES = new Set<PickCategory>([
+						"listed_stocks",
+						"global_stocks",
+						"etfs",
+						"commodities",
+						"derivatives",
+						"reits_invits",
+						"currency_derivatives",
+					]);
+					if (
+						DIRECTIONAL_RR_CATEGORIES.has(category) &&
+						targetP > 0 &&
+						stoplossP > 0 &&
+						recoP > 0
+					) {
+						const rewardPerUnit = isCreditStrategy ? recoP - targetP : targetP - recoP;
+						const riskPerUnit = isCreditStrategy ? stoplossP - recoP : recoP - stoplossP;
+						const rrRatio = riskPerUnit > 0 ? rewardPerUnit / riskPerUnit : 0;
+						if (rrRatio < 1.49) {
+							logger.warn(
+								`[PickOfTheDay] Guardrail 4 R:R VETO for ${pick.instrumentName}: R:R ${rrRatio.toFixed(2)}x < 1.50x minimum floor`,
+								{ instrument: pick.instrumentName, rrRatio, category },
+							);
+							continue;
+						}
+					}
+
+					// ── Guardrail 5: Extreme Volatility / VIX Black Swan Hard Gate ────────
+					if (isBlackSwan || isVixBreached) {
+						if (pick.timeHorizon === "intraday") {
+							logger.warn(
+								`[PickOfTheDay] Guardrail 5 VIX/Black-Swan VETO: Blocking intraday pick ${pick.instrumentName} (VIX=${liveVixValue.toFixed(1)})`,
+								{ instrument: pick.instrumentName, category, liveVixValue },
+							);
+							continue;
+						}
+						if (
+							(category === "derivatives" || category === "commodities") &&
+							!isCreditStrategy &&
+							(pick.confidenceScore ?? 0) < 75
+						) {
+							logger.warn(
+								`[PickOfTheDay] Guardrail 5 VIX/Black-Swan VETO: Blocking unhedged/sub-75 confidence ${category} pick ${pick.instrumentName}`,
+								{ instrument: pick.instrumentName, category, confidenceScore: pick.confidenceScore },
+							);
+							continue;
+						}
+					}
+
+					// ── Guardrail 6: Confidence Floor (>= 60) & Centralized UICS Quarantine Gate ──
+					if ((pick.confidenceScore ?? 0) < 60) {
+						logger.warn(
+							`[PickOfTheDay] Guardrail 6 Confidence VETO: ${pick.instrumentName} confidence ${pick.confidenceScore ?? 0}% < 60% floor`,
+							{ instrument: pick.instrumentName, category, confidenceScore: pick.confidenceScore },
+						);
+						continue;
+					}
+					if (pick.symbol) {
+						try {
+							const uicsBuyCheck = await unifiedInstrumentConsensusService.isBuyAllowed(pick.symbol);
+							if (!uicsBuyCheck.allowed) {
+								logger.warn(
+									`[PickOfTheDay] Guardrail 6 UICS Quarantine VETO: ${pick.symbol} blocked (${uicsBuyCheck.reason || "quarantined"})`,
+									{ instrument: pick.instrumentName, symbol: pick.symbol, category },
+								);
+								continue;
+							}
+						} catch {
+							// Fail-open only if UICS lookup itself throws transient DB error
+						}
 					}
 
 					// ── Add portfolio_signal metadata ─────────────────────────────────
