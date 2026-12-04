@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { db } from "../db";
-import { listedStocks, stockFinancialMetrics } from "@shared/schema";
+import { dailyPicks, listedStocks, stockFinancialMetrics } from "@shared/schema";
 import {
 	eq,
 	and,
@@ -14,6 +14,10 @@ import {
 	or,
 	isNotNull,
 } from "drizzle-orm";
+import {
+	computeDynamicInstrumentSignal,
+	type DynamicSignalType,
+} from "@shared/pick-signals";
 import { financialMetricsCalculator } from "./financial-metrics-calculator";
 import {
 	getEnrichedStockSnapshot,
@@ -49,10 +53,14 @@ export interface StockRecommendation {
 	targetPrice: number;
 	stopLoss: number;
 
-	signal: "strong_buy" | "buy" | "hold" | "sell" | "strong_sell";
+	signal: DynamicSignalType;
 	fintekproRating: number;
 	confidence: number;
 	riskScore: number;
+	dynamicAction?: string;
+	dynamicReason?: string;
+	engine_version?: string;
+	calculation_timestamp?: string;
 
 	expectedReturn: number;
 	timeHorizon: string;
@@ -235,6 +243,7 @@ class AIStockRecommendationService {
 		const cacheKey = JSON.stringify(effectiveFilters);
 		const cached = this.recommendationCache.get(cacheKey);
 		if (cached && Date.now() - cached.timestamp.getTime() < this.CACHE_TTL_MS) {
+			await this.refreshLiveQuotesAndDynamicSignals(cached.recommendations);
 			return cached.recommendations;
 		}
 
@@ -256,12 +265,31 @@ class AIStockRecommendationService {
 				.select()
 				.from(listedStocks)
 				.where(and(...conditions))
-				.orderBy(desc(listedStocks.marketCapValue))
+				.orderBy(sql`${listedStocks.marketCapValue} DESC NULLS LAST`)
 				.limit(100);
 
-			eligibleStocks = eligibleStocks.filter(
-				(s: any) => s.currentPrice && Number.parseFloat(s.currentPrice) > 0,
-			);
+			const allowMicroCap = marketCap.some((m) => m.toLowerCase().includes("micro"));
+			eligibleStocks = eligibleStocks.filter((s: any) => {
+				if (!s.currentPrice || Number.parseFloat(s.currentPrice) <= 0) return false;
+				if (!allowMicroCap && resolveMarketCapCategory(s) === "Micro Cap") return false;
+				return true;
+			});
+
+			// Prefer researched institutional candidates (known sector / fundamentals / >= 500 Cr cap) when available
+			const researchedPool = eligibleStocks.filter((s: any) => {
+				const symU = String(s.symbol || "").toUpperCase();
+				const hasSector = s.sector && s.sector !== "Unknown";
+				const hasMcap = Number(s.marketCapValue ?? 0) >= 500;
+				const hasFund =
+					s.peRatio != null ||
+					s.roe != null ||
+					s.roce != null ||
+					this.FUNDAMENTALS_CACHE[symU] !== undefined;
+				return (hasSector && hasFund) || hasMcap || this.FUNDAMENTALS_CACHE[symU] !== undefined;
+			});
+			if (researchedPool.length >= Math.min(maxResults, 5)) {
+				eligibleStocks = researchedPool;
+			}
 
 			if (eligibleStocks.length < 10) {
 				const defaultPool = await this.getDefaultStockPool();
@@ -316,58 +344,8 @@ class AIStockRecommendationService {
 				),
 			);
 
-			// Enrich recommendations with live licensed Upstox LTP tick data and Golden Pricing fallback
-			try {
-				const syms = recommendations.map((r) => r.symbol).filter(Boolean);
-				let quotesMap = new Map<string, any>();
-				if (upstoxMarketDataService.isReady()) {
-					const bRes = await upstoxMarketDataService.getBatchQuotes(syms, "NSE");
-					if (bRes.success && bRes.data) {
-						quotesMap = bRes.data;
-					}
-				}
-
-				const missingSymbols = syms.filter((s) => {
-					const q = quotesMap.get(s.toUpperCase());
-					return !q?.last_price || q.last_price <= 0;
-				});
-
-				if (missingSymbols.length > 0) {
-					const { batchGetAuthoritativePrices } = await import("./golden-pricing/GoldenPricingEngine");
-					const gpMap = await batchGetAuthoritativePrices(
-						missingSymbols.map((s) => ({ symbol: s, assetClass: "equity" as const, exchange: "NSE" }))
-					);
-					for (const [s, gp] of Object.entries(gpMap)) {
-						if (gp?.price && gp.price > 0) {
-							quotesMap.set(s.toUpperCase(), {
-								last_price: gp.price,
-								change: gp.change,
-								change_percent: gp.changePercent,
-							});
-						}
-					}
-				}
-
-				for (const rec of recommendations) {
-					const symUpper = rec.symbol?.toUpperCase();
-					const liveQ = symUpper ? quotesMap.get(symUpper) : null;
-					if (liveQ?.last_price && liveQ.last_price > 0) {
-						rec.currentPrice = liveQ.last_price;
-						if (rec.targetPrice && rec.targetPrice > 0) {
-							rec.expectedReturn = Math.round((((rec.targetPrice - liveQ.last_price) / liveQ.last_price) * 100) * 10) / 10;
-						}
-						// Write-back live price to listed_stocks
-						db.execute(sql`
-							UPDATE listed_stocks
-							SET current_price = ${String(liveQ.last_price)},
-							    last_updated = NOW()
-							WHERE UPPER(symbol) = ${symUpper}
-						`).catch(() => {});
-					}
-				}
-			} catch (err) {
-				logger.warn("[AI Recommendations] Live LTP enrich warning:", { error: String(err) });
-			}
+			// Enrich recommendations with live licensed Upstox LTP tick data and anchor genuine Reco Entry prices
+			await this.refreshLiveQuotesAndDynamicSignals(recommendations, true);
 
 			// Cross-Engine Institutional Sync: Canonical symbol normalization, UICS quarantine, AAGE & FASP guardrails
 			const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
@@ -409,8 +387,14 @@ class AIStockRecommendationService {
 					})
 					.catch(() => null);
 
-				if (evalRes && !evalRes.isBuyAllowed && (rec.signal === "buy" || rec.signal === "strong_buy")) {
+				if (
+					evalRes &&
+					(evalRes.allowedForBuy === false || evalRes.isBuyAllowed === false) &&
+					(rec.signal === "buy" || rec.signal === "strong_buy")
+				) {
 					rec.signal = "hold";
+					rec.fintekproRating = Math.min(rec.fintekproRating, 3);
+					rec.dynamicAction = "Hold · UICS Quarantine Review";
 					rec.reasoning = [
 						...(rec.reasoning || []),
 						`UICS Quarantine Downgrade: ${evalRes.quarantineReason || "Cross-desk divergence capped at HOLD"}`,
@@ -422,8 +406,30 @@ class AIStockRecommendationService {
 					rec.fintekproRating < 5
 				) {
 					rec.signal = "hold";
+					rec.fintekproRating = Math.min(rec.fintekproRating, 3);
 					if (!signalTypes.includes("hold")) continue;
+				} else {
+					// Recompute dynamic signal & rating after UICS verification
+					const dyn = computeDynamicInstrumentSignal({
+						currentPrice: rec.currentPrice,
+						entryPrice: rec.entryPrice,
+						targetPrice: rec.targetPrice,
+						stopLoss: rec.stopLoss,
+						confidence: rec.confidence,
+						baseSignal: rec.signal,
+						baseRating: rec.fintekproRating,
+						rsi: rec.technicals?.rsi,
+						category: "listed_stocks",
+					});
+					rec.signal = dyn.signal;
+					rec.fintekproRating = dyn.rating;
+					rec.dynamicAction = dyn.action;
+					rec.dynamicReason = dyn.reason;
 				}
+
+				const nowIso = new Date().toISOString();
+				rec.calculation_timestamp = nowIso;
+				rec.engine_version = "FASP-AI-v3.0";
 
 				if (Array.isArray(rec.reasoning) && rec.reasoning.length > 0) {
 					rec.reasoning = rec.reasoning.map((r) =>
@@ -1186,14 +1192,26 @@ class AIStockRecommendationService {
 				}
 
 				let livePrice = quote?.last_price && quote.last_price > 0 ? quote.last_price : stock.currentPrice;
+				const prevCloseQuote = Number(quote?.ohlc?.close ?? quote?.previousClose ?? stock.previousClose ?? 0);
+				const computedPrevFromChange =
+					quote?.last_price > 0 && typeof quote?.change === "number" && Math.abs(quote.change) > 0.001
+						? Number((quote.last_price - quote.change).toFixed(2))
+						: 0;
+				const baselineEntry =
+					prevCloseQuote > 0
+						? prevCloseQuote
+						: computedPrevFromChange > 0
+							? computedPrevFromChange
+							: Number.parseFloat(stock.currentPrice || "0") || Number(livePrice);
 
 				return {
 					...stock,
 					...enrichedBase,
+					baselineEntry,
 					enrichedSnapshot,
 					liveData: {
 						currentPrice: livePrice,
-						previousClose: quote?.ohlc?.close ?? quote?.previousClose,
+						previousClose: prevCloseQuote > 0 ? prevCloseQuote : computedPrevFromChange > 0 ? computedPrevFromChange : undefined,
 						dayChange: quote?.change,
 						dayChangePercent: quote?.change_percent ?? quote?.dayChangePercent,
 						weekHigh52: quote?.week_52_high ?? quote?.weekHigh52,
@@ -1226,14 +1244,20 @@ class AIStockRecommendationService {
 			| EnrichedStockSnapshot
 			| undefined;
 
-		const peRatio = Number.parseFloat(
-			live.peRatio || stock.peRatio || cachedFundamentals.peRatio || 25,
-		);
-		const roe = Number.parseFloat(stock.roe || cachedFundamentals.roe || 15);
-		const roce = Number.parseFloat(stock.roce || cachedFundamentals.roce || 12);
-		const pbRatio = Number.parseFloat(
-			live.pbRatio || stock.pbRatio || cachedFundamentals.pbRatio || 3,
-		);
+		const rawPe = live.peRatio ?? stock.peRatio ?? cachedFundamentals.peRatio;
+		const rawRoe = stock.roe ?? cachedFundamentals.roe;
+		const rawRoce = stock.roce ?? cachedFundamentals.roce;
+		const rawPb = live.pbRatio ?? stock.pbRatio ?? cachedFundamentals.pbRatio;
+
+		const hasPe = rawPe !== undefined && rawPe !== null && Number.isFinite(Number.parseFloat(rawPe));
+		const hasRoe = rawRoe !== undefined && rawRoe !== null && Number.isFinite(Number.parseFloat(rawRoe));
+		const hasRoce = rawRoce !== undefined && rawRoce !== null && Number.isFinite(Number.parseFloat(rawRoce));
+		const hasPb = rawPb !== undefined && rawPb !== null && Number.isFinite(Number.parseFloat(rawPb));
+
+		const peRatio = hasPe ? Number.parseFloat(rawPe) : 25;
+		const roe = hasRoe ? Number.parseFloat(rawRoe) : 12;
+		const roce = hasRoce ? Number.parseFloat(rawRoce) : 10;
+		const pbRatio = hasPb ? Number.parseFloat(rawPb) : 3.5;
 		const returns1Y = Number.parseFloat(
 			stock.returns1Y || cachedFundamentals.returns1Y || 0,
 		);
@@ -1252,15 +1276,18 @@ class AIStockRecommendationService {
 		);
 
 		let valuationScore = 0;
-		if (peRatio < 15) valuationScore = 100;
+		if (!hasPe) valuationScore = 45;
+		else if (peRatio < 15) valuationScore = 100;
 		else if (peRatio < 20) valuationScore = 80;
 		else if (peRatio < 30) valuationScore = 70;
 		else if (peRatio < 50) valuationScore = 50;
 		else valuationScore = 30;
 
-		if (pbRatio < 1.5) valuationScore += 20;
-		else if (pbRatio < 3) valuationScore += 15;
-		else if (pbRatio < 5) valuationScore += 5;
+		if (hasPb) {
+			if (pbRatio < 1.5) valuationScore += 20;
+			else if (pbRatio < 3) valuationScore += 15;
+			else if (pbRatio < 5) valuationScore += 5;
+		}
 
 		if (advancedMetrics.pegRatio !== undefined) {
 			if (advancedMetrics.pegRatio < 1) valuationScore += 15;
@@ -1281,16 +1308,24 @@ class AIStockRecommendationService {
 		}
 
 		let qualityScore = 0;
-		if (roe > 25) qualityScore = 100;
+		if (!hasRoe) qualityScore = 40;
+		else if (roe > 25) qualityScore = 100;
 		else if (roe > 18) qualityScore = 85;
 		else if (roe > 12) qualityScore = 70;
 		else if (roe > 8) qualityScore = 55;
 		else qualityScore = 40;
 
-		if (roce > 25) qualityScore += 25;
-		else if (roce > 18) qualityScore += 20;
-		else if (roce > 12) qualityScore += 15;
-		else if (roce > 8) qualityScore += 5;
+		if (hasRoce) {
+			if (roce > 25) qualityScore += 25;
+			else if (roce > 18) qualityScore += 20;
+			else if (roce > 12) qualityScore += 15;
+			else if (roce > 8) qualityScore += 5;
+		}
+		// Unverified fundamentals guardrail: prevent blank-ratio micro-caps from ranking above researched equities
+		if (!hasPe && !hasRoe) {
+			qualityScore = Math.max(20, qualityScore - 15);
+			valuationScore = Math.max(20, valuationScore - 10);
+		}
 
 		if (advancedMetrics.piotroskiFScore !== undefined) {
 			if (advancedMetrics.piotroskiFScore >= 8) qualityScore += 25;
@@ -1939,7 +1974,11 @@ Provide analysis in JSON format:
 
 		let targetPrice = Math.round(currentPrice * (1 + targetPricePercent / 100) * 100) / 100;
 		let stopLoss = Math.round(currentPrice * (1 - stopLossPercent / 100) * 100) / 100;
-		let entryPrice = currentPrice;
+		const baselineEntryNum = Number(stock.baselineEntry || live.previousClose || 0);
+		let entryPrice =
+			baselineEntryNum > 0 && Math.abs(baselineEntryNum - currentPrice) / currentPrice < 0.25
+				? Math.round(baselineEntryNum * 100) / 100
+				: currentPrice;
 
 		// ── CRITICAL GUARDRAIL: Pre-Publication Price & Target Reality Gate ──
 		// 1. If currentPrice >= targetPrice (or remaining upside is less than 5%), the target has ALREADY BEEN HIT!
@@ -2112,7 +2151,144 @@ Provide analysis in JSON format:
 			generatedAt: new Date(),
 			modelVersion: "FASP-AI-v3.0",
 			engineVersion: "FASP-AI-v3.0",
+			engine_version: "FASP-AI-v3.0",
+			calculation_timestamp: new Date().toISOString(),
 		};
+	}
+
+	/**
+	 * Refreshes live Upstox/GoldenPricing LTP and recomputes dynamic signal,
+	 * star rating, and expected return against preserved recommendation entry price.
+	 */
+	private async refreshLiveQuotesAndDynamicSignals(
+		recommendations: StockRecommendation[],
+		anchorFromActivePicks: boolean = false,
+	): Promise<void> {
+		if (!recommendations || recommendations.length === 0) return;
+		try {
+			const syms = recommendations.map((r) => r.symbol?.toUpperCase()).filter(Boolean) as string[];
+			if (syms.length === 0) return;
+
+			// Optionally anchor entryPrice from active daily_picks so live LTP delta tracks reco entry accurately
+			const activeEntryMap = new Map<string, number>();
+			if (anchorFromActivePicks) {
+				try {
+					const activeRows = await db
+						.select({
+							symbol: dailyPicks.symbol,
+							recoPrice: dailyPicks.recoPrice,
+						})
+						.from(dailyPicks)
+						.where(
+							and(
+								eq(dailyPicks.category, "listed_stocks"),
+								eq(dailyPicks.status, "live"),
+								inArray(dailyPicks.symbol, syms),
+							),
+						)
+						.orderBy(desc(dailyPicks.recoDate), desc(dailyPicks.id));
+					for (const row of activeRows) {
+						const symU = row.symbol?.toUpperCase();
+						const rp = Number.parseFloat(String(row.recoPrice ?? ""));
+						if (symU && rp > 0 && !activeEntryMap.has(symU)) {
+							activeEntryMap.set(symU, rp);
+						}
+					}
+				} catch { /* non-fatal if table query fails */ }
+			}
+
+			let quotesMap = new Map<string, any>();
+			if (upstoxMarketDataService.isReady()) {
+				const bRes = await upstoxMarketDataService.getBatchQuotes(syms, "NSE").catch(() => null);
+				if (bRes?.success && bRes.data) {
+					quotesMap = bRes.data;
+				}
+			}
+
+			const missingSymbols = syms.filter((s) => {
+				const q = quotesMap.get(s);
+				return !q?.last_price || q.last_price <= 0;
+			});
+			if (missingSymbols.length > 0) {
+				const { batchGetAuthoritativePrices } = await import("./golden-pricing/GoldenPricingEngine");
+				const gpMap = await batchGetAuthoritativePrices(
+					missingSymbols.map((s) => ({ symbol: s, assetClass: "equity" as const, exchange: "NSE" })),
+				);
+				for (const [s, gp] of Object.entries(gpMap)) {
+					if (gp?.price && gp.price > 0) {
+						quotesMap.set(s.toUpperCase(), {
+							last_price: gp.price,
+							change: gp.change,
+							change_percent: gp.changePercent,
+						});
+					}
+				}
+			}
+
+			const nowIso = new Date().toISOString();
+			for (const rec of recommendations) {
+				const symUpper = rec.symbol?.toUpperCase();
+				if (!symUpper) continue;
+
+				const anchored = activeEntryMap.get(symUpper);
+				if (anchored && anchored > 0) {
+					rec.entryPrice = anchored;
+				}
+
+				const liveQ = quotesMap.get(symUpper);
+				if (liveQ?.last_price && liveQ.last_price > 0) {
+					const prevClose = Number(liveQ?.ohlc?.close ?? liveQ?.previousClose ?? 0);
+					const inferredPrev =
+						typeof liveQ?.change === "number" && Math.abs(liveQ.change) > 0.001
+							? Number((liveQ.last_price - liveQ.change).toFixed(2))
+							: 0;
+					// If entryPrice still equals currentPrice and we have a session prevClose, anchor entryPrice to prevClose
+					if (
+						(!rec.entryPrice || Math.abs(rec.entryPrice - rec.currentPrice) < 0.01) &&
+						(prevClose > 0 || inferredPrev > 0)
+					) {
+						const ref = prevClose > 0 ? prevClose : inferredPrev;
+						if (Math.abs(ref - liveQ.last_price) / liveQ.last_price < 0.25) {
+							rec.entryPrice = ref;
+						}
+					}
+
+					rec.currentPrice = liveQ.last_price;
+					if (rec.targetPrice && rec.targetPrice > 0) {
+						rec.expectedReturn =
+							Math.round(((rec.targetPrice - liveQ.last_price) / liveQ.last_price) * 1000) / 10;
+					}
+					db.execute(sql`
+						UPDATE listed_stocks
+						SET current_price = ${String(liveQ.last_price)},
+						    last_updated = NOW()
+						WHERE UPPER(symbol) = ${symUpper}
+					`).catch(() => {});
+				}
+
+				const dyn = computeDynamicInstrumentSignal({
+					currentPrice: rec.currentPrice,
+					entryPrice: rec.entryPrice,
+					targetPrice: rec.targetPrice,
+					stopLoss: rec.stopLoss,
+					confidence: rec.confidence,
+					baseSignal: rec.signal,
+					baseRating: rec.fintekproRating,
+					rsi: rec.technicals?.rsi,
+					category: "listed_stocks",
+				});
+				rec.signal = dyn.signal;
+				rec.fintekproRating = dyn.rating;
+				rec.dynamicAction = dyn.action;
+				rec.dynamicReason = dyn.reason;
+				rec.calculation_timestamp = nowIso;
+				rec.engine_version = "FASP-AI-v3.0";
+			}
+		} catch (err) {
+			logger.warn("[AI Recommendations] Live LTP & signal refresh warning:", {
+				error: String(err),
+			});
+		}
 	}
 
 	private buildRuleBasedRecommendation(
@@ -2251,16 +2427,20 @@ Provide analysis in JSON format:
 			generatedAt: new Date(),
 			modelVersion: "FASP-AI-v3.0",
 			engineVersion: "FASP-AI-v3.0",
+			engine_version: "FASP-AI-v3.0",
+			calculation_timestamp: new Date().toISOString(),
 		};
 	});
 }
 
 	async getStockById(symbol: string): Promise<StockRecommendation | null> {
 		try {
+			const canonical = resolveCanonicalEquityIdentity({ symbol });
+			const symUpper = (canonical?.symbol || symbol).trim().toUpperCase();
 			const stocks = await db
 				.select()
 				.from(listedStocks)
-				.where(eq(listedStocks.symbol, symbol))
+				.where(sql`UPPER(${listedStocks.symbol}) = ${symUpper}`)
 				.limit(1);
 
 			if (stocks.length === 0) {
@@ -2275,6 +2455,7 @@ Provide analysis in JSON format:
 				"moderate",
 			);
 			await this.ensureCompleteRecommendationMetrics(rec);
+			await this.refreshLiveQuotesAndDynamicSignals([rec], true);
 			return rec;
 		} catch (error) {
 			logger.error("Error fetching stock:", error);

@@ -46,6 +46,10 @@ import {
 import { faspGroundingService } from "./fasp-grounding-service";
 import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 import { FaspAiGuardrailService, faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import {
+	isPickExpiredAt,
+	isWithinHorizonPlusOneMonth,
+} from "@shared/pick-signals";
 
 
 // --- Strategy Imports ---
@@ -92,19 +96,10 @@ export function isPickExpired(
 	timeHorizon?: string | null,
 	category?: string | null,
 ): boolean {
-	if (!expiryDateStr) return false;
-	const dateOnly = expiryDateStr.split("T")[0];
-	const isIntraday = timeHorizon === "intraday" || timeHorizon === "intra_day";
-	const isCdsIrd = category === "currency_derivatives";
-	const isDerivative = category === "derivatives";
-	const cutoff = isCdsIrd
-		? "T17:00:00+05:30"
-		: isIntraday || isDerivative
-			? "T15:30:00+05:30"
-			: "T23:59:59+05:30";
-	const expiryTs = new Date(`${dateOnly}${cutoff}`).getTime();
-	return Date.now() > expiryTs;
+	return isPickExpiredAt(expiryDateStr, timeHorizon, category);
 }
+
+const LIVE_PICKS_CACHE_KEY = "picks:live:v2";
 
 export const SCORER_VERSION = "3.1.0";
 export const SCORER_MIN_THRESHOLD = 45; // Minimum institutional grade (was 15; prevents low-score/weak picks)
@@ -1156,6 +1151,7 @@ export class PickOfTheDayService {
 				const cacheKey = `picks:daily:${today}`;
 				await redis.setEx(cacheKey, 86400, JSON.stringify(generated));
 				await redis.del("picks:live");
+				await redis.del(LIVE_PICKS_CACHE_KEY);
 				logger.info(`[PickOfTheDay] Pre-warmed Redis cache key: ${cacheKey}`);
 			}
 		} catch (cacheErr) {
@@ -1677,6 +1673,7 @@ export class PickOfTheDayService {
 					const redis = await this.getRedis();
 					if (redis) {
 						await redis.del("picks:live");
+						await redis.del(LIVE_PICKS_CACHE_KEY);
 						logger.info("[PickOfTheDay] Invalidated picks:live Redis cache after status updates", {
 							event: "PICKS_LIVE_CACHE_INVALIDATED", updated, latency_ms: 0, status: "success",
 						});
@@ -1812,6 +1809,7 @@ export class PickOfTheDayService {
 				const redis = await this.getRedis();
 				if (redis) {
 					await redis.del("picks:live");
+					await redis.del(LIVE_PICKS_CACHE_KEY);
 					await redis.del(`picks:daily:${today}`);
 				}
 			} catch { /* non-fatal */ }
@@ -1913,12 +1911,11 @@ export class PickOfTheDayService {
 	}
 
 	/**
-	 * Returns all live picks with Redis 4h cache.
-	 * Cache key: `picks:live` — refreshed every 4h or on new pick generation.
-	 * Falls back to DB if Redis is unavailable.
+	 * Returns all live and post-horizon retained picks (through recommended horizon + 1 month)
+	 * with Redis 4h cache. Cache key: `picks:live:v2` — refreshed every 4h or on pick updates.
 	 */
 	async getLivePicks(): Promise<DailyPickData[]> {
-		const cacheKey = "picks:live";
+		const cacheKey = LIVE_PICKS_CACHE_KEY;
 
 		// Cache read
 		try {
@@ -1935,27 +1932,45 @@ export class PickOfTheDayService {
 			}
 		} catch { /* cache miss is fine */ }
 
-		// DB read — Current Data Policy: status live and expiryDate not in past
+		// DB read — retain live + expired/closed picks within (recommended horizon + 1 calendar month)
 		const picks = await db
 			.select()
 			.from(dailyPicks)
 			.where(
 				and(
-					eq(dailyPicks.status, "live"),
-					gte(dailyPicks.expiryDate, sql`CURRENT_DATE`),
+					inArray(dailyPicks.status, ["live", "expired", "target_hit", "stoploss_hit"]),
+					sql`COALESCE(${dailyPicks.expiryDate}, ${dailyPicks.recoDate}) >= CURRENT_DATE - INTERVAL '35 days'`,
+					sql`${dailyPicks.recoDate} >= CURRENT_DATE - INTERVAL '14 months'`,
 				),
 			)
-			.orderBy(desc(dailyPicks.recoDate));
+			.orderBy(desc(dailyPicks.recoDate), desc(dailyPicks.id));
 
-		// Dedup guard: keep only the latest pick per (category, symbol || instrumentName).
-		// Protects the UI in case the DB accumulates duplicates between cleanup runs.
+		// Dedup guard: keep only the latest pick per (category, identifier).
 		const seen = new Map<string, (typeof picks)[0]>();
 		for (const pick of picks) {
-			const idKey = (pick.symbol || pick.instrumentName || String(pick.id ?? "")).trim().toLowerCase();
+			const idKey = (pick.category === "derivatives"
+				? (pick.instrumentId || pick.instrumentName || pick.symbol || String(pick.id ?? ""))
+				: (pick.symbol || pick.instrumentName || String(pick.id ?? ""))).trim().toLowerCase();
 			const key = `${pick.category}|||${idKey}`;
-			if (!seen.has(key)) seen.set(key, pick); // already DESC by recoDate
+			if (!seen.has(key)) seen.set(key, pick); // already DESC by recoDate, id
 		}
-		const result = Array.from(seen.values()).map((p) => this.transformPick(p));
+
+		const transformed = Array.from(seen.values())
+			.map((p) => this.transformPick(p))
+			.filter((p) => isWithinHorizonPlusOneMonth(p));
+
+		// Surface active live picks first, then target_hit / expired / stoploss_hit within retention window
+		const statusRank: Record<string, number> = {
+			live: 0,
+			target_hit: 1,
+			expired: 2,
+			stoploss_hit: 3,
+		};
+		const result = transformed.sort((a, b) => {
+			const sr = (statusRank[a.status] ?? 4) - (statusRank[b.status] ?? 4);
+			if (sr !== 0) return sr;
+			return String(b.recoDate).localeCompare(String(a.recoDate));
+		});
 
 		// Cache write (4h TTL)
 		try {
@@ -1976,6 +1991,7 @@ export class PickOfTheDayService {
 			const redis = await this.getRedis();
 			if (redis) {
 				await redis.del("picks:live");
+				await redis.del(LIVE_PICKS_CACHE_KEY);
 				const today = dateOverride ?? todayIST();
 				await redis.del(`picks:daily:${today}`);
 				logger.info("[PickOfTheDay] Explicitly invalidated picks cache", {

@@ -57,6 +57,13 @@ import { apiRequest, queryClient, getStoredSessionId } from "@/lib/queryClient";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { calculateIpoListingGain } from "@shared/calculations";
+import {
+	computeDynamicInstrumentSignal,
+	getPickVisibilityEndDate,
+	isPickExpiredAt,
+	isWithinHorizonPlusOneMonth,
+	type DynamicSignalType,
+} from "@shared/pick-signals";
 import { MarketChart } from "@/components/dashboard/market-chart";
 import { UpstoxCurrencyIrdPanel } from "@/components/dashboard/UpstoxCurrencyIrdPanel";
 import {
@@ -198,6 +205,14 @@ type DailyPick = {
 	priceRefreshInterval?: string;
 	lastPriceUpdate?: string;
 	dataFreshness?: "live" | "recent" | "delayed" | "stale" | "unknown";
+	dynamicSignal?: DynamicSignalType;
+	dynamicRating?: number;
+	dynamicAction?: string;
+	dynamicActionTone?: string;
+	dynamicReason?: string;
+	isExpired?: boolean;
+	visibilityUntil?: string | null;
+	isWithinRetention?: boolean;
 };
 
 type DataSourceInfo = {
@@ -275,7 +290,7 @@ type PickStats = {
 	byCategory: Record<string, CategoryStats>;
 };
 
-type SignalType = "strong_buy" | "buy" | "hold" | "sell" | "strong_sell";
+type SignalType = DynamicSignalType;
 
 type AIStockFundamentals = {
 	peRatio?: number;
@@ -339,6 +354,8 @@ type AIStockRecommendation = {
 	generatedAt: string;
 	modelVersion?: string;
 	engineVersion?: string;
+	dynamicAction?: string;
+	dynamicReason?: string;
 };
 
 import {
@@ -538,6 +555,76 @@ const horizonConfig: Record<string, HorizonEntry> = {
 		icon: "🎯",
 	},
 };
+
+function getSignalBadgeColor(signal: string): string {
+	switch (signal) {
+		case "strong_buy":
+			return "bg-emerald-600 text-white border-0 shadow-emerald-200 dark:shadow-emerald-900";
+		case "buy":
+			return "bg-green-500 text-white border-0";
+		case "book_profit":
+			return "bg-teal-600 text-white border-0";
+		case "hold":
+			return "bg-amber-400 text-amber-950 border-0";
+		case "exit_stoploss":
+			return "bg-rose-600 text-white border-0";
+		case "sell":
+			return "bg-red-500 text-white border-0";
+		case "strong_sell":
+			return "bg-red-700 text-white border-0";
+		default:
+			return "bg-muted text-foreground";
+	}
+}
+
+function getSignalBadgeText(signal: string): string {
+	switch (signal) {
+		case "strong_buy":
+			return "↑↑ Strong Buy";
+		case "buy":
+			return "↑ Buy";
+		case "book_profit":
+			return "✓ Book Profit";
+		case "hold":
+			return "↔ Hold";
+		case "exit_stoploss":
+			return "✕ Exit · SL Hit";
+		case "sell":
+			return "↓ Sell";
+		case "strong_sell":
+			return "↓↓ Strong Sell";
+		default:
+			return signal;
+	}
+}
+
+function computePickDynamicSignal(
+	pick: DailyPick,
+	overrideCurrentPrice?: number,
+	overrideStatus?: string,
+) {
+	const rec = Number(pick.recoPrice ?? 0);
+	const tgt = Number(pick.targetPrice ?? 0);
+	const isExpired =
+		overrideStatus === "expired" ||
+		pick.status === "expired" ||
+		Boolean(pick.isExpired) ||
+		isPickExpiredAt(pick.expiryDate, pick.timeHorizon, pick.category);
+	return computeDynamicInstrumentSignal({
+		currentPrice: overrideCurrentPrice ?? pick.currentPrice,
+		recoPrice: rec,
+		targetPrice: tgt,
+		stoplossPrice: pick.stoplossPrice,
+		status: overrideStatus ?? pick.status,
+		isExpired,
+		isCreditStrategy:
+			(pick.keyMetrics as any)?.isCreditStrategy === true ||
+			(pick.category === "derivatives" && tgt < rec && rec > 0),
+		confidenceScore: pick.confidenceScore,
+		rsi: (pick.keyMetrics as any)?.rsi,
+		category: pick.category,
+	});
+}
 
 /** Normalizes horizon string to standard canonical key */
 const normalizePickHorizon = (h?: string | null): string => {
@@ -2026,6 +2113,16 @@ export default function AgentPicksPage() {
 				headers: { "Content-Type": "application/json" },
 			});
 		},
+		onError: (err: any) => {
+			toast({
+				title: "AI Portfolio Generation Error",
+				description:
+					err?.userMessage ||
+					err?.message ||
+					"Unable to generate AI stock portfolio with the selected filters.",
+				variant: "destructive",
+			});
+		},
 	});
 
 	const handleGenerateAIStocks = () => {
@@ -3033,19 +3130,10 @@ export default function AgentPicksPage() {
 		return pick.market === marketFilter;
 	};
 
-	const isPickExpired = (p: DailyPick) => {
-		if (p.status === "expired") return true;
-		if (!p.expiryDate) return false;
-		const isIntraday = p.timeHorizon === "intraday" || p.timeHorizon === "intra_day";
-		const isDerivative = p.category === "derivatives";
-		const expiryIso = isIntraday || isDerivative
-			? `${p.expiryDate.split("T")[0]}T15:30:00+05:30`
-			: `${p.expiryDate.split("T")[0]}T23:59:59+05:30`;
-		return Date.now() > new Date(expiryIso).getTime();
-	};
+	const isPickVisible = (p: DailyPick) => isWithinHorizonPlusOneMonth(p);
 
 	const filteredTodayPicks = todayPicks.filter((p) => {
-		if (isPickExpired(p)) return false;
+		if (!isPickVisible(p)) return false;
 		if (todayCategoryFilter === "unlisted") {
 			// Strict: only genuinely OTC-unlisted picks — pre_ipo and ipo have their own tabs
 			if (p.category !== "unlisted" || isPreIpoPick(p) || isIpoPick(p)) return false;
@@ -3086,7 +3174,7 @@ export default function AgentPicksPage() {
 	});
 
 	const filteredLivePicks = livePicks.filter((p) => {
-		if (isPickExpired(p)) return false;
+		if (!isPickVisible(p)) return false;
 		if (liveCategoryFilter === "unlisted") {
 			// Strict: only genuinely OTC-unlisted picks — pre_ipo and ipo have their own tabs
 			if (p.category !== "unlisted" || isPreIpoPick(p) || isIpoPick(p)) return false;
@@ -3146,10 +3234,9 @@ export default function AgentPicksPage() {
 		return true;
 	});
 
-	// BUG FIX: counts must be computed from picks that PASS the expiry filter,
-	// otherwise expired derivatives show count=1 on the tab but 0 cards in the list.
-	const nonExpiredTodayPicks = todayPicks.filter((p) => !isPickExpired(p));
-	const nonExpiredLivePicks = livePicks.filter((p) => !isPickExpired(p));
+	// Counts must reflect all picks visible inside the horizon + 1 month retention window
+	const nonExpiredTodayPicks = todayPicks.filter((p) => isPickVisible(p));
+	const nonExpiredLivePicks = livePicks.filter((p) => isPickVisible(p));
 
 	const getCategoryCounts = (picks: DailyPick[], supplementPicks?: DailyPick[]) => {
 		// Include Portfolio with AI badge as a 1st-class product category (+1 makes total 18)
@@ -3230,39 +3317,8 @@ export default function AgentPicksPage() {
 		return `${Math.floor(hrs / 24)}d ago`;
 	};
 
-	const getSignalColor = (signal: string) => {
-		switch (signal) {
-			case "strong_buy":
-				return "bg-emerald-600 text-white border-0 shadow-emerald-200 dark:shadow-emerald-900";
-			case "buy":
-				return "bg-green-500 text-white border-0";
-			case "hold":
-				return "bg-amber-400 text-amber-950 border-0";
-			case "sell":
-				return "bg-red-500 text-white border-0";
-			case "strong_sell":
-				return "bg-red-700 text-white border-0";
-			default:
-				return "bg-muted text-foreground";
-		}
-	};
-
-	const getSignalText = (signal: string) => {
-		switch (signal) {
-			case "strong_buy":
-				return "↑↑ Strong Buy";
-			case "buy":
-				return "↑ Buy";
-			case "hold":
-				return "↔ Hold";
-			case "sell":
-				return "↓ Sell";
-			case "strong_sell":
-				return "↓↓ Strong Sell";
-			default:
-				return signal;
-		}
-	};
+	const getSignalColor = getSignalBadgeColor;
+	const getSignalText = getSignalBadgeText;
 
 	const renderStars = (rating: number) => (
 		<div className="flex items-center gap-0.5">
@@ -5149,7 +5205,23 @@ export default function AgentPicksPage() {
 													</SelectTrigger>
 													<SelectContent>
 														<SelectItem value="all">All Sectors</SelectItem>
-														{aiFiltersData?.sectors?.map((sector) => (
+														{(aiFiltersData?.sectors?.length
+															? aiFiltersData.sectors
+															: [
+																	"Banking",
+																	"IT",
+																	"FMCG",
+																	"Pharma",
+																	"Energy",
+																	"Automobile",
+																	"Infrastructure",
+																	"Telecom",
+																	"Metals",
+																	"Consumer",
+																	"Power",
+																	"Oil & Gas",
+																]
+														).map((sector) => (
 															<SelectItem key={sector} value={sector}>{sector}</SelectItem>
 														))}
 													</SelectContent>
@@ -5277,8 +5349,37 @@ export default function AgentPicksPage() {
 														</p>
 													</div>
 
-													{/* AI Strategy Actions: Save to Model Portfolio & View Mode Toggle */}
+													{/* AI Strategy Actions: Refresh Live Signals, Save to Model Portfolio & View Mode Toggle */}
 													<div className="flex items-center gap-2 self-start sm:self-end flex-wrap">
+														<Button
+															type="button"
+															variant="outline"
+															size="sm"
+															onClick={async () => {
+																try {
+																	setIsRefreshingPrices(true);
+																	await queryClient.fetchQuery({
+																		queryKey: ["/api/ai-stock-recommendations/quick"],
+																		queryFn: () =>
+																			apiRequest("/api/ai-stock-recommendations/quick?fresh=true"),
+																	});
+																	if (generateAIMutation.data) {
+																		handleGenerateAIStocks();
+																	}
+																	toast({
+																		title: "AI Signals Refreshed",
+																		description: "Updated Live LTP ticks, dynamic signals & star ratings.",
+																	});
+																} finally {
+																	setIsRefreshingPrices(false);
+																}
+															}}
+															disabled={isRefreshingPrices}
+															className="gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 h-8"
+														>
+															<RefreshCw className={`h-3.5 w-3.5 ${isRefreshingPrices ? "animate-spin" : ""}`} />
+															<span>Refresh Live Signals</span>
+														</Button>
 														<Button
 															type="button"
 															size="sm"
@@ -5473,6 +5574,19 @@ export default function AgentPicksPage() {
 															const weight = (guardedWeights[stock.id] ?? (100 / aiRecommendations.length)) / 100;
 															const allocatedAmount =
 																stockInvestmentAmount[0] * weight;
+															const dyn = computeDynamicInstrumentSignal({
+																currentPrice: stock.currentPrice,
+																entryPrice: stock.entryPrice,
+																targetPrice: stock.targetPrice,
+																stopLoss: stock.stopLoss,
+																confidence: stock.confidence,
+																baseSignal: stock.signal,
+																baseRating: stock.fintekproRating,
+																rsi: stock.technicals?.rsi,
+																category: "listed_stocks",
+															});
+															const effectiveSignal = dyn.signal;
+															const effectiveRating = dyn.rating;
 
 															return (
 																<Card
@@ -5498,17 +5612,20 @@ export default function AgentPicksPage() {
 																				<CardTitle className="text-xl flex items-center gap-2 group-hover:text-primary transition-colors">
 																					{stock.symbol}
 																					<Badge
-																						className={`${getSignalColor(stock.signal)} shadow-sm`}
+																						className={`${getSignalColor(effectiveSignal)} shadow-sm`}
 																					>
-																						{getSignalText(stock.signal)}
+																						{getSignalText(effectiveSignal)}
 																					</Badge>
 																				</CardTitle>
 																				<CardDescription className="line-clamp-1 mt-1 text-sm font-medium">
 																					{stock.companyName}
 																				</CardDescription>
+																				<p className="text-[11px] font-medium text-primary/90 mt-1">
+																					Action: {stock.dynamicAction || dyn.action}
+																				</p>
 																			</div>
 																			<div className="bg-background/80 backdrop-blur border px-2 py-1 rounded-md shadow-sm">
-																				{renderStars(stock.fintekproRating)}
+																				{renderStars(effectiveRating)}
 																			</div>
 																		</div>
 																	</CardHeader>
@@ -5745,12 +5862,30 @@ export default function AgentPicksPage() {
 										);
 									})()}
 
-										{selectedAIStock && (
+										{selectedAIStock && (() => {
+											const detailDyn = computeDynamicInstrumentSignal({
+												currentPrice: selectedAIStock.currentPrice,
+												entryPrice: selectedAIStock.entryPrice,
+												targetPrice: selectedAIStock.targetPrice,
+												stopLoss: selectedAIStock.stopLoss,
+												confidence: selectedAIStock.confidence,
+												baseSignal: selectedAIStock.signal,
+												baseRating: selectedAIStock.fintekproRating,
+												rsi: selectedAIStock.technicals?.rsi,
+												category: "listed_stocks",
+											});
+											return (
 											<Card>
 												<CardHeader>
-													<div className="flex items-center justify-between">
-														<CardTitle className="flex items-center gap-2">
-															{selectedAIStock.symbol} - Detailed Analysis
+													<div className="flex items-center justify-between gap-2 flex-wrap">
+														<CardTitle className="flex items-center gap-2 flex-wrap">
+															<span>{selectedAIStock.symbol} - Detailed Analysis</span>
+															<Badge className={`${getSignalColor(detailDyn.signal)} text-xs`}>
+																{getSignalText(detailDyn.signal)}
+															</Badge>
+															<div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted border text-xs font-medium">
+																{renderStars(detailDyn.rating)}
+															</div>
 														</CardTitle>
 														<Button
 															variant="ghost"
@@ -5760,8 +5895,11 @@ export default function AgentPicksPage() {
 															Close
 														</Button>
 													</div>
-													<CardDescription>
-														{selectedAIStock.companyName}
+													<CardDescription className="flex items-center justify-between gap-2 flex-wrap">
+														<span>{selectedAIStock.companyName}</span>
+														<span className="text-xs font-medium text-primary">
+															Recommended Action: {selectedAIStock.dynamicAction || detailDyn.action}
+														</span>
 													</CardDescription>
 												</CardHeader>
 												<CardContent>
@@ -5844,14 +5982,24 @@ export default function AgentPicksPage() {
 																</div>
 															</div>
 															<Separator />
-															<div className="grid grid-cols-4 gap-4 text-center">
+															<div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
 																<div>
 																	<p className="text-xs text-muted-foreground mb-1">
-																		Entry Price
+																		Reco Entry
 																	</p>
 																	<p className="font-semibold">
-																		{formatCurrencyINR(
+																		{formatExactStockPrice(
 																			selectedAIStock.entryPrice,
+																		)}
+																	</p>
+																</div>
+																<div>
+																	<p className="text-xs text-muted-foreground mb-1">
+																		Live LTP
+																	</p>
+																	<p className="font-semibold text-blue-600 dark:text-blue-400">
+																		{formatExactStockPrice(
+																			selectedAIStock.currentPrice ?? selectedAIStock.entryPrice,
 																		)}
 																	</p>
 																</div>
@@ -5860,7 +6008,7 @@ export default function AgentPicksPage() {
 																		Target Price
 																	</p>
 																	<p className="font-semibold text-green-600">
-																		{formatCurrencyINR(
+																		{formatExactStockPrice(
 																			selectedAIStock.targetPrice,
 																		)}
 																	</p>
@@ -5870,7 +6018,7 @@ export default function AgentPicksPage() {
 																		Stop Loss
 																	</p>
 																	<p className="font-semibold text-red-600">
-																		{formatCurrencyINR(
+																		{formatExactStockPrice(
 																			selectedAIStock.stopLoss,
 																		)}
 																	</p>
@@ -6185,7 +6333,8 @@ export default function AgentPicksPage() {
 													</Tabs>
 												</CardContent>
 											</Card>
-										)}
+											);
+										})()}
 
 										{!generateAIMutation.isPending &&
 											!quickAILoading &&
@@ -9138,6 +9287,14 @@ function PicksTable({
 				av = a.status;
 				bv = b.status;
 				break;
+			case "signal":
+				av = computePickDynamicSignal(a).signal;
+				bv = computePickDynamicSignal(b).signal;
+				break;
+			case "rating":
+				av = computePickDynamicSignal(a).rating;
+				bv = computePickDynamicSignal(b).rating;
+				break;
 			case "entry":
 				av = a.recoPrice;
 				bv = b.recoPrice;
@@ -9243,6 +9400,8 @@ function PicksTable({
 						</th>
 						<Th col="name" label="Instrument" />
 						<Th col="category" label="Type" />
+						<Th col="signal" label="Live Signal" />
+						<Th col="rating" label="Rating" />
 						<Th col="status" label="Status" />
 						<Th col="entry" label="Entry" right />
 						<Th col="ltp" label="Live LTP" right />
@@ -9259,14 +9418,20 @@ function PicksTable({
 				<tbody>
 					{sorted.map((pick, idx) => {
 						const isExpired =
-							pick.status === "live" &&
-							pick.expiryDate &&
-							new Date(pick.expiryDate) < new Date();
-						const effectiveStatus = isExpired ? "expired" : pick.status;
+							pick.status === "expired" ||
+							Boolean(pick.isExpired) ||
+							isPickExpiredAt(pick.expiryDate, pick.timeHorizon, pick.category);
+						const effectiveStatus = isExpired && pick.status === "live" ? "expired" : pick.status;
 						const status = statusConfig[effectiveStatus] || statusConfig.live;
+						const visibilityUntil =
+							pick.visibilityUntil ||
+							getPickVisibilityEndDate(pick.recoDate, pick.expiryDate, pick.timeHorizon);
 						const _tgt = safeNum(pick.targetPrice);
 						const _rec = safeNum(pick.recoPrice);
 						const _cur = safeNum(pick.currentPrice ?? pick.recoPrice);
+						const dyn = computePickDynamicSignal(pick, _cur, effectiveStatus);
+						const signalBadgeClass = getSignalBadgeColor(dyn.signal);
+						const signalText = getSignalBadgeText(dyn.signal);
 						const isCredit =
 							(pick.keyMetrics as any)?.isCreditStrategy === true ||
 							(pick.category === "derivatives" && _tgt < _rec && _rec > 0);
@@ -9452,15 +9617,45 @@ function PicksTable({
 										)}
 									</td>
 									<td className="px-3 py-2.5 whitespace-nowrap">
-										<span
-											className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
-												isTargetAchieved
-													? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/40"
-													: status.color
-											}`}
-										>
-											{isTargetAchieved ? "Target Hit" : status.label}
-										</span>
+										<div className="flex flex-col gap-0.5">
+											<span
+												className={`inline-flex items-center w-fit text-[10px] font-bold px-2 py-0.5 rounded-full ${signalBadgeClass}`}
+												title={dyn.reason}
+											>
+												{signalText}
+											</span>
+											<span className="text-[10px] text-muted-foreground max-w-[155px] truncate" title={dyn.action}>
+												{pick.dynamicAction || dyn.action}
+											</span>
+										</div>
+									</td>
+									<td className="px-3 py-2.5 whitespace-nowrap">
+										<div className="flex items-center gap-0.5" title={`Dynamic Rating: ${dyn.rating}/5`}>
+											{[1, 2, 3, 4, 5].map((star) => (
+												<Star
+													key={star}
+													className={`h-3.5 w-3.5 ${star <= dyn.rating ? "fill-yellow-400 text-yellow-400" : "text-muted-foreground/40"}`}
+												/>
+											))}
+										</div>
+									</td>
+									<td className="px-3 py-2.5 whitespace-nowrap">
+										<div className="flex flex-col gap-0.5">
+											<span
+												className={`inline-flex items-center w-fit gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
+													isTargetAchieved
+														? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/40"
+														: status.color
+												}`}
+											>
+												{isTargetAchieved ? "Target Hit" : status.label}
+											</span>
+											{isExpired && visibilityUntil && (
+												<span className="text-[9.5px] text-amber-600 dark:text-amber-400">
+													+1M till {new Date(visibilityUntil).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
+												</span>
+											)}
+										</div>
 									</td>
 									<td className="px-3 py-2.5 text-right font-mono text-xs whitespace-nowrap">
 										{formatPrice(pick.recoPrice, pick.category)}
@@ -9564,7 +9759,7 @@ function PicksTable({
 										key={`expand-${pick.id}`}
 										className="bg-gradient-to-r from-indigo-50/40 via-background to-purple-50/30 dark:from-indigo-950/25 dark:via-background dark:to-purple-950/20 border-b border-indigo-200 dark:border-indigo-900/50"
 									>
-										<td colSpan={14} className="p-3.5 space-y-3">
+										<td colSpan={16} className="p-3.5 space-y-3">
 											{/* Drawer Top Header & Strategy Metrics */}
 											<div className="flex items-center justify-between gap-3 flex-wrap border-b border-indigo-100 dark:border-indigo-900/40 pb-2.5">
 												<div className="flex items-center gap-2">
@@ -9923,8 +10118,28 @@ function AIPortfolioStrategyTable({
 				bv = Number(b.confidence ?? 0);
 				break;
 			case "rating":
-				av = Number(a.fintekproRating ?? 0);
-				bv = Number(b.fintekproRating ?? 0);
+				av = computeDynamicInstrumentSignal({
+					currentPrice: a.currentPrice,
+					entryPrice: a.entryPrice,
+					targetPrice: a.targetPrice,
+					stopLoss: a.stopLoss,
+					confidence: a.confidence,
+					baseSignal: a.signal,
+					baseRating: a.fintekproRating,
+					rsi: a.technicals?.rsi,
+					category: "listed_stocks",
+				}).rating;
+				bv = computeDynamicInstrumentSignal({
+					currentPrice: b.currentPrice,
+					entryPrice: b.entryPrice,
+					targetPrice: b.targetPrice,
+					stopLoss: b.stopLoss,
+					confidence: b.confidence,
+					baseSignal: b.signal,
+					baseRating: b.fintekproRating,
+					rsi: b.technicals?.rsi,
+					category: "listed_stocks",
+				}).rating;
 				break;
 			default:
 				av = weightA;
@@ -10038,8 +10253,21 @@ function AIPortfolioStrategyTable({
 
 							const diffPct =
 								entry > 0 && current > 0 ? ((current - entry) / entry) * 100 : 0;
-							const isTargetAchieved = target > 0 && current >= target;
-							const isStopLossHit = sl > 0 && current <= sl;
+							const dyn = computeDynamicInstrumentSignal({
+								currentPrice: current,
+								entryPrice: entry,
+								targetPrice: target,
+								stopLoss: sl,
+								confidence: conf,
+								baseSignal: stock.signal,
+								baseRating: stock.fintekproRating,
+								rsi: stock.technicals?.rsi,
+								category: "listed_stocks",
+							});
+							const effectiveSignal = dyn.signal;
+							const effectiveRating = dyn.rating;
+							const isTargetAchieved = dyn.isTargetAchieved;
+							const isStopLossHit = dyn.isStopLossHit;
 
 							return (
 								<tr
@@ -10089,17 +10317,23 @@ function AIPortfolioStrategyTable({
 
 									{/* Signal */}
 									<td className="px-3 py-3 text-center whitespace-nowrap">
-										<Badge
-											className={`${getSignalColor(stock.signal)} shadow-xs text-xs px-2 py-0.5`}
-										>
-											{getSignalText(stock.signal)}
-										</Badge>
+										<div className="flex flex-col items-center gap-0.5">
+											<Badge
+												className={`${getSignalColor(effectiveSignal)} shadow-xs text-xs px-2 py-0.5`}
+												title={stock.dynamicReason || dyn.reason}
+											>
+												{getSignalText(effectiveSignal)}
+											</Badge>
+											<span className="text-[10px] text-muted-foreground max-w-[130px] truncate" title={stock.dynamicAction || dyn.action}>
+												{stock.dynamicAction || dyn.action}
+											</span>
+										</div>
 									</td>
 
 									{/* Rating */}
 									<td className="px-3 py-3 whitespace-nowrap">
-										<div className="flex items-center">
-											{renderStars(stock.fintekproRating)}
+										<div className="flex items-center" title={`Dynamic Rating: ${effectiveRating}/5`}>
+											{renderStars(effectiveRating)}
 										</div>
 									</td>
 
@@ -10325,13 +10559,16 @@ function PickCard({
 	const derivLegs = isDeriv ? extractDerivativeLegs(pick) : [];
 	const Icon = categoryIcons[isPreIpo ? "pre_ipo" : pick.category] || TrendingUp;
 	const isExpiredByDate =
-		pick.status === "live" &&
-		pick.expiryDate &&
-		new Date(pick.expiryDate) < new Date();
-	const effectiveStatus = isExpiredByDate ? "expired" : pick.status;
+		Boolean(pick.isExpired) ||
+		isPickExpiredAt(pick.expiryDate, pick.timeHorizon, pick.category);
+	const effectiveStatus =
+		pick.status === "live" && isExpiredByDate ? "expired" : pick.status;
 	const status = statusConfig[effectiveStatus] || statusConfig.live;
 	const StatusIcon = status.icon;
 	const horizon = pick.timeHorizon ? horizonConfig[pick.timeHorizon] : null;
+	const visibilityUntil =
+		pick.visibilityUntil ||
+		getPickVisibilityEndDate(pick.recoDate, pick.expiryDate, pick.timeHorizon);
 
 	const _rec2 = safeNum(pick.recoPrice);
 	const _tgt2 = safeNum(pick.targetPrice);
@@ -10369,6 +10606,13 @@ function PickCard({
 		[pick],
 	);
 
+	const dynSignal = useMemo(
+		() => computePickDynamicSignal(pick, effectiveLtp2, effectiveStatus),
+		[pick, effectiveLtp2, effectiveStatus],
+	);
+	const dynSignalBadgeStyle = getSignalBadgeColor(dynSignal.signal);
+	const dynSignalBadgeText = getSignalBadgeText(dynSignal.signal);
+
 	if (compact) {
 		return (
 			<div className="flex items-center gap-4 p-3 rounded-lg border hover:bg-accent/50 transition-colors">
@@ -10381,6 +10625,17 @@ function PickCard({
 						<Badge variant="outline" className="text-[10px]">
 							{isPreIpo ? "Pre-IPO" : categoryLabels[pick.category]}
 						</Badge>
+						<Badge className={`text-[10px] px-1.5 py-0 ${dynSignalBadgeStyle}`}>
+							{dynSignalBadgeText}
+						</Badge>
+						<span className="inline-flex items-center gap-0.5" title={`Rating ${dynSignal.rating}/5`}>
+							{[1, 2, 3, 4, 5].map((star) => (
+								<Star
+									key={star}
+									className={`h-3 w-3 ${star <= dynSignal.rating ? "fill-yellow-400 text-yellow-400" : "text-muted-foreground/30"}`}
+								/>
+							))}
+						</span>
 						{pick.confidenceScore !== undefined && (
 							<TooltipProvider>
 								<Tooltip>
@@ -10872,7 +11127,28 @@ function PickCard({
 									)}
 								</div>
 							</div>
-							<div className="flex items-center gap-1.5 shrink-0 self-start">
+							<div className="flex items-center gap-1.5 shrink-0 self-start flex-wrap justify-end">
+								<TooltipProvider>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Badge className={`text-[10px] px-2 py-0.5 font-bold cursor-help ${dynSignalBadgeStyle}`}>
+												{dynSignalBadgeText}
+											</Badge>
+										</TooltipTrigger>
+										<TooltipContent className="text-xs max-w-[260px]">
+											<p className="font-semibold">{pick.dynamicAction || dynSignal.action}</p>
+											<p className="text-muted-foreground mt-0.5">{pick.dynamicReason || dynSignal.reason}</p>
+										</TooltipContent>
+									</Tooltip>
+								</TooltipProvider>
+								<div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20" title={`Dynamic Instrument Rating: ${dynSignal.rating}/5`}>
+									{[1, 2, 3, 4, 5].map((star) => (
+										<Star
+											key={star}
+											className={`h-3 w-3 ${star <= dynSignal.rating ? "fill-yellow-400 text-yellow-400" : "text-muted-foreground/30"}`}
+										/>
+									))}
+								</div>
 								{pick.confidenceScore !== undefined && (
 									<TooltipProvider>
 										<Tooltip>
@@ -10928,6 +11204,28 @@ function PickCard({
 						</div>
 
 						<div className="flex items-center gap-2 mt-2 flex-wrap">
+							<span
+								className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
+									dynSignal.actionTone === "strong_positive" || dynSignal.actionTone === "profit"
+										? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+										: dynSignal.actionTone === "positive"
+											? "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30"
+											: dynSignal.actionTone === "danger"
+												? "bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30"
+												: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+								}`}
+								title={pick.dynamicReason || dynSignal.reason}
+							>
+								Action: {pick.dynamicAction || dynSignal.action}
+							</span>
+							{(effectiveStatus === "expired" || isExpiredByDate) && visibilityUntil && (
+								<Badge
+									variant="outline"
+									className="text-[10px] border-amber-400/60 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+								>
+									Expired · Retained till {new Date(visibilityUntil).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit" })}
+								</Badge>
+							)}
 							{horizon && (
 								<Badge variant="outline" className={horizon.color}>
 									<Timer className="h-3 w-3 mr-1" />

@@ -16,6 +16,7 @@ import { formatPicksForRole } from "../services/advisory-output-formatter";
 import { marketHolidayService } from "../services/market-holiday-service";
 import { inProcessMarketSnapshotStore } from "../services/market-brief-engine";
 import { logger } from "../logger";
+import { isWithinHorizonPlusOneMonth } from "@shared/pick-signals";
 
 const watchlistAddSchema = z.object({
 	pickId: z.number(),
@@ -126,8 +127,11 @@ router.get("/today", async (req, res) => {
 			await enrichPicksWithDataSource(rawPicks);
 		// Fix K: apply confidence decay before sending to clients
 		let picks = applyConfidenceDecay(rawEnriched);
-		// Policy: Display Current Data Only — exclude expired picks from today's active view
-		picks = picks.filter((p) => p.status !== "expired");
+		// Retain picks (including expired picks) through recommended horizon + 1 calendar month unless caller opts out
+		const excludeExpired = req.query.includeExpired === "false";
+		picks = picks.filter((p) =>
+			excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
+		);
 
 		// ── Market Holiday Guard Rail: Intraday calls cannot be active on market holidays/weekends ──
 		picks = picks.map((p) => {
@@ -374,8 +378,11 @@ router.get("/live", async (req, res) => {
 
 		const { picks: allPicks, categoryLastUpdated } =
 			await enrichPicksWithDataSource(targetPicks);
-		// Exclude picks that were just auto-expired by enrichment (expiryDate passed)
-		const picks = allPicks.filter((p) => p.status !== "expired");
+		// Retain live & expired picks through (recommended time horizon + 1 month) for investor tracking & action
+		const excludeExpired = req.query.includeExpired === "false";
+		const picks = allPicks.filter((p) =>
+			excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
+		);
 
 		const maxUpdated = await pickOperationsService.getLastPickRefreshTimestamp(true);
 

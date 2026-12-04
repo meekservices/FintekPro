@@ -14,6 +14,12 @@ import { calculateSuggestedAllocation, isPickExpired } from "../pick-of-the-day-
 import { upstoxMarketDataService } from "../upstox-market-data-service";
 import { mapToBroadSector, BROAD_SECTORS } from "./stock-strategy";
 import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
+import {
+	computeDynamicInstrumentSignal,
+	getPickVisibilityEndDate,
+	isPickExpiredAt,
+	isWithinHorizonPlusOneMonth,
+} from "@shared/pick-signals";
 
 import { REGULATORY_DISCLAIMER } from "../../utils/compliance-utils";
 export { REGULATORY_DISCLAIMER };
@@ -1258,6 +1264,40 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 				pick.dataFreshness = "recent";
 			}
 		}
+
+		// Attach deterministic live dynamic signal, star rating, investor action & +1M retention metadata
+		const isExpiredNow =
+			pick.status === "expired" ||
+			isPickExpiredAt(pick.expiryDate, pick.timeHorizon, pick.category);
+		const isCredit =
+			(pick.keyMetrics as any)?.isCreditStrategy === true ||
+			(pick.category === "derivatives" &&
+				Number(pick.targetPrice) < reco &&
+				reco > 0);
+		const dyn = computeDynamicInstrumentSignal({
+			currentPrice: pick.currentPrice,
+			recoPrice: pick.recoPrice,
+			targetPrice: pick.targetPrice,
+			stoplossPrice: pick.stoplossPrice,
+			status: pick.status,
+			isExpired: isExpiredNow,
+			isCreditStrategy: isCredit,
+			confidenceScore: pick.confidenceScore,
+			rsi: (pick.keyMetrics as any)?.rsi,
+			category: pick.category,
+		});
+		pick.dynamicSignal = dyn.signal;
+		pick.dynamicRating = dyn.rating;
+		pick.dynamicAction = dyn.action;
+		pick.dynamicActionTone = dyn.actionTone;
+		pick.dynamicReason = dyn.reason;
+		pick.isExpired = isExpiredNow;
+		pick.visibilityUntil = getPickVisibilityEndDate(
+			pick.recoDate,
+			pick.expiryDate,
+			pick.timeHorizon,
+		);
+		pick.isWithinRetention = isWithinHorizonPlusOneMonth(pick);
 	}
 
 	return { picks, categoryLastUpdated };

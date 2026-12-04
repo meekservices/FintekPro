@@ -20,6 +20,7 @@ import {
 } from "drizzle-orm";
 import { liveMFDataService } from "./live-mf-data-service";
 import { FinancialMetricsCalculator, writeMetricsToHoldings } from "./financial-metrics-calculator";
+import { logger } from "../logger";
 
 import {
 	regulatoryInvestabilityService,
@@ -73,7 +74,7 @@ class AIMFRecommendationService {
 	private riskFreeRate = 6.5; // Current RBI repo rate as risk-free rate
 
 	constructor() {
-		console.log("✅ AI MF Recommendation Service initialized");
+		logger.info("✅ AI MF Recommendation Service initialized");
 	}
 
 	async getSmartRecommendations(
@@ -134,7 +135,7 @@ class AIMFRecommendationService {
 				})
 				.from(mutualFunds)
 				.where(and(...conditions))
-				.orderBy(desc(mutualFunds.crisilPercentile))
+				.orderBy(sql`${mutualFunds.crisilPercentile} DESC NULLS LAST`)
 				.limit(100);
 
 			if (includeGoldSilver) {
@@ -194,7 +195,7 @@ class AIMFRecommendationService {
 
 			return recommendations.slice(0, 10);
 		} catch (error) {
-			console.error("Error generating MF recommendations:", error);
+			logger.error("Error generating MF recommendations:", error instanceof Error ? error : new Error(String(error)));
 			return [];
 		}
 	}
@@ -271,7 +272,7 @@ class AIMFRecommendationService {
 		}
 
 		if (Math.abs(returns) > maxReturn) {
-			console.warn(
+			logger.warn(
 				`[AI-MF] Capping unrealistic return ${returns}% to 0 for ${category} fund`,
 			);
 			return 0;
@@ -339,16 +340,16 @@ class AIMFRecommendationService {
 				}
 			}
 
-			console.log(
+			logger.info(
 				`[AI-MF] Enhanced ${enhancedFunds.length}/${funds.length} funds. Live: ${liveCount}, DB-fallback: ${staleFallbackCount}.`,
 			);
-			console.log(
+			logger.info(
 				`[AI-MF] Excluded: ${regulatoryRestrictedCount} regulatory-restricted, ${purchaseBlockedCount} purchase-blocked.`,
 			);
 
 			return enhancedFunds;
 		} catch (error) {
-			console.error("[AI-MF] Error enhancing with live data, using DB NAV fallback:", error);
+			logger.error("[AI-MF] Error enhancing with live data, using DB NAV fallback:", error instanceof Error ? error : new Error(String(error)));
 			// On error return all funds with DB NAV — better than returning nothing
 			return funds.map((f) => ({ ...f, isLiveData: false, navStale: true }));
 		}
@@ -1292,7 +1293,7 @@ class AIMFRecommendationService {
 
 			return recommendations;
 		} catch (error) {
-			console.error("Error generating exit recommendations:", error);
+			logger.error("Error generating exit recommendations:", error instanceof Error ? error : new Error(String(error)));
 			return [];
 		}
 	}
@@ -1343,7 +1344,7 @@ class AIMFRecommendationService {
 
 			return diversified.map((fund) => this.buildRecommendation(fund));
 		} catch (error) {
-			console.error("Error getting commodity FOF recommendations:", error);
+			logger.error("Error getting commodity FOF recommendations:", error instanceof Error ? error : new Error(String(error)));
 			return [];
 		}
 	}
@@ -1361,7 +1362,7 @@ class AIMFRecommendationService {
 			}
 			return null;
 		} catch (error) {
-			console.error(`Error fetching NAV for ${schemeCode}:`, error);
+			logger.error(`Error fetching NAV for ${schemeCode}:`, error instanceof Error ? error : new Error(String(error)));
 			return null;
 		}
 	}
@@ -1572,7 +1573,7 @@ class AIMFRecommendationService {
 				aiSummary,
 			};
 		} catch (error) {
-			console.error("Error analyzing portfolio holdings:", error);
+			logger.error("Error analyzing portfolio holdings:", error instanceof Error ? error : new Error(String(error)));
 			return {
 				holdingsAnalysis: [],
 				exitCandidates: [],

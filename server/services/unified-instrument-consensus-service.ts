@@ -89,6 +89,7 @@ export interface ConsensusEvaluationResult {
 	driftSpread: number;
 	engineRatings: EngineSignalInput;
 	allowedForBuy: boolean;
+	isBuyAllowed: boolean;
 	rejectionReason?: string;
 	engineVersion: string;
 	calculationTimestamp: string;
@@ -392,6 +393,7 @@ export class UnifiedInstrumentConsensusService {
 			driftSpread,
 			engineRatings: signals,
 			allowedForBuy: !isQuarantined,
+			isBuyAllowed: !isQuarantined,
 			rejectionReason: quarantineReason ?? undefined,
 			engineVersion: CONSENSUS_ENGINE_VERSION,
 			calculationTimestamp,
