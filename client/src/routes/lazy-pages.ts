@@ -667,6 +667,7 @@ export const TaxDocumentVaultPage = lazyWithRetry(
 );
 export const TaxCADeskPage = lazyWithRetry(() => import("@/pages/tax-ca-desk"));
 export const TaxLawHubPage = lazyWithRetry(() => import("@/pages/tax-law-hub"));
+export const LegalLibraryPortal = lazyWithRetry(() => import("@/pages/legal-library-portal"));
 export const IntelligentTaxHub = lazyWithRetry(
 	() => import("@/pages/intelligent-tax-hub"),
 );

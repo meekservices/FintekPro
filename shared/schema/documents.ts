@@ -32,7 +32,9 @@ export const documentEntityTypeEnum = pgEnum("document_entity_type", [
   "lender",
   "client",
   "regulator",
-  "internal"
+  "internal",
+  "advocate",
+  "consultant"
 ]);
 
 export const agreementTypeEnum = pgEnum("agreement_type", [
@@ -44,6 +46,14 @@ export const agreementTypeEnum = pgEnum("agreement_type", [
   "client_agreement",
   "nda",
   "mou",
+  "work_order",
+  "statement_of_work",
+  "vendor_agreement",
+  "advocate_engagement",
+  "retainer_agreement",
+  "consultancy_agreement",
+  "sla",
+  "custom",
   "amendment",
   "addendum",
   "renewal",

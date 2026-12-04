@@ -1,11 +1,21 @@
 import { Suspense } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Redirect, Route, Switch, Link } from "wouter";
 import { LoadingState } from "@/components/LoadingState";
 import { PartnerLayout } from "@/components/layout/partner-layout";
 import { lazyWithRetry } from "@/lib/lazy-with-retry";
 import { AIChat } from "@/routes/lazy-pages";
+import { useAuth } from "@/hooks/useAuth";
+import { useSubdomain } from "@/hooks/useSubdomain";
+import { Button } from "@/components/ui/button";
+import { ShieldAlert } from "lucide-react";
 import AuthPage from "@/pages/auth-page";
 import NotFound from "@/pages/not-found";
+
+const CADashboard = lazyWithRetry(() => import("@/pages/ca-dashboard"));
+const TaxLawHubPage = lazyWithRetry(() => import("@/pages/tax-law-hub"));
+const LegalLibraryPortal = lazyWithRetry(
+	() => import("@/pages/legal-library-portal"),
+);
 
 const AgentPortal = lazyWithRetry(() => import("@/pages/agent-portal"));
 const AgentPayoutClaims = lazyWithRetry(
@@ -70,11 +80,108 @@ function PartnerShell({ children }: { children: React.ReactNode }) {
 	return <PartnerLayout>{children}</PartnerLayout>;
 }
 
+function getNormalizedPortalRoles(user: any): string[] {
+	const raw: string[] = Array.isArray(user?.roles)
+		? user.roles
+		: user?.role
+			? [user.role]
+			: [];
+	const set = new Set(raw);
+	if (set.has("chartered_accountant")) set.add("ca");
+	if (set.has("company_secretary")) set.add("cs");
+	if (set.has("super_admin")) set.add("superadmin");
+	return Array.from(set);
+}
+
+function CaPortalRoleGate({
+	allowed,
+	portalName,
+	children,
+}: {
+	allowed: string[];
+	portalName: string;
+	children: React.ReactNode;
+}) {
+	const { user } = useAuth();
+	const roles = getNormalizedPortalRoles(user);
+	const isAdmin = roles.includes("admin") || roles.includes("superadmin");
+	const hasRole = isAdmin || allowed.some((r) => roles.includes(r));
+
+	if (!hasRole) {
+		return (
+			<div className="container mx-auto max-w-lg py-16 px-4 text-center space-y-4">
+				<ShieldAlert className="w-14 h-14 text-amber-500 mx-auto" />
+				<h2 className="text-xl font-bold">Role-Restricted Portal</h2>
+				<p className="text-sm text-muted-foreground">
+					The <strong>{portalName}</strong> workspace is restricted to{" "}
+					{allowed.map((r) => r.toUpperCase()).join(" / ")} role accounts on ca.fintekpro.com.
+				</p>
+				<Button asChild>
+					<Link href="/">Return to Your Portal</Link>
+				</Button>
+			</div>
+		);
+	}
+
+	return <>{children}</>;
+}
+
+function CaPortalLanding() {
+	const { user, isLoading } = useAuth();
+	if (isLoading) return <PartnerLoading />;
+	if (!user) return <AuthPage />;
+
+	const roles = getNormalizedPortalRoles(user);
+	const isAdmin = roles.includes("admin") || roles.includes("superadmin");
+	const isAdvocate = roles.includes("advocate");
+	const isCa = roles.includes("ca");
+	const isCs = roles.includes("cs");
+
+	if (isAdvocate && !isCa && !isCs && !isAdmin) {
+		return (
+			<PartnerShell>
+				<Suspense fallback={<PartnerLoading />}>
+					<LegalLibraryPortal />
+				</Suspense>
+			</PartnerShell>
+		);
+	}
+
+	if (isCs && !isCa && !isAdvocate && !isAdmin) {
+		return (
+			<PartnerShell>
+				<Suspense fallback={<PartnerLoading />}>
+					<TaxLawHubPage />
+				</Suspense>
+			</PartnerShell>
+		);
+	}
+
+	if (isCa || isAdmin) {
+		return (
+			<PartnerShell>
+				<Suspense fallback={<PartnerLoading />}>
+					<CADashboard />
+				</Suspense>
+			</PartnerShell>
+		);
+	}
+
+	return (
+		<PartnerShell>
+			<div />
+		</PartnerShell>
+	);
+}
+
 export function PartnerRoutes() {
+	const { isCaPortal } = useSubdomain();
+
 	return (
 		<Switch>
 			<Route path="/auth" component={AuthPage} />
 			<Route path="/partner/auth" component={AuthPage} />
+			<Route path="/ca-registration" component={lazyWithRetry(() => import("@/pages/ca-registration"))} />
 			<Route path="/partner/register">
 				{() => (
 					<Suspense
@@ -91,11 +198,73 @@ export function PartnerRoutes() {
 			<Route path="/proposal/:shareToken" component={PublicProposalPage} />
 			<Route path="/advisory/proposal/:shareToken" component={PublicProposalPage} />
 			<Route path="/">
+				{() =>
+					isCaPortal ? (
+						<CaPortalLanding />
+					) : (
+						<PartnerShell>
+							<Suspense fallback={<PartnerLoading />}>
+								<DistributionPartnerPortal />
+							</Suspense>
+						</PartnerShell>
+					)
+				}
+			</Route>
+			<Route path="/ca">
 				{() => (
 					<PartnerShell>
-						<Suspense fallback={<PartnerLoading />}>
-							<DistributionPartnerPortal />
-						</Suspense>
+						<CaPortalRoleGate allowed={["ca"]} portalName="Chartered Accountant">
+							<Suspense fallback={<PartnerLoading />}>
+								<CADashboard />
+							</Suspense>
+						</CaPortalRoleGate>
+					</PartnerShell>
+				)}
+			</Route>
+			<Route path="/cs">
+				{() => (
+					<PartnerShell>
+						<CaPortalRoleGate allowed={["cs"]} portalName="Company Secretary">
+							<Suspense fallback={<PartnerLoading />}>
+								<TaxLawHubPage />
+							</Suspense>
+						</CaPortalRoleGate>
+					</PartnerShell>
+				)}
+			</Route>
+			<Route path="/advocate">
+				{() => (
+					<PartnerShell>
+						<CaPortalRoleGate allowed={["advocate"]} portalName="Advocate Legal Library">
+							<Suspense fallback={<PartnerLoading />}>
+								<LegalLibraryPortal />
+							</Suspense>
+						</CaPortalRoleGate>
+					</PartnerShell>
+				)}
+			</Route>
+			<Route path="/legal-library">
+				{() => (
+					<PartnerShell>
+						<CaPortalRoleGate
+							allowed={["advocate", "ca", "cs"]}
+							portalName="Institutional Legal Library"
+						>
+							<Suspense fallback={<PartnerLoading />}>
+								<LegalLibraryPortal />
+							</Suspense>
+						</CaPortalRoleGate>
+					</PartnerShell>
+				)}
+			</Route>
+			<Route path="/tax-law">
+				{() => (
+					<PartnerShell>
+						<CaPortalRoleGate allowed={["ca", "cs"]} portalName="CA & CS Tax Law Hub">
+							<Suspense fallback={<PartnerLoading />}>
+								<TaxLawHubPage />
+							</Suspense>
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
@@ -246,32 +415,40 @@ export function PartnerRoutes() {
 			<Route path="/ca-support">
 				{() => (
 					<PartnerShell>
-						<CASupportDashboard />
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Support">
+							<CASupportDashboard />
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
 			<Route path="/ca-support/:id">
 				{() => (
 					<PartnerShell>
-						<CASupportDetail />
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Support">
+							<CASupportDetail />
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
 			<Route path="/partner/ca-support">
 				{() => (
 					<PartnerShell>
-						<Suspense fallback={<PartnerLoading />}>
-							<CASupportDashboard />
-						</Suspense>
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Support">
+							<Suspense fallback={<PartnerLoading />}>
+								<CASupportDashboard />
+							</Suspense>
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
 			<Route path="/partner/ca-support/:id">
 				{() => (
 					<PartnerShell>
-						<Suspense fallback={<PartnerLoading />}>
-							<CASupportDetail />
-						</Suspense>
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Support">
+							<Suspense fallback={<PartnerLoading />}>
+								<CASupportDetail />
+							</Suspense>
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
@@ -314,27 +491,33 @@ export function PartnerRoutes() {
 			<Route path="/partner/ca-management">
 				{() => (
 					<PartnerShell>
-						<Suspense fallback={<PartnerLoading />}>
-							<PartnerCAManagement />
-						</Suspense>
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Management">
+							<Suspense fallback={<PartnerLoading />}>
+								<PartnerCAManagement />
+							</Suspense>
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
 			<Route path="/partner/ca-dashboard">
 				{() => (
 					<PartnerShell>
-						<Suspense fallback={<PartnerLoading />}>
-							<PartnerCAManagement />
-						</Suspense>
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Dashboard">
+							<Suspense fallback={<PartnerLoading />}>
+								<PartnerCAManagement />
+							</Suspense>
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>
 			<Route path="/partner/ca-clients">
 				{() => (
 					<PartnerShell>
-						<Suspense fallback={<PartnerLoading />}>
-							<PartnerCAManagement />
-						</Suspense>
+						<CaPortalRoleGate allowed={["ca"]} portalName="CA Clients">
+							<Suspense fallback={<PartnerLoading />}>
+								<PartnerCAManagement />
+							</Suspense>
+						</CaPortalRoleGate>
 					</PartnerShell>
 				)}
 			</Route>

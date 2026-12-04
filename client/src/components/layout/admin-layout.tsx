@@ -196,6 +196,44 @@ const navCategories: NavCategory[] = [
 		],
 	},
 	{
+		id: "portals",
+		title: "All Portals Access",
+		icon: Briefcase,
+		items: [
+			{
+				title: "Advocate Legal Library",
+				href: "/admin/legal-library",
+				icon: Scale,
+				description: "Legal library, citator, problem solver & pleading drafter",
+				badge: "BCI",
+			},
+			{
+				title: "CA Practice Portal",
+				href: "/admin/ca-portal",
+				icon: Briefcase,
+				description: "Chartered Accountant cases, audits & 15CB desk",
+			},
+			{
+				title: "CS & Tax Law Hub",
+				href: "/admin/tax-law",
+				icon: BookOpen,
+				description: "CS corporate governance, Rule 11UA & 3CD statutes",
+			},
+			{
+				title: "Partner Portal",
+				href: "/admin/partner-portal",
+				icon: Handshake,
+				description: "Distribution partner network & commissions",
+			},
+			{
+				title: "Agent Portal",
+				href: "/admin/agent-portal",
+				icon: Users,
+				description: "Field agent workspace & client execution",
+			},
+		],
+	},
+	{
 		id: "executive_desks",
 		title: "Executive Desks",
 		icon: Award,

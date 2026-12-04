@@ -208,6 +208,59 @@ export function requirePartnerPortal(
 export const requireAgentPortal = requirePartnerPortal;
 
 /**
+ * Middleware: Require CA Portal access scoped strictly to allowed professional roles (ca, cs, advocate).
+ * Admin and superadmin always retain oversight access.
+ */
+export function requireCaPortalRole(...allowedRoles: string[]) {
+	const allowedSet = new Set([
+		...allowedRoles,
+		"admin",
+		"superadmin",
+		"super_admin",
+	]);
+
+	return (req: Request, res: Response, next: NextFunction) => {
+		if (!req.user) {
+			return res.status(401).json({
+				success: false,
+				message: "Authentication required",
+				code: "AUTH_REQUIRED",
+			});
+		}
+
+		const rawRoles: string[] = Array.isArray((req.user as any).roles)
+			? (req.user as any).roles
+			: (req.user as any).role
+				? [(req.user as any).role]
+				: [];
+
+		// Normalize aliases
+		const normalized = new Set(rawRoles);
+		if (normalized.has("chartered_accountant")) normalized.add("ca");
+		if (normalized.has("company_secretary")) normalized.add("cs");
+
+		if (
+			process.env.NODE_ENV !== "production" &&
+			normalized.has("tester")
+		) {
+			return next();
+		}
+
+		const hasMatch = Array.from(normalized).some((r) => allowedSet.has(r));
+		if (!hasMatch) {
+			return res.status(403).json({
+				success: false,
+				message: `Access restricted to ${allowedRoles.join(", ").toUpperCase()} portal role(s)`,
+				code: "CA_PORTAL_ROLE_RESTRICTED",
+				required: allowedRoles,
+			});
+		}
+
+		next();
+	};
+}
+
+/**
  * Middleware: Require Superadmin role only
  */
 export function requireSuperadmin(

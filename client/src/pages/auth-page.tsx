@@ -2664,8 +2664,8 @@ export default function AuthPage() {
 											<div className="flex items-center gap-2 text-sky-900 dark:text-sky-200">
 												<GraduationCap className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
 												<div>
-													<span className="font-semibold block">Chartered Accountant Practice?</span>
-													<span className="text-[11px] text-muted-foreground">Register your firm for bulk ITR & capital gains engine</span>
+													<span className="font-semibold block">CA, CS &amp; Advocate Practice Portal</span>
+													<span className="text-[11px] text-muted-foreground">Role-isolated login for CAs, Company Secretaries &amp; Advocates</span>
 												</div>
 											</div>
 											<Button

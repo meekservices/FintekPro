@@ -63,6 +63,8 @@ import {
 	BarChart3,
 	RefreshCw,
 	GitCompare,
+	Sparkles,
+	Wand2,
 } from "lucide-react";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -102,9 +104,18 @@ const ENTITY_TYPES = [
 	"client",
 	"regulator",
 	"internal",
+	"advocate",
+	"consultant",
 ];
 const AGREEMENT_TYPES = [
+	"work_order",
+	"statement_of_work",
 	"service_agreement",
+	"vendor_agreement",
+	"advocate_engagement",
+	"retainer_agreement",
+	"consultancy_agreement",
+	"sla",
 	"partnership_agreement",
 	"agent_agreement",
 	"ca_engagement_letter",
@@ -112,6 +123,7 @@ const AGREEMENT_TYPES = [
 	"client_agreement",
 	"nda",
 	"mou",
+	"custom",
 	"amendment",
 	"addendum",
 	"renewal",
@@ -129,10 +141,20 @@ const createDocumentSchema = z.object({
 	entityName: z.string().optional(),
 	entityPan: z.string().optional(),
 	agreementType: z.enum(AGREEMENT_TYPES as [string, ...string[]]),
+	customAgreementTitle: z.string().optional(),
 	effectiveDate: z.string().optional(),
 	expiryDate: z.string().optional(),
 	content: z.string().optional(),
 	isLegacy: z.boolean().optional(),
+	purpose: z.string().optional(),
+	scopeOfWork: z.string().optional(),
+	deliverables: z.string().optional(),
+	commercialValue: z.string().optional(),
+	paymentTerms: z.string().optional(),
+	governingLaw: z.string().optional(),
+	jurisdiction: z.string().optional(),
+	specialClauses: z.string().optional(),
+	refinementInstructions: z.string().optional(),
 });
 
 type CreateDocumentFormData = z.infer<typeof createDocumentSchema>;
@@ -145,6 +167,12 @@ export default function AdminDLMPage() {
 	const [entityTypeFilter, setEntityTypeFilter] = useState<string>("all");
 	const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
 	const [selectedDocument, setSelectedDocument] = useState<any>(null);
+	const [draftInsights, setDraftInsights] = useState<{
+		missingInputsWarnings?: string[];
+		complianceChecklist?: string[];
+		disclaimer?: string;
+		fallbackUsed?: boolean;
+	} | null>(null);
 
 	const form = useForm<CreateDocumentFormData>({
 		resolver: zodResolver(createDocumentSchema),
@@ -152,8 +180,18 @@ export default function AdminDLMPage() {
 			title: "",
 			description: "",
 			entityType: "vendor",
-			agreementType: "service_agreement",
+			agreementType: "work_order",
+			customAgreementTitle: "",
 			isLegacy: false,
+			purpose: "",
+			scopeOfWork: "",
+			deliverables: "",
+			commercialValue: "",
+			paymentTerms: "Net 30 days from valid GST invoice, subject to applicable TDS",
+			governingLaw: "Laws of India",
+			jurisdiction: "Mumbai, Maharashtra",
+			specialClauses: "",
+			refinementInstructions: "",
 		},
 	});
 
@@ -185,15 +223,46 @@ export default function AdminDLMPage() {
 	// Create document mutation
 	const createDocumentMutation = useMutation({
 		mutationFn: async (data: CreateDocumentFormData) => {
+			const payload = {
+				title: data.title,
+				description: data.description,
+				entityType: data.entityType,
+				entityName: data.entityName,
+				entityPan: data.entityPan,
+				agreementType: data.agreementType,
+				effectiveDate: data.effectiveDate,
+				expiryDate: data.expiryDate,
+				content: data.content,
+				isLegacy: data.isLegacy,
+				metadata: {
+					customAgreementTitle: data.customAgreementTitle || undefined,
+					workOrderDetails:
+						data.purpose ||
+						data.scopeOfWork ||
+						data.deliverables ||
+						data.commercialValue
+							? {
+									purpose: data.purpose,
+									scopeOfWork: data.scopeOfWork,
+									deliverables: data.deliverables,
+									commercialValue: data.commercialValue,
+									paymentTerms: data.paymentTerms,
+									governingLaw: data.governingLaw,
+									jurisdiction: data.jurisdiction,
+								}
+							: undefined,
+				},
+			};
 			return apiRequest("/api/dlm/documents", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(data),
+				body: JSON.stringify(payload),
 			});
 		},
 		onSuccess: () => {
 			toast({ title: "Document created successfully" });
 			setIsCreateDialogOpen(false);
+			setDraftInsights(null);
 			form.reset();
 			queryClient.invalidateQueries({ queryKey: ["/api/dlm/documents"] });
 			queryClient.invalidateQueries({ queryKey: ["/api/dlm/stats"] });
@@ -201,6 +270,75 @@ export default function AdminDLMPage() {
 		onError: (error: any) => {
 			toast({
 				title: "Failed to create document",
+				description: error.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	// AI / Template Agreement & Work Order Draft mutation
+	const draftAgreementMutation = useMutation({
+		mutationFn: async (mode: "generate" | "refine") => {
+			const values = form.getValues();
+			const purposeText =
+				values.purpose?.trim() ||
+				values.description?.trim() ||
+				values.title?.trim();
+			if (!purposeText || purposeText.length < 3) {
+				throw new Error(
+					"Enter a Title, Description, or Assignment Purpose before drafting.",
+				);
+			}
+			return apiRequest("/api/dlm/draft-agreement", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					agreementType: values.agreementType,
+					customAgreementTitle: values.customAgreementTitle,
+					entityType: values.entityType,
+					entityName: values.entityName,
+					entityPan: values.entityPan,
+					purpose: purposeText,
+					scopeOfWork: values.scopeOfWork,
+					deliverables: values.deliverables,
+					commercialValue: values.commercialValue,
+					paymentTerms: values.paymentTerms,
+					effectiveDate: values.effectiveDate,
+					expiryDate: values.expiryDate,
+					governingLaw: values.governingLaw,
+					jurisdiction: values.jurisdiction,
+					specialClauses: values.specialClauses,
+					existingDraft:
+						mode === "refine" ? values.content : undefined,
+					refinementInstructions:
+						mode === "refine" ? values.refinementInstructions : undefined,
+				}),
+			});
+		},
+		onSuccess: (res: any) => {
+			const draft = res?.data;
+			if (!draft?.draftContent) return;
+			if (!form.getValues("title")?.trim() && draft.title) {
+				form.setValue("title", draft.title);
+			}
+			form.setValue("content", draft.draftContent);
+			setDraftInsights({
+				missingInputsWarnings: draft.missingInputsWarnings,
+				complianceChecklist: draft.complianceChecklist,
+				disclaimer: draft.disclaimer,
+				fallbackUsed: draft.fallbackUsed,
+			});
+			toast({
+				title: draft.fallbackUsed
+					? "Template draft generated"
+					: "AI draft generated",
+				description:
+					"Review and edit any bracketed placeholders before creating the document.",
+			});
+		},
+		onError: (error: any) => {
+			toast({
+				title: "Drafting failed",
 				description: error.message,
 				variant: "destructive",
 			});
@@ -279,14 +417,14 @@ export default function AdminDLMPage() {
 					<DialogTrigger asChild>
 						<Button data-testid="button-create-document">
 							<Plus className="w-4 h-4 mr-2" />
-							New Document
+							Draft / New Agreement
 						</Button>
 					</DialogTrigger>
-					<DialogContent className="max-w-2xl">
+					<DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
 						<DialogHeader>
-							<DialogTitle>Create New Document</DialogTitle>
+							<DialogTitle>Draft Agreement or Work Order</DialogTitle>
 							<DialogDescription>
-								Add a new agreement or document to the system
+								Create a custom agreement, work order, SOW, or engagement letter — draft manually or generate with AI
 							</DialogDescription>
 						</DialogHeader>
 						<Form {...form}>
@@ -303,7 +441,7 @@ export default function AdminDLMPage() {
 											<FormControl>
 												<Input
 													{...field}
-													placeholder="e.g., Partnership Agreement - ABC Ltd"
+													placeholder="e.g., Work Order - Cloud Migration / Retainer Agreement - Adv. Sharma"
 													data-testid="input-document-title"
 												/>
 											</FormControl>
@@ -321,7 +459,7 @@ export default function AdminDLMPage() {
 												<FormLabel>Entity Type</FormLabel>
 												<Select
 													onValueChange={field.onChange}
-													defaultValue={field.value}
+													value={field.value}
 												>
 													<FormControl>
 														<SelectTrigger data-testid="select-entity-type">
@@ -349,7 +487,7 @@ export default function AdminDLMPage() {
 												<FormLabel>Agreement Type</FormLabel>
 												<Select
 													onValueChange={field.onChange}
-													defaultValue={field.value}
+													value={field.value}
 												>
 													<FormControl>
 														<SelectTrigger data-testid="select-agreement-type">
@@ -376,17 +514,41 @@ export default function AdminDLMPage() {
 									/>
 								</div>
 
+								{(form.watch("agreementType") === "custom" ||
+									form.watch("agreementType") === "other" ||
+									form.watch("agreementType") === "work_order") && (
+									<FormField
+										control={form.control}
+										name="customAgreementTitle"
+										render={({ field }) => (
+											<FormItem>
+												<FormLabel>
+													Custom Agreement / Work Order Category Label
+												</FormLabel>
+												<FormControl>
+													<Input
+														{...field}
+														placeholder="e.g., IT Development Work Order, Legal Retainer, Software License & Escrow"
+														data-testid="input-custom-agreement-title"
+													/>
+												</FormControl>
+												<FormMessage />
+											</FormItem>
+										)}
+									/>
+								)}
+
 								<div className="grid grid-cols-2 gap-4">
 									<FormField
 										control={form.control}
 										name="entityName"
 										render={({ field }) => (
 											<FormItem>
-												<FormLabel>Entity Name</FormLabel>
+												<FormLabel>Counterparty / Assignee Name</FormLabel>
 												<FormControl>
 													<Input
 														{...field}
-														placeholder="e.g., ABC Investments Ltd"
+														placeholder="e.g., ABC Tech Services Pvt Ltd / Adv. Rao"
 														data-testid="input-entity-name"
 													/>
 												</FormControl>
@@ -400,7 +562,7 @@ export default function AdminDLMPage() {
 										name="entityPan"
 										render={({ field }) => (
 											<FormItem>
-												<FormLabel>Entity PAN</FormLabel>
+												<FormLabel>Counterparty PAN</FormLabel>
 												<FormControl>
 													<Input
 														{...field}
@@ -439,7 +601,7 @@ export default function AdminDLMPage() {
 										name="expiryDate"
 										render={({ field }) => (
 											<FormItem>
-												<FormLabel>Expiry Date</FormLabel>
+												<FormLabel>Expiry / Completion Date</FormLabel>
 												<FormControl>
 													<Input
 														type="date"
@@ -458,11 +620,12 @@ export default function AdminDLMPage() {
 									name="description"
 									render={({ field }) => (
 										<FormItem>
-											<FormLabel>Description</FormLabel>
+											<FormLabel>Summary / Description</FormLabel>
 											<FormControl>
 												<Textarea
 													{...field}
-													placeholder="Brief description of the document..."
+													rows={2}
+													placeholder="Brief summary of the agreement or work order..."
 													data-testid="input-description"
 												/>
 											</FormControl>
@@ -471,17 +634,204 @@ export default function AdminDLMPage() {
 									)}
 								/>
 
+								{/* AI / Work Order Drafting Studio */}
+								<div className="border rounded-lg p-4 space-y-3 bg-muted/30">
+									<div className="flex items-center justify-between gap-2 flex-wrap">
+										<div className="flex items-center gap-2">
+											<Sparkles className="w-4 h-4 text-primary" />
+											<span className="font-medium text-sm">
+												Work Order & Agreement Drafting Studio
+											</span>
+										</div>
+										<Button
+											type="button"
+											size="sm"
+											variant="secondary"
+											disabled={draftAgreementMutation.isPending}
+											onClick={() => draftAgreementMutation.mutate("generate")}
+											data-testid="button-ai-draft-agreement"
+										>
+											<Wand2 className="w-4 h-4 mr-2" />
+											{draftAgreementMutation.isPending
+												? "Drafting..."
+												: "Draft with AI"}
+										</Button>
+									</div>
+
+									<FormField
+										control={form.control}
+										name="purpose"
+										render={({ field }) => (
+											<FormItem>
+												<FormLabel className="text-xs">
+													Assignment Purpose / Brief
+												</FormLabel>
+												<FormControl>
+													<Textarea
+														{...field}
+														rows={2}
+														placeholder="Describe what FintekPro is assigning or contracting (e.g., Assign mobile app penetration testing work order with 2-week SLA and remediation re-test)..."
+														data-testid="input-draft-purpose"
+													/>
+												</FormControl>
+												<FormMessage />
+											</FormItem>
+										)}
+									/>
+
+									<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+										<FormField
+											control={form.control}
+											name="scopeOfWork"
+											render={({ field }) => (
+												<FormItem>
+													<FormLabel className="text-xs">
+														Scope of Work
+													</FormLabel>
+													<FormControl>
+														<Textarea
+															{...field}
+															rows={2}
+															placeholder="Key tasks, responsibilities, or legal representation scope..."
+															data-testid="input-draft-scope"
+														/>
+													</FormControl>
+												</FormItem>
+											)}
+										/>
+										<FormField
+											control={form.control}
+											name="deliverables"
+											render={({ field }) => (
+												<FormItem>
+													<FormLabel className="text-xs">
+														Deliverables & Milestones
+													</FormLabel>
+													<FormControl>
+														<Textarea
+															{...field}
+															rows={2}
+															placeholder="e.g., M1: Architecture sign-off (Week 1), M2: Final UAT handover (Week 4)..."
+															data-testid="input-draft-deliverables"
+														/>
+													</FormControl>
+												</FormItem>
+											)}
+										/>
+									</div>
+
+									<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+										<FormField
+											control={form.control}
+											name="commercialValue"
+											render={({ field }) => (
+												<FormItem>
+													<FormLabel className="text-xs">
+														Commercial Value / Fee Cap
+													</FormLabel>
+													<FormControl>
+														<Input
+															{...field}
+															placeholder="e.g., INR 4,50,000 + applicable GST"
+															data-testid="input-draft-commercial-value"
+														/>
+													</FormControl>
+												</FormItem>
+											)}
+										/>
+										<FormField
+											control={form.control}
+											name="paymentTerms"
+											render={({ field }) => (
+												<FormItem>
+													<FormLabel className="text-xs">
+														Payment Terms & TDS
+													</FormLabel>
+													<FormControl>
+														<Input
+															{...field}
+															placeholder="e.g., 40% advance, 60% on UAT sign-off, Net 30 days"
+															data-testid="input-draft-payment-terms"
+														/>
+													</FormControl>
+												</FormItem>
+											)}
+										/>
+									</div>
+
+									<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+										<FormField
+											control={form.control}
+											name="governingLaw"
+											render={({ field }) => (
+												<FormItem>
+													<FormLabel className="text-xs">
+														Governing Law
+													</FormLabel>
+													<FormControl>
+														<Input
+															{...field}
+															placeholder="Laws of India"
+															data-testid="input-draft-governing-law"
+														/>
+													</FormControl>
+												</FormItem>
+											)}
+										/>
+										<FormField
+											control={form.control}
+											name="jurisdiction"
+											render={({ field }) => (
+												<FormItem>
+													<FormLabel className="text-xs">
+														Jurisdiction / Arbitration Seat
+													</FormLabel>
+													<FormControl>
+														<Input
+															{...field}
+															placeholder="Mumbai, Maharashtra"
+															data-testid="input-draft-jurisdiction"
+														/>
+													</FormControl>
+												</FormItem>
+											)}
+										/>
+									</div>
+
+									<FormField
+										control={form.control}
+										name="specialClauses"
+										render={({ field }) => (
+											<FormItem>
+												<FormLabel className="text-xs">
+													Special / Custom Clauses (Optional)
+												</FormLabel>
+												<FormControl>
+													<Input
+														{...field}
+														placeholder="e.g., 100% IP transfer, Rs. 5,000/day SLA penalty, SEBI audit right..."
+														data-testid="input-draft-special-clauses"
+													/>
+												</FormControl>
+											</FormItem>
+										)}
+									/>
+								</div>
+
 								<FormField
 									control={form.control}
 									name="content"
 									render={({ field }) => (
 										<FormItem>
-											<FormLabel>Document Content (Optional)</FormLabel>
+											<FormLabel>
+												Agreement / Work Order Draft Content (Editable)
+											</FormLabel>
 											<FormControl>
 												<Textarea
 													{...field}
-													rows={5}
-													placeholder="Paste document content here for AI analysis..."
+													rows={12}
+													className="font-mono text-xs leading-relaxed"
+													placeholder="Click 'Draft with AI' above to generate a complete draft, or write/paste your own agreement text here..."
 													data-testid="input-content"
 												/>
 											</FormControl>
@@ -489,6 +839,78 @@ export default function AdminDLMPage() {
 										</FormItem>
 									)}
 								/>
+
+								{form.watch("content")?.trim() && (
+									<div className="flex gap-2 items-end">
+										<div className="flex-1">
+											<FormField
+												control={form.control}
+												name="refinementInstructions"
+												render={({ field }) => (
+													<FormItem>
+														<FormLabel className="text-xs">
+															Refine Current Draft with AI
+														</FormLabel>
+														<FormControl>
+															<Input
+																{...field}
+																placeholder="e.g., Cap liability at 1x contract value and add 30-day termination notice..."
+																data-testid="input-draft-refine"
+															/>
+														</FormControl>
+													</FormItem>
+												)}
+											/>
+										</div>
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											disabled={draftAgreementMutation.isPending}
+											onClick={() => draftAgreementMutation.mutate("refine")}
+											data-testid="button-ai-refine-agreement"
+										>
+											<RefreshCw className="w-4 h-4 mr-1" />
+											Refine Draft
+										</Button>
+									</div>
+								)}
+
+								{draftInsights && (
+									<div className="border rounded-md p-3 text-xs space-y-2 bg-amber-50/50 dark:bg-amber-950/20">
+										{draftInsights.missingInputsWarnings &&
+											draftInsights.missingInputsWarnings.length > 0 && (
+												<div>
+													<p className="font-semibold text-amber-800 dark:text-amber-300">
+														Items to verify / fill before signing:
+													</p>
+													<ul className="list-disc pl-4 text-muted-foreground">
+														{draftInsights.missingInputsWarnings.map((w, i) => (
+															<li key={i}>{w}</li>
+														))}
+													</ul>
+												</div>
+											)}
+										{draftInsights.complianceChecklist &&
+											draftInsights.complianceChecklist.length > 0 && (
+												<div>
+													<p className="font-semibold text-emerald-800 dark:text-emerald-300">
+														Drafted compliance coverage:
+													</p>
+													<ul className="list-disc pl-4 text-muted-foreground">
+														{draftInsights.complianceChecklist.map((c, i) => (
+															<li key={i}>{c}</li>
+														))}
+													</ul>
+												</div>
+											)}
+										{draftInsights.disclaimer && (
+											<p className="italic text-muted-foreground">
+												{draftInsights.disclaimer}
+											</p>
+										)}
+									</div>
+								)}
 
 								<DialogFooter>
 									<Button

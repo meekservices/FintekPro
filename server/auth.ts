@@ -164,15 +164,27 @@ function canAccessPortal(
 		userRoles.includes("master_agent") ||
 		userRoles.includes("sub_agent");
 	const isPartner = userRoles.includes("partner");
+	const isCaPortalProfessional =
+		userRoles.includes("ca") ||
+		userRoles.includes("chartered_accountant") ||
+		userRoles.includes("cs") ||
+		userRoles.includes("company_secretary") ||
+		userRoles.includes("advocate");
 
-	if (targetPortal === "admin") return isAdmin;
-	if (targetPortal === "agent") return isAgent || isAdmin;
-	if (targetPortal === "partner") return isPartner || isAgent || isAdmin;
+	// Admin / Superadmin can log into and access every portal
+	if (isAdmin) return true;
+	if (targetPortal === "admin") return false;
+	if (targetPortal === "ca") return isCaPortalProfessional;
+	if (targetPortal === "agent") return isAgent;
+	if (targetPortal === "partner") return isPartner || isAgent;
 	return true;
 }
 
 
 function portalDeniedMessage(targetPortal: string): string {
+	if (targetPortal === "ca") {
+		return "Access denied. Only registered Chartered Accountants (CA), Company Secretaries (CS), and Advocates may sign in at ca.fintekpro.com.";
+	}
 	return `You do not have permission to access the ${targetPortal} portal`;
 }
 

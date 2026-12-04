@@ -55,6 +55,7 @@ export type RegulatoryBody =
   | 'MCA'        // Ministry of Corporate Affairs
   | 'ICAI'       // Institute of Chartered Accountants of India
   | 'ICSI'       // Institute of Company Secretaries of India
+  | 'BCI'        // Bar Council of India
   | 'AMFI'       // Association of Mutual Funds in India
   | 'RBI';       // Reserve Bank of India
 
@@ -91,9 +92,10 @@ export type RoleId =
   | 'tech_frontend'
   | 'tech_devops'
   
-  // Licensed Practice Network (CA & CS Portal)
+  // Licensed Practice Network (CA, CS & Advocate Portal at ca.fintekpro.com)
   | 'ca'                  // Chartered Accountant (Tax Audit, Form 15CA/CB, Financials)
   | 'cs'                  // Company Secretary (MCA/ROC Filings, Secretarial Audit, KMP)
+  | 'advocate'            // Advocate / Legal Counsel (Litigation, Civil, Criminal, Corporate, Legal Library)
 
   // External Distribution Hierarchy
   | 'partner'             // Partner (Company/Individual with ARN)
@@ -121,7 +123,7 @@ export interface RoleDefinition {
   regulator?: RegulatoryBody;
   mandatoryCredential?: string; // Required statutory credential (e.g. NISM, DIN, COP)
   parentRoles: RoleId[];        // Direct parent roles in hierarchy
-  portal: 'admin' | 'partner' | 'agent' | 'client';  // Which portal this role accesses
+  portal: 'admin' | 'ca' | 'partner' | 'agent' | 'client';  // Which portal this role accesses
   level: number;                // Hierarchy level (0 = highest)
   permissions: string[];        // Base permissions for this role
   canManageRoles: RoleId[];     // Roles this role can manage/create
@@ -667,7 +669,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     regulator: 'ICSI',
     mandatoryCredential: 'ICSI Membership Number & Certificate of Practice (COP)',
     parentRoles: ['admin', 'master_agent'],
-    portal: 'partner',
+    portal: 'ca',
     level: 4,
     permissions: [
       'manage:own_clients',
@@ -677,6 +679,29 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       'view:own_commissions',
       'view:own_transactions',
       'create:leads',
+    ],
+    canManageRoles: [],
+    isInternal: false,
+    requiresCompliance: true,
+  },
+
+  advocate: {
+    id: 'advocate',
+    name: 'Advocate & Legal Counsel',
+    description: 'Enrolled Advocate for Civil, Criminal, Commercial, Arbitration, Constitutional & Regulatory problem-solving, precedent research & pleading drafting',
+    category: 'licensed_professional',
+    regulator: 'BCI',
+    mandatoryCredential: 'Bar Council Enrollment Number (Sanad) & COP',
+    parentRoles: ['admin', 'master_agent'],
+    portal: 'ca',
+    level: 4,
+    permissions: [
+      'access:legal_library',
+      'use:legal_problem_solver',
+      'manage:own_matters',
+      'draft:legal_pleadings',
+      'view:case_precedents',
+      'view:own_commissions',
     ],
     canManageRoles: [],
     isInternal: false,
@@ -986,7 +1011,7 @@ export function getManageableRoles(userRoles: RoleId[]): RoleId[] {
 /**
  * Get the portal a role should access
  */
-export function getPortalForRole(role: RoleId): 'admin' | 'partner' | 'agent' | 'client' {
+export function getPortalForRole(role: RoleId): 'admin' | 'ca' | 'partner' | 'agent' | 'client' {
   const portal = ROLE_DEFINITIONS[role]?.portal;
   if (portal === 'agent') return 'partner';
   return portal || 'client';
@@ -995,15 +1020,16 @@ export function getPortalForRole(role: RoleId): 'admin' | 'partner' | 'agent' | 
 /**
  * Get the highest priority portal for multiple roles
  */
-export function getPrimaryPortal(roles: RoleId[]): 'admin' | 'partner' | 'agent' | 'client' {
+export function getPrimaryPortal(roles: RoleId[]): 'admin' | 'ca' | 'partner' | 'agent' | 'client' {
   const portalPriority: Record<string, number> = {
     admin: 0,
+    ca: 1,
     partner: 1,
     agent: 1,
     client: 2,
   };
   
-  let primaryPortal: 'admin' | 'partner' | 'agent' | 'client' = 'client';
+  let primaryPortal: 'admin' | 'ca' | 'partner' | 'agent' | 'client' = 'client';
   let lowestPriority = Number.POSITIVE_INFINITY;
   
   for (const role of roles) {
@@ -1149,7 +1175,8 @@ export const STATUTORY_ROLES: RoleId[] = [
   'regulatory_auditor',
 ];
 
-export const PROFESSIONAL_ROLES: RoleId[] = ['ca', 'cs'];
+export const PROFESSIONAL_ROLES: RoleId[] = ['ca', 'cs', 'advocate'];
+export const CA_PORTAL_ROLES: RoleId[] = ['ca', 'cs', 'advocate'];
 
 export const MANAGEMENT_ROLES: RoleId[] = [
   'superadmin',

@@ -929,6 +929,7 @@ export function AgentLayout({ children }: AgentLayoutProps) {
 		actualUser?.roles?.includes("master_agent") ||
 		actualUser?.roles?.includes("admin") ||
 		actualUser?.roles?.includes("superadmin") ||
+		actualUser?.roles?.includes("super_admin") ||
 		actualUser?.roles?.includes("agent") ||
 		actualUser?.roles?.includes("sub_agent");
 
@@ -1267,7 +1268,7 @@ export function AgentLayout({ children }: AgentLayoutProps) {
 												<span className="text-sm">Client Portal</span>
 											</a>
 										</DropdownMenuItem>
-										{actualUser?.roles?.some((r: string) => r === "admin" || r === "super_admin") && (
+										{actualUser?.roles?.some((r: string) => r === "admin" || r === "superadmin" || r === "super_admin") && (
 											<DropdownMenuItem asChild>
 												<a
 													href="https://admin.fintekpro.com"

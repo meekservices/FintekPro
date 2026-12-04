@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { PortalLogo } from "@/components/portal/PortalLogo";
 import { FloatingChatWidget } from "@/components/FloatingChatWidget";
 import { Button } from "@/components/ui/button";
-import { getPortalQueryParams } from "@/hooks/useSubdomain";
+import { getPortalQueryParams, useSubdomain } from "@/hooks/useSubdomain";
 import {
 	Home,
 	Bell,
@@ -34,6 +34,11 @@ import {
 	Megaphone,
 	Building2,
 	Send,
+	Scale,
+	BookOpen,
+	Gavel,
+	Compass,
+	FileText,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
@@ -220,6 +225,7 @@ const partnerNavSections: NavSection[] = [
 
 export function PartnerLayout({ children }: PartnerLayoutProps) {
 	const { user, isLoading } = useAuth();
+	const { isCaPortal } = useSubdomain();
 	const [location] = useLocation();
 	const [sidebarOpen, setSidebarOpen] = useState(true);
 	const [expandedItems, setExpandedItems] = useState<string[]>([]);
@@ -250,18 +256,149 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 	});
 	const deskStatus = deskStatusData?.data;
 
-	const isCaOrCs =
+	const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
+	const isAdminRole =
+		roles.includes("admin") ||
+		roles.includes("superadmin") ||
+		roles.includes("super_admin");
+	const isAdvocateRole = roles.includes("advocate");
+	const isCaRole =
 		isCaQualified ||
-		user?.roles?.includes("ca") ||
-		user?.roles?.includes("cs") ||
-		user?.roles?.includes("partner") ||
-		user?.roles?.includes("admin") ||
-		user?.roles?.includes("superadmin");
+		roles.includes("ca") ||
+		roles.includes("chartered_accountant");
+	const isCsRole =
+		roles.includes("cs") ||
+		roles.includes("company_secretary");
+
+	const accountSection =
+		partnerNavSections.find((s) => s.id === "account") || partnerNavSections[partnerNavSections.length - 1];
+
+	const advocateNavSections: NavSection[] = [
+		{
+			id: "advocate-practice",
+			section: "Advocate Legal Portal",
+			items: [
+				{
+					title: "AI Problem Solver",
+					href: "/legal-library?view=problem-solver",
+					icon: Scale,
+					description: "Civil, Criminal, Commercial & Writ strategy solver",
+					badge: "BCI",
+				},
+				{
+					title: "Bare Acts & BNS/IPC Crosswalk",
+					href: "/legal-library?view=statutes",
+					icon: BookOpen,
+					description: "BNS/BNSS/BSA <-> IPC/CrPC/IEA, CPC, NI Act, IBC & SEBI",
+				},
+				{
+					title: "Precedents & Citator",
+					href: "/legal-library?view=precedents",
+					icon: Gavel,
+					description: "SC/HC digest with Good Law & Overruled status",
+				},
+				{
+					title: "Playbooks & Limitation",
+					href: "/legal-library?view=playbooks",
+					icon: Compass,
+					description: "Procedural playbooks & Limitation Act calculator",
+				},
+				{
+					title: "Pleading & Notice Drafter",
+					href: "/legal-library?view=drafter",
+					icon: FileText,
+					description: "Bail pleas, quashing, Sec 138 notices & plaints",
+				},
+				{
+					title: "My Matters & Hearing Diary",
+					href: "/legal-library?view=matters",
+					icon: Briefcase,
+					description: "Private advocate docket & hearing tracker",
+				},
+			],
+		},
+		accountSection,
+	];
+
+	const caRoleNavSections: NavSection[] = [
+		{
+			id: "ca-practice",
+			section: "CA Practice Portal",
+			items: [
+				{
+					title: "CA Practice Dashboard",
+					href: "/ca",
+					icon: Briefcase,
+					description: "Assigned ITR, 3CD tax audit & certification cases",
+				},
+				{
+					title: "Tax Law & 3CD Audit Hub",
+					href: "/tax-law",
+					icon: BookOpen,
+					description: "Income-tax Act, Form 3CD & Notice Advisor",
+				},
+				{
+					title: "Legal Reference Library",
+					href: "/legal-library?view=statutes",
+					icon: Scale,
+					description: "Bare Acts, Citator & Limitation reference",
+				},
+				{
+					title: "Professional Support",
+					href: "/ca-support",
+					icon: Headphones,
+					description: "Technical & tax support tickets",
+				},
+			],
+		},
+		accountSection,
+	];
+
+	const csRoleNavSections: NavSection[] = [
+		{
+			id: "cs-practice",
+			section: "CS Corporate Governance Portal",
+			items: [
+				{
+					title: "CS Corporate & ROC Desk",
+					href: "/cs",
+					icon: Building2,
+					description: "Companies Act, Rule 11UA FMV & SEBI/MCA modules",
+				},
+				{
+					title: "Legal Reference Library",
+					href: "/legal-library?view=statutes",
+					icon: Scale,
+					description: "Bare Acts, IBC, Arbitration & Citator reference",
+				},
+			],
+		},
+		accountSection,
+	];
+
+	const isCaOrCs = isCaRole || isCsRole || roles.includes("partner") || isAdminRole;
 
 	const caOnlySections = ["CA & CS Professional Services", "CA Services"];
-	const visibleNavSections = partnerNavSections.filter(
+	let visibleNavSections = partnerNavSections.filter(
 		(s) => !caOnlySections.includes(s.section) || isCaOrCs,
 	);
+
+	if (isCaPortal || (isAdvocateRole && !isAdminRole && !roles.includes("partner"))) {
+		if (isAdminRole) {
+			visibleNavSections = [
+				caRoleNavSections[0],
+				csRoleNavSections[0],
+				advocateNavSections[0],
+				accountSection,
+			];
+		} else if (isAdvocateRole && !isCaRole && !isCsRole) {
+			visibleNavSections = advocateNavSections;
+		} else if (isCsRole && !isCaRole && !isAdvocateRole) {
+			visibleNavSections = csRoleNavSections;
+		} else if (isCaRole) {
+			visibleNavSections = caRoleNavSections;
+		}
+	}
 
 	const toggleExpanded = (title: string) => {
 		setExpandedItems((prev) =>
@@ -306,15 +443,19 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 		);
 	}
 
-	const isPartner =
-		user.roles?.includes("partner") ||
-		user.roles?.includes("ca") ||
-		user.roles?.includes("cs") ||
-		user.roles?.includes("master_agent") ||
-		user.roles?.includes("sub_agent") ||
-		user.roles?.includes("admin") ||
-		user.roles?.includes("superadmin") ||
-		user.roles?.includes("agent");
+	const isCaPortalAuthorized =
+		isCaRole ||
+		isCsRole ||
+		isAdvocateRole ||
+		isAdminRole;
+
+	const isPartner = isCaPortal
+		? isCaPortalAuthorized
+		: isCaPortalAuthorized ||
+			user.roles?.includes("partner") ||
+			user.roles?.includes("master_agent") ||
+			user.roles?.includes("sub_agent") ||
+			user.roles?.includes("agent");
 
 	if (!isPartner) {
 		return (
@@ -325,7 +466,9 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 						Access Denied
 					</h1>
 					<p className="text-muted-foreground mb-2">
-						This portal is restricted to registered Chartered Accountants (CAs), Company Secretaries (CSs), and Professional Partners.
+						{isCaPortal
+							? "ca.fintekpro.com is restricted strictly to registered Chartered Accountants (CA), Company Secretaries (CS), and Advocates."
+							: "This portal is restricted to registered Chartered Accountants (CAs), Company Secretaries (CSs), Advocates, and Professional Partners."}
 					</p>
 					{user.email && (
 						<p className="text-sm text-muted-foreground mb-6">

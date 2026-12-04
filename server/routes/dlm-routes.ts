@@ -6,6 +6,7 @@ import { z } from "zod";
 import { DLMWorkflowService } from "../services/dlm-workflow-service";
 import { DLMAIComplianceService } from "../services/dlm-ai-compliance-service";
 import { requireRole } from "../middleware/roleMiddleware";
+import { logger } from "../logger";
 
 // Validation schemas
 const createDocumentSchema = z.object({
@@ -20,6 +21,8 @@ const createDocumentSchema = z.object({
 		"client",
 		"regulator",
 		"internal",
+		"advocate",
+		"consultant",
 	]),
 	entityId: z.string().optional(),
 	entityName: z.string().optional(),
@@ -33,6 +36,14 @@ const createDocumentSchema = z.object({
 		"client_agreement",
 		"nda",
 		"mou",
+		"work_order",
+		"statement_of_work",
+		"vendor_agreement",
+		"advocate_engagement",
+		"retainer_agreement",
+		"consultancy_agreement",
+		"sla",
+		"custom",
 		"amendment",
 		"addendum",
 		"renewal",
@@ -136,7 +147,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: documents, count: documents.length });
 			} catch (error: any) {
-				console.error("Error listing documents:", error);
+				logger.error("Error listing documents:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to list documents" });
@@ -163,7 +174,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: result });
 			} catch (error: any) {
-				console.error("Error fetching document:", error);
+				logger.error("Error fetching document:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to fetch document" });
@@ -187,7 +198,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.status(201).json({ success: true, data: document });
 			} catch (error: any) {
-				console.error("Error creating document:", error);
+				logger.error("Error creating document:", { error: error?.message || String(error) });
 				if (error.name === "ZodError") {
 					return res
 						.status(400)
@@ -261,7 +272,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: updated });
 			} catch (error: any) {
-				console.error("Error updating document:", error);
+				logger.error("Error updating document:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to update document" });
@@ -289,7 +300,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.status(201).json({ success: true, data: version });
 			} catch (error: any) {
-				console.error("Error creating version:", error);
+				logger.error("Error creating version:", { error: error?.message || String(error) });
 				if (error.name === "ZodError") {
 					return res
 						.status(400)
@@ -345,7 +356,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: version });
 			} catch (error: any) {
-				console.error("Error fetching version:", error);
+				logger.error("Error fetching version:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to fetch version" });
@@ -375,7 +386,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: result });
 			} catch (error: any) {
-				console.error("Error transitioning document:", error);
+				logger.error("Error transitioning document:", { error: error?.message || String(error) });
 				if (
 					error.message.includes("not allowed") ||
 					error.message.includes("Invalid")
@@ -416,7 +427,7 @@ export function registerDLMRoutes(app: Express) {
 					data: { currentStatus: document.status, allowedActions: actions },
 				});
 			} catch (error: any) {
-				console.error("Error getting allowed actions:", error);
+				logger.error("Error getting allowed actions:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to get allowed actions" });
@@ -438,7 +449,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: auditTrail });
 			} catch (error: any) {
-				console.error("Error fetching audit trail:", error);
+				logger.error("Error fetching audit trail:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to fetch audit trail" });
@@ -466,7 +477,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.status(201).json({ success: true, data: change });
 			} catch (error: any) {
-				console.error("Error creating tracked change:", error);
+				logger.error("Error creating tracked change:", { error: error?.message || String(error) });
 				if (error.name === "ZodError") {
 					return res
 						.status(400)
@@ -505,7 +516,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: changes });
 			} catch (error: any) {
-				console.error("Error fetching tracked changes:", error);
+				logger.error("Error fetching tracked changes:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to fetch tracked changes" });
@@ -537,7 +548,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: change });
 			} catch (error: any) {
-				console.error("Error resolving tracked change:", error);
+				logger.error("Error resolving tracked change:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to resolve tracked change" });
@@ -565,7 +576,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.status(201).json({ success: true, data: comment });
 			} catch (error: any) {
-				console.error("Error adding comment:", error);
+				logger.error("Error adding comment:", { error: error?.message || String(error) });
 				if (error.name === "ZodError") {
 					return res
 						.status(400)
@@ -598,7 +609,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: comments });
 			} catch (error: any) {
-				console.error("Error fetching comments:", error);
+				logger.error("Error fetching comments:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to fetch comments" });
@@ -633,7 +644,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: comment });
 			} catch (error: any) {
-				console.error("Error resolving comment:", error);
+				logger.error("Error resolving comment:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to resolve comment" });
@@ -715,7 +726,7 @@ export function registerDLMRoutes(app: Express) {
 				},
 			});
 		} catch (error: any) {
-			console.error("Error fetching DLM stats:", error);
+			logger.error("Error fetching DLM stats:", { error: error?.message || String(error) });
 			res.status(500).json({ success: false, error: "Failed to fetch stats" });
 		}
 	});
@@ -776,7 +787,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: result });
 			} catch (error: any) {
-				console.error("Error running AI compliance review:", error);
+				logger.error("Error running AI compliance review:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({
@@ -809,7 +820,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: review });
 			} catch (error: any) {
-				console.error("Error fetching AI review:", error);
+				logger.error("Error fetching AI review:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to fetch AI review" });
@@ -840,7 +851,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: review });
 			} catch (error: any) {
-				console.error("Error acknowledging AI review:", error);
+				logger.error("Error acknowledging AI review:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to acknowledge review" });
@@ -871,7 +882,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: comparison });
 			} catch (error: any) {
-				console.error("Error comparing versions:", error);
+				logger.error("Error comparing versions:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({ success: false, error: "Failed to compare versions" });
@@ -907,7 +918,7 @@ export function registerDLMRoutes(app: Express) {
 
 				res.json({ success: true, data: suggestion });
 			} catch (error: any) {
-				console.error("Error generating clause suggestion:", error);
+				logger.error("Error generating clause suggestion:", { error: error?.message || String(error) });
 				res
 					.status(500)
 					.json({
@@ -918,7 +929,82 @@ export function registerDLMRoutes(app: Express) {
 		},
 	);
 
-	console.log("DLM routes registered successfully");
+	// Draft or refine any custom agreement / work order via AI + deterministic fallback
+	const draftAgreementSchema = z.object({
+		agreementType: z.string().min(1),
+		customAgreementTitle: z.string().optional(),
+		entityType: z.string().min(1),
+		entityName: z.string().optional(),
+		entityPan: z.string().optional(),
+		purpose: z.string().min(3, "Purpose or assignment brief is required"),
+		scopeOfWork: z.string().optional(),
+		deliverables: z.string().optional(),
+		commercialValue: z.string().optional(),
+		paymentTerms: z.string().optional(),
+		effectiveDate: z.string().optional(),
+		expiryDate: z.string().optional(),
+		governingLaw: z.string().optional(),
+		jurisdiction: z.string().optional(),
+		specialClauses: z.string().optional(),
+		existingDraft: z.string().optional(),
+		refinementInstructions: z.string().optional(),
+	});
+
+	app.post(
+		"/api/dlm/draft-agreement",
+		requireAdmin,
+		async (req: any, res: Response) => {
+			const startTime = Date.now();
+			try {
+				const validated = draftAgreementSchema.parse(req.body);
+				const draft = await DLMAIComplianceService.draftAgreement(validated);
+
+				logger.info("DLM_AGREEMENT_DRAFTED", {
+					event: "DLM_AGREEMENT_DRAFTED",
+					user_id: req.user?.id || "system",
+					agreement_type: validated.agreementType,
+					entity_type: validated.entityType,
+					fallback_used: draft.fallbackUsed,
+					latency_ms: Date.now() - startTime,
+					status: "success",
+				});
+
+				res.json({
+					success: true,
+					data: draft,
+					meta: {
+						timestamp: draft.calculation_timestamp,
+						version: draft.engine_version,
+					},
+				});
+			} catch (error: any) {
+				if (error?.name === "ZodError") {
+					return res.status(400).json({
+						success: false,
+						error_code: "VALIDATION_ERROR",
+						message: "Invalid agreement drafting parameters",
+						retryable: false,
+						details: error.issues,
+					});
+				}
+				logger.error("DLM_AGREEMENT_DRAFT_FAILED", {
+					event: "DLM_AGREEMENT_DRAFT_FAILED",
+					user_id: req.user?.id || "system",
+					latency_ms: Date.now() - startTime,
+					status: "error",
+					message: error?.message,
+				});
+				res.status(500).json({
+					success: false,
+					error_code: "DLM_DRAFT_ERROR",
+					message: "Failed to draft agreement",
+					retryable: true,
+				});
+			}
+		},
+	);
+
+	logger.info("DLM routes registered successfully");
 }
 
 export default registerDLMRoutes;

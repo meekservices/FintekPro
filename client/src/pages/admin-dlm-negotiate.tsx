@@ -14,6 +14,16 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -33,6 +43,8 @@ import {
 	Eye,
 	History,
 	Bot,
+	Edit3,
+	Wand2,
 } from "lucide-react";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -270,7 +282,9 @@ function buildCommentTree(comments: Comment[]): CommentWithReplies[] {
 		new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
 
 	rootComments.sort(sortByDate);
-	rootComments.forEach((comment) => comment.replies.sort(sortByDate));
+	rootComments.forEach((comment) => {
+		comment.replies.sort(sortByDate);
+	});
 
 	return rootComments;
 }
@@ -364,6 +378,10 @@ export default function AdminDLMNegotiatePage() {
 	const [newComment, setNewComment] = useState("");
 	const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
 	const [showResolvedChanges, setShowResolvedChanges] = useState(false);
+	const [isEditVersionOpen, setIsEditVersionOpen] = useState(false);
+	const [draftContent, setDraftContent] = useState("");
+	const [changeSummary, setChangeSummary] = useState("");
+	const [refinePrompt, setRefinePrompt] = useState("");
 
 	// For now, default to admin role - in production this would come from auth context
 	const userRole: UserRole = "admin";
@@ -536,6 +554,79 @@ export default function AdminDLMNegotiatePage() {
 		},
 	});
 
+	// Create new version mutation
+	const createVersionMutation = useMutation({
+		mutationFn: async () => {
+			return apiRequest(`/api/dlm/documents/${documentId}/versions`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					content: draftContent,
+					contentType: "text",
+					changeSummary: changeSummary || "Admin draft revision",
+				}),
+			});
+		},
+		onSuccess: (res: any) => {
+			queryClient.invalidateQueries({
+				queryKey: ["/api/dlm/documents", documentId],
+			});
+			setIsEditVersionOpen(false);
+			setChangeSummary("");
+			setRefinePrompt("");
+			if (res?.data?.id) {
+				setSelectedVersion(res.data.id);
+			}
+			toast({
+				title: "New version saved",
+				description: "The updated agreement draft has been saved as a new version.",
+			});
+		},
+		onError: (err: any) => {
+			toast({
+				title: "Failed to save version",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	// AI refine existing draft mutation
+	const refineVersionMutation = useMutation({
+		mutationFn: async () => {
+			return apiRequest("/api/dlm/draft-agreement", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					agreementType: document?.agreementType || "custom",
+					customAgreementTitle: document?.metadata?.customAgreementTitle,
+					entityType: document?.entityType || "vendor",
+					entityName: document?.entityName,
+					entityPan: document?.entityPan,
+					purpose: refinePrompt || document?.title || "Refine agreement draft",
+					existingDraft: draftContent,
+					refinementInstructions: refinePrompt,
+				}),
+			});
+		},
+		onSuccess: (res: any) => {
+			if (res?.data?.draftContent) {
+				setDraftContent(res.data.draftContent);
+				toast({
+					title: "Draft refined",
+					description: "Review the updated text and save as a new version.",
+				});
+			}
+		},
+		onError: (err: any) => {
+			toast({
+				title: "AI refinement failed",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
 	const document = documentData?.data?.document;
 	const versions = documentData?.data?.versions || [];
 	const changes: TrackedChange[] = changesData?.data || [];
@@ -630,6 +721,19 @@ export default function AdminDLMNegotiatePage() {
 								{(document.status || "pending").charAt(0).toUpperCase() +
 									(document.status || "pending").slice(1)}
 							</Badge>
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => {
+									setDraftContent(currentVersion?.content || "");
+									setChangeSummary("");
+									setIsEditVersionOpen(true);
+								}}
+								data-testid="button-edit-draft-version"
+							>
+								<Edit3 className="h-4 w-4 mr-2" />
+								Edit / Draft New Version
+							</Button>
 							<Button
 								variant="outline"
 								size="sm"
@@ -1217,6 +1321,81 @@ export default function AdminDLMNegotiatePage() {
 					</div>
 				</div>
 			</div>
+
+			<Dialog open={isEditVersionOpen} onOpenChange={setIsEditVersionOpen}>
+				<DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+					<DialogHeader>
+						<DialogTitle>Edit &amp; Draft New Version</DialogTitle>
+						<DialogDescription>
+							Edit the agreement directly or ask AI to refine clauses, then save as a new immutable version.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-4">
+						<div className="flex gap-2 items-end">
+							<div className="flex-1 space-y-1">
+								<Label htmlFor="ai-refine-instruction" className="text-xs">
+									AI Refinement Instruction (Optional)
+								</Label>
+								<Input
+									id="ai-refine-instruction"
+									value={refinePrompt}
+									onChange={(e) => setRefinePrompt(e.target.value)}
+									placeholder="e.g., Add milestone penalty clause or convert to Work Order format..."
+									data-testid="input-version-ai-refine"
+								/>
+							</div>
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								disabled={!refinePrompt.trim() || refineVersionMutation.isPending}
+								onClick={() => refineVersionMutation.mutate()}
+								data-testid="button-version-ai-refine"
+							>
+								<Wand2 className="h-4 w-4 mr-1" />
+								{refineVersionMutation.isPending ? "Refining..." : "Refine with AI"}
+							</Button>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="version-draft-content">Agreement Content</Label>
+							<Textarea
+								id="version-draft-content"
+								rows={16}
+								className="font-mono text-xs leading-relaxed"
+								value={draftContent}
+								onChange={(e) => setDraftContent(e.target.value)}
+								placeholder="Enter or edit full agreement content..."
+								data-testid="textarea-version-content"
+							/>
+						</div>
+						<div className="space-y-1">
+							<Label htmlFor="version-change-summary">Change Summary</Label>
+							<Input
+								id="version-change-summary"
+								value={changeSummary}
+								onChange={(e) => setChangeSummary(e.target.value)}
+								placeholder="e.g., Added payment milestones and SLA penalty schedule"
+								data-testid="input-version-change-summary"
+							/>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => setIsEditVersionOpen(false)}
+						>
+							Cancel
+						</Button>
+						<Button
+							disabled={!draftContent.trim() || createVersionMutation.isPending}
+							onClick={() => createVersionMutation.mutate()}
+							data-testid="button-save-new-version"
+						>
+							{createVersionMutation.isPending ? "Saving..." : "Save New Version"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }

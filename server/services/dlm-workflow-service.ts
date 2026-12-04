@@ -72,7 +72,9 @@ export class DLMWorkflowService {
 			| "lender"
 			| "client"
 			| "regulator"
-			| "internal";
+			| "internal"
+			| "advocate"
+			| "consultant";
 		entityId?: string;
 		entityName?: string;
 		entityPan?: string;

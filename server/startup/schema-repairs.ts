@@ -28,6 +28,142 @@ export async function runStartupSchemaRepairs() {
 			console.warn("  ⚠️ [pg_trgm] pg_trgm extension note:", tErr?.message || tErr);
 		}
 
+		// ── Ensure DLM enum values for Work Orders, Custom Agreements & Advocates ──
+		const _dlmEntityEnumValues = ["advocate", "consultant"];
+		for (const val of _dlmEntityEnumValues) {
+			try {
+				await migPool.query(`ALTER TYPE document_entity_type ADD VALUE IF NOT EXISTS '${val}';`);
+			} catch { /* enum may not exist yet on fresh DB */ }
+		}
+		const _dlmAgreementEnumValues = [
+			"work_order",
+			"statement_of_work",
+			"vendor_agreement",
+			"advocate_engagement",
+			"retainer_agreement",
+			"consultancy_agreement",
+			"sla",
+			"custom",
+		];
+		for (const val of _dlmAgreementEnumValues) {
+			try {
+				await migPool.query(`ALTER TYPE agreement_type ADD VALUE IF NOT EXISTS '${val}';`);
+			} catch { /* enum may not exist yet on fresh DB */ }
+		}
+
+		// ── Ensure Institutional Legal Library & Advocate Workspace tables ──
+		try {
+			await migPool.query(`
+				CREATE TABLE IF NOT EXISTS legal_statutes (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					act_code VARCHAR(60) NOT NULL,
+					act_name TEXT NOT NULL,
+					section_number VARCHAR(80) NOT NULL,
+					title TEXT NOT NULL,
+					domain VARCHAR(40) NOT NULL,
+					legacy_equivalent VARCHAR(160),
+					summary TEXT NOT NULL,
+					full_text TEXT NOT NULL,
+					ingredients JSONB DEFAULT '[]'::jsonb,
+					punishment_or_relief TEXT,
+					cognizable_status VARCHAR(60),
+					bailable_status VARCHAR(60),
+					triable_by VARCHAR(120),
+					limitation_period VARCHAR(160),
+					tags JSONB DEFAULT '[]'::jsonb,
+					is_active BOOLEAN DEFAULT TRUE,
+					created_at TIMESTAMP DEFAULT NOW(),
+					updated_at TIMESTAMP DEFAULT NOW()
+				);
+				CREATE INDEX IF NOT EXISTS idx_legal_statutes_domain ON legal_statutes (domain);
+				CREATE INDEX IF NOT EXISTS idx_legal_statutes_act ON legal_statutes (act_code);
+
+				CREATE TABLE IF NOT EXISTS legal_precedents (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					case_title TEXT NOT NULL,
+					citation VARCHAR(180) NOT NULL UNIQUE,
+					equivalent_citations JSONB DEFAULT '[]'::jsonb,
+					court VARCHAR(140) NOT NULL,
+					bench_strength VARCHAR(80),
+					judgement_date VARCHAR(20),
+					domain VARCHAR(40) NOT NULL,
+					statutes_invoked JSONB DEFAULT '[]'::jsonb,
+					ratio_decidendi TEXT NOT NULL,
+					headnotes TEXT NOT NULL,
+					treatment_status VARCHAR(40) NOT NULL DEFAULT 'good_law',
+					cited_by_count INTEGER DEFAULT 0,
+					key_principles JSONB DEFAULT '[]'::jsonb,
+					created_at TIMESTAMP DEFAULT NOW()
+				);
+				CREATE INDEX IF NOT EXISTS idx_legal_precedents_domain ON legal_precedents (domain);
+				CREATE INDEX IF NOT EXISTS idx_legal_precedents_treatment ON legal_precedents (treatment_status);
+
+				CREATE TABLE IF NOT EXISTS legal_problem_solvers (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					playbook_code VARCHAR(80) NOT NULL UNIQUE,
+					title TEXT NOT NULL,
+					domain VARCHAR(40) NOT NULL,
+					sub_category VARCHAR(80) NOT NULL,
+					applicable_for VARCHAR(60) NOT NULL DEFAULT 'both',
+					jurisdiction_forum TEXT NOT NULL,
+					limitation_summary TEXT NOT NULL,
+					statutes_involved JSONB DEFAULT '[]'::jsonb,
+					essential_elements JSONB DEFAULT '[]'::jsonb,
+					procedural_steps JSONB DEFAULT '[]'::jsonb,
+					evidence_checklist JSONB DEFAULT '[]'::jsonb,
+					defense_or_counter_angles JSONB DEFAULT '[]'::jsonb,
+					common_pitfalls JSONB DEFAULT '[]'::jsonb,
+					linked_citations JSONB DEFAULT '[]'::jsonb,
+					created_at TIMESTAMP DEFAULT NOW()
+				);
+				CREATE INDEX IF NOT EXISTS idx_legal_playbooks_domain ON legal_problem_solvers (domain);
+
+				CREATE TABLE IF NOT EXISTS legal_advocate_matters (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					advocate_user_id VARCHAR NOT NULL REFERENCES users(id),
+					matter_number VARCHAR(60) NOT NULL UNIQUE,
+					title TEXT NOT NULL,
+					domain VARCHAR(40) NOT NULL,
+					court_forum VARCHAR(180) NOT NULL,
+					case_number VARCHAR(120),
+					client_alias VARCHAR(180),
+					opposing_party VARCHAR(180),
+					party_role VARCHAR(60) DEFAULT 'petitioner',
+					stage VARCHAR(120) DEFAULT 'intake',
+					next_hearing_date VARCHAR(20),
+					limitation_deadline VARCHAR(20),
+					statutes_involved JSONB DEFAULT '[]'::jsonb,
+					strategy_notes TEXT,
+					ai_brief_summary TEXT,
+					status VARCHAR(40) NOT NULL DEFAULT 'active',
+					source VARCHAR(20) NOT NULL DEFAULT 'api',
+					created_at TIMESTAMP DEFAULT NOW(),
+					updated_at TIMESTAMP DEFAULT NOW()
+				);
+				CREATE INDEX IF NOT EXISTS idx_advocate_matters_owner ON legal_advocate_matters (advocate_user_id);
+				CREATE INDEX IF NOT EXISTS idx_advocate_matters_domain ON legal_advocate_matters (domain);
+
+				CREATE TABLE IF NOT EXISTS legal_research_logs (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					user_id VARCHAR REFERENCES users(id),
+					user_role VARCHAR(30) NOT NULL DEFAULT 'advocate',
+					tool_type VARCHAR(40) NOT NULL,
+					domain VARCHAR(40),
+					query_prompt TEXT NOT NULL,
+					statutes_cited JSONB DEFAULT '[]'::jsonb,
+					precedents_cited JSONB DEFAULT '[]'::jsonb,
+					output_summary TEXT NOT NULL,
+					confidence_score DECIMAL(5, 2) NOT NULL,
+					model_version VARCHAR(60) NOT NULL DEFAULT 'FASP-LEGAL-AI-v1.0',
+					mandatory_disclaimer TEXT NOT NULL,
+					timestamp TIMESTAMP DEFAULT NOW()
+				);
+			`);
+			console.log("  ✅ [LegalLibrary] Institutional legal library & advocate tables ensured");
+		} catch (llErr: any) {
+			console.warn("  ⚠️ [LegalLibrary] Table creation note:", llErr?.message?.slice(0, 200));
+		}
+
 		// ── CRITICAL FAST-PATH: model_portfolios period return columns ────────
 		// These columns are referenced by the Drizzle ORM schema on every
 		// GET /api/model-portfolios call. They must exist before routes serve.

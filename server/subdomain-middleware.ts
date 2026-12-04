@@ -208,16 +208,42 @@ export async function requireAdminPortal(
 	next();
 }
 
+export function isAdminUser(user: any): boolean {
+	const userRoles: string[] = Array.isArray(user?.roles)
+		? user.roles
+		: user?.role
+			? [user.role]
+			: [];
+	return (
+		userRoles.includes("admin") ||
+		userRoles.includes("superadmin") ||
+		userRoles.includes("super_admin")
+	);
+}
+
 /**
  * Middleware to restrict routes to partner portal only (ca.fintekpro.com or partner.fintekpro.com)
- * SECURITY: Requires CA/Partner subdomain AND partner/agent/ca user role
+ * SECURITY: Requires CA/Partner subdomain AND partner/agent/ca user role. Admin/Superadmin may access from any portal.
  */
 export async function requirePartnerPortal(
 	req: Request,
 	res: Response,
 	next: NextFunction,
 ) {
-	// First check: Must be on CA or partner subdomain
+	// First check: User must be authenticated
+	if (!req.user) {
+		return res.status(401).json({
+			error: "Authentication required",
+			message: "Please log in to access the partner portal",
+		});
+	}
+
+	// Admin / Superadmin have full cross-portal access
+	if (isAdminUser(req.user)) {
+		return next();
+	}
+
+	// Second check: Must be on CA or partner subdomain
 	if (!req.isCaPortal && !req.isPartnerPortal) {
 		return res.status(403).json({
 			error: "Access denied",
@@ -226,27 +252,31 @@ export async function requirePartnerPortal(
 		});
 	}
 
-	// Second check: User must be authenticated
-	if (!req.user) {
-		return res.status(401).json({
-			error: "Authentication required",
-			message: "Please log in to access the partner portal",
-		});
-	}
-
-	// Third check: User must have agent/partner/ca role
+	// Third check: User must have agent/partner/ca/cs/advocate role depending on subdomain
 	const userRoles = req.user.roles || [];
+	const isCaProfessional =
+		userRoles.includes("ca") ||
+		userRoles.includes("chartered_accountant") ||
+		userRoles.includes("cs") ||
+		userRoles.includes("company_secretary") ||
+		userRoles.includes("advocate") ||
+		userRoles.includes("admin") ||
+		userRoles.includes("super_admin") ||
+		userRoles.includes("superadmin");
 	const isPartner =
+		isCaProfessional ||
 		userRoles.includes("partner") ||
 		userRoles.includes("partner_ops") ||
 		userRoles.includes("agent") ||
 		userRoles.includes("master_agent") ||
-		userRoles.includes("sub_agent") ||
-		userRoles.includes("ca") ||
-		userRoles.includes("chartered_accountant") ||
-		userRoles.includes("admin") ||
-		userRoles.includes("super_admin") ||
-		userRoles.includes("superadmin");
+		userRoles.includes("sub_agent");
+
+	if (req.isCaPortal && !isCaProfessional) {
+		return res.status(403).json({
+			error: "Access denied",
+			message: "Only CA, CS, and Advocate roles may access ca.fintekpro.com",
+		});
+	}
 
 	if (!isPartner) {
 		return res.status(403).json({
@@ -260,27 +290,32 @@ export async function requirePartnerPortal(
 
 /**
  * Middleware to restrict routes to agent portal only (partner.fintekpro.com or agent.fintekpro.com)
- * SECURITY: Requires agent or partner subdomain AND agent user role
+ * SECURITY: Requires agent or partner subdomain AND agent user role. Admin/Superadmin may access from any portal.
  */
 export async function requireAgentPortal(
 	req: Request,
 	res: Response,
 	next: NextFunction,
 ) {
-	// First check: Must be on agent or partner subdomain
+	// First check: User must be authenticated
+	if (!req.user) {
+		return res.status(401).json({
+			error: "Authentication required",
+			message: "Please log in to access the partner portal",
+		});
+	}
+
+	// Admin / Superadmin have full cross-portal access
+	if (isAdminUser(req.user)) {
+		return next();
+	}
+
+	// Second check: Must be on agent or partner subdomain
 	if (!req.isAgentPortal && !req.isPartnerPortal) {
 		return res.status(403).json({
 			error: "Access denied",
 			message: "This resource is only available on the partner portal",
 			redirectTo: `https://partner.${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.)/, "")}`,
-		});
-	}
-
-	// Second check: User must be authenticated
-	if (!req.user) {
-		return res.status(401).json({
-			error: "Authentication required",
-			message: "Please log in to access the partner portal",
 		});
 	}
 
@@ -307,13 +342,16 @@ export async function requireAgentPortal(
 }
 
 /**
- * Middleware to restrict routes to client portal only
+ * Middleware to restrict routes to client portal only (Admin/Superadmin allowed across all portals)
  */
 export function requireClientPortal(
 	req: Request,
 	res: Response,
 	next: NextFunction,
 ) {
+	if (req.user && isAdminUser(req.user)) {
+		return next();
+	}
 	if (req.isAdminPortal || req.isCaPortal || req.isPartnerPortal || req.isAgentPortal) {
 		return res.status(403).json({
 			error: "Access denied",
@@ -358,8 +396,15 @@ export function validateSessionPortal(
 		return next();
 	}
 
-	const sessionPortal = (req.session as any).portalType;
 	const currentPortal = req.subdomain || "main";
+
+	// Admin / Superadmin may traverse any portal freely without forced logout
+	if (isAdminUser(req.user)) {
+		(req.session as any).portalType = currentPortal;
+		return next();
+	}
+
+	const sessionPortal = (req.session as any).portalType;
 
 	if (!sessionPortal) {
 		(req.session as any).portalType = currentPortal;
@@ -387,11 +432,13 @@ export function validateSessionPortal(
 				userRoles.includes("super_admin");
 		} else if (sessionPortal === "ca") {
 			hasSessionPortalRole =
-				userRoles.includes("partner") ||
-				userRoles.includes("partner_ops") ||
 				userRoles.includes("ca") ||
 				userRoles.includes("chartered_accountant") ||
+				userRoles.includes("cs") ||
+				userRoles.includes("company_secretary") ||
+				userRoles.includes("advocate") ||
 				userRoles.includes("admin") ||
+				userRoles.includes("super_admin") ||
 				userRoles.includes("superadmin");
 		} else if (sessionPortal === "partner" || sessionPortal === "agent") {
 			hasSessionPortalRole =
@@ -441,11 +488,13 @@ export function validateSessionPortal(
 				userRoles.includes("super_admin");
 		} else if (currentPortal === "ca") {
 			hasAccess =
-				userRoles.includes("partner") ||
-				userRoles.includes("partner_ops") ||
 				userRoles.includes("ca") ||
 				userRoles.includes("chartered_accountant") ||
+				userRoles.includes("cs") ||
+				userRoles.includes("company_secretary") ||
+				userRoles.includes("advocate") ||
 				userRoles.includes("admin") ||
+				userRoles.includes("super_admin") ||
 				userRoles.includes("superadmin");
 		} else if (currentPortal === "partner" || currentPortal === "agent") {
 			hasAccess =

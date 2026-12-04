@@ -45,6 +45,7 @@ import { registerOrderRoutes } from "./order-routes";
 import { taxRoutes } from "./tax-routes";
 import taxCalculatorRouter from "./routes/tax-calculator-routes";
 import taxLawRouter from "./routes/tax-law-routes";
+import legalLibraryRouter from "./routes/legal-library-routes";
 import regulatorySyncRouter from "./routes/regulatory-sync-routes";
 import { registerKYCVaultRoutes } from "./kyc-vault-routes";
 import { orchestratorRouter } from "./routes/orchestrator-routes";
@@ -445,6 +446,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/tax", taxCalculatorRouter);
 	app.use("/api/tax", taxRoutes);
 	app.use("/api/tax-law", taxLawRouter);
+	app.use("/api/legal-library", legalLibraryRouter);
 	app.use("/api/regulatory-sync", requireAdmin, regulatorySyncRouter);
 	registerKYCVaultRoutes(app);
 	// KYC Broker Orchestrator — diff, submit, status

@@ -203,6 +203,9 @@ import {
 	AgentDashboard,
 	FieldAgentPortal,
 	AgentPortal,
+	DistributionPartnerPortal,
+	TaxLawHubPage,
+	LegalLibraryPortal,
 	AgentClientsPage,
 	AgentClientProfile,
 	AgentTasks,
@@ -1485,6 +1488,61 @@ export function AdminRoutes() {
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
 							<AIChat />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			{/* Cross-Portal Access Routes for Admin */}
+			<Route path="/admin/ca-portal">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<CADashboard />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/cs-portal">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<TaxLawHubPage />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/tax-law">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<TaxLawHubPage />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/legal-library">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<LegalLibraryPortal />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/partner-portal">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<DistributionPartnerPortal />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/agent-portal">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<AgentPortal />
 						</Suspense>
 					</AdminLayout>
 				)}
