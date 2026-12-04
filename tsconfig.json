@@ -27,7 +27,7 @@
     "baseUrl": ".",
     "types": ["node", "react", "react-dom"],
     "typeRoots": [
-      "/Users/sangrammohanty/Documents/GitHub/FintekPro/node_modules/@types"
+      "./node_modules/@types"
     ],
     "paths": {
       "@/*": ["./client/src/*"],
