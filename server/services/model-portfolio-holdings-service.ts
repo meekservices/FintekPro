@@ -331,23 +331,28 @@ function mapTypeToAssetClass(type: string): string {
  */
 export async function getHoldingsForPortfolio(portfolioId: string): Promise<ModelPortfolioHolding[]> {
   try {
-    const rows = await db
-      .select()
-      .from(modelPortfolioHoldings)
-      .where(
-        and(
-          eq(modelPortfolioHoldings.portfolioId, portfolioId),
-          isNull(modelPortfolioHoldings.removedAt)
+    try {
+      const rows = await db
+        .select()
+        .from(modelPortfolioHoldings)
+        .where(
+          and(
+            eq(modelPortfolioHoldings.portfolioId, portfolioId),
+            isNull(modelPortfolioHoldings.removedAt)
+          )
         )
-      )
-      .orderBy(asc(modelPortfolioHoldings.id));
+        .orderBy(asc(modelPortfolioHoldings.id));
 
-    if (rows.length > 0) return rows;
+      if (rows.length > 0) return rows;
+    } catch (relErr: unknown) {
+      logger.warn("[HoldingsSvc] Relational query failed — falling back to JSONB", {
+        portfolioId,
+        error: relErr instanceof Error ? relErr.message.slice(0, 140) : String(relErr),
+      });
+    }
 
-    // Fix #7 — Implement the JSONB fallback instead of returning []
-    // The relational table is empty (portfolio not yet migrated or freshly created).
-    // Reshape model_portfolios.holdings JSONB into the ModelPortfolioHolding interface.
-    logger.info("[HoldingsSvc] Relational empty — using JSONB fallback", { portfolioId });
+    // Fallback to model_portfolios.holdings JSONB when relational table is empty or unavailable.
+    logger.info("[HoldingsSvc] Relational empty/unavailable — using JSONB fallback", { portfolioId });
 
     const [portfolio] = await db
       .select({ holdings: modelPortfolios.holdings })
@@ -359,16 +364,16 @@ export async function getHoldingsForPortfolio(portfolioId: string): Promise<Mode
     }
 
     const now = new Date().toISOString();
-    // Reshape JSONB holdings to the ModelPortfolioHolding shape.
-    // Fields not present in JSONB default to null — they will be populated
-    // by the next refreshHoldingNAV / migrateHoldingsToRelationalTable run.
     return (portfolio.holdings as any[]).map((h: any, idx: number) => ({
       id:              -(idx + 1),            // negative sentinel — not a real DB row
       portfolioId,
+      symbol:          h.symbol ?? null,
       instrumentName:  h.name ?? h.instrumentName ?? `Holding ${idx + 1}`,
-      instrumentType:  h.type ?? h.instrumentType ?? "unknown",
+      instrumentType:  h.type ?? h.category ?? h.instrumentType ?? "unknown",
+      assetClass:      h.assetClass ?? mapTypeToAssetClass(String(h.type ?? h.category ?? "equity").toLowerCase()),
       schemeCode:      h.amfiSchemeCode ?? h.schemeCode ?? null,
       isin:            h.isin ?? null,
+      weight:          parseFloat(String(h.weight ?? h.targetWeight ?? 0)) || 0,
       targetWeight:    parseFloat(String(h.weight ?? h.targetWeight ?? 0)) || 0,
       currentWeight:   parseFloat(String(h.currentWeight ?? h.weight ?? 0)) || 0,
       currentNav:      parseFloat(String(h.currentNav ?? 0)) || null,

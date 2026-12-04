@@ -4,7 +4,9 @@
  * (FASP-AI v3.1 / FintekPro GCR v1.0).
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { db } from "../db";
+import { getHoldingsForPortfolio } from "../services/model-portfolio-holdings-service";
 import {
   portfolioBacktestService,
   BACKTEST_ENGINE_VERSION,
@@ -181,6 +183,99 @@ describe("Universal Portfolio Backtesting Infrastructure (FASP-AI v3.1)", () => 
       expect(run1.metrics.sharpeRatio).toBe(run2.metrics.sharpeRatio);
       expect(run1.metrics.maxDrawdown).toBe(run2.metrics.maxDrawdown);
       expect(run1.metrics.annualizedVolatility).toBe(run2.metrics.annualizedVolatility);
+    });
+  });
+
+  describe("5. Relational Schema-Drift & JSONB Fallback Resilience", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("getHoldingsForPortfolio falls back to model_portfolios.holdings JSONB when relational select throws", async () => {
+      let selectCall = 0;
+      vi.spyOn(db, "select").mockImplementation((() => {
+        selectCall++;
+        if (selectCall === 1) {
+          // Simulate relational table query failing due to schema drift
+          return {
+            from: () => ({
+              where: () => ({
+                orderBy: async () => {
+                  throw new Error('column "removal_reason" does not exist');
+                },
+              }),
+            }),
+          };
+        }
+        // Second select: JSONB fallback from model_portfolios
+        return {
+          from: () => ({
+            where: async () => [
+              {
+                holdings: [
+                  { name: "Dixon Technologies", symbol: "DIXON", isin: "INE935N01020", weight: 50, type: "equity" },
+                  { name: "Bharat Electronics", symbol: "BEL", isin: "INE263A01024", weight: 50, type: "equity" },
+                ],
+              },
+            ],
+          }),
+        };
+      }) as any);
+
+      const holdings = await getHoldingsForPortfolio("manufacturing-make-in-india");
+      expect(holdings.length).toBe(2);
+      expect((holdings[0] as any).symbol).toBe("DIXON");
+      expect(Number((holdings[0] as any).weight)).toBe(50);
+    });
+
+    it("runModelPortfolioBacktest succeeds using portfolio.holdings JSONB when relational query yields empty", async () => {
+      let call = 0;
+      vi.spyOn(db, "select").mockImplementation((() => {
+        call++;
+        if (call === 1) {
+          return {
+            from: () => ({
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: "manufacturing-make-in-india",
+                    name: "Manufacturing and Make in India",
+                    benchmarkName: "NIFTY India Manufacturing TRI",
+                    holdings: [
+                      { name: "Dixon Technologies", symbol: "DIXON", isin: "INE935N01020", weight: 60, type: "equity" },
+                      { name: "Bharat Electronics", symbol: "BEL", isin: "INE263A01024", weight: 40, type: "equity" },
+                    ],
+                  },
+                ],
+              }),
+            }),
+          };
+        }
+        if (call === 2) {
+          return {
+            from: () => ({
+              where: () => ({
+                orderBy: async () => {
+                  throw new Error('column "removal_reason" does not exist');
+                },
+              }),
+            }),
+          };
+        }
+        return {
+          from: () => ({
+            where: async () => [],
+          }),
+        };
+      }) as any);
+
+      const report = await portfolioBacktestService.runModelPortfolioBacktest(
+        "manufacturing-make-in-india",
+        { period: "1Y", mode: "lumpsum", initialAmount: 100000, forceRefresh: true }
+      );
+      expect(report.portfolioId).toBe("manufacturing-make-in-india");
+      expect(report.constituents.length).toBe(2);
+      expect(report.metrics.totalInvested).toBe(100000);
     });
   });
 });

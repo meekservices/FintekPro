@@ -1027,8 +1027,34 @@ export class PortfolioBacktestService {
       throw new Error(`Model Portfolio not found: ${portfolioId}`);
     }
 
-    // 2. Fetch holdings via relational table with JSONB fallback
-    const holdings = await getHoldingsForPortfolio(portfolioId);
+    // 2. Fetch holdings via relational table, then JSONB on portfolio row, then institutional definitions
+    let holdings: any[] = await getHoldingsForPortfolio(portfolioId);
+    if ((!holdings || holdings.length === 0) && Array.isArray((portfolio as any).holdings) && (portfolio as any).holdings.length > 0) {
+      holdings = ((portfolio as any).holdings as any[]).map((h: any) => ({
+        symbol: h.symbol || null,
+        schemeCode: h.amfiSchemeCode || h.schemeCode || null,
+        isin: h.isin || null,
+        instrumentName: h.name || h.instrumentName || "Constituent",
+        instrumentType: h.type || h.category || h.instrumentType || "mutual_fund",
+        assetClass: h.assetClass || h.type || "equity",
+        weight: Number(h.weight ?? h.targetWeight ?? h.currentWeight ?? 0),
+      }));
+    }
+    if (!holdings || holdings.length === 0) {
+      const { getInstitutionalPortfolioDefinition } = await import("./model-portfolio-tier-service");
+      const instDef = getInstitutionalPortfolioDefinition(portfolioId);
+      if (instDef && Array.isArray((instDef as any).holdings) && (instDef as any).holdings.length > 0) {
+        holdings = ((instDef as any).holdings as any[]).map((h: any) => ({
+          symbol: h.symbol || null,
+          schemeCode: h.amfiSchemeCode || h.schemeCode || null,
+          isin: h.isin || null,
+          instrumentName: h.name || h.instrumentName || "Constituent",
+          instrumentType: h.type || h.category || h.instrumentType || "mutual_fund",
+          assetClass: h.assetClass || h.type || "equity",
+          weight: Number(h.weight ?? h.targetWeight ?? h.currentWeight ?? 0),
+        }));
+      }
+    }
     if (!holdings || holdings.length === 0) {
       throw new Error(`Model Portfolio has no holdings configured: ${portfolioId}`);
     }
