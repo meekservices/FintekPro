@@ -323,17 +323,30 @@ export function calculateTailRiskAndStress(
 	let formulaUsed =
 		"CVaR_ES = E[Loss | Loss > VaR_alpha] | Multi-Asset Parametric + Cornish-Fisher Kurtosis Expansion | Matrix Stress Testing";
 
-	if (assetsWithHistory.length > 0 && assetsWithHistory.length === assets.length) {
+	// Support both full and partial empirical histories (avoid discarding all real data when 1 asset lacks history)
+	if (assetsWithHistory.length > 0) {
 		const minLen = Math.min(...assetsWithHistory.map((a) => a.historicalDailyReturns!.length));
+		// Build beta-normalized market factor proxy from empirical assets for any asset missing history
+		const empiricalWeightSum = assetsWithHistory.reduce((s, a) => s + a.weight * normFactor, 0);
 		const portfolioDailyReturns: number[] = [];
 		for (let t = 0; t < minLen; t++) {
-			let rPort = 0;
+			let empiricalFactor = 0;
+			let rEmpirical = 0;
 			for (const a of assetsWithHistory) {
 				const series = a.historicalDailyReturns!;
 				const idx = series.length - minLen + t;
-				rPort += a.weight * normFactor * series[idx];
+				const r = series[idx];
+				rEmpirical += a.weight * normFactor * r;
+				empiricalFactor += empiricalWeightSum > 0 ? ((a.weight * normFactor) / empiricalWeightSum) * r : 0;
 			}
-			portfolioDailyReturns.push(rPort);
+			let rMissingProxy = 0;
+			for (const a of assets) {
+				if (!a.historicalDailyReturns || a.historicalDailyReturns.length < 20) {
+					const b = a.beta ?? (a.assetClass === "DEBT" ? 0.15 : a.assetClass === "GOLD" ? 0.05 : 1.0);
+					rMissingProxy += a.weight * normFactor * (empiricalFactor * b);
+				}
+			}
+			portfolioDailyReturns.push(rEmpirical + rMissingProxy);
 		}
 
 		const n = portfolioDailyReturns.length;
@@ -347,7 +360,8 @@ export function calculateTailRiskAndStress(
 			? portfolioDailyReturns.reduce((s, r) => s + ((r - mean) / std) ** 4, 0) / n - 3
 			: 0;
 
-		// Cornish-Fisher quantile adjustment for fat tails & negative skew
+		// Cornish-Fisher LEFT-TAIL quantile expansion (evaluated at negative z_alpha = -1.645 / -2.326
+		// so negative equity skewness properly WIDENS downside VaR instead of shrinking it!)
 		const cfZ = (z: number): number =>
 			z +
 			((z * z - 1) * skewness) / 6 +
@@ -360,11 +374,13 @@ export function calculateTailRiskAndStress(
 
 		const histVar95 = Math.max(0, sortedLosses[idx95]);
 		const histVar99 = Math.max(histVar95, sortedLosses[idx99]);
-		const cfVar95 = Math.max(0, -(mean - Math.abs(cfZ(1.645)) * std));
-		const cfVar99 = Math.max(cfVar95, -(mean - Math.abs(cfZ(2.326)) * std));
+		const cfQuantile95 = Math.min(-1.645, cfZ(-1.645));
+		const cfQuantile99 = Math.min(-2.326, cfZ(-2.326));
+		const cfVar95 = Math.max(0, -(mean + cfQuantile95 * std));
+		const cfVar99 = Math.max(cfVar95, -(mean + cfQuantile99 * std));
 
 		var95Daily = +(Math.max(histVar95, cfVar95) * 100).toFixed(2);
-		var99Daily = +(Math.max(histVar99, cfVar99, var95Daily / 100 * 1.15) * 100).toFixed(2);
+		var99Daily = +(Math.max(histVar99, cfVar99, (var95Daily / 100) * 1.15) * 100).toFixed(2);
 		var95Monthly = +(var95Daily * Math.sqrt(21)).toFixed(2);
 
 		const tail95 = sortedLosses.slice(idx95);
@@ -376,7 +392,9 @@ export function calculateTailRiskAndStress(
 		cvar99 = +Math.max(var99Daily * 1.15, cvar95 * 1.1, histEs99 * 100).toFixed(2);
 		tailThicknessMultiplier = var95Daily > 0 ? +(cvar95 / var95Daily).toFixed(2) : 1.35;
 		formulaUsed =
-			"Historical_ES_CVaR + Empirical Cornish-Fisher (Skewness/Kurtosis) | Matrix Stress Testing across Historical & GMIE Forward Tripwire Crises";
+			assetsWithHistory.length === assets.length
+				? "Historical_ES_CVaR + Left-Tail Cornish-Fisher (z=-1.645/-2.326) | Matrix Stress Testing"
+				: "Hybrid_Historical_BetaProxy_ES_CVaR + Left-Tail Cornish-Fisher (z=-1.645/-2.326) | Matrix Stress Testing";
 	} else {
 		// Correlation-adjusted parametric model (equity-defensive diversification rho=0.1, intra-equity rho=0.55)
 		const equityVol = 0.165 * (equityWeight > 0 ? (weightedBetaSum - debtGoldWeight * 0.1) / equityWeight : weightedBeta);
@@ -409,7 +427,10 @@ export function calculateTailRiskAndStress(
 
 		for (const a of assets) {
 			const w = a.weight * normFactor;
-			const assetShock = scenario.sectorShocks[a.assetClass] ?? scenario.broadMarketShockPct;
+			const assetBeta = a.beta ?? (a.assetClass === "DEBT" ? 0.15 : a.assetClass === "GOLD" ? 0.05 : 1.0);
+			const assetShock =
+				scenario.sectorShocks[a.assetClass] ??
+				Number((scenario.broadMarketShockPct * assetBeta).toFixed(2));
 			portfolioDrawdown += w * assetShock;
 
 			if (assetShock < scenario.broadMarketShockPct) {

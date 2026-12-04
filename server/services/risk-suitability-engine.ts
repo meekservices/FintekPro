@@ -277,16 +277,26 @@ class RiskSuitabilityEngine {
 	}
 
 	/**
-	 * Checks if a client's risk profile has expired under SEBI 365-day statutory limit.
+	 * Checks if a client's risk profile has expired under SEBI IA Reg 17(c) limits:
+	 * 180 days (6 months) for very_aggressive/derivatives desks, 365 days otherwise,
+	 * or past an explicit reviewDate.
 	 */
-	public isRiskProfileExpired(assessmentDate?: Date | string | null): boolean {
+	public isRiskProfileExpired(
+		assessmentDate?: Date | string | null,
+		riskCategory?: string | null,
+		reviewDate?: Date | string | null,
+	): boolean {
 		if (!assessmentDate) return true;
 		const assessed = new Date(assessmentDate);
-		if (isNaN(assessed.getTime())) return true;
+		if (isNaN(assessed.getTime()) || assessed.getTime() <= 0) return true;
 		const now = new Date();
-		const diffMs = now.getTime() - assessed.getTime();
-		const diffDays = diffMs / (1000 * 60 * 60 * 24);
-		return diffDays > 365;
+		if (reviewDate) {
+			const rev = new Date(reviewDate);
+			if (!isNaN(rev.getTime()) && now.getTime() > rev.getTime()) return true;
+		}
+		const maxDays = riskCategory === "very_aggressive" ? 183 : 365;
+		const diffDays = (now.getTime() - assessed.getTime()) / (1000 * 60 * 60 * 24);
+		return diffDays > maxDays;
 	}
 
 	async saveRiskProfile(
@@ -376,11 +386,12 @@ class RiskSuitabilityEngine {
 
 		const p = profile[0];
 		return {
-			riskScore: p.riskScore || 50,
-			riskCategory: (p.riskTolerance as any) || "moderate",
+			riskScore: p.riskScore ?? 0,
+			riskCategory: (p.riskTolerance as any) || "conservative",
 			riskFactors: [],
-			assessmentDate: p.assessmentDate || new Date(),
-			nextReviewDate: p.reviewDate || new Date(),
+			// Fail closed on missing assessmentDate (epoch 0 triggers statutory expiry instead of bypassing it)
+			assessmentDate: p.assessmentDate ?? new Date(0),
+			nextReviewDate: p.reviewDate ?? new Date(0),
 			// PM-RISK-1: stored assessments may predate versioning; use 'stored' sentinel
 			engine_version: (p as any).engineVersion || "risk-suitability-stored",
 		};
@@ -388,7 +399,13 @@ class RiskSuitabilityEngine {
 
 	async getProductEligibility(userId: string): Promise<ProductEligibility[]> {
 		const riskProfile = await this.getRiskProfile(userId);
-		const isExpired = !riskProfile || this.isRiskProfileExpired(riskProfile.assessmentDate);
+		const isExpired =
+			!riskProfile ||
+			this.isRiskProfileExpired(
+				riskProfile.assessmentDate,
+				riskProfile.riskCategory,
+				riskProfile.nextReviewDate,
+			);
 		if (!riskProfile || isExpired) {
 			return Object.entries(this.productRiskMatrix).map(([productType, config]) => ({
 				productType,
@@ -628,9 +645,21 @@ class RiskSuitabilityEngine {
 
 		const recommendations: string[] = [];
 
+		const isProfileExpired =
+			!riskProfile ||
+			this.isRiskProfileExpired(
+				riskProfile.assessmentDate,
+				riskProfile.riskCategory,
+				riskProfile.nextReviewDate,
+			);
+
 		if (!riskProfile) {
 			recommendations.push(
 				"Complete risk assessment to unlock investment recommendations",
+			);
+		} else if (isProfileExpired) {
+			recommendations.push(
+				"SEBI_RISK_PROFILE_EXPIRED: Renew your mandatory risk assessment before receiving product or derivative recommendations.",
 			);
 		} else {
 			const eligibleProducts = productEligibility.filter((p) => p.eligible);

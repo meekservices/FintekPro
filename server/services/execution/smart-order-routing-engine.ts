@@ -188,7 +188,14 @@ export function generateSmartRoutingPlan(
 
 	const nseBestBid = nseBook.bids[0]?.price ?? nseBook.lastTradedPrice;
 	const nseBestAsk = nseBook.asks[0]?.price ?? nseBook.lastTradedPrice;
-	const nseSpread = nseBestAsk - nseBestBid;
+	if (nseBook.bids.length > 0 && nseBook.asks.length > 0 && nseBestBid >= nseBestAsk) {
+		throw new Error(`CROSSED_ORDER_BOOK: NSE best bid (₹${nseBestBid}) >= best ask (₹${nseBestAsk}) for ${symbol}.`);
+	}
+	const nseQuoteTs = (nseBook as any).quoteTimestampMs as number | undefined;
+	if (typeof nseQuoteTs === "number" && Date.now() - nseQuoteTs > 15_000) {
+		throw new Error(`STALE_ORDER_BOOK: NSE quote for ${symbol} is stale (${Date.now() - nseQuoteTs}ms old).`);
+	}
+	const nseSpread = Math.max(0, nseBestAsk - nseBestBid);
 	const nseMid = (nseBestBid + nseBestAsk) / 2;
 	const nseSpreadBps = nseMid > 0 ? +((nseSpread / nseMid) * 10000).toFixed(1) : 0;
 
@@ -196,21 +203,42 @@ export function generateSmartRoutingPlan(
 	let bseBestAsk: number | undefined;
 	let bseSpreadBps: number | undefined;
 
+	// Compare FULL depth-weighted execution VWAP across NSE vs BSE (replaces naive L1 top-of-book check)
+	const nseFullSim = simulateFillAcrossDepth(
+		side === "BUY" ? nseBook.asks : nseBook.bids,
+		quantity,
+		side === "BUY" ? nseBestAsk : nseBestBid,
+		side,
+	);
+
 	let selectedExchange: "NSE" | "BSE" = "NSE";
-	let bestReason = "NSE selected: Dominant liquidity and tightest spread.";
+	let bestReason = `NSE selected: superior depth-weighted VWAP (₹${nseFullSim.avgPrice.toFixed(2)}) across full order size.`;
+	let selectedFillWap = nseFullSim.avgPrice;
 
 	if (bseBook && bseBook.bids.length > 0 && bseBook.asks.length > 0) {
 		bseBestBid = bseBook.bids[0].price;
 		bseBestAsk = bseBook.asks[0].price;
-		const bseMid = (bseBestBid + bseBestAsk) / 2;
-		bseSpreadBps = bseMid > 0 ? +(((bseBestAsk - bseBestBid) / bseMid) * 10000).toFixed(1) : 0;
+		const bseValid = bseBestBid < bseBestAsk;
+		if (bseValid) {
+			const bseMid = (bseBestBid + bseBestAsk) / 2;
+			bseSpreadBps = bseMid > 0 ? +(((bseBestAsk - bseBestBid) / bseMid) * 10000).toFixed(1) : 0;
 
-		if (side === "BUY" && bseBestAsk < nseBestAsk) {
-			selectedExchange = "BSE";
-			bestReason = `BSE selected for BUY: Best ask price (₹${bseBestAsk}) is better than NSE (₹${nseBestAsk}).`;
-		} else if (side === "SELL" && bseBestBid > nseBestBid) {
-			selectedExchange = "BSE";
-			bestReason = `BSE selected for SELL: Best bid price (₹${bseBestBid}) is higher than NSE (₹${nseBestBid}).`;
+			const bseFullSim = simulateFillAcrossDepth(
+				side === "BUY" ? bseBook.asks : bseBook.bids,
+				quantity,
+				side === "BUY" ? bseBestAsk : bseBestBid,
+				side,
+			);
+
+			if (side === "BUY" && bseFullSim.avgPrice < nseFullSim.avgPrice) {
+				selectedExchange = "BSE";
+				selectedFillWap = bseFullSim.avgPrice;
+				bestReason = `BSE selected for BUY: depth-weighted VWAP (₹${bseFullSim.avgPrice.toFixed(2)}) beats NSE (₹${nseFullSim.avgPrice.toFixed(2)}).`;
+			} else if (side === "SELL" && bseFullSim.avgPrice > nseFullSim.avgPrice) {
+				selectedExchange = "BSE";
+				selectedFillWap = bseFullSim.avgPrice;
+				bestReason = `BSE selected for SELL: depth-weighted VWAP (₹${bseFullSim.avgPrice.toFixed(2)}) beats NSE (₹${nseFullSim.avgPrice.toFixed(2)}).`;
+			}
 		}
 	}
 
@@ -219,16 +247,7 @@ export function generateSmartRoutingPlan(
 	const nbboBestBid = bseBestBid !== undefined ? Math.max(nseBestBid, bseBestBid) : nseBestBid;
 	const nbboBestAsk = bseBestAsk !== undefined ? Math.min(nseBestAsk, bseBestAsk) : nseBestAsk;
 	const idealMidPrice = (nbboBestBid + nbboBestAsk) / 2;
-
-	// Simulate depth fill on selected venue with directional adverse overflow penalty
-	const selectedBestAsk = selectedExchange === "BSE" && bseBestAsk ? bseBestAsk : nseBestAsk;
-	const selectedBestBid = selectedExchange === "BSE" && bseBestBid ? bseBestBid : nseBestBid;
-	const { avgPrice: fillWap } = simulateFillAcrossDepth(
-		relevantDepth,
-		quantity,
-		side === "BUY" ? selectedBestAsk : selectedBestBid,
-		side,
-	);
+	const fillWap = selectedFillWap;
 
 	// SEBI Directional Impact Cost Formula:
 	// BUY: (FillWAP - NBBO_Mid) / NBBO_Mid * 100; SELL: (NBBO_Mid - FillWAP) / NBBO_Mid * 100

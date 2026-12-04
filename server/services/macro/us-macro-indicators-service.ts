@@ -26,13 +26,16 @@ import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
 import { telemetryBus } from "../engine-telemetry-bus";
+import { distributedCache } from "../../utils/distributed-cache";
+import { AUTHORITATIVE_POLICY_RATES } from "./central-bank-policy-service";
 import {
   usMacroEconomicIndicators,
   type UsMacroEconomicIndicator,
 } from "../../../shared/schema/macro-intelligence";
 
 export const US_MACRO_ENGINE_VERSION = "USME-v1.0.0";
-const CACHE_TTL_MS = 15 * 60 * 1000; // 15-minute in-process cache
+const CACHE_KEY = "macro:us-macro-indicators:v1";
+const CACHE_TTL_SEC = 15 * 60; // 15-minute distributed cache
 
 export type UsMacroRegime =
   | "GOLDILOCKS_EXPANSION"
@@ -104,11 +107,16 @@ export interface UsMacroReport {
       simulatedDrawdownPct: number;
     };
   };
+  dataProvenance?: {
+    overall: "PARTIAL_LIVE" | "STATIC_BENCHMARK";
+    liveFeeds: string[];
+    staticFallbackFields: string[];
+    disclaimer: string;
+  };
 }
 
 class UsMacroIndicatorsService {
   private static instance: UsMacroIndicatorsService;
-  private cachedReport: { report: UsMacroReport; expiresAt: number } | null = null;
 
   public static getInstance(): UsMacroIndicatorsService {
     if (!UsMacroIndicatorsService.instance) {
@@ -150,7 +158,7 @@ class UsMacroIndicatorsService {
     const monetary: UsMonetaryInflationData = {
       yieldCurve10y2ySpreadBps: yieldSpread,
       yieldCurveStatus,
-      fedFundsRatePct: customMonetary?.fedFundsRatePct ?? 4.38,
+      fedFundsRatePct: customMonetary?.fedFundsRatePct ?? AUTHORITATIVE_POLICY_RATES.FED.policyRatePct,
       corePceYoYPct: customMonetary?.corePceYoYPct ?? 2.70,
       headlineCpiYoYPct: customMonetary?.headlineCpiYoYPct ?? 2.40,
       chicagoFedNfci: customMonetary?.chicagoFedNfci ?? -0.52,
@@ -263,7 +271,8 @@ class UsMacroIndicatorsService {
           `Non-Farm Payrolls: +${labor.nonFarmPayrollsNetChangeK}k`,
           `Initial Jobless Claims 4W-MA: ${labor.joblessClaims4wMaK}k`,
           `Wage Growth (YoY): ${labor.wageGrowthYoYPct}%`,
-          `10Y-2Y Yield Curve Spread: +${monetary.yieldCurve10y2ySpreadBps} bps (${monetary.yieldCurveStatus})`,
+          `10Y-2Y Yield Curve Spread: ${monetary.yieldCurve10y2ySpreadBps >= 0 ? "+" : ""}${monetary.yieldCurve10y2ySpreadBps} bps (${monetary.yieldCurveStatus})`,
+          `Fed Funds Effective Target: ${monetary.fedFundsRatePct}%`,
           `Core PCE Inflation: ${monetary.corePceYoYPct}%`,
         ],
       },
@@ -272,7 +281,14 @@ class UsMacroIndicatorsService {
           sahmRecessionWarning: labor.sahmRecessionTriggered,
           laborTightness: labor.unemploymentRatePct < 4.0 ? "TIGHT" : labor.unemploymentRatePct <= 4.4 ? "BALANCED" : "LOOSE",
           fedRateCutExpectation,
-          usGrowthBias: usMacroRegime === "RECESSION_RISK" ? "CONTRACTION" : usMacroRegime === "GOLDILOCKS_EXPANSION" ? "SOFT_LANDING" : "ACCELERATING",
+          usGrowthBias:
+            usMacroRegime === "RECESSION_RISK"
+              ? "CONTRACTION"
+              : usMacroRegime === "STAGFLATION_WARNING"
+              ? "DECELERATING"
+              : usMacroRegime === "GOLDILOCKS_EXPANSION"
+              ? "SOFT_LANDING"
+              : "ACCELERATING",
         },
         quantOrchestratorFeed: {
           recommendedEmEquityTilt,
@@ -284,44 +300,136 @@ class UsMacroIndicatorsService {
           simulatedDrawdownPct: -16.0,
         },
       },
+      dataProvenance: {
+        overall: "STATIC_BENCHMARK",
+        liveFeeds: [],
+        staticFallbackFields: [
+          "UNRATE",
+          "SAHMREALTIME",
+          "PAYEMS",
+          "ICSA",
+          "CES0500000003",
+          "PCEPILFE",
+          "CPIAUCSL",
+          "NFCI",
+        ],
+        disclaimer:
+          "Informational macroeconomic indicator summary only; not investment advice or a promise of returns. Labor and inflation series default to calibrated reference benchmarks when live FRED feeds are unavailable.",
+      },
     };
 
     return report;
   }
 
   /**
-   * Fetches latest report with caching and optional background persistence.
+   * Fetches latest report with distributed caching, canonical central-bank/FRED wiring, and background persistence.
    */
   public async getUsMacroReport(forceRefresh = false): Promise<UsMacroReport> {
-    const now = Date.now();
-    if (!forceRefresh && this.cachedReport && this.cachedReport.expiresAt > now) {
-      return this.cachedReport.report;
+    const t0 = Date.now();
+    if (!forceRefresh) {
+      const cached = await distributedCache.getJson<UsMacroReport>(CACHE_KEY);
+      if (cached) return cached;
     }
 
-    const report = this.evaluateUsMacro();
-    this.cachedReport = {
-      report,
-      expiresAt: now + CACHE_TTL_MS,
+    const customMonetary: Partial<UsMonetaryInflationData> = {};
+    const liveFeeds: string[] = [];
+
+    const withBudget = <T>(p: Promise<T>, ms = 1500): Promise<T | null> =>
+      Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]).catch(() => null);
+
+    const [fedVal, fredVal] = await Promise.all([
+      withBudget(
+        (async () => {
+          const { centralBankPolicyService } = await import("./central-bank-policy-service");
+          return centralBankPolicyService.getActiveRate("FED");
+        })(),
+      ),
+      withBudget(
+        (async () => {
+          const { fredCommodityService } = await import("../fred-commodity-service");
+          return fredCommodityService.getCommodityAndMacroSnapshot(false);
+        })(),
+      ),
+    ]);
+
+    if (fedVal?.policyRatePct) {
+      customMonetary.fedFundsRatePct = fedVal.policyRatePct;
+      liveFeeds.push("CBPR_FED_POLICY_RATE");
+    }
+
+    if (fredVal) {
+      const snap = fredVal as any;
+      const us10y = snap.us10YTreasury?.yieldPercent ?? snap.us10YTreasury?.value;
+      const us2y = snap.us2YTreasury?.yieldPercent ?? snap.us2YTreasury?.value;
+      if (
+        typeof us10y === "number" &&
+        typeof us2y === "number" &&
+        snap.us10YTreasury?.source !== "FALLBACK" &&
+        snap.us2YTreasury?.source !== "FALLBACK"
+      ) {
+        customMonetary.yieldCurve10y2ySpreadBps = Math.round((us10y - us2y) * 100);
+        liveFeeds.push("FRED_T10Y2Y_SPREAD");
+      }
+      const fredFed = snap.fedFundsRate?.ratePercent ?? snap.fedFundsRate?.value;
+      if (typeof fredFed === "number" && snap.fedFundsRate?.source !== "FALLBACK") {
+        customMonetary.fedFundsRatePct = fredFed;
+        if (!liveFeeds.includes("FRED_FEDFUNDS")) liveFeeds.push("FRED_FEDFUNDS");
+      }
+    }
+
+    const report = this.evaluateUsMacro(undefined, customMonetary);
+    report.dataProvenance = {
+      overall: liveFeeds.length > 0 ? "PARTIAL_LIVE" : "STATIC_BENCHMARK",
+      liveFeeds,
+      staticFallbackFields: [
+        "UNRATE",
+        "SAHMREALTIME",
+        "PAYEMS",
+        "ICSA",
+        "CES0500000003",
+        "PCEPILFE",
+        "CPIAUCSL",
+        "NFCI",
+      ],
+      disclaimer:
+        "Informational macroeconomic indicator summary only; not investment advice or a promise of returns. Unwired labor/inflation fields reflect calibrated institutional reference benchmarks.",
     };
+
+    await distributedCache.setJson(CACHE_KEY, report, CACHE_TTL_SEC);
 
     // Background persistence (non-blocking)
     this.persistUsMacroMetrics(report).catch((err) => {
       logger.debug("[UsMacroIndicatorsService] Async DB persistence note:", { error: err?.message });
     });
 
+    const latencyMs = Date.now() - t0;
+    const qualityScore = liveFeeds.length >= 2 ? 84 : liveFeeds.length === 1 ? 76 : 68;
+
     telemetryBus.report({
       engineId: "us-macro-indicators",
       engineName: "US Labor & Macro Indicators Engine",
       category: "Risk & Regime",
       reportedAt: report.calculation_timestamp,
-      latencyMs: 1,
-      qualityScore: 92,
+      latencyMs,
+      qualityScore,
       itemsProcessed: 8,
-      errorCount: report.labor.sahmRecessionTriggered ? 1 : 0,
+      errorCount: 0,
       meta: {
         usMacroRegime: report.usMacroRegime,
         sahmRecessionTriggered: report.labor.sahmRecessionTriggered,
+        liveFeeds,
+        provenance: report.dataProvenance.overall,
       },
+    });
+
+    logger.info("[UsMacroIndicatorsService] Evaluated US macro report", {
+      event: "US_MACRO_EVALUATED",
+      user_id: "system",
+      latency_ms: latencyMs,
+      status: "success",
+      regime: report.usMacroRegime,
+      fedFundsRatePct: report.monetary.fedFundsRatePct,
+      provenance: report.dataProvenance.overall,
     });
 
     return report;

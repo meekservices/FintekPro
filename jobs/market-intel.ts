@@ -65,14 +65,43 @@ async function runJobBody(): Promise<void> {
 			logger.warn(`[${JOB_NAME}] Phase B warning (non-fatal)`, { error: String(err) });
 		}
 
-		// Phase C: MoSPI Official CPI Ingestion & Benchmark Anchoring
-		logger.info(`[${JOB_NAME}] Phase C: Checking and refreshing MoSPI CPI Benchmark...`);
+		// Phase C: MoSPI Official CPI & Live RBI Monetary Policy Rate Sync
+		logger.info(`[${JOB_NAME}] Phase C: Refreshing MoSPI CPI Benchmark & RBI Policy Rates...`);
 		try {
 			const { indiaCpiService } = await import(
 				"../server/services/macro/india-cpi-service"
 			);
 			await indiaCpiService.syncAndPersistCpi();
-			logger.info(`[${JOB_NAME}] Phase C Complete: CPI benchmark verified`);
+
+			const { centralBankPolicyService } = await import(
+				"../server/services/macro/central-bank-policy-service"
+			);
+			const cbprSync = await centralBankPolicyService.syncAutomatedPolicyRates();
+
+			const { indianBondService } = await import(
+				"../server/services/indian-bond-service"
+			);
+			const rbiSync = await indianBondService.syncAndPersistRBIPolicyRates(true);
+
+			const { domesticMarketIntelligenceEngine } = await import(
+				"../server/services/macro/domestic-market-intelligence-engine"
+			);
+			const dmieReport = await domesticMarketIntelligenceEngine.getDomesticIntelligenceReport(
+				true,
+				{ userId: "CRON_MARKET_INTEL", userSegment: "INSTITUTIONAL" },
+				"cron"
+			);
+			const dmiePersist = await domesticMarketIntelligenceEngine.persistSnapshot(dmieReport, "cron");
+
+			logger.info(`[${JOB_NAME}] Phase C Complete: CPI, Central Bank Policy SSOT & DMIE Snapshot synced`, {
+				rbi_repo_rate: cbprSync.rbi.policyRatePct,
+				fed_funds_rate: cbprSync.fed.policyRatePct,
+				cbpr_updated_banks: cbprSync.updatedBanks,
+				rbi_scrape_source: rbiSync.rates.source,
+				dmie_score: dmieReport.domesticComposite.domesticScore,
+				dmie_regime: dmieReport.domesticComposite.domesticRegime,
+				dmie_persisted: dmiePersist.success,
+			});
 		} catch (err) {
 			logger.warn(`[${JOB_NAME}] Phase C warning (non-fatal)`, { error: String(err) });
 		}

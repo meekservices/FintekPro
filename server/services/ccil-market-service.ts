@@ -23,6 +23,7 @@
 
 import { logger } from "../logger";
 import { distributedCache } from "../utils/distributed-cache";
+import { DEFAULT_RBI_REPO_RATE_PCT } from "../config/market-assumptions";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -55,7 +56,8 @@ export interface CcilTrepsData {
 }
 
 export interface CcilMoneyMarketSnapshot {
-  fbilMiborOvernight: number; // e.g. 6.50%
+  repoRate?: number; // RBI Policy Repo Rate e.g. 6.00%
+  fbilMiborOvernight: number; // e.g. 6.00%
   systemicLiquidityCr: number; // Net RBI absorption (+) or injection (-)
   liquidityStatus: "Surplus" | "Deficit" | "Neutral";
   treps: CcilTrepsData;
@@ -104,16 +106,17 @@ const ENGINE_VERSION = "ccil-market-service@1.0.0";
 const CACHE_KEY = "market:ccil:sovereign:benchmarks:v1";
 const CACHE_TTL_SECONDS = 3600; // 1 hour
 
-// Grounded institutional baseline (RBI / CCIL rate environment)
+// Grounded institutional baseline (RBI MPC Dec 4, 2026: 6.00% Repo, 7.35% 10Y G-Sec, Oct 2026 CPI 6.09%)
 const BASELINE_CCIL_DATA: CcilMoneyMarketSnapshot = {
-  fbilMiborOvernight: 6.50,
+  repoRate: DEFAULT_RBI_REPO_RATE_PCT,
+  fbilMiborOvernight: 6.00,
   systemicLiquidityCr: -35000, // Mild deficit, RBI liquidity management
   liquidityStatus: "Deficit",
   treps: {
-    weightedAverageRate: 6.42,
+    weightedAverageRate: 5.92,
     totalVolumeCr: 485200, // ~₹4.85 Lakh Crores
-    minRate: 6.25,
-    maxRate: 6.55,
+    minRate: 5.75,
+    maxRate: 6.10,
     settlementType: "T+0",
     marketCondition: "COMFORTABLE",
     lastUpdated: new Date().toISOString().split("T")[0],
@@ -123,38 +126,38 @@ const BASELINE_CCIL_DATA: CcilMoneyMarketSnapshot = {
       tenor: "10Y",
       securityName: "7.10% GS 2034 (10-Year Benchmark)",
       isin: "IN0020240019",
-      yieldPercent: 6.79,
-      changeBps: -1.5,
-      previousYieldPercent: 6.805,
-      cleanPrice: 101.85,
+      yieldPercent: 7.35,
+      changeBps: 4.5,
+      previousYieldPercent: 7.305,
+      cleanPrice: 98.45,
       lastUpdated: new Date().toISOString().split("T")[0],
     },
     {
       tenor: "5Y",
       securityName: "7.04% GS 2029 (5-Year Benchmark)",
       isin: "IN0020240035",
-      yieldPercent: 6.64,
-      changeBps: -1.0,
-      previousYieldPercent: 6.65,
-      cleanPrice: 101.42,
+      yieldPercent: 6.95,
+      changeBps: 3.5,
+      previousYieldPercent: 6.915,
+      cleanPrice: 100.32,
       lastUpdated: new Date().toISOString().split("T")[0],
     },
     {
       tenor: "2Y",
-      securityName: "6.85% GS 2026 (2-Year Sovereign)",
+      securityName: "6.85% GS 2028 (2-Year Sovereign)",
       isin: "IN0020240068",
-      yieldPercent: 6.51,
-      changeBps: -0.8,
-      previousYieldPercent: 6.518,
+      yieldPercent: 6.55,
+      changeBps: 3.0,
+      previousYieldPercent: 6.52,
       cleanPrice: 100.55,
       lastUpdated: new Date().toISOString().split("T")[0],
     },
     {
       tenor: "1Y",
       securityName: "Short-Tenor Sovereign Gilt",
-      yieldPercent: 6.55,
-      changeBps: 0.0,
-      previousYieldPercent: 6.55,
+      yieldPercent: 6.30,
+      changeBps: 2.5,
+      previousYieldPercent: 6.275,
       cleanPrice: 100.20,
       lastUpdated: new Date().toISOString().split("T")[0],
     },
@@ -162,30 +165,30 @@ const BASELINE_CCIL_DATA: CcilMoneyMarketSnapshot = {
   tBills: [
     {
       tenor: "91D",
-      cutoffYield: 6.54,
-      changeBps: -1.2,
+      cutoffYield: 6.05,
+      changeBps: 4.0,
       lastAuctionDate: new Date().toISOString().split("T")[0],
     },
     {
       tenor: "182D",
-      cutoffYield: 6.61,
-      changeBps: -0.5,
+      cutoffYield: 6.18,
+      changeBps: 3.5,
       lastAuctionDate: new Date().toISOString().split("T")[0],
     },
     {
       tenor: "364D",
-      cutoffYield: 6.65,
-      changeBps: -0.2,
+      cutoffYield: 6.28,
+      changeBps: 3.0,
       lastAuctionDate: new Date().toISOString().split("T")[0],
     },
   ],
   yieldCurveAnalysis: {
-    tenor10Y_minus_2Y_bps: 28, // 6.79 - 6.51 = 28 bps
+    tenor10Y_minus_2Y_bps: 80, // 7.35 - 6.55 = +80 bps
     slope: "Normal Upward",
-    realYield10Y: 0.58, // 6.79 - 6.21 (India CPI Inflation Oct 2024 print)
-    cpiInflationAssumed: 6.21,
+    realYield10Y: 1.26, // 7.35 - 6.09 (India CPI Inflation Oct 2026 print)
+    cpiInflationAssumed: 6.09,
     commentary:
-      "Sovereign yield curve reflects normal upward slope (+28 bps 10Y–2Y spread). Benchmark 10Y real yield at +0.58% over CPI provides positive carry buffer, while sovereign spread of +259 bps over US 10Y UST anchors domestic debt ballast.",
+      "Sovereign yield curve reflects normal upward slope (+80 bps 10Y–2Y spread) following the RBI MPC 50 bps repo rate hike to 6.00%. Benchmark 10Y real yield at +1.26% over CPI (6.09%) provides positive carry buffer.",
   },
   sdlSpreadBps: 38, // State Development Loans offering ~7.17% (38 bps over 10Y G-Sec)
   forexSpot: {
@@ -273,7 +276,7 @@ export class CcilMarketService {
         "YIELD_IN_10Y", "YIELD_IN_5Y", "YIELD_IN_2Y", "RATE_TREPS_WAR",
         "RATE_FBIL_MIBOR", "TBILL_IN_91D", "TBILL_IN_182D", "TBILL_IN_364D",
         "SPREAD_IN_SDL_10Y", "LIQ_SYSTEMIC_LAF", "FX_USDINR", "FX_USD_INR",
-        "MACRO_IN_CPI", "MACRO_INDIA_CPI",
+        "MACRO_IN_CPI", "MACRO_INDIA_CPI", "MACRO_IN_REPO", "MACRO_RBI_REPO",
       ];
       const rows = await db.execute(sql`
         SELECT isin, price, change_percent, price_date, metadata
@@ -294,14 +297,18 @@ export class CcilMarketService {
         const mibor = rowMap.get("RATE_FBIL_MIBOR");
         const fxRow = rowMap.get("FX_USDINR") || rowMap.get("FX_USD_INR");
         const cpiRow = rowMap.get("MACRO_IN_CPI") || rowMap.get("MACRO_INDIA_CPI");
+        const repoRow = rowMap.get("MACRO_IN_REPO") || rowMap.get("MACRO_RBI_REPO");
 
         if (gsec10?.price && treps?.price) {
           const eodDate = gsec10.price_date ? String(gsec10.price_date).slice(0, 10) : today;
           const eodUsdInr = fxRow?.price ? Number(Number(fxRow.price).toFixed(4)) : 92.3200;
           const y10 = Number(gsec10.price);
-          const y5 = gsec5?.price ? Number(gsec5.price) : Number((y10 - 0.07).toFixed(2));
-          const y2 = gsec2?.price ? Number(gsec2.price) : Number((y10 - 0.28).toFixed(2));
-          const cpiVal = cpiRow?.price ? Number(cpiRow.price) : 6.21;
+          const y5 = gsec5?.price ? Number(gsec5.price) : Number((y10 - 0.40).toFixed(2));
+          const y2 = gsec2?.price ? Number(gsec2.price) : Number((y10 - 0.80).toFixed(2));
+          const cpiVal = cpiRow?.price ? Number(cpiRow.price) : 6.09;
+          const eodRepo = repoRow?.price && Number(repoRow.price) >= 3.0 && Number(repoRow.price) <= 15.0
+            ? Number(repoRow.price)
+            : DEFAULT_RBI_REPO_RATE_PCT;
           const spreadBps = Math.round((y10 - y2) * 100);
           const trepsVol = Number(treps?.metadata?.totalVolumeCr ?? BASELINE_CCIL_DATA.treps.totalVolumeCr);
           const lafLiq = rowMap.get("LIQ_SYSTEMIC_LAF")?.price
@@ -313,6 +320,7 @@ export class CcilMarketService {
 
           const eodSnapshot: CcilMoneyMarketSnapshot = {
             ...BASELINE_CCIL_DATA,
+            repoRate: eodRepo,
             asOfDate: eodDate,
             fbilMiborOvernight: mibor?.price ? Number(mibor.price) : BASELINE_CCIL_DATA.fbilMiborOvernight,
             systemicLiquidityCr: lafLiq,
@@ -460,18 +468,18 @@ export class CcilMarketService {
 
       // Check if Repo Rate or SDF is updated
       const repoMatch = html.match(/Policy\s+Repo\s+Rate[^%\d]*(\d+\.?\d*)\s*%/i) ??
-        html.match(/Repo\s+Rate[^%\d]*(\d+\.?\d*)\s*%/i);
-      const rawRepoRate = repoMatch ? Number.parseFloat(repoMatch[1]) : 6.50;
+        html.match(/(?<!Reverse\s)Repo\s+Rate[^%\d]*(\d+\.?\d*)\s*%/i);
+      const rawRepoRate = repoMatch ? Number.parseFloat(repoMatch[1]) : DEFAULT_RBI_REPO_RATE_PCT;
 
-      // Sanity guardrail: In the active MPC policy corridor, Repo Rate is 6.00% - 7.50%
-      const repoRate = rawRepoRate >= 6.0 && rawRepoRate <= 7.5 ? rawRepoRate : 6.50;
+      // Broad macro sanity guardrail (3.00% - 15.00%) so easing or tightening cycles are never discarded
+      const repoRate = rawRepoRate >= 3.0 && rawRepoRate <= 15.0 ? rawRepoRate : DEFAULT_RBI_REPO_RATE_PCT;
 
       // Baseline curve from RBI repo rate, overridden below by live Upstox IRD (FUTIRT) implied yields when active
-      let base10Y = Number((repoRate + 0.29).toFixed(2));
-      let base10YCleanPrice = 101.85;
-      const base5Y = Number((repoRate + 0.14).toFixed(2));
-      const base2Y = Number((repoRate + 0.01).toFixed(2));
-      let base91D = Number((repoRate + 0.04).toFixed(2));
+      let base10Y = Number((repoRate + 1.35).toFixed(2));
+      let base10YCleanPrice = 98.45;
+      const base5Y = Number((repoRate + 0.95).toFixed(2));
+      const base2Y = Number((repoRate + 0.55).toFixed(2));
+      let base91D = Number((repoRate + 0.05).toFixed(2));
       const trepsWAR = Number((repoRate - 0.08).toFixed(2));
       let liveForexSpot = BASELINE_CCIL_DATA.forexSpot;
       let irdSourceSuffix = "";
@@ -527,19 +535,20 @@ export class CcilMarketService {
         /* non-fatal Upstox CDS/IRD enrichment fallback */
       }
 
-      let cpi = 6.21;
+      let cpi = 6.09;
       try {
         const { indiaCpiService } = await import("./macro/india-cpi-service");
         const cpiRep = await indiaCpiService.getLatestCpiReport(base10Y, repoRate);
         if (cpiRep?.headlineCpi && cpiRep.headlineCpi > 0) cpi = cpiRep.headlineCpi;
       } catch {
-        // fallback to 6.21
+        // fallback to 6.09
       }
       const spread10Y_2Y = Math.round((base10Y - base2Y) * 100);
 
       const today = new Date().toISOString().split("T")[0];
 
       return {
+        repoRate: Number(repoRate.toFixed(2)),
         fbilMiborOvernight: Number(repoRate.toFixed(2)),
         systemicLiquidityCr: -35000,
         liquidityStatus: "Deficit",

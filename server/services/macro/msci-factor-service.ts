@@ -16,7 +16,10 @@
 import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
+import { AUTHORITATIVE_POLICY_RATES } from "./central-bank-policy-service";
 import { telemetryBus } from "../engine-telemetry-bus";
+import { distributedCache } from "../../utils/distributed-cache";
+import { CurrencyExchangeService } from "../currency-exchange-service";
 import {
   msciIndexFactors,
   countryMarketProfiles,
@@ -99,7 +102,7 @@ export interface CountryMarketAnalysis {
   peRatio: number;
   sovereignYield10Y: number;
   centralBankPolicyRate: number;
-  yieldSpreadVsIndiaBps: number; // India 10Y (6.79%) - Country 10Y
+  yieldSpreadVsIndiaBps: number; // India 10Y G-Sec - Country 10Y
   correlationWithNifty90D: number;
   rollingBetaVsNifty: number;
   macroStatus: "EXPANSION" | "DECELERATION" | "STIMULUS_PIVOT" | "DEFENSIVE";
@@ -132,15 +135,20 @@ export interface MsciGlobalCountryReport {
   meta: {
     executionLatencyMs: number;
     dataSource: string;
+    provenance?: "PARTIAL_LIVE" | "STATIC_BENCHMARK";
+    liveFeeds?: string[];
+    disclaimer?: string;
   };
 }
 
-// ── In-Memory Cache ─────────────────────────────────────────────────────────
-let _cachedMsciReport: { report: MsciGlobalCountryReport; expiresAt: number } | null = null;
-const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const CACHE_KEY = "macro:msci-factor-service:v1";
+const CACHE_TTL_SEC = 15 * 60; // 15 minutes
+const DEFAULT_USD_INR = 92.32;
+const DEFAULT_INDIA_10Y = 7.35;
 
 export class MsciFactorService {
   private readonly version = MSCI_SERVICE_VERSION;
+  private readonly currencyService = CurrencyExchangeService.getInstance();
 
   /**
    * Generates the comprehensive MSCI Index Factor and Global Country Market Report.
@@ -148,24 +156,66 @@ export class MsciFactorService {
   async getGlobalCountryReport(forceRefresh = false): Promise<MsciGlobalCountryReport> {
     const t0 = Date.now();
 
-    if (!forceRefresh && _cachedMsciReport && _cachedMsciReport.expiresAt > Date.now()) {
-      return _cachedMsciReport.report;
+    if (!forceRefresh) {
+      const cached = await distributedCache.getJson<MsciGlobalCountryReport>(CACHE_KEY);
+      if (cached) return cached;
     }
 
     try {
-      logger.info("[MsciFactorService] Computing MSCI factor attributions & global country analysis...");
+      logger.info("[MsciFactorService] Computing MSCI factor attributions & global country analysis...", {
+        event: "MSCI_REPORT_START",
+        user_id: "system",
+        latency_ms: 0,
+        status: "running",
+      });
+
+      // Resolve live FX (USD/INR), India 10Y G-Sec yield, and canonical central bank policy rates concurrently (1500ms budget)
+      const withBudget = <T>(p: Promise<T>, ms = 1500): Promise<T | null> =>
+        Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]).catch(() => null);
+
+      const [fxVal, ccilVal, cbRates] = await Promise.all([
+        withBudget(this.currencyService.fetchExchangeRates("USD")),
+        withBudget(
+          (async () => {
+            const { ccilMarketService } = await import("../ccil-market-service");
+            return ccilMarketService.getSovereignBenchmarks();
+          })(),
+        ),
+        withBudget(
+          (async () => {
+            const { centralBankPolicyService } = await import("./central-bank-policy-service");
+            return centralBankPolicyService.getAllActiveRates();
+          })(),
+        ),
+      ]);
+
+      const liveFeeds: string[] = [];
+      let usdInrRate = DEFAULT_USD_INR;
+      if (fxVal?.INR && fxVal.INR > 70 && fxVal.INR < 120) {
+        usdInrRate = Number(fxVal.INR.toFixed(2));
+        liveFeeds.push("FX_USDINR_LIVE");
+      }
+
+      let india10YYield = DEFAULT_INDIA_10Y;
+      const y10 = ccilVal?.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent;
+      if (y10 && y10 > 0) {
+        india10YYield = y10;
+        liveFeeds.push("CCIL_INDIA_10Y");
+      }
+
+      if (cbRates?.RBI) liveFeeds.push("CBPR_CANONICAL_POLICY_RATES");
 
       // 1. Gather MSCI Benchmark and Factor Series
       const factors = this.getMsciFactorProfiles();
 
       // 2. Compute Rebalancing Inflow Estimator
-      const rebalancing = this.computeRebalancingEstimates();
+      const rebalancing = this.computeRebalancingEstimates(usdInrRate);
 
-      // 3. Gather Global Country Market Profiles
-      const countryMarkets = this.getCountryMarketProfiles();
+      // 3. Gather Global Country Market Profiles (unified India 10Y + canonical central bank rates)
+      const countryMarkets = this.getCountryMarketProfiles(india10YYield, cbRates);
 
       // 4. Gather Indian ADR Performances & Overnight Sector Signals
-      const indianAdrs = this.getIndianAdrPerformances();
+      const indianAdrs = this.getIndianAdrPerformances(usdInrRate);
       const adrComposite = this.computeAdrComposite(indianAdrs);
 
       // 5. Derive India vs Global Multiples & Factor Leadership
@@ -200,6 +250,9 @@ export class MsciFactorService {
         factorRotationRegime = "DEFENSIVE_LOW_VOL_LEAD";
       }
 
+      const latencyMs = Date.now() - t0;
+      const provenance: "PARTIAL_LIVE" | "STATIC_BENCHMARK" = liveFeeds.length > 0 ? "PARTIAL_LIVE" : "STATIC_BENCHMARK";
+
       const report: MsciGlobalCountryReport = {
         engine_version: this.version,
         calculation_timestamp: new Date().toISOString(),
@@ -228,28 +281,44 @@ export class MsciFactorService {
         indianAdrs,
         adrComposite,
         meta: {
-          executionLatencyMs: Date.now() - t0,
-          dataSource: "FintekPro Institutional Benchmarks (MSCI Research, Bloomberg & Exchange Official Feeds)",
+          executionLatencyMs: latencyMs,
+          dataSource: "STATIC_BENCHMARK (Curated MSCI/ADR reference snapshots; live CBPR policy rates, CCIL 10Y & FX overlaid when available)",
+          provenance,
+          liveFeeds,
+          disclaimer:
+            "Informational MSCI factor & ADR reference data only; not investment advice or a promise of returns. MSCI index multiples and ADR quotes use static benchmark snapshots until licensed MSCI/US exchange feeds are enabled.",
         },
       };
 
-      _cachedMsciReport = {
-        report,
-        expiresAt: Date.now() + CACHE_TTL_MS,
-      };
+      await distributedCache.setJson(CACHE_KEY, report, CACHE_TTL_SEC);
 
-      const factorCoverage = report.factorAttribution?.factors?.length ?? 5;
-      const dynamicQualityScore = Math.max(50, Math.min(100, Math.round(factorCoverage >= 5 ? 98 : factorCoverage * 18)));
-      this.reportTelemetry(Date.now() - t0, dynamicQualityScore, 0);
+      const honestQualityScore = liveFeeds.length >= 2 ? 78 : liveFeeds.length === 1 ? 72 : 66;
+      this.reportTelemetry(latencyMs, honestQualityScore, 0);
 
       // Non-blocking persistence for regulatory audit trail
       this.persistMsciProfiles(report).catch((err) => {
         logger.warn("[MsciFactorService] Audit persistence skipped", { error: err?.message });
       });
 
+      logger.info("[MsciFactorService] MSCI & country report computed", {
+        event: "MSCI_REPORT_COMPUTED",
+        user_id: "system",
+        latency_ms: latencyMs,
+        status: "success",
+        provenance,
+        usdInrRate,
+        india10YYield,
+      });
+
       return report;
     } catch (err: any) {
-      logger.error("[MsciFactorService] Failed computing MSCI report", { error: err?.message });
+      logger.error("[MsciFactorService] Failed computing MSCI report", {
+        event: "MSCI_REPORT_ERROR",
+        user_id: "system",
+        latency_ms: Date.now() - t0,
+        status: "error",
+        error: err?.message,
+      });
       this.reportTelemetry(Date.now() - t0, 50, 1);
       throw err;
     }
@@ -436,7 +505,7 @@ export class MsciFactorService {
   /**
    * Computes forward passive institutional inflow estimates for upcoming MSCI Rebalancing.
    */
-  computeRebalancingEstimates(): MsciRebalancingEstimate {
+  computeRebalancingEstimates(usdInrRate = DEFAULT_USD_INR): MsciRebalancingEstimate {
     // Current India weight: ~20.45%, projected to rise toward ~20.80% based on float expansions & new listings
     const currentWeight = 20.45;
     const projectedWeight = 20.8;
@@ -444,7 +513,6 @@ export class MsciFactorService {
 
     // Rule of thumb: Every 10 bps increase in India MSCI EM weight attracts ~$550M USD in automated passive inflows
     const inflowUsdMn = Math.round((deltaBps / 10) * 550);
-    const usdInrRate = 86.85;
     const inflowInrCr = Math.round((inflowUsdMn * usdInrRate * 1000000) / 10000000);
 
     return {
@@ -467,8 +535,15 @@ export class MsciFactorService {
   /**
    * Evaluates global country markets across Developed, Emerging, and Asian economies.
    */
-  getCountryMarketProfiles(): CountryMarketAnalysis[] {
-    const india10YYield = 6.79; // CCIL 10Y G-Sec
+  getCountryMarketProfiles(
+    india10YYield = DEFAULT_INDIA_10Y,
+    cbRates?: Record<string, { policyRatePct: number }> | null
+  ): CountryMarketAnalysis[] {
+    const fedRate = cbRates?.FED?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.FED.policyRatePct;
+    const rbiRate = cbRates?.RBI?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.RBI.policyRatePct;
+    const bojRate = cbRates?.BOJ?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.BOJ.policyRatePct;
+    const ecbRate = cbRates?.ECB?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.ECB.policyRatePct;
+    const boeRate = cbRates?.BOE?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.BOE.policyRatePct;
 
     return [
       {
@@ -483,7 +558,7 @@ export class MsciFactorService {
         changePctYtd: 22.8,
         peRatio: 26.5,
         sovereignYield10Y: 4.58,
-        centralBankPolicyRate: 4.75,
+        centralBankPolicyRate: fedRate,
         yieldSpreadVsIndiaBps: Math.round((india10YYield - 4.58) * 100),
         correlationWithNifty90D: 0.44,
         rollingBetaVsNifty: 0.68,
@@ -502,8 +577,8 @@ export class MsciFactorService {
         changePct1M: 1.8,
         changePctYtd: 15.2,
         peRatio: 23.4,
-        sovereignYield10Y: 6.79,
-        centralBankPolicyRate: 6.5,
+        sovereignYield10Y: india10YYield,
+        centralBankPolicyRate: rbiRate,
         yieldSpreadVsIndiaBps: 0,
         correlationWithNifty90D: 1.0,
         rollingBetaVsNifty: 1.0,
@@ -542,9 +617,9 @@ export class MsciFactorService {
         changePct1M: 1.2,
         changePctYtd: 18.4,
         peRatio: 16.8,
-        sovereignYield10Y: 1.02,
-        centralBankPolicyRate: 0.25,
-        yieldSpreadVsIndiaBps: Math.round((india10YYield - 1.02) * 100),
+        sovereignYield10Y: 1.45,
+        centralBankPolicyRate: bojRate,
+        yieldSpreadVsIndiaBps: Math.round((india10YYield - 1.45) * 100),
         correlationWithNifty90D: 0.36,
         rollingBetaVsNifty: 0.52,
         macroStatus: "DECELERATION",
@@ -563,7 +638,7 @@ export class MsciFactorService {
         changePctYtd: 15.2,
         peRatio: 14.2,
         sovereignYield10Y: 2.35,
-        centralBankPolicyRate: 3.25,
+        centralBankPolicyRate: ecbRate,
         yieldSpreadVsIndiaBps: Math.round((india10YYield - 2.35) * 100),
         correlationWithNifty90D: 0.41,
         rollingBetaVsNifty: 0.58,
@@ -583,7 +658,7 @@ export class MsciFactorService {
         changePctYtd: 7.2,
         peRatio: 12.5,
         sovereignYield10Y: 4.45,
-        centralBankPolicyRate: 4.75,
+        centralBankPolicyRate: boeRate,
         yieldSpreadVsIndiaBps: Math.round((india10YYield - 4.45) * 100),
         correlationWithNifty90D: 0.39,
         rollingBetaVsNifty: 0.54,
@@ -658,8 +733,7 @@ export class MsciFactorService {
    * Evaluates Indian ADR performance across US exchanges (NYSE / NASDAQ),
    * calculating implied INR prices, arbitrage premium/discount, and overnight sector signals.
    */
-  getIndianAdrPerformances(): IndianAdrPerformance[] {
-    const usdInrRate = 86.85;
+  getIndianAdrPerformances(usdInrRate = DEFAULT_USD_INR): IndianAdrPerformance[] {
 
     const adrs: Array<{
       symbol: string;
@@ -861,63 +935,10 @@ export class MsciFactorService {
         `);
       }
 
-      // 2. Persist Country Market Profiles
-      for (const c of report.countryMarkets) {
-        await db.execute(sql`
-          INSERT INTO country_market_profiles (
-            country_code,
-            country_name,
-            region,
-            benchmark_index,
-            local_currency,
-            last_close,
-            change_pct_1d,
-            change_pct_1m,
-            change_pct_ytd,
-            pe_ratio,
-            sovereign_yield_10y,
-            central_bank_policy_rate,
-            correlation_with_nifty_90d,
-            rolling_beta_vs_nifty,
-            macro_status,
-            capital_flow_sentiment,
-            updated_at
-          ) VALUES (
-            ${c.countryCode},
-            ${c.countryName},
-            ${c.region},
-            ${c.benchmarkIndex},
-            ${c.localCurrency},
-            ${c.lastClose},
-            ${c.changePct1D},
-            ${c.changePct1M},
-            ${c.changePctYtd},
-            ${c.peRatio},
-            ${c.sovereignYield10Y},
-            ${c.centralBankPolicyRate},
-            ${c.correlationWithNifty90D},
-            ${c.rollingBetaVsNifty},
-            ${c.macroStatus},
-            ${c.capitalFlowSentiment},
-            NOW()
-          )
-          ON CONFLICT (country_code) DO UPDATE SET
-            last_close = EXCLUDED.last_close,
-            change_pct_1d = EXCLUDED.change_pct_1d,
-            change_pct_1m = EXCLUDED.change_pct_1m,
-            change_pct_ytd = EXCLUDED.change_pct_ytd,
-            pe_ratio = EXCLUDED.pe_ratio,
-            sovereign_yield_10y = EXCLUDED.sovereign_yield_10y,
-            central_bank_policy_rate = EXCLUDED.central_bank_policy_rate,
-            correlation_with_nifty_90d = EXCLUDED.correlation_with_nifty_90d,
-            rolling_beta_vs_nifty = EXCLUDED.rolling_beta_vs_nifty,
-            macro_status = EXCLUDED.macro_status,
-            capital_flow_sentiment = EXCLUDED.capital_flow_sentiment,
-            updated_at = NOW();
-        `);
-      }
+      // Note: country_market_profiles table ownership belongs exclusively to GlobalMarketIntelligenceEngine (GMIE)
+      // to prevent schema/sentiment write collisions across concurrent pods.
 
-      // 3. Persist Indian ADR Tracking
+      // 2. Persist Indian ADR Tracking
       for (const adr of report.indianAdrs) {
         await db.execute(sql`
           INSERT INTO indian_adr_tracking (

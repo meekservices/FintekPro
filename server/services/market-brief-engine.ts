@@ -471,9 +471,11 @@ class InProcessMarketSnapshotStore {
 		if (!base.cdsIrdPulse && region === "india") {
 			try {
 				const { getInstitutionalDerivativesBriefPulse } = await import("./currency-ird-analytics-service");
+				const { centralBankPolicyService } = await import("./macro/central-bank-policy-service");
+				const rbiPolicy = await centralBankPolicyService.getActiveRate("RBI").catch(() => null);
 				base.cdsIrdPulse = await getInstitutionalDerivativesBriefPulse({
 					usdInrSpot: base.forex.usdInr,
-					rbiRepoRate: 6.50,
+					rbiRepoRate: rbiPolicy?.policyRatePct ?? 6.00,
 				});
 				if (base.cdsIrdPulse) liveFeedsLoaded++;
 			} catch {

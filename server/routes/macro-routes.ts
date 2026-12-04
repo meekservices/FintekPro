@@ -12,6 +12,13 @@
 
 import { type Express, type Request, type Response } from "express";
 import crypto from "crypto";
+import { z } from "zod";
+import { requireAdmin } from "../middleware/roleMiddleware";
+import {
+	centralBankPolicyService,
+	CBPR_SERVICE_VERSION,
+	type CentralBankCode,
+} from "../services/macro/central-bank-policy-service";
 import { globalMacroTransmissionService } from "../services/macro/global-macro-transmission-service";
 import { globalMarketIntelligenceEngine } from "../services/macro/global-market-intelligence-engine";
 import { msciFactorService } from "../services/macro/msci-factor-service";
@@ -356,92 +363,226 @@ export function registerMacroRoutes(app: Express): void {
 		}
 	});
 
-	// ── Domestic Market Intelligence Engine (DMIE) Routes ────────────────────
+	// ── Domestic Market Intelligence Engine (DMIE v2.0) Routes ───────────────
 
 	/**
 	 * GET /api/macro/domestic-radar
-	 * Returns full consolidated Domestic Market Intelligence Report (RBI, CCIL G-Sec, Breadth, Derivatives, SIPs).
+	 * Returns full consolidated Domestic Market Intelligence Report (RBI, CCIL G-Sec, ERP, Breadth, Derivatives, SIPs).
+	 * Force-refresh (?refresh=true) is token-bucket rate-limited to protect upstream feeds.
 	 */
 	app.get("/api/macro/domestic-radar", async (req: Request, res: Response) => {
 		const t0 = Date.now();
 		const forceRefresh = req.query.refresh === "true" || req.query.forceRefresh === "true";
+		const userId = (req as any).user?.id ? String((req as any).user.id) : "ANONYMOUS";
+
 		try {
-			const { domesticMarketIntelligenceEngine } = await import("../services/macro/domestic-market-intelligence-engine");
-			const report = await domesticMarketIntelligenceEngine.getDomesticIntelligenceReport(forceRefresh);
+			if (forceRefresh) {
+				const { consumeRateLimitToken } = await import("../middleware/distributed-rate-limiter");
+				const rl = await consumeRateLimitToken(userId !== "ANONYMOUS" ? userId : req.ip || "unknown", {
+					keyPrefix: "dmie-refresh",
+					maxCapacity: 3,
+					refillRateMs: 60_000,
+				});
+				if (!rl.allowed) {
+					return res.status(429).json({
+						success: false,
+						error_code: "DMIE_REFRESH_RATE_LIMITED",
+						message: "Force-refresh rate limit exceeded. Retry after cooldown or omit refresh=true for cached data.",
+						retryable: true,
+						meta: { timestamp: new Date().toISOString(), retryAfterMs: rl.retryAfterMs },
+					});
+				}
+			}
+
+			const { domesticMarketIntelligenceEngine, DMIE_VERSION } = await import(
+				"../services/macro/domestic-market-intelligence-engine"
+			);
+			const report = await domesticMarketIntelligenceEngine.getDomesticIntelligenceReport(
+				forceRefresh,
+				{
+					userId,
+					riskProfile: typeof req.query.riskProfile === "string" ? req.query.riskProfile : undefined,
+					investmentHorizon: typeof req.query.horizon === "string" ? req.query.horizon : undefined,
+					userSegment: typeof req.query.segment === "string" ? req.query.segment : undefined,
+				},
+				"api"
+			);
+
+			const latencyMs = Date.now() - t0;
+			logger.info("[MacroRoutes] Served DMIE domestic radar", {
+				event: "DMIE_RADAR_SERVED",
+				user_id: userId,
+				latency_ms: latencyMs,
+				status: report.dataQuality.degradedMode ? "degraded" : "success",
+			});
+
 			return res.status(200).json({
 				success: true,
 				data: report,
 				meta: {
 					timestamp: new Date().toISOString(),
-					version: report.engine_version,
-					latency_ms: Date.now() - t0,
+					version: report.engine_version || DMIE_VERSION,
+					latency_ms: latencyMs,
 				},
 			});
 		} catch (err: any) {
-			logger.error("[MacroRoutes] Failed to fetch DMIE domestic intelligence report", { error: err?.message });
+			const latencyMs = Date.now() - t0;
+			logger.error("[MacroRoutes] Failed to fetch DMIE domestic intelligence report", {
+				event: "DMIE_RADAR_ERROR",
+				user_id: userId,
+				latency_ms: latencyMs,
+				status: "error",
+				error: err?.message,
+			});
 			return res.status(500).json({
 				success: false,
-				error: "DMIE_FETCH_FAILED",
+				error_code: "DMIE_FETCH_FAILED",
 				message: err?.message || "Failed to fetch domestic market intelligence report",
-				meta: { timestamp: new Date().toISOString(), version: "DMIE-v1.0.0" },
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: "DMIE-v2.0.0" },
 			});
 		}
 	});
 
 	/**
 	 * GET /api/macro/domestic-macro
-	 * Returns pure domestic macro factors: RBI policy stance, CPI inflation, CCIL sovereign debt, AMFI SIP inflows.
+	 * Returns pure domestic macro factors: RBI policy corridor/stance, CPI inflation, CCIL sovereign debt, ERP, AMFI SIP inflows.
 	 */
-	app.get("/api/macro/domestic-macro", async (_req: Request, res: Response) => {
+	app.get("/api/macro/domestic-macro", async (req: Request, res: Response) => {
 		const t0 = Date.now();
+		const forceRefresh = req.query.refresh === "true" || req.query.forceRefresh === "true";
+		const userId = (req as any).user?.id ? String((req as any).user.id) : "ANONYMOUS";
 		try {
-			const { domesticMarketIntelligenceEngine } = await import("../services/macro/domestic-market-intelligence-engine");
-			const macro = await domesticMarketIntelligenceEngine.evaluateDomesticMacro();
+			if (forceRefresh) {
+				const { consumeRateLimitToken } = await import("../middleware/distributed-rate-limiter");
+				const rl = await consumeRateLimitToken(userId !== "ANONYMOUS" ? userId : req.ip || "unknown", {
+					keyPrefix: "dmie-refresh",
+					maxCapacity: 3,
+					refillRateMs: 60_000,
+				});
+				if (!rl.allowed) {
+					return res.status(429).json({
+						success: false,
+						error_code: "DMIE_REFRESH_RATE_LIMITED",
+						message: "Force-refresh rate limit exceeded.",
+						retryable: true,
+						meta: { timestamp: new Date().toISOString(), retryAfterMs: rl.retryAfterMs },
+					});
+				}
+			}
+
+			const { domesticMarketIntelligenceEngine, DMIE_VERSION } = await import(
+				"../services/macro/domestic-market-intelligence-engine"
+			);
+			const macro = await domesticMarketIntelligenceEngine.evaluateDomesticMacro(undefined, forceRefresh);
 			return res.status(200).json({
 				success: true,
 				data: macro,
 				meta: {
 					timestamp: new Date().toISOString(),
-					version: "DMIE-v1.0.0",
+					version: DMIE_VERSION,
 					latency_ms: Date.now() - t0,
 				},
 			});
 		} catch (err: any) {
-			logger.error("[MacroRoutes] Failed to fetch domestic macro factors", { error: err?.message });
+			logger.error("[MacroRoutes] Failed to fetch domestic macro factors", {
+				event: "DMIE_MACRO_ERROR",
+				user_id: userId,
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: err?.message,
+			});
 			return res.status(500).json({
 				success: false,
-				error: "DOMESTIC_MACRO_FETCH_FAILED",
+				error_code: "DOMESTIC_MACRO_FETCH_FAILED",
 				message: err?.message || "Failed to fetch domestic macro factors",
-				meta: { timestamp: new Date().toISOString(), version: "DMIE-v1.0.0" },
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: "DMIE-v2.0.0" },
 			});
 		}
 	});
 
 	/**
 	 * GET /api/macro/domestic-micro
-	 * Returns pure domestic micro factors: NSE/BSE breadth, derivatives PCR & participant OI, sector rotation.
+	 * Returns pure domestic micro factors: NSE/BSE breadth, circuits, 52W H/L, derivatives PCR & participant OI, cap-weighted sector rotation.
 	 */
-	app.get("/api/macro/domestic-micro", async (_req: Request, res: Response) => {
+	app.get("/api/macro/domestic-micro", async (req: Request, res: Response) => {
 		const t0 = Date.now();
+		const userId = (req as any).user?.id ? String((req as any).user.id) : "ANONYMOUS";
 		try {
-			const { domesticMarketIntelligenceEngine } = await import("../services/macro/domestic-market-intelligence-engine");
+			const { domesticMarketIntelligenceEngine, DMIE_VERSION } = await import(
+				"../services/macro/domestic-market-intelligence-engine"
+			);
 			const micro = await domesticMarketIntelligenceEngine.evaluateDomesticMicro();
 			return res.status(200).json({
 				success: true,
 				data: micro,
 				meta: {
 					timestamp: new Date().toISOString(),
-					version: "DMIE-v1.0.0",
+					version: DMIE_VERSION,
 					latency_ms: Date.now() - t0,
 				},
 			});
 		} catch (err: any) {
-			logger.error("[MacroRoutes] Failed to fetch domestic micro factors", { error: err?.message });
+			logger.error("[MacroRoutes] Failed to fetch domestic micro factors", {
+				event: "DMIE_MICRO_ERROR",
+				user_id: userId,
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: err?.message,
+			});
 			return res.status(500).json({
 				success: false,
-				error: "DOMESTIC_MICRO_FETCH_FAILED",
+				error_code: "DOMESTIC_MICRO_FETCH_FAILED",
 				message: err?.message || "Failed to fetch domestic micro factors",
-				meta: { timestamp: new Date().toISOString(), version: "DMIE-v1.0.0" },
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: "DMIE-v2.0.0" },
+			});
+		}
+	});
+
+	/**
+	 * GET /api/macro/domestic-history
+	 * Paginated historical DMIE snapshots for SEBI audit trail & regime time-series charting.
+	 */
+	app.get("/api/macro/domestic-history", async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const page = Number.parseInt(String(req.query.page ?? "1"), 10) || 1;
+		const limit = Number.parseInt(String(req.query.limit ?? "30"), 10) || 30;
+		const userId = (req as any).user?.id ? String((req as any).user.id) : "ANONYMOUS";
+		try {
+			const { domesticMarketIntelligenceEngine, DMIE_VERSION } = await import(
+				"../services/macro/domestic-market-intelligence-engine"
+			);
+			const history = await domesticMarketIntelligenceEngine.getHistoricalSnapshots(page, limit);
+			return res.status(200).json({
+				success: true,
+				data: history.items,
+				pagination: {
+					page: history.page,
+					limit: history.limit,
+					total: history.total,
+				},
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: DMIE_VERSION,
+					latency_ms: Date.now() - t0,
+				},
+			});
+		} catch (err: any) {
+			logger.error("[MacroRoutes] Failed to fetch DMIE historical snapshots", {
+				event: "DMIE_HISTORY_ERROR",
+				user_id: userId,
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: err?.message,
+			});
+			return res.status(500).json({
+				success: false,
+				error_code: "DMIE_HISTORY_FETCH_FAILED",
+				message: err?.message || "Failed to fetch historical DMIE snapshots",
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: "DMIE-v2.0.0" },
 			});
 		}
 	});
@@ -1166,6 +1307,203 @@ export function registerMacroRoutes(app: Express): void {
 				error: "TRIPWIRES_FETCH_FAILED",
 				message: err?.message || "Failed to fetch systemic tripwires",
 				meta: { timestamp: new Date().toISOString(), version: "CMCB-v1.0.0" },
+			});
+		}
+	});
+
+	// ── Central Bank Policy Rates Single Source of Truth (CBPR) Routes ───────
+
+	const recordPolicyRateBodySchema = z.object({
+		centralBank: z.enum(["RBI", "FED", "ECB", "BOJ", "BOE"]),
+		effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "effectiveDate must be YYYY-MM-DD"),
+		policyRatePct: z.number().min(-2).max(25),
+		corridorLowerPct: z.number().min(-2).max(25).nullable().optional(),
+		corridorUpperPct: z.number().min(-2).max(25).nullable().optional(),
+		previousRatePct: z.number().min(-2).max(25).nullable().optional(),
+		changeBps: z.number().int().min(-1000).max(1000).optional(),
+		crrPct: z.number().min(0).max(30).nullable().optional(),
+		slrPct: z.number().min(0).max(50).nullable().optional(),
+		bankRatePct: z.number().min(0).max(25).nullable().optional(),
+		policyStance: z.enum([
+			"ACCOMMODATIVE",
+			"NEUTRAL",
+			"WITHDRAWAL_OF_ACCOMMODATION",
+			"CALIBRATED_TIGHTENING",
+		]),
+		voteSplit: z.string().max(24).nullable().optional(),
+		nextMeetingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+		meetingNotes: z.string().max(2000).nullable().optional(),
+	});
+
+	/**
+	 * GET /api/macro/policy-rates
+	 * Returns all active central bank policy rates (RBI, FED, ECB, BOJ, BOE) from the canonical SSOT table.
+	 */
+	app.get("/api/macro/policy-rates", async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const forceRefresh = req.query.refresh === "true";
+		try {
+			const rates = await centralBankPolicyService.getAllActiveRates(forceRefresh);
+			return res.status(200).json({
+				success: true,
+				data: rates,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: CBPR_SERVICE_VERSION,
+					latency_ms: Date.now() - t0,
+				},
+			});
+		} catch (err: any) {
+			logger.error("[MacroRoutes] Failed to fetch central bank policy rates", {
+				event: "POLICY_RATES_FETCH_FAILED",
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: err?.message,
+			});
+			return res.status(500).json({
+				success: false,
+				error_code: "POLICY_RATES_FETCH_FAILED",
+				message: err?.message || "Failed to fetch central bank policy rates",
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: CBPR_SERVICE_VERSION },
+			});
+		}
+	});
+
+	/**
+	 * GET /api/macro/policy-rates/:bank/history
+	 * Paginated audit history of policy rate decisions for a central bank (RBI | FED | ECB | BOJ | BOE | ALL).
+	 */
+	app.get("/api/macro/policy-rates/:bank/history", async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const rawBank = String(req.params.bank || "ALL").toUpperCase();
+		const validBanks = new Set(["RBI", "FED", "ECB", "BOJ", "BOE"]);
+		const bankFilter = rawBank === "ALL" ? undefined : (validBanks.has(rawBank) ? (rawBank as CentralBankCode) : null);
+
+		if (bankFilter === null) {
+			return res.status(400).json({
+				success: false,
+				error_code: "INVALID_CENTRAL_BANK",
+				message: `Unsupported central bank "${rawBank}". Allowed: RBI, FED, ECB, BOJ, BOE, ALL`,
+				retryable: false,
+				meta: { timestamp: new Date().toISOString(), version: CBPR_SERVICE_VERSION },
+			});
+		}
+
+		const page = Number.parseInt(String(req.query.page ?? "1"), 10) || 1;
+		const limit = Number.parseInt(String(req.query.limit ?? "25"), 10) || 25;
+		try {
+			const history = await centralBankPolicyService.getRateHistory(bankFilter, page, limit);
+			return res.status(200).json({
+				success: true,
+				data: history.items,
+				pagination: {
+					page: history.page,
+					limit: history.limit,
+					total: history.total,
+				},
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: CBPR_SERVICE_VERSION,
+					latency_ms: Date.now() - t0,
+				},
+			});
+		} catch (err: any) {
+			return res.status(500).json({
+				success: false,
+				error_code: "POLICY_RATE_HISTORY_FAILED",
+				message: err?.message || "Failed to fetch policy rate history",
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: CBPR_SERVICE_VERSION },
+			});
+		}
+	});
+
+	/**
+	 * POST /api/admin/macro/policy-rates
+	 * Admin-only endpoint to record an MPC/FOMC rate decision.
+	 * Atomically updates central_bank_policy_rates, writes through to golden_prices & admin_settings,
+	 * and invalidates DMIE/CCIL caches so all engines reflect the decision immediately.
+	 */
+	app.post("/api/admin/macro/policy-rates", requireAdmin, async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const userId = (req as any).user?.id ? String((req as any).user.id) : "ADMIN";
+		const parsed = recordPolicyRateBodySchema.safeParse(req.body);
+		if (!parsed.success) {
+			return res.status(400).json({
+				success: false,
+				error_code: "INVALID_POLICY_RATE_PAYLOAD",
+				message: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+				retryable: false,
+				meta: { timestamp: new Date().toISOString(), version: CBPR_SERVICE_VERSION },
+			});
+		}
+
+		try {
+			const recorded = await centralBankPolicyService.recordPolicyDecision({
+				...parsed.data,
+				updatedBy: userId,
+				source: "admin_manual",
+			});
+			return res.status(200).json({
+				success: true,
+				data: recorded,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: CBPR_SERVICE_VERSION,
+					latency_ms: Date.now() - t0,
+				},
+			});
+		} catch (err: any) {
+			logger.error("[MacroRoutes] Admin policy rate update failed", {
+				event: "ADMIN_POLICY_RATE_UPDATE_FAILED",
+				user_id: userId,
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: err?.message,
+			});
+			return res.status(500).json({
+				success: false,
+				error_code: "POLICY_RATE_UPDATE_FAILED",
+				message: err?.message || "Failed to record central bank policy rate decision",
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: CBPR_SERVICE_VERSION },
+			});
+		}
+	});
+
+	/**
+	 * POST /api/admin/macro/policy-rates/sync
+	 * Admin-only trigger to synchronize RBI & US Fed rates from live automated feeds.
+	 */
+	app.post("/api/admin/macro/policy-rates/sync", requireAdmin, async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const userId = (req as any).user?.id ? String((req as any).user.id) : "ADMIN";
+		try {
+			const syncRes = await centralBankPolicyService.syncAutomatedPolicyRates();
+			logger.info("[MacroRoutes] Admin triggered automated policy rate sync", {
+				event: "ADMIN_POLICY_RATE_SYNC",
+				user_id: userId,
+				updated_banks: syncRes.updatedBanks,
+				latency_ms: Date.now() - t0,
+				status: "success",
+			});
+			return res.status(200).json({
+				success: true,
+				data: syncRes,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: CBPR_SERVICE_VERSION,
+					latency_ms: Date.now() - t0,
+				},
+			});
+		} catch (err: any) {
+			return res.status(500).json({
+				success: false,
+				error_code: "POLICY_RATE_SYNC_FAILED",
+				message: err?.message || "Automated policy rate sync failed",
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: CBPR_SERVICE_VERSION },
 			});
 		}
 	});

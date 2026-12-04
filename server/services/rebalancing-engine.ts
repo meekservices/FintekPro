@@ -398,9 +398,20 @@ class RebalancingEngine {
 		const mappedHorizon: "short" | "medium" | "long" =
 			(input.investmentHorizon ?? 5) <= 2 ? "short" : (input.investmentHorizon ?? 5) >= 5 ? "long" : "medium";
 
+		const effectiveUserId = (input as any).userId || "anonymous-rebalance";
+		const effectiveKycStatus: "verified" | "pending" | "rejected" | "none" =
+			(input as any).kycStatus === "verified" ||
+			(input as any).kycStatus === "pending" ||
+			(input as any).kycStatus === "rejected" ||
+			(input as any).kycStatus === "none"
+				? (input as any).kycStatus
+				: (input as any).userId
+					? "pending"
+					: "none";
+
 		const allRecommendations = rawRecommendations.map((rec) =>
 			faspAiGuardrailService.auditOutbound(rec, {
-				userId: "system-rebalance",
+				userId: effectiveUserId,
 				riskProfile: riskTier,
 				factorsConsidered: ["Drift Analysis", "Tax Impact", "Concentration Guardrail", macroCtx.macroRegime],
 				confidenceScore: 85,
@@ -409,7 +420,7 @@ class RebalancingEngine {
 		);
 
 		const aageCheck = await aiGovernanceEngine.validateAndResolve({
-			user_id: "system-rebalance",
+			user_id: effectiveUserId,
 			query: `Portfolio rebalancing analysis (${input.segment || "retail"})`,
 			ai_output: {
 				recommendation: allRecommendations.join(" | ") || "Portfolio allocation within target bands.",
@@ -420,7 +431,7 @@ class RebalancingEngine {
 			user_profile: {
 				risk_profile: riskTier,
 				investment_horizon: mappedHorizon,
-				kyc_status: "verified",
+				kyc_status: effectiveKycStatus,
 				user_segment:
 					input.segment === "retail" || input.segment === "hni" || input.segment === "corporate"
 						? input.segment
@@ -917,13 +928,18 @@ class RebalancingEngine {
 				estimatedTax = taxableAmount * slabRate;
 			}
 		} else {
-			// Debt instruments
-			if (isLongTerm) {
-				// LTCG debt: 12.5% no indexation (Finance Act 2024, held >= 24m)
+			// Debt instruments: Finance Act 2023 Sec 50AA — Specified debt mutual funds acquired >= Apr 1, 2023
+			// are deemed short-term and taxed at marginal slab rate regardless of holding period.
+			const isSec50aaSpecifiedDebt =
+				assetType.toLowerCase().includes("debt") ||
+				assetType.toLowerCase().includes("liquid") ||
+				assetType.toLowerCase().includes("short");
+			if (isLongTerm && !isSec50aaSpecifiedDebt) {
+				// Non-Sec-50AA debt (e.g., listed bonds/debentures held >= 24m): 12.5% LTCG (Finance Act 2024)
 				longTermGains = taxableAmount;
 				estimatedTax = taxableAmount * DEBT_LTCG_RATE;
 			} else {
-				// STCG debt: slab rate
+				// STCG debt / Sec 50AA debt MFs: marginal slab rate
 				shortTermGains = taxableAmount;
 				const slabRate = SLAB_RATE[String(taxBracket)] ?? SLAB_RATE.default;
 				estimatedTax = taxableAmount * slabRate;
@@ -993,7 +1009,7 @@ class RebalancingEngine {
 		const candidates = portfolioHoldings
 			.filter(h =>
 				EQUITY_TYPES.includes(h.assetType) &&  // equity LTCG only (s.112A)
-				h.holdingPeriodDays >= 365 &&            // must be in LTCG territory
+				h.holdingPeriodDays > 365 &&             // strictly > 12 months statutory LTCG threshold
 				h.unrealizedGain > 0,                    // must have positive gain to harvest
 			)
 			.sort((a, b) => b.unrealizedGain - a.unrealizedGain); // largest gain first
@@ -1011,16 +1027,16 @@ class RebalancingEngine {
 		for (const h of candidates) {
 			if (remainingExemption <= 0) break;
 			const harvestableGain = Math.min(h.unrealizedGain, remainingExemption);
-			const taxSaved = harvestableGain * EQUITY_LTCG_RATE; // 12.5% saved
+			const taxSaved = harvestableGain * EQUITY_LTCG_RATE * 1.04; // 12.5% + 4% statutory cess saved
 
 			harvests.push({
 				asset:           h.asset,
 				harvestableGain: Math.round(harvestableGain),
 				taxSaved:        Math.round(taxSaved),
 				action:          "sell_and_rebuy",
-				reasoning: `Harvest ₹${Math.round(harvestableGain).toLocaleString("en-IN")} LTCG gain tax-free within ₹1.25L exemption. ` +
-						   `Sell + immediate rebuy resets cost basis. Saves ₹${Math.round(taxSaved).toLocaleString("en-IN")} in future tax. ` +
-						   `Requires advisor confirmation — not auto-executed.`,
+				reasoning: `Harvest ₹${Math.round(harvestableGain).toLocaleString("en-IN")} LTCG gain tax-free within ₹1.25L Sec 112A exemption. ` +
+						   `Sell and rebuy on T+1 settlement day (avoid same-day rebuy to prevent speculative intraday reclassification) to reset cost basis. ` +
+						   `Saves ₹${Math.round(taxSaved).toLocaleString("en-IN")} (incl. 4% cess) in future tax. Requires advisor confirmation — not auto-executed.`,
 			});
 
 			remainingExemption -= harvestableGain;
@@ -1213,15 +1229,28 @@ class RebalancingEngine {
 		let expectedReturn = 0;
 		let volatility = 0;
 
+		const weightedAssets: Array<{ w: number; vol: number }> = [];
 		for (const [type, weight] of Object.entries(allocations)) {
 			const asset = ASSET_CLASSES.find((a) => a.type === type);
-			if (asset) {
-				expectedReturn += (weight / 100) * asset.expectedReturn;
-				volatility += (weight / 100) * asset.volatility;
+			if (asset && weight > 0) {
+				const w = weight / 100;
+				expectedReturn += w * asset.expectedReturn;
+				weightedAssets.push({ w, vol: asset.volatility });
 			}
 		}
 
-		const riskFreeRate = 5;
+		// Variance-covariance portfolio volatility with cross-asset correlation (rho = 0.35)
+		let portfolioVariance = 0;
+		const defaultCrossCorr = 0.35;
+		for (let i = 0; i < weightedAssets.length; i++) {
+			for (let j = 0; j < weightedAssets.length; j++) {
+				const corr = i === j ? 1 : defaultCrossCorr;
+				portfolioVariance += weightedAssets[i].w * weightedAssets[j].w * weightedAssets[i].vol * weightedAssets[j].vol * corr;
+			}
+		}
+		volatility = Math.sqrt(Math.max(0, portfolioVariance));
+
+		const riskFreeRate = 6.0; // Aligned with RBI Policy Repo Rate SSOT (6.00%)
 		const sharpeRatio =
 			volatility > 0 ? (expectedReturn - riskFreeRate) / volatility : 0;
 
@@ -1347,6 +1376,26 @@ class AIEnhancedRebalancingService {
 				}
 			}
 
+			// FASP-AI mandatory outbound guardrail scrub & low-confidence downgrade
+			const userId = clientProfile?.id || (input as any).userId || "anonymous-rebalance";
+			const scrubbed = faspAiGuardrailService.auditOutbound(aiRec.rationale, {
+				userId,
+				riskProfile:
+					clientProfile?.riskProfile === "conservative"
+						? "low"
+						: clientProfile?.riskProfile === "aggressive" || clientProfile?.riskProfile === "very_aggressive"
+							? "high"
+							: "medium",
+				factorsConsidered: ["Drift Analysis", "Product Suitability", "Tax Efficiency"],
+				confidenceScore: aiRec.confidence,
+				modelVersion: REBALANCING_ENGINE_VERSION,
+			});
+			aiRec.rationale = scrubbed.scrubbedText;
+			if (aiRec.confidence < 60 && aiRec.action !== "hold") {
+				aiRec.action = "hold";
+				aiRec.rationale = `Low confidence (${aiRec.confidence}%): downgraded to HOLD pending human RIA review. ${aiRec.rationale}`;
+			}
+
 			aiRecommendations.push(aiRec);
 		}
 
@@ -1367,8 +1416,15 @@ class AIEnhancedRebalancingService {
 			);
 		}
 
-		// Get AI engine status
 		const aiStatus = unifiedAIRecommendationEngine.getStatus();
+		logger.info("[AI Rebalancing] AI-enhanced advisory generated", {
+			event: "AI_ADVICE_GENERATED",
+			user_id: clientProfile?.id || (input as any).userId || "anonymous-rebalance",
+			input_context: { totalValue: input.totalPortfolioValue, tradesCount: baseAnalysis.trades.length },
+			output_summary: { recommendationsCount: aiRecommendations.length, needsRebalance: baseAnalysis.needsRebalance },
+			model_version: REBALANCING_ENGINE_VERSION,
+			timestamp: new Date().toISOString(),
+		});
 
 		return {
 			...baseAnalysis,

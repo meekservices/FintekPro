@@ -2367,8 +2367,8 @@ export default function AgentKnowledgeMarketBrief() {
 											? "text-emerald-600 dark:text-emerald-400"
 											: "text-rose-600 dark:text-rose-400"
 									}`}>
-										{((safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 6.79) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21)) >= 0 ? "+" : "") +
-											(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 6.79) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21)).toFixed(2)}%
+										{((safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 7.35) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.09)) >= 0 ? "+" : "") +
+											(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 7.35) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.09)).toFixed(2)}%
 									</span>
 									<span className="text-[10px] text-muted-foreground">Spread Over CPI (MoSPI)</span>
 								</div>
@@ -2378,9 +2378,11 @@ export default function AgentKnowledgeMarketBrief() {
 										RBI Repo Rate
 									</span>
 									<span className="text-sm font-bold text-foreground">
-										{briefToDisplay.macroIndicators?.rbiRepoRate?.value ?? 6.50}%
+										{briefToDisplay.macroIndicators?.rbiRepoRate?.value ?? 6.00}%
 									</span>
-									<span className="text-[10px] text-blue-600 dark:text-blue-400">Neutral MPC Stance</span>
+									<span className="text-[10px] text-blue-600 dark:text-blue-400">
+										{briefToDisplay.macroIndicators?.rbiRepoRate?.period ?? "Calibrated Tightening"}
+									</span>
 								</div>
 								<div className="flex flex-col">
 									<span className="text-muted-foreground font-medium flex items-center gap-1">
@@ -2389,7 +2391,7 @@ export default function AgentKnowledgeMarketBrief() {
 										<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-400 text-emerald-700 dark:text-emerald-300">LIVE</Badge>
 									</span>
 									<span className="text-sm font-bold text-foreground font-mono">
-										{safeNum(briefToDisplay.fbil?.gsec10YBenchmark ?? briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 6.79)}%
+										{safeNum(briefToDisplay.fbil?.gsec10YBenchmark ?? briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 7.35)}%
 									</span>
 									<span className="text-[10px] text-muted-foreground truncate" title={briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.securityName ?? "7.10% GS 2034"}>
 										{briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.securityName ?? "7.10% GS 2034"}

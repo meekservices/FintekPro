@@ -152,7 +152,14 @@ export class FnoAnalysisEngine {
         return null;
       }
 
-      const nearFut = futuresArr[0] as typeof futuresArr[0] | undefined;
+      // Sort futures by nearest expiry date so nearFut is guaranteed to be front-month
+      const sortedFutures = [...futuresArr].sort((a: any, b: any) => {
+        const da = a?.expiryDate ? new Date(a.expiryDate).getTime() : Number.MAX_SAFE_INTEGER;
+        const db = b?.expiryDate ? new Date(b.expiryDate).getTime() : Number.MAX_SAFE_INTEGER;
+        return da - db;
+      });
+      const nearFut = sortedFutures[0] as typeof futuresArr[0] | undefined;
+      const futuresFeedMissing = !nearFut;
       const spotPrice = oiAnalysis.spotPrice || nearFut?.underlyingValue || 0;
       const futPrice = nearFut?.lastPrice || spotPrice;
       const futBasis = nearFut?.basis ?? (futPrice - spotPrice);
@@ -164,7 +171,13 @@ export class FnoAnalysisEngine {
       const prevOI = openInterest - oiChange;
       const oiChangePct = prevOI > 0 ? (oiChange / prevOI) * 100 : 0;
 
-      const { buildup, interpretation } = classifyFnoBuildup(priceChangePct, oiChangePct);
+      const { buildup, interpretation } = futuresFeedMissing
+        ? {
+            buildup: "NEUTRAL" as const,
+            interpretation:
+              "DEGRADED_FEED: Near-month futures OI feed unavailable; buildup classification withheld (options PCR only).",
+          }
+        : classifyFnoBuildup(priceChangePct, oiChangePct);
       const pcrSentiment = classifyPcrSentiment(oiAnalysis.pcr);
 
       const primarySupportStrike = oiAnalysis.highOIPutStrikes[0]?.strike ?? spotPrice;
@@ -196,21 +209,34 @@ export class FnoAnalysisEngine {
         timestamp: new Date().toISOString(),
       };
 
+      // Evict oldest entries if local cache grows past 250 symbols
+      if (_cache.size >= 250) {
+        const oldestKey = _cache.keys().next().value;
+        if (oldestKey) _cache.delete(oldestKey);
+      }
       _cache.set(cacheKey, {
         data: summary,
         expiresAt: Date.now() + CACHE_TTL_MS,
       });
 
       logger.info("[FnoEngine] Computed F&O summary", {
+        event: "FNO_BUILDUP_COMPUTED",
+        user_id: "SYSTEM",
         symbol: sym,
         buildup,
         pcr: summary.pcr,
-        latencyMs: Date.now() - start,
+        degraded: futuresFeedMissing,
+        latency_ms: Date.now() - start,
+        status: futuresFeedMissing ? "degraded" : "success",
       });
 
-      // Dynamic quality score based on OI data integrity and PCR validity
+      // Honest quality score: never report 95 when futures feed failed
       const hasValidPcr = summary.pcr > 0 && summary.pcr < 10;
-      const dynamicQualityScore = hasValidPcr ? Math.max(70, Math.min(100, Math.round(95 - (Date.now() - start > 100 ? 10 : 0)))) : 50;
+      const dynamicQualityScore = futuresFeedMissing
+        ? 45
+        : hasValidPcr
+          ? Math.max(70, Math.min(100, Math.round(95 - (Date.now() - start > 100 ? 10 : 0))))
+          : 50;
 
       telemetryBus.report({
         engineId: "fno-buildup-engine",
@@ -220,8 +246,8 @@ export class FnoAnalysisEngine {
         latencyMs: Date.now() - start,
         qualityScore: dynamicQualityScore,
         itemsProcessed: 1,
-        errorCount: 0,
-        meta: { symbol: sym, buildup, pcr: summary.pcr },
+        errorCount: futuresFeedMissing ? 1 : 0,
+        meta: { symbol: sym, buildup, pcr: summary.pcr, futuresFeedMissing },
       });
 
       return summary;

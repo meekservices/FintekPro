@@ -342,6 +342,7 @@ class MVOEngine {
 		}
 
 		const maxPos = tc.maxPosition;
+		let nonConvergenceCount = 0;
 
 		for (let iter = 0; iter < maxIter; iter++) {
 			const grad = new Array(n);
@@ -354,14 +355,15 @@ class MVOEngine {
 					mu[i] - 2 * lambda * sigmaW - 2 * gamma * (weights[i] - w0[i]);
 			}
 
-			const learningRate = 0.005 / (1 + iter * 0.0005);
+			const stepSize = Math.min(0.005, 0.5 / Math.max(1, 2 * lambda + 2 * gamma));
+			const learningRate = stepSize / (1 + iter * 0.0005);
 
 			const newWeights = weights.map((w, i) => {
 				const updated = w + learningRate * grad[i];
 				return Math.max(0, Math.min(maxPos, updated));
 			});
 
-			this.projectAllConstraints(
+			const converged = this.projectAllConstraints(
 				newWeights,
 				w0,
 				tc,
@@ -369,6 +371,7 @@ class MVOEngine {
 				sectorMap,
 				maxPos,
 			);
+			if (!converged) nonConvergenceCount++;
 
 			const maxDiff = Math.max(
 				...newWeights.map((w, i) => Math.abs(w - weights[i])),
@@ -380,12 +383,10 @@ class MVOEngine {
 			}
 		}
 
-		this.logProjectionSummary(weights, w0, tc, categoryMap, sectorMap, maxPos);
+		this.logProjectionSummary(weights, w0, tc, categoryMap, sectorMap, maxPos, nonConvergenceCount);
 
 		return weights;
 	}
-
-	private _projectionNonConvergenceCount = 0;
 
 	private projectAllConstraints(
 		weights: number[],
@@ -394,7 +395,7 @@ class MVOEngine {
 		categoryMap: Record<string, number[]>,
 		sectorMap: Record<string, number[]>,
 		maxPos: number,
-	): void {
+	): boolean {
 		const MAX_ALTERNATING = 100;
 		const FEASIBILITY_TOL = 1e-3;
 
@@ -431,11 +432,11 @@ class MVOEngine {
 					FEASIBILITY_TOL,
 				)
 			) {
-				return;
+				return true;
 			}
 		}
 
-		this._projectionNonConvergenceCount++;
+		return false;
 	}
 
 	private logProjectionSummary(
@@ -445,8 +446,9 @@ class MVOEngine {
 		categoryMap: Record<string, number[]>,
 		sectorMap: Record<string, number[]>,
 		maxPos: number,
+		nonConvergenceCount: number,
 	): void {
-		if (this._projectionNonConvergenceCount > 0) {
+		if (nonConvergenceCount > 0) {
 			const violations = this.getConstraintViolations(
 				weights,
 				w0,
@@ -456,9 +458,8 @@ class MVOEngine {
 				maxPos,
 			);
 			logger.warn(
-				`[MVO] Constraint projection non-convergence: ${this._projectionNonConvergenceCount} iterations. Final violations: ${violations.join(", ") || "none"}`,
+				`[MVO] Constraint projection non-convergence: ${nonConvergenceCount} iterations. Final violations: ${violations.join(", ") || "none"}`,
 			);
-			this._projectionNonConvergenceCount = 0;
 		}
 	}
 
@@ -906,13 +907,23 @@ class MVOEngine {
 						optimalWeights[i] * optimalWeights[j] * annualizedCovarianceMatrix[i][j];
 				}
 			}
+			// Resolve dynamic India risk-free rate from CentralBankPolicyService SSOT
+			let riskFreeAnnual = 0.06;
+			try {
+				const { centralBankPolicyService } = await import("../macro/central-bank-policy-service");
+				const rbiRate = await centralBankPolicyService.getActiveRate("RBI");
+				if (rbiRate?.policyRatePct > 0 && rbiRate.policyRatePct < 20) {
+					riskFreeAnnual = rbiRate.policyRatePct / 100;
+				}
+			} catch { /* fallback 6.0% */ }
+
 			// annualizedCovarianceMatrix is already scaled by 252 → portfolioVariance is annual.
 			const portfolioVolatility = Math.sqrt(
 				Math.max(0, portfolioVariance),
 			);
 			const sharpeRatio =
 				portfolioVolatility > 0
-					? (portfolioReturn - 0.0715) / portfolioVolatility
+					? (portfolioReturn - riskFreeAnnual) / portfolioVolatility
 					: 0;
 
 			const weights: Record<string, number> = {};
@@ -989,13 +1000,14 @@ class MVOEngine {
 			weight: result.weights[cat] || 0,
 			modelVersion: result.modelVersion,
 			expectedReturn: result.expectedReturns[i] || null,
-			volatility: result.covarianceMatrix[i]?.[i]
-				? Math.sqrt(result.covarianceMatrix[i][i])
+			volatility: result.annualizedCovarianceMatrix[i]?.[i]
+				? Math.sqrt(Math.max(0, result.annualizedCovarianceMatrix[i][i]))
 				: null,
-			sharpeContribution: result.weights[cat]
-				? (result.weights[cat] * (result.expectedReturns[i] || 0)) /
-					(result.sharpeRatio || 1)
-				: null,
+			sharpeContribution:
+				result.weights[cat] && result.portfolioVolatility > 0
+					? (result.weights[cat] * ((result.expectedReturns[i] || 0) - 0.06)) /
+						result.portfolioVolatility
+					: null,
 		}));
 
 		try {
@@ -1067,7 +1079,8 @@ class MVOEngine {
 			pms: 0.125,
 			aif: 0.12,
 		};
-		return (annualReturns[category] || 0.09) / 252;
+		// Annualized expected return (matches ewma * 252 in computeExpectedReturns — fixes 252x scale bug)
+		return annualReturns[category] || 0.09;
 	}
 
 	private hashInput(categories: string[], config: MVOConfig): string {

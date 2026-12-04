@@ -83,6 +83,7 @@ export interface GlobalMacroReport {
 	sectorImpactMatrix: SectorSensitivity[];
 	macroRegimeSummary: {
 		crudeOilStatus: string;
+		brentPrice?: number;
 		sovereignSpreadBps: number;
 		sovereignSpreadStatus: string;
 		usdInrRate: number;
@@ -559,6 +560,7 @@ export class GlobalMacroTransmissionService {
 			sectorImpactMatrix,
 			macroRegimeSummary: {
 				crudeOilStatus: brentPrice <= 80 ? "Comfortable (<$80)" : brentPrice <= 85 ? "Monitored Band ($80-$85)" : "Elevated Headwind (>$85)",
+				brentPrice,
 				sovereignSpreadBps: spreadBps,
 				sovereignSpreadStatus: spreadBps >= 250 ? "Healthy Carry Buffer" : "Compressed",
 				usdInrRate: usdInr,
@@ -573,8 +575,8 @@ export class GlobalMacroTransmissionService {
 				monthlyMfSipRunRateCr,
 				fiiNetCr,
 				diiNetCr,
-				brentSource: goldenSnapshot?.provenance?.mcxSource || commodityData?.source || "GPE_SSOT",
-				fxSource: goldenSnapshot?.provenance?.fxSource || ccilData?.forexSpot?.platform || "CCIL_FX_CLEAR",
+				brentSource: goldenSnapshot?.provenance?.mcxSource || commodityData?.source || "FALLBACK_BASELINE",
+				fxSource: goldenSnapshot?.provenance?.fxSource || ccilData?.forexSpot?.platform || "FALLBACK_BASELINE",
 			},
 			disclaimers: [
 				"Global Macro Transmission Engine (GMTE-v1.1.0) is an automated decision support system.",
@@ -598,25 +600,31 @@ export class GlobalMacroTransmissionService {
 			// Cache write notice
 		}
 
+		const liveFeedsPresent = [goldenSnapshot, commodityData, ccilData, fiiSummary, multiSnap].filter(Boolean).length;
+		const engineHealthScore = Math.round(45 + (liveFeedsPresent / 5) * 53);
+
 		logger.info("[GMTE] Global Macro Transmission Report generated", {
 			event: "GLOBAL_MACRO_REPORT_GENERATED",
+			user_id: "SYSTEM",
 			score: globalTailwindScore,
 			bias: macroBias,
 			brent: brentPrice,
 			spread_bps: spreadBps,
+			live_feeds: liveFeedsPresent,
 			latency_ms: Date.now() - t0,
+			status: liveFeedsPresent >= 3 ? "success" : "degraded",
 		});
 
-		// Report engine performance and quality to central telemetry bus
+		// Report honest engine health (decoupled from bearish market tailwind score!)
 		telemetryBus.report({
 			engineId: "global-macro-transmission",
 			engineName: "Global Macro Transmission Engine",
 			category: "Risk & Regime",
 			reportedAt: new Date().toISOString(),
 			latencyMs: Date.now() - t0,
-			qualityScore: Math.round(Math.min(100, Math.max(0, globalTailwindScore))),
+			qualityScore: engineHealthScore,
 			itemsProcessed: pillars.length,
-			errorCount: 0,
+			errorCount: 5 - liveFeedsPresent,
 			meta: {
 				score: globalTailwindScore,
 				bias: macroBias,
@@ -739,7 +747,7 @@ export class GlobalMacroTransmissionService {
 				const s = (h.sector || "").toLowerCase();
 				const normalizedWeight = (Number(h.weight) || 0) / totalWeight;
 
-				if (s.includes("it") || s.includes("tech")) {
+				if (/\bit\b|tech|software|info\s*tech/i.test(s)) {
 					const drop = -16.5;
 					weightedDrawdown += drop * normalizedWeight;
 					vulnerableHoldings.push({
@@ -825,7 +833,7 @@ export class GlobalMacroTransmissionService {
 				const s = (h.sector || "").toLowerCase();
 				const normalizedWeight = (Number(h.weight) || 0) / totalWeight;
 
-				if (s.includes("it") || s.includes("tech") || s.includes("software")) {
+				if (/\bit\b|tech|software|info\s*tech/i.test(s)) {
 					const gain = +5.0;
 					weightedDrawdown += gain * normalizedWeight;
 					resilientHoldings.push({

@@ -16,6 +16,7 @@ import {
   pgTable,
   varchar,
   text,
+  integer,
   timestamp,
   decimal,
   date,
@@ -333,6 +334,78 @@ export const usMacroEconomicIndicators = pgTable(
   ]
 );
 
+export const domesticMarketIntelligenceSnapshots = pgTable(
+  "domestic_market_intelligence_snapshots",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    snapshotDate: date("snapshot_date").notNull(),
+    engineVersion: varchar("engine_version", { length: 32 }).notNull(),
+    // Composite & 4 Normalized Pillar Sub-Scores (0-100)
+    domesticScore: numeric("domestic_score", { precision: 6, scale: 2 }).notNull(),
+    domesticRegime: varchar("domestic_regime", { length: 50 }).notNull(),
+    macroHealthScore: numeric("macro_health_score", { precision: 6, scale: 2 }).notNull(),
+    marketBreadthScore: numeric("market_breadth_score", { precision: 6, scale: 2 }).notNull(),
+    domesticSipBufferScore: numeric("domestic_sip_buffer_score", { precision: 6, scale: 2 }).notNull(),
+    derivativesHealthScore: numeric("derivatives_health_score", { precision: 6, scale: 2 }).notNull(),
+    // Core Macro Anchors for Fast Time-Series & Event Detection
+    rbiRepoRate: numeric("rbi_repo_rate", { precision: 6, scale: 2 }).notNull(),
+    rbiStance: varchar("rbi_stance", { length: 40 }).notNull(),
+    cpiInflationPct: numeric("cpi_inflation_pct", { precision: 6, scale: 2 }).notNull(),
+    gsec10YYield: numeric("gsec_10y_yield", { precision: 6, scale: 2 }).notNull(),
+    equityRiskPremiumPct: numeric("equity_risk_premium_pct", { precision: 6, scale: 2 }),
+    indiaVix: numeric("india_vix", { precision: 6, scale: 2 }).notNull(),
+    advanceDeclineRatio: numeric("advance_decline_ratio", { precision: 8, scale: 2 }).notNull(),
+    // Data Quality & FASP-AI Governance
+    confidenceScore: integer("confidence_score").notNull(),
+    liveFeedRatio: numeric("live_feed_ratio", { precision: 5, scale: 4 }).notNull(),
+    degradedMode: boolean("degraded_mode").default(false).notNull(),
+    // Full Auditable Payload (SEBI RIA Replay & Backtesting)
+    reportPayload: jsonb("report_payload").notNull(),
+    source: varchar("source", { length: 20 }).default("system").notNull(), // 'api' | 'system' | 'cron'
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_dmie_snapshots_date_unique").on(table.snapshotDate),
+    index("idx_dmie_snapshots_regime").on(table.domesticRegime),
+  ]
+);
+
+export const centralBankPolicyRates = pgTable(
+  "central_bank_policy_rates",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    centralBank: varchar("central_bank", { length: 16 }).notNull(), // 'RBI' | 'FED' | 'ECB' | 'BOJ' | 'BOE' | 'PBOC'
+    countryCode: varchar("country_code", { length: 8 }).notNull(), // 'IN' | 'US' | 'EU' | 'JP' | 'GB' | 'CN'
+    currency: varchar("currency", { length: 8 }).notNull(), // 'INR' | 'USD' | 'EUR' | 'JPY' | 'GBP' | 'CNY'
+    rateName: varchar("rate_name", { length: 64 }).notNull(), // 'Policy Repo Rate' | 'Federal Funds Target Rate'
+    effectiveDate: date("effective_date").notNull(),
+    policyRatePct: numeric("policy_rate_pct", { precision: 6, scale: 3 }).notNull(), // RBI Repo or Fed target midpoint
+    corridorLowerPct: numeric("corridor_lower_pct", { precision: 6, scale: 3 }), // RBI SDF or Fed target lower bound
+    corridorUpperPct: numeric("corridor_upper_pct", { precision: 6, scale: 3 }), // RBI MSF or Fed target upper bound
+    previousRatePct: numeric("previous_rate_pct", { precision: 6, scale: 3 }),
+    changeBps: integer("change_bps").default(0).notNull(),
+    crrPct: numeric("crr_pct", { precision: 6, scale: 3 }),
+    slrPct: numeric("slr_pct", { precision: 6, scale: 3 }),
+    bankRatePct: numeric("bank_rate_pct", { precision: 6, scale: 3 }),
+    policyStance: varchar("policy_stance", { length: 40 }).notNull(), // 'ACCOMMODATIVE' | 'NEUTRAL' | 'WITHDRAWAL_OF_ACCOMMODATION' | 'CALIBRATED_TIGHTENING'
+    voteSplit: varchar("vote_split", { length: 24 }), // e.g. '5-1'
+    nextMeetingDate: date("next_meeting_date"),
+    meetingNotes: text("meeting_notes"),
+    isCurrent: boolean("is_current").default(true).notNull(),
+    updatedBy: varchar("updated_by", { length: 64 }).default("SYSTEM"),
+    source: varchar("source", { length: 24 }).default("system").notNull(), // 'api' | 'system' | 'cron' | 'rbi_scrape' | 'fred_api' | 'admin_manual'
+    metadata: jsonb("metadata"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_cbpr_bank_effective_unique").on(table.centralBank, table.effectiveDate),
+    index("idx_cbpr_bank_current").on(table.centralBank, table.isCurrent),
+    index("idx_cbpr_effective_date").on(table.effectiveDate),
+  ]
+);
+
 // ── Zod Schemas ─────────────────────────────────────────────────────────────
 export const insertGlobalMarketIndexSchema = createInsertSchema(globalMarketIndices);
 export const insertGlobalCapitalFlowSchema = createInsertSchema(globalCapitalFlows);
@@ -383,3 +456,9 @@ export type InsertGlobalCreditCycleMetric = typeof globalCreditCycleMetrics.$inf
 
 export type UsMacroEconomicIndicator = typeof usMacroEconomicIndicators.$inferSelect;
 export type InsertUsMacroEconomicIndicator = typeof usMacroEconomicIndicators.$inferInsert;
+
+export type DomesticMarketIntelligenceSnapshotRecord = typeof domesticMarketIntelligenceSnapshots.$inferSelect;
+export type InsertDomesticMarketIntelligenceSnapshot = typeof domesticMarketIntelligenceSnapshots.$inferInsert;
+
+export type CentralBankPolicyRateRecord = typeof centralBankPolicyRates.$inferSelect;
+export type InsertCentralBankPolicyRate = typeof centralBankPolicyRates.$inferInsert;

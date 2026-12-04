@@ -18,6 +18,8 @@ import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
 import { telemetryBus } from "../engine-telemetry-bus";
+import { distributedCache } from "../../utils/distributed-cache";
+import { AUTHORITATIVE_POLICY_RATES } from "./central-bank-policy-service";
 import {
   globalFiiCountryScorecards,
   globalFiiCrossBorderFlows,
@@ -154,11 +156,16 @@ export interface FiiRotationSignalReport {
     formulaApplied: string;
     intermediateSteps: string;
   };
+  dataProvenance?: {
+    overall: "PARTIAL_LIVE" | "STATIC_BENCHMARK_PROXY";
+    liveFeeds: string[];
+    staticFallbackFields: string[];
+    disclaimer: string;
+  };
 }
 
-// ── In-Memory Cache ─────────────────────────────────────────────────────────
-let _cachedFiiReport: { report: FiiRotationSignalReport; expiresAt: number } | null = null;
-const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const CACHE_KEY = "macro:global-fii-tracker:v1";
+const CACHE_TTL_SEC = 15 * 60; // 15 minutes
 
 export class GlobalFiiTrackerEngine {
   private readonly engineVersion = FII_TRACKER_VERSION;
@@ -169,30 +176,96 @@ export class GlobalFiiTrackerEngine {
   async getGlobalFiiReport(forceRefresh = false): Promise<FiiRotationSignalReport> {
     const t0 = Date.now();
 
-    if (!forceRefresh && _cachedFiiReport && _cachedFiiReport.expiresAt > Date.now()) {
-      return _cachedFiiReport.report;
+    if (!forceRefresh) {
+      const cached = await distributedCache.getJson<FiiRotationSignalReport>(CACHE_KEY);
+      if (cached) return cached;
     }
 
     try {
-      logger.info("[GlobalFiiTrackerEngine] Evaluating global institutional allocation scorecards...");
+      logger.info("[GlobalFiiTrackerEngine] Evaluating global institutional allocation scorecards...", {
+        event: "GLOBAL_FII_EVAL_START",
+        user_id: "system",
+        latency_ms: 0,
+        status: "running",
+      });
 
-      // 1. Generate Multi-Pillar Country Scorecards
+      // Resolve live India FII flows, CCIL 10Y G-Sec yield, CPI, and canonical central bank policy rates concurrently (1500ms budget)
+      const withBudget = <T>(p: Promise<T>, ms = 1500): Promise<T | null> =>
+        Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]).catch(() => null);
+
+      const [liveFii, liveRates, ccilVal, cpiVal] = await Promise.all([
+        withBudget(
+          (async () => {
+            const { fiiFlowService } = await import("./fii-flow-service");
+            return fiiFlowService.getLatestFlow();
+          })(),
+        ),
+        withBudget(
+          (async () => {
+            const { centralBankPolicyService } = await import("./central-bank-policy-service");
+            return centralBankPolicyService.getAllActiveRates();
+          })(),
+        ),
+        withBudget(
+          (async () => {
+            const { ccilMarketService } = await import("../ccil-market-service");
+            return ccilMarketService.getSovereignBenchmarks();
+          })(),
+        ),
+        withBudget(
+          (async () => {
+            const { indiaCpiService } = await import("./india-cpi-service");
+            return indiaCpiService.getLatestCpiReport();
+          })(),
+        ),
+      ]);
+
+      const liveFeeds: string[] = [];
+      const liveIndia10Y =
+        ccilVal?.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent ?? 7.35;
+      const liveIndiaCpi = cpiVal?.headlineCpi ?? 6.09;
+      const rbiRepo = liveRates?.RBI?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.RBI.policyRatePct;
+
+      if (liveFii && liveFii.dataSource !== "fallback_static") liveFeeds.push(`INDIA_FII_${liveFii.dataSource ?? "LIVE"}`);
+      if (liveRates?.RBI) liveFeeds.push("CBPR_CANONICAL_POLICY_RATES");
+      if (ccilVal?.data?.sovereignYields?.length) liveFeeds.push("CCIL_INDIA_10Y");
+
+      // 1. Generate Multi-Pillar Country Scorecards (overlay live India macro metrics)
       const scorecards = this.evaluateCountryScorecards();
+      const indiaCard = scorecards.find((s) => s.countryCode === "IN")!;
+      const usCard = scorecards.find((s) => s.countryCode === "US");
+      const us10Y = usCard?.metrics.tenYearSovereignYieldPct ?? 4.58;
+      indiaCard.metrics.inflationRatePct = Number(liveIndiaCpi.toFixed(2));
+      indiaCard.metrics.realInterestRatePct = Number((rbiRepo - liveIndiaCpi).toFixed(2));
+      indiaCard.metrics.tenYearSovereignYieldPct = Number(liveIndia10Y.toFixed(2));
+      indiaCard.metrics.spreadVsUs10YBps = Math.round((liveIndia10Y - us10Y) * 100);
 
-      // 2. Compute Realized Cross-Border Flow Matrix
+      // 2. Compute Cross-Border Flow Matrix (overlay live India equity FII net flow when available)
       const recentFlows = this.evaluateCrossBorderFlows();
+      const hasLiveIndiaFlow = !!(liveFii && liveFii.dataSource !== "fallback_static");
+      if (hasLiveIndiaFlow && liveFii) {
+        const indiaFlow = recentFlows.find((f) => f.countryCode === "IN");
+        if (indiaFlow) {
+          const usdInrApprox = 92.32;
+          const liveEqUsdMn = Number(((liveFii.fiiNetCr * 10) / usdInrApprox).toFixed(1));
+          indiaFlow.equityNetFlowUsdMn = liveEqUsdMn;
+          indiaFlow.totalNetFlowUsdMn = Number((liveEqUsdMn + indiaFlow.debtNetFlowUsdMn).toFixed(1));
+          indiaFlow.flowMomentum =
+            liveEqUsdMn > 300 ? "SURGING_INFLOW" : liveEqUsdMn > 0 ? "MILD_INFLOW" : liveEqUsdMn < -400 ? "OUTFLOW" : "NEUTRAL";
+        }
+      }
 
       // 3. Derive Global FII Rotation Vectors & India Specific Stance
       const sortedByScore = [...scorecards].sort((a, b) => b.compositeFiiScore - a.compositeFiiScore);
       const emScorecards = scorecards.filter((s) => s.region === "EMERGING_MARKETS" || s.countryCode === "IN");
       const sortedEm = [...emScorecards].sort((a, b) => b.compositeFiiScore - a.compositeFiiScore);
 
-      const indiaCard = scorecards.find((s) => s.countryCode === "IN")!;
       const indiaRankGlobal = sortedByScore.findIndex((s) => s.countryCode === "IN") + 1;
       const indiaRankEm = sortedEm.findIndex((s) => s.countryCode === "IN") + 1;
 
       const topFavored = sortedByScore.slice(0, 3).map((s) => s.countryName);
       const leastFavored = sortedByScore.slice(-2).map((s) => s.countryName);
+      const fpiLsRatio = liveFii?.fpiIndexFuturesLongShortRatio ?? 0.38;
 
       const report: FiiRotationSignalReport = {
         engine_version: this.engineVersion,
@@ -208,7 +281,7 @@ export class GlobalFiiTrackerEngine {
           rankInGlobalUniverse: indiaRankGlobal,
           rankInEmergingMarkets: indiaRankEm,
           allocationStance: indiaCard.fiiAllocationStance,
-          fpiIndexFuturesLsRatio: 0.38,
+          fpiIndexFuturesLsRatio: fpiLsRatio,
           keyFiiAttractors: [
             "Strongest Real GDP Growth among major economies (+7.0%)",
             "Historic high Forex Reserves ($704 Bn) providing 11.8 months import shield",
@@ -218,26 +291,26 @@ export class GlobalFiiTrackerEngine {
           keyFiiTripwires: [
             "Elevated Forward P/E multiple (+82.8% premium over MSCI EM)",
             "Crude oil sensitivity if Brent breaks above $90/bbl",
-            "FPI derivatives long/short ratio at 0.38 reflecting conservative positioning",
+            `FPI derivatives long/short ratio at ${fpiLsRatio.toFixed(2)} reflecting positioning risk`,
           ],
         },
         crossCountryPairTrades: [
           {
             longCountry: "India (NIFTY 50)",
             shortCountry: "China (MSCI China)",
-            rationale: "Long high-ROE structural growth & domestic capex vs short deflationary margin compression.",
+            rationale: "[Research Theme — Not Trade Advice] Relative ROE & domestic capex resilience vs China margin headwinds; subject to market & FX volatility.",
             conviction: "HIGH",
           },
           {
             longCountry: "Taiwan (TAIEX)",
             shortCountry: "South Korea (KOSPI)",
-            rationale: "Long mission-critical AI foundry monopoly (TSMC) vs short cyclical legacy DRAM memory pricing headwinds.",
+            rationale: "[Research Theme — Not Trade Advice] Foundry leadership (TSMC) vs cyclical legacy memory pricing; subject to geopolitical & cycle risk.",
             conviction: "HIGH",
           },
           {
             longCountry: "United States (S&P 500)",
             shortCountry: "Germany (DAX 40)",
-            rationale: "Long software & AI productivity capex vs short European energy costs and auto export deceleration.",
+            rationale: "[Research Theme — Not Trade Advice] US AI/software capex divergence vs European industrial energy drag; subject to valuation & FX risk.",
             conviction: "MEDIUM",
           },
         ],
@@ -253,27 +326,48 @@ export class GlobalFiiTrackerEngine {
             "Pillar 6: Geopolitics & China+1 Supply Chain Shift (10%)",
           ],
           formulaApplied: "Composite FII Score = sum(weight_i * Pillar_Score_i)",
-          intermediateSteps: `India Pillar Scores: Macro=92, FX=88, Valuation=64, Liquidity=82, Access=94, Geopolitics=90 => Composite = 84.4/100 (STRONG_OVERWEIGHT).`,
+          intermediateSteps: `India Pillar Scores: Macro=${indiaCard.macroGrowthScore}, FX=${indiaCard.fxRiskScore}, Valuation=${indiaCard.valuationAttractivenessScore}, Liquidity=${indiaCard.liquidityPolicyScore}, Access=${indiaCard.marketAccessibilityScore}, Geopolitics=${indiaCard.geopoliticalStabilityScore} => Composite = ${indiaCard.compositeFiiScore}/100 (${indiaCard.fiiAllocationStance}).`,
+        },
+        dataProvenance: {
+          overall: liveFeeds.length > 0 ? "PARTIAL_LIVE" : "STATIC_BENCHMARK_PROXY",
+          liveFeeds,
+          staticFallbackFields: [
+            "non_india_cross_border_flows",
+            "country_pillar_reference_scores",
+          ],
+          disclaimer:
+            "SEBI / FASP-AI Disclosure: Cross-country allocation views and relative pair themes are informational decision-support research only, not trade execution recommendations or guaranteed returns. Global custody flows outside India use STATIC_BENCHMARK_PROXY estimates.",
         },
       };
 
-      _cachedFiiReport = {
-        report,
-        expiresAt: Date.now() + CACHE_TTL_MS,
-      };
+      await distributedCache.setJson(CACHE_KEY, report, CACHE_TTL_SEC);
 
-      const topScore = report.scorecards?.[0]?.compositeFiiScore ?? 84;
-      const dynamicQualityScore = Math.max(40, Math.min(100, Math.round(topScore)));
-      this.reportTelemetry(Date.now() - t0, dynamicQualityScore, 0);
+      const latencyMs = Date.now() - t0;
+      const dataQualityScore = hasLiveIndiaFlow ? 80 : liveFeeds.length > 0 ? 74 : 66;
+      this.reportTelemetry(latencyMs, dataQualityScore, 0);
 
       // Non-blocking persistent audit write-back
-      this.persistFiiScorecards(report).catch((err) => {
+      this.persistFiiScorecards(report, hasLiveIndiaFlow).catch((err) => {
         logger.warn("[GlobalFiiTrackerEngine] Audit persistence skipped", { error: err?.message });
+      });
+
+      logger.info("[GlobalFiiTrackerEngine] Global FII report evaluated", {
+        event: "GLOBAL_FII_EVALUATED",
+        user_id: "system",
+        latency_ms: latencyMs,
+        status: "success",
+        provenance: report.dataProvenance?.overall ?? "STATIC_BENCHMARK_PROXY",
       });
 
       return report;
     } catch (err: any) {
-      logger.error("[GlobalFiiTrackerEngine] Failed evaluating FII report", { error: err?.message });
+      logger.error("[GlobalFiiTrackerEngine] Failed evaluating FII report", {
+        event: "GLOBAL_FII_ERROR",
+        user_id: "system",
+        latency_ms: Date.now() - t0,
+        status: "error",
+        error: err?.message,
+      });
       this.reportTelemetry(Date.now() - t0, 50, 1);
       throw err;
     }
@@ -760,9 +854,9 @@ export class GlobalFiiTrackerEngine {
   }
 
   /**
-   * Persists scorecards, flows, and signals to PostgreSQL.
+   * Persists scorecards, flows, and signals to PostgreSQL idempotently.
    */
-  private async persistFiiScorecards(report: FiiRotationSignalReport): Promise<void> {
+  private async persistFiiScorecards(report: FiiRotationSignalReport, hasLiveIndiaFlow = false): Promise<void> {
     try {
       const today = report.calculation_timestamp.split("T")[0];
 
@@ -815,8 +909,9 @@ export class GlobalFiiTrackerEngine {
         `);
       }
 
-      // 2. Persist Flows
+      // 2. Persist Flows with honest provenance
       for (const fl of report.recentFlows) {
+        const flowSource = fl.countryCode === "IN" && hasLiveIndiaFlow ? "NSE_FII_LIVE" : "STATIC_BENCHMARK_PROXY";
         await db.execute(sql`
           INSERT INTO global_fii_cross_border_flows (
             flow_date,
@@ -836,7 +931,7 @@ export class GlobalFiiTrackerEngine {
             ${fl.totalNetFlowUsdMn},
             ${fl.trailing30dCumulativeUsdMn},
             ${fl.foreignOwnershipPctOfMcap},
-            'GLOBAL_CUSTODY_EPFR_PROXY',
+            ${flowSource},
             NOW()
           )
           ON CONFLICT (flow_date, country_code) DO UPDATE SET
@@ -844,11 +939,13 @@ export class GlobalFiiTrackerEngine {
             debt_net_flow_usd_mn = EXCLUDED.debt_net_flow_usd_mn,
             total_net_flow_usd_mn = EXCLUDED.total_net_flow_usd_mn,
             trailing_30d_cumulative_usd_mn = EXCLUDED.trailing_30d_cumulative_usd_mn,
-            foreign_ownership_pct_of_mcap = EXCLUDED.foreign_ownership_pct_of_mcap;
+            foreign_ownership_pct_of_mcap = EXCLUDED.foreign_ownership_pct_of_mcap,
+            source = EXCLUDED.source;
         `);
       }
 
-      // 3. Persist Signals
+      // 3. Persist Signals idempotently (replace any existing signal for the same signal_date)
+      await db.execute(sql`DELETE FROM global_fii_allocation_signals WHERE signal_date = ${today}::date;`);
       await db.execute(sql`
         INSERT INTO global_fii_allocation_signals (
           signal_date,

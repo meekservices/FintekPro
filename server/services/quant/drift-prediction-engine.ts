@@ -80,9 +80,11 @@ class DriftPredictionEngine {
 		}>,
 		toleranceBandPct: number,
 		config: DriftPredictionConfig = DEFAULT_CONFIG,
+		portfolioId?: string,
 	): Promise<DriftFeatures[]> {
 		const historicalData = await this.getHistoricalDriftData(
 			config.lookbackDays,
+			portfolioId,
 		);
 
 		return driftMetrics.map((dm) => {
@@ -211,6 +213,7 @@ class DriftPredictionEngine {
 				driftMetrics,
 				toleranceBandPct,
 				fullConfig,
+				portfolioId,
 			);
 			const predictions = this.predict(features, toleranceBandPct, fullConfig);
 
@@ -218,10 +221,16 @@ class DriftPredictionEngine {
 				.filter((p) => p.triggerPreemptive)
 				.map((p) => p.category);
 
+			// Correlation-adjusted portfolio breach probability (accounts for sum(dw) = 0 dependence;
+			// blends max(p_i) lower bound and independent union using rho = 0.45)
+			const maxCatProb = predictions.length > 0 ? Math.max(...predictions.map((p) => p.breachProbability)) : 0;
+			const indepUnion =
+				predictions.length > 0
+					? 1 - predictions.reduce((prod, p) => prod * (1 - p.breachProbability), 1)
+					: 0;
 			const portfolioBreachProbability =
 				predictions.length > 0
-					? 1 -
-						predictions.reduce((prod, p) => prod * (1 - p.breachProbability), 1)
+					? Math.min(1, Math.max(maxCatProb, 0.45 * maxCatProb + 0.55 * indepUnion))
 					: 0;
 
 			const recommendPreemptiveRebalance =
@@ -418,16 +427,24 @@ class DriftPredictionEngine {
 		return 0.5 * (1.0 + sign * y);
 	}
 
-	private async getHistoricalDriftData(lookbackDays: number) {
+	private async getHistoricalDriftData(lookbackDays: number, portfolioId?: string) {
 		try {
 			const cutoff = new Date(Date.now() - lookbackDays * 24 * 60 * 60 * 1000);
+			// Strict proposal/portfolio isolation (prevents cross-client leakage) + chronological ASC order
+			const whereClause = portfolioId
+				? and(
+						eq(rebalanceDecisionLog.proposalId, portfolioId),
+						gte(rebalanceDecisionLog.createdAt, cutoff),
+					)
+				: gte(rebalanceDecisionLog.createdAt, cutoff);
 			const rows = await db
 				.select()
 				.from(rebalanceDecisionLog)
-				.where(gte(rebalanceDecisionLog.createdAt, cutoff))
+				.where(whereClause)
 				.orderBy(desc(rebalanceDecisionLog.createdAt))
 				.limit(500);
-			return rows;
+			// Reverse to chronological ascending (oldest -> newest) so .slice(-5) and velocity have correct sign
+			return rows.reverse();
 		} catch (e) {
 			logger.warn("[DriftPred] Failed to fetch historical drift data:", { error: String(e) });
 			return [];

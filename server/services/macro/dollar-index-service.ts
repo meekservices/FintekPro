@@ -24,6 +24,7 @@
 import { logger } from "../../logger";
 import { CurrencyExchangeService } from "../currency-exchange-service";
 import { fredCommodityService } from "../fred-commodity-service";
+import { telemetryBus } from "../engine-telemetry-bus";
 
 export type DollarIndexRegimeBand = "weak" | "neutral" | "strong" | "surging";
 
@@ -44,7 +45,7 @@ export interface DollarIndexSnapshot {
 	changePercent: number;
 	asOfDate: string;
 	timestamp: string;
-	source: "YAHOO_LIVE" | "ALPHAVANTAGE" | "FRED_TRADE_WEIGHTED" | "ICE_USDX_API" | "FALLBACK";
+	source: "YAHOO_LIVE" | "ALPHAVANTAGE" | "FRED_TRADE_WEIGHTED" | "ICE_USDX_API" | "SYNTHETIC_BASKET" | "FALLBACK";
 	confidence: number;
 	regime: {
 		band: DollarIndexRegimeBand;
@@ -311,7 +312,7 @@ export class DollarIndexService {
 		changePercent: number;
 		source: "YAHOO_LIVE";
 	} | null> {
-		const tickers = ["DX-Y.NYB", "DX=F", "UUP"];
+		const tickers = ["DX-Y.NYB", "DX=F"];
 		for (const ticker of tickers) {
 			try {
 				const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1d`;
@@ -325,15 +326,9 @@ export class DollarIndexService {
 				const meta = json?.chart?.result?.[0]?.meta;
 				if (!meta) continue;
 
-				let price = meta.regularMarketPrice ?? meta.chartPreviousClose;
-				let prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
-				let changePercent = meta.regularMarketChangePercent ?? 0;
-
-				if (ticker === "UUP") {
-					// UUP is an ETF tracking DXY index at approximately 1/3.6 to 1/3.7 multiple
-					// Use it to derive the percentage change if raw ticker fails
-					continue;
-				}
+				const price = meta.regularMarketPrice ?? meta.chartPreviousClose;
+				const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
+				const changePercent = meta.regularMarketChangePercent ?? 0;
 
 				if (typeof price === "number" && price > 80 && price < 130) {
 					const change = Math.round((price - prevClose) * 1000) / 1000;
@@ -419,20 +414,22 @@ export class DollarIndexService {
 		const today = new Date().toISOString().split("T")[0];
 		const timestamp = new Date().toISOString();
 
-		// 1. Resolve basket exchange rates for synthetic recomposition
-		const basketRates = await this.resolveBasketRates();
+		// 1. Run basket exchange rate resolution and live DXY quote fetch concurrently
+		const [basketRates, liveQuote] = await Promise.all([
+			this.resolveBasketRates(),
+			this.fetchLiveMarketQuote(),
+		]);
 		const { syntheticDxy, constituents, intermediateSteps } = this.calculateSyntheticDxy(basketRates);
 
-		// 2. Ingestion Waterfall (Pure API quotes only — NO synthetic price displayed):
-		let finalPrice = 104.25;
-		let prevClose = 104.17;
-		let change = 0.08;
-		let changePercent = 0.08;
-		let source: DollarIndexSnapshot["source"] = "ICE_USDX_API";
-		let confidence = 96;
+		// 2. Ingestion Waterfall with honest provenance (never label fallback as live ICE_USDX_API):
+		let finalPrice = syntheticDxy;
+		let prevClose = syntheticDxy;
+		let change = 0;
+		let changePercent = 0;
+		let source: DollarIndexSnapshot["source"] = "SYNTHETIC_BASKET";
+		let confidence = 78;
 
-		// Tier 1: Try Yahoo Finance Live Feed (DX-Y.NYB / DX=F)
-		const liveQuote = await this.fetchLiveMarketQuote();
+		// Tier 1: Yahoo Finance Live Feed (DX-Y.NYB / DX=F)
 		if (liveQuote) {
 			finalPrice = liveQuote.price;
 			prevClose = liveQuote.previousClose;
@@ -441,19 +438,21 @@ export class DollarIndexService {
 			source = "YAHOO_LIVE";
 			confidence = 98;
 		} else {
-			// Tier 2: Check FRED Official Series (Federal Reserve Bank of St. Louis API)
+			// Tier 2: Check FRED Official Series (guard against DTWEXBGS broad index scale > 115 vs ICE USDX)
 			try {
 				const fredObs = await fredCommodityService.getSeriesObservation("DOLLAR_INDEX", forceRefresh).catch(() => null);
-				if (fredObs && fredObs.value > 80 && fredObs.value < 140 && fredObs.source !== "FALLBACK") {
+				if (fredObs && fredObs.value > 80 && fredObs.value < 115 && fredObs.source !== "FALLBACK") {
 					finalPrice = fredObs.value;
-					prevClose = Math.round((finalPrice - 0.08) * 100) / 100;
-					change = 0.08;
-					changePercent = 0.08;
+					const fredChgPct = Number((fredObs as { changePercent?: number }).changePercent ?? 0);
+					const delta = Number.isFinite(fredChgPct) ? (finalPrice * fredChgPct) / 100 : 0;
+					prevClose = Math.round((finalPrice - delta) * 100) / 100;
+					change = Math.round(delta * 100) / 100;
+					changePercent = Math.round(fredChgPct * 100) / 100;
 					source = "FRED_TRADE_WEIGHTED";
-					confidence = 94;
+					confidence = 92;
 				}
 			} catch {
-				// Official ICE USDX closing baseline
+				// Fall through to honest synthetic recomposition (confidence 78)
 			}
 		}
 
@@ -498,6 +497,23 @@ export class DollarIndexService {
 		};
 
 		this.cache = { data: snapshot, ts: now };
+
+		telemetryBus.report({
+			engineId: "dollar-index-service",
+			engineName: "US Dollar Index (DXY) Engine",
+			category: "Risk & Regime",
+			reportedAt: timestamp,
+			latencyMs: Date.now() - t0,
+			qualityScore: source === "YAHOO_LIVE" ? 98 : source === "FRED_TRADE_WEIGHTED" ? 90 : 75,
+			itemsProcessed: 6,
+			errorCount: source === "YAHOO_LIVE" || source === "FRED_TRADE_WEIGHTED" ? 0 : 1,
+			meta: {
+				price: finalPrice,
+				syntheticDxy,
+				basisSpread,
+				source,
+			},
+		});
 
 		logger.info("[DollarIndexService] Dollar Index snapshot synchronized", {
 			event: "DOLLAR_INDEX_SYNC",

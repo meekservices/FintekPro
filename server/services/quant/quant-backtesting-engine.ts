@@ -66,19 +66,52 @@ class QuantBacktestingEngine {
 		// If this exceeds 6 months (half a year), the result is flagged as data-insufficient.
 		let syntheticPeriods = 0;
 
+		// Simulate monthly weight drift, true rebalancing turnover, and realistic Indian friction
+		// (18 bps one-way: STT + brokerage + exchange fees + stamp duty + slippage)
+		const oneWayFrictionRate = 0.0018;
+		let driftedWeights: Record<string, number> = {};
+		const weightSum = categories.reduce((s, c) => s + Math.max(0, weights[c] || 0), 0) || 1;
+		for (const cat of categories) {
+			driftedWeights[cat] = Math.max(0, weights[cat] || 0) / weightSum;
+		}
+
+		let cumulativeOneWayTurnover = 0;
 		const portfolioReturns: number[] = [];
 		for (let t = 0; t < periods; t++) {
-			let periodReturn = 0;
+			let grossReturn = 0;
 			let periodIsSynthetic = false;
+			const nextRawWeights: Record<string, number> = {};
+
 			for (const cat of categories) {
-				const w = weights[cat] || 0;
+				const w = driftedWeights[cat] || 0;
 				const realRet = (categoryReturns[cat] || [])[t];
 				const ret = realRet ?? this.getDefaultMonthlyReturn(cat);
 				if (realRet === undefined) periodIsSynthetic = true;
-				periodReturn += w * ret;
+				grossReturn += w * ret;
+				nextRawWeights[cat] = w * Math.max(0.01, 1 + ret);
 			}
 			if (periodIsSynthetic) syntheticPeriods++;
-			portfolioReturns.push(periodReturn);
+
+			// Compute drifted post-return weights and quarterly rebalance turnover back to target
+			const postSum = Object.values(nextRawWeights).reduce((s, x) => s + x, 0) || 1;
+			let rebalanceCost = 0;
+			if ((t + 1) % 3 === 0) {
+				let oneWayTurnover = 0;
+				for (const cat of categories) {
+					const drifted = nextRawWeights[cat] / postSum;
+					const target = Math.max(0, weights[cat] || 0) / weightSum;
+					oneWayTurnover += Math.abs(target - drifted) / 2;
+					driftedWeights[cat] = target;
+				}
+				cumulativeOneWayTurnover += oneWayTurnover;
+				rebalanceCost = oneWayTurnover * 2 * oneWayFrictionRate;
+			} else {
+				for (const cat of categories) {
+					driftedWeights[cat] = nextRawWeights[cat] / postSum;
+				}
+			}
+
+			portfolioReturns.push(grossReturn - rebalanceCost);
 		}
 
 		// Flag if more than 6 periods used synthetic defaults — results are not fully reliable.
@@ -97,7 +130,9 @@ class QuantBacktestingEngine {
 				: 0;
 
 		const maxDrawdown = this.computeMaxDrawdown(portfolioReturns);
-		const turnover = this.estimateTurnover(weights, categories);
+		// True annualized one-way rebalancing turnover (replaces fake 1/N distance)
+		const years = Math.max(1 / 12, periods / 12);
+		const turnover = Math.round((cumulativeOneWayTurnover / years) * 10000) / 10000;
 
 		const excessReturns = portfolioReturns.map(
 			(r) => r - fullConfig.benchmarkReturn / 12,

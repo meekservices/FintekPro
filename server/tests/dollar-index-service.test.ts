@@ -68,7 +68,14 @@ describe("US Dollar Index (DXY) Infrastructure Service", () => {
 		expect(snapshot.price).toBeGreaterThan(80);
 		expect(snapshot.price).toBeLessThan(130);
 		expect(snapshot.syntheticDxy).toBeGreaterThan(80);
-		expect(snapshot.confidence).toBeGreaterThanOrEqual(90);
+		// Live Yahoo/FRED feeds report >= 92; honest offline synthetic basket recomposition reports 78
+		expect(snapshot.confidence).toBeGreaterThanOrEqual(75);
+		if (snapshot.source === "YAHOO_LIVE" || snapshot.source === "FRED_TRADE_WEIGHTED") {
+			expect(snapshot.confidence).toBeGreaterThanOrEqual(90);
+		} else {
+			expect(snapshot.source).toBe("SYNTHETIC_BASKET");
+			expect(snapshot.confidence).toBeLessThan(90);
+		}
 
 		// Constituents validation
 		expect(snapshot.constituents.eur.rate).toBeGreaterThan(0.5);

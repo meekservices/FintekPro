@@ -22,6 +22,7 @@
 import https from "node:https";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { FPI_SHORT_SQUEEZE_THRESHOLD } from "../config/market-assumptions";
 
 export interface ParticipantOiRow {
 	clientType: "Client" | "DII" | "FII" | "Pro" | "TOTAL";
@@ -261,10 +262,10 @@ export class NseFoParticipantService {
 		const clientNet = (client?.futureIndexLong || 0) - (client?.futureIndexShort || 0);
 		const proNet = (pro?.futureIndexLong || 0) - (pro?.futureIndexShort || 0);
 
-		const shortSqueezeAlert = fiiRatio <= 0.22;
+		const shortSqueezeAlert = fiiRatio <= FPI_SHORT_SQUEEZE_THRESHOLD;
 
 		let institutionalPosture: FoParticipantSnapshot["institutionalPosture"] = "NEUTRAL";
-		if (fiiRatio <= 0.20) institutionalPosture = "EXTREMELY_BEARISH_SQUEEZE_PRONE";
+		if (fiiRatio <= FPI_SHORT_SQUEEZE_THRESHOLD) institutionalPosture = "EXTREMELY_BEARISH_SQUEEZE_PRONE";
 		else if (fiiRatio <= 0.40) institutionalPosture = "BEARISH_HEDGED";
 		else if (fiiRatio >= 0.60) institutionalPosture = "BULLISH_EXPANSION";
 

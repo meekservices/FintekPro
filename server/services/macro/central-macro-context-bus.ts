@@ -26,6 +26,11 @@ import { globalMarketIntelligenceEngine } from "./global-market-intelligence-eng
 import { domesticMarketIntelligenceEngine } from "./domestic-market-intelligence-engine";
 import { globalMacroTransmissionService } from "./global-macro-transmission-service";
 import { globalFiiTrackerEngine } from "./global-fii-tracker-engine";
+import { centralBankPolicyService, AUTHORITATIVE_POLICY_RATES } from "./central-bank-policy-service";
+import {
+  DEFAULT_RBI_REPO_RATE_PCT,
+  FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD,
+} from "../../config/market-assumptions";
 
 export const CMCB_VERSION = "CMCB-v1.0.0";
 const CONTEXT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -102,9 +107,9 @@ class CentralMacroContextBus extends EventEmitter {
 
   constructor() {
     super();
-    // Pre-initialize baseline synchronous snapshot
+    // Pre-initialize synchronous baseline, with expiresAt = 0 so first live read refreshes immediately
     this.cachedContext = this.createBaselineContext();
-    this.expiresAt = Date.now() + CONTEXT_CACHE_TTL_MS;
+    this.expiresAt = 0;
   }
 
   /**
@@ -147,18 +152,19 @@ class CentralMacroContextBus extends EventEmitter {
           new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
         ]);
 
-      // Concurrently query underlying macro services with resilient fallbacks
-      const [gmicReport, dmicReport, gmteReport, fiiReport] = await Promise.allSettled([
+      // Concurrently query underlying macro services + central bank SSOT with resilient fallbacks
+      const [gmicReport, dmicReport, gmteReport, cbprRates] = await Promise.allSettled([
         withTimeout(globalMarketIntelligenceEngine.getIntelligenceReport()),
         withTimeout(domesticMarketIntelligenceEngine.getDomesticIntelligenceReport()),
         withTimeout(globalMacroTransmissionService.getGlobalMacroReport()),
-        withTimeout(globalFiiTrackerEngine.getGlobalFiiReport()),
+        withTimeout(centralBankPolicyService.getAllActiveRates(), 1000),
       ]);
 
       const gmie = gmicReport.status === "fulfilled" ? gmicReport.value : null;
       const dmie = dmicReport.status === "fulfilled" ? dmicReport.value : null;
       const gmte = gmteReport.status === "fulfilled" ? gmteReport.value : null;
-      const _fii = fiiReport.status === "fulfilled" ? fiiReport.value : null;
+      const cbpr = cbprRates.status === "fulfilled" ? cbprRates.value : null;
+      const liveEngineCount = [gmie, dmie, gmte, cbpr].filter(Boolean).length;
 
       // Extract core metrics with resilient institutional defaults
       const macroRegime: MacroRegime = gmie?.macroRegime ?? "DOMESTIC_DECOUPLING";
@@ -170,11 +176,15 @@ class CentralMacroContextBus extends EventEmitter {
       const fiiCashNetCr = gmie?.capitalFlows?.fiiCashNetCr ?? -840;
       const diiCashNetCr = gmie?.capitalFlows?.diiCashNetCr ?? 2450;
       const fpiIndexFuturesLsRatio = gmie?.capitalFlows?.fpiIndexFuturesLongShortRatio ?? 0.38;
-      const shortSqueezeAlert = fpiIndexFuturesLsRatio < 0.45 && diiAbsorptionRatio > 1.2;
+      const shortSqueezeAlert =
+        fpiIndexFuturesLsRatio < FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD && diiAbsorptionRatio > 1.2;
 
-      const rbiRepoRate = dmie?.macroFactors?.monetaryPolicy?.repoRate ?? 6.50;
-      const india10YYield = dmie?.macroFactors?.sovereignDebt?.gsec10YYield ?? 6.79;
-      const us10YYield = 4.45;
+      const rbiRepoRate =
+        dmie?.macroFactors?.monetaryPolicy?.repoRate ?? cbpr?.RBI?.policyRatePct ?? DEFAULT_RBI_REPO_RATE_PCT;
+      const india10YYield = dmie?.macroFactors?.sovereignDebt?.gsec10YYield ?? 7.35;
+      const us10YYield = gmte?.macroRegimeSummary?.us10YTreasury ?? 4.45;
+      const brentPrice = gmte?.macroRegimeSummary?.brentPrice ?? 74.2;
+      const bojRatePct = cbpr?.BOJ?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.BOJ.policyRatePct;
       const yieldSpreadVsUsBps = Math.round((india10YYield - us10YYield) * 100);
 
       const overnightOpeningBias = gmie?.overnightTransmission?.overnightBias ?? "GAP_UP";
@@ -192,13 +202,14 @@ class CentralMacroContextBus extends EventEmitter {
         "Private Banks",
       ];
 
-      // Systemic Tripwires Evaluation
+      // Systemic Tripwires Evaluation (live GMTE/CBPR values instead of hardcoded constants)
       const tripwires = this.evaluateSystemicTripwires({
         us10YYield,
-        brentPrice: 74.2,
+        brentPrice,
         usdBrlRate: 5.75,
         fpiLsRatio: fpiIndexFuturesLsRatio,
         diiAbsorption: diiAbsorptionRatio,
+        bojPolicyRatePct: bojRatePct,
       });
 
       // Compute Fleet Directives
@@ -210,7 +221,9 @@ class CentralMacroContextBus extends EventEmitter {
         shortSqueezeAlert,
       });
 
+      // Capture prior state BEFORE overwriting cachedContext (fixes dead SHORT_SQUEEZE_ALERT event!)
       const prevRegime = this.cachedContext?.macroRegime;
+      const prevSqueeze = Boolean(this.cachedContext?.shortSqueezeAlert);
       const newContext: CentralMacroContext = {
         engine_version: CMCB_VERSION,
         calculation_timestamp: new Date().toISOString(),
@@ -242,12 +255,18 @@ class CentralMacroContextBus extends EventEmitter {
 
       // Event emission on Regime Shift
       if (prevRegime && prevRegime !== macroRegime) {
-        logger.info("[CMCB] 🚨 Macro Regime Shift detected", { from: prevRegime, to: macroRegime });
+        logger.info("[CMCB] Macro Regime Shift detected", {
+          event: "MACRO_REGIME_SHIFT",
+          user_id: "SYSTEM",
+          from: prevRegime,
+          to: macroRegime,
+          status: "success",
+        });
         this.emit("MACRO_REGIME_SHIFT", { previous: prevRegime, current: macroRegime });
       }
 
-      // Event emission on Squeeze Alert
-      if (shortSqueezeAlert && !this.cachedContext?.shortSqueezeAlert) {
+      // Event emission on Squeeze Alert (checks captured prevSqueeze!)
+      if (shortSqueezeAlert && !prevSqueeze) {
         this.emit("SHORT_SQUEEZE_ALERT", {
           fpiLsRatio: fpiIndexFuturesLsRatio,
           diiAbsorption: diiAbsorptionRatio,
@@ -255,21 +274,23 @@ class CentralMacroContextBus extends EventEmitter {
         });
       }
 
-      // Record Telemetry
+      // Honest Telemetry reflecting real sub-engine health
       const latencyMs = Date.now() - t0;
+      const honestQuality = Math.round(40 + (liveEngineCount / 4) * 58);
       telemetryBus.report({
         engineId: "central-macro-context-bus",
         engineName: "Central In-Memory Macro Context Bus",
         category: "Risk & Regime",
         reportedAt: new Date().toISOString(),
         latencyMs,
-        qualityScore: 98,
-        itemsProcessed: 1,
-        errorCount: 0,
+        qualityScore: honestQuality,
+        itemsProcessed: liveEngineCount,
+        errorCount: 4 - liveEngineCount,
         meta: {
           macroRegime,
           decouplingScore: indiaDecouplingScore,
           shortSqueezeAlert,
+          liveEngineCount,
         },
       });
 
@@ -291,17 +312,22 @@ class CentralMacroContextBus extends EventEmitter {
     usdBrlRate: number;
     fpiLsRatio: number;
     diiAbsorption: number;
+    bojPolicyRatePct?: number;
   }): SystemicTripwireStatus[] {
+    const bojRate = params.bojPolicyRatePct ?? AUTHORITATIVE_POLICY_RATES.BOJ.policyRatePct;
     const list: SystemicTripwireStatus[] = [
       {
         id: "YEN_CARRY",
         name: "BOJ Yen Carry-Trade Unwind Trigger",
-        status: "NORMAL",
-        observedValue: "BOJ 0.25% (Normalizing)",
-        threshold: "USD/JPY < 145.0",
+        status: bojRate >= 1.5 ? "WARNING" : "NORMAL",
+        observedValue: `BOJ ${bojRate.toFixed(2)}% (Normalizing)`,
+        threshold: "BOJ >= 1.50% or USD/JPY < 145.0",
         direction: "BELOW",
-        advisoryAlert: "Yen carry liquidity remains stable. No systemic carry-trade liquidation detected.",
-        impactOnIndia: "NEUTRAL",
+        advisoryAlert:
+          bojRate >= 1.5
+            ? "Elevated BOJ policy rate heightens global yen carry-trade unwind risk."
+            : "Yen carry liquidity monitored under BOJ normalization; no acute liquidation spike detected.",
+        impactOnIndia: bojRate >= 1.5 ? "HEADWIND" : "NEUTRAL",
       },
       {
         id: "CRUDE_OIL",
@@ -332,12 +358,12 @@ class CentralMacroContextBus extends EventEmitter {
       {
         id: "SHORT_SQUEEZE",
         name: "FPI Index Futures Contrarian Squeeze Sentinel",
-        status: params.fpiLsRatio < 0.40 && params.diiAbsorption > 1.2 ? "BREACH_CRITICAL" : "NORMAL",
+        status: params.fpiLsRatio < FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD && params.diiAbsorption > 1.2 ? "BREACH_CRITICAL" : "NORMAL",
         observedValue: `L/S: ${params.fpiLsRatio} (Absorption: ${params.diiAbsorption}x)`,
-        threshold: "L/S < 0.40 with DII > 1.2x",
+        threshold: `L/S < ${FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD.toFixed(2)} with DII > 1.2x`,
         direction: "BELOW",
         advisoryAlert:
-          params.fpiLsRatio < 0.40 && params.diiAbsorption > 1.2
+          params.fpiLsRatio < FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD && params.diiAbsorption > 1.2
             ? "Contrarian Short Squeeze Alert: Extreme foreign short positioning with strong domestic cash absorption."
             : "Derivatives positioning balanced.",
         impactOnIndia: "TAILWIND",
@@ -408,10 +434,10 @@ class CentralMacroContextBus extends EventEmitter {
       diiCashNetCr: 2450,
       fpiIndexFuturesLsRatio: 0.38,
       shortSqueezeAlert: true,
-      rbiRepoRate: 6.50,
-      india10YYield: 6.79,
+      rbiRepoRate: DEFAULT_RBI_REPO_RATE_PCT,
+      india10YYield: 7.35,
       us10YYield: 4.45,
-      yieldSpreadVsUsBps: 234,
+      yieldSpreadVsUsBps: 290,
       overnightOpeningBias: "GAP_UP",
       giftNiftySpreadBps: 24.5,
       openingProbabilityScore: 78,

@@ -174,9 +174,23 @@ export function checkRiskBudget(
     });
   }
 
+  // 0. Validate non-negative finite weights (prevents negative weights from masking concentration)
+  const invalidHolding = proposedHoldings.find(
+    (h) => !Number.isFinite(Number(h.weight)) || Number(h.weight) < 0,
+  );
+  if (invalidHolding) {
+    hardBreaches.push({
+      type: "hard",
+      field: "invalidWeight",
+      actual: Number(invalidHolding.weight),
+      limit: 0,
+      message: `Invalid negative or NaN weight detected for holding '${invalidHolding.name ?? "unknown"}'`,
+    });
+  }
+
   if (weightedBeta > budget.betaCeiling) {
     const breach: RiskBreach = {
-      type: weightedBeta > budget.betaCeiling * 1.2 ? "hard" : "soft",
+      type: weightedBeta > budget.betaCeiling * 1.05 ? "hard" : "soft",
       field: "weightedBeta",
       actual: Math.round(weightedBeta * 100) / 100,
       limit: budget.betaCeiling,
@@ -185,11 +199,11 @@ export function checkRiskBudget(
     breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
   }
 
-  // 2. Max single holding weight
+  // 2. Max single holding weight (strict 5% tolerance band before hard breach)
   const maxSingle = Math.max(...proposedHoldings.map(h => Number(h.weight ?? 0)));
   if (maxSingle > budget.maxSingleWeight) {
     const breach: RiskBreach = {
-      type: maxSingle > budget.maxSingleWeight * 1.3 ? "hard" : "soft",
+      type: maxSingle > budget.maxSingleWeight * 1.05 ? "hard" : "soft",
       field: "maxSingleWeight",
       actual: maxSingle,
       limit: budget.maxSingleWeight,
@@ -208,7 +222,7 @@ export function checkRiskBudget(
   const maxSectorName = Object.entries(sectorWeights).find(([, v]) => v === maxSectorW)?.[0] ?? "";
   if (maxSectorW > budget.maxSectorWeight) {
     const breach: RiskBreach = {
-      type: maxSectorW > budget.maxSectorWeight * 1.2 ? "hard" : "soft",
+      type: maxSectorW > budget.maxSectorWeight * 1.05 ? "hard" : "soft",
       field: "sectorConcentration",
       actual: maxSectorW,
       limit: budget.maxSectorWeight,
@@ -217,18 +231,55 @@ export function checkRiskBudget(
     breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
   }
 
-  // 4. Estimated portfolio volatility (proxy: avg beta × market vol 15%)
+  // 4. Systematic + idiosyncratic volatility model (captures single-stock concentration risk)
   const MARKET_VOL = 15;
-  const estimatedVolatility = Math.round(weightedBeta * MARKET_VOL * 100) / 100;
+  const IDIO_VOL = 18;
+  const systematicVar = (Math.abs(weightedBeta) * MARKET_VOL) ** 2;
+  const idioVar = proposedHoldings.reduce((acc, h) => {
+    const w = Math.max(0, Number(h.weight ?? 0)) / 100;
+    return acc + (w * IDIO_VOL) ** 2;
+  }, 0);
+  const estimatedVolatility = Math.round(Math.sqrt(systematicVar + idioVar) * 100) / 100;
   if (estimatedVolatility > budget.maxVolatility) {
     const breach: RiskBreach = {
-      type: estimatedVolatility > budget.maxVolatility * 1.25 ? "hard" : "soft",
+      type: estimatedVolatility > budget.maxVolatility * 1.05 ? "hard" : "soft",
       field: "estimatedVolatility",
       actual: estimatedVolatility,
       limit: budget.maxVolatility,
       message: `Estimated volatility ${estimatedVolatility}% exceeds ${budget.maxVolatility}% budget`,
     };
     breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
+  }
+
+  // 4b. Enforce configured maxDrawdown & sharpeFloor guardrails (previously dead config)
+  const estStressDrawdown = Math.round(estimatedVolatility * 1.85 * 100) / 100;
+  if (estStressDrawdown > budget.maxDrawdown) {
+    const breach: RiskBreach = {
+      type: estStressDrawdown > budget.maxDrawdown * 1.1 ? "hard" : "soft",
+      field: "maxDrawdown",
+      actual: estStressDrawdown,
+      limit: budget.maxDrawdown,
+      message: `Estimated stress drawdown ${estStressDrawdown}% exceeds ${budget.maxDrawdown}% ceiling`,
+    };
+    breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
+  }
+
+  const holdingsWithSharpe = proposedHoldings.filter((h) => typeof h.sharpe === "number" && Number.isFinite(h.sharpe));
+  if (holdingsWithSharpe.length > 0) {
+    const sharpeWeightSum = holdingsWithSharpe.reduce((s, h) => s + Math.max(0, Number(h.weight ?? 0)), 0);
+    const weightedSharpe =
+      sharpeWeightSum > 0
+        ? holdingsWithSharpe.reduce((s, h) => s + (Math.max(0, Number(h.weight ?? 0)) / sharpeWeightSum) * Number(h.sharpe), 0)
+        : 0;
+    if (weightedSharpe < budget.sharpeFloor) {
+      softWarnings.push({
+        type: "soft",
+        field: "sharpeFloor",
+        actual: Math.round(weightedSharpe * 100) / 100,
+        limit: budget.sharpeFloor,
+        message: `Weighted portfolio Sharpe ${weightedSharpe.toFixed(2)} is below floor ${budget.sharpeFloor}`,
+      });
+    }
   }
 
   // 5. Total weight sanity

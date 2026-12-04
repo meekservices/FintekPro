@@ -15,14 +15,22 @@ import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 /**
- * BUG-2 FIX: Risk-free rate sourced dynamically from DB admin_settings.
- * Falls back to RBI repo rate proxy (6.5%) if DB read fails.
- * Call getRiskFreeRate() instead of hardcoding 0.065 anywhere.
+ * Risk-free rate sourced dynamically from canonical central_bank_policy_rates SSOT (RBI Repo Rate),
+ * falling back to admin_settings('rbi_repo_rate') and DEFAULT_RBI_REPO_RATE_PCT.
  */
-let _cachedRFR: { value: number; ts: number } = { value: 0.065, ts: 0 };
-const RFR_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+let _cachedRFR: { value: number; ts: number } = { value: 0.06, ts: 0 };
+const RFR_CACHE_TTL_MS = 60 * 60 * 1000; // 1h
 async function getRiskFreeRate(): Promise<number> {
 	if (Date.now() - _cachedRFR.ts < RFR_CACHE_TTL_MS) return _cachedRFR.value;
+	try {
+		const { centralBankPolicyService } = await import("./macro/central-bank-policy-service");
+		const rbiPolicy = await centralBankPolicyService.getActiveRate("RBI");
+		if (rbiPolicy && rbiPolicy.policyRatePct > 0 && rbiPolicy.policyRatePct < 20) {
+			const decimalRate = Number((rbiPolicy.policyRatePct / 100).toFixed(5));
+			_cachedRFR = { value: decimalRate, ts: Date.now() };
+			return decimalRate;
+		}
+	} catch { /* fall through to admin_settings */ }
 	try {
 		const row = await db
 			.select({ value: adminSettings.value })

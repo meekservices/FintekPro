@@ -61,27 +61,29 @@ export class AIRegimeDetectionEngine {
 	private l1Cache: { data: RegimeDetectionResult; timestamp: number } | null = null;
 	private readonly L1_CACHE_TTL_MS = 5 * 60 * 1000; // 5-minute in-process memory cache
 
-	async detectCurrentRegime(): Promise<RegimeDetectionResult> {
+	async detectCurrentRegime(forceRefresh = false): Promise<RegimeDetectionResult> {
 		const t0 = Date.now();
-		// Tier 1: Check in-process L1 memory cache (fast, non-blocking, zero I/O)
-		if (this.l1Cache && Date.now() - this.l1Cache.timestamp < this.L1_CACHE_TTL_MS) {
+		// Tier 1: Check in-process L1 memory cache (skipped when forceRefresh=true)
+		if (!forceRefresh && this.l1Cache && Date.now() - this.l1Cache.timestamp < this.L1_CACHE_TTL_MS) {
 			return this.l1Cache.data;
 		}
 
-		// Tier 2: Check distributed L2 Redis cache (5-minute TTL)
-		try {
-			const { getSharedRedis } = await import("../utils/redis-client");
-			const redis = await getSharedRedis();
-			if (redis?.isOpen) {
-				const cached = await redis.get("cache:ai_regime:current");
-				if (cached) {
-					const parsed = JSON.parse(cached) as RegimeDetectionResult;
-					this.l1Cache = { data: parsed, timestamp: Date.now() };
-					return parsed;
+		// Tier 2: Check distributed L2 Redis cache (5-minute TTL, skipped when forceRefresh=true)
+		if (!forceRefresh) {
+			try {
+				const { getSharedRedis } = await import("../utils/redis-client");
+				const redis = await getSharedRedis();
+				if (redis?.isOpen) {
+					const cached = await redis.get("cache:ai_regime:current");
+					if (cached) {
+						const parsed = JSON.parse(cached) as RegimeDetectionResult;
+						this.l1Cache = { data: parsed, timestamp: Date.now() };
+						return parsed;
+					}
 				}
+			} catch {
+				/* non-fatal fallback */
 			}
-		} catch {
-			/* non-fatal fallback */
 		}
 
 		try {
@@ -332,27 +334,35 @@ export class AIRegimeDetectionEngine {
 				scores[signal.regime] += signal.weight;
 			}
 
+			const totalWeight = Math.max(1e-6, signals.reduce((sum, s) => sum + s.weight, 0));
+			// Normalize 4-class regime scores so weights strictly sum to 1.0 (fixes 1.45 unnormalized sum)
+			const normalizedScores: Record<RegimeLabel, number> = {
+				bull: Math.round((scores.bull / totalWeight) * 1000) / 1000,
+				bear: Math.round((scores.bear / totalWeight) * 1000) / 1000,
+				sideways: Math.round((scores.sideways / totalWeight) * 1000) / 1000,
+				high_vol: Math.round((scores.high_vol / totalWeight) * 1000) / 1000,
+			};
 			const winningRegime = (
-				Object.entries(scores) as [RegimeLabel, number][]
+				Object.entries(normalizedScores) as [RegimeLabel, number][]
 			).sort((a, b) => b[1] - a[1])[0][0];
 
-			const totalWeight = signals.reduce((sum, s) => sum + s.weight, 0);
 			const confidence = Math.min(
 				95,
-				Math.round((scores[winningRegime] / totalWeight) * 100),
+				Math.round(normalizedScores[winningRegime] * 100),
 			);
 
+			const sampleStd = (arr: number[]): number => {
+				if (arr.length < 2) return 0;
+				const m = arr.reduce((s, r) => s + r, 0) / arr.length;
+				return Math.sqrt(arr.reduce((s, r) => s + (r - m) ** 2, 0) / (arr.length - 1));
+			};
 			const vol20d =
 				returns.length >= 20
-					? aiAnalyticsEngine.annualizeVolatility(
-							Math.sqrt(returns.slice(-20).reduce((s, r) => s + r * r, 0) / 20),
-						)
+					? aiAnalyticsEngine.annualizeVolatility(sampleStd(returns.slice(-20)))
 					: 0;
 			const vol60d =
 				returns.length >= 60
-					? aiAnalyticsEngine.annualizeVolatility(
-							Math.sqrt(returns.slice(-60).reduce((s, r) => s + r * r, 0) / 60),
-						)
+					? aiAnalyticsEngine.annualizeVolatility(sampleStd(returns.slice(-60)))
 					: 0;
 
 			let divergenceType: "BEARISH_BREADTH_DIVERGENCE" | "BULLISH_BREADTH_DIVERGENCE" | "COHERENT_CONFIRMATION" = "COHERENT_CONFIRMATION";
@@ -367,12 +377,7 @@ export class AIRegimeDetectionEngine {
 				regimeLabel: winningRegime,
 				confidence,
 				signals,
-				scores: {
-					bull: scores.bull,
-					bear: scores.bear,
-					sideways: scores.sideways,
-					high_vol: scores.high_vol,
-				},
+				scores: normalizedScores,
 				marketData: {
 					niftyClose: currentPrice,
 					niftyChange,
@@ -390,21 +395,19 @@ export class AIRegimeDetectionEngine {
 					shortSqueezeRisk,
 					breadthVsIndexDelta: Math.round((breadth.ratio - 1) * 100) / 100,
 				},
-				engine_version: "ai-regime-detection-v1.1",
+				engine_version: "ai-regime-detection-v1.2",
 				calculation_timestamp: new Date().toISOString(),
 				isSynthetic: false,
 			};
 
 			// ── Regime Propagation: publish to telemetry bus ──
-			// All other engines (pick engine, portfolio optimizer) read the shared
-			// regime via telemetryBus.getLatestRegime() instead of computing their own.
 			telemetryBus.report({
 				engineId: "ai-regime-detection",
 				engineName: "AI Regime Detection Engine",
 				category: "Risk & Regime",
 				reportedAt: new Date().toISOString(),
 				latencyMs: Date.now() - t0,
-				qualityScore: Math.min(100, Math.max(75, Math.round(confidence + 35))), // Normalized 4-class multi-signal confidence (baseline 25% -> 75, 50%+ -> 85-95)
+				qualityScore: Math.min(96, Math.max(45, confidence)),
 				itemsProcessed: signals.length,
 				errorCount: 0,
 				meta: {

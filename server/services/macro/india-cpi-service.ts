@@ -24,6 +24,7 @@ import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
 import { telemetryBus } from "../engine-telemetry-bus";
+import { DEFAULT_RBI_REPO_RATE_PCT } from "../../config/market-assumptions";
 
 export const INDIA_CPI_ENGINE_VERSION = "IN-CPI-v1.0.0";
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15-minute in-process cache
@@ -81,6 +82,30 @@ export interface IndiaCpiReport {
  * Aligned with verified official press releases.
  */
 export const OFFICIAL_MOSPI_RELEASES: MoSpiCpiRelease[] = [
+	{
+		period: "October 2026",
+		periodCode: "2026-10",
+		releaseDate: "2026-11-12",
+		headlineYoY: 6.09,
+		cfpiFoodInflationYoY: 8.94,
+		ruralYoY: 6.63,
+		urbanYoY: 5.41,
+		generalIndex: 110.05, // Base 2024=100
+		momChangePct: 0.51,
+		isProvisional: true,
+	},
+	{
+		period: "September 2026",
+		periodCode: "2026-09",
+		releaseDate: "2026-10-12",
+		headlineYoY: 5.54,
+		cfpiFoodInflationYoY: 7.74,
+		ruralYoY: 6.08,
+		urbanYoY: 4.88,
+		generalIndex: 109.49, // Base 2024=100
+		momChangePct: 0.45,
+		isProvisional: false,
+	},
 	{
 		period: "October 2024",
 		periodCode: "2024-10",
@@ -214,9 +239,13 @@ class IndiaCpiService {
 
 	/**
 	 * Retrieves the active official India CPI Report.
-	 * Checks in-memory cache, falls back to DB, and defaults to latest verified MoSPI release.
+	 * Checks in-memory cache, falls back to DB (when at least as recent as the official catalog),
+	 * and defaults to latest verified MoSPI release.
 	 */
-	public async getLatestCpiReport(benchmarkGSecYield: number = 6.79, repoRate: number = 6.50): Promise<IndiaCpiReport> {
+	public async getLatestCpiReport(
+		benchmarkGSecYield: number = 7.35,
+		repoRate: number = DEFAULT_RBI_REPO_RATE_PCT
+	): Promise<IndiaCpiReport> {
 		const now = Date.now();
 		if (this.cachedReport && this.cachedReport.expiresAt > now) {
 			// Update dynamic real yields against active inputs
@@ -234,7 +263,7 @@ class IndiaCpiService {
 		let period = latestRelease.period;
 		let releaseDate = latestRelease.releaseDate;
 
-		// Try loading latest CPI from golden_prices in PostgreSQL
+		// Try loading latest CPI from golden_prices in PostgreSQL (only if at least as fresh as catalog)
 		try {
 			const dbRes = await db.execute(sql`
 				SELECT price, price_date, metadata
@@ -247,8 +276,10 @@ class IndiaCpiService {
 			const row = dbRes.rows?.[0] as any;
 			if (row && Number(row.price) > 0) {
 				const dbPrice = parseFloat(Number(row.price).toFixed(2));
-				// Ensure DB price is valid (within sensible macro bounds)
-				if (dbPrice >= 1.0 && dbPrice <= 15.0) {
+				const dbPeriodCode = row.metadata?.periodCode ? String(row.metadata.periodCode) : "";
+				const isFreshOrNewer = !dbPeriodCode || dbPeriodCode >= latestRelease.periodCode;
+				// Ensure DB price is valid (within sensible macro bounds) and not older than verified catalog
+				if (dbPrice >= 1.0 && dbPrice <= 15.0 && isFreshOrNewer && row.metadata?.periodCode) {
 					headlineCpi = dbPrice;
 					if (row.metadata?.period) {
 						period = row.metadata.period;
@@ -267,6 +298,16 @@ class IndiaCpiService {
 		const realYield10Y = parseFloat((benchmarkGSecYield - headlineCpi).toFixed(2));
 		const realPolicyRate = parseFloat((repoRate - headlineCpi).toFixed(2));
 
+		const periodParts = period.split(" ");
+		const periodShort = periodParts.length === 2
+			? `${periodParts[0].slice(0, 3)} ${periodParts[1]}`
+			: period;
+
+		const [relYear, relMonth] = releaseDate.split("-").map(Number);
+		const nextMonth = relMonth === 12 ? 1 : (relMonth || 11) + 1;
+		const nextYear = relMonth === 12 ? (relYear || 2026) + 1 : (relYear || 2026);
+		const nextReleaseDate = `${nextYear}-${String(nextMonth).padStart(2, "0")}-12`;
+
 		const commentary = headlineCpi > 6.00
 			? `India headline CPI inflation for ${period} printed at ${headlineCpi.toFixed(2)}% YoY, crossing the RBI's upper tolerance threshold of 6.00% driven primarily by food inflation (CFPI at ${latestRelease.cfpiFoodInflationYoY}%). With 10-Year Benchmark G-Sec yielding ${benchmarkGSecYield.toFixed(2)}%, the real sovereign yield stands at +${realYield10Y.toFixed(2)}% over CPI, constraining the MPC's near-term rate cut leeway.`
 			: `India headline CPI inflation for ${period} settled at ${headlineCpi.toFixed(2)}% YoY, within the RBI's 4.00% ± 2.00% tolerance band. Real sovereign 10Y yield stands at +${realYield10Y.toFixed(2)}% over CPI, providing attractive domestic carry.`;
@@ -279,9 +320,9 @@ class IndiaCpiService {
 			previousCpi: previousRelease.headlineYoY,
 			changeMoMBps,
 			period,
-			periodShort: "Oct 2024",
+			periodShort,
 			releaseDate,
-			nextReleaseDate: "2024-12-12",
+			nextReleaseDate,
 			updateFrequency: "Monthly (12th of each month at 17:30 IST)",
 			source: "MoSPI (NSO)",
 			unit: "% YoY",

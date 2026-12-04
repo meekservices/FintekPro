@@ -583,7 +583,7 @@ class UnifiedAIRecommendationEngine {
 		const mappedRisk =
 			clientProfile.riskProfile === "conservative"
 				? "low"
-				: clientProfile.riskProfile === "aggressive"
+				: clientProfile.riskProfile === "aggressive" || clientProfile.riskProfile === "very_aggressive"
 					? "high"
 					: "medium";
 
@@ -595,17 +595,39 @@ class UnifiedAIRecommendationEngine {
 					: "medium";
 
 		for (const item of recommended) {
+			// FASP-AI mandatory low-confidence downgrade
+			if (item.analysis && item.analysis.confidenceScore < 55) {
+				if (item.analysis.recommendation === "strong_buy" || item.analysis.recommendation === "buy") {
+					item.analysis.recommendation = "hold";
+				}
+				item.analysis.selectionRationale =
+					`Low confidence (${item.analysis.confidenceScore}%): downgraded to HOLD pending human SEBI-registered RIA review. ` +
+					(item.analysis.selectionRationale || "");
+			}
 			if (item.analysis?.selectionRationale) {
 				const audit = faspAiGuardrailService.auditOutbound(item.analysis.selectionRationale, {
 					userId: clientProfile.id || "SYSTEM",
 					riskProfile: mappedRisk,
 					factorsConsidered: ["Overall Score", "Risk Alignment", "Horizon Alignment"],
-					confidenceScore: item.analysis.overallScore,
-					modelVersion: "unified-ai-recommendation-v1.0",
+					confidenceScore: item.analysis.confidenceScore,
+					modelVersion: "unified-ai-recommendation-v1.1",
 				});
 				item.analysis.selectionRationale = audit.scrubbedText;
 			}
+			if (item.analysis?.investmentThesis) {
+				const thesisAudit = faspAiGuardrailService.auditOutbound(item.analysis.investmentThesis, {
+					userId: clientProfile.id || "SYSTEM",
+					riskProfile: mappedRisk,
+					factorsConsidered: ["Investment Thesis"],
+					confidenceScore: item.analysis.confidenceScore,
+					modelVersion: "unified-ai-recommendation-v1.1",
+				});
+				item.analysis.investmentThesis = thesisAudit.scrubbedText;
+			}
 		}
+
+		const normalizedConfidence =
+			recommended.length > 0 ? Math.min(1, Math.max(0, avgScore / 100)) : 0;
 
 		const govDecision = await aiGovernanceEngine.validateAndResolve({
 			user_id: clientProfile.id || "SYSTEM",
@@ -614,16 +636,33 @@ class UnifiedAIRecommendationEngine {
 				recommendation:
 					recommended.map((r) => r.analysis?.selectionRationale).filter(Boolean).join(" | ") ||
 					"No product recommendations generated.",
-				confidence_score: Math.min(1, Math.max(0, avgScore / 100 || 0.75)),
+				confidence_score: normalizedConfidence,
 				factors_considered: ["Product Score", "Risk Alignment", "Horizon Alignment", "Diversification"],
 				model_version: "unified-ai-recommendation-v1.1",
 			},
 			user_profile: {
 				risk_profile: mappedRisk,
 				investment_horizon: mappedHorizon,
-				kyc_status: clientProfile.kycTier ? "verified" : "pending",
-				user_segment: "retail",
+				kyc_status:
+					clientProfile.kycTier === "enhanced" || clientProfile.kycTier === "accredited" || clientProfile.kycTier === "basic"
+						? "verified"
+						: "pending",
+				user_segment:
+					clientProfile.kycTier === "accredited" || clientProfile.kycTier === "enhanced"
+						? "hni"
+						: "retail",
 			},
+		});
+
+		logger.info("[UnifiedAIRecommendationEngine] Advisory generated", {
+			event: "AI_ADVICE_GENERATED",
+			user_id: clientProfile.id || "SYSTEM",
+			input_context: { riskProfile: mappedRisk, horizon: mappedHorizon, candidateCount: products.length },
+			output_summary: { recommendedCount: recommended.length, avgScore: Math.round(avgScore), decision: govDecision.decision },
+			model_version: "unified-ai-recommendation-v1.1",
+			latency_ms: Date.now() - t0,
+			status: govDecision.decision === "BLOCK" ? "blocked" : "success",
+			timestamp: new Date().toISOString(),
 		});
 
 		if (govDecision.decision === "BLOCK") {
@@ -976,7 +1015,7 @@ class UnifiedAIRecommendationEngine {
 			confidenceScore: Math.round(adjConf),
 			confidenceLevel: this.getConfidenceLevel(adjConf),
 			recommendation: adjRec,
-			selectionRationale: `${base.selectionRationale}${mfRankNote ? " " + mfRankNote : ""} Python regime: ${regimeLabel[regime.regime] || regime.regime} (signal score: ${regime.signal_score.toFixed(2)}, confidence: ${(regime.confidence * 100).toFixed(0)}%).${mlNote}`,
+			selectionRationale: `${base.selectionRationale}${mfRankNote ? " " + mfRankNote : ""} Regime: ${regimeLabel[regime.regime] || regime.regime} (signal score: ${regime.signal_score.toFixed(2)}, confidence: ${(regime.confidence > 1 ? regime.confidence : regime.confidence * 100).toFixed(0)}%).${mlNote}`,
 			keyStrengths: [
 				...base.keyStrengths.slice(0, 3),
 				...(regime.regime === "bull"
@@ -1005,9 +1044,9 @@ class UnifiedAIRecommendationEngine {
 	): ProductAnalysis {
 		const config = CATEGORY_CONFIG[product.category];
 
-		// Calculate rule-based scores
+		// Calculate rule-based scores (strictly clamped to [0, 100])
 		const returnScore = this.calculateReturnScore(product);
-		const riskScore = this.calculateRiskScore(product) * config.riskMultiplier;
+		const riskScore = Math.min(100, Math.max(0, this.calculateRiskScore(product) * config.riskMultiplier));
 		const qualityScore = this.calculateQualityScore(product);
 		const valuationScore = this.calculateValuationScore(product);
 
@@ -1050,8 +1089,8 @@ class UnifiedAIRecommendationEngine {
 			suitabilityScore: Math.round(suitabilityScore),
 			confidenceLevel: this.getConfidenceLevel(confidenceScore),
 			confidenceScore: Math.round(confidenceScore),
-			recommendation,
-			expectedReturn: product.returns1Y || 12,
+			recommendation: confidenceScore < 55 && (recommendation === "strong_buy" || recommendation === "buy") ? "hold" : recommendation,
+			expectedReturn: product.returns1Y ?? (config.riskMultiplier <= 0.5 ? 6.5 : 10),
 			timeHorizon: config.typicalHorizon,
 			selectionRationale: this.generateRuleBasedRationale(
 				product,
@@ -1742,7 +1781,7 @@ Provide analysis as JSON with these fields:
 						role: "system",
 						content:
 							systemPrompt ||
-							"You are a SEBI-registered investment advisor. Respond with valid JSON only.",
+							"You are a quantitative financial decision-support assistant for SEBI-registered investment advisors. Never promise guaranteed returns or impersonate a licensed advisor. Respond with valid JSON only.",
 					},
 					{ role: "user", content: prompt },
 				],
@@ -1777,23 +1816,27 @@ Provide analysis as JSON with these fields:
 	}
 
 	private hashPrompt(prompt: string): string {
-		let hash = 0;
-		for (let i = 0; i < Math.min(prompt.length, 500); i++) {
-			const char = prompt.charCodeAt(i);
-			hash = (hash << 5) - hash + char;
-			hash |= 0;
+		// Full-prompt deterministic FNV-1a 64-bit style dual hash to prevent >500-char prefix collisions
+		let h1 = 0x811c9dc5;
+		let h2 = 0x9e3779b9;
+		for (let i = 0; i < prompt.length; i++) {
+			const c = prompt.charCodeAt(i);
+			h1 = Math.imul(h1 ^ c, 0x01000193);
+			h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
 		}
-		return Math.abs(hash).toString(36);
+		return `${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}-${prompt.length}`;
 	}
 
 	/**
-	 * Check AI service availability
+	 * Check AI service availability based on real provider key presence.
 	 */
 	getStatus(): { gemini: boolean; openai: boolean; primary: string } {
+		const gemini = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+		const openai = Boolean(process.env.OPENAI_API_KEY);
 		return {
-			gemini: true,
-			openai: true,
-			primary: "centralized-ai-service",
+			gemini,
+			openai,
+			primary: gemini ? "gemini" : openai ? "openai" : "rules-fallback",
 		};
 	}
 

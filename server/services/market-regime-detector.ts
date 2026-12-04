@@ -40,7 +40,7 @@ export interface RegimeResult {
   timestamp: string;
 }
 
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (intraday-responsive regime TTL)
 let _memCache: { result: RegimeResult; at: number } | null = null;
 
 // ── Redis ─────────────────────────────────────────────────────────────────────────────────
@@ -70,6 +70,7 @@ function toMarketRegime(label: RegimeLabel): MarketRegime {
  * @param forceRefresh - If true, bypasses both Redis and in-memory cache
  */
 export async function detectRegime(forceRefresh = false): Promise<RegimeResult> {
+  const t0 = Date.now();
   const ts = new Date().toISOString();
 
   // 1. Redis cache check
@@ -112,7 +113,7 @@ export async function detectRegime(forceRefresh = false): Promise<RegimeResult> 
   let result: RegimeResult;
   try {
     const [aiResult, nseData, fnoData] = await Promise.allSettled([
-      aiRegimeDetectionEngine.detectCurrentRegime(),
+      aiRegimeDetectionEngine.detectCurrentRegime(forceRefresh),
       getNSEMarketBreadth(),
       (async () => {
         const { fnoAnalysisEngine } = await import("./derivatives/fno-buildup-engine");
@@ -126,9 +127,20 @@ export async function detectRegime(forceRefresh = false): Promise<RegimeResult> 
 
     if (!ai) throw new Error("AIRegimeDetectionEngine returned null");
 
-    // Blend NSE live breadth with AI breadth estimate
+    // Blend NSE live breadth and F&O sentiment directly into confidence & regime
     const breadthScore = nse?.advanceDeclineRatio ?? ai.marketData.advanceDeclineRatio;
     const pctAbove50DMA = nse?.pctAbove50DMAProxy ?? ai.marketData.pctAbove50DMA;
+    let blendedConfidence = ai.confidence;
+    let effectiveLabel = ai.regimeLabel;
+
+    if (nse && breadthScore < 0.55 && effectiveLabel === "bull") {
+      blendedConfidence = Math.max(40, blendedConfidence - 15);
+    } else if (nse && breadthScore > 1.6 && effectiveLabel === "bull") {
+      blendedConfidence = Math.min(95, blendedConfidence + 5);
+    }
+    if (fno && fno.buildup === "SHORT_BUILDUP" && effectiveLabel === "bull") {
+      blendedConfidence = Math.max(40, blendedConfidence - 10);
+    }
 
     const signals = ai.signals.map(s => `${s.name}: ${s.description}`);
     if (fno) {
@@ -136,9 +148,9 @@ export async function detectRegime(forceRefresh = false): Promise<RegimeResult> 
     }
 
     result = {
-      regime: toMarketRegime(ai.regimeLabel),
-      label: ai.regimeLabel,
-      confidence: ai.confidence,
+      regime: toMarketRegime(effectiveLabel),
+      label: effectiveLabel,
+      confidence: blendedConfidence,
       breadthScore,
       vixProxy: ai.marketData.indiaVix,
       pctAbove50DMA,
@@ -148,12 +160,17 @@ export async function detectRegime(forceRefresh = false): Promise<RegimeResult> 
     };
 
     // 4. Persist to ai_regime_history
-    await aiRegimeDetectionEngine.persistRegime(ai).catch((persistErr: Error) => {
+    await aiRegimeDetectionEngine.persistRegime({
+      ...ai,
+      regimeLabel: effectiveLabel,
+      confidence: blendedConfidence,
+      marketData: { ...ai.marketData, advanceDeclineRatio: breadthScore, pctAbove50DMA },
+    }).catch((persistErr: Error) => {
       logger.warn("[MarketRegime] persistRegime failed (non-fatal)", {
         event: "REGIME_PERSIST_FAILED",
         user_id: "system",
         error: persistErr.message,
-        latency_ms: 0,
+        latency_ms: Date.now() - t0,
         status: "warn",
       });
     });
@@ -163,11 +180,11 @@ export async function detectRegime(forceRefresh = false): Promise<RegimeResult> 
       user_id: "system",
       regime: result.regime,
       confidence: result.confidence,
+      latency_ms: Date.now() - t0,
       vix_proxy: result.vixProxy,
       breadth: result.breadthScore,
       pct_above_50dma: result.pctAbove50DMA,
       nse_data_used: !!nse,
-      latency_ms: 0,
       status: "success",
     });
   } catch (err) {
@@ -175,7 +192,7 @@ export async function detectRegime(forceRefresh = false): Promise<RegimeResult> 
       event: "REGIME_FALLBACK",
       user_id: "system",
       error: (err as Error).message,
-      latency_ms: 0,
+      latency_ms: Date.now() - t0,
       status: "warning",
     });
     result = {

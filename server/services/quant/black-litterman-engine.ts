@@ -381,33 +381,65 @@ class BlackLittermanEngine {
 		}
 	}
 
+	/**
+	 * Solves the long-only simplex-constrained mean-variance QP:
+	 *   max_w  mu^T w - 0.5 * lambda * w^T Sigma w   s.t.  w >= 0, sum(w) = 1
+	 * via projected gradient ascent with Euclidean simplex projection (Duchi et al., 2008).
+	 * Replaces naive unconstrained matrix inversion + post-hoc negative clipping.
+	 */
 	private returnsToWeights(
 		returns: number[],
 		covMatrix: number[][],
 		riskAversion: number,
 	): number[] {
 		const n = returns.length;
-		const inv = this.invertMatrix(covMatrix);
-		if (!inv) {
-			return Array(n).fill(1 / n);
-		}
+		if (n === 0) return [];
+		const lambda = Math.max(0.1, riskAversion);
 
-		const raw: number[] = new Array(n).fill(0);
+		// Estimate Lipschitz constant L = lambda * ||Sigma||_F
+		let frobSq = 0;
 		for (let i = 0; i < n; i++) {
 			for (let j = 0; j < n; j++) {
-				raw[i] += inv[i][j] * returns[j];
+				const v = covMatrix[i]?.[j] ?? 0;
+				frobSq += v * v;
 			}
-			raw[i] /= riskAversion;
+		}
+		const lipschitz = Math.max(1e-4, lambda * Math.sqrt(frobSq));
+		const step = 1 / (lipschitz * 1.5);
+
+		let w = Array(n).fill(1 / n);
+		for (let iter = 0; iter < 400; iter++) {
+			const grad = new Array(n).fill(0);
+			for (let i = 0; i < n; i++) {
+				let sigmaW = 0;
+				for (let j = 0; j < n; j++) {
+					sigmaW += (covMatrix[i]?.[j] ?? 0) * w[j];
+				}
+				grad[i] = returns[i] - lambda * sigmaW;
+			}
+
+			const cand = w.map((wi, i) => wi + step * grad[i]);
+			// Euclidean projection onto probability simplex {w >= 0, sum(w) = 1}
+			const u = [...cand].sort((a, b) => b - a);
+			let cssv = 0;
+			let rho = 0;
+			for (let j = 0; j < n; j++) {
+				cssv += u[j];
+				if (u[j] - (cssv - 1) / (j + 1) > 0) rho = j;
+			}
+			const theta = (u.slice(0, rho + 1).reduce((s, x) => s + x, 0) - 1) / (rho + 1);
+			const nextW = cand.map((v) => Math.max(0, v - theta));
+
+			let maxDiff = 0;
+			for (let i = 0; i < n; i++) {
+				maxDiff = Math.max(maxDiff, Math.abs(nextW[i] - w[i]));
+			}
+			w = nextW;
+			if (maxDiff < 1e-7) break;
 		}
 
-		const sum = raw.reduce((s, w) => s + Math.abs(w), 0);
-		if (sum === 0) return Array(n).fill(1 / n);
-
-		const normalized = raw.map((w) => Math.max(0, w));
-		const normSum = normalized.reduce((s, w) => s + w, 0);
-		return normSum > 0
-			? normalized.map((w) => w / normSum)
-			: Array(n).fill(1 / n);
+		const total = w.reduce((s, x) => s + x, 0);
+		return total > 0 ? w.map((x) => x / total) : Array(n).fill(1 / n);
 	}
 
 	private invertMatrix(matrix: number[][]): number[][] | null {

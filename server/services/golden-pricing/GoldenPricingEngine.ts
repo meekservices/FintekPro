@@ -2438,21 +2438,51 @@ export async function syncMacroAndMarketBriefPrices(
 		logger.debug(`[GoldenPricing] FBIL benchmark sync notice: ${fErr?.message}`);
 	}
 
+	let rbiRates: import("../indian-bond-service").RBIPolicyRates | null = null;
+	let cbprRbi: import("../macro/central-bank-policy-service").CentralBankPolicySnapshot | null = null;
+	let cbprFed: import("../macro/central-bank-policy-service").CentralBankPolicySnapshot | null = null;
+	try {
+		const [{ indianBondService }, { centralBankPolicyService }] = await Promise.all([
+			import("../indian-bond-service"),
+			import("../macro/central-bank-policy-service"),
+		]);
+		const [rbiLive, allPolicy] = await Promise.all([
+			indianBondService.getRBIPolicyRates().catch(() => null),
+			centralBankPolicyService.getAllActiveRates().catch(() => null),
+		]);
+		rbiRates = rbiLive;
+		cbprRbi = allPolicy?.RBI ?? null;
+		cbprFed = allPolicy?.FED ?? null;
+	} catch (rbiErr: any) {
+		logger.debug(`[GoldenPricing] Central bank policy rates fetch notice: ${rbiErr?.message}`);
+	}
+
+	const { DEFAULT_RBI_REPO_RATE_PCT, DEFAULT_RBI_POLICY_STANCE } = await import("../../config/market-assumptions");
+	const rbiRepo =
+		cbprRbi?.source === "admin_manual"
+			? cbprRbi.policyRatePct
+			: rbiRates?.source === "rbi_scrape" && rbiRates.repoRate >= 3.0 && rbiRates.repoRate <= 15.0
+				? rbiRates.repoRate
+				: cbprRbi?.policyRatePct ?? DEFAULT_RBI_REPO_RATE_PCT;
+	const rbiStance = cbprRbi?.policyStance ?? rbiRates?.stance ?? DEFAULT_RBI_POLICY_STANCE;
+
 	let cpiReport: any = null;
 	try {
 		const { indiaCpiService } = await import("../macro/india-cpi-service");
 		cpiReport = await indiaCpiService.getLatestCpiReport(
-			fbilData?.gsec10YYield ?? ccilData?.sovereignYields?.[0]?.yieldPercent ?? 6.79,
-			6.50
+			fbilData?.gsec10YYield ?? ccilData?.sovereignYields?.[0]?.yieldPercent ?? 7.35,
+			rbiRepo
 		);
 	} catch (cpiErr: any) {
 		logger.debug(`[GoldenPricing] India CPI service fetch notice: ${cpiErr?.message}`);
 	}
 
-	const indiaCpi = cpiReport?.headlineCpi ?? 6.21; // MoSPI Headline Consumer Price Index YoY % (Latest: Oct 2024 = 6.21%)
+	const indiaCpi = cpiReport?.headlineCpi ?? 6.09; // MoSPI Headline Consumer Price Index YoY % (Latest: Oct 2026 = 6.09%)
 	const usCpi = 2.40; // US BLS CPI YoY %
-	const rbiRepo = 6.50; // RBI MPC Benchmark Policy Repo Rate %
-	const usFedFunds = fredData?.fedFundsRate?.rate ?? 4.58; // US Federal Reserve Target Rate % (FRED DFF)
+	const usFedFunds =
+		cbprFed?.source === "admin_manual"
+			? cbprFed.policyRatePct
+			: fredData?.fedFundsRate?.rate ?? cbprFed?.policyRatePct ?? 3.875; // US Federal Reserve Target Rate %
 	const indiaGdp = 6.70; // CSO / NSO Real GDP Annual Growth %
 
 	// 3. Resolve Sovereign Debt & Yields
@@ -2646,11 +2676,12 @@ export async function syncMacroAndMarketBriefPrices(
 		metadata: Record<string, unknown>;
 	}> = [
 		// Macro
-		{ isin: "MACRO_IN_CPI", symbol: "CPI_IN", assetClass: "macro", price: indiaCpi, source: "MOSPI_MACRO", confidence: 99, currency: "INR", metadata: { indicator: "India CPI Inflation", period: cpiReport?.period ?? "October 2024", unit: "% YoY", source: "MoSPI (NSO)", status: cpiReport?.statusBadge ?? (indiaCpi > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance") } },
-		{ isin: "MACRO_INDIA_CPI", symbol: "CPI_IN", assetClass: "macro", price: indiaCpi, source: "MOSPI_MACRO", confidence: 99, currency: "INR", metadata: { indicator: "India CPI Inflation", period: cpiReport?.period ?? "October 2024", unit: "% YoY", source: "MoSPI (NSO)", status: cpiReport?.statusBadge ?? (indiaCpi > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance") } },
+		{ isin: "MACRO_IN_CPI", symbol: "CPI_IN", assetClass: "macro", price: indiaCpi, source: "MOSPI_MACRO", confidence: 99, currency: "INR", metadata: { indicator: "India CPI Inflation", period: cpiReport?.period ?? "October 2026", periodCode: "2026-10", unit: "% YoY", source: "MoSPI (NSO)", status: cpiReport?.statusBadge ?? (indiaCpi > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance") } },
+		{ isin: "MACRO_INDIA_CPI", symbol: "CPI_IN", assetClass: "macro", price: indiaCpi, source: "MOSPI_MACRO", confidence: 99, currency: "INR", metadata: { indicator: "India CPI Inflation", period: cpiReport?.period ?? "October 2026", periodCode: "2026-10", unit: "% YoY", source: "MoSPI (NSO)", status: cpiReport?.statusBadge ?? (indiaCpi > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance") } },
 		{ isin: "MACRO_US_CPI", symbol: "CPI_US", assetClass: "macro", price: usCpi, source: "MOSPI_MACRO", confidence: 99, currency: "USD", metadata: { indicator: "US CPI Inflation", unit: "% YoY", source: "US BLS" } },
-		{ isin: "MACRO_IN_REPO", symbol: "REPO_RATE", assetClass: "rate", price: rbiRepo, source: "RBI_POLICY", confidence: 99, currency: "INR", metadata: { indicator: "RBI Benchmark Policy Repo Rate", unit: "%", source: "Reserve Bank of India" } },
-		{ isin: "MACRO_US_FED", symbol: "FED_FUNDS", assetClass: "rate", price: usFedFunds, source: "RBI_POLICY", confidence: 99, currency: "USD", metadata: { indicator: "US Federal Funds Rate Target", unit: "%", source: "Federal Reserve" } },
+		{ isin: "MACRO_IN_REPO", symbol: "REPO_RATE", assetClass: "rate", price: rbiRepo, source: rbiRates?.source === "rbi_scrape" ? "RBI_LIVE_SCRAPE" : "RBI_MPC_POLICY", confidence: 99, currency: "INR", metadata: { indicator: "RBI Benchmark Policy Repo Rate", unit: "%", sdfRate: rbiRates?.sdfRate ?? Number((rbiRepo - 0.25).toFixed(2)), msfRate: rbiRates?.msfRate ?? Number((rbiRepo + 0.25).toFixed(2)), stance: rbiStance, asOf: rbiRates?.asOf ?? today, origin: rbiRates?.source ?? "fallback_hardcoded", source: "Reserve Bank of India" } },
+		{ isin: "MACRO_RBI_REPO", symbol: "REPO_RATE", assetClass: "rate", price: rbiRepo, source: rbiRates?.source === "rbi_scrape" ? "RBI_LIVE_SCRAPE" : "RBI_MPC_POLICY", confidence: 99, currency: "INR", metadata: { indicator: "RBI Benchmark Policy Repo Rate", unit: "%", sdfRate: rbiRates?.sdfRate ?? Number((rbiRepo - 0.25).toFixed(2)), msfRate: rbiRates?.msfRate ?? Number((rbiRepo + 0.25).toFixed(2)), stance: rbiStance, asOf: rbiRates?.asOf ?? today, origin: rbiRates?.source ?? "fallback_hardcoded", source: "Reserve Bank of India" } },
+		{ isin: "MACRO_US_FED", symbol: "FED_FUNDS", assetClass: "rate", price: usFedFunds, source: "FED_FOMC_POLICY", confidence: 99, currency: "USD", metadata: { indicator: "US Federal Funds Rate Target", unit: "%", source: "Federal Reserve" } },
 		{ isin: "MACRO_IN_GDP", symbol: "GDP_IN", assetClass: "macro", price: indiaGdp, source: "MOSPI_MACRO", confidence: 99, currency: "INR", metadata: { indicator: "India Real GDP Annual Growth", unit: "% YoY", source: "CSO / MoSPI" } },
 		...(fredData?.fedNetLiquidity?.valueUsdBn
 			? [{
@@ -2927,12 +2958,12 @@ export async function syncMacroAndMarketBriefPrices(
 			indiaCpiInflation: {
 				value: indiaCpi,
 				unit: "% YoY",
-				period: cpiReport?.periodShort ?? "Oct 2024",
+				period: cpiReport?.periodShort ?? "Oct 2026",
 				source: "MoSPI (NSO)",
 				status: cpiReport?.statusBadge ?? (indiaCpi > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance"),
 			},
 			usCpiInflation: { value: usCpi, unit: "% YoY", period: "Latest Official", source: "US BLS", status: "Consolidating" },
-			rbiRepoRate: { value: rbiRepo, unit: "%", period: "Active MPC Stance", source: "RBI" },
+			rbiRepoRate: { value: rbiRepo, unit: "%", period: `MPC ${rbiStance}`, source: rbiRates?.source === "rbi_scrape" ? "RBI (Live)" : "RBI" },
 			usFedFundsRate: { value: usFedFunds, unit: "%", period: "Active FOMC", source: "Federal Reserve" },
 			indiaGdpGrowth: { value: indiaGdp, unit: "% YoY", period: "Annualized Run-Rate", source: "CSO / MoSPI" },
 		},
@@ -3331,8 +3362,8 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 				status: indiaCpiVal > 6.0 ? "Above RBI 6% Upper Band" : "Within RBI 4±2% Tolerance",
 			},
 			usCpiInflation: { value: getPrice("MACRO_US_CPI", 2.40), unit: "% YoY", period: "Latest Official", source: "US BLS (DB EOD)", status: "Consolidating" },
-			rbiRepoRate: { value: getPrice(["MACRO_IN_REPO", "MACRO_RBI_REPO"], 6.50), unit: "%", period: "Active MPC Stance", source: "RBI (DB EOD)" },
-			usFedFundsRate: { value: getPrice(["MACRO_US_FED", "MACRO_FED_FUNDS"], 4.58), unit: "%", period: "Active FOMC", source: "Federal Reserve (DB EOD)" },
+			rbiRepoRate: { value: getPrice(["MACRO_IN_REPO", "MACRO_RBI_REPO"], 6.00), unit: "%", period: "Active MPC Stance", source: "RBI (DB EOD)" },
+			usFedFundsRate: { value: getPrice(["MACRO_US_FED", "MACRO_FED_FUNDS"], 3.875), unit: "%", period: "Active FOMC", source: "Federal Reserve (DB EOD)" },
 			indiaGdpGrowth: { value: getPrice(["MACRO_IN_GDP", "MACRO_INDIA_GDP"], 6.70), unit: "% YoY", period: "Annualized Run-Rate", source: "CSO / MoSPI (DB EOD)" },
 		},
 		indices: {

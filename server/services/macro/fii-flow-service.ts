@@ -14,6 +14,7 @@ import { sql } from "drizzle-orm";
 import { indianApiService } from "../indian-api-service";
 import { upstoxMarketDataService } from "../upstox-market-data-service";
 import { logger } from "../../logger";
+import { FPI_SHORT_SQUEEZE_THRESHOLD } from "../../config/market-assumptions";
 
 export interface FiiDiiSummary {
   date: string;
@@ -26,6 +27,12 @@ export interface FiiDiiSummary {
   effectiveFlowCr: number;
   sentiment: "RISK_ON" | "RISK_OFF" | "NEUTRAL";
   cumulative5DayNetCr: number;
+  /** Pure 5-day cumulative DII net cash inflow (₹ Cr), isolated from FII flows */
+  diiCumulative5DayNetCr?: number;
+  /** Pure 5-day cumulative FII net cash inflow (₹ Cr), isolated from DII flows */
+  fiiCumulative5DayNetCr?: number;
+  /** Feed provenance so downstream engines never mistake static fallbacks for live feeds */
+  dataSource?: "upstox_live" | "indian_api" | "db_settled" | "fallback_static";
   topFavoredSector: string;
   updatedAt: string;
   // ── Dynamic FPI Derivatives & Squeeze Detection (GMIE Upgrade) ─────────
@@ -53,9 +60,14 @@ export class FiiFlowService {
           if (upstoxRes.success && upstoxRes.data?.latest) {
             const latest = upstoxRes.data.latest;
             let cum5D = 0;
+            let diiCum5D = latest.diiNetCr;
+            let fiiCum5D = latest.fiiNetCr;
             try {
               const cumRes = await db.execute(sql`
-                SELECT COALESCE(SUM(fii_net_cr::numeric + dii_net_cr::numeric), 0) AS cum_5d
+                SELECT
+                  COALESCE(SUM(fii_net_cr::numeric + dii_net_cr::numeric), 0) AS cum_5d,
+                  COALESCE(SUM(dii_net_cr::numeric), 0) AS dii_cum_5d,
+                  COALESCE(SUM(fii_net_cr::numeric), 0) AS fii_cum_5d
                 FROM (
                   SELECT fii_net_cr, dii_net_cr
                   FROM fii_dii_daily_flows
@@ -63,7 +75,10 @@ export class FiiFlowService {
                   LIMIT 5
                 ) sub
               `);
-              cum5D = parseFloat((cumRes.rows[0] as any)?.cum_5d || "0");
+              const row = cumRes.rows[0] as any;
+              cum5D = parseFloat(row?.cum_5d || "0");
+              diiCum5D = parseFloat(row?.dii_cum_5d || String(latest.diiNetCr));
+              fiiCum5D = parseFloat(row?.fii_cum_5d || String(latest.fiiNetCr));
             } catch {
               cum5D = latest.fiiNetCr + latest.diiNetCr;
             }
@@ -79,6 +94,9 @@ export class FiiFlowService {
               effectiveFlowCr: latest.effectiveFlowCr,
               sentiment: latest.sentiment,
               cumulative5DayNetCr: Math.round(cum5D * 100) / 100,
+              diiCumulative5DayNetCr: Math.round(diiCum5D * 100) / 100,
+              fiiCumulative5DayNetCr: Math.round(fiiCum5D * 100) / 100,
+              dataSource: "upstox_live",
               topFavoredSector: latest.topFavoredSector,
               fpiIndexFuturesLongContracts: latest.fpiIndexFuturesLongContracts,
               fpiIndexFuturesShortContracts: latest.fpiIndexFuturesShortContracts,
@@ -140,6 +158,8 @@ export class FiiFlowService {
       }
 
       let cum5D = 0;
+      let diiCum5D = diiNet;
+      let fiiCum5D = fiiNet;
 
       // Try persisting to DB and calculating 5-day cumulative, with graceful fallback
       try {
@@ -168,7 +188,10 @@ export class FiiFlowService {
         `);
 
         const cumRes = await db.execute(sql`
-          SELECT COALESCE(SUM(fii_net_cr::numeric + dii_net_cr::numeric), 0) AS cum_5d
+          SELECT
+            COALESCE(SUM(fii_net_cr::numeric + dii_net_cr::numeric), 0) AS cum_5d,
+            COALESCE(SUM(dii_net_cr::numeric), 0) AS dii_cum_5d,
+            COALESCE(SUM(fii_net_cr::numeric), 0) AS fii_cum_5d
           FROM (
             SELECT fii_net_cr, dii_net_cr
             FROM fii_dii_daily_flows
@@ -176,7 +199,10 @@ export class FiiFlowService {
             LIMIT 5
           ) sub
         `);
-        cum5D = parseFloat((cumRes.rows[0] as any)?.cum_5d || "0");
+        const cumRow = cumRes.rows[0] as any;
+        cum5D = parseFloat(cumRow?.cum_5d || "0");
+        diiCum5D = parseFloat(cumRow?.dii_cum_5d || String(diiNet));
+        fiiCum5D = parseFloat(cumRow?.fii_cum_5d || String(fiiNet));
       } catch (dbErr: any) {
         logger.warn("[FiiFlowService] Non-critical DB persist error for FII/DII; continuing with memory cache", {
           error: dbErr?.message,
@@ -216,7 +242,7 @@ export class FiiFlowService {
         fpiLsRatio = Math.round(Math.max(0.12, Math.min(0.88, 0.40 + velocityAdjustment)) * 100) / 100;
       }
 
-      const shortSqueezeAlert = fpiLsRatio <= 0.22;
+      const shortSqueezeAlert = fpiLsRatio <= FPI_SHORT_SQUEEZE_THRESHOLD;
 
       const summary: FiiDiiSummary = {
         date: isoDate,
@@ -229,6 +255,9 @@ export class FiiFlowService {
         effectiveFlowCr: effectiveFlow,
         sentiment,
         cumulative5DayNetCr: Math.round(cum5D * 100) / 100,
+        diiCumulative5DayNetCr: Math.round(diiCum5D * 100) / 100,
+        fiiCumulative5DayNetCr: Math.round(fiiCum5D * 100) / 100,
+        dataSource: "indian_api",
         topFavoredSector: topSector,
         fpiIndexFuturesLongContracts: fpiLongContracts,
         fpiIndexFuturesShortContracts: fpiShortContracts,
@@ -454,6 +483,9 @@ export class FiiFlowService {
           effectiveFlowCr: -568,
           sentiment: "NEUTRAL",
           cumulative5DayNetCr: 3200,
+          diiCumulative5DayNetCr: 12500,
+          fiiCumulative5DayNetCr: -9300,
+          dataSource: "fallback_static",
           topFavoredSector: "banking_finance",
           fpiIndexFuturesLongContracts: 45000,
           fpiIndexFuturesShortContracts: 115000,
@@ -464,11 +496,16 @@ export class FiiFlowService {
       }
       const r = res.rows[0] as any;
 
-      // Compute actual 5-day cumulative
+      // Compute actual 5-day cumulative (combined + isolated DII & FII)
       let cum5D = 0;
+      let diiCum5D = parseFloat(r.dii_net_cr || "0");
+      let fiiCum5D = parseFloat(r.fii_net_cr || "0");
       try {
         const cumRes = await db.execute(sql`
-          SELECT COALESCE(SUM(fii_net_cr::numeric + dii_net_cr::numeric), 0) AS cum_5d
+          SELECT
+            COALESCE(SUM(fii_net_cr::numeric + dii_net_cr::numeric), 0) AS cum_5d,
+            COALESCE(SUM(dii_net_cr::numeric), 0) AS dii_cum_5d,
+            COALESCE(SUM(fii_net_cr::numeric), 0) AS fii_cum_5d
           FROM (
             SELECT fii_net_cr, dii_net_cr
             FROM fii_dii_daily_flows
@@ -476,9 +513,12 @@ export class FiiFlowService {
             LIMIT 5
           ) sub
         `);
-        cum5D = parseFloat((cumRes.rows[0] as any)?.cum_5d || "0");
+        const cumRow = cumRes.rows[0] as any;
+        cum5D = parseFloat(cumRow?.cum_5d || "0");
+        diiCum5D = parseFloat(cumRow?.dii_cum_5d || String(diiCum5D));
+        fiiCum5D = parseFloat(cumRow?.fii_cum_5d || String(fiiCum5D));
       } catch {
-        cum5D = parseFloat(r.fii_net_cr || "0") + parseFloat(r.dii_net_cr || "0");
+        cum5D = fiiCum5D + diiCum5D;
       }
 
       const fpiLsRatio = Math.round(Math.max(0.15, Math.min(0.85, 0.40 + Math.min(0.3, Math.max(-0.25, cum5D / 25000)))) * 100) / 100;
@@ -496,11 +536,14 @@ export class FiiFlowService {
         effectiveFlowCr: parseFloat(r.effective_flow_cr || "0"),
         sentiment: r.sentiment as any,
         cumulative5DayNetCr: Math.round(cum5D * 100) / 100,
+        diiCumulative5DayNetCr: Math.round(diiCum5D * 100) / 100,
+        fiiCumulative5DayNetCr: Math.round(fiiCum5D * 100) / 100,
+        dataSource: "db_settled",
         topFavoredSector: r.top_favored_sector || "banking_finance",
         fpiIndexFuturesLongContracts: fpiLongContracts,
         fpiIndexFuturesShortContracts: fpiShortContracts,
         fpiIndexFuturesLongShortRatio: fpiLsRatio,
-        shortSqueezeAlert: fpiLsRatio <= 0.22,
+        shortSqueezeAlert: fpiLsRatio <= FPI_SHORT_SQUEEZE_THRESHOLD,
         updatedAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
       };
     } catch {

@@ -930,7 +930,7 @@ export async function getInstitutionalDerivativesBriefPulse(params?: {
   rbiRepoRate?: number;
 }): Promise<InstitutionalCdsIrdBriefPulse> {
   const nowIso = new Date().toISOString();
-  const repoRate = params?.rbiRepoRate ?? 6.50;
+  const repoRate = params?.rbiRepoRate ?? 6.00;
   let liveQuotes: Record<string, any> = {};
   let hasLiveExchangeFeed = false;
 

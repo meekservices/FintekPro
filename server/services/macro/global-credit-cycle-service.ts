@@ -25,13 +25,15 @@ import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
 import { telemetryBus } from "../engine-telemetry-bus";
+import { distributedCache } from "../../utils/distributed-cache";
 import {
   globalCreditCycleMetrics,
   type GlobalCreditCycleMetric,
 } from "../../../shared/schema/macro-intelligence";
 
 export const CREDIT_CYCLE_ENGINE_VERSION = "GCCE-v1.0.0";
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const CACHE_KEY = "macro:global-credit-cycle:v1";
+const CACHE_TTL_SEC = 10 * 60; // 10 minutes
 
 export interface CreditIndicatorInput {
   usHyOasBps: number;
@@ -115,11 +117,16 @@ export interface CreditCycleReport {
     };
     factorsConsidered: string[];
   };
+  dataProvenance?: {
+    overall: "PARTIAL_LIVE" | "STATIC_BENCHMARK";
+    liveFeeds: string[];
+    staticFallbackFields: string[];
+    disclaimer: string;
+  };
 }
 
 class GlobalCreditCycleService {
   private static instance: GlobalCreditCycleService;
-  private cachedReport: { report: CreditCycleReport; expiresAt: number } | null = null;
 
   public static getInstance(): GlobalCreditCycleService {
     if (!GlobalCreditCycleService.instance) {
@@ -233,9 +240,9 @@ class GlobalCreditCycleService {
       pillarName: "Global & Domestic Credit Impulse",
       weight: 0.20,
       score: creditImpulseScore,
-      observedValue: `IN: +${input.indiaBankCreditGrowthYoY}% YoY | CN: +${input.chinaCreditImpulsePct}%`,
+      observedValue: `IN: ${input.indiaBankCreditGrowthYoY >= 0 ? "+" : ""}${input.indiaBankCreditGrowthYoY}% YoY | CN: ${input.chinaCreditImpulsePct >= 0 ? "+" : ""}${input.chinaCreditImpulsePct}%`,
       status: creditImpulseScore >= 75 ? "EXPANSIONARY" : creditImpulseScore >= 55 ? "NEUTRAL" : "TIGHTENING",
-      details: `India Scheduled Commercial Bank credit expanding at +${input.indiaBankCreditGrowthYoY}% YoY sustains domestic capex and consumption.`,
+      details: `India Scheduled Commercial Bank credit expanding at ${input.indiaBankCreditGrowthYoY >= 0 ? "+" : ""}${input.indiaBankCreditGrowthYoY}% YoY sustains domestic capex and consumption.`,
     };
 
     // ── Pillar 4: Emerging Market Sovereign Spread EMBI (15% weight) ──────────
@@ -397,47 +404,101 @@ class GlobalCreditCycleService {
   }
 
   /**
-   * Retrieves the live credit cycle report with in-process caching,
-   * database write-back, and telemetry reporting.
+   * Retrieves the credit cycle report with distributed caching, live commodity Copper/Gold wiring,
+   * database write-back, and honest data-quality telemetry reporting.
    */
   public async getCreditCycleReport(forceRefresh = false): Promise<CreditCycleReport> {
     const t0 = Date.now();
 
-    if (!forceRefresh && this.cachedReport && this.cachedReport.expiresAt > Date.now()) {
-      return this.cachedReport.report;
+    if (!forceRefresh) {
+      const cached = await distributedCache.getJson<CreditCycleReport>(CACHE_KEY);
+      if (cached) return cached;
     }
 
     try {
-      const report = this.evaluateCreditCycle();
+      const customInput: Partial<CreditIndicatorInput> = {};
+      const liveFeeds: string[] = [];
+
+      // Wire live Copper/Gold ratio from commodityMarketService with strict 1500ms latency budget
+      try {
+        const { commodityMarketService } = await import("../commodity-market-service");
+        const commRes = await Promise.race([
+          commodityMarketService.getCommodityBenchmarks(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        const commodities = commRes?.data?.commodities ?? [];
+        const copper = commodities.find((c) => c.id === "COPPER");
+        const gold = commodities.find((c) => c.id === "GOLD");
+        if (copper && gold && copper.cmxPrice > 0 && gold.cmxPrice > 0) {
+          const ratio = Number((copper.cmxPrice / gold.cmxPrice).toFixed(6));
+          if (ratio > 0.0005 && ratio < 0.01) {
+            customInput.copperGoldRatio = ratio;
+            liveFeeds.push("COMEX_COPPER_GOLD_RATIO");
+          }
+        }
+      } catch {
+        // Non-fatal: falls back to calibrated benchmark
+      }
+
+      const report = this.evaluateCreditCycle(customInput);
+      report.dataProvenance = {
+        overall: liveFeeds.length > 0 ? "PARTIAL_LIVE" : "STATIC_BENCHMARK",
+        liveFeeds,
+        staticFallbackFields: [
+          "usHyOasBps",
+          "sloosNetTighteningPct",
+          "embiGlobalSpreadBps",
+          "chinaCreditImpulsePct",
+          "indiaBankCreditGrowthYoY",
+          "indiaCommercialPaperSpreadBps",
+        ],
+        disclaimer:
+          "Informational credit-cycle analytics for decision support only; not investment advice or a guarantee of returns. Unwired credit-spread feeds reflect curated institutional reference benchmarks.",
+      };
 
       // Persist to database asynchronously (non-fatal if DB is offline)
       void this.persistCreditCycleMetrics(report);
 
-      // Report telemetry to EngineTelemetryBus
+      const latencyMs = Date.now() - t0;
+      const dataQualityScore = liveFeeds.length > 0 ? 78 : 68;
+
+      // Report telemetry to EngineTelemetryBus (decoupled from bearish creditCycleScore)
       telemetryBus.report({
         engineId: "global-credit-cycle",
         engineName: "Global Credit Cycle Engine",
         category: "Risk & Regime",
         reportedAt: new Date().toISOString(),
-        latencyMs: Date.now() - t0,
-        qualityScore: Math.round(report.compositeCreditScore),
+        latencyMs,
+        qualityScore: dataQualityScore,
         itemsProcessed: report.pillars.length,
         errorCount: 0,
         meta: {
           creditRegime: report.creditCycleRegime,
+          compositeCreditScore: report.compositeCreditScore,
           hyOasBps: report.indicators.usHyOasBps,
           tripwire: report.creditStressTripwire,
+          provenance: report.dataProvenance.overall,
         },
       });
 
-      this.cachedReport = {
-        report,
-        expiresAt: Date.now() + CACHE_TTL_MS,
-      };
+      await distributedCache.setJson(CACHE_KEY, report, CACHE_TTL_SEC);
+
+      logger.info("[GlobalCreditCycleService] Evaluated credit cycle report", {
+        event: "GLOBAL_CREDIT_CYCLE_EVALUATED",
+        user_id: "system",
+        latency_ms: latencyMs,
+        status: "success",
+        regime: report.creditCycleRegime,
+        provenance: report.dataProvenance.overall,
+      });
 
       return report;
     } catch (err: any) {
       logger.warn("[GlobalCreditCycleService] Fallback to calibrated deterministic credit model", {
+        event: "GLOBAL_CREDIT_CYCLE_FALLBACK",
+        user_id: "system",
+        latency_ms: Date.now() - t0,
+        status: "degraded",
         error: err?.message,
       });
       return this.evaluateCreditCycle();
@@ -495,6 +556,10 @@ class GlobalCreditCycleService {
           china_credit_impulse_pct = EXCLUDED.china_credit_impulse_pct,
           india_bank_credit_growth_yoy = EXCLUDED.india_bank_credit_growth_yoy,
           india_commercial_paper_spread_bps = EXCLUDED.india_commercial_paper_spread_bps,
+          g4_central_bank_liquidity_usd_trillion = EXCLUDED.g4_central_bank_liquidity_usd_trillion,
+          copper_gold_ratio = EXCLUDED.copper_gold_ratio,
+          copper_gold_signal = EXCLUDED.copper_gold_signal,
+          rbi_reer_40_index = EXCLUDED.rbi_reer_40_index,
           credit_cycle_composite_score = EXCLUDED.credit_cycle_composite_score,
           credit_cycle_regime = EXCLUDED.credit_cycle_regime,
           credit_stress_tripwire = EXCLUDED.credit_stress_tripwire,

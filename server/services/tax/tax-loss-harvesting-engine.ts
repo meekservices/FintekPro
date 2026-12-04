@@ -153,14 +153,30 @@ export function optimizeTaxLossHarvesting(
 
 	let totalInvested = 0;
 	let currentValue = 0;
-	let unrealizedStclTotal = 0;
+	let unrealizedEquityStclTotal = 0;
+	let unrealizedDebtStclTotal = 0;
+	let unrealizedDebtStclTaxSaved = 0;
 	let unrealizedLtclTotal = 0;
+	const cessMultiplier = 1 + INDIAN_TAX_RATES_2024.healthEducationCess; // 1.04 (4% Health & Education Cess)
+
+	// Track cumulative remaining ₹1.25L Sec 112A LTCG exemption across all lots (prevents double-counting)
+	const initialLtcgExemptionUsed = ytdGains.availableLtcgExemptionUsed ?? Math.max(0, ytdGains.realizedLtcg);
+	let remainingLtcgExemptionPool = Math.max(
+		0,
+		INDIAN_TAX_RATES_2024.ltcgExemptionLimit - initialLtcgExemptionUsed,
+	);
 
 	const recommendations: HarvestRecommendation[] = [];
 
 	// 1. Process each tax lot
 	for (const lot of taxLots) {
-		const isEquityType = lot.assetType !== "DEBT";
+		if (!Number.isFinite(lot.quantity) || lot.quantity <= 0 || !Number.isFinite(lot.buyPrice) || lot.buyPrice < 0 || !Number.isFinite(lot.currentPrice) || lot.currentPrice < 0) {
+			continue;
+		}
+		const isNonEquityEtf =
+			lot.assetType === "ETF" &&
+			/GOLD|SILVER|LIQUID|GILT|BOND|DEBT|SGB|TREASURY/i.test(lot.symbol);
+		const isEquityType = lot.assetType !== "DEBT" && !isNonEquityEtf;
 		// Section 55(2)(ac) grandfathering for equity acquired prior to 01-Feb-2018
 		const buyDt = new Date(lot.buyDate);
 		let effectiveCostPerUnit = lot.buyPrice;
@@ -182,9 +198,9 @@ export function optimizeTaxLossHarvesting(
 		currentValue += val;
 
 		const days = getHoldingDays(lot.buyDate, asOfDate);
-		// Finance Act 2023 Sec 50AA: Debt mutual funds acquired >= Apr 1, 2023 are always deemed SHORT_TERM
+		// Finance Act 2023 Sec 50AA: Specified debt funds acquired >= Apr 1, 2023 are always deemed SHORT_TERM
 		const isSec50aaDebt =
-			lot.assetType === "DEBT" &&
+			!isEquityType &&
 			!Number.isNaN(buyDt.getTime()) &&
 			buyDt >= new Date(INDIAN_TAX_RATES_2024.debtSec50aaCutoff);
 		const isLongTerm = isSec50aaDebt
@@ -209,47 +225,49 @@ export function optimizeTaxLossHarvesting(
 		if (gainLoss < -100) {
 			const lossAmount = Math.abs(gainLoss);
 			if (!isLongTerm) {
-				// Short Term Capital Loss (offsets STCG @ 20% for equity or slab rate for debt Sec 50AA)
+				// Short Term Capital Loss (offsets STCG @ 20% + 4% cess for equity or slab + 4% cess for debt Sec 50AA)
 				action = "HARVEST_STCL";
-				estimatedTaxSaved = +(lossAmount * applicableStcgRate).toFixed(2);
-				unrealizedStclTotal += lossAmount;
+				estimatedTaxSaved = +(lossAmount * applicableStcgRate * cessMultiplier).toFixed(2);
+				if (isEquityType) {
+					unrealizedEquityStclTotal += lossAmount;
+				} else {
+					unrealizedDebtStclTotal += lossAmount;
+					unrealizedDebtStclTaxSaved += estimatedTaxSaved;
+				}
 
 				if (ytdGains.realizedStcg > 0) {
 					priority = "HIGH";
-					rationale = `Harvest short-term loss of ₹${lossAmount.toLocaleString("en-IN")}. Directly offsets realized STCG, saving ₹${estimatedTaxSaved.toLocaleString("en-IN")} in taxes @ ${(applicableStcgRate * 100).toFixed(0)}%. Reinvest in ${proxy} to maintain exposure.`;
+					rationale = `Harvest short-term loss of ₹${lossAmount.toLocaleString("en-IN")}. Directly offsets realized STCG, saving ₹${estimatedTaxSaved.toLocaleString("en-IN")} in taxes @ ${(applicableStcgRate * 100).toFixed(0)}% + 4% cess. Reinvest in ${proxy} to maintain exposure.`;
 				} else {
 					priority = "MEDIUM";
 					rationale = `Harvest short-term loss of ₹${lossAmount.toLocaleString("en-IN")} to carry forward up to 8 AYs or offset future FY gains. Reinvest in ${proxy}.`;
 				}
 			} else {
-				// Long Term Capital Loss (offsets LTCG only @ 12.5%)
+				// Long Term Capital Loss (offsets LTCG only @ 12.5% + 4% cess)
 				action = "HARVEST_LTCL";
-				estimatedTaxSaved = +(lossAmount * INDIAN_TAX_RATES_2024.ltcgRate).toFixed(2);
+				estimatedTaxSaved = +(lossAmount * INDIAN_TAX_RATES_2024.ltcgRate * cessMultiplier).toFixed(2);
 				unrealizedLtclTotal += lossAmount;
 
 				if (!isEquityType || ytdGains.realizedLtcg > INDIAN_TAX_RATES_2024.ltcgExemptionLimit) {
 					priority = "HIGH";
-					rationale = `Harvest long-term loss of ₹${lossAmount.toLocaleString("en-IN")}. Offsets taxable LTCG, saving ₹${estimatedTaxSaved.toLocaleString("en-IN")} @ 12.5%. Reinvest in ${proxy}.`;
+					rationale = `Harvest long-term loss of ₹${lossAmount.toLocaleString("en-IN")}. Offsets taxable LTCG, saving ₹${estimatedTaxSaved.toLocaleString("en-IN")} @ 12.5% + 4% cess. Reinvest in ${proxy}.`;
 				} else {
 					priority = "LOW";
 					rationale = `Long-term loss of ₹${lossAmount.toLocaleString("en-IN")}. Set off against future LTCG; carry forward for up to 8 assessment years.`;
 				}
 			}
 		} else if (isEquityType && isLongTerm && gainLoss > 500) {
-			// Opportunity: Realize equity gain tax-free u/s 112A if below remaining ₹1.25L LTCG threshold
-			const unusedExemption = Math.max(
-				0,
-				INDIAN_TAX_RATES_2024.ltcgExemptionLimit - (ytdGains.availableLtcgExemptionUsed ?? ytdGains.realizedLtcg),
-			);
-			if (gainLoss <= unusedExemption) {
+			// Opportunity: Realize equity gain tax-free u/s 112A within remaining cumulative ₹1.25L LTCG pool
+			if (remainingLtcgExemptionPool > 500 && gainLoss <= remainingLtcgExemptionPool) {
 				action = "REALIZE_EXEMPT_LTCG";
 				priority = "MEDIUM";
-				estimatedTaxSaved = +(gainLoss * INDIAN_TAX_RATES_2024.ltcgRate).toFixed(2);
-				rationale = `Tax-Free Gain Opportunity: Realize ₹${gainLoss.toLocaleString("en-IN")} LTCG within the annual ₹1.25L exemption limit at 0% tax, resetting cost basis to ₹${lot.currentPrice}.`;
+				estimatedTaxSaved = +(gainLoss * INDIAN_TAX_RATES_2024.ltcgRate * cessMultiplier).toFixed(2);
+				remainingLtcgExemptionPool = Math.max(0, remainingLtcgExemptionPool - gainLoss);
+				rationale = `Tax-Free Gain Opportunity: Realize ₹${gainLoss.toLocaleString("en-IN")} LTCG within remaining annual ₹1.25L exemption limit at 0% tax (₹${Math.round(remainingLtcgExemptionPool).toLocaleString("en-IN")} left after lot), resetting cost basis to ₹${lot.currentPrice}.`;
 			} else {
 				action = "HOLD";
 				priority = "NONE";
-				rationale = `Long-term compounder: Unrealized gain of ₹${gainLoss.toLocaleString("en-IN")}. Exceeds exemption limit; defer realization to compound tax-deferred.`;
+				rationale = `Long-term compounder: Unrealized gain of ₹${gainLoss.toLocaleString("en-IN")}. Exceeds remaining ₹${Math.round(remainingLtcgExemptionPool).toLocaleString("en-IN")} Sec 112A exemption; defer realization to compound tax-deferred.`;
 			}
 		} else {
 			action = "HOLD";
@@ -272,15 +290,17 @@ export function optimizeTaxLossHarvesting(
 		});
 	}
 
-	// 2. Compute Net FY Tax Position Before vs. After Harvesting
+	const unrealizedStclTotal = unrealizedEquityStclTotal + unrealizedDebtStclTotal;
+
+	// 2. Compute Net FY Tax Position Before vs. After Harvesting (including statutory 4% Health & Education Cess)
 	// Under Sec 112A, losses offset gross LTCG BEFORE applying the ₹1.25L exemption
-	const currentStcgTax = Math.max(0, ytdGains.realizedStcg) * INDIAN_TAX_RATES_2024.stcgRate;
-	const remainingExemption = Math.max(
+	const currentStcgTax = Math.max(0, ytdGains.realizedStcg) * INDIAN_TAX_RATES_2024.stcgRate * cessMultiplier;
+	const remainingExemptionForRealized = Math.max(
 		0,
 		INDIAN_TAX_RATES_2024.ltcgExemptionLimit - (ytdGains.availableLtcgExemptionUsed ?? 0),
 	);
-	const taxableLtcgBefore = Math.max(0, ytdGains.realizedLtcg - remainingExemption);
-	const currentLtcgTax = taxableLtcgBefore * INDIAN_TAX_RATES_2024.ltcgRate;
+	const taxableLtcgBefore = Math.max(0, ytdGains.realizedLtcg - remainingExemptionForRealized);
+	const currentLtcgTax = taxableLtcgBefore * INDIAN_TAX_RATES_2024.ltcgRate * cessMultiplier;
 	const taxLiabilityBefore = +(currentStcgTax + currentLtcgTax).toFixed(2);
 
 	// After harvesting losses: STCL offsets STCG first, then remaining STCL + LTCL offset gross LTCG before exemption
@@ -288,17 +308,17 @@ export function optimizeTaxLossHarvesting(
 	const remainingStcl = Math.max(0, unrealizedStclTotal - Math.max(0, ytdGains.realizedStcg));
 
 	const grossLtcgAfter = Math.max(0, ytdGains.realizedLtcg - unrealizedLtclTotal - remainingStcl);
-	const netLtcgAfter = Math.max(0, grossLtcgAfter - remainingExemption);
+	const netLtcgAfter = Math.max(0, grossLtcgAfter - remainingExemptionForRealized);
 	const taxLiabilityAfter = +(
-		netStcgAfter * INDIAN_TAX_RATES_2024.stcgRate +
-		netLtcgAfter * INDIAN_TAX_RATES_2024.ltcgRate
+		(netStcgAfter * INDIAN_TAX_RATES_2024.stcgRate +
+			netLtcgAfter * INDIAN_TAX_RATES_2024.ltcgRate) *
+		cessMultiplier
 	).toFixed(2);
 
 	const netImmediateTaxSaved = +(taxLiabilityBefore - taxLiabilityAfter).toFixed(2);
-	const potentialTaxSavingsTotal = +(
-		unrealizedStclTotal * INDIAN_TAX_RATES_2024.stcgRate +
-		unrealizedLtclTotal * INDIAN_TAX_RATES_2024.ltcgRate
-	).toFixed(2);
+	const equityStclSavings = unrealizedEquityStclTotal * INDIAN_TAX_RATES_2024.stcgRate * cessMultiplier;
+	const ltcgLossSavings = unrealizedLtclTotal * INDIAN_TAX_RATES_2024.ltcgRate * cessMultiplier;
+	const potentialTaxSavingsTotal = +(equityStclSavings + unrealizedDebtStclTaxSaved + ltcgLossSavings).toFixed(2);
 
 	// Sort recommendations by priority (HIGH first, then MEDIUM, then LOW)
 	const priorityOrder: Record<string, number> = { HIGH: 1, MEDIUM: 2, LOW: 3, NONE: 4 };
@@ -328,16 +348,13 @@ export function optimizeTaxLossHarvesting(
 			ytdRealizedLtcg: ytdGains.realizedLtcg,
 		},
 		formula_applied:
-			"TLH_INDIA_2024 = STCL * 0.20 + LTCL * 0.125 | STCL_offset(STCG, LTCG) | LTCL_offset(LTCG > 1.25L)",
+			"TLH_INDIA_2024 = (Eq_STCL * 0.20 + Debt_Sec50AA_STCL * Slab + LTCL * 0.125) * 1.04 (4% Cess) | Cumulative Sec 112A ₹1.25L Pool",
 		intermediate_steps: {
-			stcgTaxOffsetPotential: +(unrealizedStclTotal * INDIAN_TAX_RATES_2024.stcgRate).toFixed(2),
-			ltcgTaxOffsetPotential: +(unrealizedLtclTotal * INDIAN_TAX_RATES_2024.ltcgRate).toFixed(2),
-			unusedLtcgExemption: Math.max(
-				0,
-				INDIAN_TAX_RATES_2024.ltcgExemptionLimit - (ytdGains.availableLtcgExemptionUsed ?? ytdGains.realizedLtcg),
-			),
+			stcgTaxOffsetPotential: +(equityStclSavings + unrealizedDebtStclTaxSaved).toFixed(2),
+			ltcgTaxOffsetPotential: +ltcgLossSavings.toFixed(2),
+			unusedLtcgExemption: +remainingLtcgExemptionPool.toFixed(2),
 		},
 		disclaimer:
-			"FASP-AI v1.0 Tax Advisory Notice: Tax-loss harvesting recommendations are decision support tools for SEBI RIAs and Chartered Accountants. Calculations reflect Finance Act 2024 rates and require client confirmation prior to execution.",
+			"FASP-AI v1.0 Tax Advisory Notice: Tax-loss harvesting recommendations are decision support tools for SEBI RIAs and Chartered Accountants. Calculations reflect Finance Act 2023 Sec 50AA and Finance (No. 2) Act 2024 rates (inclusive of 4% Health & Education Cess, excluding applicable HNI surcharges) and require client confirmation prior to execution.",
 	};
 }

@@ -124,19 +124,36 @@ export class MacroRegimeClassifier {
 	public classify(inputs: MacroIndicatorInputs = {}): MacroRegimeClassification {
 		const calculationTimestamp = new Date().toISOString();
 
-		// Default baseline values based on normal Indian financial conditions
+		// Default baseline values aligned with Dec 2026 Indian macro anchors (track missing inputs honestly)
+		const providedInputsCount = [
+			inputs.indiaVix,
+			inputs.nifty50PeRatio,
+			inputs.gSec10YYield,
+			inputs.crudeBrentUsd,
+			inputs.usdInrRate,
+			inputs.cpiInflationPct,
+			inputs.fiiNetFlowTrend,
+		].filter((x) => x !== undefined).length;
+		const missingInputsCount = 7 - providedInputsCount;
+
 		const vix = inputs.indiaVix ?? 14.5;
-		const pe = inputs.nifty50PeRatio ?? 22.5;
-		const gSec = inputs.gSec10YYield ?? 6.85;
+		const pe = inputs.nifty50PeRatio ?? 21.8;
+		const gSec = inputs.gSec10YYield ?? 7.35;
 		const crude = inputs.crudeBrentUsd ?? 74.0;
 		const usdInr = inputs.usdInrRate ?? 92.3200;
 		const cpi = inputs.cpiInflationPct ?? 4.8;
 		const fiiTrend = inputs.fiiNetFlowTrend ?? "NEUTRAL";
 
-		// 1. Calculate Growth Momentum (-100 to +100)
+		// 1. Calculate Monetary Stress (0 to 100) — anchored to 6.5% neutral sovereign rate
+		const monetaryStress = Math.min(
+			100,
+			Math.max(0, (gSec - 6.5) * 35 + (vix > 18 ? (vix - 18) * 4 : 0)),
+		);
+
+		// 2. Calculate Growth Momentum (-100 to +100) — incorporates monetary stress drag
 		let growthScore = 0;
-		if (pe >= 24) growthScore += 25;
-		else if (pe >= 20) growthScore += 10;
+		if (pe >= 20 && pe <= 24) growthScore += 15; // Healthy expansion multiple
+		else if (pe > 24) growthScore += 5; // Stretched valuation, lower incremental upside
 		else if (pe < 18) growthScore -= 20;
 
 		if (fiiTrend === "INFLOW") growthScore += 30;
@@ -145,50 +162,49 @@ export class MacroRegimeClassifier {
 		if (vix < 15) growthScore += 20;
 		else if (vix > 22) growthScore -= 30;
 
-		// 2. Calculate Inflation Pressure (-100 to +100)
+		if (monetaryStress > 50) growthScore -= Math.round((monetaryStress - 50) * 0.4);
+
+		// 3. Calculate Inflation Pressure (-100 to +100) — USD/INR threshold calibrated to ₹95 stress band
 		let inflationPressure = 0;
-		if (cpi > 5.5) inflationPressure += 40;
-		else if (cpi > 4.5) inflationPressure += 15;
-		else inflationPressure -= 20;
+		if (cpi > 6.0) inflationPressure += 45;
+		else if (cpi > 5.0) inflationPressure += 20;
+		else if (cpi <= 4.5) inflationPressure -= 20;
 
 		if (crude > 85) inflationPressure += 35;
-		else if (crude > 75) inflationPressure += 15;
+		else if (crude > 78) inflationPressure += 15;
 		else if (crude < 68) inflationPressure -= 25;
 
-		if (usdInr > 85.0) inflationPressure += 15;
-
-		// 3. Calculate Monetary Stress (0 to 100)
-		let monetaryStress = Math.min(
-			100,
-			Math.max(0, (gSec - 6.5) * 40 + (vix > 18 ? (vix - 18) * 4 : 0)),
-		);
+		if (usdInr > 95.0) inflationPressure += 15;
 
 		// Determine Regime State
 		let regime: MacroRegimeType;
 		let rationale: string;
 		let confidenceScore = 80;
 
-		const isHighInflation = inflationPressure > 10;
+		const isHighInflation = inflationPressure > 15;
 		const isHighGrowth = growthScore >= 0;
 
 		if (isHighGrowth && isHighInflation) {
 			regime = "REFLATION";
-			rationale = `Reflationary expansion confirmed: Solid domestic equity earnings momentum coupled with elevated commodity/crude demand ($${crude.toFixed(1)}/bbl) and moderate inflation (${cpi.toFixed(1)}%). Favoring cyclicals, industrial commodities, and momentum equities.`;
+			rationale = `Reflationary expansion confirmed: Solid domestic equity momentum coupled with elevated commodity/crude demand ($${crude.toFixed(1)}/bbl) and inflation (${cpi.toFixed(1)}%). Favoring cyclicals, industrial commodities, and quality equities.`;
 			confidenceScore = Math.min(95, 75 + Math.abs(growthScore) / 4);
 		} else if (!isHighGrowth && isHighInflation) {
 			regime = "STAGFLATION";
-			rationale = `Stagflationary defense actuated: High inflation/energy pressure (${cpi.toFixed(1)}% CPI, $${crude.toFixed(1)} Crude) with muted growth and FII outflows. Mandating tactical overweight in Sovereign Gold (SGB), safe-haven commodities, and short-duration cash preservation.`;
+			rationale = `Stagflationary defense actuated: High inflation/energy pressure (${cpi.toFixed(1)}% CPI, $${crude.toFixed(1)} Crude) with muted growth and FII outflows. Favoring Sovereign Gold (SGB), safe-haven commodities, and short-duration liquidity.`;
 			confidenceScore = Math.min(95, 78 + Math.abs(inflationPressure) / 4);
 		} else if (!isHighGrowth && !isHighInflation) {
 			regime = "DEFLATION";
-			rationale = `Deflationary / Growth Slowdown posture: Cooling inflation (${cpi.toFixed(1)}%) with softening demand. Yield curve compression creates prime capital appreciation opportunities in AAA Corporate Debt, PSU Fixed Deposits, and high-yield REITs.`;
+			rationale = `Deflationary / Growth Slowdown posture: Cooling inflation (${cpi.toFixed(1)}%) with softening demand. Yield curve compression supports AAA Corporate Debt, quality Gilt duration, and high-yield REITs.`;
 			confidenceScore = Math.min(95, 74 + Math.abs(growthScore) / 4);
 		} else {
 			// isHighGrowth && !isHighInflation
 			regime = "GOLDILOCKS";
-			rationale = `Goldilocks macro equilibrium: Robust corporate earnings and benign volatility (VIX ${vix.toFixed(1)}) paired with anchored inflation (${cpi.toFixed(1)}%). Broad-based equity alpha, multi-cap ETFs, and growth compounding prioritized.`;
-			confidenceScore = Math.min(96, 82 + (20 - Math.min(20, vix)));
+			rationale = `Goldilocks macro equilibrium: Benign volatility (VIX ${vix.toFixed(1)}) paired with anchored inflation (${cpi.toFixed(1)}%). Broad-based equity and multi-cap compounding prioritized.`;
+			confidenceScore = Math.min(96, 80 + (20 - Math.min(20, vix)));
 		}
+
+		// Penalize confidence honestly when inputs are missing/defaulted
+		confidenceScore = Math.max(35, Math.round(confidenceScore - missingInputsCount * 7));
 
 		const multipliers = REGIME_CATEGORY_MULTIPLIERS[regime];
 		const overweightSegments = Object.entries(multipliers)

@@ -419,6 +419,7 @@ class LongShortAlgoEngine {
 
 	/**
 	 * Stage a multi-leg Long-Short basket order with institutional BUY-first sequencing.
+	 * Fail-closed suitability gate: requires explicit F&O clearance and Aggressive/Very Aggressive profile.
 	 */
 	public async stageBasket(params: {
 		signalId: string;
@@ -426,13 +427,19 @@ class LongShortAlgoEngine {
 		clientRiskProfile?: string;
 		isFnoCleared?: boolean;
 	}): Promise<StagedBasketOrder> {
-		const { signalId, lots = 1, clientRiskProfile = "aggressive", isFnoCleared = true } = params;
+		const { signalId, lots = 1, clientRiskProfile, isFnoCleared = false } = params;
 
-		if (!isFnoCleared) {
-			throw new Error("SUITABILITY_GATE_FAILED: Client does not have an active F&O trading clearance.");
+		if (isFnoCleared !== true) {
+			throw new Error("SUITABILITY_GATE_FAILED: Client does not have verified F&O trading clearance.");
 		}
-		if (clientRiskProfile === "conservative" || clientRiskProfile === "moderate") {
-			throw new Error("SUITABILITY_GATE_FAILED: Long-Short derivative strategies are strictly restricted to Aggressive risk profiles under SEBI IA Regulations.");
+		const normalizedProfile = (clientRiskProfile || "").toLowerCase();
+		if (normalizedProfile !== "aggressive" && normalizedProfile !== "very_aggressive") {
+			throw new Error(
+				"SUITABILITY_GATE_FAILED: Long-Short derivative strategies are strictly restricted to verified Aggressive / Very Aggressive risk profiles under SEBI IA Regulations."
+			);
+		}
+		if (!Number.isFinite(lots) || lots <= 0 || !Number.isInteger(lots)) {
+			throw new Error("EXECUTION_VALIDATION_FAILED: Lots must be a positive integer.");
 		}
 
 		const signals = await this.getActiveSignals();
@@ -452,7 +459,11 @@ class LongShortAlgoEngine {
 
 		const sequencedLegs = orderedLegs.map((leg) => {
 			const totalQuantity = leg.lotSize * leg.quantityRatio * lots;
-			const estimatedLegMargin = Math.round((leg.currentPrice * totalQuantity) * 0.18);
+			// Option buyers pay upfront premium (max risk = premium); futures/short options use ~18% SPAN proxy
+			const estimatedLegMargin =
+				(leg.instrumentType === "CE" || leg.instrumentType === "PE") && leg.action === "BUY"
+					? Math.round(leg.currentPrice * totalQuantity)
+					: Math.round(leg.currentPrice * totalQuantity * 0.18);
 			return {
 				...leg,
 				totalQuantity,
@@ -508,7 +519,7 @@ class LongShortAlgoEngine {
 		auditRecord: any;
 	}> {
 		const t0 = Date.now();
-		const { basket, userId, confirmedVia, clientApprovalToken, paperMode = false } = params;
+		const { basket, userId, confirmedVia, clientApprovalToken, paperMode = true } = params;
 
 		if (!basket || !Array.isArray(basket.sequencedLegs) || basket.sequencedLegs.length === 0) {
 			throw new Error("EXECUTION_VALIDATION_FAILED: Staged basket has no legs.");
@@ -516,8 +527,27 @@ class LongShortAlgoEngine {
 		if (!Number.isFinite(basket.lots) || basket.lots <= 0) {
 			throw new Error("EXECUTION_VALIDATION_FAILED: Basket lots must be > 0.");
 		}
-		if (clientApprovalToken && clientApprovalToken !== basket.clientApprovalToken) {
-			throw new Error("AUTHORIZATION_FAILED: Invalid clientApprovalToken for staged basket.");
+		// Mandatory explicit approval token match (prevents omitting token to bypass auth)
+		if (!clientApprovalToken || clientApprovalToken !== basket.clientApprovalToken) {
+			throw new Error("AUTHORIZATION_FAILED: Valid clientApprovalToken is mandatory to execute staged basket.");
+		}
+		// Enforce 15-minute staging TTL to prevent stale-price execution
+		const stagedMs = new Date(basket.stagedAt).getTime();
+		if (Number.isNaN(stagedMs) || Date.now() - stagedMs > 15 * 60 * 1000) {
+			throw new Error("STALE_BASKET_EXPIRED: Staged basket exceeded 15-minute TTL; re-stage with fresh prices.");
+		}
+		for (const leg of basket.sequencedLegs) {
+			if (!Number.isFinite(leg.currentPrice) || leg.currentPrice <= 0) {
+				throw new Error(`EXECUTION_VALIDATION_FAILED: Invalid leg price for ${leg.tradingsymbol}.`);
+			}
+		}
+		// Institutional Safety Quarantine: Live broker execution is blocked unless explicitly enabled
+		// with verified live quantitative pair signals & NSE SPAN margin feeds
+		const liveExecutionEnabled = process.env.FINTEK_ENABLE_LIVE_LONG_SHORT === "true";
+		if (!paperMode && !liveExecutionEnabled) {
+			throw new Error(
+				"LIVE_EXECUTION_QUARANTINED: Live Long-Short broker execution is locked pending live quantitative feed verification. Re-run with paperMode: true."
+			);
 		}
 		if (!upstoxAdapter.isConfigured() && !paperMode) {
 			throw new Error("BROKER_NOT_CONFIGURED: Upstox F&O adapter is not configured and paperMode is disabled.");
@@ -557,7 +587,7 @@ class LongShortAlgoEngine {
 			}
 
 			let brokerOrderId: string | undefined = undefined;
-			if (upstoxAdapter.isConfigured()) {
+			if (!paperMode && liveExecutionEnabled && upstoxAdapter.isConfigured()) {
 				try {
 					const res = await upstoxAdapter.placeOrder({
 						idempotencyKey: legIdempotencyKey,
@@ -572,6 +602,7 @@ class LongShortAlgoEngine {
 						meta: {
 							basketId: basket.basketId,
 							segment: "NSE_FO",
+							product: "D", // NRML/Carryforward for multi-day pairs (prevents 3:15 PM MIS auto square-off)
 							strategyType: basket.strategyType,
 							pairName: basket.pairName,
 							confirmedVia,
@@ -625,7 +656,7 @@ class LongShortAlgoEngine {
 					tradingsymbol: leg.tradingsymbol,
 					underlyingSymbol: leg.symbol,
 					exchange: "NSE_FO",
-					product: "I",
+					product: "D",
 					side: leg.action,
 					quantity: leg.totalQuantity,
 					averagePrice: leg.currentPrice.toString(),

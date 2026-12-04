@@ -6,7 +6,7 @@
  * across quantitative, mutual-fund, fixed-income, derivatives, and backtesting engines.
  */
 
-export const MARKET_ASSUMPTIONS_VERSION = "2026-03.1";
+export const MARKET_ASSUMPTIONS_VERSION = "2026-12.1";
 
 /** Default India 10Y G-Sec yield (decimal, 7.15% p.a.) aligned with Python config.py */
 export const DEFAULT_INDIA_10Y_GSEC_YIELD = Number(
@@ -18,8 +18,23 @@ export const DEFAULT_INDIA_10Y_GSEC_YIELD_PCT = Number(
 	(DEFAULT_INDIA_10Y_GSEC_YIELD * 100).toFixed(4),
 );
 
-/** Default RBI Policy Repo Rate (%) */
-export const DEFAULT_RBI_REPO_RATE_PCT = 6.5;
+/** Default RBI Policy Repo Rate (%) — RBI MPC Dec 4, 2026 (+50 bps hike to 6.00%) */
+export const DEFAULT_RBI_REPO_RATE_PCT = 6.0;
+
+/** Default RBI Monetary Policy Committee stance — Dec 4, 2026 */
+export const DEFAULT_RBI_POLICY_STANCE = "CALIBRATED_TIGHTENING" as const;
+
+/** Default India Core CPI YoY (%) — overridden by golden_prices MACRO_IN_CORE_CPI when available */
+export const DEFAULT_INDIA_CORE_CPI_PCT = 4.1;
+
+/** Default AMFI Monthly Mutual Fund SIP Inflow (₹ Crore) — overridden by golden_prices MACRO_AMFI_SIP when available */
+export const DEFAULT_AMFI_MONTHLY_SIP_CR = 26500;
+
+/** Unified pure FPI extreme short-positioning squeeze threshold (FII long share <= 22%) */
+export const FPI_SHORT_SQUEEZE_THRESHOLD = 0.22;
+
+/** Composite contrarian squeeze threshold when paired with strong DII absorption (> 1.2x) */
+export const FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD = 0.40;
 
 /** Trading days per year (NSE/BSE convention) */
 export const NSE_TRADING_DAYS_PER_YEAR = 252;

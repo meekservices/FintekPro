@@ -441,10 +441,14 @@ export class GlobalMarketIntelligenceEngine {
       // Graceful fallback
     }
 
-    if (giftSpread > 20 || (nasdaqChangePct > 0.5 && brentChangePct < 0) || adrBonus > 0) {
+    // Primary drivers are live GIFT Nifty spread & global overnight futures; ADR acts only as tie-breaker
+    // (prevents static ADR fixtures from permanently locking overnightBias to GAP_UP during crashes)
+    if (giftSpread > 20 || (nasdaqChangePct > 0.5 && brentChangePct < 0)) {
       bias = "GAP_UP";
-    } else if (giftSpread < -20 || (brentChangePct > 1.5 && dxyChangePct > 0.4) || adrBonus < 0) {
+    } else if (giftSpread < -20 || (brentChangePct > 1.5 && dxyChangePct > 0.4)) {
       bias = "GAP_DOWN";
+    } else if (Math.abs(giftSpread) <= 20 && adrBonus !== 0) {
+      bias = adrBonus > 0 ? "GAP_UP" : "GAP_DOWN";
     }
 
     const probabilityScore = Math.min(
@@ -693,7 +697,9 @@ export class GlobalMarketIntelligenceEngine {
       recommendedAssetTilts:
         macroRegime === "DOMESTIC_DECOUPLING"
           ? { Domestic_Equities: 5, US_Equities: -2, Sovereign_Gold: 2, Fixed_Income: -5 }
-          : { Domestic_Equities: -4, US_Equities: -3, Sovereign_Gold: 5, Fixed_Income: 2 },
+          : macroRegime === "GLOBAL_RISK_ON"
+            ? { Domestic_Equities: 4, US_Equities: 4, Sovereign_Gold: -3, Fixed_Income: -5 }
+            : { Domestic_Equities: -4, US_Equities: -3, Sovereign_Gold: 5, Fixed_Income: 2 },
     };
 
     // 3. TailRiskStressEngine feed
@@ -789,20 +795,44 @@ export class GlobalMarketIntelligenceEngine {
    * Tier 4: Energy & Inward Remittance Hubs (Saudi Arabia / GCC)
    */
   async evaluateCountryIntelligence(): Promise<CountryMarketIntelligence[]> {
-    // Dynamically retrieve live Indian and US benchmark sovereign yields
-    let liveIndia10Y = 6.79;
+    // Dynamically retrieve live Indian/US benchmark sovereign yields and canonical central bank policy rates
+    let liveIndia10Y = 7.35;
     let liveUs10Y = 4.45;
+    let fedRate = 3.875;
+    let bojRate = 1.25;
+    let ecbRate = 2.50;
+    let boeRate = 4.00;
 
-    try {
-      const { ccilMarketService } = await import("../ccil-market-service");
-      const ccilRes = await ccilMarketService.getSovereignBenchmarks();
-      const tenYearYield = ccilRes.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent;
-      if (tenYearYield && tenYearYield > 0) {
-        liveIndia10Y = tenYearYield;
-      }
-    } catch {
-      // Non-blocking resilient baseline fallback
+    const [ccilRes, cbRatesRes, fredRes] = await Promise.allSettled([
+      (async () => {
+        const { ccilMarketService } = await import("../ccil-market-service");
+        return ccilMarketService.getSovereignBenchmarks();
+      })(),
+      (async () => {
+        const { centralBankPolicyService } = await import("./central-bank-policy-service");
+        return centralBankPolicyService.getAllActiveRates();
+      })(),
+      (async () => {
+        const { fredCommodityService } = await import("../fred-commodity-service");
+        return fredCommodityService.getCommodityAndMacroSnapshot(false);
+      })(),
+    ]);
+
+    if (ccilRes.status === "fulfilled") {
+      const tenYearYield = ccilRes.value.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent;
+      if (tenYearYield && tenYearYield > 0) liveIndia10Y = tenYearYield;
     }
+    if (cbRatesRes.status === "fulfilled" && cbRatesRes.value) {
+      if (cbRatesRes.value.FED?.policyRatePct) fedRate = cbRatesRes.value.FED.policyRatePct;
+      if (cbRatesRes.value.BOJ?.policyRatePct) bojRate = cbRatesRes.value.BOJ.policyRatePct;
+      if (cbRatesRes.value.ECB?.policyRatePct) ecbRate = cbRatesRes.value.ECB.policyRatePct;
+      if (cbRatesRes.value.BOE?.policyRatePct) boeRate = cbRatesRes.value.BOE.policyRatePct;
+    }
+    if (fredRes.status === "fulfilled" && fredRes.value?.us10YTreasury?.yieldPercent && fredRes.value.us10YTreasury.yieldPercent > 0) {
+      liveUs10Y = fredRes.value.us10YTreasury.yieldPercent;
+    }
+
+    const spreadVsIndiaBps = (foreignYield: number) => Math.round((liveIndia10Y - foreignYield) * 100);
 
     const countryProfiles: CountryMarketIntelligence[] = [
       {
@@ -811,9 +841,9 @@ export class GlobalMarketIntelligenceEngine {
         region: "NORTH_AMERICA",
         tier: "TIER_1_GLOBAL_ANCHOR",
         macro: {
-          centralBankPolicyRate: 4.88,
+          centralBankPolicyRate: fedRate,
           sovereignYield10Y: liveUs10Y,
-          yieldSpreadVsIndiaBps: Math.round((liveIndia10Y - liveUs10Y) * 100),
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(liveUs10Y),
           macroStatus: "EXPANSION",
           inflationTrend: "Moderating toward 2.4% core PCE",
         },
@@ -841,7 +871,7 @@ export class GlobalMarketIntelligenceEngine {
         macro: {
           centralBankPolicyRate: 3.10,
           sovereignYield10Y: 2.12,
-          yieldSpreadVsIndiaBps: 467,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(2.12),
           macroStatus: "STIMULUS_PIVOT",
           inflationTrend: "Deflationary pressure near 0.4% CPI",
         },
@@ -867,9 +897,9 @@ export class GlobalMarketIntelligenceEngine {
         region: "ASIA_PACIFIC",
         tier: "TIER_1_GLOBAL_ANCHOR",
         macro: {
-          centralBankPolicyRate: 0.25,
-          sovereignYield10Y: 0.98,
-          yieldSpreadVsIndiaBps: 581,
+          centralBankPolicyRate: bojRate,
+          sovereignYield10Y: 1.45,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(1.45),
           macroStatus: "EXPANSION",
           inflationTrend: "Sustained above 2.5% BOJ target",
         },
@@ -897,7 +927,7 @@ export class GlobalMarketIntelligenceEngine {
         macro: {
           centralBankPolicyRate: 2.00,
           sovereignYield10Y: 1.55,
-          yieldSpreadVsIndiaBps: 524,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(1.55),
           macroStatus: "EXPANSION",
           inflationTrend: "Controlled near 2.1% CPI",
         },
@@ -925,7 +955,7 @@ export class GlobalMarketIntelligenceEngine {
         macro: {
           centralBankPolicyRate: 3.25,
           sovereignYield10Y: 3.05,
-          yieldSpreadVsIndiaBps: 374,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(3.05),
           macroStatus: "EXPANSION",
           inflationTrend: "Cooling to 1.8% CPI",
         },
@@ -953,7 +983,7 @@ export class GlobalMarketIntelligenceEngine {
         macro: {
           centralBankPolicyRate: 11.25,
           sovereignYield10Y: 12.45,
-          yieldSpreadVsIndiaBps: -566,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(12.45),
           macroStatus: "DEFENSIVE",
           inflationTrend: "Sticky near 4.8% Selic cycle",
         },
@@ -979,9 +1009,9 @@ export class GlobalMarketIntelligenceEngine {
         region: "EUROPE",
         tier: "TIER_3_EUROPE_EXPORT",
         macro: {
-          centralBankPolicyRate: 3.25,
+          centralBankPolicyRate: ecbRate,
           sovereignYield10Y: 2.35,
-          yieldSpreadVsIndiaBps: 444,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(2.35),
           macroStatus: "DECELERATION",
           inflationTrend: "Easing toward 2.0% HICP",
         },
@@ -1007,9 +1037,9 @@ export class GlobalMarketIntelligenceEngine {
         region: "EUROPE",
         tier: "TIER_3_EUROPE_EXPORT",
         macro: {
-          centralBankPolicyRate: 4.75,
+          centralBankPolicyRate: boeRate,
           sovereignYield10Y: 4.42,
-          yieldSpreadVsIndiaBps: 237,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(4.42),
           macroStatus: "DECELERATION",
           inflationTrend: "Core inflation sticky near 3.3%",
         },
@@ -1035,9 +1065,9 @@ export class GlobalMarketIntelligenceEngine {
         region: "MIDDLE_EAST",
         tier: "TIER_4_ENERGY_REMITTANCE",
         macro: {
-          centralBankPolicyRate: 5.00,
+          centralBankPolicyRate: Number((fedRate + 0.5).toFixed(3)),
           sovereignYield10Y: 4.85,
-          yieldSpreadVsIndiaBps: 194,
+          yieldSpreadVsIndiaBps: spreadVsIndiaBps(4.85),
           macroStatus: "EXPANSION",
           inflationTrend: "Benign near 1.7% CPI",
         },
