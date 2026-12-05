@@ -1,7 +1,8 @@
 # FintekPro Policy & Standard Operating Procedure (SOP): YouTube Video & Tutorial Creation
 
 **Document Code**: `FINTEK-POL-SOP-YT-2026-01`  
-**Standard Version**: `YT-SOP v1.0.0`  
+**Standard Version**: `YT-SOP v1.1.0`  
+**Quality Tier**: **Above Institutional Grade** *(Regulatory-Fiduciary & Broadcast-Tier Standard)*  
 **Effective Date**: December 5, 2026  
 **Regulatory Learning Mode**: **ACTIVE (Multi-Regulator Continuous Ingestion & SOP Evolution)**  
 **Governing Authorities**: SEBI (IA, MFD, Advertising & Educational Content Circulars), NISM, AMFI, CBDT / Ministry of Finance, RBI, IRDAI, PFRDA, MCA, IRS, YouTube Creator & Synthetic Media Policies, & FintekPro Legal/Compliance Council  
@@ -45,16 +46,19 @@ flowchart TD
 
 ---
 
-## 3. Scripting, Disclaimers & Attribution Standards
+## 3. Scripting, Above-Institutional-Grade Depth, Disclaimers & Attribution Standards
 
-Every video script and description must include:
-1. **Source & Edition Citation**:
-   - For NISM exam tutorials: explicitly cite the official workbook series, edition, and effective date (e.g., *NISM-Series-V-D (MF-SIF) — September 2026 Workbook, Effective Nov 26, 2026*).
-   - For tax/regulatory videos: explicitly state the applicable **Finance Act / Assessment Year / Circular Number** (date-effective accuracy per `SOP_TAX_AMENDMENT_MANAGEMENT_AND_PATCHING.md`).
-2. **Mandatory Market-Risk Disclaimer**:
+Every FintekPro tutorial must operate **above institutional grade**—surpassing generic exam-prep slides with regulatory-fiduciary precision:
+1. **Statutory & Circular Precision**:
+   - Every regulatory rule, limit, margin, or tax rate must cite the exact **Act section, SEBI/RBI/AMFI/CBDT circular, or official NISM workbook chapter & effective date** (e.g., *NISM-Series-V-D Sept 2026 Workbook, Effective Nov 26, 2026*; *RBI FEMA ETCD Underlying Exposure Directions*; *Finance (No. 2) Act, 2024 §112A/§111A*).
+2. **Deterministic Worked Numerics & Exam-Trap Callouts**:
+   - Every quantitative chapter (NAV, TER, LTCG/STCG, CAGR/XIRR, Sharpe/Beta, Black-76/Option Greeks, Bond YTM/Modified Duration/DV01, IRF Conversion Factor/CTD, FX Tick/MTM) must present a **deterministic formula + verified numeric example** (aligned with `DATA_CORRECTNESS_POLICY.md` and `SOP_TAX_AMENDMENT_MANAGEMENT_AND_PATCHING.md`) plus at least one **high-frequency NISM exam trap / regulatory edge case**.
+3. **Zero-Defect Broadcast Polish**:
+   - Zero duplicate title prefixes, zero broken timestamps, zero double captions, zero stray punctuation in transcripts/SRTs, zero deleted-video playlist stubs, and verified mobile legibility across all thumbnails and graphics.
+4. **Mandatory Market-Risk Disclaimer**:
    - Verbal or visual closing line + description footer:
      > *Educational material only. Mutual fund and securities investments are subject to market risks. Read all scheme-related documents carefully.*
-3. **Duration-to-Promise Alignment**:
+5. **Duration-to-Promise Alignment**:
    - Video titles and intros must accurately signal format length (`2-Min Quick Revision`, `3-Min Revision`, `Exam Blueprint`, `Complete Walkthrough`) so viewer expectations match duration and Audience Retention stays high.
 
 ---
