@@ -1,0 +1,204 @@
+# FintekPro Policy & Standard Operating Procedure (SOP): YouTube Video & Tutorial Creation
+
+**Document Code**: `FINTEK-POL-SOP-YT-2026-01`  
+**Standard Version**: `YT-SOP v1.0.0`  
+**Effective Date**: December 5, 2026  
+**Regulatory Learning Mode**: **ACTIVE (Multi-Regulator Continuous Ingestion & SOP Evolution)**  
+**Governing Authorities**: SEBI (IA, MFD, Advertising & Educational Content Circulars), NISM, AMFI, CBDT / Ministry of Finance, RBI, IRDAI, PFRDA, MCA, IRS, YouTube Creator & Synthetic Media Policies, & FintekPro Legal/Compliance Council  
+**Applicability**: Academy Content Desk, Marketing & Growth, Engineering & Automation Scripts, Compliance Officers, Partner Educators, and All AI Agents  
+
+---
+
+## 1. Purpose, Regulatory Mandate & Non-Negotiable Invariants
+
+This Policy and SOP governs the end-to-end scripting, rendering, captioning, branding, SEO optimization, publication, LMS synchronization, and continuous regulatory maintenance of all videos, Shorts, and walkthrough tutorials published on FintekPro's official YouTube channel (`https://www.youtube.com/@fintekpro`, Channel ID `UCmYaciIu5DxAZ5w0ydgjomg`).
+
+All FintekPro video content operates under Indian financial-sector regulatory mandates and platform rules:
+1. **SEBI (Investment Advisers) Regulations, 2013, SEBI (Mutual Funds) Regulations, 1996, & SEBI Advertising Master Circulars**:
+   - All YouTube content is strictly **Educational & Platform-Walkthrough Only** (Decision Support / NISM Certification Prep / Partner Portal Training).
+   - **Zero** guaranteed returns, deterministic profit language, unsubstantiated performance promises, or unregistered live buy/sell stock tips.
+   - **SEBI Finfluencer / Educational Safe Harbor**: Where live market examples are shown in tutorials, use **historical data (≥3 months old)** or clearly labeled illustrative/synthetic examples with full educational attribution, never real-time stock recommendations.
+2. **FintekPro Brand & Marketing Compliance Policy (`BRAND-POLICY v1.0`)**:
+   - Strictly prohibits third-party trademark appropriations (e.g., *"Bloomberg of India"*, *"Robinhood of India"*) in titles, thumbnails, voiceovers, descriptions, or tags.
+   - Nominative fair use of regulatory/index names (*NISM*, *SEBI*, *AMFI*, *NIFTY*, *CRISIL*) must remain purely factual with attribution.
+3. **FASP-AI v1.0 & YouTube Altered/Synthetic Content Policy**:
+   - Any video utilizing AI-generated voiceovers, avatars, or synthetic visuals **must** enable YouTube's `Made with AI` / altered-content disclosure flag.
+   - Platform tutorials showcasing *Ask Iris* or AI tools must state clearly that AI provides decision support only and never autonomously executes trades, investments, or tax filings.
+4. **DPDP Act & Data Privacy (Zero Client PII)**:
+   - Screen-recorded platform walkthroughs (`partner.fintekpro.com`, `fintekpro.com`) must **never** expose real client PAN, Aadhaar, mobile numbers, bank accounts, folio numbers, or live client portfolios. Use dedicated masked/demo sandbox accounts only.
+
+---
+
+## 2. End-to-End Video Production & Publishing Lifecycle
+
+```mermaid
+flowchart TD
+    A[Trigger: NISM Workbook / Product Feature /<br/>Regulator Circular via fintekpro-regulatory-sync] --> B[Script & Regulatory Compliance Gate<br/>SEBI / AMFI / BRAND-POLICY v1.0 Check]
+    B --> C[Clean Video Render 16:9 or 9:16<br/>NO Burned-In Subtitles + Clean .srt]
+    C --> D[Thumbnail Generation 1280x720<br/>Auto-Fit Typography + Clear Bottom-Right]
+    D --> E[Metadata & Chapter Validation<br/>00:00 Start, >=3 Unique Chapters >=10s Apart]
+    E --> F[Upload via API / Studio<br/>Staggered Schedule + Playlist + Soft .srt CC]
+    F --> G[Post-Upload Retention Stack<br/>End Screen + Pinned MCQ + Community Quiz + Shorts]
+    G --> H[FintekPro Academy LMS Sync<br/>nism-*-youtube-links.json + Git Commit]
+    H --> I[Continuous Regulatory Learning Loop<br/>Monitor Regulators -> Triage -> Patch Video & SOP]
+```
+
+---
+
+## 3. Scripting, Disclaimers & Attribution Standards
+
+Every video script and description must include:
+1. **Source & Edition Citation**:
+   - For NISM exam tutorials: explicitly cite the official workbook series, edition, and effective date (e.g., *NISM-Series-V-D (MF-SIF) — September 2026 Workbook, Effective Nov 26, 2026*).
+   - For tax/regulatory videos: explicitly state the applicable **Finance Act / Assessment Year / Circular Number** (date-effective accuracy per `SOP_TAX_AMENDMENT_MANAGEMENT_AND_PATCHING.md`).
+2. **Mandatory Market-Risk Disclaimer**:
+   - Verbal or visual closing line + description footer:
+     > *Educational material only. Mutual fund and securities investments are subject to market risks. Read all scheme-related documents carefully.*
+3. **Duration-to-Promise Alignment**:
+   - Video titles and intros must accurately signal format length (`2-Min Quick Revision`, `3-Min Revision`, `Exam Blueprint`, `Complete Walkthrough`) so viewer expectations match duration and Audience Retention stays high.
+
+---
+
+## 4. Video Rendering, Audio & Anti-Double-Caption Standards
+
+### 4.1 Video Technical Specifications
+| Parameter | Long-Form / Chapter Revision | YouTube Shorts |
+| :--- | :--- | :--- |
+| **Aspect Ratio & Resolution** | `16:9` — `1920×1080` (1080p) | `9:16` — `1080×1920` |
+| **Container & Codec** | `.mp4` (H.264 / AAC stereo) | `.mp4` (H.264 / AAC stereo) |
+| **Loudness Target** | `-14 LUFS` integrated, `-1 dBTP` peak | `-14 LUFS` integrated |
+| **Burned-In Subtitles** | **PROHIBITED on all new exports** | Styled dynamic captions allowed *only* if YouTube Auto-CC is disabled |
+
+### 4.2 Anti-Double-Caption Invariant (Mandatory)
+Double captions (burned-in subtitles colliding with YouTube's black-box `Automatic` CC overlay) severely degrade viewing experience and trigger garbled financial acronyms (e.g., `CAGR` → `kg`, `XIRR` → `xirrr`).
+1. **Standard Rule (All New Videos)**:
+   - Render `.mp4` **clean without burned-in subtitles**.
+   - Generate and QA-check a matching `.srt` file (zero stray quote marks, verified spelling of `CAGR`, `XIRR`, `SEBI`, `AMFI`, `NAV`, `TER`, `LTCG`, `STCG`, `PRC`, `ARN`, `EUIN`, `SWP`, `STP`, `SIP`, `IRF`, `IRO`).
+   - Upload the `.srt` via YouTube Data API v3 (`captions.insert` with `https://www.googleapis.com/auth/youtube.force-ssl` scope) or YouTube Studio Subtitles so viewers receive **one** crisp, toggleable, SEO-indexed, multi-language translatable CC track.
+2. **Legacy Burned-In Videos Rule**:
+   - For any pre-rendered `.mp4` that already contains hardcoded subtitles, **do not** upload a second `.srt` track and **immediately delete/unpublish** YouTube's `English (India) — Automatic` track in Studio (`/video/<id>/translations`).
+   - Verify live playback confirms `Subtitles/closed captions unavailable` (single clean burned-in caption only).
+
+---
+
+## 5. Channel Branding & High-CTR Thumbnail Standards
+
+### 5.1 Channel-Level Brand Assets (`assets/youtube/`)
+* **Channel Name**: `FintekPro` (proper brand casing; handle `@fintekpro`).
+* **Channel Banner**: `2560×1440` PNG/JPG (`≤6 MB`), all text/branding strictly inside the centered mobile-safe zone (`1235×338`).
+* **Profile Avatar**: `800×800` high-contrast **icon-only** mark (no micro-text; must stay crisp at `32×32px` mobile/comment size).
+* **Video Watermark**: `150×150` square PNG (`≤1 MB`), configured to display across **Entire video**.
+* **Official Contact Email**: `support@fintekpro.com` (never personal/legacy Gmail addresses).
+* **Header Links**: `partner.fintekpro.com` (NISM Mock Exams & LMS), `fintekpro.com`, and `partner.fintekpro.com/partner/register`.
+* **Home Tab**: Always enabled as default landing tab with a Channel Trailer (non-subscribers), Featured Video (returning subscribers), and curated Course/Playlist shelves.
+
+### 5.2 Custom Video Thumbnails (`1280×720` PNG)
+Generated reproducibly via `scripts/generate-nism-thumbnails.swift` (or equivalent design template):
+1. **Visual Differentiation**: Distinct chapter/module accent colors—never reuse identical title slides across videos.
+2. **Mobile Legibility**: Bold 2-line hero headline (**≤5 words**), auto-scaled to avoid clipping, plus high-contrast chapter pill (`CHAPTER 08`) and format pill (`2-MIN REVISION`).
+3. **Duration Badge Safe Zone**: Keep the bottom-right corner (`220×110px`) **100% unobstructed** so YouTube's timestamp badge never overlaps text or icons.
+4. **Right-Side Exam Card**: Maximum 3 concise bullet points (≤24 chars each) summarizing high-yield exam concepts.
+
+---
+
+## 6. Metadata, YouTube Scrubber Chapters & Retention Architecture
+
+### 6.1 Titles
+* Target length: **60–80 characters** (hard API cap `100` chars) so primary keywords never truncate on mobile.
+* Must include: `[Series/Product] + [Topic] + [Format/Duration Signal | Year/Edition]`.
+* Zero duplicate prefixes (e.g., never `Preamble: Preamble:`).
+* Example: `NISM Series V-D Ch 8: Mutual Fund Taxation Rules (2-Min Quick Revision | 2026)`.
+
+### 6.2 Valid YouTube Scrubber Chapters Invariant
+Every video description **must** satisfy all three YouTube Chapter activation rules (enforced programmatically by `buildValidYouTubeChapters()` in `scripts/upload-nism-vd-chapters-youtube.mjs`):
+1. First timestamp **MUST** be `00:00` (never `00:03`).
+2. At least **3 chapters** in strictly ascending chronological order.
+3. Minimum **10 seconds** between consecutive timestamps (group co-occurring subchapters onto a single chapter line while retaining subchapter codes and workbook page ranges).
+
+### 6.3 Description Template & Tags
+Every description follows this ordered structure:
+1. **Lines 1–2 (Above the Fold)**: Keyword-rich 1–2 sentence exam/tutorial summary.
+2. **Official Syllabus / Regulatory Version**: Workbook/Circular edition & effective date.
+3. **`Chapters:`**: Valid `00:00`-anchored timestamps.
+4. **`Course Navigation:`**: Full Course Playlist URL + Previous Chapter URL + Next Chapter URL.
+5. **Conversion & LMS CTA**: `https://partner.fintekpro.com` + `https://www.youtube.com/@fintekpro`.
+6. **Copyright & Mandatory Risk Disclaimer**.
+7. **Hashtags**: Exactly **3 targeted hashtags** at the bottom (e.g., `#NISMSeriesVD #MFSIF #MutualFundDistributor`).
+8. **Video Tags & Defaults**: 10–15 specific tags (`≤480` chars), `categoryId: "27"` (Education), `defaultLanguage: "en-IN"`, `defaultAudioLanguage: "en-IN"`.
+
+### 6.4 Binge-Watching & Engagement Stack (Post-Upload)
+1. **Playlists & Hygiene**: Every series video belongs to its ordered Public Playlist (e.g., `PLToqn5Fb4iaQ`). **Zero `[Deleted video]` or private stubs** are permitted in any public playlist (use `optimize-existing-youtube-videos.mjs --clean-playlist` whenever videos are replaced).
+2. **End Screens**: Every video has a non-overlapping 3-element End Screen (`Next Chapter / Best for viewer` + `Course Playlist` + `Subscribe`).
+3. **Practice MCQ Comments**: Post (and pin once Advanced Features are active) 1 accredited chapter MCQ sourced from `server/services/nism-question-bank.ts` with a CTA to `https://partner.fintekpro.com`.
+4. **Community Tab & Shorts Flywheel**: Publish 3–5 weekly MCQ Quizzes in the `Posts` tab and cut 30–50s vertical Shorts (1 formula/rule/MCQ per Short) linked via YouTube's `Related video` field to the matching chapter.
+
+---
+
+## 7. Publishing Cadence, Automation Hygiene & Academy LMS Sync
+
+1. **Staggered Publishing**: Avoid bulk-dumping 10+ videos in a single hour on active channels (cannibalizes initial impression testing). When backfilling a course, respect YouTube's daily upload/thumbnail rate limits; for ongoing releases, schedule **1 video/day or 3–5 videos/week**.
+2. **YouTube Feature Tier & OAuth Scopes**:
+   - Maintain **Advanced Features** enabled in YouTube Studio (unlocks clickable description links, comment pinning, A/B thumbnail testing, and higher daily upload quotas).
+   - OAuth refresh tokens (`.env.youtube`, strictly gitignored, `0600`) must request `youtube.upload`, `youtube`, and `youtube.force-ssl`.
+3. **Filesystem & Cron Hygiene**:
+   - Automated sync runners (`daily-nism-youtube-sync.sh`) must not depend on macOS iCloud-evictable (`dataless`) paths without pinning (`Keep Downloaded`) or running from a non-iCloud local directory / Cloud Run job.
+4. **Academy LMS Manifest Sync**:
+   - After every upload batch, run `link-nism-vd-youtube-chapters.mjs` and `link-nism-all-youtube-chapters.mjs`, verify `server/services/nism-*-youtube-links.json`, commit the updated manifests, and deploy via `bash scripts/gcp-deploy.sh`.
+
+---
+
+## 8. Continuous Regulatory Learning Mode (Multi-Regulator Policy Ingestion & Content Patching)
+
+FintekPro's YouTube & Academy content system operates in **Continuous Regulatory Learning Mode**. Because Indian and cross-border financial regulations evolve continuously, **no tutorial, exam revision video, or SOP clause is static**.
+
+### 8.1 Monitored Regulatory Sources & Learning Domains
+Integrated with FintekPro's autonomous 4-hour regulatory ingestion worker (`jobs/regulatory-sync.ts` / `regulatoryIngestionService`) and Compliance Desk monitoring:
+
+| # | Regulator / Authority | Primary Policy & Rule Feeds Monitored | Impact on YouTube Videos & This SOP |
+| :--- | :--- | :--- | :--- |
+| 1 | **SEBI** | Mutual Funds Master Circulars, MF-SIF regulations, IA/RA/MFD Advertising Code, Finfluencer / Educational Content circulars, Risk-o-meter/PRC/TER/F&O lot-size rules | Mandatory disclaimers, finfluencer safe-harbor guardrails, NISM V-D/V-A/VIII/IV syllabus accuracy |
+| 2 | **NISM & AMFI** | New workbook editions, exam syllabus blueprints, passing marks, ARN/EUIN norms, AMFI Code of Conduct & trail-commission circulars | Chapter re-recordings, workbook edition labels, MCQ bank & pinned quiz accuracy |
+| 3 | **CBDT / Ministry of Finance** | Annual Union Budget / Finance Acts, Capital Gains (§112A LTCG, §111A STCG, §50AA Debt), STT, Stamp Duty, TDS, §80C/ELSS, GST | Ch. 8 Taxation & CA/Tax tutorials; date-effective rate tables (linked to `SOP_TAX_AMENDMENT_MANAGEMENT_AND_PATCHING.md`) |
+| 4 | **RBI** | Repo/monetary policy, G-Sec & Interest Rate Derivatives (IRF/IRO), Digital Lending Guidelines, FEMA/LRS outward remittance norms | Ch. 18–22 IRD tutorials, Loan/LAMF tutorials, Global/US equities LRS disclosures |
+| 5 | **IRDAI & PFRDA** | Insurance distribution/advertisement regulations, Bima Sugam, NPS Tier I/II & PoP norms | Insurance, retirement & wealth-planning tutorials |
+| 6 | **MCA** | Companies Act rules, ROC filings, DIN/KYC norms | CA / CS / Advocate & Corporate Portal walkthroughs |
+| 7 | **IRS / SEC (Cross-Border)** | W-8BEN, US dividend withholding, FATCA/FBAR, Alpaca US Equities compliance | US Equities product tutorials & partner training |
+| 8 | **YouTube / Google Policies** | Synthetic/AI content disclosure rules, Financial Services & Safety panels, Chapters/Courses/Shorts eligibility, API quotas | Upload scripts, AI disclosure checkboxes, captioning, monetization & channel standing |
+
+### 8.2 Regulatory Impact Triage & Content Patching SLAs
+Whenever `fintekpro-regulatory-sync`, a Compliance Officer, or an AI Agent identifies a new circular, amendment, or regulator guideline affecting published tutorials or production rules:
+
+1. **Tier 1 — Statutory Rate, Exam-Breaking, or Prohibited-Claim Change** *(e.g., Budget capital-gains rate change, SEBI Advertising/Finfluencer rule tightening, new NISM workbook effective date, regulatory ban)*:
+   - **Within 48 hours**: Prepend a dated `[REGULATORY UPDATE — Effective DD MMM YYYY]` banner at the top of affected video descriptions, post a clarifying pinned/top comment, and publish a Community tab update citing the exact circular/Act section.
+   - **Within 7 days**: Produce and upload the updated replacement chapter/tutorial, set the superseded video to `unlisted`/`private` (removing it from active playlists cleanly—no `[Deleted video]` stubs), re-sync `nism-*-youtube-links.json`, and update the NISM question bank (`nism-question-bank.ts`).
+2. **Tier 2 — Clarificatory Circular, Disclaimer Text, or Platform Policy Update** *(e.g., revised SEBI disclaimer phrasing, new YouTube AI disclosure requirement, operational TAT/cut-off tweak)*:
+   - **Within 72 hours**: Update YouTube Studio Upload Defaults, patch `scripts/upload-nism-*.mjs` and `scripts/optimize-existing-youtube-videos.mjs`, update this Policy & SOP (`YT-SOP` minor version bump), and mirror the invariant into `.agents/rules/youtube-video-tutorial-policy.md`.
+3. **Tier 3 — New Product Class, Regulatory Regime, or Certification Series** *(e.g., SEBI MF-SIF rollout, new NISM series, new RBI/IRDAI framework)*:
+   - **Within 14 days**: Draft a new curriculum outline, compliance checklist, and YouTube Course playlist blueprint for Compliance & Academy lead sign-off.
+
+### 8.3 Mandatory AI Agent Learning Protocol
+When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descriptions, or Academy content:
+1. **Verify Recency First**: Before citing any statutory tax rate, SEBI threshold, cut-off time, or NISM workbook edition, cross-check against `docs/SOP_TAX_AMENDMENT_MANAGEMENT_AND_PATCHING.md`, `docs/BRAND_AND_MARKETING_COMPLIANCE_POLICY.md`, and the latest official regulator circulars (when web search is available).
+2. **Auto-Flag Regulatory Drift**: If a script, existing video description, or MCQ contains an outdated statutory figure or conflicts with a newly issued regulator circular, **halt publication of the stale figure**, flag the exact circular/section to the user, and propose a targeted patch.
+3. **Persist Learned Policies**: Every adopted regulatory rule change **must** be appended to **Section 8.4 (Regulatory Change & SOP Learning Ledger)** below and reflected in `.agents/rules/youtube-video-tutorial-policy.md` so future sessions inherit the updated compliance baseline automatically.
+
+### 8.4 Regulatory Change & SOP Learning Ledger
+
+| Date | Regulator | Circular / Policy Reference | Learned Rule / Change | Impacted Artifacts | SOP Version |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-12-05 | SEBI / NISM | NISM Series V-D (MF-SIF) Sept 2026 Workbook (Eff. Nov 26, 2026) | Baseline 22-chapter + Preamble curriculum alignment; mandatory market-risk disclaimer & workbook attribution | `upload-nism-vd-chapters-youtube.mjs`, `nism-vd-*.json` | `v1.0.0` |
+| 2026-12-05 | CBDT / MoF | Finance (No. 2) Act, 2024 (§112A / §111A) | Equity MF LTCG 12.5% (>₹1.25L exemption), STCG 20% post July 23, 2024 enforced in Ch. 8 MCQs & Community Quiz | Ch. 8 video, Community Quiz, `nism-question-bank.ts` | `v1.0.0` |
+| 2026-12-05 | YouTube | Synthetic Media & Captions/Chapters Guidelines | Mandatory `Made with AI` disclosure; Anti-Double-Caption invariant; `00:00` unique ≥10s chapters; clean playlist hygiene | `optimize-existing-youtube-videos.mjs`, `.agents/rules/youtube-video-tutorial-policy.md` | `v1.0.0` |
+
+---
+
+## 9. Pre-Publish & Post-Publish QA Sign-Off Checklist
+
+- [ ] **Compliance**: Passes `BRAND-POLICY v1.0`, SEBI Advertising/Educational safe harbor, zero guaranteed-return phrasing, zero real client PII.
+- [ ] **AI Disclosure**: `Made with AI` disclosure accurately set if synthetic audio/visuals are used.
+- [ ] **Captions**: Clean render + validated `.srt` uploaded (OR `Automatic` CC deleted on legacy burned-in `.mp4` — **zero double captions** verified live).
+- [ ] **Thumbnail**: Custom `1280×720` PNG, mobile-legible ≤5-word headline, bottom-right duration zone completely clear.
+- [ ] **Metadata**: Title ≤80 chars with format signal; `00:00`-anchored unique chapters ≥10s apart; Prev/Next/Playlist links; 3 hashtags; 10–15 tags; Education (`27`) + `en-IN`.
+- [ ] **Retention & Hygiene**: Added to ordered Public Playlist (zero `[Deleted video]` stubs); 3-element End Screen saved; Practice MCQ comment posted/pinned.
+- [ ] **LMS Sync**: `nism-*-youtube-links.json` updated, committed, and deployed via `bash scripts/gcp-deploy.sh`.
+- [ ] **Regulatory Learning Check**: Verified statutory rates/circulars are current; any newly learned regulator update logged in Section 8.4.
