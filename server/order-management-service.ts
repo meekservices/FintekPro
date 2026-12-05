@@ -18,6 +18,7 @@ import {
 } from "@shared/schema";
 import { eq, desc, and, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "crypto";
+import Decimal from "decimal.js";
 
 export interface CreateOrderRequest {
 	userId: string;
@@ -107,76 +108,88 @@ export class OrderManagementService {
 	 * Create a new unified order
 	 */
 	async createOrder(request: CreateOrderRequest) {
-		// Financial Guardrail: Deduplicate identical orders created within a 10-second window
-		if (request.userId && request.amount > 0) {
-			const recentDuplicates = await db
-				.select()
-				.from(unifiedOrders)
-				.where(
-					and(
-						eq(unifiedOrders.userId, request.userId),
-						eq(unifiedOrders.productType, request.productType),
-						eq(unifiedOrders.orderType, request.orderType),
-						eq(unifiedOrders.status, "initiated"),
-						sql`${unifiedOrders.createdAt} > NOW() - INTERVAL '10 seconds'`,
-					),
-				)
-				.limit(1);
+		const requestAmountDec = new Decimal(request.amount || 0);
 
-			if (
-				recentDuplicates.length > 0 &&
-				recentDuplicates[0].productName === request.productName &&
-				recentDuplicates[0].amount === request.amount.toString()
-			) {
-				console.log(
-					`[ORDER_SERVICE] Deduplicated redundant order for user ${request.userId} (${recentDuplicates[0].orderNumber})`,
-				);
-				return recentDuplicates[0];
+		return await db.transaction(async (tx) => {
+			// Serialize concurrent order creation per (user, productType, orderType) to eliminate TOCTOU duplicate orders
+			if (request.userId && requestAmountDec.gt(0)) {
+				const lockScope = `order_dedup:${request.userId}:${request.productType}:${request.orderType}`;
+				await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockScope}))`);
+
+				const recentDuplicates = await tx
+					.select()
+					.from(unifiedOrders)
+					.where(
+						and(
+							eq(unifiedOrders.userId, request.userId),
+							eq(unifiedOrders.productType, request.productType),
+							eq(unifiedOrders.orderType, request.orderType),
+							eq(unifiedOrders.status, "initiated"),
+							sql`${unifiedOrders.createdAt} > NOW() - INTERVAL '10 seconds'`,
+						),
+					)
+					.limit(5);
+
+				const duplicate = recentDuplicates.find((dup) => {
+					if (dup.productName !== request.productName) return false;
+					try {
+						return new Decimal(dup.amount || 0).equals(requestAmountDec);
+					} catch {
+						return false;
+					}
+				});
+
+				if (duplicate) {
+					console.log(
+						`[ORDER_SERVICE] Deduplicated redundant order for user ${request.userId} (${duplicate.orderNumber})`,
+					);
+					return duplicate;
+				}
 			}
-		}
 
-		const orderNumber = this.generateOrderNumber();
-		const orderId = randomUUID();
+			const orderNumber = this.generateOrderNumber();
+			const orderId = randomUUID();
 
-		// Create the order
-		const [order] = await db
-			.insert(unifiedOrders)
-			.values({
-				id: orderId,
-				orderNumber,
-				userId: request.userId,
-				productType: request.productType,
-				productId: request.productId,
-				productName: request.productName,
-				orderType: request.orderType,
-				quantity: request.quantity?.toString(),
-				amount: request.amount.toString(),
-				currency: request.currency || "INR",
-				cartId: request.cartId,
-				proposalId: request.proposalId,
-				portfolioId: request.portfolioId,
-				status: "initiated",
-				paymentStatus: "pending",
-				kycStatus: "pending",
-				executionStatus: "pending",
-				settlementStatus: "pending",
-				metadata: request.metadata,
-				createdBy: request.createdBy || request.userId,
-			})
-			.returning();
+			const [order] = await tx
+				.insert(unifiedOrders)
+				.values({
+					id: orderId,
+					orderNumber,
+					userId: request.userId,
+					productType: request.productType,
+					productId: request.productId,
+					productName: request.productName,
+					orderType: request.orderType,
+					quantity: request.quantity?.toString(),
+					amount: requestAmountDec.toFixed(2),
+					currency: request.currency || "INR",
+					cartId: request.cartId,
+					proposalId: request.proposalId,
+					portfolioId: request.portfolioId,
+					status: "initiated",
+					paymentStatus: "pending",
+					kycStatus: "pending",
+					executionStatus: "pending",
+					settlementStatus: "pending",
+					metadata: request.metadata,
+					createdBy: request.createdBy || request.userId,
+				})
+				.returning();
 
-		// Create initial lifecycle event
-		await this.addLifecycleEvent({
-			orderId: order.id,
-			eventType: "status_change",
-			eventName: "Order Initiated",
-			eventDescription: `Order created for ${request.productName}`,
-			newState: { status: "initiated", paymentStatus: "pending" },
-			actorId: request.userId,
-			actorType: "user",
+			// Atomic lifecycle event inside the same transaction
+			await tx.insert(orderLifecycleEvents).values({
+				id: randomUUID(),
+				orderId: order.id,
+				eventType: "status_change",
+				eventName: "Order Initiated",
+				eventDescription: `Order created for ${request.productName}`,
+				newState: { status: "initiated", paymentStatus: "pending" },
+				actorId: request.userId,
+				actorType: "user",
+			});
+
+			return order;
 		});
-
-		return order;
 	}
 
 	/**

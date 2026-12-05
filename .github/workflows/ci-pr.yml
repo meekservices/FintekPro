@@ -1,0 +1,48 @@
+name: PR Quality & Security Gate
+
+on:
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: pr-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Policy, Lint, Security Tests & Server Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --legacy-peer-deps || npm install --no-audit --no-fund --legacy-peer-deps
+
+      - name: Policy & Security Guardrails
+        run: npm run policy:check
+
+      - name: Lint Changed Server Files
+        run: npm run lint:changed
+
+      - name: Run Institutional Security & Integrity Suites
+        run: |
+          npx vitest run \
+            server/tests/phase0-security-containment.test.ts \
+            server/tests/phase1-financial-ai-integrity.test.ts \
+            server/tests/phase2-observability-resilience-cicd.test.ts \
+            server/tests/audit-integrity-verifier.test.ts \
+            server/tests/auth-gates.test.ts
+
+      - name: Verify Server & Job Bundles Build
+        run: npm run build:server

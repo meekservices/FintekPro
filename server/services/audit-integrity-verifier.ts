@@ -35,7 +35,21 @@ export interface VerificationResult {
 
 export class AuditIntegrityVerifier {
 	public static readonly GENESIS_HASH = "0".repeat(64);
-	private static readonly DEFAULT_SECRET = process.env.SEBI_AUDIT_HMAC_KEY || "fintekpro_worm_audit_chain_sec_key";
+
+	private static getDefaultSecret(): string {
+		const secret =
+			process.env.SEBI_AUDIT_HMAC_KEY ||
+			process.env.COMPLIANCE_SECRET ||
+			(process.env.NODE_ENV !== "production"
+				? "fintekpro_worm_audit_chain_dev_key"
+				: undefined);
+		if (!secret) {
+			throw new Error(
+				"CRITICAL SECURITY ERROR: SEBI_AUDIT_HMAC_KEY (or COMPLIANCE_SECRET) must be configured in production.",
+			);
+		}
+		return secret;
+	}
 
 	/**
 	 * Computes canonical payload hash using SHA-256 with deterministic JSON serialization.
@@ -58,7 +72,7 @@ export class AuditIntegrityVerifier {
 		action: string,
 		payloadHash: string,
 		prevRecordHash: string,
-		secret: string = this.DEFAULT_SECRET
+		secret: string = this.getDefaultSecret()
 	): string {
 		const tsIso = timestamp instanceof Date ? timestamp.toISOString() : timestamp;
 		const message = `${index}:${tsIso}:${action}:${payloadHash}:${prevRecordHash}`;
@@ -74,7 +88,7 @@ export class AuditIntegrityVerifier {
 		action: string,
 		payload: any,
 		prevRecordHash: string = this.GENESIS_HASH,
-		secret: string = this.DEFAULT_SECRET,
+		secret: string = this.getDefaultSecret(),
 		timestamp: Date = new Date()
 	): ChainRecord {
 		const payloadHash = this.computePayloadHash(payload);
@@ -104,7 +118,7 @@ export class AuditIntegrityVerifier {
 	 */
 	public static verifyChain(
 		records: ChainRecord[],
-		secret: string = this.DEFAULT_SECRET
+		secret: string = this.getDefaultSecret()
 	): VerificationResult {
 		const verifiedAt = new Date().toISOString();
 

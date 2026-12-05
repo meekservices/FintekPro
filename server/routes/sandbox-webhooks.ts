@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express, Request, Response } from "express";
 import crypto from "crypto";
 import { db } from "../db";
@@ -25,8 +26,13 @@ function validateSignature(
 	signature: string | undefined,
 	secret: string | undefined,
 ): { valid: boolean; reason?: string } {
-	// If secret is not configured, allow webhook (development mode)
 	if (!secret) {
+		if (process.env.NODE_ENV === "production") {
+			console.error(
+				"[Sandbox Webhook] WEBHOOK_SECRET not configured in production - rejecting webhook",
+			);
+			return { valid: false, reason: "secret_not_configured" };
+		}
 		console.warn(
 			"[Sandbox Webhook] WEBHOOK_SECRET not configured - allowing webhook in development mode",
 		);
@@ -50,10 +56,10 @@ function validateSignature(
 			.update(bodyBuffer)
 			.digest("base64");
 
-		const isValid = crypto.timingSafeEqual(
-			Buffer.from(signature),
-			Buffer.from(expectedSignature),
-		);
+		const sigBuf = Buffer.from(signature, "utf8");
+		const expBuf = Buffer.from(expectedSignature, "utf8");
+		const isValid =
+			sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
 
 		if (!isValid) {
 			console.error("[Sandbox Webhook] Signature mismatch");

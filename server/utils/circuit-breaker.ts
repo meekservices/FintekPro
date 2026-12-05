@@ -48,6 +48,7 @@ export class CircuitBreaker {
 	private consecutiveSuccesses = 0;
 	private openedAt: number | null = null;
 	private backoffAttempts = 0;
+	private halfOpenProbeInFlight = false;
 
 	constructor(opts: CircuitBreakerOptions) {
 		this.name = opts.name;
@@ -96,6 +97,18 @@ export class CircuitBreaker {
 			);
 		}
 
+		// Prevent HALF_OPEN thundering herd: allow only one recovery probe at a time
+		const isHalfOpenProbe = this.state === "HALF_OPEN";
+		if (isHalfOpenProbe) {
+			if (this.halfOpenProbeInFlight) {
+				throw new CircuitOpenError(
+					`[CircuitBreaker:${this.name}] Circuit HALF_OPEN — recovery probe already in flight`,
+					this.name,
+				);
+			}
+			this.halfOpenProbeInFlight = true;
+		}
+
 		try {
 			const result = await fn();
 			this.onSuccess();
@@ -103,6 +116,10 @@ export class CircuitBreaker {
 		} catch (err) {
 			this.onFailure(err);
 			throw err;
+		} finally {
+			if (isHalfOpenProbe) {
+				this.halfOpenProbeInFlight = false;
+			}
 		}
 	}
 

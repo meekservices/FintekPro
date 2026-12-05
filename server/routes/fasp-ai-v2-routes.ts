@@ -117,7 +117,7 @@ router.post("/advisory/:outputId/feedback", requireAgent, async (req: Request, r
  * @inputs  portfolioId (param)
  * @outputs { success, portfolioId, alerts[], hasAlerts, computedAt }
  */
-router.get("/drift/:portfolioId", async (req: Request, res: Response) => {
+router.get("/drift/:portfolioId", requireAgent, async (req: Request, res: Response) => {
   const start = Date.now();
   try {
     const { portfolioId } = req.params;
@@ -179,7 +179,7 @@ router.get("/drift/:portfolioId", async (req: Request, res: Response) => {
  * Acknowledge a drift alert for a portfolio holding.
  * Sets alertStatus to "acknowledged" on the open alerts.
  */
-router.post("/drift/:portfolioId/acknowledge", async (req: Request, res: Response) => {
+router.post("/drift/:portfolioId/acknowledge", requireAgent, async (req: Request, res: Response) => {
   const start = Date.now();
   try {
     const { portfolioId } = req.params;
@@ -310,6 +310,15 @@ router.get("/confidence/breakdown/:outputId", async (req: Request, res: Response
 
     if (!output) {
       return res.status(404).json({ success: false, error_code: "NOT_FOUND", message: "Advisory output not found", retryable: false });
+    }
+
+    if (!output.userId || !canAccessTargetUser((req as any).user, output.userId)) {
+      return res.status(403).json({
+        success: false,
+        error_code: "FORBIDDEN",
+        message: "Access denied for advisory confidence breakdown",
+        retryable: false,
+      });
     }
 
     return res.json({

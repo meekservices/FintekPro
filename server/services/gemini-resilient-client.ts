@@ -18,6 +18,7 @@ import { logger } from "../logger";
 import { db } from "../db";
 import { faspAdvisoryOutputs } from "../../shared/schema";
 import { FaspAIv2Service, UserSegment, AdvisoryType } from "./fasp-ai-v2-service";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
 
@@ -66,17 +67,27 @@ export async function callGeminiResilient<T = Record<string, unknown>>(
   const t0 = Date.now();
   const { cacheKey, cacheTtl = DEFAULT_CACHE_TTL, maxRetries = MAX_RETRIES } = options;
 
+  // 0. DPDP Act 2023 Central PII & Prompt-Injection Firewall
+  const { sanitized: safePrompt, maskedFields } = faspAiGuardrailService.sanitizeInbound(prompt);
+  if (maskedFields.length > 0) {
+    logger.warn("[GeminiResilient] Redacted sensitive fields before Gemini egress", {
+      event: "LLM_PII_FIREWALL_REDACTED",
+      user_id: options.userId || "system",
+      redacted_categories: maskedFields,
+    });
+  }
+
   // 1. Token budget guard
-  if (prompt.length > MAX_PROMPT_CHARS) {
+  if (safePrompt.length > MAX_PROMPT_CHARS) {
     logger.warn("[GeminiResilient] Prompt exceeds token budget", {
       event: "GEMINI_TOKEN_BUDGET_EXCEEDED",
       user_id: "system",
-      prompt_chars: prompt.length,
+      prompt_chars: safePrompt.length,
       max_chars: MAX_PROMPT_CHARS,
       latency_ms: 0,
       status: "rejected",
     });
-    throw new Error(`Prompt too long: ${prompt.length} chars (max ${MAX_PROMPT_CHARS})`);
+    throw new Error(`Prompt too long: ${safePrompt.length} chars (max ${MAX_PROMPT_CHARS})`);
   }
 
   // 2. Redis cache check
@@ -109,7 +120,7 @@ export async function callGeminiResilient<T = Record<string, unknown>>(
           responseMimeType: "application/json",
           responseSchema: schema as any,
         },
-        contents: prompt,
+        contents: safePrompt,
       });
 
       const raw = response.text;

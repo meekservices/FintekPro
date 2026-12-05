@@ -27,13 +27,21 @@ const AUTH_TAG_LENGTH = 16; // 128 bits
 const SALT = "fintekpro_pii_envelope_salt_v1";
 
 /**
- * Derives a 256-bit symmetric key from environment secret
+ * Derives a 256-bit symmetric key from environment secret.
+ * Fails closed in production if PII_ENCRYPTION_KEY (or FIELD_ENCRYPTION_KEY) is unset.
  */
 function getDerivedKey(): Buffer {
 	const rawSecret =
 		process.env.PII_ENCRYPTION_KEY ||
-		process.env.SESSION_SECRET ||
-		"fintekpro-institutional-pii-master-key-2026";
+		process.env.FIELD_ENCRYPTION_KEY ||
+		(process.env.NODE_ENV !== "production"
+			? process.env.SESSION_SECRET || "fintekpro-dev-only-pii-key"
+			: undefined);
+	if (!rawSecret) {
+		throw new Error(
+			"CRITICAL SECURITY ERROR: PII_ENCRYPTION_KEY (or FIELD_ENCRYPTION_KEY) must be configured in production.",
+		);
+	}
 	return scryptSync(rawSecret, SALT, 32);
 }
 

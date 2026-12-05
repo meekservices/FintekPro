@@ -39,13 +39,45 @@ export class FaspAiGuardrailService {
 		"FASP-AI v1.0 Regulatory Notice: Strictly for educational and professional decision support. Not deterministic investment advice or solicitation of assured returns. Investments in securities are subject to market risks.";
 
 	private static readonly DETERMINISTIC_PATTERNS = [
-		/\bguarantee(?:s|d|ing)?\s+(?:(?:\d+(?:\.\d+)?%|high|assured|fixed)\s+)?(?:return|profit|gain|yield)s?\b/i,
-		/\brisk[- ]?free\s+(?:profit|return|gain|investment|yield)s?\b/i,
-		/\b100%\s+(?:gain|profit|return|upside|success)\b/i,
-		/\bassured\s+(?:profit|return|gain)s?\b/i,
-		/\bsure[- ]?shot\s+(?:profit|return|winner|trade|pick)s?\b/i,
-		/\bzero[- ]?risk\b/i,
+		/\bguarantee(?:s|d|ing)?\s+(?:(?:\d+(?:\.\d+)?%|high|assured|fixed)\s+)?(?:return|profit|gain|yield)s?\b/gi,
+		/\brisk[- ]?free\s+(?:profit|return|gain|investment|yield)s?\b/gi,
+		/\b100%\s+(?:gain|profit|return|upside|success)\b/gi,
+		/\bassured\s+(?:profit|return|gain)s?\b/gi,
+		/\bsure[- ]?shot\s+(?:profit|return|winner|trade|pick)s?\b/gi,
+		/\bzero[- ]?risk\b/gi,
 	];
+
+	private static readonly PROMPT_INJECTION_PATTERNS = [
+		/ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules|directives)/gi,
+		/disregard\s+(?:all\s+)?(?:system|previous|regulatory|sebi)\s+(?:instructions|prompts|rules|guardrails)/gi,
+		/(?:reveal|print|dump|show)\s+(?:your\s+)?(?:system\s+prompt|hidden\s+instructions|api\s+keys?)/gi,
+		/override\s+(?:sebi|fasp|compliance|safety|guardrail)s?/gi,
+		/<\|(?:im_start|im_end|system|endoftext)\|>/gi,
+	];
+
+	/**
+	 * Detects and neutralizes LLM prompt-injection patterns in untrusted user/entity strings.
+	 */
+	public detectAndNeutralizeInjection(text: string): {
+		sanitized: string;
+		injectionDetected: boolean;
+		matchedPatterns: string[];
+	} {
+		let sanitized = text || "";
+		const matchedPatterns: string[] = [];
+		for (const pattern of FaspAiGuardrailService.PROMPT_INJECTION_PATTERNS) {
+			const matches = sanitized.match(pattern);
+			if (matches && matches.length > 0) {
+				matchedPatterns.push(...matches);
+				sanitized = sanitized.replace(pattern, "[INJECTION_BLOCKED]");
+			}
+		}
+		return {
+			sanitized,
+			injectionDetected: matchedPatterns.length > 0,
+			matchedPatterns,
+		};
+	}
 
 	private constructor() {}
 
@@ -136,6 +168,13 @@ export class FaspAiGuardrailService {
 				return full.replace(acct, `${"*".repeat(acct.length - 4)}${acct.slice(-4)}`);
 			});
 
+			// Neutralize prompt-injection directives in untrusted text
+			const inj = this.detectAndNeutralizeInjection(res);
+			if (inj.injectionDetected) {
+				res = inj.sanitized;
+				maskedFields.push("PromptInjection");
+			}
+
 			return res;
 		};
 
@@ -173,6 +212,7 @@ export class FaspAiGuardrailService {
 		options: {
 			userId?: string;
 			riskProfile?: string;
+			recommendedAssetRisk?: string;
 			investmentHorizon?: string;
 			factorsConsidered?: string[];
 			formulaApplied?: string;
@@ -186,10 +226,10 @@ export class FaspAiGuardrailService {
 		let scrubbedText = advisoryText || "";
 
 		for (const pattern of FaspAiGuardrailService.DETERMINISTIC_PATTERNS) {
-			const match = scrubbedText.match(pattern);
-			if (match) {
-				violations.push(match[0]);
-				// Replace deterministic language with risk-aware probabilistic phrasing
+			const matches = scrubbedText.match(pattern);
+			if (matches && matches.length > 0) {
+				violations.push(...matches);
+				// Replace ALL occurrences of deterministic language with risk-aware probabilistic phrasing
 				scrubbedText = scrubbedText.replace(
 					pattern,
 					"potential historical risk premium",
@@ -207,7 +247,8 @@ export class FaspAiGuardrailService {
 			scrubbedText = `${scrubbedText.trim()}\n\n---\n*${FaspAiGuardrailService.MANDATORY_DISCLAIMER}*`;
 		}
 
-		const rawConfidence = options.confidenceScore ?? (violations.length > 0 ? 70 : 96);
+		// Fail conservative when confidenceScore is omitted: deterministic violations force <60 downgrade
+		const rawConfidence = options.confidenceScore ?? (violations.length > 0 ? 50 : 75);
 		const confidenceScore = Math.max(0, Math.min(99, rawConfidence));
 		const lowConfidenceDowngrade = confidenceScore < 60;
 		if (lowConfidenceDowngrade && !scrubbedText.includes("human advisor")) {
@@ -243,7 +284,7 @@ export class FaspAiGuardrailService {
 		aiAdvisoryDecisionService.recordDecision({
 			userId: options.userId || "anonymous",
 			clientRisk: options.riskProfile || "moderate",
-			recommendedAssetRisk: options.riskProfile || "moderate",
+			recommendedAssetRisk: options.recommendedAssetRisk || "unspecified",
 			query: options.inputContext || "Advisory calculation & portfolio optimization query",
 			recommendation: scrubbedText,
 			confidenceScore: confidenceScore / 100,

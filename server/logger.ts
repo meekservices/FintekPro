@@ -134,24 +134,27 @@ export function logCopilotEvent(
 // PII Scrubber — production console override
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { getCurrentTraceContext } from "./utils/trace-context";
+
 /**
  * Regex patterns for sensitive Indian financial data.
  * Applied in order — more specific patterns first.
+ * Scoped to avoid corrupting Unix millisecond timestamps or numeric telemetry IDs.
  */
 const PII_PATTERNS: [RegExp, string][] = [
 	// PAN: 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)
 	[/\b[A-Z]{5}[0-9]{4}[A-Z]\b/g, "[PAN-REDACTED]"],
-	// Aadhaar: exactly 12 consecutive digits or 4-4-4 formatted with space/hyphen
-	[/(?<!\d)\d{12}(?!\d)/g, "[AADHAAR-REDACTED]"],
-	[/\b\d{4}[ -]\d{4}[ -]\d{4}\b/g, "[AADHAAR-REDACTED]"],
-	// Indian mobile: optional +91/91/0 prefix, then 10-digit starting 6-9
-	[/(?:\+91|91|0)?[6-9]\d{9}\b/g, "[PHONE-REDACTED]"],
+	// Aadhaar: 4-4-4 formatted (starts with 2-9 per UIDAI spec) or labeled 12-digit Aadhaar
+	[/\b[2-9]\d{3}[ -]\d{4}[ -]\d{4}\b/g, "[AADHAAR-REDACTED]"],
+	[/\b(aadhaar|uidai)(["'\s:=]{1,6})[2-9]\d{11}\b/gi, "$1$2[AADHAAR-REDACTED]"],
+	// Indian mobile: optional +91/91/0 prefix, then 10-digit starting 6-9 (not inside longer numbers)
+	[/(?<!\d)(?:\+91|91|0)?[6-9]\d{9}(?!\d)/g, "[PHONE-REDACTED]"],
 	// Email address
 	[/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, "[EMAIL-REDACTED]"],
 	// IFSC code (4 letters + 0 + 6 alphanumeric)
 	[/\b[A-Z]{4}0[A-Z0-9]{6}\b/g, "[IFSC-REDACTED]"],
-	// Bank account-like numbers: 9-18 consecutive digits
-	[/(?<![.\d])\d{9,18}(?![.\d])/g, "[ACCOUNT-REDACTED]"],
+	// Bank account numbers (9-18 digits only in bank/account context — preserves Unix ms timestamps & IDs)
+	[/\b(account|acct|a\/c|bank)(?:[\s_-]*(?:no\.?|number|#))?(["'\s:=]{1,6})\d{9,18}\b/gi, "$1$2[ACCOUNT-REDACTED]"],
 	// Sensitive auth keys in logs (otp, password, token, secret, authorization)
 	[/("(?:otp|password|loginPin|pin|token|secret|apiKey|accessToken|refreshToken)"\s*:\s*")[^"]*(")/gi, "$1[SECRET-REDACTED]$2"],
 	[/\b(otp|password|pin|token|secret)\s*=\s*[^\s,;]+/gi, "$1=[SECRET-REDACTED]"],
@@ -226,8 +229,11 @@ interface LogContext {
 
 interface LogEntry {
 	timestamp: string;
+	severity: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 	level: LogLevel;
 	message: string;
+	trace_id?: string;
+	span_id?: string;
 	context?: LogContext;
 	error?: {
 		message: string;
@@ -235,6 +241,14 @@ interface LogEntry {
 		name?: string;
 	};
 }
+
+const GCP_SEVERITY_MAP: Record<LogLevel, LogEntry["severity"]> = {
+	debug: "DEBUG",
+	info: "INFO",
+	warn: "WARNING",
+	error: "ERROR",
+	fatal: "CRITICAL",
+};
 
 const LOG_LEVELS: Record<LogLevel, number> = {
 	debug: 0,
@@ -297,10 +311,13 @@ class Logger {
 	): void {
 		if (!this.shouldLog(level)) return;
 
+		const traceCtx = getCurrentTraceContext();
 		const entry: LogEntry = {
 			timestamp: new Date().toISOString(),
+			severity: GCP_SEVERITY_MAP[level],
 			level,
 			message,
+			...(traceCtx ? { trace_id: traceCtx.traceId, span_id: traceCtx.spanId } : {}),
 			context,
 		};
 

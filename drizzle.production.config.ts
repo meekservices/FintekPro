@@ -37,7 +37,7 @@ export default defineConfig({
   dialect: "postgresql",
   dbCredentials: {
     url: dbUrl,
-    ssl: { rejectUnauthorized: false }, // Force SSL mode matching PRODUCTION_DATABASE_URL
+    ssl: { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false" },
   },
   schemaFilter: ["drizzle_kit_managed"],
 });

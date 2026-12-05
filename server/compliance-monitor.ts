@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Request, Response, NextFunction } from "express";
 import { db } from "./db";
 import { immutableAuditLogs } from "@shared/schema";
@@ -64,7 +65,7 @@ class ComplianceMonitor {
 	async logEvent(
 		event: Omit<ComplianceEvent, "id" | "timestamp">,
 	): Promise<string> {
-		const eventId = `evt_${Date.now()}_${require('crypto').randomBytes(4).toString('hex')}`;
+		const eventId = `evt_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
 		const complianceEvent: ComplianceEvent = {
 			id: eventId,
@@ -75,16 +76,6 @@ class ComplianceMonitor {
 		// Keep in memory for quick reports, but prioritize database
 		this.events.push(complianceEvent);
 
-		// Calculate checksum for immutability
-		if (!this.lastChecksum) {
-			const lastEntry = await db
-				.select({ checksum: immutableAuditLogs.checksum })
-				.from(immutableAuditLogs)
-				.orderBy(desc(immutableAuditLogs.timestamp))
-				.limit(1);
-			this.lastChecksum = lastEntry[0]?.checksum || "0".repeat(64);
-		}
-
 		const eventContent = JSON.stringify({
 			eventType: complianceEvent.eventType,
 			action: complianceEvent.action,
@@ -93,22 +84,34 @@ class ComplianceMonitor {
 			details: complianceEvent.details,
 		});
 
-		const currentChecksum = crypto
-			.createHash("sha256")
-			.update(eventContent + this.lastChecksum)
-			.digest("hex");
-
 		try {
-			await db.insert(immutableAuditLogs).values({
-				eventType: complianceEvent.eventType,
-				action: complianceEvent.action,
-				userId: complianceEvent.userId,
-				metadata: complianceEvent.details || {},
-				checksum: currentChecksum,
-				previousChecksum: this.lastChecksum,
-				entityType: complianceEvent.resource,
+			// Serialize SHA-256 chain computation across all multi-pod instances via DB advisory lock
+			await db.transaction(async (tx) => {
+				await tx.execute(
+					sql`SELECT pg_advisory_xact_lock(hashtext('immutable_audit_logs_chain'))`,
+				);
+				const lastEntry = await tx
+					.select({ checksum: immutableAuditLogs.checksum })
+					.from(immutableAuditLogs)
+					.orderBy(desc(immutableAuditLogs.timestamp), desc(immutableAuditLogs.id))
+					.limit(1);
+				const prevChecksum = lastEntry[0]?.checksum || "0".repeat(64);
+				const currentChecksum = crypto
+					.createHash("sha256")
+					.update(eventContent + prevChecksum)
+					.digest("hex");
+
+				await tx.insert(immutableAuditLogs).values({
+					eventType: complianceEvent.eventType,
+					action: complianceEvent.action,
+					userId: complianceEvent.userId,
+					metadata: complianceEvent.details || {},
+					checksum: currentChecksum,
+					previousChecksum: prevChecksum,
+					entityType: complianceEvent.resource,
+				});
+				this.lastChecksum = currentChecksum;
 			});
-			this.lastChecksum = currentChecksum;
 		} catch (error) {
 			console.error("[COMPLIANCE] Failed to persist audit log:", error);
 		}
@@ -260,7 +263,7 @@ class ComplianceMonitor {
 	}
 
 	private createAlert(alert: Omit<SecurityAlert, "id" | "timestamp">): string {
-		const alertId = `alert_${Date.now()}_${require('crypto').randomBytes(4).toString('hex')}`;
+		const alertId = `alert_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
 		const securityAlert: SecurityAlert = {
 			id: alertId,

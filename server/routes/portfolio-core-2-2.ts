@@ -244,24 +244,20 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 									(holding.symbol?.includes(".BO") || exchange === "UNKNOWN")
 								) {
 									try {
-										// BSE API simulation with realistic data
+										// Deterministic fallback (GCR v1.0): never inject Math.random() price noise
 										const basePrice = Number.parseFloat(
 											holding.avgPrice || "0",
 										);
-										const isProd = isProductionEnvironment();
-										const bsePrice = isProd
-											? basePrice
-											: basePrice * (1 + (Math.random() - 0.5) * 0.05);
+										const bsePrice = basePrice;
 										currentPrice = bsePrice;
 										marketData = {
 											symbol: holding.symbol || "",
 											lastPrice: bsePrice,
-											change: bsePrice - basePrice,
-											pChange:
-												((bsePrice - basePrice) / (basePrice || 1)) * 100,
-											isStale: isProd,
+											change: 0,
+											pChange: 0,
+											isStale: true,
 										};
-										exchange = isProd ? "BSE (STALE)" : "BSE";
+										exchange = "BSE (STALE)";
 									} catch (error: unknown) {
           // eslint-disable-next-line no-console
 										console.log(`BSE data unavailable for ${holding.symbol}`);
@@ -278,20 +274,16 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 										const basePrice = Number.parseFloat(
 											holding.avgPrice || "0",
 										);
-										const isProd = isProductionEnvironment();
-										const mcxPrice = isProd
-											? basePrice
-											: basePrice * (1 + (Math.random() - 0.5) * 0.08);
+										const mcxPrice = basePrice;
 										currentPrice = mcxPrice;
 										marketData = {
 											symbol: holding.symbol || "",
 											lastPrice: mcxPrice,
-											change: mcxPrice - basePrice,
-											pChange:
-												((mcxPrice - basePrice) / (basePrice || 1)) * 100,
-											isStale: isProd,
+											change: 0,
+											pChange: 0,
+											isStale: true,
 										};
-										exchange = isProd ? "MCX (STALE)" : "MCX";
+										exchange = "MCX (STALE)";
 									}
 								} catch (error: unknown) {
 									// Try NCDEX for agricultural commodities
@@ -299,17 +291,16 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 										const basePrice = Number.parseFloat(
 											holding.avgPrice || "0",
 										);
-										const ncdexPrice =
-											basePrice * (1 + (Math.random() - 0.5) * 0.08);
+										const ncdexPrice = basePrice;
 										currentPrice = ncdexPrice;
 										marketData = {
 											symbol: holding.symbol || "",
 											lastPrice: ncdexPrice,
-											change: ncdexPrice - basePrice,
-											pChange:
-												((ncdexPrice - basePrice) / (basePrice || 1)) * 100,
+											change: 0,
+											pChange: 0,
+											isStale: true,
 										};
-										exchange = "NCDEX";
+										exchange = "NCDEX (STALE)";
 									} catch (error: unknown) {
           // eslint-disable-next-line no-console
 										console.log(
@@ -324,19 +315,16 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 								// Try MSEI for currencies
 								try {
 									const basePrice = Number.parseFloat(holding.avgPrice || "0");
-									const isProd = isProductionEnvironment();
-									const mseiPrice = isProd
-										? basePrice
-										: basePrice * (1 + (Math.random() - 0.5) * 0.02);
+									const mseiPrice = basePrice;
 									currentPrice = mseiPrice;
 									marketData = {
 										symbol: holding.symbol || "",
 										lastPrice: mseiPrice,
-										change: mseiPrice - basePrice,
-										pChange: ((mseiPrice - basePrice) / (basePrice || 1)) * 100,
-										isStale: isProd,
+										change: 0,
+										pChange: 0,
+										isStale: true,
 									};
-									exchange = isProd ? "MSEI (STALE)" : "MSEI";
+									exchange = "MSEI (STALE)";
 								} catch (error: unknown) {
          // eslint-disable-next-line no-console
 									console.log(
@@ -345,22 +333,18 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 								}
 							}
 
-							// If no market data found, simulate realistic price movement
+							// Deterministic stale fallback when no live market data is available
 							if (!marketData) {
-								const isProd = isProductionEnvironment();
-								const priceVariation = isProd
-									? 0
-									: (Math.random() - 0.5) * 0.04; // ±4% variation only in non-prod
 								const basePrice = Number.parseFloat(holding.avgPrice || "0");
-								currentPrice = basePrice * (1 + priceVariation);
+								currentPrice = basePrice;
 								marketData = {
 									symbol: holding.symbol || "",
 									lastPrice: currentPrice,
-									change: currentPrice - basePrice,
-									pChange: priceVariation * 100,
-									isStale: isProd,
+									change: 0,
+									pChange: 0,
+									isStale: true,
 								};
-								exchange = isProd ? "STALE" : "SIMULATED";
+								exchange = "STALE";
 							}
 						} catch (error: unknown) {
        // eslint-disable-next-line no-console
@@ -368,19 +352,16 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 								`Error fetching market data for ${holding.symbol}:`,
 								error,
 							);
-							// Use fallback simulation
-							const isProd = isProductionEnvironment();
-							const priceVariation = isProd ? 0 : (Math.random() - 0.5) * 0.04;
 							const basePrice = Number.parseFloat(holding.avgPrice || "0");
-							currentPrice = basePrice * (1 + priceVariation);
+							currentPrice = basePrice;
 							marketData = {
 								symbol: holding.symbol || "",
 								lastPrice: currentPrice,
-								change: currentPrice - basePrice,
-								pChange: priceVariation * 100,
-								isStale: isProd,
+								change: 0,
+								pChange: 0,
+								isStale: true,
 							};
-							exchange = isProd ? "ERROR_STALE" : "SIMULATED";
+							exchange = "ERROR_STALE";
 						}
 
 						// Calculate performance metrics
@@ -447,15 +428,10 @@ export function registerPortfolioCorPart2Part2Routes(app: Express): void {
 					const avgPrice = Number.parseFloat(holding.avgPrice || "0");
 					const investedValue = quantity * avgPrice;
 
-					// Disable random variations in production
-					const isProd = isProductionEnvironment();
-					const currentPrice = isProd
-						? avgPrice
-						: avgPrice * (1 + (Math.random() - 0.5) * 0.06); // ±6% variation only in dev
+					// Deterministic fallback (GCR v1.0): same input -> same output ALWAYS
+					const currentPrice = avgPrice;
 					const currentValue = quantity * currentPrice;
-					const dayChangeValue = isProd
-						? 0
-						: currentValue * (Math.random() - 0.5) * 0.02; // ±2% day change only in dev
+					const dayChangeValue = 0;
 
 					totalInvestedValue += investedValue;
 					totalCurrentValue += currentValue;

@@ -7,6 +7,10 @@ on:
     paths:
       - 'services/python/**'
 
+concurrency:
+  group: deploy-python-service
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: fintekpro
   REGION: asia-south1
@@ -71,7 +75,7 @@ jobs:
             --cpu-boost
             --min-instances=0
             --max-instances=3
-            --allow-unauthenticated
+            --no-allow-unauthenticated
             --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db
 
       - name: Show Output URL

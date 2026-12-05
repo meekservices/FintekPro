@@ -71,6 +71,23 @@ export interface RetryOptions {
  * );
  * ```
  */
+export class RetryExhaustedError extends Error implements GcrError {
+  public readonly error_code = "MAX_RETRIES_EXHAUSTED";
+  public readonly retryable = false;
+  public readonly attempts: number;
+  public readonly context: string;
+
+  constructor(message: string, attempts: number, context: string, cause?: unknown) {
+    super(message);
+    this.name = "RetryExhaustedError";
+    this.attempts = attempts;
+    this.context = context;
+    if (cause !== undefined) {
+      (this as any).cause = cause;
+    }
+  }
+}
+
 export async function retryWithBackoff<T>(
   fn: () => Promise<T>,
   options: RetryOptions = {},
@@ -82,19 +99,20 @@ export async function retryWithBackoff<T>(
     isRetryable = () => true,
   } = options;
 
+  const startTs = Date.now();
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+    const attemptStart = Date.now();
     try {
       const result = await fn();
       if (attempt > 1) {
-        // Log successful recovery after retries
         logger.info(`[RetryBackoff] Recovered after ${attempt - 1} retry(s)`, {
           event: "RETRY_RECOVERED",
           user_id: "system",
           context,
           attempts: attempt,
-          latency_ms: 0,
+          latency_ms: Date.now() - startTs,
           status: "success",
         });
       }
@@ -113,34 +131,31 @@ export async function retryWithBackoff<T>(
         error_code: canRetry ? "TRANSIENT_ERROR" : "NON_RETRYABLE_ERROR",
         error_message: errMsg,
         retryable: canRetry && attempt <= maxRetries,
-        latency_ms: 0,
+        latency_ms: Date.now() - attemptStart,
         status: "error",
       });
 
       // Non-retryable error or exhausted retries — stop immediately
       if (!canRetry || attempt > maxRetries) break;
 
-      // Exponential backoff with ±15% jitter (deterministic-ish per GCR)
-      // delay = baseDelayMs * 2^(attempt-1) * jitter
-      // jitter factor: 0.85–1.15 using attempt-based pseudo-random (not Math.random())
-      const jitterFactor = 1 + ((attempt * 17) % 31 - 15) / 100; // ranges 0.85–1.15
+      // Exponential backoff with randomized ±15% decorrelated jitter to prevent multi-pod thundering herds
+      const jitterFactor = 0.85 + Math.random() * 0.3;
       const delay = Math.round(baseDelayMs * Math.pow(2, attempt - 1) * jitterFactor);
 
       await sleep(delay);
     }
   }
 
-  // Final failure — build GCR error contract
-  const gcrError: GcrError = {
-    error_code: "MAX_RETRIES_EXHAUSTED",
-    message:
-      lastError instanceof Error
-        ? lastError.message
-        : `Operation failed after ${maxRetries} retries in context: ${context}`,
-    retryable: false,
-    attempts: maxRetries + 1,
+  const message =
+    lastError instanceof Error
+      ? lastError.message
+      : `Operation failed after ${maxRetries} retries in context: ${context}`;
+  const gcrError = new RetryExhaustedError(
+    message,
+    maxRetries + 1,
     context,
-  };
+    lastError,
+  );
 
   logger.error(`[RetryBackoff] All retries exhausted`, {
     event: "RETRY_EXHAUSTED",
@@ -148,7 +163,7 @@ export async function retryWithBackoff<T>(
     context,
     attempts: maxRetries + 1,
     error_code: gcrError.error_code,
-    latency_ms: 0,
+    latency_ms: Date.now() - startTs,
     status: "error",
   });
 

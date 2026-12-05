@@ -1,4 +1,6 @@
+/* eslint-disable no-console */
 import { Express } from "express";
+import { randomInt } from "crypto";
 import { db } from "../db";
 import { requireAdmin } from "../middleware/roleMiddleware";
 import {
@@ -464,7 +466,7 @@ export function registerBondTradingOrderPart4Part1Routes(app: Express): void {
 					});
 				}
 
-				const testOTP = Math.floor(100000 + Math.random() * 900000).toString();
+				const testOTP = randomInt(100000, 1000000).toString();
 				console.log(`🧪 Testing Twilio SMS to ${mobile.substring(0, 4)}****`);
 
 				const result = await smsService.sendOTP(mobile, testOTP);
@@ -601,8 +603,7 @@ export function registerBondTradingOrderPart4Part1Routes(app: Express): void {
 					});
 				}
 
-				const testOTP =
-					otp || Math.floor(100000 + Math.random() * 900000).toString();
+				const testOTP = otp || randomInt(100000, 1000000).toString();
 				console.log(
 					"🧪 Testing Twilio Voice OTP to " + mobile.substring(0, 4) + "****",
 				);

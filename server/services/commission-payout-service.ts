@@ -8,6 +8,7 @@ import {
 	partnerAuditLogs,
 } from "@shared/schema";
 import { eq, and, sql, desc } from "drizzle-orm";
+import Decimal from "decimal.js";
 
 const PLATFORM_ACCOUNT = "PLATFORM_ACCOUNT";
 const OPERATIONAL_ACCOUNT = "OPERATIONAL_ACCOUNT";
@@ -52,23 +53,21 @@ export class CommissionPayoutService {
 			};
 		}
 
-		const agentPct = Number.parseFloat(config.agentPct?.toString() || "0");
-		const platformPct = Number.parseFloat(
-			config.platformPct?.toString() || "0",
-		);
+		const agentPctDec = new Decimal(config.agentPct?.toString() || "0");
+		const platformPctDec = new Decimal(config.platformPct?.toString() || "0");
 
-		if (agentPct + platformPct >= 100) {
+		if (agentPctDec.plus(platformPctDec).gte(100)) {
 			return {
 				success: false,
 				error: "agent_pct + platform_pct must be < 100",
 			};
 		}
 
-		const total = data.grossCommission;
-		const uplineIncentivePct = Number.parseFloat(
+		const totalDec = new Decimal(data.grossCommission || 0);
+		const uplineIncentivePctDec = new Decimal(
 			config.uplineIncentivePct?.toString() || "0",
 		);
-		const minResidualThreshold = Number.parseFloat(
+		const minResidualThresholdDec = new Decimal(
 			config.minResidualThreshold?.toString() || "0",
 		);
 
@@ -106,7 +105,10 @@ export class CommissionPayoutService {
 
 				const ledgerEntries: any[] = [];
 
-				const agentAmount = this.round2(total * (agentPct / 100));
+				const agentAmountDec = totalDec
+					.mul(agentPctDec)
+					.div(100)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 				const [agentEntry] = await tx
 					.insert(progressiveCommissionLedger)
 					.values({
@@ -114,12 +116,15 @@ export class CommissionPayoutService {
 						partnerId: data.sellerPartnerId,
 						role: "AGENT",
 						levelOffset: 0,
-						amount: agentAmount.toFixed(2),
+						amount: agentAmountDec.toFixed(2),
 					})
 					.returning();
 				ledgerEntries.push(agentEntry);
 
-				const platformAmount = this.round2(total * (platformPct / 100));
+				const platformAmountDec = totalDec
+					.mul(platformPctDec)
+					.div(100)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 				const [platformEntry] = await tx
 					.insert(progressiveCommissionLedger)
 					.values({
@@ -127,18 +132,24 @@ export class CommissionPayoutService {
 						partnerId: PLATFORM_ACCOUNT,
 						role: "PLATFORM",
 						levelOffset: null,
-						amount: platformAmount.toFixed(2),
+						amount: platformAmountDec.toFixed(2),
 					})
 					.returning();
 				ledgerEntries.push(platformEntry);
 
-				let remaining = this.round2(total - agentAmount - platformAmount);
+				let remainingDec = totalDec
+					.minus(agentAmountDec)
+					.minus(platformAmountDec)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 
 				let level = 1;
 				const visitedIds = new Set<string>();
 
 				for (const upline of partnerChain) {
-					if (remaining < minResidualThreshold || level > MAX_UPLINE_LEVELS)
+					if (
+						remainingDec.lt(minResidualThresholdDec) ||
+						level > MAX_UPLINE_LEVELS
+					)
 						break;
 
 					if (visitedIds.has(upline.id)) {
@@ -159,8 +170,11 @@ export class CommissionPayoutService {
 						continue;
 					}
 
-					const incentive = this.round2(remaining * (uplineIncentivePct / 100));
-					if (incentive <= 0) break;
+					const incentiveDec = remainingDec
+						.mul(uplineIncentivePctDec)
+						.div(100)
+						.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+					if (incentiveDec.lte(0)) break;
 
 					const [uplineEntry] = await tx
 						.insert(progressiveCommissionLedger)
@@ -169,18 +183,24 @@ export class CommissionPayoutService {
 							partnerId: upline.id,
 							role: "UPLINE",
 							levelOffset: level,
-							amount: incentive.toFixed(2),
+							amount: incentiveDec.toFixed(2),
 						})
 						.returning();
 					ledgerEntries.push(uplineEntry);
 
-					await this.creditWalletTx(tx, upline.id, incentive);
+					await this.creditWalletTx(tx, upline.id, incentiveDec.toNumber());
 
-					remaining = this.round2(remaining - incentive);
+					remainingDec = remainingDec
+						.minus(incentiveDec)
+						.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
 					level++;
 				}
 
-				if (remaining > 0) {
+				const agentAmount = agentAmountDec.toNumber();
+				const platformAmount = platformAmountDec.toNumber();
+				const remaining = remainingDec.toNumber();
+
+				if (remainingDec.gt(0)) {
 					const [opsEntry] = await tx
 						.insert(progressiveCommissionLedger)
 						.values({
@@ -212,7 +232,7 @@ export class CommissionPayoutService {
 					entityType: "commission",
 					entityId: data.transactionId,
 					metadata: {
-						grossCommission: total,
+						grossCommission: totalDec.toNumber(),
 						productType: data.productType,
 						sellerPartnerId: data.sellerPartnerId,
 						entriesCount: ledgerEntries.length,
@@ -256,31 +276,29 @@ export class CommissionPayoutService {
 		partnerId: string,
 		amount: number,
 	): Promise<void> {
-		const existing = await tx
-			.select()
-			.from(partnerWallets)
-			.where(eq(partnerWallets.partnerId, partnerId))
-			.limit(1);
-
-		if (existing.length === 0) {
-			await tx.insert(partnerWallets).values({
+		const amountStr = new Decimal(amount)
+			.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+			.toFixed(2);
+		const now = new Date();
+		// Atomic upsert eliminates concurrent first-credit duplicate-wallet race
+		await tx
+			.insert(partnerWallets)
+			.values({
 				partnerId,
-				balance: amount.toFixed(2),
-				totalCredited: amount.toFixed(2),
+				balance: amountStr,
+				totalCredited: amountStr,
 				totalDebited: "0.00",
-				lastTransactionAt: new Date(),
+				lastTransactionAt: now,
+			})
+			.onConflictDoUpdate({
+				target: partnerWallets.partnerId,
+				set: {
+					balance: sql`${partnerWallets.balance} + ${amountStr}::decimal`,
+					totalCredited: sql`${partnerWallets.totalCredited} + ${amountStr}::decimal`,
+					lastTransactionAt: now,
+					updatedAt: now,
+				},
 			});
-		} else {
-			await tx
-				.update(partnerWallets)
-				.set({
-					balance: sql`${partnerWallets.balance} + ${amount.toFixed(2)}::decimal`,
-					totalCredited: sql`${partnerWallets.totalCredited} + ${amount.toFixed(2)}::decimal`,
-					lastTransactionAt: new Date(),
-					updatedAt: new Date(),
-				})
-				.where(eq(partnerWallets.partnerId, partnerId));
-		}
 	}
 
 	private validateAntiMLM(transactionType: string): {
@@ -304,7 +322,7 @@ export class CommissionPayoutService {
 	}
 
 	private round2(n: number): number {
-		return Math.round(n * 100) / 100;
+		return new Decimal(n).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 	}
 
 	async createConfig(data: {

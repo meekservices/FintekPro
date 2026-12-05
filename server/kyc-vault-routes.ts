@@ -13,6 +13,49 @@ import { db } from "./db";
 import { kycVault, kycReuseTokens, kycAuditLogs } from "../shared/schema";
 import { eq } from "drizzle-orm";
 import expressRateLimit from "express-rate-limit";
+import { requireAuth } from "./middleware/roleMiddleware";
+
+const KYC_PRIVILEGED_ROLES = new Set([
+	"admin",
+	"superadmin",
+	"super_admin",
+	"compliance_officer",
+]);
+
+function isKycPrivileged(req: Request): boolean {
+	const roles: string[] = (req.user as any)?.roles || [];
+	return roles.some((r) => KYC_PRIVILEGED_ROLES.has(r));
+}
+
+function canAccessKycUser(req: Request, targetUserId: string): boolean {
+	const callerId = (req.user as any)?.id;
+	if (!callerId) return false;
+	return String(callerId) === String(targetUserId) || isKycPrivileged(req);
+}
+
+// Explicit field allowlist for PATCH /api/kyc-vault/profile/:userId (prevents mass assignment)
+const USER_ALLOWED_VAULT_FIELDS = new Set([
+	"dematAccountLinked",
+	"segmentActivations",
+	"pepStatus",
+	"usPersonStatus",
+	"fatcaCrsClassification",
+	"photoDocumentRef",
+	"signatureDocumentRef",
+	"govtIdDocumentRef",
+	"addressProofDocumentRef",
+	"w8BenOrW9DocumentRef",
+]);
+
+const ADMIN_ALLOWED_VAULT_FIELDS = new Set([
+	...USER_ALLOWED_VAULT_FIELDS,
+	"kycStatus",
+	"ckycStatus",
+	"isReusable",
+	"isExpired",
+	"ipvStatus",
+	"verificationMethod",
+]);
 
 // Rate limiting for KYC endpoints (security requirement)
 const kycRateLimiter = expressRateLimit({
@@ -36,6 +79,7 @@ export function registerKYCVaultRoutes(app: Express) {
 	 */
 	app.post(
 		"/api/kyc-vault/initiate",
+		requireAuth,
 		kycRateLimiter,
 		async (req: Request, res: Response) => {
 			try {
@@ -77,6 +121,7 @@ export function registerKYCVaultRoutes(app: Express) {
 	 */
 	app.post(
 		"/api/kyc-vault/verify-otp",
+		requireAuth,
 		kycRateLimiter,
 		async (req: Request, res: Response) => {
 			try {
@@ -462,10 +507,17 @@ export function registerKYCVaultRoutes(app: Express) {
 	 * Returns field presence, verification status, and freshness info.
 	 * Does NOT return raw PII values — use the orchestrator for that.
 	 */
-	app.get("/api/kyc-vault/profile/:userId", kycRateLimiter, async (req: Request, res: Response) => {
+	app.get("/api/kyc-vault/profile/:userId", requireAuth, kycRateLimiter, async (req: Request, res: Response) => {
 		const startTs = Date.now();
 		const { userId } = req.params;
 		if (!userId) return res.status(400).json({ success: false, error: { error_code: "MISSING_USER_ID", message: "userId is required", retryable: false } });
+		if (!canAccessKycUser(req, userId)) {
+			return res.status(403).json({
+				success: false,
+				error: { error_code: "FORBIDDEN", message: "Access denied to KYC vault profile", retryable: false },
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		}
 
 		try {
 			const rows = await db.select().from(kycVault).where(eq(kycVault.userId, userId)).limit(1);
@@ -547,15 +599,56 @@ export function registerKYCVaultRoutes(app: Express) {
 	 *
 	 * Body: { fields: Record<string, unknown>, source, verificationMethod }
 	 */
-	app.patch("/api/kyc-vault/profile/:userId", kycRateLimiter, async (req: Request, res: Response) => {
+	app.patch("/api/kyc-vault/profile/:userId", requireAuth, kycRateLimiter, async (req: Request, res: Response) => {
 		const startTs = Date.now();
 		const { userId } = req.params;
 		const { fields, source, verificationMethod } = req.body;
 
-		if (!userId || !fields || typeof fields !== "object") {
+		if (!userId || !fields || typeof fields !== "object" || Array.isArray(fields)) {
 			return res.status(400).json({
 				success: false,
 				error: { error_code: "INVALID_BODY", message: "fields object and userId are required", retryable: false },
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		}
+
+		if (!canAccessKycUser(req, userId)) {
+			return res.status(403).json({
+				success: false,
+				error: { error_code: "FORBIDDEN", message: "Access denied to update KYC vault profile", retryable: false },
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		}
+
+		const allowedFieldSet = isKycPrivileged(req)
+			? ADMIN_ALLOWED_VAULT_FIELDS
+			: USER_ALLOWED_VAULT_FIELDS;
+		const sanitizedFields: Record<string, unknown> = {};
+		const rejectedFields: string[] = [];
+		for (const [k, v] of Object.entries(fields)) {
+			if (allowedFieldSet.has(k)) {
+				sanitizedFields[k] = v;
+			} else {
+				rejectedFields.push(k);
+			}
+		}
+
+		if (rejectedFields.length > 0) {
+			return res.status(403).json({
+				success: false,
+				error: {
+					error_code: "DISALLOWED_VAULT_FIELDS",
+					message: `Unauthorized or immutable fields cannot be modified: ${rejectedFields.join(", ")}`,
+					retryable: false,
+				},
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		}
+
+		if (Object.keys(sanitizedFields).length === 0) {
+			return res.status(400).json({
+				success: false,
+				error: { error_code: "NO_VALID_FIELDS", message: "No updatable fields provided", retryable: false },
 				meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			});
 		}
@@ -575,7 +668,7 @@ export function registerKYCVaultRoutes(app: Express) {
 			// Build provenance update — stamp each written field
 			const now = new Date().toISOString();
 			const provenanceUpdate: Record<string, unknown> = { ...currentProvenance };
-			for (const fieldName of Object.keys(fields)) {
+			for (const fieldName of Object.keys(sanitizedFields)) {
 				provenanceUpdate[fieldName] = {
 					source,
 					verified_at: now,
@@ -584,12 +677,10 @@ export function registerKYCVaultRoutes(app: Express) {
 				};
 			}
 
-			// Only update rows, encryption of PII happens in the application layer
-			// (this endpoint is for non-encrypted metadata fields; PII goes through kyc-vault-decryption-service)
 			await db
 				.update(kycVault)
 				.set({
-					...fields,  // caller is responsible for pre-encrypting PII fields
+					...sanitizedFields,
 					provenanceMetadata: provenanceUpdate,
 					updatedAt: new Date(),
 				})
@@ -598,10 +689,10 @@ export function registerKYCVaultRoutes(app: Express) {
 			// Write audit log
 			await db.insert(kycAuditLogs).values({
 				userId,
-				accessedBy: "system",
+				accessedBy: String((req.user as any)?.id || "unknown"),
 				accessType: "field_level_upsert",
 				purpose: `Vault field upsert — source: ${source}`,
-				dataFieldsAccessed: Object.keys(fields),
+				dataFieldsAccessed: Object.keys(sanitizedFields),
 				accessStatus: "success",
 				ipAddress: req.ip,
 				regulatoryPurpose: "kyc_data_update",
@@ -609,7 +700,7 @@ export function registerKYCVaultRoutes(app: Express) {
 
 			return res.json({
 				success: true,
-				data: { updated: Object.keys(fields), provenanceUpdated: Object.keys(fields).length },
+				data: { updated: Object.keys(sanitizedFields), provenanceUpdated: Object.keys(sanitizedFields).length },
 				meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			});
 		} catch (error: any) {
@@ -631,13 +722,21 @@ export function registerKYCVaultRoutes(app: Express) {
 	 *
 	 * Body: { userId, brokerId, fieldNames, purpose }
 	 */
-	app.post("/api/kyc-vault/consent", kycRateLimiter, async (req: Request, res: Response) => {
+	app.post("/api/kyc-vault/consent", requireAuth, kycRateLimiter, async (req: Request, res: Response) => {
 		const { userId, brokerId, fieldNames, purpose } = req.body;
 
 		if (!userId || !brokerId || !Array.isArray(fieldNames) || !purpose) {
 			return res.status(400).json({
 				success: false,
 				error: { error_code: "INVALID_BODY", message: "userId, brokerId, fieldNames[], and purpose are required", retryable: false },
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		}
+
+		if (!canAccessKycUser(req, userId)) {
+			return res.status(403).json({
+				success: false,
+				error: { error_code: "FORBIDDEN", message: "Cannot record consent on behalf of another user", retryable: false },
 				meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			});
 		}
@@ -674,9 +773,16 @@ export function registerKYCVaultRoutes(app: Express) {
 	 *
 	 * Response: { documents: [{ type, ref, uploadedAt, presignedUrl, expiresAt }] }
 	 */
-	app.get("/api/kyc-vault/documents/:userId", kycRateLimiter, async (req: Request, res: Response) => {
+	app.get("/api/kyc-vault/documents/:userId", requireAuth, kycRateLimiter, async (req: Request, res: Response) => {
 		const { userId } = req.params;
 		if (!userId) return res.status(400).json({ success: false, error: { error_code: "MISSING_USER_ID", message: "userId required", retryable: false } });
+		if (!canAccessKycUser(req, userId)) {
+			return res.status(403).json({
+				success: false,
+				error: { error_code: "FORBIDDEN", message: "Access denied to KYC vault documents", retryable: false },
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		}
 
 		try {
 			const rows = await db.select({

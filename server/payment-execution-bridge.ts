@@ -69,10 +69,12 @@ class PaymentExecutionBridge {
 				throw new Error(`Order ${orderId} not found`);
 			}
 
-			// 2. Enhanced idempotency check: Don't process if already completed
+			// 2. Enhanced idempotency check: skip already-executed orders, but allow retry if payment succeeded and execution failed previously
 			if (
-				order.paymentStatus === "completed" ||
-				["executed", "settled", "completed"].includes(order.status)
+				["executed", "settled", "completed"].includes(order.status) ||
+				(order.paymentStatus === "completed" &&
+					order.status !== "payment_completed_execution_pending" &&
+					order.status !== "initiated")
 			) {
 				console.log(
 					`[PaymentBridge] Order ${orderId} already processed (paymentStatus: ${order.paymentStatus}, status: ${order.status}), skipping`,
@@ -92,31 +94,33 @@ class PaymentExecutionBridge {
 				const paymentStage = orderMetadata.paymentStage;
 				const isBalancePayment = paymentStage === "balance_pending";
 
-				// CRITICAL: Payment reconciliation - verify amount matches expected payment
-				let expectedAmount = Number(order.amount);
+				// CRITICAL: Decimal-exact payment reconciliation (no IEEE 754 drift)
+				const receivedAmountDec = new Decimal(amount);
+				let expectedAmountDec = new Decimal(order.amount || 0);
 				let paymentType = "full";
 
 				if (isBalancePayment) {
-					// For balance payments, verify against balance amount
-					expectedAmount = Number(orderMetadata.balanceAmount || 0);
+					expectedAmountDec = new Decimal(orderMetadata.balanceAmount || 0);
 					paymentType = "balance";
 					console.log(
-						`[PaymentBridge] Processing BALANCE payment for order ${orderId}, expected: ₹${expectedAmount.toLocaleString()}, received: ₹${amount.toLocaleString()}`,
+						`[PaymentBridge] Processing BALANCE payment for order ${orderId}, expected: ₹${expectedAmountDec.toFixed(2)}, received: ₹${receivedAmountDec.toFixed(2)}`,
 					);
 				} else if (orderMetadata.isPartialPayment) {
-					// For initial partial payments, verify against initial payment amount
-					expectedAmount = Number(
+					expectedAmountDec = new Decimal(
 						orderMetadata.initialPaymentAmount ||
 							orderMetadata.paidAmount ||
-							order.amount,
+							order.amount ||
+							0,
 					);
 					paymentType = "initial";
 					console.log(
-						`[PaymentBridge] Processing INITIAL partial payment for order ${orderId}, expected: ₹${expectedAmount.toLocaleString()}, received: ₹${amount.toLocaleString()}`,
+						`[PaymentBridge] Processing INITIAL partial payment for order ${orderId}, expected: ₹${expectedAmountDec.toFixed(2)}, received: ₹${receivedAmountDec.toFixed(2)}`,
 					);
 				}
 
-				if (new Decimal(expectedAmount).minus(amount).abs().gt("0.01")) {
+				const expectedAmount = expectedAmountDec.toNumber();
+
+				if (expectedAmountDec.minus(receivedAmountDec).abs().gt("0.01")) {
 					// Decimal-exact 1 paisa tolerance check
 					console.error(
 						`[PaymentBridge] SECURITY ALERT: ${paymentType} payment amount mismatch for order ${orderId}. Expected: ${expectedAmount}, Received: ${amount}, Gateway: ${paymentGateway}, TxnID: ${transactionId}`,
@@ -177,83 +181,119 @@ class PaymentExecutionBridge {
 					gatewayResponse,
 				};
 
-				let totalPaidAmount = amount; // Default to current payment amount
+				let totalPaidAmountDec = receivedAmountDec;
 
 				if (isBalancePayment) {
-					// For balance payments, update metadata with balance payment details
-					updatedMetadata.balancePaymentAmount = amount;
+					updatedMetadata.balancePaymentAmount = receivedAmountDec.toNumber();
 					updatedMetadata.balancePaymentDate = new Date().toISOString();
 					updatedMetadata.balancePaymentGateway = paymentGateway;
 					updatedMetadata.balancePaymentTransactionId = transactionId;
 					updatedMetadata.paymentStage = "fully_paid";
-					// Calculate total paid amount: initial payment + balance payment
-					const initialPaid =
-						orderMetadata.initialPaymentAmount || orderMetadata.paidAmount || 0;
-					totalPaidAmount = initialPaid + amount;
-					updatedMetadata.totalPaidAmount = totalPaidAmount;
+					const initialPaidDec = new Decimal(
+						orderMetadata.initialPaymentAmount || orderMetadata.paidAmount || 0,
+					);
+					totalPaidAmountDec = initialPaidDec
+						.plus(receivedAmountDec)
+						.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+					updatedMetadata.totalPaidAmount = totalPaidAmountDec.toNumber();
 					console.log(
-						`[PaymentBridge] Balance payment completed for order ${orderId}, initial: ₹${initialPaid.toLocaleString()}, balance: ₹${amount.toLocaleString()}, total paid: ₹${totalPaidAmount.toLocaleString()}`,
+						`[PaymentBridge] Balance payment completed for order ${orderId}, initial: ₹${initialPaidDec.toFixed(2)}, balance: ₹${receivedAmountDec.toFixed(2)}, total paid: ₹${totalPaidAmountDec.toFixed(2)}`,
 					);
 				} else if (orderMetadata.isPartialPayment) {
-					// For initial partial payments, mark as balance_pending
 					updatedMetadata.paymentStage = "balance_pending";
-					updatedMetadata.initialPaymentAmount = amount;
+					updatedMetadata.initialPaymentAmount = receivedAmountDec.toNumber();
 					updatedMetadata.initialPaymentDate = new Date().toISOString();
 					updatedMetadata.initialPaymentGateway = paymentGateway;
 					updatedMetadata.initialPaymentTransactionId = transactionId;
-					updatedMetadata.paidAmount = amount; // Track initial payment
-					totalPaidAmount = amount;
+					updatedMetadata.paidAmount = receivedAmountDec.toNumber();
+					totalPaidAmountDec = receivedAmountDec;
 					console.log(
-						`[PaymentBridge] Initial partial payment completed for order ${orderId}, paid: ₹${amount.toLocaleString()}, balance pending: ₹${orderMetadata.balanceAmount?.toLocaleString()}`,
+						`[PaymentBridge] Initial partial payment completed for order ${orderId}, paid: ₹${receivedAmountDec.toFixed(2)}, balance pending: ₹${orderMetadata.balanceAmount?.toLocaleString()}`,
 					);
 				}
 
-				// Atomic idempotency claim: ensure only ONE concurrent callback transitions paymentStatus to 'completed'
-				const [claimedOrder] = await db
-					.update(unifiedOrders)
-					.set({
-						paymentStatus: "completed",
-						updatedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(unifiedOrders.id, orderId),
-							ne(unifiedOrders.paymentStatus, "completed"),
-							notInArray(unifiedOrders.status, ["executed", "settled", "completed"]),
-						),
-					)
-					.returning();
+				const totalPaidAmount = totalPaidAmountDec.toNumber();
+				const isRetryOfPendingExecution =
+					order.paymentStatus === "completed" &&
+					order.status === "payment_completed_execution_pending";
 
-				if (!claimedOrder) {
-					console.log(
-						`[PaymentBridge] Concurrent callback detected for already-claimed order ${orderId}, skipping duplicate execution`,
-					);
-					return {
-						success: true,
+				if (!isRetryOfPendingExecution) {
+					// Atomic transactional claim: paymentStatus + status + gateway metadata commit together
+					const claimedOrder = await db.transaction(async (tx) => {
+						const [claimed] = await tx
+							.update(unifiedOrders)
+							.set({
+								status: "payment_completed",
+								paymentStatus: "completed",
+								paymentGateway,
+								paymentTransactionId: transactionId,
+								metadata: updatedMetadata,
+								updatedAt: new Date(),
+							})
+							.where(
+								and(
+									eq(unifiedOrders.id, orderId),
+									ne(unifiedOrders.paymentStatus, "completed"),
+									notInArray(unifiedOrders.status, [
+										"executed",
+										"settled",
+										"completed",
+									]),
+								),
+							)
+							.returning();
+						return claimed;
+					});
+
+					if (!claimedOrder) {
+						console.log(
+							`[PaymentBridge] Concurrent callback detected for already-claimed order ${orderId}, skipping duplicate execution`,
+						);
+						return {
+							success: true,
+							orderId,
+							executionStatus: order.status,
+							message: "Order already processed",
+						};
+					}
+
+					await orderManagementService.updateOrderStatus({
 						orderId,
-						executionStatus: order.status,
-						message: "Order already processed",
-					};
+						status: "payment_completed",
+						paymentStatus: "completed",
+						paymentGateway,
+						paymentTransactionId: transactionId,
+						paymentAmount: totalPaidAmount,
+						metadata: updatedMetadata,
+						actorId: "system",
+						actorType: "system",
+					});
 				}
-
-				await orderManagementService.updateOrderStatus({
-					orderId,
-					status: "payment_completed",
-					paymentStatus: "completed",
-					paymentGateway,
-					paymentTransactionId: transactionId,
-					paymentAmount: totalPaidAmount, // Total amount paid so far
-					metadata: updatedMetadata,
-					actorId: "system",
-					actorType: "system",
-				});
 
 				console.log(
-					`[PaymentBridge] ${paymentType.toUpperCase()} payment completed for order ${orderId}, amount: ₹${amount.toLocaleString()}`,
+					`[PaymentBridge] ${paymentType.toUpperCase()} payment completed for order ${orderId}, amount: ₹${receivedAmountDec.toFixed(2)}`,
 				);
 
-				// 4. Trigger execution based on product type
-				return await this.triggerExecution(order);
+				// 4. Trigger execution based on product type — if execution throws, mark recoverable pending state
+				try {
+					return await this.triggerExecution(order);
+				} catch (execErr) {
+					await orderManagementService
+						.updateOrderStatus({
+							orderId,
+							status: "payment_completed_execution_pending",
+							notes: `Payment captured; execution failed and is queued for safe retry: ${execErr instanceof Error ? execErr.message : String(execErr)}`,
+							metadata: {
+								...updatedMetadata,
+								lastExecutionError:
+									execErr instanceof Error ? execErr.message : String(execErr),
+							},
+							actorId: "system",
+							actorType: "system",
+						})
+						.catch(() => {});
+					throw execErr;
+				}
 			}
 			if (paymentStatus === "failed") {
 				await orderManagementService.updateOrderStatus({

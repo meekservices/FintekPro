@@ -1,20 +1,34 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { Router, Request, Response } from "express";
+import crypto from "crypto";
 import { db } from "../db";
 import { bondCatalog } from "@shared/schema";
+import { requireSuperadmin } from "../middleware/roleMiddleware";
 
 export const migrationRouter = Router();
 
-// One-time migration endpoint with secret key
-migrationRouter.post("/sync-bonds", async (req: Request, res: Response) => {
-	const { secret, bonds } = req.body;
+// One-time migration endpoint — requires Superadmin session + configured MIGRATION_SECRET
+migrationRouter.post(
+	"/sync-bonds",
+	requireSuperadmin,
+	async (req: Request, res: Response) => {
+		const { secret, bonds } = req.body;
 
-	// Verify migration secret
-	const migrationSecret =
-		process.env.MIGRATION_SECRET || "fintekpro-bond-sync-2026";
-	if (secret !== migrationSecret) {
-		return res.status(403).json({ error: "Invalid migration secret" });
-	}
+		const migrationSecret = process.env.MIGRATION_SECRET;
+		if (!migrationSecret) {
+			return res
+				.status(503)
+				.json({ error: "Migration endpoint disabled: MIGRATION_SECRET not configured" });
+		}
+		const suppliedBuf = Buffer.from(String(secret || ""), "utf8");
+		const expectedBuf = Buffer.from(migrationSecret, "utf8");
+		if (
+			suppliedBuf.length !== expectedBuf.length ||
+			!crypto.timingSafeEqual(suppliedBuf, expectedBuf)
+		) {
+			return res.status(403).json({ error: "Invalid migration secret" });
+		}
 
 	if (!bonds || !Array.isArray(bonds)) {
 		return res.status(400).json({ error: "bonds array is required" });

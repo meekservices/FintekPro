@@ -78,15 +78,21 @@ const ROLE_PERMISSIONS: Record<TaxRole, TaxPermissions> = {
 
 function getUserTaxRole(req: Request): TaxRole {
 	const session = (req as any).session;
-	if (!session?.userId) return "client";
+	const reqUser = (req as any).user;
+	const userId = reqUser?.id || session?.userId || session?.user?.id;
+	if (!userId) return "client";
 
-	const sessionRole = session.userRole?.toLowerCase();
-	if (sessionRole === "admin" || sessionRole === "superadmin") return "admin";
+	const sessionRole = session?.userRole?.toLowerCase();
+	if (
+		sessionRole === "admin" ||
+		sessionRole === "superadmin" ||
+		sessionRole === "super_admin"
+	)
+		return "admin";
 	if (sessionRole === "ca" || sessionRole === "chartered_accountant")
 		return "ca";
 	if (sessionRole === "agent" || sessionRole === "partner") return "agent";
 
-	const reqUser = (req as any).user;
 	if (reqUser) {
 		const userRoles: string[] =
 			reqUser.roles || (reqUser.role ? [reqUser.role] : []);
@@ -94,11 +100,18 @@ function getUserTaxRole(req: Request): TaxRole {
 		if (
 			userRole === "admin" ||
 			userRole === "superadmin" ||
+			userRole === "super_admin" ||
 			userRoles.includes("admin") ||
-			userRoles.includes("superadmin")
+			userRoles.includes("superadmin") ||
+			userRoles.includes("super_admin")
 		)
 			return "admin";
-		if (userRole === "ca" || userRoles.includes("ca")) return "ca";
+		if (
+			userRole === "ca" ||
+			userRoles.includes("ca") ||
+			userRoles.includes("chartered_accountant")
+		)
+			return "ca";
 		if (
 			userRole === "agent" ||
 			userRole === "partner" ||
@@ -119,6 +132,13 @@ function getUserPermissions(req: Request): TaxPermissions {
 
 function requirePermission(permission: keyof TaxPermissions) {
 	return (req: Request, res: Response, next: NextFunction) => {
+		const reqUser = (req as any).user;
+		const session = (req as any).session;
+		const userId = reqUser?.id || session?.userId || session?.user?.id;
+		if (!userId) {
+			return res.status(401).json({ error: "Authentication required" });
+		}
+
 		const permissions = getUserPermissions(req);
 
 		if (!permissions[permission]) {
@@ -133,6 +153,68 @@ function requirePermission(permission: keyof TaxPermissions) {
 		(req as any).taxRole = getUserTaxRole(req);
 		(req as any).taxPermissions = permissions;
 		next();
+	};
+}
+
+const PAN_FORMAT_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+/**
+ * SECURITY (P0): Prevent cross-user Form 26AS / AIS / ITR Prefill IDOR.
+ * Allows access only when the PAN matches the authenticated user's own PAN,
+ * an assigned client's PAN (for agents/partners), or an admin/CA role.
+ */
+async function authorizePanAccess(
+	req: Request,
+	rawPan: string,
+): Promise<{ allowed: boolean; status?: number; message?: string }> {
+	const reqUser = (req as any).user;
+	const session = (req as any).session;
+	const userId = reqUser?.id || session?.userId || session?.user?.id;
+	if (!userId) {
+		return { allowed: false, status: 401, message: "User not authenticated" };
+	}
+
+	const normalizedPan = String(rawPan || "").trim().toUpperCase();
+	if (!PAN_FORMAT_RE.test(normalizedPan)) {
+		return { allowed: false, status: 400, message: "Invalid PAN format" };
+	}
+
+	const role = getUserTaxRole(req);
+	if (role === "admin" || role === "ca") {
+		return { allowed: true };
+	}
+
+	const caller = await storage.getUser(String(userId));
+	if (caller?.panNumber && caller.panNumber.trim().toUpperCase() === normalizedPan) {
+		return { allowed: true };
+	}
+
+	if (role === "agent") {
+		const panOwnerResult = await db.execute(
+			sql`SELECT id, agent_id FROM users WHERE UPPER(pan_number) = ${normalizedPan} LIMIT 1`,
+		);
+		const owner = (panOwnerResult.rows as any[])[0];
+		if (owner) {
+			if (owner.agent_id && String(owner.agent_id) === String(userId)) {
+				return { allowed: true };
+			}
+			const rel = await storage
+				.getAgentForClient(String(owner.id))
+				.catch(() => null);
+			if (
+				rel &&
+				(String((rel as any).agentId) === String(userId) ||
+					String(rel.agent?.id) === String(userId))
+			) {
+				return { allowed: true };
+			}
+		}
+	}
+
+	return {
+		allowed: false,
+		status: 403,
+		message: "Access denied: PAN does not belong to the authenticated user",
 	};
 }
 
@@ -941,7 +1023,7 @@ router.post("/itr/file", async (req: Request, res: Response) => {
 	}
 });
 
-router.get("/itr/status/:ackNumber", async (req: Request, res: Response) => {
+router.get("/itr/status/:ackNumber", requireTaxAuth, async (req: Request, res: Response) => {
 	try {
 		// ── IRIS primary ──────────────────────────────────────────────────────
 		if (irisKfintechService.isConfigured) {
@@ -989,10 +1071,12 @@ router.get(
 	"/form26as/:pan/:assessmentYear",
 	async (req: Request, res: Response) => {
 		try {
-			const reqUser = (req as any).user;
-			const session = (req as any).session;
-			const userId = reqUser?.id || session?.userId || session?.user?.id;
-			if (!userId) return res.status(401).json({ error: "User not authenticated" });
+			const panAuth = await authorizePanAccess(req, req.params.pan);
+			if (!panAuth.allowed) {
+				return res
+					.status(panAuth.status || 403)
+					.json({ success: false, error: panAuth.message });
+			}
 
 			// ── IRIS primary ──────────────────────────────────────────────────
 			if (irisKfintechService.isConfigured) {
@@ -1019,10 +1103,12 @@ router.get(
 
 router.get("/ais/:pan/:assessmentYear", async (req: Request, res: Response) => {
 	try {
-		const reqUser = (req as any).user;
-		const session = (req as any).session;
-		const userId = reqUser?.id || session?.userId || session?.user?.id;
-		if (!userId) return res.status(401).json({ error: "User not authenticated" });
+		const panAuth = await authorizePanAccess(req, req.params.pan);
+		if (!panAuth.allowed) {
+			return res
+				.status(panAuth.status || 403)
+				.json({ success: false, error: panAuth.message });
+		}
 
 		// ── IRIS primary ──────────────────────────────────────────────────────
 		if (irisKfintechService.isConfigured) {
@@ -1049,10 +1135,12 @@ router.get("/ais/:pan/:assessmentYear", async (req: Request, res: Response) => {
 // Pre-filled ITR data (IRIS only — no Sandbox equivalent)
 router.get("/itr/prefill/:pan/:assessmentYear", async (req: Request, res: Response) => {
 	try {
-		const reqUser = (req as any).user;
-		const session = (req as any).session;
-		const userId = reqUser?.id || session?.userId || session?.user?.id;
-		if (!userId) return res.status(401).json({ error: "User not authenticated" });
+		const panAuth = await authorizePanAccess(req, req.params.pan);
+		if (!panAuth.allowed) {
+			return res
+				.status(panAuth.status || 403)
+				.json({ success: false, error: panAuth.message });
+		}
 
 		if (!irisKfintechService.isConfigured) {
 			return res.status(503).json({ success: false, error: "IRIS_NOT_CONFIGURED", message: "Pre-filled ITR data requires IRIS KFintech ERI credentials." });

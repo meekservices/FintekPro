@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AppError, normalizeError, getUserMessage } from "./errors";
 import { v4 as uuidv4 } from "uuid";
 import { APP_VERSION } from "../../shared/version";
+import { getCurrentTraceContext } from "./trace-context";
 
 export interface ApiSuccessResponse<T = any> {
 	success: true;
@@ -17,6 +18,7 @@ export interface ApiSuccessResponse<T = any> {
 export interface ApiErrorResponse {
 	success: false;
 	error: string;
+	error_code?: string;
 	message?: string;
 	code?: string;
 	traceId?: string;
@@ -62,7 +64,8 @@ export const apiResponse = {
 		statusCode?: number,
 		details?: any,
 	) {
-		const traceId = res.locals?.traceId || uuidv4();
+		const traceId =
+			res.locals?.traceId || getCurrentTraceContext()?.traceId || uuidv4();
 		const meta = {
 			timestamp: new Date().toISOString(),
 			version: APP_VERSION,
@@ -72,6 +75,7 @@ export const apiResponse = {
 			const response: ApiErrorResponse = {
 				success: false,
 				error: error.message,
+				error_code: error.name,
 				message: error.userMessage,
 				code: error.name,
 				traceId,
@@ -83,12 +87,30 @@ export const apiResponse = {
 			return res.status(error.status).json(response);
 		}
 
+		const status = statusCode || 500;
+		const errorCode =
+			status === 400
+				? "BAD_REQUEST"
+				: status === 401
+					? "UNAUTHORIZED"
+					: status === 403
+						? "FORBIDDEN"
+						: status === 404
+							? "NOT_FOUND"
+							: status === 409
+								? "CONFLICT"
+								: status === 429
+									? "RATE_LIMITED"
+									: "INTERNAL_ERROR";
+
 		const response: ApiErrorResponse = {
 			success: false,
 			error: typeof error === "string" ? error : (error as any)?.message || "Unknown error",
-			message: getUserMessage(statusCode || 500),
+			error_code: errorCode,
+			code: errorCode,
+			message: getUserMessage(status),
 			traceId,
-			retryable: (statusCode || 500) >= 500,
+			retryable: status >= 500 || status === 429,
 			meta,
 		};
 
@@ -96,7 +118,7 @@ export const apiResponse = {
 			response.details = details;
 		}
 
-		return res.status(statusCode || 500).json(response);
+		return res.status(status).json(response);
 	},
 
 	fromError(res: Response, error: unknown) {

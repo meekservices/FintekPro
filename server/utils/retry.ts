@@ -73,11 +73,15 @@ export async function executeWithRetry<T>(
 	let lastError: Error;
 
 	for (let attempt = 1; attempt <= opts.maxAttempts; attempt++) {
+		let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const timeoutPromise = new Promise<never>((_, reject) => {
-				setTimeout(() => {
+				timeoutHandle = setTimeout(() => {
 					reject(new Error(`Operation timeout after ${opts.timeoutMs}ms`));
 				}, opts.timeoutMs);
+				if (typeof timeoutHandle.unref === "function") {
+					timeoutHandle.unref();
+				}
 			});
 
 			const result = await Promise.race([fn(), timeoutPromise]);
@@ -106,6 +110,10 @@ export async function executeWithRetry<T>(
 				opts.jitter,
 			);
 			await sleep(delay);
+		} finally {
+			if (timeoutHandle) {
+				clearTimeout(timeoutHandle);
+			}
 		}
 	}
 

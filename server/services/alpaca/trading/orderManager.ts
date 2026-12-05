@@ -11,7 +11,6 @@ import { executionValidator } from "./executionValidator";
 import { alpacaTradingEngine, OrderPayload } from "../core/alpacaTradingEngine";
 import { alpacaCommissionService } from "./commissionService";
 import crypto from "crypto";
-import BigNumber from "bignumber.js";
 
 export class OrderManager {
 	/**

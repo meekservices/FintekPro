@@ -107,20 +107,35 @@ console.log('[EnrichmentWorker] All enrichment crons registered');
 
 // ── Start HTTP server ───────────────────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '8002', 10);
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`[EnrichmentWorker] Health server listening on port ${PORT}`);
   console.log(`[EnrichmentWorker] GET /health          → uptime + status`);
   console.log(`[EnrichmentWorker] GET /api/enrichment/status → per-cron last-run summary`);
   console.log('[EnrichmentWorker] Ready');
 });
 
-// ── Graceful shutdown ───────────────────────────────────────────────────────
-process.on('SIGTERM', () => {
-  console.log('[EnrichmentWorker] SIGTERM received — shutting down gracefully');
-  process.exit(0);
-});
+// ── Graceful shutdown (drain HTTP + close DB pool with 10s hard timeout) ────
+let shuttingDown = false;
+async function gracefulShutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[EnrichmentWorker] ${signal} received — draining connections and closing DB pool`);
+  const forceTimer = setTimeout(() => {
+    console.warn('[EnrichmentWorker] Shutdown timeout reached — forcing exit');
+    process.exit(1);
+  }, 10_000);
+  forceTimer.unref();
 
-process.on('SIGINT', () => {
-  console.log('[EnrichmentWorker] SIGINT received — shutting down');
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  try {
+    const { closePool } = await import('../server/db');
+    await closePool();
+  } catch {
+    // Non-fatal pool teardown
+  }
+  clearTimeout(forceTimer);
   process.exit(0);
-});
+}
+
+process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => void gracefulShutdown('SIGINT'));

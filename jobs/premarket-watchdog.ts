@@ -31,7 +31,7 @@ interface DiagnosticItem {
 	details?: string;
 }
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
 	logger.info(`[${JOB_NAME}] Starting pre-market health watchdog`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -357,16 +357,7 @@ async function runJobBody(): Promise<void> {
 		}
 
 		// Tear down database pool so process exits cleanly
-		try {
-			const { pool } = await import("../server/db");
-			if (pool && typeof pool.end === "function") {
-				await pool.end();
-			}
-		} catch {
-			// Non-fatal pool teardown
-		}
-
-		process.exit(0);
+		return 0;
 	} catch (err) {
 		const latencyMs = Date.now() - START_TIME;
 		logger.error(`[${JOB_NAME}] Premarket watchdog encountered fatal exception`, {
@@ -376,26 +367,20 @@ async function runJobBody(): Promise<void> {
 			error: err instanceof Error ? err.message : String(err),
 			latency_ms: latencyMs,
 		});
-
-		try {
-			const { pool } = await import("../server/db");
-			if (pool && typeof pool.end === "function") {
-				await pool.end();
-			}
-		} catch {
-			// Non-fatal pool teardown
-		}
-
-		process.exit(1);
+		return 1;
 	}
 }
 
 async function run(): Promise<void> {
-	const { executed } = await withDistributedLock("job:fintekpro-premarket-watchdog", 300, runJobBody);
+	const { executed, result } = await withDistributedLock("job:fintekpro-premarket-watchdog", 300, runJobBody);
 	if (!executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
-		process.exit(0);
 	}
+	try {
+		const { closePool } = await import("../server/db");
+		await closePool();
+	} catch {}
+	process.exit(executed ? (result ?? 0) : 0);
 }
 
 run();

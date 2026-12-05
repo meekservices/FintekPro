@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import crypto from "crypto";
 import { logger } from "../logger";
 import { irisWebhookHandler } from "../services/iris/irisWebhookHandler";
 import {
@@ -9,6 +10,48 @@ import { upstoxWebhookHandler } from "../services/upstox-webhook-handler";
 import { dhanWebhookHandler } from "../services/dhan-webhook-handler";
 
 const router = Router();
+
+/**
+ * Fail-closed HMAC-SHA256 webhook verifier for broker postbacks (Upstox, Dhan).
+ * Accepts hex or base64 signatures and compares in constant time.
+ */
+export function verifyBrokerWebhookSignature(
+	rawBody: Buffer | string | undefined,
+	signature: string | undefined,
+	secret: string | undefined,
+): { valid: boolean; reason?: string } {
+	if (!secret) {
+		if (process.env.NODE_ENV === "production") {
+			return { valid: false, reason: "webhook_secret_not_configured" };
+		}
+		return { valid: true, reason: "dev_mode_no_secret" };
+	}
+	if (!signature || !rawBody) {
+		return { valid: false, reason: "missing_signature_or_body" };
+	}
+	const bodyBuf = Buffer.isBuffer(rawBody)
+		? rawBody
+		: Buffer.from(rawBody, "utf8");
+	const cleanSig = signature.replace(/^sha256=/i, "").trim();
+	const sigBuf = Buffer.from(cleanSig, "utf8");
+
+	const expectedHex = crypto
+		.createHmac("sha256", secret)
+		.update(bodyBuf)
+		.digest("hex");
+	const expectedB64 = crypto
+		.createHmac("sha256", secret)
+		.update(bodyBuf)
+		.digest("base64");
+
+	for (const candidate of [expectedHex, expectedB64]) {
+		const candBuf = Buffer.from(candidate, "utf8");
+		if (candBuf.length === sigBuf.length && crypto.timingSafeEqual(candBuf, sigBuf)) {
+			return { valid: true };
+		}
+	}
+	return { valid: false, reason: "signature_mismatch" };
+}
 
 // ─── IRIS Webhook ────────────────────────────────────────────────────────────
 
@@ -21,7 +64,11 @@ router.post("/iris", async (req: Request, res: Response) => {
 			eventType: payload?.eventType,
 		});
 
-		await irisWebhookHandler.handleWebhook(payload, signature);
+		await irisWebhookHandler.handleWebhook(
+			payload,
+			signature,
+			(req as any).rawBody,
+		);
 
 		res
 			.status(200)
@@ -146,6 +193,26 @@ router.post("/alpaca", async (req: Request, res: Response) => {
 router.post("/upstox", async (req: Request, res: Response) => {
 	const t0 = Date.now();
 	try {
+		const signature =
+			(req.headers["x-upstox-signature"] as string) ||
+			(req.headers["x-webhook-signature"] as string);
+		const rawBody: Buffer | string | undefined =
+			(req as any).rawBody ||
+			(typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
+		const secret =
+			process.env.UPSTOX_WEBHOOK_SECRET || process.env.UPSTOX_API_SECRET;
+
+		const sigCheck = verifyBrokerWebhookSignature(rawBody, signature, secret);
+		if (!sigCheck.valid) {
+			logger.warn("[Webhook] Upstox signature verification rejected", {
+				event: "UPSTOX_WEBHOOK_SIGNATURE_INVALID",
+				reason: sigCheck.reason,
+			});
+			return res
+				.status(401)
+				.json({ success: false, message: "Invalid webhook signature" });
+		}
+
 		const payload = req.body;
 		logger.info("[Webhook] Received Upstox postback event", {
 			event: "UPSTOX_WEBHOOK_RECEIVED",
@@ -189,6 +256,26 @@ router.post("/upstox", async (req: Request, res: Response) => {
 router.post("/dhan", async (req: Request, res: Response) => {
 	const t0 = Date.now();
 	try {
+		const signature =
+			(req.headers["x-dhan-signature"] as string) ||
+			(req.headers["x-webhook-signature"] as string);
+		const rawBody: Buffer | string | undefined =
+			(req as any).rawBody ||
+			(typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
+		const secret =
+			process.env.DHAN_WEBHOOK_SECRET || process.env.DHAN_API_SECRET;
+
+		const sigCheck = verifyBrokerWebhookSignature(rawBody, signature, secret);
+		if (!sigCheck.valid) {
+			logger.warn("[Webhook] Dhan signature verification rejected", {
+				event: "DHAN_WEBHOOK_SIGNATURE_INVALID",
+				reason: sigCheck.reason,
+			});
+			return res
+				.status(401)
+				.json({ success: false, message: "Invalid webhook signature" });
+		}
+
 		const payload = req.body;
 		logger.info("[Webhook] Received Dhan postback event", {
 			event: "DHAN_WEBHOOK_RECEIVED",

@@ -112,7 +112,18 @@ docs/
 
 # ── Required for build (explicit includes) ──────────────────────────────────
 !package-lock.json
-!cloudrun-env.yaml
+# SECURITY: Never upload plaintext secrets or gcloud credentials to Cloud Build
+cloudrun-env.yaml
+.env
+.env.*
+**/.env
+**/.env.*
+tmp-gcloud/
+.gcloud/
+.gcloud_config/
+.gcloud_tmp_config/
+gcloud_config/
+deploy_temp/
 !Dockerfile
 !attached_assets/
 !scripts/

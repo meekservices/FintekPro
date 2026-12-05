@@ -31,7 +31,7 @@ const JOB_NAME = "fintekpro-enrichment";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
 	logger.info(`[${JOB_NAME}] Starting data enrichment job`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -239,7 +239,7 @@ async function runJobBody(): Promise<void> {
 			status: "success",
 			latency_ms: latencyMs,
 		});
-		process.exit(0);
+		return 0;
 
 	} catch (err) {
 		const latencyMs = Date.now() - START_TIME;
@@ -251,16 +251,20 @@ async function runJobBody(): Promise<void> {
 			latency_ms: latencyMs,
 			retryable: true,
 		});
-		process.exit(1);
+		return 1;
 	}
 }
 
 async function run(): Promise<void> {
-	const { executed } = await withDistributedLock("job:fintekpro-enrichment", 3600, runJobBody);
+	const { executed, result } = await withDistributedLock("job:fintekpro-enrichment", 3600, runJobBody);
 	if (!executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
-		process.exit(0);
 	}
+	try {
+		const { closePool } = await import("../server/db");
+		await closePool();
+	} catch {}
+	process.exit(executed ? (result ?? 0) : 0);
 }
 
 run();

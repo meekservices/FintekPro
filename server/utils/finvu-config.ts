@@ -43,7 +43,18 @@ export function getFinvuRedirectUrl(): string {
 
 export function getFinvuMasterKey(): string {
   // Master key for AES encryption of ephemeral private keys at rest (must be 32 bytes)
-  const key = process.env.FINVU_LOCAL_MASTER_KEY || process.env.SESSION_SECRET || "fintekpro-finvu-ephemeral-key-32";
+  const key =
+    process.env.FINVU_LOCAL_MASTER_KEY ||
+    process.env.FIELD_ENCRYPTION_KEY ||
+    process.env.ENCRYPTION_MASTER_KEY ||
+    (process.env.NODE_ENV !== "production"
+      ? process.env.SESSION_SECRET || "fintekpro-dev-finvu-ephemeral-32"
+      : undefined);
+  if (!key) {
+    throw new Error(
+      "CRITICAL SECURITY ERROR: FINVU_LOCAL_MASTER_KEY (or FIELD_ENCRYPTION_KEY) must be configured in production.",
+    );
+  }
   return key.padEnd(32, "0").slice(0, 32);
 }
 

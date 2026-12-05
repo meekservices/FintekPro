@@ -35,7 +35,14 @@ export default defineConfig({
 	dialect: "postgresql",
 	dbCredentials: {
 		url: dbUrl,
-		...(isProd && rawProdUrl ? { ssl: { rejectUnauthorized: false } } : {}),
+		...(isProd && rawProdUrl
+			? {
+					ssl: {
+						rejectUnauthorized:
+							process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false",
+					},
+				}
+			: {}),
 	},
 	...(isProd && rawProdUrl ? { schemaFilter: ["drizzle_kit_managed"] } : {}),
 });

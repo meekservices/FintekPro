@@ -68,6 +68,10 @@ export class CommissionWaterfallEngine {
 			intermediateCount > 0 ? subPartnerPctDec.div(intermediateCount) : new Decimal(0);
 
 		return await db.transaction(async (tx) => {
+			// Serialize concurrent calls for the same transactionId to close READ COMMITTED TOCTOU race
+			const lockKey = `commission_waterfall:${data.transactionId}`;
+			await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+
 			// Transactional idempotency check prevents duplicate concurrent ledger writes
 			const existingTx = await tx
 				.select()

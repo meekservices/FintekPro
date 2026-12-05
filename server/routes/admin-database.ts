@@ -1,8 +1,31 @@
+/* eslint-disable no-console */
 import { Router, Request, Response } from "express";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
-import { requireAdmin } from "../middleware/roleMiddleware";
+import { requireSuperadmin } from "../middleware/roleMiddleware";
 import * as schema from "@shared/schema";
+
+const SENSITIVE_TABLE_DENYLIST = new Set([
+	"sessions",
+	"session",
+	"otp_verifications",
+	"user_trusted_devices",
+	"broker_configurations",
+	"api_keys",
+	"webhook_secrets",
+	"password_reset_tokens",
+]);
+
+const SENSITIVE_COLUMN_RE =
+	/(password|login_?pin|secret|token|private_?key|encrypted_|salt|hash|aadhaar|pan_number)/i;
+
+function sanitizeRowForExplorer(row: Record<string, unknown>): Record<string, unknown> {
+	const cleaned: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(row)) {
+		cleaned[k] = SENSITIVE_COLUMN_RE.test(k) ? "[REDACTED]" : v;
+	}
+	return cleaned;
+}
 
 async function resolveTableName(tableName: string): Promise<string | null> {
 	if (!isValidTableName(tableName)) return null;
@@ -29,7 +52,7 @@ interface ColumnInfo {
 	defaultValue: string | null;
 }
 
-router.get("/tables", requireAdmin, async (req: Request, res: Response) => {
+router.get("/tables", requireSuperadmin, async (req: Request, res: Response) => {
 	try {
 		const result = await db.execute(sql`
       SELECT 
@@ -58,7 +81,7 @@ router.get("/tables", requireAdmin, async (req: Request, res: Response) => {
 
 router.get(
 	"/tables/:tableName/columns",
-	requireAdmin,
+	requireSuperadmin,
 	async (req: Request, res: Response) => {
 		try {
 			const safeTableName = await resolveTableName(req.params.tableName);
@@ -96,7 +119,7 @@ router.get(
 
 router.get(
 	"/tables/:tableName/data",
-	requireAdmin,
+	requireSuperadmin,
 	async (req: Request, res: Response) => {
 		try {
 			const safeTableName = await resolveTableName(req.params.tableName);
@@ -113,6 +136,13 @@ router.get(
 					.json({ success: false, error: "Invalid table name" });
 			}
 
+			if (SENSITIVE_TABLE_DENYLIST.has(safeTableName.toLowerCase())) {
+				return res.status(403).json({
+					success: false,
+					error: "Direct data inspection of sensitive credential/session tables is prohibited",
+				});
+			}
+
 			const countResult = await db.execute(
 				sql`SELECT COUNT(*) as total FROM ${sql.identifier(safeTableName)}`,
 			);
@@ -122,7 +152,9 @@ router.get(
 			const dataResult = await db.execute(
 				sql`SELECT * FROM ${sql.identifier(safeTableName)} ORDER BY 1 DESC LIMIT ${limit} OFFSET ${offset}`,
 			);
-			const rows = dataResult.rows as any[];
+			const rows = (dataResult.rows as Record<string, unknown>[]).map(
+				sanitizeRowForExplorer,
+			);
 
 			res.json({
 				success: true,
@@ -141,7 +173,7 @@ router.get(
 	},
 );
 
-router.get("/stats", requireAdmin, async (req: Request, res: Response) => {
+router.get("/stats", requireSuperadmin, async (req: Request, res: Response) => {
 	try {
 		const dbSizeResult = await db.execute(sql`
       SELECT pg_size_pretty(pg_database_size(current_database())) as db_size

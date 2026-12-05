@@ -61,14 +61,15 @@ export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodEx
 				const { knowledgeHubService } = await import("../services/knowledge-hub-service");
 				const brief = await knowledgeHubService.generateAndPublishDailyBrief(region, today);
 
-				// 3. For India, synchronize GMTE Cockpit & GMIE intelligence DB snapshots after GPE & FII/DII commit
+				// 3. For India, synchronize empirical rolling correlations + GMTE Cockpit & GMIE PIT DB snapshots
 				if (region === "india") {
 					try {
 						const { globalMacroTransmissionService } = await import("../services/macro/global-macro-transmission-service");
 						const { globalMarketIntelligenceEngine } = await import("../services/macro/global-market-intelligence-engine");
+						await globalMarketIntelligenceEngine.computeAndPersistCorrelationMatrix(today);
 						await Promise.allSettled([
 							globalMacroTransmissionService.getGlobalMacroReport(true),
-							globalMarketIntelligenceEngine.getIntelligenceReport(true),
+							globalMarketIntelligenceEngine.getIntelligenceReport(true, "cron"),
 						]);
 					} catch (mErr: any) {
 						logger.debug(`[MarketBriefEodCron] GMTE/GMIE EOD snapshot notice: ${mErr?.message}`);

@@ -1,11 +1,11 @@
 import { db } from "../../../db";
 import { alpacaCommissionConfigs } from "../../../../shared/schema";
 import { eq, and } from "drizzle-orm";
-import BigNumber from "bignumber.js";
+import Decimal from "decimal.js";
 
 export class AlpacaCommissionService {
 	/**
-	 * Calculates the commission for a given order.
+	 * Calculates the commission for a given order using Decimal (ROUND_HALF_EVEN).
 	 * Logic: Omnibus accounts usually have higher platform fees vs BD accounts.
 	 */
 	async calculateCommission(
@@ -22,27 +22,26 @@ export class AlpacaCommissionService {
 		});
 
 		if (!config) {
-			// Default fallback if no config exists
 			return 0;
 		}
 
-		let commission = new BigNumber(0);
+		let commission = new Decimal(0);
 
 		if (config.commissionType === "percentage") {
-			commission = new BigNumber(amount)
-				.times(config.commissionRate)
-				.dividedBy(100);
+			commission = new Decimal(amount)
+				.mul(config.commissionRate)
+				.div(100);
 		} else {
-			commission = new BigNumber(config.commissionRate);
+			commission = new Decimal(config.commissionRate);
 		}
 
 		// Apply minimum commission constraint
-		const minComm = new BigNumber(config.minCommission || 0);
+		const minComm = new Decimal(config.minCommission || 0);
 		if (commission.lt(minComm)) {
 			commission = minComm;
 		}
 
-		return commission.toNumber();
+		return commission.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toNumber();
 	}
 }
 

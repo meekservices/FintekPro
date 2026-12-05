@@ -6,7 +6,7 @@
 # you invoke it from. This eliminates the "stale deploy directory" risk where
 # FintekPro_Deploy/ was out of sync with FintekPro/.
 # ─────────────────────────────────────────────────────────────────────────────
-set -e
+set -eo pipefail
 
 # Force Python 3.12 for gcloud — Python 3.13 (brew default on macOS) has a
 # known gzip.close() crash when compressing large archives (OSError: unexpected
@@ -32,6 +32,32 @@ SERVICE_NAME="fintekpro-app"
 REPO_NAME="fintekpro-repo"
 
 echo "🚀 Starting FintekPro GCP Deployment Process"
+
+# ── Pre-Flight Dirty-Tree Guard (runs BEFORE Cloud Build / migrations / deploy) ──
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  DIRTY_FILES=$(git diff --name-only; git diff --cached --name-only)
+  if [ -n "$DIRTY_FILES" ]; then
+    echo ""
+    echo "┌─────────────────────────────────────────────────────────────┐"
+    echo "│  ⚠️  UNCOMMITTED CHANGES DETECTED — deploy blocked          │"
+    echo "└─────────────────────────────────────────────────────────────┘"
+    echo ""
+    echo "The following files have local changes not yet committed:"
+    echo "$DIRTY_FILES" | sed 's/^/  • /'
+    echo ""
+    if [ "${FORCE_DEPLOY:-0}" = "1" ]; then
+      echo "⚠️  FORCE_DEPLOY=1 set — proceeding with uncommitted workspace changes."
+    else
+      echo "Fix options:"
+      echo "  1. Commit all:  git add -A && git commit -m 'chore: commit pending changes'"
+      echo "  2. Force-skip:  FORCE_DEPLOY=1 bash scripts/gcp-deploy.sh"
+      echo "  3. Stash:       git stash && bash scripts/gcp-deploy.sh"
+      echo ""
+      echo "❌ Aborting deploy BEFORE mutating Cloud Build or Cloud Run."
+      exit 1
+    fi
+  fi
+fi
 
 # ── Quality Gate (must pass before Cloud Build) ────────────────────────────
 echo ""
@@ -301,33 +327,6 @@ else
     echo ""
     echo "⚠️  No 'origin' remote found — skipping git push."
   else
-    # ── Dirty-tree guard ─────────────────────────────────────────────────────
-    # Block deploy if uncommitted changes exist (client/server/shared).
-    # Prevents "code works locally but not in prod" bugs where local edits
-    # were never committed. Override with FORCE_DEPLOY=1 if intentional.
-    DIRTY_FILES=$(git diff --name-only; git diff --cached --name-only)
-    if [ -n "$DIRTY_FILES" ]; then
-      echo ""
-      echo "┌─────────────────────────────────────────────────────────────┐"
-      echo "│  ⚠️  UNCOMMITTED CHANGES DETECTED — deploy blocked          │"
-      echo "└─────────────────────────────────────────────────────────────┘"
-      echo ""
-      echo "The following files have local changes not yet committed:"
-      echo "$DIRTY_FILES" | sed 's/^/  • /'
-      echo ""
-      if [ "${FORCE_DEPLOY:-0}" = "1" ]; then
-        echo "⚠️  FORCE_DEPLOY=1 set — deploying committed HEAD only (changes excluded)."
-      else
-        echo "Fix options:"
-        echo "  1. Commit all:  git add -A && git commit -m 'chore: commit pending changes'"
-        echo "  2. Force-skip:  FORCE_DEPLOY=1 bash scripts/gcp-deploy.sh"
-        echo "  3. Stash:       git stash && bash scripts/gcp-deploy.sh"
-        echo ""
-        echo "❌ Aborting deploy. Commit or stash your changes first."
-        exit 1
-      fi
-    fi
-
     echo ""
     echo "🔄 Pushing ${CURRENT_BRANCH} → origin (keeping GitHub in sync with production)..."
     if git push origin "$CURRENT_BRANCH" 2>&1; then

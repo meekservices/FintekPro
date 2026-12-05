@@ -20,6 +20,7 @@ import { registerPrebootMiddleware } from "./startup/preboot-middleware";
 import { markSchemaReady } from "./utils/schema-gate";
 import { setupGracefulShutdown } from "./graceful-shutdown";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler";
+import { requireAdmin } from "./middleware/roleMiddleware";
 import {
 	authLimiter,
 	otpLimiter,
@@ -597,8 +598,8 @@ setupGracefulShutdown(server);
 		app.use(agentMarketAlertsRoutes.default);
 		app.use(agentTrackerRoutes.default);
 
-		// Diagnostics for subdomain detection
-		app.get("/api/internal/diagnostics", (req: any, res: any) => {
+		// Diagnostics for subdomain detection (admin-only)
+		app.get("/api/internal/diagnostics", requireAdmin, (req: any, res: any) => {
 			res.json({
 				hostname: req.hostname,
 				subdomain: req.subdomain,
@@ -629,7 +630,6 @@ setupGracefulShutdown(server);
 				logBootProgress("Step 5: Registering KYC & User Management Routes...");
 
 		const [
-			kycVaultMod,
 			marketingMod,
 			adminProspectsMod,
 			twilioWebhookMod,
@@ -639,7 +639,6 @@ setupGracefulShutdown(server);
 			autoPopMod,
 			adminMiscMod,
 		] = await Promise.all([
-			import("./kyc-vault-routes"),
 			import("./marketing-routes"),
 			import("./routes/admin-prospects"),
 			import("./services/twilio-webhook-service"),
@@ -649,7 +648,7 @@ setupGracefulShutdown(server);
 			import("./auto-population-routes"),
 			import("./routes/admin-misc-routes"),
 		]);
-		kycVaultMod.registerKYCVaultRoutes(app);
+		// Note: registerKYCVaultRoutes(app) is already registered in registerRoutes(app)
 		marketingMod.registerMarketingRoutes(app);
 		adminProspectsMod.registerAdminProspectRoutes(app);
 		adminMiscMod.registerAdminMiscRoutes(app);

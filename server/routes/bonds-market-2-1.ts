@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express, Request, Response } from "express";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -267,17 +268,16 @@ export function registerBondsMarkPart2Part1Routes(app: Express): void {
 								`Error fetching price for ${holding.symbol}:`,
 								error,
 							);
-							// Return with fallback data if API fails
-							const currentPrice =
-								holding.avgPrice * (1 + (Math.random() - 0.5) * 0.1); // ±5% random variation
+							// Deterministic fallback (GCR v1.0): never synthesize random price perturbations
+							const currentPrice = holding.avgPrice;
 							const quantity = holding.quantity || 100;
 							const currentValue = currentPrice * quantity;
 							const investedValue = holding.avgPrice * quantity;
 							const gainLoss = currentValue - investedValue;
-							const gainLossPercent = (gainLoss / investedValue) * 100 || 0;
+							const gainLossPercent = (gainLoss / (investedValue || 1)) * 100 || 0;
 
 							return {
-								id: `holding-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`,
+								id: `holding-${holding.symbol}-${quantity}`,
 								symbol: holding.symbol,
 								companyName: holding.companyName,
 								quantity,
@@ -288,6 +288,7 @@ export function registerBondsMarkPart2Part1Routes(app: Express): void {
 								gainLoss: Number.parseFloat(gainLoss.toFixed(2)),
 								gainLossPercent: Number.parseFloat(gainLossPercent.toFixed(2)),
 								sector: holding.sector || "Technology",
+								isStale: true,
 								lastUpdated: new Date().toISOString(),
 							};
 						}

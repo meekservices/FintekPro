@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import axios, { AxiosInstance } from "axios";
 import crypto from "crypto";
 import { getAppBaseUrl } from "./utils/app-url";
@@ -323,7 +324,7 @@ export class CashfreeService {
 	}
 
 	/**
-	 * Verify webhook signature (HMAC-SHA256)
+	 * Verify webhook signature (HMAC-SHA256, constant-time, replay-window protected)
 	 */
 	verifyWebhookSignature(
 		signature: string,
@@ -331,13 +332,32 @@ export class CashfreeService {
 		timestamp: string,
 	): boolean {
 		try {
+			if (!this.secretKey || !signature || !timestamp) {
+				return false;
+			}
+			const parsedTs = Number(timestamp);
+			if (!Number.isFinite(parsedTs)) {
+				return false;
+			}
+			// Support both Unix milliseconds and Unix seconds timestamps (5-min replay window)
+			const tsMs = parsedTs > 1e12 ? parsedTs : parsedTs * 1000;
+			if (Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
+				console.warn("Cashfree webhook rejected: timestamp outside 5-minute replay window");
+				return false;
+			}
+
 			const signatureData = `${timestamp}.${rawBody}`;
 			const computedSignature = crypto
 				.createHmac("sha256", this.secretKey)
 				.update(signatureData)
 				.digest("base64");
 
-			return computedSignature === signature;
+			const sigBuf = Buffer.from(signature, "utf8");
+			const expBuf = Buffer.from(computedSignature, "utf8");
+			return (
+				sigBuf.length === expBuf.length &&
+				crypto.timingSafeEqual(sigBuf, expBuf)
+			);
 		} catch (error) {
 			console.error("Webhook signature verification failed:", error);
 			return false;

@@ -715,17 +715,22 @@ export function registerMacroRoutes(app: Express): void {
 	/**
 	 * GET /api/macro/intelligence/correlations
 	 * Returns rolling multi-horizon (30d/90d/365d) correlation matrix and rolling betas vs Indian benchmarks.
+	 * Pass ?recompute=true to force empirical recalculation from golden_prices history.
 	 */
-	app.get("/api/macro/intelligence/correlations", async (_req: Request, res: Response) => {
+	app.get("/api/macro/intelligence/correlations", async (req: Request, res: Response) => {
 		const t0 = Date.now();
+		const recompute = req.query.recompute === "true";
 		try {
-			const matrix = await globalMarketIntelligenceEngine.computeCorrelationMatrix();
+			const result = recompute
+				? await globalMarketIntelligenceEngine.computeAndPersistCorrelationMatrix()
+				: await globalMarketIntelligenceEngine.computeCorrelationMatrixWithSource();
 			return res.status(200).json({
 				success: true,
-				data: matrix,
+				data: result.items,
 				meta: {
 					timestamp: new Date().toISOString(),
 					version: "GMIE-v1.0.0",
+					correlationSource: result.source,
 					latency_ms: Date.now() - t0,
 				},
 			});
@@ -735,6 +740,42 @@ export function registerMacroRoutes(app: Express): void {
 				success: false,
 				error: "GMIE_CORRELATIONS_FAILED",
 				message: err?.message || "Failed to compute correlation matrix",
+				meta: { timestamp: new Date().toISOString(), version: "GMIE-v1.0.0" },
+			});
+		}
+	});
+
+	/**
+	 * GET /api/macro/intelligence/history
+	 * Returns paginated Point-in-Time (PIT) historical GMIE snapshots for audit replay and backtesting.
+	 */
+	app.get("/api/macro/intelligence/history", async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const days = Number.parseInt(String(req.query.days ?? "30"), 10) || 30;
+		const page = Number.parseInt(String(req.query.page ?? "1"), 10) || 1;
+		const limit = Number.parseInt(String(req.query.limit ?? "30"), 10) || 30;
+		try {
+			const history = await globalMarketIntelligenceEngine.getHistoricalSnapshots(days, page, limit);
+			return res.status(200).json({
+				success: true,
+				data: history.snapshots,
+				pagination: {
+					page: history.page,
+					limit: history.limit,
+					total: history.total,
+				},
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "GMIE-v1.0.0",
+					latency_ms: Date.now() - t0,
+				},
+			});
+		} catch (err: any) {
+			logger.error("[MacroRoutes] Failed to fetch GMIE PIT history", { error: err?.message });
+			return res.status(500).json({
+				success: false,
+				error: "GMIE_HISTORY_FAILED",
+				message: err?.message || "Failed to fetch GMIE historical snapshots",
 				meta: { timestamp: new Date().toISOString(), version: "GMIE-v1.0.0" },
 			});
 		}

@@ -2,6 +2,17 @@ node_modules
 dist
 .git
 .env
+.env.*
+**/.env
+**/.env.*
+cloudrun-env.yaml
+tmp-gcloud/
+.gcloud/
+.gcloud_config/
+.gcloud_tmp_config/
+gcloud_config/
+deploy_temp/
+deploy_test/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -19,4 +30,3 @@ tsc_errors.txt
 diagnostics_output.txt
 exports/
 client/public/videos/
-.env.youtube

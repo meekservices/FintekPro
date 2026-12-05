@@ -200,6 +200,9 @@ export async function closePool(): Promise<void> {
 		if (replicaPoolInstance) {
 			await replicaPoolInstance.end();
 		}
+		if (prodPool && prodPool !== pool) {
+			await prodPool.end();
+		}
 		console.log("[DB Pool] Pool closed gracefully");
 	} catch (err) {
 		if (!((err as Error)?.message || "").includes("end on the pool")) {
@@ -225,6 +228,14 @@ export function getProductionDb() {
 		);
 	}
 
+	// Reuse primary pool when PRODUCTION_DATABASE_URL is identical to primary dbUrl
+	// (prevents leaking 30-40 unmanaged Cloud SQL connections across autoscaled pods)
+	if (dbUrl && prodUrl === dbUrl) {
+		prodPool = pool;
+		prodDb = db;
+		return prodDb;
+	}
+
 	const isRailwayInternal = prodUrl.includes(".railway.internal");
 	const needsSsl =
 		!isRailwayInternal &&
@@ -237,8 +248,10 @@ export function getProductionDb() {
 	prodPool = new Pool({
 		connectionString: prodUrl,
 		max: 5,
-		idleTimeoutMillis: 30000,
-		connectionTimeoutMillis: 20000,
+		idleTimeoutMillis: 10_000,
+		connectionTimeoutMillis: 20_000,
+		allowExitOnIdle: true,
+		statement_timeout: 30_000,
 		ssl: !!needsSsl,
 	});
 

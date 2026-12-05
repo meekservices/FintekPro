@@ -247,7 +247,7 @@ import {
 	type UnifiedCartItem,
 	type InsertUnifiedCartItem,
 } from "@shared/schema";
-import { randomUUID } from "crypto";
+import { randomUUID, timingSafeEqual } from "crypto";
 import { db } from "./db";
 import {
 	eq,
@@ -299,7 +299,20 @@ const PgSessionBase = connectPg(session);
  */
 class CachedPgSessionStore extends PgSessionBase {
 	private memCache = new Map<string, SessionCacheEntry>();
-	private readonly CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes
+	private readonly CACHE_TTL_MS = 15 * 1000; // 15s cap limits cross-pod revocation lag in Zero-Redis mode
+	private readonly MAX_MEM_SESSIONS = 10_000;
+
+	private setMemCache(sid: string, entry: SessionCacheEntry): void {
+		if (this.memCache.has(sid)) {
+			this.memCache.delete(sid);
+		} else if (this.memCache.size >= this.MAX_MEM_SESSIONS) {
+			const oldestKey = this.memCache.keys().next().value;
+			if (oldestKey !== undefined) {
+				this.memCache.delete(oldestKey);
+			}
+		}
+		this.memCache.set(sid, entry);
+	}
 
 	constructor(options: any) {
 		super(options);
@@ -332,7 +345,7 @@ class CachedPgSessionStore extends PgSessionBase {
 				}
 
 				if (sessionData) {
-					this.memCache.set(sid, { sess: sessionData, cachedAt: now });
+					this.setMemCache(sid, { sess: sessionData, cachedAt: now });
 					// Also backfill Redis
 					if (process.env.REDIS_URL) {
 						import("./utils/redis-client")
@@ -379,7 +392,7 @@ class CachedPgSessionStore extends PgSessionBase {
 					if (typeof redisVal === "string") {
 						try {
 							const parsed = JSON.parse(redisVal);
-							this.memCache.set(sid, { sess: parsed, cachedAt: now });
+							this.setMemCache(sid, { sess: parsed, cachedAt: now });
 							return fn(null, parsed);
 						} catch {
 							// fall through
@@ -409,7 +422,7 @@ class CachedPgSessionStore extends PgSessionBase {
 	}
 
 	override set(sid: string, sess: any, fn?: (err?: any) => void): void {
-		this.memCache.set(sid, { sess, cachedAt: Date.now() });
+		this.setMemCache(sid, { sess, cachedAt: Date.now() });
 
 		const redisPromise: Promise<void> = process.env.REDIS_URL
 			? import("./utils/redis-client")
@@ -689,14 +702,44 @@ export class DatabaseStorage implements IStorage {
 		identifier: string,
 		type: string,
 		otp: string,
+		expectedPurpose?: string,
 	): Promise<boolean> {
 		const verification = await this.getOtpVerification(identifier, type);
 		if (!verification) return false;
+		if (verification.verified) return false;
 
 		const isExpired = new Date() > new Date(verification.expiresAt);
 		if (isExpired) return false;
 
-		return verification.otp === otp;
+		if (expectedPurpose) {
+			const meta = (verification.metadata ?? {}) as Record<string, unknown>;
+			if (meta.purpose !== expectedPurpose) {
+				return false;
+			}
+		}
+
+		const storedBuf = Buffer.from(String(verification.otp), "utf8");
+		const suppliedBuf = Buffer.from(String(otp), "utf8");
+		if (
+			storedBuf.length !== suppliedBuf.length ||
+			!timingSafeEqual(storedBuf, suppliedBuf)
+		) {
+			return false;
+		}
+
+		// Single-use atomic consume: prevent replay of the same OTP
+		const consumed = await db
+			.update(schema.otpVerifications)
+			.set({ verified: true })
+			.where(
+				and(
+					eq(schema.otpVerifications.id, verification.id),
+					eq(schema.otpVerifications.verified, false),
+				),
+			)
+			.returning({ id: schema.otpVerifications.id });
+
+		return consumed.length > 0;
 	}
 
 	async cleanupExpiredOtps(retries = 2): Promise<void> {

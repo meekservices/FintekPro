@@ -40,7 +40,7 @@ const JOB_NAME = "fintekpro-nav-sync";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
 	logger.info(`[${JOB_NAME}] Starting NAV sync job`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -48,12 +48,15 @@ async function runJobBody(): Promise<void> {
 		timestamp: new Date().toISOString(),
 	});
 
+	let phasesSucceeded = 0;
+
 	try {
 		// Phase A: Mutual Fund NAV sync (AMFI)
 		logger.info(`[${JOB_NAME}] Phase A: AMFI NAV sync`);
 		try {
 			const { amfiNavScheduler } = await import("../server/services/amfi-nav-scheduler");
 			await amfiNavScheduler.runAMFIMasterSync();
+			phasesSucceeded++;
 			logger.info(`[${JOB_NAME}] Phase A complete: AMFI NAV sync`);
 		} catch (err) {
 			logger.warn(`[${JOB_NAME}] Phase A failed (non-fatal)`, { error: String(err) });
@@ -64,6 +67,7 @@ async function runJobBody(): Promise<void> {
 		try {
 			const { mfSyncScheduler } = await import("../server/services/mf-sync-scheduler");
 			await mfSyncScheduler.runAMFIMasterSync();
+			phasesSucceeded++;
 			logger.info(`[${JOB_NAME}] Phase B complete: MF sync`);
 		} catch (err) {
 			logger.warn(`[${JOB_NAME}] Phase B failed (non-fatal)`, { error: String(err) });
@@ -74,6 +78,7 @@ async function runJobBody(): Promise<void> {
 		try {
 			const { mutualFundMetricsService } = await import("../server/services/mutual-fund-metrics-service");
 			const result = await mutualFundMetricsService.batchUpdateReturns();
+			phasesSucceeded++;
 			logger.info(`[${JOB_NAME}] Phase C complete: ${result.successfulUpdates} schemes updated`);
 		} catch (err) {
 			logger.warn(`[${JOB_NAME}] Phase C failed (non-fatal)`, { error: String(err) });
@@ -85,19 +90,31 @@ async function runJobBody(): Promise<void> {
 			const { refreshAllPortfolioNavHistory } = await import("../server/services/model-portfolio-nav-service");
 			const { db } = await import("../server/db");
 			const navResult = await refreshAllPortfolioNavHistory(db);
+			phasesSucceeded++;
 			logger.info(`[${JOB_NAME}] Phase D complete: ${navResult.ok}/${navResult.total} model portfolios NAV updated`);
 		} catch (err) {
 			logger.warn(`[${JOB_NAME}] Phase D failed (non-fatal)`, { error: String(err) });
 		}
 
 		const latencyMs = Date.now() - START_TIME;
+		if (phasesSucceeded === 0) {
+			logger.error(`[${JOB_NAME}] All NAV sync phases failed — returning non-zero exit code for Cloud Run retry`, {
+				event: "JOB_FAILED",
+				job_name: JOB_NAME,
+				status: "error",
+				latency_ms: latencyMs,
+				retryable: true,
+			});
+			return 1;
+		}
 		logger.info(`[${JOB_NAME}] Job completed successfully`, {
 			event: "JOB_COMPLETE",
 			job_name: JOB_NAME,
 			status: "success",
+			phases_succeeded: phasesSucceeded,
 			latency_ms: latencyMs,
 		});
-		process.exit(0);
+		return 0;
 	} catch (err) {
 		const latencyMs = Date.now() - START_TIME;
 		logger.error(`[${JOB_NAME}] Job failed with unhandled error`, {
@@ -108,16 +125,20 @@ async function runJobBody(): Promise<void> {
 			latency_ms: latencyMs,
 			retryable: true,
 		});
-		process.exit(1); // Cloud Run Jobs will retry on non-zero exit
+		return 1;
 	}
 }
 
 async function run(): Promise<void> {
-	const { executed } = await withDistributedLock("job:fintekpro-nav-sync", 1800, runJobBody);
+	const { executed, result } = await withDistributedLock("job:fintekpro-nav-sync", 1800, runJobBody);
 	if (!executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
-		process.exit(0);
 	}
+	try {
+		const { closePool } = await import("../server/db");
+		await closePool();
+	} catch {}
+	process.exit(executed ? (result ?? 0) : 0);
 }
 
 run();

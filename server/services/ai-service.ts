@@ -4,6 +4,30 @@ import { GoogleGenAI } from "@google/genai";
 import crypto from "crypto";
 import { errorTrackingService } from "./error-tracking-service";
 import { logger } from "../logger";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+
+const ENTERPRISE_PII_SAFE_PROVIDERS = new Set<string>([
+	"gemini",
+	"openai",
+	"openai-direct",
+	"anthropic",
+]);
+
+/**
+ * Filters provider fallback chain to eliminate free-tier community endpoints in
+ * production and restrict PII-bearing prompts strictly to enterprise providers.
+ */
+export function filterCompliantProviderChain<
+	T extends { provider: string; model: string },
+>(chain: T[], containsRedactedPii: boolean, isProd: boolean): T[] {
+	return chain.filter(({ provider, model }) => {
+		if (isProd && model.endsWith(":free")) return false;
+		if (containsRedactedPii && !ENTERPRISE_PII_SAFE_PROVIDERS.has(provider)) {
+			return false;
+		}
+		return true;
+	});
+}
 
 // the newest OpenAI model is "gpt-4o" which was released August 7, 2025. do not change this unless explicitly requested by the user
 
@@ -590,13 +614,41 @@ export class AIService {
 		const fallbackChain =
 			capability === AICapability.OPTIMIZED ? speedFallbackChain : qualityFallbackChain;
 
-		// Put the selected initial provider first, dedupe the rest
-		const finalChain = [
+		// DPDP Act 2023 Central LLM Egress Firewall: sanitize ALL outbound messages before provider routing
+		const redactedFieldsSet = new Set<string>();
+		const sanitizedMessages: ChatMessage[] = messages.map((m) => {
+			if (typeof m.content !== "string") return m;
+			const { sanitized, maskedFields } = faspAiGuardrailService.sanitizeInbound(
+				m.content,
+			);
+			for (const f of maskedFields) redactedFieldsSet.add(f);
+			return { ...m, content: sanitized };
+		});
+		const containsRedactedPii = Array.from(redactedFieldsSet).some(
+			(f) => f !== "PromptInjection",
+		);
+		if (redactedFieldsSet.size > 0) {
+			logger.warn("[AIService] Central LLM PII/Injection firewall redacted outbound content", {
+				event: "LLM_PII_FIREWALL_REDACTED",
+				user_id: userId || "system",
+				redacted_categories: Array.from(redactedFieldsSet),
+				feature: feature || "chat",
+			});
+		}
+
+		// Put the selected initial provider first, dedupe the rest, and enforce DPDP provider policy
+		const rawChain = [
 			{ provider: initialProvider, model: initialModel },
 			...fallbackChain.filter(
 				(p) => !(p.provider === initialProvider && p.model === initialModel),
 			),
 		];
+		const filteredChain = filterCompliantProviderChain(
+			rawChain,
+			containsRedactedPii,
+			process.env.NODE_ENV === "production",
+		);
+		const finalChain = filteredChain.length > 0 ? filteredChain : rawChain.filter((p) => ENTERPRISE_PII_SAFE_PROVIDERS.has(p.provider));
 
 		let lastError: Error | null = null;
 		const MAX_RETRIES = 1; // Reduced since we have fallback
@@ -635,7 +687,7 @@ export class AIService {
 
 					if (provider === "openai" || provider === "openai-direct") {
 						result = await this.chatWithOpenAI(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,
@@ -643,35 +695,35 @@ export class AIService {
 						);
 					} else if (provider === "groq" && groq) {
 						result = await this.chatWithGroq(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,
 						);
 					} else if (provider === "cerebras" && cerebras) {
 						result = await this.chatWithCerebras(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,
 						);
 					} else if (provider === "cloudflare" && cloudflare) {
 						result = await this.chatWithCloudflare(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,
 						);
 					} else if (provider === "openrouter" && openrouter) {
 						result = await this.chatWithOpenRouter(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,
 						);
 					} else if (provider === "gemini" && gemini) {
 						result = await this.chatWithGemini(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,
@@ -679,7 +731,7 @@ export class AIService {
 						);
 					} else if (provider === "anthropic" && anthropicApiKey) {
 						result = await this.chatWithAnthropic(
-							messages,
+							sanitizedMessages,
 							model,
 							temperature,
 							maxTokens,

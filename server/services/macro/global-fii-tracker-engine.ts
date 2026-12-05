@@ -398,8 +398,28 @@ export class GlobalFiiTrackerEngine {
 
     const sorted = [...report.scorecards].sort((a, b) => b.compositeFiiScore - a.compositeFiiScore);
 
-    // Dynamic 30-day score deltas based on flow momentum and institutional rotation
-    const deltas: Record<string, number> = {
+    // Attempt reading empirical 30-day prior scores from global_fii_scorecard_history
+    const empiricalDeltas = new Map<string, number>();
+    try {
+      const histRes = await db.execute(sql`
+        SELECT DISTINCT ON (country_code) country_code, composite_fii_score
+        FROM global_fii_scorecard_history
+        WHERE snapshot_date <= CURRENT_DATE - INTERVAL '25 days'
+        ORDER BY country_code, snapshot_date DESC
+      `);
+      for (const row of histRes.rows as Array<{ country_code: string; composite_fii_score: string }>) {
+        const prev = Number.parseFloat(String(row.composite_fii_score));
+        const curr = sorted.find((s) => s.countryCode === row.country_code)?.compositeFiiScore;
+        if (!Number.isNaN(prev) && typeof curr === "number") {
+          empiricalDeltas.set(row.country_code, Number((curr - prev).toFixed(1)));
+        }
+      }
+    } catch {
+      // Cold-start fallback until 30D history accumulates
+    }
+
+    // Calibrated baseline 30-day score deltas (used only on cold start before 30D PIT history accumulates)
+    const fallbackDeltas: Record<string, number> = {
       IN: +1.8,
       US: +0.6,
       TW: +2.4,
@@ -423,7 +443,7 @@ export class GlobalFiiTrackerEngine {
         countryName: c.countryName,
         region: c.region,
         compositeFiiScore: c.compositeFiiScore,
-        delta30dScore: deltas[c.countryCode] ?? 0.0,
+        delta30dScore: empiricalDeltas.get(c.countryCode) ?? fallbackDeltas[c.countryCode] ?? 0.0,
         allocationStance: c.fiiAllocationStance,
         projectedFiiFlowTrend: c.projectedFiiFlowTrend,
         cumulative30dFlowUsdMn: flow?.trailing30dCumulativeUsdMn ?? 0,
@@ -906,6 +926,50 @@ export class GlobalFiiTrackerEngine {
             projected_flow_trend = EXCLUDED.projected_flow_trend,
             key_drivers = EXCLUDED.key_drivers,
             updated_at = NOW();
+        `);
+      }
+
+      // 1b. Append immutable daily PIT scorecard history for empirical 30D/90D delta computation
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS global_fii_scorecard_history (
+          id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+          snapshot_date DATE NOT NULL,
+          country_code VARCHAR(10) NOT NULL,
+          composite_fii_score NUMERIC(6, 2) NOT NULL,
+          fii_allocation_stance VARCHAR(50) NOT NULL,
+          macro_growth_score NUMERIC(6, 2) NOT NULL,
+          fx_risk_score NUMERIC(6, 2) NOT NULL,
+          valuation_score NUMERIC(6, 2) NOT NULL,
+          liquidity_policy_score NUMERIC(6, 2) NOT NULL,
+          market_accessibility_score NUMERIC(6, 2) NOT NULL,
+          geopolitical_score NUMERIC(6, 2) NOT NULL,
+          source VARCHAR(20) NOT NULL DEFAULT 'system',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_gfsh_date_country
+          ON global_fii_scorecard_history (snapshot_date, country_code);
+      `);
+      for (const sc of report.scorecards) {
+        await db.execute(sql`
+          INSERT INTO global_fii_scorecard_history (
+            snapshot_date, country_code, composite_fii_score, fii_allocation_stance,
+            macro_growth_score, fx_risk_score, valuation_score,
+            liquidity_policy_score, market_accessibility_score, geopolitical_score, source
+          ) VALUES (
+            ${today}, ${sc.countryCode}, ${sc.compositeFiiScore}, ${sc.fiiAllocationStance},
+            ${sc.macroGrowthScore}, ${sc.fxRiskScore}, ${sc.valuationAttractivenessScore},
+            ${sc.liquidityPolicyScore}, ${sc.marketAccessibilityScore}, ${sc.geopoliticalStabilityScore},
+            'system'
+          )
+          ON CONFLICT (snapshot_date, country_code) DO UPDATE SET
+            composite_fii_score = EXCLUDED.composite_fii_score,
+            fii_allocation_stance = EXCLUDED.fii_allocation_stance,
+            macro_growth_score = EXCLUDED.macro_growth_score,
+            fx_risk_score = EXCLUDED.fx_risk_score,
+            valuation_score = EXCLUDED.valuation_score,
+            liquidity_policy_score = EXCLUDED.liquidity_policy_score,
+            market_accessibility_score = EXCLUDED.market_accessibility_score,
+            geopolitical_score = EXCLUDED.geopolitical_score;
         `);
       }
 

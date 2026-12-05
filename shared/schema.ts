@@ -6782,7 +6782,7 @@ export const insertPendingAppointmentSchema = createInsertSchema(pendingAppointm
 export type PendingAppointment = typeof pendingAppointments.$inferSelect;
 export type InsertPendingAppointment = z.infer<typeof insertPendingAppointmentSchema>;
 
-// Immutable Audit Logs Table (append-only, no updates or deletes allowed)
+// Immutable Audit Logs Table (append-only, WORM-protected via PostgreSQL trigger)
 export const immutableAuditLogs = pgTable("immutable_audit_logs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   timestamp: timestamp("timestamp").notNull().defaultNow(),
@@ -6797,7 +6797,11 @@ export const immutableAuditLogs = pgTable("immutable_audit_logs", {
   metadata: jsonb("metadata").notNull().default('{}'),
   checksum: varchar("checksum", { length: 64 }).notNull(),
   previousChecksum: varchar("previous_checksum", { length: 64 }),
-});
+}, (table) => [
+  index("idx_immutable_audit_timestamp").on(table.timestamp),
+  index("idx_immutable_audit_user").on(table.userId),
+  index("idx_immutable_audit_entity").on(table.entityType, table.entityId),
+]);
 
 export type ImmutableAuditLog = typeof immutableAuditLogs.$inferSelect;
 export type InsertImmutableAuditLog = typeof immutableAuditLogs.$inferInsert;

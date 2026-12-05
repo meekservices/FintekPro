@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import twilio from "twilio";
 import { Request, Response, Router } from "express";
@@ -75,7 +76,13 @@ class TwilioWebhookService {
 
 	validateRequest(req: Request): boolean {
 		if (!this.isConfigured || !this.authToken) {
-			console.warn("⚠️ Twilio webhook validation skipped - not configured");
+			if (process.env.NODE_ENV === "production") {
+				console.error(
+					"❌ Twilio webhook rejected — TWILIO_AUTH_TOKEN not configured in production",
+				);
+				return false;
+			}
+			console.warn("⚠️ Twilio webhook validation skipped - not configured (non-prod)");
 			return true;
 		}
 

@@ -40,7 +40,7 @@ const actionArg =
 	process.argv.find((a) => a.startsWith("--action="))?.split("=")[1]?.toLowerCase() ||
 	"generate";
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
 	logger.info(`[${JOB_NAME}] Starting pick execution job (action: ${actionArg})`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -78,7 +78,7 @@ async function runJobBody(): Promise<void> {
 					status: "skipped",
 				},
 			);
-			process.exit(0);
+			return 0;
 		}
 
 		// Import service dynamically to ensure clean process boot
@@ -132,17 +132,7 @@ async function runJobBody(): Promise<void> {
 			...resultSummary,
 		});
 
-		// Tear down database pool so the container process exits immediately without hanging
-		try {
-			const { pool } = await import("../server/db");
-			if (pool && typeof pool.end === "function") {
-				await pool.end();
-			}
-		} catch {
-			// Non-fatal pool teardown
-		}
-
-		process.exit(0);
+		return 0;
 	} catch (err) {
 		const latencyMs = Date.now() - START_TIME;
 		logger.error(`[${JOB_NAME}] Job failed with error`, {
@@ -153,26 +143,20 @@ async function runJobBody(): Promise<void> {
 			latency_ms: latencyMs,
 			retryable: false,
 		});
-
-		try {
-			const { pool } = await import("../server/db");
-			if (pool && typeof pool.end === "function") {
-				await pool.end();
-			}
-		} catch {
-			// Non-fatal pool teardown
-		}
-
-		process.exit(1);
+		return 1;
 	}
 }
 
 async function run(): Promise<void> {
-	const { executed } = await withDistributedLock(`job:fintekpro-picks:${actionArg}`, 600, runJobBody);
+	const { executed, result } = await withDistributedLock(`job:fintekpro-picks:${actionArg}`, 600, runJobBody);
 	if (!executed) {
 		logger.info(`[${JOB_NAME}] Skipped (action=${actionArg}) — distributed lock held by another execution`);
-		process.exit(0);
 	}
+	try {
+		const { closePool } = await import("../server/db");
+		await closePool();
+	} catch {}
+	process.exit(executed ? (result ?? 0) : 0);
 }
 
 run();

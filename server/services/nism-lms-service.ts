@@ -726,11 +726,30 @@ export interface NismPracticeTestResult {
 
 export class NismLmsService {
 	private initialized = false;
-	private ltiSecret: string;
 	private lmsBaseUrl: string;
 
+	private getLtiSecret(): string {
+		const derivedFromMaster = process.env.ENCRYPTION_MASTER_KEY
+			? crypto
+					.createHmac("sha256", process.env.ENCRYPTION_MASTER_KEY)
+					.update("fintekpro_nism_lti_v1")
+					.digest("hex")
+			: undefined;
+		const secret =
+			process.env.NISM_LTI_SECRET ||
+			derivedFromMaster ||
+			(process.env.NODE_ENV !== "production"
+				? "fintekpro_nism_lti_dev_secret"
+				: undefined);
+		if (!secret) {
+			throw new Error(
+				"CRITICAL SECURITY ERROR: NISM_LTI_SECRET (or ENCRYPTION_MASTER_KEY) must be configured in production.",
+			);
+		}
+		return secret;
+	}
+
 	constructor() {
-		this.ltiSecret = process.env.NISM_LTI_SECRET || "fintekpro_nism_lti_secret_2026_prod";
 		this.lmsBaseUrl = process.env.NISM_LMS_BASE_URL || "https://online.nism.ac.in/nismlms";
 	}
 
@@ -960,7 +979,7 @@ export class NismLmsService {
 		const b64Header = Buffer.from(JSON.stringify(header)).toString("base64url");
 		const b64Payload = Buffer.from(JSON.stringify(payload)).toString("base64url");
 		const signature = crypto
-			.createHmac("sha256", this.ltiSecret)
+			.createHmac("sha256", this.getLtiSecret())
 			.update(`${b64Header}.${b64Payload}`)
 			.digest("base64url");
 

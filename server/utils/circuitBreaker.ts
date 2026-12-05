@@ -5,6 +5,8 @@
 
 import { CircuitOpenError } from "./errors";
 
+import { logger } from "../logger";
+
 export enum CircuitState {
 	CLOSED = "CLOSED",
 	OPEN = "OPEN",
@@ -99,6 +101,11 @@ export class CircuitBreaker {
 	 * Record a failed execution
 	 */
 	private onFailure(error: Error): void {
+		// Clean expired failure window BEFORE recording the new failure timestamp
+		if (this.state === CircuitState.CLOSED) {
+			this.cleanOldFailures();
+		}
+
 		this.stats.failures++;
 		this.stats.consecutiveSuccesses = 0;
 		this.stats.lastFailureTime = Date.now();
@@ -112,8 +119,6 @@ export class CircuitBreaker {
 		}
 
 		if (this.state === CircuitState.CLOSED) {
-			this.cleanOldFailures();
-
 			if (this.stats.failures >= this.options.failureThreshold) {
 				this.transitionTo(CircuitState.OPEN);
 				this.scheduleReset();
@@ -161,7 +166,7 @@ export class CircuitBreaker {
 
 		this.options.onStateChange(newState, this.serviceName);
 
-		console.log(
+		logger.info(
 			`[CircuitBreaker] ${this.serviceName}: ${oldState} → ${newState}`,
 		);
 	}

@@ -7,6 +7,7 @@ import {
 } from "@shared/schema";
 import { eq, and, lte } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import Decimal from "decimal.js";
 
 /**
  * Bond Order Lifecycle Management
@@ -125,11 +126,18 @@ export async function createBondOrder(params: {
 				orderType: "buy",
 				orderCategory: "market",
 				quantity: params.quantity,
-				faceValue: params.faceValue.toString(),
-				totalFaceValue: (params.faceValue * params.quantity).toString(),
-				orderPrice: params.pricePerUnit.toString(),
-				grossAmount: params.totalAmount.toString(),
-				netAmount: params.totalAmount.toString(),
+				faceValue: new Decimal(params.faceValue).toFixed(2),
+				totalFaceValue: new Decimal(params.faceValue)
+					.mul(params.quantity)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+					.toFixed(2),
+				orderPrice: new Decimal(params.pricePerUnit).toFixed(4),
+				grossAmount: new Decimal(params.totalAmount)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+					.toFixed(2),
+				netAmount: new Decimal(params.totalAmount)
+					.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+					.toFixed(2),
 				orderStatus: "pending",
 				paymentStatus: "pending",
 				paymentMethod: params.paymentMethod,

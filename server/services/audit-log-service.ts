@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
@@ -103,7 +104,15 @@ class AuditLogService {
 		});
 
 		const secret =
-			process.env.COMPLIANCE_SECRET || "fintekpro_audit_fallback_key_2024";
+			process.env.COMPLIANCE_SECRET ||
+			(process.env.NODE_ENV !== "production"
+				? "fintekpro_dev_audit_key"
+				: undefined);
+		if (!secret) {
+			throw new Error(
+				"CRITICAL SECURITY ERROR: COMPLIANCE_SECRET must be configured in production for audit log HMAC chaining.",
+			);
+		}
 
 		return crypto.createHmac("sha256", secret).update(data).digest("hex");
 	}

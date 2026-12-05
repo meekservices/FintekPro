@@ -10,8 +10,10 @@
 import { Router, Request, Response } from "express";
 import { multiVendorInfraService } from "../services/multi-vendor-infra-service";
 import { logger } from "../logger";
+import { requireAdmin } from "../middleware/roleMiddleware";
 
 const router = Router();
+router.use(requireAdmin);
 
 /**
  * GET /api/infra/vendors

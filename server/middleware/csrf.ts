@@ -44,14 +44,22 @@ export const createCsrfProtection = () => {
 			"/login", // Login POST — session/CSRF token not yet established
 			"/login/otp", // OTP login — same reason
 			"/login/pin", // PIN login — same reason
+			"/login/request-otp",
+			"/login/verify-otp",
+			"/login/verify-pin",
 			"/register", // Registration — no session yet
+			// External provider webhooks — protected by fail-closed HMAC signature verification
+			"/webhooks",
+			"/payments/cashfree/webhook",
+			"/payments/phonepe/callback",
+			"/twilio",
+			"/zoho/webhooks",
+			"/sandbox/webhooks",
+			"/iris/webhook",
 		];
 		if (
 			CSRF_EXEMPT_PATHS.some(
-				(p) =>
-					req.path === p ||
-					req.path.startsWith(p + "/") ||
-					req.path.endsWith(p),
+				(p) => req.path === p || req.path.startsWith(p + "/"),
 			)
 		) {
 			return next();

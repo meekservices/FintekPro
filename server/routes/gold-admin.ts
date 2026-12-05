@@ -1,10 +1,13 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { Router, Request, Response } from "express";
 import { db } from "../db";
 import { sgbPrimaryIssues, governmentSecurities } from "@shared/schema";
 import { eq } from "drizzle-orm";
+import { requireAdmin } from "../middleware/roleMiddleware";
 
 const router = Router();
+router.use(requireAdmin);
 
 router.get("/sgb-issues", async (req: Request, res: Response) => {
 	try {

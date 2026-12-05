@@ -11,13 +11,19 @@
 import { randomBytes } from "crypto";
 import type { Request, Response, NextFunction } from "express";
 import { logger } from "./logger";
+import {
+	traceContextStorage,
+	getCurrentTraceContext,
+	type TraceContext,
+} from "./utils/trace-context";
 
-export interface TraceContext {
-	traceId: string;
-	spanId: string;
-	parentSpanId?: string;
-	traceFlags: string;
-}
+export { traceContextStorage, getCurrentTraceContext, type TraceContext };
+
+// Strict W3C Trace Context v00 regex (32 lowercase hex trace-id, 16 hex parent-id, 2 hex flags)
+const W3C_TRACEPARENT_RE =
+	/^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const ALL_ZERO_TRACE_ID = "0".repeat(32);
+const ALL_ZERO_SPAN_ID = "0".repeat(16);
 
 export class TelemetryTracer {
 	/**
@@ -40,14 +46,17 @@ export class TelemetryTracer {
 	 */
 	static extractOrStartTrace(header?: string): TraceContext {
 		if (header && typeof header === "string") {
-			const parts = header.trim().split("-");
-			if (parts.length === 4 && parts[0] === "00") {
-				return {
-					traceId: parts[1],
-					parentSpanId: parts[2],
-					spanId: TelemetryTracer.generateSpanId(),
-					traceFlags: parts[3],
-				};
+			const match = W3C_TRACEPARENT_RE.exec(header.trim().toLowerCase());
+			if (match) {
+				const [, traceId, parentSpanId, traceFlags] = match;
+				if (traceId !== ALL_ZERO_TRACE_ID && parentSpanId !== ALL_ZERO_SPAN_ID) {
+					return {
+						traceId,
+						parentSpanId,
+						spanId: TelemetryTracer.generateSpanId(),
+						traceFlags,
+					};
+				}
 			}
 		}
 
@@ -77,9 +86,13 @@ export function distributedTracingMiddleware(
 	const rawHeader = req.headers["traceparent"] as string | undefined;
 	const traceContext = TelemetryTracer.extractOrStartTrace(rawHeader);
 
-	// Attach trace properties to request
+	// Attach trace properties to request and res.locals (for unified error correlation)
 	(req as any).traceContext = traceContext;
 	(req as any).traceId = traceContext.traceId;
+	if (!res.locals) {
+		(res as any).locals = {};
+	}
+	res.locals.traceId = traceContext.traceId;
 
 	// Stamp outgoing response headers
 	res.setHeader("x-trace-id", traceContext.traceId);
@@ -99,7 +112,7 @@ export function distributedTracingMiddleware(
 		}
 	});
 
-	next();
+	traceContextStorage.run(traceContext, () => next());
 }
 
 /**
@@ -117,30 +130,32 @@ export async function withTraceSpan<T>(
 	};
 
 	const startTime = Date.now();
-	try {
-		const result = await fn(context);
-		const durationMs = Date.now() - startTime;
-		if (durationMs > 2000) {
-			logger.info(`[Tracing] Background operation completed`, {
-				event: "BACKGROUND_SPAN_COMPLETE",
+	return traceContextStorage.run(context, async () => {
+		try {
+			const result = await fn(context);
+			const durationMs = Date.now() - startTime;
+			if (durationMs > 2000) {
+				logger.info(`[Tracing] Background operation completed`, {
+					event: "BACKGROUND_SPAN_COMPLETE",
+					operation: operationName,
+					traceId: context.traceId,
+					spanId: context.spanId,
+					durationMs,
+				});
+			}
+			return result;
+		} catch (error: any) {
+			const durationMs = Date.now() - startTime;
+			logger.error(`[Tracing] Background operation failed`, {
+				event: "BACKGROUND_SPAN_FAILED",
 				operation: operationName,
 				traceId: context.traceId,
 				spanId: context.spanId,
 				durationMs,
+				error: error.message || String(error),
 			});
+			throw error;
 		}
-		return result;
-	} catch (error: any) {
-		const durationMs = Date.now() - startTime;
-		logger.error(`[Tracing] Background operation failed`, {
-			event: "BACKGROUND_SPAN_FAILED",
-			operation: operationName,
-			traceId: context.traceId,
-			spanId: context.spanId,
-			durationMs,
-			error: error.message || String(error),
-		});
-		throw error;
-	}
+	});
 }
 

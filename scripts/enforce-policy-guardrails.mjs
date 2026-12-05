@@ -109,12 +109,80 @@ function checkZeroSyntheticCommodityMath() {
 }
 
 /**
+ * RULE 3: Security & Secret Hygiene Guard
+ * Prevents accidental secret archive whitelisting, IP-spoofing proxy settings,
+ * and hardcoded production fallback secrets.
+ */
+function checkSecurityAndSecretHygiene() {
+  console.log('🔍 Checking Rule 3: Security & Secret Hygiene...');
+
+  const gcloudignorePath = path.join(PROJECT_ROOT, '.gcloudignore');
+  if (fs.existsSync(gcloudignorePath)) {
+    const lines = fs.readFileSync(gcloudignorePath, 'utf-8').split('\n');
+    lines.forEach((lineText, idx) => {
+      if (lineText.trim() === '!cloudrun-env.yaml') {
+        logViolation(
+          'SECRET_UPLOAD_VIOLATION',
+          gcloudignorePath,
+          idx + 1,
+          'Never whitelist !cloudrun-env.yaml in .gcloudignore — plaintext secrets must not be uploaded to Cloud Build.',
+        );
+      }
+    });
+  }
+
+  const authSetupPath = path.join(PROJECT_ROOT, 'server/auth-setup.ts');
+  if (fs.existsSync(authSetupPath)) {
+    const lines = fs.readFileSync(authSetupPath, 'utf-8').split('\n');
+    lines.forEach((lineText, idx) => {
+      if (/app\.set\(\s*["']trust proxy["']\s*,\s*true\s*\)/.test(lineText)) {
+        logViolation(
+          'TRUST_PROXY_SPOOFING_VIOLATION',
+          authSetupPath,
+          idx + 1,
+          'Unsafe app.set("trust proxy", true) allows X-Forwarded-For IP spoofing; use hop count (1) in preboot-middleware.ts.',
+        );
+      }
+    });
+  }
+}
+
+/**
+ * RULE 4: Cloud Run Job Distributed Lock Hygiene
+ * Jobs must never call process.exit() inside runJobBody(), which skips
+ * withDistributedLock's finally { handle.release() } block.
+ */
+function checkJobDistributedLockHygiene() {
+  console.log('🔍 Checking Rule 4: Cloud Run Job Distributed Lock Hygiene...');
+
+  const jobsDir = path.join(PROJECT_ROOT, 'jobs');
+  if (!fs.existsSync(jobsDir)) return;
+
+  for (const file of fs.readdirSync(jobsDir)) {
+    if (!file.endsWith('.ts')) continue;
+    const filePath = path.join(jobsDir, file);
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const bodyMatch = content.match(/async function runJobBody[\s\S]*?(?=\n(?:export\s+)?async function (?:run|teardownAndExit))/);
+    if (bodyMatch && /process\.exit\s*\(/.test(bodyMatch[0])) {
+      logViolation(
+        'JOB_LOCK_LEAK_VIOLATION',
+        filePath,
+        1,
+        'process.exit() found inside runJobBody() — return an exit code instead so withDistributedLock() can release the lock cleanly.',
+      );
+    }
+  }
+}
+
+/**
  * Run All Checks
  */
 function runPolicyEnforcement() {
   console.log('\n🛡️  Running FintekPro Policy & Regulatory Guardrail Enforcer...');
   checkBrandNeutrality();
   checkZeroSyntheticCommodityMath();
+  checkSecurityAndSecretHygiene();
+  checkJobDistributedLockHygiene();
 
   if (violationsCount > 0) {
     console.error(`\n❌ Policy check FAILED with ${violationsCount} violation(s).`);

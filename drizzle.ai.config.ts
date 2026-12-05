@@ -12,7 +12,7 @@ export default defineConfig({
   dialect: "postgresql",
   dbCredentials: {
     url: rawUrl,
-    ssl: { rejectUnauthorized: false },
+    ssl: { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false" },
   },
   // We want to apply this to the public schema but ONLY for daily_picks if possible, 
   // but drizzle-kit push will try to sync the whole file.

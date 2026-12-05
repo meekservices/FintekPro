@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { Express } from "express";
 import { storage } from "../../storage";
@@ -313,11 +314,13 @@ export function registerPaymentPart1Routes(app: Express): void {
 			const signature = req.headers["x-webhook-signature"] as string;
 			const timestamp = req.headers["x-webhook-timestamp"] as string;
 
-			const rawBody = Buffer.isBuffer(req.body)
-				? req.body.toString("utf8")
-				: typeof req.body === "string"
-					? req.body
-					: JSON.stringify(req.body);
+			const rawBody = Buffer.isBuffer((req as any).rawBody)
+				? (req as any).rawBody.toString("utf8")
+				: Buffer.isBuffer(req.body)
+					? req.body.toString("utf8")
+					: typeof req.body === "string"
+						? req.body
+						: JSON.stringify(req.body);
 
 			if (!signature || !timestamp) {
 				console.error("⚠️ Cashfree webhook missing signature headers");

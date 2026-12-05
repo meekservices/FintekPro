@@ -1,7 +1,9 @@
 import { Router, Request, Response } from "express";
 import { marketRegimeDetector } from "../../services/risk";
+import { requireAdmin } from "../../middleware/roleMiddleware";
 
 const router = Router();
+router.use(requireAdmin);
 
 /**
  * Platform Policy Status Endpoint

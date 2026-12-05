@@ -358,6 +358,11 @@ export function registerAuthRoutes(app: Express) {
 					if (!user || !(await comparePasswords(password, user.password))) {
 						return done(null, false, { message: "Invalid credentials" });
 					}
+					if (user.isActive === false) {
+						return done(null, false, {
+							message: "Account has been deactivated. Contact support.",
+						});
+					}
 					return done(null, user);
 				} catch (err) {
 					return done(err);
@@ -477,7 +482,7 @@ export function registerAuthRoutes(app: Express) {
 							);
 						}
 
-						// Store OTP for verification (using normalized identifier as the key)
+						// Store OTP for verification (using normalized identifier + login purpose)
 						const normalizedOtpDestination =
 							normalizeIdentifier(otpDestination);
 						await storage.createOtpVerification({
@@ -486,6 +491,7 @@ export function registerAuthRoutes(app: Express) {
 							type: otpType,
 							expiresAt,
 							verified: false,
+							metadata: { purpose: "login", userId: user.id },
 						});
 
 						// Bind OTP verification to the password-authenticated user. Mobile
@@ -493,7 +499,9 @@ export function registerAuthRoutes(app: Express) {
 						// verify-otp must not resolve the session by mobile alone.
 						if (req.session) {
 							(req.session as any).pendingLoginUserId = user.id;
-							(req.session as any).pendingLoginOtpIdentifier = otpDestination;
+							(req.session as any).pendingLoginOtpIdentifier =
+								normalizedOtpDestination;
+							(req.session as any).pendingLoginPasswordVerified = true;
 							// CRITICAL: Explicitly save session to PostgreSQL store so that
 							// verify-otp can read pendingLoginUserId even if it hits a different
 							// Cloud Run instance (connect-pg-simple needs explicit save with resave:false)
@@ -696,6 +704,28 @@ export function registerAuthRoutes(app: Express) {
 				return apiResponse.notFound(res, "User not found with this identifier");
 			}
 
+			if (user.isActive === false) {
+				return apiResponse.forbidden(
+					res,
+					"Account has been deactivated. Contact support.",
+				);
+			}
+
+			const PRIVILEGED_ROLES = new Set([
+				"superadmin",
+				"super_admin",
+				"admin",
+				"compliance_officer",
+				"regulatory_auditor",
+				"master_agent",
+			]);
+			if ((user.roles || []).some((r) => PRIVILEGED_ROLES.has(r))) {
+				return apiResponse.forbidden(
+					res,
+					"Privileged accounts must sign in with password + OTP",
+				);
+			}
+
 			const targetPortal = getTargetPortal(req);
 			if (!canAccessPortal(user, targetPortal)) {
 				return apiResponse.forbidden(res, portalDeniedMessage(targetPortal));
@@ -713,12 +743,20 @@ export function registerAuthRoutes(app: Express) {
 				type: otpType,
 				expiresAt,
 				verified: false,
+				metadata: { purpose: "login", userId: user.id },
 			});
 
 			if (req.session) {
 				(req.session as any).targetPortal = targetPortal;
 				(req.session as any).pendingLoginUserId = user.id;
-				(req.session as any).pendingLoginOtpIdentifier = identifier;
+				(req.session as any).pendingLoginOtpIdentifier = normalizedIdentifier;
+				(req.session as any).pendingLoginPasswordVerified = false;
+				await new Promise<void>((resolve) => {
+					req.session!.save((err) => {
+						if (err) console.warn("[OTP_REQUEST] Session save warning:", err);
+						resolve();
+					});
+				});
 			}
 
 			// Send OTP
@@ -786,46 +824,98 @@ export function registerAuthRoutes(app: Express) {
 
 			// Determine OTP type based on identifier
 			const otpType = identifier.includes("@") ? "email" : "mobile";
+			const pendingLoginUserId = (req.session as any)?.pendingLoginUserId as
+				| string
+				| undefined;
+			const pendingLoginOtpIdentifier = (req.session as any)
+				?.pendingLoginOtpIdentifier as string | undefined;
+			const pendingLoginPasswordVerified = Boolean(
+				(req.session as any)?.pendingLoginPasswordVerified,
+			);
 
-			// Try verifying OTP directly with the normalized identifier
-			console.log(`[VERIFY_OTP] Checking OTP for ${normalizedIdentifier}...`);
-			let isValid = await storage.verifyOtp(normalizedIdentifier, otpType, otp);
-
-			// If email identifier failed, the OTP may have been stored under the user's mobile number
-			// (login always prefers mobile for OTP delivery). Look up user and try mobile identifier.
-			let resolvedIdentifier = identifier;
+			let user: UserType | undefined;
+			let isValid = false;
+			let resolvedIdentifier = normalizedIdentifier;
 			let resolvedOtpType = otpType;
-			if (!isValid && otpType === "email") {
-				const userByEmail = await storage.getUserByEmail(identifier);
-				if (userByEmail?.mobile) {
-					console.log(
-						`[VERIFY_OTP] OTP not found by email, trying mobile: ${userByEmail.mobile}`,
+
+			if (pendingLoginUserId) {
+				// SECURITY (P0): Strictly bind OTP verification to the session's pending user
+				// and pendingLoginOtpIdentifier — never validate an arbitrary caller-supplied
+				// identifier and then log in pendingLoginUserId.
+				const pendingUser = await storage.getUser(pendingLoginUserId);
+				if (!pendingUser || !pendingLoginOtpIdentifier) {
+					return apiResponse.unauthorized(
+						res,
+						"Login session expired. Please restart login.",
 					);
-					isValid = await storage.verifyOtp(userByEmail.mobile, "mobile", otp);
-					if (isValid) {
-						resolvedIdentifier = userByEmail.mobile;
-						resolvedOtpType = "mobile";
-						console.log(`[VERIFY_OTP] Validated OTP via mobile fallback`);
+				}
+
+				const normalizedBoundId = normalizeIdentifier(
+					pendingLoginOtpIdentifier,
+				);
+				const pendingUserIdentifiers = new Set(
+					[
+						normalizedBoundId,
+						pendingUser.email ? normalizeIdentifier(pendingUser.email) : "",
+						pendingUser.mobile ? normalizeIdentifier(pendingUser.mobile) : "",
+					].filter(Boolean),
+				);
+
+				if (!pendingUserIdentifiers.has(normalizedIdentifier)) {
+					console.warn(
+						`[VERIFY_OTP] Session/identifier mismatch blocked for pendingLoginUserId=${pendingLoginUserId}`,
+					);
+					return apiResponse.unauthorized(
+						res,
+						"OTP identifier does not match active login session",
+					);
+				}
+
+				const boundOtpType = normalizedBoundId.includes("@")
+					? "email"
+					: "mobile";
+				isValid = await storage.verifyOtp(
+					normalizedBoundId,
+					boundOtpType,
+					otp,
+					"login",
+				);
+				resolvedIdentifier = normalizedBoundId;
+				resolvedOtpType = boundOtpType;
+				user = pendingUser;
+			} else {
+				// Stateless / legacy OTP flow without pending session binding
+				isValid = await storage.verifyOtp(
+					normalizedIdentifier,
+					otpType,
+					otp,
+					"login",
+				);
+
+				if (!isValid && otpType === "email") {
+					const userByEmail = await storage.getUserByEmail(identifier);
+					if (userByEmail?.mobile) {
+						const normalizedMobile = normalizeIdentifier(userByEmail.mobile);
+						isValid = await storage.verifyOtp(
+							normalizedMobile,
+							"mobile",
+							otp,
+							"login",
+						);
+						if (isValid) {
+							resolvedIdentifier = normalizedMobile;
+							resolvedOtpType = "mobile";
+							user = userByEmail;
+						}
 					}
 				}
 			}
 
 			if (!isValid) {
-				console.log(`❌ [VERIFY_OTP] Invalid or expired OTP for ${identifier}`);
-				return apiResponse.badRequest(res, "Invalid or expired OTP");
-			}
-
-			// OTP is valid - find user and complete login. Prefer the user that was
-			// authenticated during the password step; fall back to identifier lookup
-			// for passwordless/legacy OTP flows.
-			console.log(`[VERIFY_OTP] OTP valid. Resolving user...`);
-			let user: UserType | undefined;
-			const pendingLoginUserId = (req.session as any)?.pendingLoginUserId;
-			if (pendingLoginUserId) {
-				user = await storage.getUser(pendingLoginUserId);
 				console.log(
-					`[VERIFY_OTP] Resolved pending login user: ${pendingLoginUserId}`,
+					`❌ [VERIFY_OTP] Invalid or expired OTP for identifier=***${normalizedIdentifier.slice(-4)}`,
 				);
+				return apiResponse.badRequest(res, "Invalid or expired OTP");
 			}
 
 			if (!user && resolvedOtpType === "email") {
@@ -836,9 +926,34 @@ export function registerAuthRoutes(app: Express) {
 
 			if (!user) {
 				console.error(
-					`❌ [VERIFY_OTP] User not found after valid OTP: ${resolvedIdentifier}`,
+					`❌ [VERIFY_OTP] User not found after valid OTP for identifier=***${resolvedIdentifier.slice(-4)}`,
 				);
 				return apiResponse.notFound(res, "User not found");
+			}
+
+			if (user.isActive === false) {
+				return apiResponse.forbidden(
+					res,
+					"Account has been deactivated. Contact support.",
+				);
+			}
+
+			const PRIVILEGED_ROLES = new Set([
+				"superadmin",
+				"super_admin",
+				"admin",
+				"compliance_officer",
+				"regulatory_auditor",
+				"master_agent",
+			]);
+			if (
+				!pendingLoginPasswordVerified &&
+				(user.roles || []).some((r) => PRIVILEGED_ROLES.has(r))
+			) {
+				return apiResponse.forbidden(
+					res,
+					"Privileged accounts must sign in with password + OTP",
+				);
 			}
 
 			const targetPortal = getTargetPortal(req);
@@ -1328,6 +1443,13 @@ export function registerAuthRoutes(app: Express) {
 				);
 			}
 
+			if (user.isActive === false) {
+				return apiResponse.forbidden(
+					res,
+					"Account has been deactivated. Contact support.",
+				);
+			}
+
 			// Tester accounts (e.g. test@fintekpro.com) bypass mobile-verification
 			// and trusted-device checks when ALLOW_TESTER_BYPASS=true.
 			// This lets QA/admin log in with a fixed PIN without OTP delivery.
@@ -1430,13 +1552,15 @@ export function registerAuthRoutes(app: Express) {
 
 			const otp = generateOtp();
 			const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+			const normalizedIdentifier = normalizeIdentifier(identifier);
 
 			await storage.createOtpVerification({
-				identifier,
+				identifier: normalizedIdentifier,
 				otp,
 				type,
 				expiresAt,
 				verified: false,
+				metadata: { purpose: "verification" },
 			});
 
 			// Send OTP
@@ -1661,9 +1785,11 @@ export function registerAuthRoutes(app: Express) {
 			if (!updatedUser) return res.status(500).send("Failed to update PIN");
 			await trustCurrentPinDevice(req, res, user.id);
 
-			res.json(updatedUser);
+			const { password: _pw, loginPin: _pin, ...safeUser } = updatedUser as any;
+			res.json(safeUser);
 		} catch (err) {
-			res.status(500).send(err);
+			console.error("[SETUP_PIN] Error:", err);
+			res.status(500).json({ error: "Failed to update PIN" });
 		}
 	});
 
@@ -1931,6 +2057,24 @@ export function registerAuthRoutes(app: Express) {
 				return apiResponse.notFound(res, "User not found");
 			}
 
+			const isAdmin =
+				userRoles.includes("admin") ||
+				userRoles.includes("superadmin") ||
+				userRoles.includes("super_admin");
+			if (!isAdmin && user.agentId !== req.user.id) {
+				const rel = await storage.getAgentForClient(userId).catch(() => null);
+				const isAssigned =
+					rel &&
+					(String((rel as any).agentId) === String(req.user.id) ||
+						String(rel.agent?.id) === String(req.user.id));
+				if (!isAssigned) {
+					return apiResponse.forbidden(
+						res,
+						"Access denied: client is not assigned to this agent",
+					);
+				}
+			}
+
 			return apiResponse.success(res, {
 				userId: user.id,
 				panVerificationConsent: user.panVerificationConsent || false,
@@ -1971,6 +2115,24 @@ export function registerAuthRoutes(app: Express) {
 			const user = await storage.getUser(userId);
 			if (!user) {
 				return apiResponse.notFound(res, "User not found");
+			}
+
+			const isAdmin =
+				userRoles.includes("admin") ||
+				userRoles.includes("superadmin") ||
+				userRoles.includes("super_admin");
+			if (!isAdmin && user.agentId !== req.user.id) {
+				const rel = await storage.getAgentForClient(userId).catch(() => null);
+				const isAssigned =
+					rel &&
+					(String((rel as any).agentId) === String(req.user.id) ||
+						String(rel.agent?.id) === String(req.user.id));
+				if (!isAssigned) {
+					return apiResponse.forbidden(
+						res,
+						"Access denied: client is not assigned to this agent",
+					);
+				}
 			}
 
 			// Update user with consent status

@@ -268,7 +268,12 @@ export interface IStorage {
 		identifier: string,
 		type: string,
 	): Promise<OtpVerification | undefined>;
-	verifyOtp(identifier: string, type: string, otp: string): Promise<boolean>;
+	verifyOtp(
+		identifier: string,
+		type: string,
+		otp: string,
+		expectedPurpose?: string,
+	): Promise<boolean>;
 	cleanupExpiredOtps(): Promise<void>;
 
 	// Password reset token methods

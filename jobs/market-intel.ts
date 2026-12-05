@@ -24,7 +24,7 @@ const JOB_NAME = "fintekpro-market-intel";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
 	logger.info(`[${JOB_NAME}] Starting EOD market intelligence job`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -144,17 +144,7 @@ async function runJobBody(): Promise<void> {
 			latency_ms: latencyMs,
 		});
 
-		// Tear down database pool so process terminates cleanly
-		try {
-			const { pool } = await import("../server/db");
-			if (pool && typeof pool.end === "function") {
-				await pool.end();
-			}
-		} catch {
-			// Non-fatal pool teardown
-		}
-
-		process.exit(0);
+		return 0;
 	} catch (err) {
 		const latencyMs = Date.now() - START_TIME;
 		logger.error(`[${JOB_NAME}] Job failed fatally`, {
@@ -165,26 +155,20 @@ async function runJobBody(): Promise<void> {
 			latency_ms: latencyMs,
 			retryable: false,
 		});
-
-		try {
-			const { pool } = await import("../server/db");
-			if (pool && typeof pool.end === "function") {
-				await pool.end();
-			}
-		} catch {
-			// Non-fatal pool teardown
-		}
-
-		process.exit(1);
+		return 1;
 	}
 }
 
 async function run(): Promise<void> {
-	const { executed } = await withDistributedLock("job:fintekpro-market-intel", 1800, runJobBody);
+	const { executed, result } = await withDistributedLock("job:fintekpro-market-intel", 1800, runJobBody);
 	if (!executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
-		process.exit(0);
 	}
+	try {
+		const { closePool } = await import("../server/db");
+		await closePool();
+	} catch {}
+	process.exit(executed ? (result ?? 0) : 0);
 }
 
 run();

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { logger } from "../../logger";
 import { db } from "../../db";
 import { eq } from "drizzle-orm";
@@ -7,13 +8,17 @@ export class IrisWebhookHandler {
 	/**
 	 * Processes incoming webhook payloads from IRIS
 	 */
-	async handleWebhook(payload: any, signature?: string) {
+	async handleWebhook(
+		payload: any,
+		signature?: string,
+		rawBody?: Buffer | string,
+	) {
 		logger.info("[IrisWebhookHandler] Received webhook payload", {
 			eventType: payload.eventType,
 		});
 
-		// Validate signature if provided
-		if (signature && !this.validateSignature(payload, signature)) {
+		// Fail-closed signature validation
+		if (!this.validateSignature(payload, signature, rawBody)) {
 			throw new Error("Invalid webhook signature");
 		}
 
@@ -44,10 +49,54 @@ export class IrisWebhookHandler {
 		}
 	}
 
-	private validateSignature(payload: any, signature: string): boolean {
-		// Implement HMAC validation based on IRIS documentation
-		// Placeholder returning true for now
-		return true;
+	public validateSignature(
+		payload: any,
+		signature?: string,
+		rawBody?: Buffer | string,
+	): boolean {
+		const secret = process.env.IRIS_WEBHOOK_SECRET;
+		if (!secret) {
+			if (process.env.NODE_ENV === "production") {
+				logger.error(
+					"[IrisWebhookHandler] IRIS_WEBHOOK_SECRET missing in production — rejecting webhook",
+				);
+				return false;
+			}
+			logger.warn(
+				"[IrisWebhookHandler] IRIS_WEBHOOK_SECRET not configured (non-prod only)",
+			);
+			return true;
+		}
+		if (!signature) {
+			return false;
+		}
+		const bodyBuf = Buffer.isBuffer(rawBody)
+			? rawBody
+			: Buffer.from(
+					typeof rawBody === "string" ? rawBody : JSON.stringify(payload ?? {}),
+					"utf8",
+				);
+		const cleanSig = signature.replace(/^sha256=/i, "").trim();
+		const sigBuf = Buffer.from(cleanSig, "utf8");
+		const expectedHex = crypto
+			.createHmac("sha256", secret)
+			.update(bodyBuf)
+			.digest("hex");
+		const expectedB64 = crypto
+			.createHmac("sha256", secret)
+			.update(bodyBuf)
+			.digest("base64");
+
+		for (const candidate of [expectedHex, expectedB64]) {
+			const candBuf = Buffer.from(candidate, "utf8");
+			if (
+				candBuf.length === sigBuf.length &&
+				crypto.timingSafeEqual(candBuf, sigBuf)
+			) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private async processOrderStatusUpdate(payload: any) {

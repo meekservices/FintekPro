@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 /**
  * Unlisted Marketplace Regulatory Audit Service
  *
@@ -227,7 +228,16 @@ class UnlistedRegulatoryAuditService {
 				timestamp,
 				prevHash,
 			});
-			const secret = process.env.COMPLIANCE_SECRET || "dev-compliance-secret";
+			const secret =
+				process.env.COMPLIANCE_SECRET ||
+				(process.env.NODE_ENV !== "production"
+					? "dev-compliance-secret"
+					: undefined);
+			if (!secret) {
+				throw new Error(
+					"CRITICAL SECURITY ERROR: COMPLIANCE_SECRET must be configured in production for regulatory audit forensic hashing.",
+				);
+			}
 			const forensicHash = crypto
 				.createHmac("sha256", secret)
 				.update(content)

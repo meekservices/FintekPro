@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Router } from "express";
 import { db } from "../db";
 import {
@@ -9,8 +10,10 @@ import {
 import { eq, desc, and, gte } from "drizzle-orm";
 import { quantRetrainingScheduler } from "../services/quant/quant-retraining-scheduler";
 import { quantRetrainingPipeline } from "../services/quant/quant-retraining-pipeline";
+import { requireAdmin } from "../middleware/roleMiddleware";
 
 const router = Router();
+router.use(requireAdmin);
 
 router.get("/quant-policy", async (req, res) => {
 	try {

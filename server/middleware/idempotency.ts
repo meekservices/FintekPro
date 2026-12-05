@@ -28,7 +28,7 @@
 import { Request, Response, NextFunction } from "express";
 import { db } from "../db";
 import { paymentIdempotencyKeys } from "@shared/schema";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { logger } from "../logger";
 
 const MAX_KEY_LENGTH = 128;
@@ -79,40 +79,96 @@ export async function requireIdempotencyKey(
     return;
   }
 
+  const scopedKey = `${req.method.toUpperCase()}:${req.path}:${key}`.slice(0, 250);
+
   try {
-    const [existing] = await db
-      .select()
-      .from(paymentIdempotencyKeys)
-      .where(and(
-        eq(paymentIdempotencyKeys.idempotencyKey, key),
-        eq(paymentIdempotencyKeys.userId, userId),
-        gt(paymentIdempotencyKeys.expiresAt, new Date()),  // not expired
-      ))
-      .limit(1);
-
-    if (existing) {
-      logger.info("IDEMPOTENCY_KEY_HIT", {
-        event:           "IDEMPOTENCY_KEY_HIT",
-        user_id:         userId,
-        idempotency_key: key,
-        order_id:        existing.orderId,
-        latency_ms:      0,
-        status:          "cached",
-      });
-
-      // Return cached response
-      res.status(200).json({
-        success: true,
-        data:    existing.responsePayload,
-        meta: {
-          idempotent:      true,
-          idempotency_key: key,
-          timestamp:       new Date().toISOString(),
-          version:         "1.0",
+    // Atomic reservation: INSERT ... ON CONFLICT (user_id, idempotency_key) DO UPDATE WHERE expired
+    // Eliminates TOCTOU double-execution races across multi-pod Cloud Run instances.
+    const claimed = await db
+      .insert(paymentIdempotencyKeys)
+      .values({
+        idempotencyKey: scopedKey,
+        userId,
+        orderId: "IN_FLIGHT",
+        gateway: "middleware",
+        responsePayload: { _inFlight: true },
+        expiresAt: new Date(Date.now() + 24 * 3_600_000),
+      })
+      .onConflictDoUpdate({
+        target: [paymentIdempotencyKeys.userId, paymentIdempotencyKeys.idempotencyKey],
+        set: {
+          orderId: "IN_FLIGHT",
+          responsePayload: { _inFlight: true },
+          expiresAt: new Date(Date.now() + 24 * 3_600_000),
         },
-      });
-      return;
+        where: sql`${paymentIdempotencyKeys.expiresAt} <= NOW()`,
+      })
+      .returning({ id: paymentIdempotencyKeys.id });
+
+    if (claimed.length === 0) {
+      const [existing] = await db
+        .select()
+        .from(paymentIdempotencyKeys)
+        .where(
+          and(
+            eq(paymentIdempotencyKeys.idempotencyKey, scopedKey),
+            eq(paymentIdempotencyKeys.userId, userId),
+            gt(paymentIdempotencyKeys.expiresAt, new Date()),
+          ),
+        )
+        .limit(1);
+
+      if (existing) {
+        const payload = existing.responsePayload as Record<string, unknown> | null;
+        if (payload && payload._inFlight === true) {
+          res.status(409).json({
+            success: false,
+            error_code: "CONCURRENT_REQUEST_IN_FLIGHT",
+            message: "A request with this X-Idempotency-Key is currently being processed. Please wait and retry.",
+            retryable: true,
+            meta: { timestamp: new Date().toISOString(), version: "1.0" },
+          });
+          return;
+        }
+
+        logger.info("IDEMPOTENCY_KEY_HIT", {
+          event: "IDEMPOTENCY_KEY_HIT",
+          user_id: userId,
+          idempotency_key: key,
+          order_id: existing.orderId,
+          latency_ms: 0,
+          status: "cached",
+        });
+
+        res.status(200).json({
+          success: true,
+          data: existing.responsePayload,
+          meta: {
+            idempotent: true,
+            idempotency_key: key,
+            timestamp: new Date().toISOString(),
+            version: "1.0",
+          },
+        });
+        return;
+      }
     }
+
+    // Release reservation if handler fails with 4xx/5xx so caller can retry safely
+    res.on("finish", () => {
+      if (res.statusCode >= 400) {
+        void db
+          .delete(paymentIdempotencyKeys)
+          .where(
+            and(
+              eq(paymentIdempotencyKeys.userId, userId),
+              eq(paymentIdempotencyKeys.idempotencyKey, scopedKey),
+              eq(paymentIdempotencyKeys.orderId, "IN_FLIGHT"),
+            ),
+          )
+          .catch(() => {});
+      }
+    });
   } catch (err: unknown) {
     logger.error("IDEMPOTENCY_CHECK_FAILED", {
       event:      "IDEMPOTENCY_CHECK_FAILED",
@@ -156,14 +212,25 @@ export async function storeIdempotencyResult(
   const expiresAt = new Date(Date.now() + ttlHours * 3_600_000);
 
   try {
-    await db.insert(paymentIdempotencyKeys).values({
-      idempotencyKey:  key,
-      userId,
-      orderId,
-      gateway,
-      responsePayload,
-      expiresAt,
-    }).onConflictDoNothing();
+    await db
+      .insert(paymentIdempotencyKeys)
+      .values({
+        idempotencyKey:  key,
+        userId,
+        orderId,
+        gateway,
+        responsePayload,
+        expiresAt,
+      })
+      .onConflictDoUpdate({
+        target: [paymentIdempotencyKeys.userId, paymentIdempotencyKeys.idempotencyKey],
+        set: {
+          orderId,
+          gateway,
+          responsePayload,
+          expiresAt,
+        },
+      });
   } catch (err: unknown) {
     logger.error("IDEMPOTENCY_STORE_FAILED", {
       event:      "IDEMPOTENCY_STORE_FAILED",

@@ -436,11 +436,18 @@ class AIModelGovernance {
 			const liveStd =
 				liveValues.length > 1 ? ss.standardDeviation(liveValues) : 0;
 
+			// Deterministic Gaussian quantile baseline (GCR v1.0: zero PRNG randomness in drift metrics)
+			const nSamples = Math.max(liveValues.length, 100);
 			const syntheticTraining: number[] = [];
-			for (let i = 0; i < Math.max(liveValues.length, 100); i++) {
-				syntheticTraining.push(
-					trainingMean + (Math.random() - 0.5) * 2 * trainingStd,
-				);
+			for (let i = 0; i < nSamples; i++) {
+				// Evenly spaced quantile p in (0, 1) mapped via Acklam/rational approx to standard normal z
+				const p = (i + 0.5) / nSamples;
+				const t = Math.sqrt(-2 * Math.log(p < 0.5 ? p : 1 - p));
+				const c0 = 2.515517, c1 = 0.802853, c2 = 0.010328;
+				const d1 = 1.432788, d2 = 0.189269, d3 = 0.001308;
+				const zAbs = t - (c0 + c1 * t + c2 * t * t) / (1 + d1 * t + d2 * t * t + d3 * t * t * t);
+				const z = p < 0.5 ? -zAbs : zAbs;
+				syntheticTraining.push(trainingMean + z * trainingStd);
 			}
 
 			const psiScore = this.computePSI(syntheticTraining, liveValues);
@@ -795,7 +802,7 @@ class AIModelGovernance {
 						isCorrectDirection,
 						outcomeDate,
 					})
-					.where(eq(aiPredictionLogs.id, (log as any).id));
+					.where(eq(aiPredictionLogs.id, log.logId));
 
 				updated++;
 			}

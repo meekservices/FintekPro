@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // @ts-nocheck
 import { Express, Request, Response } from "express";
 import { kycVideoService } from "../../services/kyc-video-service";
@@ -22,8 +23,14 @@ import { maskEmail, maskMobile, maskPan } from "../../utils/pii-utils";
 function hasRole(user: any, requiredRoles: string[]): boolean {
 	if (!user) return false;
 	const userRoles = user.roles || (user.role ? [user.role] : []);
-	// Universal bypass for 'tester' role in development/testing
-	if (userRoles.includes("tester")) return true;
+	// Tester bypass ONLY in non-production with explicit ALLOW_TESTER_BYPASS=true
+	if (
+		process.env.NODE_ENV !== "production" &&
+		process.env.ALLOW_TESTER_BYPASS === "true" &&
+		userRoles.includes("tester")
+	) {
+		return true;
+	}
 	return requiredRoles.some((role: string) => userRoles.includes(role));
 }
 
@@ -37,7 +44,7 @@ function requireAuth(req: any, res: Response, next: Function) {
 }
 
 function requireAdmin(req: any, res: Response, next: Function) {
-	if (!req.user || !hasRole(req.user, ["superadmin", "admin", "tester"])) {
+	if (!req.user || !hasRole(req.user, ["superadmin", "super_admin", "admin"])) {
 		return res
 			.status(403)
 			.json({ success: false, error: "Admin access required" });
@@ -48,7 +55,7 @@ function requireAdmin(req: any, res: Response, next: Function) {
 function requireAdminOrAgent(req: any, res: Response, next: Function) {
 	if (
 		!req.user ||
-		!hasRole(req.user, ["superadmin", "admin", "agent", "partner", "tester"])
+		!hasRole(req.user, ["superadmin", "super_admin", "admin", "agent", "partner"])
 	) {
 		return res
 			.status(403)

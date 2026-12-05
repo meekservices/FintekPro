@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { scrypt, randomBytes } from "crypto";
 import { promisify } from "util";
 import { drizzle } from "drizzle-orm/neon-serverless";
@@ -55,24 +56,33 @@ async function seedProductionTestUser(): Promise<void> {
 		process.exit(1);
 	}
 
-	console.log("\n🔧 Connecting to production database...");
+	if (
+		process.env.NODE_ENV === "production" &&
+		process.env.ALLOW_PRODUCTION_TEST_SEED !== "true"
+	) {
+		console.error(
+			"ERROR: Refusing to seed a privileged test account in production. Set ALLOW_PRODUCTION_TEST_SEED=true only for authorized staging runs.",
+		);
+		process.exit(1);
+	}
+
+	const testEmail = process.env.SEED_TEST_EMAIL;
+	const testPassword = process.env.SEED_TEST_PASSWORD;
+	const testMobile = process.env.SEED_TEST_MOBILE;
+	if (!testEmail || !testPassword || !testMobile) {
+		console.error(
+			"ERROR: Set SEED_TEST_EMAIL, SEED_TEST_PASSWORD, and SEED_TEST_MOBILE environment variables (no hardcoded credentials allowed).",
+		);
+		process.exit(1);
+	}
+
+	console.log("\n🔧 Connecting to database...");
 
 	const pool = new Pool({ connectionString: prodDbUrl });
 	const prodDb = drizzle(pool);
 
 	try {
-		const testEmail = "test@fintekpro.com";
-		const testPassword = "Test@123456";
-		const testMobile = "9686579294";
-		const allRoles = [
-			"superadmin",
-			"admin",
-			"partner",
-			"agent",
-			"client",
-			"user",
-			"tester",
-		];
+		const allRoles = ["client", "user", "tester"];
 
 		const existingUser = await prodDb
 			.select()

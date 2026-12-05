@@ -20,6 +20,7 @@ import { logger } from "../logger";
 import { db } from "../db";
 import { faspAdvisoryOutputs } from "@shared/schema";
 import { FaspAIv2Service, UserSegment, AdvisoryType } from "./fasp-ai-v2-service";
+import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 import { AuditLogger, AuditEventType } from "./admin/auditLogger";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
@@ -152,12 +153,15 @@ Provide your response in valid JSON matching this schema:
 		const searchSources: string[] = [];
 
 		try {
-			// Call Gemini with search grounding enabled
+			// Sanitize untrusted asset metadata & enable Google Search grounding tool
+			const { sanitized: safePrompt } =
+				faspAiGuardrailService.sanitizeInbound(prompt);
 			const response = await ai.models.generateContent({
 				model: "gemini-2.5-flash",
-				contents: prompt,
+				contents: safePrompt,
 				config: {
 					responseMimeType: "application/json",
+					tools: [{ googleSearch: {} }],
 				},
 			});
 
@@ -199,19 +203,25 @@ Provide your response in valid JSON matching this schema:
 			});
 		}
 
-		const keyStrengths: string[] = Array.isArray(rawOutput?.keyStrengths)
+		const rawKeyStrengths: string[] = Array.isArray(rawOutput?.keyStrengths)
 			? rawOutput.keyStrengths
 			: ["Strong risk-adjusted performance profile", "Consistent factor scores across market cycles"];
+		const keyStrengths = rawKeyStrengths.map(
+			(item) => this.sanitizeAndValidateCompliance(String(item)).sanitized,
+		);
 
-		const keyRisks: string[] = Array.isArray(rawOutput?.keyRisks)
+		const rawKeyRisks: string[] = Array.isArray(rawOutput?.keyRisks)
 			? rawOutput.keyRisks
 			: ["Market volatility risk in adverse sector cycles", "Asset concentration sensitivity"];
+		const keyRisks = rawKeyRisks.map(
+			(item) => this.sanitizeAndValidateCompliance(String(item)).sanitized,
+		);
 
 		const factorsConsidered: string[] = Array.isArray(rawOutput?.factorsConsidered)
 			? rawOutput.factorsConsidered
 			: Object.keys(request.quantitativeFactors).map((k) => `${k}: ${request.quantitativeFactors[k]}`);
 
-		// ── Step 3: Compute FASP Confidence Score ───────────────────────────────────
+		// ── Step 3: Compute FASP Confidence Score & Apply Confidence Gate ───────────
 		const confidence = FaspAIv2Service.computeConfidence({
 			responseLength: compliantThesis.length,
 			hasStructuredData: true,
@@ -219,13 +229,17 @@ Provide your response in valid JSON matching this schema:
 			userSegment,
 			advisoryType,
 		});
+		const gated = FaspAIv2Service.applyConfidenceGate(
+			confidence,
+			compliantThesis,
+		);
 
 		// ── Step 4: Construct Result Object ─────────────────────────────────────────
 		const result: GroundedThesisResponse = {
 			success: true,
 			identifier: request.identifier,
 			name: request.name,
-			thesis: compliantThesis,
+			thesis: gated.recommendation,
 			keyStrengths,
 			keyRisks,
 			factorsConsidered,

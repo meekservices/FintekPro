@@ -65,6 +65,7 @@ function signMobileToken(
 function verifyMobileToken(token: string): MobileJwtPayload {
 	return jwt.verify(token, getMobileJwtSecret(), {
 		issuer: ISSUER,
+		algorithms: ["HS256"],
 	}) as MobileJwtPayload;
 }
 
@@ -152,7 +153,7 @@ mobileAuthRouter.post("/token", async (req: Request, res: Response) => {
 					.replace(/^91(\d{10})$/, "$1")
 					.replace(/^0(\d{10})$/, "$1");
 		const users = await db.execute(
-			sql`SELECT id, email, mobile, password, "firstName", "lastName", name, roles, phone
+			sql`SELECT id, email, mobile, password, "firstName", "lastName", name, roles, phone, is_active
           FROM users
           WHERE email = ${normalised} OR mobile = ${normalised}
           LIMIT 1`,
@@ -165,6 +166,17 @@ mobileAuthRouter.post("/token", async (req: Request, res: Response) => {
 				error: {
 					error_code: "INVALID_CREDENTIALS",
 					message: "Invalid email or password",
+					retryable: false,
+				},
+			});
+		}
+
+		if (user.is_active === false) {
+			return res.status(403).json({
+				success: false,
+				error: {
+					error_code: "ACCOUNT_DEACTIVATED",
+					message: "Account has been deactivated. Contact support.",
 					retryable: false,
 				},
 			});

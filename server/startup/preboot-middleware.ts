@@ -36,7 +36,11 @@ function getAllowedOrigins(): string[] {
 		: [...PROD_ORIGINS, ...DEV_ONLY_ORIGINS];
 }
 
-function isAllowedCorsOrigin(
+// Strict anchored pattern for FintekPro's own Cloud Run revision/preview URLs only
+const FINTEKPRO_CLOUD_RUN_ORIGIN_RE =
+	/^https:\/\/(?:[a-z0-9-]+---)?fintekpro-app-(?:7f3fb64pqq-el\.a|124901641600\.asia-south1)\.run\.app$/;
+
+export function isAllowedCorsOrigin(
 	origin: string | undefined,
 	allowedOrigins: string[],
 ) {
@@ -46,8 +50,8 @@ function isAllowedCorsOrigin(
 		allowedOrigins.includes(origin) ||
 		// Any *.fintekpro.com subdomain
 		/^https:\/\/[a-z0-9-]+\.fintekpro\.com$/.test(origin) ||
-		// Any fintekpro Cloud Run preview URL
-		(origin.includes("fintekpro-app") && origin.endsWith(".run.app"))
+		// Strictly FintekPro's own GCP project Cloud Run preview URLs
+		FINTEKPRO_CLOUD_RUN_ORIGIN_RE.test(origin)
 	);
 }
 
@@ -76,8 +80,8 @@ export function registerPrebootMiddleware(app: Express) {
 				(req as any).session?.userId ??
 				(req as any).user?.id ??
 				null;
-			// Skip health probes from the audit log — they generate high-frequency noise
-			const skipPaths = ["/api/health", "/api/boot-status"];
+			// Skip health/readiness probes from the audit log — they generate high-frequency noise
+			const skipPaths = ["/api/health", "/api/ready", "/api/boot-status"];
 			if (skipPaths.includes(req.path)) return;
 			logger.info("API_REQUEST", {
 				event: "API_REQUEST",
@@ -88,6 +92,7 @@ export function registerPrebootMiddleware(app: Express) {
 				user_id: userId,
 				ip: req.ip,
 				request_id: res.locals.requestId,
+				trace_id: res.locals.traceId || (req as any).traceId,
 				user_agent: req.get("user-agent")?.slice(0, 80),
 			});
 		});

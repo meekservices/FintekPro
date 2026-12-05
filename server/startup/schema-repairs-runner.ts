@@ -398,6 +398,11 @@ async function main() {
     console.warn("Phase S (risk assessment questions) non-fatal error:", rqErr?.message);
   }
 
+  // ── Phase T: Enforce SEBI WORM Audit Immutability Triggers & Indexes ───────
+  console.log("Phase T — enforcing WORM audit immutability triggers and indexes...");
+  const { ensureWormAuditTriggersAndIndexes } = await import("./worm-audit-triggers");
+  await ensureWormAuditTriggersAndIndexes();
+
   console.log("FintekPro schema repair job complete.");
   try {
     const { pool } = await import("../db");

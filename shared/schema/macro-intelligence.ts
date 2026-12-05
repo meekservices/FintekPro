@@ -18,7 +18,6 @@ import {
   text,
   integer,
   timestamp,
-  decimal,
   date,
   numeric,
   boolean,
@@ -27,7 +26,6 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
-import { z } from "zod";
 
 // ── 1. Global Market Benchmarks & Multi-Asset Tickers ────────────────────────
 export const globalMarketIndices = pgTable(
@@ -406,6 +404,82 @@ export const centralBankPolicyRates = pgTable(
   ]
 );
 
+// ── 13. Immutable Daily GMIE Snapshots (Point-in-Time Audit & Backtesting) ───
+export const globalMarketIntelligenceSnapshots = pgTable(
+  "global_market_intelligence_snapshots",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    snapshotDate: date("snapshot_date").notNull(),
+    engineVersion: varchar("engine_version", { length: 32 }).notNull(),
+    macroRegime: varchar("macro_regime", { length: 50 }).notNull(),
+    indiaDecouplingScore: numeric("india_decoupling_score", { precision: 6, scale: 3 }).notNull(),
+    diiAbsorptionRatio: numeric("dii_absorption_ratio", { precision: 6, scale: 2 }).notNull(),
+    globalVolatilityRatio: numeric("global_volatility_ratio", { precision: 6, scale: 3 }).notNull(),
+    overnightBias: varchar("overnight_bias", { length: 30 }).notNull(),
+    correlationSource: varchar("correlation_source", { length: 30 }).notNull(), // 'EMPIRICAL_DB' | 'COMPUTED_LIVE' | 'BASELINE_PROXY'
+    liveFeedRatio: numeric("live_feed_ratio", { precision: 5, scale: 4 }).notNull(),
+    dataProvenance: varchar("data_provenance", { length: 30 }).notNull(), // 'LIVE' | 'PARTIAL_LIVE' | 'STATIC_FALLBACK'
+    reportPayload: jsonb("report_payload").notNull(),
+    source: varchar("source", { length: 20 }).default("system").notNull(), // 'api' | 'system' | 'cron'
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_gmie_snapshots_date_unique").on(table.snapshotDate),
+    index("idx_gmie_snapshots_regime").on(table.macroRegime),
+  ]
+);
+
+// ── 14. Immutable Country Market Profile History (PIT Time-Series) ───────────
+export const countryMarketProfileHistory = pgTable(
+  "country_market_profile_history",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    snapshotDate: date("snapshot_date").notNull(),
+    countryCode: varchar("country_code", { length: 10 }).notNull(),
+    benchmarkIndex: varchar("benchmark_index", { length: 100 }).notNull(),
+    lastClose: numeric("last_close", { precision: 18, scale: 4 }).notNull(),
+    changePct1D: numeric("change_pct_1d", { precision: 8, scale: 4 }),
+    sovereignYield10Y: numeric("sovereign_yield_10y", { precision: 6, scale: 3 }).notNull(),
+    yieldSpreadVsIndiaBps: integer("yield_spread_vs_india_bps").notNull(),
+    centralBankPolicyRate: numeric("central_bank_policy_rate", { precision: 6, scale: 3 }).notNull(),
+    correlationWithNifty90D: numeric("correlation_with_nifty_90d", { precision: 6, scale: 4 }),
+    rollingBetaVsNifty: numeric("rolling_beta_vs_nifty", { precision: 6, scale: 4 }),
+    fiiAllocationStance: varchar("fii_allocation_stance", { length: 50 }).notNull(),
+    dataProvenance: varchar("data_provenance", { length: 30 }).default("PARTIAL_LIVE").notNull(),
+    source: varchar("source", { length: 20 }).default("system").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_cmph_date_country").on(table.snapshotDate, table.countryCode),
+    index("idx_cmph_country").on(table.countryCode),
+  ]
+);
+
+// ── 15. Immutable Global FII Scorecard History (Empirical 30D/90D Deltas) ────
+export const globalFiiScorecardHistory = pgTable(
+  "global_fii_scorecard_history",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    snapshotDate: date("snapshot_date").notNull(),
+    countryCode: varchar("country_code", { length: 10 }).notNull(),
+    compositeFiiScore: numeric("composite_fii_score", { precision: 6, scale: 2 }).notNull(),
+    fiiAllocationStance: varchar("fii_allocation_stance", { length: 50 }).notNull(),
+    macroGrowthScore: numeric("macro_growth_score", { precision: 6, scale: 2 }).notNull(),
+    fxRiskScore: numeric("fx_risk_score", { precision: 6, scale: 2 }).notNull(),
+    valuationScore: numeric("valuation_score", { precision: 6, scale: 2 }).notNull(),
+    liquidityPolicyScore: numeric("liquidity_policy_score", { precision: 6, scale: 2 }).notNull(),
+    marketAccessibilityScore: numeric("market_accessibility_score", { precision: 6, scale: 2 }).notNull(),
+    geopoliticalScore: numeric("geopolitical_score", { precision: 6, scale: 2 }).notNull(),
+    source: varchar("source", { length: 20 }).default("system").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_gfsh_date_country").on(table.snapshotDate, table.countryCode),
+    index("idx_gfsh_country").on(table.countryCode),
+  ]
+);
+
 // ── Zod Schemas ─────────────────────────────────────────────────────────────
 export const insertGlobalMarketIndexSchema = createInsertSchema(globalMarketIndices);
 export const insertGlobalCapitalFlowSchema = createInsertSchema(globalCapitalFlows);
@@ -419,6 +493,9 @@ export const insertGlobalFiiCrossBorderFlowSchema = createInsertSchema(globalFii
 export const insertGlobalFiiAllocationSignalSchema = createInsertSchema(globalFiiAllocationSignals);
 export const insertGlobalCreditCycleMetricSchema = createInsertSchema(globalCreditCycleMetrics);
 export const insertUsMacroEconomicIndicatorSchema = createInsertSchema(usMacroEconomicIndicators);
+export const insertGlobalMarketIntelligenceSnapshotSchema = createInsertSchema(globalMarketIntelligenceSnapshots);
+export const insertCountryMarketProfileHistorySchema = createInsertSchema(countryMarketProfileHistory);
+export const insertGlobalFiiScorecardHistorySchema = createInsertSchema(globalFiiScorecardHistory);
 
 // ── Types ───────────────────────────────────────────────────────────────────
 export type GlobalMarketIndex = typeof globalMarketIndices.$inferSelect;
@@ -462,3 +539,12 @@ export type InsertDomesticMarketIntelligenceSnapshot = typeof domesticMarketInte
 
 export type CentralBankPolicyRateRecord = typeof centralBankPolicyRates.$inferSelect;
 export type InsertCentralBankPolicyRate = typeof centralBankPolicyRates.$inferInsert;
+
+export type GlobalMarketIntelligenceSnapshotRecord = typeof globalMarketIntelligenceSnapshots.$inferSelect;
+export type InsertGlobalMarketIntelligenceSnapshot = typeof globalMarketIntelligenceSnapshots.$inferInsert;
+
+export type CountryMarketProfileHistoryRecord = typeof countryMarketProfileHistory.$inferSelect;
+export type InsertCountryMarketProfileHistory = typeof countryMarketProfileHistory.$inferInsert;
+
+export type GlobalFiiScorecardHistoryRecord = typeof globalFiiScorecardHistory.$inferSelect;
+export type InsertGlobalFiiScorecardHistory = typeof globalFiiScorecardHistory.$inferInsert;

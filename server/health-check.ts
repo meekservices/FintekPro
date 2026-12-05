@@ -82,6 +82,16 @@ export async function readinessCheck(_req: Request, res: Response) {
 		errorRate: { pct: 0, level: "ok" },
 	};
 
+	// 0. Boot gate check — do not signal ready until core routes are mounted and boot has no fatal error
+	try {
+		const { bootState } = await import("./utils/boot-state");
+		if (!bootState.routesReady || bootState.error) {
+			readiness.status = "unhealthy";
+		}
+	} catch {
+		// Non-fatal
+	}
+
 	// 1. Database connectivity
 	try {
 		await db.execute(sql`SELECT 1`);

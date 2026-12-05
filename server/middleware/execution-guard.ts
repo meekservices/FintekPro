@@ -35,25 +35,67 @@ setInterval(
 		}
 	},
 	60 * 60 * 1000,
-);
+).unref();
 
 /**
- * Computes a deterministic short SHA-256 fingerprint of the request payload.
+ * Recursively canonicalizes values with sorted object keys for deterministic hashing.
  */
-function computePayloadHash(body: any): string {
+export function canonicalJsonStringify(value: unknown): string {
+	if (value === null || typeof value !== "object") {
+		return JSON.stringify(value);
+	}
+	if (Array.isArray(value)) {
+		return `[${value.map((item) => canonicalJsonStringify(item)).join(",")}]`;
+	}
+	const keys = Object.keys(value as Record<string, unknown>).sort();
+	return `{${keys
+		.map(
+			(k) =>
+				`${JSON.stringify(k)}:${canonicalJsonStringify((value as Record<string, unknown>)[k])}`,
+		)
+		.join(",")}}`;
+}
+
+/**
+ * Computes a deterministic short SHA-256 fingerprint of the request payload
+ * independent of JSON property insertion order.
+ */
+export function computePayloadHash(body: any): string {
 	if (!body || (typeof body === "object" && Object.keys(body).length === 0)) {
 		return "empty";
 	}
 	try {
 		return crypto
 			.createHash("sha256")
-			.update(JSON.stringify(body))
+			.update(canonicalJsonStringify(body))
 			.digest("hex")
 			.slice(0, 32);
 	} catch {
 		return "unhashable";
 	}
 }
+
+/**
+ * Scopes idempotency keys strictly by (tenant/user, HTTP method, path, key)
+ * to eliminate cross-user response leakage and cross-endpoint collisions.
+ */
+export function buildScopedIdempotencyKey(
+	userId: string | undefined,
+	method: string,
+	reqPath: string,
+	idempotencyKey: string,
+): string {
+	const principal = userId ? `u:${userId}` : "anon";
+	const normalizedPath = reqPath.replace(/\/+$/, "") || "/";
+	return `${principal}:${method.toUpperCase()}:${normalizedPath}:${idempotencyKey}`;
+}
+
+/**
+ * Atomic Lua compare-and-delete script for safe Redis lock release.
+ * Guarantees a slow request cannot delete a newer concurrent request's lock.
+ */
+export const REDIS_LOCK_RELEASE_LUA =
+	'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
 
 /**
  * Scans payload for malicious or invalid inputs (prototype pollution, null bytes).
@@ -104,9 +146,19 @@ const EXECUTION_ENDPOINTS = [
 	"/api/pms",
 	"/api/aif",
 	"/api/unlisted",
+	"/api/commissions",
+	"/api/payouts",
+	"/api/wallet",
+	"/api/rebalance",
+	"/api/sip",
+	"/api/iris",
+	"/api/upstox",
+	"/api/razorpay",
+	"/api/cashfree",
+	"/api/phonepe",
 ];
 
-function isExecutionEndpoint(path: string): boolean {
+export function isExecutionEndpoint(path: string): boolean {
 	return EXECUTION_ENDPOINTS.some((endpoint) => path.startsWith(endpoint));
 }
 
@@ -226,10 +278,24 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 
 		const currentPayloadHash = computePayloadHash(req.body);
 
-		// Guardrail 2: Explicit Idempotency Key Handling with In-Flight Locking & Payload Verification
+		// Guardrail 2: Explicit Idempotency Key Handling with Scoped Keys, Safe CAS Locking & Durable PG Fallback
 		if (idempotencyKey) {
-			// Tier 1: In-memory L1 cache
-			let existing = processedIdempotencyKeys.get(idempotencyKey);
+			const callerUserId = (req as any).user?.id
+				? String((req as any).user.id)
+				: undefined;
+			const scopedKey = buildScopedIdempotencyKey(
+				callerUserId,
+				req.method,
+				req.path,
+				idempotencyKey,
+			);
+			const dbScopedKey = `${req.method.toUpperCase()}:${req.path}:${idempotencyKey}`.slice(
+				0,
+				250,
+			);
+
+			// Tier 1: In-memory L1 cache (strictly scoped)
+			let existing = processedIdempotencyKeys.get(scopedKey);
 
 			// Tier 2: Distributed L2 Redis cache (multi-pod Cloud Run idempotency)
 			if (!existing) {
@@ -237,16 +303,47 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 					const { getSharedRedis } = await import("../utils/redis-client");
 					const redis = await getSharedRedis();
 					if (redis?.isOpen) {
-						const raw = await redis.get(`idempotency:${idempotencyKey}`);
+						const raw = await redis.get(`idempotency:${scopedKey}`);
 						if (raw) {
 							existing = JSON.parse(raw);
 							if (existing) {
-								processedIdempotencyKeys.set(idempotencyKey, existing);
+								processedIdempotencyKeys.set(scopedKey, existing);
 							}
 						}
 					}
 				} catch {
-					// Fall through to standard processing
+					// Fall through to Tier 3 PostgreSQL lookup
+				}
+			}
+
+			// Tier 3: Durable PostgreSQL fallback (multi-pod Zero-Redis idempotency)
+			if (!existing && callerUserId) {
+				try {
+					const { db } = await import("../db");
+					const { paymentIdempotencyKeys } = await import("@shared/schema");
+					const { and, eq, gt } = await import("drizzle-orm");
+					const [pgRow] = await db
+						.select()
+						.from(paymentIdempotencyKeys)
+						.where(
+							and(
+								eq(paymentIdempotencyKeys.userId, callerUserId),
+								eq(paymentIdempotencyKeys.idempotencyKey, dbScopedKey),
+								gt(paymentIdempotencyKeys.expiresAt, new Date()),
+							),
+						)
+						.limit(1);
+					if (pgRow && pgRow.responsePayload) {
+						const payloadObj = pgRow.responsePayload as Record<string, any>;
+						existing = {
+							timestamp: new Date(pgRow.createdAt).getTime(),
+							result: payloadObj.result ?? payloadObj,
+							payloadHash: payloadObj.payloadHash,
+						};
+						processedIdempotencyKeys.set(scopedKey, existing);
+					}
+				} catch {
+					// Proceed without crashing if DB table check fails
 				}
 			}
 
@@ -254,7 +351,7 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 				// Guardrail 2a: Verify that payload matches the original submission
 				if (existing.payloadHash && existing.payloadHash !== "empty" && existing.payloadHash !== currentPayloadHash) {
 					console.warn(
-						`[EXECUTION_GUARD] Idempotency payload mismatch for key: ${idempotencyKey}`,
+						`[EXECUTION_GUARD] Idempotency payload mismatch for scoped key`,
 						{ originalHash: existing.payloadHash, newHash: currentPayloadHash }
 					);
 					void surveillanceIncidentEngine.reportIncident({
@@ -283,7 +380,7 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 				}
 
 				console.log(
-					`[EXECUTION_GUARD] Duplicate idempotency key detected: ${idempotencyKey}`,
+					`[EXECUTION_GUARD] Duplicate idempotency key detected`,
 					{
 						executionId,
 						originalTimestamp: new Date(existing.timestamp).toISOString(),
@@ -297,27 +394,28 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 				});
 			}
 
-			// Guardrail 2b: In-Flight Lock (Mutual Exclusion) to prevent concurrent race conditions
+			// Guardrail 2b: In-Flight Lock (Mutual Exclusion) with owner token
+			const redisLockKey = `idempotency:lock:${scopedKey}`;
 			let redisLockAcquired = false;
 			try {
 				const { getSharedRedis } = await import("../utils/redis-client");
 				const redis = await getSharedRedis();
 				if (redis?.isOpen) {
 					// Redis distributed lock with 60-second automatic lease expiration
-					const lockResult = await redis.set(`idempotency:lock:${idempotencyKey}`, executionId, {
+					const lockResult = await redis.set(redisLockKey, executionId, {
 						NX: true,
 						EX: 60,
 					});
 					redisLockAcquired = lockResult === "OK";
 				} else {
-					redisLockAcquired = !inFlightIdempotencyKeys.has(idempotencyKey);
+					redisLockAcquired = !inFlightIdempotencyKeys.has(scopedKey);
 				}
 			} catch {
-				redisLockAcquired = !inFlightIdempotencyKeys.has(idempotencyKey);
+				redisLockAcquired = !inFlightIdempotencyKeys.has(scopedKey);
 			}
 
-			if (!redisLockAcquired || inFlightIdempotencyKeys.has(idempotencyKey)) {
-				console.warn(`[EXECUTION_GUARD] Concurrent request in-flight for key: ${idempotencyKey}`);
+			if (!redisLockAcquired || inFlightIdempotencyKeys.has(scopedKey)) {
+				console.warn(`[EXECUTION_GUARD] Concurrent request in-flight for scoped key`);
 				void surveillanceIncidentEngine.reportIncident({
 					domain: "process_flow_error",
 					errorCode: "CONCURRENT_REQUEST_IN_FLIGHT",
@@ -342,16 +440,22 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 			}
 
 			// Acquire L1 in-flight marker
-			inFlightIdempotencyKeys.add(idempotencyKey);
+			inFlightIdempotencyKeys.add(scopedKey);
 
-			// Release lock helper
+			// Safe CAS lock release: only delete Redis lock if value still equals our executionId
+			let lockReleased = false;
 			const releaseInFlightLock = async () => {
-				inFlightIdempotencyKeys.delete(idempotencyKey);
+				if (lockReleased) return;
+				lockReleased = true;
+				inFlightIdempotencyKeys.delete(scopedKey);
 				try {
 					const { getSharedRedis } = await import("../utils/redis-client");
 					const redis = await getSharedRedis();
 					if (redis?.isOpen) {
-						await redis.del(`idempotency:lock:${idempotencyKey}`);
+						await (redis as any).eval(REDIS_LOCK_RELEASE_LUA, {
+							keys: [redisLockKey],
+							arguments: [executionId],
+						});
 					}
 				} catch {}
 			};
@@ -364,21 +468,57 @@ export function executionGuard(options: ExecutionGuardOptions = {}) {
 						result: body,
 						payloadHash: currentPayloadHash,
 					};
-					processedIdempotencyKeys.set(idempotencyKey, record);
+					processedIdempotencyKeys.set(scopedKey, record);
 
-					// Asynchronously persist to Redis with 24-hour TTL
+					// Persist to Redis L2 (24h TTL)
 					import("../utils/redis-client")
 						.then(({ getSharedRedis }) => getSharedRedis())
 						.then((redis) => {
 							if (redis?.isOpen) {
 								return redis.setEx(
-									`idempotency:${idempotencyKey}`,
+									`idempotency:${scopedKey}`,
 									86400,
 									JSON.stringify(record),
 								);
 							}
 						})
 						.catch(() => {});
+
+					// Persist to PostgreSQL L3 durable store for Zero-Redis / restart safety
+					if (callerUserId) {
+						Promise.all([import("../db"), import("@shared/schema")])
+							.then(([{ db }, { paymentIdempotencyKeys }]) =>
+								db
+									.insert(paymentIdempotencyKeys)
+									.values({
+										idempotencyKey: dbScopedKey,
+										userId: callerUserId,
+										orderId: String(
+											body?.orderId || body?.data?.orderId || executionId,
+										),
+										gateway: "execution_guard",
+										responsePayload: {
+											result: body,
+											payloadHash: currentPayloadHash,
+										},
+										expiresAt: new Date(Date.now() + IDEMPOTENCY_KEY_TTL),
+									})
+									.onConflictDoUpdate({
+										target: [
+											paymentIdempotencyKeys.userId,
+											paymentIdempotencyKeys.idempotencyKey,
+										],
+										set: {
+											responsePayload: {
+												result: body,
+												payloadHash: currentPayloadHash,
+											},
+											expiresAt: new Date(Date.now() + IDEMPOTENCY_KEY_TTL),
+										},
+									}),
+							)
+							.catch(() => {});
+					}
 				}
 				void releaseInFlightLock();
 				return originalJson(body);

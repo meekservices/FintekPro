@@ -5,6 +5,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: deploy-main-app
+  cancel-in-progress: false
+
 env:
   PROJECT_ID: fintekpro
   REGION: asia-south1
@@ -31,20 +35,12 @@ jobs:
 
       - name: Install, Quality Gate & Build
         run: |
-          npm install --no-audit --no-fund --legacy-peer-deps
+          npm ci --no-audit --no-fund --legacy-peer-deps || npm install --no-audit --no-fund --legacy-peer-deps
           npm run check
           npm run lint
           npm run policy:check
           npm test
           npm run build
-
-      - name: Deploy to Firebase Hosting
-        uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          projectId: fintekpro
-          channelId: live
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -95,8 +91,8 @@ jobs:
             --min-instances=1 \
             --max-instances=10 \
             --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
-            --clear-vpc-connector \
-            --vpc-egress=private-ranges-only \
+            --vpc-connector=fintekpro-vpc-connector \
+            --vpc-egress=all-traffic \
             --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/health \
             --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
             --allow-unauthenticated \
@@ -104,6 +100,7 @@ jobs:
             --set-secrets="\
               PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,\
               DATABASE_URL=DATABASE_URL:latest,\
+              REDIS_URL=REDIS_URL:latest,\
               SESSION_SECRET=SESSION_SECRET:latest,\
               FIELD_ENCRYPTION_KEY=FIELD_ENCRYPTION_KEY:latest,\
               ENCRYPTION_MASTER_KEY=ENCRYPTION_MASTER_KEY:latest,\
@@ -168,22 +165,12 @@ jobs:
               UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,\
               UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest"
 
-
-      # 2. Build & Deploy Python Analytics
-      - name: Build Python Image
-        run: |
-          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.PYTHON_SERVICE }}:${{ github.sha }} ./services/python
-          docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.PYTHON_SERVICE }}:${{ github.sha }}
-
-      - name: Deploy Python Service
-        run: |
-          gcloud run deploy ${{ env.PYTHON_SERVICE }} \
-            --region=${{ env.REGION }} \
-            --image=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.PYTHON_SERVICE }}:${{ github.sha }} \
-            --port=8001 \
-            --memory=2Gi \
-            --cpu=2 \
-            --timeout=300 \
-            --set-secrets="DATABASE_URL=DATABASE_URL:latest,PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest" \
-            --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
-            --allow-unauthenticated
+      # 2. Deploy Firebase Hosting strictly AFTER schema migrations and Cloud Run backend succeed
+      #    (Python service is deployed independently by deploy-python.yml to prevent secret/revision races)
+      - name: Deploy to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: fintekpro
+          channelId: live

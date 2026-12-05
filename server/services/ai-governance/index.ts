@@ -68,10 +68,11 @@ export class AIGovernanceDecisionEngine {
 			};
 
 			// ── FASP-AI §21.1: Low-confidence pre-check — downgrade before validators ──
-			// If confidence_score < threshold, force MODIFY and append advisor suggestion.
-			// This prevents under-confident outputs from appearing as APPROVED advice.
-			const confidenceScore = input.ai_output?.confidence_score ?? 1;
-			if (confidenceScore < LOW_CONFIDENCE_THRESHOLD) {
+			// Fail conservative (0.5) if confidence_score is omitted; never allow B2B override
+			// to revert a low-confidence downgrade back to APPROVE.
+			const confidenceScore = input.ai_output?.confidence_score ?? 0.5;
+			const lowConfidenceTriggered = confidenceScore < LOW_CONFIDENCE_THRESHOLD;
+			if (lowConfidenceTriggered) {
 				raiseDecision("MODIFY");
 				workingOutput.recommendation =
 					(workingOutput.recommendation || "") +
@@ -112,9 +113,9 @@ export class AIGovernanceDecisionEngine {
 							input.b2b_context?.delegated_governance_mode === "DELEGATED" &&
 							input.b2b_context?.partner_ria_id;
 
-						if (isB2BOverride) {
-							// Partner takes absolute RIA responsibility for minor deviations
-							// (BLOCK is still hard — this only overrides MODIFY)
+						if (isB2BOverride && !lowConfidenceTriggered) {
+							// Partner takes absolute RIA responsibility for minor deviations only
+							// (BLOCK and low-confidence downgrades cannot be overridden)
 							if (_decisionPriority[finalDecision] === PRIORITY_MODIFY) finalDecision = "APPROVE";
 						} else {
 							raiseDecision("MODIFY");

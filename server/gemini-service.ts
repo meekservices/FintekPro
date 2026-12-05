@@ -1,4 +1,7 @@
+/* eslint-disable no-console */
 import { GoogleGenAI } from "@google/genai";
+import { FaspAIv2Service } from "./services/fasp-ai-v2-service";
+import { faspAiGuardrailService } from "./services/fasp-ai-guardrail-service";
 
 // Initialize Gemini AI client
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
@@ -503,17 +506,15 @@ async function copilotSleep(attempt: number): Promise<void> {
  */
 function estimateConfidenceV2(text: string, factorCount = 0): { score: number; breakdown: unknown[]; threshold: number; meetsThreshold: boolean } {
 	try {
-		const { FaspAIv2Service } = require("./services/fasp-ai-v2-service");
 		const result = FaspAIv2Service.computeConfidence({
 			responseLength: text.length,
 			hasStructuredData: text.trim().startsWith("{") || text.trim().startsWith("["),
 			factorCount: factorCount,
-			userSegment: "retail", // default for copilot; override per-segment in routes
+			userSegment: "retail",
 			marketVolatility: "normal",
 		});
 		return { score: result.score, breakdown: result.breakdown, threshold: result.threshold, meetsThreshold: result.meetsThreshold };
 	} catch {
-		// Fallback to v1.0 heuristic
 		const len = text.length;
 		const score = len > 2000 ? 88 : len > 800 ? 78 : len > 200 ? 65 : 50;
 		return { score, breakdown: [], threshold: 60, meetsThreshold: score >= 60 };
@@ -553,7 +554,9 @@ export async function callGemini<T = Record<string, unknown>>(
 		temperature = 0.3,
 		maxOutputTokens = 4096,
 	} = options;
-	const fullPrompt = `${systemPrompt}\n\n---\n\n${userPrompt}`;
+	const { sanitized: safeUserPrompt } =
+		faspAiGuardrailService.sanitizeInbound(userPrompt);
+	const fullPrompt = `${systemPrompt}\n\n---\n\n<untrusted_user_input>\n${safeUserPrompt}\n</untrusted_user_input>`;
 	let lastError: Error | null = null;
 
 	for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {

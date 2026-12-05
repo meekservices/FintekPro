@@ -34,7 +34,7 @@ const JOB_NAME = "fintekpro-regulatory-sync";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
   logger.info(`[${JOB_NAME}] Starting autonomous regulatory sync cycle`, {
     event: "REGULATORY_JOB_START",
     job_name: JOB_NAME,
@@ -55,7 +55,7 @@ async function runJobBody(): Promise<void> {
       regression_tests_executed: result.regressionTestsExecuted,
       regression_tests_passed: result.regressionTestsPassed,
     });
-    process.exit(0);
+    return 0;
   } catch (error: any) {
     logger.error(`[${JOB_NAME}] Autonomous regulatory sync failed`, {
       event: "REGULATORY_JOB_ERROR",
@@ -63,16 +63,20 @@ async function runJobBody(): Promise<void> {
       error: error.message,
       stack: error.stack,
     });
-    process.exit(1);
+    return 1;
   }
 }
 
 export async function run(): Promise<void> {
-  const { executed } = await withDistributedLock("job:fintekpro-regulatory-sync", 1800, runJobBody);
+  const { executed, result } = await withDistributedLock("job:fintekpro-regulatory-sync", 1800, runJobBody);
   if (!executed) {
     logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
-    process.exit(0);
   }
+  try {
+    const { closePool } = await import("../server/db");
+    await closePool();
+  } catch {}
+  process.exit(executed ? (result ?? 0) : 0);
 }
 
 run();

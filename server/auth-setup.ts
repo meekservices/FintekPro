@@ -98,10 +98,8 @@ export async function setupAuth(app: Express) {
 		"[AUTH_SETUP] Session cookie: host-only (no Domain attribute) for maximum reliability",
 	);
 
-	// CRITICAL: Trust proxy must be set BEFORE session middleware.
-	// express-session uses req.secure (which respects trust proxy) to decide whether
-	// to set the Secure flag on the cookie at response time.
-	app.set("trust proxy", true);
+	// CRITICAL: Trust proxy is configured once in preboot-middleware.ts ("trust proxy", 1).
+	// Do NOT set `trust proxy` to `true`, which allows arbitrary X-Forwarded-For IP spoofing.
 
 	const cookieOptions: session.CookieOptions = {
 		maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
@@ -214,9 +212,9 @@ export async function setupAuth(app: Express) {
 	passport.deserializeUser(async (id: string, done) => {
 		try {
 			const user = await storage.getUser(id);
-			if (!user) {
+			if (!user || user.isActive === false) {
 				console.warn(
-					`[PASSPORT] deserializeUser: user ${id} NOT FOUND in DB → session invalid`,
+					`[PASSPORT] deserializeUser: user ${id} ${!user ? "NOT FOUND" : "DEACTIVATED"} in DB → session invalid`,
 				);
 				return done(null, false);
 			}

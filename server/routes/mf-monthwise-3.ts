@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { Express } from "express";
 import { randomInt } from "crypto";
 import { storage } from "../storage";
@@ -123,7 +124,7 @@ export function registerMFMonthwiPart3Routes(app: Express): void {
 				referenceId: `TPIN${Date.now()}`,
 				boId,
 				mobile,
-				tpin: Math.floor(100000 + Math.random() * 900000).toString(), // Demo TPIN
+				tpin: randomInt(100000, 1000000).toString(), // CSPRNG TPIN
 				validityMinutes: 15,
 				status: "SENT",
 			};

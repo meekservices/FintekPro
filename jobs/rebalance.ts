@@ -56,7 +56,7 @@ const VERSION = "1.0.0";
 const ENGINE_VERSION = "FASP-AI-v3.0";
 const START_TIME = Date.now();
 
-async function runJobBody(): Promise<void> {
+async function runJobBody(): Promise<number> {
 	logger.info(`[${JOB_NAME}] Starting autonomous portfolio rebalance job`, {
 		event: "JOB_START",
 		job_name: JOB_NAME,
@@ -297,7 +297,7 @@ async function runJobBody(): Promise<void> {
 			latency_ms: latencyMs,
 		});
 
-		await teardownAndExit(0);
+		return 0;
 	} catch (err: any) {
 		const latencyMs = Date.now() - START_TIME;
 		logger.error(`[${JOB_NAME}] Job failed with error`, {
@@ -309,7 +309,7 @@ async function runJobBody(): Promise<void> {
 			retryable: false,
 		});
 
-		await teardownAndExit(1);
+		return 1;
 	}
 }
 
@@ -324,11 +324,13 @@ async function teardownAndExit(exitCode: number): Promise<void> {
 }
 
 async function run(): Promise<void> {
-	const { executed } = await withDistributedLock("job:fintekpro-rebalance", 1200, runJobBody);
+	const { executed, result } = await withDistributedLock("job:fintekpro-rebalance", 1200, runJobBody);
 	if (!executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
 		await teardownAndExit(0);
+		return;
 	}
+	await teardownAndExit(result ?? 0);
 }
 
 run();

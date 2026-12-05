@@ -389,4 +389,136 @@ describe("GlobalMarketIntelligenceEngine (GMIE v1.0)", () => {
     expect(india?.pillars.macroGrowthScore).toBe(92);
     expect(india?.metrics.averageRoePct).toBe(15.8);
   });
+
+  it("should compute accurate deterministic OLS rolling beta with statistical bounds", () => {
+    const globalRet = [0.01, -0.02, 0.03, -0.01, 0.02, -0.03];
+    // Exact 1.5x beta
+    const domHighBeta = globalRet.map((r) => r * 1.5);
+    expect(globalMarketIntelligenceEngine.calculateRollingBeta(domHighBeta, globalRet)).toBe(1.5);
+
+    // Exact inverse -0.5x beta
+    const domInverse = globalRet.map((r) => r * -0.5);
+    expect(globalMarketIntelligenceEngine.calculateRollingBeta(domInverse, globalRet)).toBe(-0.5);
+
+    // Zero variance edge case
+    expect(globalMarketIntelligenceEngine.calculateRollingBeta(domHighBeta, [0, 0, 0, 0, 0, 0])).toBe(0);
+  });
+
+  it("should reflect SPX correlation decay and standardized flow Z-score in India Decoupling Score", () => {
+    const baseFlows = {
+      date: "2026-12-05",
+      fiiCashNetCr: -1200,
+      diiCashNetCr: 2200,
+      effectiveFlowCr: -540,
+      diiAbsorptionRatio: 1.83,
+      fpiIndexFuturesLongShortRatio: 0.45,
+      fdiQuarterlyRunRateCr: 105000,
+      fdiRetentionRatePct: 78.4,
+      fedNetLiquidityUsdBn: 6400,
+      institutionalSentiment: "STRONG_ACCUMULATION" as const,
+      fiiFavoredSectors: ["Pharma"],
+      fiiPrunedSectors: ["IT"],
+    };
+    const baseTransmission = {
+      overnightBias: "FLAT" as const,
+      giftNiftySpreadBps: 10,
+      nasdaqChangePct: 0.2,
+      brentCrudeChangePct: 0,
+      us10YChangeBps: 0,
+      dxyChangePct: 0,
+      openingProbabilityScore: 68,
+    };
+
+    const coupledMatrix = [
+      {
+        domesticSymbol: "NIFTY_50",
+        globalSymbol: "^SPX",
+        assetClass: "EQUITY_INDEX" as const,
+        correlation30D: 0.85,
+        correlation90D: 0.72,
+        correlation365D: 0.60,
+        rollingBeta90D: 0.95,
+        leadLagRelationship: "GLOBAL_LEADS_DOMESTIC" as const,
+        significance: "HIGH_POSITIVE" as const,
+      },
+    ];
+    const decoupledMatrix = [
+      {
+        ...coupledMatrix[0],
+        correlation30D: 0.20,
+        correlation365D: 0.65,
+      },
+    ];
+
+    const coupledScore = globalMarketIntelligenceEngine.calculateDecouplingScore(baseFlows, baseTransmission, coupledMatrix);
+    const decoupledScore = globalMarketIntelligenceEngine.calculateDecouplingScore(baseFlows, baseTransmission, decoupledMatrix);
+    expect(decoupledScore).toBeGreaterThan(coupledScore);
+  });
+
+  it("should generate regime-dynamic Black-Litterman views, live VIX ratios, and beta-driven stress scenarios", () => {
+    const dummyFlows = {
+      date: "2026-12-05",
+      fiiCashNetCr: -800,
+      diiCashNetCr: 1800,
+      effectiveFlowCr: -260,
+      diiAbsorptionRatio: 2.25,
+      fpiIndexFuturesLongShortRatio: 0.42,
+      fdiQuarterlyRunRateCr: 105000,
+      fdiRetentionRatePct: 78.4,
+      fedNetLiquidityUsdBn: 6400,
+      institutionalSentiment: "STRONG_ACCUMULATION" as const,
+      fiiFavoredSectors: ["Pharma"],
+      fiiPrunedSectors: ["IT"],
+    };
+
+    const riskOnFeeds = globalMarketIntelligenceEngine.buildEngineFeeds("GLOBAL_RISK_ON", 2.0, dummyFlows, [], {
+      cboeVix: 14.0,
+      indiaVix: 14.0,
+      india10YYield: 6.8,
+      us10YYield: 4.2,
+      brentPriceUsd: 74,
+      confidenceScore: 90,
+    });
+    const riskOffFeeds = globalMarketIntelligenceEngine.buildEngineFeeds("GLOBAL_RISK_OFF", -0.5, dummyFlows, [], {
+      cboeVix: 28.0,
+      indiaVix: 14.0,
+      india10YYield: 7.2,
+      us10YYield: 4.9,
+      brentPriceUsd: 92,
+      confidenceScore: 76,
+    });
+
+    // Live VIX ratio verification
+    expect(riskOnFeeds.aiRegimeFeed.globalVolatilityRatio).toBe(1.0);
+    expect(riskOffFeeds.aiRegimeFeed.globalVolatilityRatio).toBe(2.0);
+
+    // Regime-dynamic Black-Litterman views verification
+    const eqOn = riskOnFeeds.blackLittermanFeed.viewsVectorQ.find((v) => v.asset === "DOMESTIC_EQUITY_LARGE_CAP")!;
+    const eqOff = riskOffFeeds.blackLittermanFeed.viewsVectorQ.find((v) => v.asset === "DOMESTIC_EQUITY_LARGE_CAP")!;
+    const goldOn = riskOnFeeds.blackLittermanFeed.viewsVectorQ.find((v) => v.asset === "SOVEREIGN_GOLD_BONDS")!;
+    const goldOff = riskOffFeeds.blackLittermanFeed.viewsVectorQ.find((v) => v.asset === "SOVEREIGN_GOLD_BONDS")!;
+
+    expect(eqOn.expectedExcessReturnPct).toBeGreaterThan(eqOff.expectedExcessReturnPct);
+    expect(goldOff.expectedExcessReturnPct).toBeGreaterThan(goldOn.expectedExcessReturnPct);
+
+    // FASP-AI mandatory disclaimer and confidence score
+    expect(riskOffFeeds.faspAdvisoryFeed.confidence_score).toBe(76);
+    expect(riskOffFeeds.faspAdvisoryFeed.disclaimer).toContain("SEBI");
+  });
+
+  it("should expose explicit dataProvenance and paginated historical PIT snapshot API", async () => {
+    const report = await globalMarketIntelligenceEngine.getIntelligenceReport(true);
+    expect(report.dataProvenance).toBeDefined();
+    expect(["LIVE", "PARTIAL_LIVE", "STATIC_FALLBACK"]).toContain(report.dataProvenance.overall);
+    expect(["EMPIRICAL_DB", "COMPUTED_LIVE", "BASELINE_PROXY"]).toContain(report.dataProvenance.correlationSource);
+    expect(report.dataProvenance.liveFeedRatio).toBeGreaterThanOrEqual(0);
+    expect(report.dataProvenance.liveFeedRatio).toBeLessThanOrEqual(1);
+    expect(report.dataProvenance.disclaimer).toContain("SEBI");
+
+    const hist = await globalMarketIntelligenceEngine.getHistoricalSnapshots(30, 1, 10);
+    expect(Array.isArray(hist.snapshots)).toBe(true);
+    expect(hist.page).toBe(1);
+    expect(hist.limit).toBe(10);
+    expect(typeof hist.total).toBe("number");
+  });
 });
