@@ -311,5 +311,27 @@
       "youtubeUrl": "https://www.youtube.com/watch?v=kD3thL7_gn8",
       "reusedFrom": "nism-vd:22"
     }
+  },
+  "nism-xa": {
+    "2": {
+      "youtubeVideoId": "3X4mgYdpuq0",
+      "youtubeUrl": "https://www.youtube.com/watch?v=3X4mgYdpuq0",
+      "reusedFrom": "nism-vd:1"
+    },
+    "6": {
+      "youtubeVideoId": "nKuwcJIj4gs",
+      "youtubeUrl": "https://www.youtube.com/watch?v=nKuwcJIj4gs",
+      "reusedFrom": "nism-vd:2"
+    },
+    "7": {
+      "youtubeVideoId": "qKMeX6HifJA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=qKMeX6HifJA",
+      "reusedFrom": "nism-va:11"
+    },
+    "9": {
+      "youtubeVideoId": "M8C4V7dTJXY",
+      "youtubeUrl": "https://www.youtube.com/watch?v=M8C4V7dTJXY",
+      "reusedFrom": "nism-vd:8"
+    }
   }
 }
