@@ -243,15 +243,15 @@ router.get('/wallet/recharge/callback', async (req: Request, res: Response) => {
     }
 
     // Verify with Cashfree
-    const orderStatus! = await cashfreeService.getOrderStatus(order_id);
-    console.log('[MCA Routes] Cashfree order status:', orderStatus!);
+    const orderStatus = await cashfreeService.getOrderStatus(order_id);
+    console.log('[MCA Routes] Cashfree order status:', orderStatus);
 
-    if ((orderStatus! as any)?.orderStatus! === 'PAID') {
+    if ((orderStatus as any)?.orderStatus === 'PAID') {
       // Atomically try to mark payment as success (only succeeds if status was 'pending')
       // This prevents race conditions - only one concurrent request can win
       const wasUpdated = await mcaIntelligenceService.markPaymentSuccessIfPending(order_id, {
-        transactionId: orderStatus!.transactionId,
-        paymentMethod: orderStatus!.paymentMethod,
+        transactionId: orderStatus?.transactionId,
+        paymentMethod: orderStatus?.paymentMethod,
       });
 
       if (wasUpdated) {
@@ -323,8 +323,8 @@ router.get('/wallet/payments/:orderId', requireMcaAccess('read'), async (req: Re
     // If still pending, check with Cashfree (but don't credit here)
     if (payment.status === 'pending') {
       try {
-        const orderStatus! = await cashfreeService.getOrderStatus(orderId);
-        if ((orderStatus! as any)?.orderStatus! === 'PAID') {
+        const orderStatus = await cashfreeService.getOrderStatus(orderId);
+        if ((orderStatus as any)?.orderStatus === 'PAID') {
           // Return the updated status info, but crediting happens via callback
           return res.json({
             success: true,
@@ -334,15 +334,16 @@ router.get('/wallet/payments/:orderId', requireMcaAccess('read'), async (req: Re
               message: 'Payment successful - wallet will be credited shortly'
             },
           });
-        }if (orderStatus!.orderStatus! === 'FAILED' || orderStatus!.orderStatus! === 'CANCELLED') {
+        }
+        if (orderStatus?.orderStatus === 'FAILED' || orderStatus?.orderStatus === 'CANCELLED') {
           // Safe to update failed status
           await mcaIntelligenceService.updateWalletPaymentStatus(orderId, {
             status: 'failed',
-            failureReason: orderStatus!.orderStatus!,
+            failureReason: orderStatus.orderStatus,
           });
           return res.json({
             success: true,
-            data: { ...payment, status: 'failed', failureReason: orderStatus!.orderStatus! },
+            data: { ...payment, status: 'failed', failureReason: orderStatus.orderStatus },
           });
         }
       } catch (e) {

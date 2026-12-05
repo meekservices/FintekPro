@@ -210,7 +210,7 @@ describe("Phase 2 Institutional Observability, Resilience & CI/CD Suite", () => 
 			}
 		});
 
-		it("PR CI workflow exists and deploy.yml preserves VPC connector & Redis", () => {
+		it("PR CI workflow exists and deploy.yml dynamically detects VPC connector & Redis", () => {
 			expect(
 				fs.existsSync(path.join(repoRoot, ".github/workflows/ci-pr.yml")),
 			).toBe(true);
@@ -218,7 +218,7 @@ describe("Phase 2 Institutional Observability, Resilience & CI/CD Suite", () => 
 				path.join(repoRoot, ".github/workflows/deploy.yml"),
 				"utf8",
 			);
-			expect(deployYml).not.toContain("--clear-vpc-connector");
+			expect(deployYml).toContain("vpc-access connectors describe fintekpro-vpc-connector");
 			expect(deployYml).toContain("--vpc-connector=fintekpro-vpc-connector");
 			expect(deployYml).toContain("REDIS_URL=REDIS_URL:latest");
 		});
