@@ -3,6 +3,7 @@ import Foundation
 
 struct ThumbSpec {
     let file: String
+    let seriesLabel: String
     let badge: String
     let line1: String
     let line2: String
@@ -10,6 +11,17 @@ struct ThumbSpec {
     let cardTitle: String
     let bullets: [String]
     let accentHex: UInt32
+    init(file: String, seriesLabel: String = "NISM SERIES V-D  •  MF-SIF", badge: String, line1: String, line2: String, durationLabel: String, cardTitle: String, bullets: [String], accentHex: UInt32) {
+        self.file = file
+        self.seriesLabel = seriesLabel
+        self.badge = badge
+        self.line1 = line1
+        self.line2 = line2
+        self.durationLabel = durationLabel
+        self.cardTitle = cardTitle
+        self.bullets = bullets
+        self.accentHex = accentHex
+    }
 }
 
 func colorFromHex(_ hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
@@ -117,7 +129,7 @@ func renderThumbnail(_ spec: ThumbSpec, outPath: String) {
 
     // Series badge next to brand pill
     let seriesFont = NSFont.systemFont(ofSize: 23, weight: .heavy)
-    let seriesText = "NISM SERIES V-D  •  MF-SIF"
+    let seriesText = spec.seriesLabel
     let sSize = measureText(seriesText, font: seriesFont)
     let seriesPill = NSRect(x: 382, y: 604, width: sSize.width + 44, height: 52)
     drawRoundedRect(seriesPill, radius: 12, fill: colorFromHex(0xF59E0B, alpha: 0.16), stroke: colorFromHex(0xF59E0B, alpha: 0.75), lineWidth: 2)
@@ -146,7 +158,7 @@ func renderThumbnail(_ spec: ThumbSpec, outPath: String) {
     drawText(spec.durationLabel, at: NSPoint(x: 88, y: 141), font: revFont, color: colorFromHex(0x07102B))
 
     let wbFont = NSFont.systemFont(ofSize: 24, weight: .bold)
-    let wbText = "SEPT 2026 WORKBOOK"
+    let wbText = spec.seriesLabel.contains("V-D") ? "SEPT 2026 WORKBOOK" : "2026 NISM EXAM PREP"
     let wbSize = measureText(wbText, font: wbFont)
     drawRoundedRect(NSRect(x: 64 + revSize.width + 68, y: 126, width: wbSize.width + 44, height: 64), radius: 14, fill: colorFromHex(0x132863), stroke: colorFromHex(0xFFFFFF, alpha: 0.25), lineWidth: 2)
     drawText(wbText, at: NSPoint(x: 64 + revSize.width + 90, y: 143), font: wbFont, color: colorFromHex(0xE2E8F0))
@@ -208,6 +220,20 @@ let specs: [ThumbSpec] = [
     ThumbSpec(file: "ch20.png", badge: "CHAPTER 20", line1: "INTEREST RATE", line2: "FUTURES (IRF)", durationLabel: "2-MIN REVISION", cardTitle: "MODULE 3 • IRD", bullets: ["IRF Contract Specs", "Lot & Tick Size Value", "IRF Pricing vs FRA"], accentHex: 0x10B981),
     ThumbSpec(file: "ch21.png", badge: "CHAPTER 21", line1: "INTEREST RATE", line2: "OPTIONS (IRO)", durationLabel: "2-MIN REVISION", cardTitle: "MODULE 3 • IRD", bullets: ["IRO Greeks & Pricing", "Implied Volatility", "Exchange vs OTC IRO"], accentHex: 0x06B6D4),
     ThumbSpec(file: "ch22.png", badge: "CHAPTER 22", line1: "ETIRD TRADING", line2: "STRATEGIES", durationLabel: "2-MIN REVISION", cardTitle: "MODULE 3 • IRD", bullets: ["Bond Portfolio Hedging", "Option & Spread Trades", "Hedging Limitations"], accentHex: 0xF59E0B),
+
+    // Phase A Delta Chapters (NISM Series V-A, VIII, IV — $0 local Swift rendering)
+    ThumbSpec(file: "NISM_VA_Ch11_Financial_Planning_16x9_v01.png", seriesLabel: "NISM SERIES V-A  •  MFD", badge: "CHAPTER 11", line1: "FINANCIAL PLANNING", line2: "& ASSET ALLOCATION", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Goal-Based Planning", "Strategic vs Tactical", "Rebalancing Rules"], accentHex: 0x10B981),
+    ThumbSpec(file: "NISM_VA_Ch12_Choosing_Right_Schemes_16x9_v01.png", seriesLabel: "NISM SERIES V-A  •  MFD", badge: "CHAPTER 12", line1: "CHOOSING RIGHT", line2: "MF SCHEMES", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Risk-Profile Mapping", "Active vs Passive Pick", "Exit & Tax Checks"], accentHex: 0x06B6D4),
+    ThumbSpec(file: "NISM_VIII_Ch06_Option_Pricing_Greeks_16x9_v01.png", seriesLabel: "NISM SERIES VIII  •  F&O", badge: "CHAPTER 06", line1: "OPTION PRICING", line2: "& THE GREEKS", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Delta, Gamma & Vega", "Theta Time Decay", "Implied Volatility"], accentHex: 0x6366F1),
+    ThumbSpec(file: "NISM_VIII_Ch07_Trading_Systems_16x9_v01.png", seriesLabel: "NISM SERIES VIII  •  F&O", badge: "CHAPTER 07", line1: "TRADING SYSTEMS", line2: "& ORDER MATCHING", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Price-Time Priority", "IOC, Stop-Loss & Limit", "Risk Controls & DMA"], accentHex: 0xF59E0B),
+    ThumbSpec(file: "NISM_VIII_Ch08_Clearing_Settlement_16x9_v01.png", seriesLabel: "NISM SERIES VIII  •  F&O", badge: "CHAPTER 08", line1: "CLEARING, SPAN", line2: "& SETTLEMENT", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["SPAN & ELM Margins", "MTM Daily Settlement", "Physical Delivery Rules"], accentHex: 0x14B8A6),
+    ThumbSpec(file: "NISM_VIII_Ch09_Legal_Regulatory_16x9_v01.png", seriesLabel: "NISM SERIES VIII  •  F&O", badge: "CHAPTER 09", line1: "SEBI LEGAL, SCRA", line2: "& MWPL 95% BAN", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["SCRA & SEBI Act Rules", "MWPL 95% Ban Period", "Surveillance & Limits"], accentHex: 0xF43F5E),
+    ThumbSpec(file: "NISM_VIII_Ch10_Accounting_Tax_Sales_16x9_v01.png", seriesLabel: "NISM SERIES VIII  •  F&O", badge: "CHAPTER 10", line1: "F&O TAX SEC 43(5)", line2: "& SALES PRACTICES", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Non-Speculative Sec 43(5)", "Tax Audit Turnover", "Client Risk Disclosure"], accentHex: 0xFB923C),
+    ThumbSpec(file: "NISM_IV_Ch02_Money_Market_Rates_16x9_v01.png", seriesLabel: "NISM SERIES IV  •  IRD", badge: "CHAPTER 02", line1: "INTEREST RATES &", line2: "MONEY MARKETS", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["T-Bills, CP & CD", "Repo & Reverse Repo", "MIBOR & Yield Curve"], accentHex: 0x38BDF8),
+    ThumbSpec(file: "NISM_IV_Ch03_Bond_Valuation_Pricing_16x9_v01.png", seriesLabel: "NISM SERIES IV  •  IRD", badge: "CHAPTER 03", line1: "BOND VALUATION,", line2: "CLEAN PRICE & YTM", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Clean vs Dirty Price", "Accrued Interest", "YTM & Spot Rates"], accentHex: 0xA855F7),
+    ThumbSpec(file: "NISM_IV_Ch04_Duration_Convexity_16x9_v01.png", seriesLabel: "NISM SERIES IV  •  IRD", badge: "CHAPTER 04", line1: "DURATION, DV01", line2: "& CONVEXITY", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Macaulay & Mod Duration", "DV01 / PVBP Risk", "Convexity Adjustment"], accentHex: 0x10B981),
+    ThumbSpec(file: "NISM_IV_Ch07_IRF_Pricing_CTD_16x9_v01.png", seriesLabel: "NISM SERIES IV  •  IRD", badge: "CHAPTER 07", line1: "IRF PRICING &", line2: "CTD BOND RULES", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["Conversion Factor", "Cheapest-to-Deliver", "Cash-and-Carry Arb"], accentHex: 0x06B6D4),
+    ThumbSpec(file: "NISM_IV_Ch10_Clearing_Margins_Regs_16x9_v01.png", seriesLabel: "NISM SERIES IV  •  IRD", badge: "CHAPTER 10", line1: "IRD CLEARING &", line2: "RBI-SEBI RULES", durationLabel: "2-MIN REVISION", cardTitle: "INSTITUTIONAL Q&A", bullets: ["SPAN & ELM Margins", "RBI-SEBI Governance", "Position Limit Caps"], accentHex: 0xF59E0B),
 ]
 
 for s in specs {

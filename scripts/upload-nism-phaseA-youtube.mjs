@@ -9,8 +9,10 @@ import { execFileSync } from "child_process";
 
 const ROOT = "/Users/sangrammohanty/Documents/GitHub/FintekPro";
 const EXP = path.join(ROOT, "exports");
+const THUMB_DIR = path.join(ROOT, "assets/youtube/thumbnails");
 const ALL_IDS_PATH = path.join(ROOT, "server/services/nism-all-youtube-ids.json");
 const DRY_RUN = process.argv.includes("--dry-run");
+const APPLY_THUMBS_ONLY = process.argv.includes("--apply-thumbnails");
 
 const PHASE_A_DELTAS = [
   { courseId: "nism-va", ch: 11, file: "NISM_VA_Ch11_Financial_Planning_16x9_v01", playlist: "NISM Series V-A: Mutual Fund Distributors", title: "NISM Series V-A Ch 11: Financial Planning & Asset Allocation | Institutional Q&A" },
@@ -118,6 +120,19 @@ async function uploadVideo(token, item) {
   const uploaded = await vidRes.json();
   if (!vidRes.ok) throw new Error(`Upload failed (${vidRes.status}): ${JSON.stringify(uploaded)}`);
 
+  const thumbPath = path.join(THUMB_DIR, `${item.file}.png`);
+  if (fs.existsSync(thumbPath)) {
+    const tRes = await fetch(
+      `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${uploaded.id}&uploadType=media`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/png" },
+        body: fs.readFileSync(thumbPath),
+      }
+    );
+    if (!tRes.ok) console.warn(`Thumbnail warning for ${uploaded.id} (${tRes.status}): ${await tRes.text()}`);
+  }
+
   if (fs.existsSync(srtPath)) {
     const capRes = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=resumable&part=snippet", {
       method: "POST",
@@ -146,7 +161,26 @@ async function main() {
     for (const d of PHASE_A_DELTAS) {
       const mp4 = path.join(EXP, `${d.file}.mp4`);
       const srt = path.join(EXP, `${d.file}.srt`);
-      console.log(`[dry-run] ${d.courseId} Ch ${d.ch}: mp4=${fs.existsSync(mp4)} srt=${fs.existsSync(srt)} (${d.file})`);
+      const thumb = path.join(THUMB_DIR, `${d.file}.png`);
+      console.log(`[dry-run] ${d.courseId} Ch ${d.ch}: mp4=${fs.existsSync(mp4)} srt=${fs.existsSync(srt)} thumb=${fs.existsSync(thumb)} (${d.file})`);
+    }
+    return;
+  }
+  if (APPLY_THUMBS_ONLY) {
+    const token = await getAccessToken();
+    for (const item of PHASE_A_DELTAS) {
+      const vid = allIds[item.courseId]?.[String(item.ch)];
+      const thumbPath = path.join(THUMB_DIR, `${item.file}.png`);
+      if (!vid || vid.startsWith("reuse:") || !fs.existsSync(thumbPath)) continue;
+      const tRes = await fetch(
+        `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${vid}&uploadType=media`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/png" },
+          body: fs.readFileSync(thumbPath),
+        }
+      );
+      console.log(tRes.ok ? `Applied thumbnail ${item.courseId} Ch ${item.ch} (${vid})` : `Thumb error ${item.courseId} Ch ${item.ch} (${tRes.status}): ${await tRes.text()}`);
     }
     return;
   }

@@ -144,6 +144,11 @@ Every description follows this ordered structure:
    - Automated sync runners (`daily-nism-youtube-sync.sh`) must not depend on macOS iCloud-evictable (`dataless`) paths without pinning (`Keep Downloaded`) or running from a non-iCloud local directory / Cloud Run job.
 4. **Academy LMS Manifest Sync**:
    - After every upload batch, run `link-nism-vd-youtube-chapters.mjs` and `link-nism-all-youtube-chapters.mjs`, verify `server/services/nism-*-youtube-links.json`, commit the updated manifests, and deploy via `bash scripts/gcp-deploy.sh`.
+5. **Cost-Effective / Zero-Cost Production Mandate**:
+   - Always default to **\$0 local/deterministic tooling** over paid generative APIs whenever equivalent or superior quality is achieved:
+     - Render all chapter thumbnails, avatars, and watermarks locally via `scripts/generate-nism-thumbnails.swift` (zero per-image token/API cost, zero text typos).
+     - Execute batch metadata updates, playlist cleanup, and uploads via direct YouTube Data API v3 Node scripts (`optimize-existing-youtube-videos.mjs`, `upload-nism-*.mjs`) rather than LLM/browser clicks wherever API endpoints exist.
+     - Reuse already-uploaded NISM Series V-D videos across overlapping NISM Series V-A, VIII, and IV chapters (`reuse:nism-vd:<ch>`) instead of re-rendering or duplicating uploads.
 
 ---
 
