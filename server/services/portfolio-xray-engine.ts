@@ -246,3 +246,6 @@ export function computePortfolioXRay(input: PortfolioBreakdownInput): PortfolioX
 			"This Financial Diagnostic Report is generated as an informational decision support tool by FintekPro. Investments in securities market are subject to market risks. Read all scheme related documents carefully. Consult a SEBI-registered Investment Advisor (RIA) before executing investment decisions.",
 	};
 }
+
+// Canonical SSOT re-export: expose the holding-level PortfolioXRayEngine alongside computePortfolioXRay
+export { portfolioXrayEngine } from "./portfolio/portfolio-xray-engine";

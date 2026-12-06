@@ -231,7 +231,7 @@ describe("FintekPro Institutional Engines Suite (GCR v1.0 + FASP-AI v3.0)", () =
 			expect(hdfcReco).toBeDefined();
 			expect(hdfcReco?.action).toBe("HARVEST_STCL");
 			expect(hdfcReco?.recommendedProxySymbol).toBe("ICICIBANK"); // From proxy map
-			expect(hdfcReco?.estimatedTaxSaved).toBe(4000); // 20% of ₹20,000 = ₹4,000
+			expect(hdfcReco?.estimatedTaxSaved).toBe(4160); // 20% STCG + 4% cess (20.8%) of ₹20,000
 		});
 	});
 });

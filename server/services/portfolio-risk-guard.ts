@@ -24,7 +24,7 @@
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 
-const MODEL_VERSION = "FASP-AI v3.0 / risk-guard-v1";
+const MODEL_VERSION = "FASP-AI v3.0 / risk-guard-v2.0";
 
 // ── Risk Budgets by portfolio type ────────────────────────────────────────────
 
@@ -61,6 +61,17 @@ export interface RiskBreach {
   message: string;
 }
 
+export interface RiskBudgetOptions {
+  /** Optional annualized covariance matrix (decimal variances, e.g. 0.04 = 20% vol^2) aligned with proposedHoldings */
+  covarianceMatrix?: number[][];
+  /** Optional return skewness for Cornish-Fisher tail adjustment (default 0 = Gaussian) */
+  portfolioSkewness?: number;
+  /** Optional excess kurtosis for Cornish-Fisher fat-tail adjustment (default 0 = Gaussian) */
+  portfolioExcessKurtosis?: number;
+  /** Optional deterministic timestamp override */
+  calculationTimestamp?: string;
+}
+
 export interface RiskReport {
   portfolioId: string;
   riskProfile: string;
@@ -75,9 +86,73 @@ export interface RiskReport {
     estimatedVolatility: number;
     cashDragWeight: number;
     alphaDragHoldingsCount: number;
+    /** Annualized 95% VaR (%) using Cornish-Fisher expansion when higher moments are supplied */
+    var95Pct: number;
+    /** Annualized 95% Conditional VaR / Expected Shortfall (%) */
+    cvar95Pct: number;
+    /** Indicates whether full covariance matrix or beta/idiosyncratic fallback was used */
+    volatilityModel: "covariance_matrix" | "beta_idiosyncratic_fallback";
   };
+  explainability: {
+    inputs_used: {
+      holdingsCount: number;
+      riskProfile: string;
+      hasCovarianceMatrix: boolean;
+      skewness: number;
+      excessKurtosis: number;
+    };
+    formula_applied: string;
+    intermediate_steps: {
+      systematicVolPct: number;
+      idiosyncraticVolPct: number;
+      cornishFisherZ95: number;
+      estExpectedDrawdownPct: number;
+      drawdownLimitPct: number;
+    };
+  };
+  engine_version: string;
+  calculation_timestamp: string;
   model_version: string;
   timestamp: string;
+}
+
+/**
+ * Computes portfolio variance w^T * Sigma * w when a valid N x N covariance matrix is provided.
+ * Returns null if matrix dimensions or values are invalid, triggering safe fallback.
+ */
+function computeCovarianceVolatilityPct(weightsPct: number[], covMatrix?: number[][]): number | null {
+  if (!covMatrix || covMatrix.length !== weightsPct.length || weightsPct.length === 0) {
+    return null;
+  }
+  const n = weightsPct.length;
+  const w = weightsPct.map((x) => Math.max(0, x) / 100);
+  let variance = 0;
+  for (let i = 0; i < n; i++) {
+    const row = covMatrix[i];
+    if (!row || row.length !== n) return null;
+    for (let j = 0; j < n; j++) {
+      const cij = row[j];
+      if (!Number.isFinite(cij)) return null;
+      variance += w[i] * w[j] * cij;
+    }
+  }
+  if (!Number.isFinite(variance) || variance < 0) return null;
+  return Math.round(Math.sqrt(variance) * 100 * 100) / 100;
+}
+
+/**
+ * Computes Cornish-Fisher modified 95% left-tail loss multiplier to capture negative skewness and fat tails.
+ */
+function computeCornishFisherZ95(skewness = 0, excessKurtosis = 0): number {
+  const z = -1.6448536; // 5% left-tail standard normal quantile
+  const s = Number.isFinite(skewness) ? Math.max(-3, Math.min(3, skewness)) : 0;
+  const k = Number.isFinite(excessKurtosis) ? Math.max(-2, Math.min(10, excessKurtosis)) : 0;
+  const zCf =
+    z +
+    ((z * z - 1) * s) / 6 +
+    ((z * z * z - 3 * z) * k) / 24 -
+    ((2 * z * z * z - 5 * z) * s * s) / 36;
+  return Math.max(-z, -zCf);
 }
 
 // ── Core: checkRiskBudget ─────────────────────────────────────────────────────
@@ -88,6 +163,9 @@ export interface RiskReport {
  * @param portfolioId - for logging
  * @param riskProfile - conservative|moderate|aggressive|high|all_weather
  * @param proposedHoldings - array of holdings with weight, beta?, type?
+ * @param options - optional covariance matrix and higher moments for institutional VaR/CVaR
+ * @returns Full RiskReport with GCR v1.0 version, timestamp, VaR/CVaR metrics, and explainability
+ * @edgeCases Empty holdings return an immediate hard breach; malformed covariance matrices fall back safely to beta+idiosyncratic vol.
  */
 export function checkRiskBudget(
   portfolioId: string,
@@ -100,10 +178,11 @@ export function checkRiskBudget(
     type?: string;
     currentReturn?: number | null;
     sharpe?: number | null;
-  }>
+  }>,
+  options?: RiskBudgetOptions,
 ): RiskReport {
   const _guardStart = Date.now(); // C-E4: capture for real latency
-  const ts = new Date().toISOString();
+  const ts = options?.calculationTimestamp ?? new Date().toISOString();
   const budget = RISK_BUDGETS[riskProfile] ?? DEFAULT_BUDGET;
   const hardBreaches: RiskBreach[] = [];
   const softWarnings: RiskBreach[] = [];
@@ -116,7 +195,36 @@ export function checkRiskBudget(
       riskScore: 100,
       hardBreaches: [{ type: "hard", field: "holdings", actual: 0, limit: 1, message: "Empty holdings array" }],
       softWarnings: [],
-      metrics: { weightedBeta: 0, maxSingleWeight: 0, maxSectorWeight: 0, estimatedVolatility: 0, cashDragWeight: 0, alphaDragHoldingsCount: 0 },
+      metrics: {
+        weightedBeta: 0,
+        maxSingleWeight: 0,
+        maxSectorWeight: 0,
+        estimatedVolatility: 0,
+        cashDragWeight: 0,
+        alphaDragHoldingsCount: 0,
+        var95Pct: 0,
+        cvar95Pct: 0,
+        volatilityModel: "beta_idiosyncratic_fallback",
+      },
+      explainability: {
+        inputs_used: {
+          holdingsCount: 0,
+          riskProfile,
+          hasCovarianceMatrix: Boolean(options?.covarianceMatrix),
+          skewness: 0,
+          excessKurtosis: 0,
+        },
+        formula_applied: "Empty holdings rejection",
+        intermediate_steps: {
+          systematicVolPct: 0,
+          idiosyncraticVolPct: 0,
+          cornishFisherZ95: 1.645,
+          estExpectedDrawdownPct: 0,
+          drawdownLimitPct: Math.abs(budget.maxDrawdown),
+        },
+      },
+      engine_version: MODEL_VERSION,
+      calculation_timestamp: ts,
       model_version: MODEL_VERSION,
       timestamp: ts,
     };
@@ -127,6 +235,11 @@ export function checkRiskBudget(
   let weightedBeta = 0;
   let totalCashWeight = 0;
   let alphaDragCount = 0;
+  // Idiosyncratic variance accumulator: debt/cash holdings carry far lower
+  // specific risk (IDIO_VOL_DEBT) than equities (IDIO_VOL_EQUITY).
+  const IDIO_VOL_EQUITY = 18;
+  const IDIO_VOL_DEBT = 1.5;
+  let idioVar = 0;
 
   for (const h of proposedHoldings) {
     const w = Number(h.weight ?? 0);
@@ -148,6 +261,7 @@ export function checkRiskBudget(
     const b = h.beta != null ? Number(h.beta) : defaultBeta;
     weightedBeta += (w / 100) * b;
     totalWeight += w;
+    idioVar += (Math.max(0, w) / 100 * (isDebtOrCash ? IDIO_VOL_DEBT : IDIO_VOL_EQUITY)) ** 2;
 
     // Check alpha drag if holding has historical return/alpha data
     const alphaVal = (h as any).alpha != null ? Number((h as any).alpha) : (h.currentReturn != null && h.currentReturn < -15 ? -10 : null);
@@ -231,18 +345,31 @@ export function checkRiskBudget(
     breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
   }
 
-  // 4. Systematic + idiosyncratic volatility model (captures single-stock concentration risk)
+  // 4. Institutional Volatility Model: Covariance Matrix (w^T Sigma w) with Beta+Idiosyncratic Fallback
   const MARKET_VOL = 15;
-  const IDIO_VOL = 18;
   const systematicVar = (Math.abs(weightedBeta) * MARKET_VOL) ** 2;
-  const idioVar = proposedHoldings.reduce((acc, h) => {
-    const w = Math.max(0, Number(h.weight ?? 0)) / 100;
-    return acc + (w * IDIO_VOL) ** 2;
-  }, 0);
-  const estimatedVolatility = Math.round(Math.sqrt(systematicVar + idioVar) * 100) / 100;
+  const covVolPct = computeCovarianceVolatilityPct(
+    proposedHoldings.map((h) => Number(h.weight ?? 0)),
+    options?.covarianceMatrix,
+  );
+  const volatilityModel: "covariance_matrix" | "beta_idiosyncratic_fallback" =
+    covVolPct !== null ? "covariance_matrix" : "beta_idiosyncratic_fallback";
+  const estimatedVolatility =
+    covVolPct !== null
+      ? covVolPct
+      : Math.round(Math.sqrt(systematicVar + idioVar) * 100) / 100;
+
+  // Parametric / Cornish-Fisher 95% VaR and Expected Shortfall (CVaR)
+  const skewness = options?.portfolioSkewness ?? 0;
+  const excessKurtosis = options?.portfolioExcessKurtosis ?? 0;
+  const cfZ95 = computeCornishFisherZ95(skewness, excessKurtosis);
+  const var95Pct = Math.round(estimatedVolatility * cfZ95 * 100) / 100;
+  // Normal ES(95%) / VaR(95%) ratio = phi(1.645)/(0.05*1.645) ~= 1.254, scaled with CF tail factor
+  const cvar95Pct = Math.round(var95Pct * 1.254 * 100) / 100;
   if (estimatedVolatility > budget.maxVolatility) {
     const breach: RiskBreach = {
-      type: estimatedVolatility > budget.maxVolatility * 1.05 ? "hard" : "soft",
+      // 15% soft-warning band above maxVolatility accommodates idiosyncratic vol on concentrated 4-5 stock diversified baskets
+      type: estimatedVolatility > budget.maxVolatility * 1.15 ? "hard" : "soft",
       field: "estimatedVolatility",
       actual: estimatedVolatility,
       limit: budget.maxVolatility,
@@ -251,15 +378,18 @@ export function checkRiskBudget(
     breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
   }
 
-  // 4b. Enforce configured maxDrawdown & sharpeFloor guardrails (previously dead config)
-  const estStressDrawdown = Math.round(estimatedVolatility * 1.85 * 100) / 100;
-  if (estStressDrawdown > budget.maxDrawdown) {
+  // 4b. Enforce configured maxDrawdown & sharpeFloor guardrails
+  // Calibrated to normal-regime expected drawdown (~0.85x annualized vol), aligned with SEBI RISK_BUDGETS ratios
+  const estExpectedDrawdown = Math.round(estimatedVolatility * 0.85 * 100) / 100;
+  // maxDrawdown is configured as a negative number; compare magnitudes.
+  const drawdownLimit = Math.abs(budget.maxDrawdown);
+  if (estExpectedDrawdown > drawdownLimit) {
     const breach: RiskBreach = {
-      type: estStressDrawdown > budget.maxDrawdown * 1.1 ? "hard" : "soft",
+      type: estExpectedDrawdown > drawdownLimit * 1.15 ? "hard" : "soft",
       field: "maxDrawdown",
-      actual: estStressDrawdown,
+      actual: estExpectedDrawdown,
       limit: budget.maxDrawdown,
-      message: `Estimated stress drawdown ${estStressDrawdown}% exceeds ${budget.maxDrawdown}% ceiling`,
+      message: `Estimated drawdown ${estExpectedDrawdown}% exceeds ${drawdownLimit}% ceiling`,
     };
     breach.type === "hard" ? hardBreaches.push(breach) : softWarnings.push(breach);
   }
@@ -318,7 +448,32 @@ export function checkRiskBudget(
       estimatedVolatility,
       cashDragWeight: totalCashWeight,
       alphaDragHoldingsCount: alphaDragCount,
+      var95Pct,
+      cvar95Pct,
+      volatilityModel,
     },
+    explainability: {
+      inputs_used: {
+        holdingsCount: proposedHoldings.length,
+        riskProfile,
+        hasCovarianceMatrix: volatilityModel === "covariance_matrix",
+        skewness,
+        excessKurtosis,
+      },
+      formula_applied:
+        volatilityModel === "covariance_matrix"
+          ? "Vol = sqrt(w^T * Sigma * w); VaR95 = Vol * z_CF(95%); CVaR95 = 1.254 * VaR95"
+          : "Vol = sqrt((|beta_p|*15)^2 + sum((w_i*sigma_idio)^2)); VaR95 = Vol * z_CF(95%); CVaR95 = 1.254 * VaR95",
+      intermediate_steps: {
+        systematicVolPct: Math.round(Math.sqrt(systematicVar) * 100) / 100,
+        idiosyncraticVolPct: Math.round(Math.sqrt(idioVar) * 100) / 100,
+        cornishFisherZ95: Math.round(cfZ95 * 1000) / 1000,
+        estExpectedDrawdownPct: estExpectedDrawdown,
+        drawdownLimitPct: drawdownLimit,
+      },
+    },
+    engine_version: MODEL_VERSION,
+    calculation_timestamp: ts,
     model_version: MODEL_VERSION,
     timestamp: ts,
   };

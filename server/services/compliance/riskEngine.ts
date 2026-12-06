@@ -247,7 +247,7 @@ export class RiskEngine {
 		const singleOrderLimit = currency === "INR" ? this.MAX_SINGLE_ORDER_INR : this.MAX_EXPOSURE_PER_STOCK_USD;
 		if (notionalValue > singleOrderLimit) {
 			throw new Error(
-				`RISK_LIMIT_EXCEEDED: Single order notional of ${currency} ${notionalValue.toLocaleString()} exceeds maximum permitted order limit of ${currency} ${singleOrderLimit.toLocaleString()}.`,
+				`RISK_LIMIT_EXCEEDED: Single order notional of ${currency} ${notionalValue.toLocaleString("en-US")} exceeds maximum permitted order limit of ${currency} ${singleOrderLimit.toLocaleString("en-US")}.`,
 			);
 		}
 		checksPassed.push("SINGLE_ORDER_VALUE_OK");

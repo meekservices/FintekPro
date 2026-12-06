@@ -8,7 +8,12 @@
  * 4. Order Tracking & Settlement
  */
 
+import { randomUUID } from "crypto";
 import { z } from "zod";
+import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
+
+export const PROPOSAL_EXECUTION_ENGINE_VERSION = "2.0.0";
 
 // ============================================================================
 // TYPE DEFINITIONS
@@ -275,6 +280,8 @@ export const checkoutInputSchema = z.object({
 	userId: z.string(),
 	cartId: z.string(),
 	paymentMethod: z.enum(["upi", "netbanking", "mandate", "neft", "rtgs"]),
+	/** GCR v1.0 idempotency key to prevent duplicate execution on retries */
+	idempotencyKey: z.string().min(1).max(128).optional(),
 	makerCheckerEnabled: z.boolean().default(true),
 	approvalConfig: z
 		.object({
@@ -302,6 +309,7 @@ export class ProposalExecutionEngine {
 	private proposals: Map<string, Proposal> = new Map();
 	private carts: Map<string, Cart> = new Map();
 	private orders: Map<string, ExecutionOrder> = new Map();
+	private idempotencyRegistry: Map<string, string> = new Map();
 	private orderCounter = 1000;
 	private proposalCounter = 1;
 
@@ -439,7 +447,7 @@ export class ProposalExecutionEngine {
 
 		for (const item of input.items) {
 			const cartItem: CartItem = {
-				id: `CART-ITEM-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+				id: `CART-ITEM-${Date.now()}-${randomUUID().slice(0, 8)}`,
 				proposalId: input.proposalId,
 				proposalItemId: item.proposalItemId,
 				productType: item.productType,
@@ -526,9 +534,32 @@ export class ProposalExecutionEngine {
 	// ============================================================================
 
 	/**
-	 * Checkout cart - Create execution order with maker-checker workflow
+	 * Checkout cart - Create execution order with maker-checker workflow & GCR v1.0 idempotency protection.
+	 *
+	 * @param input - Checkout payload including optional `idempotencyKey`
+	 * @returns Created or idempotently replayed ExecutionOrder
+	 * @edgeCases Replaying the same `(userId, idempotencyKey)` returns the original order without double-charging or throwing on empty cart.
 	 */
 	checkout(input: z.infer<typeof checkoutInputSchema>): ExecutionOrder {
+		const start = Date.now();
+		if (input.idempotencyKey) {
+			const scopedKey = `${input.userId}:${input.idempotencyKey}`;
+			const existingOrderId = this.idempotencyRegistry.get(scopedKey);
+			if (existingOrderId) {
+				const existingOrder = this.orders.get(existingOrderId);
+				if (existingOrder) {
+					logger.info("[ProposalExecutionEngine] Idempotent checkout replay", {
+						event: "PROPOSAL_CHECKOUT_IDEMPOTENT_REPLAY",
+						user_id: input.userId,
+						order_id: existingOrderId,
+						latency_ms: Date.now() - start,
+						status: "replayed",
+					});
+					return existingOrder;
+				}
+			}
+		}
+
 		const cart = this.getOrCreateCart(input.userId);
 
 		if (cart.items.length === 0) {
@@ -618,6 +649,9 @@ export class ProposalExecutionEngine {
 		};
 
 		this.orders.set(orderId, order);
+		if (input.idempotencyKey) {
+			this.idempotencyRegistry.set(`${input.userId}:${input.idempotencyKey}`, orderId);
+		}
 
 		// Clear cart after checkout
 		this.clearCart(input.userId);
@@ -626,6 +660,31 @@ export class ProposalExecutionEngine {
 		if (!requiresMakerChecker) {
 			this.initiateExecution(orderId);
 		}
+
+		const latencyMs = Date.now() - start;
+		telemetryBus.report({
+			engineId: "proposal-execution-engine",
+			engineName: "Proposal Execution Engine",
+			category: "Execution & Rebalancing",
+			reportedAt: now.toISOString(),
+			latencyMs,
+			qualityScore: 98,
+			itemsProcessed: orderItems.length,
+			errorCount: 0,
+			meta: {
+				engineVersion: PROPOSAL_EXECUTION_ENGINE_VERSION,
+				makerCheckerEnabled: requiresMakerChecker,
+				idempotencyProtected: Boolean(input.idempotencyKey),
+			},
+		});
+
+		logger.info("[ProposalExecutionEngine] Order created", {
+			event: "PROPOSAL_ORDER_CREATED",
+			user_id: input.userId,
+			order_id: orderId,
+			latency_ms: latencyMs,
+			status: "success",
+		});
 
 		return order;
 	}

@@ -99,14 +99,14 @@ describe("FintekPro Performance Enhancement Engines Suite", () => {
 			const hdfcRec = result.recommendations.find((r) => r.symbol === "HDFCBANK");
 			expect(hdfcRec?.action).toBe("HARVEST_STCL");
 			expect(hdfcRec?.priority).toBe("HIGH");
-			expect(hdfcRec?.estimatedTaxSaved).toBe(4000); // 20% of 20,000
+			expect(hdfcRec?.estimatedTaxSaved).toBe(4160); // 20.8% (20% + 4% cess) of 20,000
 			expect(hdfcRec?.recommendedProxySymbol).toBe("ICICIBANK");
 		});
 
 		it("calculates immediate net tax savings against realized YTD gains", () => {
 			const result = optimizeTaxLossHarvesting(sampleLots, { realizedStcg: 50000, realizedLtcg: 200000 }, "2026-11-03T00:00:00Z");
 			expect(result.taxPositionCurrentFY.netImmediateTaxSaved).toBeGreaterThan(0);
-			expect(result.intermediate_steps.stcgTaxOffsetPotential).toBe(4000);
+			expect(result.intermediate_steps.stcgTaxOffsetPotential).toBe(4160);
 		});
 	});
 

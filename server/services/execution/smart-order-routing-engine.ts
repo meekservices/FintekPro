@@ -14,7 +14,7 @@
 import { telemetryBus } from "../engine-telemetry-bus";
 import { centralMacroContextBus } from "../macro/central-macro-context-bus";
 
-export const SOR_ENGINE_VERSION = "1.2.0";
+export const SOR_ENGINE_VERSION = "2.0.0";
 
 /**
  * Aligns price to standard Indian exchange tick size (NSE ₹0.01 for < ₹250 where applicable, default ₹0.05).
@@ -62,12 +62,18 @@ export interface ExchangeOrderBook {
 	dayVolume: number;
 }
 
+export type ExecutionAlgoType = "TWAP" | "VWAP" | "ALMGREN_CHRISS";
+
 export interface SorOrderRequest {
 	symbol: string;
 	side: "BUY" | "SELL";
 	quantity: number;
 	preferredBroker?: "UPSTOX" | "DHAN" | "AUTO";
 	maxAllowedImpactCostBps?: number; // Default: 35 bps (0.35%)
+	/** Execution slicing algorithm (default: TWAP) */
+	executionAlgo?: ExecutionAlgoType;
+	/** Execution urgency in [0, 1] for Almgren-Chriss front-loading (default: 0.5) */
+	urgency?: number;
 	nseBook: ExchangeOrderBook;
 	bseBook?: ExchangeOrderBook;
 }
@@ -94,6 +100,14 @@ export interface SorRoutingPlan {
 	estimatedImpactCostPct: number; // in %
 	isSlicingRecommended: boolean;
 	recommendedSlices: OrderSlice[];
+	sebiAlgoCompliance: {
+		algoId: string;
+		executionAlgo: ExecutionAlgoType;
+		otrLimit: number;
+		estimatedOtr: number;
+		otrCompliant: boolean;
+		staticIpRequired: boolean;
+	};
 	brokerRouting: {
 		recommendedBroker: "UPSTOX" | "DHAN";
 		rationale: string;
@@ -268,21 +282,39 @@ export function generateSmartRoutingPlan(
 		sqRtImpactPct * 100 > maxAllowedImpactCostBps ||
 		advParticipation > 0.05 ||
 		quantity >= 5000;
+	const executionAlgo: ExecutionAlgoType = request.executionAlgo ?? "TWAP";
+	const urgency = Math.max(0, Math.min(1, request.urgency ?? 0.5));
 	const recommendedSlices: OrderSlice[] = [];
 
 	if (isSlicingRecommended) {
 		const slicesCount = quantity >= 10000 ? 5 : 3;
-		const sliceSize = Math.floor(quantity / slicesCount);
-		const remainder = quantity % slicesCount;
+		let sliceWeights: number[];
+		if (executionAlgo === "VWAP") {
+			// Indian equity intraday U-shaped volume profile (higher participation at open & close)
+			sliceWeights = slicesCount === 5 ? [0.28, 0.16, 0.12, 0.16, 0.28] : [0.40, 0.20, 0.40];
+		} else if (executionAlgo === "ALMGREN_CHRISS") {
+			// Front-loaded optimal execution trajectory balancing temporary impact vs timing risk
+			const kappa = 0.25 + 0.75 * urgency;
+			const raw = Array.from({ length: slicesCount }, (_, i) => Math.exp(-kappa * i));
+			const sumRaw = raw.reduce((a, b) => a + b, 0);
+			sliceWeights = raw.map((r) => r / sumRaw);
+		} else {
+			sliceWeights = Array.from({ length: slicesCount }, () => 1 / slicesCount);
+		}
 
+		let allocated = 0;
 		for (let i = 0; i < slicesCount; i++) {
-			const qty = i === slicesCount - 1 ? sliceSize + remainder : sliceSize;
+			const qty =
+				i === slicesCount - 1
+					? Math.max(1, quantity - allocated)
+					: Math.max(1, Math.floor(quantity * sliceWeights[i]));
+			allocated += qty;
 			recommendedSlices.push({
 				sliceNumber: i + 1,
 				quantity: qty,
 				targetExchange: selectedExchange,
 				estimatedLimitPrice: side === "BUY" ? alignToTick(fillWap * 1.002) : alignToTick(fillWap * 0.998),
-				delaySecondsFromStart: i * 180, // 3-minute intervals (TWAP participation)
+				delaySecondsFromStart: i * 180, // 3-minute intervals
 				suggestedOrderType: "LIMIT",
 			});
 		}
@@ -298,6 +330,17 @@ export function generateSmartRoutingPlan(
 			suggestedOrderType: "LIMIT",
 		});
 	}
+
+	const SEBI_OTR_LIMIT = 50;
+	const estimatedOtr = recommendedSlices.length;
+	const sebiAlgoCompliance = {
+		algoId: `FINTEKPRO-SOR-${executionAlgo}-V2`,
+		executionAlgo,
+		otrLimit: SEBI_OTR_LIMIT,
+		estimatedOtr,
+		otrCompliant: estimatedOtr <= SEBI_OTR_LIMIT,
+		staticIpRequired: recommendedSlices.length > 1,
+	};
 
 	// Broker routing recommendation
 	const recommendedBroker: "UPSTOX" | "DHAN" = request.preferredBroker && request.preferredBroker !== "AUTO"
@@ -321,6 +364,7 @@ export function generateSmartRoutingPlan(
 		estimatedImpactCostPct: impactCostPct,
 		isSlicingRecommended,
 		recommendedSlices,
+		sebiAlgoCompliance,
 		brokerRouting: {
 			recommendedBroker,
 			rationale: brokerRationale,
