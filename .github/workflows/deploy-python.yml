@@ -67,6 +67,11 @@ jobs:
             GEMINI_API_KEY=GEMINI_API_KEY:latest
             OPENAI_API_KEY=OPENAI_API_KEY:latest
             FINNHUB_API_KEY=FINNHUB_API_KEY:latest
+          # Note: fintekpro-python uses --allow-unauthenticated at the Cloud Run IAM proxy layer
+          # because server/clients/python-client.ts sends an application-level HMAC-SHA256 JWT
+          # (PYTHON_SERVICE_SECRET) in `Authorization: Bearer <token>`, verified by services/python/auth.py.
+          # Enabling Cloud Run IAM (--no-allow-unauthenticated) causes the Google Front End to intercept
+          # `Authorization: Bearer` expecting an OIDC token and reject internal calls with 401.
           flags: |-
             --port=8001
             --memory=2Gi
@@ -75,7 +80,7 @@ jobs:
             --cpu-boost
             --min-instances=0
             --max-instances=3
-            --no-allow-unauthenticated
+            --allow-unauthenticated
             --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db
 
       - name: Show Output URL

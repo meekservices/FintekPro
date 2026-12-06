@@ -20,14 +20,36 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Configure 8GB Swap Space
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
+      - name: Cache TypeScript Build Info
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/fintekpro-tsbuildinfo
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('tsconfig.json', 'package-lock.json', 'shared/**') }}
+          restore-keys: |
+            ${{ runner.os }}-tsbuildinfo-
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --legacy-peer-deps || npm install --no-audit --no-fund --legacy-peer-deps
+
+      - name: Typecheck Project
+        env:
+          NODE_OPTIONS: "--max-old-space-size=10240"
+        run: |
+          mkdir -p "$HOME/.cache/fintekpro-tsbuildinfo"
+          npx tsc --noEmit --incremental --skipLibCheck --tsBuildInfoFile "$HOME/.cache/fintekpro-tsbuildinfo/tsconfig.tsbuildinfo"
 
       - name: Policy & Security Guardrails
         run: npm run policy:check
