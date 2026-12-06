@@ -210,6 +210,11 @@
       "youtubeVideoId": "Pvgf97jwR-4",
       "youtubeUrl": "https://www.youtube.com/watch?v=Pvgf97jwR-4",
       "reusedFrom": null
+    },
+    "10": {
+      "youtubeVideoId": "D8lnyGSsjek",
+      "youtubeUrl": "https://www.youtube.com/watch?v=D8lnyGSsjek",
+      "reusedFrom": null
     }
   },
   "nism-iv": {
@@ -217,6 +222,21 @@
       "youtubeVideoId": "LW0A8-CQpnc",
       "youtubeUrl": "https://www.youtube.com/watch?v=LW0A8-CQpnc",
       "reusedFrom": "nism-vd:18"
+    },
+    "2": {
+      "youtubeVideoId": "cXFB9Ftswjk",
+      "youtubeUrl": "https://www.youtube.com/watch?v=cXFB9Ftswjk",
+      "reusedFrom": null
+    },
+    "3": {
+      "youtubeVideoId": "115xxkq0mpA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=115xxkq0mpA",
+      "reusedFrom": null
+    },
+    "4": {
+      "youtubeVideoId": "7-g69N_FyHY",
+      "youtubeUrl": "https://www.youtube.com/watch?v=7-g69N_FyHY",
+      "reusedFrom": null
     },
     "5": {
       "youtubeVideoId": "D4sYowjgAD4",
@@ -228,6 +248,11 @@
       "youtubeUrl": "https://www.youtube.com/watch?v=1sYRAlTnwms",
       "reusedFrom": "nism-vd:20"
     },
+    "7": {
+      "youtubeVideoId": "AgGttwCzzwQ",
+      "youtubeUrl": "https://www.youtube.com/watch?v=AgGttwCzzwQ",
+      "reusedFrom": null
+    },
     "8": {
       "youtubeVideoId": "eo4wMb4yomg",
       "youtubeUrl": "https://www.youtube.com/watch?v=eo4wMb4yomg",
@@ -237,9 +262,35 @@
       "youtubeVideoId": "kD3thL7_gn8",
       "youtubeUrl": "https://www.youtube.com/watch?v=kD3thL7_gn8",
       "reusedFrom": "nism-vd:22"
+    },
+    "10": {
+      "youtubeVideoId": "Va4tnENSCME",
+      "youtubeUrl": "https://www.youtube.com/watch?v=Va4tnENSCME",
+      "reusedFrom": null
     }
   },
-  "nism-i": {},
+  "nism-i": {
+    "1": {
+      "youtubeVideoId": "S4PZ3Tg9nws",
+      "youtubeUrl": "https://www.youtube.com/watch?v=S4PZ3Tg9nws",
+      "reusedFrom": null
+    },
+    "2": {
+      "youtubeVideoId": "LHBm9JGBWAA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=LHBm9JGBWAA",
+      "reusedFrom": null
+    },
+    "3": {
+      "youtubeVideoId": "G4iLT80gEsA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=G4iLT80gEsA",
+      "reusedFrom": null
+    },
+    "4": {
+      "youtubeVideoId": "nPytXwjRtBw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=nPytXwjRtBw",
+      "reusedFrom": null
+    }
+  },
   "nism-xiii": {
     "1": {
       "youtubeVideoId": "srVqgqJ55gM",
@@ -286,10 +337,30 @@
       "youtubeUrl": "https://www.youtube.com/watch?v=Pvgf97jwR-4",
       "reusedFrom": "nism-viii:9"
     },
+    "10": {
+      "youtubeVideoId": "D8lnyGSsjek",
+      "youtubeUrl": "https://www.youtube.com/watch?v=D8lnyGSsjek",
+      "reusedFrom": "nism-viii:10"
+    },
     "11": {
       "youtubeVideoId": "LW0A8-CQpnc",
       "youtubeUrl": "https://www.youtube.com/watch?v=LW0A8-CQpnc",
       "reusedFrom": "nism-vd:18"
+    },
+    "12": {
+      "youtubeVideoId": "cXFB9Ftswjk",
+      "youtubeUrl": "https://www.youtube.com/watch?v=cXFB9Ftswjk",
+      "reusedFrom": "nism-iv:2"
+    },
+    "13": {
+      "youtubeVideoId": "115xxkq0mpA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=115xxkq0mpA",
+      "reusedFrom": "nism-iv:3"
+    },
+    "14": {
+      "youtubeVideoId": "7-g69N_FyHY",
+      "youtubeUrl": "https://www.youtube.com/watch?v=7-g69N_FyHY",
+      "reusedFrom": "nism-iv:4"
     },
     "15": {
       "youtubeVideoId": "D4sYowjgAD4",
@@ -301,6 +372,11 @@
       "youtubeUrl": "https://www.youtube.com/watch?v=1sYRAlTnwms",
       "reusedFrom": "nism-vd:20"
     },
+    "17": {
+      "youtubeVideoId": "AgGttwCzzwQ",
+      "youtubeUrl": "https://www.youtube.com/watch?v=AgGttwCzzwQ",
+      "reusedFrom": "nism-iv:7"
+    },
     "18": {
       "youtubeVideoId": "eo4wMb4yomg",
       "youtubeUrl": "https://www.youtube.com/watch?v=eo4wMb4yomg",
@@ -310,6 +386,31 @@
       "youtubeVideoId": "kD3thL7_gn8",
       "youtubeUrl": "https://www.youtube.com/watch?v=kD3thL7_gn8",
       "reusedFrom": "nism-vd:22"
+    },
+    "20": {
+      "youtubeVideoId": "Va4tnENSCME",
+      "youtubeUrl": "https://www.youtube.com/watch?v=Va4tnENSCME",
+      "reusedFrom": "nism-iv:10"
+    },
+    "21": {
+      "youtubeVideoId": "S4PZ3Tg9nws",
+      "youtubeUrl": "https://www.youtube.com/watch?v=S4PZ3Tg9nws",
+      "reusedFrom": "nism-i:1"
+    },
+    "22": {
+      "youtubeVideoId": "LHBm9JGBWAA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=LHBm9JGBWAA",
+      "reusedFrom": "nism-i:2"
+    },
+    "23": {
+      "youtubeVideoId": "G4iLT80gEsA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=G4iLT80gEsA",
+      "reusedFrom": "nism-i:3"
+    },
+    "24": {
+      "youtubeVideoId": "nPytXwjRtBw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=nPytXwjRtBw",
+      "reusedFrom": "nism-i:4"
     }
   },
   "nism-xa": {

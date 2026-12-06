@@ -104,7 +104,7 @@ const PHASE_B4_NEW_CHAPTERS = [
     ch: 7,
     file: "NISM_IV_Ch07_IRF_Pricing_CTD_16x9_v01",
     title: "NISM Series IV Ch 7: IRF Specs, Conversion Factor, CTD & ₹99.75 Fair Value",
-    summary: "Crack the 20% highest-weightage quant hub of Series IV & XIII: NSE/BSE G-Sec IRF contract specs (₹2L lot, ₹0.0025 tick, last Thursday), 6% Conversion Factor & Invoice Price, Cheapest-to-Deliver (CTD) lowest Net Basis / highest IRR (Yield >6% high-duration rule), and worked ₹99.75 Cost-of-Carry Cash-and-Carry Arbitrage.",
+    summary: "Crack the 20% highest-weightage quant hub of Series IV & XIII: NSE/BSE G-Sec IRF contract specs (₹2L lot, ₹0.0025 tick, last Thursday), 6% Conversion Factor & Invoice Price, Cheapest-to-Deliver (CTD) lowest Net Basis / highest IRR (Yield above 6% high-duration rule), and worked ₹99.75 Cost-of-Carry Cash-and-Carry Arbitrage.",
     chapters: [
       "00:00 7.1 NSE G-Sec IRF Specs (₹2L Lot), 6% Conversion Factor & Invoice Price",
       "00:42 7.2 Cheapest-to-Deliver (CTD), Net Basis & Implied Repo Rate (IRR)",
