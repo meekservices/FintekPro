@@ -9,103 +9,156 @@
 import cron from "node-cron";
 import { logger } from "../logger";
 import { telemetryBus } from "../services/engine-telemetry-bus";
+import {
+	MARKET_BRIEF_ENGINE_VERSION,
+	normalizeBriefRegion,
+	resolveRegionDate,
+	type SupportedBriefRegion,
+} from "../services/market-brief-engine";
 
 export interface EodExecutionResult {
 	region: string;
 	date: string;
 	success: boolean;
 	version?: number;
+	coalesced?: boolean;
 	error?: string;
 }
 
+const activeRegionEodJobs = new Map<string, Promise<EodExecutionResult>>();
+let isCronInitialized = false;
+
 /**
- * Executes EOD persistence for a given region (or all regions if unspecified)
+ * Executes EOD persistence for a given region (or all regions if unspecified).
+ * Uses region-specific timezone dates and per-region singleflight locks to guarantee
+ * idempotency and prevent concurrent DB upsert races.
+ *
+ * @param targetRegion - Optional region ("india" | "global" | "us"); runs all three when omitted
+ * @returns Array of EodExecutionResult entries for each targeted region
+ * @edgeCases Concurrent invocations for the same region+date coalesce onto the active job.
  */
 export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodExecutionResult[]> {
-	const regions = targetRegion ? [targetRegion] : ["india", "global", "us"];
-	const today = new Date().toISOString().split("T")[0];
+	const regions: SupportedBriefRegion[] = targetRegion
+		? [normalizeBriefRegion(targetRegion)]
+		: ["india", "global", "us"];
 	const results: EodExecutionResult[] = [];
 	const t0 = Date.now();
 
-	logger.info(`[MarketBriefEodCron] 🚀 Starting EOD Market Brief persistence for [${regions.join(", ")}]...`);
+	logger.info(`[MarketBriefEodCron] 🚀 Starting EOD Market Brief persistence for [${regions.join(", ")}]...`, {
+		event: "EOD_BRIEF_CRON_START",
+		user_id: "SYSTEM",
+		latency_ms: 0,
+		status: "started",
+		regions,
+		engine_version: MARKET_BRIEF_ENGINE_VERSION,
+	});
 
-	// Execute regional persistence concurrently for optimal latency & complete isolation
+	// Execute regional persistence concurrently with per-region+date singleflight locking
 	const executions = await Promise.allSettled(
 		regions.map(async (region): Promise<EodExecutionResult> => {
-			try {
-				// 1. Force refresh golden pricing benchmarks (isolated try/catch)
-				try {
-					const { goldenPricingEngine } = await import("../services/golden-pricing/GoldenPricingEngine");
-					await goldenPricingEngine.getDailyMarketBriefLiveSnapshot(region, true);
-				} catch (gpErr: any) {
-					logger.warn(`[MarketBriefEodCron] Golden pricing snapshot notice for ${region}: ${gpErr?.message}`);
-				}
-
-				// 1b. For India, synchronize daily FII/DII institutional flows & market breadth
-				if (region === "india") {
-					try {
-						const { fiiFlowService } = await import("../services/macro/fii-flow-service");
-						await fiiFlowService.syncAndPersistDailyFlow();
-					} catch (fErr: any) {
-						logger.debug(`[MarketBriefEodCron] FII flow sync notice: ${fErr?.message}`);
-					}
-					try {
-						const { marketBreadthService } = await import("../services/macro/market-breadth-service");
-						await marketBreadthService.computeAndPersistBreadth(today);
-					} catch (bErr: any) {
-						logger.debug(`[MarketBriefEodCron] Market breadth sync notice: ${bErr?.message}`);
-					}
-				}
-
-				// 2. Generate, format, and upsert daily market brief in DB
-				const { knowledgeHubService } = await import("../services/knowledge-hub-service");
-				const brief = await knowledgeHubService.generateAndPublishDailyBrief(region, today);
-
-				// 3. For India, synchronize empirical rolling correlations + GMTE Cockpit & GMIE PIT DB snapshots
-				if (region === "india") {
-					try {
-						const { globalMacroTransmissionService } = await import("../services/macro/global-macro-transmission-service");
-						const { globalMarketIntelligenceEngine } = await import("../services/macro/global-market-intelligence-engine");
-						await globalMarketIntelligenceEngine.computeAndPersistCorrelationMatrix(today);
-						await Promise.allSettled([
-							globalMacroTransmissionService.getGlobalMacroReport(true),
-							globalMarketIntelligenceEngine.getIntelligenceReport(true, "cron"),
-						]);
-					} catch (mErr: any) {
-						logger.debug(`[MarketBriefEodCron] GMTE/GMIE EOD snapshot notice: ${mErr?.message}`);
-					}
-				}
-
-				logger.info(`[MarketBriefEodCron] ✅ EOD brief persisted for ${region} (v${brief?.version ?? 1}) on ${today}`);
-				return {
-					region,
-					date: today,
-					success: true,
-					version: brief?.version ?? 1,
-				};
-			} catch (err: any) {
-				logger.error(`[MarketBriefEodCron] ❌ EOD brief generation failed for ${region}: ${err?.message}`);
-				return {
-					region,
-					date: today,
-					success: false,
-					error: err?.message,
-				};
+			const regionDate = resolveRegionDate(region);
+			const lockKey = `${region}:${regionDate}`;
+			const inFlight = activeRegionEodJobs.get(lockKey);
+			if (inFlight) {
+				logger.info(`[MarketBriefEodCron] 🔁 Coalescing concurrent EOD job for ${lockKey}`);
+				const shared = await inFlight;
+				return { ...shared, coalesced: true };
 			}
+
+			const runPromise = (async (): Promise<EodExecutionResult> => {
+				try {
+					// 1. Force refresh golden pricing benchmarks (isolated try/catch)
+					try {
+						const { goldenPricingEngine } = await import("../services/golden-pricing/GoldenPricingEngine");
+						await goldenPricingEngine.getDailyMarketBriefLiveSnapshot(region, true);
+					} catch (gpErr: any) {
+						logger.warn(`[MarketBriefEodCron] Golden pricing snapshot notice for ${region}: ${gpErr?.message}`);
+					}
+
+					// 1b. For India, synchronize daily FII/DII institutional flows & market breadth
+					if (region === "india") {
+						try {
+							const { fiiFlowService } = await import("../services/macro/fii-flow-service");
+							await fiiFlowService.syncAndPersistDailyFlow();
+						} catch (fErr: any) {
+							logger.debug(`[MarketBriefEodCron] FII flow sync notice: ${fErr?.message}`);
+						}
+						try {
+							const { marketBreadthService } = await import("../services/macro/market-breadth-service");
+							await marketBreadthService.computeAndPersistBreadth(regionDate);
+						} catch (bErr: any) {
+							logger.debug(`[MarketBriefEodCron] Market breadth sync notice: ${bErr?.message}`);
+						}
+					}
+
+					// 2. Generate, format, and upsert daily market brief in DB
+					const { knowledgeHubService } = await import("../services/knowledge-hub-service");
+					const brief = await knowledgeHubService.generateAndPublishDailyBrief(region, regionDate);
+
+					// 3. For India, synchronize empirical rolling correlations + GMTE Cockpit & GMIE PIT DB snapshots
+					if (region === "india") {
+						try {
+							const { globalMacroTransmissionService } = await import("../services/macro/global-macro-transmission-service");
+							const { globalMarketIntelligenceEngine } = await import("../services/macro/global-market-intelligence-engine");
+							await globalMarketIntelligenceEngine.computeAndPersistCorrelationMatrix(regionDate);
+							await Promise.allSettled([
+								globalMacroTransmissionService.getGlobalMacroReport(true),
+								globalMarketIntelligenceEngine.getIntelligenceReport(true, "cron"),
+							]);
+						} catch (mErr: any) {
+							logger.debug(`[MarketBriefEodCron] GMTE/GMIE EOD snapshot notice: ${mErr?.message}`);
+						}
+					}
+
+					logger.info(`[MarketBriefEodCron] ✅ EOD brief persisted for ${region} (v${brief?.version ?? 1}) on ${regionDate}`);
+					return {
+						region,
+						date: regionDate,
+						success: true,
+						version: brief?.version ?? 1,
+					};
+				} catch (err: any) {
+					logger.error(`[MarketBriefEodCron] ❌ EOD brief generation failed for ${region}: ${err?.message}`);
+					return {
+						region,
+						date: regionDate,
+						success: false,
+						error: err?.message,
+					};
+				}
+			})().finally(() => {
+				activeRegionEodJobs.delete(lockKey);
+			});
+
+			activeRegionEodJobs.set(lockKey, runPromise);
+			return await runPromise;
 		}),
 	);
 
 	executions.forEach((res, index) => {
+		const region = regions[index] || "india";
 		if (res.status === "fulfilled") {
 			results.push(res.value);
 		} else {
 			results.push({
-				region: regions[index] || "unknown",
-				date: today,
+				region,
+				date: resolveRegionDate(region),
 				success: false,
 				error: res.reason?.message || "Execution rejected",
 			});
 		}
+	});
+
+	const latencyMs = Date.now() - t0;
+	const failedCount = results.filter((r) => !r.success).length;
+
+	logger.info("[MarketBriefEodCron] EOD persistence cycle completed", {
+		event: "EOD_BRIEF_CRON_COMPLETE",
+		user_id: "SYSTEM",
+		latency_ms: latencyMs,
+		status: failedCount === 0 ? "success" : "degraded",
+		engine_version: MARKET_BRIEF_ENGINE_VERSION,
+		results,
 	});
 
 	telemetryBus.report({
@@ -113,11 +166,11 @@ export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodEx
 		engineName: "Daily Market Brief Engine",
 		category: "AI Orchestration",
 		reportedAt: new Date().toISOString(),
-		latencyMs: Date.now() - t0,
-		qualityScore: results.every((r) => r.success) ? 99 : 80,
+		latencyMs,
+		qualityScore: failedCount === 0 ? 99 : Math.max(50, Math.round(((results.length - failedCount) / Math.max(1, results.length)) * 100)),
 		itemsProcessed: results.length,
-		errorCount: results.filter((r) => !r.success).length,
-		meta: { event: "EOD_BRIEF_CRON_COMPLETE", results },
+		errorCount: failedCount,
+		meta: { event: "EOD_BRIEF_CRON_COMPLETE", engine_version: MARKET_BRIEF_ENGINE_VERSION, results },
 	});
 
 	return results;
@@ -134,6 +187,12 @@ export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodEx
  *   6. 04:30 IST: US Market EOD Brief (NYSE & NASDAQ close)
  */
 export function initializeMarketBriefEodCron(): void {
+	if (isCronInitialized) {
+		logger.warn("[MarketBriefEodCron] Scheduler already initialized — skipping duplicate registration");
+		return;
+	}
+	isCronInitialized = true;
+
 	// ─── 0. India Pre-Market Brief (Mon–Fri at 08:30 IST / 03:00 UTC) ─────────
 	// Captures GIFT Nifty opening indicators, Asian markets, overnight US tech prints
 	cron.schedule("30 8 * * 1-5", async () => {

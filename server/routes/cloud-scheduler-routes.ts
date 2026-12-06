@@ -95,15 +95,16 @@ router.post("/market-brief-eod", async (req: Request, res: Response) => {
 		const results = await runMarketBriefEodJob(region);
 		const latencyMs = Date.now() - t0;
 
+		const allFailed = results.length > 0 && results.every((r) => !r.success);
 		logger.info("[CloudScheduler] ✅ EOD Market Brief job executed via Cloud Scheduler", {
 			event: "SCHEDULER_EOD_BRIEF_SUCCESS",
 			region: region || "all",
 			latency_ms: latencyMs,
-			status: "success",
+			status: allFailed ? "failed" : "success",
 		});
 
-		res.json({
-			success: true,
+		res.status(allFailed ? 500 : 200).json({
+			success: !allFailed,
 			data: results,
 			meta: {
 				latency_ms: latencyMs,

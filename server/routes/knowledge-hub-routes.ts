@@ -8,6 +8,7 @@ import { irdaiPospTrainingService } from "../services/irdai-posp-training-servic
 import { amcKnowledgeHubService } from "../services/amc-knowledge-hub-service";
 import { getAmcDirectory, getAmcProfileByCode } from "../services/amc-master-directory";
 import { knowledgeHubAutoHealSentinel } from "../services/knowledge-hub-auto-heal-sentinel";
+import { normalizeBriefRegion } from "../services/market-brief-engine";
 import { requireAuth, requireRole } from "../middleware/roleMiddleware";
 
 const router = Router();
@@ -48,7 +49,7 @@ router.get(
 router.get(
 	"/market-brief/today",
 	asyncHandler(async (req, res) => {
-		const region = (req.query.region as string) || "india";
+		const region = normalizeBriefRegion(req.query.region as string);
 		const isPurgeOrForce = req.query.purge === "true" || req.query.forceRefresh === "true" || req.query.refresh === "true";
 		
 		let brief: any;
@@ -72,19 +73,21 @@ router.get(
 			}).catch(() => {});
 		}
 
-		let responseBrief = brief || knowledgeHubService.getFallbackDailyBrief(region);
-		if (responseBrief && region === "india") {
+		const sourceBrief = brief || knowledgeHubService.getFallbackDailyBrief(region);
+		const responseBrief = sourceBrief ? { ...sourceBrief } : sourceBrief;
+		// Only hydrate if not already hydrated by formatBriefForClient (avoids double hydration & cache mutation)
+		if (responseBrief && region === "india" && !responseBrief.meta?.engineVersion) {
 			try {
 				const { inProcessMarketSnapshotStore, hydrateMarketTokens } = await import("../services/market-brief-engine");
 				const snap = await inProcessMarketSnapshotStore.getSnapshot("india");
 				if (responseBrief.marketSnapshot) {
-					responseBrief.marketSnapshot = hydrateMarketTokens(responseBrief.marketSnapshot, snap);
+					responseBrief.marketSnapshot = hydrateMarketTokens(responseBrief.marketSnapshot, snap, "india");
 				}
 				if (responseBrief.whatChanged) {
-					responseBrief.whatChanged = hydrateMarketTokens(responseBrief.whatChanged, snap);
+					responseBrief.whatChanged = hydrateMarketTokens(responseBrief.whatChanged, snap, "india");
 				}
 				if (responseBrief.keyRisks) {
-					responseBrief.keyRisks = hydrateMarketTokens(responseBrief.keyRisks, snap);
+					responseBrief.keyRisks = hydrateMarketTokens(responseBrief.keyRisks, snap, "india");
 				}
 			} catch {
 				/* non-fatal */
@@ -102,7 +105,8 @@ router.get(
 router.post(
 	"/market-brief/purge",
 	asyncHandler(async (req, res) => {
-		const region = (req.body?.region as string) || (req.query?.region as string) || "india";
+		const rawRegion = (req.body?.region as string) || (req.query?.region as string) || "india";
+		const region = rawRegion === "all" ? "all" : normalizeBriefRegion(rawRegion);
 		logger.info(`[KnowledgeHubRoutes] 🔄 Manual purge and reconstruction requested for region [${region}]`);
 		
 		// 1. Purge caches and regenerate brief from live feeds
@@ -299,23 +303,31 @@ router.post(
 router.post(
 	"/market-brief/eod-cron",
 	asyncHandler(async (req, res) => {
-		const adminKey = req.headers["x-admin-key"] || req.headers["x-cron-key"];
-		const isInternalCron = req.headers["x-cloudscheduler"] === "true" || (req as any).user?.roles?.some((r: string) => ["superadmin", "admin"].includes(r));
-		if (!isInternalCron && adminKey !== process.env.CRON_SECRET && process.env.NODE_ENV === "production") {
-			return res.status(403).json({ error: "Unauthorized cron trigger" });
+		const cronSecret = process.env.CRON_SECRET;
+		const providedKey = (req.headers["x-admin-key"] || req.headers["x-cron-key"]) as string | undefined;
+		const hasValidSecret = Boolean(cronSecret && providedKey && providedKey === cronSecret);
+		const isAdminUser = Boolean((req as any).user?.roles?.some((r: string) => ["superadmin", "admin"].includes(r)));
+		if (!isAdminUser && !hasValidSecret && process.env.NODE_ENV === "production") {
+			return res.status(403).json({
+				error_code: "UNAUTHORIZED_CRON_TRIGGER",
+				message: "Admin role or valid CRON_SECRET required",
+				retryable: false,
+			});
 		}
-		const region = req.query.region as string || req.body?.region;
+		const region = (req.query.region as string) || (req.body?.region as string) || undefined;
 		const { runMarketBriefEodJob } = await import("../cron/market-brief-eod-cron");
 		const results = await runMarketBriefEodJob(region);
-		res.json({ success: true, results });
+		res.json({ success: results.every((r) => r.success), results });
 	}),
 );
 
 router.post(
 	"/market-brief/backfill-history",
+	requireRole("superadmin", "admin"),
 	asyncHandler(async (req, res) => {
-		const region = (req.body?.region as string) || (req.query?.region as string) || "india";
-		const days = parseInt(req.body?.days || req.query?.days || "30", 10);
+		const region = normalizeBriefRegion((req.body?.region as string) || (req.query?.region as string));
+		const rawDays = parseInt(String(req.body?.days || req.query?.days || "30"), 10);
+		const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(90, rawDays)) : 30;
 		const report = await knowledgeHubService.ensureHistoricalBriefsBackfill(region, days);
 		res.json({ success: true, report });
 	}),

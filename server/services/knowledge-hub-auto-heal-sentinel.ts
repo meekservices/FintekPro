@@ -11,6 +11,11 @@ import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { knowledgeHubService } from "./knowledge-hub-service";
 import { marketHolidayService } from "./market-holiday-service";
+import {
+	MARKET_BRIEF_CORRIDORS,
+	MARKET_BRIEF_ENGINE_VERSION,
+	resolveRegionDate,
+} from "./market-brief-engine";
 
 export interface QualityViolation {
 	code: string;
@@ -73,20 +78,20 @@ export class KnowledgeHubAutoHealSentinel {
 	}
 
 	/**
-	 * Resolves the expected trading date in IST (Asia/Kolkata)
+	 * Resolves the expected calendar date for a given market region's timezone.
+	 *
+	 * @param region - Target market region ("india" -> IST, "us" -> America/New_York, "global" -> UTC)
+	 * @returns ISO calendar date string (YYYY-MM-DD)
 	 */
-	public getExpectedTradingDate(): string {
-		const now = new Date();
-		// Format in IST
-		const istString = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-		return istString;
+	public getExpectedTradingDate(region: string = "india"): string {
+		return resolveRegionDate(region);
 	}
 
 	/**
 	 * Audits a Market Brief against institutional-grade financial and narrative rules
 	 */
 	public auditBrief(brief: any, region: string = "india"): QualityAuditReport {
-		const expectedDate = this.getExpectedTradingDate();
+		const expectedDate = this.getExpectedTradingDate(region);
 		const briefDate = brief?.date || expectedDate;
 		const violations: QualityViolation[] = [];
 
@@ -238,10 +243,10 @@ export class KnowledgeHubAutoHealSentinel {
 			const gold = commodities.find((c: any) => c.id === "GOLD" || c.name?.toUpperCase().includes("GOLD"));
 			const goldPrice = gold?.mcxPrice || brief?.commodityRadar?.goldPrice;
 
-			// CRITICAL: Check if Gold price is in standard 10g benchmark (₹65,000 - ₹160,000)
+			// CRITICAL: Check if Gold price is in standard 10g benchmark corridor (SSOT: MARKET_BRIEF_CORRIDORS.goldMcxInr)
 			// Must never be micro-contract like GOLDPETAL at ₹13,800
 			if (typeof goldPrice === "number") {
-				if (goldPrice < 55000) {
+				if (goldPrice < MARKET_BRIEF_CORRIDORS.goldMcxInr.min) {
 					commodityMacroPricing -= 15;
 					violations.push({
 						code: "GOLD_MICRO_CONTRACT_CORRUPTION",
@@ -250,29 +255,29 @@ export class KnowledgeHubAutoHealSentinel {
 						message: `MCX Gold price (₹${goldPrice}) indicates a micro-contract (e.g. 1g GOLDPETAL) instead of 10g standard benchmark.`,
 						remedy: "Resolve standard benchmark contract (GOLD FUT 10g).",
 					});
-				} else if (goldPrice > 135000) {
+				} else if (goldPrice > MARKET_BRIEF_CORRIDORS.goldMcxInr.max) {
 					commodityMacroPricing -= 12;
 					violations.push({
 						code: "GOLD_PRICE_ANOMALY",
 						field: "commodityRadar.goldPrice",
 						severity: "critical",
-						message: `MCX Gold price (₹${goldPrice}/10g) exceeds normal benchmark corridor [₹65,000 - ₹135,000]. Unanchored synthetic mock detected.`,
+						message: `MCX Gold price (₹${goldPrice}/10g) exceeds institutional benchmark corridor [₹${MARKET_BRIEF_CORRIDORS.goldMcxInr.min.toLocaleString("en-IN")} - ₹${MARKET_BRIEF_CORRIDORS.goldMcxInr.max.toLocaleString("en-IN")}].`,
 						remedy: "Re-query MCX spot benchmark feed via commodityMarketService.",
 					});
 				}
 			}
 
-			// CRITICAL: Check Silver benchmark price (1kg standard: ₹65,000 - ₹185,000)
+			// CRITICAL: Check Silver benchmark price (1kg standard SSOT corridor)
 			const silver = commodities.find((c: any) => c.id === "SILVER" || c.name?.toUpperCase().includes("SILVER"));
 			const silverPrice = silver?.mcxPrice || brief?.commodityRadar?.silverPrice;
 			if (typeof silverPrice === "number") {
-				if (silverPrice < 65000 || silverPrice > 200000) {
+				if (silverPrice < MARKET_BRIEF_CORRIDORS.silverMcxInr.min || silverPrice > MARKET_BRIEF_CORRIDORS.silverMcxInr.max) {
 					commodityMacroPricing -= 8;
 					violations.push({
 						code: "SILVER_PRICE_ANOMALY",
 						field: "commodityRadar.silverPrice",
 						severity: "warning",
-						message: `MCX Silver price (₹${silverPrice}/kg) outside standard market band [₹65,000 - ₹185,000].`,
+						message: `MCX Silver price (₹${silverPrice}/kg) outside standard market band [₹${MARKET_BRIEF_CORRIDORS.silverMcxInr.min.toLocaleString("en-IN")} - ₹${MARKET_BRIEF_CORRIDORS.silverMcxInr.max.toLocaleString("en-IN")}].`,
 						remedy: "Re-query official MCX silver spot quote.",
 					});
 				}
@@ -280,7 +285,7 @@ export class KnowledgeHubAutoHealSentinel {
 
 			// CCIL Sovereign Yields
 			const gsecYield = brief?.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent || brief?.fbil?.gsec10YBenchmark;
-			if (typeof gsecYield === "number" && (gsecYield < 5.0 || gsecYield > 9.5)) {
+			if (typeof gsecYield === "number" && (gsecYield < MARKET_BRIEF_CORRIDORS.gsec10Y.min || gsecYield > MARKET_BRIEF_CORRIDORS.gsec10Y.max)) {
 				commodityMacroPricing -= 5;
 				violations.push({
 					code: "UNREALISTIC_SOVEREIGN_YIELD",
@@ -293,7 +298,7 @@ export class KnowledgeHubAutoHealSentinel {
 
 			// Real Yield Mathematical Parity Check
 			const reportedRealYield = brief?.ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y ?? brief?.sovereign?.realYield10Y;
-			const cpi = brief?.macroIndicators?.indiaCpiInflation?.value ?? 6.21;
+			const cpi = brief?.macroIndicators?.indiaCpiInflation?.value ?? 5.21;
 			if (typeof gsecYield === "number" && typeof reportedRealYield === "number" && typeof cpi === "number") {
 				const expectedRealYield = Number((gsecYield - cpi).toFixed(2));
 				if (Math.abs(reportedRealYield - expectedRealYield) > 0.15) {
@@ -302,21 +307,21 @@ export class KnowledgeHubAutoHealSentinel {
 						code: "REAL_YIELD_FORMULA_MISMATCH",
 						field: "ccilFixedIncome.yieldCurveAnalysis.realYield10Y",
 						severity: "warning",
-						message: `Real yield (+${reportedRealYield}%) does not match 10Y G-Sec (${gsecYield}%) minus CPI (${cpi}%) which equals +${expectedRealYield}%.`,
+						message: `Real yield (${reportedRealYield >= 0 ? "+" : ""}${reportedRealYield}%) does not match 10Y G-Sec (${gsecYield}%) minus CPI (${cpi}%) which equals ${expectedRealYield >= 0 ? "+" : ""}${expectedRealYield}%.`,
 						remedy: "Recalculate real yield dynamically as gsec10Y - cpi.",
 					});
 				}
 			}
 
-			// USD/INR Exchange Rate (Plausible CCIL FX-CLEAR / FBIL corridor: ₹78.00 - ₹94.00)
+			// USD/INR Exchange Rate (Plausible CCIL FX-CLEAR / FBIL SSOT corridor)
 			const usdInr = brief?.ccilFixedIncome?.forexSpot?.usdInr || brief?.globalMacroDesk?.usdInr || brief?.fbil?.usdInr;
-			if (typeof usdInr === "number" && (usdInr < 78 || usdInr > 94.0)) {
+			if (typeof usdInr === "number" && (usdInr < MARKET_BRIEF_CORRIDORS.usdInr.min || usdInr > MARKET_BRIEF_CORRIDORS.usdInr.max)) {
 				commodityMacroPricing -= 12;
 				violations.push({
 					code: "UNREALISTIC_USD_INR",
 					field: "globalMacroDesk.usdInr",
 					severity: "critical",
-					message: `USD/INR exchange rate (₹${usdInr}) is outside plausible market band [₹78.00 - ₹94.00]. Legacy mock (e.g. ₹94.86) detected.`,
+					message: `USD/INR exchange rate (₹${usdInr}) is outside plausible market band [₹${MARKET_BRIEF_CORRIDORS.usdInr.min.toFixed(2)} - ₹${MARKET_BRIEF_CORRIDORS.usdInr.max.toFixed(2)}].`,
 					remedy: "Re-fetch CCIL FX-CLEAR / FBIL reference fixing via ccilMarketService / fbilMarketService.",
 				});
 			}
@@ -417,15 +422,15 @@ export class KnowledgeHubAutoHealSentinel {
 							remedy: "Re-align FOMC target band width to 25 bps.",
 						});
 					}
-					// Check for premature or stale cut band (e.g. 4.25% - 4.50%)
-					if (lo < 4.50 && hi <= 4.50) {
+					// Validate macro plausibility of FOMC target range (0.00% - 10.00%) without hardcoding a dated cycle floor
+					if (lo < 0 || hi > 10.0) {
 						commodityMacroPricing -= 6;
 						violations.push({
-							code: "OUTDATED_FED_FUNDS_TARGET",
+							code: "UNREALISTIC_FED_FUNDS_TARGET",
 							field: "usFixedIncome.fedFundsTargetRate",
 							severity: "critical",
-							message: `Fed Funds target range '${fedFundsTarget}' reflects outdated or prematurely cut policy rate. Active FOMC target is 4.50% – 4.75%.`,
-							remedy: "Update target band to active official FOMC policy range (4.50% – 4.75%).",
+							message: `Fed Funds target range '${fedFundsTarget}' is outside plausible macro policy bounds [0.00% - 10.00%].`,
+							remedy: "Re-query official Federal Reserve (FRED DFEDTARL/DFEDTARU) policy target range.",
 						});
 					}
 				}
@@ -436,29 +441,20 @@ export class KnowledgeHubAutoHealSentinel {
 					field: "usFixedIncome.fedFundsTargetRate",
 					severity: "critical",
 					message: "Fed Funds Target Range is missing from US fixed income desk.",
-					remedy: "Inject active FOMC target range (4.50% – 4.75%).",
+					remedy: "Inject active official FOMC target range from FRED.",
 				});
 			}
 
-			// Freddie Mac 30Y Fixed Mortgage: 5.0% to 9.0%, reject legacy stale 6.55%
+			// Freddie Mac 30Y Fixed Mortgage: plausible market corridor [3.0% - 10.0%]
 			if (mortgage30Y != null) {
-				if (mortgage30Y < 5.0 || mortgage30Y > 9.0) {
+				if (mortgage30Y < 3.0 || mortgage30Y > 10.0) {
 					commodityMacroPricing -= 5;
 					violations.push({
 						code: "UNREALISTIC_MORTGAGE_RATE",
 						field: "usFixedIncome.thirtyYearMortgageAvg",
 						severity: "warning",
-						message: `30-Year Mortgage Average (${mortgage30Y}%) outside plausible market bounds [5.0% - 9.0%].`,
+						message: `30-Year Mortgage Average (${mortgage30Y}%) outside plausible market bounds [3.0% - 10.0%].`,
 						remedy: "Re-query Freddie Mac Primary Mortgage Market Survey (FRED MORTGAGE30US).",
-					});
-				} else if (mortgage30Y === 6.55) {
-					commodityMacroPricing -= 5;
-					violations.push({
-						code: "STALE_MORTGAGE_FALLBACK_DETECTED",
-						field: "usFixedIncome.thirtyYearMortgageAvg",
-						severity: "warning",
-						message: "30-Year Mortgage Average matches legacy late-September fallback (6.55%). Current PMMS is ~6.78% – 6.84%.",
-						remedy: "Update to live Freddie Mac PMMS release (FRED MORTGAGE30US).",
 					});
 				}
 			}
@@ -520,6 +516,9 @@ export class KnowledgeHubAutoHealSentinel {
 
 		// ── 4. Narrative Completeness & Editorial Integrity (Max 20 pts) ────────
 		const snapshot = brief?.marketSnapshot || "";
+		const whatChanged = brief?.whatChanged || "";
+		const keyRisks = brief?.keyRisks || "";
+		const combinedNarrative = `${snapshot} ${whatChanged} ${keyRisks}`;
 		if (!snapshot || snapshot.length < 60) {
 			narrativeCompleteness -= 10;
 			violations.push({
@@ -529,18 +528,22 @@ export class KnowledgeHubAutoHealSentinel {
 				message: "Market snapshot narrative is empty or truncated (< 60 chars).",
 				remedy: "Regenerate complete market snapshot editorial synthesis.",
 			});
-		} else if (snapshot.includes("undefined") || snapshot.includes("NaN") || snapshot.includes("[object Object]")) {
+		} else if (
+			snapshot.includes("undefined") ||
+			snapshot.includes("NaN") ||
+			snapshot.includes("[object Object]") ||
+			/\{\{[^}]+\}\}/.test(combinedNarrative)
+		) {
 			narrativeCompleteness -= 10;
 			violations.push({
 				code: "MARKET_SNAPSHOT_CORRUPTED_TOKENS",
 				field: "marketSnapshot",
 				severity: "critical",
-				message: "Market snapshot narrative contains raw unhydrated tokens ('undefined' / 'NaN').",
-				remedy: "Sanitize and re-synthesize editorial tokens.",
+				message: "Brief narrative contains raw unhydrated tokens ('{{...}}', 'undefined', or 'NaN').",
+				remedy: "Hydrate narrative through hydrateMarketTokens() against active SSOT snapshot.",
 			});
 		}
 
-		const whatChanged = brief?.whatChanged || "";
 		if (!whatChanged || whatChanged.length < 30) {
 			narrativeCompleteness -= 5;
 			violations.push({
@@ -705,7 +708,7 @@ export class KnowledgeHubAutoHealSentinel {
 			}
 
 			// 2. Invalidate caches (Redis + in-memory)
-			const expectedDate = this.getExpectedTradingDate();
+			const expectedDate = this.getExpectedTradingDate(region);
 			const datesToFlush = Array.from(new Set([
 				expectedDate,
 				new Date().toISOString().split("T")[0],
@@ -770,9 +773,13 @@ export class KnowledgeHubAutoHealSentinel {
 				await knowledgeHubService.generateAndPublishDailyBrief(region, currentBrief.date).catch(() => null);
 			}
 
-			// 5. Re-audit newly persisted brief
+			// 5. Re-audit newly persisted brief — only mark HEALED when critical issues are resolved
 			const postAudit = this.auditBrief(healedBrief, region);
-			postAudit.status = "HEALED";
+			const postHasCritical = postAudit.violations.some((v) => v.severity === "critical");
+			const healSucceeded = !postHasCritical && postAudit.qualityScore >= 92;
+			if (healSucceeded) {
+				postAudit.status = "HEALED";
+			}
 			postAudit.healedAt = new Date().toISOString();
 			postAudit.autoHealTriggered = true;
 
@@ -888,7 +895,7 @@ export class KnowledgeHubAutoHealSentinel {
 			totalHeals: this.totalHeals,
 			regions: regionsRecord,
 			recentViolations: allViolations.slice(0, 10),
-			engineVersion: "FASP-AI-v1.0-SSOT",
+			engineVersion: `FASP-AI-v1.0-SSOT (${MARKET_BRIEF_ENGINE_VERSION})`,
 		};
 	}
 }

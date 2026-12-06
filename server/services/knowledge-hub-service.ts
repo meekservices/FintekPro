@@ -21,8 +21,15 @@ import {
 	inProcessMarketSnapshotStore,
 	hydrateMarketTokens,
 	generateCanonicalSectorHighlights,
+	createCanonicalFallbackSnapshot,
+	classifyCrudeInflationRegime,
+	normalizeBriefRegion,
+	resolveRegionDate,
 	CANONICAL_FALLBACK_SNAPSHOT_INDIA,
 	DEFAULT_INDIA_BRIEF_TEMPLATES,
+	MARKET_BRIEF_ENGINE_VERSION,
+	MARKET_BRIEF_CORRIDORS,
+	INDIA_CRUDE_COMFORT_THRESHOLD_USD,
 } from "./market-brief-engine";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { marketHolidayService } from "./market-holiday-service";
@@ -506,69 +513,12 @@ export class KnowledgeHubService {
 			brief.keyRisks = `Global geopolitical developments, shifting trade tariff policies, currency volatility (DXY ${dxyLive.toFixed(2)}, USD/JPY ${usdJpyLive.toFixed(2)}, EUR/USD ${eurUsdLive.toFixed(4)}), and divergence in central bank monetary easing cycles (Fed vs ECB vs BoJ).`;
 		}
 
-		const gsecYieldStr = ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent
-			? `${ccilFixedIncome.sovereignYields[0].yieldPercent}%`
-			: `${goldenSnapshot?.fixedIncome?.gsec10YYield ?? 6.79}%`;
 		const brentPriceNum = commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? goldenSnapshot?.commodities?.brentCrudeUsd ?? 82.50;
-		const wtiPriceNum = goldenSnapshot?.commodities?.wtiCrudeUsd ?? 78.0;
-		const brentStr = `$${brentPriceNum}/bbl`;
-		const goldStr = commodityRadar?.commodities?.[0]?.mcxPrice
-			? `₹${commodityRadar.commodities[0].mcxPrice.toLocaleString("en-IN")}/10g`
-			: `₹${(goldenSnapshot?.commodities?.goldMcxInr ?? 124870).toLocaleString("en-IN")}/10g`;
-		const comexGoldUsd = commodityRadar?.commodities?.find((c: any) => c.id === "GOLD")?.cmxPrice ?? goldenSnapshot?.commodities?.goldComexUsd ?? 2865.50;
-		const isElevatedCrude = brentPriceNum > 85;
-		// US fixed income dynamic values for sector highlights
+		const isElevatedCrude = brentPriceNum > INDIA_CRUDE_COMFORT_THRESHOLD_USD;
+		// US fixed income dynamic values for fallback US desk
 		const liveUs10Y = goldenSnapshot?.fixedIncome?.us10YTreasury ?? 4.42;
 		const liveUs2Y = goldenSnapshot?.fixedIncome?.us2YTreasury ?? 4.30;
 		const usTreasSpread = Math.round((liveUs10Y - liveUs2Y) * 100);
-
-		const sectorHighlights = isIndia
-			? [
-					{
-						sector: "Banking & Financials (Nifty Bank)",
-						trend: "Bullish",
-						outlook: "Expanding credit growth (+14% YoY), benign credit costs, and resilient net interest margins (NIMs).",
-					},
-					{
-						sector: "Fixed Income & CCIL Sovereign Debt",
-						trend: "Stable / Attractive",
-						outlook: `10-Year Benchmark G-Sec yield consolidated at ${gsecYieldStr} (Real Yield: +${ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y ?? parseFloat((Number(ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? 6.79) - (goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ?? 6.21)).toFixed(2))}%). TREPS overnight WAR at ${ccilFixedIncome?.treps?.weightedAverageRate ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 6.42}%.`,
-					},
-					{
-						sector: "Commodities & Energy (MCX / CMX)",
-						trend: isElevatedCrude ? "Elevated Input Pressure" : "Favorable",
-						outlook: isElevatedCrude
-							? `Brent crude at ${brentStr} above India's $80 comfort threshold increases imported inflation and pressures downstream user margins (paints, tyres), while upstream ONGC benefits.`
-							: `Brent crude at ${brentStr} within India's macro comfort band. MCX Gold at ${goldStr} providing multi-asset portfolio ballast.`,
-					},
-					{
-						sector: "Information Technology (Nifty IT)",
-						trend: "Neutral to Positive",
-						outlook: "Cloud modernization and enterprise AI mandates underpinning multi-year pipeline deals.",
-					},
-					{
-						sector: "Automobile & Auto Ancillary",
-						trend: "Positive",
-						outlook: "Healthy festive dispatch bookings, premium SUV product mix, and moderating input commodity costs.",
-					},
-				]
-			: [
-					{
-						sector: "Tech & Megacap Growth",
-						trend: "Bullish",
-						outlook: "Hyperscaler capex investments in semiconductor & AI clusters continuing at scale.",
-					},
-					{
-						sector: "Fixed Income / US Treasuries",
-						trend: "Yield Consolidation",
-						outlook: `US 10-Year Treasury at ${liveUs10Y}% (${usTreasSpread >= 0 ? "+" : ""}${usTreasSpread} bps over 2Y). Orderly FOMC rate path adjustments priced in by markets.`,
-					},
-					{
-						sector: "Commodities (COMEX / NYMEX)",
-						trend: "Neutral",
-						outlook: `Brent CFD at $${brentPriceNum}/bbl; COMEX Gold at $${comexGoldUsd}/oz on sustained central bank accumulation.`,
-					},
-				];
 
 		const agentTips = isIndia
 			? "Counsel clients against trying to time near-term volatility. Recommend balanced multi-asset allocation strategies, locking in sovereign yields via Target Maturity Gilt funds, and continuing systematic investment plans (SIPs) to benefit from rupee-cost averaging."
@@ -594,16 +544,16 @@ export class KnowledgeHubService {
 					"Federal Reserve Releases",
 				];
 
-		// Zero-Redis In-Process SWR Snapshot & Token Hydration Engine
+		// Institutional Singleflight SWR Snapshot & Token Hydration Engine
 		const snapshot = await inProcessMarketSnapshotStore.getSnapshot(region);
 		if (brief.marketSnapshot) {
-			brief.marketSnapshot = hydrateMarketTokens(brief.marketSnapshot, snapshot);
+			brief.marketSnapshot = hydrateMarketTokens(brief.marketSnapshot, snapshot, region);
 		}
 		if (brief.whatChanged) {
-			brief.whatChanged = hydrateMarketTokens(brief.whatChanged, snapshot);
+			brief.whatChanged = hydrateMarketTokens(brief.whatChanged, snapshot, region);
 		}
 		if (brief.keyRisks) {
-			brief.keyRisks = hydrateMarketTokens(brief.keyRisks, snapshot);
+			brief.keyRisks = hydrateMarketTokens(brief.keyRisks, snapshot, region);
 			if (isElevatedCrude && brief.keyRisks.startsWith("Crude oil volatility")) {
 				brief.keyRisks = brief.keyRisks.replace("Crude oil volatility", "Elevated crude oil volatility");
 			}
@@ -763,12 +713,16 @@ export class KnowledgeHubService {
 			sectorHighlights: canonicalSectorHighlights,
 			agentTips: brief.agentTips || agentTips,
 			sources: brief.sources || sources,
+			engine_version: MARKET_BRIEF_ENGINE_VERSION,
+			calculation_timestamp: snapshot.calculation_timestamp || new Date().toISOString(),
+			explainability: snapshot.explainability || null,
 			meta: {
 				lastRefreshedAt: new Date().toISOString(),
-				engineVersion: "market-brief-engine@3.1.0-ssot",
+				engineVersion: `market-brief-engine@${MARKET_BRIEF_ENGINE_VERSION}`,
 				isDynamicFeed: true,
 				dataMode: goldenSnapshot?.dataMode || (isNseMarketHours ? "LIVE" : "EOD_SETTLED"),
 				settledAsOfDate,
+				feedStatus: snapshot.feedStatus || [],
 			},
 		};
 	}
@@ -776,12 +730,12 @@ export class KnowledgeHubService {
 	formatBriefForClientSync(brief: any) {
 		if (!brief) return null;
 
-		const region = brief.region || "india";
+		const region = normalizeBriefRegion(brief.region);
 		const isIndia = region === "india";
-		const syncSnapshot = CANONICAL_FALLBACK_SNAPSHOT_INDIA;
-		const rawBrent = brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? brief.globalMacroDesk?.wtiCrudeUsd ?? 82.50;
-		const brentPriceNum = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
-		const isElevatedCrude = brentPriceNum > 80;
+		const syncSnapshot = inProcessMarketSnapshotStore.getCachedSnapshotSync(region);
+		const rawBrent = brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? brief.globalMacroDesk?.wtiCrudeUsd ?? syncSnapshot.commodities.brentUsd;
+		const brentPriceNum = rawBrent >= MARKET_BRIEF_CORRIDORS.brentUsd.min && rawBrent <= MARKET_BRIEF_CORRIDORS.brentUsd.max ? rawBrent : 82.50;
+		const isElevatedCrude = brentPriceNum > INDIA_CRUDE_COMFORT_THRESHOLD_USD;
 
 		let topMovers = brief.topMovers && brief.topMovers.length > 0 ? brief.topMovers : null;
 		if (
@@ -1210,18 +1164,18 @@ export class KnowledgeHubService {
 
 		const finalBrentNum = (brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? defaultCommodityRadar?.crudeOilBreakevenStatus?.brentUsd) ?? brentPriceNum;
 		const brentStr = `$${finalBrentNum}/bbl`;
-		const isElevatedFinal = finalBrentNum > 85;
+		const isElevatedFinal = finalBrentNum > INDIA_CRUDE_COMFORT_THRESHOLD_USD;
 
-		// Zero-Redis In-Process SWR Snapshot & Token Hydration
+		// Institutional SWR Snapshot & Token Hydration
 		if (isIndia && brief.marketSnapshot) {
-			brief.marketSnapshot = hydrateMarketTokens(brief.marketSnapshot, syncSnapshot);
+			brief.marketSnapshot = hydrateMarketTokens(brief.marketSnapshot, syncSnapshot, region);
 		}
 		if (isIndia && brief.whatChanged) {
-			brief.whatChanged = hydrateMarketTokens(brief.whatChanged, syncSnapshot);
+			brief.whatChanged = hydrateMarketTokens(brief.whatChanged, syncSnapshot, region);
 		}
 		if (brief.keyRisks) {
 			if (isIndia) {
-				brief.keyRisks = hydrateMarketTokens(brief.keyRisks, syncSnapshot);
+				brief.keyRisks = hydrateMarketTokens(brief.keyRisks, syncSnapshot, region);
 			}
 			if (isElevatedFinal && brief.keyRisks.startsWith("Crude oil volatility")) {
 				brief.keyRisks = brief.keyRisks.replace("Crude oil volatility", "Elevated crude oil volatility");
@@ -1281,8 +1235,9 @@ export class KnowledgeHubService {
 	}
 
 	async generateAndPublishDailyBrief(region: string = "india", dateStr?: string) {
-		const date = dateStr || new Date().toISOString().split("T")[0];
-		const isIndia = region === "india";
+		const normRegion = normalizeBriefRegion(region);
+		const date = dateStr || resolveRegionDate(normRegion);
+		const isIndia = normRegion === "india";
 
 		let ccilFixedIncome: any = null;
 		let commodityRadar: any = null;
@@ -1331,42 +1286,81 @@ export class KnowledgeHubService {
 			}
 		}
 
-		const rawGsec = Number(ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? 6.79);
-		const gsecYieldStr = (rawGsec >= 5.0 && rawGsec <= 9.0 ? rawGsec : 6.79).toFixed(2);
+		// Resolve Tier-1 Live -> Tier-2 FintekPro DB EOD fallback snapshot so no metric falls straight to static constants
+		const eodFallbackSnap = await inProcessMarketSnapshotStore.getSnapshot(normRegion).catch(() =>
+			createCanonicalFallbackSnapshot(normRegion),
+		);
 
-		const rawTreps = Number(ccilFixedIncome?.treps?.weightedAverageRate ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 6.42);
-		const trepsRateStr = (rawTreps >= 5.0 && rawTreps <= 8.0 ? rawTreps : 6.42).toFixed(2);
+		if (!multiExchangeData && eodFallbackSnap.multiExchange) {
+			multiExchangeData = eodFallbackSnap.multiExchange;
+		}
 
-		const rawBrent = Number(commodityRadar?.crudeOilBreakevenStatus?.brentUsd ?? goldenSnapshot?.commodities?.brentCrudeUsd ?? 82.50);
-		const brentPriceNum = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
+		const rawGsec = Number(
+			ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ??
+				goldenSnapshot?.fixedIncome?.gsec10YYield ??
+				eodFallbackSnap.sovereign.gsec10Y,
+		);
+		const gsecYieldStr = (rawGsec >= MARKET_BRIEF_CORRIDORS.gsec10Y.min && rawGsec <= MARKET_BRIEF_CORRIDORS.gsec10Y.max ? rawGsec : eodFallbackSnap.sovereign.gsec10Y).toFixed(2);
 
-		const rawBrentMcx = Number(commodityRadar?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.mcxPrice ?? goldenSnapshot?.commodities?.brentCrudeMcxInr ?? 7250);
-		const brentMcxSpotNum = rawBrentMcx >= 4000 && rawBrentMcx <= 12000 ? rawBrentMcx : 7250;
+		const rawTreps = Number(
+			ccilFixedIncome?.treps?.weightedAverageRate ??
+				goldenSnapshot?.fixedIncome?.trepsWar ??
+				eodFallbackSnap.sovereign.trepsWar,
+		);
+		const trepsRateStr = (rawTreps >= MARKET_BRIEF_CORRIDORS.trepsWar.min && rawTreps <= MARKET_BRIEF_CORRIDORS.trepsWar.max ? rawTreps : eodFallbackSnap.sovereign.trepsWar).toFixed(2);
+
+		const rawBrent = Number(
+			commodityRadar?.crudeOilBreakevenStatus?.brentUsd ??
+				goldenSnapshot?.commodities?.brentCrudeUsd ??
+				eodFallbackSnap.commodities.brentUsd,
+		);
+		const brentPriceNum = rawBrent >= MARKET_BRIEF_CORRIDORS.brentUsd.min && rawBrent <= MARKET_BRIEF_CORRIDORS.brentUsd.max ? rawBrent : eodFallbackSnap.commodities.brentUsd;
+
+		const rawBrentMcx = Number(
+			commodityRadar?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.mcxPrice ??
+				goldenSnapshot?.commodities?.brentCrudeMcxInr ??
+				eodFallbackSnap.commodities.brentMcxInr,
+		);
+		const brentMcxSpotNum = rawBrentMcx >= MARKET_BRIEF_CORRIDORS.brentMcxInr.min && rawBrentMcx <= MARKET_BRIEF_CORRIDORS.brentMcxInr.max ? rawBrentMcx : eodFallbackSnap.commodities.brentMcxInr;
 
 		const brentStr = `$${brentPriceNum.toFixed(2)}/bbl (MCX LTP: ₹${brentMcxSpotNum.toLocaleString("en-IN")}/bbl)`;
 
-		const rawGold = Number(commodityRadar?.commodities?.[0]?.mcxPrice ?? goldenSnapshot?.commodities?.goldMcxInr ?? 124870);
-		const goldPriceNum = rawGold >= 55000 && rawGold <= 165000 ? rawGold : 124870;
+		const goldCommodity = commodityRadar?.commodities?.find((c: any) => c.id === "GOLD" || c.name?.toUpperCase().includes("GOLD"));
+		const rawGold = Number(
+			goldCommodity?.mcxPrice ??
+				goldenSnapshot?.commodities?.goldMcxInr ??
+				eodFallbackSnap.commodities.goldMcxPrice,
+		);
+		const goldPriceNum = rawGold >= MARKET_BRIEF_CORRIDORS.goldMcxInr.min && rawGold <= MARKET_BRIEF_CORRIDORS.goldMcxInr.max ? rawGold : eodFallbackSnap.commodities.goldMcxPrice;
 		const goldStr = `₹${goldPriceNum.toLocaleString("en-IN")}/10g`;
-		const isElevatedB = Number(brentPriceNum) > 85;
+		const isElevatedB = classifyCrudeInflationRegime(brentPriceNum).isElevated;
 
-		const sp500 = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "SPX") || { price: 5950.0, changePercent: 0.75 };
-		const nasdaq = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX") || { price: 20850.0, changePercent: 1.12 };
-		const dow = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "DJI") || { price: 42114.4, changePercent: 0.33 };
-		const usdInr = goldenSnapshot?.currencies?.usdInr ?? ccilFixedIncome?.forexSpot?.usdInr ?? 92.3200;
-		const us10Y = goldenSnapshot?.fixedIncome?.us10YTreasury ?? 4.42;
-		const us2Y = goldenSnapshot?.fixedIncome?.us2YTreasury ?? 4.30;
+		const sp500 = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "SPX") || eodFallbackSnap.indices?.sp500 || { price: 5950.0, changePercent: 0.75 };
+		const nasdaq = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX") || eodFallbackSnap.indices?.nasdaq || { price: 20850.0, changePercent: 1.12 };
+		const dow = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "DJI") || eodFallbackSnap.indices?.dow || { price: 42114.4, changePercent: 0.33 };
+		const nikkei = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "N225") || eodFallbackSnap.indices?.nikkei225 || { price: 39800.0, changePercent: 0.95 };
+		const usdInr = goldenSnapshot?.currencies?.usdInr ?? ccilFixedIncome?.forexSpot?.usdInr ?? eodFallbackSnap.forex.usdInr;
+		const dxyVal = goldenSnapshot?.currencies?.dxy ?? eodFallbackSnap.macro.dxyIndex;
+		const us10Y = goldenSnapshot?.fixedIncome?.us10YTreasury ?? eodFallbackSnap.macro.us10YTreasury;
+		const us2Y = goldenSnapshot?.fixedIncome?.us2YTreasury ?? eodFallbackSnap.macro.us2YTreasury;
+		const bund10Y = goldenSnapshot?.fixedIncome?.bund10YYield ?? eodFallbackSnap.macro.bund10YYield ?? 2.35;
+		const gilt10Y = goldenSnapshot?.fixedIncome?.gilt10YYield ?? eodFallbackSnap.macro.gilt10YYield ?? 4.25;
+		const jgb10Y = goldenSnapshot?.fixedIncome?.jgb10YYield ?? eodFallbackSnap.macro.jgb10YYield ?? 1.15;
 
-		const liveCpiNum = Number(goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ?? 5.21);
+		const liveCpiNum = Number(goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ?? eodFallbackSnap.macro.indiaCpiAssumed);
 		const gsecNum = Number(gsecYieldStr);
 		const realYieldStr = `${gsecNum - liveCpiNum >= 0 ? "+" : ""}${(gsecNum - liveCpiNum).toFixed(2)}%`;
 
 		const liveSipRunRateCr = Number(multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ?? 26425);
 		const liveSipStr = `₹${liveSipRunRateCr.toLocaleString("en-IN")} Cr`;
 
+		const isGlobal = normRegion === "global";
+
 		let marketSnapshot = isIndia
 			? `Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders. The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at ${gsecYieldStr}%, backed by CCIL sovereign clearing, offering ${realYieldStr} real yield over CPI (${liveCpiNum.toFixed(2)}%). CCIL TREPS overnight funding rate printed at ${trepsRateStr}%, reflecting balanced systemic money market liquidity. Brent crude traded at ${brentStr}${isElevatedB ? ", remaining elevated above India's $80 comfort threshold and keeping imported inflation risks active" : " in the domestic comfort band"}.`
-			: `US equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} momentum today. The S&P 500 Index stood at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), while the tech-heavy Nasdaq 100 traded at ${nasdaq.price.toLocaleString("en-US")} (${nasdaq.changePercent >= 0 ? "+" : ""}${nasdaq.changePercent}%), driven by hyperscaler AI datacenter capex and megacap earnings resilience. The Dow Jones Industrial Average consolidated at ${dow.price.toLocaleString("en-US")} (${dow.changePercent >= 0 ? "+" : ""}${dow.changePercent}%). In fixed income, the benchmark 10-year US Treasury yield stood at ${us10Y}%, maintaining an upward term spread over the 2-Year Treasury (${us2Y}%). The USD/INR conversion rate hovered at ₹${usdInr}, providing strong wealth preservation and currency translation tailwinds for Indian investors allocating overseas via RBI LRS.`;
+			: isGlobal
+				? `Global equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} risk sentiment across Asian and European sessions, with Tokyo Nikkei 225 at ${nikkei.price.toLocaleString("en-US")} and S&P 500 at ${sp500.price.toLocaleString("en-US")}. The US Dollar Index (DXY) traded at ${dxyVal.toFixed(2)}, anchoring cross-border emerging market capital flows. Benchmark 10-year sovereign yields: UST ${us10Y}%, German Bund ${bund10Y.toFixed(2)}%, UK Gilt ${gilt10Y.toFixed(2)}%, and Japan JGB ${jgb10Y.toFixed(2)}%.`
+				: `US equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} momentum today. The S&P 500 Index stood at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), while the tech-heavy Nasdaq 100 traded at ${nasdaq.price.toLocaleString("en-US")} (${nasdaq.changePercent >= 0 ? "+" : ""}${nasdaq.changePercent}%), driven by hyperscaler AI datacenter capex and megacap earnings resilience. The Dow Jones Industrial Average consolidated at ${dow.price.toLocaleString("en-US")} (${dow.changePercent >= 0 ? "+" : ""}${dow.changePercent}%). In fixed income, the benchmark 10-year US Treasury yield stood at ${us10Y}%, maintaining an upward term spread over the 2-Year Treasury (${us2Y}%). The USD/INR conversion rate hovered at ₹${usdInr}, providing strong wealth preservation and currency translation tailwinds for Indian investors allocating overseas via RBI LRS.`;
 
 		// Fetch live Indian indices for realistic market snapshot
 		if (isIndia) {
@@ -1398,11 +1392,15 @@ export class KnowledgeHubService {
 					? `Brent crude traded firm at ${brentStr}, staying above India's $80 comfort threshold and elevating imported inflation and CAD risks. MCX Gold printed at ${goldStr} on sustained safe-haven demand.`
 					: `Brent crude consolidated at ${brentStr} within India's comfort threshold (<$80), reducing CAD and imported inflation risks. MCX Gold traded firm on steady consumer and central bank demand.`
 			}\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (${liveSipStr} monthly run-rate), absorbing foreign portfolio outflows.\n4. Global & US Market Radar: S&P 500 traded at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), Nasdaq 100 at ${nasdaq.price.toLocaleString("en-US")}, and USD/INR held steady at ₹${usdInr}.`
-			: `1. Equity Benchmarks & AI Tech Momentum: S&P 500 (${sp500.price.toLocaleString("en-US")}) and Nasdaq 100 (${nasdaq.price.toLocaleString("en-US")}) supported by cloud hyperscaler enterprise AI demand and resilient corporate balance sheets.\n2. Treasury Yields & FOMC Stance: US 10-Year Treasury yield traded orderly near ${us10Y}%, maintaining a normal term premium over 2-year notes (${us2Y}%).\n3. Currency & Cross-Border LRS Dynamics: USD/INR reference rate at ₹${usdInr}, delivering continuous dollar purchasing-power resilience for overseas-diversified portfolios.`;
+			: isGlobal
+				? `1. Cross-Asset Transmission: US Dollar Index (DXY) traded at ${dxyVal.toFixed(2)}, stabilizing cross-border emerging market foreign exchange flows.\n2. Asian & European Momentum: Tokyo Nikkei 225 at ${nikkei.price.toLocaleString("en-US")}; S&P 500 at ${sp500.price.toLocaleString("en-US")}; USD/INR at ₹${usdInr}.\n3. Sovereign Bond Spreads: 10-Year US Treasury at ${us10Y}%, German 10Y Bund at ${bund10Y.toFixed(2)}%, UK 10Y Gilt at ${gilt10Y.toFixed(2)}%, and Japan 10Y JGB at ${jgb10Y.toFixed(2)}%.`
+				: `1. Equity Benchmarks & AI Tech Momentum: S&P 500 (${sp500.price.toLocaleString("en-US")}) and Nasdaq 100 (${nasdaq.price.toLocaleString("en-US")}) supported by cloud hyperscaler enterprise AI demand and resilient corporate balance sheets.\n2. Treasury Yields & FOMC Stance: US 10-Year Treasury yield traded orderly near ${us10Y}%, maintaining a normal term premium over 2-year notes (${us2Y}%).\n3. Currency & Cross-Border LRS Dynamics: USD/INR reference rate at ₹${usdInr}, delivering continuous dollar purchasing-power resilience for overseas-diversified portfolios.`;
 
 		const keyRisks = isIndia
-			? `${isElevatedB ? "Elevated crude" : "Crude"} oil volatility (Brent currently at ${brentStr}), US Dollar Index (DXY) movements, global trade tariff negotiations, and shifting foreign institutional (FPI) derivative positions.`
-			: `FOMC interest rate guidance path, US Dollar Index (DXY ~${(goldenSnapshot?.currencies?.dxy ?? 107.2).toFixed(2)}) movements, commercial real estate refinancing, and trade policy tariff negotiations.`;
+			? `${isElevatedB ? "Elevated crude" : "Crude"} oil volatility (Brent currently at ${brentStr}), US Dollar Index (DXY ${dxyVal.toFixed(2)}) movements, global trade tariff negotiations, and shifting foreign institutional (FPI) derivative positions.`
+			: isGlobal
+				? `Global geopolitical developments, shifting trade tariff policies, currency volatility (DXY ${dxyVal.toFixed(2)}, USD/INR ₹${usdInr}), and divergence in central bank monetary easing cycles (Fed vs ECB vs BoJ).`
+				: `FOMC interest rate guidance path, US Dollar Index (DXY ${dxyVal.toFixed(2)}) movements, commercial real estate refinancing, and trade policy tariff negotiations.`;
 
 		const opportunityAreas = isIndia
 			? "1. Target Maturity Debt Funds & Banking PSU Debt: Lock in attractive yields before systemic rate cuts.\n2. Multi-Asset & Balanced Advantage Funds: Dynamic asset allocation across equities, CCIL sovereign bonds, and MCX Gold to cushion volatility.\n3. Large-Cap Equity SIPs: Disciplined long-term wealth compounding."
@@ -1430,36 +1428,39 @@ export class KnowledgeHubService {
 
 		let topMovers = null;
 		try {
-			topMovers = await this.getRealTimeTopMovers(region);
+			topMovers = await this.getRealTimeTopMovers(normRegion);
 		} catch {
-			topMovers = this.getDefaultTopMovers(region);
+			topMovers = eodFallbackSnap.topMovers?.length ? eodFallbackSnap.topMovers : this.getDefaultTopMovers(normRegion);
+		}
+		if (!topMovers || topMovers.length === 0) {
+			topMovers = eodFallbackSnap.topMovers?.length ? eodFallbackSnap.topMovers : this.getDefaultTopMovers(normRegion);
 		}
 
-		const defaultUsFixedIncome = region === "us"
+		const defaultUsFixedIncome = normRegion === "us"
 			? {
 					tenYearTreasury: us10Y,
 					twoYearTreasury: us2Y,
 					tenYearMinusTwoYearBps: Math.round((us10Y - us2Y) * 100),
 					fedFundsTargetRate: goldenSnapshot?.fixedIncome?.fedFundsTargetRate ?? "4.50% – 4.75%",
-					thirtyYearMortgageAvg: goldenSnapshot?.fixedIncome?.thirtyYearMortgageAvg ?? 6.78,
+					thirtyYearMortgageAvg: goldenSnapshot?.fixedIncome?.thirtyYearMortgageAvg ?? eodFallbackSnap.macro.usMortgage30Y ?? 6.78,
 					yieldCurveSlope: Math.round((us10Y - us2Y) * 100) >= 0 ? `Normal Upward (+${Math.round((us10Y - us2Y) * 100)} bps)` : `Inverted (${Math.round((us10Y - us2Y) * 100)} bps)`,
-					commentary: `US 10-Year Treasury at ${us10Y}% (${Math.round((us10Y - us2Y) * 100) >= 0 ? "+" : ""}${Math.round((us10Y - us2Y) * 100)} bps over 2Y). FOMC easing cycle target range at 4.50% – 4.75%. 10Y-2Y term spread indicates constructive macro conditions.`,
+					commentary: `US 10-Year Treasury at ${us10Y}% (${Math.round((us10Y - us2Y) * 100) >= 0 ? "+" : ""}${Math.round((us10Y - us2Y) * 100)} bps over 2Y). 10Y-2Y term spread indicates constructive macro conditions.`,
 					source: "Federal Reserve (FRED) & US Treasury",
 				}
 			: null;
 
-		const liveUsdInrRate = goldenSnapshot?.currencies?.usdInr ?? usdInr ?? 92.3200;
+		const liveUsdInrRate = goldenSnapshot?.currencies?.usdInr ?? usdInr ?? eodFallbackSnap.forex.usdInr;
 
 		const defaultGlobalMacroDesk = {
-			dxyIndex: goldenSnapshot?.currencies?.dxy ?? 104.25,
+			dxyIndex: dxyVal,
 			dxyChangePercent: goldenSnapshot?.currencies?.dxyChangePercent ?? 0.08,
-			bund10YYield: goldenSnapshot?.fixedIncome?.bund10YYield ?? 2.35,
-			gilt10YYield: goldenSnapshot?.fixedIncome?.gilt10YYield ?? 4.25,
-			jgb10YYield: goldenSnapshot?.fixedIncome?.jgb10YYield ?? 1.15,
+			bund10YYield: bund10Y,
+			gilt10YYield: gilt10Y,
+			jgb10YYield: jgb10Y,
 			eurUsd: goldenSnapshot?.currencies?.eurInr ? parseFloat((goldenSnapshot.currencies.eurInr / liveUsdInrRate).toFixed(4)) : 1.048,
 			usdJpy: goldenSnapshot?.currencies?.jpyInr ? parseFloat((1 / (goldenSnapshot.currencies.jpyInr / liveUsdInrRate)).toFixed(2)) : 154.2,
 			usdInr: liveUsdInrRate,
-			commentary: `Global macro transmission: US Dollar Index (DXY ${(goldenSnapshot?.currencies?.dxy ?? 104.25).toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInrRate}.`,
+			commentary: `Global macro transmission: US Dollar Index (DXY ${dxyVal.toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInrRate}.`,
 			source: "FBIL (Financial Benchmarks India Pvt Ltd) & BIS Global FX Desks",
 		};
 
@@ -1547,39 +1548,36 @@ export class KnowledgeHubService {
 	}
 
 	getFallbackDailyBrief(region: string = "india", dateStr?: string) {
-		const date = dateStr || new Date().toISOString().split("T")[0];
-		const isIndia = region === "india";
+		const normRegion = normalizeBriefRegion(region);
+		const date = dateStr || resolveRegionDate(normRegion);
+		const isIndia = normRegion === "india";
+		const fallbackSnap = createCanonicalFallbackSnapshot(normRegion);
 
-		const gsecYieldStr = "6.79";
-		const trepsRateStr = "6.42";
-		const brentPriceNum = 82.50;
-		const brentStr = "$82.50/bbl (MCX LTP: ₹7,250/bbl)";
-		const goldStr = "₹1,24,870/10g";
-		const usdInr = 92.3200;
-		const us10Y = 4.58;
-		const us2Y = 4.35;
+		const usdInr = fallbackSnap.forex.usdInr;
+		const us10Y = fallbackSnap.macro.us10YTreasury;
+		const us2Y = fallbackSnap.macro.us2YTreasury;
 		const sp500 = { price: 5950.0, changePercent: 0.75 };
 		const nasdaq = { price: 20850.0, changePercent: 1.12 };
 		const goldenSnapshot: any = {
-			currencies: { dxy: 104.25, usdInr: 92.3200 },
-			macroIndicators: { indiaCpiInflation: { value: 5.21, unit: "% YoY", period: "Latest Official", source: "MoSPI", status: "Within RBI 4+/-2% Band" } },
+			currencies: { dxy: fallbackSnap.macro.dxyIndex, usdInr },
+			macroIndicators: { indiaCpiInflation: { value: fallbackSnap.macro.indiaCpiAssumed, unit: "% YoY", period: "Latest Official", source: "MoSPI", status: "Within RBI 4+/-2% Band" } },
 			fixedIncome: { bund10YYield: 2.35, gilt10YYield: 4.25 },
 		};
 
 		const marketSnapshot = isIndia
-			? hydrateMarketTokens(DEFAULT_INDIA_BRIEF_TEMPLATES.marketSnapshot, CANONICAL_FALLBACK_SNAPSHOT_INDIA)
-			: region === "global"
-				? `Global equity benchmarks traded with constructive risk sentiment across Asian and European sessions, led by technology and semiconductor supply chain momentum. The US Dollar Index (DXY) consolidated near 104.25, while benchmark 10-year sovereign bond yields traded orderly across G7 economies with positive disinflation expectations.`
+			? hydrateMarketTokens(DEFAULT_INDIA_BRIEF_TEMPLATES.marketSnapshot, fallbackSnap, "india")
+			: normRegion === "global"
+				? `Global equity benchmarks traded with constructive risk sentiment across Asian and European sessions, led by technology and semiconductor supply chain momentum. The US Dollar Index (DXY) consolidated near ${fallbackSnap.macro.dxyIndex.toFixed(2)}, while benchmark 10-year sovereign bond yields traded orderly across G7 economies with positive disinflation expectations.`
 				: `US equity benchmarks traded with positive bias as S&P 500 (~${sp500.price.toLocaleString("en-US")}) and Nasdaq-100 (~${nasdaq.price.toLocaleString("en-US")}) demonstrated resilience supported by enterprise AI hyperscaler investments and strong corporate balance sheets. In fixed income, the 10-year US Treasury yield consolidated near ${us10Y}%, while the USD/INR conversion rate stood at ₹${usdInr}, supporting LRS overseas investment allocations.`;
 
 		const whatChanged = isIndia
-			? hydrateMarketTokens(DEFAULT_INDIA_BRIEF_TEMPLATES.whatChanged, CANONICAL_FALLBACK_SNAPSHOT_INDIA)
-			: region === "global"
-				? `1. Cross-Asset Transmission: US Dollar Index (DXY) consolidated at ${(goldenSnapshot?.currencies?.dxy ?? 107.2).toFixed(2)}, stabilizing cross-border emerging market foreign exchange flows.\n2. Asian & European Momentum: Tokyo Nikkei 225 advanced on resilient corporate earnings; Frankfurt DAX and London FTSE hovered near record territory.\n3. Sovereign Bond Spreads: 10-Year US Treasury yield held steady at ${us10Y}%, German 10Y Bund traded at ${(goldenSnapshot?.fixedIncome?.bund10YYield ?? 2.65).toFixed(2)}%, and UK 10Y Gilt printed at ${(goldenSnapshot?.fixedIncome?.gilt10YYield ?? 4.65).toFixed(2)}%.`
+			? hydrateMarketTokens(DEFAULT_INDIA_BRIEF_TEMPLATES.whatChanged, fallbackSnap, "india")
+			: normRegion === "global"
+				? `1. Cross-Asset Transmission: US Dollar Index (DXY) consolidated at ${(goldenSnapshot?.currencies?.dxy ?? 104.25).toFixed(2)}, stabilizing cross-border emerging market foreign exchange flows.\n2. Asian & European Momentum: Tokyo Nikkei 225 advanced on resilient corporate earnings; Frankfurt DAX and London FTSE hovered near record territory.\n3. Sovereign Bond Spreads: 10-Year US Treasury yield held steady at ${us10Y}%, German 10Y Bund traded at ${(goldenSnapshot?.fixedIncome?.bund10YYield ?? 2.35).toFixed(2)}%, and UK 10Y Gilt printed at ${(goldenSnapshot?.fixedIncome?.gilt10YYield ?? 4.25).toFixed(2)}%.`
 				: `1. Megacap Tech & S&P 500: AI hyperscaler capex driving benchmark returns (SPX ${sp500.price.toLocaleString("en-US")}, NDX ${nasdaq.price.toLocaleString("en-US")}).\n2. Treasury Yields: US 10-Year Treasury at ${us10Y}%; 2-Year at ${us2Y}% (spread: ${Math.round((us10Y - us2Y) * 100)} bps).\n3. Currency & LRS: USD/INR at ₹${usdInr}, supporting RBI LRS overseas investment diversification.`;
 
 		const keyRisks = isIndia
-			? hydrateMarketTokens(DEFAULT_INDIA_BRIEF_TEMPLATES.keyRisks, CANONICAL_FALLBACK_SNAPSHOT_INDIA)
+			? hydrateMarketTokens(DEFAULT_INDIA_BRIEF_TEMPLATES.keyRisks, fallbackSnap, "india")
 			: region === "global"
 				? "Global geopolitical developments, shifting trade tariff policies, currency volatility (USD/JPY, EUR/USD), and divergence in central bank monetary easing cycles (Fed vs ECB vs BoJ)."
 				: `FOMC interest rate guidance path, US Dollar Index (DXY ${(goldenSnapshot?.currencies?.dxy ?? 107.2).toFixed(2)}) movements, commercial real estate refinancing, and trade policy tariff negotiations.`;
