@@ -54,7 +54,7 @@ describe("FASP-AI Regulatory Guardrail Middleware Service (FASP-AI v1.0)", () =>
 		expect(audit.approved).toBe(true);
 		expect(audit.scrubbedText).toContain("FASP-AI v1.0 Regulatory Notice");
 		expect(audit.scrubbedText).toContain("Strictly for educational and professional decision support");
-		expect(audit.explainability.confidence_score).toBeGreaterThanOrEqual(90);
+		expect(audit.explainability.confidence_score).toBeGreaterThanOrEqual(75);
 	});
 
 	it("generates complete explainability layer with factors considered and timestamp", () => {

@@ -344,3 +344,68 @@ export const corporateActionsQuarantine = pgTable("corporate_actions_quarantine"
 
 export type CorporateActionQuarantine = typeof corporateActionsQuarantine.$inferSelect;
 export type InsertCorporateActionQuarantine = typeof corporateActionsQuarantine.$inferInsert;
+
+// ── 11. sovereign_yield_curve ────────────────────────────────────────────────
+// Dedicated daily time-series table for India Sovereign G-Sec & T-Bill Yield Curve
+// (91D, 182D, 364D, 1Y, 2Y, 5Y, 10Y Benchmark, 30Y, RBI Repo, CCIL TREPS, Real Yield).
+// Acts as the persistent Single Source of Truth (SSOT) backing DCF WACC, Sharpe/Sortino,
+// Black-Scholes option pricing, Bond YTM spreads, Model Portfolios, and Bharat AlphaBaskets.
+export const sovereignYieldCurve = pgTable("sovereign_yield_curve", {
+  id: serial("id").primaryKey(),
+  curveDate: date("curve_date").notNull(),
+
+  // Money-market & T-Bill tenors (%)
+  tbill91d: decimal("tbill_91d", { precision: 8, scale: 4 }),
+  tbill182d: decimal("tbill_182d", { precision: 8, scale: 4 }),
+  tbill364d: decimal("tbill_364d", { precision: 8, scale: 4 }),
+
+  // Dated G-Sec tenors (%)
+  yield1y: decimal("yield_1y", { precision: 8, scale: 4 }),
+  yield2y: decimal("yield_2y", { precision: 8, scale: 4 }).notNull(),
+  yield5y: decimal("yield_5y", { precision: 8, scale: 4 }),
+  yield10y: decimal("yield_10y", { precision: 8, scale: 4 }).notNull(),
+  yield30y: decimal("yield_30y", { precision: 8, scale: 4 }),
+
+  // Policy, Repo & Real-Yield metrics
+  repoRate: decimal("repo_rate", { precision: 8, scale: 4 }),
+  trepsWar: decimal("treps_war", { precision: 8, scale: 4 }),
+  indiaCpiPct: decimal("india_cpi_pct", { precision: 8, scale: 4 }),
+  realYield10y: decimal("real_yield_10y", { precision: 8, scale: 4 }),
+  spread10yMinus2yBps: integer("spread_10y_minus_2y_bps"),
+  curveSlope: varchar("curve_slope", { length: 30 }).default("Normal Upward"),
+
+  // On-the-run 2Y & 10Y benchmark metadata
+  benchmarkIsin2y: varchar("benchmark_isin_2y", { length: 20 }).default("IN0020240068"),
+  benchmarkSecurityName2y: varchar("benchmark_security_name_2y", { length: 140 }).default(
+    "6.85% GS 2028 (2-Year Sovereign)",
+  ),
+  cleanPrice2y: decimal("clean_price_2y", { precision: 12, scale: 4 }),
+  benchmarkIsin: varchar("benchmark_isin", { length: 20 }).default("IN0020240019"),
+  benchmarkSecurityName: varchar("benchmark_security_name", { length: 140 }).default(
+    "7.10% GS 2034 (10-Year Benchmark)",
+  ),
+  cleanPrice10y: decimal("clean_price_10y", { precision: 12, scale: 4 }),
+
+  // Provenance & GCR v1.0 compliance
+  isLive: boolean("is_live").default(false).notNull(),
+  dataProvider: varchar("data_provider", { length: 80 }).notNull().default("CCIL_FBIL_SSOT"),
+  confidenceScore: integer("confidence_score").default(95).notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 120 }).notNull(),
+  engineVersion: varchar("engine_version", { length: 50 }).default("sovereign-curve@1.0.0").notNull(),
+  calculationTimestamp: timestamp("calculation_timestamp", { withTimezone: true }).defaultNow().notNull(),
+  source: varchar("source", { length: 20 }).default("system").notNull(), // api | system | cron
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_sovereign_yield_curve_date").on(table.curveDate),
+  uniqueIndex("uq_sovereign_yield_curve_idemp").on(table.idempotencyKey),
+  index("idx_sovereign_yield_curve_updated").on(table.updatedAt),
+]);
+
+export type SovereignYieldCurveRow = typeof sovereignYieldCurve.$inferSelect;
+export type InsertSovereignYieldCurveRow = typeof sovereignYieldCurve.$inferInsert;
+export const insertSovereignYieldCurveSchema = createInsertSchema(sovereignYieldCurve).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});

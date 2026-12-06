@@ -140,7 +140,7 @@ async function getLiveGoldReturn(): Promise<number> {
       SELECT return_1y FROM screener_derived_metrics
       WHERE symbol IN ('GOLDBEES', 'NIPGOLETF', 'HDFCGOLD', 'AXISGOLD')
         AND return_1y IS NOT NULL
-      ORDER BY updated_at DESC NULLS LAST
+      ORDER BY last_calculated DESC NULLS LAST
       LIMIT 1
     `).catch(() => ({ rows: [] }));
     const row = (result as any).rows?.[0];

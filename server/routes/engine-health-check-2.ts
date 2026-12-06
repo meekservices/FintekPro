@@ -212,13 +212,13 @@ const ENGINE_REGISTRY: EngineRegistryEntry[] = [
 		name: "AI ML Scoring Engine",
 		category: "AI",
 		subcategory: "Scoring",
-		currentImpl: "Python-first (scikit-learn GBR with TS 8-factor fallback)",
+		currentImpl: "Python-first (scikit-learn GBR 54-feature vector synced with TS 54-factor boosted stumps)",
 		upgradeStatus: "completed",
 		upgradeTypes: ["python_migration", "algorithm_upgrade"],
 		pythonMigrated: true,
-		currentVersion: "py-sklearn-v1",
+		currentVersion: "py-sklearn-v2-54feat",
 		upgradeNote:
-			"Multi-factor scoring routes to Python scikit-learn GradientBoostingRegressor with fallback to TS 8-factor scoring when service is unavailable.",
+			"Synchronized 54-feature institutional vector across Python scikit-learn GBR and TypeScript deterministic boosted stumps across all 13 asset classes.",
 		priority: "high",
 	},
 	{
@@ -837,6 +837,48 @@ const ENGINE_REGISTRY: EngineRegistryEntry[] = [
 		upgradeNote:
 			"Batch and incremental export of analytical time series to Parquet on GCS and BigQuery federated tables. Endpoints: POST /api/python/data-lake/sync-nav, /sync-daily-metrics.",
 		priority: "medium",
+	},
+	{
+		name: "5-Pillar Financial Health & 6-Model Fair Value Engine",
+		category: "Financial",
+		subcategory: "Valuation & Quality",
+		currentImpl:
+			"TypeScript /core deterministic math (DCF, Graham, Relative, Tangible Book, Damodaran 2-Stage DDM, BFSI Excess-Return & Justified P/B)",
+		upgradeStatus: "completed",
+		upgradeTypes: ["formula_fix", "algorithm_upgrade", "architecture"],
+		pythonMigrated: false,
+		currentVersion: "fin-health-fv-core@1.0.0",
+		upgradeNote:
+			"Synchronized with CMCB live India 10Y G-Sec SSOT (7.15% default) and UICS Adverse Signal Quarantine Bus.",
+		priority: "critical",
+	},
+	{
+		name: "Bharat AlphaBaskets Monthly Strategy Engine",
+		category: "Quant",
+		subcategory: "Alpha Generation",
+		currentImpl:
+			"TypeScript + Drizzle monthly cohort rebalancer (6 equal-weight strategies, Added/Removed rationale ledger, SEBI TWRR)",
+		upgradeStatus: "completed",
+		upgradeTypes: ["algorithm_upgrade", "architecture", "regulatory"],
+		pythonMigrated: false,
+		currentVersion: "alpha-baskets@1.0.0",
+		upgradeNote:
+			"Integrated with UICS quarantine buy-gate, CMCB macro sector tilts, InstrumentLifecycleManager corporate-action symbol mapping, and FAIL Kill-Switch.",
+		priority: "critical",
+	},
+	{
+		name: "Unified FASP-AI Research Copilot & Multimodal Chart Vision",
+		category: "AI",
+		subcategory: "Research & Vision",
+		currentImpl:
+			"Gemini 2.5 Flash/Pro + 21 Multi-Asset Tools + NL-to-Screener Compiler + Concall AI + Chart Vision",
+		upgradeStatus: "completed",
+		upgradeTypes: ["algorithm_upgrade", "architecture", "regulatory"],
+		pythonMigrated: false,
+		currentVersion: "research-copilot@1.0.0",
+		upgradeNote:
+			"Full DPDP PII stripping, outbound FASP-AI profit-promise scrubbing, FAIL Kill-Switch enforcement, and deterministic fallback.",
+		priority: "critical",
 	},
 ];
 

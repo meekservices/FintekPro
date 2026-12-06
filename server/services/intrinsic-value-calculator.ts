@@ -18,6 +18,7 @@ import {
 	getEnrichedStockSnapshot,
 	EnrichedStockSnapshot,
 } from "./screener/enriched-stock-data";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD_PCT } from "../config/market-assumptions";
 import { logger } from "../logger";
 
 // ===================================================================
@@ -155,7 +156,7 @@ export interface AuditEntry {
 // CONSTANTS
 // ===================================================================
 
-const DEFAULT_RISK_FREE_RATE = 7.1;
+const DEFAULT_RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD_PCT;
 const DEFAULT_EQUITY_RISK_PREMIUM = 5.5;
 const DEFAULT_TERMINAL_GROWTH_RATE = 3.0;
 const DEFAULT_AAA_BOND_YIELD = 7.5;

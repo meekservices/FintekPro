@@ -27,6 +27,12 @@ export interface MarketBriefSnapshot {
 	};
 	sovereign: {
 		gsec10Y: number; // e.g. 6.79
+		/** 2Y G-Sec yield (%) — dynamic SSOT from sovereign_yield_curve */
+		gsec2Y?: number;
+		/** 5Y G-Sec yield (%) — dynamic SSOT from sovereign_yield_curve */
+		gsec5Y?: number;
+		/** 10Y minus 2Y term spread in bps (arithmetically derived from gsec10Y & gsec2Y) */
+		spread10Y2YBps?: number;
 		realYield10Y: number; // e.g. 0.58 (over CPI 6.21)
 		trepsWar: number; // e.g. 6.42
 		miborOvernight: number; // e.g. 6.50
@@ -95,6 +101,9 @@ export const CANONICAL_FALLBACK_SNAPSHOT_INDIA: MarketBriefSnapshot = {
 	},
 	sovereign: {
 		gsec10Y: 6.79,
+		gsec2Y: 6.51,
+		gsec5Y: 6.72,
+		spread10Y2YBps: 28,
 		realYield10Y: 1.58,
 		trepsWar: 6.42,
 		miborOvernight: 6.50,
@@ -161,12 +170,18 @@ export function hydrateMarketTokens(template: string, snapshot: MarketBriefSnaps
 	const gsecStr = `${snapshot.sovereign.gsec10Y.toFixed(2)}%`;
 	const realYieldStr = `+${snapshot.sovereign.realYield10Y.toFixed(2)}%`;
 	const trepsStr = `${snapshot.sovereign.trepsWar.toFixed(2)}%`;
+	const gsec2Val = snapshot.sovereign.gsec2Y ?? snapshot.sovereign.sovereignYields.find((s) => s.tenor === "2Y")?.yieldPercent ?? 0;
+	const gsec2Str = `${gsec2Val.toFixed(2)}%`;
+	const spreadBps = snapshot.sovereign.spread10Y2YBps ?? Math.round((snapshot.sovereign.gsec10Y - gsec2Val) * 100);
+	const spreadStr = `${spreadBps >= 0 ? "+" : ""}${spreadBps} bps`;
 
 	return template
 		// Canonical mustache tokens
 		.replace(/\{\{sovereign\.gsec10Y\}\}/g, gsecStr)
 		.replace(/\{\{sovereign\.realYield10Y\}\}/g, realYieldStr)
 		.replace(/\{\{sovereign\.trepsWar\}\}/g, trepsStr)
+		.replace(/\{\{sovereign\.gsec2Y\}\}/g, gsec2Str)
+		.replace(/\{\{sovereign\.spread10Y2YBps\}\}/g, spreadStr)
 		.replace(/\{\{commodity\.goldMcx\}\}/g, goldInrStr)
 		.replace(/\{\{commodity\.silverMcx\}\}/g, silverInrStr)
 		.replace(/\{\{commodity\.brentStr\}\}/g, brentStr)
@@ -223,7 +238,7 @@ export function generateCanonicalSectorHighlights(
 			{
 				sector: "Fixed Income & CCIL Sovereign Debt",
 				trend: "Stable / Attractive",
-				outlook: `10-Year Benchmark G-Sec yield consolidated at ${snapshot.sovereign.gsec10Y.toFixed(2)}% (Real Yield: +${snapshot.sovereign.realYield10Y.toFixed(2)}% over CPI). CCIL TREPS WAR steady at ${snapshot.sovereign.trepsWar.toFixed(2)}%.`,
+				outlook: `10-Year Benchmark G-Sec yield consolidated at ${snapshot.sovereign.gsec10Y.toFixed(2)}%${snapshot.sovereign.gsec2Y != null ? ` vs 2Y at ${snapshot.sovereign.gsec2Y.toFixed(2)}% (10Y–2Y: ${(snapshot.sovereign.spread10Y2YBps ?? Math.round((snapshot.sovereign.gsec10Y - snapshot.sovereign.gsec2Y) * 100)) >= 0 ? "+" : ""}${snapshot.sovereign.spread10Y2YBps ?? Math.round((snapshot.sovereign.gsec10Y - snapshot.sovereign.gsec2Y) * 100)} bps)` : ""} (Real Yield: ${snapshot.sovereign.realYield10Y >= 0 ? "+" : ""}${snapshot.sovereign.realYield10Y.toFixed(2)}% over CPI). CCIL TREPS WAR steady at ${snapshot.sovereign.trepsWar.toFixed(2)}%.`,
 			},
 			{
 				sector: "Commodities & Energy (MCX / CMX)",
@@ -430,6 +445,8 @@ class InProcessMarketSnapshotStore {
 					base.sovereign.gsec10Y = gpe.fixedIncome.gsec10YYield;
 					base.sovereign.realYield10Y = parseFloat((gpe.fixedIncome.gsec10YYield - base.macro.indiaCpiAssumed).toFixed(2));
 				}
+				if (gpe.fixedIncome?.gsec2YYield) base.sovereign.gsec2Y = gpe.fixedIncome.gsec2YYield;
+				if (gpe.fixedIncome?.gsec5YYield) base.sovereign.gsec5Y = gpe.fixedIncome.gsec5YYield;
 				if (gpe.fixedIncome?.trepsWar && gpe.fixedIncome.trepsWar >= 4.5 && gpe.fixedIncome.trepsWar <= 8.5) {
 					base.sovereign.trepsWar = gpe.fixedIncome.trepsWar;
 				}
@@ -483,6 +500,32 @@ class InProcessMarketSnapshotStore {
 			}
 		} else if (base.cdsIrdPulse) {
 			liveFeedsLoaded++;
+		}
+
+		// 2b. Dynamic Sovereign Yield Curve SSOT (2Y / 5Y / 10Y) — guarantees 10Y–2Y arithmetic parity
+		try {
+			const { sovereignYieldCurveService } = await import("./sovereign-yield-curve-service");
+			const curve = await sovereignYieldCurveService.getLatestCurve({ persist: false });
+			if (curve) {
+				liveFeedsLoaded++;
+				base.sovereign.gsec10Y = curve.yield10y;
+				base.sovereign.gsec2Y = curve.yield2y;
+				base.sovereign.gsec5Y = curve.yield5y;
+				base.sovereign.spread10Y2YBps = curve.spread10yMinus2yBps;
+				base.sovereign.realYield10Y = parseFloat((curve.yield10y - base.macro.indiaCpiAssumed).toFixed(2));
+				base.sovereign.yieldCurveSlope = curve.curveSlopeFormatted;
+				base.sovereign.sovereignYields = curve.sovereignYields
+					.filter((s) => s.tenor !== "1Y")
+					.map((s) => ({
+						tenor: s.tenor,
+						securityName: s.securityName,
+						yieldPercent: s.yieldPercent,
+						changeBps: s.changeBps,
+						cleanPrice: s.cleanPrice,
+					}));
+			}
+		} catch {
+			/* non-fatal — retains GPE/canonical values */
 		}
 
 		// 3. Try Commodity Market Service for authoritative live MCX / COMEX quotes

@@ -390,6 +390,29 @@ export class PickOfTheDayService {
 		);
 		const generated: DailyPickData[] = [];
 
+		// 0. FAIL Global AI Kill-Switch (SEBI AI/ML compliance): halt batch advisory generation
+		// immediately when compliance has engaged the emergency switch. Lazy import avoids pulling
+		// aiService / DB pools into module load. Only an explicit KILL_SWITCH_ENGAGED state blocks
+		// (a DB-unavailable fallback is not treated as a compliance-initiated halt here).
+		try {
+			const { failOrchestrator } = await import("./fail-orchestrator");
+			const failState = await failOrchestrator.getSystemState();
+			if (failState?.isGloballyDisabled && failState.statusOverride === "KILL_SWITCH_ENGAGED") {
+				logger.error(
+					JSON.stringify({
+						event: "POTD_BLOCKED_BY_GLOBAL_AI_KILL_SWITCH",
+						user_id: "system",
+						latency_ms: Date.now() - genStart,
+						status: "blocked",
+						reason: failState.lastTriggerReason ?? null,
+					}),
+				);
+				return generated;
+			}
+		} catch {
+			/* non-fatal: kill-switch state unreadable — downstream per-pick gates still apply */
+		}
+
 		// 1. Systemic Resilience Check: Detect Black Swan Regime
 		const isBlackSwan = marketRegimeDetector.detectBlackSwanEvent();
 

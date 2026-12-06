@@ -144,6 +144,8 @@ import researchWorkspaceRouter from "./routes/research-workspace";
 import smallcaseRouter from "./routes/smallcase-routes";
 import screenerRouter from "./routes/screener-routes";
 import { instrumentScreenerRouter } from "./routes/instrument-screener-routes";
+import { alphaBasketsRouter, financialHealthRouter, sovereignYieldRouter } from "./routes/alpha-baskets-routes";
+import { researchCopilotRouter } from "./routes/research-copilot-routes";
 import { faspAdvisoryRouter } from "./routes/fasp-advisory-routes";
 import errorTrackingRouter from "./routes/error-tracking-routes";
 import goldenPricingRouter from "./routes/golden-pricing-routes";
@@ -741,6 +743,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/public/portfolio-xray", portfolioXRayRouter); // Public Lead Magnet: Portfolio Health & Fee Drag X-Ray
 	app.use("/api/auth/linkedin", linkedinAuthRouter); // Free LinkedIn OAuth OpenID Connect authentication
 	registerFinvuRoutes(app); // ReBIT Account Aggregator (Finvu AA) Routes (/api/finvu/*)
+
+	// ── FintekPro Bharat AlphaBaskets, 5-Pillar Financial Health & Research Copilot ──
+	app.use("/api/alpha-baskets", alphaBasketsRouter);
+	app.use("/api/financial-health", financialHealthRouter);
+	app.use("/api/sovereign-yields", sovereignYieldRouter);
+	app.use("/api/research-copilot", researchCopilotRouter);
 
 	const httpServer = createServer(app);
 	return httpServer;

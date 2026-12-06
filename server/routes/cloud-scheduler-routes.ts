@@ -418,6 +418,61 @@ router.post("/cds-ird-lifecycle", async (_req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/cron/alpha-baskets-monthly-rebalance
+ * Monthly (1st trading day) Cloud Scheduler trigger to materialize all 6 Bharat AlphaBaskets
+ * with Added / Removed / Retained rationale ledgers and SEBI TWRR curves.
+ */
+router.post("/alpha-baskets-monthly-rebalance", async (req: Request, res: Response) => {
+	const t0 = Date.now();
+	try {
+		const {
+			alphaStrategyBasketsService,
+			BHARAT_ALPHA_STRATEGIES,
+		} = await import("../services/alpha-strategy-baskets-service");
+		const cohortMonth = req.body?.cohortMonth ? String(req.body.cohortMonth) : undefined;
+		const summary: Array<{ slug: string; added: number; removed: number; retained: number }> = [];
+
+		for (const strat of BHARAT_ALPHA_STRATEGIES) {
+			const detail = await alphaStrategyBasketsService.getOrMaterializeStrategy(strat.slug, {
+				cohortMonth,
+				forceRebalance: true,
+				idempotencyKey: `cron:${strat.slug}:${cohortMonth ?? "current"}`,
+				source: "cron",
+				userId: "cloud-scheduler",
+			});
+			if (detail) {
+				summary.push({
+					slug: strat.slug,
+					added: detail.currentCohort.addedCount,
+					removed: detail.currentCohort.removedCount,
+					retained: detail.currentCohort.retainedCount,
+				});
+			}
+		}
+
+		res.json({
+			success: true,
+			data: { rebalancedStrategies: summary.length, summary },
+			meta: {
+				latency_ms: Date.now() - t0,
+				timestamp: new Date().toISOString(),
+				version: "cloud-scheduler@1.1.0",
+			},
+		});
+	} catch (err: any) {
+		res.status(500).json({
+			success: false,
+			error: {
+				error_code: "ALPHA_BASKETS_CRON_FAILED",
+				message: err?.message || "Failed to execute monthly Bharat AlphaBaskets rebalance",
+				retryable: true,
+			},
+			meta: { timestamp: new Date().toISOString(), version: "cloud-scheduler@1.1.0" },
+		});
+	}
+});
+
+/**
  * GET /api/cron/status
  * Health status and last execution timestamp of scheduled background jobs.
  */

@@ -172,6 +172,14 @@ class EngineTelemetryBus {
       { id: "iris-transaction-engine", name: "IRIS Transaction Engine", category: "Transaction" },
       { id: "transaction-automation-engine", name: "Transaction Automation Engine", category: "Transaction" },
       { id: "transaction-orchestrator", name: "Unified Transaction Orchestrator", category: "Transaction" },
+      { id: "alpha-strategy-baskets", name: "Bharat AlphaBaskets Monthly Strategy Engine", category: "Alpha Generation" },
+      { id: "financial-health-engine", name: "5-Pillar Financial Health & 6-Model Fair Value Engine", category: "Alpha Generation" },
+      { id: "research-copilot-engine", name: "Unified FASP-AI Research Copilot Engine", category: "AI Orchestration" },
+      { id: "chart-vision-engine", name: "Multimodal Chart Vision & Technical Setup Engine", category: "AI Orchestration" },
+      { id: "concall-filing-ai", name: "Earnings Concall & Exchange Filing AI Engine", category: "AI Orchestration" },
+      { id: "nl-screener-compiler", name: "Natural-Language-to-Screener Deterministic Compiler", category: "Alpha Generation" },
+      { id: "portfolio-alpha-synergy", name: "Core-Satellite Model Portfolio & AlphaBaskets Synergy Engine", category: "Portfolio" },
+      { id: "sovereign-yield-curve", name: "India Sovereign Yield Curve (2Y/5Y/10Y) Dynamic SSOT Engine", category: "Data Quality" },
     ];
     for (const eng of coreEngines) {
       this._meta.set(eng.id, { name: eng.name, category: eng.category });

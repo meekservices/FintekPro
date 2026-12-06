@@ -31,6 +31,7 @@ import { retryWithBackoff } from "../utils/retry-with-backoff";
 import { FaspGroundingService } from "./fasp-grounding-service";
 import { bigQueryTimeSeriesService } from "./bigquery-timeseries-service";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
+import { getLiveIndia10YGSecYieldSync } from "../config/market-assumptions";
 
 /**
  * GCR §3.2: Version must be bumped whenever algorithm or threshold changes.
@@ -331,7 +332,7 @@ export function computeNativePortfolioMetrics(
 	const portfolioVolatility = stdM * Math.sqrt(12);
 
 	// 3. Risk-free rate (RBI repo rate 6.5% - 7.1% p.a.)
-	const annualRf = 0.065;
+	const annualRf = getLiveIndia10YGSecYieldSync();
 	const monthlyRf = annualRf / 12;
 
 	// 4. Downside Volatility & Sortino Ratio

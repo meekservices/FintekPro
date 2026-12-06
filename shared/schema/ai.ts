@@ -855,7 +855,7 @@ export type InsertAiRegimeHistory = z.infer<typeof insertAiRegimeHistorySchema>;
 export const aiModelRegistry = pgTable("ai_model_registry", {
   id: serial("id").primaryKey(),
   modelName: varchar("model_name", { length: 100 }).notNull(),
-  modelVersion: varchar("model_version", { length: 20 }).notNull(),
+  modelVersion: varchar("model_version", { length: 64 }).notNull(),
   assetClass: varchar("asset_class", { length: 50 }),
   modelType: varchar("model_type", { length: 50 }).notNull(),
   parameters: jsonb("parameters").notNull(),
@@ -935,7 +935,7 @@ export const aiPredictionLogs = pgTable("ai_prediction_logs", {
   id: serial("id").primaryKey(),
   pickId: integer("pick_id").references(() => dailyPicks.id),
   modelName: varchar("model_name", { length: 100 }).notNull(),
-  modelVersion: varchar("model_version", { length: 20 }).notNull(),
+  modelVersion: varchar("model_version", { length: 64 }).notNull(),
   assetClass: varchar("asset_class", { length: 50 }).notNull(),
   predictedReturn: decimal("predicted_return", { precision: 10, scale: 4 }),
   predictedConfidence: decimal("predicted_confidence", { precision: 5, scale: 2 }),

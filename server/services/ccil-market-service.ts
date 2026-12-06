@@ -477,8 +477,8 @@ export class CcilMarketService {
       // Baseline curve from RBI repo rate, overridden below by live Upstox IRD (FUTIRT) implied yields when active
       let base10Y = Number((repoRate + 1.35).toFixed(2));
       let base10YCleanPrice = 98.45;
-      const base5Y = Number((repoRate + 0.95).toFixed(2));
-      const base2Y = Number((repoRate + 0.55).toFixed(2));
+      let base5Y = Number((repoRate + 0.95).toFixed(2));
+      let base2Y = Number((repoRate + 0.55).toFixed(2));
       let base91D = Number((repoRate + 0.05).toFixed(2));
       const trepsWAR = Number((repoRate - 0.08).toFixed(2));
       let liveForexSpot = BASELINE_CCIL_DATA.forexSpot;
@@ -533,6 +533,21 @@ export class CcilMarketService {
         }
       } catch {
         /* non-fatal Upstox CDS/IRD enrichment fallback */
+      }
+
+      // Replace synthetic repo-spread formulas with dynamic Sovereign Yield Curve SSOT (2Y/10Y)
+      // whenever Upstox IRD did not already provide a live implied 10Y yield.
+      try {
+        const { sovereignYieldCurveService } = await import("./sovereign-yield-curve-service");
+        const curve = await sovereignYieldCurveService.getLatestCurve({ persist: false });
+        if (curve && curve.dataProvider !== "CANONICAL_SSOT_BASELINE") {
+          if (!irdSourceSuffix) base10Y = Number(curve.yield10y.toFixed(2));
+          base2Y = Number(curve.yield2y.toFixed(2));
+          base5Y = Number(curve.yield5y.toFixed(2));
+          irdSourceSuffix = irdSourceSuffix || ` + Sovereign Curve SSOT (${curve.dataProvider})`;
+        }
+      } catch {
+        /* non-fatal: retains repo-spread baseline */
       }
 
       let cpi = 6.09;

@@ -4,6 +4,7 @@ import { getProductionDb, hasProductionDb } from "../db";
 import { mutualFunds } from "@shared/schema";
 import { eq, sql, desc, isNull, or, lt } from "drizzle-orm";
 import axios from "axios";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD_PCT } from "../config/market-assumptions";
 
 interface NavDataPoint {
 	date: string;
@@ -95,7 +96,7 @@ class MFReturnsSyncService {
 	 * Assumes 6% risk-free rate (India 10-year G-Sec benchmark)
 	 */
 	calculateFinancialRatios(navData: NavDataPoint[]): FinancialRatios {
-		const RISK_FREE_RATE = 6.0; // Annual risk-free rate as percentage
+		const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD_PCT; // Canonical SSOT India 10Y G-Sec yield (%)
 
 		if (!navData || navData.length < 30) {
 			return {

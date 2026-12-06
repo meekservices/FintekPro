@@ -29,9 +29,10 @@ import { retryWithBackoff } from "../utils/retry-with-backoff";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { normalizePortfolioHoldings } from "../utils/portfolio-holdings-normalizer";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD_PCT } from "../config/market-assumptions";
 
 export const ENGINE_VERSION = "FASP-AI-v3.0"; // Fix 5: mandatory version per FASP-AI v3.0
-const RISK_FREE_RATE = 7.1; // RBI repo rate proxy (annualised %)
+const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD_PCT; // Canonical SSOT India 10Y G-Sec yield (%)
 
 /**
  * getDriftThreshold — SEBI-calibrated drift thresholds by asset class.

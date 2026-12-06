@@ -210,7 +210,7 @@ describe("Phase 2 Institutional Observability, Resilience & CI/CD Suite", () => 
 			}
 		});
 
-		it("PR CI workflow exists and deploy.yml dynamically detects VPC connector & Redis", () => {
+		it("PR CI workflow exists and deploy.yml configures swap + tsbuildinfo cache + dynamic VPC/Redis", () => {
 			expect(
 				fs.existsSync(path.join(repoRoot, ".github/workflows/ci-pr.yml")),
 			).toBe(true);
@@ -218,12 +218,15 @@ describe("Phase 2 Institutional Observability, Resilience & CI/CD Suite", () => 
 				path.join(repoRoot, ".github/workflows/deploy.yml"),
 				"utf8",
 			);
+			expect(deployYml).toContain("mkswap /swapfile");
+			expect(deployYml).toContain("--max-old-space-size=10240");
+			expect(deployYml).toContain("fintekpro-tsbuildinfo");
 			expect(deployYml).toContain("vpc-access connectors describe fintekpro-vpc-connector");
 			expect(deployYml).toContain("--vpc-connector=fintekpro-vpc-connector");
 			expect(deployYml).toContain("REDIS_URL=REDIS_URL:latest");
 		});
 
-		it("internal Cloud Run services enforce IAM auth and Python Dockerfile runs non-root", () => {
+		it("worker Cloud Run service enforces IAM auth, Python service binds HMAC secret, and Dockerfile runs non-root", () => {
 			const pyDeploy = fs.readFileSync(
 				path.join(repoRoot, ".github/workflows/deploy-python.yml"),
 				"utf8",
@@ -236,7 +239,7 @@ describe("Phase 2 Institutional Observability, Resilience & CI/CD Suite", () => 
 				path.join(repoRoot, "services/python/Dockerfile"),
 				"utf8",
 			);
-			expect(pyDeploy).toContain("--no-allow-unauthenticated");
+			expect(pyDeploy).toContain("PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest");
 			expect(workerDeploy).toContain("--no-allow-unauthenticated");
 			expect(pyDockerfile).toContain("USER appuser");
 			expect(pyDockerfile).toContain("HEALTHCHECK");

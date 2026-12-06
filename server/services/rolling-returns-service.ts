@@ -15,10 +15,11 @@ import { sql } from "drizzle-orm";
 import { fundPerformanceCache } from "@shared/schema";
 import { eq, isNotNull } from "drizzle-orm";
 import { logger } from "../logger";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD } from "../config/market-assumptions";
 
 const ENGINE_VERSION = "FASP-AI-v3.0";
 const MFAPI_BASE     = "https://api.mfapi.in/mf";
-const RFR_ANNUAL     = 0.065; // 6.5% RBI repo rate (risk-free rate)
+const RFR_ANNUAL     = DEFAULT_INDIA_10Y_GSEC_YIELD; // Canonical SSOT India 10Y G-Sec yield
 
 // C1: FIX — benchmark values are now loaded dynamically from DB at runtime.
 // The hardcoded constants below are FALLBACK ONLY (used if DB lookup fails).

@@ -1221,6 +1221,15 @@ export class StockStrategy extends BaseStrategy {
 			/* non-fatal — defaults to empty map */
 		}
 
+		// ── Cross-Engine Synergy: Bharat AlphaBaskets cohort, rotation ledger & Model Portfolio alpha-drag ──
+		let crossEngineSignals: import("../portfolio-alpha-basket-synergy-service").CrossEngineEquitySignalMap | null = null;
+		try {
+			const { portfolioAlphaBasketSynergyService } = await import("../portfolio-alpha-basket-synergy-service");
+			crossEngineSignals = await portfolioAlphaBasketSynergyService.getCrossEngineEquitySignalMap();
+		} catch {
+			/* non-fatal — POTD proceeds without cross-engine overlays */
+		}
+
 		// Initial pass: fast quantitative scoring without external AI boost (runs in <5ms)
 		const scoringTasks = eligibleStocks.map((stock) => async () => {
 			const symUpper = stock.symbol ? stock.symbol.toUpperCase() : "";
@@ -1230,13 +1239,14 @@ export class StockStrategy extends BaseStrategy {
 				? enrichedSnapshots.get(symUpper) || null
 				: null;
 			const isEarlyBreakout = this.detectEarlyBreakout(stock, enriched, rsiVal);
+			const alphaBasketBonus = symUpper ? (crossEngineSignals?.activeBySymbol.get(symUpper)?.scoreBonus ?? 0) : 0;
 			return {
 				stock,
 				enriched,
 				rsiOverride: rsiVal,
 				thematicInfo,
 				isEarlyBreakout,
-				score: await this.score(
+				score: alphaBasketBonus + await this.score(
 					stock,
 					enriched,
 					context,
@@ -1434,6 +1444,42 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
+			// Gate 9: Cross-Engine Anti-Churn Veto (Bharat AlphaBaskets rotation ledger + Model Portfolio alpha-drag)
+			// POTD must never pitch a fresh BUY on a stock another engine just rotated OUT, or one that is a
+			// persistent severe alpha drag (<= -8%) across Model Portfolios.
+			const candSymUpper = (topStock.symbol ?? "").toUpperCase();
+			const rotatedOut = crossEngineSignals?.removedBySymbol.get(candSymUpper);
+			if (rotatedOut) {
+				logger.warn(
+					`[StockStrategy] 🛡️ Gate 9 Anti-Churn VETO: ${topStock.symbol} rotated OUT of Bharat AlphaBaskets (${rotatedOut.strategies.join(", ")}, ${rotatedOut.cohortMonth}). Trying next candidate.`,
+				);
+				continue;
+			}
+			const alphaDrag = crossEngineSignals?.alphaDragBySymbol.get(candSymUpper);
+			if (alphaDrag && alphaDrag.worstAlphaPct <= -8) {
+				logger.warn(
+					`[StockStrategy] 🛡️ Gate 9 Alpha-Drag VETO: ${topStock.symbol} is a severe alpha drag (${alphaDrag.worstAlphaPct.toFixed(1)}%) in ${alphaDrag.portfolioIds.length} Model Portfolio(s). Trying next candidate.`,
+				);
+				continue;
+			}
+
+			// Fundamental overlay: 5-Pillar Financial Health + 6-Model Fair Value (BFSI-aware)
+			let healthOverlay: { overallScore1To5: number; healthLabel: string; compositeFairValue: number | null; fairValueUpsidePct: number | null; valuationLabel: string } | null = null;
+			try {
+				const { financialHealthService } = await import("../financial-health-service");
+				const summaries = await financialHealthService.getBatchHealthSummaries([candSymUpper], "potd-stock-strategy");
+				healthOverlay = summaries[candSymUpper] ?? null;
+			} catch {
+				/* non-fatal — missing fundamentals = no overlay */
+			}
+			if (healthOverlay && healthOverlay.overallScore1To5 < 2.0) {
+				logger.warn(
+					`[StockStrategy] 🛡️ Gate 9 Financial-Health VETO: ${topStock.symbol} scores ${healthOverlay.overallScore1To5.toFixed(2)}/5 (${healthOverlay.healthLabel}). Trying next candidate.`,
+				);
+				continue;
+			}
+			const alphaBasketActive = crossEngineSignals?.activeBySymbol.get(candSymUpper) ?? null;
+
 			const sectorLabel = broadSector.label;
 			let rationale = await context.service.generateRationale({
 				category: "listed_stocks",
@@ -1456,6 +1502,13 @@ export class StockStrategy extends BaseStrategy {
 
 			if (topIsEarlyBreakout) {
 				rationale += ` • Technical Setup: Stage-2 Early Breakout near 52-week high with momentum acceleration`;
+			}
+
+			if (alphaBasketActive) {
+				rationale += ` • Cross-Engine Confirmation: ${alphaBasketActive.badgeText}`;
+			}
+			if (healthOverlay) {
+				rationale += ` • Financial Health ${healthOverlay.overallScore1To5.toFixed(1)}/5 (${healthOverlay.healthLabel})${healthOverlay.fairValueUpsidePct != null ? `; Multi-Model Fair Value upside ${healthOverlay.fairValueUpsidePct >= 0 ? "+" : ""}${healthOverlay.fairValueUpsidePct.toFixed(1)}% (${healthOverlay.valuationLabel})` : ""}`;
 			}
 
 			// Cross-Engine Synergy: Marquee Brokerage Quoting Reference
@@ -1547,6 +1600,12 @@ export class StockStrategy extends BaseStrategy {
 					suggestedAllocation,
 					thematicBadges: topThematicInfo?.themeBadges ?? [],
 					thematicHighlight: topThematicInfo?.highlightText ?? null,
+					financialHealthScore: healthOverlay?.overallScore1To5 ?? null,
+					healthLabel: healthOverlay?.healthLabel ?? null,
+					fairValue: healthOverlay?.compositeFairValue ?? null,
+					fairValueUpsidePct: healthOverlay?.fairValueUpsidePct ?? null,
+					valuationLabel: healthOverlay?.valuationLabel ?? null,
+					alphaBasketStrategies: alphaBasketActive?.strategyNames ?? [],
 					isEarlyBreakout: topIsEarlyBreakout ?? false,
 					breakoutSetup: topIsEarlyBreakout ? "Stage-2 Consolidation Breakout" : undefined,
 					rawQuantScore,

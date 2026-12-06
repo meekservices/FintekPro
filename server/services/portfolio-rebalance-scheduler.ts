@@ -168,10 +168,11 @@ async function scoreMomentum(symbol: string, sector: string | null): Promise<num
   try {
     const res = await db.execute(sql`
       WITH sector_peers AS (
-        SELECT symbol, return_1y,
-          PERCENT_RANK() OVER (ORDER BY return_1y) AS momentum_pct
-        FROM screener_derived_metrics
-        WHERE sector = ${sector} AND return_1y IS NOT NULL
+        SELECT sdm.symbol, sdm.return_1y,
+          PERCENT_RANK() OVER (ORDER BY sdm.return_1y) AS momentum_pct
+        FROM screener_derived_metrics sdm
+        INNER JOIN screener_stocks ss ON ss.symbol = sdm.symbol
+        WHERE ss.sector = ${sector} AND sdm.return_1y IS NOT NULL
       )
       SELECT momentum_pct FROM sector_peers WHERE symbol = ${symbol.toUpperCase()} LIMIT 1
     `).catch(() => ({ rows: [] }));

@@ -2260,6 +2260,10 @@ export interface DailyMarketBriefSnapshot {
 	fixedIncome: {
 		gsec10YYield: number;
 		gsec5YYield: number;
+		/** India 2Y G-Sec yield (%) — dynamic sovereign_yield_curve SSOT */
+		gsec2YYield?: number;
+		/** 10Y minus 2Y spread in bps */
+		spread10Y2YBps?: number;
 		trepsWar: number;
 		realYield10Y: number;
 		us10YTreasury: number;
@@ -2486,8 +2490,17 @@ export async function syncMacroAndMarketBriefPrices(
 	const indiaGdp = 6.70; // CSO / NSO Real GDP Annual Growth %
 
 	// 3. Resolve Sovereign Debt & Yields
-	const gsec10Y = fbilData?.gsec10YYield ?? ccilData?.sovereignYields?.[0]?.yieldPercent ?? 6.79;
-	const gsec5Y = fbilData?.gsec5YYield ?? ccilData?.sovereignYields?.[1]?.yieldPercent ?? 6.64;
+	let sovereignCurve: import("../sovereign-yield-curve-service").SovereignYieldCurveSnapshot | null = null;
+	try {
+		const { sovereignYieldCurveService } = await import("../sovereign-yield-curve-service");
+		sovereignCurve = await sovereignYieldCurveService.getLatestCurve({ persist: false });
+	} catch (curveErr: any) {
+		logger.debug(`[GoldenPricing] Sovereign curve SSOT notice: ${curveErr?.message}`);
+	}
+	const gsec10Y = fbilData?.gsec10YYield ?? ccilData?.sovereignYields?.find((y: any) => y.tenor === "10Y")?.yieldPercent ?? sovereignCurve?.yield10y ?? 6.79;
+	const gsec5Y = fbilData?.gsec5YYield ?? ccilData?.sovereignYields?.find((y: any) => y.tenor === "5Y")?.yieldPercent ?? sovereignCurve?.yield5y ?? 6.64;
+	const gsec2Y = ccilData?.sovereignYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? sovereignCurve?.yield2y ?? Number((gsec10Y - 0.28).toFixed(2));
+	const spread10Y2YBps = Math.round((gsec10Y - gsec2Y) * 100);
 	const trepsWar = fbilData?.trepsOvernightWAR ?? ccilData?.treps?.weightedAverageRate ?? 6.42;
 	const fbilMibor = fbilData?.miborOvernight ?? 6.50;
 	const realYield10Y = Math.round((gsec10Y - indiaCpi) * 100) / 100;
@@ -2699,7 +2712,7 @@ export async function syncMacroAndMarketBriefPrices(
 		// Sovereign Yields & Money Market
 		{ isin: "YIELD_IN_10Y", symbol: "IN10Y", assetClass: "bond", price: gsec10Y, changePercent: -0.22, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { securityName: "7.10% GS 2034 (10Y Benchmark)", tenor: "10Y", realYield: realYield10Y } },
 		{ isin: "YIELD_IN_5Y", symbol: "IN05Y", assetClass: "bond", price: gsec5Y, changePercent: -0.15, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { securityName: "7.04% GS 2029 (5Y Benchmark)", tenor: "5Y" } },
-		{ isin: "YIELD_IN_2Y", symbol: "IN02Y", assetClass: "bond", price: ccilData?.sovereignYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? Number((gsec10Y - 0.28).toFixed(2)), source: "CCIL_SOVEREIGN", confidence: 96, currency: "INR", metadata: { securityName: "6.85% GS 2026 (2Y Sovereign)", tenor: "2Y" } },
+		{ isin: "YIELD_IN_2Y", symbol: "IN02Y", assetClass: "bond", price: gsec2Y, source: "CCIL_SOVEREIGN", confidence: 96, currency: "INR", metadata: { securityName: "6.85% GS 2026 (2Y Sovereign)", tenor: "2Y" } },
 		{ isin: "RATE_TREPS_WAR", symbol: "TREPS", assetClass: "rate", price: trepsWar, source: "CCIL_SOVEREIGN", confidence: 98, currency: "INR", metadata: { marketCondition: ccilData?.treps?.marketCondition || "BALANCED", totalVolumeCr: ccilData?.treps?.totalVolumeCr ?? 485200, source: "CCIL TREPS" } },
 		{ isin: "RATE_FBIL_MIBOR", symbol: "MIBOR", assetClass: "rate", price: fbilMibor, source: "FBIL_MIBOR", confidence: 99, currency: "INR", metadata: { tenor: "OVERNIGHT", source: "FBIL Overnight MIBOR" } },
 		{ isin: "RATE_FBIL_MIBOR_14D", symbol: "MIBOR_14D", assetClass: "rate", price: fbilData?.mibor14D ?? Number((fbilMibor + 0.15).toFixed(2)), source: "FBIL_MIBOR", confidence: 96, currency: "INR", metadata: { tenor: "14D" } },
@@ -3053,6 +3066,8 @@ export async function syncMacroAndMarketBriefPrices(
 		fixedIncome: {
 			gsec10YYield: gsec10Y,
 			gsec5YYield: gsec5Y,
+			gsec2YYield: gsec2Y,
+			spread10Y2YBps,
 			trepsWar,
 			realYield10Y,
 			us10YTreasury: us10Y,
@@ -3445,6 +3460,8 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 		fixedIncome: {
 			gsec10YYield: gsec10YVal,
 			gsec5YYield: gsec5YVal,
+			gsec2YYield: gsec2YVal,
+			spread10Y2YBps: Math.round((gsec10YVal - gsec2YVal) * 100),
 			trepsWar: trepsWarVal,
 			realYield10Y: Math.round((gsec10YVal - indiaCpiVal) * 100) / 100,
 			us10YTreasury: us10YVal,

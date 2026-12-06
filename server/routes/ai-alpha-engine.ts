@@ -8,19 +8,32 @@ import { aiMLScoringEngine } from "../services/ai-ml-scoring-engine";
 import { aiXAIEngine } from "../services/ai-xai-engine";
 import { aiFeedbackEngine } from "../services/ai-feedback-engine";
 import { aiModelGovernance } from "../services/ai-model-governance";
-import { db } from "../db";
 import {
-	aiModelRegistry,
-	aiRegimeHistory,
-	aiFeatureSnapshots,
-	aiPriceHistory,
-	dailyPicks,
-	aiPredictionLogs,
-} from "@shared/schema";
-import { eq, desc, sql, and } from "drizzle-orm";
+	aiAlphaGovernanceService,
+	AI_ALPHA_GOVERNANCE_VERSION,
+} from "../services/ai-alpha-governance-service";
+import { SEBI_AI_DISCLAIMER } from "../utils/fasp-ai-response";
+import { logger } from "../logger";
 import { requireAuth, requireAdmin } from "../middleware/auth";
 
 const router = Router();
+
+function buildMeta(extra: Record<string, unknown> = {}) {
+	return {
+		timestamp: new Date().toISOString(),
+		version: AI_ALPHA_GOVERNANCE_VERSION,
+		disclaimer: SEBI_AI_DISCLAIMER,
+		...extra,
+	};
+}
+
+function buildErrorPayload(errorCode: string, message: string, retryable = true) {
+	return {
+		success: false,
+		error: { error_code: errorCode, message, retryable },
+		meta: buildMeta(),
+	};
+}
 
 router.get("/backtest", requireAuth, async (req, res) => {
 	try {
@@ -40,15 +53,18 @@ router.get("/backtest", requireAuth, async (req, res) => {
 		};
 
 		const result = await aiBacktestingEngine.runBacktest(config);
-		res.json({ success: true, result });
+		res.json({ success: true, data: result, result, meta: buildMeta() });
 	} catch (error: any) {
-		console.error("[AI Alpha] Error running backtest:", error);
+		logger.error("[AI Alpha] Error running backtest", {
+			event: "AI_ALPHA_BACKTEST_ERROR",
+			user_id: (req as any).user?.id ?? "anonymous",
+			latency_ms: 0,
+			status: "error",
+			error: error?.message,
+		});
 		res
 			.status(500)
-			.json({
-				success: false,
-				error: error.message || "Failed to run backtest",
-			});
+			.json(buildErrorPayload("BACKTEST_ERROR", error?.message || "Failed to run backtest"));
 	}
 });
 
@@ -229,40 +245,28 @@ router.get("/models", requireAdmin, async (req, res) => {
 	try {
 		const activeOnly = req.query.activeOnly === "true";
 		const type = req.query.type as string | undefined;
+		const page = Number.parseInt(req.query.page as string) || 1;
+		const limit = Number.parseInt(req.query.limit as string) || 50;
+		const userId = String((req as any).user?.id ?? "admin");
 
-		const conditions: any[] = [];
-		if (activeOnly) {
-			conditions.push(eq(aiModelRegistry.isActive, true));
-		}
-		if (type) {
-			conditions.push(eq(aiModelRegistry.modelType, type));
-		}
+		const listing = await aiAlphaGovernanceService.listModels(
+			{ activeOnly, type, page, limit },
+			userId,
+		);
 
-		const query = db
-			.select()
-			.from(aiModelRegistry)
-			.orderBy(desc(aiModelRegistry.createdAt));
-
-		let models;
-		if (conditions.length > 0) {
-			models = await db
-				.select()
-				.from(aiModelRegistry)
-				.where(and(...conditions))
-				.orderBy(desc(aiModelRegistry.createdAt));
-		} else {
-			models = await query;
-		}
-
-		res.json({ success: true, models });
+		res.json({
+			success: true,
+			data: listing.models,
+			models: listing.models,
+			page: listing.page,
+			limit: listing.limit,
+			total: listing.total,
+			meta: buildMeta({ page: listing.page, limit: listing.limit, total: listing.total }),
+		});
 	} catch (error: any) {
-		console.error("[AI Alpha] Error listing models:", error);
 		res
 			.status(500)
-			.json({
-				success: false,
-				error: error.message || "Failed to list models",
-			});
+			.json(buildErrorPayload("MODEL_LIST_ERROR", error?.message || "Failed to list models"));
 	}
 });
 
@@ -272,107 +276,53 @@ router.post("/models/:id/activate", requireAdmin, async (req, res) => {
 		if (Number.isNaN(modelId)) {
 			return res
 				.status(400)
-				.json({ success: false, error: "Invalid model ID" });
+				.json(buildErrorPayload("INVALID_MODEL_ID", "Invalid model ID", false));
 		}
 
-		const [model] = await db
-			.select()
-			.from(aiModelRegistry)
-			.where(eq(aiModelRegistry.id, modelId));
-		if (!model) {
-			return res.status(404).json({ success: false, error: "Model not found" });
+		const userId = String((req as any).user?.id ?? "admin");
+		const idempotencyKey =
+			(req.headers["idempotency-key"] as string | undefined) ||
+			(req.body?.idempotencyKey as string | undefined);
+
+		const updated = await aiAlphaGovernanceService.activateModel(
+			modelId,
+			userId,
+			idempotencyKey,
+		);
+		if (!updated) {
+			return res
+				.status(404)
+				.json(buildErrorPayload("MODEL_NOT_FOUND", "Model not found", false));
 		}
-
-		await db
-			.update(aiModelRegistry)
-			.set({ isActive: false })
-			.where(
-				and(
-					eq(aiModelRegistry.modelName, model.modelName),
-					eq(aiModelRegistry.assetClass as any, model.assetClass),
-				),
-			);
-
-		const [updated] = await db
-			.update(aiModelRegistry)
-			.set({ isActive: true })
-			.where(eq(aiModelRegistry.id, modelId))
-			.returning();
-
-		res.json({ success: true, model: updated });
-	} catch (error: any) {
-		console.error("[AI Alpha] Error activating model:", error);
-		res
-			.status(500)
-			.json({
-				success: false,
-				error: error.message || "Failed to activate model",
-			});
-	}
-});
-
-router.get("/status", async (_req, res) => {
-	try {
-		const [regimeRow] = await db
-			.select()
-			.from(aiRegimeHistory)
-			.orderBy(desc(aiRegimeHistory.regimeDate))
-			.limit(1);
-
-		const currentRegime = regimeRow
-			? {
-					label: regimeRow.regimeLabel,
-					confidence: regimeRow.confidence,
-					date: regimeRow.regimeDate,
-				}
-			: { label: "not detected", confidence: null, date: null };
-
-		const [livePicksCount] = await db
-			.select({ count: sql<number>`COUNT(*)` })
-			.from(sql`daily_picks`)
-			.where(sql`status = 'live'`);
-
-		const [snapshotsCount] = await db
-			.select({ count: sql<number>`COUNT(*)` })
-			.from(aiFeatureSnapshots);
-
-		const latestModels = await db
-			.select()
-			.from(aiModelRegistry)
-			.where(eq(aiModelRegistry.isActive, true))
-			.orderBy(desc(aiModelRegistry.createdAt))
-			.limit(5);
-
-		const [priceHistoryCount] = await db
-			.select({ count: sql<number>`COUNT(*)` })
-			.from(aiPriceHistory);
 
 		res.json({
 			success: true,
-			status: {
-				currentRegime,
-				livePicksCount: Number(livePicksCount?.count || 0),
-				featureSnapshotsCount: Number(snapshotsCount?.count || 0),
-				activeModels: latestModels.map((m) => ({
-					id: m.id,
-					name: m.modelName,
-					type: m.modelType,
-					version: (m as any).version,
-					assetClass: m.assetClass,
-				})),
-				priceHistoryRecords: Number(priceHistoryCount?.count || 0),
-				engineStatus: "operational",
-				timestamp: new Date().toISOString(),
-			},
+			data: updated,
+			model: updated,
+			meta: buildMeta(),
 		});
 	} catch (error: any) {
-		console.error("[AI Alpha] Error fetching status:", error);
 		res
 			.status(500)
-			.json({
-				success: false,
-				error: error.message || "Failed to fetch AI engine status",
-			});
+			.json(buildErrorPayload("MODEL_ACTIVATE_ERROR", error?.message || "Failed to activate model"));
+	}
+});
+
+router.get("/status", async (req, res) => {
+	try {
+		const userId = String((req as any).user?.id ?? "system");
+		const statusSummary = await aiAlphaGovernanceService.getEngineStatus(userId);
+
+		res.json({
+			success: true,
+			data: statusSummary,
+			status: statusSummary,
+			meta: buildMeta(),
+		});
+	} catch (error: any) {
+		res
+			.status(500)
+			.json(buildErrorPayload("STATUS_FETCH_ERROR", error?.message || "Failed to fetch AI engine status"));
 	}
 });
 

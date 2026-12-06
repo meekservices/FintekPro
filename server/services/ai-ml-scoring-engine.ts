@@ -1,16 +1,14 @@
-// @ts-nocheck
-// NOTE: @ts-nocheck maintained for compatibility — targeted type fixes tracked in CC-1 backlog
 import { logger } from "../logger";
 import { db } from "../db";
 import {
 	dailyPicks,
-	aiFeatureSnapshots,
-	aiPriceHistory,
 	aiModelRegistry,
 	aiPredictionLogs,
+	screenerFinancials,
+	screenerDerivedMetrics,
+	stockFinancialHealthScores,
 } from "@shared/schema";
-import { eq, and, gte, lte, desc, sql, or, ne } from "drizzle-orm";
-import { aiAnalyticsEngine } from "./ai-analytics-engine";
+import { eq, and, desc, sql, or } from "drizzle-orm";
 import * as ss from "simple-statistics";
 
 /**
@@ -109,15 +107,74 @@ export interface TrainingConfig {
 
 export type AssetClass = string;
 
-const FEATURE_KEYS = [
+/**
+ * 54-Feature Institutional Quant & Fundamental Feature Vector (FASP-AI v3.0).
+ * Spans Valuation, Profitability, Cash-Flow Solvency, Multi-Horizon Growth,
+ * Price/Relative Momentum, Risk-Adjusted Ratios, Microstructure & Health Pillars.
+ */
+export const FEATURE_KEYS = [
+	// Valuation (10)
 	"pe",
-	"returns1y",
-	"returns3y",
-	"volatility",
-	"sharpeRatio",
+	"forwardPe",
+	"pegRatio",
+	"pbRatio",
+	"evToEbitda",
+	"priceToSales",
+	"dividendYield",
+	"dividendPayout",
+	"fairValueUpsidePct",
 	"yield",
+	// Profitability & Quality (8)
+	"roe",
+	"roce",
+	"roa",
+	"operatingMargin",
+	"netProfitMargin",
+	"grossMargin",
+	"piotroskiScore",
+	"qualityScore",
+	// Solvency & Cash Flow (7)
+	"debtToEquity",
+	"currentRatio",
+	"quickRatio",
+	"interestCoverage",
+	"freeCashFlowPerShare",
+	"ocfToNetIncome",
+	"fcfYieldPct",
+	// Multi-Horizon Growth (6)
+	"revenueGrowth",
+	"earningsGrowth",
+	"revenueGrowth3Y",
+	"earningsGrowth3Y",
+	"growthScore",
+	"eps",
+	// Price & Benchmark-Relative Momentum (11)
+	"return1W",
+	"return1M",
+	"return3M",
+	"return6M",
+	"returns1y",
+	"return2Y",
+	"returns3y",
+	"return5Y",
+	"returnYTD",
+	"returnVsNifty1Y",
+	"returnVsSector1Y",
+	// Risk, Volatility & Technical Microstructure (7)
+	"volatility",
+	"beta",
+	"sharpeRatio",
+	"sortinoRatio1Y",
+	"maxDrawdown1Y",
+	"rsi",
+	"vcpScore",
+	// Composite & 5-Pillar Financial Health (5)
+	"financialHealthScore",
+	"relativeValueHealth",
+	"cashFlowHealth",
+	"profitabilityHealth",
 	"confidenceScore",
-];
+] as const;
 
 const ASSET_CLASSES: AssetClass[] = [
 	"listed_stocks",
@@ -167,7 +224,7 @@ class AIMLScoringEngine {
 				: null;
 			if (returnPct === null || Number.isNaN(returnPct)) continue;
 
-			const keyMetrics = (pick.keyMetrics as Record<string, any>) || {};
+			const keyMetrics = (pick.keyMetrics as Record<string, unknown>) || {};
 			const features: Record<string, number> = {};
 			let hasFeatures = false;
 
@@ -208,8 +265,8 @@ class AIMLScoringEngine {
 				assetClass: pick.category,
 				features,
 				target: returnPct / 100,
-				regime: keyMetrics.regime || undefined,
-				date: pick.recoDate,
+				regime: typeof keyMetrics.regime === "string" ? keyMetrics.regime : undefined,
+				date: String(pick.recoDate),
 			});
 		}
 
@@ -348,11 +405,11 @@ class AIMLScoringEngine {
 		const cvMetrics = this.crossValidate(examples, config);
 
 		const modelName = `scoring_${assetClass}`;
-		// BUG-ML-1 FIX: deterministic version — same inputs always produce the same version string.
-		// FASP-AI v1.0: "Same input → same output ALWAYS (no hidden randomness)."
+		// BUG-ML-1 FIX: deterministic compact version (<= 64 chars) — same inputs always produce same version string.
 		const earliestDate = examples[examples.length - 1]?.date || "unknown";
 		const latestDate   = examples[0]?.date || "unknown";
-		const modelVersion = `${assetClass}_n${n}_${earliestDate}_to_${latestDate}_s${maxStumps}`;
+		const windowHash   = seedHash(`${assetClass}:${n}:${earliestDate}:${latestDate}:${maxStumps}`).toString(36);
+		const modelVersion = `${assetClass.slice(0, 18)}_n${n}_s${maxStumps}_${windowHash}`;
 
 		const model: ScoringModel = {
 			name: modelName,
@@ -389,8 +446,14 @@ class AIMLScoringEngine {
 				)
 				.limit(1);
 
+			const perfRecord = currentActive[0]?.performanceMetrics as
+				| Record<string, unknown>
+				| null
+				| undefined;
 			const currentDA: number =
-				(currentActive[0]?.performanceMetrics as any)?.directionalAccuracy ?? 0;
+				typeof perfRecord?.directionalAccuracy === "number"
+					? perfRecord.directionalAccuracy
+					: 0;
 			const QUALITY_GATE_TOLERANCE = 0.02; // allow up to 2% DA regression
 
 			if (currentDA > 0 && directionalAccuracy < currentDA - QUALITY_GATE_TOLERANCE) {
@@ -417,7 +480,7 @@ class AIMLScoringEngine {
 					modelVersion,
 					assetClass,
 					modelType: "scoring",
-					parameters: model as any,
+					parameters: model as unknown as Record<string, unknown>,
 					performanceMetrics: {
 						rmse,
 						mae,
@@ -428,8 +491,8 @@ class AIMLScoringEngine {
 					},
 					isActive: true,
 					activatedAt: new Date(),
-					trainedOnWindow: `${earliestDate} to ${latestDate}`,
-					notes: `Trained with ${maxStumps} stumps, lr=${learningRate}, ${n} samples`,
+					trainedOnWindow: `${earliestDate} to ${latestDate}`.slice(0, 50),
+					notes: `Trained with ${maxStumps} stumps, lr=${learningRate}, ${n} samples, ${featureNames.length} features`,
 					createdBy: "system",
 				});
 
@@ -451,7 +514,7 @@ class AIMLScoringEngine {
 			telemetryBus.report({
 				engineId: "ai-ml-scoring-engine",
 				engineName: "AI ML Scoring Engine",
-				category: "AI & ML",
+				category: "AI Orchestration",
 				reportedAt: new Date().toISOString(),
 				latencyMs: Date.now() - t0,
 				qualityScore: Math.min(100, Math.max(25, Math.round(directionalAccuracy * 100))),
@@ -622,9 +685,96 @@ class AIMLScoringEngine {
 			modelVersion: model.version,
 			modelName: model.name,
 			regime,
-			engine_version: "ai-ml-scoring-v1.1",
+			engine_version: "ai-ml-scoring-v2.0-54feat",
 			calculation_timestamp: new Date().toISOString(),
 		};
+	}
+
+	/**
+	 * Assembles a 50+ feature vector from screenerFinancials, screenerDerivedMetrics,
+	 * and stockFinancialHealthScores for cross-sectional equity ranking.
+	 *
+	 * Purpose: Hydrate full institutional feature vector for NSE/BSE equities.
+	 * Inputs: symbol (ticker string).
+	 * Outputs: Deterministic numeric feature map (omits missing fields rather than guessing).
+	 * Edge cases: Returns empty object if ticker has no fundamental/derived rows.
+	 */
+	async buildEquityFeatureVector(symbol: string): Promise<Record<string, number>> {
+		const clean = symbol.trim().toUpperCase();
+		const [[fin], [derived], [health]] = await Promise.all([
+			db.select().from(screenerFinancials).where(eq(screenerFinancials.symbol, clean)).limit(1),
+			db.select().from(screenerDerivedMetrics).where(eq(screenerDerivedMetrics.symbol, clean)).limit(1),
+			db.select().from(stockFinancialHealthScores).where(eq(stockFinancialHealthScores.symbol, clean)).limit(1).catch(() => [undefined]),
+		]);
+
+		const out: Record<string, number> = {};
+		const put = (k: string, raw: unknown) => {
+			if (raw === null || raw === undefined || raw === "") return;
+			const v = typeof raw === "number" ? raw : Number.parseFloat(String(raw));
+			if (Number.isFinite(v)) out[k] = v;
+		};
+
+		if (fin) {
+			put("pe", fin.peRatio);
+			put("forwardPe", fin.forwardPe);
+			put("pegRatio", fin.pegRatio);
+			put("pbRatio", fin.pbRatio);
+			put("evToEbitda", fin.evToEbitda);
+			put("priceToSales", fin.priceToSales);
+			put("dividendYield", fin.dividendYield);
+			put("dividendPayout", fin.dividendPayout);
+			put("roe", fin.roe);
+			put("roce", fin.roce);
+			put("roa", fin.roa);
+			put("operatingMargin", fin.operatingMargin);
+			put("netProfitMargin", fin.netProfitMargin);
+			put("grossMargin", fin.grossMargin);
+			put("debtToEquity", fin.debtToEquity);
+			put("currentRatio", fin.currentRatio);
+			put("quickRatio", fin.quickRatio);
+			put("interestCoverage", fin.interestCoverage);
+			put("freeCashFlowPerShare", fin.freeCashFlowPerShare);
+			put("revenueGrowth", fin.revenueGrowth);
+			put("earningsGrowth", fin.earningsGrowth);
+			put("eps", fin.eps);
+			const ocf = fin.operatingCashFlow ? Number.parseFloat(String(fin.operatingCashFlow)) : NaN;
+			const pat = fin.netIncome ? Number.parseFloat(String(fin.netIncome)) : NaN;
+			if (Number.isFinite(ocf) && Number.isFinite(pat) && pat > 0) {
+				out.ocfToNetIncome = Number((ocf / pat).toFixed(4));
+			}
+		}
+
+		if (derived) {
+			put("qualityScore", derived.qualityScore);
+			put("growthScore", derived.growthScore);
+			put("revenueGrowth3Y", derived.revenueGrowth3Y);
+			put("earningsGrowth3Y", derived.earningsGrowth3Y);
+			put("return1W", derived.return1W);
+			put("return1M", derived.return1M);
+			put("return3M", derived.return3M);
+			put("return6M", derived.return6M);
+			put("returns1y", derived.return1Y);
+			put("return2Y", derived.return2Y);
+			put("returns3y", derived.return3Y);
+			put("return5Y", derived.return5Y);
+			put("returnYTD", derived.returnYTD);
+			put("returnVsNifty1Y", derived.returnVsNifty1Y);
+			put("returnVsSector1Y", derived.returnVsSector1Y);
+			put("beta", derived.beta);
+			put("sharpeRatio", derived.sharpeRatio1Y);
+			put("sortinoRatio1Y", derived.sortinoRatio1Y);
+			put("maxDrawdown1Y", derived.maxDrawdown1Y);
+		}
+
+		if (health) {
+			put("financialHealthScore", health.overallScore1To5);
+			put("fairValueUpsidePct", health.fairValueUpsidePct);
+			put("relativeValueHealth", health.relativeValueScore);
+			put("cashFlowHealth", health.cashFlowHealthScore);
+			put("profitabilityHealth", health.profitabilityHealthScore);
+		}
+
+		return out;
 	}
 
 	async trainAllModels(config?: TrainingConfig): Promise<ScoringModel[]> {
@@ -637,15 +787,16 @@ class AIMLScoringEngine {
 					assetClass,
 				});
 				models.push(model);
-			} catch (err: any) {
-				if (err.message?.includes("Insufficient training data")) {
+			} catch (err: unknown) {
+				const errMsg = err instanceof Error ? err.message : String(err);
+				if (errMsg.includes("Insufficient training data")) {
 					logger.info(
-						`[AIMLScoringEngine] Skipping ${assetClass}: ${err.message}`,
+						`[AIMLScoringEngine] Skipping ${assetClass}: ${errMsg}`,
 					);
 				} else {
 					logger.error(
 						`[AIMLScoringEngine] Error training ${assetClass}:`,
-						err instanceof Error ? err : new Error(String(err)),
+						err instanceof Error ? err : new Error(errMsg),
 					);
 				}
 			}
@@ -693,7 +844,10 @@ class AIMLScoringEngine {
 		}
 	}
 
-	async evaluateModel(modelName: string, modelVersion: string): Promise<any> {
+	async evaluateModel(
+		modelName: string,
+		modelVersion: string,
+	): Promise<Record<string, unknown>> {
 		try {
 			const logs = await db
 				.select()

@@ -24,6 +24,8 @@ const DEFAULT_SUB_ENGINES = [
 	{ name: "APSE", role: "Portfolio Simulation", status: "ACTIVE" },
 	{ name: "APRE", role: "Portfolio Rebalancing", status: "ACTIVE" },
 	{ name: "ARSE", role: "Scoring & Learning Feedback", status: "ACTIVE" },
+	{ name: "AlphaBaskets", role: "Monthly Cohort Strategy Selection", status: "ACTIVE" },
+	{ name: "ResearchCopilot", role: "Multi-Tool Research & Chart Vision", status: "ACTIVE" },
 ];
 
 export class FAILOrchestrator {

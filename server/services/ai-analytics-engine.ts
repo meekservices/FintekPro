@@ -1,4 +1,5 @@
 import * as ss from "simple-statistics";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD } from "../config/market-assumptions";
 
 export interface TransactionCostConfig {
 	brokerageRate?: number;
@@ -23,7 +24,7 @@ export interface TransactionCosts {
 }
 
 export class AIAnalyticsEngine {
-	computeSharpeRatio(returns: number[], riskFreeRate: number = 0.065): number {
+	computeSharpeRatio(returns: number[], riskFreeRate: number = DEFAULT_INDIA_10Y_GSEC_YIELD): number {
 		if (returns.length < 2) return 0;
 		const meanReturn = ss.mean(returns);
 		const stddev = ss.standardDeviation(returns);
@@ -31,7 +32,7 @@ export class AIAnalyticsEngine {
 		return (meanReturn * 252 - riskFreeRate) / (stddev * Math.sqrt(252));
 	}
 
-	computeSortinoRatio(returns: number[], riskFreeRate: number = 0.065): number {
+	computeSortinoRatio(returns: number[], riskFreeRate: number = DEFAULT_INDIA_10Y_GSEC_YIELD): number {
 		if (returns.length < 2) return 0;
 		const meanReturn = ss.mean(returns);
 		const downsideReturns = returns.filter((r) => r < 0);

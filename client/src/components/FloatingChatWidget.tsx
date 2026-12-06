@@ -28,17 +28,36 @@ interface Message {
 export function FloatingChatWidget() {
 	const [isOpen, setIsOpen] = useState(false);
 	const [isMinimized, setIsMinimized] = useState(false);
-	const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+	const [currentSessionId, setCurrentSessionId] = useState<string | null>(() => {
+		if (typeof window !== "undefined") {
+			return window.localStorage.getItem("fintekpro_floating_chat_session_id");
+		}
+		return null;
+	});
 	const [input, setInput] = useState("");
 	const [messages, setMessages] = useState<Message[]>([]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const { user } = useAuth();
 	const { toast } = useToast();
 
-	// Note: We don't fetch session history here to avoid infinite re-render loops
-	// Messages are managed purely through local state:
-	// - Initial messages come from startSessionMutation
-	// - New messages are added optimistically (user) and via mutation response (assistant)
+	// Persist and hydrate session history cleanly when widget opens
+	const { data: persistedHistory } = useQuery<Message[] | { messages?: Message[] }>({
+		queryKey: ["/api/chat/sessions", currentSessionId, "messages"],
+		enabled: Boolean(isOpen && currentSessionId && user),
+		staleTime: 30_000,
+	});
+
+	useEffect(() => {
+		if (!persistedHistory) return;
+		const list = Array.isArray(persistedHistory)
+			? persistedHistory
+			: Array.isArray(persistedHistory.messages)
+				? persistedHistory.messages
+				: null;
+		if (list && list.length > 0 && messages.length === 0) {
+			setMessages(list);
+		}
+	}, [persistedHistory]);
 
 	// Start a new session
 	const startSessionMutation = useMutation({
@@ -50,7 +69,11 @@ export function FloatingChatWidget() {
 			return response;
 		},
 		onSuccess: (data: any) => {
-			setCurrentSessionId(data.id);
+			const sid = data?.id ?? data?.session?.id ?? null;
+			setCurrentSessionId(sid);
+			if (sid && typeof window !== "undefined") {
+				window.localStorage.setItem("fintekpro_floating_chat_session_id", String(sid));
+			}
 			setMessages([]);
 		},
 		onError: () => {

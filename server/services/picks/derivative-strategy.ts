@@ -9,6 +9,7 @@
  */
 
 import { logger } from "../../logger";
+import { getLiveIndia10YGSecYieldSync } from "../../config/market-assumptions";
 import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
@@ -101,7 +102,7 @@ function calculateBlackScholesPrice(
 	dte: number,
 	sigma: number,
 	type: "call" | "put",
-	r = 0.065,
+	r = getLiveIndia10YGSecYieldSync(),
 ): number {
 	const T = Math.max(1, dte) / 365;
 	if (T <= 0) return type === "call" ? Math.max(0, S - K) : Math.max(0, K - S);
@@ -127,7 +128,7 @@ function calculateProbabilityOfProfit(
 	iv: number,
 	isCredit: boolean,
 	strategyName: string,
-	r = 0.065,
+	r = getLiveIndia10YGSecYieldSync(),
 ): number {
 	const T = Math.max(1, dte) / 365;
 	const vol = Math.max(0.05, Math.min(1.0, iv / 100));
@@ -967,7 +968,7 @@ export class DerivativeStrategy extends BaseStrategy {
 				strikePrice,
 				dte,
 				iv / 100,
-				0.065,
+				getLiveIndia10YGSecYieldSync(),
 				tmpl.type === "CE" ? "call" : "put",
 			);
 			allGreeks.push({ delta: g.delta, theta: g.theta, vega: g.vega });

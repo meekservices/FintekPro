@@ -63,8 +63,10 @@ export interface AltmanZResult {
   zone: 'safe' | 'grey' | 'distress';  // >2.99=safe, 1.81-2.99=grey, <1.81=distress
 }
 
-const RISK_FREE_RATE = 0.065; // 6.5% p.a. (RBI repo, June 2026)
-const TRADING_DAYS_PER_YEAR = 252;
+import { DEFAULT_INDIA_10Y_GSEC_YIELD, NSE_TRADING_DAYS_PER_YEAR } from "../../config/market-assumptions";
+
+const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD; // Canonical SSOT India 10Y G-Sec yield
+const TRADING_DAYS_PER_YEAR = NSE_TRADING_DAYS_PER_YEAR;
 
 // ─── Helper: compute period return from close array ──────────────────────────
 

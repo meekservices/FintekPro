@@ -161,6 +161,32 @@ export const ScreenerInQuerySection: React.FC<Props> = ({
     error?: string;
   }>({ valid: true, clauses: [] });
   const [showCheatSheet, setShowCheatSheet] = useState(false);
+  const [nlPrompt, setNlPrompt] = useState("");
+  const [isCompilingNl, setIsCompilingNl] = useState(false);
+
+  const handleCompileNlPrompt = async () => {
+    const clean = nlPrompt.trim();
+    if (!clean) return;
+    setIsCompilingNl(true);
+    try {
+      const res = await fetch("/api/research-copilot/nl-screener", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: clean, limit: 1 }),
+      });
+      const json = await res.json();
+      const dsl = json?.data?.spec?.compiledDsl;
+      if (dsl) {
+        setLocalQuery(dsl);
+        onQueryChange(dsl);
+        onRunQuery(dsl);
+      }
+    } catch {
+      // Non-fatal UI fallback
+    } finally {
+      setIsCompilingNl(false);
+    }
+  };
 
   useEffect(() => {
     setLocalQuery(query);
@@ -304,6 +330,34 @@ export const ScreenerInQuerySection: React.FC<Props> = ({
                 </Button>
               )}
             </div>
+          </div>
+
+          {/* Natural-Language-to-Formula Compiler Bar */}
+          <div className="flex items-center gap-2 rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
+            <input
+              type="text"
+              value={nlPrompt}
+              onChange={(e) => setNlPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleCompileNlPrompt();
+                }
+              }}
+              placeholder='Ask in plain English, e.g. "debt-free midcap IT or defence stocks with ROE > 18% and PE below 28"'
+              className="flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/80"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-6 text-[11px] px-2.5 shrink-0"
+              disabled={!nlPrompt.trim() || isCompilingNl}
+              onClick={handleCompileNlPrompt}
+            >
+              {isCompilingNl ? "Compiling..." : "AI → Formula"}
+            </Button>
           </div>
 
           {/* Textarea for formula query */}

@@ -7810,6 +7810,156 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       CREATE UNIQUE INDEX IF NOT EXISTS uq_quarterly_symbol_end_nature ON stock_quarterly_financials (symbol, quarter_end, statement_nature);
       CREATE INDEX IF NOT EXISTS idx_quarterly_turnaround ON stock_quarterly_financials (is_loss_to_profit_turnaround);
       CREATE INDEX IF NOT EXISTS idx_quarterly_pat_growth ON stock_quarterly_financials (pat_growth_yoy_percent);
+
+      -- ── Widen ai_model_registry & ai_prediction_logs model_version to VARCHAR(64) ──
+      ALTER TABLE ai_model_registry ALTER COLUMN model_version TYPE VARCHAR(64);
+      ALTER TABLE ai_prediction_logs ALTER COLUMN model_version TYPE VARCHAR(64);
+
+      -- ── Ensure Bharat AlphaBaskets & 5-Pillar Financial Health Tables ──
+      CREATE TABLE IF NOT EXISTS alpha_strategy_baskets (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        slug VARCHAR(80) NOT NULL UNIQUE,
+        name VARCHAR(160) NOT NULL,
+        tagline VARCHAR(255) NOT NULL,
+        description TEXT NOT NULL,
+        benchmark_symbol VARCHAR(50) NOT NULL DEFAULT 'NIFTY 50',
+        universe_segment VARCHAR(50) NOT NULL DEFAULT 'NSE_ALL',
+        risk_profile VARCHAR(40) NOT NULL DEFAULT 'moderate',
+        investment_horizon VARCHAR(60) NOT NULL DEFAULT '3-5 years',
+        user_segment VARCHAR(40) NOT NULL DEFAULT 'retail',
+        rebalance_frequency VARCHAR(30) NOT NULL DEFAULT 'monthly',
+        target_holdings_count INTEGER NOT NULL DEFAULT 15,
+        weighting_scheme VARCHAR(30) NOT NULL DEFAULT 'equal_weight',
+        inception_date VARCHAR(20) NOT NULL DEFAULT '2021-01-01',
+        twrr_1y DECIMAL(10, 4),
+        twrr_3y DECIMAL(10, 4),
+        twrr_since_inception DECIMAL(10, 4),
+        benchmark_twrr_since_inception DECIMAL(10, 4),
+        sharpe_ratio DECIMAL(8, 4),
+        max_drawdown_pct DECIMAL(8, 4),
+        win_rate_pct DECIMAL(6, 2),
+        equity_curve JSONB DEFAULT '[]'::jsonb,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        engine_version VARCHAR(50) NOT NULL DEFAULT 'alpha-baskets@1.0.0',
+        calculation_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(20) NOT NULL DEFAULT 'system',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_alpha_strategy_baskets_slug ON alpha_strategy_baskets (slug);
+
+      CREATE TABLE IF NOT EXISTS alpha_strategy_cohorts (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        strategy_slug VARCHAR(80) NOT NULL,
+        cohort_month VARCHAR(7) NOT NULL,
+        rebalance_date VARCHAR(10) NOT NULL,
+        constituents JSONB NOT NULL DEFAULT '[]'::jsonb,
+        added_count INTEGER NOT NULL DEFAULT 0,
+        removed_count INTEGER NOT NULL DEFAULT 0,
+        retained_count INTEGER NOT NULL DEFAULT 0,
+        cohort_return_pct DECIMAL(10, 4),
+        benchmark_return_pct DECIMAL(10, 4),
+        alpha_pct DECIMAL(10, 4),
+        macro_regime VARCHAR(40) DEFAULT 'NORMAL',
+        confidence_score DECIMAL(5, 2) NOT NULL DEFAULT 78.00,
+        model_version VARCHAR(64) NOT NULL DEFAULT 'FASP-AI-v3.0',
+        engine_version VARCHAR(50) NOT NULL DEFAULT 'alpha-baskets@1.0.0',
+        calculation_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        idempotency_key VARCHAR(128) NOT NULL,
+        source VARCHAR(20) NOT NULL DEFAULT 'cron',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_alpha_cohort_slug_month ON alpha_strategy_cohorts (strategy_slug, cohort_month);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_alpha_cohort_idempotency ON alpha_strategy_cohorts (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS alpha_strategy_rotations (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        strategy_slug VARCHAR(80) NOT NULL,
+        cohort_month VARCHAR(7) NOT NULL,
+        symbol VARCHAR(40) NOT NULL,
+        company_name VARCHAR(200) NOT NULL,
+        action VARCHAR(20) NOT NULL,
+        weight_pct DECIMAL(6, 2) NOT NULL DEFAULT 0.00,
+        entry_date VARCHAR(10),
+        entry_price DECIMAL(15, 2),
+        exit_date VARCHAR(10),
+        exit_price DECIMAL(15, 2),
+        realized_or_live_return_pct DECIMAL(10, 4),
+        rationale TEXT NOT NULL,
+        factors_considered JSONB NOT NULL DEFAULT '[]'::jsonb,
+        financial_health_score DECIMAL(4, 2),
+        fair_value_upside_pct DECIMAL(8, 2),
+        confidence_score DECIMAL(5, 2) NOT NULL DEFAULT 75.00,
+        model_version VARCHAR(64) NOT NULL DEFAULT 'FASP-AI-v3.0',
+        idempotency_key VARCHAR(140) NOT NULL,
+        source VARCHAR(20) NOT NULL DEFAULT 'cron',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_alpha_rotation_idempotency ON alpha_strategy_rotations (idempotency_key);
+      CREATE INDEX IF NOT EXISTS idx_alpha_rotation_slug_month ON alpha_strategy_rotations (strategy_slug, cohort_month);
+
+      CREATE TABLE IF NOT EXISTS stock_financial_health_scores (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        symbol VARCHAR(40) NOT NULL UNIQUE,
+        sector VARCHAR(100),
+        overall_score_1_to_5 DECIMAL(4, 2) NOT NULL,
+        overall_percentile DECIMAL(5, 2) NOT NULL,
+        health_label VARCHAR(30) NOT NULL,
+        relative_value_score DECIMAL(5, 2) NOT NULL,
+        price_momentum_score DECIMAL(5, 2) NOT NULL,
+        cash_flow_health_score DECIMAL(5, 2) NOT NULL,
+        profitability_health_score DECIMAL(5, 2) NOT NULL,
+        growth_health_score DECIMAL(5, 2) NOT NULL,
+        composite_fair_value DECIMAL(15, 2),
+        current_price DECIMAL(15, 2),
+        fair_value_upside_pct DECIMAL(8, 2),
+        valuation_label VARCHAR(30),
+        models_used JSONB NOT NULL DEFAULT '[]'::jsonb,
+        explainability JSONB NOT NULL DEFAULT '{}'::jsonb,
+        engine_version VARCHAR(50) NOT NULL DEFAULT 'fin-health-fv@1.0.0',
+        calculation_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(20) NOT NULL DEFAULT 'system',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_fin_health_symbol ON stock_financial_health_scores (symbol);
+
+      CREATE TABLE IF NOT EXISTS sovereign_yield_curve (
+        id SERIAL PRIMARY KEY,
+        curve_date DATE NOT NULL UNIQUE,
+        tbill_91d DECIMAL(8, 4),
+        tbill_182d DECIMAL(8, 4),
+        tbill_364d DECIMAL(8, 4),
+        yield_1y DECIMAL(8, 4),
+        yield_2y DECIMAL(8, 4) NOT NULL,
+        yield_5y DECIMAL(8, 4),
+        yield_10y DECIMAL(8, 4) NOT NULL,
+        yield_30y DECIMAL(8, 4),
+        repo_rate DECIMAL(8, 4),
+        treps_war DECIMAL(8, 4),
+        india_cpi_pct DECIMAL(8, 4),
+        real_yield_10y DECIMAL(8, 4),
+        spread_10y_minus_2y_bps INTEGER,
+        curve_slope VARCHAR(30) DEFAULT 'Normal Upward',
+        benchmark_isin_2y VARCHAR(20) DEFAULT 'IN0020240068',
+        benchmark_security_name_2y VARCHAR(140) DEFAULT '6.85% GS 2028 (2-Year Sovereign)',
+        clean_price_2y DECIMAL(12, 4),
+        benchmark_isin VARCHAR(20) DEFAULT 'IN0020240019',
+        benchmark_security_name VARCHAR(140) DEFAULT '7.10% GS 2034 (10-Year Benchmark)',
+        clean_price_10y DECIMAL(12, 4),
+        is_live BOOLEAN NOT NULL DEFAULT FALSE,
+        data_provider VARCHAR(80) NOT NULL DEFAULT 'CCIL_FBIL_SSOT',
+        confidence_score INTEGER NOT NULL DEFAULT 95,
+        idempotency_key VARCHAR(120) NOT NULL UNIQUE,
+        engine_version VARCHAR(50) NOT NULL DEFAULT 'sovereign-curve@1.0.0',
+        calculation_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(20) NOT NULL DEFAULT 'system',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_sovereign_yield_curve_updated ON sovereign_yield_curve (updated_at);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

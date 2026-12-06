@@ -19,6 +19,7 @@ import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { GoogleGenAI } from "@google/genai";
 import { logger } from "../../logger";
+import { intrinsicValueCalculator } from "../intrinsic-value-calculator";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
 
@@ -276,7 +277,9 @@ export async function upsertAnalystConsensus(
 }
 
 /**
- * Upserts Gemini DCF valuation into screener_dcf_valuations.
+ * Upserts deterministic intrinsic valuation into screener_dcf_valuations.
+ * GCR v1.0 Financial Logic Integrity: "Same input -> same output ALWAYS (no hidden randomness)."
+ * Prefers deterministic IntrinsicValueCalculatorService over LLM-estimated DCF values.
  */
 export async function upsertDcfValuation(
 	symbol: string,
@@ -285,11 +288,41 @@ export async function upsertDcfValuation(
 ): Promise<void> {
 	const today = new Date().toISOString().split("T")[0];
 
+	let deterministicIntrinsic = result.dcfIntrinsicValue;
+	let deterministicUpsidePct = result.dcfUpsidePct;
+
+	try {
+		const iv = await intrinsicValueCalculator.calculateListedStockValue(symbol);
+		const dcfPerShare = iv.valuations.dcf?.intrinsicValuePerShare;
+		const compositeIv = iv.compositeIntrinsicValue;
+		const canonicalValue =
+			dcfPerShare && Number.isFinite(dcfPerShare) && dcfPerShare > 0
+				? dcfPerShare
+				: compositeIv && Number.isFinite(compositeIv) && compositeIv > 0
+					? compositeIv
+					: null;
+
+		if (canonicalValue !== null && currentPrice > 0) {
+			deterministicIntrinsic = canonicalValue;
+			deterministicUpsidePct =
+				((canonicalValue - currentPrice) / currentPrice) * 100;
+		}
+	} catch (err: unknown) {
+		logger.warn("[GeminiScreener] Deterministic IV lookup failed, using bounded formula fallback", {
+			event: "DETERMINISTIC_IV_FALLBACK",
+			user_id: "system",
+			symbol,
+			error: err instanceof Error ? err.message : String(err),
+			latency_ms: 0,
+			status: "degraded",
+		});
+	}
+
 	await db.execute(sql`
 		INSERT INTO screener_dcf_valuations
 			(symbol, date, dcf, stock_price, upside_percent, last_updated)
 		VALUES
-			(${symbol}, ${today}, ${result.dcfIntrinsicValue.toFixed(4)}, ${currentPrice.toFixed(4)}, ${result.dcfUpsidePct.toFixed(2)}, NOW())
+			(${symbol}, ${today}, ${deterministicIntrinsic.toFixed(4)}, ${currentPrice.toFixed(4)}, ${deterministicUpsidePct.toFixed(2)}, NOW())
 		ON CONFLICT (symbol, date) DO UPDATE SET
 			dcf = EXCLUDED.dcf,
 			stock_price = EXCLUDED.stock_price,

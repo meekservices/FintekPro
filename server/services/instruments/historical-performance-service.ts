@@ -11,6 +11,7 @@
  */
 
 import { db } from "../../db";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD } from "../../config/market-assumptions";
 import {
   historicalMarketPrices,
   instrumentPerformanceMetrics,
@@ -58,7 +59,7 @@ export interface PerformanceCalculationResult {
 export class HistoricalPerformanceService {
   private static instance: HistoricalPerformanceService;
   private readonly ENGINE_VERSION = "GCR-1.0";
-  private readonly RISK_FREE_RATE = 0.07; // 7.0% RBI benchmark 10Y G-Sec yield
+  private readonly RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD; // Canonical SSOT India 10Y G-Sec yield
 
   private constructor() {}
 

@@ -51,6 +51,7 @@ import {
 } from "@/components/ui/popover";
 import { formatDistanceToNow } from "date-fns";
 import { IRIS_CONFIG } from "@shared/iris-config";
+import { ResearchCopilotWorkspace } from "@/components/research/ResearchCopilotWorkspace";
 
 interface Message {
 	id: string;
@@ -79,11 +80,17 @@ interface PendingAction {
 
 type SessionType =
 	| "general"
+	| "research_copilot"
 	| "portfolio_analysis"
 	| "tax_advice"
 	| "transaction";
 type AIProvider = "openai" | "gemini";
-type AIModel = "gpt-4o" | "gpt-4o-mini" | "gpt-4.1" | "gemini-2.0-flash-exp";
+type AIModel =
+	| "gpt-4o"
+	| "gpt-4o-mini"
+	| "gpt-4.1"
+	| "gemini-2.5-flash"
+	| "gemini-2.5-pro";
 
 export default function AIChat() {
 	const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -259,7 +266,7 @@ export default function AIChat() {
 		if (provider === "openai") {
 			setModel("gpt-4o");
 		} else if (provider === "gemini") {
-			setModel("gemini-2.0-flash-exp");
+			setModel("gemini-2.5-flash");
 		}
 	}, [provider]);
 
@@ -291,6 +298,7 @@ export default function AIChat() {
 
 	const handleNewSession = (type: SessionType) => {
 		setSessionType(type);
+		if (type === "research_copilot") return;
 		setCurrentSessionId(null);
 		setMessages([]);
 		startSessionMutation.mutate(type);
@@ -472,9 +480,14 @@ export default function AIChat() {
 														<SelectItem value="gpt-4.1">GPT-4.1</SelectItem>
 													</>
 												) : (
-													<SelectItem value="gemini-2.0-flash-exp">
-														Gemini 2.0 Flash
-													</SelectItem>
+													<>
+														<SelectItem value="gemini-2.5-flash">
+															Gemini 2.5 Flash (Fast)
+														</SelectItem>
+														<SelectItem value="gemini-2.5-pro">
+															Gemini 2.5 Pro (Senior Analyst)
+														</SelectItem>
+													</>
 												)}
 											</SelectContent>
 										</Select>
@@ -495,9 +508,12 @@ export default function AIChat() {
 					onValueChange={(v) => handleNewSession(v as SessionType)}
 				>
 					<TabsList
-						className="grid w-full grid-cols-4"
+						className="grid w-full grid-cols-5"
 						data-testid="tabs-session-type"
 					>
+						<TabsTrigger value="research_copilot" data-testid="tab-research-copilot">
+							Research Copilot
+						</TabsTrigger>
 						<TabsTrigger value="general" data-testid="tab-general">
 							General
 						</TabsTrigger>
@@ -514,6 +530,12 @@ export default function AIChat() {
 				</Tabs>
 			</div>
 
+			{sessionType === "research_copilot" ? (
+				<div className="flex-1 min-h-0">
+					<ResearchCopilotWorkspace />
+				</div>
+			) : (
+				<>
 			{/* Messages */}
 			<Card className="flex-1 mb-4 overflow-hidden">
 				<ScrollArea className="h-full p-4" ref={scrollRef as any}>
@@ -641,6 +663,8 @@ export default function AIChat() {
 			<p className="mt-2 text-center text-xs text-muted-foreground px-2">
 				{IRIS_CONFIG.disclaimers.faspAi}
 			</p>
+			</>
+			)}
 
 			{/* Confirmation Dialog */}
 			{confirmAction && (

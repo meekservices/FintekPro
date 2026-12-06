@@ -336,6 +336,52 @@ router.get("/run", async (req: Request, res: Response) => {
 			),
 
 			testEngine(
+				"5-Pillar Financial Health & BFSI Fair Value Engine",
+				"Valuation & Quality",
+				async () => {
+					const { computeFinancialHealthAndFairValue } = await import(
+						"../core/finance/financial-health-and-fair-value"
+					);
+					const bfsiOut = computeFinancialHealthAndFairValue({
+						symbol: "HDFCBANK",
+						sector: "Banking",
+						currentPrice: 1700,
+						peRatio: 16.5,
+						pbRatio: 2.4,
+						roePct: 16.8,
+						roaPct: 1.9,
+						bookValuePerShareRaw: 710,
+						dividendYieldPct: 1.15,
+					});
+					if (!bfsiOut.isBfsiSector || !bfsiOut.fairValue.compositeFairValue) {
+						throw new Error("BFSI Fair Value model failed");
+					}
+					return {
+						score1To5: bfsiOut.overallScore1To5,
+						fairValue: bfsiOut.fairValue.compositeFairValue,
+						models: bfsiOut.fairValue.models.map((m) => m.model),
+					};
+				},
+			),
+
+			testEngine(
+				"NL-to-Screener Deterministic Compiler",
+				"Alpha Generation",
+				async () => {
+					const { compileNaturalLanguageToScreenerSpec } = await import(
+						"../services/screener/nl-screener-compiler"
+					);
+					const spec = compileNaturalLanguageToScreenerSpec(
+						"debt-free midcap IT stocks with ROE > 18% and PE below 28",
+					);
+					if (!spec.compiledDsl.includes("ROE > 18%") || spec.clauses.length < 3) {
+						throw new Error(`Unexpected DSL compilation: ${spec.compiledDsl}`);
+					}
+					return { compiledDsl: spec.compiledDsl, clauseCount: spec.clauses.length };
+				},
+			),
+
+			testEngine(
 				"Goal Planning - SIP Calculation",
 				"Financial Planning",
 				async () => {
@@ -975,6 +1021,17 @@ router.post("/self-heal", async (req: Request, res: Response) => {
 							result = `Pilot audited: slippage ${m.avgSlippageBps} bps, ${m.totalOrdersFilled} orders filled`;
 						} catch (algoErr: any) {
 							result = `Execution manager audit error: ${algoErr?.message}`;
+						}
+						break;
+					}
+					case "alpha-strategy-baskets": {
+						action = "refresh_bharat_alpha_baskets";
+						try {
+							const { alphaStrategyBasketsService } = await import("../services/alpha-strategy-baskets-service");
+							const listed = await alphaStrategyBasketsService.listStrategies({ userId: "self-heal" });
+							result = `Verified ${listed.total} Bharat AlphaBasket strategies`;
+						} catch (abErr: any) {
+							result = `AlphaBaskets self-heal warning: ${abErr?.message}`;
 						}
 						break;
 					}

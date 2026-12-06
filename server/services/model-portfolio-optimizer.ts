@@ -465,21 +465,21 @@ export async function generateOptimizationSuggestions(
         try {
           const rows = await db.execute(sql`
             SELECT
-              sdm.symbol, ss.name, sdm.sector,
+              sdm.symbol, ss.company_name AS name, ss.sector AS sector,
               sdm.return_1y, sdm.return_3y,
-              sdm.sharpe_ratio_1y, sdm.beta, sdm.alpha_vs_nifty,
+              sdm.sharpe_ratio_1y, sdm.beta, sdm.return_vs_nifty_1y AS alpha_vs_nifty,
               ss.isin, ss.market_cap_category
             FROM screener_derived_metrics sdm
-            LEFT JOIN screener_stocks ss ON ss.symbol = sdm.symbol
-            WHERE sdm.sector = ${sector}
-              AND sdm.alpha_vs_nifty > 0
+            INNER JOIN screener_stocks ss ON ss.symbol = sdm.symbol
+            WHERE ss.sector = ${sector}
+              AND sdm.return_vs_nifty_1y > 0
               AND sdm.sharpe_ratio_1y > 0
               AND (sdm.beta IS NULL OR sdm.beta BETWEEN 0.3 AND 2.0)
               AND sdm.return_1y IS NOT NULL
             ORDER BY (
               COALESCE(sdm.return_1y, 0) * 100 * 0.40 +
               LEAST(10, COALESCE(sdm.sharpe_ratio_1y, 0.5) * 10) * 0.25 +
-              LEAST(8, GREATEST(-8, COALESCE(sdm.alpha_vs_nifty, 0) * 100 * 2)) * 0.20 -
+              LEAST(8, GREATEST(-8, COALESCE(sdm.return_vs_nifty_1y, 0) * 100 * 2)) * 0.20 -
               ABS(COALESCE(sdm.beta, 1.0) - 1.0) * 10 * 0.10
             ) DESC
             LIMIT 20
@@ -529,6 +529,52 @@ export async function generateOptimizationSuggestions(
     logger.warn("[Optimizer] Thematic screener synergy map pre-fetch skipped", err as Error);
   }
 
+  // ── Cross-Engine Synergy: Bharat AlphaBaskets cohort + anti-churn rotation ledger ──
+  // Active basket constituents earn a score bonus; stocks REMOVED in the current month's
+  // AlphaBasket rotation are vetoed so Model Portfolios never swap INTO a name another engine just exited.
+  let alphaSignalMap: import("./portfolio-alpha-basket-synergy-service").CrossEngineEquitySignalMap | null = null;
+  try {
+    const { portfolioAlphaBasketSynergyService } = await import("./portfolio-alpha-basket-synergy-service");
+    alphaSignalMap = await portfolioAlphaBasketSynergyService.getCrossEngineEquitySignalMap();
+  } catch (err) {
+    logger.warn("[Optimizer] AlphaBaskets cross-engine signal map skipped", err as Error);
+  }
+
+  // ── Governance gate: UICS quarantine + 5-Pillar Financial Health quality floor ──
+  const MIN_REPLACEMENT_HEALTH_SCORE = 2.75;
+  const governanceCache = new Map<string, { allowed: boolean; reason?: string }>();
+  const passesReplacementGovernance = async (symbol: string): Promise<boolean> => {
+    const key = symbol.toUpperCase();
+    const cached = governanceCache.get(key);
+    if (cached) return cached.allowed;
+    let allowed = true;
+    let reason: string | undefined;
+    try {
+      const { unifiedInstrumentConsensusService } = await import("./unified-instrument-consensus-service");
+      const gate = await unifiedInstrumentConsensusService.isBuyAllowed(key);
+      if (!gate.allowed) {
+        allowed = false;
+        reason = `UICS quarantine: ${gate.reason ?? gate.primaryRating ?? "adverse consensus"}`;
+      }
+    } catch { /* non-fatal: no consensus record => allow */ }
+    if (allowed) {
+      try {
+        const { financialHealthService } = await import("./financial-health-service");
+        const summaries = await financialHealthService.getBatchHealthSummaries([key], "model-portfolio-optimizer");
+        const h = summaries[key];
+        if (h && h.overallScore1To5 < MIN_REPLACEMENT_HEALTH_SCORE) {
+          allowed = false;
+          reason = `5-Pillar Financial Health ${h.overallScore1To5.toFixed(2)}/5 below ${MIN_REPLACEMENT_HEALTH_SCORE} floor`;
+        } else if (h && h.valuationLabel === "SIGNIFICANTLY_OVERVALUED") {
+          allowed = false;
+          reason = "6-Model Fair Value flags significant overvaluation";
+        }
+      } catch { /* non-fatal: missing fundamentals => no penalty */ }
+    }
+    governanceCache.set(key, { allowed, reason });
+    return allowed;
+  };
+
   // Cache MF candidates by category to eliminate redundant DB lookups across portfolios
   const mfCandidatesByCategory = new Map<string, any[]>();
 
@@ -567,6 +613,7 @@ export async function generateOptimizationSuggestions(
             const allSectorCandidates = candidatesBySector.get(sector) ?? [];
             const posAlphaCandidates = allSectorCandidates.filter((r) =>
               String(r.symbol).toUpperCase() !== symbolUpper &&
+              !alphaSignalMap?.removedBySymbol.has(String(r.symbol).toUpperCase()) &&
               r.alpha_vs_nifty != null && Number(r.alpha_vs_nifty) > 0 &&
               Number(r.return_1y) > benchFloor &&
               (cap === null || r.market_cap_category === cap)
@@ -589,6 +636,11 @@ export async function generateOptimizationSuggestions(
                 // Engine Synergy boost: +3.0 for verified institutional screens (Piotroski, Top Deals, Theme Leaders)
                 score += (thematicMatch.scoreBonus > 0 ? 3.0 : -2.0);
               }
+              const alphaBasketMatch = alphaSignalMap?.activeBySymbol.get(symKey);
+              if (alphaBasketMatch) {
+                // Engine Synergy boost: +3.0 (single basket) / +4.5 (multi-basket) for Bharat AlphaBasket conviction
+                score += Math.min(4.5, alphaBasketMatch.scoreBonus * 0.375);
+              }
               return {
                 symbol: r.symbol,
                 name:   r.name ?? r.symbol,
@@ -603,6 +655,13 @@ export async function generateOptimizationSuggestions(
                 improvementVsCurrent: Math.round((r1y - (drag.currentReturn ?? 0)) * 100) / 100,
               };
             });
+
+            // Governance: drop UICS-quarantined / balance-sheet-weak / significantly overvalued replacements
+            const governedAlternatives: HoldingCandidate[] = [];
+            for (const alt of alternatives) {
+              if (await passesReplacementGovernance(alt.symbol)) governedAlternatives.push(alt);
+            }
+            alternatives = governedAlternatives.sort((a, b) => b.compositeScore - a.compositeScore);
 
             // Direct AI Pick Synergy: If screener candidates are fewer than 3, inject top verified AI Daily Picks
             if (alternatives.length < 3) {

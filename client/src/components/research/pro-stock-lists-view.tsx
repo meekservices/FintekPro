@@ -46,6 +46,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Link } from "wouter";
+import { AlphaBasketsPanel } from "./AlphaBasketsPanel";
 import {
   TrendingUp,
   Award,
@@ -185,6 +186,7 @@ const CATEGORY_ICONS: Record<ProListSlug, React.ReactNode> = {
 export function ProStockListsView() {
   const { toast } = useToast();
   const [activeSlug, setActiveSlug] = useState<ProListSlug>("high-potential-upside");
+  const [viewMode, setViewMode] = useState<"pro_lists" | "alpha_baskets">("pro_lists");
   const [marketCapFilter, setMarketCapFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [onlyFresh, setOnlyFresh] = useState<boolean>(true);
@@ -423,6 +425,39 @@ export function ProStockListsView() {
 
   return (
     <div className="space-y-6">
+      {/* ── Workspace Mode Switcher: 12 PRO Screens vs Monthly Bharat AlphaBaskets ── */}
+      <div className="flex items-center justify-between flex-wrap gap-3 rounded-lg border border-border/60 bg-muted/20 p-2">
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={viewMode === "pro_lists" ? "default" : "ghost"}
+            className="text-xs gap-1.5"
+            onClick={() => setViewMode("pro_lists")}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            12 Thematic PRO Screens
+          </Button>
+          <Button
+            size="sm"
+            variant={viewMode === "alpha_baskets" ? "default" : "ghost"}
+            className="text-xs gap-1.5"
+            onClick={() => setViewMode("alpha_baskets")}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+            Bharat AlphaBaskets (Monthly AI)
+          </Button>
+        </div>
+        <span className="text-[11px] text-muted-foreground px-2">
+          {viewMode === "alpha_baskets"
+            ? "6 Monthly-Rebalanced Equal-Weight Strategies · Added/Removed Rationale Ledger · SEBI TWRR"
+            : "12 Real-Time Institutional Stock Screens · Upstox v2 Live Quotes"}
+        </span>
+      </div>
+
+      {viewMode === "alpha_baskets" ? (
+        <AlphaBasketsPanel />
+      ) : (
+        <>
       {/* ── Top Header Banner with Live Upstox Feed Badge ── */}
       <div className="rounded-xl border border-blue-500/20 bg-gradient-to-r from-blue-950/40 via-background to-emerald-950/30 p-5 backdrop-blur-sm relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
@@ -1089,6 +1124,8 @@ export function ProStockListsView() {
           target estimates are subject to market volatility.
         </p>
       </div>
+      </>
+      )}
     </div>
   );
 }

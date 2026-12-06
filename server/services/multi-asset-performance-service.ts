@@ -24,10 +24,11 @@ import {
 import { eq, and, gte, lte, asc, desc, sql } from "drizzle-orm";
 import { CURATED_SMALLCASES } from "./screener-curated-data";
 import { logger } from "../logger";
+import { DEFAULT_INDIA_10Y_GSEC_YIELD, NSE_TRADING_DAYS_PER_YEAR } from "../config/market-assumptions";
 
 const ENGINE_VERSION = "FASP-AI-v3.0";
-const RISK_FREE_RATE = 0.065; // 6.5% RBI repo rate (June 2026)
-const TRADING_DAYS_PER_YEAR = 252;
+const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD; // Canonical SSOT India 10Y G-Sec yield
+const TRADING_DAYS_PER_YEAR = NSE_TRADING_DAYS_PER_YEAR;
 
 export interface InstrumentTarget {
 	symbol: string;
