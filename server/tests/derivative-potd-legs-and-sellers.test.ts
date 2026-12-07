@@ -3,6 +3,12 @@ import {
 	DerivativeStrategy,
 	STRATEGY_CATALOGUE,
 	selectStrategy,
+	evaluateDerivativeGuardrails,
+	analyzeOptionChainMicrostructure,
+	calculateRealizedDailyRange,
+	evaluateMacroCatalystWindow,
+	INSTITUTIONAL_OPTIONS_GUARDRAILS,
+	POTD_DERIVATIVES_ENGINE_VERSION,
 } from "../services/picks/derivative-strategy";
 
 describe("POTD Derivative Engine - Multi-Leg & Option Seller Strategies", () => {
@@ -403,12 +409,23 @@ describe("POTD Derivative Engine - Multi-Leg & Option Seller Strategies", () => 
 			expect(d.getDay()).toBe(4); // Thursday
 		});
 
-		it("allows weekly expiry for benchmark indices (NIFTY / SENSEX)", () => {
-			const niftyExpiry = strategyEngine.getUpcomingExpiry("NIFTY", new Date("2026-11-23T10:00:00.000Z"));
-			// NIFTY expires on Thursday
-			const d = new Date(niftyExpiry);
-			expect(d.getDay()).toBe(4);
-			expect(niftyExpiry).toBe("2026-11-26");
+		it("allows weekly expiry for benchmark indices (NIFTY Tuesday / SENSEX Thursday under SEBI 2026)", () => {
+			// 07 Dec 2026 is a Monday -> NIFTY weekly expiry is Tuesday 08 Dec 2026 (day 2, NIFTY08DEC26)
+			const decNiftyExpiry = strategyEngine.getUpcomingExpiry("NIFTY", new Date("2026-12-07T05:30:00.000Z"));
+			const decDate = new Date(`${decNiftyExpiry}T12:00:00Z`);
+			expect(decDate.getUTCDay()).toBe(2);
+			expect(decNiftyExpiry).toBe("2026-12-08");
+
+			// 24 Nov 2026 (Tuesday) is an NSE holiday (Guru Nanak Jayanti) -> pre-poned to Monday 23 Nov 2026 (day 1)
+			const holidayPreponed = strategyEngine.getUpcomingExpiry("NIFTY", new Date("2026-11-23T04:00:00.000Z"));
+			const hDate = new Date(`${holidayPreponed}T12:00:00Z`);
+			expect([1, 2]).toContain(hDate.getUTCDay());
+
+			// SENSEX weekly expiry is Thursday 26 Nov 2026 (day 4)
+			const sensexExpiry = strategyEngine.getUpcomingExpiry("SENSEX", new Date("2026-11-23T10:00:00.000Z"));
+			const sd = new Date(`${sensexExpiry}T12:00:00Z`);
+			expect(sd.getUTCDay()).toBe(4);
+			expect(sensexExpiry).toBe("2026-11-26");
 		});
 
 		it("enforces minimum order quantity equals lot size and calculates minContractValue", async () => {
@@ -645,6 +662,220 @@ describe("POTD Derivative Engine - Multi-Leg & Option Seller Strategies", () => 
 			expect(Array.isArray(single)).toBe(false);
 			expect((single as any)?.symbol).toBe("NIFTY");
 			expect((single as any)?.instrumentName).toContain("NIFTY");
+		});
+	});
+
+	// ── 10. Institutional Guardrails (DTE, Theta Bleed, ATM Symmetry, PoP, Execution Metadata) ──
+	describe("10. Institutional Options Guardrails (Regression & Governance)", () => {
+		it("blocks 1-DTE off-ATM asymmetric NIFTY Long Straddle (exact 07-Dec-2026 regression)", () => {
+			const longStraddle = STRATEGY_CATALOGUE.find((s) => s.name === "Long Straddle")!;
+			const asymmetricChain = {
+				dataSource: "live",
+				options: {
+					calls: [
+						{ strikePrice: 25700, lastPrice: 158.75, bidPrice: 158.5, askPrice: 159.0, openInterest: 500000, volume: 120000 },
+					],
+					puts: [
+						{ strikePrice: 25700, lastPrice: 75.23, bidPrice: 75.0, askPrice: 75.5, openInterest: 480000, volume: 110000 },
+					],
+				},
+			};
+
+			const payoff = strategyEngine.buildLegsAndPayoff(
+				"NIFTY",
+				longStraddle,
+				25783, // Spot at entry (~83 pts above 25700 strike)
+				25700, // Off-ATM strike
+				50,
+				65,
+				asymmetricChain,
+				1, // 1 DTE
+				18, // Normal IV (not compressed)
+				"2026-12-08",
+			);
+
+			const report = evaluateDerivativeGuardrails({
+				symbol: "NIFTY",
+				strategy: longStraddle,
+				spotPrice: 25783,
+				atmStrike: 25700,
+				strikeInterval: 50,
+				dte: 1,
+				iv: 18,
+				isIndexSymbol: true,
+				payoff,
+				rrRatio: 1.67,
+				timeHorizon: "intraday",
+				hasCatalystBeforeExpiry: false,
+			});
+
+			expect(report.passed).toBe(false);
+			expect(report.failedGuardrails).toContain("LONG_VOL_LOW_DTE_BLOCKED");
+			expect(report.failedGuardrails).toContain("LONG_VOL_ELEVATED_IV_BLOCKED");
+			expect(report.failedGuardrails).toContain("STRADDLE_OFF_ATM_BLOCKED");
+			expect(report.failedGuardrails).toContain("STRADDLE_LEG_ASYMMETRY_BLOCKED");
+			expect(report.engineVersion).toBe(POTD_DERIVATIVES_ENGINE_VERSION);
+		});
+
+		it("routes neutral BUYER calls away from Long Straddle when DTE <= 2 or IV > 16%", () => {
+			// Normal IV (18%) and 1 DTE -> must NOT pick Long Straddle / Long Strangle
+			const nearExpiryBuyer = selectStrategy(25750, 18, [25750], undefined, "NIFTY", "BUYER", {
+				dte: 1,
+				timeHorizon: "intraday",
+			});
+			expect(nearExpiryBuyer.strategyType).toBe("BUYER");
+			expect(["Long Straddle", "Long Strangle"]).not.toContain(nearExpiryBuyer.name);
+			expect(["Bull Call Spread", "Bear Put Spread"]).toContain(nearExpiryBuyer.name);
+
+			// Compressed IV (13%) + 5 DTE -> Long Straddle IS permitted
+			const compressedVolBuyer = selectStrategy(25750, 13, [25750], undefined, "NIFTY", "BUYER", {
+				dte: 5,
+				timeHorizon: "ultra_short_term",
+			});
+			expect(compressedVolBuyer.name).toBe("Long Straddle");
+		});
+
+		it("enforces tight combined stop-loss (-18%) and >= 1.50x R:R on Long Straddle / Long Strangle", () => {
+			const straddle = STRATEGY_CATALOGUE.find((s) => s.name === "Long Straddle")!;
+			const strangle = STRATEGY_CATALOGUE.find((s) => s.name === "Long Strangle")!;
+
+			expect(straddle.slMult).toBeGreaterThanOrEqual(INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_STOP_LOSS_MULT);
+			expect(strangle.slMult).toBeGreaterThanOrEqual(INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_STOP_LOSS_MULT);
+
+			const straddleRR = (straddle.targetMult - 1) / (1 - straddle.slMult);
+			expect(straddleRR).toBeGreaterThanOrEqual(INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_RR_RATIO);
+		});
+
+		it("populates institutional execution & governance metadata (MIS/NRML, time-stop, guardrailChecks, engineVersion)", async () => {
+			const mockContext = {
+				today: "2026-12-07",
+				recentIds: new Set<string>(),
+				service: {
+					generateRationale: async (p: any) => `Institutional thesis for ${p.name}.`,
+				} as any,
+			};
+
+			const intradayPick = await strategyEngine.generateFallbackPick(mockContext, "NIFTY", "intraday", "BUYER");
+			expect(intradayPick).not.toBeNull();
+			const km = intradayPick!.keyMetrics;
+
+			expect(km.productType).toBe("MIS");
+			expect(km.overnightCarryAllowed).toBe(false);
+			expect(km.timeStopIst).toBe("14:30 IST");
+			expect(km.combinedStopLossPct).toBeGreaterThan(0);
+			expect(km.engineVersion).toBe(POTD_DERIVATIVES_ENGINE_VERSION);
+			expect(km.calculationTimestamp).toBeDefined();
+			expect(km.guardrailChecks?.passed).toBe(true);
+			expect(km.advisoryDisclaimer).toContain("FASP-AI");
+			expect(km.executionGuidance).toContain("MIS");
+		});
+
+		it("analyzes live OI walls, Max Pain, PCR, OI pinning, and widens Iron Condor step offset", () => {
+			const liveOiChain = {
+				options: {
+					calls: [
+						{ strikePrice: 25700, openInterest: 150000 },
+						{ strikePrice: 25800, openInterest: 280000 },
+						{ strikePrice: 25900, openInterest: 420000 },
+						{ strikePrice: 26000, openInterest: 650000 }, // Call OI Wall (+5 steps from 25750)
+					],
+					puts: [
+						{ strikePrice: 25500, openInterest: 500000 },
+						{ strikePrice: 25600, openInterest: 620000 }, // Put OI Wall (-3 steps from 25750)
+						{ strikePrice: 25700, openInterest: 450000 },
+						{ strikePrice: 25800, openInterest: 120000 },
+					],
+				},
+			};
+
+			const micro = analyzeOptionChainMicrostructure(liveOiChain, 25750, 50);
+			expect(micro.hasLiveOi).toBe(true);
+			expect(micro.highestCallOiStrike).toBe(26000);
+			expect(micro.highestPutOiStrike).toBe(25600);
+			expect(micro.pcr).toBeGreaterThan(0.5);
+			expect(micro.maxPainStrike).not.toBeNull();
+			expect(micro.recommendedIronCondorStepOffset).toBe(3); // min(5, 3) = 3 steps
+
+			// Tight OI box (25700 Put wall & 25800 Call wall) must trigger pinning
+			const tightPinChain = {
+				options: {
+					calls: [{ strikePrice: 25800, openInterest: 900000 }],
+					puts: [{ strikePrice: 25700, openInterest: 850000 }],
+				},
+			};
+			const pinnedMicro = analyzeOptionChainMicrostructure(tightPinChain, 25750, 50);
+			expect(pinnedMicro.isPinnedBetweenOiWalls).toBe(true);
+		});
+
+		it("detects post-event IV-crush cooldown (post-RBI MPC) and upcoming macro catalysts (US FOMC)", () => {
+			// On 07 Dec 2026 with expiry 08 Dec 2026: RBI MPC (04 Dec) is in cooldown; US FOMC (10 Dec) is AFTER expiry
+			const dec7NearExpiry = evaluateMacroCatalystWindow(new Date("2026-12-07T05:30:00Z"), "2026-12-08");
+			expect(dec7NearExpiry.inPostEventCooldown).toBe(true);
+			expect(dec7NearExpiry.hasCatalystBeforeExpiry).toBe(false);
+			expect(dec7NearExpiry.recentEvents[0]).toContain("RBI MPC");
+
+			// With next-week expiry 15 Dec 2026: US FOMC (10 Dec) falls BEFORE expiry -> catalyst unlocked
+			const dec7NextExpiry = evaluateMacroCatalystWindow(new Date("2026-12-07T05:30:00Z"), "2026-12-15");
+			expect(dec7NextExpiry.hasCatalystBeforeExpiry).toBe(true);
+			expect(dec7NextExpiry.upcomingCatalysts[0]).toContain("FOMC");
+		});
+
+		it("blocks Long Straddle when breakeven distance exceeds realized horizon ATR or during post-event cooldown / OI pinning", () => {
+			const longStraddle = STRATEGY_CATALOGUE.find((s) => s.name === "Long Straddle")!;
+			const payoff = strategyEngine.buildLegsAndPayoff(
+				"NIFTY",
+				longStraddle,
+				25750,
+				25750,
+				50,
+				65,
+				undefined,
+				5,
+				15,
+				"2026-12-15",
+			);
+
+			// Very quiet realized closes (~40 pt daily moves) vs wide straddle breakeven
+			const quietCloses = [25710, 25745, 25720, 25760, 25735, 25750];
+			const realizedAtr = calculateRealizedDailyRange(quietCloses, 25750);
+			expect(realizedAtr).not.toBeNull();
+			expect(realizedAtr!).toBeLessThan(50);
+
+			const report = evaluateDerivativeGuardrails({
+				symbol: "NIFTY",
+				strategy: longStraddle,
+				spotPrice: 25750,
+				atmStrike: 25750,
+				strikeInterval: 50,
+				dte: 5,
+				iv: 15,
+				isIndexSymbol: true,
+				payoff,
+				rrRatio: 1.67,
+				timeHorizon: "ultra_short_term",
+				hasCatalystBeforeExpiry: false,
+				inPostEventCooldown: true,
+				realizedDailyAtr: realizedAtr,
+				microstructure: {
+					hasLiveOi: true,
+					highestCallOiStrike: 25800,
+					highestCallOi: 900000,
+					highestPutOiStrike: 25700,
+					highestPutOi: 850000,
+					pcr: 0.94,
+					maxPainStrike: 25750,
+					isPinnedBetweenOiWalls: true,
+					recommendedIronCondorStepOffset: 1,
+				},
+			});
+
+			expect(report.passed).toBe(false);
+			expect(report.failedGuardrails).toContain("POST_EVENT_IV_CRUSH_COOLDOWN_BLOCKED");
+			expect(report.failedGuardrails).toContain("OI_WALL_PINNING_BLOCKED");
+			expect(report.failedGuardrails).toContain("BREAKEVEN_EXCEEDS_REALIZED_ATR_BLOCKED");
+			expect(report.metrics.breakevenToAtrRatio).toBeGreaterThan(
+				INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_LONG_VOL_BREAKEVEN_TO_ATR_RATIO,
+			);
 		});
 	});
 });

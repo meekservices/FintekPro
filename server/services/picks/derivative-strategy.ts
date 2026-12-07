@@ -75,6 +75,534 @@ export interface StrategyPayoffOutput {
 	untradeableLegsCount: number;
 }
 
+// ─── Institutional Options Guardrails (FintekPro GCR v1.0 & FASP-AI v3.3) ────
+export const POTD_DERIVATIVES_ENGINE_VERSION = "potd-derivatives-v3.3-institutional";
+
+export const INSTITUTIONAL_OPTIONS_GUARDRAILS = {
+	/** Minimum DTE required for Long Straddle / Long Strangle without a verified binary catalyst */
+	MIN_DTE_LONG_VOLATILITY: 3,
+	/** DTE threshold at or below which long-option buyer calls auto-roll to next weekly expiry */
+	MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD: 2,
+	/** Max projected 24h theta bleed (% of net debit) for buyer strategies when DTE <= 2 */
+	MAX_DAILY_THETA_BLEED_PCT_NEAR_EXPIRY: 0.15,
+	/** Max projected 24h theta bleed (% of net debit) for standard buyer strategies */
+	MAX_DAILY_THETA_BLEED_PCT_STANDARD: 0.25,
+	/** Minimum Black-Scholes Probability of Profit (%) for long-volatility structures */
+	MIN_POP_LONG_VOLATILITY: 40,
+	/** Minimum Black-Scholes Probability of Profit (%) for directional buyer structures */
+	MIN_POP_BUYER_DIRECTIONAL: 35,
+	/** Minimum Black-Scholes Probability of Profit (%) for option seller credit structures */
+	MIN_POP_SELLER: 48,
+	/** Maximum allowed spot-to-strike offset as a fraction of strikeInterval for ATM straddles */
+	MAX_STRADDLE_SPOT_OFFSET_RATIO: 0.5,
+	/** Maximum allowed absolute net delta for neutral straddles */
+	MAX_STRADDLE_NET_DELTA: 0.15,
+	/** Minimum CE/PE premium symmetry ratio (min / max) for ATM straddles */
+	MIN_STRADDLE_LEG_SYMMETRY: 0.7,
+	/** Maximum IV (%) allowed to initiate Long Straddle / Strangle without catalyst (Index) */
+	LONG_VOL_MAX_IV_INDEX: 16,
+	/** Maximum IV (%) allowed to initiate Long Straddle / Strangle without catalyst (Stock) */
+	LONG_VOL_MAX_IV_STOCK: 24,
+	/** Maximum breakeven distance as a multiple of realized horizon ATR (ATR * sqrt(DTE)) for long-vol */
+	MAX_LONG_VOL_BREAKEVEN_TO_ATR_RATIO: 1.25,
+	/** Post-event IV-crush cooldown window in calendar days after a high-impact macro event */
+	POST_EVENT_COOLDOWN_DAYS: 3,
+	/** Minimum institutional Risk-to-Reward ratio */
+	MIN_RR_RATIO: 1.5,
+	/** Tight combined stop-loss multiplier for Long Straddle / Strangle (-18% max loss) */
+	LONG_VOL_STOP_LOSS_MULT: 0.82,
+	/** Target multiplier for Long Straddle / Strangle (+30% target => 1.67x R:R) */
+	LONG_VOL_TARGET_MULT: 1.3,
+} as const;
+
+export interface OptionChainMicrostructure {
+	hasLiveOi: boolean;
+	highestCallOiStrike: number | null;
+	highestCallOi: number;
+	highestPutOiStrike: number | null;
+	highestPutOi: number;
+	pcr: number | null;
+	maxPainStrike: number | null;
+	isPinnedBetweenOiWalls: boolean;
+	recommendedIronCondorStepOffset: number;
+}
+
+export interface MacroCalendarEvent {
+	date: string; // YYYY-MM-DD
+	name: string;
+	impact: "high" | "medium";
+}
+
+export interface MacroCatalystContext {
+	hasCatalystBeforeExpiry: boolean;
+	inPostEventCooldown: boolean;
+	upcomingCatalysts: string[];
+	recentEvents: string[];
+}
+
+/**
+ * Curated high-impact macro event calendar (RBI MPC, Union Budget, US FOMC)
+ * used to unlock pre-event long-volatility setups and enforce post-event IV-crush cooldowns.
+ */
+export const INSTITUTIONAL_MACRO_EVENTS_2026: MacroCalendarEvent[] = [
+	{ date: "2026-02-01", name: "Union Budget FY27", impact: "high" },
+	{ date: "2026-02-06", name: "RBI MPC Policy Decision", impact: "high" },
+	{ date: "2026-03-18", name: "US FOMC Rate Decision", impact: "high" },
+	{ date: "2026-04-08", name: "RBI MPC Policy Decision", impact: "high" },
+	{ date: "2026-05-06", name: "US FOMC Rate Decision", impact: "high" },
+	{ date: "2026-06-05", name: "RBI MPC Policy Decision", impact: "high" },
+	{ date: "2026-06-17", name: "US FOMC Rate Decision", impact: "high" },
+	{ date: "2026-07-29", name: "US FOMC Rate Decision", impact: "high" },
+	{ date: "2026-08-07", name: "RBI MPC Policy Decision", impact: "high" },
+	{ date: "2026-09-16", name: "US FOMC Rate Decision", impact: "high" },
+	{ date: "2026-10-09", name: "RBI MPC Policy Decision", impact: "high" },
+	{ date: "2026-11-04", name: "US FOMC Rate Decision", impact: "high" },
+	{ date: "2026-12-04", name: "RBI MPC Policy Decision", impact: "high" },
+	{ date: "2026-12-10", name: "US FOMC Rate Decision", impact: "high" },
+];
+
+/**
+ * Evaluates whether a high-impact macro catalyst falls before targetExpiry,
+ * or whether the market is inside a post-event IV-crush cooldown window.
+ * Purpose: Prevents buying long-vol during post-event IV crush while allowing verified pre-event straddles.
+ * Inputs: asOfDate (current date), targetExpiry (YYYY-MM-DD), optional custom event list.
+ * Outputs: MacroCatalystContext with catalyst/cooldown booleans and event labels.
+ * Edge cases: Invalid dates default safely to no catalyst / no cooldown.
+ */
+export function evaluateMacroCatalystWindow(
+	asOfDate: Date,
+	targetExpiry: string,
+	events: MacroCalendarEvent[] = INSTITUTIONAL_MACRO_EVENTS_2026,
+): MacroCatalystContext {
+	const todayStr = asOfDate.toISOString().split("T")[0];
+	const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
+	const expiryMs = new Date(`${targetExpiry}T00:00:00Z`).getTime();
+
+	if (!Number.isFinite(todayMs) || !Number.isFinite(expiryMs)) {
+		return {
+			hasCatalystBeforeExpiry: false,
+			inPostEventCooldown: false,
+			upcomingCatalysts: [],
+			recentEvents: [],
+		};
+	}
+
+	const upcomingCatalysts: string[] = [];
+	const recentEvents: string[] = [];
+	const cooldownMs = INSTITUTIONAL_OPTIONS_GUARDRAILS.POST_EVENT_COOLDOWN_DAYS * 86400000;
+
+	for (const ev of events) {
+		if (ev.impact !== "high") continue;
+		const evMs = new Date(`${ev.date}T00:00:00Z`).getTime();
+		if (!Number.isFinite(evMs)) continue;
+
+		// Upcoming catalyst strictly on/after today and on/before expiry
+		if (evMs >= todayMs && evMs <= expiryMs) {
+			upcomingCatalysts.push(`${ev.name} (${ev.date})`);
+		}
+		// Recent high-impact event within the last 1..POST_EVENT_COOLDOWN_DAYS calendar days
+		const ageMs = todayMs - evMs;
+		if (ageMs > 0 && ageMs <= cooldownMs) {
+			recentEvents.push(`${ev.name} (${ev.date})`);
+		}
+	}
+
+	return {
+		hasCatalystBeforeExpiry: upcomingCatalysts.length > 0,
+		inPostEventCooldown: recentEvents.length > 0,
+		upcomingCatalysts,
+		recentEvents,
+	};
+}
+
+/**
+ * Computes realized daily price range (ATR proxy) from recent daily closing prices.
+ * Purpose: Validates whether an option strategy's required breakeven move is achievable within realized volatility.
+ * Inputs: recentCloses (chronological daily closes), spotPrice.
+ * Outputs: Average absolute daily move in underlying points, or null if insufficient history (< 5 points).
+ * Edge cases: Filters non-positive values; returns null when all closes are identical.
+ */
+export function calculateRealizedDailyRange(
+	recentCloses: number[],
+	spotPrice: number,
+): number | null {
+	const valid = recentCloses.filter((c) => Number.isFinite(c) && c > 0);
+	if (valid.length < 5) return null;
+
+	const series = valid[valid.length - 1] !== spotPrice && spotPrice > 0 ? [...valid, spotPrice] : valid;
+	let sumAbsDiff = 0;
+	let count = 0;
+	for (let i = 1; i < series.length; i++) {
+		sumAbsDiff += Math.abs(series[i] - series[i - 1]);
+		count++;
+	}
+	if (count === 0 || sumAbsDiff <= 0) return null;
+	return +(sumAbsDiff / count).toFixed(2);
+}
+
+/**
+ * Analyzes live option-chain open interest to derive Call/Put OI walls, PCR, Max Pain,
+ * OI-wall pinning detection, and optimal Iron Condor short-strike step offset.
+ * Purpose: Prevents long straddles inside tight OI walls and widens Iron Condor wings outside live OI barriers.
+ * Inputs: chain (options chain object), spotPrice, strikeInterval.
+ * Outputs: OptionChainMicrostructure summary.
+ * Edge cases: Gracefully handles missing, empty, or flat-array option chains.
+ */
+export function analyzeOptionChainMicrostructure(
+	chain: any,
+	spotPrice: number,
+	strikeInterval: number,
+): OptionChainMicrostructure {
+	const empty: OptionChainMicrostructure = {
+		hasLiveOi: false,
+		highestCallOiStrike: null,
+		highestCallOi: 0,
+		highestPutOiStrike: null,
+		highestPutOi: 0,
+		pcr: null,
+		maxPainStrike: null,
+		isPinnedBetweenOiWalls: false,
+		recommendedIronCondorStepOffset: 1,
+	};
+
+	if (!chain?.options || spotPrice <= 0 || strikeInterval <= 0) return empty;
+
+	const calls: any[] = Array.isArray(chain.options)
+		? chain.options.filter((o: any) => (o.optionType || o.type) === "CE")
+		: (chain.options.calls || []);
+	const puts: any[] = Array.isArray(chain.options)
+		? chain.options.filter((o: any) => (o.optionType || o.type) === "PE")
+		: (chain.options.puts || []);
+
+	let totalCallOi = 0;
+	let totalPutOi = 0;
+	let highestCallOi = 0;
+	let highestCallOiStrike: number | null = null;
+	let highestPutOi = 0;
+	let highestPutOiStrike: number | null = null;
+
+	const strikeMap = new Map<number, { ceOi: number; peOi: number }>();
+
+	for (const c of calls) {
+		const k = Number(c.strikePrice || 0);
+		const oi = Number(c.openInterest || 0);
+		if (k <= 0 || oi <= 0) continue;
+		totalCallOi += oi;
+		if (k >= spotPrice - strikeInterval && oi > highestCallOi) {
+			highestCallOi = oi;
+			highestCallOiStrike = k;
+		}
+		const entry = strikeMap.get(k) || { ceOi: 0, peOi: 0 };
+		entry.ceOi += oi;
+		strikeMap.set(k, entry);
+	}
+
+	for (const p of puts) {
+		const k = Number(p.strikePrice || 0);
+		const oi = Number(p.openInterest || 0);
+		if (k <= 0 || oi <= 0) continue;
+		totalPutOi += oi;
+		if (k <= spotPrice + strikeInterval && oi > highestPutOi) {
+			highestPutOi = oi;
+			highestPutOiStrike = k;
+		}
+		const entry = strikeMap.get(k) || { ceOi: 0, peOi: 0 };
+		entry.peOi += oi;
+		strikeMap.set(k, entry);
+	}
+
+	if (totalCallOi <= 0 && totalPutOi <= 0) return empty;
+
+	const pcr = totalCallOi > 0 ? +(totalPutOi / totalCallOi).toFixed(2) : null;
+
+	// Compute Max Pain strike (strike minimizing total intrinsic payout to buyers)
+	const strikes = Array.from(strikeMap.keys()).sort((a, b) => a - b);
+	let maxPainStrike: number | null = null;
+	let minPainValue = Number.POSITIVE_INFINITY;
+	for (const candidateK of strikes) {
+		let pain = 0;
+		for (const [k, { ceOi, peOi }] of strikeMap.entries()) {
+			if (candidateK > k) pain += (candidateK - k) * ceOi;
+			if (candidateK < k) pain += (k - candidateK) * peOi;
+		}
+		if (pain < minPainValue) {
+			minPainValue = pain;
+			maxPainStrike = candidateK;
+		}
+	}
+
+	// Pinning detection: spot boxed tightly between highest Put OI support and highest Call OI resistance
+	const oiChannelWidth =
+		highestCallOiStrike !== null && highestPutOiStrike !== null
+			? highestCallOiStrike - highestPutOiStrike
+			: Number.POSITIVE_INFINITY;
+	const maxPinningWidth = Math.max(spotPrice * 0.015, strikeInterval * 6);
+	const isPinnedBetweenOiWalls =
+		highestPutOiStrike !== null &&
+		highestCallOiStrike !== null &&
+		highestPutOiStrike <= spotPrice &&
+		highestCallOiStrike >= spotPrice &&
+		oiChannelWidth > 0 &&
+		oiChannelWidth <= maxPinningWidth;
+
+	// Dynamic Iron Condor short-strike step offset (bounded 1..4 strike intervals)
+	let recommendedIronCondorStepOffset = 1;
+	if (highestCallOiStrike !== null && highestPutOiStrike !== null && highestCallOiStrike > spotPrice && highestPutOiStrike < spotPrice) {
+		const callSteps = Math.round((highestCallOiStrike - spotPrice) / strikeInterval);
+		const putSteps = Math.round((spotPrice - highestPutOiStrike) / strikeInterval);
+		const wallSteps = Math.min(callSteps, putSteps);
+		recommendedIronCondorStepOffset = Math.max(1, Math.min(4, wallSteps));
+	}
+
+	return {
+		hasLiveOi: true,
+		highestCallOiStrike,
+		highestCallOi,
+		highestPutOiStrike,
+		highestPutOi,
+		pcr,
+		maxPainStrike,
+		isPinnedBetweenOiWalls,
+		recommendedIronCondorStepOffset,
+	};
+}
+
+export interface DerivativeGuardrailInput {
+	symbol: string;
+	strategy: DerivativeStrategyDef;
+	spotPrice: number;
+	atmStrike: number;
+	strikeInterval: number;
+	dte: number;
+	iv: number;
+	isIndexSymbol: boolean;
+	payoff: StrategyPayoffOutput;
+	rrRatio: number;
+	timeHorizon: "intraday" | "ultra_short_term" | "short_term";
+	hasCatalystBeforeExpiry?: boolean;
+	inPostEventCooldown?: boolean;
+	microstructure?: OptionChainMicrostructure;
+	realizedDailyAtr?: number | null;
+}
+
+export interface DerivativeGuardrailReport {
+	passed: boolean;
+	failedGuardrails: string[];
+	warnings: string[];
+	checksEvaluated: string[];
+	metrics: {
+		dte: number;
+		dailyThetaBleedPct: number;
+		legSymmetryRatio: number | null;
+		spotStrikeOffsetRatio: number;
+		netDelta: number;
+		pop: number;
+		rrRatio: number;
+		breakevenToAtrRatio: number | null;
+	};
+	engineVersion: string;
+	calculationTimestamp: string;
+}
+
+/**
+ * Checks whether a strategy is a long-volatility (long straddle / long strangle) structure.
+ * @param strategyName Name of the derivative strategy.
+ * @returns True if Long Straddle or Long Strangle.
+ */
+export function isLongVolatilityStrategy(strategyName: string): boolean {
+	return strategyName === "Long Straddle" || strategyName === "Long Strangle";
+}
+
+/**
+ * Deterministic institutional pre-publish guardrail validator for POTD derivative picks.
+ * Purpose: Blocks low-edge 0–2 DTE long-volatility traps, asymmetric/off-ATM straddles,
+ * excessive theta bleed, sub-threshold PoP, unhedged seller risk, and poor R:R setups.
+ * Inputs: Strategy definition, spot/strike geometry, DTE, IV, computed payoff, and R:R ratio.
+ * Outputs: Structured DerivativeGuardrailReport with pass/fail status, failed codes, and audit metrics.
+ * Edge cases: Handles zero-premium or single-leg structures safely without NaN/Infinity.
+ */
+export function evaluateDerivativeGuardrails(
+	input: DerivativeGuardrailInput,
+): DerivativeGuardrailReport {
+	const {
+		strategy,
+		spotPrice,
+		atmStrike,
+		strikeInterval,
+		dte,
+		iv,
+		isIndexSymbol,
+		payoff,
+		rrRatio,
+		hasCatalystBeforeExpiry = false,
+		inPostEventCooldown = false,
+		microstructure,
+		realizedDailyAtr = null,
+	} = input;
+
+	const failedGuardrails: string[] = [];
+	const warnings: string[] = [];
+	const checksEvaluated = [
+		"DTE_LONG_VOLATILITY_GATE",
+		"IV_REGIME_LONG_VOLATILITY_GATE",
+		"POST_EVENT_IV_CRUSH_COOLDOWN_GATE",
+		"OI_WALL_PINNING_GATE",
+		"REALIZED_ATR_BREAKEVEN_GATE",
+		"THETA_BLEED_CAP_GATE",
+		"STRADDLE_ATM_SYMMETRY_GATE",
+		"PROBABILITY_OF_PROFIT_GATE",
+		"TAIL_RISK_GATE",
+		"RISK_REWARD_GATE",
+	];
+
+	const isLongVol = isLongVolatilityStrategy(strategy.name);
+	const isStraddle = strategy.name === "Long Straddle" || strategy.name === "Short Straddle";
+	const safeInterval = Math.max(1, strikeInterval);
+	const spotStrikeOffsetRatio = +(Math.abs(spotPrice - atmStrike) / safeInterval).toFixed(4);
+	const dailyThetaBleedPct =
+		strategy.strategyType === "BUYER" && payoff.totalNetPremium > 0
+			? +(Math.abs(payoff.greeks.theta) / payoff.totalNetPremium).toFixed(4)
+			: 0;
+
+	let legSymmetryRatio: number | null = null;
+	if (isStraddle && payoff.legs.length === 2) {
+		const p0 = payoff.legs[0]?.premium ?? 0;
+		const p1 = payoff.legs[1]?.premium ?? 0;
+		const maxP = Math.max(p0, p1);
+		if (maxP > 0) {
+			legSymmetryRatio = +(Math.min(p0, p1) / maxP).toFixed(4);
+		}
+	}
+
+	// 1. DTE Gate for Long Straddle / Long Strangle (blocks 0-2 DTE theta traps without catalyst)
+	if (isLongVol && dte < INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_LONG_VOLATILITY && !hasCatalystBeforeExpiry) {
+		failedGuardrails.push("LONG_VOL_LOW_DTE_BLOCKED");
+	}
+
+	// 2. IV Regime Gate for Long Straddle / Long Strangle (don't buy expensive normal/high IV)
+	const maxLongVolIv = isIndexSymbol
+		? INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_MAX_IV_INDEX
+		: INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_MAX_IV_STOCK;
+	if (isLongVol && iv > maxLongVolIv && !hasCatalystBeforeExpiry) {
+		failedGuardrails.push("LONG_VOL_ELEVATED_IV_BLOCKED");
+	}
+
+	// 2b. Post-Event IV-Crush Cooldown Gate (blocks long-vol immediately after RBI MPC / FOMC / Budget)
+	if (isLongVol && inPostEventCooldown && !hasCatalystBeforeExpiry) {
+		failedGuardrails.push("POST_EVENT_IV_CRUSH_COOLDOWN_BLOCKED");
+	}
+
+	// 2c. OI-Wall Pinning Gate (blocks long-vol when spot is boxed tightly between live Put/Call OI walls)
+	if (isLongVol && microstructure?.isPinnedBetweenOiWalls && !hasCatalystBeforeExpiry) {
+		failedGuardrails.push("OI_WALL_PINNING_BLOCKED");
+	}
+
+	// 2d. Realized ATR vs. Breakeven Distance Gate
+	let breakevenToAtrRatio: number | null = null;
+	if (strategy.strategyType === "BUYER" && realizedDailyAtr && realizedDailyAtr > 0) {
+		const expectedHorizonAtr = realizedDailyAtr * Math.sqrt(Math.max(1, dte));
+		let requiredMove = 0;
+		if (Array.isArray(payoff.breakeven) && payoff.breakeven.length === 2) {
+			const [lowBe, highBe] = payoff.breakeven;
+			requiredMove = Math.min(Math.abs(highBe - spotPrice), Math.abs(spotPrice - lowBe));
+		} else if (typeof payoff.breakeven === "number") {
+			requiredMove = Math.abs(payoff.breakeven - spotPrice);
+		}
+		if (expectedHorizonAtr > 0 && requiredMove > 0) {
+			breakevenToAtrRatio = +(requiredMove / expectedHorizonAtr).toFixed(2);
+			if (
+				isLongVol &&
+				!hasCatalystBeforeExpiry &&
+				breakevenToAtrRatio > INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_LONG_VOL_BREAKEVEN_TO_ATR_RATIO
+			) {
+				failedGuardrails.push("BREAKEVEN_EXCEEDS_REALIZED_ATR_BLOCKED");
+			} else if (breakevenToAtrRatio > INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_LONG_VOL_BREAKEVEN_TO_ATR_RATIO) {
+				warnings.push(
+					`Breakeven distance is ${breakevenToAtrRatio.toFixed(2)}x realized ${dte}D ATR; requires strong momentum.`,
+				);
+			}
+		}
+	}
+
+	// 3. Theta Bleed Gate for Option Buyers (prevents 1-DTE rapid time-value melt)
+	if (strategy.strategyType === "BUYER") {
+		const thetaCap =
+			dte <= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD
+				? INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_DAILY_THETA_BLEED_PCT_NEAR_EXPIRY
+				: INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_DAILY_THETA_BLEED_PCT_STANDARD;
+		if (dailyThetaBleedPct > thetaCap) {
+			failedGuardrails.push("EXCESSIVE_THETA_BLEED_BLOCKED");
+		} else if (dailyThetaBleedPct > thetaCap * 0.8) {
+			warnings.push(
+				`Elevated 24h theta decay (${(dailyThetaBleedPct * 100).toFixed(1)}% of debit); enforce intraday time-stop.`,
+			);
+		}
+	}
+
+	// 4. ATM Strike & Leg Symmetry Gate for Neutral Straddles
+	if (isStraddle) {
+		if (spotStrikeOffsetRatio > INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_STRADDLE_SPOT_OFFSET_RATIO + 0.01) {
+			failedGuardrails.push("STRADDLE_OFF_ATM_BLOCKED");
+		}
+		if (Math.abs(payoff.greeks.delta) > INSTITUTIONAL_OPTIONS_GUARDRAILS.MAX_STRADDLE_NET_DELTA) {
+			failedGuardrails.push("STRADDLE_DELTA_SKEW_BLOCKED");
+		}
+		if (legSymmetryRatio !== null && legSymmetryRatio < INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_STRADDLE_LEG_SYMMETRY) {
+			failedGuardrails.push("STRADDLE_LEG_ASYMMETRY_BLOCKED");
+		}
+	}
+
+	// 5. Probability of Profit (PoP) Gate
+	// Narrow-wing neutral credit structures (Iron Condor / Iron Butterfly) are managed via early theta-decay targets
+	// (35-40% cost-to-close) rather than held to expiry; flag narrow expiration PoP as a warning instead of blocking.
+	const isNarrowWingCredit =
+		strategy.strategyType === "SELLER" &&
+		(strategy.name === "Iron Condor" || strategy.name === "Iron Butterfly");
+	const minPop = isLongVol
+		? INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_POP_LONG_VOLATILITY
+		: strategy.strategyType === "BUYER"
+			? INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_POP_BUYER_DIRECTIONAL
+			: INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_POP_SELLER;
+	if (payoff.pop < minPop) {
+		if (isNarrowWingCredit) {
+			warnings.push(
+				`Narrow-wing ${strategy.name} expiration PoP (${payoff.pop}%) is below ${minPop}%; manage actively via ${Math.round((1 - strategy.targetMult) * 100)}% credit-decay target.`,
+			);
+		} else {
+			failedGuardrails.push("LOW_POP_BLOCKED");
+		}
+	}
+
+	// 6. Unhedged Seller Tail-Risk Gate
+	if (strategy.strategyType === "SELLER" && payoff.maxLoss === "Unlimited") {
+		failedGuardrails.push("UNHEDGED_OPTION_SELLER_BLOCKED");
+	}
+
+	// 7. Minimum Institutional Risk-to-Reward Gate
+	if (rrRatio < INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_RR_RATIO) {
+		failedGuardrails.push("DERIVATIVE_RR_REJECTED");
+	}
+
+	return {
+		passed: failedGuardrails.length === 0,
+		failedGuardrails,
+		warnings,
+		checksEvaluated,
+		metrics: {
+			dte,
+			dailyThetaBleedPct,
+			legSymmetryRatio,
+			spotStrikeOffsetRatio,
+			netDelta: payoff.greeks.delta,
+			pop: payoff.pop,
+			rrRatio: +rrRatio.toFixed(2),
+			breakevenToAtrRatio,
+		},
+		engineVersion: POTD_DERIVATIVES_ENGINE_VERSION,
+		calculationTimestamp: new Date().toISOString(),
+	};
+}
+
 // ─── Helpers: Tick Alignment & Black-Scholes ──────────────────────────────────
 function alignToTick(price: number, tick = 0.05): number {
 	if (price <= 0) return 0.05;
@@ -311,9 +839,9 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		volPreference: "buy",
 		strategyType: "BUYER",
 		risk: "high",
-		targetMult: 1.8,
-		slMult: 0.5,
-		description: "Long Straddle: Buys ATM Call and Put ahead of high-volatility binary events.",
+		targetMult: INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_TARGET_MULT,
+		slMult: INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_STOP_LOSS_MULT,
+		description: "Long Straddle: Buys true ATM Call and Put ahead of verified high-volatility catalysts with tight combined stop-loss.",
 		legs: [
 			{ action: "BUY", type: "CE", strikeOffsetSteps: 0 },
 			{ action: "BUY", type: "PE", strikeOffsetSteps: 0 },
@@ -325,9 +853,9 @@ export const STRATEGY_CATALOGUE: DerivativeStrategyDef[] = [
 		volPreference: "buy",
 		strategyType: "BUYER",
 		risk: "high",
-		targetMult: 1.8,
-		slMult: 0.5,
-		description: "Long Strangle: Buys OTM Call and OTM Put for cheap participation in large range expansions.",
+		targetMult: INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_TARGET_MULT,
+		slMult: INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_STOP_LOSS_MULT,
+		description: "Long Strangle: Buys OTM Call and OTM Put ahead of verified range expansions with tight combined stop-loss.",
 		legs: [
 			{ action: "BUY", type: "CE", strikeOffsetSteps: 1 },
 			{ action: "BUY", type: "PE", strikeOffsetSteps: -1 },
@@ -375,7 +903,11 @@ function computeDerivativeTargets(
 ): { targetPrice: number; stoplossPrice: number; rrRatio: number } {
 	let targetMult = strategy.targetMult;
 	let slMult = strategy.slMult;
-	if (timeHorizon === "intraday") {
+	if (isLongVolatilityStrategy(strategy.name)) {
+		// Institutional tight combined stop-loss (-18% max) & +30% target (1.67x R:R) to prevent 50% straddle bleed
+		targetMult = Math.max(strategy.targetMult, INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_TARGET_MULT);
+		slMult = Math.max(strategy.slMult, INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_STOP_LOSS_MULT);
+	} else if (timeHorizon === "intraday") {
 		if (strategy.strategyType === "BUYER") {
 			// Enforce >= 1.60x R:R on intraday long option structures (1.80x target vs 0.50x stop => 0.80 / 0.50 = 1.60x)
 			targetMult = Math.max(1.8, Math.min(strategy.targetMult, 1.9));
@@ -393,11 +925,20 @@ function computeDerivativeTargets(
 	return { targetPrice, stoplossPrice, rrRatio };
 }
 
+export interface SelectStrategyOptions {
+	dte?: number;
+	hasCatalystBeforeExpiry?: boolean;
+	inPostEventCooldown?: boolean;
+	isPinnedBetweenOiWalls?: boolean;
+	timeHorizon?: "intraday" | "ultra_short_term" | "short_term";
+}
+
 /**
  * Selects the optimal derivatives strategy based on:
  *  1. IV level & Volatility regime (buy vs sell premium)
  *  2. 20-day SMA trend bias (bullish/bearish/neutral)
- *  3. Dynamic rotation between Option Seller and Option Buyer strategies
+ *  3. Institutional DTE & IV guardrails (blocks Long Straddle/Strangle in low DTE or elevated IV)
+ *  4. Dynamic rotation between Option Seller and Option Buyer strategies
  */
 export function selectStrategy(
 	spotPrice: number,
@@ -406,12 +947,16 @@ export function selectStrategy(
 	recentIds?: Set<string>,
 	symbol?: string,
 	preferredType?: "BUYER" | "SELLER",
+	options?: SelectStrategyOptions,
 ): DerivativeStrategyDef {
 	// Asset-class aware IV normalization (Index vs Single-Stock F&O)
 	const upperSym = (symbol || "").toUpperCase();
 	const isIndex = !symbol || ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(upperSym);
 	const highIvCutoff = isIndex ? 22 : 32;
 	const lowIvCutoff = isIndex ? 14 : 20;
+	const maxLongVolIv = isIndex
+		? INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_MAX_IV_INDEX
+		: INSTITUTIONAL_OPTIONS_GUARDRAILS.LONG_VOL_MAX_IV_STOCK;
 
 	const volRegime: VolatilityRegime =
 		iv > highIvCutoff ? "high" : iv < lowIvCutoff ? "low" : "normal";
@@ -431,14 +976,30 @@ export function selectStrategy(
 
 	// 20-day SMA directional bias
 	let outlook: MarketOutlook = "neutral";
+	let smaDeviation = 0;
 	if (recentCloses.length >= 5) {
 		const smaLength = Math.min(20, recentCloses.length);
 		const sma =
 			recentCloses.slice(-smaLength).reduce((a, b) => a + b, 0) / smaLength;
-		const smaDeviation = (spotPrice - sma) / sma;
+		smaDeviation = sma > 0 ? (spotPrice - sma) / sma : 0;
 		if (smaDeviation > 0.015) outlook = "bullish";
 		else if (smaDeviation < -0.015) outlook = "bearish";
 	}
+
+	// Institutional Gate: Permit Long Straddle / Long Strangle ONLY when DTE >= 3, IV is compressed,
+	// not in post-event IV-crush cooldown, and not pinned between tight OI walls (unless catalyst exists)
+	const allowLongVolatility =
+		(options?.hasCatalystBeforeExpiry === true) ||
+		((options?.dte === undefined || options.dte >= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_LONG_VOLATILITY) &&
+			iv <= maxLongVolIv &&
+			options?.inPostEventCooldown !== true &&
+			options?.isPinnedBetweenOiWalls !== true);
+
+	const isEligible = (s: DerivativeStrategyDef): boolean => {
+		if (preferredType && s.strategyType !== preferredType) return false;
+		if (isLongVolatilityStrategy(s.name) && !allowLongVolatility) return false;
+		return true;
+	};
 
 	const isRecent = (strat: DerivativeStrategyDef) => {
 		if (!recentIds) return false;
@@ -449,23 +1010,22 @@ export function selectStrategy(
 		return recentIds.has(strat.name.toLowerCase()) || recentIds.has(strat.name);
 	};
 
-	// Helper to prioritize defined-risk (hedged) setups for option sellers
+	// Helper to prioritize defined-risk (hedged) setups for both sellers and buyers
 	const sortByDefinedRisk = (a: DerivativeStrategyDef, b: DerivativeStrategyDef) => {
-		if (a.strategyType === "SELLER" && b.strategyType === "SELLER") {
-			if (a.risk === "medium" && b.risk === "high") return -1;
-			if (a.risk === "high" && b.risk === "medium") return 1;
-		}
+		if (a.risk === "medium" && b.risk === "high") return -1;
+		if (a.risk === "high" && b.risk === "medium") return 1;
 		return 0;
 	};
 
-	const filterByType = (s: DerivativeStrategyDef) => {
-		if (!preferredType) return true;
-		return s.strategyType === preferredType;
-	};
+	// If BUYER + neutral outlook and long-volatility is gated out, prefer defined-risk directional debit spread
+	const effectiveOutlook: MarketOutlook =
+		outlook === "neutral" && volPreference === "buy" && !allowLongVolatility
+			? (smaDeviation < 0 ? "bearish" : "bullish")
+			: outlook;
 
-	// 1. Exact volPreference + exact outlook
+	// 1. Exact volPreference + effective outlook
 	const exact = STRATEGY_CATALOGUE
-		.filter((s) => s.volPreference === volPreference && s.outlook === outlook && filterByType(s))
+		.filter((s) => s.volPreference === volPreference && s.outlook === effectiveOutlook && isEligible(s))
 		.sort(sortByDefinedRisk);
 	const freshExact = exact.filter((s) => !isRecent(s));
 	if (freshExact.length > 0) return freshExact[0];
@@ -473,7 +1033,7 @@ export function selectStrategy(
 
 	// 2. Exact volPreference + neutral outlook
 	const neutralMatch = STRATEGY_CATALOGUE
-		.filter((s) => s.volPreference === volPreference && s.outlook === "neutral" && filterByType(s))
+		.filter((s) => s.volPreference === volPreference && s.outlook === "neutral" && isEligible(s))
 		.sort(sortByDefinedRisk);
 	const freshNeutral = neutralMatch.filter((s) => !isRecent(s));
 	if (freshNeutral.length > 0) return freshNeutral[0];
@@ -481,13 +1041,13 @@ export function selectStrategy(
 
 	// 3. Fallback: Any fresh strategy matching volPreference
 	const anyVolFresh = STRATEGY_CATALOGUE
-		.filter((s) => s.volPreference === volPreference && filterByType(s) && !isRecent(s))
+		.filter((s) => s.volPreference === volPreference && isEligible(s) && !isRecent(s))
 		.sort(sortByDefinedRisk);
 	if (anyVolFresh.length > 0) return anyVolFresh[0];
 
-	// 4. Any fresh strategy overall
-	const anyFresh = STRATEGY_CATALOGUE.filter((s) => filterByType(s) && !isRecent(s)).sort(sortByDefinedRisk);
-	return anyFresh[0] || STRATEGY_CATALOGUE.find(filterByType) || STRATEGY_CATALOGUE[0];
+	// 4. Any fresh eligible strategy overall
+	const anyFresh = STRATEGY_CATALOGUE.filter((s) => isEligible(s) && !isRecent(s)).sort(sortByDefinedRisk);
+	return anyFresh[0] || STRATEGY_CATALOGUE.find(isEligible) || STRATEGY_CATALOGUE[0];
 }
 
 export class DerivativeStrategy extends BaseStrategy {
@@ -497,40 +1057,60 @@ export class DerivativeStrategy extends BaseStrategy {
 	 * Institutional F&O Pick Engine: Generates multi-call F&O recommendations across distinct
 	 * time horizons (Intraday Momentum, Weekly Expiry Income, and Monthly Positional Swing)
 	 * with defined-risk multi-leg option strategies aligned to SEBI Derivatives Framework 2026.
+	 *
+	 * No-Quota Governance: When a live candidate is explicitly vetoed by an institutional guardrail
+	 * (e.g., F&O ban, theta/DTE trap, off-ATM asymmetry, low PoP), the engine fails closed for that
+	 * slot rather than masking the veto with a synthetic fallback pick.
 	 */
 	async generate(context: StrategyContext, symbolOverride?: string): Promise<DailyPickData | DailyPickData[] | null> {
 		const { lotSizes = {} } = await derivativesService.getAvailableSymbols().catch(() => ({ lotSizes: {} as Record<string, number> }));
 
 		// ── Single symbol override (e.g. from concentration fallback or explicit single request) ──
 		if (symbolOverride) {
-			const single = await this.generateCandidate({
+			const singleRes = await this.generateCandidateWithOutcome({
 				symbol: symbolOverride,
 				timeHorizon: "ultra_short_term",
 				context,
 				lotSizes,
 			});
-			if (single) return single;
+			if (singleRes.pick) return singleRes.pick;
+			if (singleRes.outcome === "GUARDRAIL_VETO") {
+				logger.info(
+					`[DerivativeStrategy] No-Quota Governance: ${symbolOverride} vetoed (${singleRes.reason}); suppressing synthetic fallback.`,
+					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", symbol: symbolOverride, reason: singleRes.reason },
+				);
+				return null;
+			}
 			return this.generateFallbackPick(context, symbolOverride, "ultra_short_term");
 		}
 
 		// ── Full Institutional Multi-Horizon Slate ──────────────────────────────────────────────
 		const results: DailyPickData[] = [];
+		let guardrailVetoCount = 0;
 		const istDay = Math.floor((Date.now() + 5.5 * 3600000) / 86400000);
 
 		// 1. Intraday Momentum Call: Liquid Benchmark Index (NIFTY / BANKNIFTY) — Option Buyer
 		const intradaySymbol = istDay % 2 === 0 ? "NIFTY" : "BANKNIFTY";
 		try {
-			let intradayPick = await this.generateCandidate({
+			const intradayRes = await this.generateCandidateWithOutcome({
 				symbol: intradaySymbol,
 				timeHorizon: "intraday",
 				persona: "BUYER",
 				context,
 				lotSizes,
 			});
-			if (!intradayPick) {
-				intradayPick = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
+			if (intradayRes.pick) {
+				results.push(intradayRes.pick);
+			} else if (intradayRes.outcome === "GUARDRAIL_VETO") {
+				guardrailVetoCount++;
+				logger.info(
+					`[DerivativeStrategy] No-Quota Governance: Intraday ${intradaySymbol} vetoed (${intradayRes.reason}); skipping slot.`,
+					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "intraday", symbol: intradaySymbol, reason: intradayRes.reason },
+				);
+			} else {
+				const fb = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
+				if (fb) results.push(fb);
 			}
-			if (intradayPick) results.push(intradayPick);
 		} catch (err) {
 			logger.warn(`[DerivativeStrategy] Intraday call generation error: ${err}`);
 			const fb = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
@@ -540,17 +1120,25 @@ export class DerivativeStrategy extends BaseStrategy {
 		// 2. Weekly Expiry Income Spread: Liquid Benchmark Index (BANKNIFTY / NIFTY) — Option Seller
 		const weeklySymbol = intradaySymbol === "NIFTY" ? "BANKNIFTY" : "NIFTY";
 		try {
-			let weeklyPick = await this.generateCandidate({
+			const weeklyRes = await this.generateCandidateWithOutcome({
 				symbol: weeklySymbol,
 				timeHorizon: "ultra_short_term",
 				persona: "SELLER",
 				context,
 				lotSizes,
 			});
-			if (!weeklyPick) {
-				weeklyPick = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
+			if (weeklyRes.pick) {
+				results.push(weeklyRes.pick);
+			} else if (weeklyRes.outcome === "GUARDRAIL_VETO") {
+				guardrailVetoCount++;
+				logger.info(
+					`[DerivativeStrategy] No-Quota Governance: Weekly ${weeklySymbol} vetoed (${weeklyRes.reason}); skipping slot.`,
+					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "weekly", symbol: weeklySymbol, reason: weeklyRes.reason },
+				);
+			} else {
+				const fb = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
+				if (fb) results.push(fb);
 			}
-			if (weeklyPick) results.push(weeklyPick);
 		} catch (err) {
 			logger.warn(`[DerivativeStrategy] Weekly call generation error: ${err}`);
 			const fb = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
@@ -564,25 +1152,33 @@ export class DerivativeStrategy extends BaseStrategy {
 		const monthlyStockSymbol = activeStockPool[istDay % activeStockPool.length];
 
 		try {
-			let monthlyPick = await this.generateCandidate({
+			let monthlyRes = await this.generateCandidateWithOutcome({
 				symbol: monthlyStockSymbol,
 				timeHorizon: "short_term",
 				context,
 				lotSizes,
 			});
-			// If stock was banned or untradeable, fallback to NIFTY monthly contract
-			if (!monthlyPick) {
-				monthlyPick = await this.generateCandidate({
+			// If stock was banned or untradeable, try NIFTY monthly contract
+			if (!monthlyRes.pick) {
+				monthlyRes = await this.generateCandidateWithOutcome({
 					symbol: "NIFTY",
 					timeHorizon: "short_term",
 					context,
 					lotSizes,
 				});
 			}
-			if (!monthlyPick) {
-				monthlyPick = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
+			if (monthlyRes.pick) {
+				results.push(monthlyRes.pick);
+			} else if (monthlyRes.outcome === "GUARDRAIL_VETO") {
+				guardrailVetoCount++;
+				logger.info(
+					`[DerivativeStrategy] No-Quota Governance: Monthly slot vetoed (${monthlyRes.reason}); skipping slot.`,
+					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "monthly", symbol: monthlyStockSymbol, reason: monthlyRes.reason },
+				);
+			} else {
+				const fb = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
+				if (fb) results.push(fb);
 			}
-			if (monthlyPick) results.push(monthlyPick);
 		} catch (err) {
 			logger.warn(`[DerivativeStrategy] Monthly call generation error: ${err}`);
 			const fb = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
@@ -590,8 +1186,15 @@ export class DerivativeStrategy extends BaseStrategy {
 		}
 
 		if (results.length > 0) return results;
+		if (guardrailVetoCount > 0) {
+			logger.info(
+				`[DerivativeStrategy] No-Quota Governance: All live slots vetoed by institutional guardrails; emitting NO_PICK_TODAY.`,
+				{ event: "DERIVATIVE_NO_PICK_TODAY", guardrailVetoCount },
+			);
+			return null;
+		}
 
-		// Emergency safety net
+		// Emergency safety net only when live feeds were completely unavailable
 		const emergencyPick = await this.generateFallbackPick(context, "NIFTY", "ultra_short_term");
 		return emergencyPick ? [emergencyPick] : null;
 	}
@@ -606,6 +1209,21 @@ export class DerivativeStrategy extends BaseStrategy {
 		context: StrategyContext;
 		lotSizes?: Record<string, number>;
 	}): Promise<DailyPickData | null> {
+		const res = await this.generateCandidateWithOutcome(params);
+		return res.pick;
+	}
+
+	/**
+	 * Internal candidate generator returning structured outcome so generate() can distinguish
+	 * institutional guardrail vetoes (fail-closed / No-Quota) from transient feed outages.
+	 */
+	private async generateCandidateWithOutcome(params: {
+		symbol: string;
+		timeHorizon: "intraday" | "ultra_short_term" | "short_term";
+		persona?: "BUYER" | "SELLER";
+		context: StrategyContext;
+		lotSizes?: Record<string, number>;
+	}): Promise<{ pick: DailyPickData | null; outcome: "GENERATED" | "GUARDRAIL_VETO" | "FEED_UNAVAILABLE"; reason?: string }> {
 		try {
 			const { symbol: rawSymbol, timeHorizon, persona, context } = params;
 			const selectedSymbol = rawSymbol.toUpperCase();
@@ -623,13 +1241,13 @@ export class DerivativeStrategy extends BaseStrategy {
 						`[DerivativeStrategy] 🛑 SEBI F&O Ban VETO: ${selectedSymbol} is in F&O ban or exceeds 85% MWPL (${banStatus.reason || "MWPL breached"}). Disqualifying single-stock call.`,
 						{ symbol: selectedSymbol, mwplPct: banStatus.mwplPct },
 					);
-					return null;
+					return { pick: null, outcome: "GUARDRAIL_VETO", reason: "SEBI_FNO_BAN" };
 				}
 			}
 
 			const chain = await derivativesService.getOptionsChain(selectedSymbol).catch(() => null);
 			if (!chain || !chain.underlyingValue || chain.underlyingValue <= 0) {
-				return null;
+				return { pick: null, outcome: "FEED_UNAVAILABLE", reason: "OPTIONS_CHAIN_UNAVAILABLE" };
 			}
 			const spotPrice = chain.underlyingValue;
 			const lotSize =
@@ -645,11 +1263,11 @@ export class DerivativeStrategy extends BaseStrategy {
 			const iv = atmCall?.impliedVolatility || 18;
 
 			const recentCloses: number[] = await this.buildRecentCloses(chain, selectedSymbol, spotPrice);
-			let strategy = selectStrategy(spotPrice, iv, recentCloses, context.recentIds, selectedSymbol, persona);
-
+			const realizedDailyAtr = calculateRealizedDailyRange(recentCloses, spotPrice);
+			const microstructure = analyzeOptionChainMicrostructure(chain, spotPrice, strikeInterval);
 			const todayStr = new Date().toISOString().split("T")[0];
 
-			// ── Expiry Selection ────────────────────────────────────────────────────────
+			// ── Expiry Selection (with Institutional Buyer Near-Expiry Auto-Roll) ──────
 			let targetExpiry: string;
 			if (timeHorizon === "short_term") {
 				targetExpiry = this.getUpcomingExpiry(selectedSymbol, new Date(), true);
@@ -664,6 +1282,63 @@ export class DerivativeStrategy extends BaseStrategy {
 					this.getUpcomingExpiry(selectedSymbol, new Date(), false);
 			}
 
+			let dteMs = new Date(targetExpiry).getTime() - Date.now();
+			let dte = Math.max(1, Math.ceil(dteMs / 86400000));
+
+			// Evaluate macro event calendar & post-event IV-crush cooldown
+			let macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+
+			// Select strategy with DTE + IV + Macro Cooldown + OI Pinning guardrails
+			let strategy = selectStrategy(spotPrice, iv, recentCloses, context.recentIds, selectedSymbol, persona, {
+				dte,
+				hasCatalystBeforeExpiry: macroContext.hasCatalystBeforeExpiry,
+				inPostEventCooldown: macroContext.inPostEventCooldown,
+				isPinnedBetweenOiWalls: microstructure.isPinnedBetweenOiWalls,
+				timeHorizon,
+			});
+
+			// Institutional Auto-Roll: If BUYER strategy hits DTE <= 2, auto-roll to next weekly expiry (DTE >= 4)
+			if (
+				strategy.strategyType === "BUYER" &&
+				timeHorizon !== "short_term" &&
+				dte <= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD
+			) {
+				const rolledFromChain = chain.expiryDates?.find((ed: string) => {
+					const candidateDte = Math.ceil((new Date(ed).getTime() - Date.now()) / 86400000);
+					return candidateDte >= 4;
+				});
+				const nextWeekRef = new Date(Date.now() + 7 * 86400000);
+				const rolledExpiry = rolledFromChain || this.getUpcomingExpiry(selectedSymbol, nextWeekRef, false);
+				if (rolledExpiry && rolledExpiry > targetExpiry) {
+					logger.info(
+						`[DerivativeStrategy] Institutional Expiry Auto-Roll: ${selectedSymbol} ${strategy.name} rolled from ${targetExpiry} (${dte} DTE) to ${rolledExpiry} to prevent near-expiry theta trap.`,
+						{ event: "DERIVATIVE_EXPIRY_AUTO_ROLLED", symbol: selectedSymbol, fromExpiry: targetExpiry, toExpiry: rolledExpiry, originalDte: dte },
+					);
+					targetExpiry = rolledExpiry;
+					dteMs = new Date(targetExpiry).getTime() - Date.now();
+					dte = Math.max(1, Math.ceil(dteMs / 86400000));
+					macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+				}
+			}
+
+			// Dynamic OI-Wall Wing Placement for Iron Condor when live OI walls exist
+			if (
+				strategy.name === "Iron Condor" &&
+				microstructure.hasLiveOi &&
+				microstructure.recommendedIronCondorStepOffset > 1
+			) {
+				const step = microstructure.recommendedIronCondorStepOffset;
+				strategy = {
+					...strategy,
+					legs: [
+						{ action: "BUY", type: "PE", strikeOffsetSteps: -(step + 1) },
+						{ action: "SELL", type: "PE", strikeOffsetSteps: -step },
+						{ action: "SELL", type: "CE", strikeOffsetSteps: step },
+						{ action: "BUY", type: "CE", strikeOffsetSteps: step + 1 },
+					],
+				};
+			}
+
 			// ── Multi-Tenure Monthly Expiries (M1, M2, M3) Analysis ───────────────────
 			const isPutOriented = strategy.name.includes("Put") || strategy.outlook === "bearish";
 			const multiExpiryComparison = await derivativesService
@@ -673,15 +1348,22 @@ export class DerivativeStrategy extends BaseStrategy {
 			if (timeHorizon === "short_term" && multiExpiryComparison?.calls && multiExpiryComparison.calls.length >= 2) {
 				if (strategy.strategyType === "BUYER") {
 					const m2 = multiExpiryComparison.calls.find((c: any) => c.tenure === "next_month");
-					if (m2?.expiryDate) targetExpiry = m2.expiryDate;
+					if (m2?.expiryDate) {
+						targetExpiry = m2.expiryDate;
+						dteMs = new Date(targetExpiry).getTime() - Date.now();
+						dte = Math.max(1, Math.ceil(dteMs / 86400000));
+						macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+					}
 				} else {
 					const m1 = multiExpiryComparison.calls.find((c: any) => c.tenure === "near_month");
-					if (m1?.expiryDate) targetExpiry = m1.expiryDate;
+					if (m1?.expiryDate) {
+						targetExpiry = m1.expiryDate;
+						dteMs = new Date(targetExpiry).getTime() - Date.now();
+						dte = Math.max(1, Math.ceil(dteMs / 86400000));
+						macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+					}
 				}
 			}
-
-			const dteMs = new Date(targetExpiry).getTime() - Date.now();
-			const dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
 			let payoff = this.buildLegsAndPayoff(
 				selectedSymbol,
@@ -727,27 +1409,118 @@ export class DerivativeStrategy extends BaseStrategy {
 					`[DerivativeStrategy] 🛑 Tradeability VETO: ${selectedSymbol} ${strategy.name} contains unlisted or zero-liquidity leg(s).`,
 					{ symbol: selectedSymbol, untradeableCount: payoff.untradeableLegsCount },
 				);
-				return null;
+				return { pick: null, outcome: "GUARDRAIL_VETO", reason: "UNTRADEABLE_LEGS" };
 			}
 
 			if (payoff.totalNetPremium <= 0) {
-				return null;
+				return { pick: null, outcome: "FEED_UNAVAILABLE", reason: "ZERO_NET_PREMIUM" };
 			}
 
-			const entryPrice = payoff.totalNetPremium;
-			const { targetPrice, stoplossPrice, rrRatio } = computeDerivativeTargets(
-				entryPrice,
+			let entryPrice = payoff.totalNetPremium;
+			let targets = computeDerivativeTargets(entryPrice, strategy, payoff.isCredit, timeHorizon);
+			let guardrailReport = evaluateDerivativeGuardrails({
+				symbol: selectedSymbol,
 				strategy,
-				payoff.isCredit,
+				spotPrice,
+				atmStrike,
+				strikeInterval,
+				dte,
+				iv,
+				isIndexSymbol,
+				payoff,
+				rrRatio: targets.rrRatio,
 				timeHorizon,
-			);
-			if (rrRatio < 1.5) {
-				logger.warn(
-					`🛑 [DerivativeStrategy] Sub-optimal R:R (${rrRatio.toFixed(2)}x < 1.50x) for ${selectedSymbol} ${strategy.name}. Rejecting.`,
-					{ event: "DERIVATIVE_RR_REJECTED", symbol: selectedSymbol, strategy: strategy.name, rrRatio },
-				);
-				return null;
+				hasCatalystBeforeExpiry: macroContext.hasCatalystBeforeExpiry,
+				inPostEventCooldown: macroContext.inPostEventCooldown,
+				microstructure,
+				realizedDailyAtr,
+			});
+
+			// Auto-downgrade non-compliant Long Straddle / Long Strangle to defined-risk directional debit spread
+			if (!guardrailReport.passed && isLongVolatilityStrategy(strategy.name)) {
+				const fallbackSpreadName =
+					recentCloses.length >= 5 && spotPrice < recentCloses[recentCloses.length - 1]
+						? "Bear Put Spread"
+						: "Bull Call Spread";
+				const downgraded = STRATEGY_CATALOGUE.find((s) => s.name === fallbackSpreadName);
+				if (downgraded) {
+					logger.warn(
+						`[DerivativeStrategy] Long-vol guardrail triggered (${guardrailReport.failedGuardrails.join(", ")}) for ${selectedSymbol} ${strategy.name}; auto-downgrading to defined-risk ${downgraded.name}.`,
+						{ event: "DERIVATIVE_LONG_VOL_DOWNGRADED", symbol: selectedSymbol, failedGuardrails: guardrailReport.failedGuardrails, downgradedTo: downgraded.name },
+					);
+					strategy = downgraded;
+					payoff = this.buildLegsAndPayoff(
+						selectedSymbol,
+						strategy,
+						spotPrice,
+						atmStrike,
+						strikeInterval,
+						lotSize,
+						chain,
+						dte,
+						iv,
+						targetExpiry,
+					);
+					if (payoff.totalNetPremium <= 0) {
+						return { pick: null, outcome: "GUARDRAIL_VETO", reason: "DOWNGRADE_ZERO_PREMIUM" };
+					}
+					entryPrice = payoff.totalNetPremium;
+					targets = computeDerivativeTargets(entryPrice, strategy, payoff.isCredit, timeHorizon);
+					guardrailReport = evaluateDerivativeGuardrails({
+						symbol: selectedSymbol,
+						strategy,
+						spotPrice,
+						atmStrike,
+						strikeInterval,
+						dte,
+						iv,
+						isIndexSymbol,
+						payoff,
+						rrRatio: targets.rrRatio,
+						timeHorizon,
+						hasCatalystBeforeExpiry: macroContext.hasCatalystBeforeExpiry,
+						inPostEventCooldown: macroContext.inPostEventCooldown,
+						microstructure,
+						realizedDailyAtr,
+					});
+				}
 			}
+
+			const { targetPrice, stoplossPrice, rrRatio } = targets;
+			if (!guardrailReport.passed) {
+				logger.warn(
+					`🛑 [DerivativeStrategy] Institutional Guardrail VETO (${guardrailReport.failedGuardrails.join(", ")}) for ${selectedSymbol} ${strategy.name}. Rejecting pick.`,
+					{
+						event: "DERIVATIVE_GUARDRAIL_REJECTED",
+						symbol: selectedSymbol,
+						strategy: strategy.name,
+						failedGuardrails: guardrailReport.failedGuardrails,
+						metrics: guardrailReport.metrics,
+						engineVersion: guardrailReport.engineVersion,
+					},
+				);
+				return {
+					pick: null,
+					outcome: "GUARDRAIL_VETO",
+					reason: guardrailReport.failedGuardrails.join(","),
+				};
+			}
+
+			const productType: "MIS" | "NRML" =
+				timeHorizon === "intraday" ||
+				(strategy.strategyType === "BUYER" && dte <= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD)
+					? "MIS"
+					: "NRML";
+			const overnightCarryAllowed = productType === "NRML";
+			const timeStopIst =
+				timeHorizon === "intraday"
+					? "14:30 IST"
+					: strategy.strategyType === "BUYER" && dte <= 3
+						? "14:30 IST (pre-expiry)"
+						: null;
+			const combinedStopLossPct = +(Math.abs(stoplossPrice - entryPrice) / Math.max(entryPrice, 1) * 100).toFixed(1);
+			const advisoryDisclaimer =
+				"Decision-support signal only (FASP-AI). Derivatives trading carries substantial risk of capital loss and rapid time-decay near expiry; confirm suitability with your risk profile or SEBI-registered advisor.";
 
 			const highIvBenchmark = isIndexSymbol ? 22 : 32;
 			const lowIvBenchmark = isIndexSymbol ? 14 : 20;
@@ -765,10 +1538,10 @@ export class DerivativeStrategy extends BaseStrategy {
 			const instrumentName = `${selectedSymbol} ${strategy.name} (${horizonLabel})`;
 
 			const executionGuidance = timeHorizon === "intraday"
-				? `Minimum execution order is 1 Lot (${lotSize} units). Intraday breakout call: strict stoploss at ₹${stoplossPrice}, square off before 3:15 PM IST. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+				? `Product: ${productType} (No Overnight Carry). Minimum execution order is 1 Lot (${lotSize} units). Intraday breakout call: strict combined stoploss at ₹${stoplossPrice} (-${combinedStopLossPct}%), time-stop at ${timeStopIst}, square off before 3:15 PM IST. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
 				: timeHorizon === "ultra_short_term"
-					? `Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry income spread: harvest theta decay through Thursday expiry. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
-					: `Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O: target monthly trend continuation. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
+					? `Product: ${productType}${overnightCarryAllowed ? "" : " (No Overnight Carry)"}. Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry structure (${dte} DTE): combined stoploss at ₹${stoplossPrice} (${combinedStopLossPct}%). Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+					: `Product: ${productType}. Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O (${dte} DTE): target monthly trend continuation with combined stoploss at ₹${stoplossPrice}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
 
 			const rationale = await context.service.generateRationale({
 				category: "derivatives",
@@ -813,82 +1586,103 @@ export class DerivativeStrategy extends BaseStrategy {
 					`🛑 [DerivativeStrategy] Hard Risk Breach: Option seller strategy '${strategy.name}' has unhedged unlimited loss.`,
 					{ event: "UNHEDGED_OPTION_SELLER_BLOCKED", symbol: selectedSymbol, strategy: strategy.name },
 				);
-				return null;
+				return { pick: null, outcome: "GUARDRAIL_VETO", reason: "UNHEDGED_OPTION_SELLER_BLOCKED" };
 			}
 
 			return {
-				category: "derivatives",
-				instrumentId,
-				instrumentName,
-				symbol: selectedSymbol,
-				exchange: "NSE",
-				recoDate: context.today,
-				recoPrice: entryPrice,
-				targetPrice,
-				stoplossPrice,
-				currentPrice: entryPrice,
-				status: "live",
-				expiryDate: targetExpiry,
-				rationale,
-				riskLevel: strategy.risk,
-				suitableFor: this.deriveSuitableFor(strategy.risk, "derivatives"),
-				timeHorizon,
-				confidenceScore: this.getConfidenceScore(
-					"derivatives",
-					Math.round(payoff.pop * 0.7 + (payoff.allLegsTradeable ? 30 : 0)),
-					100,
-					Object.keys(payoff.greeks || {}).length + 4,
-				),
-				sectorCategory: isIndexSymbol ? "Index Derivatives" : "Stock Derivatives",
-				keyMetrics: {
-					strategy: strategy.name,
-					strategyType: strategy.strategyType,
-					description: strategy.description,
-					outlook: strategy.outlook,
-					lotSize,
-					minOrderQuantity: lotSize,
-					orderMultiple: lotSize,
-					minContractValue: Math.round(lotSize * spotPrice),
-					marginPerLot: payoff.marginRequired,
-					maxProfitPerLot: payoff.maxProfit,
-					maxLossPerLot: payoff.maxLoss,
-					allLegsTradeable: payoff.allLegsTradeable,
-					isTradeable: payoff.allLegsTradeable,
-					executionGuidance,
-					strikePrice: atmStrike,
-					spotPrice,
-					premiumPerUnit: payoff.netPremium,
-					totalNetPremium: payoff.totalNetPremium,
-					iv,
-					impliedVolatility: iv,
-					ivRegime: ivRegimeLabel,
-					volPreference: strategy.volPreference,
-					isCreditStrategy: payoff.isCredit,
-					expiry: targetExpiry,
+				outcome: "GENERATED",
+				pick: {
+					category: "derivatives",
+					instrumentId,
+					instrumentName,
+					symbol: selectedSymbol,
+					exchange: "NSE",
+					recoDate: context.today,
+					recoPrice: entryPrice,
+					targetPrice,
+					stoplossPrice,
+					currentPrice: entryPrice,
+					status: "live",
 					expiryDate: targetExpiry,
-					legs: payoff.legs,
-					maxProfit: payoff.maxProfit,
-					maxLoss: payoff.maxLoss,
-					breakeven: payoff.breakeven,
-					pop: payoff.pop,
-					probabilityOfProfit: payoff.pop,
-					dte,
+					rationale,
+					riskLevel: strategy.risk,
+					suitableFor: this.deriveSuitableFor(strategy.risk, "derivatives"),
 					timeHorizon,
-					horizonLabel,
-					marginRequired: payoff.marginRequired,
-					greeks: payoff.greeks,
-					regulatoryNote: `${SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_DISCLAIMER} ${SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_DISCLAIMER}`,
-					cashMarginRequiredPct: SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_MIN_PCT,
-					expiryDayELMPct: SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_SURCHARGE_PCT,
-					sebiCircularRef: SEBI_FNO_FRAMEWORK_2026.CIRCULAR_REF,
-					multiTenureComparison: multiExpiryComparison,
+					confidenceScore: this.getConfidenceScore(
+						"derivatives",
+						Math.round(payoff.pop * 0.7 + (payoff.allLegsTradeable ? 30 : 0)),
+						100,
+						Object.keys(payoff.greeks || {}).length + 4,
+					),
+					sectorCategory: isIndexSymbol ? "Index Derivatives" : "Stock Derivatives",
+					keyMetrics: {
+						strategy: strategy.name,
+						strategyType: strategy.strategyType,
+						description: strategy.description,
+						outlook: strategy.outlook,
+						lotSize,
+						minOrderQuantity: lotSize,
+						orderMultiple: lotSize,
+						minContractValue: Math.round(lotSize * spotPrice),
+						marginPerLot: payoff.marginRequired,
+						maxProfitPerLot: payoff.maxProfit,
+						maxLossPerLot: payoff.maxLoss,
+						allLegsTradeable: payoff.allLegsTradeable,
+						isTradeable: payoff.allLegsTradeable,
+						executionGuidance,
+						strikePrice: atmStrike,
+						spotPrice,
+						premiumPerUnit: payoff.netPremium,
+						totalNetPremium: payoff.totalNetPremium,
+						iv,
+						impliedVolatility: iv,
+						ivRegime: ivRegimeLabel,
+						volPreference: strategy.volPreference,
+						isCreditStrategy: payoff.isCredit,
+						expiry: targetExpiry,
+						expiryDate: targetExpiry,
+						legs: payoff.legs,
+						maxProfit: payoff.maxProfit,
+						maxLoss: payoff.maxLoss,
+						breakeven: payoff.breakeven,
+						pop: payoff.pop,
+						probabilityOfProfit: payoff.pop,
+						dte,
+						timeHorizon,
+						horizonLabel,
+						marginRequired: payoff.marginRequired,
+						greeks: payoff.greeks,
+						regulatoryNote: `${SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_DISCLAIMER} ${SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_DISCLAIMER}`,
+						advisoryDisclaimer,
+						productType,
+						overnightCarryAllowed,
+						timeStopIst,
+						combinedStopLossPct,
+						dailyThetaBleedPct: guardrailReport.metrics.dailyThetaBleedPct,
+						breakevenToAtrRatio: guardrailReport.metrics.breakevenToAtrRatio,
+						realizedDailyAtr,
+						microstructure,
+						macroEventContext: macroContext,
+						rrRatio: +rrRatio.toFixed(2),
+						engineVersion: guardrailReport.engineVersion,
+						calculationTimestamp: guardrailReport.calculationTimestamp,
+						guardrailChecks: {
+							passed: guardrailReport.passed,
+							checksEvaluated: guardrailReport.checksEvaluated,
+							warnings: guardrailReport.warnings,
+						},
+						cashMarginRequiredPct: SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_MIN_PCT,
+						expiryDayELMPct: SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_SURCHARGE_PCT,
+						sebiCircularRef: SEBI_FNO_FRAMEWORK_2026.CIRCULAR_REF,
+						multiTenureComparison: multiExpiryComparison,
+					},
 				},
 			};
 		} catch (error) {
 			logger.warn(
 				`[DerivativeStrategy] Candidate generation failed for ${params.symbol} (${params.timeHorizon}): ${error instanceof Error ? error.message : String(error)}`,
 			);
-			return null;
+			return { pick: null, outcome: "FEED_UNAVAILABLE", reason: error instanceof Error ? error.message : String(error) };
 		}
 	}
 
@@ -1249,8 +2043,9 @@ export class DerivativeStrategy extends BaseStrategy {
 			return adjustForHoliday(endNext).toISOString().split("T")[0];
 		}
 
-		// Benchmark weekly indices (NIFTY on Thursday = 4, SENSEX on Friday = 5)
-		const targetDay = isBse ? 5 : 4;
+		// Benchmark weekly indices under SEBI/NSE 2026 framework:
+		// NIFTY (NSE) expires on Tuesday (day 2); SENSEX (BSE) expires on Thursday (day 4).
+		const targetDay = isBse ? 4 : 2;
 		const currentDay = istDate.getUTCDay();
 		let daysToAdd = (targetDay - currentDay + 7) % 7;
 		if (daysToAdd === 0) {
@@ -1328,12 +2123,31 @@ export class DerivativeStrategy extends BaseStrategy {
 			}
 
 			const { symbol, spotPrice, lotSize, sector } = targetItem;
+			const isIndexSymbol = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(symbol);
 			const forceMonthly = timeHorizon === "short_term";
-			const targetExpiry = this.getUpcomingExpiry(symbol, new Date(), forceMonthly);
-			const dteMs = new Date(targetExpiry).getTime() - Date.now();
-			const dte = Math.max(1, Math.ceil(dteMs / 86400000));
+			let targetExpiry = this.getUpcomingExpiry(symbol, new Date(), forceMonthly);
+			let dteMs = new Date(targetExpiry).getTime() - Date.now();
+			let dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
-			let strategy = selectStrategy(spotPrice, 18, [spotPrice], context.recentIds, symbol, persona);
+			let strategy = selectStrategy(spotPrice, 18, [spotPrice], context.recentIds, symbol, persona, {
+				dte,
+				timeHorizon,
+			});
+
+			// Institutional Auto-Roll in fallback mode: avoid DTE <= 2 buyer theta traps
+			if (
+				strategy.strategyType === "BUYER" &&
+				!forceMonthly &&
+				dte <= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD
+			) {
+				const rolledExpiry = this.getUpcomingExpiry(symbol, new Date(Date.now() + 7 * 86400000), false);
+				if (rolledExpiry && rolledExpiry > targetExpiry) {
+					targetExpiry = rolledExpiry;
+					dteMs = new Date(targetExpiry).getTime() - Date.now();
+					dte = Math.max(1, Math.ceil(dteMs / 86400000));
+				}
+			}
+
 			const strikeInterval = this.getStrikeInterval(symbol, spotPrice);
 			const atmStrike = Math.round(spotPrice / strikeInterval) * strikeInterval;
 
@@ -1371,20 +2185,81 @@ export class DerivativeStrategy extends BaseStrategy {
 				}
 			}
 
-			const entryPrice = payoff.totalNetPremium;
-			const { targetPrice, stoplossPrice, rrRatio } = computeDerivativeTargets(
-				entryPrice,
+			let entryPrice = payoff.totalNetPremium;
+			let targets = computeDerivativeTargets(entryPrice, strategy, payoff.isCredit, timeHorizon);
+			let guardrailReport = evaluateDerivativeGuardrails({
+				symbol,
 				strategy,
-				payoff.isCredit,
+				spotPrice,
+				atmStrike,
+				strikeInterval,
+				dte,
+				iv: 18,
+				isIndexSymbol,
+				payoff,
+				rrRatio: targets.rrRatio,
 				timeHorizon,
-			);
-			if (rrRatio < 1.5) {
+			});
+
+			// Auto-downgrade non-compliant long-volatility fallback to defined-risk Bull Call Spread
+			if (!guardrailReport.passed && isLongVolatilityStrategy(strategy.name)) {
+				const safeSpread = STRATEGY_CATALOGUE.find((s) => s.name === "Bull Call Spread");
+				if (safeSpread) {
+					strategy = safeSpread;
+					payoff = this.buildLegsAndPayoff(
+						symbol,
+						strategy,
+						spotPrice,
+						atmStrike,
+						strikeInterval,
+						lotSize,
+						undefined,
+						dte,
+						18,
+						targetExpiry,
+					);
+					entryPrice = payoff.totalNetPremium;
+					targets = computeDerivativeTargets(entryPrice, strategy, payoff.isCredit, timeHorizon);
+					guardrailReport = evaluateDerivativeGuardrails({
+						symbol,
+						strategy,
+						spotPrice,
+						atmStrike,
+						strikeInterval,
+						dte,
+						iv: 18,
+						isIndexSymbol,
+						payoff,
+						rrRatio: targets.rrRatio,
+						timeHorizon,
+					});
+				}
+			}
+
+			const { targetPrice, stoplossPrice, rrRatio } = targets;
+			if (!guardrailReport.passed) {
 				logger.warn(
-					`🛑 [DerivativeStrategy/fallback] Sub-optimal R:R (${rrRatio.toFixed(2)}x < 1.50x) for ${symbol} ${strategy.name}. Rejecting.`,
-					{ event: "DERIVATIVE_RR_REJECTED", symbol, strategy: strategy.name, rrRatio },
+					`🛑 [DerivativeStrategy/fallback] Institutional Guardrail VETO (${guardrailReport.failedGuardrails.join(", ")}) for ${symbol} ${strategy.name}. Rejecting.`,
+					{ event: "DERIVATIVE_GUARDRAIL_REJECTED", symbol, strategy: strategy.name, failedGuardrails: guardrailReport.failedGuardrails, rrRatio },
 				);
 				return null;
 			}
+
+			const productType: "MIS" | "NRML" =
+				timeHorizon === "intraday" ||
+				(strategy.strategyType === "BUYER" && dte <= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD)
+					? "MIS"
+					: "NRML";
+			const overnightCarryAllowed = productType === "NRML";
+			const timeStopIst =
+				timeHorizon === "intraday"
+					? "14:30 IST"
+					: strategy.strategyType === "BUYER" && dte <= 3
+						? "14:30 IST (pre-expiry)"
+						: null;
+			const combinedStopLossPct = +(Math.abs(stoplossPrice - entryPrice) / Math.max(entryPrice, 1) * 100).toFixed(1);
+			const advisoryDisclaimer =
+				"Decision-support signal only (FASP-AI). Derivatives trading carries substantial risk of capital loss and rapid time-decay near expiry; confirm suitability with your risk profile or SEBI-registered advisor.";
 
 			const horizonTag = timeHorizon === "intraday" ? "INTRADAY" : timeHorizon === "ultra_short_term" ? "WEEKLY" : "MONTHLY";
 			const horizonLabel = timeHorizon === "intraday" ? "Intraday" : timeHorizon === "ultra_short_term" ? "Weekly" : "Monthly";
@@ -1392,10 +2267,10 @@ export class DerivativeStrategy extends BaseStrategy {
 			const instrumentName = `${symbol} ${strategy.name} (${horizonLabel})`;
 
 			const executionGuidance = timeHorizon === "intraday"
-				? `Minimum execution order is 1 Lot (${lotSize} units). Intraday breakout call: strict stoploss at ₹${stoplossPrice}, square off before 3:15 PM IST. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+				? `Product: ${productType} (No Overnight Carry). Minimum execution order is 1 Lot (${lotSize} units). Intraday breakout call: strict combined stoploss at ₹${stoplossPrice} (-${combinedStopLossPct}%), time-stop at ${timeStopIst}, square off before 3:15 PM IST. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
 				: timeHorizon === "ultra_short_term"
-					? `Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry income spread: harvest theta decay through Thursday expiry. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
-					: `Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O: target monthly trend continuation. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
+					? `Product: ${productType}${overnightCarryAllowed ? "" : " (No Overnight Carry)"}. Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry structure (${dte} DTE): combined stoploss at ₹${stoplossPrice} (${combinedStopLossPct}%). Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
+					: `Product: ${productType}. Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O (${dte} DTE): target monthly trend continuation with combined stoploss at ₹${stoplossPrice}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
 
 			const rationale = await context.service.generateRationale({
 				category: "derivatives",
@@ -1503,6 +2378,20 @@ export class DerivativeStrategy extends BaseStrategy {
 					marginRequired: payoff.marginRequired,
 					greeks: payoff.greeks,
 					regulatoryNote: `${SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_DISCLAIMER} ${SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_DISCLAIMER}`,
+					advisoryDisclaimer,
+					productType,
+					overnightCarryAllowed,
+					timeStopIst,
+					combinedStopLossPct,
+					dailyThetaBleedPct: guardrailReport.metrics.dailyThetaBleedPct,
+					rrRatio: +rrRatio.toFixed(2),
+					engineVersion: guardrailReport.engineVersion,
+					calculationTimestamp: guardrailReport.calculationTimestamp,
+					guardrailChecks: {
+						passed: guardrailReport.passed,
+						checksEvaluated: guardrailReport.checksEvaluated,
+						warnings: guardrailReport.warnings,
+					},
 					cashMarginRequiredPct: SEBI_FNO_FRAMEWORK_2026.CASH_MARGIN_MIN_PCT,
 					expiryDayELMPct: SEBI_FNO_FRAMEWORK_2026.EXPIRY_DAY_ELM_SURCHARGE_PCT,
 					sebiCircularRef: SEBI_FNO_FRAMEWORK_2026.CIRCULAR_REF,
