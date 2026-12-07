@@ -362,6 +362,28 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			expect(res).toBeNull();
 		});
 
+		it("rejects NSE Emerge SME & sub-₹500 Cr micro-caps (e.g. Rama Telecom / RTL) in both Rupees and Crores units", async () => {
+			const { checkInstitutionalPotdEligibility, normalizeMarketCapCrores } = await import(
+				"../services/picks/stock-strategy"
+			);
+
+			expect(normalizeMarketCapCrores("1400000000")).toBeCloseTo(140, 2); // ₹140 Cr stored in Rupees
+			expect(normalizeMarketCapCrores("140")).toBeCloseTo(140, 2); // ₹140 Cr stored in Crores
+			expect(normalizeMarketCapCrores("1995000")).toBeCloseTo(1995000, 2); // Reliance stored in Crores
+
+			// Rama Telecom (NSE SME, series SM)
+			expect(checkInstitutionalPotdEligibility({ symbol: "RTL", series: "SM", exchange: "NSE", marketCapValue: "1450000000" }).eligible).toBe(false);
+			// Sub-₹500 Cr stored in Rupees even if series defaults to EQ
+			expect(checkInstitutionalPotdEligibility({ symbol: "RTL", series: "EQ", exchange: "NSE", marketCapValue: "1450000000" }).eligible).toBe(false);
+			// Sub-₹500 Cr stored in Crores
+			expect(checkInstitutionalPotdEligibility({ symbol: "RTL", series: "EQ", exchange: "NSE", marketCapValue: "145" }).eligible).toBe(false);
+			// Micro Cap category
+			expect(checkInstitutionalPotdEligibility({ symbol: "MICROX", series: "EQ", marketCapCategory: "Micro Cap" }).eligible).toBe(false);
+			// Eligible mainboard ₹650 Cr Small Cap (Rupees) and ₹19.95L Cr Large Cap (Crores)
+			expect(checkInstitutionalPotdEligibility({ symbol: "GOODSM", series: "EQ", exchange: "NSE", marketCapCategory: "Small Cap", marketCapValue: "6500000000" }).eligible).toBe(true);
+			expect(checkInstitutionalPotdEligibility({ symbol: "RELIANCE", series: "EQ", exchange: "NSE", marketCapCategory: "Large Cap", marketCapValue: "1995000" }).eligible).toBe(true);
+		});
+
 		it("GlobalStockStrategy rejects ETFs (QQQ) and fails closed when DB has no eligible equity rows", async () => {
 			const { GlobalStockStrategy } = await import("../services/picks/global-stock-strategy");
 			const prev = process.env.ALLOW_SYNTHETIC_GLOBAL_FALLBACK;

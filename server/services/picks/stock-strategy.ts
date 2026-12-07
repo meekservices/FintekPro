@@ -42,6 +42,65 @@ import { unifiedInstrumentConsensusService } from "../unified-instrument-consens
 import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
 import type { DailyMarketBriefSnapshot } from "../golden-pricing/GoldenPricingEngine";
 
+const BLOCKED_EXCHANGE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z", "MT", "IT", "T"]);
+export const MIN_INSTITUTIONAL_MARKET_CAP_CRORES = 500;
+
+/**
+ * Normalizes `marketCapValue` into ₹ Crores regardless of whether the source row
+ * stores absolute Rupees (>= 1e8, per schema.ts) or legacy Crores (< 1e8).
+ *
+ * @param rawValue - Raw market cap from DB or feed
+ * @returns Market cap in ₹ Crores, or null if unavailable/non-positive
+ */
+export function normalizeMarketCapCrores(rawValue: number | string | null | undefined): number | null {
+	const v = Number(rawValue);
+	if (!Number.isFinite(v) || v <= 0) return null;
+	return v >= 1e8 ? v / 1e7 : v;
+}
+
+/**
+ * Institutional POTD eligibility gate: strictly rejects NSE Emerge / BSE SME boards,
+ * Trade-for-Trade / Surveillance series (SM, ST, BE, BZ, Z, etc.), Micro Cap stocks,
+ * and equities below ₹500 Cr market capitalization.
+ *
+ * @param stock - Candidate equity metadata
+ * @returns `{ eligible, reason?, marketCapCrores }`
+ */
+export function checkInstitutionalPotdEligibility(stock: {
+	symbol?: string | null;
+	series?: string | null;
+	exchange?: string | null;
+	marketCapCategory?: string | null;
+	marketCapValue?: number | string | null;
+}): { eligible: boolean; reason?: string; marketCapCrores: number | null } {
+	const sym = (stock.symbol || "").trim().toUpperCase();
+	const series = (stock.series || "").trim().toUpperCase();
+	const exchange = (stock.exchange || "").trim().toUpperCase();
+	const category = (stock.marketCapCategory || "").trim().toLowerCase();
+	const marketCapCrores = normalizeMarketCapCrores(stock.marketCapValue);
+
+	if (series && BLOCKED_EXCHANGE_SERIES.has(series)) {
+		return { eligible: false, reason: `Restricted/SME exchange series '${series}'`, marketCapCrores };
+	}
+	if (sym.endsWith("-SM") || sym.endsWith("-ST") || sym.endsWith("-BE")) {
+		return { eligible: false, reason: `SME/T2T symbol suffix on '${sym}'`, marketCapCrores };
+	}
+	if (exchange.includes("SME") || exchange.includes("EMERGE")) {
+		return { eligible: false, reason: `SME board listing '${exchange}'`, marketCapCrores };
+	}
+	if (category === "micro cap" || category === "micro_cap" || category === "sme") {
+		return { eligible: false, reason: `Micro-cap/SME category '${stock.marketCapCategory}'`, marketCapCrores };
+	}
+	if (marketCapCrores !== null && marketCapCrores < MIN_INSTITUTIONAL_MARKET_CAP_CRORES) {
+		return {
+			eligible: false,
+			reason: `Market cap ₹${marketCapCrores.toFixed(1)} Cr below ₹${MIN_INSTITUTIONAL_MARKET_CAP_CRORES} Cr institutional floor`,
+			marketCapCrores,
+		};
+	}
+	return { eligible: true, marketCapCrores };
+}
+
 // ── Macro context cache for AI grounding ─────────────────────────────────────
 // Fetched once per generate() run from getDailyMarketBriefLiveSnapshot().
 // Shared across all getAIAlphaBoost() calls in the same POTD batch to avoid
@@ -966,8 +1025,24 @@ export class StockStrategy extends BaseStrategy {
 				${listedStocks.averageVolume} IS NULL
 				OR CAST(${listedStocks.averageVolume} AS DECIMAL) > 0
 			)`,
-			// Exclude Trade-for-Trade / Surveillance / SME series (BE, BZ, SZ, SM, ST, Z)
-			sql`(${listedStocks.nseCode} IS NULL OR ${listedStocks.nseCode} NOT IN ('BE', 'BZ', 'SZ', 'SM', 'ST', 'Z'))`,
+			// Exclude Trade-for-Trade / Surveillance / SME series (BE, BZ, SZ, SM, ST, Z, MT, IT) on BOTH series & nseCode
+			sql`(${listedStocks.series} IS NULL OR UPPER(${listedStocks.series}) NOT IN ('BE', 'BZ', 'SZ', 'SM', 'ST', 'Z', 'MT', 'IT', 'T'))`,
+			sql`(${listedStocks.nseCode} IS NULL OR UPPER(${listedStocks.nseCode}) NOT IN ('BE', 'BZ', 'SZ', 'SM', 'ST', 'Z', 'MT', 'IT', 'T'))`,
+			sql`UPPER(${listedStocks.symbol}) NOT LIKE '%-SM' AND UPPER(${listedStocks.symbol}) NOT LIKE '%-ST'`,
+			sql`(${listedStocks.exchange} IS NULL OR (UPPER(${listedStocks.exchange}) NOT LIKE '%SME%' AND UPPER(${listedStocks.exchange}) NOT LIKE '%EMERGE%'))`,
+			sql`(${listedStocks.marketCapCategory} IS NULL OR LOWER(${listedStocks.marketCapCategory}) NOT IN ('micro cap', 'micro_cap', 'sme'))`,
+			// Exclude sub-₹500 Cr micro-caps (handles both absolute ₹ >= 1e8 and legacy Crore-scaled values)
+			sql`(
+				${listedStocks.marketCapValue} IS NULL
+				OR CAST(${listedStocks.marketCapValue} AS DECIMAL) <= 0
+				OR (
+					CASE
+						WHEN CAST(${listedStocks.marketCapValue} AS DECIMAL) >= 100000000
+							THEN CAST(${listedStocks.marketCapValue} AS DECIMAL) / 10000000
+						ELSE CAST(${listedStocks.marketCapValue} AS DECIMAL)
+					END
+				) >= 500
+			)`,
 			baseSectorFilter,
 		);
 
@@ -1478,6 +1553,21 @@ export class StockStrategy extends BaseStrategy {
 				);
 				continue;
 			}
+
+			// Gate 10: Institutional SME & Micro-Cap Hard VETO (blocks NSE Emerge/BSE SME & sub-₹500 Cr illiquid stocks like RTL)
+			const eligibility = checkInstitutionalPotdEligibility({
+				symbol: topStock.symbol,
+				series: (topStock as any).series,
+				exchange: topStock.exchange,
+				marketCapCategory: topStock.marketCapCategory || topStock.marketCap,
+				marketCapValue: (topStock as any).marketCapValue,
+			});
+			if (!eligibility.eligible) {
+				logger.warn(
+					`[StockStrategy] 🛡️ Gate 10 SME/Micro-Cap VETO: ${topStock.symbol} rejected (${eligibility.reason}). Trying next candidate.`,
+				);
+				continue;
+			}
 			const alphaBasketActive = crossEngineSignals?.activeBySymbol.get(candSymUpper) ?? null;
 
 			const sectorLabel = broadSector.label;
@@ -1537,13 +1627,7 @@ export class StockStrategy extends BaseStrategy {
 				STOCK_SCORE_MAX,
 			);
 
-			// SME & Micro-Cap Liquidity Guardrail
-			const isSmeStock = ((topStock as any).series === "SM") || 
-				(topStock.symbol && topStock.symbol.endsWith("-SM")) ||
-				(Number((topStock as any).marketCapValue || 0) > 0 && Number((topStock as any).marketCapValue) < 500);
-			if (isSmeStock) {
-				confidenceScore = Math.min(confidenceScore, 80);
-			}
+			// SME & Micro-Cap candidates are already hard-vetoed at SQL + Gate 10 above.
 
 			const suggestedAllocation = calculateSuggestedAllocation(
 				"listed_stocks",
