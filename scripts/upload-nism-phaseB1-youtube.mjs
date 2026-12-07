@@ -305,6 +305,7 @@ async function main() {
     if (!putRes.ok) throw new Error(`Upload failed (${putRes.status}): ${JSON.stringify(uploaded)}`);
 
     if (fs.existsSync(thumbPath)) {
+      await new Promise((r) => setTimeout(r, 8500)); // YT-SOP v2.0 thumbnail pacing
       const tRes = await fetchWithRetry(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${uploaded.id}&uploadType=media`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/png" },

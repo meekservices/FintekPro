@@ -289,6 +289,21 @@
       "youtubeVideoId": "nPytXwjRtBw",
       "youtubeUrl": "https://www.youtube.com/watch?v=nPytXwjRtBw",
       "reusedFrom": null
+    },
+    "5": {
+      "youtubeVideoId": "4d8s0W4KBdU",
+      "youtubeUrl": "https://www.youtube.com/watch?v=4d8s0W4KBdU",
+      "reusedFrom": null
+    },
+    "6": {
+      "youtubeVideoId": "GXdQJ9_FTCw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=GXdQJ9_FTCw",
+      "reusedFrom": null
+    },
+    "7": {
+      "youtubeVideoId": "gARraRnGVaw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=gARraRnGVaw",
+      "reusedFrom": null
     }
   },
   "nism-xiii": {
@@ -411,6 +426,21 @@
       "youtubeVideoId": "nPytXwjRtBw",
       "youtubeUrl": "https://www.youtube.com/watch?v=nPytXwjRtBw",
       "reusedFrom": "nism-i:4"
+    },
+    "25": {
+      "youtubeVideoId": "4d8s0W4KBdU",
+      "youtubeUrl": "https://www.youtube.com/watch?v=4d8s0W4KBdU",
+      "reusedFrom": "nism-i:5"
+    },
+    "26": {
+      "youtubeVideoId": "GXdQJ9_FTCw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=GXdQJ9_FTCw",
+      "reusedFrom": "nism-i:6"
+    },
+    "27": {
+      "youtubeVideoId": "gARraRnGVaw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=gARraRnGVaw",
+      "reusedFrom": "nism-i:7"
     }
   },
   "nism-xa": {
@@ -458,6 +488,36 @@
       "youtubeVideoId": "3X4mgYdpuq0",
       "youtubeUrl": "https://www.youtube.com/watch?v=3X4mgYdpuq0",
       "reusedFrom": "nism-vd:1"
+    },
+    "7": {
+      "youtubeVideoId": "mG7M_3y2BqE",
+      "youtubeUrl": "https://www.youtube.com/watch?v=mG7M_3y2BqE",
+      "reusedFrom": null
+    },
+    "8": {
+      "youtubeVideoId": "nZ90R7RZld4",
+      "youtubeUrl": "https://www.youtube.com/watch?v=nZ90R7RZld4",
+      "reusedFrom": null
+    },
+    "9": {
+      "youtubeVideoId": "d6PfIV2eJuQ",
+      "youtubeUrl": "https://www.youtube.com/watch?v=d6PfIV2eJuQ",
+      "reusedFrom": null
+    },
+    "10": {
+      "youtubeVideoId": "Ctxv-gYD1mw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=Ctxv-gYD1mw",
+      "reusedFrom": null
+    },
+    "11": {
+      "youtubeVideoId": "NAqDYrOUlvQ",
+      "youtubeUrl": "https://www.youtube.com/watch?v=NAqDYrOUlvQ",
+      "reusedFrom": null
+    },
+    "12": {
+      "youtubeVideoId": "rk2NZflqe3w",
+      "youtubeUrl": "https://www.youtube.com/watch?v=rk2NZflqe3w",
+      "reusedFrom": null
     }
   }
 }

@@ -250,7 +250,7 @@ async function main() {
     }
 
     const stat = fs.statSync(mp4Path);
-    const initRes = await fetchWithRetry("https://www.googleapis.com/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+    const initRes = await fetchWithRetry("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -290,7 +290,7 @@ async function main() {
     }
 
     if (fs.existsSync(srtPath)) {
-      const capInit = await fetchWithRetry("https://www.googleapis.com/youtube/v3/captions?uploadType=resumable&part=snippet", {
+      const capInit = await fetchWithRetry("https://www.googleapis.com/upload/youtube/v3/captions?uploadType=resumable&part=snippet", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8" },
         body: JSON.stringify({ snippet: { videoId: uploaded.id, language: "en", name: "English (FintekPro Academy)", isDraft: false } }),
