@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { db } from "../db";
-import { resolveCanonicalEquityIdentity, expirePicks } from "../services/instrument-lifecycle-manager";
+import { resolveCanonicalEquityIdentity, getRetiredEquitySymbols, expirePicks } from "../services/instrument-lifecycle-manager";
 import { multiVendorInstrumentMasterService } from "../services/multi-vendor-instrument-master-service";
 
 describe("Instrument Lifecycle P0 Institutional Guarantees", () => {
@@ -24,6 +24,14 @@ describe("Instrument Lifecycle P0 Institutional Guarantees", () => {
       expect(resolved?.name).toBe("Aqylon Nexus Ltd");
       expect(resolved?.isin).toBe("INE416A01051");
     }
+  });
+
+  it("returns retired legacy symbols (SABTNL, GUJGASLTD) and never canonical active symbols (AQYLON, GUJENERGY)", () => {
+    const retired = getRetiredEquitySymbols();
+    expect(retired).toContain("SABTNL");
+    expect(retired).toContain("GUJGASLTD");
+    expect(retired).not.toContain("AQYLON");
+    expect(retired).not.toContain("GUJENERGY");
   });
 
   it("maps legacy corporate ticker GUJGASLTD cleanly to GUJENERGY and INE844O01030", () => {

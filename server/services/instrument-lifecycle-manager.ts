@@ -145,6 +145,23 @@ export const KNOWN_COMPANY_RENAMES: KnownCompanyRename[] = [
 const _runtimeRenameCache: KnownCompanyRename[] = [];
 
 /**
+ * Returns all retired legacy equity ticker symbols (where oldSymbol !== newSymbol)
+ * from both static KNOWN_COMPANY_RENAMES and the runtime DB rename cache.
+ * Used by screener queries and snapshot builders to prevent duplicate entities (e.g. SABTNL alongside AQYLON).
+ */
+export function getRetiredEquitySymbols(): string[] {
+	const retired = new Set<string>();
+	for (const entry of [...KNOWN_COMPANY_RENAMES, ..._runtimeRenameCache]) {
+		const oldSym = entry.oldSymbol?.trim().toUpperCase();
+		const newSym = (entry.newSymbol || entry.symbol)?.trim().toUpperCase();
+		if (oldSym && newSym && oldSym !== newSym) {
+			retired.add(oldSym);
+		}
+	}
+	return Array.from(retired);
+}
+
+/**
  * Resolves the canonical current symbol, company name, and ISIN for an Indian equity,
  * handling NSE/BSE corporate name and ticker migrations (e.g. GUJGASLTD -> GUJENERGY, SABTNL -> Aqylon Nexus Ltd).
  *
@@ -687,8 +704,21 @@ export class InstrumentLifecycleManager {
 				`);
 			}
 
-			// 2. Update listed_stocks (uses last_updated column; guard unique symbol/isin collisions)
+			// 2. Update listed_stocks (retire duplicate oldSymbol row if canonical newSymbol already exists)
 			await safeTxStep(tx, "sp_listed_stocks", async () => {
+				if (symbolChanged) {
+					await tx.execute(sql`
+						UPDATE listed_stocks
+						SET is_active = false,
+						    is_published = false,
+						    last_updated = NOW()
+						WHERE UPPER(symbol) = ${oldSym}
+						  AND EXISTS (
+						    SELECT 1 FROM listed_stocks canonical
+						    WHERE UPPER(canonical.symbol) = ${newSym}
+						  )
+					`);
+				}
 				await tx.execute(sql`
 					UPDATE listed_stocks
 					SET company_name = ${params.newName},
@@ -712,6 +742,7 @@ export class InstrumentLifecycleManager {
 					    bse_code = COALESCE(NULLIF(bse_code, ''), ${bseCode}),
 					    last_updated = NOW()
 					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(symbol) = ${oldSym})
+					  AND is_active = true
 					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin} OR (${bseCode}::text IS NOT NULL AND COALESCE(bse_code, '') = ''))
 				`);
 			});
@@ -828,6 +859,18 @@ export class InstrumentLifecycleManager {
 			});
 
 			await safeTxStep(tx, "sp_screener_stocks", async () => {
+				if (symbolChanged) {
+					await tx.execute(sql`
+						UPDATE screener_stocks
+						SET is_active = false,
+						    updated_at = NOW()
+						WHERE UPPER(symbol) = ${oldSym}
+						  AND EXISTS (
+						    SELECT 1 FROM screener_stocks canonical
+						    WHERE UPPER(canonical.symbol) = ${newSym}
+						  )
+					`);
+				}
 				await tx.execute(sql`
 					UPDATE screener_stocks
 					SET company_name = ${params.newName},
@@ -850,9 +893,20 @@ export class InstrumentLifecycleManager {
 					    END,
 					    updated_at = NOW()
 					WHERE (isin = ${newIsin} OR (${oldIsin}::text IS NOT NULL AND isin = ${oldIsin}) OR UPPER(symbol) = ${oldSym})
+					  AND is_active = true
 					  AND (company_name IS DISTINCT FROM ${params.newName} OR UPPER(symbol) != ${newSym} OR UPPER(COALESCE(isin, '')) != ${newIsin})
 				`);
 			});
+
+			// 7b. Remove retired old symbol from screener_master_snapshots so renamed equities never appear twice
+			if (symbolChanged) {
+				await safeTxStep(tx, "sp_screener_master_snapshots", async () => {
+					await tx.execute(sql`
+						DELETE FROM screener_master_snapshots
+						WHERE UPPER(symbol) = ${oldSym}
+					`);
+				});
+			}
 
 			// 8. Audit log in company_rename_log + instrument_lifecycle_events + bi-temporal/outbox (idempotent)
 			const existingLog = await tx.execute(sql`

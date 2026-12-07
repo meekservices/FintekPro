@@ -2,12 +2,13 @@
  * Market Session Service
  *
  * Authoritative source for NSE/BSE trading session windows.
- * Implements the Closing Auction Session (CAS) introduced August 3, 2026
- * for F&O-eligible equity stocks in the cash segment.
+ * Implements the revised Closing Auction Session (CAS) framework per
+ * SEBI Circular dated October 15, 2026 (effective December 7, 2026),
+ * superseding the initial August 3, 2026 CAS schedule.
  *
- * Exchange Circulars:
- *   NSE: NSE/COMP/2026/XXXX (August 2026)
- *   BSE: BSE Notice No. 20260803-XX (August 2026)
+ * Exchange / Regulatory Circulars:
+ *   SEBI: Revised Closing Auction Session (CAS) Framework (Oct 15, 2026; eff. Dec 7, 2026)
+ *   SEBI: Pre-Open Two-Phase Restructure & Gold/Silver ETFs (Sep 7, 2026)
  *
  * GCR-compliant: structured logs, engine_version, no autonomous trade execution.
  */
@@ -16,7 +17,7 @@ import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../logger";
 
-export const MARKET_SESSION_VERSION = "market-session-v2.0-CAS-Aug2026-PreOpen-Sep2026";
+export const MARKET_SESSION_VERSION = "market-session-v3.0-CAS-Dec2026-PreOpen-Sep2026";
 
 
 // ---------------------------------------------------------------------------
@@ -24,48 +25,60 @@ export const MARKET_SESSION_VERSION = "market-session-v2.0-CAS-Aug2026-PreOpen-S
 // ---------------------------------------------------------------------------
 
 /**
- * NSE/BSE market session boundaries effective August 3, 2026.
+ * NSE/BSE market session boundaries effective December 7, 2026
+ * (SEBI Circular dated October 15, 2026).
  *
- * For F&O-ELIGIBLE stocks:
+ * For F&O-ELIGIBLE cash stocks (eff. Dec 7, 2026):
  *   Pre-open:          09:00 – 09:15
- *   Continuous (CTS):  09:15 – 15:15  ← CTS end moved from 15:30 to 15:15
- *   CAS Transition:    15:15 – 15:20  (reference price calc, no orders)
- *   CAS Order Entry:   15:20 – 15:25  (limit + market orders)
- *   CAS Limit-Only:    15:25 – 15:30  (limit orders only; random close in last 2 min)
- *   CAS Matching:      15:30 – 15:35  (matching & confirmation)
- *   F&O Extended:      15:35 – 15:40  (F&O derivatives only)
- *   Closed:            after 15:40
+ *   Continuous (CTS):  09:15 – 15:30  (unified across all cash stocks)
+ *   CAS Transition:    15:30 – 15:31  (reference price = 15:15–15:30 VWAP, no orders)
+ *   CAS Order Entry:   15:31 – 15:36  (limit + market orders)
+ *   CAS Limit-Only:    15:36 – 15:40  (limit orders only; random close 15:38–15:40)
+ *   CAS Matching:      15:40 – 15:45  (equilibrium closing price matching & confirmation)
+ *   Post-Close:        15:50 – 16:00
  *
- * For NON-F&O stocks (unchanged):
+ * For NON-F&O cash stocks (unchanged):
  *   Continuous (CTS):  09:15 – 15:30
- *   VWAP Close:        15:30 (based on last 30-min VWAP)
+ *   VWAP Close:        15:30 (based on last 30-min VWAP, 15:00–15:30)
  *   Closed:            after 15:30
  *
- * CAS Price Band: ±3% from reference price (VWAP of 15:00–15:15 trades).
- * Orders outside ±3% are rejected by the exchange.
+ * Derivatives (F&O) rules (eff. Dec 7, 2026):
+ *   - Non-expiring index derivatives & all stock derivatives trade until 15:45 IST.
+ *   - Expiring index derivatives stop trading at 15:30 IST on expiry day.
+ *   - Final expiry settlement price is delinked from CAS and uses 15:00–15:30 VWAP.
+ *
+ * CAS Price Band: ±3% from reference price (VWAP of 15:15–15:30 trades).
  * Stop-loss, IOC, and disclosed-quantity orders are NOT permitted in CAS.
  */
 export const MARKET_SESSIONS = {
 	PRE_OPEN: { startHHMM: "09:00", endHHMM: "09:15" },
 
-	// For F&O stocks
-	CONTINUOUS_FNO: { startHHMM: "09:15", endHHMM: "15:15" },
-	CAS_TRANSITION: { startHHMM: "15:15", endHHMM: "15:20" },  // No order entry
-	CAS_ORDER_ENTRY: { startHHMM: "15:20", endHHMM: "15:25" }, // Limit + market
-	CAS_LIMIT_ONLY: { startHHMM: "15:25", endHHMM: "15:30" },  // Limit only
-	CAS_MATCHING: { startHHMM: "15:30", endHHMM: "15:35" },    // Matching phase
-	FNO_EXTENDED: { startHHMM: "15:35", endHHMM: "15:40" },    // F&O derivatives only
+	// For F&O-eligible cash stocks (eff. Dec 7, 2026)
+	CONTINUOUS_FNO: { startHHMM: "09:15", endHHMM: "15:30" },
+	CAS_TRANSITION: { startHHMM: "15:30", endHHMM: "15:31" },  // 1-min reference price calc (15:15–15:30 VWAP)
+	CAS_ORDER_ENTRY: { startHHMM: "15:31", endHHMM: "15:36" }, // Limit + market
+	CAS_LIMIT_ONLY: { startHHMM: "15:36", endHHMM: "15:40" },  // Limit only; random close 15:38–15:40
+	CAS_MATCHING: { startHHMM: "15:40", endHHMM: "15:45" },    // Equilibrium matching & confirmation
+	FNO_EXTENDED: { startHHMM: "15:30", endHHMM: "15:45" },    // Non-expiring index & all stock F&O until 15:45
+	POST_CLOSE: { startHHMM: "15:50", endHHMM: "16:00" },
 
 	// For non-F&O stocks (unchanged)
 	CONTINUOUS_NON_FNO: { startHHMM: "09:15", endHHMM: "15:30" },
 
-	/**
-	 * CAS effective date — do not apply CAS logic for dates before this.
-	 */
-	CAS_EFFECTIVE_DATE: new Date("2026-08-03T00:00:00+05:30"),
+	// Expiry settlement & F&O cutoff rules (eff. Dec 7, 2026)
+	FNO_EXPIRY_INDEX_CLOSE_HHMM: "15:30",
+	FNO_REGULAR_CLOSE_HHMM: "15:45",
+	FNO_EXPIRY_SETTLEMENT_VWAP_WINDOW: { startHHMM: "15:00", endHHMM: "15:30" },
+	CAS_REFERENCE_VWAP_WINDOW: { startHHMM: "15:15", endHHMM: "15:30" },
 
 	/**
-	 * CAS price band: ±3% from reference VWAP (15:00–15:15)
+	 * Initial CAS launch date (Aug 3, 2026) and revised CAS effective date (Dec 7, 2026).
+	 */
+	CAS_EFFECTIVE_DATE: new Date("2026-08-03T00:00:00+05:30"),
+	CAS_REVISED_EFFECTIVE_DATE: new Date("2026-12-07T00:00:00+05:30"),
+
+	/**
+	 * CAS price band: ±3% from reference VWAP (15:15–15:30)
 	 */
 	CAS_PRICE_BAND_PCT: 3,
 
@@ -145,8 +158,9 @@ export function getMarketSession(
 ): MarketSession {
 	const now = nowIST ?? new Date();
 
-	// CAS session rules only apply after August 3, 2026
+	// CAS session rules only apply after August 3, 2026; revised Dec 7, 2026 schedule applies thereafter
 	const casActive = now >= MARKET_SESSIONS.CAS_EFFECTIVE_DATE;
+	const revisedCasActive = now >= MARKET_SESSIONS.CAS_REVISED_EFFECTIVE_DATE;
 
 	const mins = nowIST
 		? nowIST.getHours() * 60 + nowIST.getMinutes()
@@ -154,9 +168,9 @@ export function getMarketSession(
 
 	const PRE_OPEN_START = toMinutes(MARKET_SESSIONS.PRE_OPEN.startHHMM);
 	const PRE_OPEN_END = toMinutes(MARKET_SESSIONS.PRE_OPEN.endHHMM);
-	const CTS_START = PRE_OPEN_END; // 09:15
+	const sessionEndMins = revisedCasActive ? toMinutes("15:45") : toMinutes("15:40");
 
-	if (mins < PRE_OPEN_START || mins >= toMinutes("15:40")) {
+	if (mins < PRE_OPEN_START || mins >= sessionEndMins) {
 		return "closed";
 	}
 	if (mins < PRE_OPEN_END) return "pre_open";
@@ -166,7 +180,17 @@ export function getMarketSession(
 		return mins < toMinutes("15:30") ? "continuous" : "closed";
 	}
 
-	// F&O stocks with CAS active
+	if (revisedCasActive) {
+		// Revised SEBI Circular (Oct 15, 2026; effective Dec 7, 2026)
+		if (mins < toMinutes("15:30")) return "continuous";
+		if (mins < toMinutes("15:31")) return "cas_transition";
+		if (mins < toMinutes("15:36")) return "cas_order_entry";
+		if (mins < toMinutes("15:40")) return "cas_limit_only";
+		if (mins < toMinutes("15:45")) return "cas_matching";
+		return "closed";
+	}
+
+	// Historical Aug 3 – Dec 6, 2026 CAS schedule
 	if (mins < toMinutes("15:15")) return "continuous";
 	if (mins < toMinutes("15:20")) return "cas_transition";
 	if (mins < toMinutes("15:25")) return "cas_order_entry";
@@ -227,15 +251,15 @@ export function describeMarketSession(session: MarketSession): string {
 		pre_open: "Pre-open session (09:00–09:15 IST)",
 		continuous: "Continuous trading session",
 		cas_transition:
-			"Closing Auction transition (15:15–15:20 IST) — reference price calculation, no orders",
+			"Closing Auction transition (15:30–15:31 IST) — reference price calculation (15:15–15:30 VWAP), no orders",
 		cas_order_entry:
-			"Closing Auction — order entry open (15:20–15:25 IST), limit & market orders allowed",
+			"Closing Auction — order entry open (15:31–15:36 IST), limit & market orders allowed",
 		cas_limit_only:
-			"Closing Auction — limit orders only (15:25–15:30 IST), random system closure",
+			"Closing Auction — limit orders only (15:36–15:40 IST), random system closure between 15:38–15:40",
 		cas_matching:
-			"Closing Auction — order matching & confirmation (15:30–15:35 IST)",
+			"Closing Auction — order matching & equilibrium closing price confirmation (15:40–15:45 IST)",
 		fno_extended:
-			"F&O extended session (15:35–15:40 IST) — derivatives only",
+			"F&O session (15:30–15:45 IST) — non-expiring index & stock derivatives (expiring index F&O closes at 15:30)",
 		closed: "Market closed",
 	};
 	return descriptions[session];
@@ -246,11 +270,11 @@ export function describeMarketSession(session: MarketSession): string {
  * Must be surfaced to advisers and investors per FASP-AI v1.0 disclosure rules.
  */
 export const CAS_WINDOW_DISCLAIMER =
-	"⚠️ This stock is in the NSE/BSE Closing Auction Session (3:15–3:35 PM IST). " +
-	"The final closing price is being determined via competitive auction and may differ " +
-	"significantly from the current last traded price. " +
+	"⚠️ This stock is in the NSE/BSE Closing Auction Session (3:30–3:45 PM IST). " +
+	"The final closing price is being determined via competitive equilibrium auction (±3% of 3:15–3:30 PM VWAP) and may differ " +
+	"from the continuous session price. Expiring F&O contracts settle on 3:00–3:30 PM VWAP. " +
 	"Stop-loss, IOC, and disclosed-quantity orders are not permitted during this window. " +
-	"(NSE/BSE Circular, effective August 3, 2026)";
+	"(SEBI Circular Oct 15, 2026 — effective December 7, 2026)";
 
 // ---------------------------------------------------------------------------
 // Pre-Open Phase API (Sep 7, 2026 two-phase restructure)

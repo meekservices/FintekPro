@@ -24,7 +24,9 @@ import {
 	isNull,
 	ne,
 	inArray,
+	notInArray,
 } from "drizzle-orm";
+import { getRetiredEquitySymbols, resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
 import {
 	calculateMathematicalDCF,
 	calculateForwardPe,
@@ -331,6 +333,10 @@ async function queryScreenerFromMaster(
 	page: number,
 ): Promise<ScreenerResponse | null> {
 	const conditions: any[] = [];
+	const retiredSymbols = getRetiredEquitySymbols();
+	if (retiredSymbols.length > 0) {
+		conditions.push(notInArray(sql`UPPER(${screenerMasterSnapshots.symbol})`, retiredSymbols));
+	}
 
 	const effectiveMacroSector =
 		filters.macroSector ||
@@ -684,6 +690,10 @@ export async function queryScreener(
 	}
 
 	const conditions: any[] = [eq(listedStocks.isActive, true)];
+	const retiredSymbols = getRetiredEquitySymbols();
+	if (retiredSymbols.length > 0) {
+		conditions.push(notInArray(sql`UPPER(${listedStocks.symbol})`, retiredSymbols));
+	}
 
 	let multijoinParsedClauses: Array<{ raw: string; field: string; operator: string; value: number; unit?: string }> | undefined;
 	if (filters.query && filters.query.trim()) {
@@ -773,17 +783,21 @@ export async function queryScreener(
 	}
 
 	if (filters.search) {
-		const searchPattern = `%${filters.search.trim()}%`;
-		conditions.push(
-			or(
-				ilike(listedStocks.symbol, searchPattern),
-				ilike(listedStocks.companyName, searchPattern),
-				ilike(listedStocks.isin, searchPattern),
-				ilike(listedStocks.bseCode, searchPattern),
-				ilike(listedStocks.nseCode, searchPattern),
-				ilike(listedStocks.cin, searchPattern),
-			),
-		);
+		const trimmedSearch = filters.search.trim();
+		const searchPattern = `%${trimmedSearch}%`;
+		const canonicalRename = resolveCanonicalEquityIdentity({ symbol: trimmedSearch, name: trimmedSearch });
+		const searchClauses: any[] = [
+			ilike(listedStocks.symbol, searchPattern),
+			ilike(listedStocks.companyName, searchPattern),
+			ilike(listedStocks.isin, searchPattern),
+			ilike(listedStocks.bseCode, searchPattern),
+			ilike(listedStocks.nseCode, searchPattern),
+			ilike(listedStocks.cin, searchPattern),
+		];
+		if (canonicalRename?.symbol) {
+			searchClauses.push(eq(sql`UPPER(${listedStocks.symbol})`, canonicalRename.symbol.toUpperCase()));
+		}
+		conditions.push(or(...searchClauses));
 	}
 
 	const financialConditions: any[] = [];

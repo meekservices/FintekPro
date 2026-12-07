@@ -17,6 +17,7 @@
 import { db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
+import { getRetiredEquitySymbols } from "../instrument-lifecycle-manager";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 export interface MasterSnapshotUpsertResult {
@@ -212,7 +213,14 @@ export class ScreenerMasterSnapshotService {
    */
   async upsertBatchSnapshots(symbols: string[]): Promise<void> {
     if (!symbols.length) return;
-    const cleanSymbols = Array.from(new Set(symbols.map((s) => s.toUpperCase().trim()).filter(Boolean)));
+    const retiredSet = new Set(getRetiredEquitySymbols());
+    const cleanSymbols = Array.from(
+      new Set(
+        symbols
+          .map((s) => s.toUpperCase().trim())
+          .filter((s) => Boolean(s) && !retiredSet.has(s)),
+      ),
+    );
     if (!cleanSymbols.length) return;
 
     const symbolListSql = sql.raw(`ARRAY[${cleanSymbols.map((s) => `'${s.replace(/'/g, "''")}'`).join(",")}]`);
@@ -228,6 +236,7 @@ export class ScreenerMasterSnapshotService {
             consensus_upside_percent
           FROM listed_stocks
           WHERE symbol = ANY(${symbolListSql})
+            AND is_active = true
         ),
         fin AS (
           SELECT DISTINCT ON (symbol)
