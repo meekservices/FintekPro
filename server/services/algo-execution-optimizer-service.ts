@@ -262,3 +262,102 @@ export function evaluateRolloverAndTrailingStop(params: {
     calculation_timestamp: new Date().toISOString(),
   };
 }
+
+export interface MultiLegRecoveryInput {
+  basketId: string;
+  phase1Status: "FILLED" | "PARTIAL" | "REJECTED" | "TIMEOUT";
+  phase2Status: "FILLED" | "PARTIAL" | "REJECTED" | "TIMEOUT" | "PENDING";
+  phase2Side: "buy" | "sell";
+  phase2TargetPrice: number;
+  phase2CurrentMarketPrice: number;
+  retryAttempt: number;
+  maxRetries?: number;
+  /** Max allowed adverse slippage (bps) to chase Phase 2 before unwinding Phase 1 (default 25 bps) */
+  maxChaseSlippageBps?: number;
+  tickSize?: number;
+}
+
+export interface MultiLegRecoveryDecision {
+  basketId: string;
+  action: "COMPLETE" | "CHASE_PHASE_2_LIMIT" | "UNWIND_PHASE_1_HEDGE" | "ABORT_BASKET_CLEAN";
+  revisedLimitPrice?: number;
+  chaseSlippageBps: number;
+  reason: string;
+  engine_version: string;
+  calculation_timestamp: string;
+}
+
+/**
+ * Deterministic Multi-Leg Partial-Fill Recovery State Machine (IMC / Quadeye Atomic Basket Standard).
+ * Purpose: Eliminates unhedged "legged-in" exposure when Phase 1 (BUY hedge) fills but Phase 2 (SELL leg)
+ * fails, rejects, or times out — either chasing Phase 2 within a strict slippage cap or unwinding Phase 1.
+ * Inputs: Phase 1 & Phase 2 fill statuses, market price vs target, retry counter, and maxChaseSlippageBps.
+ * Outputs: MultiLegRecoveryDecision specifying exact recovery action and tick-aligned limit price.
+ */
+export function evaluateMultiLegFillRecovery(
+  input: MultiLegRecoveryInput,
+): MultiLegRecoveryDecision {
+  const maxRetries = input.maxRetries ?? 2;
+  const maxChaseSlippageBps = input.maxChaseSlippageBps ?? 25;
+  const tick = input.tickSize ?? 0.05;
+  const nowStr = new Date().toISOString();
+
+  // If Phase 1 hedge failed, abort cleanly — NEVER dispatch Phase 2 naked short leg
+  if (input.phase1Status === "REJECTED" || input.phase1Status === "TIMEOUT") {
+    return {
+      basketId: input.basketId,
+      action: "ABORT_BASKET_CLEAN",
+      chaseSlippageBps: 0,
+      reason: `Phase 1 hedge leg ${input.phase1Status}; aborted basket cleanly without exposing naked Phase 2 leg.`,
+      engine_version: ALGO_OPTIMIZER_VERSION,
+      calculation_timestamp: nowStr,
+    };
+  }
+
+  // Both phases filled cleanly
+  if (input.phase1Status === "FILLED" && input.phase2Status === "FILLED") {
+    return {
+      basketId: input.basketId,
+      action: "COMPLETE",
+      chaseSlippageBps: 0,
+      reason: "Both Phase 1 and Phase 2 legs filled cleanly.",
+      engine_version: ALGO_OPTIMIZER_VERSION,
+      calculation_timestamp: nowStr,
+    };
+  }
+
+  // Phase 1 filled/partial, Phase 2 failed/timed-out -> evaluate slippage-capped chase vs immediate unwind
+  const adverseMove =
+    input.phase2TargetPrice > 0
+      ? input.phase2Side === "sell"
+        ? (input.phase2TargetPrice - input.phase2CurrentMarketPrice) / input.phase2TargetPrice
+        : (input.phase2CurrentMarketPrice - input.phase2TargetPrice) / input.phase2TargetPrice
+      : 0;
+  const chaseSlippageBps = +Math.max(0, adverseMove * 10_000).toFixed(2);
+
+  if (input.retryAttempt < maxRetries && chaseSlippageBps <= maxChaseSlippageBps) {
+    const rawLimit =
+      input.phase2Side === "sell"
+        ? Math.max(tick, input.phase2CurrentMarketPrice - tick)
+        : input.phase2CurrentMarketPrice + tick;
+    const revisedLimitPrice = +(Math.round(rawLimit / tick) * tick).toFixed(2);
+    return {
+      basketId: input.basketId,
+      action: "CHASE_PHASE_2_LIMIT",
+      revisedLimitPrice,
+      chaseSlippageBps,
+      reason: `Phase 2 ${input.phase2Status} (attempt ${input.retryAttempt + 1}/${maxRetries}); chasing at ₹${revisedLimitPrice} within ${maxChaseSlippageBps} bps cap.`,
+      engine_version: ALGO_OPTIMIZER_VERSION,
+      calculation_timestamp: nowStr,
+    };
+  }
+
+  return {
+    basketId: input.basketId,
+    action: "UNWIND_PHASE_1_HEDGE",
+    chaseSlippageBps,
+    reason: `Phase 2 ${input.phase2Status} exceeded chase cap (${chaseSlippageBps} bps > ${maxChaseSlippageBps} bps or retries exhausted); unwinding Phase 1 to eliminate legged exposure.`,
+    engine_version: ALGO_OPTIMIZER_VERSION,
+    calculation_timestamp: nowStr,
+  };
+}

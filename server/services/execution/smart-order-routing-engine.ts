@@ -74,8 +74,179 @@ export interface SorOrderRequest {
 	executionAlgo?: ExecutionAlgoType;
 	/** Execution urgency in [0, 1] for Almgren-Chriss front-loading (default: 0.5) */
 	urgency?: number;
+	/** Optional realized daily volatility (e.g. 0.018 for 1.8%, default 0.015) */
+	dailyVolatility?: number;
 	nseBook: ExchangeOrderBook;
 	bseBook?: ExchangeOrderBook;
+}
+
+export interface OrderBookMicrostructure {
+	/** Order-Book Imbalance across top 5 levels in [-1, +1]; >0 = bid pressure, <0 = ask pressure */
+	orderBookImbalance: number;
+	/** Volume-weighted microprice at L1: (P_bid * Q_ask + P_ask * Q_bid) / (Q_bid + Q_ask) */
+	microprice: number;
+	/** Recommended limit posture for the given order side */
+	executionPosture: "PASSIVE_JOIN_BBO" | "AGGRESSIVE_CROSS_SPREAD" | "MIDPOINT_PEG";
+}
+
+/**
+ * Computes institutional L1/L5 Order-Book Imbalance (OBI) and Volume-Weighted Microprice
+ * to guide passive vs. aggressive limit placement (IMC / Quadeye execution microstructure).
+ *
+ * @param book - Exchange L2 order book
+ * @param side - Order direction ("BUY" | "SELL")
+ * @returns OrderBookMicrostructure with OBI, microprice, and executionPosture.
+ */
+export function computeOrderBookMicrostructure(
+	book: ExchangeOrderBook,
+	side: "BUY" | "SELL",
+): OrderBookMicrostructure {
+	const topBids = book.bids.slice(0, 5);
+	const topAsks = book.asks.slice(0, 5);
+	const bidDepth = topBids.reduce((s, l) => s + Math.max(0, l.quantity), 0);
+	const askDepth = topAsks.reduce((s, l) => s + Math.max(0, l.quantity), 0);
+	const totalDepth = bidDepth + askDepth;
+
+	const obi = totalDepth > 0 ? +((bidDepth - askDepth) / totalDepth).toFixed(4) : 0;
+
+	const l1BidP = book.bids[0]?.price ?? book.lastTradedPrice;
+	const l1BidQ = Math.max(0, book.bids[0]?.quantity ?? 0);
+	const l1AskP = book.asks[0]?.price ?? book.lastTradedPrice;
+	const l1AskQ = Math.max(0, book.asks[0]?.quantity ?? 0);
+	const l1Total = l1BidQ + l1AskQ;
+	const microprice =
+		l1Total > 0 ? +((l1BidP * l1AskQ + l1AskP * l1BidQ) / l1Total).toFixed(4) : +((l1BidP + l1AskP) / 2).toFixed(4);
+
+	// If book imbalance leans strongly against our side (e.g., strong bid pressure while buying),
+	// crossing the spread avoids adverse selection / runaway price; otherwise join BBO passively.
+	let executionPosture: "PASSIVE_JOIN_BBO" | "AGGRESSIVE_CROSS_SPREAD" | "MIDPOINT_PEG" = "MIDPOINT_PEG";
+	if (side === "BUY") {
+		if (obi >= 0.35) executionPosture = "AGGRESSIVE_CROSS_SPREAD";
+		else if (obi <= -0.25) executionPosture = "PASSIVE_JOIN_BBO";
+	} else {
+		if (obi <= -0.35) executionPosture = "AGGRESSIVE_CROSS_SPREAD";
+		else if (obi >= 0.25) executionPosture = "PASSIVE_JOIN_BBO";
+	}
+
+	return {
+		orderBookImbalance: obi,
+		microprice,
+		executionPosture,
+	};
+}
+
+export interface ExecutionTcaInput {
+	symbol: string;
+	segment: "EQUITY_DELIVERY" | "EQUITY_INTRADAY" | "FNO_FUTURES" | "FNO_OPTIONS";
+	side: "BUY" | "SELL";
+	quantity: number;
+	arrivalPrice: number;
+	executedVwap: number;
+	brokerageInr?: number;
+	customTimestamp?: string;
+}
+
+export interface ExecutionTcaReport {
+	symbol: string;
+	segment: ExecutionTcaInput["segment"];
+	side: "BUY" | "SELL";
+	notionalInr: number;
+	/** Implementation Shortfall in basis points (positive = adverse cost, negative = price improvement) */
+	implementationShortfallBps: number;
+	implementationShortfallInr: number;
+	statutoryCosts: {
+		sttInr: number;
+		exchangeTxnInr: number;
+		sebiFeeInr: number;
+		stampDutyInr: number;
+		gstInr: number;
+		brokerageInr: number;
+		totalExplicitCostInr: number;
+	};
+	/** Combined Implementation Shortfall + Explicit Statutory Costs in bps */
+	allInCostBps: number;
+	allInCostInr: number;
+	engine_version: string;
+	calculation_timestamp: string;
+	formula_applied: string;
+}
+
+/**
+ * Computes institutional Post-Trade Transaction Cost Analysis (TCA):
+ * Implementation Shortfall (Arrival Price vs Executed VWAP) plus exact NSE 2026 statutory charges
+ * (STT, NSE transaction fees, SEBI turnover fee, stamp duty, and 18% GST).
+ *
+ * @param input - Executed trade details and benchmark arrival price
+ * @returns Full ExecutionTcaReport with explicit + implicit cost attribution in INR and bps.
+ */
+export function computeExecutionTca(input: ExecutionTcaInput): ExecutionTcaReport {
+	const { symbol, segment, side, quantity, arrivalPrice, executedVwap, brokerageInr = 20, customTimestamp } = input;
+	const notionalInr = Math.max(0, quantity * executedVwap);
+
+	const rawIsPct =
+		arrivalPrice > 0
+			? side === "BUY"
+				? (executedVwap - arrivalPrice) / arrivalPrice
+				: (arrivalPrice - executedVwap) / arrivalPrice
+			: 0;
+	const implementationShortfallBps = +(rawIsPct * 10_000).toFixed(2);
+	const implementationShortfallInr = +(rawIsPct * Math.max(0, quantity * arrivalPrice)).toFixed(2);
+
+	// Exact NSE statutory fee rates (SEBI / Finance Act 2024-2026 schedule)
+	let sttRate = 0;
+	let exchRate = 0.0000297; // Equity NSE txn charge ~0.00297%
+	let stampRate = 0;
+
+	if (segment === "EQUITY_DELIVERY") {
+		sttRate = 0.001; // 0.1% both sides
+		stampRate = side === "BUY" ? 0.00015 : 0;
+	} else if (segment === "EQUITY_INTRADAY") {
+		sttRate = side === "SELL" ? 0.00025 : 0;
+		stampRate = side === "BUY" ? 0.00003 : 0;
+	} else if (segment === "FNO_FUTURES") {
+		sttRate = side === "SELL" ? 0.0002 : 0; // 0.02% on sell
+		exchRate = 0.0000173;
+		stampRate = side === "BUY" ? 0.00002 : 0;
+	} else {
+		// FNO_OPTIONS (on premium notional)
+		sttRate = side === "SELL" ? 0.001 : 0; // 0.1% on sell premium
+		exchRate = 0.0003503; // ~0.03503% NSE options txn
+		stampRate = side === "BUY" ? 0.00003 : 0;
+	}
+
+	const sttInr = +(notionalInr * sttRate).toFixed(2);
+	const exchangeTxnInr = +(notionalInr * exchRate).toFixed(2);
+	const sebiFeeInr = +(notionalInr * 0.000001).toFixed(2); // ₹10 per Crore
+	const stampDutyInr = +(notionalInr * stampRate).toFixed(2);
+	const gstInr = +((brokerageInr + exchangeTxnInr + sebiFeeInr) * 0.18).toFixed(2);
+	const totalExplicitCostInr = +(sttInr + exchangeTxnInr + sebiFeeInr + stampDutyInr + gstInr + brokerageInr).toFixed(2);
+
+	const allInCostInr = +(implementationShortfallInr + totalExplicitCostInr).toFixed(2);
+	const allInCostBps = notionalInr > 0 ? +((allInCostInr / notionalInr) * 10_000).toFixed(2) : 0;
+
+	return {
+		symbol: symbol.toUpperCase(),
+		segment,
+		side,
+		notionalInr: +notionalInr.toFixed(2),
+		implementationShortfallBps,
+		implementationShortfallInr,
+		statutoryCosts: {
+			sttInr,
+			exchangeTxnInr,
+			sebiFeeInr,
+			stampDutyInr,
+			gstInr,
+			brokerageInr,
+			totalExplicitCostInr,
+		},
+		allInCostBps,
+		allInCostInr,
+		engine_version: SOR_ENGINE_VERSION,
+		calculation_timestamp: customTimestamp || new Date().toISOString(),
+		formula_applied:
+			"IS_bps = sign*(FillVWAP - Arrival)/Arrival * 10000; AllInCost = IS_INR + STT + NSE_Txn + SEBI_Fee + StampDuty + GST_18%",
+	};
 }
 
 export interface OrderSlice {
@@ -132,6 +303,9 @@ export interface SorRoutingPlan {
 		fillWeightedAveragePrice: number;
 		liquidityDepthAvailable: number;
 		totalSlicesCount: number;
+		orderBookImbalance?: number;
+		microprice?: number;
+		executionPosture?: "PASSIVE_JOIN_BBO" | "AGGRESSIVE_CROSS_SPREAD" | "MIDPOINT_PEG";
 		macroRegime?: string;
 		overnightOpeningBias?: string;
 		sorSlippageToleranceBps?: number;
@@ -258,6 +432,7 @@ export function generateSmartRoutingPlan(
 
 	const activeBook = selectedExchange === "BSE" && bseBook ? bseBook : nseBook;
 	const relevantDepth = side === "BUY" ? activeBook.asks : activeBook.bids;
+	const microstructure = computeOrderBookMicrostructure(activeBook, side);
 	const nbboBestBid = bseBestBid !== undefined ? Math.max(nseBestBid, bseBestBid) : nseBestBid;
 	const nbboBestAsk = bseBestAsk !== undefined ? Math.min(nseBestAsk, bseBestAsk) : nseBestAsk;
 	const idealMidPrice = (nbboBestBid + nbboBestAsk) / 2;
@@ -271,8 +446,12 @@ export function generateSmartRoutingPlan(
 	const impactCostPct = +Math.max(0, rawSignedImpact).toFixed(3);
 	const impactCostBps = +(impactCostPct * 100).toFixed(1);
 
+	const effectiveDailyVol =
+		request.dailyVolatility !== undefined && Number.isFinite(request.dailyVolatility) && request.dailyVolatility > 0
+			? request.dailyVolatility
+			: 0.015;
 	const sqRtImpactPct = activeBook.dayVolume > 0
-		? calculateSquareRootImpact(0.015, quantity, activeBook.dayVolume)
+		? calculateSquareRootImpact(effectiveDailyVol, quantity, activeBook.dayVolume)
 		: 0;
 
 	// Determine if slicing is recommended (TWAP slicing) using impact threshold, square-root impact, or ADV participation
@@ -390,6 +569,9 @@ export function generateSmartRoutingPlan(
 			fillWeightedAveragePrice: fillWap,
 			liquidityDepthAvailable: relevantDepth.reduce((a, b) => a + b.quantity, 0),
 			totalSlicesCount: recommendedSlices.length,
+			orderBookImbalance: microstructure.orderBookImbalance,
+			microprice: microstructure.microprice,
+			executionPosture: microstructure.executionPosture,
 			macroRegime: macroCtx.macroRegime,
 			overnightOpeningBias: macroCtx.overnightOpeningBias,
 			sorSlippageToleranceBps: maxAllowedImpactCostBps,

@@ -18,6 +18,10 @@ import {
 	SEBI_FNO_FRAMEWORK_2026,
 } from "../derivatives-service";
 import { marketHolidayService } from "../market-holiday-service";
+import {
+	analyzeVolatilitySurface,
+	type OptionSurfaceQuote,
+} from "../../core/quant/volatility-surface-engine";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type MarketOutlook = "bullish" | "bearish" | "neutral";
@@ -1265,6 +1269,25 @@ export class DerivativeStrategy extends BaseStrategy {
 			const recentCloses: number[] = await this.buildRecentCloses(chain, selectedSymbol, spotPrice);
 			const realizedDailyAtr = calculateRealizedDailyRange(recentCloses, spotPrice);
 			const microstructure = analyzeOptionChainMicrostructure(chain, spotPrice, strikeInterval);
+			const surfaceQuotes: OptionSurfaceQuote[] = [];
+			if (chain?.options) {
+				const rawCalls: any[] = Array.isArray(chain.options)
+					? chain.options.filter((o: any) => (o.optionType || o.type) === "CE")
+					: (chain.options.calls || []);
+				const rawPuts: any[] = Array.isArray(chain.options)
+					? chain.options.filter((o: any) => (o.optionType || o.type) === "PE")
+					: (chain.options.puts || []);
+				for (const c of rawCalls) {
+					if (Number(c.impliedVolatility) > 0) {
+						surfaceQuotes.push({ strikePrice: Number(c.strikePrice), optionType: "CE", impliedVolatility: Number(c.impliedVolatility), delta: typeof c.delta === "number" ? c.delta : undefined });
+					}
+				}
+				for (const p of rawPuts) {
+					if (Number(p.impliedVolatility) > 0) {
+						surfaceQuotes.push({ strikePrice: Number(p.strikePrice), optionType: "PE", impliedVolatility: Number(p.impliedVolatility), delta: typeof p.delta === "number" ? p.delta : undefined });
+					}
+				}
+			}
 			const todayStr = new Date().toISOString().split("T")[0];
 
 			// ── Expiry Selection (with Institutional Buyer Near-Expiry Auto-Roll) ──────
@@ -1521,6 +1544,9 @@ export class DerivativeStrategy extends BaseStrategy {
 			const combinedStopLossPct = +(Math.abs(stoplossPrice - entryPrice) / Math.max(entryPrice, 1) * 100).toFixed(1);
 			const advisoryDisclaimer =
 				"Decision-support signal only (FASP-AI). Derivatives trading carries substantial risk of capital loss and rapid time-decay near expiry; confirm suitability with your risk profile or SEBI-registered advisor.";
+			const volSurface = surfaceQuotes.length > 0
+				? analyzeVolatilitySurface({ symbol: selectedSymbol, spotPrice, dte, quotes: surfaceQuotes })
+				: null;
 
 			const highIvBenchmark = isIndexSymbol ? 22 : 32;
 			const lowIvBenchmark = isIndexSymbol ? 14 : 20;
@@ -1662,6 +1688,7 @@ export class DerivativeStrategy extends BaseStrategy {
 						breakevenToAtrRatio: guardrailReport.metrics.breakevenToAtrRatio,
 						realizedDailyAtr,
 						microstructure,
+						volSurface,
 						macroEventContext: macroContext,
 						rrRatio: +rrRatio.toFixed(2),
 						engineVersion: guardrailReport.engineVersion,

@@ -12,7 +12,29 @@
  */
 
 import { Router, Request, Response } from "express";
+import { z } from "zod";
 import { logger } from "../logger";
+import {
+	evaluatePairSignal,
+	STAT_ARB_ENGINE_VERSION,
+} from "../core/quant/stat-arb-cointegration-engine";
+import {
+	analyzeVolatilitySurface,
+	VOL_SURFACE_ENGINE_VERSION,
+} from "../core/quant/volatility-surface-engine";
+import {
+	evaluatePreTradePortfolioRisk,
+	PORTFOLIO_RISK_ENGINE_VERSION,
+} from "../core/quant/portfolio-risk-engine";
+import {
+	computeExecutionTca,
+	SOR_ENGINE_VERSION,
+} from "../services/execution/smart-order-routing-engine";
+import {
+	evaluateMultiLegFillRecovery,
+	ALGO_OPTIMIZER_VERSION,
+} from "../services/algo-execution-optimizer-service";
+import { riskEngine } from "../services/compliance/riskEngine";
 import {
 	calculateTailRiskAndStress,
 	STANDARD_MACRO_SCENARIOS,
@@ -424,6 +446,220 @@ router.post("/screener/run", async (_req: Request, res: Response): Promise<void>
 		logger.error("[QuantRoutes] Error triggering factor screening:", errorMessage(error));
 		res.status(500).json({ success: false, error: errorMessage(error) });
 	}
+});
+
+// ── 6. Institutional Quant & Execution Desk Endpoints (Quadeye / Da Vinci / IMC Grade) ──
+
+const statArbSchema = z.object({
+	symbolY: z.string().min(1).max(30),
+	symbolX: z.string().min(1).max(30),
+	seriesY: z.array(z.number().positive()).min(5),
+	seriesX: z.array(z.number().positive()).min(5),
+});
+
+/**
+ * POST /api/quant/stat-arb/evaluate
+ * Evaluates OLS hedge ratio, Ornstein-Uhlenbeck half-life, ADF stationarity, and live Z-score.
+ */
+router.post("/stat-arb/evaluate", (req: Request, res: Response): void => {
+	const t0 = Date.now();
+	const parsed = statArbSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_STAT_ARB_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	try {
+		const data = evaluatePairSignal(parsed.data);
+		logger.info("[QuantRoutes] Stat-Arb pair evaluated", {
+			event: "QUANT_STAT_ARB_EVALUATED",
+			pairName: data.pairName,
+			isTradeable: data.isTradeable,
+			latency_ms: Date.now() - t0,
+			status: "success",
+		});
+		res.json({
+			success: true,
+			data,
+			meta: { timestamp: data.calculation_timestamp, version: STAT_ARB_ENGINE_VERSION },
+		});
+	} catch (err: unknown) {
+		res.status(500).json({
+			success: false,
+			error_code: "STAT_ARB_EVAL_FAILED",
+			message: errorMessage(err),
+			retryable: true,
+		});
+	}
+});
+
+const volSurfaceSchema = z.object({
+	symbol: z.string().min(1).max(30),
+	spotPrice: z.number().positive(),
+	dte: z.number().int().min(0),
+	nextExpiryAtmIv: z.number().positive().nullable().optional(),
+	quotes: z.array(
+		z.object({
+			strikePrice: z.number().positive(),
+			optionType: z.enum(["CE", "PE"]),
+			impliedVolatility: z.number().positive(),
+			delta: z.number().optional(),
+		}),
+	).min(1),
+});
+
+/**
+ * POST /api/quant/vol-surface/analyze
+ * Computes 25-delta Risk Reversal (Skew), 25-delta Butterfly (Wing Kurtosis), and Term Structure.
+ */
+router.post("/vol-surface/analyze", (req: Request, res: Response): void => {
+	const parsed = volSurfaceSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_VOL_SURFACE_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	const data = analyzeVolatilitySurface(parsed.data);
+	res.json({
+		success: true,
+		data,
+		meta: { timestamp: data.calculation_timestamp, version: VOL_SURFACE_ENGINE_VERSION },
+	});
+});
+
+const preTradeRiskSchema = z.object({
+	tradingCapitalInr: z.number().positive(),
+	dailyMtmPnlInr: z.number(),
+	existingPositions: z.array(
+		z.object({
+			symbol: z.string().min(1),
+			underlying: z.string().min(1),
+			quantity: z.number(),
+			spotPrice: z.number().positive(),
+			betaToNifty: z.number().optional(),
+			delta: z.number().optional(),
+			gamma: z.number().optional(),
+			theta: z.number().optional(),
+			vega: z.number().optional(),
+		}),
+	).default([]),
+	proposedOrder: z.object({
+		symbol: z.string().min(1),
+		underlying: z.string().min(1),
+		side: z.enum(["BUY", "SELL"]),
+		quantity: z.number().positive(),
+		limitPrice: z.number().positive(),
+		referenceLtp: z.number().positive(),
+		betaToNifty: z.number().optional(),
+		delta: z.number().optional(),
+		gamma: z.number().optional(),
+		theta: z.number().optional(),
+		vega: z.number().optional(),
+	}),
+});
+
+/**
+ * POST /api/quant/portfolio-risk/pre-trade
+ * Executes real-time portfolio Greek aggregation, fat-finger validation, and drawdown circuit breaker.
+ */
+router.post("/portfolio-risk/pre-trade", (req: Request, res: Response): void => {
+	const parsed = preTradeRiskSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_PRE_TRADE_RISK_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	const killSwitch = riskEngine.getGlobalKillSwitchStatus();
+	const data = evaluatePreTradePortfolioRisk(parsed.data);
+	res.json({
+		success: true,
+		data: {
+			...data,
+			globalKillSwitchActive: killSwitch.active,
+		},
+		meta: { timestamp: data.calculation_timestamp, version: PORTFOLIO_RISK_ENGINE_VERSION },
+	});
+});
+
+const tcaSchema = z.object({
+	symbol: z.string().min(1),
+	segment: z.enum(["EQUITY_DELIVERY", "EQUITY_INTRADAY", "FNO_FUTURES", "FNO_OPTIONS"]),
+	side: z.enum(["BUY", "SELL"]),
+	quantity: z.number().positive(),
+	arrivalPrice: z.number().positive(),
+	executedVwap: z.number().positive(),
+	brokerageInr: z.number().min(0).optional(),
+});
+
+/**
+ * POST /api/quant/tca/evaluate
+ * Computes post-trade Implementation Shortfall and exact NSE 2026 statutory charges.
+ */
+router.post("/tca/evaluate", (req: Request, res: Response): void => {
+	const parsed = tcaSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_TCA_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	const data = computeExecutionTca(parsed.data);
+	res.json({
+		success: true,
+		data,
+		meta: { timestamp: data.calculation_timestamp, version: SOR_ENGINE_VERSION },
+	});
+});
+
+const legRecoverySchema = z.object({
+	basketId: z.string().min(1),
+	phase1Status: z.enum(["FILLED", "PARTIAL", "REJECTED", "TIMEOUT"]),
+	phase2Status: z.enum(["FILLED", "PARTIAL", "REJECTED", "TIMEOUT", "PENDING"]),
+	phase2Side: z.enum(["buy", "sell"]),
+	phase2TargetPrice: z.number().positive(),
+	phase2CurrentMarketPrice: z.number().positive(),
+	retryAttempt: z.number().int().min(0),
+	maxRetries: z.number().int().min(1).optional(),
+	maxChaseSlippageBps: z.number().positive().optional(),
+	tickSize: z.number().positive().optional(),
+});
+
+/**
+ * POST /api/quant/execution/leg-recovery
+ * Evaluates deterministic Phase 1 / Phase 2 multi-leg partial-fill recovery decision.
+ */
+router.post("/execution/leg-recovery", (req: Request, res: Response): void => {
+	const parsed = legRecoverySchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_LEG_RECOVERY_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	const data = evaluateMultiLegFillRecovery(parsed.data);
+	res.json({
+		success: true,
+		data,
+		meta: { timestamp: data.calculation_timestamp, version: ALGO_OPTIMIZER_VERSION },
+	});
 });
 
 export default router;
