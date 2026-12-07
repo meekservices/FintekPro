@@ -52,6 +52,8 @@ export interface RebalanceTrade {
 	targetValue: number;
 	tradeValue: number;
 	priority: number;
+	/** Institutional OMS sequencing: Phase 1 = SELL/Redeem (release cash), Phase 2 = BUY/Deploy */
+	executionPhase?: 1 | 2;
 	reasonCodes: RebalanceReason[];
 	taxImpact: TaxImpact;
 	rationale: string;
@@ -62,11 +64,24 @@ export interface TaxImpact {
 	longTermGains: number;
 	taxableAmount: number;
 	estimatedTax: number;
+	exitLoadInr?: number;
+	nearLtcgCliff?: boolean;
 	taxEfficiency: "high" | "medium" | "low";
 }
 
 /** GCR FASP-AI: bump when rebalancing algorithm, drift thresholds, or urgency rules change */
 export const REBALANCING_ENGINE_VERSION = "1.0.0-FASP";
+
+export const INSTITUTIONAL_REBALANCE_CONFIG = {
+	/** Minimum trade value (INR) below which trades are suppressed as de minimis */
+	MIN_TRADE_VALUE_INR: 2_500,
+	/** Maximum routine single-rebalance turnover (%) unless hard constraint violated */
+	MAX_ROUTINE_TURNOVER_PCT: 25,
+	/** Standard Indian equity MF exit load (1%) for redemptions held < 12 months */
+	EQUITY_MF_EXIT_LOAD_RATE: 0.01,
+	/** Holding period (months) at or above which non-urgent equity sells defer for LTCG/zero-exit-load cliff */
+	LTCG_CLIFF_DEFERRAL_MONTHS: 10.5,
+} as const;
 
 export interface RebalanceAnalysis {
 	needsRebalance: boolean;
@@ -92,6 +107,8 @@ export interface DriftAnalysis {
 	equityDrift: number;
 	debtDrift: number;
 	portfolioRiskDrift: number;
+	/** Ex-ante Tracking Error (%) vs target allocation: sqrt((w - w*)^T Sigma (w - w*)) */
+	exAnteTrackingErrorPct?: number;
 }
 
 export interface RebalanceSummary {
@@ -100,7 +117,13 @@ export interface RebalanceSummary {
 	netCashFlow: number;
 	numberOfTrades: number;
 	estimatedTotalTax: number;
+	grossEstimatedTax?: number;
+	ltcgExemptionApplied?: number;
+	estimatedExitLoad?: number;
 	portfolioTurnover: number;
+	turnoverCapApplied?: boolean;
+	cashFlowFirstApplied?: boolean;
+	deferredTaxCliffAssets?: string[];
 }
 
 export interface ConstraintAnalysis {
@@ -141,6 +164,12 @@ export interface RebalanceInput {
 	holdingPeriods?: { [assetType: string]: number };
 	cashInflow?: number;
 	cashOutflow?: number;
+	/** When true (default when cashInflow > 0 & non-urgent), deploys inflow into underweight assets without taxable sells */
+	preferCashFlowRebalance?: boolean;
+	/** Equity LTCG (s.112A) already realized this financial year (INR) to compute remaining ₹1.25L exemption */
+	ltcgUsedThisFy?: number;
+	/** Override de minimis trade floor (INR, default ₹2,500) */
+	minTradeValueInr?: number;
 	rebalanceReason?: RebalanceReason;
 	targetAllocations?: { [assetType: string]: number };
 	/**
@@ -285,18 +314,31 @@ class RebalancingEngine {
 			driftThreshold,
 		);
 		const urgency = this.determineUrgency(driftAnalysis, constraintAnalysis);
-		const trades = this.generateTrades(
+		const tradeGen = this.generateTradesWithMetadata(
 			input,
 			targetAllocations,
 			driftAnalysis,
 			constraints,
+			urgency,
 		);
-		const summary = this.calculateSummary(trades, input.totalPortfolioValue);
+		const trades = tradeGen.trades;
+		const summary = this.calculateSummary(
+			trades,
+			input.totalPortfolioValue,
+			input.ltcgUsedThisFy ?? 0,
+			{
+				turnoverCapApplied: tradeGen.turnoverCapApplied,
+				cashFlowFirstApplied: tradeGen.cashFlowFirstApplied,
+				deferredTaxCliffAssets: tradeGen.deferredTaxCliffAssets,
+			},
+		);
 		const recommendations = this.generateRecommendations(
 			driftAnalysis,
 			constraintAnalysis,
 			trades,
 			input,
+			tradeGen.deferredTaxCliffAssets,
+			tradeGen.cashFlowFirstApplied,
 		);
 
 		// ── Alpha Upgrade Check ────────────────────────────────────────────────────
@@ -545,6 +587,10 @@ class RebalancingEngine {
 			current,
 			target,
 		);
+		const exAnteTrackingErrorPct = this.calculateExAnteTrackingError(
+			current,
+			target,
+		);
 
 		return {
 			maxDrift: Math.round(maxDrift * 100) / 100,
@@ -553,7 +599,35 @@ class RebalancingEngine {
 			equityDrift: Math.round(equityDrift * 100) / 100,
 			debtDrift: Math.round(debtDrift * 100) / 100,
 			portfolioRiskDrift: Math.round(portfolioRiskDrift * 100) / 100,
+			exAnteTrackingErrorPct: Math.round(exAnteTrackingErrorPct * 100) / 100,
 		};
+	}
+
+	/**
+	 * Computes ex-ante Tracking Error (%) between current and target weights:
+	 *   TE = sqrt((w - w*)^T * Sigma * (w - w*))
+	 */
+	private calculateExAnteTrackingError(
+		current: { [type: string]: number },
+		target: { [type: string]: number },
+	): number {
+		let teVariance = 0;
+		for (let i = 0; i < ASSET_CLASSES.length; i++) {
+			const a = ASSET_CLASSES[i];
+			const di = ((current[a.type] ?? 0) - (target[a.type] ?? 0)) / 100;
+			if (Math.abs(di) < 1e-6) continue;
+			for (let j = 0; j < ASSET_CLASSES.length; j++) {
+				const b = ASSET_CLASSES[j];
+				const dj = ((current[b.type] ?? 0) - (target[b.type] ?? 0)) / 100;
+				if (Math.abs(dj) < 1e-6) continue;
+				const sameBucket =
+					(EQUITY_TYPES.includes(a.type) && EQUITY_TYPES.includes(b.type)) ||
+					(DEBT_TYPES.includes(a.type) && DEBT_TYPES.includes(b.type));
+				const rho = i === j ? 1.0 : sameBucket ? 0.55 : 0.15;
+				teVariance += di * dj * a.volatility * b.volatility * rho;
+			}
+		}
+		return Math.sqrt(Math.max(0, teVariance));
 	}
 
 	private calculatePortfolioRiskDrift(
@@ -670,7 +744,7 @@ class RebalancingEngine {
 		return "none";
 	}
 
-	private generateTrades(
+	private generateTradesWithMetadata(
 		input: RebalanceInput,
 		targetAllocations: { [type: string]: number },
 		drift: DriftAnalysis,
@@ -682,18 +756,89 @@ class RebalancingEngine {
 			minLiquidity: number;
 			maxSingleAsset: number;
 		},
-	): RebalanceTrade[] {
+		urgency: "immediate" | "recommended" | "optional" | "none",
+	): {
+		trades: RebalanceTrade[];
+		turnoverCapApplied: boolean;
+		cashFlowFirstApplied: boolean;
+		deferredTaxCliffAssets: string[];
+	} {
 		const trades: RebalanceTrade[] = [];
+		const deferredTaxCliffAssets: string[] = [];
 		const allTypes = Array.from(
 			new Set([
 				...Object.keys(input.currentAllocations),
 				...Object.keys(targetAllocations),
 			]),
 		);
-		const effectiveValue =
-			input.totalPortfolioValue +
-			(input.cashInflow ?? 0) -
-			(input.cashOutflow ?? 0);
+		const cashInflow = Math.max(0, input.cashInflow ?? 0);
+		const cashOutflow = Math.max(0, input.cashOutflow ?? 0);
+		const effectiveValue = input.totalPortfolioValue + cashInflow - cashOutflow;
+		const minTradeValue = input.minTradeValueInr ?? INSTITUTIONAL_REBALANCE_CONFIG.MIN_TRADE_VALUE_INR;
+
+		// Cash-Flow-First ("Zero-Tax") mode: when fresh cash inflow is supplied and no immediate
+		// constraint violation exists, deploy inflow proportionally into underweight buckets without selling.
+		const cashFlowFirstApplied =
+			cashInflow > 0 &&
+			cashOutflow === 0 &&
+			urgency !== "immediate" &&
+			input.preferCashFlowRebalance !== false;
+
+		if (cashFlowFirstApplied) {
+			const deficits: Array<{ type: string; currentAlloc: number; targetAlloc: number; diff: number; currentValue: number; targetValue: number; deficitValue: number }> = [];
+			let totalDeficitValue = 0;
+			for (const type of allTypes) {
+				const currentAlloc = input.currentAllocations[type] ?? 0;
+				const targetAlloc = targetAllocations[type] ?? 0;
+				const currentValue = input.currentValues[type] ?? (input.totalPortfolioValue * currentAlloc) / 100;
+				const targetValue = (effectiveValue * targetAlloc) / 100;
+				const deficitValue = targetValue - currentValue;
+				if (deficitValue >= minTradeValue) {
+					deficits.push({ type, currentAlloc, targetAlloc, diff: targetAlloc - currentAlloc, currentValue, targetValue, deficitValue });
+					totalDeficitValue += deficitValue;
+				}
+			}
+
+			if (totalDeficitValue > 0) {
+				for (const d of deficits) {
+					const allocatedBuy = Math.min(d.deficitValue, cashInflow * (d.deficitValue / totalDeficitValue));
+					if (allocatedBuy < minTradeValue) continue;
+					const reasonCodes = this.determineReasonCodes(d.type, d.currentAlloc, d.targetAlloc, drift, constraints, input);
+					const priority = this.calculateTradePriority(d.type, "buy", d.diff, reasonCodes, constraints);
+					const assetInfo = ASSET_CLASSES.find((a) => a.type === d.type);
+					trades.push({
+						assetType: d.type,
+						assetName: assetInfo?.name ?? d.type,
+						action: "buy",
+						currentAllocation: Math.round(d.currentAlloc * 100) / 100,
+						targetAllocation: Math.round(d.targetAlloc * 100) / 100,
+						allocationDiff: Math.round(d.diff * 100) / 100,
+						currentValue: Math.round(d.currentValue),
+						targetValue: Math.round(d.targetValue),
+						tradeValue: Math.round(allocatedBuy),
+						priority,
+						executionPhase: 2,
+						reasonCodes,
+						taxImpact: {
+							shortTermGains: 0,
+							longTermGains: 0,
+							taxableAmount: 0,
+							estimatedTax: 0,
+							exitLoadInr: 0,
+							nearLtcgCliff: false,
+							taxEfficiency: "high",
+						},
+						rationale: `Cash-Flow-First Buy: Deploy ₹${Math.round(allocatedBuy).toLocaleString("en-IN")} of fresh inflow into underweight ${assetInfo?.name ?? d.type} without triggering capital gains tax.`,
+					});
+				}
+				return {
+					trades: trades.sort((a, b) => b.priority - a.priority),
+					turnoverCapApplied: false,
+					cashFlowFirstApplied: true,
+					deferredTaxCliffAssets,
+				};
+			}
+		}
 
 		for (const type of allTypes) {
 			const currentAlloc = input.currentAllocations[type] ?? 0;
@@ -707,6 +852,9 @@ class RebalancingEngine {
 				(input.totalPortfolioValue * currentAlloc) / 100;
 			const targetValue = (effectiveValue * targetAlloc) / 100;
 			const tradeValue = Math.abs(targetValue - currentValue);
+
+			// De minimis filter: suppress tiny dust trades where brokerage/statutory costs erode alpha
+			if (tradeValue < minTradeValue) continue;
 
 			const action: TradeAction = diff > 0 ? "buy" : diff < 0 ? "sell" : "hold";
 			const reasonCodes = this.determineReasonCodes(
@@ -724,12 +872,13 @@ class RebalancingEngine {
 				reasonCodes,
 				constraints,
 			);
+			const holdingMonths = input.holdingPeriods?.[type];
 			const taxImpact =
 				action === "sell"
 					? this.calculateTaxImpact(
 							type,
 							tradeValue,
-							input.holdingPeriods?.[type],
+							holdingMonths,
 							input.taxBracket,
 						)
 					: {
@@ -737,8 +886,22 @@ class RebalancingEngine {
 							longTermGains: 0,
 							taxableAmount: 0,
 							estimatedTax: 0,
+							exitLoadInr: 0,
+							nearLtcgCliff: false,
 							taxEfficiency: "high" as const,
 						};
+
+			// Exit-Load & STCG Cliff Guardrail: defer non-urgent equity sells held 10.5–11.9 months
+			if (
+				action === "sell" &&
+				taxImpact.nearLtcgCliff &&
+				urgency !== "immediate" &&
+				!reasonCodes.includes("CONSTRAINT_VIOLATION") &&
+				!reasonCodes.includes("CONCENTRATION_RISK")
+			) {
+				deferredTaxCliffAssets.push(type);
+				continue;
+			}
 
 			const assetInfo = ASSET_CLASSES.find((a) => a.type === type);
 
@@ -753,13 +916,48 @@ class RebalancingEngine {
 				targetValue: Math.round(targetValue),
 				tradeValue: Math.round(tradeValue),
 				priority,
+				executionPhase: action === "sell" ? 1 : 2,
 				reasonCodes,
 				taxImpact,
 				rationale: this.generateTradeRationale(type, action, diff, reasonCodes),
 			});
 		}
 
-		return trades.sort((a, b) => b.priority - a.priority);
+		// Routine Turnover Cap: scale down non-urgent rebalances exceeding 25% portfolio turnover
+		let turnoverCapApplied = false;
+		if (urgency !== "immediate" && input.totalPortfolioValue > 0 && trades.length > 0) {
+			const grossTurnover =
+				trades.reduce((s, t) => s + t.tradeValue, 0) / 2 / input.totalPortfolioValue * 100;
+			if (grossTurnover > INSTITUTIONAL_REBALANCE_CONFIG.MAX_ROUTINE_TURNOVER_PCT) {
+				const scale = INSTITUTIONAL_REBALANCE_CONFIG.MAX_ROUTINE_TURNOVER_PCT / grossTurnover;
+				turnoverCapApplied = true;
+				for (const t of trades) {
+					t.tradeValue = Math.round(t.tradeValue * scale);
+					if (t.action === "sell") {
+						t.taxImpact = this.calculateTaxImpact(
+							t.assetType,
+							t.tradeValue,
+							input.holdingPeriods?.[t.assetType],
+							input.taxBracket,
+						);
+					}
+				}
+			}
+		}
+
+		// Strict OMS Sequencing: Phase 1 (SELL/Redeem to release cash) BEFORE Phase 2 (BUY/Deploy)
+		trades.sort((a, b) => {
+			const phaseDiff = (a.executionPhase ?? 2) - (b.executionPhase ?? 2);
+			if (phaseDiff !== 0) return phaseDiff;
+			return b.priority - a.priority;
+		});
+
+		return {
+			trades,
+			turnoverCapApplied,
+			cashFlowFirstApplied: false,
+			deferredTaxCliffAssets,
+		};
 	}
 
 	private determineReasonCodes(
@@ -949,12 +1147,23 @@ class RebalancingEngine {
 		// Apply statutory 4% Health & Education Cess
 		estimatedTax = Math.round(estimatedTax * 1.04 * 100) / 100;
 
+		// Equity MF exit load (1% if redeemed < 12m) & LTCG/exit-load cliff detection (10.5–11.9m)
+		const exitLoadInr =
+			isEquity && !isLongTerm
+				? Math.round(tradeValue * INSTITUTIONAL_REBALANCE_CONFIG.EQUITY_MF_EXIT_LOAD_RATE)
+				: 0;
+		const nearLtcgCliff =
+			isEquity &&
+			holdingPeriod >= INSTITUTIONAL_REBALANCE_CONFIG.LTCG_CLIFF_DEFERRAL_MONTHS &&
+			holdingPeriod < longTermThreshold;
+
+		const totalFriction = estimatedTax + exitLoadInr;
 		const taxEfficiency: "high" | "medium" | "low" =
-			estimatedTax === 0
+			totalFriction === 0
 				? "high"
-				: estimatedTax / tradeValue < 0.02
+				: totalFriction / Math.max(tradeValue, 1) < 0.02
 					? "high"
-					: estimatedTax / tradeValue < 0.05
+					: totalFriction / Math.max(tradeValue, 1) < 0.05
 						? "medium"
 						: "low";
 
@@ -963,6 +1172,8 @@ class RebalancingEngine {
 			longTermGains: Math.round(longTermGains),
 			taxableAmount: Math.round(taxableAmount),
 			estimatedTax: Math.round(estimatedTax),
+			exitLoadInr,
+			nearLtcgCliff,
 			taxEfficiency,
 		};
 	}
@@ -1084,31 +1295,55 @@ class RebalancingEngine {
 	private calculateSummary(
 		trades: RebalanceTrade[],
 		totalValue: number,
+		ltcgUsedThisFy = 0,
+		meta?: {
+			turnoverCapApplied?: boolean;
+			cashFlowFirstApplied?: boolean;
+			deferredTaxCliffAssets?: string[];
+		},
 	): RebalanceSummary {
 		let totalBuyValue = 0;
 		let totalSellValue = 0;
-		let estimatedTotalTax = 0;
+		let grossEstimatedTax = 0;
+		let estimatedExitLoad = 0;
+		let totalEquityLtcgGains = 0;
 
 		for (const trade of trades) {
 			if (trade.action === "buy") {
 				totalBuyValue += trade.tradeValue;
 			} else if (trade.action === "sell") {
 				totalSellValue += trade.tradeValue;
-				estimatedTotalTax += trade.taxImpact.estimatedTax;
+				grossEstimatedTax += trade.taxImpact.estimatedTax;
+				estimatedExitLoad += trade.taxImpact.exitLoadInr ?? 0;
+				if (EQUITY_TYPES.includes(trade.assetType) && trade.taxImpact.longTermGains > 0) {
+					totalEquityLtcgGains += trade.taxImpact.longTermGains;
+				}
 			}
 		}
 
+		// Apply portfolio-level ₹1.25L annual s.112A equity LTCG exemption (plus 4% cess savings)
+		const remainingExemption = Math.max(0, EQUITY_LTCG_EXEMPTION - Math.max(0, ltcgUsedThisFy));
+		const ltcgExemptionApplied = Math.min(totalEquityLtcgGains, remainingExemption);
+		const ltcgTaxCredit = Math.round(ltcgExemptionApplied * EQUITY_LTCG_RATE * 1.04);
+		const estimatedTotalTax = Math.max(0, Math.round(grossEstimatedTax - ltcgTaxCredit));
+
 		const numberOfTrades = trades.filter((t) => t.action !== "hold").length;
 		const portfolioTurnover =
-			((totalBuyValue + totalSellValue) / 2 / totalValue) * 100;
+			totalValue > 0 ? ((totalBuyValue + totalSellValue) / 2 / totalValue) * 100 : 0;
 
 		return {
 			totalBuyValue: Math.round(totalBuyValue),
 			totalSellValue: Math.round(totalSellValue),
 			netCashFlow: Math.round(totalSellValue - totalBuyValue),
 			numberOfTrades,
-			estimatedTotalTax: Math.round(estimatedTotalTax),
+			estimatedTotalTax,
+			grossEstimatedTax: Math.round(grossEstimatedTax),
+			ltcgExemptionApplied: Math.round(ltcgExemptionApplied),
+			estimatedExitLoad: Math.round(estimatedExitLoad),
 			portfolioTurnover: Math.round(portfolioTurnover * 100) / 100,
+			turnoverCapApplied: meta?.turnoverCapApplied ?? false,
+			cashFlowFirstApplied: meta?.cashFlowFirstApplied ?? false,
+			deferredTaxCliffAssets: meta?.deferredTaxCliffAssets ?? [],
 		};
 	}
 
@@ -1117,8 +1352,21 @@ class RebalancingEngine {
 		constraints: ConstraintAnalysis,
 		trades: RebalanceTrade[],
 		input: RebalanceInput,
+		deferredTaxCliffAssets: string[] = [],
+		cashFlowFirstApplied = false,
 	): string[] {
 		const recommendations: string[] = [];
+
+		if (cashFlowFirstApplied) {
+			recommendations.push(
+				`Zero-Tax Cash-Flow Rebalancing applied: fresh inflow deployed into underweight allocations without triggering taxable redemptions.`,
+			);
+		}
+		if (deferredTaxCliffAssets.length > 0) {
+			recommendations.push(
+				`Tax & Exit-Load Cliff Deferral: deferred non-urgent sells in ${deferredTaxCliffAssets.join(", ")} (held 10.5–12m) to qualify for 12.5% LTCG + ₹1.25L s.112A exemption and avoid 1% exit load.`,
+			);
+		}
 
 		if (!constraints.equityRange.inRange) {
 			if (constraints.equityRange.current < constraints.equityRange.min) {
