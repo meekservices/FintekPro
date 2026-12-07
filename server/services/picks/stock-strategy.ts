@@ -44,6 +44,202 @@ import type { DailyMarketBriefSnapshot } from "../golden-pricing/GoldenPricingEn
 
 const BLOCKED_EXCHANGE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z", "MT", "IT", "T"]);
 export const MIN_INSTITUTIONAL_MARKET_CAP_CRORES = 500;
+export const POTD_STOCKS_ENGINE_VERSION = "potd-stocks-v3.3-institutional";
+
+export const INSTITUTIONAL_STOCK_GUARDRAILS = {
+	/** Minimum daily traded turnover (₹) for positional equity picks (non-large-cap / general liquidity floor) */
+	MIN_ADTV_INR_POSITIONAL: 20_000_000, // ₹2 Cr
+	/** Minimum daily traded turnover (₹) for intraday equity picks */
+	MIN_ADTV_INR_INTRADAY: 100_000_000, // ₹10 Cr
+	/** Hard RSI ceiling to block parabolic blow-off tops */
+	MAX_RSI_OVERBOUGHT: 78,
+	/** Minimum CMP / SMA200 ratio for positional longs (blocks falling knives >15% below 200-DMA) */
+	MIN_SMA200_RATIO_POSITIONAL: 0.85,
+	/** Maximum allowed overvaluation vs 6-Model Composite Fair Value for positional BUY picks */
+	MIN_FAIR_VALUE_UPSIDE_PCT_POSITIONAL: -25,
+	/** Maximum Debt-to-Equity ratio allowed for non-BFSI companies */
+	MAX_DEBT_TO_EQUITY_NON_BFSI: 2.5,
+	/** Maximum promoter share pledge percentage allowed */
+	MAX_PROMOTER_PLEDGE_PCT: 25,
+	/** India VIX threshold above which macro risk-off throttling applies to high-beta intraday longs */
+	MAX_INTRADAY_VIX: 22,
+	/** Maximum equity beta allowed for intraday longs during VIX > 22 or risk_off macro regime */
+	MAX_INTRADAY_BETA_RISK_OFF: 1.3,
+} as const;
+
+export interface StockGuardrailInput {
+	symbol: string;
+	currentPrice: number;
+	timeHorizon: "intraday" | "ultra_short_term" | "short_term" | "medium_term";
+	broadSectorId: string;
+	isLargeCap: boolean;
+	averageVolume?: number | null;
+	rsi?: number | null;
+	sma200?: number | null;
+	fairValueUpsidePct?: number | null;
+	debtToEquity?: number | null;
+	promoterPledgePct?: number | null;
+	beta?: number | null;
+	indiaVix?: number | null;
+	isRiskOffRegime?: boolean;
+}
+
+export interface StockGuardrailReport {
+	passed: boolean;
+	failedGuardrails: string[];
+	warnings: string[];
+	checksEvaluated: string[];
+	convertIntradayToPositional: boolean;
+	metrics: {
+		dailyTurnoverInr: number | null;
+		rsi: number | null;
+		sma200Ratio: number | null;
+		fairValueUpsidePct: number | null;
+		debtToEquity: number | null;
+		promoterPledgePct: number | null;
+		beta: number | null;
+		indiaVix: number | null;
+	};
+	engineVersion: string;
+	calculationTimestamp: string;
+}
+
+/**
+ * Deterministic institutional pre-publish guardrail validator for POTD Listed Stock picks.
+ * Purpose: Enforces ADTV liquidity floors, parabolic RSI exhaustion veto, structural 200-DMA
+ * downtrend veto, 6-model fair-value overvaluation ceiling, non-BFSI solvency & promoter pledge
+ * governance gates, and macro VIX/risk-off throttling on high-beta intraday calls.
+ * Inputs: Candidate stock price, horizon, liquidity, technicals, fundamentals, and macro regime.
+ * Outputs: Structured StockGuardrailReport with pass/fail status, failed codes, and audit metrics.
+ * Edge cases: Missing optional metrics (null/undefined) do not falsely trigger vetoes.
+ */
+export function evaluateStockInstitutionalGuardrails(
+	input: StockGuardrailInput,
+): StockGuardrailReport {
+	const {
+		currentPrice,
+		timeHorizon,
+		broadSectorId,
+		isLargeCap,
+		averageVolume = null,
+		rsi = null,
+		sma200 = null,
+		fairValueUpsidePct = null,
+		debtToEquity = null,
+		promoterPledgePct = null,
+		beta = null,
+		indiaVix = null,
+		isRiskOffRegime = false,
+	} = input;
+
+	const failedGuardrails: string[] = [];
+	const warnings: string[] = [];
+	const checksEvaluated = [
+		"ADTV_LIQUIDITY_GATE",
+		"RSI_PARABOLIC_EXHAUSTION_GATE",
+		"STRUCTURAL_SMA200_GATE",
+		"FAIR_VALUE_OVERVALUATION_GATE",
+		"SOLVENCY_LEVERAGE_GATE",
+		"PROMOTER_PLEDGE_GATE",
+		"MACRO_RISK_OFF_INTRADAY_GATE",
+	];
+
+	const dailyTurnoverInr =
+		averageVolume !== null && Number.isFinite(averageVolume) && averageVolume > 0 && currentPrice > 0
+			? Math.round(averageVolume * currentPrice)
+			: null;
+	const sma200Ratio =
+		sma200 !== null && Number.isFinite(sma200) && sma200 > 0 && currentPrice > 0
+			? +(currentPrice / sma200).toFixed(4)
+			: null;
+
+	// 1. ADTV Liquidity Floor Gate
+	if (dailyTurnoverInr !== null) {
+		if (timeHorizon === "intraday" && dailyTurnoverInr < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_INTRADAY) {
+			failedGuardrails.push("ADTV_INTRADAY_LIQUIDITY_VETO");
+		} else if (!isLargeCap && dailyTurnoverInr < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_POSITIONAL) {
+			failedGuardrails.push("ADTV_POSITIONAL_LIQUIDITY_VETO");
+		}
+	}
+
+	// 2. Parabolic Overbought Exhaustion Gate
+	if (rsi !== null && Number.isFinite(rsi) && rsi >= INSTITUTIONAL_STOCK_GUARDRAILS.MAX_RSI_OVERBOUGHT) {
+		failedGuardrails.push("RSI_PARABOLIC_EXHAUSTION_VETO");
+	}
+
+	// 3. Structural 200-DMA Downtrend Gate (positional longs only)
+	if (
+		timeHorizon !== "intraday" &&
+		sma200Ratio !== null &&
+		sma200Ratio < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_SMA200_RATIO_POSITIONAL
+	) {
+		failedGuardrails.push("STRUCTURAL_DOWNTREND_VETO");
+	}
+
+	// 4. 6-Model Fair-Value Overvaluation Ceiling (positional longs only)
+	if (
+		timeHorizon !== "intraday" &&
+		fairValueUpsidePct !== null &&
+		Number.isFinite(fairValueUpsidePct) &&
+		fairValueUpsidePct <= INSTITUTIONAL_STOCK_GUARDRAILS.MIN_FAIR_VALUE_UPSIDE_PCT_POSITIONAL
+	) {
+		failedGuardrails.push("FAIR_VALUE_OVERVALUATION_VETO");
+	}
+
+	// 5. Solvency & Promoter Pledge Governance Gate
+	const isBfsi = broadSectorId === "banking_finance";
+	if (
+		!isBfsi &&
+		debtToEquity !== null &&
+		Number.isFinite(debtToEquity) &&
+		debtToEquity > INSTITUTIONAL_STOCK_GUARDRAILS.MAX_DEBT_TO_EQUITY_NON_BFSI
+	) {
+		failedGuardrails.push("SOLVENCY_LEVERAGE_VETO");
+	}
+	if (
+		promoterPledgePct !== null &&
+		Number.isFinite(promoterPledgePct) &&
+		promoterPledgePct >= INSTITUTIONAL_STOCK_GUARDRAILS.MAX_PROMOTER_PLEDGE_PCT
+	) {
+		failedGuardrails.push("PROMOTER_PLEDGE_VETO");
+	}
+
+	// 6. Macro Risk-Off / High-VIX Intraday Throttle
+	let convertIntradayToPositional = false;
+	const highVix = indiaVix !== null && Number.isFinite(indiaVix) && indiaVix > INSTITUTIONAL_STOCK_GUARDRAILS.MAX_INTRADAY_VIX;
+	if (
+		timeHorizon === "intraday" &&
+		(highVix || isRiskOffRegime) &&
+		beta !== null &&
+		Number.isFinite(beta) &&
+		beta > INSTITUTIONAL_STOCK_GUARDRAILS.MAX_INTRADAY_BETA_RISK_OFF
+	) {
+		convertIntradayToPositional = true;
+		warnings.push(
+			`Macro risk-off throttle triggered (VIX=${indiaVix ?? "N/A"}, beta=${beta.toFixed(2)}): downgraded intraday MIS to positional CNC swing.`,
+		);
+	}
+
+	return {
+		passed: failedGuardrails.length === 0,
+		failedGuardrails,
+		warnings,
+		checksEvaluated,
+		convertIntradayToPositional,
+		metrics: {
+			dailyTurnoverInr,
+			rsi,
+			sma200Ratio,
+			fairValueUpsidePct,
+			debtToEquity,
+			promoterPledgePct,
+			beta,
+			indiaVix,
+		},
+		engineVersion: POTD_STOCKS_ENGINE_VERSION,
+		calculationTimestamp: new Date().toISOString(),
+	};
+}
 
 /**
  * Normalizes `marketCapValue` into ₹ Crores regardless of whether the source row
@@ -1568,6 +1764,104 @@ export class StockStrategy extends BaseStrategy {
 				);
 				continue;
 			}
+
+			// Gate 11: Institutional Desk Guardrails (ADTV Liquidity, Parabolic RSI, 200-DMA Downtrend,
+			// Fair-Value Overvaluation, Solvency/Promoter Pledge, and Macro Risk-Off Intraday Throttle)
+			const isLargeCapStock =
+				String(topStock.marketCapCategory || topStock.marketCap || "").toLowerCase().includes("large");
+			const avgVolumeNum = topStock.averageVolume != null ? Number.parseFloat(String(topStock.averageVolume)) : null;
+			const stockBetaNum = topStock.beta != null ? Number.parseFloat(String(topStock.beta)) : null;
+			const macroVix = (sectorMacroCtx as any)?.indiaVix ?? (sectorMacroCtx as any)?.vix ?? null;
+			const macroRiskOff =
+				String((sectorMacroCtx as any)?.regimeLabel || (sectorMacroCtx as any)?.marketRegime || "")
+					.toLowerCase()
+					.includes("risk_off");
+
+			let promoterPledgePct: number | null = null;
+			try {
+				const shRows = await db
+					.select({ pledgedShares: screenerShareholding.pledgedShares })
+					.from(screenerShareholding)
+					.where(eq(screenerShareholding.symbol, candSymUpper))
+					.orderBy(desc(screenerShareholding.quarterDate))
+					.limit(1);
+				if (shRows[0]?.pledgedShares != null) {
+					const parsedPledge = Number(shRows[0].pledgedShares);
+					if (Number.isFinite(parsedPledge)) promoterPledgePct = parsedPledge;
+				}
+			} catch {
+				/* non-fatal — missing shareholding row = no pledge veto */
+			}
+
+			let stockGuardrailReport = evaluateStockInstitutionalGuardrails({
+				symbol: candSymUpper,
+				currentPrice,
+				timeHorizon: horizonInfo.timeHorizon,
+				broadSectorId: broadSector.id,
+				isLargeCap: isLargeCapStock,
+				averageVolume: avgVolumeNum,
+				rsi: topEnriched?.technicals?.rsi ?? directRsi ?? null,
+				sma200: topEnriched?.technicals?.sma200 ?? null,
+				fairValueUpsidePct: healthOverlay?.fairValueUpsidePct ?? null,
+				debtToEquity: topEnriched?.fundamentals?.debtToEquity ?? null,
+				promoterPledgePct,
+				beta: stockBetaNum,
+				indiaVix: macroVix != null ? Number(macroVix) : null,
+				isRiskOffRegime: macroRiskOff,
+			});
+
+			let finalTimeHorizon = horizonInfo.timeHorizon;
+			let finalValidityDays = horizonInfo.validityDays;
+			let finalTargetPrice = targetPrice;
+			let finalStoplossPrice = stoplossPrice;
+			let finalRrRatio = rrRatio;
+
+			// Macro Risk-Off Throttle: downgrade high-beta intraday MIS call to positional CNC swing
+			if (stockGuardrailReport.convertIntradayToPositional && finalTimeHorizon === "intraday") {
+				finalTimeHorizon = "ultra_short_term";
+				finalValidityDays = 5;
+				const recalc = this.getDynamicTargetStoploss("listed_stocks", volatility, currentPrice, finalTimeHorizon);
+				finalTargetPrice = Math.round(currentPrice * (1 + recalc.targetPct) * 100) / 100;
+				finalStoplossPrice = Math.round(currentPrice * (1 - recalc.stoplossPct) * 100) / 100;
+				finalRrRatio = (finalTargetPrice - currentPrice) / Math.max(currentPrice - finalStoplossPrice, 0.01);
+				stockGuardrailReport = evaluateStockInstitutionalGuardrails({
+					symbol: candSymUpper,
+					currentPrice,
+					timeHorizon: finalTimeHorizon,
+					broadSectorId: broadSector.id,
+					isLargeCap: isLargeCapStock,
+					averageVolume: avgVolumeNum,
+					rsi: topEnriched?.technicals?.rsi ?? directRsi ?? null,
+					sma200: topEnriched?.technicals?.sma200 ?? null,
+					fairValueUpsidePct: healthOverlay?.fairValueUpsidePct ?? null,
+					debtToEquity: topEnriched?.fundamentals?.debtToEquity ?? null,
+					promoterPledgePct,
+					beta: stockBetaNum,
+					indiaVix: macroVix != null ? Number(macroVix) : null,
+					isRiskOffRegime: macroRiskOff,
+				});
+			}
+
+			if (!stockGuardrailReport.passed) {
+				logger.warn(
+					`[StockStrategy] 🛡️ Gate 11 Institutional Guardrail VETO: ${topStock.symbol} rejected (${stockGuardrailReport.failedGuardrails.join(", ")}). Trying next candidate.`,
+					{
+						event: "STOCK_INSTITUTIONAL_GUARDRAIL_REJECTED",
+						symbol: topStock.symbol,
+						failedGuardrails: stockGuardrailReport.failedGuardrails,
+						metrics: stockGuardrailReport.metrics,
+						engineVersion: stockGuardrailReport.engineVersion,
+					},
+				);
+				continue;
+			}
+
+			const productType: "MIS" | "CNC" = finalTimeHorizon === "intraday" ? "MIS" : "CNC";
+			const overnightCarryAllowed = productType === "CNC";
+			const timeStopIst = finalTimeHorizon === "intraday" ? "14:45 IST (square off by 15:15 IST)" : null;
+			const advisoryDisclaimer =
+				"Decision-support signal only (FASP-AI). Equity investments are subject to market volatility and capital risk; confirm suitability with your risk profile or SEBI-registered advisor.";
+
 			const alphaBasketActive = crossEngineSignals?.activeBySymbol.get(candSymUpper) ?? null;
 
 			const sectorLabel = broadSector.label;
@@ -1651,15 +1945,15 @@ export class StockStrategy extends BaseStrategy {
 				exchange,
 				recoDate: context.today,
 				recoPrice: currentPrice,
-				targetPrice,
-				stoplossPrice,
+				targetPrice: finalTargetPrice,
+				stoplossPrice: finalStoplossPrice,
 				currentPrice,
 				status: "live",
-				expiryDate: horizonInfo.timeHorizon === "intraday" ? context.today : this.getExpiryDate(horizonInfo.validityDays),
+				expiryDate: finalTimeHorizon === "intraday" ? context.today : this.getExpiryDate(finalValidityDays),
 				rationale,
 				riskLevel,
 				suitableFor: this.deriveSuitableFor(riskLevel, "listed_stocks"),
-				timeHorizon: horizonInfo.timeHorizon,
+				timeHorizon: finalTimeHorizon,
 				confidenceScore,
 				sectorCategory: topStock.sector || sectorLabel,
 				keyMetrics: {
@@ -1699,9 +1993,21 @@ export class StockStrategy extends BaseStrategy {
 						: rawQuantScore >= 40 ? "Good"
 						: "Weak",
 					atr14Pct: atrPct,
-					rewardToRiskRatio: Math.round(rrRatio * 100) / 100,
+					rewardToRiskRatio: Math.round(finalRrRatio * 100) / 100,
 					stockRegime: (topStock as any).stockRegime ?? (topEnriched as any)?.stockRegime ?? "CONSOLIDATION_BASE",
 					marqueeQuotingSummary: marqueeRefSummary,
+					productType,
+					overnightCarryAllowed,
+					timeStopIst,
+					dailyTurnoverInr: stockGuardrailReport.metrics.dailyTurnoverInr,
+					engineVersion: stockGuardrailReport.engineVersion,
+					calculationTimestamp: stockGuardrailReport.calculationTimestamp,
+					guardrailChecks: {
+						passed: stockGuardrailReport.passed,
+						checksEvaluated: stockGuardrailReport.checksEvaluated,
+						warnings: stockGuardrailReport.warnings,
+					},
+					advisoryDisclaimer,
 					scoreBreakdown: (() => {
 						try {
 							const _bsid = mapToBroadSector(topStock.sector ?? "");
@@ -3361,6 +3667,30 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
+			// Gate 11: Institutional guardrails on fallback path
+			const broadSectorFb = mapToBroadSector(top.sector);
+			const fbGuardrail = evaluateStockInstitutionalGuardrails({
+				symbol: (top.symbol || "").toUpperCase(),
+				currentPrice,
+				timeHorizon: horizonInfo.timeHorizon,
+				broadSectorId: broadSectorFb,
+				isLargeCap,
+				averageVolume: avgVol,
+				rsi: topFallbackEnriched?.technicals?.rsi ?? null,
+				sma200: topFallbackEnriched?.technicals?.sma200 ?? null,
+				debtToEquity: topFallbackEnriched?.fundamentals?.debtToEquity ?? null,
+				beta: top.beta != null ? Number.parseFloat(String(top.beta)) : null,
+			});
+			if (!fbGuardrail.passed) {
+				logger.warn(
+					`[StockStrategy/fallback] 🛡️ Gate 11 Institutional Guardrail VETO: ${top.symbol} (${fbGuardrail.failedGuardrails.join(", ")}). Skipping.`,
+				);
+				continue;
+			}
+			const fbProductType: "MIS" | "CNC" = horizonInfo.timeHorizon === "intraday" ? "MIS" : "CNC";
+			const fbAdvisoryDisclaimer =
+				"Decision-support signal only (FASP-AI). Equity investments are subject to market volatility and capital risk; confirm suitability with your risk profile or SEBI-registered advisor.";
+
 			const riskLevel = this.getRiskLevel(volatility ?? 20);
 			const confidenceScore = this.getConfidenceScore("listed_stocks", topScore, STOCK_SCORE_MAX);
 			const suggestedAllocation = calculateSuggestedAllocation(
@@ -3441,6 +3771,18 @@ export class StockStrategy extends BaseStrategy {
 					rewardToRiskRatio: Math.round(rrRatio * 100) / 100,
 					stockRegime: (top as any).stockRegime ?? (topFallbackEnriched as any)?.stockRegime ?? "CONSOLIDATION_BASE",
 					marqueeQuotingSummary: fallbackMarqueeSummary,
+					productType: fbProductType,
+					overnightCarryAllowed: fbProductType === "CNC",
+					timeStopIst: horizonInfo.timeHorizon === "intraday" ? "14:45 IST (square off by 15:15 IST)" : null,
+					dailyTurnoverInr: fbGuardrail.metrics.dailyTurnoverInr,
+					engineVersion: fbGuardrail.engineVersion,
+					calculationTimestamp: fbGuardrail.calculationTimestamp,
+					guardrailChecks: {
+						passed: fbGuardrail.passed,
+						checksEvaluated: fbGuardrail.checksEvaluated,
+						warnings: fbGuardrail.warnings,
+					},
+					advisoryDisclaimer: fbAdvisoryDisclaimer,
 				},
 			};
 		}

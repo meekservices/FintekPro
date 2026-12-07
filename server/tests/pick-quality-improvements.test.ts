@@ -472,4 +472,92 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			}
 		});
 	});
+
+	describe("8. StockStrategy Institutional Guardrails (potd-stocks-v3.3)", () => {
+		it("blocks illiquid ADTV, parabolic RSI >= 78, deep sub-200DMA downtrend, overvaluation, and distressed solvency/pledge", async () => {
+			const {
+				evaluateStockInstitutionalGuardrails,
+				POTD_STOCKS_ENGINE_VERSION,
+			} = await import("../services/picks/stock-strategy");
+
+			// Toxic small-cap failing every institutional gate simultaneously
+			const toxicReport = evaluateStockInstitutionalGuardrails({
+				symbol: "TOXICSM",
+				currentPrice: 200,
+				timeHorizon: "short_term",
+				broadSectorId: "auto_infra",
+				isLargeCap: false,
+				averageVolume: 20_000, // ₹40 Lakh ADTV (< ₹2 Cr floor)
+				rsi: 82, // Parabolic overbought (>= 78)
+				sma200: 260, // CMP 200 < 0.85 * 260 (221) -> falling knife
+				fairValueUpsidePct: -32, // Overvalued by 32% vs 6-model fair value
+				debtToEquity: 3.4, // Excessive non-BFSI leverage (> 2.5)
+				promoterPledgePct: 35, // Distressed promoter pledge (>= 25%)
+			});
+
+			expect(toxicReport.passed).toBe(false);
+			expect(toxicReport.engineVersion).toBe(POTD_STOCKS_ENGINE_VERSION);
+			expect(toxicReport.failedGuardrails).toContain("ADTV_POSITIONAL_LIQUIDITY_VETO");
+			expect(toxicReport.failedGuardrails).toContain("RSI_PARABOLIC_EXHAUSTION_VETO");
+			expect(toxicReport.failedGuardrails).toContain("STRUCTURAL_DOWNTREND_VETO");
+			expect(toxicReport.failedGuardrails).toContain("FAIR_VALUE_OVERVALUATION_VETO");
+			expect(toxicReport.failedGuardrails).toContain("SOLVENCY_LEVERAGE_VETO");
+			expect(toxicReport.failedGuardrails).toContain("PROMOTER_PLEDGE_VETO");
+		});
+
+		it("exempts BFSI banks from non-BFSI Debt-to-Equity veto and passes healthy institutional blue-chips", async () => {
+			const { evaluateStockInstitutionalGuardrails } = await import("../services/picks/stock-strategy");
+
+			const bankReport = evaluateStockInstitutionalGuardrails({
+				symbol: "HDFCBANK",
+				currentPrice: 1750,
+				timeHorizon: "medium_term",
+				broadSectorId: "banking_finance",
+				isLargeCap: true,
+				averageVolume: 12_000_000, // ₹2,100 Cr ADTV
+				rsi: 56,
+				sma200: 1680,
+				fairValueUpsidePct: 14.5,
+				debtToEquity: 6.2, // Normal banking leverage — must NOT trigger non-BFSI veto
+				promoterPledgePct: 0,
+			});
+
+			expect(bankReport.passed).toBe(true);
+			expect(bankReport.failedGuardrails).toHaveLength(0);
+		});
+
+		it("enforces ₹10 Cr intraday ADTV floor and throttles high-beta intraday calls during elevated VIX / risk_off", async () => {
+			const { evaluateStockInstitutionalGuardrails } = await import("../services/picks/stock-strategy");
+
+			// Intraday candidate with only ₹3 Cr ADTV -> blocked
+			const lowAdtvIntraday = evaluateStockInstitutionalGuardrails({
+				symbol: "MIDLIQ",
+				currentPrice: 500,
+				timeHorizon: "intraday",
+				broadSectorId: "information_technology",
+				isLargeCap: false,
+				averageVolume: 60_000, // ₹3 Cr (< ₹10 Cr intraday floor)
+				rsi: 62,
+			});
+			expect(lowAdtvIntraday.passed).toBe(false);
+			expect(lowAdtvIntraday.failedGuardrails).toContain("ADTV_INTRADAY_LIQUIDITY_VETO");
+
+			// High-beta liquid intraday call during VIX = 25 -> throttled to positional CNC
+			const highVixIntraday = evaluateStockInstitutionalGuardrails({
+				symbol: "TATAMOTORS",
+				currentPrice: 900,
+				timeHorizon: "intraday",
+				broadSectorId: "auto_infra",
+				isLargeCap: true,
+				averageVolume: 5_000_000, // ₹450 Cr ADTV
+				rsi: 60,
+				beta: 1.55,
+				indiaVix: 25,
+				isRiskOffRegime: true,
+			});
+			expect(highVixIntraday.passed).toBe(true);
+			expect(highVixIntraday.convertIntradayToPositional).toBe(true);
+			expect(highVixIntraday.warnings.length).toBeGreaterThan(0);
+		});
+	});
 });
