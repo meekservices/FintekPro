@@ -136,6 +136,62 @@ function durationYears(maturityDate: string | null | undefined): number | null {
 	}
 }
 
+/**
+ * Validates an Indian bond ISIN against ISO 6166 format + Luhn mod-10 check digit.
+ * Rejects synthetic/placeholder ISINs such as `INEII4HDYNXX`.
+ *
+ * @param isin - Candidate 12-character ISIN string
+ * @returns true only if structurally valid Indian ISIN (IN0/INE/INF) with valid check digit
+ */
+export function isValidIndianBondIsin(isin: string | null | undefined): boolean {
+	if (!isin) return false;
+	const clean = isin.trim().toUpperCase();
+	if (!/^IN[0EF][0-9A-Z]{8}[0-9]$/.test(clean)) return false;
+	if (clean.endsWith("XX") || clean.includes("DEMO") || clean.includes("TEST") || clean.includes("FAKE")) {
+		return false;
+	}
+	// ISO 6166 Luhn mod-10 check digit verification
+	let digits = "";
+	for (let i = 0; i < 11; i++) {
+		const code = clean.charCodeAt(i);
+		digits += code >= 65 && code <= 90 ? String(code - 55) : clean[i];
+	}
+	let sum = 0;
+	let doubleDigit = true;
+	for (let i = digits.length - 1; i >= 0; i--) {
+		let d = Number(digits[i]);
+		if (doubleDigit) {
+			d *= 2;
+			if (d > 9) d -= 9;
+		}
+		sum += d;
+		doubleDigit = !doubleDigit;
+	}
+	const expectedCheck = (10 - (sum % 10)) % 10;
+	return Number(clean[11]) === expectedCheck;
+}
+
+/**
+ * Sanity-checks bond coupon/YTM against credit rating to reject corrupted/synthetic catalog rows
+ * (e.g. an AAA corporate NCD claiming a 10.26% coupon when 10Y G-Sec is ~6.3%–7.0%).
+ */
+export function isRealisticBondYield(
+	rating: string | null | undefined,
+	couponPct: number | null | undefined,
+	ytmPct: number | null | undefined,
+): boolean {
+	const r = (rating || "").toUpperCase().trim();
+	const isAaaOrSov = r.includes("AAA") || r.includes("SOV") || r.includes("G-SEC") || r.includes("GSEC");
+	const maxRate = isAaaOrSov ? 9.75 : 16.0;
+	if (couponPct != null && Number.isFinite(couponPct) && (couponPct <= 0 || couponPct > maxRate)) {
+		return false;
+	}
+	if (ytmPct != null && Number.isFinite(ytmPct) && (ytmPct <= 0 || ytmPct > maxRate)) {
+		return false;
+	}
+	return true;
+}
+
 export class BondStrategy extends BaseStrategy {
 	category: PickCategory = "bonds";
 
@@ -158,10 +214,24 @@ export class BondStrategy extends BaseStrategy {
 				)
 				.limit(50);
 
-			if (bonds.length === 0) return null;
+			const validBonds = bonds.filter((b) => {
+				if (!isValidIndianBondIsin(b.isin)) {
+					logger.warn(`[BondStrategy] 🛡️ Rejected invalid/synthetic bond ISIN: ${b.isin} (${b.issuerName})`);
+					return false;
+				}
+				const cpn = b.couponRate ? Number.parseFloat(b.couponRate) : null;
+				const y = b.yieldToMaturity ? Number.parseFloat(b.yieldToMaturity) : null;
+				if (!isRealisticBondYield(b.creditRating, cpn, y)) {
+					logger.warn(`[BondStrategy] 🛡️ Rejected unrealistic yield/coupon on ${b.isin} (${b.issuerName}: rating=${b.creditRating}, coupon=${cpn}%, ytm=${y}%)`);
+					return false;
+				}
+				return true;
+			});
+
+			if (validBonds.length === 0) return null;
 
 			const freshBonds = this.filterRecentPicks(
-				bonds,
+				validBonds,
 				context.recentIds,
 				(b) => b.id,
 			);

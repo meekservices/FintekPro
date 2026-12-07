@@ -13,6 +13,17 @@ import { unifiedStockPriceService } from "../unified-stock-price-service";
 import { upstoxMarketDataService } from "../upstox-market-data-service";
 
 
+/**
+ * Validates that an ETF symbol is a real NSE/BSE alphabetic trading ticker
+ * (e.g. NIFTYBEES, ICICISENSX, BANKBEES) and NOT a numeric AMFI mutual-fund scheme code (e.g. 151857).
+ */
+export function isValidNseEtfSymbol(symbol: string | null | undefined): boolean {
+	if (!symbol) return false;
+	const clean = symbol.trim().toUpperCase();
+	if (/^\d+$/.test(clean)) return false; // Pure numeric AMFI scheme code
+	return /^[A-Z][A-Z0-9&-]{1,19}$/.test(clean);
+}
+
 /** Detect ETF type from name for accurate sectorCategory display. */
 function detectEtfType(name: string | null | undefined): string {
 	if (!name) return "Index ETF";
@@ -190,9 +201,13 @@ export class ETFStrategy extends BaseStrategy {
 
 			if (etfs.length === 0) return null;
 
+			// Filter out numeric AMFI scheme codes (e.g. 151857, 121146) when real NSE ETF tickers exist
+			const tickerEtfs = etfs.filter((e) => isValidNseEtfSymbol(e.symbol));
+			const eligibleEtfs = tickerEtfs.length > 0 ? tickerEtfs : etfs;
+
 			// Phase 1 fix: filterRecentPicks was completely missing before
 			const freshEtfs = this.filterRecentPicks(
-				etfs,
+				eligibleEtfs,
 				context.recentIds,
 				(e) => e.id,
 			);
@@ -230,7 +245,18 @@ export class ETFStrategy extends BaseStrategy {
 			const results: DailyPickData[] = [];
 
 			for (const { etf: topEtf, score: topScore } of selectedPicks) {
-				const currentPrice = Number.parseFloat(topEtf.lastPrice || "0");
+				let currentPrice = Number.parseFloat(topEtf.lastPrice || "0");
+				// Refresh live NSE market price so recoPrice is never stale vs current market
+				if (topEtf.symbol && isValidNseEtfSymbol(topEtf.symbol)) {
+					try {
+						const live = await this.getLivePrice(topEtf.symbol);
+						if (live && live > 0) {
+							currentPrice = Math.round(live * 100) / 100;
+						}
+					} catch {
+						// Non-fatal: fall back to instrumentMaster.lastPrice
+					}
+				}
 				if (currentPrice <= 0) continue;
 
 				const etfType = detectEtfType(topEtf.name);

@@ -384,6 +384,31 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			expect(checkInstitutionalPotdEligibility({ symbol: "RELIANCE", series: "EQ", exchange: "NSE", marketCapCategory: "Large Cap", marketCapValue: "1995000" }).eligible).toBe(true);
 		});
 
+		it("rejects synthetic/invalid bond ISINs (INEII4HDYNXX) and unrealistic AAA coupons", async () => {
+			const { isValidIndianBondIsin, isRealisticBondYield } = await import(
+				"../services/picks/bond-strategy"
+			);
+
+			expect(isValidIndianBondIsin("INEII4HDYNXX")).toBe(false); // synthetic placeholder
+			expect(isValidIndianBondIsin("INE002A08534")).toBe(true);  // valid ISO-6166 Reliance NCD ISIN
+			expect(isValidIndianBondIsin("IN0020240019")).toBe(true);  // valid ISO-6166 G-Sec ISIN
+			expect(isValidIndianBondIsin("INVALID")).toBe(false);
+
+			expect(isRealisticBondYield("AAA", 10.26, 10.26)).toBe(false); // AAA > 9.75% rejected
+			expect(isRealisticBondYield("AAA", 7.45, 7.52)).toBe(true);
+			expect(isRealisticBondYield("AA", 10.25, 10.50)).toBe(true);
+		});
+
+		it("rejects numeric AMFI scheme codes (151857, 121146) as ETF symbols and accepts NSE tickers", async () => {
+			const { isValidNseEtfSymbol } = await import("../services/picks/etf-strategy");
+
+			expect(isValidNseEtfSymbol("151857")).toBe(false);
+			expect(isValidNseEtfSymbol("121146")).toBe(false);
+			expect(isValidNseEtfSymbol("ICICISENSX")).toBe(true);
+			expect(isValidNseEtfSymbol("NIFTYBEES")).toBe(true);
+			expect(isValidNseEtfSymbol("BANKBEES")).toBe(true);
+		});
+
 		it("GlobalStockStrategy rejects ETFs (QQQ) and fails closed when DB has no eligible equity rows", async () => {
 			const { GlobalStockStrategy } = await import("../services/picks/global-stock-strategy");
 			const prev = process.env.ALLOW_SYNTHETIC_GLOBAL_FALLBACK;
