@@ -442,5 +442,22 @@
       "youtubeUrl": "https://www.youtube.com/watch?v=115xxkq0mpA",
       "reusedFrom": "nism-iv:3"
     }
+  },
+  "nism-xxia": {
+    "4": {
+      "youtubeVideoId": "115xxkq0mpA",
+      "youtubeUrl": "https://www.youtube.com/watch?v=115xxkq0mpA",
+      "reusedFrom": "nism-iv:3"
+    },
+    "5": {
+      "youtubeVideoId": "srVqgqJ55gM",
+      "youtubeUrl": "https://www.youtube.com/watch?v=srVqgqJ55gM",
+      "reusedFrom": "nism-viii:1"
+    },
+    "6": {
+      "youtubeVideoId": "3X4mgYdpuq0",
+      "youtubeUrl": "https://www.youtube.com/watch?v=3X4mgYdpuq0",
+      "reusedFrom": "nism-vd:1"
+    }
   }
 }
