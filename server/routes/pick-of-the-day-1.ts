@@ -14,7 +14,75 @@ import {
 } from "./pick-of-the-day-utils";
 import { formatPicksForRole } from "../services/advisory-output-formatter";
 import { marketHolidayService } from "../services/market-holiday-service";
-import { inProcessMarketSnapshotStore } from "../services/market-brief-engine";
+import { getVerifiedMacroBenchmarks } from "../services/market-brief-engine";
+
+/**
+ * Builds the institutional Single-Source-of-Truth (SSOT) macro regime payload for POTD.
+ * Always anchors quantitative market benchmarks (G-Sec 10Y, Brent Crude, USD/INR, DXY, 10Y-2Y spread)
+ * to `getVerifiedMacroBenchmarks("india")` so POTD can NEVER contradict the Daily Market Brief or
+ * leak stale hardcoded constants (e.g. 74.2 / 6.82 / 102.4).
+ */
+async function buildUnifiedPotdMacroRegime(options: {
+	todayIST: string;
+	isMarketSessionDay: boolean;
+	isMarketOpen: boolean;
+	specialSession?: { name: string; startTime: string; endTime: string } | null;
+}): Promise<Record<string, any>> {
+	const [ssot, latestMacro] = await Promise.all([
+		getVerifiedMacroBenchmarks("india", false),
+		pickOperationsService.getLatestMacroRegimeSnapshot().catch(() => null),
+	]);
+
+	// Derive regime label from latest persisted snapshot if current, otherwise deterministically from SSOT
+	const isDbSnapshotCurrent =
+		Boolean(latestMacro?.snapshotDate) && String(latestMacro!.snapshotDate).slice(0, 10) >= ssot.asOfDate;
+	const derivedRegimeLabel =
+		ssot.brentCrudeUsd > 90 && ssot.dxyIndex > 105
+			? "stagflation"
+			: ssot.brentCrudeUsd > 85 || ssot.dxyIndex > 105
+				? "risk_off"
+				: ssot.brentCrudeUsd <= 80 && ssot.dxyIndex <= 104
+					? "goldilocks"
+					: "risk_on";
+	const lbl = (isDbSnapshotCurrent && latestMacro?.regimeLabel) ? latestMacro.regimeLabel : derivedRegimeLabel;
+
+	return {
+		snapshotDate: ssot.asOfDate || options.todayIST,
+		regimeLabel: lbl,
+		dxyBand: ssot.dxyBand,
+		dxyIndex: ssot.dxyIndex,
+		crudeRegime: ssot.crudeRegime,
+		brentCrudeUsd: ssot.brentCrudeUsd,
+		yieldCurveSlope: ssot.yieldCurveSlope,
+		tenMinusTwoBps: ssot.tenMinusTwoBps,
+		gsec10YYield: ssot.gsec10YYield,
+		usdInr: ssot.usdInr,
+		dataMode: ssot.dataMode,
+		provenanceTier: ssot.provenanceTier,
+		isFallbackSnapshot: ssot.isFallbackSnapshot,
+		engineVersion: ssot.engine_version,
+		calculationTimestamp: ssot.calculation_timestamp,
+		isTradingDay: options.isMarketSessionDay,
+		marketStatus: options.isMarketOpen ? "OPEN" : "CLOSED",
+		specialSession: options.specialSession || undefined,
+		aiPosture:
+			lbl === "risk_on"
+				? "Alpha Momentum + High Beta"
+				: lbl === "risk_off"
+					? "Defensive Yield + Capital Preservation"
+					: lbl === "goldilocks"
+						? "Broad-Based Growth + High Quality"
+						: "Inflation Hedge + Sovereign Gold",
+		postureSummary:
+			lbl === "risk_on"
+				? "Constructive macro tailwinds. POTD prioritizes breakout leaders and growth compounders."
+				: lbl === "risk_off"
+					? "Macro caution indicated. Engine tilts allocation toward sovereign gold, fixed income, and low-beta value."
+					: lbl === "goldilocks"
+						? "Balanced disinflationary growth regime. Engine favors GARP leaders and quality compounders."
+						: "Elevated energy/inflation watch. Engine emphasizes inflation hedges, short duration, and pricing-power leaders.",
+	};
+}
 import { logger } from "../logger";
 import { isWithinHorizonPlusOneMonth } from "@shared/pick-signals";
 
@@ -173,57 +241,13 @@ router.get("/today", async (req, res) => {
 		const hasSpecialSession = !!specialSession;
 		const nseStatus = marketHolidayService.getMarketStatus("NSE");
 
-		// Fetch latest Macro Regime Snapshot for HUD (with InProcessMarketSnapshotStore real-time fallback)
-		const briefSnap = await inProcessMarketSnapshotStore.getSnapshot("india", false);
-		let macroRegime: Record<string, any> = {
-			regimeLabel: "risk_on",
-			dxyBand: "neutral",
-			dxyIndex: briefSnap?.macro?.dxyIndex ?? 104.25,
-			crudeRegime: (briefSnap?.commodities?.brentUsd ?? 74.50) > 80 ? "elevated" : "comfort",
-			brentCrudeUsd: briefSnap?.commodities?.brentUsd ?? 74.50,
-			yieldCurveSlope: briefSnap?.sovereign?.yieldCurveSlope ?? "normal",
-			tenMinusTwoBps: 28,
-			gsec10YYield: briefSnap?.sovereign?.gsec10Y ?? 6.79,
-			usdInr: briefSnap?.forex?.usdInr ?? 94.86,
-			isFallbackSnapshot: !briefSnap,
-			aiPosture: "Alpha Momentum + Disciplined Risk",
-			postureSummary: "Constructive macro environment. Engine favors high-conviction momentum leaders, selective F&O hedging, and growth compounders.",
-		};
-
-		try {
-			const latestMacro = await pickOperationsService.getLatestMacroRegimeSnapshot();
-
-			if (latestMacro) {
-				const lbl = latestMacro.regimeLabel || "risk_on";
-				macroRegime = {
-					snapshotDate: latestMacro.snapshotDate,
-					regimeLabel: lbl,
-					dxyBand: latestMacro.dxyBand || "neutral",
-					dxyIndex: latestMacro.dxyIndex ? Number(latestMacro.dxyIndex) : 102.4,
-					crudeRegime: latestMacro.crudeRegime || "comfort",
-					brentCrudeUsd: latestMacro.brentCrudeUsd ? Number(latestMacro.brentCrudeUsd) : 74.2,
-					yieldCurveSlope: latestMacro.yieldCurveSlope || "normal",
-					tenMinusTwoBps: latestMacro.tenMinusTwoBps ?? 18,
-					gsec10YYield: latestMacro.gsec10YYield ? Number(latestMacro.gsec10YYield) : 6.82,
-					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 92.32,
-					isFallbackSnapshot: false,
-					aiPosture: lbl === "risk_on"
-						? "Alpha Momentum + High Beta"
-						: lbl === "risk_off"
-						? "Defensive Yield + Capital Preservation"
-						: lbl === "goldilocks"
-						? "Broad-Based Growth + High Quality"
-						: "Systematic Hedging + Option Selling",
-					postureSummary: lbl === "risk_on"
-						? "Constructive macro tailwinds. POTD prioritizes breakout leaders and growth compounders."
-						: lbl === "risk_off"
-						? "Macro caution indicated. Engine tilts allocation toward sovereign gold, fixed income, and low-beta value."
-						: "Balanced regime. F&O seller income strategies paired with dividend aristocrats.",
-				};
-			}
-		} catch (macroErr) {
-			logger.warn(`[API/Picks] Non-fatal error loading macro regime snapshot: ${macroErr instanceof Error ? macroErr.message : String(macroErr)}`);
-		}
+		// Fetch unified SSOT Macro Regime Snapshot for HUD (identical benchmark values to Daily Market Brief)
+		const macroRegime = await buildUnifiedPotdMacroRegime({
+			todayIST,
+			isMarketSessionDay,
+			isMarketOpen: nseStatus.isOpen,
+			specialSession,
+		});
 
 		res.json({
 			success: true,
@@ -282,60 +306,12 @@ router.get("/macro-regime", async (req, res) => {
 		const isMarketSessionDay = isMarketTradingDay || hasSpecialSession;
 		const nseStatus = marketHolidayService.getMarketStatus("NSE");
 
-		let macroRegime: Record<string, any> = {
-			snapshotDate: todayIST,
-			regimeLabel: "risk_on",
-			dxyBand: "neutral",
-			dxyIndex: 102.4,
-			crudeRegime: "comfort",
-			brentCrudeUsd: 74.2,
-			yieldCurveSlope: "normal",
-			tenMinusTwoBps: 18,
-			gsec10YYield: 6.82,
-			usdInr: 92.32,
-			isTradingDay: isMarketSessionDay,
-			marketStatus: nseStatus.isOpen ? "OPEN" : "CLOSED",
-			specialSession: specialSession || undefined,
-			aiPosture: "Alpha Momentum + Disciplined Risk",
-			postureSummary: "Constructive macro environment. Engine favors high-conviction momentum leaders, selective F&O hedging, and growth compounders.",
-		};
-
-		try {
-			const latestMacro = await pickOperationsService.getLatestMacroRegimeSnapshot();
-
-			if (latestMacro) {
-				const lbl = latestMacro.regimeLabel || "risk_on";
-				macroRegime = {
-					snapshotDate: latestMacro.snapshotDate,
-					regimeLabel: lbl,
-					dxyBand: latestMacro.dxyBand || "neutral",
-					dxyIndex: latestMacro.dxyIndex ? Number(latestMacro.dxyIndex) : 102.4,
-					crudeRegime: latestMacro.crudeRegime || "comfort",
-					brentCrudeUsd: latestMacro.brentCrudeUsd ? Number(latestMacro.brentCrudeUsd) : 74.2,
-					yieldCurveSlope: latestMacro.yieldCurveSlope || "normal",
-					tenMinusTwoBps: latestMacro.tenMinusTwoBps ?? 18,
-					gsec10YYield: latestMacro.gsec10YYield ? Number(latestMacro.gsec10YYield) : 6.82,
-					usdInr: latestMacro.usdInr ? Number(latestMacro.usdInr) : 92.32,
-					isTradingDay: isMarketSessionDay,
-					marketStatus: nseStatus.isOpen ? "OPEN" : "CLOSED",
-					specialSession: specialSession || undefined,
-					aiPosture: lbl === "risk_on"
-						? "Alpha Momentum + High Beta"
-						: lbl === "risk_off"
-						? "Defensive Yield + Capital Preservation"
-						: lbl === "goldilocks"
-						? "Broad-Based Growth + High Quality"
-						: "Systematic Hedging + Option Selling",
-					postureSummary: lbl === "risk_on"
-						? "Constructive macro tailwinds. POTD prioritizes breakout leaders and growth compounders."
-						: lbl === "risk_off"
-						? "Macro caution indicated. Engine tilts allocation toward sovereign gold, fixed income, and low-beta value."
-						: "Balanced regime. F&O seller income strategies paired with dividend aristocrats.",
-				};
-			}
-		} catch (err) {
-			logger.warn(`[API/Picks] Non-fatal error in /macro-regime route: ${String(err)}`);
-		}
+		const macroRegime = await buildUnifiedPotdMacroRegime({
+			todayIST,
+			isMarketSessionDay,
+			isMarketOpen: nseStatus.isOpen,
+			specialSession,
+		});
 
 		res.json({
 			success: true,

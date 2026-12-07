@@ -11,8 +11,9 @@
  */
 
 import { logger } from "../../logger";
+import { getVerifiedMacroBenchmarks } from "../market-brief-engine";
 
-export const MACRO_REGIME_VERSION = "1.0.0-tier0";
+export const MACRO_REGIME_VERSION = "2.0.0-institutional-ssot";
 
 export type MacroRegimeType = "REFLATION" | "STAGFLATION" | "DEFLATION" | "GOLDILOCKS";
 
@@ -47,6 +48,16 @@ export interface MacroRegimeClassification {
 		toDeflation: number;
 		toGoldilocks: number;
 	};
+	provenance_tier?: "LIVE" | "DB_EOD_SETTLED" | "CANONICAL_FALLBACK" | "CALLER_SUPPLIED";
+	defaulted_inputs?: string[];
+	formula_applied?: {
+		monetaryStress: string;
+		growthScore: string;
+		inflationPressure: string;
+		regimeBoundary: string;
+	};
+	intermediate_steps?: string[];
+	fasp_ai_disclaimer?: string;
 }
 
 /**
@@ -124,17 +135,16 @@ export class MacroRegimeClassifier {
 	public classify(inputs: MacroIndicatorInputs = {}): MacroRegimeClassification {
 		const calculationTimestamp = new Date().toISOString();
 
-		// Default baseline values aligned with Dec 2026 Indian macro anchors (track missing inputs honestly)
-		const providedInputsCount = [
-			inputs.indiaVix,
-			inputs.nifty50PeRatio,
-			inputs.gSec10YYield,
-			inputs.crudeBrentUsd,
-			inputs.usdInrRate,
-			inputs.cpiInflationPct,
-			inputs.fiiNetFlowTrend,
-		].filter((x) => x !== undefined).length;
-		const missingInputsCount = 7 - providedInputsCount;
+		// Track which inputs were explicitly supplied vs defaulted (GCR v1.0 zero-black-box provenance)
+		const defaultedInputs: string[] = [];
+		if (inputs.indiaVix === undefined) defaultedInputs.push("indiaVix");
+		if (inputs.nifty50PeRatio === undefined) defaultedInputs.push("nifty50PeRatio");
+		if (inputs.gSec10YYield === undefined) defaultedInputs.push("gSec10YYield");
+		if (inputs.crudeBrentUsd === undefined) defaultedInputs.push("crudeBrentUsd");
+		if (inputs.usdInrRate === undefined) defaultedInputs.push("usdInrRate");
+		if (inputs.cpiInflationPct === undefined) defaultedInputs.push("cpiInflationPct");
+		if (inputs.fiiNetFlowTrend === undefined) defaultedInputs.push("fiiNetFlowTrend");
+		const missingInputsCount = defaultedInputs.length;
 
 		const vix = inputs.indiaVix ?? 14.5;
 		const pe = inputs.nifty50PeRatio ?? 21.8;
@@ -250,7 +260,79 @@ export class MacroRegimeClassifier {
 				toDeflation: Math.round((probDeflation / totalProb) * 100),
 				toGoldilocks: Math.round((probGoldilocks / totalProb) * 100),
 			},
+			provenance_tier: missingInputsCount === 0 ? "CALLER_SUPPLIED" : "CANONICAL_FALLBACK",
+			defaulted_inputs: defaultedInputs,
+			formula_applied: {
+				monetaryStress: "clamp((gSec10Y - 6.5) * 35 + max(0, vix - 18) * 4, 0, 100)",
+				growthScore: "PE_band + FII_flow_bias + VIX_bias - 0.4 * max(0, monetaryStress - 50)",
+				inflationPressure: "CPI_band + Brent_band + USDINR_stress_band",
+				regimeBoundary: "growthScore >= 0 && inflationPressure > 15 ? REFLATION : growthScore < 0 && inflationPressure > 15 ? STAGFLATION : growthScore < 0 ? DEFLATION : GOLDILOCKS",
+			},
+			intermediate_steps: [
+				`Inputs: VIX=${vix.toFixed(1)}, G-Sec10Y=${gSec.toFixed(2)}%, Brent=$${crude.toFixed(2)}, CPI=${cpi.toFixed(2)}%, USD/INR=₹${usdInr.toFixed(2)}, FII=${fiiTrend}`,
+				`Scores: monetaryStress=${Math.round(monetaryStress)}, growthScore=${Math.round(growthScore)}, inflationPressure=${Math.round(inflationPressure)}`,
+				`Defaulted inputs (${missingInputsCount}/7): ${defaultedInputs.length > 0 ? defaultedInputs.join(", ") : "none"}`,
+			],
+			fasp_ai_disclaimer:
+				"FASP-AI v1.0 Notice: Macro regime classification and category multipliers are quantitative decision support for RIA/MFD review only. Not deterministic investment advice.",
 		};
+	}
+
+	/**
+	 * Institutional SSOT classification: automatically hydrates G-Sec 10Y, Brent Crude, USD/INR,
+	 * India CPI, FII flow trend, and India VIX from `getVerifiedMacroBenchmarks("india")` so
+	 * downstream engines (POTD, Quant, Advisory) never classify regimes off stale hardcoded defaults.
+	 *
+	 * @param overrides - Optional live caller-provided overrides (e.g. intraday India VIX or Nifty P/E)
+	 * @returns MacroRegimeClassification tagged with exact SSOT provenance_tier
+	 */
+	public async classifyFromLiveSsot(
+		overrides: Partial<MacroIndicatorInputs> = {},
+	): Promise<MacroRegimeClassification> {
+		try {
+			const [ssot, multiEx] = await Promise.all([
+				getVerifiedMacroBenchmarks("india", false),
+				import("../multi-exchange-market-service")
+					.then(({ multiExchangeMarketService }) => multiExchangeMarketService.getMultiExchangeSnapshot())
+					.catch(() => null),
+			]);
+
+			const liveVix =
+				overrides.indiaVix ??
+				(typeof multiEx?.data?.volatilityPulse?.indiaVix === "number" && Number.isFinite(multiEx.data.volatilityPulse.indiaVix)
+					? multiEx.data.volatilityPulse.indiaVix
+					: undefined);
+
+			const fiiTrend: MacroIndicatorInputs["fiiNetFlowTrend"] =
+				overrides.fiiNetFlowTrend ??
+				(ssot.fiiNetCr !== null
+					? ssot.fiiNetCr > 300
+						? "INFLOW"
+						: ssot.fiiNetCr < -300
+							? "OUTFLOW"
+							: "NEUTRAL"
+					: "NEUTRAL");
+
+			const classification = this.classify({
+				indiaVix: liveVix,
+				nifty50PeRatio: overrides.nifty50PeRatio,
+				gSec10YYield: overrides.gSec10YYield ?? ssot.gsec10YYield,
+				crudeBrentUsd: overrides.crudeBrentUsd ?? ssot.brentCrudeUsd,
+				usdInrRate: overrides.usdInrRate ?? ssot.usdInr,
+				cpiInflationPct: overrides.cpiInflationPct ?? ssot.indiaCpi,
+				fiiNetFlowTrend: fiiTrend,
+			});
+
+			return {
+				...classification,
+				provenance_tier: ssot.provenanceTier,
+			};
+		} catch (err: any) {
+			logger.warn("[MacroRegimeClassifier] SSOT hydration warning, using deterministic fallback", {
+				error: err?.message,
+			});
+			return this.classify(overrides);
+		}
 	}
 }
 

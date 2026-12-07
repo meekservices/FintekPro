@@ -36,7 +36,10 @@ export type EngineCategory =
   | "Compliance"
   | "Transaction"
   | "Background Services"
-  | "Execution & Rebalancing";
+  | "Execution & Rebalancing"
+  | "Quant"
+  | "Risk"
+  | "Advisory";
 
 export interface EngineReport {
   engineId: string;

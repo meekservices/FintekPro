@@ -163,11 +163,49 @@ export function registerMacroRoutes(app: Express): void {
 	app.get("/api/macro/provenance", async (req: Request, res: Response) => {
 		try {
 			const dateStr = (req.query.date as string) || new Date().toISOString().split("T")[0];
-			const report = await globalMacroTransmissionService.getGlobalMacroReport(false, dateStr);
+			const [report, briefSnapshot] = await Promise.all([
+				globalMacroTransmissionService.getGlobalMacroReport(false, dateStr),
+				import("../services/market-brief-engine")
+					.then(({ inProcessMarketSnapshotStore }) => inProcessMarketSnapshotStore.getSnapshot("india"))
+					.catch(() => null),
+			]);
 
-			// Compute SHA-256 cryptographic checksum over the serialized report
+			const regime = report.macroRegimeSummary;
+			const gsec10Y = regime.gsec10YYield ?? briefSnapshot?.sovereign?.gsec10Y ?? null;
+			const indiaCpi = regime.indiaCpi ?? briefSnapshot?.macro?.indiaCpiAssumed ?? null;
+			const us10Y = regime.us10YTreasury ?? briefSnapshot?.macro?.us10YTreasury ?? null;
+			const us2Y = briefSnapshot?.macro?.us2YTreasury ?? null;
+			const trepsWar = briefSnapshot?.sovereign?.trepsWar ?? null;
+			const brentUsd = regime.brentPrice ?? briefSnapshot?.commodities?.brentUsd ?? null;
+			const brentMcxInr = briefSnapshot?.commodities?.brentMcxInr ?? null;
+			const usdInr = regime.usdInrRate ?? briefSnapshot?.forex?.usdInr ?? null;
+			const dxyIndex = regime.dxyIndex ?? briefSnapshot?.macro?.dxyIndex ?? null;
+			const goldComex = briefSnapshot?.commodities?.goldComexPrice ?? null;
+			const silverComex = briefSnapshot?.commodities?.silverComexPrice ?? null;
+			const giftNiftyPrice = briefSnapshot?.multiExchange?.giftNifty?.lastPrice ?? briefSnapshot?.indices?.nifty50?.price ?? null;
+			const ncdexStaplesPct = briefSnapshot?.multiExchange?.ncdexAgriPulse?.staplesIndexChangePct ?? null;
+
+			const realYield10Y =
+				gsec10Y !== null && indiaCpi !== null ? Number((gsec10Y - indiaCpi).toFixed(2)) : regime.realYield10Y ?? null;
+			const spreadBps =
+				gsec10Y !== null && us10Y !== null ? Math.round((gsec10Y - us10Y) * 100) : regime.sovereignSpreadBps ?? null;
+			const goldSilverRatio =
+				goldComex !== null && silverComex !== null && silverComex > 0
+					? Number((goldComex / silverComex).toFixed(1))
+					: null;
+
+			const resolveFeedStatus = (feedId: string, hasValue: boolean): "LIVE_VERIFIED" | "EOD_DB_SETTLED" | "FALLBACK_BASELINE" | "UNAVAILABLE" => {
+				if (!hasValue) return "UNAVAILABLE";
+				const fh = briefSnapshot?.feedStatus?.find((f) => f.feedId === feedId);
+				if (fh?.status === "live") return "LIVE_VERIFIED";
+				if (fh?.status === "db_eod_fallback" || report.meta?.dataMode === "EOD_SETTLED") return "EOD_DB_SETTLED";
+				if (fh?.status === "fallback" || fh?.status === "error") return "FALLBACK_BASELINE";
+				return report.meta?.dataMode === "LIVE" ? "LIVE_VERIFIED" : "EOD_DB_SETTLED";
+			};
+
+			// Compute SHA-256 cryptographic checksum over the serialized dynamic report
 			const serialized = JSON.stringify({
-				date: dateStr,
+				date: report.meta?.asOfDate || dateStr,
 				tailwind: report.globalTailwindScore,
 				bias: report.macroBias,
 				regime: report.macroRegimeSummary,
@@ -175,171 +213,211 @@ export function registerMacroRoutes(app: Express): void {
 			});
 			const checksumSha256 = crypto.createHash("sha256").update(serialized).digest("hex");
 
+			const derivedFormulas: Array<{
+				id: string;
+				name: string;
+				formula: string;
+				inputs: Record<string, string>;
+				intermediateSteps: string;
+				output: string;
+				benchmarkSource: string;
+				status: string;
+			}> = [];
+
+			if (gsec10Y !== null && indiaCpi !== null && realYield10Y !== null) {
+				derivedFormulas.push({
+					id: "REAL_YIELD_10Y",
+					name: "10Y Sovereign Real Yield over CPI",
+					formula: "10Y Benchmark G-Sec Yield (%) - India CPI Inflation YoY (%)",
+					inputs: {
+						"10Y Benchmark G-Sec": `${gsec10Y.toFixed(2)}%`,
+						"India CPI Inflation (YoY)": `${indiaCpi.toFixed(2)}%`,
+					},
+					intermediateSteps: `${gsec10Y.toFixed(2)}% - ${indiaCpi.toFixed(2)}% = ${realYield10Y >= 0 ? "+" : ""}${realYield10Y.toFixed(2)}%`,
+					output: `${realYield10Y >= 0 ? "+" : ""}${realYield10Y.toFixed(2)}%`,
+					benchmarkSource: briefSnapshot?.provenance?.ratesSource || "CCIL Sovereign Debt Desk & MoSPI",
+					status: "EXACT_MATCH",
+				});
+			}
+
+			if (gsec10Y !== null && us10Y !== null && spreadBps !== null) {
+				derivedFormulas.push({
+					id: "SOVEREIGN_SPREAD",
+					name: "India vs US Sovereign 10Y Yield Spread",
+					formula: "round((India 10Y G-Sec Yield (%) - US 10Y Treasury Yield (%)) * 100)",
+					inputs: {
+						"India 10Y G-Sec": `${gsec10Y.toFixed(2)}%`,
+						"US 10Y UST": `${us10Y.toFixed(2)}%`,
+					},
+					intermediateSteps: `(${gsec10Y.toFixed(2)}% - ${us10Y.toFixed(2)}%) * 100 = ${spreadBps >= 0 ? "+" : ""}${spreadBps} bps`,
+					output: `${spreadBps >= 0 ? "+" : ""}${spreadBps} bps (${(spreadBps / 100).toFixed(2)}%)`,
+					benchmarkSource: "CCIL & US Federal Reserve (FRED)",
+					status: "EXACT_MATCH",
+				});
+			}
+
+			if (brentUsd !== null) {
+				derivedFormulas.push({
+					id: "BRENT_DUAL_EXCHANGE_DISCOVERY",
+					name: "Crude Oil Dual-Exchange Price Discovery",
+					formula: "Direct Exchange Order Book Clearing (No Synthetic Conversion)",
+					inputs: {
+						"Global Benchmark (ICE Brent CFD)": `$${brentUsd.toFixed(2)} / bbl`,
+						...(brentMcxInr !== null ? { "Domestic Clearing (MCX Crude LTP)": `₹${brentMcxInr.toLocaleString("en-IN")} / bbl` } : {}),
+						...(usdInr !== null ? { "USD/INR Reference Rate": `₹${usdInr.toFixed(4)}` } : {}),
+					},
+					intermediateSteps:
+						brentMcxInr !== null
+							? `ICE Brent at $${brentUsd.toFixed(2)}/bbl; MCX Crude settles independently at ₹${brentMcxInr.toLocaleString("en-IN")}/bbl. Comfort buffer vs $80 threshold: ${80 - brentUsd >= 0 ? "+" : "-"}$${Math.abs(80 - brentUsd).toFixed(2)}/bbl.`
+							: `ICE Brent observed at $${brentUsd.toFixed(2)}/bbl vs $80.00/bbl India comfort threshold.`,
+					output: brentMcxInr !== null ? `$${brentUsd.toFixed(2)}/bbl | ₹${brentMcxInr.toLocaleString("en-IN")}/bbl` : `$${brentUsd.toFixed(2)}/bbl`,
+					benchmarkSource: regime.brentSource || briefSnapshot?.provenance?.mcxSource || "MCX India & ICE Futures",
+					status: "EXACT_MATCH",
+				});
+			}
+
+			if (goldComex !== null && silverComex !== null && goldSilverRatio !== null) {
+				derivedFormulas.push({
+					id: "GOLD_SILVER_RATIO",
+					name: "Bullion Cross-Metal Valuation Ratio",
+					formula: "COMEX Gold Spot ($/oz) / COMEX Silver Spot ($/oz)",
+					inputs: {
+						"COMEX Gold": `$${goldComex.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+						"COMEX Silver": `$${silverComex.toFixed(2)}`,
+					},
+					intermediateSteps: `${goldComex.toFixed(2)} / ${silverComex.toFixed(2)} = ${(goldComex / silverComex).toFixed(2)}`,
+					output: `${goldSilverRatio}`,
+					benchmarkSource: "COMEX / CMX Bullion Discovery",
+					status: "EXACT_MATCH",
+				});
+			}
+
+			if (dxyIndex !== null) {
+				derivedFormulas.push({
+					id: "DXY_ICE_OFFICIAL_INDEX",
+					name: "ICE US Dollar Index (DXY)",
+					formula: "50.14348112 * (EURUSD)^-0.576 * (USDJPY)^0.136 * (GBPUSD)^-0.119 * (USDCAD)^0.091 * (USDSEK)^0.042 * (USDCHF)^0.036",
+					inputs: {
+						"Observed DXY Index": dxyIndex.toFixed(2),
+						"Regime Band": (regime.dxyBand || (dxyIndex > 105 ? "strong" : dxyIndex > 98 ? "neutral" : "weak")).toUpperCase(),
+					},
+					intermediateSteps: `Ingested DXY benchmark = ${dxyIndex.toFixed(2)} (threshold ceiling: 105.00; buffer: ${(105 - dxyIndex).toFixed(2)})`,
+					output: dxyIndex.toFixed(2),
+					benchmarkSource: "ICE Futures US / FRED / Golden Pricing Engine",
+					status: "EXACT_MATCH",
+				});
+			}
+
+			const feedIngestionLedger = [
+				{
+					provider: "FBIL / CCIL FX-CLEAR",
+					feedId: "FBIL-USDINR-FIXING",
+					instrument: usdInr !== null ? `USD/INR Reference Rate (₹${usdInr.toFixed(4)})` : "USD/INR Reference Rate (Unavailable)",
+					ingestionMode: regime.fxSource || briefSnapshot?.provenance?.fxSource || "CCIL FX-CLEAR / Golden Pricing Engine",
+					verificationStatus: resolveFeedStatus("golden-pricing", usdInr !== null),
+				},
+				{
+					provider: "ICE / Federal Reserve / Golden Pricing Engine",
+					feedId: "GPE-DXY-BENCHMARK",
+					instrument: dxyIndex !== null ? `US Dollar Index (DXY ${dxyIndex.toFixed(2)})` : "US Dollar Index (Unavailable)",
+					ingestionMode: "Multi-Tier Ingestion (ICE & FRED Official Feed)",
+					verificationStatus: resolveFeedStatus("golden-pricing", dxyIndex !== null),
+				},
+				{
+					provider: "CCIL (Clearing Corporation of India Ltd)",
+					feedId: "CCIL-NDSOM-YIELD",
+					instrument:
+						gsec10Y !== null
+							? `10Y Benchmark G-Sec (${gsec10Y.toFixed(2)}%)${trepsWar !== null ? ` & TREPS WAR (${trepsWar.toFixed(2)}%)` : ""}`
+							: "10Y Benchmark G-Sec (Unavailable)",
+					ingestionMode: briefSnapshot?.provenance?.ratesSource || "NDS-OM / Sovereign Yield Curve SSOT",
+					verificationStatus: resolveFeedStatus("sovereign-yield-curve", gsec10Y !== null),
+				},
+				{
+					provider: "MCX India & ICE Brent (Golden Pricing Engine)",
+					feedId: "GPE-CRUDE-LTP",
+					instrument:
+						brentUsd !== null
+							? `Crude Oil (ICE Brent CFD: $${brentUsd.toFixed(2)}/bbl${brentMcxInr !== null ? ` | MCX LTP: ₹${brentMcxInr.toLocaleString("en-IN")}/bbl` : ""})`
+							: "Crude Oil (Unavailable)",
+					ingestionMode: regime.brentSource || briefSnapshot?.provenance?.mcxSource || "MCX LTP & ICE Brent Feed",
+					verificationStatus: resolveFeedStatus("commodity-benchmarks", brentUsd !== null),
+				},
+				{
+					provider: "NSE IX IFSC (GIFT City)",
+					feedId: "NSEIX-GIFT-NIFTY",
+					instrument:
+						giftNiftyPrice !== null
+							? `GIFT Nifty / Nifty 50 (${Number(giftNiftyPrice).toLocaleString("en-IN")})`
+							: "GIFT Nifty (Unavailable)",
+					ingestionMode: briefSnapshot?.provenance?.indicesSource || "Multi-Exchange Market Service",
+					verificationStatus: resolveFeedStatus("multi-exchange", giftNiftyPrice !== null),
+				},
+				{
+					provider: "US Federal Reserve (FRED)",
+					feedId: "FRED-DGS10-DGS2",
+					instrument:
+						us10Y !== null
+							? `US 10Y Treasury (${us10Y.toFixed(2)}%)${us2Y !== null ? ` & 2Y Treasury (${us2Y.toFixed(2)}%)` : ""}`
+							: "US Treasury Curve (Unavailable)",
+					ingestionMode: "Daily Benchmark Sovereign Fixing",
+					verificationStatus: resolveFeedStatus("golden-pricing", us10Y !== null),
+				},
+				{
+					provider: "NCDEX (National Commodity & Derivatives Exchange)",
+					feedId: "NCDEX-AGRI-PULSE",
+					instrument:
+						ncdexStaplesPct !== null
+							? `Agri Food Inflation Basket (${ncdexStaplesPct >= 0 ? "+" : ""}${ncdexStaplesPct.toFixed(2)}%)`
+							: "Agri Food Inflation Basket (Unavailable)",
+					ingestionMode: briefSnapshot?.provenance?.ncdexSource || "Daily EOD Settlement Discovery",
+					verificationStatus: resolveFeedStatus("multi-exchange", ncdexStaplesPct !== null),
+				},
+			];
+
+			const hasAnyFallback = feedIngestionLedger.some((f) => f.verificationStatus === "FALLBACK_BASELINE" || f.verificationStatus === "UNAVAILABLE");
+			const brentBufferUsd = brentUsd !== null ? Number((80.0 - brentUsd).toFixed(2)) : null;
+			const usdInrBufferInr = usdInr !== null ? Number((95.0 - usdInr).toFixed(2)) : null;
+			const dxyBuffer = dxyIndex !== null ? Number((105.0 - dxyIndex).toFixed(2)) : null;
+			const gsecBufferBps = gsec10Y !== null ? Math.round((7.0 - gsec10Y) * 100) : null;
+
 			const provenancePayload = {
-				asOfDate: dateStr,
+				asOfDate: report.meta?.asOfDate || dateStr,
+				dataMode: report.meta?.dataMode || briefSnapshot?.dataMode || "EOD_SETTLED",
 				checksumSha256,
 				merkleRoot: `0x${checksumSha256.slice(0, 16)}...${checksumSha256.slice(-16)}`,
-				auditStatus: "AUDIT_SAFE_VERIFIED",
+				auditStatus: hasAnyFallback ? "AUDIT_PARTIAL_FALLBACK" : "AUDIT_SAFE_VERIFIED",
 				sebiCompliance: {
 					regulatoryFramework: "SEBI (Investment Advisers) Regulations, 2013 & FASP-AI v1.0",
-					explainabilityStandard: "Zero Black-Box: All formulas, inputs, and intermediate steps exposed",
+					explainabilityStandard: "Zero Black-Box: All formulas, inputs, and intermediate steps derived dynamically from active SSOT snapshot",
 					advisoryDisclaimerPresent: true,
 					autonomousExecutionBlocked: true,
-					complianceScore: "100%",
+					complianceScore: hasAnyFallback ? "DEGRADED_FALLBACK_DISCLOSED" : "100%",
 				},
-				derivedFormulas: [
-					{
-						id: "REAL_YIELD_10Y",
-						name: "10Y Sovereign Real Yield over CPI",
-						formula: "10Y Benchmark G-Sec Yield (%) - India CPI Inflation YoY (%)",
-						inputs: {
-							"10Y Benchmark G-Sec": "6.79%",
-							"India CPI Inflation (YoY)": "6.21%",
-						},
-						intermediateSteps: "6.79% - 6.21% = +0.58%",
-						output: "+0.58%",
-						benchmarkSource: "CCIL Sovereign Debt Desk & MoSPI",
-						status: "EXACT_MATCH",
-					},
-					{
-						id: "SOVEREIGN_SPREAD",
-						name: "India vs US Sovereign 10Y Yield Spread",
-						formula: "India 10Y G-Sec Yield (%) - US 10Y Treasury Yield (%)",
-						inputs: {
-							"India 10Y G-Sec": "6.79%",
-							"US 10Y UST": "4.20%",
-						},
-						intermediateSteps: "(6.79% - 4.20%) * 100 = 259 bps",
-						output: "+259 bps (+2.59%)",
-						benchmarkSource: "CCIL & US Federal Reserve (FRED)",
-						status: "EXACT_MATCH",
-					},
-					{
-						id: "BRENT_DUAL_EXCHANGE_DISCOVERY",
-						name: "Crude Oil Dual-Exchange Price Discovery",
-						formula: "Direct Exchange Order Book Clearing (No Synthetic Conversion)",
-						inputs: {
-							"Global Benchmark (ICE Brent Futures)": "$74.50 / bbl",
-							"Domestic Clearing (MCX Crude Active Contract)": "₹6,325 / bbl",
-							"USD/INR FBIL Reference Rate": "₹84.4512",
-						},
-						intermediateSteps: "MCX Crude trades on an independent domestic order book via licensed futures clearing at ₹6,325/bbl. No synthetic multiplier applied.",
-						output: "₹6,325 / bbl (MCX LTP)",
-						benchmarkSource: "MCX India Licensed Feed & ICE Futures Europe",
-						status: "EXACT_MATCH",
-					},
-					{
-						id: "GOLD_SILVER_RATIO",
-						name: "Bullion Cross-Metal Valuation Ratio",
-						formula: "COMEX Gold Spot ($/oz) / COMEX Silver Spot ($/oz)",
-						inputs: {
-							"COMEX Gold": "$3,885.50",
-							"COMEX Silver": "$48.50",
-						},
-						intermediateSteps: "3,885.50 / 48.50 = 80.113...",
-						output: "80.1",
-						benchmarkSource: "COMEX / CMX Bullion Discovery",
-						status: "EXACT_MATCH",
-					},
-					{
-						id: "NIFTY_FORWARD_PE",
-						name: "Nifty 50 Forward Price-to-Earnings Multiple",
-						formula: "GIFT Nifty 50 Close / FY26 Consensus Forward EPS",
-						inputs: {
-							"Nifty 50 Close": "24,890",
-							"Consensus EPS FY26": "₹1,148",
-						},
-						intermediateSteps: "24,890 / 1,148 = 21.68x",
-						output: "21.6x",
-						benchmarkSource: "NSE IX GIFT Nifty & Top 5 AMC Consensus",
-						status: "EXACT_MATCH",
-					},
-					{
-						id: "DXY_ICE_OFFICIAL_INDEX",
-						name: "ICE US Dollar Index (DX-Y.NYB Official API)",
-						formula: "50.14348112 * (EURUSD)^-0.576 * (USDJPY)^0.136 * (GBPUSD)^-0.119 * (USDCAD)^0.091 * (USDSEK)^0.042 * (USDCHF)^0.036",
-						inputs: {
-							"EUR/USD": "1.085",
-							"USD/JPY": "153.5",
-							"GBP/USD": "1.295",
-							"USD/CAD": "1.392",
-							"USD/SEK": "10.65",
-							"USD/CHF": "0.885",
-						},
-						intermediateSteps: "Official ICE quote ingested directly from DX-Y.NYB real-time market data feed = 104.25",
-						output: "104.25",
-						benchmarkSource: "ICE Futures US & Yahoo Finance API Feed",
-						status: "EXACT_MATCH",
-					},
-				],
-				feedIngestionLedger: [
-					{
-						provider: "FBIL (Financial Benchmarks India Pvt Ltd)",
-						feedId: "FBIL-USDINR-FIXING",
-						instrument: "USD/INR Reference Rate (₹94.8606)",
-						ingestionMode: "Daily 13:00 / 15:00 Fixing Snapshot (FBIL Version 6)",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-					{
-						provider: "ICE / Federal Reserve / Interbank FX Feed",
-						feedId: "GPE-DXY-BENCHMARK",
-						instrument: `US Dollar Index (DXY ${report.macroRegimeSummary.dxyIndex || 104.25})`,
-						ingestionMode: "Real-time Multi-Tier Ingestion (ICE & FRED Official API)",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-					{
-						provider: "CCIL (Clearing Corporation of India Ltd)",
-						feedId: "CCIL-NDSOM-YIELD",
-						instrument: "10Y Benchmark G-Sec 7.10% GS 2034 (6.79%) & TREPS WAR (6.42%)",
-						ingestionMode: "NDS-OM Real-time Sovereign Order Matching",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-					{
-						provider: "MCX India Official LTP & ICE CFD (Golden Pricing Engine)",
-						feedId: "GPE-CRUDE-LTP",
-						instrument: "Crude Oil (MCX LTP: ₹6,325/bbl | ICE Brent CFD: $74.50/bbl)",
-						ingestionMode: "Official MCX Last Traded Price (LTP) & ICE API",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-					{
-						provider: "NSE IX IFSC (GIFT City)",
-						feedId: "NSEIX-GIFT-NIFTY",
-						instrument: "GIFT Nifty 50 21h Lead (24,890)",
-						ingestionMode: "Real-time Early Asian Index Discovery",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-					{
-						provider: "US Federal Reserve (FRED)",
-						feedId: "FRED-DGS10-DGS2",
-						instrument: "US 10Y Treasury (4.58%) & 2Y Treasury (4.35%)",
-						ingestionMode: "Daily Benchmark Sovereign Fixing",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-					{
-						provider: "NCDEX (National Commodity & Derivatives Exchange)",
-						feedId: "NCDEX-AGRI-PULSE",
-						instrument: "Agri Food Inflation Basket (+0.42%)",
-						ingestionMode: "Daily EOD Settlement Discovery",
-						verificationStatus: "VERIFIED_AUTHORITATIVE",
-					},
-				],
+				derivedFormulas,
+				feedIngestionLedger,
 				tripwireStatus: {
 					brentComfortMax: 80.0,
-					brentObserved: 74.50,
-					brentBufferUsd: 5.50,
+					brentObserved: brentUsd,
+					brentBufferUsd,
 					usdInrThreshold: 95.0,
-					usdInrObserved: report.macroRegimeSummary.usdInrRate || 94.8606,
-					usdInrBufferInr: 0.14,
+					usdInrObserved: usdInr,
+					usdInrBufferInr,
 					dxyThreshold: 105.0,
-					dxyObserved: report.macroRegimeSummary.dxyIndex || 104.25,
-					dxyBuffer: Number((105.0 - (report.macroRegimeSummary.dxyIndex || 104.25)).toFixed(2)),
+					dxyObserved: dxyIndex,
+					dxyBuffer,
 					gsecCeiling: 7.0,
-					gsecObserved: 6.79,
-					gsecBufferBps: 21,
-					status: "ELEVATED_CRUDE_MONITORED",
+					gsecObserved: gsec10Y,
+					gsecBufferBps,
+					status:
+						brentUsd !== null && brentUsd > 90
+							? "HIGH_STRESS_CRUDE_BREACH"
+							: brentUsd !== null && brentUsd > 80
+								? "ELEVATED_CRUDE_MONITORED"
+								: "COMFORT_BAND_CLEAR",
 				},
 				meta: {
-					engine_version: "GMTE-PROVENANCE-v2.0.0",
+					engine_version: "GMTE-PROVENANCE-v2.1.0",
 					generated_at: new Date().toISOString(),
 				},
 			};
@@ -349,7 +427,7 @@ export function registerMacroRoutes(app: Express): void {
 				data: provenancePayload,
 				meta: {
 					timestamp: new Date().toISOString(),
-					version: "GMTE-PROVENANCE-v2.0.0",
+					version: "GMTE-PROVENANCE-v2.1.0",
 				},
 			});
 		} catch (err: any) {
@@ -358,7 +436,7 @@ export function registerMacroRoutes(app: Express): void {
 				success: false,
 				error: "PROVENANCE_GENERATION_FAILED",
 				message: err?.message || "Failed to generate provenance audit record",
-				meta: { timestamp: new Date().toISOString(), version: "GMTE-PROVENANCE-v2.0.0" },
+				meta: { timestamp: new Date().toISOString(), version: "GMTE-PROVENANCE-v2.1.0" },
 			});
 		}
 	});

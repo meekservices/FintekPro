@@ -1854,3 +1854,111 @@ class InProcessMarketSnapshotStore {
 }
 
 export const inProcessMarketSnapshotStore = new InProcessMarketSnapshotStore();
+
+/**
+ * Institutional Single-Source-of-Truth (SSOT) macro benchmark contract shared across
+ * Daily Market Brief, Global Macro Transmission, Central Macro Context Bus (CMCB),
+ * and Pick of the Day (POTD) engines so conflicting or hardcoded values can never spread.
+ */
+export interface VerifiedMacroBenchmarks {
+	engine_version: string;
+	calculation_timestamp: string;
+	asOfDate: string;
+	dataMode: "LIVE" | "EOD_SETTLED";
+	provenanceTier: "LIVE" | "DB_EOD_SETTLED" | "CANONICAL_FALLBACK";
+	isFallbackSnapshot: boolean;
+	gsec10YYield: number;
+	gsec2YYield: number;
+	tenMinusTwoBps: number;
+	yieldCurveSlope: string;
+	indiaCpi: number;
+	realYield10Y: number;
+	trepsWar: number;
+	brentCrudeUsd: number;
+	brentMcxInr: number;
+	crudeRegime: "comfort" | "elevated" | "stress";
+	usdInr: number;
+	inrUsd: number;
+	dxyIndex: number;
+	dxyBand: "weak" | "neutral" | "strong";
+	us10YTreasury: number;
+	us2YTreasury: number;
+	fiiNetCr: number | null;
+	diiNetCr: number | null;
+	monthlyMfSipRunRateCr: number | null;
+}
+
+/**
+ * Retrieves the canonical, cross-engine verified macro benchmarks from the Daily Market Brief SSOT.
+ *
+ * @param region - Target market region (defaults to "india")
+ * @param forceFresh - Whether to bypass L1/L2 SWR cache
+ * @returns VerifiedMacroBenchmarks with explicit provenanceTier and isFallbackSnapshot flags
+ * @edgeCases Never throws; marks provenanceTier = "CANONICAL_FALLBACK" if both Tier-1 live and Tier-2 DB EOD feeds failed.
+ */
+export async function getVerifiedMacroBenchmarks(
+	region: string = "india",
+	forceFresh = false,
+): Promise<VerifiedMacroBenchmarks> {
+	const snap = await inProcessMarketSnapshotStore.getSnapshot(region, forceFresh);
+	const feedHealth = snap.feedStatus || [];
+	const liveCount = feedHealth.filter((f) => f.status === "live").length;
+	const dbEodCount = feedHealth.filter((f) => f.status === "db_eod_fallback").length;
+
+	const provenanceTier: VerifiedMacroBenchmarks["provenanceTier"] =
+		liveCount > 0 ? "LIVE" : dbEodCount > 0 ? "DB_EOD_SETTLED" : "CANONICAL_FALLBACK";
+
+	const gsec10YYield = snap.sovereign.gsec10Y;
+	const gsec2YYield =
+		snap.sovereign.gsec2Y ??
+		snap.sovereign.sovereignYields.find((s) => s.tenor === "2Y")?.yieldPercent ??
+		gsec10YYield;
+	const tenMinusTwoBps = snap.sovereign.spread10Y2YBps ?? Math.round((gsec10YYield - gsec2YYield) * 100);
+	const indiaCpi = snap.macro.indiaCpiAssumed;
+	const realYield10Y = parseFloat((gsec10YYield - indiaCpi).toFixed(2));
+	const brentCrudeUsd = snap.commodities.brentUsd;
+	const dxyIndex = snap.macro.dxyIndex;
+
+	const crudeRegime: VerifiedMacroBenchmarks["crudeRegime"] =
+		brentCrudeUsd > INDIA_CRUDE_STRESS_THRESHOLD_USD
+			? "stress"
+			: brentCrudeUsd > INDIA_CRUDE_COMFORT_THRESHOLD_USD
+				? "elevated"
+				: "comfort";
+
+	const dxyBand: VerifiedMacroBenchmarks["dxyBand"] =
+		dxyIndex > 105.0 ? "strong" : dxyIndex < 98.0 ? "weak" : "neutral";
+
+	const flows: any = snap.multiExchange?.institutionalFlows;
+	const rawFii = flows?.fiiNetCr ?? flows?.fiiNetInflowCr;
+	const rawDii = flows?.diiNetCr ?? flows?.diiNetInflowCr;
+	const rawSip = flows?.monthlyMfSipRunRateCr ?? flows?.monthlySipCr;
+
+	return {
+		engine_version: snap.engine_version,
+		calculation_timestamp: snap.calculation_timestamp,
+		asOfDate: snap.settledAsOfDate || snap.asOfDate,
+		dataMode: snap.dataMode || (snap.isLiveMarketHours ? "LIVE" : "EOD_SETTLED"),
+		provenanceTier,
+		isFallbackSnapshot: provenanceTier === "CANONICAL_FALLBACK",
+		gsec10YYield,
+		gsec2YYield,
+		tenMinusTwoBps,
+		yieldCurveSlope: snap.sovereign.yieldCurveSlope,
+		indiaCpi,
+		realYield10Y,
+		trepsWar: snap.sovereign.trepsWar,
+		brentCrudeUsd,
+		brentMcxInr: snap.commodities.brentMcxInr,
+		crudeRegime,
+		usdInr: snap.forex.usdInr,
+		inrUsd: snap.forex.inrUsd,
+		dxyIndex,
+		dxyBand,
+		us10YTreasury: snap.macro.us10YTreasury,
+		us2YTreasury: snap.macro.us2YTreasury,
+		fiiNetCr: typeof rawFii === "number" && Number.isFinite(rawFii) ? rawFii : null,
+		diiNetCr: typeof rawDii === "number" && Number.isFinite(rawDii) ? rawDii : null,
+		monthlyMfSipRunRateCr: typeof rawSip === "number" && Number.isFinite(rawSip) ? rawSip : null,
+	};
+}

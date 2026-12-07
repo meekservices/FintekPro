@@ -83,6 +83,7 @@ interface GlobalMacroReport {
 	sectorImpactMatrix: SectorSensitivity[];
 	macroRegimeSummary: {
 		crudeOilStatus: string;
+		brentPrice?: number;
 		sovereignSpreadBps: number;
 		sovereignSpreadStatus: string;
 		usdInrRate: number;
@@ -414,26 +415,36 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 
 				{/* ── Macro Risk Tripwire Buffer Strip ── */}
 				{(() => {
-					const brentStr = String(report.pillars?.[0]?.observedValue || "$74.50/bbl");
+					const brentStr = String(report.pillars?.[0]?.observedValue || "");
 					const brentMatch = brentStr.match(/\$([0-9.]+)/);
-					const brentVal = brentMatch ? parseFloat(brentMatch[1]) : 74.50;
-					const brentBuffer = 80 - brentVal;
-					const isBrentElevated = brentVal > 80;
+					const brentVal =
+						typeof report.macroRegimeSummary.brentPrice === "number" && Number.isFinite(report.macroRegimeSummary.brentPrice)
+							? report.macroRegimeSummary.brentPrice
+							: brentMatch
+								? parseFloat(brentMatch[1])
+								: null;
+					const brentBuffer = brentVal !== null ? 80 - brentVal : null;
+					const isBrentElevated = brentVal !== null && brentVal > 80;
 
-					const usdInrVal = report.macroRegimeSummary.usdInrRate || 92.32;
-					const inrUsdVal = usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "0.01083";
+					const usdInrVal =
+						typeof report.macroRegimeSummary.usdInrRate === "number" && Number.isFinite(report.macroRegimeSummary.usdInrRate) && report.macroRegimeSummary.usdInrRate > 0
+							? report.macroRegimeSummary.usdInrRate
+							: null;
+					const inrUsdVal = usdInrVal !== null ? (1 / usdInrVal).toFixed(5) : null;
 
 					return (
 						<div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 text-xs">
 							<div className="flex items-center gap-2">
-								<div className={cn("h-2 w-2 rounded-full", isBrentElevated ? "bg-rose-500 animate-pulse" : "bg-emerald-500")} />
+								<div className={cn("h-2 w-2 rounded-full", brentVal === null ? "bg-slate-400" : isBrentElevated ? "bg-rose-500 animate-pulse" : "bg-emerald-500")} />
 								<div>
 									<div className="text-[10px] text-muted-foreground uppercase font-semibold">Brent Comfort Buffer</div>
 									<div className={cn("font-mono font-bold", isBrentElevated ? "text-rose-600 dark:text-rose-400" : "text-foreground")}>
-										{brentBuffer >= 0 ? `+$${brentBuffer.toFixed(2)}/bbl` : `-$${Math.abs(brentBuffer).toFixed(2)}/bbl`}{" "}
-										<span className={cn("text-[10px] font-normal", isBrentElevated ? "text-rose-500" : "text-emerald-600")}>
-											{isBrentElevated ? "(Elevated >$80)" : "(<$80 Comfort)"}
-										</span>
+										{brentBuffer !== null ? (brentBuffer >= 0 ? `+$${brentBuffer.toFixed(2)}/bbl` : `-$${Math.abs(brentBuffer).toFixed(2)}/bbl`) : "—"}{" "}
+										{brentVal !== null && (
+											<span className={cn("text-[10px] font-normal", isBrentElevated ? "text-rose-500" : "text-emerald-600")}>
+												{isBrentElevated ? "(Elevated >$80)" : "(<$80 Comfort)"}
+											</span>
+										)}
 									</div>
 								</div>
 							</div>
@@ -442,10 +453,12 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 								<div>
 									<div className="text-[10px] text-muted-foreground uppercase font-semibold">USD/INR CCIL / FBIL</div>
 									<div className="font-mono font-bold text-foreground">
-										₹{usdInrVal.toFixed(2)}{" "}
-										<span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-normal">
-											(${inrUsdVal})
-										</span>
+										{usdInrVal !== null ? `₹${usdInrVal.toFixed(2)}` : "—"}{" "}
+										{inrUsdVal !== null && (
+											<span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-normal">
+												(${inrUsdVal})
+											</span>
+										)}
 									</div>
 								</div>
 							</div>
@@ -909,320 +922,377 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 
 					{/* Tab 3: Global FII Scorecard & Cross-Border Flows */}
 					<TabsContent value="fii" className="space-y-3">
-						{/* Systemic Macro Tripwire Sentinel Bar */}
-						<div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-							{(tripwiresData?.data?.slice(0, 3) || [
-								{ id: "YEN_CARRY", name: "Yen Carry Sentinel", observedValue: "BOJ 0.25% • Normalizing", status: "NORMAL", alertBadge: "CARRY STABLE" },
-								{ id: "CRUDE_OIL", name: "Crude Oil CAD Band", observedValue: "Brent $74.2 / Comfort $70–$80", status: "NORMAL", alertBadge: "CAD TAILWIND" },
-								{ id: "US_10Y_YIELD", name: "US 10Y Cost of Capital", observedValue: "4.45% (Spread: 234 bps)", status: "NORMAL", alertBadge: "HURDLE < 4.75%" },
-							]).map((tw: any) => (
-								<div key={tw.id} className="p-2.5 rounded-lg border border-border/60 bg-card/70 flex items-center justify-between">
-									<div>
-										<div className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">{tw.name}</div>
-										<div className="font-bold text-foreground text-xs flex items-center gap-1.5 mt-0.5">
-											{tw.id === "YEN_CARRY" && <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />}
-											{tw.id === "CRUDE_OIL" && <Flame className="h-3.5 w-3.5 text-amber-500" />}
-											{tw.id === "US_10Y_YIELD" && <Scale className="h-3.5 w-3.5 text-indigo-500" />}
-											<span>{tw.observedValue}</span>
-										</div>
-									</div>
-									<Badge
-										variant="outline"
-										className={cn(
-											"text-[9px]",
-											tw.status === "NORMAL" && "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
-											tw.status === "WARNING" && "bg-amber-500/10 text-amber-600 border-amber-500/20",
-											tw.status === "BREACH_CRITICAL" && "bg-rose-500/15 text-rose-600 border-rose-500/30"
+						{(() => {
+							const countriesList: any[] = leaderboardData?.data || fiiData?.data?.scorecards || [];
+							const indiaEntry = countriesList.find((c: any) => c.countryCode === "IN");
+							const emPeers = countriesList.filter((c: any) => c.region === "EMERGING_MARKETS" && typeof c.metrics?.averageRoePct === "number");
+							const emAvgRoe =
+								emPeers.length > 0
+									? Number((emPeers.reduce((acc: number, c: any) => acc + c.metrics.averageRoePct, 0) / emPeers.length).toFixed(1))
+									: null;
+							const indiaRankEm = rotationData?.data?.indiaDeepDive?.rankInEmergingMarkets ?? indiaEntry?.rank ?? null;
+							const indiaComposite = rotationData?.data?.indiaDeepDive?.compositeScore ?? indiaEntry?.compositeFiiScore ?? null;
+							const indiaRealRate = indiaEntry?.metrics?.realInterestRatePct ?? report.macroRegimeSummary.realYield10Y ?? null;
+							const indiaImportCover = indiaEntry?.metrics?.importCoverMonths ?? null;
+							const indiaFxReserves = indiaEntry?.metrics?.forexReservesUsdBn ?? null;
+							const indiaRoe = indiaEntry?.metrics?.averageRoePct ?? null;
+							const indiaGeoScore = indiaEntry?.pillars?.geopoliticalStabilityScore ?? indiaEntry?.geopoliticalStabilityScore ?? null;
+							const highRoeCountries = countriesList.filter((c: any) => (c.metrics?.averageRoePct ?? 0) >= 15).slice(0, 3);
+							const valueTrapCountries = countriesList
+								.filter((c: any) => (c.metrics?.averageRoePct ?? 100) < 12)
+								.sort((a: any, b: any) => (a.metrics?.forwardPeRatio ?? 99) - (b.metrics?.forwardPeRatio ?? 99))
+								.slice(0, 3);
+							const pairTrades: any[] = rotationData?.data?.crossCountryPairTrades?.slice(0, 2) || [];
+							const indiaEmPremiumPct = msciData?.data?.indiaMsciProfile?.valuationPremiumOverEmPct ?? null;
+
+							return (
+								<>
+									{/* Systemic Macro Tripwire Sentinel Bar */}
+									<div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+										{tripwiresData?.data && tripwiresData.data.length > 0 ? (
+											tripwiresData.data.slice(0, 3).map((tw: any) => (
+												<div key={tw.id} className="p-2.5 rounded-lg border border-border/60 bg-card/70 flex items-center justify-between">
+													<div>
+														<div className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">{tw.name}</div>
+														<div className="font-bold text-foreground text-xs flex items-center gap-1.5 mt-0.5">
+															{tw.id === "YEN_CARRY" && <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />}
+															{tw.id === "CRUDE_OIL" && <Flame className="h-3.5 w-3.5 text-amber-500" />}
+															{tw.id === "US_10Y_YIELD" && <Scale className="h-3.5 w-3.5 text-indigo-500" />}
+															<span>{tw.observedValue}</span>
+														</div>
+													</div>
+													<Badge
+														variant="outline"
+														className={cn(
+															"text-[9px]",
+															tw.status === "NORMAL" && "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+															tw.status === "WARNING" && "bg-amber-500/10 text-amber-600 border-amber-500/20",
+															tw.status === "BREACH_CRITICAL" && "bg-rose-500/15 text-rose-600 border-rose-500/30"
+														)}
+													>
+														{tw.alertBadge || (tw.status === "NORMAL" ? "STABLE" : tw.status)}
+													</Badge>
+												</div>
+											))
+										) : (
+											<div className="sm:col-span-3 p-3 rounded-lg border border-border/60 bg-card/50 text-center text-muted-foreground">
+												Syncing live systemic tripwire telemetry from Central Macro Context Engine...
+											</div>
 										)}
-									>
-										{tw.alertBadge || (tw.status === "NORMAL" ? "STABLE" : tw.status)}
-									</Badge>
-								</div>
-							))}
-						</div>
-
-						{/* India Standout Banner */}
-						<div className="p-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-indigo-500/10 to-transparent border border-emerald-500/25 space-y-2">
-							<div className="flex items-center justify-between">
-								<div className="flex items-center gap-2">
-									<Globe2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-									<span className="font-bold text-xs text-foreground">Global FII Institutional Capital Allocation Matrix</span>
-								</div>
-								<Badge className="bg-emerald-600 text-white text-[10px] py-0 px-2 font-semibold">
-									INDIA #1 IN EM (84.4/100)
-								</Badge>
-							</div>
-							<p className="text-[11px] text-muted-foreground leading-relaxed">
-								Evaluates global cross-border capital rotation across 6 institutional pillars: Macro Growth & Real Rates (20%), FX Risk Cover (20%), Corporate ROE (20%), Sovereign Yield Spreads (15%), MSCI Inclusion (15%), and China+1 Friend-Shoring (10%).
-							</p>
-							<div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-								<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
-									<div className="text-muted-foreground text-[10px]">Macro Real Rate</div>
-									<div className="font-bold font-mono text-emerald-600">+1.70% (Positive)</div>
-								</div>
-								<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
-									<div className="text-muted-foreground text-[10px]">Forex Import Cover</div>
-									<div className="font-bold font-mono text-foreground">11.8 Months ($704B)</div>
-								</div>
-								<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
-									<div className="text-muted-foreground text-[10px]">India Corporate ROE</div>
-									<div className="font-bold font-mono text-indigo-600">15.8% (vs 11.2% EM)</div>
-								</div>
-								<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
-									<div className="text-muted-foreground text-[10px]">Friend-Shoring Score</div>
-									<div className="font-bold font-mono text-emerald-600">90/100 (China+1)</div>
-								</div>
-							</div>
-						</div>
-
-						{/* View Switcher Header */}
-						<div className="flex items-center justify-between pt-1">
-							<div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-								<Landmark className="h-3.5 w-3.5 text-indigo-500" />
-								<span>Global Country-Wise Intelligence</span>
-							</div>
-							<div className="flex items-center gap-1 p-0.5 rounded-lg bg-muted/60 border border-border text-[11px]">
-								<button
-									type="button"
-									onClick={() => setFiiViewMode("leaderboard")}
-									className={cn(
-										"px-2.5 py-1 rounded-md transition-all font-medium",
-										fiiViewMode === "leaderboard"
-											? "bg-background text-foreground shadow-sm"
-											: "text-muted-foreground hover:text-foreground"
-									)}
-								>
-									Scorecard Leaderboard
-								</button>
-								<button
-									type="button"
-									onClick={() => setFiiViewMode("valuation_frontier")}
-									className={cn(
-										"px-2.5 py-1 rounded-md transition-all font-medium",
-										fiiViewMode === "valuation_frontier"
-											? "bg-background text-foreground shadow-sm"
-											: "text-muted-foreground hover:text-foreground"
-									)}
-								>
-									2D Valuation Frontier (P/E vs ROE)
-								</button>
-							</div>
-						</div>
-
-						{/* VIEW 1: Leaderboard Table */}
-						{fiiViewMode === "leaderboard" && (
-							<div className="rounded-xl border border-border overflow-hidden">
-								<div className="bg-muted/50 px-3 py-2 border-b border-border flex items-center justify-between text-xs">
-									<span className="font-medium text-muted-foreground">
-										Click on any country to inspect 6-Pillar diagnostics and direct transmission to India
-									</span>
-									<span className="text-[10px] text-muted-foreground font-mono">
-										Live Feed: FII-TRACKER-v1.0.0
-									</span>
-								</div>
-								<div className="overflow-x-auto">
-									<table className="w-full text-[11px]">
-										<thead className="bg-muted/30 text-muted-foreground border-b border-border font-medium">
-											<tr>
-												<th className="text-left p-2.5">Rank & Country</th>
-												<th className="text-center p-2">Region</th>
-												<th className="text-center p-2">FII Score (30d Δ)</th>
-												<th className="text-center p-2">30d Flow</th>
-												<th className="text-center p-2">Valuation (Fwd P/E : ROE)</th>
-												<th className="text-right p-2.5">Allocation Stance</th>
-											</tr>
-										</thead>
-										<tbody className="divide-y divide-border/60">
-											{(leaderboardData?.data || fiiData?.data?.scorecards || [
-												{ rank: 1, countryCode: "IN", countryName: "India", region: "EMERGING_MARKETS", compositeFiiScore: 84.4, delta30dScore: +1.8, cumulative30dFlowUsdMn: 2150, metrics: { forwardPeRatio: 21.2, averageRoePct: 15.8 }, allocationStance: "STRONG_OVERWEIGHT" },
-												{ rank: 2, countryCode: "US", countryName: "United States", region: "DEVELOPED_MARKETS", compositeFiiScore: 83.2, delta30dScore: +0.6, cumulative30dFlowUsdMn: 38400, metrics: { forwardPeRatio: 22.4, averageRoePct: 19.5 }, allocationStance: "STRONG_OVERWEIGHT" },
-												{ rank: 3, countryCode: "TW", countryName: "Taiwan", region: "EMERGING_MARKETS", compositeFiiScore: 80.2, delta30dScore: +2.4, cumulative30dFlowUsdMn: 4850, metrics: { forwardPeRatio: 16.8, averageRoePct: 16.2 }, allocationStance: "MODERATE_OVERWEIGHT" },
-												{ rank: 4, countryCode: "JP", countryName: "Japan", region: "DEVELOPED_MARKETS", compositeFiiScore: 74.8, delta30dScore: -1.2, cumulative30dFlowUsdMn: 1650, metrics: { forwardPeRatio: 16.4, averageRoePct: 9.2 }, allocationStance: "MODERATE_OVERWEIGHT" },
-												{ rank: 5, countryCode: "KR", countryName: "South Korea", region: "EMERGING_MARKETS", compositeFiiScore: 71.2, delta30dScore: -0.5, cumulative30dFlowUsdMn: 580, metrics: { forwardPeRatio: 10.8, averageRoePct: 7.8 }, allocationStance: "NEUTRAL" },
-												{ rank: 6, countryCode: "BR", countryName: "Brazil", region: "EMERGING_MARKETS", compositeFiiScore: 68.4, delta30dScore: +0.4, cumulative30dFlowUsdMn: 420, metrics: { forwardPeRatio: 8.8, averageRoePct: 14.5 }, allocationStance: "NEUTRAL" },
-												{ rank: 7, countryCode: "GB", countryName: "United Kingdom", region: "DEVELOPED_MARKETS", compositeFiiScore: 67.5, delta30dScore: -0.8, cumulative30dFlowUsdMn: -890, metrics: { forwardPeRatio: 12.2, averageRoePct: 10.8 }, allocationStance: "NEUTRAL" },
-												{ rank: 8, countryCode: "SA", countryName: "Saudi Arabia / GCC", region: "MIDDLE_EAST", compositeFiiScore: 66.8, delta30dScore: +0.2, cumulative30dFlowUsdMn: 190, metrics: { forwardPeRatio: 18.5, averageRoePct: 13.8 }, allocationStance: "NEUTRAL" },
-												{ rank: 9, countryCode: "DE", countryName: "Germany", region: "DEVELOPED_MARKETS", compositeFiiScore: 65.2, delta30dScore: -2.1, cumulative30dFlowUsdMn: -1250, metrics: { forwardPeRatio: 13.8, averageRoePct: 11.4 }, allocationStance: "NEUTRAL" },
-												{ rank: 10, countryCode: "CN", countryName: "China", region: "EMERGING_MARKETS", compositeFiiScore: 61.4, delta30dScore: -1.9, cumulative30dFlowUsdMn: -1850, metrics: { forwardPeRatio: 9.4, averageRoePct: 9.8 }, allocationStance: "UNDERWEIGHT" },
-											]).map((c: any) => (
-												<tr
-													key={c.countryCode}
-													onClick={() => setSelectedCountry(c)}
-													className={cn(
-														"cursor-pointer hover:bg-muted/40 transition-colors group",
-														c.countryCode === "IN" && "bg-emerald-500/5 font-semibold"
-													)}
-												>
-													<td className="p-2.5 flex items-center gap-1.5">
-														<span className="font-mono text-muted-foreground w-4">#{c.rank}</span>
-														<span className="text-foreground group-hover:text-primary transition-colors flex items-center gap-1">
-															{c.countryName}
-															<ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
-														</span>
-														{c.countryCode === "IN" && (
-															<Badge className="text-[9px] py-0 px-1 bg-emerald-600 text-white">Focus</Badge>
-														)}
-													</td>
-													<td className="p-2 text-center text-[10px] text-muted-foreground font-mono">
-														{c.region?.replace(/_/g, " ")}
-													</td>
-													<td className="p-2 text-center font-mono font-bold text-foreground">
-														<span>{c.compositeFiiScore}</span>
-														{typeof c.delta30dScore === "number" && (
-															<span
-																className={cn(
-																	"text-[9px] ml-1 px-1 py-0.2 rounded font-normal",
-																	c.delta30dScore > 0
-																		? "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40"
-																		: c.delta30dScore < 0
-																		? "text-rose-600 bg-rose-50 dark:bg-rose-950/40"
-																		: "text-muted-foreground"
-																)}
-															>
-																{c.delta30dScore > 0 ? `+${c.delta30dScore}` : c.delta30dScore}
-															</span>
-														)}
-													</td>
-													<td className="p-2 text-center font-mono text-[10px]">
-														<span className={(c.cumulative30dFlowUsdMn ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-rose-600 font-semibold"}>
-															{(c.cumulative30dFlowUsdMn ?? 0) >= 0 ? "+" : ""}${c.cumulative30dFlowUsdMn ?? 0}M
-														</span>
-													</td>
-													<td className="p-2 text-center font-mono text-[10px] text-muted-foreground">
-														{c.metrics?.forwardPeRatio ? `${c.metrics.forwardPeRatio}x` : "—"}
-														{" : "}
-														<span className="font-semibold text-foreground">
-															{c.metrics?.averageRoePct ? `${c.metrics.averageRoePct}%` : "—"}
-														</span>
-													</td>
-													<td className="p-2.5 text-right">
-														<Badge
-															variant="outline"
-															className={cn(
-																"text-[9px] py-0 px-1.5 font-bold",
-																c.allocationStance === "STRONG_OVERWEIGHT" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-																c.allocationStance === "MODERATE_OVERWEIGHT" && "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30",
-																c.allocationStance === "NEUTRAL" && "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-400/20",
-																c.allocationStance === "UNDERWEIGHT" && "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30",
-																c.allocationStance === "TACTICAL_AVOID" && "bg-red-500/20 text-red-700 dark:text-red-300 border-red-500/40"
-															)}
-														>
-															{c.allocationStance?.replace(/_/g, " ")}
-														</Badge>
-													</td>
-												</tr>
-											))}
-										</tbody>
-									</table>
-								</div>
-							</div>
-						)}
-
-						{/* VIEW 2: 2D Relative Valuation Frontier (P/E vs ROE) */}
-						{fiiViewMode === "valuation_frontier" && (
-							<div className="rounded-xl border border-border p-4 bg-card/60 space-y-3">
-								<div className="flex items-center justify-between text-xs">
-									<div className="font-semibold text-foreground flex items-center gap-1.5">
-										<BarChart2 className="h-4 w-4 text-indigo-500" />
-										<span>Institutional 2D Relative Valuation Frontier</span>
 									</div>
-									<Badge variant="outline" className="text-[10px]">
-										Y-Axis: ROE (%) | X-Axis: Forward P/E Multiple
-									</Badge>
-								</div>
 
-								{/* Quadrant Map */}
-								<div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-									<div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5">
+									{/* India Standout Banner */}
+									<div className="p-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-indigo-500/10 to-transparent border border-emerald-500/25 space-y-2">
 										<div className="flex items-center justify-between">
-											<span className="font-bold text-emerald-700 dark:text-emerald-300 text-xs">
-												High ROE & Quality Growth (Overweight Hub)
-											</span>
-											<Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">FII Overweight</Badge>
+											<div className="flex items-center gap-2">
+												<Globe2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+												<span className="font-bold text-xs text-foreground">Global FII Institutional Capital Allocation Matrix</span>
+											</div>
+											<Badge className="bg-emerald-600 text-white text-[10px] py-0 px-2 font-semibold">
+												{indiaRankEm !== null && indiaComposite !== null
+													? `INDIA #${indiaRankEm} IN EM (${Number(indiaComposite).toFixed(1)}/100)`
+													: "SYNCING FII SCORE"}
+											</Badge>
 										</div>
 										<p className="text-[11px] text-muted-foreground leading-relaxed">
-											Markets delivering ROE &gt; 15% with high domestic reinvestment rates justifying premium valuation multiples.
+											Evaluates global cross-border capital rotation across 6 institutional pillars: Macro Growth & Real Rates (20%), FX Risk Cover (20%), Corporate ROE (20%), Sovereign Yield Spreads (15%), MSCI Inclusion (15%), and China+1 Friend-Shoring (10%).
 										</p>
-										<div className="space-y-1 pt-1 font-mono text-[11px]">
-											<div className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
-												<span className="font-bold text-foreground">India (IN)</span>
-												<span className="text-emerald-600 font-semibold">21.2x P/E | 15.8% ROE (+7.0% GDP)</span>
+										<div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+											<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
+												<div className="text-muted-foreground text-[10px]">Macro Real Rate</div>
+												<div className={cn("font-bold font-mono", indiaRealRate !== null && indiaRealRate >= 0 ? "text-emerald-600" : "text-rose-600")}>
+													{indiaRealRate !== null
+														? `${indiaRealRate >= 0 ? "+" : ""}${Number(indiaRealRate).toFixed(2)}% (${indiaRealRate >= 0 ? "Positive" : "Negative"})`
+														: "—"}
+												</div>
 											</div>
-											<div className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
-												<span className="font-bold text-foreground">United States (US)</span>
-												<span className="text-indigo-600 font-semibold">22.4x P/E | 19.5% ROE (Tech Capex)</span>
+											<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
+												<div className="text-muted-foreground text-[10px]">Forex Import Cover</div>
+												<div className="font-bold font-mono text-foreground">
+													{indiaImportCover !== null
+														? `${Number(indiaImportCover).toFixed(1)} Months${indiaFxReserves !== null ? ` ($${Math.round(indiaFxReserves)}B)` : ""}`
+														: "—"}
+												</div>
 											</div>
-											<div className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
-												<span className="font-bold text-foreground">Taiwan (TW)</span>
-												<span className="text-teal-600 font-semibold">16.8x P/E | 16.2% ROE (AI Foundry)</span>
+											<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
+												<div className="text-muted-foreground text-[10px]">India Corporate ROE</div>
+												<div className="font-bold font-mono text-indigo-600">
+													{indiaRoe !== null
+														? `${Number(indiaRoe).toFixed(1)}%${emAvgRoe !== null ? ` (vs ${emAvgRoe}% EM)` : ""}`
+														: "—"}
+												</div>
+											</div>
+											<div className="p-2 rounded-lg bg-card/80 border border-border/50 text-[11px]">
+												<div className="text-muted-foreground text-[10px]">Friend-Shoring Score</div>
+												<div className="font-bold font-mono text-emerald-600">
+													{indiaGeoScore !== null ? `${Math.round(indiaGeoScore)}/100 (China+1)` : "—"}
+												</div>
 											</div>
 										</div>
 									</div>
 
-									<div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-1.5">
+									{/* View Switcher Header */}
+									<div className="flex items-center justify-between pt-1">
+										<div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+											<Landmark className="h-3.5 w-3.5 text-indigo-500" />
+											<span>Global Country-Wise Intelligence</span>
+										</div>
+										<div className="flex items-center gap-1 p-0.5 rounded-lg bg-muted/60 border border-border text-[11px]">
+											<button
+												type="button"
+												onClick={() => setFiiViewMode("leaderboard")}
+												className={cn(
+													"px-2.5 py-1 rounded-md transition-all font-medium",
+													fiiViewMode === "leaderboard"
+														? "bg-background text-foreground shadow-sm"
+														: "text-muted-foreground hover:text-foreground"
+												)}
+											>
+												Scorecard Leaderboard
+											</button>
+											<button
+												type="button"
+												onClick={() => setFiiViewMode("valuation_frontier")}
+												className={cn(
+													"px-2.5 py-1 rounded-md transition-all font-medium",
+													fiiViewMode === "valuation_frontier"
+														? "bg-background text-foreground shadow-sm"
+														: "text-muted-foreground hover:text-foreground"
+												)}
+											>
+												2D Valuation Frontier (P/E vs ROE)
+											</button>
+										</div>
+									</div>
+
+									{/* VIEW 1: Leaderboard Table */}
+									{fiiViewMode === "leaderboard" && (
+										<div className="rounded-xl border border-border overflow-hidden">
+											<div className="bg-muted/50 px-3 py-2 border-b border-border flex items-center justify-between text-xs">
+												<span className="font-medium text-muted-foreground">
+													Click on any country to inspect 6-Pillar diagnostics and direct transmission to India
+												</span>
+												<span className="text-[10px] text-muted-foreground font-mono">
+													{fiiData?.data?.engine_version ? `Engine: ${fiiData.data.engine_version}` : "FII Tracker Engine"}
+												</span>
+											</div>
+											<div className="overflow-x-auto">
+												<table className="w-full text-[11px]">
+													<thead className="bg-muted/30 text-muted-foreground border-b border-border font-medium">
+														<tr>
+															<th className="text-left p-2.5">Rank & Country</th>
+															<th className="text-center p-2">Region</th>
+															<th className="text-center p-2">FII Score (30d Δ)</th>
+															<th className="text-center p-2">30d Flow</th>
+															<th className="text-center p-2">Valuation (Fwd P/E : ROE)</th>
+															<th className="text-right p-2.5">Allocation Stance</th>
+														</tr>
+													</thead>
+													<tbody className="divide-y divide-border/60">
+														{countriesList.length > 0 ? (
+															countriesList.map((c: any) => (
+																<tr
+																	key={c.countryCode}
+																	onClick={() => setSelectedCountry(c)}
+																	className={cn(
+																		"cursor-pointer hover:bg-muted/40 transition-colors group",
+																		c.countryCode === "IN" && "bg-emerald-500/5 font-semibold"
+																	)}
+																>
+																	<td className="p-2.5 flex items-center gap-1.5">
+																		<span className="font-mono text-muted-foreground w-4">#{c.rank ?? "—"}</span>
+																		<span className="text-foreground group-hover:text-primary transition-colors flex items-center gap-1">
+																			{c.countryName}
+																			<ChevronRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
+																		</span>
+																		{c.countryCode === "IN" && (
+																			<Badge className="text-[9px] py-0 px-1 bg-emerald-600 text-white">Focus</Badge>
+																		)}
+																	</td>
+																	<td className="p-2 text-center text-[10px] text-muted-foreground font-mono">
+																		{c.region?.replace(/_/g, " ")}
+																	</td>
+																	<td className="p-2 text-center font-mono font-bold text-foreground">
+																		<span>{c.compositeFiiScore}</span>
+																		{typeof c.delta30dScore === "number" && (
+																			<span
+																				className={cn(
+																					"text-[9px] ml-1 px-1 py-0.2 rounded font-normal",
+																					c.delta30dScore > 0
+																						? "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40"
+																						: c.delta30dScore < 0
+																						? "text-rose-600 bg-rose-50 dark:bg-rose-950/40"
+																						: "text-muted-foreground"
+																				)}
+																			>
+																				{c.delta30dScore > 0 ? `+${c.delta30dScore}` : c.delta30dScore}
+																			</span>
+																		)}
+																	</td>
+																	<td className="p-2 text-center font-mono text-[10px]">
+																		{typeof c.cumulative30dFlowUsdMn === "number" ? (
+																			<span className={c.cumulative30dFlowUsdMn >= 0 ? "text-emerald-600 font-semibold" : "text-rose-600 font-semibold"}>
+																				{c.cumulative30dFlowUsdMn >= 0 ? "+" : ""}${c.cumulative30dFlowUsdMn}M
+																			</span>
+																		) : (
+																			<span className="text-muted-foreground">—</span>
+																		)}
+																	</td>
+																	<td className="p-2 text-center font-mono text-[10px] text-muted-foreground">
+																		{c.metrics?.forwardPeRatio ? `${c.metrics.forwardPeRatio}x` : "—"}
+																		{" : "}
+																		<span className="font-semibold text-foreground">
+																			{c.metrics?.averageRoePct ? `${c.metrics.averageRoePct}%` : "—"}
+																		</span>
+																	</td>
+																	<td className="p-2.5 text-right">
+																		<Badge
+																			variant="outline"
+																			className={cn(
+																				"text-[9px] py-0 px-1.5 font-bold",
+																				(c.allocationStance || c.fiiAllocationStance) === "STRONG_OVERWEIGHT" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+																				(c.allocationStance || c.fiiAllocationStance) === "MODERATE_OVERWEIGHT" && "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30",
+																				(c.allocationStance || c.fiiAllocationStance) === "NEUTRAL" && "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-400/20",
+																				(c.allocationStance || c.fiiAllocationStance) === "UNDERWEIGHT" && "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30",
+																				(c.allocationStance || c.fiiAllocationStance) === "TACTICAL_AVOID" && "bg-red-500/20 text-red-700 dark:text-red-300 border-red-500/40"
+																			)}
+																		>
+																			{(c.allocationStance || c.fiiAllocationStance || "—").replace(/_/g, " ")}
+																		</Badge>
+																	</td>
+																</tr>
+															))
+														) : (
+															<tr>
+																<td colSpan={6} className="p-4 text-center text-muted-foreground">
+																	Syncing live global FII country scorecards from engine...
+																</td>
+															</tr>
+														)}
+													</tbody>
+												</table>
+											</div>
+										</div>
+									)}
+
+									{/* VIEW 2: 2D Relative Valuation Frontier (P/E vs ROE) */}
+									{fiiViewMode === "valuation_frontier" && (
+										<div className="rounded-xl border border-border p-4 bg-card/60 space-y-3">
+											<div className="flex items-center justify-between text-xs">
+												<div className="font-semibold text-foreground flex items-center gap-1.5">
+													<BarChart2 className="h-4 w-4 text-indigo-500" />
+													<span>Institutional 2D Relative Valuation Frontier</span>
+												</div>
+												<Badge variant="outline" className="text-[10px]">
+													Y-Axis: ROE (%) | X-Axis: Forward P/E Multiple
+												</Badge>
+											</div>
+
+											{/* Quadrant Map — Dynamically Derived from Engine Scorecards */}
+											<div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+												<div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5">
+													<div className="flex items-center justify-between">
+														<span className="font-bold text-emerald-700 dark:text-emerald-300 text-xs">
+															High ROE & Quality Growth (Overweight Hub)
+														</span>
+														<Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">FII Overweight</Badge>
+													</div>
+													<p className="text-[11px] text-muted-foreground leading-relaxed">
+														Markets delivering ROE &gt; 15% with high domestic reinvestment rates justifying premium valuation multiples.
+													</p>
+													<div className="space-y-1 pt-1 font-mono text-[11px]">
+														{highRoeCountries.length > 0 ? (
+															highRoeCountries.map((c: any) => (
+																<div key={c.countryCode} className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
+																	<span className="font-bold text-foreground">{c.countryName} ({c.countryCode})</span>
+																	<span className="text-emerald-600 font-semibold">
+																		{c.metrics?.forwardPeRatio ? `${c.metrics.forwardPeRatio}x P/E` : "—"} | {c.metrics?.averageRoePct ? `${c.metrics.averageRoePct}% ROE` : "—"}
+																		{typeof c.metrics?.realGdpGrowthPct === "number" ? ` (${c.metrics.realGdpGrowthPct >= 0 ? "+" : ""}${c.metrics.realGdpGrowthPct}% GDP)` : ""}
+																	</span>
+																</div>
+															))
+														) : (
+															<div className="p-2 text-muted-foreground text-center">Awaiting engine scorecard feed...</div>
+														)}
+													</div>
+												</div>
+
+												<div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-1.5">
+													<div className="flex items-center justify-between">
+														<span className="font-bold text-amber-700 dark:text-amber-300 text-xs">
+															Value Trap vs Deflationary Margin Compression
+														</span>
+														<Badge variant="outline" className="text-[9px] border-amber-500 text-amber-600">FII Underweight</Badge>
+													</div>
+													<p className="text-[11px] text-muted-foreground leading-relaxed">
+														Low P/E multiples masking real-estate de-leveraging, deflationary pressures, or margin contractions.
+													</p>
+													<div className="space-y-1 pt-1 font-mono text-[11px]">
+														{valueTrapCountries.length > 0 ? (
+															valueTrapCountries.map((c: any) => (
+																<div key={c.countryCode} className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
+																	<span className="font-bold text-foreground">{c.countryName} ({c.countryCode})</span>
+																	<span className="text-muted-foreground font-semibold">
+																		{c.metrics?.forwardPeRatio ? `${c.metrics.forwardPeRatio}x P/E` : "—"} | {c.metrics?.averageRoePct ? `${c.metrics.averageRoePct}% ROE` : "—"}
+																		{typeof c.metrics?.realGdpGrowthPct === "number" ? ` (${c.metrics.realGdpGrowthPct >= 0 ? "+" : ""}${c.metrics.realGdpGrowthPct}% GDP)` : ""}
+																	</span>
+																</div>
+															))
+														) : (
+															<div className="p-2 text-muted-foreground text-center">Awaiting engine scorecard feed...</div>
+														)}
+													</div>
+												</div>
+											</div>
+
+											<div className="p-2.5 rounded-lg bg-muted/40 border border-border text-[11px] text-muted-foreground leading-relaxed flex items-center gap-2">
+												<Scale className="h-4 w-4 text-indigo-500 shrink-0" />
+												<span>
+													<strong className="text-foreground">
+														India Relative Valuation vs MSCI EM
+														{indiaEmPremiumPct !== null ? ` (${indiaEmPremiumPct >= 0 ? "+" : ""}${Number(indiaEmPremiumPct).toFixed(1)}% Premium)` : ""}:
+													</strong>{" "}
+													{indiaRoe !== null
+														? `Indian corporate balance sheets sustain structural ROE of ${Number(indiaRoe).toFixed(1)}%${emAvgRoe !== null ? ` vs EM peer average ${emAvgRoe}%` : ""}, supported by domestic capital formation and earnings visibility.`
+														: "Evaluating live corporate ROE and relative valuation premium across emerging market benchmarks."}
+												</span>
+											</div>
+										</div>
+									)}
+
+									{/* Strategic Pair Trade Highlight */}
+									<div className="p-3 rounded-lg bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs space-y-2">
 										<div className="flex items-center justify-between">
-											<span className="font-bold text-amber-700 dark:text-amber-300 text-xs">
-												Value Trap vs Deflationary Margin Compression
+											<span className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+												<Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+												Active Institutional Cross-Border Pair Trades
 											</span>
-											<Badge variant="outline" className="text-[9px] border-amber-500 text-amber-600">FII Underweight</Badge>
+											{pairTrades[0]?.conviction && (
+												<Badge variant="outline" className="text-[10px] border-indigo-400 text-indigo-700 dark:text-indigo-300 font-mono">
+													Conviction: {pairTrades[0].conviction}
+												</Badge>
+											)}
 										</div>
-										<p className="text-[11px] text-muted-foreground leading-relaxed">
-											Low P/E multiples masking real-estate de-leveraging, deflationary pressures, and export contractions.
-										</p>
-										<div className="space-y-1 pt-1 font-mono text-[11px]">
-											<div className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
-												<span className="font-bold text-foreground">China (CN)</span>
-												<span className="text-rose-600 font-semibold">9.4x P/E | 9.8% ROE (0.4% CPI)</span>
-											</div>
-											<div className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
-												<span className="font-bold text-foreground">South Korea (KR)</span>
-												<span className="text-muted-foreground">10.8x P/E | 7.8% ROE (DRAM Cycle)</span>
-											</div>
-											<div className="flex justify-between items-center p-1.5 rounded bg-background/80 border border-border/40">
-												<span className="font-bold text-foreground">Germany (DE)</span>
-												<span className="text-muted-foreground">13.8x P/E | 11.4% ROE (0.2% GDP)</span>
-											</div>
-										</div>
+										{pairTrades.length > 0 ? (
+											pairTrades.map((pt: any, idx: number) => (
+												<div key={idx} className="pt-1.5 border-t border-indigo-200/40 dark:border-indigo-800/40 first:border-t-0 first:pt-0">
+													<div className="font-semibold text-foreground text-xs">
+														Long {pt.longCountry} / Short {pt.shortCountry}
+													</div>
+													<p className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
+														{pt.rationale}
+													</p>
+												</div>
+											))
+										) : (
+											<p className="text-[11px] text-muted-foreground">
+												Syncing institutional rotation pair-trade signals from FII Tracker Engine...
+											</p>
+										)}
 									</div>
-								</div>
-
-								<div className="p-2.5 rounded-lg bg-muted/40 border border-border text-[11px] text-muted-foreground leading-relaxed flex items-center gap-2">
-									<Scale className="h-4 w-4 text-indigo-500 shrink-0" />
-									<span>
-										<strong className="text-foreground">Why India Commands a +82.8% Valuation Premium over MSCI EM:</strong> Indian corporate balance sheets sustain the highest structural ROE in Asia (15.8% vs EM 11.2%), insulated from Chinese deflation by robust domestic consumer and infrastructure capex cycles.
-									</span>
-								</div>
-							</div>
-						)}
-
-						{/* Strategic Pair Trade Highlight */}
-						<div className="p-3 rounded-lg bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs space-y-2">
-							<div className="flex items-center justify-between">
-								<span className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
-									<Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-									Active Institutional Cross-Border Pair Trades
-								</span>
-								<Badge variant="outline" className="text-[10px] border-indigo-400 text-indigo-700 dark:text-indigo-300 font-mono">
-									Conviction: High (88/100)
-								</Badge>
-							</div>
-							{(rotationData?.data?.crossCountryPairTrades?.slice(0, 2) || [
-								{
-									longCountry: "India (Nifty 50 / Capex Themes)",
-									shortCountry: "China (CSI 300 / Real Estate)",
-									rationale: "Driven by diverging real GDP growth (+7.0% vs +4.8%), positive real interest rate buffer (+1.7%), and sovereign debt inclusion inflows under JP Morgan GBI-EM.",
-								},
-							]).map((pt: any, idx: number) => (
-								<div key={idx} className="pt-1.5 border-t border-indigo-200/40 dark:border-indigo-800/40 first:border-t-0 first:pt-0">
-									<div className="font-semibold text-foreground text-xs">
-										Long {pt.longCountry} / Short {pt.shortCountry}
-									</div>
-									<p className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
-										{pt.rationale}
-									</p>
-								</div>
-							))}
-						</div>
+								</>
+							);
+						})()}
 
 						{/* Country Diagnostic Inspection Modal */}
 						<Dialog open={Boolean(selectedCountry)} onOpenChange={(open) => !open && setSelectedCountry(null)}>
@@ -1280,60 +1350,24 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 										<div className="space-y-2 p-3 rounded-lg border border-border bg-card">
 											<div className="font-semibold text-foreground text-xs">6 Institutional Pillars Breakdown</div>
 											<div className="space-y-2 pt-1 text-[11px]">
-												<div>
-													<div className="flex justify-between text-muted-foreground pb-0.5">
-														<span>Macro Growth & Real Rates (20%)</span>
-														<span className="font-mono font-bold text-foreground">
-															{selectedCountry.pillars?.macroGrowthScore ?? selectedCountry.macroGrowthScore ?? 80}/100
-														</span>
+												{[
+													{ label: "Macro Growth & Real Rates (20%)", val: selectedCountry.pillars?.macroGrowthScore ?? selectedCountry.macroGrowthScore },
+													{ label: "FX Risk & Reserve Import Cover (20%)", val: selectedCountry.pillars?.fxRiskScore ?? selectedCountry.fxRiskScore },
+													{ label: "Valuation Attractiveness (20%)", val: selectedCountry.pillars?.valuationAttractivenessScore ?? selectedCountry.valuationAttractivenessScore },
+													{ label: "Systemic Liquidity & Yield (15%)", val: selectedCountry.pillars?.liquidityPolicyScore ?? selectedCountry.liquidityPolicyScore },
+													{ label: "Market Accessibility & FOL (15%)", val: selectedCountry.pillars?.marketAccessibilityScore ?? selectedCountry.marketAccessibilityScore },
+													{ label: "Geopolitical Stability & Friend-Shoring (10%)", val: selectedCountry.pillars?.geopoliticalStabilityScore ?? selectedCountry.geopoliticalStabilityScore },
+												].map((item) => (
+													<div key={item.label}>
+														<div className="flex justify-between text-muted-foreground pb-0.5">
+															<span>{item.label}</span>
+															<span className="font-mono font-bold text-foreground">
+																{typeof item.val === "number" ? `${item.val}/100` : "—"}
+															</span>
+														</div>
+														<Progress value={typeof item.val === "number" ? item.val : 0} className="h-1.5" />
 													</div>
-													<Progress value={selectedCountry.pillars?.macroGrowthScore ?? selectedCountry.macroGrowthScore ?? 80} className="h-1.5" />
-												</div>
-												<div>
-													<div className="flex justify-between text-muted-foreground pb-0.5">
-														<span>FX Risk & Reserve Import Cover (20%)</span>
-														<span className="font-mono font-bold text-foreground">
-															{selectedCountry.pillars?.fxRiskScore ?? selectedCountry.fxRiskScore ?? 80}/100
-														</span>
-													</div>
-													<Progress value={selectedCountry.pillars?.fxRiskScore ?? selectedCountry.fxRiskScore ?? 80} className="h-1.5" />
-												</div>
-												<div>
-													<div className="flex justify-between text-muted-foreground pb-0.5">
-														<span>Valuation Attractiveness (20%)</span>
-														<span className="font-mono font-bold text-foreground">
-															{selectedCountry.pillars?.valuationAttractivenessScore ?? selectedCountry.valuationAttractivenessScore ?? 70}/100
-														</span>
-													</div>
-													<Progress value={selectedCountry.pillars?.valuationAttractivenessScore ?? selectedCountry.valuationAttractivenessScore ?? 70} className="h-1.5" />
-												</div>
-												<div>
-													<div className="flex justify-between text-muted-foreground pb-0.5">
-														<span>Systemic Liquidity & Yield (15%)</span>
-														<span className="font-mono font-bold text-foreground">
-															{selectedCountry.pillars?.liquidityPolicyScore ?? selectedCountry.liquidityPolicyScore ?? 75}/100
-														</span>
-													</div>
-													<Progress value={selectedCountry.pillars?.liquidityPolicyScore ?? selectedCountry.liquidityPolicyScore ?? 75} className="h-1.5" />
-												</div>
-												<div>
-													<div className="flex justify-between text-muted-foreground pb-0.5">
-														<span>Market Accessibility & FOL (15%)</span>
-														<span className="font-mono font-bold text-foreground">
-															{selectedCountry.pillars?.marketAccessibilityScore ?? selectedCountry.marketAccessibilityScore ?? 85}/100
-														</span>
-													</div>
-													<Progress value={selectedCountry.pillars?.marketAccessibilityScore ?? selectedCountry.marketAccessibilityScore ?? 85} className="h-1.5" />
-												</div>
-												<div>
-													<div className="flex justify-between text-muted-foreground pb-0.5">
-														<span>Geopolitical Stability & Friend-Shoring (10%)</span>
-														<span className="font-mono font-bold text-foreground">
-															{selectedCountry.pillars?.geopoliticalStabilityScore ?? selectedCountry.geopoliticalStabilityScore ?? 80}/100
-														</span>
-													</div>
-													<Progress value={selectedCountry.pillars?.geopoliticalStabilityScore ?? selectedCountry.geopoliticalStabilityScore ?? 80} className="h-1.5" />
-												</div>
+												))}
 											</div>
 										</div>
 
@@ -1414,120 +1448,149 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 
 					{/* Tab 4: Indian ADR Performance & MSCI Factors */}
 					<TabsContent value="adr" className="space-y-3">
-						{/* MSCI EM Weight & Factor Leadership Header */}
-						<div className="p-3 rounded-xl bg-card border border-border space-y-2 text-xs">
-							<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-								<div className="flex items-center gap-2">
-									<BarChart2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-									<span className="font-bold text-foreground">MSCI Emerging Markets Factor Leadership</span>
-								</div>
-								<div className="flex items-center gap-2 font-mono text-[11px]">
-									<span className="text-muted-foreground">MSCI India Weight:</span>
-									<span className="font-bold text-emerald-600 dark:text-emerald-400">
-										{msciData?.data?.indices?.find((i: any) => i.indexCode === "MSCI_INDIA")?.weightInEmPct
-											? `${msciData.data.indices.find((i: any) => i.indexCode === "MSCI_INDIA").weightInEmPct}%`
-											: "20.45%"} (Rank #2 in EM)
-									</span>
-								</div>
-							</div>
-							<p className="text-[11px] text-muted-foreground leading-relaxed">
-								India represents 20.45% of the MSCI Emerging Markets Index. Each 10 bps weight expansion drives approximately <strong className="text-foreground font-mono">~$550 Million</strong> in passive institutional index-tracking inflows.
-							</p>
-							{/* Factor Leadership Spreads */}
-							<div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
-								<div className="p-2 rounded-lg bg-muted/40 border border-border/50">
-									<div className="text-muted-foreground text-[10px]">Momentum Factor</div>
-									<div className="font-bold font-mono text-emerald-600">+14.2% Outperformance</div>
-								</div>
-								<div className="p-2 rounded-lg bg-muted/40 border border-border/50">
-									<div className="text-muted-foreground text-[10px]">Quality Factor</div>
-									<div className="font-bold font-mono text-emerald-600">+11.8% Outperformance</div>
-								</div>
-								<div className="p-2 rounded-lg bg-muted/40 border border-border/50">
-									<div className="text-muted-foreground text-[10px]">Value Factor</div>
-									<div className="font-bold font-mono text-indigo-600">+8.4% Spread</div>
-								</div>
-								<div className="p-2 rounded-lg bg-muted/40 border border-border/50">
-									<div className="text-muted-foreground text-[10px]">Min-Volatility</div>
-									<div className="font-bold font-mono text-slate-600 dark:text-slate-400">+5.1% Defense</div>
-								</div>
-							</div>
-						</div>
+						{(() => {
+							const indiaMsciProfile = msciData?.data?.indiaMsciProfile;
+							const msciRebal = msciData?.data?.msciRebalancing;
+							const factorRows: any[] = (msciData?.data?.factorAttribution?.factors || []).filter(
+								(f: any) => f.category === "FACTOR"
+							);
+							const indiaWeightPct =
+								indiaMsciProfile?.weightInMsciEmPct ??
+								msciData?.data?.factorAttribution?.factors?.find((i: any) => i.indexCode === "MSCI_INDIA")?.weightInEmPct ??
+								null;
+							const indiaRankEm = indiaMsciProfile?.rankInMsciEm ?? null;
+							const adrsList: any[] = adrData?.data?.adrs || msciData?.data?.indianAdrs || [];
 
-						{/* Live Indian ADR Arbitrage Spread Table */}
-						<div className="rounded-xl border border-border overflow-hidden text-xs">
-							<div className="bg-muted/50 px-3 py-2 border-b border-border flex items-center justify-between">
-								<span className="font-semibold text-foreground flex items-center gap-1.5">
-									<Scale className="h-3.5 w-3.5 text-emerald-600" />
-									US-Listed Indian ADRs vs Domestic NSE Arbitrage Spreads
-								</span>
-								<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
-									OVERNIGHT TRANSMISSION LEAD
-								</Badge>
-							</div>
-							<div className="overflow-x-auto">
-								<table className="w-full text-[11px]">
-									<thead className="bg-muted/30 text-muted-foreground border-b border-border font-medium">
-										<tr>
-											<th className="text-left p-2">ADR Ticker</th>
-											<th className="text-left p-2">Sector</th>
-											<th className="text-right p-2">US Close ($)</th>
-											<th className="text-right p-2">Implied INR (₹)</th>
-											<th className="text-right p-2">NSE Close (₹)</th>
-											<th className="text-right p-2">Arbitrage Spread</th>
-											<th className="text-right p-2">Overnight Signal</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y divide-border/60">
-										{(adrData?.data?.adrs || [
-											{ adrTicker: "HDB", companyName: "HDFC Bank Ltd", sector: "Banking", usClosePriceUsd: 62.45, dayChangePct: 1.10, impliedInrPrice: 1780.20, domesticNsePrice: 1755.00, arbitrageSpreadPct: 1.44, overnightSectorSignal: "BANKING_STABILITY_SUPPORT" },
-											{ adrTicker: "IBN", companyName: "ICICI Bank Ltd", sector: "Banking", usClosePriceUsd: 28.15, dayChangePct: 0.85, impliedInrPrice: 1335.10, domesticNsePrice: 1318.50, arbitrageSpreadPct: 1.26, overnightSectorSignal: "PRIVATE_BANK_ACCUMULATION" },
-											{ adrTicker: "INFY", companyName: "Infosys Ltd", sector: "IT Software", usClosePriceUsd: 20.55, dayChangePct: 2.45, impliedInrPrice: 1745.00, domesticNsePrice: 1680.00, arbitrageSpreadPct: 3.87, overnightSectorSignal: "IT_SECTOR_BULLISH_LEAD" },
-											{ adrTicker: "WIT", companyName: "Wipro Ltd", sector: "IT Software", usClosePriceUsd: 5.65, dayChangePct: 1.05, impliedInrPrice: 480.15, domesticNsePrice: 472.00, arbitrageSpreadPct: 1.73, overnightSectorSignal: "IT_MOMENTUM_CONFIRMATION" },
-											{ adrTicker: "RDY", companyName: "Dr. Reddy's Lab", sector: "Pharma", usClosePriceUsd: 76.80, dayChangePct: -0.40, impliedInrPrice: 6520.00, domesticNsePrice: 6505.00, arbitrageSpreadPct: 0.23, overnightSectorSignal: "DEFENSIVE_PARITY" },
-										]).map((adr: any) => (
-											<tr key={adr.adrTicker} className="hover:bg-muted/30 transition-colors">
-												<td className="p-2">
-													<div className="font-bold font-mono text-foreground">{adr.adrTicker}</div>
-													<div className="text-[10px] text-muted-foreground">{adr.companyName}</div>
-												</td>
-												<td className="p-2 text-muted-foreground text-[10px]">{adr.sector}</td>
-												<td className="p-2 text-right font-mono">
-													<div>${adr.usClosePriceUsd?.toFixed(2)}</div>
-													<div className={cn("text-[10px]", adr.dayChangePct >= 0 ? "text-emerald-600" : "text-rose-600")}>
-														{adr.dayChangePct >= 0 ? "+" : ""}{adr.dayChangePct?.toFixed(2)}%
+							return (
+								<>
+									{/* MSCI EM Weight & Factor Leadership Header */}
+									<div className="p-3 rounded-xl bg-card border border-border space-y-2 text-xs">
+										<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+											<div className="flex items-center gap-2">
+												<BarChart2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+												<span className="font-bold text-foreground">MSCI Emerging Markets Factor Leadership</span>
+											</div>
+											<div className="flex items-center gap-2 font-mono text-[11px]">
+												<span className="text-muted-foreground">MSCI India Weight:</span>
+												<span className="font-bold text-emerald-600 dark:text-emerald-400">
+													{indiaWeightPct !== null ? `${Number(indiaWeightPct).toFixed(2)}%` : "—"}
+													{indiaRankEm !== null ? ` (Rank #${indiaRankEm} in EM)` : ""}
+												</span>
+											</div>
+										</div>
+										<p className="text-[11px] text-muted-foreground leading-relaxed">
+											{indiaWeightPct !== null
+												? `India represents ${Number(indiaWeightPct).toFixed(2)}% of the MSCI Emerging Markets Index.${
+														msciRebal?.estimatedPassiveInflowUsdMn
+															? ` Projected rebalancing flow (${msciRebal.weightDeltaBps >= 0 ? "+" : ""}${msciRebal.weightDeltaBps} bps): ~$${msciRebal.estimatedPassiveInflowUsdMn.toLocaleString("en-US")}M.`
+															: ""
+													}`
+												: "Syncing live MSCI Emerging Markets factor weights and passive rebalancing projections from engine..."}
+										</p>
+										{/* Factor Leadership Spreads — Dynamic from MSCI Engine */}
+										<div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+											{factorRows.length > 0 ? (
+												factorRows.slice(0, 4).map((f: any) => (
+													<div key={f.indexCode} className="p-2 rounded-lg bg-muted/40 border border-border/50">
+														<div className="text-muted-foreground text-[10px] truncate">{f.indexName}</div>
+														<div className={cn("font-bold font-mono", (f.return1Y ?? 0) >= 0 ? "text-emerald-600" : "text-rose-600")}>
+															{typeof f.return1Y === "number"
+																? `${f.return1Y >= 0 ? "+" : ""}${f.return1Y.toFixed(1)}% (1Y)`
+																: "—"}
+														</div>
 													</div>
-												</td>
-												<td className="p-2 text-right font-mono font-bold text-foreground">
-													₹{adr.impliedInrPrice?.toLocaleString("en-IN", { maximumFractionDigits: 1 })}
-												</td>
-												<td className="p-2 text-right font-mono text-muted-foreground">
-													₹{adr.domesticNsePrice?.toLocaleString("en-IN", { maximumFractionDigits: 1 })}
-												</td>
-												<td className="p-2 text-right">
-													<Badge
-														variant="outline"
-														className={cn(
-															"text-[10px] font-mono font-bold",
-															adr.arbitrageSpreadPct > 2 && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-															adr.arbitrageSpreadPct >= 0 && adr.arbitrageSpreadPct <= 2 && "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20",
-															adr.arbitrageSpreadPct < 0 && "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20"
-														)}
-													>
-														{adr.arbitrageSpreadPct >= 0 ? "+" : ""}{adr.arbitrageSpreadPct?.toFixed(2)}%
-													</Badge>
-												</td>
-												<td className="p-2 text-right">
-													<span className="text-[10px] font-medium text-muted-foreground">
-														{adr.overnightSectorSignal?.replace(/_/g, " ")}
-													</span>
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
-						</div>
+												))
+											) : (
+												<div className="col-span-2 sm:col-span-4 p-2 rounded-lg bg-muted/30 text-center text-muted-foreground">
+													Awaiting MSCI factor attribution telemetry...
+												</div>
+											)}
+										</div>
+									</div>
+
+									{/* Live Indian ADR Arbitrage Spread Table */}
+									<div className="rounded-xl border border-border overflow-hidden text-xs">
+										<div className="bg-muted/50 px-3 py-2 border-b border-border flex items-center justify-between">
+											<span className="font-semibold text-foreground flex items-center gap-1.5">
+												<Scale className="h-3.5 w-3.5 text-emerald-600" />
+												US-Listed Indian ADRs vs Domestic NSE Arbitrage Spreads
+											</span>
+											<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+												OVERNIGHT TRANSMISSION LEAD
+											</Badge>
+										</div>
+										<div className="overflow-x-auto">
+											<table className="w-full text-[11px]">
+												<thead className="bg-muted/30 text-muted-foreground border-b border-border font-medium">
+													<tr>
+														<th className="text-left p-2">ADR Ticker</th>
+														<th className="text-left p-2">Sector</th>
+														<th className="text-right p-2">US Close ($)</th>
+														<th className="text-right p-2">Implied INR (₹)</th>
+														<th className="text-right p-2">NSE Close (₹)</th>
+														<th className="text-right p-2">Arbitrage Spread</th>
+														<th className="text-right p-2">Overnight Signal</th>
+													</tr>
+												</thead>
+												<tbody className="divide-y divide-border/60">
+													{adrsList.length > 0 ? (
+														adrsList.map((adr: any) => (
+															<tr key={adr.adrTicker} className="hover:bg-muted/30 transition-colors">
+																<td className="p-2">
+																	<div className="font-bold font-mono text-foreground">{adr.adrTicker}</div>
+																	<div className="text-[10px] text-muted-foreground">{adr.companyName}</div>
+																</td>
+																<td className="p-2 text-muted-foreground text-[10px]">{adr.sector}</td>
+																<td className="p-2 text-right font-mono">
+																	<div>{typeof adr.usClosePriceUsd === "number" ? `$${adr.usClosePriceUsd.toFixed(2)}` : "—"}</div>
+																	{typeof adr.dayChangePct === "number" && (
+																		<div className={cn("text-[10px]", adr.dayChangePct >= 0 ? "text-emerald-600" : "text-rose-600")}>
+																			{adr.dayChangePct >= 0 ? "+" : ""}{adr.dayChangePct.toFixed(2)}%
+																		</div>
+																	)}
+																</td>
+																<td className="p-2 text-right font-mono font-bold text-foreground">
+																	{typeof adr.impliedInrPrice === "number" ? `₹${adr.impliedInrPrice.toLocaleString("en-IN", { maximumFractionDigits: 1 })}` : "—"}
+																</td>
+																<td className="p-2 text-right font-mono text-muted-foreground">
+																	{typeof adr.domesticNsePrice === "number" ? `₹${adr.domesticNsePrice.toLocaleString("en-IN", { maximumFractionDigits: 1 })}` : "—"}
+																</td>
+																<td className="p-2 text-right">
+																	<Badge
+																		variant="outline"
+																		className={cn(
+																			"text-[10px] font-mono font-bold",
+																			adr.arbitrageSpreadPct > 2 && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+																			adr.arbitrageSpreadPct >= 0 && adr.arbitrageSpreadPct <= 2 && "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20",
+																			adr.arbitrageSpreadPct < 0 && "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20"
+																		)}
+																	>
+																		{typeof adr.arbitrageSpreadPct === "number"
+																			? `${adr.arbitrageSpreadPct >= 0 ? "+" : ""}${adr.arbitrageSpreadPct.toFixed(2)}%`
+																			: "—"}
+																	</Badge>
+																</td>
+																<td className="p-2 text-right">
+																	<span className="text-[10px] font-medium text-muted-foreground">
+																		{adr.overnightSectorSignal?.replace(/_/g, " ") || "—"}
+																	</span>
+																</td>
+															</tr>
+														))
+													) : (
+														<tr>
+															<td colSpan={7} className="p-4 text-center text-muted-foreground">
+																Syncing live US-listed Indian ADR arbitrage spreads from engine...
+															</td>
+														</tr>
+													)}
+												</tbody>
+											</table>
+										</div>
+									</div>
+								</>
+							);
+						})()}
 					</TabsContent>
 
 					{/* Tab 5: Macro Stress Simulator */}
@@ -1785,8 +1848,19 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 													<td className="p-2 text-muted-foreground">{feed.instrument}</td>
 													<td className="p-2 text-[10px] text-muted-foreground">{feed.ingestionMode}</td>
 													<td className="p-2 text-right">
-														<span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-500/20">
-															VERIFIED
+														<span
+															className={cn(
+																"text-[10px] font-bold px-1.5 py-0.5 rounded border",
+																feed.verificationStatus === "LIVE_VERIFIED" || feed.verificationStatus === "VERIFIED_AUTHORITATIVE"
+																	? "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/20"
+																	: feed.verificationStatus === "EOD_DB_SETTLED"
+																		? "text-blue-600 bg-blue-50 dark:bg-blue-950/40 border-blue-500/20"
+																		: feed.verificationStatus === "FALLBACK_BASELINE"
+																			? "text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-500/20"
+																			: "text-rose-600 bg-rose-50 dark:bg-rose-950/40 border-rose-500/20"
+															)}
+														>
+															{(feed.verificationStatus || "UNAVAILABLE").replace(/_/g, " ")}
 														</span>
 													</td>
 												</tr>

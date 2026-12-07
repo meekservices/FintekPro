@@ -27,12 +27,13 @@ import { domesticMarketIntelligenceEngine } from "./domestic-market-intelligence
 import { globalMacroTransmissionService } from "./global-macro-transmission-service";
 import { globalFiiTrackerEngine } from "./global-fii-tracker-engine";
 import { centralBankPolicyService, AUTHORITATIVE_POLICY_RATES } from "./central-bank-policy-service";
+import { getVerifiedMacroBenchmarks, inProcessMarketSnapshotStore } from "../market-brief-engine";
 import {
   DEFAULT_RBI_REPO_RATE_PCT,
   FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD,
 } from "../../config/market-assumptions";
 
-export const CMCB_VERSION = "CMCB-v1.0.0";
+export const CMCB_VERSION = "CMCB-v1.1.0-ssot";
 const CONTEXT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 export type MacroRegime =
@@ -77,6 +78,12 @@ export interface CentralMacroContext {
   india10YYield: number;
   us10YYield: number;
   yieldSpreadVsUsBps: number;
+  brentCrudeUsd?: number;
+  usdInr?: number;
+  dxyIndex?: number;
+  ssotProvenanceTier?: "LIVE" | "DB_EOD_SETTLED" | "CANONICAL_FALLBACK";
+  ssotAsOfDate?: string;
+  isDegraded?: boolean;
 
   // ── 4. Overnight Transmission & Market Opening Bias ──
   overnightOpeningBias: OpeningGapBias;
@@ -152,55 +159,51 @@ class CentralMacroContextBus extends EventEmitter {
           new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
         ]);
 
-      // Concurrently query underlying macro services + central bank SSOT with resilient fallbacks
-      const [gmicReport, dmicReport, gmteReport, cbprRates] = await Promise.allSettled([
+      // Concurrently query underlying macro services + Daily Market Brief SSOT + central bank policy rates
+      const [gmicReport, dmicReport, gmteReport, cbprRates, ssotBenchmarksRes] = await Promise.allSettled([
         withTimeout(globalMarketIntelligenceEngine.getIntelligenceReport()),
         withTimeout(domesticMarketIntelligenceEngine.getDomesticIntelligenceReport()),
         withTimeout(globalMacroTransmissionService.getGlobalMacroReport()),
         withTimeout(centralBankPolicyService.getAllActiveRates(), 1000),
+        withTimeout(getVerifiedMacroBenchmarks("india", false), 2500),
       ]);
 
       const gmie = gmicReport.status === "fulfilled" ? gmicReport.value : null;
       const dmie = dmicReport.status === "fulfilled" ? dmicReport.value : null;
       const gmte = gmteReport.status === "fulfilled" ? gmteReport.value : null;
       const cbpr = cbprRates.status === "fulfilled" ? cbprRates.value : null;
-      const liveEngineCount = [gmie, dmie, gmte, cbpr].filter(Boolean).length;
+      const ssot = ssotBenchmarksRes.status === "fulfilled" ? ssotBenchmarksRes.value : null;
+      const liveEngineCount = [gmie, dmie, gmte, cbpr, ssot && !ssot.isFallbackSnapshot ? ssot : null].filter(Boolean).length;
 
-      // Extract core metrics with resilient institutional defaults
+      // Extract core metrics anchored strictly to SSOT (zero conflicting hardcoded fallbacks across engines)
       const macroRegime: MacroRegime = gmie?.macroRegime ?? "DOMESTIC_DECOUPLING";
-      const indiaDecouplingScore = gmie?.indiaDecouplingScore ?? 2.1;
-      const globalTailwindScore = gmte?.globalTailwindScore ?? 72;
-      const macroBias = gmte?.macroBias ?? "MODERATE_TAILWIND";
+      const indiaDecouplingScore = gmie?.indiaDecouplingScore ?? 0;
+      const globalTailwindScore = gmte?.globalTailwindScore ?? 50;
+      const macroBias = gmte?.macroBias ?? "NEUTRAL";
 
-      const diiAbsorptionRatio = gmie?.capitalFlows?.diiAbsorptionRatio ?? 1.82;
-      const fiiCashNetCr = gmie?.capitalFlows?.fiiCashNetCr ?? -840;
-      const diiCashNetCr = gmie?.capitalFlows?.diiCashNetCr ?? 2450;
-      const fpiIndexFuturesLsRatio = gmie?.capitalFlows?.fpiIndexFuturesLongShortRatio ?? 0.38;
+      const fiiCashNetCr = gmie?.capitalFlows?.fiiCashNetCr ?? ssot?.fiiNetCr ?? 0;
+      const diiCashNetCr = gmie?.capitalFlows?.diiCashNetCr ?? ssot?.diiNetCr ?? 0;
+      const diiAbsorptionRatio =
+        gmie?.capitalFlows?.diiAbsorptionRatio ??
+        (fiiCashNetCr < 0 && diiCashNetCr > 0 ? Number((diiCashNetCr / Math.abs(fiiCashNetCr)).toFixed(2)) : 1.0);
+      const fpiIndexFuturesLsRatio = gmie?.capitalFlows?.fpiIndexFuturesLongShortRatio ?? 0.5;
       const shortSqueezeAlert =
         fpiIndexFuturesLsRatio < FPI_CONTRARIAN_SQUEEZE_WITH_DII_THRESHOLD && diiAbsorptionRatio > 1.2;
 
       const rbiRepoRate =
         dmie?.macroFactors?.monetaryPolicy?.repoRate ?? cbpr?.RBI?.policyRatePct ?? DEFAULT_RBI_REPO_RATE_PCT;
-      const india10YYield = dmie?.macroFactors?.sovereignDebt?.gsec10YYield ?? 7.35;
-      const us10YYield = gmte?.macroRegimeSummary?.us10YTreasury ?? 4.45;
-      const brentPrice = gmte?.macroRegimeSummary?.brentPrice ?? 74.2;
+      const india10YYield = ssot?.gsec10YYield ?? dmie?.macroFactors?.sovereignDebt?.gsec10YYield ?? gmte?.macroRegimeSummary?.gsec10YYield ?? 6.79;
+      const us10YYield = ssot?.us10YTreasury ?? gmte?.macroRegimeSummary?.us10YTreasury ?? 4.42;
+      const brentPrice = ssot?.brentCrudeUsd ?? gmte?.macroRegimeSummary?.brentPrice ?? 82.5;
       const bojRatePct = cbpr?.BOJ?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.BOJ.policyRatePct;
       const yieldSpreadVsUsBps = Math.round((india10YYield - us10YYield) * 100);
 
-      const overnightOpeningBias = gmie?.overnightTransmission?.overnightBias ?? "GAP_UP";
-      const giftNiftySpreadBps = gmie?.overnightTransmission?.giftNiftySpreadBps ?? 24.5;
-      const openingProbabilityScore = gmie?.overnightTransmission?.openingProbabilityScore ?? 78;
+      const overnightOpeningBias = gmie?.overnightTransmission?.overnightBias ?? "FLAT";
+      const giftNiftySpreadBps = gmie?.overnightTransmission?.giftNiftySpreadBps ?? 0;
+      const openingProbabilityScore = gmie?.overnightTransmission?.openingProbabilityScore ?? 50;
 
-      const fiiFavoredSectors = gmie?.capitalFlows?.fiiFavoredSectors ?? [
-        "Healthcare & Pharma",
-        "Capital Goods & Defense",
-        "Power & Utilities",
-      ];
-      const fiiPrunedSectors = gmie?.capitalFlows?.fiiPrunedSectors ?? [
-        "IT Software",
-        "Oil Marketing & Paints",
-        "Private Banks",
-      ];
+      const fiiFavoredSectors = gmie?.capitalFlows?.fiiFavoredSectors ?? [];
+      const fiiPrunedSectors = gmie?.capitalFlows?.fiiPrunedSectors ?? [];
 
       // Systemic Tripwires Evaluation (live GMTE/CBPR values instead of hardcoded constants)
       const tripwires = this.evaluateSystemicTripwires({
@@ -241,6 +244,12 @@ class CentralMacroContextBus extends EventEmitter {
         india10YYield,
         us10YYield,
         yieldSpreadVsUsBps,
+        brentCrudeUsd: brentPrice,
+        usdInr: ssot?.usdInr ?? gmte?.macroRegimeSummary?.usdInrRate,
+        dxyIndex: ssot?.dxyIndex ?? gmte?.macroRegimeSummary?.dxyIndex,
+        ssotProvenanceTier: ssot?.provenanceTier ?? "CANONICAL_FALLBACK",
+        ssotAsOfDate: ssot?.asOfDate,
+        isDegraded: !ssot || ssot.isFallbackSnapshot || liveEngineCount < 3,
         overnightOpeningBias,
         giftNiftySpreadBps,
         openingProbabilityScore,
@@ -418,80 +427,58 @@ class CentralMacroContextBus extends EventEmitter {
   }
 
   /**
-   * Deterministic institutional baseline context.
+   * Neutral, zero-bias cold-start baseline context anchored to the in-process SSOT snapshot.
+   * Explicitly tagged `isDegraded: true` so downstream engines (POTD, Quant, AI Advisory)
+   * never mistake a pre-hydration baseline for live market conviction.
    */
   private createBaselineContext(): CentralMacroContext {
+    const syncSnap = inProcessMarketSnapshotStore.getCachedSnapshotSync("india");
+    const india10YYield = syncSnap.sovereign.gsec10Y;
+    const us10YYield = syncSnap.macro.us10YTreasury;
+    const brentCrudeUsd = syncSnap.commodities.brentUsd;
+    const yieldSpreadVsUsBps = Math.round((india10YYield - us10YYield) * 100);
     return {
       engine_version: CMCB_VERSION,
       calculation_timestamp: new Date().toISOString(),
       ttl_ms: CONTEXT_CACHE_TTL_MS,
       macroRegime: "DOMESTIC_DECOUPLING",
-      indiaDecouplingScore: 2.1,
-      globalTailwindScore: 72,
-      macroBias: "MODERATE_TAILWIND",
-      diiAbsorptionRatio: 1.82,
-      fiiCashNetCr: -840,
-      diiCashNetCr: 2450,
-      fpiIndexFuturesLsRatio: 0.38,
-      shortSqueezeAlert: true,
+      indiaDecouplingScore: 0,
+      globalTailwindScore: 50,
+      macroBias: "NEUTRAL",
+      diiAbsorptionRatio: 1.0,
+      fiiCashNetCr: 0,
+      diiCashNetCr: 0,
+      fpiIndexFuturesLsRatio: 0.5,
+      shortSqueezeAlert: false,
       rbiRepoRate: DEFAULT_RBI_REPO_RATE_PCT,
-      india10YYield: 7.35,
-      us10YYield: 4.45,
-      yieldSpreadVsUsBps: 290,
-      overnightOpeningBias: "GAP_UP",
-      giftNiftySpreadBps: 24.5,
-      openingProbabilityScore: 78,
-      fiiFavoredSectors: ["Healthcare & Pharma", "Capital Goods & Defense", "Power & Utilities"],
-      fiiPrunedSectors: ["IT Software", "Oil Marketing & Paints", "Private Banks"],
-      tripwires: [
-        {
-          id: "YEN_CARRY",
-          name: "BOJ Yen Carry-Trade Unwind Trigger",
-          status: "NORMAL",
-          observedValue: "BOJ 0.25% (Normalizing)",
-          threshold: "USD/JPY < 145.0",
-          direction: "BELOW",
-          advisoryAlert: "Yen carry liquidity remains stable. No systemic carry-trade liquidation detected.",
-          impactOnIndia: "NEUTRAL",
-        },
-        {
-          id: "CRUDE_OIL",
-          name: "Brent Crude Oil CAD Comfort Band",
-          status: "NORMAL",
-          observedValue: "$74.2/bbl",
-          threshold: "$80.0/bbl",
-          direction: "ABOVE",
-          advisoryAlert: "Crude oil is trading comfortably inside India's $70–$80 macro comfort corridor.",
-          impactOnIndia: "TAILWIND",
-        },
-        {
-          id: "US_10Y_YIELD",
-          name: "US 10Y Sovereign Hurdle Rate",
-          status: "NORMAL",
-          observedValue: "4.45%",
-          threshold: "4.75%",
-          direction: "ABOVE",
-          advisoryAlert: "US cost of capital is well below the 4.75% equity hurdle barrier.",
-          impactOnIndia: "TAILWIND",
-        },
-        {
-          id: "SHORT_SQUEEZE",
-          name: "FPI Index Futures Contrarian Squeeze Sentinel",
-          status: "BREACH_CRITICAL",
-          observedValue: "L/S: 0.38 (Absorption: 1.82x)",
-          threshold: "L/S < 0.40 with DII > 1.2x",
-          direction: "BELOW",
-          advisoryAlert:
-            "Contrarian Short Squeeze Alert: Extreme foreign short positioning with strong domestic cash absorption.",
-          impactOnIndia: "TAILWIND",
-        },
-      ],
+      india10YYield,
+      us10YYield,
+      yieldSpreadVsUsBps,
+      brentCrudeUsd,
+      usdInr: syncSnap.forex.usdInr,
+      dxyIndex: syncSnap.macro.dxyIndex,
+      ssotProvenanceTier: "CANONICAL_FALLBACK",
+      ssotAsOfDate: syncSnap.asOfDate,
+      isDegraded: true,
+      overnightOpeningBias: "FLAT",
+      giftNiftySpreadBps: 0,
+      openingProbabilityScore: 50,
+      fiiFavoredSectors: [],
+      fiiPrunedSectors: [],
+      tripwires: this.evaluateSystemicTripwires({
+        us10YYield,
+        brentPrice: brentCrudeUsd,
+        usdBrlRate: 5.75,
+        fpiLsRatio: 0.5,
+        diiAbsorption: 1.0,
+        bojPolicyRatePct: AUTHORITATIVE_POLICY_RATES.BOJ.policyRatePct,
+      }),
       fleetDirectives: {
-        mvoAssetTilts: { Domestic_Equities: 5, US_Equities: -2, Sovereign_Gold: 2, Fixed_Income: -5 },
-        screenerSectorFilter: ["Healthcare & Pharma", "Capital Goods & Defense", "Power & Utilities"],
-        sorSlippageToleranceBps: 25,
+        mvoAssetTilts: {},
+        screenerSectorFilter: [],
+        sorSlippageToleranceBps: 0,
         modelHurdleRateBoost: 0,
-        rebalancingBandMultiplier: 1.4,
+        rebalancingBandMultiplier: 1.0,
       },
     };
   }

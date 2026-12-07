@@ -820,16 +820,36 @@ export default function AgentKnowledgeHub() {
 
 			{/* Today's Market Brief */}
 			{(() => {
-				const defaultBrief = {
-					id: "mb-today-default",
-					date: new Date().toISOString().split("T")[0],
-					region: "india",
-					marketSnapshot: "Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders.",
-					whatChanged: "Macroeconomic liquidity indicators remained stable with resilient institutional participation and continuous SIP momentum.",
-					keyRisks: "Global crude volatility and shifting foreign institutional derivative positions.",
-					publishedAt: new Date().toISOString(),
-				};
-				const briefToDisplay = stats?.todaysBrief || defaultBrief;
+				const briefToDisplay = stats?.todaysBrief;
+
+				if (!briefToDisplay) {
+					return (
+						<Card className="bg-background border-border">
+							<CardHeader className="pb-3">
+								<div className="flex items-center justify-between">
+									<CardTitle className="text-foreground flex items-center gap-2">
+										<TrendingUp className="h-5 w-5 text-blue-500" />
+										Today's Market Brief
+									</CardTitle>
+									<Badge variant="outline" className="text-xs font-mono">
+										Syncing Engine
+									</Badge>
+								</div>
+								<CardDescription className="text-muted-foreground">
+									Awaiting verified institutional Daily Market Brief from FintekPro SSOT Engine.
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<Link href="/agent/knowledge-hub/market-brief">
+									<Button variant="outline" className="w-full border-border hover:bg-card">
+										Open Daily Market Brief Desk
+										<ArrowRight className="h-4 w-4 ml-2" />
+									</Button>
+								</Link>
+							</CardContent>
+						</Card>
+					);
+				}
 
 				return (
 					<Card className="bg-background border-border">

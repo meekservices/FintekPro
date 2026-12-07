@@ -111,7 +111,7 @@ export interface GlobalMacroReport {
 	};
 }
 
-const ENGINE_VERSION = "GMTE-v1.1.0";
+const ENGINE_VERSION = "GMTE-v2.0.0-ssot";
 const CACHE_KEY = "macro:global_transmission:composite:v1";
 const CACHE_TTL_MARKET_OPEN_SECONDS = 120; // 2 minutes during live session
 const CACHE_TTL_OFF_MARKET_SECONDS = 1800; // 30 minutes when serving settled DB EOD
@@ -177,106 +177,93 @@ export class GlobalMacroTransmissionService {
 			// Default to conservative today
 		}
 
-		// ── Step 1: Load PostgreSQL golden_prices EOD (for historical OR off-market DB EOD anchor) ──
+		// ── Step 1: Consolidated Macro Data Plane (SSOT Snapshot for live/EOD; DB SQL only for historical dates) ──
 		let dbPrices: Record<string, number> = {};
 		let dbAsOfDate = settledDate;
-		try {
-			const { db } = await import("../../db");
-			const { sql } = await import("drizzle-orm");
-			const targetIsins = [
-				"FX_USDINR", "FX_USD_INR", "COMM_BRENT", "ICE_BRENT_USD",
-				"FX_DXY", "DXY_INDEX", "YIELD_IN_10Y", "YIELD_US_10Y",
-				"MACRO_IN_CPI", "MACRO_INDIA_CPI", "IDX_GIFT_NIFTY", "IDX_NIFTY_50", "IDX_NASDAQ",
-			];
-			const dbRows = isHistorical && dateStr
-				? await db.execute(sql`
+		let ssotSnap: Awaited<ReturnType<typeof import("../market-brief-engine").inProcessMarketSnapshotStore.getSnapshot>> | null = null;
+		let fiiSummary: any = null;
+
+		if (isHistorical && dateStr) {
+			try {
+				const { db } = await import("../../db");
+				const { sql } = await import("drizzle-orm");
+				const targetIsins = [
+					"FX_USDINR", "FX_USD_INR", "COMM_BRENT", "ICE_BRENT_USD",
+					"FX_DXY", "DXY_INDEX", "YIELD_IN_10Y", "YIELD_US_10Y",
+					"MACRO_IN_CPI", "MACRO_INDIA_CPI", "IDX_GIFT_NIFTY", "IDX_NIFTY_50", "IDX_NASDAQ",
+				];
+				const dbRows = await db.execute(sql`
 					SELECT isin, price, price_date FROM golden_prices
 					WHERE price_date <= ${dateStr}::date
 					  AND isin = ANY(${sql.raw(`ARRAY[${targetIsins.map((i) => `'${i}'`).join(",")}]`)})
 					ORDER BY price_date DESC, updated_at DESC
-				`)
-				: await db.execute(sql`
-					SELECT isin, price, price_date FROM golden_prices
-					WHERE isin = ANY(${sql.raw(`ARRAY[${targetIsins.map((i) => `'${i}'`).join(",")}]`)})
-					ORDER BY price_date DESC, updated_at DESC
 				`);
-
-			for (const r of (dbRows.rows as any[])) {
-				if (dbPrices[r.isin] === undefined && r.price !== null) {
-					const parsed = Number(r.price);
-					if (!Number.isNaN(parsed) && parsed !== 0) {
-						dbPrices[r.isin] = parsed;
-						if (r.isin === "YIELD_IN_10Y" && r.price_date) {
-							dbAsOfDate = String(r.price_date).slice(0, 10);
+				for (const r of (dbRows.rows as any[])) {
+					if (dbPrices[r.isin] === undefined && r.price !== null) {
+						const parsed = Number(r.price);
+						if (!Number.isNaN(parsed) && parsed !== 0) {
+							dbPrices[r.isin] = parsed;
+							if (r.isin === "YIELD_IN_10Y" && r.price_date) {
+								dbAsOfDate = String(r.price_date).slice(0, 10);
+							}
 						}
 					}
 				}
+			} catch (dbErr: any) {
+				logger.warn("[GlobalMacroTransmissionService] Historical golden_prices lookup warning:", { error: dbErr?.message });
 			}
-		} catch (dbErr: any) {
-			logger.warn("[GlobalMacroTransmissionService] DB golden_prices EOD lookup warning:", { error: dbErr?.message });
-		}
-
-		// ── Step 1b: Ingestion of Underlying SSOT Golden Pricing Snapshot & Supporting Feeds ──
-		let goldenSnapshot: any = null;
-		try {
-			const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
-			goldenSnapshot = await goldenPricingEngine.getDailyMarketBriefLiveSnapshot("india", forceRefresh && nseOpen);
-		} catch (gErr: any) {
-			logger.warn("[GlobalMacroTransmissionService] GoldenPricing snapshot fallback:", { error: gErr?.message });
-		}
-
-		const [commodityRes, ccilRes, fiiRes, multiRes, exchangeRates] = await Promise.allSettled([
-			commodityMarketService.getCommodityBenchmarks(),
-			ccilMarketService.getSovereignBenchmarks(),
-			(async () => {
-				const { fiiFlowService } = await import("./fii-flow-service");
-				if (nseOpen) {
-					const live = await fiiFlowService.getLatestFlow();
-					if (live) return live;
+		} else {
+			// Singleflight SWR SSOT Data Plane — eliminates 6+ duplicate DB/API calls per refresh
+			try {
+				const { inProcessMarketSnapshotStore } = await import("../market-brief-engine");
+				ssotSnap = await inProcessMarketSnapshotStore.getSnapshot("india", forceRefresh && nseOpen);
+				if (ssotSnap?.settledAsOfDate) {
+					dbAsOfDate = ssotSnap.settledAsOfDate;
 				}
-				return await fiiFlowService.getLatestFromDb();
-			})(),
-			(async () => {
-				const { multiExchangeMarketService } = await import("../multi-exchange-market-service");
-				return await multiExchangeMarketService.getMultiExchangeSnapshot();
-			})(),
-			this.currencyService.fetchExchangeRates("USD").catch(() => null),
-		]);
+			} catch (ssotErr: any) {
+				logger.warn("[GlobalMacroTransmissionService] SSOT snapshot lookup warning:", { error: ssotErr?.message });
+			}
+		}
 
-		const commodityData: CommodityMarketSnapshot | undefined =
-			commodityRes.status === "fulfilled" && commodityRes.value.success
-				? commodityRes.value.data
-				: undefined;
+		// Only query fiiFlowService if SSOT multiExchange didn't already carry institutional flows
+		const multiSnap = ssotSnap?.multiExchange;
+		if (!multiSnap?.institutionalFlows?.fiiNetCr && !multiSnap?.institutionalFlows?.fiiNetInflowCr) {
+			try {
+				const { fiiFlowService } = await import("./fii-flow-service");
+				fiiSummary = nseOpen
+					? (await fiiFlowService.getLatestFlow()) || (await fiiFlowService.getLatestFromDb())
+					: await fiiFlowService.getLatestFromDb();
+			} catch {
+				/* non-fatal */
+			}
+		}
 
-		const ccilData: CcilMoneyMarketSnapshot | undefined =
-			ccilRes.status === "fulfilled" && ccilRes.value.success
-				? ccilRes.value.data
-				: undefined;
+		const goldenSnapshot: any = ssotSnap
+			? {
+					currencies: { usdInr: ssotSnap.forex.usdInr, dxy: ssotSnap.macro.dxyIndex },
+					commodities: { brentCrudeUsd: ssotSnap.commodities.brentUsd },
+					fixedIncome: { gsec10YYield: ssotSnap.sovereign.gsec10Y, us10YTreasury: ssotSnap.macro.us10YTreasury },
+					macroIndicators: { indiaCpiInflation: { value: ssotSnap.macro.indiaCpiAssumed } },
+					indices: {
+						global: ssotSnap.indices?.nasdaq ? [{ symbol: "NDX", changePercent: ssotSnap.indices.nasdaq.changePercent }] : [],
+					},
+					provenance: ssotSnap.provenance,
+				}
+			: null;
 
-		const fiiSummary = fiiRes.status === "fulfilled" ? fiiRes.value : null;
-		const multiSnap =
-			multiRes.status === "fulfilled" && multiRes.value?.success ? multiRes.value.data : undefined;
-
-		// Authoritative FX Anchor: GPE SSOT (live or DB EOD) -> DB EOD -> CCIL/FBIL -> CurrencyService
+		// Authoritative FX Anchor: Historical DB -> Consolidated SSOT -> Safe Corridor Guard
 		const rawUsdInr =
 			(isHistorical ? dbPrices["FX_USDINR"] ?? dbPrices["FX_USD_INR"] : undefined) ??
-			goldenSnapshot?.currencies?.usdInr ??
+			ssotSnap?.forex?.usdInr ??
 			dbPrices["FX_USDINR"] ??
 			dbPrices["FX_USD_INR"] ??
-			ccilData?.forexSpot?.usdInr ??
-			(exchangeRates.status === "fulfilled" && exchangeRates.value?.INR
-				? Number(exchangeRates.value.INR)
-				: 92.32);
+			92.32;
 		const usdInr = rawUsdInr >= 70.0 && rawUsdInr <= 110.0 ? rawUsdInr : 92.32;
 
 		// ── Step 2: Pillar 1 — Energy & Commodities Transmission (Weight: 25%) ──
-		// SSOT Alignment: Always match GoldenPricingEngine / CommodityMarketService Brent CFD
 		const brentPrice =
 			(isHistorical ? dbPrices["COMM_BRENT"] ?? dbPrices["ICE_BRENT_USD"] : undefined) ??
-			goldenSnapshot?.commodities?.brentCrude?.cfdPriceUsd ??
-			goldenSnapshot?.commodities?.brentCrudeUsd ??
-			commodityData?.crudeOilBreakevenStatus?.brentUsd ??
-			commodityData?.commodities.find((c) => c.id === "CRUDE_OIL")?.cmxPrice ??
+			ssotSnap?.commodities?.brentUsd ??
 			dbPrices["COMM_BRENT"] ??
 			dbPrices["ICE_BRENT_USD"] ??
 			82.50;
@@ -294,7 +281,15 @@ export class GlobalMacroTransmissionService {
 			p1Status = "UNFAVORABLE";
 		}
 
-		const copperTrend = commodityData?.commodities.find((c) => c.id === "COPPER")?.trend || "Neutral";
+		const copperComexUsd = ssotSnap?.commodities?.copperComexUsd;
+		const copperTrend =
+			typeof copperComexUsd === "number"
+				? copperComexUsd >= 4.5
+					? "Bullish"
+					: copperComexUsd <= 3.8
+						? "Bearish"
+						: "Neutral"
+				: "Neutral";
 		const p1Details = `Brent crude at $${brentPrice.toFixed(2)}/bbl (${brentPrice <= 80 ? "inside" : "above"} India $80 comfort threshold). Dr. Copper trend: ${copperTrend}.`;
 
 		const pillar1: PillarScore = {
@@ -312,11 +307,11 @@ export class GlobalMacroTransmissionService {
 		// ── Step 3: Pillar 2 — Currency & Dollar Index Transmission (Weight: 20%) ──
 		let dxyPrice = goldenSnapshot?.currencies?.dxy ?? dbPrices["FX_DXY"] ?? dbPrices["DXY_INDEX"] ?? 104.25;
 		let dxyBand = dxyPrice > 105.0 ? "strong" : dxyPrice > 98.0 ? "neutral" : "weak";
-		if (!isHistorical) {
+		if (!isHistorical && !goldenSnapshot?.currencies?.dxy) {
 			try {
 				const { dollarIndexService } = await import("./dollar-index-service");
 				const dxySnap = await dollarIndexService.getDollarIndexSnapshot(forceRefresh);
-				dxyPrice = goldenSnapshot?.currencies?.dxy ?? dxySnap.price ?? dxyPrice;
+				dxyPrice = dxySnap.price ?? dxyPrice;
 				dxyBand = dxySnap.regime.band;
 			} catch (dErr: any) {
 				logger.warn("[GlobalMacroTransmissionService] DollarIndex snapshot fallback:", { error: dErr?.message });
@@ -355,7 +350,7 @@ export class GlobalMacroTransmissionService {
 		const gsecYield =
 			(isHistorical ? dbPrices["YIELD_IN_10Y"] : undefined) ??
 			goldenSnapshot?.fixedIncome?.gsec10YYield ??
-			ccilData?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent ??
+			ssotSnap?.sovereign?.gsec10Y ??
 			dbPrices["YIELD_IN_10Y"] ??
 			6.79;
 		const us10YBenchmark =
@@ -575,8 +570,8 @@ export class GlobalMacroTransmissionService {
 				monthlyMfSipRunRateCr,
 				fiiNetCr,
 				diiNetCr,
-				brentSource: goldenSnapshot?.provenance?.mcxSource || commodityData?.source || "FALLBACK_BASELINE",
-				fxSource: goldenSnapshot?.provenance?.fxSource || ccilData?.forexSpot?.platform || "FALLBACK_BASELINE",
+				brentSource: goldenSnapshot?.provenance?.mcxSource || "SSOT_MARKET_BRIEF",
+				fxSource: goldenSnapshot?.provenance?.fxSource || ssotSnap?.forex?.platform || "CCIL FX-CLEAR",
 			},
 			disclaimers: [
 				"Global Macro Transmission Engine (GMTE-v1.1.0) is an automated decision support system.",
@@ -600,7 +595,12 @@ export class GlobalMacroTransmissionService {
 			// Cache write notice
 		}
 
-		const liveFeedsPresent = [goldenSnapshot, commodityData, ccilData, fiiSummary, multiSnap].filter(Boolean).length;
+		const ssotActiveFeeds = ssotSnap?.feedStatus
+			? ssotSnap.feedStatus.filter((f) => f.status === "live" || f.status === "db_eod_fallback").length
+			: 0;
+		const liveFeedsPresent = ssotSnap
+			? Math.min(5, ssotActiveFeeds + (fiiSummary ? 1 : 0))
+			: Math.min(5, Object.keys(dbPrices).length > 0 ? 4 : 0);
 		const engineHealthScore = Math.round(45 + (liveFeedsPresent / 5) * 53);
 
 		logger.info("[GMTE] Global Macro Transmission Report generated", {

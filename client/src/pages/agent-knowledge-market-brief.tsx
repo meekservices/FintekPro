@@ -397,65 +397,23 @@ export interface GmieReportData {
 	};
 }
 
-const DEFAULT_GMIE_DATA: GmieReportData = {
-	engine_version: "GMIE-v1.0.0",
-	calculation_timestamp: new Date().toISOString(),
-	macroRegime: "DOMESTIC_DECOUPLING",
-	indiaDecouplingScore: 2.72,
-	capitalFlows: {
-		date: getClientSettledTradeDate(),
-		fiiCashNetCr: -1420.50,
-		diiCashNetCr: 1850.25,
-		effectiveFlowCr: 429.75,
-		diiAbsorptionRatio: 1.30,
-		fpiIndexFuturesLongShortRatio: 0.53,
-		fdiQuarterlyRunRateCr: 105000,
-		fdiRetentionRatePct: 78.4,
-		fedNetLiquidityUsdBn: 6420,
-		institutionalSentiment: "STRONG_ACCUMULATION",
-		fiiFavoredSectors: ["Healthcare & Pharma", "Capital Goods & Defense", "Power & Utilities"],
-		fiiPrunedSectors: ["IT Software", "Oil Marketing & Paints", "Private Banks"],
-	},
-	overnightTransmission: {
-		overnightBias: "GAP_UP",
-		giftNiftySpreadBps: 35,
-		nasdaqChangePct: 0.85,
-		brentCrudeChangePct: -0.65,
-		us10YChangeBps: -2.4,
-		dxyChangePct: -0.15,
-		openingProbabilityScore: 82,
-	},
-	engineFeeds: {
-		screenerSectorSignalFeed: {
-			overweightSectors: ["Healthcare & Pharma", "Capital Goods & Defense", "Power & Utilities"],
-			underweightSectors: ["IT Software", "Oil Marketing & Paints", "Private Banks"],
-			topInflowDriver: "Domestic Systematic Investment Plans (AMFI ₹26,500 Cr/month)",
-		},
-		faspAdvisoryFeed: {
-			engine_version: "GMIE-v1.0.0",
-			calculation_timestamp: new Date().toISOString(),
-			macroSummary:
-				"Indian markets are operating under DOMESTIC_DECOUPLING conditions with sustained institutional flows. Domestic institutional participation and mutual fund SIP inflows provide a structural cushion against global volatility.",
-			factorsConsidered: [
-				"FII cash net vs DII absorption ratio",
-				"FPI Index Futures Long/Short ratio",
-				"GIFT Nifty pre-market spread",
-				"Nasdaq & Brent crude rolling correlation",
-				"US Fed Net Liquidity index",
-			],
-			formulaApplied: "Effective Flow = FII + 0.3 * DII; IDI = f(IAR, Z_EffectiveFlow, Spread_GIFT)",
-			intermediateSteps: "FII: +₹5,736.55 Cr, DII: -₹2,253.58 Cr -> Effective Flow: +₹5,060.48 Cr; Absorption: 0.61x.",
-		},
-	},
-};
+function optNum(val: unknown): number | null {
+	if (typeof val === "number" && Number.isFinite(val)) return val;
+	if (typeof val === "string" && val.trim() !== "") {
+		const parsed = Number.parseFloat(val);
+		if (Number.isFinite(parsed)) return parsed;
+	}
+	return null;
+}
+
+function fmtOpt(val: unknown, formatter: (n: number) => string, unavailable = "—"): string {
+	const n = optNum(val);
+	return n !== null ? formatter(n) : unavailable;
+}
 
 function safeNum(val: unknown, fallback = 0): number {
-	if (typeof val === "number" && !Number.isNaN(val)) return val;
-	if (typeof val === "string") {
-		const parsed = Number.parseFloat(val);
-		if (!Number.isNaN(parsed)) return parsed;
-	}
-	return fallback;
+	const n = optNum(val);
+	return n !== null ? n : fallback;
 }
 
 function safeFormatDate(dateStr?: string, fmt = "EEEE, MMMM d, yyyy") {
@@ -551,452 +509,6 @@ function getClientSettledTradeDate(): string {
 	const tradeDate = new Date(istTime);
 	tradeDate.setDate(tradeDate.getDate() - daysBack);
 	return tradeDate.toISOString().split("T")[0];
-}
-
-function getClientFallbackBrief(region: string): MarketBrief {
-	const today = new Date().toISOString().split("T")[0];
-	const isIndia = region === "india";
-	const isGlobal = region === "global";
-
-	const nowUtc = new Date();
-	const istMins = (nowUtc.getUTCHours() * 60 + nowUtc.getUTCMinutes() + 330) % 1440;
-	let dynamicSession = "Early Asian Session (06:30–09:15 IST)";
-	if (istMins >= 555 && istMins < 930) dynamicSession = "Regular NSE Trading Session (09:15–15:30 IST)";
-	else if (istMins >= 930 && istMins < 1020) dynamicSession = "Inter-Session Bridge (15:30–17:00 IST)";
-	else if (istMins >= 1020 || istMins < 165) dynamicSession = "US Overlap / Evening Session (17:00–02:45 IST)";
-	else if (istMins >= 165 && istMins < 390) dynamicSession = "Overnight Settlement Window (Closed)";
-
-	return {
-		id: `mb-fallback-${today}-${region}`,
-		date: today,
-		region,
-		marketSnapshot: isIndia
-			? "Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders. The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at 6.79%, backed by CCIL sovereign clearing. CCIL TREPS overnight funding rate printed at 6.42%, reflecting balanced systemic money market liquidity. Brent crude traded at $82.50/bbl (MCX LTP: ₹7,250/bbl), while MCX Gold traded firm at ₹1,24,870/10g (COMEX: $2,865.50/oz) on steady safe-haven and central bank reserves diversification demand."
-			: isGlobal
-			? "Global equity benchmarks traded with constructive risk sentiment across Asian and European sessions, led by technology and semiconductor supply chain resilience. The US Dollar Index (DXY) traded orderly near 104.25, while benchmark 10-year sovereign bond yields traded across G7 economies with positive disinflation expectations."
-			: "US equities traded higher with the S&P 500 (~5,950.0) and Nasdaq (~20,850) supported by megacap technology earnings and steady labor market prints. 10-year Treasury yields consolidated at 4.58% as markets digested central bank policy commentary.",
-		whatChanged: isIndia
-			? "1. Sovereign Debt & Money Markets: CCIL 10-Year Benchmark G-Sec yield traded at 6.79%; CCIL TREPS overnight repo volume remained healthy with weighted average rate at 6.42%.\n2. Commodity Radar: Brent crude traded at $82.50/bbl (MCX LTP: ₹7,250/bbl). MCX Gold traded firm at ₹1,24,870/10g (COMEX: $2,865.50/oz) and Silver at ₹1,52,181/kg on industrial PV demand.\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (~₹26,000+ Cr monthly run-rate), absorbing foreign portfolio outflows."
-			: isGlobal
-			? "1. Cross-Asset Transmission: US Dollar Index (DXY) stabilizing cross-border emerging market capital flows.\n2. Asian & European Session Momentum: Tokyo Nikkei 225 advanced on exporter earnings; London FTSE and Frankfurt DAX traded near record valuations.\n3. Sovereign Yield Spreads: 10-Year US Treasury, German Bund, and UK Gilt yields traded orderly across G7 economies."
-			: "1. Macro prints: Inflation gauges met consensus expectations, supporting orderly equity valuation multiples.\n2. Earnings momentum: Enterprise AI infrastructure providers reported strong order book expansions.",
-		topMovers: isIndia
-			? [
-					{ name: "ICICI Bank Limited", symbol: "ICICIBANK", price: 1287.0, change: 1.80, direction: "up", currency: "INR" },
-					{ name: "HDFC Bank Limited", symbol: "HDFCBANK", price: 1771.25, change: 1.48, direction: "up", currency: "INR" },
-					{ name: "Bharti Airtel", symbol: "BHARTIARTL", price: 2084.0, change: 1.32, direction: "up", currency: "INR" },
-					{ name: "Tata Motors", symbol: "TATAMOTORS", price: 812.0, change: -1.28, direction: "down", currency: "INR" },
-					{ name: "Power Grid Corporation", symbol: "POWERGRID", price: 314.80, change: -1.43, direction: "down", currency: "INR" },
-					{ name: "Titan Company", symbol: "TITAN", price: 3454.8, change: 1.49, direction: "up", currency: "INR" },
-				]
-			: isGlobal
-			? [
-					{ name: "S&P 500 Index (SPX)", symbol: "SPX", price: 5750.0, change: 0.75, direction: "up", currency: "USD" },
-					{ name: "Nasdaq 100 Index (NDX)", symbol: "NDX", price: 20100.0, change: 1.12, direction: "up", currency: "USD" },
-					{ name: "Nikkei 225 (Tokyo)", symbol: "N225", price: 39800.0, change: 0.95, direction: "up", currency: "JPY" },
-					{ name: "FTSE 100 (London)", symbol: "UKX", price: 8245.0, change: -0.32, direction: "down", currency: "GBP" },
-					{ name: "DAX 40 (Frankfurt)", symbol: "DAX", price: 19480.0, change: 0.45, direction: "up", currency: "EUR" },
-					{ name: "Hang Seng (Hong Kong)", symbol: "HSI", price: 20590.0, change: -0.88, direction: "down", currency: "HKD" },
-				]
-			: [
-					{ name: "Apple Inc", symbol: "AAPL", price: 225.50, change: 1.15, direction: "up", currency: "USD" },
-					{ name: "Microsoft Corp", symbol: "MSFT", price: 430.00, change: 0.95, direction: "up", currency: "USD" },
-					{ name: "NVIDIA Corp", symbol: "NVDA", price: 145.00, change: 2.45, direction: "up", currency: "USD" },
-					{ name: "Alphabet Inc", symbol: "GOOGL", price: 175.00, change: 0.85, direction: "up", currency: "USD" },
-					{ name: "Amazon.com Inc", symbol: "AMZN", price: 205.00, change: 1.35, direction: "up", currency: "USD" },
-					{ name: "Tesla Inc", symbol: "TSLA", price: 340.00, change: -1.20, direction: "down", currency: "USD" },
-				],
-		ccilFixedIncome: isIndia
-			? {
-					fbilMiborOvernight: 6.5,
-					systemicLiquidityCr: -35000,
-					liquidityStatus: "Deficit",
-					treps: {
-						weightedAverageRate: 6.42,
-						totalVolumeCr: 485200,
-						minRate: 6.25,
-						maxRate: 6.55,
-						marketCondition: "COMFORTABLE",
-					},
-					sovereignYields: [
-						{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: 6.79, changeBps: -1.5, cleanPrice: 101.85 },
-						{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: 6.64, changeBps: -1.0, cleanPrice: 101.42 },
-						{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: 6.51, changeBps: -0.8, cleanPrice: 100.55 },
-					],
-					tBills: [
-						{ tenor: "91D", cutoffYield: 6.54, changeBps: -1.2 },
-						{ tenor: "182D", cutoffYield: 6.61, changeBps: -0.5 },
-						{ tenor: "364D", cutoffYield: 6.65, changeBps: -0.2 },
-					],
-					yieldCurveAnalysis: {
-						tenor10Y_minus_2Y_bps: 28,
-						slope: "Normal Upward",
-						realYield10Y: 0.58,
-						commentary: "Sovereign yield curve reflects normal upward slope (+28 bps 10Y–2Y spread). Real yield of +0.58% over CPI provides positive carry buffer.",
-					},
-					sdlSpreadBps: 38,
-					forexSpot: {
-						usdInr: 92.3200,
-						inrUsd: 0.010832,
-						changePercent: -0.73,
-						platform: "CCIL FX-CLEAR",
-						settlementType: "T+2 Spot",
-						source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
-					},
-					source: "CCIL (The Clearing Corporation of India Limited) & FBIL",
-				}
-			: undefined,
-		usFixedIncome: region === "us"
-			? {
-					tenYearTreasury: 4.42,
-					twoYearTreasury: 4.30,
-					tenYearMinusTwoYearBps: 12,
-					fedFundsTargetRate: "4.50% – 4.75%",
-					thirtyYearMortgageAvg: 6.78,
-					yieldCurveSlope: "Normal Upward (+12 bps)",
-					commentary: "US 10-Year Treasury yield consolidates near 4.42% as markets price in orderly FOMC rate adjustments within the 4.50% – 4.75% band. 10Y-2Y term spread indicates constructive macro conditions.",
-					source: "Federal Reserve (FRED) & US Treasury",
-				}
-			: undefined,
-		globalMacroDesk: {
-			dxyIndex: 104.25,
-			dxyChangePercent: 0.08,
-			bund10YYield: 2.35,
-			gilt10YYield: 4.25,
-			jgb10YYield: 1.15,
-			eurUsd: 1.048,
-			usdJpy: 154.2,
-			usdInr: 84.45,
-			commentary: "Global macro transmission: US Dollar Index (DXY 104.25) anchors cross-border liquidity. USD/INR CCIL spot reference rate at ₹92.3200.",
-			source: "FBIL (Financial Benchmarks India Pvt Ltd) & BIS Global FX Desks",
-		},
-		fbil: {
-			usdInr: 84.45,
-			usdInrChangePercent: 0.08,
-			usdInrFixingDate: today,
-			miborOvernight: 6.50,
-			mibor14D: 6.65,
-			mibor1M: 6.72,
-			mibor3M: 6.80,
-			gsec10YBenchmark: 6.79,
-			trepsOvernightWAR: 6.42,
-			source: "FBIL (Financial Benchmarks India Pvt Ltd) & CCIL Sovereign Clearing",
-			status: "LIVE",
-		},
-		commodityRadar: isIndia
-			? {
-					commodities: [
-						{
-							id: "GOLD",
-							name: "Gold 24K (MCX LTP)",
-							category: "Precious Metals",
-							mcxSymbol: "GOLD",
-							mcxPrice: 124870,
-							mcxUnit: "₹ / 10g",
-							mcxChangePercent: 0.35,
-							cmxSymbol: "GC=F (COMEX Gold)",
-							cmxPrice: 2865.5,
-							cmxUnit: "$ / oz",
-							cmxChangePercent: 0.28,
-							trend: "Bullish",
-							macroImplication: "Official MCX Last Traded Price (LTP) at Ahmedabad (₹1,24,870/10g). Central bank reserves diversification and geopolitical hedge sustaining bullion demand.",
-						},
-						{
-							id: "SILVER",
-							name: "Silver (MCX LTP)",
-							category: "Precious Metals",
-							mcxSymbol: "SILVER",
-							mcxPrice: 152181,
-							mcxUnit: "₹ / 1kg",
-							mcxChangePercent: 0.45,
-							cmxSymbol: "SI=F (COMEX Silver)",
-							cmxPrice: 38.40,
-							cmxUnit: "$ / oz",
-							cmxChangePercent: 0.38,
-							trend: "Bullish",
-							macroImplication: "Official MCX Last Traded Price (LTP) at Ahmedabad (₹1,52,181/kg). Driven by dual tailwinds from solar PV manufacturing and monetary investor demand.",
-						},
-						{
-							id: "CRUDE_OIL",
-							name: "Crude Oil (Brent / MCX LTP)",
-							category: "Energy",
-							mcxSymbol: "CRUDEOIL",
-							mcxPrice: 7250,
-							mcxUnit: "₹ / bbl",
-							mcxChangePercent: -0.45,
-							cmxSymbol: "BZ=F (ICE Brent Continuous / CFD)",
-							cmxPrice: 82.50,
-							cmxUnit: "$ / bbl",
-							cmxChangePercent: -0.40,
-							trend: "Neutral",
-							macroImplication: "Official MCX Crude Last Traded Price (LTP) at ₹7,250/bbl ($82.50/bbl equivalent). Traded near India's $80 comfort threshold, monitored for imported inflation.",
-						},
-						{
-							id: "NATURAL_GAS",
-							name: "Natural Gas (MCX LTP)",
-							category: "Energy",
-							mcxSymbol: "NATURALGAS",
-							mcxPrice: 320.00,
-							mcxUnit: "₹ / mmBtu",
-							mcxChangePercent: 0.85,
-							cmxSymbol: "NG=F (NYMEX Henry Hub)",
-							cmxPrice: 3.25,
-							cmxUnit: "$ / mmBtu",
-							cmxChangePercent: 0.45,
-							trend: "Bullish",
-							macroImplication: "Official MCX Natural Gas Last Traded Price (₹320.00/mmBtu). Clean industrial fuel benchmark providing transparent market price discovery.",
-						},
-						{
-							id: "COPPER",
-							name: "Copper (MCX LTP)",
-							category: "Base Metals",
-							mcxSymbol: "COPPER",
-							mcxPrice: 1162.80,
-							mcxUnit: "₹ / kg",
-							mcxChangePercent: -0.28,
-							cmxSymbol: "HG=F (COMEX Copper)",
-							cmxPrice: 4.85,
-							cmxUnit: "$ / lb",
-							cmxChangePercent: 0.38,
-							trend: "Bullish",
-							macroImplication: "Official MCX Copper Last Traded Price (₹1,162.80/kg). Power grid capex and global electrification supporting base metal demand.",
-						},
-					],
-					crudeOilBreakevenStatus: {
-						brentUsd: 82.50,
-						inflationImpact: "Monitored",
-						commentary: "MCX Crude LTP at ₹7,250/bbl ($82.50/bbl equivalent) monitored above India's comfort threshold (<$80).",
-					},
-					goldSilverRatio: 74.6,
-					source: "MCX India Official LTP & CMX / COMEX",
-				}
-			: undefined,
-		sectorHighlights: isIndia
-			? [
-					{
-						sector: "Banking & Financials (Nifty Bank)",
-						trend: "Bullish",
-						outlook: "Expanding credit growth (+14% YoY), benign credit costs, and resilient net interest margins (NIMs).",
-					},
-					{
-						sector: "Fixed Income & CCIL Sovereign Debt",
-						trend: "Stable / Attractive",
-						outlook: "10-Year Benchmark G-Sec yield consolidated at 6.79% (Real Yield: +1.58% over CPI). CCIL TREPS WAR steady at 6.42%.",
-					},
-					{
-						sector: "Commodities & Energy (MCX / CMX)",
-						trend: "Comfort Corridor (<$80)",
-						outlook: "Brent Crude CFD at $82.50/bbl (MCX LTP: ₹7,250/bbl); MCX Gold at ₹1,24,870/10g; Silver at ₹1,52,181/kg.",
-					},
-					{
-						sector: "Information Technology (Nifty IT)",
-						trend: "Neutral to Positive",
-						outlook: "Cloud modernization and enterprise AI mandates underpinning multi-year pipeline deals.",
-					},
-					{
-						sector: "Automobile & Auto Ancillary",
-						trend: "Positive",
-						outlook: "Healthy festive dispatch bookings, premium SUV product mix, and moderating input commodity costs.",
-					},
-				]
-			: isGlobal
-			? [
-					{
-						sector: "Global Technology & Semis",
-						trend: "Bullish",
-						outlook: "AI hardware buildout and advanced packaging demand expanding foundry backlogs in Taiwan and US.",
-					},
-					{
-						sector: "Sovereign Debt & Fixed Income",
-						trend: "Stable Carry",
-						outlook: "G7 bond yields hovering within expected central bank easing channels, offering positive real returns.",
-					},
-					{
-						sector: "Commodities & Energy",
-						trend: "Geopolitical Hedge",
-						outlook: "Central bank gold demand persistent; energy contracts pricing in Middle East shipping risk premiums.",
-					},
-					{
-						sector: "Global Aerospace & Defense",
-						trend: "Overweight",
-						outlook: "NATO defense expenditure commitments and commercial aviation replacement cycles at multi-year peaks.",
-					},
-				]
-			: [
-					{
-						sector: "Tech & Megacap Growth",
-						trend: "Bullish",
-						outlook: "Hyperscaler capex investments in semiconductor & AI clusters continuing at scale.",
-					},
-					{
-						sector: "Fixed Income / US Treasuries",
-						trend: "Yield Consolidation",
-						outlook: "10-year US Treasury hovering at 4.58% anticipating orderly FOMC monetary policy adjustments.",
-					},
-					{
-						sector: "Healthcare & Pharmaceuticals",
-						trend: "Defensive Growth",
-						outlook: "GLP-1 therapeutics and clinical pipelines providing resilient earnings predictability.",
-					},
-					{
-						sector: "Energy & Utilities",
-						trend: "Contracted Demand",
-						outlook: "Grid power demands for hyperscale datacenters supporting long-term utility power purchase agreements.",
-					},
-				],
-		keyRisks: isIndia
-			? "Commodity price volatility (Brent CFD monitored vs India comfort band), US Dollar Index (DXY) movements, global trade tariff negotiations, and shifting foreign institutional (FPI) derivative positions."
-			: isGlobal
-			? "Global geopolitical developments, shifting trade tariff policies, currency volatility (USD/JPY, EUR/USD), and divergence in central bank monetary easing cycles (Fed vs ECB vs BoJ)."
-			: "Interest rate trajectory, commercial real estate refinancing, and geopolitical trade developments.",
-		agentTips: isIndia
-			? "Counsel clients against trying to time near-term volatility. Recommend balanced multi-asset allocation strategies and continuing systematic investment plans (SIPs) to benefit from rupee-cost averaging."
-			: isGlobal
-			? "Counsel clients on the compounding resilience of international geographic diversification (10–15% portfolio allocation) to insulate domestic wealth against single-country macroeconomic shocks."
-			: "Highlight global diversification benefits. Recommend curated US tech ETF baskets to complement domestic core portfolios.",
-		sources: isIndia
-			? [
-					"Licensed NSE/BSE Exchange Feed",
-					"BSE India (Market Breadth & Circuits)",
-					"NSE IX (GIFT City IFSC) - GIFT Nifty",
-					"CCIL (The Clearing Corporation of India Limited - ccilindia.com)",
-					"FBIL Benchmark Rates",
-					"MCX India & COMEX/CMX Commodity Desks",
-					"NCDEX Agricultural Benchmarks",
-					"Synthesized AMC Morning Notes (HDFC, ICICI Pru, SBI MF, Kotak, Nippon India)",
-					"RBI Economic Bulletins & Liquidity Operations",
-					"SEBI Disclosures",
-				]
-			: isGlobal
-			? [
-					"S&P Dow Jones Indices & Nasdaq",
-					"Tokyo Stock Exchange (TSE) / Nikkei",
-					"London Stock Exchange (LSE) / FTSE",
-					"Deutsche Börse / DAX 40",
-					"Bank for International Settlements (BIS)",
-					"Global FX Desks & CME Group",
-				]
-			: [
-					"NYSE / NASDAQ Real-Time Feeds",
-					"Federal Reserve Economic Data (FRED)",
-					"US Treasury Yield Curve",
-					"CME Group / COMEX Benchmarks",
-					"Federal Reserve Open Market Committee (FOMC) Releases",
-				],
-		multiExchangeData: isIndia
-			? {
-					bseBreadth: {
-						advances: 2185,
-						declines: 1740,
-						unchanged: 145,
-						advanceDeclineRatio: 1.26,
-						upperCircuits: 342,
-						lowerCircuits: 188,
-						totalMarketCapLakhCr: 468.5,
-						sentiment: "Bullish Breadth",
-					},
-					giftNifty: {
-						exchange: "NSE IX (GIFT City IFSC)",
-						symbol: "GIFT_NIFTY",
-						lastPrice: 24823,
-						netChange: 42.5,
-						percentChange: 0.17,
-						spreadOverNiftyBps: 15,
-						openingBias: "Gap Up",
-						asOfSession: dynamicSession,
-					},
-					institutionalFlows: {
-						fiiNetInflowCr: -1420.5,
-						diiNetInflowCr: 2840.2,
-						fiiNetCr: -1420.5,
-						diiNetCr: 2840.2,
-						monthlySipCr: 26425,
-						netCombinedInflowCr: 1419.7,
-						monthlyMfSipRunRateCr: 26425,
-						absorptionRatio: 2.0,
-						liquidityRegime: "DII Inflows Absorb FPI Selling",
-						asOfDate: getClientSettledTradeDate(),
-						fiiGrossBuyCr: 12450.0,
-						fiiGrossSellCr: 13870.5,
-						diiGrossBuyCr: 14200.0,
-						diiGrossSellCr: 11359.8,
-					},
-					ncdexAgriPulse: {
-						exchange: "NCDEX",
-						staplesIndexChangePct: -0.45,
-						foodInflationBias: "Benign (<4.5%)",
-						keyCommodityDrivers: [
-							{ name: "Turmeric (Nizamabad)", symbol: "TMCFGRNZM", trend: "Stable", inflationWeight: "Moderate" },
-							{ name: "Jeera (Unjha)", symbol: "JEERAUNJHA", trend: "Soft", inflationWeight: "Low" },
-							{ name: "Chana / Gram", symbol: "CHANA", trend: "Stable", inflationWeight: "High (Protein Basket)" },
-						],
-					},
-					volatilityPulse: {
-						indiaVix: 14.2,
-						cboeVix: 15.4,
-						regime: "LOW VOLATILITY",
-						advisoryTakeaway: "Benign volatility environment supports systematic deployment (SIP/STP) into large and flexi-cap equity strategies.",
-					},
-				}
-			: undefined,
-		amcConsensus: isIndia
-			? {
-					contributingAmcs: [
-						"HDFC AMC",
-						"ICICI Prudential AMC",
-						"SBI Mutual Fund",
-						"Kotak Mahindra AMC",
-						"Nippon India MF",
-					],
-					consensusEquityStance: "Cautiously Optimistic (Large-Cap & Quality Tilt)",
-					valuationContext: {
-						niftyForwardPE: 21.6,
-						tenYearHistoricalAvgPE: 20.2,
-						trailingPE: 23.4,
-						priceToBook: 3.85,
-						valuationStatus: "Fair to Mild Premium",
-						commentary: "Nifty 50 forward P/E trades at 21.6x, representing a manageable ~7% premium over the 10-year mean (20.2x). Supported by double-digit corporate PAT growth.",
-					},
-					fixedIncomeStance: {
-						recommendedDurationBand: "3 to 5 Years",
-						recommendedCategory: "Target Maturity Gilt & Corporate Bond Funds",
-						sovereignCurveStance: "Neutral to Long Duration",
-						rationale: "With 10Y benchmark G-Sec yielding 6.79% and real yields at +0.58% over CPI (6.21%), intermediate duration captures attractive carry with capital appreciation upside upon systemic policy rate easing.",
-					},
-					thematicRotations: [
-						{
-							theme: "Domestic Capex & Manufacturing",
-							sentiment: "Overweight",
-							favoredSectors: ["Capital Goods", "Power & Utilities", "Defence"],
-							cautiousSectors: ["Commodity Chemicals"],
-							fundManagerRationale: "Strong order books, government PLI tailwinds, and private sector capex revival supporting multi-year earnings visibility.",
-						},
-						{
-							theme: "Banking & Financial Services",
-							sentiment: "Overweight",
-							favoredSectors: ["Large Private Banks", "Selected PSU Banks"],
-							cautiousSectors: ["Unsecured NBFCs"],
-							fundManagerRationale: "Pristine balance sheets, multi-year low Gross NPAs (<2.8%), and stable margins make banking the anchor valuation bridge.",
-						},
-						{
-							theme: "Discretionary Consumption",
-							sentiment: "Neutral",
-							favoredSectors: ["Premium Automotive", "Hotels & Aviation"],
-							cautiousSectors: ["Mass Market FMCG"],
-							fundManagerRationale: "K-shaped demand pattern favors premium lifestyle and travel plays, while rural volume pickup is gradual.",
-						},
-					],
-					advisorTalkingPoints: [
-						"Maintain monthly SIP commitments: Domestic mutual fund SIP inflows (~₹26,000+ Cr) structurally absorb foreign portfolio selling.",
-						"Favor large-cap & multi-asset allocation strategies where risk-reward is superior to overextended small-caps.",
-						"Deploy surplus cash into 3–5 year Target Maturity Gilt funds to lock in ~6.8% yields with zero credit risk.",
-					],
-					faspAiDisclaimer: "FASP-AI v1.0 Notice: Synthesized consensus for RIA/MFD decision support only. Not deterministic investment advice.",
-				}
-			: undefined,
-		version: 1,
-		publishedAt: new Date().toISOString(),
-	};
 }
 
 // Official MCX LTP Delivery Centers & Contract Specifications
@@ -1227,7 +739,7 @@ export default function AgentKnowledgeMarketBrief() {
 		isLoading: todayLoading,
 		isFetching,
 		refetch,
-	} = useQuery<MarketBrief>({
+	} = useQuery<MarketBrief | null>({
 		queryKey: ["/api/knowledge-hub/market-brief/today", selectedRegion],
 		queryFn: async () => {
 			setLastRefreshedAt(new Date());
@@ -1271,7 +783,8 @@ export default function AgentKnowledgeMarketBrief() {
 				console.warn("DB EOD brief archive fallback failed:", dbErr);
 			}
 
-			return getClientFallbackBrief(selectedRegion);
+			// Institutional Zero-Fabrication Policy: never fabricate client-side market quotes
+			return null;
 		},
 		refetchInterval: refreshInterval > 0 ? refreshInterval : false,
 		refetchOnWindowFocus: true,
@@ -1336,13 +849,13 @@ export default function AgentKnowledgeMarketBrief() {
 			} catch (err) {
 				console.warn("GMIE direct fetch failed:", err);
 			}
-			return { success: true, data: DEFAULT_GMIE_DATA };
+			return { success: false, data: undefined };
 		},
 		refetchInterval: refreshInterval > 0 ? refreshInterval : false,
 		staleTime: 30000,
 	});
 
-	const gmieData: GmieReportData = gmieResponse?.data || DEFAULT_GMIE_DATA;
+	const gmieData: GmieReportData | null = gmieResponse?.data ?? null;
 
 	const regions = [
 		{ id: "india", name: "India", flag: "🇮🇳" },
@@ -1361,14 +874,15 @@ export default function AgentKnowledgeMarketBrief() {
 		return previousBriefs.find((b) => b.id === selectedBriefId) || null;
 	}, [selectedBriefId, previousBriefs]);
 
-	const rawBrief = activeHistoricalBrief
+	const rawBrief: MarketBrief | null = activeHistoricalBrief
 		? activeHistoricalBrief
 		: todaysBrief?.marketSnapshot
 		? todaysBrief
-		: getClientFallbackBrief(selectedRegion);
+		: null;
 
-	// Safe sanitized brief without mutating React Query cache
-	const briefToDisplay: MarketBrief = useMemo(() => {
+	// Pure engine pass-through (Zero-Fabrication Policy: never inject hardcoded prices, yields, or fake trade dates)
+	const briefToDisplay: MarketBrief | null = useMemo(() => {
+		if (!rawBrief) return null;
 		const brief: MarketBrief = { ...rawBrief };
 
 		// When viewing an archived historical brief, preserve historical snapshot data and commentary intact
@@ -1376,208 +890,7 @@ export default function AgentKnowledgeMarketBrief() {
 			return brief;
 		}
 
-		const rawBrent = safeNum(
-			brief.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice ??
-				brief.commodityRadar?.crudeOilBreakevenStatus?.brentUsd,
-			82.50,
-		);
-		const liveBrent = rawBrent >= 40 && rawBrent <= 130 ? rawBrent : 82.50;
-
-		const rawBrentMcx = safeNum(
-			brief.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.mcxPrice,
-			7250,
-		);
-		const liveBrentMcx = rawBrentMcx >= 4000 && rawBrentMcx <= 12000 ? rawBrentMcx : 7250;
-
-		const rawGold = safeNum(
-			brief.commodityRadar?.commodities?.find((c) => c.id === "GOLD")?.mcxPrice,
-			124870,
-		);
-		const liveGold = rawGold >= 55000 && rawGold <= 165000 ? rawGold : 124870;
-
-		const liveNatGas = safeNum(
-			brief.commodityRadar?.commodities?.find((c) => c.id === "NATURAL_GAS")?.mcxPrice,
-			320.0,
-		);
-		const liveUsdInr = safeNum(
-			brief.ccilFixedIncome?.forexSpot?.usdInr ?? brief.fbil?.usdInr,
-			92.3200,
-		);
-		const brentDisplay = `$${liveBrent.toFixed(2)}/bbl (MCX LTP: ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl)`;
-		const goldDisplay = `₹${liveGold.toLocaleString("en-IN")}/10g`;
-		const natGasDisplay = `₹${liveNatGas.toFixed(2)}/mmBtu`;
-		const usdInrDisplay = `₹${liveUsdInr.toFixed(4)}`;
-
-		const liveGSec = safeNum(
-			brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ??
-				(brief.ccilFixedIncome as any)?.tenYearGSecYield ??
-				brief.fbil?.gsec10YBenchmark,
-			6.79,
-		);
-		const liveTreps = safeNum(
-			brief.ccilFixedIncome?.treps?.weightedAverageRate ??
-				brief.fbil?.trepsOvernightWAR,
-			6.42,
-		);
-		const liveCpi = safeNum(brief.macroIndicators?.indiaCpiInflation?.value, 6.21);
-		const realYieldVal = parseFloat((liveGSec - liveCpi).toFixed(2));
-		const isElevatedB = liveBrent > 80;
-
-		// 1. Sanitize & Hydrate Key Risks
-		if (brief.keyRisks && typeof brief.keyRisks === "string") {
-			let cleaned = brief.keyRisks
-				.replace(/\{\{commodity\.brentStr\}\}/g, brentDisplay)
-				.replace(/\{\{commodity\.brentUsd\}\}/g, `$${liveBrent.toFixed(2)}/bbl`)
-				.replace(/\{\{commodity\.brentMcxInr\}\}/g, `₹${liveBrentMcx.toLocaleString("en-IN")}/bbl`)
-				.replace(/\{\{commodity\.goldMcx\}\}/g, goldDisplay)
-				.replace(/\{\{forex\.usdInr\}\}/g, usdInrDisplay)
-				.replace(/Brent currently at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent currently at ${brentDisplay}`)
-				.replace(/Brent currently at \$[0-9.]+\/bbl/g, `Brent currently at $${liveBrent.toFixed(2)}/bbl`)
-				.replace(/(\/bbl)+/g, "/bbl")
-				.replace(/(\/10g)+/g, "/10g");
-			if (cleaned.startsWith("Crude oil volatility") && isElevatedB) {
-				cleaned = cleaned.replace("Crude oil volatility", "Elevated crude oil volatility");
-			}
-			brief.keyRisks = cleaned;
-		}
-
-		// 2. Sanitize & Hydrate Market Snapshot
-		if (brief.marketSnapshot && typeof brief.marketSnapshot === "string") {
-			let snap = brief.marketSnapshot
-				.replace(/\{\{sovereign\.gsec10Y\}\}/g, `${liveGSec.toFixed(2)}%`)
-				.replace(/\{\{sovereign\.realYield10Y\}\}/g, `+${realYieldVal.toFixed(2)}%`)
-				.replace(/\{\{sovereign\.trepsWar\}\}/g, `${liveTreps.toFixed(2)}%`)
-				.replace(/\{\{commodity\.goldMcx\}\}/g, goldDisplay)
-				.replace(/\{\{commodity\.brentStr\}\}/g, brentDisplay)
-				.replace(/\{\{forex\.usdInr\}\}/g, usdInrDisplay);
-
-			// Strict reconciliation: eliminate discrepancies with top cards
-			snap = snap
-				.replace(/Brent crude traded at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent crude traded at ${brentDisplay}`)
-				.replace(/Brent crude CFD at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent crude CFD at ${brentDisplay}`)
-				.replace(/CCIL TREPS overnight funding rate printed at [0-9.]+(%%|%)/g, `CCIL TREPS overnight funding rate printed at ${liveTreps.toFixed(2)}%`)
-				.replace(/hovered at [0-9.]+(%%|%)/g, `hovered at ${liveGSec.toFixed(2)}%`)
-				.replace(/(\/bbl)+/g, "/bbl")
-				.replace(/(\/10g)+/g, "/10g")
-				.replace(/%%/g, "%");
-
-			brief.marketSnapshot = snap;
-		}
-
-		// 3. Sanitize & Hydrate What Changed
-		if (brief.whatChanged && typeof brief.whatChanged === "string") {
-			let wc = brief.whatChanged
-				.replace(/\{\{sovereign\.gsec10Y\}\}/g, `${liveGSec.toFixed(2)}%`)
-				.replace(/\{\{sovereign\.trepsWar\}\}/g, `${liveTreps.toFixed(2)}%`)
-				.replace(/\{\{commodity\.goldMcx\}\}/g, goldDisplay)
-				.replace(/\{\{commodity\.brentStr\}\}/g, brentDisplay)
-				.replace(/\{\{forex\.usdInr\}\}/g, usdInrDisplay)
-				.replace(/\{\{macro\.brentInflationRiskStatus\}\}/g, isElevatedB ? "monitored above India's $80 comfort threshold for imported inflation" : "within comfort band");
-
-			wc = wc
-				.replace(/Brent crude CFD at \$[0-9.]+\/bbl \([^)]+\)/g, `Brent crude CFD at ${brentDisplay}`)
-				.replace(/CCIL TREPS WAR at [0-9.]+(%%|%)/g, `CCIL TREPS WAR at ${liveTreps.toFixed(2)}%`)
-				.replace(/10Y Benchmark G-Sec yield at [0-9.]+(%%|%)/g, `10Y Benchmark G-Sec yield at ${liveGSec.toFixed(2)}%`)
-				.replace(/MCX Gold at ₹[0-9,]+(\/10g)*/g, `MCX Gold at ${goldDisplay}`)
-				.replace(/MCX Gold printed at ₹[0-9,]+(\/10g)*/g, `MCX Gold printed at ${goldDisplay}`)
-				.replace(/trading comfortably within India's \$80 threshold/g, isElevatedB ? "monitored above India's $80 comfort threshold for imported inflation" : "trading comfortably within India's $80 threshold, limiting imported inflation")
-				.replace(/(\/bbl)+/g, "/bbl")
-				.replace(/(\/10g)+/g, "/10g")
-				.replace(/%%/g, "%");
-
-			brief.whatChanged = wc;
-		}
-
-		// 4. Sector Highlights: preserve server-hydrated canonical highlights if present
-		if (!brief.sectorHighlights || !Array.isArray(brief.sectorHighlights) || brief.sectorHighlights.length === 0) {
-			if (selectedRegion === "india") {
-				brief.sectorHighlights = [
-					{
-						sector: "Banking & Financials (Nifty Bank)",
-						trend: "Bullish",
-						outlook: "Expanding credit growth (+14% YoY), benign credit costs, and resilient net interest margins (NIMs).",
-					},
-					{
-						sector: "Fixed Income & CCIL Sovereign Debt",
-						trend: "Stable / Attractive",
-						outlook: `10-Year Benchmark G-Sec yield consolidated at ${liveGSec.toFixed(2)}% (Real Yield: +${realYieldVal.toFixed(2)}% over CPI). CCIL TREPS WAR steady at ${liveTreps.toFixed(2)}%.`,
-					},
-					{
-						sector: "Commodities & Energy (MCX / CMX)",
-						trend: isElevatedB ? "Elevated Input Pressure" : "Benign Comfort Band",
-						outlook: `Brent Crude CFD at $${liveBrent.toFixed(2)}/bbl (MCX LTP: ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl) ${isElevatedB ? "monitored above India's $80 comfort threshold for imported inflation" : "within comfort band"}; MCX Natural Gas at ${natGasDisplay}; MCX Gold at ${goldDisplay}.`,
-					},
-					{
-						sector: "Information Technology (Nifty IT)",
-						trend: "Neutral to Positive",
-						outlook: "Cloud modernization and enterprise AI mandates underpinning multi-year pipeline deals.",
-					},
-					{
-						sector: "Automobile & Auto Ancillary",
-						trend: "Positive",
-						outlook: "Healthy festive dispatch bookings, premium SUV product mix, and moderating input commodity costs.",
-					},
-				];
-			}
-		}
-
-		// 5. Commodity Radar: preserve dynamic live quotes, strictly harmonize Brent crude SSOT
-		if (brief.commodityRadar) {
-			const fallbackMap: Record<string, { name: string; mcxPrice: number; cmxPrice: number }> = {
-				GOLD: { name: "Gold 24K (MCX LTP)", mcxPrice: 124870, cmxPrice: 2865.50 },
-				SILVER: { name: "Silver (MCX LTP)", mcxPrice: 152181, cmxPrice: 38.40 },
-				CRUDE_OIL: { name: "Crude Oil (Brent / MCX LTP)", mcxPrice: liveBrentMcx, cmxPrice: liveBrent },
-				NATURAL_GAS: { name: "Natural Gas (MCX LTP)", mcxPrice: 320.00, cmxPrice: 3.25 },
-				COPPER: { name: "Copper (MCX LTP)", mcxPrice: 1162.80, cmxPrice: 4.85 },
-			};
-
-			const mappedCommodities = Array.isArray(brief.commodityRadar.commodities)
-				? brief.commodityRadar.commodities.map((item) => {
-						const fb = fallbackMap[item.id];
-						const isCrude = item.id === "CRUDE_OIL";
-						return {
-							...item,
-							name: item.name || fb?.name || item.name,
-							mcxPrice: isCrude ? liveBrentMcx : safeNum(item.mcxPrice, fb?.mcxPrice ?? 0),
-							cmxPrice: isCrude ? liveBrent : safeNum(item.cmxPrice, fb?.cmxPrice ?? 0),
-						};
-				  })
-				: [];
-
-			const crudeBe = brief.commodityRadar.crudeOilBreakevenStatus || {
-				brentUsd: liveBrent,
-				indiaComfortBandMaxUsd: 80.0,
-				inflationImpact: liveBrent < 80 ? "Benign" : liveBrent <= 88 ? "Moderate" : "Elevated",
-				commentary: `MCX Crude LTP at ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl ($${liveBrent.toFixed(2)}/bbl equivalent) ${liveBrent > 80 ? "monitored above" : "within"} India's comfort threshold (<$80).`,
-			};
-
-			brief.commodityRadar = {
-				...brief.commodityRadar,
-				commodities: mappedCommodities,
-				crudeOilBreakevenStatus: {
-					...crudeBe,
-					brentUsd: liveBrent,
-					inflationImpact: liveBrent < 80 ? "Benign" : liveBrent <= 88 ? "Moderate" : "Elevated",
-				},
-			};
-		}
-
-		// 6. Enforce CCIL Forex Spot in CCIL desk
-		if (brief.ccilFixedIncome && !brief.ccilFixedIncome.forexSpot) {
-			brief.ccilFixedIncome = {
-				...brief.ccilFixedIncome,
-				forexSpot: {
-					usdInr: 92.3200,
-					inrUsd: 0.010832,
-					changePercent: -0.73,
-					platform: "CCIL FX-CLEAR",
-					settlementType: "T+2 Spot",
-					source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
-				},
-			};
-		}
-
-		// 7. Dynamic real-time market movers injection from Upstox / NSE cache
+		// Dynamic real-time market movers enrichment from licensed Upstox / NSE cache (only if live feed returned movers)
 		if (
 			selectedRegion === "india" &&
 			liveMarketMovers &&
@@ -1620,31 +933,16 @@ export default function AgentKnowledgeMarketBrief() {
 			}
 		}
 
-		// Auto-heal stale trade dates in institutional flows if older than settled trading day
-		if (
-			brief.multiExchangeData?.institutionalFlows &&
-			(!brief.multiExchangeData.institutionalFlows.asOfDate ||
-				brief.multiExchangeData.institutionalFlows.asOfDate < getClientSettledTradeDate())
-		) {
-			brief.multiExchangeData = {
-				...brief.multiExchangeData,
-				institutionalFlows: {
-					...brief.multiExchangeData.institutionalFlows,
-					asOfDate: getClientSettledTradeDate(),
-				},
-			};
-		}
-
 		return brief;
-	}, [rawBrief, selectedRegion, liveMarketMovers]);
+	}, [rawBrief, selectedRegion, liveMarketMovers, selectedBriefId, activeHistoricalBrief]);
 
 	// Reading time & word count calculation
 	const readingStats = useMemo(() => {
-		const text = `${briefToDisplay.marketSnapshot || ""} ${briefToDisplay.whatChanged || ""}`;
+		const text = `${briefToDisplay?.marketSnapshot || ""} ${briefToDisplay?.whatChanged || ""}`;
 		const words = text.trim().split(/\s+/).filter(Boolean).length;
 		const minutes = Math.max(1, Math.round(words / 180));
 		return { words, minutes };
-	}, [briefToDisplay.marketSnapshot, briefToDisplay.whatChanged]);
+	}, [briefToDisplay?.marketSnapshot, briefToDisplay?.whatChanged]);
 
 	// Filtered previous briefs based on search query
 	const filteredPrevious = useMemo(() => {
@@ -1662,6 +960,7 @@ export default function AgentKnowledgeMarketBrief() {
 
 	// Copy formatted brief for client communication (WhatsApp / Email)
 	const handleCopyBrief = async () => {
+		if (!briefToDisplay) return;
 		const regionLabel =
 			selectedRegion === "india"
 				? "India"
@@ -1701,10 +1000,10 @@ export default function AgentKnowledgeMarketBrief() {
 			textLines.push(``);
 		}
 
-		const qualityScore = (briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore ?? 99;
+		const qualityScore = (briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore ?? null;
 		textLines.push(`🛡️ *Document Quality Verification:*`);
 		textLines.push(
-			`FintekPro SSOT Score: ${qualityScore}% | Auto-Heal Sentinel: Active 24/7 | Verified Upstox & CCIL Feeds`
+			`FintekPro SSOT Score: ${qualityScore !== null ? `${qualityScore}%` : "Auditing"} | Auto-Heal Sentinel: Active 24/7 | Verified Exchange & CCIL Feeds`
 		);
 		textLines.push(``);
 
@@ -1735,64 +1034,61 @@ export default function AgentKnowledgeMarketBrief() {
 
 	// 1-Click WhatsApp Direct Share (SEBI RIA Client Digest)
 	const handleShareWhatsApp = () => {
+		if (!briefToDisplay) return;
 		const regionLabel =
 			selectedRegion === "india"
 				? "India"
 				: selectedRegion === "us"
 				? "US Markets"
 				: "Global Markets";
-		const liveGSec = safeNum(
+		const liveGSec = optNum(
 			briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ??
 				(briefToDisplay.ccilFixedIncome as any)?.tenYearGSecYield ??
 				briefToDisplay.fbil?.gsec10YBenchmark,
-			6.79,
 		);
-		const liveCpi = safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21);
-		const realYieldStr = (liveGSec - liveCpi >= 0 ? "+" : "") + (liveGSec - liveCpi).toFixed(2);
-		const liveTreps = safeNum(
+		const liveCpi = optNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value);
+		const realYieldStr =
+			liveGSec !== null && liveCpi !== null
+				? `${liveGSec - liveCpi >= 0 ? "+" : ""}${(liveGSec - liveCpi).toFixed(2)}%`
+				: "—";
+		const liveTreps = optNum(
 			briefToDisplay.ccilFixedIncome?.treps?.weightedAverageRate ??
 				briefToDisplay.fbil?.trepsOvernightWAR,
-			6.42,
 		);
-		const liveUsdInr = safeNum(
+		const liveUsdInr = optNum(
 			briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr,
-			92.3200,
 		);
-		const liveBrent = safeNum(
+		const liveBrent = optNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.cmxPrice ??
 				briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd,
-			82.50,
 		);
-		const liveBrentMcx = safeNum(
+		const liveBrentMcx = optNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "CRUDE_OIL")?.mcxPrice,
-			7250,
 		);
-		const liveGoldPrice = safeNum(
+		const liveGoldPrice = optNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "GOLD")?.mcxPrice,
-			124870,
 		);
-		const liveSilverPrice = safeNum(
+		const liveSilverPrice = optNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "SILVER")?.mcxPrice,
-			152181,
 		);
-		const liveNatGasPrice = safeNum(
+		const liveNatGasPrice = optNum(
 			briefToDisplay.commodityRadar?.commodities?.find((c) => c.id === "NATURAL_GAS")?.mcxPrice,
-			320.00,
 		);
+		const qualityScore = (briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore ?? null;
 
 		const textLines: string[] = [
 			`☀️ *FintekPro Morning Market Brief — ${regionLabel}*`,
 			`🗓 *Date:* ${safeFormatDate(briefToDisplay.date)}`,
 			``,
 			`🏛️ *Sovereign & Macro Benchmarks:*`,
-			`• 10Y Benchmark G-Sec: ${liveGSec.toFixed(2)}% (Real Yield: ${realYieldStr}% over CPI)`,
-			`• CCIL FX-CLEAR USD/INR Spot: ₹${liveUsdInr.toFixed(4)}`,
-			`• CCIL TREPS WAR: ${liveTreps.toFixed(2)}% (Systemic Money Market Liquidity)`,
+			`• 10Y Benchmark G-Sec: ${liveGSec !== null ? `${liveGSec.toFixed(2)}%` : "—"} (Real Yield: ${realYieldStr} over CPI)`,
+			`• CCIL FX-CLEAR USD/INR Spot: ${liveUsdInr !== null ? `₹${liveUsdInr.toFixed(4)}` : "—"}`,
+			`• CCIL TREPS WAR: ${liveTreps !== null ? `${liveTreps.toFixed(2)}%` : "—"} (Systemic Money Market Liquidity)`,
 			``,
 			`🛢️ *Commodity Radar:*`,
-			`• Brent Crude CFD: $${liveBrent.toFixed(2)}/bbl (MCX LTP: ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl)`,
-			`• Natural Gas: ₹${liveNatGasPrice.toFixed(2)}/mmBtu (Official MCX LTP)`,
-			`• Gold 24K: ₹${liveGoldPrice.toLocaleString("en-IN")}/10g | Silver: ₹${liveSilverPrice.toLocaleString("en-IN")}/kg (MCX LTP)`,
+			`• Brent Crude CFD: ${liveBrent !== null ? `$${liveBrent.toFixed(2)}/bbl` : "—"}${liveBrentMcx !== null ? ` (MCX LTP: ₹${liveBrentMcx.toLocaleString("en-IN")}/bbl)` : ""}`,
+			`• Natural Gas: ${liveNatGasPrice !== null ? `₹${liveNatGasPrice.toFixed(2)}/mmBtu` : "—"} (MCX LTP)`,
+			`• Gold 24K: ${liveGoldPrice !== null ? `₹${liveGoldPrice.toLocaleString("en-IN")}/10g` : "—"} | Silver: ${liveSilverPrice !== null ? `₹${liveSilverPrice.toLocaleString("en-IN")}/kg` : "—"} (MCX LTP)`,
 			``,
 			`📊 *Executive Market Snapshot:*`,
 			briefToDisplay.marketSnapshot?.split("\n")?.[0] || briefToDisplay.marketSnapshot,
@@ -1803,7 +1099,7 @@ export default function AgentKnowledgeMarketBrief() {
 			`⚠️ *Key Risks to Watch:*`,
 			briefToDisplay.keyRisks || "Monitored imported inflation, crude oil volatility, and foreign institutional flows.",
 			``,
-			`🛡️ *Document Quality Verification:* Verified ${(briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore ?? 99}% (Autonomous Auto-Heal Active)`,
+			`🛡️ *Document Quality Verification:* ${qualityScore !== null ? `Verified ${qualityScore}%` : "Auditing"} (Autonomous Auto-Heal Active)`,
 			``,
 			`⚖️ *SEBI FASP-AI v1.0 Notice:* For RIA/MFD decision support only. Not deterministic investment advice or guaranteed return solicitation.`
 		];
@@ -1954,7 +1250,7 @@ export default function AgentKnowledgeMarketBrief() {
 						title="FintekPro Autonomous Quality Sentinel & Auto-Heal Verification"
 					>
 						<ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-						<span>Quality: {((briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore ?? 99)}%</span>
+						<span>Quality: {((briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore) != null ? `${(briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore}%` : "Auditing"}</span>
 						<span className="hidden md:inline text-[11px] font-normal text-emerald-600 dark:text-emerald-400">• Auto-Heal Active</span>
 					</Button>
 
@@ -2079,10 +1375,10 @@ export default function AgentKnowledgeMarketBrief() {
 			</div>
 
 			{/* FintekPro Global Macro Transmission Engine Radar Cockpit */}
-			<GlobalMacroRadarWidget asOfDate={selectedBriefId ? briefToDisplay.date : undefined} />
+			<GlobalMacroRadarWidget asOfDate={selectedBriefId && briefToDisplay ? briefToDisplay.date : undefined} />
 
 			{/* Active Historical Archive Banner */}
-			{selectedBriefId && (
+			{selectedBriefId && briefToDisplay && (
 				<div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
 					<div className="flex items-center gap-2">
 						<Clock className="h-4 w-4 text-amber-600 shrink-0" />
@@ -2110,6 +1406,22 @@ export default function AgentKnowledgeMarketBrief() {
 						<Skeleton className="h-32 bg-card" />
 					</div>
 				</div>
+			) : !briefToDisplay ? (
+				<Card className="bg-background border-border shadow-sm">
+					<CardContent className="py-10 text-center space-y-3">
+						<AlertTriangle className="h-8 w-8 text-amber-500 mx-auto" />
+						<div className="text-base font-semibold text-foreground">
+							Daily Market Brief Temporarily Unavailable
+						</div>
+						<p className="text-xs text-muted-foreground max-w-md mx-auto">
+							In compliance with FintekPro GCR v1.0 &amp; SEBI FASP-AI regulatory standards, unverified or static fallback quotes are never displayed. Please retry syncing with the live SSOT engine.
+						</p>
+						<Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching} className="gap-1.5">
+							<RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+							Retry Engine Sync
+						</Button>
+					</CardContent>
+				</Card>
 			) : (
 				<div className="space-y-6">
 					<Card className="bg-background border-border shadow-sm">
@@ -2289,7 +1601,10 @@ export default function AgentKnowledgeMarketBrief() {
 												<div className="flex flex-col">
 													<span className="text-[10px] text-muted-foreground font-medium">DII Domestic Moat</span>
 													<span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">
-														+₹{safeNum(meData?.institutionalFlows?.monthlyMfSipRunRateCr ?? meData?.institutionalFlows?.monthlySipCr, 26425).toLocaleString("en-IN")} Cr / Mo
+														{fmtOpt(
+															meData?.institutionalFlows?.monthlyMfSipRunRateCr ?? meData?.institutionalFlows?.monthlySipCr,
+															(n) => `+₹${n.toLocaleString("en-IN")} Cr / Mo`,
+														)}
 													</span>
 												</div>
 												<div className="flex flex-col">
@@ -2302,19 +1617,19 @@ export default function AgentKnowledgeMarketBrief() {
 											<div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-[11px]">
 												<div className="flex flex-wrap items-center gap-3 font-mono">
 													<span className="text-muted-foreground">
-														NIFTY PCR: <strong className="text-foreground">{safeNum(meData.equityDerivatives.niftyPcr, 1.0).toFixed(2)}</strong>
+														NIFTY PCR: <strong className="text-foreground">{fmtOpt(meData.equityDerivatives.niftyPcr, (n) => n.toFixed(2))}</strong>
 													</span>
 													<span className="text-muted-foreground">
-														BANKNIFTY PCR: <strong className="text-foreground">{safeNum(meData.equityDerivatives.bankNiftyPcr, 0.94).toFixed(2)}</strong>
+														BANKNIFTY PCR: <strong className="text-foreground">{fmtOpt(meData.equityDerivatives.bankNiftyPcr, (n) => n.toFixed(2))}</strong>
 													</span>
 													<span className="text-muted-foreground">
-														Max Pain: <strong className="text-foreground">{meData.equityDerivatives.niftyMaxPainStrike.toLocaleString("en-IN")}</strong>
+														Max Pain: <strong className="text-foreground">{fmtOpt(meData.equityDerivatives.niftyMaxPainStrike, (n) => n.toLocaleString("en-IN"))}</strong>
 													</span>
 													<span className="text-muted-foreground">
-														ATM IV: <strong className="text-foreground">{safeNum(meData.equityDerivatives.niftyAtmIv, 13.5).toFixed(2)}%</strong>
+														ATM IV: <strong className="text-foreground">{fmtOpt(meData.equityDerivatives.niftyAtmIv, (n) => `${n.toFixed(2)}%`)}</strong>
 													</span>
 													<span className="text-muted-foreground">
-														OI Band: <strong className="text-foreground">{meData.equityDerivatives.putSupportStrike.toLocaleString("en-IN")}–{meData.equityDerivatives.callResistanceStrike.toLocaleString("en-IN")}</strong>
+														OI Band: <strong className="text-foreground">{fmtOpt(meData.equityDerivatives.putSupportStrike, (n) => n.toLocaleString("en-IN"))}–{fmtOpt(meData.equityDerivatives.callResistanceStrike, (n) => n.toLocaleString("en-IN"))}</strong>
 													</span>
 												</div>
 												<Badge variant="outline" className="text-[9px] px-1.5 py-0 border-blue-400 text-blue-700 dark:text-blue-300 font-semibold">
@@ -2335,107 +1650,121 @@ export default function AgentKnowledgeMarketBrief() {
 								);
 							})()}
 							{/* Golden Pricing Engine: Live Macro & Inflation Benchmarks */}
-							<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 p-3.5 bg-muted/40 dark:bg-muted/20 border rounded-xl text-xs">
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<Activity className={`h-3 w-3 ${safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21) > 6.0 ? "text-amber-500" : "text-emerald-500"}`} />
-										India CPI Inflation
-									</span>
-									<span className="text-sm font-bold text-foreground">
-										{safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21)}%{" "}
-										<span className="text-[10px] font-normal text-muted-foreground">YoY</span>
-									</span>
-									<span className={`text-[10px] font-medium ${
-										safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21) > 6.0
-											? "text-amber-600 dark:text-amber-400"
-											: "text-emerald-600 dark:text-emerald-400"
-									}`}>
-										{briefToDisplay.macroIndicators?.indiaCpiInflation?.status ||
-											(safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21) > 6.0
-												? "Above RBI 6% Band"
-												: "Within 4±2% Band")}
-										{briefToDisplay.macroIndicators?.indiaCpiInflation?.period ? ` (${briefToDisplay.macroIndicators.indiaCpiInflation.period})` : ""}
-									</span>
-								</div>
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<TrendingUp className="h-3 w-3 text-blue-500" />
-										10Y Real Yield
-									</span>
-									<span className={`text-sm font-bold ${
-										(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 6.79) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21)) >= 0
-											? "text-emerald-600 dark:text-emerald-400"
-											: "text-rose-600 dark:text-rose-400"
-									}`}>
-										{((safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 7.35) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.09)) >= 0 ? "+" : "") +
-											(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 7.35) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.09)).toFixed(2)}%
-									</span>
-									<span className="text-[10px] text-muted-foreground">Spread Over CPI (MoSPI)</span>
-								</div>
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<ShieldCheck className="h-3 w-3 text-indigo-500" />
-										RBI Repo Rate
-									</span>
-									<span className="text-sm font-bold text-foreground">
-										{briefToDisplay.macroIndicators?.rbiRepoRate?.value ?? 6.00}%
-									</span>
-									<span className="text-[10px] text-blue-600 dark:text-blue-400">
-										{briefToDisplay.macroIndicators?.rbiRepoRate?.period ?? "Calibrated Tightening"}
-									</span>
-								</div>
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<Coins className="h-3 w-3 text-amber-500" />
-										10Y Benchmark G-Sec
-										<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-400 text-emerald-700 dark:text-emerald-300">LIVE</Badge>
-									</span>
-									<span className="text-sm font-bold text-foreground font-mono">
-										{safeNum(briefToDisplay.fbil?.gsec10YBenchmark ?? briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 7.35)}%
-									</span>
-									<span className="text-[10px] text-muted-foreground truncate" title={briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.securityName ?? "7.10% GS 2034"}>
-										{briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.securityName ?? "7.10% GS 2034"}
-									</span>
-								</div>
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<Layers className="h-3 w-3 text-teal-500" />
-										TREPS Funding WAR
-										<Badge variant="outline" className="text-[8px] px-1 py-0 border-teal-400 text-teal-700 dark:text-teal-300">LIVE</Badge>
-									</span>
-									<span className="text-sm font-bold text-foreground font-mono">
-										{safeNum(briefToDisplay.fbil?.trepsOvernightWAR ?? briefToDisplay.ccilFixedIncome?.treps?.weightedAverageRate, 6.42)}%
-									</span>
-									<span className="text-[10px] text-emerald-600 dark:text-emerald-400">Balanced Liquidity</span>
-								</div>
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<Flame className="h-3 w-3 text-rose-500" />
-										Brent Crude (CFD)
-										<Badge variant="outline" className="text-[8px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
-									</span>
-									<span className="text-sm font-bold text-amber-600 dark:text-amber-400 font-mono">
-										${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50).toFixed(2)}/bbl
-									</span>
-									<span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-										{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50) > 85 ? "Import Headwind (> $85)" : "Comfort Band (<$80)"}
-									</span>
-								</div>
-								<div className="flex flex-col">
-									<span className="text-muted-foreground font-medium flex items-center gap-1">
-										<Globe className="h-3 w-3 text-indigo-500" />
-										INR / USD (CCIL SPOT)
-										<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">CCIL SPOT</Badge>
-									</span>
-									<span className="text-sm font-bold text-foreground font-mono">
-										${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd, 0.010832).toFixed(6)}
-										<span className="text-xs text-muted-foreground font-normal ml-1">
-											(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 92.3200).toFixed(4)}/$)
-										</span>
-									</span>
-									<span className="text-[10px] text-emerald-600 dark:text-emerald-400">CCIL FX-CLEAR · T+2 Spot</span>
-								</div>
-							</div>
+							{(() => {
+								const cpiVal = optNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value);
+								const gsec10YVal = optNum(briefToDisplay.fbil?.gsec10YBenchmark ?? briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent);
+								const realYieldVal = gsec10YVal !== null && cpiVal !== null ? Number((gsec10YVal - cpiVal).toFixed(2)) : optNum(briefToDisplay.ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y);
+								const repoVal = optNum(briefToDisplay.macroIndicators?.rbiRepoRate?.value);
+								const trepsVal = optNum(briefToDisplay.fbil?.trepsOvernightWAR ?? briefToDisplay.ccilFixedIncome?.treps?.weightedAverageRate);
+								const brentCfdVal = optNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd);
+								const usdInrVal = optNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr);
+								const inrUsdVal = optNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd) ?? (usdInrVal && usdInrVal > 0 ? Number((1 / usdInrVal).toFixed(6)) : null);
+
+								return (
+									<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 p-3.5 bg-muted/40 dark:bg-muted/20 border rounded-xl text-xs">
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<Activity className={`h-3 w-3 ${cpiVal !== null && cpiVal > 6.0 ? "text-amber-500" : "text-emerald-500"}`} />
+												India CPI Inflation
+											</span>
+											<span className="text-sm font-bold text-foreground">
+												{cpiVal !== null ? `${cpiVal.toFixed(2)}%` : "—"}{" "}
+												{cpiVal !== null && <span className="text-[10px] font-normal text-muted-foreground">YoY</span>}
+											</span>
+											<span className={`text-[10px] font-medium ${
+												cpiVal !== null && cpiVal > 6.0
+													? "text-amber-600 dark:text-amber-400"
+													: "text-emerald-600 dark:text-emerald-400"
+											}`}>
+												{briefToDisplay.macroIndicators?.indiaCpiInflation?.status ||
+													(cpiVal === null ? "Awaiting MoSPI Feed" : cpiVal > 6.0 ? "Above RBI 6% Band" : "Within 4±2% Band")}
+												{briefToDisplay.macroIndicators?.indiaCpiInflation?.period ? ` (${briefToDisplay.macroIndicators.indiaCpiInflation.period})` : ""}
+											</span>
+										</div>
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<TrendingUp className="h-3 w-3 text-blue-500" />
+												10Y Real Yield
+											</span>
+											<span className={`text-sm font-bold ${
+												realYieldVal !== null && realYieldVal < 0
+													? "text-rose-600 dark:text-rose-400"
+													: "text-emerald-600 dark:text-emerald-400"
+											}`}>
+												{realYieldVal !== null ? `${realYieldVal >= 0 ? "+" : ""}${realYieldVal.toFixed(2)}%` : "—"}
+											</span>
+											<span className="text-[10px] text-muted-foreground">Spread Over CPI (MoSPI)</span>
+										</div>
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<ShieldCheck className="h-3 w-3 text-indigo-500" />
+												RBI Repo Rate
+											</span>
+											<span className="text-sm font-bold text-foreground">
+												{repoVal !== null ? `${repoVal.toFixed(2)}%` : "—"}
+											</span>
+											<span className="text-[10px] text-blue-600 dark:text-blue-400">
+												{briefToDisplay.macroIndicators?.rbiRepoRate?.period ?? "RBI Policy Rate"}
+											</span>
+										</div>
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<Coins className="h-3 w-3 text-amber-500" />
+												10Y Benchmark G-Sec
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-400 text-emerald-700 dark:text-emerald-300">LIVE</Badge>
+											</span>
+											<span className="text-sm font-bold text-foreground font-mono">
+												{gsec10YVal !== null ? `${gsec10YVal.toFixed(2)}%` : "—"}
+											</span>
+											<span className="text-[10px] text-muted-foreground truncate" title={briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.securityName ?? "10Y Benchmark G-Sec"}>
+												{briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.securityName ?? "10Y Benchmark G-Sec"}
+											</span>
+										</div>
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<Layers className="h-3 w-3 text-teal-500" />
+												TREPS Funding WAR
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-teal-400 text-teal-700 dark:text-teal-300">LIVE</Badge>
+											</span>
+											<span className="text-sm font-bold text-foreground font-mono">
+												{trepsVal !== null ? `${trepsVal.toFixed(2)}%` : "—"}
+											</span>
+											<span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+												{briefToDisplay.ccilFixedIncome?.liquidityStatus || "CCIL Clearing"}
+											</span>
+										</div>
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<Flame className="h-3 w-3 text-rose-500" />
+												Brent Crude (CFD)
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
+											</span>
+											<span className="text-sm font-bold text-amber-600 dark:text-amber-400 font-mono">
+												{brentCfdVal !== null ? `$${brentCfdVal.toFixed(2)}/bbl` : "—"}
+											</span>
+											<span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+												{brentCfdVal === null ? "Awaiting Feed" : brentCfdVal > 85 ? "Import Headwind (> $85)" : brentCfdVal > 80 ? "Elevated (> $80)" : "Comfort Band (<$80)"}
+											</span>
+										</div>
+										<div className="flex flex-col">
+											<span className="text-muted-foreground font-medium flex items-center gap-1">
+												<Globe className="h-3 w-3 text-indigo-500" />
+												INR / USD (CCIL SPOT)
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">CCIL SPOT</Badge>
+											</span>
+											<span className="text-sm font-bold text-foreground font-mono">
+												{inrUsdVal !== null ? `$${inrUsdVal.toFixed(6)}` : "—"}
+												{usdInrVal !== null && (
+													<span className="text-xs text-muted-foreground font-normal ml-1">
+														(₹{usdInrVal.toFixed(4)}/$)
+													</span>
+												)}
+											</span>
+											<span className="text-[10px] text-emerald-600 dark:text-emerald-400">CCIL FX-CLEAR · T+2 Spot</span>
+										</div>
+									</div>
+								);
+							})()}
 
 							{/* Golden Pricing Engine: Key Commodities (Global CFD & Domestic MCX LTP) */}
 							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl text-xs">
@@ -2449,11 +1778,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, 82.50).toFixed(2)}/bbl
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd, (n) => `$${n.toFixed(2)}/bbl`)}
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.mcxPrice, 7250).toLocaleString("en-IN")}/bbl
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.mcxPrice, (n) => `₹${n.toLocaleString("en-IN")}/bbl`)}
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2469,11 +1798,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.cmxPrice, 3.25).toFixed(2)}/mmBtu
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.cmxPrice, (n) => `$${n.toFixed(2)}/mmBtu`)}
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.mcxPrice, 320.00).toFixed(2)}/mmBtu
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "NATURAL_GAS")?.mcxPrice, (n) => `₹${n.toFixed(2)}/mmBtu`)}
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2489,11 +1818,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.cmxPrice, 2865.50).toLocaleString("en-US", { minimumFractionDigits: 2 })}/oz
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.cmxPrice, (n) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2 })}/oz`)}
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.mcxPrice, 124870).toLocaleString("en-IN")}/10g
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "GOLD")?.mcxPrice, (n) => `₹${n.toLocaleString("en-IN")}/10g`)}
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2509,11 +1838,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 									<div className="flex flex-col items-end">
 										<span className="font-mono font-bold text-sm text-foreground">
-											${safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.cmxPrice, 38.40).toFixed(2)}/oz
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.cmxPrice, (n) => `$${n.toFixed(2)}/oz`)}
 											<Badge variant="outline" className="ml-1.5 text-[9px] px-1 py-0 border-blue-400 text-blue-700 dark:text-blue-300">CFD</Badge>
 										</span>
 										<span className="font-mono text-xs text-muted-foreground">
-											₹{safeNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.mcxPrice, 152181).toLocaleString("en-IN")}/kg
+											{fmtOpt(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "SILVER")?.mcxPrice, (n) => `₹${n.toLocaleString("en-IN")}/kg`)}
 											<Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">MCX LTP</Badge>
 										</span>
 									</div>
@@ -2547,6 +1876,7 @@ export default function AgentKnowledgeMarketBrief() {
 							</div>
 
 							{/* Global Market Intelligence & Cross-Border Transmission (GMIE v1.0) */}
+							{gmieData ? (
 							<div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-blue-50/70 via-indigo-50/30 to-slate-50/80 dark:from-slate-900/90 dark:via-indigo-950/30 dark:to-slate-900/90 border border-blue-200/80 dark:border-indigo-900/60 shadow-sm space-y-4">
 								<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/60 pb-3">
 									<div className="flex items-center gap-2.5 flex-wrap">
@@ -2559,7 +1889,7 @@ export default function AgentKnowledgeMarketBrief() {
 													Global Market Intelligence & Transmission Desk
 												</h3>
 												<Badge variant="outline" className="text-[10px] font-mono border-blue-400 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold">
-													GMIE v1.0
+													{gmieData.engine_version || "GMIE"}
 												</Badge>
 												<Badge variant="outline" className="text-[10px] border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-1">
 													<ShieldCheck className="h-3 w-3 text-emerald-600" />
@@ -2574,7 +1904,7 @@ export default function AgentKnowledgeMarketBrief() {
 
 									<div className="flex items-center gap-2 self-start sm:self-center">
 										<Badge variant="secondary" className="text-[11px] font-mono text-muted-foreground">
-											Updated: {format(new Date(gmieData.calculation_timestamp || Date.now()), "HH:mm:ss")} IST
+											Updated: {gmieData.calculation_timestamp ? `${format(new Date(gmieData.calculation_timestamp), "HH:mm:ss")} IST` : "—"}
 										</Badge>
 									</div>
 								</div>
@@ -2591,20 +1921,20 @@ export default function AgentKnowledgeMarketBrief() {
 											<Badge
 												variant="outline"
 												className={`text-[10px] font-bold ${
-													gmieData?.macroRegime === "DOMESTIC_DECOUPLING"
+													gmieData.macroRegime === "DOMESTIC_DECOUPLING"
 														? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
-														: gmieData?.macroRegime === "GLOBAL_RISK_ON"
+														: gmieData.macroRegime === "GLOBAL_RISK_ON"
 														? "border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
 														: "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
 												}`}
 											>
-												{(gmieData?.macroRegime || "DOMESTIC_DECOUPLING").replace(/_/g, " ")}
+												{(gmieData.macroRegime || "EVALUATING").replace(/_/g, " ")}
 											</Badge>
 										</div>
 										<div>
 											<div className="flex items-baseline gap-1.5">
 												<span className="text-2xl font-black font-mono text-foreground">
-													{safeNum(gmieData?.indiaDecouplingScore, 2.72) > 0 ? `+${safeNum(gmieData?.indiaDecouplingScore, 2.72).toFixed(2)}σ` : `${safeNum(gmieData?.indiaDecouplingScore, 2.72).toFixed(2)}σ`}
+													{fmtOpt(gmieData.indiaDecouplingScore, (n) => `${n > 0 ? "+" : ""}${n.toFixed(2)}σ`)}
 												</span>
 												<span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
 													Domestic Decoupling
@@ -2617,12 +1947,9 @@ export default function AgentKnowledgeMarketBrief() {
 										<div className="pt-2 border-t border-border/60 flex items-center justify-between text-[10px] text-muted-foreground">
 											<span>Global Vol Ratio</span>
 											<span className="font-mono font-semibold text-foreground">
-												{(safeNum(
-													briefToDisplay.multiExchangeData?.volatilityPulse?.cboeVix && briefToDisplay.multiExchangeData?.volatilityPulse?.indiaVix
-														? briefToDisplay.multiExchangeData.volatilityPulse.cboeVix / briefToDisplay.multiExchangeData.volatilityPulse.indiaVix
-														: 1.18,
-													1.18
-												)).toFixed(2)}x (Cboe/India VIX)
+												{briefToDisplay.multiExchangeData?.volatilityPulse?.cboeVix && briefToDisplay.multiExchangeData?.volatilityPulse?.indiaVix
+													? `${(briefToDisplay.multiExchangeData.volatilityPulse.cboeVix / briefToDisplay.multiExchangeData.volatilityPulse.indiaVix).toFixed(2)}x (Cboe/India VIX)`
+													: "—"}
 											</span>
 										</div>
 									</div>
@@ -2635,13 +1962,13 @@ export default function AgentKnowledgeMarketBrief() {
 												Institutional Flows
 											</span>
 											<Badge variant="outline" className="text-[10px] font-mono border-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold">
-												{(gmieData?.capitalFlows?.institutionalSentiment || "STRONG_ACCUMULATION").replace(/_/g, " ")}
+												{(gmieData.capitalFlows?.institutionalSentiment || "—").replace(/_/g, " ")}
 											</Badge>
 										</div>
 										<div>
 											<div className="flex items-baseline gap-1.5">
 												<span className="text-2xl font-black font-mono text-indigo-600 dark:text-indigo-400">
-													{safeNum(gmieData?.capitalFlows?.diiAbsorptionRatio, 0.61).toFixed(2)}x
+													{fmtOpt(gmieData.capitalFlows?.diiAbsorptionRatio, (n) => `${n.toFixed(2)}x`)}
 												</span>
 												<span className="text-[11px] font-medium text-muted-foreground">
 													DII Cushion Ratio
@@ -2651,10 +1978,10 @@ export default function AgentKnowledgeMarketBrief() {
 												<div className="flex justify-between">
 													<span className="text-muted-foreground">FII Cash Net:</span>
 													{(() => {
-														const fiiVal = safeNum(briefToDisplay.multiExchangeData?.institutionalFlows?.fiiNetCr ?? (briefToDisplay.multiExchangeData?.institutionalFlows as any)?.fiiNetInflowCr ?? gmieData?.capitalFlows?.fiiCashNetCr);
+														const fiiVal = optNum(briefToDisplay.multiExchangeData?.institutionalFlows?.fiiNetCr ?? (briefToDisplay.multiExchangeData?.institutionalFlows as any)?.fiiNetInflowCr ?? gmieData.capitalFlows?.fiiCashNetCr);
 														return (
-															<span className={`font-mono font-semibold ${fiiVal >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
-																{fiiVal >= 0 ? "+" : ""}₹{fiiVal.toLocaleString("en-IN")} Cr
+															<span className={`font-mono font-semibold ${fiiVal !== null && fiiVal >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+																{fiiVal !== null ? `${fiiVal >= 0 ? "+" : ""}₹${fiiVal.toLocaleString("en-IN")} Cr` : "—"}
 															</span>
 														);
 													})()}
@@ -2662,10 +1989,10 @@ export default function AgentKnowledgeMarketBrief() {
 												<div className="flex justify-between">
 													<span className="text-muted-foreground">DII Cash Net:</span>
 													{(() => {
-														const diiVal = safeNum(briefToDisplay.multiExchangeData?.institutionalFlows?.diiNetCr ?? (briefToDisplay.multiExchangeData?.institutionalFlows as any)?.diiNetInflowCr ?? gmieData?.capitalFlows?.diiCashNetCr);
+														const diiVal = optNum(briefToDisplay.multiExchangeData?.institutionalFlows?.diiNetCr ?? (briefToDisplay.multiExchangeData?.institutionalFlows as any)?.diiNetInflowCr ?? gmieData.capitalFlows?.diiCashNetCr);
 														return (
-															<span className={`font-mono font-semibold ${diiVal >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-																{diiVal >= 0 ? "+" : ""}₹{diiVal.toLocaleString("en-IN")} Cr
+															<span className={`font-mono font-semibold ${diiVal !== null && diiVal >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+																{diiVal !== null ? `${diiVal >= 0 ? "+" : ""}₹${diiVal.toLocaleString("en-IN")} Cr` : "—"}
 															</span>
 														);
 													})()}
@@ -2673,8 +2000,8 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 										</div>
 										<div className="pt-2 border-t border-border/60 flex items-center justify-between text-[10px] text-muted-foreground">
-											<span>FPI Futures L/S: <strong className="text-foreground">{safeNum(gmieData?.capitalFlows?.fpiIndexFuturesLongShortRatio, 0.53)}</strong></span>
-											<span>Fed Liq: <strong className="text-foreground">${safeNum(gmieData?.capitalFlows?.fedNetLiquidityUsdBn, 6420)}B</strong></span>
+											<span>FPI Futures L/S: <strong className="text-foreground">{fmtOpt(gmieData.capitalFlows?.fpiIndexFuturesLongShortRatio, (n) => n.toFixed(2))}</strong></span>
+											<span>Fed Liq: <strong className="text-foreground">{fmtOpt(gmieData.capitalFlows?.fedNetLiquidityUsdBn, (n) => `$${n}B`)}</strong></span>
 										</div>
 									</div>
 
@@ -2695,11 +2022,15 @@ export default function AgentKnowledgeMarketBrief() {
 													<ArrowUpRight className="h-3 w-3" /> Accumulating (Overweight)
 												</span>
 												<div className="flex flex-wrap gap-1 mt-1">
-													{(gmieData?.capitalFlows?.fiiFavoredSectors || ["Healthcare & Pharma", "Capital Goods & Defense", "Power"]).map((s) => (
-														<span key={s} className="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 rounded">
-															{s}
-														</span>
-													))}
+													{(gmieData.capitalFlows?.fiiFavoredSectors || []).length > 0 ? (
+														gmieData.capitalFlows.fiiFavoredSectors.map((s) => (
+															<span key={s} className="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 rounded">
+																{s}
+															</span>
+														))
+													) : (
+														<span className="text-[10px] text-muted-foreground">—</span>
+													)}
 												</div>
 											</div>
 											<div>
@@ -2707,16 +2038,20 @@ export default function AgentKnowledgeMarketBrief() {
 													<ArrowDownRight className="h-3 w-3" /> Pruning (Underweight)
 												</span>
 												<div className="flex flex-wrap gap-1 mt-1">
-													{(gmieData?.capitalFlows?.fiiPrunedSectors || ["IT Software", "Oil Marketing", "Private Banks"]).map((s) => (
-														<span key={s} className="px-1.5 py-0.5 text-[10px] font-medium bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 rounded">
-															{s}
-														</span>
-													))}
+													{(gmieData.capitalFlows?.fiiPrunedSectors || []).length > 0 ? (
+														gmieData.capitalFlows.fiiPrunedSectors.map((s) => (
+															<span key={s} className="px-1.5 py-0.5 text-[10px] font-medium bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 rounded">
+																{s}
+															</span>
+														))
+													) : (
+														<span className="text-[10px] text-muted-foreground">—</span>
+													)}
 												</div>
 											</div>
 										</div>
-										<div className="pt-2 border-t border-border/60 text-[10px] text-muted-foreground truncate" title={gmieData?.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver}>
-											Driver: <span className="text-foreground font-medium">{gmieData?.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver || (briefToDisplay.multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ? `AMFI SIP ₹${briefToDisplay.multiExchangeData.institutionalFlows.monthlyMfSipRunRateCr.toLocaleString("en-IN")} Cr/mo` : "Domestic MF SIP Absorption")}</span>
+										<div className="pt-2 border-t border-border/60 text-[10px] text-muted-foreground truncate" title={gmieData.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver}>
+											Driver: <span className="text-foreground font-medium">{gmieData.engineFeeds?.screenerSectorSignalFeed?.topInflowDriver || (briefToDisplay.multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ? `AMFI SIP ₹${briefToDisplay.multiExchangeData.institutionalFlows.monthlyMfSipRunRateCr.toLocaleString("en-IN")} Cr/mo` : "Domestic MF SIP Absorption")}</span>
 										</div>
 									</div>
 
@@ -2730,20 +2065,20 @@ export default function AgentKnowledgeMarketBrief() {
 											<Badge
 												variant="outline"
 												className={`text-[10px] font-bold font-mono ${
-													(gmieData?.overnightTransmission?.overnightBias ?? "GAP_UP") === "GAP_UP"
+													gmieData.overnightTransmission?.overnightBias === "GAP_UP"
 														? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
-														: (gmieData?.overnightTransmission?.overnightBias ?? "GAP_UP") === "GAP_DOWN"
+														: gmieData.overnightTransmission?.overnightBias === "GAP_DOWN"
 														? "border-rose-500 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300"
 														: "border-slate-400 text-foreground"
 												}`}
 											>
-												{(gmieData?.overnightTransmission?.overnightBias || "GAP_UP").replace(/_/g, " ")}
+												{(gmieData.overnightTransmission?.overnightBias || "—").replace(/_/g, " ")}
 											</Badge>
 										</div>
 										<div>
 											<div className="flex items-baseline gap-1.5">
 												<span className="text-2xl font-black font-mono text-foreground">
-													{safeNum(gmieData?.overnightTransmission?.openingProbabilityScore, 82)}%
+													{fmtOpt(gmieData.overnightTransmission?.openingProbabilityScore, (n) => `${n}%`)}
 												</span>
 												<span className="text-[11px] font-medium text-muted-foreground">
 													Opening Confidence
@@ -2753,20 +2088,20 @@ export default function AgentKnowledgeMarketBrief() {
 												<div className="flex justify-between">
 													<span className="text-muted-foreground">GIFT Nifty Spread:</span>
 													<span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-														+{safeNum(gmieData?.overnightTransmission?.giftNiftySpreadBps, 35)} bps
+														{fmtOpt(gmieData.overnightTransmission?.giftNiftySpreadBps, (n) => `${n >= 0 ? "+" : ""}${n} bps`)}
 													</span>
 												</div>
 												<div className="flex justify-between">
 													<span className="text-muted-foreground">Nasdaq Overnight:</span>
-													<span className={`font-mono font-semibold ${safeNum(gmieData?.overnightTransmission?.nasdaqChangePct) >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
-														{safeNum(gmieData?.overnightTransmission?.nasdaqChangePct) >= 0 ? "+" : ""}{safeNum(gmieData?.overnightTransmission?.nasdaqChangePct, 0.85).toFixed(2)}%
+													<span className={`font-mono font-semibold ${(optNum(gmieData.overnightTransmission?.nasdaqChangePct) ?? 0) >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+														{fmtOpt(gmieData.overnightTransmission?.nasdaqChangePct, (n) => `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`)}
 													</span>
 												</div>
 											</div>
 										</div>
 										<div className="pt-2 border-t border-border/60 flex items-center justify-between text-[10px] text-muted-foreground">
-											<span>Brent: <strong className="text-foreground">{safeNum(gmieData?.overnightTransmission?.brentCrudeChangePct) >= 0 ? "+" : ""}{safeNum(gmieData?.overnightTransmission?.brentCrudeChangePct, -0.65).toFixed(2)}%</strong></span>
-											<span>US 10Y: <strong className="text-foreground">{safeNum(gmieData?.overnightTransmission?.us10YChangeBps) >= 0 ? "+" : ""}{safeNum(gmieData?.overnightTransmission?.us10YChangeBps, -2.4)} bps</strong></span>
+											<span>Brent: <strong className="text-foreground">{fmtOpt(gmieData.overnightTransmission?.brentCrudeChangePct, (n) => `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`)}</strong></span>
+											<span>US 10Y: <strong className="text-foreground">{fmtOpt(gmieData.overnightTransmission?.us10YChangeBps, (n) => `${n >= 0 ? "+" : ""}${n} bps`)}</strong></span>
 										</div>
 									</div>
 								</div>
@@ -2788,13 +2123,7 @@ export default function AgentKnowledgeMarketBrief() {
 									</p>
 									<div className="flex flex-wrap items-center gap-1.5 pt-1">
 										<span className="text-[10px] font-semibold text-muted-foreground">Factors Considered:</span>
-										{(gmieData.engineFeeds?.faspAdvisoryFeed?.factorsConsidered || [
-											"FII cash net vs DII absorption ratio",
-											"FPI Index Futures Long/Short ratio",
-											"GIFT Nifty pre-market spread",
-											"Nasdaq & Brent crude rolling correlation",
-											"US Fed Net Liquidity index",
-										]).map((factor) => (
+										{(gmieData.engineFeeds?.faspAdvisoryFeed?.factorsConsidered || []).map((factor) => (
 											<Badge key={factor} variant="secondary" className="text-[9px] px-1.5 py-0 font-normal">
 												{factor}
 											</Badge>
@@ -2802,6 +2131,11 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 								</div>
 							</div>
+							) : (
+								<div className="p-4 rounded-2xl border border-border bg-muted/20 text-xs text-muted-foreground text-center">
+									Syncing live Global Market Intelligence Engine (GMIE) telemetry...
+								</div>
+							)}
 
 							{/* Section 3: Top Movers */}
 							{briefToDisplay.topMovers && briefToDisplay.topMovers.length > 0 && (
@@ -3052,14 +2386,14 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-lg font-bold font-mono text-foreground">
-													${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.inrUsd, 0.010832).toFixed(6)}
+													${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.inrUsd).toFixed(6)}
 												</span>
-												<span className={`text-xs font-mono font-semibold ${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, -0.73) >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-													{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, -0.73) >= 0 ? "+" : ""}{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent, -0.73).toFixed(2)}%
+												<span className={`text-xs font-mono font-semibold ${safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent) >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+													{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent) >= 0 ? "+" : ""}{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.changePercent).toFixed(2)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1 truncate">
-												₹{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 92.3200).toFixed(4)}/$ · T+2 Spot
+												₹{safeNum(briefToDisplay.ccilFixedIncome.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr).toFixed(4)}/$ · T+2 Spot
 											</p>
 										</div>
 
@@ -3068,16 +2402,16 @@ export default function AgentKnowledgeMarketBrief() {
 											<div className="flex items-center justify-between">
 												<span className="text-xs text-muted-foreground font-medium">10Y Benchmark G-Sec</span>
 												<Badge className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800 font-semibold">
-													Real: {((safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 6.79) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21)) >= 0 ? "+" : "") +
-														(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent, 6.79) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value, 6.21)).toFixed(2)}%
+													Real: {((safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value)) >= 0 ? "+" : "") +
+														(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value)).toFixed(2)}%
 												</Badge>
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.yieldPercent, 6.79)}%
+													{safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.yieldPercent)}%
 												</span>
 												<span className="text-xs text-emerald-700 dark:text-emerald-400 font-mono font-semibold">
-													{safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.changeBps, -1.5)} bps
+													{safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.changeBps)} bps
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1 truncate">
@@ -3095,11 +2429,11 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.ccilFixedIncome.treps?.weightedAverageRate, 6.42)}%
+													{safeNum(briefToDisplay.ccilFixedIncome.treps?.weightedAverageRate)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">
-												Vol: ₹{(safeNum(briefToDisplay.ccilFixedIncome.treps?.totalVolumeCr, 485000) / 100000).toFixed(2)} Lakh Cr
+												Vol: ₹{(safeNum(briefToDisplay.ccilFixedIncome.treps?.totalVolumeCr) / 100000).toFixed(2)} Lakh Cr
 											</p>
 										</div>
 
@@ -3113,11 +2447,11 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.ccilFixedIncome.tBills?.[0]?.cutoffYield, 6.54)}%
+													{safeNum(briefToDisplay.ccilFixedIncome.tBills?.[0]?.cutoffYield)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">
-												Overnight MIBOR: {safeNum(briefToDisplay.fbil?.miborOvernight ?? briefToDisplay.ccilFixedIncome.fbilMiborOvernight, 6.50)}%
+												Overnight MIBOR: {safeNum(briefToDisplay.fbil?.miborOvernight ?? briefToDisplay.ccilFixedIncome.fbilMiborOvernight)}%
 											</p>
 										</div>
 
@@ -3131,11 +2465,11 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													+{safeNum(briefToDisplay.ccilFixedIncome.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps, 28)} bps
+													+{safeNum(briefToDisplay.ccilFixedIncome.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps)} bps
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">
-												State Dev Loans (SDL): +{safeNum(briefToDisplay.ccilFixedIncome.sdlSpreadBps, 38)} bps spread
+												State Dev Loans (SDL): +{safeNum(briefToDisplay.ccilFixedIncome.sdlSpreadBps)} bps spread
 											</p>
 										</div>
 									</div>
@@ -3164,7 +2498,7 @@ export default function AgentKnowledgeMarketBrief() {
 																</div>
 																<div className="mt-1 flex items-baseline gap-2">
 																	<span className="text-base font-bold font-mono text-foreground">
-																		₹{safeNum(usdFut.futuresPrice, 92.42).toFixed(4)}
+																		₹{safeNum(usdFut.futuresPrice).toFixed(4)}
 																	</span>
 																	<span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
 																		Basis {usdFut.basis >= 0 ? "+" : ""}
@@ -3172,7 +2506,7 @@ export default function AgentKnowledgeMarketBrief() {
 																	</span>
 																</div>
 																<p className="text-[11px] text-muted-foreground mt-1">
-																	Spot: ₹{safeNum(usdFut.spotRate, 92.32).toFixed(4)} · Exp: {usdFut.expiryDate}
+																	Spot: ₹{safeNum(usdFut.spotRate).toFixed(4)} · Exp: {usdFut.expiryDate}
 																</p>
 															</div>
 														)}
@@ -3192,10 +2526,10 @@ export default function AgentKnowledgeMarketBrief() {
 																</div>
 																<div className="mt-1 flex items-baseline gap-2">
 																	<span className="text-base font-bold font-mono text-foreground">
-																		IV {safeNum(opt.atmIvPct, 4.2).toFixed(2)}%
+																		IV {safeNum(opt.atmIvPct).toFixed(2)}%
 																	</span>
 																	<span className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300">
-																		PCR {safeNum(opt.pcr, 1.0).toFixed(2)}
+																		PCR {safeNum(opt.pcr).toFixed(2)}
 																	</span>
 																</div>
 																<p className="text-[11px] text-muted-foreground mt-1">
@@ -3219,14 +2553,14 @@ export default function AgentKnowledgeMarketBrief() {
 																</div>
 																<div className="mt-1 flex items-baseline gap-2">
 																	<span className="text-base font-bold font-mono text-foreground">
-																		₹{safeNum(ird.tenYearIrfCleanPrice, 99.85).toFixed(2)}
+																		₹{safeNum(ird.tenYearIrfCleanPrice).toFixed(2)}
 																	</span>
 																	<span className="text-[11px] font-mono text-blue-700 dark:text-blue-300">
-																		Implied YTM {safeNum(ird.impliedTenYearYtmPct, 6.57).toFixed(2)}%
+																		Implied YTM {safeNum(ird.impliedTenYearYtmPct).toFixed(2)}%
 																	</span>
 																</div>
 																<p className="text-[11px] text-muted-foreground mt-1">
-																	DV01/Lot: ₹{safeNum(ird.dv01PerLotInr, 100).toFixed(2)} · 91D T-Bill: {safeNum(ird.tbill91DYieldPct, 6.54).toFixed(2)}%
+																	DV01/Lot: ₹{safeNum(ird.dv01PerLotInr).toFixed(2)} · 91D T-Bill: {safeNum(ird.tbill91DYieldPct).toFixed(2)}%
 																</p>
 															</div>
 														)}
@@ -3276,7 +2610,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">10Y Benchmark Treasury</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.usFixedIncome.tenYearTreasury, 4.42)}%
+													{safeNum(briefToDisplay.usFixedIncome.tenYearTreasury)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">Sovereign 10Y Reference</p>
@@ -3286,7 +2620,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">2Y Treasury Yield</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.usFixedIncome.twoYearTreasury, 4.30)}%
+													{safeNum(briefToDisplay.usFixedIncome.twoYearTreasury)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">Short-End Policy Proxy</p>
@@ -3296,7 +2630,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">10Y–2Y Term Spread</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400">
-													+{safeNum(briefToDisplay.usFixedIncome.tenYearMinusTwoYearBps, 12)} bps
+													+{safeNum(briefToDisplay.usFixedIncome.tenYearMinusTwoYearBps)} bps
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">{briefToDisplay.usFixedIncome.yieldCurveSlope}</p>
@@ -3310,7 +2644,7 @@ export default function AgentKnowledgeMarketBrief() {
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">
-												30Y Mortgage Avg: {safeNum(briefToDisplay.usFixedIncome.thirtyYearMortgageAvg, 6.78)}%
+												30Y Mortgage Avg: {safeNum(briefToDisplay.usFixedIncome.thirtyYearMortgageAvg)}%
 											</p>
 										</div>
 									</div>
@@ -3355,11 +2689,11 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">US Dollar Index (DXY)</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.globalMacroDesk.dxyIndex, 104.25)}
+													{safeNum(briefToDisplay.globalMacroDesk.dxyIndex)}
 												</span>
 												<span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">
 													{safeNum(briefToDisplay.globalMacroDesk.dxyChangePercent) >= 0 ? "+" : ""}
-													{safeNum(briefToDisplay.globalMacroDesk.dxyChangePercent, 0.12)}%
+													{safeNum(briefToDisplay.globalMacroDesk.dxyChangePercent)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">Cross-Border FX Anchor</p>
@@ -3369,7 +2703,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">Germany 10Y Bund</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.globalMacroDesk.bund10YYield, 2.35)}%
+													{safeNum(briefToDisplay.globalMacroDesk.bund10YYield)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">Eurozone Sovereign Anchor</p>
@@ -3379,10 +2713,10 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">UK 10Y Gilt / Japan JGB</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.globalMacroDesk.gilt10YYield, 4.25)}%
+													{safeNum(briefToDisplay.globalMacroDesk.gilt10YYield)}%
 												</span>
 												<span className="text-xs text-muted-foreground font-mono">
-													JGB: {safeNum(briefToDisplay.globalMacroDesk.jgb10YYield, 1.15)}%
+													JGB: {safeNum(briefToDisplay.globalMacroDesk.jgb10YYield)}%
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">G7 Sovereign Benchmarks</p>
@@ -3397,10 +2731,10 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-sm font-bold font-mono text-foreground">
-													${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd, 0.010832).toFixed(6)}
+													${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd).toFixed(6)}
 												</span>
 												<span className="text-xs text-muted-foreground font-mono">
-													(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr, 92.3200).toFixed(4)})
+													(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr).toFixed(4)})
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">CCIL FX-CLEAR Clearing</p>
@@ -3410,10 +2744,10 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">EUR/USD & USD/JPY</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-sm font-bold font-mono text-foreground">
-													€{safeNum(briefToDisplay.globalMacroDesk.eurUsd, 1.048)}
+													€{safeNum(briefToDisplay.globalMacroDesk.eurUsd)}
 												</span>
 												<span className="text-xs text-muted-foreground font-mono">
-													¥{safeNum(briefToDisplay.globalMacroDesk.usdJpy, 154.2)}
+													¥{safeNum(briefToDisplay.globalMacroDesk.usdJpy)}
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">Major FX Liquidity Pairs</p>
@@ -3461,7 +2795,7 @@ export default function AgentKnowledgeMarketBrief() {
 												}`}
 											>
 												Crude Inflation: {briefToDisplay.commodityRadar.crudeOilBreakevenStatus.inflationImpact} ($
-												{safeNum(briefToDisplay.commodityRadar.crudeOilBreakevenStatus.brentUsd, 82.50).toFixed(2)}/bbl)
+												{safeNum(briefToDisplay.commodityRadar.crudeOilBreakevenStatus.brentUsd).toFixed(2)}/bbl)
 											</Badge>
 										)}
 									</div>
@@ -3624,7 +2958,7 @@ export default function AgentKnowledgeMarketBrief() {
 													</span>
 													<Badge
 														className={`text-[10px] font-semibold ${
-															safeNum(briefToDisplay.multiExchangeData.bseBreadth.advanceDeclineRatio, 1) >= 1.0
+															safeNum(briefToDisplay.multiExchangeData.bseBreadth.advanceDeclineRatio) >= 1.0
 																? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800"
 																: "bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-200 border border-rose-300 dark:border-rose-800"
 														}`}
@@ -3634,17 +2968,17 @@ export default function AgentKnowledgeMarketBrief() {
 												</div>
 												<div className="mt-1 flex items-baseline gap-2">
 													<span className="text-xl font-bold font-mono text-foreground">
-														{safeNum(briefToDisplay.multiExchangeData.bseBreadth.advances, 2185)}
+														{safeNum(briefToDisplay.multiExchangeData.bseBreadth.advances)}
 													</span>
 													<span className="text-xs text-muted-foreground">Adv /</span>
 													<span className="text-xl font-bold font-mono text-foreground">
-														{safeNum(briefToDisplay.multiExchangeData.bseBreadth.declines, 1740)}
+														{safeNum(briefToDisplay.multiExchangeData.bseBreadth.declines)}
 													</span>
 													<span className="text-xs text-muted-foreground">Dec</span>
 												</div>
 												<div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1 pt-1 border-t border-border">
-													<span>Ratio: {safeNum(briefToDisplay.multiExchangeData.bseBreadth.advanceDeclineRatio, 1.26)}:1</span>
-													<span>M-Cap: ₹{safeNum(briefToDisplay.multiExchangeData.bseBreadth.totalMarketCapLakhCr, 468.5)}L Cr</span>
+													<span>Ratio: {safeNum(briefToDisplay.multiExchangeData.bseBreadth.advanceDeclineRatio)}:1</span>
+													<span>M-Cap: ₹{safeNum(briefToDisplay.multiExchangeData.bseBreadth.totalMarketCapLakhCr)}L Cr</span>
 												</div>
 											</button>
 										)}
@@ -3680,7 +3014,7 @@ export default function AgentKnowledgeMarketBrief() {
 												</div>
 												<div className="mt-1 flex items-baseline gap-2">
 													<span className="text-xl font-bold font-mono text-foreground">
-														{safeNum(briefToDisplay.multiExchangeData.giftNifty.lastPrice, 24823).toLocaleString("en-IN")}
+														{safeNum(briefToDisplay.multiExchangeData.giftNifty.lastPrice).toLocaleString("en-IN")}
 													</span>
 													<span
 														className={`text-xs font-semibold font-mono ${
@@ -3690,12 +3024,12 @@ export default function AgentKnowledgeMarketBrief() {
 														}`}
 													>
 														{safeNum(briefToDisplay.multiExchangeData.giftNifty.netChange) >= 0 ? "+" : ""}
-														{safeNum(briefToDisplay.multiExchangeData.giftNifty.netChange, 42.5)} (
-														{safeNum(briefToDisplay.multiExchangeData.giftNifty.percentChange, 0.17).toFixed(2)}%)
+														{safeNum(briefToDisplay.multiExchangeData.giftNifty.netChange)} (
+														{safeNum(briefToDisplay.multiExchangeData.giftNifty.percentChange).toFixed(2)}%)
 													</span>
 												</div>
 												<div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1 pt-1 border-t border-border">
-													<span>Spread: +{safeNum(briefToDisplay.multiExchangeData.giftNifty.spreadOverNiftyBps, 15)} bps</span>
+													<span>Spread: +{safeNum(briefToDisplay.multiExchangeData.giftNifty.spreadOverNiftyBps)} bps</span>
 													<span className="truncate">{briefToDisplay.multiExchangeData.giftNifty.asOfSession ?? "Morning Session"}</span>
 												</div>
 											</button>
@@ -3764,7 +3098,7 @@ export default function AgentKnowledgeMarketBrief() {
 												<div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1 pt-1 border-t border-border">
 													<span>
 														Monthly SIP: ₹
-														{safeNum(briefToDisplay.multiExchangeData.institutionalFlows.monthlyMfSipRunRateCr ?? (briefToDisplay.multiExchangeData.institutionalFlows as any).monthlySipCr, 26425).toLocaleString("en-IN")} Cr
+														{safeNum(briefToDisplay.multiExchangeData.institutionalFlows.monthlyMfSipRunRateCr ?? (briefToDisplay.multiExchangeData.institutionalFlows as any).monthlySipCr).toLocaleString("en-IN")} Cr
 													</span>
 													<span className="truncate">{briefToDisplay.multiExchangeData.institutionalFlows.liquidityRegime ?? "SIP Moat Active"}</span>
 												</div>
@@ -3795,11 +3129,11 @@ export default function AgentKnowledgeMarketBrief() {
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.multiExchangeData?.volatilityPulse?.indiaVix, 14.2).toFixed(2)}
+													{safeNum(briefToDisplay.multiExchangeData?.volatilityPulse?.indiaVix).toFixed(2)}
 												</span>
 												<span className="text-xs text-muted-foreground">India VIX</span>
 												<span className="text-xs text-muted-foreground ml-auto font-mono">
-													Cboe: {safeNum(briefToDisplay.multiExchangeData?.volatilityPulse?.cboeVix, 15.4).toFixed(2)}
+													Cboe: {safeNum(briefToDisplay.multiExchangeData?.volatilityPulse?.cboeVix).toFixed(2)}
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1 pt-1 border-t border-border truncate">
@@ -3838,7 +3172,7 @@ export default function AgentKnowledgeMarketBrief() {
 														}
 													>
 														{safeNum(briefToDisplay.multiExchangeData.ncdexAgriPulse.staplesIndexChangePct) >= 0 ? "+" : ""}
-														{safeNum(briefToDisplay.multiExchangeData.ncdexAgriPulse.staplesIndexChangePct, -0.45)}%
+														{safeNum(briefToDisplay.multiExchangeData.ncdexAgriPulse.staplesIndexChangePct)}%
 													</strong>{" "}
 													({briefToDisplay.multiExchangeData.ncdexAgriPulse.foodInflationBias ?? "Benign"})
 												</span>
@@ -3918,19 +3252,19 @@ export default function AgentKnowledgeMarketBrief() {
 													<div>
 														<span className="text-muted-foreground">Fwd P/E: </span>
 														<strong className="text-foreground text-sm font-bold">
-															{safeNum(briefToDisplay.amcConsensus.valuationContext.niftyForwardPE, 21.6)}x
+															{safeNum(briefToDisplay.amcConsensus.valuationContext.niftyForwardPE)}x
 														</strong>
 													</div>
 													<div>
 														<span className="text-muted-foreground">10Y Avg: </span>
 														<strong className="text-muted-foreground text-sm">
-															{safeNum(briefToDisplay.amcConsensus.valuationContext.tenYearHistoricalAvgPE, 20.2)}x
+															{safeNum(briefToDisplay.amcConsensus.valuationContext.tenYearHistoricalAvgPE)}x
 														</strong>
 													</div>
 													<div>
 														<span className="text-muted-foreground">P/B: </span>
 														<strong className="text-foreground text-sm font-bold">
-															{safeNum(briefToDisplay.amcConsensus.valuationContext.priceToBook, 3.85)}x
+															{safeNum(briefToDisplay.amcConsensus.valuationContext.priceToBook)}x
 														</strong>
 													</div>
 												</div>
@@ -4183,25 +3517,25 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Advancing Stocks</span>
 										<span className="text-lg font-bold font-mono text-emerald-700 dark:text-emerald-400">
-											{safeNum(activeExplainerModal.data.advances, 2185)}
+											{safeNum(activeExplainerModal.data.advances)}
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Declining Stocks</span>
 										<span className="text-lg font-bold font-mono text-rose-700 dark:text-rose-400">
-											{safeNum(activeExplainerModal.data.declines, 1740)}
+											{safeNum(activeExplainerModal.data.declines)}
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">A/D Ratio</span>
 										<span className="text-lg font-bold font-mono text-foreground">
-											{safeNum(activeExplainerModal.data.advanceDeclineRatio, 1.26)}:1
+											{safeNum(activeExplainerModal.data.advanceDeclineRatio)}:1
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">BSE Market Cap</span>
 										<span className="text-lg font-bold font-mono text-foreground">
-											₹{safeNum(activeExplainerModal.data.totalMarketCapLakhCr, 468.5)}L Cr
+											₹{safeNum(activeExplainerModal.data.totalMarketCapLakhCr)}L Cr
 										</span>
 									</div>
 								</div>
@@ -4210,13 +3544,13 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2.5 rounded-lg bg-background border border-border">
 										<span className="text-[10px] text-muted-foreground block">Upper / Lower Circuits</span>
 										<span className="font-mono font-semibold text-foreground">
-											{safeNum(activeExplainerModal.data.upperCircuits, 342)} / {safeNum(activeExplainerModal.data.lowerCircuits, 188)}
+											{safeNum(activeExplainerModal.data.upperCircuits)} / {safeNum(activeExplainerModal.data.lowerCircuits)}
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-background border border-border">
 										<span className="text-[10px] text-muted-foreground block">% Stocks Above 50 DMA</span>
 										<span className="font-mono font-semibold text-foreground">
-											{safeNum(activeExplainerModal.data.pctAbove50Dma, 64.2)}%
+											{safeNum(activeExplainerModal.data.pctAbove50Dma)}%
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-background border border-border">
@@ -4233,7 +3567,7 @@ export default function AgentKnowledgeMarketBrief() {
 										Breadth Mechanics & Calculation Formula
 									</h4>
 									<div className="font-mono bg-card/80 p-2 rounded border border-border text-[11px] text-foreground">
-										Advance/Decline Ratio = Total Advances / Total Declines = {safeNum(activeExplainerModal.data.advances, 2185)} / {safeNum(activeExplainerModal.data.declines, 1740)} = {safeNum(activeExplainerModal.data.advanceDeclineRatio, 1.26)}:1
+										Advance/Decline Ratio = Total Advances / Total Declines = {safeNum(activeExplainerModal.data.advances)} / {safeNum(activeExplainerModal.data.declines)} = {safeNum(activeExplainerModal.data.advanceDeclineRatio)}:1
 									</div>
 									<p className="text-muted-foreground leading-relaxed">
 										BSE Market Breadth measures the underlying health and internal participation of the Indian equity market. While headline indices like Nifty 50 and Sensex can be artificially driven by 4–5 heavyweight stocks (Reliance, HDFC Bank, ICICI Bank, TCS, Infosys), BSE breadth reflects all ~4,000 actively traded scrips across large, mid, small, and micro caps.
@@ -4247,13 +3581,13 @@ export default function AgentKnowledgeMarketBrief() {
 									</h4>
 									<ul className="list-disc list-inside space-y-1 text-muted-foreground">
 										<li>
-											<strong>Market Breadth Participation:</strong> An A/D ratio of {safeNum(activeExplainerModal.data.advanceDeclineRatio, 1.26)}:1 indicates {safeNum(activeExplainerModal.data.advanceDeclineRatio, 1.26) >= 1.0 ? "broad-based accumulation rather than narrow defensive concentration." : "selective market breadth with capital rotating into defensive clusters."}
+											<strong>Market Breadth Participation:</strong> An A/D ratio of {safeNum(activeExplainerModal.data.advanceDeclineRatio)}:1 indicates {safeNum(activeExplainerModal.data.advanceDeclineRatio) >= 1.0 ? "broad-based accumulation rather than narrow defensive concentration." : "selective market breadth with capital rotating into defensive clusters."}
 										</li>
 										<li>
 											<strong>Systematic Deployment:</strong> Reassure clients that broader equity market internals support continuing systematic investment plans (SIP) and Systematic Transfer Plans (STP) without near-term concentration risk.
 										</li>
 										<li>
-											<strong>Circuit Ratio Confirmation:</strong> Upper circuits ({safeNum(activeExplainerModal.data.upperCircuits, 342)}) {safeNum(activeExplainerModal.data.upperCircuits, 342) >= safeNum(activeExplainerModal.data.lowerCircuits, 188) ? "outnumbering" : "lagging"} lower circuits ({safeNum(activeExplainerModal.data.lowerCircuits, 188)}) signals {safeNum(activeExplainerModal.data.upperCircuits, 342) >= safeNum(activeExplainerModal.data.lowerCircuits, 188) ? "resilient retail and domestic institutional sentiment." : "active profit taking and cautious risk management in momentum scrips."}
+											<strong>Circuit Ratio Confirmation:</strong> Upper circuits ({safeNum(activeExplainerModal.data.upperCircuits)}) {safeNum(activeExplainerModal.data.upperCircuits) >= safeNum(activeExplainerModal.data.lowerCircuits) ? "outnumbering" : "lagging"} lower circuits ({safeNum(activeExplainerModal.data.lowerCircuits)}) signals {safeNum(activeExplainerModal.data.upperCircuits) >= safeNum(activeExplainerModal.data.lowerCircuits) ? "resilient retail and domestic institutional sentiment." : "active profit taking and cautious risk management in momentum scrips."}
 										</li>
 									</ul>
 								</div>
@@ -4267,19 +3601,19 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">GIFT Nifty Price</span>
 										<span className="text-lg font-bold font-mono text-foreground">
-											₹{safeNum(activeExplainerModal.data.lastPrice, 24890).toLocaleString("en-IN")}
+											₹{safeNum(activeExplainerModal.data.lastPrice).toLocaleString("en-IN")}
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Net Change</span>
 										<span className="text-lg font-bold font-mono text-emerald-700 dark:text-emerald-400">
-											{safeNum(activeExplainerModal.data.netChange, 65) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.netChange, 65)} ({safeNum(activeExplainerModal.data.percentChange, 0.26).toFixed(2)}%)
+											{safeNum(activeExplainerModal.data.netChange) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.netChange)} ({safeNum(activeExplainerModal.data.percentChange).toFixed(2)}%)
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Spread Over Nifty 50</span>
 										<span className="text-lg font-bold font-mono text-foreground">
-											{safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.spreadOverNiftyBps, 18)} bps
+											{safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.spreadOverNiftyBps)} bps
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
@@ -4309,7 +3643,7 @@ export default function AgentKnowledgeMarketBrief() {
 										</div>
 									</div>
 									<div className="font-mono bg-card/80 p-2 rounded border border-border text-[11px] text-foreground">
-										Basis Spread (bps) = ((GIFT Nifty Futures - Domestic Nifty 50 Spot) / Domestic Nifty 50 Spot) × 10,000 = {safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.spreadOverNiftyBps, 18)} bps
+										Basis Spread (bps) = ((GIFT Nifty Futures - Domestic Nifty 50 Spot) / Domestic Nifty 50 Spot) × 10,000 = {safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.spreadOverNiftyBps)} bps
 									</div>
 								</div>
 
@@ -4320,7 +3654,7 @@ export default function AgentKnowledgeMarketBrief() {
 									</h4>
 									<ul className="list-disc list-inside space-y-1 text-muted-foreground">
 										<li>
-											<strong>Pre-Market Calibration:</strong> A basis spread of {safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.spreadOverNiftyBps, 18)} bps indicates {safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "foreign institutional overnight optimism, preparing clients for positive opens." : "cautious overnight positioning, preparing clients for flat or defensive opens."}
+											<strong>Pre-Market Calibration:</strong> A basis spread of {safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.spreadOverNiftyBps)} bps indicates {safeNum(activeExplainerModal.data.spreadOverNiftyBps) >= 0 ? "foreign institutional overnight optimism, preparing clients for positive opens." : "cautious overnight positioning, preparing clients for flat or defensive opens."}
 										</li>
 										<li>
 											<strong>Trade Execution Discipline:</strong> In gap-up environments exceeding +50 bps, advise clients against placing aggressive market orders at 09:15 IST; instead allow initial 15-minute opening volatility to settle.
@@ -4370,13 +3704,13 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2 rounded bg-background border border-border">
 										<span className="text-[10px] text-muted-foreground block">Monthly MF SIP Moat</span>
 										<span className="font-mono font-semibold text-blue-700 dark:text-blue-400 text-xs">
-											₹{safeNum(activeExplainerModal.data.monthlyMfSipRunRateCr ?? activeExplainerModal.data.monthlySipCr, 26425).toLocaleString("en-IN")} Cr / mo
+											₹{safeNum(activeExplainerModal.data.monthlyMfSipRunRateCr ?? activeExplainerModal.data.monthlySipCr).toLocaleString("en-IN")} Cr / mo
 										</span>
 									</div>
 									<div className="p-2 rounded bg-background border border-border">
 										<span className="text-[10px] text-muted-foreground block">DII Absorption Ratio</span>
 										<span className="font-mono font-semibold text-foreground text-xs">
-											{safeNum(activeExplainerModal.data.absorptionRatio, 1.0)}x
+											{safeNum(activeExplainerModal.data.absorptionRatio)}x
 										</span>
 									</div>
 								</div>
@@ -4387,10 +3721,10 @@ export default function AgentKnowledgeMarketBrief() {
 										The Domestic SIP Moat Structure & Absorption Thesis
 									</h4>
 									<div className="font-mono bg-card/80 p-2 rounded border border-border text-[11px] text-foreground">
-										Absorption Ratio = |DII Net Buying| / |FII Net Selling| = ₹{Math.abs(safeNum(activeExplainerModal.data.diiNetInflowCr ?? activeExplainerModal.data.diiNetCr)).toLocaleString("en-IN")} Cr / ₹{Math.max(1, Math.abs(safeNum(activeExplainerModal.data.fiiNetInflowCr ?? activeExplainerModal.data.fiiNetCr))).toLocaleString("en-IN")} Cr = {safeNum(activeExplainerModal.data.absorptionRatio, 1.0)}x
+										Absorption Ratio = |DII Net Buying| / |FII Net Selling| = ₹{Math.abs(safeNum(activeExplainerModal.data.diiNetInflowCr ?? activeExplainerModal.data.diiNetCr)).toLocaleString("en-IN")} Cr / ₹{Math.max(1, Math.abs(safeNum(activeExplainerModal.data.fiiNetInflowCr ?? activeExplainerModal.data.fiiNetCr))).toLocaleString("en-IN")} Cr = {safeNum(activeExplainerModal.data.absorptionRatio)}x
 									</div>
 									<p className="text-muted-foreground leading-relaxed">
-										Over the last decade, India's mutual fund industry has undergone a monumental structural shift. With monthly SIP inflows surpassing ₹{safeNum(activeExplainerModal.data.monthlyMfSipRunRateCr ?? activeExplainerModal.data.monthlySipCr, 26425).toLocaleString("en-IN")}+ Crore, domestic capital acts as an insurmountable counter-cyclical liquidity cushion. While foreign portfolio investors (FPIs) rebalance due to US dollar strength or US Treasury yield spikes, domestic institutional buying absorbs foreign sales without triggering systemic market contagion.
+										Over the last decade, India's mutual fund industry has undergone a monumental structural shift. With monthly SIP inflows surpassing ₹{safeNum(activeExplainerModal.data.monthlyMfSipRunRateCr ?? activeExplainerModal.data.monthlySipCr).toLocaleString("en-IN")}+ Crore, domestic capital acts as an insurmountable counter-cyclical liquidity cushion. While foreign portfolio investors (FPIs) rebalance due to US dollar strength or US Treasury yield spikes, domestic institutional buying absorbs foreign sales without triggering systemic market contagion.
 									</p>
 								</div>
 
@@ -4401,7 +3735,7 @@ export default function AgentKnowledgeMarketBrief() {
 									</h4>
 									<ul className="list-disc list-inside space-y-1 text-muted-foreground">
 										<li>
-											<strong>Countering Media FPI Panic:</strong> When clients read alarming headlines about "Foreign investors pulling out billions", show them this data: Domestic DIIs registered net {safeNum(activeExplainerModal.data.diiNetInflowCr ?? activeExplainerModal.data.diiNetCr) >= 0 ? "inflows of ₹" : "outflows of ₹"}{Math.abs(safeNum(activeExplainerModal.data.diiNetInflowCr ?? activeExplainerModal.data.diiNetCr)).toLocaleString("en-IN")} Cr, providing a {safeNum(activeExplainerModal.data.absorptionRatio, 1.0)}x absorption buffer against foreign institutional outflows.
+											<strong>Countering Media FPI Panic:</strong> When clients read alarming headlines about "Foreign investors pulling out billions", show them this data: Domestic DIIs registered net {safeNum(activeExplainerModal.data.diiNetInflowCr ?? activeExplainerModal.data.diiNetCr) >= 0 ? "inflows of ₹" : "outflows of ₹"}{Math.abs(safeNum(activeExplainerModal.data.diiNetInflowCr ?? activeExplainerModal.data.diiNetCr)).toLocaleString("en-IN")} Cr, providing a {safeNum(activeExplainerModal.data.absorptionRatio)}x absorption buffer against foreign institutional outflows.
 										</li>
 										<li>
 											<strong>Rupee Wealth Compounding:</strong> Indian household financialization ensures retail capital continues to drive long-term equity capital formation.
@@ -4418,13 +3752,13 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">India VIX</span>
 										<span className="text-lg font-bold font-mono text-purple-700 dark:text-purple-300">
-											{safeNum(activeExplainerModal.data.indiaVix, 14.2).toFixed(2)}
+											{safeNum(activeExplainerModal.data.indiaVix).toFixed(2)}
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Cboe VIX (US S&P 500)</span>
 										<span className="text-lg font-bold font-mono text-foreground">
-											{safeNum(activeExplainerModal.data.cboeVix, 15.4).toFixed(2)}
+											{safeNum(activeExplainerModal.data.cboeVix).toFixed(2)}
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
@@ -4436,7 +3770,7 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Implied Daily Swing</span>
 										<span className="text-lg font-bold font-mono text-foreground">
-											±{(safeNum(activeExplainerModal.data.indiaVix, 14.2) / 15.87).toFixed(2)}%
+											±{(safeNum(activeExplainerModal.data.indiaVix) / 15.87).toFixed(2)}%
 										</span>
 									</div>
 								</div>
@@ -4447,7 +3781,7 @@ export default function AgentKnowledgeMarketBrief() {
 										Volatility Mechanics & Cross-Market Comparison
 									</h4>
 									<div className="font-mono bg-card/80 p-2 rounded border border-border text-[11px] text-foreground">
-										Daily Implied Nifty Move = India VIX / √252 trading days = {safeNum(activeExplainerModal.data.indiaVix, 14.2).toFixed(2)} / 15.87 ≈ ±{(safeNum(activeExplainerModal.data.indiaVix, 14.2) / 15.87).toFixed(2)}%
+										Daily Implied Nifty Move = India VIX / √252 trading days = {safeNum(activeExplainerModal.data.indiaVix).toFixed(2)} / 15.87 ≈ ±{(safeNum(activeExplainerModal.data.indiaVix) / 15.87).toFixed(2)}%
 									</div>
 									<p className="text-muted-foreground leading-relaxed">
 										India VIX measures the market's expectation of 30-day annualized volatility, calculated from the best bid/ask quotes of out-of-the-money (OTM) Nifty options on the National Stock Exchange (NSE). When India VIX is below 15.0, option risk premiums are compressed, reflecting an orderly, benign environment with minimal tail-risk fears.
@@ -4484,7 +3818,7 @@ export default function AgentKnowledgeMarketBrief() {
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">
 										<span className="text-[10px] text-muted-foreground block">Agri Staples Index Change</span>
 										<span className={`text-lg font-bold font-mono ${safeNum(activeExplainerModal.data.staplesIndexChangePct) >= 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}`}>
-											{safeNum(activeExplainerModal.data.staplesIndexChangePct) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.staplesIndexChangePct, 0.22)}%
+											{safeNum(activeExplainerModal.data.staplesIndexChangePct) >= 0 ? "+" : ""}{safeNum(activeExplainerModal.data.staplesIndexChangePct)}%
 										</span>
 									</div>
 									<div className="p-2.5 rounded-lg bg-muted/40 border border-border">

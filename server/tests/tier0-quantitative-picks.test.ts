@@ -32,7 +32,9 @@ describe("Tier-0 Institutional Quantitative Picks Architecture", () => {
 			expect(result.categoryWeightMultipliers.listed_stocks).toBeGreaterThan(1.2);
 			expect(result.categoryWeightMultipliers.etfs).toBeGreaterThan(1.2);
 			expect(result.overweightSegments).toContain("listed_stocks");
-			expect(result.engine_version).toBe("1.0.0-tier0");
+			expect(result.engine_version).toBe("2.0.0-institutional-ssot");
+			expect(result.formula_applied).toBeDefined();
+			expect(result.fasp_ai_disclaimer).toContain("FASP-AI");
 		});
 
 		it("accurately detects STAGFLATION regime under elevated energy prices, high CPI, and FII outflows", () => {

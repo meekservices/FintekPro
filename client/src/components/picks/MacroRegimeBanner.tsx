@@ -208,7 +208,7 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 							<Globe className="h-3 w-3" /> 10Y G-Sec Yield
 						</span>
 						<span className="text-xs font-mono font-bold text-foreground mt-0.5">
-							{macroData?.gsec10YYield ? `${macroData.gsec10YYield.toFixed(2)}%` : "6.82%"}
+							{typeof macroData?.gsec10YYield === "number" ? `${macroData.gsec10YYield.toFixed(2)}%` : "—"}
 						</span>
 					</div>
 
@@ -218,11 +218,13 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 						</span>
 						<div className="flex items-center gap-1 mt-0.5">
 							<span className="text-xs font-mono font-bold text-foreground">
-								${macroData?.brentCrudeUsd ? macroData.brentCrudeUsd.toFixed(1) : "74.2"}
+								{typeof macroData?.brentCrudeUsd === "number" ? `$${macroData.brentCrudeUsd.toFixed(2)}` : "—"}
 							</span>
-							<Badge variant="outline" className="text-[9px] px-1 py-0 uppercase">
-								{macroData?.crudeRegime || "Comfort"}
-							</Badge>
+							{macroData?.crudeRegime && (
+								<Badge variant="outline" className="text-[9px] px-1 py-0 uppercase">
+									{macroData.crudeRegime}
+								</Badge>
+							)}
 						</div>
 					</div>
 
@@ -231,7 +233,7 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 							USD / INR Spot
 						</span>
 						<span className="text-xs font-mono font-bold text-foreground mt-0.5">
-							₹{macroData?.usdInr ? macroData.usdInr.toFixed(2) : "84.15"}
+							{typeof macroData?.usdInr === "number" ? `₹${macroData.usdInr.toFixed(2)}` : "—"}
 						</span>
 					</div>
 
@@ -319,17 +321,20 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 							<div className="p-2.5 rounded-md border bg-card">
 								<span className="text-muted-foreground block text-[10px] uppercase">Yield Curve Slope</span>
 								<span className="font-semibold font-mono text-sm capitalize">
-									{macroData?.yieldCurveSlope || "Normal"} ({macroData?.tenMinusTwoBps ?? 18} bps)
+									{macroData?.yieldCurveSlope || "—"}
+									{typeof macroData?.tenMinusTwoBps === "number" ? ` (${macroData.tenMinusTwoBps >= 0 ? "+" : ""}${macroData.tenMinusTwoBps} bps)` : ""}
 								</span>
 							</div>
 
 							<div className="p-2.5 rounded-md border bg-card">
 								<span className="text-muted-foreground block text-[10px] uppercase">Dollar Index (DXY)</span>
 								<span className="font-semibold font-mono text-sm">
-									{macroData?.dxyIndex ? macroData.dxyIndex.toFixed(1) : "102.4"}{" "}
-									<span className="text-xs text-muted-foreground capitalize">
-										({macroData?.dxyBand || "neutral"})
-									</span>
+									{typeof macroData?.dxyIndex === "number" ? macroData.dxyIndex.toFixed(2) : "—"}{" "}
+									{macroData?.dxyBand && (
+										<span className="text-xs text-muted-foreground capitalize">
+											({macroData.dxyBand})
+										</span>
+									)}
 								</span>
 							</div>
 						</div>

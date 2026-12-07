@@ -439,7 +439,12 @@ export class PickOfTheDayService {
 		// ── Engine Telemetry Bus + Central Macro Context Bus (CMCB v1.0) ──
 		// Unifies AIRegimeDetectionEngine telemetry with CMCB top-down macro tripwires.
 		const sharedRegime = telemetryBus.getLatestRegime();
-		const centralMacro = centralMacroContextBus.getSynchronousSnapshot();
+		const centralMacro = await Promise.race([
+			centralMacroContextBus.getLiveContext(false),
+			new Promise<ReturnType<typeof centralMacroContextBus.getSynchronousSnapshot>>((resolve) =>
+				setTimeout(() => resolve(centralMacroContextBus.getSynchronousSnapshot()), 3000),
+			),
+		]);
 		const hasCriticalNegativeTripwire = centralMacro.tripwires.some(
 			(t) => t.status === "BREACH_CRITICAL" && t.impactOnIndia === "HEADWIND",
 		);
@@ -463,11 +468,11 @@ export class PickOfTheDayService {
 		let macroRegimeData: any = null;
 		try {
 			const { macroRegimeClassifier } = await import("./picks/macro-regime-classifier");
-			macroRegimeData = macroRegimeClassifier.classify({
-				indiaVix: liveVixValue > 0 ? liveVixValue : 14.5,
+			macroRegimeData = await macroRegimeClassifier.classifyFromLiveSsot({
+				indiaVix: liveVixValue > 0 ? liveVixValue : undefined,
 			});
 			logger.info(
-				`🌐 [PickOfTheDay] Tier-0 Macro Regime Detected: ${macroRegimeData.regime} (Confidence: ${macroRegimeData.confidenceScore}%) — ${macroRegimeData.rationale}`,
+				`🌐 [PickOfTheDay] Tier-0 Macro Regime Detected: ${macroRegimeData.regime} (Confidence: ${macroRegimeData.confidenceScore}%, Provenance: ${macroRegimeData.provenance_tier}) — ${macroRegimeData.rationale}`,
 			);
 		} catch (regimeErr) {
 			logger.warn(`[PickOfTheDay] Macro regime classification fallback (non-fatal): ${regimeErr}`);
