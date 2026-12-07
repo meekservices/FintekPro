@@ -1895,3 +1895,10 @@ export class DomesticMarketIntelligenceEngine extends EventEmitter {
 }
 
 export const domesticMarketIntelligenceEngine = new DomesticMarketIntelligenceEngine();
+export {
+  sectorOutlookHeatmapService,
+  scoreSectorOutlookHeatmap,
+  SECTOR_HEATMAP_VERSION,
+  type SectorOutlookHeatmapReport,
+  type SectorHeatmapEntry,
+} from "./sector-outlook-heatmap-service";

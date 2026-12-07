@@ -1548,4 +1548,48 @@ export function registerMacroRoutes(app: Express): void {
 			});
 		}
 	});
+
+	/**
+	 * GET /api/macro/sector-heatmap (alias: /api/market-intel/sector-heatmap)
+	 * Returns DMIE 12-Sector Outlook & Heatmap (RRG quadrants, breadth, valuation heat, macro stance).
+	 */
+	const handleSectorHeatmap = async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const forceRefresh = req.query.refresh === "true" || req.query.forceRefresh === "true";
+		try {
+			const { sectorOutlookHeatmapService, SECTOR_HEATMAP_VERSION } = await import(
+				"../services/macro/sector-outlook-heatmap-service"
+			);
+			const envelope = await sectorOutlookHeatmapService.getSectorOutlookHeatmap(forceRefresh);
+			return res.status(200).json({
+				success: true,
+				data: envelope.data,
+				explainability: envelope.explainability,
+				meta: {
+					timestamp: envelope.calculation_timestamp,
+					version: SECTOR_HEATMAP_VERSION,
+					latency_ms: Date.now() - t0,
+					degraded: envelope.meta.degraded,
+				},
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : "Failed to compute sector outlook heatmap";
+			logger.error("[MacroRoutes] Failed to compute sector outlook heatmap", {
+				event: "SECTOR_HEATMAP_ERROR",
+				user_id: "system",
+				latency_ms: Date.now() - t0,
+				status: "error",
+			});
+			return res.status(500).json({
+				success: false,
+				error_code: "SECTOR_HEATMAP_FAILED",
+				message: msg,
+				retryable: true,
+				meta: { timestamp: new Date().toISOString(), version: "1.0.0" },
+			});
+		}
+	};
+
+	app.get("/api/macro/sector-heatmap", handleSectorHeatmap);
+	app.get("/api/market-intel/sector-heatmap", handleSectorHeatmap);
 }
