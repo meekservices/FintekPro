@@ -25,8 +25,9 @@
 import path from "path";
 import fs from "fs";
 import { db } from "../db";
-import { kycVault, kycAuditLogs } from "../../shared/schema";
+import { kycVault, kycAuditLogs, users, userProfiles } from "../../shared/schema";
 import { eq } from "drizzle-orm";
+import { alpacaKycMapper } from "./alpaca/onboarding/alpacaKycMapper";
 import { encryptionService } from "../encryption-service";
 import type { CanonicalKycProfile, BrokerAdapter, FieldProvenance } from "./adapters/broker-adapter.interface";
 import { alpacaAdapter } from "./adapters/alpaca-adapter";
@@ -552,6 +553,75 @@ class KycBrokerOrchestrator {
       return `Expired ${daysAgo} days ago`;
     }
     return `Older than ${windowDays}-day freshness window`;
+  }
+
+  /**
+   * Generates PMLA-compliant masked prefill KYC payload for a target broker
+   * (consolidated from legacy `services/kyc/kyc-orchestrator.ts`).
+   *
+   * @param userId - Canonical FintekPro user ID
+   * @param brokerId - Target broker ("ALPACA" | "IIFL" | "ICICI")
+   * @returns Broker-specific prefill schema with masked PAN/Aadhaar
+   */
+  async getPrefillData(userId: string, brokerId: "ALPACA" | "IIFL" | "ICICI") {
+    const t0 = Date.now();
+    logger.info(`[KycBrokerOrchestrator] Generating prefill data for broker ${brokerId}`, {
+      event: "KYC_BROKER_PREFILL",
+      user_id: userId,
+      latency_ms: 0,
+      status: "started",
+    });
+
+    const user = await db.query.users.findFirst({ where: eq(users.id, userId) });
+    const profile = await db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, userId) });
+
+    if (!user || !profile) {
+      throw new Error("User profile not found for prefill.");
+    }
+
+    const maskPan = (pan?: string | null): string | null =>
+      !pan ? null : pan.length >= 10 ? `${pan.slice(0, 5)}****${pan.slice(-1)}` : "**********";
+    const maskAadhaar = (aadhaar?: string | null): string | null => {
+      if (!aadhaar) return null;
+      const digits = aadhaar.replace(/\D/g, "");
+      return digits.length >= 4 ? `********${digits.slice(-4)}` : "************";
+    };
+
+    let result: unknown;
+    switch (brokerId) {
+      case "ALPACA":
+        result = alpacaKycMapper.mapToAlpacaSchema(user as any, profile as any);
+        break;
+      case "IIFL":
+        result = {
+          client_name: `${profile.firstName} ${profile.lastName}`,
+          pan_masked: maskPan(profile.panNumber),
+          aadhaar_masked: maskAadhaar(profile.aadharNumber),
+          resident_status: "RESIDENT_INDIAN",
+          segment_activation: ["EQUITY", "DERIVATIVES", "CURRENCY"],
+        };
+        break;
+      case "ICICI":
+        result = {
+          name: profile.firstName,
+          middle_name: profile.middleName || "",
+          last_name: profile.lastName,
+          dob: profile.dateOfBirth,
+          pan_masked: maskPan(profile.panNumber),
+          email: user.email,
+        };
+        break;
+      default:
+        throw new Error(`Unsupported broker: ${brokerId}`);
+    }
+
+    logger.info(`[KycBrokerOrchestrator] Prefill generated for broker ${brokerId}`, {
+      event: "KYC_BROKER_PREFILL",
+      user_id: userId,
+      latency_ms: Date.now() - t0,
+      status: "success",
+    });
+    return result;
   }
 
   private async writeAuditLog(params: {
