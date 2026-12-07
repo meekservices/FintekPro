@@ -16,7 +16,7 @@ import { logger } from "../../logger";
 import { getSharedRedis } from "../../utils/redis-client";
 import { pool } from "../../db";
 
-export type JobStatus = "pending" | "processing" | "completed" | "failed";
+export type JobStatus = "pending" | "processing" | "completed" | "failed" | "dead_letter";
 
 export interface Job<TPayload = unknown, TResult = unknown> {
 	id: string;
@@ -24,12 +24,15 @@ export interface Job<TPayload = unknown, TResult = unknown> {
 	payload: TPayload;
 	status: JobStatus;
 	progress: number; // 0 to 100
+	attemptCount?: number;
+	maxAttempts?: number;
 	result?: TResult;
 	error?: string;
 	idempotencyKey?: string;
 	createdAt: string;
 	startedAt?: string;
 	completedAt?: string;
+	deadLetteredAt?: string;
 }
 
 export type JobHandler<TPayload = unknown, TResult = unknown> = (
@@ -65,10 +68,15 @@ async function ensureQueueTable(): Promise<void> {
 	}
 }
 
-class TaskQueueEngine {
+export class TaskQueueEngine {
 	private handlers = new Map<string, JobHandler<any, any>>();
 	private localJobs = new Map<string, Job<any, any>>();
 	private idempotencyMap = new Map<string, string>(); // idempotencyKey -> jobId
+	private retryBaseDelayMs: number;
+
+	constructor(options?: { retryBaseDelayMs?: number }) {
+		this.retryBaseDelayMs = options?.retryBaseDelayMs ?? 500;
+	}
 
 	/**
 	 * Register a task processor for a given task type
@@ -87,7 +95,7 @@ class TaskQueueEngine {
 	async enqueue<TPayload = unknown, TResult = unknown>(
 		taskType: string,
 		payload: TPayload,
-		options?: { idempotencyKey?: string },
+		options?: { idempotencyKey?: string; maxAttempts?: number },
 	): Promise<Job<TPayload, TResult>> {
 		// 1. In-memory Idempotency check
 		if (options?.idempotencyKey) {
@@ -136,6 +144,8 @@ class TaskQueueEngine {
 			payload,
 			status: "pending",
 			progress: 0,
+			attemptCount: 0,
+			maxAttempts: Math.max(1, Math.min(5, options?.maxAttempts ?? 3)),
 			idempotencyKey: options?.idempotencyKey,
 			createdAt: new Date().toISOString(),
 		};
@@ -245,6 +255,8 @@ class TaskQueueEngine {
 		}
 
 		const startTime = Date.now();
+		const maxAttempts = job.maxAttempts ?? 3;
+		job.attemptCount = (job.attemptCount ?? 0) + 1;
 		job.status = "processing";
 		job.startedAt = new Date().toISOString();
 		await this.persistJob(job);
@@ -253,6 +265,8 @@ class TaskQueueEngine {
 			event: "ASYNC_JOB_STARTED",
 			job_id: jobId,
 			task_type: job.taskType,
+			attempt: job.attemptCount,
+			max_attempts: maxAttempts,
 		});
 
 		try {
@@ -264,6 +278,7 @@ class TaskQueueEngine {
 			job.status = "completed";
 			job.progress = 100;
 			job.result = result;
+			job.error = undefined;
 			job.completedAt = new Date().toISOString();
 			await this.persistJob(job);
 
@@ -278,20 +293,123 @@ class TaskQueueEngine {
 		} catch (err: unknown) {
 			const latencyMs = Date.now() - startTime;
 			const msg = err instanceof Error ? err.message : "Unknown execution error";
-			job.status = "failed";
 			job.error = msg;
-			job.completedAt = new Date().toISOString();
+
+			if (job.attemptCount < maxAttempts) {
+				job.status = "pending";
+				await this.persistJob(job);
+				const delayMs = this.retryBaseDelayMs * Math.pow(2, job.attemptCount - 1);
+				logger.warn("[TaskQueue] Job failed — scheduling retry with exponential backoff", {
+					event: "ASYNC_JOB_RETRY_SCHEDULED",
+					job_id: jobId,
+					task_type: job.taskType,
+					attempt: job.attemptCount,
+					max_attempts: maxAttempts,
+					delay_ms: delayMs,
+					error: msg,
+				});
+				setTimeout(() => {
+					void this.processJob(jobId);
+				}, delayMs);
+				return;
+			}
+
+			job.status = "dead_letter";
+			job.deadLetteredAt = new Date().toISOString();
+			job.completedAt = job.deadLetteredAt;
 			await this.persistJob(job);
 
-			logger.error("[TaskQueue] Job execution failed", {
-				event: "ASYNC_JOB_FAILED",
+			logger.error("[TaskQueue] Job exhausted retries — moved to Dead-Letter Queue (DLQ)", {
+				event: "ASYNC_JOB_DEAD_LETTERED",
 				job_id: jobId,
 				task_type: job.taskType,
+				attempts: job.attemptCount,
 				error: job.error,
 				latency_ms: latencyMs,
-				status: "FAILED",
+				status: "DEAD_LETTER",
 			});
 		}
+	}
+
+	/**
+	 * Lists all Dead-Letter Queue (DLQ) jobs requiring operator review or replay.
+	 */
+	listDeadLetterJobs(): Job[] {
+		return Array.from(this.localJobs.values()).filter((j) => j.status === "dead_letter");
+	}
+
+	/**
+	 * Replays a dead-lettered job by resetting its attempt counter and re-queuing it.
+	 */
+	async replayDeadLetterJob(jobId: string): Promise<Job | null> {
+		const job = await this.getJob(jobId);
+		if (!job || job.status !== "dead_letter") return null;
+
+		job.status = "pending";
+		job.progress = 0;
+		job.attemptCount = 0;
+		job.error = undefined;
+		job.deadLetteredAt = undefined;
+		job.completedAt = undefined;
+		await this.persistJob(job);
+
+		logger.info("[TaskQueue] Replaying DLQ job", {
+			event: "ASYNC_JOB_DLQ_REPLAY",
+			job_id: jobId,
+			task_type: job.taskType,
+		});
+
+		setImmediate(() => {
+			void this.processJob(jobId);
+		});
+		return job;
+	}
+
+	/**
+	 * Reaps zombie jobs stuck in `processing` longer than `staleAfterMs` (e.g. after Cloud Run pod restart).
+	 * Requeues jobs under `maxAttempts` and moves exhausted jobs to `dead_letter`.
+	 */
+	async reapStaleProcessingJobs(staleAfterMs = 10 * 60 * 1000, nowMs = Date.now()): Promise<{
+		requeued: string[];
+		deadLettered: string[];
+	}> {
+		const requeued: string[] = [];
+		const deadLettered: string[] = [];
+
+		for (const job of this.localJobs.values()) {
+			if (job.status !== "processing" || !job.startedAt) continue;
+			const ageMs = nowMs - new Date(job.startedAt).getTime();
+			if (ageMs < staleAfterMs) continue;
+
+			const maxAttempts = job.maxAttempts ?? 3;
+			if ((job.attemptCount ?? 1) >= maxAttempts) {
+				job.status = "dead_letter";
+				job.error = `Zombie job reaped after ${Math.round(ageMs / 1000)}s without completion`;
+				job.deadLetteredAt = new Date(nowMs).toISOString();
+				job.completedAt = job.deadLetteredAt;
+				await this.persistJob(job);
+				deadLettered.push(job.id);
+			} else {
+				job.status = "pending";
+				job.error = `Stale lease reaped after ${Math.round(ageMs / 1000)}s; requeued`;
+				await this.persistJob(job);
+				requeued.push(job.id);
+				setImmediate(() => {
+					void this.processJob(job.id);
+				});
+			}
+		}
+
+		if (requeued.length > 0 || deadLettered.length > 0) {
+			logger.warn("[TaskQueue] Zombie-job reaper completed", {
+				event: "ASYNC_JOB_ZOMBIE_REAPED",
+				requeued_count: requeued.length,
+				dead_lettered_count: deadLettered.length,
+				status: "reaped",
+			});
+		}
+
+		return { requeued, deadLettered };
 	}
 
 	/**
