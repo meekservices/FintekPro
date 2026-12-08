@@ -20,6 +20,9 @@ import { errorTrackingService } from "../error-tracking-service";
 import { regulatoryIngestionService } from "../regulatory-ingestion-service";
 import { logger } from "../../logger";
 import { aiAuditLogs } from "@shared/schema/admin-copilot";
+import { propPaperAccounts, propPaperTrades } from "@shared/schema/prop-algo-paper";
+import { riskEngine } from "../compliance/riskEngine";
+import { count, gte } from "drizzle-orm";
 
 export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto";
 
@@ -164,70 +167,154 @@ export class ExecutiveSubAgentEngine {
 
 	// ── 1. Iris-COO Sub-Agent ──────────────────────────────────────────────────
 	private async getCOOStatus(): Promise<DeskSubAgentStatus> {
+		const now = new Date();
+		const startOfTodayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+		const killSwitch = riskEngine.getGlobalKillSwitchStatus();
+
+		let activeEngines = 0;
+		let totalEngines = 0;
+		let eligibleEngines = 0;
+		let circuitHaltedEngines = 0;
+		let totalPaperEquityInr = 0;
+		let totalStpmAndRmsBlocks = 0;
+		let maxSessionsCompleted = 0;
+		let totalClosedTrades = 0;
+		let tradesToday = 0;
+
+		try {
+			const accounts = await db.select().from(propPaperAccounts);
+			totalEngines = accounts.length;
+			for (const acc of accounts) {
+				if (acc.status === "active") activeEngines++;
+				if (acc.status === "circuit_halted") circuitHaltedEngines++;
+				if (acc.graduationStatus === "eligible") eligibleEngines++;
+				totalPaperEquityInr += Number(acc.totalEquity) || 0;
+				totalStpmAndRmsBlocks += (acc.stpmBlocksCount || 0) + (acc.rmsViolationsCount || 0);
+				maxSessionsCompleted = Math.max(maxSessionsCompleted, acc.tradingSessions || 0);
+				totalClosedTrades += acc.closedTradesCount || 0;
+			}
+
+			const [todayCountRow] = await db
+				.select({ total: count() })
+				.from(propPaperTrades)
+				.where(gte(propPaperTrades.executedAt, startOfTodayUtc));
+			tradesToday = Number(todayCountRow?.total || 0);
+		} catch (err: unknown) {
+			logger.warn("[Iris-COO] Live prop_paper telemetry query unavailable, returning safe defaults", {
+				event: "COO_TELEMETRY_FALLBACK",
+				error: err instanceof Error ? err.message : String(err),
+				status: "degraded",
+			});
+		}
+
+		const pendingDrafts: ActionDraft[] = [];
+
+		if (killSwitch.active) {
+			pendingDrafts.push({
+				id: "draft-coo-killswitch",
+				role: "coo",
+				title: "Global Algo Emergency Kill-Switch Is ACTIVE",
+				category: "RMS Emergency",
+				urgency: "high",
+				amountOrImpact: "All Algo Engines Halted",
+				rationale: `Global Kill-Switch engaged (${killSwitch.reason || "manual/automated trigger"}). All paper and broker-routed algo cycles are halted.`,
+				factorsConsidered: ["global_kill_switch_active", "all_sweeps_frozen"],
+				confidenceScore: 1.0,
+				proposedAction: "Verify market/RMS stability and release Kill-Switch with MFA authorization",
+				targetRoute: "/admin/algo-test-centre",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
+		if (circuitHaltedEngines > 0 || totalStpmAndRmsBlocks > 0) {
+			pendingDrafts.push({
+				id: "draft-coo-rms-halt",
+				role: "coo",
+				title: `Algo RMS Intervention Required (${circuitHaltedEngines} halted, ${totalStpmAndRmsBlocks} STPM/RMS blocks)`,
+				category: "Algo Surveillance",
+				urgency: "high",
+				amountOrImpact: `${circuitHaltedEngines} engine(s) frozen`,
+				rationale:
+					"One or more prop paper engines breached the -2.5% intraday MTM circuit breaker or triggered cross-engine STPM anti-wash protection.",
+				factorsConsidered: ["intraday_mtm_circuit_breaker", "stpm_anti_wash_guard"],
+				confidenceScore: 0.98,
+				proposedAction: "Review trade blotter and RMS audit notes before resetting or re-enabling engines",
+				targetRoute: "/admin/algo-test-centre",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
+		if (eligibleEngines > 0) {
+			pendingDrafts.push({
+				id: "draft-coo-promote",
+				role: "coo",
+				title: `${eligibleEngines} Algo Engine(s) Passed All 8 Graduation Gates`,
+				category: "Stage 2 Promotion",
+				urgency: "high",
+				amountOrImpact: "Ready for UPSTOX_SANDBOX",
+				rationale:
+					"Engine cleared ≥30 IST trading sessions, ≥50 closed trades, Profit Factor ≥1.30, Win Rate ≥50%, Max DD ≤15%, and 0 RMS violations.",
+				factorsConsidered: ["8_gate_graduation_passed", "upstox_static_ip_8_231_118_86"],
+				confidenceScore: 0.97,
+				proposedAction: "Promote graduated engine to UPSTOX_SANDBOX under ₹50k/order pilot cap",
+				targetRoute: "/admin/algo-test-centre",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
+		pendingDrafts.push({
+			id: "draft-coo-nse-empanelment",
+			role: "coo",
+			title: "NSE White-Box Algo Provider Empanelment Readiness (NSE/INVG/67858)",
+			category: "Exchange Certification",
+			urgency: "medium",
+			amountOrImpact: `${Math.min(maxSessionsCompleted, 30)}/30 paper sessions`,
+			rationale:
+				"Paper desk (prop-paper-v1.5.0) is live with multi-leg BUY-hedge-first options spreads and Upstox live quotes. Remaining pre-submission gates: Secondary HA Static IP, CERT-In VAPT ATR, ISO 27001:2022, and Saturday Mock Trading conformance.",
+			factorsConsidered: [
+				"static_ip_8_231_118_86_live",
+				"cscrf_4_3_mfa_enforced",
+				"dossier_ready",
+				"multi_leg_options_verified",
+			],
+			confidenceScore: 0.95,
+			proposedAction: "Track paper test sessions & schedule CERT-In VAPT + Saturday Exchange Mock Trading",
+			targetRoute: "/admin/algo-test-centre",
+			status: "draft",
+			createdAt: now.toISOString(),
+		});
+
+		const health: "optimal" | "degraded" | "alert" = killSwitch.active
+			? "alert"
+			: circuitHaltedEngines > 0
+				? "degraded"
+				: "optimal";
+
+		const killSwitchLabel = killSwitch.active ? "ACTIVE (HALTED)" : "STANDBY (CLEAR)";
+		const equityLakhs = (totalPaperEquityInr / 100_000).toFixed(2);
+
 		return {
 			role: "coo",
-			agentName: "Iris-COO (Operations Sentinel)",
+			agentName: "Iris-COO (Operations & Algo Surveillance Sentinel)",
 			status: "active",
-			health: "optimal",
+			health,
 			confidenceScore: 0.98,
 			modelVersion: this.MODEL_VERSION,
-			lastAuditAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
-			eventsProcessedToday: 284,
-			executiveBrief:
-				"Platform operations are running at 99.98% SLA compliance. Median Smart KYC processing time is 3.8 minutes. 14 manual exception documents require Maker-Checker sign-off. T+1 trade reconciliation matched 99.4% of today's exchange executions cleanly.",
+			lastAuditAt: now.toISOString(),
+			eventsProcessedToday: tradesToday,
+			executiveBrief: `Live Prop Algo Test Centre has ${activeEngines}/${totalEngines} active engines (₹${equityLakhs}L virtual equity, ${totalClosedTrades} closed trades, max ${maxSessionsCompleted}/30 IST sessions). Global Kill-Switch is ${killSwitchLabel}; STPM/RMS blocks: ${totalStpmAndRmsBlocks}. ${eligibleEngines} engine(s) eligible for Stage 2 UPSTOX_SANDBOX promotion.`,
 			keyMetrics: {
-				smartKycMedianMinutes: 3.8,
-				reconciliationMatchRate: "99.4%",
-				pendingApprovals: 14,
-				operationalSla: "99.98%",
+				activeAlgoEngines: `${activeEngines}/${totalEngines}`,
+				paperDeskEquity: `₹${equityLakhs}L`,
+				graduationProgress: `${Math.min(maxSessionsCompleted, 30)}/30 sessions`,
+				globalKillSwitch: killSwitchLabel,
+				stpmRmsBlocks: totalStpmAndRmsBlocks,
+				tradesExecutedToday: tradesToday,
 			},
-			pendingDrafts: [
-				{
-					id: "draft-coo-1",
-					role: "coo",
-					title: "High-Value HNI Video KYC Manual Review",
-					category: "KYC Compliance",
-					urgency: "high",
-					amountOrImpact: "₹1.5 Cr AUM",
-					rationale: "Automated biometric face-match scored 98.4%; manual approval required for HNI tier classification.",
-					factorsConsidered: ["face_liveness_verified", "aadhaar_pan_linked", "pep_negative"],
-					confidenceScore: 0.96,
-					proposedAction: "Approve HNI status & notify assigned wealth partner",
-					targetRoute: "/admin/kyc-compliance",
-					status: "draft",
-					createdAt: new Date(Date.now() - 22 * 60 * 1000).toISOString(),
-				},
-				{
-					id: "draft-coo-2",
-					role: "coo",
-					title: "T+1 Unlisted Share Settlement Reconciliation Mismatch",
-					category: "Settlements",
-					urgency: "high",
-					amountOrImpact: "₹4.8L mismatch",
-					rationale: "Stamp duty calculation round-off discrepancy of ₹120 detected between counter-party broker and internal ledger.",
-					factorsConsidered: ["counterparty_depository_slip_verified", "transaction_timestamp_matched"],
-					confidenceScore: 0.94,
-					proposedAction: "Authorize manual ledger balance credit of ₹120 to close trade",
-					targetRoute: "/admin/reconciliation",
-					status: "draft",
-					createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
-				},
-				{
-					id: "draft-coo-3",
-					role: "coo",
-					title: "CKYC Batch Sync Deferred Queue Clearance",
-					category: "Registry Sync",
-					urgency: "medium",
-					amountOrImpact: "28 records",
-					rationale: "NDML CKYC registry API timed out on 28 customer records during 2:00 PM peak. Ready for retry.",
-					factorsConsidered: ["registry_api_healthy", "auth_tokens_valid"],
-					confidenceScore: 0.99,
-					proposedAction: "Dispatch automated batch replay to NDML CKYC portal",
-					targetRoute: "/admin/ckyc-deferred",
-					status: "draft",
-					createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-				},
-			],
+			pendingDrafts,
 		};
 	}
 
