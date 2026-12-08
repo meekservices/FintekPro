@@ -3182,7 +3182,11 @@ export default function AgentPicksPage() {
 			if (!isPreIpoPick(p)) return false;
 		} else if (liveCategoryFilter === "ipo") {
 			if (!isIpoPick(p)) return false;
-		} else if (liveCategoryFilter !== "all" && p.category !== liveCategoryFilter) {
+		} else if (
+			liveCategoryFilter !== "all" &&
+			liveCategoryFilter !== "portfolio" &&
+			p.category !== liveCategoryFilter
+		) {
 			return false;
 		}
 		if (
@@ -6841,21 +6845,40 @@ export default function AgentPicksPage() {
 						<CardContent>
 							{/* #3 + #11 Category Filter — horizontal scroll + hit rates */}
 							<div className="flex gap-2 mb-4 pb-4 border-b overflow-x-auto scrollbar-none px-1">
-								{allCategories.map(({ key, label, icon: Icon }) => {
-									const count = liveCounts[key] || 0;
+								{allCategories.map((catItem) => {
+									const { key, label, icon: Icon } = catItem;
+									const isAI = (catItem as any).isAI === true;
+									const count =
+										key === "portfolio"
+											? nonExpiredLivePicks.length
+											: liveCounts[key] || 0;
 									const isActive = liveCategoryFilter === key;
 									const catStats =
-										key !== "all" ? stats?.byCategory?.[key] : null;
+										key !== "all" && key !== "portfolio" ? stats?.byCategory?.[key] : null;
 									return (
 										<Button
 											key={key}
 											variant={isActive ? "default" : "outline"}
 											size="sm"
 											onClick={() => setLiveCategoryFilter(key)}
-											className="flex items-center gap-1.5 shrink-0"
+											className={`flex items-center gap-1.5 shrink-0 ${
+												isAI && !isActive
+													? "border-primary/50 text-primary hover:bg-primary/10 bg-primary/5 font-semibold"
+													: ""
+											}`}
 										>
 											<Icon className="h-3.5 w-3.5" />
 											{label}
+											{isAI && (
+												<Badge
+													variant={isActive ? "secondary" : "default"}
+													className={`ml-1 text-[9px] px-1.5 py-0 font-bold uppercase tracking-wider ${
+														isActive ? "bg-background text-primary" : "bg-primary text-primary-foreground"
+													}`}
+												>
+													AI
+												</Badge>
+											)}
 											{count > 0 && (
 												<Badge
 													variant={isActive ? "secondary" : "outline"}
@@ -6923,9 +6946,11 @@ export default function AgentPicksPage() {
 									{ key: "long_term", label: "Long Term (1Y+)", icon: "🎯", color: "text-emerald-600 dark:text-emerald-400" },
 								].map(({ key, label, icon, color }) => {
 									const isActive = liveHorizonFilter === key;
+									const matchesPortfolioOrAll =
+										liveCategoryFilter === "all" || liveCategoryFilter === "portfolio";
 									const count = key === "all"
-										? nonExpiredLivePicks.filter(p => liveCategoryFilter === "all" || p.category === liveCategoryFilter).length
-										: nonExpiredLivePicks.filter(p => (liveCategoryFilter === "all" || p.category === liveCategoryFilter) && normalizePickHorizon(p.timeHorizon) === key).length;
+										? nonExpiredLivePicks.filter(p => matchesPortfolioOrAll || p.category === liveCategoryFilter).length
+										: nonExpiredLivePicks.filter(p => (matchesPortfolioOrAll || p.category === liveCategoryFilter) && normalizePickHorizon(p.timeHorizon) === key).length;
 									return (
 										<Button
 											key={key}
@@ -6962,35 +6987,128 @@ export default function AgentPicksPage() {
 										? `for ${categoryLabels[liveCategoryFilter] || liveCategoryFilter}`
 										: "at the moment"}
 								</div>
-							) : viewMode === "table" ? (
-								<PicksTable
-									picks={filteredLivePicks}
-									onRowClick={setSelectedPick}
-									showReturn
-								/>
 							) : (
-								<div className="grid gap-4 grid-cols-1">
-									{filteredLivePicks.map((pick, index) => (
-										<PickCard
-											key={`live-${pick.id}-${index}`}
-											pick={pick}
-											showDetails
-											isWatchlisted={watchlistPickIds.has(pick.id)}
-											isSelected={selectedPickIds.has(pick.id)}
-											onSelectToggle={handleSelectToggle}
-											onAddToWatchlist={(id) =>
-												addToWatchlistMutation.mutate(id)
-											}
-											onRemoveFromWatchlist={(id) =>
-												removeFromWatchlistMutation.mutate(id)
-											}
-											onShareEmail={(id) => handleShare(id, "email")}
-											onShareWhatsApp={(id) => handleShare(id, "whatsapp")}
-											onShareClients={handleShareWithClients}
-											onClick={setSelectedPick}
-											onFaspExplain={(p) => setFaspModalPick(p)}
+								<div className="space-y-4">
+									{liveCategoryFilter === "portfolio" && (() => {
+										const totalWeight = filteredLivePicks.reduce(
+											(sum, p) => sum + (Number((p.keyMetrics as any)?.suggestedAllocation) || 5),
+											0,
+										);
+										const weightedReturn = totalWeight > 0
+											? filteredLivePicks.reduce((sum, p) => {
+												const w = Number((p.keyMetrics as any)?.suggestedAllocation) || 5;
+												const r = Number(p.returnPct ?? 0);
+												return sum + (Number.isFinite(r) ? r * w : 0);
+											}, 0) / totalWeight
+											: 0;
+										const avgUpside = filteredLivePicks.reduce((sum, p) => {
+											const reco = Number(p.recoPrice ?? 0);
+											const tgt = Number(p.targetPrice ?? 0);
+											const isCredit = (p.keyMetrics as any)?.isCreditStrategy === true || (p.category === "derivatives" && tgt < reco);
+											const up = reco > 0 ? (isCredit ? ((reco - tgt) / reco) * 100 : ((tgt - reco) / reco) * 100) : 0;
+											return sum + (Number.isFinite(up) ? up : 0);
+										}, 0) / Math.max(1, filteredLivePicks.length);
+
+										const byAssetClass = new Map<string, { count: number; weight: number; returnSum: number }>();
+										for (const p of filteredLivePicks) {
+											const cur = byAssetClass.get(p.category) ?? { count: 0, weight: 0, returnSum: 0 };
+											cur.count += 1;
+											cur.weight += Number((p.keyMetrics as any)?.suggestedAllocation) || 5;
+											cur.returnSum += Number.isFinite(Number(p.returnPct)) ? Number(p.returnPct) : 0;
+											byAssetClass.set(p.category, cur);
+										}
+										const assetBreakdown = Array.from(byAssetClass.entries())
+											.map(([cat, info]) => ({
+												cat,
+												label: categoryLabels[cat] || cat,
+												count: info.count,
+												pct: totalWeight > 0 ? Math.round((info.weight / totalWeight) * 100) : 0,
+												avgRet: info.count > 0 ? info.returnSum / info.count : 0,
+											}))
+											.sort((a, b) => b.pct - a.pct);
+
+										return (
+											<div className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-3">
+												<div className="flex flex-wrap items-center justify-between gap-3">
+													<div className="flex items-center gap-2">
+														<div className="p-2 rounded-lg bg-primary/15 text-primary">
+															<Brain className="h-4 w-4" />
+														</div>
+														<div>
+															<h3 className="text-sm font-semibold">Live Multi-Asset Tactical Portfolio</h3>
+															<p className="text-xs text-muted-foreground">
+																Allocation-weighted basket of {filteredLivePicks.length} active recommendations across {assetBreakdown.length} asset classes
+															</p>
+														</div>
+													</div>
+													<div className="flex items-center gap-4 text-right">
+														<div>
+															<div className="text-[11px] text-muted-foreground">Weighted Live Return</div>
+															<div className={`text-sm font-bold ${weightedReturn >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+																{weightedReturn >= 0 ? "+" : ""}{weightedReturn.toFixed(2)}%
+															</div>
+														</div>
+														<div>
+															<div className="text-[11px] text-muted-foreground">Avg Target Upside</div>
+															<div className="text-sm font-bold text-primary">
+																+{avgUpside.toFixed(1)}%
+															</div>
+														</div>
+													</div>
+												</div>
+												<div className="flex flex-wrap gap-2 pt-1">
+													{assetBreakdown.map((item) => (
+														<button
+															key={item.cat}
+															type="button"
+															onClick={() => setLiveCategoryFilter(item.cat)}
+															className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-xs hover:border-primary/50 transition-colors"
+														>
+															<span className="font-medium">{item.label}</span>
+															<Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+																{item.pct}% ({item.count})
+															</Badge>
+															<span className={`text-[10px] font-semibold ${item.avgRet >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+																{item.avgRet >= 0 ? "+" : ""}{item.avgRet.toFixed(1)}%
+															</span>
+														</button>
+													))}
+												</div>
+											</div>
+										);
+									})()}
+
+									{viewMode === "table" ? (
+										<PicksTable
+											picks={filteredLivePicks}
+											onRowClick={setSelectedPick}
+											showReturn
 										/>
-									))}
+									) : (
+										<div className="grid gap-4 grid-cols-1">
+											{filteredLivePicks.map((pick, index) => (
+												<PickCard
+													key={`live-${pick.id}-${index}`}
+													pick={pick}
+													showDetails
+													isWatchlisted={watchlistPickIds.has(pick.id)}
+													isSelected={selectedPickIds.has(pick.id)}
+													onSelectToggle={handleSelectToggle}
+													onAddToWatchlist={(id) =>
+														addToWatchlistMutation.mutate(id)
+													}
+													onRemoveFromWatchlist={(id) =>
+														removeFromWatchlistMutation.mutate(id)
+													}
+													onShareEmail={(id) => handleShare(id, "email")}
+													onShareWhatsApp={(id) => handleShare(id, "whatsapp")}
+													onShareClients={handleShareWithClients}
+													onClick={setSelectedPick}
+													onFaspExplain={(p) => setFaspModalPick(p)}
+												/>
+											))}
+										</div>
+									)}
 								</div>
 							)}
 						</CardContent>
@@ -7123,7 +7241,7 @@ export default function AgentPicksPage() {
 
 							{/* #3 + #11 Category Filter — horizontal scroll + hit rates */}
 							<div className="flex gap-2 mb-4 pb-4 border-b overflow-x-auto scrollbar-none px-1">
-								{allCategories.map(({ key, label, icon: Icon }) => {
+								{allCategories.filter((c) => c.key !== "portfolio").map(({ key, label, icon: Icon }) => {
 									const count = historyCounts[key] || 0;
 									const isActive = historyCategoryFilter === key;
 									const catStats =
