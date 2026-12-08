@@ -333,8 +333,7 @@ const portalSwitcherItems: Array<{ title: string; href: string; icon: LucideIcon
 	{ title: "Advocate Legal Library", href: "/admin/legal-library", icon: Scale },
 	{ title: "CA Practice Portal", href: "/admin/ca-portal", icon: Briefcase },
 	{ title: "CS & Tax Law Hub", href: "/admin/tax-law", icon: BookOpen },
-	{ title: "Partner Portal", href: "/admin/partner-portal", icon: Handshake, colorClass: "text-emerald-500" },
-	{ title: "Agent Portal", href: "/admin/agent-portal", icon: Users },
+	{ title: "Partner Portal", href: "https://partner.fintekpro.com", icon: Handshake, external: true, colorClass: "text-emerald-500" },
 	{ title: "Client Portal", href: "https://fintekpro.com", icon: Home, external: true, colorClass: "text-blue-500" },
 ];
 
@@ -950,7 +949,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 								</DropdownMenuItem>
 								<DropdownMenuItem asChild>
 									<Link
-										href="/admin/users"
+										href="/admin/settings"
 										className="flex items-center gap-2.5 px-3 py-2 cursor-pointer"
 									>
 										<Settings className="h-4 w-4 text-muted-foreground" />
