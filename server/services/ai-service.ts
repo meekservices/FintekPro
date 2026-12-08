@@ -57,7 +57,7 @@ const cerebras = process.env.CEREBRAS_API_KEY
 			apiKey: process.env.CEREBRAS_API_KEY,
 		})
 	: null;
-const CEREBRAS_DEFAULT_MODEL = "gpt-oss-120b";
+const CEREBRAS_DEFAULT_MODEL = "qwen-3.8-27b";
 
 // Cloudflare Workers AI — free forever on the free plan. Get key: https://dash.cloudflare.com
 // Uses OpenAI-compatible endpoint via the AI Gateway
@@ -762,9 +762,8 @@ export class AIService {
 			{ provider: "gemini", model: "gemini-2.5-flash" },
 			{ provider: "groq", model: "openai/gpt-oss-120b" },
 			{ provider: "nvidia", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
-			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 			{ provider: "cerebras", model: "qwen-3.8-27b" },
-			{ provider: "cerebras", model: "gpt-oss-120b" },
+			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 			{ provider: "sambanova", model: "gpt-oss-120b" },
 			{ provider: "mistral", model: "mistral-small-latest" },
 			{ provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" },
@@ -781,8 +780,8 @@ export class AIService {
 			{ provider: "groq", model: "openai/gpt-oss-20b" },
 			{ provider: "groq", model: "qwen/qwen3.8-27b" },
 			{ provider: "nvidia", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
+			{ provider: "cerebras", model: "qwen-3.8-27b" },
 			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
-			{ provider: "cerebras", model: "gpt-oss-120b" },
 			{ provider: "sambanova", model: "gpt-oss-120b" },
 			{ provider: "mistral", model: "mistral-small-latest" },
 			{ provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" },
@@ -1401,10 +1400,7 @@ export class AIService {
 				"Cerebras not configured — set CEREBRAS_API_KEY environment variable",
 			);
 		}
-		const cerebrasModel =
-			model === "llama3.1-8b"
-				? "llama3.1-8b"
-				: CEREBRAS_DEFAULT_MODEL;
+		const cerebrasModel = CEREBRAS_DEFAULT_MODEL;
 		const response = await cerebras.chat.completions.create({
 			model: cerebrasModel,
 			messages,
