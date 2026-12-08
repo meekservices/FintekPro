@@ -18,6 +18,8 @@ import {
 	SEBI_FNO_FRAMEWORK_2026,
 } from "../derivatives-service";
 import { marketHolidayService } from "../market-holiday-service";
+import { centralMacroContextBus } from "../macro/central-macro-context-bus";
+import { telemetryBus } from "../engine-telemetry-bus";
 import {
 	analyzeVolatilitySurface,
 	type OptionSurfaceQuote,
@@ -1308,7 +1310,8 @@ export class DerivativeStrategy extends BaseStrategy {
 			let dteMs = new Date(targetExpiry).getTime() - Date.now();
 			let dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
-			// Evaluate macro event calendar & post-event IV-crush cooldown
+			// Evaluate macro event calendar & post-event IV-crush cooldown + Central Macro Context Bus
+			const cmcbSnap = centralMacroContextBus.getSynchronousSnapshot();
 			let macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
 
 			// Select strategy with DTE + IV + Macro Cooldown + OI Pinning guardrails
@@ -1615,6 +1618,24 @@ export class DerivativeStrategy extends BaseStrategy {
 				return { pick: null, outcome: "GUARDRAIL_VETO", reason: "UNHEDGED_OPTION_SELLER_BLOCKED" };
 			}
 
+			telemetryBus.report({
+				engineId: "potd-derivatives-engine",
+				engineName: "POTD Derivatives Strategy Engine",
+				category: "Advisory",
+				reportedAt: guardrailReport.calculationTimestamp,
+				latencyMs: 0,
+				qualityScore: guardrailReport.passed ? 95 : 70,
+				itemsProcessed: 1,
+				errorCount: 0,
+				meta: {
+					symbol: selectedSymbol,
+					strategy: strategy.name,
+					dte,
+					macroRegime: cmcbSnap.macroRegime,
+					productType,
+				},
+			});
+
 			return {
 				outcome: "GENERATED",
 				pick: {
@@ -1689,7 +1710,10 @@ export class DerivativeStrategy extends BaseStrategy {
 						realizedDailyAtr,
 						microstructure,
 						volSurface,
-						macroEventContext: macroContext,
+						macroEventContext: {
+							...macroContext,
+							macroRegime: cmcbSnap.macroRegime,
+						},
 						rrRatio: +rrRatio.toFixed(2),
 						engineVersion: guardrailReport.engineVersion,
 						calculationTimestamp: guardrailReport.calculationTimestamp,

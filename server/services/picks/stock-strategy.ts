@@ -42,7 +42,9 @@ import { unifiedInstrumentConsensusService } from "../unified-instrument-consens
 import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
 import type { DailyMarketBriefSnapshot } from "../golden-pricing/GoldenPricingEngine";
 
-const BLOCKED_EXCHANGE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z", "MT", "IT", "T"]);
+const BLOCKED_EXCHANGE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z", "MT", "IT", "T", "IV", "RR"]);
+const NON_EQUITY_SYMBOL_REGEX = /(INVIT|REIT|BEES|IETF|ETF|GOLDCASE|LIQUIDCASE|NIFTYCASE|-IV|-RR)$/i;
+const NON_EQUITY_NAME_REGEX = /\b(INFRA\s+TRUST|INFRASTRUCTURE\s+TRUST|INVESTMENT\s+TRUST|INVIT|REIT|REAL\s+ESTATE\s+INVESTMENT|EXCHANGE\s+TRADED\s+FUND|ETF)\b/i;
 export const MIN_INSTITUTIONAL_MARKET_CAP_CRORES = 500;
 export const POTD_STOCKS_ENGINE_VERSION = "potd-stocks-v3.3-institutional";
 
@@ -154,9 +156,16 @@ export function evaluateStockInstitutionalGuardrails(
 			: null;
 
 	// 1. ADTV Liquidity Floor Gate
+	let convertIntradayToPositional = false;
 	if (dailyTurnoverInr !== null) {
 		if (timeHorizon === "intraday" && dailyTurnoverInr < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_INTRADAY) {
 			failedGuardrails.push("ADTV_INTRADAY_LIQUIDITY_VETO");
+			if (isLargeCap || dailyTurnoverInr >= INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_POSITIONAL) {
+				convertIntradayToPositional = true;
+				warnings.push(
+					`Intraday ADTV ₹${(dailyTurnoverInr / 1e7).toFixed(2)} Cr below ₹10 Cr MIS floor; eligible for positional CNC downgrade.`,
+				);
+			}
 		} else if (!isLargeCap && dailyTurnoverInr < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_POSITIONAL) {
 			failedGuardrails.push("ADTV_POSITIONAL_LIQUIDITY_VETO");
 		}
@@ -205,7 +214,6 @@ export function evaluateStockInstitutionalGuardrails(
 	}
 
 	// 6. Macro Risk-Off / High-VIX Intraday Throttle
-	let convertIntradayToPositional = false;
 	const highVix = indiaVix !== null && Number.isFinite(indiaVix) && indiaVix > INSTITUTIONAL_STOCK_GUARDRAILS.MAX_INTRADAY_VIX;
 	if (
 		timeHorizon === "intraday" &&
@@ -264,17 +272,26 @@ export function normalizeMarketCapCrores(rawValue: number | string | null | unde
  */
 export function checkInstitutionalPotdEligibility(stock: {
 	symbol?: string | null;
+	companyName?: string | null;
 	series?: string | null;
 	exchange?: string | null;
 	marketCapCategory?: string | null;
 	marketCapValue?: number | string | null;
 }): { eligible: boolean; reason?: string; marketCapCrores: number | null } {
 	const sym = (stock.symbol || "").trim().toUpperCase();
+	const name = (stock.companyName || "").trim();
 	const series = (stock.series || "").trim().toUpperCase();
 	const exchange = (stock.exchange || "").trim().toUpperCase();
 	const category = (stock.marketCapCategory || "").trim().toLowerCase();
 	const marketCapCrores = normalizeMarketCapCrores(stock.marketCapValue);
 
+	if (NON_EQUITY_SYMBOL_REGEX.test(sym) || NON_EQUITY_NAME_REGEX.test(name)) {
+		return {
+			eligible: false,
+			reason: `Non-equity instrument (InvIT/REIT/ETF) '${sym || name}' excluded from listed_stocks`,
+			marketCapCrores,
+		};
+	}
 	if (series && BLOCKED_EXCHANGE_SERIES.has(series)) {
 		return { eligible: false, reason: `Restricted/SME exchange series '${series}'`, marketCapCrores };
 	}
@@ -1750,9 +1767,10 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
-			// Gate 10: Institutional SME & Micro-Cap Hard VETO (blocks NSE Emerge/BSE SME & sub-₹500 Cr illiquid stocks like RTL)
+			// Gate 10: Institutional SME, Micro-Cap & Non-Equity (InvIT/REIT/ETF) Hard VETO
 			const eligibility = checkInstitutionalPotdEligibility({
 				symbol: topStock.symbol,
+				companyName: topStock.companyName,
 				series: (topStock as any).series,
 				exchange: topStock.exchange,
 				marketCapCategory: topStock.marketCapCategory || topStock.marketCap,
@@ -3512,7 +3530,19 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
-			// Gate 1b: Surveillance & SME symbol exclusion
+			// Gate 1b: Surveillance, SME & Non-Equity (InvIT/REIT/ETF) exclusion
+			const fbEligibility = checkInstitutionalPotdEligibility({
+				symbol: top.symbol,
+				companyName: top.companyName,
+				series: String(top.nseCode || (top as any).series || ""),
+				exchange: top.exchange,
+				marketCapCategory: top.marketCapCategory || top.marketCap,
+				marketCapValue: (top as any).marketCapValue,
+			});
+			if (!fbEligibility.eligible) {
+				logger.warn(`[StockStrategy/fallback] ${top.symbol}: disqualified (${fbEligibility.reason}). Skipping.`);
+				continue;
+			}
 			const seriesFlag = String(top.nseCode || (top as any).series || "").toUpperCase();
 			if (SURVEILLANCE_SERIES.has(seriesFlag) || (top.symbol && top.symbol.endsWith("-SM"))) {
 				logger.warn(`[StockStrategy/fallback] ${top.symbol}: surveillance/SME series '${seriesFlag}'. Skipping.`);

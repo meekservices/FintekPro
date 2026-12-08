@@ -35,6 +35,7 @@ import {
 	ALGO_OPTIMIZER_VERSION,
 } from "../services/algo-execution-optimizer-service";
 import { riskEngine } from "../services/compliance/riskEngine";
+import { telemetryBus } from "../services/engine-telemetry-bus";
 import {
 	calculateTailRiskAndStress,
 	STANDARD_MACRO_SCENARIOS,
@@ -475,11 +476,23 @@ router.post("/stat-arb/evaluate", (req: Request, res: Response): void => {
 	}
 	try {
 		const data = evaluatePairSignal(parsed.data);
+		const latencyMs = Date.now() - t0;
+		telemetryBus.report({
+			engineId: "stat-arb-cointegration",
+			engineName: "Stat-Arb Cointegration Engine",
+			category: "Quant",
+			reportedAt: data.calculation_timestamp,
+			latencyMs,
+			qualityScore: data.isTradeable ? data.confidenceScore : 80,
+			itemsProcessed: 1,
+			errorCount: 0,
+			meta: { pairName: data.pairName, signal: data.signal, isTradeable: data.isTradeable },
+		});
 		logger.info("[QuantRoutes] Stat-Arb pair evaluated", {
 			event: "QUANT_STAT_ARB_EVALUATED",
 			pairName: data.pairName,
 			isTradeable: data.isTradeable,
-			latency_ms: Date.now() - t0,
+			latency_ms: latencyMs,
 			status: "success",
 		});
 		res.json({
@@ -517,6 +530,7 @@ const volSurfaceSchema = z.object({
  * Computes 25-delta Risk Reversal (Skew), 25-delta Butterfly (Wing Kurtosis), and Term Structure.
  */
 router.post("/vol-surface/analyze", (req: Request, res: Response): void => {
+	const t0 = Date.now();
 	const parsed = volSurfaceSchema.safeParse(req.body);
 	if (!parsed.success) {
 		res.status(400).json({
@@ -528,6 +542,17 @@ router.post("/vol-surface/analyze", (req: Request, res: Response): void => {
 		return;
 	}
 	const data = analyzeVolatilitySurface(parsed.data);
+	telemetryBus.report({
+		engineId: "volatility-surface",
+		engineName: "Volatility Surface & Skew Engine",
+		category: "Quant",
+		reportedAt: data.calculation_timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: 95,
+		itemsProcessed: parsed.data.quotes.length,
+		errorCount: 0,
+		meta: { symbol: data.symbol, regime: data.termStructureRegime, recommendation: data.deskRecommendation },
+	});
 	res.json({
 		success: true,
 		data,
@@ -571,6 +596,7 @@ const preTradeRiskSchema = z.object({
  * Executes real-time portfolio Greek aggregation, fat-finger validation, and drawdown circuit breaker.
  */
 router.post("/portfolio-risk/pre-trade", (req: Request, res: Response): void => {
+	const t0 = Date.now();
 	const parsed = preTradeRiskSchema.safeParse(req.body);
 	if (!parsed.success) {
 		res.status(400).json({
@@ -583,6 +609,17 @@ router.post("/portfolio-risk/pre-trade", (req: Request, res: Response): void => 
 	}
 	const killSwitch = riskEngine.getGlobalKillSwitchStatus();
 	const data = evaluatePreTradePortfolioRisk(parsed.data);
+	telemetryBus.report({
+		engineId: "portfolio-pre-trade-risk",
+		engineName: "Portfolio Greeks & Pre-Trade Risk Engine",
+		category: "Risk",
+		reportedAt: data.calculation_timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: data.approved ? 100 : 85,
+		itemsProcessed: parsed.data.existingPositions.length + 1,
+		errorCount: 0,
+		meta: { approved: data.approved, tripKillSwitch: data.tripKillSwitch, breachedCount: data.breachedLimits.length },
+	});
 	res.json({
 		success: true,
 		data: {
@@ -608,6 +645,7 @@ const tcaSchema = z.object({
  * Computes post-trade Implementation Shortfall and exact NSE 2026 statutory charges.
  */
 router.post("/tca/evaluate", (req: Request, res: Response): void => {
+	const t0 = Date.now();
 	const parsed = tcaSchema.safeParse(req.body);
 	if (!parsed.success) {
 		res.status(400).json({
@@ -619,6 +657,17 @@ router.post("/tca/evaluate", (req: Request, res: Response): void => {
 		return;
 	}
 	const data = computeExecutionTca(parsed.data);
+	telemetryBus.report({
+		engineId: "execution-tca",
+		engineName: "Post-Trade Execution TCA Engine",
+		category: "Transaction",
+		reportedAt: data.calculation_timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: Math.abs(data.implementationShortfallBps) <= 25 ? 100 : 80,
+		itemsProcessed: 1,
+		errorCount: 0,
+		meta: { symbol: data.symbol, segment: data.segment, allInCostBps: data.allInCostBps },
+	});
 	res.json({
 		success: true,
 		data,
@@ -644,6 +693,7 @@ const legRecoverySchema = z.object({
  * Evaluates deterministic Phase 1 / Phase 2 multi-leg partial-fill recovery decision.
  */
 router.post("/execution/leg-recovery", (req: Request, res: Response): void => {
+	const t0 = Date.now();
 	const parsed = legRecoverySchema.safeParse(req.body);
 	if (!parsed.success) {
 		res.status(400).json({
@@ -655,6 +705,17 @@ router.post("/execution/leg-recovery", (req: Request, res: Response): void => {
 		return;
 	}
 	const data = evaluateMultiLegFillRecovery(parsed.data);
+	telemetryBus.report({
+		engineId: "multi-leg-fill-recovery",
+		engineName: "Multi-Leg Fill Recovery State Machine",
+		category: "Transaction",
+		reportedAt: data.calculation_timestamp,
+		latencyMs: Date.now() - t0,
+		qualityScore: data.action === "COMPLETE" ? 100 : 85,
+		itemsProcessed: 1,
+		errorCount: 0,
+		meta: { basketId: data.basketId, action: data.action, chaseSlippageBps: data.chaseSlippageBps },
+	});
 	res.json({
 		success: true,
 		data,

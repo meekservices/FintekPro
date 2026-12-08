@@ -529,18 +529,19 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 		it("enforces ₹10 Cr intraday ADTV floor and throttles high-beta intraday calls during elevated VIX / risk_off", async () => {
 			const { evaluateStockInstitutionalGuardrails } = await import("../services/picks/stock-strategy");
 
-			// Intraday candidate with only ₹3 Cr ADTV -> blocked
+			// Intraday candidate with ₹3 Cr ADTV -> blocked for intraday MIS AND flagged for positional CNC downgrade
 			const lowAdtvIntraday = evaluateStockInstitutionalGuardrails({
 				symbol: "MIDLIQ",
 				currentPrice: 500,
 				timeHorizon: "intraday",
 				broadSectorId: "information_technology",
 				isLargeCap: false,
-				averageVolume: 60_000, // ₹3 Cr (< ₹10 Cr intraday floor)
+				averageVolume: 60_000, // ₹3 Cr (< ₹10 Cr intraday floor, >= ₹2 Cr positional floor)
 				rsi: 62,
 			});
 			expect(lowAdtvIntraday.passed).toBe(false);
 			expect(lowAdtvIntraday.failedGuardrails).toContain("ADTV_INTRADAY_LIQUIDITY_VETO");
+			expect(lowAdtvIntraday.convertIntradayToPositional).toBe(true);
 
 			// High-beta liquid intraday call during VIX = 25 -> throttled to positional CNC
 			const highVixIntraday = evaluateStockInstitutionalGuardrails({
@@ -558,6 +559,27 @@ describe("Multi-Segment Pick Quality Improvements", () => {
 			expect(highVixIntraday.passed).toBe(true);
 			expect(highVixIntraday.convertIntradayToPositional).toBe(true);
 			expect(highVixIntraday.warnings.length).toBeGreaterThan(0);
+		});
+
+		it("blocks InvITs, REITs, and ETFs (CAPINVIT / CAPITAL INFRA TRUST / BANKBEES) from listed_stocks POTD", async () => {
+			const { checkInstitutionalPotdEligibility } = await import("../services/picks/stock-strategy");
+
+			// Exact 08-Dec-2026 live regression: CAPINVIT (CAPITAL INFRA TRUST) must be rejected
+			const capinvit = checkInstitutionalPotdEligibility({
+				symbol: "CAPINVIT",
+				companyName: "CAPITAL INFRA TRUST",
+				series: "EQ",
+				exchange: "NSE",
+				marketCapCategory: "Mid Cap",
+				marketCapValue: "25000000000",
+			});
+			expect(capinvit.eligible).toBe(false);
+			expect(capinvit.reason).toContain("Non-equity instrument");
+
+			// REIT / InvIT exchange series IV & RR and ETFs must also be rejected
+			expect(checkInstitutionalPotdEligibility({ symbol: "EMBASSY", companyName: "Embassy Office Parks REIT", series: "RR" }).eligible).toBe(false);
+			expect(checkInstitutionalPotdEligibility({ symbol: "BANKBEES", companyName: "Nippon India ETF Bank BeES", series: "EQ" }).eligible).toBe(false);
+			expect(checkInstitutionalPotdEligibility({ symbol: "INFY", companyName: "Infosys Limited", series: "EQ", marketCapValue: "765000" }).eligible).toBe(true);
 		});
 	});
 });
