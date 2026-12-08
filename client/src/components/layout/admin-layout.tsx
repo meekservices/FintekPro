@@ -149,7 +149,7 @@ const navCategories: NavCategory[] = [
 				title: "Algo Test Centre",
 				href: "/admin/algo-test-centre",
 				icon: FlaskConical,
-				description: "₹10L paper trading sandbox & live graduation gates",
+				description: "₹20L paper trading sandbox (India + US Alpaca) & graduation gates",
 				badge: "PAPER",
 			},
 		],

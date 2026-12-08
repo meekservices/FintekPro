@@ -28,16 +28,21 @@ import {
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { logger } from "../logger";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.0.0";
-export const TOTAL_INITIAL_PAPER_CAPITAL_INR = 1_000_000; // ₹10,00,000
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.1.0";
+export const TOTAL_INITIAL_PAPER_CAPITAL_INR = 2_000_000; // ₹20,00,000 (₹10L India + ₹10L US Alpaca)
 
-const DEFAULT_SLIPPAGE_BPS = 20; // 20 bps adverse slippage (within 18-30 bps SOP envelope)
+const DEFAULT_INDIA_SLIPPAGE_BPS = 20; // 20 bps adverse slippage (India SOP envelope)
+const DEFAULT_US_SLIPPAGE_BPS = 10; // 10 bps adverse slippage (liquid US mega-caps & ETFs)
+const USD_INR_RATE = Number(process.env.USD_INR_RATE || 85.0);
 const MAX_SINGLE_LEG_CAPITAL_PCT = 0.25; // Max 25% of an engine's capital per single leg
 const DAILY_LOSS_FREEZE_PCT = -2.5; // Hard freeze at -2.5% intraday MTM loss
 const DAILY_LOSS_LIQUIDATE_PCT = -4.0; // Mandatory square-off at -4.0% intraday MTM loss
 
+export type MarketRegionFilter = "all" | "india" | "us";
+export type PaperSegment = "NSE_EQ" | "NSE_FO" | "US_EQ";
+
 /**
- * Default ₹10,00,000 virtual capital split across 4 candidate algo tracks.
+ * Default ₹20,00,000 virtual capital split: ₹10L India (Upstox NSE/BSE) + ₹10L US (Alpaca API).
  */
 const DEFAULT_ENGINE_SEEDS = [
 	{
@@ -45,8 +50,9 @@ const DEFAULT_ENGINE_SEEDS = [
 		engineName: "POTD Tactical Alpha",
 		strategyTrack: "Daily Tactical Momentum & Mean Reversion",
 		marketFeed: "Upstox Live NSE/BSE",
+		market: "india" as const,
 		initialCapital: 300_000,
-		segment: "NSE_EQ" as const,
+		segment: "NSE_EQ" as PaperSegment,
 		universe: ["RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY", "SBIN"],
 	},
 	{
@@ -54,8 +60,9 @@ const DEFAULT_ENGINE_SEEDS = [
 		engineName: "Bharat AlphaBaskets",
 		strategyTrack: "Monthly Cohort Equal-Weight Factor Rotation",
 		marketFeed: "Upstox Live NSE/BSE",
+		market: "india" as const,
 		initialCapital: 250_000,
-		segment: "NSE_EQ" as const,
+		segment: "NSE_EQ" as PaperSegment,
 		universe: ["BHARTIARTL", "LT", "ITC", "AXISBANK", "BAJFINANCE", "SUNPHARMA"],
 	},
 	{
@@ -63,8 +70,9 @@ const DEFAULT_ENGINE_SEEDS = [
 		engineName: "Long-Short Derivatives",
 		strategyTrack: "Hedged Market-Neutral Relative Strength",
 		marketFeed: "Upstox Live NSE F&O",
+		market: "india" as const,
 		initialCapital: 250_000,
-		segment: "NSE_FO" as const,
+		segment: "NSE_FO" as PaperSegment,
 		universe: ["NIFTY", "BANKNIFTY", "RELIANCE", "HDFCBANK", "ICICIBANK"],
 	},
 	{
@@ -72,11 +80,46 @@ const DEFAULT_ENGINE_SEEDS = [
 		engineName: "Model Portfolio Algo",
 		strategyTrack: "Drift-Triggered Core Asset Rebalancer",
 		marketFeed: "Upstox Live NSE/BSE",
+		market: "india" as const,
 		initialCapital: 200_000,
-		segment: "NSE_EQ" as const,
+		segment: "NSE_EQ" as PaperSegment,
 		universe: ["TCS", "HDFCBANK", "INFY", "HINDUNILVR", "KOTAKBANK", "MARUTI"],
 	},
+	{
+		engineId: "alpaca-us-momentum",
+		engineName: "Alpaca US Large-Cap Momentum",
+		strategyTrack: "US Mega-Cap Momentum (NASDAQ / NYSE)",
+		marketFeed: "Alpaca Live US Equities",
+		market: "us" as const,
+		initialCapital: 400_000,
+		segment: "US_EQ" as PaperSegment,
+		universe: ["AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "AVGO"],
+	},
+	{
+		engineId: "alpaca-us-etf-rotation",
+		engineName: "Alpaca US Macro ETF Rotation",
+		strategyTrack: "Cross-Asset & Sector ETF Rotation",
+		marketFeed: "Alpaca Live US Equities",
+		market: "us" as const,
+		initialCapital: 350_000,
+		segment: "US_EQ" as PaperSegment,
+		universe: ["SPY", "QQQ", "XLK", "XLF", "XLE", "XLV", "GLD", "TLT"],
+	},
+	{
+		engineId: "alpaca-us-mean-reversion",
+		engineName: "Alpaca US Quality Reversion",
+		strategyTrack: "Defensive US Blue-Chip Mean Reversion",
+		marketFeed: "Alpaca Live US Equities",
+		market: "us" as const,
+		initialCapital: 250_000,
+		segment: "US_EQ" as PaperSegment,
+		universe: ["JPM", "UNH", "V", "MA", "COST", "LLY", "JNJ"],
+	},
 ] as const;
+
+const US_ENGINE_IDS = new Set<string>(
+	DEFAULT_ENGINE_SEEDS.filter((s) => s.market === "us").map((s) => s.engineId),
+);
 
 export interface IndianStatutoryCostBreakdown {
 	grossValue: number;
@@ -98,12 +141,34 @@ export interface IndianStatutoryCostBreakdown {
  * @param segment - 'NSE_EQ' (delivery) or 'NSE_FO' (derivatives)
  * @returns Full statutory cost breakdown in INR
  */
-export function computeIndianStatutoryCharges(
-	grossValue: number,
+export function computeStatutoryCharges(
+	grossValueInr: number,
 	action: "BUY" | "SELL",
-	segment: "NSE_EQ" | "NSE_FO",
+	segment: PaperSegment,
+	quantity = 1,
 ): IndianStatutoryCostBreakdown {
-	const safeGross = Math.max(0, Number(grossValue) || 0);
+	const safeGross = Math.max(0, Number(grossValueInr) || 0);
+	const r2 = (n: number) => Math.round(n * 100) / 100;
+
+	if (segment === "US_EQ") {
+		// Alpaca zero-commission US equities: SEC Section 31 (sell 0.00278%) + FINRA TAF ($0.000166/sh, max $8.30)
+		const secFeeInr = action === "SELL" ? safeGross * 0.0000278 : 0;
+		const finraTafUsd = action === "SELL" ? Math.min(8.3, quantity * 0.000166) : 0;
+		const finraTafInr = finraTafUsd * USD_INR_RATE;
+		const totalCharges = secFeeInr + finraTafInr;
+		return {
+			grossValue: r2(safeGross),
+			stt: 0,
+			brokerage: 0,
+			exchangeFees: r2(finraTafInr),
+			sebiFee: r2(secFeeInr),
+			stampDuty: 0,
+			gst: 0,
+			totalCharges: r2(totalCharges),
+			formulaApplied: `US_EQ (Alpaca $0 comm): SEC 0.00278%(Sell) + FINRA TAF $0.000166/sh(Sell) @ USD/INR ${USD_INR_RATE.toFixed(2)}`,
+		};
+	}
+
 	const brokerage = safeGross > 0 ? 20 : 0; // ₹20 flat per executed leg
 	const stt =
 		segment === "NSE_EQ"
@@ -123,7 +188,6 @@ export function computeIndianStatutoryCharges(
 	const gst = (brokerage + exchangeFees + sebiFee) * 0.18;
 	const totalCharges = stt + brokerage + exchangeFees + sebiFee + stampDuty + gst;
 
-	const r2 = (n: number) => Math.round(n * 100) / 100;
 	return {
 		grossValue: r2(safeGross),
 		stt: r2(stt),
@@ -379,7 +443,10 @@ class PropAlgoPaperEngine {
 	}
 
 	/**
-	 * Fetches current market prices from listedStocks (real exchange-synced prices, never synthetic).
+	 * Fetches live market prices:
+	 *  - India symbols: from exchange-synced listedStocks (INR)
+	 *  - US symbols: from Alpaca Market Data API (converted to INR at USD_INR_RATE), with listedStocks fallback.
+	 * Never fabricates synthetic prices.
 	 */
 	private async fetchLivePrices(
 		symbols: string[],
@@ -387,26 +454,71 @@ class PropAlgoPaperEngine {
 		const map = new Map<string, { price: number; dayChangePct: number; isin: string | null }>();
 		if (symbols.length === 0) return map;
 
-		const rows = await db
-			.select({
-				symbol: listedStocks.symbol,
-				currentPrice: listedStocks.currentPrice,
-				dayChangePercent: listedStocks.dayChangePercent,
-				isin: listedStocks.isin,
-			})
-			.from(listedStocks)
-			.where(inArray(listedStocks.symbol, symbols));
+		const usUniverse = new Set<string>(
+			DEFAULT_ENGINE_SEEDS.filter((s) => s.market === "us").flatMap((s) => [...s.universe]),
+		);
+		const usSymbols = symbols.filter((s) => usUniverse.has(s));
 
-		for (const row of rows) {
-			const price = Number(row.currentPrice);
-			if (Number.isFinite(price) && price > 0) {
-				map.set(row.symbol, {
-					price,
-					dayChangePct: Number(row.dayChangePercent) || 0,
-					isin: row.isin ?? null,
+		// 1) Try live Alpaca Market Data quotes for US symbols
+		if (usSymbols.length > 0) {
+			try {
+				const { alpacaMarketDataService } = await import("./alpaca/core/alpacaMarketDataService");
+				const quotes = (await alpacaMarketDataService.getLatestQuotes(usSymbols)) as Record<
+					string,
+					{ ap?: number; bp?: number }
+				>;
+				if (quotes && typeof quotes === "object") {
+					for (const sym of usSymbols) {
+						const q = quotes[sym];
+						const ask = Number(q?.ap || 0);
+						const bid = Number(q?.bp || 0);
+						const midUsd = ask > 0 && bid > 0 ? (ask + bid) / 2 : ask || bid;
+						if (Number.isFinite(midUsd) && midUsd > 0) {
+							map.set(sym, {
+								price: Number((midUsd * USD_INR_RATE).toFixed(4)),
+								dayChangePct: 0,
+								isin: null,
+							});
+						}
+					}
+				}
+			} catch (err: unknown) {
+				logger.warn("[PropAlgoPaperEngine] Alpaca live quote fetch unavailable, falling back to DB cache", {
+					error: err instanceof Error ? err.message : String(err),
 				});
 			}
 		}
+
+		// 2) Fetch India symbols (and any US symbols not returned by Alpaca) from listedStocks
+		const missingSymbols = symbols.filter((s) => !map.has(s));
+		if (missingSymbols.length > 0) {
+			const rows = await db
+				.select({
+					symbol: listedStocks.symbol,
+					currentPrice: listedStocks.currentPrice,
+					dayChangePercent: listedStocks.dayChangePercent,
+					isin: listedStocks.isin,
+					currency: listedStocks.currency,
+				})
+				.from(listedStocks)
+				.where(inArray(listedStocks.symbol, missingSymbols));
+
+			for (const row of rows) {
+				const rawPrice = Number(row.currentPrice);
+				if (Number.isFinite(rawPrice) && rawPrice > 0) {
+					const inrPrice =
+						row.currency === "USD" || usUniverse.has(row.symbol)
+							? rawPrice * USD_INR_RATE
+							: rawPrice;
+					map.set(row.symbol, {
+						price: Number(inrPrice.toFixed(4)),
+						dayChangePct: Number(row.dayChangePercent) || 0,
+						isin: row.isin ?? null,
+					});
+				}
+			}
+		}
+
 		return map;
 	}
 
@@ -616,7 +728,9 @@ class PropAlgoPaperEngine {
 						Number(freshAccount.cashBalance) * 0.95,
 						maxLegNotional,
 					);
-					const qty = Math.floor(deployableCash / (pick.price * (1 + DEFAULT_SLIPPAGE_BPS / 10000)));
+					const slippageBps =
+						seed.segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
+					const qty = Math.floor(deployableCash / (pick.price * (1 + slippageBps / 10000)));
 
 					if (qty >= 1) {
 						const ok = await this.executeSimulatedFill({
@@ -680,7 +794,7 @@ class PropAlgoPaperEngine {
 		account: PropPaperAccount;
 		symbol: string;
 		isin: string | null;
-		segment: "NSE_EQ" | "NSE_FO";
+		segment: PaperSegment;
 		action: "BUY" | "SELL";
 		quantity: number;
 		signalPrice: number;
@@ -711,13 +825,13 @@ class PropAlgoPaperEngine {
 			.limit(1);
 		if (dup.length > 0) return false;
 
+		const slippageBps =
+			segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
 		const slippageMultiplier =
-			action === "BUY"
-				? 1 + DEFAULT_SLIPPAGE_BPS / 10000
-				: 1 - DEFAULT_SLIPPAGE_BPS / 10000;
+			action === "BUY" ? 1 + slippageBps / 10000 : 1 - slippageBps / 10000;
 		const fillPrice = Number((signalPrice * slippageMultiplier).toFixed(4));
 		const grossValue = fillPrice * quantity;
-		const charges = computeIndianStatutoryCharges(grossValue, action, segment);
+		const charges = computeStatutoryCharges(grossValue, action, segment, quantity);
 
 		const rmsAudit: RmsAuditDetails = {
 			singleLegCapPassed:
@@ -806,7 +920,7 @@ class PropAlgoPaperEngine {
 			quantity,
 			signalPrice: signalPrice.toFixed(4),
 			simulatedFillPrice: fillPrice.toFixed(4),
-			slippageBps: DEFAULT_SLIPPAGE_BPS.toFixed(2),
+			slippageBps: slippageBps.toFixed(2),
 			grossValue: charges.grossValue.toFixed(2),
 			stt: charges.stt.toFixed(2),
 			brokerage: charges.brokerage.toFixed(2),
@@ -836,7 +950,7 @@ class PropAlgoPaperEngine {
 				winningTradesCount: newWins,
 				grossProfit: newGrossProfit.toFixed(2),
 				grossLoss: newGrossLoss.toFixed(2),
-				avgSlippageBps: DEFAULT_SLIPPAGE_BPS.toFixed(2),
+				avgSlippageBps: slippageBps.toFixed(2),
 				updatedAt: now,
 			})
 			.where(eq(propPaperAccounts.id, account.id));
@@ -844,11 +958,18 @@ class PropAlgoPaperEngine {
 		return true;
 	}
 
+	private matchesMarket(engineId: string, market: MarketRegionFilter): boolean {
+		if (market === "all") return true;
+		const isUs = US_ENGINE_IDS.has(engineId);
+		return market === "us" ? isUs : !isUs;
+	}
+
 	/**
-	 * Returns consolidated ₹10L overview metrics across all paper engines.
+	 * Returns consolidated ₹20L overview metrics across all (or filtered India/US) paper engines.
 	 */
-	async getOverview() {
-		const accounts = await this.markToMarketAll();
+	async getOverview(market: MarketRegionFilter = "all") {
+		const allAccounts = await this.markToMarketAll();
+		const accounts = allAccounts.filter((a) => this.matchesMarket(a.engineId, market));
 		const totalInitial = accounts.reduce((s, a) => s + Number(a.initialCapital), 0);
 		const totalEquity = accounts.reduce((s, a) => s + Number(a.totalEquity), 0);
 		const totalCash = accounts.reduce((s, a) => s + Number(a.cashBalance), 0);
@@ -867,6 +988,8 @@ class PropAlgoPaperEngine {
 		});
 
 		return {
+			marketFilter: market,
+			usdInrRate: USD_INR_RATE,
 			totalInitialCapital: Number(totalInitial.toFixed(2)),
 			totalEquity: Number(totalEquity.toFixed(2)),
 			totalCash: Number(totalCash.toFixed(2)),
@@ -895,52 +1018,53 @@ class PropAlgoPaperEngine {
 		};
 	}
 
-	async getPositions(engineId?: string): Promise<PropPaperPosition[]> {
+	async getPositions(engineId?: string, market: MarketRegionFilter = "all"): Promise<PropPaperPosition[]> {
 		await this.ensureInitialized();
-		if (engineId) {
-			return db
-				.select()
-				.from(propPaperPositions)
-				.where(eq(propPaperPositions.engineId, engineId))
-				.orderBy(desc(propPaperPositions.openedAt));
-		}
-		return db
-			.select()
-			.from(propPaperPositions)
-			.orderBy(desc(propPaperPositions.openedAt));
+		const rows = engineId
+			? await db
+					.select()
+					.from(propPaperPositions)
+					.where(eq(propPaperPositions.engineId, engineId))
+					.orderBy(desc(propPaperPositions.openedAt))
+			: await db
+					.select()
+					.from(propPaperPositions)
+					.orderBy(desc(propPaperPositions.openedAt));
+		return rows.filter((r) => this.matchesMarket(r.engineId, market));
 	}
 
-	async getTrades(params: { engineId?: string; page: number; limit: number }): Promise<{
+	async getTrades(params: {
+		engineId?: string;
+		market?: MarketRegionFilter;
+		page: number;
+		limit: number;
+	}): Promise<{
 		items: PropPaperTrade[];
 		total: number;
 	}> {
 		await this.ensureInitialized();
+		const market = params.market ?? "all";
 		const offset = (params.page - 1) * params.limit;
-		const whereClause = params.engineId
-			? eq(propPaperTrades.engineId, params.engineId)
-			: undefined;
+		const matchingEngineIds = DEFAULT_ENGINE_SEEDS.filter((s) =>
+			params.engineId ? s.engineId === params.engineId : this.matchesMarket(s.engineId, market),
+		).map((s) => s.engineId);
+
+		if (matchingEngineIds.length === 0) return { items: [], total: 0 };
+
+		const whereClause = inArray(propPaperTrades.engineId, matchingEngineIds);
 
 		const [items, countRes] = await Promise.all([
-			whereClause
-				? db
-						.select()
-						.from(propPaperTrades)
-						.where(whereClause)
-						.orderBy(desc(propPaperTrades.executedAt))
-						.limit(params.limit)
-						.offset(offset)
-				: db
-						.select()
-						.from(propPaperTrades)
-						.orderBy(desc(propPaperTrades.executedAt))
-						.limit(params.limit)
-						.offset(offset),
-			whereClause
-				? db
-						.select({ count: sql<number>`count(*)::int` })
-						.from(propPaperTrades)
-						.where(whereClause)
-				: db.select({ count: sql<number>`count(*)::int` }).from(propPaperTrades),
+			db
+				.select()
+				.from(propPaperTrades)
+				.where(whereClause)
+				.orderBy(desc(propPaperTrades.executedAt))
+				.limit(params.limit)
+				.offset(offset),
+			db
+				.select({ count: sql<number>`count(*)::int` })
+				.from(propPaperTrades)
+				.where(whereClause),
 		]);
 
 		return { items, total: countRes[0]?.count ?? 0 };

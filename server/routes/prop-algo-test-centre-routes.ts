@@ -17,13 +17,17 @@ import { logger } from "../logger";
 import {
 	PROP_PAPER_ENGINE_VERSION,
 	propAlgoPaperEngine,
+	type MarketRegionFilter,
 } from "../services/prop-algo-paper-engine";
 
 const router = Router();
 router.use(requireAdmin);
 
+const marketSchema = z.enum(["all", "india", "us"]).default("all");
+
 const tradesQuerySchema = z.object({
 	engineId: z.string().max(80).optional(),
+	market: marketSchema,
 	page: z.coerce.number().int().min(1).default(1),
 	limit: z.coerce.number().int().min(1).max(100).default(25),
 });
@@ -45,8 +49,10 @@ function meta() {
  */
 router.get("/overview", async (req: Request, res: Response) => {
 	const start = Date.now();
+	const marketParsed = marketSchema.safeParse(req.query.market);
+	const market: MarketRegionFilter = marketParsed.success ? marketParsed.data : "all";
 	try {
-		const data = await propAlgoPaperEngine.getOverview();
+		const data = await propAlgoPaperEngine.getOverview(market);
 		logger.info("[AlgoTestCentre] Overview fetched", {
 			event: "ALGO_TEST_CENTRE_OVERVIEW",
 			user_id: req.user?.id,
@@ -78,12 +84,14 @@ router.get("/overview", async (req: Request, res: Response) => {
  */
 router.get("/positions", async (req: Request, res: Response) => {
 	const start = Date.now();
+	const marketParsed = marketSchema.safeParse(req.query.market);
+	const market: MarketRegionFilter = marketParsed.success ? marketParsed.data : "all";
 	try {
 		const engineId =
 			typeof req.query.engineId === "string" && req.query.engineId.trim()
 				? req.query.engineId.trim()
 				: undefined;
-		const positions = await propAlgoPaperEngine.getPositions(engineId);
+		const positions = await propAlgoPaperEngine.getPositions(engineId, market);
 		res.json({ success: true, data: positions, meta: meta() });
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : "Failed to fetch paper positions";
@@ -121,9 +129,10 @@ router.get("/trades", async (req: Request, res: Response) => {
 	}
 
 	try {
-		const { engineId, page, limit } = parsed.data;
+		const { engineId, market, page, limit } = parsed.data;
 		const { items, total } = await propAlgoPaperEngine.getTrades({
 			engineId,
+			market,
 			page,
 			limit,
 		});

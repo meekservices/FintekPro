@@ -83,6 +83,8 @@ interface PropPaperAccount {
 }
 
 interface OverviewPayload {
+	marketFilter?: "all" | "india" | "us";
+	usdInrRate?: number;
 	totalInitialCapital: number;
 	totalEquity: number;
 	totalCash: number;
@@ -155,6 +157,7 @@ function formatINR(value: number | string): string {
 
 export default function AlgoTestCentrePage() {
 	const { toast } = useToast();
+	const [marketFilter, setMarketFilter] = useState<"all" | "india" | "us">("all");
 	const [tradePage, setTradePage] = useState(1);
 
 	const {
@@ -163,7 +166,9 @@ export default function AlgoTestCentrePage() {
 		refetch: refetchOverview,
 		isFetching: fetchingOverview,
 	} = useQuery<{ success: boolean; data: OverviewPayload }>({
-		queryKey: ["/api/admin/algo-test-centre/overview"],
+		queryKey: ["/api/admin/algo-test-centre/overview", marketFilter],
+		queryFn: () =>
+			apiRequest(`/api/admin/algo-test-centre/overview?market=${marketFilter}`),
 		refetchInterval: 30000,
 	});
 
@@ -171,7 +176,9 @@ export default function AlgoTestCentrePage() {
 		success: boolean;
 		data: PropPaperPosition[];
 	}>({
-		queryKey: ["/api/admin/algo-test-centre/positions"],
+		queryKey: ["/api/admin/algo-test-centre/positions", marketFilter],
+		queryFn: () =>
+			apiRequest(`/api/admin/algo-test-centre/positions?market=${marketFilter}`),
 		refetchInterval: 30000,
 	});
 
@@ -179,9 +186,11 @@ export default function AlgoTestCentrePage() {
 		success: boolean;
 		data: { items: PropPaperTrade[]; page: number; limit: number; total: number };
 	}>({
-		queryKey: ["/api/admin/algo-test-centre/trades", tradePage],
+		queryKey: ["/api/admin/algo-test-centre/trades", marketFilter, tradePage],
 		queryFn: () =>
-			apiRequest(`/api/admin/algo-test-centre/trades?page=${tradePage}&limit=25`),
+			apiRequest(
+				`/api/admin/algo-test-centre/trades?market=${marketFilter}&page=${tradePage}&limit=25`,
+			),
 	});
 
 	const invalidateAll = () => {
@@ -287,9 +296,9 @@ export default function AlgoTestCentrePage() {
 				<div className="flex items-center gap-3">
 					<FlaskConical className="h-5 w-5 text-amber-500 flex-shrink-0" />
 					<div>
-						<div className="flex items-center gap-2">
+						<div className="flex items-center gap-2 flex-wrap">
 							<span className="text-sm font-bold text-foreground">
-								PAPER TRADING TEST CENTRE — ₹10,00,000 VIRTUAL CAPITAL
+								PAPER TRADING TEST CENTRE — ₹20,00,000 VIRTUAL CAPITAL (₹10L INDIA + ₹10L US ALPACA)
 							</span>
 							<Badge
 								variant="outline"
@@ -299,7 +308,7 @@ export default function AlgoTestCentrePage() {
 							</Badge>
 						</div>
 						<p className="text-xs text-muted-foreground mt-0.5">
-							Evaluates autonomous algo engines on live NSE/BSE prices net of Indian statutory charges (STT, Brokerage, Exchange, SEBI, Stamp, GST) & 20 bps slippage. Live promotion is hard-locked under FINTEK-POL-PRO-ALGO-2026-01.
+							Evaluates India (Upstox NSE/BSE) & US (Alpaca API) algo engines on live prices net of statutory charges (India STT/GST/20 bps; US SEC/FINRA/10 bps). Live promotion is hard-locked under FINTEK-POL-PRO-ALGO-2026-01 & FEMA/IFSC gates.
 						</p>
 					</div>
 				</div>
@@ -326,6 +335,35 @@ export default function AlgoTestCentrePage() {
 						<Play className="h-4 w-4 mr-1.5" />
 						{runCycleMutation.isPending ? "Evaluating..." : "Run Paper Cycle"}
 					</Button>
+				</div>
+			</div>
+
+			{/* Market Region Filter Bar */}
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex items-center gap-1.5">
+					{(
+						[
+							{ id: "all", label: "All Markets (₹20L)" },
+							{ id: "india", label: "India NSE/BSE (₹10L)" },
+							{ id: "us", label: "US Alpaca API (₹10L)" },
+						] as const
+					).map((opt) => (
+						<Button
+							key={opt.id}
+							size="sm"
+							variant={marketFilter === opt.id ? "default" : "outline"}
+							onClick={() => {
+								setMarketFilter(opt.id);
+								setTradePage(1);
+							}}
+							data-testid={`btn-market-filter-${opt.id}`}
+						>
+							{opt.label}
+						</Button>
+					))}
+				</div>
+				<div className="text-xs text-muted-foreground font-mono">
+					USD/INR Ref: ₹{(overview?.usdInrRate ?? 85).toFixed(2)} · {overview?.engineVersion ?? "prop-paper-v1.1.0"}
 				</div>
 			</div>
 
@@ -804,9 +842,9 @@ export default function AlgoTestCentrePage() {
 								</p>
 							</div>
 							<div className="p-3 rounded-lg border space-y-1">
-								<div className="font-semibold">4. Risk & Volatility Disclosure</div>
+								<div className="font-semibold">4. FEMA / ODI / GIFT City IFSC (US Alpaca)</div>
 								<p className="text-xs text-muted-foreground">
-									Paper trading profitability does not guarantee live market profits. Algorithmic strategies are subject to regime shifts, liquidity gaps, and market volatility.
+									US Alpaca paper engines are evaluated in virtual INR/USD. Moving US prop trading to real money requires RBI FEMA/ODI or GIFT City IFSC compliance approval in addition to passing all 8 graduation gates. Paper performance does not guarantee live profits.
 								</p>
 							</div>
 						</CardContent>
