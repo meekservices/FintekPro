@@ -90,12 +90,42 @@ const OPENROUTER_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free";
 // Uses OpenAI-compatible endpoint via a thin wrapper if ANTHROPIC_API_KEY is set
 const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
+// SambaNova Cloud — free tier ultra-fast LPU inference. Get key: https://cloud.sambanova.ai
+const sambanova = process.env.SAMBANOVA_API_KEY
+	? new OpenAI({
+			baseURL: "https://api.sambanova.ai/v1",
+			apiKey: process.env.SAMBANOVA_API_KEY,
+		})
+	: null;
+const SAMBANOVA_DEFAULT_MODEL = "Meta-Llama-3.3-70B-Instruct";
+
+// Mistral AI — generous free Experiment tier (~1B tokens/month). Get key: https://console.mistral.ai
+const mistral = process.env.MISTRAL_API_KEY
+	? new OpenAI({
+			baseURL: "https://api.mistral.ai/v1",
+			apiKey: process.env.MISTRAL_API_KEY,
+		})
+	: null;
+const MISTRAL_DEFAULT_MODEL = "mistral-small-latest";
+
+// NVIDIA NIM — free developer tier (40 RPM). Get key: https://build.nvidia.com
+const nvidia = process.env.NVIDIA_API_KEY
+	? new OpenAI({
+			baseURL: "https://integrate.api.nvidia.com/v1",
+			apiKey: process.env.NVIDIA_API_KEY,
+		})
+	: null;
+const NVIDIA_DEFAULT_MODEL = "meta/llama-3.3-70b-instruct";
+
 export type AIProvider =
 	| "openai"
 	| "openai-direct"
 	| "gemini"
 	| "groq"
 	| "cerebras"
+	| "sambanova"
+	| "mistral"
+	| "nvidia"
 	| "cloudflare"
 	| "openrouter"
 	| "anthropic";
@@ -123,6 +153,10 @@ export type AIModel =
 	| "gpt-oss-120b" // Flagship reasoning on Cerebras
 	| "qwen-3.8-27b" // Fast Qwen 3.8 27B on Cerebras
 	| "llama-3.3-70b" // Legacy alias
+	// ── SambaNova / Mistral / NVIDIA NIM (Free-tier OpenAI-compatible) ────
+	| "Meta-Llama-3.3-70B-Instruct"
+	| "mistral-small-latest"
+	| "meta/llama-3.3-70b-instruct"
 	| "llama3.1-8b"   // Legacy alias
 	// ── Cloudflare Workers AI (free forever) ────────────────────────────────
 	| "@cf/meta/llama-3.3-70b-instruct-fp8-fast" // Llama 3.3 70B on Cloudflare — free
@@ -252,6 +286,9 @@ export class AIService {
 		gemini: { healthy: true, lastErrorTime: 0 },
 		groq: { healthy: true, lastErrorTime: 0 },
 		cerebras: { healthy: true, lastErrorTime: 0 },
+		sambanova: { healthy: true, lastErrorTime: 0 },
+		mistral: { healthy: true, lastErrorTime: 0 },
+		nvidia: { healthy: true, lastErrorTime: 0 },
 		cloudflare: { healthy: true, lastErrorTime: 0 },
 		openrouter: { healthy: true, lastErrorTime: 0 },
 		anthropic: { healthy: true, lastErrorTime: 0 },
@@ -278,6 +315,24 @@ export class AIService {
 			cerebras: {
 				dailyRequestLimit: 14_400,
 				dailyTokenLimit: 1_000_000, // Free tier 1M TPD -> 98% cap = 980,000
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+			sambanova: {
+				dailyRequestLimit: 500, // 98% cap = 490 RPD
+				dailyTokenLimit: 500_000, // 98% cap = 490,000 TPD
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+			mistral: {
+				dailyRequestLimit: 500, // 98% cap = 490 RPD
+				dailyTokenLimit: 1_000_000, // 98% cap = 980,000 TPD
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+			nvidia: {
+				dailyRequestLimit: 500, // 98% cap = 490 RPD
+				dailyTokenLimit: 500_000, // 98% cap = 490,000 TPD
 				usedRequests: 0,
 				usedTokens: 0,
 			},
@@ -468,6 +523,9 @@ export class AIService {
 		gemini: 10, // Generous — large free quota
 		groq: 8, // Free tier TPM limit is generous but TPD is finite
 		cerebras: 5, // Free tier is narrow — cap tightly
+		sambanova: 5,
+		mistral: 4,
+		nvidia: 5,
 		cloudflare: 6,
 		openrouter: 6, // Free tier rate limits: 20 RPM
 		anthropic: 4,
@@ -706,6 +764,9 @@ export class AIService {
 			{ provider: "groq", model: "openai/gpt-oss-120b" },
 			{ provider: "cerebras", model: "qwen-3.8-27b" },
 			{ provider: "cerebras", model: "gpt-oss-120b" },
+			{ provider: "sambanova", model: "Meta-Llama-3.3-70B-Instruct" },
+			{ provider: "mistral", model: "mistral-small-latest" },
+			{ provider: "nvidia", model: "meta/llama-3.3-70b-instruct" },
 			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 			{ provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" },
 			{ provider: "openrouter", model: "liquid/lfm-3-1.7b:free" },
@@ -721,6 +782,9 @@ export class AIService {
 			{ provider: "groq", model: "openai/gpt-oss-20b" },
 			{ provider: "groq", model: "qwen/qwen3.8-27b" },
 			{ provider: "cerebras", model: "gpt-oss-120b" },
+			{ provider: "sambanova", model: "Meta-Llama-3.3-70B-Instruct" },
+			{ provider: "mistral", model: "mistral-small-latest" },
+			{ provider: "nvidia", model: "meta/llama-3.3-70b-instruct" },
 			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 			{ provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" },
 			{ provider: "openrouter", model: "liquid/lfm-3-1.7b:free" },
@@ -820,6 +884,33 @@ export class AIService {
 						result = await this.chatWithCerebras(
 							sanitizedMessages,
 							model,
+							temperature,
+							maxTokens,
+						);
+					} else if (provider === "sambanova" && sambanova) {
+						result = await this.chatWithOpenAICompatibleProvider(
+							sambanova,
+							"sambanova",
+							SAMBANOVA_DEFAULT_MODEL,
+							sanitizedMessages,
+							temperature,
+							maxTokens,
+						);
+					} else if (provider === "mistral" && mistral) {
+						result = await this.chatWithOpenAICompatibleProvider(
+							mistral,
+							"mistral",
+							MISTRAL_DEFAULT_MODEL,
+							sanitizedMessages,
+							temperature,
+							maxTokens,
+						);
+					} else if (provider === "nvidia" && nvidia) {
+						result = await this.chatWithOpenAICompatibleProvider(
+							nvidia,
+							"nvidia",
+							NVIDIA_DEFAULT_MODEL,
+							sanitizedMessages,
 							temperature,
 							maxTokens,
 						);
@@ -1314,6 +1405,38 @@ export class AIService {
 		const usage: AIUsageMetrics = {
 			provider: "cerebras",
 			model: cerebrasModel,
+			promptTokens: response.usage?.prompt_tokens || 0,
+			completionTokens: response.usage?.completion_tokens || 0,
+			totalTokens: response.usage?.total_tokens || 0,
+			requestId: response.id,
+			timestamp: new Date(),
+		};
+		this.usageMetrics.push(usage);
+		return { content, usage };
+	}
+
+	/**
+	 * Generic OpenAI-compatible chat helper for free-tier providers (SambaNova, Mistral, NVIDIA NIM).
+	 */
+	private async chatWithOpenAICompatibleProvider(
+		client: OpenAI,
+		provider: AIProvider,
+		model: string,
+		messages: ChatMessage[],
+		temperature: number,
+		maxTokens: number,
+	): Promise<{ content: string; usage: AIUsageMetrics }> {
+		const response = await client.chat.completions.create({
+			model,
+			messages: messages as unknown as OpenAI.Chat.Completions.ChatCompletionMessageParam[],
+			temperature,
+			max_tokens: maxTokens,
+			stream: false,
+		});
+		const content = response.choices[0]?.message?.content || "";
+		const usage: AIUsageMetrics = {
+			provider,
+			model,
 			promptTokens: response.usage?.prompt_tokens || 0,
 			completionTokens: response.usage?.completion_tokens || 0,
 			totalTokens: response.usage?.total_tokens || 0,
