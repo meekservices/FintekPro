@@ -258,6 +258,107 @@ export class AIService {
 	};
 	private COOL_DOWN_MS = 5 * 60 * 1000; // 5 minutes cool-down for 429s
 
+	// ── Proactive 98% Free-Tier Daily Budget Guard (avoids 429 storms before paid fallback) ──
+	private readonly FREE_TIER_CAP_RATIO = 0.98;
+	private freeTierUsage = {
+		lastResetDateIst: new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().split("T")[0],
+		providers: {
+			gemini: {
+				dailyRequestLimit: 500, // Free tier 500 RPD -> 98% cap = 490
+				dailyTokenLimit: 1_000_000,
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+			groq: {
+				dailyRequestLimit: 14_400,
+				dailyTokenLimit: 200_000, // Free tier 200K TPD -> 98% cap = 196,000
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+			cerebras: {
+				dailyRequestLimit: 14_400,
+				dailyTokenLimit: 1_000_000, // Free tier 1M TPD -> 98% cap = 980,000
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+			cloudflare: {
+				dailyRequestLimit: 300, // ~10K neurons/day -> 98% cap = 294
+				dailyTokenLimit: 500_000,
+				usedRequests: 0,
+				usedTokens: 0,
+			},
+		} as Record<
+			string,
+			{
+				dailyRequestLimit: number;
+				dailyTokenLimit: number;
+				usedRequests: number;
+				usedTokens: number;
+			}
+		>,
+	};
+
+	private syncFreeTierDailyWindow(): void {
+		const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().split("T")[0];
+		if (this.freeTierUsage.lastResetDateIst !== todayIst) {
+			for (const entry of Object.values(this.freeTierUsage.providers)) {
+				entry.usedRequests = 0;
+				entry.usedTokens = 0;
+			}
+			this.freeTierUsage.lastResetDateIst = todayIst;
+		}
+	}
+
+	private isFreeTierCapReached(provider: AIProvider): boolean {
+		this.syncFreeTierDailyWindow();
+		const entry = this.freeTierUsage.providers[provider];
+		if (!entry) return false;
+		const reqCap = Math.floor(entry.dailyRequestLimit * this.FREE_TIER_CAP_RATIO);
+		const tokCap = Math.floor(entry.dailyTokenLimit * this.FREE_TIER_CAP_RATIO);
+		return entry.usedRequests >= reqCap || entry.usedTokens >= tokCap;
+	}
+
+	private recordFreeTierUsage(provider: AIProvider, totalTokens: number): void {
+		this.syncFreeTierDailyWindow();
+		const entry = this.freeTierUsage.providers[provider];
+		if (!entry) return;
+		entry.usedRequests += 1;
+		entry.usedTokens += Math.max(0, Math.round(totalTokens || 0));
+		if (this.isFreeTierCapReached(provider)) {
+			logger.warn(
+				`[AIService] Proactive 98% free-tier cap reached for ${provider} (${entry.usedRequests}/${entry.dailyRequestLimit} req, ${entry.usedTokens}/${entry.dailyTokenLimit} tok) — rotating to next provider`,
+				{
+					event: "AI_FREE_TIER_CAP_REACHED",
+					provider,
+					used_requests: entry.usedRequests,
+					used_tokens: entry.usedTokens,
+					cap_ratio: this.FREE_TIER_CAP_RATIO,
+				},
+			);
+		}
+	}
+
+	public getFreeTierBudgetStatus() {
+		this.syncFreeTierDailyWindow();
+		return {
+			capRatio: this.FREE_TIER_CAP_RATIO,
+			lastResetDateIst: this.freeTierUsage.lastResetDateIst,
+			providers: Object.fromEntries(
+				Object.entries(this.freeTierUsage.providers).map(([name, e]) => [
+					name,
+					{
+						...e,
+						requestCap98: Math.floor(e.dailyRequestLimit * this.FREE_TIER_CAP_RATIO),
+						tokenCap98: Math.floor(e.dailyTokenLimit * this.FREE_TIER_CAP_RATIO),
+						requestUtilizationPct: Number(((e.usedRequests / e.dailyRequestLimit) * 100).toFixed(1)),
+						tokenUtilizationPct: Number(((e.usedTokens / e.dailyTokenLimit) * 100).toFixed(1)),
+						capped: this.isFreeTierCapReached(name as AIProvider),
+					},
+				]),
+			),
+		};
+	}
+
 	// ── OpenAI $20 Paid Fallback Budget Guard (managed by Iris-CFO Desk) ──
 	private openAiBudget = {
 		totalCreditsUsd: 20.0,
@@ -408,6 +509,7 @@ export class AIService {
 	}
 
 	private isProviderHealthy(provider: AIProvider): boolean {
+		if (this.isFreeTierCapReached(provider)) return false;
 		const status = this.providerStatus[provider] as {
 			healthy: boolean;
 			lastErrorTime: number;
@@ -777,6 +879,10 @@ export class AIService {
 					}
 
 					this.releaseSlot(provider);
+					const usedTokens =
+						(result.usage?.promptTokens ?? 0) +
+						(result.usage?.completionTokens ?? 0);
+					this.recordFreeTierUsage(provider, usedTokens);
 
 					// Self-healing: If provider was previously unhealthy, restore it and auto-resolve open errors
 					if (this.providerStatus[provider] && !this.providerStatus[provider].healthy) {
