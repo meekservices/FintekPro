@@ -97,7 +97,7 @@ const sambanova = process.env.SAMBANOVA_API_KEY
 			apiKey: process.env.SAMBANOVA_API_KEY,
 		})
 	: null;
-const SAMBANOVA_DEFAULT_MODEL = "Meta-Llama-3.3-70B-Instruct";
+const SAMBANOVA_DEFAULT_MODEL = "gpt-oss-120b";
 
 // Mistral AI — generous free Experiment tier (~1B tokens/month). Get key: https://console.mistral.ai
 const mistral = process.env.MISTRAL_API_KEY
@@ -115,7 +115,7 @@ const nvidia = process.env.NVIDIA_API_KEY
 			apiKey: process.env.NVIDIA_API_KEY,
 		})
 	: null;
-const NVIDIA_DEFAULT_MODEL = "meta/llama-3.3-70b-instruct";
+const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
 
 export type AIProvider =
 	| "openai"
@@ -154,9 +154,8 @@ export type AIModel =
 	| "qwen-3.8-27b" // Fast Qwen 3.8 27B on Cerebras
 	| "llama-3.3-70b" // Legacy alias
 	// ── SambaNova / Mistral / NVIDIA NIM (Free-tier OpenAI-compatible) ────
-	| "Meta-Llama-3.3-70B-Instruct"
 	| "mistral-small-latest"
-	| "meta/llama-3.3-70b-instruct"
+	| "nvidia/nemotron-3.5-lightning-30b-a3b"
 	| "llama3.1-8b"   // Legacy alias
 	// ── Cloudflare Workers AI (free forever) ────────────────────────────────
 	| "@cf/meta/llama-3.3-70b-instruct-fp8-fast" // Llama 3.3 70B on Cloudflare — free
@@ -762,12 +761,12 @@ export class AIService {
 			{ provider: "gemini", model: "gemini-3.5-flash" },
 			{ provider: "gemini", model: "gemini-2.5-flash" },
 			{ provider: "groq", model: "openai/gpt-oss-120b" },
+			{ provider: "nvidia", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
+			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 			{ provider: "cerebras", model: "qwen-3.8-27b" },
 			{ provider: "cerebras", model: "gpt-oss-120b" },
-			{ provider: "sambanova", model: "Meta-Llama-3.3-70B-Instruct" },
+			{ provider: "sambanova", model: "gpt-oss-120b" },
 			{ provider: "mistral", model: "mistral-small-latest" },
-			{ provider: "nvidia", model: "meta/llama-3.3-70b-instruct" },
-			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
 			{ provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" },
 			{ provider: "openrouter", model: "liquid/lfm-3-1.7b:free" },
 			{ provider: "openai-direct", model: "gpt-5-nano" },
@@ -781,11 +780,11 @@ export class AIService {
 			{ provider: "groq", model: "openai/gpt-oss-120b" },
 			{ provider: "groq", model: "openai/gpt-oss-20b" },
 			{ provider: "groq", model: "qwen/qwen3.8-27b" },
-			{ provider: "cerebras", model: "gpt-oss-120b" },
-			{ provider: "sambanova", model: "Meta-Llama-3.3-70B-Instruct" },
-			{ provider: "mistral", model: "mistral-small-latest" },
-			{ provider: "nvidia", model: "meta/llama-3.3-70b-instruct" },
+			{ provider: "nvidia", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
 			{ provider: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+			{ provider: "cerebras", model: "gpt-oss-120b" },
+			{ provider: "sambanova", model: "gpt-oss-120b" },
+			{ provider: "mistral", model: "mistral-small-latest" },
 			{ provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free" },
 			{ provider: "openrouter", model: "liquid/lfm-3-1.7b:free" },
 			{ provider: "openai-direct", model: "gpt-5-nano" },
@@ -1014,6 +1013,18 @@ export class AIService {
 						error.status ||
 						error.statusCode ||
 						(error.response ? error.response.status : "N/A");
+
+					const is402 =
+						error.status === 402 ||
+						error.message?.includes("402") ||
+						error.message?.includes("PAYMENT_METHOD_REQUIRED") ||
+						error.message?.includes("billing_no_api_budget_configured");
+
+					if (is402) {
+						this.markProviderUnhealthy(provider, 6 * 60 * 60 * 1000); // 6h cooldown for billing-blocked providers
+						this.releaseSlot(provider);
+						break;
+					}
 
 					const is429 =
 						error.status === 429 ||
