@@ -69,10 +69,10 @@ const PHASE_B3_NEW_CHAPTERS = [
     ch: 3,
     file: "NISM_XB_Ch03_Tax_Planning_87A_12L_50AA_SGB_2026_16x9_v01",
     title: "NISM Series X-B Unit 3: §87A ₹12L Trap, §50AA & SGB 2026 (2-Min)",
-    summary: "Master 2025–2026 personal tax planning for Series X-B: §115BAC ₹12L/₹12.75L §87A rebate & special-rate STCG/LTCG exclusion, §50AA >65% debt redefinition (Gold ETFs 12.5% LTCG), Budget 2026 SGB secondary-market 12.5% rule, §64 clubbing & 8-year loss carry-forward.",
+    summary: "Master 2025–2026 personal tax planning for Series X-B: §115BAC ₹12L/₹12.75L §87A rebate & special-rate STCG/LTCG exclusion, §50AA 65%+ debt redefinition (Gold ETFs 12.5% LTCG), Budget 2026 SGB secondary-market 12.5% rule, §64 clubbing & 8-year loss carry-forward.",
     chapters: [
       "00:00 3.1 New Regime §87A ₹12L Rebate & Special-Rate Trap",
-      "00:45 3.2 §111A/§112A & §50AA >65% Debt (Gold ETF Carve-Out)",
+      "00:45 3.2 §111A/§112A & §50AA 65%+ Debt (Gold ETF Carve-Out)",
       "01:22 3.3 Budget 2026 SGB Secondary Rule, §64 Clubbing & Losses",
     ],
     tags: ["NISM Series X-B", "Section 87A 12 Lakh Special Rate", "Section 50AA 65 Percent Debt", "Gold ETF LTCG 12.5", "Budget 2026 SGB Secondary Market", "SEBI RIA Tax Planning", "FintekPro"],
@@ -93,7 +93,7 @@ const PHASE_B3_NEW_CHAPTERS = [
     ch: 5,
     file: "NISM_XB_Ch05_Product_Analysis_MPT_CAPM_Rebalancing_16x9_v01",
     title: "NISM Series X-B Unit 5: MPT, CAPM & CPPI Rebalancing (2-Min | 2026)",
-    summary: "Master 20% of NISM Series X-B: Markowitz Efficient Frontier (ρ < +1), CML (σ) vs SML/CAPM (β), Strategic vs Tactical allocation, Buy-and-Hold vs Constant-Mix vs CPPI payoffs, worked ₹100L CPPI numeric, and Bullet/Ladder/Barbell bond strategies.",
+    summary: "Master 20% of NISM Series X-B: Markowitz Efficient Frontier (ρ below +1), CML (σ) vs SML/CAPM (β), Strategic vs Tactical allocation, Buy-and-Hold vs Constant-Mix vs CPPI payoffs, worked ₹100L CPPI numeric, and Bullet/Ladder/Barbell bond strategies.",
     chapters: [
       "00:00 5.1 Markowitz Efficient Frontier, CML vs SML & CAPM",
       "00:46 5.2 Buy-and-Hold vs Constant-Mix vs CPPI Payoffs",

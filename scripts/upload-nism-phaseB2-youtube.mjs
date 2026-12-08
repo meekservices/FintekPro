@@ -56,10 +56,10 @@ const PHASE_B2_NEW_CHAPTERS = [
     ch: 3,
     file: "NISM_XA_Ch03_Financial_Ratios_CashFlow_NetWorth_16x9_v01",
     title: "NISM Series X-A Ch 3: Financial Ratios & Net Worth (2-Min Revision | 2026)",
-    summary: "Master household balance-sheet diagnostics for NISM Series X-A: Market-Value Net Worth, Liquidity Ratio (3–6 months), Savings Ratio, Debt-to-Income (<35–40%), Solvency vs Debt-to-Asset (100% identity), and Good vs Bad Debt.",
+    summary: "Master household balance-sheet diagnostics for NISM Series X-A: Market-Value Net Worth, Liquidity Ratio (3–6 months), Savings Ratio, Debt-to-Income (≤35–40%), Solvency vs Debt-to-Asset (100% identity), and Good vs Bad Debt.",
     chapters: [
       "00:00 3.1 Market-Value Net Worth & Liquidity Ratio (3–6 Mo)",
-      "00:41 3.2 Savings Ratio, DTI (<40%) & Solvency Identity",
+      "00:41 3.2 Savings Ratio, DTI (≤40%) & Solvency Identity",
       "01:15 3.3 Good Debt vs Bad Debt & Emergency Fund Sequencing",
     ],
     tags: ["NISM Series X-A", "Personal Financial Ratios", "Liquidity Ratio", "Solvency Ratio", "Debt to Income", "SEBI RIA", "FintekPro", "FintekPro Academy"],
@@ -303,7 +303,14 @@ async function main() {
     const uploaded = await putRes.json();
     if (!putRes.ok) throw new Error(`Upload failed (${putRes.status}): ${JSON.stringify(uploaded)}`);
 
+    await fetchWithRetry("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ snippet: { playlistId: plId, resourceId: { kind: "youtube#video", videoId: uploaded.id } } }),
+    });
+
     if (fs.existsSync(thumbPath)) {
+      await new Promise((r) => setTimeout(r, 8500)); // YT-SOP v2.0 thumbnail pacing
       const tRes = await fetchWithRetry(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${uploaded.id}&uploadType=media`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/png" },
