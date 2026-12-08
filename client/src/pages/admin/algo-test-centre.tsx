@@ -1,0 +1,818 @@
+/**
+ * @file client/src/pages/admin/algo-test-centre.tsx
+ * @description Proprietary Algo Paper Trading Test Centre (₹10,00,000 Virtual Capital).
+ *              Evaluates autonomous algo engines on live exchange prices net of Indian statutory
+ *              charges & slippage, enforcing FINTEK-POL-PRO-ALGO-2026-01 graduation gates before
+ *              any real LLP capital can be unlocked.
+ */
+
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from "@/components/ui/table";
+import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+	Activity,
+	AlertTriangle,
+	Award,
+	CheckCircle2,
+	FlaskConical,
+	Lock,
+	Pause,
+	Play,
+	RefreshCw,
+	RotateCcw,
+	ShieldCheck,
+	TrendingDown,
+	TrendingUp,
+	Wallet,
+	XCircle,
+} from "lucide-react";
+import { format } from "date-fns";
+
+interface GraduationGateCheck {
+	id: string;
+	label: string;
+	required: string;
+	actual: string;
+	passed: boolean;
+}
+
+interface PropPaperAccount {
+	id: string;
+	engineId: string;
+	engineName: string;
+	strategyTrack: string;
+	marketFeed: string;
+	executionMode: string;
+	status: string;
+	initialCapital: string;
+	cashBalance: string;
+	marketValue: string;
+	totalEquity: string;
+	realizedPnl: string;
+	unrealizedPnl: string;
+	totalChargesPaid: string;
+	maxDrawdownPct: string;
+	dailyMtmPct: string;
+	tradingSessions: number;
+	closedTradesCount: number;
+	winningTradesCount: number;
+	avgSlippageBps: string;
+	graduationStatus: string;
+	graduationChecklist: GraduationGateCheck[];
+}
+
+interface OverviewPayload {
+	totalInitialCapital: number;
+	totalEquity: number;
+	totalCash: number;
+	totalMarketValue: number;
+	totalRealizedPnl: number;
+	totalUnrealizedPnl: number;
+	netPnl: number;
+	netRoiPct: number;
+	totalChargesPaid: number;
+	activeEnginesCount: number;
+	totalEnginesCount: number;
+	eligibleForGraduationCount: number;
+	bestEngine: { engineId: string; engineName: string; netPnl: number } | null;
+	realMoneyAtRisk: number;
+	engineVersion: string;
+	calculationTimestamp: string;
+	accounts: PropPaperAccount[];
+}
+
+interface PropPaperPosition {
+	id: string;
+	engineId: string;
+	symbol: string;
+	segment: string;
+	side: string;
+	quantity: number;
+	avgEntryPrice: string;
+	lastLtp: string;
+	marketValue: string;
+	unrealizedPnl: string;
+	unrealizedPnlPct: string;
+	stopLoss: string | null;
+	targetPrice: string | null;
+	openedAt: string;
+}
+
+interface PropPaperTrade {
+	id: string;
+	engineId: string;
+	symbol: string;
+	segment: string;
+	action: string;
+	quantity: number;
+	signalPrice: string;
+	simulatedFillPrice: string;
+	slippageBps: string;
+	grossValue: string;
+	stt: string;
+	brokerage: string;
+	exchangeFees: string;
+	stampDuty: string;
+	gst: string;
+	totalCharges: string;
+	netPnl: string | null;
+	signalRationale: string;
+	rmsChecksPassed: boolean;
+	executedAt: string;
+}
+
+function formatINR(value: number | string): string {
+	const num = typeof value === "string" ? Number(value) : value;
+	if (!Number.isFinite(num)) return "₹0";
+	const abs = Math.abs(num);
+	const formatted = abs.toLocaleString("en-IN", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 2,
+	});
+	return `${num < 0 ? "-" : ""}₹${formatted}`;
+}
+
+export default function AlgoTestCentrePage() {
+	const { toast } = useToast();
+	const [tradePage, setTradePage] = useState(1);
+
+	const {
+		data: overviewRes,
+		isLoading: loadingOverview,
+		refetch: refetchOverview,
+		isFetching: fetchingOverview,
+	} = useQuery<{ success: boolean; data: OverviewPayload }>({
+		queryKey: ["/api/admin/algo-test-centre/overview"],
+		refetchInterval: 30000,
+	});
+
+	const { data: positionsRes, refetch: refetchPositions } = useQuery<{
+		success: boolean;
+		data: PropPaperPosition[];
+	}>({
+		queryKey: ["/api/admin/algo-test-centre/positions"],
+		refetchInterval: 30000,
+	});
+
+	const { data: tradesRes, refetch: refetchTrades } = useQuery<{
+		success: boolean;
+		data: { items: PropPaperTrade[]; page: number; limit: number; total: number };
+	}>({
+		queryKey: ["/api/admin/algo-test-centre/trades", tradePage],
+		queryFn: () =>
+			apiRequest(`/api/admin/algo-test-centre/trades?page=${tradePage}&limit=25`),
+	});
+
+	const invalidateAll = () => {
+		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/overview"] });
+		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/positions"] });
+		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/trades"] });
+	};
+
+	const runCycleMutation = useMutation({
+		mutationFn: () =>
+			apiRequest("/api/admin/algo-test-centre/run-cycle", { method: "POST" }),
+		onSuccess: (res: {
+			data?: { executedTrades: number; skippedNoPrice: number; rmsBlocked: number };
+		}) => {
+			toast({
+				title: "Paper Evaluation Cycle Complete",
+				description: `Simulated ${res?.data?.executedTrades ?? 0} trade(s) on live exchange prices (${res?.data?.skippedNoPrice ?? 0} skipped, ${res?.data?.rmsBlocked ?? 0} RMS-halted).`,
+			});
+			invalidateAll();
+		},
+		onError: (err: Error) => {
+			toast({
+				variant: "destructive",
+				title: "Cycle Failed",
+				description: err.message,
+			});
+		},
+	});
+
+	const togglePauseMutation = useMutation({
+		mutationFn: (engineId: string) =>
+			apiRequest(`/api/admin/algo-test-centre/engines/${engineId}/toggle-pause`, {
+				method: "POST",
+			}),
+		onSuccess: () => {
+			toast({ title: "Engine Status Updated" });
+			invalidateAll();
+		},
+	});
+
+	const resetMutation = useMutation({
+		mutationFn: (engineId: string) =>
+			apiRequest(`/api/admin/algo-test-centre/engines/${engineId}/reset`, {
+				method: "POST",
+			}),
+		onSuccess: () => {
+			toast({
+				title: "Paper Account Reset",
+				description: "Virtual capital restored to initial allocation.",
+			});
+			invalidateAll();
+		},
+	});
+
+	const promoteMutation = useMutation({
+		mutationFn: (engineId: string) =>
+			apiRequest(`/api/admin/algo-test-centre/engines/${engineId}/promote`, {
+				method: "POST",
+			}),
+		onSuccess: (res: { data?: { reason?: string } }) => {
+			toast({
+				title: "Promotion Approved",
+				description: res?.data?.reason || "Engine promoted to next stage.",
+			});
+			invalidateAll();
+		},
+		onError: (err: Error) => {
+			toast({
+				variant: "destructive",
+				title: "Promotion Blocked by Policy",
+				description: err.message,
+			});
+		},
+	});
+
+	const overview = overviewRes?.data;
+	const accounts = overview?.accounts ?? [];
+	const positions = positionsRes?.data ?? [];
+	const trades = tradesRes?.data?.items ?? [];
+	const totalTrades = tradesRes?.data?.total ?? 0;
+
+	if (loadingOverview) {
+		return (
+			<div className="space-y-6">
+				<Skeleton className="h-20 w-full" />
+				<div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+					<Skeleton className="h-28" />
+					<Skeleton className="h-28" />
+					<Skeleton className="h-28" />
+					<Skeleton className="h-28" />
+				</div>
+				<Skeleton className="h-96 w-full" />
+			</div>
+		);
+	}
+
+	const netPnlPositive = (overview?.netPnl ?? 0) >= 0;
+
+	return (
+		<div className="space-y-6">
+			{/* Safety Sandbox Banner */}
+			<div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-3">
+					<FlaskConical className="h-5 w-5 text-amber-500 flex-shrink-0" />
+					<div>
+						<div className="flex items-center gap-2">
+							<span className="text-sm font-bold text-foreground">
+								PAPER TRADING TEST CENTRE — ₹10,00,000 VIRTUAL CAPITAL
+							</span>
+							<Badge
+								variant="outline"
+								className="bg-emerald-500/15 text-emerald-500 border-emerald-500/30 font-mono text-[10px]"
+							>
+								₹0 REAL MONEY AT RISK
+							</Badge>
+						</div>
+						<p className="text-xs text-muted-foreground mt-0.5">
+							Evaluates autonomous algo engines on live NSE/BSE prices net of Indian statutory charges (STT, Brokerage, Exchange, SEBI, Stamp, GST) & 20 bps slippage. Live promotion is hard-locked under FINTEK-POL-PRO-ALGO-2026-01.
+						</p>
+					</div>
+				</div>
+				<div className="flex items-center gap-2">
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() => {
+							refetchOverview();
+							refetchPositions();
+							refetchTrades();
+						}}
+						disabled={fetchingOverview}
+					>
+						<RefreshCw className={`h-4 w-4 mr-1.5 ${fetchingOverview ? "animate-spin" : ""}`} />
+						Refresh MTM
+					</Button>
+					<Button
+						size="sm"
+						onClick={() => runCycleMutation.mutate()}
+						disabled={runCycleMutation.isPending}
+						data-testid="btn-run-paper-cycle"
+					>
+						<Play className="h-4 w-4 mr-1.5" />
+						{runCycleMutation.isPending ? "Evaluating..." : "Run Paper Cycle"}
+					</Button>
+				</div>
+			</div>
+
+			{/* KPI Summary Cards */}
+			<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+				<Card>
+					<CardHeader className="pb-2">
+						<CardDescription className="flex items-center gap-1.5">
+							<Wallet className="h-4 w-4 text-blue-500" />
+							Total Paper Equity
+						</CardDescription>
+						<CardTitle className="text-2xl font-bold">
+							{formatINR(overview?.totalEquity ?? 1_000_000)}
+						</CardTitle>
+					</CardHeader>
+					<CardContent className="text-xs text-muted-foreground space-y-0.5">
+						<div>Initial Seed: {formatINR(overview?.totalInitialCapital ?? 1_000_000)}</div>
+						<div>
+							Cash: {formatINR(overview?.totalCash ?? 0)} · Deployed:{" "}
+							{formatINR(overview?.totalMarketValue ?? 0)}
+						</div>
+					</CardContent>
+				</Card>
+
+				<Card>
+					<CardHeader className="pb-2">
+						<CardDescription className="flex items-center gap-1.5">
+							{netPnlPositive ? (
+								<TrendingUp className="h-4 w-4 text-emerald-500" />
+							) : (
+								<TrendingDown className="h-4 w-4 text-red-500" />
+							)}
+							Net P&L (After Tax & Slippage)
+						</CardDescription>
+						<CardTitle
+							className={`text-2xl font-bold ${
+								netPnlPositive ? "text-emerald-500" : "text-red-500"
+							}`}
+						>
+							{netPnlPositive ? "+" : ""}
+							{formatINR(overview?.netPnl ?? 0)}{" "}
+							<span className="text-sm font-medium">
+								({netPnlPositive ? "+" : ""}
+								{(overview?.netRoiPct ?? 0).toFixed(2)}%)
+							</span>
+						</CardTitle>
+					</CardHeader>
+					<CardContent className="text-xs text-muted-foreground space-y-0.5">
+						<div>
+							Realized: {formatINR(overview?.totalRealizedPnl ?? 0)} · Unrealized:{" "}
+							{formatINR(overview?.totalUnrealizedPnl ?? 0)}
+						</div>
+						<div>Statutory Taxes & Fees: {formatINR(overview?.totalChargesPaid ?? 0)}</div>
+					</CardContent>
+				</Card>
+
+				<Card>
+					<CardHeader className="pb-2">
+						<CardDescription className="flex items-center gap-1.5">
+							<Award className="h-4 w-4 text-amber-500" />
+							Leading Paper Engine
+						</CardDescription>
+						<CardTitle className="text-lg font-bold truncate">
+							{overview?.bestEngine?.engineName ?? "—"}
+						</CardTitle>
+					</CardHeader>
+					<CardContent className="text-xs text-muted-foreground">
+						<div>
+							Net P&L:{" "}
+							<span
+								className={
+									(overview?.bestEngine?.netPnl ?? 0) >= 0
+										? "text-emerald-500 font-semibold"
+										: "text-red-500 font-semibold"
+								}
+							>
+								{formatINR(overview?.bestEngine?.netPnl ?? 0)}
+							</span>
+						</div>
+						<div>
+							{overview?.activeEnginesCount ?? 0} / {overview?.totalEnginesCount ?? 4} engines
+							active
+						</div>
+					</CardContent>
+				</Card>
+
+				<Card>
+					<CardHeader className="pb-2">
+						<CardDescription className="flex items-center gap-1.5">
+							<ShieldCheck className="h-4 w-4 text-purple-500" />
+							Live Graduation Readiness
+						</CardDescription>
+						<CardTitle className="text-2xl font-bold">
+							{overview?.eligibleForGraduationCount ?? 0} /{" "}
+							{overview?.totalEnginesCount ?? 4}
+						</CardTitle>
+					</CardHeader>
+					<CardContent className="text-xs text-muted-foreground">
+						<div>Engines passing 8/8 SOP gates</div>
+						<div className="font-mono text-[10px] mt-0.5">
+							{overview?.engineVersion ?? "prop-paper-v1.0.0"}
+						</div>
+					</CardContent>
+				</Card>
+			</div>
+
+			{/* Main Tabs */}
+			<Tabs defaultValue="leaderboard" className="w-full space-y-4">
+				<TabsList className="flex flex-wrap h-auto gap-1">
+					<TabsTrigger value="leaderboard" data-testid="tab-algo-leaderboard">
+						Engine Leaderboard & Gates ({accounts.length})
+					</TabsTrigger>
+					<TabsTrigger value="positions" data-testid="tab-algo-positions">
+						Open Positions ({positions.length})
+					</TabsTrigger>
+					<TabsTrigger value="blotter" data-testid="tab-algo-blotter">
+						Shadow Trade Blotter ({totalTrades})
+					</TabsTrigger>
+					<TabsTrigger value="policy" data-testid="tab-algo-policy">
+						RMS & Chinese Wall Guardrails
+					</TabsTrigger>
+				</TabsList>
+
+				{/* Tab 1: Engine Leaderboard & Graduation Gates */}
+				<TabsContent value="leaderboard" className="space-y-4">
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+						{accounts.map((acc) => {
+							const initial = Number(acc.initialCapital);
+							const equity = Number(acc.totalEquity);
+							const pnl = equity - initial;
+							const roiPct = initial > 0 ? (pnl / initial) * 100 : 0;
+							const checks = acc.graduationChecklist ?? [];
+							const passedCount = checks.filter((c) => c.passed).length;
+							const allPassed = checks.length > 0 && passedCount === checks.length;
+
+							return (
+								<Card key={acc.engineId} className="flex flex-col">
+									<CardHeader className="pb-3">
+										<div className="flex items-start justify-between gap-2">
+											<div>
+												<CardTitle className="text-lg flex items-center gap-2">
+													{acc.engineName}
+													<Badge variant="outline" className="font-mono text-[10px]">
+														{acc.executionMode}
+													</Badge>
+												</CardTitle>
+												<CardDescription className="text-xs mt-0.5">
+													{acc.strategyTrack} · {acc.marketFeed}
+												</CardDescription>
+											</div>
+											<Badge
+												className={
+													acc.status === "active"
+														? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+														: acc.status === "circuit_halted"
+															? "bg-red-500/15 text-red-500 border-red-500/30"
+															: "bg-amber-500/15 text-amber-500 border-amber-500/30"
+												}
+												variant="outline"
+											>
+												{acc.status.toUpperCase()}
+											</Badge>
+										</div>
+									</CardHeader>
+									<CardContent className="space-y-4 flex-1">
+										<div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-3 text-xs">
+											<div>
+												<div className="text-muted-foreground">Allocation</div>
+												<div className="font-semibold">{formatINR(initial)}</div>
+											</div>
+											<div>
+												<div className="text-muted-foreground">Live Equity</div>
+												<div className="font-semibold">{formatINR(equity)}</div>
+											</div>
+											<div>
+												<div className="text-muted-foreground">Net P&L</div>
+												<div
+													className={`font-bold ${
+														pnl >= 0 ? "text-emerald-500" : "text-red-500"
+													}`}
+												>
+													{pnl >= 0 ? "+" : ""}
+													{formatINR(pnl)} ({roiPct.toFixed(2)}%)
+												</div>
+											</div>
+										</div>
+
+										<div className="space-y-1.5">
+											<div className="flex items-center justify-between text-xs">
+												<span className="font-medium">
+													Graduation Scorecard ({passedCount}/{checks.length || 8} gates)
+												</span>
+												<span className="text-muted-foreground">
+													Taxes paid: {formatINR(acc.totalChargesPaid)}
+												</span>
+											</div>
+											<Progress
+												value={checks.length > 0 ? (passedCount / checks.length) * 100 : 0}
+												className="h-2"
+											/>
+											<div className="grid grid-cols-2 gap-1.5 pt-1">
+												{checks.map((gate) => (
+													<div
+														key={gate.id}
+														className="flex items-center justify-between gap-1 rounded border px-2 py-1 text-[11px]"
+													>
+														<span className="flex items-center gap-1 truncate">
+															{gate.passed ? (
+																<CheckCircle2 className="h-3 w-3 text-emerald-500 flex-shrink-0" />
+															) : (
+																<XCircle className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+															)}
+															<span className="truncate">{gate.label}</span>
+														</span>
+														<span className="font-mono text-[10px] text-muted-foreground">
+															{gate.actual}
+														</span>
+													</div>
+												))}
+											</div>
+										</div>
+
+										<div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
+											<div className="flex items-center gap-1.5">
+												<Button
+													size="sm"
+													variant="outline"
+													onClick={() => togglePauseMutation.mutate(acc.engineId)}
+													disabled={togglePauseMutation.isPending}
+												>
+													{acc.status === "paused" ? (
+														<>
+															<Play className="h-3.5 w-3.5 mr-1" /> Resume
+														</>
+													) : (
+														<>
+															<Pause className="h-3.5 w-3.5 mr-1" /> Pause
+														</>
+													)}
+												</Button>
+												<Button
+													size="sm"
+													variant="ghost"
+													onClick={() => resetMutation.mutate(acc.engineId)}
+													disabled={resetMutation.isPending}
+												>
+													<RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
+												</Button>
+											</div>
+
+											<Button
+												size="sm"
+												variant={allPassed ? "default" : "secondary"}
+												onClick={() => promoteMutation.mutate(acc.engineId)}
+												disabled={!allPassed || promoteMutation.isPending}
+												title={
+													allPassed
+														? "All SOP gates passed — eligible for Broker Sandbox"
+														: "Locked until 8/8 FINTEK-POL-PRO-ALGO-2026-01 gates pass"
+												}
+											>
+												<Lock className="h-3.5 w-3.5 mr-1.5" />
+												{allPassed ? "Promote to Sandbox" : "Live Locked"}
+											</Button>
+										</div>
+									</CardContent>
+								</Card>
+							);
+						})}
+					</div>
+				</TabsContent>
+
+				{/* Tab 2: Open Positions */}
+				<TabsContent value="positions">
+					<Card>
+						<CardHeader>
+							<CardTitle className="text-base">Open Virtual Paper Positions</CardTitle>
+							<CardDescription>
+								Marked to latest exchange-synced LTP (no synthetic prices). Stop-loss 4% / Target 8% enforced per cycle.
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							{positions.length === 0 ? (
+								<div className="py-10 text-center text-sm text-muted-foreground">
+									<Activity className="h-8 w-8 mx-auto mb-2 opacity-40" />
+									No open paper positions yet. Click <strong>Run Paper Cycle</strong> to begin live-market evaluation.
+								</div>
+							) : (
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead>Engine</TableHead>
+											<TableHead>Symbol</TableHead>
+											<TableHead>Qty</TableHead>
+											<TableHead>Avg Entry</TableHead>
+											<TableHead>Live LTP</TableHead>
+											<TableHead>SL / Target</TableHead>
+											<TableHead className="text-right">Unrealized P&L</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{positions.map((pos) => {
+											const upnl = Number(pos.unrealizedPnl);
+											return (
+												<TableRow key={pos.id}>
+													<TableCell className="font-mono text-xs">{pos.engineId}</TableCell>
+													<TableCell className="font-semibold">
+														{pos.symbol}{" "}
+														<Badge variant="outline" className="text-[10px] ml-1">
+															{pos.segment}
+														</Badge>
+													</TableCell>
+													<TableCell>{pos.quantity}</TableCell>
+													<TableCell>{formatINR(pos.avgEntryPrice)}</TableCell>
+													<TableCell>{formatINR(pos.lastLtp)}</TableCell>
+													<TableCell className="text-xs text-muted-foreground">
+														{pos.stopLoss ? formatINR(pos.stopLoss) : "—"} /{" "}
+														{pos.targetPrice ? formatINR(pos.targetPrice) : "—"}
+													</TableCell>
+													<TableCell
+														className={`text-right font-semibold ${
+															upnl >= 0 ? "text-emerald-500" : "text-red-500"
+														}`}
+													>
+														{upnl >= 0 ? "+" : ""}
+														{formatINR(upnl)} ({Number(pos.unrealizedPnlPct).toFixed(2)}%)
+													</TableCell>
+												</TableRow>
+											);
+										})}
+									</TableBody>
+								</Table>
+							)}
+						</CardContent>
+					</Card>
+				</TabsContent>
+
+				{/* Tab 3: Shadow Trade Blotter */}
+				<TabsContent value="blotter">
+					<Card>
+						<CardHeader>
+							<CardTitle className="text-base">Immutable Shadow Trade Blotter</CardTitle>
+							<CardDescription>
+								Every simulated fill logs signal price, 20 bps adverse slippage, full Indian statutory tax breakdown, and RMS status.
+							</CardDescription>
+						</CardHeader>
+						<CardContent className="space-y-4">
+							{trades.length === 0 ? (
+								<div className="py-10 text-center text-sm text-muted-foreground">
+									No simulated trades recorded yet.
+								</div>
+							) : (
+								<>
+									<Table>
+										<TableHeader>
+											<TableRow>
+												<TableHead>Time</TableHead>
+												<TableHead>Engine</TableHead>
+												<TableHead>Action</TableHead>
+												<TableHead>Symbol</TableHead>
+												<TableHead>Qty</TableHead>
+												<TableHead>Signal → Fill</TableHead>
+												<TableHead>Statutory Charges</TableHead>
+												<TableHead className="text-right">Net P&L</TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{trades.map((tr) => {
+												const pnl = tr.netPnl !== null ? Number(tr.netPnl) : null;
+												return (
+													<TableRow key={tr.id}>
+														<TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+															{format(new Date(tr.executedAt), "dd MMM, HH:mm")}
+														</TableCell>
+														<TableCell className="font-mono text-xs">{tr.engineId}</TableCell>
+														<TableCell>
+															<Badge
+																variant="outline"
+																className={
+																	tr.action === "BUY"
+																		? "text-emerald-500 border-emerald-500/30"
+																		: "text-red-500 border-red-500/30"
+																}
+															>
+																{tr.action}
+															</Badge>
+														</TableCell>
+														<TableCell className="font-medium">{tr.symbol}</TableCell>
+														<TableCell>{tr.quantity}</TableCell>
+														<TableCell className="text-xs">
+															{formatINR(tr.signalPrice)} → {formatINR(tr.simulatedFillPrice)}
+															<span className="text-muted-foreground ml-1">
+																({tr.slippageBps} bps)
+															</span>
+														</TableCell>
+														<TableCell className="text-xs text-muted-foreground">
+															{formatINR(tr.totalCharges)}
+															<div className="text-[10px]">
+																STT {formatINR(tr.stt)} · Brok {formatINR(tr.brokerage)}
+															</div>
+														</TableCell>
+														<TableCell className="text-right font-semibold">
+															{pnl === null ? (
+																<span className="text-muted-foreground text-xs">Open</span>
+															) : (
+																<span className={pnl >= 0 ? "text-emerald-500" : "text-red-500"}>
+																	{pnl >= 0 ? "+" : ""}
+																	{formatINR(pnl)}
+																</span>
+															)}
+														</TableCell>
+													</TableRow>
+												);
+											})}
+										</TableBody>
+									</Table>
+
+									<div className="flex items-center justify-between text-xs text-muted-foreground">
+										<span>
+											Showing page {tradePage} ({totalTrades} total shadow trades)
+										</span>
+										<div className="flex gap-2">
+											<Button
+												size="sm"
+												variant="outline"
+												disabled={tradePage <= 1}
+												onClick={() => setTradePage((p) => Math.max(1, p - 1))}
+											>
+												Previous
+											</Button>
+											<Button
+												size="sm"
+												variant="outline"
+												disabled={tradePage * 25 >= totalTrades}
+												onClick={() => setTradePage((p) => p + 1)}
+											>
+												Next
+											</Button>
+										</div>
+									</div>
+								</>
+							)}
+						</CardContent>
+					</Card>
+				</TabsContent>
+
+				{/* Tab 4: RMS & Chinese Wall Policy */}
+				<TabsContent value="policy">
+					<Card>
+						<CardHeader>
+							<CardTitle className="text-base flex items-center gap-2">
+								<AlertTriangle className="h-4 w-4 text-amber-500" />
+								Mandatory Guardrails Before Real Money (`FINTEK-POL-PRO-ALGO-2026-01`)
+							</CardTitle>
+							<CardDescription>
+								Enforced automatically across every paper cycle and required prior to unlocking `UPSTOX_LIVE`.
+							</CardDescription>
+						</CardHeader>
+						<CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+							<div className="p-3 rounded-lg border space-y-1">
+								<div className="font-semibold">1. Strict SEBI Chinese Wall</div>
+								<p className="text-xs text-muted-foreground">
+									Proprietary trading uses LLP balance-sheet capital (`PRO` account) only. Zero access to client funds or client order flow, with a 24-hour restricted list on client advisory signals.
+								</p>
+							</div>
+							<div className="p-3 rounded-lg border space-y-1">
+								<div className="font-semibold">2. Intraday MTM Circuit Breakers</div>
+								<p className="text-xs text-muted-foreground">
+									Soft warning at -2.0% daily MTM, automatic hard freeze at -2.5% daily MTM, and mandatory square-off at -4.0% daily MTM.
+								</p>
+							</div>
+							<div className="p-3 rounded-lg border space-y-1">
+								<div className="font-semibold">3. Staged Graduation (No Skipping)</div>
+								<p className="text-xs text-muted-foreground">
+									PAPER_TRADING (≥30 sessions, ≥50 trades, net profitable after tax & slippage, DD ≤15%) → UPSTOX_SANDBOX → Micro-Capital Live Pilot → Scaled Prop Desk.
+								</p>
+							</div>
+							<div className="p-3 rounded-lg border space-y-1">
+								<div className="font-semibold">4. Risk & Volatility Disclosure</div>
+								<p className="text-xs text-muted-foreground">
+									Paper trading profitability does not guarantee live market profits. Algorithmic strategies are subject to regime shifts, liquidity gaps, and market volatility.
+								</p>
+							</div>
+						</CardContent>
+					</Card>
+				</TabsContent>
+			</Tabs>
+		</div>
+	);
+}

@@ -84,6 +84,7 @@ import {
 	Brain,
 	Send,
 	Clock,
+	FlaskConical,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
@@ -143,6 +144,13 @@ const navCategories: NavCategory[] = [
 				href: "/admin/executive-desk",
 				icon: Award,
 				description: "Unified COO, CFO, CBO, CCO & CTO executive views",
+			},
+			{
+				title: "Algo Test Centre",
+				href: "/admin/algo-test-centre",
+				icon: FlaskConical,
+				description: "₹10L paper trading sandbox & live graduation gates",
+				badge: "PAPER",
 			},
 		],
 	},

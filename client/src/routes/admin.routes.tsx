@@ -234,6 +234,7 @@ import {
 	TradeReconciliationPage,
 	AiGovernanceInspectorPage,
 	ExecutiveDeskPage,
+	AlgoTestCentrePage,
 } from "@/routes/lazy-pages";
 
 // Component to handle admin root redirect
@@ -369,6 +370,15 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<ExecutiveDeskPage initialRole="coo" />
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/algo-test-centre">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<AlgoTestCentrePage />
+						</Suspense>
 					</AdminLayout>
 				)}
 			</Route>

@@ -1122,5 +1122,8 @@ export const AiGovernanceInspectorPage = lazyWithRetry(
 export const ExecutiveDeskPage = lazyWithRetry(
 	() => import("@/pages/admin/executive-desk"),
 );
+export const AlgoTestCentrePage = lazyWithRetry(
+	() => import("@/pages/admin/algo-test-centre"),
+);
 
 

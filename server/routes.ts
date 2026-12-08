@@ -58,6 +58,7 @@ import aiInvestmentRoutes from "./routes/ai-investment-routes";
 import { taskQueueRouter } from "./routes/task-queue-routes";
 import { registerAIStockRecommendationRoutes } from "./routes/ai-stock-recommendation-routes";
 import engineHealthRoutes from "./routes/engine-health-check";
+import propAlgoTestCentreRoutes from "./routes/prop-algo-test-centre-routes";
 import engineLearningRoutes from "./routes/engine-learning-routes";
 import openapiRouter from "./routes/openapi-routes";
 import catalogHealthRoutes from "./routes/catalog-health-router";
@@ -473,6 +474,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/treasury/secondary-market/orders", upstoxTreasuryOrderRouter);
 	app.use("/api/engine-health", engineHealthRoutes); // matches UI calls: /api/engine-health/run, /registry, /gemini-deep-audit
 	app.use("/api/engine", engineHealthRoutes); // backward-compat alias
+	app.use("/api/admin/algo-test-centre", propAlgoTestCentreRoutes);
 	app.use("/api/engine-learning", engineLearningRoutes); // Continuous Learning & Autonomous Self-Improvement
 	app.use("/api/catalog-health", catalogHealthRoutes);
 	app.use("/api/admin/catalog", catalogHealthRoutes);
