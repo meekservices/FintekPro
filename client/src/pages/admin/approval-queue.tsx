@@ -28,7 +28,13 @@ import {
 	DialogFooter,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { LoadingState } from "@/components/LoadingState";
+import {
+	KycCompliancePage,
+	CkycDeferredDashboard,
+	DuplicateManagementPage,
+} from "@/routes/lazy-pages";
 import {
 	CheckCircle2,
 	XCircle,
@@ -169,16 +175,34 @@ export default function AdminApprovalQueue() {
 				<div>
 					<h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
 						<Shield className="w-8 h-8 text-amber-600" />
-						EUIN Governance Queue
+						Exceptions & Approvals
 					</h1>
 					<p className="text-muted-foreground mt-1">
-						Transactions queued for EUIN-chain approval. Approvers are notified via WhatsApp + Email.
+						Human-in-the-loop governance queue for EUIN approvals, KYC exceptions, deferred CKYC & duplicate conflicts.
 					</p>
 				</div>
 				<Button variant="outline" size="sm" onClick={() => { refetchStats(); refetchList(); }}>
 					<RefreshCw className="w-4 h-4 mr-2" /> Refresh
 				</Button>
 			</div>
+
+			<Tabs defaultValue="euin" className="w-full space-y-6">
+				<TabsList className="flex flex-wrap h-auto gap-1">
+					<TabsTrigger value="euin" data-testid="tab-euin-queue">
+						Maker-Checker / EUIN
+					</TabsTrigger>
+					<TabsTrigger value="kyc" data-testid="tab-kyc-exceptions">
+						KYC Exceptions
+					</TabsTrigger>
+					<TabsTrigger value="ckyc" data-testid="tab-ckyc-deferred">
+						CKYC Deferred
+					</TabsTrigger>
+					<TabsTrigger value="duplicates" data-testid="tab-duplicates">
+						Duplicate Conflicts
+					</TabsTrigger>
+				</TabsList>
+
+				<TabsContent value="euin" className="space-y-6 mt-0">
 
 			{/* Stats cards */}
 			{stats && (
@@ -337,6 +361,26 @@ export default function AdminApprovalQueue() {
 							</TableBody>
 						</Table>
 					)}
+				</TabsContent>
+			</Tabs>
+				</TabsContent>
+
+				<TabsContent value="kyc" className="mt-0">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<KycCompliancePage />
+					</Suspense>
+				</TabsContent>
+
+				<TabsContent value="ckyc" className="mt-0">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<CkycDeferredDashboard />
+					</Suspense>
+				</TabsContent>
+
+				<TabsContent value="duplicates" className="mt-0">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<DuplicateManagementPage />
+					</Suspense>
 				</TabsContent>
 			</Tabs>
 		</div>

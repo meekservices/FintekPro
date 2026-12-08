@@ -1,5 +1,11 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { LoadingState } from "@/components/LoadingState";
+import {
+	UpstoxTokenManager,
+	ZohoDashboardPage,
+	FeatureFlags,
+} from "@/routes/lazy-pages";
 import {
 	Card,
 	CardContent,
@@ -9,7 +15,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollableTabsList } from "@/components/ScrollableTabsList";
 import {
 	Key,
@@ -571,10 +577,10 @@ export default function APIConfiguration() {
 			<div className="flex items-center justify-between">
 				<div>
 					<h1 className="text-3xl font-bold text-foreground">
-						API Configuration
+						Integrations & Credentials
 					</h1>
 					<p className="text-muted-foreground mt-1">
-						Manage API keys and service environments • Last updated:{" "}
+						Vendor keys, Upstox live token, Zoho sync & feature flags • Last updated:{" "}
 						{configData?.data?.lastChecked
 							? new Date(configData.data.lastChecked).toLocaleTimeString()
 							: "N/A"}
@@ -589,6 +595,24 @@ export default function APIConfiguration() {
 					Refresh
 				</Button>
 			</div>
+
+			<Tabs defaultValue="credentials" className="w-full space-y-6">
+				<TabsList className="flex flex-wrap h-auto gap-1">
+					<TabsTrigger value="credentials" data-testid="tab-api-credentials">
+						API Credentials
+					</TabsTrigger>
+					<TabsTrigger value="upstox" data-testid="tab-upstox-token">
+						Upstox Token
+					</TabsTrigger>
+					<TabsTrigger value="zoho" data-testid="tab-zoho-sync">
+						Zoho Sync
+					</TabsTrigger>
+					<TabsTrigger value="flags" data-testid="tab-feature-flags">
+						Feature Flags
+					</TabsTrigger>
+				</TabsList>
+
+				<TabsContent value="credentials" className="space-y-6 mt-0">
 
 			{summary && (
 				<div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -1212,6 +1236,26 @@ export default function APIConfiguration() {
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
+				</TabsContent>
+
+				<TabsContent value="upstox" className="mt-0">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<UpstoxTokenManager />
+					</Suspense>
+				</TabsContent>
+
+				<TabsContent value="zoho" className="mt-0">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<ZohoDashboardPage />
+					</Suspense>
+				</TabsContent>
+
+				<TabsContent value="flags" className="mt-0">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<FeatureFlags />
+					</Suspense>
+				</TabsContent>
+			</Tabs>
 		</div>
 	);
 }

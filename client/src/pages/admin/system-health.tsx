@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import {
 	Card,
 	CardContent,
@@ -10,6 +11,12 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LoadingState } from "@/components/LoadingState";
+import {
+	GoldenPricingDashboard,
+	EngineHealthCheck,
+	AdminApiUsage,
+} from "@/routes/lazy-pages";
 import {
 	Activity,
 	Database,
@@ -290,7 +297,7 @@ export default function SystemHealthMonitor() {
 			</div>
 
 			<Tabs defaultValue="services" className="w-full">
-				<TabsList>
+				<TabsList className="flex flex-wrap h-auto gap-1">
 					<TabsTrigger value="services" data-testid="tab-services">
 						Services
 					</TabsTrigger>
@@ -299,6 +306,15 @@ export default function SystemHealthMonitor() {
 					</TabsTrigger>
 					<TabsTrigger value="alerts" data-testid="tab-alerts">
 						Alerts
+					</TabsTrigger>
+					<TabsTrigger value="pricing" data-testid="tab-golden-pricing">
+						Golden Pricing
+					</TabsTrigger>
+					<TabsTrigger value="engines" data-testid="tab-calculation-engines">
+						Calculation Engines
+					</TabsTrigger>
+					<TabsTrigger value="api-usage" data-testid="tab-api-telemetry">
+						API Telemetry
 					</TabsTrigger>
 				</TabsList>
 
@@ -472,6 +488,24 @@ export default function SystemHealthMonitor() {
 							)}
 						</CardContent>
 					</Card>
+				</TabsContent>
+
+				<TabsContent value="pricing" className="mt-4">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<GoldenPricingDashboard />
+					</Suspense>
+				</TabsContent>
+
+				<TabsContent value="engines" className="mt-4">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<EngineHealthCheck />
+					</Suspense>
+				</TabsContent>
+
+				<TabsContent value="api-usage" className="mt-4">
+					<Suspense fallback={<LoadingState variant="dashboard" />}>
+						<AdminApiUsage />
+					</Suspense>
 				</TabsContent>
 			</Tabs>
 		</div>
