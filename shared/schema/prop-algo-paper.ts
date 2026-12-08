@@ -153,6 +153,30 @@ export const propPaperTrades = pgTable(
 	],
 );
 
+export const propPaperDailySnapshots = pgTable(
+	"prop_paper_daily_snapshots",
+	{
+		id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+		engineId: varchar("engine_id", { length: 80 }).notNull(),
+		snapshotDate: varchar("snapshot_date", { length: 10 }).notNull(), // YYYY-MM-DD
+		totalEquity: decimal("total_equity", { precision: 16, scale: 2 }).notNull(),
+		netPnl: decimal("net_pnl", { precision: 16, scale: 2 }).notNull(),
+		roiPct: decimal("roi_pct", { precision: 8, scale: 4 }).notNull(),
+		chargesPaid: decimal("charges_paid", { precision: 16, scale: 2 }).notNull().default("0"),
+		drawdownPct: decimal("drawdown_pct", { precision: 8, scale: 4 }).notNull().default("0"),
+		source: varchar("source", { length: 24 }).notNull().default("system"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("idx_prop_paper_snapshots_engine_date").on(
+			table.engineId,
+			table.snapshotDate,
+		),
+	],
+);
+
 export type PropPaperAccount = typeof propPaperAccounts.$inferSelect;
 export type PropPaperPosition = typeof propPaperPositions.$inferSelect;
 export type PropPaperTrade = typeof propPaperTrades.$inferSelect;
+export type PropPaperDailySnapshot = typeof propPaperDailySnapshots.$inferSelect;

@@ -160,6 +160,27 @@ router.get("/trades", async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/admin/algo-test-centre/equity-curve
+ * Returns daily aggregated paper NAV snapshots for the equity curve chart.
+ */
+router.get("/equity-curve", async (req: Request, res: Response) => {
+	const marketParsed = marketSchema.safeParse(req.query.market);
+	const market: MarketRegionFilter = marketParsed.success ? marketParsed.data : "all";
+	try {
+		const series = await propAlgoPaperEngine.getEquityCurve(market);
+		res.json({ success: true, data: series, meta: meta() });
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to fetch equity curve";
+		res.status(500).json({
+			success: false,
+			error_code: "ALGO_TEST_CENTRE_EQUITY_CURVE_FAILED",
+			message,
+			retryable: true,
+		});
+	}
+});
+
+/**
  * POST /api/admin/algo-test-centre/run-cycle
  * Runs a live-market paper trading evaluation cycle across all active engines.
  */

@@ -48,6 +48,15 @@ import {
 	XCircle,
 } from "lucide-react";
 import { format } from "date-fns";
+import {
+	Area,
+	AreaChart,
+	CartesianGrid,
+	ResponsiveContainer,
+	Tooltip,
+	XAxis,
+	YAxis,
+} from "recharts";
 
 interface GraduationGateCheck {
 	id: string;
@@ -193,10 +202,27 @@ export default function AlgoTestCentrePage() {
 			),
 	});
 
+	const { data: curveRes } = useQuery<{
+		success: boolean;
+		data: Array<{
+			date: string;
+			totalEquity: number;
+			netPnl: number;
+			roiPct: number;
+			chargesPaid: number;
+		}>;
+	}>({
+		queryKey: ["/api/admin/algo-test-centre/equity-curve", marketFilter],
+		queryFn: () =>
+			apiRequest(`/api/admin/algo-test-centre/equity-curve?market=${marketFilter}`),
+		refetchInterval: 60000,
+	});
+
 	const invalidateAll = () => {
 		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/overview"] });
 		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/positions"] });
 		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/trades"] });
+		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/equity-curve"] });
 	};
 
 	const runCycleMutation = useMutation({
@@ -271,6 +297,7 @@ export default function AlgoTestCentrePage() {
 	const positions = positionsRes?.data ?? [];
 	const trades = tradesRes?.data?.items ?? [];
 	const totalTrades = tradesRes?.data?.total ?? 0;
+	const equityCurve = curveRes?.data ?? [];
 
 	if (loadingOverview) {
 		return (
@@ -469,6 +496,56 @@ export default function AlgoTestCentrePage() {
 					</CardContent>
 				</Card>
 			</div>
+
+			{/* Daily Equity Curve */}
+			{equityCurve.length > 0 && (
+				<Card>
+					<CardHeader className="pb-2">
+						<div className="flex items-center justify-between">
+							<div>
+								<CardTitle className="text-base">Paper Equity Curve (Net of Taxes & Slippage)</CardTitle>
+								<CardDescription className="text-xs">
+									Daily mark-to-market NAV snapshots across {marketFilter === "all" ? "India + US Alpaca" : marketFilter === "india" ? "India NSE/BSE" : "US Alpaca"} engines
+								</CardDescription>
+							</div>
+							<Badge variant="outline" className="font-mono text-[10px]">
+								{equityCurve.length} session day{equityCurve.length === 1 ? "" : "s"}
+							</Badge>
+						</div>
+					</CardHeader>
+					<CardContent>
+						<div className="h-52 w-full">
+							<ResponsiveContainer width="100%" height="100%">
+								<AreaChart data={equityCurve}>
+									<defs>
+										<linearGradient id="paperEqGrad" x1="0" y1="0" x2="0" y2="1">
+											<stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+											<stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+										</linearGradient>
+									</defs>
+									<CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+									<XAxis dataKey="date" tick={{ fontSize: 11 }} />
+									<YAxis
+										tick={{ fontSize: 11 }}
+										domain={["auto", "auto"]}
+										tickFormatter={(v) => `₹${(Number(v) / 100000).toFixed(1)}L`}
+									/>
+									<Tooltip
+										formatter={(val: number) => [formatINR(val), "Paper Equity"]}
+									/>
+									<Area
+										type="monotone"
+										dataKey="totalEquity"
+										stroke="#10b981"
+										strokeWidth={2}
+										fill="url(#paperEqGrad)"
+									/>
+								</AreaChart>
+							</ResponsiveContainer>
+						</div>
+					</CardContent>
+				</Card>
+			)}
 
 			{/* Main Tabs */}
 			<Tabs defaultValue="leaderboard" className="w-full space-y-4">

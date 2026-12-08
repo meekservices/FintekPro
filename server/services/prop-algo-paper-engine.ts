@@ -14,9 +14,12 @@
  */
 
 import { db } from "../db";
-import { listedStocks } from "@shared/schema";
+import { algoSignals, listedStocks } from "@shared/schema";
+import { dailyPicks } from "@shared/schema/ai";
+import { alphaStrategyCohorts } from "@shared/schema/alpha-baskets";
 import {
 	propPaperAccounts,
+	propPaperDailySnapshots,
 	propPaperPositions,
 	propPaperTrades,
 	type GraduationGateCheck,
@@ -25,10 +28,10 @@ import {
 	type PropPaperTrade,
 	type RmsAuditDetails,
 } from "@shared/schema/prop-algo-paper";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { logger } from "../logger";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.1.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.2.0";
 export const TOTAL_INITIAL_PAPER_CAPITAL_INR = 2_000_000; // ₹20,00,000 (₹10L India + ₹10L US Alpaca)
 
 const DEFAULT_INDIA_SLIPPAGE_BPS = 20; // 20 bps adverse slippage (India SOP envelope)
@@ -405,6 +408,23 @@ class PropAlgoPaperEngine {
 			);
 		`);
 
+		await db.execute(sql`
+			CREATE TABLE IF NOT EXISTS prop_paper_daily_snapshots (
+				id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+				engine_id VARCHAR(80) NOT NULL,
+				snapshot_date VARCHAR(10) NOT NULL,
+				total_equity DECIMAL(16,2) NOT NULL,
+				net_pnl DECIMAL(16,2) NOT NULL,
+				roi_pct DECIMAL(8,4) NOT NULL,
+				charges_paid DECIMAL(16,2) NOT NULL DEFAULT 0,
+				drawdown_pct DECIMAL(8,4) NOT NULL DEFAULT 0,
+				source VARCHAR(24) NOT NULL DEFAULT 'system',
+				created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+				UNIQUE(engine_id, snapshot_date)
+			);
+		`);
+
 		// Seed the 4 virtual paper accounts totaling ₹10,00,000 if missing
 		for (const seed of DEFAULT_ENGINE_SEEDS) {
 			const existing = await db
@@ -616,9 +636,177 @@ class PropAlgoPaperEngine {
 				.returning();
 
 			refreshed.push(saved);
+
+			// Upsert today's daily NAV snapshot for equity curve tracking
+			const todayStr = now.toISOString().slice(0, 10);
+			const initialCap = Number(saved.initialCapital) || 1;
+			const netPnlVal = Number(saved.totalEquity) - initialCap;
+			const roiPctVal = (netPnlVal / initialCap) * 100;
+			await db
+				.insert(propPaperDailySnapshots)
+				.values({
+					engineId: saved.engineId,
+					snapshotDate: todayStr,
+					totalEquity: saved.totalEquity,
+					netPnl: netPnlVal.toFixed(2),
+					roiPct: roiPctVal.toFixed(4),
+					chargesPaid: saved.totalChargesPaid,
+					drawdownPct: saved.maxDrawdownPct,
+					source: "system",
+					updatedAt: now,
+				})
+				.onConflictDoUpdate({
+					target: [
+						propPaperDailySnapshots.engineId,
+						propPaperDailySnapshots.snapshotDate,
+					],
+					set: {
+						totalEquity: saved.totalEquity,
+						netPnl: netPnlVal.toFixed(2),
+						roiPct: roiPctVal.toFixed(4),
+						chargesPaid: saved.totalChargesPaid,
+						drawdownPct: saved.maxDrawdownPct,
+						updatedAt: now,
+					},
+				});
 		}
 
 		return refreshed;
+	}
+
+	/**
+	 * Resolves a native strategy signal for the given engine from FintekPro's production signal tables:
+	 *  - potd-tactical-alpha -> daily_picks (live high-confidence equity picks)
+	 *  - bharat-alpha-baskets -> alpha_strategy_cohorts (top ML-scored constituents)
+	 *  - alpaca-us-* -> algo_signals (recent US buy signals)
+	 * Returns null if no native signal is available or lacks live price data (caller falls back to universe momentum).
+	 */
+	private async resolveNativeStrategyCandidate(
+		engineId: string,
+		heldSymbols: Set<string>,
+		priceMap: Map<string, { price: number; dayChangePct: number; isin: string | null }>,
+	): Promise<{
+		symbol: string;
+		price: number;
+		isin: string | null;
+		stopLoss?: number;
+		targetPrice?: number;
+		rationale: string;
+		factors: string[];
+	} | null> {
+		try {
+			if (engineId === "potd-tactical-alpha") {
+				const picks = await db
+					.select()
+					.from(dailyPicks)
+					.where(eq(dailyPicks.status, "live"))
+					.orderBy(desc(dailyPicks.confidenceScore), desc(dailyPicks.recoDate))
+					.limit(15);
+
+				const symbolsToLookup = picks
+					.map((p) => p.symbol)
+					.filter(
+						(s): s is string =>
+							typeof s === "string" && s.length > 0 && !heldSymbols.has(s) && !priceMap.has(s),
+					);
+				if (symbolsToLookup.length > 0) {
+					const extraPrices = await this.fetchLivePrices(symbolsToLookup);
+					for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
+				}
+
+				for (const pick of picks) {
+					const sym = pick.symbol;
+					if (!sym || heldSymbols.has(sym)) continue;
+					const quote = priceMap.get(sym);
+					if (!quote) continue;
+					const sl = Number(pick.stoplossPrice);
+					const tgt = Number(pick.targetPrice);
+					return {
+						symbol: sym,
+						price: quote.price,
+						isin: pick.isin ?? quote.isin,
+						stopLoss: Number.isFinite(sl) && sl > 0 && sl < quote.price ? sl : undefined,
+						targetPrice: Number.isFinite(tgt) && tgt > quote.price ? tgt : undefined,
+						rationale: `POTD Live Pick (conf ${pick.confidenceScore ?? 70}%): ${(pick.rationale || "").slice(0, 140)}`,
+						factors: ["native_daily_picks", `confidence_${pick.confidenceScore ?? 70}`, "live_exchange_ltp"],
+					};
+				}
+			}
+
+			if (engineId === "bharat-alpha-baskets") {
+				const cohorts = await db
+					.select()
+					.from(alphaStrategyCohorts)
+					.orderBy(desc(alphaStrategyCohorts.rebalanceDate))
+					.limit(3);
+
+				const constituents = cohorts
+					.flatMap((c) => (Array.isArray(c.constituents) ? c.constituents : []))
+					.filter((c) => Boolean(c.symbol) && !heldSymbols.has(c.symbol))
+					.sort((a, b) => (b.mlCompositeScore || 0) - (a.mlCompositeScore || 0));
+
+				const missing = constituents
+					.slice(0, 10)
+					.map((c) => c.symbol)
+					.filter((s) => !priceMap.has(s));
+				if (missing.length > 0) {
+					const extraPrices = await this.fetchLivePrices(missing);
+					for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
+				}
+
+				for (const item of constituents) {
+					const quote = priceMap.get(item.symbol);
+					if (!quote) continue;
+					return {
+						symbol: item.symbol,
+						price: quote.price,
+						isin: item.isin ?? quote.isin,
+						rationale: `AlphaBaskets Cohort (ML ${item.mlCompositeScore}/100, Health ${item.financialHealthScore}/5): ${(item.rationale || "").slice(0, 120)}`,
+						factors: ["native_alpha_baskets", `ml_${item.mlCompositeScore}`, "live_exchange_ltp"],
+					};
+				}
+			}
+
+			if (US_ENGINE_IDS.has(engineId)) {
+				const signals = await db
+					.select()
+					.from(algoSignals)
+					.where(eq(algoSignals.signal, "buy"))
+					.orderBy(desc(algoSignals.confidenceScore), desc(algoSignals.createdAt))
+					.limit(15);
+
+				const missing = signals
+					.map((s) => s.symbol)
+					.filter((s) => !heldSymbols.has(s) && !priceMap.has(s));
+				if (missing.length > 0) {
+					const extraPrices = await this.fetchLivePrices(missing);
+					for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
+				}
+
+				for (const sig of signals) {
+					if (heldSymbols.has(sig.symbol)) continue;
+					const quote = priceMap.get(sig.symbol);
+					if (!quote) continue;
+					const slInr = Number(sig.stopLossPrice) * USD_INR_RATE;
+					const tgtInr = Number(sig.targetPrice) * USD_INR_RATE;
+					return {
+						symbol: sig.symbol,
+						price: quote.price,
+						isin: null,
+						stopLoss: Number.isFinite(slInr) && slInr > 0 && slInr < quote.price ? slInr : undefined,
+						targetPrice: Number.isFinite(tgtInr) && tgtInr > quote.price ? tgtInr : undefined,
+						rationale: `Alpaca Signal (${sig.strategy}, conf ${sig.confidenceScore}%): US equity buy signal`,
+						factors: ["native_algo_signals", sig.strategy, `confidence_${sig.confidenceScore}`],
+					};
+				}
+			}
+		} catch (err: unknown) {
+			logger.warn("[PropAlgoPaperEngine] Native strategy lookup fallback", {
+				engineId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+		return null;
 	}
 
 	/**
@@ -705,13 +893,34 @@ class PropAlgoPaperEngine {
 			const heldSymbols = new Set(refreshedPositions.map((p) => p.symbol));
 
 			if (heldSymbols.size < 3) {
-				const candidates = seed.universe
+				const nativePick = await this.resolveNativeStrategyCandidate(
+					seed.engineId,
+					heldSymbols,
+					priceMap,
+				);
+				const fallbackCandidates = seed.universe
 					.filter((sym) => !heldSymbols.has(sym) && priceMap.has(sym))
 					.map((sym) => ({ sym, ...priceMap.get(sym)! }))
 					.sort((a, b) => b.dayChangePct - a.dayChangePct);
 
-				const pick = candidates[0];
-				if (!pick) {
+				const chosen = nativePick
+					? nativePick
+					: fallbackCandidates[0]
+						? {
+								symbol: fallbackCandidates[0].sym,
+								price: fallbackCandidates[0].price,
+								isin: fallbackCandidates[0].isin,
+								rationale: `${seed.engineName} deterministic rank #1 (${fallbackCandidates[0].dayChangePct >= 0 ? "+" : ""}${fallbackCandidates[0].dayChangePct.toFixed(2)}% session momentum) within 25% leg cap`,
+								factors: [
+									"live_exchange_ltp",
+									"session_momentum_rank",
+									"max_25pct_leg_cap",
+									"chinese_wall_isolated",
+								],
+							}
+						: null;
+
+				if (!chosen) {
 					skippedNoPrice++;
 				} else {
 					const freshAccount = (
@@ -730,25 +939,22 @@ class PropAlgoPaperEngine {
 					);
 					const slippageBps =
 						seed.segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
-					const qty = Math.floor(deployableCash / (pick.price * (1 + slippageBps / 10000)));
+					const qty = Math.floor(deployableCash / (chosen.price * (1 + slippageBps / 10000)));
 
 					if (qty >= 1) {
 						const ok = await this.executeSimulatedFill({
 							account: freshAccount,
-							symbol: pick.sym,
-							isin: pick.isin,
+							symbol: chosen.symbol,
+							isin: chosen.isin,
 							segment: seed.segment,
 							action: "BUY",
 							quantity: qty,
-							signalPrice: pick.price,
-							rationale: `${seed.engineName} deterministic rank #1 (${pick.dayChangePct >= 0 ? "+" : ""}${pick.dayChangePct.toFixed(2)}% session momentum) within 25% leg cap`,
-							factors: [
-								"live_exchange_ltp",
-								"session_momentum_rank",
-								"max_25pct_leg_cap",
-								"chinese_wall_isolated",
-							],
-							idempotencyKey: `${seed.engineId}:BUY:${pick.sym}:${cycleStamp}`,
+							signalPrice: chosen.price,
+							stopLossOverride: chosen.stopLoss,
+							targetPriceOverride: chosen.targetPrice,
+							rationale: chosen.rationale,
+							factors: chosen.factors,
+							idempotencyKey: `${seed.engineId}:BUY:${chosen.symbol}:${cycleStamp}`,
 							source: triggeredBy,
 						});
 						if (ok) executedTrades++;
@@ -798,6 +1004,8 @@ class PropAlgoPaperEngine {
 		action: "BUY" | "SELL";
 		quantity: number;
 		signalPrice: number;
+		stopLossOverride?: number;
+		targetPriceOverride?: number;
 		rationale: string;
 		factors: string[];
 		idempotencyKey: string;
@@ -876,8 +1084,8 @@ class PropAlgoPaperEngine {
 				marketValue: (signalPrice * quantity).toFixed(2),
 				unrealizedPnl: ((signalPrice - fillPrice) * quantity).toFixed(2),
 				unrealizedPnlPct: (((signalPrice - fillPrice) / fillPrice) * 100).toFixed(4),
-				stopLoss: (fillPrice * 0.96).toFixed(4), // 4% stop-loss
-				targetPrice: (fillPrice * 1.08).toFixed(4), // 8% target (2:1 R:R)
+				stopLoss: (params.stopLossOverride ?? fillPrice * 0.96).toFixed(4),
+				targetPrice: (params.targetPriceOverride ?? fillPrice * 1.08).toFixed(4),
 				source,
 			});
 		} else {
@@ -1088,6 +1296,56 @@ class PropAlgoPaperEngine {
 		return updated;
 	}
 
+	/**
+	 * Returns daily aggregated equity curve points for the Admin Algo Test Centre chart.
+	 */
+	async getEquityCurve(market: MarketRegionFilter = "all"): Promise<
+		Array<{
+			date: string;
+			totalEquity: number;
+			netPnl: number;
+			roiPct: number;
+			chargesPaid: number;
+		}>
+	> {
+		await this.ensureInitialized();
+		const rows = await db
+			.select()
+			.from(propPaperDailySnapshots)
+			.orderBy(asc(propPaperDailySnapshots.snapshotDate));
+
+		const filtered = rows.filter((r) => this.matchesMarket(r.engineId, market));
+		const byDate = new Map<
+			string,
+			{ totalEquity: number; netPnl: number; chargesPaid: number }
+		>();
+
+		for (const r of filtered) {
+			const cur = byDate.get(r.snapshotDate) ?? {
+				totalEquity: 0,
+				netPnl: 0,
+				chargesPaid: 0,
+			};
+			cur.totalEquity += Number(r.totalEquity);
+			cur.netPnl += Number(r.netPnl);
+			cur.chargesPaid += Number(r.chargesPaid);
+			byDate.set(r.snapshotDate, cur);
+		}
+
+		const baseline =
+			market === "all"
+				? TOTAL_INITIAL_PAPER_CAPITAL_INR
+				: TOTAL_INITIAL_PAPER_CAPITAL_INR / 2;
+
+		return Array.from(byDate.entries()).map(([date, agg]) => ({
+			date,
+			totalEquity: Number(agg.totalEquity.toFixed(2)),
+			netPnl: Number(agg.netPnl.toFixed(2)),
+			roiPct: Number(((agg.netPnl / baseline) * 100).toFixed(2)),
+			chargesPaid: Number(agg.chargesPaid.toFixed(2)),
+		}));
+	}
+
 	async resetEngine(engineId: string): Promise<PropPaperAccount | null> {
 		await this.ensureInitialized();
 		const seed = DEFAULT_ENGINE_SEEDS.find((s) => s.engineId === engineId);
@@ -1097,6 +1355,9 @@ class PropAlgoPaperEngine {
 		const now = new Date();
 		await db.delete(propPaperPositions).where(eq(propPaperPositions.engineId, engineId));
 		await db.delete(propPaperTrades).where(eq(propPaperTrades.engineId, engineId));
+		await db
+			.delete(propPaperDailySnapshots)
+			.where(eq(propPaperDailySnapshots.engineId, engineId));
 
 		const [updated] = await db
 			.update(propPaperAccounts)
