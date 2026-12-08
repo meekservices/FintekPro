@@ -408,23 +408,37 @@ export class AIService {
 	}
 
 	private isProviderHealthy(provider: AIProvider): boolean {
-		const status = this.providerStatus[provider];
+		const status = this.providerStatus[provider] as {
+			healthy: boolean;
+			lastErrorTime: number;
+			cooldownMs?: number;
+		};
 		if (status.healthy) return true;
-		if (Date.now() - status.lastErrorTime > this.COOL_DOWN_MS) {
+		const effectiveCooldown = status.cooldownMs ?? this.COOL_DOWN_MS;
+		if (Date.now() - status.lastErrorTime > effectiveCooldown) {
 			status.healthy = true;
+			status.cooldownMs = undefined;
 			return true;
 		}
 		return false;
 	}
 
-	private markProviderUnhealthy(provider: AIProvider) {
-		logger.warn(`[AIService] Marking ${provider} as unhealthy (cool-down starting)`, {
-			event: "AI_PROVIDER_UNHEALTHY", provider, status: "unhealthy",
-		});
+	private markProviderUnhealthy(provider: AIProvider, cooldownMs?: number) {
+		const effectiveCooldown = cooldownMs ?? this.COOL_DOWN_MS;
+		logger.warn(
+			`[AIService] Marking ${provider} as unhealthy (cool-down ${Math.round(effectiveCooldown / 60000)}m)`,
+			{
+				event: "AI_PROVIDER_UNHEALTHY",
+				provider,
+				cooldown_ms: effectiveCooldown,
+				status: "unhealthy",
+			},
+		);
 		this.providerStatus[provider] = {
 			healthy: false,
 			lastErrorTime: Date.now(),
-		};
+			...(cooldownMs ? { cooldownMs } : {}),
+		} as typeof this.providerStatus[AIProvider];
 	}
 
 	setDefaultProvider(provider: AIProvider) {
@@ -804,31 +818,54 @@ export class AIService {
 						error.statusCode ||
 						(error.response ? error.response.status : "N/A");
 
-					logger.error(`[AIService] ${provider} (${model}) failed [Status: ${status}]: ${error.message}`, {
-						event: "AI_PROVIDER_ERROR", provider, model, status, attempt, feature, user_id: userId, error: error.message,
-					});
-
 					const is429 =
 						error.status === 429 ||
 						error.message?.includes("429") ||
 						error.message?.toLowerCase().includes("quota") ||
 						error.message?.toLowerCase().includes("rate limit");
 
+					const hasFallbackRemaining = finalChain.length > 1;
+					if (is429 && hasFallbackRemaining) {
+						logger.warn(
+							`[AIService] ${provider} (${model}) rate-limited [Status: ${status}], failing over to next provider`,
+							{
+								event: "AI_PROVIDER_RATE_LIMITED",
+								provider,
+								model,
+								status,
+								attempt,
+								feature,
+								user_id: userId,
+							},
+						);
+					} else {
+						logger.error(`[AIService] ${provider} (${model}) failed [Status: ${status}]: ${error.message}`, {
+							event: "AI_PROVIDER_ERROR", provider, model, status, attempt, feature, user_id: userId, error: error.message,
+						});
+					}
+
 					if (is429) {
+						const msg = String(error.message || "");
+						const isDailyQuota =
+							msg.includes("PerDay") ||
+							msg.toLowerCase().includes("per day") ||
+							msg.includes("TPD") ||
+							msg.includes("RESOURCE_EXHAUSTED");
 						const isQuotaExhausted =
-							error.message?.toLowerCase().includes("quota") ||
-							error.message?.includes("RESOURCE_EXHAUSTED");
-						const hasFallbackRemaining = finalChain.length > 1;
+							isDailyQuota || msg.toLowerCase().includes("quota");
 						// Fast-fail straight to fallback providers instead of sleeping 3s inside latency-sensitive flows
 						if (isQuotaExhausted || hasFallbackRemaining || attempt >= MAX_RETRIES) {
 							if (isQuotaExhausted || attempt >= MAX_RETRIES) {
-								this.markProviderUnhealthy(provider);
+								const cooldownMs = isDailyQuota ? 30 * 60 * 1000 : this.COOL_DOWN_MS;
+								this.markProviderUnhealthy(provider, cooldownMs);
 							}
-							logAiProviderErrorThrottled(provider, model, error, status, attempt, {
-								capability,
-								feature,
-								options,
-							});
+							if (!hasFallbackRemaining) {
+								logAiProviderErrorThrottled(provider, model, error, status, attempt, {
+									capability,
+									feature,
+									options,
+								});
+							}
 							this.releaseSlot(provider);
 							break; // Immediately advance to next provider in chain
 						}

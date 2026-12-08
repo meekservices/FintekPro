@@ -60,21 +60,59 @@ class EmailService {
 			return false;
 		}
 
-		try {
-			const info = await this.transporter.sendMail({
-				from: `"FintekPro" <${this.fromEmail}>`,
-				to: options.to,
-				subject: options.subject,
-				text: options.text,
-				html: options.html,
-			});
+		const TRANSIENT_CODES = new Set([
+			"EAI_AGAIN",
+			"ENOTFOUND",
+			"ETIMEDOUT",
+			"ECONNRESET",
+			"ESOCKET",
+		]);
+		const MAX_ATTEMPTS = 3;
 
-			console.log("✅ Email sent successfully:", info.messageId);
-			return true;
-		} catch (error) {
-			console.error("❌ Failed to send email:", error);
-			return false;
+		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+			try {
+				const info = await this.transporter.sendMail({
+					from: `"FintekPro" <${this.fromEmail}>`,
+					to: options.to,
+					subject: options.subject,
+					text: options.text,
+					html: options.html,
+				});
+
+				console.log("✅ Email sent successfully:", info.messageId);
+				return true;
+			} catch (error: unknown) {
+				const errCode =
+					typeof error === "object" && error !== null && "code" in error
+						? String((error as { code?: unknown }).code ?? "")
+						: "";
+				const errMsg = error instanceof Error ? error.message : String(error);
+				const isTransient =
+					TRANSIENT_CODES.has(errCode) ||
+					errMsg.includes("EAI_AGAIN") ||
+					errMsg.includes("ETIMEDOUT");
+
+				if (isTransient && attempt < MAX_ATTEMPTS) {
+					const backoffMs = attempt * 1500;
+					console.warn(
+						`⚠️ [EmailService] Transient SMTP error (${errCode || "NETWORK"}) on attempt ${attempt}/${MAX_ATTEMPTS}, retrying in ${backoffMs}ms...`,
+					);
+					await new Promise((resolve) => setTimeout(resolve, backoffMs));
+					continue;
+				}
+
+				if (isTransient) {
+					console.warn(
+						`⚠️ [EmailService] SMTP_TRANSIENT after ${MAX_ATTEMPTS} attempts (${errCode || "NETWORK"}): ${errMsg}`,
+					);
+				} else {
+					console.error("❌ Failed to send email:", error);
+				}
+				return false;
+			}
 		}
+
+		return false;
 	}
 
 	async sendPasswordResetOTP(email: string, otp: string): Promise<boolean> {
