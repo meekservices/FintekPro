@@ -1,0 +1,291 @@
+import { describe, it, expect } from "vitest";
+import {
+	buildSequencedOptionSpreadBasket,
+	computeAdaptiveLimitPrice,
+	computeStatutoryCharges,
+	evaluateGraduationGates,
+	evaluateKillSwitchGuard,
+	evaluateLivePilotGuard,
+	evaluateStpmAntiWash,
+	getIstTradingDateKey,
+	PROP_PAPER_ENGINE_VERSION,
+} from "../services/prop-algo-paper-engine";
+import type { PropPaperAccount } from "@shared/schema/prop-algo-paper";
+
+function makeAccount(overrides: Partial<PropPaperAccount> = {}): PropPaperAccount {
+	const now = new Date();
+	return {
+		id: "acc-1",
+		engineId: "potd-tactical-alpha",
+		engineName: "POTD Tactical Alpha",
+		strategyTrack: "Daily Tactical Momentum",
+		marketFeed: "Upstox Live NSE/BSE",
+		executionMode: "PAPER_TRADING",
+		status: "active",
+		initialCapital: "300000.00",
+		cashBalance: "320000.00",
+		marketValue: "0.00",
+		totalEquity: "320000.00",
+		realizedPnl: "20000.00",
+		unrealizedPnl: "0.00",
+		totalChargesPaid: "1200.00",
+		peakEquity: "325000.00",
+		maxDrawdownPct: "4.5000",
+		dailyStartEquity: "318000.00",
+		dailyMtmPct: "0.6289",
+		tradingSessions: 32,
+		closedTradesCount: 55,
+		winningTradesCount: 33,
+		grossProfit: "45000.00",
+		grossLoss: "25000.00",
+		rmsViolationsCount: 0,
+		stpmBlocksCount: 0,
+		avgSlippageBps: "20.00",
+		graduationStatus: "incubating",
+		graduationChecklist: [],
+		liveUnlockedBy: null,
+		liveUnlockedAt: null,
+		engineVersion: PROP_PAPER_ENGINE_VERSION,
+		calculationTimestamp: now,
+		source: "system",
+		createdAt: now,
+		updatedAt: now,
+		...overrides,
+	};
+}
+
+describe("Prop Algo Paper Engine — Pass 1 Hardening Controls", () => {
+	it("computes IST (UTC+05:30) calendar trading date keys accurately across UTC midnight", () => {
+		// 2026-12-08 04:00 UTC = 2026-12-08 09:30 IST (NSE open)
+		expect(getIstTradingDateKey(new Date("2026-12-08T04:00:00.000Z"))).toBe("2026-12-08");
+		// 2026-12-08 19:00 UTC = 2026-12-09 00:30 IST (next IST calendar day)
+		expect(getIstTradingDateKey(new Date("2026-12-08T19:00:00.000Z"))).toBe("2026-12-09");
+	});
+
+	it("enforces cross-engine STPM anti-wash trade protection", () => {
+		const activePositions = [
+			{ engineId: "long-short-derivatives", symbol: "RELIANCE", side: "SHORT" },
+			{ engineId: "bharat-alpha-baskets", symbol: "HDFCBANK", side: "LONG" },
+		];
+
+		// BUY RELIANCE while sibling holds SHORT -> BLOCK
+		const buyConflict = evaluateStpmAntiWash({
+			engineId: "potd-tactical-alpha",
+			symbol: "RELIANCE",
+			action: "BUY",
+			activePositions,
+		});
+		expect(buyConflict.passed).toBe(false);
+		expect(buyConflict.conflictEngineId).toBe("long-short-derivatives");
+
+		// SELL HDFCBANK while sibling holds LONG -> BLOCK
+		const sellConflict = evaluateStpmAntiWash({
+			engineId: "potd-tactical-alpha",
+			symbol: "HDFCBANK",
+			action: "SELL",
+			activePositions,
+		});
+		expect(sellConflict.passed).toBe(false);
+		expect(sellConflict.conflictEngineId).toBe("bharat-alpha-baskets");
+
+		// Same engine closing its own LONG position -> ALLOW
+		const selfExit = evaluateStpmAntiWash({
+			engineId: "bharat-alpha-baskets",
+			symbol: "HDFCBANK",
+			action: "SELL",
+			activePositions,
+		});
+		expect(selfExit.passed).toBe(true);
+	});
+
+	it("halts evaluation cycle when Global Emergency Kill-Switch is active", () => {
+		const blocked = evaluateKillSwitchGuard({
+			active: true,
+			reason: "MWCB 10% Nifty circuit halt",
+		});
+		expect(blocked.allowed).toBe(false);
+		expect(blocked.reason).toContain("MWCB");
+
+		const allowed = evaluateKillSwitchGuard({ active: false });
+		expect(allowed.allowed).toBe(true);
+	});
+
+	it("computes deterministic NSE_EQ, NSE_FO, and US_EQ statutory charges", () => {
+		const eqBuy = computeStatutoryCharges(100_000, "BUY", "NSE_EQ", 50);
+		expect(eqBuy.stt).toBe(100);
+		expect(eqBuy.brokerage).toBe(20);
+		expect(eqBuy.stampDuty).toBe(15);
+		expect(eqBuy.totalCharges).toBeGreaterThan(135);
+
+		const foBuy = computeStatutoryCharges(100_000, "BUY", "NSE_FO", 100);
+		expect(foBuy.stt).toBe(0); // F&O STT is sell-side only
+		expect(foBuy.stampDuty).toBe(3);
+
+		const usBuy = computeStatutoryCharges(100_000, "BUY", "US_EQ", 10);
+		expect(usBuy.totalCharges).toBe(0); // SEC/FINRA fees apply on US sells only
+	});
+
+	it("enforces all 8 FINTEK-POL-PRO-ALGO-2026-01 graduation gates including STPM blocks", () => {
+		const passing = evaluateGraduationGates(makeAccount());
+		expect(passing.allPassed).toBe(true);
+		expect(passing.passedCount).toBe(8);
+
+		const failedStpm = evaluateGraduationGates(makeAccount({ stpmBlocksCount: 1 }));
+		expect(failedStpm.allPassed).toBe(false);
+		expect(failedStpm.checks.find((c) => c.id === "rms")?.passed).toBe(false);
+
+		const failedSessions = evaluateGraduationGates(makeAccount({ tradingSessions: 12 }));
+		expect(failedSessions.allPassed).toBe(false);
+		expect(failedSessions.checks.find((c) => c.id === "sessions")?.passed).toBe(false);
+	});
+});
+
+describe("Prop Algo Paper Engine — Pass 2 Stage 2 Real-Money Prop Bridge Guards", () => {
+	it("computes NSE ₹0.05 tick-aligned adaptive LIMIT prices capped at 30 bps", () => {
+		// BUY at ₹2500 with 20 bps -> ₹2505.00
+		expect(computeAdaptiveLimitPrice(2500, "BUY", 20)).toBe(2505);
+		// SELL at ₹2500 with 20 bps -> ₹2495.00
+		expect(computeAdaptiveLimitPrice(2500, "SELL", 20)).toBe(2495);
+		// Slippage > 30 bps is capped at 30 bps (₹1000 * 1.003 = ₹1003.00)
+		expect(computeAdaptiveLimitPrice(1000, "BUY", 100)).toBe(1003);
+		// Tick rounding to ₹0.05
+		const tickAligned = computeAdaptiveLimitPrice(1234.56, "BUY", 20);
+		expect(Math.round(tickAligned * 100) % 5).toBe(0);
+	});
+
+	it("hard-blocks UPSTOX_LIVE when PROP_LIVE_EXECUTION_ENABLED interlock is off", () => {
+		const res = evaluateLivePilotGuard({
+			executionMode: "UPSTOX_LIVE",
+			action: "BUY",
+			signalPrice: 1000,
+			requestedQty: 10,
+			currentLiveDeployedInr: 0,
+			liveExecutionEnabled: false,
+			staticIpWhitelisted: true,
+			ordersInCurrentSecond: 1,
+		});
+		expect(res.allowed).toBe(false);
+		expect(res.errorCode).toBe("LIVE_EXECUTION_INTERLOCK_LOCKED");
+	});
+
+	it("blocks live dispatch if static IP is not whitelisted or >10 OPS without Algo ID", () => {
+		const noIp = evaluateLivePilotGuard({
+			executionMode: "UPSTOX_LIVE",
+			action: "BUY",
+			signalPrice: 1000,
+			requestedQty: 10,
+			currentLiveDeployedInr: 0,
+			liveExecutionEnabled: true,
+			staticIpWhitelisted: false,
+			ordersInCurrentSecond: 1,
+		});
+		expect(noIp.allowed).toBe(false);
+		expect(noIp.errorCode).toBe("STATIC_IP_NOT_WHITELISTED");
+
+		const opsExceeded = evaluateLivePilotGuard({
+			executionMode: "UPSTOX_LIVE",
+			action: "BUY",
+			signalPrice: 1000,
+			requestedQty: 10,
+			currentLiveDeployedInr: 0,
+			liveExecutionEnabled: true,
+			staticIpWhitelisted: true,
+			ordersInCurrentSecond: 11,
+		});
+		expect(opsExceeded.allowed).toBe(false);
+		expect(opsExceeded.errorCode).toBe("ALGO_OPS_LIMIT_EXCEEDED");
+	});
+
+	it("auto-clamps BUY quantity to real-money pilot capital caps and allows SELL exits", () => {
+		// Requested 100 shares @ ₹1000 (₹1L) -> clamped to ₹50,000 order cap (~49 shares @ ₹1002 limit)
+		const clamped = evaluateLivePilotGuard({
+			executionMode: "UPSTOX_LIVE",
+			action: "BUY",
+			signalPrice: 1000,
+			requestedQty: 100,
+			currentLiveDeployedInr: 0,
+			liveExecutionEnabled: true,
+			staticIpWhitelisted: true,
+			ordersInCurrentSecond: 1,
+			maxOrderInr: 50_000,
+			maxEngineLiveInr: 100_000,
+		});
+		expect(clamped.allowed).toBe(true);
+		expect(clamped.adjustedQty).toBe(49);
+		expect(clamped.algoTag).toBe("FP_WHITEBOX_RETAIL");
+
+		// Engine already at ₹1,00,000 deployed -> BUY blocked, SELL exit still allowed
+		const buyBlocked = evaluateLivePilotGuard({
+			executionMode: "UPSTOX_LIVE",
+			action: "BUY",
+			signalPrice: 1000,
+			requestedQty: 10,
+			currentLiveDeployedInr: 100_000,
+			liveExecutionEnabled: true,
+			staticIpWhitelisted: true,
+			ordersInCurrentSecond: 1,
+			maxOrderInr: 50_000,
+			maxEngineLiveInr: 100_000,
+		});
+		expect(buyBlocked.allowed).toBe(false);
+		expect(buyBlocked.errorCode).toBe("PILOT_CAPITAL_CAP_EXCEEDED");
+
+		const sellAllowed = evaluateLivePilotGuard({
+			executionMode: "UPSTOX_LIVE",
+			action: "SELL",
+			signalPrice: 1000,
+			requestedQty: 49,
+			currentLiveDeployedInr: 100_000,
+			liveExecutionEnabled: true,
+			staticIpWhitelisted: true,
+			ordersInCurrentSecond: 1,
+			maxOrderInr: 50_000,
+			maxEngineLiveInr: 100_000,
+		});
+		expect(sellAllowed.allowed).toBe(true);
+		expect(sellAllowed.adjustedQty).toBe(49);
+	});
+});
+
+describe("Prop Algo Paper Engine — Multi-Leg Hedged NSE F&O Options Spread", () => {
+	it("builds a Bull Call Spread with BUY hedge leg in Phase 1 before SELL short leg in Phase 2", () => {
+		const plan = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24520,
+			dayChangePct: 0.85,
+			availableCapitalInr: 250_000,
+			expiryTag: "26DEC",
+			lots: 2,
+		});
+
+		expect(plan.strategyName).toBe("Bull Call Spread");
+		expect(plan.isFullyHedged).toBe(true);
+		expect(plan.estimatedSpanSavingsPct).toBe(65);
+		expect(plan.sequencedLegs).toHaveLength(2);
+		expect(plan.sequencedLegs[0].side).toBe("buy");
+		expect(plan.sequencedLegs[0].executionPhase).toBe(1);
+		expect(plan.sequencedLegs[0].contractSymbol).toBe("NIFTY26DEC24500CE");
+		expect(plan.sequencedLegs[1].side).toBe("sell");
+		expect(plan.sequencedLegs[1].executionPhase).toBe(2);
+		expect(plan.sequencedLegs[1].contractSymbol).toBe("NIFTY26DEC24600CE");
+		expect(plan.sequencedLegs[0].qty).toBe(150); // 2 lots * 75
+	});
+
+	it("builds a Bear Put Spread on negative momentum and auto-slices oversized NIFTY lots above 1800 freeze limit", () => {
+		const plan = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24520,
+			dayChangePct: -0.95,
+			availableCapitalInr: 5_000_000,
+			expiryTag: "26DEC",
+			lots: 30, // 30 * 75 = 2250 > 1800 NSE freeze limit
+		});
+
+		expect(plan.strategyName).toBe("Bear Put Spread");
+		expect(plan.sequencedLegs[0].optionType).toBe("PE");
+		expect(plan.sequencedLegs[0].side).toBe("buy");
+		expect(plan.sequencedLegs[0].slices.length).toBe(2);
+		expect(plan.sequencedLegs[0].slices.every((s) => s.qty <= 1800 && s.slice)).toBe(true);
+		expect(plan.sequencedLegs[0].slices.reduce((sum, s) => sum + s.qty, 0)).toBe(2250);
+	});
+});

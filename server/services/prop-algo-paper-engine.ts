@@ -30,8 +30,20 @@ import {
 } from "@shared/schema/prop-algo-paper";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { logger } from "../logger";
+import { riskEngine } from "./compliance/riskEngine";
+import {
+	sequenceOptionBasketLegs,
+	sliceOrderByFreezeLimit,
+	validateAlgoDispatchGovernance,
+} from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.2.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.5.0";
+export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
+	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
+);
+export const DEFAULT_LIVE_PILOT_MAX_ENGINE_INR = Number(
+	process.env.PROP_LIVE_PILOT_MAX_ENGINE_INR || 100_000,
+);
 export const TOTAL_INITIAL_PAPER_CAPITAL_INR = 2_000_000; // ₹20,00,000 (₹10L India + ₹10L US Alpaca)
 
 const DEFAULT_INDIA_SLIPPAGE_BPS = 20; // 20 bps adverse slippage (India SOP envelope)
@@ -208,6 +220,323 @@ export function computeStatutoryCharges(
 }
 
 /**
+ * Returns the canonical Indian Standard Time (IST, UTC+05:30) calendar trading date (YYYY-MM-DD).
+ * Used to deduplicate `tradingSessions` so 30-minute intraday ticks count as 1 session per trading day.
+ *
+ * @param now - Date to convert (defaults to current timestamp)
+ * @returns IST calendar date string in YYYY-MM-DD format
+ */
+export function getIstTradingDateKey(now: Date = new Date()): string {
+	const istMs = now.getTime() + 5.5 * 60 * 60 * 1000;
+	return new Date(istMs).toISOString().slice(0, 10);
+}
+
+/**
+ * Evaluates cross-engine Self-Trade Prevention Mechanism (STPM) under SEBI PFUTP / FINTEK-POL-PRO-ALGO-2026-01.
+ * Prevents internal wash trades where one PRO engine buys/sells against an opposing resting position
+ * held by another PRO engine on the same LLP PAN.
+ *
+ * @param params - Candidate order and active open positions across all PRO engines
+ * @returns Deterministic STPM pass/fail result with conflict details
+ */
+export function evaluateStpmAntiWash(params: {
+	engineId: string;
+	symbol: string;
+	action: "BUY" | "SELL";
+	activePositions: Array<{ engineId: string; symbol: string; side: string }>;
+}): { passed: boolean; conflictEngineId?: string; reason: string } {
+	const upperSymbol = params.symbol.toUpperCase().trim();
+	const opposingSide = params.action === "BUY" ? "SHORT" : "LONG";
+
+	const conflict = params.activePositions.find(
+		(pos) =>
+			pos.engineId !== params.engineId &&
+			pos.symbol.toUpperCase().trim() === upperSymbol &&
+			pos.side.toUpperCase() === opposingSide,
+	);
+
+	if (conflict) {
+		return {
+			passed: false,
+			conflictEngineId: conflict.engineId,
+			reason: `STPM Anti-Wash Block: ${params.action} ${upperSymbol} in ${params.engineId} conflicts with opposing ${conflict.side} position in sibling PRO engine ${conflict.engineId}`,
+		};
+	}
+
+	return {
+		passed: true,
+		reason: "STPM Anti-Wash Check Passed (no opposing sibling PRO position)",
+	};
+}
+
+/**
+ * Evaluates whether the platform Global Emergency Kill-Switch allows paper/prop execution.
+ *
+ * @param status - Global kill-switch state from riskEngine.getGlobalKillSwitchStatus()
+ * @returns Allowed flag and halt reason if active
+ */
+export function evaluateKillSwitchGuard(status: {
+	active: boolean;
+	reason?: string | null;
+}): { allowed: boolean; reason?: string } {
+	if (status.active) {
+		return {
+			allowed: false,
+			reason: status.reason || "Global Algo Emergency Kill-Switch is active",
+		};
+	}
+	return { allowed: true };
+}
+
+/**
+ * Computes an adaptive LIMIT order price within the 30 bps SOP slippage envelope,
+ * rounded to Indian exchange ₹0.05 tick increments. Never emits naked market orders.
+ *
+ * @param signalPrice - Reference LTP in INR
+ * @param action - 'BUY' or 'SELL'
+ * @param slippageBps - Buffer in basis points (capped at 30 bps per FINTEK-SOP-ALGO-RMS-2026-01)
+ * @returns Tick-aligned LIMIT price in INR
+ */
+export function computeAdaptiveLimitPrice(
+	signalPrice: number,
+	action: "BUY" | "SELL",
+	slippageBps: number = DEFAULT_INDIA_SLIPPAGE_BPS,
+): number {
+	const safeBps = Math.min(30, Math.max(0, slippageBps));
+	const raw =
+		action === "BUY"
+			? signalPrice * (1 + safeBps / 10_000)
+			: signalPrice * (1 - safeBps / 10_000);
+	// Round to nearest ₹0.05 NSE tick
+	return Number((Math.round(raw * 20) / 20).toFixed(2));
+}
+
+export interface LivePilotGuardInput {
+	executionMode: "PAPER_TRADING" | "UPSTOX_SANDBOX" | "UPSTOX_LIVE" | string;
+	action: "BUY" | "SELL";
+	signalPrice: number;
+	requestedQty: number;
+	currentLiveDeployedInr: number;
+	liveExecutionEnabled: boolean;
+	staticIpWhitelisted: boolean;
+	ordersInCurrentSecond: number;
+	exchangeAlgoId?: string;
+	maxOrderInr?: number;
+	maxEngineLiveInr?: number;
+}
+
+export interface LivePilotGuardResult {
+	allowed: boolean;
+	adjustedQty: number;
+	limitPrice: number;
+	algoTag: string;
+	errorCode?: string;
+	reason: string;
+}
+
+/**
+ * Evaluates Stage 2 Real-Money Prop Pilot safety interlocks before routing an order
+ * to Upstox Sandbox or Upstox Live:
+ *  - Explicit PROP_LIVE_EXECUTION_ENABLED=true interlock for UPSTOX_LIVE
+ *  - SEBI Retail Algo Circular governance (Static IP, <=10 OPS, WHITE_BOX, algoId tag)
+ *  - Hard pilot capital caps (₹50,000/order, ₹1,00,000/engine by default; auto-clamps BUY qty)
+ *
+ * @param input - Live execution guard parameters
+ * @returns Deterministic pass/fail decision with adjusted quantity and adaptive LIMIT price
+ */
+export function evaluateLivePilotGuard(input: LivePilotGuardInput): LivePilotGuardResult {
+	const limitPrice = computeAdaptiveLimitPrice(input.signalPrice, input.action);
+	const maxOrderInr = input.maxOrderInr ?? DEFAULT_LIVE_PILOT_MAX_ORDER_INR;
+	const maxEngineLiveInr = input.maxEngineLiveInr ?? DEFAULT_LIVE_PILOT_MAX_ENGINE_INR;
+
+	if (input.executionMode === "UPSTOX_LIVE" && !input.liveExecutionEnabled) {
+		return {
+			allowed: false,
+			adjustedQty: 0,
+			limitPrice,
+			algoTag: "",
+			errorCode: "LIVE_EXECUTION_INTERLOCK_LOCKED",
+			reason:
+				"UPSTOX_LIVE dispatch blocked: set PROP_LIVE_EXECUTION_ENABLED=true to arm real-money execution.",
+		};
+	}
+
+	const gov = validateAlgoDispatchGovernance({
+		strategyType: "WHITE_BOX",
+		ordersInCurrentSecond: input.ordersInCurrentSecond,
+		exchangeAlgoId: input.exchangeAlgoId,
+		staticIpWhitelisted: input.staticIpWhitelisted,
+	});
+	if (!gov.allowed) {
+		return {
+			allowed: false,
+			adjustedQty: 0,
+			limitPrice,
+			algoTag: "",
+			errorCode: gov.errorCode,
+			reason: gov.message || "Blocked by SEBI algo dispatch governance",
+		};
+	}
+
+	// SELL exits are always permitted (to close risk) without shrinking quantity
+	if (input.action === "SELL") {
+		return {
+			allowed: true,
+			adjustedQty: Math.max(1, input.requestedQty),
+			limitPrice,
+			algoTag: gov.algoTag,
+			reason: `Live SELL exit approved (${input.executionMode}, algoTag=${gov.algoTag})`,
+		};
+	}
+
+	const remainingEngineBudget = Math.max(0, maxEngineLiveInr - input.currentLiveDeployedInr);
+	const effectiveOrderCap = Math.min(maxOrderInr, remainingEngineBudget);
+	const maxAllowedQty = Math.floor(effectiveOrderCap / Math.max(0.05, limitPrice));
+	const adjustedQty = Math.min(input.requestedQty, maxAllowedQty);
+
+	if (adjustedQty < 1) {
+		return {
+			allowed: false,
+			adjustedQty: 0,
+			limitPrice,
+			algoTag: gov.algoTag,
+			errorCode: "PILOT_CAPITAL_CAP_EXCEEDED",
+			reason: `BUY blocked by real-money pilot cap (order cap ₹${maxOrderInr.toLocaleString("en-IN")}, remaining engine budget ₹${remainingEngineBudget.toLocaleString("en-IN")})`,
+		};
+	}
+
+	return {
+		allowed: true,
+		adjustedQty,
+		limitPrice,
+		algoTag: gov.algoTag,
+		reason: `Live BUY approved (${input.executionMode}, qty=${adjustedQty}, limit=₹${limitPrice}, algoTag=${gov.algoTag})`,
+	};
+}
+
+const NSE_OPTION_LOT_SIZES: Record<string, { lotSize: number; strikeStep: number }> = {
+	NIFTY: { lotSize: 75, strikeStep: 50 },
+	BANKNIFTY: { lotSize: 30, strikeStep: 100 },
+	FINNIFTY: { lotSize: 65, strikeStep: 50 },
+	MIDCPNIFTY: { lotSize: 120, strikeStep: 25 },
+};
+
+export interface OptionSpreadLegPlan {
+	contractSymbol: string;
+	side: "buy" | "sell";
+	optionType: "CE" | "PE";
+	strikePrice: number;
+	qty: number;
+	estimatedPremium: number;
+	executionPhase: 1 | 2;
+	reason: string;
+	slices: Array<{ sliceIndex: number; totalSlices: number; qty: number; slice: boolean }>;
+}
+
+export interface SequencedOptionSpreadPlan {
+	strategyName: "Bull Call Spread" | "Bear Put Spread";
+	underlying: string;
+	spotPrice: number;
+	sequencedLegs: OptionSpreadLegPlan[];
+	estimatedSpanSavingsPct: number;
+	isFullyHedged: boolean;
+	engineVersion: string;
+	calculationTimestamp: string;
+}
+
+/**
+ * Builds a deterministic, strictly hedged 2-leg NSE F&O option spread (Bull Call or Bear Put),
+ * sequences BUY hedge legs in Phase 1 before SELL short legs in Phase 2 (for 60–75% SPAN margin relief),
+ * and slices each leg against NSE freeze limits (`NIFTY` 1800, `BANKNIFTY` 900).
+ * Naked short option strategies are strictly prohibited.
+ *
+ * @param params - Underlying spot price, session momentum, and capital allocation
+ * @returns Sequenced & freeze-sliced multi-leg option basket plan
+ */
+export function buildSequencedOptionSpreadBasket(params: {
+	underlying: string;
+	spotPrice: number;
+	dayChangePct: number;
+	availableCapitalInr: number;
+	expiryTag?: string;
+	lots?: number;
+}): SequencedOptionSpreadPlan {
+	const upper = params.underlying.toUpperCase().trim();
+	const spec = NSE_OPTION_LOT_SIZES[upper] ?? { lotSize: 100, strikeStep: 20 };
+	const expiryTag = params.expiryTag || getIstTradingDateKey(new Date()).replace(/-/g, "").slice(2, 6);
+	const atmStrike = Math.round(params.spotPrice / spec.strikeStep) * spec.strikeStep;
+	const isBullish = params.dayChangePct >= 0;
+
+	// Deterministic synthetic ATM/OTM premium estimate (1.2% ATM, 0.55% 1-step OTM) when option chain LTP is unavailable
+	const atmPremium = Number(Math.max(15, params.spotPrice * 0.012).toFixed(2));
+	const otmPremium = Number(Math.max(6, params.spotPrice * 0.0055).toFixed(2));
+	const netDebitPerUnit = Math.max(5, atmPremium - otmPremium);
+	const maxLotsByCapital = Math.max(
+		1,
+		Math.floor((params.availableCapitalInr * 0.25) / (netDebitPerUnit * spec.lotSize)),
+	);
+	const lots = Math.max(1, params.lots ?? Math.min(maxLotsByCapital, 2));
+	const totalQty = lots * spec.lotSize;
+
+	const optionType: "CE" | "PE" = isBullish ? "CE" : "PE";
+	const hedgeStrike = atmStrike;
+	const shortStrike = isBullish ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
+	const buyContract = `${upper}${expiryTag}${hedgeStrike}${optionType}`;
+	const sellContract = `${upper}${expiryTag}${shortStrike}${optionType}`;
+
+	// Intentionally pass SELL first to prove sequenceOptionBasketLegs enforces BUY-hedge-first Phase 1
+	const sequenced = sequenceOptionBasketLegs([
+		{
+			symbol: sellContract,
+			assetClass: "FNO",
+			side: "sell",
+			qty: totalQty,
+			isOption: true,
+			price: otmPremium,
+		},
+		{
+			symbol: buyContract,
+			assetClass: "FNO",
+			side: "buy",
+			qty: totalQty,
+			isOption: true,
+			price: atmPremium,
+		},
+	]);
+
+	const sequencedLegs: OptionSpreadLegPlan[] = sequenced.sequencedLegs.map((leg) => {
+		const sliceRes = sliceOrderByFreezeLimit({
+			symbol: upper,
+			totalQty: leg.qty,
+			lotSize: spec.lotSize,
+		});
+		return {
+			contractSymbol: leg.symbol,
+			side: leg.side,
+			optionType,
+			strikePrice: leg.side === "buy" ? hedgeStrike : shortStrike,
+			qty: leg.qty,
+			estimatedPremium: leg.price,
+			executionPhase: leg.executionPhase,
+			reason: leg.reason,
+			slices: sliceRes.slices,
+		};
+	});
+
+	const hasBuyHedge = sequencedLegs.some((l) => l.side === "buy" && l.executionPhase === 1);
+	return {
+		strategyName: isBullish ? "Bull Call Spread" : "Bear Put Spread",
+		underlying: upper,
+		spotPrice: params.spotPrice,
+		sequencedLegs,
+		estimatedSpanSavingsPct: sequenced.estimatedSpanSavingsPct,
+		isFullyHedged: hasBuyHedge,
+		engineVersion: PROP_PAPER_ENGINE_VERSION,
+		calculationTimestamp: new Date().toISOString(),
+	};
+}
+
+/**
  * Evaluates FINTEK-POL-PRO-ALGO-2026-01 graduation gates for a paper trading account.
  *
  * @param account - Current prop_paper_accounts row
@@ -301,6 +630,21 @@ export function evaluateGraduationGates(account: PropPaperAccount): {
 
 class PropAlgoPaperEngine {
 	private initialized = false;
+	private opsWindowEpochSec = 0;
+	private ordersInCurrentSec = 0;
+
+	/**
+	 * Tracks per-second order dispatch rate for SEBI 10 OPS governance enforcement.
+	 */
+	private nextOrdersInCurrentSecond(): number {
+		const nowSec = Math.floor(Date.now() / 1000);
+		if (nowSec !== this.opsWindowEpochSec) {
+			this.opsWindowEpochSec = nowSec;
+			this.ordersInCurrentSec = 0;
+		}
+		this.ordersInCurrentSec += 1;
+		return this.ordersInCurrentSec;
+	}
 
 	/**
 	 * Ensures isolated prop_paper_* tables exist and seeds the ₹10,00,000 initial virtual accounts.
@@ -478,6 +822,7 @@ class PropAlgoPaperEngine {
 			DEFAULT_ENGINE_SEEDS.filter((s) => s.market === "us").flatMap((s) => [...s.universe]),
 		);
 		const usSymbols = symbols.filter((s) => usUniverse.has(s));
+		const indiaSymbols = symbols.filter((s) => !usUniverse.has(s));
 
 		// 1) Try live Alpaca Market Data quotes for US symbols
 		if (usSymbols.length > 0) {
@@ -509,7 +854,31 @@ class PropAlgoPaperEngine {
 			}
 		}
 
-		// 2) Fetch India symbols (and any US symbols not returned by Alpaca) from listedStocks
+		// 1b) Try live Upstox Market Data quotes for India NSE/BSE symbols (falls back to listedStocks DB cache)
+		if (indiaSymbols.length > 0) {
+			try {
+				const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+				const batchRes = await upstoxMarketDataService.getBatchQuotes(indiaSymbols, "NSE");
+				if (batchRes.success && batchRes.data) {
+					for (const sym of indiaSymbols) {
+						const q = batchRes.data.get(sym.toUpperCase());
+						if (q && Number.isFinite(q.last_price) && q.last_price > 0) {
+							map.set(sym, {
+								price: Number(q.last_price.toFixed(4)),
+								dayChangePct: Number(q.change_percent) || 0,
+								isin: q.isin ?? null,
+							});
+						}
+					}
+				}
+			} catch (err: unknown) {
+				logger.warn("[PropAlgoPaperEngine] Upstox live quote fetch unavailable, falling back to DB cache", {
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+
+		// 2) Fallback: Fetch any unresolved India/US symbols from listedStocks DB cache
 		const missingSymbols = symbols.filter((s) => !map.has(s));
 		if (missingSymbols.length > 0) {
 			const rows = await db
@@ -637,8 +1006,8 @@ class PropAlgoPaperEngine {
 
 			refreshed.push(saved);
 
-			// Upsert today's daily NAV snapshot for equity curve tracking
-			const todayStr = now.toISOString().slice(0, 10);
+			// Upsert today's daily NAV snapshot (IST calendar date) for equity curve tracking
+			const todayStr = getIstTradingDateKey(now);
 			const initialCap = Number(saved.initialCapital) || 1;
 			const netPnlVal = Number(saved.totalEquity) - initialCap;
 			const roiPctVal = (netPnlVal / initialCap) * 100;
@@ -767,6 +1136,42 @@ class PropAlgoPaperEngine {
 				}
 			}
 
+			if (engineId === "long-short-derivatives" || engineId === "model-portfolio-core") {
+				const seed = DEFAULT_ENGINE_SEEDS.find((s) => s.engineId === engineId);
+				const allowedUniverse = new Set<string>(seed ? [...seed.universe] : []);
+
+				const signals = await db
+					.select()
+					.from(algoSignals)
+					.where(eq(algoSignals.signal, "buy"))
+					.orderBy(desc(algoSignals.confidenceScore), desc(algoSignals.createdAt))
+					.limit(20);
+
+				for (const sig of signals) {
+					if (
+						!sig.symbol ||
+						heldSymbols.has(sig.symbol) ||
+						(allowedUniverse.size > 0 && !allowedUniverse.has(sig.symbol)) ||
+						Number(sig.confidenceScore || 0) < 60
+					) {
+						continue;
+					}
+					const quote = priceMap.get(sig.symbol);
+					if (!quote) continue;
+					const sl = Number(sig.stopLossPrice);
+					const tgt = Number(sig.targetPrice);
+					return {
+						symbol: sig.symbol,
+						price: quote.price,
+						isin: quote.isin,
+						stopLoss: Number.isFinite(sl) && sl > 0 && sl < quote.price ? sl : undefined,
+						targetPrice: Number.isFinite(tgt) && tgt > quote.price ? tgt : undefined,
+						rationale: `${seed?.engineName ?? engineId} Native Signal (${sig.strategy}, conf ${sig.confidenceScore}%): validated against live LTP`,
+						factors: ["native_algo_signals", sig.strategy, `confidence_${sig.confidenceScore}`, "live_exchange_ltp"],
+					};
+				}
+			}
+
 			if (US_ENGINE_IDS.has(engineId)) {
 				const signals = await db
 					.select()
@@ -824,6 +1229,36 @@ class PropAlgoPaperEngine {
 	}> {
 		await this.ensureInitialized();
 		const startMs = Date.now();
+
+		// Enforce Global Emergency Kill-Switch before evaluating any engine
+		const killSwitchCheck = evaluateKillSwitchGuard(riskEngine.getGlobalKillSwitchStatus());
+		if (!killSwitchCheck.allowed) {
+			const calculationTimestamp = new Date().toISOString();
+			logger.warn("[PropAlgoPaperEngine] Cycle halted by Global Emergency Kill-Switch", {
+				event: "PROP_PAPER_CYCLE_KILL_SWITCH_HALTED",
+				reason: killSwitchCheck.reason,
+				latency_ms: Date.now() - startMs,
+				status: "halted",
+			});
+			return {
+				executedTrades: 0,
+				skippedNoPrice: 0,
+				rmsBlocked: DEFAULT_ENGINE_SEEDS.length,
+				engineVersion: PROP_PAPER_ENGINE_VERSION,
+				calculationTimestamp,
+			};
+		}
+
+		// Record which engines already have a daily snapshot for today's IST trading date
+		// BEFORE markToMarketAll() upserts today's snapshot — ensures tradingSessions increments
+		// at most once per calendar trading day (not once per 30-min tick).
+		const todayIst = getIstTradingDateKey(new Date());
+		const existingTodaySnapshots = await db
+			.select({ engineId: propPaperDailySnapshots.engineId })
+			.from(propPaperDailySnapshots)
+			.where(eq(propPaperDailySnapshots.snapshotDate, todayIst));
+		const enginesCountedToday = new Set(existingTodaySnapshots.map((s) => s.engineId));
+
 		const accounts = await this.markToMarketAll();
 
 		const allUniverseSymbols = Array.from(
@@ -885,14 +1320,73 @@ class PropAlgoPaperEngine {
 				}
 			}
 
-			// 2) Deterministic entry scan: select highest positive momentum symbol not currently held
+			// 2) Multi-leg hedged NSE F&O option spread execution for long-short-derivatives
 			const refreshedPositions = await db
 				.select()
 				.from(propPaperPositions)
 				.where(eq(propPaperPositions.engineId, seed.engineId));
 			const heldSymbols = new Set(refreshedPositions.map((p) => p.symbol));
 
-			if (heldSymbols.size < 3) {
+			if (seed.engineId === "long-short-derivatives" && heldSymbols.size < 2) {
+				const freshAccount = (
+					await db
+						.select()
+						.from(propPaperAccounts)
+						.where(eq(propPaperAccounts.engineId, seed.engineId))
+						.limit(1)
+				)[0];
+				const indexSym = priceMap.has("NIFTY")
+					? "NIFTY"
+					: priceMap.has("BANKNIFTY")
+						? "BANKNIFTY"
+						: seed.universe.find((u) => priceMap.has(u));
+				const spotQuote = indexSym ? priceMap.get(indexSym) : undefined;
+
+				if (freshAccount && indexSym && spotQuote) {
+					const spreadPlan = buildSequencedOptionSpreadBasket({
+						underlying: indexSym,
+						spotPrice: spotQuote.price,
+						dayChangePct: spotQuote.dayChangePct,
+						availableCapitalInr: Number(freshAccount.cashBalance),
+					});
+
+					if (spreadPlan.isFullyHedged) {
+						let phase1Filled = false;
+						for (const leg of spreadPlan.sequencedLegs) {
+							if (heldSymbols.has(leg.contractSymbol)) continue;
+							// Strict BUY-hedge-first invariant: never dispatch Phase 2 short leg if Phase 1 buy hedge failed
+							if (leg.executionPhase === 2 && !phase1Filled) break;
+
+							for (const childSlice of leg.slices) {
+								const ok = await this.executeSimulatedFill({
+									account: freshAccount,
+									symbol: leg.contractSymbol,
+									isin: null,
+									segment: "NSE_FO",
+									action: leg.side === "buy" ? "BUY" : "SELL",
+									quantity: childSlice.qty,
+									signalPrice: leg.estimatedPremium,
+									allowShortOpen: leg.side === "sell",
+									rationale: `${spreadPlan.strategyName} (${leg.reason}; slice ${childSlice.sliceIndex}/${childSlice.totalSlices}; SPAN relief ~${spreadPlan.estimatedSpanSavingsPct}%)`,
+									factors: [
+										"multi_leg_option_spread",
+										spreadPlan.strategyName,
+										`phase_${leg.executionPhase}`,
+										"buy_hedge_first_span_optimized",
+										"freeze_limit_sliced",
+									],
+									idempotencyKey: `${seed.engineId}:${leg.side.toUpperCase()}:${leg.contractSymbol}:S${childSlice.sliceIndex}:${cycleStamp}`,
+									source: triggeredBy,
+								});
+								if (ok) {
+									executedTrades++;
+									if (leg.executionPhase === 1) phase1Filled = true;
+								}
+							}
+						}
+					}
+				}
+			} else if (heldSymbols.size < 3) {
 				const nativePick = await this.resolveNativeStrategyCandidate(
 					seed.engineId,
 					heldSymbols,
@@ -962,14 +1456,17 @@ class PropAlgoPaperEngine {
 				}
 			}
 
-			// Increment trading session counter on evaluation cycle
-			await db
-				.update(propPaperAccounts)
-				.set({
-					tradingSessions: sql`${propPaperAccounts.tradingSessions} + 1`,
-					updatedAt: new Date(),
-				})
-				.where(eq(propPaperAccounts.engineId, seed.engineId));
+			// Increment trading session counter at most once per IST calendar trading day
+			if (!enginesCountedToday.has(seed.engineId)) {
+				await db
+					.update(propPaperAccounts)
+					.set({
+						tradingSessions: sql`${propPaperAccounts.tradingSessions} + 1`,
+						updatedAt: new Date(),
+					})
+					.where(eq(propPaperAccounts.engineId, seed.engineId));
+				enginesCountedToday.add(seed.engineId);
+			}
 		}
 
 		await this.markToMarketAll();
@@ -1006,6 +1503,7 @@ class PropAlgoPaperEngine {
 		signalPrice: number;
 		stopLossOverride?: number;
 		targetPriceOverride?: number;
+		allowShortOpen?: boolean;
 		rationale: string;
 		factors: string[];
 		idempotencyKey: string;
@@ -1033,22 +1531,160 @@ class PropAlgoPaperEngine {
 			.limit(1);
 		if (dup.length > 0) return false;
 
+		let effectiveQuantity = quantity;
 		const slippageBps =
 			segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
 		const slippageMultiplier =
 			action === "BUY" ? 1 + slippageBps / 10000 : 1 - slippageBps / 10000;
-		const fillPrice = Number((signalPrice * slippageMultiplier).toFixed(4));
-		const grossValue = fillPrice * quantity;
-		const charges = computeStatutoryCharges(grossValue, action, segment, quantity);
+		let fillPrice = Number((signalPrice * slippageMultiplier).toFixed(4));
+		let brokerAuditNote = "Execution Mode: PAPER_TRADING (Simulated)";
+
+		// Stage 2 Real-Money / Sandbox Broker Bridge for promoted India engines
+		const isBrokerRouted =
+			segment !== "US_EQ" &&
+			(account.executionMode === "UPSTOX_SANDBOX" || account.executionMode === "UPSTOX_LIVE");
+
+		if (isBrokerRouted) {
+			const guard = evaluateLivePilotGuard({
+				executionMode: account.executionMode,
+				action,
+				signalPrice,
+				requestedQty: quantity,
+				currentLiveDeployedInr: Number(account.marketValue) || 0,
+				liveExecutionEnabled: process.env.PROP_LIVE_EXECUTION_ENABLED === "true",
+				staticIpWhitelisted:
+					process.env.PROP_STATIC_IP_WHITELISTED !== "false" &&
+					(process.env.CLOUD_NAT_STATIC_IP === "8.231.118.86" ||
+						process.env.PROP_STATIC_IP_WHITELISTED === "true"),
+				ordersInCurrentSecond: this.nextOrdersInCurrentSecond(),
+				exchangeAlgoId: process.env.NSE_EXCHANGE_ALGO_ID || undefined,
+			});
+
+			if (!guard.allowed) {
+				logger.warn("[PropAlgoPaperEngine] Stage 2 broker dispatch blocked by guard", {
+					event: "PROP_LIVE_GUARD_BLOCKED",
+					engineId: account.engineId,
+					executionMode: account.executionMode,
+					symbol,
+					action,
+					error_code: guard.errorCode,
+					reason: guard.reason,
+					status: "blocked",
+				});
+				return false;
+			}
+
+			effectiveQuantity = guard.adjustedQty;
+			fillPrice = guard.limitPrice;
+
+			try {
+				const { UpstoxAdapter } = await import("./mpal/adapters/upstoxAdapter");
+				const adapter = new UpstoxAdapter();
+				if (!adapter.isConfigured()) {
+					logger.warn("[PropAlgoPaperEngine] UpstoxAdapter not configured — skipping live dispatch", {
+						event: "PROP_LIVE_BROKER_UNCONFIGURED",
+						engineId: account.engineId,
+						executionMode: account.executionMode,
+						status: "blocked",
+					});
+					return false;
+				}
+
+				const brokerRes = await adapter.placeOrder({
+					userId: account.liveUnlockedBy || "fintekpro-prop-desk",
+					symbol,
+					capability: segment === "NSE_FO" ? "FNO" : "EQUITY_IN",
+					side: action === "BUY" ? "buy" : "sell",
+					qty: effectiveQuantity,
+					currency: "INR",
+					type: "limit",
+					timeInForce: "day",
+					limitPrice: guard.limitPrice,
+					idempotencyKey,
+					meta: {
+						exchange: "NSE",
+						product: "D",
+						algoId: guard.algoTag,
+						tag: guard.algoTag,
+						staticIp: process.env.CLOUD_NAT_STATIC_IP || "8.231.118.86",
+						executionMode: account.executionMode,
+					},
+				});
+
+				if (brokerRes.filledPrice && brokerRes.filledPrice > 0) {
+					fillPrice = Number(brokerRes.filledPrice.toFixed(4));
+				}
+				brokerAuditNote = `Broker Routed (${account.executionMode}): orderId=${brokerRes.brokerOrderId}, status=${brokerRes.status}, algoTag=${guard.algoTag}, limit=₹${guard.limitPrice}`;
+				logger.info("[PropAlgoPaperEngine] Stage 2 Upstox order dispatched", {
+					event: "PROP_LIVE_BROKER_ORDER_PLACED",
+					engineId: account.engineId,
+					executionMode: account.executionMode,
+					symbol,
+					action,
+					qty: effectiveQuantity,
+					orderId: brokerRes.brokerOrderId,
+					algoTag: guard.algoTag,
+					status: "success",
+				});
+			} catch (err: unknown) {
+				logger.error("[PropAlgoPaperEngine] Stage 2 Upstox order placement failed", {
+					event: "PROP_LIVE_BROKER_ORDER_FAILED",
+					engineId: account.engineId,
+					executionMode: account.executionMode,
+					symbol,
+					action,
+					error: err instanceof Error ? err.message : String(err),
+					status: "error",
+				});
+				return false;
+			}
+		}
+
+		const grossValue = fillPrice * effectiveQuantity;
+		const charges = computeStatutoryCharges(grossValue, action, segment, effectiveQuantity);
+
+		// Real cross-engine STPM Anti-Wash Trade check (FINTEK-POL-PRO-ALGO-2026-01 §3.1)
+		const allActivePositions = await db
+			.select({
+				engineId: propPaperPositions.engineId,
+				symbol: propPaperPositions.symbol,
+				side: propPaperPositions.side,
+			})
+			.from(propPaperPositions);
+		const stpmResult = evaluateStpmAntiWash({
+			engineId: account.engineId,
+			symbol,
+			action,
+			activePositions: allActivePositions,
+		});
+
+		if (!stpmResult.passed) {
+			await db
+				.update(propPaperAccounts)
+				.set({
+					stpmBlocksCount: sql`${propPaperAccounts.stpmBlocksCount} + 1`,
+					updatedAt: new Date(),
+				})
+				.where(eq(propPaperAccounts.id, account.id));
+			logger.warn("[PropAlgoPaperEngine] Order blocked by STPM Anti-Wash check", {
+				event: "PROP_PAPER_STPM_BLOCKED",
+				engineId: account.engineId,
+				symbol,
+				action,
+				conflictEngineId: stpmResult.conflictEngineId,
+				status: "blocked",
+			});
+			return false;
+		}
 
 		const rmsAudit: RmsAuditDetails = {
 			singleLegCapPassed:
 				grossValue <= Number(account.initialCapital) * MAX_SINGLE_LEG_CAPITAL_PCT * 1.02,
 			dailyLossCapPassed: Number(account.dailyMtmPct) > DAILY_LOSS_FREEZE_PCT,
-			stpmAntiWashPassed: true,
-			chineseWallPassed: true,
+			stpmAntiWashPassed: stpmResult.passed,
+			chineseWallPassed: true, // Isolated prop_paper_* tables — zero client order flow access
 			priceBandPassed: Math.abs(fillPrice - signalPrice) / signalPrice <= 0.01,
-			notes: [charges.formulaApplied],
+			notes: [charges.formulaApplied, stpmResult.reason, brokerAuditNote],
 		};
 
 		const rmsPassed =
@@ -1078,11 +1714,11 @@ class PropAlgoPaperEngine {
 				isin,
 				segment,
 				side: "LONG",
-				quantity,
+				quantity: effectiveQuantity,
 				avgEntryPrice: fillPrice.toFixed(4),
 				lastLtp: signalPrice.toFixed(4),
-				marketValue: (signalPrice * quantity).toFixed(2),
-				unrealizedPnl: ((signalPrice - fillPrice) * quantity).toFixed(2),
+				marketValue: (signalPrice * effectiveQuantity).toFixed(2),
+				unrealizedPnl: ((signalPrice - fillPrice) * effectiveQuantity).toFixed(2),
 				unrealizedPnlPct: (((signalPrice - fillPrice) / fillPrice) * 100).toFixed(4),
 				stopLoss: (params.stopLossOverride ?? fillPrice * 0.96).toFixed(4),
 				targetPrice: (params.targetPriceOverride ?? fillPrice * 1.08).toFixed(4),
@@ -1099,24 +1735,45 @@ class PropAlgoPaperEngine {
 					),
 				)
 				.limit(1);
-			if (existingPos.length === 0) return false;
 
-			const entryPrice = Number(existingPos[0].avgEntryPrice);
-			const rawPnl = (fillPrice - entryPrice) * quantity;
-			netPnl = rawPnl - charges.totalCharges;
-			newCash += grossValue - charges.totalCharges;
-			newRealizedPnl += netPnl;
-			newClosed += 1;
-			if (netPnl > 0) {
-				newWins += 1;
-				newGrossProfit += netPnl;
+			if (existingPos.length === 0) {
+				if (!params.allowShortOpen) return false;
+				// Opening a hedged Phase-2 SHORT option leg (credited premium minus statutory charges)
+				newCash += grossValue - charges.totalCharges;
+				await db.insert(propPaperPositions).values({
+					engineId: account.engineId,
+					symbol,
+					isin,
+					segment,
+					side: "SHORT",
+					quantity: effectiveQuantity,
+					avgEntryPrice: fillPrice.toFixed(4),
+					lastLtp: signalPrice.toFixed(4),
+					marketValue: (signalPrice * effectiveQuantity).toFixed(2),
+					unrealizedPnl: ((fillPrice - signalPrice) * effectiveQuantity).toFixed(2),
+					unrealizedPnlPct: (((fillPrice - signalPrice) / fillPrice) * 100).toFixed(4),
+					stopLoss: (params.stopLossOverride ?? fillPrice * 1.5).toFixed(4),
+					targetPrice: (params.targetPriceOverride ?? fillPrice * 0.4).toFixed(4),
+					source,
+				});
 			} else {
-				newGrossLoss += Math.abs(netPnl);
-			}
+				const entryPrice = Number(existingPos[0].avgEntryPrice);
+				const rawPnl = (fillPrice - entryPrice) * effectiveQuantity;
+				netPnl = rawPnl - charges.totalCharges;
+				newCash += grossValue - charges.totalCharges;
+				newRealizedPnl += netPnl;
+				newClosed += 1;
+				if (netPnl > 0) {
+					newWins += 1;
+					newGrossProfit += netPnl;
+				} else {
+					newGrossLoss += Math.abs(netPnl);
+				}
 
-			await db
-				.delete(propPaperPositions)
-				.where(eq(propPaperPositions.id, existingPos[0].id));
+				await db
+					.delete(propPaperPositions)
+					.where(eq(propPaperPositions.id, existingPos[0].id));
+			}
 		}
 
 		await db.insert(propPaperTrades).values({
@@ -1125,7 +1782,7 @@ class PropAlgoPaperEngine {
 			symbol,
 			segment,
 			action,
-			quantity,
+			quantity: effectiveQuantity,
 			signalPrice: signalPrice.toFixed(4),
 			simulatedFillPrice: fillPrice.toFixed(4),
 			slippageBps: slippageBps.toFixed(2),
