@@ -109,4 +109,52 @@ describe("Picks Data Quality Sentinel & Disambiguation Engine", () => {
     expect(checkInvariant(corruptedStoploss, entry, target)).toBe(true);
     expect(corruptedStoploss).toBe(121748.25);
   });
+
+  it("detects InvIT-in-stocks (CAPINVIT), Day-0 price dislocation (BANKBEES), 1-DTE long straddles, and coverage starvation", async () => {
+    const { auditLivePickRecords } = await import("../services/picks-data-quality-sentinel");
+
+    const audit = auditLivePickRecords(
+      [
+        {
+          id: 3053,
+          category: "listed_stocks",
+          symbol: "CAPINVIT",
+          instrumentName: "CAPITAL INFRA TRUST",
+          recoDate: "2026-12-08",
+          recoPrice: 80.6,
+          currentPrice: 80.13,
+          status: "live",
+        },
+        {
+          id: 3058,
+          category: "etfs",
+          symbol: "BANKBEES",
+          instrumentName: "Nippon India ETF Bank BeES",
+          recoDate: "2026-12-08",
+          recoPrice: 664.04,
+          currentPrice: 532.8, // -19.8% Day-0 dislocation
+          status: "live",
+        },
+        {
+          id: 3054,
+          category: "derivatives",
+          symbol: "NIFTY",
+          instrumentName: "NIFTY Long Straddle (Intraday)",
+          recoDate: "2026-12-08",
+          expiryDate: "2026-12-08",
+          status: "live",
+          keyMetrics: { strategy: "Long Straddle", dte: 1 },
+        },
+      ],
+      "2026-12-08",
+    );
+
+    const types = audit.violations.map((v) => v.violationType);
+    expect(types).toContain("NON_EQUITY_IN_STOCKS");
+    expect(types).toContain("DAY0_PRICE_DISLOCATION");
+    expect(types).toContain("DERIVATIVE_STRUCTURAL_BREACH");
+    expect(types).toContain("COVERAGE_STARVATION");
+    expect(audit.upgradeBacklog.length).toBeGreaterThanOrEqual(4);
+    expect(audit.upgradeBacklog.some((b) => b.priority === "P0")).toBe(true);
+  });
 });

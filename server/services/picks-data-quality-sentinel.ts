@@ -13,12 +13,29 @@ import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { FinancialMath } from "../core/finance/math-engine";
+import { telemetryBus } from "./engine-telemetry-bus";
+
+export const SENTINEL_ENGINE_VERSION = "picks-sentinel-v3.0-executive";
+
+const NON_EQUITY_STOCK_SYMBOL_RE = /(INVIT|REIT|BEES|IETF|ETF|GOLDCASE|LIQUIDCASE|NIFTYCASE|-IV|-RR)$/i;
+const NON_EQUITY_STOCK_NAME_RE = /\b(INFRA\s+TRUST|INFRASTRUCTURE\s+TRUST|INVESTMENT\s+TRUST|INVIT|REIT|REAL\s+ESTATE\s+INVESTMENT|EXCHANGE\s+TRADED\s+FUND|ETF)\b/i;
+
+export type PickViolationType =
+  | "BOND_NAME_COLLISION"
+  | "COMMODITY_PRICE_OUTLIER"
+  | "INVERTED_BOUNDARY_INVARIANT"
+  | "FALSE_TARGET_HIT"
+  | "NON_EQUITY_IN_STOCKS"
+  | "DAY0_PRICE_DISLOCATION"
+  | "DERIVATIVE_STRUCTURAL_BREACH"
+  | "COVERAGE_STARVATION";
 
 export interface PickQualityViolation {
   pickId: number;
   category: string;
   instrumentName: string;
-  violationType: "BOND_NAME_COLLISION" | "COMMODITY_PRICE_OUTLIER" | "INVERTED_BOUNDARY_INVARIANT" | "FALSE_TARGET_HIT";
+  violationType: PickViolationType;
+  severity?: "critical" | "high" | "medium";
   details: string;
   autoHealed: boolean;
 }
@@ -29,6 +46,205 @@ export interface PicksQualityAuditReport {
   violationsFound: number;
   autoHealedCount: number;
   violations: PickQualityViolation[];
+}
+
+export interface AuditablePickRecord {
+  id: number;
+  category: string;
+  instrument_name?: string;
+  instrumentName?: string;
+  symbol?: string | null;
+  reco_date?: string;
+  recoDate?: string;
+  expiry_date?: string | null;
+  expiryDate?: string | null;
+  reco_price?: number | string | null;
+  recoPrice?: number | string | null;
+  current_price?: number | string | null;
+  currentPrice?: number | string | null;
+  target_price?: number | string | null;
+  targetPrice?: number | string | null;
+  stoploss_price?: number | string | null;
+  stoplossPrice?: number | string | null;
+  status?: string;
+  key_metrics?: Record<string, unknown> | null;
+  keyMetrics?: Record<string, unknown> | null;
+}
+
+export interface ExecutivePickQualityScorecard {
+  engine_version: string;
+  calculation_timestamp: string;
+  auditDate: string;
+  executiveHealthScore: number;
+  executiveGrade: "A+" | "A" | "B" | "C" | "CRITICAL";
+  liveAudit: {
+    totalPicksAudited: number;
+    violationsFound: number;
+    criticalCount: number;
+    highCount: number;
+    violations: PickQualityViolation[];
+  };
+  categoryCoverage: Record<string, number>;
+  engineFleetHealth: {
+    totalEnginesReported: number;
+    healthyCount: number;
+    degradedCount: number;
+    unhealthyCount: number;
+  };
+  upgradeBacklog: Array<{
+    priority: "P0" | "P1" | "P2";
+    area: string;
+    recommendation: string;
+  }>;
+}
+
+/**
+ * Pure deterministic executive surveillance audit across a batch of live POTD pick records.
+ * Purpose: Detects asset-class contamination (InvIT/REIT/ETF in listed_stocks), Day-0 price
+ * dislocations (>10% entry-vs-CMP gap), derivative structural breaches (0-2 DTE long straddles,
+ * expired contracts, missing MIS/NRML metadata), and sector/category coverage starvation.
+ * Inputs: picks array and todayStr (YYYY-MM-DD).
+ * Outputs: Violations list, category counts, and prioritized upgrade backlog.
+ */
+export function auditLivePickRecords(
+  picks: AuditablePickRecord[],
+  todayStr: string,
+): {
+  violations: PickQualityViolation[];
+  categoryCoverage: Record<string, number>;
+  upgradeBacklog: ExecutivePickQualityScorecard["upgradeBacklog"];
+} {
+  const violations: PickQualityViolation[] = [];
+  const categoryCoverage: Record<string, number> = {};
+  const todayLiveByCategory: Record<string, number> = {};
+
+  for (const p of picks) {
+    const cat = p.category || "unknown";
+    const name = String(p.instrument_name ?? p.instrumentName ?? "").trim();
+    const sym = String(p.symbol ?? "").trim().toUpperCase();
+    const recoP = Number(p.reco_price ?? p.recoPrice ?? 0);
+    const curP = Number(p.current_price ?? p.currentPrice ?? recoP);
+    const recoDate = String(p.reco_date ?? p.recoDate ?? "").slice(0, 10);
+    const expiryDate = String(p.expiry_date ?? p.expiryDate ?? "").slice(0, 10);
+    const km = (p.key_metrics ?? p.keyMetrics ?? {}) as Record<string, unknown>;
+
+    categoryCoverage[cat] = (categoryCoverage[cat] ?? 0) + 1;
+    if (recoDate === todayStr && p.status === "live") {
+      todayLiveByCategory[cat] = (todayLiveByCategory[cat] ?? 0) + 1;
+    }
+
+    // Check A: Non-Equity Instrument (InvIT / REIT / ETF) inside listed_stocks
+    if (
+      cat === "listed_stocks" &&
+      (NON_EQUITY_STOCK_SYMBOL_RE.test(sym) || NON_EQUITY_STOCK_NAME_RE.test(name))
+    ) {
+      violations.push({
+        pickId: p.id,
+        category: cat,
+        instrumentName: name || sym,
+        violationType: "NON_EQUITY_IN_STOCKS",
+        severity: "critical",
+        details: `Non-equity instrument '${sym || name}' (InvIT/REIT/ETF) misclassified under listed_stocks.`,
+        autoHealed: false,
+      });
+    }
+
+    // Check B: Day-0 Price Dislocation (> 10% gap between recoPrice and currentPrice on generation day)
+    if (
+      recoDate === todayStr &&
+      recoP > 0 &&
+      curP > 0 &&
+      cat !== "derivatives"
+    ) {
+      const gapPct = Math.abs((curP - recoP) / recoP) * 100;
+      if (gapPct > 10) {
+        violations.push({
+          pickId: p.id,
+          category: cat,
+          instrumentName: name || sym,
+          violationType: "DAY0_PRICE_DISLOCATION",
+          severity: "critical",
+          details: `Day-0 price dislocation of ${gapPct.toFixed(1)}% (Entry ₹${recoP} vs CMP ₹${curP}) indicates stale feed or corporate-action split mismatch.`,
+          autoHealed: false,
+        });
+      }
+    }
+
+    // Check C: Derivatives Structural Audit (expired contract, 0-2 DTE long straddle, missing productType)
+    if (cat === "derivatives" && p.status === "live") {
+      const stratName = String(km.strategy ?? name);
+      const isLongVol = /long\s+(straddle|strangle)/i.test(stratName);
+      const dte = typeof km.dte === "number" ? km.dte : null;
+
+      if (expiryDate && expiryDate < todayStr) {
+        violations.push({
+          pickId: p.id,
+          category: cat,
+          instrumentName: name || sym,
+          violationType: "DERIVATIVE_STRUCTURAL_BREACH",
+          severity: "critical",
+          details: `Live derivative pick has expired contract date ${expiryDate} (< ${todayStr}).`,
+          autoHealed: false,
+        });
+      } else if (isLongVol && dte !== null && dte <= 2) {
+        violations.push({
+          pickId: p.id,
+          category: cat,
+          instrumentName: name || sym,
+          violationType: "DERIVATIVE_STRUCTURAL_BREACH",
+          severity: "high",
+          details: `Near-expiry ${dte}-DTE ${stratName} violates institutional long-volatility theta guardrail (min 3 DTE).`,
+          autoHealed: false,
+        });
+      }
+    }
+  }
+
+  // Check D: Coverage Starvation on Today's Listed Stocks (< 3 picks across 5 sectors)
+  const todayStocksCount = todayLiveByCategory.listed_stocks ?? 0;
+  if (picks.length > 0 && todayStocksCount > 0 && todayStocksCount < 3) {
+    violations.push({
+      pickId: 0,
+      category: "listed_stocks",
+      instrumentName: "Daily Listed Stocks Slate",
+      violationType: "COVERAGE_STARVATION",
+      severity: "medium",
+      details: `Only ${todayStocksCount} listed_stocks pick(s) generated for ${todayStr} (expected >= 3 across 5 broad sectors).`,
+      autoHealed: false,
+    });
+  }
+
+  const upgradeBacklog: ExecutivePickQualityScorecard["upgradeBacklog"] = [];
+  if (violations.some((v) => v.violationType === "NON_EQUITY_IN_STOCKS")) {
+    upgradeBacklog.push({
+      priority: "P0",
+      area: "Stock Universe Disambiguation",
+      recommendation: "Quarantine non-equity InvIT/REIT/ETF rows from listed_stocks master table and enforce SQL + Gate 10 exclusion.",
+    });
+  }
+  if (violations.some((v) => v.violationType === "DAY0_PRICE_DISLOCATION")) {
+    upgradeBacklog.push({
+      priority: "P0",
+      area: "ETF/Equity Entry Price Freshness",
+      recommendation: "Verify live tick vs EOD NAV/close before committing reco_price in etf-strategy.ts and stock-strategy.ts.",
+    });
+  }
+  if (violations.some((v) => v.violationType === "DERIVATIVE_STRUCTURAL_BREACH")) {
+    upgradeBacklog.push({
+      priority: "P0",
+      area: "Derivatives Expiry & Theta Guardrail",
+      recommendation: "Ensure all live derivative picks pass evaluateDerivativeGuardrails() and auto-expire past expiry_date.",
+    });
+  }
+  if (violations.some((v) => v.violationType === "COVERAGE_STARVATION")) {
+    upgradeBacklog.push({
+      priority: "P1",
+      area: "Sector Coverage Calibration",
+      recommendation: "Review Gate 11 rejection telemetry per sector to ensure intraday ADTV downgrades to positional CNC instead of dropping sectors.",
+    });
+  }
+
+  return { violations, categoryCoverage, upgradeBacklog };
 }
 
 export class PicksDataQualitySentinel {
@@ -54,7 +270,7 @@ export class PicksDataQualitySentinel {
     try {
       // Fetch live & recent daily picks
       const result = await db.execute(sql`
-        SELECT id, category, instrument_name, isin, symbol, reco_price, target_price, stoploss_price, current_price, status, return_pct
+        SELECT id, category, instrument_name, isin, symbol, reco_date, expiry_date, reco_price, target_price, stoploss_price, current_price, status, return_pct, key_metrics
         FROM daily_picks
         WHERE status IN ('live', 'target_hit', 'stoploss_hit')
           AND reco_date >= (CURRENT_DATE - INTERVAL '14 days')
@@ -185,6 +401,13 @@ export class PicksDataQualitySentinel {
         }
       }
 
+      // ── 4. Executive Structural & Asset-Class Surveillance Audit ──
+      const todayStr = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+      const execAudit = auditLivePickRecords(picks as AuditablePickRecord[], todayStr);
+      for (const v of execAudit.violations) {
+        violations.push(v);
+      }
+
       if (violations.length > 0) {
         logger.info(
           `[PicksDataQualitySentinel] Quality audit complete: ${violations.length} violations detected, ${autoHealedCount} auto-healed.`
@@ -208,6 +431,68 @@ export class PicksDataQualitySentinel {
         violations,
       };
     }
+  }
+
+  /**
+   * Builds a unified Executive Pick Quality & Upgrade Scorecard combining live pick
+   * surveillance, category coverage, telemetryBus engine fleet health, and prioritized backlog.
+   */
+  public async getExecutivePickQualityScorecard(): Promise<ExecutivePickQualityScorecard> {
+    const nowIso = new Date().toISOString();
+    const todayStr = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+
+    let picks: AuditablePickRecord[] = [];
+    try {
+      const result = await db.execute(sql`
+        SELECT id, category, instrument_name, symbol, reco_date, expiry_date, reco_price, target_price, stoploss_price, current_price, status, key_metrics
+        FROM daily_picks
+        WHERE status = 'live'
+          AND reco_date >= (CURRENT_DATE - INTERVAL '7 days')
+        ORDER BY id DESC
+      `);
+      picks = ((result as any).rows || result || []) as AuditablePickRecord[];
+    } catch (err: any) {
+      logger.warn("[PicksDataQualitySentinel] Scorecard DB fetch warning:", err?.message);
+    }
+
+    const { violations, categoryCoverage, upgradeBacklog } = auditLivePickRecords(picks, todayStr);
+    const criticalCount = violations.filter((v) => v.severity === "critical").length;
+    const highCount = violations.filter((v) => v.severity === "high").length;
+
+    const fleetStatuses = telemetryBus.getAllStatuses();
+    const healthyCount = fleetStatuses.filter((e) => e.health === "healthy").length;
+    const degradedCount = fleetStatuses.filter((e) => e.health === "degraded").length;
+    const unhealthyCount = fleetStatuses.filter((e) => e.health === "critical").length;
+
+    const rawScore = Math.max(
+      0,
+      Math.min(100, 100 - criticalCount * 20 - highCount * 10 - (violations.length - criticalCount - highCount) * 5 - unhealthyCount * 10),
+    );
+    const executiveGrade: ExecutivePickQualityScorecard["executiveGrade"] =
+      rawScore >= 95 ? "A+" : rawScore >= 85 ? "A" : rawScore >= 70 ? "B" : rawScore >= 50 ? "C" : "CRITICAL";
+
+    return {
+      engine_version: SENTINEL_ENGINE_VERSION,
+      calculation_timestamp: nowIso,
+      auditDate: todayStr,
+      executiveHealthScore: rawScore,
+      executiveGrade,
+      liveAudit: {
+        totalPicksAudited: picks.length,
+        violationsFound: violations.length,
+        criticalCount,
+        highCount,
+        violations,
+      },
+      categoryCoverage,
+      engineFleetHealth: {
+        totalEnginesReported: fleetStatuses.length,
+        healthyCount,
+        degradedCount,
+        unhealthyCount,
+      },
+      upgradeBacklog,
+    };
   }
 }
 

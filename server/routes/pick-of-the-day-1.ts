@@ -821,6 +821,37 @@ router.get("/generation-log", requireAdmin, async (req: Request, res: Response) 
 });
 
 /**
+ * GET /api/picks/admin/executive-scorecard
+ * Returns the unified Executive Pick Quality & Surveillance Scorecard:
+ * live anomalies (InvIT-in-stocks, Day-0 price dislocation, derivative structural breaches,
+ * sector coverage starvation), telemetryBus engine fleet health, and prioritized upgrade backlog.
+ *
+ * @access Admin only
+ */
+router.get("/admin/executive-scorecard", requireAdmin, async (_req: Request, res: Response) => {
+	try {
+		const { picksDataQualitySentinel } = await import("../services/picks-data-quality-sentinel");
+		const scorecard = await picksDataQualitySentinel.getExecutivePickQualityScorecard();
+		res.json({
+			success: true,
+			data: scorecard,
+			meta: {
+				timestamp: scorecard.calculation_timestamp,
+				version: scorecard.engine_version,
+			},
+		});
+	} catch (error) {
+		const err = error instanceof Error ? error : new Error(String(error));
+		res.status(500).json({
+			success: false,
+			error_code: "EXECUTIVE_SCORECARD_FAILED",
+			message: err.message,
+			retryable: true,
+		});
+	}
+});
+
+/**
  * POST /api/agent/picks/pre-generate
  * Fix N: Triggers a T-1 async pre-generation dry run.
  * Pre-warms the AI alpha cache for all stock candidates so morning generation
