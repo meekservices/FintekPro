@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import { Link } from "wouter";
+import { AdminMfaPanel } from "@/components/security/AdminMfaPanel";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -328,19 +329,16 @@ export default function AlgoTestCentrePage() {
 
 	if (isMfaRequired) {
 		return (
-			<Card className="border-amber-500/40 bg-amber-500/5 max-w-2xl mx-auto mt-8">
-				<CardHeader>
-					<CardTitle className="flex items-center gap-2 text-lg">
-						<Lock className="h-5 w-5 text-amber-500" />
-						Multi-Factor Authentication (MFA) Required
-					</CardTitle>
-					<CardDescription>
-						SEBI Cybersecurity &amp; Cyber Resilience Framework 2023 (Clause 4.3) requires Super Admin / Admin sessions to verify 2FA (TOTP) or Passkey (WebAuthn) once every 8 hours before accessing the Prop Algo Test Centre.
-					</CardDescription>
-				</CardHeader>
-				<CardContent className="flex flex-wrap items-center gap-3">
-					<Button asChild>
-						<Link href="/admin/settings">Verify MFA in Admin Settings</Link>
+			<div className="max-w-2xl mx-auto mt-8 space-y-4">
+				<AdminMfaPanel
+					compact
+					onVerified={() => {
+						void refetchOverview();
+					}}
+				/>
+				<div className="flex flex-wrap items-center justify-end gap-3">
+					<Button variant="outline" asChild>
+						<Link href="/admin/settings">Open Full Admin Settings</Link>
 					</Button>
 					<Button
 						variant="outline"
@@ -350,8 +348,8 @@ export default function AlgoTestCentrePage() {
 						<RefreshCw className={`h-4 w-4 mr-1.5 ${fetchingOverview ? "animate-spin" : ""}`} />
 						Retry After Verification
 					</Button>
-				</CardContent>
-			</Card>
+				</div>
+			</div>
 		);
 	}
 

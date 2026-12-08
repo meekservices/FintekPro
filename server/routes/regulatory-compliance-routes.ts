@@ -355,13 +355,30 @@ function generateTOTP(secretB32: string, counter: number): string {
 }
 
 
-router.get("/mfa/status", (req: Request, res: Response): void => {
-	if (!(req as AuthRequest).user?.id) {
+router.get("/mfa/status", async (req: Request, res: Response): Promise<void> => {
+	const userId = (req as AuthRequest).user?.id;
+	if (!userId) {
 		res.status(401).json({ message: "Unauthorized" });
 		return;
 	}
 	const status = getMFAStatus(req);
-	res.json({ success: true, ...status });
+	let totpConfigured = false;
+	let twoFactorEnabled = false;
+	try {
+		const [userRow] = await db
+			.select({
+				twoFactorSecret: schema.users.twoFactorSecret,
+				twoFactorEnabled: (schema.users as any).twoFactorEnabled,
+			})
+			.from(schema.users)
+			.where(eq(schema.users.id, userId))
+			.limit(1);
+		totpConfigured = Boolean(userRow?.twoFactorSecret);
+		twoFactorEnabled = Boolean(userRow?.twoFactorEnabled);
+	} catch {
+		// Non-fatal fallback
+	}
+	res.json({ success: true, ...status, totpConfigured, twoFactorEnabled });
 });
 
 router.post(
@@ -651,11 +668,12 @@ router.post(
 				return;
 			}
 
-			// Enable TOTP 2FA
+			// Enable TOTP 2FA and mark current session MFA-verified immediately (8h TTL)
 			await db
 				.update(schema.users)
 				.set({ twoFactorEnabled: true, updatedAt: new Date() } as Partial<typeof schema.users.$inferInsert>)
 				.where(eq(schema.users.id, userId));
+			markMFAVerified(req);
 
 			logger.info("MFA_TOTP_ENABLED", {
 				event: "MFA_TOTP_ENABLED", user_id: userId, latency_ms: 0, status: "success",

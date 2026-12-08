@@ -57,6 +57,7 @@ import {
 	AlertCircle,
 } from "lucide-react";
 import { Link } from "wouter";
+import { AdminMfaPanel } from "@/components/security/AdminMfaPanel";
 import { SignatureManagement } from "@/components/esign/SignatureManagement";
 import { DataPrivacyDpdpCard } from "@/components/regulatory/DataPrivacyDpdpCard";
 import {
@@ -1421,37 +1422,8 @@ export default function SettingsPage() {
 					{/* Trusted Devices */}
 					<TrustedDevicesCard />
 
-					{/* 2FA */}
-					<Card>
-						<CardHeader>
-							<CardTitle>Two-Factor Authentication</CardTitle>
-							<CardDescription>
-								Add an extra layer of security to your account
-							</CardDescription>
-						</CardHeader>
-						<CardContent>
-							<div className="flex items-center justify-between">
-								<div>
-									<p className="font-medium">Enable 2FA</p>
-									<p className="text-sm text-muted-foreground">
-										Require authentication code in addition to password
-									</p>
-								</div>
-								<Switch
-									checked={twoFactorEnabled}
-									onCheckedChange={setTwoFactorEnabled}
-									data-testid="switch-2fa"
-								/>
-							</div>
-							{twoFactorEnabled && (
-								<div className="mt-4 p-4 bg-muted rounded-lg">
-									<p className="text-sm">
-										Setup instructions will be sent to your registered email
-									</p>
-								</div>
-							)}
-						</CardContent>
-					</Card>
+					{/* 2FA — Live SEBI CSCRF 4.3 TOTP & WebAuthn MFA Panel */}
+					<AdminMfaPanel />
 
 					{/* Data Privacy & DPDP Act Rights */}
 					<DataPrivacyDpdpCard />
