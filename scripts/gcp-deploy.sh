@@ -172,6 +172,15 @@ if gcloud secrets describe ANGEL_API_KEY --project="$PROJECT_ID" >/dev/null 2>&1
   ANGEL_SECRET_FLAG="ANGEL_API_KEY=ANGEL_API_KEY:latest,ANGEL_CLIENT_CODE=ANGEL_CLIENT_CODE:latest,ANGEL_PIN=ANGEL_PIN:latest,ANGEL_TOTP_SECRET=ANGEL_TOTP_SECRET:latest,"
 fi
 
+# ─── Additional Free-Tier AI Providers (SambaNova, Mistral, NVIDIA NIM) ────
+EXTRA_AI_SECRET_FLAG=""
+for AI_SECRET in SAMBANOVA_API_KEY MISTRAL_API_KEY NVIDIA_API_KEY; do
+  if gcloud secrets describe "$AI_SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "✅ $AI_SECRET detected in Secret Manager — wiring into Cloud Run"
+    EXTRA_AI_SECRET_FLAG="${EXTRA_AI_SECRET_FLAG}${AI_SECRET}=${AI_SECRET}:latest,"
+  fi
+done
+
 # ── Pre-Deploy Database Migration Gate (Expand-Contract / Zero-Downtime) ─────
 # Executes schema repairs and migrations in a dedicated one-off Cloud Run Job
 # BEFORE deploying the new web service revision. This guarantees:
@@ -224,6 +233,7 @@ gcloud run deploy $SERVICE_NAME \
 ${REDIS_SECRET_FLAG}\
 ${LINKEDIN_SECRET_FLAG}\
 ${ANGEL_SECRET_FLAG}\
+${EXTRA_AI_SECRET_FLAG}\
 PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,\
 DATABASE_URL=DATABASE_URL:latest,\
 SESSION_SECRET=SESSION_SECRET:latest,\
