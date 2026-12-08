@@ -43,6 +43,7 @@ export class MutualFundStrategy extends BaseStrategy {
 						sql`(${mutualFunds.aum} IS NULL OR ${mutualFunds.aum}::float >= 500)`,
 					),
 				)
+				.orderBy(sql`${mutualFunds.crisilRating} DESC NULLS LAST`, sql`${mutualFunds.returns3y} DESC NULLS LAST`)
 				.limit(100);
 
 			if (funds.length === 0) return null;

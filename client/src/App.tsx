@@ -31,10 +31,10 @@ const PartnerRoutes = lazy(() =>
 const UserProtectedRoutes = lazy(() =>
 	import("@/routes/user.routes").then((m) => ({ default: m.UserProtectedRoutes })),
 );
-import NotFound from "@/pages/not-found";
-import AuthPage from "@/pages/auth-page";
-import ProfileCompletionGuard from "@/components/ProfileCompletionGuard";
-import { AdminLayout } from "@/components/layout/admin-layout";
+const AuthPage = lazy(() => import("@/pages/auth-page"));
+const AdminLayout = lazy(() =>
+	import("@/components/layout/admin-layout").then((m) => ({ default: m.AdminLayout })),
+);
 import { LayoutResolver } from "@/components/layout/LayoutResolver";
 import { useSubdomain } from "@/hooks/useSubdomain";
 import { useAuth } from "@/hooks/useAuth";
@@ -82,30 +82,36 @@ function Router() {
 	// Render admin portal on admin subdomain
 	if (isAdminPortal) {
 		return (
-			<Suspense fallback={<LoadingState />}>
-				<IdleTimeoutWrapper />
-				<AdminRoutes />
-			</Suspense>
+			<ErrorBoundary>
+				<Suspense fallback={<LoadingState />}>
+					<IdleTimeoutWrapper />
+					<AdminRoutes />
+				</Suspense>
+			</ErrorBoundary>
 		);
 	}
 
 	// Render partner portal on CA subdomain (ca.fintekpro.com)
 	if (isCaPortal) {
 		return (
-			<Suspense fallback={<LoadingState />}>
-				<IdleTimeoutWrapper />
-				<PartnerRoutes />
-			</Suspense>
+			<ErrorBoundary>
+				<Suspense fallback={<LoadingState />}>
+					<IdleTimeoutWrapper />
+					<PartnerRoutes />
+				</Suspense>
+			</ErrorBoundary>
 		);
 	}
 
 	// Render partner portal on partner subdomain (partner.fintekpro.com)
 	if (isPartnerPortal) {
 		return (
-			<Suspense fallback={<LoadingState />}>
-				<IdleTimeoutWrapper />
-				<AgentRoutes />
-			</Suspense>
+			<ErrorBoundary>
+				<Suspense fallback={<LoadingState />}>
+					<IdleTimeoutWrapper />
+					<AgentRoutes />
+				</Suspense>
+			</ErrorBoundary>
 		);
 	}
 
@@ -114,6 +120,7 @@ function Router() {
 		<Suspense fallback={<LoadingState />}>
 			<LayoutResolver>
 				<IdleTimeoutWrapper />
+				<ErrorBoundary>
 				<Switch>
 					{/* Public routes - no authentication or profile completion required */}
 					<Route path="/" component={LandingPage} />
@@ -181,6 +188,7 @@ function Router() {
 					{/* User routes - require both authentication and profile completion */}
 					<Route component={UserProtectedRoutes} />
 				</Switch>
+				</ErrorBoundary>
 			</LayoutResolver>
 		</Suspense>
 	);

@@ -1,6 +1,6 @@
 import { db } from "../../db";
 import { instrumentMaster } from "@shared/schema";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
@@ -353,7 +353,7 @@ export class ETFStrategy extends BaseStrategy {
 			const row = await db
 				.select({ symbol: instrumentMaster.symbol, lastPrice: instrumentMaster.lastPrice })
 				.from(instrumentMaster)
-				.where(eq(instrumentMaster.id, instrumentId))
+				.where(or(eq(instrumentMaster.id, instrumentId), eq(instrumentMaster.symbol, instrumentId)))
 				.limit(1);
 
 			const symbol = row[0]?.symbol || instrumentId;

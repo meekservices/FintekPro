@@ -166,7 +166,7 @@ export class AlphaDecaySurveillanceEngine {
 		}
 
 		// 3. Proximity to Stoploss
-		const distToStopPct = Math.abs((curP - stoplossP) / curP) * 100;
+		const distToStopPct = curP > 0 ? Math.abs((curP - stoplossP) / curP) * 100 : 100;
 		if (distToStopPct < 1.5) {
 			score -= 30;
 		} else if (distToStopPct < 3.0) {

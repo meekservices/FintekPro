@@ -6,7 +6,7 @@ dotenv.config();
 import { drizzle } from "drizzle-orm/node-postgres";
 // pg is a CommonJS module — use default import + destructure for ESM bundle compatibility.
 // Named import `import { Pool } from 'pg'` fails at runtime when bundled with esbuild.
-import pgPkg from "pg";
+import pgPkg, { type PoolConfig } from "pg";
 const { Pool } = pgPkg;
 import * as schema from "../shared/schema";
 // fs is available as named exports in Node ESM — direct named import is fine.
@@ -35,15 +35,17 @@ const port = 5432;
 const dbUrl = process.env.PRODUCTION_DATABASE_URL || process.env.DATABASE_URL;
 
 // Sizing scaled for Cloud SQL db-custom-2-7680 (100 max connections total).
-// max: 10 per pod — accommodates autoscale bursts (up to 6-8 pods = 60-80 connections, well within 100 limit).
-// Workers / enrichment get 6 to balance throughput without exhausting primary pool.
+// max: 7 per web pod (8 max pods = 56 connections) + 4 per worker/job — leaves safe headroom for Cloud Run Jobs.
 const defaultMax =
 	process.env.IS_WORKER === "true" ||
 	process.env.SERVICE_NAME?.includes("enrichment")
-		? 6
-		: 10;
+		? 4
+		: 7;
 
-const POOL_CONFIG: any = {
+const POOL_CONFIG: PoolConfig & {
+	statement_timeout?: number;
+	idle_in_transaction_session_timeout?: number;
+} = {
 	max: process.env.DB_POOL_MAX
 		? parseInt(process.env.DB_POOL_MAX, 10)
 		: defaultMax,
@@ -51,7 +53,9 @@ const POOL_CONFIG: any = {
 	idleTimeoutMillis: 10_000,
 	connectionTimeoutMillis: isTest ? 1_000 : 10_000,
 	allowExitOnIdle: true, // immediate idle drain on SIGTERM — prevents deploy hang
-	statement_timeout: 30_000, // 30s query cap prevents hanging queries holding connections
+	statement_timeout: 30_000, // 30s server-side query cap
+	query_timeout: 30_000, // 30s client-side query cap
+	idle_in_transaction_session_timeout: 15_000, // terminate abandoned transactions after 15s
 };
 
 // The `pg` library does NOT support `?host=` as a URL query parameter.

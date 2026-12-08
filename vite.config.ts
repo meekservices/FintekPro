@@ -31,7 +31,8 @@ export default defineConfig({
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
     reportCompressedSize: false,
-    chunkSizeWarningLimit: 2500,
+    chunkSizeWarningLimit: 1200,
+    sourcemap: "hidden",
     minify: "esbuild",
     cssMinify: "esbuild",
     target: "es2022",
@@ -69,9 +70,21 @@ export default defineConfig({
             id.includes("/node_modules/recharts") ||
             id.includes("/node_modules/d3-") ||
             id.includes("/node_modules/victory") ||
+            id.includes("/node_modules/lightweight-charts") ||
             id.includes("/client/src/components/ui/chart") ||
             id.includes("/client/src/components/MemoizedChart")
           ) return "vendor-charts";
+
+          if (id.includes("/node_modules/framer-motion")) return "vendor-motion";
+
+          if (
+            id.includes("/node_modules/jspdf") ||
+            id.includes("/node_modules/html2canvas") ||
+            id.includes("/node_modules/exceljs") ||
+            id.includes("/node_modules/pptxgenjs")
+          ) return "vendor-docs";
+
+          if (id.includes("/node_modules/@uppy/")) return "vendor-upload";
 
           // ── Shared app code ─────────────────────────────────────────────────────
           // Components, hooks, and lib are used across many page chunks. Assigning

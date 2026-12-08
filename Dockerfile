@@ -52,10 +52,10 @@ ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
     NODE_ENV=production \
     PORT=8080
 
-# Layer cache production dependencies
-COPY package*.json ./
-# INFRA-H4: npm audit on production install — fail build on high/critical CVEs.
-# --legacy-peer-deps retained until peer conflicts are fully resolved (tracked in H4 backlog).
+# Layer cache production dependencies (owned by node user to avoid layer-duplicating chown -R)
+RUN mkdir -p /app/server/services && chown -R node:node /app
+COPY --chown=node:node package*.json ./
+# INFRA-H4: npm audit on production install.
 RUN npm install --omit=dev --no-fund --legacy-peer-deps && \
     npm audit --audit-level=high --omit=dev || \
     echo "⚠️  [AUDIT] Security vulnerabilities found — review before prod deployment"
@@ -65,8 +65,6 @@ COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/server/proto ./server/proto
 COPY --from=builder --chown=node:node /app/server/proto ./dist/proto
 COPY --from=builder --chown=node:node /app/server/services/nism-*.json ./server/services/
-
-RUN chown -R node:node /app
 
 USER node
 
@@ -81,5 +79,5 @@ EXPOSE 8080
 #     --region=asia-south1
 # The /api/health endpoint is registered before all routes in preboot-middleware.ts.
 
-# Run the compiled production Express server
-CMD ["npm", "start"]
+# Run the compiled production Express server directly as PID 1 (clean SIGTERM + lower RAM)
+CMD ["node", "dist/index.js"]

@@ -26,7 +26,6 @@ import {
 	otpLimiter,
 	aiLimiter,
 	adminCopilotLimiter,
-	uploadLimiter,
 } from "./middleware/rate-limiter";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -77,8 +76,24 @@ function registerSPACatchAll(expressApp: Express) {
 	const distPath = path.resolve(__dirname, "..", "dist", "public");
 	const indexPath = path.resolve(distPath, "index.html");
 
-	// Serve static files first
-	expressApp.use(express.static(distPath));
+	// Serve hashed Vite assets with 1-year immutable cache; never cache index.html
+	expressApp.use(
+		"/assets",
+		express.static(path.resolve(distPath, "assets"), {
+			maxAge: "1y",
+			immutable: true,
+		}),
+	);
+	expressApp.use(
+		express.static(distPath, {
+			maxAge: "1h",
+			setHeaders: (res, filePath) => {
+				if (filePath.endsWith("index.html")) {
+					res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+				}
+			},
+		}),
+	);
 
 	// Catch-all route for SPA navigation
 	expressApp.get("/{*path}", (req, res, next) => {
@@ -163,53 +178,49 @@ setupGracefulShutdown(server);
 			await db.execute(sql`SELECT 1`);
 			logger.info("✅ Database connection established");
 
-			// ── CRITICAL SYNC MIGRATION: model_portfolios period return columns ────
-			// Must run SYNCHRONOUSLY here — before routes are registered and before
-			// any HTTP request can reach GET /api/model-portfolios. The Drizzle ORM
-			// schema references these columns in every SELECT. If they don't exist
-			// the endpoint returns 500 immediately on every cold-start.
-			// Use pool.query() directly — node-postgres Drizzle driver does NOT support
-			// db.execute({ sql, params }) object form; only tagged sql`` is valid.
-			logBootProgress("Step 1b: Ensuring model_portfolios period return columns...");
-			const { pool: _pgPool } = await import("./db");
-			const _periodCols: Array<[string, string]> = [
-				["return_1m",                "NUMERIC(8,4)"],
-				["return_3m",                "NUMERIC(8,4)"],
-				["return_6m",                "NUMERIC(8,4)"],
-				["return_ytd",               "NUMERIC(8,4)"],
-				["cagr_2y",                  "NUMERIC(8,4)"],
-				["return_since_inception",   "NUMERIC(8,4)"],
-				["benchmark_since_inception","NUMERIC(8,4)"],
-				["periods_computed_at",      "TIMESTAMPTZ"],
-			];
-			let _pcOk = 0;
-			for (const [col, colType] of _periodCols) {
-				try {
-					await _pgPool.query(`ALTER TABLE model_portfolios ADD COLUMN IF NOT EXISTS "${col}" ${colType}`);
-					_pcOk++;
-				} catch { /* column already exists or table missing — non-fatal */ }
-			}
-			logger.info(`✅ model_portfolios period columns: ${_pcOk}/${_periodCols.length} ensured`);
-
-			// ── CRITICAL SYNC MIGRATION: market_briefs multi_exchange_data & amc_consensus columns ────
-			try {
-				await _pgPool.query(`ALTER TABLE market_briefs ADD COLUMN IF NOT EXISTS "multi_exchange_data" jsonb`);
-				await _pgPool.query(`ALTER TABLE market_briefs ADD COLUMN IF NOT EXISTS "amc_consensus" jsonb`);
-				logger.info("✅ market_briefs multi_exchange_data & amc_consensus columns ensured");
-			} catch (mbErr: any) {
-				logger.warn("[Boot] market_briefs column check non-fatal:", mbErr?.message);
-			}
-			// ── END CRITICAL SYNC MIGRATION ───────────────────────────────────────
-
-			// Background model portfolio holdings auto-repair (idempotent, ~150ms)
-			setImmediate(async () => {
-				try {
-					const { repairModelPortfolioHoldings } = await import("./startup/schema-repairs");
-					await repairModelPortfolioHoldings();
-				} catch (err: any) {
-					logger.warn("[Boot] repairModelPortfolioHoldings (bg non-fatal):", err?.message);
+			// ── CRITICAL SYNC MIGRATION: only when RUN_STARTUP_MIGRATIONS !== "false" ──
+			// In production Cloud Run, `fintekpro-schema-repairs` job runs pre-deploy and sets
+			// RUN_STARTUP_MIGRATIONS=false so web pods skip synchronous DDL on every cold start.
+			if (process.env.RUN_STARTUP_MIGRATIONS !== "false") {
+				logBootProgress("Step 1b: Ensuring model_portfolios period return columns...");
+				const { pool: _pgPool } = await import("./db");
+				const _periodCols: Array<[string, string]> = [
+					["return_1m",                "NUMERIC(8,4)"],
+					["return_3m",                "NUMERIC(8,4)"],
+					["return_6m",                "NUMERIC(8,4)"],
+					["return_ytd",               "NUMERIC(8,4)"],
+					["cagr_2y",                  "NUMERIC(8,4)"],
+					["return_since_inception",   "NUMERIC(8,4)"],
+					["benchmark_since_inception","NUMERIC(8,4)"],
+					["periods_computed_at",      "TIMESTAMPTZ"],
+				];
+				let _pcOk = 0;
+				for (const [col, colType] of _periodCols) {
+					try {
+						await _pgPool.query(`ALTER TABLE model_portfolios ADD COLUMN IF NOT EXISTS "${col}" ${colType}`);
+						_pcOk++;
+					} catch { /* column already exists or table missing — non-fatal */ }
 				}
-			});
+				logger.info(`✅ model_portfolios period columns: ${_pcOk}/${_periodCols.length} ensured`);
+
+				try {
+					await _pgPool.query(`ALTER TABLE market_briefs ADD COLUMN IF NOT EXISTS "multi_exchange_data" jsonb`);
+					await _pgPool.query(`ALTER TABLE market_briefs ADD COLUMN IF NOT EXISTS "amc_consensus" jsonb`);
+					logger.info("✅ market_briefs multi_exchange_data & amc_consensus columns ensured");
+				} catch (mbErr: any) {
+					logger.warn("[Boot] market_briefs column check non-fatal:", mbErr?.message);
+				}
+
+				// Background model portfolio holdings auto-repair (idempotent, ~150ms)
+				setImmediate(async () => {
+					try {
+						const { repairModelPortfolioHoldings } = await import("./startup/schema-repairs");
+						await repairModelPortfolioHoldings();
+					} catch (err: any) {
+						logger.warn("[Boot] repairModelPortfolioHoldings (bg non-fatal):", err?.message);
+					}
+				});
+			}
 
 		} catch (dbErr) {
 			// Log DB failure but do NOT crash — server is already listening
@@ -617,15 +628,10 @@ setupGracefulShutdown(server);
 		const pythonProxyRoutes = await import("./routes/python-proxy");
 		app.use(pythonProxyRoutes.default);
 
-		// ── CORE BUSINESS ROUTES — register FIRST so /api/login is immediately available ─
-		// CRITICAL: routesReady=true is set right after registerRoutes() completes.
-		// Steps 5-9b (KYC, marketplace, portfolio, algo) continue after the boot gate
-		// opens, so they don't block user authentication.
+		// ── CORE BUSINESS ROUTES ──────────────────────────────────────────────────
 		logBootProgress("Step 4b: Registering Core Business Routes (auth-critical)...");
 		await registerRoutes(app);
-		// ✔ Boot gate OPEN — /api/login, /api/user, /api/register are ready.
-		bootState.routesReady = true;
-		logBootProgress("Step 4b: Boot gate OPEN — server is serving auth requests.");
+		logBootProgress("Step 4b: Core routes registered — mounting secondary route modules...");
 
 				logBootProgress("Step 5: Registering KYC & User Management Routes...");
 
@@ -956,6 +962,11 @@ setupGracefulShutdown(server);
 		// Centralized API 404 & error handlers (must come after all API routes)
 		app.use("/api", notFoundHandler);
 		app.use(errorHandler);
+
+		// Open readiness gate ONLY after all core + secondary routes and error handlers are mounted.
+		// Cloud Run --startup-probe hits /api/ready so traffic is never routed to half-mounted pods.
+		bootState.routesReady = true;
+		logBootProgress("Step 12b: Boot gate OPEN — all API routes mounted and ready.");
 
 		startBackgroundSchedulers();
 	} catch (error: any) {

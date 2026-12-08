@@ -11,6 +11,7 @@ import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 // Secondary: RBI press-release feed (rbi.org.in) for yield data
 // Fallback:  7.1% (repo 6.5% + ~60bps term premium, updated July 2026)
 let _gSecYieldCache: { value: number | null; ts: number } = { value: null, ts: 0 };
+let _gSecRefreshInFlight = false;
 const GSEC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -47,54 +48,57 @@ function getGSec10YYield(): number {
 	) {
 		return _gSecYieldCache.value;
 	}
-	// Background refresh — non-blocking
-	void (async () => {
-		try {
-			// Priority 1: CCIL Sovereign Benchmark Service / Golden Pricing Engine
+	// Background refresh — guarded by in-flight flag to prevent 50x thundering herd
+	if (!_gSecRefreshInFlight) {
+		_gSecRefreshInFlight = true;
+		void (async () => {
 			try {
-				const { ccilMarketService } = await import("../ccil-market-service");
-				const res = await ccilMarketService.getSovereignBenchmarks();
-				const yield10Y = res?.data?.sovereignYields?.[0]?.yieldPercent;
-				if (yield10Y && yield10Y > 4 && yield10Y < 16) {
-					_gSecYieldCache = { value: yield10Y, ts: Date.now() };
-					logger.info(`[BondStrategy] G-Sec 10Y refreshed (CCIL Sovereign): ${yield10Y}%`);
-					return;
+				try {
+					const { ccilMarketService } = await import("../ccil-market-service");
+					const res = await ccilMarketService.getSovereignBenchmarks();
+					const yield10Y = res?.data?.sovereignYields?.[0]?.yieldPercent;
+					if (yield10Y && yield10Y > 4 && yield10Y < 16) {
+						_gSecYieldCache = { value: yield10Y, ts: Date.now() };
+						logger.info(`[BondStrategy] G-Sec 10Y refreshed (CCIL Sovereign): ${yield10Y}%`);
+						return;
+					}
+				} catch (ccilErr) {
+					logger.debug("[BondStrategy] CCIL sovereign benchmark lookup failed, trying FBIL/Yahoo", {
+						error: ccilErr instanceof Error ? ccilErr.message : String(ccilErr),
+					});
 				}
-			} catch (ccilErr) {
-				logger.debug("[BondStrategy] CCIL sovereign benchmark lookup failed, trying FBIL/Yahoo", {
-					error: ccilErr instanceof Error ? ccilErr.message : String(ccilErr),
-				});
-			}
 
-			// Priority 2: FBIL benchmark API
-			let yield10Y = await fetchFBILYield();
+				let yield10Y = await fetchFBILYield();
 
-			// Priority 3: Yahoo Finance (IN10Y.NS — India 10Y Government Bond)
-			if (yield10Y === null) {
-				const url = "https://query1.finance.yahoo.com/v8/finance/chart/IN10Y.NS?range=1d&interval=1d";
-				const res = await fetch(url, {
-					headers: { "User-Agent": "Mozilla/5.0" },
-					signal: AbortSignal.timeout(5000),
-				});
-				if (res.ok) {
-					const json = await res.json() as any;
-					const closes: number[] =
-						json?.chart?.result?.[0]?.indicators?.adjclose?.[0]?.adjclose ?? [];
-					const last = closes.findLast((c: number) => c != null);
-					if (last && last > 4 && last < 16) {
-						yield10Y = Math.round(last * 100) / 100;
+				if (yield10Y === null) {
+					const url = "https://query1.finance.yahoo.com/v8/finance/chart/IN10Y.NS?range=1d&interval=1d";
+					const res = await fetch(url, {
+						headers: { "User-Agent": "Mozilla/5.0" },
+						signal: AbortSignal.timeout(5000),
+					});
+					if (res.ok) {
+						const json = await res.json() as any;
+						const closes: number[] =
+							json?.chart?.result?.[0]?.indicators?.adjclose?.[0]?.adjclose ?? [];
+						const last = closes.findLast((c: number) => c != null);
+						if (last && last > 4 && last < 16) {
+							yield10Y = Math.round(last * 100) / 100;
+						}
 					}
 				}
-			}
 
-			if (yield10Y !== null) {
-				_gSecYieldCache = { value: yield10Y, ts: Date.now() };
-				logger.info(`[BondStrategy] G-Sec 10Y refreshed (FBIL/Yahoo): ${yield10Y}%`);
+				if (yield10Y !== null) {
+					_gSecYieldCache = { value: yield10Y, ts: Date.now() };
+					logger.info(`[BondStrategy] G-Sec 10Y refreshed (FBIL/Yahoo): ${yield10Y}%`);
+				}
+			} catch {
+				// Non-fatal — back off 10 min before retrying
+				_gSecYieldCache = { value: _gSecYieldCache.value ?? 6.79, ts: Date.now() - GSEC_CACHE_TTL_MS + 10 * 60 * 1000 };
+			} finally {
+				_gSecRefreshInFlight = false;
 			}
-		} catch {
-			// Non-fatal — cache retains previous value or defaults below
-		}
-	})();
+		})();
+	}
 	return _gSecYieldCache.value ?? 6.79; // CCIL 7.10% GS 2034 10Y benchmark yield
 }
 
@@ -212,6 +216,7 @@ export class BondStrategy extends BaseStrategy {
 						sql`(${bondCatalog.maturityDate} IS NULL OR ${bondCatalog.maturityDate} > ${sixMonthsFromNow.toISOString().split("T")[0]}::date)`,
 					),
 				)
+				.orderBy(sql`${bondCatalog.yieldToMaturity}::numeric DESC`)
 				.limit(50);
 
 			const validBonds = bonds.filter((b) => {

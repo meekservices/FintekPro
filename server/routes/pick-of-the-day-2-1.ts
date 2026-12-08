@@ -305,7 +305,7 @@ function getDiversificationRecommendations(
  *
  * @param id - The dailyPicks serial ID
  */
-router.get("/:id/download-note", async (req: Request, res: Response) => {
+router.get("/:id/download-note", requireAuth, async (req: Request, res: Response) => {
 	const pickId = parseInt(req.params.id, 10);
 	if (isNaN(pickId)) {
 		return res.status(400).json({ success: false, error_code: "INVALID_ID", message: "Invalid pick ID", retryable: false });

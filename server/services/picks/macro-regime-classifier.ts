@@ -278,10 +278,15 @@ export class MacroRegimeClassifier {
 		};
 	}
 
+	private _ssotCache = new Map<string, { value: MacroRegimeClassification; expiresAt: number }>();
+	private _ssotInFlight = new Map<string, Promise<MacroRegimeClassification>>();
+	private readonly SSOT_CACHE_TTL_MS = 180_000; // 3 minutes
+
 	/**
 	 * Institutional SSOT classification: automatically hydrates G-Sec 10Y, Brent Crude, USD/INR,
 	 * India CPI, FII flow trend, and India VIX from `getVerifiedMacroBenchmarks("india")` so
 	 * downstream engines (POTD, Quant, Advisory) never classify regimes off stale hardcoded defaults.
+	 * Uses a 3-minute TTL cache with in-flight promise deduplication.
 	 *
 	 * @param overrides - Optional live caller-provided overrides (e.g. intraday India VIX or Nifty P/E)
 	 * @returns MacroRegimeClassification tagged with exact SSOT provenance_tier
@@ -289,50 +294,76 @@ export class MacroRegimeClassifier {
 	public async classifyFromLiveSsot(
 		overrides: Partial<MacroIndicatorInputs> = {},
 	): Promise<MacroRegimeClassification> {
-		try {
-			const [ssot, multiEx] = await Promise.all([
-				getVerifiedMacroBenchmarks("india", false),
-				import("../multi-exchange-market-service")
-					.then(({ multiExchangeMarketService }) => multiExchangeMarketService.getMultiExchangeSnapshot())
-					.catch(() => null),
-			]);
-
-			const liveVix =
-				overrides.indiaVix ??
-				(typeof multiEx?.data?.volatilityPulse?.indiaVix === "number" && Number.isFinite(multiEx.data.volatilityPulse.indiaVix)
-					? multiEx.data.volatilityPulse.indiaVix
-					: undefined);
-
-			const fiiTrend: MacroIndicatorInputs["fiiNetFlowTrend"] =
-				overrides.fiiNetFlowTrend ??
-				(ssot.fiiNetCr !== null
-					? ssot.fiiNetCr > 300
-						? "INFLOW"
-						: ssot.fiiNetCr < -300
-							? "OUTFLOW"
-							: "NEUTRAL"
-					: "NEUTRAL");
-
-			const classification = this.classify({
-				indiaVix: liveVix,
-				nifty50PeRatio: overrides.nifty50PeRatio,
-				gSec10YYield: overrides.gSec10YYield ?? ssot.gsec10YYield,
-				crudeBrentUsd: overrides.crudeBrentUsd ?? ssot.brentCrudeUsd,
-				usdInrRate: overrides.usdInrRate ?? ssot.usdInr,
-				cpiInflationPct: overrides.cpiInflationPct ?? ssot.indiaCpi,
-				fiiNetFlowTrend: fiiTrend,
-			});
-
-			return {
-				...classification,
-				provenance_tier: ssot.provenanceTier,
-			};
-		} catch (err: any) {
-			logger.warn("[MacroRegimeClassifier] SSOT hydration warning, using deterministic fallback", {
-				error: err?.message,
-			});
-			return this.classify(overrides);
+		const cacheKey = JSON.stringify(overrides);
+		const cached = this._ssotCache.get(cacheKey);
+		if (cached && cached.expiresAt > Date.now()) {
+			return cached.value;
 		}
+
+		const inFlight = this._ssotInFlight.get(cacheKey);
+		if (inFlight) return inFlight;
+
+		const promise = (async () => {
+			try {
+				const [ssot, multiEx] = await Promise.all([
+					getVerifiedMacroBenchmarks("india", false),
+					import("../multi-exchange-market-service")
+						.then(({ multiExchangeMarketService }) => multiExchangeMarketService.getMultiExchangeSnapshot())
+						.catch(() => null),
+				]);
+
+				const liveVix =
+					overrides.indiaVix ??
+					(typeof multiEx?.data?.volatilityPulse?.indiaVix === "number" && Number.isFinite(multiEx.data.volatilityPulse.indiaVix)
+						? multiEx.data.volatilityPulse.indiaVix
+						: undefined);
+
+				const fiiTrend: MacroIndicatorInputs["fiiNetFlowTrend"] =
+					overrides.fiiNetFlowTrend ??
+					(ssot.fiiNetCr !== null
+						? ssot.fiiNetCr > 300
+							? "INFLOW"
+							: ssot.fiiNetCr < -300
+								? "OUTFLOW"
+								: "NEUTRAL"
+						: "NEUTRAL");
+
+				const classification = this.classify({
+					indiaVix: liveVix,
+					nifty50PeRatio: overrides.nifty50PeRatio,
+					gSec10YYield: overrides.gSec10YYield ?? ssot.gsec10YYield,
+					crudeBrentUsd: overrides.crudeBrentUsd ?? ssot.brentCrudeUsd,
+					usdInrRate: overrides.usdInrRate ?? ssot.usdInr,
+					cpiInflationPct: overrides.cpiInflationPct ?? ssot.indiaCpi,
+					fiiNetFlowTrend: fiiTrend,
+				});
+
+				const result: MacroRegimeClassification = {
+					...classification,
+					provenance_tier: ssot.provenanceTier,
+				};
+
+				if (this._ssotCache.size >= 32) {
+					const firstKey = this._ssotCache.keys().next().value;
+					if (firstKey !== undefined) this._ssotCache.delete(firstKey);
+				}
+				this._ssotCache.set(cacheKey, {
+					value: result,
+					expiresAt: Date.now() + this.SSOT_CACHE_TTL_MS,
+				});
+				return result;
+			} catch (err: any) {
+				logger.warn("[MacroRegimeClassifier] SSOT hydration warning, using deterministic fallback", {
+					error: err?.message,
+				});
+				return this.classify(overrides);
+			} finally {
+				this._ssotInFlight.delete(cacheKey);
+			}
+		})();
+
+		this._ssotInFlight.set(cacheKey, promise);
+		return promise;
 	}
 }
 

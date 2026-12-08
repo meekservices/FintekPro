@@ -413,9 +413,14 @@ export class CommodityStrategy extends BaseStrategy {
 	private async gatherAllCandidates(): Promise<NormalizedCommodityCandidate[]> {
 		const candidates: NormalizedCommodityCandidate[] = [];
 
-		// 1. Fetch MCX Benchmarks
-		try {
-			const mcxRes = await commodityMarketService.getCommodityBenchmarks();
+		// Fetch MCX and NCDEX benchmarks in parallel (was sequential)
+		const [mcxSettled, ncdexSettled] = await Promise.allSettled([
+			commodityMarketService.getCommodityBenchmarks(),
+			ncdexMarketService.getAgriculturalBenchmarks({ persistToDb: false }),
+		]);
+
+		if (mcxSettled.status === "fulfilled") {
+			const mcxRes = mcxSettled.value;
 			if (mcxRes.success && mcxRes.data?.commodities) {
 				for (const item of mcxRes.data.commodities) {
 					if (item.mcxPrice && item.mcxPrice > 0) {
@@ -435,17 +440,14 @@ export class CommodityStrategy extends BaseStrategy {
 					}
 				}
 			}
-		} catch (err: unknown) {
+		} else {
 			logger.warn(
-				`[CommodityStrategy] MCX benchmark fetch warning: ${(err as Error)?.message}`,
+				`[CommodityStrategy] MCX benchmark fetch warning: ${(mcxSettled.reason as Error)?.message}`,
 			);
 		}
 
-		// 2. Fetch NCDEX Agricultural Benchmarks
-		try {
-			const ncdexRes = await ncdexMarketService.getAgriculturalBenchmarks({
-				persistToDb: false,
-			});
+		if (ncdexSettled.status === "fulfilled") {
+			const ncdexRes = ncdexSettled.value;
 			if (ncdexRes.success && ncdexRes.data?.commodities) {
 				for (const item of ncdexRes.data.commodities) {
 					if (item.price && item.price > 0) {
@@ -468,9 +470,9 @@ export class CommodityStrategy extends BaseStrategy {
 					}
 				}
 			}
-		} catch (err: unknown) {
+		} else {
 			logger.warn(
-				`[CommodityStrategy] NCDEX benchmark fetch warning: ${(err as Error)?.message}`,
+				`[CommodityStrategy] NCDEX benchmark fetch warning: ${(ncdexSettled.reason as Error)?.message}`,
 			);
 		}
 

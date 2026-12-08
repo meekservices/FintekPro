@@ -927,8 +927,78 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 		}
 	}
 
+	// ── Pre-fetch Phase 2 stock metadata in 4 batched queries (eliminates 6×N N+1 queries) ──
+	const stockSymbolsForPhase2 = Array.from(
+		new Set(
+			picks
+				.filter((p) => p.category === "listed_stocks" && p.symbol)
+				.map((p) => String(p.symbol).trim().toUpperCase()),
+		),
+	);
+	const phase2StockMap = new Map<string, { sector?: string; broad_sector?: string; industry?: string; roce?: any }>();
+	const phase2RoicMap = new Map<string, number>();
+	const phase2RsiMap = new Map<string, number>();
+	const phase2DerivedMap = new Map<string, any>();
+
+	const phase2BatchPromise = (async () => {
+		if (stockSymbolsForPhase2.length === 0) return;
+		const pgArr = sql`ARRAY[${sql.join(stockSymbolsForPhase2.map((s) => sql`${s}`), sql`, `)}]::text[]`;
+		const [lsRes, roicRes, rsiRes, dmRes] = await Promise.all([
+			db
+				.execute(sql`
+					SELECT UPPER(symbol) AS sym, sector, broad_sector, industry, roce
+					FROM listed_stocks
+					WHERE UPPER(symbol) = ANY(${pgArr})
+				`)
+				.catch(() => ({ rows: [] })),
+			db
+				.execute(sql`
+					SELECT DISTINCT ON (UPPER(symbol)) UPPER(symbol) AS sym, roic
+					FROM screener_key_metrics
+					WHERE UPPER(symbol) = ANY(${pgArr}) AND roic IS NOT NULL
+					ORDER BY UPPER(symbol), date DESC
+				`)
+				.catch(() => ({ rows: [] })),
+			db
+				.execute(sql`
+					SELECT DISTINCT ON (UPPER(symbol)) UPPER(symbol) AS sym, rsi_14
+					FROM screener_technical_indicators
+					WHERE UPPER(symbol) = ANY(${pgArr}) AND rsi_14 IS NOT NULL
+					ORDER BY UPPER(symbol), date DESC
+				`)
+				.catch(() => ({ rows: [] })),
+			db
+				.execute(sql`
+					SELECT UPPER(symbol) AS sym, return_1y, return_3y, beta, sharpe_ratio_1y, max_drawdown_1y, volatility_30d
+					FROM screener_derived_metrics
+					WHERE UPPER(symbol) = ANY(${pgArr})
+				`)
+				.catch(() => ({ rows: [] })),
+		]);
+
+		for (const r of ((lsRes as any).rows || [])) {
+			if (r?.sym) phase2StockMap.set(String(r.sym).toUpperCase(), r);
+		}
+		for (const r of ((roicRes as any).rows || [])) {
+			if (r?.sym && r.roic != null) {
+				const v = Number.parseFloat(r.roic);
+				if (Number.isFinite(v)) phase2RoicMap.set(String(r.sym).toUpperCase(), v);
+			}
+		}
+		for (const r of ((rsiRes as any).rows || [])) {
+			if (r?.sym && r.rsi_14 != null) {
+				const v = Number.parseFloat(r.rsi_14);
+				if (Number.isFinite(v)) phase2RsiMap.set(String(r.sym).toUpperCase(), Math.round(v * 100) / 100);
+			}
+		}
+		for (const r of ((dmRes as any).rows || [])) {
+			if (r?.sym) phase2DerivedMap.set(String(r.sym).toUpperCase(), r);
+		}
+	})();
+
+	let secondaryTimer: ReturnType<typeof setTimeout> | undefined;
 	await Promise.all([
-	// ── Phase 1: live price fetch (2s cap per pick, market categories only) ──────
+	// ── Phase 1: live price fetch (2s cap per pick, LIVE market-category picks only) ──────
 	Promise.all(
 		picks.map(async (pick) => {
 			// Expiry check (respects intraday & derivative 15:30 IST market close)
@@ -947,19 +1017,26 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 				);
 			}
 
-			// Live price fetch — only for market categories with real-time APIs
-			if ((pick.instrumentId || pick.symbol || pick.isin) && LIVE_PRICE_CATEGORIES.has(pick.category)) {
+			// Live price fetch — ONLY for live picks in market categories (never overwrite closed/historical picks)
+			if (
+				pick.status === "live" &&
+				(pick.instrumentId || pick.symbol || pick.isin) &&
+				LIVE_PRICE_CATEGORIES.has(pick.category)
+			) {
+				let priceTimer: ReturnType<typeof setTimeout> | undefined;
 				try {
 					const freshPrice = await Promise.race([
 						getLiveInstrumentPrice(pick, upstoxBatchMap),
-						new Promise<null>((resolve) =>
-							setTimeout(() => resolve(null), PRICE_TIMEOUT_MS),
-						),
+						new Promise<null>((resolve) => {
+							priceTimer = setTimeout(() => resolve(null), PRICE_TIMEOUT_MS);
+						}),
 					]);
 					if (freshPrice !== null && freshPrice > 0) {
 						if (pick.symbol?.toUpperCase() === "GRANULES" && freshPrice > 2000) {
 							logger.warn(`[PickEnrich] Rejected outlier quote ₹${freshPrice} for GRANULES`);
 						} else {
+							const prevPrice = Number.parseFloat(pick.currentPrice ?? "0");
+							const prevStatus = pick.status;
 							pick.currentPrice = freshPrice;
 							pick.lastPriceUpdate = now.toISOString();
 
@@ -993,7 +1070,9 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 							}
 							if (newStatus !== pick.status) pick.status = newStatus;
 
-							if (pick.id) {
+							// Delta-gate DB write-back on GET: only persist if status changed or price moved >= 0.2%
+							const priceDeltaPct = prevPrice > 0 ? (Math.abs(freshPrice - prevPrice) / prevPrice) * 100 : 100;
+							if (pick.id && (newStatus !== prevStatus || priceDeltaPct >= 0.2)) {
 								picksToUpdateInDb.push({
 									id: pick.id,
 									currentPrice: freshPrice.toString(),
@@ -1004,15 +1083,18 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 							}
 						}
 					}
-				} catch { /* price fetch failed — skip, show last known price */ }
+				} catch { /* price fetch failed — skip, show last known price */ } finally {
+					if (priceTimer !== undefined) clearTimeout(priceTimer);
+				}
 			}
 		}),
 	),
 
-	// ── Phase 2 (parallel with Phase 1): RSI, ROIC, screener metrics ──────────
+	// ── Phase 2 (parallel with Phase 1): RSI, ROIC, screener metrics from batched Maps ──
 	Promise.race([
-		Promise.all(
-			picks.map(async (pick) => {
+		(async () => {
+			await phase2BatchPromise;
+			for (const pick of picks) {
 				// ── Data source metadata (sync — no I/O) ──────────────────────
 				const source = DATA_SOURCES[pick.category];
 				if (!pick.priceDataSource || pick.priceDataSource === "Unknown") {
@@ -1026,8 +1108,7 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 				}
 
 				if (!pick.lastPriceUpdate && (pick.updatedAt || pick.statusUpdatedAt)) {
-					const updatedAt =
-						pick.statusUpdatedAt || pick.updatedAt;
+					const updatedAt = pick.statusUpdatedAt || pick.updatedAt;
 					pick.lastPriceUpdate = updatedAt;
 					const cat = pick.category;
 					if (
@@ -1050,7 +1131,8 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 						:                   "stale";
 				}
 
-				if (pick.category !== "listed_stocks" || !pick.symbol) return;
+				if (pick.category !== "listed_stocks" || !pick.symbol) continue;
+				const symUpper = String(pick.symbol).trim().toUpperCase();
 				const km = typeof pick.keyMetrics === "string"
 					? JSON.parse(pick.keyMetrics)
 					: (pick.keyMetrics ? { ...pick.keyMetrics } : {});
@@ -1072,109 +1154,72 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 				}
 
 				let metricsUpdated = false;
-				try {
-					// ── Broad Sector Backfill ──
-					if (needsBroadSector) {
-						const lsRow = await db.execute(sql`
-							SELECT sector, broad_sector, industry
-							FROM listed_stocks
-							WHERE symbol = ${pick.symbol} OR symbol = ${pick.symbol.toUpperCase()}
-							LIMIT 1
-						`).catch(() => ({ rows: [] }));
-						const row = (lsRow as any).rows?.[0];
-						const rawSector = row?.broad_sector || row?.sector || row?.industry;
-						if (rawSector) {
-							const mappedBs = mapToBroadSector(rawSector);
-							const bsMeta = BROAD_SECTORS.find((b) => b.id === mappedBs);
-							km.broadSector = mappedBs;
-							if (bsMeta) {
-								km.broadSectorLabel = bsMeta.label;
-								km.broadSectorIcon = bsMeta.icon;
-								km.broadSectorColor = bsMeta.color;
-							}
-							if (!km.sector && row?.sector) km.sector = row.sector;
-							metricsUpdated = true;
+				const lsRow = phase2StockMap.get(symUpper);
+
+				if (needsBroadSector && lsRow) {
+					const rawSector = lsRow.broad_sector || lsRow.sector || lsRow.industry;
+					if (rawSector) {
+						const mappedBs = mapToBroadSector(rawSector);
+						const bsMeta = BROAD_SECTORS.find((b) => b.id === mappedBs);
+						km.broadSector = mappedBs;
+						if (bsMeta) {
+							km.broadSectorLabel = bsMeta.label;
+							km.broadSectorIcon = bsMeta.icon;
+							km.broadSectorColor = bsMeta.color;
 						}
+						if (!km.sector && lsRow.sector) km.sector = lsRow.sector;
+						metricsUpdated = true;
 					}
-					// ── ROIC ──
-					if (needsRoic) {
-						const screenerRoic = await db.execute(
-							sql`SELECT roic FROM screener_key_metrics WHERE symbol = ${pick.symbol.toUpperCase()} AND roic IS NOT NULL ORDER BY date DESC LIMIT 1`,
-						).catch(() => ({ rows: [] }));
-						const skRow = (screenerRoic as any).rows?.[0];
-						if (skRow?.roic != null) {
-							km.roic = Number.parseFloat(skRow.roic);
-							metricsUpdated = true;
-						} else {
-							const stockRow = await db.execute(
-								sql`SELECT roce FROM listed_stocks WHERE symbol = ${pick.symbol} AND roce IS NOT NULL LIMIT 1`,
-							).catch(() => ({ rows: [] }));
-							const row = (stockRow as any).rows?.[0];
-							if (row?.roce != null) { km.roic = Number.parseFloat(row.roce); metricsUpdated = true; }
-						}
-					}
-					// ── RSI ──
-					if (needsRsi) {
-						const screenerRsi = await db.execute(
-							sql`SELECT rsi_14 FROM screener_technical_indicators WHERE symbol = ${pick.symbol.toUpperCase()} AND rsi_14 IS NOT NULL ORDER BY date DESC LIMIT 1`,
-						).catch(() => ({ rows: [] }));
-						const srRow = (screenerRsi as any).rows?.[0];
-						if (srRow?.rsi_14 != null) {
-							km.rsi = Math.round(Number.parseFloat(srRow.rsi_14) * 100) / 100;
-							metricsUpdated = true;
-						} else {
-							const cutoff = new Date();
-							cutoff.setDate(cutoff.getDate() - 35);
-							const gpRows = await db.execute(sql`
-								SELECT price FROM golden_prices
-								WHERE symbol = ${pick.symbol}
-								  AND price_date >= ${cutoff.toISOString().split("T")[0]}
-								ORDER BY price_date ASC
-								LIMIT 40
-							`).catch(() => ({ rows: [] }));
-							const closes = ((gpRows as any).rows || [])
-								.map((r: any) => Number.parseFloat(r.price))
-								.filter((n: number) => Number.isFinite(n));
-							if (closes.length >= 15) {
-								let gains = 0, losses = 0;
-								for (let i = closes.length - 14; i < closes.length; i++) {
-									const diff = closes[i] - closes[i - 1];
-									if (diff > 0) gains += diff; else losses += Math.abs(diff);
-								}
-								km.rsi = losses === 0 ? 100 : Math.round((100 - 100 / (1 + gains / 14 / (losses / 14))) * 100) / 100;
-								metricsUpdated = true;
-							}
-							// Yahoo Finance fallback skipped — too slow. DB data preferred.
-						}
-					}
-					// ── Beta / Sharpe / Returns (screener_derived_metrics) ──
-					if (needsBeta || needsSharpe || needsReturn) {
-						const dmRow = await db.execute(sql`
-							SELECT return_1y, return_3y, beta, sharpe_ratio_1y, max_drawdown_1y, volatility_30d
-							FROM screener_derived_metrics
-							WHERE symbol = ${pick.symbol.toUpperCase()}
-							LIMIT 1
-						`).catch(() => ({ rows: [] }));
-						const r = (dmRow as any).rows?.[0];
-						if (r) {
-							if (needsReturn && r.return_1y != null) { km.returns1y = Math.round(Number(r.return_1y) * 10000) / 10000; metricsUpdated = true; }
-							if (r.return_3y != null && km.returns3y == null) { km.returns3y = Math.round(Number(r.return_3y) * 10000) / 10000; metricsUpdated = true; }
-							if (needsBeta && r.beta != null) { km.beta = Math.round(Number(r.beta) * 10000) / 10000; metricsUpdated = true; }
-							if (needsSharpe && r.sharpe_ratio_1y != null) { km.sharpe = Math.round(Number(r.sharpe_ratio_1y) * 10000) / 10000; metricsUpdated = true; }
-							if (r.max_drawdown_1y != null && km.maxDrawdown == null) { km.maxDrawdown = Math.round(Number(r.max_drawdown_1y) * 10000) / 10000; metricsUpdated = true; }
-						}
-					}
-					pick.keyMetrics = km;
-					if (metricsUpdated && pick.id) {
-						db.update(dailyPicks).set({ keyMetrics: km, updatedAt: new Date() }).where(eq(dailyPicks.id, pick.id)).catch((err) => logger.warn('[PickUtils] DB write-back failed', { error: String(err) }));
-					}
-				} catch (err) {
-					logger.warn(`[PickEnrich] Secondary enrichment failed for ${pick.symbol}:`, { error: String(err) });
 				}
-			}),
-		),
-		new Promise<void>((resolve) => setTimeout(resolve, SECONDARY_TIMEOUT_MS)),
-	]),
+
+				if (needsRoic) {
+					const batchedRoic = phase2RoicMap.get(symUpper);
+					if (batchedRoic != null) {
+						km.roic = batchedRoic;
+						metricsUpdated = true;
+					} else if (lsRow?.roce != null) {
+						const v = Number.parseFloat(lsRow.roce);
+						if (Number.isFinite(v)) {
+							km.roic = v;
+							metricsUpdated = true;
+						}
+					}
+				}
+
+				if (needsRsi) {
+					const batchedRsi = phase2RsiMap.get(symUpper);
+					if (batchedRsi != null) {
+						km.rsi = batchedRsi;
+						metricsUpdated = true;
+					}
+				}
+
+				if (needsBeta || needsSharpe || needsReturn) {
+					const r = phase2DerivedMap.get(symUpper);
+					if (r) {
+						if (needsReturn && r.return_1y != null) { km.returns1y = Math.round(Number(r.return_1y) * 10000) / 10000; metricsUpdated = true; }
+						if (r.return_3y != null && km.returns3y == null) { km.returns3y = Math.round(Number(r.return_3y) * 10000) / 10000; metricsUpdated = true; }
+						if (needsBeta && r.beta != null) { km.beta = Math.round(Number(r.beta) * 10000) / 10000; metricsUpdated = true; }
+						if (needsSharpe && r.sharpe_ratio_1y != null) { km.sharpe = Math.round(Number(r.sharpe_ratio_1y) * 10000) / 10000; metricsUpdated = true; }
+						if (r.max_drawdown_1y != null && km.maxDrawdown == null) { km.maxDrawdown = Math.round(Number(r.max_drawdown_1y) * 10000) / 10000; metricsUpdated = true; }
+					}
+				}
+
+				pick.keyMetrics = km;
+				if (metricsUpdated && pick.id && pick.status === "live") {
+					db.update(dailyPicks)
+						.set({ keyMetrics: km, updatedAt: new Date() })
+						.where(eq(dailyPicks.id, pick.id))
+						.catch((err) => logger.warn("[PickUtils] DB write-back failed", { error: String(err) }));
+				}
+			}
+		})(),
+		new Promise<void>((resolve) => {
+			secondaryTimer = setTimeout(resolve, SECONDARY_TIMEOUT_MS);
+		}),
+	]).finally(() => {
+		if (secondaryTimer !== undefined) clearTimeout(secondaryTimer);
+	}),
 	]); // ← closes outer Promise.all([ Phase1, Phase2 ]) — both run concurrently
 
 	if (expiredPickIds.length > 0) {

@@ -7500,7 +7500,7 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         input_context        JSONB,
         output_summary       TEXT,
         confidence_score     REAL,
-        model_version        VARCHAR DEFAULT 'gemini-2.0-flash',
+        model_version        VARCHAR DEFAULT 'gemini-2.5-flash',
         approval_status      VARCHAR,
         approving_admin      VARCHAR,
         external_api_called  BOOLEAN DEFAULT false,

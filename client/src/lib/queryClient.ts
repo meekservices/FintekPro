@@ -514,7 +514,7 @@ export const queryClient = new QueryClient({
 			refetchInterval: false,
 			refetchIntervalInBackground: false,
 			refetchOnWindowFocus: false,
-			staleTime: 5 * 60 * 1000,
+			staleTime: () => getNetworkAwareStaleTime(),
 			gcTime: 15 * 60 * 1000,
 			networkMode: "offlineFirst",
 			retry: (failureCount, error: any) => {
@@ -548,32 +548,9 @@ export const queryClient = new QueryClient({
 			},
 		},
 		mutations: {
-			retry: (failureCount, error: any) => {
-				const maxRetries = isSlowNetwork() ? 2 : 1;
-
-				if (error instanceof ApiError) {
-					if (error.status >= 500 || !error.status) {
-						return failureCount < maxRetries;
-					}
-					if (error.status === 429) {
-						return failureCount < maxRetries;
-					}
-				}
-
-				if (error?.name === "TypeError" && error?.message?.includes("fetch")) {
-					return failureCount < maxRetries + 1;
-				}
-
-				return false;
-			},
-			retryDelay: (attemptIndex, error) => {
-				const baseDelay = isSlowNetwork() ? 4000 : 2000;
-
-				if (error instanceof ApiError && error.status === 429) {
-					return 5000;
-				}
-				return baseDelay * (attemptIndex + 1);
-			},
+			// Financial safety: do not auto-retry mutations by default to prevent duplicate
+			// orders/payments/advisory writes on 5xx/network timeouts. Opt in per-mutation when idempotent.
+			retry: false,
 		},
 	},
 });

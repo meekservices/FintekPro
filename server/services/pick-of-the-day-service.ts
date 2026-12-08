@@ -101,6 +101,38 @@ export function isPickExpired(
 }
 
 const LIVE_PICKS_CACHE_KEY = "picks:live:v2";
+const STATS_CACHE_KEY = "picks:stats:v1";
+const STATS_CACHE_TTL_SECONDS = 300; // 5 minutes
+const REFRESH_LOCK_KEY = "picks:refreshing:lock";
+const REFRESH_LOCK_TTL_SECONDS = 55;
+
+/**
+ * Runs an array of async worker functions with a fixed concurrency cap.
+ * Preserves input order in the returned settled results array.
+ */
+async function runWithConcurrency<T, R>(
+	items: T[],
+	concurrency: number,
+	worker: (item: T, index: number) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+	const results: PromiseSettledResult<R>[] = new Array(items.length);
+	let nextIndex = 0;
+	const workerCount = Math.max(1, Math.min(concurrency, items.length));
+	const runners = Array.from({ length: workerCount }, async () => {
+		while (true) {
+			const idx = nextIndex++;
+			if (idx >= items.length) break;
+			try {
+				const value = await worker(items[idx], idx);
+				results[idx] = { status: "fulfilled", value };
+			} catch (reason) {
+				results[idx] = { status: "rejected", reason };
+			}
+		}
+	});
+	await Promise.all(runners);
+	return results;
+}
 
 export const SCORER_VERSION = "3.1.0";
 export const SCORER_MIN_THRESHOLD = 45; // Minimum institutional grade (was 15; prevents low-score/weak picks)
@@ -266,6 +298,7 @@ export function calculateSuggestedAllocation(
 export class PickOfTheDayService {
 	private strategies: Map<PickCategory, IPickStrategy>;
 	private _isGenerating = false;
+	private _isRefreshing = false;
 	private readonly DEFAULT_VALIDITY_DAYS = 30;
 
 	// ── Redis client (shared circuit-breaker client) ───────────────────────────
@@ -304,7 +337,11 @@ export class PickOfTheDayService {
 		return strategy;
 	}
 
-	async generateDailyPicks(options?: { bypassHolidayGuard?: boolean; dateOverride?: string }): Promise<DailyPickData[]> {
+	async generateDailyPicks(options?: {
+		bypassHolidayGuard?: boolean;
+		dateOverride?: string;
+		categoriesFilter?: PickCategory[];
+	}): Promise<DailyPickData[]> {
 		const today = options?.dateOverride ?? todayIST();
 
 		// Enforce market holiday guard rail
@@ -365,7 +402,7 @@ export class PickOfTheDayService {
 
 		this._isGenerating = true;
 		try {
-			return await this._doGenerateDailyPicks(today);
+			return await this._doGenerateDailyPicks(today, options?.categoriesFilter);
 		} finally {
 			this._isGenerating = false;
 			// Release Redis lock on completion so force-generate can re-run same day
@@ -379,7 +416,10 @@ export class PickOfTheDayService {
 	}
 
 	/** Internal: the actual generation logic. Always call via generateDailyPicks(). */
-	private async _doGenerateDailyPicks(targetDate?: string): Promise<DailyPickData[]> {
+	private async _doGenerateDailyPicks(
+		targetDate?: string,
+		categoriesFilter?: PickCategory[],
+	): Promise<DailyPickData[]> {
 		const today = targetDate ?? todayIST();
 		// BUG-1 FIX: capture wall-clock start for accurate generation latency.
 		// Previously latencyMs was computed as (Date.now() - midnight IST) which
@@ -509,175 +549,218 @@ export class PickOfTheDayService {
 			categories = ["sgb", "bonds", "fixed_deposits", "mutual_funds"];
 		}
 
-		for (const category of categories) {
-			try {
-				const strategy = this.getStrategy(category);
-				const recentIds = await this.getRecentlyPickedIds(category);
+		if (categoriesFilter && categoriesFilter.length > 0) {
+			const filterSet = new Set(categoriesFilter);
+			categories = categories.filter((c) => filterSet.has(c));
+		}
 
-				// PM-1 FIX: per-strategy stopwatch so slow strategies are visible in logs.
-				const stratStart = Date.now();
+		// Batch-fetch recent IDs across all target categories in 1 DB round-trip (was N+1 queries)
+		const recentIdsByCategory = await this.getAllRecentlyPickedIds(categories);
+
+		// Hoist auxiliary module imports once outside the category/pick loops
+		const [
+			{ pickNewsGrounding },
+			{ evaluateCrossAssetConcentration },
+			{ runBearCaseCritique },
+			{ pickPdfGenerator },
+		] = await Promise.all([
+			import("./picks/pick-news-grounding"),
+			import("./picks/cross-asset-concentration-agent"),
+			import("./picks/bear-case-critique-agent"),
+			import("./picks/pick-pdf-generator"),
+		]);
+
+		// Run independent category strategies with bounded concurrency (4) while preserving
+		// deterministic category order for downstream cross-asset concentration gating.
+		// Keep pre_ipo in phase 2 when unlisted is also running so pre_ipo respects unlisted picks.
+		const hasBothUnlistedAndPreIpo =
+			categories.includes("unlisted") && categories.includes("pre_ipo");
+		const phase1Categories = hasBothUnlistedAndPreIpo
+			? categories.filter((c) => c !== "pre_ipo")
+			: categories;
+
+		interface StrategyRunOutput {
+			category: PickCategory;
+			strategy: IPickStrategy;
+			recentIds: Set<string>;
+			picks: DailyPickData[];
+			stratLatencyMs: number;
+			error?: unknown;
+		}
+
+		const runSingleStrategy = async (category: PickCategory): Promise<StrategyRunOutput> => {
+			const strategy = this.getStrategy(category);
+			const recentIds = recentIdsByCategory.get(category) ?? new Set<string>();
+			const stratStart = Date.now();
+			try {
 				const result = await strategy.generate({
 					today,
 					regime: regimeForContext,
 					recentIds,
 					service: this,
-					// Pass calibrated threshold so stock-strategy can gate properly
 					minThreshold: calibratedMinThreshold,
 				});
 				const stratLatencyMs = Date.now() - stratStart;
-
-				// StockStrategy now returns DailyPickData[] (one per sector).
-				// All other strategies still return DailyPickData | null.
 				const picks: DailyPickData[] = Array.isArray(result)
 					? result
 					: result
 						? [result]
 						: [];
+				return { category, strategy, recentIds, picks, stratLatencyMs };
+			} catch (error) {
+				return {
+					category,
+					strategy,
+					recentIds,
+					picks: [],
+					stratLatencyMs: Date.now() - stratStart,
+					error,
+				};
+			}
+		};
+
+		const phase1Settled = await runWithConcurrency(phase1Categories, 4, runSingleStrategy);
+		const strategyOutputByCategory = new Map<PickCategory, StrategyRunOutput>();
+		phase1Settled.forEach((res, idx) => {
+			const cat = phase1Categories[idx];
+			if (res.status === "fulfilled") {
+				strategyOutputByCategory.set(cat, res.value);
+			} else {
+				strategyOutputByCategory.set(cat, {
+					category: cat,
+					strategy: this.getStrategy(cat),
+					recentIds: recentIdsByCategory.get(cat) ?? new Set<string>(),
+					picks: [],
+					stratLatencyMs: 0,
+					error: res.reason,
+				});
+			}
+		});
+
+		if (hasBothUnlistedAndPreIpo) {
+			// Include today's newly generated unlisted instruments in pre_ipo recentIds
+			const unlistedOut = strategyOutputByCategory.get("unlisted");
+			const preIpoRecent = recentIdsByCategory.get("pre_ipo") ?? new Set<string>();
+			if (unlistedOut?.picks.length) {
+				for (const up of unlistedOut.picks) {
+					for (const val of [up.instrumentId, up.symbol, up.instrumentName, up.isin]) {
+						if (val) {
+							const t = val.trim();
+							preIpoRecent.add(t);
+							preIpoRecent.add(t.toLowerCase());
+							preIpoRecent.add(t.toUpperCase());
+						}
+					}
+				}
+				recentIdsByCategory.set("pre_ipo", preIpoRecent);
+			}
+			const preIpoOut = await runSingleStrategy("pre_ipo");
+			strategyOutputByCategory.set("pre_ipo", preIpoOut);
+		}
+
+		// Pre-compute market session & IST cutoff once outside inner pick loop
+		const isMarketTradingDay = this.isNSETradingDay(today);
+		const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+		const nowIST = new Date(Date.now() + IST_OFFSET_MS);
+		const currentHourIST = nowIST.getUTCHours();
+		const currentMinIST = nowIST.getUTCMinutes();
+		const isPastIntradayCutoff =
+			currentHourIST > 15 || (currentHourIST === 15 && currentMinIST > 15);
+
+		const DIRECTIONAL_RR_CATEGORIES = new Set<PickCategory>([
+			"listed_stocks",
+			"global_stocks",
+			"etfs",
+			"commodities",
+			"derivatives",
+			"reits_invits",
+			"currency_derivatives",
+		]);
+		const minUpsidePct: Partial<Record<PickCategory, number>> = {
+			listed_stocks:   8,
+			global_stocks:  10,
+			etfs:            8,
+			reits_invits:    8,
+			mutual_funds:    8,
+			derivatives:    15,
+			unlisted:       15,
+			pre_ipo:        15,
+			bonds:           4,
+			fixed_deposits:  4,
+			sgb:             4,
+			commodities:     4,
+		};
+
+		const pendingGovernanceAuditLogs: Array<{
+			pick: DailyPickData;
+			category: PickCategory;
+			governanceOutput: any;
+			confidence: any;
+		}> = [];
+
+		for (const category of categories) {
+			const stratOut = strategyOutputByCategory.get(category);
+			if (!stratOut || stratOut.error) {
+				categoryErrors++;
+				categoryResults[category] = { status: "error" };
+				logger.error(
+					`❌ [PickOfTheDay] Failed to generate ${category} pick:`,
+					stratOut?.error instanceof Error ? stratOut.error : new Error(String(stratOut?.error ?? "unknown")),
+				);
+				continue;
+			}
+
+			try {
+				const { strategy, recentIds, picks, stratLatencyMs } = stratOut;
 
 				for (let pick of picks) {
 					pick = enrichPickWithRegulatoryMetadata(pick);
-					// ── FASP-AI v2.0: Compute multi-factor confidence ──────────────────────
-					const rawScore = Math.max(pick.confidenceScore ?? 60, 60);
-					const confidence = FaspAIv2Service.computeConfidence({
-						responseLength: (pick.rationale ?? "").length,
-						hasStructuredData: true,
-						factorCount: 4 + (pick.sectorCategory ? 1 : 0) + (pick.timeHorizon ? 1 : 0),
-						// userSegment always "retail" for FASP-AI governance scoring —
-						// role-adaptive depth is handled by advisory-output-formatter at the API layer
-						userSegment: "retail",
-						marketVolatility: isBlackSwan ? "high" : (sharedRegime === "high_vol" ? "high" : "normal"),
-					});
 
-					const governanceOutput = {
-						recommendation: pick.rationale,
-						// Governance engine expects 0–1 scale (AAGE uses >=0.6 floor)
-						confidence_score: rawScore / 100,
-						factors_considered: [
-							`category: ${pick.category}`,
-							`riskLevel: ${pick.riskLevel}`,
-							`recoPrice: ${pick.recoPrice}`,
-							`targetPrice: ${pick.targetPrice}`,
-							...(pick.sectorCategory ? [`sector: ${pick.sectorCategory}`] : []),
-							...(pick.timeHorizon ? [`horizon: ${pick.timeHorizon}`] : []),
-							...((pick.keyMetrics as any)?.broadSectorLabel
-								? [`broadSector: ${(pick.keyMetrics as any).broadSectorLabel}`]
-								: []),
-						],
-						// FASP-AI v2.0 metadata
-						model_version: FASP_AI_VERSION,
-						scorer_version: SCORER_VERSION,
-						engine_version: "fasp-engine-v3.0",
-						base_model: "groq/llama-3.3-70b-versatile",
-						sebi_circular_ref: FaspAIv2Service.getSebiRef("stock_pick"),
-						confidence_threshold: confidence.threshold,
-						meets_threshold: confidence.meetsThreshold,
-						human_review_required: confidence.humanReviewRequired,
-						timestamp: new Date().toISOString(),
-					};
+					// ── FAST SYNCHRONOUS GATES FIRST (avoid wasting AAGE / News Grounding / UICS calls) ──
 
-					const aageCheck = await aiGovernanceEngine.validateAndResolve({
-						user_id: "SYSTEM_ADVISORY",
-						query: `Generate ${category} pick for ${today}`,
-						ai_output: governanceOutput,
-						user_profile: {
-							risk_profile: (category === "derivatives" || category === "commodities"
-								? "aggressive"
-								: isBlackSwan
-									? "conservative"
-									: "moderate") as any,
-							investment_horizon: category === "derivatives" ? "short" : "medium",
-							kyc_status: "verified",
-							user_segment: "retail",
-						},
-						trace_id: `POTD-${category}-${(pick.keyMetrics as any)?.broadSector ?? "all"}-${today}`,
-					});
-
-					if (aageCheck.decision === "BLOCK") {
-						logger.warn(
-							`⚠️ [PickOfTheDay] Governance Block for ${pick.instrumentName}: ${aageCheck.audit_id}`,
-						);
-						continue;
-					}
-
-					// If modified by AAGE (e.g. disclaimer or risk notes attached), update rationale
-					if (
-						aageCheck.decision === "MODIFY" &&
-						aageCheck.final_output &&
-						"recommendation" in aageCheck.final_output &&
-						typeof aageCheck.final_output.recommendation === "string"
-					) {
-						pick.rationale = aageCheck.final_output.recommendation;
-					}
-
-					// ── FASP-AI v1.0 Regulatory Guardrail & Scrubbing Gate ─────────────
-					// Scrubs prohibited deterministic language, attaches mandatory SEBI/FASP-AI
-					// disclaimer, populates explainability metadata, and records telemetry log.
-					const guardrailAudit = faspAiGuardrailService.auditOutbound(pick.rationale, {
-						userId: "SYSTEM_ADVISORY",
-						riskProfile: pick.riskLevel,
-						investmentHorizon: pick.timeHorizon,
-						factorsConsidered: [
-							`category: ${pick.category}`,
-							`riskLevel: ${pick.riskLevel}`,
-							`recoPrice: ${pick.recoPrice}`,
-							`targetPrice: ${pick.targetPrice}`,
-							`stoplossPrice: ${pick.stoplossPrice}`,
-							...(pick.sectorCategory ? [`sector: ${pick.sectorCategory}`] : []),
-							...(pick.timeHorizon ? [`horizon: ${pick.timeHorizon}`] : []),
-						],
-						confidenceScore: pick.confidenceScore,
-						modelVersion: pick.engineVersion || "FASP-AI-v2.0",
-					});
-					pick.rationale = guardrailAudit.scrubbedText;
-					pick.engineVersion = guardrailAudit.explainability.engine_version;
-					pick.calculationTimestamp = new Date(guardrailAudit.explainability.calculation_timestamp);
-					if (pick.keyMetrics && typeof pick.keyMetrics === "object") {
-						(pick.keyMetrics as any).engine_version = pick.engineVersion;
-						(pick.keyMetrics as any).calculation_timestamp = guardrailAudit.explainability.calculation_timestamp;
-						(pick.keyMetrics as any).fasp_ai_audit = {
-							approved: guardrailAudit.approved,
-							violations: guardrailAudit.deterministicViolations,
-							explainability: guardrailAudit.explainability,
-						};
-					}
-
-					// ── Signal Quality Gate ─────────────────────────────────────────────
-					// Only publish BUY / STRONG_BUY picks to the daily_picks feed.
-					// HOLD signals are valid research signals but NOT actionable picks —
-					// they belong in the research watchlist, not the picks feed.
+					// 1. Signal Quality Gate
 					const pickSignal: string = (pick.keyMetrics as any)?.signal
 						?? (pick.keyMetrics as any)?.recommendation
-						?? "buy"; // default to buy if not tagged (legacy picks)
-
-					const isActionable =
-						pickSignal === "strong_buy" || pickSignal === "buy";
-
+						?? "buy";
+					const isActionable = pickSignal === "strong_buy" || pickSignal === "buy";
 					if (!isActionable) {
 						logger.info(
 							`[PickOfTheDay] Skipping non-actionable pick ${pick.instrumentName} (signal: ${pickSignal}) — redirected to watchlist`,
 							{ instrument: pick.instrumentName, signal: pickSignal, category },
 						);
-						continue; // skip saving to daily_picks
+						continue;
 					}
 
-					// ── Minimum Upside Filter ──────────────────────────────────────────
-					// A pick must have meaningful upside to justify BUY rating.
-					// Calibrated to align with strategy models (swing equities 8-15%, debt 4%, options 15%).
-					const minUpsidePct: Partial<Record<PickCategory, number>> = {
-						listed_stocks:   8, // NSE equities: swing threshold ≥8%
-						global_stocks:  10, // overseas equities: ≥10%
-						etfs:            8, // ETFs: index-linked ≥8%
-						reits_invits:    8, // REIT/InvIT: yield + capital appreciation ≥8%
-						mutual_funds:    8, // MFs: 8% minimum meaningful alpha
-						derivatives:    15, // derivatives: high conviction required (≥15% profit target)
-						unlisted:       15, // unlisted: illiquid premium demanded (≥15%)
-						pre_ipo:        15, // pre-IPO: growth premium ≥15%
-						bonds:           4, // bonds: yield-based
-						fixed_deposits:  4, // FDs: YTM-based
-						sgb:             4, // SGB: sovereign, yield + gold appreciation
-						commodities:     4, // commodities: MCX/NCDEX high-conviction swing ≥4%
-					};
-					// Debt/liquid/conservative funds have lower expected yield (4%) compared to equity (8%)
+					// 2. Dedup guard
+					const isDuplicate = generated.some(
+						(g) => g.category === pick.category && g.instrumentName === pick.instrumentName,
+					);
+					if (isDuplicate) {
+						logger.info(
+							`[PickOfTheDay] Dedup: skipping duplicate ${pick.category} pick "${pick.instrumentName}"`,
+						);
+						continue;
+					}
+
+					// 3. Broad-sector diversity gate (listed_stocks only)
+					const bsl = (pick.keyMetrics as any)?.broadSectorLabel as string | undefined;
+					if (category === "listed_stocks" && bsl) {
+						const alreadyHasSector = generated.some(
+							(g) =>
+								g.category === "listed_stocks" &&
+								(g.keyMetrics as any)?.broadSectorLabel === bsl,
+						);
+						if (alreadyHasSector) {
+							sectorGateBlocked++;
+							logger.info(
+								`⚠️  [PickOfTheDay] Sector gate: skipping ${pick.instrumentName} ` +
+								`(broad sector "${bsl}" already represented today)`,
+							);
+							continue;
+						}
+					}
+
+					// 4. Upside & Guardrails 0–5 (Boundary Invariant, Target/SL, Remaining Upside, R:R, VIX, Confidence)
 					const isDebtOrConservativeFund = category === "mutual_funds" && (
 						(pick.sectorCategory || "").toLowerCase().includes("debt") ||
 						(pick.sectorCategory || "").toLowerCase().includes("bond") ||
@@ -687,7 +770,6 @@ export class PickOfTheDayService {
 						(pick.instrumentName || "").toLowerCase().includes("debt")
 					);
 					const defaultMinUpside = isDebtOrConservativeFund ? 4 : (minUpsidePct[category] ?? 8);
-					// Intraday equity calls have realistic 1.5% - 3.0% targets and must not be blocked by 8% positional swing gate
 					const minUpside = pick.timeHorizon === "intraday" ? 1.5 : defaultMinUpside;
 					const recoP = Number(pick.recoPrice ?? 0);
 					const targetP = Number(pick.targetPrice ?? 0);
@@ -698,11 +780,6 @@ export class PickOfTheDayService {
 						? ((recoP - targetP) / recoP) * 100
 						: (recoP > 0 ? ((targetP - recoP) / recoP) * 100 : 99);
 
-					// ── Guardrail 0: Boundary Invariant Gate ─────────────────────────
-					// For Long positions: stoplossPrice MUST be strictly less than currentPrice,
-					// and currentPrice MUST be strictly less than targetPrice.
-					// For Credit positions: targetPrice MUST be strictly less than currentPrice (decay target),
-					// and currentPrice MUST be strictly less than stoplossPrice (expansion stop).
 					const stoplossP = Number(pick.stoplossPrice ?? 0);
 					if (!isCreditStrategy) {
 						if (
@@ -717,7 +794,6 @@ export class PickOfTheDayService {
 							continue;
 						}
 					} else {
-						// For Credit Strategies: Target (decay) < CMP < Stoploss (expansion)
 						if (
 							(targetP > 0 && stoplossP > 0 && targetP >= stoplossP) ||
 							(targetP > 0 && currentP > 0 && targetP >= currentP) ||
@@ -731,10 +807,6 @@ export class PickOfTheDayService {
 						}
 					}
 
-					// ── Guardrail 1: Target Already Achieved Gate ──────────────────────
-					// Never publish a recommendation if current price has already reached the profit target.
-					// For Longs: target achieved when currentPrice >= targetPrice.
-					// For Credit strategies: target achieved when currentPrice <= targetPrice.
 					const targetAchieved = isCreditStrategy
 						? (targetP > 0 && currentP <= targetP)
 						: (targetP > 0 && currentP >= targetP);
@@ -746,9 +818,6 @@ export class PickOfTheDayService {
 						continue;
 					}
 
-					// ── Guardrail 2: Stop Loss Already Breached Gate ───────────────────
-					// For Longs: SL breached when currentPrice drops to or below stoplossPrice.
-					// For Credit strategies: SL breached when currentPrice rises to or above stoplossPrice.
 					const slBreached = isCreditStrategy
 						? (stoplossP > 0 && currentP >= stoplossP)
 						: (stoplossP > 0 && currentP <= stoplossP);
@@ -760,11 +829,9 @@ export class PickOfTheDayService {
 						continue;
 					}
 
-					// ── Guardrail 3: Live Remaining Upside Gate ────────────────────────
 					const liveRemainingUpsidePct = !isCreditStrategy && currentP > 0
 						? ((targetP - currentP) / currentP) * 100
 						: upsidePct;
-
 					if (upsidePct < minUpside || (!isCreditStrategy && liveRemainingUpsidePct < minUpside)) {
 						logger.info(
 							`[PickOfTheDay] Skipping low-upside pick ${pick.instrumentName} (reco upside: ${upsidePct.toFixed(1)}%, live upside: ${liveRemainingUpsidePct.toFixed(1)}% < min ${minUpside}%)`,
@@ -773,16 +840,6 @@ export class PickOfTheDayService {
 						continue;
 					}
 
-					// ── Guardrail 4: Centralized Risk-to-Reward Floor (>= 1.50x) ─────────
-					const DIRECTIONAL_RR_CATEGORIES = new Set<PickCategory>([
-						"listed_stocks",
-						"global_stocks",
-						"etfs",
-						"commodities",
-						"derivatives",
-						"reits_invits",
-						"currency_derivatives",
-					]);
 					if (
 						DIRECTIONAL_RR_CATEGORIES.has(category) &&
 						targetP > 0 &&
@@ -801,7 +858,6 @@ export class PickOfTheDayService {
 						}
 					}
 
-					// ── Guardrail 5: Extreme Volatility / VIX Black Swan Hard Gate ────────
 					if (isBlackSwan || isVixBreached) {
 						if (pick.timeHorizon === "intraday") {
 							logger.warn(
@@ -823,7 +879,6 @@ export class PickOfTheDayService {
 						}
 					}
 
-					// ── Guardrail 6: Confidence Floor (>= 60) & Centralized UICS Quarantine Gate ──
 					if ((pick.confidenceScore ?? 0) < 60) {
 						logger.warn(
 							`[PickOfTheDay] Guardrail 6 Confidence VETO: ${pick.instrumentName} confidence ${pick.confidenceScore ?? 0}% < 60% floor`,
@@ -831,149 +886,8 @@ export class PickOfTheDayService {
 						);
 						continue;
 					}
-					if (pick.symbol) {
-						try {
-							const uicsBuyCheck = await unifiedInstrumentConsensusService.isBuyAllowed(pick.symbol);
-							if (!uicsBuyCheck.allowed) {
-								logger.warn(
-									`[PickOfTheDay] Guardrail 6 UICS Quarantine VETO: ${pick.symbol} blocked (${uicsBuyCheck.reason || "quarantined"})`,
-									{ instrument: pick.instrumentName, symbol: pick.symbol, category },
-								);
-								continue;
-							}
-						} catch {
-							// Fail-open only if UICS lookup itself throws transient DB error
-						}
-					}
 
-					// ── Add portfolio_signal metadata ─────────────────────────────────
-					// Gives portfolio construction engine precise signals beyond BUY/HOLD.
-					const portfolioSignal = {
-						action:
-							pickSignal === "strong_buy" ? "accumulate" : "initiate",
-						allocation_bias:
-							pickSignal === "strong_buy" ? "overweight" : "neutral",
-						conviction: pickSignal === "strong_buy" ? "high" : "medium",
-						portfolio_category:
-							pickSignal === "strong_buy" ? "core" : "tactical",
-						upside_pct: Math.round(upsidePct * 10) / 10,
-						min_upside_threshold: minUpside,
-						fintekpro_rating:
-							pickSignal === "strong_buy" ? 5 : 4,
-						suitable_for:
-							pickSignal === "strong_buy"
-								? ["equity_growth", "hni_aggressive", "retail_high_risk"]
-								: ["equity_growth", "retail_moderate"],
-					};
-					// Attach portfolio signal and raw quant score to keyMetrics
-					if (pick.keyMetrics && typeof pick.keyMetrics === "object") {
-						(pick.keyMetrics as any).portfolio_signal = portfolioSignal;
-
-						// ── NSE/BSE CAS Window Caution (effective Aug 3, 2026) ───────────────
-						// For listed_stocks picks generated during the Closing Auction Session
-						// (3:15–3:35 PM IST), the reco price on the screen may differ from the
-						// final closing price set by the auction. Attach a caution flag.
-						// This is informational only — picks are NEVER blocked by this.
-						if (category === "listed_stocks" && isClosingAuctionWindow()) {
-							(pick.keyMetrics as any).casWindowCaution = CAS_WINDOW_DISCLAIMER;
-							logger.warn(
-								`[PickOfTheDay] CAS Window: pick generated during auction session for ${pick.instrumentName}`,
-								{
-									event: "PICK_GENERATED_DURING_CAS_WINDOW",
-									instrument: pick.instrumentName,
-									symbol: pick.symbol,
-									category,
-									regulatory_ref: "NSE/BSE Circular Aug 2026",
-								},
-							);
-						}
-
-						// ── Fix A: rawQuantScore — strategy-sourced value takes priority ────────
-						// stock-strategy sets rawQuantScore directly (pre-governance-floor).
-						// For bonds/MFs that don't set it, fall back to the confidenceScore proxy.
-						const km = pick.keyMetrics as any;
-						if (km.rawQuantScore == null) {
-							const rawQ = Math.min(
-								100,
-								Math.max(0, Math.round(((pick.confidenceScore ?? 60) - 60) / 40 * 100)),
-							);
-							km.rawQuantScore = rawQ;
-						}
-						if (km.qualityTier == null) {
-							const rq = km.rawQuantScore as number;
-							km.qualityTier =
-								rq >= 80 ? "Premium"
-								: rq >= 60 ? "Strong"
-								: rq >= 40 ? "Good"
-								: "Weak";
-						}
-					}
-
-					// ── Dedup guard: prevent duplicate same-name picks per category per day ──
-					// Protects against derivative/SGB races where both generate() and
-					// generateFallbackPick() produce the same instrumentName on the same day.
-					const isDuplicate = generated.some(
-						(g) => g.category === pick.category && g.instrumentName === pick.instrumentName,
-					);
-					if (isDuplicate) {
-						logger.info(
-							`[PickOfTheDay] Dedup: skipping duplicate ${pick.category} pick "${pick.instrumentName}"`,
-						);
-						continue;
-					}
-
-					// ── Phase 2: Google Search Grounding Check for breaking adverse news ────
-					if (category === "listed_stocks" || category === "unlisted" || category === "pre_ipo") {
-						try {
-							const { pickNewsGrounding } = await import("./picks/pick-news-grounding");
-							const groundCheck = await pickNewsGrounding.verifyCandidate(
-								pick.instrumentName,
-								pick.symbol || pick.instrumentName,
-								category,
-							);
-							(pick.keyMetrics as any).newsGrounding = groundCheck;
-							if (groundCheck.verdict === "DISQUALIFIED") {
-								logger.warn(
-									`⚠️  [PickOfTheDay] VETOED by Google Search Grounding: ${pick.instrumentName} (${pick.symbol}) — ${groundCheck.summary}`,
-									{ event: "PICK_VETOED_NEWS_GROUNDING", symbol: pick.symbol, reason: groundCheck.summary },
-								);
-								continue;
-							}
-						} catch (groundErr) {
-							logger.warn(`[PickOfTheDay] Grounding check error for ${pick.instrumentName} (non-fatal): ${groundErr}`);
-						}
-					}
-
-					// ── Fix B: Broad-sector diversity gate ───────────────────────────────
-					// For listed_stocks only: cap at 1 pick per broad sector per day to
-					// prevent IT/Financials concentration when multiple sectors score high.
-					// Must execute BEFORE savePick() to avoid persisting ghost/duplicate DB rows.
-					const bsl = (pick.keyMetrics as any)?.broadSectorLabel as string | undefined;
-					if (category === "listed_stocks" && bsl) {
-						const alreadyHasSector = generated.some(
-							(g) =>
-								g.category === "listed_stocks" &&
-								(g.keyMetrics as any)?.broadSectorLabel === bsl,
-						);
-						if (alreadyHasSector) {
-							sectorGateBlocked++;
-							logger.info(
-								`⚠️  [PickOfTheDay] Sector gate: skipping ${pick.instrumentName} ` +
-								`(broad sector "${bsl}" already represented today)`,
-							);
-							continue;
-						}
-					}
-
-					// ── Market Holiday & Cutoff Guard Rail: Intraday Calls Forbidden on Holidays or Past 3:15 PM IST ──
-					const isMarketTradingDay = this.isNSETradingDay(today);
-					const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-					const nowIST = new Date(Date.now() + IST_OFFSET_MS);
-					const currentHourIST = nowIST.getUTCHours();
-					const currentMinIST = nowIST.getUTCMinutes();
-					const isPastIntradayCutoff =
-						currentHourIST > 15 || (currentHourIST === 15 && currentMinIST > 15);
-
+					// 5. Intraday Holiday/Cutoff Guard Rail (sync)
 					if (pick.timeHorizon === "intraday") {
 						if (!isMarketTradingDay || isPastIntradayCutoff) {
 							const reason = !isMarketTradingDay ? "NSE closed (holiday/weekend)" : "past 3:15 PM IST market cutoff";
@@ -996,13 +910,10 @@ export class PickOfTheDayService {
 						}
 					}
 
-					// ── Cross-Asset Concentration Agent ──────────────────────────────────
+					// 6. Cross-Asset Concentration Agent (fast sync, with NIFTY derivative fallback)
 					try {
-						const { evaluateCrossAssetConcentration } = await import("./picks/cross-asset-concentration-agent");
 						let crossAsset = evaluateCrossAssetConcentration(pick, generated);
 						if (!crossAsset.allowed && category === "derivatives" && pick.symbol !== "NIFTY") {
-							// Self-Healing: if a sector-specific derivative (e.g. BANKNIFTY) breached concentration,
-							// fall back to the broad-index benchmark (NIFTY) to avoid dropping the asset class entirely.
 							try {
 								logger.info(
 									`⚠️ [PickOfTheDay] Derivative candidate ${pick.instrumentName} blocked by concentration (${crossAsset.reason}). Retrying with benchmark NIFTY...`,
@@ -1056,10 +967,9 @@ export class PickOfTheDayService {
 						logger.warn(`[PickOfTheDay] Cross-asset concentration check skipped (non-fatal): ${crossErr}`);
 					}
 
-					// ── Bear-Case Critique Agent (Devil's Advocate) ──────────────────────
+					// 7. Bear-Case Critique Agent (fast deterministic — runs before expensive AAGE/Grounding)
 					let blockedByBearCase = false;
 					try {
-						const { runBearCaseCritique } = await import("./picks/bear-case-critique-agent");
 						const critique = await runBearCaseCritique(pick, {
 							useAi: false,
 							minConfidenceFloor: calibratedMinThreshold,
@@ -1100,50 +1010,207 @@ export class PickOfTheDayService {
 						continue;
 					}
 
-					await this.savePick(pick);
+					// ── EXPENSIVE ASYNC GATES (only for picks that survived all fast vetoes) ──
 
-					// ── Phase 3: GCS Automated 1-Page PDF Investment Note ────────────────
-					try {
-						const { pickPdfGenerator } = await import("./picks/pick-pdf-generator");
-						const pdfResult = await pickPdfGenerator.generateAndUploadPickPDF(pick);
-						if (pdfResult?.url) {
-							(pick.keyMetrics as any).pdfUrl = pdfResult.url;
-							// Always persist the raw GCS storage path so the backend proxy
-							// can generate a fresh signed URL regardless of what pdfUrl holds.
-							(pick.keyMetrics as any).pdfStoragePath = pdfResult.storagePath;
-							// Re-persist updated keyMetrics containing the PDF references
-							await this.savePick(pick);
-						}
-					} catch (pdfErr) {
-						logger.warn(`[PickOfTheDay] GCS PDF generation failed for ${pick.instrumentName} (non-fatal): ${pdfErr}`);
+					// 8. UICS Quarantine Gate + News Grounding (parallelized when both apply)
+					const needsNewsGrounding =
+						category === "listed_stocks" || category === "unlisted" || category === "pre_ipo";
+					const [uicsResult, groundResult] = await Promise.all([
+						pick.symbol
+							? unifiedInstrumentConsensusService.isBuyAllowed(pick.symbol).catch(() => ({ allowed: true, reason: undefined }))
+							: Promise.resolve({ allowed: true, reason: undefined }),
+						needsNewsGrounding
+							? pickNewsGrounding
+									.verifyCandidate(pick.instrumentName, pick.symbol || pick.instrumentName, category)
+									.catch((groundErr) => {
+										logger.warn(`[PickOfTheDay] Grounding check error for ${pick.instrumentName} (non-fatal): ${groundErr}`);
+										return null;
+									})
+							: Promise.resolve(null),
+					]);
+
+					if (!uicsResult.allowed) {
+						logger.warn(
+							`[PickOfTheDay] Guardrail 6 UICS Quarantine VETO: ${pick.symbol} blocked (${uicsResult.reason || "quarantined"})`,
+							{ instrument: pick.instrumentName, symbol: pick.symbol, category },
+						);
+						continue;
 					}
 
-					// ── FASP-AI v2.0: Persist to immutable advisory audit trail ──────────
-					FaspAIv2Service.logAdvisoryOutput({
-						advisoryType: "stock_pick",
-						inputContext: {
-							category,
-							instrument: pick.instrumentName,
-							sector: pick.sectorCategory,
-							date: today,
-							scorer_version: SCORER_VERSION,
-							is_black_swan: isBlackSwan,
-						},
+					if (groundResult) {
+						if (pick.keyMetrics && typeof pick.keyMetrics === "object") {
+							(pick.keyMetrics as any).newsGrounding = groundResult;
+						}
+						if (groundResult.verdict === "DISQUALIFIED") {
+							logger.warn(
+								`⚠️  [PickOfTheDay] VETOED by Google Search Grounding: ${pick.instrumentName} (${pick.symbol}) — ${groundResult.summary}`,
+								{ event: "PICK_VETOED_NEWS_GROUNDING", symbol: pick.symbol, reason: groundResult.summary },
+							);
+							continue;
+						}
+					}
+
+					// 9. FASP-AI v2.0 Confidence & AAGE Governance Gate
+					const rawScore = Math.max(pick.confidenceScore ?? 60, 60);
+					const confidence = FaspAIv2Service.computeConfidence({
+						responseLength: (pick.rationale ?? "").length,
+						hasStructuredData: true,
+						factorCount: 4 + (pick.sectorCategory ? 1 : 0) + (pick.timeHorizon ? 1 : 0),
 						userSegment: "retail",
-						recommendation: pick.rationale ?? `${pick.instrumentName} — ${pick.category} pick for ${today}`,
-						outputSnapshot: governanceOutput,
-						meta: FaspAIv2Service.buildMeta(confidence, "stock_pick"),
-					}).catch((err: Error) =>
-						logger.warn(`[FASP-AI v2] Advisory log failed for ${pick.instrumentName}: ${err.message}`),
-					);
+						marketVolatility: isBlackSwan ? "high" : (sharedRegime === "high_vol" ? "high" : "normal"),
+					});
+
+					const governanceOutput = {
+						recommendation: pick.rationale,
+						confidence_score: rawScore / 100,
+						factors_considered: [
+							`category: ${pick.category}`,
+							`riskLevel: ${pick.riskLevel}`,
+							`recoPrice: ${pick.recoPrice}`,
+							`targetPrice: ${pick.targetPrice}`,
+							...(pick.sectorCategory ? [`sector: ${pick.sectorCategory}`] : []),
+							...(pick.timeHorizon ? [`horizon: ${pick.timeHorizon}`] : []),
+							...((pick.keyMetrics as any)?.broadSectorLabel
+								? [`broadSector: ${(pick.keyMetrics as any).broadSectorLabel}`]
+								: []),
+						],
+						model_version: FASP_AI_VERSION,
+						scorer_version: SCORER_VERSION,
+						engine_version: "fasp-engine-v3.0",
+						base_model: "groq/llama-3.3-70b-versatile",
+						sebi_circular_ref: FaspAIv2Service.getSebiRef("stock_pick"),
+						confidence_threshold: confidence.threshold,
+						meets_threshold: confidence.meetsThreshold,
+						human_review_required: confidence.humanReviewRequired,
+						timestamp: new Date().toISOString(),
+					};
+
+					const aageCheck = await aiGovernanceEngine.validateAndResolve({
+						user_id: "SYSTEM_ADVISORY",
+						query: `Generate ${category} pick for ${today}`,
+						ai_output: governanceOutput,
+						user_profile: {
+							risk_profile: (category === "derivatives" || category === "commodities"
+								? "aggressive"
+								: isBlackSwan
+									? "conservative"
+									: "moderate") as any,
+							investment_horizon: category === "derivatives" ? "short" : "medium",
+							kyc_status: "verified",
+							user_segment: "retail",
+						},
+						trace_id: `POTD-${category}-${(pick.keyMetrics as any)?.broadSector ?? "all"}-${today}`,
+					});
+
+					if (aageCheck.decision === "BLOCK") {
+						logger.warn(
+							`⚠️ [PickOfTheDay] Governance Block for ${pick.instrumentName}: ${aageCheck.audit_id}`,
+						);
+						continue;
+					}
+
+					if (
+						aageCheck.decision === "MODIFY" &&
+						aageCheck.final_output &&
+						"recommendation" in aageCheck.final_output &&
+						typeof aageCheck.final_output.recommendation === "string"
+					) {
+						pick.rationale = aageCheck.final_output.recommendation;
+					}
+
+					// 10. FASP-AI v1.0 Regulatory Guardrail & Scrubbing Gate
+					const guardrailAudit = faspAiGuardrailService.auditOutbound(pick.rationale, {
+						userId: "SYSTEM_ADVISORY",
+						riskProfile: pick.riskLevel,
+						investmentHorizon: pick.timeHorizon,
+						factorsConsidered: [
+							`category: ${pick.category}`,
+							`riskLevel: ${pick.riskLevel}`,
+							`recoPrice: ${pick.recoPrice}`,
+							`targetPrice: ${pick.targetPrice}`,
+							`stoplossPrice: ${pick.stoplossPrice}`,
+							...(pick.sectorCategory ? [`sector: ${pick.sectorCategory}`] : []),
+							...(pick.timeHorizon ? [`horizon: ${pick.timeHorizon}`] : []),
+						],
+						confidenceScore: pick.confidenceScore,
+						modelVersion: pick.engineVersion || "FASP-AI-v2.0",
+					});
+					pick.rationale = guardrailAudit.scrubbedText;
+					pick.engineVersion = guardrailAudit.explainability.engine_version;
+					pick.calculationTimestamp = new Date(guardrailAudit.explainability.calculation_timestamp);
+
+					// 11. Attach portfolio_signal, CAS caution, rawQuantScore, macroRegime
+					const finalSignal = (pick.keyMetrics as any)?.signal ?? pickSignal;
+					const portfolioSignal = {
+						action: finalSignal === "strong_buy" ? "accumulate" : "initiate",
+						allocation_bias: finalSignal === "strong_buy" ? "overweight" : "neutral",
+						conviction: finalSignal === "strong_buy" ? "high" : "medium",
+						portfolio_category: finalSignal === "strong_buy" ? "core" : "tactical",
+						upside_pct: Math.round(upsidePct * 10) / 10,
+						min_upside_threshold: minUpside,
+						fintekpro_rating: finalSignal === "strong_buy" ? 5 : 4,
+						suitable_for:
+							finalSignal === "strong_buy"
+								? ["equity_growth", "hni_aggressive", "retail_high_risk"]
+								: ["equity_growth", "retail_moderate"],
+					};
+
+					if (pick.keyMetrics && typeof pick.keyMetrics === "object") {
+						const km = pick.keyMetrics as any;
+						km.engine_version = pick.engineVersion;
+						km.calculation_timestamp = guardrailAudit.explainability.calculation_timestamp;
+						km.fasp_ai_audit = {
+							approved: guardrailAudit.approved,
+							violations: guardrailAudit.deterministicViolations,
+							explainability: guardrailAudit.explainability,
+						};
+						km.portfolio_signal = portfolioSignal;
+
+						if (category === "listed_stocks" && isClosingAuctionWindow()) {
+							km.casWindowCaution = CAS_WINDOW_DISCLAIMER;
+							logger.warn(
+								`[PickOfTheDay] CAS Window: pick generated during auction session for ${pick.instrumentName}`,
+								{
+									event: "PICK_GENERATED_DURING_CAS_WINDOW",
+									instrument: pick.instrumentName,
+									symbol: pick.symbol,
+									category,
+									regulatory_ref: "NSE/BSE Circular Aug 2026",
+								},
+							);
+						}
+
+						if (km.rawQuantScore == null) {
+							km.rawQuantScore = Math.min(
+								100,
+								Math.max(0, Math.round(((pick.confidenceScore ?? 60) - 60) / 40 * 100)),
+							);
+						}
+						if (km.qualityTier == null) {
+							const rq = km.rawQuantScore as number;
+							km.qualityTier =
+								rq >= 80 ? "Premium"
+								: rq >= 60 ? "Strong"
+								: rq >= 40 ? "Good"
+								: "Weak";
+						}
+						if (macroRegimeData) {
+							km.macroRegime = {
+								regime: macroRegimeData.regime,
+								confidenceScore: macroRegimeData.confidenceScore,
+								rationale: macroRegimeData.rationale,
+							};
+						}
+					}
 
 					generated.push(pick);
+					pendingGovernanceAuditLogs.push({ pick, category, governanceOutput, confidence });
 					const sectorTag = bsl ? ` [${bsl}]` : "";
 					logger.info(
-						`✅ [PickOfTheDay] Generated ${category}${sectorTag} pick: ${pick.instrumentName}`,
+						`✅ [PickOfTheDay] Accepted ${category}${sectorTag} pick: ${pick.instrumentName}`,
 					);
 				}
-				// PM-1 FIX: log per-strategy latency AFTER the inner picks loop
+
 				const picksThisCategory = picks.length;
 				logger.info(`[PickOfTheDay] Strategy complete`, {
 					event:         "PICK_STRATEGY_COMPLETED",
@@ -1159,7 +1226,7 @@ export class PickOfTheDayService {
 					sector: picks[0]?.sectorCategory,
 				};
 			} catch (error) {
-				categoryErrors++; // BUG-2 FIX
+				categoryErrors++;
 				categoryResults[category] = { status: "error" };
 				logger.error(
 					`❌ [PickOfTheDay] Failed to generate ${category} pick:`,
@@ -1169,6 +1236,7 @@ export class PickOfTheDayService {
 		}
 
 		// ── Tier-0 Upgrade: Cross-Asset Covariance & Portfolio Risk Decomposition ──
+		// Computed BEFORE persisting so each pick is saved ONCE (instead of 3× DB writes).
 		if (generated.length > 1) {
 			try {
 				const { crossAssetCovarianceEngine } = await import("./picks/cross-asset-covariance-engine");
@@ -1176,10 +1244,10 @@ export class PickOfTheDayService {
 				logger.info(
 					`📊 [PickOfTheDay] Tier-0 Basket Covariance Analysis complete: DR=${covarianceReport.diversificationRatio}x (${covarianceReport.diversificationTier}), 1-Day 95% VaR=${covarianceReport.parametricVaR95_1DayPct}%, CVaR=${covarianceReport.conditionalVaR95_1DayPct}%`,
 				);
+				const contribByName = new Map(
+					covarianceReport.assetContributions.map((c) => [c.instrumentName, c]),
+				);
 				for (const pick of generated) {
-					const contrib = covarianceReport.assetContributions.find(
-						(c) => c.instrumentName === pick.instrumentName,
-					);
 					if (pick.keyMetrics && typeof pick.keyMetrics === "object") {
 						(pick.keyMetrics as any).covarianceRisk = {
 							diversificationRatio: covarianceReport.diversificationRatio,
@@ -1187,22 +1255,59 @@ export class PickOfTheDayService {
 							portfolioAnnualVolatilityPct: covarianceReport.portfolioAnnualVolatilityPct,
 							parametricVaR95_1DayPct: covarianceReport.parametricVaR95_1DayPct,
 							conditionalVaR95_1DayPct: covarianceReport.conditionalVaR95_1DayPct,
-							assetRiskContribution: contrib,
+							assetRiskContribution: contribByName.get(pick.instrumentName),
 						};
-						if (macroRegimeData) {
-							(pick.keyMetrics as any).macroRegime = {
-								regime: macroRegimeData.regime,
-								confidenceScore: macroRegimeData.confidenceScore,
-								rationale: macroRegimeData.rationale,
-							};
-						}
-						await this.savePick(pick);
 					}
 				}
 			} catch (covErr) {
 				logger.warn(`[PickOfTheDay] Basket covariance analysis failed (non-fatal): ${covErr}`);
 			}
 		}
+
+		// Persist all accepted picks once (bounded concurrency 4)
+		await runWithConcurrency(generated, 4, async (pick) => {
+			await this.savePick(pick);
+		});
+
+		// Fire FASP-AI v2.0 immutable advisory audit logs asynchronously
+		for (const item of pendingGovernanceAuditLogs) {
+			FaspAIv2Service.logAdvisoryOutput({
+				advisoryType: "stock_pick",
+				inputContext: {
+					category: item.category,
+					instrument: item.pick.instrumentName,
+					sector: item.pick.sectorCategory,
+					date: today,
+					scorer_version: SCORER_VERSION,
+					is_black_swan: isBlackSwan,
+				},
+				userSegment: "retail",
+				recommendation: item.pick.rationale ?? `${item.pick.instrumentName} — ${item.pick.category} pick for ${today}`,
+				outputSnapshot: item.governanceOutput,
+				meta: FaspAIv2Service.buildMeta(item.confidence, "stock_pick"),
+			}).catch((err: Error) =>
+				logger.warn(`[FASP-AI v2] Advisory log failed for ${item.pick.instrumentName}: ${err.message}`),
+			);
+		}
+
+		// ── Phase 3: GCS Automated 1-Page PDF Investment Notes (parallelized, targeted keyMetrics update) ──
+		await runWithConcurrency(generated, 4, async (pick) => {
+			try {
+				const pdfResult = await pickPdfGenerator.generateAndUploadPickPDF(pick);
+				if (pdfResult?.url && pick.id != null) {
+					const km = (pick.keyMetrics && typeof pick.keyMetrics === "object" ? pick.keyMetrics : {}) as Record<string, any>;
+					km.pdfUrl = pdfResult.url;
+					km.pdfStoragePath = pdfResult.storagePath;
+					pick.keyMetrics = km;
+					await db
+						.update(dailyPicks)
+						.set({ keyMetrics: km, updatedAt: new Date() })
+						.where(eq(dailyPicks.id, pick.id));
+				}
+			} catch (pdfErr) {
+				logger.warn(`[PickOfTheDay] GCS PDF generation failed for ${pick.instrumentName} (non-fatal): ${pdfErr}`);
+			}
+		});
 
 		const picksCount = generated.length;
 		// BUG-1 FIX: use genStart captured at the top of this method.
@@ -1401,7 +1506,31 @@ export class PickOfTheDayService {
 		let updated = 0;
 		let errors = 0;
 		const details: string[] = [];
+		let anyStatusChanged = false;
 
+		// Distributed lock + in-process guard: prevents overlapping 60s heartbeats and
+		// multi-replica Cloud Run stampedes during market hours.
+		if (this._isRefreshing) {
+			return { updated: 0, errors: 0, details: ["skipped: refresh already in progress"] };
+		}
+		let redisLockAcquired = false;
+		try {
+			const redis = await this.getRedis();
+			if (redis) {
+				const acquired = await redis.set(REFRESH_LOCK_KEY, "1", {
+					NX: true,
+					EX: REFRESH_LOCK_TTL_SECONDS,
+				});
+				if (!acquired) {
+					return { updated: 0, errors: 0, details: ["skipped: another instance holds refresh lock"] };
+				}
+				redisLockAcquired = true;
+			}
+		} catch {
+			/* non-fatal — fall back to in-process _isRefreshing guard */
+		}
+
+		this._isRefreshing = true;
 		try {
 			// BUG-6 FIX: cycle live picks by oldest-updated so all active picks are regularly refreshed
 			const livePicks = await db
@@ -1414,18 +1543,23 @@ export class PickOfTheDayService {
 				`[PickOfTheDay] Syncing prices for ${livePicks.length} live picks...`,
 			);
 
-			for (const pick of livePicks) {
+			// Hoist dynamic imports once outside the per-pick worker loop
+			const [{ evaluateExitStrategy }, { alphaDecaySurveillanceEngine }] = await Promise.all([
+				import("./picks/exit-strategy-engine"),
+				import("./picks/alpha-decay-surveillance-engine"),
+			]);
+
+			const nowMs = Date.now();
+			const processOneLivePick = async (pick: typeof dailyPicks.$inferSelect): Promise<void> => {
 				try {
 					const category = pick.category as PickCategory;
 					const strategy = this.getStrategy(category);
 
 					const recoDate = new Date(pick.recoDate);
 					const daysHeld = Math.floor(
-						(Date.now() - recoDate.getTime()) / (1000 * 60 * 60 * 24),
+						(nowMs - recoDate.getTime()) / (1000 * 60 * 60 * 24),
 					);
 
-					// ── Fix 1: Expiry check runs unconditionally with market-hours awareness ──
-					// Intraday & F&O derivative calls expire at 15:30 IST on expiry date; positional calls at 23:59:59 IST.
 					const isExpired = isPickExpired(pick.expiryDate, pick.timeHorizon, pick.category);
 
 					let livePrice: number | null = null;
@@ -1450,20 +1584,15 @@ export class PickOfTheDayService {
 						);
 					}
 
-					// Non-live yield categories (FDs, unlisted, bonds) accrue yield monotonically
-					// and must not be subjected to equity-style stoploss triggers.
-					// Note: SGB has live gold/exchange pricing when available; falls back to yield accrual only if no live price exists.
 					const isNonLiveYieldCategory =
 						(PickOfTheDayService.NO_LIVE_PRICE_CATEGORIES.has(category) && category !== "derivatives" && category !== "sgb") ||
 						(category === "sgb" && livePrice == null);
 
 					if (livePrice != null && !isNonLiveYieldCategory) {
-						// ── Exchange-traded instrument: use actual live price ──────────────
 						const recoPrice = Number.parseFloat(pick.recoPrice);
 						const targetPrice = Number.parseFloat(pick.targetPrice);
 						let stoplossPrice = Number.parseFloat(pick.stoplossPrice);
 
-						// Price sanity guardrail: ignore corrupted non-finite numbers
 						if (
 							!Number.isFinite(recoPrice) ||
 							recoPrice <= 0 ||
@@ -1475,7 +1604,7 @@ export class PickOfTheDayService {
 							logger.warn(
 								`[PickOfTheDay] Invalid price parameters for pick ${pick.id} (${pick.instrumentName}), skipping refresh`,
 							);
-							continue;
+							return;
 						}
 
 						const isCreditStrategy = (pick.keyMetrics as any)?.isCreditStrategy === true ||
@@ -1485,7 +1614,6 @@ export class PickOfTheDayService {
 							? ((recoPrice - livePrice) / recoPrice) * 100
 							: ((livePrice - recoPrice) / recoPrice) * 100;
 
-						// ── Dynamic Multi-Tier Profit-Locking Trailing Stop ─────────────────
 						let stoplossAdjusted = false;
 						if (isCreditStrategy) {
 							const targetDrop = recoPrice - targetPrice;
@@ -1493,18 +1621,15 @@ export class PickOfTheDayService {
 							const halfTargetDecay = targetDrop > 0 && decayAchieved >= (targetDrop * 0.5);
 							const threeQuarterTargetDecay = targetDrop > 0 && decayAchieved >= (targetDrop * 0.75);
 
-							// Tier 1: At 4% gain OR >= 50% of target decay achieved, move SL to breakeven + 0.5%
 							if ((returnPct >= 4.0 || halfTargetDecay) && stoplossPrice > recoPrice * 1.005) {
 								stoplossPrice = Math.round(recoPrice * 1.005 * 100) / 100;
 								stoplossAdjusted = true;
 							}
-							// Tier 2: At >= 8% gain OR >= 75% target decay, trail SL to protect 50% of profit
 							const halfProfitSL = recoPrice * (1 - (returnPct * 0.5) / 100);
 							if ((returnPct >= 8.0 || threeQuarterTargetDecay) && stoplossPrice > halfProfitSL) {
 								stoplossPrice = Math.round(halfProfitSL * 100) / 100;
 								stoplossAdjusted = true;
 							}
-							// Safety Invariant: Trailing stop for credit strategy must remain above target
 							if (stoplossPrice <= targetPrice * 1.01) {
 								stoplossPrice = Math.round(targetPrice * 1.01 * 100) / 100;
 							}
@@ -1514,57 +1639,41 @@ export class PickOfTheDayService {
 							const halfTargetGain = targetUpside > 0 && gainAchieved >= (targetUpside * 0.5);
 							const threeQuarterTargetGain = targetUpside > 0 && gainAchieved >= (targetUpside * 0.75);
 
-							// Tier 1: At 4% gain OR >= 50% of target upside achieved, move SL to breakeven (recoPrice - 0.5% buffer)
 							if ((returnPct >= 4.0 || halfTargetGain) && stoplossPrice < recoPrice * 0.995) {
 								stoplossPrice = Math.round(recoPrice * 0.995 * 100) / 100;
 								stoplossAdjusted = true;
 							}
-							// Tier 2: At >= 8% gain OR >= 75% of target upside, trail SL to protect 50% of peak gains
 							const halfGainSL = recoPrice * (1 + (returnPct * 0.5) / 100);
 							if ((returnPct >= 8.0 || threeQuarterTargetGain) && stoplossPrice < halfGainSL) {
 								stoplossPrice = Math.round(halfGainSL * 100) / 100;
 								stoplossAdjusted = true;
 							}
-							// Safety Invariant: Trailing stop for long positions must never cross target
 							if (stoplossPrice >= targetPrice * 0.99) {
 								stoplossPrice = Math.round(targetPrice * 0.99 * 100) / 100;
 							}
 						}
 
 						let newStatus: PickStatus = isExpired ? "expired" : "live";
-
 						let hitTarget = false;
 						let hitStoploss = false;
-
-						// Guardrail: on Day 0 for positional swings, whole-session dayHigh/dayLow reflects
-						// morning ticks before the recommendation was generated.
-						// FOR INTRADAY PICKS: dayHigh/dayLow from live quote represents the active trading session
-						// and MUST be evaluated for target and stoploss hits.
 						const isIntraday = pick.timeHorizon === "intraday";
 						const useIntradayExtremes = daysHeld > 0 || isIntraday;
 
 						if (isCreditStrategy) {
-							// Option selling: target is hit when price drops to or below targetPrice (or dayLow <= targetPrice)
 							hitTarget = (useIntradayExtremes && dayLow != null && dayLow <= targetPrice) || livePrice <= targetPrice;
-							// Stoploss is hit when price rises to or above stoplossPrice (or dayHigh >= stoplossPrice)
 							hitStoploss = (useIntradayExtremes && dayHigh != null && dayHigh >= stoplossPrice) || livePrice >= stoplossPrice;
 						} else {
-							// Long position: target is hit when price rises to or above targetPrice
 							hitTarget = (useIntradayExtremes && dayHigh != null && dayHigh >= targetPrice) || livePrice >= targetPrice;
-							// Stoploss is hit when price drops to or below stoplossPrice (intraday low supported on held days)
 							hitStoploss = (useIntradayExtremes && dayLow != null && dayLow <= stoplossPrice) || livePrice <= stoplossPrice;
 						}
 
 						if (hitStoploss && hitTarget) {
-							// High-volatility session: evaluate conservatively (downside triggered first)
 							newStatus = "stoploss_hit";
 						} else if (hitTarget) {
 							newStatus = "target_hit";
 						} else if (hitStoploss) {
 							newStatus = "stoploss_hit";
 						} else if (isExpired) {
-							// On expiry: if position closed with meaningful profit, record as target_hit win
-							// Intraday: >= 1.0% (positive return), Mutual funds: >= 3%, Equities/Derivatives: >= 5%
 							const minWinPct = isIntraday ? 1.0 : category === "mutual_funds" ? 3.0 : 5.0;
 							if (returnPct >= minWinPct) {
 								newStatus = "target_hit";
@@ -1575,9 +1684,6 @@ export class PickOfTheDayService {
 							}
 						}
 
-						// ── Intraday Execution Exit Price Guardrail ─────────────────────
-						// When target or stoploss is triggered, record the true execution exit price
-						// rather than an end-of-day retraced live price.
 						let exitPrice = livePrice;
 						let exitReturnPct = returnPct;
 
@@ -1597,11 +1703,9 @@ export class PickOfTheDayService {
 								: ((exitPrice - recoPrice) / recoPrice) * 100;
 						}
 
-						// ── Algorithmic Trailing Exit & Profit Protection Evaluation ─────────
 						let exitAnalysis = null;
 						if (category === "listed_stocks" || category === "etfs" || category === "global_stocks") {
 							try {
-								const { evaluateExitStrategy } = await import("./picks/exit-strategy-engine");
 								exitAnalysis = evaluateExitStrategy({
 									symbol: pick.symbol || pick.instrumentName,
 									entryDate: pick.recoDate,
@@ -1618,10 +1722,8 @@ export class PickOfTheDayService {
 							} catch { /* non-fatal */ }
 						}
 
-						// ── Tier-0 Upgrade: Real-Time Alpha Decay & Trailing Thesis Surveillance ──
 						let alphaDecayResult = null;
 						try {
-							const { alphaDecaySurveillanceEngine } = await import("./picks/alpha-decay-surveillance-engine");
 							alphaDecayResult = alphaDecaySurveillanceEngine.evaluate(pick, livePrice, { daysHeldOverride: daysHeld });
 							if (
 								alphaDecayResult.recommendedAction === "TIGHTEN_STOPLOSS" &&
@@ -1637,6 +1739,18 @@ export class PickOfTheDayService {
 								}
 							}
 						} catch { /* non-fatal */ }
+
+						// Skip DB write if price, status, stoploss, and daysHeld are unchanged
+						const prevPrice = Number.parseFloat(pick.currentPrice ?? "0");
+						const priceUnchanged = Number.isFinite(prevPrice) && Math.abs(prevPrice - exitPrice) < 0.005;
+						if (
+							priceUnchanged &&
+							newStatus === pick.status &&
+							!stoplossAdjusted &&
+							daysHeld === (pick.daysHeld ?? -1)
+						) {
+							return;
+						}
 
 						const updatedKeyMetrics = {
 							...((pick.keyMetrics as any) || {}),
@@ -1668,28 +1782,17 @@ export class PickOfTheDayService {
 						}
 
 						if (newStatus !== "live" && newStatus !== pick.status) {
+							anyStatusChanged = true;
 							await this.notifyWatchlistSubscribers(
 								pick,
 								newStatus,
 								exitPrice,
 								exitReturnPct,
 							);
-							// BUG-4 FIX: Fire pick-outcome-analyzer after every status change.
-							// Previously pickOutcomeAnalyzer was imported but NEVER called anywhere in
-							// the pipeline — the efficacy feedback loop was entirely dead code.
-							// Now: trigger a non-blocking weekly analysis after each status transition.
-							// analyzeRecentOutcomes() is idempotent and rate-limited internally.
-							pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
-								logger.warn(`[PickOfTheDay] Outcome analysis non-fatal error: ${e.message}`)
-							);
 						}
 					} else {
-						// ── Non-live price categories (bonds/SGB/unlisted/FD/REIT/derivatives) ─────────────
-						// Compute yield-based return so the user sees meaningful progress,
-						// and correctly settle picks past their expiry date based on accrued tenure yield.
 						const recoPrice = Number.parseFloat(pick.recoPrice);
 						const targetPrice = Number.parseFloat(pick.targetPrice);
-						// Estimated accrued yield (tenure-based linear daily accrual)
 						const estimatedReturn = this.estimateYieldReturn(recoPrice, targetPrice, daysHeld, pick);
 
 						let newStatus: PickStatus = pick.status;
@@ -1700,7 +1803,6 @@ export class PickOfTheDayService {
 								? ((recoPrice - targetPrice) / recoPrice) * 100
 								: (recoPrice > 0 ? ((targetPrice - recoPrice) / recoPrice) * 100 : 0);
 
-							// Fixed income/gold/credit: if accrued at least 85% of tenure target, or delivered >= 3.5% annualized yield
 							const minWinReturn = (category === "bonds" || category === "fixed_deposits" || category === "sgb") ? 3.5 : 5.0;
 							const reachedTargetYield = (expectedTargetReturn > 0 && estimatedReturn >= expectedTargetReturn * 0.85) ||
 								estimatedReturn >= minWinReturn;
@@ -1710,9 +1812,11 @@ export class PickOfTheDayService {
 							newStatus = "live";
 						}
 
+						// Only write yield-accrual rows on status transition OR once per day when daysHeld advances
+						// (avoids rewriting static bond/FD rows every 60 seconds and thrashing Redis cache).
 						const needsUpdate =
-							newStatus !== pick.status || // status transition (expiry / target reached)
-							PickOfTheDayService.NO_LIVE_PRICE_CATEGORIES.has(category); // yield accrual
+							newStatus !== pick.status ||
+							(PickOfTheDayService.NO_LIVE_PRICE_CATEGORIES.has(category) && daysHeld !== (pick.daysHeld ?? -1));
 
 						if (needsUpdate) {
 							const accruedPrice = (recoPrice * (1 + estimatedReturn / 100)).toFixed(2);
@@ -1740,14 +1844,12 @@ export class PickOfTheDayService {
 									{ event: "PICK_EXPIRED_NO_PRICE", user_id: "SYSTEM", latency_ms: 0, status: "success" },
 								);
 								if (newStatus !== "live") {
+									anyStatusChanged = true;
 									void this.notifyWatchlistSubscribers(
 										pick,
 										newStatus,
 										Number.parseFloat(accruedPrice),
 										estimatedReturn,
-									);
-									void pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
-										logger.warn(`[PickOfTheDay] Outcome analysis non-fatal error: ${e.message}`)
 									);
 								}
 							}
@@ -1760,23 +1862,39 @@ export class PickOfTheDayService {
 					);
 					errors++;
 				}
+			};
+
+			await runWithConcurrency(livePicks, 10, processOneLivePick);
+
+			if (anyStatusChanged) {
+				pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
+					logger.warn(`[PickOfTheDay] Outcome analysis non-fatal error: ${e.message}`),
+				);
 			}
+
 			return { updated, errors, details };
 		} catch (error) {
 			logger.error("[PickOfTheDay] Error in refreshLivePicks:", error instanceof Error ? error : new Error(String(error)));
 			return { updated, errors, details };
 		} finally {
-			// BUG-3 FIX: Invalidate the picks:live Redis cache after any status updates.
-			// Previously, picks marked as stoploss_hit/target_hit/expired were still served
-			// as 'live' from the Redis cache for up to 4 hours — a regulatory compliance risk.
-			// Now: always invalidate if anything changed, forcing the next getLivePicks() to re-read DB.
+			this._isRefreshing = false;
+			if (redisLockAcquired) {
+				try {
+					const redis = await this.getRedis();
+					if (redis) await redis.del(REFRESH_LOCK_KEY);
+				} catch { /* non-fatal — TTL expires lock */ }
+			}
 			if (updated > 0) {
 				try {
 					const redis = await this.getRedis();
 					if (redis) {
-						await redis.del("picks:live");
-						await redis.del(LIVE_PICKS_CACHE_KEY);
-						logger.info("[PickOfTheDay] Invalidated picks:live Redis cache after status updates", {
+						await Promise.all([
+							redis.del("picks:live"),
+							redis.del(LIVE_PICKS_CACHE_KEY),
+							redis.del(`picks:daily:${todayIST()}`),
+							redis.del(STATS_CACHE_KEY),
+						]);
+						logger.info("[PickOfTheDay] Invalidated picks Redis caches after price/status updates", {
 							event: "PICKS_LIVE_CACHE_INVALIDATED", updated, latency_ms: 0, status: "success",
 						});
 					}
@@ -1809,7 +1927,7 @@ export class PickOfTheDayService {
 		const details: string[] = [];
 		let squaredOff = 0;
 
-		for (const pick of liveIntradayPicks) {
+		await runWithConcurrency(liveIntradayPicks, 8, async (pick) => {
 			try {
 				const strategy = this.getStrategy(pick.category as PickCategory);
 				let livePrice: number | null = null;
@@ -1901,7 +2019,7 @@ export class PickOfTheDayService {
 			} catch (err: any) {
 				logger.error(`[AutoSquareOff] Failed for pick ${pick.id}:`, err?.message || err);
 			}
-		}
+		});
 
 		if (squaredOff > 0) {
 			void pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
@@ -1910,9 +2028,12 @@ export class PickOfTheDayService {
 			try {
 				const redis = await this.getRedis();
 				if (redis) {
-					await redis.del("picks:live");
-					await redis.del(LIVE_PICKS_CACHE_KEY);
-					await redis.del(`picks:daily:${today}`);
+					await Promise.all([
+						redis.del("picks:live"),
+						redis.del(LIVE_PICKS_CACHE_KEY),
+						redis.del(`picks:daily:${today}`),
+						redis.del(STATS_CACHE_KEY),
+					]);
 				}
 			} catch { /* non-fatal */ }
 		}
@@ -2092,10 +2213,13 @@ export class PickOfTheDayService {
 		try {
 			const redis = await this.getRedis();
 			if (redis) {
-				await redis.del("picks:live");
-				await redis.del(LIVE_PICKS_CACHE_KEY);
 				const today = dateOverride ?? todayIST();
-				await redis.del(`picks:daily:${today}`);
+				await Promise.all([
+					redis.del("picks:live"),
+					redis.del(LIVE_PICKS_CACHE_KEY),
+					redis.del(`picks:daily:${today}`),
+					redis.del(STATS_CACHE_KEY),
+				]);
 				logger.info("[PickOfTheDay] Explicitly invalidated picks cache", {
 					event: "PICKS_CACHE_INVALIDATED",
 					status: "success",
@@ -2155,86 +2279,103 @@ export class PickOfTheDayService {
 		avgReturn: number;
 		byCategory: Record<string, { total: number; hits: number; hitRate: number; avgReturn: number }>;
 	}> {
-		// Single aggregation query: totals + per-status counts (no varchar casting in SQL)
-		const aggRes = await db.execute(sql`
-			SELECT
-				COUNT(*)::int                                                          AS total_picks,
-				COUNT(*) FILTER (WHERE status = 'live')::int                           AS live_picks,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int                     AS target_hits,
-				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int                   AS stoploss_hits,
-				COUNT(*) FILTER (WHERE status = 'expired')::int                        AS expired_count,
-				COUNT(*) FILTER (WHERE status <> 'live')::int                          AS total_closed
-			FROM daily_picks
-		`) as any;
+		// Check Redis cache first (5-min TTL, invalidated on status/price updates)
+		try {
+			const redis = await this.getRedis();
+			if (redis) {
+				const cached = await redis.get(STATS_CACHE_KEY);
+				if (cached) {
+					return JSON.parse(cached);
+				}
+			}
+		} catch { /* cache miss is fine */ }
 
-		const r = ((aggRes?.rows ?? aggRes) as any[])[0] ?? {};
-		const totalPicks   = Number(r.total_picks   ?? 0);
-		const livePicks    = Number(r.live_picks     ?? 0);
-		const targetHits   = Number(r.target_hits    ?? 0);
-		const stoplossHits = Number(r.stoploss_hits  ?? 0);
-		const expiredCount = Number(r.expired_count  ?? 0);
-		const totalClosed  = Number(r.total_closed   ?? 0);
-
-		if (totalPicks === 0) {
-			return { totalPicks: 0, livePicks: 0, targetHits: 0, stoplossHits: 0,
-				expired: 0, hitRate: 0, avgReturn: 0, byCategory: {} };
-		}
-
-		// Per-category counts query (clean int aggregations)
-		const catRows = await db.execute(sql`
+		// Single SQL aggregation query: computes overall + per-category counts and in-DB numeric return sums
+		// without transferring historical rows into Node memory.
+		const catRowsRes = await db.execute(sql`
 			SELECT
 				category,
-				COUNT(*) FILTER (WHERE status <> 'live')::int                          AS total,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int                     AS hits
+				COUNT(*)::int                                                                        AS cat_total_all,
+				COUNT(*) FILTER (WHERE status = 'live')::int                                         AS cat_live,
+				COUNT(*) FILTER (WHERE status = 'target_hit')::int                                   AS cat_hits,
+				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int                                 AS cat_sl,
+				COUNT(*) FILTER (WHERE status = 'expired')::int                                      AS cat_expired,
+				COUNT(*) FILTER (WHERE status <> 'live')::int                                        AS cat_closed,
+				SUM(
+					CASE
+						WHEN status <> 'live'
+						 AND NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+						THEN NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '')::numeric
+						ELSE NULL
+					END
+				)::float8                                                                            AS cat_return_sum,
+				COUNT(*) FILTER (
+					WHERE status <> 'live'
+					  AND NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+				)::int                                                                               AS cat_return_cnt
 			FROM daily_picks
 			GROUP BY category
 		`) as any;
 
-		// Fetch closed returns safely to parse in JS
-		const returnRows = await db.execute(sql`
-			SELECT category, return_pct
-			FROM daily_picks
-			WHERE status <> 'live'
-			  AND return_pct IS NOT NULL
-		`) as any;
-
+		const rows = (catRowsRes?.rows ?? catRowsRes) as any[];
+		let totalPicks = 0;
+		let livePicks = 0;
+		let targetHits = 0;
+		let stoplossHits = 0;
+		let expiredCount = 0;
+		let totalClosed = 0;
 		let totalReturnSum = 0;
 		let totalReturnCount = 0;
-		const catReturnMap: Record<string, { sum: number; count: number }> = {};
-
-		for (const row of ((returnRows.rows ?? returnRows) as any[])) {
-			const cleaned = String(row.return_pct ?? "").replace(/[% ,+]/g, "").trim();
-			const val = Number.parseFloat(cleaned);
-			if (Number.isFinite(val)) {
-				totalReturnSum += val;
-				totalReturnCount += 1;
-				if (!catReturnMap[row.category]) {
-					catReturnMap[row.category] = { sum: 0, count: 0 };
-				}
-				catReturnMap[row.category].sum += val;
-				catReturnMap[row.category].count += 1;
-			}
-		}
-
-		const avgReturn = totalReturnCount > 0 ? Number((totalReturnSum / totalReturnCount).toFixed(2)) : 0;
-		const hitRate   = totalClosed > 0 ? Number(((targetHits / totalClosed) * 100).toFixed(2)) : 0;
-
 		const byCategory: Record<string, { total: number; hits: number; hitRate: number; avgReturn: number }> = {};
-		for (const row of ((catRows.rows ?? catRows) as any[])) {
-			const total = Number(row.total ?? 0);
-			const hits  = Number(row.hits  ?? 0);
-			const catStats = catReturnMap[row.category];
-			const catAvg = catStats && catStats.count > 0 ? Number((catStats.sum / catStats.count).toFixed(2)) : 0;
+
+		for (const row of rows) {
+			const catAll = Number(row.cat_total_all ?? 0);
+			const catLive = Number(row.cat_live ?? 0);
+			const catHits = Number(row.cat_hits ?? 0);
+			const catSl = Number(row.cat_sl ?? 0);
+			const catExp = Number(row.cat_expired ?? 0);
+			const catClosed = Number(row.cat_closed ?? 0);
+			const catRetSum = Number(row.cat_return_sum ?? 0);
+			const catRetCnt = Number(row.cat_return_cnt ?? 0);
+
+			totalPicks += catAll;
+			livePicks += catLive;
+			targetHits += catHits;
+			stoplossHits += catSl;
+			expiredCount += catExp;
+			totalClosed += catClosed;
+			if (Number.isFinite(catRetSum) && catRetCnt > 0) {
+				totalReturnSum += catRetSum;
+				totalReturnCount += catRetCnt;
+			}
+
 			byCategory[row.category] = {
-				total,
-				hits,
-				hitRate:   total > 0 ? Number(((hits / total) * 100).toFixed(2)) : 0,
-				avgReturn: catAvg,
+				total: catClosed,
+				hits: catHits,
+				hitRate: catClosed > 0 ? Number(((catHits / catClosed) * 100).toFixed(2)) : 0,
+				avgReturn: catRetCnt > 0 && Number.isFinite(catRetSum) ? Number((catRetSum / catRetCnt).toFixed(2)) : 0,
 			};
 		}
 
-		return { totalPicks, livePicks, targetHits, stoplossHits,
-			expired: expiredCount, hitRate, avgReturn, byCategory };
+		const stats = {
+			totalPicks,
+			livePicks,
+			targetHits,
+			stoplossHits,
+			expired: expiredCount,
+			hitRate: totalClosed > 0 ? Number(((targetHits / totalClosed) * 100).toFixed(2)) : 0,
+			avgReturn: totalReturnCount > 0 ? Number((totalReturnSum / totalReturnCount).toFixed(2)) : 0,
+			byCategory,
+		};
+
+		try {
+			const redis = await this.getRedis();
+			if (redis) {
+				await redis.setEx(STATS_CACHE_KEY, STATS_CACHE_TTL_SECONDS, JSON.stringify(stats));
+			}
+		} catch { /* non-fatal */ }
+
+		return stats;
 	}
 
 	async updatePickStatuses(): Promise<PickUpdateResult> {
@@ -2256,13 +2397,24 @@ export class PickOfTheDayService {
 		return result;
 	}
 
-	async getRecentlyPickedIds(category: PickCategory): Promise<Set<string>> {
+	/**
+	 * Batch-fetches recently picked IDs (last 30 days or currently live) across all requested
+	 * categories in a single DB round-trip.
+	 */
+	async getAllRecentlyPickedIds(categories: PickCategory[]): Promise<Map<PickCategory, Set<string>>> {
+		const map = new Map<PickCategory, Set<string>>();
+		for (const cat of categories) {
+			map.set(cat, new Set<string>());
+		}
+		if (categories.length === 0) return map;
+
 		const cutoff = new Date();
-		cutoff.setDate(cutoff.getDate() - 30); // 30 days lookback to prevent monthly repetition
+		cutoff.setDate(cutoff.getDate() - 30);
 		const cutoffDate = cutoff.toISOString().split("T")[0];
 
-		const recent = await db
+		const rows = await db
 			.select({
+				category: dailyPicks.category,
 				instrumentId: dailyPicks.instrumentId,
 				symbol: dailyPicks.symbol,
 				instrumentName: dailyPicks.instrumentName,
@@ -2271,7 +2423,7 @@ export class PickOfTheDayService {
 			.from(dailyPicks)
 			.where(
 				and(
-					eq(dailyPicks.category, category),
+					inArray(dailyPicks.category, categories),
 					or(
 						gte(dailyPicks.recoDate, cutoffDate),
 						eq(dailyPicks.status, "live"),
@@ -2279,51 +2431,25 @@ export class PickOfTheDayService {
 				),
 			);
 
-		const ids = new Set<string>();
-		const addId = (val?: string | null) => {
-			if (!val) return;
-			const trimmed = val.trim();
-			if (!trimmed) return;
-			ids.add(trimmed);
-			ids.add(trimmed.toLowerCase());
-			ids.add(trimmed.toUpperCase());
-		};
-
-		recent.forEach((r) => {
-			addId(r.instrumentId);
-			addId(r.symbol);
-			addId(r.instrumentName);
-			addId(r.isin);
-		});
-
-		// ── Fix J: Cross-sector same-day symbol dedup ─────────────────────────
-		// For listed_stocks: also exclude any symbol/name already picked TODAY in ANY
-		// other broad sector (prevents RELIANCE appearing in both Energy + Conglomerate).
-		if (category === "listed_stocks") {
-			const today = todayIST();
-			const todayAllStock = await db
-				.select({
-					instrumentId: dailyPicks.instrumentId,
-					symbol: dailyPicks.symbol,
-					instrumentName: dailyPicks.instrumentName,
-					isin: dailyPicks.isin,
-				})
-				.from(dailyPicks)
-				.where(
-					and(
-						eq(dailyPicks.category, "listed_stocks"),
-						eq(dailyPicks.recoDate, today),
-					),
-				);
-			todayAllStock.forEach((r) => {
-				addId(r.instrumentId);
-				addId(r.symbol);
-				addId(r.instrumentName);
-				addId(r.isin);
-			});
+		for (const r of rows) {
+			const ids = map.get(r.category as PickCategory);
+			if (!ids) continue;
+			for (const val of [r.instrumentId, r.symbol, r.instrumentName, r.isin]) {
+				if (!val) continue;
+				const trimmed = val.trim();
+				if (!trimmed) continue;
+				ids.add(trimmed);
+				ids.add(trimmed.toLowerCase());
+				ids.add(trimmed.toUpperCase());
+			}
 		}
 
-		return ids;
+		return map;
+	}
+
+	async getRecentlyPickedIds(category: PickCategory): Promise<Set<string>> {
+		const map = await this.getAllRecentlyPickedIds([category]);
+		return map.get(category) ?? new Set<string>();
 	}
 
 	async generateRationale(params: RationaleParams): Promise<string> {
@@ -2905,6 +3031,8 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 		scheduleSpecialSessionGeneration();
 
 		// ── 4:00 PM IST ── Refresh live prices after market close (market days only)
+		// Note: Intraday 9:15 AM–3:30 PM IST refreshes are handled by the locked 60s market heartbeat below,
+		// so separate 11:00 / 12:30 / 14:30 timers are omitted to avoid redundant refresh contention.
 		const scheduleEODRefresh = () => {
 			const delayMs = msUntilIst(16, 0);
 			setTimeout(() => {
@@ -2917,48 +3045,6 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 			}, delayMs);
 		};
 		scheduleEODRefresh();
-
-		// ── 11:00 AM IST ── Early-morning price refresh (Fix 4: catches opening volatility)
-		const scheduleMorningRefresh = () => {
-			const delayMs = msUntilIst(11, 0);
-			setTimeout(() => {
-				if (this.isNSESessionDay(todayIST())) {
-					this.refreshLivePicks().catch((err) =>
-						logger.error("[PickOfTheDay] 11AM refresh error:", err instanceof Error ? err : new Error(String(err))),
-					);
-				}
-				scheduleMorningRefresh();
-			}, delayMs);
-		};
-		scheduleMorningRefresh();
-
-		// ── 12:30 PM IST ── Mid-day price refresh (market days only)
-		const scheduleMidDayRefresh = () => {
-			const delayMs = msUntilIst(12, 30);
-			setTimeout(() => {
-				if (this.isNSESessionDay(todayIST())) {
-					this.refreshLivePicks().catch((err) =>
-						logger.error("[PickOfTheDay] 12:30PM refresh error:", err instanceof Error ? err : new Error(String(err))),
-					);
-				}
-				scheduleMidDayRefresh();
-			}, delayMs);
-		};
-		scheduleMidDayRefresh();
-
-		// ── 2:30 PM IST ── Mid-afternoon price refresh (market days only)
-		const scheduleMidAfternoonRefresh = () => {
-			const delayMs = msUntilIst(14, 30);
-			setTimeout(() => {
-				if (this.isNSESessionDay(todayIST())) {
-					this.refreshLivePicks().catch((err) =>
-						logger.error("[PickOfTheDay] 2:30PM refresh error:", err instanceof Error ? err : new Error(String(err))),
-					);
-				}
-				scheduleMidAfternoonRefresh();
-			}, delayMs);
-		};
-		scheduleMidAfternoonRefresh();
 
 		// ── 3:25 PM IST ── Intraday Auto-Square-Off (NSE trading days only)
 		// Squares off all open intraday calls 5 minutes before normal market close (3:30 PM),
@@ -3104,14 +3190,19 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 		const missingDerivativesOnTradingDay = isMarketTradingDay && !existingCategories.has("derivatives");
 
 		if (missingCritical.length >= 2 || missingDerivativesOnTradingDay) {
-			// 2+ critical categories are missing OR derivatives is missing on a market trading day
+			const targetCategories: PickCategory[] = Array.from(
+				new Set<PickCategory>([
+					...missingCritical,
+					...(missingDerivativesOnTradingDay ? (["derivatives"] as PickCategory[]) : []),
+				]),
+			);
 			const reason = missingDerivativesOnTradingDay
 				? `trading day missing 'derivatives' pick`
 				: `missing ${missingCritical.length} critical categories: [${missingCritical.join(", ")}]`;
 			logger.info(
-				`🔄 [PickOfTheDay] Catch-up triggered (${reason}). existingCount=${existingCount}. Triggering regeneration...`,
+				`🔄 [PickOfTheDay] Catch-up triggered (${reason}). existingCount=${existingCount}. Triggering targeted regeneration for [${targetCategories.join(", ")}]...`,
 			);
-			await this.generateDailyPicks();
+			await this.generateDailyPicks({ categoriesFilter: targetCategories });
 		} else {
 			logger.info(
 				`✅ [PickOfTheDay] ${existingCount} picks across ${existingCategories.size} categories for ${today}. OK.`,

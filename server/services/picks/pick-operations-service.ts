@@ -100,12 +100,17 @@ export class PickOperationsService {
 			.limit(params.limit);
 	}
 
-	async listAllPicks(category?: string) {
+	async listAllPicks(category?: string, limit = 100, offset = 0) {
+		const safeLimit = Math.min(Math.max(1, limit), 500);
+		const safeOffset = Math.max(0, offset);
 		let query = db.select().from(dailyPicks);
 		if (category) {
 			query = query.where(eq(dailyPicks.category, category as any)) as any;
 		}
-		return query.orderBy(desc(dailyPicks.recoDate));
+		return query
+			.orderBy(desc(dailyPicks.recoDate), desc(dailyPicks.id))
+			.limit(safeLimit)
+			.offset(safeOffset);
 	}
 
 	async getPickById(id: number) {
@@ -159,11 +164,37 @@ export class PickOperationsService {
 	}
 
 	async updatePickById(id: number, updates: Record<string, any>) {
-		const normalized = { ...updates };
-		if (normalized.recoPrice) normalized.recoPrice = normalized.recoPrice.toString();
-		if (normalized.targetPrice) normalized.targetPrice = normalized.targetPrice.toString();
-		if (normalized.stoplossPrice) normalized.stoplossPrice = normalized.stoplossPrice.toString();
-		if (normalized.currentPrice) normalized.currentPrice = normalized.currentPrice.toString();
+		const ALLOWED_FIELDS = new Set([
+			"instrumentName",
+			"symbol",
+			"isin",
+			"market",
+			"exchange",
+			"recoPrice",
+			"targetPrice",
+			"stoplossPrice",
+			"currentPrice",
+			"status",
+			"expiryDate",
+			"rationale",
+			"riskLevel",
+			"suitableFor",
+			"keyMetrics",
+			"timeHorizon",
+			"confidenceScore",
+			"sectorCategory",
+			"returnPct",
+		]);
+		const normalized: Record<string, any> = { updatedAt: new Date() };
+		for (const [key, val] of Object.entries(updates || {})) {
+			if (!ALLOWED_FIELDS.has(key) || val === undefined) continue;
+			normalized[key] = val;
+		}
+		if (normalized.recoPrice != null) normalized.recoPrice = normalized.recoPrice.toString();
+		if (normalized.targetPrice != null) normalized.targetPrice = normalized.targetPrice.toString();
+		if (normalized.stoplossPrice != null) normalized.stoplossPrice = normalized.stoplossPrice.toString();
+		if (normalized.currentPrice != null) normalized.currentPrice = normalized.currentPrice.toString();
+		if (normalized.returnPct != null) normalized.returnPct = normalized.returnPct.toString();
 
 		const [updated] = await db
 			.update(dailyPicks)
@@ -712,10 +743,18 @@ export class PickOperationsService {
 			return params.directHoldings;
 		}
 		if (params.portfolioId) {
+			if (!params.userId) return [];
+			// IDOR protection: verify portfolio belongs to the authenticated user
+			const [owned] = await db
+				.select({ id: portfolios.id })
+				.from(portfolios)
+				.where(and(eq(portfolios.id, params.portfolioId), eq(portfolios.userId, params.userId)))
+				.limit(1);
+			if (!owned) return [];
 			return db
 				.select()
 				.from(portfolioHoldings)
-				.where(eq(portfolioHoldings.portfolioId, params.portfolioId));
+				.where(eq(portfolioHoldings.portfolioId, owned.id));
 		}
 		if (params.userId) {
 			const [userPortfolio] = await db
@@ -737,7 +776,18 @@ export class PickOperationsService {
 	// ── Stats & Verified Performance Track Record ──────────────────────────────
 
 	async getEnhancedStats() {
-		const overallResult = await db.execute(sql`
+		const cacheKey = "picks:enhanced_stats:v1";
+		try {
+			const { getSharedRedis } = await import("../../utils/redis-client");
+			const redis = await getSharedRedis();
+			if (redis) {
+				const cached = await redis.get(cacheKey);
+				if (cached) return JSON.parse(cached);
+			}
+		} catch { /* cache miss */ }
+
+		const [overallResult, catResult, monthResult, confResult] = await Promise.all([
+			db.execute(sql`
       SELECT
         COUNT(*) as total_picks,
         COUNT(*) FILTER (WHERE status = 'live') as live_picks,
@@ -747,14 +797,8 @@ export class PickOperationsService {
         COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_return,
         COALESCE(AVG(days_held) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_days_held
       FROM daily_picks
-    `);
-
-		const r = (overallResult as any).rows?.[0] || (overallResult as any)[0] || {};
-		const completedCount = Number.parseInt(r.completed_picks || "0");
-		const targetHitsCount = Number.parseInt(r.target_hits || "0");
-		const hitRate = completedCount > 0 ? (targetHitsCount / completedCount) * 100 : 0;
-
-		const catResult = await db.execute(sql`
+    `),
+			db.execute(sql`
       SELECT
         category,
         COUNT(*) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')) as total,
@@ -763,7 +807,34 @@ export class PickOperationsService {
         COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_return
       FROM daily_picks
       GROUP BY category
-    `);
+    `),
+			db.execute(sql`
+      SELECT
+        SUBSTRING(reco_date, 1, 7) as month,
+        COUNT(*) as picks,
+        COUNT(*) FILTER (WHERE status = 'target_hit') as hits,
+        COALESCE(AVG(return_pct::numeric), 0) as avg_return
+      FROM daily_picks
+      WHERE status IN ('target_hit','stoploss_hit','expired')
+      GROUP BY SUBSTRING(reco_date, 1, 7)
+      ORDER BY month
+    `),
+			db.execute(sql`
+      SELECT
+        (COALESCE(confidence_score, 70) / 10) * 10 as bucket,
+        COUNT(*) as predictions,
+        COUNT(*) FILTER (WHERE status = 'target_hit') as correct
+      FROM daily_picks
+      WHERE status IN ('target_hit','stoploss_hit','expired')
+      GROUP BY bucket
+      ORDER BY bucket
+    `),
+		]);
+
+		const r = (overallResult as any).rows?.[0] || (overallResult as any)[0] || {};
+		const completedCount = Number.parseInt(r.completed_picks || "0");
+		const targetHitsCount = Number.parseInt(r.target_hits || "0");
+		const hitRate = completedCount > 0 ? (targetHitsCount / completedCount) * 100 : 0;
 
 		const categoryStats: Record<string, any> = {};
 		for (const cr of (catResult as any).rows || catResult) {
@@ -778,18 +849,6 @@ export class PickOperationsService {
 			};
 		}
 
-		const monthResult = await db.execute(sql`
-      SELECT
-        SUBSTRING(reco_date, 1, 7) as month,
-        COUNT(*) as picks,
-        COUNT(*) FILTER (WHERE status = 'target_hit') as hits,
-        COALESCE(AVG(return_pct::numeric), 0) as avg_return
-      FROM daily_picks
-      WHERE status IN ('target_hit','stoploss_hit','expired')
-      GROUP BY SUBSTRING(reco_date, 1, 7)
-      ORDER BY month
-    `);
-
 		const monthlyPerformance: Record<string, any> = {};
 		for (const mr of (monthResult as any).rows || monthResult) {
 			const picks = Number.parseInt(mr.picks || "0");
@@ -803,17 +862,6 @@ export class PickOperationsService {
 			};
 		}
 
-		const confResult = await db.execute(sql`
-      SELECT
-        (COALESCE(confidence_score, 70) / 10) * 10 as bucket,
-        COUNT(*) as predictions,
-        COUNT(*) FILTER (WHERE status = 'target_hit') as correct
-      FROM daily_picks
-      WHERE status IN ('target_hit','stoploss_hit','expired')
-      GROUP BY bucket
-      ORDER BY bucket
-    `);
-
 		const confidenceAccuracy: Record<number, { predictions: number; correct: number }> = {};
 		for (const cr of (confResult as any).rows || confResult) {
 			confidenceAccuracy[Number.parseInt(cr.bucket)] = {
@@ -822,7 +870,7 @@ export class PickOperationsService {
 			};
 		}
 
-		return {
+		const payload = {
 			overall: {
 				totalPicks: Number.parseInt(r.total_picks || "0"),
 				livePicks: Number.parseInt(r.live_picks || "0"),
@@ -837,6 +885,14 @@ export class PickOperationsService {
 			monthlyTrend: monthlyPerformance,
 			confidenceCalibration: confidenceAccuracy,
 		};
+
+		try {
+			const { getSharedRedis } = await import("../../utils/redis-client");
+			const redis = await getSharedRedis();
+			if (redis) await redis.setEx(cacheKey, 300, JSON.stringify(payload));
+		} catch { /* non-fatal */ }
+
+		return payload;
 	}
 
 	async getPerformanceTrackRecord(params: {
@@ -844,8 +900,19 @@ export class PickOperationsService {
 		horizonFilter?: string;
 	}) {
 		const { categoryFilter, horizonFilter } = params;
+		const cacheKey = `picks:track_record:${categoryFilter || "all"}:${horizonFilter || "all"}`;
+		try {
+			const { getSharedRedis } = await import("../../utils/redis-client");
+			const redis = await getSharedRedis();
+			if (redis) {
+				const cached = await redis.get(cacheKey);
+				if (cached) return JSON.parse(cached);
+			}
+		} catch { /* cache miss */ }
 
-		const overallResult = await db.execute(sql`
+		// Run all 3 aggregations in parallel; compute profitFactor gains/losses directly in SQL
+		const [overallResult, horizonResult, catResult] = await Promise.all([
+			db.execute(sql`
 			SELECT
 				COUNT(*)::int AS total_picks,
 				COUNT(*) FILTER (WHERE status = 'live')::int AS live_picks,
@@ -858,11 +925,36 @@ export class PickOperationsService {
 				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status = 'stoploss_hit'), 0)::numeric AS avg_loss_return,
 				COALESCE(MAX(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS max_win,
 				COALESCE(MIN(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS max_loss,
-				COALESCE(AVG(days_held) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_days_held
+				COALESCE(AVG(days_held) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_days_held,
+				COALESCE(SUM(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired') AND return_pct IS NOT NULL AND return_pct::numeric > 0), 0)::numeric AS sum_gains,
+				COALESCE(SUM(ABS(return_pct::numeric)) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired') AND return_pct IS NOT NULL AND return_pct::numeric < 0), 0)::numeric AS sum_losses
 			FROM daily_picks
 			WHERE (${categoryFilter ? sql`category = ${categoryFilter}` : sql`1=1`})
 			  AND (${horizonFilter ? sql`time_horizon = ${horizonFilter}` : sql`1=1`})
-		`);
+		`),
+			db.execute(sql`
+			SELECT
+				COALESCE(time_horizon, 'short_term') AS horizon,
+				COUNT(*)::int AS total,
+				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS hits,
+				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoplosses,
+				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return
+			FROM daily_picks
+			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
+			GROUP BY COALESCE(time_horizon, 'short_term')
+		`),
+			db.execute(sql`
+			SELECT
+				category,
+				COUNT(*)::int AS total,
+				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS hits,
+				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoplosses,
+				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return
+			FROM daily_picks
+			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
+			GROUP BY category
+		`),
+		]);
 
 		const r = (overallResult as any).rows?.[0] || (overallResult as any)[0] || {};
 		const totalPicks = Number(r.total_picks) || 0;
@@ -877,44 +969,16 @@ export class PickOperationsService {
 		const maxWin = Math.round(Number(r.max_win) * 100) / 100;
 		const maxLoss = Math.round(Number(r.max_loss) * 100) / 100;
 		const avgDaysHeld = Math.round(Number(r.avg_days_held) * 10) / 10;
+		const sumGains = Number(r.sum_gains) || 0;
+		const sumLosses = Number(r.sum_losses) || 0;
 
 		const winRatePct = completedPicks > 0 ? Math.round((targetHits / completedPicks) * 10000) / 100 : 0;
-
-		const returnsResult = await db.execute(sql`
-			SELECT return_pct::numeric AS ret
-			FROM daily_picks
-			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
-			  AND return_pct IS NOT NULL
-			  AND (${categoryFilter ? sql`category = ${categoryFilter}` : sql`1=1`})
-			  AND (${horizonFilter ? sql`time_horizon = ${horizonFilter}` : sql`1=1`})
-		`);
-
-		const retRows = (returnsResult as any).rows || returnsResult || [];
-		let sumGains = 0;
-		let sumLosses = 0;
-		for (const row of retRows) {
-			const retVal = Number(row.ret) || 0;
-			if (retVal > 0) sumGains += retVal;
-			if (retVal < 0) sumLosses += Math.abs(retVal);
-		}
 		const profitFactor =
 			sumLosses > 0
 				? Math.round((sumGains / sumLosses) * 100) / 100
 				: sumGains > 0
 					? 99.9
 					: 0;
-
-		const horizonResult = await db.execute(sql`
-			SELECT
-				COALESCE(time_horizon, 'short_term') AS horizon,
-				COUNT(*)::int AS total,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS hits,
-				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoplosses,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return
-			FROM daily_picks
-			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
-			GROUP BY COALESCE(time_horizon, 'short_term')
-		`);
 
 		const byTimeHorizon: Record<string, any> = {};
 		for (const hr of (horizonResult as any).rows || horizonResult || []) {
@@ -929,18 +993,6 @@ export class PickOperationsService {
 			};
 		}
 
-		const catResult = await db.execute(sql`
-			SELECT
-				category,
-				COUNT(*)::int AS total,
-				COUNT(*) FILTER (WHERE status = 'target_hit')::int AS hits,
-				COUNT(*) FILTER (WHERE status = 'stoploss_hit')::int AS stoplosses,
-				COALESCE(AVG(return_pct::numeric) FILTER (WHERE status IN ('target_hit', 'stoploss_hit', 'expired')), 0)::numeric AS avg_return
-			FROM daily_picks
-			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
-			GROUP BY category
-		`);
-
 		const byCategory: Record<string, any> = {};
 		for (const cr of (catResult as any).rows || catResult || []) {
 			const tot = Number(cr.total) || 0;
@@ -954,7 +1006,7 @@ export class PickOperationsService {
 			};
 		}
 
-		return {
+		const payload = {
 			summary: {
 				totalPicks,
 				completedPicks,
@@ -974,6 +1026,14 @@ export class PickOperationsService {
 			byTimeHorizon,
 			byCategory,
 		};
+
+		try {
+			const { getSharedRedis } = await import("../../utils/redis-client");
+			const redis = await getSharedRedis();
+			if (redis) await redis.setEx(cacheKey, 300, JSON.stringify(payload));
+		} catch { /* non-fatal */ }
+
+		return payload;
 	}
 }
 

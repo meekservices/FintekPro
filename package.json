@@ -169,7 +169,6 @@
     "@playwright/test": "^1.65.1",
     "@simplewebauthn/types": "^12.0.0",
     "@tailwindcss/typography": "^0.5.19",
-    "@tailwindcss/vite": "^4.1.16",
     "@types/bcryptjs": "^2.4.6",
     "@types/canvas-confetti": "^1.9.0",
     "@types/compression": "^1.8.1",
@@ -221,10 +220,7 @@
     "micromatch": "4.0.8",
     "braces": "3.0.3",
     "ip": "2.0.1",
-    "body-parser": "1.20.6",
     "cookie": "0.7.0",
-    "send": "0.19.0",
-    "serve-static": "1.16.2",
     "indian-stock-exchange": {
       "axios": "^1.7.8"
     },

@@ -26,29 +26,22 @@ steps:
   - '-c'
   - 'git -C /workspace/app log --oneline -1 && echo "Build source confirmed"'
 
-# Step 3: Build Docker image with BuildKit layer caching
-# INFRA-H2: --cache-from pulls the previous :cache tag from Artifact Registry.
-#           --cache-to pushes layer cache back after a successful build.
-#           DOCKER_BUILDKIT=1 enables BuildKit (required for cache-from/cache-to).
-# Both :latest and :cache tags are pushed so cache is always fresh.
+# Step 3: Build & push Docker image with BuildKit mode=max registry layer caching
+# Caches BOTH Stage 1 (builder: npm install + vite build) and Stage 2 (runtime).
 - name: 'gcr.io/cloud-builders/docker'
   entrypoint: 'sh'
   args:
   - '-c'
   - |
-    docker pull asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache || true
-    docker build \
-      --cache-from asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache \
-      --build-arg BUILDKIT_INLINE_CACHE=1 \
+    docker buildx create --name fintekpro-builder --driver docker-container --use || docker buildx use fintekpro-builder
+    docker buildx build \
+      --cache-from=type=registry,ref=asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache \
+      --cache-to=type=registry,ref=asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache,mode=max \
+      --push \
       -t asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest \
-      -t asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache \
       /workspace/app
   env:
   - 'DOCKER_BUILDKIT=1'
-
-images:
-- 'asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest'
-- 'asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:cache'
 
 # INFRA-OPT: Upgraded machine type for high-memory Vite chunk bundling
 options:

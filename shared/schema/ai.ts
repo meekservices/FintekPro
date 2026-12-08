@@ -214,6 +214,10 @@ export const dailyPicks = pgTable("daily_picks", {
   index("idx_daily_picks_cat_reco_status").on(table.category, table.recoDate, table.status),
   // Covers: symbol-based live pick lookup (outcome analyzer & consensus check)
   index("idx_daily_picks_symbol_status").on(table.symbol, table.status),
+  // Covers: refreshLivePicks() hot path (WHERE status = 'live' ORDER BY updated_at ASC, reco_date DESC)
+  index("idx_daily_picks_status_updated_reco").on(table.status, table.updatedAt, table.recoDate),
+  // Covers: squareOffIntradayPicks() hot path (WHERE status = 'live' AND time_horizon = 'intraday')
+  index("idx_daily_picks_status_horizon").on(table.status, table.timeHorizon),
 ]);
 
 export const insertDailyPickSchema = createInsertSchema(dailyPicks).extend({
@@ -666,7 +670,7 @@ export const aiRecommendationTracking = pgTable("ai_recommendation_tracking", {
   expiryDate: timestamp("expiry_date").notNull(),
   
   // AI Model Info
-  aiModel: varchar("ai_model", { length: 100 }).default("gemini-1.5-flash"),
+  aiModel: varchar("ai_model", { length: 100 }).default("gemini-2.5-flash"),
   reasoning: text("reasoning"), // AI's justification for the recommendation
   
   // ── FASP-AI v1.0 compliance additions ───────────────────────────────────────

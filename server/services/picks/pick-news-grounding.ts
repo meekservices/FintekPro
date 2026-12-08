@@ -9,6 +9,7 @@
 
 import { GoogleGenAI } from "@google/genai";
 import { logger } from "../../logger";
+import { AI_MODELS } from "../../config/ai-models";
 
 export interface NewsGroundingResult {
 	verdict: "CLEARED" | "WARNING" | "DISQUALIFIED";
@@ -20,13 +21,47 @@ export interface NewsGroundingResult {
 	auditTimestamp: string;
 }
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
+const GROUNDING_TIMEOUT_MS = 8500;
+const GROUNDING_CACHE_TTL_SECONDS = 5 * 3600; // 5 hours
+const GROUNDING_MAX_MEM_ENTRIES = 250;
+const CIRCUIT_BREAKER_THRESHOLD = 3;
+const CIRCUIT_BREAKER_COOLDOWN_MS = 5 * 60 * 1000;
+
+function todayISTKey(): string {
+	const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+	return new Date(Date.now() + IST_OFFSET_MS).toISOString().split("T")[0];
+}
 
 export class PickNewsGroundingService {
-	private readonly MODEL_NAME = "gemini-2.5-flash";
+	private readonly MODEL_NAME = AI_MODELS.gemini.flash;
+	private _aiClient: GoogleGenAI | null = null;
+	private _memCache = new Map<string, { value: NewsGroundingResult; expiresAt: number }>();
+	private _consecutiveFailures = 0;
+	private _circuitOpenUntil = 0;
+
+	private getClient(): GoogleGenAI | null {
+		const apiKey = process.env.GEMINI_API_KEY;
+		if (!apiKey) return null;
+		if (!this._aiClient) {
+			this._aiClient = new GoogleGenAI({ apiKey });
+		}
+		return this._aiClient;
+	}
+
+	private setMemCache(key: string, value: NewsGroundingResult): void {
+		if (this._memCache.size >= GROUNDING_MAX_MEM_ENTRIES) {
+			const firstKey = this._memCache.keys().next().value;
+			if (firstKey !== undefined) this._memCache.delete(firstKey);
+		}
+		this._memCache.set(key, {
+			value,
+			expiresAt: Date.now() + GROUNDING_CACHE_TTL_SECONDS * 1000,
+		});
+	}
 
 	/**
 	 * Runs a real-time Google Search-grounded news scan for an investment candidate.
+	 * Uses a 5h Redis + in-memory cache, 8.5s timeout, and 3-failure circuit breaker.
 	 *
 	 * @param name - Company or scheme name
 	 * @param symbol - Ticker symbol or identifier
@@ -39,8 +74,38 @@ export class PickNewsGroundingService {
 		category: string,
 	): Promise<NewsGroundingResult> {
 		const auditTimestamp = new Date().toISOString();
+		const normalizedSym = (symbol || name).trim().toUpperCase().replace(/\s+/g, "_");
+		const cacheKey = `potd:news_grounding:${normalizedSym}:${todayISTKey()}`;
 
-		if (!process.env.GEMINI_API_KEY) {
+		// 1. In-memory cache check
+		const memHit = this._memCache.get(cacheKey);
+		if (memHit && memHit.expiresAt > Date.now()) {
+			return memHit.value;
+		}
+
+		// 2. Redis cache check
+		let redis: any = null;
+		try {
+			const { getSharedRedis } = await import("../../utils/redis-client");
+			redis = await getSharedRedis();
+			if (redis) {
+				const cached = await redis.get(cacheKey);
+				if (cached) {
+					const parsed = JSON.parse(cached) as NewsGroundingResult;
+					this.setMemCache(cacheKey, parsed);
+					return parsed;
+				}
+			}
+		} catch { /* cache miss / Redis unavailable */ }
+
+		// 3. Circuit breaker check
+		if (Date.now() < this._circuitOpenUntil) {
+			logger.warn(`[PickNewsGrounding] Circuit breaker open — skipping grounding for ${symbol}`);
+			return this.getFallbackResult(auditTimestamp, "Grounding circuit breaker open — fallback clearance");
+		}
+
+		const ai = this.getClient();
+		if (!ai) {
 			logger.warn("[PickNewsGrounding] GEMINI_API_KEY not configured, passing with fallback clearance", {
 				name,
 				symbol,
@@ -75,16 +140,25 @@ Rules:
 - If there is normal market volatility, minor broker rating adjustments, or routine analyst comments, set verdict to "CLEARED" and riskScore < 25.
 - If there is an earnings miss or minor dispute, set verdict to "WARNING" and riskScore between 25 and 50.`;
 
+		let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 		try {
-			// @google/genai SDK v2 with Google Search Grounding tool
-			const response = await ai.models.generateContent({
-				model: this.MODEL_NAME,
-				contents: prompt,
-				config: {
-					tools: [{ googleSearch: {} }],
-					temperature: 0.1, // High determinism
-				},
-			});
+			// @google/genai SDK v2 with Google Search Grounding tool + strict timeout
+			const response = await Promise.race([
+				ai.models.generateContent({
+					model: this.MODEL_NAME,
+					contents: prompt,
+					config: {
+						tools: [{ googleSearch: {} }],
+						temperature: 0.1, // High determinism
+					},
+				}),
+				new Promise<never>((_, reject) => {
+					timeoutHandle = setTimeout(
+						() => reject(new Error(`News grounding timeout (${GROUNDING_TIMEOUT_MS}ms)`)),
+						GROUNDING_TIMEOUT_MS,
+					);
+				}),
+			]);
 
 			const rawText = response.text || "";
 			const cleaned = rawText
@@ -96,7 +170,6 @@ Rules:
 			try {
 				parsed = JSON.parse(cleaned);
 			} catch {
-				// Regex fallback if LLM added preamble
 				const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
 				if (jsonMatch) {
 					parsed = JSON.parse(jsonMatch[0]);
@@ -105,7 +178,6 @@ Rules:
 				}
 			}
 
-			// Extract search citations if provided by GroundingMetadata
 			const groundingMetadata = (response as any)?.candidates?.[0]?.groundingMetadata;
 			const webSources: string[] = [];
 			if (groundingMetadata?.groundingChunks) {
@@ -128,6 +200,13 @@ Rules:
 				auditTimestamp,
 			};
 
+			// Reset circuit breaker on success & populate caches
+			this._consecutiveFailures = 0;
+			this.setMemCache(cacheKey, result);
+			if (redis) {
+				redis.setEx(cacheKey, GROUNDING_CACHE_TTL_SECONDS, JSON.stringify(result)).catch(() => {});
+			}
+
 			logger.info(`[PickNewsGrounding] News audit complete for ${symbol}: ${result.verdict}`, {
 				event: "PICK_NEWS_GROUNDED_AUDIT",
 				symbol,
@@ -138,12 +217,21 @@ Rules:
 
 			return result;
 		} catch (err: any) {
+			this._consecutiveFailures++;
+			if (this._consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
+				this._circuitOpenUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+				logger.warn(
+					`[PickNewsGrounding] Opening circuit breaker for ${CIRCUIT_BREAKER_COOLDOWN_MS / 1000}s after ${this._consecutiveFailures} consecutive failures`,
+				);
+			}
 			logger.warn(`[PickNewsGrounding] Grounding check failed for ${symbol}, using resilient fallback`, {
 				event: "PICK_NEWS_GROUNDING_FAILED",
 				symbol,
 				error: err?.message || String(err),
 			});
 			return this.getFallbackResult(auditTimestamp, "Grounding service temporarily unavailable — fallback to fundamental scoring");
+		} finally {
+			if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
 		}
 	}
 

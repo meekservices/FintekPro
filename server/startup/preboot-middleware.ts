@@ -165,12 +165,20 @@ export function registerPrebootMiddleware(app: Express) {
 			hidePoweredBy: true,
 			// Referrer-Policy
 			referrerPolicy: { policy: "strict-origin-when-cross-origin" },
-			// Permissions-Policy (disable sensitive browser APIs)
+			// Cross-domain policy & XSS filter
 			permittedCrossDomainPolicies: { permittedPolicies: "none" },
-			// X-XSS-Protection (legacy, but belt-and-suspenders)
 			xssFilter: true,
 		}),
 	);
+
+	// Explicit Permissions-Policy header (disable unused sensitive browser APIs)
+	app.use((_req, res, next) => {
+		res.setHeader(
+			"Permissions-Policy",
+			"camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+		);
+		next();
+	});
 
 	// ── Health probe (before CORS so Cloud Run can reach it unauthenticated) ─
 	app.get("/api/health", (_req, res) => {

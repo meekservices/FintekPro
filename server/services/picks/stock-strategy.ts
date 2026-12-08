@@ -323,26 +323,40 @@ let _macroContextCache: {
 	ts: number;
 } = { data: null, ts: 0 };
 const MACRO_CONTEXT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 min — matches GPE snapshot TTL
+let _macroContextInFlight: Promise<DailyMarketBriefSnapshot | null> | null = null;
 
 /**
  * Fetches or returns cached macro market context from GoldenPricingEngine.
- * Zero external API calls when in-process cache is fresh.
+ * Uses in-flight promise deduplication so concurrent score() calls share 1 fetch.
  */
 async function getMacroContext(): Promise<DailyMarketBriefSnapshot | null> {
 	if (_macroContextCache.data && Date.now() - _macroContextCache.ts < MACRO_CONTEXT_CACHE_TTL_MS) {
 		return _macroContextCache.data;
 	}
-	try {
-		const { getDailyMarketBriefLiveSnapshot } = await import("../golden-pricing/GoldenPricingEngine");
-		const snap = await Promise.race([
-			getDailyMarketBriefLiveSnapshot("india"),
-			new Promise<null>((_, reject) => setTimeout(() => reject(new Error("Macro context timeout")), 800)),
-		]);
-		_macroContextCache = { data: snap, ts: Date.now() };
-		return snap;
-	} catch {
-		return null; // non-fatal — AI boost proceeds without macro context
-	}
+	if (_macroContextInFlight) return _macroContextInFlight;
+
+	_macroContextInFlight = (async () => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const { getDailyMarketBriefLiveSnapshot } = await import("../golden-pricing/GoldenPricingEngine");
+			const snap = await Promise.race([
+				getDailyMarketBriefLiveSnapshot("india"),
+				new Promise<null>((_, reject) => {
+					timer = setTimeout(() => reject(new Error("Macro context timeout")), 800);
+				}),
+			]);
+			_macroContextCache = { data: snap, ts: Date.now() };
+			return snap;
+		} catch {
+			// Negative backoff: cache null briefly (30s) so concurrent calls don't each stall 800ms
+			_macroContextCache = { data: null, ts: Date.now() - MACRO_CONTEXT_CACHE_TTL_MS + 30_000 };
+			return null;
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+			_macroContextInFlight = null;
+		}
+	})();
+	return _macroContextInFlight;
 }
 
 
@@ -425,12 +439,12 @@ function recordGeminiSuccess(): void {
 // Refreshed once per day via Yahoo Finance v8 (no API key, no rate limit).
 // Falls back to a calibrated 15% if fetch fails.
 let _nifty1YCache: { value: number | null; ts: number } = { value: null, ts: 0 };
+let _nifty1YRefreshInFlight = false;
 const NIFTY_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
  * Returns the Nifty 50 trailing 1-year return (as a percentage).
- * Returns null only until the first successful fetch; thereafter uses the
- * cached value. Non-fatal — if fetch fails the cache retains the last value.
+ * Uses an in-flight guard so cold/expired cache never triggers concurrent Yahoo requests.
  */
 function getNifty1YReturn(): number | null {
 	if (
@@ -439,37 +453,40 @@ function getNifty1YReturn(): number | null {
 	) {
 		return _nifty1YCache.value;
 	}
-	// In test environments, avoid non-deterministic network fetches that cause race conditions
 	if (process.env.NODE_ENV === "test" || process.env.VITEST) {
 		return _nifty1YCache.value ?? 15;
 	}
-	// Kick off background refresh — non-blocking
-	void (async () => {
-		try {
-			const url =
-				"https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?range=1y&interval=1mo";
-			const res = await fetch(url, {
-				headers: { "User-Agent": "Mozilla/5.0" },
-				signal: AbortSignal.timeout(5000),
-			});
-			if (!res.ok) return;
-			const json = await res.json();
-			const closes: number[] =
-				json?.chart?.result?.[0]?.indicators?.adjclose?.[0]?.adjclose ?? [];
-			if (closes.length >= 2) {
-				const first = closes.find((c) => c != null);
-				const last = closes.findLast((c) => c != null);
-				if (first && last && first > 0) {
-					const ret1Y = ((last - first) / first) * 100;
-					_nifty1YCache = { value: Math.round(ret1Y * 10) / 10, ts: Date.now() };
-					logger.debug(`[StockStrategy] Nifty 1Y return refreshed: ${_nifty1YCache.value}%`);
+	if (!_nifty1YRefreshInFlight) {
+		_nifty1YRefreshInFlight = true;
+		void (async () => {
+			try {
+				const url =
+					"https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?range=1y&interval=1mo";
+				const res = await fetch(url, {
+					headers: { "User-Agent": "Mozilla/5.0" },
+					signal: AbortSignal.timeout(5000),
+				});
+				if (!res.ok) return;
+				const json = await res.json();
+				const closes: number[] =
+					json?.chart?.result?.[0]?.indicators?.adjclose?.[0]?.adjclose ?? [];
+				if (closes.length >= 2) {
+					const first = closes.find((c) => c != null);
+					const last = closes.findLast((c) => c != null);
+					if (first && last && first > 0) {
+						const ret1Y = ((last - first) / first) * 100;
+						_nifty1YCache = { value: Math.round(ret1Y * 10) / 10, ts: Date.now() };
+						logger.debug(`[StockStrategy] Nifty 1Y return refreshed: ${_nifty1YCache.value}%`);
+					}
 				}
+			} catch {
+				// Non-fatal — back off 10 min before retrying
+				_nifty1YCache = { value: _nifty1YCache.value ?? 15, ts: Date.now() - NIFTY_CACHE_TTL_MS + 10 * 60 * 1000 };
+			} finally {
+				_nifty1YRefreshInFlight = false;
 			}
-		} catch {
-			// Non-fatal — use cached or default
-		}
-	})();
-	// Return last known value or calibrated default
+		})();
+	}
 	return _nifty1YCache.value ?? 15; // 15% = approximate long-run Nifty avg
 }
 
@@ -683,6 +700,7 @@ let _metricsTableCheckedAt = 0;
 // In-memory TTL: 1h — avoids a DB read on every score() call while still
 // picking up nightly auto-downgrade changes before next day's generation run.
 let _weightOverridesCache: { data: Record<string, number>; ts: number } | null = null;
+let _weightOverridesInFlight: Promise<Record<string, number>> | null = null;
 const WEIGHT_OVERRIDES_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 async function _getWeightOverrides(): Promise<Record<string, number>> {
@@ -692,24 +710,37 @@ async function _getWeightOverrides(): Promise<Record<string, number>> {
 	) {
 		return _weightOverridesCache.data;
 	}
-	try {
-		const { db: wDb } = await import("../../db");
-		const { adminSettings: wSettings } = await import("@shared/schema");
-		const { eq: wEq } = await import("drizzle-orm");
-		const rows = await Promise.race([
-			wDb
-				.select({ value: wSettings.value })
-				.from(wSettings)
-				.where(wEq(wSettings.key, "pick_scoring_weight_overrides"))
-				.limit(1),
-			new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error("DB timeout")), 800)),
-		]);
-		const data = (rows[0]?.value as Record<string, number>) ?? {};
-		_weightOverridesCache = { data, ts: Date.now() };
-		return data;
-	} catch {
-		return {}; // non-fatal — no overrides applied
-	}
+	if (_weightOverridesInFlight) return _weightOverridesInFlight;
+
+	_weightOverridesInFlight = (async () => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const { db: wDb } = await import("../../db");
+			const { adminSettings: wSettings } = await import("@shared/schema");
+			const { eq: wEq } = await import("drizzle-orm");
+			const rows = await Promise.race([
+				wDb
+					.select({ value: wSettings.value })
+					.from(wSettings)
+					.where(wEq(wSettings.key, "pick_scoring_weight_overrides"))
+					.limit(1),
+				new Promise<any[]>((_, reject) => {
+					timer = setTimeout(() => reject(new Error("DB timeout")), 800);
+				}),
+			]);
+			const data = (rows[0]?.value as Record<string, number>) ?? {};
+			_weightOverridesCache = { data, ts: Date.now() };
+			return data;
+		} catch {
+			// Brief negative backoff (60s) to avoid repeated 800ms stalls across concurrent scores
+			_weightOverridesCache = { data: {}, ts: Date.now() - WEIGHT_OVERRIDES_CACHE_TTL_MS + 60_000 };
+			return {};
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+			_weightOverridesInFlight = null;
+		}
+	})();
+	return _weightOverridesInFlight;
 }
 
 export class StockStrategy extends BaseStrategy {
@@ -1466,15 +1497,18 @@ export class StockStrategy extends BaseStrategy {
 
 		// ── Upstox Upgrade: Pre-fetch live batch quotes for candidate pool ─────────
 		// Ensures scoring metrics (PE, DMA relative to price, 52w high proximity) use live licensed quotes.
+		const upstoxPreWarmedPrices = new Map<string, number>();
 		if (symbols.length > 0 && upstoxMarketDataService.isReady()) {
 			try {
 				const batchResult = await upstoxMarketDataService.getBatchQuotes(symbols, "NSE");
 				if (batchResult.success && batchResult.data) {
 					for (const stock of eligibleStocks) {
 						if (!stock.symbol) continue;
-						const quote = batchResult.data.get(stock.symbol.toUpperCase());
+						const symUp = stock.symbol.toUpperCase();
+						const quote = batchResult.data.get(symUp);
 						if (quote?.last_price && quote.last_price > 0) {
 							stock.currentPrice = String(quote.last_price);
+							upstoxPreWarmedPrices.set(symUp, quote.last_price);
 							if (quote.change_percent != null) {
 								stock.dayChangePercent = String(quote.change_percent);
 							}
@@ -1606,8 +1640,11 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
-			// Gate 2: Fetch live price at generation time and re-enforce institutional ₹50 floor
-			const liveAtGeneration = await this.getLivePrice(topStock.id).catch(() => null);
+			// Gate 2: Reuse fresh Upstox batch quote when available; only call getLivePrice() on miss
+			const preWarmedPrice = topStock.symbol ? upstoxPreWarmedPrices.get(topStock.symbol.toUpperCase()) : undefined;
+			const liveAtGeneration = (preWarmedPrice && preWarmedPrice > 0)
+				? preWarmedPrice
+				: await this.getLivePrice(topStock.id).catch(() => null);
 			const currentPrice = (liveAtGeneration ?? 0) > 0
 				? liveAtGeneration!
 				: Number.parseFloat(topStock.currentPrice || "0");
@@ -2829,17 +2866,23 @@ export class StockStrategy extends BaseStrategy {
 			}
 			if (_metricsTableHasData === undefined || Date.now() - _metricsTableCheckedAt >= 60 * 60 * 1000) {
 				_metricsTableCheckedAt = Date.now();
+				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
-					const countQueryWithTimeout = Promise.race([
+					const existsQueryWithTimeout = Promise.race([
 						db
-							.select({ value: count() })
-							.from(stockFinancialMetrics),
-						new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error("DB timeout")), 500)),
+							.select({ id: stockFinancialMetrics.id })
+							.from(stockFinancialMetrics)
+							.limit(1),
+						new Promise<any[]>((_, reject) => {
+							timer = setTimeout(() => reject(new Error("DB timeout")), 500);
+						}),
 					]);
-					const [{ value }] = await countQueryWithTimeout;
-					_metricsTableHasData = (value ?? 0) > 0;
+					const rowsExists = await existsQueryWithTimeout;
+					_metricsTableHasData = rowsExists.length > 0;
 				} catch {
 					_metricsTableHasData = false;
+				} finally {
+					if (timer !== undefined) clearTimeout(timer);
 				}
 				if (!_metricsTableHasData) {
 					logger.warn(
@@ -3143,74 +3186,64 @@ export class StockStrategy extends BaseStrategy {
 					candidates.push(`${cleanSym}.NS`, `${cleanSym}-SM.NS`, `${cleanSym}.BO`, ...(resolvedBseCode ? [`${resolvedBseCode}.BO`] : []));
 				}
 
-				for (const candSymbol of candidates) {
-					try {
-						// Use range=5d to get recent OHLC array — last non-null close = actual price
-						const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(candSymbol)}?interval=1d&range=5d`;
-						const resp = await fetch(yahooUrl, {
-							signal: AbortSignal.timeout(7000),
-							headers: {
-								"User-Agent": "Mozilla/5.0 (compatible; FintekPro/2.0)",
-								Accept: "application/json",
-							},
-						});
-						if (resp.ok) {
-							const data: any = await resp.json();
-							const result = data?.chart?.result?.[0];
-							const meta = result?.meta;
-							const regularMarketTime = meta?.regularMarketTime;
+				// Race all candidate Yahoo suffixes concurrently (cuts worst-case 28s serial wait to 7s)
+				const fetchYahooCandidate = async (candSymbol: string): Promise<{ candSymbol: string; price: number }> => {
+					const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(candSymbol)}?interval=1d&range=5d`;
+					const resp = await fetch(yahooUrl, {
+						signal: AbortSignal.timeout(7000),
+						headers: {
+							"User-Agent": "Mozilla/5.0 (compatible; FintekPro/2.0)",
+							Accept: "application/json",
+						},
+					});
+					if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+					const data: any = await resp.json();
+					const result = data?.chart?.result?.[0];
+					const meta = result?.meta;
+					const regularMarketTime = meta?.regularMarketTime;
 
-							// Freshness check: reject quotes older than 7 calendar days (prevents accepting defunct/stale SME symbols like SERVICE.NS from 2024)
-							if (regularMarketTime && typeof regularMarketTime === "number") {
-								const ageDays = (Date.now() / 1000 - regularMarketTime) / 86400;
-								if (ageDays > 7) {
-									logger.warn(
-										`[StockStrategy.getLivePrice] Yahoo quote for ${candSymbol} is stale (${ageDays.toFixed(0)} days old) — skipping candidate`
-									);
-									continue;
-								}
-							}
+					if (regularMarketTime && typeof regularMarketTime === "number") {
+						const ageDays = (Date.now() / 1000 - regularMarketTime) / 86400;
+						if (ageDays > 7) {
+							throw new Error(`stale quote (${ageDays.toFixed(0)}d old)`);
+						}
+					}
 
-							const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close ?? [];
+					const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close ?? [];
+					let price: number | null = null;
+					for (let i = closes.length - 1; i >= 0; i--) {
+						if (closes[i] != null && Number.isFinite(closes[i]) && closes[i]! > 0) {
+							price = closes[i];
+							break;
+						}
+					}
 
-							// Prefer last non-null OHLC close (actual exchange price, corporate-action immune)
-							let price: number | null = null;
-							for (let i = closes.length - 1; i >= 0; i--) {
-								if (closes[i] != null && Number.isFinite(closes[i]) && closes[i]! > 0) {
-									price = closes[i];
-									break;
-								}
-							}
-
-							// Fallback to meta.regularMarketPrice only if OHLC is empty
-							if (price === null) {
-								const metaPrice = meta?.regularMarketPrice ?? meta?.previousClose;
-								if (metaPrice != null && Number.isFinite(Number(metaPrice)) && Number(metaPrice) > 0) {
-									// Sanity check: reject if >3× the DB baseline (catches stale rights-adjusted data)
-									const baseline = fallbackPrice ? Number.parseFloat(fallbackPrice) : 0;
-									if (baseline <= 0 || Number(metaPrice) <= baseline * 3) {
-										price = Number(metaPrice);
-									} else {
-										logger.warn(
-											`[StockStrategy.getLivePrice] Yahoo meta price ₹${metaPrice} > 3× baseline ₹${baseline} for ${candSymbol} — rejected, falling through`
-										);
-									}
-								}
-							}
-
-							if (price !== null && price > 0) {
-								logger.info(`[StockStrategy.getLivePrice] Yahoo v8/chart OK for ${candSymbol}: ₹${price}`);
-								// Write back so Tier 4 is pre-warmed for next run
-								db.update(listedStocks)
-									.set({ currentPrice: String(price) })
-									.where(eq(listedStocks.id, instrumentId))
-									.catch(() => {});
-								return price;
+					if (price === null) {
+						const metaPrice = meta?.regularMarketPrice ?? meta?.previousClose;
+						if (metaPrice != null && Number.isFinite(Number(metaPrice)) && Number(metaPrice) > 0) {
+							const baseline = fallbackPrice ? Number.parseFloat(fallbackPrice) : 0;
+							if (baseline <= 0 || Number(metaPrice) <= baseline * 3) {
+								price = Number(metaPrice);
 							}
 						}
-					} catch (err: any) {
-						logger.warn(`[StockStrategy.getLivePrice] Yahoo v8 failed for ${candSymbol}: ${err?.message || err}`);
 					}
+
+					if (price !== null && price > 0) {
+						return { candSymbol, price };
+					}
+					throw new Error("no valid price");
+				};
+
+				try {
+					const winner = await Promise.any(candidates.map(fetchYahooCandidate));
+					logger.info(`[StockStrategy.getLivePrice] Yahoo v8/chart OK for ${winner.candSymbol}: ₹${winner.price}`);
+					db.update(listedStocks)
+						.set({ currentPrice: String(winner.price) })
+						.where(eq(listedStocks.id, instrumentId))
+						.catch(() => {});
+					return winner.price;
+				} catch {
+					logger.warn(`[StockStrategy.getLivePrice] All Yahoo v8 candidates failed for ${cleanSym}`);
 				}
 			}
 
@@ -3486,14 +3519,14 @@ export class StockStrategy extends BaseStrategy {
 			}
 		}
 
-		// ── #6: Pre-fetch enriched snapshots for fallback pool ────────────────────
+		// ── #6: Pre-fetch enriched snapshots from master table (1 query instead of 11×N) ──
 		const fallbackSymbols = pool.map(s => s.symbol).filter((x): x is string => Boolean(x));
 		let fallbackEnriched: Map<string, EnrichedStockSnapshot> = new Map();
 		try {
-			fallbackEnriched = await getEnrichedStockSnapshots(fallbackSymbols);
+			fallbackEnriched = await getEnrichedStockSnapshotsFromMaster(fallbackSymbols);
 		} catch { /* non-fatal — score degrades to quant-only */ }
 
-		// Score with enriched data (quant + fundamental signals, no AI to preserve speed)
+		// Score with enriched data (quant + fundamental signals, AI boost disabled for speed)
 		const scored = (
 			await runConcurrent(
 				pool.map((s) => async () => ({
@@ -3501,6 +3534,12 @@ export class StockStrategy extends BaseStrategy {
 					score: await this.score(
 						s,
 						s.symbol ? fallbackEnriched.get(s.symbol.toUpperCase()) ?? null : null,
+						context,
+						null,
+						null,
+						null,
+						null,
+						false,
 					),
 				})),
 				4,

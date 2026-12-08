@@ -3,40 +3,37 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Layer cache the package.json and install dependencies
+# Layer cache package manifests and install dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund --legacy-peer-deps
 
-# Copy all source files
+# Copy source and bundle the enrichment worker with esbuild
 COPY . .
-
-# We don't need the vite build for the worker, but we need the server build 
-# if we want to run the compiled version. For simplicity, we'll use tsx to run the worker.
-RUN npm install -g tsx
+RUN npx esbuild workers/enrichment-worker.ts \
+    --platform=node \
+    --packages=external \
+    --bundle \
+    --format=esm \
+    --outfile=dist/enrichment-worker.js
 
 # Stage 2: Production runtime
 FROM node:22-alpine
 
 WORKDIR /app
 
-# Install tsx for running .ts files directly in production
-RUN npm install -g tsx
+RUN chown node:node /app
+COPY --chown=node:node package*.json ./
+RUN npm ci --omit=dev --no-audit --no-fund --legacy-peer-deps
 
-# Copy package files and install production dependencies
-COPY package*.json ./
-RUN npm ci --omit=dev
-
-# Copy all source files (required for tsx to run workers/enrichment-worker.ts)
-COPY --chown=node:node . .
-RUN chown -R node:node /app
+# Copy only the compiled worker bundle from Stage 1 (no tsx, no raw source)
+COPY --from=builder --chown=node:node /app/dist/enrichment-worker.js ./dist/enrichment-worker.js
 
 USER node
 
 ENV NODE_ENV=production \
     PORT=8002
 
-# Expose the health check port
 EXPOSE 8002
 
-# Run the enrichment worker using tsx
-CMD ["tsx", "workers/enrichment-worker.ts"]
+# Run compiled worker directly as PID 1
+CMD ["node", "dist/enrichment-worker.js"]

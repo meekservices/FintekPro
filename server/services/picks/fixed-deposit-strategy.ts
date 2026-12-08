@@ -144,9 +144,12 @@ export class FixedDepositStrategy extends BaseStrategy {
 			// ── 2. Exclude recently-picked instruments ──────────────────────────────
 			const freshFds = this.filterRecentPicks(fds, context.recentIds);
 
-			// ── 3. Pick best candidate ───────────────────────────────────────────────
+			// ── 3. Score and pick best candidate ────────────────────────────────────
 			if (freshFds.length > 0) {
-				const topFd = freshFds[0] as FdCandidate;
+				const scoredFds = (freshFds as FdCandidate[])
+					.map((fd) => ({ fd, score: this.score(fd) }))
+					.sort((a, b) => b.score - a.score);
+				const topFd = scoredFds[0].fd;
 				return this.buildPick(context, topFd);
 			}
 

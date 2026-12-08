@@ -222,11 +222,12 @@ gcloud run deploy $SERVICE_NAME \
     --cpu 2 \
     --timeout 300 \
     --cpu-boost \
+    --concurrency 50 \
     --min-instances 1 \
-    --max-instances 10 \
+    --max-instances 8 \
     --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
     $VPC_CONNECTOR_FLAG \
-    --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/health \
+    --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/ready \
     --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
     --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=false,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,RUN_BACKGROUND_SCHEDULERS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=false,INDIAN_API_BASE_URL=https://analyst.indianapi.in" \
     --set-secrets="\
@@ -358,18 +359,20 @@ if [ -n "$DEPLOYED_IMAGE" ]; then
   gcloud artifacts docker tags add "$DEPLOYED_IMAGE" "asia-south1-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${SERVICE_NAME}:latest" --quiet 2>/dev/null || true
 fi
 
-echo ""
-echo "🔧 Updating fintekpro-schema-repairs job..."
-gcloud run jobs update fintekpro-schema-repairs \
-    --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
-    --project=$PROJECT_ID \
-    --region=$REGION \
-    $VPC_CONNECTOR_FLAG \
-    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
-    --command="node" \
-    --args="dist/startup/schema-repairs-runner.js" \
-    --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest" \
-    2>&1 | tail -3
+if [ "${SKIP_PREDEPLOY_MIGRATIONS:-0}" = "1" ]; then
+  echo ""
+  echo "🔧 Updating fintekpro-schema-repairs job..."
+  gcloud run jobs update fintekpro-schema-repairs \
+      --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
+      --project=$PROJECT_ID \
+      --region=$REGION \
+      $VPC_CONNECTOR_FLAG \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --command="node" \
+      --args="dist/startup/schema-repairs-runner.js" \
+      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest" \
+      2>&1 | tail -3
+fi
 
 echo ""
 echo "🔧 Updating fintekpro-compliance job..."
@@ -669,6 +672,8 @@ for REGISTRY_IMAGE in \
   "asia-south1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE_NAME}"; do
 
   OLD_DIGESTS=$(gcloud artifacts docker images list "${REGISTRY_IMAGE}" \
+    --include-tags \
+    --filter="NOT tags:cache AND NOT tags:latest" \
     --format="get(version)" \
     --sort-by="~UPDATE_TIME" \
     --limit=1000 2>/dev/null | tail -n +4)

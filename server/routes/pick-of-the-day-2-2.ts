@@ -3,7 +3,7 @@ import { pickOfTheDayService } from "../services/pick-of-the-day-service";
 import { pickOperationsService } from "../services/picks/pick-operations-service";
 import nodemailer from "nodemailer";
 import { z } from "zod";
-import { requireAuth } from "../middleware/roleMiddleware";
+import { requireAuth, requireAdmin } from "../middleware/roleMiddleware";
 import { REGULATORY_DISCLAIMER } from "./pick-of-the-day-utils";
 import { logger } from "../logger";
 
@@ -46,13 +46,22 @@ const router = Router();
 
 router.get("/", requireAuth, async (req, res) => {
 	try {
-		const { category, sync } = req.query;
-		const picks = await pickOperationsService.listAllPicks(category as string | undefined);
+		const { category, sync, limit, offset } = req.query;
+		const userRole = String((req as any).user?.role ?? "").toLowerCase();
+		const isAdminUser = userRole === "admin" || userRole === "superadmin";
 
-		// Optional sync if requested (e.g. from admin or specialized trigger)
-		if (sync === "true") {
+		// Optional sync restricted to admin users and executed BEFORE listing so data is fresh
+		if (sync === "true" && isAdminUser) {
 			await pickOfTheDayService.refreshLivePicks();
 		}
+
+		const safeLimit = Math.min(Math.max(1, Number.parseInt(limit as string) || 100), 200);
+		const safeOffset = Math.max(0, Number.parseInt(offset as string) || 0);
+		const picks = await pickOperationsService.listAllPicks(
+			category as string | undefined,
+			safeLimit,
+			safeOffset,
+		);
 
 		// ── Normalize picks before sending to client ────────────────────────────
 		// Guards against:
@@ -252,25 +261,42 @@ function generateShareMessage(
 	return message;
 }
 
+let _sharedMailTransporter: nodemailer.Transporter | null = null;
+function getSharedMailTransporter(): nodemailer.Transporter {
+	if (!_sharedMailTransporter) {
+		_sharedMailTransporter = nodemailer.createTransport({
+			service: "gmail",
+			pool: true,
+			auth: {
+				user: process.env.EMAIL_USER || process.env.GMAIL_USER,
+				pass: process.env.EMAIL_PASS || process.env.GMAIL_PASS,
+			},
+		});
+	}
+	return _sharedMailTransporter;
+}
+
+function escapeHtml(text: string): string {
+	return text
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+}
+
 async function sendEmailShare(
 	recipientEmail: string,
 	pick: any,
 	message: string,
 ): Promise<void> {
-	const transporter = nodemailer.createTransport({
-		service: "gmail",
-		auth: {
-			user: process.env.EMAIL_USER || process.env.GMAIL_USER,
-			pass: process.env.EMAIL_PASS || process.env.GMAIL_PASS,
-		},
-	});
-
+	const transporter = getSharedMailTransporter();
 	await transporter.sendMail({
 		from: process.env.EMAIL_USER || process.env.GMAIL_USER,
 		to: recipientEmail,
 		subject: `Investment Recommendation: ${pick.instrumentName}`,
 		text: message,
-		html: `<pre style="font-family: Arial, sans-serif; white-space: pre-wrap;">${message}</pre>`,
+		html: `<pre style="font-family: Arial, sans-serif; white-space: pre-wrap;">${escapeHtml(message)}</pre>`,
 	});
 }
 
@@ -439,7 +465,7 @@ function calculateSuitabilityScore(
 // PRICE REFRESH
 // ==========================================
 
-router.post("/refresh-prices", async (req, res) => {
+router.post("/refresh-prices", requireAdmin, async (req, res) => {
 	try {
 		logger.info("[API] Triggering price refresh for live picks");
 		const result = await pickOfTheDayService.refreshLivePicks();
@@ -454,7 +480,7 @@ router.post("/refresh-prices", async (req, res) => {
 	}
 });
 
-router.post("/intraday-square-off", async (req, res) => {
+router.post("/intraday-square-off", requireAdmin, async (req, res) => {
 	try {
 		logger.info("[API] Triggering 3:25 PM IST auto-square-off for intraday picks");
 		const result = await pickOfTheDayService.squareOffIntradayPicks();
@@ -476,7 +502,7 @@ router.post("/intraday-square-off", async (req, res) => {
 router.get("/alerts/history", requireAuth, async (req, res) => {
 	try {
 		const userId = (req as any).user.id;
-		const limit = Number.parseInt(req.query.limit as string) || 50;
+		const limit = Math.min(Math.max(1, Number.parseInt(req.query.limit as string) || 50), 200);
 
 		const alerts = await pickOperationsService.getUserAlertHistory(userId, limit);
 
@@ -975,15 +1001,25 @@ router.post("/:id/portfolio-fit", async (req: Request, res: Response) => {
 			return res.status(400).json({ success: false, error: "Invalid pick ID" });
 		}
 
+		const { portfolioId, userHoldings: directHoldings, totalPortfolioValue } = req.body || {};
+		const authenticatedUserId = (req as any).user?.id;
+		if (portfolioId && !authenticatedUserId) {
+			return res.status(401).json({
+				success: false,
+				error_code: "AUTH_REQUIRED",
+				message: "Authentication required to evaluate saved portfolio holdings",
+				retryable: false,
+			});
+		}
+
 		const pick = await pickOperationsService.getPickById(pickId);
 
 		if (!pick) {
 			return res.status(404).json({ success: false, error: "Pick not found" });
 		}
 
-		const { portfolioId, userHoldings: directHoldings, totalPortfolioValue } = req.body || {};
 		const resolvedHoldings = await pickOperationsService.resolvePortfolioHoldings({
-			userId: (req as any).user?.id,
+			userId: authenticatedUserId,
 			portfolioId,
 			directHoldings,
 		});

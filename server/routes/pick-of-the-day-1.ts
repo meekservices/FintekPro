@@ -191,12 +191,48 @@ router.get("/today", async (req, res) => {
 			isFallback = rawPicks.length > 0;
 		}
 
-		const { picks: rawEnriched, categoryLastUpdated } =
-			await enrichPicksWithDataSource(rawPicks);
+		const specialSession = marketHolidayService.getSpecialSession(todayIST, "NSE");
+		const hasSpecialSession = !!specialSession;
+		const nseStatus = marketHolidayService.getMarketStatus("NSE");
+
+		// Pre-filter ?category and ?horizon BEFORE expensive live price/DB enrichment
+		const rawHorizon = req.query.horizon as string | undefined;
+		const categoryFilter = req.query.category as string | undefined;
+		const excludeExpired = req.query.includeExpired === "false";
+
+		let preFilteredPicks = rawPicks;
+		if (categoryFilter && categoryFilter !== "all") {
+			preFilteredPicks = preFilteredPicks.filter((p) => p.category === categoryFilter);
+		}
+		if (rawHorizon && rawHorizon !== "all") {
+			const targetH =
+				rawHorizon === "ultra_short" ? "ultra_short_term"
+				: rawHorizon === "short" ? "short_term"
+				: rawHorizon === "medium" ? "medium_term"
+				: rawHorizon === "long" ? "long_term"
+				: rawHorizon;
+			preFilteredPicks = preFilteredPicks.filter(
+				(p) => p.timeHorizon === targetH || (targetH === "ultra_short_term" && p.timeHorizon === "ultra_short"),
+			);
+		}
+		if (excludeExpired) {
+			preFilteredPicks = preFilteredPicks.filter((p) => p.status !== "expired" && !p.isExpired);
+		}
+
+		// Run pick enrichment and unified SSOT Macro Regime Snapshot concurrently
+		const [{ picks: rawEnriched, categoryLastUpdated }, macroRegime] = await Promise.all([
+			enrichPicksWithDataSource(preFilteredPicks),
+			buildUnifiedPotdMacroRegime({
+				todayIST,
+				isMarketSessionDay,
+				isMarketOpen: nseStatus.isOpen,
+				specialSession,
+			}),
+		]);
+
 		// Fix K: apply confidence decay before sending to clients
 		let picks = applyConfidenceDecay(rawEnriched);
 		// Retain picks (including expired picks) through recommended horizon + 1 calendar month unless caller opts out
-		const excludeExpired = req.query.includeExpired === "false";
 		picks = picks.filter((p) =>
 			excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
 		);
@@ -220,34 +256,8 @@ router.get("/today", async (req, res) => {
 			return p;
 		});
 
-		// Support ?horizon=intraday|ultra_short_term|short_term|medium_term|long_term query filter
-		const rawHorizon = req.query.horizon as string | undefined;
-		if (rawHorizon && rawHorizon !== "all") {
-			const targetH = rawHorizon === "ultra_short" ? "ultra_short_term" : rawHorizon === "short" ? "short_term" : rawHorizon === "medium" ? "medium_term" : rawHorizon === "long" ? "long_term" : rawHorizon;
-			picks = picks.filter((p) => p.timeHorizon === targetH || (targetH === "ultra_short_term" && p.timeHorizon === "ultra_short"));
-		}
-
-		// Support ?category=listed_stocks etc query filter
-		const categoryFilter = req.query.category as string | undefined;
-		if (categoryFilter && categoryFilter !== "all") {
-			picks = picks.filter((p) => p.category === categoryFilter);
-		}
-
 		const fallbackDate =
 			isFallback && picks.length > 0 ? picks[0].recoDate : undefined;
-
-		const isMarketTradingDay = marketHolidayService.isTradingDay(todayIST, "NSE");
-		const specialSession = marketHolidayService.getSpecialSession(todayIST, "NSE");
-		const hasSpecialSession = !!specialSession;
-		const nseStatus = marketHolidayService.getMarketStatus("NSE");
-
-		// Fetch unified SSOT Macro Regime Snapshot for HUD (identical benchmark values to Daily Market Brief)
-		const macroRegime = await buildUnifiedPotdMacroRegime({
-			todayIST,
-			isMarketSessionDay,
-			isMarketOpen: nseStatus.isOpen,
-			specialSession,
-		});
 
 		res.json({
 			success: true,
@@ -352,15 +362,15 @@ router.get("/live", async (req, res) => {
 		const limit = Math.min(Number.parseInt(req.query.limit as string) || 60, 100);
 		const targetPicks = filteredPicks.slice(0, limit);
 
-		const { picks: allPicks, categoryLastUpdated } =
-			await enrichPicksWithDataSource(targetPicks);
+		const [{ picks: allPicks, categoryLastUpdated }, maxUpdated] = await Promise.all([
+			enrichPicksWithDataSource(targetPicks),
+			pickOperationsService.getLastPickRefreshTimestamp(true),
+		]);
 		// Retain live & expired picks through (recommended time horizon + 1 month) for investor tracking & action
 		const excludeExpired = req.query.includeExpired === "false";
 		const picks = allPicks.filter((p) =>
 			excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
 		);
-
-		const maxUpdated = await pickOperationsService.getLastPickRefreshTimestamp(true);
 
 		res.json({
 			success: true,
@@ -389,7 +399,7 @@ router.get("/live", async (req, res) => {
 router.get("/history", async (req, res) => {
 	try {
 		const category = req.query.category as PickCategory | undefined;
-		const limit = Number.parseInt(req.query.limit as string) || 50;
+		const limit = Math.min(Math.max(1, Number.parseInt(req.query.limit as string) || 50), 200);
 
 		const rawPicks = await pickOfTheDayService.getPickHistory(category, limit);
 		const { picks, categoryLastUpdated } =
@@ -410,8 +420,10 @@ router.get("/history", async (req, res) => {
 
 router.get("/stats", async (req, res) => {
 	try {
-		const stats = await pickOfTheDayService.getPerformanceStats();
-		const maxUpdated = await pickOperationsService.getLastPickRefreshTimestamp(false);
+		const [stats, maxUpdated] = await Promise.all([
+			pickOfTheDayService.getPerformanceStats(),
+			pickOperationsService.getLastPickRefreshTimestamp(false),
+		]);
 
 		res.json({
 			success: true,
@@ -542,10 +554,11 @@ router.get("/admin/list", requireAdmin, async (req, res) => {
 	try {
 		const { category, status, limit = "50" } = req.query;
 
+		const safeLimit = Math.min(Math.max(1, Number.parseInt(limit as string) || 50), 200);
 		const picks = await pickOperationsService.listAdminPicks({
 			category: category as string | undefined,
 			status: status as string | undefined,
-			limit: Number.parseInt(limit as string),
+			limit: safeLimit,
 		});
 
 		const { picks: enrichedPicks } = await enrichPicksWithDataSource(picks);
@@ -901,12 +914,19 @@ router.get("/research/us-adr/:symbol", requireAuth, async (req: Request, res: Re
 	}
 	const ticker = symbol.toUpperCase();
 	try {
-		// Primary: Yahoo Finance for US-listed price + fundamentals
+		// Parallelize Yahoo chart + quoteSummary fetches
 		const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?range=1d&interval=1d`;
-		const yahooRes = await fetch(yahooUrl, {
-			headers: { "User-Agent": "Mozilla/5.0" },
-			signal: AbortSignal.timeout(6000),
-		});
+		const summaryUrl = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${ticker}?modules=summaryDetail,defaultKeyStatistics,financialData`;
+		const [yahooRes, summaryRes] = await Promise.all([
+			fetch(yahooUrl, {
+				headers: { "User-Agent": "Mozilla/5.0" },
+				signal: AbortSignal.timeout(6000),
+			}),
+			fetch(summaryUrl, {
+				headers: { "User-Agent": "Mozilla/5.0" },
+				signal: AbortSignal.timeout(6000),
+			}),
+		]);
 		let price: number | null = null;
 		let change1d: number | null = null;
 		if (yahooRes.ok) {
@@ -918,12 +938,6 @@ router.get("/research/us-adr/:symbol", requireAuth, async (req: Request, res: Re
 				: null;
 		}
 
-		// Secondary: Yahoo Finance quote summary for fundamentals
-		const summaryUrl = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${ticker}?modules=summaryDetail,defaultKeyStatistics,financialData`;
-		const summaryRes = await fetch(summaryUrl, {
-			headers: { "User-Agent": "Mozilla/5.0" },
-			signal: AbortSignal.timeout(6000),
-		});
 		let pe: number | null = null;
 		let eps: number | null = null;
 		let analystRating: string | null = null;

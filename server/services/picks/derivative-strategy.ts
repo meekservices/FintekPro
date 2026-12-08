@@ -1095,100 +1095,99 @@ export class DerivativeStrategy extends BaseStrategy {
 		let guardrailVetoCount = 0;
 		const istDay = Math.floor((Date.now() + 5.5 * 3600000) / 86400000);
 
-		// 1. Intraday Momentum Call: Liquid Benchmark Index (NIFTY / BANKNIFTY) — Option Buyer
 		const intradaySymbol = istDay % 2 === 0 ? "NIFTY" : "BANKNIFTY";
-		try {
-			const intradayRes = await this.generateCandidateWithOutcome({
-				symbol: intradaySymbol,
-				timeHorizon: "intraday",
-				persona: "BUYER",
-				context,
-				lotSizes,
-			});
-			if (intradayRes.pick) {
-				results.push(intradayRes.pick);
-			} else if (intradayRes.outcome === "GUARDRAIL_VETO") {
-				guardrailVetoCount++;
-				logger.info(
-					`[DerivativeStrategy] No-Quota Governance: Intraday ${intradaySymbol} vetoed (${intradayRes.reason}); skipping slot.`,
-					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "intraday", symbol: intradaySymbol, reason: intradayRes.reason },
-				);
-			} else {
-				const fb = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
-				if (fb) results.push(fb);
-			}
-		} catch (err) {
-			logger.warn(`[DerivativeStrategy] Intraday call generation error: ${err}`);
-			const fb = await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER");
-			if (fb) results.push(fb);
-		}
-
-		// 2. Weekly Expiry Income Spread: Liquid Benchmark Index (BANKNIFTY / NIFTY) — Option Seller
 		const weeklySymbol = intradaySymbol === "NIFTY" ? "BANKNIFTY" : "NIFTY";
-		try {
-			const weeklyRes = await this.generateCandidateWithOutcome({
-				symbol: weeklySymbol,
-				timeHorizon: "ultra_short_term",
-				persona: "SELLER",
-				context,
-				lotSizes,
-			});
-			if (weeklyRes.pick) {
-				results.push(weeklyRes.pick);
-			} else if (weeklyRes.outcome === "GUARDRAIL_VETO") {
-				guardrailVetoCount++;
-				logger.info(
-					`[DerivativeStrategy] No-Quota Governance: Weekly ${weeklySymbol} vetoed (${weeklyRes.reason}); skipping slot.`,
-					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "weekly", symbol: weeklySymbol, reason: weeklyRes.reason },
-				);
-			} else {
-				const fb = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
-				if (fb) results.push(fb);
-			}
-		} catch (err) {
-			logger.warn(`[DerivativeStrategy] Weekly call generation error: ${err}`);
-			const fb = await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER");
-			if (fb) results.push(fb);
-		}
-
-		// 3. Monthly Positional Swing: Liquid Single-Stock F&O or Monthly Index
 		const stockPool = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK"];
 		const freshStockPool = stockPool.filter((s) => !context.recentIds.has(s) && !context.recentIds.has(s.toLowerCase()));
 		const activeStockPool = freshStockPool.length > 0 ? freshStockPool : stockPool;
 		const monthlyStockSymbol = activeStockPool[istDay % activeStockPool.length];
 
-		try {
-			let monthlyRes = await this.generateCandidateWithOutcome({
-				symbol: monthlyStockSymbol,
-				timeHorizon: "short_term",
-				context,
-				lotSizes,
-			});
-			// If stock was banned or untradeable, try NIFTY monthly contract
-			if (!monthlyRes.pick) {
-				monthlyRes = await this.generateCandidateWithOutcome({
-					symbol: "NIFTY",
-					timeHorizon: "short_term",
-					context,
-					lotSizes,
-				});
-			}
-			if (monthlyRes.pick) {
-				results.push(monthlyRes.pick);
-			} else if (monthlyRes.outcome === "GUARDRAIL_VETO") {
-				guardrailVetoCount++;
-				logger.info(
-					`[DerivativeStrategy] No-Quota Governance: Monthly slot vetoed (${monthlyRes.reason}); skipping slot.`,
-					{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "monthly", symbol: monthlyStockSymbol, reason: monthlyRes.reason },
-				);
-			} else {
-				const fb = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
-				if (fb) results.push(fb);
-			}
-		} catch (err) {
-			logger.warn(`[DerivativeStrategy] Monthly call generation error: ${err}`);
-			const fb = await this.generateFallbackPick(context, monthlyStockSymbol, "short_term");
-			if (fb) results.push(fb);
+		// Execute all 3 horizon slots (Intraday, Weekly, Monthly) concurrently via Promise.all
+		const [intradayOut, weeklyOut, monthlyOut] = await Promise.all([
+			// 1. Intraday Momentum Call — Option Buyer
+			(async (): Promise<{ pick: DailyPickData | null; vetoed: boolean }> => {
+				try {
+					const intradayRes = await this.generateCandidateWithOutcome({
+						symbol: intradaySymbol,
+						timeHorizon: "intraday",
+						persona: "BUYER",
+						context,
+						lotSizes,
+					});
+					if (intradayRes.pick) return { pick: intradayRes.pick, vetoed: false };
+					if (intradayRes.outcome === "GUARDRAIL_VETO") {
+						logger.info(
+							`[DerivativeStrategy] No-Quota Governance: Intraday ${intradaySymbol} vetoed (${intradayRes.reason}); skipping slot.`,
+							{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "intraday", symbol: intradaySymbol, reason: intradayRes.reason },
+						);
+						return { pick: null, vetoed: true };
+					}
+					return { pick: await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER"), vetoed: false };
+				} catch (err) {
+					logger.warn(`[DerivativeStrategy] Intraday call generation error: ${err}`);
+					return { pick: await this.generateFallbackPick(context, intradaySymbol, "intraday", "BUYER"), vetoed: false };
+				}
+			})(),
+			// 2. Weekly Expiry Income Spread — Option Seller
+			(async (): Promise<{ pick: DailyPickData | null; vetoed: boolean }> => {
+				try {
+					const weeklyRes = await this.generateCandidateWithOutcome({
+						symbol: weeklySymbol,
+						timeHorizon: "ultra_short_term",
+						persona: "SELLER",
+						context,
+						lotSizes,
+					});
+					if (weeklyRes.pick) return { pick: weeklyRes.pick, vetoed: false };
+					if (weeklyRes.outcome === "GUARDRAIL_VETO") {
+						logger.info(
+							`[DerivativeStrategy] No-Quota Governance: Weekly ${weeklySymbol} vetoed (${weeklyRes.reason}); skipping slot.`,
+							{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "weekly", symbol: weeklySymbol, reason: weeklyRes.reason },
+						);
+						return { pick: null, vetoed: true };
+					}
+					return { pick: await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER"), vetoed: false };
+				} catch (err) {
+					logger.warn(`[DerivativeStrategy] Weekly call generation error: ${err}`);
+					return { pick: await this.generateFallbackPick(context, weeklySymbol, "ultra_short_term", "SELLER"), vetoed: false };
+				}
+			})(),
+			// 3. Monthly Positional Swing — Single-Stock F&O or Monthly Index
+			(async (): Promise<{ pick: DailyPickData | null; vetoed: boolean }> => {
+				try {
+					let monthlyRes = await this.generateCandidateWithOutcome({
+						symbol: monthlyStockSymbol,
+						timeHorizon: "short_term",
+						context,
+						lotSizes,
+					});
+					if (!monthlyRes.pick) {
+						monthlyRes = await this.generateCandidateWithOutcome({
+							symbol: "NIFTY",
+							timeHorizon: "short_term",
+							context,
+							lotSizes,
+						});
+					}
+					if (monthlyRes.pick) return { pick: monthlyRes.pick, vetoed: false };
+					if (monthlyRes.outcome === "GUARDRAIL_VETO") {
+						logger.info(
+							`[DerivativeStrategy] No-Quota Governance: Monthly slot vetoed (${monthlyRes.reason}); skipping slot.`,
+							{ event: "DERIVATIVE_NO_QUOTA_SKIPPED", slot: "monthly", symbol: monthlyStockSymbol, reason: monthlyRes.reason },
+						);
+						return { pick: null, vetoed: true };
+					}
+					return { pick: await this.generateFallbackPick(context, monthlyStockSymbol, "short_term"), vetoed: false };
+				} catch (err) {
+					logger.warn(`[DerivativeStrategy] Monthly call generation error: ${err}`);
+					return { pick: await this.generateFallbackPick(context, monthlyStockSymbol, "short_term"), vetoed: false };
+				}
+			})(),
+		]);
+
+		for (const slot of [intradayOut, weeklyOut, monthlyOut]) {
+			if (slot.pick) results.push(slot.pick);
+			if (slot.vetoed) guardrailVetoCount++;
 		}
 
 		if (results.length > 0) return results;
@@ -1365,11 +1364,14 @@ export class DerivativeStrategy extends BaseStrategy {
 				};
 			}
 
-			// ── Multi-Tenure Monthly Expiries (M1, M2, M3) Analysis ───────────────────
+			// ── Multi-Tenure Monthly Expiries (M1, M2, M3) Analysis (short_term only) ──
 			const isPutOriented = strategy.name.includes("Put") || strategy.outlook === "bearish";
-			const multiExpiryComparison = await derivativesService
-				.getMultiExpiryCalls(selectedSymbol, isPutOriented ? "PE" : "CE")
-				.catch(() => null);
+			const multiExpiryComparison =
+				timeHorizon === "short_term"
+					? await derivativesService
+							.getMultiExpiryCalls(selectedSymbol, isPutOriented ? "PE" : "CE")
+							.catch(() => null)
+					: null;
 
 			if (timeHorizon === "short_term" && multiExpiryComparison?.calls && multiExpiryComparison.calls.length >= 2) {
 				if (strategy.strategyType === "BUYER") {
@@ -2487,13 +2489,18 @@ export class DerivativeStrategy extends BaseStrategy {
 			// 1. If pick with keyMetrics.legs is provided, compute live MTM from legs
 			if (pick?.keyMetrics?.legs && Array.isArray(pick.keyMetrics.legs) && pick.keyMetrics.legs.length > 0) {
 				const symbol = (pick.symbol || instrumentId.split(/[ _]/)[0] || "NIFTY").toUpperCase();
-				let spotPrice = 0;
 
-				try {
-					spotPrice = await derivativesService.getSpotPrice(symbol);
-				} catch {
-					// Fallback to recorded spot price
-					spotPrice = Number(pick.keyMetrics.spotPrice || pick.recoPrice || 0);
+				// Fetch options chain first — chain.underlyingValue already carries live spot price
+				// avoiding a redundant sequential getSpotPrice() network round-trip.
+				const chain = await derivativesService.getOptionsChain(symbol).catch(() => null);
+				let spotPrice = Number((chain as any)?.underlyingValue || 0);
+
+				if (spotPrice <= 0) {
+					try {
+						spotPrice = await derivativesService.getSpotPrice(symbol);
+					} catch {
+						spotPrice = Number(pick.keyMetrics.spotPrice || pick.recoPrice || 0);
+					}
 				}
 
 				if (spotPrice <= 0) {
@@ -2505,9 +2512,6 @@ export class DerivativeStrategy extends BaseStrategy {
 				const dte = Math.max(1, Math.ceil(dteMs / 86400000));
 				const iv = Number(pick.keyMetrics.iv || pick.keyMetrics.impliedVolatility || 18);
 				const lotSize = Number(pick.keyMetrics.lotSize || 65);
-
-				// Fetch option chain for real-time market prices of legs
-				const chain = await derivativesService.getOptionsChain(symbol).catch(() => null);
 
 				let netDebit = 0;
 				for (const leg of pick.keyMetrics.legs) {

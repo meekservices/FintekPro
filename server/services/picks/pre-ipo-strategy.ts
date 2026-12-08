@@ -20,7 +20,7 @@
 
 import { db } from "../../db";
 import { unlistedCompanies, companyRatios, companyFinancials, listedStocks } from "@shared/schema";
-import { eq, asc, and } from "drizzle-orm";
+import { eq, asc, and, inArray, sql } from "drizzle-orm";
 import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import {
@@ -60,14 +60,30 @@ export class PreIpoStrategy extends BaseStrategy {
 
 			if (companies.length === 0) return null;
 
-			// Guard: Fetch listed stock identifiers to strictly exclude any company that has graduated to listed (e.g. Swiggy)
-			const listedRows = await db
-				.select({
-					symbol: listedStocks.symbol,
-					companyName: listedStocks.companyName,
-					isin: listedStocks.isin,
-				})
-				.from(listedStocks);
+			// Guard: Filtered lookup in listed_stocks for ONLY the candidate companies (eliminates full-table scan)
+			const candidateNamesLower = Array.from(new Set(companies.map((c) => c.name.toLowerCase().trim()).filter(Boolean)));
+			const candidateIsinsLower = Array.from(new Set(companies.map((c) => c.isin?.toLowerCase().trim()).filter((x): x is string => Boolean(x))));
+			const listedMatchPredicates = [];
+			if (candidateNamesLower.length > 0) {
+				const namesArr = sql`ARRAY[${sql.join(candidateNamesLower.map((n) => sql`${n}`), sql`, `)}]::text[]`;
+				listedMatchPredicates.push(sql`LOWER(TRIM(${listedStocks.companyName})) = ANY(${namesArr})`);
+				listedMatchPredicates.push(sql`LOWER(TRIM(${listedStocks.symbol})) = ANY(${namesArr})`);
+			}
+			if (candidateIsinsLower.length > 0) {
+				const isinsArr = sql`ARRAY[${sql.join(candidateIsinsLower.map((i) => sql`${i}`), sql`, `)}]::text[]`;
+				listedMatchPredicates.push(sql`LOWER(TRIM(${listedStocks.isin})) = ANY(${isinsArr})`);
+			}
+
+			const listedRows = listedMatchPredicates.length > 0
+				? await db
+						.select({
+							symbol: listedStocks.symbol,
+							companyName: listedStocks.companyName,
+							isin: listedStocks.isin,
+						})
+						.from(listedStocks)
+						.where(sql`(${sql.join(listedMatchPredicates, sql` OR `)})`)
+				: [];
 
 			const listedNames = new Set(
 				listedRows.map((r) => r.companyName.toLowerCase().trim()),
@@ -96,24 +112,43 @@ export class PreIpoStrategy extends BaseStrategy {
 
 			if (freshCompanies.length === 0) return null;
 
+			// Batch-fetch ratios & financials across all fresh candidates in 2 queries (was 2×N queries)
+			const companyIds = freshCompanies.map((c) => c.id);
+			const [allRatios, allFinancials] = await Promise.all([
+				db
+					.select()
+					.from(companyRatios)
+					.where(inArray(companyRatios.companyId, companyIds))
+					.orderBy(asc(companyRatios.financialYear)),
+				db
+					.select()
+					.from(companyFinancials)
+					.where(inArray(companyFinancials.companyId, companyIds))
+					.orderBy(asc(companyFinancials.financialYear)),
+			]);
+			const ratiosByCompany = new Map<typeof companyIds[number], typeof allRatios>();
+			for (const r of allRatios) {
+				const list = ratiosByCompany.get(r.companyId) ?? [];
+				if (list.length < 5) {
+					list.push(r);
+					ratiosByCompany.set(r.companyId, list);
+				}
+			}
+			const financialsByCompany = new Map<typeof companyIds[number], typeof allFinancials>();
+			for (const f of allFinancials) {
+				const list = financialsByCompany.get(f.companyId) ?? [];
+				if (list.length < 5) {
+					list.push(f);
+					financialsByCompany.set(f.companyId, list);
+				}
+			}
+
 			// ── 3. Score each company using EV-aware pre-IPO model ─────────────
 			const scoredRaw = (
 				await Promise.all(
 					freshCompanies.map(async (company) => {
-						// 5 years ascending — needed for CAGR and EV computation
-						const ratios = await db
-							.select()
-							.from(companyRatios)
-							.where(eq(companyRatios.companyId, company.id))
-							.orderBy(asc(companyRatios.financialYear))
-							.limit(5);
-
-						const financials = await db
-							.select()
-							.from(companyFinancials)
-							.where(eq(companyFinancials.companyId, company.id))
-							.orderBy(asc(companyFinancials.financialYear))
-							.limit(5);
+						const ratios = ratiosByCompany.get(company.id) ?? [];
+						const financials = financialsByCompany.get(company.id) ?? [];
 
 						// Map DB rows to EV input format
 						const yearlyData: YearlyFinancial[] = financials.map((f) => ({
