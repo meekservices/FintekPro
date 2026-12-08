@@ -7,6 +7,7 @@
  */
 
 import { useState } from "react";
+import { Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -172,14 +173,22 @@ export default function AlgoTestCentrePage() {
 	const {
 		data: overviewRes,
 		isLoading: loadingOverview,
+		error: overviewError,
 		refetch: refetchOverview,
 		isFetching: fetchingOverview,
 	} = useQuery<{ success: boolean; data: OverviewPayload }>({
 		queryKey: ["/api/admin/algo-test-centre/overview", marketFilter],
 		queryFn: () =>
 			apiRequest(`/api/admin/algo-test-centre/overview?market=${marketFilter}`),
-		refetchInterval: 30000,
+		retry: false,
+		refetchInterval: (query) => (query.state.error ? false : 30000),
 	});
+
+	const overviewErrMsg =
+		overviewError instanceof Error ? overviewError.message : "";
+	const isMfaRequired =
+		overviewErrMsg.includes("MFA_REQUIRED") ||
+		overviewErrMsg.toLowerCase().includes("multi-factor authentication");
 
 	const { data: positionsRes, refetch: refetchPositions } = useQuery<{
 		success: boolean;
@@ -188,6 +197,7 @@ export default function AlgoTestCentrePage() {
 		queryKey: ["/api/admin/algo-test-centre/positions", marketFilter],
 		queryFn: () =>
 			apiRequest(`/api/admin/algo-test-centre/positions?market=${marketFilter}`),
+		enabled: !isMfaRequired,
 		refetchInterval: 30000,
 	});
 
@@ -200,6 +210,7 @@ export default function AlgoTestCentrePage() {
 			apiRequest(
 				`/api/admin/algo-test-centre/trades?market=${marketFilter}&page=${tradePage}&limit=25`,
 			),
+		enabled: !isMfaRequired,
 	});
 
 	const { data: curveRes } = useQuery<{
@@ -215,6 +226,7 @@ export default function AlgoTestCentrePage() {
 		queryKey: ["/api/admin/algo-test-centre/equity-curve", marketFilter],
 		queryFn: () =>
 			apiRequest(`/api/admin/algo-test-centre/equity-curve?market=${marketFilter}`),
+		enabled: !isMfaRequired,
 		refetchInterval: 60000,
 	});
 
@@ -311,6 +323,35 @@ export default function AlgoTestCentrePage() {
 				</div>
 				<Skeleton className="h-96 w-full" />
 			</div>
+		);
+	}
+
+	if (isMfaRequired) {
+		return (
+			<Card className="border-amber-500/40 bg-amber-500/5 max-w-2xl mx-auto mt-8">
+				<CardHeader>
+					<CardTitle className="flex items-center gap-2 text-lg">
+						<Lock className="h-5 w-5 text-amber-500" />
+						Multi-Factor Authentication (MFA) Required
+					</CardTitle>
+					<CardDescription>
+						SEBI Cybersecurity &amp; Cyber Resilience Framework 2023 (Clause 4.3) requires Super Admin / Admin sessions to verify 2FA (TOTP) or Passkey (WebAuthn) once every 8 hours before accessing the Prop Algo Test Centre.
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="flex flex-wrap items-center gap-3">
+					<Button asChild>
+						<Link href="/admin/settings">Verify MFA in Admin Settings</Link>
+					</Button>
+					<Button
+						variant="outline"
+						onClick={() => refetchOverview()}
+						disabled={fetchingOverview}
+					>
+						<RefreshCw className={`h-4 w-4 mr-1.5 ${fetchingOverview ? "animate-spin" : ""}`} />
+						Retry After Verification
+					</Button>
+				</CardContent>
+			</Card>
 		);
 	}
 
