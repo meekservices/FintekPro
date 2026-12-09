@@ -1,0 +1,443 @@
+/**
+ * FintekPro Academy NISM Monetization & Pro Mock Routes (/api/academy/nism)
+ *
+ * Complies with FintekPro Global Coding Rules (GCR v1.0):
+ * - Thin API controller ONLY (zero business logic, zero direct DB access)
+ * - Zero trust: validates all inputs via Zod before calling services
+ * - Standardized API envelope: { success, data, meta: { timestamp, version } }
+ * - Standardized errors: { success: false, error_code, message, retryable }
+ * - Pagination (page, limit, total) on all list endpoints
+ */
+
+import { Router, type NextFunction, type Request, type Response } from "express";
+import { z } from "zod";
+import { requireAuth } from "../middleware/roleMiddleware";
+import { nismMonetizationService } from "../services/nism-monetization-service";
+import {
+	nismMockEngineService,
+	type NismMockMode,
+} from "../services/nism-mock-engine-service";
+
+const API_VERSION = "1.0.0";
+const router = Router();
+
+interface AuthenticatedUser {
+	id?: string;
+	email?: string;
+	phone?: string;
+	mobile?: string;
+	firstName?: string;
+	lastName?: string;
+	name?: string;
+	roles?: string[];
+	role?: string;
+}
+
+function getAuthUser(req: Request): AuthenticatedUser | undefined {
+	return (req as Request & { user?: AuthenticatedUser }).user;
+}
+
+function isPartnerUser(user: AuthenticatedUser | undefined): boolean {
+	if (!user) return false;
+	const roles = Array.isArray(user.roles)
+		? user.roles
+		: user.role
+			? [user.role]
+			: [];
+	return roles.some((r) =>
+		["partner", "agent", "advisor", "sub_broker", "admin", "superadmin"].includes(
+			r.toLowerCase(),
+		),
+	);
+}
+
+function sendOk<T>(res: Response, data: T, status = 200): void {
+	res.status(status).json({
+		success: true,
+		data,
+		meta: {
+			timestamp: new Date().toISOString(),
+			version: API_VERSION,
+		},
+	});
+}
+
+function sendErr(
+	res: Response,
+	status: number,
+	errorCode: string,
+	message: string,
+	retryable = false,
+): void {
+	res.status(status).json({
+		success: false,
+		error_code: errorCode,
+		message,
+		retryable,
+		meta: {
+			timestamp: new Date().toISOString(),
+			version: API_VERSION,
+		},
+	});
+}
+
+const asyncHandler =
+	(fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) =>
+	(req: Request, res: Response, next: NextFunction): void => {
+		Promise.resolve(fn(req, res, next)).catch((err: unknown) => {
+			const msg = err instanceof Error ? err.message : "Unexpected server error";
+			if (msg.startsWith("INVALID_PLAN:")) {
+				sendErr(res, 400, "INVALID_PLAN", msg.replace("INVALID_PLAN: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("INVALID_COURSE:")) {
+				sendErr(res, 400, "INVALID_COURSE", msg.replace("INVALID_COURSE: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("INVALID_COUPON:")) {
+				sendErr(res, 400, "INVALID_COUPON", msg.replace("INVALID_COUPON: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("ORDER_NOT_FOUND:")) {
+				sendErr(res, 404, "ORDER_NOT_FOUND", msg.replace("ORDER_NOT_FOUND: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("GATEWAY_ERROR:")) {
+				sendErr(res, 502, "GATEWAY_ERROR", msg.replace("GATEWAY_ERROR: ", ""), true);
+				return;
+			}
+			sendErr(res, 500, "NISM_ACADEMY_ERROR", msg, true);
+		});
+	};
+
+const validateCouponSchema = z.object({
+	couponCode: z.string().min(2).max(48),
+	planCode: z.string().min(2).max(64),
+	quantity: z.number().int().min(1).max(500).optional(),
+});
+
+const checkoutSchema = z.object({
+	planCode: z.string().min(2).max(64),
+	selectedCourseId: z.string().min(2).max(64).optional(),
+	couponCode: z.string().max(48).optional(),
+	quantity: z.number().int().min(1).max(500).optional(),
+	returnUrl: z.string().url().optional(),
+});
+
+const submitMockSchema = z.object({
+	sessionId: z.string().min(3).max(96),
+	mode: z.enum(["demo", "practice", "exam", "wrong_only"]),
+	totalQuestionsInSession: z.number().int().min(1).max(200).optional(),
+	answers: z
+		.array(
+			z.object({
+				questionId: z.string().min(1).max(128),
+				selectedIndex: z.number().int().min(0).max(5),
+				timeSpentSec: z.number().int().min(0).max(3600).optional(),
+			}),
+		)
+		.min(1)
+		.max(200),
+});
+
+/**
+ * GET /api/academy/nism/plans
+ * Public paginated pricing catalog for NISM Exam Passes, Bundles & B2B Packs.
+ */
+router.get(
+	"/plans",
+	asyncHandler(async (req, res) => {
+		const page = Number(req.query.page ?? 1);
+		const limit = Number(req.query.limit ?? 20);
+		const tier = typeof req.query.tier === "string" ? req.query.tier : undefined;
+		const result = await nismMonetizationService.listPlans({ page, limit, tier });
+		sendOk(res, result);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/entitlements
+ * Returns the authenticated user's active Pro entitlements + partner discount eligibility.
+ */
+router.get(
+	"/entitlements",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		const userId = user?.id;
+		if (!userId) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const active = await nismMonetizationService.getActiveEntitlements(userId);
+		const hasAllAccess = active.some((e) => e.courseId === "*");
+		sendOk(res, {
+			userId,
+			hasAllAccess,
+			partnerLoyaltyEligible: isPartnerUser(user),
+			partnerCouponHint: isPartnerUser(user) ? "PARTNER50" : "LAUNCH20",
+			entitlements: active.map((e) => ({
+				courseId: e.courseId,
+				planCode: e.planCode,
+				orderRef: e.orderRef,
+				grantSource: e.grantSource,
+				startsAt: e.startsAt.toISOString(),
+				expiresAt: e.expiresAt.toISOString(),
+				feebackEligible: e.feebackEligible,
+			})),
+		});
+	}),
+);
+
+/**
+ * GET /api/academy/nism/courses/:courseId/access
+ * Returns course-specific Free vs Pro feature flags for the authenticated candidate.
+ */
+router.get(
+	"/courses/:courseId/access",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const status = await nismMonetizationService.checkCourseAccess(
+			user.id,
+			req.params.courseId,
+		);
+		sendOk(res, status);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/coupons/validate
+ * Deterministic coupon validation & GST quote preview.
+ */
+router.post(
+	"/coupons/validate",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const parsed = validateCouponSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid payload", false);
+			return;
+		}
+		const user = getAuthUser(req);
+		const result = await nismMonetizationService.validateCoupon({
+			...parsed.data,
+			isActivePartner: isPartnerUser(user),
+		});
+		if (!result.valid) {
+			sendErr(res, 400, "INVALID_COUPON", result.reason || "Invalid coupon code", false);
+			return;
+		}
+		sendOk(res, result);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/checkout
+ * Idempotent Cashfree/PhonePe UPI order creation (requires Idempotency-Key header).
+ */
+router.post(
+	"/checkout",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const idempotencyKey =
+			(req.headers["idempotency-key"] as string | undefined)?.trim() ||
+			(typeof req.body?.idempotencyKey === "string"
+				? req.body.idempotencyKey.trim()
+				: "");
+		if (!idempotencyKey || idempotencyKey.length < 8) {
+			sendErr(
+				res,
+				400,
+				"MISSING_IDEMPOTENCY_KEY",
+				"An Idempotency-Key header (min 8 chars) is required for safe payment retries.",
+				false,
+			);
+			return;
+		}
+		const parsed = checkoutSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid checkout request", false);
+			return;
+		}
+
+		const fullName =
+			user.name ||
+			[user.firstName, user.lastName].filter(Boolean).join(" ") ||
+			"FintekPro Candidate";
+		const order = await nismMonetizationService.createCheckoutOrder({
+			userId: user.id,
+			planCode: parsed.data.planCode,
+			selectedCourseId: parsed.data.selectedCourseId,
+			couponCode: parsed.data.couponCode,
+			quantity: parsed.data.quantity,
+			returnUrl: parsed.data.returnUrl,
+			idempotencyKey,
+			isActivePartner: isPartnerUser(user),
+			customerName: fullName,
+			customerEmail: user.email,
+			customerPhone: user.mobile || user.phone,
+		});
+		sendOk(res, order, order.idempotentReplay ? 200 : 201);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/orders/:orderRef/verify
+ * Verify Cashfree/PhonePe payment settlement and activate Pro entitlements idempotently.
+ */
+router.post(
+	"/orders/:orderRef/verify",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const result = await nismMonetizationService.verifyAndActivateOrder(
+			req.params.orderRef,
+			user.id,
+		);
+		sendOk(res, result);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/orders
+ * Paginated order & GST invoice history for the authenticated user.
+ */
+router.get(
+	"/orders",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const page = Number(req.query.page ?? 1);
+		const limit = Number(req.query.limit ?? 20);
+		const result = await nismMonetizationService.listUserOrders(
+			user.id,
+			page,
+			limit,
+		);
+		sendOk(res, result);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/courses/:courseId/mock
+ * Generate a freemium or Pro mock paper in demo | practice | exam | wrong_only mode.
+ */
+router.get(
+	"/courses/:courseId/mock",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const rawMode = String(req.query.mode ?? "demo").toLowerCase();
+		const allowedModes: NismMockMode[] = ["demo", "practice", "exam", "wrong_only"];
+		if (!allowedModes.includes(rawMode as NismMockMode)) {
+			sendErr(res, 400, "INVALID_MODE", "Mode must be one of: demo, practice, exam, wrong_only.", false);
+			return;
+		}
+		const chapter =
+			req.query.chapter !== undefined && req.query.chapter !== ""
+				? Number(req.query.chapter)
+				: undefined;
+		const questionCount =
+			req.query.count !== undefined && req.query.count !== ""
+				? Number(req.query.count)
+				: undefined;
+
+		const paper = await nismMockEngineService.generateMockPaper({
+			userId: user.id,
+			courseId: req.params.courseId,
+			mode: rawMode as NismMockMode,
+			chapter: Number.isFinite(chapter) ? chapter : undefined,
+			questionCount: Number.isFinite(questionCount) ? questionCount : undefined,
+		});
+		sendOk(res, paper);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/courses/:courseId/mock/submit
+ * Submit mock session answers, compute deterministic CBT negative-marked score, and record attempts.
+ */
+router.post(
+	"/courses/:courseId/mock/submit",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const parsed = submitMockSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid submission", false);
+			return;
+		}
+		const result = await nismMockEngineService.submitMockSession({
+			userId: user.id,
+			courseId: req.params.courseId,
+			sessionId: parsed.data.sessionId,
+			mode: parsed.data.mode,
+			answers: parsed.data.answers,
+			totalQuestionsInSession: parsed.data.totalQuestionsInSession,
+		});
+		sendOk(res, result);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/courses/:courseId/heatmap
+ * Returns Chapter Weakness Heatmap & unresolved wrong-question counts.
+ */
+router.get(
+	"/courses/:courseId/heatmap",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const access = await nismMonetizationService.checkCourseAccess(
+			user.id,
+			req.params.courseId,
+		);
+		if (!access.hasProAccess) {
+			sendErr(
+				res,
+				403,
+				"PRO_PASS_REQUIRED",
+				"Chapter Weakness Heatmap requires an active NISM Pro Pass for this course.",
+				false,
+			);
+			return;
+		}
+		const heatmap = await nismMockEngineService.getChapterWeaknessHeatmap(
+			user.id,
+			req.params.courseId,
+		);
+		sendOk(res, heatmap);
+	}),
+);
+
+export default router;

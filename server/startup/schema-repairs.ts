@@ -7960,6 +7960,113 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_sovereign_yield_curve_updated ON sovereign_yield_curve (updated_at);
+
+      -- FintekPro Academy NISM Monetization & Pro Mock Engine (YT-SOP v2.1.0 / Sprint 1)
+      CREATE TABLE IF NOT EXISTS nism_pass_plans (
+        id SERIAL PRIMARY KEY,
+        code VARCHAR(64) NOT NULL UNIQUE,
+        name VARCHAR(160) NOT NULL,
+        description TEXT NOT NULL,
+        tier VARCHAR(32) NOT NULL,
+        selection_mode VARCHAR(24) NOT NULL DEFAULT 'fixed',
+        course_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        base_price_inr NUMERIC(10, 2) NOT NULL,
+        gst_rate_pct NUMERIC(5, 2) NOT NULL DEFAULT 18.00,
+        validity_days INTEGER NOT NULL DEFAULT 60,
+        seat_count INTEGER NOT NULL DEFAULT 1,
+        feeback_eligible BOOLEAN NOT NULL DEFAULT FALSE,
+        features JSONB NOT NULL DEFAULT '[]'::jsonb,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'system'
+      );
+      CREATE INDEX IF NOT EXISTS idx_nism_pass_plans_tier_active ON nism_pass_plans (tier, is_active);
+
+      CREATE TABLE IF NOT EXISTS nism_coupons (
+        code VARCHAR(48) PRIMARY KEY,
+        description VARCHAR(200) NOT NULL,
+        discount_type VARCHAR(16) NOT NULL,
+        discount_value NUMERIC(10, 2) NOT NULL,
+        applicable_plan_codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+        max_redemptions INTEGER,
+        redemptions_count INTEGER NOT NULL DEFAULT 0,
+        partner_only BOOLEAN NOT NULL DEFAULT FALSE,
+        expires_at TIMESTAMPTZ,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'system'
+      );
+      CREATE INDEX IF NOT EXISTS idx_nism_coupons_active ON nism_coupons (is_active);
+
+      CREATE TABLE IF NOT EXISTS nism_pass_orders (
+        id SERIAL PRIMARY KEY,
+        order_ref VARCHAR(64) NOT NULL UNIQUE,
+        user_id VARCHAR(255) NOT NULL,
+        plan_code VARCHAR(64) NOT NULL,
+        selected_course_id VARCHAR(64),
+        coupon_code VARCHAR(48),
+        quantity INTEGER NOT NULL DEFAULT 1,
+        idempotency_key VARCHAR(128) NOT NULL,
+        gateway VARCHAR(24) NOT NULL,
+        gateway_order_id VARCHAR(128),
+        payment_session_id VARCHAR(255),
+        payment_url TEXT,
+        subtotal_inr NUMERIC(10, 2) NOT NULL,
+        discount_inr NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        taxable_inr NUMERIC(10, 2) NOT NULL,
+        gst_inr NUMERIC(10, 2) NOT NULL,
+        total_inr NUMERIC(10, 2) NOT NULL,
+        pricing_meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+        status VARCHAR(24) NOT NULL DEFAULT 'pending',
+        invoice_number VARCHAR(64),
+        paid_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS unq_nism_pass_orders_user_idem ON nism_pass_orders (user_id, idempotency_key);
+      CREATE INDEX IF NOT EXISTS idx_nism_pass_orders_user_status ON nism_pass_orders (user_id, status);
+      CREATE INDEX IF NOT EXISTS idx_nism_pass_orders_gateway_id ON nism_pass_orders (gateway_order_id);
+
+      CREATE TABLE IF NOT EXISTS nism_user_entitlements (
+        id SERIAL PRIMARY KEY,
+        user_id VARCHAR(255) NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        plan_code VARCHAR(64) NOT NULL,
+        order_ref VARCHAR(64),
+        grant_source VARCHAR(24) NOT NULL DEFAULT 'purchase',
+        starts_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ NOT NULL,
+        feeback_eligible BOOLEAN NOT NULL DEFAULT FALSE,
+        feeback_claimed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE INDEX IF NOT EXISTS idx_nism_entitlements_user_course ON nism_user_entitlements (user_id, course_id);
+      CREATE INDEX IF NOT EXISTS idx_nism_entitlements_expiry ON nism_user_entitlements (expires_at);
+
+      CREATE TABLE IF NOT EXISTS nism_question_attempts (
+        id SERIAL PRIMARY KEY,
+        user_id VARCHAR(255) NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        question_id VARCHAR(128) NOT NULL,
+        chapter INTEGER NOT NULL DEFAULT 1,
+        chapter_title VARCHAR(200),
+        mode VARCHAR(24) NOT NULL,
+        selected_index INTEGER NOT NULL,
+        is_correct BOOLEAN NOT NULL,
+        time_spent_sec INTEGER NOT NULL DEFAULT 0,
+        session_id VARCHAR(96) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE INDEX IF NOT EXISTS idx_nism_attempts_user_course_correct ON nism_question_attempts (user_id, course_id, is_correct);
+      CREATE INDEX IF NOT EXISTS idx_nism_attempts_user_session ON nism_question_attempts (user_id, session_id);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

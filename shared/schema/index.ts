@@ -47,3 +47,4 @@ export * from "./telephony";
 export * from "./treasury";
 export * from "./alpha-baskets";
 export * from "./prop-algo-paper";
+export * from "./nism-monetization";

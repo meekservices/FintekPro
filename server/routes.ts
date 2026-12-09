@@ -25,6 +25,7 @@ import marketStreamRouter from "./routes/market-stream-routes";
 import agentRoutes from "./agent-routes";
 import agentEmpanelmentRoutes from "./routes/agent-empanelment";
 import knowledgeHubRoutes from "./routes/knowledge-hub-routes";
+import nismMonetizationRoutes from "./routes/nism-monetization-routes";
 import cloudSchedulerRouter from "./routes/cloud-scheduler-routes";
 import userIntentRouter from "./routes/user-intent-routes";
 import agentTrackerRoutes from "./routes/agent-tracker";
@@ -441,6 +442,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/google-calendar", googleCalendarRoutes);
 	app.use("/api/unified-cart", unifiedCartRouter);
 	app.use("/api/knowledge-hub", knowledgeHubRoutes);
+	app.use("/api/academy/nism", nismMonetizationRoutes);
 	app.use("/api/cron", cloudSchedulerRouter);
 	app.use("/api/user-intent", userIntentRouter);
 

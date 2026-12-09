@@ -30,6 +30,7 @@ import {
 	XCircle,
 	Search,
 	Calculator,
+	Crown,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -65,6 +66,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { NismCurriculumModal } from "@/components/NismCurriculumModal";
 import { NismInstitutionalVideoPlayer } from "@/components/NismInstitutionalVideoPlayer";
+import { NismExamPassModal } from "@/components/NismExamPassModal";
 
 interface CertificationLevel {
 	level: number;
@@ -253,6 +255,55 @@ export default function AgentKnowledgeCertifications() {
 		score: number;
 	} | null>(null);
 	const [launchingCourseId, setLaunchingCourseId] = useState<string | null>(null);
+
+	// NISM Pro Exam Pass & Weakness Heatmap modal state
+	const [examPassModal, setExamPassModal] = useState<{
+		isOpen: boolean;
+		courseId: string;
+		courseTitle: string;
+		defaultTab: "plans" | "analytics";
+		pendingOrderRef?: string | null;
+	}>({
+		isOpen: false,
+		courseId: "nism-vd",
+		courseTitle: "FintekPro Academy NISM Pro Pass",
+		defaultTab: "plans",
+		pendingOrderRef: null,
+	});
+
+	const { data: nismEntitlementsRes } = useQuery<{
+		success: boolean;
+		data?: {
+			hasAllAccess: boolean;
+			entitlements: Array<{ courseId: string; planCode: string; expiresAt: string }>;
+		};
+	}>({
+		queryKey: ["/api/academy/nism/entitlements"],
+	});
+
+	const hasProForCourse = (cid: string): boolean => {
+		const d = nismEntitlementsRes?.data;
+		if (!d) return false;
+		if (d.hasAllAccess) return true;
+		return d.entitlements.some(
+			(e) => e.courseId === "*" || e.courseId.toLowerCase() === cid.toLowerCase(),
+		);
+	};
+
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		const params = new URLSearchParams(window.location.search);
+		const orderRef = params.get("nismOrder");
+		if (orderRef) {
+			setExamPassModal({
+				isOpen: true,
+				courseId: "nism-vd",
+				courseTitle: "Verify Your NISM Pro Exam Pass",
+				defaultTab: "plans",
+				pendingOrderRef: orderRef,
+			});
+		}
+	}, []);
 
 	// NISM SSO Launch Gateway state
 	const [nismLaunchModal, setNismLaunchModal] = useState<{
@@ -1415,7 +1466,24 @@ export default function AgentKnowledgeCertifications() {
 													<ExternalLink className="h-3 w-3 ml-0.5 opacity-60" />
 												</Button>
 
-												{["nism-vd", "nism-va", "nism-viii", "nism-iv"].includes((course.courseId || "").toLowerCase()) && (
+												{[
+													"nism-vd",
+													"nism-va",
+													"nism-vb",
+													"nism-cpe-mf",
+													"nism-viii",
+													"nism-iv",
+													"nism-i",
+													"nism-xiii",
+													"nism-xa",
+													"nism-xb",
+													"nism-xv",
+													"nism-xxia",
+													"nism-xxib",
+													"nism-xixa",
+													"nism-xixb",
+													"nism-xixc",
+												].includes((course.courseId || "").toLowerCase()) && (
 													<Button
 														size="sm"
 														className="bg-amber-600 hover:bg-amber-700 text-white h-8 flex items-center gap-1.5 text-xs font-bold px-3 shadow-xs"
@@ -1434,6 +1502,29 @@ export default function AgentKnowledgeCertifications() {
 														</span>
 													</Button>
 												)}
+
+												<Button
+													size="sm"
+													variant="outline"
+													className={
+														hasProForCourse(course.courseId)
+															? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
+															: "border-purple-500/50 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
+													}
+													onClick={() =>
+														setExamPassModal({
+															isOpen: true,
+															courseId: course.courseId,
+															courseTitle: course.title,
+															defaultTab: hasProForCourse(course.courseId) ? "analytics" : "plans",
+														})
+													}
+												>
+													<Crown className="h-3.5 w-3.5" />
+													<span>
+														{hasProForCourse(course.courseId) ? "Pro Analytics" : "Pro Pass"}
+													</span>
+												</Button>
 
 												<Button
 													size="sm"
@@ -3548,6 +3639,17 @@ export default function AgentKnowledgeCertifications() {
 				onClose={() => setIsCurriculumOpen(false)}
 				courseId={curriculumCourseId}
 				onStartMock={(paper) => handleStartNismPracticeTest(curriculumCourseId, paper, "practice")}
+			/>
+
+			{/* NISM Pro Exam Pass Checkout & Weakness Heatmap Modal */}
+			<NismExamPassModal
+				isOpen={examPassModal.isOpen}
+				onClose={() => setExamPassModal((prev) => ({ ...prev, isOpen: false }))}
+				courseId={examPassModal.courseId}
+				courseTitle={examPassModal.courseTitle}
+				defaultTab={examPassModal.defaultTab}
+				pendingOrderRef={examPassModal.pendingOrderRef}
+				onLaunchWrongOnlyDrill={(cid) => handleStartNismPracticeTest(cid, "paper-1", "practice")}
 			/>
 		</div>
 	);

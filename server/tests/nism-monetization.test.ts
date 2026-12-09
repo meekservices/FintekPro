@@ -1,0 +1,179 @@
+import { describe, it, expect } from "vitest";
+import {
+	calculateNismOrderPricing,
+	calculateNismMockScore,
+	NISM_PRICING_ENGINE_VERSION,
+} from "../core/nism-pricing-engine";
+import {
+	nismMonetizationService,
+	DEFAULT_NISM_PASS_PLANS,
+} from "../services/nism-monetization-service";
+import {
+	getCourseNegativeMarking,
+	getCourseQuestionPool,
+	nismMockEngineService,
+} from "../services/nism-mock-engine-service";
+
+describe("NISM Pricing Engine (Deterministic GCR v1.0)", () => {
+	const ts = "2026-12-09T17:00:00.000Z";
+
+	it("computes deterministic 18% GST for Core Single-Exam Pass (₹399)", () => {
+		const out = calculateNismOrderPricing({
+			plan: { code: "nism_core_60d", name: "Core Pass", basePriceInr: 399, gstRatePct: 18 },
+			calculationTimestamp: ts,
+		});
+		expect(out.subtotalInr).toBe(399);
+		expect(out.discountInr).toBe(0);
+		expect(out.taxableInr).toBe(399);
+		expect(out.gstInr).toBe(71.82);
+		expect(out.totalInr).toBe(470.82);
+		expect(out.engine_version).toBe(NISM_PRICING_ENGINE_VERSION);
+		expect(out.calculation_timestamp).toBe(ts);
+		expect(out.explainability.steps.length).toBeGreaterThanOrEqual(4);
+	});
+
+	it("applies percentage coupon (LAUNCH20) deterministically before GST", () => {
+		const out = calculateNismOrderPricing({
+			plan: { code: "nism_spec_60d", name: "Specialist Pass", basePriceInr: 599, gstRatePct: 18 },
+			coupon: { code: "LAUNCH20", discountType: "percent", discountValue: 20 },
+			calculationTimestamp: ts,
+		});
+		expect(out.subtotalInr).toBe(599);
+		expect(out.discountInr).toBe(119.8);
+		expect(out.taxableInr).toBe(479.2);
+		expect(out.gstInr).toBe(86.26);
+		expect(out.totalInr).toBe(565.46);
+	});
+
+	it("caps flat coupon discount cleanly at subtotal so total never goes negative", () => {
+		const out = calculateNismOrderPricing({
+			plan: { code: "nism_core_60d", name: "Core Pass", basePriceInr: 399, gstRatePct: 18 },
+			coupon: { code: "MEGA500", discountType: "flat", discountValue: 500 },
+			calculationTimestamp: ts,
+		});
+		expect(out.discountInr).toBe(399);
+		expect(out.taxableInr).toBe(0);
+		expect(out.gstInr).toBe(0);
+		expect(out.totalInr).toBe(0);
+	});
+
+	it("computes deterministic CBT negative-marked scores for Series VIII (-0.25) and V-D (-0.10)", () => {
+		const viii = calculateNismMockScore({
+			correctCount: 70,
+			wrongCount: 20,
+			skippedCount: 10,
+			totalQuestions: 100,
+			negativeMarkingPerWrong: 0.25,
+			passingPct: 60,
+			calculationTimestamp: ts,
+		});
+		expect(viii.penaltyMarks).toBe(5);
+		expect(viii.netMarks).toBe(65);
+		expect(viii.percentage).toBe(65);
+		expect(viii.passed).toBe(true);
+
+		const vd = calculateNismMockScore({
+			correctCount: 60,
+			wrongCount: 10,
+			skippedCount: 30,
+			totalQuestions: 100,
+			negativeMarkingPerWrong: 0.1,
+			passingPct: 60,
+			calculationTimestamp: ts,
+		});
+		expect(vd.penaltyMarks).toBe(1);
+		expect(vd.netMarks).toBe(59);
+		expect(vd.passed).toBe(false);
+	});
+});
+
+describe("NISM Monetization Catalog, Coupons & Mock Gating", () => {
+	it("returns all 7 default pass plans with deterministic GST previews", async () => {
+		const res = await nismMonetizationService.listPlans({ page: 1, limit: 20 });
+		expect(res.total).toBeGreaterThanOrEqual(DEFAULT_NISM_PASS_PLANS.length);
+		expect(res.items.length).toBeGreaterThanOrEqual(7);
+		const vdSpec = res.items.find((p) => p.code === "nism_spec_60d");
+		expect(vdSpec).toBeDefined();
+		expect(vdSpec?.courseIds).toContain("nism-vd");
+		expect(vdSpec?.pricingPreview.totalInr).toBe(706.82);
+	});
+
+	it("enforces partner-only restriction on PARTNER50 and plan restrictions on BUY2GET1", async () => {
+		const nonPartner = await nismMonetizationService.validateCoupon({
+			couponCode: "PARTNER50",
+			planCode: "nism_spec_60d",
+			isActivePartner: false,
+		});
+		expect(nonPartner.valid).toBe(false);
+
+		const partner = await nismMonetizationService.validateCoupon({
+			couponCode: "PARTNER50",
+			planCode: "nism_spec_60d",
+			isActivePartner: true,
+		});
+		expect(partner.valid).toBe(true);
+		expect(partner.pricing?.discountInr).toBe(299.5);
+
+		const buy2Invalid = await nismMonetizationService.validateCoupon({
+			couponCode: "BUY2GET1",
+			planCode: "nism_core_60d",
+			isActivePartner: false,
+		});
+		expect(buy2Invalid.valid).toBe(false);
+
+		const buy2Valid = await nismMonetizationService.validateCoupon({
+			couponCode: "BUY2GET1",
+			planCode: "nism_bundle_ria",
+			isActivePartner: false,
+		});
+		expect(buy2Valid.valid).toBe(true);
+		expect(buy2Valid.pricing?.discountInr).toBe(250);
+	});
+
+	it("composes Series XIII question bank from VIII + IV + I at zero cost and assigns authentic negative marks", () => {
+		expect(getCourseNegativeMarking("nism-va")).toBe(0);
+		expect(getCourseNegativeMarking("nism-vd")).toBe(0.1);
+		expect(getCourseNegativeMarking("nism-viii")).toBe(0.25);
+
+		const xiiiPool = getCourseQuestionPool("nism-xiii");
+		expect(xiiiPool.length).toBeGreaterThanOrEqual(250);
+	});
+
+	it("gates wrong_only and chapters > 2 for free users while allowing free demo & practice", async () => {
+		const testUser = "free-candidate-unit-test";
+		const wrongOnly = await nismMockEngineService.generateMockPaper({
+			userId: testUser,
+			courseId: "nism-vd",
+			mode: "wrong_only",
+		});
+		expect(wrongOnly.requiresUpgrade).toBe(true);
+		expect(wrongOnly.questions.length).toBe(0);
+
+		const lockedChapter = await nismMockEngineService.generateMockPaper({
+			userId: testUser,
+			courseId: "nism-vd",
+			mode: "practice",
+			chapter: 5,
+		});
+		expect(lockedChapter.requiresUpgrade).toBe(true);
+
+		const freeDemo = await nismMockEngineService.generateMockPaper({
+			userId: testUser,
+			courseId: "nism-vd",
+			mode: "demo",
+		});
+		expect(freeDemo.requiresUpgrade).toBe(false);
+		expect(freeDemo.questions.length).toBe(25);
+		expect(freeDemo.questions[0].correctIndex).toBeUndefined();
+
+		const freePractice = await nismMockEngineService.generateMockPaper({
+			userId: testUser,
+			courseId: "nism-vd",
+			mode: "practice",
+			chapter: 1,
+		});
+		expect(freePractice.requiresUpgrade).toBe(false);
+		expect(freePractice.questions.length).toBeGreaterThan(0);
+		expect(freePractice.questions[0].explanation).toBeTruthy();
+	});
+});
