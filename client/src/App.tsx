@@ -28,11 +28,16 @@ const AgentRoutes = lazy(() =>
 const PartnerRoutes = lazy(() =>
 	import("@/routes/partner.routes").then((m) => ({ default: m.PartnerRoutes })),
 );
+const AcademyRoutes = lazy(() =>
+	import("@/routes/academy.routes").then((m) => ({ default: m.AcademyRoutes })),
+);
 const UserProtectedRoutes = lazy(() =>
 	import("@/routes/user.routes").then((m) => ({ default: m.UserProtectedRoutes })),
 );
 const AuthPage = lazy(() => import("@/pages/auth-page"));
 const PublicNismCoursePage = lazy(() => import("@/pages/public-nism-course"));
+const AcademyHomePage = lazy(() => import("@/pages/academy-home"));
+const AcademyTrackDetailPage = lazy(() => import("@/pages/academy-track-detail"));
 const AdminLayout = lazy(() =>
 	import("@/components/layout/admin-layout").then((m) => ({ default: m.AdminLayout })),
 );
@@ -77,8 +82,20 @@ function IdleTimeoutWrapper() {
 }
 
 function Router() {
-	const { isAdminPortal, isCaPortal, isPartnerPortal } =
+	const { isAdminPortal, isCaPortal, isPartnerPortal, isAcademyPortal } =
 		useSubdomain();
+
+	// Render standalone student Academy portal on academy.fintekpro.com (?academy=true)
+	if (isAcademyPortal) {
+		return (
+			<ErrorBoundary>
+				<Suspense fallback={<LoadingState />}>
+					<IdleTimeoutWrapper />
+					<AcademyRoutes />
+				</Suspense>
+			</ErrorBoundary>
+		);
+	}
 
 	// Render admin portal on admin subdomain
 	if (isAdminPortal) {
@@ -155,6 +172,8 @@ function Router() {
 					<Route path="/kyc-rejections" component={KycRejectionRekyc} />
 					<Route path="/net-worth" component={NetWorthPage} />
 					<Route path="/pricing" component={PricingPage} />
+					<Route path="/academy" component={AcademyHomePage} />
+					<Route path="/academy/tracks/:trackSlug" component={AcademyTrackDetailPage} />
 					<Route path="/nism" component={PublicNismCoursePage} />
 					<Route path="/nism/:slug" component={PublicNismCoursePage} />
 					<Route path="/privacy" component={Privacy} />

@@ -8121,6 +8121,24 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       );
       CREATE INDEX IF NOT EXISTS idx_nism_b2b_seats_org_status ON nism_b2b_seat_assignments (org_id, status);
       CREATE INDEX IF NOT EXISTS idx_nism_b2b_seats_email ON nism_b2b_seat_assignments (assignee_email);
+
+      -- FintekPro Academy Multi-Track Portal Waitlist (CFP, FRM, CFA)
+      CREATE TABLE IF NOT EXISTS academy_waitlist_leads (
+        id SERIAL PRIMARY KEY,
+        track_slug VARCHAR(48) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        full_name VARCHAR(160),
+        phone VARCHAR(32),
+        target_exam_window VARCHAR(64),
+        current_role VARCHAR(48) DEFAULT 'student',
+        utm_source VARCHAR(96),
+        reserved_coupon VARCHAR(32) NOT NULL DEFAULT 'EARLYBIRD25',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS unq_academy_waitlist_track_email ON academy_waitlist_leads (track_slug, email);
+      CREATE INDEX IF NOT EXISTS idx_academy_waitlist_track ON academy_waitlist_leads (track_slug);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

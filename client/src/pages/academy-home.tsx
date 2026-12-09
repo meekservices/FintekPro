@@ -1,0 +1,472 @@
+import React, { useState, useEffect } from "react";
+import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import {
+	GraduationCap,
+	Play,
+	Crown,
+	CheckCircle2,
+	ArrowRight,
+	Sparkles,
+	Bell,
+	Building2,
+	ShieldCheck,
+	Globe,
+	Layers,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+	DialogDescription,
+} from "@/components/ui/dialog";
+import { AcademyLayout } from "@/components/layout/AcademyLayout";
+import { useSubdomain } from "@/hooks/useSubdomain";
+import { useToast } from "@/hooks/use-toast";
+
+interface TrackSummary {
+	slug: "nism" | "irdai" | "cfp" | "frm" | "cfa";
+	name: string;
+	shortName: string;
+	category: "indian_regulatory" | "global_designation";
+	status: "live" | "waitlist";
+	tagline: string;
+	description: string;
+	governingBody: string;
+	examFormat: string;
+	priceFromInr: number;
+	marketComparisonInr: number;
+	validityLabel: string;
+	feebackEligible: boolean;
+	overlapPctFromExisting: number;
+	launchTarget: string;
+	accentGradient: string;
+	badgeLabel: string;
+	waitlistCount: number;
+	freeStarterNismSlugs: string[];
+}
+
+export default function AcademyHomePage() {
+	const [, setLocation] = useLocation();
+	const { isAcademyPortal } = useSubdomain();
+	const { toast } = useToast();
+	const base = isAcademyPortal ? "" : "/academy";
+
+	const [waitlistTrack, setWaitlistTrack] = useState<TrackSummary | null>(null);
+	const [email, setEmail] = useState("");
+	const [fullName, setFullName] = useState("");
+	const [targetWindow, setTargetWindow] = useState("Q1–Q2 2027");
+	const [submitting, setSubmitting] = useState(false);
+
+	useEffect(() => {
+		document.title =
+			"FintekPro Academy — NISM, IRDAI, CFP®, FRM® & CFA® Certification Prep";
+	}, []);
+
+	const { data: tracksRes, refetch } = useQuery<{
+		success: boolean;
+		data?: { items: TrackSummary[] };
+	}>({
+		queryKey: ["/api/academy/tracks"],
+	});
+
+	const tracks = tracksRes?.data?.items ?? [];
+	const liveTracks = tracks.filter((t) => t.status === "live");
+	const globalTracks = tracks.filter((t) => t.status === "waitlist");
+
+	const handleJoinWaitlist = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (!waitlistTrack || !email.trim()) return;
+		setSubmitting(true);
+		try {
+			const res = await fetch("/api/academy/waitlist", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					trackSlug: waitlistTrack.slug,
+					email: email.trim(),
+					fullName: fullName.trim() || undefined,
+					targetExamWindow: targetWindow.trim() || undefined,
+					utmSource: isAcademyPortal ? "academy_subdomain" : "main_academy",
+				}),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.message || "Could not join waitlist.");
+			}
+			toast({
+				title: `Early-Bird Spot Reserved (${waitlistTrack.shortName})`,
+				description: `Coupon ${json.data.reservedCoupon} (25% off launch) reserved for ${json.data.email}.`,
+			});
+			setEmail("");
+			setFullName("");
+			setWaitlistTrack(null);
+			refetch();
+		} catch (err) {
+			toast({
+				title: "Waitlist Error",
+				description: err instanceof Error ? err.message : "Unable to register.",
+				variant: "destructive",
+			});
+		} finally {
+			setSubmitting(false);
+		}
+	};
+
+	return (
+		<AcademyLayout>
+			<div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-10">
+				{/* Flagship Multi-Track Hero */}
+				<section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white border border-emerald-500/30 p-6 sm:p-10 shadow-xl">
+					<div className="absolute -right-24 -top-24 h-80 w-80 rounded-full bg-amber-500/15 blur-3xl pointer-events-none" />
+					<div className="relative max-w-3xl space-y-5">
+						<div className="flex items-center gap-2 flex-wrap">
+							<Badge className="bg-amber-500 text-slate-950 font-extrabold text-[10px] px-2.5 py-0.5">
+								INDIA&apos;S INSTITUTIONAL FINANCE ACADEMY
+							</Badge>
+							<Badge
+								variant="outline"
+								className="border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-[10px]"
+							>
+								Free HD Videos on @fintekpro • Pro Mocks from ₹399
+							</Badge>
+						</div>
+
+						<h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
+							From NISM &amp; IRDAI to{" "}
+							<span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-emerald-300">
+								CFP®, FRM® &amp; CFA®
+							</span>
+						</h1>
+
+						<p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
+							One unified learning ecosystem for Indian wealth advisors, risk analysts, bankers, and finance students — visual vector masterclasses, deterministic worked numericals, authentic CBT simulators, and 100% Fee-Back on FintekPro Partner Empanelment.
+						</p>
+
+						<div className="flex items-center gap-3 flex-wrap pt-1">
+							<Button
+								size="lg"
+								className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs sm:text-sm gap-2"
+								onClick={() => setLocation("/nism/series-vd-sif")}
+							>
+								<Play className="h-4 w-4 fill-current" />
+								<span>Start Free NISM Masterclasses</span>
+							</Button>
+							<Button
+								size="lg"
+								variant="outline"
+								className="bg-white/10 border-white/25 text-white hover:bg-white/20 text-xs sm:text-sm font-semibold gap-2"
+								onClick={() => setLocation(`${base}/tracks/frm`)}
+							>
+								<Globe className="h-4 w-4 text-amber-300" />
+								<span>Preview FRM® &amp; CFA® Roadmap</span>
+							</Button>
+						</div>
+					</div>
+				</section>
+
+				{/* Live Indian Regulatory Licensing Tracks */}
+				<section className="space-y-4">
+					<div className="flex items-center justify-between gap-2 flex-wrap">
+						<div>
+							<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
+								<ShieldCheck className="h-5 w-5 text-emerald-500" />
+								Live Now — Indian Regulatory Certifications
+							</h2>
+							<p className="text-xs sm:text-sm text-muted-foreground">
+								Free studio YouTube revision playlists + Pro CBT Mock Suites with 100% Partner Fee-Back eligibility.
+							</p>
+						</div>
+					</div>
+
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+						{liveTracks.map((track) => (
+							<div
+								key={track.slug}
+								className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm hover:shadow-lg hover:border-emerald-500/50 transition-all flex flex-col justify-between"
+							>
+								<div>
+									<div className={`p-5 bg-gradient-to-br ${track.accentGradient} text-white space-y-2`}>
+										<div className="flex items-center justify-between gap-2">
+											<Badge className="bg-emerald-400 text-slate-950 font-extrabold text-[10px]">
+												{track.badgeLabel}
+											</Badge>
+											<span className="text-[11px] font-mono text-white/80">
+												{track.governingBody}
+											</span>
+										</div>
+										<h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+											{track.name}
+										</h3>
+										<p className="text-xs text-white/85">{track.tagline}</p>
+									</div>
+
+									<div className="p-5 space-y-3">
+										<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+											{track.description}
+										</p>
+										<div className="text-xs font-mono text-foreground bg-muted/40 border border-border/60 rounded-lg px-3 py-2">
+											{track.examFormat}
+										</div>
+									</div>
+								</div>
+
+								<div className="px-5 pb-5 pt-3 border-t border-border/60 flex items-center justify-between gap-3 flex-wrap">
+									<div>
+										<div className="flex items-baseline gap-1.5">
+											<span className="text-xl font-extrabold text-foreground">
+												₹{track.priceFromInr}
+											</span>
+											<span className="text-xs text-muted-foreground line-through">
+												₹{track.marketComparisonInr}
+											</span>
+											<span className="text-[11px] text-muted-foreground">+ GST</span>
+										</div>
+										<div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+											{track.validityLabel} • Videos Free Forever
+										</div>
+									</div>
+
+									<div className="flex items-center gap-2">
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-9 text-xs font-semibold"
+											onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+										>
+											Syllabus &amp; Free Videos
+										</Button>
+										<Button
+											size="sm"
+											className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1"
+											onClick={() =>
+												setLocation(
+													track.slug === "nism"
+														? "/nism/series-vd-sif"
+														: "/auth?redirect=/agent/knowledge-hub/certifications",
+												)
+											}
+										>
+											<span>Explore Track</span>
+											<ArrowRight className="h-3.5 w-3.5" />
+										</Button>
+									</div>
+								</div>
+							</div>
+						))}
+					</div>
+				</section>
+
+				{/* Upcoming Global Designations: CFP, FRM, CFA */}
+				<section className="space-y-4">
+					<div>
+						<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
+							<Globe className="h-5 w-5 text-amber-500" />
+							Global Finance Designations — Early-Bird Roadmap
+						</h2>
+						<p className="text-xs sm:text-sm text-muted-foreground">
+							Built progressively on top of FintekPro&apos;s verified derivatives, fixed income, tax, and valuation engines — reserve <strong className="font-mono text-foreground">EARLYBIRD25</strong> (25% off launch).
+						</p>
+					</div>
+
+					<div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+						{globalTracks.map((track) => (
+							<div
+								key={track.slug}
+								className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs hover:shadow-md hover:border-amber-500/50 transition-all flex flex-col justify-between"
+							>
+								<div>
+									<div className={`p-4 bg-gradient-to-br ${track.accentGradient} text-white space-y-1.5`}>
+										<div className="flex items-center justify-between gap-1.5">
+											<Badge className="bg-amber-400 text-slate-950 font-extrabold text-[9px]">
+												{track.badgeLabel}
+											</Badge>
+											<span className="text-[10px] font-mono text-white/80">
+												{track.launchTarget}
+											</span>
+										</div>
+										<h3 className="text-base font-extrabold leading-snug pt-0.5">
+											{track.name}
+										</h3>
+										<p className="text-[11px] text-white/80 line-clamp-2">
+											{track.tagline}
+										</p>
+									</div>
+
+									<div className="p-4 space-y-3">
+										<p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">
+											{track.description}
+										</p>
+										<div className="flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg bg-muted/40 border border-border/60">
+											<span className="text-muted-foreground flex items-center gap-1">
+												<Layers className="h-3.5 w-3.5 text-amber-500" />
+												Syllabus Overlap
+											</span>
+											<span className="font-bold text-emerald-600 dark:text-emerald-400">
+												~{track.overlapPctFromExisting}% Live Today
+											</span>
+										</div>
+									</div>
+								</div>
+
+								<div className="px-4 pb-4 pt-3 border-t border-border/60 space-y-2.5">
+									<div className="flex items-baseline justify-between">
+										<div className="flex items-baseline gap-1.5">
+											<span className="text-lg font-extrabold text-foreground">
+												₹{track.priceFromInr}
+											</span>
+											<span className="text-xs text-muted-foreground line-through">
+												₹{track.marketComparisonInr.toLocaleString("en-IN")}
+											</span>
+										</div>
+										{track.waitlistCount > 0 && (
+											<span className="text-[10px] font-mono text-muted-foreground">
+												{track.waitlistCount} waitlisted
+											</span>
+										)}
+									</div>
+
+									<div className="grid grid-cols-2 gap-2">
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-8 text-xs font-semibold"
+											onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+										>
+											Syllabus Weights
+										</Button>
+										<Button
+											size="sm"
+											className="h-8 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white gap-1"
+											onClick={() => setWaitlistTrack(track)}
+										>
+											<Bell className="h-3 w-3" />
+											Join Waitlist
+										</Button>
+									</div>
+								</div>
+							</div>
+						))}
+					</div>
+				</section>
+
+				{/* B2B Corporate, Colleges & Partner Flywheel Strip */}
+				<section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+					<div className="p-6 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-3">
+						<Badge className="bg-emerald-600 text-white text-[10px] font-mono">
+							100% PARTNER FEE-BACK
+						</Badge>
+						<h3 className="text-lg font-extrabold text-foreground flex items-center gap-2">
+							<Crown className="h-5 w-5 text-emerald-600" />
+							Pass NISM, Verify via DigiLocker &amp; Get 100% Back
+						</h3>
+						<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+							Independent distributors &amp; advisors who pass NISM V-A, V-D, XXI-A, or XIX-A and empanel as FintekPro Partners receive 100% of their exam-prep base fee credited back upon crossing ₹5L AUM/SIP.
+						</p>
+						<Button
+							size="sm"
+							className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
+							onClick={() => setLocation("/partner/register")}
+						>
+							Explore Partner Empanelment
+						</Button>
+					</div>
+
+					<div className="p-6 rounded-2xl border border-indigo-500/30 bg-indigo-500/5 space-y-3">
+						<Badge className="bg-indigo-600 text-white text-[10px] font-mono">
+							CORPORATES &amp; B-SCHOOLS
+						</Badge>
+						<h3 className="text-lg font-extrabold text-foreground flex items-center gap-2">
+							<Building2 className="h-5 w-5 text-indigo-600" />
+							Bulk 25-Seat Packs (₹4,999) + HR Readiness Dashboard
+						</h3>
+						<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+							Equip broking desks, AMC sales teams, banks, and MBA finance batches with instant redeemable seat codes (`FP-SEAT-...`) and real-time mock readiness analytics before funding proctored exam fees.
+						</p>
+						<Button
+							size="sm"
+							variant="outline"
+							className="border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-bold text-xs gap-1.5"
+							onClick={() => setLocation("/auth?redirect=/agent/knowledge-hub/certifications")}
+						>
+							<Sparkles className="h-3.5 w-3.5" />
+							Get Corporate Seat Pack
+						</Button>
+					</div>
+				</section>
+			</div>
+
+			{/* Early-Bird Waitlist Modal */}
+			<Dialog
+				open={Boolean(waitlistTrack)}
+				onOpenChange={(open) => !open && setWaitlistTrack(null)}
+			>
+				<DialogContent className="max-w-md">
+					<DialogHeader>
+						<Badge className="bg-amber-500 text-slate-950 font-mono text-[10px] w-fit">
+							RESERVE EARLYBIRD25 (25% OFF)
+						</Badge>
+						<DialogTitle className="text-base font-extrabold">
+							Join the {waitlistTrack?.shortName} Early-Bird Waitlist
+						</DialogTitle>
+						<DialogDescription className="text-xs">
+							Lock in a 25% launch discount on {waitlistTrack?.name} and get notified as soon as early-access mock exams &amp; video modules go live.
+						</DialogDescription>
+					</DialogHeader>
+					<form onSubmit={handleJoinWaitlist} className="space-y-3 pt-1">
+						<div className="space-y-1">
+							<label htmlFor="waitlist-full-name" className="text-xs font-semibold">
+								Full Name
+							</label>
+							<Input
+								id="waitlist-full-name"
+								value={fullName}
+								onChange={(e) => setFullName(e.target.value)}
+								placeholder="e.g. Rohan Deshmukh"
+								className="h-9 text-xs"
+							/>
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="waitlist-email" className="text-xs font-semibold">
+								Email Address *
+							</label>
+							<Input
+								id="waitlist-email"
+								required
+								type="email"
+								value={email}
+								onChange={(e) => setEmail(e.target.value)}
+								placeholder="you@domain.com"
+								className="h-9 text-xs"
+							/>
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="waitlist-window" className="text-xs font-semibold">
+								Target Exam Window
+							</label>
+							<Input
+								id="waitlist-window"
+								value={targetWindow}
+								onChange={(e) => setTargetWindow(e.target.value)}
+								placeholder="e.g. May 2027 / Aug 2027"
+								className="h-9 text-xs"
+							/>
+						</div>
+						<Button
+							type="submit"
+							disabled={submitting || !email.trim()}
+							className="w-full h-9 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs gap-1.5"
+						>
+							<CheckCircle2 className="h-4 w-4" />
+							{submitting ? "Reserving Spot..." : "Reserve Early-Bird Spot (Free)"}
+						</Button>
+					</form>
+				</DialogContent>
+			</Dialog>
+		</AcademyLayout>
+	);
+}

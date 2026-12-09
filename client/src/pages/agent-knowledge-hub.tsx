@@ -522,12 +522,20 @@ export default function AgentKnowledgeHub() {
 			bgColor: "bg-amber-500/10",
 		},
 		{
-			title: "NISM & IRDAI Academy",
-			description: "Accredited NISM/POSP courses, CPE credits & practice tests",
+			title: "FintekPro Academy (NISM • IRDAI)",
+			description: "132+ HD videos, 1,600+ CBT mocks, CPE credits & PARTNER50 Pro perks",
 			icon: GraduationCap,
 			href: "/agent/knowledge-hub/certifications",
 			color: "text-emerald-500",
 			bgColor: "bg-emerald-500/10",
+		},
+		{
+			title: "Global Finance Tracks (CFP® • FRM® • CFA®)",
+			description: "Standalone Academy portal — syllabus blueprints & EARLYBIRD25 waitlist",
+			icon: Sparkles,
+			href: "/academy",
+			color: "text-amber-500",
+			bgColor: "bg-amber-500/10",
 		},
 	];
 

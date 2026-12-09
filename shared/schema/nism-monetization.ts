@@ -251,3 +251,30 @@ export const nismB2bSeatAssignments = pgTable(
 export type NismFeebackClaimRow = typeof nismFeebackClaims.$inferSelect;
 export type NismB2bOrgRow = typeof nismB2bOrgs.$inferSelect;
 export type NismB2bSeatRow = typeof nismB2bSeatAssignments.$inferSelect;
+
+/**
+ * Early-Bird Waitlist leads for upcoming global & finance tracks (CFP, FRM, CFA, JAIIB, Skills)
+ */
+export const academyWaitlistLeads = pgTable(
+	"academy_waitlist_leads",
+	{
+		id: serial("id").primaryKey(),
+		trackSlug: varchar("track_slug", { length: 48 }).notNull(),
+		email: varchar("email", { length: 255 }).notNull(),
+		fullName: varchar("full_name", { length: 160 }),
+		phone: varchar("phone", { length: 32 }),
+		targetExamWindow: varchar("target_exam_window", { length: 64 }),
+		currentRole: varchar("current_role", { length: 48 }).default("student"),
+		utmSource: varchar("utm_source", { length: 96 }),
+		reservedCoupon: varchar("reserved_coupon", { length: 32 }).notNull().default("EARLYBIRD25"),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_waitlist_track_email").on(table.trackSlug, table.email),
+		index("idx_academy_waitlist_track").on(table.trackSlug),
+	],
+);
+
+export type AcademyWaitlistLeadRow = typeof academyWaitlistLeads.$inferSelect;

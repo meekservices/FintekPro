@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 
-const KNOWN_SUBDOMAINS = ["admin", "partner", "ca"] as const;
+const KNOWN_SUBDOMAINS = ["admin", "partner", "ca", "academy"] as const;
 type KnownSubdomain = (typeof KNOWN_SUBDOMAINS)[number];
 
 function detectSubdomain(): string {
@@ -33,6 +33,9 @@ function detectSubdomain(): string {
 	if (urlParams.get("ca") === "true") {
 		return "ca";
 	}
+	if (urlParams.get("academy") === "true") {
+		return "academy";
+	}
 	if (urlParams.get("partner") === "true" || urlParams.get("agent") === "true") {
 		return "partner";
 	}
@@ -62,6 +65,9 @@ function detectSubdomain(): string {
 		}
 		if (parts[0] === "ca") {
 			return "ca";
+		}
+		if (parts[0] === "academy") {
+			return "academy";
 		}
 		if (parts[0] === "partner" || parts[0] === "agent") {
 			return "partner";
@@ -98,6 +104,8 @@ export function getPortalQueryParams(): string {
 	const partnerParam = urlParams.get("partner") || urlParams.get("agent");
 
 	if (adminParam === "true") return "?admin=true";
+	const academyParam = urlParams.get("academy");
+	if (academyParam === "true") return "?academy=true";
 	if (caParam === "true") return "?ca=true";
 	if (partnerParam === "true") return "?partner=true";
 	return "";
@@ -186,6 +194,7 @@ export function useSubdomain() {
 	const isAdminPortal = subdomain === "admin";
 	const isCaPortal = subdomain === "ca";
 	const isPartnerPortal = subdomain === "partner";
+	const isAcademyPortal = subdomain === "academy";
 	const isAgentPortal = isPartnerPortal; // Legacy alias mapped directly to partner portal
 
 	return {
@@ -193,9 +202,10 @@ export function useSubdomain() {
 		isAdminPortal,
 		isCaPortal,
 		isPartnerPortal,
+		isAcademyPortal,
 		isAgentPortal,
 		isClientPortal:
-			!isAdminPortal && !isCaPortal && !isPartnerPortal,
+			!isAdminPortal && !isCaPortal && !isPartnerPortal && !isAcademyPortal,
 		withPortalParams,
 	};
 }
