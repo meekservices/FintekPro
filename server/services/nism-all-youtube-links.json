@@ -516,17 +516,57 @@
     }
   },
   "nism-xb": {
+    "1": {
+      "youtubeVideoId": "zTrkFkDw3CM",
+      "youtubeUrl": "https://www.youtube.com/watch?v=zTrkFkDw3CM",
+      "reusedFrom": null
+    },
+    "2": {
+      "youtubeVideoId": "ZgXc3S28joQ",
+      "youtubeUrl": "https://www.youtube.com/watch?v=ZgXc3S28joQ",
+      "reusedFrom": null
+    },
+    "3": {
+      "youtubeVideoId": "jEUrdXE-VXY",
+      "youtubeUrl": "https://www.youtube.com/watch?v=jEUrdXE-VXY",
+      "reusedFrom": null
+    },
+    "4": {
+      "youtubeVideoId": "WxDT8taU9ks",
+      "youtubeUrl": "https://www.youtube.com/watch?v=WxDT8taU9ks",
+      "reusedFrom": null
+    },
+    "5": {
+      "youtubeVideoId": "C-hg_ho1Nx4",
+      "youtubeUrl": "https://www.youtube.com/watch?v=C-hg_ho1Nx4",
+      "reusedFrom": null
+    },
     "6": {
       "youtubeVideoId": "7qu0tAGyVo8",
       "youtubeUrl": "https://www.youtube.com/watch?v=7qu0tAGyVo8",
       "reusedFrom": "nism-xa:11"
+    },
+    "7": {
+      "youtubeVideoId": "yvmZjsUBTC0",
+      "youtubeUrl": "https://www.youtube.com/watch?v=yvmZjsUBTC0",
+      "reusedFrom": null
     }
   },
   "nism-xv": {
+    "2": {
+      "youtubeVideoId": "zTrkFkDw3CM",
+      "youtubeUrl": "https://www.youtube.com/watch?v=zTrkFkDw3CM",
+      "reusedFrom": "nism-xb:1"
+    },
     "3": {
       "youtubeVideoId": "115xxkq0mpA",
       "youtubeUrl": "https://www.youtube.com/watch?v=115xxkq0mpA",
       "reusedFrom": "nism-iv:3"
+    },
+    "12": {
+      "youtubeVideoId": "C-hg_ho1Nx4",
+      "youtubeUrl": "https://www.youtube.com/watch?v=C-hg_ho1Nx4",
+      "reusedFrom": "nism-xb:5"
     }
   },
   "nism-xxia": {
@@ -534,6 +574,11 @@
       "youtubeVideoId": "UsWD_buO8is",
       "youtubeUrl": "https://www.youtube.com/watch?v=UsWD_buO8is",
       "reusedFrom": "nism-xa:1"
+    },
+    "2": {
+      "youtubeVideoId": "zTrkFkDw3CM",
+      "youtubeUrl": "https://www.youtube.com/watch?v=zTrkFkDw3CM",
+      "reusedFrom": "nism-xb:1"
     },
     "4": {
       "youtubeVideoId": "115xxkq0mpA",
@@ -586,6 +631,11 @@
       "youtubeVideoId": "UsWD_buO8is",
       "youtubeUrl": "https://www.youtube.com/watch?v=UsWD_buO8is",
       "reusedFrom": "nism-xa:1"
+    },
+    "2": {
+      "youtubeVideoId": "zTrkFkDw3CM",
+      "youtubeUrl": "https://www.youtube.com/watch?v=zTrkFkDw3CM",
+      "reusedFrom": "nism-xb:1"
     },
     "4": {
       "youtubeVideoId": "115xxkq0mpA",

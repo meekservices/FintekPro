@@ -280,7 +280,14 @@ async function main() {
     const uploaded = await putRes.json();
     if (!putRes.ok) throw new Error(`Upload failed (${putRes.status}): ${JSON.stringify(uploaded)}`);
 
+    await fetchWithRetry("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ snippet: { playlistId: plId, resourceId: { kind: "youtube#video", videoId: uploaded.id } } }),
+    });
+
     if (fs.existsSync(thumbPath)) {
+      await new Promise((r) => setTimeout(r, 8500)); // YT-SOP v2.1 thumbnail pacing
       const tRes = await fetchWithRetry(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${uploaded.id}&uploadType=media`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/png" },
