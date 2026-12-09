@@ -18,6 +18,7 @@ import {
 	type NismMockMode,
 } from "../services/nism-mock-engine-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
+import { nismB2bAndFeebackService } from "../services/nism-b2b-feeback-service";
 
 const API_VERSION = "1.0.0";
 const router = Router();
@@ -101,6 +102,20 @@ const asyncHandler =
 			}
 			if (msg.startsWith("ORDER_NOT_FOUND:")) {
 				sendErr(res, 404, "ORDER_NOT_FOUND", msg.replace("ORDER_NOT_FOUND: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("ORG_NOT_FOUND:")) {
+				sendErr(res, 404, "ORG_NOT_FOUND", msg.replace("ORG_NOT_FOUND: ", ""), false);
+				return;
+			}
+			if (
+				msg.startsWith("SEAT_CAPACITY_EXCEEDED:") ||
+				msg.startsWith("INVALID_SEAT_CODE:") ||
+				msg.startsWith("SEAT_EXPIRED:") ||
+				msg.startsWith("SEAT_ALREADY_CLAIMED:")
+			) {
+				const code = msg.split(":")[0];
+				sendErr(res, 400, code, msg.slice(code.length + 2), false);
 				return;
 			}
 			if (msg.startsWith("GATEWAY_ERROR:")) {
@@ -510,6 +525,183 @@ router.get(
 			candidateEmail: user.email,
 		});
 		sendOk(res, sheet);
+	}),
+);
+
+const feebackClaimSchema = z.object({
+	orderRef: z.string().min(4).max(64),
+	courseId: z.string().min(2).max(64),
+	certificateNumber: z.string().min(4).max(96),
+	digilockerVerified: z.boolean().optional(),
+	verifiedAumInr: z.number().min(0).optional(),
+});
+
+const createB2bOrgSchema = z.object({
+	orgName: z.string().min(2).max(180),
+	gstin: z.string().max(24).optional(),
+	orderRef: z.string().max(64).optional(),
+	seatsPurchased: z.number().int().min(5).max(1000).optional(),
+	validityDays: z.number().int().min(30).max(365).optional(),
+});
+
+const assignB2bSeatsSchema = z.object({
+	assignees: z
+		.array(
+			z.object({
+				email: z.string().email(),
+				name: z.string().max(160).optional(),
+				courseId: z.string().max(64).optional(),
+			}),
+		)
+		.min(1)
+		.max(250),
+});
+
+const redeemSeatSchema = z.object({
+	seatCode: z.string().min(6).max(64),
+});
+
+/**
+ * GET /api/academy/nism/feeback/status
+ * Lists Fee-Back eligible NISM Exam Passes & submitted claims for the authenticated user.
+ */
+router.get(
+	"/feeback/status",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const data = await nismB2bAndFeebackService.getFeebackStatus(user.id);
+		sendOk(res, data);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/feeback/claim
+ * Submit an idempotent 100% Partner Fee-Back claim after passing NISM & verifying certificate.
+ */
+router.post(
+	"/feeback/claim",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const parsed = feebackClaimSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid claim payload", false);
+			return;
+		}
+		const result = await nismB2bAndFeebackService.submitFeebackClaim({
+			userId: user.id,
+			...parsed.data,
+		});
+		sendOk(res, result, result.idempotentReplay ? 200 : 201);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/b2b/orgs
+ * Provision a B2B Corporate or College bulk seat organization cohort.
+ */
+router.post(
+	"/b2b/orgs",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const parsed = createB2bOrgSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid org payload", false);
+			return;
+		}
+		const org = await nismB2bAndFeebackService.createB2bOrgCohort({
+			adminUserId: user.id,
+			...parsed.data,
+		});
+		sendOk(res, org, 201);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/b2b/orgs/:orgCode/assign
+ * Bulk-assign redeemable seat codes (FP-SEAT-XXXX-XXXX) to employees/students.
+ */
+router.post(
+	"/b2b/orgs/:orgCode/assign",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const parsed = assignB2bSeatsSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid assignees", false);
+			return;
+		}
+		const result = await nismB2bAndFeebackService.assignBulkSeats({
+			orgCode: req.params.orgCode,
+			adminUserId: user.id,
+			assignees: parsed.data.assignees,
+		});
+		sendOk(res, result, 201);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/b2b/redeem-seat
+ * Redeem a Corporate/College seat code (FP-SEAT-XXXX-XXXX) to unlock Pro NISM access immediately.
+ */
+router.post(
+	"/b2b/redeem-seat",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const parsed = redeemSeatSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid seat code", false);
+			return;
+		}
+		const result = await nismB2bAndFeebackService.redeemSeatCode({
+			userId: user.id,
+			seatCode: parsed.data.seatCode,
+		});
+		sendOk(res, result);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/b2b/orgs/:orgCode/dashboard
+ * HR / Branch-Head NISM Exam Readiness & Seat Utilization Dashboard.
+ */
+router.get(
+	"/b2b/orgs/:orgCode/dashboard",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const dashboard = await nismB2bAndFeebackService.getOrgReadinessDashboard(
+			req.params.orgCode,
+			user.id,
+		);
+		sendOk(res, dashboard);
 	}),
 );
 

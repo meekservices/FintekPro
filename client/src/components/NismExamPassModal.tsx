@@ -134,6 +134,8 @@ export function NismExamPassModal({
 	const [isCheckingOut, setIsCheckingOut] = useState(false);
 	const [activeOrderRef, setActiveOrderRef] = useState<string | null>(pendingOrderRef);
 	const [isVerifyingOrder, setIsVerifyingOrder] = useState(false);
+	const [seatCodeInput, setSeatCodeInput] = useState<string>("");
+	const [isRedeemingSeat, setIsRedeemingSeat] = useState(false);
 
 	useEffect(() => {
 		setActiveTab(defaultTab);
@@ -323,6 +325,37 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 			});
 		} finally {
 			setIsCheckingOut(false);
+		}
+	};
+
+	const handleRedeemSeatCode = async () => {
+		const code = seatCodeInput.trim().toUpperCase();
+		if (!code) return;
+		setIsRedeemingSeat(true);
+		try {
+			const res = await apiRequest("POST", "/api/academy/nism/b2b/redeem-seat", {
+				seatCode: code,
+			});
+			const json = await res.json();
+			if (!json.success) {
+				throw new Error(json.message || "Invalid or expired seat code.");
+			}
+			await queryClient.invalidateQueries({
+				queryKey: ["/api/academy/nism/entitlements"],
+			});
+			setSeatCodeInput("");
+			toast({
+				title: "Corporate / College Seat Activated",
+				description: `Unlocked via ${json.data.orgName}. Full Pro mocks & formula cheat sheets are now active.`,
+			});
+		} catch (err) {
+			toast({
+				title: "Seat Redemption Failed",
+				description: err instanceof Error ? err.message : "Could not redeem seat code.",
+				variant: "destructive",
+			});
+		} finally {
+			setIsRedeemingSeat(false);
 		}
 	};
 
@@ -572,6 +605,30 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 								</div>
 							</div>
 						)}
+
+						{/* Corporate / College Seat Code Redeemer */}
+						<div className="p-3 rounded-xl border border-border/70 bg-card flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+							<span className="text-muted-foreground font-medium">
+								Have a Corporate or College Bulk Seat Code?
+							</span>
+							<div className="flex items-center gap-2 w-full sm:w-auto">
+								<Input
+									value={seatCodeInput}
+									onChange={(e) => setSeatCodeInput(e.target.value)}
+									placeholder="FP-SEAT-XXXX-XXXX"
+									className="h-8 text-xs font-mono w-full sm:w-48"
+								/>
+								<Button
+									size="sm"
+									variant="outline"
+									className="h-8 text-xs shrink-0"
+									disabled={isRedeemingSeat || !seatCodeInput.trim()}
+									onClick={handleRedeemSeatCode}
+								>
+									{isRedeemingSeat ? "Activating..." : "Redeem Seat"}
+								</Button>
+							</div>
+						</div>
 
 						<div className="text-[10px] text-muted-foreground flex items-start gap-1.5 leading-relaxed">
 							<AlertCircle className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />

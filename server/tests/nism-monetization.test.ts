@@ -14,6 +14,10 @@ import {
 	nismMockEngineService,
 } from "../services/nism-mock-engine-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
+import {
+	evaluatePartnerFeebackEligibility,
+	PARTNER_FEEBACK_AUM_THRESHOLD_INR,
+} from "../services/nism-b2b-feeback-service";
 
 describe("NISM Pricing Engine (Deterministic GCR v1.0)", () => {
 	const ts = "2026-12-09T17:00:00.000Z";
@@ -205,5 +209,31 @@ describe("NISM Monetization Catalog, Coupons & Mock Gating", () => {
 		expect(vdLanding).not.toBeNull();
 		expect(vdLanding?.sampleQuestions.length).toBe(5);
 		expect(vdLanding?.totalMcqsAvailable).toBeGreaterThanOrEqual(300);
+	});
+
+	it("deterministically evaluates 100% Partner Fee-Back ₹5L AUM & DigiLocker milestone", () => {
+		const pending = evaluatePartnerFeebackEligibility({
+			baseFeePaidInr: 599,
+			verifiedAumInr: 200000,
+			digilockerVerified: true,
+		});
+		expect(pending.status).toBe("pending_aum");
+		expect(pending.aumShortfallInr).toBe(PARTNER_FEEBACK_AUM_THRESHOLD_INR - 200000);
+
+		const unverified = evaluatePartnerFeebackEligibility({
+			baseFeePaidInr: 599,
+			verifiedAumInr: 650000,
+			digilockerVerified: false,
+		});
+		expect(unverified.status).toBe("pending_aum");
+
+		const approved = evaluatePartnerFeebackEligibility({
+			baseFeePaidInr: 599,
+			verifiedAumInr: 500000,
+			digilockerVerified: true,
+		});
+		expect(approved.status).toBe("approved");
+		expect(approved.creditAmountInr).toBe(599);
+		expect(approved.aumShortfallInr).toBe(0);
 	});
 });

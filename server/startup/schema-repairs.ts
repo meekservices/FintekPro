@@ -8067,6 +8067,60 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       );
       CREATE INDEX IF NOT EXISTS idx_nism_attempts_user_course_correct ON nism_question_attempts (user_id, course_id, is_correct);
       CREATE INDEX IF NOT EXISTS idx_nism_attempts_user_session ON nism_question_attempts (user_id, session_id);
+
+      -- Sprint 3: 100% Partner Fee-Back & B2B Corporate/College Seat Portal
+      CREATE TABLE IF NOT EXISTS nism_feeback_claims (
+        id SERIAL PRIMARY KEY,
+        user_id VARCHAR(255) NOT NULL,
+        order_ref VARCHAR(64) NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        certificate_number VARCHAR(96) NOT NULL,
+        digilocker_verified BOOLEAN NOT NULL DEFAULT FALSE,
+        verified_aum_inr NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+        credit_amount_inr NUMERIC(10, 2) NOT NULL,
+        status VARCHAR(24) NOT NULL DEFAULT 'pending_aum',
+        credited_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS unq_nism_feeback_user_order ON nism_feeback_claims (user_id, order_ref);
+      CREATE INDEX IF NOT EXISTS idx_nism_feeback_status ON nism_feeback_claims (status);
+
+      CREATE TABLE IF NOT EXISTS nism_b2b_orgs (
+        id SERIAL PRIMARY KEY,
+        org_code VARCHAR(48) NOT NULL UNIQUE,
+        org_name VARCHAR(180) NOT NULL,
+        admin_user_id VARCHAR(255) NOT NULL,
+        gstin VARCHAR(24),
+        plan_code VARCHAR(64) NOT NULL DEFAULT 'nism_b2b_25',
+        order_ref VARCHAR(64),
+        seats_purchased INTEGER NOT NULL DEFAULT 25,
+        seats_assigned INTEGER NOT NULL DEFAULT 0,
+        expires_at TIMESTAMPTZ NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE INDEX IF NOT EXISTS idx_nism_b2b_orgs_admin ON nism_b2b_orgs (admin_user_id);
+
+      CREATE TABLE IF NOT EXISTS nism_b2b_seat_assignments (
+        id SERIAL PRIMARY KEY,
+        org_id INTEGER NOT NULL,
+        seat_code VARCHAR(64) NOT NULL UNIQUE,
+        assignee_email VARCHAR(255) NOT NULL,
+        assignee_name VARCHAR(160),
+        assignee_user_id VARCHAR(255),
+        course_id VARCHAR(64) NOT NULL DEFAULT '*',
+        status VARCHAR(24) NOT NULL DEFAULT 'invited',
+        activated_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source VARCHAR(16) NOT NULL DEFAULT 'api'
+      );
+      CREATE INDEX IF NOT EXISTS idx_nism_b2b_seats_org_status ON nism_b2b_seat_assignments (org_id, status);
+      CREATE INDEX IF NOT EXISTS idx_nism_b2b_seats_email ON nism_b2b_seat_assignments (assignee_email);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

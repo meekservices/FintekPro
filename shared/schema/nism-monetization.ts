@@ -171,3 +171,83 @@ export type NismCouponRow = typeof nismCoupons.$inferSelect;
 export type NismPassOrderRow = typeof nismPassOrders.$inferSelect;
 export type NismUserEntitlementRow = typeof nismUserEntitlements.$inferSelect;
 export type NismQuestionAttemptRow = typeof nismQuestionAttempts.$inferSelect;
+
+/**
+ * 100% Exam-Prep Fee-Back claims for independent candidates who pass NISM,
+ * verify via DigiLocker, and empanel as active FintekPro Partners (₹5L AUM milestone).
+ */
+export const nismFeebackClaims = pgTable(
+	"nism_feeback_claims",
+	{
+		id: serial("id").primaryKey(),
+		userId: varchar("user_id", { length: 255 }).notNull(),
+		orderRef: varchar("order_ref", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		certificateNumber: varchar("certificate_number", { length: 96 }).notNull(),
+		digilockerVerified: boolean("digilocker_verified").notNull().default(false),
+		verifiedAumInr: numeric("verified_aum_inr", { precision: 14, scale: 2 }).notNull().default("0.00"),
+		creditAmountInr: numeric("credit_amount_inr", { precision: 10, scale: 2 }).notNull(),
+		status: varchar("status", { length: 24 }).notNull().default("pending_aum"), // pending_aum | approved | credited | rejected
+		creditedAt: timestamp("credited_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_nism_feeback_user_order").on(table.userId, table.orderRef),
+		index("idx_nism_feeback_status").on(table.status),
+	],
+);
+
+/**
+ * B2B Corporate & College NISM Academy Bulk Seat Organizations
+ */
+export const nismB2bOrgs = pgTable(
+	"nism_b2b_orgs",
+	{
+		id: serial("id").primaryKey(),
+		orgCode: varchar("org_code", { length: 48 }).notNull().unique(),
+		orgName: varchar("org_name", { length: 180 }).notNull(),
+		adminUserId: varchar("admin_user_id", { length: 255 }).notNull(),
+		gstin: varchar("gstin", { length: 24 }),
+		planCode: varchar("plan_code", { length: 64 }).notNull().default("nism_b2b_25"),
+		orderRef: varchar("order_ref", { length: 64 }),
+		seatsPurchased: integer("seats_purchased").notNull().default(25),
+		seatsAssigned: integer("seats_assigned").notNull().default(0),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+		isActive: boolean("is_active").notNull().default(true),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [index("idx_nism_b2b_orgs_admin").on(table.adminUserId)],
+);
+
+/**
+ * Individual assignable/redeemable seats inside a B2B corporate or college cohort
+ */
+export const nismB2bSeatAssignments = pgTable(
+	"nism_b2b_seat_assignments",
+	{
+		id: serial("id").primaryKey(),
+		orgId: integer("org_id").notNull(),
+		seatCode: varchar("seat_code", { length: 64 }).notNull().unique(),
+		assigneeEmail: varchar("assignee_email", { length: 255 }).notNull(),
+		assigneeName: varchar("assignee_name", { length: 160 }),
+		assigneeUserId: varchar("assignee_user_id", { length: 255 }),
+		courseId: varchar("course_id", { length: 64 }).notNull().default("*"),
+		status: varchar("status", { length: 24 }).notNull().default("invited"), // invited | active | revoked
+		activatedAt: timestamp("activated_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		index("idx_nism_b2b_seats_org_status").on(table.orgId, table.status),
+		index("idx_nism_b2b_seats_email").on(table.assigneeEmail),
+	],
+);
+
+export type NismFeebackClaimRow = typeof nismFeebackClaims.$inferSelect;
+export type NismB2bOrgRow = typeof nismB2bOrgs.$inferSelect;
+export type NismB2bSeatRow = typeof nismB2bSeatAssignments.$inferSelect;
