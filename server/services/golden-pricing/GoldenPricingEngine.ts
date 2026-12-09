@@ -2550,9 +2550,17 @@ export async function syncMacroAndMarketBriefPrices(
 
 	let cboeVix = { price: 15.40, changePercent: -0.8 };
 
-	// 6. Global Indices & FX (Direct official index & FX quotes — NO synthetic multipliers)
-	// CCIL FX-CLEAR is the official central counterparty clearinghouse spot platform in India
-	let usdInr = ccilData?.forexSpot?.usdInr ?? fbilData?.usdInr ?? 92.3200;
+	// 6. Global Indices & FX (Direct official index & FX/CFD quotes — NO synthetic multipliers)
+	// Tier 0: CCIL FX-CLEAR / FBIL official Indian reference rate
+	const hasLiveIndianFx = Boolean(ccilData?.forexSpot?.usdInr || (fbilData?.isLive && fbilData?.usdInr));
+	let usdInr = ccilData?.forexSpot?.usdInr ?? (fbilData?.isLive ? fbilData?.usdInr : undefined) ?? 92.3200;
+	let usdInrSource = ccilData?.forexSpot?.usdInr
+		? "CCIL_FX_CLEAR"
+		: fbilData?.isLive && fbilData?.usdInr
+			? "UPSTOX_CDS_FBIL"
+			: "FX_FALLBACK";
+	let usdInrConfidence = hasLiveIndianFx ? 98 : 70;
+	let usdInrChangePercent = 0;
 	let sp500 = { price: 5864.5, changePercent: 0.75 };
 	let nasdaq = { price: 20380.0, changePercent: 1.12 };
 	let dow = { price: 42114.4, changePercent: 0.33 };
@@ -2562,24 +2570,80 @@ export async function syncMacroAndMarketBriefPrices(
 	let hangSeng = { price: 20590.0, changePercent: -0.88 };
 
 	try {
-		// Only query fallback brokers if CCIL FX-CLEAR or FBIL spot rate is absent or outside realistic bounds
-		if (!ccilData?.forexSpot?.usdInr && !fbilData?.usdInr) {
-			const { alpacaMarketDataService } = await import("../alpaca-market-data-service");
-			const fx = await alpacaMarketDataService.getUsdInrRate().catch(() => null);
-			if (fx && fx >= 78 && fx <= 105) {
-				usdInr = Number.parseFloat(fx.toFixed(4));
-			} else {
-				const avFx = await fetchAlphaVantageFX("USD", "INR");
-				if (avFx && avFx >= 78 && avFx <= 105) {
-					usdInr = Number.parseFloat(avFx.toFixed(4));
+		// Multi-tier live USD/INR resolution when CCIL/FBIL live reference is unavailable:
+		// Tier 1: Licensed Upstox NSE CDS (NCD_FO USDINR)
+		// Tier 2: Polygon / Massive Forex (C:USDINR)
+		// Tier 3: Finnhub OANDA CFD (OANDA:USD_INR)
+		// Tier 4: Yahoo Finance FX (INR=X) — fetched in parallel with global indices below
+		// Tier 5: Alpaca / AlphaVantage fallback
+		let fxResolvedLive = hasLiveIndianFx;
+
+		if (!fxResolvedLive) {
+			try {
+				const { upstoxMarketDataService } = await import("../upstox-market-data-service");
+				if (upstoxMarketDataService.isReady()) {
+					const cdsRes = await upstoxMarketDataService.getCurrencyAndIrdQuotes(["USDINR"]);
+					const uRate = cdsRes.success ? cdsRes.data?.USDINR?.ltp : undefined;
+					if (uRate && uRate >= 78 && uRate <= 105) {
+						usdInr = Number.parseFloat(uRate.toFixed(4));
+						usdInrSource = "UPSTOX_NCD_FO";
+						usdInrConfidence = 98;
+						usdInrChangePercent = Number((cdsRes.data?.USDINR?.changePercent ?? 0).toFixed(2));
+						fxResolvedLive = true;
+					}
 				}
-			}
+			} catch { /* non-fatal — fall through to Polygon/Finnhub/Yahoo */ }
 		}
 
-		// Direct index quotes via Yahoo Finance (^GSPC, ^NDX, ^DJI, ^VIX, ^FTSE, ^GDAXI, ^N225, ^HSI)
+		if (!fxResolvedLive && process.env.POLYGON_API_KEY) {
+			try {
+				const polyRes = await fetch(
+					`https://api.massive.com/v2/aggs/ticker/C:USDINR/prev?adjusted=true&apiKey=${encodeURIComponent(process.env.POLYGON_API_KEY)}`,
+					{ signal: AbortSignal.timeout(4000) },
+				);
+				if (polyRes.ok) {
+					const polyJson: any = await polyRes.json();
+					const bar = polyJson?.results?.[0];
+					const rate = Number(bar?.c ?? 0);
+					if (rate >= 78 && rate <= 105) {
+						usdInr = Number.parseFloat(rate.toFixed(4));
+						usdInrSource = "POLYGON_FX";
+						usdInrConfidence = 96;
+						if (bar?.o && bar.o > 0) {
+							usdInrChangePercent = Number((((rate - bar.o) / bar.o) * 100).toFixed(2));
+						}
+						fxResolvedLive = true;
+					}
+				}
+			} catch { /* non-fatal */ }
+		}
+
+		if (!fxResolvedLive && process.env.FINNHUB_API_KEY) {
+			try {
+				const fhRes = await fetch(
+					`https://finnhub.io/api/v1/quote?symbol=OANDA:USD_INR&token=${encodeURIComponent(process.env.FINNHUB_API_KEY)}`,
+					{ signal: AbortSignal.timeout(4000) },
+				);
+				if (fhRes.ok) {
+					const fhJson: any = await fhRes.json();
+					const rate = Number(fhJson?.c ?? 0);
+					if (rate >= 78 && rate <= 105) {
+						usdInr = Number.parseFloat(rate.toFixed(4));
+						usdInrSource = "FINNHUB_OANDA_CFD";
+						usdInrConfidence = 95;
+						if (Number.isFinite(Number(fhJson?.dp))) {
+							usdInrChangePercent = Number(Number(fhJson.dp).toFixed(2));
+						}
+						fxResolvedLive = true;
+					}
+				}
+			} catch { /* non-fatal */ }
+		}
+
+		// Direct index & FX quotes via Yahoo Finance (^GSPC, ^NDX, ^DJI, ^VIX, ^FTSE, ^GDAXI, ^N225, ^HSI, INR=X)
 		const yahooFinance = (await import("yahoo-finance2")).default;
 		yahooFinance.suppressNotices(["yahooSurvey"]);
-		const [spxQ, ndxQ, djiQ, vixQ, ftseQ, daxQ, nikkeiQ, hsiQ] = await Promise.allSettled([
+		const [spxQ, ndxQ, djiQ, vixQ, ftseQ, daxQ, nikkeiQ, hsiQ, inrQ] = await Promise.allSettled([
 			yahooFinance.quote("^GSPC"),
 			yahooFinance.quote("^NDX"),
 			yahooFinance.quote("^DJI"),
@@ -2588,7 +2652,38 @@ export async function syncMacroAndMarketBriefPrices(
 			yahooFinance.quote("^GDAXI"),
 			yahooFinance.quote("^N225"),
 			yahooFinance.quote("^HSI"),
+			!fxResolvedLive ? yahooFinance.quote("INR=X") : Promise.resolve(null),
 		]);
+
+		if (!fxResolvedLive && inrQ.status === "fulfilled" && inrQ.value?.regularMarketPrice) {
+			const yRate = Number(inrQ.value.regularMarketPrice);
+			if (yRate >= 78 && yRate <= 105) {
+				usdInr = Number.parseFloat(yRate.toFixed(4));
+				usdInrSource = "YAHOO_FX";
+				usdInrConfidence = 93;
+				usdInrChangePercent = Number((inrQ.value.regularMarketChangePercent ?? 0).toFixed(2));
+				fxResolvedLive = true;
+			}
+		}
+
+		if (!fxResolvedLive) {
+			const { alpacaMarketDataService } = await import("../alpaca-market-data-service");
+			const fx = await alpacaMarketDataService.getUsdInrRate().catch(() => null);
+			if (fx && fx >= 78 && fx <= 105) {
+				usdInr = Number.parseFloat(fx.toFixed(4));
+				usdInrSource = "ALPACA_FX";
+				usdInrConfidence = 92;
+				fxResolvedLive = true;
+			} else {
+				const avFx = await fetchAlphaVantageFX("USD", "INR");
+				if (avFx && avFx >= 78 && avFx <= 105) {
+					usdInr = Number.parseFloat(avFx.toFixed(4));
+					usdInrSource = "ALPHAVANTAGE_FX";
+					usdInrConfidence = 90;
+					fxResolvedLive = true;
+				}
+			}
+		}
 		if (spxQ.status === "fulfilled" && spxQ.value?.regularMarketPrice) {
 			sp500 = {
 				price: Number(spxQ.value.regularMarketPrice.toFixed(2)),
@@ -2766,7 +2861,7 @@ export async function syncMacroAndMarketBriefPrices(
 		{ isin: "COMM_GUARSEED", symbol: "GUARSEED", assetClass: "commodity", price: ncdexData?.commodities?.find((c: any) => c.id === "GUARSEED")?.price ?? 5280, changePercent: ncdexData?.commodities?.find((c: any) => c.id === "GUARSEED")?.changePercent ?? -0.66, source: ncdexData?.source === "ANGEL_ONE_SMARTAPI" ? "ANGEL_ONE_NCDEX" : "NCDEX_BHAVCOPY", confidence: 96, currency: "INR", metadata: { unit: "INR / quintal", name: "Guar Seed 10MT", category: "Agriculture", deliveryCenter: "Jodhpur", exchange: "NCDEX" } },
 
 		// Currencies / FX & Upstox CDS / IRD Settled Benchmarks
-		{ isin: "FX_USDINR", symbol: "USDINR", assetClass: "currency", price: usdInr, changePercent: 0.05, source: fbilData?.isLive ? "UPSTOX_CDS_FBIL" : "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "USD/INR", name: "US Dollar / Indian Rupee" } },
+		{ isin: "FX_USDINR", symbol: "USDINR", assetClass: "currency", price: usdInr, changePercent: usdInrChangePercent, source: usdInrSource, confidence: usdInrConfidence, currency: "INR", metadata: { pair: "USD/INR", name: "US Dollar / Indian Rupee" } },
 		{ isin: "FX_EURINR", symbol: "EURINR", assetClass: "currency", price: eurInr, changePercent: -0.12, source: fbilData?.isLive ? "UPSTOX_CDS_FBIL" : "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "EUR/INR", name: "Euro / Indian Rupee" } },
 		{ isin: "FX_GBPINR", symbol: "GBPINR", assetClass: "currency", price: gbpInr, changePercent: 0.18, source: fbilData?.isLive ? "UPSTOX_CDS_FBIL" : "FX_MARKET", confidence: 95, currency: "INR", metadata: { pair: "GBP/INR", name: "British Pound / Indian Rupee" } },
 		{ isin: "FX_DXY", symbol: "DXY", assetClass: "currency", price: dxy, changePercent: dxyChangePercent, source: dxySource, confidence: dxyConfidence, currency: "USD", metadata: { name: "US Dollar Index", code: "DXY", regime: dxyBand } },
