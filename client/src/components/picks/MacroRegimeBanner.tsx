@@ -54,29 +54,35 @@ export interface MacroRegimeData {
 	};
 	aiPosture?: string;
 	postureSummary?: string;
+	engineVersion?: string;
 }
 
 interface MacroRegimeBannerProps {
 	macroData?: MacroRegimeData | null;
 	todayCounts?: Record<string, number>;
 	totalPicksCount?: number;
+	isFallback?: boolean;
+	fallbackDate?: string;
 }
 
 export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 	macroData,
 	todayCounts = {},
 	totalPicksCount = 0,
+	isFallback = false,
+	fallbackDate,
 }) => {
 	const [detailsOpen, setDetailsOpen] = useState(false);
 
 	const regime = macroData?.regimeLabel || "risk_on";
 	const isMarketOpen = macroData?.marketStatus === "OPEN";
+	const isTradingDay = macroData?.isTradingDay !== false;
 
-	// Determine time window for CAS (Closing Auction Session: 3:30 PM - 3:40 PM IST)
+	// NSE Closing Auction Session (CAS: 3:15 PM - 3:35 PM IST, effective Aug 2026)
 	const now = new Date();
 	const utcMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
 	const istMinutes = (utcMinutes + 330) % 1440; // UTC + 5:30
-	const isCasWindow = isMarketOpen && istMinutes >= 930 && istMinutes <= 940; // 15:30 - 15:40
+	const isCasWindow = isTradingDay && istMinutes >= 915 && istMinutes <= 935; // 15:15 - 15:35 IST
 
 	const getRegimeConfig = (lbl: string) => {
 		switch (lbl) {
@@ -239,7 +245,7 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 
 					<div className="flex flex-col col-span-2 sm:col-span-1">
 						<span className="text-[10px] text-muted-foreground uppercase font-medium flex items-center gap-1">
-							<Sparkles className="h-3 w-3 text-amber-500" /> Active Today
+							<Sparkles className="h-3 w-3 text-amber-500" /> {isFallback ? "Active (Prev Session)" : "Active Today"}
 						</span>
 						<div className="flex items-center gap-1.5 mt-0.5 text-xs">
 							<span className="font-bold text-primary font-mono">{totalPicksCount} Picks</span>
@@ -248,44 +254,38 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 					</div>
 				</div>
 
-				{/* Bottom Category Density Strip */}
+				{/* Bottom Category Density Strip — displays every active category accurately */}
 				<div className="mt-3 pt-2.5 border-t border-border/40 flex items-center justify-between gap-2 flex-wrap text-[11px]">
 					<div className="flex items-center gap-2 flex-wrap">
-						<span className="text-muted-foreground font-medium">Generated Today:</span>
-						{todayCounts.listed_stocks ? (
-							<span className="bg-primary/10 text-primary px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold">
-								Equities: {todayCounts.listed_stocks}
-							</span>
-						) : null}
-						{todayCounts.derivatives ? (
-							<span className="bg-purple-500/10 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold">
-								F&O Strategies: {todayCounts.derivatives}
-							</span>
-						) : null}
-						{todayCounts.commodities ? (
-							<span className="bg-amber-600/10 text-amber-800 dark:text-amber-200 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold">
-								Commodities: {todayCounts.commodities}
-							</span>
-						) : null}
-						{todayCounts.mutual_funds ? (
-							<span className="bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold">
-								Mutual Funds: {todayCounts.mutual_funds}
-							</span>
-						) : null}
-						{todayCounts.bonds ? (
-							<span className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold">
-								Bonds: {todayCounts.bonds}
-							</span>
-						) : null}
-						{todayCounts.pre_ipo || todayCounts.ipo ? (
-							<span className="bg-amber-500/10 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold">
-								IPO / Pre-IPO: {(todayCounts.pre_ipo || 0) + (todayCounts.ipo || 0)}
-							</span>
-						) : null}
+						<span className="text-muted-foreground font-medium">
+							{isFallback && fallbackDate ? `Last Session (${fallbackDate}):` : isFallback ? "Last Session:" : "Generated Today:"}
+						</span>
+						{[
+							{ key: "listed_stocks", label: "Equities", cls: "bg-primary/10 text-primary" },
+							{ key: "derivatives", label: "F&O Strategies", cls: "bg-purple-500/10 text-purple-700 dark:text-purple-300" },
+							{ key: "commodities", label: "Commodities", cls: "bg-amber-600/10 text-amber-800 dark:text-amber-200" },
+							{ key: "mutual_funds", label: "Mutual Funds", cls: "bg-blue-500/10 text-blue-700 dark:text-blue-300" },
+							{ key: "bonds", label: "Bonds", cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
+							{ key: "global_stocks", label: "Global Stocks", cls: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300" },
+							{ key: "etfs", label: "ETFs", cls: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300" },
+							{ key: "reits_invits", label: "REITs/InvITs", cls: "bg-teal-500/10 text-teal-700 dark:text-teal-300" },
+							{ key: "sgb", label: "SGB", cls: "bg-yellow-500/10 text-yellow-700 dark:text-yellow-300" },
+							{ key: "fixed_deposits", label: "Fixed Deposits", cls: "bg-slate-500/10 text-slate-700 dark:text-slate-300" },
+							{ key: "currency_derivatives", label: "Currency/IRD", cls: "bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300" },
+							{ key: "unlisted", label: "Unlisted", cls: "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300" },
+							{ key: "pre_ipo", label: "Pre-IPO", cls: "bg-violet-500/10 text-violet-700 dark:text-violet-300" },
+							{ key: "ipo", label: "IPO", cls: "bg-amber-500/10 text-amber-700 dark:text-amber-300" },
+						]
+							.filter(({ key }) => (todayCounts[key] || 0) > 0)
+							.map(({ key, label, cls }) => (
+								<span key={key} className={`${cls} px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold`}>
+									{label}: {todayCounts[key]}
+								</span>
+							))}
 					</div>
 
 					<span className="text-[10px] text-muted-foreground/80 italic hidden md:inline-block">
-						FASP-AI v1.0 Calibrated · Engine: POTD-v2.1
+						FASP-AI v3.0 Calibrated · Engine: {macroData?.engineVersion || "POTD-v3.1"}
 					</span>
 				</div>
 			</div>

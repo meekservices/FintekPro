@@ -28,23 +28,24 @@ async function buildUnifiedPotdMacroRegime(options: {
 	isMarketOpen: boolean;
 	specialSession?: { name: string; startTime: string; endTime: string } | null;
 }): Promise<Record<string, any>> {
-	const [ssot, latestMacro] = await Promise.all([
-		getVerifiedMacroBenchmarks("india", false),
-		pickOperationsService.getLatestMacroRegimeSnapshot().catch(() => null),
-	]);
+	const ssot = await getVerifiedMacroBenchmarks("india", false);
 
-	// Derive regime label from latest persisted snapshot if current, otherwise deterministically from SSOT
-	const isDbSnapshotCurrent =
-		Boolean(latestMacro?.snapshotDate) && String(latestMacro!.snapshotDate).slice(0, 10) >= ssot.asOfDate;
-	const derivedRegimeLabel =
-		ssot.brentCrudeUsd > 90 && ssot.dxyIndex > 105
+	// Deterministically derive regime strictly from live SSOT macro indicators
+	// (Brent Crude, 10Y G-Sec yield, USD/INR, DXY) so the HUD regime badge can NEVER
+	// contradict the displayed macro stress tickers via a stale DB snapshot.
+	const brent = Number(ssot.brentCrudeUsd ?? 0);
+	const gsec = Number(ssot.gsec10YYield ?? 0);
+	const usdInr = Number(ssot.usdInr ?? 0);
+	const dxy = Number(ssot.dxyIndex ?? 0);
+
+	const lbl: "stagflation" | "risk_off" | "goldilocks" | "risk_on" =
+		brent >= 90 && (gsec >= 7.1 || usdInr >= 87 || dxy > 105)
 			? "stagflation"
-			: ssot.brentCrudeUsd > 85 || ssot.dxyIndex > 105
+			: brent > 85 || gsec >= 7.3 || usdInr >= 89 || dxy > 105
 				? "risk_off"
-				: ssot.brentCrudeUsd <= 80 && ssot.dxyIndex <= 104
+				: brent <= 80 && gsec <= 7.0 && usdInr < 86 && dxy <= 104
 					? "goldilocks"
 					: "risk_on";
-	const lbl = (isDbSnapshotCurrent && latestMacro?.regimeLabel) ? latestMacro.regimeLabel : derivedRegimeLabel;
 
 	return {
 		snapshotDate: ssot.asOfDate || options.todayIST,
@@ -60,7 +61,7 @@ async function buildUnifiedPotdMacroRegime(options: {
 		dataMode: ssot.dataMode,
 		provenanceTier: ssot.provenanceTier,
 		isFallbackSnapshot: ssot.isFallbackSnapshot,
-		engineVersion: ssot.engine_version,
+		engineVersion: "POTD-v3.1",
 		calculationTimestamp: ssot.calculation_timestamp,
 		isTradingDay: options.isMarketSessionDay,
 		marketStatus: options.isMarketOpen ? "OPEN" : "CLOSED",
@@ -80,7 +81,7 @@ async function buildUnifiedPotdMacroRegime(options: {
 					? "Macro caution indicated. Engine tilts allocation toward sovereign gold, fixed income, and low-beta value."
 					: lbl === "goldilocks"
 						? "Balanced disinflationary growth regime. Engine favors GARP leaders and quality compounders."
-						: "Elevated energy/inflation watch. Engine emphasizes inflation hedges, short duration, and pricing-power leaders.",
+						: "Elevated energy/yield/INR stress detected. Engine emphasizes inflation hedges, short duration, sovereign gold, and pricing-power leaders.",
 	};
 }
 import { logger } from "../logger";

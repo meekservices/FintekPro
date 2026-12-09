@@ -3728,8 +3728,14 @@ export default function AgentPicksPage() {
 								}
 							: null
 				}
-				todayCounts={todayCounts}
+				todayCounts={todayPicks.reduce<Record<string, number>>((acc, p) => {
+					const key = isIpoPick(p) ? "ipo" : (p.category === "pre_ipo" || isPreIpoPick(p)) ? "pre_ipo" : p.category;
+					acc[key] = (acc[key] || 0) + 1;
+					return acc;
+				}, {})}
 				totalPicksCount={todayPicks.length}
+				isFallback={isFallback}
+				fallbackDate={fallbackDate}
 			/>
 
 			{Object.keys(categoryLastUpdated).length > 0 && (
