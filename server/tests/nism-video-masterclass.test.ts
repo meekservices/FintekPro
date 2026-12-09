@@ -21,12 +21,18 @@ describe("NISM Series V-D Video Masterclasses & Telemetry", () => {
 		let totalSubchapters = 0;
 		for (const ch of allChapters) {
 			expect(ch.video).toBeDefined();
-			expect(ch.video?.videoUrl).toMatch(/^\/videos\/nism-vd\/ch\d{2}_sub.+\.mp4$/);
+			expect(ch.video?.videoUrl).toMatch(/^https:\/\/www\.youtube\.com\/embed\/[a-zA-Z0-9_-]{11}$/);
+			expect(ch.video?.videoUrl).not.toMatch(/\.mp4$/);
+			expect(ch.video?.youtubeVideoId).toMatch(/^[a-zA-Z0-9_-]{11}$/);
 			expect(ch.video?.title).toBeTruthy();
 			expect(ch.video?.durationMinutes).toBeGreaterThan(0);
 			expect(ch.video?.keyTimestamps.length).toBeGreaterThan(0);
 			expect(ch.video?.isInstitutionalAccredited).toBe(true);
 			expect(ch.subchapters?.length).toBeGreaterThan(0);
+			for (const sub of ch.subchapters || []) {
+				expect(sub.videoUrl).toMatch(/^https:\/\/www\.youtube\.com\/embed\/[a-zA-Z0-9_-]{11}$/);
+				expect(sub.youtubeVideoId).toMatch(/^[a-zA-Z0-9_-]{11}$/);
+			}
 			totalSubchapters += ch.subchapters?.length || 0;
 		}
 		expect(totalSubchapters).toBe(172);

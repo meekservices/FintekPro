@@ -3126,14 +3126,15 @@ class NismCurriculumService {
 
 		const attachYt = (sub: NismSubchapterVideoItem): NismSubchapterVideoItem => {
 			const ov = youtubeOverrides[sub.code];
-			if (!ov) return sub;
+			const ytId = ov?.youtubeVideoId || sub.youtubeVideoId;
 			return {
 				...sub,
-				youtubeVideoId: ov.youtubeVideoId || sub.youtubeVideoId,
-				youtubeStartSec: typeof ov.youtubeStartSec === "number" ? ov.youtubeStartSec : sub.youtubeStartSec,
+				videoUrl: ytId ? `https://www.youtube.com/embed/${ytId}` : youtubeChannelUrl,
+				youtubeVideoId: ytId,
+				youtubeStartSec: typeof ov?.youtubeStartSec === "number" ? ov.youtubeStartSec : sub.youtubeStartSec,
 				youtubeUrl:
-					ov.youtubeUrl ||
-					(ov.youtubeVideoId ? `https://www.youtube.com/watch?v=${ov.youtubeVideoId}` : sub.youtubeUrl),
+					ov?.youtubeUrl ||
+					(ytId ? `https://www.youtube.com/watch?v=${ytId}` : sub.youtubeUrl || youtubeChannelUrl),
 			};
 		};
 
@@ -3153,7 +3154,9 @@ class NismCurriculumService {
 			],
 			subchapters: preambleSubs,
 			video: {
-				videoUrl: preambleSubs[0]?.videoUrl || "/videos/nism-vd/ch00_sub0_1.mp4",
+				videoUrl: preambleSubs[0]?.youtubeVideoId
+					? `https://www.youtube.com/embed/${preambleSubs[0].youtubeVideoId}`
+					: youtubeChannelUrl,
 				title: "Preamble: Workbook Scope, Exam Pattern & Syllabus Weightages (Sept 2026)",
 				durationMinutes: Math.max(2, Math.round(preambleSubs.reduce((acc, s) => acc + s.durationSeconds, 0) / 60)),
 				instructor: "FintekPro Institutional Academy • NISM Series V-D Faculty",
@@ -3192,7 +3195,9 @@ class NismCurriculumService {
 					video: ch.video
 						? {
 								...ch.video,
-								videoUrl: firstSub?.videoUrl || ch.video.videoUrl,
+								videoUrl: firstSub?.youtubeVideoId
+									? `https://www.youtube.com/embed/${firstSub.youtubeVideoId}`
+									: youtubeChannelUrl,
 								durationMinutes: totalSec > 0 ? Math.max(2, Math.round(totalSec / 60)) : ch.video.durationMinutes,
 								workbookChapterRef: `NISM Series V-D Workbook (Sept 2026) Chapter ${ch.chapterNumber}`,
 								youtubeChannelUrl,

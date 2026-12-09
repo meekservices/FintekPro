@@ -117,13 +117,9 @@ export function NismInstitutionalVideoPlayer({
 	const [isNarrationEnabled, setIsNarrationEnabled] = useState(true);
 	const [watermarkPos, setWatermarkPos] = useState({ top: "15%", left: "20%" });
 	const [internalSubCode, setInternalSubCode] = useState<string | undefined>(activeSubchapterCode);
-	const [preferLocalMp4, setPreferLocalMp4] = useState(false);
-	const [videoLoadFailed, setVideoLoadFailed] = useState(false);
 
 	useEffect(() => {
 		setInternalSubCode(activeSubchapterCode || subchapters[0]?.code);
-		setPreferLocalMp4(false);
-		setVideoLoadFailed(false);
 	}, [courseId, chapterNumber, activeSubchapterCode, subchapters]);
 
 	const activeSubchapter = useMemo(() => {
@@ -133,21 +129,12 @@ export function NismInstitutionalVideoPlayer({
 	}, [subchapters, activeSubchapterCode, internalSubCode]);
 
 	const resolvedVideoUrl = activeSubchapter?.videoUrl || video.videoUrl || "";
-	const isLocalMp4 = resolvedVideoUrl.endsWith(".mp4") || resolvedVideoUrl.startsWith("/videos/");
 	const resolvedYoutubeId = activeSubchapter?.youtubeVideoId || video.youtubeVideoId;
 
 	const totalDurationSec = activeSubchapter?.durationSeconds || (video.durationMinutes || 30) * 60;
 	const iframeRef = useRef<HTMLIFrameElement>(null);
-	const htmlVideoRef = useRef<HTMLVideoElement>(null);
 	const lastTelemetryTimeRef = useRef<number>(0);
 	const lastSpokenIndexRef = useRef<number>(-1);
-
-	// Sync playback speed to native HTML5 video
-	useEffect(() => {
-		if (htmlVideoRef.current) {
-			htmlVideoRef.current.playbackRate = playbackSpeed;
-		}
-	}, [playbackSpeed, resolvedVideoUrl]);
 
 	// Extract standard 11-char YouTube video ID when URL is YouTube (excluding placeholder IDs)
 	const videoId = useMemo(() => {
@@ -157,7 +144,7 @@ export function NismInstitutionalVideoPlayer({
 		return rawId === "4KjCmrOGxu0" ? "" : rawId;
 	}, [resolvedYoutubeId, resolvedVideoUrl]);
 
-	const useYoutubeIframe = !!videoId && (!isLocalMp4 || !preferLocalMp4);
+	const useYoutubeIframe = !!videoId;
 
 	// Reset playhead when chapter or course changes
 	useEffect(() => {
@@ -371,11 +358,11 @@ export function NismInstitutionalVideoPlayer({
 		return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
 	};
 
-	// Stable embed URL: only updates on videoId change or explicit timestamp seek
+	// Stable privacy-enhanced YouTube embed URL (zero-GCP-egress hosting policy: YT-SOP v2.1.0)
 	const embedSrc = useMemo(() => {
 		if (!videoId) return "";
 		const startParam = embedStartSec > 0 ? `&start=${embedStartSec}` : "";
-		return `https://www.youtube.com/embed/${videoId}?autoplay=${embedAutoplay ? "1" : "0"}&rel=0&modestbranding=1&controls=1&enablejsapi=1${startParam}`;
+		return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${embedAutoplay ? "1" : "0"}&rel=0&modestbranding=1&controls=1&enablejsapi=1${startParam}`;
 	}, [videoId, embedStartSec, embedAutoplay]);
 
 	const youtubeWatchUrl =
@@ -386,18 +373,12 @@ export function NismInstitutionalVideoPlayer({
 	const handleSelectSub = (sub: NismSubchapterLesson) => {
 		setInternalSubCode(sub.code);
 		setCurrentTime(0);
-		setVideoLoadFailed(false);
 		if (typeof sub.youtubeStartSec === "number") {
 			setEmbedStartSec(sub.youtubeStartSec);
 			setEmbedAutoplay(true);
 		}
 		if (onSelectSubchapter) onSelectSubchapter(sub);
 	};
-
-	const activeSubIdx = useMemo(
-		() => (activeSubchapter ? subchapters.findIndex((s) => s.code === activeSubchapter.code) : -1),
-		[activeSubchapter, subchapters],
-	);
 
 	return (
 		<div className="rounded-xl border border-border/80 bg-card overflow-hidden shadow-sm space-y-0">
@@ -720,7 +701,7 @@ export function NismInstitutionalVideoPlayer({
 						</div>
 					</div>
 				) : (
-					/* MODE 2: Native Watermarked Institutional MP4 Stream or YouTube Embed */
+					/* MODE 2: Zero-Cost Privacy-Enhanced YouTube Embed (YT-SOP v2.1.0 — zero GCP/Firebase MP4 egress) */
 					<div className="relative w-full h-full bg-black select-none">
 						{useYoutubeIframe && embedSrc ? (
 							<iframe
@@ -731,37 +712,6 @@ export function NismInstitutionalVideoPlayer({
 								allowFullScreen
 								className="w-full h-full border-0"
 							/>
-						) : resolvedVideoUrl &&
-						  !resolvedVideoUrl.includes("4KjCmrOGxu0") &&
-						  !resolvedVideoUrl.includes("youtube.com/channel/") &&
-						  !videoLoadFailed ? (
-							<video
-								ref={htmlVideoRef}
-								key={resolvedVideoUrl}
-								src={resolvedVideoUrl}
-								controls
-								controlsList="nodownload noremoteplayback"
-								disablePictureInPicture
-								playsInline
-								preload="metadata"
-								onError={() => setVideoLoadFailed(true)}
-								onContextMenu={(e) => e.preventDefault()}
-								onPlay={() => emitTelemetry("played", htmlVideoRef.current?.currentTime || 0)}
-								onPause={() => emitTelemetry("paused", htmlVideoRef.current?.currentTime || 0)}
-								onSeeked={() => emitTelemetry("seeked", htmlVideoRef.current?.currentTime || 0)}
-								onEnded={() => {
-									emitTelemetry("completed", totalDurationSec);
-									if (activeSubIdx >= 0 && activeSubIdx < subchapters.length - 1) {
-										handleSelectSub(subchapters[activeSubIdx + 1]);
-									} else if (!isCompleted) {
-										setIsCompleted(true);
-										if (onCompleted) onCompleted();
-									}
-								}}
-								className="w-full h-full object-contain bg-slate-950"
-							>
-								<track kind="captions" label="English" srcLang="en" default />
-							</video>
 						) : (
 							<div className="w-full h-full p-6 flex flex-col items-center justify-center text-center bg-gradient-to-br from-slate-950 via-slate-900 to-amber-950/30 text-white space-y-4">
 								<div className="w-12 h-12 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center">
@@ -925,18 +875,6 @@ export function NismInstitutionalVideoPlayer({
 								<span>FintekPro YouTube</span>
 								<ExternalLink className="h-3 w-3" />
 							</a>
-							{isLocalMp4 && videoId && (
-								<>
-									<span className="text-border">•</span>
-									<button
-										type="button"
-										onClick={() => setPreferLocalMp4((v) => !v)}
-										className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-									>
-										{preferLocalMp4 ? "Switch to FintekPro YouTube" : "Play Local Protected MP4"}
-									</button>
-								</>
-							)}
 							<span className="text-border hidden sm:inline">•</span>
 							<a
 								href={video.officialStudyMaterialUrl || "https://www.nism.ac.in/buy-study-material-3/"}

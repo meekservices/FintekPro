@@ -1,9 +1,9 @@
 # FintekPro Policy & Standard Operating Procedure (SOP): YouTube Video & Tutorial Creation
 
 **Document Code**: `FINTEK-POL-SOP-YT-2026-01`  
-**Standard Version**: `YT-SOP v2.0.0`  
-**Quality Tier**: **Above Institutional Grade** *(Regulatory-Fiduciary & Broadcast-Tier Standard)*  
-**Effective Date**: December 7, 2026 (v2.0.0 Upgrade; original v1.0.0 Dec 5, 2026)  
+**Standard Version**: `YT-SOP v2.1.0`  
+**Quality Tier**: **Above Institutional Grade** *(Regulatory-Fiduciary, Broadcast-Tier & Zero-GCP-Egress Standard)*  
+**Effective Date**: December 9, 2026 (v2.1.0 Cost-Awareness & Zero-GCP-Video-Hosting Upgrade; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
 **Regulatory Learning Mode**: **ACTIVE (Multi-Regulator Continuous Ingestion & SOP Evolution)**  
 **Governing Authorities**: SEBI (IA, MFD, Advertising & Educational Content Circulars), NISM, AMFI, CBDT / Ministry of Finance, RBI, IRDAI, PFRDA, MCA, IRS, YouTube Creator & Synthetic Media Policies, & FintekPro Legal/Compliance Council  
 **Applicability**: Academy Content Desk, Marketing & Growth, Engineering & Automation Scripts, Compliance Officers, Partner Educators, and All AI Agents  
@@ -148,11 +148,24 @@ Every description follows this ordered structure:
    - Automated sync runners (`daily-nism-youtube-sync.sh`) must not depend on macOS iCloud-evictable (`dataless`) paths without pinning (`Keep Downloaded`) or running from a non-iCloud local directory / Cloud Run job.
 4. **Academy LMS Manifest Sync**:
    - After every upload batch, run `link-nism-vd-youtube-chapters.mjs` and `link-nism-all-youtube-chapters.mjs`, verify `server/services/nism-*-youtube-links.json`, commit the updated manifests, and deploy via `bash scripts/gcp-deploy.sh`.
-5. **Cost-Effective / Zero-Cost Production Mandate**:
-   - Always default to **\$0 local/deterministic tooling** over paid generative APIs whenever equivalent or superior quality is achieved:
-     - Render all chapter thumbnails, avatars, and watermarks locally via `scripts/generate-nism-thumbnails.swift` (zero per-image token/API cost, zero text typos).
-     - Execute batch metadata updates, playlist cleanup, and uploads via direct YouTube Data API v3 Node scripts (`optimize-existing-youtube-videos.mjs`, `upload-nism-*.mjs`) rather than LLM/browser clicks wherever API endpoints exist.
-     - Reuse already-uploaded NISM Series V-D videos across overlapping NISM Series V-A, VIII, and IV chapters (`reuse:nism-vd:<ch>`) instead of re-rendering or duplicating uploads.
+5. **Cost-Awareness & Zero-GCP-Video-Hosting Mandate (NON-NEGOTIABLE)**:
+   - **Zero GCP / Firebase / Cloud Run Video Hosting**:
+     - **NEVER** store or deploy `.mp4`, `.mov`, `.webm`, or `.mkv` files inside `client/public/`, `dist/public/`, Docker images, Cloud Run containers, Cloud Storage (GCS) public buckets, or Firebase Hosting releases (prevents `\$0.15/GB` Firebase/GCP egress and `\$0.026/GB/mo` per-release storage bloat).
+     - All FintekPro LMS / Partner Portal video playback **MUST** stream exclusively via **privacy-enhanced YouTube embeds (`https://www.youtube-nocookie.com/embed/<videoId>`)** at **\$0.00 hosting / \$0.00 CDN egress**, protected by the drifting anti-piracy `fintekpro.com • Candidate (PAN)` overlay watermark. Local `<video>` MP4 fallback players/toggles are strictly prohibited in production UI.
+     - Episodes still queued in YouTube's rolling upload pipeline **MUST** fall back exclusively to the zero-cost **Narrated Study Deck + Official Workbook** mode.
+   - **Multi-Layer Deploy Ignore Guardrails**:
+     - `firebase.json` (`hosting[].ignore`) **MUST** block `videos/**`, `**/*.mp4`, `**/*.mov`, `**/*.webm`, and `**/*.mkv`.
+     - `.gitignore`, `.dockerignore`, and `.gcloudignore` **MUST** exclude `exports/`, `client/public/videos/`, and all raw video binaries (`**/*.mp4`, `.mov`, `.webm`, `.mkv`).
+     - Local render masters live strictly inside gitignored `exports/` until verified live on `@fintekpro` YouTube, after which legacy archives may be pruned safely.
+   - **End-to-End Video Production Cost Envelope (Zero-Waste Budget)**:
+     | Pipeline Stage | Mandated Tooling / Hosting | Target Unit Cost | Prohibited High-Cost Anti-Pattern |
+     | :--- | :--- | :--- | :--- |
+     | **Visual Cards, Thumbnails & `9:16` Shorts Cards** | Local Swift/CoreGraphics vector renderers (`scripts/generate-phase*-assets.swift`) | **\$0.00** (`0` AI image credits) | Paid AI image generation per slide or thumbnail |
+     | **Voiceover Narration** | OpenAI `gpt-4o-mini-tts` + phonetic preprocessor (`scripts/generate-phase*-tts.mjs`) | **~\$0.03 / video** (`~\$0.19` / 6-video batch) | High-markup third-party TTS or manual studio re-takes |
+     | **Timeline Assembly & 1080p Render** | `invideo` scripted timeline + cloud export (`0.0` AI credits) | **~0.08–0.10 cloud credits / video** | Generative AI video credits for static/diagram slides |
+     | **Cross-Course Overlap Coverage** | Manifest reuse (`reuse:nism-vd:<ch>`, `reuse:nism-xa:<ch>`, `reuse:nism-xxia:<ch>`) | **\$0.00** | Re-rendering or duplicating identical syllabus chapters |
+     | **Metadata, Captions & Upload** | Direct YouTube Data API v3 Node scripts (`9` videos/24h, `10` thumbs/24h, `≥8.5s` pacing) | **\$0.00** | Manual browser-agent clicking or unpaced bursts causing `429` |
+     | **LMS Streaming & Global CDN** | `@fintekpro` YouTube (`youtube-nocookie.com` iframe embed) | **\$0.00 / GB** | Hosting MP4s on Firebase Hosting, Cloud Run, or GCS |
 
 ---
 
@@ -209,6 +222,7 @@ When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descri
 | 2026-12-07 | CBDT / MoF & SEBI | Union Budget 2026 Share Buyback Tax Overhaul (eff. Apr 1, 2026), SEBI Bonus T+2 Circular (Sept 16, 2024) & SEBI RA Reg 19/20(1)–(4) (2025–2026 Master Circular) | Reversed Oct 2024 deemed-dividend buyback tax back to **Capital Gains** on net gain (**12.5% LTCG** >12m) for public/retail shareholders, while imposing anti-arbitrage **22% (corporate)** and **30% (non-corporate)** effective tax on **promoters**; SEBI T+1 **Ex-Date = Record Date** & **T+2 Bonus share trading**; RA **Reg 20(1)–(4)** requires uniform rating definitions + horizon + benchmark + 3-yr daily price chart (≥1 yr coverage) + **data corroboration** banning unsupported messaging-app tips alongside **Reg 19 AI tool & ≥1% conflict disclosures** | `docs/NISM_PHASE_B5_RESEARCH_ANALYST_W2_SCRIPTS.md`, `scripts/generate-phaseB5-w2-assets.swift`, `scripts/upload-nism-phaseB5-w2-youtube.mjs` | `v1.1.0` |
 | 2026-12-07 | SEBI / APMI & YouTube | SEBI (Portfolio Managers) Regulations, 2026 (eff. Apr 1, 2027), APMI TWRR/HWM/Benchmark Circulars & **YT-SOP v2.0.0 Broadcast Retention Upgrade** | Standard PMS minimum **₹50L** + new **PRIM** MF-only route (**₹25L** direct MF/ETF/Index); expanded 2026 asset classes (IPOs, foreign LRS, **derivatives up to 1.25× client AUM**, unlisted IG NCDs ≤10%); mandatory **TWRR**, **APMI standardized benchmarks**, **High Water Mark** over investment life (min. quarterly), and **Direct Onboarding** (zero commission); **YT-SOP v2.0.0**: `0:00` cold hook (voice at 0.2s, no 3.5s static intro wall), multi-beat progressive vector-diagram cards (7–11s/beat) + `EXAM TRAP` badges + 3-segment bottom progress bar, 8s interactive A/B/C/D quiz outro, `gpt-4o-mini-tts` + phonetic preprocessor + `-15 dB` mobile music ducking, 8–10s thumbnail API pacing, and `$0` companion `9:16` Shorts cards | `docs/NISM_PHASE_B6_PMS_DISTRIBUTORS_SCRIPTS.md`, `scripts/generate-phaseB6-v2-assets.swift`, `scripts/generate-phaseB6-v2-tts.mjs`, `scripts/upload-nism-phaseB6-youtube.mjs` | `v2.0.0` |
 | 2026-12-07 | SEBI / CBDT | SEBI (AIF) Regulations 2012 & 2024–2026 Master Circular (Reg 29B, Reg 20(21)–(22), Reg 17A CIV, Sept 2025 Angel Funds) & Finance Act **§2(14) / §115UB / §194LBB** | Banned new Liquidation Schemes → **Reg 29B Dissolution Period** (`≥75%` investor approval by value + mandatory manager-arranged bids for `≥25%` unliquidated value + max original tenure); **Reg 20(21)–(22)** Pro-Rata & Pari-Passu rights + mandatory Demat of AIF investments & NSDL/CDSL unit reporting; **Reg 17A CIV** Co-Investment Vehicles; Cat I/II drawdown-shortfall borrowing capped at lowest of `20%` investment / `10%` investable funds / undrawn commitments (max `30d`, `4×/yr`, `30d` cooling-off, interest solely to defaulting LP); Cat III max `2×` NAV leverage; Post-Sept 2025 Angel Funds exclusively Accredited Investors (legacy transition cutoff **Mar 31, 2027**); Finance Act **§2(14)** deems Cat I & II AIF securities statutorily Capital Assets (protecting **§115UB** pass-through & **10% §194LBB** resident TDS) vs Cat III fund-level taxation | `docs/NISM_PHASE_B7_AIF_MEGA_BUNDLE_SCRIPTS.md`, `scripts/generate-phaseB7-v2-assets.swift`, `scripts/generate-phaseB7-v2-tts.mjs`, `scripts/upload-nism-phaseB7-youtube.mjs` | `v2.0.0` |
+| 2026-12-09 | FintekPro FinOps / GCP & YouTube | **Zero-GCP-Video-Hosting & Cost-Awareness Governance** (`YT-SOP v2.1.0`) | Prohibited storing/serving `.mp4`/`.mov`/`.webm`/`.mkv` in `client/public/`, `dist/public/`, Firebase Hosting, Docker/Cloud Run, or GCS after catching a `1.8 GB` (`175` Series V-D MP4) Firebase Hosting upload leak; removed legacy `"Play Local Protected MP4"` toggle from `NismInstitutionalVideoPlayer.tsx` in favor of exclusive `youtube-nocookie.com` embeds (175/175 Series V-D subchapters live on YouTube); hardened `firebase.json` + `.gcloudignore` video ignore rules; codified end-to-end production cost envelope (`\$0` Swift vector cards, `~\$0.03`/vid `gpt-4o-mini-tts`, `0` AI credits, `\$0/GB` YouTube CDN) and YouTube's empirical `9 videos/24h` & `10 thumbnails/24h` rolling caps | `firebase.json`, `.gcloudignore`, `client/src/components/NismInstitutionalVideoPlayer.tsx`, `server/services/nism-curriculum-service.ts`, `server/tests/nism-video-masterclass.test.ts`, `.agents/rules/youtube-video-tutorial-policy.md` | `v2.1.0` |
 
 ---
 
@@ -221,4 +235,5 @@ When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descri
 - [ ] **Metadata**: Title ≤80 chars with format signal; `00:00`-anchored unique chapters ≥10s apart; Prev/Next/Playlist links; 3 hashtags; 10–15 tags; Education (`27`) + `en-IN`.
 - [ ] **Retention & Hygiene**: Added to ordered Public Playlist (zero `[Deleted video]` stubs); 3-element End Screen saved; Practice MCQ comment posted/pinned.
 - [ ] **LMS Sync**: `nism-*-youtube-links.json` updated, committed, and deployed via `bash scripts/gcp-deploy.sh`.
+- [ ] **Zero-GCP-Video-Hosting & Cost Check**: Verified zero `.mp4`/`.mov` files exist in `client/public/` or `dist/public/`, `firebase.json` & `.gcloudignore` block video binaries, LMS streams exclusively via `youtube-nocookie.com`, and production stayed within the `YT-SOP v2.1.0` budget envelope (`\$0` vector visuals, `gpt-4o-mini-tts`, `0` AI credits).
 - [ ] **Regulatory Learning Check**: Verified statutory rates/circulars are current; any newly learned regulator update logged in Section 8.4.
