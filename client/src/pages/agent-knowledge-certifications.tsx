@@ -67,6 +67,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { NismCurriculumModal } from "@/components/NismCurriculumModal";
 import { NismInstitutionalVideoPlayer } from "@/components/NismInstitutionalVideoPlayer";
 import { NismExamPassModal } from "@/components/NismExamPassModal";
+import { FintekProAcademyStorefront } from "@/components/FintekProAcademyStorefront";
 
 interface CertificationLevel {
 	level: number;
@@ -1162,419 +1163,46 @@ export default function AgentKnowledgeCertifications() {
 					</TabsTrigger>
 				</TabsList>
 
-				{/* TAB 1: NISM E-Learning Academy */}
+				{/* TAB 1: NISM E-Learning Academy (Udemy + Physics Wallah-Inspired Storefront) */}
 				<TabsContent value="nism" className="space-y-6">
-					<Alert className="bg-emerald-500/10 border-emerald-500/30 text-emerald-950 dark:text-emerald-100">
-						<Info className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-						<AlertTitle className="text-emerald-900 dark:text-emerald-300 font-bold">
-							Official NISM E-Learning Partner Integration
-						</AlertTitle>
-						<AlertDescription className="text-emerald-800 dark:text-emerald-200 text-sm leading-relaxed">
-							Launch official NISM courses directly from FintekPro using <strong className="font-semibold text-emerald-950 dark:text-emerald-100">LTI 1.3 Single Sign-On (SSO)</strong>. Course progress, mock quiz completion, and Continuing Professional Education (CPE) hours are synchronized automatically via real-time <strong className="font-semibold text-emerald-950 dark:text-emerald-100">xAPI webhooks</strong>.
-						</AlertDescription>
-					</Alert>
-
-					{/* Featured NISM Series V-D Video Tutorial Showcase Banner */}
-					<div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/20 via-card to-emerald-500/15 border-2 border-amber-500/50 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-						<div className="space-y-1.5">
-							<div className="flex items-center gap-2 flex-wrap">
-								<Badge className="bg-amber-600 text-white font-mono text-xs px-2.5 py-0.5">
-									NEW SEBI SIF BENCHMARK (2026)
-								</Badge>
-								<Badge variant="outline" className="border-amber-500/60 bg-amber-500/15 text-amber-600 dark:text-amber-300 font-bold text-xs flex items-center gap-1">
-									<Play className="h-3 w-3 fill-current text-amber-600 dark:text-amber-400" />
-									Preamble + 22 Ch Active
-								</Badge>
-								<Badge variant="outline" className="border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold text-xs">
-									SIF & Derivatives Framework
-								</Badge>
-							</div>
-							<h3 className="text-base sm:text-lg font-extrabold text-foreground tracking-tight flex items-center gap-2">
-								NISM Series V-D: Specialized Investment Fund (SIF) Video Tutorial Masterclass
-							</h3>
-							<p className="text-xs sm:text-sm text-muted-foreground max-w-2xl leading-relaxed">
-								SEBI-mandated certification covering Specialized Investment Funds (₹10 Lakhs threshold), Long-Short Equity, Inverse ETFs, 10-Yr G-Sec IRFs, and bond portfolio immunization.
-							</p>
-						</div>
-						<div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-							<Button
-								className="bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold h-10 px-4 shadow-sm flex items-center gap-2"
-								onClick={() => {
-									setVideoCourseId("nism-vd");
-									setVideoActiveChapterNum(0);
-									setActiveTab("videos");
-								}}
-							>
-								<Play className="h-4 w-4 fill-current" />
-								<span>Watch Masterclass (Preamble + 22 Ch)</span>
-							</Button>
-							<Button
-								variant="outline"
-								className="border-border text-xs sm:text-sm font-semibold h-10 px-3.5 hover:bg-muted"
-								onClick={() => {
-									safeOpenUrl("/agent/knowledge-hub/study-notes?courseId=nism-vd");
-								}}
-							>
-								<ExternalLink className="h-3.5 w-3.5 mr-1 text-amber-500" />
-								<span>Study Notes & Formulas</span>
-							</Button>
-							<Button
-								variant="outline"
-								className="border-border text-xs sm:text-sm font-semibold h-10 px-3.5 hover:bg-muted"
-								onClick={() => {
-									setCurriculumCourseId("nism-vd");
-									setIsCurriculumOpen(true);
-								}}
-							>
-								<BookOpen className="h-4 w-4 mr-1 text-emerald-500" />
-								<span>Curriculum Blueprint</span>
-							</Button>
-						</div>
-					</div>
-
-					{/* Category Filter Pills & Search Bar */}
-					<div className="flex flex-col gap-3.5 bg-card/60 p-4 rounded-xl border border-border/80 shadow-xs">
-						<div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-							<div className="relative w-full sm:w-80">
-								<Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-								<Input
-									placeholder="Search by series, title, or topic..."
-									value={nismSearchQuery}
-									onChange={(e) => setNismSearchQuery(e.target.value)}
-									className="pl-9 h-9 text-xs sm:text-sm bg-background/80"
-								/>
-								{nismSearchQuery && (
-									<button
-										type="button"
-										onClick={() => setNismSearchQuery("")}
-										className="absolute right-2.5 top-2 text-muted-foreground hover:text-foreground text-xs"
-									>
-										✕
-									</button>
-								)}
-							</div>
-
-							<div className="text-xs text-muted-foreground self-start sm:self-auto font-medium">
-								Showing <span className="font-bold text-foreground">{filteredNismCourses.length}</span> of {nismCourses.length} Official Series
-							</div>
-						</div>
-
-						{/* Wrapping Category Filter Tabs */}
-						<div className="flex flex-wrap items-center gap-1.5 text-xs">
-							{[
-								{ id: "all", label: "All Series", count: nismCourses.length },
-								{ id: "Distribution", label: "Distribution", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("distribut")).length },
-								{ id: "Trading", label: "Trading & Derivatives", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("trading")).length },
-								{ id: "Advisory", label: "Advisory & Research", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("advisory") || (c.category || "").toLowerCase().includes("research")).length },
-								{ id: "Operations", label: "Operations & SORM", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("operation")).length },
-								{ id: "Compliance", label: "Compliance", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("compliance")).length },
-								{ id: "Fund Management", label: "Fund Management", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("fund") || (c.category || "").toLowerCase().includes("investment banking")).length },
-								{ id: "Debt & Social", label: "Debt & Social", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("debt") || (c.category || "").toLowerCase().includes("social")).length },
-								{ id: "Foundation", label: "Foundation & CPE", count: nismCourses.filter((c) => (c.category || "").toLowerCase().includes("foundation") || (c.category || "").toLowerCase().includes("education") || (c.category || "").toLowerCase().includes("cpe")).length },
-							].map((cat) => {
-								const active = nismCategoryFilter === cat.id;
-								return (
-									<button
-										key={cat.id}
-										type="button"
-										onClick={() => setNismCategoryFilter(cat.id)}
-										className={`px-3 py-1.5 rounded-lg font-medium transition-all whitespace-nowrap flex items-center gap-1.5 shrink-0 border ${
-											active
-												? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
-												: "bg-muted/30 text-muted-foreground hover:text-foreground hover:bg-muted/60 border-border/60"
-										}`}
-									>
-										<span>{cat.label}</span>
-										<span
-											className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-												active
-													? "bg-emerald-700/60 text-emerald-100"
-													: "bg-muted text-muted-foreground"
-											}`}
-										>
-											{cat.count}
-										</span>
-									</button>
-								);
-							})}
-						</div>
-					</div>
-
-					{nismLoading ? (
-						<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-							{[1, 2, 3, 4].map((i) => (
-								<Skeleton key={i} className="h-56 bg-card" />
-							))}
-						</div>
-					) : filteredNismCourses.length === 0 ? (
-						<div className="text-center py-12 px-4 rounded-xl border border-dashed border-border bg-card/40 space-y-3">
-							<BookOpen className="h-10 w-10 text-muted-foreground mx-auto opacity-40" />
-							<div className="font-semibold text-base">No NISM certifications found</div>
-							<p className="text-xs text-muted-foreground max-w-sm mx-auto">
-								No courses match your current search &quot;{nismSearchQuery}&quot; or filter category.
-							</p>
-							<Button
-								variant="outline"
-								size="sm"
-								className="text-xs"
-								onClick={() => {
-									setNismCategoryFilter("all");
-									setNismSearchQuery("");
-								}}
-							>
-								Clear Filters
-							</Button>
-						</div>
-					) : (
-						<div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-							{filteredNismCourses.map((course) => {
-								const isCompleted = course.status === "completed" || course.status === "certified";
-								const isInProgress = course.status === "in_progress" || course.status === "enrolled";
-
-								return (
-									<Card key={course.courseId} className="bg-card border-border hover:border-emerald-500/40 transition-colors flex flex-col justify-between shadow-sm">
-										<CardHeader className="pb-3">
-											<div className="flex items-start justify-between gap-3">
-												<div>
-													<div className="flex items-center gap-2 mb-1.5 flex-wrap">
-														<Badge variant="outline" className="text-xs font-mono font-bold bg-muted/30">
-															{course.seriesCode}
-														</Badge>
-														<Badge className="text-xs bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
-															{course.category}
-														</Badge>
-														{course.cpeCredits > 0 && (
-															<Badge className="text-xs bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30">
-																{course.cpeCredits} CPE Credits
-															</Badge>
-														)}
-														<Badge className="text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 flex items-center gap-1 font-medium">
-															<Target className="h-3 w-3 text-amber-600 dark:text-amber-400" />
-															{course.availableMocksCount || 3} Mocks Available
-														</Badge>
-														{(course.courseId?.toLowerCase() === "nism-vd" ||
-															course.courseId?.toLowerCase() === "nism-va" ||
-															course.courseId?.toLowerCase() === "nism-viii" ||
-															course.courseId?.toLowerCase() === "nism-iv") && (
-															<Badge className="text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40 flex items-center gap-1 font-bold">
-																<Play className="h-3 w-3 fill-current text-amber-600 dark:text-amber-400" />
-																{course.courseId?.toLowerCase() === "nism-vd"
-																	? "Preamble + 22 Ch (175 Videos)"
-																	: course.courseId?.toLowerCase() === "nism-va"
-																	? "Video Academy (12 Ch)"
-																	: "Video Academy (10 Ch)"}
-															</Badge>
-														)}
-													</div>
-													<CardTitle className="text-base font-semibold text-foreground leading-snug">
-														{course.title}
-													</CardTitle>
-												</div>
-
-												{isCompleted && (
-													<Badge className="bg-emerald-600 text-white flex items-center gap-1 shrink-0">
-														<CheckCircle2 className="h-3.5 w-3.5" />
-														Passed
-													</Badge>
-												)}
-											</div>
-											<CardDescription className="text-xs text-muted-foreground line-clamp-2 mt-2">
-												{course.description || `Duration: ${course.durationHours} hrs estimated. Regulatory certification aligned to NISM & SEBI standards.`}
-											</CardDescription>
-										</CardHeader>
-
-										<CardContent className="space-y-4 pt-0">
-											{/* Quick Stats: Hours, Mock Papers, Passing Criteria */}
-											<div className="grid grid-cols-3 gap-2 py-2 px-2.5 rounded-lg bg-muted/40 border border-border/60 text-xs">
-												<div className="flex flex-col">
-													<span className="text-[10px] text-muted-foreground uppercase font-medium flex items-center gap-1">
-														<Clock className="h-3 w-3 text-muted-foreground" />
-														Est. Study
-													</span>
-													<span className="font-semibold text-foreground mt-0.5 text-xs">
-														{course.durationHours} hrs
-													</span>
-												</div>
-												<div className="flex flex-col border-x border-border/50 px-2">
-													<span className="text-[10px] text-muted-foreground uppercase font-medium flex items-center gap-1">
-														<Target className="h-3 w-3 text-amber-500" />
-														Mock Papers
-													</span>
-													<span className="font-semibold text-amber-700 dark:text-amber-400 mt-0.5 text-xs truncate">
-														{(course.totalPracticeQuestions ?? 100) < 10
-															? `Practice Bank (${course.totalPracticeQuestions} Qs)`
-															: `${course.availableMocksCount || 3} Papers (${course.totalPracticeQuestions || 100} Qs)`}
-													</span>
-												</div>
-												<div className="flex flex-col pl-1">
-													<span className="text-[10px] text-muted-foreground uppercase font-medium flex items-center gap-1">
-														<CheckCircle2 className="h-3 w-3 text-emerald-500" />
-														Passing
-													</span>
-													<span className="font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 text-xs">
-														{course.passingPercentage || 60}% ({course.negativeMarking ? `–${course.negativeMarking} neg` : "No neg"})
-													</span>
-												</div>
-											</div>
-
-											<div className="space-y-1.5">
-												<div className="flex justify-between text-xs">
-													<span className="text-muted-foreground">Course Completion</span>
-													<span className="font-semibold text-foreground">{course.progressPercentage}%</span>
-												</div>
-												<Progress value={course.progressPercentage} className="h-2 bg-muted/40" />
-											</div>
-
-											{course.certificateNumber && (
-												<div className="p-2.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-xs flex items-center justify-between">
-													<span className="text-emerald-300 font-mono">
-														Cert: {course.certificateNumber}
-													</span>
-													<Badge variant="outline" className="text-[10px] text-emerald-400 border-emerald-500/30">
-														Verified
-													</Badge>
-												</div>
-											)}
-
-											<div className="flex items-center justify-between pt-2 border-t border-border/50 gap-2 flex-wrap">
-												<Button
-													variant="ghost"
-													size="sm"
-													className="text-xs text-muted-foreground hover:text-foreground h-8 px-2"
-													onClick={() => {
-														safeOpenUrl(
-															course.syllabusUrl || "https://www.nism.ac.in/certification-examinations/",
-														);
-													}}
-												>
-													<FileText className="h-3.5 w-3.5 mr-1" />
-													Syllabus
-												</Button>
-
-												<Button
-													variant="outline"
-													size="sm"
-													className="border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
-													onClick={() => {
-														safeOpenUrl(
-															`/agent/knowledge-hub/study-notes?courseId=${encodeURIComponent(course.courseId)}`,
-														);
-													}}
-												>
-													<BookOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-													<span>{course.courseId === "nism-vd" ? "Study Notes & 175 Videos" : "Study Guide & Notes"}</span>
-													<ExternalLink className="h-3 w-3 ml-0.5 opacity-60" />
-												</Button>
-
-												{[
-													"nism-vd",
-													"nism-va",
-													"nism-vb",
-													"nism-cpe-mf",
-													"nism-viii",
-													"nism-iv",
-													"nism-i",
-													"nism-xiii",
-													"nism-xa",
-													"nism-xb",
-													"nism-xv",
-													"nism-xxia",
-													"nism-xxib",
-													"nism-xixa",
-													"nism-xixb",
-													"nism-xixc",
-												].includes((course.courseId || "").toLowerCase()) && (
-													<Button
-														size="sm"
-														className="bg-amber-600 hover:bg-amber-700 text-white h-8 flex items-center gap-1.5 text-xs font-bold px-3 shadow-xs"
-														onClick={() => {
-															const targetCid = (course.courseId || "nism-vd").toLowerCase();
-															setVideoCourseId(targetCid);
-															setVideoActiveChapterNum(targetCid === "nism-vd" ? 0 : 1);
-															setActiveTab("videos");
-														}}
-													>
-														<Play className="h-3.5 w-3.5 fill-current" />
-														<span>
-															{(course.courseId || "").toLowerCase() === "nism-vd"
-																? "🎬 Video Academy (Sept 2026)"
-																: "🎬 Video Academy"}
-														</span>
-													</Button>
-												)}
-
-												<Button
-													size="sm"
-													variant="outline"
-													className={
-														hasProForCourse(course.courseId)
-															? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
-															: "border-purple-500/50 text-purple-700 dark:text-purple-300 hover:bg-purple-500/10 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
-													}
-													onClick={() =>
-														setExamPassModal({
-															isOpen: true,
-															courseId: course.courseId,
-															courseTitle: course.title,
-															defaultTab: hasProForCourse(course.courseId) ? "analytics" : "plans",
-														})
-													}
-												>
-													<Crown className="h-3.5 w-3.5" />
-													<span>
-														{hasProForCourse(course.courseId) ? "Pro Analytics" : "Pro Pass"}
-													</span>
-												</Button>
-
-												<Button
-													size="sm"
-													variant="outline"
-													className="border-amber-500/50 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 h-8 flex items-center gap-1.5 text-xs font-semibold px-2.5"
-													onClick={() => handleStartNismPracticeTest(course.courseId, "paper-1", "practice")}
-												>
-													<Target className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-													Practice Tests ({course.availableMocksCount || 3})
-												</Button>
-
-												<Button
-													size="sm"
-													className={
-														isCompleted
-															? "bg-muted/40 text-foreground hover:bg-muted/60 h-8"
-															: "bg-emerald-600 hover:bg-emerald-700 text-white h-8"
-													}
-													disabled={launchingCourseId === course.courseId}
-													onClick={() => handleLaunchNismCourse(course.courseId)}
-												>
-													{launchingCourseId === course.courseId ? (
-														<>
-															<RotateCw className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-															Connecting...
-														</>
-													) : isCompleted ? (
-														<>
-															<ExternalLink className="h-3.5 w-3.5 mr-1.5" />
-															Review in LMS
-														</>
-													) : isInProgress ? (
-														<>
-															<Play className="h-3.5 w-3.5 mr-1.5 fill-current" />
-															Continue Course (SSO)
-														</>
-													) : (
-														<>
-															<Sparkles className="h-3.5 w-3.5 mr-1.5" />
-															Enroll & Launch
-														</>
-													)}
-												</Button>
-											</div>
-										</CardContent>
-									</Card>
-								);
-							})}
-						</div>
-					)}
+					<FintekProAcademyStorefront
+						allCourses={nismCourses}
+						filteredCourses={filteredNismCourses}
+						isLoading={nismLoading}
+						searchQuery={nismSearchQuery}
+						onSearchChange={setNismSearchQuery}
+						categoryFilter={nismCategoryFilter}
+						onCategoryChange={setNismCategoryFilter}
+						launchingCourseId={launchingCourseId}
+						hasProForCourse={hasProForCourse}
+						onWatchVideos={(targetCid) => {
+							setVideoCourseId(targetCid);
+							setVideoActiveChapterNum(targetCid === "nism-vd" ? 0 : 1);
+							setActiveTab("videos");
+						}}
+						onOpenStudyNotes={(cid) => {
+							safeOpenUrl(`/agent/knowledge-hub/study-notes?courseId=${encodeURIComponent(cid)}`);
+						}}
+						onOpenCurriculum={(cid) => {
+							setCurriculumCourseId(cid);
+							setIsCurriculumOpen(true);
+						}}
+						onStartPracticeTest={(cid, paper, mode) =>
+							handleStartNismPracticeTest(cid, paper, mode)
+						}
+						onOpenProModal={(cid, title, tab) =>
+							setExamPassModal({
+								isOpen: true,
+								courseId: cid,
+								courseTitle: title,
+								defaultTab: tab,
+							})
+						}
+						onLaunchLms={(cid) => handleLaunchNismCourse(cid)}
+						onOpenSyllabus={(url) =>
+							safeOpenUrl(url || "https://www.nism.ac.in/certification-examinations/")
+						}
+					/>
 				</TabsContent>
 
 				{/* TAB: NISM Masterclass Video Hub */}
@@ -1593,13 +1221,9 @@ export default function AgentKnowledgeCertifications() {
 									</span>
 								</div>
 								<h2 className="text-lg sm:text-xl font-bold text-foreground tracking-tight">
-									{videoCourseId === "nism-va"
-										? "NISM Series V-A: Mutual Fund Distributors"
-										: videoCourseId === "nism-viii"
-										? "NISM Series VIII: Equity Derivatives"
-										: videoCourseId === "nism-iv"
-										? "NISM Series IV: Interest Rate Derivatives"
-										: "NISM Series V-D: Specialized Investment Funds (SIF)"}
+									{videoCurriculumData?.curriculum?.title ||
+										nismCourses.find((c) => c.courseId.toLowerCase() === videoCourseId.toLowerCase())?.title ||
+										"NISM Series V-D: Specialized Investment Funds (SIF)"}
 								</h2>
 							</div>
 
@@ -1632,6 +1256,22 @@ export default function AgentKnowledgeCertifications() {
 									<Target className="h-3.5 w-3.5" />
 									<span>Mock Exam</span>
 								</Button>
+								<Button
+									size="sm"
+									className="bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold h-9 px-3.5 shadow-xs flex items-center gap-1.5"
+									onClick={() =>
+										setExamPassModal({
+											isOpen: true,
+											courseId: videoCourseId,
+											courseTitle:
+												videoCurriculumData?.curriculum?.title || "FintekPro Academy Pro Pass",
+											defaultTab: hasProForCourse(videoCourseId) ? "analytics" : "plans",
+										})
+									}
+								>
+									<Crown className="h-3.5 w-3.5" />
+									<span>{hasProForCourse(videoCourseId) ? "Pro Heatmap" : "Pro Pass"}</span>
+								</Button>
 							</div>
 						</div>
 
@@ -1639,10 +1279,18 @@ export default function AgentKnowledgeCertifications() {
 						<div className="pt-2.5 border-t border-border/50 flex flex-wrap items-center justify-between gap-2.5">
 							<div className="flex items-center gap-1.5 flex-wrap">
 								{[
-									{ id: "nism-va", label: "Series V-A (Mutual Funds)", chapters: 12 },
-									{ id: "nism-vd", label: "Series V-D (SIF Benchmark)", chapters: 22 },
-									{ id: "nism-viii", label: "Series VIII (Equity Deriv)", chapters: 10 },
-									{ id: "nism-iv", label: "Series IV (Interest Rate Deriv)", chapters: 10 },
+									{ id: "nism-vd", label: "V-D (SIF)", chapters: 22 },
+									{ id: "nism-va", label: "V-A (MFD)", chapters: 12 },
+									{ id: "nism-vb", label: "V-B (MF Found)", chapters: 11 },
+									{ id: "nism-xa", label: "X-A (RIA L1)", chapters: 12 },
+									{ id: "nism-xb", label: "X-B (RIA L2)", chapters: 7 },
+									{ id: "nism-xxia", label: "XXI-A (PMS)", chapters: 12 },
+									{ id: "nism-viii", label: "VIII (Eq Deriv)", chapters: 10 },
+									{ id: "nism-iv", label: "IV (IRD)", chapters: 10 },
+									{ id: "nism-i", label: "I (Currency)", chapters: 8 },
+									{ id: "nism-xiii", label: "XIII (Common)", chapters: 28 },
+									{ id: "nism-xv", label: "XV (RA)", chapters: 15 },
+									{ id: "nism-cpe-mf", label: "CPE-MF", chapters: 9 },
 								].map((crs) => (
 									<Button
 										key={crs.id}
