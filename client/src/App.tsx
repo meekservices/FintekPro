@@ -32,6 +32,7 @@ const UserProtectedRoutes = lazy(() =>
 	import("@/routes/user.routes").then((m) => ({ default: m.UserProtectedRoutes })),
 );
 const AuthPage = lazy(() => import("@/pages/auth-page"));
+const PublicNismCoursePage = lazy(() => import("@/pages/public-nism-course"));
 const AdminLayout = lazy(() =>
 	import("@/components/layout/admin-layout").then((m) => ({ default: m.AdminLayout })),
 );
@@ -154,6 +155,8 @@ function Router() {
 					<Route path="/kyc-rejections" component={KycRejectionRekyc} />
 					<Route path="/net-worth" component={NetWorthPage} />
 					<Route path="/pricing" component={PricingPage} />
+					<Route path="/nism" component={PublicNismCoursePage} />
+					<Route path="/nism/:slug" component={PublicNismCoursePage} />
 					<Route path="/privacy" component={Privacy} />
 					<Route path="/privacy-policy" component={Privacy} />
 					<Route path="/terms" component={Terms} />

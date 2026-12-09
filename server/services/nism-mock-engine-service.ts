@@ -16,6 +16,7 @@ import { db } from "../db";
 import { logger } from "../logger";
 import { DEFAULT_COURSES, type NismPracticeQuestion } from "./nism-lms-service";
 import { NISM_PRACTICE_BANK } from "./nism-question-bank";
+import { NISM_2026_EXPANDED_BANK } from "../data/nism-2026-expanded-bank";
 import { nismMonetizationService } from "./nism-monetization-service";
 import { calculateNismMockScore } from "../core/nism-pricing-engine";
 
@@ -108,21 +109,22 @@ export function getCourseNegativeMarking(courseId: string): number {
  */
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
-	const direct = NISM_PRACTICE_BANK.filter(
+	const combinedBank = [...NISM_2026_EXPANDED_BANK, ...NISM_PRACTICE_BANK];
+	const direct = combinedBank.filter(
 		(q) => q.courseId.toLowerCase() === id,
 	);
 
 	let inherited: NismPracticeQuestion[] = [];
 	if (id === "nism-xiii") {
-		inherited = NISM_PRACTICE_BANK.filter((q) =>
+		inherited = combinedBank.filter((q) =>
 			["nism-viii", "nism-iv", "nism-i"].includes(q.courseId.toLowerCase()),
 		);
 	} else if (id === "nism-xxib") {
-		inherited = NISM_PRACTICE_BANK.filter(
+		inherited = combinedBank.filter(
 			(q) => q.courseId.toLowerCase() === "nism-xxia",
 		);
 	} else if (id === "nism-xixb" || id === "nism-xixc") {
-		inherited = NISM_PRACTICE_BANK.filter(
+		inherited = combinedBank.filter(
 			(q) => q.courseId.toLowerCase() === "nism-xixa",
 		);
 	}

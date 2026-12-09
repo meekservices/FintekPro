@@ -24,6 +24,8 @@ import {
 	AlertCircle,
 	BarChart3,
 	Lock,
+	FileText,
+	Printer,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -89,12 +91,25 @@ interface CourseHeatmapResponse {
 	chapters: ChapterHeatmapEntry[];
 }
 
+interface CheatSheetResponse {
+	courseId: string;
+	seriesCode: string;
+	title: string;
+	regulatoryEdition: string;
+	examPattern: string;
+	formulas: Array<{ label: string; formula: string; workedExample: string }>;
+	statutoryLimits: Array<{ metric: string; rule2026: string }>;
+	examTraps: string[];
+	watermarkText: string;
+	generatedAt: string;
+}
+
 interface NismExamPassModalProps {
 	isOpen: boolean;
 	onClose: () => void;
 	courseId: string;
 	courseTitle: string;
-	defaultTab?: "plans" | "analytics";
+	defaultTab?: "plans" | "analytics" | "cheatsheet";
 	pendingOrderRef?: string | null;
 	onLaunchWrongOnlyDrill?: (courseId: string) => void;
 }
@@ -110,7 +125,7 @@ export function NismExamPassModal({
 }: NismExamPassModalProps) {
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
-	const [activeTab, setActiveTab] = useState<"plans" | "analytics">(defaultTab);
+	const [activeTab, setActiveTab] = useState<"plans" | "analytics" | "cheatsheet">(defaultTab);
 	const [selectedPlanCode, setSelectedPlanCode] = useState<string>("nism_spec_60d");
 	const [couponInput, setCouponInput] = useState<string>("");
 	const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
@@ -164,6 +179,50 @@ export function NismExamPassModal({
 		queryKey: [`/api/academy/nism/courses/${courseId}/heatmap`],
 		enabled: isOpen && hasCoursePro && activeTab === "analytics",
 	});
+
+	const { data: cheatSheetPayload, isLoading: isCheatSheetLoading } = useQuery<{
+		success: boolean;
+		data: CheatSheetResponse;
+	}>({
+		queryKey: [`/api/academy/nism/courses/${courseId}/cheatsheet`],
+		enabled: isOpen && hasCoursePro && activeTab === "cheatsheet",
+	});
+
+	const handlePrintCheatSheet = () => {
+		const sheet = cheatSheetPayload?.data;
+		if (!sheet) return;
+		const win = window.open("", "_blank", "width=960,height=760");
+		if (!win) return;
+		const esc = (s: string) =>
+			s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+		win.document.write(`<!doctype html><html><head><title>${esc(sheet.seriesCode)} Formula Cheat Sheet</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:28px;color:#0f172a;position:relative;}
+.wm{position:fixed;top:45%;left:10%;transform:rotate(-22deg);font-size:18px;font-weight:700;color:rgba(15,23,42,0.08);pointer-events:none;white-space:nowrap;}
+h1{font-size:20px;margin:0 0 4px;} .sub{font-size:12px;color:#475569;margin-bottom:16px;}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#b45309;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin:16px 0 8px;}
+table{width:100%;border-collapse:collapse;font-size:12px;} td,th{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;} th{background:#f8fafc;}
+ul{margin:6px 0;padding-left:18px;font-size:12px;line-height:1.5;} .ft{margin-top:18px;font-size:10px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:8px;}
+</style></head><body>
+<div class="wm">${esc(sheet.watermarkText)}</div>
+<h1>${esc(sheet.seriesCode)} — ${esc(sheet.title)}</h1>
+<div class="sub">${esc(sheet.regulatoryEdition)} • ${esc(sheet.examPattern)}</div>
+<h2>Core Worked Formulas</h2>
+<table><thead><tr><th>Concept</th><th>Formula</th><th>Worked Example</th></tr></thead><tbody>
+${sheet.formulas.map((f) => `<tr><td><strong>${esc(f.label)}</strong></td><td>${esc(f.formula)}</td><td>${esc(f.workedExample)}</td></tr>`).join("")}
+</tbody></table>
+<h2>2026 Statutory Thresholds &amp; Regulatory Rules</h2>
+<table><thead><tr><th>Rule / Metric</th><th>2026 Requirement</th></tr></thead><tbody>
+${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></td><td>${esc(r.rule2026)}</td></tr>`).join("")}
+</tbody></table>
+<h2>High-Frequency Exam Traps</h2>
+<ul>${sheet.examTraps.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+<div class="ft">${esc(sheet.watermarkText)} • Generated ${esc(sheet.generatedAt)}</div>
+</body></html>`);
+		win.document.close();
+		win.focus();
+		win.print();
+	};
 
 	// Auto-pick best single-exam plan matching this course
 	useEffect(() => {
@@ -329,17 +388,21 @@ export function NismExamPassModal({
 
 				<Tabs
 					value={activeTab}
-					onValueChange={(v) => setActiveTab(v as "plans" | "analytics")}
+					onValueChange={(v) => setActiveTab(v as "plans" | "analytics" | "cheatsheet")}
 					className="space-y-4"
 				>
-					<TabsList className="grid grid-cols-2 w-full">
+					<TabsList className="grid grid-cols-3 w-full">
 						<TabsTrigger value="plans" className="text-xs font-semibold gap-1.5">
 							<Crown className="h-3.5 w-3.5 text-amber-500" />
-							Exam Passes & Bundles
+							Exam Passes
 						</TabsTrigger>
 						<TabsTrigger value="analytics" className="text-xs font-semibold gap-1.5">
 							<BarChart3 className="h-3.5 w-3.5 text-emerald-500" />
-							Weakness Heatmap & Wrong-Only Drill
+							Weakness Heatmap
+						</TabsTrigger>
+						<TabsTrigger value="cheatsheet" className="text-xs font-semibold gap-1.5">
+							<FileText className="h-3.5 w-3.5 text-indigo-500" />
+							Formula Cheat Sheet
 						</TabsTrigger>
 					</TabsList>
 
@@ -634,6 +697,95 @@ export function NismExamPassModal({
 											</div>
 										))
 									)}
+								</div>
+							</div>
+						)}
+					</TabsContent>
+
+					<TabsContent value="cheatsheet" className="space-y-4">
+						{!hasCoursePro ? (
+							<div className="p-6 rounded-xl border border-dashed border-indigo-500/40 bg-indigo-500/5 text-center space-y-3">
+								<Lock className="h-8 w-8 text-indigo-500 mx-auto" />
+								<div className="space-y-1">
+									<h4 className="font-bold text-sm">Watermarked 1-Page Formula Cheat Sheet Locked</h4>
+									<p className="text-xs text-muted-foreground max-w-md mx-auto">
+										Unlock printable 2026 formula sheets, statutory thresholds, and high-frequency NISM exam traps with a Pro Exam Pass.
+									</p>
+								</div>
+								<Button
+									size="sm"
+									className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+									onClick={() => setActiveTab("plans")}
+								>
+									Unlock Pro Pass (From ₹399)
+								</Button>
+							</div>
+						) : isCheatSheetLoading || !cheatSheetPayload?.data ? (
+							<div className="p-8 text-center text-xs text-muted-foreground">
+								Preparing watermarked 2026 formula sheet...
+							</div>
+						) : (
+							<div className="space-y-4">
+								<div className="flex items-center justify-between gap-2 flex-wrap p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/30">
+									<div className="text-xs">
+										<div className="font-bold text-foreground">
+											{cheatSheetPayload.data.seriesCode} — 1-Page Quick Revision Sheet
+										</div>
+										<div className="text-[11px] text-muted-foreground">
+											{cheatSheetPayload.data.regulatoryEdition}
+										</div>
+									</div>
+									<Button
+										size="sm"
+										className="h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5"
+										onClick={handlePrintCheatSheet}
+									>
+										<Printer className="h-3.5 w-3.5" />
+										Print / Save PDF
+									</Button>
+								</div>
+
+								<div className="space-y-2">
+									<h4 className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+										Core Worked Formulas
+									</h4>
+									<div className="grid grid-cols-1 gap-2">
+										{cheatSheetPayload.data.formulas.map((f) => (
+											<div
+												key={f.label}
+												className="p-3 rounded-lg border border-border/70 bg-card text-xs space-y-1"
+											>
+												<div className="font-bold text-foreground">{f.label}</div>
+												<div className="font-mono text-[11px] text-amber-700 dark:text-amber-300">
+													{f.formula}
+												</div>
+												<div className="text-[11px] text-muted-foreground">
+													Example: {f.workedExample}
+												</div>
+											</div>
+										))}
+									</div>
+								</div>
+
+								<div className="space-y-2">
+									<h4 className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+										2026 Statutory Thresholds &amp; Limits
+									</h4>
+									<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+										{cheatSheetPayload.data.statutoryLimits.map((r) => (
+											<div
+												key={r.metric}
+												className="p-2.5 rounded-lg border border-border/70 bg-muted/30 text-xs"
+											>
+												<div className="font-bold text-foreground">{r.metric}</div>
+												<div className="text-[11px] text-muted-foreground mt-0.5">{r.rule2026}</div>
+											</div>
+										))}
+									</div>
+								</div>
+
+								<div className="text-[10px] font-mono text-muted-foreground border-t border-border/50 pt-2">
+									{cheatSheetPayload.data.watermarkText}
 								</div>
 							</div>
 						)}

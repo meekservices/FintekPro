@@ -13,6 +13,7 @@ import {
 	getCourseQuestionPool,
 	nismMockEngineService,
 } from "../services/nism-mock-engine-service";
+import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
 describe("NISM Pricing Engine (Deterministic GCR v1.0)", () => {
 	const ts = "2026-12-09T17:00:00.000Z";
@@ -175,5 +176,34 @@ describe("NISM Monetization Catalog, Coupons & Mock Gating", () => {
 		expect(freePractice.requiresUpgrade).toBe(false);
 		expect(freePractice.questions.length).toBeGreaterThan(0);
 		expect(freePractice.questions[0].explanation).toBeTruthy();
+	});
+
+	it("merges 2026 expanded MCQ banks across AIF, PMS, Currency, IA L1/L2, RA & V-D", () => {
+		expect(getCourseQuestionPool("nism-xixa").length).toBeGreaterThanOrEqual(35);
+		expect(getCourseQuestionPool("nism-xixb").length).toBeGreaterThanOrEqual(35);
+		expect(getCourseQuestionPool("nism-xxia").length).toBeGreaterThanOrEqual(75);
+		expect(getCourseQuestionPool("nism-i").length).toBeGreaterThanOrEqual(30);
+		expect(getCourseQuestionPool("nism-xb").length).toBeGreaterThanOrEqual(45);
+		expect(getCourseQuestionPool("nism-xiii").length).toBeGreaterThanOrEqual(290);
+	});
+
+	it("generates masked watermarked 1-page cheat sheets and public SEO landing payloads", () => {
+		const sheet = nismCheatSheetService.getWatermarkedCheatSheet({
+			courseId: "nism-xxia",
+			candidateName: "Ananya Sharma",
+			candidateEmail: "ananya.sharma@example.com",
+		});
+		expect(sheet.seriesCode).toBe("NISM-SERIES-XXI-A");
+		expect(sheet.formulas.length).toBeGreaterThanOrEqual(3);
+		expect(sheet.watermarkText).toContain("an***@example.com");
+		expect(sheet.watermarkText).not.toContain("ananya.sharma@example.com");
+
+		const publicCourses = nismCheatSheetService.listPublicLandingCourses();
+		expect(publicCourses.length).toBeGreaterThanOrEqual(8);
+
+		const vdLanding = nismCheatSheetService.getPublicLandingBySlug("series-vd-sif");
+		expect(vdLanding).not.toBeNull();
+		expect(vdLanding?.sampleQuestions.length).toBe(5);
+		expect(vdLanding?.totalMcqsAvailable).toBeGreaterThanOrEqual(300);
 	});
 });

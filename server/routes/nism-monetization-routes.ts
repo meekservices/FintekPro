@@ -17,6 +17,7 @@ import {
 	nismMockEngineService,
 	type NismMockMode,
 } from "../services/nism-mock-engine-service";
+import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
 const API_VERSION = "1.0.0";
 const router = Router();
@@ -437,6 +438,78 @@ router.get(
 			req.params.courseId,
 		);
 		sendOk(res, heatmap);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/public/courses
+ * Public paginated catalog of SEO-indexable NISM landing courses (zero login wall).
+ */
+router.get(
+	"/public/courses",
+	asyncHandler(async (req, res) => {
+		const page = Math.max(1, Math.floor(Number(req.query.page ?? 1)));
+		const limit = Math.min(50, Math.max(1, Math.floor(Number(req.query.limit ?? 20))));
+		const all = nismCheatSheetService.listPublicLandingCourses();
+		const total = all.length;
+		const items = all.slice((page - 1) * limit, page * limit);
+		sendOk(res, { items, page, limit, total });
+	}),
+);
+
+/**
+ * GET /api/academy/nism/public/courses/:slug
+ * Public SEO landing payload (preview YouTube embed ID, 5 sample MCQs, pricing).
+ */
+router.get(
+	"/public/courses/:slug",
+	asyncHandler(async (req, res) => {
+		const payload = nismCheatSheetService.getPublicLandingBySlug(req.params.slug);
+		if (!payload) {
+			sendErr(res, 404, "COURSE_NOT_FOUND", "NISM course landing page not found.", false);
+			return;
+		}
+		sendOk(res, payload);
+	}),
+);
+
+/**
+ * GET /api/academy/nism/courses/:courseId/cheatsheet
+ * Pro-gated dynamically watermarked 1-Page Formula & 2026 Exam-Trap Cheat Sheet.
+ */
+router.get(
+	"/courses/:courseId/cheatsheet",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id) {
+			sendErr(res, 401, "UNAUTHORIZED", "Authentication required.", false);
+			return;
+		}
+		const access = await nismMonetizationService.checkCourseAccess(
+			user.id,
+			req.params.courseId,
+		);
+		if (!access.hasProAccess) {
+			sendErr(
+				res,
+				403,
+				"PRO_PASS_REQUIRED",
+				"Watermarked 1-Page Formula & Exam-Trap Cheat Sheets require an active NISM Pro Pass.",
+				false,
+			);
+			return;
+		}
+		const candidateName =
+			user.name ||
+			[user.firstName, user.lastName].filter(Boolean).join(" ") ||
+			"FintekPro Pro Candidate";
+		const sheet = nismCheatSheetService.getWatermarkedCheatSheet({
+			courseId: req.params.courseId,
+			candidateName,
+			candidateEmail: user.email,
+		});
+		sendOk(res, sheet);
 	}),
 );
 
