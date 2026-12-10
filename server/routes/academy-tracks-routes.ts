@@ -10,6 +10,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { logger } from "../logger";
 import { academyTracksService } from "../services/academy-tracks-service";
+import { academyCertificateService } from "../services/academy-certificate-service";
 import {
 	calculateBondDuration,
 	calculateCreditUnderwriting,
@@ -58,8 +59,14 @@ const asyncHandler =
 	(req: Request, res: Response, next: NextFunction): void => {
 		Promise.resolve(fn(req, res, next)).catch((err: unknown) => {
 			const msg = err instanceof Error ? err.message : "Unexpected server error";
-			if (msg.startsWith("INVALID_TRACK:")) {
-				sendErr(res, 400, "INVALID_TRACK", msg.replace("INVALID_TRACK: ", ""), false);
+			if (msg.startsWith("INVALID_TRACK:") || msg.startsWith("INVALID_CERT_INPUT:")) {
+				sendErr(
+					res,
+					400,
+					msg.startsWith("INVALID_CERT_INPUT:") ? "INVALID_CERT_INPUT" : "INVALID_TRACK",
+					msg.replace(/^(INVALID_TRACK|INVALID_CERT_INPUT): /, ""),
+					false,
+				);
 				return;
 			}
 			sendErr(res, 500, "ACADEMY_TRACKS_ERROR", msg, true);
@@ -74,6 +81,8 @@ const joinWaitlistSchema = z.object({
 		"iii-fellowship",
 		"rera-infra",
 		"commodities-agri",
+		"microfinance-sfb",
+		"municipal-public-finance",
 		"iibf",
 		"ibbi",
 		"regulatory-officers",
@@ -82,6 +91,8 @@ const joinWaitlistSchema = z.object({
 		"trade-treasury",
 		"internal-audit-erm",
 		"securitization-credit",
+		"gift-leasing",
+		"distressed-arc",
 		"cfp",
 		"frm",
 		"cfa",
@@ -94,6 +105,7 @@ const joinWaitlistSchema = z.object({
 		"cross-border-gcc",
 		"step-family-office",
 		"singapore-apac-wealth",
+		"islamic-finance",
 		"practitioner",
 		"quant-algo",
 		"retail-investor",
@@ -101,6 +113,8 @@ const joinWaitlistSchema = z.object({
 		"ai-finance-tools",
 		"vda-rwa-compliance",
 		"advisor-growth-behavior",
+		"sector-valuation-labs",
+		"global-mobility-tax",
 		"campus",
 	]),
 	email: z.string().email().max(255),
@@ -287,6 +301,94 @@ router.post(
 			status: "ok",
 		});
 		sendOk(res, output);
+	}),
+);
+
+/**
+ * GET /api/academy/sitemap.xml
+ * Dynamic XML sitemap covering academy.fintekpro.com home, all 41 tracks & NISM SEO pages.
+ */
+router.get("/sitemap.xml", (_req, res) => {
+	const xml = academyTracksService.generateSitemapXml();
+	res.setHeader("Content-Type", "application/xml; charset=utf-8");
+	res.setHeader("Cache-Control", "public, max-age=3600");
+	res.status(200).send(xml);
+});
+
+/**
+ * GET /api/academy/tracks/:trackSlug/seo
+ * Programmatic SEO metadata + Schema.org JSON-LD (Course & FAQPage) for a track.
+ */
+router.get(
+	"/tracks/:trackSlug/seo",
+	asyncHandler(async (req, res) => {
+		const seo = academyTracksService.getTrackSeoMetadata(req.params.trackSlug);
+		if (!seo) {
+			sendErr(res, 404, "TRACK_NOT_FOUND", "Academy track not found.", false);
+			return;
+		}
+		sendOk(res, seo);
+	}),
+);
+
+const issueCertificateSchema = z.object({
+	candidateName: z.string().min(2).max(80),
+	trackSlug: z.string().min(2).max(64),
+	courseId: z.string().max(64).optional(),
+	scorePct: z.number().min(50).max(100),
+});
+
+/**
+ * POST /api/academy/certificates/issue
+ * Issue a tamper-evident HMAC-signed FintekPro Academy digital certificate with 1-click LinkedIn URL.
+ */
+router.post(
+	"/certificates/issue",
+	asyncHandler(async (req, res) => {
+		const start = Date.now();
+		const parsed = issueCertificateSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(
+				res,
+				400,
+				"VALIDATION_ERROR",
+				parsed.error.issues[0]?.message || "Invalid certificate request",
+				false,
+			);
+			return;
+		}
+		const cert = academyCertificateService.issueCertificate(parsed.data);
+		logger.info("ACADEMY_CERTIFICATE_ISSUED", {
+			event: "ACADEMY_CERTIFICATE_ISSUED",
+			user_id: (req as Request & { user?: { id?: string } }).user?.id || "public",
+			track_slug: cert.trackSlug,
+			course_id: cert.courseId,
+			latency_ms: Date.now() - start,
+			status: "ok",
+		});
+		sendOk(res, cert, 201);
+	}),
+);
+
+/**
+ * GET /api/academy/certificates/verify/:certId
+ * Public cryptographic verification endpoint for /verify/:certId & LinkedIn credential audits.
+ */
+router.get(
+	"/certificates/verify/:certId",
+	asyncHandler(async (req, res) => {
+		const verified = academyCertificateService.verifyCertificate(req.params.certId);
+		if (!verified) {
+			sendErr(
+				res,
+				404,
+				"CERTIFICATE_INVALID",
+				"Certificate ID is invalid or could not be cryptographically verified.",
+				false,
+			);
+			return;
+		}
+		sendOk(res, verified);
 	}),
 );
 

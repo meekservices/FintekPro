@@ -23,6 +23,8 @@ import { ACADEMY_WAVES34_QUESTION_BANK } from "../data/academy-waves34-question-
 import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank";
 import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
+import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
+import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
 import {
@@ -163,6 +165,14 @@ export function getCourseNegativeMarking(courseId: string): number {
 		id === "vda-rwa-india" ||
 		id === "behavioral-finance-india" ||
 		id === "scale-wealth-practice" ||
+		id === "islamic-finance-ifq" ||
+		id === "gift-aviation-shipping" ||
+		id === "arc-distressed-debt" ||
+		id === "rbi-mfi-sfb" ||
+		id === "muni-bonds-vgf" ||
+		id === "saas-fintech-val" ||
+		id === "pharma-hospital-val" ||
+		id === "expat-mobility-comp" ||
 		id.startsWith("iii-") ||
 		id.startsWith("irdai-") ||
 		id.startsWith("iibf-") ||
@@ -213,6 +223,8 @@ function mapPospToPracticeQuestions(
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
 	const combinedBank = [
+		...IIBF_PAPERS_QUESTION_BANK,
+		...ACADEMY_WAVE8_QUESTION_BANK,
 		...ACADEMY_WAVE7_QUESTION_BANK,
 		...ACADEMY_WAVE6_QUESTION_BANK,
 		...ACADEMY_WAVE5_QUESTION_BANK,
@@ -391,6 +403,42 @@ export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] 
 	} else if (id === "behavioral-finance-india" || id === "scale-wealth-practice") {
 		inherited = combinedBank.filter((q) =>
 			["prac-ria-compliance", "qpfp-india"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "arc-distressed-debt") {
+		inherited = combinedBank.filter((q) =>
+			["ibbi-lie", "securitization-colending"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "rbi-mfi-sfb") {
+		inherited = combinedBank.filter((q) =>
+			["iibf-jaiib", "iibf-ccp"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "muni-bonds-vgf") {
+		inherited = combinedBank.filter((q) =>
+			["infra-project-finance", "retail-fixed-income"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "saas-fintech-val" || id === "pharma-hospital-val") {
+		inherited = combinedBank.filter((q) =>
+			["prac-fin-modeling", "nism-xv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "expat-mobility-comp") {
+		inherited = combinedBank.filter((q) =>
+			["prac-hni-tax-nri", "startup-vc-captable"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "iibf-jaiib") {
+		inherited = combinedBank.filter((q) =>
+			q.courseId.toLowerCase().startsWith("iibf-jaiib-"),
+		);
+	} else if (id === "iibf-caiib") {
+		inherited = combinedBank.filter((q) =>
+			q.courseId.toLowerCase().startsWith("iibf-caiib-"),
+		);
+	} else if (id.startsWith("iibf-jaiib-")) {
+		inherited = combinedBank.filter(
+			(q) => q.courseId.toLowerCase() === "iibf-jaiib",
+		);
+	} else if (id.startsWith("iibf-caiib-")) {
+		inherited = combinedBank.filter(
+			(q) => q.courseId.toLowerCase() === "iibf-caiib",
 		);
 	}
 

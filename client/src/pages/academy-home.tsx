@@ -164,7 +164,7 @@ export default function AcademyHomePage() {
 						</h1>
 
 						<p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-							34 institutional tracks &amp; 110+ courses spanning Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA), Banking, Audit &amp; Structured Debt (IIBF, IBBI, SEBI/RBI Grade A-B, CIA®, CFE®, CDCS®, PTCs, CAMS®, CSCRF, DPDP), Global Wealth &amp; Accounting (CFP®, FRM®, SCR®, CAIA®, CFA®, STEP®, MAS VCC, CMA®, CPA®, ACCA®, CISI, US EA), and VC/M&amp;A, Algo, VDA/RWA, GenAI &amp; Advisor Growth Bootcamps.
+							41 institutional tracks &amp; 120+ courses spanning Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA, MFI/SFB, Muni Bonds), Banking, Audit &amp; Distressed/Leasing (IIBF, IBBI, SEBI/RBI Grade A-B, CIA®, CFE®, CDCS®, PTCs, ARCs, GIFT Leasing, CAMS®, CSCRF, DPDP), Global Wealth &amp; Accounting (CFP®, FRM®, SCR®, CAIA®, CFA®, STEP®, MAS VCC, Islamic Finance, CMA®, CPA®, ACCA®, CISI, US EA), and Sector Valuation, VC/M&amp;A, Algo, VDA/RWA, Expat Tax &amp; GenAI Bootcamps.
 						</p>
 
 						<div className="flex items-center gap-3 flex-wrap pt-1">
@@ -215,7 +215,7 @@ export default function AcademyHomePage() {
 					<Input
 						value={searchQuery}
 						onChange={(e) => setSearchQuery(e.target.value)}
-						placeholder="Search NISM, CIA, STEP, PTC, MAS, RERA, CFE, VDA, GenAI..."
+						placeholder="Search NISM, Sukuk, GIFT, ARC, MFI, SaaS, Pharma, Expat..."
 						className="h-8 text-xs md:w-80"
 					/>
 				</section>

@@ -20,6 +20,9 @@ import { ACADEMY_WAVES34_QUESTION_BANK } from "../data/academy-waves34-question-
 import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank";
 import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
+import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
+import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
+import { academyCertificateService } from "../services/academy-certificate-service";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import {
 	getCourseNegativeMarking,
@@ -31,9 +34,9 @@ import {
 } from "../services/nism-monetization-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
-describe("FintekPro Academy Multi-Track Portal (Full 7-Wave Expansion — 34 Tracks)", () => {
-	it("exposes all 34 certification & practitioner tracks with topic weights summing strictly to 100%", () => {
-		expect(ACADEMY_TRACKS.length).toBe(34);
+describe("FintekPro Academy Multi-Track Portal (Full 8-Wave Expansion — 41 Tracks)", () => {
+	it("exposes all 41 certification & practitioner tracks with topic weights summing strictly to 100%", () => {
+		expect(ACADEMY_TRACKS.length).toBe(41);
 		const slugs = ACADEMY_TRACKS.map((t) => t.slug);
 		expect(slugs).toEqual([
 			"nism",
@@ -70,6 +73,13 @@ describe("FintekPro Academy Multi-Track Portal (Full 7-Wave Expansion — 34 Tra
 			"singapore-apac-wealth",
 			"vda-rwa-compliance",
 			"advisor-growth-behavior",
+			"microfinance-sfb",
+			"municipal-public-finance",
+			"gift-leasing",
+			"distressed-arc",
+			"islamic-finance",
+			"sector-valuation-labs",
+			"global-mobility-tax",
 		]);
 
 		for (const track of ACADEMY_TRACKS) {
@@ -108,8 +118,8 @@ describe("FintekPro Academy Multi-Track Portal (Full 7-Wave Expansion — 34 Tra
 
 	it("returns paginated track catalog and resolves CFP/FRM/CFA detail blueprints with original LOS questions & cheat sheets", async () => {
 		const catalog = await academyTracksService.listTracks({ page: 1, limit: 50 });
-		expect(catalog.total).toBe(34);
-		expect(catalog.items.length).toBe(34);
+		expect(catalog.total).toBe(41);
+		expect(catalog.items.length).toBe(41);
 
 		const cfp = await academyTracksService.getTrackBySlug("cfp");
 		expect(cfp).not.toBeNull();
@@ -491,5 +501,124 @@ describe("FintekPro Academy Multi-Track Portal (Full 7-Wave Expansion — 34 Tra
 		]) {
 			expect(planCodes).toContain(code);
 		}
+	});
+
+	it("validates Wave 8 tracks (Islamic Finance, GIFT Leasing, ARCs/Distressed, RBI MFI/SFB, Muni Bonds/VGF, Sector Valuation Labs & Expat Mobility)", async () => {
+		expect(ACADEMY_WAVE8_QUESTION_BANK.length).toBe(48);
+
+		for (const slug of [
+			"microfinance-sfb",
+			"municipal-public-finance",
+			"gift-leasing",
+			"distressed-arc",
+			"islamic-finance",
+			"sector-valuation-labs",
+			"global-mobility-tax",
+		]) {
+			const detail = await academyTracksService.getTrackBySlug(slug);
+			expect(detail, `Wave 8 track ${slug} should resolve`).not.toBeNull();
+			expect(detail!.sampleQuestions.length).toBeGreaterThanOrEqual(6);
+			expect(detail!.cheatSheetPreview?.formulas.length).toBeGreaterThanOrEqual(2);
+		}
+
+		for (const cid of [
+			"islamic-finance-ifq",
+			"gift-aviation-shipping",
+			"arc-distressed-debt",
+			"rbi-mfi-sfb",
+			"muni-bonds-vgf",
+			"saas-fintech-val",
+			"pharma-hospital-val",
+			"expat-mobility-comp",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBeGreaterThanOrEqual(6);
+		}
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"microfinance_sfb_180d",
+			"muni_public_fin_180d",
+			"gift_leasing_180d",
+			"distressed_arc_180d",
+			"islamic_finance_180d",
+			"sector_valuation_180d",
+			"global_mobility_180d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+	});
+
+	it("validates paper-by-paper IIBF JAIIB (4 papers) & CAIIB (4 compulsory + 5 electives), programmatic SEO/sitemap & HMAC verifiable certificates", async () => {
+		expect(IIBF_PAPERS_QUESTION_BANK.length).toBe(39);
+
+		const iibf = await academyTracksService.getTrackBySlug("iibf");
+		expect(iibf).not.toBeNull();
+		const subIds = iibf!.subCourses!.map((s) => s.courseId);
+		for (const cid of [
+			"iibf-jaiib-ieifs",
+			"iibf-jaiib-ppb",
+			"iibf-jaiib-afm",
+			"iibf-jaiib-rbwm",
+			"iibf-caiib-abm",
+			"iibf-caiib-bfm",
+			"iibf-caiib-abfm",
+			"iibf-caiib-brbl",
+			"iibf-caiib-risk",
+			"iibf-caiib-itdb",
+			"iibf-caiib-rural",
+			"iibf-caiib-cb",
+			"iibf-caiib-hrm",
+		]) {
+			expect(subIds).toContain(cid);
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBeGreaterThanOrEqual(11);
+		}
+
+		const afmSheet = nismCheatSheetService.getWatermarkedCheatSheet({
+			courseId: "iibf-jaiib-afm",
+			candidateName: "Bank Officer",
+			candidateEmail: "officer@sbi.co.in",
+		});
+		expect(afmSheet.seriesCode).toBe("JAIIB P3: AFM");
+
+		const bfmSheet = nismCheatSheetService.getWatermarkedCheatSheet({
+			courseId: "iibf-caiib-bfm",
+			candidateName: "Treasury Officer",
+		});
+		expect(bfmSheet.seriesCode).toBe("CAIIB P2: BFM");
+
+		// Programmatic SEO & Sitemap XML
+		const seo = academyTracksService.getTrackSeoMetadata("iibf");
+		expect(seo).not.toBeNull();
+		expect(seo!.canonicalUrl).toBe("https://academy.fintekpro.com/tracks/iibf");
+		expect(seo!.jsonLd.length).toBe(2);
+
+		const xml = academyTracksService.generateSitemapXml();
+		expect(xml).toContain("<urlset");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/iibf");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/islamic-finance");
+
+		// HMAC-signed Verifiable Digital Certificate + LinkedIn Share + Tamper Detection
+		const issued = academyCertificateService.issueCertificate({
+			candidateName: "Aarav Sharma",
+			trackSlug: "iibf",
+			courseId: "iibf-caiib-bfm",
+			scorePct: 88,
+			issuedAt: "2026-12-10",
+		});
+		expect(issued.valid).toBe(true);
+		expect(issued.gradeBand).toBe("Distinction");
+		expect(issued.linkedinAddUrl).toContain("https://www.linkedin.com/profile/add?");
+		expect(issued.linkedinAddUrl).toContain("organizationName=FintekPro+Academy");
+
+		const verified = academyCertificateService.verifyCertificate(issued.certId);
+		expect(verified).not.toBeNull();
+		expect(verified!.candidateName).toBe("Aarav Sharma");
+		expect(verified!.scorePct).toBe(88);
+
+		// Tampered certificate MUST be rejected
+		const tampered = `${issued.certId.slice(0, -1)}X`;
+		expect(academyCertificateService.verifyCertificate(tampered)).toBeNull();
 	});
 });

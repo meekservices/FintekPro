@@ -3,6 +3,9 @@ import { Switch, Route, Redirect } from "wouter";
 
 const AcademyHomePage = lazy(() => import("@/pages/academy-home"));
 const AcademyTrackDetailPage = lazy(() => import("@/pages/academy-track-detail"));
+const AcademyCertificateVerifyPage = lazy(
+	() => import("@/pages/academy-certificate-verify"),
+);
 const PublicNismCoursePage = lazy(() => import("@/pages/public-nism-course"));
 const AuthPage = lazy(() => import("@/pages/auth-page"));
 const AgentKnowledgeCertifications = lazy(
@@ -20,6 +23,8 @@ export function AcademyRoutes() {
 			<Route path="/academy" component={AcademyHomePage} />
 			<Route path="/tracks/:trackSlug" component={AcademyTrackDetailPage} />
 			<Route path="/academy/tracks/:trackSlug" component={AcademyTrackDetailPage} />
+			<Route path="/verify/:certId" component={AcademyCertificateVerifyPage} />
+			<Route path="/academy/verify/:certId" component={AcademyCertificateVerifyPage} />
 			<Route path="/nism" component={PublicNismCoursePage} />
 			<Route path="/nism/:slug" component={PublicNismCoursePage} />
 			<Route path="/auth" component={AuthPage} />

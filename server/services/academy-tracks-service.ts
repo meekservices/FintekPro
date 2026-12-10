@@ -14,13 +14,15 @@ import { and, count, eq } from "drizzle-orm";
 import { academyWaitlistLeads } from "@shared/schema";
 import { db } from "../db";
 import { logger } from "../logger";
-import { nismCheatSheetService } from "./nism-cheatsheet-service";
+import { nismCheatSheetService, PUBLIC_SEO_COURSE_SLUGS } from "./nism-cheatsheet-service";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
 import { ACADEMY_WAVES12_QUESTION_BANK } from "../data/academy-waves12-question-bank";
 import { ACADEMY_WAVES34_QUESTION_BANK } from "../data/academy-waves34-question-bank";
 import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank";
 import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
+import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
+import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { getCourseQuestionPool } from "./nism-mock-engine-service";
 
@@ -52,6 +54,8 @@ export type AcademyTrackSlug =
 	| "iii-fellowship"
 	| "rera-infra"
 	| "commodities-agri"
+	| "microfinance-sfb"
+	| "municipal-public-finance"
 	| "iibf"
 	| "ibbi"
 	| "regulatory-officers"
@@ -60,6 +64,8 @@ export type AcademyTrackSlug =
 	| "trade-treasury"
 	| "internal-audit-erm"
 	| "securitization-credit"
+	| "gift-leasing"
+	| "distressed-arc"
 	| "cfp"
 	| "frm"
 	| "cfa"
@@ -72,6 +78,7 @@ export type AcademyTrackSlug =
 	| "cross-border-gcc"
 	| "step-family-office"
 	| "singapore-apac-wealth"
+	| "islamic-finance"
 	| "practitioner"
 	| "quant-algo"
 	| "retail-investor"
@@ -79,6 +86,8 @@ export type AcademyTrackSlug =
 	| "ai-finance-tools"
 	| "vda-rwa-compliance"
 	| "advisor-growth-behavior"
+	| "sector-valuation-labs"
+	| "global-mobility-tax"
 	| "campus";
 
 export type AcademyTrackCategory =
@@ -544,9 +553,9 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 		subCourses: [
 			{
 				courseId: "iibf-jaiib",
-				code: "JAIIB",
+				code: "JAIIB ALL",
 				title: "IIBF JAIIB — All 4 Revised Papers (IE&IFS, PPB, AFM, RBWM)",
-				shortTitle: "JAIIB (4 Papers)",
+				shortTitle: "JAIIB (All 4)",
 				examPattern: "4 Papers × 100 MCQs • 50% Pass • Zero Neg",
 				proPlanCode: "iibf_jaiib_180d",
 				priceInr: 999,
@@ -556,17 +565,186 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 				highlights: ["All 4 Revised IIBF Papers", "Deterministic EMI, FOIR, DSCR & Bond Yield Calculators", "RBI 2026 PSL, CRR/SLR & DICGC Cheat Sheet"],
 			},
 			{
+				courseId: "iibf-jaiib-ieifs",
+				code: "JAIIB P1: IE&IFS",
+				title: "JAIIB Paper 1 — Indian Economy & Indian Financial System (IE&IFS)",
+				shortTitle: "JAIIB IE&IFS",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_jaiib_180d",
+				priceInr: 999,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["GDP vs GVA, M1/M3 Broad Money & RBI Monetary Policy", "Call/Notice/Term Money & Financial Architecture", "Included in JAIIB 4-Paper Pass"],
+			},
+			{
+				courseId: "iibf-jaiib-ppb",
+				code: "JAIIB P2: PPB",
+				title: "JAIIB Paper 2 — Principles & Practices of Banking (PPB)",
+				shortTitle: "JAIIB PPB",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_jaiib_180d",
+				priceInr: 999,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Garnishee vs IT Attachment Orders & Banker's General Lien", "RBI 2/8/10-Yr Re-KYC & NI Act §138 Rules", "Included in JAIIB 4-Paper Pass"],
+			},
+			{
+				courseId: "iibf-jaiib-afm",
+				code: "JAIIB P3: AFM",
+				title: "JAIIB Paper 3 — Accounting & Financial Management (AFM Numericals)",
+				shortTitle: "JAIIB AFM",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_jaiib_180d",
+				priceInr: 999,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["WDV/SLM Depreciation, BRS & Quick Ratio Worked Numericals", "Bond YTM, Capital Budgeting & Financial Statements", "Dedicated AFM Numerical Cheat Sheet"],
+			},
+			{
+				courseId: "iibf-jaiib-rbwm",
+				code: "JAIIB P4: RBWM",
+				title: "JAIIB Paper 4 — Retail Banking & Wealth Management (RBWM)",
+				shortTitle: "JAIIB RBWM",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_jaiib_180d",
+				priceInr: 999,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Quarterly EBLR Reset, FOIR/EMI Math & Reverse Mortgage §10(43)", "RBI Integrated Ombudsman (₹20L + ₹1L) & Wealth Products", "Included in JAIIB 4-Paper Pass"],
+			},
+			{
 				courseId: "iibf-caiib",
-				code: "CAIIB",
-				title: "IIBF CAIIB — ABM, BFM, ABFM & BRBL",
-				shortTitle: "CAIIB (4 Papers)",
+				code: "CAIIB ALL",
+				title: "IIBF CAIIB — All 4 Compulsory + 5 Elective Papers",
+				shortTitle: "CAIIB (All)",
 				examPattern: "4 Compulsory + 1 Elective • 50% Pass • Zero Neg",
 				proPlanCode: "iibf_caiib_180d",
 				priceInr: 1499,
 				mrpInr: 4999,
 				validityDays: 180,
 				feebackEligible: false,
-				highlights: ["RBI Basel III 11.5% CRAR+CCB & IRAC Provisioning", "ALM Duration Gap, Forex Cross-Rates & DCL", "SARFAESI §13(2) & DRT ₹20L Legal Drills"],
+				highlights: ["RBI Basel III 11.5% CRAR+CCB & IRAC Provisioning", "ALM Duration Gap, Forex Cross-Rates & DCL", "All 4 Compulsory + 5 Electives Unlocked"],
+			},
+			{
+				courseId: "iibf-caiib-abm",
+				code: "CAIIB P1: ABM",
+				title: "CAIIB Paper 1 — Advanced Bank Management (ABM)",
+				shortTitle: "CAIIB ABM",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Sampling 95% CI, Standard Error & R² Correlation Numericals", "Fund vs Non-Fund Credit (CCF) & HRM Foundations", "Included in CAIIB Pass"],
+			},
+			{
+				courseId: "iibf-caiib-bfm",
+				code: "CAIIB P2: BFM",
+				title: "CAIIB Paper 2 — Bank Financial Management (BFM Numericals)",
+				shortTitle: "CAIIB BFM",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["TT Buying/Selling Forex Arithmetic & Cross-Rates", "Basel III CET1/CRAR RWA & ALM NII Gap Numericals", "Dedicated BFM Formula Cheat Sheet"],
+			},
+			{
+				courseId: "iibf-caiib-abfm",
+				code: "CAIIB P3: ABFM",
+				title: "CAIIB Paper 3 — Advanced Business & Financial Management (ABFM)",
+				shortTitle: "CAIIB ABFM",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Profitability Index, NPV/IRR & EBIT–EPS Indifference Point", "Mezzanine Finance, Valuation & Hybrid Instruments", "Included in CAIIB Pass"],
+			},
+			{
+				courseId: "iibf-caiib-brbl",
+				code: "CAIIB P4: BRBL",
+				title: "CAIIB Paper 4 — Banking Regulations & Business Laws (BRBL)",
+				shortTitle: "CAIIB BRBL",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["BR Act §17 Reserves, Limitation Act (3-Yr DPN / 12-Yr Mortgage)", "Mandatory CERSAI §26D & SARFAESI §13(2) Enforcement", "Included in CAIIB Pass"],
+			},
+			{
+				courseId: "iibf-caiib-risk",
+				code: "CAIIB ELEC: RISK",
+				title: "CAIIB Elective — Risk Management (IRB, EL, ICAAP & RAROC)",
+				shortTitle: "CAIIB Risk",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Expected Loss (PD × LGD × EAD) & Basel III Pillar 2 ICAAP", "RAROC vs Hurdle Rate & VaR/ES Calculators", "Most Popular CAIIB Elective"],
+			},
+			{
+				courseId: "iibf-caiib-itdb",
+				code: "CAIIB ELEC: IT&DB",
+				title: "CAIIB Elective — Information Technology & Digital Banking",
+				shortTitle: "CAIIB IT & DB",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["RTGS/NEFT/IMPS/UPI Rails & PKI Digital Signatures", "RBI 3-Day Zero-Liability Unauthorized Fraud Rules", "High-Scoring CAIIB Elective"],
+			},
+			{
+				courseId: "iibf-caiib-rural",
+				code: "CAIIB ELEC: RURAL",
+				title: "CAIIB Elective — Rural Banking (RRBs, SMF 10% & SHG Panchasutra)",
+				shortTitle: "CAIIB Rural",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["RRB 50:35:15 Shareholding & 10% Small/Marginal Farmer PSL", "SHG Panchasutra & DAY-NRLM Collateral-Free Limits", "Included in CAIIB Pass"],
+			},
+			{
+				courseId: "iibf-caiib-cb",
+				code: "CAIIB ELEC: CB",
+				title: "CAIIB Elective — Central Banking (Trilemma, Bagehot & RBI ECF)",
+				shortTitle: "CAIIB Central Bank",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Mundell-Fleming Impossible Trinity & Bagehot's Dictum", "RBI Economic Capital Framework (5.5%–6.5% CRB)", "Included in CAIIB Pass"],
+			},
+			{
+				courseId: "iibf-caiib-hrm",
+				code: "CAIIB ELEC: HRM",
+				title: "CAIIB Elective — Human Resources Management (Appraisals, Kirkpatrick & POSH)",
+				shortTitle: "CAIIB HRM",
+				examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Neg",
+				proPlanCode: "iibf_caiib_180d",
+				priceInr: 1499,
+				mrpInr: 4999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Halo/Horns Appraisal Bias & Kirkpatrick 4-Level Training", "POSH Act 2013 Mandatory ICC (≥10 Employees)", "Included in CAIIB Pass"],
 			},
 			{
 				courseId: "iibf-ccp",
@@ -2309,6 +2487,243 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 		trademarkDisclaimer:
 			"Proprietary practice-management and behavioral-finance training by FintekPro Academy.",
 	},
+	{
+		slug: "microfinance-sfb",
+		courseId: "rbi-mfi-sfb",
+		proPlanCode: "microfinance_sfb_180d",
+		name: "RBI Microfinance (NBFC-MFI), Small Finance Banks & UCB Governance",
+		shortName: "MFI & SFB Regs",
+		category: "indian_regulatory",
+		status: "live",
+		tagline: "RBI 2022 Microfinance MD (₹3L Cap, 50% FOIR), SFB 75% PSL & UCB 4-Tier Norms",
+		description:
+			"Comprehensive financial-inclusion regulatory suite for NBFC-MFI, Small Finance Bank, and Urban Cooperative Bank officers — covering the ₹3L collateral-free household threshold, 50% cross-lender FOIR cap, MFIN/Sa-Dhan SRO guardrails, SFB 75% PSL / 50% ≤₹25L mandates, and UCB Tier 1–4 CRAR.",
+		governingBody: "RBI / MFIN & Sa-Dhan SRO Aligned",
+		examFormat: "30 Applied Regulatory MCQs • 70% Pass • Zero Negative Marking",
+		priceFromInr: 999,
+		marketComparisonInr: 5999,
+		validityLabel: "180 Days Pro Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 65,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-teal-800 via-emerald-950 to-slate-950",
+		badgeLabel: "LIVE • MFI + SFB + UCB 4-TIER",
+		syllabusModules: [
+			{ code: "MFI-1", title: "RBI 2022 Microfinance MD (₹3L Household Cap, 50% Cross-Lender FOIR & KFS)", weightPct: 35, fintekproOverlapNote: "Includes Credit/FOIR Calculator" },
+			{ code: "MFI-2", title: "NBFC-MFI 75% Qualifying Assets, Risk-Based Pricing & MFIN/Sa-Dhan 3-Lender Cap", weightPct: 25, fintekproOverlapNote: "SRO Indebtedness Guardrails" },
+			{ code: "SFB-UCB", title: "SFB (75% PSL / 50% ≤₹25L / 15% CRAR) & UCB 4-Tier Regulatory Framework", weightPct: 40, fintekproOverlapNote: "Overlaps IIBF JAIIB & CCP" },
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Independent regulatory training aligned to publicly issued RBI Master Directions and SRO guidelines. Not affiliated with RBI, MFIN, or Sa-Dhan.",
+	},
+	{
+		slug: "municipal-public-finance",
+		courseId: "muni-bonds-vgf",
+		proPlanCode: "muni_public_fin_180d",
+		name: "Municipal Bonds (SEBI ILMDS), State Development Loans & Public-Private VGF",
+		shortName: "Muni Bonds & VGF",
+		category: "indian_regulatory",
+		status: "live",
+		tagline: "ULB AA/AA+ Escrow Waterfalls, AMRUT Grants, RBI SDLs, DEA VGF & NIIF",
+		description:
+			"India's public-finance debt-markets track covering SEBI ILMDS Municipal Debt Securities (property-tax escrow, IPA/SFA/DSRA), MoHUA AMRUT grants, Pooled Finance (TNUDF), RBI State Development Loans (SDLs), DEA Viability Gap Funding (VGF), and NIIF sovereign co-investment.",
+		governingBody: "SEBI ILMDS / MoHUA / DEA / RBI Aligned",
+		examFormat: "30 Public-Finance MCQs • 70% Pass • Zero Negative Marking",
+		priceFromInr: 1299,
+		marketComparisonInr: 7999,
+		validityLabel: "180 Days Pro Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 60,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-sky-900 via-blue-950 to-slate-950",
+		badgeLabel: "LIVE • MUNI BONDS + SDLs + VGF",
+		syllabusModules: [
+			{ code: "MUNI", title: "SEBI ILMDS Municipal Bonds, Escrow/IPA/SFA/DSRA, Green ULBs & AMRUT Grants", weightPct: 35, fintekproOverlapNote: "Includes Bond Duration Calc" },
+			{ code: "SDL", title: "State Development Loans (100% SLR, 25–50 bps Spread) & Pooled Finance (TNUDF)", weightPct: 30, fintekproOverlapNote: "Overlaps Direct Fixed Income" },
+			{ code: "VGF-NIIF", title: "DEA Viability Gap Funding (20% Economic / 30–40% Social) & NIIF (49%/51%)", weightPct: 35, fintekproOverlapNote: "Overlaps Infra Project Finance" },
+		],
+		freeStarterNismSlugs: ["series-vd-sif"],
+		trademarkDisclaimer:
+			"Independent public-finance education by FintekPro Academy. Not affiliated with SEBI, MoHUA, DEA, NIIF, or RBI.",
+	},
+	{
+		slug: "gift-leasing",
+		courseId: "gift-aviation-shipping",
+		proPlanCode: "gift_leasing_180d",
+		name: "GIFT City Aircraft & Ship Leasing Finance (IFSCA)",
+		shortName: "GIFT Leasing",
+		category: "banking_valuation",
+		status: "live",
+		tagline: "IFSCA Aviation & Maritime Leasing — Cape Town IBC Carve-Out, §80LA & Bareboat SPVs",
+		description:
+			"Specialized institutional leasing track built around India's booming GIFT City IFSC aviation and maritime hub — covering Dry vs Wet (ACMI) leases, Bareboat Charters, the Oct 2023 Cape Town Convention IBC §14 carve-out, Maintenance Reserves, §80LA tax arbitrage, and Residual Value risk.",
+		governingBody: "IFSCA (GIFT City) / Cape Town Convention Aligned",
+		examFormat: "30 Applied Leasing MCQs • 70% Pass • Digital Certificate",
+		priceFromInr: 1999,
+		marketComparisonInr: 14999,
+		validityLabel: "180 Days Pro Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 55,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-cyan-900 via-sky-950 to-slate-950",
+		badgeLabel: "LIVE • GIFT CITY AIRCRAFT & SHIP",
+		syllabusModules: [
+			{ code: "IFSC-TAX", title: "IFSCA Licensing, §80LA 10-Yr Holiday, Zero Lease GST & WHT Exemptions", weightPct: 35, fintekproOverlapNote: "Overlaps IFSCA Officer Track" },
+			{ code: "AV-FIN", title: "Dry vs Wet (ACMI) Leases, Cape Town IBC §14 Carve-Out & Maintenance Reserves", weightPct: 35, fintekproOverlapNote: "60-Day Repossession Certainty" },
+			{ code: "MAR-RES", title: "Ship Bareboat (Demise) Charters, SPV Debt & Operating Lease Residual Risk", weightPct: 30, fintekproOverlapNote: "Includes WACC/DCF & Credit Calc" },
+		],
+		freeStarterNismSlugs: ["series-xv-research-analyst"],
+		trademarkDisclaimer:
+			"Independent aviation and maritime leasing education by FintekPro Academy. Not affiliated with IFSCA or GIFT City.",
+	},
+	{
+		slug: "distressed-arc",
+		courseId: "arc-distressed-debt",
+		proPlanCode: "distressed_arc_180d",
+		name: "Asset Reconstruction (ARCs), Security Receipts & Distressed Debt Investing",
+		shortName: "ARCs & Distressed",
+		category: "banking_valuation",
+		status: "live",
+		tagline: "RBI ARC ₹300 Cr NOF, 15:85 SRs, RR1–RR5 Ratings, Swiss Challenge & NARCL",
+		description:
+			"Deep special-situations and distressed-credit suite covering RBI ARC Master Directions (₹300 Cr NOF, 15% SR skin-in-the-game, RR1–RR5 recovery ratings), Swiss Challenge ROFR auctions, Fulcrum Security valuation, and NARCL/IDRCL government-guaranteed SRs.",
+		governingBody: "RBI ARC / IBC Special Situations Aligned",
+		examFormat: "30 Applied Distressed-Debt MCQs • 70% Pass • Digital Certificate",
+		priceFromInr: 1999,
+		marketComparisonInr: 16000,
+		validityLabel: "180 Days Pro Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 70,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-stone-800 via-red-950 to-slate-950",
+		badgeLabel: "LIVE • ARCs + SRs + SPECIAL SITUATIONS",
+		syllabusModules: [
+			{ code: "ARC-REG", title: "RBI ARC Master Directions (₹300Cr NOF, ₹1,000Cr IBC RA, 15% SR Skin-in-the-Game)", weightPct: 35, fintekproOverlapNote: "Overlaps IBBI LIE & PTCs" },
+			{ code: "DEAL-EXEC", title: "Swiss Challenge ROFR Auctions, SR Recovery Ratings (RR1–RR5) & Management Fees", weightPct: 35, fintekproOverlapNote: "Bank NPA Portfolio Sales" },
+			{ code: "SSF-NARCL", title: "Fulcrum Security Valuation, Special Situations Funds & NARCL 15:85 GoI SRs", weightPct: 30, fintekproOverlapNote: "Includes WACC/DCF Calculator" },
+		],
+		freeStarterNismSlugs: ["series-xix-aif"],
+		trademarkDisclaimer:
+			"Independent distressed-debt and ARC training by FintekPro Academy. Not affiliated with RBI, NARCL, or IBBI.",
+	},
+	{
+		slug: "islamic-finance",
+		courseId: "islamic-finance-ifq",
+		proPlanCode: "islamic_finance_180d",
+		name: "Islamic Finance & Sukuk Structuring (CISI IFQ / AAOIFI Standards)",
+		shortName: "Islamic Finance",
+		category: "global_designation",
+		status: "live",
+		tagline: "Built for UAE, Saudi Arabia (Vision 2030), Qatar, Bahrain & Malaysia Finance Careers",
+		description:
+			"Comprehensive preparation for CISI Islamic Finance Qualification (IFQ) and AAOIFI standards — covering Riba/Gharar/Maysir prohibitions, Murabaha, Ijara, Mudaraba vs Musharaka, Sukuk vs conventional bonds, Takaful (Tabarru), and AAOIFI Shariah equity screening.",
+		governingBody: "CISI (IFQ) / AAOIFI Aligned",
+		examFormat: "100 MCQs • 2 Hours • 70% Pass • Zero Negative Marking",
+		priceFromInr: 2499,
+		marketComparisonInr: 20000,
+		validityLabel: "180 Days Pro Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 45,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-emerald-900 via-teal-950 to-slate-950",
+		badgeLabel: "LIVE • CISI IFQ + AAOIFI SUKUK",
+		syllabusModules: [
+			{ code: "SHARIAH", title: "Core Prohibitions (Riba, Gharar, Maysir) & Murabaha / Ijara Asset-Backed Contracts", weightPct: 35, fintekproOverlapNote: "Pairs with CISI UK/UAE Track" },
+			{ code: "PLS-SUKUK", title: "Mudaraba vs Musharaka Loss Sharing & Sukuk (Beneficial Ownership) vs Bonds", weightPct: 35, fintekproOverlapNote: "Nasdaq Dubai / GCC Capital Mkts" },
+			{ code: "TAK-EQ", title: "Takaful (Tabarru Mutual Pool) & AAOIFI Shariah Equity Screening (<30% Debt, <5%)", weightPct: 30, fintekproOverlapNote: "Nifty Shariah & GCC Wealth" },
+		],
+		freeStarterNismSlugs: ["series-xa-investment-adviser"],
+		trademarkDisclaimer:
+			"Independent educational preparation aligned to publicly available CISI IFQ and AAOIFI outlines. Not affiliated with CISI or AAOIFI.",
+	},
+	{
+		slug: "sector-valuation-labs",
+		courseId: "saas-fintech-val",
+		proPlanCode: "sector_valuation_180d",
+		name: "Sector-Specific Equity Valuation Labs (SaaS/FinTech & Indian Pharma/Hospitals)",
+		shortName: "Sector Val Labs",
+		category: "practitioner_bootcamp",
+		status: "live",
+		tagline: "Buy-Side & Sell-Side Deep Dives — NRR/Rule of 40, USFDA Para IV, Hospital ARPOB & China+1",
+		description:
+			"Specialized sector-modeling bootcamp for Indian equity analysts and fund managers — mastering SaaS/FinTech unit economics (ARR, NRR, Rule of 40, GM-Adjusted CAC Payback, Take-Rate) alongside Indian Pharma, Hospitals & Specialty Chemicals (USFDA OAI/Para IV, ARPOB/ALOS, Brownfield ROCE & CapEx Turnover).",
+		governingBody: "FintekPro Institutional Equity Research Academy",
+		examFormat: "30 Applied Sector-Modeling MCQs per Lab • 70% Pass • Digital Certificate",
+		priceFromInr: 1999,
+		marketComparisonInr: 18000,
+		validityLabel: "180 Days Both-Labs Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 70,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-blue-800 via-violet-950 to-slate-950",
+		badgeLabel: "LIVE • SAAS/FINTECH + PHARMA/HOSP",
+		syllabusModules: [
+			{ code: "SAAS", title: "SaaS & FinTech (ARR, NRR >100%, Rule of 40, CAC Payback, Magic Number & Take-Rate)", weightPct: 50, fintekproOverlapNote: "Overlaps VC & Fin Modeling" },
+			{ code: "PHARMA", title: "Pharma, Hospitals & Chem (USFDA Para IV/OAI, ARPOB/ALOS, Brownfield & 1.5x CapEx)", weightPct: 50, fintekproOverlapNote: "Includes WACC/DCF Calculator" },
+		],
+		subCourses: [
+			{
+				courseId: "saas-fintech-val",
+				code: "SAAS / FINTECH",
+				title: "SaaS, FinTech & Consumer-Tech Unit Economics Valuation Lab",
+				shortTitle: "SaaS & FinTech",
+				examPattern: "30 Applied Valuation MCQs • 70% Pass",
+				proPlanCode: "sector_valuation_180d",
+				priceInr: 1999,
+				mrpInr: 12000,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["ARR, Net Revenue Retention (NRR) & Rule of 40 Multiples", "GM-Adjusted CAC Payback, Magic Number & Smiling Cohorts", "GMV vs Net Take-Rate Valuation for FinTechs"],
+			},
+			{
+				courseId: "pharma-hospital-val",
+				code: "PHARMA / HOSP",
+				title: "Indian Pharma, Hospitals & Specialty Chemicals Equity Research Lab",
+				shortTitle: "Pharma & Hospitals",
+				examPattern: "30 Sector-Research MCQs • 70% Pass",
+				proPlanCode: "sector_valuation_180d",
+				priceInr: 1999,
+				mrpInr: 12000,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["USFDA NAI/VAI/OAI & 180-Day Para IV SOTP Valuation", "Hospital ARPOB, ALOS Compression & Brownfield ROCE", "Specialty Chemical China+1 Gross Block Turnover Math"],
+			},
+		],
+		freeStarterNismSlugs: ["series-xv-research-analyst"],
+		trademarkDisclaimer:
+			"Proprietary sector equity-research training by FintekPro Academy.",
+	},
+	{
+		slug: "global-mobility-tax",
+		courseId: "expat-mobility-comp",
+		proPlanCode: "global_mobility_180d",
+		name: "Global Mobility, Expat Tax (SSAs), Labour Codes & CXO Compensation",
+		shortName: "Expat & CXO Comp",
+		category: "practitioner_bootcamp",
+		status: "live",
+		tagline: "EPFO Certificates of Coverage, Tax Equalization, Code on Wages 50% & RSU Sourcing",
+		description:
+			"High-demand HR-finance and international-tax bootcamp for CAs, global mobility leads, and CXOs — covering bilateral Social Security Agreements (EPFO CoC), Expat Tax Equalization, India's 50% Wage Floor & Gratuity (§10(10)), Phantom Stock/SARs, and OECD workday-apportioned RSU trailing tax.",
+		governingBody: "FintekPro Global Mobility & Tax Academy",
+		examFormat: "30 Applied Mobility/Comp MCQs • 70% Pass • Digital Certificate",
+		priceFromInr: 1499,
+		marketComparisonInr: 12000,
+		validityLabel: "180 Days Pro Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 65,
+		launchTarget: "Live Now • Wave 8",
+		accentGradient: "from-slate-800 via-emerald-950 to-zinc-950",
+		badgeLabel: "LIVE • EXPAT TAX + LABOUR + CXO COMP",
+		syllabusModules: [
+			{ code: "SSA-EQ", title: "Bilateral SSAs (EPFO CoC Detachment) & MNC Expat Tax Equalization (Hypo Tax)", weightPct: 35, fintekproOverlapNote: "Overlaps HNI Tax & US EA" },
+			{ code: "LABOUR", title: "Code on Wages (50% Floor), Ind AS 19 Gratuity Impact & §10(10) ₹20L Cap", weightPct: 35, fintekproOverlapNote: "Indian Corporate HR-Finance" },
+			{ code: "CXO-LTI", title: "Phantom Stock / Cash-Settled SARs & OECD Cross-Border RSU Workday Apportionment", weightPct: 30, fintekproOverlapNote: "Overlaps Startup ESOPs" },
+		],
+		freeStarterNismSlugs: ["series-xa-investment-adviser"],
+		trademarkDisclaimer:
+			"Independent global-mobility and compensation education by FintekPro Academy.",
+	},
 ];
 
 class AcademyTracksService {
@@ -2400,6 +2815,8 @@ class AcademyTracksService {
 
 		const fullPool = getCourseQuestionPool(track.courseId);
 		const allDirectBanks = [
+			...IIBF_PAPERS_QUESTION_BANK,
+			...ACADEMY_WAVE8_QUESTION_BANK,
 			...ACADEMY_WAVE7_QUESTION_BANK,
 			...ACADEMY_WAVE6_QUESTION_BANK,
 			...ACADEMY_WAVE5_QUESTION_BANK,
@@ -2552,6 +2969,120 @@ class AcademyTracksService {
 			reservedCoupon,
 			idempotentReplay: false,
 		};
+	}
+
+	/**
+	 * Build programmatic SEO metadata & Schema.org JSON-LD (Course + FAQPage) for any Academy track.
+	 *
+	 * Purpose: Unlock rich Google search snippets across all 41 tracks & 120+ courses on academy.fintekpro.com.
+	 * Inputs: trackSlug string.
+	 * Outputs: SEO title, description, canonicalUrl, and ready-to-inject JSON-LD array, or null if unknown.
+	 * Edge cases: Returns null for invalid slugs.
+	 */
+	getTrackSeoMetadata(trackSlug: string) {
+		const norm = trackSlug.trim().toLowerCase();
+		const track = ACADEMY_TRACKS.find((t) => t.slug === norm);
+		if (!track) return null;
+
+		const canonicalUrl = `https://academy.fintekpro.com/tracks/${track.slug}`;
+		const seoTitle = `${track.name} — Free Mock Quiz, Formula Sheet & Exam Prep | FintekPro Academy`;
+		const seoDescription = `${track.tagline}. ${track.examFormat}. Pro pass from ₹${track.priceFromInr} + GST with deterministic financial calculators & watermarked cheat sheets.`;
+
+		const courseJsonLd = {
+			"@context": "https://schema.org",
+			"@type": "Course",
+			name: track.name,
+			description: track.description,
+			url: canonicalUrl,
+			provider: {
+				"@type": "Organization",
+				name: "FintekPro Academy",
+				sameAs: "https://academy.fintekpro.com",
+			},
+			educationalCredentialAwarded: track.governingBody,
+			offers: {
+				"@type": "Offer",
+				price: String(track.priceFromInr),
+				priceCurrency: "INR",
+				availability:
+					track.status === "live"
+						? "https://schema.org/InStock"
+						: "https://schema.org/PreOrder",
+				url: canonicalUrl,
+			},
+			hasCourseInstance: (track.subCourses ?? []).slice(0, 15).map((sc) => ({
+				"@type": "CourseInstance",
+				name: sc.title,
+				courseMode: "online",
+			})),
+		};
+
+		const faqJsonLd = {
+			"@context": "https://schema.org",
+			"@type": "FAQPage",
+			mainEntity: [
+				{
+					"@type": "Question",
+					name: `What is the exam pattern for ${track.shortName}?`,
+					acceptedAnswer: {
+						"@type": "Answer",
+						text: `${track.examFormat}. Governed by ${track.governingBody}.`,
+					},
+				},
+				{
+					"@type": "Question",
+					name: `What is included in FintekPro Academy's ${track.shortName} Pro Pass?`,
+					acceptedAnswer: {
+						"@type": "Answer",
+						text: `Starting at ₹${track.priceFromInr} + GST (${track.validityLabel}), the pass unlocks full CBT mock simulators, Wrong-Only drills, watermarked formula cheat sheets, and deterministic financial calculators.`,
+					},
+				},
+			],
+		};
+
+		return {
+			trackSlug: track.slug,
+			seoTitle,
+			seoDescription,
+			canonicalUrl,
+			jsonLd: [courseJsonLd, faqJsonLd],
+		};
+	}
+
+	/**
+	 * Generate a dynamic XML sitemap covering academy.fintekpro.com home, all 41 tracks, and NISM SEO pages.
+	 *
+	 * Purpose: Enable full search-engine crawlability of all Academy tracks and courses.
+	 * Inputs: None.
+	 * Outputs: Valid UTF-8 XML sitemap string.
+	 * Edge cases: Uses current ISO date for lastmod.
+	 */
+	generateSitemapXml(): string {
+		const lastmod = new Date().toISOString().slice(0, 10);
+		const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
+			{ loc: "https://academy.fintekpro.com/", priority: "1.0", changefreq: "daily" },
+		];
+		for (const track of ACADEMY_TRACKS) {
+			urls.push({
+				loc: `https://academy.fintekpro.com/tracks/${track.slug}`,
+				priority: track.status === "live" ? "0.9" : "0.7",
+				changefreq: "weekly",
+			});
+		}
+		for (const nism of PUBLIC_SEO_COURSE_SLUGS) {
+			urls.push({
+				loc: `https://academy.fintekpro.com/nism/${nism.slug}`,
+				priority: "0.85",
+				changefreq: "weekly",
+			});
+		}
+		const body = urls
+			.map(
+				(u) =>
+					`  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
+			)
+			.join("\n");
+		return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
 	}
 }
 

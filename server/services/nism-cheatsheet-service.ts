@@ -1871,6 +1871,179 @@ const CHEAT_SHEETS_DB: Record<
 			"Automating CKYC/e-Sign, CAS/MFCentral aggregation & quarterly review packs unlocks 15+ advisor hours/week.",
 		],
 	},
+	"islamic-finance-ifq": {
+		seriesCode: "ISLAMIC / IFQ",
+		title: "Islamic Finance & Sukuk Structuring (CISI IFQ / AAOIFI)",
+		regulatoryEdition: "AAOIFI Shariah Standards • Murabaha, Ijara, Mudaraba, Musharaka & Sukuk",
+		examPattern: "100 MCQs • 2 Hours • 70% Pass • Zero Negative Marking",
+		formulas: [
+			{ label: "Core Shariah Prohibitions", formula: "No Riba (Interest) • No Gharar (Excess Uncertainty) • No Maysir (Gambling)", workedExample: "Requires real-asset backing & transparent risk-sharing" },
+			{ label: "AAOIFI Equity Screening", formula: "Interest-Bearing Debt < 30%–33% MCap • Non-Permissible Revenue < 5%", workedExample: "Impure dividend portion purified via charity donation" },
+		],
+		statutoryLimits: [
+			{ metric: "Mudaraba vs Musharaka Loss", rule2026: "Mudaraba: 100% loss on Rab-ul-Maal • Musharaka: Loss strictly by capital ratio" },
+			{ metric: "Sukuk vs Bond", rule2026: "Sukuk = undivided beneficial ownership in asset/usufruct (not a pure debt IOU)" },
+		],
+		examTraps: [
+			"Takaful pools voluntary Tabarru donations for mutual risk-sharing rather than commercial risk transfer.",
+		],
+	},
+	"gift-aviation-shipping": {
+		seriesCode: "GIFT LEASING",
+		title: "GIFT City Aircraft & Ship Leasing Finance (IFSCA)",
+		regulatoryEdition: "IFSCA Leasing Regs • Cape Town IBC Carve-Out (Oct 2023) & §80LA",
+		examPattern: "30 Applied Leasing MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "Dry vs Wet Lease (ACMI)", formula: "Dry = Aircraft Only (Airline runs AOC) • Wet (ACMI) = Aircraft + Crew + Maint + Ins", workedExample: "Shipping equivalent of Dry Lease = Bareboat (Demise) Charter" },
+			{ label: "GIFT IFSC Tax Arbitrage", formula: "10-Yr 100% §80LA Tax Holiday + Zero Lease GST + Foreign Lender WHT Exemption", workedExample: "Onshores aircraft/ship SPVs competing with Ireland & Singapore" },
+		],
+		statutoryLimits: [
+			{ metric: "Cape Town IBC Carve-Out", rule2026: "Oct 2023 MCA notification exempts aircraft/engines from IBC §14 moratorium (60d repossession)" },
+			{ metric: "Maintenance Reserves", rule2026: "Flight-hour/cycle supplemental rent protects lessor residual asset value" },
+		],
+		examTraps: [
+			"In an Operating Lease, the Lessor (SPV) bears Residual Value and re-marketing risk at lease expiry.",
+		],
+	},
+	"arc-distressed-debt": {
+		seriesCode: "ARC / STRESSED",
+		title: "Asset Reconstruction (ARCs), Security Receipts & Distressed Debt",
+		regulatoryEdition: "RBI ARC Master Directions 2022–2026 • NARCL 15:85 & Swiss Challenge",
+		examPattern: "30 Applied Distressed-Debt MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "ARC SR Skin-in-the-Game", formula: "ARC holds max(15% of Transferor SRs, 2.5% of Total SRs Issued)", workedExample: "NARCL uses 15% cash + 85% GoI-guaranteed SRs" },
+			{ label: "SR Recovery Ratings", formula: "RR1+ (>150%) • RR1 (100–150%) • RR2 (75–100%) • RR3 (50–75%) • RR5 (0–25%)", workedExample: "Mandatory periodic CRA recovery rating for Security Receipts" },
+		],
+		statutoryLimits: [
+			{ metric: "RBI ARC Minimum NOF", rule2026: "₹300 Crore by March 2026 (≥₹1,000 Cr NOF permits IBC Resolution Applicant role)" },
+			{ metric: "Swiss Challenge ROFR", rule2026: "Anchor bidder gets Right of First Refusal to match highest counter-bid" },
+		],
+		examTraps: [
+			"The 'Fulcrum Security' sits at the exact EV waterfall breakpoint and converts into controlling post-restructuring equity.",
+		],
+	},
+	"rbi-mfi-sfb": {
+		seriesCode: "RBI MFI / SFB",
+		title: "RBI Microfinance (NBFC-MFI), Small Finance Banks & UCB Governance",
+		regulatoryEdition: "RBI Microfinance MD 2022 • MFIN/Sa-Dhan SRO • SFB & UCB 4-Tier Norms",
+		examPattern: "30 Applied Regulatory MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "Microfinance Definition", formula: "Collateral-Free Loan • Household Income ≤ ₹3,00,000 • Max 50% Total FOIR", workedExample: "50% FOIR includes ALL MFI + non-MFI loans across ALL lenders" },
+			{ label: "SFB Lending Mandates", formula: "75% ANBC Priority Sector Lending + ≥50% Portfolio in Loans ≤ ₹25 Lakh", workedExample: "Plus 15% minimum CRAR for Small Finance Banks" },
+		],
+		statutoryLimits: [
+			{ metric: "NBFC-MFI Qualifying Floor", rule2026: "≥75% Qualifying Microfinance Assets (down from 85%) + Board pricing & KFS" },
+			{ metric: "UCB 4-Tier CRAR", rule2026: "Tier 1 (≤₹100Cr): 9% CRAR • Tiers 2–4 (>₹100Cr to >₹10,000Cr): 12% CRAR" },
+		],
+		examTraps: [
+			"MFIN/Sa-Dhan SRO guardrails cap concurrent MFI lenders at 3 and total borrower MFI debt at ₹2 lakh.",
+		],
+	},
+	"muni-bonds-vgf": {
+		seriesCode: "MUNI & VGF",
+		title: "Municipal Bonds (SEBI ILMDS), SDLs, VGF & Public Finance",
+		regulatoryEdition: "SEBI ILMDS • AMRUT Incentive • RBI SDLs • DEA VGF & NIIF",
+		examPattern: "30 Public-Finance MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "Municipal AA/AA+ Structure", formula: "Property-Tax Escrow → Interest Payment A/c (IPA) + Sinking Fund (SFA) + 1–2 Yr DSRA", workedExample: "Monitored by SEBI-registered Debenture Trustee" },
+			{ label: "DEA VGF Grant Caps", formula: "Economic Infra: Up to 20% TPC (+20% State) • Social Infra: Up to 30%–40% Central VGF", workedExample: "Bridges commercial viability gap for PPP projects" },
+		],
+		statutoryLimits: [
+			{ metric: "State Development Loans (SDLs)", rule2026: "100% SLR eligible, RBI-managed servicing, ~25–50 bps spread over G-Secs" },
+			{ metric: "NIIF Ownership", rule2026: "49% Government of India + 51% domestic & global institutional/SWF investors" },
+		],
+		examTraps: [
+			"MoHUA AMRUT grants (~₹13 Cr per ₹100 Cr issued) subsidize effective borrowing costs for bond-issuing ULBs.",
+		],
+	},
+	"saas-fintech-val": {
+		seriesCode: "SAAS / FINTECH",
+		title: "SaaS, FinTech & Consumer-Tech Unit Economics Valuation Lab",
+		regulatoryEdition: "ARR/NRR • Rule of 40 • GM-Adjusted CAC Payback • Take-Rate & Magic Number",
+		examPattern: "30 Applied Valuation MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "Net Revenue Retention (NRR)", formula: "(Starting ARR + Expansion − Contraction − Churn) / Starting ARR", workedExample: "(100 + 24 − 8) / 100 = 116% (Negative Net Churn)" },
+			{ label: "Rule of 40", formula: "YoY Revenue Growth (%) + FCF / EBITDA Margin (%) ≥ 40%", workedExample: "28% Growth + 17% FCF Margin = 45% (Premium EV/ARR)" },
+			{ label: "GM-Adjusted CAC Payback", formula: "CAC / (Monthly ARPA × Gross Margin %)", workedExample: "₹6L / (₹50k × 80%) = 15 months payback" },
+		],
+		statutoryLimits: [
+			{ metric: "SaaS Magic Number", rule2026: "(Net New ARR × 4) / Prior-Qtr S&M > 0.75 signals efficient go-to-market" },
+			{ metric: "GMV vs Take Rate", rule2026: "Never value on EV/GMV alone — value on EV/Gross Profit (GMV × Net Take Rate)" },
+		],
+		examTraps: [
+			"Flattening or 'smiling' cohort retention curves are the clearest quantitative proof of durable Product-Market Fit.",
+		],
+	},
+	"pharma-hospital-val": {
+		seriesCode: "PHARMA / HOSP",
+		title: "Indian Pharma, Hospitals & Specialty Chemicals Equity Research Lab",
+		regulatoryEdition: "USFDA ANDA / Para IV • Hospital ARPOB / ALOS • Specialty Chem CapEx ROIC",
+		examPattern: "30 Sector-Research MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "Hospital ARPOB Driver", formula: "ARPOB ↑ via High-Acuity Quaternary Case-Mix + SHORTER ALOS", workedExample: "Procedure fees cluster on Days 1–2 → shorter ALOS boosts bed ROCE" },
+			{ label: "Chem CapEx Cash Return", formula: "Peak EBITDA = CapEx × Asset Turnover × EBITDA Margin", workedExample: "₹400Cr × 1.5x × 22% = ₹132Cr (33% gross return)" },
+		],
+		statutoryLimits: [
+			{ metric: "USFDA Plant Status", rule2026: "NAI (Clean) • VAI (Minor, approvals continue) • OAI (Blocks new ANDAs)" },
+			{ metric: "Para IV 180-Day Exclusivity", rule2026: "Separate finite Para IV windfall EBITDA from recurring base business in SOTP" },
+		],
+		examTraps: [
+			"Brownfield hospital towers break even in 12–18 months (vs 3–4 years for Greenfield) by leveraging existing land & clinicians.",
+		],
+	},
+	"expat-mobility-comp": {
+		seriesCode: "EXPAT / COMP",
+		title: "Global Mobility, Expat Tax (SSAs), Labour Codes & CXO Compensation",
+		regulatoryEdition: "EPFO SSAs (CoC) • Tax Equalization • Code on Wages 50% • Gratuity & RSUs",
+		examPattern: "30 Applied Mobility/Comp MCQs • 70% Pass • FintekPro Verified Certificate",
+		formulas: [
+			{ label: "Gratuity Formula (§10(10))", formula: "(15 / 26) × Last Drawn (Basic + DA) × Completed Years (5-Yr Vest; ₹20L Tax-Free)", workedExample: "New Labour Code 50% wage floor increases Gratuity provisions" },
+			{ label: "Cross-Border RSU Sourcing", formula: "Apportion Grant-to-Vest Gain by Workdays per Country + DTAA Foreign Tax Credit", workedExample: "Prevents double taxation on trailing multi-country equity awards" },
+		],
+		statutoryLimits: [
+			{ metric: "SSA Certificate of Coverage", rule2026: "EPFO CoC exempts seconded Indian employees from host-country social security" },
+			{ metric: "Phantom Stock / SARs", rule2026: "Cash-settled equity-linked CXO upside with ZERO promoter equity dilution" },
+		],
+		examTraps: [
+			"Tax Equalization leaves expats paying 'Hypothetical Home Tax' while the employer absorbs excess host-country tax.",
+		],
+	},
+	"iibf-jaiib-afm": {
+		seriesCode: "JAIIB P3: AFM",
+		title: "JAIIB Paper 3 — Accounting & Financial Management (AFM Numericals)",
+		regulatoryEdition: "IIBF Revised JAIIB AFM • WDV/SLM, BRS, Ratios & Bond Math",
+		examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Negative Marking",
+		formulas: [
+			{ label: "WDV Depreciation", formula: "Year-t Depr = Rate × Opening WDV; Ending WDV = Cost × (1 − r)^t", workedExample: "₹10L @ 20% WDV → Yr 2 Depr ₹1.60L, Ending WDV ₹6.40L" },
+			{ label: "Quick (Acid-Test) Ratio", formula: "(Current Assets − Inventory − Prepaid Expenses) / Current Liabilities", workedExample: "(120 − 40 − 5) / 50 = 1.50x" },
+			{ label: "BRS Favorable Cash Book", formula: "Passbook = Cash Book + Issued-Not-Presented − Bank Charges", workedExample: "₹85k + ₹20k − ₹1.5k = ₹1,03,500" },
+		],
+		statutoryLimits: [
+			{ metric: "Discount Bond Rule", rule2026: "Price < Par ⇒ YTM > Current Yield > Coupon Rate" },
+			{ metric: "DSCR Add-Back", rule2026: "Add back non-cash Depreciation to PAT + Term Interest" },
+		],
+		examTraps: [
+			"Always deduct BOTH Inventory AND Prepaid Expenses when computing Quick Assets.",
+		],
+	},
+	"iibf-caiib-bfm": {
+		seriesCode: "CAIIB P2: BFM",
+		title: "CAIIB Paper 2 — Bank Financial Management (BFM Numericals)",
+		regulatoryEdition: "IIBF CAIIB BFM • Forex TT Rates, Basel III RWA & ALM NII Gap",
+		examPattern: "100 MCQs • 2 Hours • 50% Pass • Zero Negative Marking",
+		formulas: [
+			{ label: "Forex TT Buying Rate", formula: "Interbank Bid × (1 − Exchange Margin %) ['Buy Low, Sell High']", workedExample: "Bid 84.20 − 0.10% margin = ₹84.1158" },
+			{ label: "ALM NII Sensitivity", formula: "ΔNII = (Rate-Sensitive Assets − Rate-Sensitive Liabilities) × Δr", workedExample: "Gap +₹1,200Cr × +1% = +₹12Cr NII" },
+			{ label: "Basel III CRAR", formula: "(CET1 + AT1 + Tier-2 Capital) / Total RWA ≥ 11.5% (with 2.5% CCB)", workedExample: "₹1,200Cr / ₹10,000Cr = 12.0% CRAR" },
+		],
+		statutoryLimits: [
+			{ metric: "Doubtful Secured Provision", rule2026: "D1 (≤1 yr): 25% • D2 (1–3 yrs): 40% • D3 (>3 yrs): 100%" },
+			{ metric: "Expected Loss (Risk)", rule2026: "EL = PD × LGD × EAD (Provisions cover EL; Capital covers UL)" },
+		],
+		examTraps: [
+			"For Forex Selling (Importer), ALWAYS add margin to Interbank Ask; for Buying (Exporter), subtract margin from Interbank Bid.",
+		],
+	},
 };
 
 export const PUBLIC_SEO_COURSE_SLUGS: Array<{
@@ -2019,7 +2192,11 @@ class NismCheatSheetService {
 						? "nism-i"
 						: raw === "nism-vb" || raw === "nism-cpe-mf"
 							? "nism-va"
-							: raw;
+							: raw.startsWith("iibf-jaiib-") && !CHEAT_SHEETS_DB[raw]
+								? "iibf-jaiib"
+								: raw.startsWith("iibf-caiib-") && !CHEAT_SHEETS_DB[raw]
+									? "iibf-caiib"
+									: raw;
 
 		const preset = CHEAT_SHEETS_DB[canonical];
 		const courseMeta = DEFAULT_COURSES.find((c) => c.id.toLowerCase() === raw);

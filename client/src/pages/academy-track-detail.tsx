@@ -150,11 +150,132 @@ export default function AcademyTrackDetailPage() {
 		setActiveSubCourseId(null);
 	}, [trackSlug]);
 
+	const [certName, setCertName] = useState("");
+	const [issuingCert, setIssuingCert] = useState(false);
+	const [issuedCert, setIssuedCert] = useState<{
+		certId: string;
+		displayCode: string;
+		verifyUrl: string;
+		linkedinAddUrl: string;
+		gradeBand: string;
+	} | null>(null);
+
 	useEffect(() => {
-		if (track) {
-			document.title = `${track.name} — Syllabus, Free Practice & Pro Mocks | FintekPro Academy`;
+		if (!track) return;
+		const seoTitle = `${track.name} — Syllabus, Free Practice & Pro Mocks | FintekPro Academy`;
+		const seoDescription = `${track.tagline}. ${track.examFormat}. Pro pass from ₹${track.priceFromInr} + GST with deterministic financial calculators & watermarked cheat sheets.`;
+		const canonicalUrl = `https://academy.fintekpro.com/tracks/${track.slug}`;
+		document.title = seoTitle;
+
+		let metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+		if (!metaDesc) {
+			metaDesc = document.createElement("meta");
+			metaDesc.name = "description";
+			document.head.appendChild(metaDesc);
 		}
+		metaDesc.content = seoDescription;
+
+		let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+		if (!canonical) {
+			canonical = document.createElement("link");
+			canonical.rel = "canonical";
+			document.head.appendChild(canonical);
+		}
+		canonical.href = canonicalUrl;
+
+		const jsonLdScript = document.createElement("script");
+		jsonLdScript.type = "application/ld+json";
+		jsonLdScript.id = "academy-track-jsonld";
+		jsonLdScript.text = JSON.stringify([
+			{
+				"@context": "https://schema.org",
+				"@type": "Course",
+				name: track.name,
+				description: track.description,
+				url: canonicalUrl,
+				provider: {
+					"@type": "Organization",
+					name: "FintekPro Academy",
+					sameAs: "https://academy.fintekpro.com",
+				},
+				educationalCredentialAwarded: track.governingBody,
+				offers: {
+					"@type": "Offer",
+					price: String(track.priceFromInr),
+					priceCurrency: "INR",
+					availability:
+						track.status === "live"
+							? "https://schema.org/InStock"
+							: "https://schema.org/PreOrder",
+					url: canonicalUrl,
+				},
+			},
+			{
+				"@context": "https://schema.org",
+				"@type": "FAQPage",
+				mainEntity: [
+					{
+						"@type": "Question",
+						name: `What is the exam pattern for ${track.shortName}?`,
+						acceptedAnswer: {
+							"@type": "Answer",
+							text: `${track.examFormat}. Governed by ${track.governingBody}.`,
+						},
+					},
+				],
+			},
+		]);
+		document.getElementById("academy-track-jsonld")?.remove();
+		document.head.appendChild(jsonLdScript);
+		return () => {
+			document.getElementById("academy-track-jsonld")?.remove();
+		};
 	}, [track]);
+
+	const handleClaimCertificate = async (e: React.FormEvent) => {
+		e.preventDefault();
+		if (!track) return;
+		const scorePct =
+			answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+		if (scorePct < 50) {
+			toast({
+				title: "Score 50%+ to Unlock Certificate",
+				description: "Answer at least half of the practice questions correctly to mint a verified certificate.",
+				variant: "destructive",
+			});
+			return;
+		}
+		setIssuingCert(true);
+		try {
+			const res = await fetch("/api/academy/certificates/issue", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					candidateName: certName.trim() || "FintekPro Scholar",
+					trackSlug: track.slug,
+					courseId: activeSubCourse?.courseId || track.courseId,
+					scorePct,
+				}),
+			});
+			const json = await res.json();
+			if (!res.ok || !json.success) {
+				throw new Error(json.message || "Could not issue certificate.");
+			}
+			setIssuedCert(json.data);
+			toast({
+				title: `Verified Certificate Issued (${json.data.gradeBand})`,
+				description: `Credential ${json.data.displayCode} is ready to view or add to LinkedIn.`,
+			});
+		} catch (err) {
+			toast({
+				title: "Certificate Error",
+				description: err instanceof Error ? err.message : "Unable to issue certificate.",
+				variant: "destructive",
+			});
+		} finally {
+			setIssuingCert(false);
+		}
+	};
 
 	const handleWaitlist = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -228,13 +349,13 @@ export default function AcademyTrackDetailPage() {
 	const defaultCalcTab =
 		track?.slug === "frm" || track?.slug === "climate-carbon" || track?.slug === "commodities-agri"
 			? "parametric_var"
-			: track?.slug === "cfa" || track?.slug === "regulatory-officers" || track?.slug === "retail-investor" || track?.slug === "trade-treasury" || track?.slug === "securitization-credit"
+			: track?.slug === "cfa" || track?.slug === "regulatory-officers" || track?.slug === "retail-investor" || track?.slug === "trade-treasury" || track?.slug === "securitization-credit" || track?.slug === "municipal-public-finance" || track?.slug === "islamic-finance"
 				? "bond_duration"
-				: track?.slug === "cfp" || track?.slug === "pfrda" || track?.slug === "wealth" || track?.slug === "iii-fellowship" || track?.slug === "cross-border-gcc" || track?.slug === "step-family-office" || track?.slug === "singapore-apac-wealth" || track?.slug === "advisor-growth-behavior"
+				: track?.slug === "cfp" || track?.slug === "pfrda" || track?.slug === "wealth" || track?.slug === "iii-fellowship" || track?.slug === "cross-border-gcc" || track?.slug === "step-family-office" || track?.slug === "singapore-apac-wealth" || track?.slug === "advisor-growth-behavior" || track?.slug === "global-mobility-tax"
 					? "tvm"
-					: track?.slug === "iibf" || track?.slug === "practitioner" || track?.slug === "bfsi-compliance" || track?.slug === "rera-infra" || track?.slug === "governance-forensic" || track?.slug === "internal-audit-erm"
+					: track?.slug === "iibf" || track?.slug === "practitioner" || track?.slug === "bfsi-compliance" || track?.slug === "rera-infra" || track?.slug === "governance-forensic" || track?.slug === "internal-audit-erm" || track?.slug === "microfinance-sfb" || track?.slug === "gift-leasing"
 						? "credit_underwriting"
-						: track?.slug === "ibbi" || track?.slug === "ncfm" || track?.slug === "campus" || track?.slug === "global-accounting" || track?.slug === "vc-ma-deals" || track?.slug === "ai-finance-tools" || track?.slug === "vda-rwa-compliance"
+						: track?.slug === "ibbi" || track?.slug === "ncfm" || track?.slug === "campus" || track?.slug === "global-accounting" || track?.slug === "vc-ma-deals" || track?.slug === "ai-finance-tools" || track?.slug === "vda-rwa-compliance" || track?.slug === "distressed-arc" || track?.slug === "sector-valuation-labs"
 							? "dcf_wacc"
 							: track?.slug === "caia" || track?.slug === "cmt" || track?.slug === "quant-algo"
 								? "option_greeks"
@@ -447,6 +568,69 @@ export default function AcademyTrackDetailPage() {
 											);
 										})}
 									</div>
+
+									{/* Claim Verified Digital Certificate & LinkedIn Share */}
+									{answeredCount >= 3 && Math.round((correctCount / answeredCount) * 100) >= 50 && (
+										<div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+											<div className="flex items-center justify-between gap-2 flex-wrap">
+												<div className="text-xs sm:text-sm font-extrabold text-foreground flex items-center gap-1.5">
+													<GraduationCap className="h-4 w-4 text-emerald-500" />
+													Passed Practice Assessment ({Math.round((correctCount / answeredCount) * 100)}%) — Claim Your Verified Certificate
+												</div>
+												<Badge className="bg-emerald-600 text-white text-[10px]">
+													HMAC-SHA256 + LinkedIn Ready
+												</Badge>
+											</div>
+
+											{!issuedCert ? (
+												<form onSubmit={handleClaimCertificate} className="flex flex-col sm:flex-row gap-2">
+													<Input
+														value={certName}
+														onChange={(e) => setCertName(e.target.value)}
+														placeholder="Enter your full name for the certificate"
+														required
+														className="h-9 text-xs flex-1"
+													/>
+													<Button
+														type="submit"
+														size="sm"
+														disabled={issuingCert}
+														className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
+													>
+														{issuingCert ? "Issuing..." : "Generate Verified Certificate"}
+													</Button>
+												</form>
+											) : (
+												<div className="flex items-center justify-between gap-2 flex-wrap">
+													<span className="text-xs font-mono text-emerald-700 dark:text-emerald-300">
+														Credential: {issuedCert.displayCode} ({issuedCert.gradeBand})
+													</span>
+													<div className="flex items-center gap-2">
+														<Button
+															size="sm"
+															variant="outline"
+															className="h-8 text-xs font-semibold"
+															onClick={() => setLocation(`/verify/${issuedCert.certId}`)}
+														>
+															Open Certificate
+														</Button>
+														<a
+															href={issuedCert.linkedinAddUrl}
+															target="_blank"
+															rel="noopener noreferrer"
+														>
+															<Button
+																size="sm"
+																className="h-8 bg-[#0A66C2] hover:bg-[#004182] text-white font-bold text-xs"
+															>
+																Add to LinkedIn
+															</Button>
+														</a>
+													</div>
+												</div>
+											)}
+										</div>
+									)}
 								</div>
 							)}
 
