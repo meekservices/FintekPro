@@ -283,6 +283,27 @@ async function runJobBody(): Promise<number> {
 			logger.warn(`[${JOB_NAME}] Non-fatal engine learning cycle warning: ${learnErr.message}`);
 		}
 
+		// ── PHASE 8: Weekly Quant Model Retraining (Fridays or FORCE_QUANT_RETRAIN=true) ──
+		let quantRetrained = false;
+		const isFridayIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).getUTCDay() === 5;
+		if (isFridayIst || process.env.FORCE_QUANT_RETRAIN === "true") {
+			logger.info(`[${JOB_NAME}] Phase 8: Triggering weekly Quant Model Retraining pipeline...`);
+			try {
+				const { quantRetrainingPipeline } = await import("../server/services/quant/quant-retraining-pipeline");
+				const retrainResults = await quantRetrainingPipeline.runFullRetrainingPipeline();
+				const succeeded = retrainResults.filter((r) => r.status === "SUCCESS").length;
+				quantRetrained = succeeded > 0;
+				logger.info(`[${JOB_NAME}] Phase 8 Complete: Quant model retraining finished`, {
+					event: "QUANT_RETRAINING_COMPLETE",
+					models_total: retrainResults.length,
+					models_succeeded: succeeded,
+					status: quantRetrained ? "success" : "partial",
+				});
+			} catch (retrainErr: unknown) {
+				logger.warn(`[${JOB_NAME}] Non-fatal quant retraining warning: ${retrainErr instanceof Error ? retrainErr.message : String(retrainErr)}`);
+			}
+		}
+
 		const latencyMs = Date.now() - START_TIME;
 		logger.info(`[${JOB_NAME}] Autonomous portfolio rebalance job completed successfully`, {
 			event: "JOB_COMPLETE",
@@ -294,6 +315,7 @@ async function runJobBody(): Promise<number> {
 			proposals_generated: proposalsGenerated,
 			twrr_repaired: twrrRepair.rows.length,
 			engine_learning_synced: learningSuccess,
+			quant_retrained: quantRetrained,
 			latency_ms: latencyMs,
 		});
 

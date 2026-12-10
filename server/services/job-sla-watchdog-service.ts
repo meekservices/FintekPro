@@ -39,6 +39,7 @@ export const CLOUD_RUN_JOB_SLAS: readonly JobSlaDefinition[] = [
 	{ jobName: "fintekpro-compliance", description: "SEBI / KYC / Surveillance compliance sweep", maxStalenessHours: 28, severityOnBreach: "CRITICAL" },
 	{ jobName: "fintekpro-regulatory-sync", description: "SEBI / RBI / CBDT circular polling", maxStalenessHours: 48, severityOnBreach: "WARNING" },
 	{ jobName: "fintekpro-data-maintenance", description: "Master-data hygiene & snapshot rebuild", maxStalenessHours: 36, severityOnBreach: "WARNING" },
+	{ jobName: "fintekpro-prop-algo-paper", description: "Autonomous ₹20L prop algo paper evaluation cycles (India NSE & US Alpaca)", maxStalenessHours: 26, severityOnBreach: "CRITICAL", tradingDaysOnly: true },
 ] as const;
 
 export interface JobHeartbeat {
