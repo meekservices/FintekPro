@@ -1,8 +1,8 @@
 # Standard Operating Procedure (SOP): Algorithmic Trading & Pre-Trade Risk Management System (RMS)
 
 **Document Code**: `FINTEK-SOP-ALGO-RMS-2026-01`  
-**Standard Version**: SOP-ALGO-1.0.0  
-**Effective Date**: November 2026  
+**Standard Version**: SOP-ALGO-1.1.0  
+**Effective Date**: December 2026 (Updated from November 2026)  
 **Governing Authorities**: Securities and Exchange Board of India (SEBI), National Stock Exchange of India (NSE), Bombay Stock Exchange (BSE), Reserve Bank of India (RBI), and CERT-In  
 **Statutory Frameworks**:
 1. SEBI Circular CIR/MRD/DP/09/2012 (Framework for Algorithmic Trading in Indian Securities Market)
@@ -186,4 +186,17 @@ To align with institutional standards and the Upstox Pro trading architecture:
    - Enforces institutional BUY-first leg execution sequence to lock in exchange hedge margin relief benefits before short legs are routed.
 3. **Pre-Trade "Slide to Execute" Guardrail**:
    - Accidental executions on web and touch interfaces are eliminated via the touch/drag `SlideToConfirmOrderModal.tsx`, satisfying FASP-AI v1.0 explicit client confirmation requirements.
+
+---
+
+## Addendum (v1.1.0 — December 2026): Portal Separation, ₹20L Paper Test Centre & Cloud Run Autonomy
+
+1. **Strict Portal & SOP Separation**:
+   - **Own-Account (`PRO`) Algo Trading** is governed exclusively by `FINTEK-POL-PRO-ALGO-2026-01` (`v1.2.0`), operated strictly from `https://admin.fintekpro.com/admin/algo-test-centre` behind `requireAdmin` RBAC and CSCRF 4.3 TOTP MFA.
+   - **Client-Facing (`CLI`) Algo Trading** is governed exclusively by `FINTEK-POL-CLI-ALGO-2026-01` (`v1.2.0`), published at `https://fintekpro.com/algo-trading-policy` and strictly isolated from LLP proprietary tables and credentials.
+2. **₹20L Paper Trading Test Centre & Autonomous Cloud Run Job**:
+   - Evaluates India (`₹10L` Upstox NSE/BSE) and US (`₹10L` Alpaca Trading API IEX feed) engines via Cloud Run Job `fintekpro-prop-algo-paper` triggered every 30 minutes Mon–Fri by Cloud Scheduler (`fintekpro-prop-algo-paper-trigger`) during active India (`09:30–15:15 IST`) and US (`13:30–20:00 UTC`) market hours.
+   - Monitored by `CLOUD_RUN_JOB_SLAS` (`maxStalenessHours: 26`, `CRITICAL` breach alert on trading days).
+3. **Broker Credential Chinese Wall**:
+   - Proprietary US paper/live execution uses dedicated Secret Manager keys (`ALPACA_TRADING_API_KEY` / `ALPACA_TRADING_SECRET_KEY` targeting `paper-api.alpaca.markets/v2`), completely isolated from client-facing Alpaca Broker API credentials (`ALPACA_API_KEY`).
 

@@ -1,7 +1,7 @@
-# FintekPro Standard Operating Policy: Universal Model Portfolio Performance & Alpha Monitoring (SOP-MPM v2.0)
+# FintekPro Standard Operating Policy: Universal Model Portfolio Performance & Alpha Monitoring (SOP-MPM v2.1)
 
 **Document Code**: `SOP-MPM-2026-02`  
-**Effective Date**: November 2026 (Supercedes SOP-BAL-2026-01)  
+**Effective Date**: December 2026 (v2.1: Autonomous Phase 7 Engine Learning & Phase 8 Weekly Quant Retraining; supersedes SOP-BAL-2026-01)  
 **Governing Regulations**: SEBI (Investment Advisers) Regulations, 2013 (Reg 16 & 17); SEBI (Mutual Funds) Regulations, 1996; SEBI (Portfolio Managers) Regulations, 2020; SEBI (Alternative Investment Funds) Regulations, 2012; AMFI Scheme Categorization Circular 2017; SEBI SIF Framework 2024  
 **Scope of Coverage**: **UNIVERSAL** — All 40 Canonical Model Portfolios across all asset classes (`equity`, `debt`, `hybrid`, `thematic`, `goal_based`, `commodity`, `hni`, `alternatives`, `derivatives`) and all regulatory tiers (`retail_mf`, `affluent_sif`, `hni_pms`, `uhni_aif`)  
 **Enforced By**: [`portfolio-rebalance-scheduler.ts`](../server/services/portfolio-rebalance-scheduler.ts) | [`portfolio-risk-guard.ts`](../server/services/portfolio-risk-guard.ts) | [`model-portfolio-metrics-service.ts`](../server/services/model-portfolio-metrics-service.ts) | [`model-portfolio-quant-service.ts`](../server/services/model-portfolio-quant-service.ts)
@@ -251,6 +251,15 @@ Every model portfolio factsheet, recommendation proposal, and monthly statement 
 
 ---
 
+## Addendum (SOP-MPM v2.1 — December 2026): Autonomous Closed-Loop Learning & Weekly Quant Retraining
+
+1. **Daily Phase 7 — Engine Learning & Calibration (`fintekpro-rebalance`, 19:00 IST Mon–Fri)**:
+   - Invokes `engineLearningOrchestrator.runSelfImprovementCycle()` after portfolio scoring, drift checks, and swaps to evaluate signal lift, detect regime/win-rate drift, and apply bounded scorer threshold calibrations.
+2. **Weekly Phase 8 — Quant Model Retraining (`fintekpro-rebalance`, Fridays IST)**:
+   - Invokes `quantRetrainingPipeline.runFullRetrainingPipeline()` weekly (or on demand with `FORCE_QUANT_RETRAIN=true`) to refresh MVO expected returns, covariance matrices, Black-Litterman confidence calibration, and drift prediction models with non-fatal error isolation.
+
+---
+
 *FintekPro Investment & Risk Committee (IRC)*  
-*SOP-MPM v2.0 — Universal Model Portfolio Performance & Alpha Monitoring*  
-*Standard Version: 2.0.0 (Universal)*
+*SOP-MPM v2.1 — Universal Model Portfolio Performance & Alpha Monitoring*  
+*Standard Version: 2.1.0 (Universal)*

@@ -1,8 +1,8 @@
 # Standard Operating Procedure (SOP): AI Advisory Governance & Model Risk Management
 
 **Document Code**: `FINTEK-SOP-AI-GOV-2026-01`  
-**Standard Version**: SOP-AI-1.0.0  
-**Effective Date**: November 2026  
+**Standard Version**: SOP-AI-1.1.0  
+**Effective Date**: December 2026 (Updated from November 2026)  
 **Governing Authorities**: SEBI (AI/ML Framework for Market Intermediaries, IA Regs 2013, RA Regs 2014) & RBI (Model Risk Management Framework)  
 **Applicability**: Engineering, AI Platform Desk, Investment Committee, Compliance Officers, Registered RIAs & RAs  
 
@@ -160,6 +160,18 @@ For regulatory inspections by SEBI, RBI, or Income Tax authorities:
 1. **Cryptographic Sealing**: Every advisory interaction is sealed with SHA-256 HMAC incorporating the input snapshot, model version, canonical formula citations, and human approval signature.
 2. **One-Click Dossier Export**: Authorized compliance officers can export complete, tamper-evident audit trails (CSV/JSON/PDF) for any client or transaction covering the mandatory 7-year inspection window.
 3. **Automated Continuous Verification**: Nightly cron tests verify all advisory models against the 9 regulatory dimensions (SEBI, RBI, CBDT, DPDP, MeitY, FIU-IND, IRDAI, PFRDA, CERT-In), alerting compliance officers within 60 seconds of any policy drift.
+
+---
+
+## Addendum (v1.1.0 — December 2026): Autonomous Engine Learning, Weekly Quant Retraining & SLA Watchdog
+
+1. **Daily Autonomous Engine Learning & Calibration (`fintekpro-rebalance` Phase 7)**:
+   - Executed every weekday at `19:00 IST` via `engineLearningOrchestrator.runSelfImprovementCycle()` across the Pro Thematic Screener, Pick of the Day Engine (`PickOutcomeAnalyzer` + `ScorerCalibrationService`), Model Portfolio Quant Optimizer, AI Market Regime Engine, and Upstox Golden Pricing Engine.
+   - Calibrations are bounded (`maxDailyThresholdShift`), logged with `cycle_id`, and persisted to `adminSettings`.
+2. **Weekly Autonomous Quant Model Retraining (`fintekpro-rebalance` Phase 8)**:
+   - Runs automatically every **Friday IST** (or on demand with `FORCE_QUANT_RETRAIN=true`) via `quantRetrainingPipeline.runFullRetrainingPipeline()`, retraining MVO expected returns, covariance matrices, Black-Litterman confidence calibration, and drift prediction models with non-fatal error isolation.
+3. **Dead-Man's-Switch SLA Watchdog (`CLOUD_RUN_JOB_SLAS`)**:
+   - All 10 critical scheduled Cloud Run Jobs (including `fintekpro-prop-algo-paper`, `fintekpro-rebalance`, `fintekpro-picks`, `fintekpro-premarket-watchdog`, and `fintekpro-compliance`) are tracked in `server/services/job-sla-watchdog-service.ts` with deterministic staleness thresholds and `CRITICAL`/`WARNING` breach alerts.
 
 ---
 

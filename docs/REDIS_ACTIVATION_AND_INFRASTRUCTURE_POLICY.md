@@ -1,8 +1,9 @@
 # FintekPro Redis Activation & Scalable Infrastructure Policy
 
 **Document Reference**: FP-INFRA-POL-2026-01  
+**Standard Version**: INFRA-1.1.0  
 **Classification**: FintekPro Internal Infrastructure & Engineering Operations  
-**Effective Date**: October 2026  
+**Effective Date**: December 2026 (Original: October 2026)  
 **Governing Standard**: FintekPro Global Coding Rules (GCR v1.1) & FASP-AI v3.2  
 **Operational Status**: **ACTIVATED / IN-PRODUCTION** (Google Cloud Memorystore Redis 7.2 in `asia-south1`)  
 **Target Concurrency Trigger**: **1,000 Active Users** (Status: Achieved & Activated)  
@@ -161,4 +162,14 @@ curl -s "https://fintekpro-app-7f3fb64pqq-el.a.run.app/api/health" | jq .
 - **Drafted By**: FintekPro Platform Engineering & Quant Systems  
 - **Regulatory Verification**: SEBI RIA & MFD Operational Segregation Audit  
 - **Review Cycle**: Quarterly or upon reaching 500, 1,000, and 5,000 user milestones  
+
+---
+
+## Addendum (v1.1.0 — December 2026): Zero-Redis PostgreSQL Distributed Lock Fallback & Sovereign Cloud Run
+
+1. **Zero-Redis Resilience & Circuit Breaker (`distributed-lock.ts`)**:
+   - When Cloud Memorystore Redis is unreachable (e.g., serverless Cloud Run Jobs running outside VPC connector or transient Redis timeout), the platform's circuit breaker automatically trips for 60s and falls back seamlessly to **PostgreSQL advisory/table distributed locks (`distributed_locks`)** on Cloud SQL (`fintekpro-db`) without halting scheduled jobs.
+   - Expired lock leases are automatically purged weekly by `fintekpro-data-maintenance`.
+2. **Sovereign GCP Cloud Run Operations**:
+   - All production services (`fintekpro-app`, `fintekpro-enrichment`, `fintekpro-python`) and 11 Cloud Run Jobs operate strictly in `asia-south1`; legacy Railway/Replit deployment pathways are permanently removed.
 

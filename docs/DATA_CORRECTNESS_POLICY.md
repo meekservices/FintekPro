@@ -1,7 +1,7 @@
-# FintekPro Data Correctness & Pricing Integrity Policy (DCP v2.0)
+# FintekPro Data Correctness & Pricing Integrity Policy (DCP v2.1)
 
-**Standard Version**: DCP-2.0.0  
-**Effective Date**: November 2026  
+**Standard Version**: DCP-2.1.0  
+**Effective Date**: December 2026 (Original: November 2026)  
 **Applies To**: All Microservices, Scheduled Workers, Frontend Views, APIs, Data Providers, and AI Advisory Engines  
 **Regulatory Governance**: SEBI (Investment Advisers) Regulations, 2013 (Reg 15 & 19), SEBI (Research Analysts) Regulations, 2014, and FintekPro GCR v1.0 / FASP-AI v1.0  
 **Associated Standard Operating Procedure**: [SOP_SYNTHETIC_DATA_AND_CALCULATION_GOVERNANCE.md](file:///Users/sangrammohanty/Documents/GitHub/FintekPro/docs/SOP_SYNTHETIC_DATA_AND_CALCULATION_GOVERNANCE.md)
@@ -116,6 +116,15 @@ When fetching quotes or valuations, services must adhere to the strict Golden Pr
 1. **Pre-Commit Lint Checks**: Every new service or route touching financial pricing must pass static analysis (`npm run check` and `npm run lint:changed`).
 2. **Automated Anomaly Detection**: `pricing-anomaly-watcher` runs every 15 minutes during market hours (09:00 - 23:30 IST) to compare ingested prices against live market feeds. Any divergence $> 3.5\%$ fires an automated Slack/webhook ops alert.
 3. **Non-Compliance Remedy**: Any code discovered emitting synthetic numbers or unflagged stale data in production will be rejected and reverted immediately.
+
+---
+
+## Addendum (DCP v2.1.0 — December 2026): Live FX Fallback Chain & Alpaca IEX Quote Validation
+
+1. **4-Tier Live USD/INR FX Resolution (Zero Synthetic FX)**:
+   - Golden Pricing Engine resolves live USD/INR via **Upstox NSE CDS (`USDINR`) → Polygon FX → Finnhub OANDA CFD → Yahoo Finance (`INR=X`)**, stamping `engine_version` and `calculation_timestamp` on every conversion.
+2. **US Equity Quote Integrity (`data.alpaca.markets/v2`)**:
+   - Proprietary US paper evaluation fetches live IEX quotes via `alpacaMarketDataService.getLatestQuotes()` with max-3 exponential backoff retries and explicit bid/ask midpoint validation (`ask > 0 && bid > 0 ? (ask + bid)/2 : ask || bid`), falling back to verified DB prices only if an upstream exchange feed is unavailable.
 
 ---
 

@@ -1,8 +1,8 @@
 # FintekPro Policy & SOP: Commercial Website Operations, Multi-Regulator Fee Collection & Billing Governance
 
 **Document ID**: FINTEK-POL-SOP-COMM-FEES-2026-01  
-**Standard Version**: WFC-1.0.0  
-**Effective Date**: November 2026  
+**Standard Version**: WFC-1.1.0  
+**Effective Date**: December 2026 (Updated from November 2026)  
 **Governing Authority**: FintekPro Legal, Regulatory & Compliance Council  
 **Statutory Jurisdiction**: SEBI, RBI, CCPA / Ministry of Consumer Affairs, MeitY / DPDP Act 2023, Ministry of Finance (GST Council), CERT-In, IRDAI, PFRDA  
 **Enforcement Mandate**: **100% Perpetual Adherence — Strictly Zero Exception**
@@ -204,6 +204,19 @@ flowchart TD
 - **Level 1 (Warning / Code Lint)**: Attempt to commit checkout UI with pre-ticked checkboxes or hidden fees $\rightarrow$ Blocked by CI/CD pipeline and code review.
 - **Level 2 (Runtime Interception)**: Unregistered affiliate fee payout or fee cap breach attempt $\rightarrow$ Blocked by middleware, structured audit log emitted.
 - **Level 3 (Regulatory Breach Event)**: Failure to dispatch 24-hr pre-debit notice or unauthorized pooling account $\rightarrow$ Immediate escalation to Compliance Officer; remediation within 6 hours.
+
+---
+
+## Addendum (v1.1.0 — December 2026): FintekPro Academy Commercialization & EdTech Billing
+
+1. **Multi-Track Professional Licensing & Certification Storefront**:
+   - Covers standalone FintekPro Academy tracks: **NISM** (Series V-A, VIII, X-A, X-B, XV, XXI-A, etc.), **IRDAI** (POSP 2024 Regs, IC-38 Life/Health/General, Broker BQP), **CFP India**, **FRM Part 1**, and **CFA**.
+   - Educational fees are strictly separated from SEBI RIA advisory fees and brokerage/distribution commissions (zero cross-subsidization or bundling with investment advice).
+2. **Transparent UPI Pass Billing & Deterministic GST Engine**:
+   - All checkout flows display base course fee, promo discount (e.g., `EARLYBIRD25`), and 18% GST (`CGST + SGST` or `IGST` based on state of supply) itemized prior to UPI payment confirmation, with zero pre-ticked add-ons.
+3. **Partner Fee-Back & B2B Corporate/College Bulk Seats**:
+   - **100% Partner Fee-Back** credits apply exclusively as transparent educational fee offsets upon verified NISM/IRDAI certification completion and active partner onboarding, subject to GST credit-note / TDS compliance.
+   - **B2B Corporate & College Bulk Seat Portal** requires formal GSTIN capture, pro-forma invoice issuance, and seat-utilization audit logs.
 
 ---
 

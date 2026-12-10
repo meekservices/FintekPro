@@ -1,7 +1,7 @@
-# FintekPro Standard Operating Policy: Third-Party Partner & Broker API Governance (SOP-API v1.2)
+# FintekPro Standard Operating Policy: Third-Party Partner & Broker API Governance (SOP-API v1.3)
 
 **Document Code**: SOP-API-2026-01  
-**Effective Date**: November 2026 (Updated: Alpaca Broker Partner API Upgrade, Versioning Governance & RBI-LRS Account Configuration Policy)  
+**Effective Date**: December 2026 (v1.3: Alpaca Trading API Paper/Prop Credential Isolation & 4-Tier Live USD/INR FX Fallback Chain)  
 **Governing Authorities**: SEBI (Securities and Exchange Board of India), RBI (Reserve Bank of India), CERT-In (Indian Computer Emergency Response Team), US FINRA / SEC (via Alpaca clearing), and DPDP Act 2023  
 **Statutory Desks**: Upstox Gateway Desk, KFintech IRIS Hub, Alpaca International Broker Desk, Smallcase Gateway Desk, Angel One SmartAPI Gateway Desk (NCDEX Commodity Segment)  
 **Target Architecture**: Multi-Vendor Resilient API Engine (`server/services/instruments/multi-vendor-resolver.ts`)  
@@ -484,6 +484,16 @@ As of November 2026, **all third-party CRM connections (specifically Zoho CRM) a
 1. **System of Record (SoR)**: FintekPro Native CRM Engine (`lead_registry`, `agent_leads`, `prospect_clients`, `prospect_proposals`) is the exclusive, sovereign System of Record for all non-client lead pipelines, corporate director wealth scores, and KYC onboarding conversions.
 2. **Data Isolation & DPDP Sovereignty**: To prevent unneeded third-party exposure of customer PAN, liquid net worth, and investment intent, no prospect or client PII shall be synchronised to external CRM SaaS vendors.
 3. **Route & Interface Retirement**: `/agent/crm` navigation links have been eliminated from all agent layouts and redirected to the unified Lead Pipeline (`/agent/leads`). All active acquisition workflows operate natively within FintekPro.
+
+---
+
+## Addendum (v1.3 — December 2026): Alpaca Trading API Isolation & Live USD/INR FX Chain
+
+1. **Alpaca Trading API vs. Alpaca Broker API Chinese Wall**:
+   - **Client US Accounts (`fintekpro.com`)**: Continue to use **Alpaca Broker API** (`broker-api.*.alpaca.markets/v1`, OAuth/Basic auth via `ALPACA_API_KEY` / `ALPACA_SECRET_KEY`) under RBI LRS, FATCA/CRS, and W-8BEN gates.
+   - **Proprietary US Paper Desk (`admin.fintekpro.com`)**: Uses dedicated **Alpaca Trading API** credentials (`ALPACA_TRADING_API_KEY` / `ALPACA_TRADING_SECRET_KEY` in GCP Secret Manager) with header auth (`APCA-API-KEY-ID` / `APCA-API-SECRET-KEY`) against `https://paper-api.alpaca.markets/v2` and `https://data.alpaca.markets/v2` (`feed=iex`), managed via `server/services/alpaca/core/alpacaAuthManager.ts` and `alpacaMarketDataService.ts` with max-3 exponential backoff retries.
+2. **4-Tier Live USD/INR FX Fallback Chain (Golden Pricing Engine)**:
+   - Live USD/INR conversion follows deterministic tiering: **Upstox NSE CDS (`USDINR`) → Polygon FX → Finnhub OANDA CFD → Yahoo Finance (`INR=X`)**, ensuring zero synthetic FX fallback during market hours.
 
 *Document Approved by*: FintekPro Legal, Regulatory & Technology Council  
 *Distribution*: Engineering, Product, Compliance, Operations, and RIA Advisory Desks  

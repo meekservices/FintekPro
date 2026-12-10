@@ -1,7 +1,7 @@
-# FintekPro Regulatory Compliance Policy (RCP v1.0)
+# FintekPro Regulatory Compliance Policy (RCP v1.1)
 
-**Standard Version**: RCP-1.0.0  
-**Effective Date**: October 2026 (Updated November 2026)  
+**Standard Version**: RCP-1.1.0  
+**Effective Date**: December 2026 (Original: October 2026; Updated November & December 2026)  
 **Governing Authority**: FintekPro Legal, Regulatory & Compliance Council  
 **Statutory Jurisdiction**: SEBI (Securities and Exchange Board of India), RBI (Reserve Bank of India), CBDT / Income Tax Department, DPDP Act 2023, MeitY, FIU-IND (Financial Intelligence Unit / PMLA), IRDAI, PFRDA, AMFI, and CERT-In
 
@@ -207,6 +207,18 @@ flowchart LR
 - **Runtime Enforcement**: Express middleware (`suitability-gate.ts`, `audit-trail.ts`, `kyc-compliance-checker.ts`).
 - **Nightly Verification**: Scheduled jobs run every 24 hours to identify expired KYC/risk profiles and flag compliance anomalies.
 - **Critical Violation Alerts**: Severe non-compliance events (suitability bypass attempts, PII leakage, unauthorized margin trades) immediately dispatch alerts via `opsAlertService` to the Compliance Officer.
+
+---
+
+## Addendum (RCP v1.1.0 — December 2026): Updated Statutory SOP Registry & Production Controls
+
+1. **Separated Algorithmic Trading Governance (`v1.2.0`)**:
+   - **Proprietary Desk (`admin.fintekpro.com`)**: `FINTEK-POL-PRO-ALGO-2026-01` (`POL-PRO-ALGO-1.2.0`), enforced behind `requireAdmin` + CSCRF 4.3 TOTP MFA, ₹20L paper incubation desk (`prop-paper-v1.5.0`), and isolated Alpaca Trading API secrets.
+   - **Client Portal (`fintekpro.com`)**: `FINTEK-POL-CLI-ALGO-2026-01` (`POL-CLI-ALGO-1.2.0`), published publicly at `/algo-trading-policy`, enforcing Track A (1-click 15-min TTL) vs. Track B (PMS ≥ ₹50L), 9-gate RMS, and US LRS/FATCA/W-8BEN controls.
+2. **IRDAI & Multi-Track Academy Compliance**:
+   - FintekPro Academy expanded to NISM, IRDAI (POSP 2024, IC-38 Life/Health/General, Broker BQP), CFP India, FRM Part 1, and CFA under `YT-SOP v2.1.0` (zero GCP/Firebase MP4 hosting; YouTube unlisted/public LMS links) and `WFC-1.1.0` billing rules.
+3. **100% GCP Cloud Run Sovereign Operations**:
+   - All production workloads run exclusively on Google Cloud Platform (`asia-south1`: `fintekpro-app`, 11 scheduled Cloud Run Jobs, Cloud SQL, Secret Manager, Firebase Hosting); legacy Railway/Replit deployment pathways are permanently retired.
 
 ---
 

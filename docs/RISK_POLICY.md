@@ -1,7 +1,7 @@
-# FintekPro Risk Governance & Quantitative Risk Policy (RGP v1.0)
+# FintekPro Risk Governance & Quantitative Risk Policy (RGP v1.1)
 
-**Standard Version**: RGP-1.0.0  
-**Effective Date**: October 2026  
+**Standard Version**: RGP-1.1.0  
+**Effective Date**: December 2026 (Original: October 2026)  
 **Governing Authority**: FintekPro Investment & Risk Committee (IRC)  
 **Regulatory Framework**: SEBI (Investment Advisers) Regulations 2013 (Reg 17 — Suitability), SEBI (Research Analysts) Regulations 2014, RBI Model Risk Management (MRM), DPDP Act 2023, and FASP-AI v3.2 Quantitative Risk Architecture
 
@@ -138,6 +138,18 @@ When translating portfolio weights into live Demat orders via Upstox:
 - **7-Year WORM Audit Trail**: Every suitability assessment, risk tier override attempt, and portfolio rebalance gate is immutably committed to Cloud SQL PostgreSQL and retained for 7 years per SEBI and RBI audit mandates.
 - **Audit Cadence**: The FintekPro Compliance Council reviews risk exceptions and portfolio divergence weekly.
 - **Reporting**: Any critical breach is dispatched immediately via the `opsAlertService` to administrative webhooks and audit logs.
+
+---
+
+## Addendum (RGP v1.1.0 — December 2026): Prop Paper Desk Limits, CDS/IRD Caps & SLA Dead-Man's Switch
+
+1. **Proprietary Paper Incubation Desk Risk Ceilings (`FINTEK-POL-PRO-ALGO-2026-01 v1.2.0`)**:
+   - Enforces max **25% single-leg capital cap**, **-2.5% intraday MTM hard freeze**, **-4.0% mandatory intraday square-off**, cross-engine STPM anti-wash protection, and hard-locked 8-gate graduation before real-money promotion.
+2. **Currency (CDS) & Interest Rate Derivative (IRD) Risk Controls**:
+   - CDS (`FINTEK-POL-SOP-CDS-2026-01`): USD 10M (`USDINR`) / USD 5M (cross-INR) OI ceilings + mandatory RBI/FEMA FX exposure declarations.
+   - IRD (`FINTEK-POL-SOP-IRD-2026-01`): ₹200 Crore / 3% OI ceilings + DV01 duration hedging governance.
+3. **Operational SLA Watchdog (`CLOUD_RUN_JOB_SLAS`)**:
+   - Dead-man's-switch monitoring across all 10 scheduled Cloud Run Jobs (including `fintekpro-prop-algo-paper`, `fintekpro-rebalance`, `fintekpro-premarket-watchdog`, and `fintekpro-compliance`).
 
 ---
 
