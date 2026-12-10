@@ -13,7 +13,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { requireAuth } from "../middleware/roleMiddleware";
 import {
-	isSuperadminRole,
+	canManageAcademyGrants,
 	nismMonetizationService,
 } from "../services/nism-monetization-service";
 import {
@@ -50,9 +50,22 @@ function isPartnerUser(user: AuthenticatedUser | undefined): boolean {
 			? [user.role]
 			: [];
 	return roles.some((r) =>
-		["partner", "agent", "advisor", "sub_broker", "admin", "superadmin"].includes(
-			r.toLowerCase(),
-		),
+		[
+			"partner",
+			"agent",
+			"advisor",
+			"sub_broker",
+			"master_agent",
+			"ca",
+			"cs",
+			"advocate",
+			"chartered_accountant",
+			"ca_partner",
+			"compliance_officer",
+			"admin",
+			"superadmin",
+			"super_admin",
+		].includes(r.toLowerCase()),
 	);
 }
 
@@ -109,6 +122,14 @@ const asyncHandler =
 			}
 			if (msg.startsWith("ORG_NOT_FOUND:")) {
 				sendErr(res, 404, "ORG_NOT_FOUND", msg.replace("ORG_NOT_FOUND: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("USER_NOT_FOUND:")) {
+				sendErr(res, 404, "USER_NOT_FOUND", msg.replace("USER_NOT_FOUND: ", ""), false);
+				return;
+			}
+			if (msg.startsWith("GRANT_NOT_FOUND:")) {
+				sendErr(res, 404, "GRANT_NOT_FOUND", msg.replace("GRANT_NOT_FOUND: ", ""), false);
 				return;
 			}
 			if (
@@ -189,9 +210,13 @@ router.get(
 			return;
 		}
 		const active = await nismMonetizationService.getActiveEntitlements(userId);
-		const superadminComplimentary = isSuperadminRole(user);
+		const policy = await nismMonetizationService.resolveUserComplimentaryPolicy(
+			userId,
+			{ user },
+		);
+		const superadminComplimentary = policy.tier === "superadmin";
 		const hasAllAccess =
-			superadminComplimentary || active.some((e) => e.courseId === "*");
+			policy.grantsAllAccess || active.some((e) => e.courseId === "*");
 		const formattedEntitlements = active.map((e) => ({
 			courseId: e.courseId,
 			planCode: e.planCode,
@@ -201,21 +226,30 @@ router.get(
 			expiresAt: e.expiresAt.toISOString(),
 			feebackEligible: e.feebackEligible,
 		}));
-		if (superadminComplimentary) {
-			formattedEntitlements.unshift({
-				courseId: "*",
-				planCode: "superadmin_complimentary",
-				orderRef: "SUPERADMIN-FREE",
-				grantSource: "superadmin_complimentary",
-				startsAt: new Date(0).toISOString(),
-				expiresAt: "2099-12-31T23:59:59.000Z",
-				feebackEligible: false,
-			});
+		if (policy.eligible && policy.planCode) {
+			for (const pat of policy.coursePatterns) {
+				formattedEntitlements.unshift({
+					courseId: pat,
+					planCode: policy.planCode,
+					orderRef: `COMPLIMENTARY-${(policy.tier || "TIER").toUpperCase()}`,
+					grantSource: policy.planCode,
+					startsAt: new Date(0).toISOString(),
+					expiresAt: "2099-12-31T23:59:59.000Z",
+					feebackEligible: false,
+				});
+			}
 		}
+		const hasAdminGrant = active.some(
+			(e) => e.grantSource === "admin_complimentary",
+		);
 		sendOk(res, {
 			userId,
 			hasAllAccess,
 			superadminComplimentary,
+			complimentaryTier: policy.tier ?? (hasAdminGrant ? "admin_grant" : null),
+			complimentaryLabel:
+				policy.label ?? (hasAdminGrant ? "VIP Complimentary Access" : null),
+			canManageGrants: canManageAcademyGrants(user),
 			partnerLoyaltyEligible: isPartnerUser(user),
 			partnerCouponHint: isPartnerUser(user) ? "PARTNER50" : "LAUNCH20",
 			entitlements: formattedEntitlements,
@@ -239,7 +273,7 @@ router.get(
 		const status = await nismMonetizationService.checkCourseAccess(
 			user.id,
 			req.params.courseId,
-			{ isSuperadmin: isSuperadminRole(user) },
+			{ user },
 		);
 		sendOk(res, status);
 	}),
@@ -405,7 +439,7 @@ router.get(
 			mode: rawMode as NismMockMode,
 			chapter: Number.isFinite(chapter) ? chapter : undefined,
 			questionCount: Number.isFinite(questionCount) ? questionCount : undefined,
-			isSuperadmin: isSuperadminRole(user),
+			user,
 		});
 		sendOk(res, paper);
 	}),
@@ -457,7 +491,7 @@ router.get(
 		const access = await nismMonetizationService.checkCourseAccess(
 			user.id,
 			req.params.courseId,
-			{ isSuperadmin: isSuperadminRole(user) },
+			{ user },
 		);
 		if (!access.hasProAccess) {
 			sendErr(
@@ -525,7 +559,7 @@ router.get(
 		const access = await nismMonetizationService.checkCourseAccess(
 			user.id,
 			req.params.courseId,
-			{ isSuperadmin: isSuperadminRole(user) },
+			{ user },
 		);
 		if (!access.hasProAccess) {
 			sendErr(
@@ -724,6 +758,97 @@ router.get(
 			user.id,
 		);
 		sendOk(res, dashboard);
+	}),
+);
+
+const adminGrantSchema = z.object({
+	recipientEmail: z.string().email().max(255),
+	courseScope: z.string().min(1).max(64).default("*"),
+	validityDays: z.number().int().min(7).max(3650).default(90),
+	reason: z.string().max(160).optional(),
+});
+
+/**
+ * GET /api/academy/nism/admin/grants
+ * Paginated list of Superadmin/Admin complimentary Academy grants.
+ */
+router.get(
+	"/admin/grants",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id || !canManageAcademyGrants(user)) {
+			sendErr(res, 403, "FORBIDDEN", "Superadmin or Admin access required.", false);
+			return;
+		}
+		const page = Number(req.query.page ?? 1);
+		const limit = Number(req.query.limit ?? 20);
+		const data = await nismMonetizationService.listComplimentaryGrants({
+			page,
+			limit,
+		});
+		sendOk(res, data);
+	}),
+);
+
+/**
+ * POST /api/academy/nism/admin/grants
+ * Grant complimentary Academy Pro access to a registered user by email (Superadmin / Admin only).
+ */
+router.post(
+	"/admin/grants",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id || !canManageAcademyGrants(user)) {
+			sendErr(res, 403, "FORBIDDEN", "Superadmin or Admin access required.", false);
+			return;
+		}
+		const parsed = adminGrantSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(
+				res,
+				400,
+				"VALIDATION_ERROR",
+				parsed.error.issues[0]?.message || "Invalid grant payload",
+				false,
+			);
+			return;
+		}
+		const grant = await nismMonetizationService.grantComplimentaryAccessByEmail({
+			grantedByUserId: user.id,
+			recipientEmail: parsed.data.recipientEmail,
+			courseScope: parsed.data.courseScope,
+			validityDays: parsed.data.validityDays,
+			reason: parsed.data.reason,
+		});
+		sendOk(res, grant, 201);
+	}),
+);
+
+/**
+ * DELETE /api/academy/nism/admin/grants/:entitlementId
+ * Immediately revoke a complimentary Academy grant (Superadmin / Admin only).
+ */
+router.delete(
+	"/admin/grants/:entitlementId",
+	requireAuth,
+	asyncHandler(async (req, res) => {
+		const user = getAuthUser(req);
+		if (!user?.id || !canManageAcademyGrants(user)) {
+			sendErr(res, 403, "FORBIDDEN", "Superadmin or Admin access required.", false);
+			return;
+		}
+		const entitlementId = Number(req.params.entitlementId);
+		if (!Number.isInteger(entitlementId) || entitlementId <= 0) {
+			sendErr(res, 400, "INVALID_GRANT_ID", "Valid numeric entitlementId required.", false);
+			return;
+		}
+		const result = await nismMonetizationService.revokeComplimentaryGrant({
+			entitlementId,
+			revokedByUserId: user.id,
+		});
+		sendOk(res, result);
 	}),
 );
 

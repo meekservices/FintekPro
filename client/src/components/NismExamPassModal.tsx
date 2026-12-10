@@ -26,6 +26,8 @@ import {
 	Lock,
 	FileText,
 	Printer,
+	UserPlus,
+	Trash2,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -66,9 +68,25 @@ interface UserEntitlement {
 interface EntitlementsResponse {
 	hasAllAccess: boolean;
 	superadminComplimentary?: boolean;
+	complimentaryTier?: string | null;
+	complimentaryLabel?: string | null;
+	canManageGrants?: boolean;
 	partnerLoyaltyEligible: boolean;
 	partnerCouponHint: string;
 	entitlements: UserEntitlement[];
+}
+
+interface AdminGrantRow {
+	id: number;
+	userId: string;
+	recipientEmail: string | null;
+	recipientName: string;
+	courseId: string;
+	planCode: string;
+	orderRef: string | null;
+	startsAt: string;
+	expiresAt: string;
+	isActive: boolean;
 }
 
 interface ChapterHeatmapEntry {
@@ -128,7 +146,7 @@ export function NismExamPassModal({
 }: NismExamPassModalProps) {
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
-	const [activeTab, setActiveTab] = useState<"plans" | "analytics" | "cheatsheet">(defaultTab);
+	const [activeTab, setActiveTab] = useState<"plans" | "analytics" | "cheatsheet" | "grants">(defaultTab);
 	const [selectedPlanCode, setSelectedPlanCode] = useState<string>(defaultPlanCode);
 	const [couponInput, setCouponInput] = useState<string>("");
 	const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
@@ -139,6 +157,11 @@ export function NismExamPassModal({
 	const [isVerifyingOrder, setIsVerifyingOrder] = useState(false);
 	const [seatCodeInput, setSeatCodeInput] = useState<string>("");
 	const [isRedeemingSeat, setIsRedeemingSeat] = useState(false);
+	const [grantEmail, setGrantEmail] = useState<string>("");
+	const [grantScope, setGrantScope] = useState<string>("*");
+	const [grantDays, setGrantDays] = useState<string>("90");
+	const [grantReason, setGrantReason] = useState<string>("");
+	const [isGranting, setIsGranting] = useState(false);
 
 	useEffect(() => {
 		setActiveTab(defaultTab);
@@ -173,10 +196,79 @@ export function NismExamPassModal({
 	const hasCoursePro = useMemo(() => {
 		if (!entitlementsData) return false;
 		if (entitlementsData.hasAllAccess) return true;
-		return entitlementsData.entitlements.some(
-			(e) => e.courseId === "*" || e.courseId.toLowerCase() === courseId.toLowerCase(),
-		);
+		const norm = courseId.toLowerCase();
+		return entitlementsData.entitlements.some((e) => {
+			const pat = e.courseId.toLowerCase();
+			if (pat === "*") return true;
+			if (pat.endsWith("*")) return norm.startsWith(pat.slice(0, -1));
+			return pat === norm;
+		});
 	}, [entitlementsData, courseId]);
+
+	const { data: grantsPayload, refetch: refetchGrants } = useQuery<{
+		success: boolean;
+		data?: { items: AdminGrantRow[]; total: number };
+	}>({
+		queryKey: ["/api/academy/nism/admin/grants"],
+		enabled: isOpen && Boolean(entitlementsData?.canManageGrants) && activeTab === "grants",
+	});
+
+	const handleCreateGrant = async () => {
+		const email = grantEmail.trim().toLowerCase();
+		if (!email) return;
+		setIsGranting(true);
+		try {
+			const res = await apiRequest("POST", "/api/academy/nism/admin/grants", {
+				recipientEmail: email,
+				courseScope: grantScope,
+				validityDays: Number(grantDays) || 90,
+				reason: grantReason.trim() || undefined,
+			});
+			const json = await res.json();
+			if (!json.success) {
+				throw new Error(json.message || "Could not grant complimentary access.");
+			}
+			toast({
+				title: "Complimentary Access Granted",
+				description: `${email} unlocked for '${json.data.courseScope}' until ${new Date(json.data.expiresAt).toLocaleDateString("en-IN")}.`,
+			});
+			setGrantEmail("");
+			setGrantReason("");
+			refetchGrants();
+		} catch (err) {
+			toast({
+				title: "Grant Failed",
+				description: err instanceof Error ? err.message : "Unable to grant access.",
+				variant: "destructive",
+			});
+		} finally {
+			setIsGranting(false);
+		}
+	};
+
+	const handleRevokeGrant = async (entitlementId: number) => {
+		try {
+			const res = await apiRequest(
+				"DELETE",
+				`/api/academy/nism/admin/grants/${entitlementId}`,
+			);
+			const json = await res.json();
+			if (!json.success) {
+				throw new Error(json.message || "Could not revoke grant.");
+			}
+			toast({
+				title: "Grant Revoked",
+				description: "Complimentary access expired immediately.",
+			});
+			refetchGrants();
+		} catch (err) {
+			toast({
+				title: "Revoke Failed",
+				description: err instanceof Error ? err.message : "Unable to revoke grant.",
+				variant: "destructive",
+			});
+		}
+	};
 
 	const { data: heatmapPayload, isLoading: isHeatmapLoading } = useQuery<{
 		success: boolean;
@@ -411,8 +503,8 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 						{hasCoursePro && (
 							<Badge className="bg-emerald-600 text-white text-[10px] gap-1">
 								<Crown className="h-3 w-3" />
-								{entitlementsData?.superadminComplimentary
-									? "SUPERADMIN FREE ALL-ACCESS"
+								{entitlementsData?.complimentaryLabel
+									? entitlementsData.complimentaryLabel.toUpperCase()
 									: "PRO ACTIVE"}
 							</Badge>
 						)}
@@ -421,18 +513,26 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 						{courseTitle || "NISM Pro Exam Pass & Performance Analytics"}
 					</DialogTitle>
 					<DialogDescription className="text-xs">
-						{entitlementsData?.superadminComplimentary
-							? "Complimentary Superadmin All-Access is active — every NISM, IRDAI, CFP®, FRM® & CFA® Pro mock suite, Chapter Weakness Heatmap, and Watermarked Formula Cheat Sheet is unlocked free of charge."
+						{entitlementsData?.complimentaryLabel && hasCoursePro
+							? `${entitlementsData.complimentaryLabel} is active — Pro mock suites, Chapter Weakness Heatmaps, and Watermarked Formula Cheat Sheets are unlocked free of charge.`
 							: "All YouTube chapter videos & 1 Demo Mock remain free forever. Upgrade to Pro for unlimited Timed CBT Mocks (authentic negative marking), Practice Mode, Wrong-Only Re-attempt, and Chapter Weakness Heatmaps."}
 					</DialogDescription>
 				</DialogHeader>
 
 				<Tabs
 					value={activeTab}
-					onValueChange={(v) => setActiveTab(v as "plans" | "analytics" | "cheatsheet")}
+					onValueChange={(v) =>
+						setActiveTab(v as "plans" | "analytics" | "cheatsheet" | "grants")
+					}
 					className="space-y-4"
 				>
-					<TabsList className="grid grid-cols-3 w-full">
+					<TabsList
+						className={
+							entitlementsData?.canManageGrants
+								? "grid grid-cols-4 w-full"
+								: "grid grid-cols-3 w-full"
+						}
+					>
 						<TabsTrigger value="plans" className="text-xs font-semibold gap-1.5">
 							<Crown className="h-3.5 w-3.5 text-amber-500" />
 							Exam Passes
@@ -445,6 +545,12 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 							<FileText className="h-3.5 w-3.5 text-indigo-500" />
 							Formula Cheat Sheet
 						</TabsTrigger>
+						{entitlementsData?.canManageGrants && (
+							<TabsTrigger value="grants" className="text-xs font-semibold gap-1.5">
+								<UserPlus className="h-3.5 w-3.5 text-sky-500" />
+								Grant Free Access
+							</TabsTrigger>
+						)}
 					</TabsList>
 
 					<TabsContent value="plans" className="space-y-4">
@@ -855,6 +961,141 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 							</div>
 						)}
 					</TabsContent>
+
+					{entitlementsData?.canManageGrants && (
+						<TabsContent value="grants" className="space-y-4">
+							<div className="p-4 rounded-xl border border-sky-500/30 bg-sky-500/5 space-y-3">
+								<div>
+									<h4 className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+										<UserPlus className="h-4 w-4 text-sky-500" />
+										Grant Complimentary Academy Access by Email
+									</h4>
+									<p className="text-xs text-muted-foreground">
+										Gift auditable, time-bounded free Pro access to faculty, mentors, scholarship learners, or VIP prospects (recipient must have a registered FintekPro email).
+									</p>
+								</div>
+
+								<div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+									<div className="space-y-1">
+										<label htmlFor="admin-grant-email" className="text-[11px] font-medium text-muted-foreground">
+											Recipient Email *
+										</label>
+										<Input
+											id="admin-grant-email"
+											type="email"
+											value={grantEmail}
+											onChange={(e) => setGrantEmail(e.target.value)}
+											placeholder="faculty@college.edu"
+											className="h-8 text-xs"
+										/>
+									</div>
+									<div className="space-y-1">
+										<label htmlFor="admin-grant-scope" className="text-[11px] font-medium text-muted-foreground">
+											Access Scope
+										</label>
+										<select
+											id="admin-grant-scope"
+											value={grantScope}
+											onChange={(e) => setGrantScope(e.target.value)}
+											className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+										>
+											<option value="*">All Academy Tracks (NISM + IRDAI + CFP® + FRM® + CFA®)</option>
+											<option value="nism-*">All 15+ NISM Courses</option>
+											<option value="irdai-*">All 5 IRDAI Courses (POSP + IC-38 + BQP)</option>
+											<option value="cfp-india">CFP® India Only</option>
+											<option value="frm-part1">FRM® Part 1 Only</option>
+										</select>
+									</div>
+									<div className="space-y-1">
+										<label htmlFor="admin-grant-days" className="text-[11px] font-medium text-muted-foreground">
+											Validity (Days)
+										</label>
+										<Input
+											id="admin-grant-days"
+											type="number"
+											min={7}
+											max={3650}
+											value={grantDays}
+											onChange={(e) => setGrantDays(e.target.value)}
+											className="h-8 text-xs font-mono"
+										/>
+									</div>
+									<div className="space-y-1">
+										<label htmlFor="admin-grant-reason" className="text-[11px] font-medium text-muted-foreground">
+											Reason / Note (Audit Log)
+										</label>
+										<Input
+											id="admin-grant-reason"
+											value={grantReason}
+											onChange={(e) => setGrantReason(e.target.value)}
+											placeholder="College faculty / Scholarship / VIP"
+											className="h-8 text-xs"
+										/>
+									</div>
+								</div>
+
+								<Button
+									type="button"
+									size="sm"
+									disabled={isGranting || !grantEmail.trim()}
+									onClick={handleCreateGrant}
+									className="bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs gap-1.5"
+								>
+									<UserPlus className="h-3.5 w-3.5" />
+									{isGranting ? "Granting..." : "Grant Free Access"}
+								</Button>
+							</div>
+
+							<div className="space-y-2">
+								<h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+									Issued Complimentary Grants ({grantsPayload?.data?.total ?? 0})
+								</h4>
+								{(grantsPayload?.data?.items ?? []).length === 0 ? (
+									<div className="p-4 rounded-lg border border-border/60 text-xs text-muted-foreground text-center">
+										No manual complimentary email grants issued yet.
+									</div>
+								) : (
+									<div className="space-y-2">
+										{(grantsPayload?.data?.items ?? []).map((g) => (
+											<div
+												key={g.id}
+												className="p-3 rounded-lg border border-border bg-card flex items-center justify-between gap-2 flex-wrap text-xs"
+											>
+												<div className="space-y-0.5">
+													<div className="font-bold text-foreground">
+														{g.recipientName}{" "}
+														<span className="font-mono text-muted-foreground font-normal">
+															({g.recipientEmail || g.userId})
+														</span>
+													</div>
+													<div className="text-[11px] text-muted-foreground font-mono">
+														Scope: {g.courseId} • Expires: {new Date(g.expiresAt).toLocaleDateString("en-IN")}
+													</div>
+												</div>
+												<div className="flex items-center gap-2">
+													<Badge variant={g.isActive ? "default" : "secondary"} className="text-[10px]">
+														{g.isActive ? "ACTIVE" : "EXPIRED"}
+													</Badge>
+													{g.isActive && (
+														<Button
+															type="button"
+															size="sm"
+															variant="outline"
+															className="h-7 text-[11px] text-destructive border-destructive/40 gap-1"
+															onClick={() => handleRevokeGrant(g.id)}
+														>
+															<Trash2 className="h-3 w-3" />
+															Revoke
+														</Button>
+													)}
+												</div>
+											</div>
+										))}
+									</div>
+								)}
+							</div>
+						</TabsContent>
+					)}
 				</Tabs>
 			</DialogContent>
 		</Dialog>

@@ -55,7 +55,7 @@ export default function PublicNismCoursePage() {
 	const { user } = useAuth();
 	const activeSlug = params?.slug || "series-vd-sif";
 
-	const isSuperadmin = (() => {
+	const hasFreeComplimentaryRole = (() => {
 		if (!user) return false;
 		const roleList: string[] = [];
 		const u = user as { role?: string; roles?: string[] };
@@ -65,7 +65,9 @@ export default function PublicNismCoursePage() {
 				if (typeof r === "string") roleList.push(r.toLowerCase());
 			}
 		}
-		return roleList.includes("superadmin") || roleList.includes("super_admin");
+		return roleList.some((r) =>
+			["superadmin", "super_admin", "admin", "compliance_officer", "master_agent"].includes(r),
+		);
 	})();
 
 	const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
@@ -86,6 +88,23 @@ export default function PublicNismCoursePage() {
 
 	const course = courseRes?.data;
 	const catalog = catalogRes?.data?.items ?? [];
+
+	const { data: courseAccessRes } = useQuery<{
+		success: boolean;
+		data?: {
+			hasProAccess: boolean;
+			complimentaryTier?: string | null;
+			complimentaryLabel?: string | null;
+		};
+	}>({
+		queryKey: [`/api/academy/nism/courses/${course?.courseId || "nism-vd"}/access`],
+		enabled: Boolean(user && course?.courseId),
+	});
+
+	const isComplimentaryFree =
+		hasFreeComplimentaryRole || Boolean(courseAccessRes?.data?.complimentaryTier);
+	const complimentaryLabel =
+		courseAccessRes?.data?.complimentaryLabel || "Complimentary Free All-Access";
 
 	// Reset sample answers when switching series
 	useEffect(() => {
@@ -379,7 +398,7 @@ export default function PublicNismCoursePage() {
 								</div>
 
 								<div className="flex items-baseline gap-2">
-									{isSuperadmin ? (
+									{isComplimentaryFree ? (
 										<>
 											<span className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
 												₹0
@@ -388,7 +407,7 @@ export default function PublicNismCoursePage() {
 												₹{course.proPriceInr}
 											</span>
 											<Badge className="bg-emerald-600 text-white text-[10px] font-mono">
-												SUPERADMIN FREE
+												COMPLIMENTARY FREE
 											</Badge>
 										</>
 									) : (
@@ -405,9 +424,9 @@ export default function PublicNismCoursePage() {
 								</div>
 
 								<div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200">
-									{isSuperadmin ? (
+									{isComplimentaryFree ? (
 										<span>
-											<strong>Superadmin Free All-Access Active:</strong> All Pro mocks, Heatmaps &amp; Watermarked Formula Cheat Sheets are complimentary.
+											<strong>{complimentaryLabel}:</strong> All Pro mocks, Heatmaps &amp; Watermarked Formula Cheat Sheets are unlocked free for your account.
 										</span>
 									) : (
 										<>
@@ -438,13 +457,13 @@ export default function PublicNismCoursePage() {
 								<div className="space-y-2 pt-2">
 									<Button
 										className={
-											isSuperadmin
+											isComplimentaryFree
 												? "w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm gap-1.5"
 												: "w-full h-10 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs sm:text-sm gap-1.5"
 										}
 										onClick={() =>
 											setLocation(
-												isSuperadmin
+												isComplimentaryFree
 													? "/agent/knowledge-hub/certifications"
 													: "/auth?redirect=/agent/knowledge-hub/certifications",
 											)
@@ -452,7 +471,7 @@ export default function PublicNismCoursePage() {
 									>
 										<Crown className="h-4 w-4" />
 										<span>
-											{isSuperadmin ? "Open Free Pro Academy Suite" : "Unlock Pro Pass via UPI"}
+											{isComplimentaryFree ? "Open Free Pro Academy Suite" : "Unlock Pro Pass via UPI"}
 										</span>
 										<ArrowRight className="h-4 w-4" />
 									</Button>

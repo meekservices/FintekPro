@@ -12,10 +12,12 @@
 import crypto from "crypto";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import {
+	agentPerformanceMetrics,
 	nismCoupons,
 	nismPassOrders,
 	nismPassPlans,
 	nismUserEntitlements,
+	users,
 	type NismCouponRow,
 	type NismPassOrderRow,
 	type NismPassPlanRow,
@@ -66,6 +68,14 @@ export interface CourseAccessStatus {
 	tier: "free" | "pro";
 	hasProAccess: boolean;
 	isSuperadminComplimentary?: boolean;
+	complimentaryTier?:
+		| "superadmin"
+		| "internal_staff"
+		| "ca_partner"
+		| "top_partner_aum"
+		| "admin_grant"
+		| null;
+	complimentaryLabel?: string | null;
 	planCode: string | null;
 	expiresAt: string | null;
 	feebackEligible: boolean;
@@ -82,19 +92,44 @@ export interface CourseAccessStatus {
 	};
 }
 
-/**
- * Determine whether an authenticated user holds superadmin privileges.
- *
- * Purpose: Grant complimentary, unrestricted Pro access across FintekPro Academy to superadmin users.
- * Inputs: Optional user object with `role` string and/or `roles` string array.
- * Outputs: Boolean true iff user has `superadmin` or `super_admin` role.
- * Edge cases: Case-insensitive; handles missing or malformed role fields safely.
- */
-export function isSuperadminRole(user?: {
+export interface RoleContextUser {
+	id?: string;
 	role?: string | null;
 	roles?: string[] | null;
-}): boolean {
-	if (!user) return false;
+	verifiedAumInr?: number;
+}
+
+export const TOP_PARTNER_AUM_THRESHOLD_INR = 2_500_000; // ₹25 Lakh AUM
+
+export const INTERNAL_COMPLIMENTARY_ROLES = [
+	"superadmin",
+	"super_admin",
+	"admin",
+	"compliance_officer",
+	"master_agent",
+] as const;
+
+export const CA_COMPLIMENTARY_ROLES = [
+	"ca",
+	"cs",
+	"advocate",
+	"chartered_accountant",
+	"ca_partner",
+] as const;
+
+export const CA_COMPLIMENTARY_COURSES = [
+	"nism-xa",
+	"nism-xb",
+	"nism-xxia",
+	"nism-xxib",
+	"nism-xixa",
+	"nism-xixb",
+	"nism-xixc",
+	"nism-vd",
+] as const;
+
+function collectLowerRoles(user?: RoleContextUser): string[] {
+	if (!user) return [];
 	const collected: string[] = [];
 	if (typeof user.role === "string" && user.role.trim()) {
 		collected.push(user.role.trim().toLowerCase());
@@ -106,7 +141,142 @@ export function isSuperadminRole(user?: {
 			}
 		}
 	}
-	return collected.includes("superadmin") || collected.includes("super_admin");
+	return collected;
+}
+
+/**
+ * Determine whether an authenticated user holds superadmin privileges.
+ *
+ * Purpose: Grant complimentary, unrestricted Pro access across FintekPro Academy to superadmin users.
+ * Inputs: Optional user object with `role` string and/or `roles` string array.
+ * Outputs: Boolean true iff user has `superadmin` or `super_admin` role.
+ * Edge cases: Case-insensitive; handles missing or malformed role fields safely.
+ */
+export function isSuperadminRole(user?: RoleContextUser): boolean {
+	const roles = collectLowerRoles(user);
+	return roles.includes("superadmin") || roles.includes("super_admin");
+}
+
+/**
+ * Determine whether a user can manage Academy complimentary grants (superadmin or admin).
+ *
+ * Purpose: RBAC guard for Superadmin/Admin complimentary email grant & revoke endpoints.
+ * Inputs: Optional RoleContextUser.
+ * Outputs: Boolean true for superadmin, super_admin, or admin.
+ * Edge cases: Fails closed (false) on undefined or empty role inputs.
+ */
+export function canManageAcademyGrants(user?: RoleContextUser): boolean {
+	const roles = collectLowerRoles(user);
+	return (
+		roles.includes("superadmin") ||
+		roles.includes("super_admin") ||
+		roles.includes("admin")
+	);
+}
+
+export interface ResolvedComplimentaryPolicy {
+	eligible: boolean;
+	tier: "superadmin" | "internal_staff" | "ca_partner" | "top_partner_aum" | null;
+	label: string | null;
+	planCode: string | null;
+	grantsAllAccess: boolean;
+	/** Wildcard "*", prefix patterns like "nism-*", or explicit course IDs */
+	coursePatterns: string[];
+}
+
+/**
+ * Deterministically resolve role-based & AUM-based complimentary Academy access.
+ *
+ * Purpose: Centralize all complimentary tiers (Superadmin, Internal Staff, CA/CS/Advocate, Top Partner ₹25L+ AUM).
+ * Inputs: user role context and optional verified partner AUM in INR.
+ * Outputs: ResolvedComplimentaryPolicy specifying tier, label, and unlocked course patterns.
+ * Edge cases: Evaluates strictly highest privilege first; returns eligible=false for standard retail users.
+ */
+export function resolveComplimentaryAccessPolicy(
+	user?: RoleContextUser,
+	verifiedAumInr?: number,
+): ResolvedComplimentaryPolicy {
+	const roles = collectLowerRoles(user);
+	if (roles.includes("superadmin") || roles.includes("super_admin")) {
+		return {
+			eligible: true,
+			tier: "superadmin",
+			label: "Superadmin Free All-Access",
+			planCode: "superadmin_complimentary",
+			grantsAllAccess: true,
+			coursePatterns: ["*"],
+		};
+	}
+
+	if (
+		roles.some((r) =>
+			(INTERNAL_COMPLIMENTARY_ROLES as readonly string[]).includes(r),
+		)
+	) {
+		return {
+			eligible: true,
+			tier: "internal_staff",
+			label: "Internal Staff Free All-Access",
+			planCode: "internal_staff_complimentary",
+			grantsAllAccess: true,
+			coursePatterns: ["*"],
+		};
+	}
+
+	if (
+		roles.some((r) => (CA_COMPLIMENTARY_ROLES as readonly string[]).includes(r))
+	) {
+		return {
+			eligible: true,
+			tier: "ca_partner",
+			label: "CA / Legal Partner Free Wealth & Advisory Access",
+			planCode: "ca_partner_complimentary",
+			grantsAllAccess: false,
+			coursePatterns: [...CA_COMPLIMENTARY_COURSES],
+		};
+	}
+
+	const aum = verifiedAumInr ?? user?.verifiedAumInr ?? 0;
+	const isPartnerRole = roles.some((r) =>
+		["partner", "agent", "advisor", "sub_broker", "ria"].includes(r),
+	);
+	if (isPartnerRole && aum >= TOP_PARTNER_AUM_THRESHOLD_INR) {
+		return {
+			eligible: true,
+			tier: "top_partner_aum",
+			label: "Top Partner (₹25L+ AUM) Free NISM & IRDAI Access",
+			planCode: "top_partner_aum_complimentary",
+			grantsAllAccess: false,
+			coursePatterns: ["nism-*", "irdai-*"],
+		};
+	}
+
+	return {
+		eligible: false,
+		tier: null,
+		label: null,
+		planCode: null,
+		grantsAllAccess: false,
+		coursePatterns: [],
+	};
+}
+
+export function matchesCoursePattern(
+	courseId: string,
+	patterns: string[],
+): boolean {
+	const norm = courseId.trim().toLowerCase();
+	for (const p of patterns) {
+		const pat = p.trim().toLowerCase();
+		if (pat === "*") return true;
+		if (pat.endsWith("*")) {
+			const prefix = pat.slice(0, -1);
+			if (norm.startsWith(prefix)) return true;
+		} else if (pat === norm) {
+			return true;
+		}
+	}
+	return false;
 }
 
 export interface CheckoutOrderRequest {
@@ -853,26 +1023,92 @@ class NismMonetizationService {
 	}
 
 	/**
+	 * Fetch verified latest managed AUM (INR) for a partner/agent from agent_performance_metrics.
+	 *
+	 * Purpose: Support automatic Top-Producing Partner (≥₹25L AUM) complimentary NISM & IRDAI access.
+	 * Inputs: userId string.
+	 * Outputs: Numeric INR AUM (0 if unavailable or no partner metrics found).
+	 * Edge cases: Gracefully returns 0 on DB error without blocking auth/access flows.
+	 */
+	async getPartnerVerifiedAumInr(userId: string): Promise<number> {
+		try {
+			const [row] = await db
+				.select({ totalAumManaged: agentPerformanceMetrics.totalAumManaged })
+				.from(agentPerformanceMetrics)
+				.where(eq(agentPerformanceMetrics.agentId, userId))
+				.orderBy(desc(agentPerformanceMetrics.periodEnd))
+				.limit(1);
+			const parsed = Number(row?.totalAumManaged ?? 0);
+			return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+		} catch {
+			return 0;
+		}
+	}
+
+	/**
+	 * Resolve full complimentary policy for a user including live DB partner AUM check when applicable.
+	 *
+	 * Purpose: Single source of truth for complimentary access across entitlements, mocks, heatmaps & cheat sheets.
+	 * Inputs: userId, optional RoleContextUser, optional pre-known isSuperadmin boolean.
+	 * Outputs: ResolvedComplimentaryPolicy.
+	 * Edge cases: Skips DB AUM lookup when role already grants Superadmin, Internal Staff, or CA Partner access.
+	 */
+	async resolveUserComplimentaryPolicy(
+		userId: string,
+		options?: { isSuperadmin?: boolean; user?: RoleContextUser },
+	): Promise<ResolvedComplimentaryPolicy> {
+		if (options?.isSuperadmin) {
+			return {
+				eligible: true,
+				tier: "superadmin",
+				label: "Superadmin Free All-Access",
+				planCode: "superadmin_complimentary",
+				grantsAllAccess: true,
+				coursePatterns: ["*"],
+			};
+		}
+		const base = resolveComplimentaryAccessPolicy(options?.user);
+		if (base.eligible) return base;
+
+		// Only query AUM if user has a partner/agent/advisor role and no explicit AUM override was supplied
+		const roles = collectLowerRoles(options?.user);
+		const isPartnerRole = roles.some((r) =>
+			["partner", "agent", "advisor", "sub_broker", "ria"].includes(r),
+		);
+		if (isPartnerRole && options?.user?.verifiedAumInr === undefined) {
+			const liveAum = await this.getPartnerVerifiedAumInr(userId);
+			return resolveComplimentaryAccessPolicy(options?.user, liveAum);
+		}
+		return base;
+	}
+
+	/**
 	 * Check whether a user has Pro access to a specific Academy course.
 	 *
 	 * Purpose: Enforce freemium vs Pro gating across Practice, Timed CBT, Wrong-Only, and Heatmap endpoints.
-	 * Inputs: userId, courseId, optional { isSuperadmin } override for complimentary superadmin access.
-	 * Outputs: CourseAccessStatus with explicit feature flags.
-	 * Edge cases: Superadmin users and wildcard courseId "*" unlock every course immediately.
+	 * Inputs: userId, courseId, optional { isSuperadmin, user } context for tiered complimentary access.
+	 * Outputs: CourseAccessStatus with explicit feature flags & complimentary tier metadata.
+	 * Edge cases: Evaluates role/AUM complimentary tiers first, then paid/admin-granted DB entitlements.
 	 */
 	async checkCourseAccess(
 		userId: string,
 		courseId: string,
-		options?: { isSuperadmin?: boolean },
+		options?: { isSuperadmin?: boolean; user?: RoleContextUser },
 	): Promise<CourseAccessStatus> {
 		const normalizedCourseId = courseId.trim().toLowerCase();
-		if (options?.isSuperadmin) {
+		const policy = await this.resolveUserComplimentaryPolicy(userId, options);
+		if (
+			policy.eligible &&
+			matchesCoursePattern(normalizedCourseId, policy.coursePatterns)
+		) {
 			return {
 				courseId: normalizedCourseId,
 				tier: "pro",
 				hasProAccess: true,
-				isSuperadminComplimentary: true,
-				planCode: "superadmin_complimentary",
+				isSuperadminComplimentary: policy.tier === "superadmin",
+				complimentaryTier: policy.tier,
+				complimentaryLabel: policy.label,
+				planCode: policy.planCode,
 				expiresAt: null,
 				feebackEligible: false,
 				freeDemoMocksAllowed: 999,
@@ -890,16 +1126,19 @@ class NismMonetizationService {
 		}
 
 		const active = await this.getActiveEntitlements(userId);
-		const matched = active.find(
-			(e) => e.courseId === "*" || e.courseId.toLowerCase() === normalizedCourseId,
+		const matched = active.find((e) =>
+			matchesCoursePattern(normalizedCourseId, [e.courseId]),
 		);
 
 		const hasProAccess = Boolean(matched);
+		const isAdminGrant = matched?.grantSource === "admin_complimentary";
 		return {
 			courseId: normalizedCourseId,
 			tier: hasProAccess ? "pro" : "free",
 			hasProAccess,
 			isSuperadminComplimentary: false,
+			complimentaryTier: isAdminGrant ? "admin_grant" : null,
+			complimentaryLabel: isAdminGrant ? "VIP Complimentary Access" : null,
 			planCode: matched?.planCode ?? null,
 			expiresAt: matched?.expiresAt ? matched.expiresAt.toISOString() : null,
 			feebackEligible: matched?.feebackEligible ?? false,
@@ -914,6 +1153,206 @@ class NismMonetizationService {
 				chapterWeaknessHeatmap: hasProAccess,
 				formulaCheatSheet: hasProAccess,
 			},
+		};
+	}
+
+	/**
+	 * Grant complimentary Academy Pro access to a specific user by email (Superadmin / Admin only).
+	 *
+	 * Purpose: Safely gift free time-bounded access to faculty, mentors, VIP prospects, or scholarship learners.
+	 * Inputs: grantedByUserId, recipientEmail, courseScope ("*" | "nism-*" | "irdai-*" | courseId), validityDays, reason.
+	 * Outputs: Created entitlement metadata with expiry timestamp and order reference.
+	 * Edge cases: Throws USER_NOT_FOUND if recipient email is not registered; clamps validityDays to 7–3650.
+	 */
+	async grantComplimentaryAccessByEmail(params: {
+		grantedByUserId: string;
+		recipientEmail: string;
+		courseScope: string;
+		validityDays: number;
+		reason?: string;
+	}): Promise<{
+		entitlementId: number;
+		targetUserId: string;
+		recipientEmail: string;
+		courseScope: string;
+		orderRef: string;
+		expiresAt: string;
+	}> {
+		const start = Date.now();
+		const normalizedEmail = params.recipientEmail.trim().toLowerCase();
+		const normalizedScope = params.courseScope.trim().toLowerCase() || "*";
+		const clampedDays = Math.min(3650, Math.max(7, Math.floor(params.validityDays || 90)));
+
+		const [recipient] = await db
+			.select({
+				id: users.id,
+				email: users.email,
+				firstName: users.firstName,
+				lastName: users.lastName,
+			})
+			.from(users)
+			.where(sql`lower(${users.email}) = ${normalizedEmail}`)
+			.limit(1);
+
+		if (!recipient) {
+			throw new Error(
+				`USER_NOT_FOUND: No registered FintekPro account found for '${normalizedEmail}'. Ask them to sign up first.`,
+			);
+		}
+
+		const now = new Date();
+		const expiresAt = new Date(now.getTime() + clampedDays * 86_400_000);
+		const orderRef = `COMP-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+		const [inserted] = await db
+			.insert(nismUserEntitlements)
+			.values({
+				userId: recipient.id,
+				courseId: normalizedScope,
+				planCode: "complimentary_vip",
+				orderRef,
+				grantSource: "admin_complimentary",
+				startsAt: now,
+				expiresAt,
+				feebackEligible: false,
+				source: "api",
+			})
+			.returning();
+
+		logger.info("ACADEMY_COMPLIMENTARY_GRANTED", {
+			event: "ACADEMY_COMPLIMENTARY_GRANTED",
+			user_id: params.grantedByUserId,
+			target_user_id: recipient.id,
+			course_scope: normalizedScope,
+			validity_days: clampedDays,
+			reason: params.reason?.slice(0, 160) || "admin_vip_grant",
+			latency_ms: Date.now() - start,
+			status: "ok",
+		});
+
+		return {
+			entitlementId: inserted.id,
+			targetUserId: recipient.id,
+			recipientEmail: normalizedEmail,
+			courseScope: normalizedScope,
+			orderRef,
+			expiresAt: expiresAt.toISOString(),
+		};
+	}
+
+	/**
+	 * List paginated Superadmin/Admin complimentary grants with recipient identity and active status.
+	 *
+	 * Purpose: Full audit transparency for VIP/faculty/scholarship complimentary Academy grants.
+	 * Inputs: page (default 1), limit (default 20, max 100).
+	 * Outputs: Paginated grant rows.
+	 * Edge cases: Gracefully returns empty list if DB is unreachable.
+	 */
+	async listComplimentaryGrants(params?: {
+		page?: number;
+		limit?: number;
+	}): Promise<{
+		items: Array<{
+			id: number;
+			userId: string;
+			recipientEmail: string | null;
+			recipientName: string;
+			courseId: string;
+			planCode: string;
+			orderRef: string | null;
+			startsAt: string;
+			expiresAt: string;
+			isActive: boolean;
+		}>;
+		page: number;
+		limit: number;
+		total: number;
+	}> {
+		const page = Math.max(1, Math.floor(params?.page ?? 1));
+		const limit = Math.min(100, Math.max(1, Math.floor(params?.limit ?? 20)));
+		const offset = (page - 1) * limit;
+		const nowMs = Date.now();
+
+		try {
+			const rows = await db
+				.select({
+					id: nismUserEntitlements.id,
+					userId: nismUserEntitlements.userId,
+					courseId: nismUserEntitlements.courseId,
+					planCode: nismUserEntitlements.planCode,
+					orderRef: nismUserEntitlements.orderRef,
+					startsAt: nismUserEntitlements.startsAt,
+					expiresAt: nismUserEntitlements.expiresAt,
+					email: users.email,
+					firstName: users.firstName,
+					lastName: users.lastName,
+				})
+				.from(nismUserEntitlements)
+				.leftJoin(users, eq(nismUserEntitlements.userId, users.id))
+				.where(eq(nismUserEntitlements.grantSource, "admin_complimentary"))
+				.orderBy(desc(nismUserEntitlements.createdAt));
+
+			const total = rows.length;
+			const items = rows.slice(offset, offset + limit).map((r) => ({
+				id: r.id,
+				userId: r.userId,
+				recipientEmail: r.email ?? null,
+				recipientName:
+					[r.firstName, r.lastName].filter(Boolean).join(" ") || "FintekPro User",
+				courseId: r.courseId,
+				planCode: r.planCode,
+				orderRef: r.orderRef ?? null,
+				startsAt: r.startsAt.toISOString(),
+				expiresAt: r.expiresAt.toISOString(),
+				isActive: r.expiresAt.getTime() > nowMs,
+			}));
+
+			return { items, page, limit, total };
+		} catch {
+			return { items: [], page, limit, total: 0 };
+		}
+	}
+
+	/**
+	 * Immediately revoke an active complimentary Academy grant while preserving its audit row.
+	 *
+	 * Purpose: Safe revocation by expiring the grant immediately (no destructive hard delete).
+	 * Inputs: entitlementId, revokedByUserId.
+	 * Outputs: Revoked entitlement ID and timestamp.
+	 * Edge cases: Throws GRANT_NOT_FOUND if no matching admin_complimentary grant exists.
+	 */
+	async revokeComplimentaryGrant(params: {
+		entitlementId: number;
+		revokedByUserId: string;
+	}): Promise<{ entitlementId: number; revokedAt: string }> {
+		const start = Date.now();
+		const now = new Date();
+		const updated = await db
+			.update(nismUserEntitlements)
+			.set({ expiresAt: now, updatedAt: now })
+			.where(
+				and(
+					eq(nismUserEntitlements.id, params.entitlementId),
+					eq(nismUserEntitlements.grantSource, "admin_complimentary"),
+				),
+			)
+			.returning();
+
+		if (!updated.length) {
+			throw new Error("GRANT_NOT_FOUND: Complimentary grant not found.");
+		}
+
+		logger.info("ACADEMY_COMPLIMENTARY_REVOKED", {
+			event: "ACADEMY_COMPLIMENTARY_REVOKED",
+			user_id: params.revokedByUserId,
+			entitlement_id: params.entitlementId,
+			latency_ms: Date.now() - start,
+			status: "ok",
+		});
+
+		return {
+			entitlementId: params.entitlementId,
+			revokedAt: now.toISOString(),
 		};
 	}
 

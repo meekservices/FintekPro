@@ -108,7 +108,7 @@ export default function AcademyTrackDetailPage() {
 	const { user } = useAuth();
 	const { toast } = useToast();
 
-	const isSuperadmin = (() => {
+	const isInternalStaff = (() => {
 		if (!user) return false;
 		const roleList: string[] = [];
 		const u = user as { role?: string; roles?: string[] };
@@ -118,7 +118,9 @@ export default function AcademyTrackDetailPage() {
 				if (typeof r === "string") roleList.push(r.toLowerCase());
 			}
 		}
-		return roleList.includes("superadmin") || roleList.includes("super_admin");
+		return roleList.some((r) =>
+			["superadmin", "super_admin", "admin", "compliance_officer", "master_agent"].includes(r),
+		);
 	})();
 
 	const trackSlug = matchMain?.trackSlug || matchSub?.trackSlug || "frm";
@@ -197,6 +199,24 @@ export default function AcademyTrackDetailPage() {
 	const activePlanCode = activeSubCourse?.proPlanCode ?? track?.proPlanCode ?? "nism_spec_60d";
 	const activePriceInr = activeSubCourse?.priceInr ?? track?.priceFromInr ?? 399;
 	const activeMrpInr = activeSubCourse?.mrpInr ?? track?.marketComparisonInr ?? 999;
+
+	const { data: courseAccessRes } = useQuery<{
+		success: boolean;
+		data?: {
+			hasProAccess: boolean;
+			complimentaryTier?: string | null;
+			complimentaryLabel?: string | null;
+		};
+	}>({
+		queryKey: [`/api/academy/nism/courses/${activeCourseId}/access`],
+		enabled: Boolean(user && activeCourseId),
+	});
+
+	const hasFreeComplimentaryAccess =
+		isInternalStaff || Boolean(courseAccessRes?.data?.complimentaryTier);
+	const complimentaryAccessLabel =
+		courseAccessRes?.data?.complimentaryLabel ||
+		(isInternalStaff ? "Complimentary All-Access" : null);
 
 	const answeredCount = activeQuestions.filter(
 		(q) => typeof selectedAnswers[q.id] === "number",
@@ -545,7 +565,7 @@ export default function AcademyTrackDetailPage() {
 								</div>
 
 								<div className="flex items-baseline gap-2">
-									{isSuperadmin ? (
+									{hasFreeComplimentaryAccess ? (
 										<>
 											<span className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
 												₹0
@@ -554,7 +574,7 @@ export default function AcademyTrackDetailPage() {
 												₹{activePriceInr.toLocaleString("en-IN")}
 											</span>
 											<Badge className="bg-emerald-600 text-white text-[10px] font-mono">
-												SUPERADMIN FREE
+												COMPLIMENTARY FREE
 											</Badge>
 										</>
 									) : (
@@ -568,11 +588,11 @@ export default function AcademyTrackDetailPage() {
 									)}
 								</div>
 
-								{track.status === "live" || isSuperadmin ? (
+								{track.status === "live" || hasFreeComplimentaryAccess ? (
 									<div className="space-y-2.5">
-										{isSuperadmin ? (
+										{hasFreeComplimentaryAccess ? (
 											<div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300">
-												<strong>Superadmin Complimentary All-Access Active:</strong> All Pro CBT mocks, Wrong-Only drills, Heatmaps &amp; Watermarked Formula Cheat Sheets are unlocked free across every Academy track.
+												<strong>{complimentaryAccessLabel || "Complimentary Access Active"}:</strong> Pro CBT mocks, Wrong-Only drills, Heatmaps &amp; Watermarked Formula Cheat Sheets are unlocked free for this course.
 											</div>
 										) : (
 											<>
@@ -590,18 +610,18 @@ export default function AcademyTrackDetailPage() {
 										)}
 										<Button
 											className={
-												isSuperadmin
+												hasFreeComplimentaryAccess
 													? "w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs gap-1.5"
 													: "w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs gap-1.5"
 											}
 											onClick={() => {
-												setPassModalTab(isSuperadmin ? "cheatsheet" : "plans");
+												setPassModalTab(hasFreeComplimentaryAccess ? "cheatsheet" : "plans");
 												setPassModalOpen(true);
 											}}
 										>
 											<Crown className="h-4 w-4" />
 											<span>
-												{isSuperadmin
+												{hasFreeComplimentaryAccess
 													? `Open Free ${activeSubCourse?.shortTitle || track.shortName} Pro Suite`
 													: `Unlock ${activeSubCourse?.shortTitle || track.shortName} Pro Pass`}
 											</span>

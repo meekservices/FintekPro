@@ -286,9 +286,13 @@ export default function AgentKnowledgeCertifications() {
 		const d = nismEntitlementsRes?.data;
 		if (!d) return false;
 		if (d.hasAllAccess) return true;
-		return d.entitlements.some(
-			(e) => e.courseId === "*" || e.courseId.toLowerCase() === cid.toLowerCase(),
-		);
+		const norm = cid.toLowerCase();
+		return d.entitlements.some((e) => {
+			const pat = e.courseId.toLowerCase();
+			if (pat === "*") return true;
+			if (pat.endsWith("*")) return norm.startsWith(pat.slice(0, -1));
+			return pat === norm;
+		});
 	};
 
 	useEffect(() => {

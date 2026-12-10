@@ -22,8 +22,8 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 	const { user } = useAuth();
 	const { isAcademyPortal } = useSubdomain();
 
-	const isSuperadmin = (() => {
-		if (!user) return false;
+	const complimentaryHeaderBadge = (() => {
+		if (!user) return null;
 		const roleList: string[] = [];
 		const u = user as { role?: string; roles?: string[] };
 		if (typeof u.role === "string") roleList.push(u.role.toLowerCase());
@@ -32,7 +32,24 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 				if (typeof r === "string") roleList.push(r.toLowerCase());
 			}
 		}
-		return roleList.includes("superadmin") || roleList.includes("super_admin");
+		if (roleList.includes("superadmin") || roleList.includes("super_admin")) {
+			return "SUPERADMIN FREE ACCESS";
+		}
+		if (
+			roleList.some((r) =>
+				["admin", "compliance_officer", "master_agent"].includes(r),
+			)
+		) {
+			return "STAFF FREE ALL-ACCESS";
+		}
+		if (
+			roleList.some((r) =>
+				["ca", "cs", "advocate", "chartered_accountant", "ca_partner"].includes(r),
+			)
+		) {
+			return "CA PARTNER WEALTH FREE";
+		}
+		return null;
 	})();
 
 	const base = isAcademyPortal ? "" : "/academy";
@@ -87,10 +104,10 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 					</div>
 
 					<div className="flex items-center gap-2 shrink-0">
-						{isSuperadmin && (
+						{complimentaryHeaderBadge && (
 							<Badge className="hidden sm:inline-flex bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-mono text-[10px] gap-1">
 								<Crown className="h-3 w-3 text-amber-300" />
-								SUPERADMIN FREE ACCESS
+								{complimentaryHeaderBadge}
 							</Badge>
 						)}
 						<a

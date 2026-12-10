@@ -20,7 +20,10 @@ import { NISM_2026_EXPANDED_BANK } from "../data/nism-2026-expanded-bank";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
-import { nismMonetizationService } from "./nism-monetization-service";
+import {
+	nismMonetizationService,
+	type RoleContextUser,
+} from "./nism-monetization-service";
 import { calculateNismMockScore } from "../core/nism-pricing-engine";
 
 export type NismMockMode = "demo" | "practice" | "exam" | "wrong_only";
@@ -222,13 +225,14 @@ class NismMockEngineService {
 		chapter?: number;
 		questionCount?: number;
 		isSuperadmin?: boolean;
+		user?: RoleContextUser;
 	}): Promise<GeneratedMockPaper> {
 		const start = Date.now();
 		const courseId = params.courseId.trim().toLowerCase();
 		const access = await nismMonetizationService.checkCourseAccess(
 			params.userId,
 			courseId,
-			{ isSuperadmin: params.isSuperadmin },
+			{ isSuperadmin: params.isSuperadmin, user: params.user },
 		);
 		const pool = getCourseQuestionPool(courseId);
 		const courseMeta = DEFAULT_COURSES.find(

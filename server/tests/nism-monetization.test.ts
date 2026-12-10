@@ -8,6 +8,10 @@ import {
 	nismMonetizationService,
 	DEFAULT_NISM_PASS_PLANS,
 	isSuperadminRole,
+	canManageAcademyGrants,
+	resolveComplimentaryAccessPolicy,
+	matchesCoursePattern,
+	TOP_PARTNER_AUM_THRESHOLD_INR,
 } from "../services/nism-monetization-service";
 import {
 	getCourseNegativeMarking,
@@ -277,5 +281,69 @@ describe("NISM Monetization Catalog, Coupons & Mock Gating", () => {
 		});
 		expect(superWrongOnly.requiresUpgrade).toBe(false);
 		expect(superWrongOnly.tier).toBe("pro");
+	});
+
+	it("resolves all 4 complimentary access tiers cleanly (Internal Staff, CA/Legal Partner, Top Partner ₹25L+ AUM & Admin Grant RBAC)", async () => {
+		// 1. Internal Staff (admin, compliance_officer, master_agent) -> Full All-Access "*"
+		const adminPolicy = resolveComplimentaryAccessPolicy({ role: "admin" });
+		expect(adminPolicy.eligible).toBe(true);
+		expect(adminPolicy.tier).toBe("internal_staff");
+		expect(adminPolicy.grantsAllAccess).toBe(true);
+		expect(canManageAcademyGrants({ role: "admin" })).toBe(true);
+		expect(canManageAcademyGrants({ role: "compliance_officer" })).toBe(false);
+
+		const complianceAccess = await nismMonetizationService.checkCourseAccess(
+			"compliance-user-1",
+			"cfp-india",
+			{ user: { role: "compliance_officer" } },
+		);
+		expect(complianceAccess.hasProAccess).toBe(true);
+		expect(complianceAccess.complimentaryTier).toBe("internal_staff");
+
+		// 2. CA / CS / Advocate -> Free Wealth & Advisory NISM (X-A, X-B, XXI, XIX, V-D), FRM remains paid
+		const caPolicy = resolveComplimentaryAccessPolicy({ role: "ca" });
+		expect(caPolicy.eligible).toBe(true);
+		expect(caPolicy.tier).toBe("ca_partner");
+		expect(matchesCoursePattern("nism-xa", caPolicy.coursePatterns)).toBe(true);
+		expect(matchesCoursePattern("nism-xixa", caPolicy.coursePatterns)).toBe(true);
+		expect(matchesCoursePattern("frm-part1", caPolicy.coursePatterns)).toBe(false);
+
+		const caPmsAccess = await nismMonetizationService.checkCourseAccess(
+			"ca-partner-1",
+			"nism-xxia",
+			{ user: { role: "ca" } },
+		);
+		expect(caPmsAccess.hasProAccess).toBe(true);
+		expect(caPmsAccess.complimentaryTier).toBe("ca_partner");
+
+		const caFrmAccess = await nismMonetizationService.checkCourseAccess(
+			"ca-partner-1",
+			"frm-part1",
+			{ user: { role: "ca" } },
+		);
+		expect(caFrmAccess.hasProAccess).toBe(false);
+
+		// 3. Top-Producing Partner (≥ ₹25L AUM) -> Free NISM + IRDAI, CFP/FRM remains paid
+		const lowAumPartner = resolveComplimentaryAccessPolicy(
+			{ role: "partner", verifiedAumInr: TOP_PARTNER_AUM_THRESHOLD_INR - 1 },
+		);
+		expect(lowAumPartner.eligible).toBe(false);
+
+		const topPartner = resolveComplimentaryAccessPolicy(
+			{ role: "partner", verifiedAumInr: TOP_PARTNER_AUM_THRESHOLD_INR },
+		);
+		expect(topPartner.eligible).toBe(true);
+		expect(topPartner.tier).toBe("top_partner_aum");
+		expect(matchesCoursePattern("nism-vd", topPartner.coursePatterns)).toBe(true);
+		expect(matchesCoursePattern("irdai-ic38-life", topPartner.coursePatterns)).toBe(true);
+		expect(matchesCoursePattern("frm-part1", topPartner.coursePatterns)).toBe(false);
+
+		const topPartnerIrdai = await nismMonetizationService.checkCourseAccess(
+			"top-partner-1",
+			"irdai-bqp",
+			{ user: { role: "partner", verifiedAumInr: 3_000_000 } },
+		);
+		expect(topPartnerIrdai.hasProAccess).toBe(true);
+		expect(topPartnerIrdai.complimentaryTier).toBe("top_partner_aum");
 	});
 });
