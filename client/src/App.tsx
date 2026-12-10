@@ -67,6 +67,7 @@ import {
 	RefundPolicy,
 	InvestmentDisclaimer,
 	AiGovernancePage,
+	AlgoTradingPolicyPage,
 	TesterDiagnostics,
 	AdminProposalsPage,
 	UnlistedCompaniesAdmin,
@@ -184,6 +185,8 @@ function Router() {
 					<Route path="/disclaimer" component={InvestmentDisclaimer} />
 					<Route path="/ai-governance" component={AiGovernancePage} />
 					<Route path="/ai-policy" component={AiGovernancePage} />
+					<Route path="/algo-trading-policy" component={AlgoTradingPolicyPage} />
+					<Route path="/client-algo-policy" component={AlgoTradingPolicyPage} />
 					<Route path="/reit-invit" component={ReitInvitPage} />
 
 					{/* Agent/Admin routes - bypass profile completion but require authentication */}

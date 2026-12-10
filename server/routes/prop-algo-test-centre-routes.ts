@@ -19,6 +19,7 @@ import {
 	propAlgoPaperEngine,
 	type MarketRegionFilter,
 } from "../services/prop-algo-paper-engine";
+import { algoPolicySopService } from "../services/algo-policy-sop-service";
 
 const router = Router();
 router.use(requireAdmin);
@@ -320,6 +321,41 @@ router.post("/engines/:engineId/promote", async (req: Request, res: Response) =>
 		res.status(500).json({
 			success: false,
 			error_code: "ENGINE_PROMOTE_FAILED",
+			message,
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * GET /api/admin/algo-test-centre/policy-sop
+ * Returns the canonical Proprietary Algorithmic Trading Policy & SOP (FINTEK-POL-PRO-ALGO-2026-01).
+ * Admin-only (requireAdmin enforced on router) — strictly isolated from client portal.
+ */
+router.get("/policy-sop", (req: Request, res: Response) => {
+	const start = Date.now();
+	try {
+		const doc = algoPolicySopService.getProprietaryPolicySop();
+		logger.info("[AlgoTestCentre] Proprietary Policy & SOP fetched", {
+			event: "PRO_ALGO_POLICY_SOP_FETCHED",
+			user_id: req.user?.id,
+			documentCode: doc.documentCode,
+			latency_ms: Date.now() - start,
+			status: "success",
+		});
+		res.json({ success: true, data: doc, meta: meta() });
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to load proprietary algo SOP";
+		logger.error("[AlgoTestCentre] Proprietary Policy & SOP error", {
+			event: "PRO_ALGO_POLICY_SOP_ERROR",
+			user_id: req.user?.id,
+			latency_ms: Date.now() - start,
+			status: "error",
+			error: message,
+		});
+		res.status(500).json({
+			success: false,
+			error_code: "PRO_ALGO_SOP_UNAVAILABLE",
 			message,
 			retryable: true,
 		});

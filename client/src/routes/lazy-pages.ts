@@ -103,6 +103,9 @@ export const InvestmentDisclaimer = lazyWithRetry(
 export const AiGovernancePage = lazyWithRetry(
 	() => import("@/pages/ai-governance"),
 );
+export const AlgoTradingPolicyPage = lazyWithRetry(
+	() => import("@/pages/algo-trading-policy"),
+);
 export const ExcelAddin = lazyWithRetry(() => import("@/pages/excel-addin"));
 export const AIF = lazyWithRetry(() => import("@/pages/aif"));
 export const AIFDetail = lazyWithRetry(() => import("@/pages/aif-detail"));

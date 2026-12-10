@@ -2,8 +2,9 @@
 ## FintekPro Financial Services LLP — Proprietary Trading Desk
 
 **Document Code**: `FINTEK-POL-PRO-ALGO-2026-01`  
-**Standard Version**: POL-PRO-ALGO-1.1.0  
-**Effective Date**: November 2026  
+**Standard Version**: POL-PRO-ALGO-1.2.0  
+**Effective Date**: December 2026  
+**Portal Boundary**: `https://admin.fintekpro.com` (Admin Portal Only — Super Admin + CSCRF 4.3 TOTP MFA)  
 **Operating Entity**: FintekPro Financial Services LLP ("LLP" / "Proprietary Desk")  
 **Account Classification**: `PRO` (Proprietary Account)  
 **Governing Authorities**: Securities and Exchange Board of India (SEBI), National Stock Exchange of India (NSE), Bombay Stock Exchange (BSE), and CERT-In  
@@ -154,3 +155,21 @@ FintekPro Financial Services LLP maintains a multi-level kill-switch hierarchy:
    - Trade logs, parameter configuration snapshots, and execution logs must be stored in Write-Once-Read-Many (WORM) compliant storage for **7 years** pursuant to SEBI Regulation 16 and CERT-In directions.
 3. **Annual CISA/DISA System Audit**:
    - An independent audit of all proprietary algorithmic code, RMS servers, STPM mechanisms, and security logs is performed annually by a CERT-In / CISA-certified auditor, and submitted to the stock exchanges as required by regulatory circulars.
+
+---
+
+## 7. Admin Portal Operational Boundary, ₹20L Paper Test Centre & Autonomous Cloud Governance
+
+1. **Strict Admin Portal Isolation (`admin.fintekpro.com`)**:
+   - All proprietary algorithmic monitoring, paper evaluation, kill-switch overrides, and live-promotion controls are restricted exclusively to `https://admin.fintekpro.com/admin/algo-test-centre` behind `requireAdmin` RBAC and CSCRF 4.3 TOTP MFA verification.
+   - Proprietary endpoints (`/api/admin/algo-test-centre/*`) and database tables (`prop_paper_accounts`, `prop_paper_positions`, `prop_paper_trades`, `prop_paper_daily_snapshots`) are never exposed on the client-facing `fintekpro.com` portal.
+2. **₹20,00,000 Virtual Paper Trading Incubation Desk (`prop-paper-v1.5.0`)**:
+   - **India Track (₹10,00,000 virtual):** Evaluated on live Upstox NSE/BSE & F&O feeds net of Indian statutory friction (STT, exchange fees, SEBI fee, stamp duty, GST, and 20 bps adverse slippage).
+   - **US Track (₹10,00,000 virtual):** Evaluated on live Alpaca Trading API market data (`data.alpaca.markets/v2`, IEX feed) net of US SEC/FINRA fees and 10 bps adverse slippage.
+3. **Broker Credential Chinese Wall**:
+   - Proprietary US paper/live credentials are stored in dedicated GCP Secret Manager keys (`ALPACA_TRADING_API_KEY`, `ALPACA_TRADING_SECRET_KEY`) targeting the Alpaca Trading API (`paper-api.alpaca.markets/v2`), completely isolated from client-facing Alpaca Broker API credentials (`ALPACA_API_KEY`).
+4. **Hard-Locked 8-Gate Live Promotion & FEMA/IFSC Interlock**:
+   - Transition from `PAPER_TRADING` → `UPSTOX_SANDBOX` → `UPSTOX_LIVE` (or US live prop capital) is programmatically blocked until 8/8 graduation gates pass, `PROP_LIVE_EXECUTION_ENABLED=true` is explicitly authorized, and—for US prop capital—RBI FEMA/ODI or GIFT City IFSC approvals are documented.
+5. **Autonomous Execution & Dead-Man's-Switch SLA Monitoring**:
+   - Paper cycles run autonomously via Cloud Run Job `fintekpro-prop-algo-paper` triggered every 30 minutes Mon–Fri by Cloud Scheduler (`fintekpro-prop-algo-paper-trigger`) during India NSE (`09:30–15:15 IST`) and US NYSE/NASDAQ (`13:30–20:00 UTC`) market hours.
+   - Registered in `CLOUD_RUN_JOB_SLAS` (`maxStalenessHours: 26`, `CRITICAL` breach alert on trading days).

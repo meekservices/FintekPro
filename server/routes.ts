@@ -479,6 +479,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/engine-health", engineHealthRoutes); // matches UI calls: /api/engine-health/run, /registry, /gemini-deep-audit
 	app.use("/api/engine", engineHealthRoutes); // backward-compat alias
 	app.use("/api/admin/algo-test-centre", propAlgoTestCentreRoutes);
+
+	// Public Client-Facing Algorithmic Trading Policy & SOP (FINTEK-POL-CLI-ALGO-2026-01)
+	// Strictly isolated from PRO desk SOP; safe for display on fintekpro.com
+	app.get("/api/compliance/client-algo-policy-sop", async (_req, res) => {
+		const start = Date.now();
+		try {
+			const { algoPolicySopService } = await import("./services/algo-policy-sop-service");
+			const doc = algoPolicySopService.getClientPolicySop();
+			res.json({
+				success: true,
+				data: doc,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: doc.version,
+					latency_ms: Date.now() - start,
+				},
+			});
+		} catch (err: unknown) {
+			const message = err instanceof Error ? err.message : "Failed to load client algo policy";
+			res.status(500).json({
+				success: false,
+				error_code: "CLIENT_ALGO_SOP_UNAVAILABLE",
+				message,
+				retryable: true,
+			});
+		}
+	});
 	app.use("/api/engine-learning", engineLearningRoutes); // Continuous Learning & Autonomous Self-Improvement
 	app.use("/api/catalog-health", catalogHealthRoutes);
 	app.use("/api/admin/catalog", catalogHealthRoutes);

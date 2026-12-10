@@ -2,8 +2,9 @@
 ## FintekPro Portal — Extension of Algorithmic Trading to Platform Users
 
 **Document Code**: `FINTEK-POL-CLI-ALGO-2026-01`  
-**Standard Version**: POL-CLI-ALGO-1.1.0  
-**Effective Date**: November 2026  
+**Standard Version**: POL-CLI-ALGO-1.2.0  
+**Effective Date**: December 2026  
+**Portal Boundary**: `https://fintekpro.com` (Main Client Portal Only — Strictly Isolated from `admin.fintekpro.com` Proprietary Desk)  
 **Operating Entity**: FintekPro Portal / Multi-Tenant SaaS Platform  
 **Target Beneficiaries**: Retail Investors, Affluent Clients, SEBI-Registered Investment Advisers (RIAs), and SEBI-Registered Portfolio Managers (PMS)  
 **Account Classification**: `CLI` (Client Segregated Brokerage & Demat Accounts)  
@@ -200,3 +201,16 @@ In strict adherence to SEBI Circular `SEBI/HO/MIRSD/MIRSD-PoD-1/P/CIR/2024/114`:
 
 - Every algorithmic lifecycle event (signal generation, suitability check, client OTP verification, broker payload, and execution fill) is logged with atomic millisecond timestamps ($\pm 50\text{ ms}$) synchronized with National Physical Laboratory (NPL) / NIC NTP servers.
 - Logs are stored in immutable WORM tables (`model_portfolio_transactions`, `portfolio_ai_decisions`, `order_lifecycle_events`) and retained for **7 years** pursuant to SEBI regulations and CERT-In cyber incident directions.
+
+---
+
+## 12. Main Portal (`fintekpro.com`) Domain Boundary & Cross-Border US Client Algo Controls
+
+1. **Strict Portal Separation (`fintekpro.com` vs `admin.fintekpro.com`)**:
+   - All client-facing algorithmic signals, model portfolio rebalancing, and voluntary kill-switch controls operate exclusively on the main client portal (`https://fintekpro.com`) under `CLI` account segregation.
+   - Client portal routes (`/api/us-trading/algo/*`, `/api/model-portfolio/*`, `/api/derivatives/kill-switch`) have zero read/write access to FintekPro LLP's proprietary accounts (`admin.fintekpro.com`, `prop_paper_*` tables, or LLP balance-sheet credentials).
+2. **Cross-Border US Equity Client Algo Rules**:
+   - US equity algorithmic signals on `fintekpro.com` operate strictly as **Decision Support (FASP-AI v1.0)** — every signal requires explicit client approval (`POST /api/us-trading/algo/signals/:id/approve`) before any broker order is placed.
+   - Execution routes exclusively through the client's own segregated US brokerage account (Alpaca Broker API / client-authorized OAuth), subject to **RBI LRS ($250,000/FY)** pre-submit eligibility checks, **FATCA/CRS**, and **W-8BEN** tax documentation.
+3. **Mandatory Client Policy Disclosure**:
+   - The full text of `FINTEK-POL-CLI-ALGO-2026-01` is continuously published at `https://fintekpro.com/algo-trading-policy` and linked directly from all client algorithmic trading screens.

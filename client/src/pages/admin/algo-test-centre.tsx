@@ -33,10 +33,19 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import {
 	Activity,
 	AlertTriangle,
 	Award,
 	CheckCircle2,
+	Download,
+	FileText,
 	FlaskConical,
 	Lock,
 	Pause,
@@ -231,6 +240,37 @@ export default function AlgoTestCentrePage() {
 		refetchInterval: 60000,
 	});
 
+	const [sopOpen, setSopOpen] = useState(false);
+
+	const { data: proSopRes, isLoading: loadingProSop } = useQuery<{
+		success: boolean;
+		data: {
+			documentCode: string;
+			version: string;
+			effectiveDate: string;
+			portalBoundary: string;
+			filename: string;
+			sha256: string;
+			markdown: string;
+		};
+	}>({
+		queryKey: ["/api/admin/algo-test-centre/policy-sop"],
+		queryFn: () => apiRequest("/api/admin/algo-test-centre/policy-sop"),
+		enabled: sopOpen && !isMfaRequired,
+	});
+
+	const handleDownloadProSop = () => {
+		const doc = proSopRes?.data;
+		if (!doc) return;
+		const blob = new Blob([doc.markdown], { type: "text/markdown;charset=utf-8" });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement("a");
+		a.href = url;
+		a.download = doc.filename;
+		a.click();
+		URL.revokeObjectURL(url);
+	};
+
 	const invalidateAll = () => {
 		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/overview"] });
 		queryClient.invalidateQueries({ queryKey: ["/api/admin/algo-test-centre/positions"] });
@@ -378,7 +418,16 @@ export default function AlgoTestCentrePage() {
 						</p>
 					</div>
 				</div>
-				<div className="flex items-center gap-2">
+				<div className="flex items-center gap-2 flex-wrap">
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() => setSopOpen(true)}
+						data-testid="btn-pro-policy-sop"
+					>
+						<FileText className="h-4 w-4 mr-1.5" />
+						PRO Policy &amp; SOP
+					</Button>
 					<Button
 						size="sm"
 						variant="outline"
@@ -967,6 +1016,54 @@ export default function AlgoTestCentrePage() {
 					</Card>
 				</TabsContent>
 			</Tabs>
+			<Dialog open={sopOpen} onOpenChange={setSopOpen}>
+				<DialogContent className="max-w-4xl max-h-[85vh] flex flex-col">
+					<DialogHeader>
+						<div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+							<div className="flex items-center gap-2 flex-wrap">
+								<DialogTitle className="text-base flex items-center gap-2">
+									<ShieldCheck className="h-5 w-5 text-primary" />
+									Proprietary Algo Trading Policy &amp; SOP (Own Account)
+								</DialogTitle>
+								<Badge variant="outline" className="font-mono text-[10px]">
+									{proSopRes?.data?.documentCode ?? "FINTEK-POL-PRO-ALGO-2026-01"}
+								</Badge>
+								<Badge className="bg-amber-600 text-white text-[10px]">
+									PRO — Admin Portal Only
+								</Badge>
+							</div>
+							{proSopRes?.data && (
+								<Button size="sm" variant="outline" onClick={handleDownloadProSop}>
+									<Download className="h-3.5 w-3.5 mr-1.5" />
+									Download .md
+								</Button>
+							)}
+						</div>
+						<DialogDescription className="text-xs font-mono">
+							{proSopRes?.data
+								? `${proSopRes.data.version} · Effective ${proSopRes.data.effectiveDate} · SHA-256: ${proSopRes.data.sha256.slice(0, 16)}…`
+								: "FintekPro Financial Services LLP — Proprietary Trading Desk (admin.fintekpro.com)"}
+						</DialogDescription>
+					</DialogHeader>
+					<div className="flex-1 overflow-y-auto mt-2">
+						{loadingProSop ? (
+							<div className="space-y-2 p-2">
+								<Skeleton className="h-5 w-2/3" />
+								<Skeleton className="h-4 w-full" />
+								<Skeleton className="h-48 w-full" />
+							</div>
+						) : proSopRes?.data ? (
+							<pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed bg-muted/40 border rounded-lg p-4 text-foreground">
+								{proSopRes.data.markdown}
+							</pre>
+						) : (
+							<p className="text-sm text-destructive p-2">
+								Unable to load FINTEK-POL-PRO-ALGO-2026-01. Please retry.
+							</p>
+						)}
+					</div>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }
