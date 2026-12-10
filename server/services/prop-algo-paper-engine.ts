@@ -1539,6 +1539,42 @@ class PropAlgoPaperEngine {
 		let fillPrice = Number((signalPrice * slippageMultiplier).toFixed(4));
 		let brokerAuditNote = "Execution Mode: PAPER_TRADING (Simulated)";
 
+		// Real cross-engine STPM Anti-Wash Trade check (FINTEK-POL-PRO-ALGO-2026-01 §3.1)
+		// MUST run BEFORE Stage 2 broker dispatch so no wash order can ever reach the exchange.
+		const allActivePositions = await db
+			.select({
+				engineId: propPaperPositions.engineId,
+				symbol: propPaperPositions.symbol,
+				side: propPaperPositions.side,
+			})
+			.from(propPaperPositions);
+		const stpmResult = evaluateStpmAntiWash({
+			engineId: account.engineId,
+			symbol,
+			action,
+			activePositions: allActivePositions,
+		});
+
+		if (!stpmResult.passed) {
+			await db
+				.update(propPaperAccounts)
+				.set({
+					stpmBlocksCount: sql`${propPaperAccounts.stpmBlocksCount} + 1`,
+					updatedAt: new Date(),
+				})
+				.where(eq(propPaperAccounts.id, account.id));
+			logger.warn("[PropAlgoPaperEngine] Order blocked by pre-dispatch STPM Anti-Wash check", {
+				event: "PROP_PAPER_STPM_BLOCKED",
+				engineId: account.engineId,
+				executionMode: account.executionMode,
+				symbol,
+				action,
+				conflictEngineId: stpmResult.conflictEngineId,
+				status: "blocked",
+			});
+			return false;
+		}
+
 		// Stage 2 Real-Money / Sandbox Broker Bridge for promoted India engines
 		const isBrokerRouted =
 			segment !== "US_EQ" &&
@@ -1642,40 +1678,6 @@ class PropAlgoPaperEngine {
 
 		const grossValue = fillPrice * effectiveQuantity;
 		const charges = computeStatutoryCharges(grossValue, action, segment, effectiveQuantity);
-
-		// Real cross-engine STPM Anti-Wash Trade check (FINTEK-POL-PRO-ALGO-2026-01 §3.1)
-		const allActivePositions = await db
-			.select({
-				engineId: propPaperPositions.engineId,
-				symbol: propPaperPositions.symbol,
-				side: propPaperPositions.side,
-			})
-			.from(propPaperPositions);
-		const stpmResult = evaluateStpmAntiWash({
-			engineId: account.engineId,
-			symbol,
-			action,
-			activePositions: allActivePositions,
-		});
-
-		if (!stpmResult.passed) {
-			await db
-				.update(propPaperAccounts)
-				.set({
-					stpmBlocksCount: sql`${propPaperAccounts.stpmBlocksCount} + 1`,
-					updatedAt: new Date(),
-				})
-				.where(eq(propPaperAccounts.id, account.id));
-			logger.warn("[PropAlgoPaperEngine] Order blocked by STPM Anti-Wash check", {
-				event: "PROP_PAPER_STPM_BLOCKED",
-				engineId: account.engineId,
-				symbol,
-				action,
-				conflictEngineId: stpmResult.conflictEngineId,
-				status: "blocked",
-			});
-			return false;
-		}
 
 		const rmsAudit: RmsAuditDetails = {
 			singleLegCapPassed:
@@ -2104,6 +2106,120 @@ class PropAlgoPaperEngine {
 			account: updated,
 		};
 	}
+
+	/**
+	 * Evaluates PRO desk execution quality & drift across BOTH PAPER_TRADING and real-money
+	 * (UPSTOX_SANDBOX / UPSTOX_LIVE) engines for continuous closed-loop learning.
+	 *
+	 * Chinese Wall Invariant:
+	 *   Reads exclusively from isolated `prop_paper_accounts` — never reads client order flow
+	 *   and never mutates client advisory thresholds.
+	 */
+	async evaluatePropDeskLearningTelemetry(): Promise<PropDeskLearningTelemetry> {
+		await this.ensureInitialized();
+		const accounts = await db.select().from(propPaperAccounts);
+		return evaluatePropDeskDrift(accounts);
+	}
+}
+
+export interface PropDeskDriftFinding {
+	engineId: string;
+	executionMode: string;
+	metric: "slippage_bps" | "win_rate_pct" | "max_drawdown_pct" | "rms_violations";
+	currentValue: number;
+	threshold: number;
+	severity: "warning" | "critical";
+	reason: string;
+}
+
+export interface PropDeskLearningTelemetry {
+	engineVersion: string;
+	calculationTimestamp: string;
+	evaluatedEngines: number;
+	paperEngines: number;
+	liveEngines: number;
+	driftFindings: PropDeskDriftFinding[];
+}
+
+/**
+ * Pure deterministic evaluator for PRO desk execution drift across paper and live accounts.
+ *
+ * Inputs: accounts (PropPaperAccount[])
+ * Outputs: PropDeskLearningTelemetry with drift findings for slippage (>30 bps),
+ *          win-rate decay (<45% on >=10 closed trades), drawdown (>10%), and RMS/STPM incidents.
+ * Edge cases: returns empty driftFindings when accounts are incubating with <10 closed trades and clean RMS.
+ */
+export function evaluatePropDeskDrift(accounts: PropPaperAccount[]): PropDeskLearningTelemetry {
+	const findings: PropDeskDriftFinding[] = [];
+	let paperEngines = 0;
+	let liveEngines = 0;
+
+	for (const acc of accounts) {
+		const isLive = acc.executionMode === "UPSTOX_LIVE" || acc.executionMode === "UPSTOX_SANDBOX";
+		if (isLive) liveEngines++;
+		else paperEngines++;
+
+		const avgSlippage = Number(acc.avgSlippageBps) || 0;
+		const maxDd = Math.abs(Number(acc.maxDrawdownPct) || 0);
+		const closed = acc.closedTradesCount || 0;
+		const wins = acc.winningTradesCount || 0;
+		const winRatePct = closed > 0 ? (wins / closed) * 100 : 0;
+		const rmsCount = (acc.rmsViolationsCount || 0) + (acc.stpmBlocksCount || 0);
+
+		if (avgSlippage > 30) {
+			findings.push({
+				engineId: acc.engineId,
+				executionMode: acc.executionMode,
+				metric: "slippage_bps",
+				currentValue: Number(avgSlippage.toFixed(2)),
+				threshold: 30,
+				severity: isLive ? "critical" : "warning",
+				reason: `Average fill slippage ${avgSlippage.toFixed(1)} bps exceeded 30 bps SOP envelope (${acc.executionMode})`,
+			});
+		}
+		if (closed >= 10 && winRatePct < 45) {
+			findings.push({
+				engineId: acc.engineId,
+				executionMode: acc.executionMode,
+				metric: "win_rate_pct",
+				currentValue: Number(winRatePct.toFixed(1)),
+				threshold: 45,
+				severity: isLive ? "critical" : "warning",
+				reason: `Realized win rate ${winRatePct.toFixed(1)}% (${wins}/${closed}) below 45% drift floor (${acc.executionMode})`,
+			});
+		}
+		if (maxDd > 10) {
+			findings.push({
+				engineId: acc.engineId,
+				executionMode: acc.executionMode,
+				metric: "max_drawdown_pct",
+				currentValue: Number(maxDd.toFixed(2)),
+				threshold: 10,
+				severity: maxDd > 15 || isLive ? "critical" : "warning",
+				reason: `Max drawdown ${maxDd.toFixed(2)}% exceeded 10% early-warning cap (${acc.executionMode})`,
+			});
+		}
+		if (rmsCount > 0) {
+			findings.push({
+				engineId: acc.engineId,
+				executionMode: acc.executionMode,
+				metric: "rms_violations",
+				currentValue: rmsCount,
+				threshold: 0,
+				severity: isLive ? "critical" : "warning",
+				reason: `Detected ${rmsCount} RMS/STPM incident(s) on ${acc.executionMode} account`,
+			});
+		}
+	}
+
+	return {
+		engineVersion: PROP_PAPER_ENGINE_VERSION,
+		calculationTimestamp: new Date().toISOString(),
+		evaluatedEngines: accounts.length,
+		paperEngines,
+		liveEngines,
+		driftFindings: findings,
+	};
 }
 
 export const propAlgoPaperEngine = new PropAlgoPaperEngine();

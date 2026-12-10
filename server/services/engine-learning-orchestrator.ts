@@ -987,6 +987,39 @@ class EngineLearningOrchestrator {
         }
       }
 
+      // Phase: Isolated PRO Algo Desk Execution Telemetry & Drift Learning (Paper + Live)
+      // Strict Chinese Wall: evaluates prop_paper_accounts telemetry only; never mutates client thresholds.
+      try {
+        const { propAlgoPaperEngine } = await import("./prop-algo-paper-engine");
+        const propTelemetry = await propAlgoPaperEngine.evaluatePropDeskLearningTelemetry();
+        for (const finding of propTelemetry.driftFindings) {
+          this.driftAlerts.push({
+            engineId: `prop-desk:${finding.engineId}`,
+            metric: finding.metric,
+            currentValue: finding.currentValue,
+            threshold: finding.threshold,
+            severity: finding.severity,
+            timestamp: propTelemetry.calculationTimestamp,
+          });
+          newDriftCount++;
+        }
+        logger.info("[EngineLearningOrchestrator] PRO Algo Desk telemetry evaluated", {
+          event: "PROP_DESK_LEARNING_EVALUATED",
+          cycleId,
+          evaluatedEngines: propTelemetry.evaluatedEngines,
+          paperEngines: propTelemetry.paperEngines,
+          liveEngines: propTelemetry.liveEngines,
+          driftFindings: propTelemetry.driftFindings.length,
+          status: "success",
+        });
+      } catch (propLearnErr: unknown) {
+        logger.warn("[EngineLearningOrchestrator] Non-fatal PRO desk telemetry warning", {
+          event: "PROP_DESK_LEARNING_WARNING",
+          cycleId,
+          error: propLearnErr instanceof Error ? propLearnErr.message : String(propLearnErr),
+        });
+      }
+
       this.cycleCount++;
       this.lastCycleAt = new Date().toISOString();
       const durationMs = Date.now() - t0;

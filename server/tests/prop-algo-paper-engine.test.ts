@@ -6,6 +6,7 @@ import {
 	evaluateGraduationGates,
 	evaluateKillSwitchGuard,
 	evaluateLivePilotGuard,
+	evaluatePropDeskDrift,
 	evaluateStpmAntiWash,
 	getIstTradingDateKey,
 	PROP_PAPER_ENGINE_VERSION,
@@ -287,5 +288,39 @@ describe("Prop Algo Paper Engine — Multi-Leg Hedged NSE F&O Options Spread", (
 		expect(plan.sequencedLegs[0].slices.length).toBe(2);
 		expect(plan.sequencedLegs[0].slices.every((s) => s.qty <= 1800 && s.slice)).toBe(true);
 		expect(plan.sequencedLegs[0].slices.reduce((sum, s) => sum + s.qty, 0)).toBe(2250);
+	});
+});
+
+describe("Prop Algo Paper Engine — Continuous Execution Learning & Drift Telemetry", () => {
+	it("detects critical slippage, win-rate, drawdown, and RMS drift on promoted UPSTOX_LIVE accounts while passing clean PAPER_TRADING accounts", () => {
+		const cleanPaper = makeAccount({
+			engineId: "potd-tactical-alpha",
+			executionMode: "PAPER_TRADING",
+			avgSlippageBps: "18.50",
+			maxDrawdownPct: "-3.20",
+			closedTradesCount: 20,
+			winningTradesCount: 12,
+			rmsViolationsCount: 0,
+			stpmBlocksCount: 0,
+		});
+
+		const driftingLive = makeAccount({
+			engineId: "bharat-alpha-baskets",
+			executionMode: "UPSTOX_LIVE",
+			avgSlippageBps: "38.40",
+			maxDrawdownPct: "-11.50",
+			closedTradesCount: 25,
+			winningTradesCount: 9,
+			rmsViolationsCount: 0,
+			stpmBlocksCount: 1,
+		});
+
+		const telemetry = evaluatePropDeskDrift([cleanPaper, driftingLive]);
+		expect(telemetry.evaluatedEngines).toBe(2);
+		expect(telemetry.paperEngines).toBe(1);
+		expect(telemetry.liveEngines).toBe(1);
+		expect(telemetry.driftFindings).toHaveLength(4);
+		expect(telemetry.driftFindings.every((f) => f.engineId === "bharat-alpha-baskets")).toBe(true);
+		expect(telemetry.driftFindings.every((f) => f.severity === "critical")).toBe(true);
 	});
 });
