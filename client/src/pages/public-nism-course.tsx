@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/useAuth";
 
 interface SampleMcq {
 	id: string;
@@ -51,7 +52,21 @@ interface PublicCourseData {
 export default function PublicNismCoursePage() {
 	const [, params] = useRoute("/nism/:slug");
 	const [, setLocation] = useLocation();
+	const { user } = useAuth();
 	const activeSlug = params?.slug || "series-vd-sif";
+
+	const isSuperadmin = (() => {
+		if (!user) return false;
+		const roleList: string[] = [];
+		const u = user as { role?: string; roles?: string[] };
+		if (typeof u.role === "string") roleList.push(u.role.toLowerCase());
+		if (Array.isArray(u.roles)) {
+			for (const r of u.roles) {
+				if (typeof r === "string") roleList.push(r.toLowerCase());
+			}
+		}
+		return roleList.includes("superadmin") || roleList.includes("super_admin");
+	})();
 
 	const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
 
@@ -364,18 +379,42 @@ export default function PublicNismCoursePage() {
 								</div>
 
 								<div className="flex items-baseline gap-2">
-									<span className="text-3xl font-extrabold text-foreground">
-										₹{course.proPriceInr}
-									</span>
-									<span className="text-sm text-muted-foreground line-through">
-										₹{course.mrpInr}
-									</span>
-									<span className="text-xs text-muted-foreground">+ 18% GST</span>
+									{isSuperadmin ? (
+										<>
+											<span className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
+												₹0
+											</span>
+											<span className="text-sm text-muted-foreground line-through">
+												₹{course.proPriceInr}
+											</span>
+											<Badge className="bg-emerald-600 text-white text-[10px] font-mono">
+												SUPERADMIN FREE
+											</Badge>
+										</>
+									) : (
+										<>
+											<span className="text-3xl font-extrabold text-foreground">
+												₹{course.proPriceInr}
+											</span>
+											<span className="text-sm text-muted-foreground line-through">
+												₹{course.mrpInr}
+											</span>
+											<span className="text-xs text-muted-foreground">+ 18% GST</span>
+										</>
+									)}
 								</div>
 
 								<div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200">
-									Use launch code <strong className="font-mono">LAUNCH20</strong> for{" "}
-									<strong>20% OFF</strong> (or <strong className="font-mono">PARTNER50</strong> for 50% off if empaneled).
+									{isSuperadmin ? (
+										<span>
+											<strong>Superadmin Free All-Access Active:</strong> All Pro mocks, Heatmaps &amp; Watermarked Formula Cheat Sheets are complimentary.
+										</span>
+									) : (
+										<>
+											Use launch code <strong className="font-mono">LAUNCH20</strong> for{" "}
+											<strong>20% OFF</strong> (or <strong className="font-mono">PARTNER50</strong> for 50% off if empaneled).
+										</>
+									)}
 								</div>
 
 								<ul className="space-y-2 text-xs text-foreground">
@@ -398,13 +437,23 @@ export default function PublicNismCoursePage() {
 
 								<div className="space-y-2 pt-2">
 									<Button
-										className="w-full h-10 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs sm:text-sm gap-1.5"
+										className={
+											isSuperadmin
+												? "w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm gap-1.5"
+												: "w-full h-10 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs sm:text-sm gap-1.5"
+										}
 										onClick={() =>
-											setLocation("/auth?redirect=/agent/knowledge-hub/certifications")
+											setLocation(
+												isSuperadmin
+													? "/agent/knowledge-hub/certifications"
+													: "/auth?redirect=/agent/knowledge-hub/certifications",
+											)
 										}
 									>
 										<Crown className="h-4 w-4" />
-										<span>Unlock Pro Pass via UPI</span>
+										<span>
+											{isSuperadmin ? "Open Free Pro Academy Suite" : "Unlock Pro Pass via UPI"}
+										</span>
 										<ArrowRight className="h-4 w-4" />
 									</Button>
 									<Button

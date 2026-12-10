@@ -221,12 +221,14 @@ class NismMockEngineService {
 		mode: NismMockMode;
 		chapter?: number;
 		questionCount?: number;
+		isSuperadmin?: boolean;
 	}): Promise<GeneratedMockPaper> {
 		const start = Date.now();
 		const courseId = params.courseId.trim().toLowerCase();
 		const access = await nismMonetizationService.checkCourseAccess(
 			params.userId,
 			courseId,
+			{ isSuperadmin: params.isSuperadmin },
 		);
 		const pool = getCourseQuestionPool(courseId);
 		const courseMeta = DEFAULT_COURSES.find(

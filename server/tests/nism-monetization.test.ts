@@ -7,6 +7,7 @@ import {
 import {
 	nismMonetizationService,
 	DEFAULT_NISM_PASS_PLANS,
+	isSuperadminRole,
 } from "../services/nism-monetization-service";
 import {
 	getCourseNegativeMarking,
@@ -235,5 +236,46 @@ describe("NISM Monetization Catalog, Coupons & Mock Gating", () => {
 		expect(approved.status).toBe("approved");
 		expect(approved.creditAmountInr).toBe(599);
 		expect(approved.aumShortfallInr).toBe(0);
+	});
+
+	it("grants complimentary free Pro All-Access across all Academy courses & mock modes for superadmin users", async () => {
+		expect(isSuperadminRole({ role: "superadmin" })).toBe(true);
+		expect(isSuperadminRole({ roles: ["partner", "SUPERADMIN"] })).toBe(true);
+		expect(isSuperadminRole({ role: "super_admin" })).toBe(true);
+		expect(isSuperadminRole({ role: "admin", roles: ["partner"] })).toBe(false);
+		expect(isSuperadminRole(undefined)).toBe(false);
+
+		const superAccess = await nismMonetizationService.checkCourseAccess(
+			"superadmin-test-user",
+			"frm-part1",
+			{ isSuperadmin: true },
+		);
+		expect(superAccess.hasProAccess).toBe(true);
+		expect(superAccess.tier).toBe("pro");
+		expect(superAccess.isSuperadminComplimentary).toBe(true);
+		expect(superAccess.planCode).toBe("superadmin_complimentary");
+		expect(superAccess.unlockedFeatures.fullTimedCbtMocks).toBe(true);
+		expect(superAccess.unlockedFeatures.wrongOnlyDrill).toBe(true);
+		expect(superAccess.unlockedFeatures.chapterWeaknessHeatmap).toBe(true);
+		expect(superAccess.unlockedFeatures.formulaCheatSheet).toBe(true);
+
+		const superChapter5 = await nismMockEngineService.generateMockPaper({
+			userId: "superadmin-test-user",
+			courseId: "nism-vd",
+			mode: "practice",
+			chapter: 5,
+			isSuperadmin: true,
+		});
+		expect(superChapter5.requiresUpgrade).toBe(false);
+		expect(superChapter5.tier).toBe("pro");
+
+		const superWrongOnly = await nismMockEngineService.generateMockPaper({
+			userId: "superadmin-test-user",
+			courseId: "frm-part1",
+			mode: "wrong_only",
+			isSuperadmin: true,
+		});
+		expect(superWrongOnly.requiresUpgrade).toBe(false);
+		expect(superWrongOnly.tier).toBe("pro");
 	});
 });

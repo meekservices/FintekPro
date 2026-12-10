@@ -65,6 +65,7 @@ export interface CourseAccessStatus {
 	courseId: string;
 	tier: "free" | "pro";
 	hasProAccess: boolean;
+	isSuperadminComplimentary?: boolean;
 	planCode: string | null;
 	expiresAt: string | null;
 	feebackEligible: boolean;
@@ -79,6 +80,33 @@ export interface CourseAccessStatus {
 		chapterWeaknessHeatmap: boolean;
 		formulaCheatSheet: boolean;
 	};
+}
+
+/**
+ * Determine whether an authenticated user holds superadmin privileges.
+ *
+ * Purpose: Grant complimentary, unrestricted Pro access across FintekPro Academy to superadmin users.
+ * Inputs: Optional user object with `role` string and/or `roles` string array.
+ * Outputs: Boolean true iff user has `superadmin` or `super_admin` role.
+ * Edge cases: Case-insensitive; handles missing or malformed role fields safely.
+ */
+export function isSuperadminRole(user?: {
+	role?: string | null;
+	roles?: string[] | null;
+}): boolean {
+	if (!user) return false;
+	const collected: string[] = [];
+	if (typeof user.role === "string" && user.role.trim()) {
+		collected.push(user.role.trim().toLowerCase());
+	}
+	if (Array.isArray(user.roles)) {
+		for (const r of user.roles) {
+			if (typeof r === "string" && r.trim()) {
+				collected.push(r.trim().toLowerCase());
+			}
+		}
+	}
+	return collected.includes("superadmin") || collected.includes("super_admin");
 }
 
 export interface CheckoutOrderRequest {
@@ -825,18 +853,42 @@ class NismMonetizationService {
 	}
 
 	/**
-	 * Check whether a user has Pro access to a specific NISM course.
+	 * Check whether a user has Pro access to a specific Academy course.
 	 *
 	 * Purpose: Enforce freemium vs Pro gating across Practice, Timed CBT, Wrong-Only, and Heatmap endpoints.
-	 * Inputs: userId, courseId.
+	 * Inputs: userId, courseId, optional { isSuperadmin } override for complimentary superadmin access.
 	 * Outputs: CourseAccessStatus with explicit feature flags.
-	 * Edge cases: Wildcard courseId "*" unlocks every course.
+	 * Edge cases: Superadmin users and wildcard courseId "*" unlock every course immediately.
 	 */
 	async checkCourseAccess(
 		userId: string,
 		courseId: string,
+		options?: { isSuperadmin?: boolean },
 	): Promise<CourseAccessStatus> {
 		const normalizedCourseId = courseId.trim().toLowerCase();
+		if (options?.isSuperadmin) {
+			return {
+				courseId: normalizedCourseId,
+				tier: "pro",
+				hasProAccess: true,
+				isSuperadminComplimentary: true,
+				planCode: "superadmin_complimentary",
+				expiresAt: null,
+				feebackEligible: false,
+				freeDemoMocksAllowed: 999,
+				freePracticeChapterLimit: 999,
+				unlockedFeatures: {
+					youtubeVideoLectures: true,
+					demoMock: true,
+					fullTimedCbtMocks: true,
+					fullPracticeMode: true,
+					wrongOnlyDrill: true,
+					chapterWeaknessHeatmap: true,
+					formulaCheatSheet: true,
+				},
+			};
+		}
+
 		const active = await this.getActiveEntitlements(userId);
 		const matched = active.find(
 			(e) => e.courseId === "*" || e.courseId.toLowerCase() === normalizedCourseId,
@@ -847,6 +899,7 @@ class NismMonetizationService {
 			courseId: normalizedCourseId,
 			tier: hasProAccess ? "pro" : "free",
 			hasProAccess,
+			isSuperadminComplimentary: false,
 			planCode: matched?.planCode ?? null,
 			expiresAt: matched?.expiresAt ? matched.expiresAt.toISOString() : null,
 			feebackEligible: matched?.feebackEligible ?? false,

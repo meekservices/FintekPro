@@ -65,6 +65,7 @@ interface UserEntitlement {
 
 interface EntitlementsResponse {
 	hasAllAccess: boolean;
+	superadminComplimentary?: boolean;
 	partnerLoyaltyEligible: boolean;
 	partnerCouponHint: string;
 	entitlements: UserEntitlement[];
@@ -410,7 +411,9 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 						{hasCoursePro && (
 							<Badge className="bg-emerald-600 text-white text-[10px] gap-1">
 								<Crown className="h-3 w-3" />
-								PRO ACTIVE
+								{entitlementsData?.superadminComplimentary
+									? "SUPERADMIN FREE ALL-ACCESS"
+									: "PRO ACTIVE"}
 							</Badge>
 						)}
 					</div>
@@ -418,7 +421,9 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 						{courseTitle || "NISM Pro Exam Pass & Performance Analytics"}
 					</DialogTitle>
 					<DialogDescription className="text-xs">
-						All YouTube chapter videos & 1 Demo Mock remain free forever. Upgrade to Pro for unlimited Timed CBT Mocks (authentic negative marking), Practice Mode, Wrong-Only Re-attempt, and Chapter Weakness Heatmaps.
+						{entitlementsData?.superadminComplimentary
+							? "Complimentary Superadmin All-Access is active — every NISM, IRDAI, CFP®, FRM® & CFA® Pro mock suite, Chapter Weakness Heatmap, and Watermarked Formula Cheat Sheet is unlocked free of charge."
+							: "All YouTube chapter videos & 1 Demo Mock remain free forever. Upgrade to Pro for unlimited Timed CBT Mocks (authentic negative marking), Practice Mode, Wrong-Only Re-attempt, and Chapter Weakness Heatmaps."}
 					</DialogDescription>
 				</DialogHeader>
 

@@ -12,7 +12,10 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { requireAuth } from "../middleware/roleMiddleware";
-import { nismMonetizationService } from "../services/nism-monetization-service";
+import {
+	isSuperadminRole,
+	nismMonetizationService,
+} from "../services/nism-monetization-service";
 import {
 	nismMockEngineService,
 	type NismMockMode,
@@ -186,21 +189,36 @@ router.get(
 			return;
 		}
 		const active = await nismMonetizationService.getActiveEntitlements(userId);
-		const hasAllAccess = active.some((e) => e.courseId === "*");
+		const superadminComplimentary = isSuperadminRole(user);
+		const hasAllAccess =
+			superadminComplimentary || active.some((e) => e.courseId === "*");
+		const formattedEntitlements = active.map((e) => ({
+			courseId: e.courseId,
+			planCode: e.planCode,
+			orderRef: e.orderRef,
+			grantSource: e.grantSource,
+			startsAt: e.startsAt.toISOString(),
+			expiresAt: e.expiresAt.toISOString(),
+			feebackEligible: e.feebackEligible,
+		}));
+		if (superadminComplimentary) {
+			formattedEntitlements.unshift({
+				courseId: "*",
+				planCode: "superadmin_complimentary",
+				orderRef: "SUPERADMIN-FREE",
+				grantSource: "superadmin_complimentary",
+				startsAt: new Date(0).toISOString(),
+				expiresAt: "2099-12-31T23:59:59.000Z",
+				feebackEligible: false,
+			});
+		}
 		sendOk(res, {
 			userId,
 			hasAllAccess,
+			superadminComplimentary,
 			partnerLoyaltyEligible: isPartnerUser(user),
 			partnerCouponHint: isPartnerUser(user) ? "PARTNER50" : "LAUNCH20",
-			entitlements: active.map((e) => ({
-				courseId: e.courseId,
-				planCode: e.planCode,
-				orderRef: e.orderRef,
-				grantSource: e.grantSource,
-				startsAt: e.startsAt.toISOString(),
-				expiresAt: e.expiresAt.toISOString(),
-				feebackEligible: e.feebackEligible,
-			})),
+			entitlements: formattedEntitlements,
 		});
 	}),
 );
@@ -221,6 +239,7 @@ router.get(
 		const status = await nismMonetizationService.checkCourseAccess(
 			user.id,
 			req.params.courseId,
+			{ isSuperadmin: isSuperadminRole(user) },
 		);
 		sendOk(res, status);
 	}),
@@ -386,6 +405,7 @@ router.get(
 			mode: rawMode as NismMockMode,
 			chapter: Number.isFinite(chapter) ? chapter : undefined,
 			questionCount: Number.isFinite(questionCount) ? questionCount : undefined,
+			isSuperadmin: isSuperadminRole(user),
 		});
 		sendOk(res, paper);
 	}),
@@ -437,6 +457,7 @@ router.get(
 		const access = await nismMonetizationService.checkCourseAccess(
 			user.id,
 			req.params.courseId,
+			{ isSuperadmin: isSuperadminRole(user) },
 		);
 		if (!access.hasProAccess) {
 			sendErr(
@@ -504,6 +525,7 @@ router.get(
 		const access = await nismMonetizationService.checkCourseAccess(
 			user.id,
 			req.params.courseId,
+			{ isSuperadmin: isSuperadminRole(user) },
 		);
 		if (!access.hasProAccess) {
 			sendErr(

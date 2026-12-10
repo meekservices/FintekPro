@@ -21,6 +21,7 @@ import { Progress } from "@/components/ui/progress";
 import { AcademyLayout } from "@/components/layout/AcademyLayout";
 import { AcademyFinancialCalculator } from "@/components/AcademyFinancialCalculator";
 import { NismExamPassModal } from "@/components/NismExamPassModal";
+import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 
 interface SampleMcqItem {
@@ -104,7 +105,21 @@ export default function AcademyTrackDetailPage() {
 	const [, matchMain] = useRoute("/academy/tracks/:trackSlug");
 	const [, matchSub] = useRoute("/tracks/:trackSlug");
 	const [, setLocation] = useLocation();
+	const { user } = useAuth();
 	const { toast } = useToast();
+
+	const isSuperadmin = (() => {
+		if (!user) return false;
+		const roleList: string[] = [];
+		const u = user as { role?: string; roles?: string[] };
+		if (typeof u.role === "string") roleList.push(u.role.toLowerCase());
+		if (Array.isArray(u.roles)) {
+			for (const r of u.roles) {
+				if (typeof r === "string") roleList.push(r.toLowerCase());
+			}
+		}
+		return roleList.includes("superadmin") || roleList.includes("super_admin");
+	})();
 
 	const trackSlug = matchMain?.trackSlug || matchSub?.trackSlug || "frm";
 	const [email, setEmail] = useState("");
@@ -530,34 +545,66 @@ export default function AcademyTrackDetailPage() {
 								</div>
 
 								<div className="flex items-baseline gap-2">
-									<span className="text-3xl font-extrabold">₹{activePriceInr.toLocaleString("en-IN")}</span>
-									<span className="text-sm text-muted-foreground line-through">
-										₹{activeMrpInr.toLocaleString("en-IN")}
-									</span>
-									<span className="text-xs text-muted-foreground">+ GST</span>
+									{isSuperadmin ? (
+										<>
+											<span className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400">
+												₹0
+											</span>
+											<span className="text-sm text-muted-foreground line-through">
+												₹{activePriceInr.toLocaleString("en-IN")}
+											</span>
+											<Badge className="bg-emerald-600 text-white text-[10px] font-mono">
+												SUPERADMIN FREE
+											</Badge>
+										</>
+									) : (
+										<>
+											<span className="text-3xl font-extrabold">₹{activePriceInr.toLocaleString("en-IN")}</span>
+											<span className="text-sm text-muted-foreground line-through">
+												₹{activeMrpInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-xs text-muted-foreground">+ GST</span>
+										</>
+									)}
 								</div>
 
-								{track.status === "live" ? (
+								{track.status === "live" || isSuperadmin ? (
 									<div className="space-y-2.5">
-										{(track.slug === "cfp" || track.slug === "frm") && (
-											<div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs">
-												Apply launch coupon <strong className="font-mono">EARLYBIRD25</strong> for <strong>25% OFF</strong> at checkout!
+										{isSuperadmin ? (
+											<div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300">
+												<strong>Superadmin Complimentary All-Access Active:</strong> All Pro CBT mocks, Wrong-Only drills, Heatmaps &amp; Watermarked Formula Cheat Sheets are unlocked free across every Academy track.
 											</div>
-										)}
-										{track.slug === "irdai" && (
-											<div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-xs">
-												Selected: <strong>{activeSubCourse?.shortTitle || "IRDAI"}</strong> — or bundle POSP + all 3 IC-38 streams for <strong>₹499</strong>!
-											</div>
+										) : (
+											<>
+												{(track.slug === "cfp" || track.slug === "frm") && (
+													<div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs">
+														Apply launch coupon <strong className="font-mono">EARLYBIRD25</strong> for <strong>25% OFF</strong> at checkout!
+													</div>
+												)}
+												{track.slug === "irdai" && (
+													<div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-xs">
+														Selected: <strong>{activeSubCourse?.shortTitle || "IRDAI"}</strong> — or bundle POSP + all 3 IC-38 streams for <strong>₹499</strong>!
+													</div>
+												)}
+											</>
 										)}
 										<Button
-											className="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs gap-1.5"
+											className={
+												isSuperadmin
+													? "w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs gap-1.5"
+													: "w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs gap-1.5"
+											}
 											onClick={() => {
-												setPassModalTab("plans");
+												setPassModalTab(isSuperadmin ? "cheatsheet" : "plans");
 												setPassModalOpen(true);
 											}}
 										>
 											<Crown className="h-4 w-4" />
-											<span>Unlock {activeSubCourse?.shortTitle || track.shortName} Pro Pass</span>
+											<span>
+												{isSuperadmin
+													? `Open Free ${activeSubCourse?.shortTitle || track.shortName} Pro Suite`
+													: `Unlock ${activeSubCourse?.shortTitle || track.shortName} Pro Pass`}
+											</span>
 											<ArrowRight className="h-4 w-4" />
 										</Button>
 										<Button

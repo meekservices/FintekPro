@@ -22,6 +22,19 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 	const { user } = useAuth();
 	const { isAcademyPortal } = useSubdomain();
 
+	const isSuperadmin = (() => {
+		if (!user) return false;
+		const roleList: string[] = [];
+		const u = user as { role?: string; roles?: string[] };
+		if (typeof u.role === "string") roleList.push(u.role.toLowerCase());
+		if (Array.isArray(u.roles)) {
+			for (const r of u.roles) {
+				if (typeof r === "string") roleList.push(r.toLowerCase());
+			}
+		}
+		return roleList.includes("superadmin") || roleList.includes("super_admin");
+	})();
+
 	const base = isAcademyPortal ? "" : "/academy";
 	const navItems = [
 		{ label: "Explore Tracks", href: base || "/" },
@@ -74,6 +87,12 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 					</div>
 
 					<div className="flex items-center gap-2 shrink-0">
+						{isSuperadmin && (
+							<Badge className="hidden sm:inline-flex bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-mono text-[10px] gap-1">
+								<Crown className="h-3 w-3 text-amber-300" />
+								SUPERADMIN FREE ACCESS
+							</Badge>
+						)}
 						<a
 							href="https://www.youtube.com/@fintekpro"
 							target="_blank"
