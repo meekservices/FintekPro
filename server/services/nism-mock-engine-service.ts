@@ -25,6 +25,7 @@ import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
 import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
+import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
@@ -180,10 +181,13 @@ export function getCourseNegativeMarking(courseId: string): number {
 		id.startsWith("pfrda-") ||
 		id.startsWith("prac-") ||
 		id.startsWith("campus-") ||
-		id.startsWith("student-")
+		id.startsWith("student-") ||
+		id.startsWith("school-") ||
+		id.startsWith("btech-")
 	) {
 		return 0;
 	}
+	if (id.startsWith("cuet-")) return 0.2;
 	if (id === "nism-vd" || id === "nism-xxia" || id === "nism-xxib") return 0.1;
 	return 0.25;
 }
@@ -225,6 +229,7 @@ function mapPospToPracticeQuestions(
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
 	const combinedBank = [
+		...ACADEMY_WAVE10_QUESTION_BANK,
 		...ACADEMY_WAVE9_QUESTION_BANK,
 		...IIBF_PAPERS_QUESTION_BANK,
 		...ACADEMY_WAVE8_QUESTION_BANK,

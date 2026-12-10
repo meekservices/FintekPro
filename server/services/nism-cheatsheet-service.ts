@@ -2152,6 +2152,76 @@ const CHEAT_SHEETS_DB: Record<
 			"A 100% OFS IPO brings ZERO cash into the company; and paying only Credit Card 'Minimum Due' triggers 36%–45% p.a. compounding interest + kills grace period.",
 		],
 	},
+	"school-cbse-accountancy-eco": {
+		seriesCode: "CBSE / ICSE 11–12",
+		title: "CBSE / ICSE Accountancy, Macroeconomics & Applied Math (241) Sheet",
+		regulatoryEdition: "NCERT / CISCE Aligned • Cash Flow (AS 3), Ratios, BoP & Sinking Funds",
+		examPattern: "Board-Ready Concept & Numerical MCQs • Zero Negative Marking • Certificate",
+		formulas: [
+			{ label: "Quick (Acid-Test) Ratio", formula: "(Current Assets − Inventory − Prepaid Expenses) / Current Liabilities", workedExample: "(₹6L − ₹1.8L − ₹0.2L) / ₹2.5L = 1.6 : 1" },
+			{ label: "Money Multiplier & Primary Deficit", formula: "Multiplier = 1 / LRR • Primary Deficit = Fiscal Deficit − Interest Payments", workedExample: "LRR 20% → 5x deposits • ₹16L Cr − ₹11L Cr = ₹5L Cr" },
+			{ label: "Perpetuity & CAGR (Applied Math 241)", formula: "PV = R / i • CAGR = (FV / PV)^(1/n) − 1", workedExample: "₹1.2L / 8% = ₹15L endowment • (1.44)^(1/2) − 1 = 20%" },
+		],
+		statutoryLimits: [
+			{ metric: "Securities Premium (§52(2))", rule2026: "Only for Bonus Shares, Preliminary Expenses, Redemption Premium, or Buy-back — NEVER cash dividend" },
+			{ metric: "Flat vs Reducing EMI", rule2026: "10% Flat Rate charges interest on full original principal (~1.8x effective APR vs Reducing Balance)" },
+		],
+		examTraps: [
+			"For non-financial companies in AS 3 Cash Flow: Dividend Paid = Financing; Interest/Dividend Received = Investing.",
+		],
+	},
+	"cuet-ug-accountancy-bst": {
+		seriesCode: "CUET-UG COMMERCE",
+		title: "CUET-UG Accountancy, Business Studies & Economics Formula Sheet",
+		regulatoryEdition: "NTA CUET-UG Pattern (+5 / −1 → −0.20 Neg) • SRCC / DU Target Drills",
+		examPattern: "Timed CBT Simulator • −0.20 Negative Marking • High-Speed Accuracy",
+		formulas: [
+			{ label: "Capital Reserve on Share Reissue", formula: "Forfeited Amount Credited − Discount Allowed on Reissue", workedExample: "(100 × ₹7) − (100 × ₹2) = ₹500 to Capital Reserve" },
+			{ label: "Real GDP & Keynesian Multiplier", formula: "Real GDP = (Nominal / Deflator) × 100 • k = 1 / (1 − MPC)", workedExample: "(330/110)×100 = 300 • MPC 0.75 → k = 4" },
+		],
+		statutoryLimits: [
+			{ metric: "Partnership Dissolution (§48)", rule2026: "Order: Outside Debts → Partners' Loans → Partners' Capitals → Residue in PSR" },
+			{ metric: "Treasury Bills (RBI / GoI)", rule2026: "Zero-coupon sovereign money-market instruments in 91-day, 182-day & 364-day tenors" },
+		],
+		examTraps: [
+			"Goodwill brought by an incoming partner is ALWAYS credited in the Sacrificing Ratio (Old − New), and RBI SELLS G-Secs via OMO to fight inflation.",
+		],
+	},
+	"btech-quant-probability": {
+		seriesCode: "B.TECH QUANT",
+		title: "Quant, Probability, Kelly Criterion & Stochastic Linear Algebra Sheet",
+		regulatoryEdition: "IIT / NIT / BITS Quant & Strats Interviews • WorldQuant / GS / JPM",
+		examPattern: "Interview-Grade Quant MCQs • Zero Negative Marking • Verifiable Certificate",
+		formulas: [
+			{ label: "Expected Tosses for Consecutive HH vs HT", formula: "E[HH] = 6 tosses • E[HT] = 4 tosses (Fair Coin)", workedExample: "E = 0.5(1+E) + 0.25(2+E) + 0.25(2) → E = 6" },
+			{ label: "Full Kelly (1:1 Odds) & Max Uniform(0,1)", formula: "f* = p − q • E[max(U₁..Uₙ)] = n / (n + 1)", workedExample: "p=0.60 → f* = 20% (Half-Kelly = 10%)" },
+			{ label: "Itô's Lemma Volatility Drag", formula: "d(ln Sₜ) = (μ − ½σ²)dt + σdWₜ because (dWₜ)² = dt", workedExample: "Higher variance σ² erodes geometric compounding by −½σ²" },
+		],
+		statutoryLimits: [
+			{ metric: "Monte Carlo Convergence", rule2026: "Error = O(1/√N) → cutting error in half requires 4× paths; Antithetic Variates (Z, −Z) cut variance" },
+			{ metric: "Covariance Matrix (Σ)", rule2026: "Must be Symmetric PSD (eigenvalues ≥ 0); use Ledoit-Wolf Shrinkage when p > n" },
+		],
+		examTraps: [
+			"Real-world drift μ vanishes from Black-Scholes due to continuous delta-hedging; yield-curve PCA components are Level, Slope, Curvature.",
+		],
+	},
+	"btech-fintech-systems": {
+		seriesCode: "FINTECH & ML ENG",
+		title: "FinTech Backend Ledger, Payment Systems & Credit/Fraud ML Sheet",
+		regulatoryEdition: "B.Tech / CS Systems Design • Idempotency, Outbox, 3-Way Recon & SHAP",
+		examPattern: "Architecture & ML MCQs • Zero Negative Marking • Verifiable LinkedIn Cert",
+		formulas: [
+			{ label: "Money Storage & Concurrency", formula: "BIGINT minor units (paise) or DECIMAL(18,4) + SELECT ... FOR UPDATE / Atomic Guard", workedExample: "Avoid IEEE-754 float drift (0.1 + 0.2 ≠ 0.3)" },
+			{ label: "Credit Scorecard Gini & PSI", formula: "Gini = 2 × AUC − 1 • PSI > 0.25 = Major Production Drift", workedExample: "Retail PD models target KS 35–55+, PSI < 0.10" },
+		],
+		statutoryLimits: [
+			{ metric: "3-Way Payment Reconciliation", rule2026: "Internal Ledger DB ↔ Payment Gateway/NPCI UTR Report ↔ Bank Escrow/Nodal Statement" },
+			{ metric: "Financial Time-Series & RAG", rule2026: "Use Walk-Forward / Purged K-Fold (never random K-Fold); offload LLM math to deterministic tools" },
+		],
+		examTraps: [
+			"Never use raw Accuracy for 0.1% fraud datasets (use PR-AUC & Recall@FPR); pair DB writes with Transactional Outbox for atomic Kafka events.",
+		],
+	},
 };
 
 export const PUBLIC_SEO_COURSE_SLUGS: Array<{
@@ -2314,7 +2384,15 @@ class NismCheatSheetService {
 													? "student-excel-sql-finance"
 													: raw === "student-ipo-drhp-101"
 														? "student-first-salary-tax"
-														: raw;
+														: raw === "school-cbse-applied-math-fmm"
+															? "school-cbse-accountancy-eco"
+															: raw === "cuet-ug-economics"
+																? "cuet-ug-accountancy-bst"
+																: raw === "btech-stochastic-lin-alg"
+																	? "btech-quant-probability"
+																	: raw === "btech-ml-credit-rag"
+																		? "btech-fintech-systems"
+																		: raw;
 
 		const preset = CHEAT_SHEETS_DB[canonical];
 		const courseMeta = DEFAULT_COURSES.find((c) => c.id.toLowerCase() === raw);

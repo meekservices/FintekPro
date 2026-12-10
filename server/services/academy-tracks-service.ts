@@ -23,6 +23,7 @@ import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
 import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
+import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { getCourseQuestionPool } from "./nism-mock-engine-service";
@@ -95,7 +96,11 @@ export type AcademyTrackSlug =
 	| "ca-cs-cma-bridge"
 	| "finance-analytics-tools"
 	| "fintech-payments-pm"
-	| "student-money-ipo";
+	| "student-money-ipo"
+	| "cbse-icse-commerce"
+	| "cuet-ug-commerce"
+	| "btech-quant-strats"
+	| "btech-fintech-ml";
 
 export type AcademyTrackCategory =
 	| "indian_regulatory"
@@ -3085,6 +3090,241 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 		trademarkDisclaimer:
 			"Educational financial literacy module by FintekPro Academy; does not constitute personalized investment advice.",
 	},
+	// =========================================================================
+	// WAVE 10: CBSE/ICSE COMMERCE, CUET-UG & B.TECH QUANT / FINTECH (4 TRACKS)
+	// =========================================================================
+	{
+		slug: "cbse-icse-commerce",
+		courseId: "school-cbse-accountancy-eco",
+		proPlanCode: "cbse_icse_commerce_180d",
+		name: "CBSE / ICSE Class 11–12 Accountancy, Economics & Applied Math",
+		shortName: "CBSE / ICSE Commerce",
+		category: "student_careers",
+		status: "live",
+		tagline: "Class 11–12 Board Mastery: Cash Flow (AS 3), Macro, Applied Math (241), FMM & NFLAT",
+		description:
+			"High-scoring board & Olympiad companion for CBSE and ICSE Class 11–12 students. Covers AS 3 Cash Flows, Accounting Ratios, §52 Securities Premium, Money Multiplier, Fiscal/Primary Deficit, BoP, CBSE Applied Maths (241) Financial Math (Perpetuity, Sinking Fund, Flat vs Reducing EMI, CAGR), FMM & NCFE NFLAT.",
+		governingBody: "CBSE / CISCE Syllabus Aligned (Independent)",
+		examFormat: "Board & Olympiad MCQs • Zero Negative Marking • Live TVM Calculator",
+		priceFromInr: 199,
+		marketComparisonInr: 1499,
+		validityLabel: "180 Days Student Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 45,
+		launchTarget: "Live Now • Wave 10 School Pack",
+		accentGradient: "from-teal-700 via-emerald-800 to-slate-900",
+		badgeLabel: "CLASS 11–12 • CBSE + ICSE + APPLIED MATH",
+		syllabusModules: [
+			{ code: "ACC-12", title: "Accountancy: AS 3 Cash Flow, Quick Ratio & §52 Securities Premium", weightPct: 35, fintekproOverlapNote: "Board Exam High-Weightage" },
+			{ code: "ECO-12", title: "Macroeconomics: Money Multiplier, Fiscal vs Primary Deficit & BoP", weightPct: 30, fintekproOverlapNote: "NCERT & ISC Aligned" },
+			{ code: "MATH-241", title: "CBSE Applied Math (241), FMM & NFLAT: Perpetuity, Sinking Fund, EMI & CAGR", weightPct: 35, fintekproOverlapNote: "Powered by Live TVM Calculator" },
+		],
+		subCourses: [
+			{
+				courseId: "school-cbse-accountancy-eco",
+				code: "CBSE-ACC-ECO",
+				title: "CBSE / ICSE Class 11–12 Accountancy & Macroeconomics",
+				shortTitle: "Accountancy & Macro",
+				examPattern: "Board-Grade MCQs • AS 3, Quick Ratio, §52, Multiplier & BoP",
+				proPlanCode: "cbse_icse_commerce_180d",
+				priceInr: 199,
+				mrpInr: 1499,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["AS 3 Cash Flow Activity Classification", "Quick Ratio & §52 Securities Premium", "Money Multiplier, Primary Deficit & BoP"],
+			},
+			{
+				courseId: "school-cbse-applied-math-fmm",
+				code: "MATH-241-FMM",
+				title: "CBSE Applied Math (241), Financial Markets (FMM) & NFLAT",
+				shortTitle: "Applied Math & FMM",
+				examPattern: "Numerical & Literacy MCQs • Perpetuity, Sinking Fund, EMI & CAGR",
+				proPlanCode: "cbse_icse_commerce_180d",
+				priceInr: 199,
+				mrpInr: 1499,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Perpetuity Endowment & Sinking Funds", "Flat vs Reducing EMI & Exact CAGR", "Primary vs Secondary Market & NFLAT"],
+			},
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Independent academic revision by FintekPro Academy; not affiliated with CBSE, CISCE, or NCFE.",
+	},
+	{
+		slug: "cuet-ug-commerce",
+		courseId: "cuet-ug-accountancy-bst",
+		proPlanCode: "cuet_ug_commerce_180d",
+		name: "CUET-UG Accountancy, Economics & Business Studies Prep",
+		shortName: "CUET-UG Commerce",
+		category: "student_careers",
+		status: "live",
+		tagline: "Timed −0.20 Neg-Marked CBT Drills for SRCC, DU North Campus & Top B.Com (H) Colleges",
+		description:
+			"Targeted NTA CUET-UG domain preparation for Accountancy, Business Studies, and Economics with authentic −0.20 (+5/−1 ratio) negative marking simulation. Covers Partnership Goodwill/§48 Dissolution, Share Forfeiture Capital Reserve, Trading on Equity, SEBI Functions, Elasticity, GDP Deflator, Keynesian Multiplier & 1991 LPG Reforms.",
+		governingBody: "NTA CUET-UG Domain Aligned (Independent)",
+		examFormat: "Timed CBT Mocks • −0.20 Negative Marking (+5/−1 Ratio) • Weakness Heatmap",
+		priceFromInr: 249,
+		marketComparisonInr: 1999,
+		validityLabel: "180 Days Entrance Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 40,
+		launchTarget: "Live Now • Wave 10 Entrance Pack",
+		accentGradient: "from-rose-700 via-red-800 to-slate-900",
+		badgeLabel: "CUET-UG • −0.20 CBT SIMULATOR",
+		syllabusModules: [
+			{ code: "CUET-ACC", title: "Partnership Sacrificing Ratio, §48 Dissolution & Share Forfeiture Capital Reserve", weightPct: 35, fintekproOverlapNote: "High-Frequency CUET Numericals" },
+			{ code: "CUET-BST", title: "Financial Management (Trading on Equity), SEBI Functions & T-Bills / Money Markets", weightPct: 30, fintekproOverlapNote: "Overlaps NISM V-A Basics" },
+			{ code: "CUET-ECO", title: "Price Elasticity, GDP Deflator, Keynesian Multiplier, RBI OMO & 1991 LPG Reforms", weightPct: 35, fintekproOverlapNote: "Micro + Macro + IED Complete" },
+		],
+		subCourses: [
+			{
+				courseId: "cuet-ug-accountancy-bst",
+				code: "CUET-ACC-BST",
+				title: "CUET-UG Accountancy & Business Studies Domain",
+				shortTitle: "CUET Accounts & BST",
+				examPattern: "Timed CBT • −0.20 Neg • Partnership, Shares, Leverage & SEBI",
+				proPlanCode: "cuet_ug_commerce_180d",
+				priceInr: 249,
+				mrpInr: 1999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Sacrificing Ratio & §48 Dissolution Order", "Share Forfeiture Capital Reserve Math", "Trading on Equity, SEBI & T-Bills"],
+			},
+			{
+				courseId: "cuet-ug-economics",
+				code: "CUET-ECO",
+				title: "CUET-UG Microeconomics, Macroeconomics & Indian Economy",
+				shortTitle: "CUET Economics",
+				examPattern: "Timed CBT • −0.20 Neg • Elasticity, Real GDP, Multiplier & LPG 1991",
+				proPlanCode: "cuet_ug_commerce_180d",
+				priceInr: 249,
+				mrpInr: 1999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Elasticity & Total Revenue Rules", "GDP Deflator & Keynesian Multiplier", "RBI OMO, 1991 Reforms & Unemployment"],
+			},
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Independent entrance exam preparation by FintekPro Academy; not affiliated with NTA or University of Delhi.",
+	},
+	{
+		slug: "btech-quant-strats",
+		courseId: "btech-quant-probability",
+		proPlanCode: "btech_quant_strats_180d",
+		name: "B.Tech Quant, Probability & Strats Interview Prep",
+		shortName: "B.Tech Quant & Strats",
+		category: "student_careers",
+		status: "live",
+		tagline: "IIT / NIT / BITS Quant Prep: Probability Brainteasers, Kelly, PCA, Itô's Lemma & Monte Carlo",
+		description:
+			"Built for B.Tech / M.Tech / Mathematics & Computing students targeting Quant Researcher, Strats, and HFT roles at Goldman Sachs, JPM, WorldQuant, Tower Research, and Citadel. Master stopping-time coin-flip brainteasers, Bayes updates, Kelly sizing, Gambler's Ruin, PSD covariance, yield-curve PCA, Itô's Lemma, Black-Scholes replication & Monte Carlo variance reduction.",
+		governingBody: "FintekPro Quant Engineering Academy",
+		examFormat: "Interview-Grade Quant Drills • Verifiable LinkedIn Cert • Live Greeks & VaR Calc",
+		priceFromInr: 499,
+		marketComparisonInr: 3999,
+		validityLabel: "180 Days Engineering Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 55,
+		launchTarget: "Live Now • Wave 10 Engineering Pack",
+		accentGradient: "from-indigo-700 via-blue-900 to-slate-950",
+		badgeLabel: "B.TECH / CS MAGNET • QUANT & STRATS",
+		syllabusModules: [
+			{ code: "QNT-PROB", title: "Stopping Times (HH vs HT), Bayes Coin Updates, Kelly Criterion & Gambler's Ruin", weightPct: 35, fintekproOverlapNote: "Top HFT / Strats Interview Drills" },
+			{ code: "LIN-PCA", title: "PSD Covariance Matrices, Yield-Curve PCA (Level/Slope/Curvature) & Ledoit-Wolf Shrinkage", weightPct: 30, fintekproOverlapNote: "Overlaps FRM® & Quant Algo" },
+			{ code: "STOCH-MC", title: "Itô's Lemma Volatility Drag (−½σ²), Risk-Neutral Black-Scholes & Antithetic Monte Carlo", weightPct: 35, fintekproOverlapNote: "Includes Live Option Greeks Calculator" },
+		],
+		subCourses: [
+			{
+				courseId: "btech-quant-probability",
+				code: "QNT-PROB",
+				title: "Quant & Strats Probability, Expected Value & Brainteasers",
+				shortTitle: "Quant Probability",
+				examPattern: "Quant Interview MCQs • HH Stopping Time, Bayes, Kelly & Market Making",
+				proPlanCode: "btech_quant_strats_180d",
+				priceInr: 499,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Expected Coin Tosses & Bayes Updates", "Kelly Sizing & Martingale Gambler's Ruin", "Order Statistics & Adverse Selection"],
+			},
+			{
+				courseId: "btech-stochastic-lin-alg",
+				code: "QNT-STOCH",
+				title: "Financial Linear Algebra, Optimization & Stochastic Intuition",
+				shortTitle: "Stochastic & LinAlg",
+				examPattern: "Quant Math MCQs • PSD, PCA, Itô's Lemma, Black-Scholes & Monte Carlo",
+				proPlanCode: "btech_quant_strats_180d",
+				priceInr: 499,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["PSD Covariance & Yield-Curve PCA", "Itô's Lemma & Risk-Neutral Hedging", "Antithetic Monte Carlo & Ledoit-Wolf"],
+			},
+		],
+		freeStarterNismSlugs: ["series-viii-equity-derivatives"],
+		trademarkDisclaimer:
+			"Independent quantitative finance interview preparation by FintekPro Academy.",
+	},
+	{
+		slug: "btech-fintech-ml",
+		courseId: "btech-fintech-systems",
+		proPlanCode: "btech_fintech_ml_180d",
+		name: "FinTech Systems Engineering & ML for Finance (B.Tech/CS)",
+		shortName: "FinTech & ML Eng",
+		category: "student_careers",
+		status: "live",
+		tagline: "Double-Entry Ledgers, Idempotency, Outbox, 3-Way Recon, Credit KS/PSI & Financial RAG",
+		description:
+			"Production engineering & applied ML track for CS, IT, and Data Science students targeting Razorpay, PhonePe, CRED, Stripe, Zerodha, and bank AI/ML teams. Covers idempotency keys, immutable double-entry ledgers, exact integer/decimal money math, Transactional Outbox, 3-way reconciliation, Credit PD scorecards (KS/Gini/WOE/IV/PSI), Fraud PR-AUC, Purged K-Fold CV & anti-hallucination Financial RAG.",
+		governingBody: "FintekPro Engineering & AI Academy",
+		examFormat: "Systems Design & ML MCQs • Verifiable LinkedIn Engineering Certificate",
+		priceFromInr: 499,
+		marketComparisonInr: 3999,
+		validityLabel: "180 Days Engineering Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 45,
+		launchTarget: "Live Now • Wave 10 Engineering Pack",
+		accentGradient: "from-slate-800 via-cyan-900 to-zinc-950",
+		badgeLabel: "B.TECH CS/AI • LEDGERS + CREDIT ML + RAG",
+		syllabusModules: [
+			{ code: "SYS-LEDGER", title: "Idempotency Keys, Immutable Double-Entry Ledgers, BIGINT Paise & Concurrency Locks", weightPct: 35, fintekproOverlapNote: "Production Payment Backend Design" },
+			{ code: "SYS-RECON", title: "Transactional Outbox (PG + Kafka) & 3-Way Payment Gateway / Bank Escrow Reconciliation", weightPct: 25, fintekproOverlapNote: "FinTech SDE-1/SDE-2 Interviews" },
+			{ code: "ML-FIN-RAG", title: "Credit PD (KS/WOE/PSI), Fraud PR-AUC, Purged K-Fold, SHAP & Deterministic Financial RAG", weightPct: 40, fintekproOverlapNote: "GATE DA & Banking AI Roles" },
+		],
+		subCourses: [
+			{
+				courseId: "btech-fintech-systems",
+				code: "FINTECH-SYS",
+				title: "FinTech Backend, Double-Entry Ledger & Payment Systems Design",
+				shortTitle: "FinTech Systems Design",
+				examPattern: "Backend Architecture MCQs • Idempotency, Ledgers, Outbox & 3-Way Recon",
+				proPlanCode: "btech_fintech_ml_180d",
+				priceInr: 499,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Idempotency Keys & Double-Spend Locks", "Immutable Double-Entry & Paise Math", "Transactional Outbox & 3-Way Recon"],
+			},
+			{
+				courseId: "btech-ml-credit-rag",
+				code: "ML-FIN-RAG",
+				title: "ML Credit Risk Scoring, Fraud Detection & Financial RAG Systems",
+				shortTitle: "Credit ML & Fin RAG",
+				examPattern: "Applied ML MCQs • KS/WOE/PSI, PR-AUC, Purged CV, SHAP & RAG",
+				proPlanCode: "btech_fintech_ml_180d",
+				priceInr: 499,
+				mrpInr: 3999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["KS, Gini, WOE/IV & PSI Drift Checks", "Imbalanced Fraud PR-AUC & Purged CV", "SHAP Explainability & Grounded RAG"],
+			},
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Independent FinTech systems engineering & applied ML education by FintekPro Academy.",
+	},
 ];
 
 class AcademyTracksService {
@@ -3177,6 +3417,7 @@ class AcademyTracksService {
 		const fullPool = getCourseQuestionPool(track.courseId);
 		const allDirectBanks = [
 			...IIBF_PAPERS_QUESTION_BANK,
+			...ACADEMY_WAVE10_QUESTION_BANK,
 			...ACADEMY_WAVE9_QUESTION_BANK,
 			...ACADEMY_WAVE8_QUESTION_BANK,
 			...ACADEMY_WAVE7_QUESTION_BANK,

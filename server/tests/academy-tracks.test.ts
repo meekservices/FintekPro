@@ -22,6 +22,7 @@ import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
 import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
+import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { academyCertificateService } from "../services/academy-certificate-service";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
@@ -35,9 +36,9 @@ import {
 } from "../services/nism-monetization-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
-describe("FintekPro Academy Multi-Track Portal (Full 9-Wave Expansion — 47 Tracks)", () => {
-	it("exposes all 47 certification, practitioner & student tracks with topic weights summing strictly to 100%", () => {
-		expect(ACADEMY_TRACKS.length).toBe(47);
+describe("FintekPro Academy Multi-Track Portal (Full 10-Wave Expansion — 51 Tracks)", () => {
+	it("exposes all 51 certification, practitioner, student, school & engineering tracks with topic weights summing strictly to 100%", () => {
+		expect(ACADEMY_TRACKS.length).toBe(51);
 		const slugs = ACADEMY_TRACKS.map((t) => t.slug);
 		expect(slugs).toEqual([
 			"nism",
@@ -87,6 +88,10 @@ describe("FintekPro Academy Multi-Track Portal (Full 9-Wave Expansion — 47 Tra
 			"finance-analytics-tools",
 			"fintech-payments-pm",
 			"student-money-ipo",
+			"cbse-icse-commerce",
+			"cuet-ug-commerce",
+			"btech-quant-strats",
+			"btech-fintech-ml",
 		]);
 
 		for (const track of ACADEMY_TRACKS) {
@@ -125,8 +130,8 @@ describe("FintekPro Academy Multi-Track Portal (Full 9-Wave Expansion — 47 Tra
 
 	it("returns paginated track catalog and resolves CFP/FRM/CFA detail blueprints with original LOS questions & cheat sheets", async () => {
 		const catalog = await academyTracksService.listTracks({ page: 1, limit: 60 });
-		expect(catalog.total).toBe(47);
-		expect(catalog.items.length).toBe(47);
+		expect(catalog.total).toBe(51);
+		expect(catalog.items.length).toBe(51);
 
 		const cfp = await academyTracksService.getTrackBySlug("cfp");
 		expect(cfp).not.toBeNull();
@@ -637,7 +642,7 @@ describe("FintekPro Academy Multi-Track Portal (Full 9-Wave Expansion — 47 Tra
 			limit: 20,
 			category: "student_careers",
 		});
-		expect(studentCatalog.total).toBe(6);
+		expect(studentCatalog.total).toBe(10);
 
 		for (const cid of [
 			"student-ib-valuation-prep",
@@ -690,5 +695,68 @@ describe("FintekPro Academy Multi-Track Portal (Full 9-Wave Expansion — 47 Tra
 		const xml = academyTracksService.generateSitemapXml();
 		expect(xml).toContain("https://academy.fintekpro.com/tracks/campus-placements");
 		expect(xml).toContain("https://academy.fintekpro.com/tracks/student-money-ipo");
+	});
+
+	it("validates Wave 10 CBSE/ICSE Commerce, CUET-UG (-0.20 neg) & B.Tech Quant/FinTech Pack (4 tracks, 8 courses, 48 MCQs)", async () => {
+		expect(ACADEMY_WAVE10_QUESTION_BANK.length).toBe(48);
+
+		for (const cid of [
+			"school-cbse-accountancy-eco",
+			"school-cbse-applied-math-fmm",
+			"btech-quant-probability",
+			"btech-stochastic-lin-alg",
+			"btech-fintech-systems",
+			"btech-ml-credit-rag",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		// Authentic NTA CUET-UG +5/-1 (-0.20) negative marking
+		for (const cid of ["cuet-ug-accountancy-bst", "cuet-ug-economics"]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0.2);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "school-cbse-applied-math-fmm",
+				candidateName: "Diya Nair",
+			}).seriesCode,
+		).toBe("CBSE / ICSE 11–12");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "cuet-ug-economics",
+				candidateName: "Kabir Malhotra",
+			}).seriesCode,
+		).toBe("CUET-UG COMMERCE");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "btech-stochastic-lin-alg",
+				candidateName: "Siddharth Rao",
+			}).seriesCode,
+		).toBe("B.TECH QUANT");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "btech-ml-credit-rag",
+				candidateName: "Meera Iyer",
+			}).seriesCode,
+		).toBe("FINTECH & ML ENG");
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"cbse_icse_commerce_180d",
+			"cuet_ug_commerce_180d",
+			"btech_quant_strats_180d",
+			"btech_fintech_ml_180d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+
+		const xml = academyTracksService.generateSitemapXml();
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/cbse-icse-commerce");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/cuet-ug-commerce");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/btech-quant-strats");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/btech-fintech-ml");
 	});
 });

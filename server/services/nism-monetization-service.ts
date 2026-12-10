@@ -1708,6 +1708,93 @@ export const DEFAULT_NISM_PASS_PLANS: NismPlanCatalogItem[] = [
 		isActive: true,
 		sortOrder: 62,
 	},
+	// =========================================================================
+	// WAVE 10: CBSE/ICSE COMMERCE, CUET-UG & B.TECH QUANT / FINTECH PASSES
+	// =========================================================================
+	{
+		code: "cbse_icse_commerce_180d",
+		name: "CBSE / ICSE Class 11–12 Accountancy, Economics & Applied Math Pass (180 Days)",
+		description:
+			"180-day board & Olympiad companion covering Class 11–12 Accountancy (AS 3, Ratios, §52), Macroeconomics, CBSE Applied Math (241), FMM & NCFE NFLAT.",
+		tier: "core",
+		selectionMode: "fixed",
+		courseIds: ["school-cbse-accountancy-eco", "school-cbse-applied-math-fmm"],
+		basePriceInr: 199,
+		gstRatePct: 18,
+		validityDays: 180,
+		seatCount: 1,
+		feebackEligible: false,
+		features: [
+			"CBSE/ICSE Class 11–12 Accountancy, Macro & Applied Math (241) Drills",
+			"AS 3 Cash Flow, Ratios, Sinking Fund, Perpetuity & FMM Cheat Sheet",
+			"Verifiable FP-ACAD Academic Achievement Certificate + Live TVM Calculator",
+		],
+		isActive: true,
+		sortOrder: 63,
+	},
+	{
+		code: "cuet_ug_commerce_180d",
+		name: "CUET-UG Accountancy, Business Studies & Economics CBT Pass (180 Days)",
+		description:
+			"180-day NTA CUET-UG timed CBT mock pass (−0.20 negative marking) targeting SRCC, DU North Campus & top commerce colleges.",
+		tier: "bundle",
+		selectionMode: "fixed",
+		courseIds: ["cuet-ug-accountancy-bst", "cuet-ug-economics"],
+		basePriceInr: 249,
+		gstRatePct: 18,
+		validityDays: 180,
+		seatCount: 1,
+		feebackEligible: false,
+		features: [
+			"Authentic CUET-UG (−0.20 Neg) Timed CBT Mocks for Accounts, BST & Eco",
+			"Partnership §48, Share Forfeiture, Multiplier & LPG 1991 Cheat Sheet",
+			"Wrong-Only Re-attempt Drill & Chapter Weakness Heatmap",
+		],
+		isActive: true,
+		sortOrder: 64,
+	},
+	{
+		code: "btech_quant_strats_180d",
+		name: "B.Tech Quant, Probability & Strats Interview Prep Pass (180 Days)",
+		description:
+			"180-day engineering-to-quant interview accelerator covering probability brainteasers, Kelly Criterion, PSD/PCA Linear Algebra, Itô's Lemma & Monte Carlo.",
+		tier: "bundle",
+		selectionMode: "fixed",
+		courseIds: ["btech-quant-probability", "btech-stochastic-lin-alg"],
+		basePriceInr: 499,
+		gstRatePct: 18,
+		validityDays: 180,
+		seatCount: 1,
+		feebackEligible: false,
+		features: [
+			"Quant Probability Brainteasers, Bayes, Martingales & Kelly Criterion",
+			"Yield-Curve PCA, Itô's Lemma, Black-Scholes & Ledoit-Wolf Shrinkage",
+			"Verifiable FP-ACAD Quant Certificate + Live Option Greeks & VaR Calculators",
+		],
+		isActive: true,
+		sortOrder: 65,
+	},
+	{
+		code: "btech_fintech_ml_180d",
+		name: "FinTech Systems Engineering & ML for Finance (B.Tech/CS) Pass (180 Days)",
+		description:
+			"180-day FinTech & AI engineering pass covering idempotent payment APIs, immutable double-entry ledgers, Transactional Outbox, 3-way recon, Credit KS/PSI & Financial RAG.",
+		tier: "bundle",
+		selectionMode: "fixed",
+		courseIds: ["btech-fintech-systems", "btech-ml-credit-rag"],
+		basePriceInr: 499,
+		gstRatePct: 18,
+		validityDays: 180,
+		seatCount: 1,
+		feebackEligible: false,
+		features: [
+			"Idempotency, Immutable Double-Entry Ledgers, Outbox & 3-Way Recon",
+			"Credit Risk KS/WOE/IV, Fraud PR-AUC, Purged K-Fold & Anti-Hallucination RAG",
+			"Verifiable FP-ACAD LinkedIn Engineering Certificate for Campus Placements",
+		],
+		isActive: true,
+		sortOrder: 66,
+	},
 ];
 
 export const DEFAULT_NISM_COUPONS: NismCouponCatalogItem[] = [

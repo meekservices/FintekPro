@@ -167,7 +167,7 @@ export default function AcademyHomePage() {
 						</h1>
 
 						<p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-							47 institutional &amp; student tracks &amp; 135+ courses spanning Campus Placements &amp; Student Starters (IB/Big 4, SBI/IBPS/NABARD, CA/CS/CMA, Excel/SQL/Python, FinTech/UPI &amp; ₹99 First-Salary/IPO Lab), Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA, MFI/SFB), Banking &amp; Valuation (IIBF JAIIB/CAIIB, IBBI, ARCs, GIFT Leasing), Global Designations (CFP®, FRM®, CAIA®, CFA®, CMA®, CPA®, ACCA®), and Practitioner Bootcamps.
+							51 institutional, student, school &amp; engineering tracks &amp; 145+ courses spanning Students, Schools &amp; Engineering (CBSE/ICSE Class 11–12 Commerce &amp; Applied Math, CUET-UG, B.Tech Quant &amp; FinTech ML, IB/Big 4 Placements, SBI/IBPS/NABARD, CA/CS/CMA, Excel/SQL/Python, UPI/AA &amp; ₹99 First-Salary/IPO Lab), Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA), Banking &amp; Valuation (IIBF JAIIB/CAIIB, IBBI, ARCs, GIFT Leasing), and Global Designations (CFP®, FRM®, CAIA®, CFA®, CMA®, CPA®, ACCA®).
 						</p>
 
 						<div className="flex items-center gap-3 flex-wrap pt-1">
@@ -198,7 +198,7 @@ export default function AcademyHomePage() {
 						{(
 							[
 								{ id: "all", label: `All Tracks (${tracks.length})` },
-								{ id: "student_careers", label: "Students & Placements (From ₹99)" },
+								{ id: "student_careers", label: "Students, Schools & B.Tech (From ₹99)" },
 								{ id: "indian_regulatory", label: "Indian Regulatory (NISM/IRDAI/PFRDA)" },
 								{ id: "banking_valuation", label: "Banking & Valuation (IIBF/IBBI)" },
 								{ id: "global_designation", label: "Global & Market Designations" },
@@ -219,7 +219,7 @@ export default function AcademyHomePage() {
 					<Input
 						value={searchQuery}
 						onChange={(e) => setSearchQuery(e.target.value)}
-						placeholder="Search IB, Big 4, SBI PO, CA, Excel, Python, UPI, IPO, NISM, JAIIB..."
+						placeholder="Search CBSE, CUET, B.Tech Quant, IB, Big 4, SBI PO, CA, Excel, Python, UPI, NISM..."
 						className="h-8 text-xs md:w-80"
 					/>
 				</section>
@@ -231,10 +231,10 @@ export default function AcademyHomePage() {
 						<div>
 							<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
 								<GraduationCap className="h-5 w-5 text-violet-500" />
-								Students, Campus Placements &amp; Banking Exams (Starting ₹99)
+								Students, Schools (CBSE/ICSE/CUET), B.Tech Quant &amp; Placements (From ₹99)
 							</h2>
 							<p className="text-xs sm:text-sm text-muted-foreground">
-								Built for B.Com, BBA, BMS, BA Eco, B.Tech, MBA &amp; CA/CS/CMA students — verifiable LinkedIn certificates, live calculators &amp; exam-grade drills.
+								Built for Class 11–12 CBSE/ICSE, CUET-UG, B.Com/BBA/MBA, CA/CS/CMA &amp; B.Tech/CS students — verifiable LinkedIn certificates, live calculators &amp; exam-grade drills.
 							</p>
 						</div>
 					</div>
