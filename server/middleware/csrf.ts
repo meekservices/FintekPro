@@ -48,6 +48,8 @@ export const createCsrfProtection = () => {
 			"/login/verify-otp",
 			"/login/verify-pin",
 			"/register", // Registration — no session yet
+			"/academy/calculator", // Public stateless exam financial calculator (zero state mutation)
+			"/academy/waitlist", // Public pre-login Academy early-bird waitlist form (idempotent)
 			// External provider webhooks — protected by fail-closed HMAC signature verification
 			"/webhooks",
 			"/payments/cashfree/webhook",
