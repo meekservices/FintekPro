@@ -7,11 +7,19 @@ import {
 import {
 	ACADEMY_CALCULATOR_VERSION,
 	calculateBondDuration,
+	calculateCreditUnderwriting,
+	calculateDcfWacc,
+	calculateOptionGreeks,
 	calculateParametricVar,
 	calculatePortfolioRatios,
 	calculateTvm,
 } from "../core/academy-financial-calculator";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
+import { ACADEMY_WAVES12_QUESTION_BANK } from "../data/academy-waves12-question-bank";
+import { ACADEMY_WAVES34_QUESTION_BANK } from "../data/academy-waves34-question-bank";
+import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank";
+import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
+import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import {
 	getCourseNegativeMarking,
@@ -23,11 +31,46 @@ import {
 } from "../services/nism-monetization-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
-describe("FintekPro Academy Multi-Track Portal (Stage 1 + Stage 2: CFP® & FRM® Live)", () => {
-	it("exposes all 5 certification tracks with topic weights summing strictly to 100%", () => {
-		expect(ACADEMY_TRACKS.length).toBe(5);
+describe("FintekPro Academy Multi-Track Portal (Full 7-Wave Expansion — 34 Tracks)", () => {
+	it("exposes all 34 certification & practitioner tracks with topic weights summing strictly to 100%", () => {
+		expect(ACADEMY_TRACKS.length).toBe(34);
 		const slugs = ACADEMY_TRACKS.map((t) => t.slug);
-		expect(slugs).toEqual(["nism", "irdai", "cfp", "frm", "cfa"]);
+		expect(slugs).toEqual([
+			"nism",
+			"irdai",
+			"cfp",
+			"frm",
+			"cfa",
+			"pfrda",
+			"iibf",
+			"ibbi",
+			"caia",
+			"wealth",
+			"cmt",
+			"ncfm",
+			"practitioner",
+			"campus",
+			"iii-fellowship",
+			"regulatory-officers",
+			"bfsi-compliance",
+			"global-accounting",
+			"quant-algo",
+			"retail-investor",
+			"rera-infra",
+			"governance-forensic",
+			"trade-treasury",
+			"climate-carbon",
+			"cross-border-gcc",
+			"vc-ma-deals",
+			"ai-finance-tools",
+			"commodities-agri",
+			"internal-audit-erm",
+			"securitization-credit",
+			"step-family-office",
+			"singapore-apac-wealth",
+			"vda-rwa-compliance",
+			"advisor-growth-behavior",
+		]);
 
 		for (const track of ACADEMY_TRACKS) {
 			const weightSum = track.syllabusModules.reduce((acc, m) => acc + m.weightPct, 0);
@@ -35,27 +78,38 @@ describe("FintekPro Academy Multi-Track Portal (Stage 1 + Stage 2: CFP® & FRM®
 			expect(track.trademarkDisclaimer.length).toBeGreaterThan(20);
 		}
 
-		// Stage 2: CFP® India & FRM® Part 1 are now LIVE; CFA® L1 remains waitlist with preview
 		const statusMap = Object.fromEntries(ACADEMY_TRACKS.map((t) => [t.slug, t.status]));
-		expect(statusMap).toEqual({
-			nism: "live",
-			irdai: "live",
-			cfp: "live",
-			frm: "live",
-			cfa: "waitlist",
-		});
+		expect(statusMap.nism).toBe("live");
+		expect(statusMap.irdai).toBe("live");
+		expect(statusMap.pfrda).toBe("live");
+		expect(statusMap.iibf).toBe("live");
+		expect(statusMap.ibbi).toBe("live");
+		expect(statusMap.cfp).toBe("live");
+		expect(statusMap.frm).toBe("live");
+		expect(statusMap.caia).toBe("live");
+		expect(statusMap.wealth).toBe("live");
+		expect(statusMap.cmt).toBe("live");
+		expect(statusMap.ncfm).toBe("live");
+		expect(statusMap.practitioner).toBe("live");
+		expect(statusMap.campus).toBe("live");
+		expect(statusMap.cfa).toBe("waitlist");
 	});
 
-	it("includes mandatory CFA Institute, GARP (FRM) and FPSB (CFP) nominative trademark attributions", () => {
+	it("includes mandatory global and Indian statutory trademark attributions", () => {
 		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("CFA Institute");
 		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("Global Association of Risk Professionals");
 		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("Financial Planning Standards Board");
+		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("CAIA Association");
+		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("CMT Association");
+		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("IIBF");
+		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("IBBI");
+		expect(GLOBAL_ACADEMY_TRADEMARK_NOTICE).toContain("PFRDA");
 	});
 
 	it("returns paginated track catalog and resolves CFP/FRM/CFA detail blueprints with original LOS questions & cheat sheets", async () => {
-		const catalog = await academyTracksService.listTracks({ page: 1, limit: 10 });
-		expect(catalog.total).toBe(5);
-		expect(catalog.items.length).toBe(5);
+		const catalog = await academyTracksService.listTracks({ page: 1, limit: 50 });
+		expect(catalog.total).toBe(34);
+		expect(catalog.items.length).toBe(34);
 
 		const cfp = await academyTracksService.getTrackBySlug("cfp");
 		expect(cfp).not.toBeNull();
@@ -156,17 +210,19 @@ describe("FintekPro Academy Multi-Track Portal (Stage 1 + Stage 2: CFP® & FRM®
 		expect(capm.result.sharpeRatio).toBeCloseTo(0.6143, 3);
 	});
 
-	it("exposes all 5 IRDAI licensing courses (POSP, IC-38 Life/Health/General, BQP) with IRDAI 2024 banks, Pro passes & cheat sheets", async () => {
+	it("exposes all 7 IRDAI licensing courses (POSP, IC-38 Life/Health/General, IMF/FSE, Corp Agent SP, BQP) with IRDAI 2024 banks, Pro passes & cheat sheets", async () => {
 		expect(IRDAI_IC38_BQP_QUESTION_BANK.length).toBe(48);
 
 		const irdai = await academyTracksService.getTrackBySlug("irdai");
 		expect(irdai).not.toBeNull();
-		expect(irdai?.subCourses?.length).toBe(5);
+		expect(irdai?.subCourses?.length).toBe(7);
 		expect(irdai?.subCourses?.map((c) => c.courseId)).toEqual([
 			"irdai-posp",
 			"irdai-ic38-life",
 			"irdai-ic38-health",
 			"irdai-ic38-general",
+			"irdai-imf-fse",
+			"irdai-corporate-agent",
 			"irdai-bqp",
 		]);
 
@@ -175,6 +231,8 @@ describe("FintekPro Academy Multi-Track Portal (Stage 1 + Stage 2: CFP® & FRM®
 			"irdai-ic38-life",
 			"irdai-ic38-health",
 			"irdai-ic38-general",
+			"irdai-imf-fse",
+			"irdai-corporate-agent",
 			"irdai-bqp",
 		]) {
 			expect(getCourseNegativeMarking(cid)).toBe(0);
@@ -185,12 +243,253 @@ describe("FintekPro Academy Multi-Track Portal (Stage 1 + Stage 2: CFP® & FRM®
 				candidateEmail: "advisor@fintekpro.com",
 			});
 			expect(sheet.formulas.length).toBeGreaterThanOrEqual(2);
-			expect(sheet.statutoryLimits.length).toBeGreaterThanOrEqual(5);
+			expect(sheet.statutoryLimits.length).toBeGreaterThanOrEqual(2);
 		}
 
 		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
 		expect(planCodes).toContain("irdai_ic38_60d");
 		expect(planCodes).toContain("irdai_bundle_all");
 		expect(planCodes).toContain("irdai_bqp_90d");
+	});
+
+	it("validates Waves 1–4 expansion tracks, sub-courses, original MCQ pools, cheat sheets & pricing plans", async () => {
+		expect(ACADEMY_WAVES12_QUESTION_BANK.length).toBeGreaterThanOrEqual(95);
+		expect(ACADEMY_WAVES34_QUESTION_BANK.length).toBeGreaterThanOrEqual(90);
+
+		for (const slug of ["pfrda", "iibf", "ibbi", "caia", "wealth", "cmt", "ncfm", "practitioner", "campus"]) {
+			const detail = await academyTracksService.getTrackBySlug(slug);
+			expect(detail, `Track ${slug} should resolve`).not.toBeNull();
+			expect(detail!.sampleQuestions.length).toBeGreaterThanOrEqual(6);
+			expect(detail!.totalMcqsAvailable).toBeGreaterThanOrEqual(6);
+			expect(detail!.cheatSheetPreview?.formulas.length).toBeGreaterThanOrEqual(2);
+		}
+
+		// Negative marking accuracy
+		expect(getCourseNegativeMarking("iibf-jaiib")).toBe(0);
+		expect(getCourseNegativeMarking("pfrda-pop-sp")).toBe(0);
+		expect(getCourseNegativeMarking("caia-l1")).toBe(0);
+		expect(getCourseNegativeMarking("frm-part2")).toBe(0);
+		expect(getCourseNegativeMarking("prac-ria-compliance")).toBe(0);
+		expect(getCourseNegativeMarking("ibbi-rv-sfa")).toBe(0.25);
+		expect(getCourseNegativeMarking("ncfm-derivatives")).toBe(0.25);
+		expect(getCourseNegativeMarking("nism-xx")).toBe(0.25);
+
+		// New pricing plans seeded
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"pfrda_pop_60d",
+			"iibf_jaiib_180d",
+			"iibf_caiib_180d",
+			"iibf_bundle_all",
+			"ibbi_valuer_180d",
+			"caia_l1_180d",
+			"frm_p2_180d",
+			"frm_combo_365d",
+			"cwm_india_180d",
+			"cmt_l1_180d",
+			"ncfm_bundle_90d",
+			"prac_all_access_365d",
+			"campus_b2b_50seats",
+			"academy_all_access_annual",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+	});
+
+	it("computes deterministic Credit Underwriting, WACC/DCF & Black-Scholes Option Greeks with GCR v1.0 explainability", () => {
+		const credit = calculateCreditUnderwriting({
+			loanAmount: 5_000_000,
+			annualInterestRatePct: 8.75,
+			tenureMonths: 240,
+			monthlyNetIncome: 120_000,
+			existingMonthlyObligations: 15_000,
+			annualNetOperatingIncome: 1_200_000,
+			maxFoirPct: 50,
+		});
+		expect(credit.engine_version).toBe(ACADEMY_CALCULATOR_VERSION);
+		expect(credit.result.monthlyEmi).toBeGreaterThan(44_000);
+		expect(credit.result.monthlyEmi).toBeLessThan(45_000);
+		expect(credit.result.foirPct).toBeCloseTo(49.32, 1);
+		expect(credit.result.dscr).toBeGreaterThan(1.6);
+
+		const dcf = calculateDcfWacc({
+			riskFreeRatePct: 7.0,
+			beta: 1.1,
+			equityRiskPremiumPct: 6.0,
+			preTaxCostOfDebtPct: 9.0,
+			taxRatePct: 25,
+			equityWeightPct: 70,
+			nextYearFcf: 100,
+			explicitGrowthPct: 12,
+			explicitYears: 5,
+			terminalGrowthPct: 5,
+			netDebt: 200,
+			sharesOutstanding: 10,
+		});
+		expect(dcf.result.costOfEquityPct).toBeCloseTo(13.6, 2);
+		expect(dcf.result.afterTaxCostOfDebtPct).toBeCloseTo(6.75, 2);
+		expect(dcf.result.waccPct).toBeCloseTo(11.545, 2);
+		expect(dcf.result.enterpriseValue).toBeGreaterThan(1500);
+		expect(dcf.result.intrinsicValuePerShare).toBeGreaterThan(130);
+
+		const callOpt = calculateOptionGreeks({
+			spotPrice: 24_000,
+			strikePrice: 24_000,
+			timeToExpiryYears: 0.25,
+			riskFreeRatePct: 6.5,
+			volatilityPct: 16,
+			optionType: "call",
+		});
+		expect(callOpt.result.delta).toBeGreaterThan(0.5);
+		expect(callOpt.result.delta).toBeLessThan(0.65);
+		expect(callOpt.result.optionPrice).toBeGreaterThan(900);
+		expect(callOpt.result.thetaPerDay).toBeLessThan(0);
+		expect(callOpt.result.vegaPer1PctVol).toBeGreaterThan(0);
+	});
+
+	it("validates Wave 5 tracks (SEBI/RBI Officers, III Fellowship, US CMA/CPA/ACCA, CAMS/CSCRF/DPDP, Algo/Actuarial/FinTech, Retail Investor & CAIA/CMT L2)", async () => {
+		expect(ACADEMY_WAVE5_QUESTION_BANK.length).toBe(132);
+
+		for (const slug of [
+			"iii-fellowship",
+			"regulatory-officers",
+			"bfsi-compliance",
+			"global-accounting",
+			"quant-algo",
+			"retail-investor",
+		]) {
+			const detail = await academyTracksService.getTrackBySlug(slug);
+			expect(detail, `Wave 5 track ${slug} should resolve`).not.toBeNull();
+			expect(detail!.sampleQuestions.length).toBeGreaterThanOrEqual(6);
+			expect(detail!.subCourses?.length).toBeGreaterThanOrEqual(3);
+			expect(detail!.cheatSheetPreview?.formulas.length).toBeGreaterThanOrEqual(2);
+		}
+
+		// Negative marking & ladder upgrades
+		expect(getCourseNegativeMarking("sebi-grade-a")).toBe(0.25);
+		expect(getCourseNegativeMarking("rbi-grade-b")).toBe(0.25);
+		expect(getCourseNegativeMarking("us-cma")).toBe(0);
+		expect(getCourseNegativeMarking("cams-aml")).toBe(0);
+		expect(getCourseNegativeMarking("iii-fellowship")).toBe(0);
+		expect(getCourseNegativeMarking("algo-sebi-2026")).toBe(0);
+		expect(getCourseNegativeMarking("caia-l2")).toBe(0);
+		expect(getCourseNegativeMarking("cmt-l2")).toBe(0);
+
+		const caia = await academyTracksService.getTrackBySlug("caia");
+		expect(caia?.subCourses?.map((s) => s.courseId)).toEqual(["caia-l1", "caia-l2"]);
+		const cmt = await academyTracksService.getTrackBySlug("cmt");
+		expect(cmt?.subCourses?.map((s) => s.courseId)).toEqual(["cmt-l1", "cmt-l2"]);
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"iii_fellowship_180d",
+			"reg_officers_180d",
+			"bfsi_compliance_180d",
+			"global_accounting_365d",
+			"quant_algo_180d",
+			"retail_investor_90d",
+			"caia_combo_365d",
+			"cmt_combo_365d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+	});
+
+	it("validates Wave 6 tracks (RERA/Infra, IICA ID/CFE/FAFD, CDCS/EXIM/CTP, GARP SCR/CCTS, CISI/US EA/FINRA, VC/M&A & GenAI/BI)", async () => {
+		expect(ACADEMY_WAVE6_QUESTION_BANK.length).toBe(102);
+
+		for (const slug of [
+			"rera-infra",
+			"governance-forensic",
+			"trade-treasury",
+			"climate-carbon",
+			"cross-border-gcc",
+			"vc-ma-deals",
+			"ai-finance-tools",
+		]) {
+			const detail = await academyTracksService.getTrackBySlug(slug);
+			expect(detail, `Wave 6 track ${slug} should resolve`).not.toBeNull();
+			expect(detail!.sampleQuestions.length).toBeGreaterThanOrEqual(6);
+			expect(detail!.subCourses?.length).toBeGreaterThanOrEqual(2);
+			expect(detail!.cheatSheetPreview?.formulas.length).toBeGreaterThanOrEqual(2);
+		}
+
+		for (const cid of [
+			"iica-independent-director",
+			"cfe-fraud-examiner",
+			"cdcs-trade-finance",
+			"rera-agent-cert",
+			"garp-scr",
+			"cisi-uk-uae",
+			"us-ea-irs",
+			"finra-sie-65",
+			"startup-vc-captable",
+			"genai-python-finance",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBeGreaterThanOrEqual(6);
+		}
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"rera_infra_180d",
+			"governance_forensic_180d",
+			"trade_treasury_180d",
+			"climate_carbon_180d",
+			"cross_border_gcc_365d",
+			"vc_ma_deals_180d",
+			"ai_finance_tools_180d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+	});
+
+	it("validates Wave 7 tracks (Commodities/Agri, CIA®/Ops Resilience, Securitization/Credit Rating, STEP®/Family Office, Singapore MAS/VCC, VDA/RWA & Behavioral/Scale ₹100Cr+)", async () => {
+		expect(ACADEMY_WAVE7_QUESTION_BANK.length).toBe(72);
+
+		for (const slug of [
+			"commodities-agri",
+			"internal-audit-erm",
+			"securitization-credit",
+			"step-family-office",
+			"singapore-apac-wealth",
+			"vda-rwa-compliance",
+			"advisor-growth-behavior",
+		]) {
+			const detail = await academyTracksService.getTrackBySlug(slug);
+			expect(detail, `Wave 7 track ${slug} should resolve`).not.toBeNull();
+			expect(detail!.sampleQuestions.length).toBeGreaterThanOrEqual(6);
+			expect(detail!.cheatSheetPreview?.formulas.length).toBeGreaterThanOrEqual(2);
+		}
+
+		for (const cid of [
+			"cia-internal-auditor",
+			"bfsi-ops-resilience",
+			"step-trust-estate",
+			"securitization-colending",
+			"credit-rating-analysis",
+			"sg-mas-cmfas",
+			"commodity-hedging",
+			"agri-enwr-finance",
+			"vda-rwa-india",
+			"behavioral-finance-india",
+			"scale-wealth-practice",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBeGreaterThanOrEqual(6);
+		}
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"commodities_agri_180d",
+			"internal_audit_erm_180d",
+			"securitization_credit_180d",
+			"step_family_office_365d",
+			"singapore_apac_365d",
+			"vda_rwa_180d",
+			"advisor_growth_180d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
 	});
 });

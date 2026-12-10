@@ -15,7 +15,14 @@ export const ACADEMY_CALCULATOR_VERSION = "academy-fin-calc-v1.0.0";
 export interface CalculatorExplainability<TInputs, TResult> {
 	engine_version: string;
 	calculation_timestamp: string;
-	calculator_type: "tvm" | "bond_duration" | "parametric_var" | "portfolio_ratios";
+	calculator_type:
+		| "tvm"
+		| "bond_duration"
+		| "parametric_var"
+		| "portfolio_ratios"
+		| "credit_underwriting"
+		| "dcf_wacc"
+		| "option_greeks";
 	inputs_used: TInputs;
 	formula_applied: string;
 	intermediate_steps: string[];
@@ -91,6 +98,74 @@ export interface PortfolioRatiosResult {
 	sharpeRatio: number;
 	treynorRatioPct: number;
 	equityRiskPremiumPct: number;
+}
+
+export interface CreditUnderwritingInputs {
+	loanAmount: number;
+	annualInterestRatePct: number;
+	tenureMonths: number;
+	monthlyNetIncome: number;
+	existingMonthlyObligations?: number;
+	annualNetOperatingIncome?: number;
+	maxFoirPct?: number;
+}
+
+export interface CreditUnderwritingResult {
+	monthlyEmi: number;
+	totalPayable: number;
+	totalInterest: number;
+	foirPct: number;
+	dscr: number | null;
+	maxEligibleLoanByFoir: number;
+	underwritingBand: "Strong" | "Acceptable" | "Stretched";
+}
+
+export interface DcfWaccInputs {
+	riskFreeRatePct: number;
+	beta: number;
+	equityRiskPremiumPct: number;
+	preTaxCostOfDebtPct: number;
+	taxRatePct: number;
+	equityWeightPct: number;
+	nextYearFcf: number;
+	explicitGrowthPct: number;
+	explicitYears: number;
+	terminalGrowthPct: number;
+	netDebt?: number;
+	sharesOutstanding?: number;
+}
+
+export interface DcfWaccResult {
+	costOfEquityPct: number;
+	afterTaxCostOfDebtPct: number;
+	waccPct: number;
+	pvExplicitFcf: number;
+	terminalValue: number;
+	pvTerminalValue: number;
+	enterpriseValue: number;
+	equityValue: number;
+	intrinsicValuePerShare: number | null;
+}
+
+export interface OptionGreeksInputs {
+	spotPrice: number;
+	strikePrice: number;
+	timeToExpiryYears: number;
+	riskFreeRatePct: number;
+	volatilityPct: number;
+	optionType: "call" | "put";
+	dividendYieldPct?: number;
+}
+
+export interface OptionGreeksResult {
+	optionPrice: number;
+	d1: number;
+	d2: number;
+	delta: number;
+	gamma: number;
+	vegaPer1PctVol: number;
+	thetaPerDay: number;
+	rhoPer1PctRate: number;
 }
 
 function round(val: number, decimals = 4): number {
@@ -390,6 +465,264 @@ export function calculatePortfolioRatios(
 			sharpeRatio: round(sharpe, 4),
 			treynorRatioPct: round(treynor, 4),
 			equityRiskPremiumPct: round(erp, 4),
+		},
+	};
+}
+
+/**
+ * Deterministic standard Normal CDF Φ(x) via Abramowitz & Stegun 7.1.26 approximation.
+ *
+ * Purpose: Zero-dependency deterministic Normal CDF for Black-Scholes-Merton pricing & Greeks.
+ * Inputs: x (finite real number).
+ * Outputs: Probability Φ(x) in [0, 1] accurate to < 7.5e-8.
+ * Edge cases: Symmetric for negative x via 1 − Φ(|x|).
+ */
+function standardNormalCdf(x: number): number {
+	const sign = x < 0 ? -1 : 1;
+	const absX = Math.abs(x) / Math.SQRT2;
+	const t = 1 / (1 + 0.3275911 * absX);
+	const a1 = 0.254829592;
+	const a2 = -0.284496736;
+	const a3 = 1.421413741;
+	const a4 = -1.453152027;
+	const a5 = 1.061405429;
+	const poly = ((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t;
+	const erf = 1 - poly * Math.exp(-absX * absX);
+	return 0.5 * (1 + sign * erf);
+}
+
+/**
+ * Deterministic Credit Underwriting Calculator (EMI, FOIR, DSCR & Max Loan Eligibility).
+ *
+ * Purpose: Core banking & credit appraisal engine for IIBF JAIIB/CAIIB/CCP & Credit DSA Bootcamp.
+ * Inputs: loanAmount, annualInterestRatePct, tenureMonths, monthlyNetIncome, optional existingMonthlyObligations, annualNetOperatingIncome, maxFoirPct.
+ * Outputs: EMI, total interest, FOIR %, DSCR, max eligible loan at policy FOIR cap, and underwriting band.
+ * Edge cases: Handles 0% interest rate without division by zero; clamps negative disposable income to 0.
+ */
+export function calculateCreditUnderwriting(
+	inputs: CreditUnderwritingInputs,
+): CalculatorExplainability<CreditUnderwritingInputs, CreditUnderwritingResult> {
+	const n = Math.max(1, Math.floor(inputs.tenureMonths));
+	const r = inputs.annualInterestRatePct / 100 / 12;
+	const existing = Math.max(0, inputs.existingMonthlyObligations ?? 0);
+	const maxFoirPct = inputs.maxFoirPct ?? 50;
+
+	let emi = 0;
+	let emiFactor = 0;
+	if (Math.abs(r) < 1e-12) {
+		emi = inputs.loanAmount / n;
+		emiFactor = 1 / n;
+	} else {
+		const pow = (1 + r) ** n;
+		emiFactor = (r * pow) / (pow - 1);
+		emi = inputs.loanAmount * emiFactor;
+	}
+
+	const totalPayable = emi * n;
+	const totalInterest = totalPayable - inputs.loanAmount;
+	const foirPct =
+		inputs.monthlyNetIncome > 0
+			? ((existing + emi) / inputs.monthlyNetIncome) * 100
+			: 100;
+
+	const annualDebtService = (existing + emi) * 12;
+	const dscr =
+		typeof inputs.annualNetOperatingIncome === "number" && annualDebtService > 0
+			? inputs.annualNetOperatingIncome / annualDebtService
+			: null;
+
+	const maxMonthlyEmiAllowed = Math.max(
+		0,
+		(inputs.monthlyNetIncome * maxFoirPct) / 100 - existing,
+	);
+	const maxEligibleLoanByFoir =
+		emiFactor > 0 ? maxMonthlyEmiAllowed / emiFactor : 0;
+
+	let underwritingBand: "Strong" | "Acceptable" | "Stretched" = "Strong";
+	if (foirPct > maxFoirPct || (dscr !== null && dscr < 1.25)) {
+		underwritingBand = "Stretched";
+	} else if (foirPct > maxFoirPct - 10 || (dscr !== null && dscr < 1.5)) {
+		underwritingBand = "Acceptable";
+	}
+
+	const steps = [
+		`Monthly rate r = ${inputs.annualInterestRatePct}% / 12 = ${round(r * 100, 4)}%, Tenure N = ${n} months`,
+		`Monthly EMI = ${round(emi, 2)} → Total Payable = ${round(totalPayable, 2)} (Interest = ${round(totalInterest, 2)})`,
+		`FOIR = (${round(existing, 2)} + ${round(emi, 2)}) / ${round(inputs.monthlyNetIncome, 2)} = ${round(foirPct, 2)}% (Policy Cap: ${maxFoirPct}%)`,
+		`Max Eligible Loan at ${maxFoirPct}% FOIR = ${round(maxEligibleLoanByFoir, 2)}`,
+	];
+	if (dscr !== null) {
+		steps.push(
+			`DSCR = Annual NOI ${round(inputs.annualNetOperatingIncome ?? 0, 2)} / Annual Debt Service ${round(annualDebtService, 2)} = ${round(dscr, 4)}x`,
+		);
+	}
+
+	return {
+		engine_version: ACADEMY_CALCULATOR_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		calculator_type: "credit_underwriting",
+		inputs_used: inputs,
+		formula_applied:
+			"EMI = P·r·(1+r)^n / [(1+r)^n − 1]; FOIR = (Existing + EMI) / Net Income; DSCR = Annual NOI / Annual Debt Service",
+		intermediate_steps: steps,
+		result: {
+			monthlyEmi: round(emi, 2),
+			totalPayable: round(totalPayable, 2),
+			totalInterest: round(totalInterest, 2),
+			foirPct: round(foirPct, 2),
+			dscr: dscr === null ? null : round(dscr, 4),
+			maxEligibleLoanByFoir: round(maxEligibleLoanByFoir, 2),
+			underwritingBand,
+		},
+	};
+}
+
+/**
+ * Deterministic WACC & Multi-Stage DCF Valuation Engine (CAPM + Gordon Growth Terminal Value).
+ *
+ * Purpose: Core valuation engine for IBBI Registered Valuer (SFA), CFA® L1/L2, and Financial Modeling.
+ * Inputs: CAPM parameters, debt cost & tax rate, capital structure weight, FCF, growth & terminal assumptions.
+ * Outputs: Ke, after-tax Kd, WACC, PV of explicit FCFs, Terminal Value, Enterprise Value, Equity Value & intrinsic price/share.
+ * Edge cases: Enforces WACC > terminalGrowthPct (guards denominator to prevent negative/infinite terminal values).
+ */
+export function calculateDcfWacc(
+	inputs: DcfWaccInputs,
+): CalculatorExplainability<DcfWaccInputs, DcfWaccResult> {
+	const kePct = inputs.riskFreeRatePct + inputs.beta * inputs.equityRiskPremiumPct;
+	const kdAfterTaxPct = inputs.preTaxCostOfDebtPct * (1 - inputs.taxRatePct / 100);
+	const wE = Math.min(100, Math.max(0, inputs.equityWeightPct)) / 100;
+	const wD = 1 - wE;
+	const waccPct = wE * kePct + wD * kdAfterTaxPct;
+	const wacc = waccPct / 100;
+	const gExplicit = inputs.explicitGrowthPct / 100;
+	const gTerminal = inputs.terminalGrowthPct / 100;
+	const years = Math.max(1, Math.min(20, Math.floor(inputs.explicitYears)));
+
+	if (wacc <= gTerminal) {
+		throw new Error(
+			`WACC (${round(waccPct, 2)}%) must exceed terminal growth rate (${inputs.terminalGrowthPct}%) for finite Gordon Growth Terminal Value.`,
+		);
+	}
+
+	let pvExplicit = 0;
+	let lastFcf = inputs.nextYearFcf;
+	for (let t = 1; t <= years; t++) {
+		const fcfT = t === 1 ? inputs.nextYearFcf : lastFcf * (1 + gExplicit);
+		lastFcf = fcfT;
+		pvExplicit += fcfT / (1 + wacc) ** t;
+	}
+
+	const terminalFcf = lastFcf * (1 + gTerminal);
+	const terminalValue = terminalFcf / (wacc - gTerminal);
+	const pvTerminalValue = terminalValue / (1 + wacc) ** years;
+	const enterpriseValue = pvExplicit + pvTerminalValue;
+	const netDebt = inputs.netDebt ?? 0;
+	const equityValue = enterpriseValue - netDebt;
+	const intrinsicValuePerShare =
+		typeof inputs.sharesOutstanding === "number" && inputs.sharesOutstanding > 0
+			? equityValue / inputs.sharesOutstanding
+			: null;
+
+	return {
+		engine_version: ACADEMY_CALCULATOR_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		calculator_type: "dcf_wacc",
+		inputs_used: inputs,
+		formula_applied:
+			"Ke = Rf + β·ERP; WACC = wE·Ke + wD·Kd·(1−T); TV = FCF_n·(1+g)/(WACC−g); EV = ΣPV(FCF) + PV(TV)",
+		intermediate_steps: [
+			`Cost of Equity Ke = ${inputs.riskFreeRatePct}% + ${inputs.beta} × ${inputs.equityRiskPremiumPct}% = ${round(kePct, 4)}%`,
+			`After-Tax Cost of Debt Kd(1−T) = ${inputs.preTaxCostOfDebtPct}% × (1 − ${inputs.taxRatePct}%) = ${round(kdAfterTaxPct, 4)}%`,
+			`WACC = ${round(wE * 100, 2)}% × ${round(kePct, 4)}% + ${round(wD * 100, 2)}% × ${round(kdAfterTaxPct, 4)}% = ${round(waccPct, 4)}%`,
+			`PV of ${years}-Yr Explicit FCFs = ${round(pvExplicit, 2)}; Terminal Value = ${round(terminalValue, 2)} (PV = ${round(pvTerminalValue, 2)})`,
+			`Enterprise Value = ${round(enterpriseValue, 2)} − Net Debt ${round(netDebt, 2)} = Equity Value ${round(equityValue, 2)}`,
+		],
+		result: {
+			costOfEquityPct: round(kePct, 4),
+			afterTaxCostOfDebtPct: round(kdAfterTaxPct, 4),
+			waccPct: round(waccPct, 4),
+			pvExplicitFcf: round(pvExplicit, 2),
+			terminalValue: round(terminalValue, 2),
+			pvTerminalValue: round(pvTerminalValue, 2),
+			enterpriseValue: round(enterpriseValue, 2),
+			equityValue: round(equityValue, 2),
+			intrinsicValuePerShare:
+				intrinsicValuePerShare === null ? null : round(intrinsicValuePerShare, 2),
+		},
+	};
+}
+
+/**
+ * Deterministic Black-Scholes-Merton Option Pricing & Greeks Calculator.
+ *
+ * Purpose: Core derivatives pricing & risk engine for FRM® Part 1/2, CAIA®, CFA®, CMT®, and NISM VIII.
+ * Inputs: spotPrice, strikePrice, timeToExpiryYears, riskFreeRatePct, volatilityPct, optionType (call|put), optional dividendYieldPct.
+ * Outputs: Option theoretical price, d1, d2, Delta, Gamma, Vega (per 1% vol), Theta (per calendar day), Rho (per 1% rate).
+ * Edge cases: Validates positive S, K, T, and volatility; supports continuous dividend yield q.
+ */
+export function calculateOptionGreeks(
+	inputs: OptionGreeksInputs,
+): CalculatorExplainability<OptionGreeksInputs, OptionGreeksResult> {
+	const S = inputs.spotPrice;
+	const K = inputs.strikePrice;
+	const T = Math.max(1e-5, inputs.timeToExpiryYears);
+	const r = inputs.riskFreeRatePct / 100;
+	const q = (inputs.dividendYieldPct ?? 0) / 100;
+	const sigma = Math.max(1e-5, inputs.volatilityPct / 100);
+	const sqrtT = Math.sqrt(T);
+
+	const d1 = (Math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
+	const d2 = d1 - sigma * sqrtT;
+
+	const nd1 = standardNormalCdf(d1);
+	const nd2 = standardNormalCdf(d2);
+	const nMinusD1 = standardNormalCdf(-d1);
+	const nMinusD2 = standardNormalCdf(-d2);
+	const pdfD1 = Math.exp(-0.5 * d1 * d1) / Math.sqrt(2 * Math.PI);
+
+	const discQ = Math.exp(-q * T);
+	const discR = Math.exp(-r * T);
+
+	const isCall = inputs.optionType === "call";
+	const optionPrice = isCall
+		? S * discQ * nd1 - K * discR * nd2
+		: K * discR * nMinusD2 - S * discQ * nMinusD1;
+
+	const delta = isCall ? discQ * nd1 : discQ * (nd1 - 1);
+	const gamma = (discQ * pdfD1) / (S * sigma * sqrtT);
+	const vegaPer1PctVol = (S * discQ * pdfD1 * sqrtT) / 100;
+
+	const thetaAnnual = isCall
+		? -(S * discQ * pdfD1 * sigma) / (2 * sqrtT) - r * K * discR * nd2 + q * S * discQ * nd1
+		: -(S * discQ * pdfD1 * sigma) / (2 * sqrtT) + r * K * discR * nMinusD2 - q * S * discQ * nMinusD1;
+	const thetaPerDay = thetaAnnual / 365;
+
+	const rhoPer1PctRate = isCall
+		? (K * T * discR * nd2) / 100
+		: -(K * T * discR * nMinusD2) / 100;
+
+	return {
+		engine_version: ACADEMY_CALCULATOR_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		calculator_type: "option_greeks",
+		inputs_used: inputs,
+		formula_applied:
+			"C = S·e^(−qT)·N(d1) − K·e^(−rT)·N(d2); d1 = [ln(S/K) + (r−q+σ²/2)T]/(σ√T); d2 = d1 − σ√T",
+		intermediate_steps: [
+			`d1 = ${round(d1, 4)}, d2 = ${round(d2, 4)} (N(d1) = ${round(nd1, 4)}, N(d2) = ${round(nd2, 4)})`,
+			`Theoretical ${isCall ? "Call" : "Put"} Price = ${round(optionPrice, 4)}`,
+			`Delta = ${round(delta, 4)}, Gamma = ${round(gamma, 6)}, Vega (per 1% σ) = ${round(vegaPer1PctVol, 4)}`,
+			`Theta (per day) = ${round(thetaPerDay, 4)}, Rho (per 1% r) = ${round(rhoPer1PctRate, 4)}`,
+		],
+		result: {
+			optionPrice: round(optionPrice, 4),
+			d1: round(d1, 4),
+			d2: round(d2, 4),
+			delta: round(delta, 4),
+			gamma: round(gamma, 6),
+			vegaPer1PctVol: round(vegaPer1PctVol, 4),
+			thetaPerDay: round(thetaPerDay, 4),
+			rhoPer1PctRate: round(rhoPer1PctRate, 4),
 		},
 	};
 }

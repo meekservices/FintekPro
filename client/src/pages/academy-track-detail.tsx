@@ -57,7 +57,7 @@ interface SubCourseItem {
 }
 
 interface TrackDetailPayload {
-	slug: "nism" | "irdai" | "cfp" | "frm" | "cfa";
+	slug: string;
 	courseId: string;
 	proPlanCode: string;
 	name: string;
@@ -226,13 +226,19 @@ export default function AcademyTrackDetailPage() {
 	).length;
 
 	const defaultCalcTab =
-		track?.slug === "frm"
+		track?.slug === "frm" || track?.slug === "climate-carbon" || track?.slug === "commodities-agri"
 			? "parametric_var"
-			: track?.slug === "cfa"
+			: track?.slug === "cfa" || track?.slug === "regulatory-officers" || track?.slug === "retail-investor" || track?.slug === "trade-treasury" || track?.slug === "securitization-credit"
 				? "bond_duration"
-				: track?.slug === "cfp"
+				: track?.slug === "cfp" || track?.slug === "pfrda" || track?.slug === "wealth" || track?.slug === "iii-fellowship" || track?.slug === "cross-border-gcc" || track?.slug === "step-family-office" || track?.slug === "singapore-apac-wealth" || track?.slug === "advisor-growth-behavior"
 					? "tvm"
-					: "portfolio_ratios";
+					: track?.slug === "iibf" || track?.slug === "practitioner" || track?.slug === "bfsi-compliance" || track?.slug === "rera-infra" || track?.slug === "governance-forensic" || track?.slug === "internal-audit-erm"
+						? "credit_underwriting"
+						: track?.slug === "ibbi" || track?.slug === "ncfm" || track?.slug === "campus" || track?.slug === "global-accounting" || track?.slug === "vc-ma-deals" || track?.slug === "ai-finance-tools" || track?.slug === "vda-rwa-compliance"
+							? "dcf_wacc"
+							: track?.slug === "caia" || track?.slug === "cmt" || track?.slug === "quant-algo"
+								? "option_greeks"
+								: "portfolio_ratios";
 
 	return (
 		<AcademyLayout>

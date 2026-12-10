@@ -12,6 +12,9 @@ import { logger } from "../logger";
 import { academyTracksService } from "../services/academy-tracks-service";
 import {
 	calculateBondDuration,
+	calculateCreditUnderwriting,
+	calculateDcfWacc,
+	calculateOptionGreeks,
 	calculateParametricVar,
 	calculatePortfolioRatios,
 	calculateTvm,
@@ -64,7 +67,42 @@ const asyncHandler =
 	};
 
 const joinWaitlistSchema = z.object({
-	trackSlug: z.enum(["nism", "irdai", "cfp", "frm", "cfa"]),
+	trackSlug: z.enum([
+		"nism",
+		"irdai",
+		"pfrda",
+		"iii-fellowship",
+		"rera-infra",
+		"commodities-agri",
+		"iibf",
+		"ibbi",
+		"regulatory-officers",
+		"bfsi-compliance",
+		"governance-forensic",
+		"trade-treasury",
+		"internal-audit-erm",
+		"securitization-credit",
+		"cfp",
+		"frm",
+		"cfa",
+		"caia",
+		"wealth",
+		"cmt",
+		"ncfm",
+		"global-accounting",
+		"climate-carbon",
+		"cross-border-gcc",
+		"step-family-office",
+		"singapore-apac-wealth",
+		"practitioner",
+		"quant-algo",
+		"retail-investor",
+		"vc-ma-deals",
+		"ai-finance-tools",
+		"vda-rwa-compliance",
+		"advisor-growth-behavior",
+		"campus",
+	]),
 	email: z.string().email().max(255),
 	fullName: z.string().min(2).max(160).optional(),
 	phone: z.string().max(32).optional(),
@@ -83,7 +121,7 @@ router.get(
 	"/tracks",
 	asyncHandler(async (req, res) => {
 		const page = Number(req.query.page ?? 1);
-		const limit = Number(req.query.limit ?? 20);
+		const limit = Number(req.query.limit ?? 50);
 		const category =
 			typeof req.query.category === "string" ? req.query.category : undefined;
 		const data = await academyTracksService.listTracks({ page, limit, category });
@@ -167,6 +205,41 @@ const calculatorRequestSchema = z.discriminatedUnion("type", [
 		portfolioStdDevPct: z.number().positive().max(300),
 		portfolioBeta: z.number().min(-5).max(10),
 	}),
+	z.object({
+		type: z.literal("credit_underwriting"),
+		loanAmount: z.number().positive().max(1e11),
+		annualInterestRatePct: z.number().min(0).max(60),
+		tenureMonths: z.number().int().min(1).max(480),
+		monthlyNetIncome: z.number().positive().max(1e10),
+		existingMonthlyObligations: z.number().min(0).max(1e10).optional(),
+		annualNetOperatingIncome: z.number().min(0).max(1e11).optional(),
+		maxFoirPct: z.number().min(10).max(90).optional(),
+	}),
+	z.object({
+		type: z.literal("dcf_wacc"),
+		riskFreeRatePct: z.number().min(0).max(30),
+		beta: z.number().min(-2).max(5),
+		equityRiskPremiumPct: z.number().min(0).max(30),
+		preTaxCostOfDebtPct: z.number().min(0).max(40),
+		taxRatePct: z.number().min(0).max(60),
+		equityWeightPct: z.number().min(0).max(100),
+		nextYearFcf: z.number().positive().max(1e11),
+		explicitGrowthPct: z.number().min(-50).max(100),
+		explicitYears: z.number().int().min(1).max(20),
+		terminalGrowthPct: z.number().min(-5).max(15),
+		netDebt: z.number().min(-1e11).max(1e11).optional(),
+		sharesOutstanding: z.number().positive().max(1e12).optional(),
+	}),
+	z.object({
+		type: z.literal("option_greeks"),
+		spotPrice: z.number().positive().max(1e9),
+		strikePrice: z.number().positive().max(1e9),
+		timeToExpiryYears: z.number().positive().max(30),
+		riskFreeRatePct: z.number().min(-5).max(40),
+		volatilityPct: z.number().positive().max(300),
+		optionType: z.enum(["call", "put"]),
+		dividendYieldPct: z.number().min(0).max(30).optional(),
+	}),
 ]);
 
 /**
@@ -196,8 +269,14 @@ router.post(
 			output = calculateBondDuration(payload);
 		} else if (payload.type === "parametric_var") {
 			output = calculateParametricVar(payload);
-		} else {
+		} else if (payload.type === "portfolio_ratios") {
 			output = calculatePortfolioRatios(payload);
+		} else if (payload.type === "credit_underwriting") {
+			output = calculateCreditUnderwriting(payload);
+		} else if (payload.type === "dcf_wacc") {
+			output = calculateDcfWacc(payload);
+		} else {
+			output = calculateOptionGreeks(payload);
 		}
 
 		logger.info("ACADEMY_CALCULATOR_COMPUTED", {

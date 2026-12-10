@@ -27,11 +27,17 @@ import { AcademyLayout } from "@/components/layout/AcademyLayout";
 import { useSubdomain } from "@/hooks/useSubdomain";
 import { useToast } from "@/hooks/use-toast";
 
+type TrackCategory =
+	| "indian_regulatory"
+	| "banking_valuation"
+	| "global_designation"
+	| "practitioner_bootcamp";
+
 interface TrackSummary {
-	slug: "nism" | "irdai" | "cfp" | "frm" | "cfa";
+	slug: string;
 	name: string;
 	shortName: string;
-	category: "indian_regulatory" | "global_designation";
+	category: TrackCategory;
 	status: "live" | "waitlist";
 	tagline: string;
 	description: string;
@@ -56,6 +62,8 @@ export default function AcademyHomePage() {
 	const base = isAcademyPortal ? "" : "/academy";
 
 	const [waitlistTrack, setWaitlistTrack] = useState<TrackSummary | null>(null);
+	const [activeCategory, setActiveCategory] = useState<"all" | TrackCategory>("all");
+	const [searchQuery, setSearchQuery] = useState("");
 	const [email, setEmail] = useState("");
 	const [fullName, setFullName] = useState("");
 	const [targetWindow, setTargetWindow] = useState("Q1–Q2 2027");
@@ -63,7 +71,7 @@ export default function AcademyHomePage() {
 
 	useEffect(() => {
 		document.title =
-			"FintekPro Academy — NISM, IRDAI, CFP®, FRM® & CFA® Certification Prep";
+			"FintekPro Academy — NISM, IRDAI, PFRDA, IIBF, IBBI, CFP®, FRM®, CAIA®, CFA® & Practitioner Prep";
 	}, []);
 
 	const { data: tracksRes, refetch } = useQuery<{
@@ -74,8 +82,21 @@ export default function AcademyHomePage() {
 	});
 
 	const tracks = tracksRes?.data?.items ?? [];
-	const indianTracks = tracks.filter((t) => t.category === "indian_regulatory");
-	const globalTracks = tracks.filter((t) => t.category === "global_designation");
+	const normalizedQuery = searchQuery.trim().toLowerCase();
+	const filteredTracks = tracks.filter((t) => {
+		if (activeCategory !== "all" && t.category !== activeCategory) return false;
+		if (!normalizedQuery) return true;
+		return (
+			t.name.toLowerCase().includes(normalizedQuery) ||
+			t.shortName.toLowerCase().includes(normalizedQuery) ||
+			t.tagline.toLowerCase().includes(normalizedQuery) ||
+			t.governingBody.toLowerCase().includes(normalizedQuery)
+		);
+	});
+	const indianTracks = filteredTracks.filter((t) => t.category === "indian_regulatory");
+	const bankingTracks = filteredTracks.filter((t) => t.category === "banking_valuation");
+	const globalTracks = filteredTracks.filter((t) => t.category === "global_designation");
+	const practitionerTracks = filteredTracks.filter((t) => t.category === "practitioner_bootcamp");
 
 	const handleJoinWaitlist = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -136,14 +157,14 @@ export default function AcademyHomePage() {
 						</div>
 
 						<h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
-							From NISM &amp; IRDAI to{" "}
+							From NISM, IRDAI &amp; IIBF to{" "}
 							<span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-emerald-300">
-								CFP®, FRM® &amp; CFA®
+								CFP®, FRM®, CAIA® &amp; CFA®
 							</span>
 						</h1>
 
 						<p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-							One unified learning ecosystem for Indian wealth advisors, risk analysts, bankers, and finance students — visual vector masterclasses, deterministic worked numericals, authentic CBT simulators, and 100% Fee-Back on FintekPro Partner Empanelment.
+							34 institutional tracks &amp; 110+ courses spanning Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA), Banking, Audit &amp; Structured Debt (IIBF, IBBI, SEBI/RBI Grade A-B, CIA®, CFE®, CDCS®, PTCs, CAMS®, CSCRF, DPDP), Global Wealth &amp; Accounting (CFP®, FRM®, SCR®, CAIA®, CFA®, STEP®, MAS VCC, CMA®, CPA®, ACCA®, CISI, US EA), and VC/M&amp;A, Algo, VDA/RWA, GenAI &amp; Advisor Growth Bootcamps.
 						</p>
 
 						<div className="flex items-center gap-3 flex-wrap pt-1">
@@ -168,7 +189,39 @@ export default function AcademyHomePage() {
 					</div>
 				</section>
 
+				{/* Category Filter Pills & Catalog Search */}
+				<section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-card border border-border rounded-2xl p-3.5">
+					<div className="flex items-center gap-1.5 flex-wrap">
+						{(
+							[
+								{ id: "all", label: `All Tracks (${tracks.length})` },
+								{ id: "indian_regulatory", label: "Indian Regulatory (NISM/IRDAI/PFRDA)" },
+								{ id: "banking_valuation", label: "Banking & Valuation (IIBF/IBBI)" },
+								{ id: "global_designation", label: "Global & Market Designations" },
+								{ id: "practitioner_bootcamp", label: "Practitioner & Campus B2B" },
+							] as const
+						).map((tab) => (
+							<Button
+								key={tab.id}
+								size="sm"
+								variant={activeCategory === tab.id ? "default" : "outline"}
+								className="h-8 text-xs font-semibold"
+								onClick={() => setActiveCategory(tab.id)}
+							>
+								{tab.label}
+							</Button>
+						))}
+					</div>
+					<Input
+						value={searchQuery}
+						onChange={(e) => setSearchQuery(e.target.value)}
+						placeholder="Search NISM, CIA, STEP, PTC, MAS, RERA, CFE, VDA, GenAI..."
+						className="h-8 text-xs md:w-80"
+					/>
+				</section>
+
 				{/* Live Indian Regulatory Licensing Tracks */}
+				{indianTracks.length > 0 && (
 				<section className="space-y-4">
 					<div className="flex items-center justify-between gap-2 flex-wrap">
 						<div>
@@ -259,16 +312,91 @@ export default function AcademyHomePage() {
 						))}
 					</div>
 				</section>
+				)}
 
-				{/* Upcoming Global Designations: CFP, FRM, CFA */}
+				{/* Indian Banking, Credit & Valuation Tracks: IIBF & IBBI */}
+				{bankingTracks.length > 0 && (
+				<section className="space-y-4">
+					<div>
+						<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
+							<Building2 className="h-5 w-5 text-blue-500" />
+							Indian Banking, Credit &amp; Statutory Valuation (IIBF &amp; IBBI)
+						</h2>
+						<p className="text-xs sm:text-sm text-muted-foreground">
+							JAIIB, CAIIB, CCP, CTP, DRA, IBBI Registered Valuer (SFA) &amp; IBC Insolvency — backed by deterministic EMI/FOIR/DSCR and WACC/DCF calculators.
+						</p>
+					</div>
+
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+						{bankingTracks.map((track) => (
+							<div
+								key={track.slug}
+								className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm hover:shadow-lg hover:border-blue-500/50 transition-all flex flex-col justify-between"
+							>
+								<div>
+									<div className={`p-5 bg-gradient-to-br ${track.accentGradient} text-white space-y-2`}>
+										<div className="flex items-center justify-between gap-2">
+											<Badge className="bg-sky-400 text-slate-950 font-extrabold text-[10px]">
+												{track.badgeLabel}
+											</Badge>
+											<span className="text-[11px] font-mono text-white/80">
+												{track.governingBody}
+											</span>
+										</div>
+										<h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+											{track.name}
+										</h3>
+										<p className="text-xs text-white/85">{track.tagline}</p>
+									</div>
+									<div className="p-5 space-y-3">
+										<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+											{track.description}
+										</p>
+										<div className="text-xs font-mono text-foreground bg-muted/40 border border-border/60 rounded-lg px-3 py-2">
+											{track.examFormat}
+										</div>
+									</div>
+								</div>
+								<div className="px-5 pb-5 pt-3 border-t border-border/60 flex items-center justify-between gap-3 flex-wrap">
+									<div>
+										<div className="flex items-baseline gap-1.5">
+											<span className="text-xl font-extrabold text-foreground">
+												₹{track.priceFromInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-xs text-muted-foreground line-through">
+												₹{track.marketComparisonInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-[11px] text-muted-foreground">+ GST</span>
+										</div>
+										<div className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold">
+											{track.validityLabel} • Deterministic Calculators Included
+										</div>
+									</div>
+									<Button
+										size="sm"
+										className="h-9 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs gap-1"
+										onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+									>
+										<span>Explore Track</span>
+										<ArrowRight className="h-3.5 w-3.5" />
+									</Button>
+								</div>
+							</div>
+						))}
+					</div>
+				</section>
+				)}
+
+				{/* Global & Market Designations: CFP, FRM, CAIA, CFA, CWM, CMT, NCFM */}
+				{globalTracks.length > 0 && (
 				<section className="space-y-4">
 					<div>
 						<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
 							<Globe className="h-5 w-5 text-amber-500" />
-							Global Finance Designations — CFP® &amp; FRM® Live Now
+							Global &amp; Market Designations — CFP®, FRM®, CAIA®, CWM®, CMT®, NCFM &amp; CFA®
 						</h2>
 						<p className="text-xs sm:text-sm text-muted-foreground">
-							CFP® India &amp; FRM® Part 1 are now LIVE with original LOS question banks, deterministic Exam Calculators &amp; Formula Sheets — use <strong className="font-mono text-foreground">EARLYBIRD25</strong> for 25% off!
+							Original LOS question banks, 7 deterministic Exam Calculators &amp; Formula Sheets — use <strong className="font-mono text-foreground">EARLYBIRD25</strong> for 25% off!
 						</p>
 					</div>
 
@@ -363,6 +491,80 @@ export default function AcademyHomePage() {
 						))}
 					</div>
 				</section>
+				)}
+
+				{/* Applied Practitioner Bootcamps & Campus B2B */}
+				{practitionerTracks.length > 0 && (
+				<section className="space-y-4">
+					<div>
+						<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
+							<Sparkles className="h-5 w-5 text-emerald-500" />
+							Applied Practitioner Bootcamps &amp; Campus B2B Placement Tracks
+						</h2>
+						<p className="text-xs sm:text-sm text-muted-foreground">
+							Proprietary FintekPro Verified Practitioner Credentials with zero external exam fees — ideal for RIAs, CAs, Loan DSAs, Equity Analysts &amp; MBA/B.Com Colleges.
+						</p>
+					</div>
+
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+						{practitionerTracks.map((track) => (
+							<div
+								key={track.slug}
+								className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm hover:shadow-lg hover:border-emerald-500/50 transition-all flex flex-col justify-between"
+							>
+								<div>
+									<div className={`p-5 bg-gradient-to-br ${track.accentGradient} text-white space-y-2`}>
+										<div className="flex items-center justify-between gap-2">
+											<Badge className="bg-emerald-400 text-slate-950 font-extrabold text-[10px]">
+												{track.badgeLabel}
+											</Badge>
+											<span className="text-[11px] font-mono text-white/80">
+												{track.governingBody}
+											</span>
+										</div>
+										<h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+											{track.name}
+										</h3>
+										<p className="text-xs text-white/85">{track.tagline}</p>
+									</div>
+									<div className="p-5 space-y-3">
+										<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+											{track.description}
+										</p>
+										<div className="text-xs font-mono text-foreground bg-muted/40 border border-border/60 rounded-lg px-3 py-2">
+											{track.examFormat}
+										</div>
+									</div>
+								</div>
+								<div className="px-5 pb-5 pt-3 border-t border-border/60 flex items-center justify-between gap-3 flex-wrap">
+									<div>
+										<div className="flex items-baseline gap-1.5">
+											<span className="text-xl font-extrabold text-foreground">
+												₹{track.priceFromInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-xs text-muted-foreground line-through">
+												₹{track.marketComparisonInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-[11px] text-muted-foreground">+ GST</span>
+										</div>
+										<div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+											{track.validityLabel}
+										</div>
+									</div>
+									<Button
+										size="sm"
+										className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1"
+										onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+									>
+										<span>Explore Bootcamp</span>
+										<ArrowRight className="h-3.5 w-3.5" />
+									</Button>
+								</div>
+							</div>
+						))}
+					</div>
+				</section>
+				)}
 
 				{/* B2B Corporate, Colleges & Partner Flywheel Strip */}
 				<section className="grid grid-cols-1 md:grid-cols-2 gap-5">

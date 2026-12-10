@@ -5,7 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-type CalcTab = "tvm" | "bond_duration" | "parametric_var" | "portfolio_ratios";
+type CalcTab =
+	| "tvm"
+	| "bond_duration"
+	| "parametric_var"
+	| "portfolio_ratios"
+	| "credit_underwriting"
+	| "dcf_wacc"
+	| "option_greeks";
 
 interface CalcResponsePayload {
 	engine_version: string;
@@ -57,6 +64,33 @@ export function AcademyFinancialCalculator({
 	const [capmStd, setCapmStd] = useState("14.0");
 	const [capmBeta, setCapmBeta] = useState("1.2");
 
+	// Credit Underwriting (EMI / FOIR / DSCR) state
+	const [credLoan, setCredLoan] = useState("5000000");
+	const [credRate, setCredRate] = useState("8.75");
+	const [credMonths, setCredMonths] = useState("240");
+	const [credIncome, setCredIncome] = useState("120000");
+	const [credExisting, setCredExisting] = useState("15000");
+	const [credNoi, setCredNoi] = useState("1200000");
+
+	// WACC & DCF state
+	const [dcfRf, setDcfRf] = useState("7.0");
+	const [dcfBeta, setDcfBeta] = useState("1.1");
+	const [dcfErp, setDcfErp] = useState("6.0");
+	const [dcfKd, setDcfKd] = useState("9.0");
+	const [dcfTax, setDcfTax] = useState("25");
+	const [dcfEqW, setDcfEqW] = useState("70");
+	const [dcfFcf, setDcfFcf] = useState("100");
+	const [dcfGrow, setDcfGrow] = useState("12");
+	const [dcfTermG, setDcfTermG] = useState("5");
+
+	// Option Greeks (Black-Scholes) state
+	const [optSpot, setOptSpot] = useState("24000");
+	const [optStrike, setOptStrike] = useState("24000");
+	const [optTime, setOptTime] = useState("0.25");
+	const [optRf, setOptRf] = useState("6.5");
+	const [optVol, setOptVol] = useState("16");
+	const [optType, setOptType] = useState<"call" | "put">("call");
+
 	const compute = async (tab: CalcTab = activeTab) => {
 		setLoading(true);
 		setError(null);
@@ -92,7 +126,7 @@ export function AcademyFinancialCalculator({
 					horizonDays: Number(varHorizon),
 					tradingDaysPerYear: 252,
 				};
-			} else {
+			} else if (tab === "portfolio_ratios") {
 				body = {
 					type: "portfolio_ratios",
 					portfolioReturnPct: Number(capmRp),
@@ -100,6 +134,41 @@ export function AcademyFinancialCalculator({
 					marketReturnPct: Number(capmRm),
 					portfolioStdDevPct: Number(capmStd),
 					portfolioBeta: Number(capmBeta),
+				};
+			} else if (tab === "credit_underwriting") {
+				body = {
+					type: "credit_underwriting",
+					loanAmount: Number(credLoan),
+					annualInterestRatePct: Number(credRate),
+					tenureMonths: Number(credMonths),
+					monthlyNetIncome: Number(credIncome),
+					existingMonthlyObligations: Number(credExisting) || 0,
+					annualNetOperatingIncome: Number(credNoi) || undefined,
+					maxFoirPct: 50,
+				};
+			} else if (tab === "dcf_wacc") {
+				body = {
+					type: "dcf_wacc",
+					riskFreeRatePct: Number(dcfRf),
+					beta: Number(dcfBeta),
+					equityRiskPremiumPct: Number(dcfErp),
+					preTaxCostOfDebtPct: Number(dcfKd),
+					taxRatePct: Number(dcfTax),
+					equityWeightPct: Number(dcfEqW),
+					nextYearFcf: Number(dcfFcf),
+					explicitGrowthPct: Number(dcfGrow),
+					explicitYears: 5,
+					terminalGrowthPct: Number(dcfTermG),
+				};
+			} else {
+				body = {
+					type: "option_greeks",
+					spotPrice: Number(optSpot),
+					strikePrice: Number(optStrike),
+					timeToExpiryYears: Number(optTime),
+					riskFreeRatePct: Number(optRf),
+					volatilityPct: Number(optVol),
+					optionType: optType,
 				};
 			}
 
@@ -146,11 +215,14 @@ export function AcademyFinancialCalculator({
 					setError(null);
 				}}
 			>
-				<TabsList className="grid grid-cols-2 sm:grid-cols-4 h-auto gap-1">
+				<TabsList className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 h-auto gap-1">
 					<TabsTrigger value="tvm" className="text-xs py-1.5">TVM / SIP</TabsTrigger>
 					<TabsTrigger value="bond_duration" className="text-xs py-1.5">Duration &amp; Bond</TabsTrigger>
-					<TabsTrigger value="parametric_var" className="text-xs py-1.5">VaR &amp; ES (FRM)</TabsTrigger>
+					<TabsTrigger value="parametric_var" className="text-xs py-1.5">VaR &amp; ES</TabsTrigger>
 					<TabsTrigger value="portfolio_ratios" className="text-xs py-1.5">CAPM &amp; Sharpe</TabsTrigger>
+					<TabsTrigger value="credit_underwriting" className="text-xs py-1.5">EMI / FOIR / DSCR</TabsTrigger>
+					<TabsTrigger value="dcf_wacc" className="text-xs py-1.5">WACC &amp; DCF</TabsTrigger>
+					<TabsTrigger value="option_greeks" className="text-xs py-1.5">Option Greeks</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="tvm" className="space-y-3 pt-2">
@@ -287,6 +359,108 @@ export function AcademyFinancialCalculator({
 						<div className="space-y-1">
 							<label htmlFor="calc-capm-beta" className="text-[11px] font-medium text-muted-foreground">Beta (β)</label>
 							<Input id="calc-capm-beta" type="number" step="0.05" value={capmBeta} onChange={(e) => setCapmBeta(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+					</div>
+				</TabsContent>
+
+				<TabsContent value="credit_underwriting" className="space-y-3 pt-2">
+					<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+						<div className="space-y-1">
+							<label htmlFor="calc-cred-loan" className="text-[11px] font-medium text-muted-foreground">Loan (₹)</label>
+							<Input id="calc-cred-loan" type="number" value={credLoan} onChange={(e) => setCredLoan(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-cred-rate" className="text-[11px] font-medium text-muted-foreground">Rate % p.a.</label>
+							<Input id="calc-cred-rate" type="number" step="0.05" value={credRate} onChange={(e) => setCredRate(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-cred-months" className="text-[11px] font-medium text-muted-foreground">Tenure (Mo)</label>
+							<Input id="calc-cred-months" type="number" value={credMonths} onChange={(e) => setCredMonths(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-cred-inc" className="text-[11px] font-medium text-muted-foreground">Net Income/Mo</label>
+							<Input id="calc-cred-inc" type="number" value={credIncome} onChange={(e) => setCredIncome(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-cred-exist" className="text-[11px] font-medium text-muted-foreground">Existing EMI</label>
+							<Input id="calc-cred-exist" type="number" value={credExisting} onChange={(e) => setCredExisting(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-cred-noi" className="text-[11px] font-medium text-muted-foreground">Annual NOI</label>
+							<Input id="calc-cred-noi" type="number" value={credNoi} onChange={(e) => setCredNoi(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+					</div>
+				</TabsContent>
+
+				<TabsContent value="dcf_wacc" className="space-y-3 pt-2">
+					<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-rf" className="text-[11px] font-medium text-muted-foreground">Rf %</label>
+							<Input id="calc-dcf-rf" type="number" step="0.1" value={dcfRf} onChange={(e) => setDcfRf(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-beta" className="text-[11px] font-medium text-muted-foreground">Beta (β)</label>
+							<Input id="calc-dcf-beta" type="number" step="0.05" value={dcfBeta} onChange={(e) => setDcfBeta(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-erp" className="text-[11px] font-medium text-muted-foreground">ERP %</label>
+							<Input id="calc-dcf-erp" type="number" step="0.1" value={dcfErp} onChange={(e) => setDcfErp(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-kd" className="text-[11px] font-medium text-muted-foreground">Pre-Tax Kd %</label>
+							<Input id="calc-dcf-kd" type="number" step="0.1" value={dcfKd} onChange={(e) => setDcfKd(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-eqw" className="text-[11px] font-medium text-muted-foreground">Equity Wt %</label>
+							<Input id="calc-dcf-eqw" type="number" value={dcfEqW} onChange={(e) => setDcfEqW(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-tax" className="text-[11px] font-medium text-muted-foreground">Tax Rate %</label>
+							<Input id="calc-dcf-tax" type="number" value={dcfTax} onChange={(e) => setDcfTax(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-fcf" className="text-[11px] font-medium text-muted-foreground">Yr-1 FCF (Cr)</label>
+							<Input id="calc-dcf-fcf" type="number" value={dcfFcf} onChange={(e) => setDcfFcf(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-grow" className="text-[11px] font-medium text-muted-foreground">5-Yr Growth %</label>
+							<Input id="calc-dcf-grow" type="number" step="0.5" value={dcfGrow} onChange={(e) => setDcfGrow(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-dcf-tg" className="text-[11px] font-medium text-muted-foreground">Terminal g %</label>
+							<Input id="calc-dcf-tg" type="number" step="0.25" value={dcfTermG} onChange={(e) => setDcfTermG(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+					</div>
+				</TabsContent>
+
+				<TabsContent value="option_greeks" className="space-y-3 pt-2">
+					<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+						<div className="space-y-1">
+							<label htmlFor="calc-opt-spot" className="text-[11px] font-medium text-muted-foreground">Spot (S)</label>
+							<Input id="calc-opt-spot" type="number" value={optSpot} onChange={(e) => setOptSpot(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-opt-strike" className="text-[11px] font-medium text-muted-foreground">Strike (K)</label>
+							<Input id="calc-opt-strike" type="number" value={optStrike} onChange={(e) => setOptStrike(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-opt-time" className="text-[11px] font-medium text-muted-foreground">Time (Yrs)</label>
+							<Input id="calc-opt-time" type="number" step="0.05" value={optTime} onChange={(e) => setOptTime(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-opt-rf" className="text-[11px] font-medium text-muted-foreground">Risk-Free %</label>
+							<Input id="calc-opt-rf" type="number" step="0.1" value={optRf} onChange={(e) => setOptRf(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<label htmlFor="calc-opt-vol" className="text-[11px] font-medium text-muted-foreground">Vol (σ) %</label>
+							<Input id="calc-opt-vol" type="number" step="0.5" value={optVol} onChange={(e) => setOptVol(e.target.value)} className="h-8 text-xs font-mono" />
+						</div>
+						<div className="space-y-1">
+							<span className="text-[11px] font-medium text-muted-foreground block">Type</span>
+							<div className="grid grid-cols-2 gap-1.5">
+								<Button type="button" size="sm" variant={optType === "call" ? "default" : "outline"} className="h-8 text-xs font-mono" onClick={() => setOptType("call")}>Call</Button>
+								<Button type="button" size="sm" variant={optType === "put" ? "default" : "outline"} className="h-8 text-xs font-mono" onClick={() => setOptType("put")}>Put</Button>
+							</div>
 						</div>
 					</div>
 				</TabsContent>

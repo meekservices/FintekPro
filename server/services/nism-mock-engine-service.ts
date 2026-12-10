@@ -18,6 +18,11 @@ import { DEFAULT_COURSES, type NismPracticeQuestion } from "./nism-lms-service";
 import { NISM_PRACTICE_BANK } from "./nism-question-bank";
 import { NISM_2026_EXPANDED_BANK } from "../data/nism-2026-expanded-bank";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
+import { ACADEMY_WAVES12_QUESTION_BANK } from "../data/academy-waves12-question-bank";
+import { ACADEMY_WAVES34_QUESTION_BANK } from "../data/academy-waves34-question-bank";
+import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank";
+import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
+import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
 import {
@@ -105,8 +110,65 @@ export function getCourseNegativeMarking(courseId: string): number {
 		id === "nism-cpe-mf" ||
 		id === "cfp-india" ||
 		id === "frm-part1" ||
+		id === "frm-part2" ||
+		id === "caia-l1" ||
+		id === "caia-l2" ||
 		id === "cfa-l1" ||
-		id.startsWith("irdai-")
+		id === "cfa-l2" ||
+		id === "cfa-l3" ||
+		id === "cfa-esg" ||
+		id === "cwm-india" ||
+		id === "qpfp-india" ||
+		id === "cmt-l1" ||
+		id === "cmt-l2" ||
+		id === "us-cma" ||
+		id === "us-cpa" ||
+		id === "acca-global" ||
+		id === "gstp-itp-india" ||
+		id === "cams-aml" ||
+		id === "sebi-cscrf" ||
+		id === "dpdp-bfsi" ||
+		id === "algo-sebi-2026" ||
+		id === "actuarial-acet" ||
+		id === "fintech-india-arch" ||
+		id === "sebi-investor-cert" ||
+		id === "itr-capital-gains" ||
+		id === "retail-fixed-income" ||
+		id === "iica-independent-director" ||
+		id === "cfe-fraud-examiner" ||
+		id === "forensic-audit-india" ||
+		id === "cdcs-trade-finance" ||
+		id === "exim-fema-india" ||
+		id === "afp-ctp-global" ||
+		id === "rera-agent-cert" ||
+		id === "infra-project-finance" ||
+		id === "garp-scr" ||
+		id === "india-ccts-carbon" ||
+		id === "cisi-uk-uae" ||
+		id === "us-ea-irs" ||
+		id === "finra-sie-65" ||
+		id === "startup-vc-captable" ||
+		id === "ma-lbo-india" ||
+		id === "genai-python-finance" ||
+		id === "excel-powerbi-cfo" ||
+		id === "cia-internal-auditor" ||
+		id === "bfsi-ops-resilience" ||
+		id === "step-trust-estate" ||
+		id === "family-business-csr" ||
+		id === "securitization-colending" ||
+		id === "credit-rating-analysis" ||
+		id === "sg-mas-cmfas" ||
+		id === "commodity-hedging" ||
+		id === "agri-enwr-finance" ||
+		id === "vda-rwa-india" ||
+		id === "behavioral-finance-india" ||
+		id === "scale-wealth-practice" ||
+		id.startsWith("iii-") ||
+		id.startsWith("irdai-") ||
+		id.startsWith("iibf-") ||
+		id.startsWith("pfrda-") ||
+		id.startsWith("prac-") ||
+		id.startsWith("campus-")
 	) {
 		return 0;
 	}
@@ -151,6 +213,11 @@ function mapPospToPracticeQuestions(
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
 	const combinedBank = [
+		...ACADEMY_WAVE7_QUESTION_BANK,
+		...ACADEMY_WAVE6_QUESTION_BANK,
+		...ACADEMY_WAVE5_QUESTION_BANK,
+		...ACADEMY_WAVES12_QUESTION_BANK,
+		...ACADEMY_WAVES34_QUESTION_BANK,
 		...IRDAI_IC38_BQP_QUESTION_BANK,
 		...ACADEMY_GLOBAL_QUESTION_BANK,
 		...NISM_2026_EXPANDED_BANK,
@@ -194,6 +261,137 @@ export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] 
 			...IRDAI_IC38_BQP_QUESTION_BANK.filter((q) => q.courseId !== "irdai-bqp"),
 			...mapPospToPracticeQuestions(["General", "Regulations & Conduct"]),
 		];
+	} else if (id === "irdai-imf-fse" || id === "irdai-corporate-agent") {
+		inherited = [
+			...IRDAI_IC38_BQP_QUESTION_BANK.filter((q) =>
+				["irdai-ic38-life", "irdai-ic38-health", "irdai-ic38-general"].includes(q.courseId),
+			),
+			...mapPospToPracticeQuestions(["Regulations & Conduct"]),
+		];
+	} else if (id === "caia-l1") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xixa", "nism-xxia"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "frm-part2") {
+		inherited = combinedBank.filter((q) =>
+			["frm-part1", "nism-iv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "pfrda-pop-sp") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xvii", "nism-xa"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "cwm-india" || id === "qpfp-india") {
+		inherited = combinedBank.filter((q) =>
+			["cfp-india", "nism-xa", "nism-xb"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "cmt-l1" || id === "ncfm-technical-analysis") {
+		inherited = combinedBank.filter((q) =>
+			["cmt-l1", "ncfm-technical-analysis", "nism-xv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "ncfm-derivatives") {
+		inherited = combinedBank.filter((q) =>
+			["nism-viii", "nism-i"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "ncfm-financial-modeling" || id === "prac-fin-modeling") {
+		inherited = combinedBank.filter((q) =>
+			["ncfm-financial-modeling", "prac-fin-modeling", "nism-xv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "ibbi-rv-sfa") {
+		inherited = combinedBank.filter((q) =>
+			["prac-fin-modeling", "nism-xv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "prac-ria-compliance") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xa", "nism-xb"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "prac-hni-tax-nri" || id === "nism-xx") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xx", "prac-hni-tax-nri", "nism-xxia"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "prac-credit-dsa") {
+		inherited = combinedBank.filter((q) =>
+			["iibf-ccp", "iibf-jaiib"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "campus-capital-markets") {
+		inherited = combinedBank.filter((q) =>
+			["nism-va", "nism-viii", "nism-xv", "ncfm-capital-market"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "cfa-l2" || id === "cfa-l3") {
+		inherited = combinedBank.filter((q) =>
+			["cfa-l1", "nism-xv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "caia-l2") {
+		inherited = combinedBank.filter((q) =>
+			["caia-l1", "nism-xixa"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "cmt-l2") {
+		inherited = combinedBank.filter((q) =>
+			["cmt-l1", "ncfm-technical-analysis"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "sebi-grade-a") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xv", "ibbi-rv-sfa"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "rbi-grade-b") {
+		inherited = combinedBank.filter((q) =>
+			["iibf-jaiib", "iibf-caiib"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "iii-licentiate" || id === "iii-associateship" || id === "iii-fellowship" || id === "irdai-sla") {
+		inherited = combinedBank.filter((q) =>
+			["irdai-bqp", "irdai-ic38-general"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "itr-capital-gains") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xx", "prac-hni-tax-nri"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "retail-fixed-income") {
+		inherited = combinedBank.filter((q) =>
+			["nism-iv", "iibf-ctp"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "algo-sebi-2026") {
+		inherited = combinedBank.filter((q) =>
+			["ncfm-derivatives", "nism-viii"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "garp-scr" || id === "india-ccts-carbon") {
+		inherited = combinedBank.filter((q) =>
+			["cfa-esg", "garp-scr"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "forensic-audit-india") {
+		inherited = combinedBank.filter((q) =>
+			["cfe-fraud-examiner", "prac-fin-modeling"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "exim-fema-india") {
+		inherited = combinedBank.filter((q) =>
+			["cdcs-trade-finance", "iibf-ctp"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "infra-project-finance" || id === "ma-lbo-india") {
+		inherited = combinedBank.filter((q) =>
+			["prac-fin-modeling", "ibbi-rv-sfa"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "us-ea-irs") {
+		inherited = combinedBank.filter((q) =>
+			["us-cpa"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "cia-internal-auditor" || id === "bfsi-ops-resilience") {
+		inherited = combinedBank.filter((q) =>
+			["sebi-cscrf", "cfe-fraud-examiner"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "step-trust-estate" || id === "family-business-csr") {
+		inherited = combinedBank.filter((q) =>
+			["cwm-india", "prac-hni-tax-nri"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "securitization-colending" || id === "credit-rating-analysis") {
+		inherited = combinedBank.filter((q) =>
+			["iibf-ccp", "iibf-caiib"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "sg-mas-cmfas") {
+		inherited = combinedBank.filter((q) =>
+			["cisi-uk-uae", "cwm-india"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "behavioral-finance-india" || id === "scale-wealth-practice") {
+		inherited = combinedBank.filter((q) =>
+			["prac-ria-compliance", "qpfp-india"].includes(q.courseId.toLowerCase()),
+		);
 	}
 
 	const seen = new Set<string>();
