@@ -22,7 +22,9 @@ replit.nix
 railway.toml
 nixpacks.toml
 brain
-docs
+docs/*
+!docs/POLICY_AND_SOP_PROPRIETARY_ALGO_TRADING.md
+!docs/POLICY_AND_SOP_CLIENT_ALGO_TRADING.md
 *.sql
 *.pgdump
 *.gz
