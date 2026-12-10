@@ -301,7 +301,9 @@ EXPLORIUM_PARTNER_ID=EXPLORIUM_PARTNER_ID:latest,\
 EXPLORIUM_WEBHOOK_SECRET=EXPLORIUM_WEBHOOK_SECRET:latest,\
 PROBE42_API_KEY=PROBE42_API_KEY:latest,\
 UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,\
-UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest\
+UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,\
+ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,\
+ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest\
 "
 
 
@@ -639,7 +641,33 @@ else
       2>&1 | tail -3
 fi
 
-echo "✅ All 10 Cloud Run Jobs updated — next executions will have DB access + latest code."
+echo ""
+echo "🔧 Updating/Creating fintekpro-prop-algo-paper job..."
+if gcloud run jobs describe fintekpro-prop-algo-paper --project=$PROJECT_ID --region=$REGION >/dev/null 2>&1; then
+  gcloud run jobs update fintekpro-prop-algo-paper \
+      --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
+      --project=$PROJECT_ID \
+      --region=$REGION \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --command="node" \
+      --args="dist/jobs/prop-algo-paper.js" \
+      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest" \
+      --task-timeout=600 \
+      2>&1 | tail -3
+else
+  gcloud run jobs create fintekpro-prop-algo-paper \
+      --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
+      --project=$PROJECT_ID \
+      --region=$REGION \
+      --set-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --command="node" \
+      --args="dist/jobs/prop-algo-paper.js" \
+      --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest" \
+      --task-timeout=600 \
+      2>&1 | tail -3
+fi
+
+echo "✅ All 11 Cloud Run Jobs updated — next executions will have DB access + latest code."
 
 # ── Firebase Hosting Deploy (serves the static frontend at partner.fintekpro.com) ──
 echo ""

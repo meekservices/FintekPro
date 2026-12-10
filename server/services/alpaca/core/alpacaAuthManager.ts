@@ -27,6 +27,81 @@ export class AlpacaAuthManager {
 		return !!(this.keyId && this.secretKey);
 	}
 
+	/**
+	 * Checks whether Alpaca Trading API (Paper or Live) credentials are available.
+	 * Uses dedicated ALPACA_TRADING_API_KEY / ALPACA_TRADING_SECRET_KEY env vars
+	 * to preserve Chinese Wall separation from client Broker API credentials,
+	 * with a fallback if ALPACA_API_KEY is a Trading API key (PK/AK prefix).
+	 */
+	get isTradingApiConfigured(): boolean {
+		const { keyId, secretKey } = this.getTradingCredentials();
+		return !!(keyId && secretKey);
+	}
+
+	/**
+	 * Returns Alpaca Trading API key/secret read dynamically from environment variables.
+	 */
+	getTradingCredentials(): { keyId: string; secretKey: string } {
+		const explicitKey = process.env.ALPACA_TRADING_API_KEY?.trim() || "";
+		const explicitSecret = process.env.ALPACA_TRADING_SECRET_KEY?.trim() || "";
+		if (explicitKey && explicitSecret) {
+			return { keyId: explicitKey, secretKey: explicitSecret };
+		}
+		const fallbackKey = (process.env.ALPACA_API_KEY || this.keyId || "").trim();
+		const fallbackSecret = (process.env.ALPACA_SECRET_KEY || this.secretKey || "").trim();
+		if (/^(PK|AK)/i.test(fallbackKey) && fallbackSecret) {
+			return { keyId: fallbackKey, secretKey: fallbackSecret };
+		}
+		return { keyId: "", secretKey: "" };
+	}
+
+	/**
+	 * Returns the Alpaca Trading API base URL (defaults to Paper Trading v2).
+	 */
+	getTradingBaseUrl(): string {
+		const configured = process.env.ALPACA_TRADING_BASE_URL?.trim();
+		if (configured) {
+			return configured.replace(/\/+$/, "");
+		}
+		return this.isPaper
+			? "https://paper-api.alpaca.markets/v2"
+			: "https://api.alpaca.markets/v2";
+	}
+
+	/**
+	 * Returns the Alpaca Market Data v2 base URL.
+	 */
+	getMarketDataUrl(): string {
+		return (process.env.ALPACA_DATA_URL || "https://data.alpaca.markets/v2").replace(/\/+$/, "");
+	}
+
+	/**
+	 * Returns header-based authentication for Alpaca Trading API & Market Data API.
+	 * Throws if Trading API credentials are not configured.
+	 */
+	getTradingAuthHeaders(): Record<string, string> {
+		const { keyId, secretKey } = this.getTradingCredentials();
+		if (!keyId || !secretKey) {
+			throw new Error("Alpaca Trading API credentials not configured (ALPACA_TRADING_API_KEY / ALPACA_TRADING_SECRET_KEY)");
+		}
+		return {
+			"APCA-API-KEY-ID": keyId,
+			"APCA-API-SECRET-KEY": secretKey,
+			"Content-Type": "application/json",
+		};
+	}
+
+	/**
+	 * Resolves authentication headers for Alpaca Market Data v2.
+	 * Prefers Trading API headers when configured; falls back to Broker API OAuth Bearer token.
+	 */
+	async getMarketDataAuthHeaders(): Promise<Record<string, string>> {
+		if (this.isTradingApiConfigured) {
+			return this.getTradingAuthHeaders();
+		}
+		return this.getAuthHeaders();
+	}
+
 	getCredentials() {
 		if (!this.isConfigured) {
 			logger.warn(
