@@ -757,6 +757,13 @@ export async function saveExposureDeclaration(params: {
   return record;
 }
 
+/**
+ * Combined USD-equivalent threshold across all INR currency pairs and recognized exchanges
+ * above which documentary proof of underlying contracted FX exposure is mandatory.
+ * Source: RBI A.P. (DIR Series) Circular No. 25 (Oct 10, 2026) & SEBI Circular (Nov 5, 2026).
+ */
+export const RBI_UNHEDGED_COMBINED_LIMIT_USD = 5_000_000;
+
 export interface CdsIrdComplianceCheckResult {
   allowed: boolean;
   policyId: "FINTEK-POL-SOP-CDS-2026-01" | "FINTEK-POL-SOP-IRD-2026-01";
@@ -765,14 +772,19 @@ export interface CdsIrdComplianceCheckResult {
   orderNotionalInr: number;
   orderNotionalUsd: number;
   isWithinIstTradingHours: boolean;
+  documentaryProofRequired?: boolean;
 }
 
 /**
  * Validates Currency Derivatives (FINTEK-POL-SOP-CDS-2026-01) and Interest Rate Derivatives
  * (FINTEK-POL-SOP-IRD-2026-01) pre-trade SOP rules separately.
  *
- * Purpose   : Enforces RBI FEMA underlying exposure & USD limits on CDS while exempting IRD
- *             and enforcing SEBI ₹200 Cr G-Sec/T-Bill IRF position limits.
+ * Purpose    : Enforces RBI FEMA underlying exposure, Oct/Nov 2026 USD 5M documentary-proof
+ *              threshold, and SEBI client limits on CDS while enforcing SEBI ₹200 Cr IRF limits.
+ * Inputs     : userId, symbol, assetClass, qty (lots), optional price, skipExposureCheck, now.
+ * Outputs    : Deterministic CdsIrdComplianceCheckResult with INR/USD notionals & rule status.
+ * Edge cases : Non-USD pairs (EURINR, GBPINR, JPYINR) convert INR notional to USD equivalent
+ *              via USDINR benchmark spot; JPYINR is quoted per 100 JPY (1,000 × price = INR).
  */
 export async function validateCdsIrdComplianceRules(params: {
   userId: string;
@@ -822,10 +834,14 @@ export async function validateCdsIrdComplianceRules(params: {
     };
   }
 
-  // CURRENCY_DERIVATIVES: 1 lot = 1,000 base units
-  const orderNotionalUsd = Number((params.qty * 1000).toFixed(2));
-  const orderNotionalInr = Number((orderNotionalUsd * unitPrice).toFixed(2));
+  // CURRENCY_DERIVATIVES:
+  // USDINR / EURINR / GBPINR = 1,000 base units per lot; JPYINR = 1,00,000 JPY quoted per 100 JPY (= 1,000 quote units).
   const upperSym = params.symbol.toUpperCase();
+  const orderNotionalInr = Number((params.qty * 1000 * unitPrice).toFixed(2));
+  const orderNotionalUsd = upperSym.includes("USD")
+    ? Number((params.qty * 1000).toFixed(2))
+    : Number((orderNotionalInr / BENCHMARKS.USDINR.spotRate).toFixed(2));
+  const documentaryProofRequired = orderNotionalUsd > RBI_UNHEDGED_COMBINED_LIMIT_USD;
   const maxCdsLimitUsd = upperSym.includes("USD") ? 10_000_000 : 5_000_000;
 
   if (orderNotionalUsd > maxCdsLimitUsd) {
@@ -837,6 +853,7 @@ export async function validateCdsIrdComplianceRules(params: {
       orderNotionalInr,
       orderNotionalUsd,
       isWithinIstTradingHours,
+      documentaryProofRequired,
     };
   }
 
@@ -852,6 +869,23 @@ export async function validateCdsIrdComplianceRules(params: {
         orderNotionalInr,
         orderNotionalUsd,
         isWithinIstTradingHours,
+        documentaryProofRequired,
+      };
+    }
+    if (
+      documentaryProofRequired &&
+      declaration.exposureType !== "CONTRACTED" &&
+      declaration.exposureType !== "HEDGING_EXEMPT"
+    ) {
+      return {
+        allowed: false,
+        policyId,
+        errorCode: "DOCUMENTARY_EXPOSURE_PROOF_REQUIRED",
+        message: `Per RBI (Oct 2026) & SEBI (Nov 2026) ETCD circulars, positions above USD ${(RBI_UNHEDGED_COMBINED_LIMIT_USD / 1_000_000).toFixed(0)}M equivalent require substantiated CONTRACTED or HEDGING_EXEMPT underlying FX exposure.`,
+        orderNotionalInr,
+        orderNotionalUsd,
+        isWithinIstTradingHours,
+        documentaryProofRequired,
       };
     }
     if (declaration.declaredLimitUsd > 0 && orderNotionalUsd > declaration.declaredLimitUsd) {
@@ -863,6 +897,7 @@ export async function validateCdsIrdComplianceRules(params: {
         orderNotionalInr,
         orderNotionalUsd,
         isWithinIstTradingHours,
+        documentaryProofRequired,
       };
     }
   }
@@ -873,6 +908,7 @@ export async function validateCdsIrdComplianceRules(params: {
     orderNotionalInr,
     orderNotionalUsd,
     isWithinIstTradingHours,
+    documentaryProofRequired,
   };
 }
 

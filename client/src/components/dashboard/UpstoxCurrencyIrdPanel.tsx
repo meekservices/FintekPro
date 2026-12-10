@@ -1012,8 +1012,10 @@ export function UpstoxCurrencyIrdPanel({
                 RBI / FEMA Underlying FX Exposure Declaration
               </DialogTitle>
               <DialogDescription>
-                Per RBI &amp; SEBI Exchange-Traded Currency Derivatives (ETCD) regulations, participants trading
-                INR currency pairs must attest to valid contracted or prospective underlying FX exposure.
+                Per RBI (Oct/Dec 2026) &amp; SEBI (Nov 2026) Exchange-Traded Currency Derivatives (ETCD)
+                regulations, positions above USD 5 million equivalent combined across all exchanges and pairs
+                require substantiated contracted underlying FX exposure, and cancelled INR FX derivative
+                contracts cannot be rebooked.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-2">
