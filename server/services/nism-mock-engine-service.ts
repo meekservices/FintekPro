@@ -24,6 +24,7 @@ import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank
 import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
+import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
@@ -178,7 +179,8 @@ export function getCourseNegativeMarking(courseId: string): number {
 		id.startsWith("iibf-") ||
 		id.startsWith("pfrda-") ||
 		id.startsWith("prac-") ||
-		id.startsWith("campus-")
+		id.startsWith("campus-") ||
+		id.startsWith("student-")
 	) {
 		return 0;
 	}
@@ -223,6 +225,7 @@ function mapPospToPracticeQuestions(
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
 	const combinedBank = [
+		...ACADEMY_WAVE9_QUESTION_BANK,
 		...IIBF_PAPERS_QUESTION_BANK,
 		...ACADEMY_WAVE8_QUESTION_BANK,
 		...ACADEMY_WAVE7_QUESTION_BANK,

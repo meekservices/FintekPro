@@ -12,6 +12,7 @@ import {
 	ShieldCheck,
 	Globe,
 	Layers,
+	GraduationCap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ import { useSubdomain } from "@/hooks/useSubdomain";
 import { useToast } from "@/hooks/use-toast";
 
 type TrackCategory =
+	| "student_careers"
 	| "indian_regulatory"
 	| "banking_valuation"
 	| "global_designation"
@@ -93,6 +95,7 @@ export default function AcademyHomePage() {
 			t.governingBody.toLowerCase().includes(normalizedQuery)
 		);
 	});
+	const studentTracks = filteredTracks.filter((t) => t.category === "student_careers");
 	const indianTracks = filteredTracks.filter((t) => t.category === "indian_regulatory");
 	const bankingTracks = filteredTracks.filter((t) => t.category === "banking_valuation");
 	const globalTracks = filteredTracks.filter((t) => t.category === "global_designation");
@@ -164,7 +167,7 @@ export default function AcademyHomePage() {
 						</h1>
 
 						<p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-							41 institutional tracks &amp; 120+ courses spanning Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA, MFI/SFB, Muni Bonds), Banking, Audit &amp; Distressed/Leasing (IIBF, IBBI, SEBI/RBI Grade A-B, CIA®, CFE®, CDCS®, PTCs, ARCs, GIFT Leasing, CAMS®, CSCRF, DPDP), Global Wealth &amp; Accounting (CFP®, FRM®, SCR®, CAIA®, CFA®, STEP®, MAS VCC, Islamic Finance, CMA®, CPA®, ACCA®, CISI, US EA), and Sector Valuation, VC/M&amp;A, Algo, VDA/RWA, Expat Tax &amp; GenAI Bootcamps.
+							47 institutional &amp; student tracks &amp; 135+ courses spanning Campus Placements &amp; Student Starters (IB/Big 4, SBI/IBPS/NABARD, CA/CS/CMA, Excel/SQL/Python, FinTech/UPI &amp; ₹99 First-Salary/IPO Lab), Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA, MFI/SFB), Banking &amp; Valuation (IIBF JAIIB/CAIIB, IBBI, ARCs, GIFT Leasing), Global Designations (CFP®, FRM®, CAIA®, CFA®, CMA®, CPA®, ACCA®), and Practitioner Bootcamps.
 						</p>
 
 						<div className="flex items-center gap-3 flex-wrap pt-1">
@@ -195,6 +198,7 @@ export default function AcademyHomePage() {
 						{(
 							[
 								{ id: "all", label: `All Tracks (${tracks.length})` },
+								{ id: "student_careers", label: "Students & Placements (From ₹99)" },
 								{ id: "indian_regulatory", label: "Indian Regulatory (NISM/IRDAI/PFRDA)" },
 								{ id: "banking_valuation", label: "Banking & Valuation (IIBF/IBBI)" },
 								{ id: "global_designation", label: "Global & Market Designations" },
@@ -215,10 +219,85 @@ export default function AcademyHomePage() {
 					<Input
 						value={searchQuery}
 						onChange={(e) => setSearchQuery(e.target.value)}
-						placeholder="Search NISM, Sukuk, GIFT, ARC, MFI, SaaS, Pharma, Expat..."
+						placeholder="Search IB, Big 4, SBI PO, CA, Excel, Python, UPI, IPO, NISM, JAIIB..."
 						className="h-8 text-xs md:w-80"
 					/>
 				</section>
+
+				{/* Wave 9: Students, Campus Placements & Govt Banking Exams */}
+				{studentTracks.length > 0 && (
+				<section className="space-y-4">
+					<div className="flex items-center justify-between gap-2 flex-wrap">
+						<div>
+							<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
+								<GraduationCap className="h-5 w-5 text-violet-500" />
+								Students, Campus Placements &amp; Banking Exams (Starting ₹99)
+							</h2>
+							<p className="text-xs sm:text-sm text-muted-foreground">
+								Built for B.Com, BBA, BMS, BA Eco, B.Tech, MBA &amp; CA/CS/CMA students — verifiable LinkedIn certificates, live calculators &amp; exam-grade drills.
+							</p>
+						</div>
+					</div>
+
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+						{studentTracks.map((track) => (
+							<div
+								key={track.slug}
+								className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm hover:shadow-lg hover:border-violet-500/50 transition-all flex flex-col justify-between"
+							>
+								<div>
+									<div className={`p-5 bg-gradient-to-br ${track.accentGradient} text-white space-y-2`}>
+										<div className="flex items-center justify-between gap-2">
+											<Badge className="bg-amber-300 text-slate-950 font-extrabold text-[10px]">
+												{track.badgeLabel}
+											</Badge>
+											<span className="text-[11px] font-mono text-white/80">
+												{track.governingBody}
+											</span>
+										</div>
+										<h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+											{track.name}
+										</h3>
+										<p className="text-xs text-white/85">{track.tagline}</p>
+									</div>
+									<div className="p-5 space-y-3">
+										<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+											{track.description}
+										</p>
+										<div className="text-xs font-mono text-foreground bg-muted/40 border border-border/60 rounded-lg px-3 py-2">
+											{track.examFormat}
+										</div>
+									</div>
+								</div>
+								<div className="px-5 pb-5 pt-3 border-t border-border/60 flex items-center justify-between gap-3 flex-wrap">
+									<div>
+										<div className="flex items-baseline gap-1.5">
+											<span className="text-xl font-extrabold text-foreground">
+												₹{track.priceFromInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-xs text-muted-foreground line-through">
+												₹{track.marketComparisonInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-[11px] text-muted-foreground">+ GST</span>
+										</div>
+										<div className="text-[10px] text-violet-600 dark:text-violet-400 font-semibold">
+											{track.validityLabel} • Verifiable LinkedIn Certificate
+										</div>
+									</div>
+									<Button
+										size="sm"
+										className="h-9 bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs gap-1"
+										onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+									>
+										<span>Start Student Track</span>
+										<ArrowRight className="h-3.5 w-3.5" />
+									</Button>
+								</div>
+							</div>
+						))}
+					</div>
+				</section>
+				)}
 
 				{/* Live Indian Regulatory Licensing Tracks */}
 				{indianTracks.length > 0 && (

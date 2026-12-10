@@ -21,6 +21,7 @@ import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank
 import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
+import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { academyCertificateService } from "../services/academy-certificate-service";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
@@ -34,9 +35,9 @@ import {
 } from "../services/nism-monetization-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
-describe("FintekPro Academy Multi-Track Portal (Full 8-Wave Expansion — 41 Tracks)", () => {
-	it("exposes all 41 certification & practitioner tracks with topic weights summing strictly to 100%", () => {
-		expect(ACADEMY_TRACKS.length).toBe(41);
+describe("FintekPro Academy Multi-Track Portal (Full 9-Wave Expansion — 47 Tracks)", () => {
+	it("exposes all 47 certification, practitioner & student tracks with topic weights summing strictly to 100%", () => {
+		expect(ACADEMY_TRACKS.length).toBe(47);
 		const slugs = ACADEMY_TRACKS.map((t) => t.slug);
 		expect(slugs).toEqual([
 			"nism",
@@ -80,6 +81,12 @@ describe("FintekPro Academy Multi-Track Portal (Full 8-Wave Expansion — 41 Tra
 			"islamic-finance",
 			"sector-valuation-labs",
 			"global-mobility-tax",
+			"campus-placements",
+			"banking-govt-exams",
+			"ca-cs-cma-bridge",
+			"finance-analytics-tools",
+			"fintech-payments-pm",
+			"student-money-ipo",
 		]);
 
 		for (const track of ACADEMY_TRACKS) {
@@ -117,9 +124,9 @@ describe("FintekPro Academy Multi-Track Portal (Full 8-Wave Expansion — 41 Tra
 	});
 
 	it("returns paginated track catalog and resolves CFP/FRM/CFA detail blueprints with original LOS questions & cheat sheets", async () => {
-		const catalog = await academyTracksService.listTracks({ page: 1, limit: 50 });
-		expect(catalog.total).toBe(41);
-		expect(catalog.items.length).toBe(41);
+		const catalog = await academyTracksService.listTracks({ page: 1, limit: 60 });
+		expect(catalog.total).toBe(47);
+		expect(catalog.items.length).toBe(47);
 
 		const cfp = await academyTracksService.getTrackBySlug("cfp");
 		expect(cfp).not.toBeNull();
@@ -620,5 +627,68 @@ describe("FintekPro Academy Multi-Track Portal (Full 8-Wave Expansion — 41 Tra
 		// Tampered certificate MUST be rejected
 		const tampered = `${issued.certId.slice(0, -1)}X`;
 		expect(academyCertificateService.verifyCertificate(tampered)).toBeNull();
+	});
+
+	it("validates Wave 9 Student Growth & Placement Pack (6 tracks, 12 courses, 72 MCQs, student plans & cheat sheets)", async () => {
+		expect(ACADEMY_WAVE9_QUESTION_BANK.length).toBe(72);
+
+		const studentCatalog = await academyTracksService.listTracks({
+			page: 1,
+			limit: 20,
+			category: "student_careers",
+		});
+		expect(studentCatalog.total).toBe(6);
+
+		for (const cid of [
+			"student-ib-valuation-prep",
+			"student-big4-fdd-audit",
+			"student-equity-pitch-lab",
+			"student-ca-inter-fm-tax",
+			"student-cs-cma-corp-law",
+			"student-excel-sql-finance",
+			"student-python-market-data",
+			"student-upi-aa-fintech",
+			"student-first-salary-tax",
+			"student-ipo-drhp-101",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		// Govt banking exams enforce authentic -0.25 negative marking
+		for (const cid of ["govt-sbi-ibps-po", "govt-nabard-lic-aao"]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0.25);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		// Dedicated + canonical sibling cheat sheets
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "student-big4-fdd-audit",
+				candidateName: "Ananya Verma",
+			}).seriesCode,
+		).toBe("IB & VALUATION");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "student-ipo-drhp-101",
+				candidateName: "Rohan Mehta",
+			}).seriesCode,
+		).toBe("MONEY & IPO 101");
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"campus_placements_180d",
+			"banking_govt_exams_180d",
+			"ca_cs_cma_bridge_180d",
+			"finance_analytics_tools_180d",
+			"fintech_payments_pm_180d",
+			"student_money_ipo_180d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+
+		const xml = academyTracksService.generateSitemapXml();
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/campus-placements");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/student-money-ipo");
 	});
 });

@@ -22,6 +22,7 @@ import { ACADEMY_WAVE5_QUESTION_BANK } from "../data/academy-wave5-question-bank
 import { ACADEMY_WAVE6_QUESTION_BANK } from "../data/academy-wave6-question-bank";
 import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank";
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
+import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { getCourseQuestionPool } from "./nism-mock-engine-service";
@@ -88,13 +89,20 @@ export type AcademyTrackSlug =
 	| "advisor-growth-behavior"
 	| "sector-valuation-labs"
 	| "global-mobility-tax"
-	| "campus";
+	| "campus"
+	| "campus-placements"
+	| "banking-govt-exams"
+	| "ca-cs-cma-bridge"
+	| "finance-analytics-tools"
+	| "fintech-payments-pm"
+	| "student-money-ipo";
 
 export type AcademyTrackCategory =
 	| "indian_regulatory"
 	| "banking_valuation"
 	| "global_designation"
-	| "practitioner_bootcamp";
+	| "practitioner_bootcamp"
+	| "student_careers";
 
 export interface AcademyTrackBlueprint {
 	slug: AcademyTrackSlug;
@@ -2724,6 +2732,359 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 		trademarkDisclaimer:
 			"Independent global-mobility and compensation education by FintekPro Academy.",
 	},
+	// =========================================================================
+	// WAVE 9: STUDENT GROWTH, CAMPUS PLACEMENTS & EXAM MAGNETS (6 TRACKS)
+	// =========================================================================
+	{
+		slug: "campus-placements",
+		courseId: "student-ib-valuation-prep",
+		proPlanCode: "campus_placements_180d",
+		name: "IB, Equity Research & Big 4 Placement Bootcamp",
+		shortName: "IB & Big 4 Placements",
+		category: "student_careers",
+		status: "live",
+		tagline: "Crack Investment Banking, Big 4 FDD/Audit & Equity Research Interviews",
+		description:
+			"Built specifically for B.Com, BBA, BMS, BA Economics, and MBA finance students targeting campus internships and final placements at global IBs, Big 4 Deal Advisory, and AMCs. Covers 3-statement linkages, EV/EBITDA, DCF/LBO, Quality of Earnings (QoE), Ind AS 116, and 5-minute stock pitches.",
+		governingBody: "FintekPro Campus Careers Academy",
+		examFormat: "3 Placement Tracks • Interview-Grade Drills • Verifiable LinkedIn Certificate",
+		priceFromInr: 499,
+		marketComparisonInr: 2999,
+		validityLabel: "180 Days Student Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 60,
+		launchTarget: "Live Now • Wave 9 Student Pack",
+		accentGradient: "from-violet-700 via-indigo-800 to-slate-900",
+		badgeLabel: "STUDENT FAVORITE • IB + BIG 4 + STOCK PITCH",
+		syllabusModules: [
+			{ code: "IB-VAL", title: "3-Statement Linkages, EV Bridge, FCFF/DCF, M&A Accretion & LBO Drivers", weightPct: 35, fintekproOverlapNote: "Includes Live WACC/DCF Calculator" },
+			{ code: "BIG4-FDD", title: "Big 4 Quality of Earnings, Debt-Like Items, Audit Assertions, Ind AS 116 & Transfer Pricing", weightPct: 35, fintekproOverlapNote: "Big 4 Deal Advisory & Audit Prep" },
+			{ code: "EQ-PITCH", title: "Annual Report Forensics (CFO/EBITDA, RPTs, DuPont) & 5-Min Variant Perception Pitch", weightPct: 30, fintekproOverlapNote: "Overlaps NISM XV Research Analyst" },
+		],
+		subCourses: [
+			{
+				courseId: "student-ib-valuation-prep",
+				code: "IB-VAL",
+				title: "Investment Banking & Valuation Interview Prep",
+				shortTitle: "IB & Valuation Prep",
+				examPattern: "Interview-Grade MCQs • 3-Statement, EV, DCF, M&A & LBO",
+				proPlanCode: "campus_placements_180d",
+				priceInr: 499,
+				mrpInr: 2999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Depreciation Tax Shield & EV Bridge", "All-Stock M&A Accretion/Dilution", "LBO IRR Levers & Precedent Multiples"],
+			},
+			{
+				courseId: "student-big4-fdd-audit",
+				code: "BIG4-FDD",
+				title: "Big 4 Audit, Tax & Deal Advisory (FDD)",
+				shortTitle: "Big 4 FDD & Audit",
+				examPattern: "Applied Caselet MCQs • QoE, Ind AS 116, Audit & GST/TP",
+				proPlanCode: "campus_placements_180d",
+				priceInr: 499,
+				mrpInr: 2999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Normalized EBITDA & Debt-Like Items", "Existence vs Completeness Assertions", "TNMM Transfer Pricing & GSTR-2B ITC"],
+			},
+			{
+				courseId: "student-equity-pitch-lab",
+				code: "EQ-PITCH",
+				title: "Equity Research, Annual Report Forensics & Stock Pitch Lab",
+				shortTitle: "Equity Pitch Lab",
+				examPattern: "Forensic Case MCQs • CFO/EBITDA, DuPont, ROIC & Bank P/B",
+				proPlanCode: "campus_placements_180d",
+				priceInr: 499,
+				mrpInr: 2999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["CFO/EBITDA & Promoter Pledge Red Flags", "DuPont ROE Quality & ROIC vs WACC", "Variant Perception Stock Pitch Framework"],
+			},
+		],
+		freeStarterNismSlugs: ["series-xv-research-analyst"],
+		trademarkDisclaimer:
+			"Independent campus placement & interview preparation by FintekPro Academy.",
+	},
+	{
+		slug: "banking-govt-exams",
+		courseId: "govt-sbi-ibps-po",
+		proPlanCode: "banking_govt_exams_180d",
+		name: "SBI/IBPS PO, NABARD Grade A & LIC AAO Banking Exams",
+		shortName: "SBI/IBPS/NABARD/LIC",
+		category: "student_careers",
+		status: "live",
+		tagline: "Timed −0.25 Neg-Marked Banking, RBI, ESI/ARD & Insurance Awareness Drills",
+		description:
+			"High-yield Banking, Financial, Economic & Insurance Awareness preparation for India's largest student competitive exams — SBI PO, IBPS PO/Clerk, NABARD Grade A (ESI & ARD), and LIC AAO — built with real −0.25 negative marking CBT simulation.",
+		governingBody: "IBPS / SBI / NABARD / LIC Prep (Independent)",
+		examFormat: "Timed CBT Mocks • −0.25 Negative Marking • RBI & Insurance Cheat Sheets",
+		priceFromInr: 299,
+		marketComparisonInr: 1999,
+		validityLabel: "180 Days Exam Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 55,
+		launchTarget: "Live Now • Wave 9 Student Pack",
+		accentGradient: "from-sky-700 via-blue-800 to-slate-900",
+		badgeLabel: "STUDENT EXAM MAGNET • −0.25 CBT SIMULATOR",
+		syllabusModules: [
+			{ code: "RBI-LAF", title: "RBI Monetary Policy (Repo, SDF, MSF), CRR/SLR & Priority Sector Lending (40%)", weightPct: 30, fintekproOverlapNote: "Updated RBI Circulars" },
+			{ code: "NPA-NI", title: "IRACP 90-Day NPA Norms, DICGC ₹5L Cover, Section 138 NI Act & Basel III", weightPct: 25, fintekproOverlapNote: "Overlaps IIBF JAIIB" },
+			{ code: "NABARD", title: "NABARD RIDF, KCC 4% Interest Subvention, PMFBY & ESI Gini/Macro Indicators", weightPct: 25, fintekproOverlapNote: "NABARD Grade A High-Yield" },
+			{ code: "LIC-AAO", title: "Principles of Insurance, Section 45 Indisputability & IRDAI 1.50 Solvency", weightPct: 20, fintekproOverlapNote: "Overlaps IRDAI IC-38" },
+		],
+		subCourses: [
+			{
+				courseId: "govt-sbi-ibps-po",
+				code: "SBI-IBPS",
+				title: "SBI & IBPS PO Banking & Financial Awareness",
+				shortTitle: "SBI / IBPS PO",
+				examPattern: "Timed CBT • −0.25 Negative Marking • RBI, PSL, NPA & DICGC",
+				proPlanCode: "banking_govt_exams_180d",
+				priceInr: 299,
+				mrpInr: 1999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["LAF Corridor (SDF/Repo/MSF) & CRR/SLR", "40% PSL & 90-Day NPA Classification", "DICGC ₹5L & Section 138 Cheque Norms"],
+			},
+			{
+				courseId: "govt-nabard-lic-aao",
+				code: "NAB-LIC",
+				title: "NABARD Grade A (ESI/ARD) & LIC AAO Insurance Awareness",
+				shortTitle: "NABARD & LIC AAO",
+				examPattern: "Timed CBT • −0.25 Negative Marking • RIDF, KCC, PMFBY & IRDAI",
+				proPlanCode: "banking_govt_exams_180d",
+				priceInr: 299,
+				mrpInr: 1999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Sivaraman Committee, RIDF & 4% KCC", "Gini Coefficient & PMFBY 2%/1.5%/5%", "Insurable Interest, §45 & 1.50 Solvency"],
+			},
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Independent exam preparation by FintekPro Academy; not affiliated with IBPS, SBI, NABARD, or LIC.",
+	},
+	{
+		slug: "ca-cs-cma-bridge",
+		courseId: "student-ca-inter-fm-tax",
+		proPlanCode: "ca_cs_cma_bridge_180d",
+		name: "CA, CS & CMA Foundation & Inter Finance Companion",
+		shortName: "CA / CS / CMA Bridge",
+		category: "student_careers",
+		status: "live",
+		tagline: "Rapid MCQ & Formula Revision for CA Inter FM/Tax, CS Securities Law & CMA Costing",
+		description:
+			"Designed as a fast, interactive MCQ & formula-sheet revision companion for Indian CA, CS, and CMA students. Master Operating/Financial Leverage, NPV vs IRR, Cash Conversion Cycle, Budget 2026 Capital Gains, GST RCM, Companies Act §135 CSR, SEBI LODR/SAST/PIT, and ABC/Variance Analysis.",
+		governingBody: "ICAI / ICSI / ICMAI Syllabus Aligned (Independent)",
+		examFormat: "Applied Numerical & Statutory Law MCQs • Formula Sheets • Digital Certificate",
+		priceFromInr: 399,
+		marketComparisonInr: 2499,
+		validityLabel: "180 Days Student Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 65,
+		launchTarget: "Live Now • Wave 9 Student Pack",
+		accentGradient: "from-emerald-700 via-teal-800 to-slate-900",
+		badgeLabel: "STUDENT COMPANION • CA + CS + CMA",
+		syllabusModules: [
+			{ code: "CA-FM", title: "Leverage (DOL/DFL/DCL), Capital Budgeting (NPV vs IRR) & Working Capital CCC", weightPct: 30, fintekproOverlapNote: "Includes Live TVM & WACC Calculators" },
+			{ code: "TAX-GST", title: "Budget 2026 Capital Gains (§111A 20% / §112A 12.5%), Break-Even & GST RCM", weightPct: 25, fintekproOverlapNote: "Budget 2026 Aligned" },
+			{ code: "CS-SEBI", title: "Companies Act §135 CSR, SEBI LODR Independent Directors, SAST 25%/26% & PIT", weightPct: 25, fintekproOverlapNote: "CS Executive High-Yield" },
+			{ code: "CMA-COST", title: "Activity-Based Costing (ABC) Cost Drivers & Material Price/Usage Variances", weightPct: 20, fintekproOverlapNote: "Worked Numericals" },
+		],
+		subCourses: [
+			{
+				courseId: "student-ca-inter-fm-tax",
+				code: "CA-FM-TAX",
+				title: "CA Inter Financial Management, Costing & Budget 2026 Tax Bridge",
+				shortTitle: "CA Inter FM & Tax",
+				examPattern: "Numerical & Tax MCQs • Leverage, NPV, CCC, §111A/§112A & RCM",
+				proPlanCode: "ca_cs_cma_bridge_180d",
+				priceInr: 399,
+				mrpInr: 2499,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["DCL & Cash Conversion Cycle Drills", "Budget 2026 Equity STCG/LTCG Rules", "Break-Even P/V Ratio & GST RCM"],
+			},
+			{
+				courseId: "student-cs-cma-corp-law",
+				code: "CS-CMA",
+				title: "CS Executive & CMA Securities Law, Companies Act & Strategic Costing",
+				shortTitle: "CS Law & CMA Costing",
+				examPattern: "Statutory & Costing MCQs • §135 CSR, LODR, SAST, PIT & Variances",
+				proPlanCode: "ca_cs_cma_bridge_180d",
+				priceInr: 399,
+				mrpInr: 2499,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["§135 CSR & SEBI LODR Board Rules", "SAST 25% Open Offer & PIT Trading Window", "ABC Cost Drivers & Material Variances"],
+			},
+		],
+		freeStarterNismSlugs: ["series-xa-investment-adviser"],
+		trademarkDisclaimer:
+			"Independent revision companion by FintekPro Academy; not affiliated with ICAI, ICSI, or ICMAI.",
+	},
+	{
+		slug: "finance-analytics-tools",
+		courseId: "student-excel-sql-finance",
+		proPlanCode: "finance_analytics_tools_180d",
+		name: "Excel, SQL, Power BI & Python for Finance Students",
+		shortName: "Excel, SQL & Python",
+		category: "student_careers",
+		status: "live",
+		tagline: "Resume-Ready Modeling, SQL Ledger Queries, Power BI & Python Backtesting",
+		description:
+			"The technical finance toolkit every B.Com, BBA, MBA, and B.Tech student needs on their resume. Master dynamic Excel (`XLOOKUP`, `XIRR`, Wall Street color discipline), SQL (`WHERE` vs `HAVING`, `LAG()` window functions), Power BI Star Schemas, and Python portfolio analytics (`sqrt(252)` vol, Sortino, Max Drawdown, and look-ahead-free backtesting).",
+		governingBody: "FintekPro Finance Analytics Academy",
+		examFormat: "Applied Tool & Code MCQs • Verifiable LinkedIn Certificate",
+		priceFromInr: 299,
+		marketComparisonInr: 1999,
+		validityLabel: "180 Days Student Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 50,
+		launchTarget: "Live Now • Wave 9 Student Pack",
+		accentGradient: "from-cyan-700 via-slate-800 to-zinc-950",
+		badgeLabel: "RESUME BOOSTER • EXCEL + SQL + PYTHON",
+		syllabusModules: [
+			{ code: "XLS-MOD", title: "Dynamic Excel (XLOOKUP/INDEX-MATCH, XIRR vs IRR & Wall Street Color Rules)", weightPct: 30, fintekproOverlapNote: "Overlaps NCFM Financial Modeling" },
+			{ code: "SQL-PBI", title: "SQL Ledger Analytics (WHERE vs HAVING, LAG() Window Functions) & Power BI Star Schema", weightPct: 35, fintekproOverlapNote: "Analyst & FP&A Interviews" },
+			{ code: "PY-QUANT", title: "Python for Finance (Annualized Vol, Sortino, Max Drawdown, w'Σw & Backtest Biases)", weightPct: 35, fintekproOverlapNote: "B.Tech & Quant Bridge" },
+		],
+		subCourses: [
+			{
+				courseId: "student-excel-sql-finance",
+				code: "XLS-SQL",
+				title: "Financial Modeling in Excel, SQL & Power BI",
+				shortTitle: "Excel, SQL & Power BI",
+				examPattern: "Practical Toolkit MCQs • XLOOKUP, XIRR, SQL LAG() & Star Schema",
+				proPlanCode: "finance_analytics_tools_180d",
+				priceInr: 299,
+				mrpInr: 1999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["XLOOKUP & XIRR Cash-Flow Modeling", "SQL WHERE vs HAVING & Window Functions", "Power BI Star Schema & DAX Time Intelligence"],
+			},
+			{
+				courseId: "student-python-market-data",
+				code: "PY-FIN",
+				title: "Python for Finance, Portfolio Analytics & Backtesting",
+				shortTitle: "Python for Finance",
+				examPattern: "Quant & Pandas MCQs • Vol, Sortino, Max DD & Bias Prevention",
+				proPlanCode: "finance_analytics_tools_180d",
+				priceInr: 299,
+				mrpInr: 1999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Pandas Vectorized Returns & Max Drawdown", "Markowitz Portfolio Variance (w.T @ Sigma @ w)", "Eliminating Look-Ahead & Survivorship Bias"],
+			},
+		],
+		freeStarterNismSlugs: ["series-xv-research-analyst"],
+		trademarkDisclaimer:
+			"Independent technical finance education by FintekPro Academy.",
+	},
+	{
+		slug: "fintech-payments-pm",
+		courseId: "student-upi-aa-fintech",
+		proPlanCode: "fintech_payments_pm_180d",
+		name: "FinTech, UPI, Account Aggregator & Payments Product Track",
+		shortName: "FinTech & UPI PM",
+		category: "student_careers",
+		status: "live",
+		tagline: "India Stack, NPCI UPI Rails, Sahamati AA, RBI PA Escrow & Digital Lending PM",
+		description:
+			"Built for MBA and B.Tech students targeting Product Management, Strategy, and Engineering roles at Razorpay, PhonePe, CRED, Groww, Zerodha, and digital banks. Covers UPI TPAP/PSP 4-party routing, UPI Lite, Account Aggregator FIP/FIU consent, RBI PA Escrow, Card Tokenization (CoFT), and Digital Lending KFS.",
+		governingBody: "FintekPro FinTech Product Academy",
+		examFormat: "Product & Architecture MCQs • Verifiable LinkedIn Certificate",
+		priceFromInr: 399,
+		marketComparisonInr: 2499,
+		validityLabel: "180 Days Student Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 45,
+		launchTarget: "Live Now • Wave 9 Student Pack",
+		accentGradient: "from-fuchsia-700 via-purple-900 to-slate-950",
+		badgeLabel: "B.TECH & MBA MAGNET • INDIA STACK + UPI",
+		syllabusModules: [
+			{ code: "UPI-NPCI", title: "UPI 4-Party Architecture (TPAP vs PSP Bank), UPI Lite & Credit Line on UPI", weightPct: 35, fintekproOverlapNote: "Core FinTech PM Interviews" },
+			{ code: "AA-STACK", title: "RBI Account Aggregator (FIP, FIU, Data-Blind Consent Manager & Sahamati)", weightPct: 30, fintekproOverlapNote: "Open Finance Architecture" },
+			{ code: "PA-LEND", title: "RBI Payment Aggregator Escrow, Card-on-File Tokenization (CoFT) & Digital Lending KFS", weightPct: 35, fintekproOverlapNote: "Regulatory Product Design" },
+		],
+		subCourses: [
+			{
+				courseId: "student-upi-aa-fintech",
+				code: "FINTECH-PM",
+				title: "India Stack, UPI/NPCI Rails, Account Aggregator & Payments PM",
+				shortTitle: "UPI, AA & FinTech PM",
+				examPattern: "Applied FinTech PM MCQs • TPAP/PSP, AA, PA Escrow & Digital Lending",
+				proPlanCode: "fintech_payments_pm_180d",
+				priceInr: 399,
+				mrpInr: 2499,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["UPI TPAP vs PSP Bank & UPI Lite", "Data-Blind Account Aggregator (FIP/FIU)", "RBI PA Escrow, CoFT & Digital Lending KFS"],
+			},
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Independent FinTech product and payments education by FintekPro Academy.",
+	},
+	{
+		slug: "student-money-ipo",
+		courseId: "student-first-salary-tax",
+		proPlanCode: "student_money_ipo_180d",
+		name: "Student Personal Finance, First Salary & IPO DRHP Lab",
+		shortName: "First Salary & IPO 101",
+		category: "student_careers",
+		status: "live",
+		tagline: "₹99 Viral Starter: CTC vs In-Hand, ₹12.75L Tax-Free Slab, SIPs & Indian IPO Forensics",
+		description:
+			"Our ultra-accessible ₹99 entry-point certification for every college student and young earner in India. Decode your first CTC offer letter, optimize New Tax Regime (§115BAC ₹12.75L effective threshold), avoid credit-card minimum-due traps, harness early SIP compounding, and spot Indian IPO DRHP red flags before investing.",
+		governingBody: "FintekPro Financial Literacy Initiative",
+		examFormat: "Beginner-Friendly MCQs • ₹99 Pass • 1-Click LinkedIn Certificate",
+		priceFromInr: 99,
+		marketComparisonInr: 999,
+		validityLabel: "180 Days Starter Pass",
+		feebackEligible: false,
+		overlapPctFromExisting: 40,
+		launchTarget: "Live Now • ₹99 Student Starter",
+		accentGradient: "from-amber-600 via-orange-700 to-rose-900",
+		badgeLabel: "₹99 STARTER • FIRST SALARY + IPO DRHP",
+		syllabusModules: [
+			{ code: "SAL-TAX", title: "Decoding CTC vs In-Hand Salary, New Tax Regime (§115BAC ₹75k Std Ded + ₹12L §87A)", weightPct: 30, fintekproOverlapNote: "Budget 2025/2026 Aligned" },
+			{ code: "SIP-CIBIL", title: "Emergency Fund, Early SIP Compounding (Rule of 72), Credit Card Traps & Direct vs Regular MF", weightPct: 35, fintekproOverlapNote: "Includes Live TVM Calculator" },
+			{ code: "IPO-DRHP", title: "Indian IPO Mechanics (Fresh Issue vs OFS, ₹2L Retail Lottery, 30d/90d Anchor Lock-In & P/E)", weightPct: 35, fintekproOverlapNote: "Stepping Stone to NISM V-A & XV" },
+		],
+		subCourses: [
+			{
+				courseId: "student-first-salary-tax",
+				code: "MONEY-101",
+				title: "First Salary, CTC Decoding, New Tax Regime & SIP Starter",
+				shortTitle: "First Salary & Tax",
+				examPattern: "Starter MCQs • CTC, §115BAC, Emergency Fund, SIP & CIBIL",
+				proPlanCode: "student_money_ipo_180d",
+				priceInr: 99,
+				mrpInr: 999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["CTC vs Take-Home Breakdown", "₹12.75L Effectively Zero-Tax New Regime", "Early SIP Compounding & CIBIL Hygiene"],
+			},
+			{
+				courseId: "student-ipo-drhp-101",
+				code: "IPO-101",
+				title: "Stock Market 101 & How to Read an Indian IPO DRHP",
+				shortTitle: "IPO DRHP & Stocks 101",
+				examPattern: "Starter MCQs • OFS vs Fresh, Retail Lottery, Anchor Lock-In & T+1",
+				proPlanCode: "student_money_ipo_180d",
+				priceInr: 99,
+				mrpInr: 999,
+				validityDays: 180,
+				feebackEligible: false,
+				highlights: ["Fresh Issue vs 100% OFS Analysis", "SEBI ₹2L Retail Lottery & 30d/90d Lock-In", "Limit vs Market Orders & P/E Myths"],
+			},
+		],
+		freeStarterNismSlugs: ["series-va-mutual-funds"],
+		trademarkDisclaimer:
+			"Educational financial literacy module by FintekPro Academy; does not constitute personalized investment advice.",
+	},
 ];
 
 class AcademyTracksService {
@@ -2747,7 +3108,7 @@ class AcademyTracksService {
 		globalTrademarkNotice: string;
 	}> {
 		const page = Math.max(1, Math.floor(params?.page ?? 1));
-		const limit = Math.min(100, Math.max(1, Math.floor(params?.limit ?? 50)));
+		const limit = Math.min(100, Math.max(1, Math.floor(params?.limit ?? 60)));
 		const filtered = params?.category
 			? ACADEMY_TRACKS.filter((t) => t.category === params.category)
 			: ACADEMY_TRACKS;
@@ -2816,6 +3177,7 @@ class AcademyTracksService {
 		const fullPool = getCourseQuestionPool(track.courseId);
 		const allDirectBanks = [
 			...IIBF_PAPERS_QUESTION_BANK,
+			...ACADEMY_WAVE9_QUESTION_BANK,
 			...ACADEMY_WAVE8_QUESTION_BANK,
 			...ACADEMY_WAVE7_QUESTION_BANK,
 			...ACADEMY_WAVE6_QUESTION_BANK,

@@ -240,7 +240,7 @@ const CHEAT_SHEETS_DB: Record<
 	"nism-i": {
 		seriesCode: "NISM-SERIES-I / XIII",
 		title: "Currency Derivatives (ETCD) & Common Derivatives",
-		regulatoryEdition: "RBI FEMA ETCD Directions • FBIL Settlement • Sec 43(5) Tax",
+		regulatoryEdition: "RBI Oct/Dec 2026 & SEBI Nov 2026 ETCD Rules • FBIL Settlement • Sec 43(5) Tax",
 		examPattern: "100 MCQs • 2 Hours • 60% Pass • −0.25 (25%) Negative Marking",
 		formulas: [
 			{ label: "Covered Interest Rate Parity", formula: "F = S × (1 + r_INR × t) / (1 + r_USD × t)", workedExample: "Higher-interest INR trades at forward discount (USD at premium)" },
@@ -250,13 +250,15 @@ const CHEAT_SHEETS_DB: Record<
 		statutoryLimits: [
 			{ metric: "NSE/BSE CDS Lot Sizes", rule2026: "USD/EUR/GBP = 1,000 units • JPYINR = 1,00,000 JPY (per 100 JPY)" },
 			{ metric: "Expiry & Settlement", rule2026: "T−2 at 12:30 PM • Cash-settled at FBIL Reference Rate • Hours 9 AM–5 PM" },
-			{ metric: "RBI FEMA Underlying Rule", rule2026: "Valid FX exposure mandatory • Documentary proof required >USD 100M" },
+			{ metric: "RBI FEMA Underlying Rule", rule2026: "Valid FX exposure mandatory • No-doc combined limit slashed from USD 100M → USD 5M (Oct/Nov 2026)" },
+			{ metric: "FERR & Rebooking (2026)", rule2026: "20% FERR on current-account FX buys (MSEs exempt Dec 2026) • No rebooking cancelled INR contracts" },
 			{ metric: "Client Position Limit", rule2026: "USDINR: Higher of 6% OI or USD 10M • Zero STT on currency derivatives" },
 		],
 		examTraps: [
 			"Zero STT applies to Currency Derivatives (STT is equity-only; CTT is commodity-only).",
 			"Exporters (receiving USD) SELL USDINR futures (Short Hedge); Importers BUY (Long Hedge).",
 			"Sec 43(5)(d) treats exchange-traded currency derivatives as Non-Speculative Business Income.",
+			"Oct/Nov 2026 RBI-SEBI Circular: Unhedged/no-documentary-proof ETCD limit is USD 5M combined across ALL pairs & exchanges (not USD 100M); cancelled INR FX contracts cannot be rebooked.",
 		],
 	},
 	"cfp-india": {
@@ -2044,6 +2046,112 @@ const CHEAT_SHEETS_DB: Record<
 			"For Forex Selling (Importer), ALWAYS add margin to Interbank Ask; for Buying (Exporter), subtract margin from Interbank Bid.",
 		],
 	},
+	"student-ib-valuation-prep": {
+		seriesCode: "IB & VALUATION",
+		title: "Investment Banking, DCF/WACC, LBO & Big 4 Placement Cheat Sheet",
+		regulatoryEdition: "FintekPro Campus Placements • 3-Statement, EV Bridge, M&A & QoE",
+		examPattern: "30 Interview-Grade MCQs • Zero Negative Marking • Verifiable Certificate",
+		formulas: [
+			{ label: "Enterprise Value Bridge", formula: "EV = Market Cap + Total Debt + Preferred Stock + NCI − Cash & Equivalents", workedExample: "₹500Cr + ₹120Cr + ₹20Cr − ₹40Cr = ₹600Cr EV" },
+			{ label: "Unlevered Free Cash Flow (FCFF)", formula: "EBIT(1 − t) + D&A − CapEx − ΔNWC", workedExample: "₹100Cr(0.75) + ₹15Cr − ₹20Cr − ₹5Cr = ₹65Cr" },
+			{ label: "Depreciation Tax Shield", formula: "+₹10Cr Depreciation @ 25% Tax → Net Income −₹7.5Cr, Ending Cash +₹2.5Cr", workedExample: "Cash Shield = D × t = ₹10Cr × 25% = +₹2.5Cr" },
+		],
+		statutoryLimits: [
+			{ metric: "All-Stock M&A Accretion Rule", rule2026: "Zero-synergy all-stock deal is EPS-accretive when Acquirer P/E > Target Offer P/E" },
+			{ metric: "Ind AS 116 Lease Impact", rule2026: "Increases EBITDA (rent shifts below EBITDA to D&A + Interest) & increases Lease Debt" },
+		],
+		examTraps: [
+			"NEVER value Banks/NBFCs with EV/EBITDA — debt is raw material; always use P/B, P/ABV, NIM, RoA & RoE.",
+		],
+	},
+	"govt-sbi-ibps-po": {
+		seriesCode: "SBI / IBPS PO",
+		title: "SBI/IBPS PO, NABARD Grade A & LIC AAO Banking Awareness Sheet",
+		regulatoryEdition: "RBI Monetary Policy, PSL, IRACP NPA, DICGC & Insurance Act",
+		examPattern: "Timed CBT Mocks • −0.25 Negative Marking • Exam-Grade Speed Drills",
+		formulas: [
+			{ label: "LAF Corridor (Floor → Policy → Ceiling)", formula: "SDF (Floor, no collateral) < Repo Rate < MSF / Bank Rate (Ceiling)", workedExample: "SDF = Repo − 25 bps; MSF = Repo + 25 bps" },
+			{ label: "Effective KCC Crop Loan Rate", formula: "7% Concessional Rate − 3% Prompt Repayment Incentive = 4% p.a.", workedExample: "Applies to short-term crop loans up to ₹3 lakh" },
+		],
+		statutoryLimits: [
+			{ metric: "Priority Sector Lending (PSL)", rule2026: "40% of ANBC/CEOBE for Domestic Commercial Banks (75% for RRBs/SFBs)" },
+			{ metric: "DICGC Deposit Insurance", rule2026: "₹5,00,000 per depositor per bank (Principal + Interest combined)" },
+			{ metric: "NPA & Section 45 Insurance", rule2026: "Term Loan NPA > 90 days overdue; Life Policy Indisputability = 3 years; IRDAI Solvency ≥ 1.50" },
+		],
+		examTraps: [
+			"CRR earns ZERO interest with RBI (Sec 42 RBI Act); SLR is held by the bank itself in cash/gold/G-Secs (Sec 24 BR Act).",
+		],
+	},
+	"student-ca-inter-fm-tax": {
+		seriesCode: "CA / CS / CMA",
+		title: "CA Inter FM, Budget 2026 Tax, SEBI LODR & CMA Costing Sheet",
+		regulatoryEdition: "ICAI / ICSI / ICMAI Aligned • Leverage, WACC, Capital Gains & Variances",
+		examPattern: "Applied Numerical & Law MCQs • Zero Negative Marking • Verifiable Certificate",
+		formulas: [
+			{ label: "Degree of Combined Leverage", formula: "DCL = DOL × DFL = %ΔEPS / %ΔSales", workedExample: "DOL 2.5 × DFL 1.6 = DCL 4.0 → +10% sales = +40% EPS" },
+			{ label: "Cash Conversion Cycle (CCC)", formula: "DIO + DSO − DPO", workedExample: "65 + 40 − 30 = 75 days" },
+			{ label: "Material Variances", formula: "MPV = (SP − AP) × AQ; MUV = (SQ − AQ) × SP", workedExample: "(100−95)×420 = ₹2,100 (F); (400−420)×100 = ₹2,000 (A)" },
+		],
+		statutoryLimits: [
+			{ metric: "Budget 2026 Listed Equity Tax", rule2026: "STCG (§111A): 20% • LTCG (§112A): 12.5% above ₹1.25L exemption" },
+			{ metric: "CSR (§135) & SAST Takeover", rule2026: "CSR: Net Worth ≥ ₹500Cr OR Turnover ≥ ₹1,000Cr OR NP ≥ ₹5Cr • Open Offer: ≥ 25% triggers 26%" },
+		],
+		examTraps: [
+			"Under GST Reverse Charge Mechanism (RCM), tax liability MUST be paid in cash — ITC ledger cannot be used to pay RCM.",
+		],
+	},
+	"student-excel-sql-finance": {
+		seriesCode: "EXCEL / SQL / PY",
+		title: "Excel Financial Modeling, SQL Window Functions & Python Quant Sheet",
+		regulatoryEdition: "FintekPro Analytics Toolkit • XIRR, LAG(), Star Schema & Backtesting",
+		examPattern: "Applied Technical MCQs • Zero Negative Marking • LinkedIn Certificate",
+		formulas: [
+			{ label: "Annualized Volatility (Python)", formula: "r.std() * np.sqrt(252)", workedExample: "Daily std 1.0% × √252 ≈ 15.87% p.a." },
+			{ label: "Maximum Drawdown (Pandas)", formula: "(equity_curve / equity_curve.cummax() - 1).min()", workedExample: "Peak 150 → Trough 120 = −20.0% Max DD" },
+			{ label: "Portfolio Variance (NumPy)", formula: "w.T @ Sigma @ w", workedExample: "Quadratic form capturing asset variances + covariances" },
+		],
+		statutoryLimits: [
+			{ metric: "Wall Street Color Standard", rule2026: "Blue = Hardcoded Inputs • Black = Same-Sheet Formulas • Green = Cross-Sheet Links" },
+			{ metric: "Backtesting Hygiene", rule2026: "Always `.shift(1)` signals to avoid Look-Ahead Bias; use point-in-time lists to avoid Survivorship Bias" },
+		],
+		examTraps: [
+			"Use XIRR (not IRR) for irregular cash-flow dates, and filter raw rows in SQL `WHERE` before filtering aggregates in `HAVING`.",
+		],
+	},
+	"student-upi-aa-fintech": {
+		seriesCode: "FINTECH & UPI",
+		title: "India Stack, UPI/NPCI Rails, Account Aggregator & RBI PA Cheat Sheet",
+		regulatoryEdition: "NPCI / Sahamati / RBI PA-PG & Digital Lending Guidelines",
+		examPattern: "Product & Architecture MCQs • Zero Negative Marking • LinkedIn Certificate",
+		formulas: [
+			{ label: "UPI 4-Party Rail", formula: "User → TPAP (App UX) → PSP Bank → NPCI UPI Switch → Issuer/Acquirer Bank", workedExample: "TPAPs never connect directly to NPCI; they route via sponsor PSP Banks" },
+			{ label: "Account Aggregator Flow", formula: "FIP (Bank/Data Holder) → Encrypted via Data-Blind NBFC-AA → FIU (Lender/RIA)", workedExample: "Explicit user consent artifact; AA cannot decrypt payloads" },
+		],
+		statutoryLimits: [
+			{ metric: "RBI PA Escrow & Net Worth", rule2026: "Merchant funds strictly in bank Escrow account; ₹25 Cr ongoing net worth for non-bank PAs" },
+			{ metric: "RBI Digital Lending Norms", rule2026: "Direct RE-to-borrower disbursal (zero LSP pool accounts) + mandatory KFS with all-in APR" },
+		],
+		examTraps: [
+			"UPI Lite offloads small-ticket payments from core bank CBS switches for near-zero failure rates; CoFT replaces stored 16-digit PANs with merchant tokens.",
+		],
+	},
+	"student-first-salary-tax": {
+		seriesCode: "MONEY & IPO 101",
+		title: "First Salary Tax, SIP Compounding & Indian IPO DRHP Red-Flag Sheet",
+		regulatoryEdition: "Budget 2025/2026 New Tax Regime (§115BAC) & SEBI ICDR IPO Rules",
+		examPattern: "Starter Certification • ₹99 Pass • Verifiable LinkedIn Certificate",
+		formulas: [
+			{ label: "Rule of 72 (Compounding)", formula: "Years to Double ≈ 72 / Annual Return %", workedExample: "At 12% equity CAGR, wealth doubles every ~6 years (10-yr head start ≈ 3.1x wealth)" },
+			{ label: "CTC vs In-Hand Gap", formula: "In-Hand = Gross − Employee EPF − Professional Tax − TDS (Excludes Employer EPF/Gratuity/Variable)", workedExample: "₹12L CTC often yields ~₹80k–₹85k/month net credit" },
+		],
+		statutoryLimits: [
+			{ metric: "New Tax Regime (§115BAC)", rule2026: "₹75,000 Standard Deduction + §87A rebate up to ₹12L taxable (₹12.75L gross salary effectively ₹0 tax)" },
+			{ metric: "SEBI Mainboard IPO Retail", rule2026: "RII cap ₹2,00,000 • Oversubscribed = 1-lot lottery • Anchor Lock-in: 50% 30d / 50% 90d" },
+		],
+		examTraps: [
+			"A 100% OFS IPO brings ZERO cash into the company; and paying only Credit Card 'Minimum Due' triggers 36%–45% p.a. compounding interest + kills grace period.",
+		],
+	},
 };
 
 export const PUBLIC_SEO_COURSE_SLUGS: Array<{
@@ -2196,7 +2304,17 @@ class NismCheatSheetService {
 								? "iibf-jaiib"
 								: raw.startsWith("iibf-caiib-") && !CHEAT_SHEETS_DB[raw]
 									? "iibf-caiib"
-									: raw;
+									: raw === "student-big4-fdd-audit" || raw === "student-equity-pitch-lab"
+										? "student-ib-valuation-prep"
+										: raw === "govt-nabard-lic-aao"
+											? "govt-sbi-ibps-po"
+											: raw === "student-cs-cma-corp-law"
+												? "student-ca-inter-fm-tax"
+												: raw === "student-python-market-data"
+													? "student-excel-sql-finance"
+													: raw === "student-ipo-drhp-101"
+														? "student-first-salary-tax"
+														: raw;
 
 		const preset = CHEAT_SHEETS_DB[canonical];
 		const courseMeta = DEFAULT_COURSES.find((c) => c.id.toLowerCase() === raw);
