@@ -110,6 +110,7 @@ interface NismExamPassModalProps {
 	courseId: string;
 	courseTitle: string;
 	defaultTab?: "plans" | "analytics" | "cheatsheet";
+	defaultPlanCode?: string;
 	pendingOrderRef?: string | null;
 	onLaunchWrongOnlyDrill?: (courseId: string) => void;
 }
@@ -120,13 +121,14 @@ export function NismExamPassModal({
 	courseId,
 	courseTitle,
 	defaultTab = "plans",
+	defaultPlanCode = "nism_spec_60d",
 	pendingOrderRef = null,
 	onLaunchWrongOnlyDrill,
 }: NismExamPassModalProps) {
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
 	const [activeTab, setActiveTab] = useState<"plans" | "analytics" | "cheatsheet">(defaultTab);
-	const [selectedPlanCode, setSelectedPlanCode] = useState<string>("nism_spec_60d");
+	const [selectedPlanCode, setSelectedPlanCode] = useState<string>(defaultPlanCode);
 	const [couponInput, setCouponInput] = useState<string>("");
 	const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
 	const [validatedPricing, setValidatedPricing] = useState<PricingOutput | null>(null);
@@ -139,7 +141,8 @@ export function NismExamPassModal({
 
 	useEffect(() => {
 		setActiveTab(defaultTab);
-	}, [defaultTab, isOpen]);
+		setSelectedPlanCode(defaultPlanCode);
+	}, [defaultTab, defaultPlanCode, isOpen]);
 
 	useEffect(() => {
 		if (pendingOrderRef) {

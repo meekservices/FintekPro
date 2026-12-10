@@ -8,7 +8,14 @@
 
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
+import { logger } from "../logger";
 import { academyTracksService } from "../services/academy-tracks-service";
+import {
+	calculateBondDuration,
+	calculateParametricVar,
+	calculatePortfolioRatios,
+	calculateTvm,
+} from "../core/academy-financial-calculator";
 
 const API_VERSION = "1.0.0";
 const router = Router();
@@ -120,6 +127,87 @@ router.post(
 		}
 		const result = await academyTracksService.joinWaitlist(parsed.data);
 		sendOk(res, result, result.idempotentReplay ? 200 : 201);
+	}),
+);
+
+const calculatorRequestSchema = z.discriminatedUnion("type", [
+	z.object({
+		type: z.literal("tvm"),
+		solveFor: z.enum(["fv", "pv", "pmt"]),
+		ratePctPerPeriod: z.number().min(-50).max(200),
+		periods: z.number().int().min(1).max(1200),
+		pv: z.number().optional(),
+		fv: z.number().optional(),
+		pmt: z.number().optional(),
+		annuityDue: z.boolean().optional(),
+	}),
+	z.object({
+		type: z.literal("bond_duration"),
+		faceValue: z.number().positive().max(1e9),
+		couponRatePct: z.number().min(0).max(50),
+		ytmPct: z.number().min(0).max(50),
+		yearsToMaturity: z.number().positive().max(100),
+		frequency: z.union([z.literal(1), z.literal(2)]).optional(),
+		yieldShockBps: z.number().min(-2000).max(2000).optional(),
+	}),
+	z.object({
+		type: z.literal("parametric_var"),
+		portfolioValue: z.number().positive().max(1e12),
+		annualVolatilityPct: z.number().positive().max(300),
+		annualExpectedReturnPct: z.number().min(-100).max(200).optional(),
+		confidenceLevel: z.union([z.literal(95), z.literal(99)]),
+		horizonDays: z.number().int().min(1).max(365),
+		tradingDaysPerYear: z.number().int().min(200).max(365).optional(),
+	}),
+	z.object({
+		type: z.literal("portfolio_ratios"),
+		portfolioReturnPct: z.number().min(-100).max(500),
+		riskFreeRatePct: z.number().min(-10).max(50),
+		marketReturnPct: z.number().min(-100).max(500),
+		portfolioStdDevPct: z.number().positive().max(300),
+		portfolioBeta: z.number().min(-5).max(10),
+	}),
+]);
+
+/**
+ * POST /api/academy/calculator
+ * Deterministic financial exam calculator (TVM, Bond Duration/Convexity, Parametric VaR/ES, CAPM/Sharpe).
+ */
+router.post(
+	"/calculator",
+	asyncHandler(async (req, res) => {
+		const start = Date.now();
+		const parsed = calculatorRequestSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(
+				res,
+				400,
+				"VALIDATION_ERROR",
+				parsed.error.issues[0]?.message || "Invalid calculator inputs",
+				false,
+			);
+			return;
+		}
+		const payload = parsed.data;
+		let output: unknown;
+		if (payload.type === "tvm") {
+			output = calculateTvm(payload);
+		} else if (payload.type === "bond_duration") {
+			output = calculateBondDuration(payload);
+		} else if (payload.type === "parametric_var") {
+			output = calculateParametricVar(payload);
+		} else {
+			output = calculatePortfolioRatios(payload);
+		}
+
+		logger.info("ACADEMY_CALCULATOR_COMPUTED", {
+			event: "ACADEMY_CALCULATOR_COMPUTED",
+			user_id: (req as Request & { user?: { id?: string } }).user?.id || "public",
+			calculator_type: payload.type,
+			latency_ms: Date.now() - start,
+			status: "ok",
+		});
+		sendOk(res, output);
 	}),
 );
 

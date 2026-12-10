@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
-	GraduationCap,
 	Play,
 	Crown,
 	CheckCircle2,
@@ -75,8 +74,8 @@ export default function AcademyHomePage() {
 	});
 
 	const tracks = tracksRes?.data?.items ?? [];
-	const liveTracks = tracks.filter((t) => t.status === "live");
-	const globalTracks = tracks.filter((t) => t.status === "waitlist");
+	const indianTracks = tracks.filter((t) => t.category === "indian_regulatory");
+	const globalTracks = tracks.filter((t) => t.category === "global_designation");
 
 	const handleJoinWaitlist = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -184,7 +183,7 @@ export default function AcademyHomePage() {
 					</div>
 
 					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-						{liveTracks.map((track) => (
+						{indianTracks.map((track) => (
 							<div
 								key={track.slug}
 								className="rounded-2xl border border-border bg-card overflow-hidden shadow-sm hover:shadow-lg hover:border-emerald-500/50 transition-all flex flex-col justify-between"
@@ -266,10 +265,10 @@ export default function AcademyHomePage() {
 					<div>
 						<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
 							<Globe className="h-5 w-5 text-amber-500" />
-							Global Finance Designations — Early-Bird Roadmap
+							Global Finance Designations — CFP® &amp; FRM® Live Now
 						</h2>
 						<p className="text-xs sm:text-sm text-muted-foreground">
-							Built progressively on top of FintekPro&apos;s verified derivatives, fixed income, tax, and valuation engines — reserve <strong className="font-mono text-foreground">EARLYBIRD25</strong> (25% off launch).
+							CFP® India &amp; FRM® Part 1 are now LIVE with original LOS question banks, deterministic Exam Calculators &amp; Formula Sheets — use <strong className="font-mono text-foreground">EARLYBIRD25</strong> for 25% off!
 						</p>
 					</div>
 
@@ -337,16 +336,27 @@ export default function AcademyHomePage() {
 											className="h-8 text-xs font-semibold"
 											onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
 										>
-											Syllabus Weights
+											{track.status === "live" ? "Free Quiz & Calc" : "Syllabus & Preview"}
 										</Button>
-										<Button
-											size="sm"
-											className="h-8 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white gap-1"
-											onClick={() => setWaitlistTrack(track)}
-										>
-											<Bell className="h-3 w-3" />
-											Join Waitlist
-										</Button>
+										{track.status === "live" ? (
+											<Button
+												size="sm"
+												className="h-8 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
+												onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+											>
+												<span>Enroll Now</span>
+												<ArrowRight className="h-3 w-3" />
+											</Button>
+										) : (
+											<Button
+												size="sm"
+												className="h-8 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white gap-1"
+												onClick={() => setWaitlistTrack(track)}
+											>
+												<Bell className="h-3 w-3" />
+												Join Waitlist
+											</Button>
+										)}
 									</div>
 								</div>
 							</div>

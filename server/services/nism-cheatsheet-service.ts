@@ -259,6 +259,79 @@ const CHEAT_SHEETS_DB: Record<
 			"Sec 43(5)(d) treats exchange-traded currency derivatives as Non-Speculative Business Income.",
 		],
 	},
+	"cfp-india": {
+		seriesCode: "CFP® INDIA",
+		title: "Certified Financial Planner (India Context) — 4 Specialist Pathways",
+		regulatoryEdition: "FPSB India Syllabus • Budget 2026 Tax & IRDAI 2024 Policyholder Regs",
+		examPattern: "4 Modular Pathways + Integrated Financial Plan • Zero Negative Marking",
+		formulas: [
+			{ label: "Exact Fisher Real Return", formula: "r_real = (1 + r_nom) / (1 + i) − 1", workedExample: "13.4% nominal, 5% CPI → 1.134/1.05 − 1 = 8.00%" },
+			{ label: "Annuity Due Future Value (SIP)", formula: "FV_due = PMT × [((1+r)^n − 1) / r] × (1+r)", workedExample: "Month-start SIP earns 1 extra compounding period vs month-end" },
+			{ label: "CAPM & Jensen's Alpha", formula: "α = Rp − [Rf + β(Rm − Rf)]", workedExample: "15.6% − [7% + 1.2(13.5%−7%)] = +0.80% alpha" },
+			{ label: "Human Life Value (HLV)", formula: "HLV = Annual Family Surplus × PVIFA(r_real, n)", workedExample: "₹18L/yr × 17.413 (3% real, 25 yrs) = ₹3.13 Cr cover" },
+		],
+		statutoryLimits: [
+			{ metric: "New Regime §87A Rebate", rule2026: "Zero regular tax up to ₹12L taxable normal income (₹12.75L salaried); special-rate CG excluded" },
+			{ metric: "Corporate NPS §80CCD(2)", rule2026: "Up to 14% of Basic + DA deductible under New Tax Regime" },
+			{ metric: "Equity LTCG (§112A) / STCG", rule2026: "12.5% LTCG above ₹1.25L (>12m) • 20% STCG (≤12m)" },
+			{ metric: "IRDAI 2024 Free-Look / §45", rule2026: "Uniform 30-day free-look • 3-year absolute indisputability shield" },
+			{ metric: "Estate & Succession", rule2026: "§63 Will needs 2 witnesses; MWP Act §6 shields term payout from creditors" },
+		],
+		examTraps: [
+			"Always inflate current annual living expenses to retirement age BEFORE discounting the retirement annuity corpus.",
+			"Risk Capacity (objective financial floor) ALWAYS overrides aggressive Risk Tolerance in an IPS.",
+			"A mutual fund nominee is a temporary custodian — a valid Will or succession law governs ultimate beneficial ownership.",
+			"Trademark notice: CFP® is a registered mark of FPSB. FintekPro Academy is an independent study provider.",
+		],
+	},
+	"frm-part1": {
+		seriesCode: "FRM® PART 1",
+		title: "Financial Risk Manager Part 1 — Books 1 to 4 Quant & Risk Core",
+		regulatoryEdition: "GARP FRM® Part 1 LOS Core • Market, Credit & Quant Risk",
+		examPattern: "100 MCQs • 4 Hours (240 Min) • Computer-Based Test • Zero Negative Marking",
+		formulas: [
+			{ label: "Parametric T-Day Normal VaR", formula: "VaR(α, T) = V × (z_α · σ_1d · √T − μ_T)", workedExample: "$10M, σ_1d=1.2%, 99% (z=2.326), 10d → $882,660" },
+			{ label: "Normal Expected Shortfall (ES)", formula: "ES(α) = V × [φ(z_α) / (1 − α)] × σ_h", workedExample: "99% ES multiplier = 2.665 vs VaR z = 2.326 (coherent & subadditive)" },
+			{ label: "GARCH(1,1) Long-Run Variance", formula: "V_L = ω / (1 − α − β); requires α + β < 1", workedExample: "ω=0.000004, α=0.08, β=0.90 → V_L=0.0002 → σ_L=1.414%" },
+			{ label: "Bond Duration + Convexity", formula: "ΔP/P ≈ −ModDur·Δy + 0.5·Convexity·(Δy)²", workedExample: "ModDur 7, Conv 60, +100 bps → −7.0% + 0.3% = −6.70%" },
+			{ label: "Min-Variance Hedge & Beta Adj", formula: "h* = ρ(σ_S/σ_F); N* = (β_T − β_P)(V_P/V_F)", workedExample: "ρ=0.80, σ_S=4.5%, σ_F=5.0% → h* = 0.72" },
+		],
+		statutoryLimits: [
+			{ metric: "Normal z-Scores (1-tail)", rule2026: "95% → 1.645 (ES mult 2.063) • 99% → 2.326 (ES mult 2.665)" },
+			{ metric: "Expected Credit Loss (EL)", rule2026: "EL = PD × LGD × EAD (where LGD = 1 − Recovery Rate)" },
+			{ metric: "Put-Call Parity", rule2026: "c + K·e^(−rT) = p + S_0 (European options, no dividends)" },
+			{ metric: "Coherent Risk Axioms", rule2026: "Monotonicity, Subadditivity (VaR fails!), Pos. Homogeneity, Translation Invariance" },
+			{ metric: "Three Lines of Defense", rule2026: "1st: Front Office • 2nd: Independent Risk/CRO & Compliance • 3rd: Internal Audit" },
+		],
+		examTraps: [
+			"Zero negative marking on GARP FRM® Part 1 — answer ALL 100 questions (2.4 min/question pace).",
+			"Long Gamma (+Γ) on a delta-neutral option book is paired with Negative Theta (−Θ).",
+			"Pay-fixed Interest Rate Swap = Long Floating Bond + Short Fixed Bond → GAINS value when swap rates rise.",
+			"Trademark notice: GARP® and FRM® are registered trademarks of GARP. FintekPro Academy is independent.",
+		],
+	},
+	"cfa-l1": {
+		seriesCode: "CFA® LEVEL 1",
+		title: "CFA® Level 1 — 10-Topic Core Formula & Ethics Preview Sheet",
+		regulatoryEdition: "CFA® Level 1 Core LOS Preview (Ethics, FSA, Equity, Fixed Income, Quant)",
+		examPattern: "180 MCQs (Two 135-Min Sessions) • Computer-Based Test",
+		formulas: [
+			{ label: "3-Step DuPont ROE", formula: "ROE = Net Margin × Asset Turnover × Financial Leverage", workedExample: "10% × 1.50 × 2.00 = 30.0% ROE" },
+			{ label: "Gordon Growth Model (DDM)", formula: "V_0 = D_1 / (r − g), where D_1 = D_0(1 + g)", workedExample: "D_0=$4, g=5%, r=10% → $4.20 / 0.05 = $84.00" },
+			{ label: "Effective Annual Rate (EAR)", formula: "EAR = (1 + r_stated / m)^m − 1", workedExample: "8% quarterly → (1.02)^4 − 1 = 8.243%" },
+			{ label: "WACC", formula: "WACC = w_e·r_e + w_d·r_d(1 − t)", workedExample: "60%(12%) + 40%(8%)(0.75) = 9.60%" },
+		],
+		statutoryLimits: [
+			{ metric: "Ethics & Standards Weight", rule2026: "15%–20% (highest single topic weight — Mosaic Theory & Firm-Wide GIPS)" },
+			{ metric: "IFRS vs US GAAP Inventory", rule2026: "Write-down reversal allowed up to original cost under IFRS; PROHIBITED under US GAAP" },
+			{ metric: "Manager Evaluation Return", rule2026: "Use TWRR (eliminates client cash-flow timing distortion), not MWRR/IRR" },
+		],
+		examTraps: [
+			"Always check whether dividend given is D_0 (just paid → multiply by 1+g) or D_1 (next year).",
+			"Callable bonds exhibit NEGATIVE convexity when yields fall below the coupon rate.",
+			"Trademark notice: CFA® is a registered trademark of CFA Institute. FintekPro Academy is independent.",
+		],
+	},
 };
 
 export const PUBLIC_SEO_COURSE_SLUGS: Array<{

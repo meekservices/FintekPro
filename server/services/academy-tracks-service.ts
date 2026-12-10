@@ -15,6 +15,8 @@ import { academyWaitlistLeads } from "@shared/schema";
 import { db } from "../db";
 import { logger } from "../logger";
 import { nismCheatSheetService } from "./nism-cheatsheet-service";
+import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
+import { getCourseQuestionPool } from "./nism-mock-engine-service";
 
 export interface AcademySyllabusModule {
 	code: string;
@@ -25,6 +27,8 @@ export interface AcademySyllabusModule {
 
 export interface AcademyTrackBlueprint {
 	slug: "nism" | "irdai" | "cfp" | "frm" | "cfa";
+	courseId: string;
+	proPlanCode: string;
 	name: string;
 	shortName: string;
 	category: "indian_regulatory" | "global_designation";
@@ -52,6 +56,8 @@ export const GLOBAL_ACADEMY_TRADEMARK_NOTICE =
 export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 	{
 		slug: "nism",
+		courseId: "nism-vd",
+		proPlanCode: "nism_core_60d",
 		name: "NISM Regulatory Certifications (15+ Video Series)",
 		shortName: "NISM",
 		category: "indian_regulatory",
@@ -81,6 +87,8 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 	},
 	{
 		slug: "irdai",
+		courseId: "nism-xa",
+		proPlanCode: "nism_core_60d",
 		name: "IRDAI POSP & IC-38 Insurance Licensing Track",
 		shortName: "IRDAI",
 		category: "indian_regulatory",
@@ -110,23 +118,25 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 	},
 	{
 		slug: "cfp",
+		courseId: "cfp-india",
+		proPlanCode: "cfp_india_180d",
 		name: "CFP® India — Certified Financial Planner Prep",
 		shortName: "CFP®",
 		category: "global_designation",
-		status: "waitlist",
+		status: "live",
 		tagline: "80% Curriculum Synergy with FintekPro's SEBI RIA (X-A + X-B) Masterclasses",
 		description:
-			"Comprehensive Indian-context preparation for FPSB's Certified Financial Planner pathways: Investment Planning, Risk & Estate Planning, Retirement & Tax Planning (Budget 2026), and Integrated Financial Plan Construction.",
+			"Comprehensive Indian-context preparation for FPSB's Certified Financial Planner pathways: Investment Planning, Risk & Estate Planning, Retirement & Tax Planning (Budget 2026), and Integrated Financial Plan Construction — with original LOS MCQs, TVM Calculator & Formula Cheat Sheet.",
 		governingBody: "FPSB India",
 		examFormat: "4 Modular Pathways + Integrated Financial Plan Case Assessment",
 		priceFromInr: 2499,
 		marketComparisonInr: 18000,
-		validityLabel: "180 Days (Early Bird)",
+		validityLabel: "180 Days Pro Pass",
 		feebackEligible: false,
 		overlapPctFromExisting: 80,
-		launchTarget: "Stage 2 • Q1 2027",
+		launchTarget: "Live Now • Stage 2",
 		accentGradient: "from-amber-600 via-orange-700 to-slate-950",
-		badgeLabel: "EARLY-BIRD WAITLIST • 80% OVERLAP",
+		badgeLabel: "LIVE • ORIGINAL LOS BANK + X-A/X-B",
 		syllabusModules: [
 			{ code: "CFP-1", title: "Investment Planning Specialist (TVM, MPT, CAPM, Mutual Funds, PMS/AIF)", weightPct: 30, fintekproOverlapNote: "Reuses NISM X-A, X-B & XXI-A Masterclasses" },
 			{ code: "CFP-2", title: "Retirement & Tax Planning Specialist (Budget 2026, §87A, §50AA, NPS 14%)", weightPct: 25, fintekproOverlapNote: "Reuses NISM X-A Ch 5 & X-B Unit 3" },
@@ -139,23 +149,25 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 	},
 	{
 		slug: "frm",
+		courseId: "frm-part1",
+		proPlanCode: "frm_p1_180d",
 		name: "FRM® Part 1 — Financial Risk Manager Prep",
 		shortName: "FRM® Part 1",
 		category: "global_designation",
-		status: "waitlist",
+		status: "live",
 		tagline: "Disruptor Indian Pricing (₹2,999 vs ₹25k+ Coaching) • Built for Quant & Risk Aspirants",
 		description:
-			"Focused exam-trap mastery across all 4 GARP FRM® Part 1 books: Foundations of Risk Management, Quantitative Analysis, Financial Markets & Products, and Valuation & Risk Models — powered by deterministic numericals and 4-hour CBT mocks.",
+			"Focused exam-trap mastery across all 4 GARP FRM® Part 1 books: Foundations of Risk Management, Quantitative Analysis, Financial Markets & Products, and Valuation & Risk Models — powered by deterministic VaR/ES/Duration calculators, original LOS MCQs, and 4-hour CBT mocks.",
 		governingBody: "GARP (Global Association of Risk Professionals)",
 		examFormat: "100 MCQs • 4 Hours • Computer-Based Test • Zero Negative Marking",
 		priceFromInr: 2999,
 		marketComparisonInr: 25000,
-		validityLabel: "180 Days (Early Bird)",
+		validityLabel: "180 Days Pro Pass",
 		feebackEligible: false,
 		overlapPctFromExisting: 60,
-		launchTarget: "Stage 2 • Q1 2027",
+		launchTarget: "Live Now • Stage 2",
 		accentGradient: "from-indigo-700 via-purple-800 to-slate-950",
-		badgeLabel: "EARLY-BIRD WAITLIST • SAVE 88%",
+		badgeLabel: "LIVE • SAVE 88% • 4 GARP BOOKS",
 		syllabusModules: [
 			{ code: "BOOK 1", title: "Foundations of Risk Management (CAPM, APT, Enterprise Risk, Financial Disasters)", weightPct: 20, fintekproOverlapNote: "Overlaps NISM X-B MPT/CAPM & Governance" },
 			{ code: "BOOK 2", title: "Quantitative Analysis (Probability, Distributions, OLS Regression, Volatility/EWMA/GARCH)", weightPct: 20, fintekproOverlapNote: "Deterministic Worked Numericals" },
@@ -168,6 +180,8 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 	},
 	{
 		slug: "cfa",
+		courseId: "cfa-l1",
+		proPlanCode: "academy_global_annual",
 		name: "CFA® Level 1 — Investment Foundations Prep",
 		shortName: "CFA® Level 1",
 		category: "global_designation",
@@ -290,9 +304,38 @@ class AcademyTracksService {
 			.map((slug) => nismCheatSheetService.getPublicLandingBySlug(slug))
 			.filter((x): x is NonNullable<typeof x> => x !== null);
 
+		const fullPool = getCourseQuestionPool(track.courseId);
+		const directGlobal = ACADEMY_GLOBAL_QUESTION_BANK.filter(
+			(q) => q.courseId === track.courseId,
+		);
+		const sampleSource = directGlobal.length > 0 ? directGlobal : fullPool;
+		const sampleQuestions = sampleSource.slice(0, 6).map((q) => ({
+			id: q.id,
+			question: q.question,
+			options: q.options,
+			correctIndex: q.correctIndex,
+			explanation: q.explanation,
+			chapterTitle: q.chapterTitle || q.topic,
+			topic: q.topic,
+		}));
+
+		const cheatSheetPreview = nismCheatSheetService.getWatermarkedCheatSheet({
+			courseId: track.courseId,
+			candidateName: "FintekPro Academy Preview",
+		});
+
 		return {
 			...track,
 			waitlistCount,
+			totalMcqsAvailable: fullPool.length,
+			directGlobalMcqCount: directGlobal.length,
+			sampleQuestions,
+			cheatSheetPreview: {
+				seriesCode: cheatSheetPreview.seriesCode,
+				regulatoryEdition: cheatSheetPreview.regulatoryEdition,
+				formulas: cheatSheetPreview.formulas.slice(0, 4),
+				examTraps: cheatSheetPreview.examTraps.slice(0, 3),
+			},
 			starterCourses,
 			globalTrademarkNotice: GLOBAL_ACADEMY_TRADEMARK_NOTICE,
 		};

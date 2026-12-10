@@ -17,6 +17,7 @@ import { logger } from "../logger";
 import { DEFAULT_COURSES, type NismPracticeQuestion } from "./nism-lms-service";
 import { NISM_PRACTICE_BANK } from "./nism-question-bank";
 import { NISM_2026_EXPANDED_BANK } from "../data/nism-2026-expanded-bank";
+import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
 import { nismMonetizationService } from "./nism-monetization-service";
 import { calculateNismMockScore } from "../core/nism-pricing-engine";
 
@@ -93,7 +94,16 @@ export function getCourseNegativeMarking(courseId: string): number {
 	if (typeof course?.negativeMarking === "number") {
 		return course.negativeMarking;
 	}
-	if (id === "nism-va" || id === "nism-vb" || id === "nism-cpe-mf") return 0;
+	if (
+		id === "nism-va" ||
+		id === "nism-vb" ||
+		id === "nism-cpe-mf" ||
+		id === "cfp-india" ||
+		id === "frm-part1" ||
+		id === "cfa-l1"
+	) {
+		return 0;
+	}
 	if (id === "nism-vd" || id === "nism-xxia" || id === "nism-xxib") return 0.1;
 	return 0.25;
 }
@@ -109,7 +119,11 @@ export function getCourseNegativeMarking(courseId: string): number {
  */
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
-	const combinedBank = [...NISM_2026_EXPANDED_BANK, ...NISM_PRACTICE_BANK];
+	const combinedBank = [
+		...ACADEMY_GLOBAL_QUESTION_BANK,
+		...NISM_2026_EXPANDED_BANK,
+		...NISM_PRACTICE_BANK,
+	];
 	const direct = combinedBank.filter(
 		(q) => q.courseId.toLowerCase() === id,
 	);
@@ -126,6 +140,14 @@ export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] 
 	} else if (id === "nism-xixb" || id === "nism-xixc") {
 		inherited = combinedBank.filter(
 			(q) => q.courseId.toLowerCase() === "nism-xixa",
+		);
+	} else if (id === "cfp-india") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xa", "nism-xb"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "frm-part1") {
+		inherited = combinedBank.filter((q) =>
+			["nism-viii", "nism-iv", "nism-i"].includes(q.courseId.toLowerCase()),
 		);
 	}
 
@@ -270,9 +292,19 @@ class NismMockEngineService {
 		}));
 
 		const sessionId = `MS-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+		const minsPerQuestion =
+			courseId === "frm-part1"
+				? 2.4
+				: courseId === "cfp-india"
+					? 1.8
+					: courseId === "cfa-l1"
+						? 1.5
+						: params.mode === "exam"
+							? 1.2
+							: 1.0;
 		const durationMinutes =
 			params.mode === "exam"
-				? Math.max(30, Math.round(finalQuestions.length * 1.2))
+				? Math.max(30, Math.round(finalQuestions.length * minsPerQuestion))
 				: Math.max(20, Math.round(finalQuestions.length * 1.0));
 
 		logger.info("NISM_MOCK_GENERATED", {
