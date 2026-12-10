@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
 	buildSequencedOptionSpreadBasket,
+	classifyIntradayMarketRegime,
 	computeAdaptiveLimitPrice,
 	computeStatutoryCharges,
 	evaluateGraduationGates,
@@ -8,6 +9,7 @@ import {
 	evaluateLivePilotGuard,
 	evaluatePropDeskDrift,
 	evaluateStpmAntiWash,
+	getInstitutionalRegimeSizingMultiplier,
 	getIstTradingDateKey,
 	PROP_PAPER_ENGINE_VERSION,
 } from "../services/prop-algo-paper-engine";
@@ -322,5 +324,48 @@ describe("Prop Algo Paper Engine — Continuous Execution Learning & Drift Telem
 		expect(telemetry.driftFindings).toHaveLength(4);
 		expect(telemetry.driftFindings.every((f) => f.engineId === "bharat-alpha-baskets")).toBe(true);
 		expect(telemetry.driftFindings.every((f) => f.severity === "critical")).toBe(true);
+	});
+});
+
+describe("Prop Algo Paper Engine — Institutional Multi-Strategy Volatility Targeting", () => {
+	it("classifies TRENDING_CALM, CHOPPY_ROTATION, HIGH_VOL_STRESS, and CRISIS_SHOCK regimes deterministically", () => {
+		const trending = classifyIntradayMarketRegime([
+			{ dayChangePct: 0.9 },
+			{ dayChangePct: 1.1 },
+			{ dayChangePct: 0.7 },
+			{ dayChangePct: -0.2 },
+		]);
+		expect(trending.regime).toBe("TRENDING_CALM");
+
+		const choppy = classifyIntradayMarketRegime([
+			{ dayChangePct: 0.8 },
+			{ dayChangePct: -0.9 },
+			{ dayChangePct: 0.7 },
+			{ dayChangePct: -0.6 },
+		]);
+		expect(choppy.regime).toBe("CHOPPY_ROTATION");
+
+		const highVol = classifyIntradayMarketRegime([
+			{ dayChangePct: 2.4 },
+			{ dayChangePct: -2.1 },
+			{ dayChangePct: 1.9 },
+		]);
+		expect(highVol.regime).toBe("HIGH_VOL_STRESS");
+
+		const crisis = classifyIntradayMarketRegime([
+			{ dayChangePct: -4.2 },
+			{ dayChangePct: -3.5 },
+			{ dayChangePct: 3.1 },
+		]);
+		expect(crisis.regime).toBe("CRISIS_SHOCK");
+	});
+
+	it("throttles momentum in CHOPPY_ROTATION/HIGH_VOL_STRESS and halts directional entries in CRISIS_SHOCK", () => {
+		expect(getInstitutionalRegimeSizingMultiplier("potd-tactical-alpha", "TRENDING_CALM")).toBe(1.0);
+		expect(getInstitutionalRegimeSizingMultiplier("potd-tactical-alpha", "CHOPPY_ROTATION")).toBe(0.6);
+		expect(getInstitutionalRegimeSizingMultiplier("alpaca-us-bluechip-reversion", "CHOPPY_ROTATION")).toBe(1.15);
+		expect(getInstitutionalRegimeSizingMultiplier("potd-tactical-alpha", "HIGH_VOL_STRESS")).toBe(0.45);
+		expect(getInstitutionalRegimeSizingMultiplier("potd-tactical-alpha", "CRISIS_SHOCK")).toBe(0.0);
+		expect(getInstitutionalRegimeSizingMultiplier("long-short-derivatives", "CRISIS_SHOCK")).toBe(0.35);
 	});
 });

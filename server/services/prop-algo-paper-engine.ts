@@ -37,7 +37,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.5.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.6.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -1224,6 +1224,8 @@ class PropAlgoPaperEngine {
 		executedTrades: number;
 		skippedNoPrice: number;
 		rmsBlocked: number;
+		whipsawBlocked?: number;
+		intradayRegime?: IntradayMarketRegime;
 		engineVersion: string;
 		calculationTimestamp: string;
 	}> {
@@ -1266,9 +1268,34 @@ class PropAlgoPaperEngine {
 		);
 		const priceMap = await this.fetchLivePrices(allUniverseSymbols);
 
+		// Institutional Multi-Strategy Volatility Targeting & Intraday Regime Classification
+		const intradayRegime = classifyIntradayMarketRegime(Array.from(priceMap.values()));
+
+		// Same-Day Whipsaw Cooldown: block re-entry on any (engineId, symbol) stopped out at a loss today
+		const istDayStartUtc = new Date(`${todayIst}T00:00:00+05:30`);
+		const todayLossExits = await db
+			.select({
+				engineId: propPaperTrades.engineId,
+				symbol: propPaperTrades.symbol,
+				netPnl: propPaperTrades.netPnl,
+			})
+			.from(propPaperTrades)
+			.where(
+				and(
+					eq(propPaperTrades.action, "SELL"),
+					sql`${propPaperTrades.executedAt} >= ${istDayStartUtc}`,
+				),
+			);
+		const stoppedOutToday = new Set<string>(
+			todayLossExits
+				.filter((t) => Number(t.netPnl ?? 0) < 0)
+				.map((t) => `${t.engineId}:${t.symbol}`),
+		);
+
 		let executedTrades = 0;
 		let skippedNoPrice = 0;
 		let rmsBlocked = 0;
+		let whipsawBlocked = 0;
 		const cycleStamp = new Date().toISOString().slice(0, 16); // minute-level idempotency window
 
 		for (const seed of DEFAULT_ENGINE_SEEDS) {
@@ -1326,8 +1353,21 @@ class PropAlgoPaperEngine {
 				.from(propPaperPositions)
 				.where(eq(propPaperPositions.engineId, seed.engineId));
 			const heldSymbols = new Set(refreshedPositions.map((p) => p.symbol));
+			const sizingMultiplier = getInstitutionalRegimeSizingMultiplier(
+				seed.engineId,
+				intradayRegime.regime,
+			);
 
-			if (seed.engineId === "long-short-derivatives" && heldSymbols.size < 2) {
+			if (sizingMultiplier <= 0) {
+				rmsBlocked++;
+				logger.warn("[PropAlgoPaperEngine] New entries halted by CRISIS_SHOCK regime throttle", {
+					event: "PROP_PAPER_REGIME_HALT",
+					engineId: seed.engineId,
+					regime: intradayRegime.regime,
+					avgAbsMovePct: intradayRegime.avgAbsMovePct,
+					status: "blocked",
+				});
+			} else if (seed.engineId === "long-short-derivatives" && heldSymbols.size < 2) {
 				const freshAccount = (
 					await db
 						.select()
@@ -1387,13 +1427,21 @@ class PropAlgoPaperEngine {
 					}
 				}
 			} else if (heldSymbols.size < 3) {
+				const excludedSymbols = new Set<string>(heldSymbols);
+				for (const sym of seed.universe) {
+					if (stoppedOutToday.has(`${seed.engineId}:${sym}`)) {
+						excludedSymbols.add(sym);
+						whipsawBlocked++;
+					}
+				}
+
 				const nativePick = await this.resolveNativeStrategyCandidate(
 					seed.engineId,
-					heldSymbols,
+					excludedSymbols,
 					priceMap,
 				);
 				const fallbackCandidates = seed.universe
-					.filter((sym) => !heldSymbols.has(sym) && priceMap.has(sym))
+					.filter((sym) => !excludedSymbols.has(sym) && priceMap.has(sym))
 					.map((sym) => ({ sym, ...priceMap.get(sym)! }))
 					.sort((a, b) => b.dayChangePct - a.dayChangePct);
 
@@ -1427,8 +1475,13 @@ class PropAlgoPaperEngine {
 
 					const maxLegNotional =
 						Number(freshAccount.initialCapital) * MAX_SINGLE_LEG_CAPITAL_PCT;
-					const deployableCash = Math.min(
+					const baseDeployableCash = Math.min(
 						Number(freshAccount.cashBalance) * 0.95,
+						maxLegNotional,
+					);
+					// Apply institutional volatility-targeted regime multiplier (strictly capped at 25% SOP leg ceiling)
+					const deployableCash = Math.min(
+						baseDeployableCash * sizingMultiplier,
 						maxLegNotional,
 					);
 					const slippageBps =
@@ -1446,8 +1499,12 @@ class PropAlgoPaperEngine {
 							signalPrice: chosen.price,
 							stopLossOverride: chosen.stopLoss,
 							targetPriceOverride: chosen.targetPrice,
-							rationale: chosen.rationale,
-							factors: chosen.factors,
+							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${sizingMultiplier.toFixed(2)}x]`,
+							factors: [
+								...chosen.factors,
+								`intraday_regime:${intradayRegime.regime}`,
+								`vol_target_mult:${sizingMultiplier.toFixed(2)}x`,
+							],
 							idempotencyKey: `${seed.engineId}:BUY:${chosen.symbol}:${cycleStamp}`,
 							source: triggeredBy,
 						});
@@ -1477,6 +1534,10 @@ class PropAlgoPaperEngine {
 			executedTrades,
 			skippedNoPrice,
 			rmsBlocked,
+			whipsawBlocked,
+			intradayRegime: intradayRegime.regime,
+			avgAbsMovePct: intradayRegime.avgAbsMovePct,
+			breadthRatio: intradayRegime.breadthRatio,
 			latency_ms: Date.now() - startMs,
 			status: "success",
 		});
@@ -1485,6 +1546,8 @@ class PropAlgoPaperEngine {
 			executedTrades,
 			skippedNoPrice,
 			rmsBlocked,
+			whipsawBlocked,
+			intradayRegime: intradayRegime.regime,
 			engineVersion: PROP_PAPER_ENGINE_VERSION,
 			calculationTimestamp,
 		};
@@ -2220,6 +2283,120 @@ export function evaluatePropDeskDrift(accounts: PropPaperAccount[]): PropDeskLea
 		liveEngines,
 		driftFindings: findings,
 	};
+}
+
+export type IntradayMarketRegime =
+	| "TRENDING_CALM"
+	| "CHOPPY_ROTATION"
+	| "HIGH_VOL_STRESS"
+	| "CRISIS_SHOCK";
+
+export interface IntradayRegimeSnapshot {
+	regime: IntradayMarketRegime;
+	avgAbsMovePct: number;
+	breadthRatio: number;
+	sampleSize: number;
+	rationale: string;
+}
+
+/**
+ * Classifies the live intraday market regime deterministically from cross-sectional
+ * return dispersion and advance/decline breadth (multi-strategy volatility targeting).
+ *
+ * Inputs: quotes (array of { dayChangePct: number })
+ * Outputs: IntradayRegimeSnapshot
+ * Edge cases: defaults to TRENDING_CALM when quotes array is empty or all zero (e.g. pre-open).
+ */
+export function classifyIntradayMarketRegime(
+	quotes: ReadonlyArray<{ dayChangePct: number }>,
+): IntradayRegimeSnapshot {
+	const valid = quotes.filter((q) => Number.isFinite(q.dayChangePct));
+	if (valid.length === 0) {
+		return {
+			regime: "TRENDING_CALM",
+			avgAbsMovePct: 0,
+			breadthRatio: 0.5,
+			sampleSize: 0,
+			rationale: "No live dispersion sample — defaulting to TRENDING_CALM (1.00x base sizing)",
+		};
+	}
+
+	const avgAbsMovePct = Number(
+		(valid.reduce((sum, q) => sum + Math.abs(q.dayChangePct), 0) / valid.length).toFixed(3),
+	);
+	const advancers = valid.filter((q) => q.dayChangePct > 0).length;
+	const breadthRatio = Number((advancers / valid.length).toFixed(3));
+
+	if (avgAbsMovePct > 3.0) {
+		return {
+			regime: "CRISIS_SHOCK",
+			avgAbsMovePct,
+			breadthRatio,
+			sampleSize: valid.length,
+			rationale: `Crisis dispersion (${avgAbsMovePct.toFixed(2)}% avg abs move) — halting directional entries, preserving capital`,
+		};
+	}
+	if (avgAbsMovePct > 1.8) {
+		return {
+			regime: "HIGH_VOL_STRESS",
+			avgAbsMovePct,
+			breadthRatio,
+			sampleSize: valid.length,
+			rationale: `High-volatility stress (${avgAbsMovePct.toFixed(2)}% avg abs move) — volatility-targeted de-risking active`,
+		};
+	}
+	if (avgAbsMovePct >= 0.4 && breadthRatio > 0.35 && breadthRatio < 0.65) {
+		return {
+			regime: "CHOPPY_ROTATION",
+			avgAbsMovePct,
+			breadthRatio,
+			sampleSize: valid.length,
+			rationale: `Choppy mixed breadth (${(breadthRatio * 100).toFixed(0)}% advancers, ${avgAbsMovePct.toFixed(2)}% dispersion) — throttling momentum, tilting to mean-reversion/hedged pods`,
+		};
+	}
+	return {
+		regime: "TRENDING_CALM",
+		avgAbsMovePct,
+		breadthRatio,
+		sampleSize: valid.length,
+		rationale: `Trending calm regime (${(breadthRatio * 100).toFixed(0)}% advancers, ${avgAbsMovePct.toFixed(2)}% dispersion) — full directional risk budget`,
+	};
+}
+
+/**
+ * Returns the institutional multi-strategy volatility-targeted sizing multiplier for an engine
+ * under the current intraday regime. Always bounded so single-leg SOP caps (25%) are never exceeded.
+ *
+ * Inputs: engineId (string), regime (IntradayMarketRegime)
+ * Outputs: multiplier in [0.0, 1.15]
+ */
+export function getInstitutionalRegimeSizingMultiplier(
+	engineId: string,
+	regime: IntradayMarketRegime,
+): number {
+	const isMomentum =
+		engineId === "potd-tactical-alpha" || engineId === "alpaca-us-momentum";
+	const isHedgedSpread = engineId === "long-short-derivatives";
+	const isDefensiveMeanRev =
+		engineId === "alpaca-us-bluechip-reversion" || engineId === "alpaca-us-etf-rotation";
+
+	if (regime === "CRISIS_SHOCK") {
+		if (isHedgedSpread || isDefensiveMeanRev) return 0.35;
+		return 0.0;
+	}
+	if (regime === "HIGH_VOL_STRESS") {
+		if (isMomentum) return 0.45;
+		if (isHedgedSpread || isDefensiveMeanRev) return 0.85;
+		return 0.6;
+	}
+	if (regime === "CHOPPY_ROTATION") {
+		if (isMomentum) return 0.6;
+		if (isHedgedSpread || isDefensiveMeanRev) return 1.15;
+		return 0.85;
+	}
+	// TRENDING_CALM
+	if (isDefensiveMeanRev) return 0.85;
+	return 1.0;
 }
 
 export const propAlgoPaperEngine = new PropAlgoPaperEngine();
