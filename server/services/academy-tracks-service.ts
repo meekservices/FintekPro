@@ -16,6 +16,7 @@ import { db } from "../db";
 import { logger } from "../logger";
 import { nismCheatSheetService } from "./nism-cheatsheet-service";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
+import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { getCourseQuestionPool } from "./nism-mock-engine-service";
 
 export interface AcademySyllabusModule {
@@ -23,6 +24,20 @@ export interface AcademySyllabusModule {
 	title: string;
 	weightPct: number;
 	fintekproOverlapNote?: string;
+}
+
+export interface AcademySubCourseBlueprint {
+	courseId: string;
+	code: string;
+	title: string;
+	shortTitle: string;
+	examPattern: string;
+	proPlanCode: string;
+	priceInr: number;
+	mrpInr: number;
+	validityDays: number;
+	feebackEligible: boolean;
+	highlights: string[];
 }
 
 export interface AcademyTrackBlueprint {
@@ -46,6 +61,7 @@ export interface AcademyTrackBlueprint {
 	accentGradient: string;
 	badgeLabel: string;
 	syllabusModules: AcademySyllabusModule[];
+	subCourses?: AcademySubCourseBlueprint[];
 	freeStarterNismSlugs: string[];
 	trademarkDisclaimer: string;
 }
@@ -87,34 +103,102 @@ export const ACADEMY_TRACKS: AcademyTrackBlueprint[] = [
 	},
 	{
 		slug: "irdai",
-		courseId: "nism-xa",
-		proPlanCode: "nism_core_60d",
-		name: "IRDAI POSP & IC-38 Insurance Licensing Track",
+		courseId: "irdai-ic38-life",
+		proPlanCode: "irdai_bundle_all",
+		name: "IRDAI Licensing Suite (5 Courses: POSP + IC-38 + Broker BQP)",
 		shortName: "IRDAI",
 		category: "indian_regulatory",
 		status: "live",
-		tagline: "15-Hour Mandatory POSP Training & IC-38 Life, Health & General Mock Suite",
+		tagline: "15-Hr POSP + IC-38 (Life, Health, General) + Insurance Broker Qualified Person (BQP)",
 		description:
-			"Structured preparation for Point of Salesperson (POSP) and IRDAI IC-38 Insurance Agent licensing updated for IRDAI (Protection of Policyholders' Interests) Regulations, 2024 (uniform 30-day free-look, Sec 45 indisputability & Bima Sugam).",
-		governingBody: "IRDAI / Insurance Institute of India",
-		examFormat: "50 MCQs • 60 Minutes • 35%–40% Pass • Zero Negative Marking",
+			"Complete Indian insurance licensing suite covering all 5 high-demand IRDAI / III exams — fully refreshed for IRDAI Policyholder Protection Regs 2024 (30-day free-look, 36m PED cap, 60m health moratorium, Year-1 Life SSV, 1-hr/3-hr cashless TAT & Bima Sugam).",
+		governingBody: "IRDAI / Insurance Institute of India (III)",
+		examFormat: "POSP & IC-38: 50 MCQs (35% Pass) • Broker BQP: 100 MCQs (60% Pass) • Zero Negative Marking",
 		priceFromInr: 299,
-		marketComparisonInr: 799,
-		validityLabel: "60 Days (Free for Partners)",
+		marketComparisonInr: 1299,
+		validityLabel: "60–90 Days (POSP Free for Partners)",
 		feebackEligible: true,
 		overlapPctFromExisting: 100,
-		launchTarget: "Live Now",
+		launchTarget: "Live Now • 5 IRDAI Courses",
 		accentGradient: "from-sky-700 via-blue-800 to-slate-950",
-		badgeLabel: "LIVE • IRDAI 2024",
+		badgeLabel: "LIVE • 5 IRDAI COURSES (2024 REGS)",
 		syllabusModules: [
-			{ code: "MOD 1", title: "Principles of Insurance: Uberrimae Fidei, Indemnity & Insurable Interest", weightPct: 25, fintekproOverlapNote: "Aligned with X-A Ch 4 Insurance Video" },
-			{ code: "MOD 2", title: "Life Insurance Products: Pure Term, Endowment, ULIPs & HLV Sizing", weightPct: 25, fintekproOverlapNote: "Included in FintekPro POSP LMS" },
-			{ code: "MOD 3", title: "Health & General Insurance Underwriting, Claims & TPA Processes", weightPct: 25, fintekproOverlapNote: "2024 Cashless Claims Norms" },
-			{ code: "MOD 4", title: "IRDAI 2024 Policyholder Protection, 30-Day Free-Look & Sec 45", weightPct: 25, fintekproOverlapNote: "Updated for IRDAI 2024 Regs" },
+			{ code: "POSP", title: "IRDAI POSP 15-Hr Mandatory Training (Motor, Health, Term Life, AML)", weightPct: 20, fintekproOverlapNote: "900-Min Anti-Skipping LMS + 108 MCQs Live" },
+			{ code: "IC-38 L", title: "IC-38 Life Insurance Agent (Year-1 SSV, ULIP 5-Yr, §39/§45, MWP §6, §10(10D))", weightPct: 20, fintekproOverlapNote: "IRDAI June 2024 Master Circular + HLV Drills" },
+			{ code: "IC-38 H", title: "IC-38 Health Insurance Agent (36m PED, 60m Moratorium, 1h/3h Cashless, Super Top-Up)", weightPct: 20, fintekproOverlapNote: "IRDAI May 2024 Health Master Circular" },
+			{ code: "IC-38 G", title: "IC-38 General Insurance Agent (MV Act 2019, IDV/NCB, Average Clause, §64VB, BSUS)", weightPct: 20, fintekproOverlapNote: "Fire, Motor, Marine ICC(A) & MSME Lines" },
+			{ code: "BQP", title: "Insurance Broker Qualified Person (BQP / PO): Capital Slabs, IBA, XoL Reinsurance & D&O", weightPct: 20, fintekproOverlapNote: "50-Hr III Broker Exam (60% Pass Threshold)" },
+		],
+		subCourses: [
+			{
+				courseId: "irdai-posp",
+				code: "IRDAI POSP (15-Hr)",
+				title: "Point of Sales Person (POSP) — 15-Hr Mandatory Training & Exam",
+				shortTitle: "POSP (15-Hr)",
+				examPattern: "15-Hr LMS + 50 MCQs • 60 Min • 35% Pass • Zero Neg",
+				proPlanCode: "irdai_bundle_all",
+				priceInr: 499,
+				mrpInr: 1299,
+				validityDays: 90,
+				feebackEligible: true,
+				highlights: ["900-min anti-skipping heartbeat LMS", "Updated for IRDAI 2024 30-day free-look & 60m moratorium", "Digital Principal Officer POSP certificate"],
+			},
+			{
+				courseId: "irdai-ic38-life",
+				code: "IC-38 LIFE",
+				title: "IC-38 Life Insurance Agent Licensing (LIC & Private Insurers)",
+				shortTitle: "IC-38 Life",
+				examPattern: "50 MCQs • 60 Min • 35% Pass (17/50) • Zero Neg",
+				proPlanCode: "irdai_ic38_60d",
+				priceInr: 299,
+				mrpInr: 799,
+				validityDays: 60,
+				feebackEligible: true,
+				highlights: ["IRDAI June 2024 Year-1 Special Surrender Value", "Section 39 Beneficial Nominee, §45 3-Yr Shield & MWP §6", "HLV sizing & §10(10D) ₹5L/₹2.5L tax traps"],
+			},
+			{
+				courseId: "irdai-ic38-health",
+				code: "IC-38 HEALTH",
+				title: "IC-38 Health Insurance Agent Licensing (SAHI & Composite)",
+				shortTitle: "IC-38 Health",
+				examPattern: "50 MCQs • 60 Min • 35% Pass (17/50) • Zero Neg",
+				proPlanCode: "irdai_ic38_60d",
+				priceInr: 299,
+				mrpInr: 799,
+				validityDays: 60,
+				feebackEligible: true,
+				highlights: ["IRDAI May 2024 36m PED cap & 60m moratorium", "1-hr cashless pre-auth / 3-hr discharge & no 65+ age cap", "Proportionate room-rent & Super Top-Up numericals"],
+			},
+			{
+				courseId: "irdai-ic38-general",
+				code: "IC-38 GENERAL",
+				title: "IC-38 General Insurance Agent (Motor, Fire, Marine & MSME)",
+				shortTitle: "IC-38 General",
+				examPattern: "50 MCQs • 60 Min • 35% Pass (17/50) • Zero Neg",
+				proPlanCode: "irdai_ic38_60d",
+				priceInr: 299,
+				mrpInr: 799,
+				validityDays: 60,
+				feebackEligible: true,
+				highlights: ["MV Act 2019 compulsory TP, IDV slabs & 50% NCB rules", "Average Clause, Contribution, Subrogation & §64VB", "Bharat Sookshma/Laghu Udyam Suraksha & Marine ICC(A)"],
+			},
+			{
+				courseId: "irdai-bqp",
+				code: "BROKER BQP / PO",
+				title: "Insurance Broker Qualified Person (BQP) & Principal Officer (PO)",
+				shortTitle: "Broker BQP",
+				examPattern: "50-Hr Training + 100 MCQs • 60% Pass • Zero Neg",
+				proPlanCode: "irdai_bqp_90d",
+				priceInr: 599,
+				mrpInr: 1999,
+				validityDays: 90,
+				feebackEligible: false,
+				highlights: ["Direct (₹75L) / Reinsurance (₹4Cr) / Composite (₹5Cr) Regs", "Client Mandate, Segregated IBA, PI Cover & 25% Promoter Cap", "Treaty vs Facultative, XoL Reinsurance, D&O & Bima Sugam"],
+			},
 		],
 		freeStarterNismSlugs: ["series-xa-investment-adviser"],
 		trademarkDisclaimer:
-			"Educational exam preparation aligned to IRDAI POSP / IC-38 public guidelines. Official licensing exams and POSP empanelment are governed by IRDAI / III.",
+			"Independent educational preparation aligned to publicly issued IRDAI regulations and Insurance Institute of India (III) syllabi. Official licensing exams (IC-38, Broker BQP) and POSP empanelment are governed by IRDAI / III.",
 	},
 	{
 		slug: "cfp",
@@ -305,10 +389,11 @@ class AcademyTracksService {
 			.filter((x): x is NonNullable<typeof x> => x !== null);
 
 		const fullPool = getCourseQuestionPool(track.courseId);
-		const directGlobal = ACADEMY_GLOBAL_QUESTION_BANK.filter(
-			(q) => q.courseId === track.courseId,
-		);
-		const sampleSource = directGlobal.length > 0 ? directGlobal : fullPool;
+		const directPool = [
+			...IRDAI_IC38_BQP_QUESTION_BANK,
+			...ACADEMY_GLOBAL_QUESTION_BANK,
+		].filter((q) => q.courseId === track.courseId);
+		const sampleSource = directPool.length > 0 ? directPool : fullPool;
 		const sampleQuestions = sampleSource.slice(0, 6).map((q) => ({
 			id: q.id,
 			question: q.question,
@@ -324,11 +409,44 @@ class AcademyTracksService {
 			candidateName: "FintekPro Academy Preview",
 		});
 
+		const enrichedSubCourses = (track.subCourses ?? []).map((sc) => {
+			const scPool = getCourseQuestionPool(sc.courseId);
+			const scDirect = IRDAI_IC38_BQP_QUESTION_BANK.filter(
+				(q) => q.courseId === sc.courseId,
+			);
+			const scSamples = (scDirect.length > 0 ? scDirect : scPool)
+				.slice(0, 6)
+				.map((q) => ({
+					id: q.id,
+					question: q.question,
+					options: q.options,
+					correctIndex: q.correctIndex,
+					explanation: q.explanation,
+					chapterTitle: q.chapterTitle || q.topic,
+					topic: q.topic,
+				}));
+			const scSheet = nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: sc.courseId,
+				candidateName: "FintekPro Academy Preview",
+			});
+			return {
+				...sc,
+				totalMcqsAvailable: scPool.length,
+				sampleQuestions: scSamples,
+				cheatSheetPreview: {
+					seriesCode: scSheet.seriesCode,
+					regulatoryEdition: scSheet.regulatoryEdition,
+					formulas: scSheet.formulas.slice(0, 4),
+					examTraps: scSheet.examTraps.slice(0, 3),
+				},
+			};
+		});
+
 		return {
 			...track,
 			waitlistCount,
 			totalMcqsAvailable: fullPool.length,
-			directGlobalMcqCount: directGlobal.length,
+			directGlobalMcqCount: directPool.length,
 			sampleQuestions,
 			cheatSheetPreview: {
 				seriesCode: cheatSheetPreview.seriesCode,
@@ -336,6 +454,7 @@ class AcademyTracksService {
 				formulas: cheatSheetPreview.formulas.slice(0, 4),
 				examTraps: cheatSheetPreview.examTraps.slice(0, 3),
 			},
+			subCourses: enrichedSubCourses,
 			starterCourses,
 			globalTrademarkNotice: GLOBAL_ACADEMY_TRADEMARK_NOTICE,
 		};

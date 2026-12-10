@@ -18,6 +18,8 @@ import { DEFAULT_COURSES, type NismPracticeQuestion } from "./nism-lms-service";
 import { NISM_PRACTICE_BANK } from "./nism-question-bank";
 import { NISM_2026_EXPANDED_BANK } from "../data/nism-2026-expanded-bank";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
+import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
+import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
 import { nismMonetizationService } from "./nism-monetization-service";
 import { calculateNismMockScore } from "../core/nism-pricing-engine";
 
@@ -100,7 +102,8 @@ export function getCourseNegativeMarking(courseId: string): number {
 		id === "nism-cpe-mf" ||
 		id === "cfp-india" ||
 		id === "frm-part1" ||
-		id === "cfa-l1"
+		id === "cfa-l1" ||
+		id.startsWith("irdai-")
 	) {
 		return 0;
 	}
@@ -117,9 +120,35 @@ export function getCourseNegativeMarking(courseId: string): number {
  * Outputs: Deduplicated array of NismPracticeQuestion.
  * Edge cases: Returns empty array if course has no mapped questions yet.
  */
+function mapPospToPracticeQuestions(
+	filterCategories?: string[],
+): NismPracticeQuestion[] {
+	const catChapterMap: Record<string, number> = {
+		General: 1,
+		Motor: 2,
+		Health: 3,
+		Life: 4,
+		"Regulations & Conduct": 5,
+	};
+	return POSP_QUESTION_BANK.filter(
+		(q) => !filterCategories || filterCategories.includes(q.category),
+	).map((q) => ({
+		id: `posp-${q.id}`,
+		courseId: "irdai-posp",
+		chapter: catChapterMap[q.category] ?? 1,
+		chapterTitle: `IRDAI ${q.category}`,
+		topic: q.category,
+		question: q.question,
+		options: q.options,
+		correctIndex: q.correctIndex,
+		explanation: q.explanation,
+	}));
+}
+
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
 	const combinedBank = [
+		...IRDAI_IC38_BQP_QUESTION_BANK,
 		...ACADEMY_GLOBAL_QUESTION_BANK,
 		...NISM_2026_EXPANDED_BANK,
 		...NISM_PRACTICE_BANK,
@@ -149,6 +178,19 @@ export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] 
 		inherited = combinedBank.filter((q) =>
 			["nism-viii", "nism-iv", "nism-i"].includes(q.courseId.toLowerCase()),
 		);
+	} else if (id === "irdai-posp") {
+		inherited = mapPospToPracticeQuestions();
+	} else if (id === "irdai-ic38-life") {
+		inherited = mapPospToPracticeQuestions(["Life", "General", "Regulations & Conduct"]);
+	} else if (id === "irdai-ic38-health") {
+		inherited = mapPospToPracticeQuestions(["Health", "General", "Regulations & Conduct"]);
+	} else if (id === "irdai-ic38-general") {
+		inherited = mapPospToPracticeQuestions(["Motor", "General", "Regulations & Conduct"]);
+	} else if (id === "irdai-bqp") {
+		inherited = [
+			...IRDAI_IC38_BQP_QUESTION_BANK.filter((q) => q.courseId !== "irdai-bqp"),
+			...mapPospToPracticeQuestions(["General", "Regulations & Conduct"]),
+		];
 	}
 
 	const seen = new Set<string>();
@@ -191,7 +233,10 @@ class NismMockEngineService {
 			(c) => c.id.toLowerCase() === courseId,
 		);
 		const negativeMarkingPerWrong = getCourseNegativeMarking(courseId);
-		const passingPercentage = courseMeta?.passingPercentage ?? 60;
+		const passingPercentage =
+			courseId === "irdai-posp" || courseId.startsWith("irdai-ic38-")
+				? 35
+				: (courseMeta?.passingPercentage ?? 60);
 
 		// Build chapter index
 		const chapterMap = new Map<number, { title: string; count: number }>();

@@ -332,6 +332,117 @@ const CHEAT_SHEETS_DB: Record<
 			"Trademark notice: CFA® is a registered trademark of CFA Institute. FintekPro Academy is independent.",
 		],
 	},
+	"irdai-posp": {
+		seriesCode: "IRDAI POSP (15-HR)",
+		title: "Point of Sales Person (POSP) Retail Insurance Licensing — IRDAI 2024 Edition",
+		regulatoryEdition: "IRDAI Policyholder Protection Regs 2024 • MV Act 2019 • §41/§45/§64VB",
+		examPattern: "15-Hr Mandatory Training + 50 MCQs • 60 Min • 35% Pass • Zero Negative Marking",
+		formulas: [
+			{ label: "Under-Insurance Average Clause", formula: "Claim = (Sum Insured / Actual Value) × Actual Loss", workedExample: "₹60L SI on ₹1Cr asset, ₹30L fire loss → ₹18L claim" },
+			{ label: "Human Life Value (HLV)", formula: "HLV = (Annual Income − Self Expenses) / Capitalization Rate", workedExample: "(₹15L − ₹3L) / 6% = ₹2.00 Crore term cover" },
+			{ label: "Motor NCB Progression (OD Only)", formula: "Yr1: 20% → Yr2: 25% → Yr3: 35% → Yr4: 45% → Yr5+: 50%", workedExample: "NCB belongs to the OWNER (not vehicle) & transfers within 3 yrs" },
+		],
+		statutoryLimits: [
+			{ metric: "IRDAI 2024 Free-Look", rule2026: "Uniform 30 days across physical & electronic policies" },
+			{ metric: "Health PED / Moratorium", rule2026: "Max 36-month PED waiting period • 60-month (5-yr) moratorium" },
+			{ metric: "Cashless Claim TAT", rule2026: "1 hour pre-authorization • 3 hours final discharge approval" },
+			{ metric: "Section 41 Rebating", rule2026: "Strictly prohibited — penalty up to ₹10 lakh & license cancellation" },
+			{ metric: "Section 45 / §64VB", rule2026: "3-year life indisputability shield • Advance premium required in general insurance" },
+		],
+		examTraps: [
+			"POSPs can ONLY solicit pre-underwritten simple retail policies specified by IRDAI (not complex commercial risks).",
+			"IRDAI 2024 unified free-look to 30 days (old 15-day physical rule is obsolete!).",
+			"Zero negative marking — answer all 50 questions (only 17/50 = 35% required to pass).",
+		],
+	},
+	"irdai-ic38-life": {
+		seriesCode: "IRDAI IC-38 LIFE",
+		title: "IC-38 Life Insurance Agent Licensing — 2024–2026 Master Circular Edition",
+		regulatoryEdition: "IRDAI Life Products Master Circular June 2024 • §39/§41/§45 • §10(10D)",
+		examPattern: "50 MCQs • 60 Minutes • 35% Pass (17/50) • Zero Negative Marking",
+		formulas: [
+			{ label: "Basic HLV Capitalization", formula: "HLV = Net Annual Family Contribution / Discount Rate", workedExample: "₹12L family surplus / 6% = ₹2.00 Crore Sum Assured" },
+			{ label: "Paid-Up Sum Assured", formula: "Paid-Up SA = (Premiums Paid / Total Payable) × Original SA", workedExample: "Paid 4 of 20 yrs on ₹10L SA → ₹2L Paid-Up SA" },
+		],
+		statutoryLimits: [
+			{ metric: "IRDAI 2024 Year-1 SSV", rule2026: "Special Surrender Value mandatory after 1 full policy year paid" },
+			{ metric: "ULIP Lock-In & DP Fund", rule2026: "5-year lock-in • Discontinued Policy Fund min 4% p.a., max 0.50% FMC" },
+			{ metric: "Section 10(10D) Tax Caps", rule2026: "Non-ULIP >₹5L/yr (post Apr 2023) & ULIP >₹2.5L/yr taxable on maturity; death benefit 100% exempt" },
+			{ metric: "MWP Act §6 / §39 Nominee", rule2026: "MWP §6 must be endorsed at inception • Spouse/parents/children are Beneficial Nominees" },
+			{ metric: "Grace / Suicide Clause", rule2026: "Grace: 30d (annual/half-yr/qtr), 15d (monthly) • Suicide <12m: min 80% premiums refunded" },
+		],
+		examTraps: [
+			"Absolute Assignment automatically CANCELS any prior nomination (except loan assignment to insurer).",
+			"Insurable Interest in Life Insurance is required strictly at INCEPTION (not necessarily at claim time).",
+			"After 3 years (§45), NO life policy can be called into question on any ground whatsoever.",
+		],
+	},
+	"irdai-ic38-health": {
+		seriesCode: "IRDAI IC-38 HEALTH",
+		title: "IC-38 Health Insurance Agent Licensing — IRDAI May 2024 Master Circular",
+		regulatoryEdition: "IRDAI Health Master Circular May 2024 • Cashless Everywhere • §80D",
+		examPattern: "50 MCQs • 60 Minutes • 35% Pass (17/50) • Zero Negative Marking",
+		formulas: [
+			{ label: "Proportionate Room Deduction", formula: "Payable Bill = (Eligible Room Cap / Actual Room Rent) × Associated Bill", workedExample: "₹5k cap vs ₹10k room (50%) on ₹2.8L bill → ₹1.4L payable" },
+			{ label: "Super Top-Up Payout", formula: "Payout = max(0, Aggregate Annual Admissible Claims − Deductible)", workedExample: "Two ₹4L claims (₹8L total) with ₹5L deductible → ₹3L payout" },
+		],
+		statutoryLimits: [
+			{ metric: "PED Waiting Cap (2024)", rule2026: "Maximum 36 months (reduced from 48 months)" },
+			{ metric: "Moratorium Period (2024)", rule2026: "60 continuous months / 5 years (reduced from 8 years)" },
+			{ metric: "Cashless TAT Mandate", rule2026: "1 hour initial pre-auth • 3 hours final discharge authorization" },
+			{ metric: "Entry Age Cap Abolished", rule2026: "No 65-year upper age ceiling for buying new retail health policies" },
+			{ metric: "Portability / §80D", rule2026: "Apply 45 days before renewal • §80D: ₹25k self + ₹50k senior parents (Old Regime)" },
+		],
+		examTraps: [
+			"A TPA CANNOT sell insurance policies and CANNOT unilaterally reject/repudiate a claim.",
+			"Top-Up applies deductible PER claim; Super Top-Up applies deductible to AGGREGATE claims in a year.",
+			"Critical Illness is a FIXED-BENEFIT lump-sum contract (not an indemnity reimbursement policy).",
+		],
+	},
+	"irdai-ic38-general": {
+		seriesCode: "IRDAI IC-38 GENERAL",
+		title: "IC-38 General Insurance Agent (Motor, Fire, Marine & MSME Lines)",
+		regulatoryEdition: "MV Act 2019 • §64VB / §64UM • Bharat Sookshma/Laghu Udyam Suraksha",
+		examPattern: "50 MCQs • 60 Minutes • 35% Pass (17/50) • Zero Negative Marking",
+		formulas: [
+			{ label: "Average Clause (Under-Insurance)", formula: "Claim = (Sum Insured / Reinstatement Value) × Actual Loss", workedExample: "₹60L SI on ₹1Cr factory, ₹30L fire loss → ₹18L claim" },
+			{ label: "Principle of Contribution", formula: "Insurer A Share = (SI_A / Total SI) × Loss", workedExample: "₹60L + ₹40L dual cover on ₹25L loss → ₹15L + ₹10L" },
+		],
+		statutoryLimits: [
+			{ metric: "Section 64VB", rule2026: "No Risk Without Advance Premium (mandatory in General Insurance)" },
+			{ metric: "Motor TP Liability", rule2026: "Compulsory by law • Death/injury UNLIMITED (MACT) • TP property ₹7.5L" },
+			{ metric: "Motor IDV Depreciation", rule2026: "≤6m: 5% • 6m–1y: 15% • 1–2y: 20% • 2–3y: 30% • 3–4y: 40% • 4–5y: 50%" },
+			{ metric: "MSME Fire (BSUS / BLUS)", rule2026: "BSUS: up to ₹5Cr/location • BLUS: ₹5Cr to ₹50Cr • Bharat Griha Raksha (Home)" },
+			{ metric: "Surveyor Mandate (§64UM)", rule2026: "Mandatory above ₹50,000 (Motor) and ₹1,00,000 (Non-Motor)" },
+		],
+		examTraps: [
+			"Insurable Interest timing: Fire/Motor = Inception + Loss; Marine Cargo = TIME OF LOSS only.",
+			"Marine ICC (A) = Widest 'All Risks'; ICC (C) = Narrowest basic perils.",
+			"Zero-Dep covers partial repair depreciation; Return to Invoice (RTI) pays original on-road cost in total loss/theft.",
+		],
+	},
+	"irdai-bqp": {
+		seriesCode: "IRDAI BROKER (BQP / PO)",
+		title: "Insurance Broker Qualified Person (BQP) & Principal Officer (PO) Suite",
+		regulatoryEdition: "IRDAI (Insurance Brokers) Regs 2018 (Amended 2024–26) • Reinsurance & Commercial",
+		examPattern: "50-Hr Training + 100 MCQs III Broker Exam • 60% Pass • Zero Negative Marking",
+		formulas: [
+			{ label: "Excess of Loss (XoL) Reinsurance", formula: "Reinsurer Pays = min(Limit, max(0, Loss − Retention))", workedExample: "₹40Cr xs ₹10Cr treaty on ₹32Cr fire → Reinsurer pays ₹22Cr" },
+			{ label: "Professional Indemnity Floor", formula: "PI Limit = max(2 × Annual Remuneration, Statutory Floor)", workedExample: "Direct Broker floor ₹1Cr • Reinsurance ₹4Cr • Composite ₹5Cr" },
+		],
+		statutoryLimits: [
+			{ metric: "Paid-Up Capital / Net Worth", rule2026: "Direct: ₹75L (NW ₹50L) • Reinsurance: ₹4Cr (NW ₹2Cr) • Composite: ₹5Cr (NW ₹2.5Cr)" },
+			{ metric: "Promoter Group Cap", rule2026: "Max 25% of total annual insurance business from promoter/associate group" },
+			{ metric: "Segregated IBA Account", rule2026: "Client/reinsurance monies strictly ring-fenced in dedicated Insurance Bank Account" },
+			{ metric: "Co-Broking Cap", rule2026: "Combined brokerage across co-brokers CANNOT exceed single-broker statutory limit" },
+			{ metric: "D&O Liability Sides", rule2026: "Side A: Non-indemnifiable personal D&O • Side B: Corporate reimb. • Side C: Entity securities" },
+		],
+		examTraps: [
+			"A Broker legally represents the CLIENT (fiduciary), whereas an Agent/Corporate Agent represents the INSURER.",
+			"Written Client Mandate (Broker of Record) is mandatory BEFORE approaching insurers for quotes.",
+			"BQP pass mark is 60% (higher than IC-38/POSP's 35%) after 50 hours of NIA/III training.",
+		],
+	},
 };
 
 export const PUBLIC_SEO_COURSE_SLUGS: Array<{

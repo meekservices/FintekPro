@@ -95,8 +95,8 @@ const POSP_MODULES: PospModule[] = [
 		category: "Health",
 		contentSummary: [
 			"Types of health covers: Individual, Family Floater, Critical Illness",
-			"Pre-Existing Diseases (PED) and 36-month moratorium guidelines",
-			"Room rent limits, copay, deductibles and sub-limits",
+			"IRDAI 2024: Pre-Existing Diseases (PED) max 36-month cap & 60-month (5-yr) moratorium",
+			"1-hour cashless pre-authorization, 3-hour discharge TAT & Cashless Everywhere norms",
 			"Personal Accident: Death, Permanent Total Disability (PTD), and PPD benefits",
 		],
 	},
@@ -118,14 +118,14 @@ const POSP_MODULES: PospModule[] = [
 		id: "posp-mod-5",
 		moduleNumber: 5,
 		title: "Module 5: Underwriting, Policy Servicing & Claims Settlement",
-		description: "Proposal form scrutiny, KYC verification, 30-day grace period, 15-day free-look period, and cashless vs reimbursement claims.",
+		description: "Proposal form scrutiny, KYC verification, 30-day grace period, IRDAI 2024 uniform 30-day free-look period, and cashless vs reimbursement claims.",
 		requiredMinutes: 120, // 2.0 hours
 		category: "Claims",
 		contentSummary: [
 			"Proposal form as basis of insurance contract",
-			"Free-look period rights (15 days physical / 30 days electronic)",
-			"Claims documentation, surveyor appointment, and IRDAI TATs",
-			"Grievance redressal mechanism: Grievance Officer, IGMS, and Insurance Ombudsman",
+			"IRDAI 2024 uniform 30-day free-look period (electronic & physical policies)",
+			"Claims documentation, 1-hr cashless / 3-hr discharge TAT, surveyor & Bima Sugam",
+			"Grievance redressal mechanism: Grievance Officer, Bima Bharosa (IGMS), and Insurance Ombudsman",
 		],
 	},
 	{

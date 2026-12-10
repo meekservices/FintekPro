@@ -246,7 +246,7 @@ export default function AcademyHomePage() {
 												setLocation(
 													track.slug === "nism"
 														? "/nism/series-vd-sif"
-														: "/auth?redirect=/agent/knowledge-hub/certifications",
+														: `${base}/tracks/${track.slug}`,
 												)
 											}
 										>

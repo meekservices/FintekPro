@@ -12,6 +12,7 @@ import {
 	calculateTvm,
 } from "../core/academy-financial-calculator";
 import { ACADEMY_GLOBAL_QUESTION_BANK } from "../data/academy-global-question-bank";
+import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import {
 	getCourseNegativeMarking,
 	getCourseQuestionPool,
@@ -153,5 +154,43 @@ describe("FintekPro Academy Multi-Track Portal (Stage 1 + Stage 2: CFP® & FRM®
 		expect(capm.result.capmExpectedReturnPct).toBeCloseTo(14.8, 3);
 		expect(capm.result.jensensAlphaPct).toBeCloseTo(0.8, 3);
 		expect(capm.result.sharpeRatio).toBeCloseTo(0.6143, 3);
+	});
+
+	it("exposes all 5 IRDAI licensing courses (POSP, IC-38 Life/Health/General, BQP) with IRDAI 2024 banks, Pro passes & cheat sheets", async () => {
+		expect(IRDAI_IC38_BQP_QUESTION_BANK.length).toBe(48);
+
+		const irdai = await academyTracksService.getTrackBySlug("irdai");
+		expect(irdai).not.toBeNull();
+		expect(irdai?.subCourses?.length).toBe(5);
+		expect(irdai?.subCourses?.map((c) => c.courseId)).toEqual([
+			"irdai-posp",
+			"irdai-ic38-life",
+			"irdai-ic38-health",
+			"irdai-ic38-general",
+			"irdai-bqp",
+		]);
+
+		for (const cid of [
+			"irdai-posp",
+			"irdai-ic38-life",
+			"irdai-ic38-health",
+			"irdai-ic38-general",
+			"irdai-bqp",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBeGreaterThanOrEqual(40);
+			const sheet = nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: cid,
+				candidateName: "Insurance Advisor",
+				candidateEmail: "advisor@fintekpro.com",
+			});
+			expect(sheet.formulas.length).toBeGreaterThanOrEqual(2);
+			expect(sheet.statutoryLimits.length).toBeGreaterThanOrEqual(5);
+		}
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		expect(planCodes).toContain("irdai_ic38_60d");
+		expect(planCodes).toContain("irdai_bundle_all");
+		expect(planCodes).toContain("irdai_bqp_90d");
 	});
 });

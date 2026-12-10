@@ -33,6 +33,28 @@ interface SampleMcqItem {
 	topic: string;
 }
 
+interface SubCourseItem {
+	courseId: string;
+	code: string;
+	title: string;
+	shortTitle: string;
+	examPattern: string;
+	proPlanCode: string;
+	priceInr: number;
+	mrpInr: number;
+	validityDays: number;
+	feebackEligible: boolean;
+	highlights: string[];
+	totalMcqsAvailable: number;
+	sampleQuestions: SampleMcqItem[];
+	cheatSheetPreview?: {
+		seriesCode: string;
+		regulatoryEdition: string;
+		formulas: Array<{ label: string; formula: string; workedExample: string }>;
+		examTraps: string[];
+	};
+}
+
 interface TrackDetailPayload {
 	slug: "nism" | "irdai" | "cfp" | "frm" | "cfa";
 	courseId: string;
@@ -61,6 +83,7 @@ interface TrackDetailPayload {
 		formulas: Array<{ label: string; formula: string; workedExample: string }>;
 		examTraps: string[];
 	};
+	subCourses?: SubCourseItem[];
 	syllabusModules: Array<{
 		code: string;
 		title: string;
@@ -88,6 +111,7 @@ export default function AcademyTrackDetailPage() {
 	const [fullName, setFullName] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 	const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+	const [activeSubCourseId, setActiveSubCourseId] = useState<string | null>(null);
 	const [passModalOpen, setPassModalOpen] = useState(false);
 	const [passModalTab, setPassModalTab] = useState<"plans" | "analytics" | "cheatsheet">("plans");
 
@@ -99,9 +123,14 @@ export default function AcademyTrackDetailPage() {
 	});
 
 	const track = res?.data;
+	const activeSubCourse =
+		track?.subCourses?.find((sc) => sc.courseId === activeSubCourseId) ??
+		track?.subCourses?.[0] ??
+		null;
 
 	useEffect(() => {
 		setSelectedAnswers({});
+		setActiveSubCourseId(null);
 	}, [trackSlug]);
 
 	useEffect(() => {
@@ -144,8 +173,20 @@ export default function AcademyTrackDetailPage() {
 		}
 	};
 
-	const answeredCount = Object.keys(selectedAnswers).length;
-	const correctCount = (track?.sampleQuestions ?? []).filter(
+	const activeQuestions =
+		activeSubCourse?.sampleQuestions ?? track?.sampleQuestions ?? [];
+	const activeCheatSheet =
+		activeSubCourse?.cheatSheetPreview ?? track?.cheatSheetPreview;
+	const activeCourseId = activeSubCourse?.courseId ?? track?.courseId ?? "nism-vd";
+	const activeCourseTitle = activeSubCourse?.title ?? track?.name ?? "";
+	const activePlanCode = activeSubCourse?.proPlanCode ?? track?.proPlanCode ?? "nism_spec_60d";
+	const activePriceInr = activeSubCourse?.priceInr ?? track?.priceFromInr ?? 399;
+	const activeMrpInr = activeSubCourse?.mrpInr ?? track?.marketComparisonInr ?? 999;
+
+	const answeredCount = activeQuestions.filter(
+		(q) => typeof selectedAnswers[q.id] === "number",
+	).length;
+	const correctCount = activeQuestions.filter(
 		(q) => selectedAnswers[q.id] === q.correctIndex,
 	).length;
 
@@ -199,14 +240,94 @@ export default function AcademyTrackDetailPage() {
 					<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 						{/* Main Left Column */}
 						<div className="lg:col-span-8 space-y-6">
+							{/* Multi-Course Sub-Course Catalog Switcher (e.g., 5 IRDAI Courses: POSP + IC-38 Life/Health/General + BQP) */}
+							{track.subCourses && track.subCourses.length > 0 && (
+								<div className="p-5 rounded-2xl border border-sky-500/30 bg-card space-y-4">
+									<div className="flex items-center justify-between gap-2 flex-wrap">
+										<div>
+											<h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+												<GraduationCap className="h-4 w-4 text-sky-500" />
+												Select Your {track.shortName} Licensing Course ({track.subCourses.length} Live Courses)
+											</h2>
+											<p className="text-xs text-muted-foreground">
+												Click any course below to switch the interactive free practice quiz, IRDAI 2024 cheat sheet &amp; Pro pass checkout.
+											</p>
+										</div>
+										<Badge className="bg-sky-600 text-white font-mono text-[10px]">
+											IRDAI 2024 UPDATED
+										</Badge>
+									</div>
+
+									<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+										{track.subCourses.map((sc) => {
+											const isSelected = activeSubCourse?.courseId === sc.courseId;
+											return (
+												<button
+													key={sc.courseId}
+													type="button"
+													onClick={() => setActiveSubCourseId(sc.courseId)}
+													className={`text-left p-3.5 rounded-xl border transition-all space-y-1.5 ${
+														isSelected
+															? "border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/40"
+															: "border-border bg-muted/20 hover:border-sky-500/50"
+													}`}
+												>
+													<div className="flex items-center justify-between gap-1">
+														<Badge
+															variant={isSelected ? "default" : "outline"}
+															className={`font-mono text-[9px] ${isSelected ? "bg-sky-600 text-white" : ""}`}
+														>
+															{sc.code}
+														</Badge>
+														<span className="text-[11px] font-extrabold text-foreground">
+															₹{sc.priceInr}
+														</span>
+													</div>
+													<div className="font-bold text-xs text-foreground line-clamp-2">
+														{sc.title}
+													</div>
+													<div className="text-[10px] text-muted-foreground font-mono">
+														{sc.totalMcqsAvailable}+ MCQs • {sc.validityDays}d
+													</div>
+												</button>
+											);
+										})}
+									</div>
+
+									{activeSubCourse && (
+										<div className="p-3.5 rounded-xl bg-sky-500/5 border border-sky-500/25 space-y-2">
+											<div className="flex items-center justify-between gap-2 flex-wrap">
+												<span className="font-extrabold text-xs sm:text-sm text-foreground">
+													{activeSubCourse.title}
+												</span>
+												<Badge variant="outline" className="font-mono text-[10px]">
+													{activeSubCourse.examPattern}
+												</Badge>
+											</div>
+											<div className="flex flex-wrap gap-2">
+												{activeSubCourse.highlights.map((h) => (
+													<span
+														key={h}
+														className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400"
+													>
+														<CheckCircle2 className="h-3 w-3 shrink-0" />
+														{h}
+													</span>
+												))}
+											</div>
+										</div>
+									)}
+								</div>
+							)}
+
 							{/* Interactive Original LOS Practice Sampler */}
-							{track.sampleQuestions && track.sampleQuestions.length > 0 && (
+							{activeQuestions.length > 0 && (
 								<div className="p-5 rounded-2xl border border-emerald-500/30 bg-card space-y-4">
 									<div className="flex items-center justify-between gap-2 flex-wrap">
 										<div>
 											<h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
 												<Sparkles className="h-4 w-4 text-emerald-500" />
-												Try {track.sampleQuestions.length} Free Original {track.shortName} LOS Questions
+												Try {activeQuestions.length} Free Original {activeSubCourse?.shortTitle || track.shortName} Questions
 											</h2>
 											<p className="text-xs text-muted-foreground">
 												Zero login required — test your readiness with instant step-by-step worked solutions.
@@ -220,7 +341,7 @@ export default function AcademyTrackDetailPage() {
 									</div>
 
 									<div className="space-y-4">
-										{track.sampleQuestions.map((q, idx) => {
+										{activeQuestions.map((q, idx) => {
 											const picked = selectedAnswers[q.id];
 											const isAnswered = typeof picked === "number";
 											const isRight = picked === q.correctIndex;
@@ -336,19 +457,19 @@ export default function AcademyTrackDetailPage() {
 							</div>
 
 							{/* 1-Page Formula & Exam-Trap Preview */}
-							{track.cheatSheetPreview && (
+							{activeCheatSheet && (
 								<div className="p-5 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-4">
 									<div className="flex items-center justify-between gap-2 flex-wrap">
 										<h3 className="text-base font-extrabold flex items-center gap-2">
 											<FileText className="h-4 w-4 text-amber-600" />
-											{track.cheatSheetPreview.seriesCode} Formula &amp; Exam-Trap Sheet Preview
+											{activeCheatSheet.seriesCode} Formula &amp; Exam-Trap Sheet Preview
 										</h3>
 										<Badge variant="outline" className="font-mono text-[10px]">
 											Printable Watermarked PDF in Pro
 										</Badge>
 									</div>
 									<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-										{track.cheatSheetPreview.formulas.map((f) => (
+										{activeCheatSheet.formulas.map((f) => (
 											<div key={f.label} className="p-3 rounded-xl bg-card border border-border space-y-1">
 												<div className="text-xs font-bold text-foreground">{f.label}</div>
 												<div className="text-[11px] font-mono text-amber-700 dark:text-amber-400 bg-muted/50 px-2 py-1 rounded">
@@ -409,9 +530,9 @@ export default function AcademyTrackDetailPage() {
 								</div>
 
 								<div className="flex items-baseline gap-2">
-									<span className="text-3xl font-extrabold">₹{track.priceFromInr.toLocaleString("en-IN")}</span>
+									<span className="text-3xl font-extrabold">₹{activePriceInr.toLocaleString("en-IN")}</span>
 									<span className="text-sm text-muted-foreground line-through">
-										₹{track.marketComparisonInr.toLocaleString("en-IN")}
+										₹{activeMrpInr.toLocaleString("en-IN")}
 									</span>
 									<span className="text-xs text-muted-foreground">+ GST</span>
 								</div>
@@ -423,6 +544,11 @@ export default function AcademyTrackDetailPage() {
 												Apply launch coupon <strong className="font-mono">EARLYBIRD25</strong> for <strong>25% OFF</strong> at checkout!
 											</div>
 										)}
+										{track.slug === "irdai" && (
+											<div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-xs">
+												Selected: <strong>{activeSubCourse?.shortTitle || "IRDAI"}</strong> — or bundle POSP + all 3 IC-38 streams for <strong>₹499</strong>!
+											</div>
+										)}
 										<Button
 											className="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs gap-1.5"
 											onClick={() => {
@@ -431,7 +557,7 @@ export default function AcademyTrackDetailPage() {
 											}}
 										>
 											<Crown className="h-4 w-4" />
-											<span>Unlock {track.shortName} Pro Exam Pass</span>
+											<span>Unlock {activeSubCourse?.shortTitle || track.shortName} Pro Pass</span>
 											<ArrowRight className="h-4 w-4" />
 										</Button>
 										<Button
@@ -445,6 +571,16 @@ export default function AcademyTrackDetailPage() {
 											<FileText className="h-3.5 w-3.5" />
 											<span>Watermarked Formula Cheat Sheet</span>
 										</Button>
+										{track.slug === "irdai" && (
+											<Button
+												variant="secondary"
+												className="w-full h-9 text-xs font-semibold gap-1.5"
+												onClick={() => setLocation("/auth?redirect=/agent/knowledge-hub/certifications")}
+											>
+												<GraduationCap className="h-4 w-4" />
+												<span>Launch 15-Hr POSP Partner LMS</span>
+											</Button>
+										)}
 										{track.slug === "nism" && (
 											<Button
 												variant="secondary"
@@ -507,10 +643,10 @@ export default function AcademyTrackDetailPage() {
 				<NismExamPassModal
 					isOpen={passModalOpen}
 					onClose={() => setPassModalOpen(false)}
-					courseId={track.courseId}
-					courseTitle={track.name}
+					courseId={activeCourseId}
+					courseTitle={activeCourseTitle}
 					defaultTab={passModalTab}
-					defaultPlanCode={track.proPlanCode}
+					defaultPlanCode={activePlanCode}
 				/>
 			)}
 		</AcademyLayout>
