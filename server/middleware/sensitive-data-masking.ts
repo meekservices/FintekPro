@@ -41,10 +41,43 @@ export function maskAadhaar(aadhaar: string): string {
 }
 
 /**
- * Patterns to detect PAN and Aadhaar in string values
+ * Patterns to detect PAN and Aadhaar in string values.
+ * UIDAI Aadhaar numbers are strictly 12 digits starting with [2-9], never part of
+ * a longer numeric string or decimal financial figure (e.g. marketCapValue "123456789000.00").
  */
-const PAN_PATTERN = /[A-Z]{5}[0-9]{4}[A-Z]/g;
-const AADHAAR_PATTERN = /\d{4}[\s\-]?\d{4}[\s\-]?\d{4}/g;
+const PAN_PATTERN = /\b[A-Z]{5}[0-9]{4}[A-Z]\b/g;
+const AADHAAR_PATTERN = /(?<![\d.])[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}(?![\d.])/g;
+
+/**
+ * Structured numeric/financial field names that must never be corrupted by
+ * unstructured Aadhaar digit-sequence scanning.
+ */
+const FINANCIAL_NUMERIC_FIELDS = new Set([
+	"marketcap",
+	"marketcapvalue",
+	"market_cap",
+	"market_cap_value",
+	"revenue",
+	"netincome",
+	"net_income",
+	"totalassets",
+	"total_assets",
+	"totaldebt",
+	"total_debt",
+	"totalequity",
+	"total_equity",
+	"operatingcashflow",
+	"freecashflow",
+	"volume",
+	"aum",
+	"totalaum",
+	"currentprice",
+	"price",
+	"previousclose",
+	"timestamp",
+	"isin",
+	"cin",
+]);
 
 /**
  * Sensitive field names to mask (case-insensitive)
@@ -125,8 +158,12 @@ export function maskSensitiveFields(obj: any, visited = new WeakSet()): any {
 			// Recursively process nested objects
 			if (typeof obj[key] === "object" && obj[key] !== null) {
 				maskSensitiveFields(obj[key], visited);
-			} else if (typeof obj[key] === "string") {
-				// Mask patterns in string values (but not in sensitive field names we already handled)
+			} else if (
+				typeof obj[key] === "string" &&
+				!SENSITIVE_FIELD_NAMES.includes(lowerKey) &&
+				!FINANCIAL_NUMERIC_FIELDS.has(lowerKey)
+			) {
+				// Mask patterns in unstructured string values (never corrupt numeric financial fields)
 				obj[key] = maskSensitiveStrings(obj[key]);
 			}
 		}
