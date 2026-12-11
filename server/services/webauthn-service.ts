@@ -15,16 +15,106 @@ import {
 	webauthnChallenges,
 	webauthnAuditLog,
 } from "../../shared/schema";
-import { eq, and, gt, lt } from "drizzle-orm";
+import { eq, and, gt, lt, desc, sql } from "drizzle-orm";
 
 const RP_NAME = "FintekPro";
 const RP_ID =
-	process.env.NODE_ENV === "production" ? "fintekpro.com" : "localhost";
+	process.env.WEBAUTHN_RP_ID ||
+	(process.env.NODE_ENV === "production" ? "fintekpro.com" : "localhost");
+const EXTRA_ORIGINS = (process.env.WEBAUTHN_EXTRA_ORIGINS || "")
+	.split(",")
+	.map((o) => o.trim())
+	.filter(Boolean);
 const EXPECTED_ORIGIN =
 	process.env.NODE_ENV === "production"
-		? ["https://fintekpro.com", "https://www.fintekpro.com"]
-		: ["http://localhost:5000", "https://localhost:5000"];
+		? [
+				"https://fintekpro.com",
+				"https://www.fintekpro.com",
+				"https://admin.fintekpro.com",
+				"https://partner.fintekpro.com",
+				"https://agent.fintekpro.com",
+				"https://academy.fintekpro.com",
+				"https://client.fintekpro.com",
+				...EXTRA_ORIGINS,
+			]
+		: ["http://localhost:5000", "https://localhost:5000", ...EXTRA_ORIGINS];
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+
+let webauthnTablesReadyPromise: Promise<void> | null = null;
+
+/**
+ * Ensures WebAuthn PostgreSQL tables exist and repairs any legacy user_profiles FK
+ * so req.user.id (users.id) inserts cleanly on first enrollment (justified DDL bootstrap).
+ */
+async function ensureWebauthnTables(): Promise<void> {
+	if (!webauthnTablesReadyPromise) {
+		webauthnTablesReadyPromise = (async () => {
+			await db.execute(sql`
+				CREATE TABLE IF NOT EXISTS user_webauthn_credentials (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+					credential_id TEXT NOT NULL UNIQUE,
+					public_key TEXT NOT NULL,
+					sign_count INTEGER NOT NULL DEFAULT 0,
+					device_type VARCHAR(50),
+					device_name VARCHAR(100),
+					aaguid VARCHAR(100),
+					backed_up BOOLEAN DEFAULT FALSE,
+					transports TEXT[],
+					last_used_at TIMESTAMP,
+					created_at TIMESTAMP DEFAULT NOW(),
+					updated_at TIMESTAMP DEFAULT NOW()
+				)
+			`);
+			await db.execute(sql`
+				CREATE TABLE IF NOT EXISTS webauthn_challenges (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					user_id VARCHAR NOT NULL,
+					challenge TEXT NOT NULL,
+					type VARCHAR(20) NOT NULL,
+					expires_at TIMESTAMP NOT NULL,
+					created_at TIMESTAMP DEFAULT NOW()
+				)
+			`);
+			await db.execute(sql`
+				CREATE TABLE IF NOT EXISTS webauthn_audit_log (
+					id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+					user_id VARCHAR NOT NULL,
+					event VARCHAR(50) NOT NULL,
+					credential_id TEXT,
+					ip_address VARCHAR(100),
+					user_agent TEXT,
+					device_type VARCHAR(50),
+					risk_score INTEGER,
+					risk_factors JSONB,
+					step_up_required VARCHAR(30),
+					success BOOLEAN NOT NULL,
+					failure_reason TEXT,
+					created_at TIMESTAMP DEFAULT NOW()
+				)
+			`);
+			await db.execute(sql`
+				DO $$
+				BEGIN
+					IF EXISTS (
+						SELECT 1 FROM pg_constraint
+						WHERE conname = 'user_webauthn_credentials_user_id_user_profiles_id_fk'
+					) THEN
+						ALTER TABLE user_webauthn_credentials
+							DROP CONSTRAINT user_webauthn_credentials_user_id_user_profiles_id_fk;
+						ALTER TABLE user_webauthn_credentials
+							ADD CONSTRAINT user_webauthn_credentials_user_id_users_id_fk
+							FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+					END IF;
+				END $$;
+			`);
+		})().catch((err) => {
+			webauthnTablesReadyPromise = null;
+			throw err;
+		});
+	}
+	return webauthnTablesReadyPromise;
+}
 
 function iBuffToB64(buf: Uint8Array): string {
 	return Buffer.from(buf).toString("base64url");
@@ -94,6 +184,7 @@ export const webauthnService = {
 		userEmail: string,
 		userName: string,
 	) {
+		await ensureWebauthnTables();
 		await this.cleanExpiredChallenges();
 
 		const existingCredentials = await db
@@ -135,6 +226,7 @@ export const webauthnService = {
 		ipAddress?: string,
 		userAgent?: string,
 	) {
+		await ensureWebauthnTables();
 		const [challengeRow] = await db
 			.select()
 			.from(webauthnChallenges)
@@ -145,7 +237,7 @@ export const webauthnService = {
 					gt(webauthnChallenges.expiresAt, new Date()),
 				),
 			)
-			.orderBy(webauthnChallenges.createdAt)
+			.orderBy(desc(webauthnChallenges.createdAt))
 			.limit(1);
 
 		if (!challengeRow) {
@@ -203,10 +295,14 @@ export const webauthnService = {
 		const { credential, credentialDeviceType, credentialBackedUp, aaguid } =
 			verification.registrationInfo;
 
-		const credentialId = iBuffToB64(credential.id as Uint8Array<ArrayBuffer>);
-		const publicKey = iBuffToB64(
-			credential.publicKey as Uint8Array<ArrayBuffer>,
-		);
+		const credentialId =
+			typeof credential.id === "string"
+				? credential.id
+				: iBuffToB64(credential.id as Uint8Array<ArrayBuffer>);
+		const publicKey =
+			typeof credential.publicKey === "string"
+				? credential.publicKey
+				: iBuffToB64(credential.publicKey as Uint8Array<ArrayBuffer>);
 
 		const [saved] = await db
 			.insert(userWebauthnCredentials)
@@ -237,6 +333,7 @@ export const webauthnService = {
 	},
 
 	async getAuthenticationOptions(userId: string) {
+		await ensureWebauthnTables();
 		await this.cleanExpiredChallenges();
 
 		const credentials = await db
@@ -275,6 +372,7 @@ export const webauthnService = {
 		userAgent?: string,
 		riskContext?: Partial<RiskContext>,
 	) {
+		await ensureWebauthnTables();
 		const [challengeRow] = await db
 			.select()
 			.from(webauthnChallenges)
@@ -285,7 +383,7 @@ export const webauthnService = {
 					gt(webauthnChallenges.expiresAt, new Date()),
 				),
 			)
-			.orderBy(webauthnChallenges.createdAt)
+			.orderBy(desc(webauthnChallenges.createdAt))
 			.limit(1);
 
 		if (!challengeRow) {
@@ -425,6 +523,7 @@ export const webauthnService = {
 	},
 
 	async listCredentials(userId: string) {
+		await ensureWebauthnTables();
 		return db
 			.select({
 				id: userWebauthnCredentials.id,
@@ -488,15 +587,17 @@ export const webauthnService = {
 	},
 
 	async getAuditLog(userId: string, limit = 50) {
+		await ensureWebauthnTables();
 		return db
 			.select()
 			.from(webauthnAuditLog)
 			.where(eq(webauthnAuditLog.userId, userId))
-			.orderBy(webauthnAuditLog.createdAt)
+			.orderBy(desc(webauthnAuditLog.createdAt))
 			.limit(limit);
 	},
 
 	async hasCredentials(userId: string): Promise<boolean> {
+		await ensureWebauthnTables();
 		const rows = await db
 			.select({ id: userWebauthnCredentials.id })
 			.from(userWebauthnCredentials)

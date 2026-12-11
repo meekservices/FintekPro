@@ -3724,7 +3724,7 @@ export type InsertMfCategorizationAuditLog = typeof mfCategorizationAuditLog.$in
 
 export const userWebauthnCredentials = pgTable("user_webauthn_credentials", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  userId: varchar("user_id").notNull().references(() => userProfiles.id, { onDelete: "cascade" }),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   credentialId: text("credential_id").notNull().unique(),
   publicKey: text("public_key").notNull(),
   signCount: integer("sign_count").notNull().default(0),

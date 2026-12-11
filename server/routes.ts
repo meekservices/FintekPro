@@ -176,6 +176,7 @@ import zohoHealthRouter from "./zoho/health-check";
 import { registerZohoBooksRoutes } from "./routes/zoho-books";
 import googleWorkspaceSsoRouter from "./routes/google-workspace-sso-routes";
 import googleWorkspaceRouter from "./routes/google-workspace-routes";
+import { webauthnRouter } from "./routes/webauthn-routes";
 import { registerClientPortalRoutes } from "./routes/client-portal-routes";
 import { registerAgentPortalEnhancementRoutes } from "./routes/agent-portal-routes";
 import { registerAgentGovernanceRoutes } from "./routes/agent-governance-routes";
@@ -637,6 +638,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	// ── Google Workspace Platform (SSO, Gmail, Calendar/Meet, Drive, Chat) ───
 	app.use("/api/auth/google-workspace", googleWorkspaceSsoRouter);
 	app.use("/api/google-workspace", googleWorkspaceRouter);
+
+	// ── WebAuthn / Biometric Passkey Authentication (SEBI MFA Step-Up) ──────
+	app.use("/api/webauthn", webauthnRouter);
+	app.use("/api/auth/webauthn", webauthnRouter);
 
 	// ── Portal feature routes ────────────────────────────────────────────────
 	registerClientPortalRoutes(app);              // /api/client/* — instrument catalog, KYC, portfolio
