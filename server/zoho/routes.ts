@@ -411,7 +411,7 @@ router.get("/integration-status", async (_req, res) => {
 // Explicitly retire non-Books Zoho routes with HTTP 410 Gone
 const RETIRED_PREFIXES = ["/crm", "/campaigns", "/meeting", "/sign", "/webhooks/crm"];
 for (const prefix of RETIRED_PREFIXES) {
-	router.all(`${prefix}*`, (_req, res) => {
+	router.use(prefix, (_req, res) => {
 		res.status(410).json({
 			success: false,
 			error: {
