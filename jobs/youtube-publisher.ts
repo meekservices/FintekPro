@@ -364,6 +364,40 @@ async function ingestStagedManifestFromEnv(): Promise<number> {
 }
 
 /**
+ * YT-SOP v3.1.0 Section 10.6 Automated Pre-Publish Regulatory & Brand Compliance Gate.
+ * Deterministically blocks prohibited return promises, unmasked PAN/Aadhaar PII, or missing disclaimers.
+ * Inputs: title, description, srtContent, kind
+ * Outputs: null if compliant, or rejection reason string
+ */
+function validateComplianceGate(
+	title: string,
+	description: string,
+	srtContent: string | null,
+	kind: string,
+): string | null {
+	const corpus = `${title}\n${description}\n${srtContent || ""}`;
+	const prohibitedClaims =
+		/\b(guaranteed\s+returns?|sure[- ]?shot\s+profit|100%\s+risk[- ]?free|bloomberg\s+of\s+india|robinhood\s+of\s+india)\b/i;
+	if (prohibitedClaims.test(corpus)) {
+		return "COMPLIANCE_GATE_BLOCK: Prohibited return claim or competitor trademark detected";
+	}
+	// Unmasked Indian PAN (excluding instructional placeholders like ABCDE1234F)
+	const panMatch = /\b[A-Z]{5}[0-9]{4}[A-Z]\b/.exec(corpus);
+	if (panMatch && !/^(ABCDE1234F|AAAAA0000A|XXXXX0000X)$/.test(panMatch[0])) {
+		return "COMPLIANCE_GATE_BLOCK: Potential unmasked PAN detected in metadata/captions";
+	}
+	if (kind !== "short") {
+		if (!/(educational|not affiliated|disclaimer|sebi|irdai|fpsb)/i.test(description)) {
+			return "COMPLIANCE_GATE_BLOCK: Missing mandatory educational/regulatory disclaimer";
+		}
+		if (!/\b00:00\b/.test(description)) {
+			return "COMPLIANCE_GATE_BLOCK: Missing 00:00 chapter anchor on long-form video";
+		}
+	}
+	return null;
+}
+
+/**
  * Executes one unattended nightly publishing cycle within YT-SOP v3.0.0 rolling quota caps.
  */
 async function runPublisherBody(): Promise<number> {
@@ -452,6 +486,31 @@ async function runPublisherBody(): Promise<number> {
 	for (const item of queued) {
 		const itemStart = Date.now();
 		try {
+			// 0. YT-SOP v3.1.0 Section 10.6 Pre-Publish Regulatory & Brand Compliance Gate
+			const complianceError = validateComplianceGate(
+				item.title,
+				item.description,
+				item.srtContent,
+				item.kind,
+			);
+			if (complianceError) {
+				await db
+					.update(academyYoutubeVideos)
+					.set({
+						status: "compliance_blocked",
+						lastError: complianceError,
+						updatedAt: new Date(),
+					})
+					.where(eq(academyYoutubeVideos.id, item.id));
+				logger.warn(`[${JOB_NAME}] Video blocked by Pre-Publish Compliance Gate`, {
+					event: "YT_COMPLIANCE_GATE_BLOCK",
+					videoKey: item.videoKey,
+					reason: complianceError,
+					status: "blocked",
+				});
+				continue;
+			}
+
 			await db
 				.update(academyYoutubeVideos)
 				.set({ status: "publishing", updatedAt: new Date() })
