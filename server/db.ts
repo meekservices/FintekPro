@@ -34,13 +34,13 @@ const port = 5432;
 // 1. Initial Load of DATABASE_URL
 const dbUrl = process.env.PRODUCTION_DATABASE_URL || process.env.DATABASE_URL;
 
-// Sizing scaled for Cloud SQL db-custom-2-7680 (100 max connections total).
-// max: 7 per web pod (8 max pods = 56 connections) + 4 per worker/job — leaves safe headroom for Cloud Run Jobs.
+// Sizing scaled for Cloud SQL db-custom-2-7680 (200 max connections total, Regional HA).
+// max: 10 per web pod (8 max pods = 80 connections) + 6 per worker/job — leaves ample headroom for Cloud Run Jobs & Read Replica.
 const defaultMax =
 	process.env.IS_WORKER === "true" ||
 	process.env.SERVICE_NAME?.includes("enrichment")
-		? 4
-		: 7;
+		? 6
+		: 10;
 
 const POOL_CONFIG: PoolConfig & {
 	statement_timeout?: number;

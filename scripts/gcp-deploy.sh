@@ -195,7 +195,7 @@ if [ "${SKIP_PREDEPLOY_MIGRATIONS:-0}" != "1" ]; then
       --project=$PROJECT_ID \
       --region=$REGION \
       $VPC_CONNECTOR_FLAG \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --command="node" \
       --args="dist/startup/schema-repairs-runner.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest" \
@@ -225,7 +225,7 @@ gcloud run deploy $SERVICE_NAME \
     --concurrency 50 \
     --min-instances 1 \
     --max-instances 8 \
-    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
     $VPC_CONNECTOR_FLAG \
     --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/ready \
     --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
@@ -237,6 +237,7 @@ ${ANGEL_SECRET_FLAG}\
 ${EXTRA_AI_SECRET_FLAG}\
 PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,\
 DATABASE_URL=DATABASE_URL:latest,\
+READ_DATABASE_URL=READ_DATABASE_URL:latest,\
 SESSION_SECRET=SESSION_SECRET:latest,\
 FIELD_ENCRYPTION_KEY=FIELD_ENCRYPTION_KEY:latest,\
 ENCRYPTION_MASTER_KEY=ENCRYPTION_MASTER_KEY:latest,\
@@ -369,7 +370,7 @@ if [ "${SKIP_PREDEPLOY_MIGRATIONS:-0}" = "1" ]; then
       --project=$PROJECT_ID \
       --region=$REGION \
       $VPC_CONNECTOR_FLAG \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --command="node" \
       --args="dist/startup/schema-repairs-runner.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest" \
@@ -382,7 +383,7 @@ gcloud run jobs update fintekpro-compliance \
     --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
     --project=$PROJECT_ID \
     --region=$REGION \
-    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
     --command="node" \
     --args="dist/jobs/compliance.js" \
     --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,EMAIL_HOST=EMAIL_HOST:latest,EMAIL_USER=EMAIL_USER:latest,EMAIL_PASS=EMAIL_PASS:latest,EMAIL_PORT=EMAIL_PORT:latest,EMAIL_FROM=EMAIL_FROM:latest,TWILIO_ACCOUNT_SID=TWILIO_ACCOUNT_SID:latest,TWILIO_AUTH_TOKEN=TWILIO_AUTH_TOKEN:latest,TWILIO_PHONE_NUMBER=TWILIO_PHONE_NUMBER:latest,COMPLIANCE_SECRET=COMPLIANCE_SECRET:latest" \
@@ -394,7 +395,7 @@ gcloud run jobs update fintekpro-enrichment \
     --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
     --project=$PROJECT_ID \
     --region=$REGION \
-    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
     --memory=2Gi \
     --cpu=2 \
     --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536" \
@@ -411,7 +412,7 @@ gcloud run jobs update fintekpro-nav-sync \
     --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
     --project=$PROJECT_ID \
     --region=$REGION \
-    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
     --command="node" \
     --args="dist/jobs/nav-sync.js" \
     --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,EMAIL_HOST=EMAIL_HOST:latest,EMAIL_USER=EMAIL_USER:latest,EMAIL_PASS=EMAIL_PASS:latest,EMAIL_PORT=EMAIL_PORT:latest,EMAIL_FROM=EMAIL_FROM:latest" \
@@ -423,7 +424,7 @@ gcloud run jobs update fintekpro-picks \
     --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
     --project=$PROJECT_ID \
     --region=$REGION \
-    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+    --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
     $VPC_CONNECTOR_FLAG \
     --memory=4Gi \
     --cpu=2 \
@@ -442,7 +443,7 @@ if gcloud run jobs describe fintekpro-picks-refresh --project=$PROJECT_ID --regi
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       $VPC_CONNECTOR_FLAG \
       --memory=2Gi \
       --cpu=2 \
@@ -478,7 +479,7 @@ if gcloud run jobs describe fintekpro-picks-squareoff --project=$PROJECT_ID --re
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --memory=2Gi \
       --cpu=1 \
       --command="node" \
@@ -510,7 +511,7 @@ if gcloud run jobs describe fintekpro-rebalance --project=$PROJECT_ID --region=$
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --memory=2Gi \
       --cpu=2 \
       --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536" \
@@ -544,7 +545,7 @@ if gcloud run jobs describe fintekpro-regulatory-sync --project=$PROJECT_ID --re
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --command="node" \
       --args="dist/jobs/regulatory-sync.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest" \
@@ -568,7 +569,7 @@ if gcloud run jobs describe fintekpro-premarket-watchdog --project=$PROJECT_ID -
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --command="node" \
       --args="dist/jobs/premarket-watchdog.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,SANDBOX_API_KEY=SANDBOX_API_KEY:latest,SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FMP_API_KEY=FMP_API_KEY:latest" \
@@ -592,7 +593,7 @@ if gcloud run jobs describe fintekpro-market-intel --project=$PROJECT_ID --regio
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --memory=2Gi \
       --cpu=2 \
       --command="node" \
@@ -624,7 +625,7 @@ if gcloud run jobs describe fintekpro-data-maintenance --project=$PROJECT_ID --r
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --command="node" \
       --args="dist/jobs/data-maintenance.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest" \
@@ -650,7 +651,7 @@ if gcloud run jobs describe fintekpro-prop-algo-paper --project=$PROJECT_ID --re
       --image=asia-south1-docker.pkg.dev/${PROJECT_ID}/fintekpro-repo/fintekpro-app:latest \
       --project=$PROJECT_ID \
       --region=$REGION \
-      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+      --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
       --command="node" \
       --args="dist/jobs/prop-algo-paper.js" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest" \

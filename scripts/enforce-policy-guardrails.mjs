@@ -15,6 +15,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { checkStagedSchemaParity } from './check-schema-parity.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -174,6 +175,19 @@ function checkJobDistributedLockHygiene() {
   }
 }
 
+function checkSchemaMigrationParity() {
+  console.log('🔍 Checking Rule 5: Drizzle Schema Migration Parity...');
+  const missing = checkStagedSchemaParity();
+  for (const tableName of missing) {
+    logViolation(
+      'SCHEMA_MIGRATION_PARITY_VIOLATION',
+      path.join(PROJECT_ROOT, 'shared/schema.ts'),
+      1,
+      `Newly staged pgTable("${tableName}") has no matching CREATE TABLE DDL in migrations/ or server/startup/schema-repairs.ts.`,
+    );
+  }
+}
+
 /**
  * Run All Checks
  */
@@ -183,6 +197,7 @@ function runPolicyEnforcement() {
   checkZeroSyntheticCommodityMath();
   checkSecurityAndSecretHygiene();
   checkJobDistributedLockHygiene();
+  checkSchemaMigrationParity();
 
   if (violationsCount > 0) {
     console.error(`\n❌ Policy check FAILED with ${violationsCount} violation(s).`);

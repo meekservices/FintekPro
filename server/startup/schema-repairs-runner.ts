@@ -403,6 +403,46 @@ async function main() {
   const { ensureWormAuditTriggersAndIndexes } = await import("./worm-audit-triggers");
   await ensureWormAuditTriggersAndIndexes();
 
+  // ── Phase U: Versioned SQL Migrations (migrations/*.sql) ──────────────────
+  console.log("Phase U — applying versioned SQL migrations from migrations/...");
+  try {
+    const fs = await import("fs");
+    const path = await import("path");
+    const { pool: migPool } = await import("../db");
+    const migrationsDir = path.resolve(process.cwd(), "migrations");
+    if (fs.existsSync(migrationsDir)) {
+      await migPool.query(`
+        CREATE TABLE IF NOT EXISTS fintekpro_schema_migrations (
+          filename VARCHAR(255) PRIMARY KEY,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      const appliedRes = await migPool.query<{ filename: string }>(
+        "SELECT filename FROM fintekpro_schema_migrations",
+      );
+      const applied = new Set(appliedRes.rows.map((r) => r.filename));
+      const files = fs
+        .readdirSync(migrationsDir)
+        .filter((f) => f.endsWith(".sql"))
+        .sort();
+      let newlyApplied = 0;
+      for (const file of files) {
+        if (applied.has(file)) continue;
+        const sqlText = fs.readFileSync(path.join(migrationsDir, file), "utf-8");
+        console.log(`  ▶ Applying migration: ${file}`);
+        await migPool.query(sqlText);
+        await migPool.query(
+          "INSERT INTO fintekpro_schema_migrations (filename) VALUES ($1) ON CONFLICT DO NOTHING",
+          [file],
+        );
+        newlyApplied++;
+      }
+      console.log(`  ✅ [Phase U] Versioned SQL migrations complete (${newlyApplied} applied, ${applied.size} already applied).`);
+    }
+  } catch (migErr: any) {
+    console.warn("Phase U (versioned SQL migrations) warning:", migErr?.message);
+  }
+
   console.log("FintekPro schema repair job complete.");
   try {
     const { pool } = await import("../db");
