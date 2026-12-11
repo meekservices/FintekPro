@@ -1238,10 +1238,19 @@ export class DerivativeStrategy extends BaseStrategy {
 				selectedSymbol,
 			);
 
-			// ── SEBI F&O Ban & MWPL Guardrail ──────────────────────────────────────────
+			// ── SEBI F&O Ban & MWPL Guardrail (Fail-Closed) ────────────────────────────
 			if (!isIndexSymbol) {
-				const banStatus = await derivativesService.checkFnoBanStatus(selectedSymbol).catch(() => ({ isBanned: false, mwplPct: 0, reason: undefined as string | undefined }));
-				if (banStatus.isBanned) {
+				let banStatus: { isBanned: boolean; mwplPct?: number; reason?: string };
+				try {
+					banStatus = await derivativesService.checkFnoBanStatus(selectedSymbol);
+				} catch (banErr) {
+					logger.warn(
+						`[DerivativeStrategy] 🛑 SEBI F&O Ban check failed for ${selectedSymbol} — failing closed`,
+						{ symbol: selectedSymbol, error: banErr instanceof Error ? banErr.message : String(banErr) },
+					);
+					return { pick: null, outcome: "FEED_UNAVAILABLE", reason: "FNO_BAN_CHECK_FAILED" };
+				}
+				if (banStatus.isBanned || (typeof banStatus.mwplPct === "number" && banStatus.mwplPct >= 85)) {
 					logger.warn(
 						`[DerivativeStrategy] 🛑 SEBI F&O Ban VETO: ${selectedSymbol} is in F&O ban or exceeds 85% MWPL (${banStatus.reason || "MWPL breached"}). Disqualifying single-stock call.`,
 						{ symbol: selectedSymbol, mwplPct: banStatus.mwplPct },
@@ -1864,42 +1873,45 @@ export class DerivativeStrategy extends BaseStrategy {
 
 		switch (strategy.name) {
 			case "Bull Call Spread": {
-				const k1 = atmStrike;
-				const k2 = atmStrike + strikeInterval;
-				maxProfit = Math.round((k2 - k1 - netPremium) * lotSize);
+				const k1 = legs.find((l) => l.type === "CE" && l.action === "BUY")?.strikePrice ?? atmStrike;
+				const k2 = legs.find((l) => l.type === "CE" && l.action === "SELL")?.strikePrice ?? (atmStrike + strikeInterval);
+				maxProfit = Math.round(Math.max(0, k2 - k1 - netPremium) * lotSize);
 				maxLoss = totalNetPremium;
 				breakeven = Math.round((k1 + netPremium) * 100) / 100;
 				break;
 			}
 			case "Bear Put Spread": {
-				const k1 = atmStrike;
-				const k2 = atmStrike - strikeInterval;
-				maxProfit = Math.round((k1 - k2 - netPremium) * lotSize);
+				const k1 = legs.find((l) => l.type === "PE" && l.action === "BUY")?.strikePrice ?? atmStrike;
+				const k2 = legs.find((l) => l.type === "PE" && l.action === "SELL")?.strikePrice ?? (atmStrike - strikeInterval);
+				maxProfit = Math.round(Math.max(0, k1 - k2 - netPremium) * lotSize);
 				maxLoss = totalNetPremium;
 				breakeven = Math.round((k1 - netPremium) * 100) / 100;
 				break;
 			}
 			case "Bull Put Spread": {
-				const k1 = atmStrike;
-				const k2 = atmStrike - strikeInterval;
+				const k1 = legs.find((l) => l.type === "PE" && l.action === "SELL")?.strikePrice ?? atmStrike;
+				const k2 = legs.find((l) => l.type === "PE" && l.action === "BUY")?.strikePrice ?? (atmStrike - strikeInterval);
 				maxProfit = totalNetPremium;
-				maxLoss = Math.round((k1 - k2 - netPremium) * lotSize);
+				maxLoss = Math.round(Math.max(0, k1 - k2 - netPremium) * lotSize);
 				breakeven = Math.round((k1 - netPremium) * 100) / 100;
 				break;
 			}
 			case "Bear Call Spread": {
-				const k1 = atmStrike;
-				const k2 = atmStrike + strikeInterval;
+				const k1 = legs.find((l) => l.type === "CE" && l.action === "SELL")?.strikePrice ?? atmStrike;
+				const k2 = legs.find((l) => l.type === "CE" && l.action === "BUY")?.strikePrice ?? (atmStrike + strikeInterval);
 				maxProfit = totalNetPremium;
-				maxLoss = Math.round((k2 - k1 - netPremium) * lotSize);
+				maxLoss = Math.round(Math.max(0, k2 - k1 - netPremium) * lotSize);
 				breakeven = Math.round((k1 + netPremium) * 100) / 100;
 				break;
 			}
 			case "Iron Condor": {
-				const kPutSold = atmStrike - strikeInterval;
-				const kCallSold = atmStrike + strikeInterval;
+				const kPutSold = legs.find((l) => l.type === "PE" && l.action === "SELL")?.strikePrice ?? (atmStrike - strikeInterval);
+				const kPutBought = legs.find((l) => l.type === "PE" && l.action === "BUY")?.strikePrice ?? (kPutSold - strikeInterval);
+				const kCallSold = legs.find((l) => l.type === "CE" && l.action === "SELL")?.strikePrice ?? (atmStrike + strikeInterval);
+				const kCallBought = legs.find((l) => l.type === "CE" && l.action === "BUY")?.strikePrice ?? (kCallSold + strikeInterval);
+				const maxWingWidth = Math.max(kPutSold - kPutBought, kCallBought - kCallSold, strikeInterval);
 				maxProfit = totalNetPremium;
-				maxLoss = Math.round((strikeInterval - netPremium) * lotSize);
+				maxLoss = Math.round(Math.max(0, maxWingWidth - netPremium) * lotSize);
 				breakeven = [
 					Math.round((kPutSold - netPremium) * 100) / 100,
 					Math.round((kCallSold + netPremium) * 100) / 100,
@@ -1907,11 +1919,16 @@ export class DerivativeStrategy extends BaseStrategy {
 				break;
 			}
 			case "Iron Butterfly": {
+				const kPutSold = legs.find((l) => l.type === "PE" && l.action === "SELL")?.strikePrice ?? atmStrike;
+				const kPutBought = legs.find((l) => l.type === "PE" && l.action === "BUY")?.strikePrice ?? (kPutSold - strikeInterval);
+				const kCallSold = legs.find((l) => l.type === "CE" && l.action === "SELL")?.strikePrice ?? atmStrike;
+				const kCallBought = legs.find((l) => l.type === "CE" && l.action === "BUY")?.strikePrice ?? (kCallSold + strikeInterval);
+				const maxWingWidth = Math.max(kPutSold - kPutBought, kCallBought - kCallSold, strikeInterval);
 				maxProfit = totalNetPremium;
-				maxLoss = Math.round((strikeInterval - netPremium) * lotSize);
+				maxLoss = Math.round(Math.max(0, maxWingWidth - netPremium) * lotSize);
 				breakeven = [
-					Math.round((atmStrike - netPremium) * 100) / 100,
-					Math.round((atmStrike + netPremium) * 100) / 100,
+					Math.round((kPutSold - netPremium) * 100) / 100,
+					Math.round((kCallSold + netPremium) * 100) / 100,
 				];
 				break;
 			}

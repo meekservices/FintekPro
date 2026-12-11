@@ -155,7 +155,7 @@ export function evaluateStockInstitutionalGuardrails(
 			? +(currentPrice / sma200).toFixed(4)
 			: null;
 
-	// 1. ADTV Liquidity Floor Gate
+	// 1. ADTV Liquidity Floor Gate (Fail-Closed on missing ADV for intraday & non-large-cap)
 	let convertIntradayToPositional = false;
 	if (dailyTurnoverInr !== null) {
 		if (timeHorizon === "intraday" && dailyTurnoverInr < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_INTRADAY) {
@@ -168,6 +168,21 @@ export function evaluateStockInstitutionalGuardrails(
 			}
 		} else if (!isLargeCap && dailyTurnoverInr < INSTITUTIONAL_STOCK_GUARDRAILS.MIN_ADTV_INR_POSITIONAL) {
 			failedGuardrails.push("ADTV_POSITIONAL_LIQUIDITY_VETO");
+		}
+	} else {
+		if (timeHorizon === "intraday") {
+			failedGuardrails.push("ADTV_INTRADAY_LIQUIDITY_VETO");
+			if (isLargeCap) {
+				convertIntradayToPositional = true;
+				warnings.push("Intraday ADV unavailable; eligible for large-cap positional CNC downgrade.");
+			} else {
+				warnings.push("Intraday ADV unavailable for non-large-cap candidate — fail-closed liquidity veto.");
+			}
+		} else if (!isLargeCap) {
+			failedGuardrails.push("ADTV_POSITIONAL_LIQUIDITY_VETO");
+			warnings.push("Positional ADV unavailable for non-large-cap candidate — fail-closed liquidity veto.");
+		} else {
+			warnings.push("ADV unavailable; large-cap liquidity floor assumed from market-cap tier.");
 		}
 	}
 
@@ -919,6 +934,22 @@ export class StockStrategy extends BaseStrategy {
 				try {
 					const fallbackPick = await this.pickBestStockFallback(context);
 					if (fallbackPick) {
+						try {
+							if (fallbackPick.symbol) {
+								const { volatilityPositionSizingEngine } = await import("./volatility-position-sizing");
+								const fbKm = (fallbackPick.keyMetrics ?? {}) as Record<string, any>;
+								const fbAdv = typeof fbKm.averageVolume === "number" && fbKm.averageVolume > 0 ? fbKm.averageVolume : null;
+								const fbBeta = typeof fbKm.beta === "number" && fbKm.beta > 0 ? fbKm.beta : null;
+								fbKm.positionSizing = volatilityPositionSizingEngine.calculateSizing(
+									fallbackPick.symbol,
+									fallbackPick.recoPrice,
+									fallbackPick.stoplossPrice,
+									fbAdv,
+									fbBeta,
+								);
+								fallbackPick.keyMetrics = fbKm;
+							}
+						} catch { /* non-fatal */ }
 						logger.info(
 							`[StockStrategy] Fallback pick: ${fallbackPick.symbol} (${fallbackPick.sectorCategory})`,
 						);
@@ -930,22 +961,24 @@ export class StockStrategy extends BaseStrategy {
 				return null;
 			}
 
-			// Institutional Volatility Position Sizing Enrichment
-			for (const p of results) {
-				try {
+			// Institutional Volatility Position Sizing Enrichment (pass real ADV & Beta, never annualized volatility)
+			try {
+				const { volatilityPositionSizingEngine } = await import("./volatility-position-sizing");
+				for (const p of results) {
 					if (!p.symbol) continue;
-					const { volatilityPositionSizingEngine } = await import("./volatility-position-sizing");
-					const sizing = volatilityPositionSizingEngine.calculateSizing(
+					const km = (p.keyMetrics ?? {}) as Record<string, any>;
+					const avgDailyVol = typeof km.averageVolume === "number" && km.averageVolume > 0 ? km.averageVolume : null;
+					const stockBeta = typeof km.beta === "number" && km.beta > 0 ? km.beta : null;
+					km.positionSizing = volatilityPositionSizingEngine.calculateSizing(
 						p.symbol,
 						p.recoPrice,
 						p.stoplossPrice,
-						null,
-						p.keyMetrics?.volatility ?? null,
+						avgDailyVol,
+						stockBeta,
 					);
-					if (!p.keyMetrics) p.keyMetrics = {};
-					p.keyMetrics.positionSizing = sizing;
-				} catch { /* non-fatal */ }
-			}
+					p.keyMetrics = km;
+				}
+			} catch { /* non-fatal */ }
 
 			logger.info(
 				`[StockStrategy] Generated ${results.length} sector picks: ${results.map((p) => `${p.sectorCategory} → ${p.symbol}`).join(", ")}`,
@@ -2021,6 +2054,8 @@ export class StockStrategy extends BaseStrategy {
 						? Number.parseFloat(topStock.returns3Y)
 						: undefined,
 					volatility: volatility,
+					averageVolume: avgVolumeNum ?? null,
+					beta: topEnriched?.performance?.beta ?? (topStock.beta ? Number.parseFloat(topStock.beta) : null),
 					sector: topStock.sector || sectorLabel,
 					broadSector: broadSector.id,
 					broadSectorLabel: sectorLabel,
@@ -3824,6 +3859,8 @@ export class StockStrategy extends BaseStrategy {
 					pe: top.peRatio ? Number.parseFloat(top.peRatio) : undefined,
 					returns1y: top.returns1Y ? Number.parseFloat(top.returns1Y) : undefined,
 					volatility,
+					averageVolume: avgVol ?? null,
+					beta: topFallbackEnriched?.performance?.beta ?? (top.beta ? Number.parseFloat(top.beta) : null),
 					sector: top.sector || bsMeta.label,
 					broadSector: bsMeta.id,
 					broadSectorLabel: bsMeta.label,

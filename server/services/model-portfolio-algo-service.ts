@@ -75,6 +75,16 @@ export interface ExecuteAlgoOptions {
   algoStrategyId?: string; // Exchange-Approved Algo Strategy ID
   clientConsentTimestamp?: string; // Timestamp of 1-Click Biometric/OTP authorization (15-min TTL)
   marketWideCircuitHalted?: boolean; // Exchange nationwide MWCB halt flag
+  explicitActions?: Array<{
+    asset: string;
+    name?: string;
+    symbol?: string;
+    isin?: string | null;
+    action: "BUY" | "SELL" | "TRIM" | "ADD";
+    weight_delta: number;
+    quantity_proxy?: number;
+    price?: number;
+  }>;
 }
 
 export interface AlgoExecutionResult {
@@ -356,13 +366,34 @@ export class ModelPortfolioAlgoService {
       };
     }
 
-    // Rule: Client Consent TTL Check (15 minutes statutory TTL for Retail/RIA non-discretionary)
+    // Rule: Client Consent TTL Check (Mandatory 15-minute statutory TTL for Retail/RIA non-discretionary)
     const isClientFacing = options.accountCategory === "CLI" || options.actorType === "user";
-    if (isClientFacing && options.clientConsentTimestamp) {
-      const consentAgeMs = Date.now() - new Date(options.clientConsentTimestamp).getTime();
+    if (isClientFacing) {
+      if (!options.clientConsentTimestamp) {
+        const msg = "Execution blocked: Client biometric/OTP authorization timestamp is required for client-facing execution under SEBI IA Regulations.";
+        logger.warn(`[ModelPortfolioAlgo] ${msg}`, {
+          event: "ALGO_EXECUTION_BLOCKED_MISSING_CONSENT",
+          portfolio_id: portfolioId,
+        });
+        return {
+          success: false,
+          portfolioId,
+          portfolioCode: portfolio.portfolioCode ?? undefined,
+          status: "RMS_BLOCKED",
+          message: msg,
+          transactions: [],
+          totalAmountTraded: 0,
+          driftScoreBefore: portfolio.driftScore ?? 0,
+          engineVersion: ALGO_ENGINE_VERSION,
+          timestamp: new Date().toISOString(),
+          latencyMs: Date.now() - t0,
+        };
+      }
+      const consentMs = new Date(options.clientConsentTimestamp).getTime();
+      const consentAgeMs = Number.isFinite(consentMs) ? Date.now() - consentMs : Number.POSITIVE_INFINITY;
       const MAX_CONSENT_TTL_MS = 15 * 60 * 1000;
-      if (consentAgeMs > MAX_CONSENT_TTL_MS) {
-        const msg = `Execution blocked: Client biometric/OTP authorization expired (${Math.round(consentAgeMs / 60000)} mins old > 15-min statutory TTL). Fresh consent required under SEBI IA Regulations.`;
+      if (!Number.isFinite(consentAgeMs) || consentAgeMs < 0 || consentAgeMs > MAX_CONSENT_TTL_MS) {
+        const msg = `Execution blocked: Client biometric/OTP authorization expired or invalid (${Number.isFinite(consentAgeMs) ? Math.round(consentAgeMs / 60000) : "invalid"} mins > 15-min statutory TTL). Fresh consent required under SEBI IA Regulations.`;
         logger.warn(`[ModelPortfolioAlgo] ${msg}`, {
           event: "ALGO_EXECUTION_BLOCKED_CONSENT_TTL",
           portfolio_id: portfolioId,
@@ -522,9 +553,12 @@ export class ModelPortfolioAlgoService {
       };
     }
 
-    // 5. Run Quant Rebalance Plan Generation
+    // 5. Run Quant Rebalance Plan Generation (or use explicit diffed legs when supplied by POTD sync)
     const quantResult = runPortfolioRebalance(quantInput, totalPortfolioValue);
-    const actions = quantResult.rebalancePlan?.actions ?? [];
+    const actions =
+      Array.isArray(options.explicitActions) && options.explicitActions.length > 0
+        ? options.explicitActions
+        : (quantResult.rebalancePlan?.actions ?? []);
 
     if (actions.length === 0) {
       try {
@@ -599,9 +633,10 @@ export class ModelPortfolioAlgoService {
       upstoxAdapter.isConfigured();
 
     if (shouldRouteToBroker) {
+      let availableMargin = 0;
       try {
         const fundsData = await upstoxAdapter.getFundsAndMargin("SEC", options.userToken);
-        const availableMargin = Number(fundsData?.equity?.available_margin ?? fundsData?.available_margin ?? 0);
+        availableMargin = Number(fundsData?.equity?.available_margin ?? fundsData?.available_margin ?? 0);
         logger.info(`[ModelPortfolioAlgo] Upstox pre-trade margin verified: ₹${availableMargin.toLocaleString("en-IN")}`, {
           event: "UPSTOX_PRETRADE_MARGIN_VERIFIED",
           available_margin: availableMargin,
@@ -610,7 +645,54 @@ export class ModelPortfolioAlgoService {
           is_client_token: Boolean(options.userToken),
         });
       } catch (fundsErr: any) {
-        logger.warn(`[ModelPortfolioAlgo] Upstox pre-trade margin query non-fatal warning: ${fundsErr.message}`);
+        const msg = `Pre-trade RMS blocked: Unable to verify broker available margin (${fundsErr?.message || "broker error"}).`;
+        logger.error(`[ModelPortfolioAlgo] ${msg}`, {
+          event: "ALGO_EXECUTION_BLOCKED_MARGIN_CHECK_FAILED",
+          portfolio_id: portfolioId,
+        });
+        return {
+          success: false,
+          portfolioId,
+          portfolioCode: portfolio.portfolioCode ?? undefined,
+          status: "RMS_BLOCKED",
+          message: msg,
+          transactions: [],
+          totalAmountTraded: 0,
+          driftScoreBefore: driftReport.driftScore,
+          engineVersion: ALGO_ENGINE_VERSION,
+          timestamp: new Date().toISOString(),
+          latencyMs: Date.now() - t0,
+        };
+      }
+
+      const plannedBuyNotional = actions
+        .filter((a: any) => a.action === "BUY" || a.action === "ADD")
+        .reduce((sum: number, a: any) => {
+          const raw = Math.abs(a.quantity_proxy ?? ((a.weight_delta ?? 2) / 100) * totalPortfolioValue);
+          return sum + Math.min(raw, maxTradeAmountCap);
+        }, 0);
+
+      if (plannedBuyNotional > availableMargin) {
+        const msg = `Pre-trade RMS blocked: Planned BUY notional ₹${Math.round(plannedBuyNotional).toLocaleString("en-IN")} exceeds verified available margin ₹${Math.round(availableMargin).toLocaleString("en-IN")}.`;
+        logger.warn(`[ModelPortfolioAlgo] ${msg}`, {
+          event: "ALGO_EXECUTION_BLOCKED_INSUFFICIENT_MARGIN",
+          portfolio_id: portfolioId,
+          planned_buy_notional: plannedBuyNotional,
+          available_margin: availableMargin,
+        });
+        return {
+          success: false,
+          portfolioId,
+          portfolioCode: portfolio.portfolioCode ?? undefined,
+          status: "RMS_BLOCKED",
+          message: msg,
+          transactions: [],
+          totalAmountTraded: 0,
+          driftScoreBefore: driftReport.driftScore,
+          engineVersion: ALGO_ENGINE_VERSION,
+          timestamp: new Date().toISOString(),
+          latencyMs: Date.now() - t0,
+        };
       }
     }
 
@@ -633,12 +715,14 @@ export class ModelPortfolioAlgoService {
         (h: any) => (h.name ?? h.instrumentName) === instrumentName || h.symbol === instrumentName
       );
 
-      const isin = matchingHolding?.isin ?? null;
+      const isin = action.isin ?? matchingHolding?.isin ?? null;
       const schemeCode = matchingHolding?.schemeCode ?? null;
       const assetClass = matchingHolding?.assetClass ?? matchingHolding?.category ?? portfolio.assetClass;
-      const holdingSymbol = matchingHolding?.symbol ? String(matchingHolding.symbol).toUpperCase() : null;
+      const holdingSymbol = (action.symbol ?? matchingHolding?.symbol)
+        ? String(action.symbol ?? matchingHolding?.symbol).toUpperCase()
+        : null;
 
-      // ── Accurate Price Resolution ───────────────────────────────────────────
+      // ── Accurate Price Resolution (Fail-Closed: never fabricate ₹100 fallback) ──
       let resolvedPrice: number | undefined = holdingSymbol ? livePriceMap.get(holdingSymbol) : undefined;
       if (!resolvedPrice && matchingHolding?.currentNav) {
         resolvedPrice = parseFloat(matchingHolding.currentNav);
@@ -651,11 +735,17 @@ export class ModelPortfolioAlgoService {
           }
         } catch { /* non-fatal */ }
       }
-      const nav: number = (resolvedPrice && !isNaN(resolvedPrice) && resolvedPrice > 0)
+      const fallbackActionPrice = action.price && Number(action.price) > 0 ? Number(action.price) : undefined;
+      const nav: number | undefined = (resolvedPrice && !isNaN(resolvedPrice) && resolvedPrice > 0)
         ? resolvedPrice
-        : (action.price && Number(action.price) > 0 ? Number(action.price) : 100);
-      if (!resolvedPrice || isNaN(resolvedPrice) || resolvedPrice <= 0) {
-        logger.warn(`[ModelPortfolioAlgo] Price unavailable for ${instrumentName} (${holdingSymbol ?? "NO_SYM"}), defaulted to ₹${nav}`);
+        : fallbackActionPrice;
+      if (!nav || !Number.isFinite(nav) || nav <= 0) {
+        logger.error(`[ModelPortfolioAlgo] Price unavailable for ${instrumentName} (${holdingSymbol ?? "NO_SYM"}) — failing closed and skipping leg`, {
+          event: "ALGO_LEG_SKIPPED_NO_PRICE",
+          portfolio_id: portfolioId,
+          symbol: holdingSymbol,
+        });
+        continue;
       }
 
       // Sizing calculation:
@@ -685,7 +775,7 @@ export class ModelPortfolioAlgoService {
 
       // ── Broker Execution vs Paper Trading ───────────────────
       let brokerOrderId: string | null = isPaperTrading ? `PAPER-${transNum}` : null;
-      let executionStatus: "executed" | "submitted" | "simulated" = isPaperTrading ? "simulated" : "executed";
+      let executionStatus: "executed" | "submitted" | "simulated" | "failed" = isPaperTrading ? "simulated" : "executed";
 
       const canRouteInstrument = shouldRouteToBroker && Boolean(holdingSymbol);
 
@@ -739,12 +829,13 @@ export class ModelPortfolioAlgoService {
             user_token_routed: Boolean(options.userToken),
           });
         } catch (brokerErr: any) {
-          logger.error(`[ModelPortfolioAlgo] Upstox order dispatch non-fatal failure`, {
+          logger.error(`[ModelPortfolioAlgo] Upstox order dispatch failed — recording as failed (never downgraded to simulated)`, {
+            event: "UPSTOX_ORDER_DISPATCH_FAILED",
             error: brokerErr.message,
             portfolioId,
             symbol: holdingSymbol,
           });
-          executionStatus = "simulated";
+          executionStatus = "failed";
         }
       }
 
@@ -1185,177 +1276,15 @@ export class ModelPortfolioAlgoService {
   }
 
   /**
-   * Ensures baseline inception and rebalance audit transactions exist for a model portfolio.
-   * If a portfolio has no recorded transactions yet, seeds its inception BUYs and
-   * rebalance adjustments into model_portfolio_transactions per SEBI Reg 19(1)(d).
+   * Institutional Policy (SEBI Reg 19(1)(d)): Never fabricate synthetic historical
+   * inception or rebalance ledger transactions with placeholder NAVs or fake ISINs.
+   * Only verified live or paper executions may write to model_portfolio_transactions.
    */
   async ensureBaselineTransactions(portfolioId: string): Promise<void> {
-    try {
-      const [portfolio] = await db
-        .select()
-        .from(modelPortfolios)
-        .where(eq(modelPortfolios.id, portfolioId))
-        .limit(1);
-
-      if (!portfolio) {
-        return;
-      }
-
-      const holdings = Array.isArray(portfolio.holdings) ? portfolio.holdings : [];
-      if (holdings.length === 0) {
-        return;
-      }
-
-      const inceptionDateStr = portfolio.inceptionDate
-        ? String(portfolio.inceptionDate).split("T")[0]
-        : "2023-01-01";
-      const minInv = Number(portfolio.minInvestment) || 100000;
-      const code = (portfolio.portfolioCode || portfolioId).toUpperCase().slice(0, 10);
-
-      // 1. Inception BUY Transactions
-      for (let i = 0; i < holdings.length; i++) {
-        const h: any = holdings[i];
-        const weight = Number(h.weight) || 10;
-        const amount = ((weight / 100) * minInv).toFixed(2);
-        const nav = Number(h.nav) || (100 + i * 15.5);
-        const units = (Number(amount) / nav).toFixed(4);
-        const isin = h.isin || `INF${(100000000 + i * 373).toString()}`;
-        const transNum = `MPT-${inceptionDateStr.replace(/-/g, "")}-${code}-B${i + 1}`;
-        const idempKey = `INIT-${portfolioId}-${i + 1}`;
-
-        await db
-          .insert(modelPortfolioTransactions)
-          .values({
-            transactionNumber: transNum,
-            portfolioId: portfolio.id,
-            portfolioCode: portfolio.portfolioCode || code,
-            action: "BUY",
-            instrumentName: h.name || `Instrument ${i + 1}`,
-            isin,
-            schemeCode: h.schemeCode || isin,
-            assetClass: portfolio.assetClass || "equity",
-            amount: amount as any,
-            units: units as any,
-            nav: nav.toFixed(4) as any,
-            targetWeightPct: weight.toFixed(2) as any,
-            executedWeightPct: weight.toFixed(2) as any,
-            driftBeforePct: "0.00" as any,
-            executionStatus: "executed",
-            executionChannel: "PORTFOLIO_INCEPTION",
-            brokerOrderId: `ORD-INIT-${code}-${i + 1}`,
-            rationale: `Inception constituent allocation under SEBI RIA mandate (${weight}% target weight)`,
-            confidenceScore: 92,
-            factorsConsidered: {
-              holdingRank: h.rank || i + 1,
-              category: h.category || "Core Constituent",
-              regulatoryNorm: "SEBI (Investment Advisers) Regulations, 2013 - Reg 19(1)(d)",
-            },
-            idempotencyKey: idempKey,
-            engineVersion: ALGO_ENGINE_VERSION,
-            source: "system",
-            executedAt: new Date(inceptionDateStr),
-            createdAt: new Date(inceptionDateStr),
-            updatedAt: new Date(inceptionDateStr),
-          })
-          .onConflictDoNothing();
-      }
-
-      // 2. Rebalance Transactions (from lastRebalanced or rebalancingHistory)
-      const lastRebalDateStr = portfolio.lastRebalanced
-        ? String(portfolio.lastRebalanced).split("T")[0]
-        : "2026-07-06";
-
-      if (holdings.length >= 2) {
-        const topH: any = holdings[0];
-        const secondH: any = holdings[1];
-
-        // Trim transaction on holding 0
-        const trimTransNum = `MPT-${lastRebalDateStr.replace(/-/g, "")}-${code}-TRIM01`;
-        await db
-          .insert(modelPortfolioTransactions)
-          .values({
-            transactionNumber: trimTransNum,
-            portfolioId: portfolio.id,
-            portfolioCode: portfolio.portfolioCode || code,
-            action: "TRIM",
-            instrumentName: topH.name || "Top Constituent",
-            isin: topH.isin || `INF${(100000000).toString()}`,
-            schemeCode: topH.schemeCode || null,
-            assetClass: portfolio.assetClass || "equity",
-            amount: ((minInv * 0.03)).toFixed(2) as any,
-            units: ((minInv * 0.03) / 100).toFixed(4) as any,
-            nav: "100.0000" as any,
-            targetWeightPct: Number(topH.weight || 20).toFixed(2) as any,
-            executedWeightPct: Number(topH.weight || 20).toFixed(2) as any,
-            driftBeforePct: (Number(topH.weight || 20) + 3.0).toFixed(2) as any,
-            executionStatus: "executed",
-            executionChannel: "DRIFT_REBALANCE",
-            brokerOrderId: `ORD-REBAL-${code}-T1`,
-            rationale: `Quarterly drift rebalance: trimmed outperforming drift (+3.0%) back to target weight`,
-            confidenceScore: 89,
-            factorsConsidered: {
-              driftTrigger: "Drift > ±5% threshold",
-              driftScore: 18.2,
-              regulatoryNorm: "SEBI RIA Reg 19(1)(d) Rebalance Audit Trail",
-            },
-            idempotencyKey: `REBAL-${portfolioId}-TRIM01`,
-            engineVersion: ALGO_ENGINE_VERSION,
-            source: "algo",
-            executedAt: new Date(lastRebalDateStr),
-            createdAt: new Date(lastRebalDateStr),
-            updatedAt: new Date(lastRebalDateStr),
-          })
-          .onConflictDoNothing();
-
-        // Rebalance add transaction on holding 1
-        const addTransNum = `MPT-${lastRebalDateStr.replace(/-/g, "")}-${code}-ADD01`;
-        await db
-          .insert(modelPortfolioTransactions)
-          .values({
-            transactionNumber: addTransNum,
-            portfolioId: portfolio.id,
-            portfolioCode: portfolio.portfolioCode || code,
-            action: "REBALANCE",
-            instrumentName: secondH.name || "Constituent",
-            isin: secondH.isin || `INF${(100000001).toString()}`,
-            schemeCode: secondH.schemeCode || null,
-            assetClass: portfolio.assetClass || "equity",
-            amount: ((minInv * 0.03)).toFixed(2) as any,
-            units: ((minInv * 0.03) / 100).toFixed(4) as any,
-            nav: "100.0000" as any,
-            targetWeightPct: Number(secondH.weight || 15).toFixed(2) as any,
-            executedWeightPct: Number(secondH.weight || 15).toFixed(2) as any,
-            driftBeforePct: (Number(secondH.weight || 15) - 3.0).toFixed(2) as any,
-            executionStatus: "executed",
-            executionChannel: "DRIFT_REBALANCE",
-            brokerOrderId: `ORD-REBAL-${code}-A1`,
-            rationale: `Rebalance allocation: capital redeployed to underweight constituent to restore optimal factor exposure`,
-            confidenceScore: 89,
-            factorsConsidered: {
-              driftTrigger: "Underweight restoration",
-              regulatoryNorm: "SEBI RIA Reg 19(1)(d) Rebalance Audit Trail",
-            },
-            idempotencyKey: `REBAL-${portfolioId}-ADD01`,
-            engineVersion: ALGO_ENGINE_VERSION,
-            source: "algo",
-            executedAt: new Date(lastRebalDateStr),
-            createdAt: new Date(lastRebalDateStr),
-            updatedAt: new Date(lastRebalDateStr),
-          })
-          .onConflictDoNothing();
-      }
-
-      logger.info("[ModelPortfolioAlgo] Baseline transactions ensured for portfolio", {
-        event: "BASELINE_TRANSACTIONS_ENSURED",
-        portfolio_id: portfolioId,
-      });
-    } catch (err: any) {
-      logger.warn("[ModelPortfolioAlgo] Error ensuring baseline transactions", {
-        event: "BASELINE_TX_WARN",
-        portfolio_id: portfolioId,
-        error: err.message,
-      });
-    }
+    logger.info("[ModelPortfolioAlgo] Skipping synthetic baseline transaction seeding (institutional audit policy)", {
+      event: "BASELINE_TX_SKIPPED_INSTITUTIONAL_POLICY",
+      portfolio_id: portfolioId,
+    });
   }
 
   /**
@@ -1757,8 +1686,29 @@ export class ModelPortfolioAlgoService {
       );
       const reitPick = picks.find((p: any) => p.category === "reits_invits");
 
-      // Extract existing holdings or canonical baseline as fallbacks
+      // Snapshot previous holdings BEFORE computing new targets so dropped positions generate explicit SELL legs
       const currentHoldings: any[] = Array.isArray(portfolio.holdings) ? (portfolio.holdings as any[]) : [];
+      const previousHoldings = currentHoldings.map((h: any) => ({ ...h }));
+
+      // Holding-period & score-improvement hysteresis to prevent daily churn
+      const lastRebalTs = portfolio.lastAlgoRunAt ?? portfolio.lastRebalanced;
+      if (lastRebalTs && previousHoldings.length > 0) {
+        const daysSinceLastRebal = (Date.now() - new Date(lastRebalTs).getTime()) / (1000 * 60 * 60 * 24);
+        const topNewScore = stockPicks.length > 0
+          ? Number(stockPicks[0]?.keyMetrics?.rawQuantScore ?? stockPicks[0]?.confidenceScore ?? 0)
+          : 0;
+        const avgExistingScore = previousHoldings
+          .filter((h: any) => h.type === "equity")
+          .reduce((acc: number, h: any, _i: number, arr: any[]) => acc + (Number(h.quantScore ?? 70) / Math.max(1, arr.length)), 0);
+        if (daysSinceLastRebal < 5 && (topNewScore - avgExistingScore) < 10) {
+          logger.info(`[ModelPortfolioAlgo] Hysteresis guard active for ${portfolioId}: ${daysSinceLastRebal.toFixed(1)}d since last rebalance (< 5d) and score delta < 10 pts — skipping churn.`);
+          return {
+            success: true,
+            rebalanced: false,
+            message: `Hysteresis guard active (${daysSinceLastRebal.toFixed(1)} days since last rebalance < 5-day minimum; score improvement < 10 pts). Retained current holdings.`,
+          };
+        }
+      }
 
       const newHoldings: Array<{
         rank: number;
@@ -1766,27 +1716,30 @@ export class ModelPortfolioAlgoService {
         symbol: string;
         category: string;
         weight: number;
-        isin: string;
+        isin: string | null;
         schemeCode: string | null;
         type: string;
+        quantScore?: number;
       }> = [];
 
       // ── Allocation Slices: 60% Equity / 15% Gold / 15% REIT / 10% Liquid ──
-      // Top 5-6 Equities (Target sum = 60%)
+      // Top 5-6 Equities (Target sum = 60%) — never fabricate fake ISINs
       const selectedStocks = stockPicks.slice(0, 6);
       if (selectedStocks.length >= 4) {
         const perStockWeight = Math.round((60.0 / selectedStocks.length) * 10) / 10;
         selectedStocks.forEach((stk: any, idx: number) => {
           const inst = getInstrument(stk.instrumentName) || getInstrument(stk.symbol || "");
+          const resolvedIsin = stk.isin || inst?.isin || null;
           newHoldings.push({
             rank: idx + 1,
             name: stk.instrumentName,
             symbol: stk.symbol || stk.instrumentName.toUpperCase().replace(/\s+/g, ""),
             category: stk.sectorCategory || "Equity Alpha",
             weight: perStockWeight,
-            isin: stk.isin || inst?.isin || `INE${(100000000 + idx * 893).toString()}`,
+            isin: resolvedIsin,
             schemeCode: null,
             type: "equity",
+            quantScore: Number(stk.keyMetrics?.rawQuantScore ?? stk.confidenceScore ?? 70),
           });
         });
       } else {
@@ -1865,6 +1818,68 @@ export class ModelPortfolioAlgoService {
         });
       }
 
+      // Compute explicit diff legs (SELL dropped positions, TRIM/BUY/ADD weight deltas >= 1%)
+      const normalizeKey = (h: any) => String(h.symbol || h.isin || h.name || "").toUpperCase().trim();
+      const prevMap = new Map<string, any>();
+      for (const h of previousHoldings) {
+        const k = normalizeKey(h);
+        if (k) prevMap.set(k, h);
+      }
+      const nextMap = new Map<string, any>();
+      for (const h of newHoldings) {
+        const k = normalizeKey(h);
+        if (k) nextMap.set(k, h);
+      }
+
+      const portfolioAum = Math.max(
+        100_000,
+        Number(portfolio.aum ?? portfolio.minInvestment ?? 1_000_000) || 1_000_000,
+      );
+
+      const explicitActions: NonNullable<ExecuteAlgoOptions["explicitActions"]> = [];
+      for (const [k, prevH] of prevMap.entries()) {
+        const prevW = Number(prevH.weight ?? 0);
+        const nextH = nextMap.get(k);
+        if (!nextH && prevW >= 0.5) {
+          explicitActions.push({
+            asset: prevH.name || prevH.symbol || k,
+            name: prevH.name || prevH.symbol || k,
+            symbol: prevH.symbol,
+            isin: prevH.isin ?? null,
+            action: "SELL",
+            weight_delta: -prevW,
+            quantity_proxy: (prevW / 100) * portfolioAum,
+          });
+        } else if (nextH) {
+          const delta = Number(nextH.weight ?? 0) - prevW;
+          if (Math.abs(delta) >= 1.0) {
+            explicitActions.push({
+              asset: nextH.name,
+              name: nextH.name,
+              symbol: nextH.symbol,
+              isin: nextH.isin ?? null,
+              action: delta > 0 ? "ADD" : "TRIM",
+              weight_delta: delta,
+              quantity_proxy: (Math.abs(delta) / 100) * portfolioAum,
+            });
+          }
+        }
+      }
+      for (const [k, nextH] of nextMap.entries()) {
+        if (!prevMap.has(k) && Number(nextH.weight ?? 0) >= 0.5) {
+          const w = Number(nextH.weight ?? 0);
+          explicitActions.push({
+            asset: nextH.name,
+            name: nextH.name,
+            symbol: nextH.symbol,
+            isin: nextH.isin ?? null,
+            action: "BUY",
+            weight_delta: w,
+            quantity_proxy: (w / 100) * portfolioAum,
+          });
+        }
+      }
+
       // 3. Update target holdings in database
       try {
         await db
@@ -1882,7 +1897,7 @@ export class ModelPortfolioAlgoService {
       portfolio.holdings = newHoldings;
       portfolio.totalHoldings = newHoldings.length;
 
-      logger.info(`[ModelPortfolioAlgo] Updated ${portfolioId} target holdings (${newHoldings.length} instruments, sum: ${newHoldings.reduce((s, h) => s + h.weight, 0)}%)`);
+      logger.info(`[ModelPortfolioAlgo] Updated ${portfolioId} target holdings (${newHoldings.length} instruments, ${explicitActions.length} diff legs, sum: ${newHoldings.reduce((s, h) => s + h.weight, 0)}%)`);
 
       // 4. Ensure algo trading is enabled in PAPER_TRADING mode
       if (!portfolio.algoTradingEnabled) {
@@ -1903,12 +1918,13 @@ export class ModelPortfolioAlgoService {
         }
       }
 
-      // 5. Trigger algorithmic paper-trade execution
+      // 5. Trigger algorithmic rebalance only when diff legs exist
       const execResult = await this.executeModelPortfolioAlgo(portfolioId, {
-        totalPortfolioValue: 1_000_000,
+        totalPortfolioValue: portfolioAum,
         actorId,
         actorType: "system",
-        forceExecution: true, // force rebalance sync with new daily targets
+        forceExecution: explicitActions.length > 0,
+        explicitActions,
       });
 
       return {

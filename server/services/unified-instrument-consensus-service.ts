@@ -132,9 +132,14 @@ export class UnifiedInstrumentConsensusService {
 				new Date(record.quarantinedUntil) < new Date() &&
 				!record.manualOverride
 			) {
-				// Auto-lift expired quarantine
-				await this.liftQuarantine(symUpper, "Quarantine period elapsed (24h standard)");
-				record.consensusStatus = "under_review";
+				// Require explicit re-verification before lifting Research Desk SELL / STRONG SELL quarantines
+				const isResearchSell =
+					record.quarantinedByEngine === "research_desk" &&
+					(record.primaryRating === "SELL" || record.primaryRating === "STRONG SELL");
+				if (!isResearchSell) {
+					await this.liftQuarantine(symUpper, "Quarantine period elapsed (24h standard)");
+					record.consensusStatus = "under_review";
+				}
 			}
 
 			// Store in in-process cache
@@ -151,6 +156,7 @@ export class UnifiedInstrumentConsensusService {
 
 	/**
 	 * Fast Buy gatekeeper check. Desks call this before recommending or purchasing any equity.
+	 * Fails CLOSED on database/infrastructure errors so adverse quarantines are never bypassed.
 	 */
 	async isBuyAllowed(symbol: string): Promise<{
 		allowed: boolean;
@@ -160,10 +166,40 @@ export class UnifiedInstrumentConsensusService {
 		compositeScore?: number;
 	}> {
 		const symUpper = symbol.trim().toUpperCase();
-		const consensus = await this.getConsensus(symUpper);
+		if (!symUpper) {
+			return { allowed: false, consensusStatus: "under_review", reason: "Empty symbol rejected by UICS fail-closed policy" };
+		}
+
+		let consensus: InstrumentConsensusRecord | null = null;
+		const cached = this.cache.get(symUpper);
+		if (cached && cached.expiresAt > Date.now()) {
+			consensus = cached;
+		} else {
+			try {
+				const rows = await db
+					.select()
+					.from(instrumentConsensusRecords)
+					.where(eq(instrumentConsensusRecords.symbol, symUpper))
+					.limit(1);
+				consensus = rows[0] ?? null;
+				if (consensus) {
+					this.cache.set(symUpper, { ...consensus, expiresAt: Date.now() + CACHE_TTL_MS });
+				}
+			} catch (err: unknown) {
+				logger.error("[UICS] Fail-closed: DB lookup failed in isBuyAllowed:", {
+					symbol: symUpper,
+					error: err instanceof Error ? err.message : String(err),
+				});
+				return {
+					allowed: false,
+					consensusStatus: "under_review",
+					reason: "UICS consensus store unavailable — failing closed to protect adverse quarantine.",
+				};
+			}
+		}
 
 		if (!consensus) {
-			// No consensus record exists yet — allow with normal desk checks
+			// Verified DB query returned 0 rows — no consensus record exists yet
 			return { allowed: true, consensusStatus: "approved" };
 		}
 
@@ -182,18 +218,27 @@ export class UnifiedInstrumentConsensusService {
 			}
 		}
 
-		// Check adverse quarantine
+		// Check adverse quarantine (respecting Research Desk SELL persistence)
 		if (consensus.consensusStatus === "quarantined") {
-			const reason =
-				consensus.quarantineReason ||
-				`Adverse signal quarantine active until ${consensus.quarantinedUntil ? new Date(consensus.quarantinedUntil).toLocaleString("en-IN") : "review"}`;
-			return {
-				allowed: false,
-				consensusStatus: "quarantined",
-				primaryRating: consensus.primaryRating as ConsensusRating,
-				compositeScore: consensus.compositeScore ? Number(consensus.compositeScore) : undefined,
-				reason,
-			};
+			const quarantineExpired =
+				Boolean(consensus.quarantinedUntil) && new Date(consensus.quarantinedUntil as Date) < new Date();
+			const isResearchSell =
+				consensus.quarantinedByEngine === "research_desk" &&
+				(consensus.primaryRating === "SELL" || consensus.primaryRating === "STRONG SELL");
+			if (quarantineExpired && !isResearchSell) {
+				await this.liftQuarantine(symUpper, "Quarantine period elapsed (24h standard)");
+			} else {
+				const reason =
+					consensus.quarantineReason ||
+					`Adverse signal quarantine active until ${consensus.quarantinedUntil ? new Date(consensus.quarantinedUntil).toLocaleString("en-IN") : "review"}`;
+				return {
+					allowed: false,
+					consensusStatus: "quarantined",
+					primaryRating: consensus.primaryRating as ConsensusRating,
+					compositeScore: consensus.compositeScore ? Number(consensus.compositeScore) : undefined,
+					reason,
+				};
+			}
 		}
 
 		// Check primary rating
@@ -204,6 +249,19 @@ export class UnifiedInstrumentConsensusService {
 				primaryRating: consensus.primaryRating as ConsensusRating,
 				compositeScore: consensus.compositeScore ? Number(consensus.compositeScore) : undefined,
 				reason: `Instrument consensus primary rating is ${consensus.primaryRating}`,
+			};
+		}
+
+		// Staleness TTL check (7 days) — flag stale consensus for re-evaluation
+		const STALE_CONSENSUS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+		const calcMs = consensus.calculationTimestamp ? new Date(consensus.calculationTimestamp).getTime() : 0;
+		if (calcMs > 0 && Date.now() - calcMs > STALE_CONSENSUS_TTL_MS) {
+			return {
+				allowed: true,
+				consensusStatus: "under_review",
+				primaryRating: consensus.primaryRating as ConsensusRating,
+				compositeScore: consensus.compositeScore ? Number(consensus.compositeScore) : undefined,
+				reason: "Consensus signal is stale (>7 days) and queued for re-verification.",
 			};
 		}
 
@@ -218,18 +276,31 @@ export class UnifiedInstrumentConsensusService {
 	/**
 	 * Evaluate multi-engine signals, calculate consensus rating, detect drift,
 	 * enforce adverse signal quarantine, and persist state in PostgreSQL.
+	 * Merges incoming engine signals with existing engineRatings so no desk overwrites another.
 	 */
 	async evaluateConsensus(params: EvaluateConsensusParams): Promise<ConsensusEvaluationResult> {
 		const t0 = Date.now();
 		const symUpper = params.symbol.trim().toUpperCase();
-		const { signals } = params;
 
-		// 1. Extract signals
+		// 1. Fetch existing record FIRST to perform partial JSONB merge per engine
+		const existing = await this.getConsensus(symUpper);
+		const wasQuarantined = existing?.consensusStatus === "quarantined";
+		const existingSignals = ((existing?.engineRatings as Record<string, any>) || {}) as EngineSignalInput;
+		const signals: EngineSignalInput = {
+			...existingSignals,
+			...params.signals,
+		};
+
+		// Extract merged signals across all 4 engines
 		const researchRating = signals.research?.rating;
 		const researchScore = signals.research?.score ?? null;
 
 		const picksQualityTier = signals.picks?.qualityTier;
 		const picksScore = signals.picks?.rawQuantScore ?? null;
+
+		const thematicScore = typeof (signals as any).thematic?.score === "number" ? (signals as any).thematic.score : null;
+		const aiAdvisoryRating = (signals as any).aiAdvisory?.rating as string | undefined;
+		const aiAdvisoryScore = typeof (signals as any).aiAdvisory?.score === "number" ? (signals as any).aiAdvisory.score : null;
 
 		// 2. Adverse Signal Quarantine Rules (ASQB)
 		let isQuarantined = false;
@@ -248,26 +319,40 @@ export class UnifiedInstrumentConsensusService {
 			quarantinedByEngine = "quant_picks";
 			quarantineReason = `Substandard quant quality tier: ${picksQualityTier || "Weak"} (raw score ${picksScore ?? "N/A"}/100 < 40 minimum floor)`;
 		}
+		// Rule C: AI Advisory adverse SELL signal
+		else if (aiAdvisoryRating === "SELL" || aiAdvisoryRating === "STRONG SELL") {
+			isQuarantined = true;
+			quarantinedByEngine = "ai_advisory";
+			quarantineReason = `Adverse AI Advisory rating: ${aiAdvisoryRating} (${aiAdvisoryScore ?? "N/A"}/100)`;
+		}
 
 		// 3. Cross-Engine Drift Detection
 		let driftDetected = false;
 		let driftSpread = 0;
-		if (researchScore !== null && picksScore !== null) {
-			driftSpread = Math.abs(researchScore - picksScore);
+		const availableScores = [researchScore, picksScore, thematicScore, aiAdvisoryScore].filter(
+			(s): s is number => typeof s === "number" && Number.isFinite(s),
+		);
+		if (availableScores.length >= 2) {
+			driftSpread = Math.round((Math.max(...availableScores) - Math.min(...availableScores)) * 10) / 10;
 			if (driftSpread > MAX_PERMISSIBLE_DRIFT_SPREAD) {
 				driftDetected = true;
-				logger.warn(`[UICS] ⚠️ Cross-Engine Drift Alert for ${symUpper}: Research=${researchScore}, Picks=${picksScore}, Spread=${driftSpread}pts (> ${MAX_PERMISSIBLE_DRIFT_SPREAD} limit)`);
+				logger.warn(`[UICS] ⚠️ Cross-Engine Drift Alert for ${symUpper}: Spread=${driftSpread}pts (> ${MAX_PERMISSIBLE_DRIFT_SPREAD} limit)`);
 			}
 		}
 
-		// 4. Primary Composite Rating Calculation
+		// 4. Primary Composite Rating Calculation (weighted across all active engines)
+		const weightedInputs: Array<{ score: number; weight: number }> = [];
+		if (researchScore !== null) weightedInputs.push({ score: researchScore, weight: 0.40 });
+		if (picksScore !== null) weightedInputs.push({ score: picksScore, weight: 0.35 });
+		if (thematicScore !== null) weightedInputs.push({ score: thematicScore, weight: 0.125 });
+		if (aiAdvisoryScore !== null) weightedInputs.push({ score: aiAdvisoryScore, weight: 0.125 });
+
 		let compositeScore = 50;
-		if (researchScore !== null && picksScore !== null) {
-			compositeScore = Math.round(researchScore * 0.5 + picksScore * 0.5);
-		} else if (researchScore !== null) {
-			compositeScore = researchScore;
-		} else if (picksScore !== null) {
-			compositeScore = picksScore;
+		if (weightedInputs.length > 0) {
+			const totalW = weightedInputs.reduce((sum, x) => sum + x.weight, 0);
+			compositeScore = Math.round(
+				weightedInputs.reduce((sum, x) => sum + x.score * x.weight, 0) / totalW,
+			);
 		}
 
 		let primaryRating: ConsensusRating;
@@ -291,10 +376,6 @@ export class UnifiedInstrumentConsensusService {
 			: null;
 
 		const calculationTimestamp = new Date().toISOString();
-
-		// 5. Check existing record for state transition audit
-		const existing = await this.getConsensus(symUpper);
-		const wasQuarantined = existing?.consensusStatus === "quarantined";
 
 		// 6. Database Upsert via Drizzle ORM
 		try {
@@ -402,15 +483,27 @@ export class UnifiedInstrumentConsensusService {
 
 	/**
 	 * SEBI RIA Manual Override for certified investment advisors.
+	 * Enforces role authorization (when provided) and caps override duration to 72 hours.
 	 */
 	async applyManualOverride(params: {
 		symbol: string;
 		userId: string;
 		reason: string;
 		durationHours?: number;
+		actorRole?: string;
 	}): Promise<boolean> {
 		const symUpper = params.symbol.trim().toUpperCase();
-		const hours = params.durationHours ?? 24;
+		const ALLOWED_OVERRIDE_ROLES = new Set(["admin", "superadmin", "ria", "compliance_officer", "chief_investment_officer"]);
+		if (params.actorRole && !ALLOWED_OVERRIDE_ROLES.has(params.actorRole.toLowerCase())) {
+			logger.warn(`[UICS] Unauthorized manual override attempt for ${symUpper} by user ${params.userId} (role=${params.actorRole})`);
+			return false;
+		}
+		if (!params.reason || params.reason.trim().length < 5) {
+			logger.warn(`[UICS] Manual override rejected for ${symUpper}: justification reason is mandatory`);
+			return false;
+		}
+		const MAX_OVERRIDE_HOURS = 72;
+		const hours = Math.min(MAX_OVERRIDE_HOURS, Math.max(1, params.durationHours ?? 24));
 		const overrideExpiresAt = new Date(Date.now() + hours * 3600 * 1000);
 
 		try {
@@ -419,7 +512,7 @@ export class UnifiedInstrumentConsensusService {
 				.set({
 					manualOverride: true,
 					overrideByUserId: params.userId,
-					overrideReason: params.reason,
+					overrideReason: params.reason.trim(),
 					overrideExpiresAt,
 					updatedAt: new Date(),
 				})
@@ -431,13 +524,13 @@ export class UnifiedInstrumentConsensusService {
 				triggerEngine: "ria_manual_override",
 				triggerRating: "OVERRIDE",
 				triggerScore: "0",
-				reason: params.reason,
-				metadata: { userId: params.userId, durationHours: hours, overrideExpiresAt },
+				reason: params.reason.trim(),
+				metadata: { userId: params.userId, actorRole: params.actorRole ?? "unspecified", durationHours: hours, overrideExpiresAt },
 				createdAt: new Date(),
 			});
 
 			this.cache.delete(symUpper);
-			logger.info(`[UICS] ✍️ Manual Override APPLIED for ${symUpper} by user ${params.userId}: ${params.reason}`);
+			logger.info(`[UICS] ✍️ Manual Override APPLIED for ${symUpper} by user ${params.userId} (${hours}h cap): ${params.reason}`);
 			return true;
 		} catch (err: unknown) {
 			logger.error("[UICS] Failed to apply manual override:", {
@@ -449,9 +542,9 @@ export class UnifiedInstrumentConsensusService {
 	}
 
 	/**
-	 * Lift quarantine manually or on expiration.
+	 * Lift quarantine manually or on expiration, recording an immutable audit entry in instrument_quarantine_logs.
 	 */
-	async liftQuarantine(symbol: string, reason: string): Promise<boolean> {
+	async liftQuarantine(symbol: string, reason: string, actorId = "system"): Promise<boolean> {
 		const symUpper = symbol.trim().toUpperCase();
 		try {
 			await db
@@ -464,6 +557,17 @@ export class UnifiedInstrumentConsensusService {
 					updatedAt: new Date(),
 				})
 				.where(eq(instrumentConsensusRecords.symbol, symUpper));
+
+			await db.insert(instrumentQuarantineLogs).values({
+				symbol: symUpper,
+				event: "QUARANTINE_LIFTED",
+				triggerEngine: actorId === "system" ? "quarantine_expiry" : "manual_lift",
+				triggerRating: "APPROVED",
+				triggerScore: "0",
+				reason,
+				metadata: { actorId },
+				createdAt: new Date(),
+			});
 
 			this.cache.delete(symUpper);
 			logger.info(`[UICS] Quarantine lifted for ${symUpper}: ${reason}`);

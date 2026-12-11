@@ -10,10 +10,12 @@
  */
 
 import { db } from "../db";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { dailyPicks } from "@shared/schema";
 import { logger } from "../logger";
 import { FinancialMath } from "../core/finance/math-engine";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 
 export const SENTINEL_ENGINE_VERSION = "picks-sentinel-v3.0-executive";
 
@@ -310,16 +312,15 @@ export class PicksDataQualitySentinel {
         const name = (pick.instrument_name || "").trim();
         const sym = (pick.symbol || "").toUpperCase();
 
-        // ── 1. Bond Naming Disambiguation Check ──
+        // ── 1. Bond Naming Disambiguation Check (Display Label Only via Drizzle ORM) ──
         if (cat === "bonds") {
           const hasDebtQualifier = /\b(NCD|Bond|Bonds|G-Sec|SDL|GS|Debenture)\b/i.test(name);
           if (!hasDebtQualifier) {
             const fixedName = `${name} Corporate Bond (NCD)`;
-            await db.execute(sql`
-              UPDATE daily_picks
-              SET instrument_name = ${fixedName}, updated_at = NOW()
-              WHERE id = ${pick.id}
-            `);
+            await db
+              .update(dailyPicks)
+              .set({ instrumentName: fixedName, updatedAt: new Date() })
+              .where(eq(dailyPicks.id, Number(pick.id)));
             autoHealedCount++;
             violations.push({
               pickId: pick.id,
@@ -332,70 +333,103 @@ export class PicksDataQualitySentinel {
           }
         }
 
-        // ── 2. Commodity Price Outlier Check against authoritative golden_prices ──
+        // ── 2. Commodity Price Outlier Check (Quarantine Only — Never Mutate Published Entry/Target/SL) ──
         if (cat === "commodities" && (sym === "GOLD" || name.toUpperCase().includes("GOLD"))) {
           if (curP > 185000 || curP < 95000 || (recoP > 0 && recoP < 100000)) {
-            if (authoritativeGoldSpot != null) {
-              const recoDec = recoP > 0 && recoP < 100000
-                ? FinancialMath.d(authoritativeGoldSpot)
-                : FinancialMath.d(recoP);
-              const effectiveCurDec = curP >= 95000 && curP <= 185000
-                ? FinancialMath.d(curP)
-                : FinancialMath.d(authoritativeGoldSpot);
-              const canonicalReturn = recoDec.gt(0)
-                ? effectiveCurDec.minus(recoDec).div(recoDec).mul(100).toDecimalPlaces(2).toNumber()
-                : 0;
-              const canonicalSl = recoDec.mul("0.975").toFixed(2);
-              const canonicalTarget = recoDec.mul("1.05").toFixed(2);
+            const reason = authoritativeGoldSpot != null
+              ? `MCX Gold price outlier detected (entry: ₹${recoP}, LTP: ₹${curP} vs golden_prices ₹${authoritativeGoldSpot}) — quarantined without mutating published prices.`
+              : `MCX Gold price outlier detected (entry: ₹${recoP}, LTP: ₹${curP}) — quarantined pending authoritative price verification.`;
 
-              await db.execute(sql`
-                UPDATE daily_picks
-                SET reco_price = ${recoDec.toFixed(4)},
-                    current_price = ${effectiveCurDec.toFixed(4)},
-                    target_price = ${canonicalTarget},
-                    return_pct = ${canonicalReturn.toString()},
-                    status = 'live',
-                    stoploss_price = ${canonicalSl},
-                    updated_at = NOW()
-                WHERE id = ${pick.id}
-              `);
-              autoHealedCount++;
-              violations.push({
-                pickId: pick.id,
-                category: cat,
-                instrumentName: name,
-                violationType: "COMMODITY_PRICE_OUTLIER",
-                details: `MCX Gold entry/LTP (entry: ₹${recoP}, LTP: ₹${curP}) recalibrated to authoritative golden_prices spot ₹${authoritativeGoldSpot} (Target: ₹${canonicalTarget}, SL: ₹${canonicalSl}).`,
-                autoHealed: true,
-              });
-            } else {
-              violations.push({
-                pickId: pick.id,
-                category: cat,
-                instrumentName: name,
-                violationType: "COMMODITY_PRICE_OUTLIER",
-                details: `MCX Gold price outlier detected (entry: ₹${recoP}, LTP: ₹${curP}) — no authoritative golden_prices baseline available to auto-heal.`,
-                autoHealed: false,
-              });
+            const existingMetrics = (pick.key_metrics && typeof pick.key_metrics === "object") ? pick.key_metrics : {};
+            await db
+              .update(dailyPicks)
+              .set({
+                status: "expired",
+                keyMetrics: {
+                  ...existingMetrics,
+                  quarantined: true,
+                  quarantineReason: reason,
+                  quarantinedAt: new Date().toISOString(),
+                },
+                updatedAt: new Date(),
+              })
+              .where(eq(dailyPicks.id, Number(pick.id)));
+
+            if (sym || name) {
+              await unifiedInstrumentConsensusService
+                .evaluateConsensus({
+                  symbol: sym || name,
+                  isin: pick.isin ?? undefined,
+                  instrumentName: name,
+                  signals: {
+                    picks: {
+                      score: 0,
+                      qualityTier: "Weak",
+                      rawQuantScore: 0,
+                      updatedAt: new Date().toISOString(),
+                    },
+                  },
+                  source: "data_quality_sentinel",
+                })
+                .catch(() => {});
             }
+
+            autoHealedCount++;
+            violations.push({
+              pickId: pick.id,
+              category: cat,
+              instrumentName: name,
+              violationType: "COMMODITY_PRICE_OUTLIER",
+              details: reason,
+              autoHealed: true,
+            });
           }
         }
 
-        // ── 3. Boundary Invariant Gate: SL < Target for Long positions ──
+        // ── 3. Boundary Invariant Gate: SL < Target for Long positions (Quarantine Only) ──
         if (slP > 0 && targetP > 0 && slP >= targetP && cat !== "derivatives") {
-          const safeSl = FinancialMath.mul(recoP, "0.95").toFixed(2);
-          await db.execute(sql`
-            UPDATE daily_picks
-            SET stoploss_price = ${safeSl}, updated_at = NOW()
-            WHERE id = ${pick.id}
-          `);
+          const reason = `Stoploss (₹${slP}) >= Target (₹${targetP}) for non-derivative pick — quarantined instead of mutating published risk boundaries.`;
+          const existingBoundaryMetrics = (pick.key_metrics && typeof pick.key_metrics === "object") ? pick.key_metrics : {};
+          await db
+            .update(dailyPicks)
+            .set({
+              status: "expired",
+              keyMetrics: {
+                ...existingBoundaryMetrics,
+                quarantined: true,
+                quarantineReason: reason,
+                quarantinedAt: new Date().toISOString(),
+              },
+              updatedAt: new Date(),
+            })
+            .where(eq(dailyPicks.id, Number(pick.id)));
+
+          if (sym || name) {
+            await unifiedInstrumentConsensusService
+              .evaluateConsensus({
+                symbol: sym || name,
+                isin: pick.isin ?? undefined,
+                instrumentName: name,
+                signals: {
+                  picks: {
+                    score: 0,
+                    qualityTier: "Weak",
+                    rawQuantScore: 0,
+                    updatedAt: new Date().toISOString(),
+                  },
+                },
+                source: "data_quality_sentinel",
+              })
+              .catch(() => {});
+          }
+
           autoHealedCount++;
           violations.push({
             pickId: pick.id,
             category: cat,
             instrumentName: name,
             violationType: "INVERTED_BOUNDARY_INVARIANT",
-            details: `Stoploss (₹${slP}) exceeded Target (₹${targetP}). Reset to canonical 5% risk stop (₹${safeSl}).`,
+            details: reason,
             autoHealed: true,
           });
         }

@@ -299,6 +299,7 @@ export class PickOfTheDayService {
 	private strategies: Map<PickCategory, IPickStrategy>;
 	private _isGenerating = false;
 	private _isRefreshing = false;
+	private _lastSentinelAuditMs = 0;
 	private readonly DEFAULT_VALIDITY_DAYS = 30;
 
 	// ── Redis client (shared circuit-breaker client) ───────────────────────────
@@ -1549,6 +1550,76 @@ export class PickOfTheDayService {
 				import("./picks/alpha-decay-surveillance-engine"),
 			]);
 
+			// Batch-fetch trailing 20 daily OHLCV bars from golden_prices for live equity/ETF/global picks
+			// so ATR(14), Chandelier Trailing Stop, and Volume Climax have real historical series.
+			const historicalBarsBySymbol = new Map<
+				string,
+				Array<{ high: number; low: number; close: number; volume?: number }>
+			>();
+			try {
+				const equitySymbols = Array.from(
+					new Set(
+						livePicks
+							.filter(
+								(p) =>
+									(p.category === "listed_stocks" ||
+										p.category === "etfs" ||
+										p.category === "global_stocks") &&
+									Boolean(p.symbol),
+							)
+							.map((p) => (p.symbol || "").toUpperCase()),
+					),
+				);
+				if (equitySymbols.length > 0) {
+					const cutoffDate = new Date(Date.now() - 35 * 24 * 60 * 60 * 1000)
+						.toISOString()
+						.split("T")[0];
+					const barRows = await db
+						.select({
+							symbol: goldenPrices.symbol,
+							priceDate: goldenPrices.priceDate,
+							price: goldenPrices.price,
+							highPrice: goldenPrices.highPrice,
+							lowPrice: goldenPrices.lowPrice,
+							volume: goldenPrices.volume,
+						})
+						.from(goldenPrices)
+						.where(
+							and(
+								inArray(goldenPrices.symbol, equitySymbols),
+								gte(goldenPrices.priceDate, cutoffDate),
+							),
+						)
+						.orderBy(asc(goldenPrices.priceDate));
+
+					for (const row of barRows) {
+						const sym = (row.symbol || "").toUpperCase();
+						const close = Number.parseFloat(String(row.price ?? ""));
+						if (!sym || !Number.isFinite(close) || close <= 0) continue;
+						const high = Number.parseFloat(String(row.highPrice ?? row.price ?? ""));
+						const low = Number.parseFloat(String(row.lowPrice ?? row.price ?? ""));
+						const vol = row.volume != null ? Number.parseFloat(String(row.volume)) : undefined;
+						const arr = historicalBarsBySymbol.get(sym) ?? [];
+						arr.push({
+							high: Number.isFinite(high) && high > 0 ? high : close,
+							low: Number.isFinite(low) && low > 0 ? low : close,
+							close,
+							...(vol != null && Number.isFinite(vol) && vol >= 0 ? { volume: vol } : {}),
+						});
+						historicalBarsBySymbol.set(sym, arr);
+					}
+					for (const [sym, arr] of historicalBarsBySymbol.entries()) {
+						if (arr.length > 20) {
+							historicalBarsBySymbol.set(sym, arr.slice(-20));
+						}
+					}
+				}
+			} catch (histErr) {
+				logger.warn(
+					`[PickOfTheDay] Historical bar batch fetch failed (falling back to live bar): ${histErr instanceof Error ? histErr.message : String(histErr)}`,
+				);
+			}
+
 			const nowMs = Date.now();
 			const processOneLivePick = async (pick: typeof dailyPicks.$inferSelect): Promise<void> => {
 				try {
@@ -1614,44 +1685,14 @@ export class PickOfTheDayService {
 							? ((recoPrice - livePrice) / recoPrice) * 100
 							: ((livePrice - recoPrice) / recoPrice) * 100;
 
-						let stoplossAdjusted = false;
-						if (isCreditStrategy) {
-							const targetDrop = recoPrice - targetPrice;
-							const decayAchieved = recoPrice - livePrice;
-							const halfTargetDecay = targetDrop > 0 && decayAchieved >= (targetDrop * 0.5);
-							const threeQuarterTargetDecay = targetDrop > 0 && decayAchieved >= (targetDrop * 0.75);
-
-							if ((returnPct >= 4.0 || halfTargetDecay) && stoplossPrice > recoPrice * 1.005) {
-								stoplossPrice = Math.round(recoPrice * 1.005 * 100) / 100;
-								stoplossAdjusted = true;
-							}
-							const halfProfitSL = recoPrice * (1 - (returnPct * 0.5) / 100);
-							if ((returnPct >= 8.0 || threeQuarterTargetDecay) && stoplossPrice > halfProfitSL) {
-								stoplossPrice = Math.round(halfProfitSL * 100) / 100;
-								stoplossAdjusted = true;
-							}
-							if (stoplossPrice <= targetPrice * 1.01) {
-								stoplossPrice = Math.round(targetPrice * 1.01 * 100) / 100;
-							}
-						} else {
-							const targetUpside = targetPrice - recoPrice;
-							const gainAchieved = livePrice - recoPrice;
-							const halfTargetGain = targetUpside > 0 && gainAchieved >= (targetUpside * 0.5);
-							const threeQuarterTargetGain = targetUpside > 0 && gainAchieved >= (targetUpside * 0.75);
-
-							if ((returnPct >= 4.0 || halfTargetGain) && stoplossPrice < recoPrice * 0.995) {
-								stoplossPrice = Math.round(recoPrice * 0.995 * 100) / 100;
-								stoplossAdjusted = true;
-							}
-							const halfGainSL = recoPrice * (1 + (returnPct * 0.5) / 100);
-							if ((returnPct >= 8.0 || threeQuarterTargetGain) && stoplossPrice < halfGainSL) {
-								stoplossPrice = Math.round(halfGainSL * 100) / 100;
-								stoplossAdjusted = true;
-							}
-							if (stoplossPrice >= targetPrice * 0.99) {
-								stoplossPrice = Math.round(targetPrice * 0.99 * 100) / 100;
-							}
-						}
+						// Persist high-water mark (long) or low-water mark (credit) since entry for Profit Surrender surveillance
+						const prevMetrics = ((pick.keyMetrics as Record<string, any>) || {});
+						const prevPeakRaw = Number(prevMetrics.peakPriceSinceEntry);
+						const prevPeakValid = Number.isFinite(prevPeakRaw) && prevPeakRaw > 0 ? prevPeakRaw : recoPrice;
+						const peakPriceSinceEntry = isCreditStrategy
+							? Math.min(prevPeakValid, livePrice, dayLow ?? livePrice)
+							: Math.max(prevPeakValid, livePrice, dayHigh ?? livePrice);
+						const peakPriceChanged = !Number.isFinite(prevPeakRaw) || Math.abs(peakPriceSinceEntry - prevPeakRaw) >= 0.005;
 
 						let newStatus: PickStatus = isExpired ? "expired" : "live";
 						let hitTarget = false;
@@ -1674,14 +1715,8 @@ export class PickOfTheDayService {
 						} else if (hitStoploss) {
 							newStatus = "stoploss_hit";
 						} else if (isExpired) {
-							const minWinPct = isIntraday ? 1.0 : category === "mutual_funds" ? 3.0 : 5.0;
-							if (returnPct >= minWinPct) {
-								newStatus = "target_hit";
-							} else if (isIntraday && returnPct <= -0.8) {
-								newStatus = "stoploss_hit";
-							} else {
-								newStatus = "expired";
-							}
+							// Institutional integrity: never reclassify profitable expired picks as target_hit
+							newStatus = "expired";
 						}
 
 						let exitPrice = livePrice;
@@ -1706,6 +1741,12 @@ export class PickOfTheDayService {
 						let exitAnalysis = null;
 						if (category === "listed_stocks" || category === "etfs" || category === "global_stocks") {
 							try {
+								const symKey = (pick.symbol || "").toUpperCase();
+								const histBars = symKey ? (historicalBarsBySymbol.get(symKey) ?? []) : [];
+								const barsForExit = [
+									...histBars,
+									{ high: dayHigh ?? livePrice, low: dayLow ?? livePrice, close: livePrice },
+								];
 								exitAnalysis = evaluateExitStrategy({
 									symbol: pick.symbol || pick.instrumentName,
 									entryDate: pick.recoDate,
@@ -1714,46 +1755,54 @@ export class PickOfTheDayService {
 									quantity: 1,
 									target1Price: targetPrice,
 									initialStopLossPrice: stoplossPrice,
-									bars: [
-										{ high: dayHigh ?? livePrice, low: dayLow ?? livePrice, close: livePrice },
-									],
+									bars: barsForExit,
 									holdingDays: daysHeld,
 								});
 							} catch { /* non-fatal */ }
 						}
 
+						// Single unified trailing-stop authority: AlphaDecaySurveillanceEngine (with HWM/LWM)
+						let stoplossAdjusted = false;
 						let alphaDecayResult = null;
 						try {
-							alphaDecayResult = alphaDecaySurveillanceEngine.evaluate(pick, livePrice, { daysHeldOverride: daysHeld });
-							if (
-								alphaDecayResult.recommendedAction === "TIGHTEN_STOPLOSS" &&
-								alphaDecayResult.updatedTrailingStopLoss != null
-							) {
-								const newSl = alphaDecayResult.updatedTrailingStopLoss;
-								if (!isCreditStrategy && newSl > stoplossPrice && newSl < livePrice) {
-									stoplossPrice = newSl;
-									stoplossAdjusted = true;
-								} else if (isCreditStrategy && newSl < stoplossPrice && newSl > livePrice) {
-									stoplossPrice = newSl;
-									stoplossAdjusted = true;
+							alphaDecayResult = alphaDecaySurveillanceEngine.evaluate(pick, livePrice, {
+								highestPriceSeen: peakPriceSinceEntry,
+								daysHeldOverride: daysHeld,
+							});
+							if (newStatus === "live") {
+								if (
+									alphaDecayResult.recommendedAction === "TIGHTEN_STOPLOSS" &&
+									alphaDecayResult.updatedTrailingStopLoss != null
+								) {
+									const newSl = Math.round(alphaDecayResult.updatedTrailingStopLoss * 100) / 100;
+									if (!isCreditStrategy && newSl > stoplossPrice && newSl < livePrice && newSl < targetPrice * 0.99) {
+										stoplossPrice = newSl;
+										stoplossAdjusted = true;
+									} else if (isCreditStrategy && newSl < stoplossPrice && newSl > livePrice && newSl > targetPrice * 1.01) {
+										stoplossPrice = newSl;
+										stoplossAdjusted = true;
+									}
 								}
 							}
 						} catch { /* non-fatal */ }
 
-						// Skip DB write if price, status, stoploss, and daysHeld are unchanged
+						// Skip DB write if price, status, stoploss, peak price, and daysHeld are unchanged
 						const prevPrice = Number.parseFloat(pick.currentPrice ?? "0");
 						const priceUnchanged = Number.isFinite(prevPrice) && Math.abs(prevPrice - exitPrice) < 0.005;
 						if (
 							priceUnchanged &&
 							newStatus === pick.status &&
 							!stoplossAdjusted &&
+							!peakPriceChanged &&
 							daysHeld === (pick.daysHeld ?? -1)
 						) {
 							return;
 						}
 
 						const updatedKeyMetrics = {
-							...((pick.keyMetrics as any) || {}),
+							...prevMetrics,
+							peakPriceSinceEntry: Math.round(peakPriceSinceEntry * 100) / 100,
+							...(newStatus === "expired" ? { expiredProfitable: exitReturnPct > 0 } : {}),
 							...(exitAnalysis ? { exitStrategy: exitAnalysis } : {}),
 							...(alphaDecayResult ? { alphaDecaySurveillance: alphaDecayResult } : {}),
 						};
@@ -1870,6 +1919,17 @@ export class PickOfTheDayService {
 				pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
 					logger.warn(`[PickOfTheDay] Outcome analysis non-fatal error: ${e.message}`),
 				);
+			}
+
+			// Throttled intraday Data Quality Sentinel audit (every 30 minutes)
+			const SENTINEL_INTERVAL_MS = 30 * 60 * 1000;
+			if (Date.now() - this._lastSentinelAuditMs >= SENTINEL_INTERVAL_MS) {
+				this._lastSentinelAuditMs = Date.now();
+				import("./picks-data-quality-sentinel")
+					.then(({ picksDataQualitySentinel }) => picksDataQualitySentinel.auditAndAutoHeal())
+					.catch((e: Error) =>
+						logger.warn(`[PickOfTheDay] Data Quality Sentinel non-fatal error: ${e.message}`),
+					);
 			}
 
 			return { updated, errors, details };

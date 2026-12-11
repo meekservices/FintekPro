@@ -142,12 +142,30 @@ export class AIGovernanceDecisionEngine {
 							mods.add_disclaimers.join(" ");
 					}
 
-					// 2. Append risk notes (§4.2 MODIFY requirement)
+					// 2. Append risk notes (§4.2 MODIFY requirement — handles both add_risk_notes[] and risk_notes string)
 					if (Array.isArray(mods.add_risk_notes) && mods.add_risk_notes.length > 0) {
 						workingOutput.recommendation =
 							(workingOutput.recommendation || "") +
 							"\n\nRisk Notes: " +
 							mods.add_risk_notes.join(" ");
+					} else if (typeof mods.risk_notes === "string" && mods.risk_notes.trim().length > 0) {
+						workingOutput.recommendation =
+							(workingOutput.recommendation || "") +
+							"\n\nRisk Notes: " +
+							mods.risk_notes.trim();
+					}
+
+					// 2b. Apply targeted language moderation replacements (enforce_language)
+					if (Array.isArray(mods.enforce_language) && workingOutput.recommendation) {
+						for (const rule of mods.enforce_language) {
+							if (rule?.search && typeof rule.replace === "string") {
+								const escaped = String(rule.search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+								workingOutput.recommendation = workingOutput.recommendation.replace(
+									new RegExp(escaped, "gi"),
+									rule.replace,
+								);
+							}
+						}
 					}
 
 					// 3. Strip certainty language (§4.2: remove deterministic profit language)
@@ -170,10 +188,27 @@ export class AIGovernanceDecisionEngine {
 				}
 			}
 
+			const isBlocked = _decisionPriority[finalDecision] >= PRIORITY_BLOCK;
+			const isClientFacing =
+				Boolean(input.user_id) &&
+				input.user_id !== "SYSTEM" &&
+				!input.user_id.startsWith("SYSTEM_") &&
+				!input.user_id.startsWith("POTD_");
+			const humanReviewRequired = !isBlocked && (lowConfidenceTriggered || (isClientFacing && (finalDecision as DecisionType) === "MODIFY"));
+
+			// Ensure mandatory SEBI RA/IA disclosure is attached on non-blocked outputs
+			if (!isBlocked && typeof workingOutput.recommendation === "string") {
+				const recLower = workingOutput.recommendation.toLowerCase();
+				if (!recLower.includes("sebi") && !recLower.includes("market risk")) {
+					workingOutput.recommendation +=
+						"\n\nSEBI Disclosure: Investments in securities market are subject to market risks. Read all related documents carefully before investing. Decision-support output only; consult a SEBI-registered advisor before execution.";
+				}
+			}
+
 			const governanceOutput: GovernanceOutput = {
 				decision: finalDecision,
 				final_output:
-					_decisionPriority[finalDecision] >= PRIORITY_BLOCK
+					isBlocked
 						? {
 								message:
 									"Recommendation cannot be provided due to compliance constraints",
@@ -183,8 +218,9 @@ export class AIGovernanceDecisionEngine {
 						: workingOutput,
 				violations: allViolations,
 				risk_flags: finalRiskFlags,
-				compliance_status: _decisionPriority[finalDecision] >= PRIORITY_BLOCK ? "FAIL" : "PASS",
-			};
+				compliance_status: isBlocked ? "FAIL" : "PASS",
+				...(humanReviewRequired ? { human_review_required: true, approval_status: "pending_approval" as const } : {}),
+			} as GovernanceOutput;
 
 			// Ensure every log is written to the immutable tracing DB
 			const auditId = await aiGovernanceAuditLogger.logGovernanceDecision(

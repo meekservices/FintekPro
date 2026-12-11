@@ -8224,6 +8224,41 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       );
       CREATE UNIQUE INDEX IF NOT EXISTS unq_academy_waitlist_track_email ON academy_waitlist_leads (track_slug, email);
       CREATE INDEX IF NOT EXISTS idx_academy_waitlist_track ON academy_waitlist_leads (track_slug);
+
+      -- SEBI IA/RA 5-Year Immutable Audit Trail: SHA-256 hash chain columns + append-only triggers
+      CREATE OR REPLACE FUNCTION prevent_audit_ledger_mutation()
+      RETURNS TRIGGER AS $$
+      BEGIN
+        RAISE EXCEPTION 'SEBI Audit Immutability Violation: % on % is prohibited (append-only ledger)', TG_OP, TG_TABLE_NAME;
+      END;
+      $$ LANGUAGE plpgsql;
+
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'ai_advisory_decision_ledger') THEN
+          ALTER TABLE ai_advisory_decision_ledger ADD COLUMN IF NOT EXISTS prev_hash VARCHAR(64);
+          ALTER TABLE ai_advisory_decision_ledger ADD COLUMN IF NOT EXISTS payload_sha256 VARCHAR(64);
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ai_advisory_ledger_append_only'
+          ) THEN
+            CREATE TRIGGER trg_ai_advisory_ledger_append_only
+              BEFORE UPDATE OR DELETE ON ai_advisory_decision_ledger
+              FOR EACH ROW EXECUTE FUNCTION prevent_audit_ledger_mutation();
+          END IF;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'fasp_advisory_outputs') THEN
+          ALTER TABLE fasp_advisory_outputs ADD COLUMN IF NOT EXISTS prev_hash VARCHAR(64);
+          ALTER TABLE fasp_advisory_outputs ADD COLUMN IF NOT EXISTS payload_sha256 VARCHAR(64);
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger WHERE tgname = 'trg_fasp_advisory_outputs_append_only'
+          ) THEN
+            CREATE TRIGGER trg_fasp_advisory_outputs_append_only
+              BEFORE UPDATE OR DELETE ON fasp_advisory_outputs
+              FOR EACH ROW EXECUTE FUNCTION prevent_audit_ledger_mutation();
+          END IF;
+        END IF;
+      END $$;
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");
