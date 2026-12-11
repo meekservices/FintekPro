@@ -7534,6 +7534,91 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         created_at               TIMESTAMPTZ DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_breadth_date ON market_breadth_history (date);
+      DELETE FROM market_breadth_history a USING market_breadth_history b
+        WHERE a.ctid < b.ctid AND a.date = b.date;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_breadth_date_unique ON market_breadth_history (date);
+
+      -- ── GMIE & MSCI Institutional Macro Intelligence Tables ──
+      CREATE TABLE IF NOT EXISTS global_intelligence_signals (
+        id                       VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        signal_date              DATE NOT NULL,
+        macro_regime             VARCHAR(50) NOT NULL,
+        india_decoupling_score   NUMERIC(6, 3) NOT NULL,
+        institutional_sentiment  VARCHAR(30) NOT NULL,
+        overnight_bias           VARCHAR(30),
+        recommended_asset_tilts  JSONB NOT NULL,
+        explainability           JSONB NOT NULL,
+        created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_gis_date ON global_intelligence_signals (signal_date);
+      CREATE INDEX IF NOT EXISTS idx_gis_regime ON global_intelligence_signals (macro_regime);
+      DELETE FROM global_intelligence_signals a USING global_intelligence_signals b
+        WHERE a.ctid < b.ctid AND a.signal_date = b.signal_date;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_gis_signal_date_unique ON global_intelligence_signals (signal_date);
+
+      CREATE TABLE IF NOT EXISTS msci_index_factors (
+        id                     VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        index_code             VARCHAR(50) NOT NULL UNIQUE,
+        index_name             VARCHAR(150) NOT NULL,
+        category               VARCHAR(50) NOT NULL,
+        weight_in_em_pct       NUMERIC(6, 3),
+        pe_ratio               NUMERIC(8, 2),
+        forward_pe             NUMERIC(8, 2),
+        pb_ratio               NUMERIC(8, 2),
+        dividend_yield         NUMERIC(6, 3),
+        return_1m              NUMERIC(8, 4),
+        return_3m              NUMERIC(8, 4),
+        return_1y              NUMERIC(8, 4),
+        return_ytd             NUMERIC(8, 4),
+        india_premium_pct      NUMERIC(8, 2),
+        factor_leadership_rank NUMERIC(4, 0),
+        updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_msci_category ON msci_index_factors (category);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_msci_code_unique ON msci_index_factors (index_code);
+
+      CREATE TABLE IF NOT EXISTS country_market_profiles (
+        id                         VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        country_code               VARCHAR(10) NOT NULL UNIQUE,
+        country_name               VARCHAR(100) NOT NULL,
+        region                     VARCHAR(50) NOT NULL,
+        benchmark_index            VARCHAR(100) NOT NULL,
+        local_currency             VARCHAR(10) DEFAULT 'USD',
+        last_close                 NUMERIC(18, 4) NOT NULL,
+        change_pct_1d              NUMERIC(8, 4),
+        change_pct_1m              NUMERIC(8, 4),
+        change_pct_ytd             NUMERIC(8, 4),
+        pe_ratio                   NUMERIC(8, 2),
+        sovereign_yield_10y        NUMERIC(6, 3),
+        central_bank_policy_rate   NUMERIC(6, 3),
+        correlation_with_nifty_90d NUMERIC(6, 4),
+        rolling_beta_vs_nifty      NUMERIC(6, 4),
+        macro_status               VARCHAR(50) NOT NULL,
+        capital_flow_sentiment     VARCHAR(50) NOT NULL,
+        updated_at                 TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_cmp_region ON country_market_profiles (region);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_cmp_country_code_unique ON country_market_profiles (country_code);
+
+      CREATE TABLE IF NOT EXISTS indian_adr_tracking (
+        id                      VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        symbol                  VARCHAR(20) NOT NULL UNIQUE,
+        company_name            VARCHAR(150) NOT NULL,
+        exchange                VARCHAR(20) NOT NULL,
+        underlying_nse_symbol   VARCHAR(50) NOT NULL,
+        sector                  VARCHAR(50) NOT NULL,
+        adr_ratio               NUMERIC(6, 2) NOT NULL,
+        adr_price_usd           NUMERIC(12, 4) NOT NULL,
+        change_pct_1d           NUMERIC(8, 4),
+        change_pct_1m           NUMERIC(8, 4),
+        nse_close_price_inr     NUMERIC(14, 2) NOT NULL,
+        implied_inr_price       NUMERIC(14, 2) NOT NULL,
+        premium_discount_pct    NUMERIC(8, 4) NOT NULL,
+        overnight_sector_signal VARCHAR(30) NOT NULL,
+        updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_adr_sector ON indian_adr_tracking (sector);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_adr_symbol_unique ON indian_adr_tracking (symbol);
 
       CREATE TABLE IF NOT EXISTS fii_dii_daily_flows (
         id                 VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
