@@ -6,15 +6,11 @@ import { Button } from "@/components/ui/button";
 import { getPortalQueryParams, useSubdomain } from "@/hooks/useSubdomain";
 import {
 	Home,
-	Bell,
 	LogOut,
 	Menu,
 	X,
 	Settings,
-	Users,
 	HelpCircle,
-	UserCheck,
-	Wallet,
 	ChevronDown,
 	ChevronRight,
 	AlertCircle,
@@ -22,23 +18,17 @@ import {
 	Receipt,
 	UserCircle,
 	Briefcase,
-	TrendingUp,
-	LineChart,
-	DollarSign,
-	UserCog,
-	Palette,
 	ShieldCheck,
 	Headphones,
 	Target,
 	MessageSquare,
-	Megaphone,
 	Building2,
-	Send,
 	Scale,
 	BookOpen,
 	Gavel,
 	Compass,
 	FileText,
+	Activity,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
@@ -76,118 +66,115 @@ const partnerNavSections: NavSection[] = [
 				title: "Practice Dashboard",
 				href: "/partner-portal",
 				icon: Home,
-				description: "Key metrics, filings & revenue overview",
+				description: "Key metrics, referrals & revenue overview",
 			},
 			{
-				title: "Ask Iris (CA & CS Co-pilot)",
+				title: "Market Pulse",
+				href: "/partner-portal?tab=market-pulse",
+				icon: Activity,
+				description: "Live Google Workspace benchmarks & proposal brief",
+				badge: "Live",
+			},
+			{
+				title: "Ask Iris AI",
 				href: "/partner/chat",
 				icon: MessageSquare,
-				description: "Iris by FintekPro tax, ROC & advisory assistant",
+				description: "Tax, ROC, advisory & proposal co-pilot",
 			},
 		],
 	},
 	{
-		id: "ca-services",
-		section: "CA & CS Professional Services",
+		id: "practice-growth",
+		section: "Practice & Growth",
 		items: [
 			{
-				title: "CA & CS Dashboard",
-				href: "/partner/ca-dashboard",
-				icon: Briefcase,
-				description: "Audit cases, ROC/MCA filings & professional earnings",
-			},
-			{
-				title: "Client Matters & Filings",
-				href: "/partner/ca-clients",
-				icon: UserCog,
-				description: "Manage CA & CS assigned client cases",
-			},
-			{
-				title: "CA & CS Management",
-				href: "/partner/ca-management",
-				icon: UserCheck,
-				description: "Onboard CAs & CSs and assign matters",
-			},
-			{
-				title: "Professional Support",
-				href: "/partner/ca-support",
-				icon: Headphones,
-				description: "Technical, tax & secretarial assistance",
-			},
-		],
-	},
-	{
-		id: "marketing-growth",
-		section: "Practice Growth & Marketing",
-		items: [
-			{
-				title: "Marketing Studio",
-				href: "/partner/bulk-communication",
-				icon: Megaphone,
-				description: "Tax season alerts, advance tax & client acquisition campaigns",
-				badge: "Growth",
-			},
-			{
-				title: "Client Leads & Inquiries",
-				href: "/partner/leads",
+				title: "Leads & Marketing",
 				icon: Target,
-				description: "Track & convert audit, tax & corporate advisory leads",
-				badge: "Active",
+				description: "Leads pipeline, corporate prospects & campaigns",
+				children: [
+					{
+						title: "Client Leads & Inquiries",
+						href: "/partner/leads",
+						description: "Track & convert advisory leads",
+					},
+					{
+						title: "Corporate Prospects",
+						href: "/partner/lead-prospecting",
+						description: "MCA director & corporate intelligence",
+					},
+					{
+						title: "Marketing Studio",
+						href: "/partner/bulk-communication",
+						description: "Client alerts & acquisition campaigns",
+					},
+				],
 			},
 			{
-				title: "Corporate Prospects",
-				href: "/partner/lead-prospecting",
-				icon: Building2,
-				description: "MCA director intelligence & corporate tax prospects",
-				badge: "Cold",
+				title: "CA & CS Desk",
+				icon: Briefcase,
+				description: "Audit cases, ROC/MCA filings & team assignments",
+				children: [
+					{
+						title: "CA & CS Dashboard",
+						href: "/partner/ca-dashboard",
+						description: "Filings, audits & professional earnings",
+					},
+					{
+						title: "Client Matters & Filings",
+						href: "/partner/ca-clients",
+						description: "Assigned client cases",
+					},
+					{
+						title: "CA & CS Onboarding",
+						href: "/partner/ca-management",
+						description: "Onboard professionals & assign matters",
+					},
+				],
 			},
 		],
 	},
 	{
-		id: "partner-network",
-		section: "Professional Network",
+		id: "network-earnings",
+		section: "Network & Earnings",
 		items: [
 			{
 				title: "My Team",
 				href: "/partner/my-team?tab=team",
 				icon: GitBranch,
-				description: "Associate CAs, CSs, articled staff & revenue splits",
+				description: "Associates, sub-partners & revenue splits",
 			},
 			{
-				title: "Professional Payouts",
-				href: "/partner/payouts",
-				icon: DollarSign,
-				description: "Fee payouts, disbursements & settlements",
-			},
-		],
-	},
-	{
-		id: "earnings",
-		section: "Earnings & Compliance",
-		items: [
-			{
-				title: "Revenue Sheet",
-				href: "/partner/revenue-sheet",
+				title: "Earnings & Payouts",
 				icon: Receipt,
-				description: "Case-wise monthly earnings",
-			},
-			{
-				title: "Payout Statement",
-				href: "/partner-portal?tab=statement",
-				icon: Wallet,
-				description: "Auditable payout records",
-			},
-			{
-				title: "Earnings Model",
-				href: "/partner-portal?tab=earnings",
-				icon: TrendingUp,
-				description: "How your earnings are calculated",
+				description: "Revenue sheet, claims, statements & payout rules",
+				children: [
+					{
+						title: "Revenue Sheet",
+						href: "/partner/revenue-sheet",
+						description: "Case-wise monthly earnings",
+					},
+					{
+						title: "Payout Claims",
+						href: "/partner/payouts",
+						description: "Disbursements & settlements",
+					},
+					{
+						title: "Payout Statement",
+						href: "/partner-portal?tab=statement",
+						description: "Auditable payout records",
+					},
+					{
+						title: "How Earnings Work",
+						href: "/partner-portal?tab=earnings",
+						description: "Commission & fee structure",
+					},
+				],
 			},
 			{
 				title: "Compliance",
 				href: "/partner-portal?tab=compliance",
 				icon: ShieldCheck,
-				description: "Regulatory disclosures & obligations",
+				description: "SEBI disclosures & regulatory obligations",
 			},
 		],
 	},
@@ -196,28 +183,32 @@ const partnerNavSections: NavSection[] = [
 		section: "Account",
 		items: [
 			{
-				title: "My Profile",
-				href: "/partner/my-profile",
+				title: "Profile & Settings",
 				icon: UserCircle,
-				description: "Credentials, KYC & bank details",
+				description: "KYC, bank details, security & theme",
+				children: [
+					{
+						title: "My Profile & KYC",
+						href: "/partner/my-profile",
+						description: "Credentials, KYC & bank details",
+					},
+					{
+						title: "Security & PIN",
+						href: "/settings",
+						description: "Password, PIN & integrations",
+					},
+					{
+						title: "Theme & Display",
+						href: "/theme-settings",
+						description: "Visual preferences",
+					},
+				],
 			},
 			{
-				title: "Support",
+				title: "Help & Support",
 				href: "/partner-portal?tab=support",
 				icon: HelpCircle,
-				description: "Your support requests",
-			},
-			{
-				title: "Settings",
-				href: "/settings",
-				icon: Settings,
-				description: "Password, PIN & security",
-			},
-			{
-				title: "Theme & Display",
-				href: "/theme-settings",
-				icon: Palette,
-				description: "Preferences & visual customization",
+				description: "Support tickets & technical assistance",
 			},
 		],
 	},
@@ -378,9 +369,10 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 
 	const isCaOrCs = isCaRole || isCsRole || roles.includes("partner") || isAdminRole;
 
-	const caOnlySections = ["CA & CS Professional Services", "CA Services"];
-	let visibleNavSections = partnerNavSections.filter(
-		(s) => !caOnlySections.includes(s.section) || isCaOrCs,
+	let visibleNavSections = partnerNavSections.map((s) =>
+		s.id === "practice-growth" && !isCaOrCs
+			? { ...s, items: s.items.filter((i) => i.title !== "CA & CS Desk") }
+			: s,
 	);
 
 	if (isCaPortal || (isAdvocateRole && !isAdminRole && !roles.includes("partner"))) {
@@ -526,11 +518,13 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 						<div className="flex items-center gap-3">
 							<PortalLogo size="md" showTagline />
 							<div className="hidden sm:block">
-								<h1 className="text-sm font-bold text-foreground">
-									FintekPro CA & CS
+								<h1 className="text-sm font-bold text-white">
+									{isCaPortal ? "FintekPro CA & CS" : "FintekPro Partner"}
 								</h1>
 								<p className="text-[10px] text-indigo-300">
-									Chartered Accountant & Company Secretary Portal
+									{isCaPortal
+										? "Chartered Accountant & Company Secretary Portal"
+										: "Advisory, Proposals & Partner Practice Portal"}
 								</p>
 							</div>
 						</div>
@@ -558,36 +552,31 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 										LIVE PRODUCTION
 									</Badge>
 								)}
-								<Badge
-									variant="secondary"
-									className="hidden lg:inline-flex bg-indigo-900/60 text-indigo-200 border border-indigo-700/50 text-[10px]"
-								>
-									{deskStatus.tier === "TIER_3_FULL_POWERHOUSE"
-										? "Tier 3: Powerhouse"
-										: deskStatus.tier === "TIER_2_EXECUTION_READY"
-										? "Tier 2: Execution Ready"
-										: "Tier 1: Lead Gen"}
-								</Badge>
+								{isAdminRole && (
+									<Badge
+										variant="secondary"
+										className="hidden lg:inline-flex bg-indigo-900/60 text-indigo-200 border border-indigo-700/50 text-[10px]"
+									>
+										{deskStatus.tier === "TIER_3_FULL_POWERHOUSE"
+											? "Tier 3: Powerhouse"
+											: deskStatus.tier === "TIER_2_EXECUTION_READY"
+											? "Tier 2: Execution Ready"
+											: "Tier 1: Lead Gen"}
+									</Badge>
+								)}
 							</div>
 						)}
-						<Link href="/theme-settings">
+						<Link href="/settings">
 							<Button
 								variant="ghost"
 								size="icon"
-								className="text-indigo-300 hover:text-foreground"
+								className="text-indigo-300 hover:text-white"
 								data-testid="btn-theme-settings"
-								title="Theme & Accessibility"
+								title="Settings & Preferences"
 							>
 								<Settings className="h-5 w-5" />
 							</Button>
 						</Link>
-						<Button
-							variant="ghost"
-							size="icon"
-							className="text-indigo-300 hover:text-foreground relative"
-						>
-							<Bell className="h-5 w-5" />
-						</Button>
 
 						<div className="flex items-center gap-3 border-l border-indigo-800 pl-4">
 							<div className="text-right">
@@ -606,23 +595,25 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 										: "Partner"}
 								</p>
 							</div>
-							<Button
-								variant="ghost"
-								size="icon"
-								asChild
-								className="text-indigo-300 hover:text-emerald-400"
-								data-testid="button-partner-advisor-portal"
-								title="Advisor / Wealth Portal"
-							>
-								<a
-									href="https://partner.fintekpro.com"
-									title="Advisor / Wealth Portal"
-									aria-label="Advisor / Wealth Portal"
+							{isCaPortal && (
+								<Button
+									variant="ghost"
+									size="icon"
+									asChild
+									className="text-indigo-300 hover:text-emerald-400"
+									data-testid="button-partner-advisor-portal"
+									title="Partner Portal"
 								>
-									<Briefcase className="h-5 w-5" />
-									<span className="sr-only">Advisor / Wealth Portal</span>
-								</a>
-							</Button>
+									<a
+										href="https://partner.fintekpro.com"
+										title="Partner Portal"
+										aria-label="Partner Portal"
+									>
+										<Briefcase className="h-5 w-5" />
+										<span className="sr-only">Partner Portal</span>
+									</a>
+								</Button>
+							)}
 							<Button
 								variant="ghost"
 								size="icon"
