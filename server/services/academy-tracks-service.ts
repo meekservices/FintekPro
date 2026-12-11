@@ -26,7 +26,104 @@ import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank
 import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
+import irdaiYoutubeIds from "./irdai-youtube-ids.json";
 import { getCourseQuestionPool } from "./nism-mock-engine-service";
+
+export interface AcademyVideoLesson {
+	id: string;
+	courseId: string;
+	badge: string;
+	title: string;
+	durationLabel: string;
+	youtubeId: string;
+	shortYoutubeId?: string;
+}
+
+const IRDAI_VIDEO_CATALOG: Array<Omit<AcademyVideoLesson, "youtubeId" | "shortYoutubeId">> = [
+	{
+		id: "irdai-01-posp",
+		courseId: "irdai-posp",
+		badge: "POSP 15-HR",
+		title: "IRDAI POSP 15-Hr Exam 2024: 30-Day Free-Look, §41 & §45 Rules",
+		durationLabel: "1:50",
+	},
+	{
+		id: "irdai-02-ic38-life",
+		courseId: "irdai-ic38-life",
+		badge: "IC-38 LIFE",
+		title: "IC-38 Life Insurance 2024: Year-1 SSV, ULIP 5-Yr & §10(10D)",
+		durationLabel: "1:59",
+	},
+	{
+		id: "irdai-03-ic38-health",
+		courseId: "irdai-ic38-health",
+		badge: "IC-38 HEALTH",
+		title: "IC-38 Health Insurance 2024: 36m PED, 60m Moratorium & 1h/3h TAT",
+		durationLabel: "1:48",
+	},
+	{
+		id: "irdai-04-ic38-general",
+		courseId: "irdai-ic38-general",
+		badge: "IC-38 GENERAL",
+		title: "IC-38 General Insurance: Motor IDV, NCB, Average Clause & §64VB",
+		durationLabel: "1:51",
+	},
+	{
+		id: "irdai-05-bqp-part1",
+		courseId: "irdai-bqp",
+		badge: "BROKER BQP 1",
+		title: "IRDAI Broker BQP Part 1: ₹75L/₹4Cr/₹5Cr Capital, PI & IBA Trust",
+		durationLabel: "1:39",
+	},
+	{
+		id: "irdai-06-bqp-part2",
+		courseId: "irdai-bqp",
+		badge: "BROKER BQP 2",
+		title: "IRDAI Broker BQP Part 2: Reinsurance Treaties, D&O & Bima Sugam",
+		durationLabel: "1:51",
+	},
+];
+
+/**
+ * Resolves live YouTube video lessons for a given track slug (zero GCP video hosting).
+ *
+ * Purpose: Stream published youtube-nocookie.com lessons inside academy.fintekpro.com track pages.
+ * Inputs: trackSlug string.
+ * Outputs: Array of AcademyVideoLesson items with live YouTube IDs + optional playlist URL.
+ * Edge cases: Returns empty array cleanly before videos are published.
+ */
+function resolveTrackVideos(trackSlug: string): {
+	videoLessons: AcademyVideoLesson[];
+	youtubePlaylistUrl?: string;
+} {
+	if (trackSlug !== "irdai") {
+		return { videoLessons: [] };
+	}
+	const store = irdaiYoutubeIds as {
+		_playlistId?: string;
+		videos?: Record<string, string>;
+		shorts?: Record<string, string>;
+	};
+	const videosMap = store.videos ?? {};
+	const shortsMap = store.shorts ?? {};
+	const lessons: AcademyVideoLesson[] = [];
+	for (const item of IRDAI_VIDEO_CATALOG) {
+		const ytId = videosMap[item.id];
+		if (ytId && ytId.trim().length > 0) {
+			lessons.push({
+				...item,
+				youtubeId: ytId.trim(),
+				shortYoutubeId: shortsMap[item.id]?.trim() || undefined,
+			});
+		}
+	}
+	return {
+		videoLessons: lessons,
+		youtubePlaylistUrl: store._playlistId
+			? `https://www.youtube.com/playlist?list=${store._playlistId}`
+			: undefined,
+	};
+}
 
 export interface AcademySyllabusModule {
 	code: string;
@@ -3476,6 +3573,8 @@ class AcademyTracksService {
 			};
 		});
 
+		const { videoLessons, youtubePlaylistUrl } = resolveTrackVideos(norm);
+
 		return {
 			...track,
 			waitlistCount,
@@ -3490,6 +3589,9 @@ class AcademyTracksService {
 			},
 			subCourses: enrichedSubCourses,
 			starterCourses,
+			videoLessons,
+			youtubeChannelUrl: "https://www.youtube.com/@fintekpro?sub_confirmation=1",
+			youtubePlaylistUrl,
 			globalTrademarkNotice: GLOBAL_ACADEMY_TRADEMARK_NOTICE,
 		};
 	}

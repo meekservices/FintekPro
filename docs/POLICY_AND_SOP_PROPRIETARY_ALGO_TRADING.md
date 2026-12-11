@@ -90,8 +90,10 @@ To avoid punitive exchange charges under NSE/BSE circulars:
 ### 3.4 Strict Price Band & Fat-Finger Prevention
 - **Price Band Guard**: No order may be dispatched at a price deviating more than **1.0%** from the Last Traded Price (LTP).
 - **Hard Single-Order Rupee Cap**: Maximum single-order value is hard-capped at **₹15,00,000** for equity cash, **₹25,00,000** for index derivative and currency derivative (`NCD_FO`/`BCD_FO`) contracts, and **₹50,00,000** for Interest Rate Derivatives (`FUTIRT`/`OPTIRT`), unless overridden with dual-partner cryptographic authorization.
-- **Currency & IRD Segment Controls**:
-  - **Currency Derivatives (`FINTEK-POL-SOP-CDS-2026-01`)**: Proprietary FX strategies operate within `09:00–17:00 IST` under SEBI client/member OI limits (USD 10M / 6% OI for `USDINR`; USD 5M for cross-INR pairs) and RBI ETCD/FEMA compliance attestations.
+- **Cross-Segment Policy Alignment (NSE/BSE/MCX/NCDEX)**:
+  - **Equity Cash (`FINTEK-POL-SOP-EQ-2026-01`)**: `NSE_EQ`/`BSE_EQ` T+1 settlement, ASM/GSM/ESM surveillance, and MPP guardrails.
+  - **Commodity Derivatives (`FINTEK-POL-SOP-COMM-DERIV-2026-01`)**: MCX `MCX_FO` mandatory T−5 tender-period square-off & physical delivery avoidance; NCDEX `ncx_fo` remains strictly read-only analytics.
+  - **Currency Derivatives (`FINTEK-POL-SOP-CDS-2026-01`)**: Proprietary FX strategies operate within `09:00–17:00 IST` under SEBI client/member OI limits (USD 10M / 6% OI for `USDINR`; USD 5M for cross-INR pairs), RBI Oct/Nov 2026 **USD 5M combined unhedged/documentary-proof threshold**, and the **ban on rebooking cancelled INR FX contracts**. Retail spot/offshore FX (`FINTEK-POL-SOP-FX-SPOT-2026-01`) is strictly prohibited.
   - **Interest Rate Derivatives (`FINTEK-POL-SOP-IRD-2026-01`)**: Proprietary G-Sec (`654GS2032`), 91-Day T-Bill (`91DTB`), and MIBOR/OIS strategies operate within `09:00–17:00 IST` under SEBI ₹200 Crore / 3% OI limits and DV01/duration risk caps (exempt from FX exposure declarations).
 - **Basket Margin Optimization & Freeze-Limit Slicing**: Multi-leg proprietary option spreads must dispatch long/hedge legs prior to short legs (`sequenceOptionBasketLegs`) and auto-slice orders exceeding exchange freeze quantities (`sliceOrderByFreezeLimit`).
 

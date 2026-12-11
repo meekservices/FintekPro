@@ -1020,11 +1020,22 @@ export function registerMarketDataPart1Routes(app: Express): void {
 				}
 				const sheetsSnap = sheetsSettled.status === "fulfilled" ? sheetsSettled.value : null;
 
+				type SheetIndexKey =
+					| "nifty50"
+					| "bankNifty"
+					| "sensex"
+					| "sp500"
+					| "nasdaq"
+					| "dow"
+					| "nikkei225"
+					| "hangSeng"
+					| "ftse100"
+					| "dax40";
 				const globalIndices: Array<{
 					symbol: string;
 					name: string;
 					upstoxKey?: string;
-					sheetKey?: keyof NonNullable<typeof sheetsSnap>["indices"];
+					sheetKey?: SheetIndexKey;
 				}> = [
 					{ symbol: "^NSEI", name: "Nifty 50", upstoxKey: "NIFTY50", sheetKey: "nifty50" },
 					{ symbol: "^NSEBANK", name: "Nifty Bank", upstoxKey: "BANKNIFTY", sheetKey: "bankNifty" },

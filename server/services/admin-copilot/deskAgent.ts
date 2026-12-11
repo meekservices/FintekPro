@@ -19,16 +19,10 @@ import {
 	aiComplianceAlerts,
 } from "@shared/schema/admin-copilot";
 import { eq } from "drizzle-orm";
-import { ZohoDeskService } from "../../zoho/services/desk";
 import { callGemini } from "../../gemini-service";
 import { auditLog } from "../../logger";
 import { createTaskFromSource } from "./taskAgent";
-
-// ── Factory ────────────────────────────────────────────────────────────────
-function buildDeskService(connectionId: string): ZohoDeskService {
-	const dataCenter = process.env.ZOHO_DATA_CENTER || "in";
-	return new ZohoDeskService(connectionId, dataCenter);
-}
+import { emailService } from "../../email-service";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Sync Desk Tickets + AI Classify
@@ -38,17 +32,38 @@ function buildDeskService(connectionId: string): ZohoDeskService {
  * results in ai_desk_ticket_actions.
  */
 export async function syncDeskTickets(
-	connectionId: string,
+	_connectionId: string,
 	adminUserId: string,
 ): Promise<{ synced: number; highRisk: number; slaBreachRisk: number }> {
 	const start = Date.now();
-	const desk = buildDeskService(connectionId);
+	// Zoho Desk decommissioned — classify open native support tickets stored in aiDeskTicketActions
+	const openTickets = await db
+		.select()
+		.from(aiDeskTicketActions)
+		.where(eq(aiDeskTicketActions.ticketStatus, "Open"))
+		.limit(100);
 
-	const result = await desk.getTickets({
-		status: "Open",
-		limit: 100,
-		include: "contacts,assignee,departments",
-	});
+	const result = {
+		data: openTickets.map((t) => ({
+			id: t.zohoTicketId || t.id,
+			ticketNumber: t.zohoTicketId || t.id.slice(0, 8),
+			department: t.zohoDepartment ? { name: t.zohoDepartment } : undefined,
+			connectionId: t.connectionId || "native_desk",
+			subject: t.subject || "Support Ticket",
+			description: "",
+			status: t.ticketStatus || "Open",
+			priority: t.priority || "Medium",
+			isOverDue: Boolean(t.slaBreach),
+			isEscalated: Boolean(t.isHighRisk),
+			createdTime: t.createdInZoho ?? undefined,
+			dueDate: t.dueDate ? t.dueDate.toISOString() : undefined,
+			contact: {
+				email: t.contactEmail || "",
+				firstName: t.contactName || "",
+				lastName: "",
+			},
+		})),
+	};
 
 	let highRisk = 0;
 	let slaBreachRisk = 0;
@@ -85,7 +100,7 @@ export async function syncDeskTickets(
 		const baseData = {
 			zohoTicketId: ticket.id,
 			zohoDepartment: ticket.department?.name,
-			connectionId,
+			connectionId: ticket.connectionId,
 			subject: ticket.subject,
 			contactName: ticket.contact
 				? [ticket.contact.firstName, ticket.contact.lastName]
@@ -125,7 +140,7 @@ export async function syncDeskTickets(
 			await flagTicketAsHighRisk(
 				ticket,
 				classification,
-				connectionId,
+				ticket.connectionId,
 				adminUserId,
 			);
 		}
@@ -301,26 +316,29 @@ Rules: Professional tone, acknowledge issue, state next steps (24h contact), no 
 // 4. Flag SLA Breach Risk
 // ─────────────────────────────────────────────────────────────────────────────
 export async function flagSlaBreachRisk(
-	connectionId: string,
+	_connectionId: string,
 	adminUserId: string,
 ): Promise<number> {
 	const start = Date.now();
-	const desk = buildDeskService(connectionId);
-	const overdue = await desk.getOverdueTickets();
+	const overdue = await db
+		.select()
+		.from(aiDeskTicketActions)
+		.where(eq(aiDeskTicketActions.slaBreach, true))
+		.limit(100);
 	let flagged = 0;
 
 	for (const ticket of overdue) {
 		await db.insert(aiComplianceAlerts).values({
 			alertType: "sla_breach",
 			severity:
-				ticket.priority === "Urgent" || ticket.isEscalated
+				ticket.priority === "Urgent" || ticket.isHighRisk
 					? "critical"
 					: "high",
-			title: `SLA breach: Ticket #${ticket.ticketNumber} — ${ticket.subject?.substring(0, 60)}`,
-			detail: `Status: ${ticket.status} | Priority: ${ticket.priority} | Contact: ${ticket.contact?.email || "Unknown"}`,
+			title: `SLA breach: Ticket #${ticket.zohoTicketId || ticket.id.slice(0, 8)} — ${ticket.subject?.substring(0, 60)}`,
+			detail: `Status: ${ticket.ticketStatus} | Priority: ${ticket.priority} | Contact: ${ticket.contactEmail || "Unknown"}`,
 			agentType: "desk",
 			entityId: ticket.id,
-			entityType: "zoho_desk_ticket",
+			entityType: "native_support_ticket",
 			status: "open",
 			confidenceScore: 0.95,
 			modelVersion: "system-v1",
@@ -362,10 +380,6 @@ export async function escalateTicket(
 		.where(eq(aiDeskTicketActions.id, deskTicketActionId))
 		.limit(1);
 	if (!record) throw new Error("Desk ticket action not found");
-	if (!record.zohoTicketId) throw new Error("Ticket has no Zoho Ticket ID");
-
-	const desk = buildDeskService(connectionId);
-	await desk.escalateTicket(record.zohoTicketId, reason);
 
 	await db
 		.update(aiDeskTicketActions)
@@ -387,12 +401,12 @@ export async function escalateTicket(
 		agentAction: "escalate_ticket",
 		entityId: deskTicketActionId,
 		entityType: "ai_desk_ticket_actions",
-		outputSummary: `Ticket escalated: ${reason.substring(0, 100)}`,
+		outputSummary: `Native ticket escalated: ${reason.substring(0, 100)}`,
 		latencyMs: Date.now() - start,
 		status: "success",
 		approvalStatus: "approved",
-		externalApiCalled: true,
-		externalService: "zoho_desk",
+		externalApiCalled: false,
+		externalService: "fintekpro_native_support",
 		externalCallStatus: "success",
 		externalCallMs: Date.now() - start,
 	});
@@ -417,16 +431,18 @@ export async function sendDraftResponse(
 		.where(eq(aiDeskTicketActions.id, deskTicketActionId))
 		.limit(1);
 	if (!record) throw new Error("Desk ticket action not found");
-	if (!record.zohoTicketId) throw new Error("No Zoho Ticket ID on record");
 	if (!record.draftResponse) throw new Error("No draft response to send");
 	if (record.approvalStatus !== "approved")
 		throw new Error("Draft response not approved");
 
-	const desk = buildDeskService(connectionId);
-	await desk.replyToTicket(record.zohoTicketId, {
-		content: record.draftResponse,
-		isPublic: true,
-	});
+	if (record.contactEmail) {
+		await emailService.sendEmail({
+			to: record.contactEmail,
+			subject: `Re: ${record.subject || "Your FintekPro Support Request"}`,
+			html: record.draftResponse.replace(/\n/g, "<br/>"),
+			text: record.draftResponse,
+		});
+	}
 
 	await db
 		.update(aiDeskTicketActions)
@@ -440,12 +456,12 @@ export async function sendDraftResponse(
 		agentAction: "send_response",
 		entityId: deskTicketActionId,
 		entityType: "ai_desk_ticket_actions",
-		outputSummary: "Draft response sent to Zoho Desk (public reply)",
+		outputSummary: "Approved draft response sent via Google Workspace Email",
 		latencyMs: Date.now() - start,
 		status: "success",
 		approvalStatus: "approved",
 		externalApiCalled: true,
-		externalService: "zoho_desk",
+		externalService: "google_workspace_gmail",
 		externalCallStatus: "success",
 		externalCallMs: Date.now() - start,
 	});

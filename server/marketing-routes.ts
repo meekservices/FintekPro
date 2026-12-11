@@ -14,7 +14,6 @@ import {
 } from "../shared/schema";
 import { prospectLeads } from "@shared/schema/crm";
 import { eq, and, desc, sql, ilike, gte, lte, count } from "drizzle-orm";
-import { getZohoCampaignsService } from "./zoho-campaigns-service";
 import { twilioWhatsAppService } from "./services/twilio-whatsapp-service";
 import { smsMarketingService } from "./services/sms-marketing-service";
 import { whatsAppMarketingService } from "./services/whatsapp-marketing-service";
@@ -191,41 +190,31 @@ export function registerMarketingRoutes(app: Express) {
 					);
 				}
 
-				const zoho = getZohoCampaignsService();
+				// Dispatch email campaign via Google Workspace Gmail / EmailService
+				const recipients = await db
+					.select()
+					.from(campaignRecipients)
+					.where(eq(campaignRecipients.campaignId, req.params.id));
 
-				const configuredFromEmail =
-					process.env.EMAIL_FROM ||
-					process.env.EMAIL_USER ||
-					"support@fintekpro.com";
-				const fromEmail =
-					campaign.emailReplyTo && campaign.emailReplyTo.includes("@")
-						? campaign.emailReplyTo
-						: configuredFromEmail;
-
-				// Create campaign in Zoho
-				const zohoCampaignKey = await zoho.createCampaign({
-					name: campaign.name,
-					subject: campaign.emailSubject ?? "",
-					fromEmail,
-					fromName: campaign.emailFromName ?? "FintekPro",
-					replyTo: campaign.emailReplyTo ?? fromEmail,
-					htmlContent: campaign.emailHtmlContent ?? "",
-					textContent: campaign.emailTextContent ?? undefined,
-				});
-
-				if (!zohoCampaignKey) {
-					return apiResponse.serverError(
-						res,
-						"Failed to create campaign in Zoho",
-					);
+				let sentCount = 0;
+				if (req.body.sendNow) {
+					for (const r of recipients) {
+						if (!r.email) continue;
+						const ok = await emailService.sendEmail({
+							to: r.email,
+							subject: campaign.emailSubject ?? campaign.name,
+							html: campaign.emailHtmlContent ?? "",
+							text: campaign.emailTextContent ?? undefined,
+						});
+						if (ok) sentCount++;
+					}
 				}
 
-				// Update campaign with Zoho ID
 				await db
 					.update(marketingCampaigns)
 					.set({
-						zohoCampaignId: zohoCampaignKey,
-						status: req.body.sendNow ? "sending" : "scheduled",
+						status: req.body.sendNow ? "sent" : "scheduled",
+						sentCount: req.body.sendNow ? sentCount : undefined,
 						scheduledAt: req.body.scheduledAt
 							? new Date(req.body.scheduledAt)
 							: null,
@@ -233,19 +222,11 @@ export function registerMarketingRoutes(app: Express) {
 					})
 					.where(eq(marketingCampaigns.id, req.params.id));
 
-				// Send or schedule
-				if (req.body.sendNow) {
-					await zoho.sendCampaign(zohoCampaignKey);
-				} else if (req.body.scheduledAt) {
-					await zoho.scheduleCampaign(
-						zohoCampaignKey,
-						new Date(req.body.scheduledAt),
-					);
-				}
-
 				res.json({
-					message: req.body.sendNow ? "Campaign sent" : "Campaign scheduled",
-					zohoCampaignKey,
+					message: req.body.sendNow
+						? `Campaign sent via Google Workspace Email (${sentCount}/${recipients.length})`
+						: "Campaign scheduled",
+					sentCount,
 				});
 			} catch (error) {
 				console.error("Error sending email campaign:", error);
@@ -356,38 +337,15 @@ export function registerMarketingRoutes(app: Express) {
 				// eslint-disable-next-line @typescript-eslint/no-explicit-any
 				let stats: any | null = null;
 
-				if (campaign.campaignType === "email" && campaign.zohoCampaignId) {
-					const zoho = getZohoCampaignsService();
-					stats = await zoho.getCampaignStats(campaign.zohoCampaignId);
-
-					if (stats) {
-						await db
-							.update(marketingCampaigns)
-							.set({
-								sentCount:
-									stats.sentCount != null ? Number(stats.sentCount) : null,
-								deliveredCount:
-									stats.deliveredCount != null
-										? Number(stats.deliveredCount)
-										: null,
-								openedCount:
-									stats.openedCount != null ? Number(stats.openedCount) : null,
-								clickedCount:
-									stats.clickedCount != null
-										? Number(stats.clickedCount)
-										: null,
-								bouncedCount:
-									stats.bouncedCount != null
-										? Number(stats.bouncedCount)
-										: null,
-								unsubscribedCount:
-									stats.unsubscribedCount != null
-										? Number(stats.unsubscribedCount)
-										: null,
-								updatedAt: new Date(),
-							})
-							.where(eq(marketingCampaigns.id, req.params.id));
-					}
+				if (campaign.campaignType === "email") {
+					stats = {
+						sentCount: campaign.sentCount ?? 0,
+						deliveredCount: campaign.deliveredCount ?? 0,
+						openedCount: campaign.openedCount ?? 0,
+						clickedCount: campaign.clickedCount ?? 0,
+						bouncedCount: campaign.bouncedCount ?? 0,
+						unsubscribedCount: campaign.unsubscribedCount ?? 0,
+					};
 				} else if (campaign.campaignType === "whatsapp") {
 					// WhatsApp analytics tracked locally via Twilio webhooks
 					stats = {
@@ -3223,12 +3181,9 @@ export function registerMarketingRoutes(app: Express) {
 				let twilioSent = 0;
 				let failedCount = 0;
 
-				// For email channel, try to use Zoho Campaigns
+				// For email channel, dispatch via Google Workspace EmailService
 				if (channel === "email" && emailClients.length > 0) {
 					try {
-						const zoho = getZohoCampaignsService();
-
-						// Get agent info for personalization
 						const [agent] = await db
 							.select()
 							.from(users)
@@ -3239,9 +3194,7 @@ export function registerMarketingRoutes(app: Express) {
 							[agent?.firstName, agent?.lastName].filter(Boolean).join(" ") ||
 							(req.user as any)?.username ||
 							"Your Financial Advisor";
-						const agentEmail = agent?.email || "noreply@fintekpro.com";
 
-						// Create festival greeting HTML
 						const festivalData = getFestivalData(festivalId);
 						const htmlContent = generateFestivalEmailHtml({
 							festivalName: festivalData.name,
@@ -3252,29 +3205,23 @@ export function registerMarketingRoutes(app: Express) {
 							primaryColor: festivalData.primaryColor,
 						});
 
-						// Sync clients to a temporary list and create campaign
-						const result = await zoho.sendFestivalGreeting({
-							festivalName: festivalData.name,
-							subject: `${festivalData.emoji} Happy ${festivalData.name} from ${agentName}!`,
-							htmlContent,
-							recipients: emailClients.map((c) => ({
-								email: c.email!,
-								name: c.name || c.email!,
-							})),
-						});
-
-						zohoCampaignKey = result.campaignKey;
-						sentCount = emailClients.length;
-
-						console.log(
-							`✅ Zoho Campaigns: Sent ${festivalId} greetings via campaign ${zohoCampaignKey}`,
-						);
-					} catch (zohoError) {
+						const subject = `${festivalData.emoji} Happy ${festivalData.name} from ${agentName}!`;
+						for (const c of emailClients) {
+							if (!c.email) continue;
+							const ok = await emailService.sendEmail({
+								to: c.email,
+								subject,
+								html: htmlContent,
+							});
+							if (ok) sentCount++;
+							else failedCount++;
+						}
+					} catch (emailErr) {
 						console.warn(
-							"⚠️ Zoho Campaigns unavailable, falling back to simulation:",
-							zohoError,
+							"⚠️ Workspace email dispatch failed for festival greetings:",
+							emailErr,
 						);
-						sentCount = emailClients.length;
+						failedCount = emailClients.length;
 					}
 				} else if (channel === "whatsapp") {
 					// WhatsApp — IRIS primary → Twilio fallback via dispatcher

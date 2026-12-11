@@ -20,7 +20,6 @@ import {
 } from "../services/agent-prospect-wizard-service";
 import { schemeGovernanceService } from "../services/scheme-governance-service";
 import { z } from "zod";
-import { ZohoCRMService } from "../zoho/services/crm";
 import { ZohoConnectionResolver } from "../zoho/connection-resolver";
 import { unifiedPortfolioImportService } from "../services/unified-portfolio-import-service";
 import { assertLotsNotDropped } from "../services/holding-transformer";
@@ -354,38 +353,8 @@ router.post("/prospects", async (req: Request, res: Response) => {
 			});
 		}
 
-		// Zoho CRM sync - auto-push new prospect to Zoho as Lead
-		let zohoLeadId: string | null = null;
-		try {
-			const connection = await ZohoConnectionResolver.resolveForAgent(agentId);
-			if (connection) {
-				const crmService = new ZohoCRMService(
-					connection.connectionId,
-					connection.zohoDataCenter,
-				);
-				const masterZohoAccountId =
-					await ZohoConnectionResolver.getMasterAgentZohoAccountId(
-						connection.connectionId,
-					);
-
-				zohoLeadId = await crmService.syncProspectToLead({
-					name: data.name,
-					email: data.email,
-					phone: data.mobile,
-					agentId,
-					prospectId: result as string,
-					notes: data.notes,
-					masterAgentZohoAccountId: masterZohoAccountId || undefined,
-				});
-				// eslint-disable-next-line no-console
-				console.log(
-					`[Zoho CRM] Synced prospect ${result} to Zoho Lead ${zohoLeadId}`,
-				);
-			}
-		} catch (zohoError) {
-			// eslint-disable-next-line no-console
-			console.warn("[Zoho CRM] Sync failed (non-blocking):", zohoError);
-		}
+		// Zoho CRM decommissioned — prospects are stored natively in FintekPro DB
+		const zohoLeadId: string | null = null;
 
 		res.json({ success: true, prospectId: result, zohoLeadId });
 	} catch (error: any) {

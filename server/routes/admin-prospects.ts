@@ -27,7 +27,6 @@ import {
 	isNull,
 	isNotNull,
 } from "drizzle-orm";
-import { ZohoCRMService } from "../zoho/services/crm";
 import { getZohoConnectionId } from "../zoho/connection-resolver";
 import { apiResponse } from "../utils/responses";
 import { requireAdmin } from "../middleware/roleMiddleware";
@@ -853,90 +852,10 @@ router.post(
 		try {
 			const { module = "Leads", assignToAgent, maxRecords = 100 } = req.body;
 
-			const connectionId = await getZohoConnectionId();
-
-			if (!connectionId) {
-				return apiResponse.badRequest(
-					res,
-					"Zoho CRM is not configured. Please set up Zoho integration first.",
-				);
-			}
-
-			const crmService = new ZohoCRMService(connectionId);
-
-			let records: any[] = [];
-
-			if (module === "Leads") {
-				records = await crmService.getLeads(maxRecords);
-			} else if (module === "Contacts") {
-				records = await crmService.getContacts(maxRecords);
-			}
-
-			if (!records || records.length === 0) {
-				return res.json({
-					success: true,
-					imported: 0,
-					message: "No records found in Zoho CRM",
-				});
-			}
-
-			const importBatchId = `zoho_${Date.now()}`;
-			let imported = 0;
-			let skipped = 0;
-
-			for (const record of records) {
-				const email = record.Email;
-				const zohoId = record.id as string | undefined;
-
-				// ── Dedup: check CIN, email, and Zoho record ID ──────────────────
-				const zohoIdNote = zohoId ? `Zoho ID: ${zohoId}` : null;
-				const dupConditions: any[] = [];
-				if (email) dupConditions.push(ilike(prospectLeads.primaryEmail, email));
-				// Check if already imported via notes field containing same Zoho ID
-				if (zohoIdNote) dupConditions.push(sql`${prospectLeads.notes} ILIKE ${'%' + zohoIdNote + '%'}`);
-
-				if (dupConditions.length > 0) {
-					const [existing] = await db
-						.select({ id: prospectLeads.id })
-						.from(prospectLeads)
-						.where(or(...dupConditions))
-						.limit(1);
-
-					if (existing) {
-						skipped++;
-						continue;
-					}
-				}
-
-				await db.insert(prospectLeads).values({
-					companyName:
-						record.Company ||
-						record.Account_Name ||
-						`${record.First_Name || ""} ${record.Last_Name || ""}`.trim() ||
-						"Unknown",
-					primaryEmail: record.Email,
-					primaryMobile: record.Mobile || record.Phone,
-					city: record.Mailing_City || record.City,
-					state: record.Mailing_State || record.State,
-					industrySegment: record.Industry,
-					leadQuality: mapZohoLeadStatus(record.Lead_Status),
-					leadScore: 50,
-					assignedTo: assignToAgent || null,
-					source: "zoho_crm",
-					importBatchId,
-					status: "new",
-					notes: `Imported from Zoho CRM (${module}). Zoho ID: ${record.id}`,
-				});
-
-				imported++;
-			}
-
-			res.json({
-				success: true,
-				imported,
-				skipped,
-				total: records.length,
-				batchId: importBatchId,
+			return res.status(410).json({
+				success: false,
+				message:
+					"Zoho CRM import has been decommissioned. Manage prospects directly in FintekPro Native CRM.",
 			});
 		} catch (error: any) {
 			logger.error("Error importing from Zoho CRM:", error);

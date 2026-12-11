@@ -1,9 +1,9 @@
 # FintekPro Policy & Standard Operating Procedure (SOP): YouTube Video & Tutorial Creation
 
 **Document Code**: `FINTEK-POL-SOP-YT-2026-01`  
-**Standard Version**: `YT-SOP v2.1.0`  
-**Quality Tier**: **Above Institutional Grade** *(Regulatory-Fiduciary, Broadcast-Tier & Zero-GCP-Egress Standard)*  
-**Effective Date**: December 9, 2026 (v2.1.0 Cost-Awareness & Zero-GCP-Video-Hosting Upgrade; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
+**Standard Version**: `YT-SOP v3.0.0`  
+**Quality Tier**: **Autonomous Self-Developing Institutional Media & Revenue Engine** *(Regulatory-Fiduciary, Broadcast-Tier & Zero-GCP-Egress Standard)*  
+**Effective Date**: December 11, 2026 (v3.0.0 Autonomous Self-Developing Asset Governance; v2.2.0 Native 30fps Swift Studio; v2.1.0 Dec 9, 2026; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
 **Regulatory Learning Mode**: **ACTIVE (Multi-Regulator Continuous Ingestion & SOP Evolution)**  
 **Governing Authorities**: SEBI (IA, MFD, Advertising & Educational Content Circulars), NISM, AMFI, CBDT / Ministry of Finance, RBI, IRDAI, PFRDA, MCA, IRS, YouTube Creator & Synthetic Media Policies, & FintekPro Legal/Compliance Council  
 **Applicability**: Academy Content Desk, Marketing & Growth, Engineering & Automation Scripts, Compliance Officers, Partner Educators, and All AI Agents  
@@ -224,6 +224,7 @@ When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descri
 | 2026-12-07 | SEBI / CBDT | SEBI (AIF) Regulations 2012 & 2024–2026 Master Circular (Reg 29B, Reg 20(21)–(22), Reg 17A CIV, Sept 2025 Angel Funds) & Finance Act **§2(14) / §115UB / §194LBB** | Banned new Liquidation Schemes → **Reg 29B Dissolution Period** (`≥75%` investor approval by value + mandatory manager-arranged bids for `≥25%` unliquidated value + max original tenure); **Reg 20(21)–(22)** Pro-Rata & Pari-Passu rights + mandatory Demat of AIF investments & NSDL/CDSL unit reporting; **Reg 17A CIV** Co-Investment Vehicles; Cat I/II drawdown-shortfall borrowing capped at lowest of `20%` investment / `10%` investable funds / undrawn commitments (max `30d`, `4×/yr`, `30d` cooling-off, interest solely to defaulting LP); Cat III max `2×` NAV leverage; Post-Sept 2025 Angel Funds exclusively Accredited Investors (legacy transition cutoff **Mar 31, 2027**); Finance Act **§2(14)** deems Cat I & II AIF securities statutorily Capital Assets (protecting **§115UB** pass-through & **10% §194LBB** resident TDS) vs Cat III fund-level taxation | `docs/NISM_PHASE_B7_AIF_MEGA_BUNDLE_SCRIPTS.md`, `scripts/generate-phaseB7-v2-assets.swift`, `scripts/generate-phaseB7-v2-tts.mjs`, `scripts/upload-nism-phaseB7-youtube.mjs` | `v2.0.0` |
 | 2026-12-09 | FintekPro FinOps / GCP & YouTube | **Zero-GCP-Video-Hosting & Cost-Awareness Governance** (`YT-SOP v2.1.0`) | Prohibited storing/serving `.mp4`/`.mov`/`.webm`/`.mkv` in `client/public/`, `dist/public/`, Firebase Hosting, Docker/Cloud Run, or GCS after catching a `1.8 GB` (`175` Series V-D MP4) Firebase Hosting upload leak; removed legacy `"Play Local Protected MP4"` toggle from `NismInstitutionalVideoPlayer.tsx` in favor of exclusive `youtube-nocookie.com` embeds (175/175 Series V-D subchapters live on YouTube); hardened `firebase.json` + `.gcloudignore` video ignore rules; codified end-to-end production cost envelope (`\$0` Swift vector cards, `~\$0.03`/vid `gpt-4o-mini-tts`, `0` AI credits, `\$0/GB` YouTube CDN) and YouTube's empirical `9 videos/24h` & `10 thumbnails/24h` rolling caps | `firebase.json`, `.gcloudignore`, `client/src/components/NismInstitutionalVideoPlayer.tsx`, `server/services/nism-curriculum-service.ts`, `server/tests/nism-video-masterclass.test.ts`, `.agents/rules/youtube-video-tutorial-policy.md` | `v2.1.0` |
 | 2026-12-11 | IRDAI & FintekPro Studio Engineering | **Native 30fps Apple Silicon Broadcast Motion Studio + IRDAI 2024 Suite (`YT-SOP v2.2.0`)** | Replaced external cloud assembly with local native Swift `AVFoundation`/`VideoToolbox` 30fps broadcast engine (`~100–170 fps` hardware H.264/AAC, `\$0` video credits, `~\$0.02`/video TTS-only cost); renders clean `1920×1080` masters with real-time 16-bar audio-reactive speaker waveforms, cubic-eased staged card reveals, animated vector diagrams, spring-bounce `EXAM TRAP` callouts, 8s interactive A/B/C/D Quiz Outro with radial countdown ring, procedural `-15 dB` voice-ducked ambient music bed, plus auto-generated `1080×1920` `9:16` animated YouTube Shorts (`\$0` extra TTS), `1280×720` thumbnails (bottom-right safe zone clear), and exact `.srt` soft captions; enforces IRDAI Policyholder Protection Regs 2024 & May/June 2024 Master Circulars (uniform 30-day free-look, 36m PED cap, 60m moratorium, 1h/3h cashless TAT, Year-1 SSV, Broker ₹75L–₹5Cr capital & IBA trust rules) | `scripts/fintekpro-motion-studio.swift`, `scripts/generate-academy-tts.mjs`, `scripts/phaseC1-irdai-pack.json`, `scripts/upload-irdai-phaseC1-youtube.mjs` | `v2.2.0` |
+| 2026-12-11 | FintekPro Autonomous Governance & Growth | **Autonomous Self-Developing Media, Brand & Revenue Asset Framework (`YT-SOP v3.0.0`)** | Codified Section 10 enabling AI agents to autonomously audit, develop, optimize, and monetize FintekPro's YouTube & Academy media assets within strict policy guardrails: weekly closed-loop telemetry (`audit-youtube-channel-growth.mjs`), automatic revenue-CTA repair (`partner.fintekpro.com` → public `academy.fintekpro.com` track storefronts), 3-Tier Content Pyramid (`9:16` Shorts + `16:9` 2-Min Chapters + `\$0` lossless One-Shot Marathons via `build-marathon-oneshot.swift`), demand-weighted curriculum prioritization, peak-hour IST drip publishing (`publishAt`), closed-loop Academy ↔ YouTube subscriber embeds (`academy-track-detail.tsx`), and explicit Green-Zone autonomous authority vs Red-Zone human/compliance gates | `docs/POLICY_AND_SOP_YOUTUBE_VIDEO_TUTORIAL_CREATION.md`, `.agents/rules/youtube-video-tutorial-policy.md`, `scripts/audit-youtube-channel-growth.mjs`, `scripts/optimize-youtube-growth-funnel.mjs`, `scripts/build-marathon-oneshot.swift`, `scripts/upload-marathons-youtube.mjs`, `server/services/academy-tracks-service.ts`, `client/src/pages/academy-track-detail.tsx` | `v3.0.0` |
 
 ---
 
@@ -238,3 +239,49 @@ When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descri
 - [ ] **LMS Sync**: `nism-*-youtube-links.json` updated, committed, and deployed via `bash scripts/gcp-deploy.sh`.
 - [ ] **Zero-GCP-Video-Hosting & Cost Check**: Verified zero `.mp4`/`.mov` files exist in `client/public/` or `dist/public/`, `firebase.json` & `.gcloudignore` block video binaries, LMS streams exclusively via `youtube-nocookie.com`, and production stayed within the `YT-SOP v2.1.0` budget envelope (`\$0` vector visuals, `gpt-4o-mini-tts`, `0` AI credits).
 - [ ] **Regulatory Learning Check**: Verified statutory rates/circulars are current; any newly learned regulator update logged in Section 8.4.
+- [ ] **Autonomous Growth & Funnel Check (`v3.0.0`)**: Above-the-fold line 1 links to public `https://academy.fintekpro.com/<track>` (zero login walls), companion `9:16` Short & One-Shot Marathon queued, interactive 1-mark exam quiz comment seeded, and peak-hour IST publishing applied.
+
+---
+
+## 10. Autonomous Self-Developing Media, Brand & Revenue Asset Governance (`YT-SOP v3.0.0`)
+
+FintekPro operates as an **autonomous, self-developing digital asset platform**. AI agents managing FintekPro Academy and `@fintekpro` YouTube assets are authorized—and required—to continuously grow channel reach, brand authority, and Academy Pro Pass profitability strictly within regulatory and financial guardrails.
+
+### 10.1 The Autonomous Self-Developing Loop (`Measure → Diagnose → Build → Monetize → Learn`)
+
+```mermaid
+flowchart LR
+    A[Weekly Live Telemetry Audit<br/>audit-youtube-channel-growth.mjs] --> B[Bottleneck & Revenue Diagnosis<br/>Zero-View, CTA Leak, Missing Chapters, Shorts Gap]
+    B --> C[Autonomous Optimization<br/>optimize-youtube-growth-funnel.mjs<br/>CTR Title/Thumb Refresh + Quiz Comments]
+    C --> D[3-Tier Asset Generation<br/>9:16 Shorts + 16:9 Chapters + $0 One-Shot Marathons]
+    D --> E[Peak-Hour IST Drip Publish<br/>08:00 / 13:15 / 19:30 IST within Quota Caps]
+    E --> F[Academy Storefront Conversion<br/>academy.fintekpro.com Free Mocks -> Pro Pass ₹299-₹4,999]
+    F --> A
+```
+
+### 10.2 Mandatory 3-Tier Discovery-to-Profit Content Pyramid
+Every certification track launched on FintekPro Academy must generate all 3 tiers from a single validated JSON script pack (target total spend `≤ \$0.05` per module, `\$0.00` video credits, `\$0/GB` GCP video egress):
+1. **Tier 1 — Viral Cold Discovery (`9:16` YouTube Shorts, `30–45s`, `\$0` extra TTS)**: Auto-rendered by `fintekpro-motion-studio.swift` with high-urgency regulatory hooks (e.g., *"15-Day Free-Look is OBSOLETE!"*) to unlock cold Shorts Feed impressions (`500–5,000+`/Short even on low-subscriber channels) and funnel viewers into the full video and `academy.fintekpro.com`.
+2. **Tier 2 — Structured Search & LMS Backbone (`16:9` 2-Min Chapter Masterclasses)**: Clean `1080p @ 30fps` renders with `00:00` chapters, soft `.srt` captions, interactive 8s A/B/C/D Quiz Outro, and embedded playback inside `academy.fintekpro.com` (`youtube-nocookie.com`).
+3. **Tier 3 — High-Watch-Time Flagship One-Shot Marathons (`10–35 min`, `\$0.00` lossless passthrough stitch)**: Auto-assembled via `scripts/build-marathon-oneshot.swift` to rank for high-intent head queries (`"Full Syllabus One-Shot Revision"`, `"Complete Course in 1 Video"`), multiplying Average View Duration (AVD), YouTube Partner Program watch-hour velocity, and Pro Pass conversion rate.
+
+### 10.3 Deterministic Autonomous Optimization Triggers (SLAs)
+| Telemetry Condition | Triggered Autonomous Action | Budget / Quota Impact |
+| :--- | :--- | :--- |
+| Public video links to legacy `partner.fintekpro.com` or lacks above-the-fold `academy.fintekpro.com` CTA | Run `optimize-youtube-growth-funnel.mjs --descriptions-only` to deep-link to exact track storefront | `50` units/video • `\$0.00` |
+| Public video has `0` comments >24h after publish | Seed deterministic 1-Mark Exam Quiz comment with track URL to trigger viewer replies | `50` units/video • `\$0.00` |
+| Video missing `00:00` chapter anchor | Auto-inject verified `00:00`-anchored chapters for Google Search Key Moments | `50` units/video • `\$0.00` |
+| Video has `<10` views after 14 days (low CTR) | Generate higher-intent search title + bold ≤4-word Swift thumbnail refresh (`0` clickbait claims) | `100` units/video • `\$0.00` |
+| Track has ≥5 rendered chapters & no One-Shot Marathon | Stitch lossless One-Shot Marathon via `build-marathon-oneshot.swift` & queue next peak-hour upload slot | `1,650` units • `\$0.00` |
+| New high-demand Academy track goes LIVE (`CFP`, `FRM`, `CFA`, `IIBF`) | Auto-score priority (`Search Demand × Pro ARPU × Waitlist Leads`) and produce 6-video + 6-Short + 1-Marathon pack | `~\$0.12`/pack (TTS only) |
+
+### 10.4 Peak-Hour IST Publishing & Quota Governance
+- Never dump 6 public videos simultaneously during off-peak overnight hours (`02:00–04:00 AM IST`).
+- When uploading a 6-video batch during the fresh API window, use YouTube `status.publishAt` scheduled publishing to drip releases across peak Indian exam-study hours (**08:00 AM IST**, **01:15 PM IST**, **07:30 PM IST**) so each video receives an independent Browse/Search/Shorts distribution push.
+- Respect YouTube's empirical channel limits (`≤6` uploads/day safe buffer under the `9 videos/24h` rolling cap; `≥8.5s` pacing on thumbnail API calls; daily `10,000`-unit API quota resets at `13:30 IST` / `00:00 PST`).
+
+### 10.5 Autonomous Authority Matrix (Green Zone vs Red Zone Guardrails)
+| Zone | Scope | Governance Rule |
+| :--- | :--- | :--- |
+| **GREEN ZONE (Fully Autonomous — Execute Without Blocking)** | Script & render within `≤\$0.05/video` TTS envelope; assemble `\$0` Shorts & One-Shot Marathons; repair `academy.fintekpro.com` CTAs, `00:00` chapters, channel keywords & quiz comments; refresh underperforming thumbnails; upload verified packs within quota; wire `youtube-nocookie.com` embeds into Academy LMS; log regulatory updates to Section 8.4 & deploy via `scripts/gcp-deploy.sh` | Must pass `tsc`, unit tests, `--dry-run`, `BRAND-POLICY v1.0`, Zero-GCP-Video-Hosting check, and structured JSON logging |
+| **RED ZONE (Mandatory Human / Compliance Sign-Off — Auto-Halt)** | Any paid ad spend (`>\$0` Google/YouTube/Meta Ads); modifying Pro Pass prices, coupons, or refund terms; publishing unverified statutory tax/SEBI/IRDAI figures; accepting sponsorships/affiliate links; removing SEBI/IRDAI/III non-affiliation disclaimers or `Made with AI` disclosures; deleting published videos with >100 views | Agent MUST pause, present options + regulatory citation, and await explicit approval |

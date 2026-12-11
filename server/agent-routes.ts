@@ -5,32 +5,10 @@ import { amfiValidationService } from "./amfi-validation-service";
 import { CashfreeAadhaarService } from "./services/cashfree-aadhaar-service";
 import { z } from "zod";
 import { randomUUID } from "crypto";
-import { ZohoCRMService } from "./zoho/services/crm";
 
-// Helper to get Zoho CRM service (uses default connection)
-async function getZohoCRMService(): Promise<ZohoCRMService | null> {
-	try {
-		const { zohoConnections } = await import("@shared/schema");
-		const { db } = await import("./db");
-		const { eq } = await import("drizzle-orm");
-
-		const [connection] = await db
-			.select()
-			.from(zohoConnections)
-			.where(eq(zohoConnections.isDefault, true))
-			.limit(1);
-
-		if (connection) {
-			return new ZohoCRMService(
-				connection.id,
-				connection.zohoDataCenter || "com",
-			);
-		}
-		return null;
-	} catch (error) {
-		logger.warn("Zoho CRM service not available:");
-		return null;
-	}
+// Zoho CRM has been decommissioned in favor of FintekPro Native CRM.
+async function getZohoCRMService(): Promise<null> {
+	return null;
 }
 
 const router = Router();
@@ -530,16 +508,7 @@ router.post("/register", async (req, res) => {
 			} as any);
 		}
 
-		// Sync agent to Zoho CRM as Lead (pending approval)
-		try {
-			const zohoCRM = await getZohoCRMService();
-			if (zohoCRM) {
-				await zohoCRM.createAgentAsLead(agent.id);
-				logger.info(`✅ Agent ${agent.id} synced to Zoho CRM as Lead`);
-			}
-		} catch (zohoError) {
-			logger.warn("Zoho CRM sync failed (non-blocking):");
-		}
+		// Zoho CRM decommissioned — agent leads are managed natively in FintekPro CRM.
 
 		res.json({
 			success: true,
@@ -920,22 +889,7 @@ router.post(
 				return res.status(404).json({ error: "Agent not found" });
 			}
 
-			// If approved, sync agent to Zoho CRM as Contact
-			if (status === "approved") {
-				try {
-					const zohoCRM = await getZohoCRMService();
-					if (zohoCRM) {
-						await zohoCRM.syncAgentToContact(agentId);
-						logger.info(`[Agent] Approved agent ${agentId} synced to Zoho CRM as Contact`, {
-							event: "ZOHO_AGENT_SYNCED", agent_id: agentId, status: "success",
-						});
-					}
-				} catch (zohoError) {
-					logger.warn("[Agent] Zoho CRM sync on approval failed (non-blocking)", {
-						event: "ZOHO_SYNC_FAILED", agent_id: agentId, error: String(zohoError), retryable: true,
-					});
-				}
-			}
+			// Zoho CRM decommissioned — approved agents are managed natively in FintekPro CRM.
 
 			res.json({ success: true, agent });
 		} catch (error) {
@@ -1897,32 +1851,7 @@ router.get("/zoho/leads", requireAuth, async (req, res) => {
 			};
 		});
 
-		// Check if active Zoho connection exists to supplement
-		try {
-			const { ZohoConnectionResolver } = await import(
-				"./zoho/connection-resolver"
-			);
-			const connection = await ZohoConnectionResolver.resolveForAgent(agentId);
-
-			if (connection) {
-				const zohoCRM = new ZohoCRMService(
-					connection.connectionId,
-					connection.zohoDataCenter,
-				);
-				const zohoResult = await zohoCRM.getLeads(200);
-				if (Array.isArray(zohoResult) && zohoResult.length > 0) {
-					// Merge Zoho leads with native leads (native leads take precedence)
-					const existingIds = new Set(formattedNativeLeads.map((l) => l.id));
-					for (const zl of zohoResult) {
-						if (zl.id && !existingIds.has(zl.id)) {
-							formattedNativeLeads.push(zl as any);
-						}
-					}
-				}
-			}
-		} catch (_connErr) {
-			// Silently fallback to native leads
-		}
+		// Native FintekPro CRM is the sole system of record (Zoho CRM decommissioned)
 
 		res.json({
 			success: true,
@@ -1982,32 +1911,9 @@ router.get("/zoho/leads/:leadId", requireAuth, async (req, res) => {
 			return res.status(401).json({ error: "Authentication required" });
 		}
 
-		const { leadId } = req.params;
-
-		const { ZohoConnectionResolver } = await import(
-			"./zoho/connection-resolver"
-		);
-		const connection = await ZohoConnectionResolver.resolveForAgent(agentId);
-
-		if (!connection) {
-			return res.status(400).json({
-				error: "Zoho CRM not connected",
-			});
-		}
-
-		const zohoCRM = new ZohoCRMService(
-			connection.connectionId,
-			connection.zohoDataCenter,
-		);
-		const lead = await zohoCRM.getLead(leadId);
-
-		if (!lead) {
-			return res.status(404).json({
-				error: "Lead not found",
-			});
-		}
-
-		res.json(lead);
+		return res.status(410).json({
+			error: "Zoho CRM has been decommissioned. Use FintekPro Native CRM.",
+		});
 	} catch (error: any) {
 logger.error("[Agent Zoho] Get lead error:", { error: error.message });
 		res.status(500).json({
@@ -2065,81 +1971,11 @@ router.post("/zoho/leads/:leadId/proposal", requireAuth, async (req, res) => {
 			});
 		}
 
-		const { ZohoConnectionResolver } = await import(
-			"./zoho/connection-resolver"
-		);
-		const connection = await ZohoConnectionResolver.resolveForAgent(agentId);
-
-		if (!connection) {
-			logger.info("[Agent Zoho] Zoho not connected", {
-				event: "ZOHO_NOT_CONNECTED", agent_id: agentId, proposal_id: proposalId, status: "skipped",
-			});
-			return res.status(503).json({
-				success: false,
-				synced: false,
-				message: "Zoho CRM not connected - please configure integration",
-				leadId,
-				proposalId,
-			});
-		}
-
-		const zohoCRM = new ZohoCRMService(
-			connection.connectionId,
-			connection.zohoDataCenter,
-		);
-
-		const noteTitle = `Proposal Created: ${proposalType || "Investment"}`;
-		const noteContent = [
-			`Proposal ID: ${proposalId}`,
-			`Type: ${proposalType || "Multi-Product"}`,
-			`Products: ${products?.join(", ") || "N/A"}`,
-			amount
-				? `Proposed Amount: ₹${Number(amount).toLocaleString("en-IN")}`
-				: "",
-			`Created: ${new Date().toLocaleString("en-IN")}`,
-		]
-			.filter(Boolean)
-			.join("\n");
-
-		const noteId = await zohoCRM.addNote("Leads", leadId, {
-			title: noteTitle,
-			content: noteContent,
-		});
-
-		if (!noteId) {
-			logger.warn("[Agent Zoho] Failed to create note for lead");
-			return res.status(502).json({
-				success: false,
-				synced: false,
-				message: "Failed to create proposal note in Zoho CRM",
-				leadId,
-				proposalId,
-			});
-		}
-
-		const statusUpdated = await zohoCRM.updateLeadStatus(
-			leadId,
-			"Proposal Sent",
-		);
-
-		if (!statusUpdated) {
-			logger.warn(`[Agent Zoho] Note created but status update failed for lead ${leadId}`, {
-				event: "ZOHO_STATUS_UPDATE_FAILED", lead_id: leadId, note_id: noteId, retryable: true,
-			});
-		}
-
-		logger.info(`[Agent Zoho] Proposal ${proposalId} synced to Zoho lead ${leadId}`, {
-			event: "ZOHO_PROPOSAL_SYNCED", proposal_id: proposalId, lead_id: leadId, note_id: noteId, status: "success",
-		});
-
-		res.json({
-			success: true,
-			synced: true,
-			noteId,
-			statusUpdated,
-			message: statusUpdated
-				? "Proposal synced to Zoho CRM"
-				: "Proposal note created, status update pending",
+		return res.status(410).json({
+			success: false,
+			synced: false,
+			message:
+				"Zoho CRM has been decommissioned. Proposals are tracked natively in FintekPro CRM.",
 			leadId,
 			proposalId,
 		});

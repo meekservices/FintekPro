@@ -172,9 +172,10 @@ import { registerIrisKycRoutes } from "./routes/iris-kyc-routes";
 import { registerIrisStaffRoutes } from "./routes/iris-staff-routes";
 import { registerIrisInvestorProfileRoutes } from "./routes/iris-investor-profile-routes";
 import zohoRouter from "./zoho/routes";
-
 import zohoHealthRouter from "./zoho/health-check";
 import { registerZohoBooksRoutes } from "./routes/zoho-books";
+import googleWorkspaceSsoRouter from "./routes/google-workspace-sso-routes";
+import googleWorkspaceRouter from "./routes/google-workspace-routes";
 import { registerClientPortalRoutes } from "./routes/client-portal-routes";
 import { registerAgentPortalEnhancementRoutes } from "./routes/agent-portal-routes";
 import { registerAgentGovernanceRoutes } from "./routes/agent-governance-routes";
@@ -628,10 +629,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	registerIrisStaffRoutes(app);     // /api/iris/staff/* — employees, RMs, branches, sub-brokers, EUINs, partner
 	registerIrisInvestorProfileRoutes(app); // /api/iris/investors/:pan/* — profile updates, goals, demat, portal
 
-	// ── Zoho API (CRM, Campaigns, Sign, Meeting, Webhook, Books) ──────────────
-	app.use("/api/zoho", zohoRouter);         // /api/zoho/* — CRM, Campaigns, Webhooks, Sign
+	// ── Zoho Books ONLY (All other Zoho products migrated to Google Workspace) ─
+	app.use("/api/zoho", zohoRouter);         // /api/zoho/* — Zoho Books OAuth, webhooks & health
 	app.use("/api/zoho", zohoHealthRouter);   // /api/zoho/health — connection health
-	registerZohoBooksRoutes(app);             // /api/admin/zoho-books/* — accounting
+	registerZohoBooksRoutes(app);             // /api/admin/zoho-books/* — GST accounting & invoicing
+
+	// ── Google Workspace Platform (SSO, Gmail, Calendar/Meet, Drive, Chat) ───
+	app.use("/api/auth/google-workspace", googleWorkspaceSsoRouter);
+	app.use("/api/google-workspace", googleWorkspaceRouter);
 
 	// ── Portal feature routes ────────────────────────────────────────────────
 	registerClientPortalRoutes(app);              // /api/client/* — instrument catalog, KYC, portfolio

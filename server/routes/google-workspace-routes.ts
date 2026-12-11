@@ -1,0 +1,255 @@
+/* eslint-disable no-console */
+/**
+ * Google Workspace Platform Routes (Phases 1–3)
+ *
+ * Mount point: /api/google-workspace
+ * Provides admin/advisor endpoints for:
+ *  - GET  /health                   -> Workspace DWD, OIDC, Chat, Drive, Vault readiness
+ *  - POST /calendar/freebusy        -> Advisor availability across Workspace calendars
+ *  - GET  /meet/transcript/:code    -> Google Meet REST API v2 transcript retrieval
+ *  - POST /chat/alert               -> Google Chat Space operational alerts
+ *  - POST /drive/sync               -> Upload/convert collateral to Shared Drives
+ *  - POST /compliance-calendar/sync -> Sync CA/SEBI deadlines to shared calendar
+ */
+
+import { Router, Request, Response } from "express";
+import { z } from "zod";
+import { requireAdmin, requireAuth } from "../middleware/auth";
+import { googleWorkspaceAuth } from "../services/google-workspace-auth";
+import { googleCalendarService } from "../services/google-calendar-service";
+import { googleChatService } from "../services/google-chat-service";
+import { googleWorkspaceDriveService } from "../services/google-workspace-drive-service";
+
+const router = Router();
+
+/**
+ * GET /api/google-workspace/health
+ */
+router.get("/health", requireAdmin, (_req: Request, res: Response) => {
+	const health = googleWorkspaceAuth.getHealthStatus();
+	res.json({
+		success: true,
+		data: health,
+		meta: { timestamp: new Date().toISOString(), version: "1.0" },
+	});
+});
+
+/**
+ * POST /api/google-workspace/calendar/freebusy
+ */
+router.post(
+	"/calendar/freebusy",
+	requireAuth,
+	async (req: Request, res: Response) => {
+		try {
+			const schema = z.object({
+				emails: z.array(z.string().email()).min(1).max(20),
+				timeMin: z.string().datetime(),
+				timeMax: z.string().datetime(),
+				hostEmail: z.string().email().optional(),
+			});
+			const parsed = schema.parse(req.body);
+			const busyMap = await googleCalendarService.queryFreeBusy(
+				parsed.emails,
+				new Date(parsed.timeMin),
+				new Date(parsed.timeMax),
+				parsed.hostEmail,
+			);
+			res.json({
+				success: true,
+				data: busyMap,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "WORKSPACE_FREEBUSY_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * GET /api/google-workspace/meet/transcript/:meetingCode
+ */
+router.get(
+	"/meet/transcript/:meetingCode",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const { meetingCode } = req.params;
+			const hostEmail =
+				typeof req.query.hostEmail === "string"
+					? req.query.hostEmail
+					: undefined;
+			const transcript = await googleCalendarService.fetchMeetTranscript(
+				meetingCode,
+				hostEmail,
+			);
+			res.json({
+				success: true,
+				data: {
+					meetingCode,
+					available: Boolean(transcript),
+					transcript,
+				},
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(500).json({
+				success: false,
+				error: {
+					error_code: "MEET_TRANSCRIPT_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * POST /api/google-workspace/chat/alert
+ */
+router.post(
+	"/chat/alert",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const schema = z.object({
+				space: z.enum(["ops", "kyc", "approvals", "compliance"]),
+				title: z.string().min(1).max(200),
+				subtitle: z.string().max(200).optional(),
+				severity: z.enum(["info", "warning", "critical"]).optional(),
+				message: z.string().min(1).max(4000),
+				actionUrl: z.string().url().optional(),
+				actionLabel: z.string().max(60).optional(),
+			});
+			const parsed = schema.parse(req.body);
+			const result = await googleChatService.sendAlert({
+				...parsed,
+				userId: (req.user as { id?: string } | undefined)?.id,
+			});
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "WORKSPACE_CHAT_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * POST /api/google-workspace/drive/sync
+ */
+router.post(
+	"/drive/sync",
+	requireAuth,
+	async (req: Request, res: Response) => {
+		try {
+			const schema = z.object({
+				fileName: z.string().min(1).max(255),
+				contentBase64: z.string().min(1),
+				sourceMimeType: z.string().min(1),
+				convertToNative: z.enum(["doc", "sheet", "slide"]).optional(),
+				clientCode: z.string().max(64).optional(),
+				advisorEmail: z.string().email().optional(),
+			});
+			const parsed = schema.parse(req.body);
+			const uploaded = await googleWorkspaceDriveService.uploadToSharedDrive({
+				fileName: parsed.fileName,
+				content: Buffer.from(parsed.contentBase64, "base64"),
+				sourceMimeType: parsed.sourceMimeType,
+				convertToNative: parsed.convertToNative,
+				clientCode: parsed.clientCode,
+				advisorEmail: parsed.advisorEmail,
+				userId: (req.user as { id?: string } | undefined)?.id,
+			});
+			res.json({
+				success: true,
+				data: uploaded,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "WORKSPACE_DRIVE_SYNC_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * POST /api/google-workspace/compliance-calendar/sync
+ */
+router.post(
+	"/compliance-calendar/sync",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const schema = z.object({
+				calendarId: z.string().optional(),
+				events: z
+					.array(
+						z.object({
+							title: z.string().min(1).max(200),
+							description: z.string().max(2000).optional(),
+							dueDate: z.string().datetime(),
+							category: z.string().max(60).optional(),
+						}),
+					)
+					.min(1)
+					.max(100),
+			});
+			const parsed = schema.parse(req.body);
+			const result =
+				await googleWorkspaceDriveService.syncComplianceEventsToCalendar(
+					parsed.events.map((e) => ({
+						title: e.title,
+						description: e.description,
+						dueDate: new Date(e.dueDate),
+						category: e.category,
+					})),
+					parsed.calendarId,
+				);
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "COMPLIANCE_CALENDAR_SYNC_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+export default router;

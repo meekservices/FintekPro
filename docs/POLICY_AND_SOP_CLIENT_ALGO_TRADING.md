@@ -104,11 +104,15 @@ In accordance with SEBI/Exchange Broker API Security Directives:
    - **Moderate**: Permitted Long-Only Canonical Model Portfolios (Large-cap / Multi-cap) with whole share quantization, plus **hedging-only** Currency Derivatives (against documented RBI/FEMA FX exposure) and Interest Rate Futures (DV01 duration hedging of existing debt portfolios).
    - **Aggressive**: Permitted Multi-Leg Hedged Option Strategies (Bull Call Spreads, Bear Put Spreads, Iron Condors) across Equity F&O and Currency Options (`OPTCUR`), as well as directional/spread Interest Rate Derivatives (`FUTIRT`/`OPTIRT`). Naked short option strategies are **strictly prohibited across all risk tiers**.
 
-### 5.3 Currency Derivatives (CDS) & Interest Rate Derivatives (IRD) Algo Governance
-All client-facing algorithmic or systematic strategies touching `NCD_FO` / `BCD_FO` must additionally comply with FintekPro's separate segment SOPs:
+### 5.3 Multi-Segment Algo Governance (Equity Cash, MCX/NCDEX, CDS & IRD)
+All client-facing algorithmic or systematic strategies must additionally comply with FintekPro's separate segment SOPs:
+- **Equity Cash (`FINTEK-POL-SOP-EQ-2026-01`)**: `NSE_EQ` / `BSE_EQ` T+1 settlement, ASM/GSM/ESM & T2T surveillance blocks, DDPI/eDIS sell authorization, and MPP protection.
+- **Commodity Derivatives (`FINTEK-POL-SOP-COMM-DERIV-2026-01`)**: MCX `MCX_FO` client algos require **Aggressive** risk profile, active MCX segment, and mandatory **T−5 tender-period square-off** (no physical delivery); NCDEX `ncx_fo` is strictly read-only analytics (no client algo execution).
 - **Currency Derivatives (`FINTEK-POL-SOP-CDS-2026-01`)**:
   - Mandatory **RBI / FEMA Underlying FX Exposure Declaration** (`EXPOSURE_DECLARATION_REQUIRED`) and notional cap validation (`declaredLimitUsd`) prior to any INR-pair (`USDINR`, `EURINR`, `GBPINR`, `JPYINR`) order dispatch.
+  - Per RBI (Oct 10, 2026) & SEBI (Nov 5, 2026) circulars, positions exceeding **USD 5M equivalent combined** across all pairs and exchanges require substantiated `CONTRACTED` or `HEDGING_EXEMPT` exposure (`DOCUMENTARY_EXPOSURE_PROOF_REQUIRED`); cancelled INR FX contracts cannot be rebooked.
   - Client-level open interest limits: **USD 10M** (or 6% OI) for `USDINR` and **USD 5M** equivalent for cross-INR pairs; FBIL 12:30 PM reference rate binding; `09:00–17:00 IST` trading window.
+  - Retail spot/OTC/offshore CFD forex algos are **strictly prohibited** (`FINTEK-POL-SOP-FX-SPOT-2026-01`).
 - **Interest Rate Derivatives (`FINTEK-POL-SOP-IRD-2026-01`)**:
   - **Exempt from RBI/FEMA FX exposure declarations**; permitted for G-Sec (`654GS2032`), 91-Day T-Bill (`91DTB`), and MIBOR/OIS duration hedging (`DV01` engine `CDS_IRD_ENGINE_v1.0.0`) or systematic rate views.
   - Client-level position limit: **₹200 Crore** (or 3% OI); `09:00–17:00 IST` trading window; ₹2,00,000 face-value lot multiples enforced.

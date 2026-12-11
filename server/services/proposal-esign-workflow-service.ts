@@ -22,7 +22,6 @@ import {
 import { eq, and, desc, asc, sql, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { unifiedESignService } from "./unified-esign-service";
-import { createZohoSignService, ZohoSignService } from "../zoho/services/sign";
 
 export type WorkflowStatus =
 	| "draft"
@@ -45,7 +44,6 @@ export type ParticipantRole =
 	| "cc";
 
 export type SignatureMethod =
-	| "zoho_sign"
 	| "aadhaar_esign"
 	| "dsc_token"
 	| "otp";
@@ -115,16 +113,6 @@ interface AuditContext {
 }
 
 class ProposalEsignWorkflowService {
-	private zohoSignService: ZohoSignService | null = null;
-
-	private getZohoSignService(): ZohoSignService {
-		if (!this.zohoSignService) {
-			const connectionId = process.env.ZOHO_CONNECTION_ID || "default";
-			this.zohoSignService = createZohoSignService(connectionId, "in");
-		}
-		return this.zohoSignService;
-	}
-
 	private generateDocumentNumber(): string {
 		const date = new Date();
 		const year = date.getFullYear();
@@ -721,35 +709,7 @@ class ProposalEsignWorkflowService {
 
 		let result: { signUrl?: string; transactionId?: string; message: string };
 
-		if (method === "zoho_sign") {
-			try {
-				const zohoSign = this.getZohoSignService();
-				const signRequest = await zohoSign.createKYCSignRequest({
-					clientName: name || "Client",
-					clientEmail: email || "",
-					documentType: "investment_agreement",
-					documentContent: Buffer.from(""), // Would fetch actual document
-				});
-
-				await db
-					.update(proposalEsignWorkflows)
-					.set({
-						zohoSignRequestId: signRequest.requestId,
-						updatedAt: new Date(),
-					})
-					.where(eq(proposalEsignWorkflows.id, workflowId));
-
-				result = {
-					signUrl: signRequest.signUrl,
-					transactionId: signRequest.requestId,
-					message: "Zoho Sign request created successfully",
-				};
-			} catch (error) {
-				result = {
-					message: `Zoho Sign error: ${error instanceof Error ? error.message : "Unknown error"}`,
-				};
-			}
-		} else if (method === "aadhaar_esign") {
+		if (method === "aadhaar_esign") {
 			const transactionId = `PROP-${nanoid(12)}`;
 			result = {
 				transactionId,

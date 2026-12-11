@@ -14,6 +14,7 @@ import { db } from "../db";
 import * as schema from "@shared/schema";
 import { emailService } from "../email-service";
 import { whatsappService } from "../whatsapp";
+import { googleChatService } from "./google-chat-service";
 import { logger } from "../logger";
 import { sql } from "drizzle-orm";
 
@@ -160,7 +161,35 @@ class AdminParallelNotifier {
 			}
 		}
 
-		// ── 3. WhatsApp to compliance head (critical only) ────────────────────────
+		// ── 3. Google Workspace Chat Space alert ─────────────────────────────────
+		if (googleChatService.isConfigured()) {
+			const chatSpace = taskType.includes("KYC")
+				? "kyc"
+				: taskType.includes("REGULATORY") || taskType.includes("VALUATION")
+					? "compliance"
+					: "ops";
+			try {
+				await googleChatService.sendAlert({
+					space: chatSpace,
+					severity:
+						priority === "critical"
+							? "critical"
+							: priority === "high"
+								? "warning"
+								: "info",
+					title,
+					subtitle: `FintekPro • ${taskType}`,
+					message: body,
+					userId: affectedUserId || agentId || "system",
+				});
+			} catch {
+				logger.warn("[AdminParallelNotifier] Google Chat alert failed", {
+					taskType,
+				});
+			}
+		}
+
+		// ── 4. WhatsApp to compliance head (critical only) ────────────────────────
 		if (priority === "critical" || priority === "high") {
 			const complianceMobile = process.env.COMPLIANCE_HEAD_MOBILE;
 			if (complianceMobile) {

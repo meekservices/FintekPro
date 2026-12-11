@@ -31,7 +31,41 @@ const IDS_PATH = path.join(ROOT, "server/services/irdai-youtube-ids.json");
 const DRY_RUN = process.argv.includes("--dry-run");
 const SHORTS_MODE = process.argv.includes("--shorts");
 const APPLY_THUMBS_ONLY = process.argv.includes("--apply-thumbnails");
+const SCHEDULE_IST = process.argv.includes("--schedule-ist");
+const MAX_ITEMS = (() => {
+  const i = process.argv.indexOf("--max");
+  return i !== -1 && process.argv[i + 1] ? Number(process.argv[i + 1]) || 99 : 99;
+})();
 const THUMB_PACING_MS = 8500;
+
+/**
+ * Computes peak-hour IST publishAt ISO timestamp (08:00 AM, 13:15 PM, 19:30 PM IST)
+ * per YT-SOP v3.0.0 so batch uploads drip cleanly without cannibalizing impressions.
+ * @param {number} slotIdx
+ * @returns {string}
+ */
+function computePeakIstPublishAt(slotIdx) {
+  const istSlots = [
+    { h: 8, m: 0 },
+    { h: 13, m: 15 },
+    { h: 19, m: 30 },
+  ];
+  const nowUtcMs = Date.now();
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const nowIst = new Date(nowUtcMs + istOffsetMs);
+  // Start at the next upcoming IST slot at least 20 mins in the future
+  const candidates = [];
+  for (let dayOffset = 0; dayOffset <= 5; dayOffset++) {
+    for (const s of istSlots) {
+      const dIst = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + dayOffset, s.h, s.m, 0));
+      const utcMs = dIst.getTime() - istOffsetMs;
+      if (utcMs > nowUtcMs + 20 * 60 * 1000) {
+        candidates.push(new Date(utcMs).toISOString());
+      }
+    }
+  }
+  return candidates[slotIdx] || candidates[0];
+}
 
 /**
  * Formats seconds into MM:SS YouTube chapter timestamp.
@@ -336,7 +370,9 @@ async function main() {
   }
 
   if (SHORTS_MODE) {
+    let uploadedCount = 0;
     for (const v of pack.videos) {
+      if (uploadedCount >= MAX_ITEMS) break;
       if (store.shorts[v.id]) continue;
       const shortMp4 = path.join(shortsDir, `${v.shortStem}.mp4`);
       if (!fs.existsSync(shortMp4)) continue;
@@ -372,6 +408,7 @@ async function main() {
       if (!putRes.ok) throw new Error(`Short upload failed (${putRes.status}): ${JSON.stringify(uploaded)}`);
       store.shorts[v.id] = uploaded.id;
       saveIdsStore(store);
+      uploadedCount++;
       console.log(JSON.stringify({ event: "YT_PHASEC1_SHORT_UPLOADED", videoId: v.id, ytId: uploaded.id, status: "ok" }));
       await new Promise((r) => setTimeout(r, THUMB_PACING_MS));
     }
@@ -382,6 +419,7 @@ async function main() {
   store._playlistId = plId;
   saveIdsStore(store);
 
+  let slotIdx = 0;
   for (const v of pack.videos) {
     if (store.videos[v.id]) continue;
     const mp4Path = path.join(expDir, `${v.stem}.mp4`);
@@ -390,6 +428,9 @@ async function main() {
     const timings = JSON.parse(fs.readFileSync(path.join(audioDir, v.id, "timings.json"), "utf8"));
     const chapters = buildChapters(v, timings);
     const stat = fs.statSync(mp4Path);
+    const statusPayload = SCHEDULE_IST
+      ? { privacyStatus: "private", publishAt: computePeakIstPublishAt(slotIdx++), selfDeclaredMadeForKids: false }
+      : { privacyStatus: "public", selfDeclaredMadeForKids: false };
 
     const initRes = await fetchWithRetry("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
       method: "POST",
@@ -408,7 +449,7 @@ async function main() {
           defaultLanguage: "en-IN",
           defaultAudioLanguage: "en-IN",
         },
-        status: { privacyStatus: "public", selfDeclaredMadeForKids: false },
+        status: statusPayload,
       }),
     });
     if (!initRes.ok) throw new Error(`Upload init failed (${initRes.status}): ${await initRes.text()}`);

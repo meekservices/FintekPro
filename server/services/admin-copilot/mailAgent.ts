@@ -1,24 +1,25 @@
 // @ts-nocheck
 /**
- * mailAgent.ts — Zoho Mail Intelligence Agent
- * Fetches emails via Zoho Mail API, classifies with Gemini, and drafts replies.
+ * mailAgent.ts — Google Workspace Gmail Intelligence Agent (Phase 2 — LIVE)
+ * Fetches unread emails via Google Workspace Gmail API (DWD), classifies with Gemini,
+ * and creates DRAFT replies in Gmail (and DB).
  * GUARDRAIL: Never sends emails. All drafts require Admin approval.
  *
- * Purpose : Read → Classify → Extract → Draft (DRAFT status only)
- * Inputs  : connectionId (zoho_connections.id), adminUserId
- * Outputs : AiEmailClassification[] stored to DB + audit logged
- * Edge    : Zoho API failure → partial result with warning; DB failure → throws
+ * Purpose : Read -> Classify -> Extract -> Draft (DRAFT status only)
+ * Inputs  : mailboxEmail (or legacy connectionId), accountId, adminUserId
+ * Outputs : AiEmailClassification[] stored to DB + real Gmail draft + audit logged
+ * Edge    : Gmail API failure -> partial result with warning; DB failure -> throws
  */
 
-import axios from "axios";
 import { db } from "../../db";
 import { aiEmailClassifications } from "@shared/schema/admin-copilot";
-import { ZohoOAuthService } from "../../zoho/oauth";
+import {
+	googleWorkspaceAuth,
+	WORKSPACE_SCOPES,
+} from "../google-workspace-auth";
 import { callGemini } from "../../gemini-service";
 import { auditLog, logCopilotEvent } from "../../logger";
 import { randomUUID } from "crypto";
-
-const zohoOAuth = new ZohoOAuthService();
 
 // ── Email Categories ───────────────────────────────────────────────────────
 type EmailCategory =
@@ -36,8 +37,9 @@ type EmailCategory =
 
 type Urgency = "critical" | "high" | "medium" | "low";
 
-interface ZohoMailMessage {
+interface WorkspaceMailMessage {
 	messageId: string;
+	threadId?: string;
 	subject: string;
 	fromAddress: string;
 	fromName?: string;
@@ -58,35 +60,136 @@ interface EmailClassificationResult {
 	confidence: number;
 }
 
-// ── Fetch emails from Zoho Mail API ──────────────────────────────────────────
-async function fetchZohoEmails(
-	accessToken: string,
-	accountId: string,
-	limit = 50,
-): Promise<ZohoMailMessage[]> {
-	const url = `https://mail.zoho.in/api/accounts/${accountId}/messages/view`;
-	const resp = await axios.get(url, {
-		headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
-		params: { limit, searchKey: "unread", sortorder: "false" },
-		timeout: 15_000,
-	});
-	return (resp.data?.data ?? []) as ZohoMailMessage[];
+function parseFromHeader(rawFrom: string): { name?: string; address: string } {
+	const match = rawFrom.match(/^(?:"?([^"]*)"?\s)?<?([^<>@\s]+@[^<>@\s]+)>?$/);
+	if (match) {
+		return {
+			name: match[1]?.trim() || undefined,
+			address: match[2].trim().toLowerCase(),
+		};
+	}
+	return { address: rawFrom.trim().toLowerCase() };
 }
 
-async function fetchEmailContent(
+function decodeBase64Url(data?: string): string {
+	if (!data) return "";
+	const normalized = data.replace(/-/g, "+").replace(/_/g, "/");
+	return Buffer.from(normalized, "base64").toString("utf8");
+}
+
+function extractBodyFromPayload(payload: any): string {
+	if (!payload) return "";
+	if (payload.body?.data) {
+		return decodeBase64Url(payload.body.data);
+	}
+	if (Array.isArray(payload.parts)) {
+		const plain = payload.parts.find((p: any) => p.mimeType === "text/plain");
+		if (plain?.body?.data) return decodeBase64Url(plain.body.data);
+		const html = payload.parts.find((p: any) => p.mimeType === "text/html");
+		if (html?.body?.data) {
+			return decodeBase64Url(html.body.data).replace(/<[^>]+>/g, " ");
+		}
+	}
+	return "";
+}
+
+// ── Fetch unread emails from Google Workspace Gmail API ──────────────────────
+async function fetchGmailUnreadMessages(
 	accessToken: string,
-	accountId: string,
-	messageId: string,
-): Promise<string> {
+	limit = 50,
+): Promise<WorkspaceMailMessage[]> {
+	const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent("is:unread in:inbox")}&maxResults=${Math.min(limit, 100)}`;
+	const listResp = await fetch(listUrl, {
+		headers: { Authorization: `Bearer ${accessToken}` },
+	});
+	if (!listResp.ok) {
+		throw new Error(`Gmail API list failed with HTTP ${listResp.status}`);
+	}
+	const listData = (await listResp.json()) as {
+		messages?: Array<{ id: string; threadId?: string }>;
+	};
+	const stubs = listData.messages || [];
+	const messages: WorkspaceMailMessage[] = [];
+
+	for (const stub of stubs) {
+		try {
+			const msgResp = await fetch(
+				`https://gmail.googleapis.com/gmail/v1/users/me/messages/${stub.id}?format=full`,
+				{ headers: { Authorization: `Bearer ${accessToken}` } },
+			);
+			if (!msgResp.ok) continue;
+			const msgData = (await msgResp.json()) as any;
+			const headers: Array<{ name: string; value: string }> =
+				msgData.payload?.headers || [];
+			const getHeader = (name: string) =>
+				headers.find((h) => h.name.toLowerCase() === name.toLowerCase())
+					?.value || "";
+
+			const fromParsed = parseFromHeader(getHeader("From"));
+			messages.push({
+				messageId: msgData.id,
+				threadId: msgData.threadId,
+				subject: getHeader("Subject") || "(No Subject)",
+				fromAddress: fromParsed.address,
+				fromName: fromParsed.name,
+				receivedTime: Number(msgData.internalDate) || Date.now(),
+				folderId: "INBOX",
+				summary: msgData.snippet || "",
+				content: extractBodyFromPayload(msgData.payload),
+			});
+		} catch {
+			// Skip unreadable message without failing entire batch
+		}
+	}
+
+	return messages;
+}
+
+/**
+ * GUARDRAIL: Creates a DRAFT in Gmail only — never sends!
+ */
+async function createGmailDraftReply(
+	accessToken: string,
+	original: WorkspaceMailMessage,
+	draftBody: string,
+): Promise<string | null> {
 	try {
-		const url = `https://mail.zoho.in/api/accounts/${accountId}/messages/${messageId}/content`;
-		const resp = await axios.get(url, {
-			headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
-			timeout: 10_000,
-		});
-		return resp.data?.data?.content ?? "";
+		const rawMime = [
+			`To: ${original.fromAddress}`,
+			`Subject: Re: ${original.subject}`,
+			"MIME-Version: 1.0",
+			'Content-Type: text/plain; charset="UTF-8"',
+			"",
+			draftBody,
+		].join("\r\n");
+
+		const encoded = Buffer.from(rawMime, "utf8")
+			.toString("base64")
+			.replace(/\+/g, "-")
+			.replace(/\//g, "_")
+			.replace(/=+$/, "");
+
+		const resp = await fetch(
+			"https://gmail.googleapis.com/gmail/v1/users/me/drafts",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${accessToken}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					message: {
+						raw: encoded,
+						...(original.threadId ? { threadId: original.threadId } : {}),
+					},
+				}),
+			},
+		);
+		if (!resp.ok) return null;
+		const data = (await resp.json()) as { id?: string };
+		return data.id || null;
 	} catch {
-		return "";
+		return null;
 	}
 }
 
@@ -125,11 +228,18 @@ export async function syncAndClassifyEmails(
 	let errors = 0;
 	const results: Array<{ id: string }> = [];
 
-	const accessToken = await zohoOAuth.getValidAccessToken(connectionId);
+	const mailboxEmail = accountId?.includes("@")
+		? accountId
+		: googleWorkspaceAuth.getDefaultSubjectEmail();
 
-	let messages: ZohoMailMessage[] = [];
+	const accessToken = await googleWorkspaceAuth.getDelegatedAccessToken(
+		[WORKSPACE_SCOPES.GMAIL_MODIFY, WORKSPACE_SCOPES.GMAIL_COMPOSE],
+		mailboxEmail,
+	);
+
+	let messages: WorkspaceMailMessage[] = [];
 	try {
-		messages = await fetchZohoEmails(accessToken, accountId, limit);
+		messages = await fetchGmailUnreadMessages(accessToken, limit);
 	} catch (err: any) {
 		await auditLog({
 			userId: adminUserId,
@@ -139,29 +249,30 @@ export async function syncAndClassifyEmails(
 			errorMessage: err.message,
 			retryable: true,
 			externalApiCalled: true,
-			externalService: "zoho_mail",
+			externalService: "google_workspace_gmail",
 		});
 		throw err;
 	}
 
 	for (const msg of messages) {
 		try {
-			const content = await fetchEmailContent(
-				accessToken,
-				accountId,
-				msg.messageId,
-			);
+			const content = msg.content || msg.summary || "";
 
 			const userPrompt = `
 Subject: ${msg.subject}
 From: ${msg.fromName ?? ""} <${msg.fromAddress}>
-Body preview: ${(content || msg.summary || "").slice(0, 1500)}
+Body preview: ${content.slice(0, 1500)}
 `.trim();
 
 			const { data, meta } = await callGemini<EmailClassificationResult>(
 				CLASSIFY_SYSTEM,
 				userPrompt,
 			);
+
+			// Create a real DRAFT reply in Google Workspace Gmail (NEVER sent automatically)
+			if (data?.draftReply) {
+				await createGmailDraftReply(accessToken, msg, data.draftReply);
+			}
 
 			const auditId = randomUUID();
 

@@ -277,27 +277,8 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
         return apiErr(res, 400, "MISSING_INVITATION_ID", "invitationId is required", false);
       }
 
-      partnerLog("PARTNER_ZOHO_SYNC", { partner_id: partnerId, invitation_id: invitationId });
-
-      let lastErr: Error | null = null;
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          const { ZohoSyncOrchestrator } = await import("../zoho/services/sync-orchestrator");
-          const orchestrator = await ZohoSyncOrchestrator.create();
-          if (!orchestrator) {
-            return apiErr(res, 503, "ZOHO_NOT_CONFIGURED", "Zoho CRM not connected", true);
-          }
-          await orchestrator.runIncrementalSync();
-          partnerLog("PARTNER_ZOHO_SYNC_OK", { partner_id: partnerId, invitation_id: invitationId, attempt, latency_ms: Date.now() - startMs, status: "success" });
-          return apiOk(res, { synced: true }, { latency_ms: Date.now() - startMs });
-        } catch (err: any) {
-          lastErr = err;
-          if (attempt < 3) await new Promise((r) => setTimeout(r, 500 * 2 ** (attempt - 1)));
-        }
-      }
-
-      partnerLog("PARTNER_ZOHO_SYNC_FAILED", { partner_id: partnerId, error: lastErr?.message }, "error" as any);
-      apiErr(res, 502, "PARTNER_ZOHO_SYNC_FAILED", lastErr?.message ?? "Sync failed after 3 attempts", true);
+      partnerLog("PARTNER_ZOHO_DECOMMISSIONED", { partner_id: partnerId, invitation_id: invitationId, latency_ms: Date.now() - startMs });
+      return apiErr(res, 410, "ZOHO_CRM_DECOMMISSIONED", "Zoho CRM has been decommissioned; FintekPro Native CRM is the system of record.", false);
     },
   );
 

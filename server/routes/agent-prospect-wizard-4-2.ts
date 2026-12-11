@@ -20,7 +20,6 @@ import {
 } from "../services/agent-prospect-wizard-service";
 import { schemeGovernanceService } from "../services/scheme-governance-service";
 import { z } from "zod";
-import { ZohoCRMService } from "../zoho/services/crm";
 import { ZohoConnectionResolver } from "../zoho/connection-resolver";
 import { unifiedPortfolioImportService } from "../services/unified-portfolio-import-service";
 import { assertLotsNotDropped } from "../services/holding-transformer";
@@ -344,75 +343,17 @@ router.post("/zoho/webhook", async (req: Request, res: Response) => {
 				continue;
 			}
 
-			// Handle different operations
-			if (operation === "update" || operation === "edit") {
-				// Fetch updated data from Zoho
-				const connection = await ZohoConnectionResolver.resolveForAgent(
-					mapping.owningAgentId || "",
-				);
-				if (connection) {
-					const crmService = new ZohoCRMService(
-						connection.connectionId,
-						connection.zohoDataCenter,
-					);
-					let updatedRecord: any = null;
-
-					if (module === "Leads") {
-						updatedRecord = await crmService.getLead(zohoRecordId);
-					} else if (module === "Contacts") {
-						updatedRecord = await crmService.getContact(zohoRecordId);
-					}
-
-					if (updatedRecord) {
-						// Update prospect with data from Zoho
-						const name = [updatedRecord.First_Name, updatedRecord.Last_Name]
-							.filter(Boolean)
-							.join(" ");
-
-						await db
-							.update(agentProspects)
-							.set({
-								name: name || undefined,
-								email: updatedRecord.Email?.toLowerCase() || undefined,
-								mobile:
-									updatedRecord.Phone || updatedRecord.Mobile || undefined,
-								updatedAt: new Date(),
-							})
-							.where(eq(agentProspects.id, mapping.fintekproEntityId));
-
-						// Update mapping with latest sync time
-						await db
-							.update(zohoEntityMappings)
-							.set({
-								zohoRecordData: updatedRecord,
-								lastSyncedAt: new Date(),
-								syncStatus: "synced",
-								updatedAt: new Date(),
-							})
-							.where(eq(zohoEntityMappings.id, mapping.id));
-
-						console.log(
-							`[Zoho Webhook] Updated prospect ${mapping.fintekproEntityId} from ${module}/${zohoRecordId}`,
-						);
-					}
-				}
-			} else if (operation === "delete") {
-				// Mark mapping as deleted but don't delete the prospect
-				await db
-					.update(zohoEntityMappings)
-					.set({
-						syncStatus: "deleted",
-						updatedAt: new Date(),
-					})
-					.where(eq(zohoEntityMappings.id, mapping.id));
-
-				console.log(
-					`[Zoho Webhook] Marked mapping as deleted for prospect ${mapping.fintekproEntityId}`,
-				);
-			}
+			// Zoho CRM webhook decommissioned
+			return res.status(410).json({
+				success: false,
+				message: "Zoho CRM webhooks have been decommissioned.",
+			});
 		}
 
-		res.json({ success: true, message: "Webhook processed" });
+		res.status(410).json({
+			success: false,
+			message: "Zoho CRM webhooks have been decommissioned.",
+		});
 	} catch (error: any) {
 		console.error("[Zoho Webhook] Error:", error);
 		res.status(500).json({ success: false, message: error.message });

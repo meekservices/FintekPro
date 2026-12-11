@@ -161,35 +161,37 @@ const DEFAULT_PROVIDERS: ProviderPricing[] = [
 		costPerCall: 0.01,
 	},
 
-	// Zoho — separate services
-	{
-		providerName: "zoho-crm",
-		displayName: "Zoho — CRM",
-		description: "Lead & contact management, deal pipeline",
-		costPerCall: 0,
-	},
+	// Zoho Books (Accounting & GST invoicing only — other Zoho products migrated to Google Workspace)
 	{
 		providerName: "zoho-books",
 		displayName: "Zoho — Books",
-		description: "Invoicing & accounting",
+		description: "Invoicing & GST accounting",
+		costPerCall: 0,
+	},
+
+	// Google Workspace
+	{
+		providerName: "google-gmail",
+		displayName: "Google Workspace — Gmail API",
+		description: "Transactional email, advisory notifications & AI email triage",
 		costPerCall: 0,
 	},
 	{
-		providerName: "zoho-campaigns",
-		displayName: "Zoho — Campaigns",
-		description: "Email marketing campaigns",
+		providerName: "google-calendar",
+		displayName: "Google Workspace — Calendar & Meet",
+		description: "Advisor scheduling, Google Meet links & transcripts",
 		costPerCall: 0,
 	},
 	{
-		providerName: "zoho-meeting",
-		displayName: "Zoho — Meeting",
-		description: "Video conferencing & webinars",
+		providerName: "google-drive",
+		displayName: "Google Workspace — Drive, Docs & Slides",
+		description: "Advisor Shared Drives, client proposals & spreadsheets",
 		costPerCall: 0,
 	},
 	{
-		providerName: "zoho-sign",
-		displayName: "Zoho — Sign",
-		description: "Document digital signing",
+		providerName: "google-chat",
+		displayName: "Google Workspace — Chat",
+		description: "Real-time operational alerts & interactive approval cards",
 		costPerCall: 0,
 	},
 
@@ -429,16 +431,15 @@ class ApiUsageTrackingService {
 					: ep.includes("ratio")
 						? "credhive-ratios"
 						: "credhive-details",
-			zoho: (ep) =>
-				ep.includes("book")
-					? "zoho-books"
-					: ep.includes("campaign")
-						? "zoho-campaigns"
-						: ep.includes("meeting")
-							? "zoho-meeting"
-							: ep.includes("sign")
-								? "zoho-sign"
-								: "zoho-crm",
+			zoho: () => "zoho-books",
+			google: (ep) =>
+				ep.includes("gmail")
+					? "google-gmail"
+					: ep.includes("calendar") || ep.includes("meet")
+						? "google-calendar"
+						: ep.includes("drive") || ep.includes("sheets") || ep.includes("slides")
+							? "google-drive"
+							: "google-chat",
 			protean: (ep) => (ep.includes("kra") ? "protean-kra" : "protean-esign"),
 			turtlefin: (ep) =>
 				ep.includes("health")

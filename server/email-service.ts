@@ -1,55 +1,190 @@
 import nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
+import {
+	googleWorkspaceAuth,
+	WORKSPACE_SCOPES,
+} from "./services/google-workspace-auth";
 
 interface EmailOptions {
 	to: string;
 	subject: string;
 	html: string;
 	text?: string;
+	fromEmail?: string;
+	replyTo?: string;
 }
 
 class EmailService {
 	private transporter: Transporter | null = null;
-	private fromEmail: string = "support@fintekpro.com";
+	private fromEmail: string =
+		process.env.GOOGLE_WORKSPACE_SENDER_EMAIL ||
+		process.env.EMAIL_FROM ||
+		"support@fintekpro.com";
 
 	constructor() {
 		this.initializeTransporter();
 	}
 
 	private initializeTransporter() {
-		const host = process.env.EMAIL_HOST;
+		// Support Google Workspace SMTP Relay (smtp-relay.gmail.com) or custom EMAIL_HOST
+		const host =
+			process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST || process.env.EMAIL_HOST;
 		const port = Number.parseInt(process.env.EMAIL_PORT || "587");
 		const user = process.env.EMAIL_USER;
 		const pass = process.env.EMAIL_PASS;
 
-		if (!host || !user || !pass) {
-			console.warn(
-				"⚠️ Email service not configured. Missing EMAIL_HOST, EMAIL_USER, or EMAIL_PASS",
+		if (googleWorkspaceAuth.isDwdConfigured()) {
+			console.log(
+				`[EmailService] ✅ Google Workspace Gmail API (DWD) active as primary email transport (sender=${this.fromEmail})`,
 			);
+		}
+
+		if (!host) {
+			if (!googleWorkspaceAuth.isDwdConfigured()) {
+				console.warn(
+					"⚠️ Email service not configured. Configure GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON (Gmail API DWD) or EMAIL_HOST.",
+				);
+			}
 			return;
 		}
 
 		try {
-			console.log(
-				`[EmailService] 🔧 Initializing with host=${host}, port=${port}, user=${user?.substring(0, 3)}...`,
-			);
+			const isIpAuthRelay =
+				host === "smtp-relay.gmail.com" && (!user || !pass);
 			this.transporter = nodemailer.createTransport({
 				host,
 				port,
-				secure: port === 465, // true for 465, false for other ports
-				auth: {
-					user,
-					pass,
-				},
+				secure: port === 465,
+				...(isIpAuthRelay ? {} : { auth: { user, pass } }),
 			});
 
-			console.log("✅ Email service initialized with SMTP configuration");
+			console.log(
+				`✅ Email SMTP fallback initialized (host=${host}, port=${port}, ipRelay=${isIpAuthRelay})`,
+			);
 		} catch (error) {
-			console.error("❌ Failed to initialize email service:", error);
+			console.error("❌ Failed to initialize SMTP fallback:", error);
 		}
 	}
 
+	/**
+	 * Purpose: Encodes an RFC 2822 MIME message as base64url for Gmail API send.
+	 * Inputs: EmailOptions + sender address.
+	 * Outputs: Base64url string.
+	 */
+	private buildRawMimeMessage(options: EmailOptions, sender: string): string {
+		const headers = [
+			`From: "FintekPro" <${sender}>`,
+			`To: ${options.to}`,
+			`Subject: =?UTF-8?B?${Buffer.from(options.subject, "utf8").toString("base64")}?=`,
+			"MIME-Version: 1.0",
+			'Content-Type: text/html; charset="UTF-8"',
+		];
+		if (options.replyTo) {
+			headers.push(`Reply-To: ${options.replyTo}`);
+		}
+		const mime = `${headers.join("\r\n")}\r\n\r\n${options.html || options.text || ""}`;
+		return Buffer.from(mime, "utf8")
+			.toString("base64")
+			.replace(/\+/g, "-")
+			.replace(/\//g, "_")
+			.replace(/=+$/, "");
+	}
+
+	/**
+	 * Purpose: Sends email via Google Workspace Gmail API using Domain-Wide Delegation.
+	 * Inputs: EmailOptions.
+	 * Outputs: Promise<boolean>.
+	 * Edge cases: Retries up to 3 times on 429/5xx transient responses.
+	 */
+	private async sendViaGmailApi(options: EmailOptions): Promise<boolean> {
+		const startMs = Date.now();
+		const sender = googleWorkspaceAuth.getDefaultSubjectEmail(
+			options.fromEmail || this.fromEmail,
+		);
+		const raw = this.buildRawMimeMessage(options, sender);
+
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			try {
+				const accessToken = await googleWorkspaceAuth.getDelegatedAccessToken(
+					[WORKSPACE_SCOPES.GMAIL_SEND],
+					sender,
+				);
+
+				const resp = await fetch(
+					"https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${accessToken}`,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({ raw }),
+					},
+				);
+
+				if (resp.ok) {
+					const data = (await resp.json()) as { id?: string };
+					console.log(
+						JSON.stringify({
+							event: "GMAIL_API_EMAIL_SENT",
+							user_id: sender,
+							latency_ms: Date.now() - startMs,
+							status: "SUCCESS",
+							message_id: data.id,
+						}),
+					);
+					return true;
+				}
+
+				const isRetryable = resp.status === 429 || resp.status >= 500;
+				if (isRetryable && attempt < 3) {
+					await new Promise((r) => setTimeout(r, 500 * 2 ** (attempt - 1)));
+					continue;
+				}
+
+				const errText = await resp.text();
+				console.warn(
+					JSON.stringify({
+						event: "GMAIL_API_EMAIL_FAILED",
+						user_id: sender,
+						latency_ms: Date.now() - startMs,
+						status: "ERROR",
+						http_status: resp.status,
+						error: errText.slice(0, 200),
+					}),
+				);
+				return false;
+			} catch (err) {
+				if (attempt < 3) {
+					await new Promise((r) => setTimeout(r, 500 * 2 ** (attempt - 1)));
+					continue;
+				}
+				console.warn(
+					JSON.stringify({
+						event: "GMAIL_API_EMAIL_EXCEPTION",
+						user_id: sender,
+						latency_ms: Date.now() - startMs,
+						status: "ERROR",
+						error: err instanceof Error ? err.message : String(err),
+					}),
+				);
+				return false;
+			}
+		}
+		return false;
+	}
+
 	async sendEmail(options: EmailOptions): Promise<boolean> {
+		// 1. Primary: Google Workspace Gmail API (DWD)
+		if (googleWorkspaceAuth.isDwdConfigured()) {
+			const sent = await this.sendViaGmailApi(options);
+			if (sent) return true;
+			console.warn(
+				"[EmailService] Gmail API send failed, falling back to SMTP Relay if configured...",
+			);
+		}
+
+		// 2. Secondary fallback: Google Workspace SMTP Relay / Nodemailer
 		if (!this.transporter) {
 			console.log(
 				"📧 [SIMULATED] Email to:",
@@ -72,14 +207,15 @@ class EmailService {
 		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
 			try {
 				const info = await this.transporter.sendMail({
-					from: `"FintekPro" <${this.fromEmail}>`,
+					from: `"FintekPro" <${options.fromEmail || this.fromEmail}>`,
 					to: options.to,
+					replyTo: options.replyTo,
 					subject: options.subject,
 					text: options.text,
 					html: options.html,
 				});
 
-				console.log("✅ Email sent successfully:", info.messageId);
+				console.log("✅ Email sent via SMTP fallback:", info.messageId);
 				return true;
 			} catch (error: unknown) {
 				const errCode =

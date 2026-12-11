@@ -3,78 +3,33 @@ import { Router } from "express";
 import { db } from "../db";
 import { meetingBookings, users } from "@shared/schema";
 import { eq, and, desc, gte, lte } from "drizzle-orm";
-import { zohoMeetingService } from "../services/zoho-meeting-service";
 import { videoConferencingService, VideoPlatform } from "../services/video-conferencing-service";
+import { googleCalendarService } from "../services/google-calendar-service";
 import { meetingNotificationService } from "../services/meeting-notification-service";
 import { z } from "zod";
 
 const router = Router();
 
-router.get("/test-zoho-connection", async (req, res) => {
-	try {
-		const result = await zohoMeetingService.testConnection();
-		res.json(result);
-	} catch (error: any) {
-		res.status(500).json({
-			success: false,
-			message: "Error testing Zoho connection",
-			details: error.message,
-		});
-	}
+router.get("/test-zoho-connection", async (_req, res) => {
+	res.status(410).json({
+		success: false,
+		message: "Zoho Meeting has been decommissioned. Use Google Workspace Meet (/api/google-calendar/test).",
+		providers: videoConferencingService.getAvailableProviders(),
+	});
 });
 
-router.get("/zoho-oauth-url", async (req, res) => {
-	try {
-		const baseUrl = `${req.protocol}://${req.get("host")}`;
-		const redirectUri = `${baseUrl}/api/meetings/zoho-oauth-callback`;
-		const oauthUrl = zohoMeetingService.getOAuthUrl(redirectUri);
-		res.json({
-			success: true,
-			oauthUrl,
-			instructions:
-				"Visit the URL to authorize Zoho Meeting. After authorization, copy the refresh token from the callback response and update ZOHO_REFRESH_TOKEN secret.",
-		});
-	} catch (error: any) {
-		res.status(500).json({
-			success: false,
-			message: "Error generating OAuth URL",
-			details: error.message,
-		});
-	}
+router.get("/zoho-oauth-url", async (_req, res) => {
+	res.status(410).json({
+		success: false,
+		message: "Zoho Meeting has been decommissioned. Use Google Workspace Meet.",
+	});
 });
 
-router.get("/zoho-oauth-callback", async (req, res) => {
-	try {
-		const { code } = req.query;
-		if (!code || typeof code !== "string") {
-			return res.status(400).json({
-				success: false,
-				message: "Missing authorization code",
-			});
-		}
-
-		const baseUrl = `${req.protocol}://${req.get("host")}`;
-		const redirectUri = `${baseUrl}/api/meetings/zoho-oauth-callback`;
-
-		const tokens = await zohoMeetingService.exchangeCodeForTokens(
-			code,
-			redirectUri,
-		);
-
-		res.json({
-			success: true,
-			message:
-				"Authorization successful! Copy the refresh_token below and update your ZOHO_REFRESH_TOKEN secret.",
-			refresh_token: tokens.refresh_token,
-			access_token_expires_in: tokens.expires_in,
-		});
-	} catch (error: any) {
-		res.status(500).json({
-			success: false,
-			message: "Error exchanging code for tokens",
-			details: error.response?.data || error.message,
-		});
-	}
+router.get("/zoho-oauth-callback", async (_req, res) => {
+	res.status(410).json({
+		success: false,
+		message: "Zoho Meeting has been decommissioned. Use Google Workspace Meet.",
+	});
 });
 
 // POST /api/meetings/schedule - Alias for agent-book endpoint (agents schedule meetings with clients)
@@ -318,7 +273,7 @@ router.delete("/:id", async (req, res) => {
 		}
 
 		if (booking[0].zohoMeetingId) {
-			await zohoMeetingService.cancelMeeting(booking[0].zohoMeetingId);
+			await videoConferencingService.cancelMeeting(booking[0].zohoMeetingId);
 		}
 
 		const [updated] = await db

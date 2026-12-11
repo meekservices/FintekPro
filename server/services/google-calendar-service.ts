@@ -14,6 +14,10 @@ import {
 	calendar_v3,
 	auth as googleAuth,
 } from "@googleapis/calendar";
+import {
+	googleWorkspaceAuth,
+	WORKSPACE_SCOPES,
+} from "./google-workspace-auth";
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 1000;
@@ -33,6 +37,8 @@ export interface GoogleCalendarEventInput {
 	attendeeEmails?: string[];
 	createMeetLink?: boolean;
 	userId?: string | number;
+	hostEmail?: string;
+	calendarId?: string;
 	metadata?: Record<string, string>;
 }
 
@@ -231,6 +237,9 @@ export class GoogleCalendarService {
 	 * Edge cases: None.
 	 */
 	public isConfigured(): boolean {
+		if (googleWorkspaceAuth.isDwdConfigured()) {
+			return true;
+		}
 		if (!this.calendarClient || !this.refreshToken) {
 			this.initializeClient();
 		}
@@ -239,6 +248,34 @@ export class GoogleCalendarService {
 			this.oauth2Client &&
 			this.refreshToken
 		);
+	}
+
+	/**
+	 * Purpose: Resolves a Google Calendar v3 client using Domain-Wide Delegation (primary)
+	 *          or configured OAuth2 refresh token (fallback).
+	 */
+	private async getCalendarClient(
+		hostEmail?: string,
+	): Promise<calendar_v3.Calendar> {
+		if (googleWorkspaceAuth.isDwdConfigured()) {
+			const token = await googleWorkspaceAuth.getDelegatedAccessToken(
+				[WORKSPACE_SCOPES.CALENDAR, WORKSPACE_SCOPES.CALENDAR_EVENTS],
+				hostEmail,
+			);
+			const dwdAuth = new googleAuth.OAuth2();
+			dwdAuth.setCredentials({ access_token: token });
+			return googleCalendar({ version: "v3", auth: dwdAuth });
+		}
+
+		if (!this.calendarClient) {
+			this.initializeClient();
+		}
+		if (!this.calendarClient) {
+			throw new Error(
+				"Google Calendar credentials are not configured. Set GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON (DWD) or OAuth2 credentials.",
+			);
+		}
+		return this.calendarClient;
 	}
 
 	/**
@@ -375,11 +412,11 @@ export class GoogleCalendarService {
 	): Promise<GoogleCalendarEventResult> {
 		const startTimeMs = Date.now();
 
-		if (!this.isConfigured() || !this.calendarClient) {
+		if (!this.isConfigured()) {
 			const error = {
 				error_code: "CALENDAR_NOT_CONFIGURED",
 				message:
-					"Google Calendar credentials are not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN.",
+					"Google Calendar credentials are not configured. Set GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON (DWD) or GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN.",
 				retryable: false,
 			};
 			console.error(
@@ -391,6 +428,8 @@ export class GoogleCalendarService {
 			);
 			throw new Error(error.message);
 		}
+		const activeClient = await this.getCalendarClient(input.hostEmail);
+		const targetCalendarId = input.calendarId || this.calendarId;
 
 		const timeZone =
 			input.timeZone ||
@@ -437,8 +476,8 @@ export class GoogleCalendarService {
 		}
 
 		const eventResult = await withRetry(async () => {
-			const response = await this.calendarClient!.events.insert({
-				calendarId: this.calendarId,
+			const response = await activeClient.events.insert({
+				calendarId: targetCalendarId,
 				conferenceDataVersion: input.createMeetLink ? 1 : 0,
 				requestBody,
 			});
@@ -552,16 +591,18 @@ export class GoogleCalendarService {
 	public async deleteEvent(
 		eventId: string,
 		userId?: string | number,
+		hostEmail?: string,
 	): Promise<boolean> {
 		const startTimeMs = Date.now();
 
-		if (!this.isConfigured() || !this.calendarClient) {
+		if (!this.isConfigured()) {
 			throw new Error("Google Calendar credentials are not configured");
 		}
+		const activeClient = await this.getCalendarClient(hostEmail);
 
 		try {
 			await withRetry(async () => {
-				await this.calendarClient!.events.delete({
+				await activeClient.events.delete({
 					calendarId: this.calendarId,
 					eventId,
 				});
@@ -651,6 +692,108 @@ export class GoogleCalendarService {
 				}),
 			);
 			throw error;
+		}
+	}
+
+	/**
+	 * Purpose: Queries advisor availability across Google Workspace calendars via freebusy.query.
+	 * Inputs: emails (string[]), timeMin (Date), timeMax (Date), hostEmail (optional).
+	 * Outputs: Record<email, Array<{ start: string; end: string }>>.
+	 * Edge cases: Returns empty busy slots for inaccessible calendars.
+	 */
+	public async queryFreeBusy(
+		emails: string[],
+		timeMin: Date,
+		timeMax: Date,
+		hostEmail?: string,
+	): Promise<Record<string, Array<{ start: string; end: string }>>> {
+		const activeClient = await this.getCalendarClient(hostEmail);
+		const res = await withRetry(async () => {
+			return await activeClient.freebusy.query({
+				requestBody: {
+					timeMin: timeMin.toISOString(),
+					timeMax: timeMax.toISOString(),
+					items: emails.map((id) => ({ id })),
+				},
+			});
+		}, "freebusy.query");
+
+		const result: Record<string, Array<{ start: string; end: string }>> = {};
+		const calendars = res.data.calendars || {};
+		for (const email of emails) {
+			const busy = calendars[email]?.busy || [];
+			result[email] = busy
+				.filter((b): b is { start: string; end: string } =>
+					Boolean(b.start && b.end),
+				)
+				.map((b) => ({ start: b.start, end: b.end }));
+		}
+		return result;
+	}
+
+	/**
+	 * Purpose: Fetches transcript text for a completed Google Meet session via Meet REST API v2.
+	 * Inputs: meetingCode (string, e.g. "abc-defg-hij"), hostEmail (optional).
+	 * Outputs: Concatenated transcript text or null if unavailable.
+	 * Edge cases: Gracefully returns null if Meet API scope or transcript is unavailable.
+	 */
+	public async fetchMeetTranscript(
+		meetingCode: string,
+		hostEmail?: string,
+	): Promise<string | null> {
+		if (!googleWorkspaceAuth.isDwdConfigured() || !meetingCode) return null;
+
+		try {
+			const token = await googleWorkspaceAuth.getDelegatedAccessToken(
+				[WORKSPACE_SCOPES.MEET_SPACE_READ],
+				hostEmail,
+			);
+
+			const filter = encodeURIComponent(`space.meeting_code="${meetingCode}"`);
+			const confResp = await fetch(
+				`https://meet.googleapis.com/v2/conferenceRecords?filter=${filter}`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (!confResp.ok) return null;
+
+			const confData = (await confResp.json()) as {
+				conferenceRecords?: Array<{ name?: string }>;
+			};
+			const recordName = confData.conferenceRecords?.[0]?.name;
+			if (!recordName) return null;
+
+			const trResp = await fetch(
+				`https://meet.googleapis.com/v2/${recordName}/transcripts`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (!trResp.ok) return null;
+
+			const trData = (await trResp.json()) as {
+				transcripts?: Array<{ name?: string }>;
+			};
+			const transcriptName = trData.transcripts?.[0]?.name;
+			if (!transcriptName) return null;
+
+			const entriesResp = await fetch(
+				`https://meet.googleapis.com/v2/${transcriptName}/entries?pageSize=250`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (!entriesResp.ok) return null;
+
+			const entriesData = (await entriesResp.json()) as {
+				transcriptEntries?: Array<{ text?: string }>;
+			};
+			const lines = (entriesData.transcriptEntries || [])
+				.map((e) => e.text?.trim())
+				.filter((t): t is string => Boolean(t));
+
+			return lines.length > 0 ? lines.join("\n") : null;
+		} catch (err) {
+			console.warn(
+				"[GoogleCalendarService] Meet transcript fetch failed (non-blocking):",
+				err instanceof Error ? err.message : String(err),
+			);
+			return null;
 		}
 	}
 }

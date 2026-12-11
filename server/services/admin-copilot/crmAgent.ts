@@ -16,16 +16,9 @@
 import { db } from "../../db";
 import { aiCrmLeadActions } from "@shared/schema/admin-copilot";
 import { eq, desc } from "drizzle-orm";
-import { ZohoCRMService } from "../../zoho/services/crm";
 import { callGemini } from "../../gemini-service";
 import { auditLog } from "../../logger";
 import { createTaskFromSource } from "./taskAgent";
-
-// ── Factory: build CRM service from connection ─────────────────────────────
-function buildCrmService(connectionId: string): ZohoCRMService {
-	const dataCenter = process.env.ZOHO_DATA_CENTER || "com";
-	return new ZohoCRMService(connectionId, dataCenter);
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Sync CRM Leads
@@ -41,44 +34,19 @@ export async function syncCrmLeads(
 	adminUserId: string,
 ): Promise<{ synced: number; intelligenceGenerated: number }> {
 	const start = Date.now();
-	let leads: any[] = [];
-	let isNative = false;
-
-	if (!connectionId || connectionId === "native" || connectionId === "fintekpro_native") {
-		isNative = true;
-		const { prospectLeads } = await import("@shared/schema/crm");
-		const nativeRows = await db.select().from(prospectLeads).limit(200);
-		leads = nativeRows.map((l) => ({
-			id: l.id,
-			First_Name: l.primaryContactName?.split(" ")[0] || l.companyName,
-			Last_Name: l.primaryContactName?.split(" ").slice(1).join(" ") || "",
-			Email: l.primaryEmail,
-			Phone: l.primaryMobile,
-			Company: l.companyName,
-			Lead_Source: l.source || "Native CRM",
-			Lead_Status: l.status || "New",
-		}));
-	} else {
-		try {
-			const crm = buildCrmService(connectionId);
-			leads = await crm.getLeads(200);
-		} catch (err: any) {
-			console.warn("[CRM Agent] Zoho CRM unavailable, falling back to native leads:", err.message);
-			isNative = true;
-			const { prospectLeads } = await import("@shared/schema/crm");
-			const nativeRows = await db.select().from(prospectLeads).limit(200);
-			leads = nativeRows.map((l) => ({
-				id: l.id,
-				First_Name: l.primaryContactName?.split(" ")[0] || l.companyName,
-				Last_Name: l.primaryContactName?.split(" ").slice(1).join(" ") || "",
-				Email: l.primaryEmail,
-				Phone: l.primaryMobile,
-				Company: l.companyName,
-				Lead_Source: l.source || "Native CRM",
-				Lead_Status: l.status || "New",
-			}));
-		}
-	}
+	const isNative = true;
+	const { prospectLeads } = await import("@shared/schema/crm");
+	const nativeRows = await db.select().from(prospectLeads).limit(200);
+	const leads: any[] = nativeRows.map((l) => ({
+		id: l.id,
+		First_Name: l.primaryContactName?.split(" ")[0] || l.companyName,
+		Last_Name: l.primaryContactName?.split(" ").slice(1).join(" ") || "",
+		Email: l.primaryEmail,
+		Phone: l.primaryMobile,
+		Company: l.companyName,
+		Lead_Source: l.source || "Native CRM",
+		Lead_Status: l.status || "New",
+	}));
 
 	let intelligenceGenerated = 0;
 
@@ -282,11 +250,15 @@ export async function updateLeadStage(
 		.limit(1);
 
 	if (!record) throw new Error("CRM lead action not found");
-	if (!record.zohoLeadId)
-		throw new Error("Lead has no Zoho Lead ID — cannot update stage");
 
-	const crm = buildCrmService(connectionId);
-	await crm.updateLeadStatus(record.zohoLeadId, newStage);
+	// Update native prospectLeads stage if linked
+	if (record.zohoLeadId) {
+		const { prospectLeads } = await import("@shared/schema/crm");
+		await db
+			.update(prospectLeads)
+			.set({ status: newStage, updatedAt: new Date() })
+			.where(eq(prospectLeads.id, record.zohoLeadId));
+	}
 
 	await db
 		.update(aiCrmLeadActions)
@@ -306,43 +278,43 @@ export async function updateLeadStage(
 		agentAction: "update_lead_stage",
 		entityId: crmLeadActionId,
 		entityType: "ai_crm_lead_actions",
-		outputSummary: `Lead stage updated → ${newStage}`,
+		outputSummary: `Native CRM lead stage updated → ${newStage}`,
 		latencyMs: Date.now() - start,
 		status: "success",
 		approvalStatus: "approved",
-		externalApiCalled: true,
-		externalService: "zoho_crm",
+		externalApiCalled: false,
+		externalService: "fintekpro_native_crm",
 		externalCallStatus: "success",
 		externalCallMs: Date.now() - start,
 	});
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4. Sync Deals (for revenue reconciliation context)
+// 4. Sync Deals (Native CRM)
 // ─────────────────────────────────────────────────────────────────────────────
 export async function syncDeals(
-	connectionId: string,
+	_connectionId: string,
 	adminUserId: string,
 ): Promise<{ dealCount: number; totalExpectedRevenue: number }> {
 	const start = Date.now();
-	const crm = buildCrmService(connectionId);
-	const contacts = await crm.getContacts(100);
+	const { prospectLeads } = await import("@shared/schema/crm");
+	const leads = await db.select().from(prospectLeads).limit(200);
 
 	await auditLog({
 		userId: adminUserId,
 		userRole: "admin",
 		agentType: "crm",
 		agentAction: "sync_deals",
-		outputSummary: `Synced ${contacts.length} CRM contacts for revenue context`,
+		outputSummary: `Synced ${leads.length} native CRM leads for revenue context`,
 		latencyMs: Date.now() - start,
 		status: "success",
-		externalApiCalled: true,
-		externalService: "zoho_crm",
+		externalApiCalled: false,
+		externalService: "fintekpro_native_crm",
 		externalCallStatus: "success",
 		externalCallMs: Date.now() - start,
 	});
 
-	return { dealCount: contacts.length, totalExpectedRevenue: 0 };
+	return { dealCount: leads.length, totalExpectedRevenue: 0 };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

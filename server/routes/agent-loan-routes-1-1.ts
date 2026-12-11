@@ -479,50 +479,8 @@ router.post("/applications", async (req: Request, res: Response) => {
 			} catch (_) {}
 		}
 
-		let zohoLeadId: string | null = null;
-		try {
-			const { ZohoConnectionResolver } = await import(
-				"../zoho/connection-resolver"
-			);
-			const { ZohoCRMService } = await import("../zoho/services/crm");
-			const connection = await ZohoConnectionResolver.resolveForAgent(agentId);
-			if (connection) {
-				const crmService = new ZohoCRMService(
-					connection.connectionId,
-					connection.zohoDataCenter,
-				);
-				const masterZohoAccountId =
-					await ZohoConnectionResolver.getMasterAgentZohoAccountId(
-						connection.connectionId,
-					);
-				zohoLeadId = await crmService.syncLoanLeadToCRM({
-					applicationId: application.id,
-					applicationNumber,
-					applicantName: parsed.applicantName,
-					applicantEmail: parsed.applicantEmail,
-					applicantPhone: parsed.applicantPhone,
-					loanType: parsed.loanType,
-					requestedAmount: parsed.requestedAmount.toString(),
-					requestedTenure: parsed.requestedTenure,
-					loanPurpose: parsed.loanPurpose,
-					processingMode: parsed.processingMode,
-					financierName: parsed.financierName,
-					bankerName: parsed.bankerName,
-					bankerMobile: parsed.bankerMobile,
-					bankerEmail: parsed.bankerEmail,
-					agentId,
-					masterAgentZohoAccountId: masterZohoAccountId || undefined,
-				});
-				console.log(
-					`[Zoho CRM] Loan lead ${applicationNumber} synced to Zoho Lead ${zohoLeadId}`,
-				);
-			}
-		} catch (zohoError: any) {
-			console.warn(
-				"[Zoho CRM] Loan lead sync failed (non-blocking):",
-				zohoError?.message,
-			);
-		}
+		// Zoho CRM decommissioned — loan leads are managed natively in FintekPro DB
+		const zohoLeadId: string | null = null;
 
 		res.status(201).json({
 			success: true,

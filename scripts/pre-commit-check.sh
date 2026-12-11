@@ -127,8 +127,7 @@ if [[ -n "$SERVER_STAGED" ]]; then
     # Kill after 90s if still running
     ( sleep 90 && kill -0 "$ESLINT_PID" 2>/dev/null && kill "$ESLINT_PID" && echo -e "${INFO}ESLint timed out (90s) — skipping locally, CI will catch errors" ) &
     WATCHDOG_PID=$!
-    wait "$ESLINT_PID" 2>/dev/null
-    ESLINT_EXIT=$?
+    wait "$ESLINT_PID" 2>/dev/null || ESLINT_EXIT=$?
     # Cancel watchdog if ESLint finished in time (|| true: PID may already be dead if watchdog fired)
     kill "$WATCHDOG_PID" 2>/dev/null || true
     wait "$WATCHDOG_PID" 2>/dev/null || true

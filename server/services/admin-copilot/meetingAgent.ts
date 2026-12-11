@@ -19,17 +19,11 @@ import {
 	aiMeetingFollowups,
 } from "@shared/schema/admin-copilot";
 import { eq } from "drizzle-orm";
-import { createZohoMeetingService } from "../../zoho/services/meeting";
 import { videoConferencingService, VideoPlatform } from "../video-conferencing-service";
+import { googleCalendarService } from "../google-calendar-service";
 import { callGemini } from "../../gemini-service";
 import { auditLog } from "../../logger";
 import { createTaskFromSource } from "./taskAgent";
-
-// ── Factory ───────────────────────────────────────────────────────────────────
-function buildMeetingService(connectionId: string) {
-	const dataCenter = process.env.ZOHO_DATA_CENTER || "in";
-	return createZohoMeetingService(connectionId, dataCenter);
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Schedule Meeting (creates DRAFT — no invite sent until Admin approves)
@@ -159,8 +153,9 @@ export async function sendMeetingInvite(
 		duration: record.durationMin || 60,
 		timezone: record.timezone || "Asia/Kolkata",
 		participantEmails,
-		platform: platform || "auto",
+		platform: platform || "google",
 		userId: adminUserId,
+		hostEmail: record.hostEmail || undefined,
 	});
 
 	const meetingKey = session.meetingId || "";

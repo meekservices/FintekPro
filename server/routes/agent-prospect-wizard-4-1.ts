@@ -20,7 +20,6 @@ import {
 } from "../services/agent-prospect-wizard-service";
 import { schemeGovernanceService } from "../services/scheme-governance-service";
 import { z } from "zod";
-import { ZohoCRMService } from "../zoho/services/crm";
 import { ZohoConnectionResolver } from "../zoho/connection-resolver";
 import { unifiedPortfolioImportService } from "../services/unified-portfolio-import-service";
 import { assertLotsNotDropped } from "../services/holding-transformer";
@@ -412,109 +411,9 @@ router.post("/zoho/import/leads", async (req: Request, res: Response) => {
 			targetAgentId = assignToAgentId;
 		}
 
-		const crmService = new ZohoCRMService(
-			connection.connectionId,
-			connection.zohoDataCenter,
-		);
-		const leads = await crmService.getLeads(limit);
-
-		if (!leads || leads.length === 0) {
-			return res.json({
-				success: true,
-				imported: 0,
-				skipped: 0,
-				message: "No leads found in Zoho CRM",
-			});
-		}
-
-		let imported = 0;
-		let skipped = 0;
-		const importedProspects: any[] = [];
-
-		for (const lead of leads) {
-			const name =
-				[lead.First_Name, lead.Last_Name].filter(Boolean).join(" ") ||
-				"Unknown";
-			const email = lead.Email?.toLowerCase();
-			const mobile = lead.Phone || lead.Mobile;
-
-			// Check for existing prospect with same email/phone for target agent
-			if (skipExisting) {
-				const existingCheck =
-					await agentProspectWizardService.checkForExistingProspect(
-						targetAgentId,
-						undefined,
-						email,
-						mobile,
-					);
-				if (existingCheck.isDuplicate) {
-					skipped++;
-					continue;
-				}
-			}
-
-			// Create prospect from Zoho lead under target agent
-			const prospectData = {
-				name,
-				email,
-				mobile,
-				notes: `Imported from Zoho CRM (Lead ID: ${lead.id})${assignToAgentId ? ` by master agent ${agentId}` : ""}\n${lead.Description || ""}`,
-			};
-
-			const prospectId = await agentProspectWizardService.createProspect(
-				targetAgentId,
-				prospectData,
-			);
-
-			if (typeof prospectId === "string") {
-				storage
-					.createAgentNotification({
-						agentId: targetAgentId,
-						title: "Prospect Imported from Zoho CRM",
-						body: `${prospectData.name} was imported from Zoho CRM as a new prospect.`,
-						type: "prospect",
-						link: `/agent-prospect-wizard?edit=${prospectId}`,
-					})
-					.catch(() => {});
-
-				// Create entity mapping for two-way sync
-				const { db } = await import("../db");
-				const { zohoEntityMappings } = await import("@shared/schema");
-
-				await db.insert(zohoEntityMappings).values({
-					connectionId: connection.connectionId,
-					fintekproEntityType: "prospect",
-					fintekproEntityId: prospectId,
-					zohoService: "CRM",
-					zohoModule: "Leads",
-					zohoRecordId: lead.id!,
-					zohoRecordData: lead,
-					owningAgentId: targetAgentId,
-					syncDirection: "from_zoho",
-					lastSyncedAt: new Date(),
-					syncStatus: "synced",
-				});
-
-				imported++;
-				importedProspects.push({
-					prospectId,
-					zohoLeadId: lead.id,
-					name,
-					assignedTo: targetAgentId,
-				});
-			}
-		}
-
-		console.log(
-			`[Zoho Import] Master agent ${agentId} imported ${imported} leads for agent ${targetAgentId}, skipped ${skipped}`,
-		);
-		res.json({
-			success: true,
-			imported,
-			skipped,
-			total: leads.length,
-			prospects: importedProspects,
-			message: `Successfully imported ${imported} leads from Zoho CRM`,
+		return res.status(410).json({
+			success: false,
+			message: "Zoho CRM lead import has been decommissioned. Manage leads natively in FintekPro CRM.",
 		});
 	} catch (error: any) {
 		console.error("[Zoho Import] Error importing leads:", error);
@@ -581,106 +480,9 @@ router.post("/zoho/import/contacts", async (req: Request, res: Response) => {
 			targetAgentId = assignToAgentId;
 		}
 
-		const crmService = new ZohoCRMService(
-			connection.connectionId,
-			connection.zohoDataCenter,
-		);
-		const contacts = await crmService.getContacts(limit);
-
-		if (!contacts || contacts.length === 0) {
-			return res.json({
-				success: true,
-				imported: 0,
-				skipped: 0,
-				message: "No contacts found in Zoho CRM",
-			});
-		}
-
-		let imported = 0;
-		let skipped = 0;
-		const importedProspects: any[] = [];
-
-		for (const contact of contacts) {
-			const name =
-				[contact.First_Name, contact.Last_Name].filter(Boolean).join(" ") ||
-				"Unknown";
-			const email = contact.Email?.toLowerCase();
-			const mobile = contact.Phone || contact.Mobile;
-
-			if (skipExisting) {
-				const existingCheck =
-					await agentProspectWizardService.checkForExistingProspect(
-						targetAgentId,
-						undefined,
-						email,
-						mobile,
-					);
-				if (existingCheck.isDuplicate) {
-					skipped++;
-					continue;
-				}
-			}
-
-			const prospectData = {
-				name,
-				email,
-				mobile,
-				notes: `Imported from Zoho CRM (Contact ID: ${contact.id})${assignToAgentId ? ` by master agent ${agentId}` : ""}\n${contact.Description || ""}`,
-			};
-
-			const prospectId = await agentProspectWizardService.createProspect(
-				targetAgentId,
-				prospectData,
-			);
-
-			if (typeof prospectId === "string") {
-				storage
-					.createAgentNotification({
-						agentId: targetAgentId,
-						title: "Prospect Imported from Zoho CRM",
-						body: `${prospectData.name} was imported from Zoho CRM (Contact) as a new prospect.`,
-						type: "prospect",
-						link: `/agent-prospect-wizard?edit=${prospectId}`,
-					})
-					.catch(() => {});
-
-				const { db } = await import("../db");
-				const { zohoEntityMappings } = await import("@shared/schema");
-
-				await db.insert(zohoEntityMappings).values({
-					connectionId: connection.connectionId,
-					fintekproEntityType: "prospect",
-					fintekproEntityId: prospectId,
-					zohoService: "CRM",
-					zohoModule: "Contacts",
-					zohoRecordId: contact.id!,
-					zohoRecordData: contact,
-					owningAgentId: targetAgentId,
-					syncDirection: "from_zoho",
-					lastSyncedAt: new Date(),
-					syncStatus: "synced",
-				});
-
-				imported++;
-				importedProspects.push({
-					prospectId,
-					zohoContactId: contact.id,
-					name,
-					assignedTo: targetAgentId,
-				});
-			}
-		}
-
-		console.log(
-			`[Zoho Import] Master agent ${agentId} imported ${imported} contacts for agent ${targetAgentId}, skipped ${skipped}`,
-		);
-		res.json({
-			success: true,
-			imported,
-			skipped,
-			total: contacts.length,
-			prospects: importedProspects,
-			message: `Successfully imported ${imported} contacts from Zoho CRM`,
+		return res.status(410).json({
+			success: false,
+			message: "Zoho CRM contact import has been decommissioned. Manage contacts natively in FintekPro CRM.",
 		});
 	} catch (error: any) {
 		console.error("[Zoho Import] Error importing contacts:", error);
@@ -741,71 +543,10 @@ router.post(
 				)
 				.limit(1);
 
-			const crmService = new ZohoCRMService(
-				connection.connectionId,
-				connection.zohoDataCenter,
-			);
-
-			if (existingMapping) {
-				// Update existing Zoho record
-				const nameParts = prospect.name?.split(" ") || ["Prospect", "Client"];
-				const updateData = {
-					First_Name: nameParts[0],
-					Last_Name: nameParts.slice(1).join(" ") || "Client",
-					Email: prospect.email || undefined,
-					Phone: prospect.mobile || undefined,
-					Mobile: prospect.mobile || undefined,
-				};
-
-				if (existingMapping.zohoModule === "Leads") {
-					await crmService.updateLead(existingMapping.zohoRecordId, updateData);
-				} else if (existingMapping.zohoModule === "Contacts") {
-					await crmService.updateContact(
-						existingMapping.zohoRecordId,
-						updateData,
-					);
-				}
-
-				await db
-					.update(zohoEntityMappings)
-					.set({
-						zohoRecordData: {
-							...((existingMapping.zohoRecordData as any) || {}),
-							...updateData,
-						},
-						lastSyncedAt: new Date(),
-						syncStatus: "synced",
-						updatedAt: new Date(),
-					})
-					.where(eq(zohoEntityMappings.id, existingMapping.id));
-
-				res.json({
-					success: true,
-					zohoRecordId: existingMapping.zohoRecordId,
-					action: "updated",
-				});
-			} else {
-				// Create new Zoho Lead
-				const masterZohoAccountId =
-					await ZohoConnectionResolver.getMasterAgentZohoAccountId(
-						connection.connectionId,
-					);
-
-				const zohoLeadId = await crmService.syncProspectToLead({
-					name: prospect.name || "Unknown",
-					email: prospect.email || undefined,
-					phone: prospect.mobile || undefined,
-					agentId,
-					prospectId: req.params.id,
-					masterAgentZohoAccountId: masterZohoAccountId || undefined,
-				});
-
-				res.json({
-					success: true,
-					zohoRecordId: zohoLeadId,
-					action: "created",
-				});
-			}
+			return res.status(410).json({
+				success: false,
+				message: "Zoho CRM sync has been decommissioned. Prospects are managed natively in FintekPro CRM.",
+			});
 		} catch (error: any) {
 			console.error("[Zoho Sync] Error syncing to Zoho:", error);
 			res.status(500).json({ success: false, message: error.message });

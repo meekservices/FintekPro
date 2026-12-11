@@ -1,0 +1,54 @@
+[
+  {
+    "id": "marathon-irdai-2024-all5",
+    "stem": "IRDAI_2024_Complete_All5Exams_OneShot_Marathon_16x9_v01",
+    "accentHex": "0x0EA5E9",
+    "badge": "ONE-SHOT MARATHON",
+    "durationBadge": "11-MIN FULL REVISION",
+    "thumbLine1": "IRDAI 2024 COMPLETE",
+    "thumbLine2": "POSP + IC-38 + BQP",
+    "thumbSub": "30D FREE-LOOK • 36M PED • 60M MORATORIUM • 1H/3H",
+    "cardBullets": [
+      "All 5 Exams in 1 Video: POSP, IC-38 & Broker BQP",
+      "100% Updated for IRDAI May/June 2024 Master Circulars",
+      "6 Interactive 1-Mark Exam Quizzes + Free Mocks"
+    ],
+    "items": [
+      { "mp4": "IRDAI_01_POSP_15Hr_2024_Regs_Blueprint_16x9_v01.mp4", "chapterLabel": "IRDAI POSP 15-Hr Blueprint, 30-Day Free-Look, §41 & §45" },
+      { "mp4": "IRDAI_02_IC38_Life_2024_SSV_ULIP_HLV_16x9_v01.mp4", "chapterLabel": "IC-38 Life Insurance: Year-1 SSV, ULIP 5-Yr & §10(10D)" },
+      { "mp4": "IRDAI_03_IC38_Health_2024_PED_Moratorium_RoomRent_16x9_v01.mp4", "chapterLabel": "IC-38 Health: 36m PED, 60m Moratorium & 1h/3h Cashless" },
+      { "mp4": "IRDAI_04_IC38_General_Motor_IDV_NCB_Fire_16x9_v01.mp4", "chapterLabel": "IC-38 General: Motor IDV, NCB, Average Clause & §64VB" },
+      { "mp4": "IRDAI_05_Broker_BQP_Part1_Capital_Fiduciary_IBA_16x9_v01.mp4", "chapterLabel": "Broker BQP Part 1: ₹75L/₹4Cr/₹5Cr Capital, PI & IBA" },
+      { "mp4": "IRDAI_06_Broker_BQP_Part2_Reinsurance_DO_BimaSugam_16x9_v01.mp4", "chapterLabel": "Broker BQP Part 2: Reinsurance Treaties, D&O & Bima Sugam" }
+    ]
+  },
+  {
+    "id": "marathon-nism-xv-2026",
+    "stem": "NISM_XV_Research_Analyst_Complete_OneShot_Marathon_2026_16x9_v01",
+    "accentHex": "0x10B981",
+    "badge": "ONE-SHOT MARATHON",
+    "durationBadge": "22-MIN FULL COURSE",
+    "thumbLine1": "NISM SERIES XV 2026",
+    "thumbLine2": "FULL ONE-SHOT REVISION",
+    "thumbSub": "RAASB 2026 • DCF • COMMODITIES • TECHNICALS • BUYBACKS",
+    "cardBullets": [
+      "12 Core Chapters in 1 Uninterrupted Exam Revision Video",
+      "Updated for BSE RAASB 2026, Reg 19/20 & Budget 2026 Buybacks",
+      "Worked DCF, DuPont, TERP ₹180 & MCX Contango Numericals"
+    ],
+    "items": [
+      { "mp4": "NISM_XV_Ch01_Research_Analyst_Profession_Buy_Sell_Side_16x9_v01.mp4", "chapterLabel": "Ch 1: Buy-Side vs Sell-Side & SEBI UPSI Ethics" },
+      { "mp4": "NISM_XV_Ch04_Fundamentals_of_Research_TopDown_BottomUp_16x9_v01.mp4", "chapterLabel": "Ch 4: Top-Down (EIC), Bottom-Up & Quant Research" },
+      { "mp4": "NISM_XV_Ch05_Economic_Analysis_GDP_Inflation_RBI_Fiscal_16x9_v01.mp4", "chapterLabel": "Ch 5: Real GDP, RBI 4% ± 2% CPI & Twin Deficits" },
+      { "mp4": "NISM_XV_Ch06_Industry_Analysis_Porter_BCG_16x9_v01.mp4", "chapterLabel": "Ch 6: Industry Analysis, Porter 5 Forces & BCG Matrix" },
+      { "mp4": "NISM_XV_Ch07_Company_Business_Governance_Moats_16x9_v01.mp4", "chapterLabel": "Ch 7: Business Quality, Corporate Governance & Moats" },
+      { "mp4": "NISM_XV_Ch08_Financial_Analysis_DuPont_CCC_16x9_v01.mp4", "chapterLabel": "Ch 8: Financial Analysis, DuPont ROE & Cash Conversion Cycle" },
+      { "mp4": "NISM_XV_Ch09_Corporate_Actions_Bonus_Split_Buyback_2026_16x9_v01.mp4", "chapterLabel": "Ch 9: Bonus vs Split, ₹180 TERP & Budget 2026 Buyback Tax" },
+      { "mp4": "NISM_XV_Ch10_Valuation_DCF_DDM_Multiples_16x9_v01.mp4", "chapterLabel": "Ch 10: Equity Valuation — DCF, DDM, P/E & EV/EBITDA" },
+      { "mp4": "NISM_XV_Ch11_Commodities_CostOfCarry_Contango_MCX_16x9_v01.mp4", "chapterLabel": "Ch 11: Commodities, Cost of Carry & MCX Contango" },
+      { "mp4": "NISM_XV_Ch13_Good_Research_Report_SEBI_Reg19_Reg20_16x9_v01.mp4", "chapterLabel": "Ch 13: Good Research Report & SEBI Reg 19/20 Corroboration" },
+      { "mp4": "NISM_XV_Ch14_SEBI_RA_Regulations_RAASB_2026_16x9_v01.mp4", "chapterLabel": "Ch 14: SEBI RA Regulations & BSE RAASB 2026 Compliance" },
+      { "mp4": "NISM_XV_Ch15_Technical_Analysis_Candles_RSI_MACD_16x9_v01.mp4", "chapterLabel": "Ch 15: Technical Analysis — Candlesticks, RSI & MACD" }
+    ]
+  }
+]
