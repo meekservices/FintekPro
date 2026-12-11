@@ -26,6 +26,7 @@ import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank
 import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
+import cfpYoutubeIds from "./cfp-youtube-ids.json";
 import irdaiYoutubeIds from "./irdai-youtube-ids.json";
 import { getCourseQuestionPool } from "./nism-mock-engine-service";
 
@@ -84,6 +85,51 @@ const IRDAI_VIDEO_CATALOG: Array<Omit<AcademyVideoLesson, "youtubeId" | "shortYo
 	},
 ];
 
+const CFP_VIDEO_CATALOG: Array<Omit<AcademyVideoLesson, "youtubeId" | "shortYoutubeId">> = [
+	{
+		id: "cfp-01-tvm-calculator",
+		courseId: "cfp-india",
+		badge: "CFP TVM",
+		title: "CFP India TVM Mastery: Fisher Real Rate, Annuity Due, NPV & XIRR",
+		durationLabel: "1:46",
+	},
+	{
+		id: "cfp-02-investment-planning",
+		courseId: "cfp-india",
+		badge: "PATHWAY 1",
+		title: "CFP India Investment Planning: MPT, CAPM, Sharpe, Alpha & Duration",
+		durationLabel: "1:55",
+	},
+	{
+		id: "cfp-03-retirement-planning",
+		courseId: "cfp-india",
+		badge: "PATHWAY 2",
+		title: "CFP India Retirement Planning: Corpus Math, 14% NPS §80CCD(2) & SWP",
+		durationLabel: "1:54",
+	},
+	{
+		id: "cfp-04-tax-planning",
+		courseId: "cfp-india",
+		badge: "TAX 2025-26",
+		title: "CFP India Tax Planning 2026: §87A ₹12L Trap, 12.5% LTCG, §50AA & SGB",
+		durationLabel: "1:56",
+	},
+	{
+		id: "cfp-05-risk-estate",
+		courseId: "cfp-india",
+		badge: "PATHWAY 3",
+		title: "CFP India Risk & Estate Planning: HLV, MWP §6, Nominee vs Heir & Trusts",
+		durationLabel: "1:55",
+	},
+	{
+		id: "cfp-06-capstone-ethics",
+		courseId: "cfp-india",
+		badge: "CAPSTONE",
+		title: "CFP India Capstone & FPSB Ethics: 6-Step Process, Ratios & Fiduciary Duty",
+		durationLabel: "1:52",
+	},
+];
+
 /**
  * Resolves live YouTube video lessons for a given track slug (zero GCP video hosting).
  *
@@ -96,18 +142,30 @@ function resolveTrackVideos(trackSlug: string): {
 	videoLessons: AcademyVideoLesson[];
 	youtubePlaylistUrl?: string;
 } {
-	if (trackSlug !== "irdai") {
+	const catalogAndStore: Record<
+		string,
+		{
+			catalog: Array<Omit<AcademyVideoLesson, "youtubeId" | "shortYoutubeId">>;
+			store: { _playlistId?: string; videos?: Record<string, string>; shorts?: Record<string, string> };
+		}
+	> = {
+		irdai: {
+			catalog: IRDAI_VIDEO_CATALOG,
+			store: irdaiYoutubeIds as { _playlistId?: string; videos?: Record<string, string>; shorts?: Record<string, string> },
+		},
+		cfp: {
+			catalog: CFP_VIDEO_CATALOG,
+			store: cfpYoutubeIds as { _playlistId?: string; videos?: Record<string, string>; shorts?: Record<string, string> },
+		},
+	};
+	const entry = catalogAndStore[trackSlug];
+	if (!entry) {
 		return { videoLessons: [] };
 	}
-	const store = irdaiYoutubeIds as {
-		_playlistId?: string;
-		videos?: Record<string, string>;
-		shorts?: Record<string, string>;
-	};
-	const videosMap = store.videos ?? {};
-	const shortsMap = store.shorts ?? {};
+	const videosMap = entry.store.videos ?? {};
+	const shortsMap = entry.store.shorts ?? {};
 	const lessons: AcademyVideoLesson[] = [];
-	for (const item of IRDAI_VIDEO_CATALOG) {
+	for (const item of entry.catalog) {
 		const ytId = videosMap[item.id];
 		if (ytId && ytId.trim().length > 0) {
 			lessons.push({
@@ -119,8 +177,8 @@ function resolveTrackVideos(trackSlug: string): {
 	}
 	return {
 		videoLessons: lessons,
-		youtubePlaylistUrl: store._playlistId
-			? `https://www.youtube.com/playlist?list=${store._playlistId}`
+		youtubePlaylistUrl: entry.store._playlistId
+			? `https://www.youtube.com/playlist?list=${entry.store._playlistId}`
 			: undefined,
 	};
 }

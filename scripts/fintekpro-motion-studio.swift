@@ -620,7 +620,10 @@ func renderFrame16x9(
         drawRoundedRect(ctx, CGRect(x: 80, y: 760, width: W - 160, height: 90), radius: 20, fill: cgColor(0x10B981, alpha: 0.16), stroke: cgColor(0x10B981, alpha: 0.7), lineWidth: 2.5)
         drawText(video.quiz.footerHint, in: CGRect(x: 100, y: 788, width: W - 200, height: 40), font: .systemFont(ofSize: 25, weight: .heavy), color: nsColor(0x34D399), align: .center)
 
-        drawText("Educational preparation only • Not affiliated with IRDAI or Insurance Institute of India (III)", in: CGRect(x: 80, y: 905, width: W - 160, height: 28), font: .systemFont(ofSize: 16, weight: .medium), color: nsColor(0x94A3B8), align: .center)
+        let disclaimerLine = video.trustStrip.isEmpty
+            ? "Educational preparation only • Independent FintekPro Academy study material"
+            : "\(video.trustStrip) • Educational preparation only"
+        drawText(disclaimerLine, in: CGRect(x: 80, y: 905, width: W - 160, height: 28), font: .systemFont(ofSize: 16, weight: .medium), color: nsColor(0x94A3B8), align: .center)
     } else {
         // Find active turn
         var activeIdx = 0
@@ -717,8 +720,20 @@ func renderFrame16x9(
     let totalFrac = clamp01(t / max(1.0, timings.totalDurationSec))
     drawRoundedRect(ctx, CGRect(x: 56, y: barY, width: max(12, barW * CGFloat(totalFrac)), height: 12), radius: 6, fill: cgColor(accent))
 
-    // Footer Brand Line
-    drawText("academy.fintekpro.com/tracks/irdai  •  Free Videos + 400+ Updated IRDAI 2024 MCQs", in: CGRect(x: 56, y: 988, width: 1100, height: 28), font: .systemFont(ofSize: 18, weight: .bold), color: nsColor(0x94A3B8))
+    // Footer Brand Line (Track-Aware)
+    let trackFooter: String = {
+        switch pack.trackSlug {
+        case "cfp":
+            return "academy.fintekpro.com/tracks/cfp  •  Free CFP Exam Calculator + 187+ MCQs (EARLYBIRD25)"
+        case "frm":
+            return "academy.fintekpro.com/tracks/frm  •  Free FRM Quant Calculator + 314+ MCQs (EARLYBIRD25)"
+        case "irdai":
+            return "academy.fintekpro.com/tracks/irdai  •  Free Videos + 400+ Updated IRDAI 2024 MCQs"
+        default:
+            return "academy.fintekpro.com/tracks/\(pack.trackSlug)  •  Free Videos, Calculators & Exam Mocks"
+        }
+    }()
+    drawText(trackFooter, in: CGRect(x: 56, y: 988, width: 1220, height: 28), font: .systemFont(ofSize: 18, weight: .bold), color: nsColor(0x94A3B8))
     drawText("SUBSCRIBE @fintekpro", in: CGRect(x: W - 340, y: 988, width: 284, height: 28), font: .monospacedSystemFont(ofSize: 17, weight: .black), color: nsColor(0xFBBF24), align: .right)
 
     NSGraphicsContext.restoreGraphicsState()
@@ -841,7 +856,8 @@ func generateThumbnail(_ video: VideoSpec, outUrl: URL) throws {
     let cardRect = CGRect(x: 816, y: 48, width: 416, height: 500)
     drawRoundedRect(ctx, cardRect, radius: 24, fill: cgColor(0x0D1C34, alpha: 0.94), stroke: cgColor(accent, alpha: 0.65), lineWidth: 3)
     drawRoundedRect(ctx, CGRect(x: cardRect.minX + 24, y: cardRect.minY + 24, width: 220, height: 36), radius: 10, fill: cgColor(0xF59E0B))
-    drawText("HIGH-YIELD 2024", in: CGRect(x: cardRect.minX + 24, y: cardRect.minY + 32, width: 220, height: 22), font: .monospacedSystemFont(ofSize: 16, weight: .black), color: nsColor(0x040A16), align: .center)
+    let badgeYear = pack.trackSlug == "irdai" ? "HIGH-YIELD 2024" : "HIGH-YIELD 2026"
+    drawText(badgeYear, in: CGRect(x: cardRect.minX + 24, y: cardRect.minY + 32, width: 220, height: 22), font: .monospacedSystemFont(ofSize: 16, weight: .black), color: nsColor(0x040A16), align: .center)
 
     for (i, b) in video.shortSpec.bullets.prefix(3).enumerated() {
         let by = cardRect.minY + 86 + CGFloat(i) * 126
@@ -1074,6 +1090,7 @@ let onlyId: String? = {
     if let idx = args.firstIndex(of: "--only"), idx + 1 < args.count { return args[idx + 1] }
     return nil
 }()
+let thumbsOnly = args.contains("--thumbs-only")
 
 let rootUrl = URL(fileURLWithPath: packPath).deletingLastPathComponent().deletingLastPathComponent()
 let packData = try Data(contentsOf: URL(fileURLWithPath: packPath))
@@ -1103,6 +1120,10 @@ for video in pack.videos {
     // 1. High-CTR 1280x720 Thumbnail PNG
     let thumbUrl = thumbDir.appendingPathComponent("\(video.stem).png")
     try generateThumbnail(video, outUrl: thumbUrl)
+    if thumbsOnly {
+        print("{\"event\":\"STUDIO_THUMB_RENDERED\",\"videoId\":\"\(video.id)\",\"status\":\"ok\"}")
+        continue
+    }
 
     // 2. Full 16:9 1080p 30fps Broadcast Master MP4
     let fullAudio = buildStudioAudioMix(

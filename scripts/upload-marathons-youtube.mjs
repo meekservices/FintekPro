@@ -59,6 +59,26 @@ const MARATHONS = [
     disclaimer:
       "© FintekPro (fintekpro.com) — Independent educational material only. Not affiliated with NISM or SEBI. Securities market investments carry market risk.",
   },
+  {
+    id: "marathon-cfp-india-2026",
+    stem: "CFP_India_2026_Complete_All4Pathways_OneShot_Marathon_16x9_v01",
+    title: "CFP India 2026 Complete One-Shot Revision: All 4 Pathways & Capstone",
+    academyUrl: "https://academy.fintekpro.com/tracks/cfp",
+    summary:
+      "Complete 11-minute One-Shot Mega Revision covering ALL 4 FPSB India CFP Certification pathways — TVM Calculator, Investment Planning (MPT/CAPM/Duration), Retirement & 14% NPS, Tax Planning (Finance Act 2025 & Budget 2026 §87A/LTCG/SGB), Risk & Estate (MWP §6/Trusts), and Integrated Capstone Ethics.",
+    tags: [
+      "CFP India One Shot Revision",
+      "CFP India Full Course 2026",
+      "FPSB India CFP Exam Prep",
+      "CFP Tax Planning 2026",
+      "CFP Retirement Corpus NPS 14 Percent",
+      "CFP Capstone Financial Plan",
+      "FintekPro Academy",
+    ],
+    hashtags: "#CFPIndia #FinancialPlanning #FintekProAcademy",
+    disclaimer:
+      "© FintekPro (fintekpro.com) — Independent educational exam preparation only. CFP® is a registered trademark owned outside the U.S. by FPSB Ltd. FintekPro is not affiliated with or endorsed by FPSB Ltd. or FPSB India.",
+  },
 ];
 
 function loadEnvFile(p) {

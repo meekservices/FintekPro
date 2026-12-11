@@ -1,0 +1,878 @@
+{
+  "packId": "phaseC2-cfp-india-2026",
+  "trackSlug": "cfp",
+  "audioOutDir": "assets/youtube/phaseC2-cfp-audio",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "playlist": {
+    "title": "CFP India 2026 Mastery: Investment, Retirement, Tax, Risk, Estate & Capstone",
+    "description": "Broadcast-grade 2-minute revision masterclasses & worked Indian numericals for all 4 FPSB India CFP Certification pathways — Investment Planning, Retirement & Tax Planning (Finance Act 2025 & Budget 2026), Risk & Estate Planning, TVM Financial Calculator & Integrated Financial Plan Capstone.\n\nPractice CFP India Free Sample Mocks, Deterministic Exam Calculator & Pro Suite (use EARLYBIRD25 for 25% OFF): https://academy.fintekpro.com/tracks/cfp\nSubscribe to FintekPro Academy: https://www.youtube.com/@fintekpro?sub_confirmation=1\n\n© FintekPro (fintekpro.com) — Independent educational exam preparation only. CFP® and CERTIFIED FINANCIAL PLANNER® are registered trademarks owned outside the U.S. by FPSB Ltd. FintekPro is not affiliated with or endorsed by FPSB Ltd. or FPSB India.\n\n#CFPIndia #FinancialPlanning #FintekProAcademy"
+  },
+  "videos": [
+    {
+      "id": "cfp-01-tvm-calculator",
+      "courseId": "cfp-india",
+      "unitNum": "MODULE 01",
+      "seriesLabel": "CFP INDIA  •  TVM & EXAM CALCULATOR",
+      "weightLabel": "CORE FOUNDATION • ALL 4 PATHWAYS",
+      "stem": "CFP_01_TVM_RealRate_AnnuityDue_NPV_IRR_16x9_v01",
+      "shortStem": "CFP_01_TVM_RealRate_Short_9x16_v01",
+      "title": "CFP India TVM Mastery: Fisher Real Rate, Annuity Due, NPV & XIRR (2-Min)",
+      "summary": "Master the Time Value of Money formulas tested across every single FPSB India CFP exam! Covers the exact Fisher real rate formula vs the approximation trap, Ordinary Annuity vs Begin-Mode Annuity Due (SIP/Insurance/Rent), Effective Annual Rate (EAR), NPV vs IRR reinvestment assumptions, and Indian XIRR cash-flow timing.",
+      "accentHex": "0xF59E0B",
+      "thumbBadge": "CFP INDIA",
+      "thumbLine1": "CFP TVM & REAL RATE",
+      "thumbLine2": "CALCULATOR TRAPS",
+      "thumbSub": "FISHER EXACT • BGN VS END • NPV • XIRR",
+      "trustStrip": "Independent CFP Prep • Not affiliated with FPSB Ltd. • FintekPro Academy",
+      "tags": ["CFP India Exam", "TVM Financial Calculator", "Fisher Real Rate Formula", "Annuity Due vs Ordinary Annuity", "NPV IRR XIRR Financial Planning", "FPSB India CFP Prep", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "CFP INDIA • TVM TRAP",
+        "hookLine1": "NEVER SUBTRACT",
+        "hookLine2": "INFLATION DIRECTLY!",
+        "formula": "Exact Real Rate = [(1 + r) / (1 + i)] - 1",
+        "bullets": [
+          "10% Return & 6% Inflation = 3.77% Real (NOT 4%!)",
+          "SIP, Insurance & Rent = BEGIN Mode (Annuity Due)",
+          "Loan EMI & Bond Coupon = END Mode (Ordinary)"
+        ],
+        "trapText": "EXAM TRAP: Forgetting BGN mode shifts retirement corpus by 6-10%!"
+      },
+      "quiz": {
+        "question": "If an Indian portfolio earns 12% nominal p.a. and inflation is 6% p.a., what is the EXACT Fisher real rate of return?",
+        "options": [
+          "A. 6.00% p.a.",
+          "B. 5.66% p.a.",
+          "C. 6.36% p.a.",
+          "D. 5.36% p.a."
+        ],
+        "footerHint": "Comment A, B, C or D! Try our Free CFP Exam Calculator → academy.fintekpro.com/tracks/cfp"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Subtracting inflation directly from nominal return is the number-one reason candidates fail CFP India numericals! Arjun, how do we lock in 100% accuracy on TVM, Begin-mode annuities, and NPV questions?",
+          "segmentIdx": 0,
+          "tag": "TVM EXAM ALERT",
+          "headline": "Exact Fisher Real Rate vs Approximation Trap",
+          "keyBox": "Real Rate = [(1 + r) / (1 + i)] - 1   |   12% Nominal & 6% Inflation = 5.66% (NOT 6%!)",
+          "bullets": [
+            "Always compound exact ratios: (1.12 / 1.06) - 1 = 0.056604 = 5.66%",
+            "Using 6% approximation understates a 25-year retirement corpus by lakhs!",
+            "Convert nominal rate to EAR = (1 + r/m)^m - 1 whenever compounding differs"
+          ],
+          "examTrap": "TRAP: CFP exams penalize r - i subtraction — always use Fisher exact!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Spot on, Meera! Second golden rule: check cash-flow timing BEFORE pressing compute. Loan EMIs and bond coupons occur at period END — Ordinary Annuity. But monthly SIPs, school fees, insurance premiums, and retirement withdrawals occur at period START — Annuity Due in BEGIN mode!",
+          "segmentIdx": 0,
+          "tag": "BGN VS END MODE",
+          "headline": "Ordinary Annuity (END) vs Annuity Due (BEGIN)",
+          "keyBox": "Annuity Due = Ordinary Annuity x (1 + r)   |   Check Mode Before Every Calculation!",
+          "bullets": [
+            "END Mode: Home Loan EMI, Auto Loan, Bond Coupons, Deferred Pensions",
+            "BEGIN Mode: Mutual Fund SIP, Rent, Education Fees, Retirement Withdrawals",
+            "Reset calculator back to END immediately after finishing any BGN problem!"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And when comparing two mutually exclusive capital projects or investment options with irregular Indian cash flows, when do NPV, IRR, and XIRR disagree?",
+          "segmentIdx": 1,
+          "tag": "CAPITAL & PORTFOLIO MATH",
+          "headline": "NPV vs IRR Reinvestment & Indian XIRR",
+          "keyBox": "NPV Assumes Reinvestment at Cost of Capital (WACC)  |  IRR Assumes Reinvestment at IRR",
+          "bullets": [
+            "When NPV and IRR conflict on mutually exclusive projects, ALWAYS pick higher NPV",
+            "Multiple sign changes in cash flows can produce multiple IRRs — use MIRR instead",
+            "Use XIRR for irregular calendar dates (lump-sum + staggered SIP + redemptions)"
+          ],
+          "examTrap": "TRAP: Never use simple CAGR when interim SIPs or withdrawals exist!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Exactly! And for Indian home-loan amortization questions, remember that in year one, interest consumes the largest slice of each EMI, while principal repayment accelerates exponentially in the final third of the tenure. Prepaying even one extra EMI per year slashes total interest dramatically!",
+          "segmentIdx": 1,
+          "tag": "AMORTIZATION",
+          "headline": "Loan Amortization & Early Prepayment Mechanics",
+          "keyBox": "EMI = P x r x (1+r)^n / [(1+r)^n - 1]   |   Monthly r = Annual Rate / 12",
+          "bullets": [
+            "Early years are heavily interest-loaded; late years are principal-loaded",
+            "Floating-rate hikes extend tenure first unless borrower opts to raise EMI",
+            "Practice instant TVM, EMI & Real Rate drills on academy.fintekpro.com/tracks/cfp"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Remember to match compounding frequency with payment frequency: monthly SIPs need monthly effective rate, and annual goals need annual real rate. Ready to test your exact Fisher math on a 1-mark CFP question?",
+          "segmentIdx": 2,
+          "tag": "EXAM CHECKLIST",
+          "headline": "3-Second TVM Accuracy Checklist Before Compute",
+          "keyBox": "1. Match Rate & Period  →  2. Check Sign (+/-)  →  3. Verify BGN vs END Mode",
+          "bullets": [
+            "Cash outflows (SIP/investment) = NEGATIVE (-); Inflows (corpus/EMI received) = POSITIVE (+)",
+            "Never mix monthly PMT with annual interest rate without dividing by 12",
+            "Test yourself now — drop your answer in the comments below!"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Pause and calculate cleanly: 12% nominal return with 6% inflation — what is the EXACT Fisher real rate? Comment A, B, C, or D below and try our free deterministic CFP calculator at academy.fintekpro.com/tracks/cfp!",
+          "segmentIdx": 2,
+          "tag": "1-MARK QUIZ",
+          "headline": "Quick Fisher Real Rate Challenge",
+          "keyBox": "Formula Check: (1.12 / 1.06) - 1  →  Convert to Percentage",
+          "bullets": [
+            "Option A: 6.00% (Common Approximation Trap)",
+            "Option B: 5.66% (Exact Fisher Ratio)",
+            "Free CFP Calculator & Mocks at academy.fintekpro.com/tracks/cfp"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "cfp-02-investment-planning",
+      "courseId": "cfp-india",
+      "unitNum": "MODULE 02",
+      "seriesLabel": "CFP INDIA  •  INVESTMENT PLANNING",
+      "weightLabel": "PATHWAY 1 • MPT • CAPM • BONDS",
+      "stem": "CFP_02_Investment_MPT_CAPM_Sharpe_Duration_16x9_v01",
+      "shortStem": "CFP_02_Investment_CAPM_Short_9x16_v01",
+      "title": "CFP India Investment Planning: MPT, CAPM, Sharpe, Alpha & Duration (2-Min)",
+      "summary": "Crack CFP India Investment Planning Specialist! Covers Markowitz Modern Portfolio Theory (correlation & diversification), CML vs SML (total risk vs Beta), CAPM expected return, Sharpe vs Treynor vs Jensen's Alpha, Modified Duration & Bond Convexity, and strategic vs tactical asset allocation in Indian markets.",
+      "accentHex": "0x10B981",
+      "thumbBadge": "CFP PATHWAY 1",
+      "thumbLine1": "CFP INVESTMENT",
+      "thumbLine2": "CAPM, ALPHA & BONDS",
+      "thumbSub": "MPT • CML VS SML • SHARPE • TREYNOR • DURATION",
+      "trustStrip": "Independent CFP Prep • Not affiliated with FPSB Ltd. • FintekPro Academy",
+      "tags": ["CFP Investment Planning", "CAPM Formula CFP", "Sharpe vs Treynor Ratio", "Jensens Alpha Formula", "Modified Duration Convexity Bonds", "CML vs SML Portfolio Theory", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "CFP • INVESTMENT MATH",
+        "hookLine1": "SHARPE VS TREYNOR:",
+        "hookLine2": "WHICH RISK DENOMINATOR?",
+        "formula": "Sharpe = (Rp - Rf) / σ   |   Treynor = (Rp - Rf) / β",
+        "bullets": [
+          "Sharpe uses Total Risk (σ) → Best for stand-alone funds",
+          "Treynor uses Systematic Risk (β) → Well-diversified portfolios",
+          "Jensen's Alpha = Rp - [Rf + β(Rm - Rf)]"
+        ],
+        "trapText": "EXAM TRAP: SML prices Beta (β); CML uses Standard Deviation (σ)!"
+      },
+      "quiz": {
+        "question": "If Rf = 7%, Market Return Rm = 13%, Portfolio Beta = 1.2, and Actual Return Rp = 16%, what is the portfolio's Jensen's Alpha?",
+        "options": [
+          "A. +1.80%",
+          "B. +3.00%",
+          "C. +1.20%",
+          "D. -1.80%"
+        ],
+        "footerHint": "Comment A, B, C or D! Unlock CFP Investment Planning Mocks → academy.fintekpro.com/tracks/cfp"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Portfolio theory questions carry massive weight in CFP India Investment Planning! Arjun, how do we keep Markowitz diversification, CML versus SML, and CAPM crystal clear under exam pressure?",
+          "segmentIdx": 0,
+          "tag": "PORTFOLIO THEORY",
+          "headline": "Markowitz MPT, Correlation & CML vs SML",
+          "keyBox": "CML Uses Total Risk (σ) for Efficient Portfolios  |  SML Uses Beta (β) for ALL Assets",
+          "bullets": [
+            "Diversification works whenever correlation (ρ) < +1.0; maximum reduction at ρ = -1.0",
+            "Unsystematic (company) risk is diversifiable; Systematic (market β) risk is priced",
+            "Security above SML = Undervalued (Positive Alpha); Below SML = Overvalued"
+          ],
+          "examTrap": "TRAP: Individual stocks plot on SML (β), NEVER on the Capital Market Line (σ)!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And right after CAPM comes risk-adjusted performance attribution! Always check the denominator: Sharpe Ratio divides excess return by Standard Deviation — total risk — while Treynor Ratio divides by Beta — systematic risk only. Jensen's Alpha measures actual outperformance over CAPM.",
+          "segmentIdx": 0,
+          "tag": "RISK-ADJUSTED RATIOS",
+          "headline": "Sharpe, Treynor, Jensen's Alpha & Information Ratio",
+          "keyBox": "Sharpe = (Rp - Rf)/σ  •  Treynor = (Rp - Rf)/β  •  α = Rp - [Rf + β(Rm - Rf)]",
+          "bullets": [
+            "Use Sharpe for stand-alone or concentrated funds (captures total volatility)",
+            "Use Treynor when adding a fund into an already well-diversified portfolio",
+            "Information Ratio = Active Return / Tracking Error (active manager skill)"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Now let's switch to fixed income — Indian bond duration and convexity! If RBI cuts the repo rate by 50 basis points, how fast can we calculate exact bond price appreciation?",
+          "segmentIdx": 1,
+          "tag": "FIXED INCOME MATH",
+          "headline": "Macaulay Duration, Modified Duration & Convexity",
+          "keyBox": "Modified Duration = MacD / (1 + YTM/m)   |   %ΔPrice ≈ -ModD × ΔYield",
+          "bullets": [
+            "Example: ModD = 6 yrs & Yield falls 0.50% → Price rises ≈ +3.00%",
+            "Zero-Coupon Bond Macaulay Duration ALWAYS equals its exact time to maturity",
+            "Positive Convexity boosts price gains when yields fall & cushions drops when yields rise"
+          ],
+          "examTrap": "TRAP: Higher coupon = LOWER duration; Longer maturity = HIGHER duration!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And don't forget Indian Investment Vehicles & Asset Allocation! Strategic Asset Allocation sets long-term target weights tied to the client's IPS and risk tolerance — explaining over 85% of return variance — while Tactical Asset Allocation takes short-term active tilts within defined tolerance bands.",
+          "segmentIdx": 1,
+          "tag": "ASSET ALLOCATION",
+          "headline": "Strategic vs Tactical Allocation & Rebalancing",
+          "keyBox": "Strategic Allocation = Long-Term IPS Core  |  Rebalancing = Discipline to Sell High, Buy Low",
+          "bullets": [
+            "Calendar rebalancing (annual) vs Threshold corridor rebalancing (±5% drift bands)",
+            "Indian core blocks: Nifty Index/Flexi-Cap Equity, G-Sec/Short-Duration Debt, Gold ETF & REITs",
+            "Behavioral biases: Loss Aversion, Home Bias, Anchoring & Recency Bias"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Let's test CAPM and Jensen's Alpha with a quick 10-second mental calculation! Remember: CAPM Expected Return equals Risk-Free Rate plus Beta times the Market Risk Premium.",
+          "segmentIdx": 2,
+          "tag": "WORKED CHECK",
+          "headline": "Step-by-Step Jensen's Alpha Walkthrough",
+          "keyBox": "Step 1: Market Risk Premium = (Rm - Rf)  →  Step 2: Expected = Rf + β(MRP)  →  Step 3: Rp - Expected",
+          "bullets": [
+            "Be careful: if a question gives 'Market Risk Premium = 6%', do NOT subtract Rf again!",
+            "If it gives 'Market Return Rm = 13%', subtract Rf = 7% first to get MRP = 6%",
+            "Try the 1-mark CFP quiz right now!"
+          ],
+          "examTrap": "TRAP: Confusing Market Return (Rm) with Market Risk Premium (Rm - Rf)!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Calculate fast: Rf is 7%, Market Return Rm is 13%, Beta is 1.2, and Actual Portfolio Return is 16%. What is Jensen's Alpha? Comment A, B, C, or D below and practice 180+ CFP mocks at academy.fintekpro.com/tracks/cfp!",
+          "segmentIdx": 2,
+          "tag": "1-MARK QUIZ",
+          "headline": "CFP Investment Planning Alpha Quiz",
+          "keyBox": "Rf = 7%  •  Rm = 13%  •  β = 1.2  •  Actual Rp = 16%  →  Find α",
+          "bullets": [
+            "Use CAPM first to find Expected Return",
+            "Subtract Expected Return from Actual Return Rp = 16%",
+            "Use coupon EARLYBIRD25 for 25% OFF CFP Pro Pass"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "cfp-03-retirement-planning",
+      "courseId": "cfp-india",
+      "unitNum": "MODULE 03",
+      "seriesLabel": "CFP INDIA  •  RETIREMENT PLANNING",
+      "weightLabel": "PATHWAY 2 • CORPUS • NPS • EPF",
+      "stem": "CFP_03_Retirement_Corpus_NPS_EPF_SWP_16x9_v01",
+      "shortStem": "CFP_03_Retirement_Corpus_Short_9x16_v01",
+      "title": "CFP India Retirement Planning: Corpus Math, 14% NPS §80CCD(2) & SWP (2-Min)",
+      "summary": "Master CFP India Retirement Planning numericals and Indian statutory retirement rules! Covers the 3-step inflation-adjusted retirement corpus calculation (BEGIN mode annuity due), EPF & VPF ₹2.5L tax-free interest threshold, PPF 15-yr EEE rules, enhanced 14% private-sector employer NPS §80CCD(2) deduction under New Tax Regime, and Sequence-of-Returns Risk.",
+      "accentHex": "0x0EA5E9",
+      "thumbBadge": "CFP PATHWAY 2",
+      "thumbLine1": "CFP RETIREMENT",
+      "thumbLine2": "CORPUS & 14% NPS",
+      "thumbSub": "3-STEP CORPUS MATH • §80CCD(2) 14% • EPF ₹2.5L • SWP",
+      "trustStrip": "Independent CFP Prep • Not affiliated with FPSB Ltd. • FintekPro Academy",
+      "tags": ["CFP Retirement Planning", "Retirement Corpus Calculation India", "NPS 80CCD2 14 Percent New Regime", "EPF 2.5 Lakh Interest Tax Rule", "Sequence of Returns Risk SWP", "FPSB India CFP", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "CFP • RETIREMENT 2026",
+        "hookLine1": "PRIVATE EMPLOYER NPS",
+        "hookLine2": "IS NOW 14% IN NEW REGIME!",
+        "formula": "§80CCD(2) New Regime: Up to 14% Basic + DA (Private & Govt!)",
+        "bullets": [
+          "Old Regime private employer NPS cap remains 10%",
+          "Combined Employer EPF + NPS + Superannuation cap: ₹7.5L/yr",
+          "Always compute Retirement Corpus in BEGIN Mode with Real Rate!"
+        ],
+        "trapText": "EXAM TRAP: EPF employee contribution > ₹2.5L/yr makes excess interest TAXABLE!"
+      },
+      "quiz": {
+        "question": "Under Section 115BAC (New Tax Regime), what is the maximum employer NPS contribution deductible under Section 80CCD(2) for a private-sector salaried employee?",
+        "options": [
+          "A. 10% of Basic + DA",
+          "B. 12% of Basic + DA",
+          "C. 14% of Basic + DA",
+          "D. ₹50,000 flat ceiling"
+        ],
+        "footerHint": "Comment A, B, C or D! Practice CFP Retirement Caselets → academy.fintekpro.com/tracks/cfp"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "The 3-step Retirement Corpus numerical is guaranteed to appear in CFP India! Arjun, walk us through the exact 3 steps so candidates never lose a single mark to inflation or mode errors.",
+          "segmentIdx": 0,
+          "tag": "3-STEP CORPUS ENGINE",
+          "headline": "Exact 3-Step Inflation-Adjusted Retirement Corpus",
+          "keyBox": "Step 1: Inflate Expense → Step 2: PV in BGN Mode at Real Rate → Step 3: Monthly SIP to Target",
+          "bullets": [
+            "Step 1: Future Annual Expense at Retirement = Present Expense × (1 + i)^years_to_retire",
+            "Step 2: Discount post-retirement years using Exact Fisher Real Rate in BEGIN Mode",
+            "Step 3: Solve monthly SIP (BGN mode) after subtracting future value of existing EPF/PPF"
+          ],
+          "examTrap": "TRAP: Forgetting to deduct FV of existing EPF/PPF overstates required SIP!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Next, lock down India's updated statutory retirement rules! Under the New Tax Regime Section 115BAC, private-sector employer NPS deduction under Section 80CCD(2) was raised from 10% to 14% of Basic plus DA — subject to the ₹7.5 lakh combined annual perquisite cap across EPF, NPS, and Superannuation under Section 17(2)(vii)!",
+          "segmentIdx": 0,
+          "tag": "NPS & EPF STATUTES",
+          "headline": "NPS 14% §80CCD(2), EPF ₹2.5L Cap & PPF EEE",
+          "keyBox": "New Regime §80CCD(2) = 14% (Old = 10%)  |  Combined Employer Cap = ₹7.5 Lakh/Yr",
+          "bullets": [
+            "EPF: Interest on employee contributions above ₹2.5L/yr (₹5L if no employer share) is taxable",
+            "NPS Tier-I at age 60: 60% lump sum tax-free (§10(12A)); min 40% annuity (taxed at slab)",
+            "PPF: 15-year tenure (extendable in 5-year blocks), ₹1.5L/yr cap, full EEE status"
+          ],
+          "examTrap": "TRAP: §80CCD(1B) ₹50,000 extra NPS deduction is ONLY allowed in Old Tax Regime!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And once a client actually retires, what is the biggest portfolio killer during the first 5 years of withdrawals — and how does a CFP design a Bucket Strategy to neutralize it?",
+          "segmentIdx": 1,
+          "tag": "DISTRIBUTION PHASE",
+          "headline": "Sequence-of-Returns Risk & 3-Bucket SWP Strategy",
+          "keyBox": "Early Market Crash + Fixed Withdrawals = Permanent Corpus Depletion (Sequence Risk)",
+          "bullets": [
+            "Bucket 1 (Yrs 1-3): Liquid/Arbitrage/SCSS for zero-volatility monthly cash flow",
+            "Bucket 2 (Yrs 4-8): Short-duration debt & conservative hybrid for inflation bridge",
+            "Bucket 3 (Yrs 9+): Diversified equity index/flexi-cap for 25-year longevity growth"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Don't forget Indian senior citizen income pillars too: Senior Citizens Savings Scheme (SCSS) allows up to ₹30 lakh per senior citizen with 5-year maturity and quarterly interest, while Gratuity under the Payment of Gratuity Act uses 15/26 × Last Drawn Salary × Completed Years (exempt up to ₹20 lakh for private employees).",
+          "segmentIdx": 1,
+          "tag": "SENIOR & GRATUITY",
+          "headline": "SCSS ₹30L Limit, Gratuity 15/26 & Leave Encashment",
+          "keyBox": "Gratuity (Covered) = (15 / 26) × Last Basic+DA × Years  |  Tax Exemption Cap = ₹20 Lakh",
+          "bullets": [
+            "Private Leave Encashment at retirement: Tax-exempt up to ₹25 Lakh under §10(10AA)",
+            "SCSS cap = ₹30L per individual (₹60L for senior couple), 5 yrs + 3-yr extension",
+            "Commuted Pension: 1/3rd exempt if receiving gratuity; 1/2 exempt if no gratuity"
+          ],
+          "examTrap": "TRAP: Covered Gratuity uses 26 working days/month & rounds >6 months UP!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Notice how Indian statutory retirement thresholds combine cleanly with TVM math in CFP case studies: always check whether the client is under Old Regime or default New Regime Section 115BAC!",
+          "segmentIdx": 2,
+          "tag": "CASE STUDY TIP",
+          "headline": "Old vs New Regime Retirement Deduction Matrix",
+          "keyBox": "New Regime Keeps: Employer §80CCD(2) up to 14%  |  Drops: §80C & §80CCD(1B)",
+          "bullets": [
+            "Employer NPS §80CCD(2) is the single highest-impact tax shelter in New Regime",
+            "Always verify gratuity & leave encashment exemptions before sizing post-retirement gap",
+            "Test your §80CCD(2) precision on the quiz below!"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Quick 1-mark CFP test: Under Section 115BAC New Tax Regime, what is the maximum employer NPS deduction under Section 80CCD(2) for private-sector employees? Comment A, B, C, or D and practice full retirement caselets at academy.fintekpro.com/tracks/cfp!",
+          "segmentIdx": 2,
+          "tag": "1-MARK QUIZ",
+          "headline": "CFP Retirement Tax Precision Quiz",
+          "keyBox": "Check Regime: New Tax Regime (§115BAC)  •  Private Sector Salaried Employee",
+          "bullets": [
+            "Watch out for legacy textbooks still printing 10%!",
+            "New Regime raised private employer §80CCD(2) cap to match Govt",
+            "Free CFP Mocks & Calculator → academy.fintekpro.com/tracks/cfp"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "cfp-04-tax-planning",
+      "courseId": "cfp-india",
+      "unitNum": "MODULE 04",
+      "seriesLabel": "CFP INDIA  •  TAX PLANNING 2025-26",
+      "weightLabel": "PATHWAY 2 • §115BAC • CAP GAINS • SGB",
+      "stem": "CFP_04_Tax_115BAC_87A_CapGains_50AA_SGB_2026_16x9_v01",
+      "shortStem": "CFP_04_Tax_87A_CapGains_Short_9x16_v01",
+      "title": "CFP India Tax Planning 2026: §87A ₹12L Trap, 12.5% LTCG, §50AA & SGB (2-Min)",
+      "summary": "Stay 100% current for CFP India Tax Planning under Finance Act 2025 & Union Budget 2026! Covers Section 115BAC New Regime slabs & ₹60,000 Section 87A rebate (strictly excluding special-rate STCG §111A / LTCG §112A), Equity 12.5% LTCG (>₹1.25L) & 20% STCG, narrowed §50AA (>65% debt), Budget 2026 SGB primary-subscriber exemption & Buyback Capital Gains overhaul, plus Clubbing §64.",
+      "accentHex": "0x8B5CF6",
+      "thumbBadge": "TAX 2025-26",
+      "thumbLine1": "CFP TAX PLANNING",
+      "thumbLine2": "§87A, LTCG & SGB 2026",
+      "thumbSub": "₹12.75L SALARIED • 12.5% LTCG • §50AA • BUDGET 2026",
+      "trustStrip": "Independent CFP Prep • Finance Act 2025 & Budget 2026 • FintekPro Academy",
+      "tags": ["CFP Tax Planning India", "Section 87A Rebate Special Rate Income", "LTCG 12.5 Percent STCG 20 Percent", "Section 50AA Gold ETF Tax", "Budget 2026 SGB Tax Buyback", "Clubbing Section 64 India", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "CFP TAX • HUGE TRAP",
+        "hookLine1": "₹12L TAX-FREE REBATE",
+        "hookLine2": "EXCLUDES STCG & LTCG!",
+        "formula": "§87A Rebate (up to ₹60k): Normal Slab Income ONLY — NOT §111A/§112A!",
+        "bullets": [
+          "Salaried §115BAC: ₹75,000 Std Deduction → ₹12.75L normal income tax-free",
+          "Equity MF/Shares: 20% STCG (§111A) | 12.5% LTCG > ₹1.25L (§112A)",
+          "Budget 2026 SGB: 8-Yr Exemption ONLY for original RBI subscribers!"
+        ],
+        "trapText": "EXAM TRAP: Even if total income is ₹8L, Equity STCG STILL pays 20%!"
+      },
+      "quiz": {
+        "question": "A resident individual has ₹7,00,000 normal salary income and ₹2,00,000 Equity STCG (§111A) under New Tax Regime. Does Section 87A rebate eliminate the 20% tax on STCG?",
+        "options": [
+          "A. Yes — total income is below ₹12 Lakh",
+          "B. No — §87A rebate excludes special-rate §111A/§112A gains",
+          "C. Only 50% of STCG is rebated",
+          "D. Only if invested in ELSS under §80C"
+        ],
+        "footerHint": "Comment A, B, C or D! Practice Updated 2026 CFP Tax Mocks → academy.fintekpro.com/tracks/cfp"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Every Indian tax student hears that income up to ₹12 lakh is tax-free under the New Tax Regime — and immediately walks straight into the biggest CFP Tax exam trap! Arjun, break down Section 87A and 2025–2026 Capital Gains rules.",
+          "segmentIdx": 0,
+          "tag": "§87A REBATE TRAP",
+          "headline": "§115BAC Slabs & §87A Special-Rate Exclusion",
+          "keyBox": "§87A Rebate (up to ₹60,000) Applies ONLY to Normal Slab Income — EXCLUDES §111A/§112A!",
+          "bullets": [
+            "Salaried standard deduction ₹75,000 → ₹12.75L normal income pays zero tax",
+            "Equity STCG (§111A at 20%) and LTCG (§112A at 12.5%) do NOT get §87A rebate",
+            "Unexhausted basic exemption (₹4L in New Regime) can still offset gains for residents"
+          ],
+          "examTrap": "TRAP: Total income < ₹12L does NOT make special-rate capital gains tax-free!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Spot on! Now memorize the unified post-July 2024 & Finance Act 2025 capital gains matrix: Listed Equity and Equity MFs pay 20% STCG up to 12 months and 12.5% LTCG above ₹1.25 lakh exemption beyond 12 months. And Section 50AA was narrowed to funds investing over 65% in debt/money-market — freeing Gold ETFs (>12m) and Gold/International FoFs (>24m) back to 12.5% LTCG!",
+          "segmentIdx": 0,
+          "tag": "CAPITAL GAINS MATRIX",
+          "headline": "Equity 12.5%/20%, Narrowed §50AA & Gold ETFs",
+          "keyBox": "Equity: 12m (20% / 12.5% > ₹1.25L)  |  Debt MF (§50AA >65% Debt): Slab Always",
+          "bullets": [
+            "Gold ETFs / Listed Bonds (>12m) & Gold/Intl FoFs (>24m): 12.5% LTCG (no indexation)",
+            "Real Estate acquired before Jul 23, 2024: Resident gets lower of 12.5% OR 20% indexed!",
+            "Loss Set-Off: STCL offsets STCG + LTCG; LTCL offsets ONLY LTCG (8-yr carry-forward)"
+          ],
+          "examTrap": "TRAP: Carry-forward of capital losses requires filing ITR BEFORE due date (§139(1))!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And Union Budget 2026 introduced two huge updates for HNI tax planning — Sovereign Gold Bonds bought on the secondary market and corporate Share Buybacks!",
+          "segmentIdx": 1,
+          "tag": "BUDGET 2026 UPDATES",
+          "headline": "Budget 2026: SGB Secondary Tax & Buyback Overhaul",
+          "keyBox": "SGB 8-Yr Exemption = Original RBI Subscribers ONLY  |  Buybacks = Capital Gains Again!",
+          "bullets": [
+            "SGB bought on NSE/BSE secondary market: Maturity gain taxed as 12.5% LTCG (eff. Apr 2026)",
+            "Share Buybacks (eff. Apr 2026): Retail pays Capital Gains (12.5% LTCG) on net gain",
+            "Anti-arbitrage promoter levy on buybacks: 22% (corporate) / 30% (non-corporate)"
+          ],
+          "examTrap": "TRAP: Secondary-market SGB buyers NO LONGER get tax-free 8-year maturity!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Finally, never miss Income Clubbing under Section 64 and Gifts under Section 56(2)(x)! Gifts from specified relatives or on marriage are 100% exempt — from non-relatives, exempt only if aggregate is up to ₹50,000 per year. And if you gift money to your spouse, first-generation income clubs in YOUR hands, while income-on-income stays taxed to the spouse!",
+          "segmentIdx": 1,
+          "tag": "CLUBBING & GIFTS",
+          "headline": "Section 64 Clubbing, Minor Income & §56(2)(x) Gifts",
+          "keyBox": "Spouse Gift: Direct Return Clubs to Donor  |  Reinvested Return (Income-on-Income) Does NOT Club!",
+          "bullets": [
+            "Minor child income clubs with higher-earning parent (₹1,500/child exempt in Old Regime only)",
+            "Minor's own skill/talent/manual work income is NEVER clubbed with parents",
+            "Non-relative gift ₹50,001 = ENTIRE ₹50,001 taxable (not just ₹1 excess!)"
+          ],
+          "examTrap": "TRAP: ₹50,000 non-relative gift limit is a CLIFF — ₹50,001 taxes the WHOLE amount!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Tax-efficient structuring is where a CFP adds instant visible ROI for Indian families — from harvesting the ₹1.25 lakh annual LTCG exemption to choosing the right HUF and New Regime mix.",
+          "segmentIdx": 2,
+          "tag": "TAX ALPHA",
+          "headline": "3 Compliant Indian Tax-Alpha Planning Moves",
+          "keyBox": "1. Harvest ₹1.25L LTCG/Yr  →  2. Employer 14% NPS  →  3. Avoid §64 Direct Clubbing",
+          "bullets": [
+            "Separate PAN for HUF unlocks an independent ₹1.25L LTCG exemption & slab",
+            "Gifting to adult children (18+) avoids Section 64 clubbing legally",
+            "Test your Section 87A precision on our 1-mark quiz right now!"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "1-Mark CFP Tax Challenge: ₹7L normal salary plus ₹2L Equity STCG (§111A) under New Tax Regime — does Section 87A rebate wipe out the 20% tax on STCG? Comment A, B, C, or D and practice at academy.fintekpro.com/tracks/cfp!",
+          "segmentIdx": 2,
+          "tag": "1-MARK QUIZ",
+          "headline": "CFP Tax Planning §87A Quiz",
+          "keyBox": "Normal Income = ₹7L  +  Special-Rate Equity STCG (§111A) = ₹2L",
+          "bullets": [
+            "Remember Finance Act 2025 clarification on §87A",
+            "Check whether special-rate gains qualify for §87A rebate",
+            "Full 2026 Tax Cheat Sheet at academy.fintekpro.com/tracks/cfp"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "cfp-05-risk-estate",
+      "courseId": "cfp-india",
+      "unitNum": "MODULE 05",
+      "seriesLabel": "CFP INDIA  •  RISK & ESTATE PLANNING",
+      "weightLabel": "PATHWAY 3 • HLV • MWP §6 • WILLS • TRUSTS",
+      "stem": "CFP_05_Risk_Estate_HLV_MWP6_Succession_Trusts_16x9_v01",
+      "shortStem": "CFP_05_Risk_Estate_Short_9x16_v01",
+      "title": "CFP India Risk & Estate Planning: HLV, MWP §6, Nominee vs Heir & Trusts (2-Min)",
+      "summary": "Master CFP India Risk Management & Estate Planning! Covers Human Life Value (HLV) vs Needs Analysis, IRDAI 2024 30-day free-look & 60-month health moratorium, Married Women's Property Act Section 6 creditor shield, Nominee vs Legal Heir (Section 39 Beneficial Nominee), Hindu Succession Act Class I Heirs, Registered Will vs Probate, and Revocable vs Irrevocable Private Trusts.",
+      "accentHex": "0xE11D48",
+      "thumbBadge": "CFP PATHWAY 3",
+      "thumbLine1": "CFP RISK & ESTATE",
+      "thumbLine2": "MWP §6, WILL & TRUST",
+      "thumbSub": "HLV • BENEFICIAL NOMINEE • CLASS I HEIRS • TRUSTS",
+      "trustStrip": "Independent CFP Prep • IRDAI 2024 & Indian Succession Law • FintekPro Academy",
+      "tags": ["CFP Risk Estate Planning", "MWP Act Section 6 Life Insurance", "Nominee vs Legal Heir India", "Hindu Succession Act Class I Heirs", "Private Family Trust India Estate Planning", "Human Life Value Calculation", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "CFP • ESTATE TRAP",
+        "hookLine1": "A NOMINEE IS NOT",
+        "hookLine2": "THE LEGAL OWNER!",
+        "formula": "Bank/MF Nominee = Caretaker  |  §39 Life Policy = Beneficial Owner!",
+        "bullets": [
+          "Bank/Demat/MF Nominee holds assets ONLY in trust for Legal Heirs",
+          "Exception: §39 Insurance Act — Spouse/Parents/Children ARE Beneficial Nominees",
+          "MWP Act §6: Shields term insurance from business creditors!"
+        ],
+        "trapText": "EXAM TRAP: MWP Act §6 endorsement MUST be done AT policy inception — NEVER later!"
+      },
+      "quiz": {
+        "question": "Under Section 6 of the Married Women's Property (MWP) Act 1874, when can a married Indian male endorse a term life policy to ring-fence proceeds from creditors?",
+        "options": [
+          "A. At any time before policy maturity",
+          "B. Strictly at the time of taking the policy (inception only)",
+          "C. Only after 3 years under Section 45",
+          "D. Only through a High Court probate order"
+        ],
+        "footerHint": "Comment A, B, C or D! Practice CFP Estate Caselets → academy.fintekpro.com/tracks/cfp"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Risk & Estate Planning has the trickiest legal traps in the CFP India exam — especially Nominee versus Legal Heir and the MWP Act! Arjun, let's decode Risk Sizing and Indian Succession in 2 minutes.",
+          "segmentIdx": 0,
+          "tag": "RISK SIZING",
+          "headline": "Human Life Value (HLV) vs Needs-Based Analysis",
+          "keyBox": "HLV = PV of Net Future Earnings (After Self-Expenses & Tax)  |  Needs = Liabilities + Goals - Assets",
+          "bullets": [
+            "Always deduct personal self-maintenance expenses (25-35%) & income tax in HLV",
+            "Use pure Term Life for protection; pair with IRDAI 2024 Health (36m PED, 60m moratorium)",
+            "Risk Matrix: High Severity/Low Freq → Transfer (Insurance); Low Sev/High Freq → Retain"
+          ],
+          "examTrap": "TRAP: Never discount GROSS salary in HLV — always use NET income to family!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Now for the business-owner lifesaver: Section 6 of the Married Women's Property Act 1874! If a married male endorses a life policy under MWP Section 6 strictly AT THE TIME OF PURCHASE, it creates an irrevocable statutory trust for his wife and children — 100% shielded from business loans, creditors, and court attachments!",
+          "segmentIdx": 0,
+          "tag": "CREDITOR SHIELD",
+          "headline": "MWP Act §6 Shield & §39 Beneficial Nominee",
+          "keyBox": "MWP §6 = Must Endorse AT INCEPTION  |  §39 Life Nominee (Spouse/Parents/Kids) = Beneficial Owner",
+          "bullets": [
+            "Bank, Mutual Fund & Demat nominees are mere trustees — Legal Heirs/Will prevail!",
+            "Insurance Act §39 (2015 amendment) makes immediate family Beneficial Nominees",
+            "MWP §6 policy CANNOT be assigned, surrendered for loans, or attached by creditors"
+          ],
+          "examTrap": "TRAP: You CANNOT add an MWP Act §6 endorsement to an existing policy later!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And what happens when someone passes away intestate — without a Will — under the Hindu Succession Act versus writing a valid Will under the Indian Succession Act 1925?",
+          "segmentIdx": 1,
+          "tag": "INDIAN SUCCESSION",
+          "headline": "Intestate Succession (HSA Class I) vs Valid Will",
+          "keyBox": "HSA Male Intestate: Mother + Wife + Sons + Daughters Inherit EQUALLY (Class I Heirs!)",
+          "bullets": [
+            "Note: Father is a Class II heir for a Hindu male (inherits ONLY if zero Class I heirs exist!)",
+            "Valid Will: Testator 18+ & sound mind + 2 independent witnesses (witnesses shouldn't benefit)",
+            "Will registration is OPTIONAL (not mandatory), but strongly reduces litigation disputes"
+          ],
+          "examTrap": "TRAP: Under Hindu Succession Act, the FATHER is Class II, while MOTHER is Class I!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "For HNI families, special-needs dependents, or ring-fencing multi-generational wealth from probate delays, CFPs recommend a Private Family Trust under the Indian Trusts Act 1882! Remember the key tax & asset-protection split: a Revocable Trust's income clubs back to the Settlor under Section 61, whereas an Irrevocable Discretionary Trust provides creditor protection and pays tax at MMR!",
+          "segmentIdx": 1,
+          "tag": "PRIVATE TRUSTS",
+          "headline": "Revocable vs Irrevocable Trusts & Tax Rules",
+          "keyBox": "Revocable Trust = Income Clubs to Settlor (§61)  |  Irrevocable Trust = Asset Protection",
+          "bullets": [
+            "Specific (Determinate) Trust: Taxed at beneficiary's individual slab rate",
+            "Discretionary Trust: Taxed at Maximum Marginal Rate (MMR) unless sole-trust exception",
+            "Probate is mandatory in Mumbai, Kolkata & Chennai (Presidency towns) for immovable assets"
+          ],
+          "examTrap": "TRAP: Probate is required for immovable property Wills in Presidency towns!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Also remember: a General Power of Attorney automatically TERMINATES upon the death OR mental incapacity of the principal — a classic estate-planning exam trap!",
+          "segmentIdx": 2,
+          "tag": "ESTATE CHECKLIST",
+          "headline": "4 Essential Estate Hygiene Rules for Indian Clients",
+          "keyBox": "Will + Nominee Alignment + MWP §6 (Business Owners) + Private Trust (Special Needs/HNI)",
+          "bullets": [
+            "Power of Attorney ceases IMMEDIATELY on death of the principal",
+            "Update Wills & nominations after marriage, childbirth, or divorce",
+            "Ready for a quick 1-mark MWP Act §6 question?"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "1-Mark CFP Estate Quiz: When can a married Indian male endorse a term life policy under MWP Act Section 6 to shield proceeds from creditors? Comment A, B, C, or D and practice full estate caselets at academy.fintekpro.com/tracks/cfp!",
+          "segmentIdx": 2,
+          "tag": "1-MARK QUIZ",
+          "headline": "CFP Risk & Estate MWP §6 Quiz",
+          "keyBox": "Married Women's Property Act 1874 — Section 6 Timing Rule",
+          "bullets": [
+            "Think about statutory trust creation at policy issuance",
+            "Can it be added retroactively to an old policy?",
+            "Unlock CFP Pro Suite with EARLYBIRD25 → academy.fintekpro.com/tracks/cfp"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "cfp-06-capstone-ethics",
+      "courseId": "cfp-india",
+      "unitNum": "MODULE 06",
+      "seriesLabel": "CFP INDIA  •  CAPSTONE & ETHICS",
+      "weightLabel": "PATHWAY 4 • 6-STEP PROCESS • RATIOS • FIDUCIARY",
+      "stem": "CFP_06_Capstone_6Step_Ratios_FPSB_Ethics_16x9_v01",
+      "shortStem": "CFP_06_Capstone_Ethics_Short_9x16_v01",
+      "title": "CFP India Capstone & FPSB Ethics: 6-Step Process, Ratios & Fiduciary Duty (2-Min)",
+      "summary": "Conquer the final CFP India Integrated Financial Plan Capstone exam! Covers FPSB's 6-Step Financial Planning Process (exact order), Personal Financial Ratios & Indian Benchmarks (Liquidity 3-6m, Debt-to-Income <=35-40%, Savings >=20%, Solvency), SEBI RIA Fiduciary Standards vs Suitability, Conflict-of-Interest Disclosure, and Capstone Case Study Priority Hierarchy.",
+      "accentHex": "0x6366F1",
+      "thumbBadge": "CFP CAPSTONE",
+      "thumbLine1": "CFP CAPSTONE",
+      "thumbLine2": "6-STEP & FIDUCIARY",
+      "thumbSub": "FPSB PROCESS • PERSONAL RATIOS • ETHICS • CASE PRIORITY",
+      "trustStrip": "Independent CFP Prep • Not affiliated with FPSB Ltd. • FintekPro Academy",
+      "tags": ["CFP India Capstone", "FPSB 6 Step Financial Planning Process", "Personal Financial Ratios Benchmarks", "CFP Code of Ethics Fiduciary Duty", "SEBI RIA Financial Planning", "CFP Case Study Strategy", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "CFP • CAPSTONE RULES",
+        "hookLine1": "NEVER INVEST BEFORE",
+        "hookLine2": "EMERGENCY & RISK COVER!",
+        "formula": "Capstone Priority: Emergency (6m) → Insurance → High-Cost Debt → Goals!",
+        "bullets": [
+          "Liquidity Ratio: 3-6 Months Mandatory Monthly Expenses",
+          "Debt-to-Income (EMI/Income): Keep <= 35-40% ceiling",
+          "Fiduciary Duty = Client Interest FIRST + Full Conflict Disclosure"
+        ],
+        "trapText": "EXAM TRAP: In Capstone cases, ALWAYS clear 36% credit card debt before equity SIPs!"
+      },
+      "quiz": {
+        "question": "In a CFP India Integrated Capstone case study, a client has ₹3L credit card debt at 36% p.a., zero emergency fund, and ₹4L idle cash. What is the FIRST priority?",
+        "options": [
+          "A. Start an aggressive small-cap equity SIP immediately",
+          "B. Pay off 36% revolving credit card debt & build emergency liquidity",
+          "C. Buy a 20-year endowment insurance plan",
+          "D. Prepay a 8.5% home loan first"
+        ],
+        "footerHint": "Comment A, B, C or D! Unlock Full CFP Capstone Mocks → academy.fintekpro.com/tracks/cfp"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "The Integrated Financial Plan Capstone is the final gate to earning the CFP designation — where Investment, Tax, Retirement, Risk, and Ethics collide in one client case! Arjun, what is the winning Capstone blueprint?",
+          "segmentIdx": 0,
+          "tag": "FPSB 6-STEP PROCESS",
+          "headline": "FPSB 6-Step Financial Planning Process (Exact Order)",
+          "keyBox": "1. Engage → 2. Gather Data → 3. Analyze → 4. Develop Plan → 5. Implement → 6. Review",
+          "bullets": [
+            "Step 1 (Engagement): Define scope, fees, fiduciary duties & conflicts BEFORE data",
+            "Step 2 (Data): Quantitative (Net Worth, Cash Flow) + Qualitative (goals, risk attitude)",
+            "Step 6 (Monitoring): Annual review + immediate trigger on marriage, job loss or tax change"
+          ],
+          "examTrap": "TRAP: Never recommend products in Step 3 before evaluating ALL alternatives in Step 4!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Step 3 analysis ALWAYS starts with Personal Financial Ratios! Memorize the 4 institutional Indian benchmarks: Liquidity Ratio of 3 to 6 months mandatory expenses (6–12m for business owners), Savings Ratio of at least 20%, Debt-to-Income or EMI-to-Income capped at 35 to 40%, and Solvency Ratio (Net Worth / Total Assets) above 50%!",
+          "segmentIdx": 0,
+          "tag": "PERSONAL RATIOS",
+          "headline": "4 Core Personal Finance Ratios & Indian Benchmarks",
+          "keyBox": "Liquidity: 3-6m Expenses  •  EMI/Income: <=35-40%  •  Savings: >=20%  •  Solvency: >50%",
+          "bullets": [
+            "Net Worth = Total Market Value of Assets - Total Outstanding Liabilities",
+            "Investment Assets / Net Worth should rise steadily above 50% as client nears retirement",
+            "Life Insurance adequacy = 10-15x annual income or exact Needs-Based gap"
+          ],
+          "examTrap": "TRAP: Self-occupied home is in Net Worth, NOT in Investment Assets for retirement!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And in Capstone case studies when a client has limited surplus cash, what is the non-negotiable priority pyramid examiners look for?",
+          "segmentIdx": 1,
+          "tag": "CAPSTONE PRIORITY",
+          "headline": "The 4-Layer CFP Financial Plan Priority Pyramid",
+          "keyBox": "1. Emergency + Term/Health Cover → 2. Kill >12% Debt → 3. Retirement → 4. Child/Lifestyle",
+          "bullets": [
+            "Layer 1: Protect downside first (6m liquid fund + pure term life + family floater health)",
+            "Layer 2: Extinguish toxic high-cost debt (36% credit cards, 14% personal loans)",
+            "Layer 3 & 4: Fund non-negotiable Retirement BEFORE discretionary goals (you can't borrow for retirement!)"
+          ],
+          "examTrap": "TRAP: Never prioritize child's college over client's own retirement — education loans exist!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And wrapping everything together is the FPSB Code of Ethics & SEBI Investment Adviser Fiduciary Duty! Put the client's interest strictly first, maintain objectivity and confidentiality, disclose ALL material conflicts and compensation models in writing, and strictly practice only within your professional competence!",
+          "segmentIdx": 1,
+          "tag": "FPSB ETHICS",
+          "headline": "FPSB 8 Ethical Principles & Fiduciary vs Suitability",
+          "keyBox": "Fiduciary = Best Interest of Client ALWAYS  |  Suitability = Merely Appropriate Product",
+          "bullets": [
+            "Core Pillars: Client First, Integrity, Objectivity, Fairness, Professionalism, Competence, Confidentiality, Diligence",
+            "Disclose fee-only vs commission conflicts in writing BEFORE client signs engagement",
+            "Never commingle client funds or guarantee investment returns"
+          ],
+          "examTrap": "TRAP: Silence on a referral commission violates Integrity & Fairness even if product is good!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "You now have the complete 6-module CFP India revision roadmap — from Fisher Real Rate and CAPM to 14% NPS, Section 87A, MWP Section 6, and the Capstone Priority Pyramid!",
+          "segmentIdx": 2,
+          "tag": "FULL SUITE READY",
+          "headline": "Your CFP India Exam-Day Mastery Playbook",
+          "keyBox": "Free Deterministic Calculator + 187+ CFP MCQs + Cheat Sheets → academy.fintekpro.com/tracks/cfp",
+          "bullets": [
+            "Use launch code EARLYBIRD25 for 25% OFF the 180-Day CFP India Pro Suite",
+            "Subscribe to @fintekpro for FRM Part 1, CFA Level 1, NISM & IRDAI masterclasses",
+            "Solve the final Capstone priority question right now!"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Final 1-mark CFP Capstone check: Client has ₹3 lakh credit card debt at 36%, zero emergency fund, and ₹4 lakh idle cash — what is Priority #1? Comment A, B, C, or D and visit academy.fintekpro.com/tracks/cfp!",
+          "segmentIdx": 2,
+          "tag": "1-MARK QUIZ",
+          "headline": "CFP Capstone Priority Pyramid Quiz",
+          "keyBox": "36% Credit Card Debt + Zero Emergency Fund + ₹4L Cash → First Move?",
+          "bullets": [
+            "Guaranteed 36% tax-free return by killing revolving credit card debt",
+            "Immediate liquidity protection prevents re-borrowing",
+            "Practice full CFP Capstone mocks → academy.fintekpro.com/tracks/cfp"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    }
+  ]
+}
