@@ -65,6 +65,29 @@ async function refreshSymbolUniverse(): Promise<boolean> {
 		});
 		return true;
 	} catch (err: any) {
+		// Fallback to Google Workspace Screener_Universe US symbols before static list
+		try {
+			const { fetchGoogleSheetsBenchmarks, isGoogleSheetsFeedConfigured } = await import(
+				"../services/google-sheets-market-feed"
+			);
+			if (isGoogleSheetsFeedConfigured()) {
+				const gs = await fetchGoogleSheetsBenchmarks(false);
+				const usSymbols = (gs?.screenerUniverse ?? [])
+					.filter((r) => r.country === "US")
+					.map((r) => r.symbol);
+				if (usSymbols.length > 0) {
+					NASDAQ100_SYMBOLS = Array.from(new Set([...usSymbols, ...DEFAULT_NASDAQ100])).slice(0, 100);
+					_universeLastRefreshed = Date.now();
+					logger.info("[GlobalScreener] Symbol universe hydrated via Google Workspace Sheets", {
+						usSheetsCount: usSymbols.length,
+						nasdaq: NASDAQ100_SYMBOLS.length,
+					});
+					return true;
+				}
+			}
+		} catch {
+			/* fall through to static list */
+		}
 		logger.warn("[GlobalScreener] FMP universe refresh failed — using static list", {
 			error: err.message,
 		});

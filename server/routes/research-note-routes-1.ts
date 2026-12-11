@@ -52,8 +52,8 @@ import { getInstitutionalTearSheet } from "../services/screener/institutional-te
 import { resolveReportBranding } from "../modules/research/brandingResolver";
 
 const REPORT_BUCKET =
-	process.env.PRIVATE_OBJECT_DIR?.split("/")[1] ||
-	"replit-objstore-7b306d6a-5cfa-4282-bce0-65a5f8cd4c06";
+	process.env.PRIVATE_OBJECT_DIR?.replace(/^gs:\/\//, "").split("/")[0] ||
+	"fintekpro-documents";
 const REPORT_PREFIX = ".private/research-reports/";
 
 async function storeReportInObjectStorage(

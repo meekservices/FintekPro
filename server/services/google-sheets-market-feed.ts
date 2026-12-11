@@ -48,6 +48,23 @@ export interface SheetBenchmarkRow {
 	asOfDate: string;
 }
 
+export interface SheetScreenerQuote {
+	symbol: string;
+	companyName: string;
+	exchange: string;
+	country: string;
+	sector: string;
+	price: number;
+	changePercent: number | null;
+	pe: number | null;
+	eps: number | null;
+	marketCap: number | null;
+	high52w: number | null;
+	low52w: number | null;
+	currency: string;
+	asOfDate: string;
+}
+
 export interface GoogleSheetsFeedSnapshot {
 	engine_version: string;
 	calculation_timestamp: string;
@@ -105,6 +122,7 @@ export interface GoogleSheetsFeedSnapshot {
 		copperMcxInr?: number;
 	};
 	equities: SheetBenchmarkRow[];
+	screenerUniverse: SheetScreenerQuote[];
 	allRows: SheetBenchmarkRow[];
 	explainability: {
 		inputs_used: {
@@ -270,7 +288,11 @@ export async function fetchGoogleSheetsBenchmarks(
 			return null;
 		}
 
-		const ranges = ["Live_Quotes!A2:L100", "Official_Macro_Rates!A2:J50"];
+		const ranges = [
+			"Live_Quotes!A2:L100",
+			"Official_Macro_Rates!A2:J50",
+			"Screener_Universe!A2:M250",
+		];
 		const params = new URLSearchParams();
 		for (const r of ranges) params.append("ranges", r);
 		params.set("valueRenderOption", "UNFORMATTED_VALUE");
@@ -316,9 +338,11 @@ export async function fetchGoogleSheetsBenchmarks(
 		const todayIst = resolveRegionDate("india");
 		const liveRowsRaw = payload.valueRanges[0]?.values ?? [];
 		const macroRowsRaw = payload.valueRanges[1]?.values ?? [];
+		const screenerRowsRaw = payload.valueRanges[2]?.values ?? [];
 
 		const allRows: SheetBenchmarkRow[] = [];
 		const equities: SheetBenchmarkRow[] = [];
+		const screenerUniverse: SheetScreenerQuote[] = [];
 		const indices: GoogleSheetsFeedSnapshot["indices"] = {};
 		const forex: GoogleSheetsFeedSnapshot["forex"] = {};
 		const macro: GoogleSheetsFeedSnapshot["macro"] = {};
@@ -497,6 +521,34 @@ export async function fetchGoogleSheetsBenchmarks(
 			}
 		}
 
+		// 3. Parse Screener_Universe tab (live =GOOGLEFINANCE equity prices, PE, EPS, MarketCap, 52W H/L)
+		for (const row of screenerRowsRaw) {
+			const symbol = String(row[0] ?? "").trim().toUpperCase();
+			const companyName = String(row[1] ?? "").trim();
+			const exchange = String(row[2] ?? "NSE").trim().toUpperCase();
+			const country = String(row[3] ?? "IN").trim().toUpperCase();
+			const sector = String(row[4] ?? "General").trim();
+			const price = parseSheetNumber(row[6]);
+			if (!symbol || price === null || price <= 0) continue;
+
+			screenerUniverse.push({
+				symbol,
+				companyName: companyName || symbol,
+				exchange,
+				country,
+				sector,
+				price,
+				changePercent: parseSheetNumber(row[7]),
+				pe: parseSheetNumber(row[8]),
+				eps: parseSheetNumber(row[9]),
+				marketCap: parseSheetNumber(row[10]),
+				high52w: parseSheetNumber(row[11]),
+				low52w: parseSheetNumber(row[12]),
+				currency: country === "US" ? "USD" : "INR",
+				asOfDate: todayIst,
+			});
+		}
+
 		const nowIso = new Date().toISOString();
 		const snapshot: GoogleSheetsFeedSnapshot = {
 			engine_version: GOOGLE_SHEETS_FEED_VERSION,
@@ -511,6 +563,7 @@ export async function fetchGoogleSheetsBenchmarks(
 			forex,
 			macro,
 			equities,
+			screenerUniverse,
 			allRows,
 			explainability: {
 				inputs_used: {

@@ -357,24 +357,27 @@ export function getProviderRegistry(): DataProviderRegistry {
 		registryInstance = new DataProviderRegistry();
 
 		const { getUpstoxDataProvider } = require("./upstox-provider");
+		const { getGoogleSheetsDataProvider } = require("./google-sheets-provider");
 		const { getIndianApiDataProvider } = require("./indian-api-provider");
 		const { getDataProvider } = require("./fmp-provider");
 		const { getAlphaVantageProvider } = require("./alpha-vantage-provider");
 
 		const upstoxProvider = getUpstoxDataProvider();
+		const googleSheetsProvider = getGoogleSheetsDataProvider();
 		const indianApiProvider = getIndianApiDataProvider();
 		const fmpProvider = getDataProvider();
 		const avProvider = getAlphaVantageProvider();
 
-		// Priority Order: Upstox (Tier 0 Quotes/History) -> IndianAPI (Tier 1 Fundamentals & Quote Backup) -> FMP -> AlphaVantage
+		// Priority Order: Upstox (Tier 0) -> Google Workspace Sheets (Tier 1 Zero-Block Quotes/PE/EPS) -> IndianAPI -> FMP -> AlphaVantage
 		registryInstance.register(upstoxProvider, 1);
-		registryInstance.register(indianApiProvider, 2);
-		registryInstance.register(fmpProvider, 3);
-		registryInstance.register(avProvider, 4);
+		registryInstance.register(googleSheetsProvider, 2);
+		registryInstance.register(indianApiProvider, 3);
+		registryInstance.register(fmpProvider, 4);
+		registryInstance.register(avProvider, 5);
 
 		// eslint-disable-next-line no-console
 		console.log(
-			"✅ [ProviderRegistry] Initialized with Upstox (Tier 0 Quote/OHLCV) + IndianAPI (Tier 1 Fundamentals & Quote Backup) + FMP (Tier 2 Fallback)",
+			"✅ [ProviderRegistry] Initialized with Upstox (Tier 0) + GoogleWorkspaceSheets (Tier 1) + IndianAPI (Tier 2) + FMP (Tier 3)",
 		);
 	}
 	return registryInstance;

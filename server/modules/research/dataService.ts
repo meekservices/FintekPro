@@ -2611,7 +2611,7 @@ export async function getFinancialData(
 		return { ...(cached.data as any), _screenerData: mergedScreener };
 	}
 
-	// Step 1: Fetch live NSE price + Golden Pricing Engine authoritative LTP + DB fundamentals concurrently
+	// Step 1: Fetch live NSE price + Golden Pricing Engine LTP + Google Workspace Sheets live quote + DB fundamentals concurrently
 	const gpPromise = import("../../services/golden-pricing/GoldenPricingEngine")
 		.then(({ goldenPricingEngine }) =>
 			goldenPricingEngine.getAuthoritativePrice({
@@ -2622,14 +2622,20 @@ export async function getFinancialData(
 		)
 		.catch(() => null);
 
-	const [nseResult, dbResult, gpResult] = await Promise.allSettled([
+	const gsPromise = import("../../services/screener/google-sheets-provider")
+		.then(({ getGoogleSheetsEquityQuote }) => getGoogleSheetsEquityQuote(canonicalSym))
+		.catch(() => null);
+
+	const [nseResult, dbResult, gpResult, gsResult] = await Promise.allSettled([
 		fetchFromNSE(nseSymbol),
 		fetchFromDB(nseSymbol),
 		gpPromise,
+		gsPromise,
 	]);
 
-	// Inject Golden Pricing authoritative price if NSE quote failed or is missing price
+	// Inject Golden Pricing or Google Workspace Sheets authoritative quote if NSE quote failed or is missing
 	const gpVal = gpResult.status === "fulfilled" ? gpResult.value : null;
+	const gsVal = gsResult.status === "fulfilled" ? gsResult.value : null;
 	if (
 		gpVal?.price &&
 		gpVal.price > 0 &&
@@ -2637,6 +2643,28 @@ export async function getFinancialData(
 		(nseResult.value.price === null || gpVal.source === "UPSTOX_GOLDEN_ENGINE")
 	) {
 		nseResult.value.price = gpVal.price;
+	}
+	if (gsVal && nseResult.status === "fulfilled") {
+		if (nseResult.value.price === null && gsVal.price > 0) {
+			nseResult.value.price = gsVal.price;
+		}
+		if (nseResult.value.previousClose === null && gsVal.price > 0 && gsVal.changePercent !== null) {
+			nseResult.value.previousClose = Number(
+				(gsVal.price / (1 + gsVal.changePercent / 100)).toFixed(2),
+			);
+		}
+		if (nseResult.value.fiftyTwoWeekHigh === null && gsVal.high52w !== null) {
+			nseResult.value.fiftyTwoWeekHigh = gsVal.high52w;
+		}
+		if (nseResult.value.fiftyTwoWeekLow === null && gsVal.low52w !== null) {
+			nseResult.value.fiftyTwoWeekLow = gsVal.low52w;
+		}
+		if (nseResult.value.pe === null && gsVal.pe !== null) {
+			nseResult.value.pe = gsVal.pe;
+		}
+		if (nseResult.value.marketCap === null && gsVal.marketCap !== null) {
+			nseResult.value.marketCap = gsVal.marketCap;
+		}
 	}
 
 	const dbData: DBData =
