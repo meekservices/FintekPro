@@ -597,6 +597,7 @@ if gcloud run jobs describe fintekpro-market-intel --project=$PROJECT_ID --regio
       --cpu=2 \
       --command="node" \
       --args="dist/jobs/market-intel.js" \
+      --set-env-vars="FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
       --task-timeout=1200 \
       2>&1 | tail -3
@@ -610,6 +611,7 @@ else
       --cpu=2 \
       --command="node" \
       --args="dist/jobs/market-intel.js" \
+      --set-env-vars="FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
       --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
       --task-timeout=1200 \
       2>&1 | tail -3

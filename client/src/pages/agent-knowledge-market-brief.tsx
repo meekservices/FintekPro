@@ -52,6 +52,12 @@ import {
 	DialogTitle,
 	DialogDescription,
 } from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -60,6 +66,7 @@ import { Input } from "@/components/ui/input";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { GlobalMacroRadarWidget } from "@/components/macro/GlobalMacroRadarWidget";
+import { MorningKpiStrip } from "@/components/brief/MorningKpiStrip";
 
 interface MarketBrief {
 	id: string;
@@ -859,7 +866,11 @@ export default function AgentKnowledgeMarketBrief() {
 
 	const regions = [
 		{ id: "india", name: "India", flag: "🇮🇳" },
-		{ id: "us", name: "US Markets", flag: "🇺🇸" },
+		{ id: "us", name: "United States", flag: "🇺🇸" },
+		{ id: "uk", name: "UK", flag: "🇬🇧" },
+		{ id: "europe", name: "Europe", flag: "🇪🇺" },
+		{ id: "japan", name: "Japan", flag: "🇯🇵" },
+		{ id: "china", name: "HK / China", flag: "🇭🇰" },
 		{ id: "global", name: "Global", flag: "🌍" },
 	];
 
@@ -961,12 +972,7 @@ export default function AgentKnowledgeMarketBrief() {
 	// Copy formatted brief for client communication (WhatsApp / Email)
 	const handleCopyBrief = async () => {
 		if (!briefToDisplay) return;
-		const regionLabel =
-			selectedRegion === "india"
-				? "India"
-				: selectedRegion === "us"
-				? "US Markets"
-				: "Global Markets";
+		const regionLabel = regions.find((r) => r.id === selectedRegion)?.name ?? "Global Markets";
 		const textLines: string[] = [
 			`📈 *FintekPro Daily Market Brief — ${regionLabel}*`,
 			`🗓 *Date:* ${safeFormatDate(briefToDisplay.date)} | *Version:* v${briefToDisplay.version || 1}`,
@@ -1035,12 +1041,7 @@ export default function AgentKnowledgeMarketBrief() {
 	// 1-Click WhatsApp Direct Share (SEBI RIA Client Digest)
 	const handleShareWhatsApp = () => {
 		if (!briefToDisplay) return;
-		const regionLabel =
-			selectedRegion === "india"
-				? "India"
-				: selectedRegion === "us"
-				? "US Markets"
-				: "Global Markets";
+		const regionLabel = regions.find((r) => r.id === selectedRegion)?.name ?? "Global Markets";
 		const liveGSec = optNum(
 			briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ??
 				(briefToDisplay.ccilFixedIncome as any)?.tenYearGSecYield ??
@@ -1149,57 +1150,19 @@ export default function AgentKnowledgeMarketBrief() {
 					</div>
 				</div>
 
-				{/* Dynamic Live Refresh & Advisor Action Controls */}
+				{/* Institutional Research Desk Action Bar (Decluttered) */}
 				<div className="flex flex-wrap items-center gap-2">
-					{/* Live Stream Pulse Badge */}
-					<div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-card border border-border shadow-xs text-xs">
-						<span className="relative flex h-2 w-2">
-							<span
-								className={`animate-ping absolute inline-flex h-full w-full rounded-full ${
-									refreshInterval > 0 ? "bg-emerald-400" : "bg-muted-foreground"
-								} opacity-75`}
-							/>
-							<span
-								className={`relative inline-flex rounded-full h-2 w-2 ${
-									refreshInterval > 0 ? "bg-emerald-500" : "bg-muted"
-								}`}
-							/>
-						</span>
-						<span className="text-foreground font-semibold">
-							{refreshInterval > 0 ? `Live (${secondsUntilNextRefresh}s)` : "Paused"}
-						</span>
-						<span className="text-muted-foreground/60">•</span>
-						<span className="text-[11px] text-muted-foreground font-medium">
-							{format(lastRefreshedAt, "HH:mm:ss")}
+					{/* Quiet Verified Provenance & Timestamp Pill */}
+					<div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-card border border-border text-xs">
+						<ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+						<span className="font-medium text-foreground">Google Finance</span>
+						<span className="text-muted-foreground/50">•</span>
+						<span className="text-[11px] tabular-nums text-muted-foreground">
+							As of {format(lastRefreshedAt, "HH:mm")} IST
 						</span>
 					</div>
 
-					{/* Auto-Refresh Interval Selector */}
-					<div className="flex items-center border border-border rounded-lg p-0.5 bg-card">
-						{[
-							{ label: "30s", value: 30000 },
-							{ label: "1m", value: 60000 },
-							{ label: "5m", value: 300000 },
-							{ label: "Off", value: 0 },
-						].map((opt) => (
-							<Button
-								key={opt.label}
-								type="button"
-								variant={refreshInterval === opt.value ? "default" : "ghost"}
-								size="sm"
-								className={`h-7 px-2.5 text-xs font-semibold rounded-md ${
-									refreshInterval === opt.value
-										? "bg-primary text-primary-foreground shadow-xs"
-										: "text-muted-foreground hover:text-foreground"
-								}`}
-								onClick={() => setRefreshInterval(opt.value)}
-							>
-								{opt.label}
-							</Button>
-						))}
-					</div>
-
-					{/* Instant Simultaneous Sync Button */}
+					{/* Single Compact Refresh Button */}
 					<Button
 						variant="outline"
 						size="sm"
@@ -1207,14 +1170,14 @@ export default function AgentKnowledgeMarketBrief() {
 							setIsSyncingAll(true);
 							try {
 								await fetch(`/api/knowledge-hub/market-brief/today?region=${selectedRegion}&refresh=true&t=${Date.now()}`);
-								await fetch(`/api/macro/global-radar?refresh=true&t=${Date.now()}`);
 								await Promise.all([
 									refetch(),
+									queryClient.invalidateQueries({ queryKey: ["/api/market/indices"] }),
 									queryClient.invalidateQueries({ queryKey: ["/api/macro/global-radar"] }),
 									queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/market-brief/today", selectedRegion] }),
 								]);
 							} catch (e) {
-								console.warn("Simultaneous sync warning:", e);
+								console.warn("Brief refresh warning:", e);
 								await refetch();
 							} finally {
 								setIsSyncingAll(false);
@@ -1222,77 +1185,44 @@ export default function AgentKnowledgeMarketBrief() {
 						}}
 						disabled={isFetching || isSyncingAll}
 						className="h-8 gap-1.5 border-border font-medium shadow-xs"
-						title="Force instant synchronized sync with Golden Pricing Engine & market data servers"
+						title="Refresh latest verified market benchmarks"
 					>
 						<RefreshCw className={`h-3.5 w-3.5 ${(isFetching || isSyncingAll) ? "animate-spin text-primary" : ""}`} />
-						<span>{(isFetching || isSyncingAll) ? "Syncing..." : "Sync Now"}</span>
+						<span>{(isFetching || isSyncingAll) ? "Refreshing..." : "Refresh"}</span>
 					</Button>
 
-					{/* Purge & Reconstruct Engine Button */}
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={handlePurgeEngine}
-						disabled={isFetching || isSyncingAll || isPurging}
-						className="h-8 gap-1.5 border-rose-500/40 bg-rose-50/60 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-700 dark:text-rose-300 font-medium shadow-xs"
-						title="Purge snapshot cache, invalidate Redis, and reconstruct market brief according to institutional policy"
-					>
-						<RotateCcw className={`h-3.5 w-3.5 ${isPurging ? "animate-spin text-rose-600" : ""}`} />
-						<span>{isPurging ? "Purging..." : "Purge Engine"}</span>
-					</Button>
-
-					{/* Document Quality Sentinel & Auto-Heal Status Button */}
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => setIsQualityDialogOpen(true)}
-						className="h-8 gap-1.5 border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 text-emerald-800 dark:text-emerald-300 font-semibold shadow-xs"
-						title="FintekPro Autonomous Quality Sentinel & Auto-Heal Verification"
-					>
-						<ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-						<span>Quality: {((briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore) != null ? `${(briefToDisplay as any)?.qualityAudit?.qualityScore ?? sentinelHealth?.overallQualityScore}%` : "Auditing"}</span>
-						<span className="hidden md:inline text-[11px] font-normal text-emerald-600 dark:text-emerald-400">• Auto-Heal Active</span>
-					</Button>
-
-					{/* WhatsApp 1-Click Share Button */}
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={handleShareWhatsApp}
-						className="h-8 gap-1.5 border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold shadow-xs"
-						title="Share formatted client brief directly to WhatsApp"
-					>
-						<MessageCircle className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-						<span className="hidden sm:inline">WhatsApp</span>
-					</Button>
-
-					{/* Share / Copy Button */}
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={handleCopyBrief}
-						className="h-8 gap-1.5 border-border font-medium shadow-xs"
-						title="Copy formatted brief for WhatsApp / Email sharing"
-					>
-						{copied ? (
-							<Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-						) : (
-							<Share2 className="h-3.5 w-3.5 text-muted-foreground" />
-						)}
-						<span>{copied ? "Copied" : "Copy"}</span>
-					</Button>
-
-					{/* Print / PDF Button */}
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={handlePrint}
-						className="h-8 gap-1.5 border-border font-medium shadow-xs"
-						title="Print / Save as PDF"
-					>
-						<Printer className="h-3.5 w-3.5 text-muted-foreground" />
-						<span className="hidden sm:inline">Print / PDF</span>
-					</Button>
+					{/* Consolidated Share / Export Dropdown */}
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button
+								variant="default"
+								size="sm"
+								className="h-8 gap-1.5 font-medium shadow-xs"
+								data-testid="button-share-export-brief"
+							>
+								<Share2 className="h-3.5 w-3.5" />
+								<span>Share / Export</span>
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="w-52">
+							<DropdownMenuItem onClick={handleCopyBrief}>
+								{copied ? (
+									<Check className="h-4 w-4 mr-2 text-emerald-600" />
+								) : (
+									<Share2 className="h-4 w-4 mr-2" />
+								)}
+								<span>{copied ? "Copied to Clipboard" : "Copy for Proposal / Docs"}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onClick={handleShareWhatsApp}>
+								<MessageCircle className="h-4 w-4 mr-2 text-emerald-600" />
+								<span>Share WhatsApp Digest</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onClick={handlePrint}>
+								<Printer className="h-4 w-4 mr-2" />
+								<span>Print / Save as PDF</span>
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
 				</div>
 			</div>
 
@@ -1350,8 +1280,8 @@ export default function AgentKnowledgeMarketBrief() {
 				</div>
 			</div>
 
-			{/* Region Selector Pills */}
-			<div className="flex gap-2">
+			{/* Institutional Regional Desk Selector Pills */}
+			<div className="flex flex-wrap gap-2">
 				{regions.map((region) => (
 					<Button
 						key={region.id}
@@ -1373,6 +1303,9 @@ export default function AgentKnowledgeMarketBrief() {
 					</Button>
 				))}
 			</div>
+
+			{/* Above-the-Fold Institutional Morning KPI Strip (Live Google Finance) */}
+			<MorningKpiStrip selectedRegion={selectedRegion} />
 
 			{/* FintekPro Global Macro Transmission Engine Radar Cockpit */}
 			<GlobalMacroRadarWidget asOfDate={selectedBriefId && briefToDisplay ? briefToDisplay.date : undefined} />

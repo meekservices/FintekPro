@@ -1335,11 +1335,23 @@ export class KnowledgeHubService {
 		const goldStr = `₹${goldPriceNum.toLocaleString("en-IN")}/10g`;
 		const isElevatedB = classifyCrudeInflationRegime(brentPriceNum).isElevated;
 
-		const sp500 = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "SPX") || eodFallbackSnap.indices?.sp500 || { price: 5950.0, changePercent: 0.75 };
-		const nasdaq = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX") || eodFallbackSnap.indices?.nasdaq || { price: 20850.0, changePercent: 1.12 };
-		const dow = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "DJI") || eodFallbackSnap.indices?.dow || { price: 42114.4, changePercent: 0.33 };
-		const nikkei = goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "N225") || eodFallbackSnap.indices?.nikkei225 || { price: 39800.0, changePercent: 0.95 };
-		const usdInr = goldenSnapshot?.currencies?.usdInr ?? ccilFixedIncome?.forexSpot?.usdInr ?? eodFallbackSnap.forex.usdInr;
+		// Prefer live Google Finance (via Workspace Sheets / inProcessMarketSnapshotStore) over stale DB fallbacks
+		const sp500 = eodFallbackSnap.indices?.sp500 || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "SPX") || { price: 5950.0, changePercent: 0.75 };
+		const nasdaq = eodFallbackSnap.indices?.nasdaq || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "NDX") || { price: 20850.0, changePercent: 1.12 };
+		const dow = eodFallbackSnap.indices?.dow || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "DJI") || { price: 42114.4, changePercent: 0.33 };
+		const nikkei = eodFallbackSnap.indices?.nikkei225 || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "N225") || { price: 39800.0, changePercent: 0.95 };
+		const ftse100 = eodFallbackSnap.indices?.ftse100 || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "UKX") || { price: 8245.0, changePercent: 0 };
+		const dax40 = eodFallbackSnap.indices?.dax40 || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "DAX") || { price: 19480.0, changePercent: 0 };
+		const euroStoxx50 = eodFallbackSnap.indices?.euroStoxx50 || { price: 5000.0, changePercent: 0 };
+		const hangSeng = eodFallbackSnap.indices?.hangSeng || goldenSnapshot?.indices?.global?.find((i: any) => i.symbol === "HSI") || { price: 20590.0, changePercent: 0 };
+		const hscei = eodFallbackSnap.indices?.hscei || { price: 7500.0, changePercent: 0 };
+		const usdInr = eodFallbackSnap.forex.usdInr ?? goldenSnapshot?.currencies?.usdInr ?? ccilFixedIncome?.forexSpot?.usdInr;
+		const gbpInr = eodFallbackSnap.forex.gbpInr ?? goldenSnapshot?.currencies?.gbpInr ?? 119.5;
+		const eurInr = eodFallbackSnap.forex.eurInr ?? goldenSnapshot?.currencies?.eurInr ?? 99.8;
+		const gbpUsd = eodFallbackSnap.forex.gbpUsd ?? 1.29;
+		const eurUsd = eodFallbackSnap.forex.eurUsd ?? 1.08;
+		const usdJpy = eodFallbackSnap.forex.usdJpy ?? 155.0;
+		const usdCny = eodFallbackSnap.forex.usdCny ?? 7.15;
 		const dxyVal = goldenSnapshot?.currencies?.dxy ?? eodFallbackSnap.macro.dxyIndex;
 		const us10Y = goldenSnapshot?.fixedIncome?.us10YTreasury ?? eodFallbackSnap.macro.us10YTreasury;
 		const us2Y = goldenSnapshot?.fixedIncome?.us2YTreasury ?? eodFallbackSnap.macro.us2YTreasury;
@@ -1355,12 +1367,26 @@ export class KnowledgeHubService {
 		const liveSipStr = `₹${liveSipRunRateCr.toLocaleString("en-IN")} Cr`;
 
 		const isGlobal = normRegion === "global";
+		const isUk = normRegion === "uk";
+		const isEurope = normRegion === "europe";
+		const isJapan = normRegion === "japan";
+		const isChina = normRegion === "china";
+
+		const fmtPct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 		let marketSnapshot = isIndia
 			? `Indian equity benchmarks traded with positive bias as Nifty 50 and Sensex demonstrated strength supported by sustained domestic institutional inflows (DIIs). Bank Nifty outperformed led by frontline private and PSU lenders. The 10-year benchmark Indian Government Bond (G-Sec) yield hovered at ${gsecYieldStr}%, backed by CCIL sovereign clearing, offering ${realYieldStr} real yield over CPI (${liveCpiNum.toFixed(2)}%). CCIL TREPS overnight funding rate printed at ${trepsRateStr}%, reflecting balanced systemic money market liquidity. Brent crude traded at ${brentStr}${isElevatedB ? ", remaining elevated above India's $80 comfort threshold and keeping imported inflation risks active" : " in the domestic comfort band"}.`
-			: isGlobal
-				? `Global equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} risk sentiment across Asian and European sessions, with Tokyo Nikkei 225 at ${nikkei.price.toLocaleString("en-US")} and S&P 500 at ${sp500.price.toLocaleString("en-US")}. The US Dollar Index (DXY) traded at ${dxyVal.toFixed(2)}, anchoring cross-border emerging market capital flows. Benchmark 10-year sovereign yields: UST ${us10Y}%, German Bund ${bund10Y.toFixed(2)}%, UK Gilt ${gilt10Y.toFixed(2)}%, and Japan JGB ${jgb10Y.toFixed(2)}%.`
-				: `US equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} momentum today. The S&P 500 Index stood at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), while the tech-heavy Nasdaq 100 traded at ${nasdaq.price.toLocaleString("en-US")} (${nasdaq.changePercent >= 0 ? "+" : ""}${nasdaq.changePercent}%), driven by hyperscaler AI datacenter capex and megacap earnings resilience. The Dow Jones Industrial Average consolidated at ${dow.price.toLocaleString("en-US")} (${dow.changePercent >= 0 ? "+" : ""}${dow.changePercent}%). In fixed income, the benchmark 10-year US Treasury yield stood at ${us10Y}%, maintaining an upward term spread over the 2-Year Treasury (${us2Y}%). The USD/INR conversion rate hovered at ₹${usdInr}, providing strong wealth preservation and currency translation tailwinds for Indian investors allocating overseas via RBI LRS.`;
+			: isUk
+				? `UK equity benchmarks traded with ${ftse100.changePercent >= 0 ? "constructive" : "defensive"} tone as London's FTSE 100 stood at ${ftse100.price.toLocaleString("en-GB")} (${fmtPct(ftse100.changePercent)}). UK 10-year Gilt yields hovered at ${gilt10Y.toFixed(2)}%, reflecting Bank of England policy expectations and services inflation trajectory. Sterling traded at $${gbpUsd.toFixed(4)} against the US Dollar (GBP/INR: ₹${gbpInr.toFixed(2)}), a key translation factor for UK-focused global allocations.`
+				: isEurope
+					? `Eurozone equities traded with ${dax40.changePercent >= 0 ? "constructive" : "cautious"} breadth as Germany's DAX 40 printed at ${dax40.price.toLocaleString("en-US")} (${fmtPct(dax40.changePercent)}) and the Euro Stoxx 50 traded at ${euroStoxx50.price.toLocaleString("en-US")} (${fmtPct(euroStoxx50.changePercent)}). The German 10-year Bund benchmark yield held at ${bund10Y.toFixed(2)}% alongside ECB monetary policy guidance, with EUR/USD at ${eurUsd.toFixed(4)} (EUR/INR: ₹${eurInr.toFixed(2)}).`
+					: isJapan
+						? `Japanese equities traded with ${nikkei.changePercent >= 0 ? "positive" : "defensive"} momentum as Tokyo's Nikkei 225 stood at ${nikkei.price.toLocaleString("en-US")} (${fmtPct(nikkei.changePercent)}). Japan's 10-year JGB yield hovered near ${jgb10Y.toFixed(2)}% amid Bank of Japan policy normalization, while USD/JPY traded at ¥${usdJpy.toFixed(2)}, directly influencing exporter earnings sensitivity and global carry-trade liquidity.`
+						: isChina
+							? `Greater China & Hong Kong benchmarks traded with ${hangSeng.changePercent >= 0 ? "constructive" : "measured"} sentiment as Hong Kong's Hang Seng Index printed at ${hangSeng.price.toLocaleString("en-US")} (${fmtPct(hangSeng.changePercent)}) and Hang Seng China Enterprises (HSCEI) stood at ${hscei.price.toLocaleString("en-US")} (${fmtPct(hscei.changePercent)}). USD/CNY traded near ${usdCny.toFixed(4)}, reflecting PBoC liquidity management and Asian supply-chain trade flows.`
+							: isGlobal
+								? `Global equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "measured"} risk sentiment across US, European, and Asian sessions: S&P 500 at ${sp500.price.toLocaleString("en-US")} (${fmtPct(sp500.changePercent)}), FTSE 100 at ${ftse100.price.toLocaleString("en-US")} (${fmtPct(ftse100.changePercent)}), DAX 40 at ${dax40.price.toLocaleString("en-US")} (${fmtPct(dax40.changePercent)}), and Nikkei 225 at ${nikkei.price.toLocaleString("en-US")} (${fmtPct(nikkei.changePercent)}). The US Dollar Index (DXY) traded at ${dxyVal.toFixed(2)}. Benchmark 10Y sovereign yields: UST ${us10Y}%, German Bund ${bund10Y.toFixed(2)}%, UK Gilt ${gilt10Y.toFixed(2)}%, and Japan JGB ${jgb10Y.toFixed(2)}%.`
+								: `US equity benchmarks traded with ${sp500.changePercent >= 0 ? "constructive" : "defensive"} momentum today. The S&P 500 Index stood at ${sp500.price.toLocaleString("en-US")} (${fmtPct(sp500.changePercent)}), while the tech-heavy Nasdaq 100 traded at ${nasdaq.price.toLocaleString("en-US")} (${fmtPct(nasdaq.changePercent)}), and the Dow Jones Industrial Average stood at ${dow.price.toLocaleString("en-US")} (${fmtPct(dow.changePercent)}). In fixed income, the benchmark 10-year US Treasury yield stood at ${us10Y}% vs the 2-Year Treasury (${us2Y}%). USD/INR hovered at ₹${usdInr.toFixed(4)}, shaping overseas LRS portfolio translation for Indian investors.`;
 
 		// Fetch live Indian indices for realistic market snapshot
 		if (isIndia) {
@@ -1389,12 +1415,20 @@ export class KnowledgeHubService {
 		const whatChanged = isIndia
 			? `1. Sovereign Debt & Money Markets: CCIL 10-Year Benchmark G-Sec yield traded at ${gsecYieldStr}%; CCIL TREPS overnight repo volume remained healthy with weighted average rate at ${trepsRateStr}%.\n2. Commodity Radar: ${
 				isElevatedB
-					? `Brent crude traded firm at ${brentStr}, staying above India's $80 comfort threshold and elevating imported inflation and CAD risks. MCX Gold printed at ${goldStr} on sustained safe-haven demand.`
+					? `Brent crude traded at ${brentStr}, staying above India's $80 comfort threshold and elevating imported inflation and CAD risks. MCX Gold printed at ${goldStr} on sustained safe-haven demand.`
 					: `Brent crude consolidated at ${brentStr} within India's comfort threshold (<$80), reducing CAD and imported inflation risks. MCX Gold traded firm on steady consumer and central bank demand.`
-			}\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (${liveSipStr} monthly run-rate), absorbing foreign portfolio outflows.\n4. Global & US Market Radar: S&P 500 traded at ${sp500.price.toLocaleString("en-US")} (${sp500.changePercent >= 0 ? "+" : ""}${sp500.changePercent}%), Nasdaq 100 at ${nasdaq.price.toLocaleString("en-US")}, and USD/INR held steady at ₹${usdInr}.`
-			: isGlobal
-				? `1. Cross-Asset Transmission: US Dollar Index (DXY) traded at ${dxyVal.toFixed(2)}, stabilizing cross-border emerging market foreign exchange flows.\n2. Asian & European Momentum: Tokyo Nikkei 225 at ${nikkei.price.toLocaleString("en-US")}; S&P 500 at ${sp500.price.toLocaleString("en-US")}; USD/INR at ₹${usdInr}.\n3. Sovereign Bond Spreads: 10-Year US Treasury at ${us10Y}%, German 10Y Bund at ${bund10Y.toFixed(2)}%, UK 10Y Gilt at ${gilt10Y.toFixed(2)}%, and Japan 10Y JGB at ${jgb10Y.toFixed(2)}%.`
-				: `1. Equity Benchmarks & AI Tech Momentum: S&P 500 (${sp500.price.toLocaleString("en-US")}) and Nasdaq 100 (${nasdaq.price.toLocaleString("en-US")}) supported by cloud hyperscaler enterprise AI demand and resilient corporate balance sheets.\n2. Treasury Yields & FOMC Stance: US 10-Year Treasury yield traded orderly near ${us10Y}%, maintaining a normal term premium over 2-year notes (${us2Y}%).\n3. Currency & Cross-Border LRS Dynamics: USD/INR reference rate at ₹${usdInr}, delivering continuous dollar purchasing-power resilience for overseas-diversified portfolios.`;
+			}\n3. Institutional Liquidity: Domestic Mutual Funds registered ongoing SIP inflows (${liveSipStr} monthly run-rate), absorbing foreign portfolio outflows.\n4. Global & US Market Radar: S&P 500 traded at ${sp500.price.toLocaleString("en-US")} (${fmtPct(sp500.changePercent)}), Nasdaq 100 at ${nasdaq.price.toLocaleString("en-US")} (${fmtPct(nasdaq.changePercent)}), and USD/INR at ₹${usdInr.toFixed(4)}.`
+			: isUk
+				? `1. London Equities: FTSE 100 stood at ${ftse100.price.toLocaleString("en-GB")} (${fmtPct(ftse100.changePercent)}), driven by energy majors, global miners, and financial bellwethers.\n2. UK Gilts & BoE Path: 10-Year UK Gilt yield at ${gilt10Y.toFixed(2)}% as bond markets price Bank of England rate trajectory.\n3. Currency Translation: GBP/USD at ${gbpUsd.toFixed(4)} and GBP/INR at ₹${gbpInr.toFixed(2)}.`
+				: isEurope
+					? `1. Continental Benchmarks: DAX 40 at ${dax40.price.toLocaleString("en-US")} (${fmtPct(dax40.changePercent)}) and Euro Stoxx 50 at ${euroStoxx50.price.toLocaleString("en-US")} (${fmtPct(euroStoxx50.changePercent)}).\n2. Sovereign Yields: German 10-Year Bund at ${bund10Y.toFixed(2)}% alongside ECB policy stance.\n3. Euro FX Dynamics: EUR/USD at ${eurUsd.toFixed(4)} and EUR/INR at ₹${eurInr.toFixed(2)}.`
+					: isJapan
+						? `1. Tokyo Equities: Nikkei 225 traded at ${nikkei.price.toLocaleString("en-US")} (${fmtPct(nikkei.changePercent)}) with focus on semiconductor equipment and export leaders.\n2. JGB Yields & BoJ: 10-Year JGB yield at ${jgb10Y.toFixed(2)}% amid gradual policy normalization.\n3. Yen Carry & FX: USD/JPY at ¥${usdJpy.toFixed(2)}, shaping global cross-asset liquidity.`
+						: isChina
+							? `1. Greater China Equities: Hang Seng at ${hangSeng.price.toLocaleString("en-US")} (${fmtPct(hangSeng.changePercent)}) and HSCEI at ${hscei.price.toLocaleString("en-US")} (${fmtPct(hscei.changePercent)}).\n2. Policy & Credit Impulse: Focus on PBoC liquidity tools and targeted fiscal stimulus transmission.\n3. Currency & Trade: USD/CNY at ${usdCny.toFixed(4)} alongside regional commodity demand (Brent ${brentStr}).`
+							: isGlobal
+								? `1. Cross-Asset Transmission: US Dollar Index (DXY) traded at ${dxyVal.toFixed(2)}, anchoring emerging market and G10 capital flows.\n2. Regional Equity Benchmarks: S&P 500 ${sp500.price.toLocaleString("en-US")} (${fmtPct(sp500.changePercent)}), FTSE 100 ${ftse100.price.toLocaleString("en-US")} (${fmtPct(ftse100.changePercent)}), DAX 40 ${dax40.price.toLocaleString("en-US")} (${fmtPct(dax40.changePercent)}), Nikkei 225 ${nikkei.price.toLocaleString("en-US")} (${fmtPct(nikkei.changePercent)}), Hang Seng ${hangSeng.price.toLocaleString("en-US")} (${fmtPct(hangSeng.changePercent)}).\n3. Sovereign Bond Spreads: 10Y UST ${us10Y}%, German Bund ${bund10Y.toFixed(2)}%, UK Gilt ${gilt10Y.toFixed(2)}%, Japan JGB ${jgb10Y.toFixed(2)}%.`
+								: `1. Equity Benchmarks & Tech Momentum: S&P 500 (${sp500.price.toLocaleString("en-US")}, ${fmtPct(sp500.changePercent)}), Nasdaq 100 (${nasdaq.price.toLocaleString("en-US")}, ${fmtPct(nasdaq.changePercent)}), and Dow Jones (${dow.price.toLocaleString("en-US")}, ${fmtPct(dow.changePercent)}).\n2. Treasury Yields & FOMC Stance: US 10-Year Treasury yield traded near ${us10Y}% vs 2-Year notes (${us2Y}%).\n3. Currency & Cross-Border LRS Dynamics: USD/INR at ₹${usdInr.toFixed(4)}, shaping INR-denominated overseas allocation returns.`;
 
 		const keyRisks = isIndia
 			? `${isElevatedB ? "Elevated crude" : "Crude"} oil volatility (Brent currently at ${brentStr}), US Dollar Index (DXY ${dxyVal.toFixed(2)}) movements, global trade tariff negotiations, and shifting foreign institutional (FPI) derivative positions.`

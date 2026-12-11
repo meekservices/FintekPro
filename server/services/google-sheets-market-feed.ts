@@ -66,13 +66,23 @@ export interface GoogleSheetsFeedSnapshot {
 		sp500?: { price: number; changePercent: number };
 		nasdaq?: { price: number; changePercent: number };
 		dow?: { price: number; changePercent: number };
+		cboeVix?: { price: number; changePercent: number };
 		nikkei225?: { price: number; changePercent: number };
+		ftse100?: { price: number; changePercent: number };
+		dax40?: { price: number; changePercent: number };
+		euroStoxx50?: { price: number; changePercent: number };
+		hangSeng?: { price: number; changePercent: number };
+		hscei?: { price: number; changePercent: number };
 	};
 	forex: {
 		usdInr?: number;
 		usdInrChangePct?: number;
 		eurInr?: number;
 		gbpInr?: number;
+		eurUsd?: number;
+		gbpUsd?: number;
+		usdJpy?: number;
+		usdCny?: number;
 	};
 	macro: {
 		gsec10Y?: number;
@@ -381,8 +391,26 @@ export async function fetchGoogleSheetsBenchmarks(
 				case "IDX_DOW":
 					indices.dow = { price, changePercent: chg };
 					break;
+				case "IDX_CBOE_VIX":
+					indices.cboeVix = { price, changePercent: chg };
+					break;
 				case "IDX_NIKKEI225":
 					indices.nikkei225 = { price, changePercent: chg };
+					break;
+				case "IDX_FTSE100":
+					indices.ftse100 = { price, changePercent: chg };
+					break;
+				case "IDX_DAX40":
+					indices.dax40 = { price, changePercent: chg };
+					break;
+				case "IDX_EUROSTOXX50":
+					indices.euroStoxx50 = { price, changePercent: chg };
+					break;
+				case "IDX_HANGSENG":
+					indices.hangSeng = { price, changePercent: chg };
+					break;
+				case "IDX_HSCEI":
+					indices.hscei = { price, changePercent: chg };
 					break;
 				case "FX_USDINR":
 					forex.usdInr = price;
@@ -393,6 +421,18 @@ export async function fetchGoogleSheetsBenchmarks(
 					break;
 				case "FX_GBPINR":
 					forex.gbpInr = price;
+					break;
+				case "FX_EUR_USD":
+					forex.eurUsd = price;
+					break;
+				case "FX_GBP_USD":
+					forex.gbpUsd = price;
+					break;
+				case "FX_USD_JPY":
+					forex.usdJpy = price;
+					break;
+				case "FX_USD_CNY":
+					forex.usdCny = price;
 					break;
 				default:
 					if (category.toUpperCase() === "EQUITY_INDIA") {

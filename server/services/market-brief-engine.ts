@@ -64,7 +64,7 @@ export const GOLDEN_PRICES_EOD_BENCHMARK_ISINS = [
 	"IDX_NIKKEI225",
 ] as const;
 
-export type SupportedBriefRegion = "india" | "us" | "global";
+export type SupportedBriefRegion = "india" | "us" | "uk" | "europe" | "japan" | "china" | "global";
 
 /**
  * Institutional Single-Source-of-Truth (SSOT) validation corridors shared across
@@ -132,6 +132,12 @@ export interface MarketBriefSnapshot {
 	forex: {
 		usdInr: number; // e.g. 92.3200
 		inrUsd: number; // e.g. 0.010832 (1 / usdInr)
+		eurInr?: number;
+		gbpInr?: number;
+		eurUsd?: number;
+		gbpUsd?: number;
+		usdJpy?: number;
+		usdCny?: number;
 		changePercent?: number;
 		platform: "CCIL FX-CLEAR";
 		settlementType: "T+2 Spot";
@@ -194,10 +200,17 @@ export interface MarketBriefSnapshot {
 		nifty50?: { price: number; changePercent: number };
 		sensex?: { price: number; changePercent: number };
 		bankNifty?: { price: number; changePercent: number };
+		indiaVix?: { price: number; changePercent: number };
 		sp500?: { price: number; changePercent: number };
 		nasdaq?: { price: number; changePercent: number };
 		dow?: { price: number; changePercent: number };
+		cboeVix?: { price: number; changePercent: number };
 		nikkei225?: { price: number; changePercent: number };
+		ftse100?: { price: number; changePercent: number };
+		dax40?: { price: number; changePercent: number };
+		euroStoxx50?: { price: number; changePercent: number };
+		hangSeng?: { price: number; changePercent: number };
+		hscei?: { price: number; changePercent: number };
 	};
 	multiExchange?: MultiExchangeSnapshot;
 	cdsIrdPulse?: InstitutionalCdsIrdBriefPulse;
@@ -224,6 +237,10 @@ export interface MarketBriefSnapshot {
 export function normalizeBriefRegion(region?: string | null): SupportedBriefRegion {
 	const cleaned = (region || "india").trim().toLowerCase();
 	if (cleaned === "us" || cleaned === "usa") return "us";
+	if (cleaned === "uk" || cleaned === "gb" || cleaned === "britain") return "uk";
+	if (cleaned === "europe" || cleaned === "eu" || cleaned === "eurozone" || cleaned === "germany") return "europe";
+	if (cleaned === "japan" || cleaned === "jp") return "japan";
+	if (cleaned === "china" || cleaned === "hk" || cleaned === "hongkong" || cleaned === "apac") return "china";
 	if (cleaned === "global") return "global";
 	return "india";
 }
@@ -231,20 +248,23 @@ export function normalizeBriefRegion(region?: string | null): SupportedBriefRegi
 /**
  * Resolves the canonical calendar date (YYYY-MM-DD) for a given market region's timezone.
  *
- * @param region - Target market region ("india" -> IST, "us" -> America/New_York, "global" -> UTC)
+ * @param region - Target market region
  * @param referenceDate - Optional Date instance (defaults to current time)
  * @returns ISO calendar date string (YYYY-MM-DD) in the region's local timezone
  * @edgeCases Handles midnight IST/UTC skew cleanly so EOD crons and readers never drift.
  */
 export function resolveRegionDate(region: string = "india", referenceDate: Date = new Date()): string {
 	const normalized = normalizeBriefRegion(region);
-	const timeZone =
-		normalized === "india"
-			? "Asia/Kolkata"
-			: normalized === "us"
-				? "America/New_York"
-				: "UTC";
-	return referenceDate.toLocaleDateString("en-CA", { timeZone });
+	const tzMap: Record<SupportedBriefRegion, string> = {
+		india: "Asia/Kolkata",
+		us: "America/New_York",
+		uk: "Europe/London",
+		europe: "Europe/Berlin",
+		japan: "Asia/Tokyo",
+		china: "Asia/Hong_Kong",
+		global: "UTC",
+	};
+	return referenceDate.toLocaleDateString("en-CA", { timeZone: tzMap[normalized] });
 }
 
 /**
@@ -556,7 +576,7 @@ export function hydrateMarketTokens(
 			.replace(/\$74\.80?\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, brentStr)
 			.replace(/\$74\.80?/g, `$${brentUsd.toFixed(2)}`)
 			.replace(/₹?94\.8606?/g, usdInrStr)
-			.replace(/Brent crude traded at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent crude traded at ${brentStr}`)
+			.replace(/Brent crude traded (?:firm )?at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent crude traded at ${brentStr}`)
 			.replace(/Brent crude CFD at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent crude CFD at ${brentStr}`)
 			.replace(/Brent currently at \$[0-9.]+\/bbl( \(MCX (LTP|Spot): ₹[0-9,]+\/bbl\))?/g, `Brent currently at ${brentStr}`)
 			.replace(/CCIL TREPS overnight funding rate printed at [0-9.]+(%%|%)/g, `CCIL TREPS overnight funding rate printed at ${trepsStr}`)
@@ -1637,10 +1657,23 @@ class InProcessMarketSnapshotStore {
 			if (gs.indices.nifty50) base.indices.nifty50 = gs.indices.nifty50;
 			if (gs.indices.sensex) base.indices.sensex = gs.indices.sensex;
 			if (gs.indices.bankNifty) base.indices.bankNifty = gs.indices.bankNifty;
+			if (gs.indices.indiaVix) base.indices.indiaVix = gs.indices.indiaVix;
 			if (gs.indices.sp500) base.indices.sp500 = gs.indices.sp500;
 			if (gs.indices.nasdaq) base.indices.nasdaq = gs.indices.nasdaq;
 			if (gs.indices.dow) base.indices.dow = gs.indices.dow;
+			if (gs.indices.cboeVix) base.indices.cboeVix = gs.indices.cboeVix;
 			if (gs.indices.nikkei225) base.indices.nikkei225 = gs.indices.nikkei225;
+			if (gs.indices.ftse100) base.indices.ftse100 = gs.indices.ftse100;
+			if (gs.indices.dax40) base.indices.dax40 = gs.indices.dax40;
+			if (gs.indices.euroStoxx50) base.indices.euroStoxx50 = gs.indices.euroStoxx50;
+			if (gs.indices.hangSeng) base.indices.hangSeng = gs.indices.hangSeng;
+			if (gs.indices.hscei) base.indices.hscei = gs.indices.hscei;
+			if (gs.forex.eurInr) base.forex.eurInr = gs.forex.eurInr;
+			if (gs.forex.gbpInr) base.forex.gbpInr = gs.forex.gbpInr;
+			if (gs.forex.eurUsd) base.forex.eurUsd = gs.forex.eurUsd;
+			if (gs.forex.gbpUsd) base.forex.gbpUsd = gs.forex.gbpUsd;
+			if (gs.forex.usdJpy) base.forex.usdJpy = gs.forex.usdJpy;
+			if (gs.forex.usdCny) base.forex.usdCny = gs.forex.usdCny;
 
 			if (isInCorridor(gs.forex.usdInr, MARKET_BRIEF_CORRIDORS.usdInr)) {
 				base.forex.usdInr = gs.forex.usdInr;

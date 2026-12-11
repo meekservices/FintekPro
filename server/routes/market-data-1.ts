@@ -1002,39 +1002,57 @@ export function registerMarketDataPart1Routes(app: Express): void {
 				}
 
 				let upstoxIndices: Record<string, any> = {};
-				if (upstoxMarketDataService.isReady()) {
-					try {
-						const upstoxRes = await upstoxMarketDataService.getMajorIndices();
-						if (upstoxRes.success && upstoxRes.data) {
-							upstoxIndices = upstoxRes.data;
-						}
-					} catch (err: any) {
-						logger.warn("[MarketData] Upstox major indices warning", {
-							event: "UPSTOX_INDICES_WARN",
-							message: err?.message,
-						});
-					}
-				}
+				const [upstoxSettled, sheetsSettled] = await Promise.allSettled([
+					upstoxMarketDataService.isReady()
+						? upstoxMarketDataService.getMajorIndices()
+						: Promise.resolve(null),
+					(async () => {
+						const { fetchGoogleSheetsBenchmarks, isGoogleSheetsFeedConfigured } = await import(
+							"../services/google-sheets-market-feed"
+						);
+						if (!isGoogleSheetsFeedConfigured()) return null;
+						return await fetchGoogleSheetsBenchmarks(false);
+					})(),
+				]);
 
-				const globalIndices: Array<{ symbol: string; name: string; upstoxKey?: string }> = [
-					{ symbol: "^NSEI", name: "Nifty 50", upstoxKey: "NIFTY50" },
-					{ symbol: "^NSEBANK", name: "Nifty Bank", upstoxKey: "BANKNIFTY" },
-					{ symbol: "^BSESN", name: "BSE Sensex", upstoxKey: "SENSEX" },
-					{ symbol: "^GSPC", name: "S&P 500" },
-					{ symbol: "^IXIC", name: "NASDAQ" },
-					{ symbol: "^DJI", name: "Dow Jones" },
-					{ symbol: "^N225", name: "Nikkei 225" },
-					{ symbol: "^HSI", name: "Hang Seng" },
-					{ symbol: "^FTSE", name: "FTSE 100" },
-					{ symbol: "^GDAXI", name: "DAX" },
+				if (upstoxSettled.status === "fulfilled" && upstoxSettled.value?.success && upstoxSettled.value.data) {
+					upstoxIndices = upstoxSettled.value.data;
+				}
+				const sheetsSnap = sheetsSettled.status === "fulfilled" ? sheetsSettled.value : null;
+
+				const globalIndices: Array<{
+					symbol: string;
+					name: string;
+					upstoxKey?: string;
+					sheetKey?: keyof NonNullable<typeof sheetsSnap>["indices"];
+				}> = [
+					{ symbol: "^NSEI", name: "Nifty 50", upstoxKey: "NIFTY50", sheetKey: "nifty50" },
+					{ symbol: "^NSEBANK", name: "Nifty Bank", upstoxKey: "BANKNIFTY", sheetKey: "bankNifty" },
+					{ symbol: "^BSESN", name: "BSE Sensex", upstoxKey: "SENSEX", sheetKey: "sensex" },
+					{ symbol: "^GSPC", name: "S&P 500", sheetKey: "sp500" },
+					{ symbol: "^IXIC", name: "NASDAQ", sheetKey: "nasdaq" },
+					{ symbol: "^DJI", name: "Dow Jones", sheetKey: "dow" },
+					{ symbol: "^N225", name: "Nikkei 225", sheetKey: "nikkei225" },
+					{ symbol: "^HSI", name: "Hang Seng", sheetKey: "hangSeng" },
+					{ symbol: "^FTSE", name: "FTSE 100", sheetKey: "ftse100" },
+					{ symbol: "^GDAXI", name: "DAX", sheetKey: "dax40" },
 				];
 
+				const nowUnix = Math.floor(Date.now() / 1000);
 				const results: IndexQuote[] = globalIndices.map((index) => {
+					const gsQuote = index.sheetKey && sheetsSnap?.indices ? sheetsSnap.indices[index.sheetKey] : undefined;
+
+					// Prefer Upstox for live Indian index LTP if it has valid price AND non-zero previous close;
+					// if Upstox lacks previous_close (changePercent === 0), enrich changePercent from Google Finance.
 					if (index.upstoxKey && upstoxIndices[index.upstoxKey]) {
 						const u = upstoxIndices[index.upstoxKey];
 						const prevClose = u.previous_close || u.last_price;
-						const change = u.last_price - prevClose;
-						const changePercent = prevClose > 0 ? (change / prevClose) * 100 : 0;
+						let change = u.last_price - prevClose;
+						let changePercent = prevClose > 0 ? (change / prevClose) * 100 : 0;
+						if (changePercent === 0 && gsQuote && gsQuote.changePercent !== 0) {
+							changePercent = gsQuote.changePercent;
+							change = (u.last_price * changePercent) / (100 + changePercent);
+						}
 						return {
 							symbol: index.symbol,
 							price: u.last_price,
@@ -1043,8 +1061,26 @@ export function registerMarketDataPart1Routes(app: Express): void {
 							high: u.high_price ?? u.last_price,
 							low: u.low_price ?? u.last_price,
 							open: u.open_price ?? u.last_price,
-							previousClose: prevClose,
+							previousClose: Math.round((u.last_price - change) * 100) / 100,
 							timestamp: Math.floor(u.timestamp / 1000),
+						};
+					}
+
+					// Primary live source for all Global indices & fallback for Indian indices: Google Finance via Workspace Sheets
+					if (gsQuote && Number.isFinite(gsQuote.price) && gsQuote.price > 0) {
+						const pct = Number.isFinite(gsQuote.changePercent) ? gsQuote.changePercent : 0;
+						const prevClose = pct !== -100 ? gsQuote.price / (1 + pct / 100) : gsQuote.price;
+						const change = gsQuote.price - prevClose;
+						return {
+							symbol: index.symbol,
+							price: Math.round(gsQuote.price * 100) / 100,
+							change: Math.round(change * 100) / 100,
+							changePercent: Math.round(pct * 100) / 100,
+							high: Math.round(gsQuote.price * 100) / 100,
+							low: Math.round(gsQuote.price * 100) / 100,
+							open: Math.round(prevClose * 100) / 100,
+							previousClose: Math.round(prevClose * 100) / 100,
+							timestamp: nowUnix,
 						};
 					}
 
@@ -1058,7 +1094,7 @@ export function registerMarketDataPart1Routes(app: Express): void {
 						low: basePrice,
 						open: basePrice,
 						previousClose: basePrice,
-						timestamp: Math.floor(Date.now() / 1000),
+						timestamp: nowUnix,
 					};
 				});
 
