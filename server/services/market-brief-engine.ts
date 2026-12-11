@@ -1425,7 +1425,7 @@ class InProcessMarketSnapshotStore {
 		}
 
 		// Execute independent upstream feeds concurrently with bounded timeouts & exponential backoff
-		const [moversOutcome, gpeOutcome, yieldCurveOutcome, commOutcome, multiExOutcome] = await Promise.all([
+		const [moversOutcome, gpeOutcome, yieldCurveOutcome, commOutcome, multiExOutcome, sheetsOutcome] = await Promise.all([
 			retryFeedWithBackoff(
 				async () => {
 					const { marketMoversCache } = await import("./market-movers-cache");
@@ -1467,6 +1467,14 @@ class InProcessMarketSnapshotStore {
 						{ label: "multi-exchange", maxRetries: 1, baseDelayMs: 120, timeoutMs: 4000 },
 					)
 				: Promise.resolve({ ok: false as const, error: "non-india-region", latencyMs: 0 }),
+			retryFeedWithBackoff(
+				async () => {
+					const { fetchGoogleSheetsBenchmarks, isGoogleSheetsFeedConfigured } = await import("./google-sheets-market-feed");
+					if (!isGoogleSheetsFeedConfigured()) return null;
+					return await fetchGoogleSheetsBenchmarks(false);
+				},
+				{ label: "google-workspace-sheets", maxRetries: 1, baseDelayMs: 150, timeoutMs: 4500 },
+			),
 		]);
 
 		// 1. Apply Upstox / Market Movers
@@ -1512,8 +1520,16 @@ class InProcessMarketSnapshotStore {
 		// 2. Apply Golden Pricing Engine benchmarks
 		if (gpeOutcome.ok && gpeOutcome.data) {
 			const gpe = gpeOutcome.data;
+			const isGpeDbEod = gpe.provenance?.indicesSource === "GOLDEN_PRICES_EOD";
 			liveFeedsLoaded++;
-			feedStatus.push({ feedId: "golden-pricing", status: "live", latencyMs: gpeOutcome.latencyMs, asOf: base.timestamp });
+			feedStatus.push({
+				feedId: "golden-pricing",
+				status: isGpeDbEod ? "db_eod_fallback" : "live",
+				latencyMs: gpeOutcome.latencyMs,
+				asOf: base.timestamp,
+				sourceTable: isGpeDbEod ? "golden_prices" : undefined,
+				settledDate: gpe.settledAsOfDate,
+			});
 
 			if (gpe.dataMode) base.dataMode = gpe.dataMode;
 			if (gpe.settledAsOfDate) base.settledAsOfDate = gpe.settledAsOfDate;
@@ -1570,6 +1586,34 @@ class InProcessMarketSnapshotStore {
 			if (isInCorridor(gpe.commodities?.naturalGasInr, MARKET_BRIEF_CORRIDORS.naturalGasMcxInr)) {
 				base.commodities.naturalGasMcxPrice = gpe.commodities.naturalGasInr;
 			}
+			// Map GPE Indian & Global indices so base.indices is never left on static canonical fallbacks
+			const allGpeIndices = [
+				...(gpe.indices?.indian ?? []),
+				...(gpe.indices?.global ?? []),
+			];
+			if (allGpeIndices.length > 0) {
+				base.indices = { ...(base.indices || {}) };
+				const findGpeIdx = (isin: string, symbol: string) => {
+					const hit = allGpeIndices.find((item) => item.isin === isin || item.symbol === symbol);
+					return hit && Number.isFinite(hit.price) && hit.price > 0
+						? { price: hit.price, changePercent: Number.isFinite(hit.changePercent) ? hit.changePercent : 0 }
+						: null;
+				};
+				const nifty = findGpeIdx("IDX_NIFTY_50", "NIFTY50");
+				if (nifty) base.indices.nifty50 = nifty;
+				const sensex = findGpeIdx("IDX_SENSEX", "SENSEX");
+				if (sensex) base.indices.sensex = sensex;
+				const bankNifty = findGpeIdx("IDX_BANKNIFTY", "BANKNIFTY");
+				if (bankNifty) base.indices.bankNifty = bankNifty;
+				const sp500 = findGpeIdx("IDX_SP500", "SPX");
+				if (sp500) base.indices.sp500 = sp500;
+				const nasdaq = findGpeIdx("IDX_NASDAQ", "NDX");
+				if (nasdaq) base.indices.nasdaq = nasdaq;
+				const dow = findGpeIdx("IDX_DOW", "DJI");
+				if (dow) base.indices.dow = dow;
+				const nikkei = findGpeIdx("IDX_NIKKEI225", "N225");
+				if (nikkei) base.indices.nikkei225 = nikkei;
+			}
 			if (gpe.cdsIrdPulse) {
 				base.cdsIrdPulse = gpe.cdsIrdPulse;
 			}
@@ -1583,6 +1627,109 @@ class InProcessMarketSnapshotStore {
 				latencyMs: gpeOutcome.latencyMs,
 				asOf: base.timestamp,
 				error: gpeOutcome.ok ? undefined : gpeOutcome.error,
+			});
+		}
+
+		// 2b. Apply Google Workspace Sheets Live Benchmarks (zero-block =GOOGLEFINANCE advisory feed)
+		if (sheetsOutcome.ok && sheetsOutcome.data && sheetsOutcome.data.rowsLoaded > 0) {
+			const gs = sheetsOutcome.data;
+			base.indices = { ...(base.indices || {}) };
+			if (gs.indices.nifty50) base.indices.nifty50 = gs.indices.nifty50;
+			if (gs.indices.sensex) base.indices.sensex = gs.indices.sensex;
+			if (gs.indices.bankNifty) base.indices.bankNifty = gs.indices.bankNifty;
+			if (gs.indices.sp500) base.indices.sp500 = gs.indices.sp500;
+			if (gs.indices.nasdaq) base.indices.nasdaq = gs.indices.nasdaq;
+			if (gs.indices.dow) base.indices.dow = gs.indices.dow;
+			if (gs.indices.nikkei225) base.indices.nikkei225 = gs.indices.nikkei225;
+
+			if (isInCorridor(gs.forex.usdInr, MARKET_BRIEF_CORRIDORS.usdInr)) {
+				base.forex.usdInr = gs.forex.usdInr;
+				base.forex.inrUsd = Number((1 / gs.forex.usdInr).toFixed(6));
+				if (gs.forex.usdInrChangePct !== undefined) {
+					base.forex.changePercent = gs.forex.usdInrChangePct;
+				}
+				base.forex.source = "Google Finance via FintekPro Workspace (~15m delayed)";
+			}
+
+			// Apply verified Official_Macro_Rates overrides when explicitly populated with AsOfDate
+			if (isInCorridor(gs.macro.gsec10Y, MARKET_BRIEF_CORRIDORS.gsec10Y)) base.sovereign.gsec10Y = gs.macro.gsec10Y;
+			if (isInCorridor(gs.macro.gsec5Y, MARKET_BRIEF_CORRIDORS.gsec10Y)) base.sovereign.gsec5Y = gs.macro.gsec5Y;
+			if (isInCorridor(gs.macro.gsec2Y, MARKET_BRIEF_CORRIDORS.gsec10Y)) base.sovereign.gsec2Y = gs.macro.gsec2Y;
+			if (isInCorridor(gs.macro.trepsWar, MARKET_BRIEF_CORRIDORS.trepsWar)) base.sovereign.trepsWar = gs.macro.trepsWar;
+			if (isInCorridor(gs.macro.miborOvernight, MARKET_BRIEF_CORRIDORS.trepsWar)) base.sovereign.miborOvernight = gs.macro.miborOvernight;
+			if (isInCorridor(gs.macro.indiaCpi, MARKET_BRIEF_CORRIDORS.indiaCpi)) base.macro.indiaCpiAssumed = gs.macro.indiaCpi;
+			if (isInCorridor(gs.macro.us10Y, MARKET_BRIEF_CORRIDORS.us10YTreasury)) base.macro.us10YTreasury = gs.macro.us10Y;
+			if (isInCorridor(gs.macro.us2Y, MARKET_BRIEF_CORRIDORS.us2YTreasury)) base.macro.us2YTreasury = gs.macro.us2Y;
+			if (isInCorridor(gs.macro.dxyIndex, MARKET_BRIEF_CORRIDORS.dxyIndex)) base.macro.dxyIndex = gs.macro.dxyIndex;
+			if (isInCorridor(gs.macro.brentUsd, MARKET_BRIEF_CORRIDORS.brentUsd)) base.commodities.brentUsd = gs.macro.brentUsd;
+			if (isInCorridor(gs.macro.brentMcxInr, MARKET_BRIEF_CORRIDORS.brentMcxInr)) base.commodities.brentMcxInr = gs.macro.brentMcxInr;
+			if (isInCorridor(gs.macro.goldMcxInr, MARKET_BRIEF_CORRIDORS.goldMcxInr)) base.commodities.goldMcxPrice = gs.macro.goldMcxInr;
+			if (isInCorridor(gs.macro.goldComexUsd, MARKET_BRIEF_CORRIDORS.goldComexUsd)) base.commodities.goldComexPrice = gs.macro.goldComexUsd;
+			if (isInCorridor(gs.macro.silverMcxInr, MARKET_BRIEF_CORRIDORS.silverMcxInr)) base.commodities.silverMcxPrice = gs.macro.silverMcxInr;
+			if (isInCorridor(gs.macro.silverComexUsd, MARKET_BRIEF_CORRIDORS.silverComexUsd)) base.commodities.silverComexPrice = gs.macro.silverComexUsd;
+			if (isInCorridor(gs.macro.natGasMcxInr, MARKET_BRIEF_CORRIDORS.naturalGasMcxInr)) base.commodities.naturalGasMcxPrice = gs.macro.natGasMcxInr;
+			if (isInCorridor(gs.macro.copperMcxInr, MARKET_BRIEF_CORRIDORS.copperMcxInr)) base.commodities.copperMcxPrice = gs.macro.copperMcxInr;
+
+			// If Tier-1 market-movers failed, populate verified top movers from Google Sheets Indian equities
+			const moversLive = feedStatus.some((f) => f.feedId === "market-movers" && f.status === "live");
+			if (!moversLive && gs.equities.length >= 2) {
+				const withChg = gs.equities.filter((e) => e.changePercent !== null);
+				const gainers = withChg
+					.filter((e) => (e.changePercent ?? 0) > 0)
+					.sort((a, b) => (b.changePercent ?? 0) - (a.changePercent ?? 0))
+					.slice(0, 3)
+					.map((g) => ({
+						name: g.name,
+						symbol: g.symbol,
+						price: g.price,
+						change: Math.abs(g.changePercent ?? 0),
+						direction: "up" as const,
+						currency: g.currency,
+					}));
+				const losers = withChg
+					.filter((e) => (e.changePercent ?? 0) < 0)
+					.sort((a, b) => (a.changePercent ?? 0) - (b.changePercent ?? 0))
+					.slice(0, 3)
+					.map((l) => ({
+						name: l.name,
+						symbol: l.symbol,
+						price: l.price,
+						change: -Math.abs(l.changePercent ?? 0),
+						direction: "down" as const,
+						currency: l.currency,
+					}));
+				const combined = [...gainers, ...losers];
+				if (combined.length > 0) {
+					base.topMovers = combined;
+					const idx = feedStatus.findIndex((f) => f.feedId === "market-movers");
+					const entry: MarketBriefFeedHealth = {
+						feedId: "market-movers",
+						status: "live",
+						latencyMs: sheetsOutcome.latencyMs,
+						asOf: gs.calculation_timestamp,
+						sourceTable: "google_workspace_sheets",
+					};
+					if (idx >= 0) feedStatus[idx] = entry;
+					else feedStatus.push(entry);
+					liveFeedsLoaded++;
+				}
+			}
+
+			base.provenance = {
+				indicesSource: "Google Finance (Google Workspace ~15m delayed)",
+				fxSource: "Google Finance (Google Workspace ~15m delayed)",
+				ratesSource: base.provenance?.ratesSource ?? "CCIL / FBIL",
+				mcxSource: base.provenance?.mcxSource ?? "MCX / DB EOD",
+				ncdexSource: base.provenance?.ncdexSource ?? "NCDEX / DB EOD",
+			};
+
+			feedStatus.push({
+				feedId: "google-workspace-sheets",
+				status: "live",
+				latencyMs: sheetsOutcome.latencyMs,
+				asOf: gs.calculation_timestamp,
+				sourceTable: "google_workspace_sheets",
+				settledDate: gs.asOfDate,
 			});
 		}
 

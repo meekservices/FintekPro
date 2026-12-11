@@ -3396,9 +3396,13 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 		if (!gpMap.has(r.isin)) gpMap.set(r.isin, r);
 	}
 
-	// Require at least 5 key rows to form a valid snapshot
-	if (gpMap.size < 5) return null;
+	// Require at least 5 key rows AND at least one live market anchor (Nifty 50 or USD/INR)
+	// so a sparsely populated DB never silently serves stale hardcoded fallbacks.
+	if (gpMap.size < 5 || (!gpMap.has("IDX_NIFTY_50") && !gpMap.has("FX_USDINR") && !gpMap.has("FX_USD_INR"))) {
+		return null;
+	}
 
+	const fallbackIsinsUsed: string[] = [];
 	const getPrice = (isins: string | string[], fallback = 0): number => {
 		const list = Array.isArray(isins) ? isins : [isins];
 		for (const isin of list) {
@@ -3408,6 +3412,7 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 				if (!Number.isNaN(parsed) && parsed !== 0) return parsed;
 			}
 		}
+		fallbackIsinsUsed.push(list[0]);
 		return fallback;
 	};
 	const getChg = (isins: string | string[], fallback = 0): number => {
@@ -3594,13 +3599,28 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 		engine_version: GOLDEN_PRICING_ENGINE_VERSION,
 	};
 
+	if (fallbackIsinsUsed.length > 0) {
+		logger.warn("[GoldenPricing] DB EOD snapshot used static fallback for missing ISINs", {
+			event: "GPE_COLD_START_PARTIAL_FALLBACK",
+			user_id: "SYSTEM",
+			rows_found: gpMap.size,
+			fallback_count: fallbackIsinsUsed.length,
+			fallback_isins: fallbackIsinsUsed.slice(0, 15),
+			as_of_date: dbSettledDate,
+			latency_ms: 0,
+			status: "degraded",
+		});
+	}
+
 	logger.info("[GoldenPricing] DB EOD snapshot reconstructed from golden_prices rows", {
 		event: "GPE_COLD_START_RECONSTRUCTED",
+		user_id: "SYSTEM",
 		rows_found: gpMap.size,
+		fallback_count: fallbackIsinsUsed.length,
 		as_of_date: dbSettledDate,
 		data_mode: dataMode,
 		latency_ms: 0,
-		status: "ok",
+		status: fallbackIsinsUsed.length === 0 ? "ok" : "degraded",
 	});
 	return snapshot;
 }

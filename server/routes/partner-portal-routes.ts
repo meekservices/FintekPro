@@ -34,6 +34,7 @@ import {
   approvePendingTransaction,
   rejectPendingTransaction,
 } from "../services/masterAgentApprovalService";
+import { getPartnerAdvisoryMarketPulse } from "../services/partner-advisory-brief-service";
 
 
 function partnerLog(event: string, extra: Record<string, unknown> = {}, level: "info" | "warn" | "error" = "info") {
@@ -733,6 +734,31 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
     } catch (err: any) {
       partnerLog("PARTNER_APPROVAL_REJECT_ERROR", { partner_id: partnerId, tx_id: id, error: err.message }, "error");
       apiErr(res, 500, "PARTNER_APPROVAL_REJECT_ERROR", err.message, true);
+    }
+  });
+
+  /**
+   * GET /api/partner/portal/market-pulse
+   * Verified advisory Market Pulse & Google Workspace proposal brief for partners.
+   * Query: ?refresh=true (optional force refresh)
+   */
+  app.get("/api/partner/portal/market-pulse", requireAuth, async (req: Request, res: Response) => {
+    const startMs = Date.now();
+    const partnerId = String((req as any).user?.id ?? "unknown");
+    const forceRefresh = req.query.refresh === "true";
+
+    try {
+      const pulse = await getPartnerAdvisoryMarketPulse(partnerId, forceRefresh);
+      partnerLog("PARTNER_MARKET_PULSE", {
+        partner_id: partnerId,
+        google_sheets_active: pulse.workspaceIntegration.googleSheetsFeedActive,
+        latency_ms: Date.now() - startMs,
+        status: "success",
+      });
+      apiOk(res, pulse, { latency_ms: Date.now() - startMs });
+    } catch (err: any) {
+      partnerLog("PARTNER_MARKET_PULSE_ERROR", { partner_id: partnerId, error: err.message }, "error");
+      apiErr(res, 500, "PARTNER_MARKET_PULSE_ERROR", err.message, true);
     }
   });
 }

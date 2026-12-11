@@ -67,6 +67,16 @@ export async function runMarketBriefEodJob(targetRegion?: string): Promise<EodEx
 
 			const runPromise = (async (): Promise<EodExecutionResult> => {
 				try {
+					// 0. Sync Google Workspace Sheets live benchmarks into golden_prices (if configured)
+					try {
+						const { isGoogleSheetsFeedConfigured, syncGoogleSheetsToGoldenPrices } = await import("../services/google-sheets-market-feed");
+						if (isGoogleSheetsFeedConfigured()) {
+							await syncGoogleSheetsToGoldenPrices(true);
+						}
+					} catch (gsErr: any) {
+						logger.warn(`[MarketBriefEodCron] Google Sheets benchmark sync notice for ${region}: ${gsErr?.message}`);
+					}
+
 					// 1. Force refresh golden pricing benchmarks (isolated try/catch)
 					try {
 						const { goldenPricingEngine } = await import("../services/golden-pricing/GoldenPricingEngine");
@@ -333,6 +343,19 @@ export function initializeMarketBriefEodCron(): void {
 		} catch (sErr: any) {
 			logger.warn(`[MarketBriefEodCron] Boot Sentinel audit notice: ${sErr?.message}`);
 		}
+	});
+
+	// ─── 4b. Google Workspace Sheets Live Benchmark Sync (Every 5 min during IST market hours) ──
+	cron.schedule("*/5 9-15 * * 1-5", async () => {
+		try {
+			const { isGoogleSheetsFeedConfigured, syncGoogleSheetsToGoldenPrices } = await import("../services/google-sheets-market-feed");
+			if (!isGoogleSheetsFeedConfigured()) return;
+			await syncGoogleSheetsToGoldenPrices(true);
+		} catch (gsErr: any) {
+			logger.warn(`[MarketBriefEodCron] Periodic Google Sheets sync warning: ${gsErr?.message}`);
+		}
+	}, {
+		timezone: "Asia/Kolkata",
 	});
 
 	// ─── 5. Sentinel Auto-Heal Continuous Monitor (Every 15 min during IST market hours) ──

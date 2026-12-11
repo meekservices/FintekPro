@@ -37,6 +37,7 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { ComplianceStatusBadge } from "@/components/regulatory/ComplianceStatusBadge";
+import { PartnerMarketPulsePanel } from "@/components/partner/PartnerMarketPulsePanel";
 
 export default function PartnerPortal() {
 	const [location] = useLocation();
@@ -224,9 +225,12 @@ export default function PartnerPortal() {
 					onValueChange={setActiveTab}
 					className="space-y-6"
 				>
-					<ScrollableTabsList className="grid w-full grid-cols-5">
+					<ScrollableTabsList className="grid w-full grid-cols-6">
 						<TabsTrigger value="dashboard" data-testid="tab-dashboard">
 							Dashboard
+						</TabsTrigger>
+						<TabsTrigger value="market-pulse" data-testid="tab-market-pulse">
+							Market Pulse
 						</TabsTrigger>
 						<TabsTrigger value="statement" data-testid="tab-statement">
 							Payout Statement
@@ -517,10 +521,11 @@ export default function PartnerPortal() {
 							<CardContent className="p-4">
 								<div className="flex flex-wrap gap-4 items-end">
 									<div>
-										<label className="text-xs font-medium text-muted-foreground">
+										<label htmlFor="statement-from-date" className="text-xs font-medium text-muted-foreground">
 											From Date
 										</label>
 										<Input
+											id="statement-from-date"
 											type="date"
 											value={statementFromDate}
 											onChange={(e) => setStatementFromDate(e.target.value)}
@@ -529,10 +534,11 @@ export default function PartnerPortal() {
 										/>
 									</div>
 									<div>
-										<label className="text-xs font-medium text-muted-foreground">
+										<label htmlFor="statement-to-date" className="text-xs font-medium text-muted-foreground">
 											To Date
 										</label>
 										<Input
+											id="statement-to-date"
 											type="date"
 											value={statementToDate}
 											onChange={(e) => setStatementToDate(e.target.value)}
@@ -541,7 +547,7 @@ export default function PartnerPortal() {
 										/>
 									</div>
 									<div>
-										<label className="text-xs font-medium text-muted-foreground">
+										<label htmlFor="statement-group-by" className="text-xs font-medium text-muted-foreground">
 											Group By
 										</label>
 										<Select
@@ -549,6 +555,7 @@ export default function PartnerPortal() {
 											onValueChange={setStatementGroupBy}
 										>
 											<SelectTrigger
+												id="statement-group-by"
 												className="w-40"
 												data-testid="statement-group-by"
 											>
@@ -1164,6 +1171,9 @@ export default function PartnerPortal() {
 								))
 							)}
 						</div>
+					</TabsContent>
+					<TabsContent value="market-pulse" className="space-y-6">
+						<PartnerMarketPulsePanel />
 					</TabsContent>
 				</Tabs>
 			</div>
