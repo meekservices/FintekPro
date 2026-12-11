@@ -1,0 +1,719 @@
+#!/usr/bin/env ts-node
+/**
+ * Cloud Run Job: fintekpro-youtube-publisher
+ *
+ * Autonomous Sleep-Proof YouTube Publisher (YT-SOP v3.0.0 — Option 2: invideo Space + Cloud Run Job).
+ * Streams queued .mp4 masters directly from signed invideo CloudFront CDN URLs to YouTube Data API v3,
+ * schedules peak-hour IST drip publishing (08:00 / 13:15 / 19:30 IST), attaches custom thumbnails &
+ * soft .srt captions, and records live YouTube IDs into PostgreSQL `academy_youtube_videos` so
+ * `academy.fintekpro.com` updates automatically with zero code redeploys.
+ *
+ * Compliance (FintekPro GCR v1.0 + YT-SOP v3.0.0):
+ *   - Distributed lock prevents overlapping executions (Rule 4)
+ *   - Zero GCP video hosting (streams invideo CDN -> YouTube directly; never persists .mp4 to disk/GCS)
+ *   - Enforces <= 6 uploads per rolling 24h window via PostgreSQL telemetry
+ *   - >= 8.5s thumbnail API pacing & max-3 exponential backoff retries
+ *   - Structured JSON observability logs with latency_ms & status; zero secrets logged
+ *
+ * @module jobs/youtube-publisher
+ */
+
+import { and, asc, count, eq, gt, isNotNull, or, sql } from "drizzle-orm";
+import { academyYoutubeVideos } from "@shared/schema";
+import { db } from "../server/db";
+import { logger } from "../server/logger";
+import { withDistributedLock } from "../server/utils/distributed-lock";
+
+const JOB_NAME = "fintekpro-youtube-publisher";
+const VERSION = "1.0.0";
+const MAX_UPLOADS_PER_24H = Number(process.env.YT_MAX_UPLOADS_PER_24H || 6);
+const THUMB_PACING_MS = 8500;
+
+/**
+ * Ensures the academy_youtube_videos table exists idempotently before querying.
+ */
+async function ensureQueueTable(): Promise<void> {
+	await db.execute(sql`
+		CREATE TABLE IF NOT EXISTS academy_youtube_videos (
+			id SERIAL PRIMARY KEY,
+			pack_id VARCHAR(64) NOT NULL,
+			track_slug VARCHAR(48) NOT NULL,
+			course_id VARCHAR(64) NOT NULL,
+			video_key VARCHAR(96) NOT NULL,
+			kind VARCHAR(16) NOT NULL DEFAULT 'main',
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			badge VARCHAR(48) NOT NULL DEFAULT '2024 REGS',
+			duration_label VARCHAR(16) NOT NULL DEFAULT '2:00',
+			title VARCHAR(160) NOT NULL,
+			description TEXT NOT NULL,
+			tags_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+			playlist_title VARCHAR(180),
+			playlist_description TEXT,
+			playlist_id VARCHAR(64),
+			invideo_project_url TEXT,
+			invideo_sequence_url TEXT,
+			media_download_url TEXT,
+			media_url_expires_at TIMESTAMPTZ,
+			thumbnail_base64 TEXT,
+			srt_content TEXT,
+			schedule_ist_peak BOOLEAN NOT NULL DEFAULT TRUE,
+			status VARCHAR(24) NOT NULL DEFAULT 'queued',
+			youtube_video_id VARCHAR(32),
+			scheduled_publish_at TIMESTAMPTZ,
+			published_at TIMESTAMPTZ,
+			invideo_archived BOOLEAN NOT NULL DEFAULT FALSE,
+			retry_count INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			source VARCHAR(16) NOT NULL DEFAULT 'system'
+		)
+	`);
+}
+
+/**
+ * HTTP fetch with max 3 attempts and exponential backoff (GCR v1.0 Self-Healing).
+ * Inputs: url, RequestInit, maxAttempts
+ * Outputs: Response
+ */
+async function fetchWithRetry(
+	url: string,
+	opts: RequestInit,
+	maxAttempts = 3,
+): Promise<Response> {
+	let lastErr: unknown;
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		try {
+			return await fetch(url, opts);
+		} catch (err) {
+			lastErr = err;
+			if (attempt < maxAttempts) {
+				await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
+			}
+		}
+	}
+	throw lastErr;
+}
+
+/**
+ * Computes the next Growth Cadence IST publishAt UTC ISO timestamp (YT-SOP v3.0.0):
+ * - main (16:9 long-form): 1 video/day at 19:30 IST (Evening Study Prime-Time — zero CTR cannibalization)
+ * - short (9:16 vertical): 2 Shorts/day at 08:00 IST (Morning Commute) & 13:15 IST (Lunch Break)
+ * - marathon (11-22 min one-shot): Sunday 11:00 IST (Weekend Revision Anchor)
+ *
+ * Inputs: kind ('main' | 'short' | 'marathon'), slotIdx (0-based), minStartUtcMs (optional floor to prevent collisions)
+ * Outputs: UTC ISO string
+ */
+function computeGrowthCadencePublishAt(
+	kind: string,
+	slotIdx: number,
+	minStartUtcMs = Date.now(),
+): string {
+	const istOffsetMs = 5.5 * 3600 * 1000;
+	const floorUtcMs = Math.max(Date.now() + 25 * 60 * 1000, minStartUtcMs + 60 * 60 * 1000);
+	const startIst = new Date(floorUtcMs + istOffsetMs);
+	const candidates: string[] = [];
+
+	if (kind === "marathon") {
+		// Next Sundays at 11:00 IST
+		for (let dayOffset = 0; dayOffset <= 45; dayOffset++) {
+			const dIst = new Date(
+				Date.UTC(
+					startIst.getUTCFullYear(),
+					startIst.getUTCMonth(),
+					startIst.getUTCDate() + dayOffset,
+					11,
+					0,
+					0,
+				),
+			);
+			if (dIst.getUTCDay() !== 0) continue; // Sunday only
+			const utcMs = dIst.getTime() - istOffsetMs;
+			if (utcMs > floorUtcMs) candidates.push(new Date(utcMs).toISOString());
+		}
+	} else if (kind === "short") {
+		// 2 Shorts/day: 08:00 IST & 13:15 IST
+		const shortSlots = [
+			{ h: 8, m: 0 },
+			{ h: 13, m: 15 },
+		];
+		for (let dayOffset = 0; dayOffset <= 20; dayOffset++) {
+			for (const s of shortSlots) {
+				const dIst = new Date(
+					Date.UTC(
+						startIst.getUTCFullYear(),
+						startIst.getUTCMonth(),
+						startIst.getUTCDate() + dayOffset,
+						s.h,
+						s.m,
+						0,
+					),
+				);
+				const utcMs = dIst.getTime() - istOffsetMs;
+				if (utcMs > floorUtcMs) candidates.push(new Date(utcMs).toISOString());
+			}
+		}
+	} else {
+		// 1 Long-Form/day at 19:30 IST (Evening Prime-Time)
+		for (let dayOffset = 0; dayOffset <= 30; dayOffset++) {
+			const dIst = new Date(
+				Date.UTC(
+					startIst.getUTCFullYear(),
+					startIst.getUTCMonth(),
+					startIst.getUTCDate() + dayOffset,
+					19,
+					30,
+					0,
+				),
+			);
+			const utcMs = dIst.getTime() - istOffsetMs;
+			if (utcMs > floorUtcMs) candidates.push(new Date(utcMs).toISOString());
+		}
+	}
+	return candidates[slotIdx] || candidates[0];
+}
+
+/**
+ * Refreshes YouTube OAuth2 access token using GCP Secret Manager environment variables.
+ * Outputs: Bearer access token string
+ */
+async function getYouTubeAccessToken(): Promise<string> {
+	const clientId = process.env.YOUTUBE_CLIENT_ID;
+	const clientSecret = process.env.YOUTUBE_CLIENT_SECRET;
+	const refreshToken = process.env.YOUTUBE_REFRESH_TOKEN;
+	if (!clientId || !clientSecret || !refreshToken) {
+		throw new Error(
+			"Missing YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET / YOUTUBE_REFRESH_TOKEN secrets",
+		);
+	}
+	const res = await fetchWithRetry("https://oauth2.googleapis.com/token", {
+		method: "POST",
+		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		body: new URLSearchParams({
+			client_id: clientId,
+			client_secret: clientSecret,
+			refresh_token: refreshToken,
+			grant_type: "refresh_token",
+		}),
+	});
+	const tok = (await res.json()) as { access_token?: string; error?: string };
+	if (!tok.access_token) {
+		throw new Error(`YouTube OAuth refresh failed: ${tok.error || res.status}`);
+	}
+	return tok.access_token;
+}
+
+/**
+ * Creates a public YouTube playlist if none exists yet for a packId.
+ */
+async function ensurePlaylist(
+	token: string,
+	packId: string,
+	title: string | null,
+	description: string | null,
+	existingId: string | null,
+): Promise<string | null> {
+	if (existingId) return existingId;
+	if (!title) return null;
+
+	// Check if a sibling row in this pack already created a playlist
+	const [sibling] = await db
+		.select({ playlistId: academyYoutubeVideos.playlistId })
+		.from(academyYoutubeVideos)
+		.where(
+			and(
+				eq(academyYoutubeVideos.packId, packId),
+				isNotNull(academyYoutubeVideos.playlistId),
+			),
+		)
+		.limit(1);
+	if (sibling?.playlistId) return sibling.playlistId;
+
+	const res = await fetchWithRetry(
+		"https://www.googleapis.com/youtube/v3/playlists?part=snippet,status",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				snippet: {
+					title,
+					description: description || "",
+					defaultLanguage: "en-IN",
+				},
+				status: { privacyStatus: "public" },
+			}),
+		},
+	);
+	const pl = (await res.json()) as { id?: string };
+	if (!res.ok || !pl.id) {
+		logger.warn(`[${JOB_NAME}] Playlist creation failed`, {
+			event: "YT_PLAYLIST_WARN",
+			packId,
+			status: res.status,
+		});
+		return null;
+	}
+	await db
+		.update(academyYoutubeVideos)
+		.set({ playlistId: pl.id, updatedAt: new Date() })
+		.where(eq(academyYoutubeVideos.packId, packId));
+	await new Promise((r) => setTimeout(r, 3000));
+	return pl.id;
+}
+
+interface StagedQueueItem {
+	packId: string;
+	trackSlug: string;
+	courseId: string;
+	videoKey: string;
+	kind?: "main" | "short" | "marathon";
+	sortOrder?: number;
+	badge?: string;
+	durationLabel?: string;
+	title: string;
+	description: string;
+	tags?: string[];
+	playlistTitle?: string | null;
+	playlistDescription?: string | null;
+	invideoProjectUrl?: string | null;
+	invideoSequenceUrl?: string | null;
+	mediaDownloadUrl: string;
+	thumbnailUrl?: string | null;
+	srtContent?: string | null;
+	scheduleIstPeak?: boolean;
+}
+
+/**
+ * Ingests any queued batch manifest provided via GCP Secret Manager `YOUTUBE_STAGE_QUEUE_JSON`
+ * into PostgreSQL `academy_youtube_videos` idempotently (zero Cloud SQL proxy needed from Mac).
+ */
+async function ingestStagedManifestFromEnv(): Promise<number> {
+	const raw = process.env.YOUTUBE_STAGE_QUEUE_JSON;
+	if (!raw || raw.trim().length < 2) return 0;
+	let parsed: StagedQueueItem[];
+	try {
+		const obj = JSON.parse(raw) as StagedQueueItem[] | { items?: StagedQueueItem[] };
+		parsed = Array.isArray(obj) ? obj : (obj.items ?? []);
+	} catch (err) {
+		logger.warn(`[${JOB_NAME}] Failed parsing YOUTUBE_STAGE_QUEUE_JSON`, {
+			event: "YT_STAGE_PARSE_WARN",
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return 0;
+	}
+	let upserted = 0;
+	for (let i = 0; i < parsed.length; i++) {
+		const it = parsed[i];
+		if (!it?.videoKey || !it?.mediaDownloadUrl) continue;
+		const expMatch = /[?&]Expires=(\d+)/.exec(it.mediaDownloadUrl);
+		const expiresAt = expMatch
+			? new Date(Number(expMatch[1]) * 1000)
+			: new Date(Date.now() + 23 * 3600 * 1000);
+		await db
+			.insert(academyYoutubeVideos)
+			.values({
+				packId: it.packId,
+				trackSlug: it.trackSlug,
+				courseId: it.courseId,
+				videoKey: it.videoKey,
+				kind: it.kind || "main",
+				sortOrder: it.sortOrder ?? i + 1,
+				badge: it.badge || "2024 REGS",
+				durationLabel: it.durationLabel || "2:00",
+				title: it.title,
+				description: it.description,
+				tagsJson: it.tags ?? [],
+				playlistTitle: it.playlistTitle ?? null,
+				playlistDescription: it.playlistDescription ?? null,
+				invideoProjectUrl: it.invideoProjectUrl ?? null,
+				invideoSequenceUrl: it.invideoSequenceUrl ?? null,
+				mediaDownloadUrl: it.mediaDownloadUrl,
+				mediaUrlExpiresAt: expiresAt,
+				thumbnailBase64: it.thumbnailUrl ?? null, // stores HTTPS URL or base64 cleanly
+				srtContent: it.srtContent ?? null,
+				scheduleIstPeak: it.scheduleIstPeak ?? true,
+				status: "queued",
+				source: "system",
+			})
+			.onConflictDoUpdate({
+				target: [academyYoutubeVideos.videoKey, academyYoutubeVideos.kind],
+				set: {
+					invideoProjectUrl: it.invideoProjectUrl ?? null,
+					invideoSequenceUrl: it.invideoSequenceUrl ?? null,
+					mediaDownloadUrl: it.mediaDownloadUrl,
+					mediaUrlExpiresAt: expiresAt,
+					thumbnailBase64: it.thumbnailUrl ?? null,
+					srtContent: it.srtContent ?? null,
+					status: sql`CASE WHEN ${academyYoutubeVideos.status} = 'published' THEN 'published' ELSE 'queued' END`,
+					updatedAt: new Date(),
+				},
+			});
+		upserted++;
+	}
+	if (upserted > 0) {
+		logger.info(`[${JOB_NAME}] Ingested staged YouTube queue manifest into PostgreSQL`, {
+			event: "YT_STAGE_INGESTED",
+			upserted,
+			status: "ok",
+		});
+	}
+	return upserted;
+}
+
+/**
+ * Executes one unattended nightly publishing cycle within YT-SOP v3.0.0 rolling quota caps.
+ */
+async function runPublisherBody(): Promise<number> {
+	const startedAt = Date.now();
+	await ensureQueueTable();
+	await ingestStagedManifestFromEnv();
+
+	const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+	const [recentRow] = await db
+		.select({ cnt: count() })
+		.from(academyYoutubeVideos)
+		.where(
+			and(
+				eq(academyYoutubeVideos.status, "published"),
+				gt(academyYoutubeVideos.publishedAt, cutoff24h),
+			),
+		);
+	const publishedLast24h = Number(recentRow?.cnt ?? 0);
+	const remainingSlots = Math.max(0, MAX_UPLOADS_PER_24H - publishedLast24h);
+
+	if (remainingSlots <= 0) {
+		logger.info(`[${JOB_NAME}] Rolling 24h quota cap reached — skipping cleanly`, {
+			event: "YT_JOB_QUOTA_COOLDOWN",
+			publishedLast24h,
+			maxPer24h: MAX_UPLOADS_PER_24H,
+			latency_ms: Date.now() - startedAt,
+			status: "skipped",
+		});
+		return 0;
+	}
+
+	const expiryBuffer = new Date(Date.now() + 5 * 60 * 1000);
+	const queued = await db
+		.select()
+		.from(academyYoutubeVideos)
+		.where(
+			and(
+				eq(academyYoutubeVideos.status, "queued"),
+				isNotNull(academyYoutubeVideos.mediaDownloadUrl),
+				or(
+					sql`${academyYoutubeVideos.mediaUrlExpiresAt} IS NULL`,
+					gt(academyYoutubeVideos.mediaUrlExpiresAt, expiryBuffer),
+				),
+			),
+		)
+		.orderBy(asc(academyYoutubeVideos.sortOrder), asc(academyYoutubeVideos.id))
+		.limit(remainingSlots);
+
+	if (queued.length === 0) {
+		logger.info(`[${JOB_NAME}] No active queued videos with valid download URLs`, {
+			event: "YT_JOB_QUEUE_EMPTY",
+			remainingSlots,
+			latency_ms: Date.now() - startedAt,
+			status: "idle",
+		});
+		return 0;
+	}
+
+	// Query existing future scheduled publish slots per kind to prevent cross-wave collisions
+	const futureScheduled = await db
+		.select({
+			kind: academyYoutubeVideos.kind,
+			scheduledPublishAt: academyYoutubeVideos.scheduledPublishAt,
+		})
+		.from(academyYoutubeVideos)
+		.where(
+			and(
+				eq(academyYoutubeVideos.status, "published"),
+				gt(academyYoutubeVideos.scheduledPublishAt, new Date()),
+			),
+		);
+	const maxScheduledByKind: Record<string, number> = {};
+	for (const row of futureScheduled) {
+		if (!row.scheduledPublishAt) continue;
+		const ms = row.scheduledPublishAt.getTime();
+		if (!maxScheduledByKind[row.kind] || ms > maxScheduledByKind[row.kind]) {
+			maxScheduledByKind[row.kind] = ms;
+		}
+	}
+
+	const token = await getYouTubeAccessToken();
+	let publishedCount = 0;
+	let failedCount = 0;
+	const slotIdxByKind: Record<string, number> = { main: 0, short: 0, marathon: 0 };
+
+	for (const item of queued) {
+		const itemStart = Date.now();
+		try {
+			await db
+				.update(academyYoutubeVideos)
+				.set({ status: "publishing", updatedAt: new Date() })
+				.where(eq(academyYoutubeVideos.id, item.id));
+
+			// 1. Download video bytes from invideo signed CloudFront CDN URL into buffer
+			const dlRes = await fetchWithRetry(item.mediaDownloadUrl!, { method: "GET" });
+			if (!dlRes.ok) {
+				throw new Error(`invideo CDN download failed (${dlRes.status})`);
+			}
+			const videoBytes = Buffer.from(await dlRes.arrayBuffer());
+			if (videoBytes.byteLength < 50_000) {
+				throw new Error(`Downloaded MP4 too small (${videoBytes.byteLength} bytes)`);
+			}
+
+			// 2. Ensure playlist for non-short videos
+			const plId =
+				item.kind !== "short"
+					? await ensurePlaylist(
+							token,
+							item.packId,
+							item.playlistTitle,
+							item.playlistDescription,
+							item.playlistId,
+						)
+					: null;
+
+			const kindKey = item.kind || "main";
+			const publishAtIso = item.scheduleIstPeak
+				? computeGrowthCadencePublishAt(
+						kindKey,
+						slotIdxByKind[kindKey] ?? 0,
+						maxScheduledByKind[kindKey] ?? Date.now(),
+					)
+				: null;
+			if (publishAtIso) {
+				slotIdxByKind[kindKey] = (slotIdxByKind[kindKey] ?? 0) + 1;
+			}
+
+			const statusPayload = publishAtIso
+				? {
+						privacyStatus: "private",
+						publishAt: publishAtIso,
+						selfDeclaredMadeForKids: false,
+					}
+				: { privacyStatus: "public", selfDeclaredMadeForKids: false };
+
+			// 3. Resumable YouTube upload init + PUT
+			const initRes = await fetchWithRetry(
+				"https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${token}`,
+						"Content-Type": "application/json; charset=UTF-8",
+						"X-Upload-Content-Length": String(videoBytes.byteLength),
+						"X-Upload-Content-Type": "video/mp4",
+					},
+					body: JSON.stringify({
+						snippet: {
+							title: item.title.replace(/[<>]/g, "").slice(0, 100),
+							description: item.description.replace(/[<>]/g, "").slice(0, 4950),
+							tags: Array.isArray(item.tagsJson) ? item.tagsJson : [],
+							categoryId: "27",
+							defaultLanguage: "en-IN",
+							defaultAudioLanguage: "en-IN",
+						},
+						status: statusPayload,
+					}),
+				},
+			);
+			if (!initRes.ok) {
+				throw new Error(`YouTube init failed (${initRes.status}): ${(await initRes.text()).slice(0, 220)}`);
+			}
+			const uploadUrl = initRes.headers.get("location");
+			if (!uploadUrl) throw new Error("Missing resumable Location header");
+
+			const putRes = await fetchWithRetry(uploadUrl, {
+				method: "PUT",
+				headers: {
+					"Content-Type": "video/mp4",
+					"Content-Length": String(videoBytes.byteLength),
+				},
+				body: videoBytes,
+			});
+			const uploaded = (await putRes.json()) as { id?: string; error?: unknown };
+			if (!putRes.ok || !uploaded.id) {
+				throw new Error(`YouTube upload PUT failed (${putRes.status}): ${JSON.stringify(uploaded).slice(0, 220)}`);
+			}
+
+			// 4. Add to Public Playlist
+			if (plId) {
+				await fetchWithRetry(
+					"https://www.googleapis.com/youtube/v3/playlistItems?part=snippet",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${token}`,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({
+							snippet: {
+								playlistId: plId,
+								resourceId: { kind: "youtube#video", videoId: uploaded.id },
+							},
+						}),
+					},
+				);
+			}
+
+			// 5. Upload custom 1280x720 thumbnail with >=8.5s pacing (non-Shorts)
+			if (item.thumbnailBase64 && item.kind !== "short") {
+				await new Promise((r) => setTimeout(r, THUMB_PACING_MS));
+				let thumbBuf: Buffer | null = null;
+				if (/^https?:\/\//i.test(item.thumbnailBase64)) {
+					const tDl = await fetchWithRetry(item.thumbnailBase64, { method: "GET" });
+					if (tDl.ok) thumbBuf = Buffer.from(await tDl.arrayBuffer());
+				} else {
+					thumbBuf = Buffer.from(item.thumbnailBase64, "base64");
+				}
+				if (thumbBuf && thumbBuf.byteLength > 1024) {
+					const tRes = await fetchWithRetry(
+						`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${uploaded.id}&uploadType=media`,
+						{
+							method: "POST",
+							headers: {
+								Authorization: `Bearer ${token}`,
+								"Content-Type": "image/png",
+							},
+							body: thumbBuf,
+						},
+					);
+					if (!tRes.ok) {
+						logger.warn(`[${JOB_NAME}] Thumbnail upload warning`, {
+							event: "YT_THUMB_WARN",
+							videoKey: item.videoKey,
+							status: tRes.status,
+						});
+					}
+				}
+			}
+
+			// 6. Upload clean soft .srt captions (Anti-Double-Caption rule)
+			if (item.srtContent && item.kind !== "short") {
+				const capInit = await fetchWithRetry(
+					"https://www.googleapis.com/upload/youtube/v3/captions?uploadType=resumable&part=snippet",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${token}`,
+							"Content-Type": "application/json; charset=UTF-8",
+						},
+						body: JSON.stringify({
+							snippet: {
+								videoId: uploaded.id,
+								language: "en",
+								name: "English (FintekPro Academy)",
+								isDraft: false,
+							},
+						}),
+					},
+				);
+				const capLoc = capInit.headers.get("location");
+				if (capInit.ok && capLoc) {
+					await fetchWithRetry(capLoc, {
+						method: "PUT",
+						headers: {
+							Authorization: `Bearer ${token}`,
+							"Content-Type": "application/octet-stream",
+						},
+						body: Buffer.from(item.srtContent, "utf8"),
+					});
+				}
+			}
+
+			// 7. Persist live YouTube ID & prune temporary binary/URL columns cleanly
+			await db
+				.update(academyYoutubeVideos)
+				.set({
+					status: "published",
+					youtubeVideoId: uploaded.id,
+					playlistId: plId ?? item.playlistId,
+					scheduledPublishAt: publishAtIso ? new Date(publishAtIso) : null,
+					publishedAt: new Date(),
+					mediaDownloadUrl: null,
+					thumbnailBase64: null,
+					lastError: null,
+					updatedAt: new Date(),
+					source: "cron",
+				})
+				.where(eq(academyYoutubeVideos.id, item.id));
+
+			publishedCount++;
+			logger.info(`[${JOB_NAME}] Published Academy video to YouTube`, {
+				event: "YT_CLOUD_VIDEO_PUBLISHED",
+				videoKey: item.videoKey,
+				kind: item.kind,
+				youtubeVideoId: uploaded.id,
+				publishAtIso,
+				latency_ms: Date.now() - itemStart,
+				status: "ok",
+			});
+
+			await new Promise((r) => setTimeout(r, THUMB_PACING_MS));
+		} catch (err) {
+			failedCount++;
+			const errMsg = err instanceof Error ? err.message : String(err);
+			const nextRetries = (item.retryCount ?? 0) + 1;
+			await db
+				.update(academyYoutubeVideos)
+				.set({
+					status: nextRetries >= 3 ? "failed" : "queued",
+					retryCount: nextRetries,
+					lastError: errMsg.slice(0, 500),
+					updatedAt: new Date(),
+				})
+				.where(eq(academyYoutubeVideos.id, item.id));
+
+			logger.error(`[${JOB_NAME}] Failed publishing queued video`, {
+				event: "YT_CLOUD_VIDEO_FAILED",
+				videoKey: item.videoKey,
+				retryCount: nextRetries,
+				error: errMsg,
+				latency_ms: Date.now() - itemStart,
+				status: "error",
+			});
+
+			if (/quotaExceeded|uploadLimitExceeded/i.test(errMsg)) {
+				break;
+			}
+		}
+	}
+
+	logger.info(`[${JOB_NAME}] Autonomous YouTube publisher cycle complete`, {
+		event: "YT_JOB_COMPLETE",
+		version: VERSION,
+		publishedCount,
+		failedCount,
+		latency_ms: Date.now() - startedAt,
+		status: failedCount === 0 ? "ok" : "partial",
+	});
+	return 0;
+}
+
+async function main(): Promise<void> {
+	const result = await withDistributedLock(
+		JOB_NAME,
+		20 * 60, // 20-min lease for up to 6 video uploads
+		async () => runPublisherBody(),
+	);
+	if (result === null) {
+		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
+		process.exit(0);
+	}
+	process.exit(result);
+}
+
+main().catch((err) => {
+	logger.error(`[${JOB_NAME}] Fatal unhandled error`, {
+		event: "YT_JOB_FATAL",
+		error: err instanceof Error ? err.message : String(err),
+		status: "error",
+	});
+	process.exit(1);
+});

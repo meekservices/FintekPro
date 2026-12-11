@@ -278,3 +278,56 @@ export const academyWaitlistLeads = pgTable(
 );
 
 export type AcademyWaitlistLeadRow = typeof academyWaitlistLeads.$inferSelect;
+
+/**
+ * Autonomous YouTube Staging & Publishing Queue (YT-SOP v3.0.0 — Option 2: invideo Space + Cloud Run Job).
+ * Stores signed invideo CDN download URLs, thumbnails, captions, and published YouTube video IDs so
+ * Cloud Run Job `fintekpro-youtube-publisher` publishes unattended while MacBook sleeps and
+ * `academy.fintekpro.com` reflects live YouTube embeds immediately with zero code redeploy.
+ */
+export const academyYoutubeVideos = pgTable(
+	"academy_youtube_videos",
+	{
+		id: serial("id").primaryKey(),
+		packId: varchar("pack_id", { length: 64 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 48 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		videoKey: varchar("video_key", { length: 96 }).notNull(),
+		kind: varchar("kind", { length: 16 }).notNull().default("main"), // main | short | marathon
+		sortOrder: integer("sort_order").notNull().default(0),
+		badge: varchar("badge", { length: 48 }).notNull().default("2024 REGS"),
+		durationLabel: varchar("duration_label", { length: 16 }).notNull().default("2:00"),
+		title: varchar("title", { length: 160 }).notNull(),
+		description: text("description").notNull(),
+		tagsJson: jsonb("tags_json").$type<string[]>().notNull().default([]),
+		playlistTitle: varchar("playlist_title", { length: 180 }),
+		playlistDescription: text("playlist_description"),
+		playlistId: varchar("playlist_id", { length: 64 }),
+		invideoProjectUrl: text("invideo_project_url"),
+		invideoSequenceUrl: text("invideo_sequence_url"),
+		mediaDownloadUrl: text("media_download_url"),
+		mediaUrlExpiresAt: timestamp("media_url_expires_at", { withTimezone: true }),
+		thumbnailBase64: text("thumbnail_base64"),
+		srtContent: text("srt_content"),
+		scheduleIstPeak: boolean("schedule_ist_peak").notNull().default(true),
+		status: varchar("status", { length: 24 }).notNull().default("queued"), // queued | publishing | published | failed
+		youtubeVideoId: varchar("youtube_video_id", { length: 32 }),
+		scheduledPublishAt: timestamp("scheduled_publish_at", { withTimezone: true }),
+		publishedAt: timestamp("published_at", { withTimezone: true }),
+		invideoArchived: boolean("invideo_archived").notNull().default(false),
+		retryCount: integer("retry_count").notNull().default(0),
+		lastError: text("last_error"),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("system"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_yt_video_key_kind").on(table.videoKey, table.kind),
+		index("idx_academy_yt_status_order").on(table.status, table.sortOrder),
+		index("idx_academy_yt_track_status").on(table.trackSlug, table.status),
+		index("idx_academy_yt_published_at").on(table.publishedAt),
+	],
+);
+
+export type AcademyYoutubeVideoRow = typeof academyYoutubeVideos.$inferSelect;
+export type InsertAcademyYoutubeVideoRow = typeof academyYoutubeVideos.$inferInsert;

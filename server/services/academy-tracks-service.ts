@@ -10,8 +10,8 @@
  * - Zero GCP/Firebase video hosting (youtube-nocookie.com only)
  */
 
-import { and, count, eq } from "drizzle-orm";
-import { academyWaitlistLeads } from "@shared/schema";
+import { and, asc, count, eq } from "drizzle-orm";
+import { academyWaitlistLeads, academyYoutubeVideos } from "@shared/schema";
 import { db } from "../db";
 import { logger } from "../logger";
 import { nismCheatSheetService, PUBLIC_SEO_COURSE_SLUGS } from "./nism-cheatsheet-service";
@@ -138,10 +138,10 @@ const CFP_VIDEO_CATALOG: Array<Omit<AcademyVideoLesson, "youtubeId" | "shortYout
  * Outputs: Array of AcademyVideoLesson items with live YouTube IDs + optional playlist URL.
  * Edge cases: Returns empty array cleanly before videos are published.
  */
-function resolveTrackVideos(trackSlug: string): {
+async function resolveTrackVideos(trackSlug: string): Promise<{
 	videoLessons: AcademyVideoLesson[];
 	youtubePlaylistUrl?: string;
-} {
+}> {
 	const catalogAndStore: Record<
 		string,
 		{
@@ -159,13 +159,54 @@ function resolveTrackVideos(trackSlug: string): {
 		},
 	};
 	const entry = catalogAndStore[trackSlug];
-	if (!entry) {
-		return { videoLessons: [] };
+	const videosMap: Record<string, string> = { ...(entry?.store.videos ?? {}) };
+	const shortsMap: Record<string, string> = { ...(entry?.store.shorts ?? {}) };
+	let playlistId = entry?.store._playlistId || "";
+
+	// Merge live DB-published YouTube IDs (populated unattended by Cloud Run Job fintekpro-youtube-publisher)
+	const dbExtraLessons: AcademyVideoLesson[] = [];
+	try {
+		const dbRows = await db
+			.select()
+			.from(academyYoutubeVideos)
+			.where(
+				and(
+					eq(academyYoutubeVideos.trackSlug, trackSlug),
+					eq(academyYoutubeVideos.status, "published"),
+				),
+			)
+			.orderBy(asc(academyYoutubeVideos.sortOrder));
+
+		const nowMs = Date.now();
+		const knownIds = new Set((entry?.catalog ?? []).map((c) => c.id));
+		for (const row of dbRows) {
+			if (!row.youtubeVideoId) continue;
+			if (row.scheduledPublishAt && row.scheduledPublishAt.getTime() > nowMs) {
+				// Keep scheduled-private videos hidden on academy.fintekpro.com until YouTube goes Public
+				continue;
+			}
+			if (!playlistId && row.playlistId) playlistId = row.playlistId;
+			if (row.kind === "short") {
+				shortsMap[row.videoKey] = row.youtubeVideoId;
+			} else if (knownIds.has(row.videoKey)) {
+				videosMap[row.videoKey] = row.youtubeVideoId;
+			} else {
+				dbExtraLessons.push({
+					id: row.videoKey,
+					courseId: row.courseId,
+					badge: row.badge,
+					title: row.title,
+					durationLabel: row.durationLabel,
+					youtubeId: row.youtubeVideoId,
+				});
+			}
+		}
+	} catch {
+		// Graceful fallback to static JSON manifest if table not yet bootstrapped
 	}
-	const videosMap = entry.store.videos ?? {};
-	const shortsMap = entry.store.shorts ?? {};
+
 	const lessons: AcademyVideoLesson[] = [];
-	for (const item of entry.catalog) {
+	for (const item of entry?.catalog ?? []) {
 		const ytId = videosMap[item.id];
 		if (ytId && ytId.trim().length > 0) {
 			lessons.push({
@@ -175,10 +216,13 @@ function resolveTrackVideos(trackSlug: string): {
 			});
 		}
 	}
+	for (const extra of dbExtraLessons) {
+		lessons.push(extra);
+	}
 	return {
 		videoLessons: lessons,
-		youtubePlaylistUrl: entry.store._playlistId
-			? `https://www.youtube.com/playlist?list=${entry.store._playlistId}`
+		youtubePlaylistUrl: playlistId
+			? `https://www.youtube.com/playlist?list=${playlistId}`
 			: undefined,
 	};
 }
@@ -3631,7 +3675,7 @@ class AcademyTracksService {
 			};
 		});
 
-		const { videoLessons, youtubePlaylistUrl } = resolveTrackVideos(norm);
+		const { videoLessons, youtubePlaylistUrl } = await resolveTrackVideos(norm);
 
 		return {
 			...track,
