@@ -78,6 +78,13 @@ router.post("/register/verify", requireAuth, async (req, res) => {
 			ua,
 		);
 
+		// Enrollment enforces hardware userVerification: "required" — unlock current 8h MFA session immediately
+		if (req.session) {
+			(req.session as any).biometricVerifiedAt = new Date().toISOString();
+			markMFAVerified(req);
+			await new Promise<void>((resolve) => req.session!.save(() => resolve()));
+		}
+
 		authEventBus.emit("CREDENTIAL_ENROLLED", {
 			userId,
 			ip,
@@ -91,6 +98,7 @@ router.post("/register/verify", requireAuth, async (req, res) => {
 
 		res.json({
 			success: true,
+			mfaVerified: true,
 			credentialId: credential.id,
 			deviceType: credential.deviceType,
 		});
@@ -144,9 +152,11 @@ router.post("/authenticate/verify", requireAuth, async (req, res) => {
 			riskContext,
 		);
 
-		(req.session as any).biometricVerifiedAt = new Date().toISOString();
-		markMFAVerified(req);
-		req.session!.save(() => {});
+		if (req.session) {
+			(req.session as any).biometricVerifiedAt = new Date().toISOString();
+			markMFAVerified(req);
+			await new Promise<void>((resolve) => req.session!.save(() => resolve()));
+		}
 
 		authEventBus.emit("AUTH_SUCCESS", {
 			userId,

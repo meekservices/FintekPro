@@ -461,7 +461,7 @@ export function registerAgentAdvisoryPart1Routes(app: Express) {
 			try {
 				const agentId = (req.user as any).id;
 
-				const pendingUploads = await db
+				const rows = await db
 					.select({
 						id: portfolioUploads.id,
 						clientId: portfolioUploads.clientId,
@@ -469,8 +469,6 @@ export function registerAgentAdvisoryPart1Routes(app: Express) {
 						uploadType: portfolioUploads.uploadType,
 						sourceFormat: portfolioUploads.uploadType, // alias: uploadType serves as format
 						uploadStatus: portfolioUploads.parsingStatus,
-						clientConfirmed: (portfolioUploads as any).clientConfirmed,
-						otpSentAt: (portfolioUploads as any).otpSentAt,
 						createdAt: portfolioUploads.createdAt,
 					})
 					.from(portfolioUploads)
@@ -486,6 +484,12 @@ export function registerAgentAdvisoryPart1Routes(app: Express) {
 					)
 					.orderBy(desc(portfolioUploads.createdAt))
 					.limit(50);
+
+				const pendingUploads = rows.map((r) => ({
+					...r,
+					clientConfirmed: false,
+					otpSentAt: null,
+				}));
 
 				res.json(pendingUploads);
 			} catch (error) {

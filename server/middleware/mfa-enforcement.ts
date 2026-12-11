@@ -89,7 +89,12 @@ export function requireMFA(
 
 	// Skip exempt paths (use full path including mount prefix)
 	const fullPath = `${req.baseUrl || ""}${req.path}`.replace(/\/+$/, "") || "/";
-	if (MFA_EXEMPT_PATHS.has(fullPath) || MFA_EXEMPT_PATHS.has(req.path)) {
+	if (
+		MFA_EXEMPT_PATHS.has(fullPath) ||
+		MFA_EXEMPT_PATHS.has(req.path) ||
+		fullPath.startsWith("/api/webauthn/") ||
+		fullPath.startsWith("/api/auth/webauthn/")
+	) {
 		return next();
 	}
 

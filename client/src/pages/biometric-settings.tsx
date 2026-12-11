@@ -282,9 +282,10 @@ export default function BiometricSettings() {
 				queryKey: ["/api/webauthn/credentials"],
 			});
 			queryClient.invalidateQueries({ queryKey: ["/api/webauthn/status"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/mfa/status"] });
 			toast({
 				title: "Biometric Enrolled",
-				description: "Your device biometric has been registered successfully.",
+				description: "Your device biometric has been registered and your 8-hour admin session is now unlocked.",
 			});
 			setEnrollOpen(false);
 		} catch (err: any) {

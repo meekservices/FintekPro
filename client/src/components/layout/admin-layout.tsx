@@ -85,12 +85,14 @@ import {
 	Send,
 	Clock,
 	FlaskConical,
+	GraduationCap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
 import { cn } from "@/lib/utils";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { AdminMfaPanel } from "@/components/security/AdminMfaPanel";
 
 interface AdminLayoutProps {
 	children: React.ReactNode;
@@ -269,7 +271,7 @@ const navCategories: NavCategory[] = [
 				title: "Integrations & Credentials",
 				href: "/admin/api-config",
 				icon: Key,
-				description: "Vendor keys, Upstox token, Zoho sync & feature flags",
+				description: "Vendor keys, Upstox token, Google Workspace & feature flags",
 			},
 			{
 				title: "Admin Settings",
@@ -312,9 +314,9 @@ const commandOnlyItems: NavItem[] = [
 	{ title: "Commission Master", href: "/admin/commission-master", icon: Receipt, description: "Commission rates, slabs & passthroughs" },
 	{ title: "Global Fee Model", href: "/admin/global-fee-model", icon: DollarSign, description: "Advisory fee schedule & slabs" },
 	{ title: "Revenue & P&L Analytics", href: "/admin/revenue-analytics", icon: LineChart, description: "Net revenue, partner share & trends" },
-	{ title: "Zoho Ecosystem Sync", href: "/admin/zoho-dashboard", icon: Workflow, description: "Zoho CRM, Books, Imports & Sync Logs" },
-	{ title: "Zoho Books", href: "/admin/zoho-books", icon: BookOpen, description: "Accounting & ledger sync" },
-	{ title: "Zoho Activity Logs", href: "/admin/zoho-logs", icon: History, description: "Zoho sync event logs & audit" },
+	{ title: "Google Workspace & SSO", href: "/admin/google-workspace", icon: Workflow, description: "Google Workspace SSO, Gmail, Calendar, Drive & Chat" },
+	{ title: "Zoho Books Accounting", href: "/admin/zoho-books", icon: BookOpen, description: "GST accounting, invoices & ledger sync (Books-only)" },
+	{ title: "Biometric Passkeys & 2FA", href: "/biometric-settings", icon: Key, description: "Enroll Touch ID / Face ID passkeys & SEBI MFA" },
 	{ title: "MF Analytics Operations", href: "/admin/mf-analytics-ops", icon: Boxes, description: "Bulk MF calculation & return analytics" },
 	{ title: "MF Returns Sync & Enrichment", href: "/admin/mf-enrichment", icon: Layers, description: "AMFI NAV & historical returns sync" },
 	{ title: "Institutional & Master Data", href: "/admin/institutional-data", icon: Database, description: "ISIN master, corporate actions & credit ratings" },
@@ -330,6 +332,7 @@ const commandOnlyItems: NavItem[] = [
 ];
 
 const portalSwitcherItems: Array<{ title: string; href: string; icon: LucideIcon; external?: boolean; colorClass?: string }> = [
+	{ title: "FintekPro Academy", href: "https://academy.fintekpro.com", icon: GraduationCap, external: true, colorClass: "text-amber-500" },
 	{ title: "Advocate Legal Library", href: "/admin/legal-library", icon: Scale },
 	{ title: "CA Practice Portal", href: "/admin/ca-portal", icon: Briefcase },
 	{ title: "CS & Tax Law Hub", href: "/admin/tax-law", icon: BookOpen },
@@ -349,6 +352,7 @@ interface Notification {
 
 export function AdminLayout({ children }: AdminLayoutProps) {
 	const { user, isLoading } = useAuth();
+	const queryClient = useQueryClient();
 	const [location, navigate] = useLocation();
 	const currentSearch = useSearch();
 	const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -358,11 +362,30 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [notificationsOpen, setNotificationsOpen] = useState(false);
 
+	const { data: mfaStatus } = useQuery<{
+		success?: boolean;
+		required?: boolean;
+		verified?: boolean;
+	}>({
+		queryKey: ["/api/mfa/status"],
+		enabled: Boolean(user),
+		retry: false,
+		staleTime: 30000,
+	});
+
+	const mfaNeedsUnlock = Boolean(user && mfaStatus?.required && !mfaStatus?.verified);
+	const mfaUnlocked = Boolean(user && mfaStatus && (!mfaStatus.required || mfaStatus.verified));
+	const isMfaSetupPage =
+		location.startsWith("/biometric-settings") ||
+		location.startsWith("/admin/settings") ||
+		location.startsWith("/admin/algo-test-centre");
+
 	const { data: kycResponse } = useQuery<{
 		success: boolean;
 		data: { pendingKyc: number; activeAlerts: number };
 	}>({
 		queryKey: ["/api/admin/kyc/dashboard"],
+		enabled: mfaUnlocked,
 		refetchInterval: 60000,
 	});
 
@@ -379,6 +402,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 		};
 	}>({
 		queryKey: ["/api/admin/surveillance/metrics"],
+		enabled: mfaUnlocked,
 		refetchInterval: (query) => {
 			const data = query.state.data?.data;
 			const urgent = (data?.activeIncidents || 0) > 0 || Boolean(data?.killSwitchStates?.orders?.active);
@@ -1112,7 +1136,19 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 				</aside>
 
 				<main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto px-3 py-4 sm:p-6">
-					<div className="w-full max-w-7xl mx-auto">{children}</div>
+					<div className="w-full max-w-7xl mx-auto">
+						{mfaNeedsUnlock && !isMfaSetupPage && (
+							<div className="mb-6">
+								<AdminMfaPanel
+									compact
+									onVerified={() => {
+										void queryClient.invalidateQueries();
+									}}
+								/>
+							</div>
+						)}
+						{children}
+					</div>
 				</main>
 			</div>
 

@@ -40,6 +40,31 @@ interface TotpSetupPayload {
 	note?: string;
 }
 
+interface WebAuthnStatusResponse {
+	enrolled?: boolean;
+	hasCredentials?: boolean;
+}
+
+function base64urlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
+	const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
+	const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+	const binary = atob(padded);
+	const out = new Uint8Array(new ArrayBuffer(binary.length));
+	for (let i = 0; i < binary.length; i++) {
+		out[i] = binary.charCodeAt(i);
+	}
+	return out;
+}
+
+function bufferToBase64url(buf: ArrayBuffer): string {
+	const bytes = new Uint8Array(buf);
+	let str = "";
+	for (let i = 0; i < bytes.byteLength; i++) {
+		str += String.fromCharCode(bytes[i]);
+	}
+	return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+}
+
 export interface AdminMfaPanelProps {
 	/** Called immediately after a successful TOTP verify/confirm so parent pages can refetch protected data. */
 	onVerified?: () => void;
@@ -65,6 +90,81 @@ export function AdminMfaPanel({ onVerified, compact = false }: AdminMfaPanelProp
 	} = useQuery<MfaStatusResponse>({
 		queryKey: ["/api/mfa/status"],
 		retry: false,
+	});
+
+	const { data: webauthnStatus } = useQuery<WebAuthnStatusResponse>({
+		queryKey: ["/api/webauthn/status"],
+		retry: false,
+	});
+
+	const hasPasskey = Boolean(webauthnStatus?.enrolled || webauthnStatus?.hasCredentials);
+	const webauthnSupported =
+		typeof window !== "undefined" && Boolean(window.PublicKeyCredential && navigator.credentials);
+
+	const passkeyVerifyMutation = useMutation({
+		mutationFn: async () => {
+			const optionsRes = (await apiRequest("/api/webauthn/authenticate/options", {
+				method: "POST",
+			})) as {
+				challenge: string;
+				timeout?: number;
+				rpId?: string;
+				userVerification?: UserVerificationRequirement;
+				allowCredentials?: Array<{ id: string; type: PublicKeyCredentialType; transports?: AuthenticatorTransport[] }>;
+			};
+
+			const assertion = (await navigator.credentials.get({
+				publicKey: {
+					...optionsRes,
+					challenge: base64urlToUint8Array(optionsRes.challenge),
+					allowCredentials: (optionsRes.allowCredentials ?? []).map((c) => ({
+						...c,
+						id: base64urlToUint8Array(c.id),
+					})),
+				},
+			})) as PublicKeyCredential | null;
+
+			if (!assertion) throw new Error("Biometric verification cancelled");
+			const resp = assertion.response as AuthenticatorAssertionResponse;
+			const payload = {
+				id: assertion.id,
+				rawId: bufferToBase64url(assertion.rawId),
+				type: assertion.type,
+				response: {
+					authenticatorData: bufferToBase64url(resp.authenticatorData),
+					clientDataJSON: bufferToBase64url(resp.clientDataJSON),
+					signature: bufferToBase64url(resp.signature),
+					userHandle: resp.userHandle ? bufferToBase64url(resp.userHandle) : null,
+				},
+				clientExtensionResults: assertion.getClientExtensionResults(),
+			};
+
+			return apiRequest("/api/webauthn/authenticate/verify", {
+				method: "POST",
+				body: JSON.stringify(payload),
+			});
+		},
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: ["/api/mfa/status"] });
+			void queryClient.invalidateQueries();
+			toast({
+				title: "Biometric Verified (8-Hour Session Unlocked)",
+				description: "SEBI CSCRF Clause 4.3 passkey verification succeeded.",
+			});
+			onVerified?.();
+		},
+		onError: (err: unknown) => {
+			const isCancelled = err instanceof Error && err.name === "NotAllowedError";
+			toast({
+				title: isCancelled ? "Verification Cancelled" : "Passkey Verification Failed",
+				description: isCancelled
+					? "Biometric prompt was dismissed. Try again or use TOTP."
+					: err instanceof Error
+						? err.message
+						: "Could not verify biometric passkey.",
+				variant: "destructive",
+			});
+		},
 	});
 
 	const setupMutation = useMutation({
@@ -224,6 +324,29 @@ export function AdminMfaPanel({ onVerified, compact = false }: AdminMfaPanelProp
 								</p>
 							</div>
 						</div>
+					</div>
+				)}
+
+				{/* Primary 1-Click WebAuthn Biometric Passkey Unlock */}
+				{hasPasskey && webauthnSupported && !isVerified && (
+					<div className="flex flex-wrap items-center gap-3">
+						<Button
+							type="button"
+							onClick={() => passkeyVerifyMutation.mutate()}
+							disabled={passkeyVerifyMutation.isPending}
+							className="bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+							data-testid="button-verify-mfa-passkey"
+						>
+							{passkeyVerifyMutation.isPending ? (
+								<Loader2 className="h-4 w-4 mr-2 animate-spin" />
+							) : (
+								<Fingerprint className="h-4 w-4 mr-2" />
+							)}
+							Verify with Face ID / Touch ID (Unlock 8h)
+						</Button>
+						<span className="text-xs text-muted-foreground">
+							Recommended — SEBI CSCRF Clause 4.3 hardware passkey
+						</span>
 					</div>
 				)}
 
