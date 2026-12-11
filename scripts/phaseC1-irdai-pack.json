@@ -1,0 +1,878 @@
+{
+  "packId": "phaseC1-irdai-2024",
+  "trackSlug": "irdai",
+  "audioOutDir": "assets/youtube/phaseC1-irdai-audio",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "playlist": {
+    "title": "IRDAI 2024 Licensing Mastery: POSP, IC-38 (Life, Health, General) & Broker BQP",
+    "description": "Broadcast-grade 2-minute revision masterclasses & worked numericals for all 5 Indian insurance licensing exams — IRDAI POSP (15-Hr), IC-38 Life, IC-38 Health, IC-38 General & Broker Qualified Person (BQP) — fully updated for IRDAI Policyholder Protection Regulations 2024 & May/June 2024 Master Circulars.\n\nPractice 400+ Free & Pro IRDAI 2024 MCQs + Watermarked Cheat Sheets: https://academy.fintekpro.com/tracks/irdai\nSubscribe to FintekPro Academy: https://www.youtube.com/@fintekpro\n\n© FintekPro (fintekpro.com) — Independent educational exam preparation only. Not affiliated with IRDAI or Insurance Institute of India (III).\n\n#IRDAI2024 #IC38Exam #FintekProAcademy"
+  },
+  "videos": [
+    {
+      "id": "irdai-01-posp",
+      "courseId": "irdai-posp",
+      "unitNum": "MODULE 01",
+      "seriesLabel": "IRDAI POSP  •  15-HR LICENSING",
+      "weightLabel": "50 MCQs • 35% PASS • 0 NEG",
+      "stem": "IRDAI_01_POSP_15Hr_2024_Regs_Blueprint_16x9_v01",
+      "shortStem": "IRDAI_01_POSP_2024_Short_9x16_v01",
+      "title": "IRDAI POSP 15-Hr Exam 2024: 30-Day Free-Look, §41 & §45 Rules (2-Min)",
+      "summary": "Crack the IRDAI Point of Sales Person (POSP) 15-Hour licensing exam on the first attempt! Covers the 6 statutory modules, IRDAI 2024 uniform 30-day free-look reform, Section 41 rebating ban (up to ₹10 lakh fine), Section 45 3-year indisputability shield, Section 64VB advance premium mandate, and zero-negative-marking strategy.",
+      "accentHex": "0x0EA5E9",
+      "thumbBadge": "IRDAI 2024",
+      "thumbLine1": "IRDAI POSP 15-HR",
+      "thumbLine2": "2024 EXAM RULES",
+      "thumbSub": "30-DAY FREE-LOOK • §41 • §45 • 35% PASS",
+      "trustStrip": "IRDAI Policyholder Protection Regs 2024 • FintekPro Academy",
+      "tags": ["IRDAI POSP Exam", "POSP 15 Hour Training", "IRDAI 2024 Regulations", "Section 41 Rebating", "Section 45 Insurance Act", "30 Day Free Look IRDAI", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "IRDAI POSP • 2024 UPDATE",
+        "hookLine1": "15-DAY FREE-LOOK",
+        "hookLine2": "IS NOW OBSOLETE!",
+        "formula": "IRDAI 2024: Uniform 30-Day Free-Look (All Policies)",
+        "bullets": [
+          "POSP Exam: 50 MCQs • 35% Pass (17/50) • Zero Neg",
+          "§41 Rebating Ban: Fine up to ₹10 Lakh + License Cancel",
+          "§45 Life Shield: Absolute 3-Year Indisputability"
+        ],
+        "trapText": "EXAM TRAP: POSPs can ONLY sell pre-underwritten retail products!"
+      },
+      "quiz": {
+        "question": "Under IRDAI 2024 Policyholder Protection Regulations, what is the uniform free-look cancellation period for ALL new life & health policies?",
+        "options": [
+          "A. 15 days physical / 30 days online",
+          "B. Uniform 30 days across all channels",
+          "C. 7 days from premium payment",
+          "D. 45 days for life policies only"
+        ],
+        "footerHint": "Comment A, B, C or D below! Practice 100+ Free POSP MCQs → academy.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Still studying the old 15-day free-look rule for your IRDAI POSP exam? Stop right there — IRDAI's 2024 regulations changed the game! Arjun, what are the must-know rules to clear the 50-question POSP exam in one shot?",
+          "segmentIdx": 0,
+          "tag": "2024 EXAM ALERT",
+          "headline": "IRDAI POSP 15-Hr Blueprint & 2024 Free-Look",
+          "keyBox": "15 Hrs (900 Mins) Mandatory Training  →  50 MCQs  •  35% Pass (17/50)  •  0 Negative",
+          "bullets": [
+            "6 Statutory Modules: Principles, Motor, Health, Term Life, Claims & AML",
+            "IRDAI 2024: Uniform 30-day free-look across physical & digital policies",
+            "Zero negative marking — NEVER leave any of the 50 questions blank!"
+          ],
+          "examTrap": "TRAP: Old books still quote 15 days physical — 2024 law is strictly 30 DAYS!",
+          "diagramType": "posp_pillars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Great catch, Meera! First, remember what a POSP is legally allowed to sell: strictly pre-underwritten, simple retail policies in Motor, Health, Personal Accident, and Pure Term Life where benefits are clearly defined upfront. Complex commercial fire or marine underwriting is strictly outside POSP boundaries.",
+          "segmentIdx": 0,
+          "tag": "STATUTORY SCOPE",
+          "headline": "POSP Authorized Product Boundaries (2015–2024)",
+          "keyBox": "Authorized = Pre-Underwritten Retail Policies ONLY (Simple Fixed-Parameter Covers)",
+          "bullets": [
+            "Motor (TP & Comprehensive), Retail Health, PA & Pure Term Life",
+            "Aadhaar + PAN KYC verified via IRDAI IIB Portal (1 insurer / 1 broker tie-up)",
+            "Cannot solicit bespoke corporate liability or complex commercial risks"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Every POSP paper tests three famous sections of the Insurance Act — Section 41, Section 45, and Section 64VB. Give us the 30-second memory lock!",
+          "segmentIdx": 1,
+          "tag": "BIG 3 ACT SECTIONS",
+          "headline": "Insurance Act, 1938: §41, §45 & §64VB",
+          "keyBox": "§41 = No Rebates  |  §45 = 3-Yr Life Shield  |  §64VB = No Premium, No Risk",
+          "bullets": [
+            "Section 41: Sharing commission or offering rebates = ₹10 Lakh penalty",
+            "Section 45: After 3 years, life insurer CANNOT reject on any ground",
+            "Section 64VB: Advance premium mandatory before general risk starts"
+          ],
+          "examTrap": "EXAM TRAP: §45 3-year indisputability applies even against fraud allegations!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Spot on! And lock in the 2024 Health and Claims reforms now tested heavily: Pre-Existing Disease waiting period is capped at 36 months, the Health Moratorium dropped from 8 years down to 60 months, and cashless approvals must clear within 1 hour for pre-auth and 3 hours at discharge!",
+          "segmentIdx": 1,
+          "tag": "IRDAI 2024 HEALTH",
+          "headline": "2024 Health & Cashless Claim Timelines",
+          "keyBox": "PED Cap: 36 Months  •  Moratorium: 60 Months  •  Cashless: 1-Hr Pre-Auth / 3-Hr Discharge",
+          "bullets": [
+            "Reduced PED cap from 48m → 36m & Moratorium from 8 yrs → 5 yrs",
+            "Delay beyond 3 hours at discharge: insurer pays extra hospital charges",
+            "Grievance ladder: Insurer GRO → Bima Bharosa (IGMS) → Ombudsman (₹50L)"
+          ],
+          "examTrap": "TRAP: Ombudsman awards up to ₹50 lakh — ZERO fee for policyholders!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What about the 6 core Principles of Insurance — especially the tricky difference between Subrogation and Contribution?",
+          "segmentIdx": 2,
+          "tag": "CORE PRINCIPLES",
+          "headline": "Indemnity, Subrogation, Contribution & Proximate Cause",
+          "keyBox": "Subrogation = Recover from 3rd Party  |  Contribution = Split Across 2+ Insurers",
+          "bullets": [
+            "Uberrimae Fidei (Utmost Good Faith): Disclose ALL material facts truthfully",
+            "Indemnity: Restore to pre-loss financial position — no profit from loss",
+            "Average Clause: Claim = (Sum Insured / Actual Value) × Actual Loss"
+          ],
+          "examTrap": "TRAP: Life & Personal Accident are FIXED-BENEFIT contracts, NOT indemnity!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "One final pass-guarantee tip — actually, zero pass guarantees, pure discipline! With 35 percent pass and zero negative marking, answer all 50 questions and practice our 100 free POSP MCQs at academy dot fintekpro dot com. Educational material only; insurance licensing is governed by IRDAI. Now try the 8-second quiz on screen!",
+          "segmentIdx": 2,
+          "tag": "EXAM DAY STRATEGY",
+          "headline": "Master POSP Free on FintekPro Academy",
+          "keyBox": "academy.fintekpro.com/tracks/irdai  •  100+ Updated 2024 POSP MCQs",
+          "bullets": [
+            "Complete 900-min anti-skipping POSP LMS free for FintekPro Partners",
+            "Review all 6 modules + Watermarked 1-Page IRDAI 2024 Cheat Sheet",
+            "Educational prep only — official exams governed by IRDAI / III"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        }
+      ]
+    },
+    {
+      "id": "irdai-02-ic38-life",
+      "courseId": "irdai-ic38-life",
+      "unitNum": "IC-38 LIFE",
+      "seriesLabel": "IRDAI IC-38  •  LIFE INSURANCE",
+      "weightLabel": "50 MCQs • 60 MIN • 35% PASS",
+      "stem": "IRDAI_02_IC38_Life_2024_SSV_ULIP_HLV_16x9_v01",
+      "shortStem": "IRDAI_02_IC38_Life_Short_9x16_v01",
+      "title": "IC-38 Life Insurance 2024: Year-1 SSV, ULIP, MWP §6 & HLV Math (2-Min)",
+      "summary": "Master the III IC-38 Life Insurance Agent exam (LIC & private insurers) with IRDAI June 2024 Master Circular updates: mandatory Year-1 Special Surrender Value (SSV), 5-year ULIP lock-in & DP Fund, Section 39 Beneficial Nominee vs Assignment, MWP Act §6 creditor shield, worked ₹2 Cr HLV numeric, and §10(10D) ₹5L/₹2.5L tax traps.",
+      "accentHex": "0x10B981",
+      "thumbBadge": "IC-38 LIFE",
+      "thumbLine1": "IC-38 LIFE EXAM",
+      "thumbLine2": "YEAR-1 SSV & HLV",
+      "thumbSub": "IRDAI JUNE 2024 • MWP §6 • §39 • §10(10D)",
+      "trustStrip": "IRDAI Life Master Circular June 2024 • FintekPro Academy",
+      "tags": ["IC 38 Life Insurance Exam", "LIC Agent Exam 2026", "IRDAI Surrender Value 2024", "Human Life Value Calculation", "MWP Act Section 6", "Section 39 Beneficial Nominee", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "IC-38 LIFE • 2024 REFORM",
+        "hookLine1": "YEAR-1 SURRENDER",
+        "hookLine2": "VALUE IS NOW LAW!",
+        "formula": "HLV = (Annual Income − Self Spend) / Discount Rate",
+        "bullets": [
+          "June 2024 Circular: SSV mandatory after 1 full policy year",
+          "ULIP Lock-in: 5 Yrs → Discontinued Fund (min 4% p.a.)",
+          "Absolute Assignment AUTOMATICALLY cancels prior Nomination"
+        ],
+        "trapText": "EXAM TRAP: MWP Act §6 MUST be signed at policy inception — never later!"
+      },
+      "quiz": {
+        "question": "Under IRDAI's June 2024 Life Master Circular, after how many full years of premium payment must a non-linked savings policy offer a Special Surrender Value (SSV)?",
+        "options": [
+          "A. After 3 full policy years",
+          "B. After 1 full policy year paid",
+          "C. After 5 full policy years",
+          "D. Only at policy maturity"
+        ],
+        "footerHint": "Drop A, B, C or D below! Practice 74+ Free IC-38 Life MCQs → academy.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Appearing for the LIC or private insurer IC-38 Life Agent exam? In June 2024, IRDAI rewrote surrender value rules from the ground up. Arjun, walk us through the exact 2024 rules and worked HLV math that score easy marks!",
+          "segmentIdx": 0,
+          "tag": "JUNE 2024 REFORM",
+          "headline": "IRDAI Year-1 Special Surrender Value & ULIPs",
+          "keyBox": "Non-Linked SSV: Mandatory After Year 1  |  ULIP Lock-In: 5 Years (DP Fund ≥ 4% p.a.)",
+          "bullets": [
+            "June 2024 Master Circular ended zero-surrender penalties in Years 1–2",
+            "Discontinued ULIP moves to DP Fund (max 0.50% FMC) until Year 5 ends",
+            "Grace Period: 30 days (Annual/Half-Yr/Qtr) vs 15 days (Monthly)"
+          ],
+          "examTrap": "TRAP: Suicide within 12 months refunds min 80% of premiums paid (never 0%)!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Exactly right, Meera! Now solve the classic IC-38 Human Life Value numeric: an applicant earns 15 lakh rupees after tax and spends 3 lakh rupees on personal consumption. That leaves 12 lakh rupees annual surplus for the family. Capitalized at 6 percent, 12 lakh divided by 0.06 equals exactly 2 crore rupees of pure term cover!",
+          "segmentIdx": 0,
+          "tag": "WORKED NUMERIC",
+          "headline": "Human Life Value (HLV) — ₹2.00 Crore Cover",
+          "keyBox": "HLV = (₹15L Net Income − ₹3L Self Spend) / 6% = ₹12L / 0.06 = ₹2.00 Crore",
+          "bullets": [
+            "Step 1: Deduct insured's personal living expenses from net income",
+            "Step 2: Divide annual family dependency by capitalization rate",
+            "Paid-Up SA Formula = (Premiums Paid / Total Payable) × Original SA"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Now for the #1 legal trap on IC-38 Life: Nomination versus Assignment, plus Married Women's Property Act Section 6!",
+          "segmentIdx": 1,
+          "tag": "STATUTORY LAW",
+          "headline": "§39 Beneficial Nominee, Assignment & MWP §6",
+          "keyBox": "§39(7): Spouse / Parents / Children = Beneficial Nominees (Full Ownership)",
+          "bullets": [
+            "Absolute Assignment transfers title & AUTOMATICALLY cancels nomination",
+            "Exception: Conditional assignment to insurer for policy loan keeps nominee",
+            "MWP Act §6 creates an irrevocable trust shielding payouts from creditors"
+          ],
+          "examTrap": "EXAM TRAP: MWP §6 MUST be endorsed at proposal inception — cannot add later!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Don't miss the timing rule for Insurable Interest in Life Insurance: it must exist strictly at the TIME OF INCEPTION — unlike Fire or Motor where it is required at both inception and loss. And under Section 45, once 3 years pass from issuance or revival, no life policy can be questioned on any ground.",
+          "segmentIdx": 1,
+          "tag": "INSURABLE INTEREST",
+          "headline": "Life Timing Rule & Section 45 3-Year Shield",
+          "keyBox": "Life Insurable Interest = At INCEPTION Only  |  §45 Indisputability = 3 Full Years",
+          "bullets": [
+            "Own life & spouse carry unlimited insurable interest at inception",
+            "Employer-employee (Keyman) & creditor-debtor limited to financial interest",
+            "Uniform 30-day free-look period under IRDAI 2024 across all policies"
+          ],
+          "examTrap": "TRAP: If a spouse divorces later, an existing life policy remains valid!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And what about Section 10(10D) taxability on maturity proceeds for high-premium policies?",
+          "segmentIdx": 2,
+          "tag": "LIFE TAX RULES",
+          "headline": "Section 10(10D) Maturity Exemption Caps",
+          "keyBox": "Non-ULIP > ₹5L/yr (post Apr 2023) & ULIP > ₹2.5L/yr = Taxable at Maturity",
+          "bullets": [
+            "Death benefit proceeds remain 100% TAX-EXEMPT regardless of premium!",
+            "Sum Assured must be ≥ 10× annual premium for §10(10D) exemption",
+            "Section 80C deduction up to ₹1.5L available under Old Tax Regime only"
+          ],
+          "examTrap": "EXAM TRAP: Death payout is NEVER taxed under §10(10D) — even above ₹5L/yr!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "You only need 17 out of 50 marks — 35 percent with zero negative marking — to earn your IC-38 Life license. Practice 74 updated MCQs and download the 1-page Life Cheat Sheet at academy dot fintekpro dot com. Educational prep only; official exams are conducted by III. Answer the 8-second quiz on screen!",
+          "segmentIdx": 2,
+          "tag": "EXAM READY",
+          "headline": "Practice 74+ IC-38 Life MCQs Free Today",
+          "keyBox": "academy.fintekpro.com/tracks/irdai  •  Pro Pass ₹299 (100% Partner Fee-Back)",
+          "bullets": [
+            "50 MCQs • 60 Minutes • 35% Pass (17/50) • Zero Negative Marking",
+            "Watermarked IRDAI 2024 Life Formula & §39/§45/§10(10D) Cheat Sheet",
+            "Independent educational prep — not affiliated with IRDAI or III"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        }
+      ]
+    },
+    {
+      "id": "irdai-03-ic38-health",
+      "courseId": "irdai-ic38-health",
+      "unitNum": "IC-38 HEALTH",
+      "seriesLabel": "IRDAI IC-38  •  HEALTH INSURANCE",
+      "weightLabel": "50 MCQs • 60 MIN • 35% PASS",
+      "stem": "IRDAI_03_IC38_Health_2024_PED_Moratorium_RoomRent_16x9_v01",
+      "shortStem": "IRDAI_03_IC38_Health_Short_9x16_v01",
+      "title": "IC-38 Health 2024: 36m PED, 60m Moratorium, 1h/3h Cashless & Math (2-Min)",
+      "summary": "Ace the III IC-38 Health Insurance Agent exam updated for IRDAI's May 2024 Master Circular: 36-month PED cap, 60-month moratorium, 1-hour cashless pre-auth & 3-hour discharge TAT, removal of 65-year entry age cap, worked 50% Proportionate Room-Rent Deduction & ₹3L Super Top-Up numericals, TPA limits, and Section 80D.",
+      "accentHex": "0xF43F5E",
+      "thumbBadge": "IC-38 HEALTH",
+      "thumbLine1": "IC-38 HEALTH 2024",
+      "thumbLine2": "36M PED & CASHLESS",
+      "thumbSub": "60M MORATORIUM • 1H/3H TAT • ROOM-RENT MATH",
+      "trustStrip": "IRDAI Health Master Circular May 2024 • FintekPro Academy",
+      "tags": ["IC 38 Health Insurance", "IRDAI Health 2024 Circular", "36 Month PED Waiting Period", "60 Month Moratorium Health", "Proportionate Deduction Formula", "Super Top Up vs Top Up", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "IC-38 HEALTH • MAY 2024",
+        "hookLine1": "8-YEAR MORATORIUM",
+        "hookLine2": "SLASHED TO 5 YEARS!",
+        "formula": "Payable = (Eligible Room Cap / Actual Room) × Associated Bill",
+        "bullets": [
+          "PED Cap: 36 Months (was 48m) • Moratorium: 60 Months",
+          "Cashless TAT: 1-Hr Pre-Auth • 3-Hr Final Discharge",
+          "65-Year Entry Age Cap ABOLISHED for retail health plans"
+        ],
+        "trapText": "EXAM TRAP: TPAs CANNOT sell policies OR reject claims unilaterally!"
+      },
+      "quiz": {
+        "question": "A Super Top-Up has a ₹5L annual deductible. A patient has TWO hospitalizations of ₹4L each (₹8L total) in one year. How much does the Super Top-Up pay?",
+        "options": [
+          "A. ₹0 (neither claim crossed ₹5L)",
+          "B. ₹3 lakh (₹8L aggregate − ₹5L deductible)",
+          "C. ₹8 lakh full reimbursement",
+          "D. ₹5 lakh fixed benefit"
+        ],
+        "footerHint": "Comment A, B, C or D! Practice 73+ IC-38 Health MCQs → academy.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Health insurance had the biggest IRDAI regulatory overhaul in a decade in May 2024! Arjun, which 4 headline numbers from the 2024 Health Master Circular are guaranteed IC-38 Health exam questions?",
+          "segmentIdx": 0,
+          "tag": "MAY 2024 REFORMS",
+          "headline": "4 Landmark IRDAI 2024 Health Rules",
+          "keyBox": "36m Max PED  •  60m Moratorium  •  1h/3h Cashless TAT  •  No 65+ Age Cap",
+          "bullets": [
+            "Pre-Existing Disease (PED) waiting period slashed from 48m → 36 months",
+            "Moratorium cut from 8 years (96m) → 5 years (60 continuous months)",
+            "Cashless decision in 1 hr; final discharge approval within 3 hours"
+          ],
+          "examTrap": "TRAP: 65-year max entry age cap is ABOLISHED — all ages can buy health cover!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Now master the #1 numerical trap in IC-38 Health: Proportionate Room-Rent Deduction! Suppose your 5 lakh rupee policy caps room rent at 5,000 rupees per day, but you pick a 10,000 rupee suite — double the cap. Because eligible over actual equals 50 percent, the insurer scales down your 2.8 lakh rupee associated doctor and OT bill by 50 percent, paying just 1.4 lakh rupees!",
+          "segmentIdx": 0,
+          "tag": "WORKED NUMERIC 1",
+          "headline": "Proportionate Room-Rent Deduction (50% Cut)",
+          "keyBox": "Ratio = ₹5,000 Cap / ₹10,000 Room = 50%  →  50% × ₹2.80L = ₹1.40L Payable",
+          "bullets": [
+            "Scales down doctor fees, surgery, diagnostics & OT proportionately",
+            "MRP pharmacy & consumables are excluded from proportionate cuts",
+            "Best fix: choose plans with Single Private Room or No Room-Rent Cap"
+          ],
+          "examTrap": "EXAM TRAP: You don't just pay the ₹5,000 room difference — ALL linked bills halve!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What about Top-Up versus Super Top-Up, and Deductible versus Co-Payment?",
+          "segmentIdx": 1,
+          "tag": "WORKED NUMERIC 2",
+          "headline": "Top-Up vs Super Top-Up & Co-Pay Math",
+          "keyBox": "2 Claims of ₹4L (₹8L Total) − ₹5L Deductible  →  Top-Up: ₹0  |  Super Top-Up: ₹3L",
+          "bullets": [
+            "Top-Up applies deductible PER hospitalization (each claim must cross ₹5L)",
+            "Super Top-Up applies deductible to AGGREGATE claims in a policy year",
+            "Co-Payment: % of admissible claim above deductible shared by insured"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And never confuse Hospitalization Indemnity with Critical Illness plans: Hospitalization reimburses actual medical bills up to sum insured, whereas Critical Illness is a fixed-benefit plan paying 100 percent lump sum on diagnosis after the survival period — even if actual hospital bills are smaller.",
+          "segmentIdx": 1,
+          "tag": "PRODUCT TYPES",
+          "headline": "Indemnity vs Fixed-Benefit & TPA Rules",
+          "keyBox": "Hospitalization = Indemnity (Actual Bills)  |  Critical Illness = Fixed Lump Sum",
+          "bullets": [
+            "TPAs coordinate cashless care & network hospitals — NEVER sell policies",
+            "A TPA CANNOT unilaterally reject a claim — only the insurer can",
+            "Customer Information Sheet (CIS) 2024: mandatory 1–2 page plain summary"
+          ],
+          "examTrap": "EXAM TRAP: Claiming 100% of the same bill from 2 indemnity insurers is illegal!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Quick wrap on Health Portability and Section 80D tax deductions!",
+          "segmentIdx": 2,
+          "tag": "PORTABILITY & TAX",
+          "headline": "45-Day Portability & Section 80D Slabs",
+          "keyBox": "Portability: Apply 45 Days Pre-Renewal  |  §80D Max: ₹25K Self + ₹50K Senior Parents",
+          "bullets": [
+            "Porting preserves accumulated PED & moratorium waiting-period credits",
+            "§80D (Old Tax Regime): up to ₹25K (<60 yrs) + ₹50K senior parents = ₹75K",
+            "Cash payment disallowed for §80D (except ₹5,000 preventive health checkup)"
+          ],
+          "examTrap": "TRAP: ₹5,000 preventive checkup is WITHIN the ₹25K/₹50K cap, not extra!",
+          "diagramType": "stat_boxes"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Remember: IC-38 Health needs just 17 of 50 marks with zero negative marking. Drill 73 updated Health MCQs and grab the 2024 Health Cheat Sheet at academy dot fintekpro dot com. Educational material only; official licensing is governed by IRDAI and III. Drop your quiz answer in the comments!",
+          "segmentIdx": 2,
+          "tag": "EXAM READY",
+          "headline": "Practice 73+ IC-38 Health MCQs Today",
+          "keyBox": "academy.fintekpro.com/tracks/irdai  •  Composite IC-38 Bundle ₹499",
+          "bullets": [
+            "Updated for May 2024 Health Master Circular & Cashless Everywhere",
+            "Instant rationale practice + 1-Page Watermarked Formula Cheat Sheet",
+            "100% Partner Fee-Back eligible on FintekPro Partner Empanelment"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        }
+      ]
+    },
+    {
+      "id": "irdai-04-ic38-general",
+      "courseId": "irdai-ic38-general",
+      "unitNum": "IC-38 GENERAL",
+      "seriesLabel": "IRDAI IC-38  •  GENERAL INSURANCE",
+      "weightLabel": "50 MCQs • 60 MIN • 35% PASS",
+      "stem": "IRDAI_04_IC38_General_Motor_IDV_NCB_Fire_16x9_v01",
+      "shortStem": "IRDAI_04_IC38_General_Short_9x16_v01",
+      "title": "IC-38 General 2024: Motor IDV/NCB, Average Clause, Fire & §64VB (2-Min)",
+      "summary": "Master the III IC-38 General Insurance Agent exam: Section 64VB No-Premium-No-Risk, Motor Vehicles Act 2019 compulsory TP, IDV depreciation slabs, 50% NCB owner rules, Zero-Dep vs Return to Invoice, worked ₹18L Average Clause & Contribution numericals, Bharat Sookshma/Laghu Udyam Suraksha (BSUS/BLUS), Marine ICC(A), and §64UM surveyors.",
+      "accentHex": "0xF59E0B",
+      "thumbBadge": "IC-38 GENERAL",
+      "thumbLine1": "IC-38 GENERAL",
+      "thumbLine2": "MOTOR, FIRE & §64VB",
+      "thumbSub": "IDV • 50% NCB • AVERAGE CLAUSE • BSUS/BLUS",
+      "trustStrip": "MV Act 2019 • §64VB / §64UM • FintekPro Academy",
+      "tags": ["IC 38 General Insurance", "Motor IDV Depreciation Slabs", "No Claim Bonus NCB Rules", "Average Clause Under Insurance", "Section 64VB Insurance Act", "Bharat Sookshma Udyam Suraksha", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "IC-38 GENERAL • HIGH YIELD",
+        "hookLine1": "UNDER-INSURED?",
+        "hookLine2": "AVERAGE CLAUSE CUT!",
+        "formula": "Claim = (Sum Insured / Actual Value) × Actual Loss",
+        "bullets": [
+          "Motor TP Death/Injury: UNLIMITED (MACT) • Property: ₹7.5L",
+          "NCB (20→25→35→45→50%): Belongs to OWNER, OD only!",
+          "Surveyor (§64UM): Mandatory >₹50K Motor / >₹1L Non-Motor"
+        ],
+        "trapText": "EXAM TRAP: Marine Cargo needs Insurable Interest ONLY at Time of Loss!"
+      },
+      "quiz": {
+        "question": "A ₹1 Crore factory is insured for ₹60 Lakh (under-insured). Fire causes ₹30 Lakh verified damage. Under the Average Clause, how much does the insurer pay?",
+        "options": [
+          "A. ₹30 lakh full loss",
+          "B. ₹18 lakh ((₹60L / ₹100L) × ₹30L)",
+          "C. ₹60 lakh full Sum Insured",
+          "D. ₹12 lakh"
+        ],
+        "footerHint": "Comment A, B, C or D! Practice 73+ IC-38 General MCQs → academy.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Motor, Fire, Marine, and MSME lines make up the bulk of IC-38 General Insurance! Arjun, start with the two biggest statutory rules — Section 64VB and Motor Vehicles Act Third-Party cover!",
+          "segmentIdx": 0,
+          "tag": "MOTOR & §64VB",
+          "headline": "Section 64VB & Compulsory Motor TP Cover",
+          "keyBox": "§64VB: No Risk Without Advance Premium  |  Motor TP Death/Injury = UNLIMITED (MACT)",
+          "bullets": [
+            "Act-only Third-Party cover is legally mandatory on all Indian public roads",
+            "TP death/bodily injury has NO upper ceiling; TP property capped at ₹7.5L",
+            "§64UM Surveyor mandatory above ₹50,000 (Motor) & ₹1,00,000 (Non-Motor)"
+          ],
+          "examTrap": "TRAP: Own Damage (OD) is optional — ONLY Third-Party cover is compulsory!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And lock in Motor IDV depreciation and No Claim Bonus! For a car aged 2 to 3 years, tariff IDV depreciation is 30 percent — progressing 5, 15, 20, 30, 40, and 50 percent up to year 5. NCB climbs 20, 25, 35, 45, to 50 percent max, applies strictly to Own Damage premium, and belongs to the OWNER — not the car!",
+          "segmentIdx": 0,
+          "tag": "IDV, NCB & ADD-ONS",
+          "headline": "IDV Depreciation, 50% NCB & RTI vs Zero-Dep",
+          "keyBox": "NCB: 20% → 25% → 35% → 45% → 50% (OD Only, Follows Owner Within 3 Yrs)",
+          "bullets": [
+            "IDV Slabs: ≤6m 5% • 6m–1y 15% • 1–2y 20% • 2–3y 30% • 3–4y 40% • 4–5y 50%",
+            "Zero Depreciation waives part depreciation on partial accident repairs",
+            "Return to Invoice (RTI) pays full on-road invoice cost in total loss/theft"
+          ],
+          "examTrap": "EXAM TRAP: NCB NEVER applies to Third-Party premium — Own Damage ONLY!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Show us the worked Average Clause and Principle of Contribution math that trips up half the candidates!",
+          "segmentIdx": 1,
+          "tag": "WORKED NUMERICS",
+          "headline": "Average Clause (₹18L) & Contribution Split",
+          "keyBox": "Average Clause: (₹60L SI / ₹100L Value) × ₹30L Loss = ₹18.00 Lakh Payable",
+          "bullets": [
+            "Under-insurance makes the policyholder a self-insurer for the 40% gap",
+            "Contribution: Dual policies (₹60L + ₹40L) on ₹25L loss → ₹15L + ₹10L",
+            "Subrogation: Insurer sues negligent 3rd party after paying the claim"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Now note IRDAI's modern MSME Fire policies replacing legacy SFSP: Bharat Sookshma Udyam Suraksha covers up to 5 crore rupees per location, Bharat Laghu Udyam Suraksha covers 5 crore to 50 crore rupees, and Bharat Griha Raksha covers residential homes!",
+          "segmentIdx": 1,
+          "tag": "FIRE & MARINE LINES",
+          "headline": "MSME Fire (BSUS/BLUS) & Marine ICC (A/B/C)",
+          "keyBox": "BSUS ≤ ₹5 Cr  |  BLUS ₹5–50 Cr  |  Marine ICC (A) = Widest 'All Risks' Cover",
+          "bullets": [
+            "Bharat Griha Raksha: Standardized home building & contents fire cover",
+            "Marine Cargo: ICC (A) widest All Risks > ICC (B) > ICC (C) narrowest",
+            "General Average: Voluntary sacrifice (jettison) shared by ship & cargo"
+          ],
+          "examTrap": "EXAM TRAP: Marine Cargo needs Insurable Interest strictly at TIME OF LOSS!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Let's lock that Insurable Interest timing comparison across all 3 streams in one clean table!",
+          "segmentIdx": 2,
+          "tag": "GOLDEN COMPARISON",
+          "headline": "Insurable Interest Timing Across All Lines",
+          "keyBox": "Life = Inception Only  |  Fire & Motor = Inception + Loss  |  Marine Cargo = Loss Only",
+          "bullets": [
+            "Fire & Motor: Must own/hold interest BOTH when buying AND at claim",
+            "Marine Cargo: Buyers acquire goods mid-voyage → required at time of loss",
+            "Causa Proxima: Nearest active dominant cause (not remote) decides cover"
+          ],
+          "examTrap": "TRAP: One question on Insurable Interest timing appears in almost every exam!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "That wraps IC-38 General! Answer all 50 questions — zero negative marking, 35 percent pass. Practice 73 updated General Insurance MCQs at academy dot fintekpro dot com. Educational material only; official licensing is governed by IRDAI and III. Try the 8-second quiz on screen!",
+          "segmentIdx": 2,
+          "tag": "EXAM READY",
+          "headline": "Practice 73+ IC-38 General MCQs Free",
+          "keyBox": "academy.fintekpro.com/tracks/irdai  •  Single Stream ₹299 / Composite ₹499",
+          "bullets": [
+            "Includes Motor IDV/NCB, Average Clause, BSUS/BLUS & Marine ICC drills",
+            "Printable Watermarked 1-Page IC-38 General Formula Cheat Sheet",
+            "100% Partner Fee-Back eligible on FintekPro Partner Empanelment"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        }
+      ]
+    },
+    {
+      "id": "irdai-05-bqp-part1",
+      "courseId": "irdai-bqp",
+      "unitNum": "BROKER BQP • PT 1",
+      "seriesLabel": "IRDAI BROKER  •  BQP / PRINCIPAL OFFICER",
+      "weightLabel": "100 MCQs • 60% PASS • 50-HR",
+      "stem": "IRDAI_05_Broker_BQP_Part1_Capital_Fiduciary_IBA_16x9_v01",
+      "shortStem": "IRDAI_05_Broker_BQP_Pt1_Short_9x16_v01",
+      "title": "IRDAI Broker BQP Part 1: Capital Slabs, Fiduciary Duty, PI & IBA (2-Min)",
+      "summary": "Master Part 1 of the III Insurance Broker Qualified Person (BQP) & Principal Officer (PO) examination (60% pass): legal fiduciary distinction (Broker represents Client), Direct (₹75L) / Reinsurance (₹4Cr) / Composite (₹5Cr) capital & net worth slabs, 50-hr training, Professional Indemnity floors, written Client Mandate, Segregated IBA, and 25% promoter cap.",
+      "accentHex": "0x6366F1",
+      "thumbBadge": "BROKER BQP",
+      "thumbLine1": "IRDAI BROKER BQP",
+      "thumbLine2": "CAPITAL, PI & IBA",
+      "thumbSub": "₹75L / ₹4CR / ₹5CR • 60% PASS • FIDUCIARY",
+      "trustStrip": "IRDAI (Insurance Brokers) Regs 2018 (Amended) • FintekPro",
+      "tags": ["IRDAI Broker Exam BQP", "Principal Officer Insurance Broker", "Insurance Broker Capital Requirement", "Segregated Insurance Bank Account IBA", "Professional Indemnity Broker India", "III Broker Examination", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "BROKER BQP • 60% PASS",
+        "hookLine1": "BROKER VS AGENT:",
+        "hookLine2": "WHO DO YOU SERVE?",
+        "formula": "Capital: Direct ₹75L | Reinsurance ₹4Cr | Composite ₹5Cr",
+        "bullets": [
+          "Broker legally represents the CLIENT across ALL insurers",
+          "PI Cover Floor: 2× Remuneration (min ₹1Cr Direct / ₹5Cr Comp)",
+          "Max 25% annual business from Promoter / Group companies"
+        ],
+        "trapText": "EXAM TRAP: BQP requires 60% pass (NOT 35%) + 50 hours NIA/III training!"
+      },
+      "quiz": {
+        "question": "Under IRDAI Insurance Brokers Regulations, what are the minimum paid-up equity capital requirements for Direct, Reinsurance, and Composite Brokers?",
+        "options": [
+          "A. ₹50L / ₹2Cr / ₹2.5Cr",
+          "B. ₹75L / ₹4Cr / ₹5Cr",
+          "C. ₹1Cr / ₹5Cr / ₹10Cr",
+          "D. ₹25L / ₹1Cr / ₹2Cr"
+        ],
+        "footerHint": "Comment A, B, C or D! Practice 90+ Broker BQP MCQs → academy.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Stepping up to the Insurance Broker Qualified Person or Principal Officer exam? Unlike IC-38's 35 percent pass mark, BQP demands 60 percent! Arjun, lock in the core fiduciary duty and the 3 statutory capital slabs!",
+          "segmentIdx": 0,
+          "tag": "FIDUCIARY & CAPITAL",
+          "headline": "Broker Fiduciary Duty & 3 Capital Slabs",
+          "keyBox": "Direct: ₹75L (NW ₹50L)  |  Reinsurance: ₹4 Cr (NW ₹2 Cr)  |  Composite: ₹5 Cr (NW ₹2.5 Cr)",
+          "bullets": [
+            "Agent represents the Insurer; Broker legally represents the CLIENT",
+            "50-hr NIA/III training (25 hrs if qualified) + 60% III Broker Exam pass",
+            "License validity: 3 years, renewed with continuing training compliance"
+          ],
+          "examTrap": "TRAP: Don't confuse Paid-Up Capital (₹75L) with Minimum Net Worth (₹50L)!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Next, memorize the three rock-solid risk & governance guardrails tested on every BQP paper: First, Professional Indemnity cover must be at least 2 times annual remuneration — subject to a floor of 1 crore rupees for Direct, 4 crore for Reinsurance, and 5 crore for Composite brokers, capped at 100 crore rupees.",
+          "segmentIdx": 0,
+          "tag": "PI COVER & DEPOSIT",
+          "headline": "Professional Indemnity (PI) & Statutory Deposit",
+          "keyBox": "PI Limit = max(2 × Annual Remuneration, Floor: ₹1Cr / ₹4Cr / ₹5Cr)  •  Cap ₹100 Cr",
+          "bullets": [
+            "Protects clients against broker Errors & Omissions (E&O) negligence",
+            "Mandatory fixed deposit with scheduled bank (10% of minimum capital)",
+            "FDI permitted up to 100% in Indian Insurance Intermediaries / Brokers"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What legal paperwork must a Direct Broker hold BEFORE approaching insurers for commercial quotes?",
+          "segmentIdx": 1,
+          "tag": "MANDATE & RING-FENCE",
+          "headline": "Written Mandate (BOR) & Segregated IBA Account",
+          "keyBox": "Zero Quotes Without Signed Client Mandate  |  100% Funds Ring-Fenced in IBA",
+          "bullets": [
+            "Broker of Record (BOR) / Letter of Authority specifies scope & validity",
+            "Reinsurance/Composite monies MUST flow via dedicated Insurance Bank Account",
+            "NEVER commingle client or reinsurance funds with operating cash"
+          ],
+          "examTrap": "EXAM TRAP: Operating expenses & salaries can NEVER be paid out of the IBA!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And remember the anti-captive concentration cap: no licensed broker can procure more than 25 percent of its total annual insurance business from its own Promoter Group or Associate Companies. Breaching that cap triggers regulatory enforcement!",
+          "segmentIdx": 1,
+          "tag": "CONCENTRATION CAP",
+          "headline": "25% Promoter Group Cap & Co-Broking Rules",
+          "keyBox": "Promoter / Group Business Cap ≤ 25% of Total Annual Broker Business",
+          "bullets": [
+            "Prevents corporate houses from running captive sham brokerage arms",
+            "Co-broking: combined brokerage across co-brokers ≤ single-broker limit",
+            "Client written disclosure & consent mandatory for co-broking splits"
+          ],
+          "examTrap": "TRAP: Co-broking NEVER allows two brokers to double the statutory fee!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Quick check on BQP Ethics, Remuneration Disclosures, and Claims Advocacy!",
+          "segmentIdx": 2,
+          "tag": "CONDUCT & CLAIMS",
+          "headline": "Broker Code of Conduct & Claims Advocacy",
+          "keyBox": "Disclose All Insurer Quotes Fairly + Assist Clients Through Full Claim Settlement",
+          "bullets": [
+            "Present comparative quote analysis objectively without insurer bias",
+            "Disclose remuneration/brokerage scale whenever requested by client",
+            "Strictly maintain PMLA/AML KYC records & confidentiality"
+          ],
+          "examTrap": "TRAP: A Direct Broker can place business across ALL life & general insurers!",
+          "diagramType": "stat_boxes"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Watch Part 2 next for worked Excess-of-Loss Reinsurance math, D and O Liability Sides A, B, and C, and Bima Sugam! Practice 90 BQP MCQs at academy dot fintekpro dot com. Educational prep only; official exams are governed by IRDAI and III. Try the 8-second quiz on screen!",
+          "segmentIdx": 2,
+          "tag": "NEXT: BQP PART 2",
+          "headline": "Practice 90+ Broker BQP MCQs on FintekPro",
+          "keyBox": "academy.fintekpro.com/tracks/irdai  •  BQP Pro Pass ₹599 (Includes All IC-38)",
+          "bullets": [
+            "90+ curated BQP & IC-38 MCQs with 60% pass CBT simulation",
+            "Watermarked 1-Page Capital Slabs, PI, IBA & Reinsurance Cheat Sheet",
+            "Independent educational prep — not affiliated with IRDAI or III"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        }
+      ]
+    },
+    {
+      "id": "irdai-06-bqp-part2",
+      "courseId": "irdai-bqp",
+      "unitNum": "BROKER BQP • PT 2",
+      "seriesLabel": "IRDAI BROKER  •  REINSURANCE & COMMERCIAL",
+      "weightLabel": "100 MCQs • 60% PASS • QUANT",
+      "stem": "IRDAI_06_Broker_BQP_Part2_Reinsurance_DO_BimaSugam_16x9_v01",
+      "shortStem": "IRDAI_06_Broker_BQP_Pt2_Short_9x16_v01",
+      "title": "IRDAI Broker BQP Part 2: XoL Reinsurance Math, D&O & Bima Sugam (2-Min)",
+      "summary": "Master Part 2 of the III Insurance Broker Qualified Person (BQP) exam: Facultative vs Treaty Reinsurance, Proportional (Quota Share/Surplus) vs Non-Proportional (Excess of Loss) worked ₹22Cr numerical, Corporate D&O Liability (Sides A, B, C), Cyber & E&O commercial lines, and IRDAI's Bima Trinity (Bima Sugam, Bima Vistaar, Bima Vahak).",
+      "accentHex": "0x8B5CF6",
+      "thumbBadge": "BQP PART 2",
+      "thumbLine1": "REINSURANCE MATH",
+      "thumbLine2": "D&O & BIMA SUGAM",
+      "thumbSub": "₹40CR XS ₹10CR XOL • SIDES A/B/C • BIMA TRINITY",
+      "trustStrip": "IRDAI Broker & Reinsurance Regs • FintekPro Academy",
+      "tags": ["Excess of Loss Reinsurance Formula", "Facultative vs Treaty Reinsurance", "D and O Insurance Side A B C", "Bima Sugam Bima Vistaar Bima Vahak", "IRDAI Broker BQP Exam", "Commercial Insurance Broking India", "FintekPro Academy"],
+      "shortSpec": {
+        "badge": "BQP PART 2 • WORKED MATH",
+        "hookLine1": "₹40CR XS ₹10CR",
+        "hookLine2": "WHO PAYS ₹32CR?",
+        "formula": "Reinsurer Pays = min(Limit, max(0, Loss − Retention))",
+        "bullets": [
+          "₹32Cr Loss − ₹10Cr Retention = ₹22Cr Reinsurer Payout",
+          "D&O Side A = Personal director assets when firm won't indemnify",
+          "Bima Trinity: Sugam (DPI) + Vistaar (All-in-1) + Vahak (Rural)"
+        ],
+        "trapText": "EXAM TRAP: Facultative = 1 risk case-by-case; Treaty = whole portfolio!"
+      },
+      "quiz": {
+        "question": "An insurer holds a Per-Risk Excess of Loss treaty of '₹40 Crore excess of ₹10 Crore'. A covered factory fire causes a ₹32 Crore loss. How much does the reinsurer pay?",
+        "options": [
+          "A. ₹32 crore full loss",
+          "B. ₹22 crore (₹32Cr loss − ₹10Cr retention)",
+          "C. ₹40 crore treaty limit",
+          "D. ₹10 crore retention"
+        ],
+        "footerHint": "Drop A, B, C or D below! Full BQP Pro Mock Suite → academy.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Reinsurance and Commercial Liability are the highest-scoring quantitative chapters in the Broker BQP exam! Arjun, distinguish Facultative from Treaty reinsurance and solve the classic Excess of Loss calculation!",
+          "segmentIdx": 0,
+          "tag": "REINSURANCE CORE",
+          "headline": "Facultative vs Treaty Reinsurance",
+          "keyBox": "Facultative = Single Risk (Case-by-Case)  |  Treaty = Obligatory Portfolio Contract",
+          "bullets": [
+            "Facultative: Used for mega/unusual risks; reinsurer free to accept/decline",
+            "Treaty: Annual automatic framework covering an entire class of business",
+            "Order of Preference in India: GIC Re (obligatory cession) → Indian reinsurers"
+          ],
+          "examTrap": "TRAP: Proportional shares premiums & losses by %; Non-Proportional triggers above retention!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Now nail the worked Excess of Loss numeric: an insurer buys a per-risk XoL treaty structured as 40 crore rupees excess of 10 crore rupees. A factory fire causes a 32 crore rupee loss. The insurer retains the first 10 crore rupees, and the reinsurer pays 32 minus 10 equals exactly 22 crore rupees!",
+          "segmentIdx": 0,
+          "tag": "WORKED XOL NUMERIC",
+          "headline": "Excess of Loss (XoL) Payout — ₹22 Crore",
+          "keyBox": "Reinsurer Pays = min(₹40Cr Limit, ₹32Cr Loss − ₹10Cr Retention) = ₹22.00 Crore",
+          "bullets": [
+            "Attachment Point / Retention = ₹10 Cr (borne by ceding insurer)",
+            "Treaty Layer Limit = ₹40 Cr (covers losses from ₹10 Cr up to ₹50 Cr)",
+            "If loss were ₹8 Cr (<₹10 Cr retention), reinsurer pays strictly ₹0!"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What about Proportional treaties — Quota Share versus Surplus Share?",
+          "segmentIdx": 1,
+          "tag": "PROPORTIONAL",
+          "headline": "Quota Share vs Surplus Reinsurance Treaties",
+          "keyBox": "Quota Share = Fixed % of Every Risk  |  Surplus = Cedes Only Above Fixed Retention Line",
+          "bullets": [
+            "Quota Share (e.g. 30%): Insurer cedes 30% of every policy from ₹1",
+            "Surplus Treaty: Insurer keeps full small risks & cedes multiples (lines) of large risks",
+            "Ceding Commission paid by reinsurer offsets cedant's acquisition costs"
+          ],
+          "examTrap": "EXAM TRAP: Quota Share gives zero protection against peak jumbo risks alone!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Moving to corporate liability lines: memorize the three sides of Directors and Officers — D and O — insurance! Side A protects personal assets of directors when the company cannot or will not indemnify them; Side B reimburses the company when it indemnifies directors; Side C covers entity securities claims!",
+          "segmentIdx": 1,
+          "tag": "COMMERCIAL LINES",
+          "headline": "Corporate D&O Liability (Sides A, B & C) + Cyber",
+          "keyBox": "Side A: Personal D&O (No Firm Indem.)  |  Side B: Firm Reimb.  |  Side C: Entity Securities",
+          "bullets": [
+            "Side A is critical in bankruptcy/insolvency or shareholder derivative suits",
+            "Claims-Made Basis: Policy in force when CLAIM is reported (check Retro Date)",
+            "Cyber Liability: Covers ransomware, data breach forensics & business interruption"
+          ],
+          "examTrap": "TRAP: CGL is typically 'Occurrence' basis; D&O & E&O are 'Claims-Made'!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And finish with IRDAI's 'Insurance for All by 2047' — the Bima Trinity!",
+          "segmentIdx": 2,
+          "tag": "IRDAI 2047 VISION",
+          "headline": "IRDAI Bima Trinity: Sugam, Vistaar & Vahak",
+          "keyBox": "Bima Sugam (DPI Platform)  •  Bima Vistaar (All-in-1 Cover)  •  Bima Vahak (Rural Force)",
+          "bullets": [
+            "Bima Sugam: Unified e-marketplace & digital policy repository (UPI moment)",
+            "Bima Vistaar: Affordable composite life + health + property + PA cover",
+            "Bima Vahak: Women-centric Gram Panchayat local distribution network"
+          ],
+          "examTrap": "TRAP: Bima Sugam is NOT an insurer — it is unified Digital Public Infrastructure!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "You now have the complete 5-course IRDAI licensing blueprint — POSP, IC-38 Life, Health, General, and Broker BQP! Drill all 400-plus IRDAI MCQs and grab your watermarked Cheat Sheets at academy dot fintekpro dot com. Educational material only; official licensing is governed by IRDAI and III. Try the 8-second quiz on screen!",
+          "segmentIdx": 2,
+          "tag": "COMPLETE SUITE",
+          "headline": "All 5 IRDAI Courses Live on FintekPro Academy",
+          "keyBox": "academy.fintekpro.com/tracks/irdai  •  400+ Updated IRDAI 2024 MCQs",
+          "bullets": [
+            "POSP (15-Hr) + IC-38 Life, Health & General + Broker BQP Suite",
+            "Zero-login interactive practice quizzes + Watermarked Formula Sheets",
+            "Independent educational prep — not affiliated with IRDAI or III"
+          ],
+          "examTrap": null,
+          "diagramType": "stat_boxes"
+        }
+      ]
+    }
+  ]
+}
