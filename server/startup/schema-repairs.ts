@@ -8258,7 +8258,27 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
               FOR EACH ROW EXECUTE FUNCTION prevent_audit_ledger_mutation();
           END IF;
         END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'model_portfolios') THEN
+          ALTER TABLE model_portfolios ADD COLUMN IF NOT EXISTS cash_balance NUMERIC(18, 2) DEFAULT 0;
+        END IF;
       END $$;
+
+      -- Institutional Model Portfolio FIFO Tax-Lot Ledger (STCG/LTCG tracking)
+      CREATE TABLE IF NOT EXISTS model_portfolio_tax_lots (
+        id SERIAL PRIMARY KEY,
+        portfolio_id VARCHAR(128) NOT NULL,
+        symbol VARCHAR(64) NOT NULL,
+        isin VARCHAR(24),
+        units NUMERIC(18, 6) NOT NULL,
+        cost_basis_per_unit NUMERIC(18, 6) NOT NULL,
+        purchase_date DATE NOT NULL,
+        remaining_units NUMERIC(18, 6) NOT NULL,
+        source VARCHAR(24) NOT NULL DEFAULT 'algo',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_mp_tax_lots_portfolio_sym ON model_portfolio_tax_lots (portfolio_id, symbol, purchase_date);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

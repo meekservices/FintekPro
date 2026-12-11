@@ -17,13 +17,19 @@
  * @version 1.0.0
  */
 
+export const POSITION_SIZING_ENGINE_VERSION = "2.0.0-almgren-chriss";
+
 export interface PositionSizingRecommendation {
+	engine_version?: string;
+	calculation_timestamp?: string;
 	symbol: string;
 	recommendedWeightPct: number; // 1.5% to 7.0% of portfolio
 	riskBucket: "CONSERVATIVE" | "BALANCED" | "AGGRESSIVE";
 	dailyAtrPercent: number; // Daily volatility %
 	maxRiskExposurePct: number; // Max portfolio loss on stop loss trigger
-	estimatedImpactCostBps: number; // Estimated slippage in basis points
+	estimatedImpactCostBps: number; // Almgren-Chriss square-root slippage in basis points
+	advParticipationPct?: number; // Order size / ADV %
+	fractionalKellyWeightPct?: number; // 0.25x Kelly reference weight
 	liquidityTier: "HIGHLY_LIQUID" | "ADEQUATE" | "ILLIQUID_CAUTION";
 	executionAdvice: string;
 }
@@ -72,23 +78,40 @@ export class VolatilityPositionSizingEngine {
 		else if (beta < 0.8) rawWeightPct *= 1.15;
 
 		// Bound weight between 2.0% (speculative/volatile) and 7.0% (bluechip defensive)
-		const recommendedWeightPct = Number(Math.max(2.0, Math.min(7.0, rawWeightPct)).toFixed(1));
+		let recommendedWeightPct = Number(Math.max(2.0, Math.min(7.0, rawWeightPct)).toFixed(1));
 
-		// 2. Liquidity & Market Impact Cost (Square-Root Law: Impact Bps = alpha * sqrt(Order Size / ADV))
-		// Standard model assume retail advisor batch order of ₹5,00,000 (~$6,000)
+		// 2. True Almgren-Chriss Square-Root Market Impact Model:
+		//    Impact_bps = Y * sigma_daily_bps * sqrt(Q / ADV) + 0.5 * Spread_bps
+		//    Standard institutional advisor batch order: ₹5,00,000 (~$6,000)
 		const adv = avgDailyVolume && avgDailyVolume > 0 ? avgDailyVolume : 200000;
 		const dailyTurnoverInr = adv * curPrice;
+		const standardOrderNotionalInr = 500_000;
+		const orderShares = standardOrderNotionalInr / curPrice;
+		const participationRatio = orderShares / Math.max(1, adv);
+		const advParticipationPct = Number((participationRatio * 100).toFixed(3));
 
-		let impactBps = 15; // baseline 15 bps slippage
+		const dailySigmaBps = dailyAtrPct * 100; // e.g., 2.0% daily ATR = 200 bps
+		const almgrenY = 0.7;
+		const halfSpreadBps = dailyTurnoverInr >= 100_000_000 ? 4 : dailyTurnoverInr >= 10_000_000 ? 10 : 25;
+		const rawImpactBps = almgrenY * dailySigmaBps * Math.sqrt(Math.max(1e-8, participationRatio)) + halfSpreadBps;
+		const impactBps = Math.max(5, Math.min(250, Math.round(rawImpactBps)));
+
+		// Enforce hard 5% ADV participation cap by scaling down weight if order breaches participation floor
+		if (advParticipationPct > 5.0) {
+			const scaleFactor = 5.0 / advParticipationPct;
+			recommendedWeightPct = Number(Math.max(1.5, recommendedWeightPct * scaleFactor).toFixed(1));
+		}
+
+		// Fractional Kelly (0.25x f*) reference assuming baseline 2:1 R:R and 50% hit-rate prior
+		const kellyFullPct = ((0.5 * 2 - 0.5) / 2) * 100; // 25% full Kelly
+		const fractionalKellyWeightPct = Number(Math.min(7.0, Math.max(1.5, kellyFullPct * 0.25)).toFixed(1));
+
 		let liquidityTier: PositionSizingRecommendation["liquidityTier"] = "ADEQUATE";
-
-		if (dailyTurnoverInr >= 100_000_000) {
+		if (dailyTurnoverInr >= 100_000_000 && advParticipationPct <= 1.0) {
 			// > ₹10 Cr daily turnover — high institutional depth
-			impactBps = 8;
 			liquidityTier = "HIGHLY_LIQUID";
-		} else if (dailyTurnoverInr < 10_000_000) {
-			// < ₹1 Cr daily turnover — illiquid risk
-			impactBps = 45;
+		} else if (dailyTurnoverInr < 10_000_000 || advParticipationPct > 5.0) {
+			// < ₹1 Cr daily turnover or > 5% ADV participation — illiquid risk
 			liquidityTier = "ILLIQUID_CAUTION";
 		}
 
@@ -98,18 +121,22 @@ export class VolatilityPositionSizingEngine {
 
 		const maxRiskExposurePct = Number(((recommendedWeightPct * slDistancePct) / 100).toFixed(2));
 
-		let executionAdvice = "Liquid counter; suitable for standard market or limit orders.";
+		let executionAdvice = `Liquid counter (Almgren-Chriss impact ~${impactBps} bps, ${advParticipationPct}% ADV); suitable for standard limit orders.`;
 		if (liquidityTier === "ILLIQUID_CAUTION") {
-			executionAdvice = "High-impact counter: Use strict staggered limit orders; avoid market orders to prevent slippage.";
+			executionAdvice = `High-impact counter (~${impactBps} bps, ${advParticipationPct}% ADV): Use strict TWAP/staggered limit orders; avoid market orders.`;
 		}
 
 		return {
+			engine_version: POSITION_SIZING_ENGINE_VERSION,
+			calculation_timestamp: new Date().toISOString(),
 			symbol,
 			recommendedWeightPct,
 			riskBucket,
 			dailyAtrPercent: dailyAtrPct,
 			maxRiskExposurePct,
 			estimatedImpactCostBps: impactBps,
+			advParticipationPct,
+			fractionalKellyWeightPct,
 			liquidityTier,
 			executionAdvice,
 		};

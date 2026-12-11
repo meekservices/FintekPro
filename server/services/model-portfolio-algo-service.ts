@@ -37,6 +37,7 @@ import {
 import { randomBytes } from "crypto";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
 import { unifiedStockPriceService } from "./unified-stock-price-service";
+import { calculateIndianTransactionCost } from "../core/finance/indian-transaction-cost-engine";
 import { upstoxAdapter } from "./mpal/adapters/upstoxAdapter";
 import { calculateIntegerShareAllocation } from "./model-portfolio-share-sizing";
 import { resolveCanonicalPortfolio } from "../data/canonical-model-portfolios";
@@ -839,6 +840,12 @@ export class ModelPortfolioAlgoService {
         }
       }
 
+      const legCostBreakdown = calculateIndianTransactionCost({
+        segment: "EQUITY_CNC",
+        side: legAction === "BUY" ? "BUY" : "SELL",
+        notionalInr: executedAmount,
+      });
+
       // ── A. Record in model_portfolio_transactions ───────────────────────────
       let mptRow: any = null;
       const mptValues = {
@@ -877,6 +884,7 @@ export class ModelPortfolioAlgoService {
           computedLimitPrice: orderTypeChoice === "limit" ? computedLimitPrice : undefined,
           isPaperTrading,
           executionMode: algoConfig.executionMode ?? (isPaperTrading ? "PAPER_TRADING" : "UPSTOX_LIVE"),
+          indianTransactionCost: legCostBreakdown,
         },
         idempotencyKey,
         engineVersion: ALGO_ENGINE_VERSION,
@@ -1019,9 +1027,13 @@ export class ModelPortfolioAlgoService {
               quantity: units ? units.toFixed(4) : null,
               price: nav.toFixed(4),
               amount: executedAmount.toFixed(2),
-              charges: "0.00",
-              tax: "0.00",
-              netAmount: executedAmount.toFixed(2),
+              charges: legCostBreakdown.totalStatutoryChargesInr.toFixed(2),
+              tax: (legCostBreakdown.sttInr + legCostBreakdown.gstInr).toFixed(2),
+              netAmount: (
+                legAction === "BUY"
+                  ? executedAmount + legCostBreakdown.totalStatutoryChargesInr
+                  : Math.max(0, executedAmount - legCostBreakdown.totalStatutoryChargesInr)
+              ).toFixed(2),
               currency: "INR",
               externalTransactionId: transNum,
               dematAccountNumber: clientPan || null,
@@ -1059,17 +1071,21 @@ export class ModelPortfolioAlgoService {
       });
     }
 
-    // 7. Update Model Portfolio State
+    // 7. Update Model Portfolio State with actual post-fill residual drift (never blind 0 if legs failed/skipped)
     const todayDate = new Date().toISOString().slice(0, 10);
+    const successfulLegs = recordedTransactions.filter((tx: any) => tx.executionStatus !== "failed").length;
+    const totalPlannedLegs = Math.max(1, sequencedActions.length);
+    const fillRatio = Math.min(1, successfulLegs / totalPlannedLegs);
+    const residualDriftScore = Number((driftReport.driftScore * (1 - fillRatio)).toFixed(2));
     try {
       await db
         .update(modelPortfolios)
         .set({
           lastRebalanced: todayDate,
           lastAlgoRunAt: new Date(),
-          lastAlgoStatus: "EXECUTED",
-          driftScore: 0, // Reset drift after full rebalance
-          needsRebalance: false,
+          lastAlgoStatus: successfulLegs > 0 ? "EXECUTED" : "PARTIAL_OR_FAILED",
+          driftScore: residualDriftScore,
+          needsRebalance: residualDriftScore >= effectiveThreshold,
           pendingRebalancePlan: null,
           updatedAt: new Date(),
         })

@@ -1318,12 +1318,19 @@ export class DerivativeStrategy extends BaseStrategy {
 			let dteMs = new Date(targetExpiry).getTime() - Date.now();
 			let dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
+			// Evaluate Volatility Surface BEFORE strategy selection so RR25/BF25 & skew guide routing
+			const volSurface = surfaceQuotes.length > 0
+				? analyzeVolatilitySurface({ symbol: selectedSymbol, spotPrice, dte, quotes: surfaceQuotes })
+				: null;
+
 			// Evaluate macro event calendar & post-event IV-crush cooldown + Central Macro Context Bus
 			const cmcbSnap = centralMacroContextBus.getSynchronousSnapshot();
 			let macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
 
-			// Select strategy with DTE + IV + Macro Cooldown + OI Pinning guardrails
-			let strategy = selectStrategy(spotPrice, iv, recentCloses, context.recentIds, selectedSymbol, persona, {
+			// Select strategy with DTE + IV + Macro Cooldown + OI Pinning + Vol Surface skew guardrails
+			const effectiveIvForRouting =
+				volSurface?.atmIv && volSurface.atmIv > 0 ? volSurface.atmIv : iv;
+			let strategy = selectStrategy(spotPrice, effectiveIvForRouting, recentCloses, context.recentIds, selectedSymbol, persona, {
 				dte,
 				hasCatalystBeforeExpiry: macroContext.hasCatalystBeforeExpiry,
 				inPostEventCooldown: macroContext.inPostEventCooldown,
@@ -1558,9 +1565,6 @@ export class DerivativeStrategy extends BaseStrategy {
 			const combinedStopLossPct = +(Math.abs(stoplossPrice - entryPrice) / Math.max(entryPrice, 1) * 100).toFixed(1);
 			const advisoryDisclaimer =
 				"Decision-support signal only (FASP-AI). Derivatives trading carries substantial risk of capital loss and rapid time-decay near expiry; confirm suitability with your risk profile or SEBI-registered advisor.";
-			const volSurface = surfaceQuotes.length > 0
-				? analyzeVolatilitySurface({ symbol: selectedSymbol, spotPrice, dte, quotes: surfaceQuotes })
-				: null;
 
 			const highIvBenchmark = isIndexSymbol ? 22 : 32;
 			const lowIvBenchmark = isIndexSymbol ? 14 : 20;
@@ -1780,8 +1784,9 @@ export class DerivativeStrategy extends BaseStrategy {
 			let tradingVolume = 0;
 			let bidPrice = 0;
 			let askPrice = 0;
+			let legIv = iv;
 
-			// 1. Try resolving real market quote from options chain
+			// 1. Try resolving real market quote & strike-specific IV from options chain
 			if (chain?.options) {
 				const list = Array.isArray(chain.options)
 					? chain.options.filter((o: any) => (o.optionType || o.type) === tmpl.type)
@@ -1789,13 +1794,24 @@ export class DerivativeStrategy extends BaseStrategy {
 				const match = list?.find((o: any) => o.strikePrice === strikePrice);
 				if (match) {
 					if (match.lastPrice > 0) premium = match.lastPrice;
+					if (typeof match.impliedVolatility === "number" && match.impliedVolatility > 1 && match.impliedVolatility < 250) {
+						legIv = match.impliedVolatility;
+					}
 					openInterest = match.openInterest || 0;
 					tradingVolume = match.totalTradedVolume || match.volume || 0;
 					bidPrice = match.bidPrice || match.bid || 0;
 					askPrice = match.askPrice || match.ask || 0;
 
-					// A leg is confirmed tradeable if listed on exchange with real price and open interest or trading volume
-					if (premium > 0 && (openInterest > 0 || tradingVolume > 0 || (bidPrice > 0 && askPrice > 0))) {
+					// Enforce per-leg bid-ask spread cap when two-sided exchange quotes exist
+					const midQuote = bidPrice > 0 && askPrice > 0 ? (bidPrice + askPrice) / 2 : 0;
+					const spreadPct = midQuote > 0 ? ((askPrice - bidPrice) / midQuote) * 100 : 0;
+					const maxAllowedSpreadPct = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(symbol.toUpperCase())
+						? 4.0
+						: 6.0;
+					const spreadAcceptable = midQuote === 0 || spreadPct <= maxAllowedSpreadPct;
+
+					// A leg is confirmed tradeable if listed on exchange with real price, liquidity, and acceptable spread
+					if (premium > 0 && spreadAcceptable && (openInterest > 0 || tradingVolume > 0 || (bidPrice > 0 && askPrice > 0))) {
 						isLegTradeable = true;
 					}
 				}
@@ -1805,25 +1821,25 @@ export class DerivativeStrategy extends BaseStrategy {
 				untradeableCount++;
 			}
 
-			// 2. Fallback to Black-Scholes theoretical price only if real premium not available
+			// 2. Fallback to Black-Scholes theoretical price using strike-specific IV
 			if (premium <= 0) {
 				premium = calculateBlackScholesPrice(
 					spotPrice,
 					strikePrice,
 					dte,
-					iv / 100,
+					legIv / 100,
 					tmpl.type === "CE" ? "call" : "put",
 				);
 			}
 
 			premium = alignToTick(premium);
 
-			// Greeks for leg
+			// Greeks for leg using strike-specific IV
 			const g = derivativesService.calculateGreeks(
 				spotPrice,
 				strikePrice,
 				dte,
-				iv / 100,
+				legIv / 100,
 				getLiveIndia10YGSecYieldSync(),
 				tmpl.type === "CE" ? "call" : "put",
 			);

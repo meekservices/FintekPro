@@ -1236,26 +1236,37 @@ export class PickOfTheDayService {
 			}
 		}
 
-		// ── Tier-0 Upgrade: Cross-Asset Covariance & Portfolio Risk Decomposition ──
+		// ── Tier-0 Upgrade: Empirical EWMA Cross-Asset Covariance & Pre-Publish Risk Gate ──
 		// Computed BEFORE persisting so each pick is saved ONCE (instead of 3× DB writes).
 		if (generated.length > 1) {
 			try {
 				const { crossAssetCovarianceEngine } = await import("./picks/cross-asset-covariance-engine");
-				const covarianceReport = crossAssetCovarianceEngine.analyzeBasket(generated);
+				const covarianceReport = await crossAssetCovarianceEngine.analyzeBasketWithEmpiricalData(generated);
 				logger.info(
-					`📊 [PickOfTheDay] Tier-0 Basket Covariance Analysis complete: DR=${covarianceReport.diversificationRatio}x (${covarianceReport.diversificationTier}), 1-Day 95% VaR=${covarianceReport.parametricVaR95_1DayPct}%, CVaR=${covarianceReport.conditionalVaR95_1DayPct}%`,
+					`📊 [PickOfTheDay] Institutional Basket Covariance (${covarianceReport.covarianceMethod}): DR=${covarianceReport.diversificationRatio}x (${covarianceReport.diversificationTier}), CF-VaR95=${covarianceReport.cornishFisherVaR95_1DayPct}%, ES95=${covarianceReport.historicalES95_1DayPct}%, Gate=${covarianceReport.riskGate.passed ? "PASS" : "BREACH"}`,
 				);
+				if (!covarianceReport.riskGate.passed) {
+					logger.warn(
+						`⚠️ [PickOfTheDay] Pre-publish basket risk gate breaches detected: ${covarianceReport.riskGate.breaches.join(" | ")}`,
+						{ event: "POTD_BASKET_RISK_GATE_WARNING", breaches: covarianceReport.riskGate.breaches },
+					);
+				}
 				const contribByName = new Map(
 					covarianceReport.assetContributions.map((c) => [c.instrumentName, c]),
 				);
 				for (const pick of generated) {
 					if (pick.keyMetrics && typeof pick.keyMetrics === "object") {
 						(pick.keyMetrics as any).covarianceRisk = {
+							covarianceMethod: covarianceReport.covarianceMethod,
 							diversificationRatio: covarianceReport.diversificationRatio,
 							diversificationTier: covarianceReport.diversificationTier,
 							portfolioAnnualVolatilityPct: covarianceReport.portfolioAnnualVolatilityPct,
 							parametricVaR95_1DayPct: covarianceReport.parametricVaR95_1DayPct,
+							cornishFisherVaR95_1DayPct: covarianceReport.cornishFisherVaR95_1DayPct,
 							conditionalVaR95_1DayPct: covarianceReport.conditionalVaR95_1DayPct,
+							historicalES95_1DayPct: covarianceReport.historicalES95_1DayPct,
+							riskGate: covarianceReport.riskGate,
+							stressScenarios: covarianceReport.stressScenarios,
 							assetRiskContribution: contribByName.get(pick.instrumentName),
 						};
 					}
