@@ -1250,6 +1250,16 @@ export class PickOfTheDayService {
 						`⚠️ [PickOfTheDay] Pre-publish basket risk gate breaches detected: ${covarianceReport.riskGate.breaches.join(" | ")}`,
 						{ event: "POTD_BASKET_RISK_GATE_WARNING", breaches: covarianceReport.riskGate.breaches },
 					);
+					import("./workspace-institutional-bridge")
+						.then(({ workspaceInstitutionalBridge }) =>
+							workspaceInstitutionalBridge.notifyBasketRiskGateBreach({
+								breaches: covarianceReport.riskGate.breaches,
+								cornishFisherVaR95Pct: covarianceReport.cornishFisherVaR95_1DayPct,
+								diversificationRatio: covarianceReport.diversificationRatio,
+								pickCount: generated.length,
+							}),
+						)
+						.catch(() => {});
 				}
 				const contribByName = new Map(
 					covarianceReport.assetContributions.map((c) => [c.instrumentName, c]),
@@ -1280,6 +1290,27 @@ export class PickOfTheDayService {
 		await runWithConcurrency(generated, 4, async (pick) => {
 			await this.savePick(pick);
 		});
+
+		// Non-blocking SEBI 5-year immutable publication snapshot archive to Google Workspace Drive Vault
+		if (generated.length > 0) {
+			import("./workspace-institutional-bridge")
+				.then(({ workspaceInstitutionalBridge }) =>
+					workspaceInstitutionalBridge.archivePotdPublicationSnapshot({
+						recoDate: today,
+						picks: generated.map((p) => ({
+							category: p.category,
+							symbol: p.symbol ?? null,
+							instrumentName: p.instrumentName,
+							recoPrice: p.recoPrice,
+							targetPrice: p.targetPrice,
+							stoplossPrice: p.stoplossPrice,
+							confidenceScore: p.confidenceScore,
+						})),
+						covarianceSummary: (generated[0]?.keyMetrics as any)?.covarianceRisk ?? null,
+					}),
+				)
+				.catch(() => {});
+		}
 
 		// Fire FASP-AI v2.0 immutable advisory audit logs asynchronously
 		for (const item of pendingGovernanceAuditLogs) {

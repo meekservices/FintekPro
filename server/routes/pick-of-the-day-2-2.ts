@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { pickOfTheDayService } from "../services/pick-of-the-day-service";
 import { pickOperationsService } from "../services/picks/pick-operations-service";
-import nodemailer from "nodemailer";
+import { emailService } from "../email-service";
 import { z } from "zod";
 import { requireAuth, requireAdmin } from "../middleware/roleMiddleware";
 import { REGULATORY_DISCLAIMER } from "./pick-of-the-day-utils";
@@ -261,21 +261,6 @@ function generateShareMessage(
 	return message;
 }
 
-let _sharedMailTransporter: nodemailer.Transporter | null = null;
-function getSharedMailTransporter(): nodemailer.Transporter {
-	if (!_sharedMailTransporter) {
-		_sharedMailTransporter = nodemailer.createTransport({
-			service: "gmail",
-			pool: true,
-			auth: {
-				user: process.env.EMAIL_USER || process.env.GMAIL_USER,
-				pass: process.env.EMAIL_PASS || process.env.GMAIL_PASS,
-			},
-		});
-	}
-	return _sharedMailTransporter;
-}
-
 function escapeHtml(text: string): string {
 	return text
 		.replace(/&/g, "&amp;")
@@ -290,9 +275,8 @@ async function sendEmailShare(
 	pick: any,
 	message: string,
 ): Promise<void> {
-	const transporter = getSharedMailTransporter();
-	await transporter.sendMail({
-		from: process.env.EMAIL_USER || process.env.GMAIL_USER,
+	// Routes via EmailService: Google Workspace Gmail API (DWD) primary, SMTP fallback
+	await emailService.sendEmail({
 		to: recipientEmail,
 		subject: `Investment Recommendation: ${pick.instrumentName}`,
 		text: message,

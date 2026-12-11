@@ -437,6 +437,15 @@ export class UnifiedInstrumentConsensusService {
 					createdAt: new Date(),
 				});
 				logger.warn(`[UICS] 🛡️ Adverse Signal Quarantine ENTERED for ${symUpper}: ${quarantineReason}`);
+				import("./workspace-institutional-bridge")
+					.then(({ workspaceInstitutionalBridge }) =>
+						workspaceInstitutionalBridge.notifyUicsEvent({
+							symbol: symUpper,
+							event: "QUARANTINE_ENTERED",
+							reason: quarantineReason || "Adverse consensus signal",
+						}),
+					)
+					.catch(() => {});
 			} else if (!isQuarantined && wasQuarantined) {
 				await db.insert(instrumentQuarantineLogs).values({
 					symbol: symUpper,
@@ -531,6 +540,16 @@ export class UnifiedInstrumentConsensusService {
 
 			this.cache.delete(symUpper);
 			logger.info(`[UICS] ✍️ Manual Override APPLIED for ${symUpper} by user ${params.userId} (${hours}h cap): ${params.reason}`);
+			import("./workspace-institutional-bridge")
+				.then(({ workspaceInstitutionalBridge }) =>
+					workspaceInstitutionalBridge.notifyUicsEvent({
+						symbol: symUpper,
+						event: "OVERRIDE_APPLIED",
+						reason: `${params.reason.trim()} (${hours}h cap)`,
+						actorId: params.userId,
+					}),
+				)
+				.catch(() => {});
 			return true;
 		} catch (err: unknown) {
 			logger.error("[UICS] Failed to apply manual override:", {

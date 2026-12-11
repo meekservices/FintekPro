@@ -38,6 +38,7 @@ import { randomBytes } from "crypto";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
 import { unifiedStockPriceService } from "./unified-stock-price-service";
 import { calculateIndianTransactionCost } from "../core/finance/indian-transaction-cost-engine";
+import { workspaceInstitutionalBridge } from "./workspace-institutional-bridge";
 import { upstoxAdapter } from "./mpal/adapters/upstoxAdapter";
 import { calculateIntegerShareAllocation } from "./model-portfolio-share-sizing";
 import { resolveCanonicalPortfolio } from "../data/canonical-model-portfolios";
@@ -835,6 +836,12 @@ export class ModelPortfolioAlgoService {
             error: brokerErr.message,
             portfolioId,
             symbol: holdingSymbol,
+          });
+          void workspaceInstitutionalBridge.notifyAlgoRmsOrDispatchEvent({
+            portfolioId,
+            eventType: "BROKER_DISPATCH_FAILED",
+            symbol: holdingSymbol,
+            message: `Upstox dispatch failed: ${brokerErr.message}`,
           });
           executionStatus = "failed";
         }

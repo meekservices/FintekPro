@@ -2080,6 +2080,16 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 			);
 		});
 
+		// Start Google Workspace Automated Sync Scheduler (Compliance Calendar + Gmail Watch Renewal)
+		import("../services/workspace-sync-scheduler")
+			.then(({ startWorkspaceSyncScheduler }) => startWorkspaceSyncScheduler())
+			.catch((wsErr: unknown) => {
+				console.warn(
+					"[Schedulers] Google Workspace sync scheduler warning (non-fatal):",
+					wsErr instanceof Error ? wsErr.message : String(wsErr),
+				);
+			});
+
 		console.log(
 			"✅ [Schedulers] All background services initialized. Portal is self-operating.",
 		);

@@ -16,6 +16,7 @@ import { logger } from "../logger";
 import { FinancialMath } from "../core/finance/math-engine";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
+import { workspaceInstitutionalBridge } from "./workspace-institutional-bridge";
 
 export const SENTINEL_ENGINE_VERSION = "picks-sentinel-v3.2-institutional";
 
@@ -473,6 +474,13 @@ export class PicksDataQualitySentinel {
             }
 
             autoHealedCount++;
+            void workspaceInstitutionalBridge.notifySentinelQuarantine({
+              pickId: Number(pick.id),
+              symbol: sym || name,
+              category: cat,
+              violationType: "COMMODITY_PRICE_OUTLIER",
+              reason,
+            });
             violations.push({
               pickId: pick.id,
               category: cat,
@@ -522,6 +530,13 @@ export class PicksDataQualitySentinel {
           }
 
           autoHealedCount++;
+          void workspaceInstitutionalBridge.notifySentinelQuarantine({
+            pickId: Number(pick.id),
+            symbol: sym || name,
+            category: cat,
+            violationType: "INVERTED_BOUNDARY_INVARIANT",
+            reason,
+          });
           violations.push({
             pickId: pick.id,
             category: cat,
