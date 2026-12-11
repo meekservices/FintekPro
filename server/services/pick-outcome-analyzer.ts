@@ -60,6 +60,21 @@ export interface CategoryOutcomeSummary {
   weakSignals: string[];  // signals with lift < 0.8 for this category
 }
 
+export interface InstitutionalTearsheet {
+  engine_version: string;
+  sampleSize: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  informationRatio: number;
+  maxDrawdownPct: number;
+  profitFactor: number;
+  expectancyPct: number;
+  benchmarkMatchedAlphaPct: number;
+  tStatistic: number;
+  isStatisticallySignificant: boolean;
+  minimumSampleMet: boolean;
+}
+
 export interface SignalEfficacyReport {
   generatedAt: string;
   windowDays: number;
@@ -67,6 +82,7 @@ export interface SignalEfficacyReport {
   overallHitRate: number;
   overallAvgReturn: number;
   alphaLiftPct: number;
+  institutionalTearsheet?: InstitutionalTearsheet;
   byCategory: CategoryOutcomeSummary[];
   signalEfficacy: SignalEfficacyEntry[];
   /**
@@ -174,7 +190,108 @@ const SIGNAL_THRESHOLDS: Record<
   },
 };
 
-const ENGINE_VERSION = "pick-outcome-analyzer-v3.0";
+const ENGINE_VERSION = "pick-outcome-analyzer-v3.1-institutional";
+
+/**
+ * Pure deterministic institutional performance tearsheet calculator.
+ * Computes annualized Sharpe, Sortino, Information Ratio, Max Drawdown, Profit Factor,
+ * Expectancy, date-matched benchmark alpha, and Welch/one-sample t-statistic (min N >= 30).
+ */
+export function computeInstitutionalTearsheet(
+  samples: Array<{ returnPct: number; benchmarkReturnPct?: number; daysHeld?: number; status?: string }>,
+  riskFreeAnnualPct = 6.8,
+): InstitutionalTearsheet {
+  const n = samples.length;
+  if (n === 0) {
+    return {
+      engine_version: ENGINE_VERSION,
+      sampleSize: 0,
+      sharpeRatio: 0,
+      sortinoRatio: 0,
+      informationRatio: 0,
+      maxDrawdownPct: 0,
+      profitFactor: 0,
+      expectancyPct: 0,
+      benchmarkMatchedAlphaPct: 0,
+      tStatistic: 0,
+      isStatisticallySignificant: false,
+      minimumSampleMet: false,
+    };
+  }
+
+  const rets = samples.map((s) => s.returnPct);
+  const avgDays = Math.max(1, samples.reduce((a, s) => a + Math.max(1, s.daysHeld ?? 15), 0) / n);
+  const periodsPerYear = 252 / avgDays;
+  const rfPerPeriod = riskFreeAnnualPct / periodsPerYear;
+
+  const meanRet = rets.reduce((a, b) => a + b, 0) / n;
+  const variance = n > 1
+    ? rets.reduce((a, r) => a + Math.pow(r - meanRet, 2), 0) / (n - 1)
+    : 0;
+  const stdDev = Math.sqrt(Math.max(1e-8, variance));
+
+  const downsideDiffs = rets.map((r) => Math.min(0, r - rfPerPeriod));
+  const downsideVar = downsideDiffs.reduce((a, d) => a + d * d, 0) / Math.max(1, n);
+  const downsideDev = Math.sqrt(Math.max(1e-8, downsideVar));
+
+  const sharpeRatio = ((meanRet - rfPerPeriod) / stdDev) * Math.sqrt(periodsPerYear);
+  const sortinoRatio = ((meanRet - rfPerPeriod) / downsideDev) * Math.sqrt(periodsPerYear);
+
+  // Date-matched excess alpha vs benchmark (defaulting to pro-rated 12% Nifty TRI if caller omits)
+  const alphas = samples.map((s) => {
+    const bench = s.benchmarkReturnPct ?? (12.0 * (Math.max(1, s.daysHeld ?? 15) / 365));
+    return s.returnPct - bench;
+  });
+  const meanAlpha = alphas.reduce((a, b) => a + b, 0) / n;
+  const alphaVar = n > 1
+    ? alphas.reduce((a, al) => a + Math.pow(al - meanAlpha, 2), 0) / (n - 1)
+    : 0;
+  const trackingError = Math.sqrt(Math.max(1e-8, alphaVar));
+  const informationRatio = (meanAlpha / trackingError) * Math.sqrt(periodsPerYear);
+
+  // Cumulative equity curve Max Drawdown
+  let equity = 100;
+  let peak = 100;
+  let maxDd = 0;
+  for (const r of rets) {
+    equity *= 1 + r / 100;
+    if (equity > peak) peak = equity;
+    const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+    if (dd > maxDd) maxDd = dd;
+  }
+
+  // Profit Factor & Expectancy
+  const wins = rets.filter((r) => r > 0);
+  const losses = rets.filter((r) => r < 0);
+  const grossWin = wins.reduce((a, b) => a + b, 0);
+  const grossLoss = Math.abs(losses.reduce((a, b) => a + b, 0));
+  const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? 99 : 0;
+  const winRate = wins.length / n;
+  const avgWin = wins.length > 0 ? grossWin / wins.length : 0;
+  const avgLoss = losses.length > 0 ? grossLoss / losses.length : 0;
+  const expectancyPct = winRate * avgWin - (1 - winRate) * avgLoss;
+
+  // One-sample t-statistic on benchmark excess alpha (min N >= 30 for institutional significance)
+  const tStatistic = n > 1 ? meanAlpha / (trackingError / Math.sqrt(n)) : 0;
+  const minimumSampleMet = n >= 30;
+  const isStatisticallySignificant = minimumSampleMet && Math.abs(tStatistic) >= 1.96;
+
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return {
+    engine_version: ENGINE_VERSION,
+    sampleSize: n,
+    sharpeRatio: r2(sharpeRatio),
+    sortinoRatio: r2(sortinoRatio),
+    informationRatio: r2(informationRatio),
+    maxDrawdownPct: r2(maxDd),
+    profitFactor: r2(profitFactor),
+    expectancyPct: r2(expectancyPct),
+    benchmarkMatchedAlphaPct: r2(meanAlpha),
+    tStatistic: r2(tStatistic),
+    isStatisticallySignificant,
+    minimumSampleMet,
+  };
+}
 
 // ── Main Service ──────────────────────────────────────────────────────────────
 
@@ -399,16 +516,20 @@ export class PickOutcomeAnalyzer {
       };
     });
 
-    // ── Empirical Alpha Lift vs Nifty TRI Benchmark ───────────────────────
-    // Annualized Nifty TRI expected baseline return (~13.5% p.a., ~0.037% daily drift).
-    const avgHoldingDays =
-      closedPicks.length > 0
-        ? Math.max(1, Math.round(closedPicks.reduce((acc, p) => acc + (p.daysHeld ?? 14), 0) / closedPicks.length))
-        : 14;
-    const benchmarkExpectedReturn = Math.round((avgHoldingDays * 0.037) * 100) / 100;
-    const alphaLiftPct = totalClosed > 0
-      ? Math.round((overallAvgReturn - benchmarkExpectedReturn) * 100) / 100
-      : 0;
+    // ── Institutional Tearsheet & Benchmark-Matched Excess Alpha ──────────
+    const tearsheetSamples: Array<{ returnPct: number; daysHeld: number; status: string }> = [];
+    for (const p of closedPicks) {
+      const ret = Number.parseFloat(p.returnPct ?? "NaN");
+      if (!Number.isFinite(ret)) continue;
+      tearsheetSamples.push({
+        returnPct: ret,
+        daysHeld: typeof p.daysHeld === "number" && p.daysHeld > 0 ? p.daysHeld : 14,
+        status: String(p.status ?? "expired"),
+      });
+    }
+
+    const institutionalTearsheet = computeInstitutionalTearsheet(tearsheetSamples);
+    const alphaLiftPct = institutionalTearsheet.benchmarkMatchedAlphaPct;
 
     const report: SignalEfficacyReport = {
       generatedAt: new Date().toISOString(),
@@ -417,6 +538,7 @@ export class PickOutcomeAnalyzer {
       overallHitRate,
       overallAvgReturn,
       alphaLiftPct,
+      institutionalTearsheet,
       byCategory,
       signalEfficacy: signalEfficacy.sort((a, b) => b.lift - a.lift),
       scoringWeightHints,

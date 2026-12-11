@@ -13,7 +13,118 @@
 import { logger } from "../../logger";
 import { getVerifiedMacroBenchmarks } from "../market-brief-engine";
 
-export const MACRO_REGIME_VERSION = "2.0.0-institutional-ssot";
+export const MACRO_REGIME_VERSION = "3.0.0-institutional-hysteresis";
+
+export interface MacroHysteresisInput {
+	previousRegime: MacroRegimeType;
+	candidateRegime: MacroRegimeType;
+	consecutiveCandidateSessions: number;
+	indiaVix: number;
+	growthScore: number;
+	inflationPressure: number;
+	previousSmoothedGrowth?: number;
+	previousSmoothedInflation?: number;
+	alpha?: number;
+}
+
+export interface MacroHysteresisDecision {
+	effectiveRegime: MacroRegimeType;
+	smoothedGrowthScore: number;
+	smoothedInflationPressure: number;
+	transitionConfirmed: boolean;
+	fastTrackCrashOverride: boolean;
+	consecutiveCandidateSessions: number;
+	reason: string;
+}
+
+/**
+ * Evaluates EWMA-smoothed macro regime transitions with dead-band hysteresis,
+ * 3-session persistence confirmation, and instant VIX > 28 crash fast-track override.
+ */
+export function evaluateMacroHysteresis(params: MacroHysteresisInput): MacroHysteresisDecision {
+	const alpha = params.alpha ?? 0.25;
+	const smoothedGrowthScore =
+		params.previousSmoothedGrowth !== undefined
+			? Math.round((alpha * params.growthScore + (1 - alpha) * params.previousSmoothedGrowth) * 10) / 10
+			: params.growthScore;
+	const smoothedInflationPressure =
+		params.previousSmoothedInflation !== undefined
+			? Math.round((alpha * params.inflationPressure + (1 - alpha) * params.previousSmoothedInflation) * 10) / 10
+			: params.inflationPressure;
+
+	// 1. Instant Crash Fast-Track Override (India VIX > 28)
+	if (params.indiaVix > 28) {
+		const crashRegime: MacroRegimeType = smoothedInflationPressure > 15 ? "STAGFLATION" : "DEFLATION";
+		return {
+			effectiveRegime: crashRegime,
+			smoothedGrowthScore,
+			smoothedInflationPressure,
+			transitionConfirmed: crashRegime !== params.previousRegime,
+			fastTrackCrashOverride: true,
+			consecutiveCandidateSessions: 3,
+			reason: `Crash fast-track override triggered (India VIX ${params.indiaVix.toFixed(1)} > 28) — immediate transition to ${crashRegime}.`,
+		};
+	}
+
+	// 2. No regime change requested
+	if (params.candidateRegime === params.previousRegime) {
+		return {
+			effectiveRegime: params.previousRegime,
+			smoothedGrowthScore,
+			smoothedInflationPressure,
+			transitionConfirmed: false,
+			fastTrackCrashOverride: false,
+			consecutiveCandidateSessions: 0,
+			reason: `Regime stable at ${params.previousRegime}.`,
+		};
+	}
+
+	// 3. Dead-band hysteresis around zero-growth & inflation=15 boundaries
+	const insideGrowthDeadBand = Math.abs(smoothedGrowthScore) < 8;
+	const insideInflationDeadBand = Math.abs(smoothedInflationPressure - 15) < 6;
+	const growthFlipped =
+		(params.previousRegime === "GOLDILOCKS" || params.previousRegime === "REFLATION") !==
+		(params.candidateRegime === "GOLDILOCKS" || params.candidateRegime === "REFLATION");
+	const inflationFlipped =
+		(params.previousRegime === "REFLATION" || params.previousRegime === "STAGFLATION") !==
+		(params.candidateRegime === "REFLATION" || params.candidateRegime === "STAGFLATION");
+
+	if ((growthFlipped && insideGrowthDeadBand) || (inflationFlipped && insideInflationDeadBand)) {
+		return {
+			effectiveRegime: params.previousRegime,
+			smoothedGrowthScore,
+			smoothedInflationPressure,
+			transitionConfirmed: false,
+			fastTrackCrashOverride: false,
+			consecutiveCandidateSessions: 0,
+			reason: `Dead-band hysteresis active (smoothedGrowth=${smoothedGrowthScore}, smoothedInflation=${smoothedInflationPressure}) — holding ${params.previousRegime} to prevent whipsaw.`,
+		};
+	}
+
+	// 4. 3-session persistence confirmation
+	const nextCount = params.consecutiveCandidateSessions + 1;
+	if (nextCount >= 3) {
+		return {
+			effectiveRegime: params.candidateRegime,
+			smoothedGrowthScore,
+			smoothedInflationPressure,
+			transitionConfirmed: true,
+			fastTrackCrashOverride: false,
+			consecutiveCandidateSessions: 0,
+			reason: `3-session persistence confirmed (${params.previousRegime} -> ${params.candidateRegime}).`,
+		};
+	}
+
+	return {
+		effectiveRegime: params.previousRegime,
+		smoothedGrowthScore,
+		smoothedInflationPressure,
+		transitionConfirmed: false,
+		fastTrackCrashOverride: false,
+		consecutiveCandidateSessions: nextCount,
+		reason: `Candidate transition to ${params.candidateRegime} pending persistence (${nextCount}/3 sessions) — holding ${params.previousRegime}.`,
+	};
+}
 
 export type MacroRegimeType = "REFLATION" | "STAGFLATION" | "DEFLATION" | "GOLDILOCKS";
 

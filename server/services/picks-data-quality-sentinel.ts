@@ -17,7 +17,105 @@ import { FinancialMath } from "../core/finance/math-engine";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 
-export const SENTINEL_ENGINE_VERSION = "picks-sentinel-v3.0-executive";
+export const SENTINEL_ENGINE_VERSION = "picks-sentinel-v3.2-institutional";
+
+/**
+ * Median Absolute Deviation (MAD) modified z-score price outlier detector.
+ * Flags values with |M_i| = |0.6745 * (x - median) / MAD| > zThreshold.
+ */
+export function detectMadPriceOutlier(
+  price: number,
+  referencePrices: number[],
+  zThreshold = 3.5,
+): { isOutlier: boolean; modifiedZScore: number; median: number; mad: number } {
+  const valid = referencePrices.filter((p) => Number.isFinite(p) && p > 0).sort((a, b) => a - b);
+  if (valid.length < 3 || !Number.isFinite(price) || price <= 0) {
+    return { isOutlier: false, modifiedZScore: 0, median: price, mad: 0 };
+  }
+  const mid = Math.floor(valid.length / 2);
+  const median = valid.length % 2 === 0 ? (valid[mid - 1] + valid[mid]) / 2 : valid[mid];
+  const absDevs = valid.map((v) => Math.abs(v - median)).sort((a, b) => a - b);
+  const mad = absDevs.length % 2 === 0 ? (absDevs[mid - 1] + absDevs[mid]) / 2 : absDevs[mid];
+  const safeMad = mad > 0 ? mad : median * 0.01;
+  const modifiedZScore = Math.round(((0.6745 * Math.abs(price - median)) / safeMad) * 100) / 100;
+  return {
+    isOutlier: modifiedZScore > zThreshold,
+    modifiedZScore,
+    median: Math.round(median * 100) / 100,
+    mad: Math.round(mad * 100) / 100,
+  };
+}
+
+/**
+ * Quote-freshness SLA validator: <= 15 minutes during live market hours, <= 36 hours EOD.
+ */
+export function checkQuoteFreshnessSla(
+  quoteTimestampIso: string,
+  isMarketHours: boolean,
+  nowMs = Date.now(),
+): { fresh: boolean; ageMinutes: number; maxAllowedMinutes: number } {
+  const quoteMs = new Date(quoteTimestampIso).getTime();
+  const maxAllowedMinutes = isMarketHours ? 15 : 36 * 60;
+  if (!Number.isFinite(quoteMs)) {
+    return { fresh: false, ageMinutes: Number.POSITIVE_INFINITY, maxAllowedMinutes };
+  }
+  const ageMinutes = Math.max(0, Math.round(((nowMs - quoteMs) / 60_000) * 10) / 10);
+  return {
+    fresh: ageMinutes <= maxAllowedMinutes,
+    ageMinutes,
+    maxAllowedMinutes,
+  };
+}
+
+/**
+ * Detects unadjusted corporate-action stock splits or bonus issues (1:2, 1:5, 1:10)
+ * so Sentinel quarantines/adjusts instead of triggering a false stoploss_hit.
+ */
+export function detectUnadjustedSplitShock(
+  recoPrice: number,
+  livePrice: number,
+): { suspectedSplit: boolean; impliedRatio: number | null; reason?: string } {
+  if (!Number.isFinite(recoPrice) || !Number.isFinite(livePrice) || recoPrice <= 0 || livePrice <= 0) {
+    return { suspectedSplit: false, impliedRatio: null };
+  }
+  const ratio = recoPrice / livePrice;
+  const commonRatios = [2, 3, 4, 5, 10];
+  for (const r of commonRatios) {
+    if (Math.abs(ratio - r) / r <= 0.04) {
+      return {
+        suspectedSplit: true,
+        impliedRatio: r,
+        reason: `Price ratio ${ratio.toFixed(2)}x matches unadjusted 1:${r} corporate split/bonus — suspend stoploss_hit until adjusted.`,
+      };
+    }
+  }
+  return { suspectedSplit: false, impliedRatio: null };
+}
+
+/**
+ * NSE/BSE Exchange Surveillance Gate: vetoes ASM Stage II+, GSM Stage I+,
+ * and securities trading within 0.5% of exchange circuit price bands.
+ */
+export function evaluateExchangeSurveillanceGate(params: {
+  asmStage?: number | null;
+  gsmStage?: number | null;
+  pctFromCircuitBand?: number | null;
+}): { passed: boolean; vetoReasons: string[] } {
+  const vetoReasons: string[] = [];
+  if (typeof params.asmStage === "number" && params.asmStage >= 2) {
+    vetoReasons.push(`EXCHANGE_ASM_STAGE_${params.asmStage}_VETO`);
+  }
+  if (typeof params.gsmStage === "number" && params.gsmStage >= 1) {
+    vetoReasons.push(`EXCHANGE_GSM_STAGE_${params.gsmStage}_VETO`);
+  }
+  if (typeof params.pctFromCircuitBand === "number" && Number.isFinite(params.pctFromCircuitBand) && params.pctFromCircuitBand <= 0.5) {
+    vetoReasons.push("EXCHANGE_CIRCUIT_BAND_PROXIMITY_VETO");
+  }
+  return {
+    passed: vetoReasons.length === 0,
+    vetoReasons,
+  };
+}
 
 const NON_EQUITY_STOCK_SYMBOL_RE = /(INVIT|REIT|BEES|IETF|ETF|GOLDCASE|LIQUIDCASE|NIFTYCASE|-IV|-RR)$/i;
 const NON_EQUITY_STOCK_NAME_RE = /\b(INFRA\s+TRUST|INFRASTRUCTURE\s+TRUST|INVESTMENT\s+TRUST|INVIT|REIT|REAL\s+ESTATE\s+INVESTMENT|EXCHANGE\s+TRADED\s+FUND|ETF)\b/i;

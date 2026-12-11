@@ -1556,9 +1556,10 @@ export class PickOfTheDayService {
 			);
 
 			// Hoist dynamic imports once outside the per-pick worker loop
-			const [{ evaluateExitStrategy }, { alphaDecaySurveillanceEngine }] = await Promise.all([
+			const [{ evaluateExitStrategy }, { alphaDecaySurveillanceEngine }, { detectUnadjustedSplitShock }] = await Promise.all([
 				import("./picks/exit-strategy-engine"),
 				import("./picks/alpha-decay-surveillance-engine"),
+				import("./picks-data-quality-sentinel"),
 			]);
 
 			// Batch-fetch trailing 20 daily OHLCV bars from golden_prices for live equity/ETF/global picks
@@ -1717,6 +1718,18 @@ export class PickOfTheDayService {
 						} else {
 							hitTarget = (useIntradayExtremes && dayHigh != null && dayHigh >= targetPrice) || livePrice >= targetPrice;
 							hitStoploss = (useIntradayExtremes && dayLow != null && dayLow <= stoplossPrice) || livePrice <= stoplossPrice;
+
+							// Corporate-action split guard: suspend false stoploss_hit if drop matches unadjusted 1:2..1:10 split/bonus
+							if (hitStoploss && (category === "listed_stocks" || category === "etfs" || category === "global_stocks")) {
+								const splitCheck = detectUnadjustedSplitShock(recoPrice, livePrice);
+								if (splitCheck.suspectedSplit) {
+									logger.warn(
+										`[PickOfTheDay] Corporate-action split guard suspended stoploss_hit for ${pick.symbol || pick.instrumentName}: ${splitCheck.reason}`,
+										{ event: "POTD_SPLIT_GUARD_SUSPENDED_SL", symbol: pick.symbol, impliedRatio: splitCheck.impliedRatio },
+									);
+									hitStoploss = false;
+								}
+							}
 						}
 
 						if (hitStoploss && hitTarget) {
