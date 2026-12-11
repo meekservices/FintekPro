@@ -2,7 +2,7 @@
 -- Idempotent (IF NOT EXISTS). Safe for repeated execution via fintekpro-schema-repairs job.
 
 CREATE INDEX IF NOT EXISTS idx_sph_symbol_date_desc
-  ON screener_price_history (symbol, price_date DESC);
+  ON screener_price_history (symbol, date DESC);
 
 CREATE INDEX IF NOT EXISTS idx_gp_isin_date_updated_desc
   ON golden_prices (isin, price_date DESC, updated_at DESC);
