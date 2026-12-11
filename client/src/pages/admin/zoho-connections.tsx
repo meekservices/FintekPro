@@ -63,10 +63,12 @@ interface RateLimitsResponse {
 }
 
 const ZOHO_SERVICES = [
-	{ id: "CRM", name: "CRM", description: "Customer Relationship Management" },
-	{ id: "Books", name: "Books", description: "Accounting & Invoicing" },
-	{ id: "Desk", name: "Desk", description: "Customer Support Tickets" },
-	{ id: "WorkDrive", name: "WorkDrive", description: "Document Storage" },
+	{
+		id: "Books",
+		name: "Zoho Books (GST Accounting)",
+		description:
+			"GST Accounting & Invoicing (CRM, Mail, Meeting, Desk, Sign & Campaigns migrated to Google Workspace & Native FintekPro)",
+	},
 ];
 
 const DATA_CENTERS = [
@@ -81,8 +83,8 @@ export default function ZohoConnectionsPage() {
 	const { toast } = useToast();
 	const [isSetupOpen, setIsSetupOpen] = useState(false);
 	const [connectionName, setConnectionName] = useState("");
-	const [dataCenter, setDataCenter] = useState("com");
-	const [selectedServices, setSelectedServices] = useState<string[]>(["CRM"]);
+	const [dataCenter, setDataCenter] = useState("in");
+	const [selectedServices, setSelectedServices] = useState<string[]>(["Books"]);
 	const [isRefreshing, setIsRefreshing] = useState<string | null>(null);
 
 	const { data: connections, isLoading } = useQuery<ZohoConnection[]>({

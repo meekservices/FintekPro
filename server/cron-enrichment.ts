@@ -22,6 +22,7 @@ import { callPython } from "./clients/python-client";
 import { dataEnrichmentScheduler } from "./services/data-enrichment-scheduler";
 import { financialMetricsRefreshScheduler } from "./services/financial-metrics-refresh-scheduler";
 import { startZohoSyncScheduler } from "./zoho/sync-scheduler";
+import { startWorkspaceSyncScheduler } from "./services/workspace-sync-scheduler";
 import { initializeDataLakeCron } from "./cron/data-lake-cron";
 import { stockSyncScheduler } from "./services/stock-sync-scheduler";
 import {
@@ -141,9 +142,18 @@ export function initializeEnrichmentCrons(
 	delay += STAGGER;
 
 	staggeredStart(
-		"Zoho bidirectional sync",
+		"Zoho Books webhook sync",
 		() => {
 			startZohoSyncScheduler();
+		},
+		delay,
+	);
+	delay += STAGGER;
+
+	staggeredStart(
+		"Google Workspace sync (Compliance Calendar & Gmail Watch)",
+		() => {
+			startWorkspaceSyncScheduler();
 		},
 		delay,
 	);

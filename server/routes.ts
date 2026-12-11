@@ -176,6 +176,7 @@ import zohoHealthRouter from "./zoho/health-check";
 import { registerZohoBooksRoutes } from "./routes/zoho-books";
 import googleWorkspaceSsoRouter from "./routes/google-workspace-sso-routes";
 import googleWorkspaceRouter from "./routes/google-workspace-routes";
+import { requireCloudIap } from "./middleware/cloud-iap";
 import { webauthnRouter } from "./routes/webauthn-routes";
 import { registerClientPortalRoutes } from "./routes/client-portal-routes";
 import { registerAgentPortalEnhancementRoutes } from "./routes/agent-portal-routes";
@@ -635,7 +636,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/zoho", zohoHealthRouter);   // /api/zoho/health — connection health
 	registerZohoBooksRoutes(app);             // /api/admin/zoho-books/* — GST accounting & invoicing
 
-	// ── Google Workspace Platform (SSO, Gmail, Calendar/Meet, Drive, Chat) ───
+	// ── Google Workspace Platform (SSO, Gmail, Calendar/Meet, Drive, Chat, IAP) ─
+	app.use("/api/admin", requireCloudIap);
 	app.use("/api/auth/google-workspace", googleWorkspaceSsoRouter);
 	app.use("/api/google-workspace", googleWorkspaceRouter);
 

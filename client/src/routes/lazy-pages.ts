@@ -221,6 +221,9 @@ export const ZohoLogsPage = lazyWithRetry(
 export const ZohoBooksPage = lazyWithRetry(
 	() => import("@/pages/admin/zoho-books"),
 );
+export const GoogleWorkspaceAdminPage = lazyWithRetry(
+	() => import("@/pages/admin/google-workspace"),
+);
 export const ZohoImportPage = lazyWithRetry(
 	() => import("@/pages/admin-zoho-import"),
 );

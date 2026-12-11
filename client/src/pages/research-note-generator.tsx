@@ -8,6 +8,7 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { WorkspaceDriveExportButton } from "@/components/workspace/WorkspaceDriveExportButton";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -3442,6 +3443,31 @@ export default function ResearchNoteGenerator() {
 										)}
 										Download .pptx
 									</Button>
+									<WorkspaceDriveExportButton
+										label="Open in Google Slides"
+										convertToNative="slide"
+										className="w-full"
+										getFile={async () => {
+											const isUnlisted = isUnlistedSelected || previewData?.isUnlisted;
+											const cin = cinToAnalyse || previewData?.cin;
+											const endpoint =
+												isUnlisted && cin
+													? "/api/research-note/generate/ppt-unlisted"
+													: "/api/research-note/generate/ppt";
+											const body =
+												isUnlisted && cin
+													? { cin }
+													: { symbol: symbolToAnalyse, cin, isUnlisted };
+											const res = (await apiRequest(endpoint, "POST", body)) as Response;
+											const blob = await res.blob();
+											return {
+												fileName: `${symbolToAnalyse || cin || "Research"}_Deck.pptx`,
+												blob,
+												sourceMimeType:
+													"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+											};
+										}}
+									/>
 								</div>
 								<div className="border rounded-lg p-4 space-y-3">
 									<div className="flex items-center gap-2">

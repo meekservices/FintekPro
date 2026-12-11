@@ -207,6 +207,21 @@ interface PostMeetingAI {
 	isComplianceSensitive: boolean;
 }
 
+/**
+ * Purpose: Extracts a Google Meet code (e.g. "abc-defg-hij") from a Google Meet URL.
+ * Inputs: joiningLink (optional string).
+ * Outputs: Meet code string or null.
+ */
+export function extractGoogleMeetCode(
+	joiningLink?: string | null,
+): string | null {
+	if (!joiningLink) return null;
+	const match = joiningLink.match(
+		/meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})/i,
+	);
+	return match ? match[1].toLowerCase() : null;
+}
+
 export async function generatePostMeetingSummary(
 	meetingActionId: string,
 	transcript: string,
@@ -226,6 +241,21 @@ export async function generatePostMeetingSummary(
 		.limit(1);
 	if (!meeting) throw new Error("Meeting action not found");
 
+	// Auto-fetch Google Meet transcript via Meet REST API v2 if transcript not supplied manually
+	let effectiveTranscript = (transcript || "").trim();
+	if (!effectiveTranscript && meeting.joiningLink) {
+		const meetCode = extractGoogleMeetCode(meeting.joiningLink);
+		if (meetCode) {
+			const fetched = await googleCalendarService.fetchMeetTranscript(
+				meetCode,
+				meeting.hostEmail || undefined,
+			);
+			if (fetched) {
+				effectiveTranscript = fetched;
+			}
+		}
+	}
+
 	const systemPrompt = `You are a professional meeting minutes AI for a SEBI-regulated Indian financial services firm.
 Summarise meetings accurately. Return valid JSON only. No markdown.`;
 
@@ -234,7 +264,7 @@ Attendees present: ${attendeeInfo.present?.map((a) => a.name).join(", ") || "Not
 Duration: ${attendeeInfo.actualDurationMin || meeting.durationMin} minutes
 
 Transcript:
-${transcript.substring(0, 3000)}
+${(effectiveTranscript || "Transcript unavailable; summarize based on meeting metadata and agenda.").substring(0, 3000)}
 
 Return:
 {

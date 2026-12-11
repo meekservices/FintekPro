@@ -28,6 +28,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { GoogleWorkspaceSsoButton } from "@/components/auth/GoogleWorkspaceSsoButton";
 import {
 	apiRequest,
 	queryClient,
@@ -1434,6 +1435,7 @@ export default function AuthPage() {
 											)}
 											Sign In
 										</Button>
+										<GoogleWorkspaceSsoButton returnTo="/agent" />
 									</form>
 								)}
 
@@ -2886,6 +2888,7 @@ export default function AuthPage() {
 													)}
 													Continue to OTP
 												</Button>
+												<GoogleWorkspaceSsoButton returnTo="/admin" />
 
 												{/* Forgot Password Link */}
 												<div className="text-center mt-2">

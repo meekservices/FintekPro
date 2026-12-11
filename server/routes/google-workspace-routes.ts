@@ -19,6 +19,12 @@ import { googleWorkspaceAuth } from "../services/google-workspace-auth";
 import { googleCalendarService } from "../services/google-calendar-service";
 import { googleChatService } from "../services/google-chat-service";
 import { googleWorkspaceDriveService } from "../services/google-workspace-drive-service";
+import { gmailWatchService } from "../services/gmail-watch-service";
+import { syncCurrentMonthComplianceDeadlines } from "../services/workspace-sync-scheduler";
+import { bigQueryConnectedSheetsService } from "../services/bigquery-connected-sheets-service";
+import { OAuth2Client } from "google-auth-library";
+
+const pubsubOidcClient = new OAuth2Client();
 
 const router = Router();
 
@@ -29,10 +35,193 @@ router.get("/health", requireAdmin, (_req: Request, res: Response) => {
 	const health = googleWorkspaceAuth.getHealthStatus();
 	res.json({
 		success: true,
-		data: health,
-		meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		data: {
+			...health,
+			gmailWatch: gmailWatchService.getStatus(),
+			cloudIapEnabled: process.env.GOOGLE_CLOUD_IAP_ENABLED === "true",
+		},
+		meta: { timestamp: new Date().toISOString(), version: "1.1" },
 	});
 });
+
+/**
+ * POST /api/google-workspace/gmail/watch
+ * Registers or renews the Gmail API Pub/Sub push watch subscription.
+ */
+router.post(
+	"/gmail/watch",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const mailboxEmail =
+				typeof req.body?.mailboxEmail === "string"
+					? req.body.mailboxEmail
+					: undefined;
+			const result = await gmailWatchService.registerWatch(mailboxEmail);
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "GMAIL_WATCH_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * POST /api/google-workspace/gmail/webhook
+ * Cloud Pub/Sub push endpoint for real-time Gmail triage (DRAFT-only).
+ */
+router.post("/gmail/webhook", async (req: Request, res: Response) => {
+	try {
+		// Verify Pub/Sub push authenticity via shared token or Google OIDC Bearer token
+		const expectedToken = process.env.GOOGLE_PUBSUB_VERIFICATION_TOKEN;
+		if (expectedToken && req.query.token !== expectedToken) {
+			return res.status(401).json({
+				success: false,
+				error: {
+					error_code: "PUBSUB_INVALID_TOKEN",
+					message: "Invalid Pub/Sub verification token",
+					retryable: false,
+				},
+			});
+		}
+
+		const authHeader = req.headers.authorization;
+		const expectedAudience = process.env.GOOGLE_PUBSUB_OIDC_AUDIENCE;
+		if (expectedAudience) {
+			if (!authHeader?.startsWith("Bearer ")) {
+				return res.status(401).json({
+					success: false,
+					error: {
+						error_code: "PUBSUB_MISSING_OIDC",
+						message: "Missing Pub/Sub OIDC Bearer token",
+						retryable: false,
+					},
+				});
+			}
+			const idToken = authHeader.slice("Bearer ".length).trim();
+			await pubsubOidcClient.verifyIdToken({
+				idToken,
+				audience: expectedAudience,
+			});
+		}
+
+		const payload = gmailWatchService.decodePubSubPushBody(req.body);
+		if (!payload) {
+			return res.status(400).json({
+				success: false,
+				error: {
+					error_code: "PUBSUB_INVALID_PAYLOAD",
+					message: "Malformed Gmail Pub/Sub push message",
+					retryable: false,
+				},
+			});
+		}
+
+		const result = await gmailWatchService.handlePushNotification(payload);
+		return res.status(200).json({
+			success: true,
+			data: result,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: unknown) {
+		const msg = err instanceof Error ? err.message : String(err);
+		console.error("[Gmail Pub/Sub Webhook] Processing error:", msg);
+		return res.status(500).json({
+			success: false,
+			error: {
+				error_code: "GMAIL_WEBHOOK_ERROR",
+				message: msg,
+				retryable: true,
+			},
+		});
+	}
+});
+
+/**
+ * POST /api/google-workspace/compliance-calendar/sync-current-month
+ * One-click admin sync of CA/SEBI statutory deadlines into shared Workspace Calendar.
+ */
+router.post(
+	"/compliance-calendar/sync-current-month",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const year =
+				typeof req.body?.year === "number" ? req.body.year : undefined;
+			const month =
+				typeof req.body?.month === "number" ? req.body.month : undefined;
+			const calendarId =
+				typeof req.body?.calendarId === "string"
+					? req.body.calendarId
+					: undefined;
+			const result = await syncCurrentMonthComplianceDeadlines({
+				year,
+				month,
+				calendarId,
+			});
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "COMPLIANCE_CALENDAR_SYNC_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * POST /api/google-workspace/bigquery/provision-views
+ * Provisions curated, PII-masked BigQuery views for Google Sheets Connected Sheets.
+ */
+router.post(
+	"/bigquery/provision-views",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const userId =
+				(req.user as { id?: string } | undefined)?.id || "admin";
+			const result =
+				await bigQueryConnectedSheetsService.provisionConnectedSheetsViews(
+					userId,
+				);
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			res.status(500).json({
+				success: false,
+				error: {
+					error_code: "BIGQUERY_VIEWS_PROVISION_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
 
 /**
  * POST /api/google-workspace/calendar/freebusy

@@ -8,6 +8,7 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { WorkspaceDriveExportButton } from "@/components/workspace/WorkspaceDriveExportButton";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -132,6 +133,29 @@ export function UnifiedBrokerReports({
 								<FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
 								Export Excel
 							</Button>
+							<WorkspaceDriveExportButton
+								label="Open in Google Sheets"
+								convertToNative="sheet"
+								className="text-xs h-9 bg-card"
+								getFile={async () => {
+									const url =
+										activeTab === "tax-pnl"
+											? `/api/reports/tax-pnl/download?financialYear=${financialYear}&quarter=${quarter}&format=xlsx`
+											: `/api/reports/financial-ledger/download?category=${ledgerCategory}&format=xlsx`;
+									const resp = await fetch(url, { credentials: "include" });
+									if (!resp.ok) throw new Error("Failed to generate Excel statement");
+									const blob = await resp.blob();
+									return {
+										fileName:
+											activeTab === "tax-pnl"
+												? `Tax_PnL_${financialYear}_${quarter}.xlsx`
+												: `Financial_Ledger_${ledgerCategory}.xlsx`,
+										blob,
+										sourceMimeType:
+											"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+									};
+								}}
+							/>
 							<Button
 								variant="outline"
 								size="sm"

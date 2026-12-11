@@ -38,6 +38,7 @@ import {
 	ZohoConnectionsPage,
 	ZohoLogsPage,
 	ZohoBooksPage,
+	GoogleWorkspaceAdminPage,
 	ZohoImportPage,
 	AdminProspectDashboard,
 	GlobalFeeModelAdmin,
@@ -450,6 +451,15 @@ export function AdminRoutes() {
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
 							<ZohoBooksPage />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/integrations/google-workspace">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<GoogleWorkspaceAdminPage />
 						</Suspense>
 					</AdminLayout>
 				)}

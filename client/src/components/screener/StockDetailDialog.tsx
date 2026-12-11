@@ -7,6 +7,7 @@ import {
 	DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { WorkspaceDriveExportButton } from "@/components/workspace/WorkspaceDriveExportButton";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -388,6 +389,29 @@ export function StockDetailDialog({
 								)}
 								PPTX
 							</Button>
+							<WorkspaceDriveExportButton
+								label="Google Slides"
+								convertToNative="slide"
+								className="h-8 text-xs font-medium"
+								disabled={!cleanSym}
+								getFile={async () => {
+									const res = (await apiRequest(
+										"/api/research-note/generate/ppt",
+										"POST",
+										{
+											symbol: cleanSym,
+											...(customBranding ? { branding: customBranding } : {}),
+										},
+									)) as Response;
+									const blob = await res.blob();
+									return {
+										fileName: `${cleanSym}_Institutional_Deck.pptx`,
+										blob,
+										sourceMimeType:
+											"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+									};
+								}}
+							/>
 							<Button
 								variant={customBranding ? "secondary" : "ghost"}
 								size="sm"
