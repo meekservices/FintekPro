@@ -516,14 +516,24 @@ async function runPublisherBody(): Promise<number> {
 				.set({ status: "publishing", updatedAt: new Date() })
 				.where(eq(academyYoutubeVideos.id, item.id));
 
-			// 1. Download video bytes from invideo signed CloudFront CDN URL into buffer
-			const dlRes = await fetchWithRetry(item.mediaDownloadUrl!, { method: "GET" });
-			if (!dlRes.ok) {
-				throw new Error(`invideo CDN download failed (${dlRes.status})`);
+			// 1. Probe Content-Length via HEAD so large Marathons (400+ MB) stream zero-copy without RAM spikes
+			const headRes = await fetchWithRetry(item.mediaDownloadUrl!, { method: "HEAD" });
+			if (!headRes.ok) {
+				throw new Error(`invideo CDN HEAD failed (${headRes.status})`);
 			}
-			const videoBytes = Buffer.from(await dlRes.arrayBuffer());
-			if (videoBytes.byteLength < 50_000) {
-				throw new Error(`Downloaded MP4 too small (${videoBytes.byteLength} bytes)`);
+			const contentLength = Number(headRes.headers.get("content-length") || "0");
+			let bufferedBytes: Buffer | null = null;
+			let uploadSize = contentLength;
+			if (!Number.isFinite(uploadSize) || uploadSize < 50_000) {
+				const dlFallback = await fetchWithRetry(item.mediaDownloadUrl!, { method: "GET" });
+				if (!dlFallback.ok) {
+					throw new Error(`invideo CDN download failed (${dlFallback.status})`);
+				}
+				bufferedBytes = Buffer.from(await dlFallback.arrayBuffer());
+				uploadSize = bufferedBytes.byteLength;
+			}
+			if (uploadSize < 50_000) {
+				throw new Error(`Downloaded MP4 too small (${uploadSize} bytes)`);
 			}
 
 			// 2. Ensure playlist for non-short videos
@@ -558,7 +568,7 @@ async function runPublisherBody(): Promise<number> {
 					}
 				: { privacyStatus: "public", selfDeclaredMadeForKids: false };
 
-			// 3. Resumable YouTube upload init + PUT
+			// 3. Resumable YouTube upload init + direct streaming PUT (zero-RAM-spike for 400+ MB Marathons)
 			const initRes = await fetchWithRetry(
 				"https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
 				{
@@ -566,7 +576,7 @@ async function runPublisherBody(): Promise<number> {
 					headers: {
 						Authorization: `Bearer ${token}`,
 						"Content-Type": "application/json; charset=UTF-8",
-						"X-Upload-Content-Length": String(videoBytes.byteLength),
+						"X-Upload-Content-Length": String(uploadSize),
 						"X-Upload-Content-Type": "video/mp4",
 					},
 					body: JSON.stringify({
@@ -588,14 +598,32 @@ async function runPublisherBody(): Promise<number> {
 			const uploadUrl = initRes.headers.get("location");
 			if (!uploadUrl) throw new Error("Missing resumable Location header");
 
-			const putRes = await fetchWithRetry(uploadUrl, {
-				method: "PUT",
-				headers: {
-					"Content-Type": "video/mp4",
-					"Content-Length": String(videoBytes.byteLength),
-				},
-				body: videoBytes,
-			});
+			let putRes: Response;
+			if (bufferedBytes) {
+				putRes = await fetchWithRetry(uploadUrl, {
+					method: "PUT",
+					headers: {
+						"Content-Type": "video/mp4",
+						"Content-Length": String(uploadSize),
+					},
+					body: bufferedBytes,
+				});
+			} else {
+				const streamRes = await fetchWithRetry(item.mediaDownloadUrl!, { method: "GET" });
+				if (!streamRes.ok || !streamRes.body) {
+					throw new Error(`invideo CDN stream GET failed (${streamRes.status})`);
+				}
+				putRes = await fetch(uploadUrl, {
+					method: "PUT",
+					headers: {
+						"Content-Type": "video/mp4",
+						"Content-Length": String(uploadSize),
+					},
+					body: streamRes.body,
+					// @ts-expect-error Node undici streaming upload requires duplex: half
+					duplex: "half",
+				});
+			}
 			const uploaded = (await putRes.json()) as { id?: string; error?: unknown };
 			if (!putRes.ok || !uploaded.id) {
 				throw new Error(`YouTube upload PUT failed (${putRes.status}): ${JSON.stringify(uploaded).slice(0, 220)}`);

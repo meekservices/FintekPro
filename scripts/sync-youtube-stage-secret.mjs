@@ -8,7 +8,7 @@
  * 2 Shorts/day @ 08:00 & 13:15 IST, Sunday 11:00 IST Marathon) while the MacBook is asleep.
  *
  * Usage:
- *   node scripts/sync-youtube-stage-secret.mjs scripts/phaseC1-irdai-pack.json exports/.invideo_phaseC1_urls.json exports/.yt_stage_queue.json
+ *   node scripts/sync-youtube-stage-secret.mjs <pack.json> <invideo-urls.json> <out.json> [--shorts]
  */
 
 import fs from "fs";
@@ -79,10 +79,37 @@ function buildDescription(pack, video, chapters) {
   ].join("\n");
 }
 
+function buildShortMeta(pack, video, parentYoutubeId) {
+  const isIrdai = pack.trackSlug === "irdai";
+  const rawTitle = `${video.shortSpec.hookLine1} ${video.shortSpec.hookLine2} | ${video.thumbBadge} #Shorts`;
+  const title = rawTitle.replace(/[<>]/g, "").slice(0, 98);
+  const trackUrl = `https://academy.fintekpro.com/tracks/${pack.trackSlug}`;
+  const disclaimer = isIrdai
+    ? "Disclosure: AI-assisted educational voiceover. Independent educational prep — not affiliated with IRDAI or III."
+    : "Disclosure: AI-assisted educational voiceover. Independent educational prep — not affiliated with FPSB Ltd., GARP, or CFA Institute.";
+  const description = [
+    video.shortSpec.formula.replace(/[<>]/g, ""),
+    "",
+    ...video.shortSpec.bullets.map((b) => `- ${b.replace(/[<>]/g, "")}`),
+    "",
+    video.shortSpec.trapText.replace(/[<>]/g, ""),
+    "",
+    ...(parentYoutubeId ? [`Watch Full 2-Min Masterclass: https://www.youtube.com/watch?v=${parentYoutubeId}`] : []),
+    `Practice Free Mocks & Formula Sheets: ${trackUrl}`,
+    "",
+    disclaimer,
+    isIrdai ? "#Shorts #IRDAI2024 #IC38Exam #FintekProAcademy" : "#Shorts #CFPIndia #FintekProAcademy",
+  ].join("\n");
+  return { title, description };
+}
+
 function main() {
-  const [packArg, mapArg, outArg] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const shortsFlag = args.includes("--shorts");
+  const pos = args.filter((a) => !a.startsWith("--"));
+  const [packArg, mapArg, outArg] = pos;
   if (!packArg || !mapArg || !outArg) {
-    console.error("Usage: node scripts/sync-youtube-stage-secret.mjs <pack.json> <invideo-urls.json> <out.json>");
+    console.error("Usage: node scripts/sync-youtube-stage-secret.mjs <pack.json> <invideo-urls.json> <out.json> [--shorts]");
     process.exit(1);
   }
   const pack = JSON.parse(fs.readFileSync(path.resolve(packArg), "utf8"));
@@ -93,34 +120,104 @@ function main() {
   const items = [];
   for (let idx = 0; idx < pack.videos.length; idx++) {
     const v = pack.videos[idx];
-    const entry = invMap.items[v.id];
+    const entry = invMap.items?.[v.id];
     if (!entry?.downloadUrl) continue;
 
-    const timings = JSON.parse(fs.readFileSync(path.join(audioDir, v.id, "timings.json"), "utf8"));
-    const chapters = buildChapters(v, timings);
-    const description = buildDescription(pack, v, chapters);
-    const srtPath = path.join(expDir, `${v.stem}.srt`);
-    const srtContent = fs.existsSync(srtPath) ? fs.readFileSync(srtPath, "utf8") : null;
+    const kind = entry.kind || (shortsFlag ? "short" : "main");
+    if (kind === "short") {
+      const { title, description } = buildShortMeta(pack, v, entry.parentYoutubeId || null);
+      items.push({
+        packId: pack.packId,
+        trackSlug: pack.trackSlug,
+        courseId: v.courseId,
+        videoKey: v.id,
+        kind: "short",
+        sortOrder: idx + 1,
+        badge: v.thumbBadge,
+        durationLabel: "0:48",
+        title,
+        description,
+        tags: [...(v.tags || []).slice(0, 8), "Shorts"],
+        playlistTitle: null,
+        playlistDescription: null,
+        invideoProjectUrl: invMap.projectUrl || null,
+        invideoSequenceUrl: entry.sequenceUrl || null,
+        mediaDownloadUrl: entry.downloadUrl,
+        thumbnailUrl: null,
+        srtContent: null,
+        scheduleIstPeak: true,
+      });
+    } else {
+      const timings = JSON.parse(fs.readFileSync(path.join(audioDir, v.id, "timings.json"), "utf8"));
+      const chapters = buildChapters(v, timings);
+      const description = buildDescription(pack, v, chapters);
+      const srtPath = path.join(expDir, `${v.stem}.srt`);
+      const srtContent = fs.existsSync(srtPath) ? fs.readFileSync(srtPath, "utf8") : null;
+
+      items.push({
+        packId: pack.packId,
+        trackSlug: pack.trackSlug,
+        courseId: v.courseId,
+        videoKey: v.id,
+        kind: "main",
+        sortOrder: idx + 1,
+        badge: v.thumbBadge,
+        durationLabel: fmtMMSS(timings.totalDurationSec),
+        title: v.title,
+        description,
+        tags: v.tags || [],
+        playlistTitle: pack.playlist?.title || null,
+        playlistDescription: pack.playlist?.description || null,
+        invideoProjectUrl: invMap.projectUrl || null,
+        invideoSequenceUrl: entry.sequenceUrl || null,
+        mediaDownloadUrl: entry.downloadUrl,
+        thumbnailUrl: entry.thumbnailUrl || null,
+        srtContent,
+        scheduleIstPeak: true,
+      });
+    }
+  }
+
+  // Optional One-Shot Marathons included in invMap.marathons[]
+  for (const m of invMap.marathons || []) {
+    if (!m?.downloadUrl || !m?.chaptersFile) continue;
+    const ch = JSON.parse(fs.readFileSync(path.resolve(ROOT, m.chaptersFile), "utf8"));
+    const chaptersLines = ch.chapters.map((c) => `${c.timestamp} ${c.label.replace(/[<>]/g, "")}`);
+    const description = [
+      `Practice Free Sample Mocks & Watermarked Formula Cheat Sheets: ${m.academyUrl}`,
+      "",
+      m.summary.replace(/[<>]/g, ""),
+      "",
+      "Chapters:",
+      ...chaptersLines,
+      "",
+      "Subscribe to FintekPro Academy: https://www.youtube.com/@fintekpro?sub_confirmation=1",
+      "",
+      "Disclosure: Produced with AI-assisted voice synthesis for educational clarity.",
+      m.disclaimer,
+      "",
+      m.hashtags,
+    ].join("\n");
 
     items.push({
-      packId: pack.packId,
-      trackSlug: pack.trackSlug,
-      courseId: v.courseId,
-      videoKey: v.id,
-      kind: "main",
-      sortOrder: idx + 1,
-      badge: v.thumbBadge,
-      durationLabel: fmtMMSS(timings.totalDurationSec),
-      title: v.title,
+      packId: m.packId || pack.packId,
+      trackSlug: m.trackSlug || pack.trackSlug,
+      courseId: m.courseId || pack.trackSlug,
+      videoKey: m.id,
+      kind: "marathon",
+      sortOrder: 99,
+      badge: m.badge || "ONE-SHOT",
+      durationLabel: fmtMMSS(ch.totalDurationSec),
+      title: m.title,
       description,
-      tags: v.tags || [],
+      tags: m.tags || [],
       playlistTitle: pack.playlist?.title || null,
       playlistDescription: pack.playlist?.description || null,
       invideoProjectUrl: invMap.projectUrl || null,
-      invideoSequenceUrl: entry.sequenceUrl || null,
-      mediaDownloadUrl: entry.downloadUrl,
-      thumbnailUrl: entry.thumbnailUrl || null,
-      srtContent,
+      invideoSequenceUrl: m.sequenceUrl || null,
+      mediaDownloadUrl: m.downloadUrl,
+      thumbnailUrl: m.thumbnailUrl || null,
+      srtContent: null,
       scheduleIstPeak: true,
     });
   }
@@ -133,6 +230,7 @@ function main() {
       event: "YT_STAGE_MANIFEST_BUILT",
       packId: pack.packId,
       itemCount: items.length,
+      kinds: items.map((i) => `${i.videoKey}:${i.kind}`),
       byteSize,
       fits64kSecret: byteSize < 64000,
     }),
