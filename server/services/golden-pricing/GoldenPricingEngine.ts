@@ -3442,8 +3442,8 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 	const rawTrepsWar = getPrice("RATE_TREPS_WAR", 6.42);
 	const trepsWarVal = (rawTrepsWar >= 4.5 && rawTrepsWar <= 8.5) ? rawTrepsWar : 6.42;
 
-	const rawGSec10Y = getPrice("YIELD_IN_10Y", 6.79);
-	const gsec10YVal = (rawGSec10Y >= 5.0 && rawGSec10Y <= 9.0) ? rawGSec10Y : 6.79;
+	const rawGSec10Y = getPrice("YIELD_IN_10Y", 7.35);
+	const gsec10YVal = (rawGSec10Y >= 5.0 && rawGSec10Y <= 9.0) ? rawGSec10Y : 7.35;
 	const gsec5YVal = getPrice("YIELD_IN_5Y", Number((gsec10YVal - 0.07).toFixed(2)));
 	const gsec2YVal = getPrice("YIELD_IN_2Y", Number((gsec10YVal - 0.28).toFixed(2)));
 	const indiaCpiVal = getPrice(["MACRO_IN_CPI", "MACRO_INDIA_CPI"], 6.21);
@@ -3460,7 +3460,7 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 	const dataMode: "LIVE" | "EOD_SETTLED" = nseStatus.isOpen ? "LIVE" : "EOD_SETTLED";
 
 	const rawUsdInr = getPrice(["FX_USDINR", "FX_USD_INR"], 92.3200);
-	const usdInrVal = (rawUsdInr >= 78 && rawUsdInr <= 105 && rawUsdInr !== 84 && rawUsdInr !== 84.4512) ? rawUsdInr : 92.3200;
+	const usdInrVal = (rawUsdInr >= 78 && rawUsdInr <= 105) ? rawUsdInr : 92.3200;
 	const dxyVal = getPrice(["DXY_INDEX", "FX_DXY"], 104.25);
 
 	const snapshot: DailyMarketBriefSnapshot = {

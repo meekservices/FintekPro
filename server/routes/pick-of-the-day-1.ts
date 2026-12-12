@@ -38,12 +38,14 @@ async function buildUnifiedPotdMacroRegime(options: {
 	const usdInr = Number(ssot.usdInr ?? 0);
 	const dxy = Number(ssot.dxyIndex ?? 0);
 
+	// Calibrated to Dec 2026 RBI/CCIL neutral regime (consistent with macro-regime-classifier.ts:
+	// USD/INR ₹95 stress band, 10Y G-Sec 7.60% stress band, Brent $85/$90 thresholds)
 	const lbl: "stagflation" | "risk_off" | "goldilocks" | "risk_on" =
-		brent >= 90 && (gsec >= 7.1 || usdInr >= 87 || dxy > 105)
+		brent >= 90 && (gsec >= 7.5 || usdInr >= 95 || dxy > 106)
 			? "stagflation"
-			: brent > 85 || gsec >= 7.3 || usdInr >= 89 || dxy > 105
+			: brent > 88 || gsec >= 7.6 || usdInr >= 95 || dxy > 106
 				? "risk_off"
-				: brent <= 80 && gsec <= 7.0 && usdInr < 86 && dxy <= 104
+				: brent <= 80 && gsec <= 7.2 && usdInr < 91 && dxy <= 104
 					? "goldilocks"
 					: "risk_on";
 

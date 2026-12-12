@@ -118,6 +118,9 @@ function renderStatementTable(table: HistoricalTableData | null, emptyLabel: str
 export function FinancialsForensicsTab({ tearSheet }: FinancialsForensicsTabProps) {
 	const f = tearSheet.forensics;
 	const hs = tearSheet.historicalStatements;
+	const isBfsi = /\b(bank|banking|nbfc|financial services|insurance|housing finance|microfinance|credit|broking)\b/i.test(
+		`${tearSheet.sector ?? ""} ${tearSheet.industry ?? ""}`,
+	);
 
 	const defaultView: StatementView = hs.quarterlyHistory?.rows?.length
 		? "quarterly"
@@ -231,10 +234,18 @@ export function FinancialsForensicsTab({ tearSheet }: FinancialsForensicsTabProp
 									: "text-muted-foreground"
 							}`}
 						>
-							{fmtMetric(f.altmanZScore)}
+							{f.altmanZScore == null && isBfsi ? "N/A" : fmtMetric(f.altmanZScore)}
 						</span>
 						<span className="text-[9px] text-muted-foreground block">
-							{f.altmanZScore == null ? "Pending" : f.altmanZScore > 2.99 ? "Safe Zone (>2.99)" : f.altmanZScore < 1.81 ? "Distress (<1.81)" : "Grey Zone"}
+							{f.altmanZScore == null
+								? isBfsi
+									? "N/A (BFSI)"
+									: "Pending"
+								: f.altmanZScore > 2.99
+									? "Safe Zone (>2.99)"
+									: f.altmanZScore < 1.81
+										? "Distress (<1.81)"
+										: "Grey Zone"}
 						</span>
 					</div>
 
@@ -249,10 +260,16 @@ export function FinancialsForensicsTab({ tearSheet }: FinancialsForensicsTabProp
 									: "text-muted-foreground"
 							}`}
 						>
-							{fmtMetric(f.beneishMScore)}
+							{f.beneishMScore == null && isBfsi ? "N/A" : fmtMetric(f.beneishMScore)}
 						</span>
 						<span className="text-[9px] text-muted-foreground block">
-							{f.beneishMScore == null ? "Pending" : f.beneishMScore < -1.78 ? "Low Manipulation Risk" : "Monitor Accruals"}
+							{f.beneishMScore == null
+								? isBfsi
+									? "N/A (BFSI)"
+									: "Pending"
+								: f.beneishMScore < -1.78
+									? "Low Manipulation Risk"
+									: "Monitor Accruals"}
 						</span>
 					</div>
 
@@ -273,9 +290,11 @@ export function FinancialsForensicsTab({ tearSheet }: FinancialsForensicsTabProp
 					<div className="p-2.5 rounded-lg border bg-muted/20">
 						<span className="text-[10px] text-muted-foreground block">CFO / EBITDA</span>
 						<span className="font-mono font-bold text-sm">
-							{f.cfoToEbitda != null ? fmtPct(f.cfoToEbitda) : "—"}
+							{f.cfoToEbitda != null ? fmtPct(f.cfoToEbitda) : isBfsi ? "N/A" : "—"}
 						</span>
-						<span className="text-[9px] text-muted-foreground block">EBITDA Realization</span>
+						<span className="text-[9px] text-muted-foreground block">
+							{f.cfoToEbitda == null && isBfsi ? "N/A (BFSI)" : "EBITDA Realization"}
+						</span>
 					</div>
 
 					<div className="p-2.5 rounded-lg border bg-muted/20">

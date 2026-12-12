@@ -248,9 +248,41 @@ export async function ingestBenchmarkSymbols(
   return results;
 }
 
+const singleSymbolBackfillCooldown = new Map<string, number>();
+const SINGLE_SYMBOL_COOLDOWN_MS = 30 * 60 * 1000; // 30 min cooldown per symbol
+
+/**
+ * On-demand 5-year OHLCV backfill for a single symbol (used by getStockDetail read-through).
+ * Guarded by a 30-minute per-symbol cooldown to prevent duplicate external requests.
+ *
+ * @param symbol - NSE/BSE stock symbol
+ * @returns Number of OHLCV rows persisted (0 if skipped/cooldown/no data)
+ */
+export async function ingestSingleSymbolPriceHistory(symbol: string): Promise<number> {
+  const sym = symbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
+  if (!sym) return 0;
+
+  const lastAttempt = singleSymbolBackfillCooldown.get(sym);
+  if (lastAttempt && Date.now() - lastAttempt < SINGLE_SYMBOL_COOLDOWN_MS) {
+    return 0;
+  }
+  singleSymbolBackfillCooldown.set(sym, Date.now());
+
+  try {
+    const rows = await fetchYahooOHLCV(sym);
+    if (rows.length === 0) return 0;
+    await persistRows(sym, rows);
+    return rows.length;
+  } catch (err: any) {
+    console.warn(`[PriceHistory] On-demand backfill failed for ${sym}:`, err?.message);
+    return 0;
+  }
+}
+
 /**
  * Full 5-year backfill for a batch of active screener stocks.
- * Skips symbols already loaded within the last 3 days (unless force=true).
+ * Filters out recently-loaded symbols IN SQL BEFORE LIMIT (unless force=true),
+ * prioritizing symbols missing return_1y so batch runs never stall on the first N symbols.
  *
  * @param limit  Max symbols to process per run (default 100)
  * @param force  Re-fetch even recently-loaded symbols
@@ -269,34 +301,38 @@ export async function ingestPriceHistory(
     details: [],
   };
 
-  // Use screener_derived_metrics as the authoritative symbol list (avoids
-  // potential column-missing errors on screener_stocks.is_active in live DB)
-  const symbolResult = await db.execute(sql.raw(`
-    SELECT symbol FROM screener_derived_metrics
-    ORDER BY symbol
-    LIMIT ${limit} OFFSET ${offset}
-  `));
-  const activeSymbols = ((symbolResult as any).rows ?? []) as { symbol: string }[];
+  const safeLimit = Math.max(1, Math.min(2500, Math.floor(Number(limit) || 100)));
+  const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
 
-  let symbolsToProcess = activeSymbols.map((s) => s.symbol as string);
-
-  if (!force) {
-    // Skip symbols that already have recent data
+  let symbolsToProcess: string[];
+  if (force) {
+    const symbolResult = await db.execute(sql.raw(`
+      SELECT symbol FROM screener_derived_metrics
+      ORDER BY (return_1y IS NULL) DESC, symbol ASC
+      LIMIT ${safeLimit} OFFSET ${safeOffset}
+    `));
+    symbolsToProcess = (((symbolResult as any).rows ?? []) as { symbol: string }[]).map((s) => s.symbol);
+  } else {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - 3);
     const cutoffStr = cutoff.toISOString().slice(0, 10);
 
-    const recentResult = await db.execute(sql.raw(`
-      SELECT DISTINCT symbol FROM screener_price_history WHERE date >= '${cutoffStr}'
+    // Filter out already-fresh symbols IN SQL before LIMIT so every batch advances coverage
+    const symbolResult = await db.execute(sql.raw(`
+      SELECT dm.symbol
+      FROM screener_derived_metrics dm
+      WHERE NOT EXISTS (
+        SELECT 1 FROM screener_price_history sph
+        WHERE sph.symbol = dm.symbol AND sph.date >= '${cutoffStr}'
+      )
+      ORDER BY (dm.return_1y IS NULL) DESC, dm.symbol ASC
+      LIMIT ${safeLimit} OFFSET ${safeOffset}
     `));
-    const recentSet = new Set(
-      ((recentResult as any).rows ?? []).map((r: any) => r.symbol as string)
-    );
-    symbolsToProcess = symbolsToProcess.filter((s) => !recentSet.has(s));
+    symbolsToProcess = (((symbolResult as any).rows ?? []) as { symbol: string }[]).map((s) => s.symbol);
   }
 
   console.log(
-    `[PriceHistory] Processing ${symbolsToProcess.length}/${activeSymbols.length} symbols (offset=${offset}, limit=${limit}, force=${force})`
+    `[PriceHistory] Processing ${symbolsToProcess.length} symbols (offset=${safeOffset}, limit=${safeLimit}, force=${force})`
   );
 
   // Process in concurrent chunks of CONCURRENCY to keep total time within 300s

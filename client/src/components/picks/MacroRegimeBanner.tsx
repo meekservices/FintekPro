@@ -165,6 +165,14 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 								{macroData?.marketStatus || "OPEN"}
 							</span>
 						</Badge>
+						{!isMarketOpen && macroData?.snapshotDate && (
+							<Badge
+								variant="outline"
+								className="text-[10px] font-mono px-2 py-0.5 text-muted-foreground bg-background/60"
+							>
+								EOD Settled · {macroData.snapshotDate}
+							</Badge>
+						)}
 						{macroData?.specialSession && (
 							<Badge
 								variant="outline"

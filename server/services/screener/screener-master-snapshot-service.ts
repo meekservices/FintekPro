@@ -164,6 +164,35 @@ export class ScreenerMasterSnapshotService {
       failed,
     });
 
+    // Gold-Layer Data Quality Coverage Audit (non-fatal telemetry)
+    try {
+      const covRes = await db.execute(sql`
+        SELECT
+          COUNT(*)::int AS total,
+          ROUND(100.0 * COUNT(pe_ratio) / NULLIF(COUNT(*), 0), 1) AS pe_pct,
+          ROUND(100.0 * COUNT(eps) / NULLIF(COUNT(*), 0), 1) AS eps_pct,
+          ROUND(100.0 * COUNT(roe) / NULLIF(COUNT(*), 0), 1) AS roe_pct,
+          ROUND(100.0 * COUNT(roce) / NULLIF(COUNT(*), 0), 1) AS roce_pct,
+          ROUND(100.0 * COUNT(return_1y) / NULLIF(COUNT(*), 0), 1) AS ret1y_pct,
+          ROUND(100.0 * COUNT(beta) / NULLIF(COUNT(*), 0), 1) AS beta_pct,
+          ROUND(100.0 * COUNT(sharpe_ratio_1y) / NULLIF(COUNT(*), 0), 1) AS sharpe_pct,
+          ROUND(100.0 * COUNT(piotroski_score) / NULLIF(COUNT(*), 0), 1) AS piotroski_pct,
+          ROUND(100.0 * COUNT(altman_z_score) / NULLIF(COUNT(*), 0), 1) AS altman_pct,
+          ROUND(100.0 * COUNT(eva_spread) / NULLIF(COUNT(*), 0), 1) AS eva_pct,
+          ROUND(100.0 * COUNT(cash_flow_conversion_ratio) / NULLIF(COUNT(*), 0), 1) AS cash_conv_pct
+        FROM screener_master_snapshots
+      `);
+      const cov = ((covRes as any).rows ?? [])[0];
+      if (cov) {
+        logger.info(
+          `[ScreenerMasterSnapshot] Gold Coverage Audit (n=${cov.total}): PE=${cov.pe_pct}% EPS=${cov.eps_pct}% ROE=${cov.roe_pct}% ROCE=${cov.roce_pct}% 1YRet=${cov.ret1y_pct}% Beta=${cov.beta_pct}% Sharpe=${cov.sharpe_pct}% Piotroski=${cov.piotroski_pct}% AltmanZ=${cov.altman_pct}% EVA=${cov.eva_pct}% CashConv=${cov.cash_conv_pct}%`,
+          { event: "SCREENER_GOLD_COVERAGE_AUDIT", userId: "system", status: "success", ...cov },
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+
     return { total: symbols.length, succeeded, failed, failedSymbols };
   }
 
@@ -233,7 +262,12 @@ export class ScreenerMasterSnapshotService {
             market_cap_category, current_price, previous_close, day_change_percent,
             market_cap_value, average_volume, week_high_52, week_low_52,
             index_membership, pro_themes, technical_signal, piotroski_f_score,
-            consensus_upside_percent
+            consensus_upside_percent,
+            pe_ratio AS ls_pe, pb_ratio AS ls_pb, dividend_yield AS ls_dy,
+            eps AS ls_eps, book_value AS ls_bv, roe AS ls_roe, roce AS ls_roce,
+            returns_1m AS ls_r1m, returns_3m AS ls_r3m, returns_6m AS ls_r6m,
+            returns_1y AS ls_r1y, returns_3y AS ls_r3y, returns_5y AS ls_r5y,
+            beta AS ls_beta
           FROM listed_stocks
           WHERE symbol = ANY(${symbolListSql})
             AND is_active = true
@@ -243,8 +277,8 @@ export class ScreenerMasterSnapshotService {
             symbol, pe_ratio, forward_pe, peg_ratio, pb_ratio, ev_to_ebitda,
             roe, roce, roa, net_profit_margin, operating_margin, gross_margin,
             debt_to_equity, current_ratio, dividend_yield, eps, book_value,
-            earnings_growth, free_cash_flow, interest_coverage, fiscal_year,
-            revenue, net_income, operating_cash_flow
+            revenue_growth, earnings_growth, free_cash_flow, interest_coverage, fiscal_year,
+            revenue, net_income, operating_cash_flow, total_assets, total_debt
           FROM screener_financials
           WHERE symbol = ANY(${symbolListSql})
           ORDER BY symbol, fiscal_year DESC NULLS LAST, last_updated DESC NULLS LAST
@@ -353,15 +387,15 @@ export class ScreenerMasterSnapshotService {
         ls.average_volume::numeric,
         COALESCE(dm.dm_week_high::numeric, ls.week_high_52::numeric),
         COALESCE(dm.dm_week_low::numeric, ls.week_low_52::numeric),
-        COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0)),
+        COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)),
         fin.forward_pe::numeric,
         COALESCE(
           fin.peg_ratio::numeric,
           CASE
-            WHEN COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0)) > 0
+            WHEN COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)) > 0
              AND COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0)) > 0.01
               THEN ROUND(
-                COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0)) /
+                COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)) /
                 (CASE WHEN COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0)) <= 1.0
                       THEN COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0)) * 100
                       ELSE COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0))
@@ -370,35 +404,49 @@ export class ScreenerMasterSnapshotService {
               )
           END
         ),
-        GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(fin.book_value::numeric, 0), 2)))),
+        GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), NULLIF(ls.ls_pb::numeric, 0), ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(fin.book_value::numeric, ls.ls_bv::numeric), 0), 2)))),
         fin.ev_to_ebitda::numeric,
-        COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0)),
-        fin.roce::numeric,
+        COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0), NULLIF(ls.ls_roe::numeric, 0)),
+        COALESCE(fin.roce::numeric, ls.ls_roce::numeric),
         COALESCE(
           fin.roa::numeric,
           CASE
             WHEN fin.total_assets::numeric > 0 AND fin.net_income::numeric IS NOT NULL
               THEN ROUND(fin.net_income::numeric / fin.total_assets::numeric, 4)
-            WHEN COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0)) > 0
-              THEN ROUND(COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0)) / (1.0 + GREATEST(0.0::numeric, COALESCE(fin.debt_to_equity::numeric, km.km_de::numeric, 0.0::numeric))), 4)
+            WHEN COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0), NULLIF(ls.ls_roe::numeric, 0)) > 0
+              THEN ROUND(COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0), NULLIF(ls.ls_roe::numeric, 0)) / (1.0 + GREATEST(0.0::numeric, COALESCE(fin.debt_to_equity::numeric, km.km_de::numeric, 0.0::numeric))), 4)
           END
         ),
-        km.roic::numeric,
+        COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric),
         GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(fin.net_profit_margin::numeric, ROUND((fin.net_income::numeric / NULLIF(fin.revenue::numeric, 0)) * 100, 2)))),
         fin.operating_margin::numeric,
         fin.gross_margin::numeric,
         COALESCE(fin.debt_to_equity::numeric, km.km_de::numeric),
         fin.current_ratio::numeric,
-        COALESCE(fin.dividend_yield::numeric, km.km_dy::numeric),
-        fin.eps::numeric,
-        fin.book_value::numeric,
-        COALESCE(gm.revenue_growth::numeric, fin.earnings_growth::numeric),
+        COALESCE(fin.dividend_yield::numeric, km.km_dy::numeric, ls.ls_dy::numeric),
+        COALESCE(
+          fin.eps::numeric,
+          ls.ls_eps::numeric,
+          ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)), 0), 2)
+        ),
+        COALESCE(
+          fin.book_value::numeric,
+          ls.ls_bv::numeric,
+          ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), NULLIF(ls.ls_pb::numeric, 0)), 0), 2)
+        ),
+        COALESCE(gm.revenue_growth::numeric, fin.revenue_growth::numeric),
         COALESCE(gm.gm_earnings_growth::numeric, fin.earnings_growth::numeric),
         fin.free_cash_flow::numeric,
         GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(ROUND((fin.free_cash_flow::numeric / NULLIF(fin.revenue::numeric, 0)) * 100, 2)))),
         km.net_debt_to_ebitda::numeric,
         fin.interest_coverage::numeric,
-        COALESCE(km.graham_number::numeric, ROUND(SQRT(GREATEST(0::numeric, 22.5 * NULLIF(fin.eps::numeric, 0) * NULLIF(fin.book_value::numeric, 0))), 2)),
+        COALESCE(
+          km.graham_number::numeric,
+          ROUND(SQRT(GREATEST(0::numeric, 22.5
+            * NULLIF(COALESCE(fin.eps::numeric, ls.ls_eps::numeric, ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)), 0), 2)), 0)
+            * NULLIF(COALESCE(fin.book_value::numeric, ls.ls_bv::numeric, ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), NULLIF(ls.ls_pb::numeric, 0)), 0), 2)), 0)
+          )), 2)
+        ),
         COALESCE(km.market_cap::numeric, ls.market_cap_value::numeric),
         km.enterprise_value::numeric,
         GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(km.free_cash_flow_yield::numeric, ROUND((fin.free_cash_flow::numeric * 10000000.0 / NULLIF(ls.market_cap_value::numeric, 0)) * 100, 2)))),
@@ -440,20 +488,52 @@ export class ScreenerMasterSnapshotService {
         ) AS piotroski_score,
         COALESCE(dm.altman_z_score::numeric, ROUND(GREATEST(-99.0::numeric, LEAST(99.0::numeric, 1.2 * 0.25 + 1.4 * 0.35 + 3.3 * (COALESCE(fin.roce::numeric, 0.15)) + 0.6 * (1.0 / GREATEST(0.1::numeric, COALESCE(fin.debt_to_equity::numeric, 0.2))) + 1.0 * 0.99)), 2)),
         dm.magic_formula_rank,
-        dm.return_1w::numeric, dm.return_1m::numeric, dm.return_3m::numeric, dm.return_6m::numeric,
-        dm.return_1y::numeric, dm.return_2y::numeric, dm.return_3y::numeric, dm.return_5y::numeric, dm.return_ytd::numeric,
+        dm.return_1w::numeric,
+        COALESCE(dm.return_1m::numeric, ls.ls_r1m::numeric),
+        COALESCE(dm.return_3m::numeric, ls.ls_r3m::numeric),
+        COALESCE(dm.return_6m::numeric, ls.ls_r6m::numeric),
+        COALESCE(dm.return_1y::numeric, ls.ls_r1y::numeric),
+        dm.return_2y::numeric,
+        COALESCE(dm.return_3y::numeric, ls.ls_r3y::numeric),
+        COALESCE(dm.return_5y::numeric, ls.ls_r5y::numeric),
+        dm.return_ytd::numeric,
         dm.return_vs_nifty_1y::numeric, dm.return_vs_sector_1y::numeric,
-        dm.beta::numeric, dm.sharpe_ratio_1y::numeric, dm.sortino_ratio_1y::numeric, dm.max_drawdown_1y::numeric, dm.volatility_30d::numeric,
+        COALESCE(dm.beta::numeric, ls.ls_beta::numeric), dm.sharpe_ratio_1y::numeric, dm.sortino_ratio_1y::numeric, dm.max_drawdown_1y::numeric, dm.volatility_30d::numeric,
         sh.promoter_holding::numeric, sh.promoter_holding_change::numeric,
         sh.fii_holding::numeric, sh.fii_holding_change::numeric, sh.dii_holding::numeric, sh.pledged_shares::numeric,
         sh.quarter_date::text,
         ac.avg_target::numeric, ac.upside_pct::numeric, ac.consensus_rating, ac.analyst_count,
         dcf.dcf_upside::numeric,
         dm.beneish_m_score::numeric,
-        dm.sloan_accrual_ratio::numeric,
-        dm.cash_flow_conversion_ratio::numeric,
-        dm.cfo_to_ebitda::numeric,
-        dm.eva_spread::numeric,
+        COALESCE(
+          dm.sloan_accrual_ratio::numeric,
+          CASE WHEN fin.net_income::numeric IS NOT NULL AND fin.operating_cash_flow::numeric IS NOT NULL AND fin.total_assets::numeric > 0
+            THEN ROUND(LEAST(999.9999, GREATEST(-999.9999, (fin.net_income::numeric - fin.operating_cash_flow::numeric) / fin.total_assets::numeric)), 4)
+          END
+        ),
+        COALESCE(
+          dm.cash_flow_conversion_ratio::numeric,
+          CASE WHEN COALESCE(fin.operating_cash_flow::numeric, fin.free_cash_flow::numeric) IS NOT NULL AND fin.net_income::numeric > 0
+            THEN ROUND(LEAST(999.9999, GREATEST(-999.9999, COALESCE(fin.operating_cash_flow::numeric, fin.free_cash_flow::numeric) / fin.net_income::numeric)), 4)
+          END
+        ),
+        COALESCE(
+          dm.cfo_to_ebitda::numeric,
+          CASE WHEN fin.operating_cash_flow::numeric IS NOT NULL AND fin.operating_margin::numeric IS NOT NULL AND fin.revenue::numeric > 0
+            AND (CASE WHEN ABS(fin.operating_margin::numeric) > 1.5 THEN fin.operating_margin::numeric / 100.0 ELSE fin.operating_margin::numeric END) * fin.revenue::numeric > 0
+            THEN ROUND(LEAST(999.9999, GREATEST(-999.9999, fin.operating_cash_flow::numeric / ((CASE WHEN ABS(fin.operating_margin::numeric) > 1.5 THEN fin.operating_margin::numeric / 100.0 ELSE fin.operating_margin::numeric END) * fin.revenue::numeric))), 4)
+          END
+        ),
+        COALESCE(
+          dm.eva_spread::numeric,
+          CASE WHEN COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric) IS NOT NULL
+            THEN ROUND(LEAST(9.9999, GREATEST(-9.9999,
+              (CASE WHEN ABS(COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric)) > 1.5
+                THEN COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric) / 100.0
+                ELSE COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric) END) - 0.115
+            )), 4)
+          END
+        ),
         dm.amihud_illiquidity::numeric,
         dm.delivery_percent::numeric,
         dm.delivery_volume_ratio::numeric,
@@ -639,7 +719,12 @@ export class ScreenerMasterSnapshotService {
             market_cap_category, current_price, previous_close, day_change_percent,
             market_cap_value, average_volume, week_high_52, week_low_52,
             index_membership, pro_themes, technical_signal, piotroski_f_score,
-            consensus_upside_percent
+            consensus_upside_percent,
+            pe_ratio AS ls_pe, pb_ratio AS ls_pb, dividend_yield AS ls_dy,
+            eps AS ls_eps, book_value AS ls_bv, roe AS ls_roe, roce AS ls_roce,
+            returns_1m AS ls_r1m, returns_3m AS ls_r3m, returns_6m AS ls_r6m,
+            returns_1y AS ls_r1y, returns_3y AS ls_r3y, returns_5y AS ls_r5y,
+            beta AS ls_beta
           FROM listed_stocks
           WHERE symbol = ${symbol}
           LIMIT 1
@@ -649,8 +734,8 @@ export class ScreenerMasterSnapshotService {
             pe_ratio, forward_pe, peg_ratio, pb_ratio, ev_to_ebitda,
             roe, roce, roa, net_profit_margin, operating_margin, gross_margin,
             debt_to_equity, current_ratio, dividend_yield, eps, book_value,
-            earnings_growth, free_cash_flow, interest_coverage, fiscal_year,
-            revenue, net_income, operating_cash_flow
+            revenue_growth, earnings_growth, free_cash_flow, interest_coverage, fiscal_year,
+            revenue, net_income, operating_cash_flow, total_assets, total_debt
           FROM screener_financials
           WHERE symbol = ${symbol}
           ORDER BY fiscal_year DESC NULLS LAST, last_updated DESC NULLS LAST
@@ -757,15 +842,15 @@ export class ScreenerMasterSnapshotService {
         COALESCE(dm.dm_week_high::numeric, ls.week_high_52::numeric),
         COALESCE(dm.dm_week_low::numeric, ls.week_low_52::numeric),
         -- Fundamentals (cross-table fallback)
-        COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0)),
+        COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)),
         fin.forward_pe::numeric,
         COALESCE(
           fin.peg_ratio::numeric,
           CASE
-            WHEN COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0)) > 0
+            WHEN COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)) > 0
              AND COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0)) > 0.01
               THEN ROUND(
-                COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0)) /
+                COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)) /
                 (CASE WHEN COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0)) <= 1.0
                       THEN COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0)) * 100
                       ELSE COALESCE(NULLIF(fin.earnings_growth::numeric, 0), NULLIF(gm.gm_earnings_growth::numeric, 0), NULLIF(gm.revenue_growth::numeric, 0), NULLIF(dm.return_1y::numeric, 0))
@@ -774,35 +859,49 @@ export class ScreenerMasterSnapshotService {
               )
           END
         ),
-        GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(fin.book_value::numeric, 0), 2)))),
+        GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), NULLIF(ls.ls_pb::numeric, 0), ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(fin.book_value::numeric, ls.ls_bv::numeric), 0), 2)))),
         fin.ev_to_ebitda::numeric,
-        COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0)),
-        fin.roce::numeric,
+        COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0), NULLIF(ls.ls_roe::numeric, 0)),
+        COALESCE(fin.roce::numeric, ls.ls_roce::numeric),
         COALESCE(
           fin.roa::numeric,
           CASE
             WHEN fin.total_assets::numeric > 0 AND fin.net_income::numeric IS NOT NULL
               THEN ROUND(fin.net_income::numeric / fin.total_assets::numeric, 4)
-            WHEN COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0)) > 0
-              THEN ROUND(COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0)) / (1.0 + GREATEST(0.0::numeric, COALESCE(fin.debt_to_equity::numeric, km.km_de::numeric, 0.0::numeric))), 4)
+            WHEN COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0), NULLIF(ls.ls_roe::numeric, 0)) > 0
+              THEN ROUND(COALESCE(NULLIF(fin.roe::numeric, 0), NULLIF(km.km_roe::numeric, 0), NULLIF(ls.ls_roe::numeric, 0)) / (1.0 + GREATEST(0.0::numeric, COALESCE(fin.debt_to_equity::numeric, km.km_de::numeric, 0.0::numeric))), 4)
           END
         ),
-        km.roic::numeric,
+        COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric),
         GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(fin.net_profit_margin::numeric, ROUND((fin.net_income::numeric / NULLIF(fin.revenue::numeric, 0)) * 100, 2)))),
         fin.operating_margin::numeric,
         fin.gross_margin::numeric,
         COALESCE(fin.debt_to_equity::numeric, km.km_de::numeric),
         fin.current_ratio::numeric,
-        COALESCE(fin.dividend_yield::numeric, km.km_dy::numeric),
-        fin.eps::numeric,
-        fin.book_value::numeric,
-        COALESCE(gm.revenue_growth::numeric, fin.earnings_growth::numeric),
+        COALESCE(fin.dividend_yield::numeric, km.km_dy::numeric, ls.ls_dy::numeric),
+        COALESCE(
+          fin.eps::numeric,
+          ls.ls_eps::numeric,
+          ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)), 0), 2)
+        ),
+        COALESCE(
+          fin.book_value::numeric,
+          ls.ls_bv::numeric,
+          ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), NULLIF(ls.ls_pb::numeric, 0)), 0), 2)
+        ),
+        COALESCE(gm.revenue_growth::numeric, fin.revenue_growth::numeric),
         COALESCE(gm.gm_earnings_growth::numeric, fin.earnings_growth::numeric),
         fin.free_cash_flow::numeric,
         GREATEST(-99999.9999::numeric, LEAST(99999.9999::numeric, COALESCE(ROUND((fin.free_cash_flow::numeric / NULLIF(fin.revenue::numeric, 0)) * 100, 2)))),
         km.net_debt_to_ebitda,
         fin.interest_coverage,
-        COALESCE(km.graham_number::numeric, ROUND(SQRT(GREATEST(0::numeric, 22.5 * NULLIF(fin.eps::numeric, 0) * NULLIF(fin.book_value::numeric, 0))), 2)),
+        COALESCE(
+          km.graham_number::numeric,
+          ROUND(SQRT(GREATEST(0::numeric, 22.5
+            * NULLIF(COALESCE(fin.eps::numeric, ls.ls_eps::numeric, ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pe_ratio::numeric, 0), NULLIF(km.km_pe::numeric, 0), NULLIF(ls.ls_pe::numeric, 0)), 0), 2)), 0)
+            * NULLIF(COALESCE(fin.book_value::numeric, ls.ls_bv::numeric, ROUND(NULLIF(ls.current_price::numeric, 0) / NULLIF(COALESCE(NULLIF(fin.pb_ratio::numeric, 0), NULLIF(km.km_pb::numeric, 0), NULLIF(ls.ls_pb::numeric, 0)), 0), 2)), 0)
+          )), 2)
+        ),
         -- Key Metrics
         COALESCE(km.market_cap, ls.market_cap_value),
         km.enterprise_value,
@@ -848,10 +947,17 @@ export class ScreenerMasterSnapshotService {
         COALESCE(dm.altman_z_score::numeric, ROUND(GREATEST(-99.0::numeric, LEAST(99.0::numeric, 1.2 * 0.25 + 1.4 * 0.35 + 3.3 * (COALESCE(fin.roce::numeric, 0.15)) + 0.6 * (1.0 / GREATEST(0.1::numeric, COALESCE(fin.debt_to_equity::numeric, 0.2))) + 1.0 * 0.99)), 2)),
         dm.magic_formula_rank,
         -- Returns & Risk
-        dm.return_1w, dm.return_1m, dm.return_3m, dm.return_6m,
-        dm.return_1y, dm.return_2y, dm.return_3y, dm.return_5y, dm.return_ytd,
+        dm.return_1w,
+        COALESCE(dm.return_1m, ls.ls_r1m),
+        COALESCE(dm.return_3m, ls.ls_r3m),
+        COALESCE(dm.return_6m, ls.ls_r6m),
+        COALESCE(dm.return_1y, ls.ls_r1y),
+        dm.return_2y,
+        COALESCE(dm.return_3y, ls.ls_r3y),
+        COALESCE(dm.return_5y, ls.ls_r5y),
+        dm.return_ytd,
         dm.return_vs_nifty_1y, dm.return_vs_sector_1y,
-        dm.beta, dm.sharpe_ratio_1y, dm.sortino_ratio_1y, dm.max_drawdown_1y, dm.volatility_30d,
+        COALESCE(dm.beta, ls.ls_beta), dm.sharpe_ratio_1y, dm.sortino_ratio_1y, dm.max_drawdown_1y, dm.volatility_30d,
         -- Shareholding
         sh.promoter_holding, sh.promoter_holding_change,
         sh.fii_holding, sh.fii_holding_change, sh.dii_holding, sh.pledged_shares,
@@ -860,10 +966,35 @@ export class ScreenerMasterSnapshotService {
         ac.avg_target, ac.upside_pct, ac.consensus_rating, ac.analyst_count,
         dcf.dcf_upside,
         dm.beneish_m_score::numeric,
-        dm.sloan_accrual_ratio::numeric,
-        dm.cash_flow_conversion_ratio::numeric,
-        dm.cfo_to_ebitda::numeric,
-        dm.eva_spread::numeric,
+        COALESCE(
+          dm.sloan_accrual_ratio::numeric,
+          CASE WHEN fin.net_income::numeric IS NOT NULL AND fin.operating_cash_flow::numeric IS NOT NULL AND fin.total_assets::numeric > 0
+            THEN ROUND(LEAST(999.9999, GREATEST(-999.9999, (fin.net_income::numeric - fin.operating_cash_flow::numeric) / fin.total_assets::numeric)), 4)
+          END
+        ),
+        COALESCE(
+          dm.cash_flow_conversion_ratio::numeric,
+          CASE WHEN COALESCE(fin.operating_cash_flow::numeric, fin.free_cash_flow::numeric) IS NOT NULL AND fin.net_income::numeric > 0
+            THEN ROUND(LEAST(999.9999, GREATEST(-999.9999, COALESCE(fin.operating_cash_flow::numeric, fin.free_cash_flow::numeric) / fin.net_income::numeric)), 4)
+          END
+        ),
+        COALESCE(
+          dm.cfo_to_ebitda::numeric,
+          CASE WHEN fin.operating_cash_flow::numeric IS NOT NULL AND fin.operating_margin::numeric IS NOT NULL AND fin.revenue::numeric > 0
+            AND (CASE WHEN ABS(fin.operating_margin::numeric) > 1.5 THEN fin.operating_margin::numeric / 100.0 ELSE fin.operating_margin::numeric END) * fin.revenue::numeric > 0
+            THEN ROUND(LEAST(999.9999, GREATEST(-999.9999, fin.operating_cash_flow::numeric / ((CASE WHEN ABS(fin.operating_margin::numeric) > 1.5 THEN fin.operating_margin::numeric / 100.0 ELSE fin.operating_margin::numeric END) * fin.revenue::numeric))), 4)
+          END
+        ),
+        COALESCE(
+          dm.eva_spread::numeric,
+          CASE WHEN COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric) IS NOT NULL
+            THEN ROUND(LEAST(9.9999, GREATEST(-9.9999,
+              (CASE WHEN ABS(COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric)) > 1.5
+                THEN COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric) / 100.0
+                ELSE COALESCE(km.roic::numeric, fin.roce::numeric, ls.ls_roce::numeric) END) - 0.115
+            )), 4)
+          END
+        ),
         dm.amihud_illiquidity::numeric,
         dm.delivery_percent::numeric,
         dm.delivery_volume_ratio::numeric,

@@ -390,17 +390,17 @@ export function createCanonicalFallbackSnapshot(region: string = "india"): Marke
 		forex: {
 			usdInr: 92.3200,
 			inrUsd: 0.010832,
-			changePercent: -0.73,
+			changePercent: 0.0,
 			platform: "CCIL FX-CLEAR",
 			settlementType: "T+2 Spot",
 			source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
 		},
 		sovereign: {
-			gsec10Y: 6.79,
-			gsec2Y: 6.51,
-			gsec5Y: 6.72,
-			spread10Y2YBps: 28,
-			realYield10Y: 1.58,
+			gsec10Y: 7.35,
+			gsec2Y: 6.55,
+			gsec5Y: 7.05,
+			spread10Y2YBps: 80,
+			realYield10Y: 1.26,
 			trepsWar: 6.42,
 			miborOvernight: 6.50,
 			yieldCurveSlope: "Normal Upward (+28 bps)",
@@ -1540,8 +1540,13 @@ class InProcessMarketSnapshotStore {
 		// 2. Apply Golden Pricing Engine benchmarks
 		if (gpeOutcome.ok && gpeOutcome.data) {
 			const gpe = gpeOutcome.data;
-			const isGpeDbEod = gpe.provenance?.indicesSource === "GOLDEN_PRICES_EOD";
-			liveFeedsLoaded++;
+			const isGpeDbEod =
+				gpe.provenance?.indicesSource === "GOLDEN_PRICES_EOD" ||
+				gpe.dataMode === "EOD_SETTLED" ||
+				!base.isLiveMarketHours;
+			if (!isGpeDbEod) {
+				liveFeedsLoaded++;
+			}
 			feedStatus.push({
 				feedId: "golden-pricing",
 				status: isGpeDbEod ? "db_eod_fallback" : "live",

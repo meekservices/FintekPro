@@ -24,6 +24,7 @@ import {
 	screenerTechnicalIndicators,
 	screenerAnalystTargets,
 	screenerAnalystGrades,
+	screenerPriceHistory,
 	mfSchemeStockHoldings,
 	mutualFunds,
 } from "@shared/schema";
@@ -338,6 +339,21 @@ export async function getInstitutionalTearSheet(
 			.limit(10),
 	]);
 
+	const priceHistRows: Array<{ date: unknown; close: unknown; volume: unknown }> =
+		toNum(derived?.amihudIlliquidity) == null
+			? await db
+				.select({
+					date: screenerPriceHistory.date,
+					close: screenerPriceHistory.close,
+					volume: screenerPriceHistory.volume,
+				})
+				.from(screenerPriceHistory)
+				.where(eq(screenerPriceHistory.symbol, symbol))
+				.orderBy(desc(screenerPriceHistory.date))
+				.limit(60)
+				.catch(() => [])
+			: [];
+
 	const valuationCone =
 		coneRes.status === "fulfilled" ? coneRes.value : null;
 	if (coneRes.status === "rejected") {
@@ -462,13 +478,24 @@ export async function getInstitutionalTearSheet(
 	);
 	const consensusAvgTarget = toNum(analystConsensus?.avgTarget) ?? toNum(stock.targetPrice) ?? marqueeTargetMean;
 
+	const resolvedPe = toNum(latestFin?.peRatio ?? stock.peRatio);
+	const resolvedRoe = toDecimalRatio(latestFin?.roe ?? stock.roe);
+	const resolvedBookValue = toNum(latestFin?.bookValue ?? stock.bookValue);
+	const resolvedEps =
+		toNum(latestFin?.eps ?? stock.eps) ??
+		(currentPrice && currentPrice > 0 && resolvedPe && resolvedPe > 0
+			? Math.round((currentPrice / resolvedPe) * 100) / 100
+			: resolvedBookValue && resolvedBookValue > 0 && resolvedRoe != null && resolvedRoe !== 0
+				? Math.round((resolvedBookValue * resolvedRoe) * 100) / 100
+				: null);
+
 	const finData: FinancialData = {
 		price: currentPrice,
 		previousClose: toNum(stock.previousClose),
 		marketCap: toNum(stock.marketCapValue),
-		pe: toNum(latestFin?.peRatio ?? stock.peRatio),
-		eps: toNum(latestFin?.eps ?? stock.eps),
-		roe: toDecimalRatio(latestFin?.roe ?? stock.roe),
+		pe: resolvedPe,
+		eps: resolvedEps,
+		roe: resolvedRoe,
 		roce: toDecimalRatio(latestFin?.roce ?? stock.roce),
 		pbRatio: toNum(latestFin?.pbRatio ?? stock.pbRatio),
 		debtToEquity: toNum(latestFin?.debtToEquity),
@@ -480,7 +507,7 @@ export async function getInstitutionalTearSheet(
 		beta: toNum(derived?.beta ?? stock.beta),
 		targetMeanPrice: consensusAvgTarget,
 		currency: String(stock.currency || "INR"),
-		bookValue: toNum(latestFin?.bookValue ?? stock.bookValue),
+		bookValue: resolvedBookValue,
 		faceValue: toNum(stock.faceValue ?? derived?.faceValue),
 		vwap: toNum(stock.lastVwap),
 		operatingCashFlow: toNum(latestFin?.operatingCashFlow),
@@ -587,11 +614,15 @@ export async function getInstitutionalTearSheet(
 	// Forensic & Micro-Factor Pack (with deterministic on-the-fly fallback from cached financials)
 	const prevFin = (stockDetail.financials?.[1] ?? null) as Record<string, unknown> | null;
 	const fRoa = toNum(latestFin?.roa);
+	const fRoaDecimal = toDecimalRatio(latestFin?.roa);
 	const fOcf = toNum(latestFin?.operatingCashFlow);
 	const fFcf = toNum(latestFin?.freeCashFlow);
 	const fNetIncome = toNum(latestFin?.netIncome);
-	const fTotalAssets = toNum(latestFin?.totalAssets);
-	const fTotalDebt = toNum(latestFin?.totalDebt);
+	const fRawTotalAssets = toNum(latestFin?.totalAssets);
+	const fRawTotalEquity = toNum(latestFin?.totalEquity);
+	const fRawTotalDebt = toNum(latestFin?.totalDebt);
+	const fDebtToEquity = toNum(latestFin?.debtToEquity);
+	const fPb = toNum(latestFin?.pbRatio ?? stock.pbRatio);
 	const fCurrentRatio = toNum(latestFin?.currentRatio);
 	const fGrossMargin = toNum(latestFin?.grossMargin);
 	const fOpMargin = toDecimalRatio(latestFin?.operatingMargin);
@@ -599,6 +630,27 @@ export async function getInstitutionalTearSheet(
 	const fRoce = toDecimalRatio(latestFin?.roce) ?? toDecimalRatio(stock.roce);
 	const fMarketCap = toNum(stock.marketCapValue);
 	const fEbit = fOpMargin != null && fRevenue != null ? fOpMargin * fRevenue : null;
+
+	// Accounting-identity derivation when screener_financials.total_assets is NULL:
+	//   1) Net Income / ROA   (ROA = NI / Total Assets)
+	//   2) Equity + Debt      (Equity = totalEquity or NI / ROE; Debt = totalDebt or Equity * D/E)
+	const fDerivedEquity =
+		fRawTotalEquity ??
+		(fNetIncome != null && fNetIncome > 0 && resolvedRoe != null && resolvedRoe > 0
+			? fNetIncome / resolvedRoe
+			: null);
+	const fTotalDebt =
+		fRawTotalDebt ??
+		(fDerivedEquity != null && fDebtToEquity != null && fDebtToEquity >= 0
+			? fDerivedEquity * fDebtToEquity
+			: null);
+	const fTotalAssets =
+		fRawTotalAssets ??
+		(fNetIncome != null && fNetIncome > 0 && fRoaDecimal != null && fRoaDecimal > 0
+			? fNetIncome / fRoaDecimal
+			: fDerivedEquity != null && fDerivedEquity > 0
+				? fDerivedEquity + Math.max(0, fTotalDebt ?? 0)
+				: null);
 
 	const fallbackPiotroski =
 		toNum(derived?.piotroskiScore) == null &&
@@ -625,6 +677,14 @@ export async function getInstitutionalTearSheet(
 			)
 			: null;
 
+	// Unit-safe MarketCap / TotalDebt for Altman Z X4 (P/B / D/E is scale-invariant)
+	const fMcapToDebt =
+		fPb != null && fPb > 0 && fDebtToEquity != null && fDebtToEquity > 0
+			? fPb / fDebtToEquity
+			: fMarketCap != null && fMarketCap > 0 && fTotalDebt != null && fTotalDebt > 0
+				? (fTotalAssets != null && fTotalAssets < 1e6 ? (fMarketCap / 1e7) / fTotalDebt : fMarketCap / fTotalDebt)
+				: null;
+
 	const fallbackAltmanZ =
 		toNum(derived?.altmanZScore) == null &&
 		fTotalAssets != null &&
@@ -635,7 +695,7 @@ export async function getInstitutionalTearSheet(
 				totalAssets: fTotalAssets,
 				retainedEarnings: null,
 				ebit: fEbit,
-				marketCap: fMarketCap,
+				marketCap: fMcapToDebt != null && fTotalDebt != null && fTotalDebt > 0 ? fMcapToDebt * fTotalDebt : fMarketCap,
 				totalLiabilities: fTotalDebt,
 				revenue: fRevenue,
 			})?.score ?? null
@@ -703,6 +763,24 @@ export async function getInstitutionalTearSheet(
 			? Number((fRoce - 0.115).toFixed(4))
 			: null;
 
+	const fallbackAmihud = (() => {
+		if (toNum(derived?.amihudIlliquidity) != null) return null;
+		if (priceHistRows.length < 6) return null;
+		const chron = [...priceHistRows].reverse();
+		const dReturns: number[] = [];
+		const dTurnovers: number[] = [];
+		for (let i = 1; i < chron.length; i++) {
+			const prevC = toNum(chron[i - 1].close);
+			const currC = toNum(chron[i].close);
+			const vol = toNum(chron[i].volume) ?? 0;
+			if (prevC != null && prevC > 0 && currC != null) {
+				dReturns.push((currC - prevC) / prevC);
+				dTurnovers.push((currC * vol) / 100000); // ₹ Lakhs
+			}
+		}
+		return tearSheetFinCalc.calculateAmihudIlliquidity(dReturns, dTurnovers);
+	})();
+
 	const forensics: ForensicQualityMetrics = {
 		piotroskiScore: toNum(derived?.piotroskiScore) ?? fallbackPiotroski?.score ?? null,
 		piotroskiDetails:
@@ -715,7 +793,7 @@ export async function getInstitutionalTearSheet(
 		cashFlowConversionRatio: toNum(derived?.cashFlowConversionRatio) ?? fallbackCashConv,
 		cfoToEbitda: toNum(derived?.cfoToEbitda) ?? fallbackCfoEbitda,
 		evaSpread: toNum(derived?.evaSpread) ?? fallbackEvaSpread,
-		amihudIlliquidity: toNum(derived?.amihudIlliquidity),
+		amihudIlliquidity: toNum(derived?.amihudIlliquidity) ?? fallbackAmihud,
 		deliveryPercent: toNum(derived?.deliveryPercent),
 		deliveryVolumeRatio: toNum(derived?.deliveryVolumeRatio),
 		magicFormulaRank: toNum(derived?.magicFormulaRank),

@@ -2458,7 +2458,18 @@ function buildFull(
 				(price && eps && eps > 0 ? Math.round((price / eps) * 10) / 10 : null)
 			);
 		})(),
-		eps: dbData.eps ?? base.eps ?? null,
+		eps: (() => {
+			const directEps = dbData.eps ?? base.eps ?? null;
+			if (directEps != null && Number.isFinite(directEps)) return directEps;
+			const resolvedPe = base.pe ?? screener.pe ?? dbData.dbPeRatio ?? null;
+			if (price && price > 0 && resolvedPe && resolvedPe > 0) {
+				return Math.round((price / resolvedPe) * 100) / 100;
+			}
+			if (bookValue && bookValue > 0 && roe != null && roe !== 0) {
+				return Math.round((bookValue * roe) * 100) / 100;
+			}
+			return null;
+		})(),
 		roe,
 		roce: screener.roce ?? dbData.roce ?? null,
 		pbRatio,

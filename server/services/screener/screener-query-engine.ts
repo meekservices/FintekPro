@@ -32,6 +32,8 @@ import {
 	calculateForwardPe,
 	calculateAnalystConsensus,
 } from "./screener-enrichment-engine";
+import { computeReturnSeries, computeRiskMetrics } from "./returns-calculator";
+import { ingestSingleSymbolPriceHistory } from "./screener-price-history-service";
 import {
 	MACRO_SECTORS,
 	mapGranularToMacroSector,
@@ -1635,6 +1637,11 @@ export async function getStockDetail(rawSymbol: string) {
 			return2Y: screenerMasterSnapshots.return2Y,
 			return3Y: screenerMasterSnapshots.return3Y,
 			return5Y: screenerMasterSnapshots.return5Y,
+			beta: screenerMasterSnapshots.beta,
+			sharpeRatio1Y: screenerMasterSnapshots.sharpeRatio1Y,
+			sortinoRatio1Y: screenerMasterSnapshots.sortinoRatio1Y,
+			volatility30D: screenerMasterSnapshots.volatility30D,
+			maxDrawdown1Y: screenerMasterSnapshots.maxDrawdown1Y,
 		})
 			.from(screenerMasterSnapshots)
 			.where(eq(screenerMasterSnapshots.symbol, symbol))
@@ -1868,11 +1875,16 @@ export async function getStockDetail(rawSymbol: string) {
 		derivedRecord = SmartBackfillService.deriveJitFallbackMetrics(stockWithReturns, financials, dcfRecord) as any;
 		missingFields.push("derived");
 	} else if (masterSnapshot[0]) {
-		// Fill in missing returns if derived table didn't have 5Y return
+		// Fill in missing returns & risk metrics if derived table didn't have them
 		if (derivedRecord.return1Y == null && masterSnapshot[0].return1Y != null) (derivedRecord as any).return1Y = String(masterSnapshot[0].return1Y);
 		if (derivedRecord.return2Y == null && masterSnapshot[0].return2Y != null) (derivedRecord as any).return2Y = String(masterSnapshot[0].return2Y);
 		if (derivedRecord.return3Y == null && masterSnapshot[0].return3Y != null) (derivedRecord as any).return3Y = String(masterSnapshot[0].return3Y);
 		if (derivedRecord.return5Y == null && masterSnapshot[0].return5Y != null) (derivedRecord as any).return5Y = String(masterSnapshot[0].return5Y);
+		if ((derivedRecord as any).beta == null && masterSnapshot[0].beta != null) (derivedRecord as any).beta = String(masterSnapshot[0].beta);
+		if ((derivedRecord as any).sharpeRatio1Y == null && masterSnapshot[0].sharpeRatio1Y != null) (derivedRecord as any).sharpeRatio1Y = String(masterSnapshot[0].sharpeRatio1Y);
+		if ((derivedRecord as any).sortinoRatio1Y == null && masterSnapshot[0].sortinoRatio1Y != null) (derivedRecord as any).sortinoRatio1Y = String(masterSnapshot[0].sortinoRatio1Y);
+		if ((derivedRecord as any).volatility30D == null && masterSnapshot[0].volatility30D != null) (derivedRecord as any).volatility30D = String(masterSnapshot[0].volatility30D);
+		if ((derivedRecord as any).maxDrawdown1Y == null && masterSnapshot[0].maxDrawdown1Y != null) (derivedRecord as any).maxDrawdown1Y = String(masterSnapshot[0].maxDrawdown1Y);
 		if ((derivedRecord as any).momentumScore == null) {
 			const r1y = derivedRecord.return1Y != null ? Number(derivedRecord.return1Y) : (masterSnapshot[0]?.return1Y != null ? Number(masterSnapshot[0].return1Y) : null);
 			const r3m = masterSnapshot[0]?.return3M != null ? Number(masterSnapshot[0].return3M) : null;
@@ -1883,6 +1895,115 @@ export async function getStockDetail(rawSymbol: string) {
 			} else {
 				(derivedRecord as any).momentumScore = "50.00";
 			}
+		}
+	}
+
+	// Read-through OHLCV return & risk-ratio fallback (with async write-back + Yahoo backfill if missing)
+	const needsOhlcvMetrics =
+		derivedRecord != null &&
+		((derivedRecord as any).return1Y == null ||
+			(derivedRecord as any).sharpeRatio1Y == null ||
+			(derivedRecord as any).beta == null ||
+			(derivedRecord as any).volatility30D == null ||
+			(derivedRecord as any).maxDrawdown1Y == null);
+
+	if (needsOhlcvMetrics) {
+		try {
+			const histRes = await db.execute(sql`
+				SELECT date, close FROM screener_price_history
+				WHERE symbol = ${symbol}
+				ORDER BY date ASC
+				LIMIT 1300
+			`);
+			const histRows = ((histRes as any).rows ?? []) as { date: string; close: string | number }[];
+			if (histRows.length >= 22) {
+				const closes = histRows.map((r) => Number(r.close));
+				const dates = histRows.map((r) => String(r.date).substring(0, 10));
+
+				const niftyRes = await db.execute(sql`
+					SELECT date, close FROM screener_price_history
+					WHERE symbol = '^NSEI'
+					ORDER BY date ASC
+					LIMIT 1300
+				`);
+				const niftyByDate = new Map<string, number>(
+					(((niftyRes as any).rows ?? []) as { date: string; close: string | number }[]).map((r) => [
+						String(r.date).substring(0, 10),
+						Number(r.close),
+					]),
+				);
+				const alignedStock: number[] = [];
+				const alignedNifty: number[] = [];
+				if (niftyByDate.size > 0) {
+					for (let i = 0; i < dates.length; i++) {
+						const nc = niftyByDate.get(dates[i]);
+						if (nc !== undefined && Number.isFinite(nc)) {
+							alignedStock.push(closes[i]);
+							alignedNifty.push(nc);
+						}
+					}
+				}
+				const stockForRisk = alignedStock.length >= 22 ? alignedStock : closes;
+				const rets = computeReturnSeries(closes, dates);
+				const risk = computeRiskMetrics(stockForRisk, alignedNifty);
+
+				const d = derivedRecord as any;
+				if (d.return1W == null && rets.return1W != null) d.return1W = String(rets.return1W);
+				if (d.return1M == null && rets.return1M != null) d.return1M = String(rets.return1M);
+				if (d.return3M == null && rets.return3M != null) d.return3M = String(rets.return3M);
+				if (d.return6M == null && rets.return6M != null) d.return6M = String(rets.return6M);
+				if (d.return1Y == null && rets.return1Y != null) d.return1Y = String(rets.return1Y);
+				if (d.return2Y == null && rets.return2Y != null) d.return2Y = String(rets.return2Y);
+				if (d.return3Y == null && rets.return3Y != null) d.return3Y = String(rets.return3Y);
+				if (d.return5Y == null && rets.return5Y != null) d.return5Y = String(rets.return5Y);
+				if (d.returnYTD == null && rets.returnYTD != null) d.returnYTD = String(rets.returnYTD);
+				if (d.beta == null && risk.beta != null) d.beta = String(risk.beta);
+				if (d.sharpeRatio1Y == null && risk.sharpeRatio1Y != null) d.sharpeRatio1Y = String(risk.sharpeRatio1Y);
+				if (d.sortinoRatio1Y == null && risk.sortinoRatio1Y != null) d.sortinoRatio1Y = String(risk.sortinoRatio1Y);
+				if (d.maxDrawdown1Y == null && risk.maxDrawdown1Y != null) d.maxDrawdown1Y = String(risk.maxDrawdown1Y);
+				if (d.volatility30D == null && risk.volatility30D != null) d.volatility30D = String(risk.volatility30D);
+
+				// Fire-and-forget write-through persistence to screener_derived_metrics
+				void db.execute(sql`
+					UPDATE screener_derived_metrics SET
+						return_1w           = COALESCE(return_1w, ${rets.return1W}),
+						return_1m           = COALESCE(return_1m, ${rets.return1M}),
+						return_3m           = COALESCE(return_3m, ${rets.return3M}),
+						return_6m           = COALESCE(return_6m, ${rets.return6M}),
+						return_1y           = COALESCE(return_1y, ${rets.return1Y}),
+						return_2y           = COALESCE(return_2y, ${rets.return2Y}),
+						return_3y           = COALESCE(return_3y, ${rets.return3Y}),
+						return_5y           = COALESCE(return_5y, ${rets.return5Y}),
+						return_ytd          = COALESCE(return_ytd, ${rets.returnYTD}),
+						beta                = COALESCE(beta, ${risk.beta}),
+						sharpe_ratio_1y     = COALESCE(sharpe_ratio_1y, ${risk.sharpeRatio1Y}),
+						sortino_ratio_1y    = COALESCE(sortino_ratio_1y, ${risk.sortinoRatio1Y}),
+						max_drawdown_1y     = COALESCE(max_drawdown_1y, ${risk.maxDrawdown1Y}),
+						volatility_30d      = COALESCE(volatility_30d, ${risk.volatility30D}),
+						return_vs_nifty_1y  = COALESCE(return_vs_nifty_1y, ${risk.returnVsNifty1Y}),
+						last_calculated     = NOW()
+					WHERE symbol = ${symbol}
+				`).catch(() => {});
+			} else {
+				// Price history not yet populated for this symbol — trigger single-symbol backfill asynchronously
+				void ingestSingleSymbolPriceHistory(symbol).catch(() => {});
+			}
+		} catch {
+			// Non-fatal fallback
+		}
+	}
+
+	// Derive EPS via Price / P/E (or Book Value * ROE) if financials[0].eps is NULL
+	if (financials[0] && financials[0].eps == null) {
+		const px = stock.currentPrice != null ? Number(stock.currentPrice) : null;
+		const peVal = financials[0].peRatio != null ? Number(financials[0].peRatio) : (stock.peRatio != null ? Number(stock.peRatio) : null);
+		const bvVal = financials[0].bookValue != null ? Number(financials[0].bookValue) : null;
+		const roeRaw = financials[0].roe != null ? Number(financials[0].roe) : (stock.roe != null ? Number(stock.roe) : null);
+		const roeDec = roeRaw != null && Number.isFinite(roeRaw) ? (Math.abs(roeRaw) > 1.5 ? roeRaw / 100 : roeRaw) : null;
+		if (px != null && px > 0 && peVal != null && peVal > 0) {
+			(financials[0] as any).eps = (px / peVal).toFixed(2);
+		} else if (bvVal != null && bvVal > 0 && roeDec != null && roeDec !== 0) {
+			(financials[0] as any).eps = (bvVal * roeDec).toFixed(2);
 		}
 	}
 

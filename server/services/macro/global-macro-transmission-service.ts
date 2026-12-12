@@ -540,11 +540,18 @@ export class GlobalMacroTransmissionService {
 			},
 		];
 
+		const crudeNarrativeBand =
+			brentPrice <= 80
+				? "within the domestic comfort band (<$80)"
+				: brentPrice <= 85
+					? "in the monitored band ($80–$85)"
+					: "above the $85 stress threshold";
+
 		const summary =
 			macroBias === "STRONG_TAILWIND" || macroBias === "MODERATE_TAILWIND"
-				? `Global factors are providing a supportive macro tailwind (Score: ${globalTailwindScore}/100, Bias: ${macroBias.replace("_", " ")}). Crude oil consolidating at $${brentPrice.toFixed(1)}/bbl within the domestic comfort band, combined with an attractive sovereign spread (+${spreadBps} bps), underpins positive risk appetite in Indian equities.`
+				? `Global factors are providing a supportive macro tailwind (Score: ${globalTailwindScore}/100, Bias: ${macroBias.replace("_", " ")}). Crude oil trading at $${brentPrice.toFixed(1)}/bbl ${crudeNarrativeBand}, combined with an attractive sovereign spread (+${spreadBps} bps), underpins positive risk appetite in Indian equities.`
 				: macroBias === "NEUTRAL"
-					? `Global macroeconomic transmission is balanced (Score: ${globalTailwindScore}/100). Brent crude at $${brentPrice.toFixed(1)}/bbl and FII/DII liquidity equilibrium support rangebound consolidation.`
+					? `Global macroeconomic transmission is balanced (Score: ${globalTailwindScore}/100). Brent crude at $${brentPrice.toFixed(1)}/bbl (${crudeNarrativeBand}) and FII/DII liquidity equilibrium support rangebound consolidation.`
 					: `Global transmission exhibits defensive pressure (Score: ${globalTailwindScore}/100, Bias: ${macroBias.replace("_", " ")}). Advisors should emphasize multi-asset funds, Target Maturity G-Secs, and disciplined equity SIPs.`;
 
 		const report: GlobalMacroReport = {

@@ -268,15 +268,37 @@ export async function calculateDerivedMetrics(symbol: string): Promise<void> {
 	else fintekRating = 1;
 
 	// ── Advanced Micro Factors (Forensic, Liquidity, Capital Allocation) ──
-	const totalAssets = safeNum(finObj.totalAssets);
+	const rawTotalAssets = safeNum(finObj.totalAssets);
+	const rawTotalEquity = safeNum(finObj.totalEquity);
 	const netIncome = safeNum(finObj.netIncome);
 	const ocf = safeNum(finObj.operatingCashFlow);
 	const fcf = safeNum(finObj.freeCashFlow);
 	const rev = safeNum(finObj.revenue);
-	const debt = safeNum(finObj.totalDebt);
+	const rawDebt = safeNum(finObj.totalDebt);
 	const grossMarginVal = safeNum(finObj.grossMargin);
 	const opMarginDecimal = toDecimalRatio(opm);
+	const roaDecimal = toDecimalRatio(roa);
+	const roeDecimal = toDecimalRatio(roe);
 	const marketCapVal = safeNum(stockRow?.marketCapValue);
+
+	// Accounting-identity fallback when total_assets is NULL in screener_financials:
+	//   1) Net Income / ROA   (ROA = NI / Total Assets)
+	//   2) Equity + Debt      (Equity = totalEquity or NI / ROE; Debt = totalDebt or Equity * D/E)
+	const derivedEquity =
+		rawTotalEquity ??
+		(netIncome != null && netIncome > 0 && roeDecimal != null && roeDecimal > 0
+			? netIncome / roeDecimal
+			: null);
+	const debt =
+		rawDebt ??
+		(derivedEquity != null && de != null && de >= 0 ? derivedEquity * de : null);
+	const totalAssets =
+		rawTotalAssets ??
+		(netIncome != null && netIncome > 0 && roaDecimal != null && roaDecimal > 0
+			? netIncome / roaDecimal
+			: derivedEquity != null && derivedEquity > 0
+				? derivedEquity + Math.max(0, debt ?? 0)
+				: null);
 
 	// 1. Sloan Accrual Ratio = (Net Income - OCF) / Total Assets
 	const sloanAccrual = (netIncome != null && ocf != null && totalAssets != null && totalAssets > 0)
@@ -358,15 +380,21 @@ export async function calculateDerivedMetrics(symbol: string): Promise<void> {
 		)
 		: null;
 
-	// 7. Altman Z-Score (computed from real balance sheet & income inputs when totalAssets > 0)
+	// 7. Altman Z-Score (unit-safe X4 via P/B / D/E when debt/marketCap scales differ)
 	const ebitVal = opMarginDecimal != null && rev != null ? opMarginDecimal * rev : null;
+	const mcapToDebtUnitsSafe =
+		pb != null && pb > 0 && de != null && de > 0
+			? pb / de
+			: marketCapVal != null && marketCapVal > 0 && debt != null && debt > 0
+				? (totalAssets != null && totalAssets < 1e6 ? (marketCapVal / 1e7) / debt : marketCapVal / debt)
+				: null;
 	const altmanZ = totalAssets != null && totalAssets > 0 && (rev != null || ebitVal != null)
 		? computeAltmanZ({
 			workingCapital: null,
 			totalAssets,
 			retainedEarnings: null,
 			ebit: ebitVal,
-			marketCap: marketCapVal,
+			marketCap: mcapToDebtUnitsSafe != null && debt != null && debt > 0 ? mcapToDebtUnitsSafe * debt : marketCapVal,
 			totalLiabilities: debt,
 			revenue: rev,
 		})
