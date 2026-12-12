@@ -1,9 +1,9 @@
 # FintekPro Policy & Standard Operating Procedure (SOP): YouTube Video & Tutorial Creation
 
 **Document Code**: `FINTEK-POL-SOP-YT-2026-01`  
-**Standard Version**: `YT-SOP v3.2.0`  
+**Standard Version**: `YT-SOP v3.3.0`  
 **Quality Tier**: **100% Cloud Autonomous Self-Developing Institutional Media & Revenue Engine** *(Regulatory-Fiduciary, Broadcast-Tier, Zero-Mac & Zero-GCP-Egress Standard)*  
-**Effective Date**: December 12, 2026 (v3.2.0 Full Academy Dedicated Quota `100 video_insert / 15/day`, Exact Pacific-Midnight Quota Window, Zero-Copy Marathon Streaming, Growth Cadence Separation & Post-Upload Cleanup Governance; v3.1.0 Dec 11, 2026 Cloud Autonomous Publisher & Compliance Gate; v3.0.0 Autonomous Asset Governance; v2.2.0 Native 30fps Swift Studio; v2.1.0 Dec 9, 2026; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
+**Effective Date**: December 12, 2026 (v3.3.0 "Practice With Me" Quantitative Whiteboard Series & Institutional Learning Toolkit; v3.2.0 Dec 12, 2026 Full Academy Dedicated Quota `100 video_insert / 15/day`, Exact Pacific-Midnight Quota Window, Zero-Copy Marathon Streaming, Growth Cadence Separation & Post-Upload Cleanup Governance; v3.1.0 Dec 11, 2026 Cloud Autonomous Publisher & Compliance Gate; v3.0.0 Autonomous Asset Governance; v2.2.0 Native 30fps Swift Studio; v2.1.0 Dec 9, 2026; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
 **Regulatory Learning Mode**: **ACTIVE (Multi-Regulator Continuous Ingestion & SOP Evolution)**  
 **Governing Authorities**: SEBI (IA, MFD, Advertising & Educational Content Circulars), NISM, AMFI, CBDT / Ministry of Finance, RBI, IRDAI, PFRDA, MCA, IRS, YouTube Creator & Synthetic Media Policies, & FintekPro Legal/Compliance Council  
 **Applicability**: Academy Content Desk, Marketing & Growth, Engineering & Automation Scripts, Compliance Officers, Partner Educators, and All AI Agents  
@@ -322,3 +322,20 @@ Before `fintekpro-youtube-publisher` initiates any autonomous YouTube upload on 
 - **Strict Dual-Channel & Infrastructure Firewall:**
   - **FintekPro Academy (`@fintekpro`, `UCmYaciIu5DxAZ5w0ydgjomg`):** Finance, NISM, IRDAI, CFP, Markets (`fintekpro.com` / `academy.fintekpro.com`). Always `madeForKids: false`; SEBI/IRDAI Compliance Gate mandatory.
   - **Gurukul by FintekPro (`@fintekprogurukul`, `UCzxXnlATkv0RTZFXV1BJC9A`):** Preschool (Bal Vatika) through Class 12 & General Beyond-12 (`gurukul.fintekpro.com`). Strictly isolated PostgreSQL (`gurukul_db`), isolated Cloud Run service (`gurukul-app`), isolated Firebase Hosting (`gurukul-fintekpro`), separate YouTube OAuth token, and DPDP child-safety (`madeForKids: true` for Bal Vatika & Primary).
+
+### 10.8 "Practice With Me" Quantitative Whiteboard Series & Institutional Learning Toolkit (`v3.3.0`)
+To maximize candidate exam mastery, YouTube watch-time retention, and `academy.fintekpro.com` Pro Pass conversion at **₹0 extra hosting cost**, FintekPro Academy authorizes the following teaching and learning tools strictly within SEBI/IRDAI/FASP-AI v1.0, `DATA_CORRECTNESS_POLICY.md`, and `SOP_DPDP_DATA_PRIVACY_AND_LLM_FIREWALL.md` guardrails:
+
+1. **"Practice With Me" Quantitative Solve-Along Series (Dedicated Playlist: *Practice With Me: NISM, IRDAI & CFP Numericals on Whiteboard*):**
+   - **Target Topics:** Worked quantitative & regulatory numericals (NAV, TER, LTCG/STCG §112A/§111A, CAGR/XIRR, Sharpe/Beta, Black-76/Option Greeks, Bond YTM/Modified Duration/DV01, IRF/CTD, IRDAI Free-Look/SSV/Claim TAT).
+   - **Mandatory 4-Beat Structure (3 Graded Questions: Foundation → Exam PYQ → Regulatory Trap):**
+     - *Beat 1 (15s):* Present the exam question cleanly on screen with workbook/circular citation.
+     - *Beat 2 (10s):* Visual 10-second think countdown + 1-line formula hint so candidates actively attempt Step 1.
+     - *Beat 3 (40s):* Voice-synced, left-to-right animated blackboard solve with color-coded ink (`white` = givens, `cyan` = statutory formula, `amber` = substitution & `EXAM TRAP` callout, `emerald` = boxed final answer with units).
+     - *Beat 4 (15s):* Unsolved Q4 ("Your Turn!") routing viewers directly to `https://academy.fintekpro.com/<track>` to solve on the portal whiteboard or timed mock test.
+   - **Cadence:** Alternates with Concept Chapters at the **`07:30 PM IST`** slot (**Mon/Wed/Fri:** Concept Masterclass; **Tue/Thu/Sat:** "Practice With Me" Whiteboard Solve) plus companion `9:16` *"Solve This 1-Mark Numerical in 15s!"* Shorts.
+2. **Authorized Academy Portal Interactive Tools (Within Regulatory Guardrails):**
+   - **Interactive Quantitative Whiteboard + AI Vision Step-Checker & Snap-a-Photo Exam Solver:** Candidates can write out derivations or snap a textbook/workbook question for Socratic step-by-step error checking — strictly **Educational / Exam-Prep Only** (zero client PAN/Aadhaar/folio PII, zero live buy/sell stock advice, mandatory SEBI/FASP-AI educational disclaimer).
+   - **Deterministic Quantitative Simulators (Client-Side — ₹0 cost):** Interactive sliders for SIP/XIRR/Compounding, Bond Price–Yield/Modified Duration, Option Payoff/Greeks, and Tax Slab/LTCG calculations — all math MUST be 100% deterministic per `DATA_CORRECTNESS_POLICY.md` (zero synthetic approximations).
+   - **1-Click Printable 1-Page Exam Cheat-Sheets:** Browser print-to-PDF formula & circular revision sheets stamped with the exact NISM/IRDAI/SEBI workbook edition & effective date.
+   - **Timed Certification Mock Mode, Verifiable Completion Certificates (`≥80%`), & DPDP Self-Service Data Rights:** Countdown mock exams with instant weak-topic diagnosis, credentialed certificates, and 1-click data export/erasure controls.
