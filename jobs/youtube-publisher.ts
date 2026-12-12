@@ -756,16 +756,16 @@ async function runPublisherBody(): Promise<number> {
 }
 
 async function main(): Promise<void> {
-	const result = await withDistributedLock(
+	const lockResult = await withDistributedLock(
 		JOB_NAME,
 		20 * 60, // 20-min lease for up to 6 video uploads
 		async () => runPublisherBody(),
 	);
-	if (result === null) {
+	if (!lockResult.executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
 		process.exit(0);
 	}
-	process.exit(result);
+	process.exit(typeof lockResult.result === "number" ? lockResult.result : 0);
 }
 
 main().catch((err) => {
