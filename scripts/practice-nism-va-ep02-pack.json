@@ -1,0 +1,187 @@
+{
+  "packId": "practice-nism-va-vd-2026-ep02",
+  "trackSlug": "nism",
+  "courseId": "nism-va",
+  "stem": "NISM_VA_VD_PracticeWithMe_Ep02_10_MF_Budget2026_Traps_16x9_v01",
+  "title": "Practice With Me: 10 NISM Series V-A & V-D Mutual Fund Traps (2026 Drill)",
+  "badge": "PRACTICE WITH ME",
+  "markingRule": "+1 | V-A ZERO NEG / V-D -0.10",
+  "accentHex": "#10B981",
+  "countdownSec": 8,
+  "audioOutDir": "exports/audio/practice_nism_va_ep02",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "thumbBadge": "PRACTICE WITH ME",
+  "thumbLine1": "10 NISM V-A/V-D",
+  "thumbLine2": "2026 TRAPS!",
+  "thumbSub": "MF DISTRIBUTOR • SIF • BUDGET 2026 TAX TIMED DRILL",
+  "academyUrl": "https://academy.fintekpro.com/nism/series-va",
+  "introText": "Welcome to FintekPro Academy Practice With Me! Today we test 10 guaranteed NISM Series V-A and Series V-D Mutual Fund exam traps updated for 2026 SEBI and Budget tax rules. You get 8 seconds per question — track your score out of 10!",
+  "outroText": "Time up! Drop your score out of 10 in the comments! Practice all 100 timed NISM CBT mocks, Flip Flashcards, and download your free 1-page formula sheet at academy.fintekpro.com!",
+  "questions": [
+    {
+      "id": "pwm-nism-01",
+      "shortClip": true,
+      "shortStem": "NISM_Practice_Q01_LTCG_112A_87A_Short_9x16_v01",
+      "topic": "Equity MF LTCG §112A & §87A Trap",
+      "question": "Under Finance Act 2024–2026, what is the Equity Mutual Fund LTCG tax rate (>12 months) and does it qualify for the §87A rebate?",
+      "options": [
+        "10% above ₹1 lakh; eligible for §87A rebate",
+        "12.5% above ₹1.25 lakh; strictly EXCLUDED from §87A rebate",
+        "20% flat with indexation",
+        "Tax-free up to ₹12 lakh total income"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "§112A Equity LTCG = 12.5% above ₹1.25L (no indexation) and NEVER qualifies for §87A rebate!",
+      "promptSpeech": "Question 1. Under Finance Act 2024 to 2026, what is the Equity Mutual Fund long-term capital gains tax rate beyond 12 months, and does it qualify for the Section 87-A rebate? A, 10 percent above 1 lakh with rebate. B, 12.5 percent above 1.25 lakh, strictly excluded from Section 87-A rebate. C, 20 percent with indexation. Or D, tax-free up to 12 lakh. 8 seconds start now!",
+      "revealSpeech": "Correct answer is B — 12.5 percent above 1.25 lakh rupees, strictly excluded from the Section 87-A rebate! Even if total income is under 12 lakh, Section 112-A special-rate tax still applies."
+    },
+    {
+      "id": "pwm-nism-02",
+      "shortClip": false,
+      "topic": "Section 50AA Debt MF & Gold ETF Split",
+      "question": "Effective April 1, 2025 under amended Section 50AA, which mutual fund category is taxed strictly at investor slab rate regardless of holding period?",
+      "options": [
+        "All Gold ETFs and International Funds",
+        "Funds investing >65% in Debt & Money Market instruments",
+        "Balanced Advantage Funds",
+        "Equity Linked Savings Schemes (ELSS)"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Amended §50AA applies ONLY to >65% Debt/Money Market funds — Gold ETFs (>12m) & Intl FoFs (>24m) pay 12.5% LTCG!",
+      "promptSpeech": "Question 2. Effective April 1, 2025 under amended Section 50-A-A, which mutual fund category is taxed strictly at slab rate regardless of holding period? A, all Gold ETFs and International funds. B, funds investing over 65 percent in debt and money market instruments. C, Balanced Advantage Funds. Or D, E-L-S-S. Think fast!",
+      "revealSpeech": "Answer is B — over 65 percent debt and money market funds! Finance Act 2025 narrowed Section 50-A-A so Gold ETFs held over 12 months and International Fund of Funds over 24 months now enjoy 12.5 percent LTCG."
+    },
+    {
+      "id": "pwm-nism-03",
+      "shortClip": false,
+      "topic": "Direct vs Regular Plan NAV & TER",
+      "question": "Comparing the Direct Plan and Regular Plan of the exact same Mutual Fund scheme, which statement is ALWAYS true?",
+      "options": [
+        "Direct Plan has HIGHER TER and LOWER NAV",
+        "Direct Plan has LOWER TER and HIGHER NAV (zero distributor trail)",
+        "Both plans have identical NAV every day",
+        "Direct Plan holds different underlying stocks"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Same portfolio, lower TER (zero commission) → Direct Plan ALWAYS compounds to a HIGHER NAV!",
+      "promptSpeech": "Question 3. Comparing the Direct Plan and Regular Plan of the exact same mutual fund scheme, which statement is always true? A, Direct has higher T-E-R and lower N-A-V. B, Direct has lower T-E-R and higher N-A-V due to zero distributor trail. C, identical N-A-V. Or D, different stocks. Clock is ticking!",
+      "revealSpeech": "Answer is B — Direct Plan has lower Total Expense Ratio and higher N-A-V! Both plans share the exact same underlying portfolio."
+    },
+    {
+      "id": "pwm-nism-04",
+      "shortClip": true,
+      "shortStem": "NISM_Practice_Q04_SIF_10Lakh_Short_9x16_v01",
+      "topic": "SEBI MF-SIF ₹10 Lakh Minimum Ticket",
+      "question": "Under SEBI Specialized Investment Fund (SIF) regulations (NISM V-D Sept 2026 Workbook), what is the minimum investment threshold per investor PAN?",
+      "options": [
+        "₹5 lakh across all AMCs",
+        "₹10 lakh per PAN across SIF strategies of an AMC (exempt for Accredited Investors)",
+        "₹50 lakh (same as PMS)",
+        "₹1 crore (same as AIF)"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "SIF sits right between MF and PMS: ₹10L per PAN (partial redemptions cannot breach ₹10L floor)!",
+      "promptSpeech": "Question 4 for Series V-D! Under SEBI Specialized Investment Fund, or S-I-F, regulations, what is the minimum investment threshold per investor PAN? A, 5 lakh. B, 10 lakh rupees per PAN, exempt for Accredited Investors. C, 50 lakh like P-M-S. Or D, 1 crore like A-I-F. 8 seconds!",
+      "revealSpeech": "Correct answer is B — 10 lakh rupees per PAN! Remember the classic exam trap: partial redemptions cannot breach this 10 lakh floor, unless the dip is purely due to market fall."
+    },
+    {
+      "id": "pwm-nism-05",
+      "shortClip": false,
+      "topic": "Exit Load Beneficiary Rule",
+      "question": "When an investor redeems mutual fund units within 6 months and pays a 1% Exit Load, where is that exit load money credited?",
+      "options": [
+        "To the Mutual Fund Distributor as extra commission",
+        "To the AMC's corporate profit account",
+        "Back into the Mutual Fund scheme (benefiting remaining unit holders)",
+        "To SEBI's Investor Protection Fund"
+      ],
+      "correctIndex": 2,
+      "trapLabel": "100% of Exit Load is credited BACK to the scheme — NEVER to the AMC or distributor!",
+      "promptSpeech": "Question 5. When an investor redeems mutual fund units early and pays a 1 percent exit load, where is that exit load credited? A, to the distributor. B, to the A-M-C profit account. C, back into the mutual fund scheme for remaining investors. Or D, to Seb-ee. Go!",
+      "revealSpeech": "Answer is C — 100 percent of exit load is credited right back into the scheme to protect remaining long-term unit holders!"
+    },
+    {
+      "id": "pwm-nism-06",
+      "shortClip": false,
+      "topic": "SEBI 2026 Mutual Fund Nomination Cap",
+      "question": "Under SEBI's revised May 2026 Nomination Circular (effective Sept 1, 2026), what is the maximum number of nominees allowed in a single mutual fund folio?",
+      "options": [
+        "Only 1 nominee",
+        "Up to 3 nominees",
+        "Up to 10 nominees",
+        "Unlimited nominees"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "SEBI's May 2026 circular revised folio/demat nomination cap back from 10 → up to 3 nominees!",
+      "promptSpeech": "Question 6. Under Seb-ee's May 2026 Nomination Circular effective September 1, 2026, what is the maximum number of nominees allowed in a mutual fund folio? A, only 1. B, up to 3 nominees. C, up to 10 nominees. Or D, unlimited. Lock your answer!",
+      "revealSpeech": "Answer is B — up to 3 nominees! Seb-ee revised the earlier 10-nominee limit back to 3 nominees effective September 1, 2026."
+    },
+    {
+      "id": "pwm-nism-07",
+      "shortClip": true,
+      "shortStem": "NISM_Practice_Q07_NAV_ExitLoad_Numerical_Short_9x16_v01",
+      "topic": "NAV & Exit Load Numerical",
+      "question": "A scheme has Market Value ₹410 Cr, Liabilities ₹10 Cr, and 8 Cr outstanding units. If Exit Load is 1%, what is the Redemption Price per unit?",
+      "options": [
+        "₹50.00",
+        "₹49.50",
+        "₹50.50",
+        "₹51.25"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "NAV = (410 − 10) ÷ 8 = ₹50.00; Redemption Price = ₹50 × (1 − 1%) = ₹49.50 (exit load REDUCES payout)!",
+      "promptSpeech": "Question 7 — Numerical Drill! A scheme has market value of 410 crore rupees, liabilities of 10 crore, and 8 crore outstanding units. If exit load is 1 percent, what is the redemption price per unit? A, 50 rupees. B, 49 rupees 50 paise. C, 50 rupees 50 paise. Or D, 51 rupees 25 paise. Pause if needed!",
+      "revealSpeech": "Answer is B — 49 rupees 50 paise! First subtract 10 crore liabilities from 410 crore and divide by 8 crore units to get 50 rupee N-A-V, then deduct 1 percent exit load to get 49.50."
+    },
+    {
+      "id": "pwm-nism-08",
+      "shortClip": false,
+      "topic": "ELSS SIP Lock-In Trap",
+      "question": "An investor runs a monthly ₹10,000 SIP in an ELSS fund from Jan 2026 to Dec 2026. When can they redeem ALL 12 SIP installments?",
+      "options": [
+        "Jan 2029 (3 years from the very first SIP)",
+        "Dec 2029 (each SIP installment has its own independent 3-year lock-in)",
+        "Anytime after 1 year",
+        "Dec 2031 (5-year lock-in)"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Every single ELSS SIP installment locks in separately for 3 years from its allotment date!",
+      "promptSpeech": "Question 8. An investor runs a monthly 10,000 rupee S-I-P in an E-L-S-S fund from January 2026 to December 2026. When can they redeem all 12 installments? A, January 2029. B, December 2029, because each installment has its own 3-year lock-in. C, after 1 year. Or D, December 2031. 8 seconds!",
+      "revealSpeech": "Answer is B — December 2029! Every single E-L-S-S S-I-P installment has its own independent 3-year lock-in from its allotment date."
+    },
+    {
+      "id": "pwm-nism-09",
+      "shortClip": false,
+      "topic": "Stamp Duty on MF Purchase",
+      "question": "What is the statutory Stamp Duty levied on Mutual Fund unit purchases, SIP allotments, and Switch-Ins across India?",
+      "options": [
+        "0.05% on redemption",
+        "0.005% on unit allotment (purchase, SIP, switch-in & IDCW reinvestment)",
+        "0.10% on equity funds only",
+        "Zero stamp duty on SIPs"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "0.005% Stamp Duty applies on ALL purchases/SIPs/switch-ins — NEVER on redemptions!",
+      "promptSpeech": "Question 9. What is the statutory stamp duty levied on mutual fund unit purchases, S-I-P allotments, and switch-ins in India? A, 0.05 percent on redemption. B, 0.005 percent on unit allotment. C, 0.10 percent on equity only. Or D, zero on S-I-Ps. Your turn!",
+      "revealSpeech": "Answer is B — 0.005 percent on every purchase, S-I-P, switch-in, and dividend reinvestment! Remember, stamp duty is never charged on redemptions."
+    },
+    {
+      "id": "pwm-nism-10",
+      "shortClip": false,
+      "topic": "SEBI SIF Unhedged Short Cap",
+      "question": "Under SEBI's Specialized Investment Fund (SIF) framework, what is the maximum permissible UNHEDGED short derivative exposure as a percentage of net assets?",
+      "options": [
+        "10% of net assets",
+        "25% of net assets (within overall 100% gross exposure cap)",
+        "50% of net assets",
+        "100% unlimited shorting"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "SIF unhedged short derivatives are capped strictly at ≤25% of Net Assets (gross ≤100%)!",
+      "promptSpeech": "Final Question 10 for Series V-D! Under Seb-ee's Specialized Investment Fund framework, what is the maximum unhedged short derivative exposure allowed as a percentage of net assets? A, 10 percent. B, 25 percent of net assets within the 100 percent gross cap. C, 50 percent. Or D, 100 percent. Final 8 seconds!",
+      "revealSpeech": "Answer is B — 25 percent of net assets, strictly within the overall 100 percent gross exposure limit! Drop your score out of 10 below!"
+    }
+  ]
+}

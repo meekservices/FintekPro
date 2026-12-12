@@ -10,6 +10,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { logger } from "../logger";
 import { academyTracksService } from "../services/academy-tracks-service";
+import { academyPracticeStateService } from "../services/academy-practice-state-service";
 import { academyCertificateService } from "../services/academy-certificate-service";
 import {
 	calculateBondDuration,
@@ -301,6 +302,67 @@ router.post(
 			status: "ok",
 		});
 		sendOk(res, output);
+	}),
+);
+
+const practiceStatePutSchema = z.object({
+	mistakes: z.record(z.string(), z.unknown()).default({}),
+	masteredCards: z.record(z.string(), z.boolean()).default({}),
+	readinessPct: z.number().min(0).max(100).default(0),
+});
+
+/**
+ * GET /api/academy/practice-state/:trackSlug
+ * Fetch signed-in learner's cross-device Mistake Notebook & Flashcards mastery.
+ */
+router.get(
+	"/practice-state/:trackSlug",
+	asyncHandler(async (req, res) => {
+		const userId = (req as Request & { user?: { id?: string } }).user?.id;
+		const trackSlug = String(req.params.trackSlug || "").trim().toLowerCase().slice(0, 64);
+		if (!userId) {
+			sendOk(res, { trackSlug, mistakes: {}, masteredCards: {}, readinessPct: 0, updatedAt: null, synced: false });
+			return;
+		}
+		if (!/^[a-z0-9-]+$/.test(trackSlug)) {
+			sendErr(res, 400, "INVALID_TRACK_SLUG", "Invalid track slug", false);
+			return;
+		}
+		const state = await academyPracticeStateService.getState(userId, trackSlug);
+		sendOk(res, { ...state, synced: true });
+	}),
+);
+
+/**
+ * PUT /api/academy/practice-state/:trackSlug
+ * Persist signed-in learner's cross-device Mistake Notebook & Flashcards mastery.
+ */
+router.put(
+	"/practice-state/:trackSlug",
+	asyncHandler(async (req, res) => {
+		const userId = (req as Request & { user?: { id?: string } }).user?.id;
+		const trackSlug = String(req.params.trackSlug || "").trim().toLowerCase().slice(0, 64);
+		if (!userId) {
+			sendErr(res, 401, "AUTH_REQUIRED", "Sign in to sync practice state across devices", false);
+			return;
+		}
+		if (!/^[a-z0-9-]+$/.test(trackSlug)) {
+			sendErr(res, 400, "INVALID_TRACK_SLUG", "Invalid track slug", false);
+			return;
+		}
+		const parsed = practiceStatePutSchema.safeParse(req.body);
+		if (!parsed.success) {
+			sendErr(res, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid payload", false);
+			return;
+		}
+		const saved = await academyPracticeStateService.upsertState(
+			userId,
+			trackSlug,
+			parsed.data.mistakes,
+			parsed.data.masteredCards,
+			parsed.data.readinessPct,
+		);
+		sendOk(res, { ...saved, synced: true });
 	}),
 );
 

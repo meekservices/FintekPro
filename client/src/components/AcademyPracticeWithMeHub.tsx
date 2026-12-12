@@ -85,6 +85,7 @@ interface AcademyPracticeWithMeHubProps {
 	videoLessons?: PracticeVideoItem[];
 	trademarkDisclaimer: string;
 	candidateLabel?: string;
+	isAuthenticated?: boolean;
 }
 
 const LAB_ENGINE_VERSION = "fintekpro-numerical-lab-1.0.0";
@@ -287,9 +288,12 @@ export function AcademyPracticeWithMeHub({
 	videoLessons = [],
 	trademarkDisclaimer,
 	candidateLabel = "FintekPro Academy Learner",
+	isAuthenticated = false,
 }: AcademyPracticeWithMeHubProps) {
 	const storageKey = `fintekpro_academy_pwm_v1_${trackSlug}`;
 	const flashKey = `fintekpro_academy_flash_v1_${trackSlug}`;
+	const [cloudSynced, setCloudSynced] = useState(false);
+	const [hydratedFromCloud, setHydratedFromCloud] = useState(false);
 
 	// Active-Recall Practice With Me state
 	const [drillMode, setDrillMode] = useState<"all" | "mistakes">("all");
@@ -360,6 +364,35 @@ export function AcademyPracticeWithMeHub({
 			setActiveVideoId(videoLessons[0].youtubeId);
 		}
 	}, [videoLessons, activeVideoId]);
+
+	// Cross-device PostgreSQL hydration for signed-in learners (seamless merge with localStorage)
+	useEffect(() => {
+		if (!isAuthenticated) {
+			setCloudSynced(false);
+			setHydratedFromCloud(false);
+			return;
+		}
+		let cancelled = false;
+		fetch(`/api/academy/practice-state/${encodeURIComponent(trackSlug)}`, { credentials: "include" })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((json: { success?: boolean; data?: { mistakes?: Record<string, MistakeRecord>; masteredCards?: Record<string, boolean>; synced?: boolean } } | null) => {
+				if (cancelled || !json?.success || !json.data) return;
+				if (json.data.mistakes && Object.keys(json.data.mistakes).length > 0) {
+					setMistakes((prev) => ({ ...json.data!.mistakes, ...prev }));
+				}
+				if (json.data.masteredCards && Object.keys(json.data.masteredCards).length > 0) {
+					setMasteredCards((prev) => ({ ...json.data!.masteredCards, ...prev }));
+				}
+				setCloudSynced(Boolean(json.data.synced));
+				setHydratedFromCloud(true);
+			})
+			.catch(() => {
+				if (!cancelled) setHydratedFromCloud(true);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [isAuthenticated, trackSlug]);
 
 	useEffect(() => {
 		try {
@@ -518,6 +551,26 @@ export function AcademyPracticeWithMeHub({
 		),
 	);
 
+	// Debounced cross-device cloud save when signed-in learner updates Mistake Notebook or Flashcards
+	useEffect(() => {
+		if (!isAuthenticated || !hydratedFromCloud) return;
+		const timer = window.setTimeout(() => {
+			fetch(`/api/academy/practice-state/${encodeURIComponent(trackSlug)}`, {
+				method: "PUT",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ mistakes, masteredCards, readinessPct }),
+			})
+				.then((r) => {
+					if (r.ok) setCloudSynced(true);
+				})
+				.catch(() => {
+					// Graceful localStorage fallback
+				});
+		}, 900);
+		return () => window.clearTimeout(timer);
+	}, [isAuthenticated, hydratedFromCloud, trackSlug, mistakes, masteredCards, readinessPct]);
+
 	const labResult = useMemo(() => evaluateNumericalPreset(labPreset, labInputs), [labPreset, labInputs]);
 
 	const handlePrintRevisionPdf = () => {
@@ -567,6 +620,11 @@ h2{font-size:14px;border-bottom:2px solid #0284c7;padding-bottom:3px;margin:16px
 						<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600 dark:text-emerald-400">
 							{questions.length} Drills • {flashcards.length} Flashcards
 						</Badge>
+						{cloudSynced && (
+							<Badge variant="outline" className="text-[10px] font-mono border-sky-500/40 text-sky-600 dark:text-sky-400">
+								Cloud Synced ✓
+							</Badge>
+						)}
 					</div>
 					<h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
 						<Flame className="h-4 w-4 text-amber-500" />

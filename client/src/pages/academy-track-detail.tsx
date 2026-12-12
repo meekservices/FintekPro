@@ -662,6 +662,7 @@ export default function AcademyTrackDetailPage() {
 								videoLessons={track.videoLessons || []}
 								trademarkDisclaimer={track.trademarkDisclaimer}
 								candidateLabel={user?.email || user?.firstName || "FintekPro Academy Learner"}
+								isAuthenticated={Boolean(user)}
 							/>
 
 							{/* Embedded Deterministic Financial Exam Calculator */}

@@ -57,7 +57,14 @@ export interface PublicNismCourseLandingData {
 		correctIndex: number;
 		explanation: string;
 		chapterTitle: string;
+		topic: string;
 	}>;
+	cheatSheetPreview: {
+		seriesCode: string;
+		regulatoryEdition: string;
+		formulas: CheatSheetFormula[];
+		examTraps: string[];
+	};
 }
 
 const CHEAT_SHEET_VERSION = "nism-cheatsheet-v1.0.0";
@@ -66,6 +73,96 @@ const CHEAT_SHEETS_DB: Record<
 	string,
 	Omit<NismCheatSheetContent, "courseId" | "watermarkText" | "generatedAt" | "engine_version">
 > = {
+	"nism-vb": {
+		seriesCode: "NISM-SERIES-V-B",
+		title: "Mutual Fund Foundation Certification",
+		regulatoryEdition: "SEBI MF Master Circular 2025–2026 • 2026 Nomination & Risk-o-Meter Norms",
+		examPattern: "50 MCQs • 2 Hours • 50% Pass (25/50) • Zero Negative Marking",
+		formulas: [
+			{ label: "Net Asset Value (NAV)", formula: "(Market Value of Scheme Assets − Liabilities) ÷ Outstanding Units", workedExample: "(₹120Cr − ₹2Cr) ÷ 4Cr units = ₹29.50 NAV" },
+			{ label: "SIP Rupee-Cost Average", formula: "Avg Cost = Total Amount Invested ÷ Total Units Allotted", workedExample: "₹10k @ ₹20 (500u) + ₹10k @ ₹25 (400u) = ₹20k / 900u = ₹22.22" },
+			{ label: "Exit Load Redemption", formula: "Redemption Price = NAV × (1 − Exit Load %)", workedExample: "NAV ₹50 with 1% exit load → ₹49.50 per unit" },
+		],
+		statutoryLimits: [
+			{ metric: "SEBI Risk-o-Meter", rule2026: "6 levels (Low to Very High), evaluated & disclosed monthly" },
+			{ metric: "Nomination (2026 Circular)", rule2026: "Up to 3 nominees; mandatory nomination or opt-out for single holders" },
+			{ metric: "Liquid Fund Cut-Off", rule2026: "1:30 PM IST for purchase (prev-day NAV on realization); 3:00 PM for redemption" },
+			{ metric: "ELSS Lock-In", rule2026: "3 years per installment (shortest §80C instrument)" },
+		],
+		examTraps: [
+			"Zero negative marking on Series V-B — attempt ALL 50 questions!",
+			"Regular Plans have higher TER and LOWER NAV than Direct Plans of the exact same scheme.",
+			"Mutual funds in India are structured as a 3-tier Trust (Sponsor → Trustees → AMC).",
+		],
+	},
+	"nism-viii": {
+		seriesCode: "NISM-SERIES-VIII",
+		title: "Equity Derivatives Certification Examination",
+		regulatoryEdition: "SEBI F&O Circulars 2025–2026 • Union Budget 2026 Derivatives STT (Eff. Apr 1, 2026)",
+		examPattern: "100 MCQs • 2 Hours • 60% Pass (60/100) • −0.25 Negative Marking",
+		formulas: [
+			{ label: "Cost-of-Carry Futures Price", formula: "F = S × e^(r − q)t  (or S × (1 + r×t) − PV(Dividends))", workedExample: "Spot 24,000, r=7%, t=0.25 → F ≈ 24,000 × 1.0175 = 24,420" },
+			{ label: "Put-Call Parity (European)", formula: "C + PV(K) = P + S", workedExample: "Call 420 + PV(24000) = Put + Spot 24000" },
+			{ label: "Optimal Hedge Ratio (Beta)", formula: "N* = (Portfolio Value × β_portfolio) ÷ (Index Futures Price × Lot Size)", workedExample: "₹1Cr, β=1.2, Contract ₹18L → 6.67 ≈ 7 short lots" },
+			{ label: "Option Intrinsic + Time Value", formula: "Call IV = max(0, S − K); Put IV = max(0, K − S); TV = Premium − IV", workedExample: "Spot 24,200, 24,000 Call @ ₹310 → IV ₹200 + TV ₹110" },
+		],
+		statutoryLimits: [
+			{ metric: "Budget 2026 Futures STT (Sell)", rule2026: "0.05% on traded value (raised +150% from 0.02% eff. Apr 1, 2026)" },
+			{ metric: "Budget 2026 Options STT (Sell)", rule2026: "0.15% on option premium (raised from 0.10%); 0.15% on exercise (intrinsic)" },
+			{ metric: "F&O Settlement Mode", rule2026: "Index F&O: Cash-settled; Single-Stock F&O: Mandatory Physical Delivery" },
+			{ metric: "Daily MTM Settlement", rule2026: "T+1 cash mark-to-market on all open Futures contracts" },
+		],
+		examTraps: [
+			"Budget 2026 #1 Trap: Sell-side Futures STT is now 0.05% (NOT 0.02%) and Options Premium STT is 0.15% (NOT 0.10%)!",
+			"Option buyer's maximum loss is strictly limited to the premium paid; option seller faces unlimited/large downside and MUST post initial + ELM margin.",
+			"Negative marking of −0.25 applies on Series VIII — avoid blind guessing.",
+		],
+	},
+	"nism-iv": {
+		seriesCode: "NISM-SERIES-IV",
+		title: "Interest Rate Derivatives Certification Examination",
+		regulatoryEdition: "RBI (Rupee IRD) Directions 2025 (Eff. Mar 1, 2026) • FBIL SORR-OIS & Bond Forwards",
+		examPattern: "100 MCQs • 2 Hours • 60% Pass (60/100) • −0.25 Negative Marking",
+		formulas: [
+			{ label: "Modified Duration & Price Shock", formula: "D_mod = D_mac ÷ (1 + y/m);  ΔP/P ≈ −D_mod × Δy", workedExample: "D_mac 7.2, YTM 7% (m=2) → D_mod 6.957; +100bps → −6.96%" },
+			{ label: "PV01 / DV01 (Basis Point Value)", formula: "PV01 = Modified Duration × Dirty Price × 0.0001", workedExample: "D_mod 7.0, Price ₹100 → ₹0.07 per ₹100 face value per 1 bps" },
+			{ label: "IRF Net Basis & CTD", formula: "Net Basis = Cash Dirty Price − (Futures × Conversion Factor) − Carry", workedExample: "Cheapest-to-Deliver (CTD) = Bond with lowest Net Basis / highest Implied Repo Rate" },
+			{ label: "FRA Settlement Payoff", formula: "Payoff = Notional × [(R_ref − R_fra) × (d/365)] ÷ [1 + R_ref × (d/365)]", workedExample: "Discounted back from maturity to settlement date using R_ref" },
+		],
+		statutoryLimits: [
+			{ metric: "RBI Rupee IRD Directions 2025", rule2026: "Eff. Mar 1, 2026 — retail vs non-retail user classes & CCIL TR reporting" },
+			{ metric: "RBI Bond Forwards (May 2025)", rule2026: "OTC G-Sec Bond Forwards permitted (₹500Cr+ corporate / non-retail users)" },
+			{ metric: "FBIL Benchmarks", rule2026: "FBIL SORR (Basket Repo + TREPS) & SORR-OIS alongside MIBOR" },
+			{ metric: "G-Sec Day-Count Convention", rule2026: "30/360 for Indian G-Secs; Actual/365 for T-Bills & OIS" },
+		],
+		examTraps: [
+			"Indian G-Secs use 30/360 day-count convention (NOT Actual/Actual), while T-Bills and MIBOR/SORR OIS use Actual/365!",
+			"Bond prices move INVERSELY to yields: hedge a long bond portfolio by going SHORT Interest Rate Futures (IRF).",
+			"Negative marking of −0.25 applies on Series IV.",
+		],
+	},
+	"nism-xiii": {
+		seriesCode: "NISM-SERIES-XIII",
+		title: "Common Derivatives Certification (Equity + Currency + IRD)",
+		regulatoryEdition: "SEBI F&O 2026 • RBI FEMA ETCD & Rupee IRD 2025–2026 • Budget 2026 STT",
+		examPattern: "150 MCQs • 3 Hours • 60% Pass (90/150) • −0.25 Negative Marking",
+		formulas: [
+			{ label: "Covered Interest Parity (FX)", formula: "F = S × [(1 + r_INR × t) ÷ (1 + r_USD × t)]", workedExample: "USD/INR 84, r_INR 6.5%, r_USD 4.5% → INR trades at forward discount (higher F)" },
+			{ label: "Equity Futures Fair Value", formula: "F = S × (1 + r×t) − PV(Dividends)", workedExample: "Spot 24,000, 3m @ 7% → 24,420" },
+			{ label: "IRF Hedge Contracts", formula: "N = (PV01_portfolio ÷ PV01_CTD) × Conversion Factor", workedExample: "Matches dollar duration of bond book to CTD G-Sec" },
+		],
+		statutoryLimits: [
+			{ metric: "RBI FEMA ETCD Rule", rule2026: "Contracted/anticipated underlying FX exposure required for ETCD hedges" },
+			{ metric: "USD/INR Contract Size", rule2026: "USD 1,000 per lot; tick size ₹0.0025 (₹2.50 per tick)" },
+			{ metric: "Budget 2026 Equity F&O STT", rule2026: "Futures 0.05% (sell) • Options Premium 0.15% • Exercise 0.15%" },
+			{ metric: "Single Exam Coverage", rule2026: "Replaces separate Series I (Currency) + IV (IRD) + VIII (Equity Derivatives)" },
+		],
+		examTraps: [
+			"Higher-interest currency (INR) ALWAYS trades at a forward discount (higher USD/INR forward rate).",
+			"1 tick move (₹0.0025) on 1 lot of USD/INR (USD 1,000) = ₹2.50 profit/loss.",
+			"Series XIII covers 150 MCQs in 3 hours with −0.25 negative marking.",
+		],
+	},
 	"nism-vd": {
 		seriesCode: "NISM-SERIES-V-D",
 		title: "Mutual Fund – Specialized Investment Fund (MF-SIF) Distributors",
@@ -2523,14 +2620,21 @@ class NismCheatSheetService {
 			validityDays: entry.validityDays,
 			feebackEligible: entry.feebackEligible,
 			highlights: sheet.examTraps,
-			sampleQuestions: pool.slice(0, 5).map((q) => ({
+			sampleQuestions: pool.slice(0, 10).map((q) => ({
 				id: q.id,
 				question: q.question,
 				options: q.options,
 				correctIndex: q.correctIndex,
 				explanation: q.explanation,
 				chapterTitle: q.chapterTitle || q.topic,
+				topic: q.topic || q.chapterTitle || sheet.seriesCode,
 			})),
+			cheatSheetPreview: {
+				seriesCode: sheet.seriesCode,
+				regulatoryEdition: sheet.regulatoryEdition,
+				formulas: sheet.formulas,
+				examTraps: sheet.examTraps,
+			},
 		};
 	}
 }

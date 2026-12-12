@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useRoute, useLocation, Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AcademyFinancialCalculator } from "@/components/AcademyFinancialCalculator";
+import { AcademyPracticeWithMeHub } from "@/components/AcademyPracticeWithMeHub";
 import { useAuth } from "@/hooks/useAuth";
 
 interface SampleMcq {
@@ -26,6 +28,7 @@ interface SampleMcq {
 	correctIndex: number;
 	explanation: string;
 	chapterTitle: string;
+	topic?: string;
 }
 
 interface PublicCourseData {
@@ -47,6 +50,12 @@ interface PublicCourseData {
 	feebackEligible: boolean;
 	highlights: string[];
 	sampleQuestions: SampleMcq[];
+	cheatSheetPreview?: {
+		seriesCode: string;
+		regulatoryEdition: string;
+		formulas: Array<{ label: string; formula: string; workedExample: string }>;
+		examTraps: string[];
+	};
 }
 
 export default function PublicNismCoursePage() {
@@ -378,6 +387,52 @@ export default function PublicNismCoursePage() {
 									})}
 								</div>
 							</div>
+
+							{/* Interactive Practice With Me Studio: Timed Drills, Flip Flashcards, Mistake Notebook, Numerical Lab & 1-Page PDF */}
+							<AcademyPracticeWithMeHub
+								trackSlug={course.courseId}
+								trackName={`${course.seriesCode}: ${course.title}`}
+								governingBody="SEBI / NISM"
+								questions={course.sampleQuestions.map((q) => ({
+									...q,
+									topic: q.topic || q.chapterTitle || course.seriesCode,
+								}))}
+								cheatSheet={course.cheatSheetPreview}
+								videoLessons={
+									course.previewYoutubeVideoId
+										? [
+												{
+													id: `${course.courseId}-preview`,
+													courseId: course.courseId,
+													badge: course.seriesCode,
+													title: course.title,
+													durationLabel: "2:00",
+													youtubeId: course.previewYoutubeVideoId,
+												},
+											]
+										: []
+								}
+								trademarkDisclaimer="Independent educational preparation only — not affiliated with NISM or SEBI. Official exam fees are payable directly to NISM."
+								candidateLabel={
+									(user as { email?: string; firstName?: string } | null)?.email ||
+									(user as { firstName?: string } | null)?.firstName ||
+									"FintekPro Academy Learner"
+								}
+								isAuthenticated={Boolean(user)}
+							/>
+
+							{/* Deterministic Exam Financial Calculator (BA II Plus Style) */}
+							<AcademyFinancialCalculator
+								defaultTab={
+									course.courseId === "nism-viii" || course.courseId === "nism-xiii"
+										? "option_greeks"
+										: course.courseId === "nism-iv" || course.courseId === "nism-vd"
+											? "bond_duration"
+											: course.courseId === "nism-xv"
+												? "dcf_wacc"
+												: "tvm"
+								}
+							/>
 						</div>
 
 						{/* Right 4 Cols: Sticky Udemy-Style Checkout & Conversion Card */}

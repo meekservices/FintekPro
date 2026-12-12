@@ -331,3 +331,29 @@ export const academyYoutubeVideos = pgTable(
 
 export type AcademyYoutubeVideoRow = typeof academyYoutubeVideos.$inferSelect;
 export type InsertAcademyYoutubeVideoRow = typeof academyYoutubeVideos.$inferInsert;
+
+/**
+ * Cross-device persisted Practice With Me Mistake Notebook & Flip Flashcards mastery
+ * per signed-in learner and Academy track/course slug (GCR v1.0 Drizzle-only).
+ */
+export const academyLearnerPracticeState = pgTable(
+	"academy_learner_practice_state",
+	{
+		id: serial("id").primaryKey(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		mistakesJson: jsonb("mistakes_json").$type<Record<string, unknown>>().notNull().default({}),
+		masteredCardsJson: jsonb("mastered_cards_json").$type<Record<string, boolean>>().notNull().default({}),
+		readinessPct: integer("readiness_pct").notNull().default(0),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_practice_user_track").on(table.userId, table.trackSlug),
+		index("idx_academy_practice_user").on(table.userId),
+	],
+);
+
+export type AcademyLearnerPracticeStateRow = typeof academyLearnerPracticeState.$inferSelect;
+export type InsertAcademyLearnerPracticeStateRow = typeof academyLearnerPracticeState.$inferInsert;
