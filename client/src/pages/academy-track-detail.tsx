@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { AcademyLayout } from "@/components/layout/AcademyLayout";
 import { AcademyFinancialCalculator } from "@/components/AcademyFinancialCalculator";
+import { AcademyPracticeWithMeHub } from "@/components/AcademyPracticeWithMeHub";
 import { NismExamPassModal } from "@/components/NismExamPassModal";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -646,6 +647,22 @@ export default function AcademyTrackDetailPage() {
 									)}
 								</div>
 							)}
+
+							{/* Interactive Practice With Me Studio: Timed Drills, Flip Flashcards, Mistake Notebook & Step-by-Step Numerical Lab */}
+							<AcademyPracticeWithMeHub
+								trackSlug={track.slug}
+								trackName={activeSubCourse?.shortTitle || track.shortName}
+								governingBody={track.governingBody}
+								questions={
+									(activeSubCourse?.sampleQuestions?.length
+										? activeSubCourse.sampleQuestions
+										: track.sampleQuestions) || []
+								}
+								cheatSheet={activeSubCourse?.cheatSheetPreview || track.cheatSheetPreview}
+								videoLessons={track.videoLessons || []}
+								trademarkDisclaimer={track.trademarkDisclaimer}
+								candidateLabel={user?.email || user?.firstName || "FintekPro Academy Learner"}
+							/>
 
 							{/* Embedded Deterministic Financial Exam Calculator */}
 							<AcademyFinancialCalculator defaultTab={defaultCalcTab} />

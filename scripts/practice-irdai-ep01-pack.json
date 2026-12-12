@@ -1,0 +1,188 @@
+{
+  "packId": "practice-irdai-2024-ep01",
+  "trackSlug": "irdai",
+  "courseId": "irdai-posp",
+  "stem": "IRDAI_2024_PracticeWithMe_Ep01_10_Exam_Traps_16x9_v01",
+  "title": "Practice With Me: 10 IRDAI 2024 Exam Traps (POSP, IC-38 & BQP Speed Drill)",
+  "badge": "PRACTICE WITH ME",
+  "markingRule": "+1 | NO NEGATIVE",
+  "accentHex": "#0EA5E9",
+  "countdownSec": 8,
+  "audioOutDir": "exports/audio/practice_irdai_ep01",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "thumbBadge": "PRACTICE WITH ME",
+  "thumbLine1": "10 IRDAI 2024",
+  "thumbLine2": "EXAM TRAPS!",
+  "thumbSub": "POSP • IC-38 LIFE, HEALTH, GEN • BQP TIMED DRILL",
+  "academyUrl": "https://academy.fintekpro.com/tracks/irdai",
+  "introText": "Welcome to FintekPro Academy Practice With Me! Today we test 10 brand-new IRDAI 2024 rules across POSP, IC-38, and Broker BQP. You get 8 seconds per question — track your score out of 10 and drop it in the comments!",
+  "outroText": "Time up! Drop your score out of 10 in the comments below. Scored 8 or above? You are exam-ready — take our full 100-question timed mock and download the free 1-page formula sheet at academy.fintekpro.com!",
+  "questions": [
+    {
+      "id": "pwm-irdai-01",
+      "shortClip": true,
+      "shortStem": "IRDAI_Practice_Q01_FreeLook_30Days_Short_9x16_v01",
+      "topic": "IRDAI 2024 Free-Look Period",
+      "question": "Under IRDAI Policyholder Protection Regulations 2024, what is the uniform free-look cancellation period for physical AND electronic policies?",
+      "options": [
+        "15 days physical, 30 days electronic",
+        "30 days uniform across ALL channels",
+        "45 days for life, 15 days for health",
+        "7 days from proposal date"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "IRDAI 2024 abolished the legacy 15-day physical rule — it is now uniformly 30 days!",
+      "promptSpeech": "Question 1. Under IRDAI Policyholder Protection Regulations 2024, what is the uniform free-look cancellation period for physical and electronic policies? Is it A, 15 days physical and 30 days electronic? B, 30 days uniform across all channels? C, 45 days for life? Or D, 7 days? Your 8 seconds start now!",
+      "revealSpeech": "The correct answer is B — 30 days uniform across all channels! Old study notes still say 15 days for physical policies, which is now a classic exam trap."
+    },
+    {
+      "id": "pwm-irdai-02",
+      "shortClip": false,
+      "topic": "Section 45 Indisputability",
+      "question": "Under amended Section 45 of the Insurance Act 1938, after how many years can a life insurer NOT repudiate a policy even on grounds of fraud?",
+      "options": [
+        "2 years from issuance",
+        "3 years from issuance, risk start, revival, or rider",
+        "5 years from first claim",
+        "8 years moratorium"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Section 45 Life shield = 3 years absolute (do NOT confuse with 5-year Health Moratorium!)",
+      "promptSpeech": "Question 2. Under amended Section 45 of the Insurance Act 1938, after how many years can a life insurer NOT repudiate a policy, even on grounds of fraud? A, 2 years. B, 3 years. C, 5 years. Or D, 8 years. Think fast!",
+      "revealSpeech": "Answer is B — 3 years! Never confuse Section 45's 3-year absolute life insurance shield with the 5-year health insurance moratorium."
+    },
+    {
+      "id": "pwm-irdai-03",
+      "shortClip": false,
+      "topic": "June 2024 Year-1 SSV Reform",
+      "question": "Under the June 2024 IRDAI Master Circular on Life Products, when does a non-linked endowment policy become eligible for Special Surrender Value (SSV)?",
+      "options": [
+        "After 3 full policy years",
+        "After 2 full policy years",
+        "After Year 1 (once 1 full year's premium is paid)",
+        "Only at maturity"
+      ],
+      "correctIndex": 2,
+      "trapLabel": "June 2024 reform cut SSV eligibility from 2 years down to Year 1!",
+      "promptSpeech": "Question 3. Under the June 2024 IRDAI Master Circular on Life Products, when does a non-linked endowment policy first qualify for Special Surrender Value, or S-S-V? A, after 3 years. B, after 2 years. C, after Year 1 once one full year's premium is paid. Or D, only at maturity. Clock is ticking!",
+      "revealSpeech": "Answer is C — after Year 1! IRDAI's June 2024 reform mandated Special Surrender Value after just one completed policy year, replacing the old 2-year wait."
+    },
+    {
+      "id": "pwm-irdai-04",
+      "shortClip": true,
+      "shortStem": "IRDAI_Practice_Q04_PED_36Months_Short_9x16_v01",
+      "topic": "May 2024 Health PED Cap",
+      "question": "What is the MAXIMUM Pre-Existing Disease (PED) waiting period allowed under the May 2024 IRDAI Health Insurance Master Circular?",
+      "options": [
+        "48 months (4 years)",
+        "36 months (3 years)",
+        "24 months (2 years)",
+        "60 months (5 years)"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "IRDAI 2024 cut maximum PED waiting period from 48 months → 36 months!",
+      "promptSpeech": "Question 4. What is the maximum Pre-Existing Disease, or P-E-D, waiting period permitted under IRDAI's May 2024 Health Master Circular? A, 48 months. B, 36 months. C, 24 months. Or D, 60 months. 8 seconds on the clock!",
+      "revealSpeech": "Correct answer is B — 36 months! Pre-2024 guides mention 48 months, but IRDAI capped all P-E-D waiting periods at 36 months in 2024."
+    },
+    {
+      "id": "pwm-irdai-05",
+      "shortClip": false,
+      "topic": "Health Moratorium Period (2024)",
+      "question": "Under IRDAI's 2024 Health Insurance rules, after how many continuous years of coverage does the Moratorium Period kick in (barring non-fraud claim denial)?",
+      "options": [
+        "96 months (8 years)",
+        "60 months (5 years)",
+        "36 months (3 years)",
+        "24 months (2 years)"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Health Moratorium slashed from 8 years (96m) → 5 years (60m) in 2024!",
+      "promptSpeech": "Question 5. Under IRDAI's 2024 Health rules, after how many continuous months of coverage does the Moratorium Period begin, preventing non-fraud claim contestation? A, 96 months. B, 60 months. C, 36 months. Or D, 24 months. Go!",
+      "revealSpeech": "Answer is B — 60 months, or 5 years! IRDAI reduced the health moratorium from 8 years down to 5 years in 2024."
+    },
+    {
+      "id": "pwm-irdai-06",
+      "shortClip": false,
+      "topic": "Cashless Authorization & Discharge TAT",
+      "question": "What are the mandatory turnaround times (TAT) under the May 2024 IRDAI Health Circular for Cashless Pre-Authorization and Final Discharge Approval?",
+      "options": [
+        "6 hours pre-auth & 12 hours discharge",
+        "1 hour pre-auth & 3 hours final discharge",
+        "2 hours pre-auth & 6 hours discharge",
+        "24 hours for both"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Remember 1h / 3h: Insurer pays any extra hospital stay charges if discharge exceeds 3 hours!",
+      "promptSpeech": "Question 6. What are the mandatory turnaround times under IRDAI's May 2024 Health Circular for cashless pre-authorization and final discharge approval? A, 6 hours and 12 hours. B, 1 hour and 3 hours. C, 2 hours and 6 hours. Or D, 24 hours. Lock your pick!",
+      "revealSpeech": "Answer is B — 1 hour for cashless authorization and 3 hours for final discharge! Any hospital bill caused by insurer delay beyond 3 hours must be borne by the insurer."
+    },
+    {
+      "id": "pwm-irdai-07",
+      "shortClip": true,
+      "shortStem": "IRDAI_Practice_Q07_RoomRent_Numerical_Short_9x16_v01",
+      "topic": "Proportionate Deduction Numerical",
+      "question": "A health policy caps room rent at ₹5,000/day, but the patient chooses an ₹8,000/day room. On ₹1,60,000 of surgeon & OT associate bills, how much will the insurer pay?",
+      "options": [
+        "₹1,60,000 (full bill paid)",
+        "₹1,00,000 (62.5% proportionate)",
+        "₹1,28,000 (80% co-pay)",
+        "₹80,000 (50% flat)"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "₹5,000 ÷ ₹8,000 = 62.5% × ₹1,60,000 = ₹1,00,000 payable (₹60,000 out-of-pocket)!",
+      "promptSpeech": "Question 7 — Numerical Drill! A health policy caps room rent at 5,000 rupees per day, but the patient picks an 8,000 rupee room. On 1 lakh 60 thousand rupees of surgeon and O-T associate charges, how much does the insurer pay? A, 1 lakh 60 thousand. B, 1 lakh. C, 1 lakh 28 thousand. Or D, 80 thousand. Pause if needed!",
+      "revealSpeech": "Answer is B — 1 lakh rupees! Divide 5,000 by 8,000 to get 62.5 percent, then multiply by 1 lakh 60 thousand. Room-rent caps scale down associate surgeon charges too!"
+    },
+    {
+      "id": "pwm-irdai-08",
+      "shortClip": false,
+      "topic": "Section 41 Anti-Rebating Penalty",
+      "question": "An agent offers to return 40% of their first-year commission in cash to close a ₹2 lakh policy. Under Section 41 of the Insurance Act 1938, what is the maximum statutory penalty?",
+      "options": [
+        "₹500 warning only",
+        "Fine up to ₹10 lakh plus license cancellation",
+        "Allowed if approved by client in writing",
+        "Allowed only on ULIPs"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Section 41 strictly bans rebating — punishable up to ₹10 lakh fine for both giver & taker!",
+      "promptSpeech": "Question 8. An agent offers to return 40 percent of their commission in cash to close a policy. Under Section 41 of the Insurance Act 1938, what is the maximum penalty? A, 500 rupee warning. B, fine up to 10 lakh rupees plus license cancellation. C, allowed in writing. Or D, allowed on You-lips. 8 seconds!",
+      "revealSpeech": "Answer is B — fine up to 10 lakh rupees plus license cancellation! Under Section 41, rebating is strictly illegal even if the client asks for it."
+    },
+    {
+      "id": "pwm-irdai-09",
+      "shortClip": false,
+      "topic": "Motor NCB & Section 64VB",
+      "question": "In Motor Insurance, if a car owner sells their car after earning a 50% No-Claim Bonus (NCB), who keeps the 50% NCB benefit?",
+      "options": [
+        "The buyer of the old car",
+        "The original policyholder (NCB follows the INSURED, valid 90 days)",
+        "The motor dealer",
+        "NCB is automatically forfeited"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "NCB belongs to the INSURED person (NOT the vehicle) and can transfer to a new car within 90 days!",
+      "promptSpeech": "Question 9. In Motor Insurance, if an owner sells their car after earning a 50 percent No-Claim Bonus, or N-C-B, who keeps that bonus? A, the buyer of the car. B, the original policyholder, because N-C-B follows the insured. C, the motor dealer. Or D, it is forfeited. Your turn!",
+      "revealSpeech": "Answer is B — the original policyholder! N-C-B always follows the insured person, never the vehicle, and can be transferred to a new car using an N-C-B retention letter."
+    },
+    {
+      "id": "pwm-irdai-10",
+      "shortClip": false,
+      "topic": "IRDAI Broker BQP Capital Rules",
+      "question": "Under IRDAI (Insurance Brokers) Regulations, what are the minimum paid-up capital requirements for Direct, Reinsurance, and Composite Insurance Brokers?",
+      "options": [
+        "₹50 Lakh / ₹2 Crore / ₹3 Crore",
+        "₹75 Lakh / ₹4 Crore / ₹5 Crore",
+        "₹1 Crore / ₹5 Crore / ₹10 Crore",
+        "₹25 Lakh / ₹1 Crore / ₹2 Crore"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Memorize 75L / 4Cr / 5Cr — plus mandatory Professional Indemnity insurance & IBA fiduciary trust!",
+      "promptSpeech": "Final Question 10 for Broker B-Q-P! What are the minimum paid-up capital requirements for Direct, Reinsurance, and Composite Insurance Brokers in India? A, 50 lakh, 2 crore, 3 crore. B, 75 lakh, 4 crore, 5 crore. C, 1 crore, 5 crore, 10 crore. Or D, 25 lakh, 1 crore, 2 crore. Final 8 seconds!",
+      "revealSpeech": "Answer is B — 75 lakh for Direct, 4 crore for Reinsurance, and 5 crore rupees for Composite Brokers! Remember their fiduciary Insurance Bank Account, or I-B-A, must hold all client premiums separately."
+    }
+  ]
+}
+

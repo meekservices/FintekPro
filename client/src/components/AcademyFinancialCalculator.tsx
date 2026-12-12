@@ -206,6 +206,73 @@ export function AcademyFinancialCalculator({
 				</Badge>
 			</div>
 
+			<div className="flex items-center gap-1.5 flex-wrap">
+				<span className="text-[10px] font-mono uppercase text-muted-foreground mr-1">
+					1-Click Exam Presets:
+				</span>
+				<button
+					type="button"
+					onClick={() => {
+						setActiveTab("tvm");
+						setTvmSolveFor("fv");
+						setTvmRate("1");
+						setTvmPeriods("180");
+						setTvmPv("0");
+						setTvmPmt("25000");
+						setTvmDue(true);
+						setOutput(null);
+					}}
+					className="px-2 py-1 rounded-md border border-border bg-muted/40 hover:border-indigo-500/50 text-[10px] font-semibold"
+				>
+					CFP ₹25k SIP (BGN)
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						setActiveTab("bond_duration");
+						setBondFace("1000");
+						setBondCoupon("7.5");
+						setBondYtm("7.0");
+						setBondYears("10");
+						setBondShock("100");
+						setOutput(null);
+					}}
+					className="px-2 py-1 rounded-md border border-border bg-muted/40 hover:border-indigo-500/50 text-[10px] font-semibold"
+				>
+					RBI 10Y G-Sec (+100bps)
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						setActiveTab("parametric_var");
+						setVarPortfolio("10000000");
+						setVarAnnVol("19.05");
+						setVarConf(99);
+						setVarHorizon("10");
+						setOutput(null);
+					}}
+					className="px-2 py-1 rounded-md border border-border bg-muted/40 hover:border-indigo-500/50 text-[10px] font-semibold"
+				>
+					FRM Basel 99% 10-Day VaR
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						setActiveTab("option_greeks");
+						setOptSpot("24000");
+						setOptStrike("24000");
+						setOptTime("0.25");
+						setOptRf("6.5");
+						setOptVol("16");
+						setOptType("call");
+						setOutput(null);
+					}}
+					className="px-2 py-1 rounded-md border border-border bg-muted/40 hover:border-indigo-500/50 text-[10px] font-semibold"
+				>
+					NISM VIII ATM Nifty Call
+				</button>
+			</div>
+
 			<Tabs
 				value={activeTab}
 				onValueChange={(v) => {
