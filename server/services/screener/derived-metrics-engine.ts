@@ -11,6 +11,7 @@ import {
 	computeReturnSeries,
 	computeRiskMetrics,
 	computePiotroski,
+	computeAltmanZ,
 } from "./returns-calculator";
 import { FinancialMetricsCalculator } from "../financial-metrics-calculator";
 import { valuationConeService } from "./valuation-cone-service";
@@ -37,39 +38,52 @@ function safeNum(val: any): number | null {
 	return Number.isNaN(n) ? null : n;
 }
 
+/**
+ * Normalizes a ratio that may be stored either as a decimal (0.24) or percentage (24.0)
+ * into a canonical decimal fraction (0.24).
+ *
+ * @param val - Numeric value or null
+ * @returns Decimal ratio or null
+ */
+function toDecimalRatio(val: number | null): number | null {
+	if (val == null || !Number.isFinite(val)) return null;
+	return Math.abs(val) > 1.5 ? val / 100 : val;
+}
+
 export async function calculateDerivedMetrics(symbol: string): Promise<void> {
-	const [financials] = await db
+	const finRows = await db
 		.select()
 		.from(screenerFinancials)
 		.where(eq(screenerFinancials.symbol, symbol))
 		.orderBy(desc(screenerFinancials.fiscalYear))
+		.limit(2);
+	const financials = finRows[0];
+	const prevFinancials = finRows[1] ?? null;
+
+	const [stockRow] = await db
+		.select()
+		.from(listedStocks)
+		.where(eq(listedStocks.symbol, symbol))
 		.limit(1);
 
 	// Fallback to listed_stocks if screener_financials is not populated yet
 	let finObj: any = financials;
-	if (!finObj) {
-		const [stock] = await db
-			.select()
-			.from(listedStocks)
-			.where(eq(listedStocks.symbol, symbol))
-			.limit(1);
-
-		if (stock) {
-			finObj = {
-				fiscalYear: new Date().getFullYear(),
-				peRatio: stock.peRatio,
-				pbRatio: stock.pbRatio,
-				roe: stock.roe ? String(Number(stock.roe) / 100) : null,
-				dividendYield: stock.dividendYield ? String(Number(stock.dividendYield) / 100) : null,
-				revenueGrowth: null,
-				earningsGrowth: null,
-				netProfitMargin: null,
-				operatingMargin: null,
-				debtToEquity: null,
-				currentRatio: null,
-				roa: null,
-			};
-		}
+	if (!finObj && stockRow) {
+		finObj = {
+			fiscalYear: new Date().getFullYear(),
+			peRatio: stockRow.peRatio,
+			pbRatio: stockRow.pbRatio,
+			roe: stockRow.roe ? String(Number(stockRow.roe) / 100) : null,
+			roce: stockRow.roce ? String(Number(stockRow.roce) / 100) : null,
+			dividendYield: stockRow.dividendYield ? String(Number(stockRow.dividendYield) / 100) : null,
+			revenueGrowth: null,
+			earningsGrowth: null,
+			netProfitMargin: null,
+			operatingMargin: null,
+			debtToEquity: null,
+			currentRatio: null,
+			roa: null,
+		};
 	}
 
 	if (!finObj) return;
@@ -260,41 +274,103 @@ export async function calculateDerivedMetrics(symbol: string): Promise<void> {
 	const fcf = safeNum(finObj.freeCashFlow);
 	const rev = safeNum(finObj.revenue);
 	const debt = safeNum(finObj.totalDebt);
+	const grossMarginVal = safeNum(finObj.grossMargin);
+	const opMarginDecimal = toDecimalRatio(opm);
+	const marketCapVal = safeNum(stockRow?.marketCapValue);
 
 	// 1. Sloan Accrual Ratio = (Net Income - OCF) / Total Assets
 	const sloanAccrual = (netIncome != null && ocf != null && totalAssets != null && totalAssets > 0)
 		? finCalc.calculateAccrualRatio(netIncome, ocf, totalAssets)
 		: null;
 
-	// 2. Cash Flow Conversion = FCF / Net Income
-	const cashFlowConv = (fcf != null && netIncome != null && netIncome > 0)
-		? finCalc.calculateCashFlowConversion(fcf, netIncome)
-		: null;
+	// 2. Cash Flow Conversion = OCF / Net Income (fallback: FCF / Net Income)
+	const cashFlowConv = (ocf != null && netIncome != null && netIncome > 0)
+		? finCalc.calculateCashFlowConversion(ocf, netIncome)
+		: (fcf != null && netIncome != null && netIncome > 0)
+			? finCalc.calculateCashFlowConversion(fcf, netIncome)
+			: null;
 
 	// 3. CFO to EBITDA
-	const ebitdaVal = safeNum(keyMetricData?.ebitda) ?? (safeNum(finObj.operatingMargin) && rev ? safeNum(finObj.operatingMargin)! * rev : null);
+	const ebitdaVal = safeNum(keyMetricData?.ebitda)
+		?? (opMarginDecimal != null && rev != null ? opMarginDecimal * rev : null);
 	const cfoEbitda = (ocf != null && ebitdaVal != null && ebitdaVal > 0)
 		? finCalc.calculateCfoToEbitda(ocf, ebitdaVal)
 		: null;
 
-	// 4. EVA Spread = (ROIC - WACC) % (hurdle rate ~ 11.5%)
-	const evaSpread = (roic != null)
-		? finCalc.calculateEVASpread(roic * 100, 11.5)
+	// 4. EVA Spread = (ROIC or ROCE) - WACC (11.5% India equity hurdle rate), stored as decimal ratio
+	const roicOrRoce = toDecimalRatio(roic) ?? toDecimalRatio(safeNum(finObj.roce));
+	const evaSpread = roicOrRoce != null
+		? Number(clamp(roicOrRoce - 0.115, -9.9999, 9.9999).toFixed(4))
 		: null;
 
-	// 5. Beneish M-Score (8-variable forensic model)
+	// 5. Beneish M-Score (8-variable forensic model with YoY prior period when available)
 	const currentFinData = {
 		revenue: rev ?? undefined,
 		netIncome: netIncome ?? undefined,
 		operatingCashFlow: ocf ?? undefined,
 		totalAssets: totalAssets ?? undefined,
 		totalDebt: debt ?? undefined,
-		currentAssets: safeNum(finObj.currentRatio) && totalAssets ? totalAssets * 0.4 : undefined,
+		currentAssets: cr != null && totalAssets != null ? totalAssets * 0.4 : undefined,
 		receivables: safeNum(keyMetricData?.receivables) ?? undefined,
-		grossProfit: safeNum(finObj.grossMargin) && rev ? safeNum(finObj.grossMargin)! * rev : undefined,
-		depreciation: safeNum(finObj.capitalExpenditure) ? safeNum(finObj.capitalExpenditure)! * 0.5 : undefined,
+		grossProfit: grossMarginVal != null && rev != null ? (toDecimalRatio(grossMarginVal) ?? grossMarginVal) * rev : undefined,
+		depreciation: safeNum(finObj.capitalExpenditure) != null ? safeNum(finObj.capitalExpenditure)! * 0.5 : undefined,
 	};
-	const beneishM = finCalc.calculateBeneishMScore(currentFinData);
+	const prevRev = safeNum(prevFinancials?.revenue);
+	const prevAssets = safeNum(prevFinancials?.totalAssets);
+	const prevGrossMargin = safeNum(prevFinancials?.grossMargin);
+	const prevFinData = prevFinancials && prevRev != null && prevAssets != null
+		? {
+			revenue: prevRev,
+			netIncome: safeNum(prevFinancials.netIncome) ?? undefined,
+			operatingCashFlow: safeNum(prevFinancials.operatingCashFlow) ?? undefined,
+			totalAssets: prevAssets,
+			totalDebt: safeNum(prevFinancials.totalDebt) ?? undefined,
+			currentAssets: safeNum(prevFinancials.currentRatio) != null ? prevAssets * 0.4 : undefined,
+			grossProfit: prevGrossMargin != null ? (toDecimalRatio(prevGrossMargin) ?? prevGrossMargin) * prevRev : undefined,
+			depreciation: safeNum(prevFinancials.capitalExpenditure) != null ? safeNum(prevFinancials.capitalExpenditure)! * 0.5 : undefined,
+		}
+		: undefined;
+	const beneishM = finCalc.calculateBeneishMScore(currentFinData, prevFinData);
+
+	// 6. Piotroski F-Score (0–9, decoupled from OHLCV)
+	const hasPiotroskiInputs =
+		roa != null || ocf != null || netIncome != null || totalAssets != null || grossMarginVal != null || cr != null;
+	const piotroski = hasPiotroskiInputs
+		? computePiotroski(
+			{
+				roa,
+				operatingCashFlow: ocf,
+				netIncome,
+				totalDebt: debt,
+				totalAssets,
+				currentRatio: cr,
+				grossMargin: grossMarginVal,
+				revenue: rev,
+			},
+			{
+				roa: safeNum(prevFinancials?.roa),
+				totalDebt: safeNum(prevFinancials?.totalDebt),
+				totalAssets: prevAssets,
+				currentRatio: safeNum(prevFinancials?.currentRatio),
+				grossMargin: prevGrossMargin,
+				revenue: prevRev,
+			},
+		)
+		: null;
+
+	// 7. Altman Z-Score (computed from real balance sheet & income inputs when totalAssets > 0)
+	const ebitVal = opMarginDecimal != null && rev != null ? opMarginDecimal * rev : null;
+	const altmanZ = totalAssets != null && totalAssets > 0 && (rev != null || ebitVal != null)
+		? computeAltmanZ({
+			workingCapital: null,
+			totalAssets,
+			retainedEarnings: null,
+			ebit: ebitVal,
+			marketCap: marketCapVal,
+			totalLiabilities: debt,
+			revenue: rev,
+		})
+		: null;
 
 	// Valuation Cone (Phase 2 Trendlyne/Tijori peer parity)
 	let valuationConeStatus: string | null = null;
@@ -324,10 +400,12 @@ export async function calculateDerivedMetrics(symbol: string): Promise<void> {
 		fintekRating,
 		revenueGrowth3Y: revGrowth != null ? revGrowth.toFixed(4) : null,
 		earningsGrowth3Y: earnGrowth != null ? earnGrowth.toFixed(4) : null,
-		beneishMScore: beneishM != null ? beneishM.toFixed(4) : null,
-		sloanAccrualRatio: sloanAccrual != null ? sloanAccrual.toFixed(4) : null,
-		cashFlowConversionRatio: cashFlowConv != null ? cashFlowConv.toFixed(4) : null,
-		cfoToEbitda: cfoEbitda != null ? cfoEbitda.toFixed(4) : null,
+		...(piotroski != null ? { piotroskiScore: piotroski.score, piotroskiDetails: piotroski.details } : {}),
+		...(altmanZ != null ? { altmanZScore: clamp(altmanZ.score, -99.99, 99.99).toFixed(4) } : {}),
+		beneishMScore: beneishM != null ? clamp(beneishM, -999.9999, 999.9999).toFixed(4) : null,
+		sloanAccrualRatio: sloanAccrual != null ? clamp(sloanAccrual, -999.9999, 999.9999).toFixed(4) : null,
+		cashFlowConversionRatio: cashFlowConv != null ? clamp(cashFlowConv, -999.9999, 999.9999).toFixed(4) : null,
+		cfoToEbitda: cfoEbitda != null ? clamp(cfoEbitda, -999.9999, 999.9999).toFixed(4) : null,
 		evaSpread: evaSpread != null ? evaSpread.toFixed(4) : null,
 		scoringMetadata: {
 			peScore: Math.round(peScore),
@@ -477,6 +555,124 @@ export async function recalculateAllMetrics(): Promise<{
 		console.log(
 			`[DerivedMetrics] Bulk recalculation: ${inserted} inserted, ${processed} updated`,
 		);
+
+		// ── Step 1b: Bulk Forensic Metrics Pass (decoupled from OHLCV) ──────────────
+		// Populates Piotroski F-Score, Altman Z-Score, Sloan Accrual, Cash Conversion,
+		// CFO/EBITDA, and EVA Spread across all symbols with screener_financials/key_metrics.
+		try {
+			const forensicResult = await db.execute(sql`
+				WITH ranked_fin AS (
+					SELECT
+						symbol,
+						roa::numeric AS roa,
+						roce::numeric AS roce,
+						operating_cash_flow::numeric AS ocf,
+						free_cash_flow::numeric AS fcf,
+						net_income::numeric AS net_income,
+						total_debt::numeric AS total_debt,
+						total_assets::numeric AS total_assets,
+						current_ratio::numeric AS current_ratio,
+						gross_margin::numeric AS gross_margin,
+						operating_margin::numeric AS operating_margin,
+						revenue::numeric AS revenue,
+						ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY fiscal_year DESC NULLS LAST) AS rn
+					FROM screener_financials
+				),
+				latest_km AS (
+					SELECT DISTINCT ON (symbol)
+						symbol,
+						roic::numeric AS roic,
+						ebitda::numeric AS ebitda
+					FROM screener_key_metrics
+					ORDER BY symbol, date DESC
+				),
+				calc AS (
+					SELECT
+						c.symbol,
+						CASE
+							WHEN c.roa IS NOT NULL OR c.ocf IS NOT NULL OR c.net_income IS NOT NULL OR c.total_assets IS NOT NULL THEN
+								(CASE WHEN COALESCE(c.roa, 0) > 0 THEN 1 ELSE 0 END)
+								+ (CASE WHEN COALESCE(c.ocf, 0) > 0 THEN 1 ELSE 0 END)
+								+ (CASE WHEN c.roa IS NOT NULL AND p.roa IS NOT NULL AND c.roa > p.roa THEN 1 ELSE 0 END)
+								+ (CASE WHEN c.ocf IS NOT NULL AND c.net_income IS NOT NULL AND c.total_assets > 0 AND (c.ocf / c.total_assets) > (c.net_income / c.total_assets) THEN 1 ELSE 0 END)
+								+ (CASE WHEN c.total_debt IS NOT NULL AND p.total_debt IS NOT NULL AND c.total_assets > 0 AND p.total_assets > 0 AND (c.total_debt / c.total_assets) < (p.total_debt / p.total_assets) THEN 1 ELSE 0 END)
+								+ (CASE WHEN c.current_ratio IS NOT NULL AND p.current_ratio IS NOT NULL AND c.current_ratio > p.current_ratio THEN 1 ELSE 0 END)
+								+ 1
+								+ (CASE WHEN c.gross_margin IS NOT NULL AND p.gross_margin IS NOT NULL AND c.gross_margin > p.gross_margin THEN 1 ELSE 0 END)
+								+ (CASE WHEN c.revenue IS NOT NULL AND p.revenue IS NOT NULL AND c.total_assets > 0 AND p.total_assets > 0 AND (c.revenue / c.total_assets) > (p.revenue / p.total_assets) THEN 1 ELSE 0 END)
+							ELSE NULL
+						END AS piotroski_score,
+						CASE
+							WHEN c.total_assets IS NOT NULL AND c.total_assets > 0 AND (c.revenue IS NOT NULL OR c.operating_margin IS NOT NULL) THEN
+								ROUND(LEAST(99.99, GREATEST(-99.99,
+									3.3 * COALESCE(
+										CASE WHEN c.operating_margin IS NOT NULL AND c.revenue IS NOT NULL
+											THEN (CASE WHEN ABS(c.operating_margin) > 1.5 THEN c.operating_margin / 100.0 ELSE c.operating_margin END) * c.revenue / c.total_assets
+											ELSE NULL END, 0
+									)
+									+ 0.6 * COALESCE(
+										CASE WHEN ls.market_cap_value::numeric > 0 AND c.total_debt > 0
+											THEN ls.market_cap_value::numeric / c.total_debt
+											ELSE NULL END, 0
+									)
+									+ 1.0 * COALESCE(c.revenue / c.total_assets, 0)
+								)), 4)
+							ELSE NULL
+						END AS altman_z_score,
+						CASE
+							WHEN c.net_income IS NOT NULL AND c.ocf IS NOT NULL AND c.total_assets IS NOT NULL AND c.total_assets > 0 THEN
+								ROUND(LEAST(999.9999, GREATEST(-999.9999, (c.net_income - c.ocf) / c.total_assets)), 4)
+							ELSE NULL
+						END AS sloan_accrual_ratio,
+						CASE
+							WHEN COALESCE(c.ocf, c.fcf) IS NOT NULL AND c.net_income IS NOT NULL AND c.net_income > 0 THEN
+								ROUND(LEAST(999.9999, GREATEST(-999.9999, COALESCE(c.ocf, c.fcf) / c.net_income)), 4)
+							ELSE NULL
+						END AS cash_flow_conversion_ratio,
+						CASE
+							WHEN c.ocf IS NOT NULL AND COALESCE(
+								km.ebitda,
+								CASE WHEN c.operating_margin IS NOT NULL AND c.revenue IS NOT NULL
+									THEN (CASE WHEN ABS(c.operating_margin) > 1.5 THEN c.operating_margin / 100.0 ELSE c.operating_margin END) * c.revenue
+									ELSE NULL END
+							) > 0 THEN
+								ROUND(LEAST(999.9999, GREATEST(-999.9999, c.ocf / COALESCE(
+									km.ebitda,
+									(CASE WHEN ABS(c.operating_margin) > 1.5 THEN c.operating_margin / 100.0 ELSE c.operating_margin END) * c.revenue
+								))), 4)
+							ELSE NULL
+						END AS cfo_to_ebitda,
+						CASE
+							WHEN COALESCE(km.roic, c.roce, ls.roce::numeric) IS NOT NULL THEN
+								ROUND(LEAST(9.9999, GREATEST(-9.9999,
+									(CASE WHEN ABS(COALESCE(km.roic, c.roce, ls.roce::numeric)) > 1.5
+										THEN COALESCE(km.roic, c.roce, ls.roce::numeric) / 100.0
+										ELSE COALESCE(km.roic, c.roce, ls.roce::numeric) END) - 0.115
+								)), 4)
+							ELSE NULL
+						END AS eva_spread
+					FROM ranked_fin c
+					LEFT JOIN ranked_fin p ON p.symbol = c.symbol AND p.rn = 2
+					LEFT JOIN latest_km km ON km.symbol = c.symbol
+					LEFT JOIN listed_stocks ls ON ls.symbol = c.symbol
+					WHERE c.rn = 1
+				)
+				UPDATE screener_derived_metrics dm SET
+					piotroski_score            = COALESCE(calc.piotroski_score, dm.piotroski_score),
+					altman_z_score             = COALESCE(calc.altman_z_score, dm.altman_z_score),
+					sloan_accrual_ratio        = COALESCE(calc.sloan_accrual_ratio, dm.sloan_accrual_ratio),
+					cash_flow_conversion_ratio = COALESCE(calc.cash_flow_conversion_ratio, dm.cash_flow_conversion_ratio),
+					cfo_to_ebitda              = COALESCE(calc.cfo_to_ebitda, dm.cfo_to_ebitda),
+					eva_spread                 = COALESCE(calc.eva_spread, dm.eva_spread),
+					last_calculated            = NOW()
+				FROM calc
+				WHERE dm.symbol = calc.symbol
+			`);
+			const forensicCount = (forensicResult as any)?.rowCount || 0;
+			console.log(`[DerivedMetrics] Bulk forensic pass: ${forensicCount} rows updated`);
+		} catch (forErr: any) {
+			console.error("[DerivedMetrics] Bulk forensic pass error:", forErr?.message);
+		}
 	} catch (err: any) {
 		const pgMsg = err?.cause?.message ?? err?.cause ?? "unknown";
 		const pgCode = err?.cause?.code ?? "";

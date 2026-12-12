@@ -34,6 +34,8 @@ import {
 	type CompanySectorRelativeValuation,
 } from "./valuation-cone-service";
 import { computePivotLevels, type PivotLevels } from "./technical-calculator";
+import { computePiotroski, computeAltmanZ } from "./returns-calculator";
+import { FinancialMetricsCalculator } from "../financial-metrics-calculator";
 import {
 	analyzeInstitutionalFlow,
 	type BlockDealRecord,
@@ -200,6 +202,8 @@ export interface InstitutionalTearSheetResult {
 	intermediate_steps: string[];
 	warnings: string[];
 }
+
+const tearSheetFinCalc = new FinancialMetricsCalculator();
 
 /**
  * Safely parses numeric input from DB decimal strings or numbers.
@@ -580,16 +584,137 @@ export async function getInstitutionalTearSheet(
 		fiiHoldingChangeQoQ: toNum(shareholdingLatest?.fiiHoldingChange) ?? undefined,
 	});
 
-	// Forensic & Micro-Factor Pack
+	// Forensic & Micro-Factor Pack (with deterministic on-the-fly fallback from cached financials)
+	const prevFin = (stockDetail.financials?.[1] ?? null) as Record<string, unknown> | null;
+	const fRoa = toNum(latestFin?.roa);
+	const fOcf = toNum(latestFin?.operatingCashFlow);
+	const fFcf = toNum(latestFin?.freeCashFlow);
+	const fNetIncome = toNum(latestFin?.netIncome);
+	const fTotalAssets = toNum(latestFin?.totalAssets);
+	const fTotalDebt = toNum(latestFin?.totalDebt);
+	const fCurrentRatio = toNum(latestFin?.currentRatio);
+	const fGrossMargin = toNum(latestFin?.grossMargin);
+	const fOpMargin = toDecimalRatio(latestFin?.operatingMargin);
+	const fRevenue = toNum(latestFin?.revenue);
+	const fRoce = toDecimalRatio(latestFin?.roce) ?? toDecimalRatio(stock.roce);
+	const fMarketCap = toNum(stock.marketCapValue);
+	const fEbit = fOpMargin != null && fRevenue != null ? fOpMargin * fRevenue : null;
+
+	const fallbackPiotroski =
+		toNum(derived?.piotroskiScore) == null &&
+		(fRoa != null || fOcf != null || fNetIncome != null || fTotalAssets != null || fGrossMargin != null || fCurrentRatio != null)
+			? computePiotroski(
+				{
+					roa: fRoa,
+					operatingCashFlow: fOcf,
+					netIncome: fNetIncome,
+					totalDebt: fTotalDebt,
+					totalAssets: fTotalAssets,
+					currentRatio: fCurrentRatio,
+					grossMargin: fGrossMargin,
+					revenue: fRevenue,
+				},
+				{
+					roa: toNum(prevFin?.roa),
+					totalDebt: toNum(prevFin?.totalDebt),
+					totalAssets: toNum(prevFin?.totalAssets),
+					currentRatio: toNum(prevFin?.currentRatio),
+					grossMargin: toNum(prevFin?.grossMargin),
+					revenue: toNum(prevFin?.revenue),
+				},
+			)
+			: null;
+
+	const fallbackAltmanZ =
+		toNum(derived?.altmanZScore) == null &&
+		fTotalAssets != null &&
+		fTotalAssets > 0 &&
+		(fRevenue != null || fEbit != null)
+			? computeAltmanZ({
+				workingCapital: null,
+				totalAssets: fTotalAssets,
+				retainedEarnings: null,
+				ebit: fEbit,
+				marketCap: fMarketCap,
+				totalLiabilities: fTotalDebt,
+				revenue: fRevenue,
+			})?.score ?? null
+			: null;
+
+	const fallbackBeneishM =
+		toNum(derived?.beneishMScore) == null &&
+		fTotalAssets != null &&
+		fTotalAssets > 0 &&
+		fRevenue != null &&
+		fRevenue > 0
+			? tearSheetFinCalc.calculateBeneishMScore(
+				{
+					revenue: fRevenue,
+					netIncome: fNetIncome ?? undefined,
+					operatingCashFlow: fOcf ?? undefined,
+					totalAssets: fTotalAssets,
+					totalDebt: fTotalDebt ?? undefined,
+					currentAssets: fCurrentRatio != null ? fTotalAssets * 0.4 : undefined,
+					grossProfit: fGrossMargin != null ? (toDecimalRatio(fGrossMargin) ?? fGrossMargin) * fRevenue : undefined,
+				},
+				prevFin && toNum(prevFin.revenue) != null && toNum(prevFin.totalAssets) != null
+					? {
+						revenue: toNum(prevFin.revenue)!,
+						netIncome: toNum(prevFin.netIncome) ?? undefined,
+						operatingCashFlow: toNum(prevFin.operatingCashFlow) ?? undefined,
+						totalAssets: toNum(prevFin.totalAssets)!,
+						totalDebt: toNum(prevFin.totalDebt) ?? undefined,
+						currentAssets: toNum(prevFin.currentRatio) != null ? toNum(prevFin.totalAssets)! * 0.4 : undefined,
+						grossProfit: toNum(prevFin.grossMargin) != null
+							? (toDecimalRatio(prevFin.grossMargin) ?? toNum(prevFin.grossMargin)!) * toNum(prevFin.revenue)!
+							: undefined,
+					}
+					: undefined,
+			)
+			: null;
+
+	const fallbackSloan =
+		toNum(derived?.sloanAccrualRatio) == null &&
+		fNetIncome != null &&
+		fOcf != null &&
+		fTotalAssets != null &&
+		fTotalAssets > 0
+			? tearSheetFinCalc.calculateAccrualRatio(fNetIncome, fOcf, fTotalAssets)
+			: null;
+
+	const fallbackCashConv =
+		toNum(derived?.cashFlowConversionRatio) == null &&
+		fNetIncome != null &&
+		fNetIncome > 0 &&
+		(fOcf != null || fFcf != null)
+			? tearSheetFinCalc.calculateCashFlowConversion((fOcf ?? fFcf)!, fNetIncome)
+			: null;
+
+	const fallbackCfoEbitda =
+		toNum(derived?.cfoToEbitda) == null &&
+		fOcf != null &&
+		fEbit != null &&
+		fEbit > 0
+			? tearSheetFinCalc.calculateCfoToEbitda(fOcf, fEbit)
+			: null;
+
+	const fallbackEvaSpread =
+		toNum(derived?.evaSpread) == null && fRoce != null
+			? Number((fRoce - 0.115).toFixed(4))
+			: null;
+
 	const forensics: ForensicQualityMetrics = {
-		piotroskiScore: toNum(derived?.piotroskiScore),
-		piotroskiDetails: (derived?.piotroskiDetails as Record<string, unknown> | null) ?? null,
-		altmanZScore: toNum(derived?.altmanZScore),
-		beneishMScore: toNum(derived?.beneishMScore),
-		sloanAccrualRatio: toNum(derived?.sloanAccrualRatio),
-		cashFlowConversionRatio: toNum(derived?.cashFlowConversionRatio),
-		cfoToEbitda: toNum(derived?.cfoToEbitda),
-		evaSpread: toNum(derived?.evaSpread),
+		piotroskiScore: toNum(derived?.piotroskiScore) ?? fallbackPiotroski?.score ?? null,
+		piotroskiDetails:
+			(derived?.piotroskiDetails as Record<string, unknown> | null) ??
+			(fallbackPiotroski?.details as unknown as Record<string, unknown> | null) ??
+			null,
+		altmanZScore: toNum(derived?.altmanZScore) ?? fallbackAltmanZ,
+		beneishMScore: toNum(derived?.beneishMScore) ?? fallbackBeneishM,
+		sloanAccrualRatio: toNum(derived?.sloanAccrualRatio) ?? fallbackSloan,
+		cashFlowConversionRatio: toNum(derived?.cashFlowConversionRatio) ?? fallbackCashConv,
+		cfoToEbitda: toNum(derived?.cfoToEbitda) ?? fallbackCfoEbitda,
+		evaSpread: toNum(derived?.evaSpread) ?? fallbackEvaSpread,
 		amihudIlliquidity: toNum(derived?.amihudIlliquidity),
 		deliveryPercent: toNum(derived?.deliveryPercent),
 		deliveryVolumeRatio: toNum(derived?.deliveryVolumeRatio),
