@@ -20,12 +20,12 @@ from auth import verify_token, TokenPayload
 from database import db_conn
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import TimeSeriesSplit, KFold, cross_val_score
+from sklearn.model_selection import TimeSeriesSplit, cross_validate as sklearn_cross_validate
 from sklearn.metrics import r2_score, mean_squared_error
-from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.pipeline import make_pipeline
 import time
 import json
 from typing import List, Optional
@@ -130,8 +130,11 @@ async def train_model_internal(
 
         n_splits = max(2, min(n_folds, len(records) // 5))
         tscv = TimeSeriesSplit(n_splits=n_splits)
-        cv_r2   = cross_val_score(cv_pipeline, X_raw, y, cv=tscv, scoring="r2")
-        cv_rmse = np.sqrt(-cross_val_score(cv_pipeline, X_raw, y, cv=tscv, scoring="neg_mean_squared_error"))
+        cv_out  = sklearn_cross_validate(
+            cv_pipeline, X_raw, y, cv=tscv, scoring=["r2", "neg_mean_squared_error"]
+        )
+        cv_r2   = cv_out["test_r2"]
+        cv_rmse = np.sqrt(-cv_out["test_neg_mean_squared_error"])
 
         X_scaled, scaler, means = _impute_and_scale(df_sorted, available_features)
         model = GradientBoostingRegressor(
@@ -199,18 +202,22 @@ async def train_model_internal(
 
 
 def _impute_and_scale(df: pd.DataFrame, feature_cols: List[str],
-                      scaler: Optional[StandardScaler] = None) -> tuple:
-    X = df[feature_cols].copy()
+                      scaler: Optional[StandardScaler] = None,
+                      means: Optional[dict] = None) -> tuple:
+    X = df.reindex(columns=feature_cols).copy()
     for col in feature_cols:
         X[col] = pd.to_numeric(X[col], errors="coerce")
-    means = X.mean()
-    X = X.fillna(means)
+    if means is None:
+        fill_means = X.mean().fillna(0.0).to_dict()
+    else:
+        fill_means = {col: float(means.get(col, 0.0)) for col in feature_cols}
+    X = X.fillna(fill_means)
     if scaler is None:
         scaler = StandardScaler()
         X_scaled = scaler.fit_transform(X)
     else:
         X_scaled = scaler.transform(X)
-    return X_scaled, scaler, means.to_dict()
+    return X_scaled, scaler, fill_means
 
 
 def _feature_contributions(model: GradientBoostingRegressor,
@@ -307,7 +314,8 @@ async def score_assets(
 
         is_stale = _is_stale(key)
         if is_stale:
-            trained = await train_model_internal(asset_class=asset_class)
+            retrain_class = MODEL_CACHE[key]["asset_class"]
+            trained = await train_model_internal(asset_class=retrain_class)
             if "error" in trained and key not in MODEL_CACHE:
                 return {"error": f"Model cache stale and retrain failed: {trained['error']}", "assetClass": asset_class}
             is_stale = _is_stale(key)
@@ -321,7 +329,7 @@ async def score_assets(
         df = pd.DataFrame(assets)
         asset_ids = df.get("id", pd.Series(range(len(df)))).tolist() if "id" in df.columns else list(range(len(df)))
 
-        X_scaled, _, _ = _impute_and_scale(df, feature_cols, scaler=scaler)
+        X_scaled, _, _ = _impute_and_scale(df, feature_cols, scaler=scaler, means=means)
         predictions = model.predict(X_scaled)
 
         regime_conf_mod = {"bull": 0, "bear": -10, "sideways": -5, "high_vol": -15}.get(regime, 0)
@@ -428,12 +436,19 @@ async def cross_validate(
             except Exception:
                 continue
 
+        if len(records) < 20:
+            return {"error": f"Only {len(records)} usable samples after feature extraction (need ≥ 20)"}
+
         df_sorted = pd.DataFrame(records).iloc[::-1].reset_index(drop=True)
         available_features = [f for f in FEATURE_KEYS if f in df_sorted.columns and df_sorted[f].notna().sum() > 5]
+        if not available_features:
+            return {"error": "No usable features found in cross-validation data"}
+
         X_raw = df_sorted[available_features].apply(pd.to_numeric, errors="coerce").values
         y = df_sorted["_target"].values
 
-        tscv = TimeSeriesSplit(n_splits=min(n_folds, max(2, len(records) // 5)))
+        n_splits = max(2, min(n_folds, len(records) // 5))
+        tscv = TimeSeriesSplit(n_splits=n_splits)
         fold_results = []
         for fold_i, (train_idx, test_idx) in enumerate(tscv.split(X_raw)):
             pipe = make_pipeline(
