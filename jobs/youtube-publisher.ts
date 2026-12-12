@@ -25,9 +25,35 @@ import { logger } from "../server/logger";
 import { withDistributedLock } from "../server/utils/distributed-lock";
 
 const JOB_NAME = "fintekpro-youtube-publisher";
-const VERSION = "1.0.0";
-const MAX_UPLOADS_PER_24H = Number(process.env.YT_MAX_UPLOADS_PER_24H || 6);
+const VERSION = "1.2.0";
+// Separate GCP OAuth project (fintekpro) has 100 video_insert/day + 10,000 general units/day (~500/chapter, 0/short).
+// 15/day safely maximizes full Academy quota while respecting YouTube channel upload limits (auto-stops on uploadLimitExceeded).
+const MAX_UPLOADS_PER_DAY = Number(process.env.YT_MAX_UPLOADS_PER_DAY || 15);
 const THUMB_PACING_MS = 8500;
+
+/**
+ * Computes the exact start of the current YouTube Data API v3 daily quota window:
+ * midnight (00:00:00) America/Los_Angeles (PST = 13:30 IST, PDT = 12:30 IST).
+ * Eliminates rolling-24h drift so nightly 03:15 IST runs never collide with the previous day.
+ */
+function getYouTubeQuotaWindowStartUtc(now = new Date()): Date {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: "America/Los_Angeles",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		timeZoneName: "shortOffset",
+	}).formatToParts(now);
+	const year = parts.find((p) => p.type === "year")?.value || String(now.getUTCFullYear());
+	const month = parts.find((p) => p.type === "month")?.value || "01";
+	const day = parts.find((p) => p.type === "day")?.value || "01";
+	const tzName = parts.find((p) => p.type === "timeZoneName")?.value || "GMT-8";
+	const offMatch = /GMT([+-])(\d{1,2})(?::?(\d{2}))?/.exec(tzName);
+	const sign = offMatch?.[1] || "-";
+	const hh = String(offMatch?.[2] || "8").padStart(2, "0");
+	const mm = String(offMatch?.[3] || "0").padStart(2, "0");
+	return new Date(`${year}-${month}-${day}T00:00:00${sign}${hh}:${mm}`);
+}
 
 /**
  * Ensures the academy_youtube_videos table exists idempotently before querying.
@@ -405,24 +431,25 @@ async function runPublisherBody(): Promise<number> {
 	await ensureQueueTable();
 	await ingestStagedManifestFromEnv();
 
-	const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+	const quotaWindowStart = getYouTubeQuotaWindowStartUtc();
 	const [recentRow] = await db
 		.select({ cnt: count() })
 		.from(academyYoutubeVideos)
 		.where(
 			and(
 				eq(academyYoutubeVideos.status, "published"),
-				gt(academyYoutubeVideos.publishedAt, cutoff24h),
+				gt(academyYoutubeVideos.publishedAt, quotaWindowStart),
 			),
 		);
-	const publishedLast24h = Number(recentRow?.cnt ?? 0);
-	const remainingSlots = Math.max(0, MAX_UPLOADS_PER_24H - publishedLast24h);
+	const publishedThisQuotaDay = Number(recentRow?.cnt ?? 0);
+	const remainingSlots = Math.max(0, MAX_UPLOADS_PER_DAY - publishedThisQuotaDay);
 
 	if (remainingSlots <= 0) {
-		logger.info(`[${JOB_NAME}] Rolling 24h quota cap reached — skipping cleanly`, {
+		logger.info(`[${JOB_NAME}] Daily YouTube quota cap reached — skipping cleanly`, {
 			event: "YT_JOB_QUOTA_COOLDOWN",
-			publishedLast24h,
-			maxPer24h: MAX_UPLOADS_PER_24H,
+			quotaWindowStart: quotaWindowStart.toISOString(),
+			publishedThisQuotaDay,
+			maxPerDay: MAX_UPLOADS_PER_DAY,
 			latency_ms: Date.now() - startedAt,
 			status: "skipped",
 		});
@@ -786,7 +813,7 @@ async function runPublisherBody(): Promise<number> {
 async function main(): Promise<void> {
 	const lockResult = await withDistributedLock(
 		JOB_NAME,
-		20 * 60, // 20-min lease for up to 6 video uploads
+		30 * 60, // 30-min lease for up to 15 full-quota Academy uploads including Marathons
 		async () => runPublisherBody(),
 	);
 	if (!lockResult.executed) {

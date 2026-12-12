@@ -715,7 +715,7 @@ if gcloud run jobs describe fintekpro-youtube-publisher --project=$PROJECT_ID --
       --args="dist/jobs/youtube-publisher.js" \
       --memory=2Gi \
       --set-secrets="${YT_SECRETS}" \
-      --task-timeout=1200 \
+      --task-timeout=1800 \
       2>&1 | tail -3
 else
   gcloud run jobs create fintekpro-youtube-publisher \
@@ -727,7 +727,7 @@ else
       --args="dist/jobs/youtube-publisher.js" \
       --memory=2Gi \
       --set-secrets="${YT_SECRETS}" \
-      --task-timeout=1200 \
+      --task-timeout=1800 \
       2>&1 | tail -3
 fi
 
