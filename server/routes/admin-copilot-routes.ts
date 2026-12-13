@@ -78,6 +78,13 @@ import {
 	executiveSubAgentEngine,
 	type ExecutiveRole,
 } from "../services/admin-copilot/executiveSubAgents";
+import {
+	applyExecutiveSopAmendment,
+	getAudienceQualitySnapshot,
+	rollbackSopAmendment,
+	runCboAudienceEvolutionCycle,
+} from "../services/executive-sop-governance-service";
+import { z } from "zod";
 
 export const adminCopilotRouter = Router();
 
@@ -1415,6 +1422,91 @@ adminCopilotRouter.get("/desks/cto/resilience-cockpit", async (_req: Request, re
 		res.json(successResponse(cockpitData));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message));
+	}
+});
+
+const sopAmendmentRequestSchema = z.object({
+	parameterKey: z.string().min(2).max(64),
+	proposedValue: z.unknown(),
+	rationale: z.string().min(5).max(1000),
+	proposedByDesk: z.enum(["cbo", "cco", "cfo", "cto"]).default("cbo"),
+});
+
+/**
+ * GET /desks/cbo/academy-sop
+ * Returns active Green-Zone YT-SOP v3.5.0 parameters, live AQS audience telemetry, queue runway,
+ * and the versioned Executive Desk SOP amendment audit ledger.
+ */
+adminCopilotRouter.get("/desks/cbo/academy-sop", async (_req: Request, res: Response) => {
+	try {
+		const snapshot = await getAudienceQualitySnapshot();
+		res.json(successResponse(snapshot));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "SOP_SNAPSHOT_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/academy-sop/evolve
+ * Empowers Iris-CBO to autonomously evolve Green-Zone SOP parameters from live AQS audience telemetry
+ * OR apply an explicit CBO/Executive Desk parameter override gated by the Iris-CCO Veto Firewall.
+ */
+adminCopilotRouter.post("/desks/cbo/academy-sop/evolve", async (req: Request, res: Response) => {
+	try {
+		const user = (req as any).user;
+		const actorId = user?.id || "iris-cbo-executive";
+
+		if (req.body && typeof req.body.parameterKey === "string") {
+			const parsed = sopAmendmentRequestSchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(errorResponse(parsed.error.issues.map((i) => i.message).join("; "), "VALIDATION_ERROR"));
+			}
+			const snapshot = await getAudienceQualitySnapshot();
+			const prev =
+				(snapshot.activeParameters as unknown as Record<string, unknown>)[parsed.data.parameterKey] ?? null;
+			const result = await applyExecutiveSopAmendment(
+				{
+					parameterKey: parsed.data.parameterKey,
+					previousValue: prev,
+					proposedValue: parsed.data.proposedValue,
+					rationale: parsed.data.rationale,
+					proposedByDesk: parsed.data.proposedByDesk,
+					aqsScore: snapshot.telemetry.avgAqsScore,
+					evidenceMetrics: { channelTelemetry: snapshot.telemetry },
+				},
+				actorId,
+				"api",
+			);
+			return res.json(successResponse(result));
+		}
+
+		const evolution = await runCboAudienceEvolutionCycle(actorId, "api");
+		res.json(successResponse(evolution));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "SOP_EVOLVE_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/academy-sop/:id/rollback
+ * 1-click Executive Desk rollback of a previously applied SOP amendment.
+ */
+adminCopilotRouter.post("/desks/cbo/academy-sop/:id/rollback", async (req: Request, res: Response) => {
+	try {
+		const amendmentId = Number(req.params.id);
+		if (!Number.isInteger(amendmentId) || amendmentId <= 0) {
+			return res.status(400).json(errorResponse("Valid numeric amendment id is required", "INVALID_ID"));
+		}
+		const user = (req as any).user;
+		const updated = await rollbackSopAmendment(amendmentId, user?.id || "admin");
+		if (!updated) {
+			return res.status(404).json(errorResponse("SOP amendment not found", "NOT_FOUND"));
+		}
+		res.json(successResponse(updated));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "SOP_ROLLBACK_ERROR"));
 	}
 });
 

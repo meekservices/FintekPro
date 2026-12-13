@@ -23,9 +23,17 @@ import { academyYoutubeVideos } from "@shared/schema";
 import { db } from "../server/db";
 import { logger } from "../server/logger";
 import { withDistributedLock } from "../server/utils/distributed-lock";
+import {
+	computeAudienceQualityScore,
+	type ActiveGreenZoneSopParameters,
+} from "../server/core/academy-audience-quality-engine";
+import {
+	getActiveSopParameters,
+	runCboAudienceEvolutionCycle,
+} from "../server/services/executive-sop-governance-service";
 
 const JOB_NAME = "fintekpro-youtube-publisher";
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 // Separate GCP OAuth project (fintekpro) has 100 video_insert/day + 10,000 general units/day (~500/chapter, 0/short).
 // 15/day safely maximizes full Academy quota while respecting YouTube channel upload limits (auto-stops on uploadLimitExceeded).
 const MAX_UPLOADS_PER_DAY = Number(process.env.YT_MAX_UPLOADS_PER_DAY || 15);
@@ -134,11 +142,17 @@ function computeGrowthCadencePublishAt(
 	kind: string,
 	slotIdx: number,
 	minStartUtcMs = Date.now(),
+	activeSop?: ActiveGreenZoneSopParameters,
 ): string {
 	const istOffsetMs = 5.5 * 3600 * 1000;
 	const floorUtcMs = Math.max(Date.now() + 25 * 60 * 1000, minStartUtcMs + 60 * 60 * 1000);
 	const startIst = new Date(floorUtcMs + istOffsetMs);
 	const candidates: string[] = [];
+
+	const parseSlot = (hhmm: string, fallbackH: number, fallbackM: number) => {
+		const m = /^(\d{2}):(\d{2})$/.exec(hhmm || "");
+		return m ? { h: Number(m[1]), m: Number(m[2]) } : { h: fallbackH, m: fallbackM };
+	};
 
 	if (kind === "marathon") {
 		// Next Sundays at 11:00 IST
@@ -158,13 +172,29 @@ function computeGrowthCadencePublishAt(
 			if (utcMs > floorUtcMs) candidates.push(new Date(utcMs).toISOString());
 		}
 	} else if (kind === "short") {
-		// 2 Shorts/day: 08:00 IST & 13:15 IST
-		const shortSlots = [
+		// Dynamic Shorts slots governed by Iris-CBO Green-Zone SOP (default 2/day: 08:00 & 13:15 IST)
+		const defaultShortSlots = [
 			{ h: 8, m: 0 },
 			{ h: 13, m: 15 },
+			{ h: 17, m: 30 },
+			{ h: 21, m: 0 },
 		];
+		const configuredSlots =
+			activeSop?.peak_short_slots_ist?.length
+				? activeSop.peak_short_slots_ist.map((s) => parseSlot(s, 8, 0))
+				: defaultShortSlots.slice(0, activeSop?.shorts_per_day ?? 2);
+		const targetCount = Math.max(1, Math.min(4, activeSop?.shorts_per_day ?? configuredSlots.length));
+		const shortSlots = [...configuredSlots];
+		for (const extra of defaultShortSlots) {
+			if (shortSlots.length >= targetCount) break;
+			if (!shortSlots.some((s) => s.h === extra.h && s.m === extra.m)) {
+				shortSlots.push(extra);
+			}
+		}
+		const activeShortSlots = shortSlots.slice(0, targetCount);
+
 		for (let dayOffset = 0; dayOffset <= 20; dayOffset++) {
-			for (const s of shortSlots) {
+			for (const s of activeShortSlots) {
 				const dIst = new Date(
 					Date.UTC(
 						startIst.getUTCFullYear(),
@@ -180,15 +210,16 @@ function computeGrowthCadencePublishAt(
 			}
 		}
 	} else {
-		// 1 Long-Form/day at 19:30 IST (Evening Prime-Time)
+		// 1 Long-Form/day at Iris-CBO governed peak IST slot (default 19:30 IST)
+		const mainSlot = parseSlot(activeSop?.peak_main_slot_ist || "19:30", 19, 30);
 		for (let dayOffset = 0; dayOffset <= 30; dayOffset++) {
 			const dIst = new Date(
 				Date.UTC(
 					startIst.getUTCFullYear(),
 					startIst.getUTCMonth(),
 					startIst.getUTCDate() + dayOffset,
-					19,
-					30,
+					mainSlot.h,
+					mainSlot.m,
 					0,
 				),
 			);
@@ -197,6 +228,147 @@ function computeGrowthCadencePublishAt(
 		}
 	}
 	return candidates[slotIdx] || candidates[0];
+}
+
+/**
+ * YT-SOP v3.5.0 Post-Publish Autonomous Telemetry, Quiz Seeding & Iris-CBO SOP Evolution Pass.
+ * Syncs live YouTube statistics (1 quota unit per 50 videos), computes deterministic AQS scores,
+ * seeds 1-Mark Exam Quiz comments on newly live videos, triggers Iris-CBO Green-Zone SOP evolution
+ * (gated by Iris-CCO Veto Firewall), and emits YT_QUEUE_RUNWAY_REPORT / YT_QUEUE_RUNWAY_LOW.
+ */
+async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<void> {
+	const passStart = Date.now();
+	const now = new Date();
+	try {
+		const publishedRows = await db
+			.select()
+			.from(academyYoutubeVideos)
+			.where(
+				and(
+					eq(academyYoutubeVideos.status, "published"),
+					isNotNull(academyYoutubeVideos.youtubeVideoId),
+				),
+			);
+
+		const liveRows = publishedRows.filter(
+			(r) => !r.scheduledPublishAt || r.scheduledPublishAt.getTime() <= now.getTime(),
+		);
+
+		// 1. Batch sync YouTube statistics (50 IDs per 1-unit API call) & recompute deterministic AQS
+		let syncedCount = 0;
+		for (let i = 0; i < liveRows.length; i += 50) {
+			const batch = liveRows.slice(i, i + 50);
+			const ids = batch.map((r) => r.youtubeVideoId!).join(",");
+			const statsRes = await fetchWithRetry(
+				`https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(ids)}`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (!statsRes.ok) continue;
+			const payload = (await statsRes.json()) as {
+				items?: Array<{
+					id: string;
+					statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+				}>;
+			};
+			const byId = new Map((payload.items || []).map((it) => [it.id, it.statistics]));
+
+			for (const row of batch) {
+				const st = byId.get(row.youtubeVideoId!);
+				if (!st) continue;
+				const viewsCount = Number(st.viewCount || 0);
+				const likesCount = Number(st.likeCount || 0);
+				const commentsCount = Number(st.commentCount || 0);
+				const liveAt = row.scheduledPublishAt ?? row.publishedAt ?? row.createdAt;
+				const hoursSinceLive = Math.max(1, (now.getTime() - liveAt.getTime()) / 3_600_000);
+				const aqs = computeAudienceQualityScore({
+					viewsCount,
+					likesCount,
+					commentsCount,
+					avgViewPct: row.avgViewPct,
+					ctrPct: typeof row.ctrPct === "number" ? row.ctrPct / 10 : null,
+					hoursSinceLive,
+					kind: row.kind,
+				});
+
+				await db
+					.update(academyYoutubeVideos)
+					.set({
+						viewsCount,
+						likesCount,
+						commentsCount,
+						aqsScore: aqs.aqsScore,
+						telemetrySyncedAt: now,
+						updatedAt: now,
+					})
+					.where(eq(academyYoutubeVideos.id, row.id));
+				syncedCount++;
+			}
+		}
+
+		// 2. Auto-seed 1-Mark Exam Quiz comments on up to 3 newly public videos per cycle
+		let quizSeeded = 0;
+		const needQuiz = liveRows
+			.filter((r) => !r.quizCommentPosted && r.commentsCount === 0)
+			.slice(0, 3);
+		for (const row of needQuiz) {
+			const trackUrl = `https://academy.fintekpro.com/tracks/${row.trackSlug}`;
+			const commentText =
+				`1-Mark Exam Check (${row.badge}): Drop your score & toughest exam trap from "${row.title}" below! ` +
+				`Practice 400+ free timed mocks & 1-page formula cheat sheets here: ${trackUrl}`;
+			const cRes = await fetchWithRetry(
+				"https://www.googleapis.com/youtube/v3/commentThreads?part=snippet",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${token}`,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
+						snippet: {
+							videoId: row.youtubeVideoId,
+							topLevelComment: { snippet: { textOriginal: commentText } },
+						},
+					}),
+				},
+			);
+			if (cRes.ok) {
+				await db
+					.update(academyYoutubeVideos)
+					.set({ quizCommentPosted: true, updatedAt: now })
+					.where(eq(academyYoutubeVideos.id, row.id));
+				quizSeeded++;
+			}
+		}
+
+		// 3. Run Iris-CBO Autonomous SOP Evolution Cycle (gated by Iris-CCO Veto Firewall) & emit runway report
+		const evolution = await runCboAudienceEvolutionCycle(`system:${JOB_NAME}`, "cron");
+		logger.info(`[${JOB_NAME}] Post-publish AQS telemetry & Executive Desk SOP evolution complete`, {
+			event: "YT_QUEUE_RUNWAY_REPORT",
+			syncedVideos: syncedCount,
+			quizCommentsSeeded: quizSeeded,
+			avgAqsScore: evolution.telemetry.avgAqsScore,
+			runway: evolution.runway,
+			sopAmendmentsApplied: evolution.appliedAmendments.length,
+			sopAmendmentsBlocked: evolution.blockedAmendments.length,
+			latency_ms: Date.now() - passStart,
+			status: "ok",
+		});
+
+		if (evolution.runway.runwayLow) {
+			logger.warn(`[${JOB_NAME}] Scheduled YouTube queue runway below 5-day YT-SOP v3.5.0 SLA`, {
+				event: "YT_QUEUE_RUNWAY_LOW",
+				runway: evolution.runway,
+				status: "alert",
+			});
+		}
+	} catch (err) {
+		logger.warn(`[${JOB_NAME}] Post-publish telemetry/evolution pass degraded (non-fatal)`, {
+			event: "YT_POST_PUBLISH_PASS_WARN",
+			error: err instanceof Error ? err.message : String(err),
+			latency_ms: Date.now() - passStart,
+			status: "degraded",
+		});
+	}
 }
 
 /**
@@ -480,8 +652,17 @@ async function runPublisherBody(): Promise<number> {
 			latency_ms: Date.now() - startedAt,
 			status: "idle",
 		});
+		try {
+			const tokenForTelemetry = await getYouTubeAccessToken();
+			await runPostPublishTelemetryAndCboEvolution(tokenForTelemetry);
+		} catch {
+			// Non-fatal if token unavailable during idle cycle
+		}
 		return 0;
 	}
+
+	// Load active Iris-CBO governed Green-Zone SOP parameters (YT-SOP v3.5.0)
+	const activeSop = await getActiveSopParameters();
 
 	// Query existing future scheduled publish slots per kind to prevent cross-wave collisions
 	const futureScheduled = await db
@@ -581,6 +762,7 @@ async function runPublisherBody(): Promise<number> {
 						kindKey,
 						slotIdxByKind[kindKey] ?? 0,
 						maxScheduledByKind[kindKey] ?? Date.now(),
+						activeSop,
 					)
 				: null;
 			if (publishAtIso) {
@@ -798,6 +980,9 @@ async function runPublisherBody(): Promise<number> {
 			}
 		}
 	}
+
+	// YT-SOP v3.5.0: Run live YouTube stats sync, AQS scoring, quiz seeding & Iris-CBO SOP auto-evolution
+	await runPostPublishTelemetryAndCboEvolution(token);
 
 	logger.info(`[${JOB_NAME}] Autonomous YouTube publisher cycle complete`, {
 		event: "YT_JOB_COMPLETE",

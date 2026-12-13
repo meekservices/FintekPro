@@ -22,6 +22,7 @@ import { logger } from "../../logger";
 import { aiAuditLogs } from "@shared/schema/admin-copilot";
 import { propPaperAccounts, propPaperTrades } from "@shared/schema/prop-algo-paper";
 import { riskEngine } from "../compliance/riskEngine";
+import { getAudienceQualitySnapshot } from "../executive-sop-governance-service";
 import { count, gte } from "drizzle-orm";
 
 export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto";
@@ -385,24 +386,57 @@ export class ExecutiveSubAgentEngine {
 
 	// ── 3. Iris-CBO Sub-Agent (Primary Revenue Generation Engine) ──────────────
 	private async getCBOStatus(): Promise<DeskSubAgentStatus> {
+		const sopSnapshot = await getAudienceQualitySnapshot().catch(() => null);
+		const aqsScore = sopSnapshot?.telemetry.avgAqsScore ?? 0;
+		const publishedVids = sopSnapshot?.telemetry.totalPublished ?? 0;
+		const shortsRunway = sopSnapshot?.runway.shortsRunwayDays ?? 0;
+		const practiceMix = sopSnapshot?.activeParameters.practice_with_me_mix_pct ?? 40;
+		const autoAmendmentsCount = (sopSnapshot?.recentAmendments ?? []).filter(
+			(a) => a.status === "auto_applied",
+		).length;
+
+		const mediaDrafts: ActionDraft[] = [];
+		if (sopSnapshot?.runway.runwayLow) {
+			mediaDrafts.push({
+				id: "draft-cbo-yt-runway",
+				role: "cbo",
+				title: `Academy YouTube Queue Runway Low (${shortsRunway}d Shorts / ${sopSnapshot.runway.mainRunwayDays}d Chapters)`,
+				category: "Academy Media Growth",
+				urgency: "medium",
+				amountOrImpact: `${publishedVids} live/scheduled videos · AQS ${aqsScore}/100`,
+				rationale: `Scheduled runway dropped below the YT-SOP v3.5.0 5-day SLA. Trigger CBO Audience Evolution & next-wave Practice With Me production.`,
+				factorsConsidered: ["yt_sop_v3_5_runway_sla", "audience_quality_score", "zero_wait_wave_chaining"],
+				confidenceScore: 0.96,
+				proposedAction: "Run Iris-CBO Autonomous SOP Evolution & stage next high-AQS wave",
+				targetRoute: "/api/admin/copilot/desks/cbo/academy-sop/evolve",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+
 		return {
 			role: "cbo",
-			agentName: "Iris-CBO (Revenue & Commercial Growth Engine)",
+			agentName: "Iris-CBO (Revenue, Academy Audience Quality & Commercial Growth Engine)",
 			status: "active",
-			health: "optimal",
+			health: sopSnapshot?.runway.runwayLow ? "degraded" : "optimal",
 			confidenceScore: 0.96,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-			eventsProcessedToday: 684,
+			eventsProcessedToday: 684 + publishedVids,
 			executiveBrief:
-				"Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM) driven by secondary unlisted equity spreads and bond placements. Marketplace GTV accelerated to ₹18.6 Cr (+22.4% WoW). Active syndication pipeline expanded to ₹38.5 Cr across 14 institutional mandates. Net monetization take-rate widened by +12 bps to 1.85%.",
+				`Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM) driven by secondary unlisted equity spreads and bond placements. Academy YouTube Growth Engine (YT-SOP v3.5.0) is tracking ${publishedVids} published/scheduled videos (Channel AQS: ${aqsScore}/100, Practice-With-Me mix: ${practiceMix}%, Shorts runway: ${shortsRunway}d, ${autoAmendmentsCount} Green-Zone SOP auto-evolutions active under Iris-CCO guardrails).`,
 			keyMetrics: {
 				monthlyRevenueRunRate: "₹54.2 Lakhs",
 				weeklyGtv: "₹18.6 Cr",
 				activeSyndicationDeals: "₹38.5 Cr Pipeline",
 				monetizationTakeRate: "1.85% Net Take-Rate",
+				academyChannelAqs: `${aqsScore}/100 (${publishedVids} videos)`,
+				academyPracticeMix: `${practiceMix}% Practice With Me`,
+				academyShortsRunway: `${shortsRunway} days`,
+				sopAutoAmendments: autoAmendmentsCount,
 			},
 			pendingDrafts: [
+				...mediaDrafts,
 				{
 					id: "draft-cbo-rev-1",
 					role: "cbo",
@@ -469,9 +503,32 @@ export class ExecutiveSubAgentEngine {
 
 	// ── 4. Iris-CCO Sub-Agent ──────────────────────────────────────────────────
 	private async getCCOStatus(): Promise<DeskSubAgentStatus> {
-		const pendingCirculars = await regulatoryIngestionService
-			.getProposals("pending_review")
-			.catch(() => null);
+		const [pendingCirculars, sopSnapshot] = await Promise.all([
+			regulatoryIngestionService.getProposals("pending_review").catch(() => null),
+			getAudienceQualitySnapshot().catch(() => null),
+		]);
+
+		const pendingSopRedZoneDrafts: ActionDraft[] = (sopSnapshot?.recentAmendments ?? [])
+			.filter((a) => a.status === "pending_cco_approval")
+			.map((a) => ({
+				id: `sop-red-${a.id}`,
+				role: "cco",
+				title: `[YT-SOP Red-Zone Hold] ${a.parameterKey} -> ${JSON.stringify(a.proposedValue)}`,
+				category: "SOP Compliance Veto",
+				urgency: "high",
+				amountOrImpact: `Proposed by ${a.proposedByDesk.toUpperCase()}`,
+				rationale: a.ccoVetoReason || a.rationale,
+				factorsConsidered: ["yt_sop_v3_5_cco_veto", "red_zone_firewall", "sebi_irdai_compliance"],
+				confidenceScore: 0.99,
+				proposedAction: "Review Red-Zone SOP modification and either approve or keep vetoed",
+				targetRoute: "/api/admin/copilot/desks/cbo/academy-sop",
+				status: "draft",
+				createdAt: a.createdAt,
+			}));
+		const sopVetoedCount = (sopSnapshot?.recentAmendments ?? []).filter((a) => a.status === "vetoed").length;
+		const sopClearedCount = (sopSnapshot?.recentAmendments ?? []).filter(
+			(a) => a.ccoVetoPassed && (a.status === "auto_applied" || a.status === "approved"),
+		).length;
 
 		const circularDrafts: ActionDraft[] = (pendingCirculars?.proposals || []).map(
 			(p) => ({
@@ -512,8 +569,11 @@ export class ExecutiveSubAgentEngine {
 				quarantinedTransactions: 0,
 				sebiSchemeCompliance: "100%",
 				pendingCircularProposals: pendingCirculars?.pendingCount ?? 0,
+				sopGreenZoneCleared: sopClearedCount,
+				sopRedZoneVetoed: sopVetoedCount,
 			},
 			pendingDrafts: [
+				...pendingSopRedZoneDrafts,
 				...circularDrafts,
 				{
 					id: "draft-cco-1",
@@ -551,7 +611,10 @@ export class ExecutiveSubAgentEngine {
 
 	// ── 5. Iris-CTO Sub-Agent ──────────────────────────────────────────────────
 	private async getCTOStatus(): Promise<DeskSubAgentStatus> {
-		const metrics = await errorTrackingService.getMetrics().catch(() => null);
+		const [metrics, sopSnapshot] = await Promise.all([
+			errorTrackingService.getMetrics().catch(() => null),
+			getAudienceQualitySnapshot().catch(() => null),
+		]);
 
 		return {
 			role: "cto",
@@ -577,6 +640,9 @@ export class ExecutiveSubAgentEngine {
 				devSecOpsGate: "0 Critical / 0 High CVEs",
 				upstoxWsLatency: "38ms (<100ms SLA)",
 				criticalOpenIncidents: metrics?.bySeverity?.critical || 0,
+				youtubePublisherRunway: sopSnapshot
+					? `${sopSnapshot.runway.shortsRunwayDays}d Shorts / ${sopSnapshot.runway.mainRunwayDays}d Main (${sopSnapshot.runway.queuedTotal} queued)`
+					: "Nominal",
 			},
 			pendingDrafts: [
 				{

@@ -317,6 +317,15 @@ export const academyYoutubeVideos = pgTable(
 		invideoArchived: boolean("invideo_archived").notNull().default(false),
 		retryCount: integer("retry_count").notNull().default(0),
 		lastError: text("last_error"),
+		// Live YouTube audience quality telemetry (YT-SOP v3.5.0 — Iris-CBO governed)
+		viewsCount: integer("views_count").notNull().default(0),
+		likesCount: integer("likes_count").notNull().default(0),
+		commentsCount: integer("comments_count").notNull().default(0),
+		avgViewPct: integer("avg_view_pct"),
+		ctrPct: integer("ctr_pct"), // stored as basis points x10 (e.g., 45 = 4.5%)
+		aqsScore: integer("aqs_score"), // deterministic Audience Quality Score 0..100
+		quizCommentPosted: boolean("quiz_comment_posted").notNull().default(false),
+		telemetrySyncedAt: timestamp("telemetry_synced_at", { withTimezone: true }),
 		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("system"),
@@ -357,3 +366,40 @@ export const academyLearnerPracticeState = pgTable(
 
 export type AcademyLearnerPracticeStateRow = typeof academyLearnerPracticeState.$inferSelect;
 export type InsertAcademyLearnerPracticeStateRow = typeof academyLearnerPracticeState.$inferInsert;
+
+/**
+ * Executive Desk Self-Evolving SOP Amendments Ledger (YT-SOP v3.5.0).
+ * Stores versioned Green-Zone SOP modifications auto-applied by Iris-CBO (after passing
+ * the deterministic Iris-CCO Regulatory Veto Firewall) and any Red-Zone drafts awaiting sign-off.
+ */
+export const academySopAmendments = pgTable(
+	"academy_sop_amendments",
+	{
+		id: serial("id").primaryKey(),
+		sopVersion: varchar("sop_version", { length: 32 }).notNull().default("YT-SOP v3.5.0"),
+		parameterKey: varchar("parameter_key", { length: 64 }).notNull(),
+		previousValue: jsonb("previous_value").$type<unknown>().notNull(),
+		proposedValue: jsonb("proposed_value").$type<unknown>().notNull(),
+		rationale: text("rationale").notNull(),
+		evidenceMetricsJson: jsonb("evidence_metrics_json").$type<Record<string, unknown>>().notNull().default({}),
+		aqsScore: integer("aqs_score"),
+		zone: varchar("zone", { length: 16 }).notNull().default("green"), // green | red
+		proposedByDesk: varchar("proposed_by_desk", { length: 16 }).notNull().default("cbo"), // cbo | cco | cfo | cto
+		ccoVetoPassed: boolean("cco_veto_passed").notNull().default(true),
+		ccoVetoReason: text("cco_veto_reason"),
+		status: varchar("status", { length: 24 }).notNull().default("auto_applied"), // auto_applied | pending_cco_approval | approved | rolled_back | vetoed
+		appliedAt: timestamp("applied_at", { withTimezone: true }),
+		rolledBackAt: timestamp("rolled_back_at", { withTimezone: true }),
+		rolledBackBy: varchar("rolled_back_by", { length: 128 }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("system"),
+	},
+	(table) => [
+		index("idx_academy_sop_param_status").on(table.parameterKey, table.status),
+		index("idx_academy_sop_created_at").on(table.createdAt),
+	],
+);
+
+export type AcademySopAmendmentRow = typeof academySopAmendments.$inferSelect;
+export type InsertAcademySopAmendmentRow = typeof academySopAmendments.$inferInsert;
