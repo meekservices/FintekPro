@@ -597,8 +597,13 @@ function validateComplianceGate(
 
 /**
  * Executes one unattended nightly publishing cycle within YT-SOP v3.0.0 rolling quota caps.
+ *
+ * Purpose: Drains queued YouTube Academy videos within daily quota caps and runs post-publish telemetry.
+ * Inputs: None (reads queue from PostgreSQL and credentials from env/Secret Manager).
+ * Outputs: Process exit code (0 on success/skip, 1 on fatal failure).
+ * Edge cases: Quota cap reached or empty queue returns 0 without calling process.exit().
  */
-async function runPublisherBody(): Promise<number> {
+async function runJobBody(): Promise<number> {
 	const startedAt = Date.now();
 	await ensureQueueTable();
 	await ingestStagedManifestFromEnv();
@@ -995,20 +1000,35 @@ async function runPublisherBody(): Promise<number> {
 	return 0;
 }
 
-async function main(): Promise<void> {
+/**
+ * Job entrypoint with distributed lock and clean PostgreSQL pool teardown.
+ *
+ * Purpose: Acquires distributed lock, invokes runJobBody(), closes DB pool, and exits cleanly.
+ * Inputs: None.
+ * Outputs: Never returns (exits process with runJobBody exit code).
+ * Edge cases: Skips cleanly with exit 0 if another instance holds the distributed lock.
+ */
+async function run(): Promise<void> {
 	const lockResult = await withDistributedLock(
 		JOB_NAME,
 		30 * 60, // 30-min lease for up to 15 full-quota Academy uploads including Marathons
-		async () => runPublisherBody(),
+		async () => runJobBody(),
 	);
 	if (!lockResult.executed) {
 		logger.info(`[${JOB_NAME}] Skipped — distributed lock held by another execution`);
-		process.exit(0);
 	}
-	process.exit(typeof lockResult.result === "number" ? lockResult.result : 0);
+	try {
+		const { closePool } = await import("../server/db");
+		await closePool();
+	} catch {}
+	process.exit(
+		lockResult.executed && typeof lockResult.result === "number"
+			? lockResult.result
+			: 0,
+	);
 }
 
-main().catch((err) => {
+run().catch((err) => {
 	logger.error(`[${JOB_NAME}] Fatal unhandled error`, {
 		event: "YT_JOB_FATAL",
 		error: err instanceof Error ? err.message : String(err),
