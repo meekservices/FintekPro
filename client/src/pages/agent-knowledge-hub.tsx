@@ -867,10 +867,20 @@ export default function AgentKnowledgeHub() {
 									<TrendingUp className="h-5 w-5 text-blue-500" />
 									Today's Market Brief
 								</CardTitle>
-								<div className="flex items-center gap-1.5">
+								<div className="flex items-center gap-1.5 flex-wrap">
 									<Badge className="bg-blue-100 text-blue-900 dark:bg-blue-950/60 dark:text-blue-200 border border-blue-200 dark:border-blue-800 text-xs font-semibold">
 										{(briefToDisplay.region || "india").toUpperCase()}
 									</Badge>
+									{(briefToDisplay as any)?.meta?.dataMode && (
+										<Badge
+											variant="outline"
+											className="text-[10px] font-mono"
+										>
+											{(briefToDisplay as any).meta.dataMode === "LIVE"
+												? "LIVE SSOT"
+												: `EOD Settled${(briefToDisplay as any).meta.settledAsOfDate ? ` · ${(briefToDisplay as any).meta.settledAsOfDate}` : ""}`}
+										</Badge>
+									)}
 									<Badge className="bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 text-[10px] font-semibold flex items-center gap-1">
 										<span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
 										Auto-Heal Monitored
@@ -890,6 +900,28 @@ export default function AgentKnowledgeHub() {
 						</CardHeader>
 						<CardContent>
 							<div className="space-y-4">
+								{(() => {
+									const gsec10 = (briefToDisplay as any)?.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? (briefToDisplay as any)?.fbil?.gsec10YBenchmark;
+									const brent = (briefToDisplay as any)?.commodityRadar?.commodities?.find((c: any) => c.id === "CRUDE_OIL")?.cmxPrice ?? (briefToDisplay as any)?.commodityRadar?.crudeOilBreakevenStatus?.brentUsd;
+									const usdInr = (briefToDisplay as any)?.ccilFixedIncome?.forexSpot?.usdInr ?? (briefToDisplay as any)?.fbil?.usdInr;
+									if (typeof gsec10 !== "number" && typeof brent !== "number" && typeof usdInr !== "number") return null;
+									return (
+										<div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg bg-muted/40 border border-border text-xs font-mono">
+											<div>
+												<span className="text-[10px] text-muted-foreground block font-sans">10Y G-Sec</span>
+												<span className="font-bold text-foreground">{typeof gsec10 === "number" ? `${gsec10.toFixed(2)}%` : "—"}</span>
+											</div>
+											<div>
+												<span className="text-[10px] text-muted-foreground block font-sans">Brent Crude</span>
+												<span className="font-bold text-foreground">{typeof brent === "number" ? `$${brent.toFixed(2)}/bbl` : "—"}</span>
+											</div>
+											<div>
+												<span className="text-[10px] text-muted-foreground block font-sans">USD / INR</span>
+												<span className="font-bold text-foreground">{typeof usdInr === "number" ? `₹${usdInr.toFixed(2)}` : "—"}</span>
+											</div>
+										</div>
+									);
+								})()}
 								<div>
 									<h4 className="text-sm font-semibold text-foreground mb-1.5">
 										Market Snapshot

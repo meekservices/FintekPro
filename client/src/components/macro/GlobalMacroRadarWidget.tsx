@@ -262,7 +262,9 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 			await Promise.all([
 				refetch(),
 				queryClient.invalidateQueries({ queryKey: ["/api/macro/intelligence/summary"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/macro/tripwires"] }),
 				queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/market-brief/today"] }),
+				queryClient.invalidateQueries({ queryKey: ["/api/picks/today"] }),
 			]);
 		} catch (err) {
 			console.warn("Macro radar refresh error:", err);
@@ -501,10 +503,17 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 				{(() => {
 					const brentStr = String(report.pillars?.[0]?.observedValue || "");
 					const brentMatch = brentStr.match(/\$([0-9.]+)/);
-					const brentVal = brentMatch ? parseFloat(brentMatch[1]) : null;
+					const brentVal =
+						typeof report.macroRegimeSummary.brentPrice === "number" && Number.isFinite(report.macroRegimeSummary.brentPrice)
+							? report.macroRegimeSummary.brentPrice
+							: brentMatch
+								? parseFloat(brentMatch[1])
+								: null;
 					const usdInrVal = report.macroRegimeSummary.usdInrRate;
 					const inrUsdVal = usdInrVal && usdInrVal > 0 ? (1 / usdInrVal).toFixed(5) : "—";
 					const sipCr = report.macroRegimeSummary.monthlyMfSipRunRateCr;
+					const isSpreadCompressed = report.macroRegimeSummary.sovereignSpreadBps < 250;
+					const isFiiNetBuyer = (report.macroRegimeSummary.fiiNetCr ?? 0) >= 0;
 
 					return (
 						<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -544,8 +553,16 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 										<ShieldCheck className="h-3.5 w-3.5 text-teal-500" />
 										Sovereign Spread
 									</span>
-									<Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-teal-500/10 text-teal-600 border-teal-500/20">
-										Carry Buffer
+									<Badge
+										variant="outline"
+										className={cn(
+											"text-[10px] py-0 px-1.5",
+											isSpreadCompressed
+												? "bg-amber-500/10 text-amber-600 border-amber-500/20"
+												: "bg-teal-500/10 text-teal-600 border-teal-500/20"
+										)}
+									>
+										{report.macroRegimeSummary.sovereignSpreadStatus || (isSpreadCompressed ? "Compressed" : "Carry Buffer")}
 									</Badge>
 								</div>
 								<div className="text-lg font-bold text-foreground">
@@ -563,8 +580,16 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 										<Coins className="h-3.5 w-3.5 text-indigo-500" />
 										Liquidity Pulse
 									</span>
-									<Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-indigo-500/10 text-indigo-600 border-indigo-500/20">
-										DII Support
+									<Badge
+										variant="outline"
+										className={cn(
+											"text-[10px] py-0 px-1.5",
+											isFiiNetBuyer
+												? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
+												: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20"
+										)}
+									>
+										{isFiiNetBuyer ? "FII Inflow" : "DII Support"}
 									</Badge>
 								</div>
 								<div className="text-lg font-bold text-foreground">

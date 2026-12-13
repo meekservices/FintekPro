@@ -247,7 +247,7 @@ class SovereignYieldCurveService {
     let tbill364d = 6.28;
     let repoRate = DEFAULT_RBI_REPO_RATE_PCT;
     let trepsWar = Number((repoRate - 0.08).toFixed(2));
-    let indiaCpiPct = 5.21;
+    let indiaCpiPct = 6.09;
     let isLive = false;
     const providersUsed: string[] = [];
 

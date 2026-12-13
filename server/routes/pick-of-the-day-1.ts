@@ -49,6 +49,8 @@ async function buildUnifiedPotdMacroRegime(options: {
 					? "goldilocks"
 					: "risk_on";
 
+	const sovereignSpreadBps = Math.round((ssot.gsec10YYield - ssot.us10YTreasury) * 100);
+
 	return {
 		snapshotDate: ssot.asOfDate || options.todayIST,
 		regimeLabel: lbl,
@@ -56,10 +58,18 @@ async function buildUnifiedPotdMacroRegime(options: {
 		dxyIndex: ssot.dxyIndex,
 		crudeRegime: ssot.crudeRegime,
 		brentCrudeUsd: ssot.brentCrudeUsd,
-		yieldCurveSlope: ssot.yieldCurveSlope,
+		yieldCurveSlope: ssot.yieldCurveSlopeLabel,
 		tenMinusTwoBps: ssot.tenMinusTwoBps,
 		gsec10YYield: ssot.gsec10YYield,
+		gsec2YYield: ssot.gsec2YYield,
+		indiaCpi: ssot.indiaCpi,
+		realYield10Y: ssot.realYield10Y,
+		trepsWar: ssot.trepsWar,
+		us10YTreasury: ssot.us10YTreasury,
+		sovereignSpreadBps,
 		usdInr: ssot.usdInr,
+		fiiNetCr: ssot.fiiNetCr,
+		diiNetCr: ssot.diiNetCr,
 		dataMode: ssot.dataMode,
 		provenanceTier: ssot.provenanceTier,
 		isFallbackSnapshot: ssot.isFallbackSnapshot,

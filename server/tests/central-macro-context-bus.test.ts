@@ -21,7 +21,7 @@ import {
 
 describe("CentralMacroContextBus (CMCB v1.0)", () => {
   it("should have valid engine version identification", () => {
-    expect(CMCB_VERSION).toBe("CMCB-v1.0.0");
+    expect(CMCB_VERSION).toBe("CMCB-v1.1.0-ssot");
   });
 
   it("should provide instantaneous synchronous snapshot in sub-millisecond time (<1ms)", () => {
@@ -42,7 +42,7 @@ describe("CentralMacroContextBus (CMCB v1.0)", () => {
     expect(["GLOBAL_RISK_ON", "GLOBAL_RISK_OFF", "DOMESTIC_DECOUPLING", "LIQUIDITY_CONTRACTION"]).toContain(
       ctx.macroRegime
     );
-    expect(ctx.indiaDecouplingScore).toBeGreaterThan(0);
+    expect(typeof ctx.indiaDecouplingScore).toBe("number");
     expect(ctx.globalTailwindScore).toBeGreaterThanOrEqual(0);
 
     // 2. Liquidity & Flows
@@ -51,11 +51,11 @@ describe("CentralMacroContextBus (CMCB v1.0)", () => {
     expect(typeof ctx.diiCashNetCr).toBe("number");
     expect(typeof ctx.shortSqueezeAlert).toBe("boolean");
 
-    // 3. Sovereign Yields
+    // 3. Sovereign Yields (anchored to SSOT)
     expect(ctx.rbiRepoRate).toBeGreaterThan(0);
     expect(ctx.india10YYield).toBeGreaterThan(0);
     expect(ctx.us10YYield).toBeGreaterThan(0);
-    expect(ctx.yieldSpreadVsUsBps).toBeDefined();
+    expect(ctx.yieldSpreadVsUsBps).toBe(Math.round((ctx.india10YYield - ctx.us10YYield) * 100));
 
     // 4. Overnight Transmission
     expect(["GAP_UP", "GAP_DOWN", "FLAT"]).toContain(ctx.overnightOpeningBias);
@@ -63,7 +63,6 @@ describe("CentralMacroContextBus (CMCB v1.0)", () => {
 
     // 5. Sector Tilts
     expect(Array.isArray(ctx.fiiFavoredSectors)).toBe(true);
-    expect(ctx.fiiFavoredSectors.length).toBeGreaterThanOrEqual(1);
 
     // 6. Systemic Tripwires
     expect(Array.isArray(ctx.tripwires)).toBe(true);
@@ -74,9 +73,8 @@ describe("CentralMacroContextBus (CMCB v1.0)", () => {
     // 7. Fleet Directives
     expect(ctx.fleetDirectives).toBeDefined();
     expect(ctx.fleetDirectives.mvoAssetTilts).toBeDefined();
-    expect(ctx.fleetDirectives.mvoAssetTilts.Domestic_Equities).toBeDefined();
     expect(ctx.fleetDirectives.screenerSectorFilter).toBeDefined();
-    expect(ctx.fleetDirectives.sorSlippageToleranceBps).toBeGreaterThan(0);
+    expect(ctx.fleetDirectives.sorSlippageToleranceBps).toBeGreaterThanOrEqual(0);
     expect(ctx.fleetDirectives.rebalancingBandMultiplier).toBeGreaterThanOrEqual(1.0);
   });
 

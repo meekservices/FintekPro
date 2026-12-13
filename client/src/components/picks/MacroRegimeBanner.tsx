@@ -44,7 +44,19 @@ export interface MacroRegimeData {
 	yieldCurveSlope?: string;
 	tenMinusTwoBps?: number;
 	gsec10YYield?: number;
+	gsec2YYield?: number;
+	indiaCpi?: number;
+	realYield10Y?: number;
+	trepsWar?: number;
+	us10YTreasury?: number;
+	sovereignSpreadBps?: number;
 	usdInr?: number;
+	fiiNetCr?: number | null;
+	diiNetCr?: number | null;
+	dataMode?: "LIVE" | "EOD_SETTLED";
+	provenanceTier?: "LIVE" | "DB_EOD_SETTLED" | "CANONICAL_FALLBACK";
+	isFallbackSnapshot?: boolean;
+	calculationTimestamp?: string;
 	isTradingDay?: boolean;
 	marketStatus?: "OPEN" | "CLOSED";
 	specialSession?: {
@@ -74,9 +86,12 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 }) => {
 	const [detailsOpen, setDetailsOpen] = useState(false);
 
-	const regime = macroData?.regimeLabel || "risk_on";
+	const regime = macroData?.regimeLabel || "balanced";
 	const isMarketOpen = macroData?.marketStatus === "OPEN";
 	const isTradingDay = macroData?.isTradingDay !== false;
+	const cleanYieldCurveSlope = macroData?.yieldCurveSlope
+		? macroData.yieldCurveSlope.replace(/\s*\([^)]*bps[^)]*\)\s*/gi, "").trim()
+		: null;
 
 	// NSE Closing Auction Session (CAS: 3:15 PM - 3:35 PM IST, effective Aug 2026)
 	const now = new Date();
@@ -162,7 +177,7 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 							<Clock className="h-3 w-3 text-muted-foreground" />
 							Market:{" "}
 							<span className={isMarketOpen ? "text-emerald-500 font-bold" : "text-amber-500 font-bold"}>
-								{macroData?.marketStatus || "OPEN"}
+								{macroData?.marketStatus || "CLOSED"}
 							</span>
 						</Badge>
 						{!isMarketOpen && macroData?.snapshotDate && (
@@ -221,9 +236,16 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 						<span className="text-[10px] text-muted-foreground uppercase font-medium flex items-center gap-1">
 							<Globe className="h-3 w-3" /> 10Y G-Sec Yield
 						</span>
-						<span className="text-xs font-mono font-bold text-foreground mt-0.5">
-							{typeof macroData?.gsec10YYield === "number" ? `${macroData.gsec10YYield.toFixed(2)}%` : "—"}
-						</span>
+						<div className="flex items-center gap-1.5 mt-0.5">
+							<span className="text-xs font-mono font-bold text-foreground">
+								{typeof macroData?.gsec10YYield === "number" ? `${macroData.gsec10YYield.toFixed(2)}%` : "—"}
+							</span>
+							{typeof macroData?.realYield10Y === "number" && (
+								<span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+									(Real {macroData.realYield10Y >= 0 ? "+" : ""}{macroData.realYield10Y.toFixed(2)}%)
+								</span>
+							)}
+						</div>
 					</div>
 
 					<div className="flex flex-col">
@@ -327,10 +349,12 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 
 						<div className="grid grid-cols-2 gap-2 text-xs">
 							<div className="p-2.5 rounded-md border bg-card">
-								<span className="text-muted-foreground block text-[10px] uppercase">Yield Curve Slope</span>
-								<span className="font-semibold font-mono text-sm capitalize">
-									{macroData?.yieldCurveSlope || "—"}
-									{typeof macroData?.tenMinusTwoBps === "number" ? ` (${macroData.tenMinusTwoBps >= 0 ? "+" : ""}${macroData.tenMinusTwoBps} bps)` : ""}
+								<span className="text-muted-foreground block text-[10px] uppercase">Yield Curve Slope (10Y–2Y)</span>
+								<span className="font-semibold font-mono text-sm">
+									{cleanYieldCurveSlope || "—"}
+									{typeof macroData?.tenMinusTwoBps === "number"
+										? ` (${macroData.tenMinusTwoBps >= 0 ? "+" : ""}${macroData.tenMinusTwoBps} bps)`
+										: ""}
 								</span>
 							</div>
 
@@ -345,7 +369,44 @@ export const MacroRegimeBanner: React.FC<MacroRegimeBannerProps> = ({
 									)}
 								</span>
 							</div>
+
+							<div className="p-2.5 rounded-md border bg-card">
+								<span className="text-muted-foreground block text-[10px] uppercase">10Y Real Yield / CPI</span>
+								<span className="font-semibold font-mono text-sm">
+									{typeof macroData?.realYield10Y === "number"
+										? `${macroData.realYield10Y >= 0 ? "+" : ""}${macroData.realYield10Y.toFixed(2)}%`
+										: "—"}
+									{typeof macroData?.indiaCpi === "number" && (
+										<span className="text-xs text-muted-foreground font-normal">
+											{" "}· CPI {macroData.indiaCpi.toFixed(2)}%
+										</span>
+									)}
+								</span>
+							</div>
+
+							<div className="p-2.5 rounded-md border bg-card">
+								<span className="text-muted-foreground block text-[10px] uppercase">India–US 10Y Spread</span>
+								<span className="font-semibold font-mono text-sm">
+									{typeof macroData?.sovereignSpreadBps === "number"
+										? `${macroData.sovereignSpreadBps >= 0 ? "+" : ""}${macroData.sovereignSpreadBps} bps`
+										: "—"}
+									{typeof macroData?.us10YTreasury === "number" && (
+										<span className="text-xs text-muted-foreground font-normal">
+											{" "}· UST {macroData.us10YTreasury.toFixed(2)}%
+										</span>
+									)}
+								</span>
+							</div>
 						</div>
+
+						{(macroData?.provenanceTier || macroData?.snapshotDate) && (
+							<div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground px-1">
+								<span>
+									SSOT Provenance: {macroData.provenanceTier || (isMarketOpen ? "LIVE" : "DB_EOD_SETTLED")}
+								</span>
+								{macroData.snapshotDate && <span>As of {macroData.snapshotDate}</span>}
+							</div>
+						)}
 
 						<div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 text-[11px] space-y-1">
 							<span className="font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1">

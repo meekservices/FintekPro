@@ -2497,12 +2497,12 @@ export async function syncMacroAndMarketBriefPrices(
 	} catch (curveErr: any) {
 		logger.debug(`[GoldenPricing] Sovereign curve SSOT notice: ${curveErr?.message}`);
 	}
-	const gsec10Y = fbilData?.gsec10YYield ?? ccilData?.sovereignYields?.find((y: any) => y.tenor === "10Y")?.yieldPercent ?? sovereignCurve?.yield10y ?? 6.79;
-	const gsec5Y = fbilData?.gsec5YYield ?? ccilData?.sovereignYields?.find((y: any) => y.tenor === "5Y")?.yieldPercent ?? sovereignCurve?.yield5y ?? 6.64;
-	const gsec2Y = ccilData?.sovereignYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? sovereignCurve?.yield2y ?? Number((gsec10Y - 0.28).toFixed(2));
+	const gsec10Y = fbilData?.gsec10YYield ?? ccilData?.sovereignYields?.find((y: any) => y.tenor === "10Y")?.yieldPercent ?? sovereignCurve?.yield10y ?? 7.35;
+	const gsec5Y = fbilData?.gsec5YYield ?? ccilData?.sovereignYields?.find((y: any) => y.tenor === "5Y")?.yieldPercent ?? sovereignCurve?.yield5y ?? 6.95;
+	const gsec2Y = ccilData?.sovereignYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? sovereignCurve?.yield2y ?? Number((gsec10Y - 0.80).toFixed(2));
 	const spread10Y2YBps = Math.round((gsec10Y - gsec2Y) * 100);
-	const trepsWar = fbilData?.trepsOvernightWAR ?? ccilData?.treps?.weightedAverageRate ?? 6.42;
-	const fbilMibor = fbilData?.miborOvernight ?? 6.50;
+	const trepsWar = fbilData?.trepsOvernightWAR ?? ccilData?.treps?.weightedAverageRate ?? 5.92;
+	const fbilMibor = fbilData?.miborOvernight ?? ccilData?.fbilMiborOvernight ?? 6.00;
 	const realYield10Y = Math.round((gsec10Y - indiaCpi) * 100) / 100;
 
 	const us10Y = fredData?.us10YTreasury?.yieldPercent ?? 4.42; // FRED DGS10 10Y Benchmark
@@ -3168,7 +3168,10 @@ export async function syncMacroAndMarketBriefPrices(
 			us10YTreasury: us10Y,
 			us2YTreasury: us2Y,
 			thirtyYearMortgageAvg: usMortgage30Y,
-			fedFundsTargetRate: "4.50% – 4.75%",
+			fedFundsTargetRate:
+				cbprFed?.corridorLowerPct != null && cbprFed?.corridorUpperPct != null
+					? `${cbprFed.corridorLowerPct.toFixed(2)}% – ${cbprFed.corridorUpperPct.toFixed(2)}%`
+					: `${(Math.floor(usFedFunds * 4) / 4).toFixed(2)}% – ${(Math.floor(usFedFunds * 4) / 4 + 0.25).toFixed(2)}%`,
 			fedNetLiquidityUsdBn: fredData?.fedNetLiquidity?.valueUsdBn ?? 6380.5,
 			yieldCurveSlope: `${Math.round((us10Y - us2Y) * 100) >= 0 ? "+" : ""}${Math.round((us10Y - us2Y) * 100)} bps (${Math.round((us10Y - us2Y) * 100) >= 0 ? "Normal Upward" : "Inverted"})`,
 			bund10YYield: bund10Y,
@@ -3436,19 +3439,22 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 	const rawBrentMcx = getPrice(["COMM_BRENT_MCX", "MCX_CRUDEOIL"], 7250);
 	const brentMcxPrice = (rawBrentMcx >= 4000 && rawBrentMcx <= 12000) ? rawBrentMcx : 7250;
 
-	const rawSilverMcx = getPrice(["COMM_SILVER_MCX", "MCX_SILVER"], 91500);
-	const silverMcxPrice = (rawSilverMcx >= 60000 && rawSilverMcx <= 250000) ? rawSilverMcx : 91500;
+	const rawSilverMcx = getPrice(["COMM_SILVER_MCX", "MCX_SILVER"], 152181);
+	const silverMcxPrice = (rawSilverMcx >= 60000 && rawSilverMcx <= 250000) ? rawSilverMcx : 152181;
 
-	const rawTrepsWar = getPrice("RATE_TREPS_WAR", 6.42);
-	const trepsWarVal = (rawTrepsWar >= 4.5 && rawTrepsWar <= 8.5) ? rawTrepsWar : 6.42;
+	const rawTrepsWar = getPrice("RATE_TREPS_WAR", 5.92);
+	const trepsWarVal = (rawTrepsWar >= 4.0 && rawTrepsWar <= 8.5) ? rawTrepsWar : 5.92;
 
 	const rawGSec10Y = getPrice("YIELD_IN_10Y", 7.35);
 	const gsec10YVal = (rawGSec10Y >= 5.0 && rawGSec10Y <= 9.0) ? rawGSec10Y : 7.35;
-	const gsec5YVal = getPrice("YIELD_IN_5Y", Number((gsec10YVal - 0.07).toFixed(2)));
-	const gsec2YVal = getPrice("YIELD_IN_2Y", Number((gsec10YVal - 0.28).toFixed(2)));
-	const indiaCpiVal = getPrice(["MACRO_IN_CPI", "MACRO_INDIA_CPI"], 6.21);
+	const gsec5YVal = getPrice("YIELD_IN_5Y", Number((gsec10YVal - 0.40).toFixed(2)));
+	const gsec2YVal = getPrice("YIELD_IN_2Y", Number((gsec10YVal - 0.80).toFixed(2)));
+	const indiaCpiVal = getPrice(["MACRO_IN_CPI", "MACRO_INDIA_CPI"], 6.09);
 	const us10YVal = getPrice("YIELD_US_10Y", 4.42);
 	const us2YVal = getPrice("YIELD_US_2Y", 4.30);
+	const usFedFundsVal = getPrice(["MACRO_US_FED", "MACRO_FED_FUNDS"], 3.875);
+	const usFedLower = Math.floor(usFedFundsVal * 4) / 4;
+	const usFedTargetRange = `${usFedLower.toFixed(2)}% – ${(usFedLower + 0.25).toFixed(2)}%`;
 
 	const { marketHolidayService } = await import("../market-holiday-service");
 	const nseStatus = marketHolidayService.getMarketStatus("NSE");
@@ -3478,7 +3484,7 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 			},
 			usCpiInflation: { value: getPrice("MACRO_US_CPI", 2.40), unit: "% YoY", period: "Latest Official", source: "US BLS (DB EOD)", status: "Consolidating" },
 			rbiRepoRate: { value: getPrice(["MACRO_IN_REPO", "MACRO_RBI_REPO"], 6.00), unit: "%", period: "Active MPC Stance", source: "RBI (DB EOD)" },
-			usFedFundsRate: { value: getPrice(["MACRO_US_FED", "MACRO_FED_FUNDS"], 3.875), unit: "%", period: "Active FOMC", source: "Federal Reserve (DB EOD)" },
+			usFedFundsRate: { value: usFedFundsVal, unit: "%", period: "Active FOMC", source: "Federal Reserve (DB EOD)" },
 			indiaGdpGrowth: { value: getPrice(["MACRO_IN_GDP", "MACRO_INDIA_GDP"], 6.70), unit: "% YoY", period: "Annualized Run-Rate", source: "CSO / MoSPI (DB EOD)" },
 		},
 		indices: {
@@ -3539,8 +3545,10 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 			silverMcxInr: silverMcxPrice,
 			goldComexUsd: getPrice(["COMM_GOLD_USD", "COMEX_GOLD_USD"], 2685.50),
 			silverComexUsd: getPrice(["COMM_SILVER_USD", "COMEX_SILVER_USD"], 31.40),
-			copperInr: getPrice(["COMM_COPPER", "MCX_COPPER"], 825.50),
-			naturalGasInr: getPrice(["COMM_NATGAS", "MCX_NATGAS"], 274.60),
+			copperInr: getPrice(["COMM_COPPER", "MCX_COPPER"], 1162.80),
+			copperCfdUsd: 4.35,
+			naturalGasInr: getPrice(["COMM_NATGAS", "MCX_NATGAS"], 320.00),
+			naturalGasCfdUsd: 2.75,
 			crudeOilBreakevenStatus: {
 				brentUsd: brentCfdPrice,
 				comfortBandMax: 80,
@@ -3567,7 +3575,7 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 			us10YTreasury: us10YVal,
 			us2YTreasury: us2YVal,
 			thirtyYearMortgageAvg: getPrice("RATE_US_MORTGAGE_30Y", 6.78),
-			fedFundsTargetRate: "4.50% – 4.75%",
+			fedFundsTargetRate: usFedTargetRange,
 			fedNetLiquidityUsdBn: getPrice("MACRO_FED_NET_LIQ", 6380.5),
 			yieldCurveSlope: `${Math.round((us10YVal - us2YVal) * 100) >= 0 ? "+" : ""}${Math.round((us10YVal - us2YVal) * 100)} bps (${Math.round((us10YVal - us2YVal) * 100) >= 0 ? "Normal Upward" : "Inverted"})`,
 			bund10YYield: getPrice("YIELD_DE_10Y", 2.32),

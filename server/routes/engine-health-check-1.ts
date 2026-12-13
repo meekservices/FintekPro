@@ -989,7 +989,8 @@ router.post("/self-heal", async (req: Request, res: Response) => {
 					}
 					case "python-service":
 					case "python-analytics-service":
-					case "ai-ml-scoring": {
+					case "ai-ml-scoring":
+					case "ai-ml-scoring-engine": {
 						action = "train_python_ml_model";
 						try {
 							const { callPython } = await import("../clients/python-client");

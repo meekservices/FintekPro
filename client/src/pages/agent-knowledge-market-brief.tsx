@@ -1155,10 +1155,16 @@ export default function AgentKnowledgeMarketBrief() {
 					{/* Quiet Verified Provenance & Timestamp Pill */}
 					<div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-card border border-border text-xs">
 						<ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-						<span className="font-medium text-foreground">Google Finance</span>
+						<span className="font-medium text-foreground">
+							{(briefToDisplay as any)?.meta?.dataMode === "LIVE"
+								? "SSOT Live"
+								: (briefToDisplay as any)?.meta?.settledAsOfDate
+									? `EOD Settled · ${(briefToDisplay as any).meta.settledAsOfDate}`
+									: "SSOT Verified"}
+						</span>
 						<span className="text-muted-foreground/50">•</span>
 						<span className="text-[11px] tabular-nums text-muted-foreground">
-							As of {format(lastRefreshedAt, "HH:mm")} IST
+							Synced {format(lastRefreshedAt, "HH:mm")} IST
 						</span>
 					</div>
 
@@ -1174,6 +1180,9 @@ export default function AgentKnowledgeMarketBrief() {
 									refetch(),
 									queryClient.invalidateQueries({ queryKey: ["/api/market/indices"] }),
 									queryClient.invalidateQueries({ queryKey: ["/api/macro/global-radar"] }),
+									queryClient.invalidateQueries({ queryKey: ["/api/macro/intelligence/summary"] }),
+									queryClient.invalidateQueries({ queryKey: ["/api/macro/tripwires"] }),
+									queryClient.invalidateQueries({ queryKey: ["/api/picks/today"] }),
 									queryClient.invalidateQueries({ queryKey: ["/api/knowledge-hub/market-brief/today", selectedRegion] }),
 								]);
 							} catch (e) {
@@ -1272,9 +1281,13 @@ export default function AgentKnowledgeMarketBrief() {
 
 					<Badge
 						variant="outline"
-						className="px-2 py-0.5 font-medium flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 border-blue-400"
+						className={`px-2 py-0.5 font-medium flex items-center gap-1.5 ${
+							sessionStatus.global.isOpen
+								? "bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 border-blue-400"
+								: "bg-muted text-muted-foreground border-border"
+						}`}
 					>
-						<span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
+						<span className={`w-1.5 h-1.5 rounded-full ${sessionStatus.global.isOpen ? "bg-blue-500 animate-pulse" : "bg-muted-foreground/60"}`} />
 						{sessionStatus.global.label}
 					</Badge>
 				</div>
@@ -1399,7 +1412,9 @@ export default function AgentKnowledgeMarketBrief() {
 											? "Cached Fallback"
 											: ((briefToDisplay as any)?.qualityAudit?.violations?.length ?? 0) > 0
 											? "Data Anomaly"
-											: "Live Settled (SSOT)"}
+											: (briefToDisplay as any)?.meta?.dataMode === "LIVE"
+											? "Live Verified (SSOT)"
+											: "EOD Settled (SSOT)"}
 									</Badge>
 									{selectedBriefId && (
 										<Badge className="bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 border border-amber-300 dark:border-amber-800 text-xs font-semibold">
@@ -1582,13 +1597,18 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 								);
 							})()}
-							{/* Golden Pricing Engine: Live Macro & Inflation Benchmarks */}
-							{(() => {
+							{/* Golden Pricing Engine: Live Macro & Inflation Benchmarks (India Only — prevents empty — strip on non-India tabs) */}
+							{selectedRegion === "india" && (() => {
+								const isLiveFeed = (briefToDisplay as any)?.meta?.dataMode === "LIVE" && marketStatus.status === "OPEN";
+								const feedTag = isLiveFeed ? "LIVE" : "EOD";
 								const cpiVal = optNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value);
-								const gsec10YVal = optNum(briefToDisplay.fbil?.gsec10YBenchmark ?? briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent);
-								const realYieldVal = gsec10YVal !== null && cpiVal !== null ? Number((gsec10YVal - cpiVal).toFixed(2)) : optNum(briefToDisplay.ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y);
+								const gsec10YVal = optNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? briefToDisplay.fbil?.gsec10YBenchmark);
+								const realYieldVal =
+									gsec10YVal !== null && cpiVal !== null
+										? Number((gsec10YVal - cpiVal).toFixed(2))
+										: optNum(briefToDisplay.ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y);
 								const repoVal = optNum(briefToDisplay.macroIndicators?.rbiRepoRate?.value);
-								const trepsVal = optNum(briefToDisplay.fbil?.trepsOvernightWAR ?? briefToDisplay.ccilFixedIncome?.treps?.weightedAverageRate);
+								const trepsVal = optNum(briefToDisplay.ccilFixedIncome?.treps?.weightedAverageRate ?? briefToDisplay.fbil?.trepsOvernightWAR);
 								const brentCfdVal = optNum(briefToDisplay.commodityRadar?.commodities?.find(c => c.id === "CRUDE_OIL")?.cmxPrice ?? briefToDisplay.commodityRadar?.crudeOilBreakevenStatus?.brentUsd);
 								const usdInrVal = optNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr);
 								const inrUsdVal = optNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd) ?? (usdInrVal && usdInrVal > 0 ? Number((1 / usdInrVal).toFixed(6)) : null);
@@ -1644,7 +1664,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-muted-foreground font-medium flex items-center gap-1">
 												<Coins className="h-3 w-3 text-amber-500" />
 												10Y Benchmark G-Sec
-												<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-400 text-emerald-700 dark:text-emerald-300">LIVE</Badge>
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-400 text-emerald-700 dark:text-emerald-300">{feedTag}</Badge>
 											</span>
 											<span className="text-sm font-bold text-foreground font-mono">
 												{gsec10YVal !== null ? `${gsec10YVal.toFixed(2)}%` : "—"}
@@ -1657,7 +1677,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-muted-foreground font-medium flex items-center gap-1">
 												<Layers className="h-3 w-3 text-teal-500" />
 												TREPS Funding WAR
-												<Badge variant="outline" className="text-[8px] px-1 py-0 border-teal-400 text-teal-700 dark:text-teal-300">LIVE</Badge>
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-teal-400 text-teal-700 dark:text-teal-300">{feedTag}</Badge>
 											</span>
 											<span className="text-sm font-bold text-foreground font-mono">
 												{trepsVal !== null ? `${trepsVal.toFixed(2)}%` : "—"}
@@ -1682,8 +1702,10 @@ export default function AgentKnowledgeMarketBrief() {
 										<div className="flex flex-col">
 											<span className="text-muted-foreground font-medium flex items-center gap-1">
 												<Globe className="h-3 w-3 text-indigo-500" />
-												INR / USD (CCIL SPOT)
-												<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">CCIL SPOT</Badge>
+												INR / USD (CCIL)
+												<Badge variant="outline" className="text-[8px] px-1 py-0 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
+													{isLiveFeed ? "CCIL SPOT" : "CCIL EOD"}
+												</Badge>
 											</span>
 											<span className="text-sm font-bold text-foreground font-mono">
 												{inrUsdVal !== null ? `$${inrUsdVal.toFixed(6)}` : "—"}
@@ -1699,7 +1721,8 @@ export default function AgentKnowledgeMarketBrief() {
 								);
 							})()}
 
-							{/* Golden Pricing Engine: Key Commodities (Global CFD & Domestic MCX LTP) */}
+							{/* Golden Pricing Engine: Key Commodities (Global CFD & Domestic MCX LTP — India Only) */}
+							{selectedRegion === "india" && (
 							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl text-xs">
 								<div className="flex items-center justify-between p-2.5 rounded-lg bg-card/80 border border-border/80">
 									<div className="flex flex-col">
@@ -1781,6 +1804,7 @@ export default function AgentKnowledgeMarketBrief() {
 									</div>
 								</div>
 							</div>
+							)}
 
 							{/* Section 1: Market Snapshot */}
 							<div>
@@ -2334,18 +2358,32 @@ export default function AgentKnowledgeMarketBrief() {
 										<div className="p-3 rounded-lg bg-card border border-border shadow-xs">
 											<div className="flex items-center justify-between">
 												<span className="text-xs text-muted-foreground font-medium">10Y Benchmark G-Sec</span>
-												<Badge className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800 font-semibold">
-													Real: {((safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value)) >= 0 ? "+" : "") +
-														(safeNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent) - safeNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value)).toFixed(2)}%
-												</Badge>
+												{(() => {
+													const y10 = optNum(briefToDisplay.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent);
+													const cpi = optNum(briefToDisplay.macroIndicators?.indiaCpiInflation?.value);
+													const ry =
+														y10 !== null && cpi !== null
+															? Number((y10 - cpi).toFixed(2))
+															: optNum(briefToDisplay.ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y);
+													return (
+														<Badge className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800 font-semibold">
+															Real: {ry !== null ? `${ry >= 0 ? "+" : ""}${ry.toFixed(2)}%` : "—"}
+														</Badge>
+													);
+												})()}
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.yieldPercent)}%
+													{fmtOpt(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.yieldPercent, (n) => `${n.toFixed(2)}%`)}
 												</span>
-												<span className="text-xs text-emerald-700 dark:text-emerald-400 font-mono font-semibold">
-													{safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.changeBps)} bps
-												</span>
+												{(() => {
+													const chgBps = safeNum(briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.changeBps);
+													return (
+														<span className={`text-xs font-mono font-semibold ${chgBps <= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
+															{chgBps > 0 ? `+${chgBps}` : chgBps} bps
+														</span>
+													);
+												})()}
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1 truncate">
 												{briefToDisplay.ccilFixedIncome.sovereignYields?.[0]?.securityName ?? "7.10% GS 2034"}
@@ -2397,9 +2435,14 @@ export default function AgentKnowledgeMarketBrief() {
 												</Badge>
 											</div>
 											<div className="mt-1 flex items-baseline gap-2">
-												<span className="text-xl font-bold font-mono text-foreground">
-													+{safeNum(briefToDisplay.ccilFixedIncome.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps)} bps
-												</span>
+												{(() => {
+													const spreadVal = safeNum(briefToDisplay.ccilFixedIncome.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps);
+													return (
+														<span className={`text-xl font-bold font-mono ${spreadVal < 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground"}`}>
+															{spreadVal >= 0 ? "+" : ""}{spreadVal} bps
+														</span>
+													);
+												})()}
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">
 												State Dev Loans (SDL): +{safeNum(briefToDisplay.ccilFixedIncome.sdlSpreadBps)} bps spread
@@ -2562,9 +2605,14 @@ export default function AgentKnowledgeMarketBrief() {
 										<div className="p-3 rounded-lg bg-card border border-border shadow-xs">
 											<span className="text-xs text-muted-foreground font-medium">10Y–2Y Term Spread</span>
 											<div className="mt-1 flex items-baseline gap-2">
-												<span className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400">
-													+{safeNum(briefToDisplay.usFixedIncome.tenYearMinusTwoYearBps)} bps
-												</span>
+												{(() => {
+													const usSpread = safeNum(briefToDisplay.usFixedIncome.tenYearMinusTwoYearBps);
+													return (
+														<span className={`text-xl font-bold font-mono ${usSpread >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+															{usSpread >= 0 ? "+" : ""}{usSpread} bps
+														</span>
+													);
+												})()}
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">{briefToDisplay.usFixedIncome.yieldCurveSlope}</p>
 										</div>
@@ -2573,7 +2621,7 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">Fed Funds Target Range</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-sm font-bold font-mono text-foreground">
-													{briefToDisplay.usFixedIncome.fedFundsTargetRate || "4.50% – 4.75%"}
+													{briefToDisplay.usFixedIncome.fedFundsTargetRate || "—"}
 												</span>
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">
@@ -2622,12 +2670,17 @@ export default function AgentKnowledgeMarketBrief() {
 											<span className="text-xs text-muted-foreground font-medium">US Dollar Index (DXY)</span>
 											<div className="mt-1 flex items-baseline gap-2">
 												<span className="text-xl font-bold font-mono text-foreground">
-													{safeNum(briefToDisplay.globalMacroDesk.dxyIndex)}
+													{safeNum(briefToDisplay.globalMacroDesk.dxyIndex).toFixed(2)}
 												</span>
-												<span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-													{safeNum(briefToDisplay.globalMacroDesk.dxyChangePercent) >= 0 ? "+" : ""}
-													{safeNum(briefToDisplay.globalMacroDesk.dxyChangePercent)}%
-												</span>
+												{(() => {
+													const dxyChg = safeNum(briefToDisplay.globalMacroDesk.dxyChangePercent);
+													return (
+														<span className={`text-xs font-mono font-semibold ${dxyChg >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+															{dxyChg >= 0 ? "+" : ""}
+															{dxyChg.toFixed(2)}%
+														</span>
+													);
+												})()}
 											</div>
 											<p className="text-[11px] text-muted-foreground mt-1">Cross-Border FX Anchor</p>
 										</div>
@@ -2657,19 +2710,31 @@ export default function AgentKnowledgeMarketBrief() {
 
 										<div className="p-3 rounded-lg bg-card border border-border shadow-xs">
 											<div className="flex items-center justify-between">
-												<span className="text-xs text-muted-foreground font-medium">INR/USD (CCIL Spot)</span>
+												<span className="text-xs text-muted-foreground font-medium">INR/USD (CCIL)</span>
 												<Badge className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800 font-semibold">
-													CCIL SPOT
+													{(briefToDisplay as any)?.meta?.dataMode === "LIVE" ? "CCIL SPOT" : "CCIL EOD"}
 												</Badge>
 											</div>
-											<div className="mt-1 flex items-baseline gap-2">
-												<span className="text-sm font-bold font-mono text-foreground">
-													${safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd).toFixed(6)}
-												</span>
-												<span className="text-xs text-muted-foreground font-mono">
-													(₹{safeNum(briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ?? briefToDisplay.fbil?.usdInr).toFixed(4)})
-												</span>
-											</div>
+											{(() => {
+												const gUsdInr = optNum(
+													(briefToDisplay.globalMacroDesk as any)?.usdInr ??
+														briefToDisplay.ccilFixedIncome?.forexSpot?.usdInr ??
+														briefToDisplay.fbil?.usdInr,
+												);
+												const gInrUsd =
+													optNum((briefToDisplay.globalMacroDesk as any)?.inrUsd ?? briefToDisplay.ccilFixedIncome?.forexSpot?.inrUsd) ??
+													(gUsdInr && gUsdInr > 0 ? Number((1 / gUsdInr).toFixed(6)) : null);
+												return (
+													<div className="mt-1 flex items-baseline gap-2">
+														<span className="text-sm font-bold font-mono text-foreground">
+															{gInrUsd !== null ? `$${gInrUsd.toFixed(6)}` : "—"}
+														</span>
+														<span className="text-xs text-muted-foreground font-mono">
+															{gUsdInr !== null ? `(₹${gUsdInr.toFixed(4)})` : ""}
+														</span>
+													</div>
+												);
+											})()}
 											<p className="text-[11px] text-muted-foreground mt-1">CCIL FX-CLEAR Clearing</p>
 										</div>
 
@@ -2962,7 +3027,10 @@ export default function AgentKnowledgeMarketBrief() {
 													</span>
 												</div>
 												<div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1 pt-1 border-t border-border">
-													<span>Spread: +{safeNum(briefToDisplay.multiExchangeData.giftNifty.spreadOverNiftyBps)} bps</span>
+													{(() => {
+														const giftSpread = safeNum(briefToDisplay.multiExchangeData.giftNifty.spreadOverNiftyBps);
+														return <span>Spread: {giftSpread >= 0 ? "+" : ""}{giftSpread} bps</span>;
+													})()}
 													<span className="truncate">{briefToDisplay.multiExchangeData.giftNifty.asOfSession ?? "Morning Session"}</span>
 												</div>
 											</button>
@@ -3428,7 +3496,11 @@ export default function AgentKnowledgeMarketBrief() {
 								SEBI RIA Decision Support
 							</Badge>
 							<Badge variant="outline" className="text-[10px] border-emerald-300 text-emerald-700 dark:text-emerald-400">
-								Live Feed Verified
+								{selectedBriefId
+									? "Historical Archive"
+									: (briefToDisplay as any)?.meta?.dataMode === "LIVE"
+										? "Live Feed Verified"
+										: "EOD Settled Verified"}
 							</Badge>
 						</div>
 						<DialogTitle className="text-base sm:text-lg font-bold text-foreground flex items-center gap-2">

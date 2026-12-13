@@ -33,6 +33,13 @@ import {
 } from "./market-brief-engine";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { marketHolidayService } from "./market-holiday-service";
+import { AUTHORITATIVE_POLICY_RATES } from "./macro/central-bank-policy-service";
+
+const DEFAULT_FED_FUNDS_TARGET_RANGE =
+	AUTHORITATIVE_POLICY_RATES.FED.corridorLowerPct != null &&
+	AUTHORITATIVE_POLICY_RATES.FED.corridorUpperPct != null
+		? `${AUTHORITATIVE_POLICY_RATES.FED.corridorLowerPct.toFixed(2)}% – ${AUTHORITATIVE_POLICY_RATES.FED.corridorUpperPct.toFixed(2)}%`
+		: "3.75% – 4.00%";
 
 export class KnowledgeHubService {
 	async getConfig() {
@@ -259,7 +266,15 @@ export class KnowledgeHubService {
 		let commodityRadar: any = brief.commodityRadar || null;
 		let multiExchangeData: any = brief.multiExchangeData || null;
 		let amcConsensus: any = brief.amcConsensus || null;
-		const liveUsdInr = goldenSnapshot?.currencies?.usdInr ?? (brief.ccilFixedIncome as any)?.forexSpot?.usdInr ?? (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 92.3200;
+		// Fetch Institutional Singleflight SWR Snapshot once so all brief sections share 100% identical SSOT figures
+		const snapshot = await inProcessMarketSnapshotStore.getSnapshot(region);
+		const liveUsdInr =
+			snapshot?.forex?.usdInr ??
+			goldenSnapshot?.currencies?.usdInr ??
+			(brief.ccilFixedIncome as any)?.forexSpot?.usdInr ??
+			(brief.fbil as any)?.usdInr ??
+			(brief.globalMacroDesk as any)?.usdInr ??
+			92.3200;
 
 		if (isIndia) {
 			// 1. Fixed Income: enrich with CCIL Market Service (which checks Live -> DB EOD) merged with GPE
@@ -273,52 +288,74 @@ export class KnowledgeHubService {
 				console.warn("[KnowledgeHubService] CCIL sovereign fetch failed:", err?.message);
 			}
 
-			if (goldenSnapshot?.fixedIncome) {
-				const gfi = goldenSnapshot.fixedIncome;
+			if (goldenSnapshot?.fixedIncome || snapshot?.sovereign) {
+				const gfi = goldenSnapshot?.fixedIncome;
 				const prevCurve = ccilFixedIncome;
-				const baseYields = gfi.sovereignYields?.length ? gfi.sovereignYields : prevCurve?.sovereignYields;
-				const y10 = baseYields?.find((y: any) => y.tenor === "10Y")?.yieldPercent ?? gfi.gsec10YYield;
-				const y2 = baseYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? Number((y10 - 0.28).toFixed(2));
+				const baseYields = snapshot?.sovereign?.sovereignYields?.length
+					? snapshot.sovereign.sovereignYields
+					: gfi?.sovereignYields?.length
+						? gfi.sovereignYields
+						: prevCurve?.sovereignYields;
+				const y10 = snapshot?.sovereign?.gsec10Y ?? gfi?.gsec10YYield ?? baseYields?.find((y: any) => y.tenor === "10Y")?.yieldPercent ?? 7.35;
+				const y5 = snapshot?.sovereign?.gsec5Y ?? gfi?.gsec5YYield ?? baseYields?.find((y: any) => y.tenor === "5Y")?.yieldPercent ?? Number((y10 - 0.40).toFixed(2));
+				const y2 = snapshot?.sovereign?.gsec2Y ?? gfi?.gsec2YYield ?? baseYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent ?? Number((y10 - 0.80).toFixed(2));
 				const spreadBps = Math.round((y10 - y2) * 100);
-				const cpiVal = goldenSnapshot.macroIndicators?.indiaCpiInflation?.value ?? prevCurve?.yieldCurveAnalysis?.cpiInflationAssumed ?? 6.21;
+				const slopeLabel = spreadBps < 0 ? "Inverted" : spreadBps <= 15 ? "Flat" : "Normal Upward";
+				const cpiVal =
+					snapshot?.macro?.indiaCpiAssumed ??
+					goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ??
+					prevCurve?.yieldCurveAnalysis?.cpiInflationAssumed ??
+					6.09;
 				const computedRealYield = Number((y10 - cpiVal).toFixed(2));
+				const trepsWar = snapshot?.sovereign?.trepsWar ?? gfi?.trepsWar ?? prevCurve?.treps?.weightedAverageRate ?? 5.92;
+				const syncedYields = (baseYields && baseYields.length > 0
+					? baseYields
+					: [
+							{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: y10, changeBps: 0, cleanPrice: 98.45 },
+							{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: y5, changeBps: 0, cleanPrice: 100.32 },
+							{ tenor: "2Y", securityName: "6.85% GS 2028 (2Y Sovereign)", yieldPercent: y2, changeBps: 0, cleanPrice: 100.55 },
+						]
+				).map((entry: any) => {
+					if (entry.tenor === "10Y") return { ...entry, yieldPercent: y10 };
+					if (entry.tenor === "5Y") return { ...entry, yieldPercent: y5 };
+					if (entry.tenor === "2Y") return { ...entry, yieldPercent: y2 };
+					return entry;
+				});
 
 				ccilFixedIncome = {
-					fbilMiborOvernight: prevCurve?.fbilMiborOvernight ?? 6.5,
+					fbilMiborOvernight: snapshot?.sovereign?.miborOvernight ?? prevCurve?.fbilMiborOvernight ?? 6.00,
 					systemicLiquidityCr: prevCurve?.systemicLiquidityCr ?? -35000,
 					liquidityStatus: prevCurve?.liquidityStatus ?? "Balanced",
-					treps: gfi.trepsData || prevCurve?.treps || {
-						weightedAverageRate: gfi.trepsWar,
-						totalVolumeCr: 485200,
-						minRate: Number((gfi.trepsWar - 0.15).toFixed(2)),
-						maxRate: Number((gfi.trepsWar + 0.12).toFixed(2)),
-						marketCondition: "BALANCED",
+					treps: {
+						...(prevCurve?.treps || {}),
+						...(gfi?.trepsData || {}),
+						weightedAverageRate: trepsWar,
+						totalVolumeCr: gfi?.trepsData?.totalVolumeCr ?? prevCurve?.treps?.totalVolumeCr ?? 485200,
+						minRate: prevCurve?.treps?.minRate ?? Number((trepsWar - 0.15).toFixed(2)),
+						maxRate: prevCurve?.treps?.maxRate ?? Number((trepsWar + 0.12).toFixed(2)),
+						marketCondition: gfi?.trepsData?.marketCondition ?? prevCurve?.treps?.marketCondition ?? "BALANCED",
 					},
-					sovereignYields: baseYields || [
-						{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: gfi.gsec10YYield, changeBps: 0, cleanPrice: 101.85 },
-						{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: gfi.gsec5YYield, changeBps: 0, cleanPrice: 101.42 },
-						{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: y2, changeBps: 0, cleanPrice: 100.55 },
-					],
-					tBills: gfi.tBills?.length ? gfi.tBills : prevCurve?.tBills || [
-						{ tenor: "91D", cutoffYield: 6.54, changeBps: 0 },
-						{ tenor: "182D", cutoffYield: 6.61, changeBps: 0 },
-						{ tenor: "364D", cutoffYield: 6.65, changeBps: 0 },
+					sovereignYields: syncedYields,
+					tBills: gfi?.tBills?.length ? gfi.tBills : prevCurve?.tBills || [
+						{ tenor: "91D", cutoffYield: 6.05, changeBps: 0 },
+						{ tenor: "182D", cutoffYield: 6.18, changeBps: 0 },
+						{ tenor: "364D", cutoffYield: 6.28, changeBps: 0 },
 					],
 					yieldCurveAnalysis: {
-						tenor10Y_minus_2Y_bps: prevCurve?.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps ?? spreadBps,
-						slope: spreadBps > 15 ? "Normal Upward" : spreadBps >= 0 ? "Flat" : "Inverted",
+						tenor10Y_minus_2Y_bps: spreadBps,
+						slope: slopeLabel,
 						realYield10Y: computedRealYield,
 						cpiInflationAssumed: cpiVal,
-						commentary: `Sovereign yield curve reflects ${spreadBps > 15 ? "normal upward" : "flat"} slope (${spreadBps >= 0 ? "+" : ""}${spreadBps} bps 10Y–2Y). Real yield of ${computedRealYield >= 0 ? "+" : ""}${computedRealYield.toFixed(2)}% over CPI (${cpiVal.toFixed(2)}%) offers carry buffer.`,
+						commentary: `Sovereign yield curve reflects ${slopeLabel.toLowerCase()} slope (${spreadBps >= 0 ? "+" : ""}${spreadBps} bps 10Y–2Y). Real yield of ${computedRealYield >= 0 ? "+" : ""}${computedRealYield.toFixed(2)}% over CPI (${cpiVal.toFixed(2)}%) offers carry buffer.`,
 					},
 					sdlSpreadBps: prevCurve?.sdlSpreadBps ?? 38,
-					forexSpot: prevCurve?.forexSpot || {
+					forexSpot: {
 						usdInr: liveUsdInr,
 						inrUsd: Number((1 / liveUsdInr).toFixed(6)),
-						changePercent: 0,
+						changePercent: snapshot?.forex?.changePercent ?? prevCurve?.forexSpot?.changePercent ?? 0,
 						platform: "CCIL FX-CLEAR",
 						settlementType: "T+2 Spot",
-						source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
+						source: snapshot?.forex?.source || "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
 					},
 					source: isNseMarketHours
 						? "CCIL Sovereign Clearing & Golden Pricing Engine"
@@ -455,15 +492,15 @@ export class KnowledgeHubService {
 			}
 		}
 
-		// Dynamically enrich marketSnapshot with live Golden Pricing Engine data
-		if (isIndia && goldenSnapshot) {
-			const nifty = goldenSnapshot.indices.indian.find((i: any) => i.symbol === "NIFTY50") || { price: 23053.1, changePercent: 0.51 };
-			const sensex = goldenSnapshot.indices.indian.find((i: any) => i.symbol === "SENSEX") || { price: 74459.53, changePercent: 0.42 };
-			const bankNifty = goldenSnapshot.indices.indian.find((i: any) => i.symbol === "BANKNIFTY");
-			const gsecRate = goldenSnapshot.fixedIncome.gsec10YYield;
-			const trepsRate = goldenSnapshot.fixedIncome.trepsWar;
-			const cpiRate = goldenSnapshot.macroIndicators.indiaCpiInflation.value;
-			const realYield = goldenSnapshot.fixedIncome.realYield10Y;
+		// Dynamically enrich marketSnapshot with unified SSOT snapshot + live Golden Pricing Engine data
+		if (isIndia && (goldenSnapshot || snapshot)) {
+			const nifty = snapshot?.indices?.nifty50 || goldenSnapshot?.indices?.indian?.find((i: any) => i.symbol === "NIFTY50") || { price: 23053.1, changePercent: 0.51 };
+			const sensex = snapshot?.indices?.sensex || goldenSnapshot?.indices?.indian?.find((i: any) => i.symbol === "SENSEX") || { price: 74459.53, changePercent: 0.42 };
+			const bankNifty = snapshot?.indices?.bankNifty || goldenSnapshot?.indices?.indian?.find((i: any) => i.symbol === "BANKNIFTY");
+			const gsecRate = Number((ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? snapshot?.sovereign?.gsec10Y ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? 7.35).toFixed(2));
+			const trepsRate = Number((ccilFixedIncome?.treps?.weightedAverageRate ?? snapshot?.sovereign?.trepsWar ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 5.92).toFixed(2));
+			const cpiRate = Number((snapshot?.macro?.indiaCpiAssumed ?? goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ?? 6.09).toFixed(2));
+			const realYield = Number((gsecRate - cpiRate).toFixed(2));
 
 			const niftyDir = nifty.changePercent >= 0 ? "advanced" : "shed";
 			const sensexDir = sensex.changePercent >= 0 ? "gaining" : "declining";
@@ -472,7 +509,7 @@ export class KnowledgeHubService {
 			const bankStr = bankNifty ? ` Nifty Bank traded at ${bankNifty.price.toLocaleString("en-IN")} (${bankNifty.changePercent >= 0 ? "+" : ""}${bankNifty.changePercent.toFixed(2)}%).` : "";
 
 			const monthlySipCr = Number(multiExchangeData?.institutionalFlows?.monthlyMfSipRunRateCr ?? 26425);
-			brief.marketSnapshot = `Indian equity benchmarks traded with ${nifty.changePercent >= 0 ? "positive" : "defensive"} momentum today. Frontline index Nifty 50 ${niftyDir} ${niftyPts}, while the 30-share BSE Sensex consolidated, ${sensexDir} ${sensexPts}.${bankStr} The benchmark 10-year Indian Government Bond (G-Sec) yield traded at ${gsecRate}%, backed by CCIL sovereign clearing, offering a ${realYield >= 0 ? "+" : ""}${realYield}% real yield cushion over CPI inflation (${cpiRate}% YoY). Money market liquidity remained balanced with CCIL TREPS overnight weighted average rate (WAR) printing at ${trepsRate}%. Domestic institutional inflows (DIIs) provided strong underlying liquidity support through ongoing mutual fund SIP commitments (₹${monthlySipCr.toLocaleString("en-IN")} Cr monthly run-rate).`;
+			brief.marketSnapshot = `Indian equity benchmarks traded with ${nifty.changePercent >= 0 ? "positive" : "defensive"} momentum today. Frontline index Nifty 50 ${niftyDir} ${niftyPts}, while the 30-share BSE Sensex consolidated, ${sensexDir} ${sensexPts}.${bankStr} The benchmark 10-year Indian Government Bond (G-Sec) yield traded at ${gsecRate.toFixed(2)}%, backed by CCIL sovereign clearing, offering a ${realYield >= 0 ? "+" : ""}${realYield.toFixed(2)}% real yield cushion over CPI inflation (${cpiRate.toFixed(2)}% YoY). Money market liquidity remained balanced with CCIL TREPS overnight weighted average rate (WAR) printing at ${trepsRate.toFixed(2)}%. Domestic institutional inflows (DIIs) provided strong underlying liquidity support through ongoing mutual fund SIP commitments (₹${monthlySipCr.toLocaleString("en-IN")} Cr monthly run-rate).`;
 		}
 
 		// ── US: Dynamic narrative rewrite using live GoldenPricingEngine snapshot ──
@@ -544,8 +581,7 @@ export class KnowledgeHubService {
 					"Federal Reserve Releases",
 				];
 
-		// Institutional Singleflight SWR Snapshot & Token Hydration Engine
-		const snapshot = await inProcessMarketSnapshotStore.getSnapshot(region);
+		// Institutional Singleflight SWR Token Hydration (reuses already-fetched `snapshot`)
 		if (brief.marketSnapshot) {
 			brief.marketSnapshot = hydrateMarketTokens(brief.marketSnapshot, snapshot, region);
 		}
@@ -641,45 +677,72 @@ export class KnowledgeHubService {
 			};
 		});
 
+		const resolvedFedFundsTargetRate =
+			goldenSnapshot?.fixedIncome?.fedFundsTargetRate ?? DEFAULT_FED_FUNDS_TARGET_RANGE;
+
 		const defaultUsFixedIncome = region === "us"
 			? {
 					tenYearTreasury: liveUs10Y,
 					twoYearTreasury: liveUs2Y,
 					tenYearMinusTwoYearBps: usTreasSpread,
-					fedFundsTargetRate: goldenSnapshot?.fixedIncome?.fedFundsTargetRate ?? "4.50% – 4.75%",
-					thirtyYearMortgageAvg: goldenSnapshot?.fixedIncome?.thirtyYearMortgageAvg ?? 6.78,
+					fedFundsTargetRate: resolvedFedFundsTargetRate,
+					thirtyYearMortgageAvg: goldenSnapshot?.fixedIncome?.thirtyYearMortgageAvg ?? snapshot.macro.usMortgage30Y ?? 6.78,
 					yieldCurveSlope: usTreasSpread >= 0 ? `Normal Upward (+${usTreasSpread} bps)` : `Inverted (${usTreasSpread} bps)`,
-					commentary: `US 10-Year Treasury at ${liveUs10Y}% (${usTreasSpread >= 0 ? "+" : ""}${usTreasSpread} bps over 2Y). FOMC easing cycle target range at 4.50% – 4.75%. 10Y-2Y term spread indicates constructive macro conditions.`,
+					commentary: `US 10-Year Treasury at ${liveUs10Y}% (${usTreasSpread >= 0 ? "+" : ""}${usTreasSpread} bps over 2Y). FOMC target range at ${resolvedFedFundsTargetRate}. 10Y-2Y term spread indicates ${usTreasSpread >= 0 ? "constructive" : "inverted"} macro conditions.`,
 					source: "Federal Reserve (FRED) & US Treasury",
 				}
 			: null;
 
+		const resolvedDxy = snapshot?.macro?.dxyIndex ?? goldenSnapshot?.currencies?.dxy ?? 104.25;
+		const resolvedBund = snapshot?.macro?.bund10YYield ?? goldenSnapshot?.fixedIncome?.bund10YYield ?? 2.35;
+		const resolvedGilt = snapshot?.macro?.gilt10YYield ?? goldenSnapshot?.fixedIncome?.gilt10YYield ?? 4.25;
+		const resolvedJgb = snapshot?.macro?.jgb10YYield ?? goldenSnapshot?.fixedIncome?.jgb10YYield ?? 1.15;
+		const resolvedEurUsd =
+			snapshot?.forex?.eurUsd ??
+			(goldenSnapshot?.currencies?.eurInr ? parseFloat((goldenSnapshot.currencies.eurInr / liveUsdInr).toFixed(4)) : 1.048);
+		const resolvedUsdJpy =
+			snapshot?.forex?.usdJpy ??
+			(goldenSnapshot?.currencies?.jpyInr ? parseFloat((1 / (goldenSnapshot.currencies.jpyInr / liveUsdInr)).toFixed(2)) : 154.2);
+
 		const defaultGlobalMacroDesk = {
-			dxyIndex: goldenSnapshot?.currencies?.dxy ?? 104.25,
-			dxyChangePercent: goldenSnapshot?.currencies?.dxyChangePercent ?? 0.08,
-			bund10YYield: goldenSnapshot?.fixedIncome?.bund10YYield ?? 2.35,
-			gilt10YYield: goldenSnapshot?.fixedIncome?.gilt10YYield ?? 4.25,
-			jgb10YYield: goldenSnapshot?.fixedIncome?.jgb10YYield ?? 1.15,
-			eurUsd: goldenSnapshot?.currencies?.eurInr ? parseFloat((goldenSnapshot.currencies.eurInr / liveUsdInr).toFixed(4)) : 1.048,
-			usdJpy: goldenSnapshot?.currencies?.jpyInr ? parseFloat((1 / (goldenSnapshot.currencies.jpyInr / liveUsdInr)).toFixed(2)) : 154.2,
+			dxyIndex: resolvedDxy,
+			dxyChangePercent: goldenSnapshot?.currencies?.dxyChangePercent ?? 0,
+			bund10YYield: resolvedBund,
+			gilt10YYield: resolvedGilt,
+			jgb10YYield: resolvedJgb,
+			eurUsd: resolvedEurUsd,
+			usdJpy: resolvedUsdJpy,
 			usdInr: liveUsdInr,
-			commentary: `Global macro transmission: US Dollar Index (DXY ${(goldenSnapshot?.currencies?.dxy ?? 104.25).toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInr}.`,
+			inrUsd: Number((1 / liveUsdInr).toFixed(6)),
+			commentary: `Global macro transmission: US Dollar Index (DXY ${resolvedDxy.toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInr.toFixed(4)}.`,
 			source: "FBIL (Financial Benchmarks India Pvt Ltd) & BIS Global FX Desks",
 		};
 
 		const defaultFbil = {
 			usdInr: liveUsdInr,
-			usdInrChangePercent: 0.08,
-			usdInrFixingDate: new Date().toISOString().split("T")[0],
-			miborOvernight: ccilFixedIncome?.fbilMiborOvernight ?? 6.50,
-			mibor14D: 6.65,
-			mibor1M: 6.72,
-			mibor3M: 6.80,
-			gsec10YBenchmark: ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? 6.79,
-			trepsOvernightWAR: ccilFixedIncome?.treps?.weightedAverageRate ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 6.42,
-			source: "FBIL (Financial Benchmarks India Pvt Ltd) & CCIL Sovereign Clearing",
-			status: "LIVE",
+			usdInrChangePercent: ccilFixedIncome?.forexSpot?.changePercent ?? snapshot?.forex?.changePercent ?? 0,
+			usdInrFixingDate: settledAsOfDate,
+			miborOvernight: ccilFixedIncome?.fbilMiborOvernight ?? snapshot?.sovereign?.miborOvernight ?? 6.00,
+			mibor14D: 6.15,
+			mibor1M: 6.22,
+			mibor3M: 6.30,
+			gsec10YBenchmark: ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? snapshot?.sovereign?.gsec10Y ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? 7.35,
+			trepsOvernightWAR: ccilFixedIncome?.treps?.weightedAverageRate ?? snapshot?.sovereign?.trepsWar ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 5.92,
+			source: isNseMarketHours
+				? "FBIL (Financial Benchmarks India Pvt Ltd) & CCIL Sovereign Clearing"
+				: `FBIL & CCIL Sovereign Settled EOD (${settledAsOfDate})`,
+			status: isNseMarketHours ? "LIVE" : "EOD_SETTLED",
 		};
+
+		const freshMacroIndicators = goldenSnapshot?.macroIndicators
+			? {
+					...goldenSnapshot.macroIndicators,
+					indiaCpiInflation: {
+						...goldenSnapshot.macroIndicators.indiaCpiInflation,
+						value: snapshot?.macro?.indiaCpiAssumed ?? goldenSnapshot.macroIndicators.indiaCpiInflation?.value ?? 6.09,
+					},
+				}
+			: brief.macroIndicators || null;
 
 		const cdsIrdPulse = goldenSnapshot?.cdsIrdPulse || snapshot?.cdsIrdPulse || null;
 		const provenance = goldenSnapshot?.provenance || snapshot?.provenance || null;
@@ -702,14 +765,15 @@ export class KnowledgeHubService {
 			ccilFixedIncome,
 			cdsIrdPulse,
 			provenance,
-			fbil: brief.fbil || defaultFbil,
-			usFixedIncome: brief.usFixedIncome || defaultUsFixedIncome,
-			globalMacroDesk: brief.globalMacroDesk || defaultGlobalMacroDesk,
+			// Always prefer freshly synchronized SSOT objects over stale persisted DB brief fields
+			fbil: defaultFbil,
+			usFixedIncome: defaultUsFixedIncome || brief.usFixedIncome || null,
+			globalMacroDesk: defaultGlobalMacroDesk,
 			commodityRadar,
 			multiExchangeData,
-			institutionalFlows: brief.institutionalFlows || multiExchangeData?.institutionalFlows,
+			institutionalFlows: multiExchangeData?.institutionalFlows || brief.institutionalFlows,
 			amcConsensus,
-			macroIndicators: brief.macroIndicators || goldenSnapshot?.macroIndicators || null,
+			macroIndicators: freshMacroIndicators,
 			sectorHighlights: canonicalSectorHighlights,
 			agentTips: brief.agentTips || agentTips,
 			sources: brief.sources || sources,
@@ -720,7 +784,7 @@ export class KnowledgeHubService {
 				lastRefreshedAt: new Date().toISOString(),
 				engineVersion: `market-brief-engine@${MARKET_BRIEF_ENGINE_VERSION}`,
 				isDynamicFeed: true,
-				dataMode: goldenSnapshot?.dataMode || (isNseMarketHours ? "LIVE" : "EOD_SETTLED"),
+				dataMode: isNseMarketHours ? "LIVE" : "EOD_SETTLED",
 				settledAsOfDate,
 				feedStatus: snapshot.feedStatus || [],
 			},
@@ -761,7 +825,7 @@ export class KnowledgeHubService {
 					{
 						sector: "Fixed Income & CCIL Sovereign Debt",
 						trend: "Stable / Attractive",
-						outlook: `10-Year Benchmark G-Sec yield at ${(brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79).toFixed(2)}% (Real Yield: +${((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79) - (brief.macroIndicators?.indiaCpiInflation?.value ?? 6.21)).toFixed(2)}%). CCIL TREPS WAR at ${(brief.ccilFixedIncome?.treps?.weightedAverageRate ?? 6.42).toFixed(2)}%.`,
+						outlook: `10-Year Benchmark G-Sec yield at ${(brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncSnapshot.sovereign.gsec10Y).toFixed(2)}% (Real Yield: ${((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncSnapshot.sovereign.gsec10Y) - (brief.macroIndicators?.indiaCpiInflation?.value ?? syncSnapshot.macro.indiaCpiAssumed)) >= 0 ? "+" : ""}${((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncSnapshot.sovereign.gsec10Y) - (brief.macroIndicators?.indiaCpiInflation?.value ?? syncSnapshot.macro.indiaCpiAssumed)).toFixed(2)}%). CCIL TREPS WAR at ${(brief.ccilFixedIncome?.treps?.weightedAverageRate ?? syncSnapshot.sovereign.trepsWar).toFixed(2)}%.`,
 					},
 					{
 						sector: "Commodities & Energy (MCX / CMX)",
@@ -833,43 +897,59 @@ export class KnowledgeHubService {
 
 		const liveUsdInr = (brief.ccilFixedIncome as any)?.forexSpot?.usdInr ?? (brief.fbil as any)?.usdInr ?? (brief.globalMacroDesk as any)?.usdInr ?? 92.3200;
 
+		const syncGsec10 = syncSnapshot.sovereign.gsec10Y;
+		const syncGsec5 = syncSnapshot.sovereign.gsec5Y ?? 6.95;
+		const syncGsec2 = syncSnapshot.sovereign.gsec2Y ?? 6.55;
+		const syncSpreadBps = syncSnapshot.sovereign.spread10Y2YBps ?? Math.round((syncGsec10 - syncGsec2) * 100);
+		const syncSlope = syncSpreadBps < 0 ? "Inverted" : syncSpreadBps <= 15 ? "Flat" : "Normal Upward";
+		const syncCpi = syncSnapshot.macro.indiaCpiAssumed;
+		const syncRealYield = Number((syncGsec10 - syncCpi).toFixed(2));
+		const syncTreps = syncSnapshot.sovereign.trepsWar;
+		const syncMibor = syncSnapshot.sovereign.miborOvernight;
+		const syncNseOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
+		const syncSettledDate = syncNseOpen
+			? resolveRegionDate("india")
+			: marketHolidayService.getLatestSettledTradingDate("NSE");
+
 		const defaultCcil = isIndia
 			? {
-					tenYearGSecYield: 6.79,
-					yieldChangeBps: -1.2,
+					tenYearGSecYield: syncGsec10,
+					yieldChangeBps: 0,
 					treps: {
-						weightedAverageRate: 6.42,
-						totalVolumeCr: 485000,
+						weightedAverageRate: syncTreps,
+						totalVolumeCr: 485200,
 						marketCondition: "COMFORTABLE",
 					},
 					sovereignYields: [
-						{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: 6.79, changeBps: -1.5, cleanPrice: 101.85 },
-						{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: 6.72, changeBps: -1.0, cleanPrice: 101.42 },
-						{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: 6.51, changeBps: -0.8, cleanPrice: 100.55 },
+						{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: syncGsec10, changeBps: 0, cleanPrice: 98.45 },
+						{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: syncGsec5, changeBps: 0, cleanPrice: 100.32 },
+						{ tenor: "2Y", securityName: "6.85% GS 2028 (2Y Sovereign)", yieldPercent: syncGsec2, changeBps: 0, cleanPrice: 100.55 },
 					],
 					tBills: [
-						{ tenor: "91D", cutoffYield: 6.54 },
-						{ tenor: "182D", cutoffYield: 6.68 },
-						{ tenor: "364D", cutoffYield: 6.71 },
+						{ tenor: "91D", cutoffYield: 6.05 },
+						{ tenor: "182D", cutoffYield: 6.18 },
+						{ tenor: "364D", cutoffYield: 6.28 },
 					],
-					fbilMiborOvernight: 6.5,
+					fbilMiborOvernight: syncMibor,
 					yieldCurveAnalysis: {
-						slope: "Normal Upward",
-						tenor10Y_minus_2Y_bps: 28,
-						realYield10Y: parseFloat(((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79) - (brief.macroIndicators?.indiaCpiInflation?.value ?? 6.21)).toFixed(2)),
-						commentary:
-							`Sovereign yield curve exhibits a normal upward slope. Real yield of +${parseFloat(((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79) - (brief.macroIndicators?.indiaCpiInflation?.value ?? 6.21)).toFixed(2))}% offers buffer against macro volatility.`,
+						slope: syncSlope,
+						tenor10Y_minus_2Y_bps: syncSpreadBps,
+						realYield10Y: syncRealYield,
+						cpiInflationAssumed: syncCpi,
+						commentary: `Sovereign yield curve exhibits a ${syncSlope.toLowerCase()} slope (${syncSpreadBps >= 0 ? "+" : ""}${syncSpreadBps} bps 10Y–2Y). Real yield of ${syncRealYield >= 0 ? "+" : ""}${syncRealYield.toFixed(2)}% over CPI (${syncCpi.toFixed(2)}%) offers buffer against macro volatility.`,
 					},
 					sdlSpreadBps: 38,
 					forexSpot: {
 						usdInr: liveUsdInr,
 						inrUsd: Number((1 / liveUsdInr).toFixed(6)),
-						changePercent: 0.08,
+						changePercent: syncSnapshot.forex.changePercent ?? 0,
 						platform: "CCIL FX-CLEAR",
 						settlementType: "T+2 Spot",
 						source: "The Clearing Corporation of India Limited (ccilindia.com/Forex)",
 					},
-					source: "CCIL (The Clearing Corporation of India Limited) & FBIL",
+					source: syncNseOpen
+						? "CCIL (The Clearing Corporation of India Limited) & FBIL"
+						: `CCIL Sovereign Settled EOD (${syncSettledDate})`,
 				}
 			: null;
 
@@ -878,39 +958,42 @@ export class KnowledgeHubService {
 					tenYearTreasury: brief.usFixedIncome?.tenYearTreasury ?? 4.42,
 					twoYearTreasury: brief.usFixedIncome?.twoYearTreasury ?? 4.30,
 					tenYearMinusTwoYearBps: brief.usFixedIncome?.tenYearMinusTwoYearBps ?? Math.round(((brief.usFixedIncome?.tenYearTreasury ?? 4.42) - (brief.usFixedIncome?.twoYearTreasury ?? 4.30)) * 100),
-					fedFundsTargetRate: brief.usFixedIncome?.fedFundsTargetRate ?? "4.50% – 4.75%",
+					fedFundsTargetRate: brief.usFixedIncome?.fedFundsTargetRate ?? DEFAULT_FED_FUNDS_TARGET_RANGE,
 					thirtyYearMortgageAvg: brief.usFixedIncome?.thirtyYearMortgageAvg ?? 6.78,
 					yieldCurveSlope: (brief.usFixedIncome?.yieldCurveSlope ?? `Normal Upward (+${Math.round(((brief.usFixedIncome?.tenYearTreasury ?? 4.42) - (brief.usFixedIncome?.twoYearTreasury ?? 4.30)) * 100)} bps)`),
-					commentary: `US 10-Year Treasury at ${brief.usFixedIncome?.tenYearTreasury ?? 4.42}% as markets price in orderly FOMC rate adjustments within the 4.50% – 4.75% band. 10Y-2Y term spread: ${brief.usFixedIncome?.tenYearMinusTwoYearBps ?? Math.round(((brief.usFixedIncome?.tenYearTreasury ?? 4.42) - (brief.usFixedIncome?.twoYearTreasury ?? 4.30)) * 100)} bps.`,
+					commentary: `US 10-Year Treasury at ${brief.usFixedIncome?.tenYearTreasury ?? 4.42}% as markets price in orderly FOMC rate adjustments within the ${brief.usFixedIncome?.fedFundsTargetRate ?? DEFAULT_FED_FUNDS_TARGET_RANGE} band. 10Y-2Y term spread: ${brief.usFixedIncome?.tenYearMinusTwoYearBps ?? Math.round(((brief.usFixedIncome?.tenYearTreasury ?? 4.42) - (brief.usFixedIncome?.twoYearTreasury ?? 4.30)) * 100)} bps.`,
 					source: "Federal Reserve (FRED) & US Treasury",
 				}
 			: null;
 
 		const defaultGlobalMacroDesk = {
 			dxyIndex: brief.globalMacroDesk?.dxyIndex ?? 104.25,
-			dxyChangePercent: brief.globalMacroDesk?.dxyChangePercent ?? 0.08,
+			dxyChangePercent: brief.globalMacroDesk?.dxyChangePercent ?? 0,
 			bund10YYield: brief.globalMacroDesk?.bund10YYield ?? 2.35,
 			gilt10YYield: brief.globalMacroDesk?.gilt10YYield ?? 4.25,
 			jgb10YYield: brief.globalMacroDesk?.jgb10YYield ?? 1.15,
 			eurUsd: brief.globalMacroDesk?.eurUsd ?? 1.048,
 			usdJpy: brief.globalMacroDesk?.usdJpy ?? 154.2,
 			usdInr: liveUsdInr,
-			commentary: `Global macro transmission: US Dollar Index (DXY ${(brief.globalMacroDesk?.dxyIndex ?? 104.25).toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInr}.`,
+			inrUsd: Number((1 / liveUsdInr).toFixed(6)),
+			commentary: `Global macro transmission: US Dollar Index (DXY ${(brief.globalMacroDesk?.dxyIndex ?? 104.25).toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInr.toFixed(4)}.`,
 			source: "FBIL (Financial Benchmarks India Pvt Ltd) & BIS Global FX Desks",
 		};
 
 		const defaultFbil = {
 			usdInr: liveUsdInr,
-			usdInrChangePercent: 0.08,
-			usdInrFixingDate: new Date().toISOString().split("T")[0],
-			miborOvernight: brief.ccilFixedIncome?.fbilMiborOvernight ?? 6.50,
-			mibor14D: 6.65,
-			mibor1M: 6.72,
-			mibor3M: 6.80,
-			gsec10YBenchmark: brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? 6.79,
-			trepsOvernightWAR: brief.ccilFixedIncome?.treps?.weightedAverageRate ?? 6.42,
-			source: "FBIL (Financial Benchmarks India Pvt Ltd) & CCIL Sovereign Clearing",
-			status: "LIVE",
+			usdInrChangePercent: syncSnapshot.forex.changePercent ?? 0,
+			usdInrFixingDate: syncSettledDate,
+			miborOvernight: brief.ccilFixedIncome?.fbilMiborOvernight ?? syncMibor,
+			mibor14D: 6.15,
+			mibor1M: 6.22,
+			mibor3M: 6.30,
+			gsec10YBenchmark: brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? syncGsec10,
+			trepsOvernightWAR: brief.ccilFixedIncome?.treps?.weightedAverageRate ?? syncTreps,
+			source: syncNseOpen
+				? "FBIL (Financial Benchmarks India Pvt Ltd) & CCIL Sovereign Clearing"
+				: `FBIL & CCIL Sovereign Settled EOD (${syncSettledDate})`,
+			status: syncNseOpen ? "LIVE" : "EOD_SETTLED",
 		};
 
 		const defaultCommodityRadar = isIndia
@@ -921,85 +1004,85 @@ export class KnowledgeHubService {
 							name: "Gold 24K (MCX LTP)",
 							category: "Precious Metals",
 							mcxSymbol: "GOLD",
-							mcxPrice: 78250,
+							mcxPrice: syncSnapshot.commodities.goldMcxPrice,
 							mcxUnit: "₹ / 10g",
 							mcxChangePercent: 0.35,
 							cmxSymbol: "GC=F (COMEX / Global CFD)",
-							cmxPrice: 2685.50,
+							cmxPrice: syncSnapshot.commodities.goldComexPrice,
 							cmxUnit: "$ / oz",
 							cmxChangePercent: 0.28,
 							trend: "Bullish",
 							macroImplication:
 								"Official MCX Last Traded Price (LTP). Central bank accumulation & safe-haven bullion demand.",
-							lastUpdated: new Date().toISOString().split("T")[0],
+							lastUpdated: syncSettledDate,
 						},
 						{
 							id: "SILVER",
 							name: "Silver (MCX LTP)",
 							category: "Precious Metals",
 							mcxSymbol: "SILVER",
-							mcxPrice: 91500,
+							mcxPrice: syncSnapshot.commodities.silverMcxPrice,
 							mcxUnit: "₹ / 1kg",
 							mcxChangePercent: 0.45,
 							cmxSymbol: "SI=F (COMEX / Global CFD)",
-							cmxPrice: 31.40,
+							cmxPrice: syncSnapshot.commodities.silverComexPrice,
 							cmxUnit: "$ / oz",
 							cmxChangePercent: 0.38,
 							trend: "Bullish",
 							macroImplication:
-								"Official MCX Last Traded Price (LTP) (₹91,500/kg). Dual tailwinds from monetary demand and booming solar PV consumption.",
-							lastUpdated: new Date().toISOString().split("T")[0],
+								`Official MCX Last Traded Price (LTP) (₹${syncSnapshot.commodities.silverMcxPrice.toLocaleString("en-IN")}/kg). Dual tailwinds from monetary demand and booming solar PV consumption.`,
+							lastUpdated: syncSettledDate,
 						},
 						{
 							id: "CRUDE_OIL",
 							name: "Crude Oil (Brent / MCX LTP)",
 							category: "Energy",
 							mcxSymbol: "CRUDEOIL",
-							mcxPrice: 6325,
+							mcxPrice: syncSnapshot.commodities.brentMcxInr,
 							mcxUnit: "₹ / bbl",
 							mcxChangePercent: -0.45,
 							cmxSymbol: "BZ=F (ICE Brent Continuous / CFD)",
-							cmxPrice: 74.50,
+							cmxPrice: brentPriceNum,
 							cmxUnit: "$ / bbl",
 							cmxChangePercent: -0.40,
 							trend: "Neutral",
 							macroImplication:
-								`Official MCX Last Traded Price (LTP) at ₹6,325/bbl ($74.50/bbl CFD). Traded within India's comfort threshold (<$80/bbl), limiting imported inflation pressures for paints, tyres, airlines.`,
-							lastUpdated: new Date().toISOString().split("T")[0],
+								`Official MCX Last Traded Price (LTP) at ₹${syncSnapshot.commodities.brentMcxInr.toLocaleString("en-IN")}/bbl ($${brentPriceNum.toFixed(2)}/bbl CFD). ${classifyCrudeInflationRegime(brentPriceNum).statusText}.`,
+							lastUpdated: syncSettledDate,
 						},
 						{
 							id: "NATURAL_GAS",
 							name: "Natural Gas (MCX LTP)",
 							category: "Energy",
 							mcxSymbol: "NATURALGAS",
-							mcxPrice: 274.60,
+							mcxPrice: syncSnapshot.commodities.naturalGasMcxPrice,
 							mcxUnit: "₹ / mmBtu",
 							mcxChangePercent: 0.85,
 							cmxSymbol: "NG=F (NYMEX Henry Hub)",
-							cmxPrice: 2.75,
+							cmxPrice: syncSnapshot.commodities.naturalGasHenryHubUsd,
 							cmxUnit: "$ / mmBtu",
 							cmxChangePercent: 0.45,
 							trend: "Bullish",
 							macroImplication:
-								"Official MCX Last Traded Price (LTP) (₹274.60/mmBtu). Clean industrial fuel benchmark providing transparent market price discovery.",
-							lastUpdated: new Date().toISOString().split("T")[0],
+								`Official MCX Last Traded Price (LTP) (₹${syncSnapshot.commodities.naturalGasMcxPrice.toFixed(2)}/mmBtu). Clean industrial fuel benchmark providing transparent market price discovery.`,
+							lastUpdated: syncSettledDate,
 						},
 						{
 							id: "COPPER",
 							name: "Copper (MCX LTP)",
 							category: "Base Metals",
 							mcxSymbol: "COPPER",
-							mcxPrice: 825.50,
+							mcxPrice: syncSnapshot.commodities.copperMcxPrice,
 							mcxUnit: "₹ / kg",
 							mcxChangePercent: -0.28,
 							cmxSymbol: "HG=F (COMEX Copper)",
-							cmxPrice: 4.35,
+							cmxPrice: syncSnapshot.commodities.copperComexUsd,
 							cmxUnit: "$ / lb",
 							cmxChangePercent: 0.38,
 							trend: "Bullish",
 							macroImplication:
-								"Official MCX Last Traded Price (LTP) (₹825.50/kg). Electrification, AI datacenter grid infrastructure, and EV wiring demand.",
-							lastUpdated: new Date().toISOString().split("T")[0],
+								`Official MCX Last Traded Price (LTP) (₹${syncSnapshot.commodities.copperMcxPrice.toFixed(2)}/kg). Electrification, AI datacenter grid infrastructure, and EV wiring demand.`,
+							lastUpdated: syncSettledDate,
 						},
 					],
 					crudeOilBreakevenStatus: {
@@ -1009,8 +1092,8 @@ export class KnowledgeHubService {
 						commentary:
 							`Brent crude CFD at $${brentPriceNum}/bbl ${brentPriceNum > 80 ? "above India's comfort threshold (<$80/bbl) — widening CAD and pressuring paint, auto, tyre, chemical margins" : "within India's comfort band (<$80/bbl) — easing imported inflation and supporting downstream margins"}.`,
 					},
-					goldSilverRatio: 80.1,
-					asOfDate: new Date().toISOString().split("T")[0],
+					goldSilverRatio: Number((syncSnapshot.commodities.goldComexPrice / syncSnapshot.commodities.silverComexPrice).toFixed(1)),
+					asOfDate: syncSettledDate,
 					source: "MCX India & CMX / COMEX Benchmarks",
 					engineVersion: "commodity-market-service@1.0.0",
 				}
@@ -1123,7 +1206,7 @@ export class KnowledgeHubService {
 						recommendedCategory: "Target Maturity Gilt & Corporate Bond Funds",
 						sovereignCurveStance: "Neutral to Long Duration",
 						rationale:
-							`With 10Y benchmark G-Sec yielding ${brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79}% and real yields at +${((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79) - (brief.macroIndicators?.indiaCpiInflation?.value ?? 6.21)).toFixed(2)}%, intermediate duration captures attractive carry with capital appreciation upside upon systemic policy rate easing.`,
+							`With 10Y benchmark G-Sec yielding ${brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncGsec10}% and real yields at ${((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncGsec10) - (brief.macroIndicators?.indiaCpiInflation?.value ?? syncCpi)) >= 0 ? "+" : ""}${((brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncGsec10) - (brief.macroIndicators?.indiaCpiInflation?.value ?? syncCpi)).toFixed(2)}%, intermediate duration captures attractive carry with capital appreciation upside upon systemic policy rate easing.`,
 					},
 					thematicRotations: [
 						{
@@ -1154,7 +1237,7 @@ export class KnowledgeHubService {
 					advisorTalkingPoints: [
 						"Market consolidations within a structural bull run are standard; recommend maintaining systematic SIP allocations rather than timing entry points.",
 						"Encourage clients with high cash holdings to deploy into Multi-Asset Allocation Funds to hedge against elevated crude oil volatility.",
-						`For fixed income portfolios, lock in current ${brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? 6.79}% sovereign yields via 3–5 year Target Maturity Debt Funds before policy rate easing cycles begin.`,
+						`For fixed income portfolios, lock in current ${brief.ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? brief.ccilFixedIncome?.tenYearGSecYield ?? syncGsec10}% sovereign yields via 3–5 year Target Maturity Debt Funds before policy rate easing cycles begin.`,
 						"Highlight that domestic institutional SIP inflows (~₹26,425+ Cr/mo) provide a resilient cushion against transient FII selling.",
 					],
 					faspAiDisclaimer:
@@ -1470,46 +1553,50 @@ export class KnowledgeHubService {
 			topMovers = eodFallbackSnap.topMovers?.length ? eodFallbackSnap.topMovers : this.getDefaultTopMovers(normRegion);
 		}
 
+		const genFedTargetRange =
+			goldenSnapshot?.fixedIncome?.fedFundsTargetRate ?? DEFAULT_FED_FUNDS_TARGET_RANGE;
 		const defaultUsFixedIncome = normRegion === "us"
 			? {
 					tenYearTreasury: us10Y,
 					twoYearTreasury: us2Y,
 					tenYearMinusTwoYearBps: Math.round((us10Y - us2Y) * 100),
-					fedFundsTargetRate: goldenSnapshot?.fixedIncome?.fedFundsTargetRate ?? "4.50% – 4.75%",
+					fedFundsTargetRate: genFedTargetRange,
 					thirtyYearMortgageAvg: goldenSnapshot?.fixedIncome?.thirtyYearMortgageAvg ?? eodFallbackSnap.macro.usMortgage30Y ?? 6.78,
 					yieldCurveSlope: Math.round((us10Y - us2Y) * 100) >= 0 ? `Normal Upward (+${Math.round((us10Y - us2Y) * 100)} bps)` : `Inverted (${Math.round((us10Y - us2Y) * 100)} bps)`,
-					commentary: `US 10-Year Treasury at ${us10Y}% (${Math.round((us10Y - us2Y) * 100) >= 0 ? "+" : ""}${Math.round((us10Y - us2Y) * 100)} bps over 2Y). 10Y-2Y term spread indicates constructive macro conditions.`,
+					commentary: `US 10-Year Treasury at ${us10Y}% (${Math.round((us10Y - us2Y) * 100) >= 0 ? "+" : ""}${Math.round((us10Y - us2Y) * 100)} bps over 2Y). FOMC target range ${genFedTargetRange}.`,
 					source: "Federal Reserve (FRED) & US Treasury",
 				}
 			: null;
 
 		const liveUsdInrRate = goldenSnapshot?.currencies?.usdInr ?? usdInr ?? eodFallbackSnap.forex.usdInr;
+		const genNseOpen = marketHolidayService.getMarketStatus("NSE").isOpen;
 
 		const defaultGlobalMacroDesk = {
 			dxyIndex: dxyVal,
-			dxyChangePercent: goldenSnapshot?.currencies?.dxyChangePercent ?? 0.08,
+			dxyChangePercent: goldenSnapshot?.currencies?.dxyChangePercent ?? 0,
 			bund10YYield: bund10Y,
 			gilt10YYield: gilt10Y,
 			jgb10YYield: jgb10Y,
 			eurUsd: goldenSnapshot?.currencies?.eurInr ? parseFloat((goldenSnapshot.currencies.eurInr / liveUsdInrRate).toFixed(4)) : 1.048,
 			usdJpy: goldenSnapshot?.currencies?.jpyInr ? parseFloat((1 / (goldenSnapshot.currencies.jpyInr / liveUsdInrRate)).toFixed(2)) : 154.2,
 			usdInr: liveUsdInrRate,
-			commentary: `Global macro transmission: US Dollar Index (DXY ${dxyVal.toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInrRate}.`,
+			inrUsd: Number((1 / liveUsdInrRate).toFixed(6)),
+			commentary: `Global macro transmission: US Dollar Index (DXY ${dxyVal.toFixed(2)}) anchors cross-border liquidity. USD/INR FBIL reference rate at ₹${liveUsdInrRate.toFixed(4)}.`,
 			source: "FBIL (Financial Benchmarks India Pvt Ltd) & BIS Global FX Desks",
 		};
 
 		const defaultFbilData = {
 			usdInr: liveUsdInrRate,
-			usdInrChangePercent: 0.08,
+			usdInrChangePercent: ccilFixedIncome?.forexSpot?.changePercent ?? eodFallbackSnap.forex.changePercent ?? 0,
 			usdInrFixingDate: date,
-			miborOvernight: ccilFixedIncome?.fbilMiborOvernight ?? 6.50,
-			mibor14D: 6.65,
-			mibor1M: 6.72,
-			mibor3M: 6.80,
-			gsec10YBenchmark: ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? 6.79,
-			trepsOvernightWAR: ccilFixedIncome?.treps?.weightedAverageRate ?? goldenSnapshot?.fixedIncome?.trepsWar ?? 6.42,
+			miborOvernight: ccilFixedIncome?.fbilMiborOvernight ?? eodFallbackSnap.sovereign.miborOvernight ?? 6.00,
+			mibor14D: 6.15,
+			mibor1M: 6.22,
+			mibor3M: 6.30,
+			gsec10YBenchmark: ccilFixedIncome?.sovereignYields?.[0]?.yieldPercent ?? goldenSnapshot?.fixedIncome?.gsec10YYield ?? eodFallbackSnap.sovereign.gsec10Y,
+			trepsOvernightWAR: ccilFixedIncome?.treps?.weightedAverageRate ?? goldenSnapshot?.fixedIncome?.trepsWar ?? eodFallbackSnap.sovereign.trepsWar,
 			source: "FBIL (Financial Benchmarks India Pvt Ltd) & CCIL Sovereign Clearing",
-			status: "LIVE",
+			status: genNseOpen ? "LIVE" : "EOD_SETTLED",
 		};
 
 		const briefData = {
@@ -1659,9 +1746,9 @@ export class KnowledgeHubService {
 
 	async getTodaysBrief(region: string = "india", forceRefresh: boolean = false) {
 		const t0 = Date.now();
-		const tz = region === "india" ? "Asia/Kolkata" : region === "us" ? "America/New_York" : "UTC";
-		const today = new Date().toLocaleDateString("en-CA", { timeZone: tz });
-		const cacheKey = `cache:knowledge_hub_brief:${region}:${today}`;
+		const normRegion = normalizeBriefRegion(region);
+		const today = resolveRegionDate(normRegion);
+		const cacheKey = `cache:knowledge_hub_brief:${normRegion}:${today}`;
 
 		// Tier 2: Check distributed L2 Redis cache before triggering DB query (unless forceRefresh is requested)
 		if (!forceRefresh) {

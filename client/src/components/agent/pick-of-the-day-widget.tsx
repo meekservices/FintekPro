@@ -105,6 +105,13 @@ export default function PickOfTheDayWidget() {
 	const { data, isLoading } = useQuery<{
 		success: boolean;
 		picks: DailyPick[];
+		macroRegime?: {
+			regimeLabel?: string;
+			gsec10YYield?: number;
+			brentCrudeUsd?: number;
+			usdInr?: number;
+			snapshotDate?: string;
+		};
 		specialSession?: {
 			name: string;
 			startTime: string;
@@ -142,9 +149,24 @@ export default function PickOfTheDayWidget() {
 		<Card>
 			<CardHeader className="pb-3">
 				<div className="flex items-center justify-between">
-					<CardTitle className="flex items-center gap-2">
+					<CardTitle className="flex items-center gap-2 flex-wrap">
 						<Sparkles className="h-5 w-5 text-yellow-500" />
 						Pick of the Day
+						{data?.macroRegime?.regimeLabel && (
+							<Badge
+								variant="outline"
+								className="text-[10px] font-mono uppercase px-1.5 py-0"
+								title={
+									typeof data.macroRegime.gsec10YYield === "number" &&
+									typeof data.macroRegime.brentCrudeUsd === "number" &&
+									typeof data.macroRegime.usdInr === "number"
+										? `10Y G-Sec ${data.macroRegime.gsec10YYield.toFixed(2)}% · Brent $${data.macroRegime.brentCrudeUsd.toFixed(2)} · USD/INR ₹${data.macroRegime.usdInr.toFixed(2)}`
+										: "Macro Climate Regime"
+								}
+							>
+								{data.macroRegime.regimeLabel.replace(/_/g, "-")}
+							</Badge>
+						)}
 					</CardTitle>
 					<Link href="/agent/picks">
 						<Button variant="ghost" size="sm" className="text-xs">

@@ -79,9 +79,9 @@ export class AmcResearchService {
 		];
 
 		let niftyPrice = 24785;
-		let gsecYield = 6.79;
+		let gsecYield = 7.35;
 		let brentUsd = 82.50;
-		let indiaCpi = 6.21;
+		let indiaCpi = 6.09;
 		let monthlySipCr = 26425;
 		try {
 			const { goldenPricingEngine } = await import("./golden-pricing/GoldenPricingEngine");

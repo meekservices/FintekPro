@@ -325,12 +325,12 @@ export function buildSnapshotExplainability(
 	dbEodFallbackFeeds: number = 0,
 	dbEodTablesUsed: string[] = [],
 ): MarketBriefExplainability {
-	const gsec10Y = safeFinite(snapshot.sovereign.gsec10Y, 6.79);
+	const gsec10Y = safeFinite(snapshot.sovereign.gsec10Y, 7.35);
 	const gsec2Y = safeFinite(
 		snapshot.sovereign.gsec2Y ?? snapshot.sovereign.sovereignYields.find((s) => s.tenor === "2Y")?.yieldPercent,
-		6.51,
+		6.55,
 	);
-	const cpi = safeFinite(snapshot.macro.indiaCpiAssumed, 5.21);
+	const cpi = safeFinite(snapshot.macro.indiaCpiAssumed, 6.09);
 	const usdInr = safeFinite(snapshot.forex.usdInr, 92.32);
 	const brentUsd = safeFinite(snapshot.commodities.brentUsd, 82.5);
 	const realYield = parseFloat((gsec10Y - cpi).toFixed(2));
@@ -398,16 +398,16 @@ export function createCanonicalFallbackSnapshot(region: string = "india"): Marke
 		sovereign: {
 			gsec10Y: 7.35,
 			gsec2Y: 6.55,
-			gsec5Y: 7.05,
+			gsec5Y: 6.95,
 			spread10Y2YBps: 80,
 			realYield10Y: 1.26,
-			trepsWar: 6.42,
-			miborOvernight: 6.50,
-			yieldCurveSlope: "Normal Upward (+28 bps)",
+			trepsWar: 5.92,
+			miborOvernight: 6.00,
+			yieldCurveSlope: "Normal Upward (+80 bps)",
 			sovereignYields: [
-				{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: 6.79, changeBps: -1.5, cleanPrice: 101.85 },
-				{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: 6.72, changeBps: -1.0, cleanPrice: 101.42 },
-				{ tenor: "2Y", securityName: "6.85% GS 2026 (2Y Sovereign)", yieldPercent: 6.51, changeBps: -0.8, cleanPrice: 100.55 },
+				{ tenor: "10Y", securityName: "7.10% GS 2034 (10Y Benchmark)", yieldPercent: 7.35, changeBps: 0, cleanPrice: 98.45 },
+				{ tenor: "5Y", securityName: "7.04% GS 2029 (5Y Benchmark)", yieldPercent: 6.95, changeBps: 0, cleanPrice: 100.32 },
+				{ tenor: "2Y", securityName: "6.85% GS 2028 (2Y Sovereign)", yieldPercent: 6.55, changeBps: 0, cleanPrice: 100.55 },
 			],
 		},
 		commodities: {
@@ -437,7 +437,7 @@ export function createCanonicalFallbackSnapshot(region: string = "india"): Marke
 			dxyIndex: 104.25,
 			us10YTreasury: 4.42,
 			us2YTreasury: 4.30,
-			indiaCpiAssumed: 5.21,
+			indiaCpiAssumed: 6.09,
 			bund10YYield: 2.35,
 			gilt10YYield: 4.25,
 			jgb10YYield: 1.15,
@@ -500,19 +500,19 @@ export function hydrateMarketTokens(
 	const usdInr = safeFinite(snapshot.forex?.usdInr, 92.32);
 	const inrUsd = safeFinite(snapshot.forex?.inrUsd, Number((1 / usdInr).toFixed(6)));
 
-	const gsec10Y = safeFinite(snapshot.sovereign?.gsec10Y, 6.79);
+	const gsec10Y = safeFinite(snapshot.sovereign?.gsec10Y, 7.35);
 	const gsec5Y = safeFinite(
 		snapshot.sovereign?.gsec5Y ?? snapshot.sovereign?.sovereignYields?.find((s) => s.tenor === "5Y")?.yieldPercent,
-		6.72,
+		6.95,
 	);
 	const gsec2Y = safeFinite(
 		snapshot.sovereign?.gsec2Y ?? snapshot.sovereign?.sovereignYields?.find((s) => s.tenor === "2Y")?.yieldPercent,
-		6.51,
+		6.55,
 	);
-	const cpi = safeFinite(snapshot.macro?.indiaCpiAssumed, 5.21);
+	const cpi = safeFinite(snapshot.macro?.indiaCpiAssumed, 6.09);
 	const realYieldVal = safeFinite(snapshot.sovereign?.realYield10Y, parseFloat((gsec10Y - cpi).toFixed(2)));
-	const trepsWar = safeFinite(snapshot.sovereign?.trepsWar, 6.42);
-	const miborOvernight = safeFinite(snapshot.sovereign?.miborOvernight, 6.50);
+	const trepsWar = safeFinite(snapshot.sovereign?.trepsWar, 5.92);
+	const miborOvernight = safeFinite(snapshot.sovereign?.miborOvernight, 6.00);
 	const spreadBps = safeFinite(snapshot.sovereign?.spread10Y2YBps, Math.round((gsec10Y - gsec2Y) * 100));
 
 	const dxyIndex = safeFinite(snapshot.macro?.dxyIndex, 104.25);
@@ -610,14 +610,14 @@ export function generateCanonicalSectorHighlights(
 	if (normalizeBriefRegion(region) === "india") {
 		const brentUsd = safeFinite(snapshot.commodities?.brentUsd, 82.5);
 		const crudeRegime = classifyCrudeInflationRegime(brentUsd);
-		const gsec10Y = safeFinite(snapshot.sovereign?.gsec10Y, 6.79);
+		const gsec10Y = safeFinite(snapshot.sovereign?.gsec10Y, 7.35);
 		const gsec2Y = snapshot.sovereign?.gsec2Y;
 		const spreadBps =
 			gsec2Y != null
 				? safeFinite(snapshot.sovereign?.spread10Y2YBps, Math.round((gsec10Y - gsec2Y) * 100))
 				: null;
-		const realYield = safeFinite(snapshot.sovereign?.realYield10Y, 1.58);
-		const trepsWar = safeFinite(snapshot.sovereign?.trepsWar, 6.42);
+		const realYield = safeFinite(snapshot.sovereign?.realYield10Y, parseFloat((gsec10Y - safeFinite(snapshot.macro?.indiaCpiAssumed, 6.09)).toFixed(2)));
+		const trepsWar = safeFinite(snapshot.sovereign?.trepsWar, 5.92);
 		const brentMcx = safeFinite(snapshot.commodities?.brentMcxInr, 7250);
 		const natGasMcx = safeFinite(snapshot.commodities?.naturalGasMcxPrice, 320.0);
 		const goldMcx = safeFinite(snapshot.commodities?.goldMcxPrice, 124870);
@@ -1522,8 +1522,15 @@ class InProcessMarketSnapshotStore {
 			}
 			if (dynamicList.length > 0) {
 				base.topMovers = dynamicList;
-				liveFeedsLoaded++;
-				feedStatus.push({ feedId: "market-movers", status: "live", latencyMs: moversOutcome.latencyMs, asOf: base.timestamp });
+				const moversIsLive = base.isLiveMarketHours;
+				if (moversIsLive) liveFeedsLoaded++;
+				feedStatus.push({
+					feedId: "market-movers",
+					status: moversIsLive ? "live" : "db_eod_fallback",
+					latencyMs: moversOutcome.latencyMs,
+					asOf: base.timestamp,
+					settledDate: base.settledAsOfDate,
+				});
 			} else {
 				feedStatus.push({ feedId: "market-movers", status: "fallback", latencyMs: moversOutcome.latencyMs, asOf: base.timestamp });
 			}
@@ -1775,8 +1782,16 @@ class InProcessMarketSnapshotStore {
 		if (region === "india") {
 			if (yieldCurveOutcome.ok && yieldCurveOutcome.data) {
 				const curve = yieldCurveOutcome.data;
-				liveFeedsLoaded++;
-				feedStatus.push({ feedId: "sovereign-yield-curve", status: "live", latencyMs: yieldCurveOutcome.latencyMs, asOf: base.timestamp });
+				const curveIsLive = base.isLiveMarketHours && curve.isLive;
+				if (curveIsLive) liveFeedsLoaded++;
+				feedStatus.push({
+					feedId: "sovereign-yield-curve",
+					status: curveIsLive ? "live" : "db_eod_fallback",
+					latencyMs: yieldCurveOutcome.latencyMs,
+					asOf: base.timestamp,
+					sourceTable: curveIsLive ? undefined : "sovereign_yield_curve",
+					settledDate: curve.curveDate,
+				});
 				base.sovereign.gsec10Y = curve.yield10y;
 				base.sovereign.gsec2Y = curve.yield2y;
 				base.sovereign.gsec5Y = curve.yield5y;
@@ -1805,8 +1820,15 @@ class InProcessMarketSnapshotStore {
 			// 4. Apply Commodity Market Service authoritative MCX / COMEX quotes
 			if (commOutcome.ok && commOutcome.data?.success && commOutcome.data.data?.commodities) {
 				const commData = commOutcome.data.data;
-				liveFeedsLoaded++;
-				feedStatus.push({ feedId: "commodity-benchmarks", status: "live", latencyMs: commOutcome.latencyMs, asOf: base.timestamp });
+				const commIsLive = base.isLiveMarketHours;
+				if (commIsLive) liveFeedsLoaded++;
+				feedStatus.push({
+					feedId: "commodity-benchmarks",
+					status: commIsLive ? "live" : "db_eod_fallback",
+					latencyMs: commOutcome.latencyMs,
+					asOf: base.timestamp,
+					settledDate: commData.asOfDate || base.settledAsOfDate,
+				});
 
 				const gold = commData.commodities.find((c) => c.id === "GOLD");
 				const silver = commData.commodities.find((c) => c.id === "SILVER");
@@ -1843,8 +1865,15 @@ class InProcessMarketSnapshotStore {
 			// 5. Apply Multi-Exchange Market Service (BSE Breadth, GIFT Nifty, FII/DII Cash Flows)
 			if (multiExOutcome.ok && multiExOutcome.data?.success && multiExOutcome.data.data) {
 				base.multiExchange = multiExOutcome.data.data;
-				liveFeedsLoaded++;
-				feedStatus.push({ feedId: "multi-exchange", status: "live", latencyMs: multiExOutcome.latencyMs, asOf: base.timestamp });
+				const multiExIsLive = base.isLiveMarketHours;
+				if (multiExIsLive) liveFeedsLoaded++;
+				feedStatus.push({
+					feedId: "multi-exchange",
+					status: multiExIsLive ? "live" : "db_eod_fallback",
+					latencyMs: multiExOutcome.latencyMs,
+					asOf: base.timestamp,
+					settledDate: multiExOutcome.data.data.institutionalFlows?.asOfDate || base.settledAsOfDate,
+				});
 			} else {
 				feedStatus.push({
 					feedId: "multi-exchange",
@@ -1871,8 +1900,14 @@ class InProcessMarketSnapshotStore {
 				);
 				if (cdsOutcome.ok && cdsOutcome.data) {
 					base.cdsIrdPulse = cdsOutcome.data;
-					liveFeedsLoaded++;
-					feedStatus.push({ feedId: "cds-ird-pulse", status: "live", latencyMs: cdsOutcome.latencyMs, asOf: base.timestamp });
+					const cdsIsLive = base.isLiveMarketHours && Boolean(cdsOutcome.data.isLiveExchangeFeed);
+					if (cdsIsLive) liveFeedsLoaded++;
+					feedStatus.push({
+						feedId: "cds-ird-pulse",
+						status: cdsIsLive ? "live" : "db_eod_fallback",
+						latencyMs: cdsOutcome.latencyMs,
+						asOf: base.timestamp,
+					});
 				} else {
 					feedStatus.push({
 						feedId: "cds-ird-pulse",
@@ -1883,27 +1918,41 @@ class InProcessMarketSnapshotStore {
 					});
 				}
 			} else {
-				liveFeedsLoaded++;
-				feedStatus.push({ feedId: "cds-ird-pulse", status: "live", latencyMs: 0, asOf: base.timestamp });
+				const cdsIsLive = base.isLiveMarketHours && Boolean(base.cdsIrdPulse.isLiveExchangeFeed);
+				if (cdsIsLive) liveFeedsLoaded++;
+				feedStatus.push({
+					feedId: "cds-ird-pulse",
+					status: cdsIsLive ? "live" : "db_eod_fallback",
+					latencyMs: 0,
+					asOf: base.timestamp,
+				});
 			}
 		}
 
-		// Tier-2 Fallback: Hydrate any failed/missing Tier-1 live feeds from FintekPro PostgreSQL EOD tables
+		// Tier-2 Fallback: Hydrate ONLY feeds that actually failed/errored (never overwrite
+		// already-settled DB EOD / Google Sheets / live feeds during off-market hours or weekends).
+		const hasResolvedFeed = (feedId: string) =>
+			feedStatus.some((f) => f.feedId === feedId && (f.status === "live" || f.status === "db_eod_fallback"));
 		const missingFeeds = {
-			movers: !feedStatus.some((f) => f.feedId === "market-movers" && f.status === "live"),
-			goldenPricing: !feedStatus.some((f) => f.feedId === "golden-pricing" && f.status === "live"),
-			sovereignCurve: region === "india" && !feedStatus.some((f) => f.feedId === "sovereign-yield-curve" && f.status === "live"),
-			commodities: region === "india" && !feedStatus.some((f) => f.feedId === "commodity-benchmarks" && f.status === "live"),
-			multiExchange: region === "india" && !feedStatus.some((f) => f.feedId === "multi-exchange" && f.status === "live"),
+			movers: !hasResolvedFeed("market-movers"),
+			goldenPricing: !hasResolvedFeed("golden-pricing"),
+			sovereignCurve: region === "india" && !hasResolvedFeed("sovereign-yield-curve"),
+			commodities: region === "india" && !hasResolvedFeed("commodity-benchmarks"),
+			multiExchange: region === "india" && !hasResolvedFeed("multi-exchange"),
 		};
 
-		let dbEodFallbackFeeds = 0;
-		let dbEodTablesUsed: string[] = [];
+		let dbEodFallbackFeeds = feedStatus.filter((f) => f.status === "db_eod_fallback").length;
+		let dbEodTablesUsed: string[] = Array.from(
+			new Set(
+				feedStatus
+					.filter((f) => f.status === "db_eod_fallback" && f.sourceTable)
+					.map((f) => f.sourceTable as string),
+			),
+		);
 
 		if (Object.values(missingFeeds).some(Boolean)) {
 			const eodResult = await hydrateSnapshotFromDbEod(base, region, missingFeeds);
-			dbEodFallbackFeeds = eodResult.hydratedFeedIds.length;
-			dbEodTablesUsed = eodResult.tablesUsed;
+			dbEodTablesUsed = Array.from(new Set([...dbEodTablesUsed, ...eodResult.tablesUsed]));
 
 			// Replace failed feedHealth entries with db_eod_fallback provenance entries
 			for (const eodHealth of eodResult.feedHealth) {
@@ -1914,6 +1963,7 @@ class InProcessMarketSnapshotStore {
 					feedStatus.push(eodHealth);
 				}
 			}
+			dbEodFallbackFeeds = feedStatus.filter((f) => f.status === "db_eod_fallback").length;
 
 			if (eodResult.latestSettledDate && !base.isLiveMarketHours) {
 				base.settledAsOfDate = eodResult.latestSettledDate;
@@ -1934,7 +1984,20 @@ class InProcessMarketSnapshotStore {
 		// Finalize arithmetically derived fields so snapshot is 100% self-consistent
 		base.commodities.crudeInflationRiskStatus = classifyCrudeInflationRegime(base.commodities.brentUsd).statusText;
 		if (base.sovereign.gsec2Y != null) {
-			base.sovereign.spread10Y2YBps = Math.round((base.sovereign.gsec10Y - base.sovereign.gsec2Y) * 100);
+			const finalSpreadBps = Math.round((base.sovereign.gsec10Y - base.sovereign.gsec2Y) * 100);
+			base.sovereign.spread10Y2YBps = finalSpreadBps;
+			const finalSlopeLabel =
+				finalSpreadBps < 0 ? "Inverted" : finalSpreadBps <= 15 ? "Flat" : "Normal Upward";
+			base.sovereign.yieldCurveSlope = `${finalSlopeLabel} (${finalSpreadBps >= 0 ? "+" : ""}${finalSpreadBps} bps)`;
+		}
+		// Keep sovereignYields array strictly synchronized with headline gsec10Y / gsec5Y / gsec2Y
+		if (Array.isArray(base.sovereign.sovereignYields) && base.sovereign.sovereignYields.length > 0) {
+			base.sovereign.sovereignYields = base.sovereign.sovereignYields.map((entry) => {
+				if (entry.tenor === "10Y") return { ...entry, yieldPercent: base.sovereign.gsec10Y };
+				if (entry.tenor === "5Y" && base.sovereign.gsec5Y != null) return { ...entry, yieldPercent: base.sovereign.gsec5Y };
+				if (entry.tenor === "2Y" && base.sovereign.gsec2Y != null) return { ...entry, yieldPercent: base.sovereign.gsec2Y };
+				return entry;
+			});
 		}
 		base.sovereign.realYield10Y = parseFloat((base.sovereign.gsec10Y - base.macro.indiaCpiAssumed).toFixed(2));
 		base.forex.inrUsd = Number((1 / base.forex.usdInr).toFixed(6));
@@ -2056,6 +2119,7 @@ export interface VerifiedMacroBenchmarks {
 	gsec2YYield: number;
 	tenMinusTwoBps: number;
 	yieldCurveSlope: string;
+	yieldCurveSlopeLabel: "Normal Upward" | "Flat" | "Inverted";
 	indiaCpi: number;
 	realYield10Y: number;
 	trepsWar: number;
@@ -2091,7 +2155,11 @@ export async function getVerifiedMacroBenchmarks(
 	const dbEodCount = feedHealth.filter((f) => f.status === "db_eod_fallback").length;
 
 	const provenanceTier: VerifiedMacroBenchmarks["provenanceTier"] =
-		liveCount > 0 ? "LIVE" : dbEodCount > 0 ? "DB_EOD_SETTLED" : "CANONICAL_FALLBACK";
+		snap.isLiveMarketHours && liveCount > 0
+			? "LIVE"
+			: liveCount > 0 || dbEodCount > 0
+				? "DB_EOD_SETTLED"
+				: "CANONICAL_FALLBACK";
 
 	const gsec10YYield = snap.sovereign.gsec10Y;
 	const gsec2YYield =
@@ -2099,6 +2167,8 @@ export async function getVerifiedMacroBenchmarks(
 		snap.sovereign.sovereignYields.find((s) => s.tenor === "2Y")?.yieldPercent ??
 		gsec10YYield;
 	const tenMinusTwoBps = snap.sovereign.spread10Y2YBps ?? Math.round((gsec10YYield - gsec2YYield) * 100);
+	const yieldCurveSlopeLabel: VerifiedMacroBenchmarks["yieldCurveSlopeLabel"] =
+		tenMinusTwoBps < 0 ? "Inverted" : tenMinusTwoBps <= 15 ? "Flat" : "Normal Upward";
 	const indiaCpi = snap.macro.indiaCpiAssumed;
 	const realYield10Y = parseFloat((gsec10YYield - indiaCpi).toFixed(2));
 	const brentCrudeUsd = snap.commodities.brentUsd;
@@ -2129,7 +2199,8 @@ export async function getVerifiedMacroBenchmarks(
 		gsec10YYield,
 		gsec2YYield,
 		tenMinusTwoBps,
-		yieldCurveSlope: snap.sovereign.yieldCurveSlope,
+		yieldCurveSlope: `${yieldCurveSlopeLabel} (${tenMinusTwoBps >= 0 ? "+" : ""}${tenMinusTwoBps} bps)`,
+		yieldCurveSlopeLabel,
 		indiaCpi,
 		realYield10Y,
 		trepsWar: snap.sovereign.trepsWar,

@@ -51,9 +51,15 @@ describe("Daily Market Brief Engine — Institutional Standard v4.0", () => {
 			expect(text).not.toContain("NaN");
 			expect(text).not.toContain("undefined");
 		}
-		expect(ms).toContain("+1.58%");
-		expect(ms).toContain("5.21%");
+		// Mathematical parity: 7.35% 10Y G-Sec - 6.09% Oct 2026 MoSPI CPI = +1.26% real yield
+		expect(ms).toContain("7.35%");
+		expect(ms).toContain("+1.26%");
+		expect(ms).toContain("6.09%");
+		expect(wc).toContain("+80 bps");
 		expect(wc).toContain("₹26,425 Cr");
+		expect(snap.sovereign.yieldCurveSlope).toBe("Normal Upward (+80 bps)");
+		expect(snap.sovereign.sovereignYields[0].yieldPercent).toBe(snap.sovereign.gsec10Y);
+		expect(snap.sovereign.sovereignYields[2].yieldPercent).toBe(snap.sovereign.gsec2Y);
 	});
 
 	it("formats negative real yields properly without +- sign corruption and guards non-finite values", () => {
@@ -111,10 +117,31 @@ describe("Daily Market Brief Engine — Institutional Standard v4.0", () => {
 	it("produces complete GCR v1.0 explainability metadata for derived financial calculations", () => {
 		const snap = createCanonicalFallbackSnapshot("india");
 		const exp = buildSnapshotExplainability(snap, 5, 6);
-		expect(exp.inputs_used.gsec10Y).toBe(6.79);
-		expect(exp.inputs_used.indiaCpiAssumed).toBe(5.21);
+		expect(exp.inputs_used.gsec10Y).toBe(7.35);
+		expect(exp.inputs_used.gsec2Y).toBe(6.55);
+		expect(exp.inputs_used.indiaCpiAssumed).toBe(6.09);
 		expect(exp.formula_applied.realYield10Y).toContain("gsec10Y - indiaCpiAssumed");
 		expect(exp.intermediate_steps.length).toBeGreaterThanOrEqual(5);
+	});
+
+	it("catches India 10Y–2Y spread mismatches in Auto-Heal Sentinel and ensures canonical fallback has zero math anomalies", () => {
+		const brief = knowledgeHubService.getFallbackDailyBrief("india");
+		const cleanAudit = knowledgeHubAutoHealSentinel.auditBrief(brief, "india");
+		expect(cleanAudit.violations.some((v) => v.code === "REAL_YIELD_FORMULA_MISMATCH")).toBe(false);
+		expect(cleanAudit.violations.some((v) => v.code === "INDIA_TERM_SPREAD_MISMATCH")).toBe(false);
+
+		const corruptedSpreadBrief = {
+			...brief,
+			ccilFixedIncome: {
+				...brief.ccilFixedIncome,
+				yieldCurveAnalysis: {
+					...brief.ccilFixedIncome.yieldCurveAnalysis,
+					tenor10Y_minus_2Y_bps: 28, // Mismatched vs 7.35 - 6.55 = 80 bps
+				},
+			},
+		};
+		const badAudit = knowledgeHubAutoHealSentinel.auditBrief(corruptedSpreadBrief, "india");
+		expect(badAudit.violations.some((v) => v.code === "INDIA_TERM_SPREAD_MISMATCH")).toBe(true);
 	});
 
 	it("sentinel detects leaked mustache tokens and aligns gold/FX corridors with SSOT", () => {

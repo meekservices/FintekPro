@@ -192,7 +192,7 @@ class CentralMacroContextBus extends EventEmitter {
 
       const rbiRepoRate =
         dmie?.macroFactors?.monetaryPolicy?.repoRate ?? cbpr?.RBI?.policyRatePct ?? DEFAULT_RBI_REPO_RATE_PCT;
-      const india10YYield = ssot?.gsec10YYield ?? dmie?.macroFactors?.sovereignDebt?.gsec10YYield ?? gmte?.macroRegimeSummary?.gsec10YYield ?? 6.79;
+      const india10YYield = ssot?.gsec10YYield ?? dmie?.macroFactors?.sovereignDebt?.gsec10YYield ?? gmte?.macroRegimeSummary?.gsec10YYield ?? 7.35;
       const us10YYield = ssot?.us10YTreasury ?? gmte?.macroRegimeSummary?.us10YTreasury ?? 4.42;
       const brentPrice = ssot?.brentCrudeUsd ?? gmte?.macroRegimeSummary?.brentPrice ?? 82.5;
       const bojRatePct = cbpr?.BOJ?.policyRatePct ?? AUTHORITATIVE_POLICY_RATES.BOJ.policyRatePct;
@@ -283,9 +283,10 @@ class CentralMacroContextBus extends EventEmitter {
         });
       }
 
-      // Honest Telemetry reflecting real sub-engine health
+      // Honest Telemetry reflecting real sub-engine health (5 upstream feeds: GMIE, DMIE, GMTE, CBPR, SSOT)
       const latencyMs = Date.now() - t0;
-      const honestQuality = Math.round(40 + (liveEngineCount / 4) * 58);
+      const totalUpstreamFeeds = 5;
+      const honestQuality = Math.min(100, Math.round(40 + (liveEngineCount / totalUpstreamFeeds) * 58));
       telemetryBus.report({
         engineId: "central-macro-context-bus",
         engineName: "Central In-Memory Macro Context Bus",
@@ -294,7 +295,7 @@ class CentralMacroContextBus extends EventEmitter {
         latencyMs,
         qualityScore: honestQuality,
         itemsProcessed: liveEngineCount,
-        errorCount: 4 - liveEngineCount,
+        errorCount: Math.max(0, totalUpstreamFeeds - liveEngineCount),
         meta: {
           macroRegime,
           decouplingScore: indiaDecouplingScore,

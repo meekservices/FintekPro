@@ -240,11 +240,15 @@ export class GlobalMacroTransmissionService {
 
 		const goldenSnapshot: any = ssotSnap
 			? {
+					settledAsOfDate: ssotSnap.settledAsOfDate,
 					currencies: { usdInr: ssotSnap.forex.usdInr, dxy: ssotSnap.macro.dxyIndex },
 					commodities: { brentCrudeUsd: ssotSnap.commodities.brentUsd },
 					fixedIncome: { gsec10YYield: ssotSnap.sovereign.gsec10Y, us10YTreasury: ssotSnap.macro.us10YTreasury },
 					macroIndicators: { indiaCpiInflation: { value: ssotSnap.macro.indiaCpiAssumed } },
 					indices: {
+						indian: ssotSnap.multiExchange?.giftNifty
+							? [{ symbol: "GIFTNIFTY", changePercent: ssotSnap.multiExchange.giftNifty.percentChange }]
+							: [],
 						global: ssotSnap.indices?.nasdaq ? [{ symbol: "NDX", changePercent: ssotSnap.indices.nasdaq.changePercent }] : [],
 					},
 					provenance: ssotSnap.provenance,
@@ -352,7 +356,7 @@ export class GlobalMacroTransmissionService {
 			goldenSnapshot?.fixedIncome?.gsec10YYield ??
 			ssotSnap?.sovereign?.gsec10Y ??
 			dbPrices["YIELD_IN_10Y"] ??
-			6.79;
+			7.35;
 		const us10YBenchmark =
 			(isHistorical ? dbPrices["YIELD_US_10Y"] : undefined) ??
 			goldenSnapshot?.fixedIncome?.us10YTreasury ??
@@ -379,7 +383,7 @@ export class GlobalMacroTransmissionService {
 			goldenSnapshot?.macroIndicators?.indiaCpiInflation?.value ??
 			dbPrices["MACRO_IN_CPI"] ??
 			dbPrices["MACRO_INDIA_CPI"] ??
-			6.21;
+			6.09;
 		const realYield10Y = Math.round((gsecYield - indiaCpi) * 100) / 100;
 		const pillar3: PillarScore = {
 			pillarId: "P3_SOVEREIGN_SPREAD",
@@ -388,14 +392,24 @@ export class GlobalMacroTransmissionService {
 			weight: 0.2,
 			status: p3Status,
 			keyMetric: "10Y Yield Spread",
-			observedValue: `+${spreadBps} bps (G-Sec ${gsecYield.toFixed(2)}% vs UST ${us10YBenchmark.toFixed(2)}%)`,
+			observedValue: `${spreadBps >= 0 ? "+" : ""}${spreadBps} bps (G-Sec ${gsecYield.toFixed(2)}% vs UST ${us10YBenchmark.toFixed(2)}%)`,
 			benchmarkThreshold: "> +250 bps Carry Buffer",
 			details: `Sovereign spread of ${spreadBps >= 0 ? "+" : ""}${spreadBps} bps provides buffer against capital flight. Real yield of ${realYield10Y >= 0 ? "+" : ""}${realYield10Y.toFixed(2)}% over CPI (${indiaCpi.toFixed(2)}%) anchors domestic bond ballast.`,
 		};
 
 		// ── Step 5: Pillar 4 — Institutional Liquidity Transmission (Weight: 20%) ──
-		const fiiNetCr = Number(fiiSummary?.fiiNetCr ?? multiSnap?.institutionalFlows?.fiiNetInflowCr ?? 0);
-		const diiNetCr = Number(fiiSummary?.diiNetCr ?? multiSnap?.institutionalFlows?.diiNetInflowCr ?? 0);
+		const fiiNetCr = Number(
+			fiiSummary?.fiiNetCr ??
+				multiSnap?.institutionalFlows?.fiiNetCr ??
+				multiSnap?.institutionalFlows?.fiiNetInflowCr ??
+				0,
+		);
+		const diiNetCr = Number(
+			fiiSummary?.diiNetCr ??
+				multiSnap?.institutionalFlows?.diiNetCr ??
+				multiSnap?.institutionalFlows?.diiNetInflowCr ??
+				0,
+		);
 		const monthlyMfSipRunRateCr = Number(multiSnap?.institutionalFlows?.monthlyMfSipRunRateCr ?? 26425);
 		let pillar4Score = 70;
 		let p4Status: PillarScore["status"] = "NEUTRAL";
@@ -549,7 +563,7 @@ export class GlobalMacroTransmissionService {
 
 		const summary =
 			macroBias === "STRONG_TAILWIND" || macroBias === "MODERATE_TAILWIND"
-				? `Global factors are providing a supportive macro tailwind (Score: ${globalTailwindScore}/100, Bias: ${macroBias.replace("_", " ")}). Crude oil trading at $${brentPrice.toFixed(1)}/bbl ${crudeNarrativeBand}, combined with an attractive sovereign spread (+${spreadBps} bps), underpins positive risk appetite in Indian equities.`
+				? `Global factors are providing a supportive macro tailwind (Score: ${globalTailwindScore}/100, Bias: ${macroBias.replace("_", " ")}). Crude oil trading at $${brentPrice.toFixed(1)}/bbl ${crudeNarrativeBand}, combined with a sovereign spread (${spreadBps >= 0 ? "+" : ""}${spreadBps} bps), underpins positive risk appetite in Indian equities.`
 				: macroBias === "NEUTRAL"
 					? `Global macroeconomic transmission is balanced (Score: ${globalTailwindScore}/100). Brent crude at $${brentPrice.toFixed(1)}/bbl (${crudeNarrativeBand}) and FII/DII liquidity equilibrium support rangebound consolidation.`
 					: `Global transmission exhibits defensive pressure (Score: ${globalTailwindScore}/100, Bias: ${macroBias.replace("_", " ")}). Advisors should emphasize multi-asset funds, Target Maturity G-Secs, and disciplined equity SIPs.`;
@@ -581,7 +595,7 @@ export class GlobalMacroTransmissionService {
 				fxSource: goldenSnapshot?.provenance?.fxSource || ssotSnap?.forex?.platform || "CCIL FX-CLEAR",
 			},
 			disclaimers: [
-				"Global Macro Transmission Engine (GMTE-v1.1.0) is an automated decision support system.",
+				`Global Macro Transmission Engine (${ENGINE_VERSION}) is an automated decision support system.`,
 				"Macro factor sensitivities are statistical and historical; they do not constitute guaranteed returns or autonomous trading mandates.",
 				"SEBI (Investment Advisers) Regulations, 2013: All asset allocation recommendations must be confirmed by a licensed RIA/CA.",
 			],

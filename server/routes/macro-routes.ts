@@ -1406,10 +1406,11 @@ export function registerMacroRoutes(app: Express): void {
 	 * GET /api/macro/tripwires
 	 * Returns active systemic macro tripwire statuses (Yen Carry, Crude CAD, US 10Y, Squeeze Sentinel).
 	 */
-	app.get("/api/macro/tripwires", async (_req: Request, res: Response) => {
+	app.get("/api/macro/tripwires", async (req: Request, res: Response) => {
 		const t0 = Date.now();
+		const forceRefresh = req.query.refresh === "true" || req.query.forceRefresh === "true";
 		try {
-			const context = centralMacroContextBus.getSynchronousSnapshot();
+			const context = await centralMacroContextBus.getLiveContext(forceRefresh);
 			return res.status(200).json({
 				success: true,
 				data: context.tripwires,

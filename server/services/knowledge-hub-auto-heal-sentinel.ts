@@ -298,7 +298,7 @@ export class KnowledgeHubAutoHealSentinel {
 
 			// Real Yield Mathematical Parity Check
 			const reportedRealYield = brief?.ccilFixedIncome?.yieldCurveAnalysis?.realYield10Y ?? brief?.sovereign?.realYield10Y;
-			const cpi = brief?.macroIndicators?.indiaCpiInflation?.value ?? 5.21;
+			const cpi = brief?.macroIndicators?.indiaCpiInflation?.value ?? 6.09;
 			if (typeof gsecYield === "number" && typeof reportedRealYield === "number" && typeof cpi === "number") {
 				const expectedRealYield = Number((gsecYield - cpi).toFixed(2));
 				if (Math.abs(reportedRealYield - expectedRealYield) > 0.15) {
@@ -309,6 +309,23 @@ export class KnowledgeHubAutoHealSentinel {
 						severity: "warning",
 						message: `Real yield (${reportedRealYield >= 0 ? "+" : ""}${reportedRealYield}%) does not match 10Y G-Sec (${gsecYield}%) minus CPI (${cpi}%) which equals ${expectedRealYield >= 0 ? "+" : ""}${expectedRealYield}%.`,
 						remedy: "Recalculate real yield dynamically as gsec10Y - cpi.",
+					});
+				}
+			}
+
+			// 10Y–2Y Term Spread Mathematical Parity Check (CCIL Sovereign Curve)
+			const y2Yield = brief?.ccilFixedIncome?.sovereignYields?.find((y: any) => y.tenor === "2Y")?.yieldPercent;
+			const recordedSpreadBps = brief?.ccilFixedIncome?.yieldCurveAnalysis?.tenor10Y_minus_2Y_bps;
+			if (typeof gsecYield === "number" && typeof y2Yield === "number" && typeof recordedSpreadBps === "number") {
+				const expectedSpreadBps = Math.round((gsecYield - y2Yield) * 100);
+				if (Math.abs(recordedSpreadBps - expectedSpreadBps) > 3) {
+					commodityMacroPricing -= 4;
+					violations.push({
+						code: "INDIA_TERM_SPREAD_MISMATCH",
+						field: "ccilFixedIncome.yieldCurveAnalysis.tenor10Y_minus_2Y_bps",
+						severity: "warning",
+						message: `India 10Y–2Y spread mismatch: recorded ${recordedSpreadBps} bps vs calculated ${expectedSpreadBps} bps (${gsecYield}% - ${y2Yield}%).`,
+						remedy: "Recalculate India 10Y–2Y spread dynamically from active CCIL sovereign yields.",
 					});
 				}
 			}

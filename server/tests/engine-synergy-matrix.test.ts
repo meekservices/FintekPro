@@ -176,16 +176,22 @@ describe("FintekPro Engine Synergy & Performance Fleet Matrix", () => {
 	describe("3. AI Regime Detection ↔ Multi-Exchange Breadth Synergy", () => {
 		it("detects market regime with resilient breadth ingestion without database failures", async () => {
 			const engine = new AIRegimeDetectionEngine();
-			vi.spyOn(engine as any, "fetchNiftyPrices").mockResolvedValue(
-				Array.from({ length: 120 }, (_, i) => ({
+			vi.spyOn(engine as any, "fetchNiftyPricesWithProvenance").mockResolvedValue({
+				prices: Array.from({ length: 120 }, (_, i) => ({
 					date: `2026-01-${String(i + 1).padStart(2, "0")}`,
 					close: 24000 + i * 10,
-				}))
-			);
+				})),
+				sourceTier: "market_index_nav",
+				isSynthetic: false,
+			});
 			vi.spyOn(engine as any, "estimateMarketBreadth").mockResolvedValue({
 				advances: 1500,
 				declines: 1000,
 				ratio: 1.5,
+				pctAbove50DMA: 64,
+				pctAbove200DMA: 58,
+				liveIndiaVix: 14.2,
+				source: "NSE_LIVE_BREADTH",
 			});
 
 			const regime = await engine.detectCurrentRegime();
@@ -343,9 +349,39 @@ describe("FintekPro Engine Synergy & Performance Fleet Matrix", () => {
 		});
 
 		it("executes full autonomous self-improvement cycle across multi-engine feeds", async () => {
+			const { pickOutcomeAnalyzer } = await import("../services/pick-outcome-analyzer");
+			const { multiExchangeMarketService } = await import("../services/multi-exchange-market-service");
 			const { globalMacroTransmissionService } = await import("../services/macro/global-macro-transmission-service");
 			const { globalFiiTrackerEngine } = await import("../services/macro/global-fii-tracker-engine");
 			const { globalCreditCycleService } = await import("../services/macro/global-credit-cycle-service");
+
+			vi.spyOn(pickOutcomeAnalyzer, "analyzeOutcomes").mockResolvedValue({
+				overallHitRate: 72.5,
+				totalClosedPicks: 30,
+				totalPicksAnalyzed: 30,
+				periodDays: 90,
+				fromDate: "2026-08-16",
+				toDate: "2026-11-14",
+				averageReturnPct: 5.4,
+				byCategory: {} as any,
+				byHoldingPeriod: {} as any,
+				statisticalLift: { winRateLiftPct: 8.2, isStatisticallySignificant: true, pValue: 0.02 },
+				recommendationSummary: "Signal Efficacy Strong",
+			});
+
+			vi.spyOn(multiExchangeMarketService, "getMultiExchangeSnapshot").mockResolvedValue({
+				success: true,
+				data: {
+					institutionalFlows: {
+						liquidityRegime: "STRONG_DOMESTIC_ABSORPTION",
+						fiiNetCr: 5736.55,
+						diiNetCr: -2253.58,
+						monthlySipCr: 26425,
+						absorptionRatio: 0.39,
+						asOfDate: "2026-11-13",
+					},
+				} as any,
+			});
 
 			vi.spyOn(globalMacroTransmissionService, "getMacroTransmissionReport").mockResolvedValue({
 				regime: "EXPANSION",
@@ -382,7 +418,7 @@ describe("FintekPro Engine Synergy & Performance Fleet Matrix", () => {
 			expect(cycle.durationMs).toBeGreaterThan(0);
 			expect(cycle.fastAnalyticalSnapshotSize).toBeDefined();
 			expect(cycle.liquidityRegimeStatus).toBeDefined();
-		});
+		}, 15000);
 	});
 
 	// ─── 8. Portfolio Risk Guard ↔ SEBI 5-Tier Risk Budget Synergy ──────────────

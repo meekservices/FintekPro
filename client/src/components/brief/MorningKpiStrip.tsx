@@ -95,14 +95,16 @@ export function MorningKpiStrip({ selectedRegion }: MorningKpiStripProps) {
 			<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
 				{cards.map((c) => {
 					const quote = bySymbol.get(c.symbol);
-					if (!quote) return null;
-					const isUp = quote.changePercent >= 0;
+					if (!quote || !Number.isFinite(quote.price) || quote.price <= 0) return null;
+					const chgPct = Number.isFinite(quote.changePercent) ? quote.changePercent : 0;
+					const isUp = chgPct >= 0;
+					const isIndianSymbol = c.symbol === "^NSEI" || c.symbol === "^BSESN" || c.symbol === "^NSEBANK";
 					return (
 						<Card key={c.symbol} className="bg-card border-border shadow-xs">
 							<CardContent className="p-3.5">
 								<p className="text-[11px] font-medium text-muted-foreground truncate">{c.label}</p>
 								<p className="text-lg font-bold tracking-tight tabular-nums text-foreground mt-0.5">
-									{quote.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+									{quote.price.toLocaleString(isIndianSymbol ? "en-IN" : "en-US", { maximumFractionDigits: 2 })}
 								</p>
 								<p
 									className={`text-xs font-semibold tabular-nums mt-0.5 flex items-center gap-1 ${
@@ -111,7 +113,7 @@ export function MorningKpiStrip({ selectedRegion }: MorningKpiStripProps) {
 								>
 									{isUp ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
 									{isUp ? "+" : ""}
-									{quote.changePercent.toFixed(2)}%
+									{chgPct.toFixed(2)}%
 								</p>
 							</CardContent>
 						</Card>

@@ -183,6 +183,16 @@ class EngineTelemetryBus {
       { id: "nl-screener-compiler", name: "Natural-Language-to-Screener Deterministic Compiler", category: "Alpha Generation" },
       { id: "portfolio-alpha-synergy", name: "Core-Satellite Model Portfolio & AlphaBaskets Synergy Engine", category: "Portfolio" },
       { id: "sovereign-yield-curve", name: "India Sovereign Yield Curve (2Y/5Y/10Y) Dynamic SSOT Engine", category: "Data Quality" },
+      { id: "central-bank-policy-service", name: "Central Bank Policy Rate SSOT", category: "Risk & Regime" },
+      { id: "dollar-index-service", name: "US Dollar Index (DXY) Engine", category: "Risk & Regime" },
+      { id: "stat-arb-cointegration", name: "Stat-Arb Cointegration Engine", category: "Quant" },
+      { id: "volatility-surface", name: "Volatility Surface & Skew Engine", category: "Quant" },
+      { id: "portfolio-pre-trade-risk", name: "Portfolio Greeks & Pre-Trade Risk Engine", category: "Risk" },
+      { id: "execution-tca", name: "Post-Trade Execution TCA Engine", category: "Transaction" },
+      { id: "multi-leg-fill-recovery", name: "Multi-Leg Fill Recovery State Machine", category: "Transaction" },
+      { id: "potd-derivatives-engine", name: "POTD Derivatives Strategy Engine", category: "Advisory" },
+      { id: "proposal-execution-engine", name: "Proposal Execution Engine", category: "Execution & Rebalancing" },
+      { id: "institutional-tearsheet", name: "Screener Institutional Tear-Sheet Engine", category: "Alpha Generation" },
     ];
     for (const eng of coreEngines) {
       this._meta.set(eng.id, { name: eng.name, category: eng.category });
@@ -389,7 +399,9 @@ class EngineTelemetryBus {
       const { getSharedRedis } = await import("../utils/redis-client");
       const redis = await getSharedRedis();
       if (!redis) return;
-      await redis.setEx(`telemetry:engine:${engineId}`, 28 * 3600, JSON.stringify(report));
+      // 72h TTL aligns with the 72h weekend staleness threshold in getStatus()
+      // so Cloud Run cold starts on Sunday/Monday preserve Friday telemetry.
+      await redis.setEx(`telemetry:engine:${engineId}`, 72 * 3600, JSON.stringify(report));
     } catch {
       // Non-fatal
     }
