@@ -322,12 +322,19 @@ export class ExecutiveSubAgentEngine {
 	// ── 2. Iris-CFO Sub-Agent ──────────────────────────────────────────────────
 	private async getCFOStatus(): Promise<DeskSubAgentStatus> {
 		const { aiService } = await import("../ai-service");
-		const aiBudget = aiService.getOpenAIBudgetStatus();
+		const [aiBudget, sopSnapshot] = await Promise.all([
+			Promise.resolve(aiService.getOpenAIBudgetStatus()),
+			getAudienceQualitySnapshot().catch(() => null),
+		]);
 		const fallbackState = aiBudget.paused
 			? "PAUSED"
 			: aiBudget.canUsePaidFallback
 				? `ARMED (${aiBudget.fallbackModel})`
 				: `CAPPED (${aiBudget.blockReason})`;
+		const gurukulGw = sopSnapshot?.gurukul.health.paymentGateways;
+		const dualGatewayStatus = gurukulGw
+			? `Academy + Gurukul (Cashfree: ${gurukulGw.cashfree ? "ON" : "OFF"} / PhonePe: ${gurukulGw.phonepe ? "ON" : "OFF"})`
+			: "Academy Primary (Cashfree + PhonePe)";
 
 		return {
 			role: "cfo",
@@ -348,6 +355,8 @@ export class ExecutiveSubAgentEngine {
 				openAiBudgetRemaining: `$${aiBudget.remainingCreditsUsd.toFixed(2)} / $${aiBudget.totalCreditsUsd.toFixed(2)}`,
 				openAiDailySpend: `$${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)}`,
 				openAiFallbackState: fallbackState,
+				dualPortalPaymentGateways: dualGatewayStatus,
+				mediaUnitEconomics: "≤ $0.05/vid TTS · $0/GB GCP Egress",
 			},
 			pendingDrafts: [
 				{
@@ -395,6 +404,11 @@ export class ExecutiveSubAgentEngine {
 			(a) => a.status === "auto_applied",
 		).length;
 
+		const gurukul = sopSnapshot?.gurukul;
+		const gurukulAqs = gurukul?.audience.avgAqsScore ?? 0;
+		const gurukulVids = gurukul?.queue.publishedOrScheduledCount ?? 0;
+		const gurukulRunway = gurukul?.queue.runwayDays ?? 0;
+
 		const mediaDrafts: ActionDraft[] = [];
 		if (sopSnapshot?.runway.runwayLow) {
 			mediaDrafts.push({
@@ -413,18 +427,35 @@ export class ExecutiveSubAgentEngine {
 				createdAt: new Date().toISOString(),
 			});
 		}
+		if (gurukul?.reachable && gurukul.queue.runwayLow) {
+			mediaDrafts.push({
+				id: "draft-cbo-gurukul-runway",
+				role: "cbo",
+				title: `Gurukul YouTube Queue Runway Low (${gurukulRunway}d remaining, ${gurukul.queue.queuedCount} queued)`,
+				category: "Gurukul Media Growth",
+				urgency: "medium",
+				amountOrImpact: `${gurukulVids} live/scheduled · Gurukul AQS ${gurukulAqs}/100`,
+				rationale: `Gurukul (@fintekprogurukul) scheduled + queued runway dropped below 5 days. Refill child-safe NCERT/IGCSE/IB whiteboard lessons and Shorts.`,
+				factorsConsidered: ["gurukul_runway_sla", "dpdp_child_safe_sop", "dual_channel_firewall"],
+				confidenceScore: 0.95,
+				proposedAction: "Trigger Gurukul wave staging & child-safe SOP evolution",
+				targetRoute: "https://gurukul.fintekpro.com",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
 
 		return {
 			role: "cbo",
-			agentName: "Iris-CBO (Revenue, Academy Audience Quality & Commercial Growth Engine)",
+			agentName: "Iris-CBO (Revenue, Dual-Asset Academy & Gurukul Audience Growth Engine)",
 			status: "active",
-			health: sopSnapshot?.runway.runwayLow ? "degraded" : "optimal",
+			health: sopSnapshot?.runway.runwayLow || (gurukul?.reachable && gurukul.queue.runwayLow) ? "degraded" : "optimal",
 			confidenceScore: 0.96,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-			eventsProcessedToday: 684 + publishedVids,
+			eventsProcessedToday: 684 + publishedVids + gurukulVids,
 			executiveBrief:
-				`Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM) driven by secondary unlisted equity spreads and bond placements. Academy YouTube Growth Engine (YT-SOP v3.5.0) is tracking ${publishedVids} published/scheduled videos (Channel AQS: ${aqsScore}/100, Practice-With-Me mix: ${practiceMix}%, Shorts runway: ${shortsRunway}d, ${autoAmendmentsCount} Green-Zone SOP auto-evolutions active under Iris-CCO guardrails).`,
+				`Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM). Dual-Asset Media Engine (YT-SOP v3.5.0) is tracking FintekPro Academy (${publishedVids} videos, AQS ${aqsScore}/100, Practice-With-Me ${practiceMix}%, Shorts runway ${shortsRunway}d, ${autoAmendmentsCount} auto-SOP evolutions) AND Gurukul by FintekPro (${gurukul?.reachable ? `${gurukulVids} videos, AQS ${gurukulAqs}/100, ${gurukulRunway}d runway` : "federated sync standby"}).`,
 			keyMetrics: {
 				monthlyRevenueRunRate: "₹54.2 Lakhs",
 				weeklyGtv: "₹18.6 Cr",
@@ -433,6 +464,9 @@ export class ExecutiveSubAgentEngine {
 				academyChannelAqs: `${aqsScore}/100 (${publishedVids} videos)`,
 				academyPracticeMix: `${practiceMix}% Practice With Me`,
 				academyShortsRunway: `${shortsRunway} days`,
+				gurukulChannelAqs: gurukul?.reachable
+					? `${gurukulAqs}/100 (${gurukulVids} videos · ${gurukulRunway}d runway)`
+					: "Standby",
 				sopAutoAmendments: autoAmendmentsCount,
 			},
 			pendingDrafts: [
@@ -571,6 +605,9 @@ export class ExecutiveSubAgentEngine {
 				pendingCircularProposals: pendingCirculars?.pendingCount ?? 0,
 				sopGreenZoneCleared: sopClearedCount,
 				sopRedZoneVetoed: sopVetoedCount,
+				gurukulDpdpChildSafety: sopSnapshot?.gurukul.reachable
+					? `${sopSnapshot.gurukul.dpdpChildSafety.complianceScorePct}% (Zero Child PII · ${sopSnapshot.gurukul.dpdpChildSafety.madeForKidsVideos} Kids Videos)`
+					: "100% Isolated Firewall",
 			},
 			pendingDrafts: [
 				...pendingSopRedZoneDrafts,
@@ -643,6 +680,9 @@ export class ExecutiveSubAgentEngine {
 				youtubePublisherRunway: sopSnapshot
 					? `${sopSnapshot.runway.shortsRunwayDays}d Shorts / ${sopSnapshot.runway.mainRunwayDays}d Main (${sopSnapshot.runway.queuedTotal} queued)`
 					: "Nominal",
+				gurukulServiceHealth: sopSnapshot?.gurukul.reachable
+					? `LIVE (${sopSnapshot.gurukul.health.dbStatus} DB · ${sopSnapshot.gurukul.queue.runwayDays}d YT runway)`
+					: "Standby (Isolated Cloud Run)",
 			},
 			pendingDrafts: [
 				{

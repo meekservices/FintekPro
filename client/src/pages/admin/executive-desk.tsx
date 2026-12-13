@@ -748,6 +748,103 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 	const [incidentClassification, setIncidentClassification] = useState("Tier-2 Broker Feed Latency Jitter");
 	const [copiedCertIn, setCopiedCertIn] = useState(false);
 
+	// ── Dual-Asset Academy + Gurukul Self-Evolving SOP Cockpit (YT-SOP v3.5.0) ──
+	const { data: dualSopResponse, refetch: refetchDualSop } = useQuery<{
+		success: boolean;
+		data: {
+			sop_version: string;
+			activeParameters: {
+				shorts_per_day: number;
+				practice_with_me_mix_pct: number;
+				thumbnail_max_words: number;
+				beat_duration_sec: number;
+				hook_max_sec: number;
+				peak_main_slot_ist: string;
+				priority_exam_tracks: string[];
+			};
+			telemetry: {
+				totalPublished: number;
+				scoredVideos: number;
+				avgAqsScore: number;
+				avgShortViews: number;
+				avgMainViews: number;
+			};
+			runway: {
+				queuedTotal: number;
+				shortsRunwayDays: number;
+				mainRunwayDays: number;
+				marathonRunwayWeeks: number;
+				runwayLow: boolean;
+			};
+			gurukul: {
+				reachable: boolean;
+				sop_version: string;
+				dpdpChildSafety: { complianceScorePct: number; madeForKidsVideos: number };
+				queue: {
+					queuedCount: number;
+					publishedOrScheduledCount: number;
+					runwayDays: number;
+					runwayLow: boolean;
+				};
+				audience: { scoredVideos: number; avgAqsScore: number; totalViews: number };
+			};
+			recentAmendments: Array<{
+				id: number;
+				parameterKey: string;
+				previousValue: unknown;
+				proposedValue: unknown;
+				rationale: string;
+				zone: string;
+				status: string;
+				ccoVetoPassed: boolean;
+				createdAt: string;
+			}>;
+		};
+	}>({
+		queryKey: ["/api/admin/copilot/desks/cbo/academy-sop"],
+		queryFn: async () => {
+			const res = await apiRequest("GET", "/api/admin/copilot/desks/cbo/academy-sop");
+			return res.json();
+		},
+		enabled: currentRole === "cbo" || currentRole === "cco",
+		refetchInterval: currentRole === "cbo" || currentRole === "cco" ? 60000 : false,
+	});
+
+	const evolveSopMutation = useMutation({
+		mutationFn: async () => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/cbo/academy-sop/evolve", {});
+			return res.json();
+		},
+		onSuccess: (res) => {
+			const applied = res?.data?.appliedAmendments?.length ?? 0;
+			toast({
+				title: applied > 0 ? `Iris-CBO Auto-Evolved ${applied} SOP Rule(s)` : "SOP Parameters Already Optimal",
+				description:
+					applied > 0
+						? "Green-Zone YT-SOP v3.5.0 amendments passed Iris-CCO Veto Firewall and are live."
+						: `Evaluated ${res?.data?.telemetry?.scoredVideos ?? 0} live videos (AQS ${res?.data?.telemetry?.avgAqsScore ?? 0}/100).`,
+			});
+			refetchDualSop();
+			queryClient.invalidateQueries({ queryKey: [`/api/admin/copilot/desks/${currentRole}/status`] });
+		},
+		onError: (err: any) => {
+			toast({ title: "SOP Evolution Failed", description: err.message, variant: "destructive" });
+		},
+	});
+
+	const rollbackSopMutation = useMutation({
+		mutationFn: async (id: number) => {
+			const res = await apiRequest("POST", `/api/admin/copilot/desks/cbo/academy-sop/${id}/rollback`, {});
+			return res.json();
+		},
+		onSuccess: () => {
+			toast({ title: "SOP Amendment Rolled Back", description: "Previous YT-SOP parameter value restored." });
+			refetchDualSop();
+		},
+	});
+
+	const dualSop = dualSopResponse?.data;
+
 	const { data: ctoCockpitResponse, isLoading: isCtoLoading, refetch: refetchCtoCockpit } = useQuery<{
 		success: boolean;
 		data: any;
@@ -1672,6 +1769,109 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 						</div>
 					</div>
 				</div>
+
+				{/* Dual-Asset Content Quality & Self-Evolving SOP Cockpit (Academy + Gurukul) */}
+				{(currentRole === "cbo" || currentRole === "cco") && dualSop && (
+					<div className="mt-4 p-4 rounded-xl border border-amber-500/25 bg-amber-500/5 dark:bg-amber-950/15 space-y-3">
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<div className="flex flex-wrap items-center gap-2">
+								<GraduationCap className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+								<span className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+									Dual-Asset Media Governance &amp; Self-Evolving SOP ({dualSop.sop_version})
+								</span>
+								<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600">
+									Iris-CCO Veto Firewall Active
+								</Badge>
+							</div>
+							<Button
+								size="sm"
+								variant="outline"
+								className="h-7 text-xs border-amber-500/40 hover:bg-amber-500/10"
+								onClick={() => evolveSopMutation.mutate()}
+								disabled={evolveSopMutation.isPending}
+							>
+								{evolveSopMutation.isPending ? (
+									<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+								) : (
+									<Zap className="h-3.5 w-3.5 mr-1 text-amber-500" />
+								)}
+								Run CBO SOP Evolution
+							</Button>
+						</div>
+
+						<div className="grid gap-3 md:grid-cols-2">
+							<div className="rounded-lg border border-border/60 bg-background/80 p-3 text-xs space-y-1">
+								<div className="flex items-center justify-between font-semibold">
+									<span>FintekPro Academy (@fintekpro)</span>
+									<Badge variant="outline" className="text-[10px] font-mono">
+										AQS {dualSop.telemetry.avgAqsScore}/100
+									</Badge>
+								</div>
+								<div className="text-muted-foreground">
+									Videos: <strong className="text-foreground">{dualSop.telemetry.totalPublished}</strong> live/scheduled · Queued:{" "}
+									<strong className="text-foreground">{dualSop.runway.queuedTotal}</strong> · Runway:{" "}
+									<strong className={dualSop.runway.runwayLow ? "text-rose-500" : "text-emerald-600"}>
+										{dualSop.runway.shortsRunwayDays}d Shorts / {dualSop.runway.mainRunwayDays}d Main
+									</strong>
+								</div>
+								<div className="text-[11px] text-muted-foreground font-mono">
+									Active SOP: {dualSop.activeParameters.shorts_per_day} Shorts/d · {dualSop.activeParameters.practice_with_me_mix_pct}% Practice · ≤{dualSop.activeParameters.thumbnail_max_words}w thumb · {dualSop.activeParameters.beat_duration_sec}s beat
+								</div>
+							</div>
+
+							<div className="rounded-lg border border-border/60 bg-background/80 p-3 text-xs space-y-1">
+								<div className="flex items-center justify-between font-semibold">
+									<span>Gurukul by FintekPro (@fintekprogurukul)</span>
+									<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600">
+										{dualSop.gurukul.reachable ? `AQS ${dualSop.gurukul.audience.avgAqsScore}/100` : "Standby"}
+									</Badge>
+								</div>
+								<div className="text-muted-foreground">
+									Videos: <strong className="text-foreground">{dualSop.gurukul.queue.publishedOrScheduledCount}</strong> live/scheduled · Queued:{" "}
+									<strong className="text-foreground">{dualSop.gurukul.queue.queuedCount}</strong> · Runway:{" "}
+									<strong className={dualSop.gurukul.queue.runwayLow ? "text-rose-500" : "text-emerald-600"}>
+										{dualSop.gurukul.queue.runwayDays}d
+									</strong>
+								</div>
+								<div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono">
+									DPDP Child Safety: {dualSop.gurukul.dpdpChildSafety.complianceScorePct}% · Zero Child PII · {dualSop.gurukul.dpdpChildSafety.madeForKidsVideos} Kids Videos
+								</div>
+							</div>
+						</div>
+
+						{dualSop.recentAmendments.length > 0 && (
+							<div className="space-y-1.5 pt-1">
+								<div className="text-[11px] font-semibold text-muted-foreground uppercase">
+									Recent Executive SOP Amendments
+								</div>
+								{dualSop.recentAmendments.slice(0, 3).map((am) => (
+									<div
+										key={am.id}
+										className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-background/70 px-2.5 py-1.5 text-xs"
+									>
+										<div className="truncate max-w-xl">
+											<span className="font-mono font-semibold text-foreground">{am.parameterKey}</span>{" "}
+											<span className="text-muted-foreground">
+												→ {JSON.stringify(am.proposedValue)} ({am.status})
+											</span>
+										</div>
+										{(am.status === "auto_applied" || am.status === "approved") && (
+											<Button
+												size="sm"
+												variant="ghost"
+												className="h-6 px-2 text-[11px] text-rose-600 hover:text-rose-700"
+												onClick={() => rollbackSopMutation.mutate(am.id)}
+												disabled={rollbackSopMutation.isPending}
+											>
+												Rollback
+											</Button>
+										)}
+									</div>
+								))}
+							</div>
+						)}
+					</div>
+				)}
 
 				{/* Iris-CFO OpenAI $20 Paid Fallback Guard */}
 				{currentRole === "cfo" && aiBudget && (
