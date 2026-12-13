@@ -1,0 +1,187 @@
+{
+  "packId": "practice-cfp-india-2026-ep04",
+  "trackSlug": "cfp",
+  "courseId": "cfp-india",
+  "stem": "CFP_India_PracticeWithMe_Ep04_10_TVM_Retirement_Tax2026_Traps_16x9_v01",
+  "title": "Practice With Me: 10 CFP India TVM, Retirement & Budget 2026 Tax Numericals",
+  "badge": "PRACTICE WITH ME",
+  "markingRule": "+1 | CFP® INDIA 2026 DRILL",
+  "accentHex": "#F59E0B",
+  "countdownSec": 8,
+  "audioOutDir": "exports/audio/practice_cfp_india_ep04",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "thumbBadge": "PRACTICE WITH ME",
+  "thumbLine1": "10 CFP INDIA",
+  "thumbLine2": "TVM & TAX TRAPS!",
+  "thumbSub": "TVM • RETIREMENT CORPUS • BUDGET 2026 TAX DRILL",
+  "academyUrl": "https://academy.fintekpro.com/tracks/cfp",
+  "introText": "Welcome to FintekPro Academy Practice With Me for CFP India! Today we test 10 high-yield Time Value of Money, Retirement Corpus, Estate Planning, and Union Budget 2026 Tax traps. Keep your financial calculator ready — 8 seconds per question, track your score out of 10!",
+  "outroText": "Time up! Comment your score out of 10 below! Access our deterministic CFP Financial Calculator, all 4 pathway mock tests, and free 1-page formula cheat sheets at academy.fintekpro.com!",
+  "questions": [
+    {
+      "id": "pwm-cfp-01",
+      "shortClip": true,
+      "shortStem": "CFP_Practice_Q01_Fisher_RealRate_Trap_Short_9x16_v01",
+      "topic": "Exact Fisher Real Rate of Return Trap",
+      "question": "A retirement portfolio earns 12% nominal return while inflation is 6%. Using the EXACT Fisher equation (NOT simple subtraction), what is the Real Rate of Return?",
+      "options": [
+        "6.00% exactly",
+        "5.66% = [(1.12 / 1.06) - 1]",
+        "6.36%",
+        "5.35%"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "NEVER subtract r - i on CFP exams! Exact Fisher Real Rate = (1 + r)/(1 + i) - 1 = 1.12/1.06 - 1 = 5.66%!",
+      "promptSpeech": "Question 1! A retirement portfolio earns 12 percent nominal return while inflation is 6 percent. Using the exact Fisher equation, not simple subtraction, what is the real rate of return? A, 6.00 percent. B, 5.66 percent. C, 6.36 percent. Or D, 5.35 percent. 8 seconds start now!",
+      "revealSpeech": "Correct answer is B — 5.66 percent! Never just subtract 12 minus 6 on a C-F-P exam. Divide 1.12 by 1.06 and subtract 1 to get exactly 5.66 percent real return."
+    },
+    {
+      "id": "pwm-cfp-02",
+      "shortClip": false,
+      "topic": "Effective Annual Rate (EAR) Compounding",
+      "question": "A corporate bond quotes a 12% nominal annual rate compounded QUARTERLY. What is its Effective Annual Rate (EAR)?",
+      "options": [
+        "12.00%",
+        "12.55% = (1 + 0.12/4)^4 - 1",
+        "12.36%",
+        "12.68%"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Quarterly EAR = (1 + 0.03)^4 - 1 = 1.125509 - 1 = 12.55% (Semi-annual = 12.36%, Monthly = 12.68%)!",
+      "promptSpeech": "Question 2. A corporate bond quotes a 12 percent nominal annual rate compounded quarterly. What is its Effective Annual Rate? A, 12.00 percent. B, 12.55 percent. C, 12.36 percent. Or D, 12.68 percent. Remember 3 percent per quarter!",
+      "revealSpeech": "Answer is B — 12.55 percent! Compounding 3 percent four times gives 1.03 raised to the power 4 minus 1, which equals 12.55 percent."
+    },
+    {
+      "id": "pwm-cfp-03",
+      "shortClip": false,
+      "topic": "Employer NPS §80CCD(2) New Tax Regime Limit",
+      "question": "Under Finance Act 2024–2026 New Tax Regime (§115BAC), what is the maximum Employer NPS contribution deduction under §80CCD(2) for PRIVATE-sector employees?",
+      "options": [
+        "10% of Basic + DA",
+        "14% of Basic + DA (enhanced from 10% under §115BAC)",
+        "₹50,000 flat under §80CCD(1B)",
+        "Not allowed under New Tax Regime"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "New Tax Regime (§115BAC) raised private-sector Employer NPS §80CCD(2) cap from 10% → 14% (subject to ₹7.5L combined PF+NPS+SA cap)!",
+      "promptSpeech": "Question 3 on Retirement Tax! Under the New Tax Regime Section 115-B-A-C, what is the maximum Employer N-P-S contribution deduction under Section 80-C-C-D-2 for private-sector employees? A, 10 percent. B, 14 percent of Basic plus D-A. C, 50,000 flat. Or D, not allowed. 8 seconds!",
+      "revealSpeech": "Correct answer is B — 14 percent of Basic plus Dearness Allowance! While Section 80-C and 80-C-C-D-1-B are disallowed in the New Tax Regime, Employer N-P-S under 80-C-C-D-2 was enhanced from 10 to 14 percent."
+    },
+    {
+      "id": "pwm-cfp-04",
+      "shortClip": true,
+      "shortStem": "CFP_Practice_Q04_Budget2026_SGB_Secondary_Short_9x16_v01",
+      "topic": "Budget 2026 SGB Maturity Tax Overhaul",
+      "question": "Under Union Budget 2026 (effective April 1, 2026), if an investor buys Sovereign Gold Bonds (SGB) on the SECONDARY stock exchange and holds to 8-year RBI maturity, how is the gain taxed?",
+      "options": [
+        "100% Capital Gains Tax Exempt",
+        "Taxed as 12.5% LTCG (exemption restricted ONLY to original RBI primary-issue individual subscribers)",
+        "Taxed at 30% flat",
+        "Exempt only up to ₹1.25 lakh"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Budget 2026 closed the secondary-market SGB loophole: ONLY original RBI primary subscribers get 8-yr maturity exemption; secondary buyers pay 12.5% LTCG!",
+      "promptSpeech": "Question 4, huge Union Budget 2026 exam trap! If an investor buys Sovereign Gold Bonds on the secondary stock market and holds until 8-year R-B-I maturity, how is the gain taxed after April 1, 2026? A, 100 percent tax exempt. B, taxed as 12.5 percent L-T-C-G because exemption is restricted to original primary-issue subscribers. C, 30 percent flat. Or D, exempt up to 1.25 lakh. Think!",
+      "revealSpeech": "Correct answer is B — taxed at 12.5 percent L-T-C-G! Budget 2026 restricted the 8-year Sovereign Gold Bond maturity exemption strictly to individuals who subscribed directly in the original R-B-I primary issue and held continuously."
+    },
+    {
+      "id": "pwm-cfp-05",
+      "shortClip": false,
+      "topic": "CAPM Expected Return & Alpha",
+      "question": "Risk-free rate is 7%, Market return is 13%, and a mutual fund has Beta = 1.2 with actual return 15.2%. What is the fund's Jensen's Alpha?",
+      "options": [
+        "+2.20%",
+        "+1.00% (CAPM Expected = 7% + 1.2 × 6% = 14.2%)",
+        "-1.00%",
+        "+0.80%"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "CAPM E(R) = Rf + β(Rm - Rf) = 7% + 1.2 × (13% - 7%) = 14.2%. Alpha = Actual 15.2% - 14.2% = +1.00%!",
+      "promptSpeech": "Question 5 on Investment Planning! Risk-free rate is 7 percent, market return is 13 percent, fund Beta is 1.2, and actual return is 15.2 percent. What is Jensen's Alpha? A, plus 2.20 percent. B, plus 1.00 percent. C, minus 1.00 percent. Or D, plus 0.80 percent. 8 seconds!",
+      "revealSpeech": "Answer is B — plus 1.00 percent! Market risk premium is 13 minus 7 equals 6 percent. Multiply by Beta 1.2 to get 7.2, plus 7 percent risk-free equals 14.2 percent expected return. Actual 15.2 minus 14.2 leaves plus 1 percent Alpha!"
+    },
+    {
+      "id": "pwm-cfp-06",
+      "shortClip": false,
+      "topic": "MWP Act Section 6 Creditor Shield",
+      "question": "Under Section 6 of the Married Women's Property (MWP) Act, 1874, when a married man endorses a term life policy under MWP Act at proposal stage, who owns the claim proceeds?",
+      "options": [
+        "His business creditors first, then his legal heirs",
+        "An irrevocable statutory Trust exclusively for his wife and/or children — 100% shielded from creditors",
+        "The life insurer holds it until court probate",
+        "He can change the MWP beneficiary anytime later"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "MWP Act §6 creates an IRREVOCABLE Trust at inception — shields term proceeds from business/bank creditors AND cannot be altered later!",
+      "promptSpeech": "Question 6 on Risk and Estate Planning! When a married man endorses a term life policy under Section 6 of the Married Women's Property Act at proposal stage, who owns the claim proceeds? A, business creditors first. B, an irrevocable statutory Trust exclusively for wife and children, shielded from creditors. C, the insurer. Or D, he can change beneficiaries anytime. 8 seconds!",
+      "revealSpeech": "Correct answer is B — an irrevocable statutory Trust shielded from creditors! Remember the second exam trap: an M-W-P endorsement must be made at policy inception and can never be revoked later."
+    },
+    {
+      "id": "pwm-cfp-07",
+      "shortClip": true,
+      "shortStem": "CFP_Practice_Q07_AnnuityDue_BGN_Trap_Short_9x16_v01",
+      "topic": "Annuity Due (BGN) vs Ordinary Annuity (END)",
+      "question": "A client invests ₹1,00,000 at the BEGINNING of every year (SIP / Annuity Due) for 10 years at 10% p.a. How does its Future Value compare to investing at the END of each year?",
+      "options": [
+        "Identical Future Value",
+        "Higher by exactly 10% → FV(Due) = FV(Ordinary) × (1 + r)",
+        "Lower by 10%",
+        "Higher by exactly ₹1,00,000"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Always switch your calculator to BGN mode for SIPs, Rent & Retirement Withdrawals! FV(Annuity Due) = FV(Ordinary) × (1 + r)!",
+      "promptSpeech": "Question 7, the number one C-F-P calculator trap! A client invests 1 lakh rupees at the beginning of every year for 10 years at 10 percent per annum. How does its Future Value compare to investing at the end of each year? A, identical. B, higher by exactly 10 percent, equal to Ordinary Future Value times 1 plus r. C, lower by 10 percent. Or D, higher by 1 lakh flat. 8 seconds!",
+      "revealSpeech": "Correct answer is B — higher by exactly 10 percent! Every cash flow in an Annuity Due earns one extra compounding period. Always check whether your calculator is set to Begin or End mode before hitting Compute!"
+    },
+    {
+      "id": "pwm-cfp-08",
+      "shortClip": false,
+      "topic": "Modified Duration & Bond Price Sensitivity",
+      "question": "A ₹10 lakh AAA corporate bond portfolio has a Modified Duration of 5.0 years. If market interest rates RISE by 1% (100 bps), what is the approximate price impact?",
+      "options": [
+        "Portfolio rises by ~5% (+₹50,000)",
+        "Portfolio falls by ~5% (-₹50,000)",
+        "Portfolio falls by ~1% (-₹10,000)",
+        "Zero impact because it is AAA rated"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Bond Price % Change ≈ -Modified Duration × ΔYield = -5.0 × (+1%) = -5% (-₹50,000) — yields UP means bond prices DOWN!",
+      "promptSpeech": "Question 8! A 10 lakh rupee triple-A bond portfolio has a Modified Duration of 5 years. If market interest rates rise by 1 percent, what is the approximate price impact? A, rises 5 percent. B, falls 5 percent or minus 50,000 rupees. C, falls 1 percent. Or D, zero impact because it is triple-A. Think fast!",
+      "revealSpeech": "Correct answer is B — falls by approximately 5 percent, or 50,000 rupees! Interest rates and bond prices move inversely: minus Modified Duration times change in yield equals minus 5 percent."
+    },
+    {
+      "id": "pwm-cfp-09",
+      "shortClip": false,
+      "topic": "Budget 2026 LRS TCS Rates",
+      "question": "Under Union Budget 2026 (effective April 1, 2026), what is the TCS rate on an Overseas Tour Package and on Education funded via a §80E Bank Loan?",
+      "options": [
+        "Tour Package 20% | Education Loan 5%",
+        "Tour Package flat 2% (from ₹1) | §80E Education Loan 0% NIL",
+        "Both 5% above ₹10 lakh",
+        "Both 0% up to ₹10 lakh"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Budget 2026 slashed Overseas Tour Package TCS to flat 2% (from ₹1) and kept §80E Education Loan LRS TCS at 0% (self-funded edu/medical 2% >₹10L)!",
+      "promptSpeech": "Question 9 on Union Budget 2026 L-R-S T-C-S rules! Effective April 1, 2026, what is the T-C-S rate on an overseas tour package and on foreign education funded via a Section 80-E bank loan? A, 20 percent and 5 percent. B, tour package flat 2 percent from rupee 1, and Section 80-E education loan zero percent nil. C, both 5 percent. Or D, both zero up to 10 lakh. 8 seconds!",
+      "revealSpeech": "Answer is B — Overseas tour package flat 2 percent from rupee 1, and Section 80-E bank-loan education zero percent nil! Remember other general L-R-S remittances above 10 lakh still attract 20 percent T-C-S."
+    },
+    {
+      "id": "pwm-cfp-10",
+      "shortClip": false,
+      "topic": "FPSB Code of Ethics — Fiduciary Duty",
+      "question": "In FPSB's 6-Step Financial Planning Process & Code of Ethics, what is a CFP® professional's overriding duty whenever a conflict of interest arises?",
+      "options": [
+        "Maximize commission revenue first",
+        "Act as a Fiduciary — place the client's interest strictly ahead of self/firm & disclose conflicts in writing",
+        "Verbally mention conflicts only if the client asks",
+        "Delegate fiduciary duty to the product manufacturer"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "FPSB Principle #1 (Client First): Fiduciary standard requires putting client's best interest first + clear written conflict disclosure!",
+      "promptSpeech": "Final question, Question 10! Under F-P-S-B's Code of Ethics, what is a C-F-P professional's overriding duty whenever a conflict of interest arises? A, maximize commissions. B, act as a Fiduciary placing the client's interest strictly ahead of self and disclosing conflicts in writing. C, mention verbally only if asked. Or D, delegate to the product issuer. Final 8 seconds!",
+      "revealSpeech": "Correct answer is B — act as a Fiduciary placing the client's best interest first with clear written disclosure! That is the golden rule across all four C-F-P India certification pathways."
+    }
+  ]
+}

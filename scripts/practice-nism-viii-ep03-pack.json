@@ -1,0 +1,187 @@
+{
+  "packId": "practice-nism-viii-2026-ep03",
+  "trackSlug": "nism",
+  "courseId": "nism-viii",
+  "stem": "NISM_VIII_PracticeWithMe_Ep03_10_FO_Budget2026_STT_Traps_16x9_v01",
+  "title": "Practice With Me: 10 NISM Series VIII Equity Derivatives & Budget 2026 STT Traps",
+  "badge": "PRACTICE WITH ME",
+  "markingRule": "+1 | -0.25 NEG MARKING",
+  "accentHex": "#6366F1",
+  "countdownSec": 8,
+  "audioOutDir": "exports/audio/practice_nism_viii_ep03",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "thumbBadge": "PRACTICE WITH ME",
+  "thumbLine1": "10 NISM VIII F&O",
+  "thumbLine2": "2026 STT TRAPS!",
+  "thumbSub": "EQUITY DERIVATIVES • GREEKS • BUDGET 2026 TIMED DRILL",
+  "academyUrl": "https://academy.fintekpro.com/nism/series-viii",
+  "introText": "Welcome to FintekPro Academy Practice With Me! Today we solve 10 high-frequency NISM Series Eight Equity Derivatives exam traps updated for the April 2026 Union Budget S-T-T hike and SEBI F-and-O rules. Remember: Series Eight carries negative 0.25 marking! 8 seconds per question — track your score out of 10!",
+  "outroText": "Time up! Comment your score out of 10 below! Practice full 100-question NISM Series Eight CBT mocks, Option Payoff Simulators, and download your free 1-page cheat sheet at academy.fintekpro.com!",
+  "questions": [
+    {
+      "id": "pwm-viii-01",
+      "shortClip": true,
+      "shortStem": "NISM_VIII_Practice_Q01_Budget2026_STT_Short_9x16_v01",
+      "topic": "Budget 2026 F&O STT Hike (Eff. Apr 1, 2026)",
+      "question": "Under Union Budget 2026 (effective April 1, 2026), what are the revised sell-side STT rates on Equity Futures and Options Premium?",
+      "options": [
+        "Futures 0.02% | Options Premium 0.10%",
+        "Futures 0.05% | Options Premium 0.15% (Exercise 0.15%)",
+        "Futures 0.0125% | Options Premium 0.0625%",
+        "STT is charged equally on both Buyer and Seller"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Budget 2026 hiked sell-side STT: Futures 0.02% → 0.05%, Options Premium 0.10% → 0.15%, Exercise 0.125% → 0.15%!",
+      "promptSpeech": "Question 1. Under Union Budget 2026 effective April 1, 2026, what are the revised sell-side S-T-T rates on Equity Futures and Options Premium? A, Futures 0.02 percent and Options 0.10 percent. B, Futures 0.05 percent and Options Premium 0.15 percent, with Exercise at 0.15 percent. C, 0.0125 and 0.0625 percent. Or D, charged on both buyer and seller. 8 seconds start now!",
+      "revealSpeech": "Correct answer is B — Futures 0.05 percent and Options Premium 0.15 percent! Union Budget 2026 raised sell-side Futures S-T-T by 150 percent and Options Premium by 50 percent. Old 0.02 and 0.10 rates are obsolete!"
+    },
+    {
+      "id": "pwm-viii-02",
+      "shortClip": false,
+      "topic": "Cost-of-Carry Futures Pricing",
+      "question": "Spot NIFTY is 24,000, risk-free rate is 8% p.a., and dividend yield is 2% p.a. Using simple carry, what is the approximate 3-month (0.25 yr) Fair Futures price?",
+      "options": [
+        "24,480",
+        "24,360",
+        "24,600",
+        "23,640"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Fair Futures F = S × [1 + (r - d) × t] = 24,000 × [1 + (0.08 - 0.02) × 0.25] = 24,000 × 1.015 = 24,360!",
+      "promptSpeech": "Question 2, numerical! Spot Nifty is 24,000, risk-free rate is 8 percent per annum, and dividend yield is 2 percent. What is the approximate 3-month Fair Futures price? A, 24,480. B, 24,360. C, 24,600. Or D, 23,640. Subtract dividend yield from interest rate first!",
+      "revealSpeech": "Answer is B — 24,360! Net carry rate is 8 minus 2 equals 6 percent per year. For a quarter year, that is 1.5 percent of 24,000, which adds 360 points to give 24,360."
+    },
+    {
+      "id": "pwm-viii-03",
+      "shortClip": false,
+      "topic": "Option Buyer vs Writer Risk Profile",
+      "question": "Which option position faces UNLIMITED theoretical downside loss with profit strictly capped at the premium received?",
+      "options": [
+        "Long Call Option",
+        "Short (Naked) Call Option",
+        "Long Put Option",
+        "Protective Put Strategy"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Short Call writer earns max Premium but faces UNLIMITED loss as stock price rises; Short Put loss is bounded at Strike minus Premium!",
+      "promptSpeech": "Question 3. Which option position faces unlimited theoretical downside loss with profit strictly capped at the premium received? A, Long Call. B, Short Naked Call. C, Long Put. Or D, Protective Put. 8 seconds!",
+      "revealSpeech": "Correct answer is B — Short Naked Call! Because an underlying stock price can theoretically rise without limit, an uncovered call writer has unlimited risk while keeping only the upfront premium."
+    },
+    {
+      "id": "pwm-viii-04",
+      "shortClip": true,
+      "shortStem": "NISM_VIII_Practice_Q04_Intrinsic_TimeValue_Short_9x16_v01",
+      "topic": "Intrinsic Value vs Time Value Trap",
+      "question": "A stock trades at ₹980. Its ₹1,000 Strike Put Option trades at ₹35. What are the Intrinsic Value and Time Value of this Put?",
+      "options": [
+        "Intrinsic ₹0 | Time Value ₹35 (OTM)",
+        "Intrinsic ₹20 | Time Value ₹15 (ITM)",
+        "Intrinsic ₹35 | Time Value ₹0",
+        "Intrinsic -₹20 | Time Value ₹55"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Put Intrinsic = max(0, K - S) = max(0, 1000 - 980) = ₹20 (ITM); Time Value = ₹35 - ₹20 = ₹15! Intrinsic is NEVER negative!",
+      "promptSpeech": "Question 4! A stock trades at 980 rupees, and its 1,000 strike Put option trades at 35 rupees. What are the Intrinsic Value and Time Value of this Put? A, zero and 35. B, Intrinsic 20 rupees and Time Value 15 rupees. C, 35 and zero. Or D, minus 20 and 55. Watch Put versus Call!",
+      "revealSpeech": "Answer is B — Intrinsic Value 20 rupees and Time Value 15 rupees! For a Put option, Intrinsic Value is Strike minus Spot: 1,000 minus 980 equals 20 rupees In-The-Money. Subtracting 20 from the 35 rupee premium leaves 15 rupees of Time Value."
+    },
+    {
+      "id": "pwm-viii-05",
+      "shortClip": false,
+      "topic": "Option Greeks: Theta & Gamma",
+      "question": "As an At-The-Money (ATM) option approaches expiry, what happens to its Time Decay (Theta) and Gamma?",
+      "options": [
+        "Both Theta decay and Gamma fall toward zero",
+        "Time decay accelerates sharply and Gamma spikes to its highest level",
+        "Delta becomes zero and Vega doubles",
+        "Only Deep OTM options have high Gamma"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Near expiry, ATM options suffer fastest Theta decay (benefiting sellers) AND maximum Gamma pin-risk (Delta swings rapidly)!",
+      "promptSpeech": "Question 5 on Option Greeks! As an At-The-Money option approaches expiry, what happens to its Time Decay, Theta, and Gamma? A, both fall to zero. B, time decay accelerates sharply and Gamma spikes to its highest level. C, Delta becomes zero. Or D, only deep O-T-M options have high Gamma. Think!",
+      "revealSpeech": "Correct answer is B — Theta decay accelerates and Gamma spikes highest right at the strike near expiry! That is why expiry-day At-The-Money options carry intense Gamma risk for writers."
+    },
+    {
+      "id": "pwm-viii-06",
+      "shortClip": false,
+      "topic": "Daily Mark-to-Market (MTM) Settlement",
+      "question": "In Indian Equity Futures markets, how is Daily Mark-to-Market (MTM) profit or loss settled?",
+      "options": [
+        "Only once on monthly expiry Thursday",
+        "Daily in cash on T+1 basis based on the daily closing settlement price",
+        "Adjusted solely against physical delivery shares",
+        "Deferred until the client closes the position"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Futures MTM is settled DAILY in cash (T+1) via the Clearing Corporation (NCL / ICCL) to eliminate counterparty default build-up!",
+      "promptSpeech": "Question 6. In Indian Equity Futures markets, how is daily Mark-to-Market profit or loss settled? A, only on expiry day. B, daily in cash on T-plus-1 basis using the closing settlement price. C, via physical shares. Or D, deferred until square-off. 8 seconds!",
+      "revealSpeech": "Answer is B — daily in cash on T-plus-1 basis! Daily Mark-to-Market by the Clearing Corporation guarantees zero multi-day default accumulation."
+    },
+    {
+      "id": "pwm-viii-07",
+      "shortClip": true,
+      "shortStem": "NISM_VIII_Practice_Q07_Beta_Hedge_Numerical_Short_9x16_v01",
+      "topic": "Portfolio Beta Hedging Numerical",
+      "question": "A ₹60 lakh equity portfolio has Beta = 1.25. One NIFTY Futures contract value is ₹15 lakh. How many NIFTY Futures must you SHORT to achieve a full hedge (target Beta = 0)?",
+      "options": [
+        "Short 4 contracts",
+        "Short 5 contracts",
+        "Long 5 contracts",
+        "Short 6 contracts"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Hedge Contracts = (Portfolio Value × Beta) / Futures Contract Value = (60L × 1.25) / 15L = 75L / 15L = SHORT 5 contracts!",
+      "promptSpeech": "Question 7, classic NISM 2-mark numerical! A 60 lakh equity portfolio has a Beta of 1.25. One Nifty Futures contract value is 15 lakh rupees. How many Nifty Futures must you short for a full Beta-zero hedge? A, short 4. B, short 5. C, long 5. Or D, short 6. Calculate fast!",
+      "revealSpeech": "Correct answer is B — Short 5 contracts! Formula: Portfolio Value times Beta divided by Futures Contract Value. 60 lakh times 1.25 equals 75 lakh; divided by 15 lakh gives exactly 5 contracts shorted!"
+    },
+    {
+      "id": "pwm-viii-08",
+      "shortClip": false,
+      "topic": "Physical Settlement of Stock F&O",
+      "question": "In India, what is the mandatory settlement mechanism for ALL single-stock Equity Futures and In-The-Money single-stock Options on expiry?",
+      "options": [
+        "Cash settlement only",
+        "Mandatory Physical Delivery of underlying shares",
+        "Client's choice between cash and physical",
+        "Automatic rollover to next month"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Index F&O (NIFTY/SENSEX) = Cash Settled; ALL Single-Stock F&O = Mandatory PHYSICAL Delivery on expiry (avoid unhedged ITM expiry risk)!",
+      "promptSpeech": "Question 8. In India, what is the mandatory settlement mechanism for all single-stock Equity Futures and In-The-Money stock Options on expiry? A, cash settlement only. B, mandatory physical delivery of shares. C, client choice. Or D, automatic rollover. 8 seconds!",
+      "revealSpeech": "Answer is B — mandatory physical delivery! Remember the sharp distinction: Index derivatives settle in cash, whereas all single-stock futures and In-The-Money stock options settle via physical delivery."
+    },
+    {
+      "id": "pwm-viii-09",
+      "shortClip": false,
+      "topic": "SPAN + Exposure Margin & Client Segregation",
+      "question": "Which two upfront margin components are mandatory to open an Equity Futures position on NSE/BSE?",
+      "options": [
+        "Only Extreme Loss Margin (ELM)",
+        "Initial Margin (SPAN) plus Exposure Margin (collected upfront from clients)",
+        "Only Mark-to-Market Margin",
+        "Zero margin for institutional clients"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Upfront Margin = SPAN (99% VaR 1-day risk) + Exposure/ELM Margin — brokers face penalty for short-margin collection!",
+      "promptSpeech": "Question 9. Which two upfront margin components are mandatory to open an Equity Futures position on Indian exchanges? A, only Extreme Loss Margin. B, Initial SPAN margin plus Exposure margin collected upfront. C, only Mark-to-Market. Or D, zero margin for institutions. Think!",
+      "revealSpeech": "Correct answer is B — Initial SPAN Margin plus Exposure Margin! Clearing Corporations require upfront collection of both before client orders are exposed to market risk."
+    },
+    {
+      "id": "pwm-viii-10",
+      "shortClip": false,
+      "topic": "Tax Classification of F&O Trading Income",
+      "question": "Under Section 43(5) of the Income Tax Act, how are profits or losses from exchange-traded Equity F&O transactions classified?",
+      "options": [
+        "Speculative Business Income (cannot offset against other business income)",
+        "Non-Speculative Business Income (losses carry forward 8 years & offset other business income)",
+        "Short-Term Capital Gains under §111A at 20%",
+        "Income from Other Sources"
+      ],
+      "correctIndex": 1,
+      "trapLabel": "Exchange-traded F&O is statutorily NON-SPECULATIVE business income under §43(5)(d) — losses carry forward 8 AYs (vs 4 AYs for intraday speculative)!",
+      "promptSpeech": "Final question, Question 10! Under Section 43 sub-section 5 of the Income Tax Act, how are exchange-traded Equity F-and-O profits and losses classified? A, Speculative business income. B, Non-Speculative business income with 8-year loss carry-forward. C, Short-term capital gains. Or D, Income from Other Sources. Final 8 seconds!",
+      "revealSpeech": "Correct answer is B — Non-Speculative Business Income under Section 43-5-d! Unlike equity intraday trading which is speculative with 4-year carry-forward, exchange-traded F-and-O is non-speculative with 8-year loss carry-forward."
+    }
+  ]
+}
