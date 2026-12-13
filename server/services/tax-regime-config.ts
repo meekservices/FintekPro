@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * Centralized Tax Regime Configuration
  *
@@ -8,12 +7,14 @@
  * All services (capital-gains-calculator, lot-tax-calculator, proposal-capital-gains)
  * MUST import tax rules from this module. No hardcoded rates elsewhere.
  *
- * Finance Act 2024 (enacted July 23, 2024): Debt fund rates (STCG slab rate,
- * LTCG 12.5%, 730-day threshold) are now enacted law — no longer provisional.
- * Budget 2025-26: New regime slabs revised for AY 2026-27, 87A rebate ₹60,000.
+ * Finance Act 2024 & Section 50AA: Specified Mutual Funds (debt/liquid/overnight acquired
+ * on or after April 1, 2023) are always taxed as STCG at applicable slab rate.
+ * Budget 2025-26: New regime slabs revised for AY 2026-27+, 87A rebate ₹60,000 (normal slab only).
  */
 
-export const TAX_REGIME_VERSION = "2025-02-01-v1";
+export const TAX_REGIME_VERSION = "2026-04-01-v2-sec50aa";
+export const DEBT_PROVISIONAL_NOTE =
+	"Note: Specified Mutual Funds (debt/liquid/overnight) acquired on or after April 1, 2023 are taxed at applicable income-tax slab rates under Section 50AA regardless of holding period.";
 
 export const BUDGET_2024_EFFECTIVE_DATE = new Date("2024-07-23");
 
@@ -223,14 +224,20 @@ export const PRE_BUDGET_2024_RATES: Record<string, TaxRateRule> = {
 };
 
 export const SURCHARGE_SLABS = [
-	// Source: Finance Act 2023 — Budget 2023 abolished the 37% surcharge slab
-	// under both old and new tax regimes (effective FY 2023-24 / AY 2024-25).
-	// Max surcharge for individuals is now 25% for income > ₹2 crore.
-	// Special rule: Section 112A caps surcharge at 15% for LTCG from equity/MF.
+	// New Regime (Section 115BAC): max surcharge capped at 25% for income > ₹2 Cr (Finance Act 2023).
 	{ min: 0, max: 5_000_000, rate: 0 },           // Up to ₹50L: no surcharge
 	{ min: 5_000_000, max: 10_000_000, rate: 0.1 }, // ₹50L – ₹1Cr: 10%
 	{ min: 10_000_000, max: 20_000_000, rate: 0.15 },// ₹1Cr – ₹2Cr: 15%
-	{ min: 20_000_000, max: Number.POSITIVE_INFINITY, rate: 0.25 }, // > ₹2Cr: 25% (was 37%, abolished Budget 2023)
+	{ min: 20_000_000, max: Number.POSITIVE_INFINITY, rate: 0.25 }, // > ₹2Cr: 25%
+];
+
+export const OLD_REGIME_SURCHARGE_SLABS = [
+	// Old Regime retains the 37% surcharge slab for total income > ₹5 Cr
+	{ min: 0, max: 5_000_000, rate: 0 },
+	{ min: 5_000_000, max: 10_000_000, rate: 0.1 },
+	{ min: 10_000_000, max: 20_000_000, rate: 0.15 },
+	{ min: 20_000_000, max: 50_000_000, rate: 0.25 },
+	{ min: 50_000_000, max: Number.POSITIVE_INFINITY, rate: 0.37 },
 ];
 
 // Section 112A special cap: surcharge on LTCG from listed equity / equity MF
@@ -263,6 +270,7 @@ export const COST_INFLATION_INDEX: Record<string, number> = {
 	"2023-24": 348,
 	"2024-25": 363,
 	"2025-26": 377,
+	"2026-27": 391,
 };
 
 export function getTaxRegime(
@@ -285,19 +293,26 @@ export function getTaxRatesForAsset(
 	return rates[assetClass] || rates.unknown;
 }
 
+/**
+ * Returns true when gains are taxed at applicable income-tax slab rates.
+ * Under Section 50AA (w.e.f. Apr 1, 2023), Specified Mutual Funds (debt, liquid,
+ * overnight, debt-oriented hybrid) acquired on/after Apr 1, 2023 are ALWAYS STCG at slab rate.
+ */
 export function isSlabBased(
 	assetClass: TaxAssetClass,
 	transactionDate: Date = new Date(),
+	acquisitionDate?: Date,
 ): boolean {
+	const sec50aaClasses: TaxAssetClass[] = ["debt", "hybrid_debt", "liquid", "overnight"];
+	if (sec50aaClasses.includes(assetClass)) {
+		// If acquisitionDate is unknown or on/after Apr 1, 2023, Sec 50AA mandates slab-rate taxation
+		if (!acquisitionDate || acquisitionDate >= INDEXATION_CUTOFF_DATE) {
+			return true;
+		}
+	}
 	const regime = getTaxRegime(transactionDate);
 	if (regime === "PRE_BUDGET_2024") {
-		return [
-			"debt",
-			"hybrid_debt",
-			"liquid",
-			"overnight",
-			"international",
-		].includes(assetClass);
+		return [...sec50aaClasses, "international"].includes(assetClass);
 	}
 	return false;
 }

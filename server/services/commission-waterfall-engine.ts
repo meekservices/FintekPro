@@ -123,6 +123,7 @@ export class CommissionWaterfallEngine {
 				const [ytdAgg] = await tx
 					.select({
 						priorGross: sql<string>`COALESCE(SUM(CAST(${partnerCommissionLedger.commissionAmount} AS numeric)), 0)`,
+						priorTds: sql<string>`COALESCE(SUM(CAST(COALESCE(${partnerCommissionLedger.metadata}->>'tdsDeducted', '0') AS numeric)), 0)`,
 					})
 					.from(partnerCommissionLedger)
 					.where(
@@ -132,6 +133,7 @@ export class CommissionWaterfallEngine {
 						),
 					);
 				const priorGross = Number.parseFloat(ytdAgg?.priorGross || "0") || 0;
+				const priorTds = Number.parseFloat(ytdAgg?.priorTds || "0") || 0;
 				const cumulativeFyIncome = priorGross + commissionAmount;
 
 				const { calculateResidentTds } = await import("./tds-withholding-engine");
@@ -141,6 +143,7 @@ export class CommissionWaterfallEngine {
 					cumulativeFyIncome,
 					hasPan,
 					partner.id,
+					priorTds,
 				);
 				const tdsAmount = tdsResult.tdsAmount;
 				const netPayoutDec = commissionDec

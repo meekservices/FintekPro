@@ -50,31 +50,31 @@ export const TDS_BOND_INTEREST: TdsRateSpec = {
 };
 
 export const TDS_UNLISTED_DEBENTURE_INTEREST: TdsRateSpec = {
-  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 5_000,
-  statuteSection: "Section 193 — Interest on Securities (unlisted debentures)",
-  description: "Interest on unlisted debentures. Lower threshold of ₹5,000 applies.",
-  effectiveSince: "2013-06-01",
+  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 10_000,
+  statuteSection: "Section 193 — Interest on Securities (FA 2025)",
+  description: "Interest on unlisted debentures. Threshold raised to ₹10,000 w.e.f. 1 Apr 2025 (Finance Act 2025).",
+  effectiveSince: "2025-04-01",
 };
 
 export const TDS_DIVIDEND: TdsRateSpec = {
-  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 5_000,
-  statuteSection: "Section 194 — Dividend",
-  description: "Dividend from Indian companies. DDT abolished Finance Act 2020. TDS @ 10% if annual dividend > ₹5,000.",
-  effectiveSince: "2020-04-01",
+  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 10_000,
+  statuteSection: "Section 194 — Dividend (FA 2025)",
+  description: "Dividend from Indian companies. Threshold raised to ₹10,000 w.e.f. 1 Apr 2025 (Finance Act 2025). TDS @ 10%.",
+  effectiveSince: "2025-04-01",
 };
 
 export const TDS_BANK_INTEREST: TdsRateSpec = {
-  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 40_000,
-  statuteSection: "Section 194A — Interest other than on securities",
-  description: "Interest from bank FD/RD. Threshold ₹40,000 (₹50,000 for senior citizens ≥60 years).",
-  effectiveSince: "2019-04-01",
+  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 50_000,
+  statuteSection: "Section 194A — Interest other than on securities (FA 2025)",
+  description: "Interest from bank FD/RD. Threshold ₹50,000 general / ₹1,00,000 senior citizens ≥60 years w.e.f. 1 Apr 2025 (Finance Act 2025).",
+  effectiveSince: "2025-04-01",
 };
 
 export const TDS_MF_INCOME: TdsRateSpec = {
-  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 5_000,
-  statuteSection: "Section 194K — Income in respect of units of Mutual Fund",
-  description: "TDS on dividend/income distributions from MF units (not capital gains on redemption).",
-  effectiveSince: "2020-04-01",
+  rate: 0.10, rateWithoutPan: 0.20, thresholdPerFY: 10_000,
+  statuteSection: "Section 194K — Income in respect of units of Mutual Fund (FA 2025)",
+  description: "TDS on dividend/income distributions from MF units. Threshold raised to ₹10,000 w.e.f. 1 Apr 2025 (Finance Act 2025).",
+  effectiveSince: "2025-04-01",
 };
 
 export const TDS_COMMISSION_BROKERAGE: TdsRateSpec = {
@@ -206,7 +206,7 @@ const RESIDENT_RATE_MAP: Record<ResidentTdsType, TdsRateSpec> = {
   bond_interest_unlisted:        TDS_UNLISTED_DEBENTURE_INTEREST,
   dividend:                      TDS_DIVIDEND,
   bank_interest:                 TDS_BANK_INTEREST,
-  bank_interest_senior_citizen:  { ...TDS_BANK_INTEREST, thresholdPerFY: 50_000 },
+  bank_interest_senior_citizen:  { ...TDS_BANK_INTEREST, thresholdPerFY: 100_000 },
   mf_income:                     TDS_MF_INCOME,
   commission_brokerage:          TDS_COMMISSION_BROKERAGE,
 };
@@ -419,14 +419,14 @@ export function calculateNriTds(
  */
 export function tdsEngineSelfTest(): { pass: true; engine_version: string; scenarios_tested: number } {
   const cases: Array<{ label: string; run: () => number; expected: number }> = [
-    // 1. Bond interest listed: cumulative ₹10,500 > ₹10,000 → 10% of ₹3,500 = ₹350
-    { label: "Bond interest listed: threshold crossed → 10%", run: () => calculateResidentTds("bond_interest_listed", 3500, 10500, true).tdsAmount, expected: 350 },
-    // 2. Dividend ₹4,000 < ₹5,000 → TDS = 0
-    { label: "Dividend below threshold → no TDS", run: () => calculateResidentTds("dividend", 4000, 4000, true).tdsAmount, expected: 0 },
-    // 3. Dividend ₹10,000 cumulative > ₹5,000 → 10% = ₹1,000
-    { label: "Dividend above threshold → 10%", run: () => calculateResidentTds("dividend", 10000, 10000, true).tdsAmount, expected: 1000 },
-    // 4. No PAN: bond interest ₹10,000, cumulative ₹20,000 → 20% = ₹2,000
-    { label: "No PAN → 20% rate", run: () => calculateResidentTds("bond_interest_listed", 10000, 20000, false).tdsAmount, expected: 2000 },
+    // 1. Bond interest listed: cumulative ₹10,500 > ₹10,000 with ₹700 prior TDS → incremental ₹350
+    { label: "Bond interest listed: threshold crossed → 10% incremental", run: () => calculateResidentTds("bond_interest_listed", 3500, 10500, true, undefined, 700).tdsAmount, expected: 350 },
+    // 2. Dividend ₹9,000 <= ₹10,000 (FA 2025) → TDS = 0
+    { label: "Dividend below FA 2025 ₹10,000 threshold → no TDS", run: () => calculateResidentTds("dividend", 9000, 9000, true).tdsAmount, expected: 0 },
+    // 3. Dividend ₹12,000 cumulative > ₹10,000 → 10% = ₹1,200
+    { label: "Dividend above FA 2025 ₹10,000 threshold → 10%", run: () => calculateResidentTds("dividend", 12000, 12000, true).tdsAmount, expected: 1200 },
+    // 4. No PAN: bond interest ₹10,000, cumulative ₹20,000 with ₹2,000 prior TDS → 20% incremental = ₹2,000
+    { label: "No PAN → 20% rate", run: () => calculateResidentTds("bond_interest_listed", 10000, 20000, false, undefined, 2000).tdsAmount, expected: 2000 },
     // 5. FPI dividend Mauritius DTAA 5% all-inclusive u/s 90(2) (no surcharge/cess on DTAA rate)
     { label: "FPI dividend Mauritius DTAA 5% all-inclusive", run: () => calculateNriTds("fpi_equity_dividend", 100000, "Mauritius", 4000000).tdsAmount, expected: 5000 },
     // 6. NRI bond interest: no DTAA → 20% + 4% cess (income < 50L, no surcharge)

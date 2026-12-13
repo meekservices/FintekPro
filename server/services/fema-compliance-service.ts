@@ -536,16 +536,16 @@ export interface ADCertificate {
 
 class FEMAComplianceService {
 	private readonly LRS_LIMIT_USD = 250000;
-	private readonly TCS_THRESHOLD_INR = 700000;
-	// Finance Act 2023 — Section 206C(1G) rates (effective October 1, 2023)
-	private readonly TCS_RATE_STANDARD = 5; // below ₹7L threshold (generally 0 for investments — AD bank collects)
-	private readonly TCS_RATE_ABOVE_THRESHOLD = 20; // FIXED: was 10%; Finance Act 2023 raised to 20% for investment-purpose LRS
-	private readonly TCS_RATE_EDUCATION_LOAN = 0.5; // education via bank loan: 0.5% above ₹7L
-	private readonly TCS_RATE_EDUCATION_SELF = 5; // education via own funds: 5% above ₹7L
-	private readonly TCS_RATE_MEDICAL = 5; // medical treatment: 5% above ₹7L
-	private readonly TCS_RATE_EDUCATION_MEDICAL = 0.5; // legacy alias (loan-funded education)
-	private readonly TCS_RATE_TOUR_PACKAGE = 5; // tour packages: 5% below ₹7L
-	private readonly TCS_RATE_TOUR_ABOVE_THRESHOLD = 20; // tour packages: 20% above ₹7L
+	// Finance Act 2025 — Section 206C(1G) threshold raised from ₹7L to ₹10L w.e.f. 1 Apr 2025
+	private readonly TCS_THRESHOLD_INR = 1000000;
+	private readonly TCS_RATE_STANDARD = 5; // below ₹10L threshold (tour packages)
+	private readonly TCS_RATE_ABOVE_THRESHOLD = 20; // investment-purpose LRS above ₹10L
+	private readonly TCS_RATE_EDUCATION_LOAN = 0; // Finance Act 2025: 0% TCS on Section 80E bank education loans
+	private readonly TCS_RATE_EDUCATION_SELF = 5; // education via own funds: 5% above ₹10L
+	private readonly TCS_RATE_MEDICAL = 5; // medical treatment: 5% above ₹10L
+	private readonly TCS_RATE_EDUCATION_MEDICAL = 0; // legacy alias (loan-funded education)
+	private readonly TCS_RATE_TOUR_PACKAGE = 5; // tour packages: 5% below ₹10L
+	private readonly TCS_RATE_TOUR_ABOVE_THRESHOLD = 20; // tour packages: 20% above ₹10L
 
 	private transactions: Map<string, LRSTransaction[]> = new Map();
 	private a2Forms: Map<string, A2FormData> = new Map();
@@ -747,7 +747,27 @@ class FEMAComplianceService {
 		const purpose = this.getPurposeCode(purposeCode);
 		const subCat = purpose?.subCategory ?? "";
 
-		// Finance Act 2023 — Section 206C(1G) — Classify remittance purpose
+		// Honor non-TCS purpose codes (e.g. ODI S0001, trade imports S0501) — never fall into 20% LRS branch
+		if (purpose && purpose.tcsApplicable === false) {
+			return {
+				remittanceAmountINR,
+				financialYearUtilization: fyUtilizationINR,
+				tcsThresholdINR: this.TCS_THRESHOLD_INR,
+				amountAboveThreshold: 0,
+				applicableRate: 0,
+				tcsAmount: 0,
+				breakdown: {
+					belowThreshold: remittanceAmountINR,
+					aboveThreshold: 0,
+					rateBelow: 0,
+					rateAbove: 0,
+				},
+				educationLoanFunded: isEducationLoanFunded,
+				medicalOrEducation: false,
+			};
+		}
+
+		// Finance Act 2025 — Section 206C(1G) — Classify remittance purpose
 		const isEducationLoanFundedPurpose =
 			subCat === "Education (Loan Funded)" || isEducationLoanFunded;
 		const isEducationSelfFunded =

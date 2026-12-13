@@ -261,7 +261,8 @@ export class IndianTaxCalculator {
 			total = total.plus(Decimal.min(d(deductions.standardDeduction), 50000));
 		}
 
-		total = total.plus(Decimal.min(d(deductions.professionalTax), 250000));
+		// Section 16(iii) constitutional ceiling on professional tax is ₹2,500 p.a.
+		total = total.plus(Decimal.min(d(deductions.professionalTax), 2500));
 		total = total.plus(Decimal.min(d(deductions.section80C), 150000));
 		total = total.plus(Decimal.min(d(deductions.homeLoanInterest), 200000));
 
@@ -286,7 +287,8 @@ export class IndianTaxCalculator {
 			total = total.plus(Decimal.min(d(wizardData.standardDeduction), 50000));
 		}
 
-		total = total.plus(Decimal.min(d(wizardData.professionalTax), 250000));
+		// Section 16(iii) constitutional ceiling on professional tax is ₹2,500 p.a.
+		total = total.plus(Decimal.min(d(wizardData.professionalTax), 2500));
 
 		const combined80C = Decimal.min(
 			FinancialMath.add(
@@ -590,12 +592,12 @@ export class IndianTaxCalculator {
 		const b = d(basicTax);
 
 		if (isConcessional) {
-			if (taxableIncome > 100000000) return b.times("0.12").toNumber();
-			if (taxableIncome > 10000000) return b.times("0.07").toNumber();
-		} else {
-			if (taxableIncome > 100000000) return b.times("0.12").toNumber();
-			if (taxableIncome > 10000000) return b.times("0.1").toNumber();
+			// Sections 115BAA / 115BAB mandate a flat 10% surcharge from ₹1 regardless of income level
+			return b.times("0.10").toNumber();
 		}
+		// Normal domestic company: 7% (> ₹1 Cr to ₹10 Cr), 12% (> ₹10 Cr)
+		if (taxableIncome > 100000000) return b.times("0.12").toNumber();
+		if (taxableIncome > 10000000) return b.times("0.07").toNumber();
 		return 0;
 	}
 
@@ -1463,20 +1465,20 @@ export class IndianTaxCalculator {
 		const taxBeforeRebateDec = normalSlabTaxDec.plus(specialRateTaxDec);
 		const taxBeforeRebate = taxBeforeRebateDec.toNumber();
 
-		// 8. Section 87A Rebate with Marginal Relief
+		// 8. Section 87A Rebate with Marginal Relief (Finance Act 2025 proviso: restricted strictly to normalSlabTaxDec, NEVER special-rate 111A/112A/115BB/115BBH)
 		let rebate87ADec = new Decimal(0);
 		if (regime === "new") {
 			const limit = config.newRegime.rebate87ALimit;
 			const maxRebate = config.newRegime.rebate87AMaxAmount;
 			if (totalTaxableIncomeDec.lte(limit)) {
-				rebate87ADec = Decimal.min(taxBeforeRebateDec, maxRebate);
+				rebate87ADec = Decimal.min(normalSlabTaxDec, maxRebate);
 			} else {
-				// Marginal relief in new regime: tax payable cannot exceed income in excess of rebate threshold
+				// Marginal relief in new regime: normal-slab tax payable cannot exceed income in excess of rebate threshold
 				const excessIncomeDec = totalTaxableIncomeDec.minus(limit);
-				if (taxBeforeRebateDec.gt(excessIncomeDec)) {
+				if (normalSlabTaxDec.gt(excessIncomeDec)) {
 					rebate87ADec = Decimal.max(
 						0,
-						taxBeforeRebateDec.minus(excessIncomeDec),
+						normalSlabTaxDec.minus(excessIncomeDec),
 					);
 				}
 			}
@@ -1487,17 +1489,22 @@ export class IndianTaxCalculator {
 		}
 		const rebate87A = rebate87ADec.toNumber();
 
-		const taxAfterRebateDec = Decimal.max(0, taxBeforeRebateDec.minus(rebate87ADec));
+		const normalTaxAfterRebateDec = Decimal.max(0, normalSlabTaxDec.minus(rebate87ADec));
+		const taxAfterRebateDec = normalTaxAfterRebateDec.plus(specialRateTaxDec);
 		const taxAfterRebate = taxAfterRebateDec.toNumber();
 
-		// 9. Surcharge with Marginal Relief
+		// 9. Surcharge with Marginal Relief (Special-rate CG u/s 111A/112/112A strictly capped at 15%)
 		let surchargeRate = 0;
 		if (totalTaxableIncome > 50000000) surchargeRate = regime === "new" ? 0.25 : 0.37;
 		else if (totalTaxableIncome > 20000000) surchargeRate = 0.25;
 		else if (totalTaxableIncome > 10000000) surchargeRate = 0.15;
 		else if (totalTaxableIncome > 5000000) surchargeRate = 0.10;
 
-		let surchargeAmountDec = taxAfterRebateDec.times(d(surchargeRate));
+		const cgSurchargeRate = Math.min(surchargeRate, 0.15);
+		const normalAndOtherTaxDec = normalTaxAfterRebateDec.plus(totalSpecialRateOsTaxDec);
+		let surchargeAmountDec = normalAndOtherTaxDec
+			.times(d(surchargeRate))
+			.plus(totalSpecialRateCgTaxDec.times(d(cgSurchargeRate)));
 		let marginalReliefAmountDec = new Decimal(0);
 
 		if (surchargeRate > 0) {
