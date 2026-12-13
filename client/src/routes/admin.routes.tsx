@@ -367,6 +367,13 @@ export function AdminRoutes() {
 					</AdminLayout>
 				)}
 			</Route>
+			<Route path="/admin/cio-desk">
+				{() => (
+					<AdminLayout>
+						<ExecutiveDeskPage initialRole="cio" />
+					</AdminLayout>
+				)}
+			</Route>
 			<Route path="/admin/executive-desk">
 				{() => (
 					<AdminLayout>

@@ -65,7 +65,7 @@ import { cn } from "@/lib/utils";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
-export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto";
+export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio";
 
 interface DeskConfig {
 	role: ExecutiveRole;
@@ -581,6 +581,91 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 			{ id: "finops_cts", label: "FinOps & Cost to Serve", component: "finops" },
 		],
 	},
+	cio: {
+		role: "cio",
+		title: "Chief Investment Officer",
+		executiveName: "CIO Quant & POTD Desk",
+		badge: "POTD, Quant & Data",
+		icon: Brain,
+		tagline: "POTD engine health, Sentinel quality scorecards, universe data sufficiency, UICS consensus & walk-forward calibration",
+		themeColor: "from-violet-600 to-purple-700",
+		lightBg: "bg-violet-500/10 text-violet-500",
+		borderTheme: "border-violet-500/20",
+		irisBrief:
+			"Iris-CIO continuously audits POTD engine telemetry, Sentinel data-quality scorecards, universe data sufficiency coverage, UICS adverse quarantines, and institutional tearsheet attribution (Sharpe, Sortino, Information Ratio) to surface human-approved improvement proposals.",
+		kpis: [
+			{
+				label: "POTD Executive Grade",
+				value: "Live",
+				change: "Sentinel v3.2",
+				isPositive: true,
+				subtext: "Audited across active multi-asset picks",
+				icon: Target,
+			},
+			{
+				label: "Data Sufficiency",
+				value: "Monitored",
+				change: "OHLCV + Fund.",
+				isPositive: true,
+				subtext: "Universe coverage & freshness SLA",
+				icon: Database,
+			},
+			{
+				label: "Quant Calibration",
+				value: "HITL Gated",
+				change: "FASP-AI v1.0",
+				isPositive: true,
+				subtext: "Walk-forward tearsheet & signal lift",
+				icon: TrendingUp,
+			},
+			{
+				label: "UICS Consensus Gate",
+				value: "Fail-Closed",
+				change: "Quarantine Bus",
+				isPositive: true,
+				subtext: "Cross-engine drift & adverse veto bus",
+				icon: ShieldCheck,
+			},
+		],
+		actionItems: [
+			{
+				id: "cio-1",
+				title: "Review POTD Executive Quality Scorecard & Sentinel Upgrade Backlog",
+				category: "POTD Surveillance",
+				urgency: "high",
+				amountOrImpact: "Live Audit",
+				timeAgo: "Live",
+				actionLabel: "Open Scorecard",
+				targetRoute: "/admin/cio-desk?tab=potd_scorecard",
+			},
+			{
+				id: "cio-2",
+				title: "Audit Universe Data Sufficiency & Enrichment Requirements",
+				category: "Data Quality",
+				urgency: "medium",
+				amountOrImpact: "Coverage SLA",
+				timeAgo: "Live",
+				actionLabel: "Check Data Gaps",
+				targetRoute: "/admin/cio-desk?tab=data_sufficiency",
+			},
+			{
+				id: "cio-3",
+				title: "Inspect Walk-Forward Tearsheet & Scorer Calibration Proposals",
+				category: "Quant Improvement",
+				urgency: "medium",
+				amountOrImpact: "HITL Approval",
+				timeAgo: "Live",
+				actionLabel: "Review Calibration",
+				targetRoute: "/admin/cio-desk?tab=learning_calibration",
+			},
+		],
+		tabs: [
+			{ id: "potd_scorecard", label: "POTD Quality & Backlog", component: "potd_scorecard" },
+			{ id: "data_sufficiency", label: "Data Sufficiency & Feeds", component: "data_sufficiency" },
+			{ id: "learning_calibration", label: "Learning & Calibration", component: "learning_calibration" },
+			{ id: "uics_consensus", label: "UICS Quarantines", component: "uics_consensus" },
+		],
+	},
 };
 
 export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole?: ExecutiveRole }) {
@@ -596,9 +681,11 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 				? "cco"
 				: location.includes("cto-desk")
 					? "cto"
-					: location.includes("coo-desk")
-						? "coo"
-						: initialRole;
+					: location.includes("cio-desk")
+						? "cio"
+						: location.includes("coo-desk")
+							? "coo"
+							: initialRole;
 
 	const config = DESK_CONFIGS[currentRole];
 	const [activeTab, setActiveTab] = useState(config.tabs[0]?.id || "overview");
@@ -1635,7 +1722,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					<span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2 hidden sm:inline">
 						Desks:
 					</span>
-					{(["coo", "cfo", "cbo", "cco", "cto"] as ExecutiveRole[]).map((r) => {
+					{(["coo", "cfo", "cbo", "cco", "cto", "cio"] as ExecutiveRole[]).map((r) => {
 						const d = DESK_CONFIGS[r];
 						const isSelected = r === currentRole;
 						const Icon = d.icon;

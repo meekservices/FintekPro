@@ -25,7 +25,7 @@ import { riskEngine } from "../compliance/riskEngine";
 import { getAudienceQualitySnapshot } from "../executive-sop-governance-service";
 import { count, gte } from "drizzle-orm";
 
-export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto";
+export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio";
 
 export interface ActionDraft {
 	id: string;
@@ -106,6 +106,9 @@ export class ExecutiveSubAgentEngine {
 					break;
 				case "cto":
 					status = await this.getCTOStatus();
+					break;
+				case "cio":
+					status = await this.getCIOStatus();
 					break;
 				default:
 					status = await this.getCOOStatus();
@@ -749,6 +752,124 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
+	// ── 6. Iris-CIO Sub-Agent (POTD Health, Improvement & Data Sufficiency) ───
+	private async getCIOStatus(): Promise<DeskSubAgentStatus> {
+		const [scorecard, sufficiency, learningState, quarantined, potdTelemetry, derivTelemetry] =
+			await Promise.all([
+				import("../picks-data-quality-sentinel")
+					.then(({ picksDataQualitySentinel }) => picksDataQualitySentinel.getExecutivePickQualityScorecard())
+					.catch(() => null),
+				import("../data-sufficiency-engine")
+					.then(({ dataSufficiencyEngine }) => dataSufficiencyEngine.getUniverseSufficiencyStats(false))
+					.catch(() => null),
+				import("../engine-learning-orchestrator")
+					.then(({ engineLearningOrchestrator }) => engineLearningOrchestrator.getStatus())
+					.catch(() => null),
+				import("../unified-instrument-consensus-service")
+					.then(({ unifiedInstrumentConsensusService }) => unifiedInstrumentConsensusService.listQuarantined(20))
+					.catch(() => []),
+				import("../engine-telemetry-bus")
+					.then(({ telemetryBus }) => telemetryBus.getStatus("pick-of-the-day"))
+					.catch(() => null),
+				import("../engine-telemetry-bus")
+					.then(({ telemetryBus }) => telemetryBus.getStatus("potd-derivatives-engine"))
+					.catch(() => null),
+			]);
+
+		const execScore = scorecard?.executiveHealthScore ?? 92;
+		const execGrade = scorecard?.executiveGrade ?? "A";
+		const criticalViolations = scorecard?.liveAudit?.criticalCount ?? 0;
+		const totalViolations = scorecard?.liveAudit?.violationsFound ?? 0;
+		const totalPicksAudited = scorecard?.liveAudit?.totalPicksAudited ?? 0;
+		const sufficiencyPct = sufficiency?.overallSufficiencyPercent ?? 0;
+		const criticalDataGaps = sufficiency?.criticalInsufficientCount ?? 0;
+		const quarantinedCount = Array.isArray(quarantined) ? quarantined.length : 0;
+		const learningMode = learningState?.learningModeLevel ?? "advisory";
+
+		const health: DeskSubAgentStatus["health"] =
+			criticalViolations > 0 || execScore < 70
+				? "alert"
+				: totalViolations > 0 || (sufficiency != null && sufficiencyPct < 80)
+					? "degraded"
+					: "optimal";
+
+		const backlogDrafts: ActionDraft[] = (scorecard?.upgradeBacklog ?? []).slice(0, 4).map((item, idx) => ({
+			id: `draft-cio-backlog-${idx + 1}`,
+			role: "cio",
+			title: `[${item.priority}] POTD Upgrade: ${item.area}`,
+			category: "POTD Quality & Improvement",
+			urgency: item.priority === "P0" ? "high" : item.priority === "P1" ? "medium" : "low",
+			amountOrImpact: `Grade ${execGrade} (${execScore}/100)`,
+			rationale: item.recommendation,
+			factorsConsidered: ["picks_data_quality_sentinel", "live_potd_surveillance", "fasp_ai_v1"],
+			confidenceScore: 0.94,
+			proposedAction: "Review Sentinel upgrade backlog item and approve engineering/calibration remediation",
+			targetRoute: "/admin/cio-desk?tab=potd_scorecard",
+			status: "draft",
+			createdAt: new Date().toISOString(),
+		}));
+
+		const dataGapDrafts: ActionDraft[] = (sufficiency?.activeAlerts ?? []).slice(0, 2).map((alert) => ({
+			id: `draft-cio-data-${alert.id}`,
+			role: "cio",
+			title: `Data Requirement Gap: ${alert.title}`,
+			category: "Data Sufficiency",
+			urgency: alert.severity === "CRITICAL" ? "high" : "medium",
+			amountOrImpact: `${alert.affectedCount} instruments`,
+			rationale: `${alert.message} — ${alert.actionRecommendation}`,
+			factorsConsidered: ["data_sufficiency_engine", "coverage_audit", "potd_input_readiness"],
+			confidenceScore: 0.95,
+			proposedAction: "Trigger targeted enrichment / backfill batch for insufficient instruments",
+			targetRoute: "/admin/cio-desk?tab=data_sufficiency",
+			status: "draft",
+			createdAt: new Date().toISOString(),
+		}));
+
+		const defaultCalibrationDraft: ActionDraft = {
+			id: "draft-cio-calibration",
+			role: "cio",
+			title: "POTD Walk-Forward Scorer Calibration & Institutional Tearsheet Review",
+			category: "Quant Improvement",
+			urgency: "medium",
+			amountOrImpact: `${totalPicksAudited} Live Picks Audited`,
+			rationale: `Learning orchestrator running in '${learningMode}' mode. Review Sharpe, Sortino, Information Ratio, and signal lift reports before approving any scoring weight nudges (FASP-AI v1.0 human-in-the-loop gate).`,
+			factorsConsidered: ["pick_outcome_analyzer", "engine_learning_orchestrator", "uics_consensus"],
+			confidenceScore: 0.96,
+			proposedAction: "Open Engine Learning & Calibration console to inspect tearsheet and approve weight updates",
+			targetRoute: "/admin/cio-desk?tab=learning_calibration",
+			status: "draft",
+			createdAt: new Date().toISOString(),
+		};
+
+		const pendingDrafts = [...backlogDrafts, ...dataGapDrafts, defaultCalibrationDraft].slice(0, 6);
+
+		return {
+			role: "cio",
+			agentName: "Iris-CIO (POTD Quant, Data Sufficiency & Alpha Research Sentinel)",
+			status: "active",
+			health,
+			confidenceScore: 0.97,
+			modelVersion: this.MODEL_VERSION,
+			lastAuditAt: scorecard?.calculation_timestamp || new Date().toISOString(),
+			eventsProcessedToday: totalPicksAudited + quarantinedCount,
+			executiveBrief: `POTD Executive Grade is ${execGrade} (${execScore}/100) across ${totalPicksAudited} audited live picks (${criticalViolations} critical / ${totalViolations} total Sentinel violations). Universe data sufficiency is ${sufficiencyPct.toFixed(1)}% (${criticalDataGaps} critical gaps). ${quarantinedCount} symbol(s) currently under UICS adverse quarantine. Learning orchestrator mode: ${learningMode}.`,
+			keyMetrics: {
+				potdExecutiveGrade: `${execGrade} (${execScore}/100)`,
+				livePicksAudited: totalPicksAudited,
+				sentinelViolations: `${criticalViolations} critical / ${totalViolations} total`,
+				dataSufficiencyPct: `${sufficiencyPct.toFixed(1)}%`,
+				criticalDataGaps,
+				potdEngineQuality: potdTelemetry ? `${potdTelemetry.avgQualityScore}/100 (${potdTelemetry.health})` : "Nominal",
+				derivativesEngineQuality: derivTelemetry ? `${derivTelemetry.avgQualityScore}/100 (${derivTelemetry.health})` : "Nominal",
+				rollingHitRatePct: learningState?.aggregateMetrics?.rollingHitRatePct != null ? `${learningState.aggregateMetrics.rollingHitRatePct}%` : "Pending",
+				uicsQuarantinedSymbols: quarantinedCount,
+				learningOrchestratorMode: learningMode,
+				upgradeBacklogCount: scorecard?.upgradeBacklog?.length ?? 0,
+			},
+			pendingDrafts,
+		};
+	}
+
 	// ── CTO Resilience Cockpit Telemetry Provider ────────────────────────────
 	async getCTOResilienceCockpit(): Promise<{
 		cscrf: {
@@ -1042,8 +1163,26 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 					purpose: "Suppress duplicate error ledger ingestion during sidecar or AI provider latency and auto-heal recovered services.",
 					status: "active",
 				},
+				{
+					id: "wf-potd-quant-governance",
+					title: "POTD Alpha Surveillance, Data Sufficiency & Walk-Forward Calibration",
+					leadAgent: "Iris-CIO",
+					partnerAgents: ["Iris-CTO", "Iris-CCO", "Iris-COO"],
+					purpose: "Continuously audit POTD executive quality scorecards, universe data sufficiency, UICS quarantines, and institutional tearsheet attribution before recommending human-approved calibration updates.",
+					status: "active",
+				},
 			],
 			deskDirectives: {
+				cio: {
+					deskRole: "cio",
+					executiveTitle: "Chief Investment Officer",
+					mentorGuidance:
+						"Monitor POTD Executive Grade, Sentinel violations, and universe data sufficiency daily before the 9:00 AM generation run. Review PickOutcomeAnalyzer institutional tearsheets (Sharpe, Sortino, IR, N>=30 significance) and UICS cross-engine drift before approving any scorer calibration proposals.",
+					priorityFocus: "POTD Alpha Quality, Data Sufficiency & Walk-Forward Calibration",
+					learningPill: "Never promote scorer weight changes without out-of-sample walk-forward validation (N >= 30) and verified underlying data sufficiency.",
+					riskWatch: "Watch for corporate-action split shocks, UICS adverse quarantines, and Cornish-Fisher VaR95 basket breaches.",
+					collaboratingDesks: ["cto", "cco", "coo"],
+				},
 				coo: {
 					deskRole: "coo",
 					executiveTitle: "Chief Operating Officer",

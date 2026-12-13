@@ -1281,7 +1281,7 @@ adminCopilotRouter.get("/audit-logs", async (req: Request, res: Response) => {
 // EXECUTIVE C-SUITE DESK SUB-AGENTS (COO, CFO, CBO, CCO, CTO)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const VALID_DESK_ROLES: ExecutiveRole[] = ["coo", "cfo", "cbo", "cco", "cto"];
+const VALID_DESK_ROLES: ExecutiveRole[] = ["coo", "cfo", "cbo", "cco", "cto", "cio"];
 
 /**
  * GET /desks/:role/status
