@@ -77,15 +77,22 @@ export class FixedIncomeStatusEngine {
 			details: {},
 		};
 
-		if (!bond.currentPrice || !bond.creditRating || !bond.maturityDate) {
+		const numericPrice = bond.currentPrice != null ? Number(bond.currentPrice) : Number.NaN;
+		const maturityDt = bond.maturityDate ? new Date(bond.maturityDate) : null;
+		const isMatured = !maturityDt || Number.isNaN(maturityDt.getTime()) || maturityDt.getTime() <= Date.now();
+		const normalizedRating = String(bond.creditRating || "").trim().toUpperCase();
+		const isDefaulted = normalizedRating === "D" || normalizedRating === "DEFAULT" || normalizedRating.endsWith(" D");
+
+		if (!Number.isFinite(numericPrice) || numericPrice <= 0 || !bond.creditRating || isMatured || isDefaulted) {
 			gate1.passed = false;
 			gate1.reason =
-				"Missing required data: " +
-				(!bond.currentPrice ? "price " : "") +
-				(!bond.creditRating ? "rating " : "") +
-				(!bond.maturityDate ? "maturity" : "");
+				"Disqualified in Gate 1: " +
+				(!Number.isFinite(numericPrice) || numericPrice <= 0 ? "invalid/zero price " : "") +
+				(!bond.creditRating ? "missing rating " : "") +
+				(isDefaulted ? "defaulted rating (D) " : "") +
+				(isMatured ? "matured/invalid maturity date" : "");
 			finalStatus = "HIDDEN";
-			statusReason = gate1.reason;
+			statusReason = gate1.reason.trim();
 		}
 		gateResults.push(gate1);
 
@@ -93,7 +100,8 @@ export class FixedIncomeStatusEngine {
 			return this.buildEvaluation(bond, finalStatus, statusReason, gateResults);
 		}
 
-		const regulatoryEligibility = bond.regulatoryEligibility || "retail";
+		// Fail-closed: never default null/missing regulatoryEligibility to "retail"
+		const regulatoryEligibility = bond.regulatoryEligibility || "institutional_unverified";
 		const gate2: GateResult = {
 			gate: "regulatory_eligibility",
 			passed: regulatoryEligibility === "retail",

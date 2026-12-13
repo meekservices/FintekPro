@@ -217,6 +217,11 @@ export class RiskEngine {
 			}
 		} catch (ksErr: any) {
 			if (ksErr?.message?.includes("GLOBAL_KILL_SWITCH_ACTIVE")) throw ksErr;
+			if (process.env.REDIS_URL) {
+				throw new Error(
+					`KILL_SWITCH_VERIFICATION_FAILED: Unable to verify distributed global kill switch in Redis (${ksErr?.message || "redis error"}). Failing closed per SEBI Algo Risk Mandate.`,
+				);
+			}
 		}
 		checksPassed.push("GLOBAL_KILL_SWITCH_CLEAR");
 
@@ -229,16 +234,19 @@ export class RiskEngine {
 		}
 		checksPassed.push("USER_KILL_SWITCH_CLEAR");
 
-		// Gate 0c: Risk Profile 365-Day Expiry Check (SEBI IA Reg. 17(c) Mandate)
+		// Gate 0c: Risk Profile 365-Day Expiry Check (SEBI IA Reg. 17(c) Mandate — Fail-Closed on invalid date)
 		if (input.riskProfileAssessmentDate) {
 			const assessed = new Date(input.riskProfileAssessmentDate);
-			if (!isNaN(assessed.getTime())) {
-				const diffDays = (Date.now() - assessed.getTime()) / (1000 * 60 * 60 * 24);
-				if (diffDays > 365) {
-					throw new Error(
-						"SEBI_RISK_PROFILE_EXPIRED: Client risk assessment is older than 365 days. Annual risk profile reassessment is mandatory before high-risk execution.",
-					);
-				}
+			if (Number.isNaN(assessed.getTime())) {
+				throw new Error(
+					"SEBI_RISK_PROFILE_INVALID_DATE: Client risk profile assessment date is malformed. Fresh assessment required.",
+				);
+			}
+			const diffDays = (Date.now() - assessed.getTime()) / (1000 * 60 * 60 * 24);
+			if (diffDays > 365) {
+				throw new Error(
+					"SEBI_RISK_PROFILE_EXPIRED: Client risk assessment is older than 365 days. Annual risk profile reassessment is mandatory before high-risk execution.",
+				);
 			}
 			checksPassed.push("RISK_PROFILE_VALIDITY_OK");
 		}

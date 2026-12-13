@@ -334,13 +334,13 @@ class SEBIComplianceService {
 
 			const issues: string[] = [];
 
-			// Check PAN verification (using panVerifiedViaSmartKyc from schema)
-			if (!user.panVerifiedViaSmartKyc && !user.panNumber) {
+			// Check PAN verification (strictly require verified flag, never unverified raw string)
+			if (!user.panVerifiedViaSmartKyc) {
 				issues.push("PAN not verified");
 			}
 
-			// Check Aadhaar/KYC verification
-			if (!user.aadhaarVerifiedViaSmartKyc && !user.aadharNumber) {
+			// Check Aadhaar/KYC verification (strictly require verified flag, never unverified raw string)
+			if (!user.aadhaarVerifiedViaSmartKyc) {
 				issues.push("Aadhaar/eKYC not verified");
 			}
 
@@ -566,12 +566,7 @@ class SEBIComplianceService {
 			return {
 				regulation: SEBI_REGULATIONS.FATCA_CRS.name,
 				regulationCode: SEBI_REGULATIONS.FATCA_CRS.code,
-				status:
-					issues.length === 0
-						? "passed"
-						: user.isUSPerson && issues.length > 0
-							? "failed"
-							: "passed",
+				status: issues.length === 0 ? "passed" : "failed",
 				details:
 					issues.length === 0
 						? "FATCA/CRS declarations complete"

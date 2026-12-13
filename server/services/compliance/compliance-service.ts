@@ -172,11 +172,16 @@ export class ComplianceService {
 
 			return results;
 		} catch (error) {
-			logger.error(`[ComplianceService] Bulk compliance check failed`, error);
-			// Fallback: mark everything as compliant to avoid blocking the whole wizard on a DB error
-			// In production, we might want to throw an AppError instead.
+			logger.error(`[ComplianceService] Bulk compliance check failed — failing closed`, error);
+			// Institutional SEBI Fail-Closed Policy: never mark funds compliant when compliance store is unreachable
 			for (const name of fundNames) {
-				if (!results.has(name)) results.set(name, { isCompliant: true });
+				if (!results.has(name)) {
+					results.set(name, {
+						isCompliant: false,
+						complianceStatus: "COMPLIANCE_CHECK_UNAVAILABLE",
+						reason: "SEBI MF compliance verification unavailable — fail-closed block active.",
+					});
+				}
 			}
 			return results;
 		}

@@ -377,7 +377,18 @@ export class RegulatoryProhibitionEngine {
 			}
 		} else if (input.feeMode === "aua") {
 			const MAX_AUA_PERCENT = 2.5;
-			if (input.auaAmount && input.auaAmount > 0) {
+			if (!input.auaAmount || input.auaAmount <= 0) {
+				if (input.proposedAnnualFee > 0) {
+					violations.push({
+						ruleCode: "PROHIBIT_EXCESSIVE_ADVISORY_FEE",
+						domain: "SEBI",
+						severity: "CRITICAL_BLOCK",
+						message: `Fee cap breach (fail-closed): AUA-based fee of ₹${input.proposedAnnualFee} proposed without verified positive Assets Under Advice.`,
+						statutoryReference: STATUTORY_PROHIBITION_REGISTRY.PROHIBIT_EXCESSIVE_ADVISORY_FEE.statutoryReference,
+						remediation: "Verify positive client AUA before charging AUA-percentage advisory fees (max 2.5%).",
+					});
+				}
+			} else {
 				const effectivePercent = (input.proposedAnnualFee / input.auaAmount) * 100;
 				if (effectivePercent > MAX_AUA_PERCENT) {
 					violations.push({

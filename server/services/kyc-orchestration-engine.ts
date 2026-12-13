@@ -531,13 +531,21 @@ export class KycOrchestrationEngine {
 							p.refId,
 							p.otp,
 						);
+						if (!result?.verified) {
+							return {
+								success: false,
+								errorCode: "OTP_VERIFICATION_FAILED",
+								errorMessage: "Aadhaar OTP verification returned verified=false",
+							};
+						}
+						const rawAadhaar = result.aadhaarNumber ? String(result.aadhaarNumber).replace(/\D/g, "") : "";
 						return {
 							success: true,
 							data: {
 								subStep: "verify_otp",
 								source: "sandbox_aadhaar",
-								verified: result.verified,
-								aadhaarNumber: result.aadhaarNumber,
+								verified: true,
+								aadhaarLast4: rawAadhaar.length >= 4 ? rawAadhaar.slice(-4) : undefined,
 								fullName: result.fullName,
 								dateOfBirth: result.dateOfBirth,
 								gender: result.gender,

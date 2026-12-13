@@ -61,13 +61,29 @@ const MOCK_OTP = "123456";
 export class MockEkycProvider implements BaseEkycProvider {
   readonly providerId = "mock";
 
+  private assertNotProduction(): void {
+    if (
+      process.env.NODE_ENV === "production" ||
+      process.env.KYC_ENVIRONMENT === "production"
+    ) {
+      throw new Error(
+        "SECURITY_VIOLATION: MockEkycProvider is strictly prohibited in production environments (SEBI/UIDAI/PMLA mandate).",
+      );
+    }
+  }
+
+  constructor() {
+    this.assertNotProduction();
+  }
+
   /**
    * Look up a mock KRA record by PAN.
    * Returns null for any PAN not starting with a known prefix (simulates "not found").
    */
   async lookupByPan(panNumber: string): Promise<KraKycRecord | null> {
+    this.assertNotProduction();
     const startTs = Date.now();
-    const maskedPan = `${panNumber.slice(0, 5)}****`;
+    const maskedPan = `XXXXX${panNumber.slice(-5)}`;
 
     logger.info({
       event: "MOCK_EKYC_KRA_LOOKUP",
