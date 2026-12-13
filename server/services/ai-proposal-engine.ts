@@ -168,36 +168,12 @@ export class AIProposalEngine {
 			.limit(1);
 		if (existing.length > 0) return existing[0];
 
-		const userProfile = await db
-			.select()
-			.from(userProfiles)
-			.where(eq(userProfiles.userId, userId))
-			.limit(1);
-		if (userProfile.length === 0) return null;
-
-		const profile = userProfile[0];
-		const riskCategory = this.mapRiskTolerance(
-			profile.riskTolerance || "moderate",
-		);
-
-		const [created] = await db
-			.insert(clientRiskProfiles)
-			.values({
-				userId,
-				riskCategory,
-				riskScore:
-					riskCategory === "conservative"
-						? 3
-						: riskCategory === "moderate"
-							? 5
-							: 8,
-				timeHorizonYears: 5,
-				liquidityNeed: "medium",
-				investmentObjectives: ["growth"],
-			})
-			.returning();
-
-		return created;
+		// SEBI IA Reg 17 Fail-Closed Policy: NEVER auto-fabricate a client risk profile without explicit client assessment
+		logger.warn("[AIProposalEngine] No verified client risk profile found — refusing auto-creation per SEBI IA Reg 17", {
+			event: "SEBI_RISK_PROFILE_MISSING_NO_AUTOCREATE",
+			user_id: userId,
+		});
+		return null;
 	}
 
 	private mapRiskTolerance(

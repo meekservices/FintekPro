@@ -461,10 +461,19 @@ export class AIBacktestingEngine {
 			equityCurve,
 			trades,
 			monthlyReturns,
-			engineVersion: "ai-backtesting-v2.0",
+			engineVersion: "ai-backtesting-v2.1-sebi-disclosed",
 			calculationTimestamp: new Date().toISOString(),
 			pythonEnhanced,
-		};
+			sebiHypotheticalDisclaimer:
+				"SEBI Disclosure: Backtested / simulated performance is hypothetical, subject to survivorship and look-ahead limitations, and is NOT indicative of future returns. Investments in securities market are subject to market risks.",
+			inputs_used: {
+				startDate: config.startDate,
+				endDate: config.endDate,
+				initialCapital: config.initialCapital,
+				totalTrades,
+			},
+			formula_applied: "Compound equity curve net of transaction costs; Sharpe = (R_p - R_f) / sigma_p",
+		} as BacktestResult;
 	}
 
 	async runWalkForwardBacktest(

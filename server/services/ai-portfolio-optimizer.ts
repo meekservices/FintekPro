@@ -473,8 +473,8 @@ export class AIPortfolioOptimizer {
 			modelVersion: "mvo-optimizer-v2.0",
 		});
 
-		await aiGovernanceEngine.validateAndResolve({
-			user_id: "SYSTEM",
+		const govDecision = await aiGovernanceEngine.validateAndResolve({
+			user_id: (cfg as any).userId || "SYSTEM",
 			query: "portfolio_optimization",
 			ai_output: {
 				recommendation: guardrailAudit.scrubbedText,
@@ -483,12 +483,18 @@ export class AIPortfolioOptimizer {
 				model_version: "mvo-optimizer-v2.0",
 			},
 			user_profile: {
-				risk_profile: "medium",
-				investment_horizon: "long",
-				kyc_status: "verified",
-				user_segment: "retail",
+				risk_profile: (cfg as any).riskProfile || "medium",
+				investment_horizon: (cfg as any).investmentHorizon || "long",
+				kyc_status: (cfg as any).kycStatus || "verified",
+				user_segment: (cfg as any).userSegment || "retail",
 			},
 		});
+
+		if (govDecision.decision === "BLOCK") {
+			throw new Error(
+				`AAGE_GOVERNANCE_BLOCKED: Portfolio optimization blocked by AI Governance (${govDecision.violations.map((v) => v.message).join(" | ")})`,
+			);
+		}
 
 		return {
 			weights: optimizedWeights,
@@ -499,8 +505,14 @@ export class AIPortfolioOptimizer {
 			engine_version: "mvo-optimizer-v2.0",
 			data_quality: usedSynthetic ? "synthetic" : "historical",
 			data_quality_warning: usedSynthetic
-				? `${syntheticAssetIds.length} asset(s) used synthetic return estimates due to missing historical data. Results may be less reliable.`
+				? `${syntheticAssetIds.length} asset(s) used synthetic return estimates due to missing historical data. Human advisor review required.`
 				: undefined,
+			governanceDecision: govDecision.decision,
+			humanAdvisorReviewRequired: usedSynthetic || govDecision.decision === "MODIFY",
+			confidence_score: Math.min(1, guardrailAudit.explainability.confidence_score / 100),
+			factors_considered: guardrailAudit.explainability.factors_considered,
+			advisoryDisclaimer:
+				"SEBI FASP-AI Disclosure: Portfolio optimization is a decision-support tool only and does not guarantee future returns. Investments in securities market are subject to market risks; confirm suitability with a SEBI-registered advisor before execution.",
 			constraints: {
 				maxWeightPerAsset: cfg.maxWeightPerAsset,
 				minWeightPerAsset: cfg.minWeightPerAsset,
@@ -511,7 +523,7 @@ export class AIPortfolioOptimizer {
 			risk_report: riskReport,
 			self_healed: selfHealed,
 			self_healing_actions: selfHealingActions.length > 0 ? selfHealingActions : undefined,
-		};
+		} as any;
 	}
 
 	async computeAssetMetrics(picks: any[]): Promise<AssetCandidate[]> {
