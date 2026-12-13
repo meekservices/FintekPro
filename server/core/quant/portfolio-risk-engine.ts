@@ -169,12 +169,14 @@ export function evaluatePreTradePortfolioRisk(
 	const safeCapital = Math.max(1, tradingCapitalInr);
 	const breachedLimits: string[] = [];
 
-	// 1. Fat-Finger Order Notional & Price-Band Guard
+	// 1. Fat-Finger Order Notional & Price-Band Guard (Fail-Closed on missing/invalid reference LTP)
 	const orderNotionalInr = Math.round(Math.abs(proposedOrder.quantity) * Math.max(0, proposedOrder.limitPrice));
-	const priceDeviationPct =
-		proposedOrder.referenceLtp > 0
-			? +((Math.abs(proposedOrder.limitPrice - proposedOrder.referenceLtp) / proposedOrder.referenceLtp) * 100).toFixed(2)
-			: 0;
+	let priceDeviationPct = 0;
+	if (!Number.isFinite(proposedOrder.referenceLtp) || proposedOrder.referenceLtp <= 0 || !Number.isFinite(proposedOrder.limitPrice) || proposedOrder.limitPrice <= 0) {
+		breachedLimits.push("FAT_FINGER_INVALID_REFERENCE_PRICE");
+	} else {
+		priceDeviationPct = +((Math.abs(proposedOrder.limitPrice - proposedOrder.referenceLtp) / proposedOrder.referenceLtp) * 100).toFixed(2);
+	}
 
 	if (orderNotionalInr > limits.maxSingleOrderNotionalInr) {
 		breachedLimits.push("FAT_FINGER_MAX_NOTIONAL_BREACHED");
@@ -190,11 +192,28 @@ export function evaluatePreTradePortfolioRisk(
 		breachedLimits.push("DAILY_DRAWDOWN_CIRCUIT_BREAKER");
 	}
 
-	// 3. Simulate Post-Trade Book & Portfolio Greeks
+	// 3. Simulate Post-Trade Book with Symbol Netting (closing/hedging SELL orders reduce exposure)
 	const signedQty = proposedOrder.side === "BUY" ? Math.abs(proposedOrder.quantity) : -Math.abs(proposedOrder.quantity);
-	const simulatedBook: PortfolioPositionRiskInput[] = [
-		...existingPositions,
-		{
+	const propSymUpper = proposedOrder.symbol.trim().toUpperCase();
+	let matchedExisting = false;
+	const simulatedBook: PortfolioPositionRiskInput[] = [];
+	for (const pos of existingPositions) {
+		if (!matchedExisting && pos.symbol.trim().toUpperCase() === propSymUpper) {
+			matchedExisting = true;
+			const netQty = pos.quantity + signedQty;
+			if (Math.abs(netQty) > 1e-8) {
+				simulatedBook.push({
+					...pos,
+					quantity: netQty,
+					spotPrice: proposedOrder.referenceLtp > 0 ? proposedOrder.referenceLtp : pos.spotPrice,
+				});
+			}
+		} else {
+			simulatedBook.push(pos);
+		}
+	}
+	if (!matchedExisting && Math.abs(signedQty) > 1e-8) {
+		simulatedBook.push({
 			symbol: proposedOrder.symbol,
 			underlying: proposedOrder.underlying,
 			quantity: signedQty,
@@ -204,8 +223,8 @@ export function evaluatePreTradePortfolioRisk(
 			gamma: proposedOrder.gamma ?? 0,
 			theta: proposedOrder.theta ?? 0,
 			vega: proposedOrder.vega ?? 0,
-		},
-	];
+		});
+	}
 	const postTradeGreeks = aggregatePortfolioGreeks(simulatedBook);
 
 	const deltaPctOfCap = (Math.abs(postTradeGreeks.betaWeightedDeltaNotionalInr) / safeCapital) * 100;

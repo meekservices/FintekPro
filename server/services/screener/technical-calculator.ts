@@ -323,11 +323,23 @@ function computeSupertrend(highs: number[], lows: number[], closes: number[], pe
     const lowerBand = hl2 - multiplier * atrs[idx];
 
     if (prevDir === 1) {
-      supertrend = Math.max(lowerBand, prevSt);
-      direction = closes[i] > supertrend ? 1 : -1;
+      const trailedLower = prevSt > 0 ? Math.max(lowerBand, prevSt) : lowerBand;
+      if (closes[i] >= trailedLower) {
+        direction = 1;
+        supertrend = trailedLower;
+      } else {
+        direction = -1;
+        supertrend = upperBand; // Reset cleanly to upper band on bearish flip
+      }
     } else {
-      supertrend = Math.min(upperBand, prevSt);
-      direction = closes[i] < supertrend ? -1 : 1;
+      const trailedUpper = prevSt > 0 ? Math.min(upperBand, prevSt) : upperBand;
+      if (closes[i] <= trailedUpper) {
+        direction = -1;
+        supertrend = trailedUpper;
+      } else {
+        direction = 1;
+        supertrend = lowerBand; // Reset cleanly to lower band on bullish flip
+      }
     }
     prevSt = supertrend;
     prevDir = direction;
@@ -387,11 +399,11 @@ export function computeTechnicalRating(indicators: {
 }): { rating: 'Strong Buy' | 'Buy' | 'Neutral' | 'Sell' | 'Strong Sell'; bullish: number; bearish: number; neutral: number } {
   let bullish = 0, bearish = 0, neutral = 0;
 
-  // RSI: >70=overbought(bearish), <30=oversold(bullish), 30-50=bullish, 50-70=bearish relative
+  // RSI: <30=oversold(bullish), >70=overbought(bearish), 50-70=bullish momentum, 30-50=bearish momentum
   if (indicators.rsi14 !== null) {
     if (indicators.rsi14 < 30) bullish++;
     else if (indicators.rsi14 > 70) bearish++;
-    else if (indicators.rsi14 < 50) bullish++;
+    else if (indicators.rsi14 >= 50) bullish++;
     else bearish++;
   }
   // MACD: above signal = bullish

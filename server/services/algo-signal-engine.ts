@@ -1143,7 +1143,7 @@ class AlgoBacktestEngine {
 					if (includeFriction) {
 						entrySlippage = investedCapital * slippagePct;
 						entryBrokerage = Math.min(brokeragePerTrade, investedCapital * 0.0005);
-						entryStt = market === "india" ? investedCapital * sttRate : 0;
+						entryStt = market === "IN" || (market as string) === "india" ? investedCapital * sttRate : 0;
 						entryExch = investedCapital * exchangeFeeRate;
 						entrySebi = investedCapital * sebiFeeRate;
 						entryStamp = investedCapital * stampDutyRate;

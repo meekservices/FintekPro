@@ -441,15 +441,17 @@ export function calculateTailRiskAndStress(
 		}
 
 		portfolioDrawdown = +portfolioDrawdown.toFixed(2);
-		totalStressLossPctSum += Math.abs(portfolioDrawdown);
+		// Only negative drawdowns represent losses; positive hedge gains are 0% loss
+		const lossPct = Math.max(0, -portfolioDrawdown);
+		totalStressLossPctSum += lossPct;
 
 		let resilienceRating: "VERY_RESILIENT" | "MODERATE_IMPACT" | "SEVERE_DRAWDOWN" | "VULNERABLE" = "MODERATE_IMPACT";
-		if (Math.abs(portfolioDrawdown) <= 18) resilienceRating = "VERY_RESILIENT";
-		else if (Math.abs(portfolioDrawdown) <= 30) resilienceRating = "MODERATE_IMPACT";
-		else if (Math.abs(portfolioDrawdown) <= 45) resilienceRating = "SEVERE_DRAWDOWN";
+		if (lossPct <= 18) resilienceRating = "VERY_RESILIENT";
+		else if (lossPct <= 30) resilienceRating = "MODERATE_IMPACT";
+		else if (lossPct <= 45) resilienceRating = "SEVERE_DRAWDOWN";
 		else resilienceRating = "VULNERABLE";
 
-		const lossPer10L = +Math.round(1000000 * (Math.abs(portfolioDrawdown) / 100));
+		const lossPer10L = +Math.round(1000000 * (lossPct / 100));
 
 		stressResults.push({
 			scenarioId: scenario.id,
