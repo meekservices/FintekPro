@@ -19,12 +19,12 @@ steps:
   - 'https://github.com/meekservices/FintekPro.git'
   - '/workspace/app'
 
-# Step 2: Confirm build source (git log)
+# Step 2: Confirm build source (git log) & record exact commit SHA for frontend bundle export
 - name: 'gcr.io/cloud-builders/git'
   entrypoint: 'sh'
   args:
   - '-c'
-  - 'git -C /workspace/app log --oneline -1 && echo "Build source confirmed"'
+  - 'git -C /workspace/app log --oneline -1 && git -C /workspace/app rev-parse HEAD > /workspace/build-sha.txt && echo "Build source confirmed: $(cat /workspace/build-sha.txt)"'
 
 # Step 3: Build & push Docker image with BuildKit mode=max registry layer caching
 # Caches BOTH Stage 1 (builder: npm install + vite build) and Stage 2 (runtime).
@@ -42,6 +42,31 @@ steps:
       /workspace/app
   env:
   - 'DOCKER_BUILDKIT=1'
+
+# Step 4: Export freshly built /app/dist/public (excluding .map files) as a tarball
+# so local gcp-deploy.sh downloads it in ~2s instead of re-running a 13-min Mac Vite build.
+- name: 'gcr.io/cloud-builders/docker'
+  entrypoint: 'sh'
+  args:
+  - '-c'
+  - |
+    docker pull asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest
+    CID=$(docker create asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest)
+    docker cp "$CID:/app/dist/public" /workspace/dist-public
+    docker rm "$CID"
+    tar --exclude='*.map' -czf /workspace/dist-public.tar.gz -C /workspace/dist-public .
+    ls -lh /workspace/dist-public.tar.gz
+
+# Step 5: Upload frontend bundle tarball keyed by commit SHA to Cloud Build GCS bucket
+- name: 'gcr.io/cloud-builders/gsutil'
+  entrypoint: 'sh'
+  args:
+  - '-c'
+  - |
+    SHA=$(cat /workspace/build-sha.txt)
+    gsutil -q cp /workspace/dist-public.tar.gz "gs://${PROJECT_ID}_cloudbuild/dist-public/${SHA}.tar.gz"
+    gsutil -q cp /workspace/dist-public.tar.gz "gs://${PROJECT_ID}_cloudbuild/dist-public/latest.tar.gz"
+    echo "✅ Uploaded frontend bundle to gs://${PROJECT_ID}_cloudbuild/dist-public/${SHA}.tar.gz"
 
 # INFRA-OPT: Upgraded machine type for high-memory Vite chunk bundling
 options:

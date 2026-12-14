@@ -572,19 +572,34 @@ if [ "${SKIP_FIREBASE:-0}" = "1" ]; then
   echo "⏭️  SKIP_FIREBASE=1 set — skipping local frontend build & Firebase Hosting deploy."
 else
   echo ""
-  echo "🔥 Building frontend locally for Firebase Hosting (client-only, no sourcemaps)..."
-  echo "   (Firebase Hosting serves partner.fintekpro.com — skipping redundant server esbuild & .map generation)"
-  if ! NODE_OPTIONS=--max-old-space-size=8192 ./node_modules/.bin/vite build --sourcemap false; then
-    echo "❌ Local vite build failed — Firebase deploy aborted"
-    exit 1
+  HEAD_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"
+  GCS_FRONTEND_TAR="gs://${PROJECT_ID}_cloudbuild/dist-public/${HEAD_SHA}.tar.gz"
+  LOCAL_TAR="/tmp/fintekpro-dist-public-${HEAD_SHA:-latest}.tar.gz"
+
+  if [ -n "$HEAD_SHA" ] && gcloud storage cp "$GCS_FRONTEND_TAR" "$LOCAL_TAR" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "⚡ Downloaded Cloud Build frontend bundle for ${HEAD_SHA:0:9} (~2s — skipped 13-min local Vite build!)"
+    rm -rf dist/public && mkdir -p dist/public
+    tar -xzf "$LOCAL_TAR" -C dist/public
+    rm -f "$LOCAL_TAR"
+  else
+    echo "🔥 Cloud Build frontend tarball not found — building frontend locally (client-only, no sourcemaps)..."
+    echo "   (Firebase Hosting serves partner.fintekpro.com — skipping redundant server esbuild & .map generation)"
+    if ! NODE_OPTIONS=--max-old-space-size=8192 ./node_modules/.bin/vite build --sourcemap false; then
+      echo "❌ Local vite build failed — Firebase deploy aborted"
+      exit 1
+    fi
   fi
   AGENT_HASH=$(ls dist/public/assets/chunk-agent-*.js 2>/dev/null | head -1 | xargs basename 2>/dev/null || echo "unknown")
-  echo "   Built bundle: ${AGENT_HASH}"
+  echo "   Frontend bundle: ${AGENT_HASH}"
 
   echo ""
   echo "🔥 Deploying frontend to Firebase Hosting..."
   echo "   (Firebase Hosting is the CDN that serves partner.fintekpro.com — must stay in sync with Cloud Run)"
-  npx -y firebase-tools@latest deploy --only hosting --project fintekpro --non-interactive 2>&1 | tail -8
+  if command -v firebase >/dev/null 2>&1; then
+    firebase deploy --only hosting --project fintekpro --non-interactive 2>&1 | tail -8
+  else
+    npm_config_cache=/tmp/npm-cache-fb npx -y firebase-tools@latest deploy --only hosting --project fintekpro --non-interactive 2>&1 | tail -8
+  fi
 
   echo ""
   echo "✅ Firebase Hosting deploy complete — frontend is now in sync with backend!"
