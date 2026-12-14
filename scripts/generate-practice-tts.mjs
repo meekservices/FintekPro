@@ -13,6 +13,7 @@
 
 import fs from "fs";
 import path from "path";
+import { execFileSync } from "child_process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const PACK_ARG = process.argv[2] || "scripts/practice-irdai-ep01-pack.json";
@@ -67,11 +68,59 @@ function fmtMMSS(sec) {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+let cachedGcpToken = null;
+function getGcpAccessToken() {
+  if (cachedGcpToken !== null) return cachedGcpToken;
+  try {
+    cachedGcpToken = execFileSync("gcloud", ["auth", "print-access-token"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    cachedGcpToken = "";
+  }
+  return cachedGcpToken;
+}
+
+async function synthesizeCloudChirp3Wav(text, outPath, chirpVoice = "en-IN-Chirp3-HD-Charon") {
+  const token = getGcpAccessToken();
+  if (!token) throw new Error("NO_GCP_TOKEN");
+  const gcpProject = process.env.GCP_PROJECT || "fintekpro";
+  const res = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Goog-User-Project": gcpProject,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      input: { text },
+      voice: { languageCode: "en-IN", name: chirpVoice },
+      audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: 24000 },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.audioContent) {
+    throw new Error(`Cloud TTS HTTP ${res.status}: ${JSON.stringify(data).slice(0, 180)}`);
+  }
+  const buf = Buffer.from(data.audioContent, "base64");
+  fs.writeFileSync(outPath, buf);
+  return { bytes: buf.byteLength, cached: false, provider: chirpVoice };
+}
+
 async function synthesizeWav(apiKey, text, outPath, voice = "alloy") {
   if (fs.existsSync(outPath) && fs.statSync(outPath).size > 2000) {
     return { bytes: fs.statSync(outPath).size, cached: true };
   }
   if (DRY_RUN) return { bytes: 0, cached: false };
+
+  // Primary: Google Cloud TTS Chirp 3 HD (en-IN-Chirp3-HD-Charon) — broadcast-natural Indian educator voice
+  try {
+    return await synthesizeCloudChirp3Wav(text, outPath, process.env.ACADEMY_CHIRP3_VOICE || "en-IN-Chirp3-HD-Charon");
+  } catch {
+    // Graceful self-healing fallback to OpenAI gpt-4o-mini-tts
+  }
 
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
