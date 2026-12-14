@@ -24,7 +24,7 @@ steps:
   entrypoint: 'sh'
   args:
   - '-c'
-  - 'git -C /workspace/app log --oneline -1 && git -C /workspace/app rev-parse HEAD > /workspace/build-sha.txt && echo "Build source confirmed: $(cat /workspace/build-sha.txt)"'
+  - 'git -C /workspace/app log --oneline -1 && git -C /workspace/app rev-parse HEAD > /workspace/build-sha.txt && echo "Build source confirmed"'
 
 # Step 3: Build & push Docker image with BuildKit mode=max registry layer caching
 # Caches BOTH Stage 1 (builder: npm install + vite build) and Stage 2 (runtime).
@@ -51,9 +51,9 @@ steps:
   - '-c'
   - |
     docker pull asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest
-    CID=$(docker create asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest)
-    docker cp "$CID:/app/dist/public" /workspace/dist-public
-    docker rm "$CID"
+    CID=$$(docker create asia-south1-docker.pkg.dev/fintekpro/fintekpro-repo/fintekpro-app:latest)
+    docker cp "$$CID:/app/dist/public" /workspace/dist-public
+    docker rm "$$CID"
     tar --exclude='*.map' -czf /workspace/dist-public.tar.gz -C /workspace/dist-public .
     ls -lh /workspace/dist-public.tar.gz
 
@@ -63,10 +63,10 @@ steps:
   args:
   - '-c'
   - |
-    SHA=$(cat /workspace/build-sha.txt)
-    gsutil -q cp /workspace/dist-public.tar.gz "gs://${PROJECT_ID}_cloudbuild/dist-public/${SHA}.tar.gz"
+    SHA=$$(cat /workspace/build-sha.txt)
+    gsutil -q cp /workspace/dist-public.tar.gz "gs://${PROJECT_ID}_cloudbuild/dist-public/$${SHA}.tar.gz"
     gsutil -q cp /workspace/dist-public.tar.gz "gs://${PROJECT_ID}_cloudbuild/dist-public/latest.tar.gz"
-    echo "✅ Uploaded frontend bundle to gs://${PROJECT_ID}_cloudbuild/dist-public/${SHA}.tar.gz"
+    echo "✅ Uploaded frontend bundle to gs://${PROJECT_ID}_cloudbuild/dist-public/$${SHA}.tar.gz"
 
 # INFRA-OPT: Upgraded machine type for high-memory Vite chunk bundling
 options:
