@@ -196,7 +196,13 @@ class AIStockRecommendationService {
 		string,
 		{ recommendations: StockRecommendation[]; timestamp: Date }
 	>();
-	private readonly CACHE_TTL_MS = 30 * 1000; // 30s cache for real-time market responsiveness
+	private inFlightComputations = new Map<
+		string,
+		Promise<StockRecommendation[]>
+	>();
+	private readonly CACHE_TTL_MS = 10 * 60 * 1000; // 10m cache; live quotes & dynamic signals refresh on every hit
+	private readonly STALE_TTL_MS = 30 * 60 * 1000; // 30m SWR window for non-blocking background refresh
+	private readonly AI_SYNTHESIS_TIMEOUT_MS = 1800; // Strict sub-2s cap to keep Cloud Run p95 < 3000ms
 	private readonly BUDGET_2024_STCG_RATE = 20;
 	private readonly BUDGET_2024_LTCG_RATE = 12.5;
 	private readonly LTCG_EXEMPTION_LIMIT = 125000;
@@ -212,20 +218,17 @@ class AIStockRecommendationService {
 		this.recommendationCache.clear();
 	}
 
+	/**
+	 * Purpose: Return smart stock recommendations with live quote refresh, SWR caching, and in-flight deduplication.
+	 * Inputs: filters - StockRecommendationFilters (sectors, marketCap, riskLevel, timeHorizon, signalTypes, maxResults, includeAIAnalysis).
+	 * Outputs: Promise<StockRecommendation[]> with refreshed live quotes and dynamic signals.
+	 * Edge cases: Non-trading day intraday requests are downgraded to ultra_short_term; stale cache entries refresh asynchronously.
+	 */
 	async getSmartRecommendations(
 		filters: StockRecommendationFilters = {},
 	): Promise<StockRecommendation[]> {
-		const t0 = Date.now();
 		const {
-			sectors = [],
-			marketCap = [],
-			riskLevel = "moderate",
 			timeHorizon = "medium_term",
-			investmentAmount = 100000,
-			signalTypes = ["buy", "hold"],
-			minFintekproRating = 3,
-			maxResults = 10,
-			includeAIAnalysis = true,
 		} = filters;
 
 		// ── Market Holiday Guard Rail: Intraday calls prohibited on holidays/weekends ──
@@ -242,10 +245,82 @@ class AIStockRecommendationService {
 
 		const cacheKey = JSON.stringify(effectiveFilters);
 		const cached = this.recommendationCache.get(cacheKey);
-		if (cached && Date.now() - cached.timestamp.getTime() < this.CACHE_TTL_MS) {
-			await this.refreshLiveQuotesAndDynamicSignals(cached.recommendations);
-			return cached.recommendations;
+		const now = Date.now();
+		if (cached) {
+			const ageMs = now - cached.timestamp.getTime();
+			if (ageMs < this.CACHE_TTL_MS) {
+				await this.refreshLiveQuotesAndDynamicSignals(cached.recommendations);
+				return cached.recommendations;
+			}
+			if (ageMs < this.STALE_TTL_MS) {
+				// Stale-while-revalidate: serve cached picks with fresh live quotes immediately and refresh in background
+				if (!this.inFlightComputations.has(cacheKey)) {
+					const bgPromise = this.computeSmartRecommendations(
+						filters,
+						effectiveFilters,
+						effectiveTimeHorizon,
+						cacheKey,
+					)
+						.catch((err) => {
+							logger.warn("[AIStockRecommendation] Background SWR refresh failed", {
+								event: "STOCK_REC_SWR_REFRESH_FAILED",
+								user_id: "system",
+								latency_ms: Date.now() - now,
+								status: "warning",
+								error: (err as Error)?.message || String(err),
+							});
+							return cached.recommendations;
+						})
+						.finally(() => {
+							this.inFlightComputations.delete(cacheKey);
+						});
+					this.inFlightComputations.set(cacheKey, bgPromise);
+				}
+				await this.refreshLiveQuotesAndDynamicSignals(cached.recommendations);
+				return cached.recommendations;
+			}
 		}
+
+		const existingInFlight = this.inFlightComputations.get(cacheKey);
+		if (existingInFlight) {
+			return existingInFlight;
+		}
+
+		const computePromise = this.computeSmartRecommendations(
+			filters,
+			effectiveFilters,
+			effectiveTimeHorizon,
+			cacheKey,
+		).finally(() => {
+			this.inFlightComputations.delete(cacheKey);
+		});
+		this.inFlightComputations.set(cacheKey, computePromise);
+		return computePromise;
+	}
+
+	/**
+	 * Purpose: Execute DB screening, multi-factor scoring, optional AI synthesis, UICS consensus, and governance checks.
+	 * Inputs: filters, effectiveFilters, effectiveTimeHorizon, cacheKey.
+	 * Outputs: Promise<StockRecommendation[]> cached on completion.
+	 * Edge cases: Falls back to rule-based recommendations on DB or AI failure without crashing.
+	 */
+	private async computeSmartRecommendations(
+		filters: StockRecommendationFilters,
+		effectiveFilters: StockRecommendationFilters,
+		effectiveTimeHorizon: StockRecommendationFilters["timeHorizon"],
+		cacheKey: string,
+	): Promise<StockRecommendation[]> {
+		const t0 = Date.now();
+		const {
+			sectors = [],
+			marketCap = [],
+			riskLevel = "moderate",
+			investmentAmount = 100000,
+			signalTypes = ["buy", "hold"],
+			minFintekproRating = 3,
+			maxResults = 10,
+			includeAIAnalysis = true,
+		} = filters;
 
 		try {
 			const conditions: any[] = [
@@ -1781,15 +1856,20 @@ class AIStockRecommendationService {
 		const targetCount = Math.min(scoredStocks.length, filters.maxResults || 10);
 		const topCandidates = scoredStocks.slice(0, targetCount);
 
-		// Run AI evaluations concurrently with a strict 4-second timeout per candidate
+		// Run AI evaluations concurrently with a strict timeout per candidate to keep p95 < 3000ms
+		const timeoutMs = this.AI_SYNTHESIS_TIMEOUT_MS;
 		const results = await Promise.all(
 			topCandidates.map(async (scored) => {
+				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
 					const aiAnalysis = await Promise.race([
 						this.getGeminiAnalysis(scored, filters),
-						new Promise<null>((_, reject) =>
-							setTimeout(() => reject(new Error("AI analysis timeout (4000ms)")), 4000),
-						),
+						new Promise<null>((_, reject) => {
+							timer = setTimeout(
+								() => reject(new Error(`AI analysis timeout (${timeoutMs}ms)`)),
+								timeoutMs,
+							);
+						}),
 					]);
 					return this.buildAIRecommendation(
 						scored,
@@ -1805,6 +1885,8 @@ class AIStockRecommendationService {
 						filters.timeHorizon || "medium_term",
 						filters.riskLevel || "moderate",
 					);
+				} finally {
+					if (timer) clearTimeout(timer);
 				}
 			}),
 		);

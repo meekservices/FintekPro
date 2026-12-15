@@ -287,7 +287,9 @@ export function registerAIStockRecommendationRoutes(app: Express): void {
 		"/api/ai-stock-recommendations/quick",
 		async (req: Request, res: Response) => {
 			try {
-				if (req.query.fresh === "true" || req.query.refresh === "true") {
+				const isFresh =
+					req.query.fresh === "true" || req.query.refresh === "true";
+				if (isFresh) {
 					aiStockRecommendationService.clearCache();
 				}
 				const recommendations =
@@ -296,6 +298,7 @@ export function registerAIStockRecommendationRoutes(app: Express): void {
 						riskLevel: "moderate",
 						timeHorizon: "medium_term",
 						signalTypes: ["buy"],
+						includeAIAnalysis: isFresh,
 					});
 
 				res.json({
