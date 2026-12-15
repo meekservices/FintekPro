@@ -16,11 +16,17 @@
  */
 
 import { db, readDb } from "../../db";
-import { sql, count, gte } from "drizzle-orm";
+import { sql, count, eq, gte } from "drizzle-orm";
 import { errorTrackingService } from "../error-tracking-service";
 import { regulatoryIngestionService } from "../regulatory-ingestion-service";
 import { logger } from "../../logger";
-import { aiAuditLogs } from "@shared/schema/admin-copilot";
+import {
+	aiAuditLogs,
+	aiAdminTasks,
+	aiProposalDrafts,
+	aiPayoutSuggestions,
+	aiComplianceAlerts,
+} from "@shared/schema/admin-copilot";
 import { propPaperAccounts, propPaperTrades } from "@shared/schema/prop-algo-paper";
 import { riskEngine } from "../compliance/riskEngine";
 import { getAudienceQualitySnapshot } from "../executive-sop-governance-service";
@@ -512,6 +518,12 @@ export class ExecutiveSubAgentEngine {
 
 		const killSwitchLabel = killSwitch.active ? "ACTIVE (HALTED)" : "STANDBY (CLEAR)";
 		const equityLakhs = (totalPaperEquityInr / 100_000).toFixed(2);
+		const pendingTasksRes = await readDb
+			.select({ c: count() })
+			.from(aiAdminTasks)
+			.where(eq(aiAdminTasks.status, "pending"))
+			.catch(() => [{ c: 0 }]);
+		const pendingAdminTasks = Number(pendingTasksRes[0]?.c ?? 0);
 
 		return {
 			role: "coo",
@@ -521,8 +533,8 @@ export class ExecutiveSubAgentEngine {
 			confidenceScore: 0.98,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: now.toISOString(),
-			eventsProcessedToday: tradesToday,
-			executiveBrief: `Live Prop Algo Test Centre has ${activeEngines}/${totalEngines} active engines (₹${equityLakhs}L virtual equity, ${totalClosedTrades} closed trades, max ${maxSessionsCompleted}/30 IST sessions). Global Kill-Switch is ${killSwitchLabel}; STPM/RMS blocks: ${totalStpmAndRmsBlocks}. ${eligibleEngines} engine(s) eligible for Stage 2 UPSTOX_SANDBOX promotion.`,
+			eventsProcessedToday: tradesToday + pendingAdminTasks,
+			executiveBrief: `Live Prop Algo Test Centre has ${activeEngines}/${totalEngines} active engines (₹${equityLakhs}L virtual equity, ${totalClosedTrades} closed trades, max ${maxSessionsCompleted}/30 IST sessions). Global Kill-Switch is ${killSwitchLabel}; STPM/RMS blocks: ${totalStpmAndRmsBlocks}; ${pendingAdminTasks} pending admin copilot task(s). ${eligibleEngines} engine(s) eligible for Stage 2 UPSTOX_SANDBOX promotion.`,
 			keyMetrics: {
 				activeAlgoEngines: `${activeEngines}/${totalEngines}`,
 				paperDeskEquity: `₹${equityLakhs}L`,
@@ -530,6 +542,7 @@ export class ExecutiveSubAgentEngine {
 				globalKillSwitch: killSwitchLabel,
 				stpmRmsBlocks: totalStpmAndRmsBlocks,
 				tradesExecutedToday: tradesToday,
+				pendingCopilotTasks: pendingAdminTasks,
 			},
 			pendingDrafts,
 		};
@@ -538,11 +551,17 @@ export class ExecutiveSubAgentEngine {
 	// ── 2. Iris-CFO Sub-Agent ──────────────────────────────────────────────────
 	private async getCFOStatus(): Promise<DeskSubAgentStatus> {
 		const { aiService } = await import("../ai-service");
-		const [aiBudget, sopSnapshot, paperAccounts] = await Promise.all([
+		const [aiBudget, sopSnapshot, paperAccounts, pendingPayoutsRes] = await Promise.all([
 			Promise.resolve(aiService.getOpenAIBudgetStatus()),
 			getAudienceQualitySnapshot().catch(() => null),
 			readDb.select().from(propPaperAccounts).catch(() => []),
+			readDb
+				.select({ c: count() })
+				.from(aiPayoutSuggestions)
+				.where(eq(aiPayoutSuggestions.approvalStatus, "draft"))
+				.catch(() => [{ c: 0 }]),
 		]);
+		const pendingPayoutSuggestions = Number(pendingPayoutsRes[0]?.c ?? 0);
 		const fallbackState = aiBudget.paused
 			? "PAUSED"
 			: aiBudget.canUsePaidFallback
@@ -572,6 +591,7 @@ export class ExecutiveSubAgentEngine {
 				propDeskEquity: `₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs`,
 				propDeskRealizedPnl: `₹${totalPaperRealizedPnl.toFixed(2)}`,
 				propDeskAccounts: paperAccounts.length,
+				pendingCopilotPayoutSuggestions: pendingPayoutSuggestions,
 				openAiBudgetRemaining: `$${aiBudget.remainingCreditsUsd.toFixed(2)} / $${aiBudget.totalCreditsUsd.toFixed(2)}`,
 				openAiDailySpend: `$${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)}`,
 				openAiFallbackState: fallbackState,
@@ -615,7 +635,15 @@ export class ExecutiveSubAgentEngine {
 
 	// ── 3. Iris-CBO Sub-Agent (Primary Revenue Generation Engine) ──────────────
 	private async getCBOStatus(): Promise<DeskSubAgentStatus> {
-		const sopSnapshot = await getAudienceQualitySnapshot().catch(() => null);
+		const [sopSnapshot, pendingProposalsRes] = await Promise.all([
+			getAudienceQualitySnapshot().catch(() => null),
+			readDb
+				.select({ c: count() })
+				.from(aiProposalDrafts)
+				.where(eq(aiProposalDrafts.approvalStatus, "draft"))
+				.catch(() => [{ c: 0 }]),
+		]);
+		const pendingProposalDrafts = Number(pendingProposalsRes[0]?.c ?? 0);
 		const aqsScore = sopSnapshot?.telemetry.avgAqsScore ?? 0;
 		const publishedVids = sopSnapshot?.telemetry.totalPublished ?? 0;
 		const shortsRunway = sopSnapshot?.runway.shortsRunwayDays ?? 0;
@@ -688,6 +716,7 @@ export class ExecutiveSubAgentEngine {
 					? `${gurukulAqs}/100 (${gurukulVids} videos · ${gurukulRunway}d runway)`
 					: "Standby",
 				sopAutoAmendments: autoAmendmentsCount,
+				pendingCopilotProposals: pendingProposalDrafts,
 			},
 			pendingDrafts: [
 				...mediaDrafts,
@@ -759,7 +788,7 @@ export class ExecutiveSubAgentEngine {
 	private async getCCOStatus(): Promise<DeskSubAgentStatus> {
 		const now = new Date();
 		const startOfTodayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-		const [pendingCirculars, sopSnapshot, auditCountRes] = await Promise.all([
+		const [pendingCirculars, sopSnapshot, auditCountRes, openAlertsRes] = await Promise.all([
 			regulatoryIngestionService.getProposals("pending_review").catch(() => null),
 			getAudienceQualitySnapshot().catch(() => null),
 			readDb
@@ -767,9 +796,15 @@ export class ExecutiveSubAgentEngine {
 				.from(aiAuditLogs)
 				.where(gte(aiAuditLogs.timestamp, startOfTodayUtc))
 				.catch(() => [{ c: 0 }]),
+			readDb
+				.select({ c: count() })
+				.from(aiComplianceAlerts)
+				.where(eq(aiComplianceAlerts.status, "open"))
+				.catch(() => [{ c: 0 }]),
 		]);
 		const killSwitch = riskEngine.getGlobalKillSwitchStatus();
 		const auditEventsToday = Number(auditCountRes[0]?.c ?? 0);
+		const openComplianceAlerts = Number(openAlertsRes[0]?.c ?? 0);
 
 		const pendingSopRedZoneDrafts: ActionDraft[] = (sopSnapshot?.recentAmendments ?? [])
 			.filter((a) => a.status === "pending_cco_approval")
@@ -835,6 +870,7 @@ export class ExecutiveSubAgentEngine {
 			keyMetrics: {
 				globalKillSwitch: killSwitch.active ? "ACTIVE" : "STANDBY",
 				aiAuditEventsToday: auditEventsToday,
+				openComplianceAlerts,
 				pendingCircularProposals: pendingCirculars?.pendingCount ?? 0,
 				sopGreenZoneCleared: sopClearedCount,
 				sopRedZoneVetoed: sopVetoedCount,
@@ -1510,6 +1546,13 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 		};
 	}
 
+	/**
+	 * Live LLM-grounded executive mentorship coach.
+	 * Purpose: Answer C-suite questions grounded in the target desk's live telemetry and FASP-AI v1.0 guardrails.
+	 * Inputs: role, topic, question, optional adminUserId.
+	 * Outputs: Structured mentorGuidance, practicalRecommendations, regulatoryChecklist, and timestamp.
+	 * Edge cases: 6s LLM timeout falls back cleanly to telemetry-grounded deterministic guidance.
+	 */
 	async askMentorshipCoach(
 		role: ExecutiveRole,
 		topic: string,
@@ -1523,17 +1566,78 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 		regulatoryChecklist: string[];
 		timestamp: string;
 	}> {
+		const cleanTopic = (topic || "Operational Excellence").trim();
+		const cleanQuestion = (question || "").trim();
+		const liveDesk = await this.getDeskStatus(role, adminUserId).catch(() => this.getFallbackStatus(role));
+
+		if (cleanQuestion.length > 0) {
+			try {
+				const { aiService } = await import("../ai-service");
+				const prompt = `You are Iris Master Copilot advising the ${role.toUpperCase()} Desk of FintekPro (a SEBI-regulated Indian wealth & trading platform).
+Live Desk Telemetry:
+- Health: ${liveDesk.health}
+- Brief: ${liveDesk.executiveBrief}
+- Pending Action Drafts: ${liveDesk.pendingDrafts.length}
+- Key Metrics: ${JSON.stringify(liveDesk.keyMetrics)}
+
+Topic: ${cleanTopic}
+Executive Question: ${cleanQuestion}
+
+Respond ONLY with valid JSON (no markdown fences):
+{
+  "mentorGuidance": "<concise 2-3 sentence executive answer grounded in the live metrics above>",
+  "practicalRecommendations": ["<actionable step 1>", "<actionable step 2>", "<actionable step 3>"],
+  "regulatoryChecklist": ["<SEBI/RBI/FASP-AI check 1>", "<check 2>", "<check 3>"]
+}`;
+				const aiRes = await Promise.race([
+					aiService.chat([{ role: "user", content: prompt }], { temperature: 0.2 }),
+					new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+				]);
+				const rawText = typeof aiRes === "string" ? aiRes : (aiRes as { content?: string } | null)?.content || "";
+				const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+				if (cleaned.startsWith("{")) {
+					const parsed = JSON.parse(cleaned) as {
+						mentorGuidance?: string;
+						practicalRecommendations?: string[];
+						regulatoryChecklist?: string[];
+					};
+					if (parsed.mentorGuidance) {
+						return {
+							role,
+							topic: cleanTopic,
+							mentorGuidance: parsed.mentorGuidance,
+							practicalRecommendations: Array.isArray(parsed.practicalRecommendations) && parsed.practicalRecommendations.length > 0
+								? parsed.practicalRecommendations.slice(0, 5)
+								: [
+										`Review ${liveDesk.pendingDrafts.length} pending ${role.toUpperCase()} desk draft(s) before approving.`,
+										"Verify cross-desk telemetry alignment via Master Mentorship rollup.",
+									],
+							regulatoryChecklist: Array.isArray(parsed.regulatoryChecklist) && parsed.regulatoryChecklist.length > 0
+								? parsed.regulatoryChecklist.slice(0, 5)
+								: [
+										"FASP-AI v1.0: Human C-suite maker-checker confirmation required before execution.",
+										"SEBI/RBI audit trail persisted in immutable ai_audit_logs.",
+									],
+							timestamp: new Date().toISOString(),
+						};
+					}
+				}
+			} catch {
+				/* fall through to telemetry-grounded deterministic guidance */
+			}
+		}
+
 		return {
 			role,
-			topic: topic || "Operational Excellence",
-			mentorGuidance: `Iris Mentorship for ${role.toUpperCase()} Desk on "${topic}": Align strategy execution with FASP-AI v1.0 and SEBI/RBI compliance frameworks. Coordinate cross-desk workflows early to ensure margin, latency, and regulatory clearance before initiating actions.`,
+			topic: cleanTopic,
+			mentorGuidance: `Iris Mentorship for ${role.toUpperCase()} Desk [${liveDesk.health.toUpperCase()}] on "${cleanTopic}"${cleanQuestion ? ` (Re: "${cleanQuestion.slice(0, 120)}")` : ""}: ${liveDesk.executiveBrief} Coordinate cross-desk dependencies and confirm maker-checker approval before executing any of the ${liveDesk.pendingDrafts.length} pending draft(s).`,
 			practicalRecommendations: [
+				`Inspect current ${role.toUpperCase()} desk health (${liveDesk.health.toUpperCase()}) and ${liveDesk.pendingDrafts.length} pending action draft(s).`,
 				"Verify pre-requisite signals from partner sub-agents before triggering high-volume batches.",
-				"Review explainability factors and confidence scores on all generated action drafts.",
 				"Ensure 1-click maker-checker confirmation is recorded in the immutable audit ledger.",
 			],
 			regulatoryChecklist: [
-				"Zero deterministic return promises in advisory text.",
+				"Zero deterministic return promises in advisory text (FASP-AI v1.0).",
 				"Suitability gate verified against client risk profile.",
 				"Canonical pricing formulas backed by licensed feeds (Upstox/NSE/BSE).",
 			],
@@ -1545,14 +1649,14 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 		return {
 			role,
 			agentName: `Iris-${role.toUpperCase()}`,
-			status: "active",
-			health: "optimal",
-			confidenceScore: 0.95,
+			status: "idle",
+			health: "degraded",
+			confidenceScore: 0.2,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date().toISOString(),
-			eventsProcessedToday: 100,
-			executiveBrief: `Iris-${role.toUpperCase()} is continuously monitoring platform vitals. All metrics nominal.`,
-			keyMetrics: { status: "Nominal" },
+			eventsProcessedToday: 0,
+			executiveBrief: `Iris-${role.toUpperCase()} live telemetry probe failed (fail-closed degraded fallback). Investigate backend database/service connectivity before approving automated actions.`,
+			keyMetrics: { status: "DEGRADED — Telemetry Unavailable" },
 			pendingDrafts: [],
 		};
 	}

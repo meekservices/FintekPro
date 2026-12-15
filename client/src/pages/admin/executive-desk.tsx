@@ -734,6 +734,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 			return res.json();
 		},
 		refetchInterval: 30000,
+		refetchIntervalInBackground: false,
 	});
 
 	const deskData = statusResponse?.data;
@@ -774,6 +775,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 			return res.json();
 		},
 		refetchInterval: 60000,
+		refetchIntervalInBackground: false,
 	});
 
 	const mentorshipData = mentorshipResponse?.data;
@@ -813,11 +815,28 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 			});
 			return res.json();
 		},
-		onSuccess: (_, variables) => {
+		onSuccess: (res, variables) => {
 			queryClient.invalidateQueries({ queryKey: ["/api/admin/copilot/desks", currentRole, "status"] });
+			queryClient.invalidateQueries({ queryKey: ["/api/admin/copilot/desks", "master-mentorship"] });
+			const mode = res?.data?.executionMode as string | undefined;
+			const details = res?.data?.executionDetails as Record<string, unknown> | undefined;
+			const modeLabel =
+				mode === "live_dispatch"
+					? "LIVE DISPATCH"
+					: mode === "advisory_signoff"
+						? "ADVISORY SIGN-OFF"
+						: "DISMISSED";
+			const detailsSummary = details
+				? ` · ${Object.entries(details)
+						.map(([k, v]) => `${k}: ${String(v)}`)
+						.join(", ")}`
+				: "";
 			toast({
-				title: variables.action === "reject" ? "Action Dismissed" : "Action Approved & Executed",
-				description: `Immutable audit trail recorded in admin compliance ledger.`,
+				title:
+					variables.action === "reject"
+						? "Action Dismissed"
+						: `Action Approved (${modeLabel})`,
+				description: `${res?.data?.message || "Immutable audit trail recorded in admin compliance ledger."}${detailsSummary}`,
 			});
 		},
 		onError: (err: any) => {
@@ -895,6 +914,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		},
 		enabled: currentRole === "cbo" || currentRole === "cco",
 		refetchInterval: currentRole === "cbo" || currentRole === "cco" ? 60000 : false,
+		refetchIntervalInBackground: false,
 	});
 
 	const evolveSopMutation = useMutation({
@@ -943,6 +963,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		},
 		enabled: currentRole === "cto",
 		refetchInterval: currentRole === "cto" ? 30000 : false,
+		refetchIntervalInBackground: false,
 	});
 
 	// ── CFO OpenAI $20 Paid Fallback Budget Query & Controls ───────────────────
@@ -971,6 +992,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		},
 		enabled: currentRole === "cfo",
 		refetchInterval: currentRole === "cfo" ? 30000 : false,
+		refetchIntervalInBackground: false,
 	});
 
 	const aiBudget = aiBudgetResponse?.data;
