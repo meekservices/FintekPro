@@ -107,16 +107,16 @@ export abstract class BaseStrategy implements IPickStrategy {
 		}
 
 		const baseTargets: Record<string, { target: number; stoploss: number }> = {
-			listed_stocks: { target: 0.10, stoploss: 0.05 }, // Calibrated swing: +10.0% target / -5.0% stop (2:1 R:R)
-			mutual_funds: { target: 0.08, stoploss: 0.04 }, // Realistic 180-day fund target (8% upside / 4% stop, 2:1 R:R)
-			bonds: { target: 0.08, stoploss: 0.03 },
-			global_stocks: { target: 0.15, stoploss: 0.075 }, // 2:1 R:R
-			etfs: { target: 0.10, stoploss: 0.05 }, // 2:1 R:R
-			sgb: { target: 0.08, stoploss: 0.03 },
-			reits_invits: { target: 0.12, stoploss: 0.06 },
+			listed_stocks: { target: 0.10, stoploss: 0.055 }, // Calibrated swing: +10.0% target / -5.5% stop
+			mutual_funds: { target: 0.08, stoploss: 0.05 }, // Realistic 180-day fund target (+8% upside / -5% drawdown tolerance)
+			bonds: { target: 0.075, stoploss: 0.03 },
+			global_stocks: { target: 0.14, stoploss: 0.07 }, // 2:1 R:R
+			etfs: { target: 0.075, stoploss: 0.04 }, // Index ETF swing: +7.5% target / -4.0% stop
+			sgb: { target: 0.08, stoploss: 0.035 },
+			reits_invits: { target: 0.09, stoploss: 0.05 },
 			unlisted: { target: 0.25, stoploss: 0.125 }, // 2:1 R:R
 			fixed_deposits: { target: 0, stoploss: 0 },
-			commodities: { target: 0.06, stoploss: 0.03 }, // MCX/NCDEX: 6.0% target / 3.0% stoploss (2:1 R:R)
+			commodities: { target: 0.075, stoploss: 0.045 }, // MCX/NCDEX: +7.5% target / -4.5% stop (avoids 1-2 session noise stopouts)
 		};
 
 		const base = baseTargets[category] || { target: 0.12, stoploss: 0.06 };
@@ -125,11 +125,10 @@ export abstract class BaseStrategy implements IPickStrategy {
 			return { targetPct: base.target, stoplossPct: base.stoploss };
 		}
 
-		// ── Fix C: ATR-based stoploss & 2:1 Risk-Reward Enforcer with VIX Scaling ──
-		// When currentPrice is provided, compute daily ATR using standard relationship:
-		//   Daily ATR% ≈ (annualVol% / 100) / √252 * 1.2 * vixCoeff
-		// Domestic listed_stocks: Stoploss at 1.5× daily ATR (capped at 6.5%, floored at 3.5%).
-		// Target at max(3.5× ATR, 2.0× stoploss) ensuring a minimum 2:1 Risk-to-Reward ratio.
+		// ── ATR-based stoploss & Risk-Reward Enforcer with VIX Scaling ──
+		// Daily ATR% ≈ (annualVol% / 100) / √252 * 1.2 * vixCoeff
+		// Domestic listed_stocks: 2.0× daily ATR stop (4.5%–7.5%) to avoid 2-day NSE noise stopouts; target 8%–16%.
+		// Domestic ETFs: dedicated low-beta branch (stop 3.5%–5.5%, target 6.5%–11%) instead of global_stocks' 12% floor.
 		if (
 			currentPrice != null &&
 			currentPrice > 0 &&
@@ -138,14 +137,18 @@ export abstract class BaseStrategy implements IPickStrategy {
 			const annualVolFrac = volatility / 100;
 			const dailyVolFrac = annualVolFrac / Math.sqrt(252);
 			const atrFrac = dailyVolFrac * 1.2 * vixCoeff; // 1-day Average True Range fraction scaled by VIX
-			const isDomesticStock = category === "listed_stocks";
-			const stoplossPct = isDomesticStock
-				? Math.min(0.065, Math.max(0.035, Math.round(atrFrac * 1.5 * 1000) / 1000))
-				: Math.min(0.12, Math.max(0.04, Math.round(atrFrac * 2.0 * 1000) / 1000));
-			// Target calibrated to guarantee at least 2.0x the stop loss (2:1 R:R minimum)
-			const targetPct = isDomesticStock
-				? Math.min(0.20, Math.max(0.09, Math.round(Math.max(atrFrac * 3.5, stoplossPct * 2.0) * 1000) / 1000))
-				: Math.min(0.35, Math.max(0.12, Math.round(Math.max(atrFrac * 4.5, stoplossPct * 2.0) * 1000) / 1000));
+			let stoplossPct: number;
+			let targetPct: number;
+			if (category === "etfs") {
+				stoplossPct = Math.min(0.055, Math.max(0.035, Math.round(atrFrac * 2.0 * 1000) / 1000));
+				targetPct = Math.min(0.11, Math.max(0.065, Math.round(Math.max(atrFrac * 3.5, stoplossPct * 1.8) * 1000) / 1000));
+			} else if (category === "listed_stocks") {
+				stoplossPct = Math.min(0.075, Math.max(0.045, Math.round(atrFrac * 2.0 * 1000) / 1000));
+				targetPct = Math.min(0.16, Math.max(0.08, Math.round(Math.max(atrFrac * 3.8, stoplossPct * 1.8) * 1000) / 1000));
+			} else {
+				stoplossPct = Math.min(0.11, Math.max(0.045, Math.round(atrFrac * 2.0 * 1000) / 1000));
+				targetPct = Math.min(0.30, Math.max(0.11, Math.round(Math.max(atrFrac * 4.2, stoplossPct * 2.0) * 1000) / 1000));
+			}
 			return {
 				targetPct,
 				stoplossPct,

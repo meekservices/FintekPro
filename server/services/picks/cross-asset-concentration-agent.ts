@@ -25,8 +25,9 @@ const AMC_BRAND_REGEX =
 const THEME_PATTERNS: ReadonlyArray<{ theme: string; pattern: RegExp }> = [
 	// Explicit sector indices must match before broad_index
 	{ theme: "banking_financials", pattern: /\b(banknifty|bankbees|nifty\s*bank|psu\s*bank|private\s*bank)\b/i },
-	{ theme: "it_technology", pattern: /\b(nifty\s*it|itbees|nasdaq|tech\s*etf)\b/i },
+	{ theme: "it_technology", pattern: /\b(nifty\s*it|itbees|nasdaq|tech\s*etf|information\s+technology)\b/i },
 	{ theme: "precious_metals", pattern: /\b(gold|silver|sgb|goldbees|silverbees)\b/i },
+	{ theme: "commodities_agri", pattern: /\b(commodit(?:y|ies)|nifty\s*commodities|mcx|ncdex|guar|cotton|castor|mentha)\b/i },
 
 	// Broad market index (Sensex, Nifty 50, Nifty 100, Midcap, Smallcap, Large Cap, etc.)
 	{
@@ -37,7 +38,7 @@ const THEME_PATTERNS: ReadonlyArray<{ theme: string; pattern: RegExp }> = [
 
 	// Broad sector themes
 	{ theme: "banking_financials", pattern: /\b(bank|banking|financial|financials|nbfc|hdfc\s*bank|icici\s*bank|axis\s*bank|kotak\s*bank|state\s*bank)\b/i },
-	{ theme: "it_technology", pattern: /\b(it|tech|technology|software|infy|tcs|wipro|hcl|semiconductor|ai)\b/i },
+	{ theme: "it_technology", pattern: /\b(information\s+technology|it\s+services|it\s+sector|tech|technology|software|infy|tcs|wipro|hcl|ltts|semiconductor|artificial\s+intelligence)\b/i },
 	{ theme: "energy_oil_gas", pattern: /\b(energy|oil|gas|crude|natural gas|ongc|reliance|bpcl|power)\b/i },
 	{ theme: "pharma_healthcare", pattern: /\b(pharma|health|healthcare|sunpharma|cipla|drreddy|sequent|hospital)\b/i },
 	{ theme: "auto_ev", pattern: /\b(auto|ev|automobile|motors|maruti|tata motors|mahindra|bajaj auto)\b/i },

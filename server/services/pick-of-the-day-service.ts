@@ -678,18 +678,19 @@ export class PickOfTheDayService {
 			"currency_derivatives",
 		]);
 		const minUpsidePct: Partial<Record<PickCategory, number>> = {
-			listed_stocks:   8,
-			global_stocks:  10,
-			etfs:            8,
-			reits_invits:    8,
-			mutual_funds:    8,
-			derivatives:    15,
-			unlisted:       15,
-			pre_ipo:        15,
-			bonds:           4,
-			fixed_deposits:  4,
-			sgb:             4,
-			commodities:     4,
+			listed_stocks:        7,
+			global_stocks:        9,
+			etfs:                 5.5,
+			reits_invits:         6,
+			mutual_funds:         6,
+			derivatives:         15,
+			unlisted:            15,
+			pre_ipo:             15,
+			bonds:                4,
+			fixed_deposits:       4,
+			sgb:                  4,
+			commodities:          4,
+			currency_derivatives: 2,
 		};
 
 		const pendingGovernanceAuditLogs: Array<{
@@ -782,10 +783,11 @@ export class PickOfTheDayService {
 						: (recoP > 0 ? ((targetP - recoP) / recoP) * 100 : 99);
 
 					const stoplossP = Number(pick.stoplossPrice ?? 0);
+					const isPrincipalProtected = category === "fixed_deposits";
 					if (!isCreditStrategy) {
 						if (
 							(targetP > 0 && stoplossP > 0 && targetP <= stoplossP) ||
-							(stoplossP > 0 && currentP > 0 && stoplossP >= currentP) ||
+							(!isPrincipalProtected && stoplossP > 0 && currentP > 0 && stoplossP >= currentP) ||
 							(targetP > 0 && currentP > 0 && targetP <= currentP)
 						) {
 							logger.warn(
@@ -819,9 +821,11 @@ export class PickOfTheDayService {
 						continue;
 					}
 
-					const slBreached = isCreditStrategy
-						? (stoplossP > 0 && currentP >= stoplossP)
-						: (stoplossP > 0 && currentP <= stoplossP);
+					const slBreached = isPrincipalProtected
+						? false
+						: isCreditStrategy
+							? (stoplossP > 0 && currentP >= stoplossP)
+							: (stoplossP > 0 && currentP <= stoplossP);
 					if (slBreached) {
 						logger.warn(
 							`[PickOfTheDay] Current price has already breached stop loss for ${pick.instrumentName} (LTP: ₹${currentP}, StopLoss: ₹${stoplossP}, isCredit: ${isCreditStrategy}). Rejecting candidate.`,
@@ -833,7 +837,9 @@ export class PickOfTheDayService {
 					const liveRemainingUpsidePct = !isCreditStrategy && currentP > 0
 						? ((targetP - currentP) / currentP) * 100
 						: upsidePct;
-					if (upsidePct < minUpside || (!isCreditStrategy && liveRemainingUpsidePct < minUpside)) {
+					// Allow 0.15% rounding tolerance so exact-boundary targets (e.g. 8.0% rounded to 7.99%) are not falsely dropped
+					const effectiveMinUpside = Math.max(0, minUpside - 0.15);
+					if (upsidePct < effectiveMinUpside || (!isCreditStrategy && liveRemainingUpsidePct < effectiveMinUpside)) {
 						logger.info(
 							`[PickOfTheDay] Skipping low-upside pick ${pick.instrumentName} (reco upside: ${upsidePct.toFixed(1)}%, live upside: ${liveRemainingUpsidePct.toFixed(1)}% < min ${minUpside}%)`,
 							{ instrument: pick.instrumentName, upsidePct, liveRemainingUpsidePct, minUpside, category },
