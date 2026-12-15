@@ -393,6 +393,24 @@ export async function getLiveInstrumentPrice(
 						});
 					}
 				}
+				// Live Yahoo Finance (.NS / .BO) fallback for NSE/BSE ETFs when Upstox misses symbol/ISIN
+				if (pick.symbol && !/^\d+$/.test(String(pick.symbol))) {
+					try {
+						const yahooFinance = (await import("yahoo-finance2")).default;
+						const sym = String(pick.symbol).trim().toUpperCase();
+						const q =
+							(await (yahooFinance as any).quote(`${sym}.NS`).catch(() => null)) ||
+							(await (yahooFinance as any).quote(`${sym}.BO`).catch(() => null));
+						const yfPrice = Number(q?.regularMarketPrice ?? 0);
+						if (Number.isFinite(yfPrice) && yfPrice > 0) {
+							pick.priceDataSource = "NSE/Yahoo Finance";
+							pick.dataFreshness = "live";
+							return Math.round(yfPrice * 100) / 100;
+						}
+					} catch {
+						// Non-fatal: fall through to guarded instrumentMaster lookup
+					}
+				}
 				let row: any[] = [];
 				try {
 					row = await db
@@ -407,7 +425,20 @@ export async function getLiveInstrumentPrice(
 						error: err instanceof Error ? err.message : String(err),
 					});
 				}
-				return row[0]?.lastPrice ? Number.parseFloat(row[0].lastPrice) : null;
+				const masterPrice = row[0]?.lastPrice ? Number.parseFloat(row[0].lastPrice) : null;
+				const recoP = pick.recoPrice ? Number.parseFloat(String(pick.recoPrice)) : 0;
+				// Guard: never let a months-old stale instrumentMaster.lastPrice (>12% below/above recoPrice)
+				// trigger a false Day-0 stoploss_hit (e.g. BANKBEES ₹532.80 stale vs ₹665.19 live NSE).
+				if (masterPrice && recoP > 0 && Math.abs(masterPrice - recoP) / recoP > 0.12) {
+					logger.warn("[PickUtils] Ignoring stale ETF instrumentMaster.lastPrice divergence", {
+						event: "ETF_STALE_MASTER_PRICE_BLOCKED",
+						symbol: pick.symbol,
+						masterPrice,
+						recoPrice: recoP,
+					});
+					return null;
+				}
+				return masterPrice;
 			}
 			case "global_stocks": {
 				let row: any[] = [];
