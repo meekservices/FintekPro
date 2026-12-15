@@ -217,6 +217,119 @@ class WorkspaceInstitutionalBridge {
 			return { archived: false };
 		}
 	}
+
+	/**
+	 * Dispatches the automated Iris-CIO Morning POTD Scorecard to Google Chat (Ops space)
+	 * and optionally Gmail/SMTP when `CIO_DIGEST_EMAIL` or `ADMIN_EMAIL` is configured.
+	 *
+	 * Purpose: Give the CIO desk immediate post-run visibility into daily POTD coverage,
+	 *          exchange session mode, rationale quality, and latency.
+	 * Inputs: Date (IST), session mode, generated picks count, covered/missing categories,
+	 *         latencyMs, and optional boilerplateFallbackCount / exchangeNote.
+	 * Outputs: `{ chatSent: boolean; emailSent: boolean }`.
+	 * Edge cases: Completely non-fatal; silently no-ops when Chat webhook and digest email are unset.
+	 */
+	public async dispatchPotdMorningScorecard(params: {
+		recoDate: string;
+		sessionMode: "FULL_NSE" | "HOLIDAY_GLOBAL_MCX";
+		totalPicks: number;
+		categoriesCovered: string[];
+		categoriesMissing: string[];
+		boilerplateFallbackCount: number;
+		latencyMs: number;
+		exchangeNote?: string;
+	}): Promise<{ chatSent: boolean; emailSent: boolean }> {
+		const t0 = Date.now();
+		let chatSent = false;
+		let emailSent = false;
+
+		const coverageRatio = `${params.categoriesCovered.length}/${params.categoriesCovered.length + params.categoriesMissing.length}`;
+		const severity: "info" | "warning" =
+			params.totalPicks === 0 || params.boilerplateFallbackCount > 0 ? "warning" : "info";
+
+		const summaryLines = [
+			`Session: ${params.sessionMode}${params.exchangeNote ? ` (${params.exchangeNote})` : ""}`,
+			`Picks Generated: ${params.totalPicks} across ${coverageRatio} categories`,
+			`Covered: ${params.categoriesCovered.join(", ") || "None"}`,
+			...(params.categoriesMissing.length > 0
+				? [`0-Pick Categories: ${params.categoriesMissing.join(", ")}`]
+				: []),
+			`Generic Fallback Rationales: ${params.boilerplateFallbackCount}/${params.totalPicks}`,
+			`Generation Latency: ${(params.latencyMs / 1000).toFixed(1)}s`,
+		];
+
+		if (googleChatService.isConfigured("ops")) {
+			try {
+				await googleChatService.sendAlert({
+					space: "ops",
+					title: `Iris-CIO Morning POTD Scorecard (${params.recoDate})`,
+					subtitle: `${params.totalPicks} picks · ${coverageRatio} categories · ${(params.latencyMs / 1000).toFixed(1)}s`,
+					severity,
+					message: summaryLines.join("\n"),
+					fields: [
+						{ label: "Session Mode", value: params.sessionMode },
+						{ label: "Picks Generated", value: String(params.totalPicks) },
+						{ label: "Category Coverage", value: coverageRatio },
+						{ label: "Fallback Rationales", value: `${params.boilerplateFallbackCount}/${params.totalPicks}` },
+					],
+					userId: "iris_cio_desk",
+				});
+				chatSent = true;
+			} catch (err) {
+				logger.warn("[WorkspaceBridge] Iris-CIO Chat scorecard failed (non-fatal)", {
+					event: "IRIS_CIO_CHAT_SCORECARD_ERROR",
+					user_id: "iris_cio_desk",
+					latency_ms: Date.now() - t0,
+					status: "error",
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+
+		const digestEmail = process.env.CIO_DIGEST_EMAIL || process.env.ADMIN_EMAIL;
+		if (digestEmail) {
+			try {
+				const { emailService } = await import("../email-service");
+				await emailService.sendEmail({
+					to: digestEmail,
+					subject: `[Iris-CIO] POTD Morning Scorecard — ${params.recoDate} (${params.totalPicks} picks, ${coverageRatio} categories)`,
+					html: `
+						<h2>Iris-CIO Morning POTD Scorecard (${params.recoDate})</h2>
+						<p><strong>Session Mode:</strong> ${params.sessionMode}${params.exchangeNote ? ` — ${params.exchangeNote}` : ""}</p>
+						<ul>
+							<li><strong>Total Picks Generated:</strong> ${params.totalPicks}</li>
+							<li><strong>Categories Covered (${coverageRatio}):</strong> ${params.categoriesCovered.join(", ") || "None"}</li>
+							<li><strong>0-Pick Categories:</strong> ${params.categoriesMissing.join(", ") || "None"}</li>
+							<li><strong>Generic Fallback Rationales:</strong> ${params.boilerplateFallbackCount}/${params.totalPicks}</li>
+							<li><strong>Job Latency:</strong> ${(params.latencyMs / 1000).toFixed(1)}s</li>
+						</ul>
+						<p style="font-size:12px;color:#666;">FintekPro Iris-CIO Desk · FASP-AI v1.0 Decision Support Telemetry</p>
+					`,
+					text: summaryLines.join("\n"),
+				});
+				emailSent = true;
+			} catch (err) {
+				logger.warn("[WorkspaceBridge] Iris-CIO Email scorecard failed (non-fatal)", {
+					event: "IRIS_CIO_EMAIL_SCORECARD_ERROR",
+					user_id: "iris_cio_desk",
+					latency_ms: Date.now() - t0,
+					status: "error",
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+
+		logger.info("[WorkspaceBridge] Iris-CIO Morning Scorecard processed", {
+			event: "IRIS_CIO_SCORECARD_DISPATCHED",
+			user_id: "iris_cio_desk",
+			latency_ms: Date.now() - t0,
+			status: "success",
+			chatSent,
+			emailSent,
+		});
+
+		return { chatSent, emailSent };
+	}
 }
 
 export const workspaceInstitutionalBridge = new WorkspaceInstitutionalBridge();
