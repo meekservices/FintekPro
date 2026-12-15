@@ -115,8 +115,8 @@ export class REITInvITStrategy extends BaseStrategy {
 			const top = scored[0].r;
 			const topScore = scored[0].score;
 
-			// Ensure recommendation is born with TRUE live or DB market price (never hardcoded static price)
-			const liveAtGen = await this.getLivePrice(String(top.id || top.symbol)).catch((err) => {
+			// Ensure recommendation is born with TRUE live or DB market price (pass symbol first, never DB UUID)
+			const liveAtGen = await this.getLivePrice(String(top.symbol || top.id)).catch((err) => {
 				logger.debug("[REITInvITStrategy] Live price check failed at generation", {
 					symbol: top.symbol,
 					error: err instanceof Error ? err.message : String(err),

@@ -690,7 +690,7 @@ export class PickOfTheDayService {
 			fixed_deposits:       4,
 			sgb:                  4,
 			commodities:          4,
-			currency_derivatives: 2,
+			currency_derivatives: 1.0,
 		};
 
 		const pendingGovernanceAuditLogs: Array<{

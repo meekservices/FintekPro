@@ -246,8 +246,25 @@ export class ETFStrategy extends BaseStrategy {
 
 			for (const { etf: topEtf, score: topScore } of selectedPicks) {
 				let currentPrice = Number.parseFloat(topEtf.lastPrice || "0");
-				// Refresh live NSE market price so recoPrice is never stale vs current market
-				if (topEtf.symbol && isValidNseEtfSymbol(topEtf.symbol)) {
+				// Refresh live NSE market price via Upstox first (matching pick-enrichment-service SSOT)
+				// so recoPrice is 100% aligned with live exchange LTP and never suffers Day-0 dislocations.
+				let liveFetched = false;
+				const upstoxTarget = topEtf.isin || topEtf.symbol;
+				if (upstoxTarget) {
+					try {
+						const { upstoxMarketDataService } = await import("../upstox-market-data-service");
+						if (upstoxMarketDataService.isReady()) {
+							const uRes = await upstoxMarketDataService.getQuote(upstoxTarget, "NSE");
+							if (uRes.success && uRes.data?.last_price && uRes.data.last_price > 0) {
+								currentPrice = Math.round(uRes.data.last_price * 100) / 100;
+								liveFetched = true;
+							}
+						}
+					} catch {
+						// Non-fatal: fall through to secondary live price lookup
+					}
+				}
+				if (!liveFetched && topEtf.symbol && isValidNseEtfSymbol(topEtf.symbol)) {
 					try {
 						const live = await this.getLivePrice(topEtf.symbol);
 						if (live && live > 0) {
@@ -260,9 +277,9 @@ export class ETFStrategy extends BaseStrategy {
 				if (currentPrice <= 0) continue;
 
 				const etfType = detectEtfType(topEtf.name);
-				const { targetPct, stoplossPct } = this.getDynamicTargetStoploss("etfs");
-				// Ensure minimum 11% upside so ETF picks always pass the minUpside (10%) filter
-				const effectiveTargetPct = Math.max(targetPct, 0.11);
+				const { targetPct, stoplossPct } = this.getDynamicTargetStoploss("etfs", undefined, currentPrice);
+				// Use calibrated ETF swing target (6.5%–11%, min 6%) instead of legacy 11% floor
+				const effectiveTargetPct = Math.max(targetPct, 0.06);
 				const targetPrice =
 					Math.round(currentPrice * (1 + effectiveTargetPct) * 100) / 100;
 				const stoplossPrice =

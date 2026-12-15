@@ -401,9 +401,15 @@ export class AngelOneAdapter {
   }
 
   // ── Authentication & Session Management ─────────────────────────────────────
+  private authBlockedUntilMs = 0;
 
   private async getActiveToken(): Promise<string | null> {
     if (!this.isConfigured()) return null;
+
+    // Circuit breaker: skip login attempts during 15-min cooldown after F5 WAF rejection
+    if (Date.now() < this.authBlockedUntilMs) {
+      return null;
+    }
 
     // Reuse valid unexpired session (refresh 5 mins prior to expiry)
     if (this.session && this.session.expiresAt > Date.now() + 300_000) {
@@ -465,7 +471,17 @@ export class AngelOneAdapter {
         return this.session.jwtToken;
       }
 
-      logger.warn("[AngelOne] Login rejected by SmartAPI:", resp.data);
+      const isWafHtml = typeof resp.data === "string" && resp.data.toLowerCase().includes("request rejected");
+      if (isWafHtml) {
+        this.authBlockedUntilMs = Date.now() + 15 * 60 * 1000;
+        logger.warn("[AngelOne] SmartAPI WAF blocked login (F5 Request Rejected) — cooling down 15m to avoid retry latency", {
+          event: "ANGEL_WAF_COOLDOWN",
+          status: "waf_blocked",
+          cooldown_ms: 900_000,
+        });
+      } else {
+        logger.warn("[AngelOne] Login rejected by SmartAPI:", resp.data);
+      }
       return null;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
