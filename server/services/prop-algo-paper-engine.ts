@@ -48,10 +48,11 @@ export const TOTAL_INITIAL_PAPER_CAPITAL_INR = 2_000_000; // ₹20,00,000 (₹10
 
 const DEFAULT_INDIA_SLIPPAGE_BPS = 20; // 20 bps adverse slippage (India SOP envelope)
 const DEFAULT_US_SLIPPAGE_BPS = 10; // 10 bps adverse slippage (liquid US mega-caps & ETFs)
-const USD_INR_RATE = Number(process.env.USD_INR_RATE || 85.0);
+const USD_INR_RATE = Number(process.env.USD_INR_RATE || 92.0);
 const MAX_SINGLE_LEG_CAPITAL_PCT = 0.25; // Max 25% of an engine's capital per single leg
 const DAILY_LOSS_FREEZE_PCT = -2.5; // Hard freeze at -2.5% intraday MTM loss
 const DAILY_LOSS_LIQUIDATE_PCT = -4.0; // Mandatory square-off at -4.0% intraday MTM loss
+const MAX_HOLDING_DAYS = 10; // Time-decay exit for stale swing positions
 
 export type MarketRegionFilter = "all" | "india" | "us";
 export type PaperSegment = "NSE_EQ" | "NSE_FO" | "US_EQ";
@@ -632,6 +633,33 @@ class PropAlgoPaperEngine {
 	private initialized = false;
 	private opsWindowEpochSec = 0;
 	private ordersInCurrentSec = 0;
+	private liveUsdInrRate = USD_INR_RATE;
+
+	/**
+	 * Refreshes the live USD/INR FX spot rate from FintekPro's verified macro SSOT
+	 * so US Alpaca paper valuations and cost calculations never drift on a static constant.
+	 *
+	 * Purpose: Keep INR-denominated US paper MTM and targets aligned with live FX.
+	 * Inputs: none
+	 * Outputs: positive USD/INR rate (falls back to `USD_INR_RATE` if macro service times out).
+	 * Edge cases: Non-fatal 3s timeout; validates rate within [70, 120] sanity band.
+	 */
+	private async refreshLiveUsdInrRate(): Promise<number> {
+		try {
+			const { getVerifiedMacroBenchmarks } = await import("./market-brief-engine");
+			const ssot = await Promise.race([
+				getVerifiedMacroBenchmarks("india", false),
+				new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+			]);
+			const liveFx = Number(ssot?.usdInr ?? 0);
+			if (Number.isFinite(liveFx) && liveFx >= 70 && liveFx <= 120) {
+				this.liveUsdInrRate = Number(liveFx.toFixed(4));
+			}
+		} catch {
+			/* non-fatal — keep last verified or default USD_INR_RATE */
+		}
+		return this.liveUsdInrRate;
+	}
 
 	/**
 	 * Tracks per-second order dispatch rate for SEBI 10 OPS governance enforcement.
@@ -840,7 +868,7 @@ class PropAlgoPaperEngine {
 						const midUsd = ask > 0 && bid > 0 ? (ask + bid) / 2 : ask || bid;
 						if (Number.isFinite(midUsd) && midUsd > 0) {
 							map.set(sym, {
-								price: Number((midUsd * USD_INR_RATE).toFixed(4)),
+								price: Number((midUsd * this.liveUsdInrRate).toFixed(4)),
 								dayChangePct: 0,
 								isin: null,
 							});
@@ -897,7 +925,7 @@ class PropAlgoPaperEngine {
 				if (Number.isFinite(rawPrice) && rawPrice > 0) {
 					const inrPrice =
 						row.currency === "USD" || usUniverse.has(row.symbol)
-							? rawPrice * USD_INR_RATE
+							? rawPrice * this.liveUsdInrRate
 							: rawPrice;
 					map.set(row.symbol, {
 						price: Number(inrPrice.toFixed(4)),
@@ -913,13 +941,28 @@ class PropAlgoPaperEngine {
 
 	/**
 	 * Marks all open positions to latest market prices and refreshes account equity/drawdown/graduation gates.
+	 * Accepts an optional preloaded `priceMap` from `runPaperEvaluationCycle` to eliminate duplicate broker API calls.
 	 */
-	async markToMarketAll(): Promise<PropPaperAccount[]> {
+	async markToMarketAll(
+		preloadedPriceMap?: Map<string, { price: number; dayChangePct: number; isin: string | null }>,
+	): Promise<PropPaperAccount[]> {
 		await this.ensureInitialized();
 		const accounts = await db.select().from(propPaperAccounts);
 		const allPositions = await db.select().from(propPaperPositions);
 		const symbols = Array.from(new Set(allPositions.map((p) => p.symbol)));
-		const priceMap = await this.fetchLivePrices(symbols);
+		const missingFromPreloaded = preloadedPriceMap
+			? symbols.filter((s) => !preloadedPriceMap.has(s))
+			: symbols;
+		let priceMap = preloadedPriceMap ?? new Map<string, { price: number; dayChangePct: number; isin: string | null }>();
+		if (missingFromPreloaded.length > 0) {
+			const fetched = await this.fetchLivePrices(missingFromPreloaded);
+			if (preloadedPriceMap) {
+				priceMap = new Map(preloadedPriceMap);
+				for (const [k, v] of fetched.entries()) priceMap.set(k, v);
+			} else {
+				priceMap = fetched;
+			}
+		}
 		const now = new Date();
 
 		for (const pos of allPositions) {
@@ -963,6 +1006,15 @@ class PropAlgoPaperEngine {
 			let nextStatus = acc.status;
 			if (dailyMtmPct <= DAILY_LOSS_FREEZE_PCT && acc.status === "active") {
 				nextStatus = "circuit_halted";
+				import("./workspace-institutional-bridge")
+					.then(({ workspaceInstitutionalBridge }) =>
+						workspaceInstitutionalBridge.notifyAlgoRmsOrDispatchEvent({
+							portfolioId: acc.engineId,
+							eventType: "RMS_BLOCKED",
+							message: `Prop engine ${acc.engineName} halted: intraday MTM ${dailyMtmPct.toFixed(2)}% breached ${DAILY_LOSS_FREEZE_PCT}% daily loss cap.`,
+						}),
+					)
+					.catch(() => {});
 			}
 
 			const candidate: PropPaperAccount = {
@@ -1220,7 +1272,10 @@ class PropAlgoPaperEngine {
 	 *
 	 * @param triggeredBy - 'api' | 'cron'
 	 */
-	async runPaperEvaluationCycle(triggeredBy: "api" | "cron" = "api"): Promise<{
+	async runPaperEvaluationCycle(
+		triggeredBy: "api" | "cron" = "api",
+		marketFilter: MarketRegionFilter = "all",
+	): Promise<{
 		executedTrades: number;
 		skippedNoPrice: number;
 		rmsBlocked: number;
@@ -1231,6 +1286,7 @@ class PropAlgoPaperEngine {
 	}> {
 		await this.ensureInitialized();
 		const startMs = Date.now();
+		await this.refreshLiveUsdInrRate();
 
 		// Enforce Global Emergency Kill-Switch before evaluating any engine
 		const killSwitchCheck = evaluateKillSwitchGuard(riskEngine.getGlobalKillSwitchStatus());
@@ -1261,12 +1317,20 @@ class PropAlgoPaperEngine {
 			.where(eq(propPaperDailySnapshots.snapshotDate, todayIst));
 		const enginesCountedToday = new Set(existingTodaySnapshots.map((s) => s.engineId));
 
-		const accounts = await this.markToMarketAll();
-
+		// Scope evaluation to active market session (INDIA_NSE vs US_ALPACA) and fetch live prices ONCE per cycle
+		const activeSeeds =
+			marketFilter === "all"
+				? DEFAULT_ENGINE_SEEDS
+				: DEFAULT_ENGINE_SEEDS.filter((s) => s.market === marketFilter);
+		const activeEngineIds = new Set<string>(activeSeeds.map((s) => s.engineId));
+		const openPosSymbols = (await db.select({ engineId: propPaperPositions.engineId, symbol: propPaperPositions.symbol }).from(propPaperPositions))
+			.filter((p) => activeEngineIds.has(p.engineId))
+			.map((p) => p.symbol);
 		const allUniverseSymbols = Array.from(
-			new Set(DEFAULT_ENGINE_SEEDS.flatMap((s) => [...s.universe])),
+			new Set([...activeSeeds.flatMap((s) => [...s.universe]), ...openPosSymbols]),
 		);
 		const priceMap = await this.fetchLivePrices(allUniverseSymbols);
+		const accounts = await this.markToMarketAll(priceMap);
 
 		// Institutional Multi-Strategy Volatility Targeting & Intraday Regime Classification
 		const intradayRegime = classifyIntradayMarketRegime(Array.from(priceMap.values()));
@@ -1294,11 +1358,12 @@ class PropAlgoPaperEngine {
 
 		let executedTrades = 0;
 		let skippedNoPrice = 0;
+		const unresolvedSymbols = new Set<string>();
 		let rmsBlocked = 0;
 		let whipsawBlocked = 0;
 		const cycleStamp = new Date().toISOString().slice(0, 16); // minute-level idempotency window
 
-		for (const seed of DEFAULT_ENGINE_SEEDS) {
+		for (const seed of activeSeeds) {
 			const account = accounts.find((a) => a.engineId === seed.engineId);
 			if (!account || account.status !== "active") continue;
 
@@ -1313,23 +1378,52 @@ class PropAlgoPaperEngine {
 				.from(propPaperPositions)
 				.where(eq(propPaperPositions.engineId, seed.engineId));
 
-			// 1) Check stop-loss / target exits on existing paper positions
+			// 1) Check stop-loss / target / trailing-SL / time-stop exits on existing paper positions
 			for (const pos of openPositions) {
 				const quote = priceMap.get(pos.symbol);
 				if (!quote) {
 					skippedNoPrice++;
+					unresolvedSymbols.add(pos.symbol);
 					continue;
 				}
-				const sl = Number(pos.stopLoss || 0);
+				const entry = Number(pos.avgEntryPrice || 0);
+				let sl = Number(pos.stopLoss || 0);
 				const tgt = Number(pos.targetPrice || 0);
+
+				// Breakeven + Trailing Stop-Loss ratchet for long winners
+				if (pos.side !== "SHORT" && entry > 0 && tgt > entry && quote.price > entry) {
+					const targetDist = tgt - entry;
+					const gain = quote.price - entry;
+					const progress = gain / targetDist;
+					let ratchetedSl = sl;
+					if (progress >= 0.65) {
+						ratchetedSl = Math.max(sl, Number((entry + gain * 0.5).toFixed(4)));
+					} else if (progress >= 0.5) {
+						ratchetedSl = Math.max(sl, entry);
+					}
+					if (ratchetedSl > sl) {
+						sl = ratchetedSl;
+						await db
+							.update(propPaperPositions)
+							.set({ stopLoss: sl.toFixed(4), updatedAt: new Date() })
+							.where(eq(propPaperPositions.id, pos.id));
+					}
+				}
+
+				const heldDays = pos.openedAt
+					? (Date.now() - new Date(pos.openedAt).getTime()) / (1000 * 60 * 60 * 24)
+					: 0;
+				const timeStopHit = heldDays >= MAX_HOLDING_DAYS;
 				const shouldExit =
-					(sl > 0 && quote.price <= sl) || (tgt > 0 && quote.price >= tgt);
+					(sl > 0 && quote.price <= sl) || (tgt > 0 && quote.price >= tgt) || timeStopHit;
 
 				if (shouldExit) {
 					const reason =
 						sl > 0 && quote.price <= sl
 							? `Stop-loss triggered at ₹${quote.price.toFixed(2)} (SL ₹${sl.toFixed(2)})`
-							: `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`;
+							: tgt > 0 && quote.price >= tgt
+								? `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`
+								: `Time-stop exit after ${Math.floor(heldDays)}d holding period at ₹${quote.price.toFixed(2)}`;
 					const ok = await this.executeSimulatedFill({
 						account,
 						symbol: pos.symbol,
@@ -1526,13 +1620,18 @@ class PropAlgoPaperEngine {
 			}
 		}
 
-		await this.markToMarketAll();
+		if (executedTrades > 0) {
+			await this.markToMarketAll(priceMap);
+		}
 
 		const calculationTimestamp = new Date().toISOString();
 		logger.info("[PropAlgoPaperEngine] Completed paper evaluation cycle", {
 			event: "PROP_PAPER_CYCLE_COMPLETE",
+			marketFilter,
+			usdInrRate: this.liveUsdInrRate,
 			executedTrades,
 			skippedNoPrice,
+			...(unresolvedSymbols.size > 0 ? { unresolvedSymbols: Array.from(unresolvedSymbols) } : {}),
 			rmsBlocked,
 			whipsawBlocked,
 			intradayRegime: intradayRegime.regime,
@@ -1919,7 +2018,7 @@ class PropAlgoPaperEngine {
 
 		return {
 			marketFilter: market,
-			usdInrRate: USD_INR_RATE,
+			usdInrRate: this.liveUsdInrRate,
 			totalInitialCapital: Number(totalInitial.toFixed(2)),
 			totalEquity: Number(totalEquity.toFixed(2)),
 			totalCash: Number(totalCash.toFixed(2)),
