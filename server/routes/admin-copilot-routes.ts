@@ -1332,6 +1332,11 @@ adminCopilotRouter.post("/desks/:role/audit", async (req: Request, res: Response
 adminCopilotRouter.post("/desks/:role/execute-action", async (req: Request, res: Response) => {
 	try {
 		const role = req.params.role as ExecutiveRole;
+		if (!VALID_DESK_ROLES.includes(role)) {
+			return res
+				.status(400)
+				.json(errorResponse(`Invalid desk role: ${role}`, "INVALID_ROLE"));
+		}
 		const { draftId, action, notes } = req.body;
 		const user = (req as any).user;
 
@@ -1339,40 +1344,17 @@ adminCopilotRouter.post("/desks/:role/execute-action", async (req: Request, res:
 			return res.status(400).json(errorResponse("draftId is required", "BAD_REQUEST"));
 		}
 
-		// Log human decision directly to immutable audit trail
-		try {
-			await db.insert(aiAuditLogs).values({
-				agentType: `iris_${role}_agent`,
-				agentAction: `execute_${action || "approve"}`,
-				userId: user?.id,
-				userRole: user?.role,
-				entityType: "executive_desk_action",
-				entityId: draftId,
-				inputContext: {
-					role,
-					draftId,
-					action: action || "approve",
-					notes: notes || "Confirmed via Executive Command Desk",
-				},
-				outputSummary: `Action ${draftId} ${action === "reject" ? "rejected" : "approved and executed"} by C-Suite officer (${user?.email || user?.id || "admin"}).`,
-				approvalStatus: action === "reject" ? "rejected" : "approved",
-				approvingAdmin: user?.id || "admin",
-				confidenceScore: 1.0,
-				modelVersion: "Iris Core v3.0",
-				status: "success",
-			});
-		} catch (auditErr: any) {
-			// Non-fatal if audit log storage is temporarily busy
-		}
+		const result = await executiveSubAgentEngine.executeDeskAction({
+			role,
+			draftId,
+			action,
+			adminUserId: user?.id,
+			userRole: user?.role,
+			userEmail: user?.email,
+			notes,
+		});
 
-		res.json(
-			successResponse({
-				draftId,
-				role,
-				status: action === "reject" ? "rejected" : "executed",
-				message: `Action ${draftId} successfully ${action === "reject" ? "dismissed" : "approved & executed"} by ${role.toUpperCase()} Desk.`,
-			}),
-		);
+		res.json(successResponse(result));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message));
 	}
