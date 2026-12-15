@@ -171,7 +171,8 @@ export class FixedDepositStrategy extends BaseStrategy {
 			const unitInvestment = 100_000; // ₹1 lakh as unit for price representation
 			const maturityAmount = calculateFdMaturityAmount(unitInvestment, synth.interestRate, synth.tenureMonths);
 			const targetPrice = Math.round(maturityAmount * 100) / 100;
-			const stoplossPrice = unitInvestment * 0.98; // 2% penalty for premature withdrawal
+			// Fixed Deposits carry principal protection — never assign a market stoploss below principal
+			const stoplossPrice = unitInvestment;
 			const apy = Math.round((Math.pow(1 + synth.interestRate / 400, 4) - 1) * 10000) / 100;
 
 			const rationale = await context.service.generateRationale({
@@ -255,7 +256,8 @@ export class FixedDepositStrategy extends BaseStrategy {
 		const unitInvestment = 100_000;
 		const maturityAmount = calculateFdMaturityAmount(unitInvestment, interestRate, tenureMonths);
 		const targetPrice = Math.round(maturityAmount * 100) / 100;
-		const stoplossPrice = Math.round(unitInvestment * 0.98 * 100) / 100;
+		// Fixed Deposits carry principal protection — never assign a market stoploss below principal
+		const stoplossPrice = unitInvestment;
 		const apy = Math.round((Math.pow(1 + interestRate / 400, 4) - 1) * 10000) / 100;
 
 		const issuerLower = (fd.issuer || fd.name || "").toLowerCase();

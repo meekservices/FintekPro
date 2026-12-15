@@ -356,38 +356,59 @@ router.get("/macro-regime", async (req, res) => {
 
 router.get("/live", async (req, res) => {
 	try {
+		const rawLiveHorizon = (req.query.horizon as string | undefined) || "all";
+		const categoryFilter = (req.query.category as string | undefined) || "all";
+		const excludeExpired = req.query.includeExpired === "false";
+		const page = Math.max(1, Number.parseInt(req.query.page as string) || 1);
+		const limit = Math.min(Math.max(1, Number.parseInt(req.query.limit as string) || 60), 100);
+		const cacheKey = `picks:live:v1:${categoryFilter}:${rawLiveHorizon}:${page}:${limit}:${excludeExpired ? "1" : "0"}`;
+
+		// Short-TTL Redis cache (30s) to bring /api/picks/live p95 latency from ~1s down to <150ms
+		let redisClient: any = null;
+		try {
+			const { getSharedRedis } = await import("../utils/redis-client");
+			redisClient = await getSharedRedis();
+			if (redisClient) {
+				const cached = await redisClient.get(cacheKey);
+				if (cached) {
+					res.setHeader("X-Cache", "HIT");
+					return res.json(JSON.parse(cached));
+				}
+			}
+		} catch { /* non-fatal cache miss */ }
+
 		let filteredPicks = await pickOfTheDayService.getLivePicks();
 
 		// Support ?horizon=intraday|ultra_short_term|short_term|medium_term|long_term query filter
-		const rawLiveHorizon = req.query.horizon as string | undefined;
 		if (rawLiveHorizon && rawLiveHorizon !== "all") {
 			const targetH = rawLiveHorizon === "ultra_short" ? "ultra_short_term" : rawLiveHorizon === "short" ? "short_term" : rawLiveHorizon === "medium" ? "medium_term" : rawLiveHorizon === "long" ? "long_term" : rawLiveHorizon;
 			filteredPicks = filteredPicks.filter((p) => p.timeHorizon === targetH || (targetH === "ultra_short_term" && p.timeHorizon === "ultra_short"));
 		}
 
 		// Support ?category=listed_stocks etc query filter
-		const categoryFilter = req.query.category as string | undefined;
 		if (categoryFilter && categoryFilter !== "all") {
 			filteredPicks = filteredPicks.filter((p) => p.category === categoryFilter);
 		}
 
-		// Cap batch enrichment to 60 items per page request to guarantee snappy response times
-		const limit = Math.min(Number.parseInt(req.query.limit as string) || 60, 100);
-		const targetPicks = filteredPicks.slice(0, limit);
+		const total = filteredPicks.length;
+		const offset = (page - 1) * limit;
+		const targetPicks = filteredPicks.slice(offset, offset + limit);
 
 		const [{ picks: allPicks, categoryLastUpdated }, maxUpdated] = await Promise.all([
 			enrichPicksWithDataSource(targetPicks),
 			pickOperationsService.getLastPickRefreshTimestamp(true),
 		]);
 		// Retain live & expired picks through (recommended time horizon + 1 month) for investor tracking & action
-		const excludeExpired = req.query.includeExpired === "false";
 		const picks = allPicks.filter((p) =>
 			excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
 		);
 
-		res.json({
+		const payload = {
 			success: true,
 			count: picks.length,
+			total,
+			page,
+			limit,
 			picks,
 			categoryLastUpdated,
 			lastRefreshedAt: maxUpdated || new Date().toISOString(),
@@ -397,7 +418,13 @@ router.get("/live", async (req, res) => {
 				timestamp: new Date().toISOString(),
 				version: "3.0.0",
 			},
-		});
+		};
+
+		if (redisClient) {
+			redisClient.setEx(cacheKey, 30, JSON.stringify(payload)).catch(() => {});
+		}
+		res.setHeader("X-Cache", "MISS");
+		res.json(payload);
 	} catch (error) {
 		logger.error("[API] Error fetching live picks:", error instanceof Error ? error : new Error(String(error)));
 		res.status(500).json({

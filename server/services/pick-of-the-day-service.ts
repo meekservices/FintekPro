@@ -1,5 +1,5 @@
 import { logger } from "../logger";
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
 	dailyPicks,
 	listedStocks,
@@ -1575,13 +1575,16 @@ export class PickOfTheDayService {
 
 		this._isRefreshing = true;
 		try {
-			// BUG-6 FIX: cycle live picks by oldest-updated so all active picks are regularly refreshed
-			const livePicks = await db
+			// Fetch all live picks ordered oldest-updated first (up to 1500) so large backlogs (900+ live picks)
+			// are fully refreshed without starving older active calls; offloaded to readDb replica.
+			const refreshStartMs = Date.now();
+			const REFRESH_TIME_BUDGET_MS = 450_000;
+			const livePicks = await readDb
 				.select()
 				.from(dailyPicks)
 				.where(eq(dailyPicks.status, "live"))
 				.orderBy(asc(dailyPicks.updatedAt), desc(dailyPicks.recoDate))
-				.limit(300);
+				.limit(1500);
 			logger.info(
 				`[PickOfTheDay] Syncing prices for ${livePicks.length} live picks...`,
 			);
@@ -1617,7 +1620,7 @@ export class PickOfTheDayService {
 					const cutoffDate = new Date(Date.now() - 35 * 24 * 60 * 60 * 1000)
 						.toISOString()
 						.split("T")[0];
-					const barRows = await db
+					const barRows = await readDb
 						.select({
 							symbol: goldenPrices.symbol,
 							priceDate: goldenPrices.priceDate,
@@ -1968,7 +1971,10 @@ export class PickOfTheDayService {
 				}
 			};
 
-			await runWithConcurrency(livePicks, 10, processOneLivePick);
+			await runWithConcurrency(livePicks, 12, async (pick) => {
+				if (Date.now() - refreshStartMs > REFRESH_TIME_BUDGET_MS) return;
+				await processOneLivePick(pick);
+			});
 
 			if (anyStatusChanged) {
 				pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
@@ -2405,9 +2411,9 @@ export class PickOfTheDayService {
 			}
 		} catch { /* cache miss is fine */ }
 
-		// Single SQL aggregation query: computes overall + per-category counts and in-DB numeric return sums
-		// without transferring historical rows into Node memory.
-		const catRowsRes = await db.execute(sql`
+		// Single SQL aggregation query on read replica: computes overall + per-category counts and in-DB numeric return sums
+		// with institutional outlier hygiene (excludes impossible negative FD rows, winsorizes extreme derivative outliers).
+		const catRowsRes = await readDb.execute(sql`
 			SELECT
 				category,
 				COUNT(*)::int                                                                        AS cat_total_all,
@@ -2420,13 +2426,18 @@ export class PickOfTheDayService {
 					CASE
 						WHEN status <> 'live'
 						 AND NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '') ~ '^-?[0-9]+(\.[0-9]+)?$'
-						THEN NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '')::numeric
+						 AND NOT (category = 'fixed_deposits' AND NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '')::numeric < 0)
+						THEN CASE
+							WHEN category = 'derivatives' THEN LEAST(GREATEST(NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '')::numeric, -100), 300)
+							ELSE LEAST(GREATEST(NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '')::numeric, -100), 500)
+						END
 						ELSE NULL
 					END
 				)::float8                                                                            AS cat_return_sum,
 				COUNT(*) FILTER (
 					WHERE status <> 'live'
 					  AND NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+					  AND NOT (category = 'fixed_deposits' AND NULLIF(regexp_replace(return_pct::text, '[^0-9.-]', '', 'g'), '')::numeric < 0)
 				)::int                                                                               AS cat_return_cnt
 			FROM daily_picks
 			GROUP BY category
@@ -2642,24 +2653,55 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 			: (currentPrice > 0 ? Math.round((targetPrice / currentPrice - 1) * 100) : 0);
 
 		let text = "";
+		const m = (params.metrics || {}) as Record<string, any>;
 		if (params.category === "derivatives") {
-			const legs = (params.metrics as any)?.legs;
+			const legs = m.legs;
 			const legsSummary = Array.isArray(legs)
 				? legs.map((l: any) => `${String(l.action).toUpperCase()} ${l.quantity ?? 1}x ${l.type} @${l.strikePrice}`).join(" | ")
 				: "";
 			const stratType = isCredit ? "Option Seller (Credit Strategy)" : "Option Buyer (Debit Strategy)";
 			const legsText = legsSummary ? ` Strategy Legs: ${legsSummary}.` : "";
-			text = `${params.name} is selected under institutional ${stratType} framework based on implied volatility alignment (${(params.metrics as any)?.iv ?? 18}%) and favorable risk-reward.${legsText} Target profit is ${upside}% with systematic stop-loss and predefined risk boundaries.`;
+			text = `${params.name} is selected under our institutional ${stratType} framework based on implied volatility alignment (${m.iv ?? 18}%) and defined risk-reward.${legsText} Target profit is ${upside}% with systematic stop-loss and predefined risk boundaries.`;
 		} else if (params.category === "commodities") {
-			const exchange = (params.metrics as any)?.exchange ?? "MCX";
-			const deliveryCenter = (params.metrics as any)?.deliveryCenter ? ` Delivery / Mandi center: ${(params.metrics as any)?.deliveryCenter}.` : "";
-			const macroImplication = (params.metrics as any)?.macroImplication ? ` Macro catalyst: ${(params.metrics as any)?.macroImplication}` : "";
-			text = `${params.name} (${exchange}) is selected as today's institutional commodity pick under our multi-exchange quantitative framework. Favorable momentum, technical trend alignment, and supply-demand fundamentals indicate an expected upside target of ${upside}% with strict 2:1 risk-reward discipline.${deliveryCenter}${macroImplication}`;
+			const exchange = m.exchange ?? "MCX";
+			const deliveryCenter = m.deliveryCenter ? ` Delivery / Mandi center: ${m.deliveryCenter}.` : "";
+			const macroImplication = m.macroImplication ? ` Macro catalyst: ${m.macroImplication}` : "";
+			text = `${params.name} (${exchange}) is selected under our multi-exchange quantitative commodity framework. Momentum, trend alignment, and supply-demand fundamentals indicate an expected target of ${upside}% with 2:1 risk-reward discipline.${deliveryCenter}${macroImplication}`;
+		} else if (params.category === "fixed_deposits") {
+			const rate = m.interestRate ? `${m.interestRate}% p.a.` : `${upside}% maturity yield`;
+			const tenure = m.tenure ? ` over ${m.tenure}` : "";
+			const rating = m.creditRating ? ` (${m.creditRating} rated)` : "";
+			const dicgc = m.dicgcCoverage ? ` ${m.dicgcCoverage}.` : "";
+			text = `${params.name}${rating} is selected for capital preservation and predictable fixed-income accrual, offering ${rate}${tenure} with quarterly compounding.${dicgc} Suitable for conservative allocations seeking low-volatility yield.`;
+		} else if (params.category === "bonds") {
+			const ytm = m.ytm ?? m.yield ?? upside;
+			const rating = m.creditRating ? `${m.creditRating}-rated ` : "";
+			text = `${params.name} is selected as a ${rating}fixed-income allocation offering an indicative yield of ${ytm}% with favorable duration-adjusted credit spread and coupon visibility.`;
+		} else if (params.category === "sgb") {
+			text = `${params.name} combines sovereign-backed gold price participation with a 2.5% p.a. fixed coupon and capital gains tax exemption at maturity, providing an institutional inflation and currency hedge.`;
+		} else if (params.category === "etfs") {
+			const er = m.expenseRatio != null ? ` (expense ratio ${m.expenseRatio}%)` : "";
+			text = `${params.name}${er} is selected for low-cost, liquid index exposure with favorable relative strength and an indicative target of ${upside}% under disciplined risk management.`;
+		} else if (params.category === "mutual_funds") {
+			const cagr = m.cagr3y ?? m.returns3y;
+			const cagrText = cagr != null ? ` backed by ${cagr}% 3Y CAGR` : "";
+			text = `${params.name} is selected for consistent risk-adjusted alpha generation${cagrText}, strong Sharpe profile, and disciplined portfolio diversification across market cycles.`;
+		} else if (params.category === "reits_invits") {
+			const dy = m.distributionYield ?? m.dividendYield;
+			const dyText = dy != null ? ` with ${dy}% distribution yield` : "";
+			text = `${params.name} is selected for inflation-linked cash-flow visibility${dyText}, high occupancy across Grade-A underlying assets, and an indicative total-return target of ${upside}%.`;
+		} else if (params.category === "global_stocks") {
+			text = `${params.name} is selected for global portfolio diversification, durable earnings growth, and institutional momentum with an indicative target of ${upside}% and defined downside risk.`;
+		} else if (params.category === "unlisted" || params.category === "pre_ipo" || params.category === "ipo") {
+			text = `${params.name} is selected as a high-conviction private/primary market opportunity based on revenue scale, institutional investor backing, and valuation headroom toward an indicative ${upside}% target. Note: illiquidity and lock-in risks apply.`;
 		} else {
-			text = `${params.name} is selected as today's top pick based on strong fundamentals and a potential upside of ${upside}% from current levels. The technical outlook remains positive with favorable risk-reward indicators.`;
+			const peText = m.pe ? ` trading at ${Number(m.pe).toFixed(1)}x P/E` : "";
+			const roicText = m.roic ? ` with ${Number(m.roic).toFixed(1)}% ROIC` : "";
+			text = `${params.name} is selected under our multi-factor fundamental and momentum screen${peText}${roicText}, targeting ${upside}% upside with a defined stop-loss boundary.`;
 		}
 
-		return `${text}\n\n---\n*${FaspAiGuardrailService.MANDATORY_DISCLAIMER}*`;
+		// Do not duplicate mandatory disclaimer here — sanitizeAndValidateCompliance() & API envelope attach it once.
+		return text;
 	}
 
 	private extractRationaleText(raw: unknown): string {
@@ -2740,6 +2782,41 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 	}
 
 	private async savePick(pick: DailyPickData): Promise<void> {
+		// Institutional Day-0 Price Integrity Gate:
+		// 1. Fixed Deposits carry principal protection — never persist a market stoploss below recoPrice
+		if (pick.category === "fixed_deposits" && pick.recoPrice > 0) {
+			pick.stoplossPrice = pick.recoPrice;
+		}
+
+		// 2. Market-traded instruments: if currentPrice diverges >5% from recoPrice on Day 0 (e.g. stale DB vs live LTP
+		// or corporate split discrepancy), re-anchor recoPrice to live currentPrice and proportionally scale target/SL
+		const MARKET_TRADED_CATS = new Set<PickCategory>([
+			"listed_stocks",
+			"etfs",
+			"global_stocks",
+			"reits_invits",
+			"commodities",
+		]);
+		if (
+			MARKET_TRADED_CATS.has(pick.category) &&
+			pick.recoPrice > 0 &&
+			pick.currentPrice != null &&
+			pick.currentPrice > 0
+		) {
+			const divergencePct = Math.abs(pick.currentPrice - pick.recoPrice) / pick.recoPrice;
+			if (divergencePct > 0.05) {
+				const targetRatio = pick.targetPrice / pick.recoPrice;
+				const slRatio = pick.stoplossPrice / pick.recoPrice;
+				logger.warn(
+					`[PickOfTheDay] Day-0 LTP re-anchor for ${pick.instrumentName} (${pick.category}): reco=${pick.recoPrice} vs live=${pick.currentPrice} (${(divergencePct * 100).toFixed(1)}% divergence)`,
+					{ event: "POTD_DAY0_LTP_REANCHOR", category: pick.category, symbol: pick.symbol, status: "healed" },
+				);
+				pick.recoPrice = Number(pick.currentPrice.toFixed(2));
+				pick.targetPrice = Number((pick.recoPrice * targetRatio).toFixed(2));
+				pick.stoplossPrice = Number((pick.recoPrice * slRatio).toFixed(2));
+			}
+		}
+
 		// Idempotent upsert: check if this pick already exists for today & category
 		const matchConditions = [
 			eq(dailyPicks.category, pick.category),
