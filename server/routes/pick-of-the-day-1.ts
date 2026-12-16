@@ -170,6 +170,26 @@ function applyConfidenceDecay(picks: any[]): any[] {
 
 const router = Router();
 
+const TODAY_MEM_FRESH_MS = 2 * 60 * 1000; // 2m fresh in-memory fallback when Redis is unavailable
+const TODAY_MEM_STALE_MS = 10 * 60 * 1000; // 10m SWR window for non-blocking background refresh
+const TODAY_MEM_MAX_ENTRIES = 64;
+const todayMemoryCache = new Map<string, { payload: any; cachedAt: number }>();
+const todayInFlight = new Map<string, Promise<any>>();
+
+/**
+ * Purpose: Store a computed /api/picks/today payload in the bounded in-memory SWR cache.
+ * Inputs: key - cache key, payload - response object.
+ * Outputs: void.
+ * Edge cases: Evicts oldest entry when cache exceeds TODAY_MEM_MAX_ENTRIES.
+ */
+function setTodayMemoryCache(key: string, payload: any): void {
+	if (todayMemoryCache.size >= TODAY_MEM_MAX_ENTRIES && !todayMemoryCache.has(key)) {
+		const oldestKey = todayMemoryCache.keys().next().value;
+		if (oldestKey) todayMemoryCache.delete(oldestKey);
+	}
+	todayMemoryCache.set(key, { payload, cachedAt: Date.now() });
+}
+
 router.get("/today", async (req, res) => {
 	try {
 		const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -182,147 +202,194 @@ router.get("/today", async (req, res) => {
 		const userRole = String((req as any).user?.role ?? "public");
 		const todayCacheKey = `picks:today:v1:${todayIST}:${categoryFilter || "all"}:${rawHorizon || "all"}:${excludeExpired ? "1" : "0"}:${userRole}`;
 		let redisClient: any = null;
+
+		const buildTodayPayload = async () => {
+			const isMarketSessionDay =
+				marketHolidayService.isTradingDay(todayIST, "NSE") ||
+				marketHolidayService.hasSpecialSession(todayIST, "NSE");
+
+			let rawPicks: any[] = [];
+			let isFallback = false;
+
+			if (isMarketSessionDay) {
+				rawPicks = await pickOfTheDayService.getTodaysPicks();
+				if (rawPicks.length === 0) {
+					// Autonomous self-heal: on a market open day during/past 8:45 AM IST window,
+					// asynchronously trigger background catch-up generation so picks are populated automatically
+					const nowIST = new Date(Date.now() + IST_OFFSET_MS);
+					const timeInMinIST = nowIST.getUTCHours() * 60 + nowIST.getUTCMinutes();
+					if (timeInMinIST >= 525) { // 8:45 AM IST or later
+						logger.info(`[API/Picks] No picks for market day ${todayIST} at ${nowIST.getUTCHours()}:${nowIST.getUTCMinutes()} IST — triggering background catch-up generation`);
+						pickOfTheDayService.catchUpIfNeeded().catch((err) =>
+							logger.error("[API/Picks] Autonomous catchUpIfNeeded error:", err instanceof Error ? err : new Error(String(err)))
+						);
+					}
+				}
+			}
+
+			if (rawPicks.length === 0) {
+				rawPicks = await pickOfTheDayService.getMostRecentPicks();
+				isFallback = rawPicks.length > 0;
+			}
+
+			const specialSession = marketHolidayService.getSpecialSession(todayIST, "NSE");
+			const hasSpecialSession = !!specialSession;
+			const nseStatus = marketHolidayService.getMarketStatus("NSE");
+
+			// Pre-filter ?category and ?horizon BEFORE expensive live price/DB enrichment
+			let preFilteredPicks = rawPicks;
+			if (categoryFilter && categoryFilter !== "all") {
+				preFilteredPicks = preFilteredPicks.filter((p) => p.category === categoryFilter);
+			}
+			if (rawHorizon && rawHorizon !== "all") {
+				const targetH =
+					rawHorizon === "ultra_short" ? "ultra_short_term"
+					: rawHorizon === "short" ? "short_term"
+					: rawHorizon === "medium" ? "medium_term"
+					: rawHorizon === "long" ? "long_term"
+					: rawHorizon;
+				preFilteredPicks = preFilteredPicks.filter(
+					(p) => p.timeHorizon === targetH || (targetH === "ultra_short_term" && p.timeHorizon === "ultra_short"),
+				);
+			}
+			if (excludeExpired) {
+				preFilteredPicks = preFilteredPicks.filter((p) => p.status !== "expired" && !p.isExpired);
+			}
+
+			// Run pick enrichment and unified SSOT Macro Regime Snapshot concurrently
+			const [{ picks: rawEnriched, categoryLastUpdated }, macroRegime] = await Promise.all([
+				enrichPicksWithDataSource(preFilteredPicks),
+				buildUnifiedPotdMacroRegime({
+					todayIST,
+					isMarketSessionDay,
+					isMarketOpen: nseStatus.isOpen,
+					specialSession,
+				}),
+			]);
+
+			// Fix K: apply confidence decay before sending to clients
+			let picks = applyConfidenceDecay(rawEnriched);
+			// Retain picks (including expired picks) through recommended horizon + 1 calendar month unless caller opts out
+			picks = picks.filter((p) =>
+				excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
+			);
+
+			// ── Market Holiday Guard Rail: Intraday calls cannot be active on market holidays/weekends ──
+			picks = picks.map((p) => {
+				if (p.timeHorizon === "intraday") {
+					const isTradingDay = p.recoDate
+						? marketHolidayService.isTradingDay(p.recoDate, "NSE")
+						: marketHolidayService.isTradingDay(new Date(), "NSE");
+					if (!isTradingDay) {
+						logger.info(
+							`[API/Picks] Market holiday guard rail: pick ${p.symbol || p.instrumentName} horizon converted from 'intraday' to 'ultra_short_term' because ${p.recoDate} is not an NSE trading day.`,
+						);
+						return {
+							...p,
+							timeHorizon: "ultra_short_term",
+						};
+					}
+				}
+				return p;
+			});
+
+			const fallbackDate =
+				isFallback && picks.length > 0 ? picks[0].recoDate : undefined;
+
+			const todayPayload = {
+				success: true,
+				date: todayIST,
+				isTradingDay: isMarketSessionDay,
+				marketStatus: nseStatus.isOpen ? "OPEN" : "CLOSED",
+				isWeekendOrHoliday: !isMarketSessionDay,
+				specialSession: specialSession || undefined,
+				macroRegime,
+				// Role-adaptive depth: admin/agent see full scoring; retail sees headline rationale
+				picks: formatPicksForRole(picks as any, (req as any).user?.role),
+				categoryLastUpdated,
+				lastRefreshedAt: new Date().toISOString(),
+				dataSources: DATA_SOURCES,
+				disclaimer: REGULATORY_DISCLAIMER,
+				isFallback,
+				fallbackDate,
+				message:
+					picks.length === 0
+						? hasSpecialSession
+							? `Special trading session scheduled today (${specialSession!.name}, ${specialSession!.startTime}–${specialSession!.endTime} IST).`
+							: "No picks generated yet. Picks will be auto-generated daily at 9:00 AM IST."
+						: isFallback
+							? hasSpecialSession
+								? `Special trading session today (${specialSession!.name}, ${specialSession!.startTime}–${specialSession!.endTime} IST). Showing latest picks from ${fallbackDate}.`
+								: !isMarketSessionDay
+									? `Markets are closed today (${new Date().toLocaleDateString("en-IN", { weekday: "long" })}). Showing latest active market picks from ${fallbackDate}.`
+									: `Showing most recent picks from ${fallbackDate}. Today's picks will be generated shortly.`
+							: undefined,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "3.0.0",
+					outputDepth: userRole,
+				},
+			};
+
+			if (picks.length > 0) {
+				setTodayMemoryCache(todayCacheKey, todayPayload);
+				if (redisClient) {
+					redisClient.setEx(todayCacheKey, 120, JSON.stringify(todayPayload)).catch(() => {});
+				}
+			}
+			return todayPayload;
+		};
+
+		// 1. In-memory SWR cache (protects latency even when Redis is unreachable)
+		const memHit = todayMemoryCache.get(todayCacheKey);
+		if (memHit) {
+			const ageMs = Date.now() - memHit.cachedAt;
+			if (ageMs < TODAY_MEM_FRESH_MS) {
+				res.setHeader("X-Cache", "HIT-MEM");
+				return res.json(memHit.payload);
+			}
+			if (ageMs < TODAY_MEM_STALE_MS) {
+				if (!todayInFlight.has(todayCacheKey)) {
+					const bgRefresh = buildTodayPayload()
+						.catch((err) => {
+							logger.warn("[API/Picks] Background SWR refresh failed for /today", {
+								error: err instanceof Error ? err.message : String(err),
+							});
+						})
+						.finally(() => {
+							todayInFlight.delete(todayCacheKey);
+						});
+					todayInFlight.set(todayCacheKey, bgRefresh);
+				}
+				res.setHeader("X-Cache", "STALE-MEM");
+				return res.json(memHit.payload);
+			}
+		}
+
+		// 2. Non-blocking Redis check
 		try {
 			const { getSharedRedis } = await import("../utils/redis-client");
 			redisClient = await getSharedRedis();
 			if (redisClient) {
 				const cached = await redisClient.get(todayCacheKey);
 				if (cached) {
-					res.setHeader("X-Cache", "HIT");
-					return res.json(JSON.parse(cached));
+					const parsed = JSON.parse(cached);
+					setTodayMemoryCache(todayCacheKey, parsed);
+					res.setHeader("X-Cache", "HIT-REDIS");
+					return res.json(parsed);
 				}
 			}
 		} catch { /* non-fatal cache miss */ }
 
-		const isMarketSessionDay =
-			marketHolidayService.isTradingDay(todayIST, "NSE") ||
-			marketHolidayService.hasSpecialSession(todayIST, "NSE");
-
-		let rawPicks: any[] = [];
-		let isFallback = false;
-
-		if (isMarketSessionDay) {
-			rawPicks = await pickOfTheDayService.getTodaysPicks();
-			if (rawPicks.length === 0) {
-				// Autonomous self-heal: on a market open day during/past 8:45 AM IST window,
-				// asynchronously trigger background catch-up generation so picks are populated automatically
-				const nowIST = new Date(Date.now() + IST_OFFSET_MS);
-				const timeInMinIST = nowIST.getUTCHours() * 60 + nowIST.getUTCMinutes();
-				if (timeInMinIST >= 525) { // 8:45 AM IST or later
-					logger.info(`[API/Picks] No picks for market day ${todayIST} at ${nowIST.getUTCHours()}:${nowIST.getUTCMinutes()} IST — triggering background catch-up generation`);
-					pickOfTheDayService.catchUpIfNeeded().catch((err) =>
-						logger.error("[API/Picks] Autonomous catchUpIfNeeded error:", err instanceof Error ? err : new Error(String(err)))
-					);
-				}
-			}
+		// 3. Deduplicated cold computation
+		let computePromise = todayInFlight.get(todayCacheKey);
+		if (!computePromise) {
+			computePromise = buildTodayPayload().finally(() => {
+				todayInFlight.delete(todayCacheKey);
+			});
+			todayInFlight.set(todayCacheKey, computePromise);
 		}
-
-		if (rawPicks.length === 0) {
-			rawPicks = await pickOfTheDayService.getMostRecentPicks();
-			isFallback = rawPicks.length > 0;
-		}
-
-		const specialSession = marketHolidayService.getSpecialSession(todayIST, "NSE");
-		const hasSpecialSession = !!specialSession;
-		const nseStatus = marketHolidayService.getMarketStatus("NSE");
-
-		// Pre-filter ?category and ?horizon BEFORE expensive live price/DB enrichment
-		let preFilteredPicks = rawPicks;
-		if (categoryFilter && categoryFilter !== "all") {
-			preFilteredPicks = preFilteredPicks.filter((p) => p.category === categoryFilter);
-		}
-		if (rawHorizon && rawHorizon !== "all") {
-			const targetH =
-				rawHorizon === "ultra_short" ? "ultra_short_term"
-				: rawHorizon === "short" ? "short_term"
-				: rawHorizon === "medium" ? "medium_term"
-				: rawHorizon === "long" ? "long_term"
-				: rawHorizon;
-			preFilteredPicks = preFilteredPicks.filter(
-				(p) => p.timeHorizon === targetH || (targetH === "ultra_short_term" && p.timeHorizon === "ultra_short"),
-			);
-		}
-		if (excludeExpired) {
-			preFilteredPicks = preFilteredPicks.filter((p) => p.status !== "expired" && !p.isExpired);
-		}
-
-		// Run pick enrichment and unified SSOT Macro Regime Snapshot concurrently
-		const [{ picks: rawEnriched, categoryLastUpdated }, macroRegime] = await Promise.all([
-			enrichPicksWithDataSource(preFilteredPicks),
-			buildUnifiedPotdMacroRegime({
-				todayIST,
-				isMarketSessionDay,
-				isMarketOpen: nseStatus.isOpen,
-				specialSession,
-			}),
-		]);
-
-		// Fix K: apply confidence decay before sending to clients
-		let picks = applyConfidenceDecay(rawEnriched);
-		// Retain picks (including expired picks) through recommended horizon + 1 calendar month unless caller opts out
-		picks = picks.filter((p) =>
-			excludeExpired ? p.status !== "expired" && !p.isExpired : isWithinHorizonPlusOneMonth(p),
-		);
-
-		// ── Market Holiday Guard Rail: Intraday calls cannot be active on market holidays/weekends ──
-		picks = picks.map((p) => {
-			if (p.timeHorizon === "intraday") {
-				const isTradingDay = p.recoDate
-					? marketHolidayService.isTradingDay(p.recoDate, "NSE")
-					: marketHolidayService.isTradingDay(new Date(), "NSE");
-				if (!isTradingDay) {
-					logger.info(
-						`[API/Picks] Market holiday guard rail: pick ${p.symbol || p.instrumentName} horizon converted from 'intraday' to 'ultra_short_term' because ${p.recoDate} is not an NSE trading day.`,
-					);
-					return {
-						...p,
-						timeHorizon: "ultra_short_term",
-					};
-				}
-			}
-			return p;
-		});
-
-		const fallbackDate =
-			isFallback && picks.length > 0 ? picks[0].recoDate : undefined;
-
-		const todayPayload = {
-			success: true,
-			date: todayIST,
-			isTradingDay: isMarketSessionDay,
-			marketStatus: nseStatus.isOpen ? "OPEN" : "CLOSED",
-			isWeekendOrHoliday: !isMarketSessionDay,
-			specialSession: specialSession || undefined,
-			macroRegime,
-			// Role-adaptive depth: admin/agent see full scoring; retail sees headline rationale
-			picks: formatPicksForRole(picks as any, (req as any).user?.role),
-			categoryLastUpdated,
-			lastRefreshedAt: new Date().toISOString(),
-			dataSources: DATA_SOURCES,
-			disclaimer: REGULATORY_DISCLAIMER,
-			isFallback,
-			fallbackDate,
-			message:
-				picks.length === 0
-					? hasSpecialSession
-						? `Special trading session scheduled today (${specialSession!.name}, ${specialSession!.startTime}–${specialSession!.endTime} IST).`
-						: "No picks generated yet. Picks will be auto-generated daily at 9:00 AM IST."
-					: isFallback
-						? hasSpecialSession
-							? `Special trading session today (${specialSession!.name}, ${specialSession!.startTime}–${specialSession!.endTime} IST). Showing latest picks from ${fallbackDate}.`
-							: !isMarketSessionDay
-								? `Markets are closed today (${new Date().toLocaleDateString("en-IN", { weekday: "long" })}). Showing latest active market picks from ${fallbackDate}.`
-								: `Showing most recent picks from ${fallbackDate}. Today's picks will be generated shortly.`
-						: undefined,
-			meta: {
-				timestamp: new Date().toISOString(),
-				version: "3.0.0",
-				outputDepth: userRole,
-			},
-		};
-		if (redisClient && picks.length > 0) {
-			redisClient.setEx(todayCacheKey, 30, JSON.stringify(todayPayload)).catch(() => {});
-		}
+		const todayPayload = await computePromise;
 		res.setHeader("X-Cache", "MISS");
 		res.json(todayPayload);
 	} catch (error) {
