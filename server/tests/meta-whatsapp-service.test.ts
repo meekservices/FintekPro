@@ -105,6 +105,41 @@ describe("Meta WhatsApp Cloud API Service", () => {
 			metaWhatsAppService.buildPayload(
 				{
 					mobile: "9876543210",
+					message: "",
+					templateName: "fintekpro_login_otp",
+					languageCode: "en_US",
+					templateParams: ["482910"],
+					buttonUrlParam: "482910",
+				},
+				"919876543210",
+			),
+		).toEqual({
+			messaging_product: "whatsapp",
+			recipient_type: "individual",
+			to: "919876543210",
+			type: "template",
+			template: {
+				name: "fintekpro_login_otp",
+				language: { code: "en_US" },
+				components: [
+					{
+						type: "body",
+						parameters: [{ type: "text", text: "482910" }],
+					},
+					{
+						type: "button",
+						sub_type: "url",
+						index: "0",
+						parameters: [{ type: "text", text: "482910" }],
+					},
+				],
+			},
+		});
+
+		expect(
+			metaWhatsAppService.buildPayload(
+				{
+					mobile: "9876543210",
 					message: "Quarterly statement",
 					mediaUrl: "https://cdn.fintekpro.com/report.pdf",
 					mediaType: "document",
@@ -273,6 +308,49 @@ describe("Meta WhatsApp Cloud API Service", () => {
 		expect(summary.processedStatuses).toBe(1);
 		expect(summary.processedMessages).toBe(1);
 		expect(summary.inboundMessages[0].text).toBe("Portfolio summary");
+	});
+
+	it("sends login and reset OTPs with Copy Code button when META_WHATSAPP_OTP_TEMPLATE is set", async () => {
+		process.env.META_WHATSAPP_ACCESS_TOKEN = "test-token";
+		process.env.META_WHATSAPP_PHONE_NUMBER_ID = "1234567890";
+		process.env.META_WHATSAPP_OTP_TEMPLATE = "fintekpro_login_otp";
+		delete process.env.META_WHATSAPP_OTP_COPY_BUTTON;
+
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify({ messages: [{ id: "wamid.otp1" }] }),
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const loginRes = await metaWhatsAppService.sendLoginOTP(
+			"9876543210",
+			"654321",
+		);
+		expect(loginRes.success).toBe(true);
+
+		const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+		expect(sentBody.template.name).toBe("fintekpro_login_otp");
+		expect(sentBody.template.components).toEqual([
+			{ type: "body", parameters: [{ type: "text", text: "654321" }] },
+			{
+				type: "button",
+				sub_type: "url",
+				index: "0",
+				parameters: [{ type: "text", text: "654321" }],
+			},
+		]);
+
+		process.env.META_WHATSAPP_OTP_COPY_BUTTON = "false";
+		const resetRes = await metaWhatsAppService.sendPasswordResetOTP(
+			"9876543210",
+			"999888",
+		);
+		expect(resetRes.success).toBe(true);
+		const resetBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+		expect(resetBody.template.components).toEqual([
+			{ type: "body", parameters: [{ type: "text", text: "999888" }] },
+		]);
 	});
 });
 

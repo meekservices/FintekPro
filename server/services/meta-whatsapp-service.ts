@@ -18,6 +18,11 @@ export interface MetaWhatsAppSendOptions {
 	languageCode?: string;
 	/** Ordered body parameter values for template placeholders ({{1}}, {{2}}, ...). */
 	templateParams?: string[];
+	/**
+	 * Optional dynamic URL / Copy-Code button parameter (index 0, sub_type "url").
+	 * Required by Meta Cloud API for Authentication templates with a Copy Code button.
+	 */
+	buttonUrlParam?: string;
 	/** Optional idempotency / correlation key for structured audit logging. */
 	correlationId?: string;
 }
@@ -273,6 +278,14 @@ class MetaWhatsAppService {
 					})),
 				});
 			}
+			if (opts.buttonUrlParam) {
+				components.push({
+					type: "button",
+					sub_type: "url",
+					index: "0",
+					parameters: [{ type: "text", text: opts.buttonUrlParam }],
+				});
+			}
 			return {
 				messaging_product: "whatsapp",
 				recipient_type: "individual",
@@ -470,11 +483,15 @@ class MetaWhatsAppService {
 	): Promise<MetaWhatsAppSendResult> {
 		const otpTemplate = process.env.META_WHATSAPP_OTP_TEMPLATE?.trim();
 		if (otpTemplate) {
+			const includeCopyButton =
+				process.env.META_WHATSAPP_OTP_COPY_BUTTON?.trim().toLowerCase() !==
+				"false";
 			return this.sendMessage({
 				mobile,
 				message: "",
 				templateName: otpTemplate,
 				templateParams: [otp],
+				...(includeCopyButton ? { buttonUrlParam: otp } : {}),
 			});
 		}
 
@@ -485,6 +502,46 @@ class MetaWhatsAppService {
 				`Your login OTP is: *${otp}*\n\n` +
 				`This code is valid for 5 minutes.\n` +
 				`⚠️ Do not share this code with anyone.`,
+		});
+	}
+
+	/**
+	 * Sends a password reset OTP via Meta WhatsApp Cloud API.
+	 *
+	 * Purpose : Deliver password reset OTPs using an approved Meta authentication template
+	 *           (`META_WHATSAPP_RESET_OTP_TEMPLATE` or `META_WHATSAPP_OTP_TEMPLATE`) with
+	 *           Copy Code button support, or session text fallback when unconfigured.
+	 * Inputs  : mobile - Recipient phone number; otp - Numeric OTP code
+	 * Outputs : MetaWhatsAppSendResult
+	 * Edge cases: Never logs the OTP value in plaintext.
+	 */
+	async sendPasswordResetOTP(
+		mobile: string,
+		otp: string,
+	): Promise<MetaWhatsAppSendResult> {
+		const resetTemplate =
+			process.env.META_WHATSAPP_RESET_OTP_TEMPLATE?.trim() ||
+			process.env.META_WHATSAPP_OTP_TEMPLATE?.trim();
+		if (resetTemplate) {
+			const includeCopyButton =
+				process.env.META_WHATSAPP_OTP_COPY_BUTTON?.trim().toLowerCase() !==
+				"false";
+			return this.sendMessage({
+				mobile,
+				message: "",
+				templateName: resetTemplate,
+				templateParams: [otp],
+				...(includeCopyButton ? { buttonUrlParam: otp } : {}),
+			});
+		}
+
+		return this.sendMessage({
+			mobile,
+			message:
+				`🔐 *FintekPro Password Reset*\n\n` +
+				`Your password reset OTP is: *${otp}*\n\n` +
+				`This code is valid for 5 minutes.\n\n` +
+				`⚠️ If you didn't request this, please contact support immediately.`,
 		});
 	}
 

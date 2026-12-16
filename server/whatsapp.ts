@@ -392,15 +392,10 @@ export class WhatsAppService {
 			`⚠️ If you didn't request this, please contact support immediately.`;
 
 		if (this.isMetaEnabled) {
-			const resetTemplate =
-				process.env.META_WHATSAPP_OTP_TEMPLATE?.trim() || undefined;
-			const metaResult = await metaWhatsAppService.sendMessage({
+			const metaResult = await metaWhatsAppService.sendPasswordResetOTP(
 				mobile,
-				message: body,
-				...(resetTemplate
-					? { templateName: resetTemplate, templateParams: [otp] }
-					: {}),
-			});
+				otp,
+			);
 			if (metaResult.success) {
 				return true;
 			}
