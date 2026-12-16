@@ -106,6 +106,12 @@ export const SECRET_MAP: Record<string, string> = {
   META_WHATSAPP_PHONE_NUMBER_ID:    "META_WHATSAPP_PHONE_NUMBER_ID",
   META_WHATSAPP_APP_SECRET:         "META_WHATSAPP_APP_SECRET",
   META_WHATSAPP_VERIFY_TOKEN:       "META_WHATSAPP_VERIFY_TOKEN",
+  // ── Communication — Fast2SMS (India DLT SMS Primary) ─────────────────────────
+  FAST2SMS_API_KEY:                 "FAST2SMS_API_KEY",
+  FAST2SMS_DLT_SENDER_ID:           "FAST2SMS_DLT_SENDER_ID",
+  FAST2SMS_DLT_ENTITY_ID:           "FAST2SMS_DLT_ENTITY_ID",
+  FAST2SMS_DLT_OTP_TEMPLATE_ID:     "FAST2SMS_DLT_OTP_TEMPLATE_ID",
+  FAST2SMS_DLT_RESET_OTP_TEMPLATE_ID: "FAST2SMS_DLT_RESET_OTP_TEMPLATE_ID",
   // ── Communication — Email ────────────────────────────────────────────────────
   EMAIL_HOST:                       "EMAIL_HOST",
   EMAIL_PORT:                       "EMAIL_PORT",
