@@ -8,46 +8,37 @@ import { adminSettings } from "@shared/schema";
 import { calculateFintekProRating } from "../utils/mf-rating-utils";
 
 export function registerAdminMiscRoutes(app: Express): void {
-	// WhatsApp Web admin endpoints (requireAdmin is now in scope)
+	// WhatsApp Cloud API admin diagnostics endpoints (requireAdmin is now in scope)
 	app.get("/api/admin/whatsapp/qr", requireAdmin, (_req, res) => {
 		const status = whatsappService.getStatus();
 		if (status.isReady) {
 			return res.send(`<!DOCTYPE html><html><body style="font-family:sans-serif;text-align:center;padding:40px">
-      <h2 style="color:#25d366">✅ WhatsApp Connected</h2>
-      <p>The WhatsApp client is already authenticated and ready.</p>
+      <h2 style="color:#25d366">✅ WhatsApp Cloud API Connected</h2>
+      <p>Business Number: <strong>${status.businessNumber}</strong> | Active primary provider: <strong>${status.provider.toUpperCase()}</strong>. QR linking is no longer required.</p>
     </body></html>`);
 		}
-		const dataUrl = whatsappService.getQrCodeDataUrl();
-		if (!dataUrl) {
-			return res.send(`<!DOCTYPE html><html><body style="font-family:sans-serif;text-align:center;padding:40px">
-      <h2>⏳ QR Code Not Ready</h2>
-      <p>WhatsApp is initializing. Refresh in 5–10 seconds.</p>
-      <script>setTimeout(()=>location.reload(),5000)</script>
-    </body></html>`);
-		}
-		res.send(`<!DOCTYPE html><html><head><title>WhatsApp QR</title></head>
-    <body style="font-family:sans-serif;text-align:center;padding:40px;background:#f0fdf4">
-      <h2 style="color:#128c7e">📱 Scan to Link WhatsApp</h2>
-      <p>Open WhatsApp → Linked Devices → Link a Device, then scan below.</p>
-      <img src="${dataUrl}" style="border:4px solid #25d366;border-radius:12px" />
-      <p style="color:#666;font-size:13px">QR codes expire in ~60 s — page auto-refreshes every 30 s</p>
-      <script>setTimeout(()=>location.reload(),30000)</script>
+		return res.send(`<!DOCTYPE html><html><body style="font-family:sans-serif;text-align:center;padding:40px">
+      <h2>⚠️ WhatsApp Cloud API Not Configured</h2>
+      <p>Configure <code>META_WHATSAPP_ACCESS_TOKEN</code> and <code>META_WHATSAPP_PHONE_NUMBER_ID</code> (or IRIS / Twilio fallback) in GCP Secret Manager.</p>
     </body></html>`);
 	});
 
 	app.get("/api/admin/whatsapp/status", requireAdmin, (_req, res) => {
 		const status = whatsappService.getStatus();
-		const dataUrl = whatsappService.getQrCodeDataUrl();
-		res.json({ ...status, qrDataUrl: dataUrl });
+		res.json({ ...status, qrDataUrl: null });
 	});
 
 	app.post("/api/admin/whatsapp/init", requireAdmin, async (_req, res) => {
 		try {
 			await whatsappService.initialize();
+			const status = whatsappService.getStatus();
 			res.json({
 				success: true,
-				message:
-					"WhatsApp initialization started — visit /api/admin/whatsapp/qr to scan",
+				provider: status.provider,
+				isReady: status.isReady,
+				message: status.isReady
+					? `WhatsApp Cloud API ready (provider: ${status.provider})`
+					: "No WhatsApp Cloud API provider configured in environment",
 			});
 		} catch (err: any) {
 			res.status(500).json({ success: false, error: err.message });

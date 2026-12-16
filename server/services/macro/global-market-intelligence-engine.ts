@@ -956,7 +956,7 @@ export class GlobalMarketIntelligenceEngine {
       const priceRes = await db.execute(sql`
         SELECT isin, price_date::text AS dt, price::numeric AS px
         FROM golden_prices
-        WHERE isin = ANY(${sql.raw(`ARRAY[${allIsins.map((i) => `'${i}'`).join(",")}]`)})
+        WHERE isin IN (${sql.join(allIsins.map((i) => sql`${i}`), sql`, `)})
           AND price_date >= CURRENT_DATE - INTERVAL '400 days'
           AND price IS NOT NULL AND price::numeric > 0
         ORDER BY price_date ASC

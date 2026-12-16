@@ -144,9 +144,28 @@ export function registerFirmInventoryRoutes(app: Express) {
 		},
 	);
 
-	// ── Zoho Books → FintekPro webhook (inbound) ───────────────────────────────
+	// ── Zoho Books → FintekPro webhook (inbound, fail-closed HMAC) ────────────
 	app.post("/api/webhooks/zoho-books/firm-inventory", async (req, res) => {
 		try {
+			const { extractRawBody, verifyHmacSha256Signature } = await import(
+				"../utils/webhook-security"
+			);
+			const signature = (req.headers["x-zoho-webhook-signature"] ||
+				req.headers["x-hook-signature"] ||
+				req.headers["x-zoho-signature"]) as string | undefined;
+			const sigCheck = verifyHmacSha256Signature(
+				extractRawBody(req),
+				signature,
+				process.env.ZOHO_WEBHOOK_SECRET,
+			);
+			if (!sigCheck.valid) {
+				return res.status(401).json({
+					error_code: sigCheck.reason ?? "INVALID_WEBHOOK_SIGNATURE",
+					message: "Invalid or missing Zoho Books webhook signature",
+					retryable: false,
+				});
+			}
+
 			const event = req.body;
 			const eventType: string = event?.eventType || event?.event_type || "";
 			const module: string = event?.module || "";

@@ -813,25 +813,39 @@ export function registerM2PCardRoutes(app: Express): void {
 	app.post("/api/webhooks/m2p", async (req: Request, res: Response) => {
 		try {
 			const signature = req.headers["x-m2p-signature"] as string | undefined;
-			const rawBody = JSON.stringify(req.body);
+			const { extractRawBody } = await import("../utils/webhook-security");
+			const rawBody = extractRawBody(req);
+
+			if (!process.env.M2P_WEBHOOK_SECRET) {
+				console.warn(
+					"[M2P Webhook] M2P_WEBHOOK_SECRET not configured — rejecting fail-closed",
+				);
+				return res.status(503).json({
+					error_code: "WEBHOOK_SECRET_NOT_CONFIGURED",
+					message: "M2P webhook secret is not configured",
+					retryable: false,
+				});
+			}
 
 			if (!signature) {
 				console.warn(
 					"[M2P Webhook] Missing x-m2p-signature header — rejecting",
 				);
-				return res
-					.status(400)
-					.json({ success: false, message: "Missing webhook signature" });
+				return res.status(401).json({
+					error_code: "MISSING_WEBHOOK_SIGNATURE",
+					message: "Missing webhook signature",
+					retryable: false,
+				});
 			}
 
-			if (process.env.M2P_WEBHOOK_SECRET) {
-				const valid = m2pCardService.verifyWebhookSignature(rawBody, signature);
-				if (!valid) {
-					console.warn("[M2P Webhook] Signature verification failed");
-					return res
-						.status(401)
-						.json({ success: false, message: "Invalid webhook signature" });
-				}
+			const valid = m2pCardService.verifyWebhookSignature(rawBody, signature);
+			if (!valid) {
+				console.warn("[M2P Webhook] Signature verification failed");
+				return res.status(401).json({
+					error_code: "INVALID_WEBHOOK_SIGNATURE",
+					message: "Invalid webhook signature",
+					retryable: false,
+				});
 			}
 
 			const event = req.body as {

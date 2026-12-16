@@ -21,6 +21,10 @@ import {
 import { liveMFDataService } from "./live-mf-data-service";
 import { FinancialMetricsCalculator, writeMetricsToHoldings } from "./financial-metrics-calculator";
 import { logger } from "../logger";
+import {
+	FaspAiGuardrailService,
+	faspAiGuardrailService,
+} from "./fasp-ai-guardrail-service";
 
 import {
 	regulatoryInvestabilityService,
@@ -40,7 +44,18 @@ interface MFRecommendation {
 	currentNav: number;
 	signal: "buy" | "hold" | "exit";
 	confidence: number;
+	confidence_score: number;
 	rationale: string;
+	factors_considered: string[];
+	risk_profile: string;
+	investment_horizon: string;
+	user_segment: string;
+	model_version: string;
+	engine_version: string;
+	calculation_timestamp: string;
+	timestamp: string;
+	disclaimer: string;
+	requires_human_advisor: boolean;
 	metrics: {
 		portfolioPE?: number;
 		peVsCategory?: number;
@@ -62,6 +77,10 @@ interface MFRecommendation {
 interface RecommendationFilters {
 	category?: string;
 	riskLevel?: string;
+	risk_profile?: string;
+	investment_horizon?: string;
+	user_segment?: string;
+	userId?: string;
 	minInvestment?: number;
 	includeGoldSilver?: boolean;
 	maxFundsPerAMC?: number;
@@ -189,11 +208,78 @@ class AIMFRecommendationService {
 				minAMCs,
 			);
 
-			const recommendations = diversifiedFunds.map((fund) =>
-				this.buildRecommendation(fund),
-			);
+			const riskProfile = filters.risk_profile || riskLevel || "moderate";
+			const investmentHorizon = filters.investment_horizon || "medium_term";
+			const userSegment = filters.user_segment || "retail";
+			const modelVersion = "ai-mf-recommendation@2.0.0";
+			const calcTimestamp = new Date().toISOString();
 
-			return recommendations.slice(0, 10);
+			const recommendations = diversifiedFunds.slice(0, 10).map((fund) => {
+				const base = this.buildRecommendation(fund);
+				const factors = [
+					`category:${base.category}`,
+					`risk_profile:${riskProfile}`,
+					`investment_horizon:${investmentHorizon}`,
+					`user_segment:${userSegment}`,
+					...(base.metrics.sharpeRatio !== undefined
+						? [`sharpe_ratio:${base.metrics.sharpeRatio}`]
+						: []),
+					...(base.metrics.expenseRatio !== undefined
+						? [`expense_ratio:${base.metrics.expenseRatio}`]
+						: []),
+				];
+				const audit = faspAiGuardrailService.auditOutbound(base.rationale, {
+					userId: filters.userId,
+					riskProfile,
+					investmentHorizon,
+					factorsConsidered: factors,
+					confidenceScore: base.confidence,
+					modelVersion,
+					inputContext: `mf_smart_recommendations:${category ?? "all"}:${riskProfile}`,
+				});
+				const confidenceScore = audit.explainability.confidence_score;
+				const requiresHumanAdvisor = confidenceScore < 60;
+				const gatedSignal =
+					requiresHumanAdvisor && base.signal === "buy" ? "hold" : base.signal;
+
+				return {
+					...base,
+					signal: gatedSignal,
+					confidence: confidenceScore,
+					confidence_score: confidenceScore,
+					rationale: audit.scrubbedText,
+					factors_considered: audit.explainability.factors_considered,
+					risk_profile: riskProfile,
+					investment_horizon: investmentHorizon,
+					user_segment: userSegment,
+					model_version: modelVersion,
+					engine_version: modelVersion,
+					calculation_timestamp: calcTimestamp,
+					timestamp: calcTimestamp,
+					disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+					requires_human_advisor: requiresHumanAdvisor,
+				};
+			});
+
+			logger.info("[AI-MF] FASP-AI v1.0 advisory output generated", {
+				event: "AI_ADVICE_GENERATED",
+				user_id: filters.userId ?? "anonymous",
+				input_context: {
+					category: category ?? "all",
+					risk_profile: riskProfile,
+					investment_horizon: investmentHorizon,
+					user_segment: userSegment,
+				},
+				output_summary: {
+					count: recommendations.length,
+					downgradedCount: recommendations.filter((r) => r.requires_human_advisor)
+						.length,
+				},
+				model_version: modelVersion,
+				timestamp: calcTimestamp,
+			});
+
+			return recommendations;
 		} catch (error) {
 			logger.error("Error generating MF recommendations:", error instanceof Error ? error : new Error(String(error)));
 			return [];
@@ -1039,15 +1125,30 @@ class AIMFRecommendationService {
 		);
 		const rationale = this.generateRichRationale(fund, metrics, signal);
 
+		const roundedConfidence = Math.round(confidence);
+		const nowIso = new Date().toISOString();
+		const modelVersion = "ai-mf-recommendation@2.0.0";
+
 		return {
 			schemeCode: fund.schemeCode,
 			schemeName: fund.schemeName || "Unknown Fund",
 			fundHouse: fund.fundHouse || "Unknown AMC",
 			category: fund.category || "Equity",
 			currentNav: nav,
-			signal,
-			confidence: Math.round(confidence),
+			signal: roundedConfidence < 60 && signal === "buy" ? "hold" : signal,
+			confidence: roundedConfidence,
+			confidence_score: roundedConfidence,
 			rationale,
+			factors_considered: [`category:${fund.category || "Equity"}`],
+			risk_profile: fund.riskLevel || "moderate",
+			investment_horizon: "medium_term",
+			user_segment: "retail",
+			model_version: modelVersion,
+			engine_version: modelVersion,
+			calculation_timestamp: nowIso,
+			timestamp: nowIso,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			requires_human_advisor: roundedConfidence < 60,
 			metrics: {
 				portfolioPE: undefined,
 				peVsCategory: undefined,

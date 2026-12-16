@@ -213,9 +213,33 @@ router.get("/callback", async (req, res) => {
 });
 
 // ── POST /api/subscriptions/webhook ───────────────────────────────────────────
-// Cashfree webhook — activates subscription on PAYMENT_SUCCESS
+// Cashfree webhook — activates subscription on PAYMENT_SUCCESS (fail-closed HMAC)
 router.post("/webhook", async (req, res) => {
 	try {
+		const signature = req.headers["x-webhook-signature"] as string | undefined;
+		const timestamp = req.headers["x-webhook-timestamp"] as string | undefined;
+		const { extractRawBody } = await import("../utils/webhook-security");
+		const { cashfreeService } = await import("../cashfree-service");
+		const rawBody = extractRawBody(req);
+
+		if (
+			!signature ||
+			!timestamp ||
+			!cashfreeService.verifyWebhookSignature(signature, rawBody, timestamp)
+		) {
+			logger.warn("[Subscription] Cashfree webhook signature rejected", {
+				event: "SUBSCRIPTION_WEBHOOK_SIGNATURE_INVALID",
+				hasSignature: Boolean(signature),
+				hasTimestamp: Boolean(timestamp),
+				status: "rejected",
+			});
+			return res.status(401).json({
+				error_code: "INVALID_WEBHOOK_SIGNATURE",
+				message: "Invalid or missing Cashfree webhook signature",
+				retryable: false,
+			});
+		}
+
 		const event = req.body;
 		logger.info("[Subscription] Cashfree webhook received:", event?.type);
 

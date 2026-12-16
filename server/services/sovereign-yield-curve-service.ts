@@ -345,7 +345,7 @@ class SovereignYieldCurveService {
       const gpRes = await db.execute(sql`
         SELECT isin, price
         FROM golden_prices
-        WHERE isin = ANY(${sql.raw(`ARRAY[${gpIsins.map((k) => `'${k}'`).join(",")}]`)})
+        WHERE isin IN (${sql.join(gpIsins.map((k) => sql`${k}`), sql`, `)})
         ORDER BY price_date DESC, updated_at DESC
       `);
       const gpMap = new Map<string, number>();

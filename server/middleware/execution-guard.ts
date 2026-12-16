@@ -151,6 +151,8 @@ const EXECUTION_ENDPOINTS = [
 	"/api/wallet",
 	"/api/rebalance",
 	"/api/sip",
+	"/api/tax",
+	"/api/itr",
 	"/api/iris",
 	"/api/upstox",
 	"/api/razorpay",

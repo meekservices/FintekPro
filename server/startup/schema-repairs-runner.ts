@@ -440,7 +440,8 @@ async function main() {
       console.log(`  ✅ [Phase U] Versioned SQL migrations complete (${newlyApplied} applied, ${applied.size} already applied).`);
     }
   } catch (migErr: any) {
-    console.warn("Phase U (versioned SQL migrations) warning:", migErr?.message);
+    console.error("❌ [Phase U] Versioned SQL migration FAILED (fail-closed):", migErr?.message || migErr);
+    throw migErr;
   }
 
   console.log("FintekPro schema repair job complete.");

@@ -195,7 +195,7 @@ export class GlobalMacroTransmissionService {
 				const dbRows = await db.execute(sql`
 					SELECT isin, price, price_date FROM golden_prices
 					WHERE price_date <= ${dateStr}::date
-					  AND isin = ANY(${sql.raw(`ARRAY[${targetIsins.map((i) => `'${i}'`).join(",")}]`)})
+					  AND isin IN (${sql.join(targetIsins.map((i) => sql`${i}`), sql`, `)})
 					ORDER BY price_date DESC, updated_at DESC
 				`);
 				for (const r of (dbRows.rows as any[])) {

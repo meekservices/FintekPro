@@ -234,7 +234,7 @@ export class FbilMarketService {
 			const rows = await db.execute(sql`
 				SELECT isin, price, change_percent, price_date
 				FROM golden_prices
-				WHERE isin = ANY(${sql.raw(`ARRAY[${isins.map((i) => `'${i}'`).join(",")}]`)})
+				WHERE isin IN (${sql.join(isins.map((i) => sql`${i}`), sql`, `)})
 				ORDER BY price_date DESC, updated_at DESC
 			`);
 			if (!rows.rows || rows.rows.length < 2) return null;

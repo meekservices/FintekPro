@@ -83,21 +83,36 @@ router.post(
  */
 router.post("/gmail/webhook", async (req: Request, res: Response) => {
 	try {
-		// Verify Pub/Sub push authenticity via shared token or Google OIDC Bearer token
+		// Verify Pub/Sub push authenticity via shared token or Google OIDC Bearer token (fail-closed)
 		const expectedToken = process.env.GOOGLE_PUBSUB_VERIFICATION_TOKEN;
-		if (expectedToken && req.query.token !== expectedToken) {
-			return res.status(401).json({
-				success: false,
-				error: {
-					error_code: "PUBSUB_INVALID_TOKEN",
-					message: "Invalid Pub/Sub verification token",
-					retryable: false,
-				},
+		const expectedAudience = process.env.GOOGLE_PUBSUB_OIDC_AUDIENCE;
+		if (!expectedToken && !expectedAudience) {
+			return res.status(503).json({
+				error_code: "PUBSUB_AUTH_NOT_CONFIGURED",
+				message: "Pub/Sub webhook verification is not configured",
+				retryable: false,
 			});
 		}
 
+		if (expectedToken) {
+			const { verifySharedWebhookToken } = await import(
+				"../utils/webhook-security"
+			);
+			const providedToken =
+				typeof req.query.token === "string" ? req.query.token : undefined;
+			if (!verifySharedWebhookToken(providedToken, expectedToken).valid) {
+				return res.status(401).json({
+					success: false,
+					error: {
+						error_code: "PUBSUB_INVALID_TOKEN",
+						message: "Invalid Pub/Sub verification token",
+						retryable: false,
+					},
+				});
+			}
+		}
+
 		const authHeader = req.headers.authorization;
-		const expectedAudience = process.env.GOOGLE_PUBSUB_OIDC_AUDIENCE;
 		if (expectedAudience) {
 			if (!authHeader?.startsWith("Bearer ")) {
 				return res.status(401).json({

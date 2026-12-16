@@ -91,18 +91,20 @@ class SMSService {
 		try {
 			const isConfigured = await isTwilioConfigured();
 			if (!isConfigured) {
-				console.log(`📱 SMS OTP for ${mobile}: ${otp} (Twilio not configured)`);
+				const masked = mobile.length >= 4 ? `******${mobile.slice(-4)}` : "****";
+				console.log(`📱 SMS OTP skipped for ${masked} (Twilio not configured)`);
 				return false;
 			}
 
 			const formattedMobile = mobile.startsWith("+") ? mobile : `+91${mobile}`;
+			const masked = formattedMobile.length >= 4 ? `******${formattedMobile.slice(-4)}` : "****";
 			const body = `Your FintekPro login OTP is: ${otp}. Valid for 5 minutes. Do not share this code with anyone.`;
 
 			const result = await this.sendSMSWithFallback(formattedMobile, body);
 
 			if (result.success) {
 				console.log(
-					`✅ SMS OTP sent to ${formattedMobile} - SID: ${result.sid}`,
+					`✅ SMS OTP sent to ${masked} - SID: ${result.sid}`,
 				);
 			}
 			return result.success;
@@ -116,20 +118,22 @@ class SMSService {
 		try {
 			const isConfigured = await isTwilioConfigured();
 			if (!isConfigured) {
+				const masked = mobile.length >= 4 ? `******${mobile.slice(-4)}` : "****";
 				console.log(
-					`📱 Password Reset OTP for ${mobile}: ${otp} (Twilio not configured)`,
+					`📱 Password Reset OTP skipped for ${masked} (Twilio not configured)`,
 				);
 				return false;
 			}
 
 			const formattedMobile = mobile.startsWith("+") ? mobile : `+91${mobile}`;
+			const masked = formattedMobile.length >= 4 ? `******${formattedMobile.slice(-4)}` : "****";
 			const body = `Your FintekPro password reset OTP is: ${otp}. Valid for 5 minutes. Do not share this code with anyone.`;
 
 			const result = await this.sendSMSWithFallback(formattedMobile, body);
 
 			if (result.success) {
 				console.log(
-					`✅ Password reset SMS sent to ${formattedMobile} - SID: ${result.sid}`,
+					`✅ Password reset SMS sent to ${masked} - SID: ${result.sid}`,
 				);
 			}
 			return result.success;

@@ -1,23 +1,14 @@
-name: Deploy Frontend to Firebase Hosting
+name: Deploy Frontend to Firebase Hosting (Manual)
 
+# Automatic Firebase Hosting deploys on push to `main` are handled strictly AFTER
+# schema migrations and Cloud Run backend deploys in `.github/workflows/deploy.yml`
+# to prevent dual-deploy races. Keep this workflow for manual frontend-only hotfixes.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'client/**'
-      - 'shared/**'
-      - '.github/workflows/deploy-firebase.yml'
-      - 'vite.config.ts'
-      - 'tailwind.config.ts'
-      - 'postcss.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'firebase.json'
-      - '.firebaserc'
-
-  # Allow manual trigger from GitHub Actions tab
   workflow_dispatch:
+
+concurrency:
+  group: firebase-hosting-deploy
+  cancel-in-progress: false
 
 env:
   PROJECT_ID: fintekpro

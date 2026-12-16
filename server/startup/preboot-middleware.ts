@@ -269,11 +269,13 @@ export function registerPrebootMiddleware(app: Express) {
 				"Content-Type",
 				"Authorization",
 				"X-CSRF-Token",
+				"X-Idempotency-Key",
+				"X-Session-Id",
 				"X-Requested-With",
 				"Accept",
 				"Origin",
 			],
-			exposedHeaders: ["X-CSRF-Token"],
+			exposedHeaders: ["X-CSRF-Token", "X-Idempotency-Key"],
 			maxAge: 86400, // cache preflight for 24h
 		}),
 	);

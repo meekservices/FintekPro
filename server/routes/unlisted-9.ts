@@ -332,10 +332,28 @@ router.get("/payment/callback", async (req: Request, res: Response) => {
 
 /**
  * POST /api/unlisted/payment/webhook
- * Handle Cashfree webhook for payment status updates
+ * Handle Cashfree webhook for payment status updates (fail-closed HMAC)
  */
 router.post("/payment/webhook", async (req: Request, res: Response) => {
 	try {
+		const signature = req.headers["x-webhook-signature"] as string | undefined;
+		const timestamp = req.headers["x-webhook-timestamp"] as string | undefined;
+		const { extractRawBody } = await import("../utils/webhook-security");
+		const { cashfreeService } = await import("../cashfree-service");
+		const rawBody = extractRawBody(req);
+
+		if (
+			!signature ||
+			!timestamp ||
+			!cashfreeService.verifyWebhookSignature(signature, rawBody, timestamp)
+		) {
+			return res.status(401).json({
+				error_code: "INVALID_WEBHOOK_SIGNATURE",
+				message: "Invalid or missing Cashfree webhook signature",
+				retryable: false,
+			});
+		}
+
 		const { order_id, order_status, cf_order_id } = req.body?.data || req.body;
 
 		console.log("Received Cashfree webhook:", {

@@ -97,21 +97,27 @@ export async function syncIrisHoldingsForPan(
 		resolvedUserId = u?.id;
 	}
 
+	const maskedPan = pan.length >= 4 ? `******${pan.slice(-4)}` : "****";
+
 	if (!resolvedUserId) {
-		logger.warn("[IRISSync] No user found for PAN. Aborting sync.", { pan });
-		return { synced: 0, errors: [`No user found with PAN ${pan}`] };
+		logger.warn("[IRISSync] No user found for PAN. Aborting sync.", {
+			pan: maskedPan,
+		});
+		return { synced: 0, errors: [`No user found for PAN ${maskedPan}`] };
 	}
 
-	console.log(
-		`[IRISSync] Starting sync for PAN ${pan} (User: ${resolvedUserId})`,
-	);
+	logger.info("[IRISSync] Starting sync for PAN", {
+		event: "IRIS_PORTFOLIO_SYNC_START",
+		pan: maskedPan,
+		user_id: resolvedUserId,
+	});
 
 	let portfolioData: any;
 	try {
 		portfolioData = await irisKfintechService.getPortfolioSummary(pan);
 	} catch (err: any) {
 		logger.error("[IRISSync] IRIS portfolio fetch failed", {
-			pan,
+			pan: maskedPan,
 			error: err?.message,
 		});
 		return { synced: 0, errors: [`IRIS fetch failed: ${err?.message}`] };
@@ -120,7 +126,7 @@ export async function syncIrisHoldingsForPan(
 	const holdings: any[] =
 		portfolioData?.holdings ?? portfolioData?.data?.holdings ?? [];
 	if (!holdings.length) {
-		logger.info("[IRISSync] IRIS returned 0 holdings", { pan });
+		logger.info("[IRISSync] IRIS returned 0 holdings", { pan: maskedPan });
 		return { synced: 0, errors: [] };
 	}
 

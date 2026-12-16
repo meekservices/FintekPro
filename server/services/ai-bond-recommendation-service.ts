@@ -8,6 +8,11 @@ import {
 } from "@shared/schema";
 import { eq, and, desc, gte, lte, or, sql, inArray } from "drizzle-orm";
 import { unifiedAIRecommendationEngine } from "./unified-ai-recommendation-engine";
+import {
+	FaspAiGuardrailService,
+	faspAiGuardrailService,
+} from "./fasp-ai-guardrail-service";
+import { logger } from "../logger";
 
 export interface BondRecommendationParams {
 	investmentAmount: number;
@@ -27,6 +32,7 @@ export interface BondRecommendationParams {
 	inflationProtection: boolean;
 	monthlyIncomeNeeded: boolean;
 	clientId?: string;
+	user_segment?: string;
 }
 
 export interface BondRecommendation {
@@ -81,6 +87,17 @@ export interface BondPortfolioSummary {
 			bonds: string[];
 		}>;
 	};
+	risk_profile: string;
+	investment_horizon: string;
+	user_segment: string;
+	confidence_score: number;
+	factors_considered: string[];
+	model_version: string;
+	engine_version: string;
+	calculation_timestamp: string;
+	timestamp: string;
+	disclaimer: string;
+	requires_human_advisor: boolean;
 }
 
 const RATING_SCORES: Record<string, number> = {
@@ -737,6 +754,56 @@ Format your response as JSON array matching this structure:
 			}
 		}
 
+		const modelVersion = "ai-bond-recommendation@2.0.0";
+		const calcTimestamp = new Date().toISOString();
+		const userSegment = params.user_segment || "retail";
+		const avgSuitability =
+			bonds.length > 0
+				? Math.round(
+						bonds.reduce((sum, b) => sum + b.suitabilityScore, 0) /
+							bonds.length,
+					)
+				: 45;
+		const factorsConsidered = [
+			`risk_profile:${params.riskTolerance}`,
+			`investment_horizon:${params.investmentHorizon}`,
+			`user_segment:${userSegment}`,
+			`minimum_rating:${params.minimumRating}`,
+			`yield_preference:${params.yieldPreference}`,
+			`tax_bracket:${params.taxBracket}%`,
+			`bond_count:${bonds.length}`,
+		];
+		const audit = faspAiGuardrailService.auditOutbound(portfolioRationale, {
+			userId: params.clientId,
+			riskProfile: params.riskTolerance,
+			investmentHorizon: params.investmentHorizon,
+			factorsConsidered,
+			confidenceScore: avgSuitability,
+			modelVersion,
+			inputContext: `bond_recommendations:${params.riskTolerance}:${params.investmentHorizon}`,
+		});
+		const confidenceScore = audit.explainability.confidence_score;
+		const requiresHumanAdvisor = confidenceScore < 60;
+
+		logger.info("[AI-Bond] FASP-AI v1.0 advisory output generated", {
+			event: "AI_ADVICE_GENERATED",
+			user_id: params.clientId ?? "anonymous",
+			input_context: {
+				risk_profile: params.riskTolerance,
+				investment_horizon: params.investmentHorizon,
+				user_segment: userSegment,
+				minimum_rating: params.minimumRating,
+			},
+			output_summary: {
+				bondCount: bonds.length,
+				weightedYield: Math.round(weightedYield * 100) / 100,
+				confidence_score: confidenceScore,
+				requires_human_advisor: requiresHumanAdvisor,
+			},
+			model_version: modelVersion,
+			timestamp: calcTimestamp,
+		});
+
 		return {
 			totalInvestment,
 			weightedYield: Math.round(weightedYield * 100) / 100,
@@ -746,7 +813,7 @@ Format your response as JSON array matching this structure:
 			taxEfficiency,
 			diversificationScore,
 			recommendations: bonds,
-			portfolioRationale,
+			portfolioRationale: audit.scrubbedText,
 			riskAnalysis: {
 				interestRateRisk,
 				creditRisk,
@@ -754,6 +821,17 @@ Format your response as JSON array matching this structure:
 				reinvestmentRisk,
 			},
 			ladderStrategy,
+			risk_profile: params.riskTolerance,
+			investment_horizon: params.investmentHorizon,
+			user_segment: userSegment,
+			confidence_score: confidenceScore,
+			factors_considered: audit.explainability.factors_considered,
+			model_version: modelVersion,
+			engine_version: modelVersion,
+			calculation_timestamp: calcTimestamp,
+			timestamp: calcTimestamp,
+			disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+			requires_human_advisor: requiresHumanAdvisor,
 		};
 	}
 

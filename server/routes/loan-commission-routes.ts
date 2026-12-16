@@ -215,6 +215,24 @@ router.patch("/ledger/:id/status", async (req: Request, res: Response) => {
 
 router.post("/webhook/sanction", async (req: Request, res: Response) => {
 	try {
+		const { extractRawBody, verifyHmacSha256Signature } = await import(
+			"../utils/webhook-security"
+		);
+		const signature = (req.headers["x-loan-webhook-signature"] ||
+			req.headers["x-webhook-signature"]) as string | undefined;
+		const sigCheck = verifyHmacSha256Signature(
+			extractRawBody(req),
+			signature,
+			process.env.LOAN_WEBHOOK_SECRET,
+		);
+		if (!sigCheck.valid) {
+			return res.status(401).json({
+				error_code: sigCheck.reason ?? "INVALID_WEBHOOK_SIGNATURE",
+				message: "Invalid or missing loan webhook signature",
+				retryable: false,
+			});
+		}
+
 		const {
 			applicationId,
 			sanctionedAmount,
@@ -254,6 +272,24 @@ router.post("/webhook/sanction", async (req: Request, res: Response) => {
 
 router.post("/webhook/disbursement", async (req: Request, res: Response) => {
 	try {
+		const { extractRawBody, verifyHmacSha256Signature } = await import(
+			"../utils/webhook-security"
+		);
+		const signature = (req.headers["x-loan-webhook-signature"] ||
+			req.headers["x-webhook-signature"]) as string | undefined;
+		const sigCheck = verifyHmacSha256Signature(
+			extractRawBody(req),
+			signature,
+			process.env.LOAN_WEBHOOK_SECRET,
+		);
+		if (!sigCheck.valid) {
+			return res.status(401).json({
+				error_code: sigCheck.reason ?? "INVALID_WEBHOOK_SIGNATURE",
+				message: "Invalid or missing loan webhook signature",
+				retryable: false,
+			});
+		}
+
 		const { applicationId, disbursedAmount, disbursementDate } = req.body;
 
 		if (!applicationId || !disbursedAmount || !disbursementDate) {

@@ -294,13 +294,31 @@ const generateProposalSchema = z.object({
 
 router.post("/zoho/webhook", async (req: Request, res: Response) => {
 	try {
+		const { extractRawBody, verifyHmacSha256Signature } = await import(
+			"../utils/webhook-security"
+		);
+		const signature = (req.headers["x-zoho-webhook-signature"] ||
+			req.headers["x-hook-signature"] ||
+			req.headers["x-zoho-signature"]) as string | undefined;
+		const sigCheck = verifyHmacSha256Signature(
+			extractRawBody(req),
+			signature,
+			process.env.ZOHO_WEBHOOK_SECRET,
+		);
+		if (!sigCheck.valid) {
+			return res.status(401).json({
+				error_code: sigCheck.reason ?? "INVALID_WEBHOOK_SIGNATURE",
+				message: "Invalid or missing Zoho webhook signature",
+				retryable: false,
+			});
+		}
+
 		const { module, operation, ids, data } = req.body;
 
 		console.log(
 			`[Zoho Webhook] Received: module=${module}, operation=${operation}, ids=${JSON.stringify(ids)}`,
 		);
 
-		// Validate webhook (basic validation - in production, use signature validation)
 		if (!module || !operation) {
 			return res
 				.status(400)

@@ -8,6 +8,11 @@ import {
 } from "../services/alpaca/core/alpacaWebhookHandler";
 import { upstoxWebhookHandler } from "../services/upstox-webhook-handler";
 import { dhanWebhookHandler } from "../services/dhan-webhook-handler";
+import {
+	metaWhatsAppService,
+	verifyMetaWebhookChallenge,
+	verifyMetaWebhookSignature,
+} from "../services/meta-whatsapp-service";
 
 const router = Router();
 
@@ -306,6 +311,91 @@ router.post("/dhan", async (req: Request, res: Response) => {
 			error: error.message,
 		});
 	}
+});
+
+// ─── Meta WhatsApp Cloud API Webhook ────────────────────────────────────────
+
+/**
+ * GET /api/webhooks/meta-whatsapp
+ * Meta webhook subscription verification handshake (fail-closed).
+ */
+router.get("/meta-whatsapp", (req: Request, res: Response) => {
+	const mode = typeof req.query["hub.mode"] === "string" ? req.query["hub.mode"] : undefined;
+	const token =
+		typeof req.query["hub.verify_token"] === "string"
+			? req.query["hub.verify_token"]
+			: undefined;
+	const challenge =
+		typeof req.query["hub.challenge"] === "string"
+			? req.query["hub.challenge"]
+			: undefined;
+
+	const check = verifyMetaWebhookChallenge(mode, token, challenge);
+	if (!check.valid || !check.challenge) {
+		const statusCode =
+			check.reason === "META_WHATSAPP_VERIFY_TOKEN_NOT_CONFIGURED" ? 503 : 403;
+		logger.warn("[Webhook] Meta WhatsApp challenge verification rejected", {
+			event: "META_WA_WEBHOOK_VERIFY_REJECTED",
+			reason: check.reason,
+			status: "rejected",
+		});
+		return res.status(statusCode).json({
+			error_code: check.reason ?? "WEBHOOK_VERIFY_FAILED",
+			message: "Meta WhatsApp webhook verification failed",
+			retryable: false,
+		});
+	}
+
+	logger.info("[Webhook] Meta WhatsApp webhook verified", {
+		event: "META_WA_WEBHOOK_VERIFIED",
+		status: "success",
+	});
+	return res.status(200).send(check.challenge);
+});
+
+/**
+ * POST /api/webhooks/meta-whatsapp
+ * Receives inbound WhatsApp messages and delivery receipts from Meta Cloud API.
+ * Enforces fail-closed X-Hub-Signature-256 HMAC-SHA256 verification over rawBody.
+ */
+router.post("/meta-whatsapp", (req: Request, res: Response) => {
+	const t0 = Date.now();
+	const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+	const signature =
+		typeof req.headers["x-hub-signature-256"] === "string"
+			? req.headers["x-hub-signature-256"]
+			: undefined;
+
+	const sigCheck = verifyMetaWebhookSignature(rawBody, signature);
+	if (!sigCheck.valid) {
+		const statusCode =
+			sigCheck.reason === "META_WHATSAPP_APP_SECRET_NOT_CONFIGURED" ? 503 : 401;
+		logger.warn("[Webhook] Meta WhatsApp signature verification rejected", {
+			event: "META_WA_WEBHOOK_SIGNATURE_INVALID",
+			reason: sigCheck.reason,
+			latency_ms: Date.now() - t0,
+			status: "rejected",
+		});
+		return res.status(statusCode).json({
+			error_code: sigCheck.reason ?? "INVALID_WEBHOOK_SIGNATURE",
+			message: "Invalid Meta WhatsApp webhook signature",
+			retryable: false,
+		});
+	}
+
+	const summary = metaWhatsAppService.handleWebhookPayload(req.body);
+	return res.status(200).json({
+		success: true,
+		data: {
+			processedMessages: summary.processedMessages,
+			processedStatuses: summary.processedStatuses,
+		},
+		meta: {
+			timestamp: new Date().toISOString(),
+			version: "1.0",
+			latency_ms: Date.now() - t0,
+		},
+	});
 });
 
 export const webhookRoutes = router;

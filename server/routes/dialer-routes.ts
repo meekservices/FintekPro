@@ -105,6 +105,35 @@ router.post("/call", requireAgent, async (req: any, res: Response) => {
 
 router.post("/webhook/exotel", async (req: Request, res: Response) => {
   try {
+    const {
+      extractRawBody,
+      verifyHmacSha256Signature,
+      verifySharedWebhookToken,
+    } = await import("../utils/webhook-security");
+    const exotelSecret = process.env.EXOTEL_WEBHOOK_SECRET;
+    const sigHeader = req.headers["x-exotel-signature"] as string | undefined;
+    const tokenParam =
+      typeof req.query.token === "string"
+        ? req.query.token
+        : (req.headers["x-exotel-token"] as string | undefined);
+
+    const authCheck = sigHeader
+      ? verifyHmacSha256Signature(extractRawBody(req), sigHeader, exotelSecret)
+      : verifySharedWebhookToken(tokenParam, exotelSecret);
+
+    if (!authCheck.valid) {
+      logger.warn("[ExotelDialerWebhook] Signature/token rejected", {
+        event: "EXOTEL_WEBHOOK_REJECTED",
+        reason: authCheck.reason,
+        status: "rejected",
+      });
+      return res.status(401).json({
+        error_code: authCheck.reason ?? "INVALID_WEBHOOK_SIGNATURE",
+        message: "Invalid or missing Exotel webhook credentials",
+        retryable: false,
+      });
+    }
+
     // Exotel sends URL-encoded form data or JSON
     const payload = req.body || {};
     const result = await exotelDialerService.handleExotelWebhook(payload);

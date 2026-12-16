@@ -3389,7 +3389,7 @@ async function buildSnapshotFromDBRows(): Promise<DailyMarketBriefSnapshot | nul
 	const rows = await db.execute(sql`
 		SELECT isin, symbol, price, change_percent, price_date, metadata, updated_at
 		FROM golden_prices
-		WHERE isin = ANY(${sql.raw(`ARRAY[${keyIsins.map(i => `'${i}'`).join(",")}]`)})
+		WHERE isin IN (${sql.join(keyIsins.map((i) => sql`${i}`), sql`, `)})
 		ORDER BY price_date DESC, updated_at DESC
 	`);
 

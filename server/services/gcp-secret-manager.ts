@@ -101,6 +101,11 @@ export const SECRET_MAP: Record<string, string> = {
   TWILIO_MESSAGING_SERVICE_SID:     "TWILIO_MESSAGING_SERVICE_SID",
   TWILIO_VERIFY_SERVICE_SID:        "TWILIO_VERIFY_SERVICE_SID",
   TWILIO_WHATSAPP_NUMBER:           "TWILIO_WHATSAPP_NUMBER",
+  // ── Communication — Meta WhatsApp Cloud API ──────────────────────────────────
+  META_WHATSAPP_ACCESS_TOKEN:       "META_WHATSAPP_ACCESS_TOKEN",
+  META_WHATSAPP_PHONE_NUMBER_ID:    "META_WHATSAPP_PHONE_NUMBER_ID",
+  META_WHATSAPP_APP_SECRET:         "META_WHATSAPP_APP_SECRET",
+  META_WHATSAPP_VERIFY_TOKEN:       "META_WHATSAPP_VERIFY_TOKEN",
   // ── Communication — Email ────────────────────────────────────────────────────
   EMAIL_HOST:                       "EMAIL_HOST",
   EMAIL_PORT:                       "EMAIL_PORT",
