@@ -8279,6 +8279,163 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_mp_tax_lots_portfolio_sym ON model_portfolio_tax_lots (portfolio_id, symbol, purchase_date);
+
+      -- CA Portal: Company & LLP Statutory Compliance Master Suite
+      CREATE TABLE IF NOT EXISTS ca_company_entities (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        client_user_id VARCHAR REFERENCES users(id),
+        entity_type VARCHAR(30) NOT NULL,
+        legal_name VARCHAR(255) NOT NULL,
+        trade_name VARCHAR(255),
+        cin_or_llpin VARCHAR(30),
+        pan VARCHAR(20) NOT NULL,
+        tan VARCHAR(20),
+        incorporation_date VARCHAR(20),
+        registered_state VARCHAR(60) NOT NULL DEFAULT 'Karnataka',
+        registered_address TEXT,
+        udyam_number VARCHAR(30),
+        udyam_category VARCHAR(20),
+        udyam_nic_codes JSONB DEFAULT '[]'::jsonb,
+        ptec_number VARCHAR(40),
+        ptrc_number VARCHAR(40),
+        pt_state VARCHAR(60),
+        epf_code VARCHAR(40),
+        esic_code VARCHAR(40),
+        shops_estab_number VARCHAR(60),
+        shops_estab_valid_till VARCHAR(20),
+        trade_license_number VARCHAR(60),
+        gst_filing_scheme VARCHAR(20) DEFAULT 'MONTHLY',
+        is_tax_audit_applicable BOOLEAN NOT NULL DEFAULT FALSE,
+        managed_by_desk VARCHAR(40) NOT NULL DEFAULT 'CA_PRACTICE',
+        is_own_company BOOLEAN NOT NULL DEFAULT FALSE,
+        status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+        authorized_signatories JSONB DEFAULT '[]'::jsonb,
+        primary_bank_details JSONB,
+        certificate_vault JSONB DEFAULT '[]'::jsonb,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_company_entities_partner ON ca_company_entities (ca_partner_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_company_entities_pan ON ca_company_entities (pan);
+
+      CREATE TABLE IF NOT EXISTS ca_entity_gstins (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        entity_id VARCHAR NOT NULL REFERENCES ca_company_entities(id) ON DELETE CASCADE,
+        ca_partner_id VARCHAR NOT NULL,
+        gstin VARCHAR(20) NOT NULL,
+        state_code VARCHAR(5) NOT NULL,
+        state_name VARCHAR(60) NOT NULL,
+        legal_name_on_gstn VARCHAR(255) NOT NULL,
+        trade_name_on_gstn VARCHAR(255),
+        registration_type VARCHAR(30) NOT NULL DEFAULT 'REGULAR',
+        filing_frequency VARCHAR(20) NOT NULL DEFAULT 'MONTHLY',
+        lut_arn VARCHAR(40),
+        lut_valid_till VARCHAR(20),
+        e_way_bill_synced BOOLEAN NOT NULL DEFAULT FALSE,
+        e_invoice_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        reg06_issue_date VARCHAR(20),
+        reg06_document_url TEXT,
+        status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_gstins_entity ON ca_entity_gstins (entity_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_entity_gstins_entity_gstin ON ca_entity_gstins (entity_id, gstin);
+
+      CREATE TABLE IF NOT EXISTS ca_entity_compliance_filings (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        entity_id VARCHAR NOT NULL REFERENCES ca_company_entities(id) ON DELETE CASCADE,
+        ca_partner_id VARCHAR NOT NULL,
+        regime VARCHAR(30) NOT NULL,
+        form_code VARCHAR(50) NOT NULL,
+        title VARCHAR(200) NOT NULL,
+        statutory_section VARCHAR(120),
+        period VARCHAR(40) NOT NULL,
+        financial_year VARCHAR(15) NOT NULL,
+        due_date VARCHAR(20) NOT NULL,
+        filed_date VARCHAR(20),
+        arn_or_ack_number VARCHAR(60),
+        challan_number VARCHAR(60),
+        tax_paid_amount NUMERIC(14, 2) DEFAULT 0,
+        late_fee_amount NUMERIC(14, 2) DEFAULT 0,
+        status VARCHAR(25) NOT NULL DEFAULT 'UPCOMING',
+        notes TEXT,
+        document_url TEXT,
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_filings_entity ON ca_entity_compliance_filings (entity_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_filings_regime_due ON ca_entity_compliance_filings (regime, due_date);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_entity_filings_idempotency ON ca_entity_compliance_filings (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_entity_notices (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        entity_id VARCHAR NOT NULL REFERENCES ca_company_entities(id) ON DELETE CASCADE,
+        ca_partner_id VARCHAR NOT NULL,
+        regime VARCHAR(30) NOT NULL,
+        notice_section VARCHAR(60) NOT NULL,
+        din_or_reference_no VARCHAR(80) NOT NULL,
+        assessment_or_tax_period VARCHAR(40) NOT NULL,
+        issue_date VARCHAR(20) NOT NULL,
+        response_due_date VARCHAR(20) NOT NULL,
+        demand_amount NUMERIC(14, 2) DEFAULT 0,
+        issue_summary TEXT,
+        status VARCHAR(25) NOT NULL DEFAULT 'OPEN',
+        rebuttal_draft TEXT,
+        reply_ack_number VARCHAR(60),
+        attachment_url TEXT,
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_notices_entity ON ca_entity_notices (entity_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_notices_regime_status ON ca_entity_notices (regime, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_entity_notices_idempotency ON ca_entity_notices (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_entity_dsc_tokens (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        entity_id VARCHAR REFERENCES ca_company_entities(id) ON DELETE SET NULL,
+        partner_id VARCHAR NOT NULL,
+        holder_name VARCHAR(180) NOT NULL,
+        holder_pan_or_din VARCHAR(30) NOT NULL,
+        holder_type VARCHAR(30) NOT NULL,
+        certifying_authority VARCHAR(40) NOT NULL,
+        serial_number VARCHAR(80) NOT NULL,
+        certificate_class VARCHAR(40) NOT NULL,
+        valid_from VARCHAR(20) NOT NULL,
+        valid_to VARCHAR(20) NOT NULL,
+        contact_email VARCHAR(120),
+        contact_mobile VARCHAR(20),
+        renewal_ordered BOOLEAN NOT NULL DEFAULT FALSE,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_dsc_partner ON ca_entity_dsc_tokens (partner_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_dsc_entity ON ca_entity_dsc_tokens (entity_id);
+
+      CREATE TABLE IF NOT EXISTS ca_entity_change_workflows (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        entity_id VARCHAR NOT NULL REFERENCES ca_company_entities(id) ON DELETE CASCADE,
+        ca_partner_id VARCHAR NOT NULL,
+        workflow_type VARCHAR(40) NOT NULL,
+        title VARCHAR(200) NOT NULL,
+        old_value TEXT,
+        new_value TEXT,
+        effective_date VARCHAR(20),
+        steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+        status VARCHAR(25) NOT NULL DEFAULT 'IN_PROGRESS',
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_entity_workflows_entity ON ca_entity_change_workflows (entity_id);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

@@ -16,7 +16,8 @@ import { caClientApprovalService } from "../services/ca-client-approval-service"
 import { caNoticeResolutionService } from "../services/ca-notice-resolution-service";
 import { caGstReconciliationService } from "../services/ca-gst-reconciliation-service";
 import { caMsmeAuditService } from "../services/ca-msme-audit-service";
-import { caComplianceCalendarService } from "../services/ca-compliance-calendar-service";
+import { caComplianceCalendarService, type CalendarRegime } from "../services/ca-compliance-calendar-service";
+import { caCompanyComplianceService } from "../services/ca-company-compliance-service";
 import { verifyICAIMembership } from "../services/icai-verification-service";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -1825,14 +1826,27 @@ router.get(
 	requirePartnerPortal,
 	async (req: Request, res: Response): Promise<void> => {
 		try {
-			const { year, month } = req.query;
+			const { year, month, state, regime, entityType } = req.query;
 			const y = year ? Number.parseInt(year as string) : undefined;
 			const m = month ? Number.parseInt(month as string) : undefined;
 
-			const deadlines = caComplianceCalendarService.getDeadlines(y, m);
-			res.json({ success: true, deadlines });
+			const deadlines = caComplianceCalendarService.getDeadlines(y, m, {
+				state: typeof state === "string" && state ? state : undefined,
+				regime: typeof regime === "string" && regime ? (regime as CalendarRegime) : undefined,
+				entityType: typeof entityType === "string" && entityType ? entityType : undefined,
+			});
+			res.json({
+				success: true,
+				deadlines,
+				meta: { timestamp: new Date().toISOString(), version: "2.0" },
+			});
 		} catch (error: unknown) {
-			res.status(500).json({ success: false, error: "Failed to fetch compliance calendar" });
+			res.status(500).json({
+				success: false,
+				error_code: "CA_CALENDAR_FETCH_FAILED",
+				message: "Failed to fetch compliance calendar",
+				retryable: true,
+			});
 		}
 	},
 );
@@ -1929,6 +1943,491 @@ router.post(
 			res.status(400).json({
 				success: false,
 				error: error instanceof Error ? error.message : "Failed to ingest tax amendment patch",
+			});
+		}
+	},
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMPANY & LLP STATUTORY COMPLIANCE MASTER (CA PORTAL + EXECUTIVE DESK)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const companyEntityCreateSchema = z.object({
+	entityType: z.enum(["LLP", "PRIVATE_LIMITED", "PUBLIC_LIMITED", "OPC", "PARTNERSHIP", "PROPRIETORSHIP"]),
+	legalName: z.string().min(2).max(255),
+	tradeName: z.string().max(255).optional(),
+	cinOrLlpin: z.string().max(30).optional(),
+	pan: z.string().length(10),
+	tan: z.string().max(20).optional(),
+	incorporationDate: z.string().optional(),
+	registeredState: z.string().default("Karnataka"),
+	registeredAddress: z.string().optional(),
+	udyamNumber: z.string().max(30).optional(),
+	udyamCategory: z.enum(["MICRO", "SMALL", "MEDIUM"]).optional(),
+	ptecNumber: z.string().max(40).optional(),
+	ptrcNumber: z.string().max(40).optional(),
+	ptState: z.string().max(60).optional(),
+	epfCode: z.string().max(40).optional(),
+	esicCode: z.string().max(40).optional(),
+	shopsEstabNumber: z.string().max(60).optional(),
+	shopsEstabValidTill: z.string().optional(),
+	tradeLicenseNumber: z.string().max(60).optional(),
+	gstFilingScheme: z.enum(["MONTHLY", "QRMP", "COMPOSITION", "EXEMPT"]).default("MONTHLY"),
+	isTaxAuditApplicable: z.boolean().default(false),
+	managedByDesk: z.enum(["EXECUTIVE_DESK", "CA_PRACTICE"]).default("CA_PRACTICE"),
+	isOwnCompany: z.boolean().default(false),
+});
+
+const gstinCreateSchema = z.object({
+	gstin: z.string().length(15),
+	stateCode: z.string().min(2).max(5),
+	stateName: z.string().min(2).max(60),
+	legalNameOnGstn: z.string().min(2).max(255),
+	tradeNameOnGstn: z.string().max(255).optional(),
+	registrationType: z.string().optional(),
+	filingFrequency: z.string().optional(),
+	lutArn: z.string().optional(),
+	lutValidTill: z.string().optional(),
+	eWayBillSynced: z.boolean().optional(),
+	eInvoiceEnabled: z.boolean().optional(),
+	reg06IssueDate: z.string().optional(),
+});
+
+const companyNoticeCreateSchema = z.object({
+	regime: z.enum(["INCOME_TAX", "GST", "TDS_TRACES", "ROC_MCA", "PROFESSIONAL_TAX", "EPF_ESIC"]),
+	noticeSection: z.string().min(2).max(60),
+	dinOrReferenceNo: z.string().min(4).max(80),
+	assessmentOrTaxPeriod: z.string().min(2).max(40),
+	issueDate: z.string(),
+	responseDueDate: z.string(),
+	demandAmount: z.coerce.number().min(0).default(0),
+	issueSummary: z.string().optional(),
+	idempotencyKey: z.string().max(120).optional(),
+});
+
+const changeWorkflowCreateSchema = z.object({
+	workflowType: z.enum(["NAME_CHANGE", "REGISTERED_OFFICE_CHANGE", "PARTNER_DIRECTOR_CHANGE", "BANK_ACCOUNT_CHANGE"]),
+	title: z.string().min(3).max(200),
+	oldValue: z.string().optional(),
+	newValue: z.string().optional(),
+	effectiveDate: z.string().optional(),
+});
+
+function resolveComplianceOwnerId(req: AuthRequest): string {
+	return req.user?.id || "executive-desk";
+}
+
+router.get(
+	"/companies",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		const start = Date.now();
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const page = Number.parseInt((req.query.page as string) || "1", 10);
+			const limit = Number.parseInt((req.query.limit as string) || "20", 10);
+			const result = await caCompanyComplianceService.listEntities(ownerId, page, limit);
+			logger.info("CA_COMPANIES_LISTED", {
+				event: "CA_COMPANIES_LISTED",
+				user_id: ownerId,
+				latency_ms: Date.now() - start,
+				status: "success",
+			});
+			res.json({
+				success: true,
+				data: result.items,
+				pagination: result.pagination,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			logger.error("CA_COMPANIES_LIST_FAILED", {
+				event: "CA_COMPANIES_LIST_FAILED",
+				user_id: req.user?.id,
+				latency_ms: Date.now() - start,
+				status: "error",
+				error,
+			});
+			res.status(500).json({
+				success: false,
+				error_code: "CA_COMPANIES_LIST_FAILED",
+				message: "Failed to load company compliance entities",
+				retryable: true,
+			});
+		}
+	},
+);
+
+router.post(
+	"/companies",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = companyEntityCreateSchema.parse(req.body);
+			const ownerId = resolveComplianceOwnerId(req);
+			const entity = await caCompanyComplianceService.createEntity({
+				...parsed,
+				caPartnerId: ownerId,
+			});
+			res.status(201).json({
+				success: true,
+				data: entity,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_COMPANY_CREATE_INVALID",
+				message: error instanceof Error ? error.message : "Invalid company compliance payload",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.get(
+	"/companies/:id",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const detail = await caCompanyComplianceService.getEntityDetail(ownerId, req.params.id);
+			if (!detail) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_COMPANY_NOT_FOUND",
+					message: "Company compliance entity not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: detail,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(500).json({
+				success: false,
+				error_code: "CA_COMPANY_DETAIL_FAILED",
+				message: "Failed to load company compliance detail",
+				retryable: true,
+			});
+		}
+	},
+);
+
+router.patch(
+	"/companies/:id",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const patch = companyEntityCreateSchema.partial().parse(req.body);
+			const updated = await caCompanyComplianceService.updateEntity(ownerId, req.params.id, patch);
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_COMPANY_NOT_FOUND",
+					message: "Company compliance entity not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_COMPANY_UPDATE_INVALID",
+				message: error instanceof Error ? error.message : "Invalid update payload",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.post(
+	"/companies/:id/gstins",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const parsed = gstinCreateSchema.parse(req.body);
+			const gstin = await caCompanyComplianceService.addGstin(ownerId, req.params.id, parsed);
+			res.status(201).json({
+				success: true,
+				data: gstin,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_GSTIN_CREATE_INVALID",
+				message: error instanceof Error ? error.message : "Failed to add GSTIN",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.post(
+	"/companies/:id/filings/generate",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const financialYear = String(req.body?.financialYear || "2026-27");
+			const result = await caCompanyComplianceService.generateFySchedule(ownerId, req.params.id, financialYear);
+			if (!result) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_COMPANY_NOT_FOUND",
+					message: "Company entity not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.status(201).json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_FILING_SCHEDULE_FAILED",
+				message: error instanceof Error ? error.message : "Failed to generate FY schedule",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.patch(
+	"/companies/:id/filings/:filingId",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const updated = await caCompanyComplianceService.updateFiling(
+				ownerId,
+				req.params.id,
+				req.params.filingId,
+				req.body || {},
+			);
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_FILING_NOT_FOUND",
+					message: "Compliance filing not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_FILING_UPDATE_FAILED",
+				message: error instanceof Error ? error.message : "Failed to update filing",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.post(
+	"/companies/:id/notices",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const parsed = companyNoticeCreateSchema.parse(req.body);
+			const notice = await caCompanyComplianceService.createNotice(ownerId, req.params.id, parsed);
+			res.status(201).json({
+				success: true,
+				data: notice,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_NOTICE_CREATE_INVALID",
+				message: error instanceof Error ? error.message : "Failed to log notice",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.post(
+	"/companies/:id/notices/draft-reply",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const { regime, noticeSection, dinOrReferenceNo, entityName, identifier, taxPeriod, issueDate, responseDueDate, demandAmount, issueSummary } = req.body;
+			const draft = caNoticeResolutionService.generateMultiRegimeNoticeDraft({
+				regime,
+				noticeSection,
+				dinOrReferenceNo,
+				entityName,
+				identifier,
+				taxPeriod,
+				issueDate,
+				responseDueDate,
+				demandAmount: Number(demandAmount || 0),
+				issueSummary,
+			});
+			res.json({
+				success: true,
+				data: draft,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_NOTICE_DRAFT_FAILED",
+				message: error instanceof Error ? error.message : "Failed to draft notice reply",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.patch(
+	"/companies/:id/notices/:noticeId",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const updated = await caCompanyComplianceService.updateNotice(
+				ownerId,
+				req.params.id,
+				req.params.noticeId,
+				req.body || {},
+			);
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_NOTICE_NOT_FOUND",
+					message: "Notice not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_NOTICE_UPDATE_FAILED",
+				message: error instanceof Error ? error.message : "Failed to update notice",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.post(
+	"/companies/:id/change-workflows",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const parsed = changeWorkflowCreateSchema.parse(req.body);
+			const workflow = await caCompanyComplianceService.createChangeWorkflow(ownerId, req.params.id, parsed);
+			if (!workflow) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_COMPANY_NOT_FOUND",
+					message: "Company entity not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.status(201).json({
+				success: true,
+				data: workflow,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_WORKFLOW_CREATE_FAILED",
+				message: error instanceof Error ? error.message : "Failed to create change workflow",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.patch(
+	"/companies/:id/change-workflows/:workflowId",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerId = resolveComplianceOwnerId(req);
+			const steps = Array.isArray(req.body?.steps) ? req.body.steps : [];
+			const updated = await caCompanyComplianceService.updateChangeWorkflow(
+				ownerId,
+				req.params.id,
+				req.params.workflowId,
+				steps,
+			);
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_WORKFLOW_NOT_FOUND",
+					message: "Change workflow not found",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "CA_WORKFLOW_UPDATE_FAILED",
+				message: error instanceof Error ? error.message : "Failed to update change workflow",
+				retryable: false,
 			});
 		}
 	},

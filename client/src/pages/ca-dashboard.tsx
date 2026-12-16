@@ -78,6 +78,7 @@ import { CAGstPanel } from "@/components/ca/ca-gst-panel";
 import { CAMsmePanel } from "@/components/ca/ca-msme-panel";
 import { CAComplianceRadarPanel } from "@/components/ca/ca-compliance-radar-panel";
 import { CAPracticeSaasPanel } from "@/components/ca/ca-practice-saas-panel";
+import { CACompanyCompliancePanel } from "@/components/ca/ca-company-compliance-panel";
 
 interface DashboardStats {
 	activeCases: number;
@@ -419,6 +420,10 @@ export default function CADashboard() {
 						<TabsTrigger value="overview" data-testid="tab-overview">
 							<BarChart3 className="h-4 w-4 mr-2" />
 							Overview
+						</TabsTrigger>
+						<TabsTrigger value="companies" data-testid="tab-companies">
+							<Building2 className="h-4 w-4 mr-2 text-indigo-500" />
+							Company Compliance
 						</TabsTrigger>
 						<TabsTrigger value="cases" data-testid="tab-cases">
 							<Briefcase className="h-4 w-4 mr-2" />
@@ -1324,6 +1329,10 @@ export default function CADashboard() {
 
 					<TabsContent value="practice_saas" className="mt-6">
 						<CAPracticeSaasPanel />
+					</TabsContent>
+
+					<TabsContent value="companies" className="mt-6">
+						<CACompanyCompliancePanel />
 					</TabsContent>
 				</Tabs>
 			</div>

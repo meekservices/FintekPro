@@ -343,6 +343,120 @@ Dated: ${new Date().toLocaleDateString("en-IN")}
 			reliefSought: `The Appellant prays that the impugned addition of ₹${input.proposedAdditionAmount.toLocaleString("en-IN")} and demand of ₹${input.demandAmount.toLocaleString("en-IN")} be deleted in full.`,
 		};
 	}
+
+	/**
+	 * Generates a structured statutory reply draft for non-ITD company notices
+	 * (GST ASMT-10 / DRC-01 / REG-03 / REG-17, TDS TRACES 200A, ROC/MCA, Professional Tax, EPF/ESIC).
+	 *
+	 * @param input Multi-regime notice metadata
+	 * @returns Structured draft reply with regime-specific statutory citations and explainability
+	 */
+	generateMultiRegimeNoticeDraft(input: {
+		regime: "GST" | "TDS_TRACES" | "ROC_MCA" | "PROFESSIONAL_TAX" | "EPF_ESIC";
+		noticeSection: string;
+		dinOrReferenceNo: string;
+		entityName: string;
+		identifier: string; // GSTIN / TAN / CIN-LLPIN / PTEC-PTRC
+		taxPeriod: string;
+		issueDate: string;
+		responseDueDate: string;
+		demandAmount: number;
+		issueSummary?: string;
+		caFirmName?: string;
+		caName?: string;
+	}): {
+		regime: string;
+		noticeSection: string;
+		dinOrReferenceNo: string;
+		statutoryReplyForm: string;
+		statutoryCitations: string[];
+		formattedReplyText: string;
+		engine_version: string;
+		calculation_timestamp: string;
+	} {
+		const configMap: Record<
+			string,
+			{ authority: string; replyForm: string; citations: string[] }
+		> = {
+			GST: {
+				authority: "THE PROPER OFFICER, GOODS AND SERVICES TAX",
+				replyForm:
+					input.noticeSection.toUpperCase().includes("ASMT-10")
+						? "FORM GST ASMT-11"
+						: input.noticeSection.toUpperCase().includes("REG-03")
+							? "FORM GST REG-04"
+							: input.noticeSection.toUpperCase().includes("REG-17")
+								? "FORM GST REG-18"
+								: "FORM GST DRC-06",
+				citations: [
+					"Section 61 / Rule 99 (Scrutiny of Returns)",
+					"Section 73 / 74 / Rule 142 (Show Cause Notice & Reply)",
+					"Section 16(2)(aa) & Rule 36(4) (GSTR-2B ITC Reconciliation)",
+				],
+			},
+			TDS_TRACES: {
+				authority: "THE DEPUTY COMMISSIONER OF INCOME TAX (CPC-TDS / TRACES)",
+				replyForm: "Online Correction Statement (Conso File) / Justification Report Reply",
+				citations: ["Section 200A (Processing of TDS Statements)", "Section 234E / 201(1A)", "Rule 31A"],
+			},
+			ROC_MCA: {
+				authority: "THE REGISTRAR OF COMPANIES (MINISTRY OF CORPORATE AFFAIRS)",
+				replyForm: "Written Representation / Form GNL-1 / Adjudication Reply",
+				citations: ["Companies Act, 2013 / LLP Act, 2008", "Section 454 (Adjudication of Penalties)"],
+			},
+			PROFESSIONAL_TAX: {
+				authority: "THE PROFESSIONAL TAX OFFICER, COMMERCIAL TAXES DEPARTMENT",
+				replyForm: "Written Clarification & Revised PT Challan Reconciliation",
+				citations: ["State Professional Tax Act (PTEC / PTRC Provisions)"],
+			},
+			EPF_ESIC: {
+				authority: "THE REGIONAL PROVIDENT FUND COMMISSIONER / ESIC AUTHORISED OFFICER",
+				replyForm: "Written Submission with ECR Challan & Wage Register Proof",
+				citations: ["Section 7A / 7Q / 14B of EPF & MP Act, 1952", "Section 45A of ESI Act, 1948"],
+			},
+		};
+
+		const cfg = configMap[input.regime] || configMap.GST;
+		const formattedReplyText = `
+BEFORE ${cfg.authority}
+IN THE MATTER OF: ${input.entityName} (${input.identifier})
+TAX / COMPLIANCE PERIOD: ${input.taxPeriod}
+REFERENCE / DIN: ${input.dinOrReferenceNo} DATED: ${input.issueDate}
+REPLY FORM: ${cfg.replyForm}
+
+SUBJECT: WRITTEN SUBMISSION IN RESPONSE TO NOTICE ${input.noticeSection}
+
+Respected Sir / Madam,
+
+Under instructions from and on behalf of ${input.entityName} (${input.identifier}), we respectfully submit our explanation in respect of the above-referenced notice dated ${input.issueDate}:
+
+1. FACTUAL SUMMARY:
+${input.issueSummary || "The entity has maintained full statutory books, challans, and reconciliations for the period under reference. The alleged variance/demand of ₹" + input.demandAmount.toLocaleString("en-IN") + " is purely reconcilable with filed returns and bank payment proofs."}
+
+2. STATUTORY GROUNDS & RECONCILIATION:
+- All primary supporting records, challans, and ledger reconciliations are enclosed herewith.
+- Relied provisions: ${cfg.citations.join("; ")}.
+
+3. PRAYER:
+It is respectfully prayed that the proceedings initiated vide ${input.noticeSection} (Ref: ${input.dinOrReferenceNo}) be dropped and the proposed demand of ₹${input.demandAmount.toLocaleString("en-IN")} be set aside in full.
+
+Yours faithfully,
+For ${input.caFirmName || "FintekPro Executive Compliance Desk"}
+${input.caName || "Authorized Representative / Chartered Accountant"}
+Dated: ${new Date().toLocaleDateString("en-IN")}
+`.trim();
+
+		return {
+			regime: input.regime,
+			noticeSection: input.noticeSection,
+			dinOrReferenceNo: input.dinOrReferenceNo,
+			statutoryReplyForm: cfg.replyForm,
+			statutoryCitations: cfg.citations,
+			formattedReplyText,
+			engine_version: this.engineVersion,
+			calculation_timestamp: new Date().toISOString(),
+		};
+	}
 }
 
 export const caNoticeResolutionService = new CANoticeResolutionService();

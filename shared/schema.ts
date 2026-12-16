@@ -10,6 +10,7 @@ export * from "./schema/pricing.ts";
 export * from "./schema/finvu.ts";
 export * from "./schema/desk-licenses.ts";
 export * from "./schema/nism-monetization.ts";
+export * from "./schema/ca-company-compliance.ts";
 import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, decimal, timestamp, jsonb, boolean, index, uniqueIndex, integer, date, bigint, numeric, serial, uuid, real, bigserial } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
