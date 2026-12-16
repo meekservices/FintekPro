@@ -368,4 +368,34 @@ describe("Prop Algo Paper Engine — Institutional Multi-Strategy Volatility Tar
 		expect(getInstitutionalRegimeSizingMultiplier("potd-tactical-alpha", "CRISIS_SHOCK")).toBe(0.0);
 		expect(getInstitutionalRegimeSizingMultiplier("long-short-derivatives", "CRISIS_SHOCK")).toBe(0.35);
 	});
+
+	it("allows protective SELL exit when sibling holds settled LONG, but blocks true same-cycle opposing wash order", () => {
+		const activePositions = [
+			{ engineId: "potd-tactical-alpha", symbol: "TCS", side: "LONG" },
+			{ engineId: "model-portfolio-core", symbol: "TCS", side: "LONG" },
+		];
+
+		// Protective exit of own LONG TCS when sibling also holds settled LONG TCS -> ALLOW
+		const protectiveExit = evaluateStpmAntiWash({
+			engineId: "model-portfolio-core",
+			symbol: "TCS",
+			action: "SELL",
+			activePositions,
+			isProtectiveExit: true,
+			sameCycleOrders: [],
+		});
+		expect(protectiveExit.passed).toBe(true);
+
+		// Same-cycle opposing BUY TCS in sibling engine -> BLOCK (true wash conflict)
+		const sameCycleWash = evaluateStpmAntiWash({
+			engineId: "model-portfolio-core",
+			symbol: "TCS",
+			action: "SELL",
+			activePositions,
+			isProtectiveExit: true,
+			sameCycleOrders: [{ engineId: "potd-tactical-alpha", symbol: "TCS", action: "BUY" }],
+		});
+		expect(sameCycleWash.passed).toBe(false);
+		expect(sameCycleWash.conflictEngineId).toBe("potd-tactical-alpha");
+	});
 });

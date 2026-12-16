@@ -37,7 +37,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.6.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.7.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -245,10 +245,39 @@ export function evaluateStpmAntiWash(params: {
 	symbol: string;
 	action: "BUY" | "SELL";
 	activePositions: Array<{ engineId: string; symbol: string; side: string }>;
+	/** True when closing an engine's own existing LONG position (stop-loss/target/time-stop exit) */
+	isProtectiveExit?: boolean;
+	/** Orders already dispatched by sibling PRO engines during the current evaluation cycle */
+	sameCycleOrders?: Array<{ engineId: string; symbol: string; action: "BUY" | "SELL" }>;
 }): { passed: boolean; conflictEngineId?: string; reason: string } {
 	const upperSymbol = params.symbol.toUpperCase().trim();
-	const opposingSide = params.action === "BUY" ? "SHORT" : "LONG";
+	const opposingAction: "BUY" | "SELL" = params.action === "BUY" ? "SELL" : "BUY";
 
+	// 1) True same-cycle wash trade check: ALWAYS block opposing orders on the same symbol within the same cycle
+	const sameCycleConflict = params.sameCycleOrders?.find(
+		(ord) =>
+			ord.engineId !== params.engineId &&
+			ord.symbol.toUpperCase().trim() === upperSymbol &&
+			ord.action === opposingAction,
+	);
+	if (sameCycleConflict) {
+		return {
+			passed: false,
+			conflictEngineId: sameCycleConflict.engineId,
+			reason: `STPM Anti-Wash Block: ${params.action} ${upperSymbol} in ${params.engineId} conflicts with active same-cycle ${sameCycleConflict.action} order in sibling PRO engine ${sameCycleConflict.engineId}`,
+		};
+	}
+
+	// 2) Protective SELL exit of own settled LONG position is NOT a wash trade against a sibling's settled LONG
+	if (params.isProtectiveExit && params.action === "SELL") {
+		return {
+			passed: true,
+			reason: "STPM Anti-Wash Check Passed (protective exit with no opposing same-cycle BUY order)",
+		};
+	}
+
+	// 3) Opening entries: block opening opposite a sibling PRO engine's existing directional position
+	const opposingSide = params.action === "BUY" ? "SHORT" : "LONG";
 	const conflict = params.activePositions.find(
 		(pos) =>
 			pos.engineId !== params.engineId &&
@@ -634,6 +663,7 @@ class PropAlgoPaperEngine {
 	private opsWindowEpochSec = 0;
 	private ordersInCurrentSec = 0;
 	private liveUsdInrRate = USD_INR_RATE;
+	private currentCycleOrders: Array<{ engineId: string; symbol: string; action: "BUY" | "SELL" }> = [];
 
 	/**
 	 * Refreshes the live USD/INR FX spot rate from FintekPro's verified macro SSOT
@@ -645,6 +675,24 @@ class PropAlgoPaperEngine {
 	 * Edge cases: Non-fatal 3s timeout; validates rate within [70, 120] sanity band.
 	 */
 	private async refreshLiveUsdInrRate(): Promise<number> {
+		// 1) Fast DB-first lookup from golden_prices (avoids triggering full India macro brief during US-only cycles)
+		try {
+			const fxRow = await db.execute(sql`
+				SELECT price FROM golden_prices
+				WHERE symbol IN ('USDINR', 'USD/INR', 'INR=X')
+				ORDER BY updated_at DESC NULLS LAST
+				LIMIT 1
+			`);
+			const raw = Number((fxRow.rows?.[0] as { price?: string | number } | undefined)?.price ?? 0);
+			if (Number.isFinite(raw) && raw >= 70 && raw <= 120) {
+				this.liveUsdInrRate = Number(raw.toFixed(4));
+				return this.liveUsdInrRate;
+			}
+		} catch {
+			/* fall through to macro benchmark */
+		}
+
+		// 2) Fallback: Macro SSOT benchmark
 		try {
 			const { getVerifiedMacroBenchmarks } = await import("./market-brief-engine");
 			const ssot = await Promise.race([
@@ -852,33 +900,61 @@ class PropAlgoPaperEngine {
 		const usSymbols = symbols.filter((s) => usUniverse.has(s));
 		const indiaSymbols = symbols.filter((s) => !usUniverse.has(s));
 
-		// 1) Try live Alpaca Market Data quotes for US symbols
+		// 1) Try live Alpaca Market Data snapshots for US symbols (gives live LTP + prevDailyBar for true dayChangePct)
 		if (usSymbols.length > 0) {
 			try {
 				const { alpacaMarketDataService } = await import("./alpaca/core/alpacaMarketDataService");
-				const quotes = (await alpacaMarketDataService.getLatestQuotes(usSymbols)) as Record<
-					string,
-					{ ap?: number; bp?: number }
-				>;
-				if (quotes && typeof quotes === "object") {
+				const snapshots = await alpacaMarketDataService.getLatestSnapshots(usSymbols);
+				if (snapshots && typeof snapshots === "object") {
 					for (const sym of usSymbols) {
-						const q = quotes[sym];
-						const ask = Number(q?.ap || 0);
-						const bid = Number(q?.bp || 0);
-						const midUsd = ask > 0 && bid > 0 ? (ask + bid) / 2 : ask || bid;
-						if (Number.isFinite(midUsd) && midUsd > 0) {
+						const snap = snapshots[sym];
+						const ask = Number(snap?.latestQuote?.ap || 0);
+						const bid = Number(snap?.latestQuote?.bp || 0);
+						const quoteMid = ask > 0 && bid > 0 ? (ask + bid) / 2 : ask || bid;
+						const tradePrice = Number(snap?.latestTrade?.p || 0);
+						const dailyClose = Number(snap?.dailyBar?.c || 0);
+						const liveUsd = tradePrice > 0 ? tradePrice : quoteMid > 0 ? quoteMid : dailyClose;
+						const prevCloseUsd = Number(snap?.prevDailyBar?.c || snap?.dailyBar?.o || 0);
+						const dayChangePct =
+							liveUsd > 0 && prevCloseUsd > 0
+								? Number((((liveUsd - prevCloseUsd) / prevCloseUsd) * 100).toFixed(3))
+								: 0;
+						if (Number.isFinite(liveUsd) && liveUsd > 0) {
 							map.set(sym, {
-								price: Number((midUsd * this.liveUsdInrRate).toFixed(4)),
-								dayChangePct: 0,
+								price: Number((liveUsd * this.liveUsdInrRate).toFixed(4)),
+								dayChangePct,
 								isin: null,
 							});
 						}
 					}
 				}
 			} catch (err: unknown) {
-				logger.warn("[PropAlgoPaperEngine] Alpaca live quote fetch unavailable, falling back to DB cache", {
+				logger.warn("[PropAlgoPaperEngine] Alpaca snapshots unavailable, falling back to latest quotes", {
 					error: err instanceof Error ? err.message : String(err),
 				});
+				try {
+					const { alpacaMarketDataService } = await import("./alpaca/core/alpacaMarketDataService");
+					const quotes = await alpacaMarketDataService.getLatestQuotes(usSymbols);
+					if (quotes && typeof quotes === "object") {
+						for (const sym of usSymbols) {
+							const q = quotes[sym];
+							const ask = Number(q?.ap || 0);
+							const bid = Number(q?.bp || 0);
+							const midUsd = ask > 0 && bid > 0 ? (ask + bid) / 2 : ask || bid;
+							if (Number.isFinite(midUsd) && midUsd > 0) {
+								map.set(sym, {
+									price: Number((midUsd * this.liveUsdInrRate).toFixed(4)),
+									dayChangePct: 0,
+									isin: null,
+								});
+							}
+						}
+					}
+				} catch (quoteErr: unknown) {
+					logger.warn("[PropAlgoPaperEngine] Alpaca live quote fetch unavailable, falling back to DB cache", {
+						error: quoteErr instanceof Error ? quoteErr.message : String(quoteErr),
+					});
+				}
 			}
 		}
 
@@ -1244,8 +1320,8 @@ class PropAlgoPaperEngine {
 					if (heldSymbols.has(sig.symbol)) continue;
 					const quote = priceMap.get(sig.symbol);
 					if (!quote) continue;
-					const slInr = Number(sig.stopLossPrice) * USD_INR_RATE;
-					const tgtInr = Number(sig.targetPrice) * USD_INR_RATE;
+					const slInr = Number(sig.stopLossPrice) * this.liveUsdInrRate;
+					const tgtInr = Number(sig.targetPrice) * this.liveUsdInrRate;
 					return {
 						symbol: sig.symbol,
 						price: quote.price,
@@ -1286,6 +1362,7 @@ class PropAlgoPaperEngine {
 	}> {
 		await this.ensureInitialized();
 		const startMs = Date.now();
+		this.currentCycleOrders = [];
 		await this.refreshLiveUsdInrRate();
 
 		// Enforce Global Emergency Kill-Switch before evaluating any engine
@@ -1715,6 +1792,8 @@ class PropAlgoPaperEngine {
 			symbol,
 			action,
 			activePositions: allActivePositions,
+			isProtectiveExit: action === "SELL" && !params.allowShortOpen,
+			sameCycleOrders: this.currentCycleOrders,
 		});
 
 		if (!stpmResult.passed) {
@@ -1984,6 +2063,7 @@ class PropAlgoPaperEngine {
 			})
 			.where(eq(propPaperAccounts.id, account.id));
 
+		this.currentCycleOrders.push({ engineId: account.engineId, symbol, action });
 		return true;
 	}
 

@@ -193,27 +193,33 @@ export class MarketBreadthService {
         breadthRegime = "BROAD_DECLINE";
       }
 
-      // 4. Upsert into market_breadth_history
-      await db.execute(sql`
-        INSERT INTO market_breadth_history (
-          date, advances, declines, unchanged,
-          advance_decline_ratio, pct_above_50_dma, pct_above_200_dma,
-          breadth_thrust_signal, total_market_cap_lakh_cr, created_at
-        ) VALUES (
-          ${dateStr}::date, ${advances}, ${declines}, ${unchanged},
-          ${adRatio}, ${pctAbove50}, ${pctAbove200},
-          ${breadthThrustSignal}, ${totalMarketCapLakhCr}, NOW()
-        )
-        ON CONFLICT (date) DO UPDATE SET
-          advances = EXCLUDED.advances,
-          declines = EXCLUDED.declines,
-          unchanged = EXCLUDED.unchanged,
-          advance_decline_ratio = EXCLUDED.advance_decline_ratio,
-          pct_above_50_dma = EXCLUDED.pct_above_50_dma,
-          pct_above_200_dma = EXCLUDED.pct_above_200_dma,
-          breadth_thrust_signal = EXCLUDED.breadth_thrust_signal,
-          total_market_cap_lakh_cr = EXCLUDED.total_market_cap_lakh_cr;
-      `);
+      // 4. Upsert into market_breadth_history (non-fatal audit persistence — never discard live breadth summary)
+      try {
+        await db.execute(sql`
+          INSERT INTO market_breadth_history (
+            date, advances, declines, unchanged,
+            advance_decline_ratio, pct_above_50_dma, pct_above_200_dma,
+            breadth_thrust_signal, total_market_cap_lakh_cr, created_at
+          ) VALUES (
+            ${dateStr}::date, ${advances}, ${declines}, ${unchanged},
+            ${adRatio}, ${pctAbove50}, ${pctAbove200},
+            ${breadthThrustSignal}, ${totalMarketCapLakhCr}, NOW()
+          )
+          ON CONFLICT (date) DO UPDATE SET
+            advances = EXCLUDED.advances,
+            declines = EXCLUDED.declines,
+            unchanged = EXCLUDED.unchanged,
+            advance_decline_ratio = EXCLUDED.advance_decline_ratio,
+            pct_above_50_dma = EXCLUDED.pct_above_50_dma,
+            pct_above_200_dma = EXCLUDED.pct_above_200_dma,
+            breadth_thrust_signal = EXCLUDED.breadth_thrust_signal,
+            total_market_cap_lakh_cr = EXCLUDED.total_market_cap_lakh_cr;
+        `);
+      } catch (persistErr: unknown) {
+        logger.warn("[MarketBreadth] Non-fatal history upsert warning", {
+          error: persistErr instanceof Error ? persistErr.message : String(persistErr),
+        });
+      }
 
       const summary: MarketBreadthSummary = {
         date: dateStr,

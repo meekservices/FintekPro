@@ -25,6 +25,21 @@ export interface AlpacaBar {
 	vw?: number;
 }
 
+export interface AlpacaTrade {
+	p?: number;
+	s?: number;
+	t?: string;
+	x?: string;
+}
+
+export interface AlpacaSnapshot {
+	latestTrade?: AlpacaTrade;
+	latestQuote?: AlpacaQuote;
+	minuteBar?: AlpacaBar;
+	dailyBar?: AlpacaBar;
+	prevDailyBar?: AlpacaBar;
+}
+
 export interface AlpacaTradingAccount {
 	id: string;
 	account_number: string;
@@ -118,6 +133,52 @@ export class AlpacaMarketDataService {
 			const message = error instanceof Error ? error.message : String(error);
 			logger.error("[AlpacaMarketData] Failed to fetch quotes", {
 				event: "ALPACA_QUOTES_ERROR",
+				symbolCount: symbols.length,
+				latency_ms: Date.now() - start,
+				status: "error",
+				error: message,
+			});
+			throw error;
+		}
+	}
+
+	/**
+	 * Fetches multi-symbol snapshots (latestTrade, latestQuote, dailyBar, prevDailyBar)
+	 * in a single call so intraday dayChangePct and volatility dispersion are exact.
+	 *
+	 * Inputs: symbols (non-empty string array, e.g. ["AAPL", "MSFT"])
+	 * Outputs: map of symbol -> AlpacaSnapshot
+	 * Edge cases: returns empty object if symbols is empty; defaults to IEX feed.
+	 */
+	async getLatestSnapshots(symbols: string[]): Promise<Record<string, AlpacaSnapshot>> {
+		if (!symbols.length) return {};
+		const start = Date.now();
+		const feed = process.env.ALPACA_DATA_FEED || "iex";
+		try {
+			const snapshots = await this.withRetry("getLatestSnapshots", async () => {
+				const headers = await alpacaAuthManager.getMarketDataAuthHeaders();
+				const response = await this.dataClient.get<Record<string, AlpacaSnapshot>>(
+					"/stocks/snapshots",
+					{
+						params: { symbols: symbols.join(","), feed },
+						headers,
+					},
+				);
+				return response.data ?? {};
+			});
+			logger.info("[AlpacaMarketData] Fetched latest snapshots", {
+				event: "ALPACA_SNAPSHOTS_FETCHED",
+				symbolCount: symbols.length,
+				resolvedCount: Object.keys(snapshots).length,
+				feed,
+				latency_ms: Date.now() - start,
+				status: "success",
+			});
+			return snapshots;
+		} catch (error: unknown) {
+			const message = error instanceof Error ? error.message : String(error);
+			logger.error("[AlpacaMarketData] Failed to fetch snapshots", {
+				event: "ALPACA_SNAPSHOTS_ERROR",
 				symbolCount: symbols.length,
 				latency_ms: Date.now() - start,
 				status: "error",

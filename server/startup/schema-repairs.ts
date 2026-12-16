@@ -7534,6 +7534,9 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         created_at               TIMESTAMPTZ DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_breadth_date ON market_breadth_history (date);
+      ALTER TABLE market_breadth_history ADD COLUMN IF NOT EXISTS unchanged INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE market_breadth_history ADD COLUMN IF NOT EXISTS breadth_thrust_signal BOOLEAN DEFAULT FALSE;
+      ALTER TABLE market_breadth_history ADD COLUMN IF NOT EXISTS total_market_cap_lakh_cr DECIMAL(15, 2) DEFAULT 468.5;
       DELETE FROM market_breadth_history a USING market_breadth_history b
         WHERE a.ctid < b.ctid AND a.date = b.date;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_breadth_date_unique ON market_breadth_history (date);
