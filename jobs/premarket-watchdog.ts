@@ -325,6 +325,46 @@ async function runJobBody(): Promise<number> {
 			});
 		}
 
+		// 6. Autonomous 6-Desk Executive Sub-Agent Pre-Market Audit Sweep
+		const execStart = Date.now();
+		try {
+			const { executiveSubAgentEngine } = await import(
+				"../server/services/admin-copilot/executiveSubAgents"
+			);
+			const roles = ["coo", "cfo", "cbo", "cco", "cto", "cio"] as const;
+			const audits = await Promise.all(
+				roles.map((r) =>
+					executiveSubAgentEngine
+						.runAutonomousAudit(r, "premarket-watchdog")
+						.then((res) => ({ role: r, ...res }))
+						.catch((err: unknown) => ({
+							role: r,
+							success: false,
+							health: "degraded" as const,
+							draftsGenerated: 0,
+							auditSummary: err instanceof Error ? err.message : String(err),
+							durationMs: 0,
+						})),
+				),
+			);
+			const alertDesks = audits.filter((a) => a.health === "alert").map((a) => a.role.toUpperCase());
+			const degradedDesks = audits.filter((a) => a.health === "degraded").map((a) => a.role.toUpperCase());
+			const totalDrafts = audits.reduce((s, a) => s + a.draftsGenerated, 0);
+			checks.push({
+				name: "executive_desk_6_agent_sweep",
+				status: alertDesks.length > 0 ? "critical" : degradedDesks.length > 0 ? "warning" : "healthy",
+				latencyMs: Date.now() - execStart,
+				details: `6/6 desks audited (${totalDrafts} drafts) · Alert: [${alertDesks.join(", ") || "none"}] · Degraded: [${degradedDesks.join(", ") || "none"}]`,
+			});
+		} catch (execErr: any) {
+			checks.push({
+				name: "executive_desk_6_agent_sweep",
+				status: "warning",
+				latencyMs: Date.now() - execStart,
+				details: `Executive Desk sweep warning: ${execErr?.message}`,
+			});
+		}
+
 		// Log summary
 		const hasCritical = checks.some((c) => c.status === "critical");
 		const hasWarning = checks.some((c) => c.status === "warning");

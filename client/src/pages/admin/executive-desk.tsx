@@ -781,6 +781,39 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 	const mentorshipData = mentorshipResponse?.data;
 	const currentDirective = mentorshipData?.deskDirectives?.[currentRole];
 
+	// ── Live LLM-Grounded "Ask Iris Mentor" Coach Mutation ──────────────────────
+	const [mentorQuestion, setMentorQuestion] = useState("");
+	const [mentorAnswer, setMentorAnswer] = useState<{
+		mentorGuidance: string;
+		practicalRecommendations: string[];
+		regulatoryChecklist: string[];
+		timestamp: string;
+	} | null>(null);
+
+	const mentorshipAdviceMutation = useMutation({
+		mutationFn: async (question: string) => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/mentorship-advice", {
+				role: currentRole,
+				topic: currentDirective?.priorityFocus || `${currentRole.toUpperCase()} Operations`,
+				question,
+			});
+			return res.json();
+		},
+		onSuccess: (res) => {
+			if (res?.data) {
+				setMentorAnswer(res.data);
+				setMentorQuestion("");
+			}
+		},
+		onError: (err: any) => {
+			toast({
+				title: "Iris Mentor Unavailable",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
 	// ── Deep Autonomous Audit Mutation ───────────────────────────────────────────
 	const auditMutation = useMutation({
 		mutationFn: async () => {
@@ -2070,7 +2103,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 									<Compass className="h-3.5 w-3.5 text-indigo-500" />
 									Active Cross-Desk Operational Pipelines
 								</span>
-								<span className="text-[10px] text-muted-foreground font-mono">Synchronized Across 5 Desks</span>
+								<span className="text-[10px] text-muted-foreground font-mono">Synchronized Across 6 Desks</span>
 							</div>
 							<div className="grid gap-2 sm:grid-cols-2">
 								{mentorshipData.activeCrossDeskWorkflows.map((wf) => (
@@ -2094,6 +2127,58 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 							</div>
 						</div>
 					)}
+
+					{/* Interactive Ask Iris Mentor (Live LLM-Grounded Coach) */}
+					<div className="p-3 rounded-lg bg-muted/40 border border-indigo-500/20 space-y-2.5">
+						<div className="flex flex-col sm:flex-row gap-2">
+							<input
+								type="text"
+								value={mentorQuestion}
+								onChange={(e) => setMentorQuestion(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" && mentorQuestion.trim() && !mentorshipAdviceMutation.isPending) {
+										mentorshipAdviceMutation.mutate(mentorQuestion.trim());
+									}
+								}}
+								placeholder={`Ask Iris Mentor about ${config.title} KPIs, risks, or SEBI compliance...`}
+								className="flex-1 h-8 px-3 rounded-md border border-border bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
+							/>
+							<Button
+								size="sm"
+								className="h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5"
+								disabled={!mentorQuestion.trim() || mentorshipAdviceMutation.isPending}
+								onClick={() => mentorshipAdviceMutation.mutate(mentorQuestion.trim())}
+							>
+								<Brain className="h-3.5 w-3.5" />
+								<span>{mentorshipAdviceMutation.isPending ? "Consulting..." : "Ask Iris"}</span>
+							</Button>
+						</div>
+						{mentorAnswer && (
+							<div className="p-3 rounded-md bg-card border border-indigo-500/30 space-y-2 text-xs">
+								<p className="text-foreground leading-relaxed">{mentorAnswer.mentorGuidance}</p>
+								{mentorAnswer.practicalRecommendations.length > 0 && (
+									<div>
+										<span className="text-[10px] font-bold uppercase tracking-wider text-indigo-500">Recommended Actions</span>
+										<ul className="list-disc pl-4 mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+											{mentorAnswer.practicalRecommendations.map((r, i) => (
+												<li key={i}>{r}</li>
+											))}
+										</ul>
+									</div>
+								)}
+								{mentorAnswer.regulatoryChecklist.length > 0 && (
+									<div>
+										<span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">SEBI / FASP-AI Guardrails</span>
+										<ul className="list-disc pl-4 mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+											{mentorAnswer.regulatoryChecklist.map((c, i) => (
+												<li key={i}>{c}</li>
+											))}
+										</ul>
+									</div>
+								)}
+							</div>
+						)}
+					</div>
 
 					{/* Desk-Specific Team Coaching Directive */}
 					{currentDirective && (

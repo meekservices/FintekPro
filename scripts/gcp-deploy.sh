@@ -514,9 +514,15 @@ run_job_update_bg "fintekpro-regulatory-sync" upsert_job fintekpro-regulatory-sy
   --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest"
 
 run_job_update_bg "fintekpro-premarket-watchdog" upsert_job fintekpro-premarket-watchdog \
+  $VPC_CONNECTOR_FLAG \
+  --memory=2Gi \
+  --cpu=1 \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
   --command="node" \
   --args="dist/jobs/premarket-watchdog.js" \
-  --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,SANDBOX_API_KEY=SANDBOX_API_KEY:latest,SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FMP_API_KEY=FMP_API_KEY:latest"
+  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,SANDBOX_API_KEY=SANDBOX_API_KEY:latest,SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FMP_API_KEY=FMP_API_KEY:latest" \
+  --max-retries=1 \
+  --task-timeout=300
 
 run_job_update_bg "fintekpro-market-intel" upsert_job fintekpro-market-intel \
   --memory=2Gi \
