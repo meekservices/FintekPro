@@ -7,11 +7,14 @@ import {
 	evaluateGraduationGates,
 	evaluateKillSwitchGuard,
 	evaluateLivePilotGuard,
+	evaluateOptionSpreadExit,
 	evaluatePropDeskDrift,
+	evaluateSpreadExpectancyGate,
 	evaluateStpmAntiWash,
 	getInstitutionalRegimeSizingMultiplier,
 	getIstTradingDateKey,
 	PROP_PAPER_ENGINE_VERSION,
+	sequenceSpreadUnwindLegs,
 } from "../services/prop-algo-paper-engine";
 import type { PropPaperAccount } from "@shared/schema/prop-algo-paper";
 
@@ -397,5 +400,86 @@ describe("Prop Algo Paper Engine — Institutional Multi-Strategy Volatility Tar
 		});
 		expect(sameCycleWash.passed).toBe(false);
 		expect(sameCycleWash.conflictEngineId).toBe("potd-tactical-alpha");
+	});
+});
+
+describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Atomic Unwind (v1.8.0)", () => {
+	it("builds a 4-leg defined-risk Iron Condor in CHOPPY_ROTATION with BUY wings in Phase 1 and positive net expectancy", () => {
+		const condor = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24500,
+			dayChangePct: 0.25,
+			availableCapitalInr: 250_000,
+			expiryTag: "2612",
+			regime: "CHOPPY_ROTATION",
+		});
+
+		expect(condor.strategyName).toBe("Iron Condor");
+		expect(condor.structureType).toBe("NET_CREDIT");
+		expect(condor.popPct).toBe(76);
+		expect(condor.sequencedLegs).toHaveLength(4);
+		expect(condor.sequencedLegs.slice(0, 2).every((l) => l.side === "buy" && l.executionPhase === 1)).toBe(true);
+		expect(condor.sequencedLegs.slice(2).every((l) => l.side === "sell" && l.executionPhase === 2)).toBe(true);
+		expect(condor.expectedValueNetInr).toBeGreaterThan(0);
+		expect(condor.expectancyPassed).toBe(true);
+	});
+
+	it("builds Bull Put / Bear Call Credit Spreads in moderate TRENDING_CALM and rejects negative-EV micro spreads", () => {
+		const bullPut = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24500,
+			dayChangePct: 0.85,
+			availableCapitalInr: 250_000,
+			expiryTag: "2612",
+			regime: "TRENDING_CALM",
+		});
+		expect(bullPut.strategyName).toBe("Bull Put Credit Spread");
+		expect(bullPut.structureType).toBe("NET_CREDIT");
+		expect(bullPut.popPct).toBe(72);
+		expect(bullPut.expectancyPassed).toBe(true);
+
+		// Micro/negative-EV spread fails friction gate
+		const badSpread = evaluateSpreadExpectancyGate({
+			legs: [
+				{ side: "buy", qty: 75, estimatedPremium: 10 },
+				{ side: "sell", qty: 75, estimatedPremium: 11 },
+			],
+			popPct: 45,
+			maxProfitInr: 75,
+			maxLossInr: 3675,
+		});
+		expect(badSpread.passed).toBe(false);
+		expect(badSpread.expectedValueNetInr).toBeLessThan(0);
+	});
+
+	it("harvests credit at 55% max profit, enforces Thursday 14:45 IST STT guard, and unwinds SHORT legs before LONG hedges", () => {
+		const openLegs = [
+			{ symbol: "NIFTY261224200PE", side: "LONG", quantity: 75, avgEntryPrice: 40, markPrice: 18 },
+			{ symbol: "NIFTY261224400PE", side: "SHORT", quantity: 75, avgEntryPrice: 140, markPrice: 55 },
+		];
+		// Net credit = (140 - 40)*75 = ₹7,500; Unrealized P&L = (140-55)*75 + (18-40)*75 = 6375 - 1650 = +₹4,725 (63% > 55%)
+		const harvest = evaluateOptionSpreadExit({
+			legs: openLegs,
+			now: new Date("2026-12-16T06:00:00.000Z"), // Wednesday 11:30 IST
+		});
+		expect(harvest.shouldExit).toBe(true);
+		expect(harvest.trigger).toBe("PROFIT_HARVEST_55PCT");
+
+		// Thursday 14:50 IST (09:20 UTC) -> Expiry STT guard triggers even if P&L is flat
+		const expiryGuard = evaluateOptionSpreadExit({
+			legs: openLegs.map((l) => ({ ...l, markPrice: l.avgEntryPrice })),
+			now: new Date("2026-12-17T09:20:00.000Z"), // Thursday 14:50 IST
+		});
+		expect(expiryGuard.shouldExit).toBe(true);
+		expect(expiryGuard.trigger).toBe("EXPIRY_DAY_1445_STT_GUARD");
+
+		// Unwind must BUY-to-close SHORT leg (Phase 1) before SELL-to-close LONG hedge (Phase 2)
+		const unwind = sequenceSpreadUnwindLegs(openLegs);
+		expect(unwind[0].closeAction).toBe("BUY");
+		expect(unwind[0].unwindPhase).toBe(1);
+		expect(unwind[0].leg.side).toBe("SHORT");
+		expect(unwind[1].closeAction).toBe("SELL");
+		expect(unwind[1].unwindPhase).toBe(2);
+		expect(unwind[1].leg.side).toBe("LONG");
 	});
 });

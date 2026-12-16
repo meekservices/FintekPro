@@ -37,7 +37,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.7.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.8.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -268,11 +268,12 @@ export function evaluateStpmAntiWash(params: {
 		};
 	}
 
-	// 2) Protective SELL exit of own settled LONG position is NOT a wash trade against a sibling's settled LONG
-	if (params.isProtectiveExit && params.action === "SELL") {
+	// 2) Protective exit of own settled position (SELL-to-close LONG or BUY-to-close SHORT option leg)
+	// is NOT a wash trade against a sibling's settled position when no same-cycle opposing order exists.
+	if (params.isProtectiveExit) {
 		return {
 			passed: true,
-			reason: "STPM Anti-Wash Check Passed (protective exit with no opposing same-cycle BUY order)",
+			reason: "STPM Anti-Wash Check Passed (protective exit with no opposing same-cycle order)",
 		};
 	}
 
@@ -463,25 +464,258 @@ export interface OptionSpreadLegPlan {
 	slices: Array<{ sliceIndex: number; totalSlices: number; qty: number; slice: boolean }>;
 }
 
+export type OptionSpreadStrategyName =
+	| "Bull Call Spread"
+	| "Bear Put Spread"
+	| "Bull Put Credit Spread"
+	| "Bear Call Credit Spread"
+	| "Iron Condor";
+
 export interface SequencedOptionSpreadPlan {
-	strategyName: "Bull Call Spread" | "Bear Put Spread";
+	strategyName: OptionSpreadStrategyName;
+	structureType: "NET_CREDIT" | "NET_DEBIT";
 	underlying: string;
 	spotPrice: number;
 	sequencedLegs: OptionSpreadLegPlan[];
 	estimatedSpanSavingsPct: number;
 	isFullyHedged: boolean;
+	popPct: number;
+	maxProfitInr: number;
+	maxLossInr: number;
+	roundTripFrictionInr: number;
+	expectedValueNetInr: number;
+	expectancyPassed: boolean;
 	engineVersion: string;
 	calculationTimestamp: string;
 }
 
 /**
- * Builds a deterministic, strictly hedged 2-leg NSE F&O option spread (Bull Call or Bear Put),
- * sequences BUY hedge legs in Phase 1 before SELL short legs in Phase 2 (for 60–75% SPAN margin relief),
- * and slices each leg against NSE freeze limits (`NIFTY` 1800, `BANKNIFTY` 900).
- * Naked short option strategies are strictly prohibited.
+ * Evaluates pre-trade mathematical expectancy net of all Indian NSE F&O statutory charges
+ * (0.10% option-sell STT, brokerage, exchange fees, SEBI fee, stamp duty, GST) and 20 bps/leg slippage.
  *
- * @param params - Underlying spot price, session momentum, and capital allocation
- * @returns Sequenced & freeze-sliced multi-leg option basket plan
+ * Hurdle:
+ *   1) Net Expected Value E_net = (POP * MaxProfit) - ((1 - POP) * MaxLoss) - RoundTripFriction > 0
+ *   2) MaxProfit >= 2.5 * RoundTripFriction
+ */
+export function evaluateSpreadExpectancyGate(params: {
+	legs: Array<{ side: "buy" | "sell"; qty: number; estimatedPremium: number }>;
+	popPct: number;
+	maxProfitInr: number;
+	maxLossInr: number;
+	slippageBpsPerLeg?: number;
+}): {
+	roundTripFrictionInr: number;
+	expectedValueNetInr: number;
+	rewardToFrictionRatio: number;
+	passed: boolean;
+	reason: string;
+} {
+	const slippageBps = params.slippageBpsPerLeg ?? DEFAULT_INDIA_SLIPPAGE_BPS;
+	let totalTaxesInr = 0;
+	let totalSlippageInr = 0;
+
+	for (const leg of params.legs) {
+		const gross = leg.estimatedPremium * leg.qty;
+		const openAction = leg.side === "buy" ? "BUY" : "SELL";
+		const closeAction = leg.side === "buy" ? "SELL" : "BUY";
+		const openCharges = computeStatutoryCharges(gross, openAction, "NSE_FO", leg.qty);
+		const closeCharges = computeStatutoryCharges(gross, closeAction, "NSE_FO", leg.qty);
+		totalTaxesInr += openCharges.totalCharges + closeCharges.totalCharges;
+		// Entry + exit adverse slippage per leg
+		totalSlippageInr += gross * (slippageBps / 10000) * 2;
+	}
+
+	const roundTripFrictionInr = Number((totalTaxesInr + totalSlippageInr).toFixed(2));
+	const p = Math.min(0.95, Math.max(0.05, params.popPct / 100));
+	const expectedValueNetInr = Number(
+		(p * params.maxProfitInr - (1 - p) * params.maxLossInr - roundTripFrictionInr).toFixed(2),
+	);
+	const rewardToFrictionRatio =
+		roundTripFrictionInr > 0 ? Number((params.maxProfitInr / roundTripFrictionInr).toFixed(2)) : 99;
+	const passed = expectedValueNetInr > 0 && params.maxProfitInr >= 2.5 * roundTripFrictionInr;
+
+	return {
+		roundTripFrictionInr,
+		expectedValueNetInr,
+		rewardToFrictionRatio,
+		passed,
+		reason: passed
+			? `Expectancy Gate Passed: E_net=+₹${expectedValueNetInr} (POP ${params.popPct}%, MaxProfit ₹${params.maxProfitInr.toFixed(0)} = ${rewardToFrictionRatio}x friction ₹${roundTripFrictionInr})`
+			: `Expectancy Gate Rejected: E_net=₹${expectedValueNetInr} (MaxProfit ₹${params.maxProfitInr.toFixed(0)} vs friction ₹${roundTripFrictionInr}, ratio ${rewardToFrictionRatio}x < 2.5x)`,
+	};
+}
+
+/**
+ * Deterministic option contract mark-to-market estimator from live underlying spot price.
+ * Used when direct option-chain quote is unavailable so multi-leg spreads mark accurately
+ * and trigger 55% profit harvesting / defined spread stop-losses.
+ */
+export function estimateOptionContractMarkPrice(params: {
+	contractSymbol: string;
+	spotPrice: number;
+	heldDays?: number;
+}): number | null {
+	const match = params.contractSymbol.toUpperCase().match(/^([A-Z]+)\d{4}(\d+)(CE|PE)$/);
+	if (!match || !Number.isFinite(params.spotPrice) || params.spotPrice <= 0) return null;
+	const strike = Number(match[2]);
+	const optType = match[3] as "CE" | "PE";
+	if (!Number.isFinite(strike) || strike <= 0) return null;
+
+	const intrinsic =
+		optType === "CE" ? Math.max(0, params.spotPrice - strike) : Math.max(0, strike - params.spotPrice);
+	const moneynessDistPct = Math.abs(params.spotPrice - strike) / params.spotPrice;
+	// Time-value decay factor across 5-day weekly cycle (min 15% residual extrinsic before expiry)
+	const thetaFactor = Math.max(0.15, 1 - Math.min(4.5, Math.max(0, params.heldDays ?? 0)) / 5.5);
+	const baseAtmTimeValue = params.spotPrice * 0.012 * thetaFactor;
+	const extrinsic = baseAtmTimeValue * Math.exp(-moneynessDistPct * 65);
+	return Number(Math.max(1.5, intrinsic + extrinsic).toFixed(2));
+}
+
+export interface OptionSpreadExitEvaluation {
+	shouldExit: boolean;
+	trigger?: "PROFIT_HARVEST_55PCT" | "EXPIRY_DAY_1445_STT_GUARD" | "SPREAD_STOP_LOSS";
+	combinedUnrealizedPnlInr: number;
+	netEntryCreditInr: number;
+	reason: string;
+}
+
+/**
+ * Evaluates atomic basket-level exit triggers across all open option legs of a spread:
+ *   1) 55% Max-Profit Harvester (captures bulk of VRP/Theta before late-stage gamma risk)
+ *   2) Thursday 14:45 IST Expiry-Day Auto-Square-Off (eliminates NSE 0.125% ITM exercise STT trap)
+ *   3) Defined Spread Stop-Loss (1.25x net credit on credit spreads, or 50% of net debit on debit spreads)
+ */
+export function evaluateOptionSpreadExit(params: {
+	legs: Array<{
+		symbol: string;
+		side: string;
+		quantity: number;
+		avgEntryPrice: number;
+		markPrice: number;
+	}>;
+	now?: Date;
+}): OptionSpreadExitEvaluation {
+	if (params.legs.length === 0) {
+		return {
+			shouldExit: false,
+			combinedUnrealizedPnlInr: 0,
+			netEntryCreditInr: 0,
+			reason: "No open option legs",
+		};
+	}
+
+	let combinedPnl = 0;
+	let totalShortCredit = 0;
+	let totalLongDebit = 0;
+
+	for (const leg of params.legs) {
+		const isShort = leg.side.toUpperCase() === "SHORT";
+		if (isShort) {
+			totalShortCredit += leg.avgEntryPrice * leg.quantity;
+			combinedPnl += (leg.avgEntryPrice - leg.markPrice) * leg.quantity;
+		} else {
+			totalLongDebit += leg.avgEntryPrice * leg.quantity;
+			combinedPnl += (leg.markPrice - leg.avgEntryPrice) * leg.quantity;
+		}
+	}
+
+	const netEntryCreditInr = Number((totalShortCredit - totalLongDebit).toFixed(2));
+	const combinedUnrealizedPnlInr = Number(combinedPnl.toFixed(2));
+
+	// Check NSE Thursday expiry day >= 14:45 IST (09:15 UTC => 14:45 IST = 885 mins IST)
+	const now = params.now ?? new Date();
+	const istDate = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+	const isThursdayIst = istDate.getUTCDay() === 4;
+	const minsIst = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+	if (isThursdayIst && minsIst >= 14 * 60 + 45) {
+		return {
+			shouldExit: true,
+			trigger: "EXPIRY_DAY_1445_STT_GUARD",
+			combinedUnrealizedPnlInr,
+			netEntryCreditInr,
+			reason: "Expiry-day 14:45 IST auto-square-off (prevents NSE 0.125% ITM option exercise STT trap & gamma pin risk)",
+		};
+	}
+
+	if (netEntryCreditInr > 0) {
+		// Net Credit Spread or Iron Condor
+		const harvestTarget = netEntryCreditInr * 0.55;
+		const stopLossFloor = -netEntryCreditInr * 1.25;
+		if (combinedUnrealizedPnlInr >= harvestTarget) {
+			return {
+				shouldExit: true,
+				trigger: "PROFIT_HARVEST_55PCT",
+				combinedUnrealizedPnlInr,
+				netEntryCreditInr,
+				reason: `55% Credit Harvester triggered (+₹${combinedUnrealizedPnlInr.toFixed(0)} >= 55% of ₹${netEntryCreditInr.toFixed(0)} max credit)`,
+			};
+		}
+		if (combinedUnrealizedPnlInr <= stopLossFloor) {
+			return {
+				shouldExit: true,
+				trigger: "SPREAD_STOP_LOSS",
+				combinedUnrealizedPnlInr,
+				netEntryCreditInr,
+				reason: `Defined credit spread stop-loss triggered (₹${combinedUnrealizedPnlInr.toFixed(0)} <= -1.25x credit ₹${stopLossFloor.toFixed(0)})`,
+			};
+		}
+	} else {
+		// Net Debit Spread
+		const netDebit = Math.max(1, Math.abs(netEntryCreditInr));
+		if (combinedUnrealizedPnlInr >= netDebit * 0.65) {
+			return {
+				shouldExit: true,
+				trigger: "PROFIT_HARVEST_55PCT",
+				combinedUnrealizedPnlInr,
+				netEntryCreditInr,
+				reason: `Debit spread profit target captured (+₹${combinedUnrealizedPnlInr.toFixed(0)} on ₹${netDebit.toFixed(0)} net debit)`,
+			};
+		}
+		if (combinedUnrealizedPnlInr <= -netDebit * 0.5) {
+			return {
+				shouldExit: true,
+				trigger: "SPREAD_STOP_LOSS",
+				combinedUnrealizedPnlInr,
+				netEntryCreditInr,
+				reason: `Debit spread 50% risk cap triggered (₹${combinedUnrealizedPnlInr.toFixed(0)} on ₹${netDebit.toFixed(0)} net debit)`,
+			};
+		}
+	}
+
+	return {
+		shouldExit: false,
+		combinedUnrealizedPnlInr,
+		netEntryCreditInr,
+		reason: "Spread within target & risk envelope",
+	};
+}
+
+/**
+ * Orders open option spread legs for atomic unwind:
+ *   Phase 1: BUY-to-close all SHORT legs FIRST
+ *   Phase 2: SELL-to-close all LONG hedge legs SECOND
+ * Guarantees the account is never left with an unhedged naked short option during unwind.
+ */
+export function sequenceSpreadUnwindLegs<T extends { side: string }>(
+	openLegs: ReadonlyArray<T>,
+): Array<{ leg: T; closeAction: "BUY" | "SELL"; unwindPhase: 1 | 2 }> {
+	const shorts = openLegs
+		.filter((l) => l.side.toUpperCase() === "SHORT")
+		.map((leg) => ({ leg, closeAction: "BUY" as const, unwindPhase: 1 as const }));
+	const longs = openLegs
+		.filter((l) => l.side.toUpperCase() !== "SHORT")
+		.map((leg) => ({ leg, closeAction: "SELL" as const, unwindPhase: 2 as const }));
+	return [...shorts, ...longs];
+}
+
+/**
+ * Builds a deterministic, strictly hedged NSE F&O option spread matched to the live regime:
+ *   - CHOPPY_ROTATION / HIGH_VOL_STRESS / CRISIS_SHOCK -> 4-Leg Defined-Risk Iron Condor (VRP harvest, ~76-78% POP)
+ *   - TRENDING_CALM (moderate trend <=1.6%)            -> Bull Put / Bear Call Credit Spread (~72% POP)
+ *   - Breakout (>1.6%) or regime omitted (default)     -> Bull Call / Bear Put Debit Spread (~55% POP)
+ *
+ * Sequences BUY hedge legs in Phase 1 before SELL short legs in Phase 2 (for 60–75% SPAN margin relief),
+ * slices each leg against NSE freeze limits, and evaluates pre-trade net-of-friction expectancy.
  */
 export function buildSequencedOptionSpreadBasket(params: {
 	underlying: string;
@@ -490,6 +724,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 	availableCapitalInr: number;
 	expiryTag?: string;
 	lots?: number;
+	regime?: IntradayMarketRegime;
 }): SequencedOptionSpreadPlan {
 	const upper = params.underlying.toUpperCase().trim();
 	const spec = NSE_OPTION_LOT_SIZES[upper] ?? { lotSize: 100, strikeStep: 20 };
@@ -497,44 +732,127 @@ export function buildSequencedOptionSpreadBasket(params: {
 	const atmStrike = Math.round(params.spotPrice / spec.strikeStep) * spec.strikeStep;
 	const isBullish = params.dayChangePct >= 0;
 
-	// Deterministic synthetic ATM/OTM premium estimate (1.2% ATM, 0.55% 1-step OTM) when option chain LTP is unavailable
-	const atmPremium = Number(Math.max(15, params.spotPrice * 0.012).toFixed(2));
-	const otmPremium = Number(Math.max(6, params.spotPrice * 0.0055).toFixed(2));
-	const netDebitPerUnit = Math.max(5, atmPremium - otmPremium);
+	// Premium ladder by strike steps out-of-the-money (deterministic VRP curve)
+	const premAtStepsOtm = (steps: number): number => {
+		const pctByStep = [0.012, 0.0082, 0.0055, 0.0034, 0.002, 0.0012];
+		const pct = pctByStep[Math.min(steps, pctByStep.length - 1)];
+		return Number(Math.max(4, params.spotPrice * pct).toFixed(2));
+	};
+
+	const useIronCondor =
+		params.regime === "CHOPPY_ROTATION" ||
+		params.regime === "HIGH_VOL_STRESS" ||
+		params.regime === "CRISIS_SHOCK";
+	const useCreditVertical =
+		params.regime === "TRENDING_CALM" && Math.abs(params.dayChangePct) <= 1.6;
+
+	type RawLegSpec = {
+		contractSymbol: string;
+		side: "buy" | "sell";
+		optionType: "CE" | "PE";
+		strikePrice: number;
+		price: number;
+	};
+
+	let strategyName: OptionSpreadStrategyName;
+	let structureType: "NET_CREDIT" | "NET_DEBIT";
+	let popPct: number;
+	let rawLegs: RawLegSpec[] = [];
+	let widthPoints = spec.strikeStep * 2;
+	let netCreditOrDebitPerUnit = 0;
+
+	if (useIronCondor) {
+		const wide = params.regime !== "CHOPPY_ROTATION";
+		const shortStep = wide ? 3 : 2;
+		const wingStep = wide ? 5 : 4;
+		const shortCeStrike = atmStrike + spec.strikeStep * shortStep;
+		const wingCeStrike = atmStrike + spec.strikeStep * wingStep;
+		const shortPeStrike = atmStrike - spec.strikeStep * shortStep;
+		const wingPeStrike = atmStrike - spec.strikeStep * wingStep;
+		const shortPrem = premAtStepsOtm(shortStep);
+		const wingPrem = premAtStepsOtm(wingStep);
+
+		strategyName = "Iron Condor";
+		structureType = "NET_CREDIT";
+		popPct = wide ? 78 : 76;
+		widthPoints = spec.strikeStep * (wingStep - shortStep);
+		netCreditOrDebitPerUnit = Math.max(4, (shortPrem - wingPrem) * 2);
+
+		rawLegs = [
+			{ contractSymbol: `${upper}${expiryTag}${shortCeStrike}CE`, side: "sell", optionType: "CE", strikePrice: shortCeStrike, price: shortPrem },
+			{ contractSymbol: `${upper}${expiryTag}${shortPeStrike}PE`, side: "sell", optionType: "PE", strikePrice: shortPeStrike, price: shortPrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingCeStrike}CE`, side: "buy", optionType: "CE", strikePrice: wingCeStrike, price: wingPrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingPeStrike}PE`, side: "buy", optionType: "PE", strikePrice: wingPeStrike, price: wingPrem },
+		];
+	} else if (useCreditVertical) {
+		const shortStep = 1;
+		const wingStep = 3;
+		const shortPrem = premAtStepsOtm(shortStep);
+		const wingPrem = premAtStepsOtm(wingStep);
+		const optType: "CE" | "PE" = isBullish ? "PE" : "CE";
+		const shortStrike = isBullish
+			? atmStrike - spec.strikeStep * shortStep
+			: atmStrike + spec.strikeStep * shortStep;
+		const wingStrike = isBullish
+			? atmStrike - spec.strikeStep * wingStep
+			: atmStrike + spec.strikeStep * wingStep;
+
+		strategyName = isBullish ? "Bull Put Credit Spread" : "Bear Call Credit Spread";
+		structureType = "NET_CREDIT";
+		popPct = 72;
+		widthPoints = spec.strikeStep * (wingStep - shortStep);
+		netCreditOrDebitPerUnit = Math.max(4, shortPrem - wingPrem);
+
+		rawLegs = [
+			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optType}`, side: "sell", optionType: optType, strikePrice: shortStrike, price: shortPrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingStrike}${optType}`, side: "buy", optionType: optType, strikePrice: wingStrike, price: wingPrem },
+		];
+	} else {
+		// Default / Strong Breakout: Bull Call Spread or Bear Put Spread (100% backward-compatible)
+		const atmPremium = premAtStepsOtm(0);
+		const otmPremium = premAtStepsOtm(2);
+		const optionType: "CE" | "PE" = isBullish ? "CE" : "PE";
+		const hedgeStrike = atmStrike;
+		const shortStrike = isBullish ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
+
+		strategyName = isBullish ? "Bull Call Spread" : "Bear Put Spread";
+		structureType = "NET_DEBIT";
+		popPct = 56;
+		widthPoints = spec.strikeStep * 2;
+		netCreditOrDebitPerUnit = Math.max(5, atmPremium - otmPremium);
+
+		// Intentionally pass SELL first to prove sequenceOptionBasketLegs enforces BUY-hedge-first Phase 1
+		rawLegs = [
+			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optionType}`, side: "sell", optionType, strikePrice: shortStrike, price: otmPremium },
+			{ contractSymbol: `${upper}${expiryTag}${hedgeStrike}${optionType}`, side: "buy", optionType, strikePrice: hedgeStrike, price: atmPremium },
+		];
+	}
+
+	const maxRiskPerUnit =
+		structureType === "NET_CREDIT"
+			? Math.max(5, widthPoints - netCreditOrDebitPerUnit)
+			: netCreditOrDebitPerUnit;
 	const maxLotsByCapital = Math.max(
 		1,
-		Math.floor((params.availableCapitalInr * 0.25) / (netDebitPerUnit * spec.lotSize)),
+		Math.floor((params.availableCapitalInr * 0.25) / (maxRiskPerUnit * spec.lotSize)),
 	);
 	const lots = Math.max(1, params.lots ?? Math.min(maxLotsByCapital, 2));
 	const totalQty = lots * spec.lotSize;
 
-	const optionType: "CE" | "PE" = isBullish ? "CE" : "PE";
-	const hedgeStrike = atmStrike;
-	const shortStrike = isBullish ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
-	const buyContract = `${upper}${expiryTag}${hedgeStrike}${optionType}`;
-	const sellContract = `${upper}${expiryTag}${shortStrike}${optionType}`;
-
-	// Intentionally pass SELL first to prove sequenceOptionBasketLegs enforces BUY-hedge-first Phase 1
-	const sequenced = sequenceOptionBasketLegs([
-		{
-			symbol: sellContract,
-			assetClass: "FNO",
-			side: "sell",
+	const rawBySymbol = new Map(rawLegs.map((r) => [r.contractSymbol, r]));
+	const sequenced = sequenceOptionBasketLegs(
+		rawLegs.map((r) => ({
+			symbol: r.contractSymbol,
+			assetClass: "FNO" as const,
+			side: r.side,
 			qty: totalQty,
 			isOption: true,
-			price: otmPremium,
-		},
-		{
-			symbol: buyContract,
-			assetClass: "FNO",
-			side: "buy",
-			qty: totalQty,
-			isOption: true,
-			price: atmPremium,
-		},
-	]);
+			price: r.price,
+		})),
+	);
 
 	const sequencedLegs: OptionSpreadLegPlan[] = sequenced.sequencedLegs.map((leg) => {
+		const meta = rawBySymbol.get(leg.symbol)!;
 		const sliceRes = sliceOrderByFreezeLimit({
 			symbol: upper,
 			totalQty: leg.qty,
@@ -543,8 +861,8 @@ export function buildSequencedOptionSpreadBasket(params: {
 		return {
 			contractSymbol: leg.symbol,
 			side: leg.side,
-			optionType,
-			strikePrice: leg.side === "buy" ? hedgeStrike : shortStrike,
+			optionType: meta.optionType,
+			strikePrice: meta.strikePrice,
 			qty: leg.qty,
 			estimatedPremium: leg.price,
 			executionPhase: leg.executionPhase,
@@ -553,14 +871,36 @@ export function buildSequencedOptionSpreadBasket(params: {
 		};
 	});
 
+	const maxProfitInr = Number(
+		(
+			(structureType === "NET_CREDIT"
+				? netCreditOrDebitPerUnit
+				: Math.max(5, widthPoints - netCreditOrDebitPerUnit)) * totalQty
+		).toFixed(2),
+	);
+	const maxLossInr = Number((maxRiskPerUnit * totalQty).toFixed(2));
+	const expectancy = evaluateSpreadExpectancyGate({
+		legs: sequencedLegs,
+		popPct,
+		maxProfitInr,
+		maxLossInr,
+	});
+
 	const hasBuyHedge = sequencedLegs.some((l) => l.side === "buy" && l.executionPhase === 1);
 	return {
-		strategyName: isBullish ? "Bull Call Spread" : "Bear Put Spread",
+		strategyName,
+		structureType,
 		underlying: upper,
 		spotPrice: params.spotPrice,
 		sequencedLegs,
 		estimatedSpanSavingsPct: sequenced.estimatedSpanSavingsPct,
 		isFullyHedged: hasBuyHedge,
+		popPct,
+		maxProfitInr,
+		maxLossInr,
+		roundTripFrictionInr: expectancy.roundTripFrictionInr,
+		expectedValueNetInr: expectancy.expectedValueNetInr,
+		expectancyPassed: expectancy.passed,
 		engineVersion: PROP_PAPER_ENGINE_VERSION,
 		calculationTimestamp: new Date().toISOString(),
 	};
@@ -1455,8 +1795,93 @@ class PropAlgoPaperEngine {
 				.from(propPaperPositions)
 				.where(eq(propPaperPositions.engineId, seed.engineId));
 
-			// 1) Check stop-loss / target / trailing-SL / time-stop exits on existing paper positions
-			for (const pos of openPositions) {
+			// 1a) Atomic multi-leg option spread MTM & exit (55% Credit Harvester + 14:45 IST Expiry STT Guard + Short-First Unwind)
+			const isOptionContract = (sym: string) => /^[A-Z]+\d{4}\d+(CE|PE)$/i.test(sym);
+			const optionPositions = openPositions.filter((p) => isOptionContract(p.symbol));
+			const equityPositions = openPositions.filter((p) => !isOptionContract(p.symbol));
+
+			if (optionPositions.length > 0) {
+				const markedLegs: Array<{
+					pos: (typeof optionPositions)[number];
+					markPrice: number;
+				}> = [];
+				for (const optPos of optionPositions) {
+					const uMatch = optPos.symbol.toUpperCase().match(/^([A-Z]+)\d{4}\d+(CE|PE)$/);
+					const underlyingSym = uMatch?.[1] ?? "";
+					const spotQ = priceMap.get(underlyingSym);
+					const directQ = priceMap.get(optPos.symbol);
+					const heldDays = optPos.openedAt
+						? (Date.now() - new Date(optPos.openedAt).getTime()) / (1000 * 60 * 60 * 24)
+						: 0;
+					const mark =
+						directQ?.price ??
+						(spotQ
+							? estimateOptionContractMarkPrice({
+									contractSymbol: optPos.symbol,
+									spotPrice: spotQ.price,
+									heldDays,
+								})
+							: null);
+					if (mark && mark > 0) {
+						markedLegs.push({ pos: optPos, markPrice: mark });
+					}
+				}
+
+				if (markedLegs.length === optionPositions.length) {
+					const spreadExit = evaluateOptionSpreadExit({
+						legs: markedLegs.map(({ pos, markPrice }) => ({
+							symbol: pos.symbol,
+							side: pos.side,
+							quantity: pos.quantity,
+							avgEntryPrice: Number(pos.avgEntryPrice || 0),
+							markPrice,
+						})),
+					});
+
+					if (spreadExit.shouldExit) {
+						const unwindPlan = sequenceSpreadUnwindLegs(
+							markedLegs.map(({ pos, markPrice }) => ({
+								pos,
+								side: pos.side,
+								markPrice,
+							})),
+						);
+						for (const step of unwindPlan) {
+							const latestAcc =
+								(
+									await db
+										.select()
+										.from(propPaperAccounts)
+										.where(eq(propPaperAccounts.engineId, seed.engineId))
+										.limit(1)
+								)[0] ?? account;
+							const ok = await this.executeSimulatedFill({
+								account: latestAcc,
+								symbol: step.leg.pos.symbol,
+								isin: step.leg.pos.isin,
+								segment: "NSE_FO",
+								action: step.closeAction,
+								quantity: step.leg.pos.quantity,
+								signalPrice: step.leg.markPrice,
+								isProtectiveExitOverride: true,
+								rationale: `${spreadExit.reason} [Atomic Unwind Phase ${step.unwindPhase}: ${step.closeAction}-to-close ${step.leg.side}]`,
+								factors: [
+									"atomic_option_spread_exit",
+									spreadExit.trigger ?? "SPREAD_EXIT",
+									`unwind_phase_${step.unwindPhase}`,
+									"short_leg_closed_first",
+								],
+								idempotencyKey: `${seed.engineId}:UNWIND:${step.closeAction}:${step.leg.pos.symbol}:${cycleStamp}`,
+								source: triggeredBy,
+							});
+							if (ok) executedTrades++;
+						}
+					}
+				}
+			}
+
+			// 1b) Check stop-loss / target / trailing-SL / time-stop exits on single-leg equity paper positions
+			for (const pos of equityPositions) {
 				const quote = priceMap.get(pos.symbol);
 				if (!quote) {
 					skippedNoPrice++;
@@ -1538,7 +1963,7 @@ class PropAlgoPaperEngine {
 					avgAbsMovePct: intradayRegime.avgAbsMovePct,
 					status: "blocked",
 				});
-			} else if (seed.engineId === "long-short-derivatives" && heldSymbols.size < 2) {
+			} else if (seed.engineId === "long-short-derivatives" && heldSymbols.size === 0) {
 				const freshAccount = (
 					await db
 						.select()
@@ -1559,18 +1984,41 @@ class PropAlgoPaperEngine {
 						spotPrice: spotQuote.price,
 						dayChangePct: spotQuote.dayChangePct,
 						availableCapitalInr: Number(freshAccount.cashBalance),
+						regime: intradayRegime.regime,
 					});
 
-					if (spreadPlan.isFullyHedged) {
-						let phase1Filled = false;
+					if (!spreadPlan.expectancyPassed) {
+						logger.info("[PropAlgoPaperEngine] Skipped option spread failing net-of-friction expectancy gate", {
+							event: "PROP_PAPER_SPREAD_EXPECTANCY_SKIPPED",
+							engineId: seed.engineId,
+							strategyName: spreadPlan.strategyName,
+							expectedValueNetInr: spreadPlan.expectedValueNetInr,
+							roundTripFrictionInr: spreadPlan.roundTripFrictionInr,
+							maxProfitInr: spreadPlan.maxProfitInr,
+						});
+					} else if (spreadPlan.isFullyHedged) {
+						let phase1HedgesFilled = 0;
+						const totalPhase1Hedges = spreadPlan.sequencedLegs.filter(
+							(l) => l.executionPhase === 1,
+						).length;
 						for (const leg of spreadPlan.sequencedLegs) {
 							if (heldSymbols.has(leg.contractSymbol)) continue;
-							// Strict BUY-hedge-first invariant: never dispatch Phase 2 short leg if Phase 1 buy hedge failed
-							if (leg.executionPhase === 2 && !phase1Filled) break;
+							// Strict BUY-hedge-first invariant: never dispatch Phase 2 short legs unless ALL Phase 1 buy wings filled
+							if (leg.executionPhase === 2 && phase1HedgesFilled < totalPhase1Hedges) break;
 
+							const latestAcc =
+								(
+									await db
+										.select()
+										.from(propPaperAccounts)
+										.where(eq(propPaperAccounts.engineId, seed.engineId))
+										.limit(1)
+								)[0] ?? freshAccount;
+
+							let legFilled = true;
 							for (const childSlice of leg.slices) {
 								const ok = await this.executeSimulatedFill({
-									account: freshAccount,
+									account: latestAcc,
 									symbol: leg.contractSymbol,
 									isin: null,
 									segment: "NSE_FO",
@@ -1578,22 +2026,26 @@ class PropAlgoPaperEngine {
 									quantity: childSlice.qty,
 									signalPrice: leg.estimatedPremium,
 									allowShortOpen: leg.side === "sell",
-									rationale: `${spreadPlan.strategyName} (${leg.reason}; slice ${childSlice.sliceIndex}/${childSlice.totalSlices}; SPAN relief ~${spreadPlan.estimatedSpanSavingsPct}%)`,
+									rationale: `${spreadPlan.strategyName} [${spreadPlan.structureType}, POP ${spreadPlan.popPct}%, E_net +₹${spreadPlan.expectedValueNetInr.toFixed(0)}] (${leg.reason}; slice ${childSlice.sliceIndex}/${childSlice.totalSlices}; SPAN relief ~${spreadPlan.estimatedSpanSavingsPct}%)`,
 									factors: [
 										"multi_leg_option_spread",
 										spreadPlan.strategyName,
+										spreadPlan.structureType,
+										`pop_${spreadPlan.popPct}pct`,
 										`phase_${leg.executionPhase}`,
 										"buy_hedge_first_span_optimized",
-										"freeze_limit_sliced",
+										"net_expectancy_verified",
 									],
 									idempotencyKey: `${seed.engineId}:${leg.side.toUpperCase()}:${leg.contractSymbol}:S${childSlice.sliceIndex}:${cycleStamp}`,
 									source: triggeredBy,
 								});
 								if (ok) {
 									executedTrades++;
-									if (leg.executionPhase === 1) phase1Filled = true;
+								} else {
+									legFilled = false;
 								}
 							}
+							if (leg.executionPhase === 1 && legFilled) phase1HedgesFilled++;
 						}
 					}
 				}
@@ -1743,6 +2195,7 @@ class PropAlgoPaperEngine {
 		stopLossOverride?: number;
 		targetPriceOverride?: number;
 		allowShortOpen?: boolean;
+		isProtectiveExitOverride?: boolean;
 		rationale: string;
 		factors: string[];
 		idempotencyKey: string;
@@ -1792,7 +2245,8 @@ class PropAlgoPaperEngine {
 			symbol,
 			action,
 			activePositions: allActivePositions,
-			isProtectiveExit: action === "SELL" && !params.allowShortOpen,
+			isProtectiveExit:
+				params.isProtectiveExitOverride === true || (action === "SELL" && !params.allowShortOpen),
 			sameCycleOrders: this.currentCycleOrders,
 		});
 
@@ -1947,26 +2401,57 @@ class PropAlgoPaperEngine {
 		let newGrossLoss = Number(account.grossLoss);
 
 		if (action === "BUY") {
-			const totalDebit = grossValue + charges.totalCharges;
-			if (totalDebit > newCash) return false;
-			newCash -= totalDebit;
+			const existingShort = await db
+				.select()
+				.from(propPaperPositions)
+				.where(
+					and(
+						eq(propPaperPositions.engineId, account.engineId),
+						eq(propPaperPositions.symbol, symbol),
+					),
+				)
+				.limit(1);
 
-			await db.insert(propPaperPositions).values({
-				engineId: account.engineId,
-				symbol,
-				isin,
-				segment,
-				side: "LONG",
-				quantity: effectiveQuantity,
-				avgEntryPrice: fillPrice.toFixed(4),
-				lastLtp: signalPrice.toFixed(4),
-				marketValue: (signalPrice * effectiveQuantity).toFixed(2),
-				unrealizedPnl: ((signalPrice - fillPrice) * effectiveQuantity).toFixed(2),
-				unrealizedPnlPct: (((signalPrice - fillPrice) / fillPrice) * 100).toFixed(4),
-				stopLoss: (params.stopLossOverride ?? fillPrice * 0.96).toFixed(4),
-				targetPrice: (params.targetPriceOverride ?? fillPrice * 1.08).toFixed(4),
-				source,
-			});
+			if (existingShort.length > 0 && existingShort[0].side === "SHORT") {
+				// BUY-to-close of hedged Phase-2 SHORT option leg
+				const entryCreditPrice = Number(existingShort[0].avgEntryPrice);
+				const rawPnl = (entryCreditPrice - fillPrice) * effectiveQuantity;
+				netPnl = rawPnl - charges.totalCharges;
+				newCash -= grossValue + charges.totalCharges;
+				newRealizedPnl += netPnl;
+				newClosed += 1;
+				if (netPnl > 0) {
+					newWins += 1;
+					newGrossProfit += netPnl;
+				} else {
+					newGrossLoss += Math.abs(netPnl);
+				}
+
+				await db
+					.delete(propPaperPositions)
+					.where(eq(propPaperPositions.id, existingShort[0].id));
+			} else {
+				const totalDebit = grossValue + charges.totalCharges;
+				if (totalDebit > newCash) return false;
+				newCash -= totalDebit;
+
+				await db.insert(propPaperPositions).values({
+					engineId: account.engineId,
+					symbol,
+					isin,
+					segment,
+					side: "LONG",
+					quantity: effectiveQuantity,
+					avgEntryPrice: fillPrice.toFixed(4),
+					lastLtp: signalPrice.toFixed(4),
+					marketValue: (signalPrice * effectiveQuantity).toFixed(2),
+					unrealizedPnl: ((signalPrice - fillPrice) * effectiveQuantity).toFixed(2),
+					unrealizedPnlPct: (((signalPrice - fillPrice) / fillPrice) * 100).toFixed(4),
+					stopLoss: (params.stopLossOverride ?? fillPrice * 0.96).toFixed(4),
+					targetPrice: (params.targetPriceOverride ?? fillPrice * 1.08).toFixed(4),
+					source,
+				});
+			}
 		} else {
 			const existingPos = await db
 				.select()
