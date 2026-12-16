@@ -37,7 +37,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.8.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.9.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -687,6 +687,160 @@ export function evaluateOptionSpreadExit(params: {
 		combinedUnrealizedPnlInr,
 		netEntryCreditInr,
 		reason: "Spread within target & risk envelope",
+	};
+}
+
+/**
+ * Pre-trade Option-Chain Bid-Ask Liquidity Gate.
+ * Rejects illiquid option strikes whose bid-ask spread exceeds maxSpreadPct (default 1.5% of midpoint)
+ * so wide spreads never silently erode option spread profitability.
+ */
+export function evaluateOptionLiquidityGate(params: {
+	contractSymbol: string;
+	bid: number;
+	ask: number;
+	maxSpreadPct?: number;
+}): { passed: boolean; midPrice: number; spreadPct: number; reason: string } {
+	const maxPct = params.maxSpreadPct ?? 1.5;
+	if (!Number.isFinite(params.bid) || !Number.isFinite(params.ask) || params.bid <= 0 || params.ask < params.bid) {
+		return {
+			passed: false,
+			midPrice: 0,
+			spreadPct: 100,
+			reason: `Liquidity Gate Rejected (${params.contractSymbol}): invalid bid/ask (${params.bid}/${params.ask})`,
+		};
+	}
+	const midPrice = Number(((params.bid + params.ask) / 2).toFixed(2));
+	const spreadPct = Number((((params.ask - params.bid) / midPrice) * 100).toFixed(3));
+	const passed = spreadPct <= maxPct;
+	return {
+		passed,
+		midPrice,
+		spreadPct,
+		reason: passed
+			? `Liquidity Gate Passed (${params.contractSymbol}): spread ${spreadPct.toFixed(2)}% <= ${maxPct}%`
+			: `Liquidity Gate Rejected (${params.contractSymbol}): spread ${spreadPct.toFixed(2)}% > ${maxPct}% cap`,
+	};
+}
+
+export interface UntestedWingRollEvaluation {
+	shouldRoll: boolean;
+	untestedOptionType?: "CE" | "PE";
+	legsToClose: Array<{ symbol: string; side: string; closeAction: "BUY" | "SELL"; unwindPhase: 1 | 2 }>;
+	newShortStrike?: number;
+	newWingStrike?: number;
+	lockedUntestedProfitInr: number;
+	reason: string;
+}
+
+/**
+ * Evaluates "Roll the Untested Wing" dynamic delta defense on an open 4-leg Iron Condor:
+ *   - Triggers when spot moves >= 60% of the distance toward the tested short strike (delta drift)
+ *     AND the untested credit wing has captured >= 65% of its entry credit.
+ *   - Sequences closing the untested short leg FIRST (Phase 1 BUY) + untested hedge SECOND (Phase 2 SELL),
+ *     and computes inward-rolled replacement strikes to collect additional credit & widen breakevens
+ *     without increasing total margin risk.
+ */
+export function evaluateIronCondorUntestedWingRoll(params: {
+	underlying: string;
+	spotPrice: number;
+	openLegs: Array<{
+		symbol: string;
+		side: string;
+		quantity: number;
+		avgEntryPrice: number;
+		markPrice: number;
+	}>;
+}): UntestedWingRollEvaluation {
+	if (params.openLegs.length !== 4) {
+		return {
+			shouldRoll: false,
+			legsToClose: [],
+			lockedUntestedProfitInr: 0,
+			reason: "Not a 4-leg Iron Condor",
+		};
+	}
+
+	const parsed = params.openLegs.map((l) => {
+		const m = l.symbol.toUpperCase().match(/^([A-Z]+)(\d{4})(\d+)(CE|PE)$/);
+		return {
+			...l,
+			strike: m ? Number(m[3]) : 0,
+			optType: (m?.[4] as "CE" | "PE" | undefined) ?? "CE",
+		};
+	});
+
+	const shortCe = parsed.find((l) => l.optType === "CE" && l.side.toUpperCase() === "SHORT");
+	const longCe = parsed.find((l) => l.optType === "CE" && l.side.toUpperCase() !== "SHORT");
+	const shortPe = parsed.find((l) => l.optType === "PE" && l.side.toUpperCase() === "SHORT");
+	const longPe = parsed.find((l) => l.optType === "PE" && l.side.toUpperCase() !== "SHORT");
+
+	if (!shortCe || !longCe || !shortPe || !longPe || shortCe.strike <= shortPe.strike) {
+		return {
+			shouldRoll: false,
+			legsToClose: [],
+			lockedUntestedProfitInr: 0,
+			reason: "Incomplete Iron Condor leg structure",
+		};
+	}
+
+	const midpoint = (shortCe.strike + shortPe.strike) / 2;
+	const halfWidth = (shortCe.strike - shortPe.strike) / 2;
+	if (halfWidth <= 0) {
+		return { shouldRoll: false, legsToClose: [], lockedUntestedProfitInr: 0, reason: "Zero condor width" };
+	}
+
+	const driftRatio = (params.spotPrice - midpoint) / halfWidth; // +1.0 = spot reached short Call; -1.0 = reached short Put
+	if (Math.abs(driftRatio) < 0.6 || Math.abs(driftRatio) >= 1.05) {
+		return {
+			shouldRoll: false,
+			legsToClose: [],
+			lockedUntestedProfitInr: 0,
+			reason: `Spot drift ${(driftRatio * 100).toFixed(0)}% outside [60%, 105%) roll window`,
+		};
+	}
+
+	const spec = NSE_OPTION_LOT_SIZES[params.underlying.toUpperCase()] ?? { lotSize: 75, strikeStep: 50 };
+	// Spot rallied toward Call -> Put side is untested; Spot dropped toward Put -> Call side is untested
+	const untestedType: "CE" | "PE" = driftRatio > 0 ? "PE" : "CE";
+	const uShort = untestedType === "PE" ? shortPe : shortCe;
+	const uLong = untestedType === "PE" ? longPe : longCe;
+	const wingWidth = Math.abs(uShort.strike - uLong.strike);
+
+	const entryWingCredit = (uShort.avgEntryPrice - uLong.avgEntryPrice) * uShort.quantity;
+	const currentWingPnl =
+		(uShort.avgEntryPrice - uShort.markPrice) * uShort.quantity +
+		(uLong.markPrice - uLong.avgEntryPrice) * uLong.quantity;
+
+	if (entryWingCredit <= 0 || currentWingPnl < entryWingCredit * 0.65) {
+		return {
+			shouldRoll: false,
+			legsToClose: [],
+			lockedUntestedProfitInr: Number(currentWingPnl.toFixed(2)),
+			reason: "Untested wing has not yet decayed >= 65% of entry credit",
+		};
+	}
+
+	const rollStep = Math.max(
+		spec.strikeStep,
+		Math.round((Math.abs(params.spotPrice - midpoint) * 0.5) / spec.strikeStep) * spec.strikeStep,
+	);
+	const newShortStrike =
+		untestedType === "PE" ? uShort.strike + rollStep : uShort.strike - rollStep;
+	const newWingStrike =
+		untestedType === "PE" ? newShortStrike - wingWidth : newShortStrike + wingWidth;
+
+	return {
+		shouldRoll: true,
+		untestedOptionType: untestedType,
+		legsToClose: [
+			{ symbol: uShort.symbol, side: "SHORT", closeAction: "BUY", unwindPhase: 1 },
+			{ symbol: uLong.symbol, side: "LONG", closeAction: "SELL", unwindPhase: 2 },
+		],
+		newShortStrike,
+		newWingStrike,
+		lockedUntestedProfitInr: Number(currentWingPnl.toFixed(2)),
+		reason: `Delta defense triggered (spot drift ${(driftRatio * 100).toFixed(0)}%): rolling untested ${untestedType} wing to ${newShortStrike}/${newWingStrike} (+₹${currentWingPnl.toFixed(0)} locked credit)`,
 	};
 }
 
@@ -1875,6 +2029,135 @@ class PropAlgoPaperEngine {
 								source: triggeredBy,
 							});
 							if (ok) executedTrades++;
+						}
+					} else if (markedLegs.length === 4) {
+						// Dynamic Delta Defense ("Roll the Untested Wing") on open 4-leg Iron Condors
+						const firstMatch = markedLegs[0].pos.symbol.toUpperCase().match(/^([A-Z]+)(\d{4})\d+(CE|PE)$/);
+						const condorUnderlying = firstMatch?.[1] ?? "";
+						const condorExpiry = firstMatch?.[2] ?? "";
+						const spotQ = priceMap.get(condorUnderlying);
+
+						if (condorUnderlying && condorExpiry && spotQ) {
+							const rollEval = evaluateIronCondorUntestedWingRoll({
+								underlying: condorUnderlying,
+								spotPrice: spotQ.price,
+								openLegs: markedLegs.map(({ pos, markPrice }) => ({
+									symbol: pos.symbol,
+									side: pos.side,
+									quantity: pos.quantity,
+									avgEntryPrice: Number(pos.avgEntryPrice || 0),
+									markPrice,
+								})),
+							});
+
+							if (
+								rollEval.shouldRoll &&
+								rollEval.untestedOptionType &&
+								rollEval.newShortStrike &&
+								rollEval.newWingStrike
+							) {
+								const bySym = new Map(markedLegs.map((m) => [m.pos.symbol, m]));
+								let closedBoth = true;
+								for (const step of rollEval.legsToClose) {
+									const target = bySym.get(step.symbol);
+									if (!target) {
+										closedBoth = false;
+										break;
+									}
+									const latestAcc =
+										(
+											await db
+												.select()
+												.from(propPaperAccounts)
+												.where(eq(propPaperAccounts.engineId, seed.engineId))
+												.limit(1)
+										)[0] ?? account;
+									const ok = await this.executeSimulatedFill({
+										account: latestAcc,
+										symbol: target.pos.symbol,
+										isin: target.pos.isin,
+										segment: "NSE_FO",
+										action: step.closeAction,
+										quantity: target.pos.quantity,
+										signalPrice: target.markPrice,
+										isProtectiveExitOverride: true,
+										rationale: `${rollEval.reason} [Close Phase ${step.unwindPhase}: ${step.closeAction}-to-close]`,
+										factors: ["iron_condor_wing_roll", "untested_wing_profit_lock", `phase_${step.unwindPhase}`],
+										idempotencyKey: `${seed.engineId}:ROLL_CLOSE:${step.closeAction}:${target.pos.symbol}:${cycleStamp}`,
+										source: triggeredBy,
+									});
+									if (ok) executedTrades++;
+									else closedBoth = false;
+								}
+
+								if (closedBoth) {
+									const rollQty = markedLegs[0].pos.quantity;
+									const newWingSym = `${condorUnderlying}${condorExpiry}${rollEval.newWingStrike}${rollEval.untestedOptionType}`;
+									const newShortSym = `${condorUnderlying}${condorExpiry}${rollEval.newShortStrike}${rollEval.untestedOptionType}`;
+									const newWingPrem =
+										estimateOptionContractMarkPrice({
+											contractSymbol: newWingSym,
+											spotPrice: spotQ.price,
+											heldDays: 0,
+										}) ?? 8;
+									const newShortPrem =
+										estimateOptionContractMarkPrice({
+											contractSymbol: newShortSym,
+											spotPrice: spotQ.price,
+											heldDays: 0,
+										}) ?? 24;
+
+									const acc1 =
+										(
+											await db
+												.select()
+												.from(propPaperAccounts)
+												.where(eq(propPaperAccounts.engineId, seed.engineId))
+												.limit(1)
+										)[0] ?? account;
+									// Phase 1: BUY new protective wing FIRST
+									const wingOk = await this.executeSimulatedFill({
+										account: acc1,
+										symbol: newWingSym,
+										isin: null,
+										segment: "NSE_FO",
+										action: "BUY",
+										quantity: rollQty,
+										signalPrice: newWingPrem,
+										rationale: `${rollEval.reason} [Re-center Phase 1: BUY new ${rollEval.untestedOptionType} wing hedge]`,
+										factors: ["iron_condor_wing_roll", "buy_hedge_first_span_optimized"],
+										idempotencyKey: `${seed.engineId}:ROLL_OPEN:BUY:${newWingSym}:${cycleStamp}`,
+										source: triggeredBy,
+									});
+									if (wingOk) {
+										executedTrades++;
+										const acc2 =
+											(
+												await db
+													.select()
+													.from(propPaperAccounts)
+													.where(eq(propPaperAccounts.engineId, seed.engineId))
+													.limit(1)
+											)[0] ?? acc1;
+										// Phase 2: SELL new inward short strike SECOND
+										const shortOk = await this.executeSimulatedFill({
+											account: acc2,
+											symbol: newShortSym,
+											isin: null,
+											segment: "NSE_FO",
+											action: "SELL",
+											quantity: rollQty,
+											signalPrice: newShortPrem,
+											allowShortOpen: true,
+											rationale: `${rollEval.reason} [Re-center Phase 2: SELL inward ${rollEval.untestedOptionType} strike]`,
+											factors: ["iron_condor_wing_roll", "vrp_credit_recenter"],
+											idempotencyKey: `${seed.engineId}:ROLL_OPEN:SELL:${newShortSym}:${cycleStamp}`,
+											source: triggeredBy,
+										});
+										if (shortOk) executedTrades++;
+									}
+								}
+							}
 						}
 					}
 				}

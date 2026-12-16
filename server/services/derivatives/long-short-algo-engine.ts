@@ -24,7 +24,8 @@ import { randomUUID } from "node:crypto";
 export type LongShortStrategyType =
 	| "PAIRS_TRADING"
 	| "MARKET_NEUTRAL_BETA_HEDGE"
-	| "VOLATILITY_SPREAD";
+	| "VOLATILITY_SPREAD"
+	| "CASH_FUTURES_BASIS_ARBITRAGE";
 
 export interface LongShortLeg {
 	action: "BUY" | "SELL";
@@ -126,6 +127,98 @@ function resolveActiveMonthlyContract(now = new Date()): { expiryDate: string; c
 	return { expiryDate, contractTag: `${yy}${mmm}` };
 }
 
+export interface CashFuturesBasisCarryEvaluation {
+	symbol: string;
+	spotPrice: number;
+	futuresPrice: number;
+	lotSize: number;
+	daysToExpiry: number;
+	rawBasisPct: number;
+	annualizedBasisPct: number;
+	roundTripFrictionInr: number;
+	netLockedProfitInr: number;
+	netAnnualizedCarryPct: number;
+	hurdleAnnualizedPct: number;
+	isArbitrageExecutable: boolean;
+	deltaExposure: 0;
+	reason: string;
+	engineVersion: string;
+	calculationTimestamp: string;
+}
+
+/**
+ * Deterministic Cash-and-Carry Futures Basis Arbitrage Evaluator (Spot vs. Near-Month Future).
+ *
+ * Purpose:
+ *   Evaluates locked-in market-neutral convergence yield (F_T = S_T at expiry) net of all
+ *   Indian statutory charges (Cash equity + NSE Futures 0.02% sell STT + brokerage + GST + stamp)
+ *   and 15 bps/leg execution slippage.
+ *
+ * Hurdle:
+ *   1) Net locked profit after round-trip statutory friction & slippage > ₹0
+ *   2) Net annualized carry >= riskFreeRatePct (default 6.75% 91D T-Bill) + minSpreadPct (default 1.50%)
+ */
+export function evaluateCashFuturesBasisCarry(params: {
+	symbol: string;
+	spotPrice: number;
+	futuresPrice: number;
+	lotSize: number;
+	daysToExpiry: number;
+	riskFreeRatePct?: number;
+	minSpreadOverRfPct?: number;
+	slippageBpsPerLeg?: number;
+}): CashFuturesBasisCarryEvaluation {
+	const dte = Math.max(1, params.daysToExpiry);
+	const rf = params.riskFreeRatePct ?? 6.75;
+	const minSpread = params.minSpreadOverRfPct ?? 1.5;
+	const hurdleAnnualizedPct = Number((rf + minSpread).toFixed(2));
+	const slippageBps = params.slippageBpsPerLeg ?? 15;
+
+	const spotNotional = params.spotPrice * params.lotSize;
+	const futNotional = params.futuresPrice * params.lotSize;
+	const grossBasisInr = futNotional - spotNotional;
+	const rawBasisPct = spotNotional > 0 ? Number(((grossBasisInr / spotNotional) * 100).toFixed(4)) : 0;
+	const annualizedBasisPct = Number((rawBasisPct * (365 / dte)).toFixed(2));
+
+	// Round-trip Indian statutory friction:
+	// 1) Cash basket entry + exit (~0.10% delivery STT each side + exchange/stamp/GST)
+	// 2) Futures short entry (0.02% sell STT) + Futures buy-to-close/expiry + brokerage/GST
+	// 3) Entry + exit legging slippage across both legs
+	const cashRoundTripTaxes = spotNotional * 0.0022;
+	const futRoundTripTaxes = futNotional * 0.00035 + 47.2; // ₹20*2 brokerage + 18% GST + 0.02% sell STT + exch/stamp
+	const totalSlippage = (spotNotional + futNotional) * (slippageBps / 10000);
+	const roundTripFrictionInr = Number(
+		(cashRoundTripTaxes + futRoundTripTaxes + totalSlippage).toFixed(2),
+	);
+
+	const netLockedProfitInr = Number((grossBasisInr - roundTripFrictionInr).toFixed(2));
+	const netBasisPct = spotNotional > 0 ? (netLockedProfitInr / spotNotional) * 100 : 0;
+	const netAnnualizedCarryPct = Number((netBasisPct * (365 / dte)).toFixed(2));
+	const isArbitrageExecutable =
+		netLockedProfitInr > 0 && netAnnualizedCarryPct >= hurdleAnnualizedPct;
+
+	return {
+		symbol: params.symbol.toUpperCase().trim(),
+		spotPrice: params.spotPrice,
+		futuresPrice: params.futuresPrice,
+		lotSize: params.lotSize,
+		daysToExpiry: dte,
+		rawBasisPct,
+		annualizedBasisPct,
+		roundTripFrictionInr,
+		netLockedProfitInr,
+		netAnnualizedCarryPct,
+		hurdleAnnualizedPct,
+		isArbitrageExecutable,
+		deltaExposure: 0,
+		reason: isArbitrageExecutable
+			? `Basis Carry Executable: +₹${netLockedProfitInr.toFixed(0)}/lot net of friction (${netAnnualizedCarryPct}% ann. >= ${hurdleAnnualizedPct}% T-Bill+150bps hurdle)`
+			: `Basis Carry Below Hurdle: net ₹${netLockedProfitInr.toFixed(0)}/lot (${netAnnualizedCarryPct}% ann. < ${hurdleAnnualizedPct}% hurdle; friction ₹${roundTripFrictionInr.toFixed(0)})`,
+		engineVersion: ENGINE_VERSION,
+		calculationTimestamp: new Date().toISOString(),
+	};
+}
+
 class LongShortAlgoEngine {
 	private readonly engineVersion = ENGINE_VERSION;
 	private readonly modelVersion = MODEL_VERSION;
@@ -180,56 +273,136 @@ class LongShortAlgoEngine {
 			logger.warn(`[LongShortAlgoEngine] Live quote fetch non-fatal fallback: ${quoteErr.message}`);
 		}
 
+		// Attempt live 60-session Ornstein-Uhlenbeck cointegration calibration via Upstox daily candles (24h Redis cached)
+		let hdfcIciciOu: PairSignalEvaluation | null = null;
+		let tcsInfyOu: PairSignalEvaluation | null = null;
+		try {
+			if (upstoxMarketDataService.isReady()) {
+				const toDate = new Date().toISOString().split("T")[0];
+				const fromDate = new Date(Date.now() - 95 * 24 * 3600 * 1000).toISOString().split("T")[0];
+				const [hdfcHist, iciciHist, tcsHist, infyHist] = await Promise.all([
+					upstoxMarketDataService.getHistoricalData("HDFCBANK", "day", fromDate, toDate, "NSE"),
+					upstoxMarketDataService.getHistoricalData("ICICIBANK", "day", fromDate, toDate, "NSE"),
+					upstoxMarketDataService.getHistoricalData("TCS", "day", fromDate, toDate, "NSE"),
+					upstoxMarketDataService.getHistoricalData("INFY", "day", fromDate, toDate, "NSE"),
+				]);
+				const extractCloses = (res: { success: boolean; data?: Array<{ close: number }> }) =>
+					res.success && Array.isArray(res.data)
+						? res.data.map((c) => Number(c.close)).filter((v) => Number.isFinite(v) && v > 0)
+						: [];
+				const hdfcC = extractCloses(hdfcHist);
+				const iciciC = extractCloses(iciciHist);
+				if (Math.min(hdfcC.length, iciciC.length) >= 20) {
+					hdfcIciciOu = this.evaluateLivePairCointegration({
+						symbolY: "HDFCBANK",
+						symbolX: "ICICIBANK",
+						seriesY: hdfcC,
+						seriesX: iciciC,
+					});
+				}
+				const tcsC = extractCloses(tcsHist);
+				const infyC = extractCloses(infyHist);
+				if (Math.min(tcsC.length, infyC.length) >= 20) {
+					tcsInfyOu = this.evaluateLivePairCointegration({
+						symbolY: "TCS",
+						symbolX: "INFY",
+						seriesY: tcsC,
+						seriesX: infyC,
+					});
+				}
+			}
+		} catch (ouErr: unknown) {
+			logger.warn("[LongShortAlgoEngine] Live OU pair calibration fallback", {
+				error: ouErr instanceof Error ? ouErr.message : String(ouErr),
+			});
+		}
+
 		const { expiryDate: activeExpiry, contractTag } = resolveActiveMonthlyContract();
 		const niftyLotSize = SEBI_FNO_FRAMEWORK_2026.LOT_SIZES.NIFTY ?? 65;
 		const niftyAtmStrike = Math.round(niftyFutPrice / 100) * 100;
 		const niftyShortPutStrike = niftyAtmStrike - 300;
 
+		// Dynamic BUY-first leg ordering driven by live OU Z-score sign (SHORT_SPREAD: Z > 0 => BUY X / SELL Y; LONG_SPREAD: Z < 0 => BUY Y / SELL X)
+		const bankZ = hdfcIciciOu?.ols.currentZScore ?? 2.34;
+		const bankShortSpread = bankZ >= 0;
+		const bankHalfLife = hdfcIciciOu?.ou.halfLifeDays ?? 8.5;
+		const bankCorr = hdfcIciciOu?.ols.correlation ?? 0.89;
+		const bankConf = hdfcIciciOu ? Math.max(60, hdfcIciciOu.confidenceScore) : 88;
+
+		const itZ = tcsInfyOu?.ols.currentZScore ?? -2.18;
+		const itLongSpread = itZ <= 0;
+		const itHalfLife = tcsInfyOu?.ou.halfLifeDays ?? 9.2;
+		const itCorr = tcsInfyOu?.ols.correlation ?? 0.92;
+		const itConf = tcsInfyOu ? Math.max(60, tcsInfyOu.confidenceScore) : 86;
+
 		const signals: LongShortAlgoSignal[] = [
-			// 1. STATISTICAL ARBITRAGE: Private Bank Divergence (HDFCBANK vs ICICIBANK)
+			// 1. STATISTICAL ARBITRAGE: Private Bank Divergence (HDFCBANK vs ICICIBANK — Live OU Calibrated)
 			{
 				id: "LS-PAIR-HDFCBANK-ICICIBANK",
 				strategyType: "PAIRS_TRADING",
 				title: "Banking Divergence Statistical Arbitrage (Pairs Trading)",
-				description:
-					"HDFCBANK/ICICIBANK valuation spread has stretched to +2.34 standard deviations (Z-Score) above 90-day moving average. Historical half-life of mean-reversion is 8.5 trading days.",
+				description: `HDFCBANK/ICICIBANK OU spread at ${bankZ >= 0 ? "+" : ""}${bankZ.toFixed(2)} sigma (correlation ${bankCorr.toFixed(2)}, half-life ${bankHalfLife.toFixed(1)} trading days${hdfcIciciOu ? `, ADF t=${hdfcIciciOu.ou.adfTStat.toFixed(2)}` : ""}).`,
 				outlook: "mean_reversion",
 				pairName: "HDFCBANK / ICICIBANK",
-				legs: [
-					// BUY leg sequenced first for exchange margin relief
-					{
-						action: "BUY",
-						instrumentType: "FUT",
-						symbol: "ICICIBANK",
-						tradingsymbol: `ICICIBANK${contractTag}FUT`,
-						expiryDate: activeExpiry,
-						lotSize: 700,
-						quantityRatio: 1,
-						currentPrice: iciciPrice,
-						expectedSlippagePct: 0.05,
-					},
-					{
-						action: "SELL",
-						instrumentType: "FUT",
-						symbol: "HDFCBANK",
-						tradingsymbol: `HDFCBANK${contractTag}FUT`,
-						expiryDate: activeExpiry,
-						lotSize: 550,
-						quantityRatio: 1,
-						currentPrice: hdfcPrice,
-						expectedSlippagePct: 0.05,
-					},
-				],
+				legs: bankShortSpread
+					? [
+							{
+								action: "BUY",
+								instrumentType: "FUT",
+								symbol: "ICICIBANK",
+								tradingsymbol: `ICICIBANK${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 700,
+								quantityRatio: 1,
+								currentPrice: iciciPrice,
+								expectedSlippagePct: 0.05,
+							},
+							{
+								action: "SELL",
+								instrumentType: "FUT",
+								symbol: "HDFCBANK",
+								tradingsymbol: `HDFCBANK${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 550,
+								quantityRatio: 1,
+								currentPrice: hdfcPrice,
+								expectedSlippagePct: 0.05,
+							},
+						]
+					: [
+							{
+								action: "BUY",
+								instrumentType: "FUT",
+								symbol: "HDFCBANK",
+								tradingsymbol: `HDFCBANK${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 550,
+								quantityRatio: 1,
+								currentPrice: hdfcPrice,
+								expectedSlippagePct: 0.05,
+							},
+							{
+								action: "SELL",
+								instrumentType: "FUT",
+								symbol: "ICICIBANK",
+								tradingsymbol: `ICICIBANK${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 700,
+								quantityRatio: 1,
+								currentPrice: iciciPrice,
+								expectedSlippagePct: 0.05,
+							},
+						],
 				quantitativeFactors: {
-					zScore: 2.34,
-					halfLifeDays: 8.5,
-					correlation: 0.89,
-					portfolioBeta: 0.04, // Highly beta-neutral
+					zScore: bankZ,
+					halfLifeDays: bankHalfLife,
+					correlation: bankCorr,
+					portfolioBeta: 0.04,
 					expectedAlphaAnnual: 18.5,
 					historicalWinRate: 74.2,
 					maxDrawdownHistorical: 4.8,
 				},
-				confidenceScore: 88,
+				confidenceScore: bankConf,
 				grossMarginRequired: 310000,
 				hedgedMarginRequired: 165000,
 				hedgeMarginBenefitPct: 46.8,
@@ -316,49 +489,73 @@ class LongShortAlgoEngine {
 				},
 			},
 
-			// 3. STATISTICAL ARBITRAGE: IT Co-movement (TCS vs INFY)
+			// 3. STATISTICAL ARBITRAGE: IT Co-movement (TCS vs INFY — Live OU Calibrated)
 			{
 				id: "LS-PAIR-TCS-INFY",
 				strategyType: "PAIRS_TRADING",
 				title: "IT Flagship Pairs Arbitrage (TCS / INFY)",
-				description:
-					"TCS/INFY price ratio has hit -2.18 sigma. INFY has outperformed TCS by 6.2% over 15 sessions on earnings revisions; mean-reversion favored over 10-day horizon.",
+				description: `TCS/INFY OU spread at ${itZ >= 0 ? "+" : ""}${itZ.toFixed(2)} sigma (correlation ${itCorr.toFixed(2)}, half-life ${itHalfLife.toFixed(1)} trading days${tcsInfyOu ? `, ADF t=${tcsInfyOu.ou.adfTStat.toFixed(2)}` : ""}).`,
 				outlook: "mean_reversion",
 				pairName: "TCS / INFY",
-				legs: [
-					{
-						action: "BUY",
-						instrumentType: "FUT",
-						symbol: "TCS",
-						tradingsymbol: `TCS${contractTag}FUT`,
-						expiryDate: activeExpiry,
-						lotSize: 175,
-						quantityRatio: 1,
-						currentPrice: tcsPrice,
-						expectedSlippagePct: 0.05,
-					},
-					{
-						action: "SELL",
-						instrumentType: "FUT",
-						symbol: "INFY",
-						tradingsymbol: `INFY${contractTag}FUT`,
-						expiryDate: activeExpiry,
-						lotSize: 400,
-						quantityRatio: 1,
-						currentPrice: infyPrice,
-						expectedSlippagePct: 0.05,
-					},
-				],
+				legs: itLongSpread
+					? [
+							{
+								action: "BUY",
+								instrumentType: "FUT",
+								symbol: "TCS",
+								tradingsymbol: `TCS${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 175,
+								quantityRatio: 1,
+								currentPrice: tcsPrice,
+								expectedSlippagePct: 0.05,
+							},
+							{
+								action: "SELL",
+								instrumentType: "FUT",
+								symbol: "INFY",
+								tradingsymbol: `INFY${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 400,
+								quantityRatio: 1,
+								currentPrice: infyPrice,
+								expectedSlippagePct: 0.05,
+							},
+						]
+					: [
+							{
+								action: "BUY",
+								instrumentType: "FUT",
+								symbol: "INFY",
+								tradingsymbol: `INFY${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 400,
+								quantityRatio: 1,
+								currentPrice: infyPrice,
+								expectedSlippagePct: 0.05,
+							},
+							{
+								action: "SELL",
+								instrumentType: "FUT",
+								symbol: "TCS",
+								tradingsymbol: `TCS${contractTag}FUT`,
+								expiryDate: activeExpiry,
+								lotSize: 175,
+								quantityRatio: 1,
+								currentPrice: tcsPrice,
+								expectedSlippagePct: 0.05,
+							},
+						],
 				quantitativeFactors: {
-					zScore: -2.18,
-					halfLifeDays: 9.2,
-					correlation: 0.92,
+					zScore: itZ,
+					halfLifeDays: itHalfLife,
+					correlation: itCorr,
 					portfolioBeta: 0.03,
 					expectedAlphaAnnual: 16.8,
 					historicalWinRate: 72.5,
 					maxDrawdownHistorical: 4.2,
 				},
-				confidenceScore: 86,
+				confidenceScore: itConf,
 				grossMarginRequired: 330000,
 				hedgedMarginRequired: 175000,
 				hedgeMarginBenefitPct: 46.9,

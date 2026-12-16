@@ -5,8 +5,10 @@ import {
 	computeAdaptiveLimitPrice,
 	computeStatutoryCharges,
 	evaluateGraduationGates,
+	evaluateIronCondorUntestedWingRoll,
 	evaluateKillSwitchGuard,
 	evaluateLivePilotGuard,
+	evaluateOptionLiquidityGate,
 	evaluateOptionSpreadExit,
 	evaluatePropDeskDrift,
 	evaluateSpreadExpectancyGate,
@@ -481,5 +483,42 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 		expect(unwind[1].closeAction).toBe("SELL");
 		expect(unwind[1].unwindPhase).toBe(2);
 		expect(unwind[1].leg.side).toBe("LONG");
+	});
+
+	it("enforces 1.5% option bid-ask liquidity gate and rolls untested Iron Condor wing on delta drift (v1.9.0)", () => {
+		const tightOpt = evaluateOptionLiquidityGate({
+			contractSymbol: "NIFTY261224500CE",
+			bid: 149.2,
+			ask: 150.8,
+		});
+		expect(tightOpt.passed).toBe(true);
+
+		const illiquidOpt = evaluateOptionLiquidityGate({
+			contractSymbol: "NIFTY261225500CE",
+			bid: 18.0,
+			ask: 21.0,
+		});
+		expect(illiquidOpt.passed).toBe(false);
+
+		// Condor centered at 24500: Short PE 24300 / Long PE 24100, Short CE 24700 / Long CE 24900
+		// Spot rallies to 24650 (+75% drift toward 24700 short Call), Put credit decayed from 100 -> 20 (80% >= 65%)
+		const roll = evaluateIronCondorUntestedWingRoll({
+			underlying: "NIFTY",
+			spotPrice: 24650,
+			openLegs: [
+				{ symbol: "NIFTY261224700CE", side: "SHORT", quantity: 75, avgEntryPrice: 120, markPrice: 175 },
+				{ symbol: "NIFTY261224900CE", side: "LONG", quantity: 75, avgEntryPrice: 35, markPrice: 60 },
+				{ symbol: "NIFTY261224300PE", side: "SHORT", quantity: 75, avgEntryPrice: 130, markPrice: 28 },
+				{ symbol: "NIFTY261224100PE", side: "LONG", quantity: 75, avgEntryPrice: 30, markPrice: 8 },
+			],
+		});
+		expect(roll.shouldRoll).toBe(true);
+		expect(roll.untestedOptionType).toBe("PE");
+		expect(roll.legsToClose[0].closeAction).toBe("BUY");
+		expect(roll.legsToClose[0].unwindPhase).toBe(1);
+		expect(roll.legsToClose[1].closeAction).toBe("SELL");
+		expect(roll.legsToClose[1].unwindPhase).toBe(2);
+		expect(roll.newShortStrike).toBeGreaterThan(24300);
+		expect(roll.lockedUntestedProfitInr).toBeGreaterThan(0);
 	});
 });

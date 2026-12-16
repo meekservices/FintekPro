@@ -10,7 +10,10 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { longShortAlgoEngine } from "../services/derivatives/long-short-algo-engine";
+import {
+	evaluateCashFuturesBasisCarry,
+	longShortAlgoEngine,
+} from "../services/derivatives/long-short-algo-engine";
 
 describe("FintekPro Long-Short Quantitative Algo Engine (GCR v1.0 + FASP-AI v1.0)", () => {
 	it("1. Generates active quantitative Long-Short signals with complete factors", async () => {
@@ -79,6 +82,31 @@ describe("FintekPro Long-Short Quantitative Algo Engine (GCR v1.0 + FASP-AI v1.0
 				isFnoCleared: false,
 			})
 		).rejects.toThrow("SUITABILITY_GATE_FAILED");
+	});
+
+	it("4. Evaluates Cash-Futures Basis Arbitrage net of Indian statutory friction and T-Bill hurdle", () => {
+		// Rich basis: Spot 24500, Near-Month Future 24820 (+1.31% over 20 days => ~23.8% gross annualized)
+		const richCarry = evaluateCashFuturesBasisCarry({
+			symbol: "NIFTY",
+			spotPrice: 24500,
+			futuresPrice: 24820,
+			lotSize: 75,
+			daysToExpiry: 20,
+		});
+		expect(richCarry.isArbitrageExecutable).toBe(true);
+		expect(richCarry.netLockedProfitInr).toBeGreaterThan(0);
+		expect(richCarry.netAnnualizedCarryPct).toBeGreaterThanOrEqual(richCarry.hurdleAnnualizedPct);
+		expect(richCarry.deltaExposure).toBe(0);
+
+		// Thin basis eaten by statutory STT/slippage -> must be rejected
+		const thinCarry = evaluateCashFuturesBasisCarry({
+			symbol: "NIFTY",
+			spotPrice: 24500,
+			futuresPrice: 24530,
+			lotSize: 75,
+			daysToExpiry: 20,
+		});
+		expect(thinCarry.isArbitrageExecutable).toBe(false);
 	});
 });
 
