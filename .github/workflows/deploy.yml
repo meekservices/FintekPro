@@ -121,11 +121,12 @@ jobs:
             --cpu=2 \
             --timeout=300 \
             --cpu-boost \
+            --concurrency=50 \
             --min-instances=1 \
-            --max-instances=10 \
-            --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db \
+            --max-instances=8 \
+            --add-cloudsql-instances=fintekpro:asia-south1:fintekpro-db,fintekpro:asia-south1:fintekpro-db-replica \
             $VPC_FLAGS \
-            --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/health \
+            --startup-probe=initialDelaySeconds=10,periodSeconds=5,failureThreshold=30,httpGet.port=8080,httpGet.path=/api/ready \
             --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
             --allow-unauthenticated \
             --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=false,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,RUN_BACKGROUND_SCHEDULERS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=false" \

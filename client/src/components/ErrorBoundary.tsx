@@ -40,6 +40,8 @@ interface State {
 }
 
 export class ErrorBoundary extends Component<Props, State> {
+	private isMountedFlag = false;
+
 	constructor(props: Props) {
 		super(props);
 		this.state = {
@@ -56,6 +58,14 @@ export class ErrorBoundary extends Component<Props, State> {
 		return { hasError: true, error };
 	}
 
+	componentDidMount() {
+		this.isMountedFlag = true;
+	}
+
+	componentWillUnmount() {
+		this.isMountedFlag = false;
+	}
+
 	componentDidCatch(error: Error, errorInfo: ErrorInfo) {
 		if (import.meta.env.DEV) {
 			console.error("Error Boundary caught an error:", error, errorInfo);
@@ -68,9 +78,15 @@ export class ErrorBoundary extends Component<Props, State> {
 			metadata: {
 				componentStack: errorInfo.componentStack,
 			},
-		}).then((errorId) => {
-			this.setState({ errorId });
-		});
+		})
+			.then((errorId) => {
+				if (this.isMountedFlag) {
+					this.setState({ errorId });
+				}
+			})
+			.catch(() => {
+				// Non-fatal telemetry failure
+			});
 	}
 
 	handleReload = () => {

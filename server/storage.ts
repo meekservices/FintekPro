@@ -268,7 +268,6 @@ import * as schema from "@shared/schema";
 import { generateUniqueUserId } from "./auth";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
-import MemoryStore from "memorystore";
 import { pool } from "./db";
 import type { IStorage } from "./storage-types";
 import {

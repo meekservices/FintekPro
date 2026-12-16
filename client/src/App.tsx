@@ -5,7 +5,6 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { GDPRConsent } from "@/components/gdpr-consent";
 import { DpdpCookieConsentBanner } from "@/components/regulatory/DpdpCookieConsentBanner";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { PortalThemeProvider } from "@/components/portal/PortalThemeProvider";
@@ -246,7 +245,6 @@ function App() {
 											<GlobalActionQueueMonitor />
 											<DSCBackgroundSync />
 											<Toaster />
-											<GDPRConsent />
 											<DpdpCookieConsentBanner />
 											<UniversalKYCWall>
 												<Router />
