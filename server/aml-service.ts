@@ -123,9 +123,13 @@ class AMLService {
 
 		if (this.useTruthScreen) {
 			console.log("✅ [AML Service] TruthScreen AML screening active");
+		} else if (process.env.NODE_ENV === "production") {
+			console.error(
+				"🚨 [AML Service] TruthScreen credentials missing in production — AML screening will FAIL CLOSED until a licensed provider is configured.",
+			);
 		} else {
 			console.log(
-				"⚠️ [AML Service] TruthScreen credentials not found, using mock AML screening",
+				"⚠️ [AML Service] TruthScreen credentials not found (dev/test mode) — using mock AML screening",
 			);
 		}
 	}
@@ -186,6 +190,11 @@ class AMLService {
 				sanctionsResult = tsResult.sanctions;
 				pepResult = tsResult.pep;
 				adverseMediaResult = tsResult.adverseMedia;
+			} else if (process.env.NODE_ENV === "production") {
+				// Fail closed in production: never silently approve sanctions/PEP checks with mock data
+				throw new Error(
+					"AML_PROVIDER_UNCONFIGURED: Live AML/sanctions screening provider credentials (TRUTHSCREEN_USERNAME/TRUTHSCREEN_PASSWORD) are required in production.",
+				);
 			} else {
 				[sanctionsResult, pepResult, adverseMediaResult] = await Promise.all([
 					this.screenSanctions(userData),

@@ -1,13 +1,31 @@
 /* eslint-disable no-console */
+import Decimal from "decimal.js";
 import { db } from "../db";
 import { currencyRates } from "@shared/schema";
 import { eq, and } from "drizzle-orm";
 import { logger } from "../logger";
+import { getSharedRedis } from "../utils/redis-client";
+import { Money, normalizeCurrency } from "../core/finance/money";
 
-interface ExchangeRateResponse {
-	base: string;
+export const FX_ENGINE_VERSION = "fx-engine-v2.0.0";
+const FX_CACHE_TTL_SECONDS = 900; // 15 minutes in Redis
+const ALL_RATES_TODAY_DAILY_LIMIT = 8;
+
+export interface ExchangeRateQuote {
+	from: string;
+	to: string;
+	rate: string;
+	rateNumber: number;
+	inverseRate: string;
+	source: string;
+	lastUpdated: string;
+	engine_version: string;
+	calculation_timestamp: string;
+}
+
+interface ProviderFetchResult {
 	rates: Record<string, number>;
-	date: string;
+	source: string;
 }
 
 export class CurrencyExchangeService {
@@ -24,6 +42,12 @@ export class CurrencyExchangeService {
 		"AED",
 		"SEK",
 		"CHF",
+		"HKD",
+		"SAR",
+		"QAR",
+		"KWD",
+		"NZD",
+		"MYR",
 	];
 	private refreshInterval: NodeJS.Timeout | null = null;
 	private quotaDay: string = "";
@@ -47,30 +71,83 @@ export class CurrencyExchangeService {
 	}
 
 	/**
-	 * Ingests live interbank mid-market FX rates from AllRatesToday.
-	 * Sourced from Reuters / Refinitiv interbank feeds.
-	 *
-	 * Cost Optimization:
-	 * A single HTTP call fetches USD against all 8 target currencies.
-	 * Automatically cross-calculates INR and target cross pairs.
-	 * Strictly respects the 300 requests/month free tier with an in-memory daily quota guard.
-	 *
-	 * @returns {Promise<boolean>} true if successfully fetched and updated, false otherwise.
+	 * Cluster-safe daily quota reservation for AllRatesToday using Redis
+	 * (falls back to local counter only when Redis is unavailable).
+	 */
+	private async reserveAllRatesTodayQuota(): Promise<{ allowed: boolean; count: number }> {
+		const today = new Date().toISOString().split("T")[0];
+		try {
+			const redis = await getSharedRedis();
+			if (redis) {
+				const key = `fx:quota:allratestoday:${today}`;
+				const count = await redis.incr(key);
+				if (count === 1) {
+					await redis.expire(key, 86_400);
+				}
+				return { allowed: count <= ALL_RATES_TODAY_DAILY_LIMIT, count };
+			}
+		} catch {
+			// Fall through to local counter
+		}
+
+		if (this.quotaDay !== today) {
+			this.quotaDay = today;
+			this.quotaDailyCount = 0;
+		}
+		if (this.quotaDailyCount >= ALL_RATES_TODAY_DAILY_LIMIT) {
+			return { allowed: false, count: this.quotaDailyCount };
+		}
+		this.quotaDailyCount++;
+		return { allowed: true, count: this.quotaDailyCount };
+	}
+
+	private async getCachedPairRate(
+		from: string,
+		to: string,
+	): Promise<{ rate: string; source: string; lastUpdated: string } | null> {
+		try {
+			const redis = await getSharedRedis();
+			if (!redis) return null;
+			const raw = await redis.get(`fx:rate:${from}:${to}`);
+			if (!raw) return null;
+			return JSON.parse(raw);
+		} catch {
+			return null;
+		}
+	}
+
+	private async setCachedPairRate(
+		from: string,
+		to: string,
+		rate: string,
+		source: string,
+		lastUpdated: Date,
+	): Promise<void> {
+		try {
+			const redis = await getSharedRedis();
+			if (!redis) return;
+			await redis.set(
+				`fx:rate:${from}:${to}`,
+				JSON.stringify({ rate, source, lastUpdated: lastUpdated.toISOString() }),
+				{ EX: FX_CACHE_TTL_SECONDS },
+			);
+		} catch {
+			// Non-fatal cache write
+		}
+	}
+
+	/**
+	 * Tier 1: Ingests live interbank mid-market FX rates from AllRatesToday.
+	 * Uses cluster-safe Redis daily quota guard (max 8 calls/day).
 	 */
 	async updateRatesFromAllRatesToday(): Promise<boolean> {
 		const apiKey = process.env.ALL_RATES_TODAY_API_KEY;
 		if (!apiKey) return false;
 
-		const today = new Date().toISOString().split("T")[0];
-		if (this.quotaDay !== today) {
-			this.quotaDay = today;
-			this.quotaDailyCount = 0;
-		}
-
-		// Hard ceiling: max 8 calls/day ensures we stay under 250 calls/month (budget: 300)
-		if (this.quotaDailyCount >= 8) {
+		const quota = await this.reserveAllRatesTodayQuota();
+		if (!quota.allowed) {
 			logger.info(
-				"[CurrencyExchangeService] AllRatesToday daily free quota ceiling reached (8 calls). Skipping until tomorrow.",
+				`[CurrencyExchangeService] AllRatesToday daily quota ceiling reached (${ALL_RATES_TODAY_DAILY_LIMIT} calls). Skipping.`,
 			);
 			return false;
 		}
@@ -104,7 +181,6 @@ export class CurrencyExchangeService {
 				return false;
 			}
 
-			this.quotaDailyCount++;
 			const ratesMap: Record<string, number> = { USD: 1.0 };
 			for (const item of items) {
 				if (item.target && typeof item.rate === "number" && item.rate > 0) {
@@ -132,41 +208,39 @@ export class CurrencyExchangeService {
 			// 1. USD <-> Target pairs
 			for (const [target, rate] of Object.entries(ratesMap)) {
 				if (target === "USD") continue;
+				const decRate = new Decimal(rate);
 				upsertRows.push({
 					baseCurrency: "USD",
 					targetCurrency: target,
-					exchangeRate: rate.toString(),
+					exchangeRate: decRate.toFixed(8),
 					dataSource: "allratestoday",
 					lastUpdated: now,
 				});
 				upsertRows.push({
 					baseCurrency: target,
 					targetCurrency: "USD",
-					exchangeRate: (1 / rate).toFixed(8),
+					exchangeRate: new Decimal(1).div(decRate).toFixed(8),
 					dataSource: "allratestoday",
 					lastUpdated: now,
 				});
 			}
 
-			// 2. INR <-> Target pairs (Derived cross rates)
-			// Target/INR = usdInr / rateAgainstUsd
-			// INR/Target = rateAgainstUsd / usdInr
+			// 2. INR <-> Target cross rates (computed via Decimal.js)
+			const decUsdInr = new Decimal(usdInr);
 			for (const [target, rateAgainstUsd] of Object.entries(ratesMap)) {
 				if (target === "INR") continue;
-				const targetToInr = usdInr / rateAgainstUsd;
-				const inrToTarget = rateAgainstUsd / usdInr;
-
+				const decTargetUsd = new Decimal(rateAgainstUsd);
 				upsertRows.push({
 					baseCurrency: target,
 					targetCurrency: "INR",
-					exchangeRate: targetToInr.toFixed(8),
+					exchangeRate: decUsdInr.div(decTargetUsd).toFixed(8),
 					dataSource: "allratestoday",
 					lastUpdated: now,
 				});
 				upsertRows.push({
 					baseCurrency: "INR",
 					targetCurrency: target,
-					exchangeRate: inrToTarget.toFixed(8),
+					exchangeRate: decTargetUsd.div(decUsdInr).toFixed(8),
 					dataSource: "allratestoday",
 					lastUpdated: now,
 				});
@@ -192,10 +266,17 @@ export class CurrencyExchangeService {
 							lastUpdated: now,
 						},
 					});
+				await this.setCachedPairRate(
+					row.baseCurrency,
+					row.targetCurrency,
+					row.exchangeRate,
+					row.dataSource,
+					now,
+				);
 			}
 
 			logger.info(
-				`[CurrencyExchangeService] ✅ AllRatesToday ingested ${upsertRows.length} rates in 1 API call (Daily usage: ${this.quotaDailyCount}/8). USD/INR: ${usdInr}`,
+				`[CurrencyExchangeService] ✅ AllRatesToday ingested ${upsertRows.length} rates (Daily usage: ${quota.count}/${ALL_RATES_TODAY_DAILY_LIMIT}). USD/INR: ${usdInr}`,
 			);
 			return true;
 		} catch (err: any) {
@@ -206,56 +287,244 @@ export class CurrencyExchangeService {
 		}
 	}
 
+	/**
+	 * Tier 2 (ExchangeRate-API v6/v4 — 160+ local currencies incl. AED/SAR/QAR)
+	 * with automatic Tier 3 fallback to Frankfurter (official zero-key ECB rates).
+	 */
+	async fetchExchangeRatesWithSource(
+		baseCurrency: string = "INR",
+	): Promise<ProviderFetchResult> {
+		const base = normalizeCurrency(baseCurrency);
+		const apiKey = process.env.EXCHANGE_RATE_API_KEY;
+		const exchangeRateUrl = apiKey
+			? `https://v6.exchangerate-api.com/v6/${apiKey}/latest/${base}`
+			: `https://api.exchangerate-api.com/v4/latest/${base}`;
+
+		// Tier 2: ExchangeRate-API
+		try {
+			const response = await fetch(exchangeRateUrl, {
+				signal: AbortSignal.timeout(10_000),
+			});
+			if (response.ok) {
+				const data = await response.json();
+				const rates = apiKey ? data.conversion_rates : data.rates;
+				if (rates && typeof rates === "object" && Object.keys(rates).length > 0) {
+					return {
+						rates,
+						source: apiKey ? "exchangerate-api-v6" : "exchangerate-api-v4",
+					};
+				}
+			}
+		} catch (err: any) {
+			logger.warn(
+				`[CurrencyExchangeService] ExchangeRate-API failed for ${base}, falling back to Frankfurter/ECB: ${err?.message || err}`,
+			);
+		}
+
+		// Tier 3: Frankfurter (Official European Central Bank reference rates — zero-key)
+		const frankfurterUrl = `https://api.frankfurter.dev/v1/latest?base=${base}`;
+		const ecbResponse = await fetch(frankfurterUrl, {
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!ecbResponse.ok) {
+			throw new Error(
+				`All FX providers failed for base ${base} (Frankfurter HTTP ${ecbResponse.status})`,
+			);
+		}
+		const ecbData = (await ecbResponse.json()) as {
+			base: string;
+			rates: Record<string, number>;
+		};
+		if (!ecbData?.rates || Object.keys(ecbData.rates).length === 0) {
+			throw new Error(`Frankfurter/ECB returned empty rates for base ${base}`);
+		}
+		return {
+			rates: { ...ecbData.rates, [base]: 1.0 },
+			source: "frankfurter-ecb",
+		};
+	}
+
 	async fetchExchangeRates(
 		baseCurrency: string = "INR",
 	): Promise<Record<string, number>> {
-		const apiKey = process.env.EXCHANGE_RATE_API_KEY;
-		const url = apiKey
-			? `https://v6.exchangerate-api.com/v6/${apiKey}/latest/${baseCurrency}`
-			: `https://api.exchangerate-api.com/v4/latest/${baseCurrency}`;
-
-		const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-
-		if (!response.ok) {
-			throw new Error(`Failed to fetch exchange rates: ${response.statusText}`);
-		}
-
-		const data = await response.json();
-		const rates = apiKey ? data.conversion_rates : data.rates;
+		const { rates } = await this.fetchExchangeRatesWithSource(baseCurrency);
 		return rates;
 	}
 
 	async updateCurrencyRates(baseCurrency: string = "INR"): Promise<void> {
-		try {
-			const rates = await this.fetchExchangeRates(baseCurrency);
+		const base = normalizeCurrency(baseCurrency);
+		const { rates, source } = await this.fetchExchangeRatesWithSource(base);
+		const now = new Date();
 
-			for (const [targetCurrency, rate] of Object.entries(rates)) {
-				if (this.supportedCurrencies.includes(targetCurrency)) {
-					await db
-						.insert(currencyRates)
-						.values({
-							baseCurrency,
-							targetCurrency,
-							exchangeRate: rate.toString(),
-							dataSource: "exchangerate-api",
-						})
-						.onConflictDoUpdate({
-							target: [
-								currencyRates.baseCurrency,
-								currencyRates.targetCurrency,
-							],
-							set: {
-								exchangeRate: rate.toString(),
-								lastUpdated: new Date(),
-							},
-						});
-				}
+		for (const [targetCurrency, rate] of Object.entries(rates)) {
+			if (
+				typeof rate === "number" &&
+				rate > 0 &&
+				this.supportedCurrencies.includes(targetCurrency)
+			) {
+				const fixedRate = new Decimal(rate).toFixed(8);
+				await db
+					.insert(currencyRates)
+					.values({
+						baseCurrency: base,
+						targetCurrency,
+						exchangeRate: fixedRate,
+						dataSource: source,
+					})
+					.onConflictDoUpdate({
+						target: [
+							currencyRates.baseCurrency,
+							currencyRates.targetCurrency,
+						],
+						set: {
+							exchangeRate: fixedRate,
+							dataSource: source,
+							lastUpdated: now,
+						},
+					});
+				await this.setCachedPairRate(base, targetCurrency, fixedRate, source, now);
 			}
-		} catch (error) {
-			throw error;
 		}
 	}
 
+	/**
+	 * Resolves a single FX pair with full GCR v1.0 explainability metadata
+	 * (Redis cache -> DB direct -> DB inverse -> live 3-tier provider refresh).
+	 */
+	async getExchangeRateDetails(
+		fromCurrency: string,
+		toCurrency: string,
+	): Promise<ExchangeRateQuote> {
+		const from = normalizeCurrency(fromCurrency);
+		const to = normalizeCurrency(toCurrency);
+		const nowIso = new Date().toISOString();
+
+		if (from === to) {
+			return {
+				from,
+				to,
+				rate: "1.00000000",
+				rateNumber: 1,
+				inverseRate: "1.00000000",
+				source: "identity",
+				lastUpdated: nowIso,
+				engine_version: FX_ENGINE_VERSION,
+				calculation_timestamp: nowIso,
+			};
+		}
+
+		// 1. Redis hot cache
+		const cached = await this.getCachedPairRate(from, to);
+		if (cached) {
+			const dec = new Decimal(cached.rate);
+			return {
+				from,
+				to,
+				rate: dec.toFixed(8),
+				rateNumber: dec.toNumber(),
+				inverseRate: new Decimal(1).div(dec).toFixed(8),
+				source: cached.source,
+				lastUpdated: cached.lastUpdated,
+				engine_version: FX_ENGINE_VERSION,
+				calculation_timestamp: nowIso,
+			};
+		}
+
+		// 2. Direct DB lookup
+		const direct = await db.query.currencyRates.findFirst({
+			where: and(
+				eq(currencyRates.baseCurrency, from),
+				eq(currencyRates.targetCurrency, to),
+			),
+		});
+		if (direct) {
+			const dec = new Decimal(direct.exchangeRate);
+			const updated = direct.lastUpdated ?? new Date();
+			const source = direct.dataSource || "database";
+			await this.setCachedPairRate(from, to, dec.toFixed(8), source, updated);
+			return {
+				from,
+				to,
+				rate: dec.toFixed(8),
+				rateNumber: dec.toNumber(),
+				inverseRate: new Decimal(1).div(dec).toFixed(8),
+				source,
+				lastUpdated: updated.toISOString(),
+				engine_version: FX_ENGINE_VERSION,
+				calculation_timestamp: nowIso,
+			};
+		}
+
+		// 3. Inverse DB lookup
+		const inverse = await db.query.currencyRates.findFirst({
+			where: and(
+				eq(currencyRates.baseCurrency, to),
+				eq(currencyRates.targetCurrency, from),
+			),
+		});
+		if (inverse && new Decimal(inverse.exchangeRate).gt(0)) {
+			const invDec = new Decimal(inverse.exchangeRate);
+			const dec = new Decimal(1).div(invDec);
+			const updated = inverse.lastUpdated ?? new Date();
+			const source = `${inverse.dataSource || "database"}:inverse`;
+			await this.setCachedPairRate(from, to, dec.toFixed(8), source, updated);
+			return {
+				from,
+				to,
+				rate: dec.toFixed(8),
+				rateNumber: dec.toNumber(),
+				inverseRate: invDec.toFixed(8),
+				source,
+				lastUpdated: updated.toISOString(),
+				engine_version: FX_ENGINE_VERSION,
+				calculation_timestamp: nowIso,
+			};
+		}
+
+		// 4. Live multi-provider refresh (supports any ISO-4217 local currency even outside default 17)
+		const { rates, source } = await this.fetchExchangeRatesWithSource(from);
+		const liveRate = rates[to];
+		if (!liveRate || liveRate <= 0) {
+			throw new Error(`Unable to find exchange rate from ${from} to ${to}`);
+		}
+
+		const dec = new Decimal(liveRate);
+		const now = new Date();
+		const fixedRate = dec.toFixed(8);
+		await db
+			.insert(currencyRates)
+			.values({
+				baseCurrency: from,
+				targetCurrency: to,
+				exchangeRate: fixedRate,
+				dataSource: source,
+			})
+			.onConflictDoUpdate({
+				target: [currencyRates.baseCurrency, currencyRates.targetCurrency],
+				set: {
+					exchangeRate: fixedRate,
+					dataSource: source,
+					lastUpdated: now,
+				},
+			});
+		await this.setCachedPairRate(from, to, fixedRate, source, now);
+
+		return {
+			from,
+			to,
+			rate: fixedRate,
+			rateNumber: dec.toNumber(),
+			inverseRate: new Decimal(1).div(dec).toFixed(8),
+			source,
+			lastUpdated: now.toISOString(),
+			engine_version: FX_ENGINE_VERSION,
+			calculation_timestamp: nowIso,
+		};
+	}
+
+	/**
+	 * Converts an amount from one currency to another using exact Decimal.js Money arithmetic.
+	 */
 	async convertAmount(
 		amount: number,
 		fromCurrency: string,
@@ -264,62 +533,14 @@ export class CurrencyExchangeService {
 		if (fromCurrency === toCurrency) {
 			return amount;
 		}
-
-		try {
-			// Fetch the exchange rate from database
-			const rate = await db.query.currencyRates.findFirst({
-				where: and(
-					eq(currencyRates.baseCurrency, fromCurrency),
-					eq(currencyRates.targetCurrency, toCurrency),
-				),
-			});
-
-			if (rate) {
-				return amount * Number.parseFloat(rate.exchangeRate);
-			}
-
-			// If not found, try inverse rate
-			const inverseRate = await db.query.currencyRates.findFirst({
-				where: and(
-					eq(currencyRates.baseCurrency, toCurrency),
-					eq(currencyRates.targetCurrency, fromCurrency),
-				),
-			});
-
-			if (inverseRate) {
-				return amount / Number.parseFloat(inverseRate.exchangeRate);
-			}
-
-			// If still not found, fetch fresh rates
-			await this.updateCurrencyRates(fromCurrency);
-
-			const freshRate = await db.query.currencyRates.findFirst({
-				where: and(
-					eq(currencyRates.baseCurrency, fromCurrency),
-					eq(currencyRates.targetCurrency, toCurrency),
-				),
-			});
-
-			if (freshRate) {
-				return amount * Number.parseFloat(freshRate.exchangeRate);
-			}
-
-			throw new Error(
-				`Unable to find exchange rate from ${fromCurrency} to ${toCurrency}`,
-			);
-		} catch (error) {
-			console.error(
-				`Error converting amount from ${fromCurrency} to ${toCurrency}:`,
-				error,
-			);
-			throw error;
-		}
+		const quote = await this.getExchangeRateDetails(fromCurrency, toCurrency);
+		const converted = Money.of(amount, quote.from).convertTo(quote.to, quote.rate);
+		return converted.amount.toNumber();
 	}
 
 	/**
 	 * Retrieves the exchange rate between two currencies.
-	 * Purpose: Returns 1 unit of fromCurrency expressed in toCurrency.
-	 * e.g. getExchangeRate("USD", "INR") => 94.60
+	 * Returns 1 unit of fromCurrency expressed in toCurrency (e.g. USD -> INR).
 	 */
 	async getExchangeRate(
 		fromCurrency: string,
@@ -328,13 +549,13 @@ export class CurrencyExchangeService {
 		if (fromCurrency === toCurrency) {
 			return 1.0;
 		}
-		return this.convertAmount(1.0, fromCurrency, toCurrency);
+		const quote = await this.getExchangeRateDetails(fromCurrency, toCurrency);
+		return quote.rateNumber;
 	}
 
 	async initializeRates(): Promise<void> {
 		console.log("🔄 Initializing currency exchange rates...");
 
-		// 1. Try AllRatesToday first (1 single call refreshes all pairs, saving quota)
 		const allRatesSuccess = await this.updateRatesFromAllRatesToday();
 		if (allRatesSuccess) {
 			console.log(
@@ -343,7 +564,6 @@ export class CurrencyExchangeService {
 			return;
 		}
 
-		// 2. Fallback to existing ExchangeRate-API provider
 		let successCount = 0;
 		let failCount = 0;
 
@@ -372,7 +592,6 @@ export class CurrencyExchangeService {
 	}
 
 	startAutoRefresh(): void {
-		// Run every 4 hours during market days (max 6 calls/day with strict quota guard)
 		this.refreshInterval = setInterval(
 			async () => {
 				console.log("🔄 Auto-refreshing currency exchange rates...");
@@ -388,7 +607,7 @@ export class CurrencyExchangeService {
 			4 * 60 * 60 * 1000,
 		);
 
-		console.log("✅ Currency auto-refresh started (4-hour interval with AllRatesToday quota guard)");
+		console.log("✅ Currency auto-refresh started (4-hour interval with Redis quota guard + ECB fallback)");
 	}
 
 	stopAutoRefresh(): void {

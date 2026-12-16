@@ -4,19 +4,39 @@ import { webauthnService } from "../services/webauthn-service";
 import { authEventBus, type RiskLevel } from "../services/auth-event-bus";
 import { markMFAVerified } from "../middleware/mfa-enforcement";
 import { logger } from "../logger";
+import { getSharedRedis } from "../utils/redis-client";
 
 const router = Router();
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
-function checkRateLimit(
+async function checkRateLimit(
 	key: string,
 	maxRequests: number,
 	windowMs: number,
-): boolean {
+): Promise<boolean> {
+	// Distributed Redis rate limit so WebAuthn throttling holds across Cloud Run pods
+	try {
+		const redis = await getSharedRedis();
+		if (redis) {
+			const redisKey = `rl:webauthn:${key}`;
+			const hits = await redis.incr(redisKey);
+			if (hits === 1) {
+				await redis.expire(redisKey, Math.max(1, Math.ceil(windowMs / 1000)));
+			}
+			return hits <= maxRequests;
+		}
+	} catch {
+		// Fall through to bounded local fallback
+	}
+
 	const now = Date.now();
 	const entry = rateLimitMap.get(key);
 	if (!entry || now > entry.resetAt) {
+		if (rateLimitMap.size >= 5_000) {
+			const firstKey = rateLimitMap.keys().next().value;
+			if (firstKey !== undefined) rateLimitMap.delete(firstKey);
+		}
 		rateLimitMap.set(key, { count: 1, resetAt: now + windowMs });
 		return true;
 	}
@@ -35,7 +55,7 @@ router.post("/register/options", requireAuth, async (req, res) => {
 		const userId: string = req.user!.id;
 		const ip = req.ip || req.socket.remoteAddress || "unknown";
 
-		if (!checkRateLimit(`reg:${userId}`, 5, 60_000)) {
+		if (!(await checkRateLimit(`reg:${userId}`, 5, 60_000))) {
 			return res
 				.status(429)
 				.json({ error: "Too many registration attempts. Please wait." });
@@ -67,7 +87,7 @@ router.post("/register/verify", requireAuth, async (req, res) => {
 		const ip = req.ip || req.socket.remoteAddress || "unknown";
 		const ua = req.headers["user-agent"];
 
-		if (!checkRateLimit(`reg_verify:${userId}`, 5, 60_000)) {
+		if (!(await checkRateLimit(`reg_verify:${userId}`, 5, 60_000))) {
 			return res.status(429).json({ error: "Too many attempts. Please wait." });
 		}
 
@@ -115,7 +135,7 @@ router.post("/authenticate/options", requireAuth, async (req, res) => {
 		const userId: string = req.user!.id;
 		const ip = req.ip || req.socket.remoteAddress || "unknown";
 
-		if (!checkRateLimit(`auth:${userId}:${ip}`, 10, 60_000)) {
+		if (!(await checkRateLimit(`auth:${userId}:${ip}`, 10, 60_000))) {
 			return res
 				.status(429)
 				.json({ error: "Too many authentication attempts. Please try later." });
@@ -139,7 +159,7 @@ router.post("/authenticate/verify", requireAuth, async (req, res) => {
 		const ip = req.ip || req.socket.remoteAddress || "unknown";
 		const ua = req.headers["user-agent"];
 
-		if (!checkRateLimit(`auth_verify:${userId}:${ip}`, 10, 60_000)) {
+		if (!(await checkRateLimit(`auth_verify:${userId}:${ip}`, 10, 60_000))) {
 			return res.status(429).json({ error: "Too many attempts. Please wait." });
 		}
 

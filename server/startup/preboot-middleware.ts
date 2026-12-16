@@ -24,10 +24,6 @@ const DEV_ONLY_ORIGINS = [
 	"http://localhost:5173",
 	"http://localhost:5000",
 	"http://0.0.0.0:5000",
-	// Dev tunnels — never allowed in production
-	...(process.env.NODE_ENV !== "production"
-		? ["https://replit.dev", "https://repl.co"]
-		: []),
 ];
 
 function getAllowedOrigins(): string[] {

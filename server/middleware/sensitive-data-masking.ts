@@ -80,6 +80,17 @@ const FINANCIAL_NUMERIC_FIELDS = new Set([
 ]);
 
 /**
+ * Masks bank account numbers, IBANs, SSNs/TINs, and passport numbers
+ * keeping only the last 4 visible characters.
+ */
+export function maskLast4(value: string): string {
+	if (!value || typeof value !== "string") return value;
+	const clean = value.replace(/\s/g, "");
+	if (clean.length <= 4) return "****";
+	return "*".repeat(Math.min(clean.length - 4, 12)) + clean.slice(-4);
+}
+
+/**
  * Sensitive field names to mask (case-insensitive)
  */
 const SENSITIVE_FIELD_NAMES = [
@@ -91,7 +102,17 @@ const SENSITIVE_FIELD_NAMES = [
 	"aadharnumber",
 	"aadhar",
 	"aadhar_number",
-	"aadharnumber",
+	"bankaccountnumber",
+	"bank_account_number",
+	"iban",
+	"ssn",
+	"socialsecuritynumber",
+	"social_security_number",
+	"tin",
+	"taxid",
+	"tax_id",
+	"passportnumber",
+	"passport_number",
 ];
 
 /**
@@ -137,6 +158,8 @@ export function maskSensitiveFields(obj: any, visited = new WeakSet()): any {
 						lowerKey.includes("aadhar")
 					) {
 						obj[key] = maskAadhaar(value);
+					} else {
+						obj[key] = maskLast4(value);
 					}
 				} else if (Array.isArray(value)) {
 					// If it's an array of strings, mask each one
@@ -149,6 +172,8 @@ export function maskSensitiveFields(obj: any, visited = new WeakSet()): any {
 								lowerKey.includes("aadhar")
 							) {
 								value[i] = maskAadhaar(value[i]);
+							} else {
+								value[i] = maskLast4(value[i]);
 							}
 						}
 					}

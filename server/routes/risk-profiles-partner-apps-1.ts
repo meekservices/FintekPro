@@ -69,6 +69,192 @@ export function registerRiskProfilesPartnerAppPart1Routes(app: Express): void {
 		}
 	});
 
+	// Institutional single-pair local currency rate & exact Decimal.js conversion endpoint
+	// Example: GET /api/currencies/rate?from=INR&to=AED&amount=10000
+	app.get("/api/currencies/rate", async (req, res) => {
+		try {
+			const from = String(req.query.from || "INR").toUpperCase();
+			const to = String(req.query.to || "USD").toUpperCase();
+			const amountParam = req.query.amount as string | undefined;
+
+			const { CurrencyExchangeService } = await import(
+				"../services/currency-exchange-service"
+			);
+			const { Money } = await import("../core/finance/money");
+			const currencyService = CurrencyExchangeService.getInstance();
+			const quote = await currencyService.getExchangeRateDetails(from, to);
+
+			let conversion: { input: string; converted: string; formatted: string } | undefined;
+			if (amountParam !== undefined && amountParam !== "") {
+				const inputMoney = Money.of(amountParam, quote.from);
+				const outMoney = inputMoney.convertTo(quote.to, quote.rate);
+				const locale = String(req.query.locale || "en-US");
+				conversion = {
+					input: inputMoney.toFixed(),
+					converted: outMoney.toFixed(),
+					formatted: outMoney.format(locale),
+				};
+			}
+
+			res.json({
+				success: true,
+				data: {
+					...quote,
+					...(conversion ? { conversion } : {}),
+				},
+				meta: {
+					timestamp: quote.calculation_timestamp,
+					version: quote.engine_version,
+				},
+			});
+		} catch (error: any) {
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "FX_RATE_UNAVAILABLE",
+					message: error?.message || "Failed to resolve local currency exchange rate",
+					retryable: true,
+				},
+			});
+		}
+	});
+
+	// Institutional FX Conversion Quote with transparent markup, corridor fee, GST slab & peer comparison
+	// Example: GET /api/currencies/quote?from=INR&to=USD&amount=100000&segment=retail&rail=lrs_wire
+	app.get("/api/currencies/quote", async (req, res) => {
+		try {
+			const from = String(req.query.from || "INR").toUpperCase();
+			const to = String(req.query.to || "USD").toUpperCase();
+			const amount = String(req.query.amount || "10000");
+			const segment = String(req.query.segment || "retail").toLowerCase();
+			const rail = String(req.query.rail || "internal").toLowerCase();
+
+			const validSegments = ["retail", "hni", "uhni", "institutional", "partner_b2b"];
+			const validRails = ["internal", "lrs_wire", "swift", "ach", "sepa", "card"];
+			if (!validSegments.includes(segment)) {
+				return res.status(400).json({
+					success: false,
+					error: {
+						error_code: "INVALID_SEGMENT",
+						message: `segment must be one of: ${validSegments.join(", ")}`,
+						retryable: false,
+					},
+				});
+			}
+			if (!validRails.includes(rail)) {
+				return res.status(400).json({
+					success: false,
+					error: {
+						error_code: "INVALID_RAIL",
+						message: `rail must be one of: ${validRails.join(", ")}`,
+						retryable: false,
+					},
+				});
+			}
+
+			const { CurrencyExchangeService } = await import(
+				"../services/currency-exchange-service"
+			);
+			const { computeFxQuote } = await import("../core/finance/fx-pricing-engine");
+
+			const currencyService = CurrencyExchangeService.getInstance();
+			const rateQuote = await currencyService.getExchangeRateDetails(from, to);
+
+			let fromCurrencyToInrRate: string | undefined;
+			if (from !== "INR" && to === "INR") {
+				fromCurrencyToInrRate = rateQuote.rate;
+			}
+
+			const quote = computeFxQuote({
+				amount,
+				fromCurrency: rateQuote.from,
+				toCurrency: rateQuote.to,
+				midMarketRate: rateQuote.rate,
+				userSegment: segment as any,
+				rail: rail as any,
+				fromCurrencyToInrRate,
+				rateSource: rateQuote.source,
+			});
+
+			res.json({
+				success: true,
+				data: quote,
+				meta: {
+					timestamp: quote.calculation_timestamp,
+					version: quote.engine_version,
+				},
+			});
+		} catch (error: any) {
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "FX_QUOTE_ERROR",
+					message: error?.message || "Failed to generate FX conversion quote",
+					retryable: true,
+				},
+			});
+		}
+	});
+
+	// Instrument-Wise Client Exposure & Compliance Entitlement Matrix
+	// Example: GET /api/compliance/instrument-entitlements?country=EU&residency=foreign_national&classification=retail&riskProfile=moderate
+	app.get("/api/compliance/instrument-entitlements", async (req: any, res) => {
+		try {
+			const { instrumentComplianceEngine } = await import(
+				"../core/governance/instrument-compliance-engine"
+			);
+
+			const user = req.user as any;
+			const countryCode = String(
+				req.query.country || user?.countryCode || user?.country || "IN",
+			).toUpperCase();
+			const residencyStatus = String(
+				req.query.residency ||
+					(countryCode === "IN" ? "resident_indian" : "foreign_national"),
+			) as any;
+			const classification = String(
+				req.query.classification ||
+					(user?.isAccreditedInvestor ? "accredited" : "retail"),
+			) as any;
+			const riskProfile = String(
+				req.query.riskProfile || user?.riskProfile || "moderate",
+			) as any;
+
+			const matrix = instrumentComplianceEngine.evaluateClientMatrix({
+				countryCode,
+				residencyStatus,
+				classification,
+				riskProfile,
+				kycVerified:
+					req.query.kycVerified !== undefined
+						? req.query.kycVerified === "true"
+						: Boolean(user?.kycStatus === "verified" || user?.kycVerified),
+				fatcaCrsSigned: req.query.fatcaCrsSigned === "true",
+				shariaOnly: req.query.shariaOnly === "true",
+				derivativesAppropriatenessPassed:
+					req.query.derivativesApproved === "true",
+			});
+
+			res.json({
+				success: true,
+				data: matrix,
+				meta: {
+					timestamp: matrix.calculation_timestamp,
+					version: matrix.engine_version,
+				},
+			});
+		} catch (error: any) {
+			res.status(400).json({
+				success: false,
+				error: {
+					error_code: "INSTRUMENT_ENTITLEMENT_ERROR",
+					message: error?.message || "Failed to evaluate instrument entitlements",
+					retryable: false,
+				},
+			});
+		}
+	});
+
 	app.post("/api/currencies/refresh", requireAuth, async (req: any, res) => {
 		try {
 			const { CurrencyExchangeService } = await import(

@@ -6,14 +6,20 @@ const AUTH_TAG_LENGTH = 16;
 const SALT_LENGTH = 32;
 
 function getEncryptionKey(): Buffer {
-	const key = process.env.KYC_ENCRYPTION_KEY || process.env.SESSION_SECRET;
+	// Never fall back to SESSION_SECRET — session signing keys must be strictly
+	// segregated from PII/Aadhaar/PAN data-encryption keys (SEBI/SOC2 key separation).
+	const key =
+		process.env.KYC_ENCRYPTION_KEY ||
+		process.env.PII_ENCRYPTION_KEY ||
+		process.env.FIELD_ENCRYPTION_KEY ||
+		process.env.ENCRYPTION_MASTER_KEY;
 	if (!key) {
 		const isProduction =
 			process.env.NODE_ENV === "production" ||
 			process.env.KYC_ENVIRONMENT === "production";
 		if (isProduction) {
 			throw new Error(
-				"FATAL: KYC_ENCRYPTION_KEY or SESSION_SECRET must be set in production. Aadhaar/PAN encryption requires a secure key.",
+				"FATAL: KYC_ENCRYPTION_KEY (or PII_ENCRYPTION_KEY / FIELD_ENCRYPTION_KEY / ENCRYPTION_MASTER_KEY) must be set in production. SESSION_SECRET cannot be reused for Aadhaar/PAN encryption.",
 			);
 		}
 		console.warn(
@@ -78,7 +84,10 @@ class KycEncryptionService {
 	}
 
 	verifyPANToken(panNumber: string, token: string): boolean {
-		return this.tokenizePAN(panNumber) === token;
+		const expected = Buffer.from(this.tokenizePAN(panNumber), "utf8");
+		const actual = Buffer.from(token || "", "utf8");
+		if (expected.length !== actual.length) return false;
+		return crypto.timingSafeEqual(expected, actual);
 	}
 
 	hashForAudit(data: string): string {

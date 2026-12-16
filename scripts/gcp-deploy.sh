@@ -539,6 +539,17 @@ run_job_update_bg "fintekpro-data-maintenance" upsert_job fintekpro-data-mainten
   --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest" \
   --task-timeout=600
 
+run_job_update_bg "fintekpro-reconciliation" upsert_job fintekpro-reconciliation \
+  $VPC_CONNECTOR_FLAG \
+  --memory=2Gi \
+  --cpu=2 \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
+  --command="node" \
+  --args="dist/jobs/reconciliation.js" \
+  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,COMPLIANCE_SECRET=COMPLIANCE_SECRET:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest" \
+  --max-retries=2 \
+  --task-timeout=1800
+
 run_job_update_bg "fintekpro-prop-algo-paper" upsert_job fintekpro-prop-algo-paper \
   $VPC_CONNECTOR_FLAG \
   --memory=2Gi \

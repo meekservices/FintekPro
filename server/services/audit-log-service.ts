@@ -144,39 +144,68 @@ class AuditLogService {
 			metadata: options.metadata || {},
 		};
 
-		const checksum = this.generateChecksum(entry, this.lastChecksum);
-
-		const fullEntry: AuditLogEntry = {
-			...entry,
-			checksum,
-			previousChecksum: this.lastChecksum || undefined,
-		};
-
-		this.lastChecksum = checksum;
+		let fullEntry: AuditLogEntry;
 
 		try {
-			await db.execute(sql`
-        INSERT INTO immutable_audit_logs (
-          id, timestamp, event_type, action, user_id, user_role,
-          entity_type, entity_id, previous_state, new_state,
-          metadata, checksum, previous_checksum
-        ) VALUES (
-          ${fullEntry.id},
-          ${fullEntry.timestamp.toISOString()},
-          ${fullEntry.eventType},
-          ${fullEntry.action},
-          ${fullEntry.userId || null},
-          ${fullEntry.userRole || null},
-          ${fullEntry.entityType || null},
-          ${fullEntry.entityId || null},
-          ${fullEntry.previousState ? JSON.stringify(fullEntry.previousState) : null},
-          ${fullEntry.newState ? JSON.stringify(fullEntry.newState) : null},
-          ${JSON.stringify(fullEntry.metadata)},
-          ${fullEntry.checksum},
-          ${fullEntry.previousChecksum || null}
-        )
-      `);
+			// Serialize hash-chain writes across autoscaled Cloud Run pods using a
+			// transaction-scoped PostgreSQL advisory lock so concurrent pods can never
+			// fork or break the WORM audit chain.
+			fullEntry = await db.transaction(async (tx) => {
+				await tx.execute(sql`SELECT pg_advisory_xact_lock(7283910421)`);
+
+				const latest = await tx.execute(sql`
+          SELECT checksum FROM immutable_audit_logs
+          ORDER BY timestamp DESC, id DESC
+          LIMIT 1
+        `);
+
+				const previousChecksum =
+					latest.rows && latest.rows.length > 0
+						? String((latest.rows[0] as any).checksum || "")
+						: "";
+
+				const checksum = this.generateChecksum(entry, previousChecksum);
+
+				const committedEntry: AuditLogEntry = {
+					...entry,
+					checksum,
+					previousChecksum: previousChecksum || undefined,
+				};
+
+				await tx.execute(sql`
+          INSERT INTO immutable_audit_logs (
+            id, timestamp, event_type, action, user_id, user_role,
+            entity_type, entity_id, previous_state, new_state,
+            metadata, checksum, previous_checksum
+          ) VALUES (
+            ${committedEntry.id},
+            ${committedEntry.timestamp.toISOString()},
+            ${committedEntry.eventType},
+            ${committedEntry.action},
+            ${committedEntry.userId || null},
+            ${committedEntry.userRole || null},
+            ${committedEntry.entityType || null},
+            ${committedEntry.entityId || null},
+            ${committedEntry.previousState ? JSON.stringify(committedEntry.previousState) : null},
+            ${committedEntry.newState ? JSON.stringify(committedEntry.newState) : null},
+            ${JSON.stringify(committedEntry.metadata)},
+            ${committedEntry.checksum},
+            ${committedEntry.previousChecksum || null}
+          )
+        `);
+
+				return committedEntry;
+			});
+
+			this.lastChecksum = fullEntry.checksum;
 		} catch (error) {
+			const fallbackChecksum = this.generateChecksum(entry, this.lastChecksum);
+			fullEntry = {
+				...entry,
+				checksum: fallbackChecksum,
+				previousChecksum: this.lastChecksum || undefined,
+			};
+			this.lastChecksum = fallbackChecksum;
 			console.error("[AuditLog] Failed to persist audit log:", error);
 			console.log("[AuditLog] Entry:", JSON.stringify(fullEntry));
 		}

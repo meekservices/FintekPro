@@ -18,33 +18,37 @@
  */
 
 import { Router, Request, Response } from "express";
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import * as schema from "../../shared/schema";
 import { eq, and } from "drizzle-orm";
 import { logger } from "../logger";
+import { getSharedRedis } from "../utils/redis-client";
 
 export const mobileAuthRouter = Router();
 
 function getMobileJwtSecret(): string {
+	// Key separation: never reuse SESSION_SECRET for mobile JWT signing in production.
 	const secret =
 		process.env.JWT_MOBILE_SECRET ||
-		process.env.SESSION_SECRET ||
 		(process.env.NODE_ENV !== "production"
 			? "fintekpro-mobile-dev-secret"
 			: undefined);
 	if (!secret) {
 		throw new Error(
-			"JWT_MOBILE_SECRET or SESSION_SECRET must be configured in production.",
+			"JWT_MOBILE_SECRET must be configured in production (SESSION_SECRET cannot be reused for mobile JWT signing).",
 		);
 	}
 	return secret;
 }
-const JWT_EXPIRY = "30d";
+const JWT_EXPIRY = (process.env.JWT_MOBILE_ACCESS_TTL || "24h") as jwt.SignOptions["expiresIn"];
 const ISSUER = "fintekpro-mobile";
+const localRevokedJtis = new Map<string, number>();
 
 interface MobileJwtPayload {
+	jti?: string;
 	userId: string;
 	email: string;
 	roles: string[];
@@ -53,10 +57,41 @@ interface MobileJwtPayload {
 	exp?: number;
 }
 
+async function isTokenRevoked(jti?: string): Promise<boolean> {
+	if (!jti) return false;
+	const localExp = localRevokedJtis.get(jti);
+	if (localExp && localExp > Date.now()) return true;
+	try {
+		const redis = await getSharedRedis();
+		if (redis) {
+			const exists = await redis.get(`revoked:mobile_jwt:${jti}`);
+			return Boolean(exists);
+		}
+	} catch {
+		// Fall through to local denylist
+	}
+	return false;
+}
+
+export async function revokeMobileToken(jti: string, expSeconds?: number): Promise<void> {
+	const ttlSec = expSeconds
+		? Math.max(60, expSeconds - Math.floor(Date.now() / 1000))
+		: 86_400;
+	localRevokedJtis.set(jti, Date.now() + ttlSec * 1000);
+	try {
+		const redis = await getSharedRedis();
+		if (redis) {
+			await redis.set(`revoked:mobile_jwt:${jti}`, "1", { EX: ttlSec });
+		}
+	} catch {
+		// Local denylist already recorded
+	}
+}
+
 function signMobileToken(
-	payload: Omit<MobileJwtPayload, "iat" | "exp">,
+	payload: Omit<MobileJwtPayload, "iat" | "exp" | "jti">,
 ): string {
-	return jwt.sign(payload, getMobileJwtSecret(), {
+	return jwt.sign({ ...payload, jti: crypto.randomUUID() }, getMobileJwtSecret(), {
 		expiresIn: JWT_EXPIRY,
 		issuer: ISSUER,
 	});
@@ -71,9 +106,9 @@ function verifyMobileToken(token: string): MobileJwtPayload {
 
 /**
  * Middleware: Authenticate mobile requests via Bearer token.
- * Attaches `req.mobileUser` if valid.
+ * Attaches `req.mobileUser` if valid and not revoked.
  */
-export function requireMobileAuth(req: Request, res: Response, next: Function) {
+export async function requireMobileAuth(req: Request, res: Response, next: Function) {
 	const authHeader = req.headers.authorization;
 	if (!authHeader?.startsWith("Bearer ")) {
 		return res.status(401).json({
@@ -88,6 +123,16 @@ export function requireMobileAuth(req: Request, res: Response, next: Function) {
 	try {
 		const token = authHeader.slice(7);
 		const payload = verifyMobileToken(token);
+		if (await isTokenRevoked(payload.jti)) {
+			return res.status(401).json({
+				success: false,
+				error: {
+					error_code: "TOKEN_REVOKED",
+					message: "Token has been revoked. Please log in again.",
+					retryable: false,
+				},
+			});
+		}
 		(req as any).mobileUser = payload;
 		next();
 	} catch (e: any) {

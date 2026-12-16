@@ -98,8 +98,8 @@ async function runJobBody(): Promise<number> {
 				status: "suspended",
 				volatility_sigma: volSigma,
 			});
-			await teardownAndExit(0);
-			return;
+			// Return exit code cleanly so withDistributedLock releases the lock before teardownAndExit
+			return 0;
 		}
 
 		// ── PHASE 2: Quant Engine Nightly Drift, VaR/CVaR, & Circuit Breaker Audit ─

@@ -66,6 +66,10 @@ const MFA_EXEMPT_PATHS = new Set([
 	"/api/mfa/confirm-totp",
 	"/api/mfa/verify-totp",
 	"/api/mfa/status",
+	"/api/regulatory/mfa/setup-totp",
+	"/api/regulatory/mfa/confirm-totp",
+	"/api/regulatory/mfa/verify-totp",
+	"/api/regulatory/mfa/status",
 	"/api/csrf-token",
 	"/api/health",
 	"/api/ready",
@@ -93,7 +97,8 @@ export function requireMFA(
 		MFA_EXEMPT_PATHS.has(fullPath) ||
 		MFA_EXEMPT_PATHS.has(req.path) ||
 		fullPath.startsWith("/api/webauthn/") ||
-		fullPath.startsWith("/api/auth/webauthn/")
+		fullPath.startsWith("/api/auth/webauthn/") ||
+		fullPath.startsWith("/api/regulatory/mfa/")
 	) {
 		return next();
 	}

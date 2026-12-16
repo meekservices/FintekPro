@@ -21,7 +21,7 @@ const INBOUND_PRODUCTS_SEED = [
 		lrsApplicable: false,
 		minimumInvestment: "1000000",
 		currency: "USD",
-		expectedReturns: "18-25% IRR",
+		expectedReturns: "Market-linked (See PPM; no guaranteed returns)",
 		riskLevel: "High",
 		provider: "GIFT City AMC",
 		features: [
@@ -62,7 +62,7 @@ const INBOUND_PRODUCTS_SEED = [
 		lrsApplicable: false,
 		minimumInvestment: "5000000",
 		currency: "USD",
-		expectedReturns: "14-18% IRR",
+		expectedReturns: "Market-linked (See PPM; no guaranteed returns)",
 		riskLevel: "Medium-High",
 		provider: "GIFT Infra Partners",
 		features: [
@@ -102,7 +102,7 @@ const INBOUND_PRODUCTS_SEED = [
 		lrsApplicable: false,
 		minimumInvestment: "2500000",
 		currency: "USD",
-		expectedReturns: "25-35% IRR (target)",
+		expectedReturns: "Market-linked (See PPM; no guaranteed returns)",
 		riskLevel: "Very High",
 		provider: "GIFT VC Partners",
 		features: [

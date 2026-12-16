@@ -164,12 +164,12 @@ function checkJobDistributedLockHygiene() {
     const filePath = path.join(jobsDir, file);
     const content = fs.readFileSync(filePath, 'utf-8');
     const bodyMatch = content.match(/async function runJobBody[\s\S]*?(?=\n(?:export\s+)?async function (?:run|teardownAndExit))/);
-    if (bodyMatch && /process\.exit\s*\(/.test(bodyMatch[0])) {
+    if (bodyMatch && /(?:process\.exit|teardownAndExit)\s*\(/.test(bodyMatch[0])) {
       logViolation(
         'JOB_LOCK_LEAK_VIOLATION',
         filePath,
         1,
-        'process.exit() found inside runJobBody() — return an exit code instead so withDistributedLock() can release the lock cleanly.',
+        'process.exit() or teardownAndExit() found inside runJobBody() — return an exit code instead so withDistributedLock() can release the lock cleanly.',
       );
     }
   }

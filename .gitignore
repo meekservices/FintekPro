@@ -163,3 +163,13 @@ client/public/videos/
 .env.youtube
 
 tmp-gcloud/
+
+# Cryptographic keys, certificates, and cloud service-account credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*service-account*.json
+*credentials*.json
+firebase-adminsdk*.json
