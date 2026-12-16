@@ -217,17 +217,20 @@ Rules:
 
 			return result;
 		} catch (err: any) {
+			const errMsg = err?.message || String(err);
+			const isQuota429 = errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED");
 			this._consecutiveFailures++;
-			if (this._consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
-				this._circuitOpenUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+			if (isQuota429 || this._consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
+				const cooldownMs = isQuota429 ? 10 * 60 * 1000 : CIRCUIT_BREAKER_COOLDOWN_MS;
+				this._circuitOpenUntil = Date.now() + cooldownMs;
 				logger.warn(
-					`[PickNewsGrounding] Opening circuit breaker for ${CIRCUIT_BREAKER_COOLDOWN_MS / 1000}s after ${this._consecutiveFailures} consecutive failures`,
+					`[PickNewsGrounding] Opening circuit breaker for ${cooldownMs / 1000}s (${isQuota429 ? "Gemini 429 quota exhausted" : `${this._consecutiveFailures} consecutive failures`})`,
 				);
 			}
 			logger.warn(`[PickNewsGrounding] Grounding check failed for ${symbol}, using resilient fallback`, {
 				event: "PICK_NEWS_GROUNDING_FAILED",
 				symbol,
-				error: err?.message || String(err),
+				error: errMsg,
 			});
 			return this.getFallbackResult(auditTimestamp, "Grounding service temporarily unavailable — fallback to fundamental scoring");
 		} finally {

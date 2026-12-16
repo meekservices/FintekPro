@@ -18,7 +18,7 @@
  * SEBI: Speculative, illiquid instruments. suitableFor = ["Aggressive"] only.
  */
 
-import { db } from "../../db";
+import { readDb as db } from "../../db";
 import { unlistedCompanies, companyRatios, companyFinancials, listedStocks } from "@shared/schema";
 import { eq, asc, and, inArray, sql } from "drizzle-orm";
 import { BaseStrategy } from "./base-strategy";

@@ -1,4 +1,4 @@
-import { db } from "../../db";
+import { readDb as db } from "../../db";
 import { instrumentMaster } from "@shared/schema";
 import { and, eq, or, sql } from "drizzle-orm";
 import { BaseStrategy } from "./base-strategy";

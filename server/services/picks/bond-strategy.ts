@@ -1,4 +1,4 @@
-import { db } from "../../db";
+import { readDb as db, readDb } from "../../db";
 import { bondCatalog } from "@shared/schema";
 import { and, sql } from "drizzle-orm";
 import { logger } from "../../logger";
@@ -235,11 +235,12 @@ export class BondStrategy extends BaseStrategy {
 
 			if (validBonds.length === 0) return null;
 
-			const freshBonds = this.filterRecentPicks(
+			const freshBondsRaw = this.filterRecentPicks(
 				validBonds,
 				context.recentIds,
 				(b) => b.id,
 			);
+			const freshBonds = freshBondsRaw.length > 0 ? freshBondsRaw : validBonds;
 
 			// ── Fix 8: Issuer concentration gate ──────────────────────────────────────────
 			// Fetch last 7 days of bond picks, extract issuer names.
@@ -251,7 +252,7 @@ export class BondStrategy extends BaseStrategy {
 				const { gte, eq } = await import("drizzle-orm");
 				const sevenDaysAgo = new Date();
 				sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-				const recentBondPicks = await db
+				const recentBondPicks = await readDb
 					.select({ keyMetrics: dailyPicks.keyMetrics })
 					.from(dailyPicks)
 					.where(

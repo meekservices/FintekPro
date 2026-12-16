@@ -80,7 +80,7 @@ export class CurrencyIrdStrategy extends BaseStrategy {
       if (selected.length === 0) return null;
 
       const expiryDate = new Date(Date.now() + 25 * 86400_000).toISOString().slice(0, 10);
-      const recoDate = new Date().toISOString().slice(0, 10);
+      const recoDate = context.today || new Date().toISOString().slice(0, 10);
 
       return selected
         .map((top) => {
