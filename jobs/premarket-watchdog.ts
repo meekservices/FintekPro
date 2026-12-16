@@ -68,7 +68,7 @@ async function runJobBody(): Promise<number> {
 		const redisStart = Date.now();
 		try {
 			const { getSharedRedis } = await import("../server/utils/redis-client");
-			const redis = getSharedRedis();
+			const redis = await getSharedRedis();
 			if (redis) {
 				await redis.ping();
 				checks.push({

@@ -42,7 +42,8 @@ export class SGBStrategy extends BaseStrategy {
 				context.recentIds,
 				(s) => String(s.id),
 			);
-			const top = freshSgb[0];
+			const top = freshSgb[0] ?? all[0];
+			if (!top) return this.buildSyntheticSgbPick(context);
 			let currentPrice = Number.parseFloat(String(top.issuePrice ?? "0"));
 			if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
 				const liveGold = await this.getLivePrice(String(top.id || ""));

@@ -1,4 +1,4 @@
-import { db } from "../../db";
+import { db, readDb } from "../../db";
 import { mutualFunds, dailyPicks } from "@shared/schema";
 import { and, eq, sql, gte, or } from "drizzle-orm";
 import { logger } from "../../logger";
@@ -51,10 +51,24 @@ export class MutualFundStrategy extends BaseStrategy {
 			const nonEtfFunds = funds.filter((fund) => {
 				const name = (fund.schemeName || "").toUpperCase();
 				const cat = (fund.category || "").toUpperCase();
-				// Double-check: Regular Growth only, no IDCW/Direct/Dividend/Payout
+				// Double-check: Open-ended Regular Growth only — exclude ETFs, IDCW/Dividend, Direct,
+				// and closed-ended / Fixed Term / FMP / Dual Advantage / Interval schemes
 				if (!(name.includes("ETF") || cat.includes("ETF"))) {
 					if (name.includes("IDCW") || name.includes("DIVIDEND") || name.includes("PAYOUT")) return false;
 					if (name.includes("DIRECT")) return false;           // belt-and-suspenders: exclude Direct
+					if (
+						name.includes("FIXED TERM") ||
+						name.includes("FMP") ||
+						name.includes("DUAL ADVANTAGE") ||
+						name.includes("CLOSE ENDED") ||
+						name.includes("CLOSED ENDED") ||
+						name.includes("INTERVAL") ||
+						name.includes("CAPITAL PROTECTION") ||
+						cat.includes("FIXED MATURITY") ||
+						cat.includes("CLOSE ENDED")
+					) {
+						return false;
+					}
 					if (!name.includes("REGULAR") || !name.includes("GROWTH")) return false;
 					return true;
 				}
@@ -86,7 +100,7 @@ export class MutualFundStrategy extends BaseStrategy {
 			try {
 				const sevenDaysAgo = new Date();
 				sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-				const recentMfPicks = await db
+				const recentMfPicks = await readDb
 					.select({ sectorCategory: dailyPicks.sectorCategory })
 					.from(dailyPicks)
 					.where(

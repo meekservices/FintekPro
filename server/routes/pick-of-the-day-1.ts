@@ -176,6 +176,24 @@ router.get("/today", async (req, res) => {
 		const todayIST = new Date(Date.now() + IST_OFFSET_MS)
 			.toISOString()
 			.split("T")[0];
+		const rawHorizon = req.query.horizon as string | undefined;
+		const categoryFilter = req.query.category as string | undefined;
+		const excludeExpired = req.query.includeExpired === "false";
+		const userRole = String((req as any).user?.role ?? "public");
+		const todayCacheKey = `picks:today:v1:${todayIST}:${categoryFilter || "all"}:${rawHorizon || "all"}:${excludeExpired ? "1" : "0"}:${userRole}`;
+		let redisClient: any = null;
+		try {
+			const { getSharedRedis } = await import("../utils/redis-client");
+			redisClient = await getSharedRedis();
+			if (redisClient) {
+				const cached = await redisClient.get(todayCacheKey);
+				if (cached) {
+					res.setHeader("X-Cache", "HIT");
+					return res.json(JSON.parse(cached));
+				}
+			}
+		} catch { /* non-fatal cache miss */ }
+
 		const isMarketSessionDay =
 			marketHolidayService.isTradingDay(todayIST, "NSE") ||
 			marketHolidayService.hasSpecialSession(todayIST, "NSE");
@@ -209,10 +227,6 @@ router.get("/today", async (req, res) => {
 		const nseStatus = marketHolidayService.getMarketStatus("NSE");
 
 		// Pre-filter ?category and ?horizon BEFORE expensive live price/DB enrichment
-		const rawHorizon = req.query.horizon as string | undefined;
-		const categoryFilter = req.query.category as string | undefined;
-		const excludeExpired = req.query.includeExpired === "false";
-
 		let preFilteredPicks = rawPicks;
 		if (categoryFilter && categoryFilter !== "all") {
 			preFilteredPicks = preFilteredPicks.filter((p) => p.category === categoryFilter);
@@ -272,7 +286,7 @@ router.get("/today", async (req, res) => {
 		const fallbackDate =
 			isFallback && picks.length > 0 ? picks[0].recoDate : undefined;
 
-		res.json({
+		const todayPayload = {
 			success: true,
 			date: todayIST,
 			isTradingDay: isMarketSessionDay,
@@ -303,9 +317,14 @@ router.get("/today", async (req, res) => {
 			meta: {
 				timestamp: new Date().toISOString(),
 				version: "3.0.0",
-				outputDepth: (req as any).user?.role ?? "public",
+				outputDepth: userRole,
 			},
-		});
+		};
+		if (redisClient && picks.length > 0) {
+			redisClient.setEx(todayCacheKey, 30, JSON.stringify(todayPayload)).catch(() => {});
+		}
+		res.setHeader("X-Cache", "MISS");
+		res.json(todayPayload);
 	} catch (error) {
 		logger.error("[API] Error fetching today's picks:", error instanceof Error ? error : new Error(String(error)));
 		res.status(500).json({

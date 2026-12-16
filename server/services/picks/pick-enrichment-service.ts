@@ -650,7 +650,27 @@ export async function getLiveInstrumentPrice(
 					const putPrice = putOption?.lastPrice || 0;
 
 					let premiumNow = 0;
-					if (strategy.includes("Straddle") || strategy.includes("Strangle")) {
+					// Multi-leg spread netting: if legs array exists (e.g. Bull Call Spread / Iron Condor),
+					// compute net spread value across legs instead of gross single-leg callPrice.
+					if (Array.isArray(km.legs) && km.legs.length >= 2 && chain?.options) {
+						let netLegPremium = 0;
+						let allLegsPriced = true;
+						for (const leg of km.legs) {
+							const legType = String(leg.type || "").toUpperCase();
+							const list = legType === "PE" || legType === "PUT" ? chain.options.puts : chain.options.calls;
+							const match = list?.find((o: any) => Number(o.strikePrice) === Number(leg.strikePrice));
+							const px = Number(match?.lastPrice || 0);
+							if (px <= 0) {
+								allLegsPriced = false;
+								break;
+							}
+							const sign = String(leg.action || "").toUpperCase() === "SELL" ? -1 : 1;
+							netLegPremium += sign * px * (Number(leg.quantity) || 1);
+						}
+						if (allLegsPriced && Math.abs(netLegPremium) > 0) {
+							premiumNow = Math.abs(netLegPremium);
+						}
+					} else if (strategy.includes("Straddle") || strategy.includes("Strangle")) {
 						premiumNow = callPrice + putPrice;
 					} else if (strategy.toLowerCase().includes("put") || strategy.toLowerCase().includes("bear")) {
 						premiumNow = putPrice;
@@ -703,6 +723,13 @@ export async function getLiveInstrumentPrice(
 							pick.dataFreshness = "live";
 							return mcxCrude;
 						}
+					}
+					// Non-bullion MCX / NCDEX contracts (Cotton, Guar Seed, Natural Gas, Copper, etc.)
+					if (pick.recoPrice) {
+						const isNcdex = commSym.includes("GUAR") || commSym.includes("JEERA") || commSym.includes("CASTOR") || commSym.includes("TURMERIC");
+						pick.priceDataSource = isNcdex ? "NCDEX India (Golden Engine)" : "MCX India (Golden Engine)";
+						pick.dataFreshness = "recent";
+						return Number.parseFloat(String(pick.recoPrice));
 					}
 				} catch (err) {
 					logger.warn("[PickUtils] Commodity benchmark fetch failed", {

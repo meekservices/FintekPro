@@ -175,23 +175,10 @@ export class FixedDepositStrategy extends BaseStrategy {
 			const stoplossPrice = unitInvestment;
 			const apy = Math.round((Math.pow(1 + synth.interestRate / 400, 4) - 1) * 10000) / 100;
 
-			const rationale = await context.service.generateRationale({
-				category: "fixed_deposits",
-				name: synth.name,
-				currentPrice: unitInvestment,
-				targetPrice,
-				metrics: {
-					interestRate: synth.interestRate,
-					annualizedYieldAPY: apy,
-					tenure: `${synth.tenureMonths} months`,
-					issuer: synth.issuer,
-					creditRating: synth.creditRating,
-					compoundingFrequency: "Quarterly",
-					dicgcCoverage: synth.isBank ? "DICGC Insured up to ₹5 Lakhs" : "Corporate/NBFC High Safety",
-					maturityAmount: Math.round(maturityAmount),
-					taxBenefit: synth.tenureMonths >= 60 ? "80C eligible" : "Regular",
-				},
-			});
+			const dicgcText = synth.isBank
+				? "Principal & interest insured up to ₹5 Lakhs by RBI DICGC."
+				: "High-safety rated Corporate/NBFC Fixed Deposit.";
+			const rationale = `${synth.name} (${synth.creditRating} rated) is selected for capital preservation and predictable fixed-income accrual, offering ${synth.interestRate}% p.a. (${apy}% APY with quarterly compounding) over ${synth.tenureMonths} months (maturity ₹${Math.round(maturityAmount).toLocaleString("en-IN")} per ₹1 Lakh). ${dicgcText}`;
 
 			const fdScore = this.score(synth);
 			const confidenceScore = this.getConfidenceScore("fixed_deposits", fdScore, 100, 5);
@@ -264,21 +251,10 @@ export class FixedDepositStrategy extends BaseStrategy {
 		const isBank = fd.isBank ?? (issuerLower.includes("bank") || issuerLower.includes("sbi") || issuerLower.includes("hdfc") || issuerLower.includes("icici"));
 		const rating = fd.creditRating || (isBank ? "SOVEREIGN/AAA" : "AAA");
 
-		const rationale = await context.service.generateRationale({
-			category: "fixed_deposits",
-			name: fd.name,
-			currentPrice: unitInvestment,
-			targetPrice,
-			metrics: {
-				interestRate,
-				annualizedYieldAPY: apy,
-				compoundingFrequency: "Quarterly",
-				tenure: `${tenureMonths} months`,
-				issuer: fd.issuer,
-				creditRating: rating,
-				maturityAmount: Math.round(maturityAmount),
-			},
-		});
+		const dicgcText = isBank
+			? "Principal & interest insured up to ₹5 Lakhs by RBI DICGC."
+			: "High-safety rated Corporate/NBFC Fixed Deposit.";
+		const rationale = `${fd.name} (${rating} rated) is selected for capital preservation and predictable fixed-income accrual, offering ${interestRate}% p.a. (${apy}% APY with quarterly compounding) over ${tenureMonths} months (maturity ₹${Math.round(maturityAmount).toLocaleString("en-IN")} per ₹1 Lakh). ${dicgcText}`;
 
 		const fdScore = this.score(fd);
 		const confidenceScore = this.getConfidenceScore("fixed_deposits", fdScore, 100, 5);
