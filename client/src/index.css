@@ -4,101 +4,101 @@
 
 :root {
   --base-font-size: 16px;
-  --background: 0 0% 100%;
-  --foreground: 217 33% 17%;
+  --background: 210 25% 99%;
+  --foreground: 222 47% 11%;
   --card: 0 0% 100%;
-  --card-foreground: 217 33% 17%;
-  --popover: 0 0% 98%;
-  --popover-foreground: 217 33% 17%;
-  --primary: 214 84% 56%;
+  --card-foreground: 222 47% 11%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222 47% 11%;
+  --primary: 217 91% 50%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 210 20% 96%;
-  --secondary-foreground: 217 33% 17%;
-  --muted: 210 20% 96%;
-  --muted-foreground: 215 16% 46%;
-  --accent: 210 40% 92%;
-  --accent-foreground: 217 33% 17%;
-  --destructive: 0 84% 60%;
+  --secondary: 214 32% 96%;
+  --secondary-foreground: 222 47% 14%;
+  --muted: 214 28% 95%;
+  --muted-foreground: 215 18% 42%;
+  --accent: 214 36% 93%;
+  --accent-foreground: 222 47% 11%;
+  --destructive: 350 89% 55%;
   --destructive-foreground: 0 0% 100%;
-  --border: 214 32% 85%;
-  --input: 214 32% 94%;
-  --ring: 214 84% 56%;
-  --chart-1: 214 84% 56%;
-  --chart-2: 150 80% 40%;
-  --chart-3: 42 93% 56%;
-  --chart-4: 147 79% 42%;
-  --chart-5: 341 75% 51%;
+  --border: 214 28% 88%;
+  --input: 214 28% 91%;
+  --ring: 217 91% 50%;
+  --chart-1: 217 91% 50%;
+  --chart-2: 158 78% 38%;
+  --chart-3: 38 92% 50%;
+  --chart-4: 262 83% 58%;
+  --chart-5: 346 84% 56%;
   --sidebar-background: 0 0% 100%;
-  --sidebar-foreground: 217 33% 17%;
-  --sidebar-primary: 214 84% 56%;
+  --sidebar-foreground: 222 47% 13%;
+  --sidebar-primary: 217 91% 50%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 210 20% 95%;
-  --sidebar-accent-foreground: 214 84% 56%;
-  --sidebar-border: 214 32% 91%;
-  --sidebar-ring: 214 84% 56%;
+  --sidebar-accent: 214 32% 96%;
+  --sidebar-accent-foreground: 217 91% 48%;
+  --sidebar-border: 214 28% 90%;
+  --sidebar-ring: 217 91% 50%;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
   --font-serif: 'Georgia', serif;
-  --font-mono: 'Fira Code', 'Consolas', 'Monaco', monospace;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'SF Mono', 'Consolas', monospace;
   --radius: 0.5rem;
-  --status-warning: 48 96% 89%;
-  --status-warning-fg: 32 81% 29%;
-  --status-info: 214 100% 93%;
-  --status-info-fg: 214 72% 35%;
-  --status-viewed: 238 100% 93%;
-  --status-viewed-fg: 238 55% 40%;
-  --status-success: 142 76% 90%;
-  --status-success-fg: 142 60% 28%;
-  --status-executed: 152 76% 90%;
-  --status-executed-fg: 152 60% 30%;
-  --status-expired: 33 100% 92%;
-  --status-expired-fg: 21 70% 40%;
+  --status-warning: 45 96% 90%;
+  --status-warning-fg: 28 84% 28%;
+  --status-info: 214 95% 93%;
+  --status-info-fg: 217 85% 34%;
+  --status-viewed: 245 92% 94%;
+  --status-viewed-fg: 245 60% 38%;
+  --status-success: 152 76% 90%;
+  --status-success-fg: 155 72% 24%;
+  --status-executed: 158 76% 90%;
+  --status-executed-fg: 158 68% 26%;
+  --status-expired: 30 95% 91%;
+  --status-expired-fg: 20 75% 36%;
 }
 
 .dark {
-  --background: 222 47% 11%;
-  --foreground: 210 40% 98%;
-  --card: 222 47% 16%;
-  --card-foreground: 210 40% 98%;
-  --popover: 222 47% 13%;
-  --popover-foreground: 210 40% 98%;
-  --primary: 214 84% 56%;
+  --background: 224 45% 8%;
+  --foreground: 210 40% 96%;
+  --card: 222 42% 11.5%;
+  --card-foreground: 210 40% 96%;
+  --popover: 223 45% 10%;
+  --popover-foreground: 210 40% 96%;
+  --primary: 217 91% 60%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 217 33% 24%;
-  --secondary-foreground: 210 40% 98%;
-  --muted: 217 33% 22%;
-  --muted-foreground: 215 20% 82%;
-  --accent: 217 33% 28%;
+  --secondary: 219 32% 17%;
+  --secondary-foreground: 210 40% 96%;
+  --muted: 220 32% 15.5%;
+  --muted-foreground: 215 20% 70%;
+  --accent: 219 34% 19%;
   --accent-foreground: 210 40% 98%;
-  --destructive: 0 84% 60%;
+  --destructive: 350 89% 60%;
   --destructive-foreground: 0 0% 100%;
-  --border: 217 33% 35%;
-  --input: 217 33% 24%;
-  --ring: 214 84% 56%;
-  --chart-1: 214 84% 56%;
-  --chart-2: 150 80% 50%;
-  --chart-3: 42 93% 60%;
-  --chart-4: 147 79% 50%;
-  --chart-5: 341 75% 55%;
-  --sidebar-background: 222 47% 11%;
-  --sidebar-foreground: 210 40% 98%;
-  --sidebar-primary: 214 84% 56%;
+  --border: 218 28% 22%;
+  --input: 219 30% 18%;
+  --ring: 217 91% 60%;
+  --chart-1: 217 91% 60%;
+  --chart-2: 158 75% 46%;
+  --chart-3: 38 92% 56%;
+  --chart-4: 262 83% 66%;
+  --chart-5: 346 84% 62%;
+  --sidebar-background: 224 47% 7.5%;
+  --sidebar-foreground: 210 36% 94%;
+  --sidebar-primary: 217 91% 60%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 217 33% 18%;
-  --sidebar-accent-foreground: 214 84% 60%;
-  --sidebar-border: 217 33% 28%;
-  --sidebar-ring: 214 84% 56%;
-  --status-warning: 32 81% 20%;
-  --status-warning-fg: 48 96% 77%;
-  --status-info: 214 84% 22%;
-  --status-info-fg: 214 100% 80%;
-  --status-viewed: 238 55% 22%;
-  --status-viewed-fg: 238 100% 85%;
-  --status-success: 142 60% 18%;
-  --status-success-fg: 142 76% 72%;
-  --status-executed: 152 60% 18%;
-  --status-executed-fg: 152 76% 72%;
-  --status-expired: 21 70% 18%;
-  --status-expired-fg: 33 100% 77%;
+  --sidebar-accent: 220 34% 14%;
+  --sidebar-accent-foreground: 217 91% 66%;
+  --sidebar-border: 219 28% 18%;
+  --sidebar-ring: 217 91% 60%;
+  --status-warning: 34 78% 17%;
+  --status-warning-fg: 45 96% 76%;
+  --status-info: 217 78% 19%;
+  --status-info-fg: 213 96% 80%;
+  --status-viewed: 245 55% 20%;
+  --status-viewed-fg: 245 95% 84%;
+  --status-success: 155 64% 15%;
+  --status-success-fg: 152 76% 70%;
+  --status-executed: 158 64% 15%;
+  --status-executed-fg: 156 76% 70%;
+  --status-expired: 22 70% 17%;
+  --status-expired-fg: 32 96% 76%;
 }
 
 @layer base {
@@ -111,13 +111,15 @@
   }
 
   body {
-    @apply bg-background text-foreground font-inter;
-    font-feature-settings: "rlig" 1, "calt" 1, "tnum" 1;
-    font-variant-numeric: tabular-nums;
+    @apply bg-background text-foreground font-inter antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1, "tnum" 1, "cv05" 1;
+    font-variant-numeric: tabular-nums lining-nums;
+    font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
   }
   
   h1, h2, h3, h4, h5, h6 {
-    @apply font-inter;
+    @apply font-inter tracking-tight;
   }
 }
 
@@ -129,6 +131,18 @@
 
   .gradient-text {
     @apply bg-clip-text text-transparent bg-gradient-to-r from-primary to-blue-400;
+  }
+
+  .kpi-label {
+    @apply text-[11px] font-semibold uppercase tracking-wider text-muted-foreground;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }
 
@@ -158,7 +172,8 @@
 
 /* Radix UI Combobox / Command styling */
 [cmdk-root] {
-  background: hsl(var(--muted));
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
 }
 
 [cmdk-separator] {
@@ -166,32 +181,21 @@
 }
 
 [cmdk-input] {
-  border: 2px solid hsl(var(--border)) !important;
-  background: hsl(var(--popover)) !important;
-}
-
-[cmdk-input]:focus {
-  color: hsl(var(--popover-foreground)) !important;
-}
-
-[cmdk-item] {
-  background: hsl(var(--accent)) !important;
-  color: hsl(var(--accent-foreground)) !important;
+  background: transparent;
+  color: hsl(var(--popover-foreground));
 }
 
 [cmdk-group-heading] {
-  border: 2px solid hsl(var(--border)) !important;
-  background: hsl(var(--background)) !important;
-  color: hsl(var(--foreground)) !important;
+  color: hsl(var(--muted-foreground));
 }
 
 [cmdk-item][data-selected="true"] {
-  border-color: hsl(var(--primary)) !important;
-  box-shadow: 0 0 0 2px hsl(var(--ring)) !important;
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-foreground));
 }
 
 [cmdk-empty] {
-  background: hsl(var(--accent-foreground));
+  color: hsl(var(--muted-foreground));
 }
 
 .focus\:ring-2:focus {
@@ -226,57 +230,45 @@
   }
 }
 
-/* Dark Mode Visibility Improvements */
+/* Dark Mode Visibility Improvements — preserve utility specificity on semantic colors */
 .dark .bg-green-500\/10 {
-  background-color: hsla(142, 76%, 36%, 0.2) !important;
+  background-color: hsla(142, 76%, 36%, 0.2);
 }
 .dark .bg-amber-500\/10 {
-  background-color: hsla(38, 92%, 50%, 0.2) !important;
+  background-color: hsla(38, 92%, 50%, 0.2);
 }
 .dark .bg-red-500\/10 {
-  background-color: hsla(0, 84%, 60%, 0.2) !important;
+  background-color: hsla(0, 84%, 60%, 0.2);
 }
 .dark ::placeholder {
-  color: hsl(215, 20%, 55%) !important;
+  color: hsl(215, 20%, 58%);
 }
-.dark td {
-  color: hsl(var(--foreground));
-}
-.dark th {
-  color: hsl(var(--foreground));
-  font-weight: 600;
-}
-.dark p {
-  color: hsl(var(--foreground));
-}
-.dark label {
-  color: hsl(var(--foreground));
-}
-.dark li {
-  color: hsl(var(--foreground));
-}
-.dark span {
-  color: inherit;
-}
-.dark input, .dark select, .dark textarea {
-  color: hsl(var(--foreground));
-}
-.dark .text-muted-foreground {
-  color: hsl(var(--muted-foreground));
-}
-.dark h1, .dark h2, .dark h3, .dark h4, .dark h5, .dark h6 {
+.dark input,
+.dark select,
+.dark textarea {
   color: hsl(var(--foreground));
 }
 .dark [data-slot="card-description"] {
   color: hsl(var(--muted-foreground));
 }
-.dark [class*="border-border"] {
-  border-color: hsl(var(--border));
+
+/* Institutional price-tick flash animations for live P&L and quote cells */
+@keyframes tick-flash-up {
+  0% { background-color: hsla(150, 80%, 40%, 0.28); }
+  100% { background-color: transparent; }
 }
-.dark [data-slot="badge"],
-.dark .inline-flex.rounded-full.border {
-  color: hsl(var(--muted-foreground));
-  border-color: hsl(var(--border));
+
+@keyframes tick-flash-down {
+  0% { background-color: hsla(0, 84%, 60%, 0.28); }
+  100% { background-color: transparent; }
+}
+
+.animate-tick-up {
+  animation: tick-flash-up 700ms ease-out;
+}
+
+.animate-tick-down {
+  animation: tick-flash-down 700ms ease-out;
 }
 
 /* Reduced motion preference */

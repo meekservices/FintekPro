@@ -97,7 +97,13 @@ export default defineConfig({
           if (id.includes("/client/src/components/us-trading/")) return "chunk-us-trading";
           if (id.includes("/client/src/components/portfolio/") || id.includes("/client/src/components/portfolio-sync/")) return "chunk-portfolio-comp";
           if (id.includes("/client/src/components/proposal-builder/") || id.includes("/client/src/components/proposal/")) return "chunk-proposals";
-          if (id.includes("/client/src/components/wealth/") || id.includes("/client/src/components/recommendations/")) return "chunk-wealth";
+          if (
+            id.includes("/client/src/components/wealth/") ||
+            id.includes("/client/src/components/recommendations/") ||
+            id.includes("/client/src/components/risk-profiling/") ||
+            id.includes("/client/src/components/global-advisory/") ||
+            id.includes("/client/src/components/treasury/")
+          ) return "chunk-wealth";
           if (id.includes("/client/src/components/loan/")) return "chunk-loans";
           if (id.includes("/client/src/components/ca/")) return "chunk-ca";
           if (id.includes("/client/src/components/picks/") || id.includes("/client/src/components/screener/")) return "chunk-picks";
@@ -105,12 +111,46 @@ export default defineConfig({
           if (id.includes("/client/src/components/store/")) return "chunk-store";
           if (id.includes("/client/src/components/regulatory/")) return "chunk-regulatory";
           if (id.includes("/client/src/components/admin/")) return "chunk-admin-comp";
-
-          // Feature components collocated with page chunks to prevent circular dependencies
+          if (id.includes("/client/src/components/reports/")) return "chunk-reports";
+          if (id.includes("/client/src/components/tax/")) return "chunk-tax-comp";
           if (
+            id.includes("/client/src/components/AcademyPracticeWithMeHub") ||
+            id.includes("/client/src/components/AcademyFinancialCalculator") ||
+            id.includes("/client/src/components/FintekProAcademyStorefront") ||
+            id.includes("/client/src/components/NismInstitutionalVideoPlayer") ||
+            id.includes("/client/src/components/NismExamPassModal") ||
+            id.includes("/client/src/components/NismCurriculumModal")
+          ) return "chunk-academy";
+          if (
+            id.includes("/client/src/components/BondMarketplaceEnhancements") ||
+            id.includes("/client/src/components/BondCalendar") ||
+            id.includes("/client/src/components/OneClickBondInvest") ||
+            id.includes("/client/src/components/FixedIncomeStatusBadge")
+          ) return "chunk-bonds-comp";
+
+          // Subdomain portal shells & feature components collocated with lazy page chunks to prevent bloating chunk-shared
+          if (
+            id.includes("/client/src/components/layout/admin-layout") ||
+            id.includes("/client/src/components/layout/agent-layout") ||
+            id.includes("/client/src/components/layout/partner-layout") ||
+            id.includes("/client/src/components/layout/AcademyLayout") ||
             id.includes("/client/src/components/agent/") ||
+            id.includes("/client/src/components/partner/") ||
+            id.includes("/client/src/components/dialer/") ||
+            id.includes("/client/src/components/achievements/") ||
+            id.includes("/client/src/components/social/") ||
+            id.includes("/client/src/components/consent/") ||
             id.includes("/client/src/components/kyc/") ||
-            id.includes("/client/src/components/esign/")
+            id.includes("/client/src/components/esign/") ||
+            id.includes("/client/src/components/SubAgentDashboard") ||
+            id.includes("/client/src/components/BankingDematTab") ||
+            id.includes("/client/src/components/DematTab") ||
+            id.includes("/client/src/components/DSCSigningModal") ||
+            id.includes("/client/src/components/KYCVerificationDashboard") ||
+            id.includes("/client/src/components/KYCProductAccessPanel") ||
+            id.includes("/client/src/components/KYCStatusCard") ||
+            id.includes("/client/src/components/re-ckyc-workflow") ||
+            id.includes("/client/src/components/ObjectUploader")
           ) return undefined;
 
           // ── True shared primitives & utilities ──

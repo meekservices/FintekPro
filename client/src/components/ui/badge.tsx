@@ -14,7 +14,13 @@ const badgeVariants = cva(
 					"border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
 				destructive:
 					"border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/80",
-				outline: "text-foreground",
+				outline: "text-foreground border-border",
+				success:
+					"border-transparent bg-status-success text-status-success-fg",
+				warning:
+					"border-transparent bg-status-warning text-status-warning-fg",
+				info:
+					"border-transparent bg-status-info text-status-info-fg",
 			},
 		},
 		defaultVariants: {
@@ -27,9 +33,16 @@ export interface BadgeProps
 	extends React.HTMLAttributes<HTMLDivElement>,
 		VariantProps<typeof badgeVariants> {}
 
+/**
+ * Semantic status badge primitive supporting institutional light/dark `--status-*` tokens.
+ */
 function Badge({ className, variant, ...props }: BadgeProps) {
 	return (
-		<div className={cn(badgeVariants({ variant }), className)} {...props} />
+		<div
+			data-slot="badge"
+			className={cn(badgeVariants({ variant }), className)}
+			{...props}
+		/>
 	);
 }
 

@@ -58,40 +58,49 @@ function applyAccessibilityStyles(
 ) {
 	const root = document.documentElement;
 
-	const brightnessOffset = (settings.textBrightness - 50) * 0.6;
-	const mutedLightness = isDark ? 65 + brightnessOffset : 45 - brightnessOffset;
-	const foregroundLightness = isDark
-		? Math.min(98, 90 + brightnessOffset / 2)
-		: Math.max(5, 17 - brightnessOffset / 2);
+	if (settings.textBrightness !== 50) {
+		const brightnessOffset = (settings.textBrightness - 50) * 0.6;
+		const mutedLightness = isDark ? 70 + brightnessOffset : 42 - brightnessOffset;
+		const foregroundLightness = isDark
+			? Math.min(98, 96 + brightnessOffset / 2)
+			: Math.max(5, 11 - brightnessOffset / 2);
 
-	const clampedMuted = Math.max(30, Math.min(90, mutedLightness));
-	const clampedFg = Math.max(5, Math.min(98, foregroundLightness));
-	root.style.setProperty("--muted-foreground", `215 15% ${clampedMuted}%`);
-	root.style.setProperty("--foreground", `210 40% ${clampedFg}%`);
+		const clampedMuted = Math.max(30, Math.min(90, mutedLightness));
+		const clampedFg = Math.max(5, Math.min(98, foregroundLightness));
+		root.style.setProperty("--muted-foreground", `215 18% ${clampedMuted}%`);
+		root.style.setProperty("--foreground", `210 40% ${clampedFg}%`);
+	} else {
+		root.style.removeProperty("--muted-foreground");
+		root.style.removeProperty("--foreground");
+	}
 
 	const sizeMap = { small: "14px", medium: "16px", large: "18px" };
 	root.style.setProperty("--base-font-size", sizeMap[settings.textSize]);
 	root.style.fontSize = sizeMap[settings.textSize];
 
 	const transparencyLevel = settings.transparency / 100;
-	if (isDark) {
+	if (settings.transparency > 0 && isDark) {
 		const cardAlpha = 0.85 + 0.15 * transparencyLevel;
 		const mutedAlpha = 0.7 + 0.3 * transparencyLevel;
 		const secondaryAlpha = 0.8 + 0.2 * transparencyLevel;
-		root.style.setProperty("--card", `222 47% 16% / ${cardAlpha}`);
-		root.style.setProperty("--muted", `217 33% 22% / ${mutedAlpha}`);
-		root.style.setProperty("--secondary", `217 33% 24% / ${secondaryAlpha}`);
+		root.style.setProperty("--card", `222 42% 11.5% / ${cardAlpha}`);
+		root.style.setProperty("--muted", `220 32% 15.5% / ${mutedAlpha}`);
+		root.style.setProperty("--secondary", `219 32% 17% / ${secondaryAlpha}`);
 	} else {
-		root.style.setProperty("--card", "0 0% 100%");
-		root.style.setProperty("--muted", "210 20% 96%");
-		root.style.setProperty("--secondary", "210 20% 96%");
+		root.style.removeProperty("--card");
+		root.style.removeProperty("--muted");
+		root.style.removeProperty("--secondary");
 	}
 
 	const contrastLevel = settings.contrast / 100;
-	const borderLightness = isDark
-		? 35 + 15 * contrastLevel
-		: 85 - 15 * contrastLevel;
-	root.style.setProperty("--border", `217 33% ${borderLightness}%`);
+	if (settings.contrast > 0) {
+		const borderLightness = isDark
+			? 22 + 22 * contrastLevel
+			: 88 - 20 * contrastLevel;
+		root.style.setProperty("--border", `218 28% ${borderLightness}%`);
+	} else {
+		root.style.removeProperty("--border");
+	}
 
 	let userPrefsHighContrast = false;
 	let userPrefsReduceMotion = false;

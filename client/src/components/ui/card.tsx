@@ -2,14 +2,19 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
+/**
+ * Institutional Card container primitive with `data-slot` hooks for compact-mode
+ * and high-contrast theme overrides.
+ */
 const Card = React.forwardRef<
 	HTMLDivElement,
 	React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
 	<div
 		ref={ref}
+		data-slot="card"
 		className={cn(
-			"relative rounded-lg border-2 border-border bg-card text-foreground shadow-sm overflow-hidden break-word",
+			"relative rounded-lg border border-border bg-card text-card-foreground shadow-sm break-words",
 			className,
 		)}
 		{...props}
@@ -23,6 +28,7 @@ const CardHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<div
 		ref={ref}
+		data-slot="card-header"
 		className={cn("flex flex-col space-y-1.5 p-6", className)}
 		{...props}
 	/>
@@ -35,8 +41,9 @@ const CardTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<div
 		ref={ref}
+		data-slot="card-title"
 		className={cn(
-			"text-xl sm:text-2xl font-semibold leading-tight tracking-tight break-word",
+			"text-lg sm:text-xl font-semibold leading-tight tracking-tight break-words",
 			className,
 		)}
 		{...props}
@@ -50,6 +57,7 @@ const CardDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<div
 		ref={ref}
+		data-slot="card-description"
 		className={cn("text-sm text-muted-foreground", className)}
 		{...props}
 	/>
@@ -60,7 +68,12 @@ const CardContent = React.forwardRef<
 	HTMLDivElement,
 	React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
-	<div ref={ref} className={cn("p-6 pt-0", className)} {...props} />
+	<div
+		ref={ref}
+		data-slot="card-content"
+		className={cn("p-6 pt-0", className)}
+		{...props}
+	/>
 ));
 CardContent.displayName = "CardContent";
 
@@ -70,6 +83,7 @@ const CardFooter = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<div
 		ref={ref}
+		data-slot="card-footer"
 		className={cn("flex items-center p-6 pt-0", className)}
 		{...props}
 	/>

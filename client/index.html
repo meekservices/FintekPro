@@ -3,9 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <title>FintekPro - Smart Financial Services Platform</title>
-    <!-- Desktop-first viewport: FintekPro agents use desktop/laptop. FintekPro Mobile app handles mobile. -->
-    <!-- width=1280 forces desktop layout in PWA windows; zoom-out allowed but no forced mobile scaling -->
-    <meta name="viewport" content="width=1280, initial-scale=1.0, minimum-scale=0.5" />
+    <!-- Responsive viewport: mobile web views scale naturally while installed desktop PWAs stay in desktop mode via isPwaStandalone() -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#1e40af" />
     <!-- Both variants required: apple- for Safari/iOS, non-prefixed for Chrome/Android PWA -->
     <meta name="mobile-web-app-capable" content="yes" />
@@ -33,6 +32,14 @@
     <link rel="apple-touch-icon" href="/icon-192.png" id="apple-touch-icon-link" />
     <script>
       (function() {
+        try {
+          var storedTheme = localStorage.getItem('fintekpro-theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (storedTheme === 'dark' || ((!storedTheme || storedTheme === 'system') && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+
         var h = window.location.hostname;
         var pType = 'main';
         if (h.startsWith('partner.')) pType = 'partner';
@@ -80,17 +87,22 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300..700;1,14..32,300..700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300..700;1,14..32,300..700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   </head>
   <body>
     <div id="root">
       <style>
-        #initial-loader{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fff;z-index:9999;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+        #initial-loader{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#ffffff;z-index:9999;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+        html.dark #initial-loader{background:#0f172a}
         #initial-loader .logo{font-size:22px;font-weight:700;color:#1e40af;letter-spacing:-0.5px;margin-bottom:20px}
+        html.dark #initial-loader .logo{color:#f8fafc}
         #initial-loader .logo span{color:#3b82f6}
+        html.dark #initial-loader .logo span{color:#60a5fa}
         #initial-loader .spinner{width:36px;height:36px;border:3px solid #e2e8f0;border-top-color:#1e40af;border-radius:50%;animation:spin 0.7s linear infinite}
+        html.dark #initial-loader .spinner{border-color:#1e293b;border-top-color:#3b82f6}
         @keyframes spin{to{transform:rotate(360deg)}}
-        #initial-loader .hint{margin-top:14px;font-size:12px;color:#94a3b8}
+        #initial-loader .hint{margin-top:14px;font-size:12px;color:#64748b}
+        html.dark #initial-loader .hint{color:#94a3b8}
       </style>
       <div id="initial-loader">
         <div class="logo">Fintek<span>Pro</span></div>
