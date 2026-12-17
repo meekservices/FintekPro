@@ -32,12 +32,13 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { riskEngine } from "./compliance/riskEngine";
 import {
+	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
 	sliceOrderByFreezeLimit,
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v1.9.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.0.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -445,12 +446,133 @@ export function evaluateLivePilotGuard(input: LivePilotGuardInput): LivePilotGua
 	};
 }
 
-const NSE_OPTION_LOT_SIZES: Record<string, { lotSize: number; strikeStep: number }> = {
-	NIFTY: { lotSize: 75, strikeStep: 50 },
-	BANKNIFTY: { lotSize: 30, strikeStep: 100 },
-	FINNIFTY: { lotSize: 65, strikeStep: 50 },
-	MIDCPNIFTY: { lotSize: 120, strikeStep: 25 },
+const SYMBOL_SECTOR_MAP: Readonly<Record<string, string>> = {
+	HDFCBANK: "FINANCIALS",
+	ICICIBANK: "FINANCIALS",
+	SBIN: "FINANCIALS",
+	AXISBANK: "FINANCIALS",
+	KOTAKBANK: "FINANCIALS",
+	BAJFINANCE: "FINANCIALS",
+	TCS: "IT",
+	INFY: "IT",
+	RELIANCE: "ENERGY",
+	BHARTIARTL: "TELECOM",
+	LT: "INDUSTRIALS",
+	ITC: "CONSUMER",
+	HINDUNILVR: "CONSUMER",
+	MARUTI: "AUTO",
+	SUNPHARMA: "HEALTHCARE",
+	AAPL: "US_TECH",
+	MSFT: "US_TECH",
+	NVDA: "US_TECH",
+	AVGO: "US_TECH",
+	GOOGL: "US_COMM",
+	META: "US_COMM",
+	AMZN: "US_CONSUMER",
 };
+
+/**
+ * Cross-Pod Aggregate Concentration Guard (v2.0.0).
+ * Enforces max 20% of regional desk equity in any single symbol and max 35% in any single sector
+ * across all sibling pods combined so correlated pods never overload one stock or sector.
+ */
+export function evaluateDeskConcentrationCap(params: {
+	symbol: string;
+	proposedNotionalInr: number;
+	regionalDeskEquityInr: number;
+	openPositions: ReadonlyArray<{ symbol: string; marketValue: string | number }>;
+	maxSymbolSharePct?: number;
+	maxSectorSharePct?: number;
+}): { allowed: boolean; symbolSharePct: number; sectorSharePct: number; reason: string } {
+	const deskEq = Math.max(1, params.regionalDeskEquityInr);
+	const maxSymPct = params.maxSymbolSharePct ?? 20;
+	const maxSecPct = params.maxSectorSharePct ?? 35;
+	const upper = params.symbol.toUpperCase().trim();
+	const targetSector = SYMBOL_SECTOR_MAP[upper];
+
+	let existingSymValue = 0;
+	let existingSectorValue = 0;
+	for (const p of params.openPositions) {
+		const sym = p.symbol.toUpperCase().trim();
+		const mv = Math.abs(Number(p.marketValue) || 0);
+		if (sym === upper) existingSymValue += mv;
+		if (targetSector && SYMBOL_SECTOR_MAP[sym] === targetSector) existingSectorValue += mv;
+	}
+
+	const symbolSharePct = Number(
+		(((existingSymValue + params.proposedNotionalInr) / deskEq) * 100).toFixed(2),
+	);
+	const sectorSharePct = targetSector
+		? Number((((existingSectorValue + params.proposedNotionalInr) / deskEq) * 100).toFixed(2))
+		: symbolSharePct;
+
+	if (symbolSharePct > maxSymPct) {
+		return {
+			allowed: false,
+			symbolSharePct,
+			sectorSharePct,
+			reason: `Desk Concentration Cap Blocked (${upper}): aggregate symbol exposure ${symbolSharePct}% > ${maxSymPct}% desk limit`,
+		};
+	}
+	if (targetSector && sectorSharePct > maxSecPct) {
+		return {
+			allowed: false,
+			symbolSharePct,
+			sectorSharePct,
+			reason: `Desk Sector Cap Blocked (${upper} / ${targetSector}): aggregate sector exposure ${sectorSharePct}% > ${maxSecPct}% desk limit`,
+		};
+	}
+	return {
+		allowed: true,
+		symbolSharePct,
+		sectorSharePct,
+		reason: `Desk Concentration Passed (${upper}: ${symbolSharePct}% symbol, ${sectorSharePct}% sector)`,
+	};
+}
+
+/**
+ * Computes volatility-scaled stop-loss and take-profit levels (1.8x / 3.2x daily volatility proxy),
+ * bounded within [2.5%, 7.5%] SL and [5.0%, 14.0%] target so high-beta movers have breathing room
+ * while low-vol defensives keep tight risk bounds.
+ */
+export function computeVolatilityScaledStops(params: {
+	entryPrice: number;
+	dayChangePct: number;
+	baselineAtrPct?: number;
+}): { stopLossPrice: number; targetPrice: number; stopDistancePct: number; targetDistancePct: number } {
+	const realizedProxyPct = Math.max(params.baselineAtrPct ?? 1.6, Math.abs(params.dayChangePct));
+	const stopDistancePct = Number(Math.min(7.5, Math.max(2.5, realizedProxyPct * 1.8)).toFixed(2));
+	const targetDistancePct = Number(Math.min(14.0, Math.max(5.0, realizedProxyPct * 3.2)).toFixed(2));
+	return {
+		stopLossPrice: Number((params.entryPrice * (1 - stopDistancePct / 100)).toFixed(4)),
+		targetPrice: Number((params.entryPrice * (1 + targetDistancePct / 100)).toFixed(4)),
+		stopDistancePct,
+		targetDistancePct,
+	};
+}
+
+/**
+ * Macro Event-Volatility Buffer (RBI MPC / US FOMC / Earnings Window).
+ * Halves single-stock directional sizing (0.50x) when a macro policy/event window is active.
+ */
+export function evaluateMacroEventRiskMultiplier(params?: {
+	eventWindowActive?: boolean;
+}): { multiplier: number; forceDefinedRiskWings: boolean; reason: string } {
+	const active =
+		params?.eventWindowActive ?? process.env.MACRO_EVENT_RISK_WINDOW === "true";
+	if (!active) {
+		return {
+			multiplier: 1.0,
+			forceDefinedRiskWings: false,
+			reason: "Normal calendar window (1.00x event sizing)",
+		};
+	}
+	return {
+		multiplier: 0.5,
+		forceDefinedRiskWings: true,
+		reason: "Macro/Earnings Event Window Active (0.50x single-stock throttle + defined-risk option wings)",
+	};
+}
 
 export interface OptionSpreadLegPlan {
 	contractSymbol: string;
@@ -800,7 +922,7 @@ export function evaluateIronCondorUntestedWingRoll(params: {
 		};
 	}
 
-	const spec = NSE_OPTION_LOT_SIZES[params.underlying.toUpperCase()] ?? { lotSize: 75, strikeStep: 50 };
+	const spec = getCanonicalFnoContractSpec(params.underlying);
 	// Spot rallied toward Call -> Put side is untested; Spot dropped toward Put -> Call side is untested
 	const untestedType: "CE" | "PE" = driftRatio > 0 ? "PE" : "CE";
 	const uShort = untestedType === "PE" ? shortPe : shortCe;
@@ -879,17 +1001,33 @@ export function buildSequencedOptionSpreadBasket(params: {
 	expiryTag?: string;
 	lots?: number;
 	regime?: IntradayMarketRegime;
+	/** Optional live Upstox option-chain quotes keyed by `${strike}:${CE|PE}` */
+	optionChainQuotes?: ReadonlyMap<string, { ltp: number; bid: number; ask: number }>;
 }): SequencedOptionSpreadPlan {
 	const upper = params.underlying.toUpperCase().trim();
-	const spec = NSE_OPTION_LOT_SIZES[upper] ?? { lotSize: 100, strikeStep: 20 };
+	const spec = getCanonicalFnoContractSpec(upper);
 	const expiryTag = params.expiryTag || getIstTradingDateKey(new Date()).replace(/-/g, "").slice(2, 6);
 	const atmStrike = Math.round(params.spotPrice / spec.strikeStep) * spec.strikeStep;
 	const isBullish = params.dayChangePct >= 0;
 
-	// Premium ladder by strike steps out-of-the-money (deterministic VRP curve)
-	const premAtStepsOtm = (steps: number): number => {
+	// Resolve strike premium from live Upstox option-chain quote when available, falling back to VRP curve
+	let liquidityAllPassed = true;
+	const resolveOptionPrice = (strike: number, optType: "CE" | "PE", fallbackSteps: number): number => {
+		const live = params.optionChainQuotes?.get(`${strike}:${optType}`);
+		if (live && live.ltp > 0) {
+			if (live.bid > 0 && live.ask >= live.bid) {
+				const liq = evaluateOptionLiquidityGate({
+					contractSymbol: `${upper}${expiryTag}${strike}${optType}`,
+					bid: live.bid,
+					ask: live.ask,
+				});
+				if (!liq.passed) liquidityAllPassed = false;
+				return liq.midPrice > 0 ? liq.midPrice : Number(live.ltp.toFixed(2));
+			}
+			return Number(live.ltp.toFixed(2));
+		}
 		const pctByStep = [0.012, 0.0082, 0.0055, 0.0034, 0.002, 0.0012];
-		const pct = pctByStep[Math.min(steps, pctByStep.length - 1)];
+		const pct = pctByStep[Math.min(fallbackSteps, pctByStep.length - 1)];
 		return Number(Math.max(4, params.spotPrice * pct).toFixed(2));
 	};
 
@@ -923,26 +1061,26 @@ export function buildSequencedOptionSpreadBasket(params: {
 		const wingCeStrike = atmStrike + spec.strikeStep * wingStep;
 		const shortPeStrike = atmStrike - spec.strikeStep * shortStep;
 		const wingPeStrike = atmStrike - spec.strikeStep * wingStep;
-		const shortPrem = premAtStepsOtm(shortStep);
-		const wingPrem = premAtStepsOtm(wingStep);
+		const shortCePrem = resolveOptionPrice(shortCeStrike, "CE", shortStep);
+		const wingCePrem = resolveOptionPrice(wingCeStrike, "CE", wingStep);
+		const shortPePrem = resolveOptionPrice(shortPeStrike, "PE", shortStep);
+		const wingPePrem = resolveOptionPrice(wingPeStrike, "PE", wingStep);
 
 		strategyName = "Iron Condor";
 		structureType = "NET_CREDIT";
 		popPct = wide ? 78 : 76;
 		widthPoints = spec.strikeStep * (wingStep - shortStep);
-		netCreditOrDebitPerUnit = Math.max(4, (shortPrem - wingPrem) * 2);
+		netCreditOrDebitPerUnit = Math.max(4, shortCePrem - wingCePrem + (shortPePrem - wingPePrem));
 
 		rawLegs = [
-			{ contractSymbol: `${upper}${expiryTag}${shortCeStrike}CE`, side: "sell", optionType: "CE", strikePrice: shortCeStrike, price: shortPrem },
-			{ contractSymbol: `${upper}${expiryTag}${shortPeStrike}PE`, side: "sell", optionType: "PE", strikePrice: shortPeStrike, price: shortPrem },
-			{ contractSymbol: `${upper}${expiryTag}${wingCeStrike}CE`, side: "buy", optionType: "CE", strikePrice: wingCeStrike, price: wingPrem },
-			{ contractSymbol: `${upper}${expiryTag}${wingPeStrike}PE`, side: "buy", optionType: "PE", strikePrice: wingPeStrike, price: wingPrem },
+			{ contractSymbol: `${upper}${expiryTag}${shortCeStrike}CE`, side: "sell", optionType: "CE", strikePrice: shortCeStrike, price: shortCePrem },
+			{ contractSymbol: `${upper}${expiryTag}${shortPeStrike}PE`, side: "sell", optionType: "PE", strikePrice: shortPeStrike, price: shortPePrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingCeStrike}CE`, side: "buy", optionType: "CE", strikePrice: wingCeStrike, price: wingCePrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingPeStrike}PE`, side: "buy", optionType: "PE", strikePrice: wingPeStrike, price: wingPePrem },
 		];
 	} else if (useCreditVertical) {
 		const shortStep = 1;
 		const wingStep = 3;
-		const shortPrem = premAtStepsOtm(shortStep);
-		const wingPrem = premAtStepsOtm(wingStep);
 		const optType: "CE" | "PE" = isBullish ? "PE" : "CE";
 		const shortStrike = isBullish
 			? atmStrike - spec.strikeStep * shortStep
@@ -950,6 +1088,8 @@ export function buildSequencedOptionSpreadBasket(params: {
 		const wingStrike = isBullish
 			? atmStrike - spec.strikeStep * wingStep
 			: atmStrike + spec.strikeStep * wingStep;
+		const shortPrem = resolveOptionPrice(shortStrike, optType, shortStep);
+		const wingPrem = resolveOptionPrice(wingStrike, optType, wingStep);
 
 		strategyName = isBullish ? "Bull Put Credit Spread" : "Bear Call Credit Spread";
 		structureType = "NET_CREDIT";
@@ -963,11 +1103,11 @@ export function buildSequencedOptionSpreadBasket(params: {
 		];
 	} else {
 		// Default / Strong Breakout: Bull Call Spread or Bear Put Spread (100% backward-compatible)
-		const atmPremium = premAtStepsOtm(0);
-		const otmPremium = premAtStepsOtm(2);
 		const optionType: "CE" | "PE" = isBullish ? "CE" : "PE";
 		const hedgeStrike = atmStrike;
 		const shortStrike = isBullish ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
+		const atmPremium = resolveOptionPrice(hedgeStrike, optionType, 0);
+		const otmPremium = resolveOptionPrice(shortStrike, optionType, 2);
 
 		strategyName = isBullish ? "Bull Call Spread" : "Bear Put Spread";
 		structureType = "NET_DEBIT";
@@ -1054,7 +1194,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 		maxLossInr,
 		roundTripFrictionInr: expectancy.roundTripFrictionInr,
 		expectedValueNetInr: expectancy.expectedValueNetInr,
-		expectancyPassed: expectancy.passed,
+		expectancyPassed: expectancy.passed && liquidityAllPassed,
 		engineVersion: PROP_PAPER_ENGINE_VERSION,
 		calculationTimestamp: new Date().toISOString(),
 	};
@@ -2266,12 +2406,44 @@ class PropAlgoPaperEngine {
 				const spotQuote = indexSym ? priceMap.get(indexSym) : undefined;
 
 				if (freshAccount && indexSym && spotQuote) {
+					// Pull live Upstox NSE Option Chain (5s/300s Redis-cached) when available
+					const liveOptionQuotes = new Map<string, { ltp: number; bid: number; ask: number }>();
+					try {
+						const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+						if (upstoxMarketDataService.isReady()) {
+							const chainRes = await upstoxMarketDataService.getOptionChain(indexSym);
+							if (chainRes.success && Array.isArray(chainRes.data)) {
+								for (const row of chainRes.data) {
+									const k = Math.round(Number(row.strike_price));
+									if (row.call_options?.market_data?.ltp) {
+										liveOptionQuotes.set(`${k}:CE`, {
+											ltp: row.call_options.market_data.ltp,
+											bid: row.call_options.market_data.bid_price ?? 0,
+											ask: row.call_options.market_data.ask_price ?? 0,
+										});
+									}
+									if (row.put_options?.market_data?.ltp) {
+										liveOptionQuotes.set(`${k}:PE`, {
+											ltp: row.put_options.market_data.ltp,
+											bid: row.put_options.market_data.bid_price ?? 0,
+											ask: row.put_options.market_data.ask_price ?? 0,
+										});
+									}
+								}
+							}
+						}
+					} catch {
+						/* non-fatal fallback to deterministic VRP curve */
+					}
+
+					const eventGuard = evaluateMacroEventRiskMultiplier();
 					const spreadPlan = buildSequencedOptionSpreadBasket({
 						underlying: indexSym,
 						spotPrice: spotQuote.price,
 						dayChangePct: spotQuote.dayChangePct,
 						availableCapitalInr: Number(freshAccount.cashBalance),
-						regime: intradayRegime.regime,
+						regime: eventGuard.forceDefinedRiskWings ? "HIGH_VOL_STRESS" : intradayRegime.regime,
+						optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
 					});
 
 					if (!spreadPlan.expectancyPassed) {
@@ -2383,22 +2555,54 @@ class PropAlgoPaperEngine {
 							.limit(1)
 					)[0];
 
+					const eventGuard = evaluateMacroEventRiskMultiplier();
 					const maxLegNotional =
 						Number(freshAccount.initialCapital) * MAX_SINGLE_LEG_CAPITAL_PCT;
 					const baseDeployableCash = Math.min(
 						Number(freshAccount.cashBalance) * 0.95,
 						maxLegNotional,
 					);
-					// Apply institutional volatility-targeted regime multiplier (strictly capped at 25% SOP leg ceiling)
+					// Apply institutional volatility-targeted regime + macro event multiplier (strictly capped at 25% SOP leg ceiling)
 					const deployableCash = Math.min(
-						baseDeployableCash * sizingMultiplier,
+						baseDeployableCash * sizingMultiplier * eventGuard.multiplier,
 						maxLegNotional,
 					);
 					const slippageBps =
 						seed.segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
 					const qty = Math.floor(deployableCash / (chosen.price * (1 + slippageBps / 10000)));
 
-					if (qty >= 1) {
+					// Cross-Pod Aggregate Concentration Guard (max 20% symbol / 35% sector across regional desk)
+					const allDeskOpenPositions = await db.select().from(propPaperPositions);
+					const regionalPositions = allDeskOpenPositions.filter((p) =>
+						this.matchesMarket(p.engineId, seed.market),
+					);
+					const regionalEquity = accounts
+						.filter((a) => this.matchesMarket(a.engineId, seed.market))
+						.reduce((s, a) => s + Number(a.totalEquity), 0);
+					const concGuard = evaluateDeskConcentrationCap({
+						symbol: chosen.symbol,
+						proposedNotionalInr: qty * chosen.price,
+						regionalDeskEquityInr: regionalEquity,
+						openPositions: regionalPositions,
+					});
+
+					const chosenDayChange = priceMap.get(chosen.symbol)?.dayChangePct ?? 0;
+					const volStops = computeVolatilityScaledStops({
+						entryPrice: chosen.price,
+						dayChangePct: chosenDayChange,
+					});
+
+					if (!concGuard.allowed) {
+						rmsBlocked++;
+						logger.info("[PropAlgoPaperEngine] Blocked entry exceeding cross-pod desk concentration cap", {
+							event: "PROP_PAPER_DESK_CONCENTRATION_BLOCKED",
+							engineId: seed.engineId,
+							symbol: chosen.symbol,
+							symbolSharePct: concGuard.symbolSharePct,
+							sectorSharePct: concGuard.sectorSharePct,
+							reason: concGuard.reason,
+						});
+					} else if (qty >= 1) {
 						const ok = await this.executeSimulatedFill({
 							account: freshAccount,
 							symbol: chosen.symbol,
@@ -2407,13 +2611,15 @@ class PropAlgoPaperEngine {
 							action: "BUY",
 							quantity: qty,
 							signalPrice: chosen.price,
-							stopLossOverride: chosen.stopLoss,
-							targetPriceOverride: chosen.targetPrice,
-							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${sizingMultiplier.toFixed(2)}x]`,
+							stopLossOverride: chosen.stopLoss ?? volStops.stopLossPrice,
+							targetPriceOverride: chosen.targetPrice ?? volStops.targetPrice,
+							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%]`,
 							factors: [
 								...chosen.factors,
 								`intraday_regime:${intradayRegime.regime}`,
-								`vol_target_mult:${sizingMultiplier.toFixed(2)}x`,
+								`vol_target_mult:${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x`,
+								`atr_scaled_sl_${volStops.stopDistancePct}pct`,
+								"desk_concentration_20pct_verified",
 							],
 							idempotencyKey: `${seed.engineId}:BUY:${chosen.symbol}:${cycleStamp}`,
 							source: triggeredBy,

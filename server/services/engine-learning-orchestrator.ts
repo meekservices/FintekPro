@@ -1020,6 +1020,37 @@ class EngineLearningOrchestrator {
         });
       }
 
+      // Phase: Closed-Loop `algo_signals` Outcome Evaluation (SMA / RSI / Momentum / PVA hit-rate tracking)
+      try {
+        const { algoSignalEngine } = await import("./algo-signal-engine");
+        const sigOutcomes = await algoSignalEngine.evaluateClosedSignalOutcomes();
+        if (sigOutcomes.evaluatedCount >= 10 && sigOutcomes.hitRatePct < 45) {
+          this.driftAlerts.push({
+            engineId: "algo-signal-engine",
+            metric: "hit_rate_pct",
+            currentValue: sigOutcomes.hitRatePct,
+            threshold: 45,
+            severity: "warning",
+            timestamp: new Date().toISOString(),
+          });
+          newDriftCount++;
+        }
+        logger.info("[EngineLearningOrchestrator] Algo signal outcomes evaluated", {
+          event: "ALGO_SIGNALS_LEARNING_EVALUATED",
+          cycleId,
+          evaluatedCount: sigOutcomes.evaluatedCount,
+          hitRatePct: sigOutcomes.hitRatePct,
+          avgForwardReturnPct: sigOutcomes.avgForwardReturnPct,
+          status: "success",
+        });
+      } catch (sigLearnErr: unknown) {
+        logger.warn("[EngineLearningOrchestrator] Non-fatal algo signal outcome warning", {
+          event: "ALGO_SIGNALS_LEARNING_WARNING",
+          cycleId,
+          error: sigLearnErr instanceof Error ? sigLearnErr.message : String(sigLearnErr),
+        });
+      }
+
       this.cycleCount++;
       this.lastCycleAt = new Date().toISOString();
       const durationMs = Date.now() - t0;

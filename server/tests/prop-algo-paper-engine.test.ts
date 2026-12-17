@@ -4,10 +4,13 @@ import {
 	classifyIntradayMarketRegime,
 	computeAdaptiveLimitPrice,
 	computeStatutoryCharges,
+	computeVolatilityScaledStops,
+	evaluateDeskConcentrationCap,
 	evaluateGraduationGates,
 	evaluateIronCondorUntestedWingRoll,
 	evaluateKillSwitchGuard,
 	evaluateLivePilotGuard,
+	evaluateMacroEventRiskMultiplier,
 	evaluateOptionLiquidityGate,
 	evaluateOptionSpreadExit,
 	evaluatePropDeskDrift,
@@ -18,6 +21,7 @@ import {
 	PROP_PAPER_ENGINE_VERSION,
 	sequenceSpreadUnwindLegs,
 } from "../services/prop-algo-paper-engine";
+import { getCanonicalFnoContractSpec } from "../services/algo-execution-optimizer-service";
 import type { PropPaperAccount } from "@shared/schema/prop-algo-paper";
 
 function makeAccount(overrides: Partial<PropPaperAccount> = {}): PropPaperAccount {
@@ -520,5 +524,66 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 		expect(roll.legsToClose[1].unwindPhase).toBe(2);
 		expect(roll.newShortStrike).toBeGreaterThan(24300);
 		expect(roll.lockedUntestedProfitInr).toBeGreaterThan(0);
+	});
+
+	it("enforces cross-pod 20% symbol / 35% sector caps, ATR-scaled stops, canonical F&O SSOT, and live option-chain quotes (v2.0.0)", () => {
+		// 1) Canonical F&O SSOT resolves BANKNIFTY (30/100/900) distinct from NIFTY (75/50/1800)
+		expect(getCanonicalFnoContractSpec("BANKNIFTY261252000CE")).toEqual({
+			symbol: "BANKNIFTY",
+			lotSize: 30,
+			strikeStep: 100,
+			freezeLimit: 900,
+		});
+		expect(getCanonicalFnoContractSpec("NIFTY261224500PE").lotSize).toBe(75);
+
+		// 2) Cross-pod concentration guard blocks 3rd pod overloading TCS (>20% of ₹10L India desk)
+		const blockedSym = evaluateDeskConcentrationCap({
+			symbol: "TCS",
+			proposedNotionalInr: 80_000,
+			regionalDeskEquityInr: 1_000_000,
+			openPositions: [
+				{ symbol: "TCS", marketValue: 150_000 }, // 150k + 80k = 230k = 23% > 20%
+			],
+		});
+		expect(blockedSym.allowed).toBe(false);
+
+		// Sector cap blocks 4th Financials leg (>35% of ₹10L India desk)
+		const blockedSector = evaluateDeskConcentrationCap({
+			symbol: "AXISBANK",
+			proposedNotionalInr: 100_000,
+			regionalDeskEquityInr: 1_000_000,
+			openPositions: [
+				{ symbol: "HDFCBANK", marketValue: 160_000 },
+				{ symbol: "ICICIBANK", marketValue: 140_000 }, // 300k + 100k = 400k = 40% > 35%
+			],
+		});
+		expect(blockedSector.allowed).toBe(false);
+
+		// 3) Volatility-scaled ATR stops give high-beta mover wider breathing room than low-vol defensive
+		const lowVol = computeVolatilityScaledStops({ entryPrice: 1000, dayChangePct: 0.4 });
+		const highVol = computeVolatilityScaledStops({ entryPrice: 1000, dayChangePct: 3.5 });
+		expect(highVol.stopDistancePct).toBeGreaterThan(lowVol.stopDistancePct);
+		expect(highVol.targetDistancePct).toBeGreaterThan(lowVol.targetDistancePct);
+
+		// 4) Macro Event-Volatility Buffer halves single-stock sizing and forces defined-risk option wings
+		const eventWindow = evaluateMacroEventRiskMultiplier({ eventWindowActive: true });
+		expect(eventWindow.multiplier).toBe(0.5);
+		expect(eventWindow.forceDefinedRiskWings).toBe(true);
+
+		// 5) Live option-chain quotes override synthetic curve and reject wide illiquid bid-ask strikes
+		const illiquidChain = new Map<string, { ltp: number; bid: number; ask: number }>([
+			["24400:PE", { ltp: 140, bid: 130, ask: 150 }], // 14.3% spread > 1.5% cap -> reject
+			["24250:PE", { ltp: 45, bid: 44.8, ask: 45.2 }],
+		]);
+		const rejectedPlan = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24450,
+			dayChangePct: 0.6,
+			availableCapitalInr: 250_000,
+			expiryTag: "2612",
+			regime: "TRENDING_CALM",
+			optionChainQuotes: illiquidChain,
+		});
+		expect(rejectedPlan.expectancyPassed).toBe(false);
 	});
 });

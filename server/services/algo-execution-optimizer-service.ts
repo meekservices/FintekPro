@@ -81,18 +81,48 @@ export function sequenceOptionBasketLegs(legs: BasketLeg[]): SequencedBasketResu
   };
 }
 
-const EXCHANGE_FREEZE_LIMITS: Record<string, number> = {
-  NIFTY: 1800,
-  BANKNIFTY: 900,
-  FINNIFTY: 1800,
-  MIDCPNIFTY: 2800,
-  USDINR: 10000,
-  EURINR: 10000,
-  GBPINR: 10000,
-  JPYINR: 10000,
-  "654GS2032": 5000,
-  "91DTB": 5000,
+export interface CanonicalFnoContractSpec {
+  symbol: string;
+  lotSize: number;
+  strikeStep: number;
+  freezeLimit: number;
+}
+
+/**
+ * Single Source of Truth (SSOT) for NSE Equity F&O, Currency Derivatives (CDS),
+ * and Interest Rate Derivatives (IRD) contract specifications (lot sizes, strike intervals, freeze limits).
+ */
+export const CANONICAL_FNO_CONTRACT_SPECS: Readonly<Record<string, CanonicalFnoContractSpec>> = {
+  NIFTY: { symbol: "NIFTY", lotSize: 75, strikeStep: 50, freezeLimit: 1800 },
+  BANKNIFTY: { symbol: "BANKNIFTY", lotSize: 30, strikeStep: 100, freezeLimit: 900 },
+  FINNIFTY: { symbol: "FINNIFTY", lotSize: 65, strikeStep: 50, freezeLimit: 1800 },
+  MIDCPNIFTY: { symbol: "MIDCPNIFTY", lotSize: 120, strikeStep: 25, freezeLimit: 2800 },
+  SENSEX: { symbol: "SENSEX", lotSize: 20, strikeStep: 100, freezeLimit: 1000 },
+  USDINR: { symbol: "USDINR", lotSize: 1000, strikeStep: 0.25, freezeLimit: 10000 },
+  EURINR: { symbol: "EURINR", lotSize: 1000, strikeStep: 0.25, freezeLimit: 10000 },
+  GBPINR: { symbol: "GBPINR", lotSize: 1000, strikeStep: 0.25, freezeLimit: 10000 },
+  JPYINR: { symbol: "JPYINR", lotSize: 1000, strikeStep: 0.25, freezeLimit: 10000 },
+  "654GS2032": { symbol: "654GS2032", lotSize: 2000, strikeStep: 0.25, freezeLimit: 5000 },
+  "91DTB": { symbol: "91DTB", lotSize: 2000, strikeStep: 0.25, freezeLimit: 5000 },
 };
+
+/**
+ * Resolves the canonical NSE/BSE F&O contract specification for a symbol or option contract string.
+ * Inputs: symbol (e.g. "NIFTY", "NIFTY261224500CE", "BANKNIFTY")
+ * Outputs: CanonicalFnoContractSpec
+ */
+export function getCanonicalFnoContractSpec(symbol: string): CanonicalFnoContractSpec {
+  const upper = symbol.toUpperCase().trim();
+  // Match exact or longest prefix (so BANKNIFTY matches before NIFTY)
+  const sortedKeys = Object.keys(CANONICAL_FNO_CONTRACT_SPECS).sort((a, b) => b.length - a.length);
+  const matched = sortedKeys.find((k) => upper === k || upper.startsWith(k));
+  if (matched) return CANONICAL_FNO_CONTRACT_SPECS[matched];
+  return { symbol: upper, lotSize: 100, strikeStep: 20, freezeLimit: 5000 };
+}
+
+const EXCHANGE_FREEZE_LIMITS: Record<string, number> = Object.fromEntries(
+  Object.entries(CANONICAL_FNO_CONTRACT_SPECS).map(([k, v]) => [k, v.freezeLimit]),
+);
 
 export interface SlicedOrder {
   sliceIndex: number;

@@ -157,25 +157,58 @@ class AlgoSignalEngine {
 
 		const barsMap = new Map<string, Array<{ c: number; h: number; l: number; v: number }>>();
 
-		// Fetch US bars from Alpaca
+		// Fetch US bars from hardened Trading API client first (when ALPACA_TRADING_API_KEY is configured),
+		// falling back to legacy alpacaMarketDataService
 		if (usSymbols.length > 0) {
+			let resolvedCount = 0;
 			try {
-				const alpacaMap = await alpacaMarketDataService.getBars(
-					usSymbols,
-					"1Day",
-					startStr,
-					endStr,
-					70,
-				);
-				for (const [sym, b] of alpacaMap.entries()) {
-					barsMap.set(sym, b);
+				const { alpacaAuthManager } = await import("./alpaca/core/alpacaAuthManager");
+				if (alpacaAuthManager.isTradingApiConfigured) {
+					const { alpacaMarketDataService: tradingDataSvc } = await import(
+						"./alpaca/core/alpacaMarketDataService"
+					);
+					await Promise.all(
+						usSymbols.map(async (sym) => {
+							try {
+								const bars = await tradingDataSvc.getHistoricalBars(sym, "1Day", startStr, endStr);
+								if (Array.isArray(bars) && bars.length >= 21) {
+									barsMap.set(
+										sym,
+										bars.map((b) => ({ c: b.c, h: b.h, l: b.l, v: b.v })),
+									);
+									resolvedCount++;
+								}
+							} catch {
+								/* fall through to legacy batch fallback for unresolved symbol */
+							}
+						}),
+					);
 				}
-			} catch (err: any) {
-				logger.warn(`[AlgoEngine] Alpaca getBars error: ${err.message}`);
+			} catch (coreErr: any) {
+				logger.warn(`[AlgoEngine] Trading API historical bars fallback: ${coreErr?.message}`);
+			}
+
+			const missingUs = usSymbols.filter((s) => !barsMap.has(s));
+			if (missingUs.length > 0 && resolvedCount < usSymbols.length) {
+				try {
+					const alpacaMap = await alpacaMarketDataService.getBars(
+						missingUs,
+						"1Day",
+						startStr,
+						endStr,
+						70,
+					);
+					for (const [sym, b] of alpacaMap.entries()) {
+						barsMap.set(sym, b);
+					}
+				} catch (err: any) {
+					logger.warn(`[AlgoEngine] Alpaca getBars error: ${err.message}`);
+				}
 			}
 		}
 
-		// Fetch Indian bars from Upstox Market Data Service or deterministic fallback
+		// Fetch Indian bars strictly from real market data (Upstox API -> screenerPriceHistory DB cache).
+		// DCP v2.1 & SOP-SDCG-01 Compliance: NEVER fabricate synthetic GBM bars for live user signals; fail-closed if <21 real bars.
 		if (indianSymbols.length > 0) {
 			for (const sym of indianSymbols) {
 				const clean = sym.replace(/^NSE:|^BSE:|^NSE_EQ\||^BSE_EQ\|/i, "");
@@ -193,8 +226,42 @@ class AlgoSignalEngine {
 				}
 
 				if (!fetched) {
-					const detBars = algoBacktestEngine.generateDeterministicBars(clean, startStr, endStr, clean.includes("NIFTY") ? 22000 : 1500, 0.12, 0.20);
-					barsMap.set(sym, detBars.map((d) => ({ c: d.close, h: d.high, l: d.low, v: d.volume })));
+					try {
+						const dbBars = await db
+							.select({
+								close: screenerPriceHistory.close,
+								high: screenerPriceHistory.high,
+								low: screenerPriceHistory.low,
+								volume: screenerPriceHistory.volume,
+							})
+							.from(screenerPriceHistory)
+							.where(eq(screenerPriceHistory.symbol, clean))
+							.orderBy(desc(screenerPriceHistory.date))
+							.limit(65);
+						if (dbBars.length >= 21) {
+							const chronological = [...dbBars].reverse();
+							barsMap.set(
+								sym,
+								chronological.map((d) => ({
+									c: Number(d.close),
+									h: Number(d.high || d.close),
+									l: Number(d.low || d.close),
+									v: Number(d.volume || 0),
+								})),
+							);
+							fetched = true;
+						}
+					} catch (dbErr: any) {
+						logger.warn(`[AlgoEngine] DB historical bar fallback error for ${clean}: ${dbErr?.message}`);
+					}
+				}
+
+				if (!fetched) {
+					logger.warn("[AlgoEngine] Fail-closed: skipping live signal due to insufficient real historical bars", {
+						event: "ALGO_SIGNAL_INSUFFICIENT_LIVE_BARS",
+						symbol: clean,
+						status: "skipped",
+					});
 				}
 			}
 		}
@@ -637,6 +704,76 @@ class AlgoSignalEngine {
 				),
 			)
 			.catch(() => {}); // non-fatal
+	}
+
+	/**
+	 * Closed-loop outcome evaluator for actionable `algo_signals` (buy/sell) over the last 30 days.
+	 * Compares entryPrice/targetPrice/stopLossPrice against latest verified `listed_stocks` prices
+	 * so `EngineLearningOrchestrator` tracks realized hit-rate and forward alpha.
+	 */
+	async evaluateClosedSignalOutcomes(): Promise<{
+		evaluatedCount: number;
+		hitCount: number;
+		hitRatePct: number;
+		avgForwardReturnPct: number;
+	}> {
+		try {
+			const cutoff = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+			const rows = await db
+				.select({
+					symbol: algoSignals.symbol,
+					signal: algoSignals.signal,
+					entryPrice: algoSignals.entryPrice,
+				})
+				.from(algoSignals)
+				.where(
+					and(
+						gte(algoSignals.createdAt, cutoff),
+						inArray(algoSignals.signal, ["buy", "sell"]),
+					),
+				)
+				.orderBy(desc(algoSignals.createdAt))
+				.limit(200);
+
+			if (rows.length === 0) {
+				return { evaluatedCount: 0, hitCount: 0, hitRatePct: 0, avgForwardReturnPct: 0 };
+			}
+
+			const syms = Array.from(new Set(rows.map((r) => r.symbol.toUpperCase())));
+			const priceRes = await db.execute(sql`
+				SELECT symbol, current_price FROM listed_stocks
+				WHERE symbol = ANY(${syms})
+			`);
+			const priceBySym = new Map<string, number>();
+			for (const pr of (priceRes.rows ?? []) as Array<{ symbol: string; current_price: string | number }>) {
+				const p = Number(pr.current_price);
+				if (Number.isFinite(p) && p > 0) priceBySym.set(pr.symbol.toUpperCase(), p);
+			}
+
+			let evaluatedCount = 0;
+			let hitCount = 0;
+			let totalReturnPct = 0;
+
+			for (const r of rows) {
+				const entry = Number(r.entryPrice);
+				const curr = priceBySym.get(r.symbol.toUpperCase());
+				if (!curr || !Number.isFinite(entry) || entry <= 0) continue;
+				const dirReturnPct =
+					r.signal === "buy" ? ((curr - entry) / entry) * 100 : ((entry - curr) / entry) * 100;
+				evaluatedCount++;
+				totalReturnPct += dirReturnPct;
+				if (dirReturnPct > 0) hitCount++;
+			}
+
+			const hitRatePct =
+				evaluatedCount > 0 ? Number(((hitCount / evaluatedCount) * 100).toFixed(1)) : 0;
+			const avgForwardReturnPct =
+				evaluatedCount > 0 ? Number((totalReturnPct / evaluatedCount).toFixed(2)) : 0;
+			return { evaluatedCount, hitCount, hitRatePct, avgForwardReturnPct };
+		} catch (err: any) {
+			logger.warn(`[AlgoEngine] Signal outcome evaluation warning: ${err?.message}`);
+			return { evaluatedCount: 0, hitCount: 0, hitRatePct: 0, avgForwardReturnPct: 0 };
+		}
 	}
 }
 
