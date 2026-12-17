@@ -13,22 +13,9 @@ import {
 import { eq, ilike, or, sql, and } from "drizzle-orm";
 import { z } from "zod";
 import { apiResponse } from "./utils/responses";
+import { requireAdmin } from "./middleware/roleMiddleware";
 
 const router = Router();
-
-// Middleware to check if user is admin
-const requireAdmin = (req: any, res: any, next: any) => {
-	if (!req.isAuthenticated()) {
-		return apiResponse.unauthorized(res, "Authentication required");
-	}
-
-	const userRoles = req.user?.roles || [];
-	if (!userRoles.includes("admin") && !userRoles.includes("superadmin")) {
-		return apiResponse.forbidden(res, "Admin access required");
-	}
-
-	next();
-};
 
 // ===================================
 // STAKEHOLDER STATS ROUTE
@@ -82,32 +69,65 @@ router.get("/api/admin/stakeholders/stats", requireAdmin, async (req, res) => {
 			return Math.round(((current - previous) / previous) * 100);
 		};
 
-		const stats = {
+		const [activeCountsResult] = await Promise.all([
+			db.execute(sql`
+				SELECT
+					(SELECT COUNT(*)::int FROM partners WHERE is_active = true) AS active_partners,
+					(SELECT COUNT(*)::int FROM customer_care_agents WHERE arn_verification_status = 'approved') AS active_cc_agents,
+					(SELECT COUNT(*)::int FROM agents) AS channel_total,
+					(SELECT COUNT(*)::int FROM agents WHERE is_active = true) AS channel_active,
+					(SELECT COUNT(*)::int FROM suppliers WHERE is_active = true) AS active_suppliers
+			`),
+		]);
+		const activeRow: any = activeCountsResult.rows?.[0] || {};
+		const caTotal = Number(partnersTotal);
+		const caActive = Number(activeRow.active_partners || 0);
+		const ccAgentsTotal = Number(agentsTotal);
+		const ccAgentsActive = Number(activeRow.active_cc_agents || 0);
+		const channelTotal = Number(activeRow.channel_total || ccAgentsTotal);
+		const channelActive = Number(activeRow.channel_active || ccAgentsActive);
+		const supTotal = Number(suppliersTotal);
+		const supActive = Number(activeRow.active_suppliers || 0);
+
+		const data = {
 			clients: {
 				total: Number(clientsTotal),
 				growth: calculateGrowth(Number(clientsTotal), Number(clientsLastMonth)),
 			},
 			partners: {
-				total: Number(partnersTotal),
-				growth: calculateGrowth(
-					Number(partnersTotal),
-					Number(partnersLastMonth),
-				),
+				total: caTotal,
+				growth: calculateGrowth(caTotal, Number(partnersLastMonth)),
 			},
 			agents: {
-				total: Number(agentsTotal),
-				growth: calculateGrowth(Number(agentsTotal), Number(agentsLastMonth)),
+				total: ccAgentsTotal,
+				growth: calculateGrowth(ccAgentsTotal, Number(agentsLastMonth)),
 			},
 			suppliers: {
-				total: Number(suppliersTotal),
-				growth: calculateGrowth(
-					Number(suppliersTotal),
-					Number(suppliersLastMonth),
-				),
+				total: supTotal,
+				growth: calculateGrowth(supTotal, Number(suppliersLastMonth)),
 			},
 		};
 
-		return apiResponse.success(res, stats);
+		return res.json({
+			success: true,
+			data,
+			stats: {
+				totalCaPartners: caTotal,
+				activeCaPartners: caActive,
+				totalPartners: caTotal,
+				activePartners: caActive,
+				totalAgents: channelTotal,
+				activeAgents: channelActive,
+				totalChannelPartners: channelTotal,
+				activeChannelPartners: channelActive,
+				totalSuppliers: supTotal,
+				activeSuppliers: supActive,
+			},
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: "1.0.0",
+			},
+		});
 	} catch (error: any) {
 		console.error("Error fetching stakeholder stats:", error);
 		return apiResponse.error(
@@ -500,11 +520,19 @@ router.get("/api/admin/agents", requireAdmin, async (req, res) => {
 					.offset(offset)
 					.orderBy(sql`${customerCareAgents.createdAt} DESC`);
 
-		return apiResponse.success(res, {
-			data: results,
-			total: totalCount,
-			page: pageNum,
-			limit: limitNum,
+		return res.json({
+			success: true,
+			data: {
+				data: results,
+				total: Number(totalCount),
+				page: pageNum,
+				limit: limitNum,
+			},
+			agents: results,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: "1.0.0",
+			},
 		});
 	} catch (error: any) {
 		console.error("Error fetching agents:", error);

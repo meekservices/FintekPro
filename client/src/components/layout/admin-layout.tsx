@@ -88,11 +88,13 @@ import {
 	GraduationCap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useState, useEffect, useMemo } from "react";
+import { Suspense, useState, useEffect, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { AdminMfaPanel } from "@/components/security/AdminMfaPanel";
+import { LoadingState } from "@/components/LoadingState";
+import { ADMIN_PORTAL_ROLES, type RoleId } from "@shared/roles";
 
 interface AdminLayoutProps {
 	children: React.ReactNode;
@@ -314,7 +316,7 @@ const commandOnlyItems: NavItem[] = [
 	{ title: "Commission Master", href: "/admin/commission-master", icon: Receipt, description: "Commission rates, slabs & passthroughs" },
 	{ title: "Global Fee Model", href: "/admin/global-fee-model", icon: DollarSign, description: "Advisory fee schedule & slabs" },
 	{ title: "Revenue & P&L Analytics", href: "/admin/revenue-analytics", icon: LineChart, description: "Net revenue, partner share & trends" },
-	{ title: "Google Workspace & SSO", href: "/admin/google-workspace", icon: Workflow, description: "Google Workspace SSO, Gmail, Calendar, Drive & Chat" },
+	{ title: "Google Workspace & SSO", href: "/admin/integrations/google-workspace", icon: Workflow, description: "Google Workspace SSO, Gmail, Calendar, Drive & Chat" },
 	{ title: "Zoho Books Accounting", href: "/admin/zoho-books", icon: BookOpen, description: "GST accounting, invoices & ledger sync (Books-only)" },
 	{ title: "Biometric Passkeys & 2FA", href: "/biometric-settings", icon: Key, description: "Enroll Touch ID / Face ID passkeys & SEBI MFA" },
 	{ title: "MF Analytics Operations", href: "/admin/mf-analytics-ops", icon: Boxes, description: "Bulk MF calculation & return analytics" },
@@ -533,10 +535,17 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 		);
 	}
 
-	const isAdmin =
-		user.roles?.includes("admin") ||
-		user.roles?.includes("superadmin") ||
-		user.roles?.includes("tester"); // Tester role has universal portal access (QA/dev)
+	const allowedAdminRoles = new Set<string>(
+		ADMIN_PORTAL_ROLES.filter((role: RoleId) =>
+			role === "tester" ? import.meta.env.DEV : true,
+		),
+	);
+	allowedAdminRoles.add("super_admin");
+	allowedAdminRoles.add("master_agent");
+
+	const isAdmin = Boolean(
+		user.roles?.some((role) => allowedAdminRoles.has(role)),
+	);
 
 
 	if (!isAdmin) {
@@ -1137,17 +1146,19 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
 				<main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto px-3 py-4 sm:p-6">
 					<div className="w-full max-w-7xl mx-auto">
-						{mfaNeedsUnlock && !isMfaSetupPage && (
-							<div className="mb-6">
+						{mfaNeedsUnlock && !isMfaSetupPage ? (
+							<div className="py-6">
 								<AdminMfaPanel
-									compact
 									onVerified={() => {
 										void queryClient.invalidateQueries();
 									}}
 								/>
 							</div>
+						) : (
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								{children}
+							</Suspense>
 						)}
-						{children}
 					</div>
 				</main>
 			</div>

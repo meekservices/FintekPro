@@ -122,30 +122,39 @@ export default defineConfig({
 
           // ── App service chunks — only downloaded when the user visits that section ──
 
-          // Admin sub-chunks (splitting admin into focused domain bundles)
+          // Admin sub-chunks (splitting admin into focused domain bundles — no monolithic catch-all)
+          if (id.includes("/pages/admin/copilot/")) {
+            return "admin-copilot";
+          }
           if (
             id.includes("/pages/admin-kyc") || id.includes("/pages/admin-aadhaar") ||
             id.includes("/pages/admin-ckyc") || id.includes("/pages/admin-pan-config") ||
             id.includes("/pages/admin/ckyc") || id.includes("/pages/admin/kyc") ||
             id.includes("/pages/admin/compliance") || id.includes("/pages/admin/audit") ||
-            id.includes("/pages/admin/approval") || id.includes("/pages/admin/agent-oversight")
+            id.includes("/pages/admin/approval") || id.includes("/pages/admin/agent-oversight") ||
+            id.includes("/pages/admin/regulatory") || id.includes("/pages/admin/sebi-") ||
+            id.includes("/pages/admin/ai-governance") || id.includes("/pages/admin/order-audit") ||
+            id.includes("/pages/admin/trade-reconciliation") || id.includes("/pages/admin/esign")
           ) {
             return "admin-kyc";
           }
           if (
             id.includes("/pages/admin-loan") || id.includes("/pages/admin-dlm") ||
-            id.includes("/pages/admin/loan") || id.includes("/pages/admin/dlm")
+            id.includes("/pages/admin/loan") || id.includes("/pages/admin/dlm") ||
+            id.includes("/pages/admin/dsa-") || id.includes("/pages/admin/eligibility")
           ) {
             return "admin-loans";
           }
           if (
             id.includes("/pages/admin-payout") || id.includes("/pages/admin-mf-") ||
             id.includes("/pages/admin-ai-") || id.includes("/pages/admin-api-usage") ||
-            id.includes("/pages/admin-zoho") || id.includes("/pages/admin-data-") ||
-            id.includes("/pages/admin-mapping") || id.includes("/pages/admin-master-dsa") ||
-            id.includes("/pages/admin/commission") || id.includes("/pages/admin/payout") ||
-            id.includes("/pages/admin/agent-payouts") || id.includes("/pages/admin/revenue") ||
-            id.includes("/pages/admin/earnings") || id.includes("/pages/admin/gst")
+            id.includes("/pages/admin-zoho") || id.includes("/pages/admin/zoho-") ||
+            id.includes("/pages/admin-data-") || id.includes("/pages/admin-mapping") ||
+            id.includes("/pages/admin-master-dsa") || id.includes("/pages/admin/commission") ||
+            id.includes("/pages/admin/payout") || id.includes("/pages/admin/agent-payouts") ||
+            id.includes("/pages/admin/revenue") || id.includes("/pages/admin/earnings") ||
+            id.includes("/pages/admin/gst") || id.includes("/pages/admin/financial-") ||
+            id.includes("/pages/admin/global-fee") || id.includes("/pages/admin/firm-inventory")
           ) {
             return "admin-fin";
           }
@@ -153,21 +162,42 @@ export default defineConfig({
             id.includes("/pages/admin/broker") || id.includes("/pages/admin/alpaca") ||
             id.includes("/pages/admin/multibroker") || id.includes("/pages/admin/bond") ||
             id.includes("/pages/admin/FixedIncome") || id.includes("/pages/admin/Unlisted") ||
-            id.includes("/pages/admin/gift-city") || id.includes("/pages/admin/aif-seed")
+            id.includes("/pages/admin/unlisted") || id.includes("/pages/admin/gift-city")
           ) {
             return "admin-markets";
           }
           if (
+            id.includes("/pages/admin/aif-seed") || id.includes("/pages/admin/pms-seed") ||
+            id.includes("/pages/admin/mld-seed") || id.includes("/pages/admin/gold-seed") ||
+            id.includes("/pages/admin/loans-seed") || id.includes("/pages/admin/global-seed") ||
+            id.includes("/pages/admin/listed-stocks-seed") || id.includes("/pages/admin/reits-invits-seed") ||
+            id.includes("/pages/admin/tax-services-seed") || id.includes("/pages/admin/mutual-funds-seeding") ||
+            id.includes("/pages/admin/seed-unlisted") || id.includes("/pages/admin/store-")
+          ) {
+            return "admin-catalog-seed";
+          }
+          if (
+            id.includes("/pages/admin/marketing") || id.includes("/pages/admin/festival") ||
+            id.includes("/pages/admin/email-campaigns") || id.includes("/pages/admin/whatsapp") ||
+            id.includes("/pages/admin/sms-") || id.includes("/pages/admin/lead-prospecting") ||
+            id.includes("/pages/admin/prospect-") || id.includes("/pages/admin-prospect") ||
+            id.includes("/pages/admin/mca-")
+          ) {
+            return "admin-growth-mca";
+          }
+          if (
             id.includes("/pages/admin/api") || id.includes("/pages/admin/bulk") ||
             id.includes("/pages/admin/system") || id.includes("/pages/admin/notification") ||
-            id.includes("/pages/admin/sms") || id.includes("/pages/admin/activity") ||
-            id.includes("/pages/admin/client")
+            id.includes("/pages/admin/activity") || id.includes("/pages/admin/client") ||
+            id.includes("/pages/admin/database") || id.includes("/pages/admin/data-providers") ||
+            id.includes("/pages/admin/engine-health") || id.includes("/pages/admin/pricing-engine") ||
+            id.includes("/pages/admin/upstox-token") || id.includes("/pages/admin/production-readiness") ||
+            id.includes("/pages/admin/feature-flags") || id.includes("/pages/admin/parser-config")
           ) {
             return "admin-ops";
           }
-          if (id.includes("/pages/admin")) {
-            return "chunk-admin";
-          }
+          // Remaining individual admin pages (dashboard, user-management, stakeholders, executive-desk, algo-test-centre, legacy pages/admin.tsx)
+          // intentionally return undefined so Rollup/Vite emits true per-route lazy chunks via lazy-pages.ts!
 
           // Agent sub-chunks (splitting agent into focused domain bundles)
           if (

@@ -512,50 +512,7 @@ export function registerKYCAdminSupporPart3Routes(app: Express): void {
 		}
 	});
 
-	// Get all inquiries (admin)
-	app.get("/api/admin/store/inquiries", requireAdmin, async (req, res) => {
-		try {
-			const { status, productId, categoryId } = req.query;
-
-			const inquiries = await storage.getStoreProductInquiries({
-				status: status as string,
-				productId: productId as string,
-				categoryId: categoryId as string,
-			});
-
-			res.json({ inquiries });
-		} catch (error) {
-			console.error("Error fetching inquiries:", error);
-			res.status(500).json({ message: "Failed to fetch inquiries" });
-		}
-	});
-
-	// Update inquiry status (admin) - PUT method
-	app.put(
-		"/api/admin/store/inquiries/:id",
-		requireAdmin,
-		async (req: any, res) => {
-			try {
-				const { status, adminNotes } = req.body;
-
-				const updated = await storage.updateStoreProductInquiry(req.params.id, {
-					status,
-					adminNotes,
-					respondedBy: req.user.id,
-					respondedAt: new Date(),
-				});
-
-				if (!updated) {
-					return res.status(404).json({ message: "Inquiry not found" });
-				}
-
-				res.json({ success: true, inquiry: updated });
-			} catch (error) {
-				console.error("Error updating inquiry:", error);
-				res.status(500).json({ message: "Failed to update inquiry" });
-			}
-		},
-	);
+	// NOTE: GET & PUT /api/admin/store/inquiries are registered in server/routes/kyc-admin-support-2.ts
 
 	// Update inquiry status (admin) - PATCH method (for partial updates)
 	app.patch(

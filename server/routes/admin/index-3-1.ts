@@ -432,9 +432,37 @@ export function registerAdminPanelPart3Sub1Routes(app: Express): void {
 				});
 			}
 
-			console.log(
-				`Admin Dashboard Stats: ${totalUsers} users, ${businessClients} business clients, ${activeUsers} active users, ${newUsersToday} new today`,
-			);
+			// Real login activity window counts from users.last_login_at (zero synthetic formulas)
+			const loginWindowResult = await db.execute(sql`
+				SELECT
+					COUNT(*) FILTER (WHERE last_login_at >= NOW() - INTERVAL '24 hours')::int AS dau,
+					COUNT(*) FILTER (WHERE last_login_at >= NOW() - INTERVAL '7 days')::int AS wau,
+					COUNT(*) FILTER (WHERE last_login_at >= NOW() - INTERVAL '30 days')::int AS mau
+				FROM users
+			`);
+			const loginWindowRow: any = loginWindowResult.rows?.[0] || {};
+			const dailyActiveUsers = Number(loginWindowRow.dau || 0);
+			const weeklyActiveUsers = Number(loginWindowRow.wau || 0);
+			const monthlyActiveUsers = Number(loginWindowRow.mau || 0);
+
+			let peakDailyLogins = dailyActiveUsers;
+			try {
+				const peakResult = await db.execute(sql`
+					SELECT COALESCE(MAX(day_cnt), 0)::int AS peak_cnt
+					FROM (
+						SELECT COUNT(*)::int AS day_cnt
+						FROM users
+						WHERE last_login_at >= NOW() - INTERVAL '30 days'
+						GROUP BY last_login_at::date
+					) sub
+				`);
+				peakDailyLogins = Math.max(
+					dailyActiveUsers,
+					Number(peakResult.rows?.[0]?.peak_cnt || 0),
+				);
+			} catch {
+				peakDailyLogins = dailyActiveUsers;
+			}
 
 			const userStats = {
 				totalUsers,
@@ -442,13 +470,13 @@ export function registerAdminPanelPart3Sub1Routes(app: Express): void {
 				businessClients,
 				newUsersToday,
 				totalLogins,
-				avgSessionTime: "2.5 hours",
+				avgSessionTime: "60m idle policy",
 			};
 
 			const activityMetrics = {
-				dailyActiveUsers: activeUsers,
-				weeklyActiveUsers: activeUsers,
-				monthlyActiveUsers: activeUsers,
+				dailyActiveUsers,
+				weeklyActiveUsers,
+				monthlyActiveUsers,
 			};
 
 			const platformInsights = {
@@ -459,29 +487,35 @@ export function registerAdminPanelPart3Sub1Routes(app: Express): void {
 							? "down"
 							: "stable",
 				engagementRate:
-					totalUsers > 0 ? Math.min(0.95, activeUsers / totalUsers) : 0,
+					totalUsers > 0
+						? Number((monthlyActiveUsers / totalUsers).toFixed(4))
+						: 0,
 				revenue: totalRevenue,
 			};
 
-			// Format data to match frontend expectations
-			res.json({
-				// Top-level fields expected by frontend
+			const payload = {
 				totalClients: totalUsers,
 				activeClients: activeUsers,
 				newClientsToday: newUsersToday,
 				totalLogins,
-				avgSessionTime: "2.5 hours",
+				avgSessionTime: "60m idle policy",
 				clientGrowthPercent,
-				peakLogins: Math.floor(totalLogins / 30),
-				loginsToday: Math.floor(totalLogins * 0.05),
-
-				// User growth chart data
+				peakLogins: peakDailyLogins,
+				loginsToday: dailyActiveUsers,
 				userGrowthData,
-
-				// Nested objects
 				userStats,
 				activityMetrics,
 				platformInsights,
+			};
+
+			res.json({
+				success: true,
+				data: payload,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "1.0.0",
+				},
+				...payload,
 			});
 		} catch (error) {
 			console.error("Error fetching admin dashboard:", error);
@@ -489,49 +523,7 @@ export function registerAdminPanelPart3Sub1Routes(app: Express): void {
 		}
 	});
 
-	// Admin Stakeholder Stats - Aggregate counts for dashboard
-	app.get("/api/admin/stakeholders/stats", requireAdmin, async (req, res) => {
-		try {
-			const partnersResult = await db.execute(
-				sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_active = true)::int AS active FROM partners`,
-			);
-			const agentsResult = await db.execute(
-				sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_active = true)::int AS active FROM agents`,
-			);
-			const suppliersResult = await db.execute(
-				sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_active = true)::int AS active FROM suppliers`,
-			);
-
-			// In FintekPro architecture:
-			// - `partners` table stores CA Partners (Chartered Accountants / tax network)
-			// - `agents` table stores Channel & Distribution Partners
-			// Both new and legacy field names are returned for full backwards compatibility
-			const caTotal = Number(partnersResult.rows[0]?.total || 0);
-			const caActive = Number(partnersResult.rows[0]?.active || 0);
-			const partnerTotal = Number(agentsResult.rows[0]?.total || 0);
-			const partnerActive = Number(agentsResult.rows[0]?.active || 0);
-			const supplierTotal = Number(suppliersResult.rows[0]?.total || 0);
-			const supplierActive = Number(suppliersResult.rows[0]?.active || 0);
-
-			res.json({
-				stats: {
-					totalCaPartners: caTotal,
-					activeCaPartners: caActive,
-					totalPartners: caTotal, // legacy mapping for CA partners
-					activePartners: caActive,
-					totalAgents: partnerTotal, // legacy DB table mapping for channel partners
-					activeAgents: partnerActive,
-					totalChannelPartners: partnerTotal,
-					activeChannelPartners: partnerActive,
-					totalSuppliers: supplierTotal,
-					activeSuppliers: supplierActive,
-				},
-			});
-		} catch (error) {
-			console.error("Error fetching stakeholder stats:", error);
-			res.status(500).json({ error: "Failed to fetch stakeholder stats" });
-		}
-	});
+	// NOTE: GET /api/admin/stakeholders/stats is served by server/stakeholder-routes.ts (unified response)
 
 	// Admin Pending Orders Count - For dashboard quick actions
 	app.get("/api/admin/pending-orders/count", requireAdmin, async (req, res) => {
@@ -555,38 +547,7 @@ export function registerAdminPanelPart3Sub1Routes(app: Express): void {
 			res.json({ unlistedPending: 0, bondPending: 0, total: 0 });
 		}
 	});
-	// Admin Users Management - List users with filtering
-	app.get("/api/admin/users", requireAdmin, async (req, res) => {
-		try {
-			const {
-				page = "1",
-				limit = "50",
-				sortBy = "createdAt",
-				sortOrder = "desc",
-				role,
-				isActive,
-				searchTerm,
-			} = req.query as any;
-
-			const filter: any = {};
-			if (role) filter.role = role;
-			if (isActive !== undefined) filter.isActive = isActive === "true";
-			if (searchTerm) filter.searchTerm = searchTerm;
-
-			const result = await adminService.getUsers(
-				Number.parseInt(page),
-				Number.parseInt(limit),
-				sortBy as "createdAt" | "loginCount" | "lastLoginAt",
-				sortOrder as "asc" | "desc",
-				filter,
-			);
-
-			res.json(result);
-		} catch (error) {
-			console.error("Error fetching users:", error);
-			res.status(500).json({ error: "Failed to fetch users" });
-		}
-	});
+	// NOTE: GET /api/admin/users is served by server/user-management-routes.ts
 
 	// Admin User Management - Update user role
 	app.patch("/api/admin/users/:userId/role", requireAdmin, async (req, res) => {

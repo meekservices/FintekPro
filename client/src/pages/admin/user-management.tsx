@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
 	Card,
@@ -165,6 +165,12 @@ export default function UserManagement() {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [roleFilter, setRoleFilter] = useState("all");
 	const [statusFilter, setStatusFilter] = useState("all");
+	const [page, setPage] = useState(1);
+	const limit = 50;
+
+	useEffect(() => {
+		setPage(1);
+	}, [searchQuery, roleFilter, statusFilter]);
 
 	// PII Unmasking state
 	const [unmaskingData, setUnmaskingData] = useState<{
@@ -182,7 +188,7 @@ export default function UserManagement() {
 		queryKey: ["/api/admin/users-stats"],
 	});
 
-	// Fetch users with filters
+	// Fetch users with filters & pagination via apiRequest (preserves CSRF & session fallback headers)
 	const { data: usersData, isLoading } = useQuery({
 		queryKey: [
 			"/api/admin/users",
@@ -190,21 +196,28 @@ export default function UserManagement() {
 				search: searchQuery,
 				role: roleFilter !== "all" ? roleFilter : undefined,
 				status: statusFilter !== "all" ? statusFilter : undefined,
+				page,
+				limit,
 			},
 		],
 		queryFn: async () => {
 			const params = new URLSearchParams();
+			params.append("page", String(page));
+			params.append("limit", String(limit));
 			if (searchQuery) params.append("search", searchQuery);
 			if (roleFilter !== "all") params.append("role", roleFilter);
 			if (statusFilter !== "all") params.append("status", statusFilter);
 
-			const response = await fetch(`/api/admin/users?${params.toString()}`);
-			if (!response.ok) throw new Error("Failed to fetch users");
-			return response.json();
+			return apiRequest(`/api/admin/users?${params.toString()}`);
 		},
 	});
 
 	const users: User[] = usersData?.users || [];
+	const totalUsersCount: number = usersData?.pagination?.total ?? users.length;
+	const totalPages: number = Math.max(
+		1,
+		usersData?.pagination?.totalPages ?? Math.ceil(totalUsersCount / limit),
+	);
 
 	// Create user mutation
 	const createUserMutation = useMutation({
@@ -1247,7 +1260,7 @@ export default function UserManagement() {
 			{/* Users Table with Bulk Selection */}
 			<Card>
 				<CardHeader>
-					<CardTitle>All Users ({users.length})</CardTitle>
+					<CardTitle>All Users ({totalUsersCount})</CardTitle>
 					<CardDescription>
 						Complete list of users in the system - Select users for bulk actions
 					</CardDescription>
@@ -1260,6 +1273,35 @@ export default function UserManagement() {
 						isLoading={isLoading}
 						emptyMessage="No users found matching your criteria"
 					/>
+					{totalPages > 1 && (
+						<div className="flex items-center justify-between px-4 py-3 border-t border-border">
+							<p className="text-xs text-muted-foreground">
+								Showing {(page - 1) * limit + (users.length > 0 ? 1 : 0)}–
+								{(page - 1) * limit + users.length} of {totalUsersCount} users
+							</p>
+							<div className="flex items-center gap-2">
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={page <= 1 || isLoading}
+									onClick={() => setPage((p) => Math.max(1, p - 1))}
+								>
+									Previous
+								</Button>
+								<span className="text-xs font-medium px-2">
+									Page {page} of {totalPages}
+								</span>
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={page >= totalPages || isLoading}
+									onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+								>
+									Next
+								</Button>
+							</div>
+						</div>
+					)}
 				</CardContent>
 			</Card>
 

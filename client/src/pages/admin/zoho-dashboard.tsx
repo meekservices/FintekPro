@@ -487,7 +487,7 @@ export default function ZohoDashboardPage() {
 					</Card>
 				</Link>
 
-				<Link href="/admin/zoho-webhooks">
+				<Link href="/admin/zoho-logs">
 					<Card
 						className="cursor-pointer hover:bg-accent transition-colors"
 						data-testid="card-webhook-events"

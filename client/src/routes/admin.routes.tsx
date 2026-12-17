@@ -107,23 +107,10 @@ import {
 	AdminDLM,
 	AdminDLMNegotiate,
 	AdminStoreManager,
-	BrowseUnlisted,
-	CompanyDetails,
-	CASupportDashboard,
-	CASupportDetail,
 	CARegistration,
 	CADashboard,
-	PartnerAgentDashboard,
-	PartnerCAManagement,
-	PartnerTeamManagement,
-	AgentPayoutDashboard,
 	AdminPayoutManagement,
 	AdminMappingRequests,
-	FreshInvestmentDiscovery,
-	TDSCompliance,
-	TaxComplianceForm15Page,
-	RiskProfilingPage,
-	RiskQuestionnaireBuilder,
 	RiskComplianceExport,
 	AdminDatabase,
 	AdminDataProviders,
@@ -143,78 +130,20 @@ import {
 	AlpacaHubAdmin,
 	AdminIrisOverview,
 	MultibrokerEarnings,
-	OpenAccountPage,
-	AIPortfolioReport,
-	Portfolio,
-	MutualFunds,
-	AIF,
-	PMS,
-	MldStore,
-	Unlisted,
-	Bonds,
 	ManualKYCPage,
 	KYCProductEligibility,
 	NetWorthPage,
-	ReitInvitPage,
-	PortfolioStressTest,
-	DividendCalendar,
-	TaxLossHarvesting,
-	TaxRegimeComparison,
-	NotificationPreferences,
-	PortfolioGoals,
-	PortfolioRetirement,
-	PortfolioAIInsights,
-	PortfolioRebalancing,
-	PortfolioImport,
-	TrackerPortfolioReport,
-	AgentExternalPortfolios,
-	AgentInvestmentBaskets,
-	AgentSipHealth,
-	AgentPortfolioDrift,
-	AgentMarketAlerts,
-	PublicProfilePage,
-	AgentTracker,
-	AlpacaMarketExplorer,
-	TreasuryDashboard,
 	Profile,
 	PublicProposalPage,
 	AdminAgentPayouts,
-	AgentProspectProposals,
-	AgentIrisHub,
-	AgentESign,
-	AgentKycEmpanelment,
 	KycRejectionRekyc,
 	OnboardingPage,
 	SettingsPage,
-	PredictiveAnalytics,
-	ComprehensivePortfolio,
 	AdminProposalsPage,
-	ClientProposalsPage,
-	MyProposalsPage,
-	ClientSmartProposals,
-	ClientTasks,
-	ClientAIRecommendations,
-	ClientReports,
-	AgentProspectWizard,
-	GoalsPage,
-	AIProposalsPage,
-	AIProposalReviewPage,
-	AIStockPicks,
-	AgentPicks,
-	AgentDashboard,
-	FieldAgentPortal,
 	AgentPortal,
 	DistributionPartnerPortal,
 	TaxLawHubPage,
 	LegalLibraryPortal,
-	AgentClientsPage,
-	AgentClientProfile,
-	AgentTasks,
-	FestivalGreetingPreview,
-	AgentResearchLists,
-	AgentResearchListDetail,
-	ResearchNoteGenerator,
-	AlpacaHubAgent,
 	// Admin-only copilot pages
 	AdminCopilotHub,
 	CopilotAuditLogs,
@@ -231,7 +160,6 @@ import {
 	AIChat,
 	BiometricSettingsPage,
 	VideoKYC,
-	PortfolioHoldings,
 	TradeReconciliationPage,
 	AiGovernanceInspectorPage,
 	ExecutiveDeskPage,
@@ -465,11 +393,12 @@ export function AdminRoutes() {
 			<Route path="/admin/integrations/google-workspace">
 				{() => (
 					<AdminLayout>
-						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<GoogleWorkspaceAdminPage />
-						</Suspense>
+						<GoogleWorkspaceAdminPage />
 					</AdminLayout>
 				)}
+			</Route>
+			<Route path="/admin/google-workspace">
+				<Redirect to="/admin/integrations/google-workspace" />
 			</Route>
 			<Route path="/admin/zoho-import">
 				{() => (
@@ -573,11 +502,9 @@ export function AdminRoutes() {
 			</Route>
 			<Route path="/admin/prospect-dashboard">
 				{() => (
-					<Suspense fallback={<LoadingState variant="dashboard" />}>
-						<AdminLayout>
-							<AdminProspectDashboard />
-						</AdminLayout>
-					</Suspense>
+					<AdminLayout>
+						<AdminProspectDashboard />
+					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/client-intelligence">
@@ -624,11 +551,9 @@ export function AdminRoutes() {
 			</Route>
 			<Route path="/admin/global-fee-model">
 				{() => (
-					<Suspense fallback={<LoadingState variant="dashboard" />}>
-						<AdminLayout>
-							<GlobalFeeModelAdmin />
-						</AdminLayout>
-					</Suspense>
+					<AdminLayout>
+						<GlobalFeeModelAdmin />
+					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/appointments">
@@ -808,6 +733,20 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<AdminPayoutManagement />
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/agent-payouts">
+				{() => (
+					<AdminLayout>
+						<AdminAgentPayouts />
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/proposals">
+				{() => (
+					<AdminLayout>
+						<AdminProposalsPage />
 					</AdminLayout>
 				)}
 			</Route>
@@ -1147,10 +1086,7 @@ export function AdminRoutes() {
 				)}
 			</Route>
 			<Route path="/admin/mutual-funds">
-				{() => {
-					window.location.href = "/admin/mutual-funds-seeding";
-					return null;
-				}}
+				<Redirect to="/admin/mutual-funds-seeding" />
 			</Route>
 			<Route path="/admin/mutual-funds-seeding">
 				{() => (
@@ -1308,10 +1244,18 @@ export function AdminRoutes() {
 			</Route>
 			<Route path="/admin/mf-enrichment">{() => <AdminMFEnrichment />}</Route>
 			<Route path="/admin/data-enrichment">
-				{() => <AdminDataEnrichment />}
+				{() => (
+					<AdminLayout>
+						<AdminDataEnrichment />
+					</AdminLayout>
+				)}
 			</Route>
 			<Route path="/admin/master-dsa-claims">
-				{() => <AdminMasterDsaClaims />}
+				{() => (
+					<AdminLayout>
+						<AdminMasterDsaClaims />
+					</AdminLayout>
+				)}
 			</Route>
 			<Route path="/admin/ai-recommendation-tracking">
 				{() => (

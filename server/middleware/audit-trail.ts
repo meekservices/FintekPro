@@ -144,7 +144,7 @@ export const auditTrailMiddleware = (
 		const outcome = res.statusCode < 400 ? "success" : "failure";
 
 		const userId =
-			(req as any).user?.id || (req.session as any)?.passport?.user;
+			(req as any).user?.id || ((req as any).session as any)?.passport?.user;
 		const ipAddress = req.ip || req.socket?.remoteAddress;
 		const userAgent = req.get("User-Agent");
 

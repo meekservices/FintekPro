@@ -176,7 +176,6 @@ import zohoHealthRouter from "./zoho/health-check";
 import { registerZohoBooksRoutes } from "./routes/zoho-books";
 import googleWorkspaceSsoRouter from "./routes/google-workspace-sso-routes";
 import googleWorkspaceRouter from "./routes/google-workspace-routes";
-import { requireCloudIap } from "./middleware/cloud-iap";
 import { webauthnRouter } from "./routes/webauthn-routes";
 import { registerClientPortalRoutes } from "./routes/client-portal-routes";
 import { registerAgentPortalEnhancementRoutes } from "./routes/agent-portal-routes";
@@ -214,6 +213,19 @@ import { registerFemaComplianceRoutes } from "./routes/fema-compliance";
 import { registerLeadLeakageRoutes } from "./routes/lead-leakage-routes";
 import signatureRouter from "./routes/signature-routes";
 import userSignatureESignRouter from "./routes/user-signature-esign-routes";
+import parserAdminRouter from "./routes/parser-admin";
+import exchangeFilingsRouter from "./routes/exchange-filings-routes";
+import mcaDirectPaymentRouter from "./routes/mca-direct-payment-routes";
+import mcaFinancialBackfillRouter from "./routes/mca-financial-backfill-routes";
+import listedStocksAdminRouter from "./routes/listed-stocks-admin";
+import exchangeStockSyncRouter from "./routes/exchange-stock-sync";
+import stockEnrichmentRouter from "./routes/stock-enrichment-routes";
+import storeMldRouter from "./routes/store-mld";
+import taxServicesRouter from "./routes/tax-services-routes";
+import platformFeesRouter from "./routes/platform-fees";
+import caRouter from "./routes/ca-routes";
+import panProviderRouter from "./routes/pan-provider-routes";
+import cacheAdminRouter from "./routes/cache-admin";
 import esignRouter from "./routes/esign-routes"; // /api/esign/*, /api/agent/esign/requests
 import esignAiRouter from "./routes/esign-ai-routes"; // /api/esign/ai/*
 import documentUploadRouter from "./routes/document-upload-routes"; // /api/documents/upload/for-signing
@@ -511,7 +523,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	});
 	app.use("/api/engine-learning", engineLearningRoutes); // Continuous Learning & Autonomous Self-Improvement
 	app.use("/api/catalog-health", catalogHealthRoutes);
-	app.use("/api/admin/catalog", catalogHealthRoutes);
+	app.use("/api/admin/catalog", requireAdmin, catalogHealthRoutes);
 
 	// Missing Production Routes
 	registerMarketDataRoutes(app);
@@ -542,6 +554,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/admin/database", adminDatabaseRouter);
 	app.use("/api/admin/global-instruments", requireAdmin, adminGlobalInstrumentsRouter);
 	app.use("/api/admin/instruments/lifecycle", adminInstrumentLifecycleRouter);
+	app.use("/api/admin/parser", requireAdmin, parserAdminRouter);
+	app.use("/api/admin/exchange-filings", requireAdmin, exchangeFilingsRouter);
+	app.use("/api/mca/direct-payments", requireAdmin, mcaDirectPaymentRouter);
+	app.use("/api/admin/mca-backfill", requireAdmin, mcaFinancialBackfillRouter);
+	app.use("/api/admin/exchange-sync", requireAdmin, exchangeStockSyncRouter);
+	app.use("/api/admin/stocks", requireAdmin, stockEnrichmentRouter);
+	app.use("/api/admin/tax-services", requireAdmin, taxServicesRouter);
+	app.use("/api/admin/platform-fees", requireAdmin, platformFeesRouter);
+	app.use("/api/admin/pan", requireAdmin, panProviderRouter);
+	app.use("/api/admin/cache", requireAdmin, cacheAdminRouter);
+	app.use("/api/admin", requireAdmin, listedStocksAdminRouter);
+	app.use("/api/store/admin", requireAdmin);
+	app.use("/api/store", storeMldRouter);
+	app.use("/api/ca/admin", requireAdmin);
+	app.use("/api/ca", caRouter);
 	app.use(instrumentsRouter); // /api/instruments/search + /api/instruments/price/:isin (proposal builder ISIN lookup)
 	app.use("/api/instruments", unifiedInstrumentsRouter); // /api/instruments/unified (unified catalog — mutual exclusivity guaranteed)
 	app.use(instrumentsV2Router); // /api/v2/instruments/* and /api/v2/advisory/*
@@ -637,7 +664,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	registerZohoBooksRoutes(app);             // /api/admin/zoho-books/* — GST accounting & invoicing
 
 	// ── Google Workspace Platform (SSO, Gmail, Calendar/Meet, Drive, Chat, IAP) ─
-	app.use("/api/admin", requireCloudIap);
+	// Note: requireCloudIap is mounted in server/index.ts before any /api/admin routes
 	app.use("/api/auth/google-workspace", googleWorkspaceSsoRouter);
 	app.use("/api/google-workspace", googleWorkspaceRouter);
 

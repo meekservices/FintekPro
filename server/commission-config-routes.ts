@@ -57,7 +57,12 @@ async function sendCommissionNotification(
 				roles: users.roles,
 			})
 			.from(users)
-			.where(inArray(users.roles as any, adminRoles));
+			.where(
+				sql`${users.roles} && ARRAY[${sql.join(
+					adminRoles.map((r) => sql`${r}`),
+					sql`, `,
+				)}]::varchar[]`,
+			);
 
 		const eventLabels: Record<string, string> = {
 			plan_activated: "Commission Plan Activated",
@@ -254,6 +259,24 @@ function requireCommissionPermission(permission: keyof CommissionPermissions) {
 	};
 }
 
+function resolveActorNumericId(req: Request): number | null {
+	const rawId = (req as any).user?.id ?? (req as any).session?.userId;
+	if (rawId === undefined || rawId === null || rawId === "") return null;
+	if (typeof rawId === "number" && Number.isInteger(rawId)) return rawId;
+	const str = String(rawId);
+	if (/^\d+$/.test(str)) {
+		const parsed = Number.parseInt(str, 10);
+		if (Number.isSafeInteger(parsed) && parsed <= 2147483647) return parsed;
+	}
+	// Deterministic 31-bit positive FNV-1a hash for UUID user IDs (preserves Maker-Checker distinctness)
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < str.length; i++) {
+		hash ^= str.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return (hash >>> 1) || 1;
+}
+
 async function logCommissionAudit(
 	planId: number,
 	fieldChanged: string,
@@ -379,7 +402,7 @@ router.post(
 	requireCommissionPermission("canCreate"),
 	async (req: Request, res: Response) => {
 		try {
-			const userId = (req as any).session?.userId;
+			const userId = resolveActorNumericId(req);
 			if (!userId) {
 				return res.status(401).json({ error: "Authentication required" });
 			}
@@ -515,7 +538,10 @@ router.put(
 	async (req: Request, res: Response) => {
 		try {
 			const planId = Number.parseInt(req.params.id);
-			const userId = (req as any).session?.userId;
+			const userId = resolveActorNumericId(req);
+			if (!userId) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
 
 			if (Number.isNaN(planId)) {
 				return res.status(400).json({ error: "Invalid plan ID" });
@@ -679,7 +705,10 @@ router.post(
 	async (req: Request, res: Response) => {
 		try {
 			const planId = Number.parseInt(req.params.id);
-			const userId = (req as any).session?.userId;
+			const userId = resolveActorNumericId(req);
+			if (!userId) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
 
 			if (Number.isNaN(planId)) {
 				return res.status(400).json({ error: "Invalid plan ID" });
@@ -741,7 +770,10 @@ router.post(
 		try {
 			const requestId = Number.parseInt(req.params.id);
 			const { status, comments } = req.body;
-			const userId = (req as any).session?.userId;
+			const userId = resolveActorNumericId(req);
+			if (!userId) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
 
 			if (status !== "approved" && status !== "rejected") {
 				return res.status(400).json({ error: "Invalid status" });
@@ -819,7 +851,10 @@ router.post(
 	async (req: Request, res: Response) => {
 		try {
 			const planId = Number.parseInt(req.params.id);
-			const userId = (req as any).session?.userId;
+			const userId = resolveActorNumericId(req);
+			if (!userId) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
 
 			if (Number.isNaN(planId)) {
 				return res.status(400).json({ error: "Invalid plan ID" });
@@ -885,7 +920,10 @@ router.post(
 	async (req: Request, res: Response) => {
 		try {
 			const planId = Number.parseInt(req.params.id);
-			const userId = (req as any).session?.userId;
+			const userId = resolveActorNumericId(req);
+			if (!userId) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
 
 			if (Number.isNaN(planId)) {
 				return res.status(400).json({ error: "Invalid plan ID" });

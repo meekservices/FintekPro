@@ -67,24 +67,45 @@ export class RbacEngine {
 				return false;
 			}
 
-			// Normalize DB lowercase role strings (e.g. "admin", "partner") to uppercase policy keys
-			const normalizedRole = (user.role ? String(user.role).trim().toUpperCase() : "USER") as Role;
-			const allowedActions = this.policies[normalizedRole];
-			if (!allowedActions) {
-				logger.warn(`[RBAC] Unknown role "${user.role}" for user ${userId} — denying ${action}`);
+			// Normalize DB lowercase role array (e.g. ["admin", "partner"]) to uppercase policy keys
+			const rawRoles: string[] =
+				Array.isArray(user.roles) && user.roles.length > 0
+					? user.roles
+					: ["user"];
+			const normalizedRoles = rawRoles.map((r) => {
+				const upper = String(r).trim().toUpperCase();
+				return (upper === "SUPER_ADMIN" ? "SUPERADMIN" : upper) as Role;
+			});
+			const allowedActionsSet = new Set<Action>();
+			let matchedKnownRole = false;
+			for (const roleKey of normalizedRoles) {
+				const roleActions = this.policies[roleKey];
+				if (roleActions) {
+					matchedKnownRole = true;
+					for (const act of roleActions) {
+						allowedActionsSet.add(act);
+					}
+				}
+			}
+			if (!matchedKnownRole) {
+				logger.warn(
+					`[RBAC] Unknown roles "${rawRoles.join(",")}" for user ${userId} — denying ${action}`,
+				);
 				return false;
 			}
-			const hasPermission = allowedActions.includes(action);
+			const hasPermission = allowedActionsSet.has(action);
+			const primaryRole = normalizedRoles[0] || ("USER" as Role);
 
 			if (!hasPermission) {
 				logger.warn(
-					`[RBAC] Access denied: User ${userId} (${normalizedRole}) attempted ${action}`,
+					`[RBAC] Access denied: User ${userId} (${normalizedRoles.join(",")}) attempted ${action}`,
 				);
 			} else if (action === Action.OVERRIDE_RISK || action === Action.APPROVE_KYC) {
 				logger.info("[RBAC] Privileged compliance check granted", {
 					event: "RBAC_PRIVILEGED_CHECK",
 					user_id: userId,
-					role: normalizedRole,
+					role: primaryRole,
+					roles: normalizedRoles,
 					action,
 					status: "granted",
 				});

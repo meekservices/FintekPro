@@ -128,11 +128,13 @@ export default function AdminDashboard() {
 		refetch: refetchDashboard,
 	} = useQuery<DashboardStats>({
 		queryKey: ["/api/admin/dashboard"],
+		staleTime: 30000,
 	});
 
 	const { data: systemHealth, isLoading: systemHealthLoading } =
 		useQuery<SystemHealthReport>({
 			queryKey: ["/api/admin/system-health"],
+			staleTime: 30000,
 		});
 
 	const { data: kycResponse, isLoading: kycLoading } = useQuery<{
@@ -140,18 +142,21 @@ export default function AdminDashboard() {
 		data: KycStats;
 	}>({
 		queryKey: ["/api/admin/kyc/dashboard"],
+		staleTime: 30000,
 	});
 	const kycStats = kycResponse?.data;
 
 	const { data: stakeholderResponse, isLoading: stakeholderLoading } =
 		useQuery<{ stats: StakeholderStats }>({
 			queryKey: ["/api/admin/stakeholders/stats"],
+			staleTime: 30000,
 		});
 	const stakeholderStats = stakeholderResponse?.stats;
 
 	const { data: pendingOrdersData, isLoading: ordersLoading } =
 		useQuery<PendingOrdersCount>({
 			queryKey: ["/api/admin/pending-orders/count"],
+			staleTime: 30000,
 		});
 
 	// Data Sufficiency & Filing Quality Assurance Telemetry (FASP-AI v1.0 & SEBI IA)
@@ -204,6 +209,7 @@ export default function AdminDashboard() {
 		};
 	}>({
 		queryKey: ["/api/admin/data-sufficiency/status"],
+		staleTime: 60000,
 	});
 	const sufficiencyStats = sufficiencyResponse?.data;
 	const queryClient = useQueryClient();

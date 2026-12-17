@@ -9,9 +9,12 @@
 
 import { Router, Request, Response } from "express";
 import { dataSufficiencyEngine } from "../services/data-sufficiency-engine";
+import { requireAdmin } from "../middleware/roleMiddleware";
 import { logger } from "../logger";
 
 export const adminDataSufficiencyRouter = Router();
+
+adminDataSufficiencyRouter.use(requireAdmin);
 
 /**
  * GET /api/admin/data-sufficiency/status

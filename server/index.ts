@@ -522,6 +522,10 @@ setupGracefulShutdown(server);
 			const { sensitiveDataMaskingMiddleware } = await import("./middleware/sensitive-data-masking");
 			app.use("/api", sensitiveDataMaskingMiddleware);
 
+			// Cloud IAP Zero-Trust gate (mounted BEFORE any /api/admin routes register)
+			const { requireCloudIap } = await import("./middleware/cloud-iap");
+			app.use("/api/admin", requireCloudIap);
+
 			// SEBI CSCRF 2023 Clause 4.3 MFA enforcement for privileged admin/compliance APIs
 			const { requireMFA } = await import("./middleware/mfa-enforcement");
 			app.use("/api/admin", requireMFA);
@@ -560,25 +564,12 @@ setupGracefulShutdown(server);
 			"📱 Mobile auth, push token and FCM notification routes registered",
 		);
 
-		// Register Version API route
-		const versionRoutes = await import("./routes/version");
-		app.use(versionRoutes.default);
-
-		// Register Zoho integration routes
-		const zohoRoutes = await import("./zoho/routes");
-		app.use("/api/zoho", zohoRoutes.default);
-
+		// Note: Version, Zoho, and Portal System routes are registered once in registerRoutes(app)
 		// Register Firm Inventory
 		const { registerFirmInventoryRoutes } = await import(
 			"./routes/firm-inventory"
 		);
 		registerFirmInventoryRoutes(app);
-
-		// Register Portal System Routes (Metadata, Config)
-		const { registerPortalSystemRoutes } = await import(
-			"./routes/portal-system"
-		);
-		registerPortalSystemRoutes(app);
 
 		// Agent routes
 		const [
@@ -640,8 +631,6 @@ setupGracefulShutdown(server);
 			adminProspectsMod,
 			twilioWebhookMod,
 			credhiveAnalyticsMod,
-			userMgmtMod,
-			stakeholderMod,
 			autoPopMod,
 			adminMiscMod,
 		] = await Promise.all([
@@ -649,19 +638,16 @@ setupGracefulShutdown(server);
 			import("./routes/admin-prospects"),
 			import("./services/twilio-webhook-service"),
 			import("./routes/credhive-analytics-routes"),
-			import("./user-management-routes"),
-			import("./stakeholder-routes"),
 			import("./auto-population-routes"),
 			import("./routes/admin-misc-routes"),
 		]);
-		// Note: registerKYCVaultRoutes(app) is already registered in registerRoutes(app)
+		// Note: registerKYCVaultRoutes, registerUserManagementRoutes, and registerStakeholderRoutes
+		// are already registered inside registerRoutes(app)
 		marketingMod.registerMarketingRoutes(app);
 		adminProspectsMod.registerAdminProspectRoutes(app);
 		adminMiscMod.registerAdminMiscRoutes(app);
 		app.use("/api/twilio", twilioWebhookMod.createTwilioWebhookRouter());
 		app.use("/api/admin/analytics", credhiveAnalyticsMod.default);
-		userMgmtMod.registerUserManagementRoutes(app);
-		stakeholderMod.registerStakeholderRoutes(app);
 		app.use("/api/auto-population", autoPopMod.autoPopulationRouter);
 
 		// ── KYC Orchestrator — Vault diff, broker submit, status polling ─────────
@@ -708,7 +694,6 @@ setupGracefulShutdown(server);
 		logBootProgress("Step 6: Registering Marketplace & Regulatory Routes...");
 		const [
 			unlistedRoutes,
-			complianceRoutes,
 			bondMarketplaceRoutes,
 			bondSeedAdminRoutes,
 			goldAdminRoutes,
@@ -718,8 +703,6 @@ setupGracefulShutdown(server);
 			regulatoryComplianceRoutes,
 		] = await Promise.all([
 			import("./routes/unlisted"),
-
-			import("./routes/compliance"),
 			import("./routes/bond-marketplace"),
 			import("./routes/bond-seed-admin"),
 			import("./routes/gold-admin"),
@@ -728,8 +711,8 @@ setupGracefulShutdown(server);
 			import("./routes/regulatory-audit-norms-routes"),
 			import("./routes/regulatory-compliance-routes"),
 		]);
+		// Note: /api/compliance (complianceRoutes) is already mounted in registerRoutes(app)
 		app.use("/api/unlisted", unlistedRoutes.default);
-		app.use("/api/compliance", complianceRoutes.default);
 		app.use("/api", regulatoryComplianceRoutes.default);
 		app.use("/api/admin/regulatory-audit", regulatoryAuditNormsRoutes.default);
 		app.use("/api/bonds", bondMarketplaceRoutes.default);
@@ -842,18 +825,7 @@ setupGracefulShutdown(server);
 		const alpacaRoutes = await import("./routes/alpaca/index");
 		app.use("/api/alpaca", alpacaRoutes.default);
 
-		// IRIS KFintech Integration Routes
-		logBootProgress("Step 9: Registering IRIS KFintech Routes...");
-		const { registerIrisKfintechRoutes } = await import(
-			"./routes/iris-kfintech-routes"
-		);
-		registerIrisKfintechRoutes(app);
-
-		// IRIS & Smallcase Multi-Vendor LAS/LAMF — Loan Against Securities & Mutual Funds
-		const { registerIrisLasRoutes } = await import("./routes/iris-las-routes");
-		registerIrisLasRoutes(app);
-		const { registerMultiVendorLasRoutes } = await import("./routes/multi-vendor-las-routes");
-		registerMultiVendorLasRoutes(app);
+		// Note: IRIS KFintech, IRIS LAS, and Multi-Vendor LAS routes are already registered in registerRoutes(app)
 
 		// Algo Trading Signal Engine — FASP-AI v1.0 DSS (Universal Indian & Global Regulated Markets)
 		logBootProgress("Step 9b: Registering Algo Trading Signal Routes...");

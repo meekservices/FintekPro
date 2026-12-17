@@ -830,6 +830,21 @@ type DbSortKey =
 	| "lastAutovacuum"
 	| "usageStatus";
 
+function DbSortIcon({
+	col,
+	sortKey,
+	sortAsc,
+}: {
+	col: DbSortKey;
+	sortKey: DbSortKey;
+	sortAsc: boolean;
+}) {
+	if (sortKey !== col) {
+		return <span className="text-muted-foreground/40 ml-1">↕</span>;
+	}
+	return <span className="ml-1">{sortAsc ? "↑" : "↓"}</span>;
+}
+
 function DatabaseGovernanceTab() {
 	const { toast } = useToast();
 	const [search, setSearch] = useState("");
@@ -911,12 +926,6 @@ function DatabaseGovernanceTab() {
 			setSortKey(key);
 			setSortAsc(key === "tableName");
 		}
-	};
-
-	const SortIcon = ({ col }: { col: DbSortKey }) => {
-		if (sortKey !== col)
-			return <span className="text-muted-foreground/40 ml-1">↕</span>;
-		return <span className="ml-1">{sortAsc ? "↑" : "↓"}</span>;
 	};
 
 	const tables: any[] = data?.tables ?? [];
@@ -1054,7 +1063,11 @@ function DatabaseGovernanceTab() {
 												onClick={() => handleSort("tableName")}
 											>
 												Table Name
-												<SortIcon col="tableName" />
+												<DbSortIcon
+													col="tableName"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead className="text-right">
@@ -1063,7 +1076,11 @@ function DatabaseGovernanceTab() {
 												onClick={() => handleSort("rowCount")}
 											>
 												Row Count
-												<SortIcon col="rowCount" />
+												<DbSortIcon
+													col="rowCount"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead className="text-right">
@@ -1071,7 +1088,12 @@ function DatabaseGovernanceTab() {
 												className="flex items-center gap-0.5 ml-auto hover:text-foreground"
 												onClick={() => handleSort("deadTuplePct")}
 											>
-												Dead Tuples %<SortIcon col="deadTuplePct" />
+												Dead Tuples %
+												<DbSortIcon
+													col="deadTuplePct"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead className="text-right">
@@ -1080,7 +1102,11 @@ function DatabaseGovernanceTab() {
 												onClick={() => handleSort("seqScans")}
 											>
 												Seq Scans
-												<SortIcon col="seqScans" />
+												<DbSortIcon
+													col="seqScans"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead className="text-right">
@@ -1089,7 +1115,11 @@ function DatabaseGovernanceTab() {
 												onClick={() => handleSort("idxScans")}
 											>
 												Idx Scans
-												<SortIcon col="idxScans" />
+												<DbSortIcon
+													col="idxScans"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead>
@@ -1098,7 +1128,11 @@ function DatabaseGovernanceTab() {
 												onClick={() => handleSort("lastAutovacuum")}
 											>
 												Last Autovacuum
-												<SortIcon col="lastAutovacuum" />
+												<DbSortIcon
+													col="lastAutovacuum"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead>
@@ -1107,7 +1141,11 @@ function DatabaseGovernanceTab() {
 												onClick={() => handleSort("usageStatus")}
 											>
 												Status
-												<SortIcon col="usageStatus" />
+												<DbSortIcon
+													col="usageStatus"
+													sortKey={sortKey}
+													sortAsc={sortAsc}
+												/>
 											</button>
 										</TableHead>
 										<TableHead className="text-right">Archive</TableHead>
@@ -2454,7 +2492,7 @@ export default function AdminPanel() {
 											</CardContent>
 										</Card>
 									</RouterLink>
-									<RouterLink href="/admin/seed-unlisted">
+									<RouterLink href="/admin/store/seed-unlisted">
 										<Card
 											className="cursor-pointer hover:bg-muted/50 transition-colors h-full"
 											data-testid="link-unlisted-seed"

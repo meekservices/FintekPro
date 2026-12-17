@@ -135,7 +135,7 @@ export default function LoansSeedPage() {
 		<div className="min-h-screen bg-background p-6">
 			<div className="max-w-7xl mx-auto space-y-6">
 				<div className="flex items-center gap-4">
-					<Link href="/admin/store">
+					<Link href="/admin/store-management">
 						<Button variant="ghost" size="icon">
 							<ArrowLeft className="h-4 w-4" />
 						</Button>

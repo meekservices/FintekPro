@@ -2046,13 +2046,13 @@ export function registerKYCAdminSupporPart2Routes(app: Express): void {
 		async (req: any, res) => {
 			try {
 				const { id } = req.params;
-				const { status, notes, assignedTo } = req.body;
+				const { status, notes, adminNotes, assignedTo } = req.body;
 
 				const updated = await db
 					.update(storeProductInquiries)
 					.set({
 						status,
-						notes,
+						notes: notes ?? adminNotes,
 						assignedTo,
 						resolvedAt:
 							status === "resolved" || status === "closed"

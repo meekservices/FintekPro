@@ -899,17 +899,7 @@ router.post(
 	},
 );
 
-// Get all agents (admin)
-router.get("/api/admin/agents", requireAdmin, async (req, res) => {
-	try {
-		const { status } = req.query;
-		const agents = await storage.getAllAgentsByStatus(status as string);
-		res.json({ agents });
-	} catch (error) {
-		logger.error("Get agents error:", { error: error instanceof Error ? error.message : String(error) });
-		res.status(500).json({ error: "Failed to fetch agents" });
-	}
-});
+// NOTE: GET /api/admin/agents is consolidated in server/stakeholder-routes.ts (paginated + searchable)
 
 // Get agent by ID
 router.get("/api/agents/:agentId", requireAuth, async (req, res) => {

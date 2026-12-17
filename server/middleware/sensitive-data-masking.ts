@@ -253,7 +253,8 @@ export function sensitiveDataMaskingMiddleware(
 	res: Response,
 	next: NextFunction,
 ): void {
-	if (shouldSkipMasking(req.path, req.method)) {
+	const fullPath = `${req.baseUrl || ""}${req.path}` || req.path;
+	if (shouldSkipMasking(fullPath, req.method)) {
 		return next();
 	}
 
@@ -262,6 +263,10 @@ export function sensitiveDataMaskingMiddleware(
 
 	// Override res.json() to intercept and mask responses
 	res.json = (body: any) => {
+		// Allow explicitly audited admin unmask endpoints to opt out via res.locals
+		if (res.locals?.skipSensitiveMasking === true) {
+			return originalJson(body);
+		}
 		// Only process if the body is an object (not primitives like strings/numbers)
 		if (body && typeof body === "object") {
 			// Deep clone to avoid mutating original data in edge cases

@@ -157,9 +157,12 @@ export function getMFAStatus(req: Request): {
 	verifiedAt?: Date;
 	expiresAt?: Date;
 } {
-	const userRoles: string[] = (req.user as any)?.roles || [
+	const rawRoles: string[] = (req.user as any)?.roles || [
 		(req.user as any)?.role || "user",
 	];
+	const userRoles = rawRoles.map((r) =>
+		r === "super_admin" ? "superadmin" : r,
+	);
 	const required = userRoles.some((role) => MFA_REQUIRED_ROLES.has(role));
 	const mfaVerifiedAt: number | undefined = (req.session as any)?.mfaVerifiedAt;
 

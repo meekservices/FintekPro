@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
+import { requireRole } from "../middleware/roleMiddleware";
 
 // Lazy-loaded to avoid blocking the boot sequence (Cloud SQL init hangs on cold start)
 const getService = async () =>
@@ -8,7 +9,17 @@ const getService = async () =>
 
 const router = Router();
 
-router.use(requireAuth);
+router.use(
+	requireAuth,
+	requireRole(
+		"superadmin",
+		"master_agent",
+		"admin",
+		"compliance_officer",
+		"compliance_team",
+		"regulatory_auditor",
+	),
+);
 
 /**
  * GET /api/admin/regulatory-audit/norms
@@ -99,7 +110,10 @@ router.post("/form-a-filing", async (req: Request, res: Response) => {
 		const result = await svc.recordFormAFiling({
 			...req.body,
 			filedByUserId: actor?.id,
-			actorRole: actor?.role,
+			actorRole:
+				(Array.isArray(actor?.roles) ? actor.roles[0] : undefined) ||
+				actor?.role ||
+				"admin",
 		});
 		res.json(result);
 	} catch (err: any) {

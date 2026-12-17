@@ -5,22 +5,12 @@ import { eq, ilike, or, sql, inArray } from "drizzle-orm";
 import { hashPassword } from "./auth";
 import { z } from "zod";
 import { apiResponse } from "./utils/responses";
+import { requireAdmin } from "./middleware/roleMiddleware";
+import { platformStatsCache } from "./services/platform-stats-cache";
+import { auditLog } from "./middleware/audit-trail";
+import { logger } from "./logger";
 
 const router = Router();
-
-// Middleware to check if user is admin
-const requireAdmin = (req: any, res: any, next: any) => {
-	if (!req.isAuthenticated()) {
-		return apiResponse.unauthorized(res, "Authentication required");
-	}
-
-	const userRoles = req.user?.roles || [];
-	if (!userRoles.includes("admin") && !userRoles.includes("superadmin")) {
-		return apiResponse.forbidden(res, "Admin access required");
-	}
-
-	next();
-};
 
 // Validation schemas
 const createUserSchema = z.object({
@@ -54,38 +44,61 @@ const updateUserSchema = z.object({
 // GET /api/admin/users - List all users with pagination and search
 router.get("/api/admin/users", requireAdmin, async (req, res) => {
 	try {
-		const { search, role, status, page = "1", limit = "50" } = req.query;
+		const {
+			search,
+			searchTerm,
+			role,
+			status,
+			isActive,
+			page = "1",
+			limit = "50",
+		} = req.query;
 
-		const pageNum = Number.parseInt(page as string) || 1;
-		const limitNum = Number.parseInt(limit as string) || 50;
+		const effectiveSearch =
+			typeof search === "string" && search.trim()
+				? search.trim()
+				: typeof searchTerm === "string" && searchTerm.trim()
+					? searchTerm.trim()
+					: undefined;
+		const effectiveStatus =
+			typeof status === "string"
+				? status
+				: isActive === "true"
+					? "active"
+					: isActive === "false"
+						? "inactive"
+						: undefined;
+
+		const pageNum = Math.max(1, Number.parseInt(page as string) || 1);
+		const limitNum = Math.min(200, Math.max(1, Number.parseInt(limit as string) || 50));
 		const offset = (pageNum - 1) * limitNum;
 
 		// Build filter conditions
 		const conditions = [];
 
 		// Add search filter
-		if (search && typeof search === "string") {
+		if (effectiveSearch) {
 			conditions.push(
 				or(
-					ilike(users.userId, `%${search}%`),
-					ilike(users.email, `%${search}%`),
-					ilike(users.mobile, `%${search}%`),
-					ilike(users.firstName, `%${search}%`),
-					ilike(users.lastName, `%${search}%`),
-					ilike(users.panNumber, `%${search}%`),
+					ilike(users.userId, `%${effectiveSearch}%`),
+					ilike(users.email, `%${effectiveSearch}%`),
+					ilike(users.mobile, `%${effectiveSearch}%`),
+					ilike(users.firstName, `%${effectiveSearch}%`),
+					ilike(users.lastName, `%${effectiveSearch}%`),
+					ilike(users.panNumber, `%${effectiveSearch}%`),
 				),
 			);
 		}
 
 		// Add role filter
-		if (role && typeof role === "string") {
+		if (role && typeof role === "string" && role !== "all") {
 			conditions.push(sql`${role} = ANY(${users.roles})`);
 		}
 
 		// Add status filter
-		if (status === "active") {
+		if (effectiveStatus === "active") {
 			conditions.push(eq(users.isActive, true));
-		} else if (status === "inactive") {
+		} else if (effectiveStatus === "inactive") {
 			conditions.push(eq(users.isActive, false));
 		}
 
@@ -323,6 +336,7 @@ router.post("/api/admin/users", requireAdmin, async (req, res) => {
 				createdAt: users.createdAt,
 			});
 
+		platformStatsCache.invalidate();
 		res.status(201).json(newUser);
 	} catch (error: any) {
 		if (error instanceof z.ZodError) {
@@ -355,6 +369,23 @@ router.patch("/api/admin/users/:id", requireAdmin, async (req, res) => {
 
 		if (!existingUser) {
 			return apiResponse.notFound(res, "User not found");
+		}
+
+		const callerRoles: string[] = (req.user as any)?.roles || [];
+		const callerIsSuperadmin =
+			callerRoles.includes("superadmin") || callerRoles.includes("super_admin");
+		const targetRoles: string[] = existingUser.roles || [];
+		if (
+			!callerIsSuperadmin &&
+			(targetRoles.includes("superadmin") ||
+				targetRoles.includes("super_admin") ||
+				validatedData.roles?.includes("superadmin") ||
+				validatedData.roles?.includes("super_admin"))
+		) {
+			return apiResponse.forbidden(
+				res,
+				"Only a Superadmin can modify or grant Superadmin privileges",
+			);
 		}
 
 		// Prepare update data
@@ -445,9 +476,25 @@ router.delete("/api/admin/users/:id", requireAdmin, async (req, res) => {
 			return apiResponse.badRequest(res, "Cannot delete your own account");
 		}
 
+		const callerRoles: string[] = (req.user as any)?.roles || [];
+		const callerIsSuperadmin =
+			callerRoles.includes("superadmin") || callerRoles.includes("super_admin");
+		const targetRoles: string[] = existingUser.roles || [];
+		if (
+			targetRoles.includes("superadmin") ||
+			targetRoles.includes("super_admin") ||
+			(targetRoles.includes("admin") && !callerIsSuperadmin)
+		) {
+			return apiResponse.forbidden(
+				res,
+				"Insufficient permissions to delete an administrator account",
+			);
+		}
+
 		if (permanent === "true") {
 			// Permanent deletion (use with caution)
 			await db.delete(users).where(eq(users.id, id));
+			platformStatsCache.invalidate();
 			res.json({ message: "User permanently deleted" });
 		} else {
 			// Soft delete - just deactivate
@@ -455,6 +502,7 @@ router.delete("/api/admin/users/:id", requireAdmin, async (req, res) => {
 				.update(users)
 				.set({ isActive: false, updatedAt: new Date() })
 				.where(eq(users.id, id));
+			platformStatsCache.invalidate();
 
 			res.json({ message: "User deactivated successfully" });
 		}
@@ -681,6 +729,119 @@ router.get("/api/admin/users-stats", requireAdmin, async (req, res) => {
 	} catch (error: any) {
 		console.error("Error fetching user stats:", error);
 		return apiResponse.serverError(res, "Failed to fetch user statistics");
+	}
+});
+
+const unmaskPiiSchema = z.object({
+	userId: z.string().min(1, "User ID is required"),
+	field: z.enum([
+		"email",
+		"mobile",
+		"pan",
+		"panNumber",
+		"aadhaar",
+		"aadharNumber",
+	]),
+	reason: z
+		.string()
+		.trim()
+		.min(10, "Audit reason must be at least 10 characters"),
+});
+
+/**
+ * Purpose: Audited admin PII unmasking endpoint for SEBI/DPDP-compliant inspection.
+ * Inputs: { userId, field, reason } (minimum 10-character justification).
+ * Outputs: { success, rawValue, data: { rawValue }, meta: { timestamp, version } }.
+ * Edge cases: Rejects missing/short reasons (400), missing users/fields (404), and logs immutable audit trail.
+ */
+router.post("/api/admin/unmask", requireAdmin, async (req, res) => {
+	const startMs = Date.now();
+	const actorId = String((req.user as any)?.id || "unknown");
+	try {
+		const parsed = unmaskPiiSchema.safeParse(req.body);
+		if (!parsed.success) {
+			return res.status(400).json({
+				success: false,
+				error: {
+					error_code: "INVALID_UNMASK_REQUEST",
+					message:
+						parsed.error.issues[0]?.message ||
+						"Valid userId, field, and audit reason (>= 10 chars) are required",
+					retryable: false,
+				},
+			});
+		}
+
+		const { userId, field, reason } = parsed.data;
+		const [targetUser] = await db
+			.select({
+				id: users.id,
+				email: users.email,
+				mobile: users.mobile,
+				panNumber: users.panNumber,
+				aadharNumber: users.aadharNumber,
+			})
+			.from(users)
+			.where(eq(users.id, userId))
+			.limit(1);
+
+		if (!targetUser) {
+			return apiResponse.notFound(res, "User not found");
+		}
+
+		const fieldMap: Record<string, string | null | undefined> = {
+			email: targetUser.email,
+			mobile: targetUser.mobile,
+			pan: targetUser.panNumber,
+			panNumber: targetUser.panNumber,
+			aadhaar: targetUser.aadharNumber,
+			aadharNumber: targetUser.aadharNumber,
+		};
+		const rawValue = fieldMap[field] ?? null;
+
+		await auditLog({
+			userId: actorId,
+			action: "admin_pii_unmask",
+			category: "compliance",
+			outcome: "success",
+			riskLevel: "high",
+			ipAddress: req.ip,
+			userAgent: req.get("User-Agent"),
+			details: {
+				targetUserId: userId,
+				field,
+				reason,
+			},
+		});
+
+		logger.info("Admin unmasked user PII field", {
+			event: "ADMIN_PII_UNMASKED",
+			user_id: actorId,
+			target_user_id: userId,
+			field,
+			latency_ms: Date.now() - startMs,
+			status: "success",
+		});
+
+		res.locals.skipSensitiveMasking = true;
+		return res.json({
+			success: true,
+			rawValue,
+			data: { rawValue, field, userId },
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: "1.0.0",
+			},
+		});
+	} catch (error: any) {
+		logger.error("Failed to unmask user PII", {
+			event: "ADMIN_PII_UNMASK_FAILED",
+			user_id: actorId,
+			latency_ms: Date.now() - startMs,
+			status: "error",
+			message: error?.message,
+		});
+		return apiResponse.serverError(res, "Failed to unmask field");
 	}
 });
 

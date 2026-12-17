@@ -29,7 +29,7 @@ export default function AdminZohoImportPage() {
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="flex flex-wrap gap-3">
-					<Link href="/admin/prospects">
+					<Link href="/admin/prospect-dashboard">
 						<Button>
 							Open Native CRM Prospects
 							<ArrowRight className="ml-2 h-4 w-4" />
