@@ -62,7 +62,7 @@ async function syncMutualFunds(): Promise<number> {
       asset_class=EXCLUDED.asset_class,
       category=EXCLUDED.category, issuer=EXCLUDED.issuer,
       last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
-      updated_at=NOW()
+      is_active=EXCLUDED.is_active, updated_at=NOW()
   `);
 }
 
@@ -76,14 +76,14 @@ async function syncListedStocks(): Promise<number> {
       CASE WHEN LENGTH(TRIM(ls.isin)) = 12 AND UPPER(TRIM(ls.isin)) ~ '^(IN|US|XS|LU|IE|GB)[A-Z0-9]{10}$' AND UPPER(TRIM(ls.isin)) NOT LIKE 'INE_NSE_%' THEN 'UID_' || UPPER(TRIM(ls.isin)) ELSE NULL END,
       ls.symbol, ls.company_name, 'equity',
       ls.market_cap, ls.sector, ls.current_price::text, ls.last_updated,
-      ls.is_active, COALESCE(ls.data_source,'nse'), NOW(), NOW()
+      COALESCE(ls.is_active, true), COALESCE(ls.data_source,'nse'), NOW(), NOW()
     FROM listed_stocks ls WHERE ls.isin IS NOT NULL AND ls.company_name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
       instrument_uid=COALESCE(instrument_master.instrument_uid, EXCLUDED.instrument_uid),
       symbol=EXCLUDED.symbol,
       name=EXCLUDED.name, sub_type=EXCLUDED.sub_type, category=EXCLUDED.category,
       last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
-      updated_at=NOW()
+      is_active=EXCLUDED.is_active, updated_at=NOW()
   `);
 }
 
@@ -95,9 +95,9 @@ async function syncBonds(): Promise<number> {
     SELECT
       bc.isin,
       CASE WHEN LENGTH(TRIM(bc.isin)) = 12 AND UPPER(TRIM(bc.isin)) ~ '^(IN|US|XS|LU|IE|GB)[A-Z0-9]{10}$' AND UPPER(TRIM(bc.isin)) NOT LIKE 'INE_NSE_%' THEN 'UID_' || UPPER(TRIM(bc.isin)) ELSE NULL END,
-      COALESCE(bc.security_code, bc.isin), bc.bond_name, 'bond',
+      bc.isin, bc.bond_name, 'bond',
       bc.instrument_type, bc.instrument_type, bc.issuer_name,
-      COALESCE(bc.current_price, bc.clean_price)::text, bc.updated_at,
+      COALESCE(bc.clean_price, bc.dirty_price)::text, bc.updated_at,
       (bc.status='published'), COALESCE(bc.source,'nse'), NOW(), NOW()
     FROM bond_catalog bc WHERE bc.isin IS NOT NULL AND bc.bond_name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
@@ -112,15 +112,39 @@ async function syncReits(): Promise<number> {
   return runUpsert("reits", sql`
     INSERT INTO instrument_master
       (isin, symbol, name, asset_class, sub_type, category, issuer,
-       is_active, source, created_at, updated_at)
+       last_price, price_updated_at, is_active, source, created_at, updated_at)
     SELECT
       r.isin_code, r.symbol, r.name, 'reit',
-      r.type, COALESCE(r.property_type, r.sector), r.manager,
-      true, 'bse', NOW(), NOW()
+      COALESCE(r.property_type, 'reit'), COALESCE(r.property_type, r.sector), r.manager,
+      r.current_price::text, r.last_updated,
+      COALESCE(r.is_active, true), COALESCE(LOWER(r.exchange), 'nse'), NOW(), NOW()
     FROM reits r WHERE r.isin_code IS NOT NULL AND r.name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
+      symbol=EXCLUDED.symbol,
       name=EXCLUDED.name, issuer=EXCLUDED.issuer,
-      sub_type=EXCLUDED.sub_type, category=EXCLUDED.category, updated_at=NOW()
+      sub_type=EXCLUDED.sub_type, category=EXCLUDED.category,
+      last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
+      is_active=EXCLUDED.is_active, updated_at=NOW()
+  `);
+}
+
+async function syncInvits(): Promise<number> {
+  return runUpsert("invits", sql`
+    INSERT INTO instrument_master
+      (isin, symbol, name, asset_class, sub_type, category, issuer,
+       last_price, price_updated_at, is_active, source, created_at, updated_at)
+    SELECT
+      i.isin_code, i.symbol, i.name, 'invit',
+      COALESCE(i.infrastructure_type, 'invit'), COALESCE(i.infrastructure_type, i.sector), i.manager,
+      i.current_price::text, i.last_updated,
+      COALESCE(i.is_active, true), COALESCE(LOWER(i.exchange), 'nse'), NOW(), NOW()
+    FROM invits i WHERE i.isin_code IS NOT NULL AND i.name IS NOT NULL
+    ON CONFLICT (isin) DO UPDATE SET
+      symbol=EXCLUDED.symbol,
+      name=EXCLUDED.name, issuer=EXCLUDED.issuer,
+      sub_type=EXCLUDED.sub_type, category=EXCLUDED.category,
+      last_price=EXCLUDED.last_price, price_updated_at=EXCLUDED.price_updated_at,
+      is_active=EXCLUDED.is_active, updated_at=NOW()
   `);
 }
 
@@ -132,11 +156,12 @@ async function syncAif(): Promise<number> {
     SELECT
       COALESCE(am.isin, 'AIF-' || am.id::text), am.registration_no,
       am.name, 'aif', am.category, am.subcategory, am.fund_house_name,
-      true, 'iris', NOW(), NOW()
+      (COALESCE(am.fund_status, 'active') = 'active'), 'iris', NOW(), NOW()
     FROM aif_master am WHERE am.name IS NOT NULL
     ON CONFLICT (isin) DO UPDATE SET
       name=EXCLUDED.name, sub_type=EXCLUDED.sub_type,
-      category=EXCLUDED.category, issuer=EXCLUDED.issuer, updated_at=NOW()
+      category=EXCLUDED.category, issuer=EXCLUDED.issuer,
+      is_active=EXCLUDED.is_active, updated_at=NOW()
   `);
 }
 
@@ -942,6 +967,7 @@ export async function syncInstrumentMaster() {
     stocks: 0,
     bonds: 0,
     reits: 0,
+    invits: 0,
     aif: 0,
     mld: 0,
     derivatives: 0,
@@ -969,6 +995,7 @@ export async function syncInstrumentMaster() {
   await run("stocks", syncListedStocks);
   await run("bonds", syncBonds);
   await run("reits", syncReits);
+  await run("invits", syncInvits);
   await run("aif", syncAif);
   await run("mld", syncMld);
   await run("derivatives", syncDerivatives);
@@ -1003,6 +1030,7 @@ export async function syncInstrumentMaster() {
     r.stocks +
     r.bonds +
     r.reits +
+    r.invits +
     r.aif +
     r.mld +
     r.derivatives +

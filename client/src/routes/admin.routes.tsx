@@ -66,6 +66,7 @@ import {
 	DuplicateManagementPage,
 	AdminThemeSettings,
 	InstitutionalData,
+	AdminInstrumentLifecycle,
 	MarketingDashboard,
 	FestivalMarketing,
 	EmailCampaigns,
@@ -236,6 +237,15 @@ export function AdminRoutes() {
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
 							<AdminApprovalQueue />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/instrument-lifecycle">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<AdminInstrumentLifecycle />
 						</Suspense>
 					</AdminLayout>
 				)}

@@ -8,6 +8,15 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -31,6 +40,8 @@ import {
 	Database,
 	ChevronDown,
 	ChevronUp,
+	Search,
+	GitBranch,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -215,7 +226,50 @@ export default function AdminDashboard() {
 	const queryClient = useQueryClient();
 	const [enrichmentTriggering, setEnrichmentTriggering] = useState(false);
 	const [showDomainDetails, setShowDomainDetails] = useState(false);
+	const [showDeficitsModal, setShowDeficitsModal] = useState(false);
+	const [deficitSearch, setDeficitSearch] = useState("");
 	const { toast } = useToast();
+
+	const {
+		data: deficitStocksResponse,
+		isLoading: deficitStocksLoading,
+		refetch: refetchDeficitStocks,
+	} = useQuery<{
+		success: boolean;
+		data: Array<{
+			symbol: string;
+			companyName: string;
+			exchange: string;
+			sufficiencyScore: number;
+			severity: "HEALTHY" | "STALE_WARNING" | "CRITICAL_INSUFFICIENT";
+			reasons: string[];
+			gaps: {
+				hasPrice: boolean;
+				hasFinancials: boolean;
+				hasRatios: boolean;
+				hasTechnicals: boolean;
+				isFinancialsStale: boolean;
+				isPriceStale: boolean;
+			};
+		}>;
+		pagination?: { total: number; limit: number; offset: number };
+	}>({
+		queryKey: ["/api/admin/data-sufficiency/stocks", deficitSearch],
+		queryFn: async () => {
+			const params = new URLSearchParams({ limit: "50" });
+			if (deficitSearch.trim()) {
+				params.set("search", deficitSearch.trim());
+			}
+			const res = await fetch(`/api/admin/data-sufficiency/stocks?${params.toString()}`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				throw new Error("Failed to load flagged securities");
+			}
+			return res.json();
+		},
+		enabled: showDeficitsModal,
+	});
 
 	const handleTriggerEnrichment = async () => {
 		try {
@@ -246,6 +300,9 @@ export default function AdminDashboard() {
 				setTimeout(() => {
 					refetchSufficiency();
 					refetchDashboard();
+					if (showDeficitsModal) {
+						refetchDeficitStocks();
+					}
 				}, 1500);
 			}
 		} catch (err: any) {
@@ -388,18 +445,26 @@ export default function AdminDashboard() {
 										<>
 											{sufficiencyStats.criticalInsufficientCount > 0 ? (
 												<span>
-													<strong className="text-red-400 font-semibold">
+													<button
+														type="button"
+														onClick={() => setShowDeficitsModal(true)}
+														className="text-red-600 dark:text-red-400 font-semibold underline underline-offset-2 hover:opacity-80"
+													>
 														{sufficiencyStats.criticalInsufficientCount} securities
-													</strong>{" "}
+													</button>{" "}
 													lack active prices or audited filings (AI recommendations & proposals paused for these {sufficiencyStats.criticalInsufficientCount} securities).
 												</span>
 											) : null}
 											{sufficiencyStats.staleWarningCount > 0 ? (
 												<span>
 													{" "}
-													<strong className="text-amber-400 font-semibold">
+													<button
+														type="button"
+														onClick={() => setShowDeficitsModal(true)}
+														className="text-amber-600 dark:text-amber-400 font-semibold underline underline-offset-2 hover:opacity-80"
+													>
 														{sufficiencyStats.staleWarningCount} securities
-													</strong>{" "}
+													</button>{" "}
 													have valuation ratio deficits or uncalculated Piotroski scores.
 												</span>
 											) : null}
@@ -419,7 +484,18 @@ export default function AdminDashboard() {
 								)}
 							</div>
 						</div>
-						<div className="flex items-center gap-2 shrink-0">
+						<div className="flex flex-wrap items-center gap-2 shrink-0">
+							{!sufficiencyStats.telemetryDegraded && (
+								<Button
+									size="sm"
+									variant="outline"
+									className="text-xs border-red-500/30 hover:bg-red-500/10"
+									onClick={() => setShowDeficitsModal(true)}
+								>
+									<Search className="w-3.5 h-3.5 mr-1.5" />
+									Inspect Deficits
+								</Button>
+							)}
 							<Button
 								size="sm"
 								variant="outline"
@@ -489,19 +565,13 @@ export default function AdminDashboard() {
 											{dom.domain}
 										</span>
 										<Badge
-											variant={
+											variant="outline"
+											className={`text-[10px] font-semibold ${
 												dom.sufficiencyPercent >= 95
-													? "outline"
+													? "text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
 													: dom.sufficiencyPercent >= 80
-														? "outline"
-														: "destructive"
-											}
-											className={`text-[10px] ${
-												dom.sufficiencyPercent >= 95
-													? "text-emerald-500 border-emerald-500/30"
-													: dom.sufficiencyPercent >= 80
-														? "text-amber-500 border-amber-500/30"
-														: "text-red-500"
+														? "text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10"
+														: "text-red-600 dark:text-red-400 border-red-500/40 bg-red-500/10"
 											}`}
 										>
 											{dom.sufficiencyPercent}%
@@ -524,8 +594,10 @@ export default function AdminDashboard() {
 													<span
 														className={`font-mono font-medium ${
 															sub.sufficiencyPercent >= 95
-																? "text-emerald-500"
-																: "text-amber-500"
+																? "text-emerald-600 dark:text-emerald-400"
+																: sub.sufficiencyPercent >= 80
+																	? "text-amber-600 dark:text-amber-400"
+																	: "text-red-600 dark:text-red-400"
 														}`}
 													>
 														{sub.sufficiencyPercent}%
@@ -1181,6 +1253,138 @@ export default function AdminDashboard() {
 					</div>
 				</CardContent>
 			</Card>
+
+			<Dialog open={showDeficitsModal} onOpenChange={setShowDeficitsModal}>
+				<DialogContent className="max-w-3xl max-h-[85vh] flex flex-col">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2">
+							<AlertTriangle className="h-5 w-5 text-amber-500" />
+							Flagged Market Data Deficits ({deficitStocksResponse?.pagination?.total ?? deficitStocksResponse?.data?.length ?? 0})
+						</DialogTitle>
+						<DialogDescription>
+							Securities with missing active quotes, audited financial filings, or fundamental ratios. Autonomous AI advisory & proposals are paused on CRITICAL securities per SEBI IA Reg 17.
+						</DialogDescription>
+					</DialogHeader>
+
+					<div className="flex items-center gap-2 py-2">
+						<div className="relative flex-1">
+							<Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+							<Input
+								value={deficitSearch}
+								onChange={(e) => setDeficitSearch(e.target.value)}
+								placeholder="Filter by symbol, company name, or ISIN..."
+								className="pl-9 h-9 text-xs"
+							/>
+						</div>
+						<Button
+							size="sm"
+							variant="outline"
+							onClick={() => refetchDeficitStocks()}
+							className="text-xs"
+						>
+							<RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+							Refresh
+						</Button>
+					</div>
+
+					<div className="flex-1 overflow-y-auto border border-border rounded-lg divide-y divide-border">
+						{deficitStocksLoading ? (
+							<div className="p-4 space-y-2">
+								<Skeleton className="h-10 w-full" />
+								<Skeleton className="h-10 w-full" />
+								<Skeleton className="h-10 w-full" />
+							</div>
+						) : !deficitStocksResponse?.data?.length ? (
+							<div className="p-8 text-center text-sm text-muted-foreground">
+								No securities currently flagged with data insufficiency.
+							</div>
+						) : (
+							deficitStocksResponse.data.map((stock) => (
+								<div
+									key={`${stock.exchange}-${stock.symbol}`}
+									className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-muted/30"
+								>
+									<div>
+										<div className="flex items-center gap-2">
+											<span className="font-mono font-semibold text-xs text-foreground">
+												{stock.symbol}
+											</span>
+											<Badge variant="outline" className="text-[10px]">
+												{stock.exchange}
+											</Badge>
+											<Badge
+												variant="outline"
+												className={`text-[10px] ${
+													stock.severity === "CRITICAL_INSUFFICIENT"
+														? "text-red-600 dark:text-red-400 border-red-500/40 bg-red-500/10"
+														: "text-amber-600 dark:text-amber-400 border-amber-500/40 bg-amber-500/10"
+												}`}
+											>
+												{stock.sufficiencyScore}/100 •{" "}
+												{stock.severity === "CRITICAL_INSUFFICIENT" ? "CRITICAL" : "WARNING"}
+											</Badge>
+										</div>
+										<p className="text-xs text-muted-foreground truncate max-w-md mt-0.5">
+											{stock.companyName}
+										</p>
+									</div>
+									<div className="flex flex-wrap items-center gap-1">
+										{!stock.gaps.hasPrice && (
+											<Badge variant="outline" className="text-[10px] text-red-600 dark:text-red-400 border-red-500/30">
+												Missing Price
+											</Badge>
+										)}
+										{!stock.gaps.hasFinancials && (
+											<Badge variant="outline" className="text-[10px] text-red-600 dark:text-red-400 border-red-500/30">
+												Missing Filings
+											</Badge>
+										)}
+										{!stock.gaps.hasRatios && (
+											<Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400 border-amber-500/30">
+												Missing Ratios
+											</Badge>
+										)}
+										{!stock.gaps.hasTechnicals && (
+											<Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400 border-amber-500/30">
+												No Technicals
+											</Badge>
+										)}
+									</div>
+								</div>
+							))
+						)}
+					</div>
+
+					<DialogFooter className="flex sm:justify-between items-center gap-2 pt-2">
+						<Link href="/admin/instrument-lifecycle">
+							<Button
+								size="sm"
+								variant="ghost"
+								className="text-xs"
+								onClick={() => setShowDeficitsModal(false)}
+							>
+								<GitBranch className="w-3.5 h-3.5 mr-1.5" />
+								Lifecycle Governance Console
+							</Button>
+						</Link>
+						<div className="flex items-center gap-2">
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={enrichmentTriggering}
+								onClick={handleTriggerEnrichment}
+								className="text-xs"
+							>
+								<RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${enrichmentTriggering ? "animate-spin" : ""}`} />
+								Reconcile & Enrich
+							</Button>
+							<Button size="sm" onClick={() => setShowDeficitsModal(false)} className="text-xs">
+								Close
+							</Button>
+						</div>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }

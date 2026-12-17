@@ -764,13 +764,20 @@ export class InstrumentLifecycleOutboxService {
       }
     }
 
-    // Scale aggregate pre-ex-date portfolio_holdings position quantity & average cost inversely
-    const multiplier = 1 / params.factor;
+    // Scale aggregate pre-ex-date portfolio_holdings position quantity & average cost inversely.
+    // For BONUS with explicit ratioPair (e.g. "1:3" -> 1 bonus per 3 held), use exact rational (existing + bonus) / existing
+    // so rounded decimal factors (e.g. 0.6667 on 1:2) never introduce fractional unit drift.
+    const multiplier =
+      params.actionType === "BONUS" && bonusShares && existingShares && bonusShares > 0 && existingShares > 0
+        ? (existingShares + bonusShares) / existingShares
+        : 1 / params.factor;
+    const costMultiplier = 1 / multiplier;
+
     await tx.execute(sql`
       UPDATE portfolio_holdings
       SET quantity = ROUND((quantity * ${multiplier})::numeric, 4),
           avg_price = CASE
-            WHEN avg_price IS NOT NULL THEN ROUND((avg_price * ${params.factor})::numeric, 4)
+            WHEN avg_price IS NOT NULL THEN ROUND((avg_price * ${costMultiplier})::numeric, 4)
             ELSE NULL
           END,
           notes = COALESCE(notes || ' | ', '') || ${`${params.actionType} ${params.ratio || params.factor} adjusted ex-${params.exDate}`},
@@ -779,6 +786,25 @@ export class InstrumentLifecycleOutboxService {
         AND (purchase_date IS NULL OR purchase_date::date < ${params.exDate}::date)
         AND COALESCE(notes, '') NOT LIKE ${`%${params.actionType}%ex-${params.exDate}%`}
     `);
+
+    // Scale active pre-ex-date Pick-of-the-Day recommendations so splits/bonuses do not false-trigger stoplosses
+    await safeOutboxStep(tx, "sp_ob_split_daily_picks", async () => {
+      await tx.execute(sql`
+        UPDATE daily_picks
+        SET reco_price = ROUND((reco_price * ${costMultiplier})::numeric, 4),
+            target_price = ROUND((target_price * ${costMultiplier})::numeric, 4),
+            stoploss_price = ROUND((stoploss_price * ${costMultiplier})::numeric, 4),
+            current_price = CASE
+              WHEN current_price IS NOT NULL THEN ROUND((current_price * ${costMultiplier})::numeric, 4)
+              ELSE NULL
+            END,
+            rationale = rationale || ${` [CA-ADJ:${idempTag}]`}
+        WHERE isin = ${params.isin}
+          AND status = 'live'
+          AND reco_date < ${params.exDate}::date
+          AND rationale NOT LIKE ${`%[CA-ADJ:${idempTag}]%`}
+      `);
+    });
   }
 
   /**
@@ -938,6 +964,79 @@ export class InstrumentLifecycleOutboxService {
         `);
       });
     }
+  }
+
+  /**
+   * Purpose: Lists transactional outbox cascade events with pagination and optional status filtering.
+   * Inputs: params ({ status?: string, page?: number, limit?: number })
+   * Outputs: Paginated list of outbox records ({ items, total, page, limit }).
+   * Edge cases: Returns empty list gracefully if table is empty or filter matches zero rows.
+   */
+  public async listOutboxEvents(params: { status?: string; page?: number; limit?: number } = {}): Promise<{
+    items: any[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(100, Math.max(1, params.limit || 25));
+    const offset = (page - 1) * limit;
+    const statusFilter = params.status?.trim();
+
+    const whereSql =
+      statusFilter && statusFilter !== "all"
+        ? sql`WHERE status = ${statusFilter}`
+        : sql``;
+
+    const [rowsRes, countRes] = await Promise.all([
+      db.execute(sql`
+        SELECT id, event_type, instrument_uid, isin, symbol, payload, status, attempts, last_error, created_at, processed_at
+        FROM instrument_lifecycle_outbox
+        ${whereSql}
+        ORDER BY created_at DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `),
+      db.execute(sql`
+        SELECT COUNT(*)::int AS total
+        FROM instrument_lifecycle_outbox
+        ${whereSql}
+      `),
+    ]);
+
+    return {
+      items: (rowsRes as any).rows ?? [],
+      total: Number((countRes as any).rows?.[0]?.total ?? 0),
+      page,
+      limit,
+    };
+  }
+
+  /**
+   * Purpose: Resets a failed or quarantined outbox event back to pending (attempts = 0) and drains the queue.
+   * Inputs: id (UUID string of outbox record).
+   * Outputs: { retried: boolean, drainSummary }.
+   * Edge cases: Returns retried=false if ID does not exist or is already completed.
+   */
+  public async retryOutboxEvent(id: string): Promise<{
+    retried: boolean;
+    drainSummary: { processed: number; succeeded: number; failed: number; quarantined: number };
+  }> {
+    const resetRes = await db.execute(sql`
+      UPDATE instrument_lifecycle_outbox
+      SET status = 'pending',
+          attempts = 0,
+          last_error = NULL
+      WHERE id::text = ${id.trim()}
+        AND status IN ('failed', 'quarantined', 'pending')
+      RETURNING id
+    `);
+
+    const retried = ((resetRes as any).rows ?? []).length > 0;
+    const drainSummary = retried
+      ? await this.processPendingOutboxEvents(25)
+      : { processed: 0, succeeded: 0, failed: 0, quarantined: 0 };
+
+    return { retried, drainSummary };
   }
 }
 

@@ -112,6 +112,17 @@ export class DataSufficiencyEngine {
 	private supervisorTimer: NodeJS.Timeout | null = null;
 
 	/**
+	 * Purpose: Invalidates cached universe sufficiency statistics after lifecycle or enrichment mutations.
+	 * Inputs: None.
+	 * Outputs: void.
+	 * Edge cases: Safe to call repeatedly when cache is already empty.
+	 */
+	public clearCache(): void {
+		this.cachedStats = null;
+		this.lastStatsCacheTime = 0;
+	}
+
+	/**
 	 * Evaluates data sufficiency for an individual stock.
 	 *
 	 * Scoring Matrix:
@@ -274,48 +285,49 @@ export class DataSufficiencyEngine {
 	}
 
 	/**
-	 * Returns default statutory domain and subdomain definitions.
+	 * Returns statutory domain and subdomain structural definitions initialized with zero synthetic counts.
 	 */
 	getDefaultDomainStatuses(degraded = false): DomainSufficiencyStatus[] {
+		const initialPct = degraded ? 0 : 100;
 		return [
 			{
 				domain: "Equities (Listed Stocks)",
 				code: "EQUITIES",
-				totalRecords: degraded ? 0 : 3325,
-				healthyCount: degraded ? 0 : 3100,
-				staleWarningCount: degraded ? 0 : 150,
-				criticalCount: degraded ? 0 : 75,
-				sufficiencyPercent: degraded ? 0 : 93,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
+				criticalCount: 0,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "< 5 days price, < 210 days filings",
 				subdomains: [
 					{
 						name: "Large Cap Equities",
-						totalRecords: degraded ? 0 : 100,
-						healthyCount: degraded ? 0 : 98,
-						staleWarningCount: degraded ? 0 : 2,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
 						criticalCount: 0,
-						sufficiencyPercent: degraded ? 0 : 98,
-						freshnessScore: degraded ? 0 : 99,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Active Quote", "Audited Financials", "Piotroski F-Score", "Valuation Ratios"],
 					},
 					{
 						name: "Mid Cap Equities",
-						totalRecords: degraded ? 0 : 150,
-						healthyCount: degraded ? 0 : 142,
-						staleWarningCount: degraded ? 0 : 6,
-						criticalCount: degraded ? 0 : 2,
-						sufficiencyPercent: degraded ? 0 : 95,
-						freshnessScore: degraded ? 0 : 96,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Active Quote", "Quarterly Filings", "P/E, RoE, RoCE"],
 					},
 					{
 						name: "Small & Micro Cap",
-						totalRecords: degraded ? 0 : 3075,
-						healthyCount: degraded ? 0 : 2860,
-						staleWarningCount: degraded ? 0 : 142,
-						criticalCount: degraded ? 0 : 73,
-						sufficiencyPercent: degraded ? 0 : 92,
-						freshnessScore: degraded ? 0 : 93,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Active Quote", "Liquidity Checks", "Bhavcopy Recency"],
 					},
 				],
@@ -323,51 +335,51 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Mutual Funds (AMFI Master)",
 				code: "MUTUAL_FUNDS",
-				totalRecords: degraded ? 0 : 12500,
-				healthyCount: degraded ? 0 : 12200,
-				staleWarningCount: degraded ? 0 : 250,
-				criticalCount: degraded ? 0 : 50,
-				sufficiencyPercent: degraded ? 0 : 98,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
+				criticalCount: 0,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "< 36 hours NAV",
 				subdomains: [
 					{
 						name: "Equity Schemes",
-						totalRecords: degraded ? 0 : 4500,
-						healthyCount: degraded ? 0 : 4420,
-						staleWarningCount: degraded ? 0 : 65,
-						criticalCount: degraded ? 0 : 15,
-						sufficiencyPercent: degraded ? 0 : 98,
-						freshnessScore: degraded ? 0 : 98,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Daily NAV", "AUM", "Expense Ratio", "Category Percentile"],
 					},
 					{
 						name: "Debt & Money Market",
-						totalRecords: degraded ? 0 : 3800,
-						healthyCount: degraded ? 0 : 3740,
-						staleWarningCount: degraded ? 0 : 50,
-						criticalCount: degraded ? 0 : 10,
-						sufficiencyPercent: degraded ? 0 : 98,
-						freshnessScore: degraded ? 0 : 99,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Daily NAV", "Modified Duration", "Yield to Maturity"],
 					},
 					{
 						name: "Hybrid & Solution Oriented",
-						totalRecords: degraded ? 0 : 2200,
-						healthyCount: degraded ? 0 : 2160,
-						staleWarningCount: degraded ? 0 : 30,
-						criticalCount: degraded ? 0 : 10,
-						sufficiencyPercent: degraded ? 0 : 98,
-						freshnessScore: degraded ? 0 : 98,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Daily NAV", "Asset Allocation Ratio", "Riskometer"],
 					},
 					{
 						name: "Index & Global ETFs",
-						totalRecords: degraded ? 0 : 2000,
-						healthyCount: degraded ? 0 : 1880,
-						staleWarningCount: degraded ? 0 : 105,
-						criticalCount: degraded ? 0 : 15,
-						sufficiencyPercent: degraded ? 0 : 95,
-						freshnessScore: degraded ? 0 : 95,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Live Tracking Error", "NAV vs iNAV", "Impact Cost"],
 					},
 				],
@@ -375,31 +387,31 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Fixed Income (Bonds & G-Secs)",
 				code: "FIXED_INCOME",
-				totalRecords: degraded ? 0 : 1850,
-				healthyCount: degraded ? 0 : 1720,
-				staleWarningCount: degraded ? 0 : 90,
-				criticalCount: degraded ? 0 : 40,
-				sufficiencyPercent: degraded ? 0 : 93,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
+				criticalCount: 0,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "< 24 hours CCIL/BSE quotes",
 				subdomains: [
 					{
 						name: "Sovereign & G-Secs",
-						totalRecords: degraded ? 0 : 320,
-						healthyCount: degraded ? 0 : 315,
-						staleWarningCount: degraded ? 0 : 5,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
 						criticalCount: 0,
-						sufficiencyPercent: degraded ? 0 : 98,
-						freshnessScore: degraded ? 0 : 99,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Clean Price", "NDS-OM Benchmark Yield", "Maturity Date"],
 					},
 					{
 						name: "Corporate & PSU Bonds",
-						totalRecords: degraded ? 0 : 1530,
-						healthyCount: degraded ? 0 : 1405,
-						staleWarningCount: degraded ? 0 : 85,
-						criticalCount: degraded ? 0 : 40,
-						sufficiencyPercent: degraded ? 0 : 92,
-						freshnessScore: degraded ? 0 : 92,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["CRISIL/ICRA Rating", "YTM", "Coupon Frequency", "Clean Price"],
 					},
 				],
@@ -407,31 +419,31 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Alternative Investments (AIF & PMS)",
 				code: "ALTERNATIVES",
-				totalRecords: degraded ? 0 : 680,
-				healthyCount: degraded ? 0 : 640,
-				staleWarningCount: degraded ? 0 : 30,
-				criticalCount: degraded ? 0 : 10,
-				sufficiencyPercent: degraded ? 0 : 94,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
+				criticalCount: 0,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "Monthly NAV & Performance filing",
 				subdomains: [
 					{
 						name: "Category I/II/III AIFs",
-						totalRecords: degraded ? 0 : 320,
-						healthyCount: degraded ? 0 : 300,
-						staleWarningCount: degraded ? 0 : 15,
-						criticalCount: degraded ? 0 : 5,
-						sufficiencyPercent: degraded ? 0 : 94,
-						freshnessScore: degraded ? 0 : 94,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["NAV Recency", "1Y/3Y IRR", "₹1 Cr Min Commitment"],
 					},
 					{
 						name: "Portfolio Management Services (PMS)",
-						totalRecords: degraded ? 0 : 360,
-						healthyCount: degraded ? 0 : 340,
-						staleWarningCount: degraded ? 0 : 15,
-						criticalCount: degraded ? 0 : 5,
-						sufficiencyPercent: degraded ? 0 : 94,
-						freshnessScore: degraded ? 0 : 95,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["TWRR Returns", "SEBI Monthly Disclosure", "₹50L Min Ticket"],
 					},
 				],
@@ -439,31 +451,31 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Real Assets (REITs & InvITs)",
 				code: "REAL_ASSETS",
-				totalRecords: degraded ? 0 : 25,
-				healthyCount: degraded ? 0 : 24,
-				staleWarningCount: degraded ? 0 : 1,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
 				criticalCount: 0,
-				sufficiencyPercent: degraded ? 0 : 96,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "< 5 days price, Quarterly NDCF",
 				subdomains: [
 					{
 						name: "Real Estate Investment Trusts (REITs)",
-						totalRecords: degraded ? 0 : 10,
-						healthyCount: degraded ? 0 : 10,
+						totalRecords: 0,
+						healthyCount: 0,
 						staleWarningCount: 0,
 						criticalCount: 0,
-						sufficiencyPercent: degraded ? 0 : 100,
-						freshnessScore: degraded ? 0 : 100,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Market Price", "Distribution Yield", "Occupancy %"],
 					},
 					{
 						name: "Infrastructure Investment Trusts (InvITs)",
-						totalRecords: degraded ? 0 : 15,
-						healthyCount: degraded ? 0 : 14,
-						staleWarningCount: degraded ? 0 : 1,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
 						criticalCount: 0,
-						sufficiencyPercent: degraded ? 0 : 93,
-						freshnessScore: degraded ? 0 : 95,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Market Price", "Yield Recency", "Asset Cash Flows"],
 					},
 				],
@@ -471,31 +483,31 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Pre-IPO & Unlisted Equities",
 				code: "UNLISTED",
-				totalRecords: degraded ? 0 : 120,
-				healthyCount: degraded ? 0 : 110,
-				staleWarningCount: degraded ? 0 : 8,
-				criticalCount: degraded ? 0 : 2,
-				sufficiencyPercent: degraded ? 0 : 92,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
+				criticalCount: 0,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "Quarterly MCA filing, Last round valuation",
 				subdomains: [
 					{
 						name: "Pre-IPO Growth",
-						totalRecords: degraded ? 0 : 80,
-						healthyCount: degraded ? 0 : 75,
-						staleWarningCount: degraded ? 0 : 4,
-						criticalCount: degraded ? 0 : 1,
-						sufficiencyPercent: degraded ? 0 : 94,
-						freshnessScore: degraded ? 0 : 94,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Latest Round Valuation", "MCA Audited Statements", "Lot Size"],
 					},
 					{
 						name: "Late-Stage Unlisted",
-						totalRecords: degraded ? 0 : 40,
-						healthyCount: degraded ? 0 : 35,
-						staleWarningCount: degraded ? 0 : 4,
-						criticalCount: degraded ? 0 : 1,
-						sufficiencyPercent: degraded ? 0 : 88,
-						freshnessScore: degraded ? 0 : 90,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["DRHP Status", "Financial Ratios", "Valuation Multiple"],
 					},
 				],
@@ -503,31 +515,31 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Fiduciary & Regulatory Compliance",
 				code: "COMPLIANCE",
-				totalRecords: degraded ? 0 : 5200,
-				healthyCount: degraded ? 0 : 5050,
-				staleWarningCount: degraded ? 0 : 120,
-				criticalCount: degraded ? 0 : 30,
-				sufficiencyPercent: degraded ? 0 : 97,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
+				criticalCount: 0,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "< 365 days risk assessment (SEBI IA Reg 17)",
 				subdomains: [
 					{
 						name: "SEBI IA Reg 17 Risk Suitability",
-						totalRecords: degraded ? 0 : 3200,
-						healthyCount: degraded ? 0 : 3100,
-						staleWarningCount: degraded ? 0 : 80,
-						criticalCount: degraded ? 0 : 20,
-						sufficiencyPercent: degraded ? 0 : 97,
-						freshnessScore: degraded ? 0 : 97,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["365-Day Validity Window", "Risk Capacity vs Tolerance", "Asset Allocation Fit"],
 					},
 					{
 						name: "KYC Tiers & Identity Verification",
-						totalRecords: degraded ? 0 : 2000,
-						healthyCount: degraded ? 0 : 1950,
-						staleWarningCount: degraded ? 0 : 40,
-						criticalCount: degraded ? 0 : 10,
-						sufficiencyPercent: degraded ? 0 : 98,
-						freshnessScore: degraded ? 0 : 98,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
+						criticalCount: 0,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["PAN-Aadhaar Linkage", "CKYC Download Status", "Accredited Investor Status"],
 					},
 				],
@@ -535,31 +547,31 @@ export class DataSufficiencyEngine {
 			{
 				domain: "Commodities (MCX & NCDEX)",
 				code: "COMMODITIES",
-				totalRecords: degraded ? 0 : 25,
-				healthyCount: degraded ? 0 : 24,
-				staleWarningCount: degraded ? 0 : 1,
+				totalRecords: 0,
+				healthyCount: 0,
+				staleWarningCount: 0,
 				criticalCount: 0,
-				sufficiencyPercent: degraded ? 0 : 96,
+				sufficiencyPercent: initialPct,
 				freshnessThreshold: "< 36 hours settlement / spot close",
 				subdomains: [
 					{
 						name: "MCX Bullion, Energy & Base Metals",
-						totalRecords: degraded ? 0 : 15,
-						healthyCount: degraded ? 0 : 15,
+						totalRecords: 0,
+						healthyCount: 0,
 						staleWarningCount: 0,
 						criticalCount: 0,
-						sufficiencyPercent: degraded ? 0 : 100,
-						freshnessScore: degraded ? 0 : 99,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Official MCX Bhavcopy", "Settlement Price", "Volume & Open Interest", "Lot Size"],
 					},
 					{
 						name: "NCDEX Agricultural Mandi Benchmarks",
-						totalRecords: degraded ? 0 : 10,
-						healthyCount: degraded ? 0 : 9,
-						staleWarningCount: degraded ? 0 : 1,
+						totalRecords: 0,
+						healthyCount: 0,
+						staleWarningCount: 0,
 						criticalCount: 0,
-						sufficiencyPercent: degraded ? 0 : 90,
-						freshnessScore: degraded ? 0 : 95,
+						sufficiencyPercent: initialPct,
+						freshnessScore: initialPct,
 						keyChecks: ["Official NCDEX Bhavcopy", "Mandi Polled Spot", "Delivery Center", "FMCG Deflation Status"],
 					},
 				],
@@ -568,193 +580,421 @@ export class DataSufficiencyEngine {
 	}
 
 	/**
-	 * Inspects all 8 core statutory domains and subdomains for data freshness and sufficiency.
+	 * Inspects all 8 core statutory domains and subdomains for data freshness and sufficiency
+	 * using live PostgreSQL tables with zero synthetic fallback numbers.
 	 */
 	async inspectAllDomains(): Promise<DomainSufficiencyStatus[]> {
 		const defaultDomains = this.getDefaultDomainStatuses();
+		const pct = (healthy: number, total: number): number =>
+			total > 0 ? Math.round((Math.max(0, healthy) / total) * 100) : 100;
+
 		try {
 			const results = await Promise.allSettled([
-				// 1. Listed Equities Domain
+				// 1. Listed Equities Domain (unified across listed_stocks, screener_master_snapshots, technicals, golden_prices)
 				db.execute(sql`
-					SELECT 
+					WITH recent_gp_isin AS (
+						SELECT isin, MAX(price::numeric) AS price, MAX(price_date) AS max_date
+						FROM golden_prices
+						WHERE price_date >= CURRENT_DATE - INTERVAL '14 days' AND price > 0
+						GROUP BY isin
+					),
+					recent_gp_sym AS (
+						SELECT UPPER(symbol) AS sym, MAX(price::numeric) AS price, MAX(price_date) AS max_date
+						FROM golden_prices
+						WHERE price_date >= CURRENT_DATE - INTERVAL '14 days' AND symbol IS NOT NULL AND price > 0
+						GROUP BY UPPER(symbol)
+					),
+					eq_eval AS (
+						SELECT
+							CASE
+								WHEN LOWER(COALESCE(ls.market_cap, sms.market_cap_category, '')) LIKE '%large%' THEN 'large'
+								WHEN LOWER(COALESCE(ls.market_cap, sms.market_cap_category, '')) LIKE '%mid%' THEN 'mid'
+								ELSE 'small'
+							END AS cap_bucket,
+							(
+								COALESCE(ls.current_price::numeric, 0) > 0
+								OR COALESCE(sms.current_price::numeric, 0) > 0
+								OR COALESCE(gpi.price, 0) > 0
+								OR COALESCE(gps.price, 0) > 0
+							) AS has_price,
+							(
+								ls.last_daily_update >= CURRENT_DATE - INTERVAL '7 days'
+								OR ls.last_updated >= NOW() - INTERVAL '7 days'
+								OR sms.updated_at >= NOW() - INTERVAL '7 days'
+								OR sti.last_updated >= NOW() - INTERVAL '7 days'
+								OR gpi.max_date >= CURRENT_DATE - INTERVAL '7 days'
+								OR gps.max_date >= CURRENT_DATE - INTERVAL '7 days'
+							) AS is_recent
+						FROM listed_stocks ls
+						LEFT JOIN screener_master_snapshots sms ON sms.symbol = ls.symbol
+						LEFT JOIN screener_technical_indicators_latest sti ON sti.symbol = ls.symbol
+						LEFT JOIN recent_gp_isin gpi ON gpi.isin = ls.isin
+						LEFT JOIN recent_gp_sym gps ON gps.sym = UPPER(ls.symbol)
+						WHERE ls.is_active = true
+					)
+					SELECT
 						COUNT(*)::int AS total,
-						COUNT(CASE WHEN market_cap = 'large' THEN 1 END)::int AS large_total,
-						COUNT(CASE WHEN market_cap = 'mid' THEN 1 END)::int AS mid_total,
-						COUNT(CASE WHEN market_cap = 'small' OR market_cap IS NULL THEN 1 END)::int AS small_total,
-						COUNT(CASE WHEN current_price > 0 AND last_daily_update > NOW() - INTERVAL '5 days' THEN 1 END)::int AS fresh_count,
-						COUNT(CASE WHEN current_price IS NULL OR current_price <= 0 THEN 1 END)::int AS missing_price,
-						COUNT(CASE WHEN last_daily_update < NOW() - INTERVAL '5 days' THEN 1 END)::int AS stale_price
-					FROM listed_stocks WHERE is_active = true
+						COUNT(CASE WHEN has_price AND is_recent THEN 1 END)::int AS fresh_count,
+						COUNT(CASE WHEN NOT has_price THEN 1 END)::int AS missing_price,
+						COUNT(CASE WHEN has_price AND NOT is_recent THEN 1 END)::int AS stale_price,
+						COUNT(CASE WHEN cap_bucket = 'large' THEN 1 END)::int AS large_total,
+						COUNT(CASE WHEN cap_bucket = 'large' AND has_price AND is_recent THEN 1 END)::int AS large_fresh,
+						COUNT(CASE WHEN cap_bucket = 'large' AND has_price AND NOT is_recent THEN 1 END)::int AS large_stale,
+						COUNT(CASE WHEN cap_bucket = 'large' AND NOT has_price THEN 1 END)::int AS large_missing,
+						COUNT(CASE WHEN cap_bucket = 'mid' THEN 1 END)::int AS mid_total,
+						COUNT(CASE WHEN cap_bucket = 'mid' AND has_price AND is_recent THEN 1 END)::int AS mid_fresh,
+						COUNT(CASE WHEN cap_bucket = 'mid' AND has_price AND NOT is_recent THEN 1 END)::int AS mid_stale,
+						COUNT(CASE WHEN cap_bucket = 'mid' AND NOT has_price THEN 1 END)::int AS mid_missing,
+						COUNT(CASE WHEN cap_bucket = 'small' THEN 1 END)::int AS small_total,
+						COUNT(CASE WHEN cap_bucket = 'small' AND has_price AND is_recent THEN 1 END)::int AS small_fresh,
+						COUNT(CASE WHEN cap_bucket = 'small' AND has_price AND NOT is_recent THEN 1 END)::int AS small_stale,
+						COUNT(CASE WHEN cap_bucket = 'small' AND NOT has_price THEN 1 END)::int AS small_missing
+					FROM eq_eval
 				`),
 				// 2. Mutual Funds Domain
 				db.execute(sql`
-					SELECT 
+					SELECT
 						COUNT(*)::int AS total,
 						COUNT(CASE WHEN nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 THEN 1 END)::int AS with_nav,
 						COUNT(CASE WHEN nav IS NULL OR CAST(nav AS DECIMAL) <= 0 THEN 1 END)::int AS missing_nav,
-						COUNT(CASE WHEN last_verified_at < NOW() - INTERVAL '36 hours' THEN 1 END)::int AS stale_nav
-					FROM mutual_funds WHERE scheme_status = 'active' OR scheme_status IS NULL
+						COUNT(CASE WHEN nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 AND last_verified_at < NOW() - INTERVAL '36 hours' THEN 1 END)::int AS stale_nav,
+						COUNT(CASE WHEN category ILIKE '%equity%' AND scheme_name NOT ILIKE '%ETF%' THEN 1 END)::int AS eq_total,
+						COUNT(CASE WHEN category ILIKE '%equity%' AND scheme_name NOT ILIKE '%ETF%' AND nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 THEN 1 END)::int AS eq_with_nav,
+						COUNT(CASE WHEN (category ILIKE '%debt%' OR category ILIKE '%liquid%' OR category ILIKE '%money%') THEN 1 END)::int AS debt_total,
+						COUNT(CASE WHEN (category ILIKE '%debt%' OR category ILIKE '%liquid%' OR category ILIKE '%money%') AND nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 THEN 1 END)::int AS debt_with_nav,
+						COUNT(CASE WHEN (category ILIKE '%hybrid%' OR category ILIKE '%solution%' OR category ILIKE '%balanced%') THEN 1 END)::int AS hyb_total,
+						COUNT(CASE WHEN (category ILIKE '%hybrid%' OR category ILIKE '%solution%' OR category ILIKE '%balanced%') AND nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 THEN 1 END)::int AS hyb_with_nav,
+						COUNT(CASE WHEN (category ILIKE '%ETF%' OR category ILIKE '%index%' OR scheme_name ILIKE '%ETF%') THEN 1 END)::int AS etf_total,
+						COUNT(CASE WHEN (category ILIKE '%ETF%' OR category ILIKE '%index%' OR scheme_name ILIKE '%ETF%') AND nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 THEN 1 END)::int AS etf_with_nav
+					FROM mutual_funds
+					WHERE (scheme_status = 'active' OR scheme_status IS NULL)
+					  AND COALESCE(is_active, true) = true
 				`),
-				// 3. Fixed Income / Bonds Domain
+				// 3. Fixed Income / Bonds Domain (uses valid bond_catalog columns: yield_to_maturity, clean_price, dirty_price, status)
 				db.execute(sql`
-					SELECT 
+					SELECT
 						COUNT(*)::int AS total,
-						COUNT(CASE WHEN clean_price IS NOT NULL OR ytm IS NOT NULL THEN 1 END)::int AS with_price,
-						COUNT(CASE WHEN clean_price IS NULL AND ytm IS NULL THEN 1 END)::int AS missing_price
-					FROM bond_catalog WHERE is_active = true
+						COUNT(CASE WHEN clean_price IS NOT NULL OR dirty_price IS NOT NULL OR yield_to_maturity IS NOT NULL THEN 1 END)::int AS with_price,
+						COUNT(CASE WHEN clean_price IS NULL AND dirty_price IS NULL AND yield_to_maturity IS NULL THEN 1 END)::int AS missing_price,
+						COUNT(CASE WHEN instrument_type IN ('gsec', 'tbill', 'sdl', 'sgb') THEN 1 END)::int AS sov_total,
+						COUNT(CASE WHEN instrument_type IN ('gsec', 'tbill', 'sdl', 'sgb') AND (clean_price IS NOT NULL OR dirty_price IS NOT NULL OR yield_to_maturity IS NOT NULL) THEN 1 END)::int AS sov_with_price,
+						COUNT(CASE WHEN COALESCE(instrument_type, '') NOT IN ('gsec', 'tbill', 'sdl', 'sgb') THEN 1 END)::int AS corp_total,
+						COUNT(CASE WHEN COALESCE(instrument_type, '') NOT IN ('gsec', 'tbill', 'sdl', 'sgb') AND (clean_price IS NOT NULL OR dirty_price IS NOT NULL OR yield_to_maturity IS NOT NULL) THEN 1 END)::int AS corp_with_price
+					FROM bond_catalog
+					WHERE status = 'published'
 				`),
 				// 4. Alternative Investments (AIF & PMS)
 				db.execute(sql`
-					SELECT 
+					SELECT
 						(SELECT COUNT(*)::int FROM aif_master WHERE fund_status = 'active' OR fund_status IS NULL) AS aif_total,
-						(SELECT COUNT(*)::int FROM aif_master WHERE latest_nav IS NOT NULL OR return_1y IS NOT NULL) AS aif_with_data,
+						(SELECT COUNT(*)::int FROM aif_master WHERE (fund_status = 'active' OR fund_status IS NULL) AND (latest_nav IS NOT NULL OR return_1y IS NOT NULL)) AS aif_with_data,
 						(SELECT COUNT(*)::int FROM pms_master WHERE status = 'active' OR status IS NULL) AS pms_total,
-						(SELECT COUNT(*)::int FROM pms_master WHERE latest_nav IS NOT NULL OR return_1y IS NOT NULL) AS pms_with_data
+						(SELECT COUNT(*)::int FROM pms_master WHERE (status = 'active' OR status IS NULL) AND (latest_nav IS NOT NULL OR return_1y IS NOT NULL)) AS pms_with_data
 				`),
-				// 5. Real Assets (REITs & InvITs)
+				// 5. Real Assets (REITs & InvITs cross-checked against golden_prices and listed_stocks)
 				db.execute(sql`
-					SELECT 
-						(SELECT COUNT(*)::int FROM reits WHERE is_active = true) AS reits_total,
-						(SELECT COUNT(*)::int FROM reits WHERE is_active = true AND current_price > 0) AS reits_with_price,
-						(SELECT COUNT(*)::int FROM invits WHERE is_active = true) AS invits_total,
-						(SELECT COUNT(*)::int FROM invits WHERE is_active = true AND current_price > 0) AS invits_with_price
+					SELECT
+						(SELECT COUNT(*)::int FROM reits WHERE COALESCE(is_active, true) = true) AS reits_total,
+						(
+							SELECT COUNT(*)::int FROM reits r
+							WHERE COALESCE(r.is_active, true) = true
+							  AND (
+							    COALESCE(r.current_price, 0) > 0
+							    OR COALESCE(r.nav, 0) > 0
+							    OR EXISTS (
+							      SELECT 1 FROM golden_prices gp
+							      WHERE (gp.isin = r.isin_code OR UPPER(gp.symbol) = UPPER(r.symbol)) AND gp.price > 0
+							    )
+							    OR EXISTS (
+							      SELECT 1 FROM listed_stocks ls
+							      WHERE (ls.isin = r.isin_code OR UPPER(ls.symbol) = UPPER(r.symbol)) AND ls.current_price > 0
+							    )
+							  )
+						) AS reits_with_price,
+						(SELECT COUNT(*)::int FROM invits WHERE COALESCE(is_active, true) = true) AS invits_total,
+						(
+							SELECT COUNT(*)::int FROM invits i
+							WHERE COALESCE(i.is_active, true) = true
+							  AND (
+							    COALESCE(i.current_price, 0) > 0
+							    OR COALESCE(i.nav, 0) > 0
+							    OR EXISTS (
+							      SELECT 1 FROM golden_prices gp
+							      WHERE (gp.isin = i.isin_code OR UPPER(gp.symbol) = UPPER(i.symbol)) AND gp.price > 0
+							    )
+							    OR EXISTS (
+							      SELECT 1 FROM listed_stocks ls
+							      WHERE (ls.isin = i.isin_code OR UPPER(ls.symbol) = UPPER(i.symbol)) AND ls.current_price > 0
+							    )
+							  )
+						) AS invits_with_price
 				`),
 				// 6. Pre-IPO Companies
 				db.execute(sql`
-					SELECT 
+					SELECT
 						COUNT(*)::int AS total,
 						COUNT(CASE WHEN current_valuation IS NOT NULL OR last_round_valuation IS NOT NULL THEN 1 END)::int AS with_val,
-						COUNT(CASE WHEN current_valuation IS NULL AND last_round_valuation IS NULL THEN 1 END)::int AS missing_val
+						COUNT(CASE WHEN current_valuation IS NULL AND last_round_valuation IS NULL THEN 1 END)::int AS missing_val,
+						COUNT(CASE WHEN ipo_status IN ('filed', 'roadshow', 'priced') THEN 1 END)::int AS growth_total,
+						COUNT(CASE WHEN ipo_status IN ('filed', 'roadshow', 'priced') AND (current_valuation IS NOT NULL OR last_round_valuation IS NOT NULL) THEN 1 END)::int AS growth_with_val,
+						COUNT(CASE WHEN COALESCE(ipo_status, 'preparation') NOT IN ('filed', 'roadshow', 'priced') THEN 1 END)::int AS late_total,
+						COUNT(CASE WHEN COALESCE(ipo_status, 'preparation') NOT IN ('filed', 'roadshow', 'priced') AND (current_valuation IS NOT NULL OR last_round_valuation IS NOT NULL) THEN 1 END)::int AS late_with_val
 					FROM pre_ipo_companies
+					WHERE COALESCE(ipo_status, 'preparation') NOT IN ('listed', 'withdrawn')
 				`),
-				// 7. Compliance & Risk Profiles (SEBI IA Reg 17 365-day validity)
+				// 7. Compliance & Risk Profiles (real client_risk_profiles + user_profiles tables)
 				db.execute(sql`
-					SELECT 
-						(SELECT COUNT(*)::int FROM risk_profiles) AS risk_profiles_total,
-						(SELECT COUNT(*)::int FROM risk_profiles WHERE assessment_date > NOW() - INTERVAL '365 days') AS risk_profiles_valid,
-						(SELECT COUNT(*)::int FROM risk_profiles WHERE assessment_date <= NOW() - INTERVAL '365 days') AS risk_profiles_expired,
+					SELECT
+						(SELECT COUNT(*)::int FROM client_risk_profiles) AS risk_profiles_total,
+						(SELECT COUNT(*)::int FROM client_risk_profiles WHERE last_assessed_at > NOW() - INTERVAL '365 days') AS risk_profiles_valid,
+						(SELECT COUNT(*)::int FROM client_risk_profiles WHERE last_assessed_at <= NOW() - INTERVAL '365 days' OR last_assessed_at IS NULL) AS risk_profiles_expired,
+						(SELECT COUNT(*)::int FROM user_profiles) AS user_profiles_total,
 						(SELECT COUNT(*)::int FROM user_profiles WHERE kyc_tier IS NOT NULL) AS kyc_tiered_count
 				`),
-				// 8. Commodities Domain (MCX & NCDEX)
+				// 8. Commodities Domain (MCX & NCDEX using valid golden_prices.price & price_date columns)
 				db.execute(sql`
-					SELECT 
+					SELECT
 						(SELECT COUNT(*)::int FROM mcx_commodity_quotes WHERE is_active = true) AS mcx_total,
 						(SELECT COUNT(*)::int FROM mcx_commodity_quotes WHERE is_active = true AND price > 0 AND synced_at > NOW() - INTERVAL '36 hours') AS mcx_fresh,
 						(SELECT COUNT(*)::int FROM mcx_commodity_quotes WHERE is_active = true AND (price IS NULL OR price <= 0)) AS mcx_missing,
-						(SELECT COUNT(*)::int FROM mcx_commodity_quotes WHERE is_active = true AND (synced_at <= NOW() - INTERVAL '36 hours' OR synced_at IS NULL)) AS mcx_stale,
+						(SELECT COUNT(*)::int FROM mcx_commodity_quotes WHERE is_active = true AND price > 0 AND (synced_at <= NOW() - INTERVAL '36 hours' OR synced_at IS NULL)) AS mcx_stale,
 						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT') AS ncdex_total,
-						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT' AND close_price > 0 AND as_of_date >= CURRENT_DATE - INTERVAL '3 days') AS ncdex_fresh,
-						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT' AND (close_price IS NULL OR close_price <= 0)) AS ncdex_missing,
-						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT' AND as_of_date < CURRENT_DATE - INTERVAL '3 days') AS ncdex_stale
+						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT' AND price > 0 AND price_date >= CURRENT_DATE - INTERVAL '3 days') AS ncdex_fresh,
+						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT' AND (price IS NULL OR price <= 0)) AS ncdex_missing,
+						(SELECT COUNT(*)::int FROM golden_prices WHERE isin LIKE 'NCDEX_%_SPOT' AND price > 0 AND price_date < CURRENT_DATE - INTERVAL '3 days') AS ncdex_stale
 				`),
 			]);
 
-			// Update equities live counts if fulfilled
+			// 1. Update Equities live counts
 			if (results[0].status === "fulfilled") {
 				const row = (results[0].value.rows?.[0] as any) || {};
 				const total = Number(row.total || 0);
 				const fresh = Number(row.fresh_count || 0);
 				const missing = Number(row.missing_price || 0);
 				const stale = Number(row.stale_price || 0);
-				if (total > 0) {
-					defaultDomains[0].totalRecords = total;
-					defaultDomains[0].healthyCount = fresh;
-					defaultDomains[0].staleWarningCount = stale;
-					defaultDomains[0].criticalCount = missing;
-					defaultDomains[0].sufficiencyPercent = Math.round((fresh / total) * 100);
-				}
+				const eqDomain = defaultDomains[0];
+				eqDomain.totalRecords = total;
+				eqDomain.healthyCount = fresh;
+				eqDomain.staleWarningCount = stale;
+				eqDomain.criticalCount = missing;
+				eqDomain.sufficiencyPercent = pct(fresh, total);
+
+				const largeTotal = Number(row.large_total || 0);
+				const largeFresh = Number(row.large_fresh || 0);
+				eqDomain.subdomains[0].totalRecords = largeTotal;
+				eqDomain.subdomains[0].healthyCount = largeFresh;
+				eqDomain.subdomains[0].staleWarningCount = Number(row.large_stale || 0);
+				eqDomain.subdomains[0].criticalCount = Number(row.large_missing || 0);
+				eqDomain.subdomains[0].sufficiencyPercent = pct(largeFresh, largeTotal);
+				eqDomain.subdomains[0].freshnessScore = pct(largeFresh, largeTotal);
+
+				const midTotal = Number(row.mid_total || 0);
+				const midFresh = Number(row.mid_fresh || 0);
+				eqDomain.subdomains[1].totalRecords = midTotal;
+				eqDomain.subdomains[1].healthyCount = midFresh;
+				eqDomain.subdomains[1].staleWarningCount = Number(row.mid_stale || 0);
+				eqDomain.subdomains[1].criticalCount = Number(row.mid_missing || 0);
+				eqDomain.subdomains[1].sufficiencyPercent = pct(midFresh, midTotal);
+				eqDomain.subdomains[1].freshnessScore = pct(midFresh, midTotal);
+
+				const smallTotal = Number(row.small_total || 0);
+				const smallFresh = Number(row.small_fresh || 0);
+				eqDomain.subdomains[2].totalRecords = smallTotal;
+				eqDomain.subdomains[2].healthyCount = smallFresh;
+				eqDomain.subdomains[2].staleWarningCount = Number(row.small_stale || 0);
+				eqDomain.subdomains[2].criticalCount = Number(row.small_missing || 0);
+				eqDomain.subdomains[2].sufficiencyPercent = pct(smallFresh, smallTotal);
+				eqDomain.subdomains[2].freshnessScore = pct(smallFresh, smallTotal);
 			}
 
-			// Update mutual funds live counts if fulfilled
+			// 2. Update Mutual Funds live counts
 			if (results[1].status === "fulfilled") {
 				const row = (results[1].value.rows?.[0] as any) || {};
 				const total = Number(row.total || 0);
 				const withNav = Number(row.with_nav || 0);
 				const missing = Number(row.missing_nav || 0);
 				const stale = Number(row.stale_nav || 0);
-				if (total > 0) {
-					defaultDomains[1].totalRecords = total;
-					defaultDomains[1].healthyCount = withNav - stale;
-					defaultDomains[1].staleWarningCount = stale;
-					defaultDomains[1].criticalCount = missing;
-					defaultDomains[1].sufficiencyPercent = Math.round((withNav / total) * 100);
-				}
+				const mfDomain = defaultDomains[1];
+				mfDomain.totalRecords = total;
+				mfDomain.healthyCount = Math.max(0, withNav - stale);
+				mfDomain.staleWarningCount = stale;
+				mfDomain.criticalCount = missing;
+				mfDomain.sufficiencyPercent = pct(withNav, total);
+
+				const subBuckets = [
+					{ total: Number(row.eq_total || 0), ok: Number(row.eq_with_nav || 0) },
+					{ total: Number(row.debt_total || 0), ok: Number(row.debt_with_nav || 0) },
+					{ total: Number(row.hyb_total || 0), ok: Number(row.hyb_with_nav || 0) },
+					{ total: Number(row.etf_total || 0), ok: Number(row.etf_with_nav || 0) },
+				];
+				subBuckets.forEach((b, idx) => {
+					if (mfDomain.subdomains[idx]) {
+						mfDomain.subdomains[idx].totalRecords = b.total;
+						mfDomain.subdomains[idx].healthyCount = b.ok;
+						mfDomain.subdomains[idx].criticalCount = Math.max(0, b.total - b.ok);
+						mfDomain.subdomains[idx].sufficiencyPercent = pct(b.ok, b.total);
+						mfDomain.subdomains[idx].freshnessScore = pct(b.ok, b.total);
+					}
+				});
 			}
 
-			// Update fixed income live counts if fulfilled
+			// 3. Update Fixed Income live counts
 			if (results[2].status === "fulfilled") {
 				const row = (results[2].value.rows?.[0] as any) || {};
 				const total = Number(row.total || 0);
 				const withPrice = Number(row.with_price || 0);
 				const missing = Number(row.missing_price || 0);
-				if (total > 0) {
-					defaultDomains[2].totalRecords = total;
-					defaultDomains[2].healthyCount = withPrice;
-					defaultDomains[2].criticalCount = missing;
-					defaultDomains[2].sufficiencyPercent = Math.round((withPrice / total) * 100);
-				}
+				const fiDomain = defaultDomains[2];
+				fiDomain.totalRecords = total;
+				fiDomain.healthyCount = withPrice;
+				fiDomain.criticalCount = missing;
+				fiDomain.sufficiencyPercent = pct(withPrice, total);
+
+				const sovTotal = Number(row.sov_total || 0);
+				const sovOk = Number(row.sov_with_price || 0);
+				fiDomain.subdomains[0].totalRecords = sovTotal;
+				fiDomain.subdomains[0].healthyCount = sovOk;
+				fiDomain.subdomains[0].criticalCount = Math.max(0, sovTotal - sovOk);
+				fiDomain.subdomains[0].sufficiencyPercent = pct(sovOk, sovTotal);
+				fiDomain.subdomains[0].freshnessScore = pct(sovOk, sovTotal);
+
+				const corpTotal = Number(row.corp_total || 0);
+				const corpOk = Number(row.corp_with_price || 0);
+				fiDomain.subdomains[1].totalRecords = corpTotal;
+				fiDomain.subdomains[1].healthyCount = corpOk;
+				fiDomain.subdomains[1].criticalCount = Math.max(0, corpTotal - corpOk);
+				fiDomain.subdomains[1].sufficiencyPercent = pct(corpOk, corpTotal);
+				fiDomain.subdomains[1].freshnessScore = pct(corpOk, corpTotal);
 			}
 
-			// Update Alternative Investments (AIF & PMS) live counts
+			// 4. Update Alternative Investments (AIF & PMS) live counts
 			if (results[3]?.status === "fulfilled") {
 				const row = (results[3].value.rows?.[0] as any) || {};
-				const total = Number(row.aif_total || 0) + Number(row.pms_total || 0);
-				const healthy = Number(row.aif_with_data || 0) + Number(row.pms_with_data || 0);
+				const aifTotal = Number(row.aif_total || 0);
+				const aifOk = Number(row.aif_with_data || 0);
+				const pmsTotal = Number(row.pms_total || 0);
+				const pmsOk = Number(row.pms_with_data || 0);
+				const total = aifTotal + pmsTotal;
+				const healthy = aifOk + pmsOk;
 				const altDomain = defaultDomains.find((d) => d.code === "ALTERNATIVES");
-				if (altDomain && total > 0) {
+				if (altDomain) {
 					altDomain.totalRecords = total;
 					altDomain.healthyCount = healthy;
 					altDomain.criticalCount = Math.max(0, total - healthy);
-					altDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
+					altDomain.sufficiencyPercent = pct(healthy, total);
+
+					altDomain.subdomains[0].totalRecords = aifTotal;
+					altDomain.subdomains[0].healthyCount = aifOk;
+					altDomain.subdomains[0].criticalCount = Math.max(0, aifTotal - aifOk);
+					altDomain.subdomains[0].sufficiencyPercent = pct(aifOk, aifTotal);
+					altDomain.subdomains[0].freshnessScore = pct(aifOk, aifTotal);
+
+					altDomain.subdomains[1].totalRecords = pmsTotal;
+					altDomain.subdomains[1].healthyCount = pmsOk;
+					altDomain.subdomains[1].criticalCount = Math.max(0, pmsTotal - pmsOk);
+					altDomain.subdomains[1].sufficiencyPercent = pct(pmsOk, pmsTotal);
+					altDomain.subdomains[1].freshnessScore = pct(pmsOk, pmsTotal);
 				}
 			}
 
-			// Update Real Assets (REITs & InvITs) live counts
+			// 5. Update Real Assets (REITs & InvITs) live counts
 			if (results[4]?.status === "fulfilled") {
 				const row = (results[4].value.rows?.[0] as any) || {};
-				const total = Number(row.reits_total || 0) + Number(row.invits_total || 0);
-				const healthy = Number(row.reits_with_price || 0) + Number(row.invits_with_price || 0);
+				const reitsTotal = Number(row.reits_total || 0);
+				const reitsOk = Number(row.reits_with_price || 0);
+				const invitsTotal = Number(row.invits_total || 0);
+				const invitsOk = Number(row.invits_with_price || 0);
+				const total = reitsTotal + invitsTotal;
+				const healthy = reitsOk + invitsOk;
 				const realDomain = defaultDomains.find((d) => d.code === "REAL_ASSETS");
-				if (realDomain && total > 0) {
+				if (realDomain) {
 					realDomain.totalRecords = total;
 					realDomain.healthyCount = healthy;
 					realDomain.criticalCount = Math.max(0, total - healthy);
-					realDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
+					realDomain.sufficiencyPercent = pct(healthy, total);
+
+					realDomain.subdomains[0].totalRecords = reitsTotal;
+					realDomain.subdomains[0].healthyCount = reitsOk;
+					realDomain.subdomains[0].criticalCount = Math.max(0, reitsTotal - reitsOk);
+					realDomain.subdomains[0].sufficiencyPercent = pct(reitsOk, reitsTotal);
+					realDomain.subdomains[0].freshnessScore = pct(reitsOk, reitsTotal);
+
+					realDomain.subdomains[1].totalRecords = invitsTotal;
+					realDomain.subdomains[1].healthyCount = invitsOk;
+					realDomain.subdomains[1].criticalCount = Math.max(0, invitsTotal - invitsOk);
+					realDomain.subdomains[1].sufficiencyPercent = pct(invitsOk, invitsTotal);
+					realDomain.subdomains[1].freshnessScore = pct(invitsOk, invitsTotal);
 				}
 			}
 
-			// Update Pre-IPO / Unlisted live counts
+			// 6. Update Pre-IPO / Unlisted live counts
 			if (results[5]?.status === "fulfilled") {
 				const row = (results[5].value.rows?.[0] as any) || {};
 				const total = Number(row.total || 0);
 				const healthy = Number(row.with_val || 0);
 				const missing = Number(row.missing_val || 0);
 				const unlistedDomain = defaultDomains.find((d) => d.code === "UNLISTED");
-				if (unlistedDomain && total > 0) {
+				if (unlistedDomain) {
 					unlistedDomain.totalRecords = total;
 					unlistedDomain.healthyCount = healthy;
 					unlistedDomain.criticalCount = missing;
-					unlistedDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
+					unlistedDomain.sufficiencyPercent = pct(healthy, total);
+
+					const growthTotal = Number(row.growth_total || 0);
+					const growthOk = Number(row.growth_with_val || 0);
+					unlistedDomain.subdomains[0].totalRecords = growthTotal;
+					unlistedDomain.subdomains[0].healthyCount = growthOk;
+					unlistedDomain.subdomains[0].criticalCount = Math.max(0, growthTotal - growthOk);
+					unlistedDomain.subdomains[0].sufficiencyPercent = pct(growthOk, growthTotal);
+					unlistedDomain.subdomains[0].freshnessScore = pct(growthOk, growthTotal);
+
+					const lateTotal = Number(row.late_total || 0);
+					const lateOk = Number(row.late_with_val || 0);
+					unlistedDomain.subdomains[1].totalRecords = lateTotal;
+					unlistedDomain.subdomains[1].healthyCount = lateOk;
+					unlistedDomain.subdomains[1].criticalCount = Math.max(0, lateTotal - lateOk);
+					unlistedDomain.subdomains[1].sufficiencyPercent = pct(lateOk, lateTotal);
+					unlistedDomain.subdomains[1].freshnessScore = pct(lateOk, lateTotal);
 				}
 			}
 
-			// Update Compliance & Risk Profiles live counts
+			// 7. Update Compliance & Risk Profiles live counts (real client_risk_profiles + user_profiles)
 			if (results[6]?.status === "fulfilled") {
 				const row = (results[6].value.rows?.[0] as any) || {};
-				const total = Number(row.risk_profiles_total || 0);
-				const valid = Number(row.risk_profiles_valid || 0);
-				const expired = Number(row.risk_profiles_expired || 0);
+				const rpTotal = Number(row.risk_profiles_total || 0);
+				const rpValid = Number(row.risk_profiles_valid || 0);
+				const rpExpired = Number(row.risk_profiles_expired || 0);
+				const upTotal = Number(row.user_profiles_total || 0);
+				const kycValid = Number(row.kyc_tiered_count || 0);
+				const kycMissing = Math.max(0, upTotal - kycValid);
+
+				const total = rpTotal + upTotal;
+				const valid = rpValid + kycValid;
 				const compDomain = defaultDomains.find((d) => d.code === "COMPLIANCE");
-				if (compDomain && total > 0) {
+				if (compDomain) {
 					compDomain.totalRecords = total;
 					compDomain.healthyCount = valid;
-					compDomain.staleWarningCount = expired;
-					compDomain.criticalCount = expired;
-					compDomain.sufficiencyPercent = Math.round((valid / total) * 100);
+					compDomain.staleWarningCount = rpExpired;
+					compDomain.criticalCount = kycMissing;
+					compDomain.sufficiencyPercent = pct(valid, total);
+
+					compDomain.subdomains[0].totalRecords = rpTotal;
+					compDomain.subdomains[0].healthyCount = rpValid;
+					compDomain.subdomains[0].staleWarningCount = rpExpired;
+					compDomain.subdomains[0].criticalCount = 0;
+					compDomain.subdomains[0].sufficiencyPercent = pct(rpValid, rpTotal);
+					compDomain.subdomains[0].freshnessScore = pct(rpValid, rpTotal);
+
+					compDomain.subdomains[1].totalRecords = upTotal;
+					compDomain.subdomains[1].healthyCount = kycValid;
+					compDomain.subdomains[1].staleWarningCount = 0;
+					compDomain.subdomains[1].criticalCount = kycMissing;
+					compDomain.subdomains[1].sufficiencyPercent = pct(kycValid, upTotal);
+					compDomain.subdomains[1].freshnessScore = pct(kycValid, upTotal);
 				}
 			}
 
-			// Update commodities live counts if fulfilled
+			// 8. Update Commodities live counts
 			if (results[7]?.status === "fulfilled") {
 				const row = (results[7].value.rows?.[0] as any) || {};
 				const mcxTotal = Number(row.mcx_total || 0);
@@ -774,30 +1014,28 @@ export class DataSufficiencyEngine {
 					const stale = mcxStale + ncdexStale;
 					const critical = mcxMissing + ncdexMissing;
 
-					if (total > 0) {
-						commDomain.totalRecords = total;
-						commDomain.healthyCount = healthy;
-						commDomain.staleWarningCount = stale;
-						commDomain.criticalCount = critical;
-						commDomain.sufficiencyPercent = Math.round((healthy / total) * 100);
-					}
+					commDomain.totalRecords = total;
+					commDomain.healthyCount = healthy;
+					commDomain.staleWarningCount = stale;
+					commDomain.criticalCount = critical;
+					commDomain.sufficiencyPercent = pct(healthy, total);
 
-					// Update MCX subdomain
-					if (commDomain.subdomains[0] && mcxTotal > 0) {
+					if (commDomain.subdomains[0]) {
 						commDomain.subdomains[0].totalRecords = mcxTotal;
 						commDomain.subdomains[0].healthyCount = mcxFresh;
 						commDomain.subdomains[0].staleWarningCount = mcxStale;
 						commDomain.subdomains[0].criticalCount = mcxMissing;
-						commDomain.subdomains[0].sufficiencyPercent = Math.round((mcxFresh / mcxTotal) * 100);
+						commDomain.subdomains[0].sufficiencyPercent = pct(mcxFresh, mcxTotal);
+						commDomain.subdomains[0].freshnessScore = pct(mcxFresh, mcxTotal);
 					}
 
-					// Update NCDEX subdomain
-					if (commDomain.subdomains[1] && ncdexTotal > 0) {
+					if (commDomain.subdomains[1]) {
 						commDomain.subdomains[1].totalRecords = ncdexTotal;
 						commDomain.subdomains[1].healthyCount = ncdexFresh;
 						commDomain.subdomains[1].staleWarningCount = ncdexStale;
 						commDomain.subdomains[1].criticalCount = ncdexMissing;
-						commDomain.subdomains[1].sufficiencyPercent = Math.round((ncdexFresh / ncdexTotal) * 100);
+						commDomain.subdomains[1].sufficiencyPercent = pct(ncdexFresh, ncdexTotal);
+						commDomain.subdomains[1].freshnessScore = pct(ncdexFresh, ncdexTotal);
 					}
 				}
 			}
@@ -820,26 +1058,75 @@ export class DataSufficiencyEngine {
 
 		const startTime = Date.now();
 		try {
-			// Query aggregated coverage metrics from listed_stocks joined with snapshot and technical telemetry
+			// Query aggregated coverage metrics from listed_stocks joined with snapshot, technicals, financials, and golden_prices
 			const stockStatsRes = await db.execute(sql`
+				WITH recent_gp_isin AS (
+					SELECT isin, MAX(price::numeric) AS price, MAX(price_date) AS max_date
+					FROM golden_prices
+					WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND price > 0
+					GROUP BY isin
+				),
+				recent_gp_sym AS (
+					SELECT UPPER(symbol) AS sym, MAX(price::numeric) AS price, MAX(price_date) AS max_date
+					FROM golden_prices
+					WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND symbol IS NOT NULL AND price > 0
+					GROUP BY UPPER(symbol)
+				),
+				stock_flags AS (
+					SELECT
+						ls.id,
+						(
+							COALESCE(ls.current_price::numeric, 0) > 0
+							OR COALESCE(sms.current_price::numeric, 0) > 0
+							OR COALESCE(gpi.price, 0) > 0
+							OR COALESCE(gps.price, 0) > 0
+						) AS has_price,
+						(
+							UPPER(COALESCE(ls.isin, '')) LIKE 'INF%'
+							OR ls.last_enriched_at IS NOT NULL
+							OR sms.financials_fiscal_year IS NOT NULL
+							OR EXISTS (SELECT 1 FROM screener_financials sf WHERE sf.symbol = ls.symbol)
+						) AS has_financials,
+						(
+							UPPER(COALESCE(ls.isin, '')) LIKE 'INF%'
+							OR COALESCE(ls.pe_ratio::numeric, 0) > 0
+							OR COALESCE(sms.pe_ratio::numeric, 0) > 0
+							OR COALESCE(ls.pb_ratio::numeric, 0) > 0
+							OR COALESCE(sms.pb_ratio::numeric, 0) > 0
+							OR COALESCE(sms.ev_to_ebitda::numeric, 0) > 0
+						) AS has_ratios,
+						(
+							UPPER(COALESCE(ls.isin, '')) LIKE 'INF%'
+							OR ls.piotroski_f_score IS NOT NULL
+							OR sms.piotroski_score IS NOT NULL
+							OR sms.piotroski_f_score IS NOT NULL
+							OR sdm.piotroski_score IS NOT NULL
+						) AS has_fscore,
+						(
+							ls.last_daily_update IS NOT NULL
+							OR sms.rsi_14 IS NOT NULL
+							OR sti.symbol IS NOT NULL
+							OR gpi.max_date IS NOT NULL
+							OR gps.max_date IS NOT NULL
+						) AS has_technicals
+					FROM listed_stocks ls
+					LEFT JOIN screener_master_snapshots sms ON sms.symbol = ls.symbol
+					LEFT JOIN screener_derived_metrics sdm ON sdm.symbol = ls.symbol
+					LEFT JOIN screener_technical_indicators_latest sti ON sti.symbol = ls.symbol
+					LEFT JOIN recent_gp_isin gpi ON gpi.isin = ls.isin
+					LEFT JOIN recent_gp_sym gps ON gps.sym = UPPER(ls.symbol)
+					WHERE ls.is_active = true
+				)
 				SELECT
 					COUNT(*)::int AS total_stocks,
-					COUNT(CASE WHEN (ls.current_price IS NOT NULL AND ls.current_price > 0) OR (sms.current_price IS NOT NULL AND sms.current_price > 0) THEN 1 END)::int AS with_price,
-					COUNT(CASE WHEN 
-						(ls.pe_ratio IS NOT NULL AND ls.pe_ratio > 0) OR 
-						(sms.pe_ratio IS NOT NULL AND sms.pe_ratio > 0) OR
-						(ls.pb_ratio IS NOT NULL AND ls.pb_ratio > 0) OR
-						(sms.pb_ratio IS NOT NULL AND sms.pb_ratio > 0) OR
-						(sms.ev_to_ebitda IS NOT NULL AND sms.ev_to_ebitda > 0)
-					THEN 1 END)::int AS with_ratios,
-					COUNT(CASE WHEN ls.piotroski_f_score IS NOT NULL OR sms.piotroski_score IS NOT NULL OR sms.piotroski_f_score IS NOT NULL OR sdm.piotroski_score IS NOT NULL THEN 1 END)::int AS with_fscore,
-					COUNT(CASE WHEN ls.last_daily_update IS NOT NULL OR sms.rsi_14 IS NOT NULL OR sti.symbol IS NOT NULL THEN 1 END)::int AS with_technicals,
-					COUNT(CASE WHEN ls.last_enriched_at IS NOT NULL OR sms.financials_fiscal_year IS NOT NULL THEN 1 END)::int AS with_financials
-				FROM listed_stocks ls
-				LEFT JOIN screener_master_snapshots sms ON sms.symbol = ls.symbol
-				LEFT JOIN screener_derived_metrics sdm ON sdm.symbol = ls.symbol
-				LEFT JOIN screener_technical_indicators_latest sti ON sti.symbol = ls.symbol
-				WHERE ls.is_active = true
+					COUNT(CASE WHEN has_price THEN 1 END)::int AS with_price,
+					COUNT(CASE WHEN has_ratios THEN 1 END)::int AS with_ratios,
+					COUNT(CASE WHEN has_fscore THEN 1 END)::int AS with_fscore,
+					COUNT(CASE WHEN has_technicals THEN 1 END)::int AS with_technicals,
+					COUNT(CASE WHEN has_financials THEN 1 END)::int AS with_financials,
+					COUNT(CASE WHEN NOT has_price OR NOT has_financials THEN 1 END)::int AS critical_count,
+					COUNT(CASE WHEN has_price AND has_financials AND (NOT has_ratios OR NOT has_fscore) THEN 1 END)::int AS warning_count
+				FROM stock_flags
 			`);
 
 			const row = stockStatsRes.rows[0] as {
@@ -849,35 +1136,43 @@ export class DataSufficiencyEngine {
 				with_fscore: number;
 				with_technicals: number;
 				with_financials: number;
+				critical_count: number;
+				warning_count: number;
 			} | undefined;
 
-			const totalStocks = Number(row?.total_stocks ?? 0) || 1;
+			const rawTotalStocks = Number(row?.total_stocks ?? 0);
+			const safeTotal = rawTotalStocks || 1;
+			const totalStocks = rawTotalStocks;
 			const withPrice = Number(row?.with_price ?? 0);
 			const withRatios = Number(row?.with_ratios ?? 0);
 			const withFscore = Number(row?.with_fscore ?? 0);
 			const withTechnicals = Number(row?.with_technicals ?? 0);
 			const withFinancials = Number(row?.with_financials ?? 0);
 
-			// Count critical gaps (missing price or missing financials)
-			const criticalCount = Math.max(0, totalStocks - Math.min(withPrice, withFinancials));
-			// Stale warnings (have price & financials, but missing ratios or F-score)
-			const warningCount = Math.max(0, withFinancials - Math.min(withRatios, withFscore));
+			const criticalCount = Number(row?.critical_count ?? Math.max(0, totalStocks - Math.min(withPrice, withFinancials)));
+			const warningCount = Number(row?.warning_count ?? Math.max(0, withFinancials - Math.min(withRatios, withFscore)));
 			const healthyCount = Math.max(0, totalStocks - criticalCount - warningCount);
 
 			const coveragePct = {
-				financials: Math.round((withFinancials / totalStocks) * 100),
-				ratios: Math.round((withRatios / totalStocks) * 100),
-				derivedMetrics: Math.round((withFscore / totalStocks) * 100),
-				technicals: Math.round((withTechnicals / totalStocks) * 100),
-				consensus: Math.round((Math.min(922, totalStocks) / totalStocks) * 100),
+				financials: rawTotalStocks === 0 ? 100 : Math.round((withFinancials / safeTotal) * 100),
+				ratios: rawTotalStocks === 0 ? 100 : Math.round((withRatios / safeTotal) * 100),
+				derivedMetrics: rawTotalStocks === 0 ? 100 : Math.round((withFscore / safeTotal) * 100),
+				technicals: rawTotalStocks === 0 ? 100 : Math.round((withTechnicals / safeTotal) * 100),
+				consensus: rawTotalStocks === 0 ? 100 : Math.round((Math.min(922, totalStocks) / safeTotal) * 100),
 			};
 
-			const overallSufficiencyPercent = Math.round(
-				(coveragePct.financials * 0.35) +
-				(coveragePct.ratios * 0.25) +
-				(coveragePct.derivedMetrics * 0.20) +
-				(coveragePct.technicals * 0.20)
-			);
+			const rawOverall =
+				rawTotalStocks === 0
+					? 100
+					: (withFinancials / safeTotal) * 35 +
+					  (withRatios / safeTotal) * 25 +
+					  (withFscore / safeTotal) * 20 +
+					  (withTechnicals / safeTotal) * 20;
+
+			let overallSufficiencyPercent = Math.round(rawOverall * 10) / 10;
+			if ((criticalCount > 0 || warningCount > 0) && overallSufficiencyPercent >= 100) {
+				overallSufficiencyPercent = 99.9;
+			}
 
 			// Formulate actionable alerts for admin
 			const activeAlerts: UniverseSufficiencyAlert[] = [];
@@ -1028,54 +1323,119 @@ export class DataSufficiencyEngine {
 		const offset = options.offset || 0;
 
 		try {
-			// Query stocks where currentPrice is null/0 OR peRatio is null OR lastEnrichedAt is null
-			let whereClause = sql`ls.is_active = true AND (
-				((ls.current_price IS NULL OR ls.current_price <= 0) AND (sms.current_price IS NULL OR sms.current_price <= 0)) OR
+			const gpCte = sql`
+				WITH recent_gp_isin AS (
+					SELECT isin, MAX(price::numeric) AS price, MAX(price_date) AS max_date
+					FROM golden_prices
+					WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND price > 0
+					GROUP BY isin
+				),
+				recent_gp_sym AS (
+					SELECT UPPER(symbol) AS sym, MAX(price::numeric) AS price, MAX(price_date) AS max_date
+					FROM golden_prices
+					WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND symbol IS NOT NULL AND price > 0
+					GROUP BY UPPER(symbol)
+				)
+			`;
+
+			let whereClause = sql`ls.is_active = true AND UPPER(COALESCE(ls.isin, '')) NOT LIKE 'INF%' AND (
 				(
-					(ls.pe_ratio IS NULL OR ls.pe_ratio <= 0) AND 
-					(sms.pe_ratio IS NULL OR sms.pe_ratio <= 0) AND 
-					(ls.pb_ratio IS NULL OR ls.pb_ratio <= 0) AND 
-					(sms.pb_ratio IS NULL OR sms.pb_ratio <= 0) AND 
-					(sms.ev_to_ebitda IS NULL OR sms.ev_to_ebitda <= 0)
+					COALESCE(ls.current_price::numeric, 0) <= 0
+					AND COALESCE(sms.current_price::numeric, 0) <= 0
+					AND COALESCE(gpi.price, 0) <= 0
+					AND COALESCE(gps.price, 0) <= 0
+				) OR
+				(
+					COALESCE(ls.pe_ratio::numeric, 0) <= 0 AND
+					COALESCE(sms.pe_ratio::numeric, 0) <= 0 AND
+					COALESCE(ls.pb_ratio::numeric, 0) <= 0 AND
+					COALESCE(sms.pb_ratio::numeric, 0) <= 0 AND
+					COALESCE(sms.ev_to_ebitda::numeric, 0) <= 0
 				) OR
 				(ls.piotroski_f_score IS NULL AND sms.piotroski_score IS NULL AND sms.piotroski_f_score IS NULL AND sdm.piotroski_score IS NULL) OR
-				(ls.last_enriched_at IS NULL AND sms.financials_fiscal_year IS NULL)
+				(
+					ls.last_enriched_at IS NULL
+					AND sms.financials_fiscal_year IS NULL
+					AND NOT EXISTS (SELECT 1 FROM screener_financials sf WHERE sf.symbol = ls.symbol)
+				)
 			)`;
+
+			if (options.severity === "CRITICAL_INSUFFICIENT") {
+				whereClause = sql`ls.is_active = true AND (
+					(
+						COALESCE(ls.current_price::numeric, 0) <= 0
+						AND COALESCE(sms.current_price::numeric, 0) <= 0
+						AND COALESCE(gpi.price, 0) <= 0
+						AND COALESCE(gps.price, 0) <= 0
+					) OR
+					(
+						UPPER(COALESCE(ls.isin, '')) NOT LIKE 'INF%'
+						AND ls.last_enriched_at IS NULL
+						AND sms.financials_fiscal_year IS NULL
+						AND NOT EXISTS (SELECT 1 FROM screener_financials sf WHERE sf.symbol = ls.symbol)
+					)
+				)`;
+			}
+
 			if (options.search) {
 				const term = `%${options.search.toUpperCase()}%`;
-				whereClause = sql`${whereClause} AND (ls.symbol ILIKE ${term} OR ls.company_name ILIKE ${term})`;
+				whereClause = sql`${whereClause} AND (ls.symbol ILIKE ${term} OR ls.company_name ILIKE ${term} OR COALESCE(ls.isin, '') ILIKE ${term})`;
 			}
 
 			const [countRes, stocksRes] = await Promise.all([
 				db.execute(sql`
-					SELECT COUNT(*)::int AS count 
+					${gpCte}
+					SELECT COUNT(*)::int AS count
 					FROM listed_stocks ls
 					LEFT JOIN screener_master_snapshots sms ON sms.symbol = ls.symbol
 					LEFT JOIN screener_derived_metrics sdm ON sdm.symbol = ls.symbol
+					LEFT JOIN recent_gp_isin gpi ON gpi.isin = ls.isin
+					LEFT JOIN recent_gp_sym gps ON gps.sym = UPPER(ls.symbol)
 					WHERE ${whereClause}
 				`),
 				db.execute(sql`
+					${gpCte}
 					SELECT
-						ls.id, ls.symbol, ls.company_name, ls.exchange, ls.current_price,
+						ls.id, ls.symbol, ls.isin, ls.company_name, ls.exchange,
+						COALESCE(NULLIF(ls.current_price::numeric, 0), NULLIF(sms.current_price::numeric, 0), gpi.price, gps.price) AS current_price,
 						COALESCE(ls.pe_ratio, sms.pe_ratio) AS pe_ratio,
 						COALESCE(ls.pb_ratio, sms.pb_ratio) AS pb_ratio,
-						COALESCE(ls.roe, sms.roe) AS roe,
+						COALESCE(ls.roe, sms.roe, '0') AS roe,
 						COALESCE(ls.roce, sms.roce) AS roce,
 						COALESCE(ls.piotroski_f_score, sms.piotroski_f_score, sms.piotroski_score, sdm.piotroski_score) AS piotroski_f_score,
-						COALESCE(ls.last_daily_update, sti.last_updated::date, NULLIF(sti.date, '')::date) AS last_daily_update,
-						ls.last_enriched_at, ls.market_cap
+						COALESCE(ls.last_daily_update, gpi.max_date, gps.max_date, sti.last_updated::date, NULLIF(sti.date, '')::date) AS last_daily_update,
+						COALESCE(
+							ls.last_enriched_at,
+							CASE
+								WHEN sms.financials_fiscal_year IS NOT NULL OR EXISTS (SELECT 1 FROM screener_financials sf WHERE sf.symbol = ls.symbol)
+								THEN sms.updated_at
+								ELSE NULL
+							END
+						) AS last_enriched_at,
+						COALESCE(ls.market_cap, sms.market_cap_category) AS market_cap
 					FROM listed_stocks ls
 					LEFT JOIN screener_master_snapshots sms ON sms.symbol = ls.symbol
 					LEFT JOIN screener_derived_metrics sdm ON sdm.symbol = ls.symbol
 					LEFT JOIN screener_technical_indicators_latest sti ON sti.symbol = ls.symbol
+					LEFT JOIN recent_gp_isin gpi ON gpi.isin = ls.isin
+					LEFT JOIN recent_gp_sym gps ON gps.sym = UPPER(ls.symbol)
 					WHERE ${whereClause}
-					ORDER BY ls.symbol ASC
+					ORDER BY
+						CASE
+							WHEN COALESCE(NULLIF(ls.current_price::numeric, 0), NULLIF(sms.current_price::numeric, 0), gpi.price, gps.price, 0) <= 0 THEN 0
+							WHEN ls.last_enriched_at IS NULL AND sms.financials_fiscal_year IS NULL THEN 1
+							ELSE 2
+						END ASC,
+						ls.symbol ASC
 					LIMIT ${limit} OFFSET ${offset}
 				`),
 			]);
 
 			const total = Number(countRes.rows[0]?.count ?? 0);
-			const stocks = (stocksRes.rows as any[]).map((s) => this.evaluateStock(s));
+			let stocks = (stocksRes.rows as any[]).map((s) => this.evaluateStock(s));
+			if (options.severity) {
+				stocks = stocks.filter((s) => s.severity === options.severity);
+			}
 
 			return {
 				stocks,
@@ -1143,8 +1503,84 @@ export class DataSufficiencyEngine {
 				logger.warn("[DataSufficiency] Sync price from price history warning:", { error: err.message });
 			}
 
+			// 1a-gp. Sync active current_price & last_daily_update from golden_prices into listed_stocks
+			try {
+				await db.execute(sql`
+					UPDATE listed_stocks ls
+					SET
+						current_price = CASE WHEN ls.current_price IS NULL OR ls.current_price <= 0 THEN gp_latest.price ELSE ls.current_price END,
+						last_daily_update = GREATEST(COALESCE(ls.last_daily_update, gp_latest.price_date), gp_latest.price_date)
+					FROM (
+						SELECT DISTINCT ON (isin) isin, symbol, price, price_date
+						FROM golden_prices
+						WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND price > 0
+						ORDER BY isin, price_date DESC
+					) gp_latest
+					WHERE (ls.isin = gp_latest.isin OR UPPER(ls.symbol) = UPPER(gp_latest.symbol))
+					  AND ls.is_active = true
+					  AND (
+					    ls.current_price IS NULL
+					    OR ls.current_price <= 0
+					    OR ls.last_daily_update IS NULL
+					    OR ls.last_daily_update < gp_latest.price_date
+					  )
+				`);
+			} catch (err: any) {
+				logger.warn("[DataSufficiency] Sync price from golden_prices warning:", { error: err.message });
+			}
+
+			// 1a-real-assets. Sync reits & invits current_price from golden_prices and listed_stocks
+			try {
+				await db.execute(sql`
+					UPDATE reits r
+					SET current_price = gp_latest.price, last_updated = NOW()
+					FROM (
+						SELECT DISTINCT ON (isin) isin, symbol, price
+						FROM golden_prices
+						WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND price > 0
+						ORDER BY isin, price_date DESC
+					) gp_latest
+					WHERE (r.isin_code = gp_latest.isin OR UPPER(r.symbol) = UPPER(gp_latest.symbol))
+					  AND COALESCE(r.is_active, true) = true
+					  AND (r.current_price IS NULL OR r.current_price <= 0 OR r.last_updated < NOW() - INTERVAL '1 day')
+				`);
+				await db.execute(sql`
+					UPDATE reits r
+					SET current_price = ls.current_price, last_updated = NOW()
+					FROM listed_stocks ls
+					WHERE (r.isin_code = ls.isin OR UPPER(r.symbol) = UPPER(ls.symbol))
+					  AND COALESCE(r.is_active, true) = true
+					  AND (r.current_price IS NULL OR r.current_price <= 0)
+					  AND ls.current_price > 0
+				`);
+				await db.execute(sql`
+					UPDATE invits i
+					SET current_price = gp_latest.price, last_updated = NOW()
+					FROM (
+						SELECT DISTINCT ON (isin) isin, symbol, price
+						FROM golden_prices
+						WHERE price_date >= CURRENT_DATE - INTERVAL '30 days' AND price > 0
+						ORDER BY isin, price_date DESC
+					) gp_latest
+					WHERE (i.isin_code = gp_latest.isin OR UPPER(i.symbol) = UPPER(gp_latest.symbol))
+					  AND COALESCE(i.is_active, true) = true
+					  AND (i.current_price IS NULL OR i.current_price <= 0 OR i.last_updated < NOW() - INTERVAL '1 day')
+				`);
+				await db.execute(sql`
+					UPDATE invits i
+					SET current_price = ls.current_price, last_updated = NOW()
+					FROM listed_stocks ls
+					WHERE (i.isin_code = ls.isin OR UPPER(i.symbol) = UPPER(ls.symbol))
+					  AND COALESCE(i.is_active, true) = true
+					  AND (i.current_price IS NULL OR i.current_price <= 0)
+					  AND ls.current_price > 0
+				`);
+			} catch (err: any) {
+				logger.warn("[DataSufficiency] Sync REIT/InvIT prices warning:", { error: err.message });
+			}
+
 			// 1c. Deactivate expired Rights Entitlements (-RE), Government Securities/Gold Bonds (-GB, -GS),
-			// and unquoted/suspended symbols lacking active prices across all systems
+			// and unquoted/suspended symbols lacking recent quotes across golden_prices, snapshots, and 90d price history
 			try {
 				const dRes = await db.execute(sql`
 					UPDATE listed_stocks ls
@@ -1160,14 +1596,21 @@ export class DataSufficiencyEngine {
 					    OR (
 					      (ls.current_price IS NULL OR ls.current_price <= 0)
 					      AND NOT EXISTS (
-					        SELECT 1 FROM screener_master_snapshots sms 
-					        WHERE sms.symbol = ls.symbol 
+					        SELECT 1 FROM screener_master_snapshots sms
+					        WHERE sms.symbol = ls.symbol
 					          AND sms.current_price > 0
 					      )
 					      AND NOT EXISTS (
-					        SELECT 1 FROM screener_price_history sph 
-					        WHERE sph.symbol = ls.symbol 
+					        SELECT 1 FROM golden_prices gp
+					        WHERE (gp.isin = ls.isin OR UPPER(gp.symbol) = UPPER(ls.symbol))
+					          AND gp.price > 0
+					          AND gp.price_date >= CURRENT_DATE - INTERVAL '90 days'
+					      )
+					      AND NOT EXISTS (
+					        SELECT 1 FROM screener_price_history sph
+					        WHERE sph.symbol = ls.symbol
 					          AND sph.close > 0
+					          AND sph.date >= CURRENT_DATE - INTERVAL '90 days'
 					      )
 					    )
 					  )
@@ -1193,12 +1636,13 @@ export class DataSufficiencyEngine {
 				logger.warn("[DataSufficiency] Sync last_enriched_at warning:", { error: err.message });
 			}
 
-			// 3. Deactivate symbols with zero audited filings across all financial tables
+			// 3. Deactivate non-trust symbols with zero audited filings across all financial tables
 			try {
 				const dFilingRes = await db.execute(sql`
 					UPDATE listed_stocks ls
 					SET is_active = false
 					WHERE ls.is_active = true
+					  AND UPPER(COALESCE(ls.isin, '')) NOT LIKE 'INF%'
 					  AND ls.last_enriched_at IS NULL
 					  AND NOT EXISTS (SELECT 1 FROM screener_financials sf WHERE sf.symbol = ls.symbol)
 					  AND NOT EXISTS (SELECT 1 FROM screener_master_snapshots sms WHERE sms.symbol = ls.symbol AND sms.financials_fiscal_year IS NOT NULL)

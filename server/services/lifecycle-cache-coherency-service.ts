@@ -141,6 +141,13 @@ class LifecycleCacheCoherencyService {
       // Non-fatal
     }
 
+    try {
+      const { dataSufficiencyEngine } = await import("./data-sufficiency-engine");
+      dataSufficiencyEngine.clearCache();
+    } catch {
+      // Non-fatal
+    }
+
     if (msg.eventType === "RENAME" || msg.eventType === "FULL_CLEAR") {
       try {
         const { instrumentLifecycleManager } = await import("./instrument-lifecycle-manager");

@@ -62,17 +62,24 @@ adminDataSufficiencyRouter.get("/stocks", async (req: Request, res: Response) =>
 		const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
 		const offset = req.query.offset ? parseInt(req.query.offset as string, 10) : 0;
 		const search = req.query.search as string | undefined;
+		const severity = req.query.severity as
+			| "HEALTHY"
+			| "STALE_WARNING"
+			| "CRITICAL_INSUFFICIENT"
+			| undefined;
 
 		const result = await dataSufficiencyEngine.getInsufficientStocks({
 			limit,
 			offset,
 			search,
+			severity,
 		});
 
 		return res.json({
 			success: true,
 			data: result.stocks,
 			pagination: {
+				page: Math.floor(result.offset / Math.max(1, result.limit)) + 1,
 				total: result.total,
 				limit: result.limit,
 				offset: result.offset,

@@ -162,7 +162,8 @@ export default defineConfig({
             id.includes("/pages/admin/broker") || id.includes("/pages/admin/alpaca") ||
             id.includes("/pages/admin/multibroker") || id.includes("/pages/admin/bond") ||
             id.includes("/pages/admin/FixedIncome") || id.includes("/pages/admin/Unlisted") ||
-            id.includes("/pages/admin/unlisted") || id.includes("/pages/admin/gift-city")
+            id.includes("/pages/admin/unlisted") || id.includes("/pages/admin/gift-city") ||
+            id.includes("/pages/admin/instrument-lifecycle")
           ) {
             return "admin-markets";
           }

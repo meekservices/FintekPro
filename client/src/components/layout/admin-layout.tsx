@@ -233,6 +233,13 @@ const navCategories: NavCategory[] = [
 				description: "Pre-IPO & unlisted equity oversight",
 			},
 			{
+				title: "Instrument Lifecycle",
+				href: "/admin/instrument-lifecycle",
+				icon: Workflow,
+				description: "Four-eyes Maker-Checker, CA quarantine, IBOR breaks & ISIN/rename cascades",
+				badge: "IBOR",
+			},
+			{
 				title: "Bonds & Fixed Income",
 				href: "/admin/bonds/dashboard",
 				icon: Scale,

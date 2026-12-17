@@ -27,6 +27,7 @@ import { desc, sql } from "drizzle-orm";
 import { requireAdmin } from "../middleware/roleMiddleware";
 import { lifecycleGovernanceService } from "../services/lifecycle-governance-service";
 import { iborReconciliationService } from "../services/ibor-reconciliation-service";
+import { instrumentLifecycleOutboxService } from "../services/instrument-lifecycle-outbox-service";
 
 const router = Router();
 
@@ -59,7 +60,18 @@ router.post(
 				});
 			}
 
-			const validStages = ["unlisted", "pre_ipo", "ipo", "privately_listed", "listed", "inactive"];
+			const validStages = [
+				"unlisted",
+				"pre_ipo",
+				"ipo",
+				"privately_listed",
+				"listed",
+				"suspended",
+				"delisted",
+				"merged",
+				"matured",
+				"inactive",
+			];
 			if (!validStages.includes(toStage)) {
 				return res.status(400).json({
 					success: false,
@@ -273,12 +285,16 @@ router.get(
 			const limit = Math.min(100, Number(req.query.limit) || 50);
 			const offset = (page - 1) * limit;
 
-			const changes = await db
-				.select()
-				.from(isinChangeLog)
-				.orderBy(desc(isinChangeLog.detectedAt))
-				.limit(limit)
-				.offset(offset);
+			const [changes, countRes] = await Promise.all([
+				db
+					.select()
+					.from(isinChangeLog)
+					.orderBy(desc(isinChangeLog.detectedAt))
+					.limit(limit)
+					.offset(offset),
+				db.execute(sql`SELECT COUNT(*)::int AS total FROM isin_change_log`),
+			]);
+			const total = Number((countRes as any).rows?.[0]?.total ?? 0);
 
 			return res.json({
 				success: true,
@@ -288,6 +304,7 @@ router.get(
 					version: "1.0",
 					page,
 					limit,
+					total,
 				},
 			});
 		} catch (err: any) {
@@ -388,17 +405,21 @@ router.get("/renames", requireAdmin, async (req: Request, res: Response) => {
 		const limit = Math.min(100, Number(req.query.limit) || 50);
 		const offset = (page - 1) * limit;
 
-		const rowsRes = await db.execute(sql`
-			SELECT id, isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at
-			FROM company_rename_log
-			ORDER BY detected_at DESC
-			LIMIT ${limit} OFFSET ${offset}
-		`);
+		const [rowsRes, countRes] = await Promise.all([
+			db.execute(sql`
+				SELECT id, isin, old_symbol, new_symbol, old_name, new_name, exchange, effective_date, source, detected_at
+				FROM company_rename_log
+				ORDER BY detected_at DESC
+				LIMIT ${limit} OFFSET ${offset}
+			`),
+			db.execute(sql`SELECT COUNT(*)::int AS total FROM company_rename_log`),
+		]);
+		const total = Number((countRes as any).rows?.[0]?.total ?? 0);
 
 		return res.json({
 			success: true,
 			data: (rowsRes as any).rows ?? [],
-			meta: { timestamp: new Date().toISOString(), version: "1.0", page, limit },
+			meta: { timestamp: new Date().toISOString(), version: "1.0", page, limit, total },
 		});
 	} catch (err: any) {
 		return res.status(500).json({
@@ -572,6 +593,123 @@ router.post("/reconciliation/run", requireAdmin, async (_req: Request, res: Resp
 			data: null,
 			meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			error: { error_code: "RECONCILIATION_RUN_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+// ── GET /summary ──────────────────────────────────────────────────────────────
+router.get("/summary", requireAdmin, async (_req: Request, res: Response) => {
+	try {
+		const summary = await lifecycleGovernanceService.getLifecycleConsoleSummary();
+		return res.json({
+			success: true,
+			data: summary,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "LIFECYCLE_SUMMARY_FAILED", message: err?.message ?? "Unknown error", retryable: true },
+		});
+	}
+});
+
+// ── POST /quarantine/:id/resolve ──────────────────────────────────────────────
+router.post("/quarantine/:id/resolve", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const id = Number(req.params.id);
+		const resolvedBy = String((req as any).user?.id ?? "unknown");
+		const { action, notes } = (req.body || {}) as { action?: "resolved" | "dismissed"; notes?: string };
+		if (action !== "resolved" && action !== "dismissed") {
+			return res.status(400).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: { error_code: "INVALID_ACTION", message: "action must be 'resolved' or 'dismissed'", retryable: false },
+			});
+		}
+		const result = await lifecycleGovernanceService.resolveQuarantinedAction({
+			id,
+			resolvedBy,
+			action,
+			notes,
+		});
+		if (!result.success) {
+			return res.status(404).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: { error_code: "QUARANTINE_ITEM_NOT_FOUND", message: result.message, retryable: false },
+			});
+		}
+		return res.json({
+			success: true,
+			data: result,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "QUARANTINE_RESOLVE_FAILED", message: err?.message ?? "Unknown error", retryable: false },
+		});
+	}
+});
+
+// ── GET /outbox ───────────────────────────────────────────────────────────────
+router.get("/outbox", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const status = typeof req.query.status === "string" ? req.query.status : undefined;
+		const page = Math.max(1, Number(req.query.page) || 1);
+		const limit = Math.min(100, Number(req.query.limit) || 25);
+		const result = await instrumentLifecycleOutboxService.listOutboxEvents({ status, page, limit });
+		return res.json({
+			success: true,
+			data: result.items,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: "1.0",
+				page: result.page,
+				limit: result.limit,
+				total: result.total,
+			},
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "OUTBOX_LIST_FAILED", message: err?.message ?? "Unknown error", retryable: true },
+		});
+	}
+});
+
+// ── POST /outbox/:id/retry ────────────────────────────────────────────────────
+router.post("/outbox/:id/retry", requireAdmin, async (req: Request, res: Response) => {
+	try {
+		const result = await instrumentLifecycleOutboxService.retryOutboxEvent(req.params.id);
+		if (!result.retried) {
+			return res.status(404).json({
+				success: false,
+				data: null,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				error: { error_code: "OUTBOX_ITEM_NOT_RETRYABLE", message: "Outbox item not found or already completed", retryable: false },
+			});
+		}
+		return res.json({
+			success: true,
+			data: result,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			data: null,
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			error: { error_code: "OUTBOX_RETRY_FAILED", message: err?.message ?? "Unknown error", retryable: true },
 		});
 	}
 });

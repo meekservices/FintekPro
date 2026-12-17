@@ -305,6 +305,9 @@ export const AdminThemeSettings = lazyWithRetry(
 export const InstitutionalData = lazyWithRetry(
 	() => import("@/pages/admin/institutional-data"),
 );
+export const AdminInstrumentLifecycle = lazyWithRetry(
+	() => import("@/pages/admin/instrument-lifecycle"),
+);
 
 // ─── Portfolio ────────────────────────────────────────────────────────────────
 export const ComprehensivePortfolio = lazyWithRetry(

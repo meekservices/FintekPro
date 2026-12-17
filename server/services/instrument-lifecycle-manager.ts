@@ -493,6 +493,43 @@ export class InstrumentLifecycleManager {
 					company.isin,
 				);
 
+				// Auto-seed newly graduated equity into listed_stocks & instrument_master so catalog stays cohesive
+				const listedSymbol = (result.nseSymbol || "").trim().toUpperCase();
+				const listedIsin = (company.isin || "").trim().toUpperCase();
+				if (listedSymbol && listedIsin.length === 12) {
+					try {
+						const uid = `UID_${listedIsin}`;
+						await db.execute(sql`
+							INSERT INTO listed_stocks (symbol, isin, company_name, sector, is_active, data_source, last_updated)
+							VALUES (${listedSymbol}, ${listedIsin}, ${company.name}, ${company.sector || "Diversified"}, true, 'lifecycle_ipo_graduation', NOW())
+							ON CONFLICT (symbol) DO UPDATE SET
+								isin = COALESCE(listed_stocks.isin, EXCLUDED.isin),
+								company_name = EXCLUDED.company_name,
+								is_active = true,
+								last_updated = NOW()
+						`);
+						await db.execute(sql`
+							INSERT INTO instrument_master
+								(isin, instrument_uid, symbol, name, asset_class, category, is_active, source, created_at, updated_at)
+							VALUES
+								(${listedIsin}, ${uid}, ${listedSymbol}, ${company.name}, 'equity', ${company.sector || "Diversified"}, true, 'lifecycle_ipo_graduation', NOW(), NOW())
+							ON CONFLICT (isin) DO UPDATE SET
+								instrument_uid = COALESCE(instrument_master.instrument_uid, EXCLUDED.instrument_uid),
+								symbol = EXCLUDED.symbol,
+								name = EXCLUDED.name,
+								is_active = true,
+								updated_at = NOW()
+						`);
+					} catch (seedErr: any) {
+						lifecycleLog("LIFECYCLE_IPO_CATALOG_UPSERT_WARN", {
+							status: "warn",
+							instrumentId: company.id,
+							symbol: listedSymbol,
+							error: seedErr?.message,
+						});
+					}
+				}
+
 				// Audit the pre_ipo → listed lifecycle event
 				await auditLifecycleEvent({
 					instrumentId: company.id,
@@ -1534,10 +1571,17 @@ export class InstrumentLifecycleManager {
 				// Non-fatal; listed single-source hits will route to Maker-Checker governance
 			}
 
+			const checkedUnchangedListedIds: string[] = [];
+
 			for (const company of candidateList) {
 				try {
 					const bseData = await this.checkBseIsin(company.isin);
-					if (!bseData) continue;
+					if (!bseData) {
+						if (company.sourceTable === "listed_stocks") {
+							checkedUnchangedListedIds.push(company.id);
+						}
+						continue;
+					}
 
 					const nextIsin = bseData.newIsin?.trim().toUpperCase();
 					if (nextIsin && nextIsin !== company.isin && nextIsin.length === 12) {
@@ -1576,6 +1620,7 @@ export class InstrumentLifecycleManager {
 									makerId: "system:instrument_lifecycle_reconciler",
 								});
 							}
+							checkedUnchangedListedIds.push(company.id);
 							await sleep(300);
 							continue;
 						}
@@ -1607,11 +1652,31 @@ export class InstrumentLifecycleManager {
 							oldIsin: company.isin,
 							newIsin: nextIsin,
 						});
+					} else if (company.sourceTable === "listed_stocks") {
+						checkedUnchangedListedIds.push(company.id);
 					}
 
 					await sleep(300);
 				} catch {
 					// Non-fatal per-company error
+					if (company.sourceTable === "listed_stocks") {
+						checkedUnchangedListedIds.push(company.id);
+					}
+				}
+			}
+
+			// Rotate checked listed_stocks timestamps so the 25-row sample advances across the full universe
+			if (checkedUnchangedListedIds.length > 0) {
+				try {
+					for (const stockId of checkedUnchangedListedIds) {
+						await db.execute(sql`
+							UPDATE listed_stocks
+							SET last_updated = NOW()
+							WHERE id::text = ${stockId}
+						`);
+					}
+				} catch {
+					// Non-fatal timestamp rotation
 				}
 			}
 		} catch (err: any) {
@@ -1647,7 +1712,91 @@ export class InstrumentLifecycleManager {
 			.limit(1);
 
 		if (!company[0]) {
-			return { success: false, message: "Company not found" };
+			// Fallback: support manual lifecycle overrides (suspended / delisted / reactivated) on listed_stocks by ID, ISIN, or symbol
+			const key = instrumentId.trim();
+			const listedRes = await db.execute(sql`
+				SELECT id, symbol, isin, company_name, is_active
+				FROM listed_stocks
+				WHERE id::text = ${key}
+				   OR UPPER(COALESCE(isin, '')) = ${key.toUpperCase()}
+				   OR UPPER(symbol) = ${key.toUpperCase()}
+				LIMIT 1
+			`);
+			const listedStock = (listedRes as any).rows?.[0];
+			if (!listedStock) {
+				return { success: false, message: "Instrument not found in unlisted_companies or listed_stocks" };
+			}
+
+			const stockId = String(listedStock.id);
+			const stockSymbol = String(listedStock.symbol || "").trim().toUpperCase();
+			const stockIsin = String(listedStock.isin || "").trim().toUpperCase();
+			const stockName = String(listedStock.company_name || stockSymbol || stockId);
+			const fromListedStage: LifecycleStage = listedStock.is_active ? "listed" : "inactive";
+
+			if (toStage === "delisted" && stockIsin.length === 12) {
+				await this.executeApprovedDelisting({
+					stockId,
+					isin: stockIsin,
+					symbol: stockSymbol,
+					companyName: stockName,
+					detectedBy: `admin:${adminUserId}`,
+					notes,
+				});
+				return {
+					success: true,
+					message: `${stockName} (${stockSymbol}): ${fromListedStage} → delisted`,
+				};
+			}
+
+			const nextActive = toStage === "listed";
+			await db.execute(sql`
+				UPDATE listed_stocks
+				SET is_active = ${nextActive}, last_updated = NOW()
+				WHERE id::text = ${stockId}
+			`);
+			if (stockIsin) {
+				await db.execute(sql`
+					UPDATE instrument_master
+					SET is_active = ${nextActive}, updated_at = NOW()
+					WHERE isin = ${stockIsin}
+				`).catch(() => {});
+			}
+
+			let listedPicksExpired = 0;
+			if (!nextActive) {
+				listedPicksExpired = await expirePicks(stockId, stockName, ["stocks"], stockIsin || undefined);
+			}
+
+			await auditLifecycleEvent({
+				instrumentId: stockId,
+				instrumentName: stockName,
+				isin: stockIsin || undefined,
+				sourceTable: "listed_stocks",
+				fromStage: fromListedStage,
+				toStage,
+				transitionType: "admin_override",
+				detectedBy: `admin:${adminUserId}`,
+				exchangeSymbol: stockSymbol || undefined,
+				picksExpired: listedPicksExpired,
+				picksCreated: 0,
+				notes,
+			});
+
+			try {
+				const { lifecycleCacheCoherencyService } = await import("./lifecycle-cache-coherency-service");
+				await lifecycleCacheCoherencyService.broadcastInvalidation({
+					eventType: nextActive ? "FULL_CLEAR" : "DELISTING",
+					isin: stockIsin || null,
+					symbol: stockSymbol || null,
+				});
+			} catch {
+				// Non-fatal
+			}
+
+			return {
+				success: true,
+				message: `${stockName} (${stockSymbol}): ${fromListedStage} → ${toStage} (${listedPicksExpired} picks expired)`,
+			};
 		}
 
 		const fromStage = (company[0].listingStage ?? "unlisted") as LifecycleStage;
@@ -1719,44 +1868,99 @@ export class InstrumentLifecycleManager {
 	// ── Private helpers ───────────────────────────────────────────────────────
 
 	/**
-	 * Fetches upcoming IPO list from NSE public API.
-	 * Returns normalised company names + ISINs for matching.
+	 * Fetches upcoming IPO list from NSE public API with Cloud-Run-safe fallbacks
+	 * (IndianAPI.in IPO feed + BSE Public Issue endpoint) when `K_SERVICE` blocks nseindia.com.
 	 */
 	private async fetchNseUpcomingIpos(): Promise<
 		Array<{ name: string; isin?: string; symbol?: string; source: string }>
 	> {
-		if (process.env.K_SERVICE) {
-			lifecycleLog("LIFECYCLE_NSE_IPO_SKIPPED_CLOUD_RUN", {
-				status: "skipped",
-				reason: "nseindia.com blocks GCP datacenter IPs",
-			});
-			return [];
+		if (!process.env.K_SERVICE) {
+			try {
+				const response = await axios.get(NSE_IPO_URL, {
+					headers: NSE_HEADERS,
+					timeout: 8000,
+				});
+				const data = response.data;
+				if (Array.isArray(data) && data.length > 0) {
+					return data.map((item: any) => ({
+						name: item.companyName ?? item.name ?? "",
+						isin: item.isin,
+						symbol: item.symbol,
+						source: "nse_ipo_api",
+					}));
+				}
+			} catch {
+				lifecycleLog("LIFECYCLE_NSE_IPO_FETCH_FAILED", {
+					status: "warn",
+					message: "NSE IPO API unavailable — attempting Cloud-Run-safe IPO fallbacks",
+				});
+			}
 		}
 
+		const fallbackItems: Array<{ name: string; isin?: string; symbol?: string; source: string }> = [];
+
+		// Fallback 1: IndianAPI.in IPO calendar (Cloud Run datacenter IP safe)
+		if (process.env.INDIAN_API_KEY) {
+			try {
+				const res = await axios.get("https://stock.indianapi.in/ipo", {
+					headers: { "X-Api-Key": process.env.INDIAN_API_KEY },
+					timeout: 8000,
+				});
+				const payload = res.data || {};
+				const buckets = [
+					...(Array.isArray(payload.upcoming) ? payload.upcoming : []),
+					...(Array.isArray(payload.active) ? payload.active : []),
+					...(Array.isArray(payload.open) ? payload.open : []),
+				];
+				for (const item of buckets) {
+					const name = String(item?.name ?? item?.company_name ?? item?.companyName ?? "").trim();
+					if (name) {
+						fallbackItems.push({
+							name,
+							isin: item?.isin ? String(item.isin).trim().toUpperCase() : undefined,
+							symbol: item?.symbol ? String(item.symbol).trim().toUpperCase() : undefined,
+							source: "indian_api_ipo",
+						});
+					}
+				}
+				if (fallbackItems.length > 0) {
+					return fallbackItems;
+				}
+			} catch {
+				// Proceed to BSE public issue fallback
+			}
+		}
+
+		// Fallback 2: BSE Public Issue watch API (Cloud Run datacenter IP safe)
 		try {
-			// NSE requires a session cookie — we use the session-less endpoints
-			const response = await axios.get(NSE_IPO_URL, {
-				headers: NSE_HEADERS,
+			const bseRes = await axios.get("https://api.bseindia.com/BseIndiaAPI/api/GetPublicIssue_par/w", {
+				headers: {
+					"User-Agent": NSE_HEADERS["User-Agent"],
+					Accept: "application/json",
+					Referer: "https://www.bseindia.com/",
+				},
 				timeout: 8000,
 			});
-
-			const data = response.data;
-			if (!Array.isArray(data)) return [];
-
-			return data.map((item: any) => ({
-				name: item.companyName ?? item.name ?? "",
-				isin: item.isin,
-				symbol: item.symbol,
-				source: "nse_ipo_api",
-			}));
+			const rows = Array.isArray(bseRes.data?.Table)
+				? bseRes.data.Table
+				: Array.isArray(bseRes.data)
+					? bseRes.data
+					: [];
+			for (const row of rows) {
+				const name = String(row?.Comp_Name ?? row?.CompanyName ?? row?.Scrip_Name ?? "").trim();
+				if (name) {
+					fallbackItems.push({
+						name,
+						symbol: row?.Scrip_id ? String(row.Scrip_id).trim().toUpperCase() : undefined,
+						source: "bse_public_issue_api",
+					});
+				}
+			}
 		} catch {
-			// NSE API can fail due to session requirements — non-fatal
-			lifecycleLog("LIFECYCLE_NSE_IPO_FETCH_FAILED", {
-				status: "warn",
-				message: "NSE IPO API unavailable — using fallback",
-			});
-			return [];
+			// Non-fatal
 		}
+
+		return fallbackItems;
 	}
 
 	/**
@@ -2285,6 +2489,33 @@ export class InstrumentLifecycleManager {
 				`);
 			});
 
+			await safeTxStep(tx, "sp_delist_isin_reg", async () => {
+				await tx.execute(sql`
+					UPDATE isin_registry
+					SET is_active = false, updated_at = NOW()
+					WHERE isin = ${isin} AND is_active = true
+				`);
+			});
+
+			await safeTxStep(tx, "sp_delist_snapshots", async () => {
+				await tx.execute(sql`
+					DELETE FROM screener_master_snapshots
+					WHERE isin = ${isin}
+					   OR (${symbol !== ""} AND UPPER(symbol) = ${symbol})
+				`);
+			});
+
+			await safeTxStep(tx, "sp_delist_real_assets", async () => {
+				await tx.execute(sql`
+					UPDATE reits SET is_active = false, last_updated = NOW()
+					WHERE isin_code = ${isin} AND COALESCE(is_active, true) = true
+				`);
+				await tx.execute(sql`
+					UPDATE invits SET is_active = false, last_updated = NOW()
+					WHERE isin_code = ${isin} AND COALESCE(is_active, true) = true
+				`);
+			});
+
 			await safeTxStep(tx, "sp_delist_icr", async () => {
 				await tx.execute(sql`
 					UPDATE instrument_consensus_records
@@ -2333,6 +2564,17 @@ export class InstrumentLifecycleManager {
 		}
 
 		await expirePicks(params.stockId, companyName, ["stocks"], isin);
+
+		try {
+			const { lifecycleCacheCoherencyService } = await import("./lifecycle-cache-coherency-service");
+			await lifecycleCacheCoherencyService.broadcastInvalidation({
+				eventType: "DELISTING",
+				isin,
+				symbol: symbol || null,
+			});
+		} catch {
+			// Non-fatal
+		}
 	}
 
 	/**
@@ -2363,8 +2605,7 @@ export class InstrumentLifecycleManager {
 				  AND isin IS NOT NULL
 				  AND (isin LIKE 'INE%' OR isin LIKE 'INF%')
 				  AND LENGTH(TRIM(isin)) = 12
-				  AND last_updated IS NOT NULL
-				  AND last_updated < NOW() - INTERVAL '5 days'
+				  AND (last_updated IS NULL OR last_updated < NOW() - INTERVAL '5 days')
 				LIMIT 150
 			`);
 
@@ -2375,9 +2616,22 @@ export class InstrumentLifecycleManager {
 				const symbol = String(stock.symbol || "").trim().toUpperCase();
 				const companyName = String(stock.company_name || symbol);
 				const stillInNseCsv = nseCsvIsins.has(isin);
-				// Dual-source confirmed delisting requires corroboration from both Upstox BOD & NSE CSV (for INE* equities)
-				const dualSourceConfirmed =
+				// Dual-source confirmed delisting:
+				// - INE* equities: absent from Upstox BOD (>=1000) AND absent from NSE EQUITY_L.csv (>=1000)
+				// - INF* trusts/ETFs: absent from Upstox BOD (>=1000), absent from NSE CSV, and not active in reits/invits/mutual_funds
+				let dualSourceConfirmed =
 					isin.startsWith("INE") && nseCsvIsins.size >= 1000 && !stillInNseCsv;
+				if (!dualSourceConfirmed && isin.startsWith("INF") && nseCsvIsins.size >= 1000 && !stillInNseCsv) {
+					const activeTrustCheck = await db.execute(sql`
+						SELECT 1 FROM reits WHERE isin_code = ${isin} AND COALESCE(is_active, true) = true
+						UNION ALL
+						SELECT 1 FROM invits WHERE isin_code = ${isin} AND COALESCE(is_active, true) = true
+						UNION ALL
+						SELECT 1 FROM mutual_funds WHERE isin = ${isin} AND COALESCE(is_active, true) = true
+						LIMIT 1
+					`).catch(() => ({ rows: [1] }));
+					dualSourceConfirmed = ((activeTrustCheck as any).rows ?? []).length === 0;
+				}
 
 				try {
 					if (!dualSourceConfirmed) {

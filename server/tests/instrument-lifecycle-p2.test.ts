@@ -154,6 +154,52 @@ describe("P2 Governance, IBOR Reconciliation & Cross-Pod Coherency", () => {
         detectedBy: "governance:checker-2",
       }),
     );
+  }, 25000);
+
+  it("aggregates console summary, resolves quarantined corporate actions, and retries outbox DLQ events", async () => {
+    const { instrumentLifecycleOutboxService } = await import("../services/instrument-lifecycle-outbox-service");
+
+    const execSpy = vi.spyOn(db, "execute");
+    // 7 parallel queries in getLifecycleConsoleSummary
+    execSpy
+      .mockResolvedValueOnce({ rows: [{ pending_cnt: 3, approved_cnt: 11, rejected_cnt: 1 }] } as any)
+      .mockResolvedValueOnce({ rows: [{ cnt: 2 }] } as any)
+      .mockResolvedValueOnce({ rows: [{ cnt: 1 }] } as any)
+      .mockResolvedValueOnce({ rows: [{ pending_cnt: 0, dlq_cnt: 2, completed_cnt: 45 }] } as any)
+      .mockResolvedValueOnce({ rows: [{ cnt: 9 }] } as any)
+      .mockResolvedValueOnce({ rows: [{ cnt: 4 }] } as any)
+      .mockResolvedValueOnce({ rows: [{ cnt: 128 }] } as any);
+
+    const summary = await lifecycleGovernanceService.getLifecycleConsoleSummary();
+    expect(summary.pendingGovernance).toBe(3);
+    expect(summary.quarantinedActions).toBe(2);
+    expect(summary.openIborBreaks).toBe(1);
+    expect(summary.outboxFailedOrQuarantined).toBe(2);
+    expect(summary.totalRenames).toBe(9);
+    expect(summary.totalLifecycleEvents).toBe(128);
+
+    // resolveQuarantinedAction
+    execSpy.mockResolvedValueOnce({
+      rows: [{ id: 42, symbol: "TESTCORP", action_type: "BONUS" }],
+    } as any);
+    const resolved = await lifecycleGovernanceService.resolveQuarantinedAction({
+      id: 42,
+      resolvedBy: "admin-checker",
+      action: "resolved",
+      notes: "Verified 1:2 bonus ratio via BSE notice",
+    });
+    expect(resolved.success).toBe(true);
+    expect(resolved.message).toContain("TESTCORP");
+
+    // retryOutboxEvent
+    execSpy.mockResolvedValueOnce({ rows: [{ id: "ob-dlq-1" }] } as any);
+    const drainSpy = vi
+      .spyOn(instrumentLifecycleOutboxService, "processPendingOutboxEvents")
+      .mockResolvedValueOnce({ processed: 1, succeeded: 1, failed: 0, quarantined: 0 });
+    const retried = await instrumentLifecycleOutboxService.retryOutboxEvent("ob-dlq-1");
+    expect(retried.retried).toBe(true);
+    expect(retried.drainSummary.succeeded).toBe(1);
+    expect(drainSpy).toHaveBeenCalledWith(25);
   });
 
   it("degrades cleanly in Zero-Redis mode while invalidating local caches", async () => {

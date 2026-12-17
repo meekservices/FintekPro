@@ -333,6 +333,118 @@ export class LifecycleGovernanceService {
       limit,
     };
   }
+
+  /**
+   * Purpose: Resolves or dismisses a quarantined corporate action record with admin provenance.
+   * Inputs: params ({ id, resolvedBy, action: 'resolved' | 'dismissed', notes? })
+   * Outputs: { success: boolean, message: string }.
+   * Edge cases: Returns success=false when record ID is invalid or not found.
+   */
+  public async resolveQuarantinedAction(params: {
+    id: number;
+    resolvedBy: string;
+    action: "resolved" | "dismissed";
+    notes?: string;
+  }): Promise<{ success: boolean; message: string }> {
+    if (!Number.isFinite(params.id) || params.id <= 0) {
+      return { success: false, message: "Invalid quarantine item ID" };
+    }
+
+    const noteSuffix = params.notes ? ` | ${params.action}: ${params.notes}` : "";
+    const updateRes = await db.execute(sql`
+      UPDATE corporate_actions_quarantine
+      SET status = ${params.action},
+          resolved_by = ${params.resolvedBy},
+          resolved_at = NOW(),
+          purpose = COALESCE(purpose, '') || ${noteSuffix},
+          updated_at = NOW()
+      WHERE id = ${params.id}
+      RETURNING id, symbol, action_type
+    `);
+
+    const row = (updateRes as any).rows?.[0];
+    if (!row) {
+      return { success: false, message: "Quarantined corporate action not found" };
+    }
+
+    logger.info("[LifecycleGovernance] Quarantined corporate action updated", {
+      event: "LIFECYCLE_QUARANTINE_RESOLVED",
+      user_id: params.resolvedBy,
+      quarantineId: params.id,
+      action: params.action,
+      latency_ms: 0,
+      status: "success",
+    });
+
+    return {
+      success: true,
+      message: `${row.symbol} (${row.action_type}) marked as ${params.action}`,
+    };
+  }
+
+  /**
+   * Purpose: Aggregates live operational KPI counts for the Admin Instrument Lifecycle Governance Console.
+   * Inputs: None.
+   * Outputs: Counts across governance queue, CA quarantine, IBOR breaks, outbox DLQ, renames, ISIN changes, and audit events.
+   * Edge cases: Gracefully defaults missing/empty tables to 0 via Promise.allSettled.
+   */
+  public async getLifecycleConsoleSummary(): Promise<{
+    pendingGovernance: number;
+    approvedGovernance: number;
+    rejectedGovernance: number;
+    quarantinedActions: number;
+    openIborBreaks: number;
+    outboxPending: number;
+    outboxFailedOrQuarantined: number;
+    outboxCompleted: number;
+    totalRenames: number;
+    totalIsinChanges: number;
+    totalLifecycleEvents: number;
+  }> {
+    const queries = await Promise.allSettled([
+      db.execute(sql`
+        SELECT
+          COUNT(CASE WHEN status = 'pending_checker' THEN 1 END)::int AS pending_cnt,
+          COUNT(CASE WHEN status = 'approved' THEN 1 END)::int AS approved_cnt,
+          COUNT(CASE WHEN status = 'rejected' THEN 1 END)::int AS rejected_cnt
+        FROM lifecycle_governance_queue
+      `),
+      db.execute(sql`SELECT COUNT(*)::int AS cnt FROM corporate_actions_quarantine WHERE status = 'quarantined'`),
+      db.execute(sql`SELECT COUNT(*)::int AS cnt FROM ibor_reconciliation_breaks WHERE status = 'open'`),
+      db.execute(sql`
+        SELECT
+          COUNT(CASE WHEN status IN ('pending', 'processing') THEN 1 END)::int AS pending_cnt,
+          COUNT(CASE WHEN status IN ('failed', 'quarantined') THEN 1 END)::int AS dlq_cnt,
+          COUNT(CASE WHEN status = 'completed' THEN 1 END)::int AS completed_cnt
+        FROM instrument_lifecycle_outbox
+      `),
+      db.execute(sql`SELECT COUNT(*)::int AS cnt FROM company_rename_log`),
+      db.execute(sql`SELECT COUNT(*)::int AS cnt FROM isin_change_log`),
+      db.execute(sql`SELECT COUNT(*)::int AS cnt FROM instrument_lifecycle_events`),
+    ]);
+
+    const govRow = queries[0].status === "fulfilled" ? ((queries[0].value as any).rows?.[0] ?? {}) : {};
+    const quarRow = queries[1].status === "fulfilled" ? ((queries[1].value as any).rows?.[0] ?? {}) : {};
+    const iborRow = queries[2].status === "fulfilled" ? ((queries[2].value as any).rows?.[0] ?? {}) : {};
+    const outboxRow = queries[3].status === "fulfilled" ? ((queries[3].value as any).rows?.[0] ?? {}) : {};
+    const renameRow = queries[4].status === "fulfilled" ? ((queries[4].value as any).rows?.[0] ?? {}) : {};
+    const isinRow = queries[5].status === "fulfilled" ? ((queries[5].value as any).rows?.[0] ?? {}) : {};
+    const eventRow = queries[6].status === "fulfilled" ? ((queries[6].value as any).rows?.[0] ?? {}) : {};
+
+    return {
+      pendingGovernance: Number(govRow.pending_cnt ?? 0),
+      approvedGovernance: Number(govRow.approved_cnt ?? 0),
+      rejectedGovernance: Number(govRow.rejected_cnt ?? 0),
+      quarantinedActions: Number(quarRow.cnt ?? 0),
+      openIborBreaks: Number(iborRow.cnt ?? 0),
+      outboxPending: Number(outboxRow.pending_cnt ?? 0),
+      outboxFailedOrQuarantined: Number(outboxRow.dlq_cnt ?? 0),
+      outboxCompleted: Number(outboxRow.completed_cnt ?? 0),
+      totalRenames: Number(renameRow.cnt ?? 0),
+      totalIsinChanges: Number(isinRow.cnt ?? 0),
+      totalLifecycleEvents: Number(eventRow.cnt ?? 0),
+    };
+  }
 }
 
 export const lifecycleGovernanceService = new LifecycleGovernanceService();
