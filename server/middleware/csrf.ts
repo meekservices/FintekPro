@@ -54,6 +54,8 @@ export const createCsrfProtection = () => {
 			"/webhooks",
 			"/payments/cashfree/webhook",
 			"/payments/phonepe/callback",
+			"/subscriptions/webhook",
+			"/unlisted/payment/webhook",
 			"/twilio",
 			"/zoho/webhooks",
 			"/sandbox/webhooks",

@@ -7,7 +7,12 @@
  * Run with: npx tsx server/services/__tests__/payment-api-modernization.test.ts
  */
 
+import crypto from "crypto";
 import { CashfreeService } from "../../cashfree-service";
+import {
+	appendCashfreeReturnOrderPlaceholder,
+	inferEnvironmentFromCredentials,
+} from "../../utils/cashfree-config";
 import { AlpacaBrokerService } from "../alpaca-broker-service";
 import { IrisKfintechService } from "../iris-kfintech-service";
 
@@ -119,6 +124,72 @@ async function runTests() {
 			throw new Error("Incorrect refund endpoint for v5");
 		if (req.body.refund_amount !== 50)
 			throw new Error("Incorrect refund amount");
+	});
+
+	await runTest("Cashfree v5: return_url with existing query avoids double '?' & uses checkout bridge", async () => {
+		const service = new CashfreeService();
+		setMockClient(service, mockAxios);
+
+		const result = await service.createOrder({
+			amount: 588.82,
+			userId: "user_123",
+			returnUrl: "https://partner.fintekpro.com/agent/knowledge-hub/certifications?nismOrder=NISM-999",
+		});
+
+		const req = mockAxios.lastRequest;
+		const returnUrl: string = req.body.order_meta.return_url;
+		if ((returnUrl.match(/\?/g) || []).length !== 1) {
+			throw new Error(`Expected exactly one '?' in return_url, got: ${returnUrl}`);
+		}
+		if (!returnUrl.endsWith("&order_id={order_id}")) {
+			throw new Error(`Expected '&order_id={order_id}' suffix, got: ${returnUrl}`);
+		}
+		if (!result.paymentUrl?.includes("/api/payments/cashfree/checkout?session_id=mock_session_123")) {
+			throw new Error(`Expected JS v3 checkout bridge URL, got: ${result.paymentUrl}`);
+		}
+		const formatted = appendCashfreeReturnOrderPlaceholder("https://gurukul.fintekpro.com/?billing=return", { gateway: "cashfree" });
+		if (formatted !== "https://gurukul.fintekpro.com/?billing=return&order_id={order_id}&gateway=cashfree") {
+			throw new Error(`Unexpected formatted returnUrl: ${formatted}`);
+		}
+	});
+
+	await runTest("Cashfree v5: cryptographic key prefix auto-detects PRODUCTION vs SANDBOX", async () => {
+		if (inferEnvironmentFromCredentials("12345", "cfsk_ma_prod_abcdef") !== "PRODUCTION") {
+			throw new Error("cfsk_ma_prod_ must resolve to PRODUCTION");
+		}
+		if (inferEnvironmentFromCredentials("TEST123", "cfsk_ma_test_abcdef") !== "SANDBOX") {
+			throw new Error("cfsk_ma_test_ must resolve to SANDBOX");
+		}
+	});
+
+	await runTest("Cashfree v5: verifyWebhookSignature validates official timestamp+rawBody HMAC", async () => {
+		const prevSecret = process.env.CASHFREE_PG_SECRET_KEY;
+		process.env.CASHFREE_PG_SECRET_KEY = "cfsk_ma_test_unit_secret_key";
+		try {
+			const service = new CashfreeService();
+			const ts = String(Date.now());
+			const rawBody = JSON.stringify({
+				type: "PAYMENT_SUCCESS_WEBHOOK",
+				data: { order: { order_id: "order_123" }, payment: { payment_status: "SUCCESS" } },
+			});
+			const validSig = crypto
+				.createHmac("sha256", process.env.CASHFREE_PG_SECRET_KEY)
+				.update(`${ts}${rawBody}`)
+				.digest("base64");
+			if (!service.verifyWebhookSignature(validSig, rawBody, ts)) {
+				throw new Error("Valid Cashfree HMAC signature was rejected");
+			}
+			const dottedInvalidSig = crypto
+				.createHmac("sha256", process.env.CASHFREE_PG_SECRET_KEY)
+				.update(`${ts}.${rawBody}`)
+				.digest("base64");
+			if (service.verifyWebhookSignature(dottedInvalidSig, rawBody, ts)) {
+				throw new Error("Non-spec dotted signature should be rejected");
+			}
+		} finally {
+			if (prevSecret === undefined) delete process.env.CASHFREE_PG_SECRET_KEY;
+			else process.env.CASHFREE_PG_SECRET_KEY = prevSecret;
+		}
 	});
 
 	// --- Alpaca RTP & Payment Logic Verification ---

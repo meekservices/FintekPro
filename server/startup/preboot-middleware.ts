@@ -125,8 +125,8 @@ export function registerPrebootMiddleware(app: Express) {
 				directives: {
 					defaultSrc: ["'self'"],
 					scriptSrc: isProd
-						? ["'self'"]
-						: ["'self'", "'unsafe-inline'", "'unsafe-eval'"], // Vite HMR needs this in dev
+						? ["'self'", "https://sdk.cashfree.com"]
+						: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://sdk.cashfree.com"], // Vite HMR needs unsafe-inline/eval in dev
 					styleSrc: [
 						"'self'",
 						"'unsafe-inline'",
@@ -140,12 +140,13 @@ export function registerPrebootMiddleware(app: Express) {
 						"https://*.fintekpro.com",
 						"https://*.run.app",
 						"https://*.googleapis.com",
+						"https://*.cashfree.com",
 					],
-					frameSrc: ["'none'"],
+					frameSrc: ["'self'", "https://*.cashfree.com"],
 					frameAncestors: ["'none'"], // blocks clickjacking
 					objectSrc: ["'none'"],
 					baseUri: ["'self'"],
-					formAction: ["'self'"],
+					formAction: ["'self'", "https://*.cashfree.com", "https://*.phonepe.com"],
 					upgradeInsecureRequests: isProd ? [] : null, // force HTTPS in prod
 				},
 			},

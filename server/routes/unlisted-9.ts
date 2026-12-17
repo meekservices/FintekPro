@@ -354,7 +354,18 @@ router.post("/payment/webhook", async (req: Request, res: Response) => {
 			});
 		}
 
-		const { order_id, order_status, cf_order_id } = req.body?.data || req.body;
+		const order_id: string | undefined =
+			req.body?.data?.order?.order_id ||
+			req.body?.data?.order_id ||
+			req.body?.order_id;
+		const order_status: string | undefined =
+			req.body?.data?.payment?.payment_status ||
+			req.body?.data?.order_status ||
+			req.body?.order_status;
+		const cf_order_id: string | undefined =
+			req.body?.data?.payment?.cf_payment_id ||
+			req.body?.data?.cf_order_id ||
+			req.body?.cf_order_id;
 
 		console.log("Received Cashfree webhook:", {
 			order_id,

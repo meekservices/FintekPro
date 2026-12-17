@@ -174,6 +174,82 @@ export function registerPaymentPart1Routes(app: Express): void {
 
 	// ==================== CASHFREE PAYMENT GATEWAY ROUTES ====================
 
+	app.get("/api/payments/cashfree/checkout-init.js", (_req, res) => {
+		res
+			.type("application/javascript; charset=utf-8")
+			.setHeader("Cache-Control", "public, max-age=300")
+			.send(cashfreeService.getHostedCheckoutInitScript());
+	});
+
+	app.get("/api/payments/cashfree/checkout", (req, res) => {
+		const sessionId =
+			typeof req.query.session_id === "string"
+				? req.query.session_id.trim()
+				: "";
+		const orderId =
+			typeof req.query.order_id === "string" ? req.query.order_id.trim() : "";
+		const modeParam =
+			typeof req.query.mode === "string" &&
+			req.query.mode.toLowerCase() === "sandbox"
+				? "sandbox"
+				: undefined;
+
+		if (!sessionId) {
+			return res
+				.status(400)
+				.type("text/plain")
+				.send("Missing Cashfree payment_session_id");
+		}
+
+		const html = cashfreeService.renderHostedCheckoutHtml({
+			paymentSessionId: sessionId,
+			orderId,
+			mode: modeParam,
+		});
+		return res
+			.status(200)
+			.type("text/html; charset=utf-8")
+			.setHeader("Cache-Control", "no-store")
+			.send(html);
+	});
+
+	app.get("/api/payments/cashfree/callback", async (req, res) => {
+		const orderId =
+			typeof req.query.order_id === "string" ? req.query.order_id.trim() : "";
+		if (!orderId) {
+			return res.redirect("/cart?payment_status=missing_order");
+		}
+
+		try {
+			const statusResult = await cashfreeService.getOrderStatus(orderId);
+			const transaction = await storage.getCashfreeTransaction(orderId);
+
+			if (transaction && statusResult) {
+				await storage.updateCashfreeTransaction(transaction.id, {
+					status: statusResult.orderStatus,
+					cashfreeOrderId:
+						statusResult.transactionId ||
+						((transaction as any).cashfreeOrderId as any),
+					paymentMethod: statusResult.paymentMethod,
+					completedAt:
+						statusResult.orderStatus === "PAID" ? new Date() : undefined,
+				});
+			}
+
+			const normalizedStatus = (
+				statusResult?.orderStatus || "PENDING"
+			).toLowerCase();
+			return res.redirect(
+				`/transaction-reports?order_id=${encodeURIComponent(orderId)}&gateway=cashfree&status=${encodeURIComponent(normalizedStatus)}`,
+			);
+		} catch (err) {
+			console.error("Error handling Cashfree return callback:", err);
+			return res.redirect(
+				`/transaction-reports?order_id=${encodeURIComponent(orderId)}&gateway=cashfree&status=pending`,
+			);
+		}
+	});
+
 	app.post("/api/payments/cashfree/create-order", async (req, res) => {
 		try {
 			if (!req.user?.id) {
@@ -368,7 +444,27 @@ export function registerPaymentPart1Routes(app: Express): void {
 				});
 				return res.status(400).json({ message: "Malformed webhook body" });
 			}
-			const { order_id, order_status, cf_order_id, payment_method } = body;
+			// Support both Cashfree PG v3/v5 nested webhook schema (`data.order` / `data.payment`)
+			// and legacy top-level fields.
+			const order_id: string | undefined =
+				body?.data?.order?.order_id || body?.order_id;
+			const rawPaymentStatus: string | undefined =
+				body?.data?.payment?.payment_status || body?.order_status;
+			const order_status: string =
+				rawPaymentStatus === "SUCCESS"
+					? "PAID"
+					: rawPaymentStatus || (body?.type === "PAYMENT_SUCCESS_WEBHOOK" ? "PAID" : "ACTIVE");
+			const cf_order_id: string | undefined =
+				body?.data?.payment?.cf_payment_id
+					? String(body.data.payment.cf_payment_id)
+					: body?.cf_order_id
+						? String(body.cf_order_id)
+						: undefined;
+			const payment_method: string | undefined =
+				body?.data?.payment?.payment_group ||
+				(typeof body?.payment_method === "string"
+					? body.payment_method
+					: undefined);
 
 			if (!order_id) {
 				return res.status(400).json({ message: "Missing order_id" });
@@ -402,10 +498,19 @@ export function registerPaymentPart1Routes(app: Express): void {
 
 	app.post("/api/payments/phonepe/callback", async (req, res) => {
 		try {
-			const { response: base64Response, checksum } = req.body;
+			const base64Response = req.body?.response;
+			// PhonePe S2S webhooks send the signature in the X-VERIFY HTTP header;
+			// browser POST form callbacks may include it as req.body.checksum.
+			const xVerifyHeader = req.headers["x-verify"];
+			const checksum =
+				(typeof xVerifyHeader === "string"
+					? xVerifyHeader
+					: Array.isArray(xVerifyHeader)
+						? xVerifyHeader[0]
+						: undefined) || req.body?.checksum;
 
 			if (!base64Response || !checksum) {
-				console.error("⚠️ PhonePe callback missing response or checksum");
+				console.error("⚠️ PhonePe callback missing response or X-VERIFY/checksum");
 				complianceMonitor.logEvent({
 					eventType: "security",
 					action: "phonepe_callback_data_missing",
@@ -434,9 +539,11 @@ export function registerPaymentPart1Routes(app: Express): void {
 
 			console.log("✅ PhonePe callback signature verified successfully");
 
-			const decodedResponse = JSON.parse(
-				Buffer.from(base64Response, "base64").toString("utf8"),
-			);
+			const decodedResponse =
+				phonePeService.decodeCallbackResponse(base64Response);
+			if (!decodedResponse) {
+				return res.status(400).json({ message: "Malformed callback payload" });
+			}
 			const {
 				merchantTransactionId,
 				transactionId,
@@ -466,6 +573,7 @@ export function registerPaymentPart1Routes(app: Express): void {
 								? "failed"
 								: "pending",
 					paymentMethod: paymentInstrument?.type,
+					gatewayResponse: decodedResponse,
 					completedAt: state === "COMPLETED" ? new Date() : undefined,
 				});
 			}
@@ -519,9 +627,20 @@ export function registerPaymentPart1Routes(app: Express): void {
 				return res.status(401).json({ message: "Unauthorized" });
 			}
 
-			const { amount, cartId, itemType, itemId, phone, email, name } = req.body;
+			const {
+				amount,
+				cartId,
+				itemType,
+				itemId,
+				phone,
+				email,
+				name,
+				redirectUrl,
+				returnUrl,
+			} = req.body;
 
-			if (!amount || amount <= 0) {
+			const numericAmount = Number(amount);
+			if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
 				return res.status(400).json({ message: "Invalid amount" });
 			}
 
@@ -531,7 +650,7 @@ export function registerPaymentPart1Routes(app: Express): void {
 			}
 
 			const orderResponse = await phonePeService.createOrder({
-				amount,
+				amount: numericAmount,
 				userId: user.id,
 				phone: phone || user.mobile || "9999999999",
 				email: email || user.email || `${user.id}@example.com`,
@@ -539,6 +658,7 @@ export function registerPaymentPart1Routes(app: Express): void {
 					name ||
 					`${user.firstName || ""} ${user.lastName || ""}`.trim() ||
 					"Customer",
+				redirectUrl: redirectUrl || returnUrl,
 			});
 
 			if (!orderResponse.success) {
@@ -602,7 +722,9 @@ export function registerPaymentPart1Routes(app: Express): void {
 
 			const { orderId } = req.params;
 
-			const transaction = await storage.getPhonePeTransactionByOrderId(orderId);
+			const transaction =
+				(await storage.getPhonePeTransactionByOrderId(orderId)) ||
+				(await storage.getPhonePeTransactionByMerchantId(orderId));
 			if (!transaction) {
 				return res.status(404).json({ message: "Transaction not found" });
 			}
@@ -635,13 +757,13 @@ export function registerPaymentPart1Routes(app: Express): void {
 				eventType: "transaction" as any,
 				action: "check_phonepe_status",
 				resource: orderId,
-				outcome: "success",
+				outcome: status ? "success" : "failure",
 				riskLevel: "low",
 				userId: (req.user as any)!.id,
 			});
 
 			res.json({
-				success: true,
+				success: !!status,
 				status: status?.state,
 				transactionId: status?.transactionId,
 				responseCode: status?.responseCode,

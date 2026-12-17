@@ -3,7 +3,16 @@ import {
 	cashfreeService,
 	type CashfreeOrderResponse,
 } from "../cashfree-service";
+import {
+	getCashfreePGAppId,
+	getCashfreePGBaseUrl,
+	getCashfreePGSecretKey,
+} from "../utils/cashfree-config";
 import { phonePeService } from "../phonepe-service";
+import {
+	getPhonePeBaseUrl,
+	hasPhonePeCredentials,
+} from "../utils/phonepe-config";
 import { db } from "../db";
 import {
 	kycAuditLogs,
@@ -54,6 +63,13 @@ async function pingUrl(
 			signal: AbortSignal.timeout(6000),
 		});
 		const latencyMs = Date.now() - start;
+		if (r.status === 401 || r.status === 403) {
+			return {
+				status: "down",
+				latencyMs,
+				error: `HTTP ${r.status} (authentication / environment mismatch)`,
+			};
+		}
 		if (r.status >= 200 && r.status < 500) {
 			return { status: "live", latencyMs };
 		}
@@ -149,6 +165,7 @@ class UnifiedPaymentGateway {
 			phone: request.phone,
 			name: request.name,
 			email: request.email,
+			redirectUrl: request.returnUrl,
 		});
 
 		if (phonePeResult.success) {
@@ -347,48 +364,30 @@ class UnifiedPaymentGateway {
 	}
 
 	async getGatewayHealth(): Promise<PaymentGatewayHealth> {
-		const cashfreeEnv =
-			process.env.CASHFREE_PG_ENVIRONMENT ||
-			process.env.CASHFREE_ENVIRONMENT ||
-			(process.env.NODE_ENV === "production" ? "PRODUCTION" : "SANDBOX");
-		const cashfreeBaseUrl =
-			cashfreeEnv.toUpperCase() === "PRODUCTION"
-				? "https://api.cashfree.com/pg"
-				: "https://sandbox.cashfree.com/pg";
+		const cashfreeBaseUrl = getCashfreePGBaseUrl();
 
-		const phonePeEnv =
-			process.env.PHONEPE_ENVIRONMENT ||
-			(process.env.NODE_ENV === "production" ? "PRODUCTION" : "SANDBOX");
-		const phonePeBaseUrl =
-			phonePeEnv.toUpperCase() === "PRODUCTION"
-				? "https://api.phonepe.com/apis/hermes"
-				: "https://api-preprod.phonepe.com/apis/pg-sandbox";
+		const phonePeBaseUrl = getPhonePeBaseUrl();
 
-		const cashfreeAppId =
-			process.env.CASHFREE_PG_APP_ID || process.env.CASHFREE_APP_ID;
-		const cashfreeSecret =
-			process.env.CASHFREE_PG_SECRET_KEY || process.env.CASHFREE_SECRET_KEY;
-		const phonePeMerchantId = process.env.PHONEPE_MERCHANT_ID;
-		const phonePeSaltKey = process.env.PHONEPE_SALT_KEY;
+		const cashfreeAppId = getCashfreePGAppId();
+		const cashfreeSecret = getCashfreePGSecretKey();
 
 		const [cashfreeHealth, phonePeHealth] = await Promise.all([
 			!cashfreeAppId || !cashfreeSecret
 				? Promise.resolve<GatewayHealthStatus>({
 						status: "degraded",
 						latencyMs: 0,
-						error: "Not configured — set CASHFREE_APP_ID, CASHFREE_SECRET_KEY",
+						error: "Not configured — set CASHFREE_PG_APP_ID, CASHFREE_PG_SECRET_KEY",
 					})
-				: pingUrl(`${cashfreeBaseUrl}/orders/session`, {
-						method: "POST",
+				: pingUrl(`${cashfreeBaseUrl}/orders/cf_health_probe_000`, {
+						method: "GET",
 						headers: {
 							"x-client-id": cashfreeAppId,
 							"x-client-secret": cashfreeSecret,
-							"x-api-version": "2023-08-01",
-							"Content-Type": "application/json",
+							"x-api-version": "2025-01-01",
+							Accept: "application/json",
 						},
-						body: JSON.stringify({}),
 					}),
-			!phonePeMerchantId || !phonePeSaltKey
+			!hasPhonePeCredentials()
 				? Promise.resolve<GatewayHealthStatus>({
 						status: "degraded",
 						latencyMs: 0,

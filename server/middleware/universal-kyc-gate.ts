@@ -228,7 +228,12 @@ const EXEMPT_PREFIXES = [
 	"/api/twilio", // Twilio webhooks
 	"/api/zoho/webhooks",
 	"/api/payments/cashfree/webhook",
+	"/api/payments/cashfree/checkout",
+	"/api/payments/cashfree/callback",
 	"/api/payments/phonepe/callback",
+	"/api/subscriptions/webhook",
+	"/api/subscriptions/callback",
+	"/api/unlisted/payment/webhook",
 	"/api/webhooks/sandbox",
 	"/api/onboarding", // Profile setup (prerequisite to KYC)
 	"/api/uploads", // Document uploads for KYC
