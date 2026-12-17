@@ -15,7 +15,7 @@
  *   - FintekPro GCR v1.0: Zero-trust, strict typing, explainability layers, structured telemetry.
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
   modelPortfolios,
   modelPortfolioTransactions,
@@ -26,6 +26,7 @@ import {
 } from "@shared/schema";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
 import {
   modelPortfolioAlgoService,
   ALGO_ENGINE_VERSION,
@@ -289,8 +290,9 @@ export class ModelPortfolioExecutionManager {
    * Retrieves telemetry metrics for the Phase 2 live pilot.
    */
   async getPilotExecutionMetrics(portfolioId: string): Promise<Phase2PilotMetrics> {
+    const startMs = Date.now();
     try {
-      const txns = await db
+      const txns = await readDb
         .select()
         .from(modelPortfolioTransactions)
         .where(eq(modelPortfolioTransactions.portfolioId, portfolioId))
@@ -300,7 +302,7 @@ export class ModelPortfolioExecutionManager {
       const totalTraded = txns.reduce((sum, t) => sum + Number(t.amount || 0), 0);
       const filledCount = txns.filter((t) => t.executionStatus === "executed" || t.executionStatus === "simulated").length;
 
-      return {
+      const metrics: Phase2PilotMetrics = {
         portfolioId,
         executionMode: "UPSTOX_LIVE",
         totalOrdersSubmitted: txns.length,
@@ -313,6 +315,24 @@ export class ModelPortfolioExecutionManager {
         lastExecutionAt: txns[0]?.executedAt ? new Date(txns[0].executedAt).toISOString() : new Date().toISOString(),
         engineVersion: ALGO_ENGINE_VERSION,
       };
+
+      telemetryBus.report({
+        engineId: "model-portfolio-execution-manager",
+        engineName: "Model Portfolio Execution Manager",
+        category: "Execution & Rebalancing",
+        reportedAt: new Date().toISOString(),
+        latencyMs: Date.now() - startMs,
+        qualityScore: metrics.circuitBreakerActive ? 55 : 95,
+        itemsProcessed: txns.length,
+        errorCount: 0,
+        meta: {
+          portfolioId,
+          executionMode: metrics.executionMode,
+          avgSlippageBps: metrics.avgSlippageBps,
+        },
+      });
+
+      return metrics;
     } catch {
       return {
         portfolioId,

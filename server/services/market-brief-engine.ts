@@ -2085,10 +2085,11 @@ class InProcessMarketSnapshotStore {
 			const redis = await getSharedRedis();
 			if (redis?.isOpen) {
 				if (region === "all") {
-					const keys = await redis.keys("cache:market_brief_snapshot:*");
-					if (keys.length > 0) {
-						await redis.del(keys);
-					}
+					// O(1) targeted deletion across all known normalized brief regions (eliminates blocking KEYS)
+					const allRegionKeys = ["india", "us", "europe", "asia", "global"].map(
+						(r) => `cache:market_brief_snapshot:${r}`,
+					);
+					await redis.del(allRegionKeys);
 				} else {
 					await redis.del(`cache:market_brief_snapshot:${normalizeBriefRegion(region)}`);
 				}

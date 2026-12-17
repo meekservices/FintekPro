@@ -21,12 +21,13 @@
  * Engine version: FASP-AI-v3.0
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { sql } from "drizzle-orm";
 import { rebalanceOptimizer } from "../core/rebalance-optimizer";
 import { logger } from "../logger";
 import { retryWithBackoff } from "../utils/retry-with-backoff";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { normalizePortfolioHoldings } from "../utils/portfolio-holdings-normalizer";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
 import { DEFAULT_INDIA_10Y_GSEC_YIELD_PCT } from "../config/market-assumptions";
@@ -50,31 +51,40 @@ const RISK_FREE_RATE = DEFAULT_INDIA_10Y_GSEC_YIELD_PCT; // Canonical SSOT India
  *   HNI / Multi-Asset      : 5%
  */
 export function getDriftThreshold(portfolioId: string, assetClass?: string): number {
+  let baseThreshold = 0.05; // safe default
+
   // ── PRIMARY: assetClass from DB (reliable for all 43 DB portfolios) ────────────
   if (assetClass) {
     const ac = assetClass.toLowerCase();
-    if (ac === "gold" || ac === "liquid")                    return 0.02; // 2% — low-volatility assets
-    if (ac === "debt")                                        return 0.03; // 3%
-    if (ac === "hybrid" || ac === "hni" || ac === "alternatives") return 0.05; // 5%
-    if (ac === "goal_based" || ac === "international")        return 0.05; // 5%
-    if (ac === "thematic")                                    return 0.07; // 7% — higher volatility expected
-    if (ac === "equity")                                      return 0.05; // 5% default for equity
+    if (ac === "gold" || ac === "liquid")                         baseThreshold = 0.02; // 2% — low-volatility assets
+    else if (ac === "debt")                                       baseThreshold = 0.03; // 3%
+    else if (ac === "hybrid" || ac === "hni" || ac === "alternatives") baseThreshold = 0.05; // 5%
+    else if (ac === "goal_based" || ac === "international")       baseThreshold = 0.05; // 5%
+    else if (ac === "thematic")                                   baseThreshold = 0.07; // 7% — higher volatility expected
+    else if (ac === "equity")                                     baseThreshold = 0.05; // 5% default for equity
+  } else {
+    // ── FALLBACK: ID-based pattern matching for legacy/unknown assetClass ──────
+    const id = portfolioId.toLowerCase();
+    if (id.includes("treasury") || id.includes("overnight") || id === "emergency-fund") baseThreshold = 0.01;
+    else if (id.startsWith("debt-") || id === "pure-debt-portfolio" || id === "conservative-income"
+        || id === "credit-income" || id === "debt-ladder")        baseThreshold = 0.03;
+    else if (id.includes("liquid") && !id.includes("equity"))     baseThreshold = 0.02;
+    else if (id.includes("hybrid") || id.includes("balanced") || id.includes("all-weather")) baseThreshold = 0.05;
+    else if (id.startsWith("goal-") || id.includes("education") || id.includes("retirement")
+        || id.includes("wedding") || id.includes("home-purchase")) baseThreshold = 0.05;
+    else if (id.includes("small-cap") || id.includes("thematic") || id.includes("banking")
+        || id.includes("healthcare") || id.includes("digital") || id.includes("manufacturing")
+        || id.includes("factor-alpha") || id.includes("equity-momentum")) baseThreshold = 0.07;
   }
 
-  // ── FALLBACK: ID-based pattern matching for legacy/unknown assetClass ──────
-  const id = portfolioId.toLowerCase();
-  if (id.includes("treasury") || id.includes("overnight") || id === "emergency-fund") return 0.01;
-  if (id.startsWith("debt-") || id === "pure-debt-portfolio" || id === "conservative-income"
-      || id === "credit-income" || id === "debt-ladder")     return 0.03;
-  if (id.includes("liquid") && !id.includes("equity"))       return 0.02;
-  if (id.includes("hybrid") || id.includes("balanced") || id.includes("all-weather")) return 0.05;
-  if (id.startsWith("goal-") || id.includes("education") || id.includes("retirement")
-      || id.includes("wedding") || id.includes("home-purchase")) return 0.05;
-  if (id.includes("small-cap") || id.includes("thematic") || id.includes("banking")
-      || id.includes("healthcare") || id.includes("digital") || id.includes("manufacturing")
-      || id.includes("factor-alpha") || id.includes("equity-momentum")) return 0.07;
+  // Apply live CMCB rebalancingBandMultiplier (<1ms sync) when hydrated to reduce whipsaw churn in Risk-Off
+  const cmcb = centralMacroContextBus.getSynchronousSnapshot();
+  if (!cmcb.isDegraded && cmcb.fleetDirectives?.rebalancingBandMultiplier) {
+    const mult = Math.max(0.75, Math.min(1.5, cmcb.fleetDirectives.rebalancingBandMultiplier));
+    return Math.round(baseThreshold * mult * 10000) / 10000;
+  }
 
-  return 0.05; // safe default
+  return baseThreshold;
 }
 
 // ── Max drawdown thresholds by risk profile ──────────────────────────────────
@@ -771,7 +781,7 @@ export async function runNightlyModelPortfolioRebalance(): Promise<{
     // A transient DB error (Cloud SQL failover, pool exhaustion) previously aborted the entire batch.
     // Max 3 retries with exponential backoff; non-retryable errors surface immediately.
     const portfolios = await retryWithBackoff(
-      () => db.execute(sql`
+      () => readDb.execute(sql`
         SELECT id, name, asset_class, risk_profile, cagr_1y, cagr_3y, cagr_5y,
                benchmark_cagr_1y, benchmark_name, sharpe_ratio,
                max_drawdown, volatility, holdings, last_rebalanced, allocation,
@@ -814,7 +824,12 @@ export async function runNightlyModelPortfolioRebalance(): Promise<{
       }
     }
 
-    for (const row of portfolios.rows as any[]) {
+    const REBALANCE_CONCURRENCY = 4;
+    const portfolioRows = portfolios.rows as any[];
+    for (let i = 0; i < portfolioRows.length; i += REBALANCE_CONCURRENCY) {
+      const chunk = portfolioRows.slice(i, i + REBALANCE_CONCURRENCY);
+      await Promise.allSettled(
+        chunk.map(async (row) => {
       // BUG-4 / PM-1 FIX: Per-portfolio latency stopwatch.
       // The outer t0 only captures batch-total latency; slow outlier portfolios were invisible.
       const portfolioT0 = Date.now();
@@ -842,7 +857,7 @@ export async function runNightlyModelPortfolioRebalance(): Promise<{
           };
         });
 
-        if (holdings.length === 0) continue;
+        if (holdings.length === 0) return;
 
         // UPG-4: Weight-sum validation — guard against malformed holdings data
         // that would produce junk drift scores and misleading rebalance suggestions.
@@ -858,7 +873,7 @@ export async function runNightlyModelPortfolioRebalance(): Promise<{
             retryable:    false,
           });
           errors++;
-          continue;
+          return;
         }
 
         const portfolio: PortfolioQuantInput = {
@@ -967,7 +982,7 @@ export async function runNightlyModelPortfolioRebalance(): Promise<{
           circuitBreakerTrips++; // PM-3: track CB trips separately from drift-triggered
           needingRebalance++;    // still surfaces in ops alerts
           circuitBreakerTrippedIds.push(row.id);
-          continue;
+          return;
         }
 
         // BUG-2/UPG-2: Determine if this portfolio needs rebalancing.
@@ -1097,6 +1112,8 @@ export async function runNightlyModelPortfolioRebalance(): Promise<{
           retryable:    true,
         });
       }
+        }),
+      );
     }
   } catch (err: any) {
     errors++;

@@ -111,6 +111,7 @@ class CentralMacroContextBus extends EventEmitter {
   private cachedContext: CentralMacroContext | null = null;
   private expiresAt = 0;
   private isRefreshing = false;
+  private _inFlightRefresh: Promise<CentralMacroContext> | null = null;
 
   constructor() {
     super();
@@ -144,8 +145,21 @@ class CentralMacroContextBus extends EventEmitter {
 
   /**
    * Evaluates and updates the central macro context by gathering data from GMIE, DMIE, GMTE, and FII Tracker.
+   * Uses single-flight deduplication so concurrent callers share one upstream fan-out.
    */
   async refreshContext(): Promise<CentralMacroContext> {
+    if (this._inFlightRefresh) {
+      return this._inFlightRefresh;
+    }
+    this._inFlightRefresh = this._executeRefreshContext();
+    try {
+      return await this._inFlightRefresh;
+    } finally {
+      this._inFlightRefresh = null;
+    }
+  }
+
+  private async _executeRefreshContext(): Promise<CentralMacroContext> {
     const t0 = Date.now();
     this.isRefreshing = true;
 

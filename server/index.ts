@@ -277,18 +277,18 @@ setupGracefulShutdown(server);
 					);
 					await runStartupSchemaRepairs();
 
-					// ── CRITICAL: users table columns must exist before any login ──
-					// Drizzle SELECTs all schema-defined columns; missing columns
-					// cause 500 on /api/login and /api/sessions/check.
-					logBootProgress("Step 2-users (bg): ensuring users table columns...");
-					const { runGeoCoverageColumnsRepair, runTruecallerRegistrationColumnRepair } = await import("./startup/schema-repairs");
-					await runGeoCoverageColumnsRepair();
-					await runTruecallerRegistrationColumnRepair();
-
-					// Recalibrate model portfolio CAGRs immediately on boot
-					logBootProgress("Step 2b-cagr (bg): Phase P2 — recalibrating model portfolio CAGRs & TWRRs...");
-					const { repairCorruptModelPortfolioCAGRs } = await import("./startup/schema-repairs");
-					await repairCorruptModelPortfolioCAGRs();
+					// ── CRITICAL: users table columns & CAGR recalibration (parallel Wave A) ──
+					logBootProgress("Step 2-users (bg): ensuring users columns & recalibrating portfolio CAGRs...");
+					const {
+						runGeoCoverageColumnsRepair,
+						runTruecallerRegistrationColumnRepair,
+						repairCorruptModelPortfolioCAGRs,
+					} = await import("./startup/schema-repairs");
+					await Promise.allSettled([
+						runGeoCoverageColumnsRepair(),
+						runTruecallerRegistrationColumnRepair(),
+						repairCorruptModelPortfolioCAGRs(),
+					]);
 
 					// Seed model portfolio holdings (idempotent)
 					logBootProgress("Step 2b (bg): Seeding model portfolio holdings...");
@@ -309,17 +309,26 @@ setupGracefulShutdown(server);
 					const { runFASPAIv3Migrations, applyPhaseB_HoldingsUniqueIndex } = await import("./startup/schema-repairs");
 					await runFASPAIv3Migrations();
 
-					// ── Phase C-1 & C-2: Ensure core caches, ISIN Equalizer, and Multi-Vendor catalogs ──
-					// Runs early before heavy data migrations so all catalog tables (IRIS FDs, NPS, SIF)
-					// and multi-vendor mappings are ready immediately.
-					logBootProgress("Step 2c-1 (bg): financial_instruments_cache bond & multi-vendor columns...");
-					const { applyFinancialInstrumentsCacheColumns, ensureAssetMetadataCacheTable, createISINRegistryTable, ensureMultiVendorInstrumentMasterColumns, ensureIrisCatalogTables, ensureStrategyBacktestRunsTable } = await import("./startup/schema-repairs");
-					await applyFinancialInstrumentsCacheColumns();
-					await ensureAssetMetadataCacheTable();
-					await createISINRegistryTable();
-					await ensureMultiVendorInstrumentMasterColumns();
-					await ensureIrisCatalogTables();
-					await ensureStrategyBacktestRunsTable();
+					// ── Phase C-1 & C-2: Ensure core caches, ISIN Equalizer, Multi-Vendor & Shared Route Tables (parallel Wave B) ──
+					logBootProgress("Step 2c-1 (bg): ensuring core catalog, cache & shared route tables concurrently...");
+					const {
+						applyFinancialInstrumentsCacheColumns,
+						ensureAssetMetadataCacheTable,
+						createISINRegistryTable,
+						ensureMultiVendorInstrumentMasterColumns,
+						ensureIrisCatalogTables,
+						ensureStrategyBacktestRunsTable,
+						ensureSharedRouteTables,
+					} = await import("./startup/schema-repairs");
+					await Promise.allSettled([
+						applyFinancialInstrumentsCacheColumns(),
+						ensureAssetMetadataCacheTable(),
+						createISINRegistryTable(),
+						ensureMultiVendorInstrumentMasterColumns(),
+						ensureIrisCatalogTables(),
+						ensureStrategyBacktestRunsTable(),
+						ensureSharedRouteTables(),
+					]);
 
 					// ── Instrument Master Sync — multi-vendor single source of truth ─────────────
 					logBootProgress("Step 2c-2 (bg): Scheduling and starting instrument_master multi-vendor sync...");
@@ -350,13 +359,6 @@ setupGracefulShutdown(server);
 
 					logBootProgress("Step 2d3 (bg): Phase P — repair model portfolio holdings (dedup, ISINs, 100% weights)...");
 					await repairModelPortfolioHoldings();
-
-					// De-duplication: ensure shared route tables (agent_notifications,
-					// partner_team_members, partner_agent_invitations) are created
-					// from a single canonical source — not 11+ scattered route files.
-					logBootProgress("Step 2e (bg): Ensuring shared route tables...");
-					const { ensureSharedRouteTables } = await import("./startup/schema-repairs");
-					await ensureSharedRouteTables();
 
 					// ── Screener 5-Year Financials Sync for NSE ──────────────────
 				logBootProgress("Step 2e-3 (bg): Syncing Screener 5-year financials for NSE...");

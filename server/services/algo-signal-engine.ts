@@ -15,11 +15,12 @@
  *   - All generation events logged via auditLog().
  */
 // NOTE: @ts-nocheck maintained for compatibility — targeted type fixes tracked in CC-1 backlog
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { algoSignals, users, screenerPriceHistory, strategyBacktestRuns } from "@shared/schema";
 import { eq, and, inArray, lt, desc, asc, sql, gte, lte } from "drizzle-orm";
 import { alpacaMarketDataService } from "./alpaca-market-data-service";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { auditLog } from "../middleware/audit-trail";
 import { auditLogService } from "./audit-log-service";
 import { logger } from "../logger";
@@ -207,66 +208,102 @@ class AlgoSignalEngine {
 			}
 		}
 
-		// Fetch Indian bars strictly from real market data (Upstox API -> screenerPriceHistory DB cache).
+		// Fetch Indian bars strictly from real market data (Upstox API -> batched readDb screenerPriceHistory cache).
 		// DCP v2.1 & SOP-SDCG-01 Compliance: NEVER fabricate synthetic GBM bars for live user signals; fail-closed if <21 real bars.
 		if (indianSymbols.length > 0) {
+			const cleanBySym = new Map<string, string>();
 			for (const sym of indianSymbols) {
-				const clean = sym.replace(/^NSE:|^BSE:|^NSE_EQ\||^BSE_EQ\|/i, "");
-				let fetched = false;
+				cleanBySym.set(sym, sym.replace(/^NSE:|^BSE:|^NSE_EQ\||^BSE_EQ\|/i, ""));
+			}
+
+			// 1. Concurrent Upstox historical fetches with bounded concurrency (6 workers)
+			const missedSymbols: string[] = [];
+			const CONCURRENCY = 6;
+			for (let i = 0; i < indianSymbols.length; i += CONCURRENCY) {
+				const chunk = indianSymbols.slice(i, i + CONCURRENCY);
+				await Promise.all(
+					chunk.map(async (sym) => {
+						const clean = cleanBySym.get(sym)!;
+						let fetched = false;
+						try {
+							if (upstoxMarketDataService.isReady()) {
+								const hist = await upstoxMarketDataService.getHistoricalData(clean, "day", startStr, endStr, "NSE");
+								if (hist.success && Array.isArray(hist.data) && hist.data.length >= 21) {
+									barsMap.set(sym, hist.data.map((d) => ({ c: d.close, h: d.high, l: d.low, v: d.volume })));
+									fetched = true;
+								}
+							}
+						} catch (err: any) {
+							logger.warn(`[AlgoEngine] Upstox historical bar fetch error for ${clean}: ${err.message}`);
+						}
+						if (!fetched) missedSymbols.push(sym);
+					}),
+				);
+			}
+
+			// 2. Single batched readDb fallback for any symbols Upstox didn't return (eliminates N+1 DB queries)
+			if (missedSymbols.length > 0) {
 				try {
-					if (upstoxMarketDataService.isReady()) {
-						const hist = await upstoxMarketDataService.getHistoricalData(clean, "day", startStr, endStr, "NSE");
-						if (hist.success && Array.isArray(hist.data) && hist.data.length >= 21) {
-							barsMap.set(sym, hist.data.map((d) => ({ c: d.close, h: d.high, l: d.low, v: d.volume })));
-							fetched = true;
+					const missedClean = Array.from(new Set(missedSymbols.map((s) => cleanBySym.get(s)!)));
+					const dbBars = await readDb
+						.select({
+							symbol: screenerPriceHistory.symbol,
+							date: screenerPriceHistory.date,
+							close: screenerPriceHistory.close,
+							high: screenerPriceHistory.high,
+							low: screenerPriceHistory.low,
+							volume: screenerPriceHistory.volume,
+						})
+						.from(screenerPriceHistory)
+						.where(
+							and(
+								inArray(screenerPriceHistory.symbol, missedClean),
+								gte(screenerPriceHistory.date, startStr),
+							),
+						)
+						.orderBy(asc(screenerPriceHistory.date));
+
+					const grouped = new Map<string, Array<{ c: number; h: number; l: number; v: number }>>();
+					for (const d of dbBars) {
+						const arr = grouped.get(d.symbol) ?? [];
+						arr.push({
+							c: Number(d.close),
+							h: Number(d.high || d.close),
+							l: Number(d.low || d.close),
+							v: Number(d.volume || 0),
+						});
+						grouped.set(d.symbol, arr);
+					}
+
+					for (const sym of missedSymbols) {
+						const clean = cleanBySym.get(sym)!;
+						const series = grouped.get(clean);
+						if (series && series.length >= 21) {
+							barsMap.set(sym, series.slice(-65));
+						} else {
+							logger.warn("[AlgoEngine] Fail-closed: skipping live signal due to insufficient real historical bars", {
+								event: "ALGO_SIGNAL_INSUFFICIENT_LIVE_BARS",
+								symbol: clean,
+								status: "skipped",
+							});
 						}
 					}
-				} catch (err: any) {
-					logger.warn(`[AlgoEngine] Upstox historical bar fetch error for ${clean}: ${err.message}`);
-				}
-
-				if (!fetched) {
-					try {
-						const dbBars = await db
-							.select({
-								close: screenerPriceHistory.close,
-								high: screenerPriceHistory.high,
-								low: screenerPriceHistory.low,
-								volume: screenerPriceHistory.volume,
-							})
-							.from(screenerPriceHistory)
-							.where(eq(screenerPriceHistory.symbol, clean))
-							.orderBy(desc(screenerPriceHistory.date))
-							.limit(65);
-						if (dbBars.length >= 21) {
-							const chronological = [...dbBars].reverse();
-							barsMap.set(
-								sym,
-								chronological.map((d) => ({
-									c: Number(d.close),
-									h: Number(d.high || d.close),
-									l: Number(d.low || d.close),
-									v: Number(d.volume || 0),
-								})),
-							);
-							fetched = true;
-						}
-					} catch (dbErr: any) {
-						logger.warn(`[AlgoEngine] DB historical bar fallback error for ${clean}: ${dbErr?.message}`);
-					}
-				}
-
-				if (!fetched) {
-					logger.warn("[AlgoEngine] Fail-closed: skipping live signal due to insufficient real historical bars", {
-						event: "ALGO_SIGNAL_INSUFFICIENT_LIVE_BARS",
-						symbol: clean,
-						status: "skipped",
-					});
+				} catch (dbErr: any) {
+					logger.warn(`[AlgoEngine] Batched readDb historical bar fallback error: ${dbErr?.message}`);
 				}
 			}
 		}
 
+		// Read CMCB macro regime (<1ms synchronous) to throttle counter-trend longs during live Risk-Off / Liquidity Contraction
+		const cmcbSnap = centralMacroContextBus.getSynchronousSnapshot();
+		const isLiveMacroRiskOff =
+			!cmcbSnap.isDegraded &&
+			(cmcbSnap.macroRegime === "GLOBAL_RISK_OFF" ||
+				cmcbSnap.macroRegime === "LIQUIDITY_CONTRACTION" ||
+				cmcbSnap.tripwires.some((t) => t.status === "BREACH_CRITICAL"));
+
 		const results: SignalResult[] = [];
+		const rowsToInsert: Array<typeof algoSignals.$inferInsert> = [];
 
 		for (const symbol of upperSymbols) {
 			try {
@@ -281,8 +318,16 @@ class AlgoSignalEngine {
 				const result = this._computeSignal(symbol, bars, riskProfile);
 				if (!result) continue;
 
-				// Persist to DB
-				await db.insert(algoSignals).values({
+				// Macro-regime alpha filter: in live Risk-Off / Liquidity Contraction, penalize weak BUY conviction & throttle notional by 25%
+				if (isLiveMacroRiskOff && result.signal === "buy") {
+					result.confidenceScore = Math.max(0, result.confidenceScore - 10);
+					result.suggestedNotional = Math.round(result.suggestedNotional * 0.75);
+					if (result.confidenceScore < 60) {
+						result.signal = "watch";
+					}
+				}
+
+				rowsToInsert.push({
 					userId,
 					symbol: result.symbol,
 					strategy: result.strategy,
@@ -303,9 +348,17 @@ class AlgoSignalEngine {
 
 				results.push(result);
 			} catch (err: any) {
-				logger.warn(`[AlgoEngine] Failed to compute signal for ${symbol}`, {
-					error: err.message,
-				});
+				logger.error(`[AlgoEngine] Signal compute error for ${symbol}:`, err);
+			}
+		}
+
+		// Single bulk INSERT instead of N serial inserts
+		if (rowsToInsert.length > 0) {
+			try {
+				await db.insert(algoSignals).values(rowsToInsert);
+			} catch (bulkErr: any) {
+				logger.warn(`[AlgoEngine] Bulk insert fallback to individual inserts: ${bulkErr?.message}`);
+				await Promise.allSettled(rowsToInsert.map((row) => db.insert(algoSignals).values(row)));
 			}
 		}
 
@@ -719,7 +772,7 @@ class AlgoSignalEngine {
 	}> {
 		try {
 			const cutoff = new Date(Date.now() - 30 * 24 * 3600 * 1000);
-			const rows = await db
+			const rows = await readDb
 				.select({
 					symbol: algoSignals.symbol,
 					signal: algoSignals.signal,
@@ -740,7 +793,7 @@ class AlgoSignalEngine {
 			}
 
 			const syms = Array.from(new Set(rows.map((r) => r.symbol.toUpperCase())));
-			const priceRes = await db.execute(sql`
+			const priceRes = await readDb.execute(sql`
 				SELECT symbol, current_price FROM listed_stocks
 				WHERE symbol = ANY(${syms})
 			`);

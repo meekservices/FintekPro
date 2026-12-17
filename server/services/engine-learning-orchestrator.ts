@@ -772,168 +772,194 @@ class EngineLearningOrchestrator {
         }
       }
 
-      // ── Step 3: Verify Pro Thematic Screener Constituents ────────────────────
+      // ── Steps 3–7g: Run all independent cross-engine audits concurrently ────
       let thematicConstituentsCount = 0;
-      try {
-        const thematicMap = await proThematicScreenerService.getThematicSynergyMap();
-        thematicConstituentsCount = thematicMap.size;
-        logger.info("[EngineLearningOrchestrator] Thematic constituents audited for cross-engine synergy", {
-          totalConstituents: thematicConstituentsCount,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Thematic screener audit failed", { error: err?.message });
-      }
-
-      // ── Step 4: Audit Global Macro Transmission Engine (GMTE) Signals ───────
       let macroSummary = "Neutral";
-      try {
-        const { globalMacroTransmissionService } = await import("./macro/global-macro-transmission-service");
-        const macroReport = await globalMacroTransmissionService.getMacroTransmissionReport();
-        macroSummary = `${macroReport.macroBias} (${macroReport.globalTailwindScore}/100)`;
-        logger.info("[EngineLearningOrchestrator] GMTE transmission channels audited in self-improvement cycle", {
-          score: macroReport.globalTailwindScore,
-          bias: macroReport.macroBias,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] GMTE transmission audit non-fatal warning", { error: err?.message });
-      }
-
-      // ── Step 5: Audit Fast Analytical Engine In-Memory Snapshot ────────────
       let fastAnalyticalCount = 0;
-      try {
-        const { fastAnalyticalEngine } = await import("./screener/fast-analytical-engine");
-        fastAnalyticalCount = fastAnalyticalEngine.getSnapshotSize();
-        logger.info("[EngineLearningOrchestrator] Fast Analytical in-memory snapshot audited", {
-          snapshotSize: fastAnalyticalCount,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Fast analytical engine audit non-fatal", { error: err?.message });
-      }
-
-      // ── Step 6: Audit Multi-Exchange Liquidity Absorption ──────────────────
       let liquidityRegimeSummary = "Neutral";
-      try {
-        const { multiExchangeMarketService } = await import("./multi-exchange-market-service");
-        const multiSnap = await multiExchangeMarketService.getMultiExchangeSnapshot();
-        if (multiSnap?.success && multiSnap.data) {
-          liquidityRegimeSummary = multiSnap.data.institutionalFlows.liquidityRegime;
-        }
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Multi-exchange audit non-fatal", { error: err?.message });
-      }
-
-      // ── Step 7: Audit Global FII Tracker & Capital Allocation Signals ────
       let fiiLeadingCountry = "India (Score: 84.2)";
-      try {
-        const { globalFiiTrackerEngine } = await import("./macro/global-fii-tracker-engine");
-        const fiiSummary = await globalFiiTrackerEngine.getGlobalFiiReport();
-        const topCountry = fiiSummary.scorecards?.find((s: any) => s.countryCode === "IN") || fiiSummary.scorecards?.[0];
-        if (topCountry) {
-          fiiLeadingCountry = `${topCountry.countryName} (Score: ${topCountry.compositeFiiScore})`;
-        }
-        logger.info("[EngineLearningOrchestrator] Global FII scorecards audited in self-improvement cycle", {
-          leadingCountry: fiiLeadingCountry,
-          totalCountries: fiiSummary.scorecards?.length || 10,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] FII tracker audit non-fatal", { error: err?.message });
-      }
-
-      // ── Step 7b: Audit Global Credit Cycle & Systemic Lending Indicators ────
       let creditCycleSummary = "EXPANSIONARY_CREDIT (Score: 76.5)";
-      try {
-        const { globalCreditCycleService } = await import("./macro/global-credit-cycle-service");
-        const creditReport = await globalCreditCycleService.getCreditCycleReport();
-        const oasBps = creditReport?.indicators?.usHyOasBps != null ? `${creditReport.indicators.usHyOasBps} bps` : "N/A";
-        creditCycleSummary = `${creditReport?.creditCycleRegime ?? "EXPANSIONARY_CREDIT"} (Score: ${creditReport?.compositeCreditScore ?? 76.5}, OAS: ${oasBps})`;
-        logger.info("[EngineLearningOrchestrator] Global Credit Cycle audited in self-improvement cycle", {
-          regime: creditReport?.creditCycleRegime,
-          compositeScore: creditReport?.compositeCreditScore,
-          tripwireActive: creditReport?.creditStressTripwire,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Credit cycle audit non-fatal", { error: err?.message });
-      }
-
-      // ── Step 7c: Audit Knowledge Hub Auto-Heal Sentinel ───────────────────
       let sentinelStatusSummary = "Healthy (99.4%)";
-      try {
-        const { knowledgeHubAutoHealSentinel } = await import("./knowledge-hub-auto-heal-sentinel");
-        const sentinelStatus = knowledgeHubAutoHealSentinel.getSentinelStatus();
-        sentinelStatusSummary = `${sentinelStatus.status.toUpperCase()} (${sentinelStatus.overallQualityScore}% Quality Score, ${sentinelStatus.totalHeals} heals)`;
-        logger.info("[EngineLearningOrchestrator] Knowledge Hub Sentinel audited in self-improvement cycle", {
-          qualityScore: sentinelStatus.overallQualityScore,
-          status: sentinelStatus.status,
-          totalAudits: sentinelStatus.totalAudits,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Knowledge Hub Sentinel audit non-fatal", { error: err?.message });
-      }
-
-      // ── Step 7d: Audit Model Portfolio Algo Execution Manager ─────────────
       let executionPilotSummary = "Active";
-      try {
-        const { modelPortfolioExecutionManager } = await import("./model-portfolio-execution-manager");
-        const pilot = await modelPortfolioExecutionManager.getPilotExecutionMetrics("potd-tactical-alpha");
-        executionPilotSummary = `Mode: ${pilot.executionMode}, Slippage: ${pilot.avgSlippageBps} bps, Filled: ${pilot.totalOrdersFilled}`;
-        logger.info("[EngineLearningOrchestrator] Model Portfolio Execution audited in self-improvement cycle", {
-          executionMode: pilot.executionMode,
-          avgSlippageBps: pilot.avgSlippageBps,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Model portfolio execution audit non-fatal", { error: err?.message });
-      }
 
-      // ── Step 7e: Audit Real-Time Surveillance & Kill-Switch Status ─────────
-      try {
-        const { surveillanceIncidentEngine } = await import("./surveillance-incident-engine");
-        const survMetrics = surveillanceIncidentEngine.getMetrics();
-        logger.info("[EngineLearningOrchestrator] Surveillance Incident Engine audited in self-improvement cycle", {
-          totalIncidents: survMetrics.totalIncidents,
-          activeIncidents: survMetrics.activeIncidents,
-          quarantinedTransactions: survMetrics.quarantinedTransactions,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Surveillance audit non-fatal", { error: err?.message });
-      }
+      await Promise.allSettled([
+        // Step 3: Verify Pro Thematic Screener Constituents
+        (async () => {
+          try {
+            const thematicMap = await proThematicScreenerService.getThematicSynergyMap();
+            thematicConstituentsCount = thematicMap.size;
+            logger.info("[EngineLearningOrchestrator] Thematic constituents audited for cross-engine synergy", {
+              totalConstituents: thematicConstituentsCount,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Thematic screener audit failed", { error: err?.message });
+          }
+        })(),
 
-      // ── Step 7f: Audit T+1 Trade Reconciliation Status ─────────────────────
-      try {
-        const { tradeReconciliationEngine } = await import("./trade-reconciliation-engine");
-        const latestReport = await tradeReconciliationEngine.getLatestReport();
-        logger.info("[EngineLearningOrchestrator] Trade Reconciliation Engine audited in self-improvement cycle", {
-          reportId: latestReport.id,
-          status: latestReport.status,
-          matchRatePercent: latestReport.summary.matchRatePercent,
-          discrepanciesCount: latestReport.discrepancies.length,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] Trade reconciliation audit non-fatal", { error: err?.message });
-      }
+        // Step 4: Audit Global Macro Transmission Engine (GMTE) Signals
+        (async () => {
+          try {
+            const { globalMacroTransmissionService } = await import("./macro/global-macro-transmission-service");
+            const macroReport = await globalMacroTransmissionService.getMacroTransmissionReport();
+            macroSummary = `${macroReport.macroBias} (${macroReport.globalTailwindScore}/100)`;
+            logger.info("[EngineLearningOrchestrator] GMTE transmission channels audited in self-improvement cycle", {
+              score: macroReport.globalTailwindScore,
+              bias: macroReport.macroBias,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] GMTE transmission audit non-fatal warning", { error: err?.message });
+          }
+        })(),
 
-      // ── Step 7g: Audit AI Portfolio Optimizer & MVO Learning Calibration ──
-      try {
-        const { aiPortfolioOptimizer } = await import("./ai-portfolio-optimizer");
-        const learningMetrics = aiPortfolioOptimizer.getLearningMetrics();
-        const calibration = aiPortfolioOptimizer.selfCalibrateRiskParameters();
-        if (calibration.calibrated) {
-          this.recentCalibrations.push({
-            engineId: "ai-portfolio-optimizer",
-            action: calibration.action,
-            reason: calibration.reason,
-            timestamp: new Date().toISOString(),
-          });
-        }
-        logger.info("[EngineLearningOrchestrator] AI Portfolio Optimizer audited in self-improvement cycle", {
-          totalOptimizations: learningMetrics.totalOptimizations,
-          avgSharpe: learningMetrics.avgSharpe,
-          selfHealCount: learningMetrics.selfHealCount,
-          riskBreachAvoidanceRate: learningMetrics.riskBreachAvoidanceRate,
-          action: calibration.action,
-        });
-      } catch (err: any) {
-        logger.warn("[EngineLearningOrchestrator] AI Portfolio Optimizer audit non-fatal", { error: err?.message });
-      }
+        // Step 5: Audit Fast Analytical Engine In-Memory Snapshot
+        (async () => {
+          try {
+            const { fastAnalyticalEngine } = await import("./screener/fast-analytical-engine");
+            fastAnalyticalCount = fastAnalyticalEngine.getSnapshotSize();
+            logger.info("[EngineLearningOrchestrator] Fast Analytical in-memory snapshot audited", {
+              snapshotSize: fastAnalyticalCount,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Fast analytical engine audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 6: Audit Multi-Exchange Liquidity Absorption
+        (async () => {
+          try {
+            const { multiExchangeMarketService } = await import("./multi-exchange-market-service");
+            const multiSnap = await multiExchangeMarketService.getMultiExchangeSnapshot();
+            if (multiSnap?.success && multiSnap.data) {
+              liquidityRegimeSummary = multiSnap.data.institutionalFlows.liquidityRegime;
+            }
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Multi-exchange audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7: Audit Global FII Tracker & Capital Allocation Signals
+        (async () => {
+          try {
+            const { globalFiiTrackerEngine } = await import("./macro/global-fii-tracker-engine");
+            const fiiSummary = await globalFiiTrackerEngine.getGlobalFiiReport();
+            const topCountry = fiiSummary.scorecards?.find((s: any) => s.countryCode === "IN") || fiiSummary.scorecards?.[0];
+            if (topCountry) {
+              fiiLeadingCountry = `${topCountry.countryName} (Score: ${topCountry.compositeFiiScore})`;
+            }
+            logger.info("[EngineLearningOrchestrator] Global FII scorecards audited in self-improvement cycle", {
+              leadingCountry: fiiLeadingCountry,
+              totalCountries: fiiSummary.scorecards?.length || 10,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] FII tracker audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7b: Audit Global Credit Cycle & Systemic Lending Indicators
+        (async () => {
+          try {
+            const { globalCreditCycleService } = await import("./macro/global-credit-cycle-service");
+            const creditReport = await globalCreditCycleService.getCreditCycleReport();
+            const oasBps = creditReport?.indicators?.usHyOasBps != null ? `${creditReport.indicators.usHyOasBps} bps` : "N/A";
+            creditCycleSummary = `${creditReport?.creditCycleRegime ?? "EXPANSIONARY_CREDIT"} (Score: ${creditReport?.compositeCreditScore ?? 76.5}, OAS: ${oasBps})`;
+            logger.info("[EngineLearningOrchestrator] Global Credit Cycle audited in self-improvement cycle", {
+              regime: creditReport?.creditCycleRegime,
+              compositeScore: creditReport?.compositeCreditScore,
+              tripwireActive: creditReport?.creditStressTripwire,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Credit cycle audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7c: Audit Knowledge Hub Auto-Heal Sentinel
+        (async () => {
+          try {
+            const { knowledgeHubAutoHealSentinel } = await import("./knowledge-hub-auto-heal-sentinel");
+            const sentinelStatus = knowledgeHubAutoHealSentinel.getSentinelStatus();
+            sentinelStatusSummary = `${sentinelStatus.status.toUpperCase()} (${sentinelStatus.overallQualityScore}% Quality Score, ${sentinelStatus.totalHeals} heals)`;
+            logger.info("[EngineLearningOrchestrator] Knowledge Hub Sentinel audited in self-improvement cycle", {
+              qualityScore: sentinelStatus.overallQualityScore,
+              status: sentinelStatus.status,
+              totalAudits: sentinelStatus.totalAudits,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Knowledge Hub Sentinel audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7d: Audit Model Portfolio Algo Execution Manager
+        (async () => {
+          try {
+            const { modelPortfolioExecutionManager } = await import("./model-portfolio-execution-manager");
+            const pilot = await modelPortfolioExecutionManager.getPilotExecutionMetrics("potd-tactical-alpha");
+            executionPilotSummary = `Mode: ${pilot.executionMode}, Slippage: ${pilot.avgSlippageBps} bps, Filled: ${pilot.totalOrdersFilled}`;
+            logger.info("[EngineLearningOrchestrator] Model Portfolio Execution audited in self-improvement cycle", {
+              executionMode: pilot.executionMode,
+              avgSlippageBps: pilot.avgSlippageBps,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Model portfolio execution audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7e: Audit Real-Time Surveillance & Kill-Switch Status
+        (async () => {
+          try {
+            const { surveillanceIncidentEngine } = await import("./surveillance-incident-engine");
+            const survMetrics = surveillanceIncidentEngine.getMetrics();
+            logger.info("[EngineLearningOrchestrator] Surveillance Incident Engine audited in self-improvement cycle", {
+              totalIncidents: survMetrics.totalIncidents,
+              activeIncidents: survMetrics.activeIncidents,
+              quarantinedTransactions: survMetrics.quarantinedTransactions,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Surveillance audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7f: Audit T+1 Trade Reconciliation Status
+        (async () => {
+          try {
+            const { tradeReconciliationEngine } = await import("./trade-reconciliation-engine");
+            const latestReport = await tradeReconciliationEngine.getLatestReport();
+            logger.info("[EngineLearningOrchestrator] Trade Reconciliation Engine audited in self-improvement cycle", {
+              reportId: latestReport.id,
+              status: latestReport.status,
+              matchRatePercent: latestReport.summary.matchRatePercent,
+              discrepanciesCount: latestReport.discrepancies.length,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Trade reconciliation audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7g: Audit AI Portfolio Optimizer & MVO Learning Calibration
+        (async () => {
+          try {
+            const { aiPortfolioOptimizer } = await import("./ai-portfolio-optimizer");
+            const learningMetrics = aiPortfolioOptimizer.getLearningMetrics();
+            const calibration = aiPortfolioOptimizer.selfCalibrateRiskParameters();
+            if (calibration.calibrated) {
+              this.recentCalibrations.push({
+                engineId: "ai-portfolio-optimizer",
+                action: calibration.action,
+                reason: calibration.reason,
+                timestamp: new Date().toISOString(),
+              });
+            }
+            logger.info("[EngineLearningOrchestrator] AI Portfolio Optimizer audited in self-improvement cycle", {
+              totalOptimizations: learningMetrics.totalOptimizations,
+              avgSharpe: learningMetrics.avgSharpe,
+              selfHealCount: learningMetrics.selfHealCount,
+              riskBreachAvoidanceRate: learningMetrics.riskBreachAvoidanceRate,
+              action: calibration.action,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] AI Portfolio Optimizer audit non-fatal", { error: err?.message });
+          }
+        })(),
+      ]);
 
       // ── Step 8: Detect Cross-Engine Quality Drift & Dispatch Necessary Action ──
       const allStatuses = telemetryBus.getAllStatuses();
@@ -987,69 +1013,76 @@ class EngineLearningOrchestrator {
         }
       }
 
-      // Phase: Isolated PRO Algo Desk Execution Telemetry & Drift Learning (Paper + Live)
-      // Strict Chinese Wall: evaluates prop_paper_accounts telemetry only; never mutates client thresholds.
-      try {
-        const { propAlgoPaperEngine } = await import("./prop-algo-paper-engine");
-        const propTelemetry = await propAlgoPaperEngine.evaluatePropDeskLearningTelemetry();
-        for (const finding of propTelemetry.driftFindings) {
-          this.driftAlerts.push({
-            engineId: `prop-desk:${finding.engineId}`,
-            metric: finding.metric,
-            currentValue: finding.currentValue,
-            threshold: finding.threshold,
-            severity: finding.severity,
-            timestamp: propTelemetry.calculationTimestamp,
-          });
-          newDriftCount++;
-        }
-        logger.info("[EngineLearningOrchestrator] PRO Algo Desk telemetry evaluated", {
-          event: "PROP_DESK_LEARNING_EVALUATED",
-          cycleId,
-          evaluatedEngines: propTelemetry.evaluatedEngines,
-          paperEngines: propTelemetry.paperEngines,
-          liveEngines: propTelemetry.liveEngines,
-          driftFindings: propTelemetry.driftFindings.length,
-          status: "success",
-        });
-      } catch (propLearnErr: unknown) {
-        logger.warn("[EngineLearningOrchestrator] Non-fatal PRO desk telemetry warning", {
-          event: "PROP_DESK_LEARNING_WARNING",
-          cycleId,
-          error: propLearnErr instanceof Error ? propLearnErr.message : String(propLearnErr),
-        });
-      }
+      // Run PRO Algo Desk telemetry & Algo Signals outcome evaluation concurrently
+      await Promise.allSettled([
+        // Phase: Isolated PRO Algo Desk Execution Telemetry & Drift Learning (Paper + Live)
+        // Strict Chinese Wall: evaluates prop_paper_accounts telemetry only; never mutates client thresholds.
+        (async () => {
+          try {
+            const { propAlgoPaperEngine } = await import("./prop-algo-paper-engine");
+            const propTelemetry = await propAlgoPaperEngine.evaluatePropDeskLearningTelemetry();
+            for (const finding of propTelemetry.driftFindings) {
+              this.driftAlerts.push({
+                engineId: `prop-desk:${finding.engineId}`,
+                metric: finding.metric,
+                currentValue: finding.currentValue,
+                threshold: finding.threshold,
+                severity: finding.severity,
+                timestamp: propTelemetry.calculationTimestamp,
+              });
+              newDriftCount++;
+            }
+            logger.info("[EngineLearningOrchestrator] PRO Algo Desk telemetry evaluated", {
+              event: "PROP_DESK_LEARNING_EVALUATED",
+              cycleId,
+              evaluatedEngines: propTelemetry.evaluatedEngines,
+              paperEngines: propTelemetry.paperEngines,
+              liveEngines: propTelemetry.liveEngines,
+              driftFindings: propTelemetry.driftFindings.length,
+              status: "success",
+            });
+          } catch (propLearnErr: unknown) {
+            logger.warn("[EngineLearningOrchestrator] Non-fatal PRO desk telemetry warning", {
+              event: "PROP_DESK_LEARNING_WARNING",
+              cycleId,
+              error: propLearnErr instanceof Error ? propLearnErr.message : String(propLearnErr),
+            });
+          }
+        })(),
 
-      // Phase: Closed-Loop `algo_signals` Outcome Evaluation (SMA / RSI / Momentum / PVA hit-rate tracking)
-      try {
-        const { algoSignalEngine } = await import("./algo-signal-engine");
-        const sigOutcomes = await algoSignalEngine.evaluateClosedSignalOutcomes();
-        if (sigOutcomes.evaluatedCount >= 10 && sigOutcomes.hitRatePct < 45) {
-          this.driftAlerts.push({
-            engineId: "algo-signal-engine",
-            metric: "hit_rate_pct",
-            currentValue: sigOutcomes.hitRatePct,
-            threshold: 45,
-            severity: "warning",
-            timestamp: new Date().toISOString(),
-          });
-          newDriftCount++;
-        }
-        logger.info("[EngineLearningOrchestrator] Algo signal outcomes evaluated", {
-          event: "ALGO_SIGNALS_LEARNING_EVALUATED",
-          cycleId,
-          evaluatedCount: sigOutcomes.evaluatedCount,
-          hitRatePct: sigOutcomes.hitRatePct,
-          avgForwardReturnPct: sigOutcomes.avgForwardReturnPct,
-          status: "success",
-        });
-      } catch (sigLearnErr: unknown) {
-        logger.warn("[EngineLearningOrchestrator] Non-fatal algo signal outcome warning", {
-          event: "ALGO_SIGNALS_LEARNING_WARNING",
-          cycleId,
-          error: sigLearnErr instanceof Error ? sigLearnErr.message : String(sigLearnErr),
-        });
-      }
+        // Phase: Closed-Loop `algo_signals` Outcome Evaluation (SMA / RSI / Momentum / PVA hit-rate tracking)
+        (async () => {
+          try {
+            const { algoSignalEngine } = await import("./algo-signal-engine");
+            const sigOutcomes = await algoSignalEngine.evaluateClosedSignalOutcomes();
+            if (sigOutcomes.evaluatedCount >= 10 && sigOutcomes.hitRatePct < 45) {
+              this.driftAlerts.push({
+                engineId: "algo-signal-engine",
+                metric: "hit_rate_pct",
+                currentValue: sigOutcomes.hitRatePct,
+                threshold: 45,
+                severity: "warning",
+                timestamp: new Date().toISOString(),
+              });
+              newDriftCount++;
+            }
+            logger.info("[EngineLearningOrchestrator] Algo signal outcomes evaluated", {
+              event: "ALGO_SIGNALS_LEARNING_EVALUATED",
+              cycleId,
+              evaluatedCount: sigOutcomes.evaluatedCount,
+              hitRatePct: sigOutcomes.hitRatePct,
+              avgForwardReturnPct: sigOutcomes.avgForwardReturnPct,
+              status: "success",
+            });
+          } catch (sigLearnErr: unknown) {
+            logger.warn("[EngineLearningOrchestrator] Non-fatal algo signal outcome warning", {
+              event: "ALGO_SIGNALS_LEARNING_WARNING",
+              cycleId,
+              error: sigLearnErr instanceof Error ? sigLearnErr.message : String(sigLearnErr),
+            });
+          }
+        })(),
+      ]);
 
       this.cycleCount++;
       this.lastCycleAt = new Date().toISOString();

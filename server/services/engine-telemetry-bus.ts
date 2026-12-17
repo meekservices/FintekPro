@@ -193,6 +193,9 @@ class EngineTelemetryBus {
       { id: "potd-derivatives-engine", name: "POTD Derivatives Strategy Engine", category: "Advisory" },
       { id: "proposal-execution-engine", name: "Proposal Execution Engine", category: "Execution & Rebalancing" },
       { id: "institutional-tearsheet", name: "Screener Institutional Tear-Sheet Engine", category: "Alpha Generation" },
+      { id: "prop-algo-paper-engine", name: "PRO Algo Paper & Live-OMS Engine", category: "Transaction" },
+      { id: "etrade-schedule-fa-engine", name: "E*TRADE Schedule FA & US Estate Tax Engine", category: "Compliance" },
+      { id: "model-portfolio-execution-manager", name: "Model Portfolio Execution Manager", category: "Execution & Rebalancing" },
     ];
     for (const eng of coreEngines) {
       this._meta.set(eng.id, { name: eng.name, category: eng.category });
@@ -369,24 +372,36 @@ class EngineTelemetryBus {
       const { getSharedRedis } = await import("../utils/redis-client");
       const redis = await getSharedRedis();
       if (!redis) return;
-      const keys = await redis.keys("telemetry:engine:*");
-      for (const key of keys) {
-        const raw = await redis.get(key);
+
+      // Batch-fetch all known engine keys in 1 round-trip instead of blocking KEYS + N sequential GETs
+      const keys = Array.from(this._meta.keys()).map((id) => `telemetry:engine:${id}`);
+      if (keys.length === 0) return;
+
+      const rawValues: Array<string | null> =
+        typeof (redis as any).mGet === "function"
+          ? await (redis as any).mGet(keys)
+          : await Promise.all(keys.map((k) => redis.get(k)));
+
+      for (const raw of rawValues) {
         if (!raw) continue;
-        const report = JSON.parse(raw) as EngineReport;
-        if (report?.engineId) {
-          const buf = this._buffer.get(report.engineId) ?? [];
-          if (buf.length === 0) {
-            buf.push(report);
-            this._buffer.set(report.engineId, buf);
-            this._meta.set(report.engineId, {
-              name: report.engineName,
-              category: report.category,
-            });
-            if (report.engineId === "ai-regime-detection" && report.meta?.regime) {
-              this._latestRegime = String(report.meta.regime);
+        try {
+          const report = JSON.parse(raw) as EngineReport;
+          if (report?.engineId) {
+            const buf = this._buffer.get(report.engineId) ?? [];
+            if (buf.length === 0) {
+              buf.push(report);
+              this._buffer.set(report.engineId, buf);
+              this._meta.set(report.engineId, {
+                name: report.engineName,
+                category: report.category,
+              });
+              if (report.engineId === "ai-regime-detection" && report.meta?.regime) {
+                this._latestRegime = String(report.meta.regime);
+              }
             }
           }
+        } catch {
+          // Ignore malformed individual Redis entry
         }
       }
     } catch {

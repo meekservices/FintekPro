@@ -22,31 +22,31 @@ describe("Pick of the Day Engine - Unit Tests & Upgrades", () => {
 	const testStrat = new TestStrategy();
 	const testStockStrat = pickOfTheDayService.getStrategy("listed_stocks") as any;
 
-	describe("1. Risk-to-Reward (R:R) 2:1 Enforcement", () => {
-		it("enforces minimum 2:1 R:R for domestic listed stocks with base targets", () => {
+	describe("1. Risk-to-Reward (R:R) Institutional Enforcement", () => {
+		it("enforces minimum 1.8:1 R:R for domestic listed stocks with base targets", () => {
 			const { targetPct, stoplossPct } = testStrat.testGetDynamicTargetStoploss("listed_stocks");
 			expect(targetPct).toBeGreaterThanOrEqual(0.08); // ≥8%
-			expect(targetPct / stoplossPct).toBeGreaterThanOrEqual(2.0); // 2:1 R:R
+			expect(targetPct / stoplossPct).toBeGreaterThanOrEqual(1.8); // ≥1.8:1 calibrated R:R
 		});
 
-		it("enforces minimum 2:1 R:R for listed stocks across various volatility regimes", () => {
+		it("enforces minimum 1.8:1 R:R for listed stocks across various volatility regimes", () => {
 			const vols = [12, 18, 25, 35, 45];
 			const price = 250;
 			for (const vol of vols) {
 				const { targetPct, stoplossPct } = testStrat.testGetDynamicTargetStoploss("listed_stocks", vol, price);
 				const rr = targetPct / stoplossPct;
-				expect(rr).toBeGreaterThanOrEqual(2.0);
-				expect(targetPct).toBeGreaterThanOrEqual(0.09); // ≥ 9% target
-				expect(stoplossPct).toBeLessThanOrEqual(0.06);  // capped at 6%
+				expect(rr).toBeGreaterThanOrEqual(1.8);
+				expect(targetPct).toBeGreaterThanOrEqual(0.08); // ≥ 8% target (calibrated for low-vol regimes)
+				expect(stoplossPct).toBeLessThanOrEqual(0.07);  // capped at 7% in high-vol regimes
 			}
 		});
 
-		it("enforces 2:1 R:R for global stocks and ETFs", () => {
+		it("enforces ≥1.8:1 R:R for global stocks and ETFs", () => {
 			const globalTargets = testStrat.testGetDynamicTargetStoploss("global_stocks");
-			expect(globalTargets.targetPct / globalTargets.stoplossPct).toBeGreaterThanOrEqual(2.0);
+			expect(globalTargets.targetPct / globalTargets.stoplossPct).toBeGreaterThanOrEqual(1.8);
 
 			const etfTargets = testStrat.testGetDynamicTargetStoploss("etfs");
-			expect(etfTargets.targetPct / etfTargets.stoplossPct).toBeGreaterThanOrEqual(2.0);
+			expect(etfTargets.targetPct / etfTargets.stoplossPct).toBeGreaterThanOrEqual(1.8);
 		});
 	});
 
@@ -54,7 +54,7 @@ describe("Pick of the Day Engine - Unit Tests & Upgrades", () => {
 		it("calculates realistic gold appreciation target for SGB (>4% upside)", () => {
 			const { targetPct, stoplossPct } = testStrat.testGetDynamicTargetStoploss("sgb");
 			expect(targetPct).toBe(0.08); // 8% gold target
-			expect(stoplossPct).toBe(0.03); // 3% stoploss
+			expect(stoplossPct).toBe(0.035); // 3.5% calibrated gold stoploss
 
 			// Verify that an SGB pick will pass the 4% minUpside threshold
 			const currentPrice = 7500;

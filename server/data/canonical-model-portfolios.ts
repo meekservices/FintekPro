@@ -3,12 +3,12 @@
  * @description Single source of truth for all FintekPro Model Portfolios (FASP-AI v3.1 / GCR v1.0).
  *
  * Implements:
- * 1. Definitive consolidation into 40 non-overlapping model portfolios across 4 SEBI-regulated tiers:
- *    - Retail Mutual Fund & ETF Baskets (< ₹50L): 30 Portfolios
- *    - Affluent SIF / New Asset Class (₹10L Statutory Min): 3 Portfolios
- *    - HNI Discretionary PMS (₹50L Statutory Min): 4 Portfolios
- *    - UHNI Alternative Investment Funds (₹1Cr Statutory Min): 3 Portfolios
- * 2. PORTFOLIO_ID_ALIASES: Complete backward-compatible redirection of all legacy/duplicate slugs
+ * 1. Definitive consolidation into 18 non-overlapping flagship model portfolios across 4 SEBI-regulated tiers:
+ *    - Retail Mutual Fund & ETF Baskets (< ₹50L): 10 Flagship Portfolios
+ *    - Affluent SIF / New Asset Class (₹10L Statutory Min): 3 Flagship Portfolios
+ *    - HNI Discretionary PMS (₹50L Statutory Min): 3 Flagship Portfolios
+ *    - UHNI Alternative Investment Funds (₹1Cr Statutory Min): 2 Flagship Portfolios
+ * 2. PORTFOLIO_ID_ALIASES: Complete backward-compatible 1-hop redirection of all 59+ legacy & consolidated slugs
  *    to preserve historical transactions, saved client proposals, and bookmarks.
  * 3. Strict 100.0% holding weights guarantee via normalizePortfolioHoldings().
  * 4. SEBI distributor compliance: Mutual fund holdings use Regular Plan AMFI schemeCodes & ISINs.
@@ -79,53 +79,80 @@ export interface CanonicalPortfolio extends Omit<CanonicalPortfolioDefinition, "
 // Any API request to a legacy ID automatically resolves to the canonical slug.
 // ─────────────────────────────────────────────────────────────────────────────
 export const PORTFOLIO_ID_ALIASES: Record<string, string> = {
-  // Goal-based duplicates
-  "childrens-education":       "goal-child-education",
-  "emergency-fund":            "goal-emergency-corpus",
-  "emergency":                 "goal-emergency-corpus",
-  "retirement-builder":        "goal-retirement",
-  "retirement-shield":         "goal-retirement",
-  "wedding-milestone":         "goal-wedding-fund",
-  "home-purchase":             "goal-home-downpayment",
-  "moderate":                  "goal-home-downpayment",
-  "senior-citizen-income":     "goal-senior-citizen",
-  "first-time-investor":       "goal-starter-sip",
+  // ── Consolidated Retail Goal-Based → Flagship Core ──────────────────────────
+  "goal-starter-sip":          "flexicap-allcap",
+  "first-time-investor":       "flexicap-allcap",
+  "goal-child-education":      "flexicap-allcap",
+  "childrens-education":       "flexicap-allcap",
+  "goal-retirement":           "all-weather-india",
+  "retirement-builder":        "all-weather-india",
+  "retirement-shield":         "all-weather-india",
+  "goal-home-downpayment":     "debt-corporate-bond",
+  "home-purchase":             "debt-corporate-bond",
+  "moderate":                  "debt-corporate-bond",
+  "goal-wedding-fund":         "debt-corporate-bond",
+  "wedding-milestone":         "debt-corporate-bond",
+  "goal-senior-citizen":       "debt-corporate-bond",
+  "senior-citizen-income":     "debt-corporate-bond",
+  "goal-emergency-corpus":     "corp-treasury-overnight",
+  "emergency-fund":            "corp-treasury-overnight",
+  "emergency":                 "corp-treasury-overnight",
 
-  // Thematic duplicates
-  "banking-bfsi":              "thematic-bfsi",
-  "healthcare-pharma":         "thematic-pharma",
-  "psu-defence-atmanirbhar":   "thematic-defence",
-  "consumption-rural":         "thematic-consumption",
-  "digital-india-tech":        "new-age-digital-mf",
-
-  // Tax-saver duplicates
-  "tax-saver-portfolio":       "tax-saver-elss",
-
-  // Dividend duplicates
-  "dividend-harvest":          "dividend-yield",
-
-  // Debt & Treasury duplicates
-  "corporate-treasury":        "corp-treasury-operational",
-  "corp-treasury-strategic":   "corp-treasury-operational",
-  "corp-treasury-short":       "corp-treasury-operational",
-  "corp-treasury-active":      "corp-treasury-operational",
-  "pure-debt-portfolio":       "debt-corporate-bond",
-  "debt-ladder":               "debt-short-duration",
-  "debt-liquid-park":          "corp-treasury-overnight",
-  "debt-long-duration":        "debt-corporate-bond",
-
-  // Equity & Cap duplicates
-  "passive-index":             "nifty50-index-alpha",
+  // ── Consolidated Retail Equity & Hybrid → Flagship Core ─────────────────────
+  "nifty50-index-alpha":       "blue-chip-growth",
+  "passive-index":             "blue-chip-growth",
   "india-growth":              "blue-chip-growth",
-  "small-cap-alpha":           "smallcap-discovery",
+  "equity-smart-beta-quality": "blue-chip-growth",
+  "dividend-yield":            "blue-chip-growth",
+  "dividend-harvest":          "blue-chip-growth",
+  "smallcap-discovery":        "midcap-momentum",
+  "small-cap-alpha":           "midcap-momentum",
+  "future-multibaggers":       "midcap-momentum",
   "emerging-leaders":          "midcap-momentum",
   "equity-momentum-india":     "midcap-momentum",
   "multicap-balanced":         "flexicap-allcap",
+  "balanced-advantage":        "all-weather-india",
+  "reit-invit-income":         "all-weather-india",
+  "equity-savings-hybrid":     "debt-corporate-bond",
 
-  // HNI & Wealth duplicates
-  "hni-wealth-compounder":     "hni-focused-leaders-pms",
-  "hni-alternatives":          "hni-multi-asset-alpha-pms",
-  "family-office":             "uhni-global-opportunities-aif",
+  // ── Consolidated Thematic → 2 Flagship Thematic Baskets ─────────────────────
+  "thematic-bfsi":             "new-age-digital-mf",
+  "banking-bfsi":              "new-age-digital-mf",
+  "thematic-pharma":           "new-age-digital-mf",
+  "healthcare-pharma":         "new-age-digital-mf",
+  "thematic-consumption":      "new-age-digital-mf",
+  "consumption-rural":         "new-age-digital-mf",
+  "digital-india-tech":        "new-age-digital-mf",
+  "psu-defence-atmanirbhar":   "thematic-defence",
+  "thematic-clean-energy":     "thematic-defence",
+  "thematic-auto-mobility":    "thematic-defence",
+
+  // ── Tax-Saver Legacy Alias ──────────────────────────────────────────────────
+  "tax-saver-portfolio":       "tax-saver-elss",
+
+  // ── Consolidated Debt & Treasury → 2 Flagship Debt Baskets ──────────────────
+  "corp-treasury-operational": "corp-treasury-overnight",
+  "corporate-treasury":        "corp-treasury-overnight",
+  "corp-treasury-strategic":   "corp-treasury-overnight",
+  "corp-treasury-short":       "corp-treasury-overnight",
+  "corp-treasury-active":      "corp-treasury-overnight",
+  "debt-liquid-park":          "corp-treasury-overnight",
+  "debt-short-duration":       "debt-corporate-bond",
+  "debt-target-maturity-2028": "debt-corporate-bond",
+  "debt-target-maturity-2030": "debt-corporate-bond",
+  "pure-debt-portfolio":       "debt-corporate-bond",
+  "debt-ladder":               "debt-corporate-bond",
+  "debt-long-duration":        "debt-corporate-bond",
+  "conservative-income":       "debt-corporate-bond",
+
+  // ── Consolidated SIF / HNI PMS / UHNI AIF ───────────────────────────────────
+  "sif-inverse-hedged-alpha":      "sif-long-short-equity",
+  "sif-derivative-algo-strategy":  "sif-long-short-equity",
+  "hni-small-mid-compounders-pms": "hni-focused-leaders-pms",
+  "hni-wealth-compounder":         "hni-focused-leaders-pms",
+  "hni-alternatives":              "hni-multi-asset-alpha-pms",
+  "uhni-private-tech-disruptors-aif": "uhni-global-opportunities-aif",
+  "family-office":                 "uhni-global-opportunities-aif",
 };
 
 export const DEPRECATED_PORTFOLIO_IDS: string[] = Object.keys(PORTFOLIO_ID_ALIASES);
@@ -1845,9 +1872,36 @@ const RAW_CANONICAL_PORTFOLIOS: CanonicalPortfolioDefinition[] = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. COMPILED CANONICAL REGISTRY WITH NORMALIZED WEIGHTS (EXACT 100.0%)
+// 3. COMPILED CANONICAL REGISTRY — 18 FLAGSHIP PORTFOLIOS (EXACT 100.0% WEIGHTS)
 // ─────────────────────────────────────────────────────────────────────────────
-export const ALL_CANONICAL_PORTFOLIOS: CanonicalPortfolio[] = RAW_CANONICAL_PORTFOLIOS.map((p) => {
+export const ACTIVE_FLAGSHIP_PORTFOLIO_IDS = new Set<string>([
+  // Tier 1: Retail MF & ETF Baskets (10)
+  "all-weather-india",
+  "blue-chip-growth",
+  "flexicap-allcap",
+  "midcap-momentum",
+  "tax-saver-elss",
+  "thematic-defence",
+  "new-age-digital-mf",
+  "debt-corporate-bond",
+  "corp-treasury-overnight",
+  "digital-gold-accumulator",
+  // Tier 2: Affluent SIF — ₹10L Min (3)
+  "sif-long-short-equity",
+  "sif-dynamic-factor-arbitrage",
+  "potd-tactical-alpha",
+  // Tier 3: HNI PMS — ₹50L Min (3)
+  "hni-focused-leaders-pms",
+  "hni-multi-asset-alpha-pms",
+  "hni-dividend-aristocrats-pms",
+  // Tier 4: UHNI AIF — ₹1Cr Min (2)
+  "uhni-global-opportunities-aif",
+  "uhni-structured-credit-aif",
+]);
+
+export const ALL_CANONICAL_PORTFOLIOS: CanonicalPortfolio[] = RAW_CANONICAL_PORTFOLIOS
+  .filter((p) => ACTIVE_FLAGSHIP_PORTFOLIO_IDS.has(p.id))
+  .map((p) => {
   const enrichedHoldings = p.rawHoldings.map(enrichHolding);
   const normalizedResult = normalizePortfolioHoldings(enrichedHoldings, { id: p.id, name: p.name });
   return {

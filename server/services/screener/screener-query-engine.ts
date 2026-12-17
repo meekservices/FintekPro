@@ -1,4 +1,4 @@
-import { db } from "../../db";
+import { db, readDb } from "../../db";
 import { logger } from "../../logger";
 import {
 	listedStocks,
@@ -495,11 +495,11 @@ async function queryScreenerFromMaster(
 	const whereClause = conditions.length > 0 ? and(...conditions) : sql`true`;
 
 	const [countRes, rows, sectors, industries, marketCaps] = await Promise.all([
-		db.select({ count: sql<number>`count(*)::int` }).from(screenerMasterSnapshots).where(whereClause),
-		db.select().from(screenerMasterSnapshots).where(whereClause).orderBy(sortExpr).limit(limit).offset(offset),
-		db.selectDistinct({ value: screenerMasterSnapshots.sector }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.sector)),
-		db.selectDistinct({ value: screenerMasterSnapshots.industry }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.industry)),
-		db.selectDistinct({ value: screenerMasterSnapshots.marketCapCategory }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.marketCapCategory)),
+		readDb.select({ count: sql<number>`count(*)::int` }).from(screenerMasterSnapshots).where(whereClause),
+		readDb.select().from(screenerMasterSnapshots).where(whereClause).orderBy(sortExpr).limit(limit).offset(offset),
+		readDb.selectDistinct({ value: screenerMasterSnapshots.sector }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.sector)),
+		readDb.selectDistinct({ value: screenerMasterSnapshots.industry }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.industry)),
+		readDb.selectDistinct({ value: screenerMasterSnapshots.marketCapCategory }).from(screenerMasterSnapshots).where(isNotNull(screenerMasterSnapshots.marketCapCategory)),
 	]);
 
 	const total = Number(countRes[0]?.count || 0);
@@ -2064,7 +2064,7 @@ export async function getScreenerStats() {
 	const [dcfCount] = await db
 		.select({ count: sql<number>`count(*)` })
 		.from(screenerDcfValuations);
-	const fwdPeCount = await db.execute(
+	const fwdPeCount = await readDb.execute(
 		sql`SELECT count(*) as count FROM screener_financials WHERE forward_pe IS NOT NULL AND forward_pe::numeric > 0`
 	);
 	const [techCount] = await db
@@ -2087,7 +2087,7 @@ export async function getScreenerDistribution() {
 	// Always emit all 5 market cap buckets — even when count = 0.
 	// Uses the same LEFT JOIN pattern as rating/score distributions so the UI
 	// never silently hides a segment just because no stocks are classified yet.
-	const marketCapDist = await db.execute(sql`
+	const marketCapDist = await readDb.execute(sql`
     SELECT
       b.category,
       b.sort_order,
@@ -2136,7 +2136,7 @@ export async function getScreenerDistribution() {
   `);
 
 
-	const sectorDist = await db.execute(sql`
+	const sectorDist = await readDb.execute(sql`
     SELECT sector, COUNT(*) as count 
     FROM listed_stocks
     WHERE is_active = true
@@ -2147,7 +2147,7 @@ export async function getScreenerDistribution() {
   `);
 
 	// Always show all 5 star buckets (1-5) even when count = 0
-	const ratingDist = await db.execute(sql`
+	const ratingDist = await readDb.execute(sql`
     SELECT
       s.rating,
       COALESCE(r.count, 0) AS count
@@ -2163,7 +2163,7 @@ export async function getScreenerDistribution() {
 
 	// Always show all 5 score buckets — aligned with FintekRating thresholds:
 	// 5-star = ≥75, 4-star = ≥60, 3-star = ≥40, 2-star = ≥20, 1-star = <20
-	const scoreDistribution = await db.execute(sql`
+	const scoreDistribution = await readDb.execute(sql`
     SELECT
       r.range,
       r.sort_order,

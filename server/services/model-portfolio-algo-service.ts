@@ -1173,57 +1173,68 @@ export class ModelPortfolioAlgoService {
         ),
       );
 
-    // ── Phase 1: Auto-reconciliation of pending Demat orders ──────────────────
+    // ── Phase 1: Auto-reconciliation of pending Demat orders (bounded concurrency = 4) ──
     let reconciledPending = 0;
-    for (const p of portfolios) {
-      const cfg = (p.algoConfig as ModelPortfolioAlgoConfig) ?? {};
-      if (cfg.autoSyncOrders !== false) {
-        try {
-          const syncRes = await this.syncPortfolioPendingOrders(p.id);
-          if (syncRes.synced > 0) {
-            reconciledPending += (syncRes.filled + syncRes.rejected + syncRes.cancelled);
+    const SWEEP_CONCURRENCY = 4;
+    for (let i = 0; i < portfolios.length; i += SWEEP_CONCURRENCY) {
+      const chunk = portfolios.slice(i, i + SWEEP_CONCURRENCY);
+      await Promise.allSettled(
+        chunk.map(async (p) => {
+          const cfg = (p.algoConfig as ModelPortfolioAlgoConfig) ?? {};
+          if (cfg.autoSyncOrders !== false) {
+            try {
+              const syncRes = await this.syncPortfolioPendingOrders(p.id);
+              if (syncRes.synced > 0) {
+                reconciledPending += (syncRes.filled + syncRes.rejected + syncRes.cancelled);
+              }
+            } catch (syncErr: any) {
+              logger.warn(`[ModelPortfolioAlgo] Pre-sweep sync warning on ${p.id}`, { error: syncErr.message });
+            }
           }
-        } catch (syncErr: any) {
-          logger.warn(`[ModelPortfolioAlgo] Pre-sweep sync warning on ${p.id}`, { error: syncErr.message });
-        }
-      }
+        }),
+      );
     }
 
-    // ── Phase 2: Drift evaluation and algorithmic execution ───────────────────
+    // ── Phase 2: Drift evaluation and algorithmic execution (bounded concurrency = 4) ──
     let executed = 0;
     let skipped = 0;
     let blocked = 0;
     let errors = 0;
     const results: Array<{ portfolioId: string; status: string; tradedAmount: number; reconciled?: number }> = [];
 
-    for (const p of portfolios) {
-      try {
-        const res = await this.executeModelPortfolioAlgo(p.id, {
-          actorId: "cron_algo_sweep",
-          actorType: "cron",
-        });
+    for (let i = 0; i < portfolios.length; i += SWEEP_CONCURRENCY) {
+      const chunk = portfolios.slice(i, i + SWEEP_CONCURRENCY);
+      await Promise.allSettled(
+        chunk.map(async (p) => {
+          try {
+            const res = await this.executeModelPortfolioAlgo(p.id, {
+              actorId: "cron_algo_sweep",
+              actorType: "cron",
+            });
 
-        results.push({
-          portfolioId: p.id,
-          status: res.status,
-          tradedAmount: res.totalAmountTraded,
-        });
+            results.push({
+              portfolioId: p.id,
+              status: res.status,
+              tradedAmount: res.totalAmountTraded,
+            });
 
-        if (res.status === "EXECUTED") executed++;
-        else if (res.status === "NO_DRIFT") skipped++;
-        else blocked++;
-      } catch (err: any) {
-        errors++;
-        logger.error(`[ModelPortfolioAlgo] Sweep error on ${p.id}`, {
-          error: err.message,
-          portfolio_id: p.id,
-        });
-        results.push({
-          portfolioId: p.id,
-          status: "ERROR",
-          tradedAmount: 0,
-        });
-      }
+            if (res.status === "EXECUTED") executed++;
+            else if (res.status === "NO_DRIFT") skipped++;
+            else blocked++;
+          } catch (err: any) {
+            errors++;
+            logger.error(`[ModelPortfolioAlgo] Sweep error on ${p.id}`, {
+              error: err.message,
+              portfolio_id: p.id,
+            });
+            results.push({
+              portfolioId: p.id,
+              status: "ERROR",
+              tradedAmount: 0,
+            });
+          }
+        }),
+      );
     }
 
     logger.info("[ModelPortfolioAlgo] Algo batch sweep completed", {

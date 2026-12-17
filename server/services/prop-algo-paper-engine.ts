@@ -30,6 +30,8 @@ import {
 } from "@shared/schema/prop-algo-paper";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { riskEngine } from "./compliance/riskEngine";
 import {
 	getCanonicalFnoContractSpec,
@@ -552,25 +554,47 @@ export function computeVolatilityScaledStops(params: {
 }
 
 /**
- * Macro Event-Volatility Buffer (RBI MPC / US FOMC / Earnings Window).
- * Halves single-stock directional sizing (0.50x) when a macro policy/event window is active.
+ * Macro Event-Volatility Buffer (RBI MPC / US FOMC / Earnings Window + live CMCB macro regime).
+ * Halves single-stock directional sizing (0.50x) when a macro policy/event window is active,
+ * and throttles to 0.65x when live CMCB flags GLOBAL_RISK_OFF, LIQUIDITY_CONTRACTION, or a critical tripwire.
  */
 export function evaluateMacroEventRiskMultiplier(params?: {
 	eventWindowActive?: boolean;
 }): { multiplier: number; forceDefinedRiskWings: boolean; reason: string } {
 	const active =
 		params?.eventWindowActive ?? process.env.MACRO_EVENT_RISK_WINDOW === "true";
-	if (!active) {
+	if (active) {
 		return {
-			multiplier: 1.0,
-			forceDefinedRiskWings: false,
-			reason: "Normal calendar window (1.00x event sizing)",
+			multiplier: 0.5,
+			forceDefinedRiskWings: true,
+			reason: "Macro/Earnings Event Window Active (0.50x single-stock throttle + defined-risk option wings)",
 		};
 	}
+
+	// Consult live CMCB macro snapshot (<1ms sync); skip cold-start degraded baselines so tests stay deterministic
+	if (params?.eventWindowActive === undefined) {
+		const cmcb = centralMacroContextBus.getSynchronousSnapshot();
+		const criticalTripwire = cmcb.tripwires.find((t) => t.status === "BREACH_CRITICAL");
+		if (
+			!cmcb.isDegraded &&
+			(cmcb.macroRegime === "GLOBAL_RISK_OFF" ||
+				cmcb.macroRegime === "LIQUIDITY_CONTRACTION" ||
+				Boolean(criticalTripwire))
+		) {
+			return {
+				multiplier: 0.65,
+				forceDefinedRiskWings: true,
+				reason: criticalTripwire
+					? `CMCB Critical Tripwire (${criticalTripwire.id}) Active (0.65x throttle + defined-risk option wings)`
+					: `CMCB Macro Regime ${cmcb.macroRegime} Active (0.65x throttle + defined-risk option wings)`,
+			};
+		}
+	}
+
 	return {
-		multiplier: 0.5,
-		forceDefinedRiskWings: true,
-		reason: "Macro/Earnings Event Window Active (0.50x single-stock throttle + defined-risk option wings)",
+		multiplier: 1.0,
+		forceDefinedRiskWings: false,
+		reason: "Normal calendar window (1.00x event sizing)",
 	};
 }
 
@@ -1834,9 +1858,11 @@ class PropAlgoPaperEngine {
 		}
 		const now = new Date();
 
-		for (const pos of allPositions) {
+		// Compute updated MTM in memory and flush position updates concurrently (eliminates N serial writes + redundant re-SELECT)
+		const positionUpdateTasks: Array<Promise<unknown>> = [];
+		const updatedPositions: PropPaperPosition[] = allPositions.map((pos) => {
 			const quote = priceMap.get(pos.symbol);
-			if (!quote) continue;
+			if (!quote) return pos;
 			const entry = Number(pos.avgEntryPrice);
 			const qty = pos.quantity;
 			const mv = quote.price * qty;
@@ -1844,122 +1870,146 @@ class PropAlgoPaperEngine {
 				pos.side === "SHORT" ? (entry - quote.price) * qty : (quote.price - entry) * qty;
 			const uPnlPct = entry > 0 ? (uPnl / (entry * qty)) * 100 : 0;
 
-			await db
-				.update(propPaperPositions)
-				.set({
-					lastLtp: quote.price.toFixed(4),
-					marketValue: mv.toFixed(2),
-					unrealizedPnl: uPnl.toFixed(2),
-					unrealizedPnlPct: uPnlPct.toFixed(4),
-					lastMarkedAt: now,
-					updatedAt: now,
-				})
-				.where(eq(propPaperPositions.id, pos.id));
-		}
-
-		const updatedPositions = await db.select().from(propPaperPositions);
-		const refreshed: PropPaperAccount[] = [];
-
-		for (const acc of accounts) {
-			const engPositions = updatedPositions.filter((p) => p.engineId === acc.engineId);
-			const marketValue = engPositions.reduce((s, p) => s + Number(p.marketValue), 0);
-			const unrealizedPnl = engPositions.reduce((s, p) => s + Number(p.unrealizedPnl), 0);
-			const cash = Number(acc.cashBalance);
-			const totalEquity = cash + marketValue;
-			const peakEquity = Math.max(Number(acc.peakEquity), totalEquity);
-			const currentDdPct = peakEquity > 0 ? ((peakEquity - totalEquity) / peakEquity) * 100 : 0;
-			const maxDrawdownPct = Math.max(Number(acc.maxDrawdownPct), currentDdPct);
-			const dailyStart = Number(acc.dailyStartEquity) || Number(acc.initialCapital);
-			const dailyMtmPct = dailyStart > 0 ? ((totalEquity - dailyStart) / dailyStart) * 100 : 0;
-
-			let nextStatus = acc.status;
-			if (dailyMtmPct <= DAILY_LOSS_FREEZE_PCT && acc.status === "active") {
-				nextStatus = "circuit_halted";
-				import("./workspace-institutional-bridge")
-					.then(({ workspaceInstitutionalBridge }) =>
-						workspaceInstitutionalBridge.notifyAlgoRmsOrDispatchEvent({
-							portfolioId: acc.engineId,
-							eventType: "RMS_BLOCKED",
-							message: `Prop engine ${acc.engineName} halted: intraday MTM ${dailyMtmPct.toFixed(2)}% breached ${DAILY_LOSS_FREEZE_PCT}% daily loss cap.`,
-						}),
-					)
-					.catch(() => {});
-			}
-
-			const candidate: PropPaperAccount = {
-				...acc,
-				marketValue: marketValue.toFixed(2),
-				unrealizedPnl: unrealizedPnl.toFixed(2),
-				totalEquity: totalEquity.toFixed(2),
-				peakEquity: peakEquity.toFixed(2),
-				maxDrawdownPct: maxDrawdownPct.toFixed(4),
-				dailyMtmPct: dailyMtmPct.toFixed(4),
-				status: nextStatus,
+			const updated: PropPaperPosition = {
+				...pos,
+				lastLtp: quote.price.toFixed(4),
+				marketValue: mv.toFixed(2),
+				unrealizedPnl: uPnl.toFixed(2),
+				unrealizedPnlPct: uPnlPct.toFixed(4),
+				lastMarkedAt: now,
+				updatedAt: now,
 			};
 
-			const grad = evaluateGraduationGates(candidate);
-			const graduationStatus =
-				acc.executionMode === "UPSTOX_LIVE"
-					? "live"
-					: acc.executionMode === "UPSTOX_SANDBOX"
-						? "sandbox"
-						: grad.allPassed
-							? "eligible"
-							: "incubating";
+			positionUpdateTasks.push(
+				db
+					.update(propPaperPositions)
+					.set({
+						lastLtp: updated.lastLtp,
+						marketValue: updated.marketValue,
+						unrealizedPnl: updated.unrealizedPnl,
+						unrealizedPnlPct: updated.unrealizedPnlPct,
+						lastMarkedAt: now,
+						updatedAt: now,
+					})
+					.where(eq(propPaperPositions.id, pos.id)),
+			);
 
-			const [saved] = await db
-				.update(propPaperAccounts)
-				.set({
-					marketValue: candidate.marketValue,
-					unrealizedPnl: candidate.unrealizedPnl,
-					totalEquity: candidate.totalEquity,
-					peakEquity: candidate.peakEquity,
-					maxDrawdownPct: candidate.maxDrawdownPct,
-					dailyMtmPct: candidate.dailyMtmPct,
+			return updated;
+		});
+
+		if (positionUpdateTasks.length > 0) {
+			await Promise.all(positionUpdateTasks);
+		}
+
+		const positionsByEngine = new Map<string, PropPaperPosition[]>();
+		for (const p of updatedPositions) {
+			const list = positionsByEngine.get(p.engineId) ?? [];
+			list.push(p);
+			positionsByEngine.set(p.engineId, list);
+		}
+		const todayStr = getIstTradingDateKey(now);
+
+		const refreshed = await Promise.all(
+			accounts.map(async (acc) => {
+				const engPositions = positionsByEngine.get(acc.engineId) ?? [];
+				const marketValue = engPositions.reduce((s, p) => s + Number(p.marketValue), 0);
+				const unrealizedPnl = engPositions.reduce((s, p) => s + Number(p.unrealizedPnl), 0);
+				const cash = Number(acc.cashBalance);
+				const totalEquity = cash + marketValue;
+				const peakEquity = Math.max(Number(acc.peakEquity), totalEquity);
+				const currentDdPct = peakEquity > 0 ? ((peakEquity - totalEquity) / peakEquity) * 100 : 0;
+				const maxDrawdownPct = Math.max(Number(acc.maxDrawdownPct), currentDdPct);
+				const dailyStart = Number(acc.dailyStartEquity) || Number(acc.initialCapital);
+				const dailyMtmPct = dailyStart > 0 ? ((totalEquity - dailyStart) / dailyStart) * 100 : 0;
+
+				let nextStatus = acc.status;
+				if (dailyMtmPct <= DAILY_LOSS_FREEZE_PCT && acc.status === "active") {
+					nextStatus = "circuit_halted";
+					import("./workspace-institutional-bridge")
+						.then(({ workspaceInstitutionalBridge }) =>
+							workspaceInstitutionalBridge.notifyAlgoRmsOrDispatchEvent({
+								portfolioId: acc.engineId,
+								eventType: "RMS_BLOCKED",
+								message: `Prop engine ${acc.engineName} halted: intraday MTM ${dailyMtmPct.toFixed(2)}% breached ${DAILY_LOSS_FREEZE_PCT}% daily loss cap.`,
+							}),
+						)
+						.catch(() => {});
+				}
+
+				const candidate: PropPaperAccount = {
+					...acc,
+					marketValue: marketValue.toFixed(2),
+					unrealizedPnl: unrealizedPnl.toFixed(2),
+					totalEquity: totalEquity.toFixed(2),
+					peakEquity: peakEquity.toFixed(2),
+					maxDrawdownPct: maxDrawdownPct.toFixed(4),
+					dailyMtmPct: dailyMtmPct.toFixed(4),
 					status: nextStatus,
-					graduationStatus,
-					graduationChecklist: grad.checks,
-					calculationTimestamp: now,
-					updatedAt: now,
-				})
-				.where(eq(propPaperAccounts.id, acc.id))
-				.returning();
+				};
 
-			refreshed.push(saved);
+				const grad = evaluateGraduationGates(candidate);
+				const graduationStatus =
+					acc.executionMode === "UPSTOX_LIVE"
+						? "live"
+						: acc.executionMode === "UPSTOX_SANDBOX"
+							? "sandbox"
+							: grad.allPassed
+								? "eligible"
+								: "incubating";
 
-			// Upsert today's daily NAV snapshot (IST calendar date) for equity curve tracking
-			const todayStr = getIstTradingDateKey(now);
-			const initialCap = Number(saved.initialCapital) || 1;
-			const netPnlVal = Number(saved.totalEquity) - initialCap;
-			const roiPctVal = (netPnlVal / initialCap) * 100;
-			await db
-				.insert(propPaperDailySnapshots)
-				.values({
-					engineId: saved.engineId,
-					snapshotDate: todayStr,
-					totalEquity: saved.totalEquity,
-					netPnl: netPnlVal.toFixed(2),
-					roiPct: roiPctVal.toFixed(4),
-					chargesPaid: saved.totalChargesPaid,
-					drawdownPct: saved.maxDrawdownPct,
-					source: "system",
-					updatedAt: now,
-				})
-				.onConflictDoUpdate({
-					target: [
-						propPaperDailySnapshots.engineId,
-						propPaperDailySnapshots.snapshotDate,
-					],
-					set: {
+				const [saved] = await db
+					.update(propPaperAccounts)
+					.set({
+						marketValue: candidate.marketValue,
+						unrealizedPnl: candidate.unrealizedPnl,
+						totalEquity: candidate.totalEquity,
+						peakEquity: candidate.peakEquity,
+						maxDrawdownPct: candidate.maxDrawdownPct,
+						dailyMtmPct: candidate.dailyMtmPct,
+						status: nextStatus,
+						graduationStatus,
+						graduationChecklist: grad.checks,
+						calculationTimestamp: now,
+						updatedAt: now,
+					})
+					.where(eq(propPaperAccounts.id, acc.id))
+					.returning();
+
+				// Upsert today's daily NAV snapshot (IST calendar date) for equity curve tracking
+				const initialCap = Number(saved.initialCapital) || 1;
+				const netPnlVal = Number(saved.totalEquity) - initialCap;
+				const roiPctVal = (netPnlVal / initialCap) * 100;
+				await db
+					.insert(propPaperDailySnapshots)
+					.values({
+						engineId: saved.engineId,
+						snapshotDate: todayStr,
 						totalEquity: saved.totalEquity,
 						netPnl: netPnlVal.toFixed(2),
 						roiPct: roiPctVal.toFixed(4),
 						chargesPaid: saved.totalChargesPaid,
 						drawdownPct: saved.maxDrawdownPct,
+						source: "system",
 						updatedAt: now,
-					},
-				});
-		}
+					})
+					.onConflictDoUpdate({
+						target: [
+							propPaperDailySnapshots.engineId,
+							propPaperDailySnapshots.snapshotDate,
+						],
+						set: {
+							totalEquity: saved.totalEquity,
+							netPnl: netPnlVal.toFixed(2),
+							roiPct: roiPctVal.toFixed(4),
+							chargesPaid: saved.totalChargesPaid,
+							drawdownPct: saved.maxDrawdownPct,
+							updatedAt: now,
+						},
+					});
+
+				return saved;
+			}),
+		);
 
 		return refreshed;
 	}
@@ -4416,9 +4466,28 @@ class PropAlgoPaperEngine {
 	 *   and never mutates client advisory thresholds.
 	 */
 	async evaluatePropDeskLearningTelemetry(): Promise<PropDeskLearningTelemetry> {
+		const startMs = Date.now();
 		await this.ensureInitialized();
 		const accounts = await db.select().from(propPaperAccounts);
-		return evaluatePropDeskDrift(accounts);
+		const result = evaluatePropDeskDrift(accounts);
+		const criticalCount = result.driftFindings.filter((f) => f.severity === "critical").length;
+		telemetryBus.report({
+			engineId: "prop-algo-paper-engine",
+			engineName: "PRO Algo Paper & Live-OMS Engine",
+			category: "Transaction",
+			reportedAt: result.calculationTimestamp,
+			latencyMs: Date.now() - startMs,
+			qualityScore: Math.max(40, 100 - criticalCount * 15 - (result.driftFindings.length - criticalCount) * 5),
+			itemsProcessed: result.evaluatedEngines,
+			errorCount: criticalCount,
+			meta: {
+				engineVersion: result.engineVersion,
+				paperEngines: result.paperEngines,
+				liveEngines: result.liveEngines,
+				driftFindings: result.driftFindings.length,
+			},
+		});
+		return result;
 	}
 }
 

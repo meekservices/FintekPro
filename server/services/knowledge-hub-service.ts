@@ -1965,17 +1965,29 @@ export class KnowledgeHubService {
 			/* non-fatal */
 		}
 
-		// 2. Invalidate Redis cache keys
+		// 2. Invalidate Redis cache keys via non-blocking SCAN (avoids O(N) blocking KEYS)
 		try {
 			const { getSharedRedis } = await import("../utils/redis-client");
 			const redis = await getSharedRedis();
 			if (redis?.isOpen) {
-				if (region === "all") {
-					const keys = await redis.keys("cache:knowledge_hub_brief:*");
-					if (keys.length > 0) await redis.del(keys);
-				} else {
-					const keys = await redis.keys(`cache:knowledge_hub_brief:${region}:*`);
-					if (keys.length > 0) await redis.del(keys);
+				const pattern =
+					region === "all"
+						? "cache:knowledge_hub_brief:*"
+						: `cache:knowledge_hub_brief:${region}:*`;
+				const keysToDelete: string[] = [];
+				if (typeof (redis as any).scanIterator === "function") {
+					for await (const key of (redis as any).scanIterator({ MATCH: pattern, COUNT: 100 })) {
+						if (Array.isArray(key)) {
+							keysToDelete.push(...key);
+						} else if (typeof key === "string") {
+							keysToDelete.push(key);
+						}
+					}
+				} else if (typeof redis.keys === "function") {
+					keysToDelete.push(...(await redis.keys(pattern)));
+				}
+				if (keysToDelete.length > 0) {
+					await redis.del(keysToDelete);
 				}
 			}
 		} catch {

@@ -17,6 +17,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "../../db";
 import { logger } from "../../logger";
+import { telemetryBus } from "../engine-telemetry-bus";
 import {
 	etradeEquityLots,
 	etradeScheduleFaReports,
@@ -498,11 +499,28 @@ export class EtradeScheduleFaEngine {
 			result.persistedReportId = saved.id;
 		}
 
+		const latencyMs = Date.now() - startMs;
 		logger.info("[EtradeScheduleFaEngine] Schedule FA generated", {
 			event: "ETRADE_SCHEDULE_FA_GENERATED",
 			user_id: params.userId,
-			latency_ms: Date.now() - startMs,
+			latency_ms: latencyMs,
 			status: "success",
+		});
+
+		telemetryBus.report({
+			engineId: "etrade-schedule-fa-engine",
+			engineName: "E*TRADE Schedule FA & US Estate Tax Engine",
+			category: "Compliance",
+			reportedAt: result.calculation_timestamp,
+			latencyMs,
+			qualityScore: 98,
+			itemsProcessed: result.tableA3Rows.length,
+			errorCount: 0,
+			meta: {
+				engineVersion: SCHEDULE_FA_ENGINE_VERSION,
+				assessmentYear,
+				estateTaxExposureUsd: result.usEstateTaxAudit.taxableExcessUsd,
+			},
 		});
 
 		return result;

@@ -16,8 +16,12 @@ import {
 import { SEBI_TIER_CONFIGS } from "../services/model-portfolio-tier-service";
 
 describe("Model Portfolio Consolidation & Strategy Modernization Suite", () => {
-  it("maintains exactly 45 non-overlapping canonical model portfolios", () => {
-    expect(ALL_CANONICAL_PORTFOLIOS.length).toBe(45);
+  it("maintains exactly 18 non-overlapping flagship canonical model portfolios across 4 SEBI tiers", () => {
+    expect(ALL_CANONICAL_PORTFOLIOS.length).toBe(18);
+    expect(ALL_CANONICAL_PORTFOLIOS.filter((p) => p.portfolioTier === "retail_mf").length).toBe(10);
+    expect(ALL_CANONICAL_PORTFOLIOS.filter((p) => p.portfolioTier === "affluent_sif").length).toBe(3);
+    expect(ALL_CANONICAL_PORTFOLIOS.filter((p) => p.portfolioTier === "hni_pms").length).toBe(3);
+    expect(ALL_CANONICAL_PORTFOLIOS.filter((p) => p.portfolioTier === "uhni_aif").length).toBe(2);
   });
 
   it("mathematically verifies that EVERY canonical portfolio sums to exactly 100.00% holding weight", () => {
@@ -63,59 +67,75 @@ describe("Model Portfolio Consolidation & Strategy Modernization Suite", () => {
     expect(uniqueCodes.size).toBe(codes.length);
   });
 
-  it("resolves all legacy duplicate slugs to canonical targets via PORTFOLIO_ID_ALIASES", () => {
-    // Goal-based aliases
-    expect(resolveCanonicalPortfolio("childrens-education")?.id).toBe("goal-child-education");
-    expect(resolveCanonicalPortfolio("emergency-fund")?.id).toBe("goal-emergency-corpus");
-    expect(resolveCanonicalPortfolio("retirement-builder")?.id).toBe("goal-retirement");
-    expect(resolveCanonicalPortfolio("wedding-milestone")?.id).toBe("goal-wedding-fund");
-    expect(resolveCanonicalPortfolio("home-purchase")?.id).toBe("goal-home-downpayment");
-    expect(resolveCanonicalPortfolio("senior-citizen-income")?.id).toBe("goal-senior-citizen");
-    expect(resolveCanonicalPortfolio("first-time-investor")?.id).toBe("goal-starter-sip");
+  it("resolves all legacy and consolidated slugs in 1 hop to flagship canonical targets via PORTFOLIO_ID_ALIASES", () => {
+    // Every alias target MUST be an active flagship portfolio
+    for (const [legacySlug, targetId] of Object.entries(PORTFOLIO_ID_ALIASES)) {
+      const resolved = resolveCanonicalPortfolio(legacySlug);
+      expect(resolved, `Alias ${legacySlug} -> ${targetId} failed to resolve`).toBeDefined();
+      expect(resolved?.id).toBe(targetId);
+    }
 
-    // Thematic aliases
-    expect(resolveCanonicalPortfolio("banking-bfsi")?.id).toBe("thematic-bfsi");
-    expect(resolveCanonicalPortfolio("healthcare-pharma")?.id).toBe("thematic-pharma");
+    // Goal-based aliases → Flagship Core
+    expect(resolveCanonicalPortfolio("childrens-education")?.id).toBe("flexicap-allcap");
+    expect(resolveCanonicalPortfolio("emergency-fund")?.id).toBe("corp-treasury-overnight");
+    expect(resolveCanonicalPortfolio("retirement-builder")?.id).toBe("all-weather-india");
+    expect(resolveCanonicalPortfolio("wedding-milestone")?.id).toBe("debt-corporate-bond");
+    expect(resolveCanonicalPortfolio("home-purchase")?.id).toBe("debt-corporate-bond");
+    expect(resolveCanonicalPortfolio("senior-citizen-income")?.id).toBe("debt-corporate-bond");
+    expect(resolveCanonicalPortfolio("first-time-investor")?.id).toBe("flexicap-allcap");
+
+    // Thematic aliases → 2 Flagship Thematic Baskets
+    expect(resolveCanonicalPortfolio("banking-bfsi")?.id).toBe("new-age-digital-mf");
+    expect(resolveCanonicalPortfolio("healthcare-pharma")?.id).toBe("new-age-digital-mf");
     expect(resolveCanonicalPortfolio("psu-defence-atmanirbhar")?.id).toBe("thematic-defence");
-    expect(resolveCanonicalPortfolio("consumption-rural")?.id).toBe("thematic-consumption");
+    expect(resolveCanonicalPortfolio("consumption-rural")?.id).toBe("new-age-digital-mf");
     expect(resolveCanonicalPortfolio("digital-india-tech")?.id).toBe("new-age-digital-mf");
+    expect(resolveCanonicalPortfolio("thematic-clean-energy")?.id).toBe("thematic-defence");
+    expect(resolveCanonicalPortfolio("thematic-auto-mobility")?.id).toBe("thematic-defence");
 
     // Tax saver & Dividend
     expect(resolveCanonicalPortfolio("tax-saver-portfolio")?.id).toBe("tax-saver-elss");
-    expect(resolveCanonicalPortfolio("dividend-harvest")?.id).toBe("dividend-yield");
+    expect(resolveCanonicalPortfolio("dividend-harvest")?.id).toBe("blue-chip-growth");
 
     // Debt & Treasury
-    expect(resolveCanonicalPortfolio("corporate-treasury")?.id).toBe("corp-treasury-operational");
+    expect(resolveCanonicalPortfolio("corporate-treasury")?.id).toBe("corp-treasury-overnight");
     expect(resolveCanonicalPortfolio("pure-debt-portfolio")?.id).toBe("debt-corporate-bond");
-    expect(resolveCanonicalPortfolio("debt-ladder")?.id).toBe("debt-short-duration");
+    expect(resolveCanonicalPortfolio("debt-ladder")?.id).toBe("debt-corporate-bond");
+    expect(resolveCanonicalPortfolio("debt-target-maturity-2030")?.id).toBe("debt-corporate-bond");
 
     // Equity Cap
-    expect(resolveCanonicalPortfolio("passive-index")?.id).toBe("nifty50-index-alpha");
+    expect(resolveCanonicalPortfolio("passive-index")?.id).toBe("blue-chip-growth");
     expect(resolveCanonicalPortfolio("india-growth")?.id).toBe("blue-chip-growth");
-    expect(resolveCanonicalPortfolio("small-cap-alpha")?.id).toBe("smallcap-discovery");
+    expect(resolveCanonicalPortfolio("small-cap-alpha")?.id).toBe("midcap-momentum");
     expect(resolveCanonicalPortfolio("emerging-leaders")?.id).toBe("midcap-momentum");
 
-    // HNI & Wealth
+    // SIF / HNI PMS / UHNI AIF
+    expect(resolveCanonicalPortfolio("sif-inverse-hedged-alpha")?.id).toBe("sif-long-short-equity");
+    expect(resolveCanonicalPortfolio("hni-small-mid-compounders-pms")?.id).toBe("hni-focused-leaders-pms");
     expect(resolveCanonicalPortfolio("hni-wealth-compounder")?.id).toBe("hni-focused-leaders-pms");
+    expect(resolveCanonicalPortfolio("uhni-private-tech-disruptors-aif")?.id).toBe("uhni-global-opportunities-aif");
     expect(resolveCanonicalPortfolio("family-office")?.id).toBe("uhni-global-opportunities-aif");
   });
 
-  it("verifies all newly added strategies are present in the catalogue", () => {
+  it("verifies all 18 flagship strategies are present in the catalogue", () => {
     const ids = new Set(ALL_CANONICAL_PORTFOLIOS.map((p) => p.id));
-    // Retail
-    expect(ids.has("thematic-clean-energy")).toBe(true);
-    expect(ids.has("thematic-auto-mobility")).toBe(true);
-    expect(ids.has("equity-smart-beta-quality")).toBe(true);
-    expect(ids.has("debt-target-maturity-2030")).toBe(true);
-
-    // SIF
-    expect(ids.has("sif-inverse-hedged-alpha")).toBe(true);
-
-    // HNI PMS
+    expect(ids.has("all-weather-india")).toBe(true);
+    expect(ids.has("blue-chip-growth")).toBe(true);
+    expect(ids.has("flexicap-allcap")).toBe(true);
+    expect(ids.has("midcap-momentum")).toBe(true);
+    expect(ids.has("tax-saver-elss")).toBe(true);
+    expect(ids.has("thematic-defence")).toBe(true);
+    expect(ids.has("new-age-digital-mf")).toBe(true);
+    expect(ids.has("debt-corporate-bond")).toBe(true);
+    expect(ids.has("corp-treasury-overnight")).toBe(true);
+    expect(ids.has("digital-gold-accumulator")).toBe(true);
+    expect(ids.has("sif-long-short-equity")).toBe(true);
+    expect(ids.has("sif-dynamic-factor-arbitrage")).toBe(true);
+    expect(ids.has("potd-tactical-alpha")).toBe(true);
+    expect(ids.has("hni-focused-leaders-pms")).toBe(true);
+    expect(ids.has("hni-multi-asset-alpha-pms")).toBe(true);
     expect(ids.has("hni-dividend-aristocrats-pms")).toBe(true);
-    expect(ids.has("hni-small-mid-compounders-pms")).toBe(true);
-
-    // UHNI AIF
+    expect(ids.has("uhni-global-opportunities-aif")).toBe(true);
     expect(ids.has("uhni-structured-credit-aif")).toBe(true);
   });
 

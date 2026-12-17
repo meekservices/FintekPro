@@ -36,7 +36,10 @@ import { db } from "../db";
 import { modelPortfolios, modelPortfolioHoldings } from "@shared/schema";
 import { eq, sql, and } from "drizzle-orm";
 import { logger } from "../logger";
-import { resolveCanonicalPortfolio } from "../data/canonical-model-portfolios";
+import {
+  resolveCanonicalPortfolio,
+  DEPRECATED_PORTFOLIO_IDS,
+} from "../data/canonical-model-portfolios";
 
 export type PortfolioTier = "retail_mf" | "affluent_sif" | "hni_pms" | "uhni_aif";
 export type VehicleType = "MUTUAL_FUND" | "SIF_NEW_ASSET_CLASS" | "PMS_MULTI_ASSET" | "AIF_MULTI_ASSET";
@@ -908,11 +911,20 @@ const retailPortfolios = [
     },
   ];
 
-export const allPortfoliosToSeed = [...retailPortfolios, ...affluentSifPortfolios, ...hniPmsPortfolios, ...uhniAifPortfolios];
+const DEPRECATED_ID_SET = new Set(DEPRECATED_PORTFOLIO_IDS);
+
+export const allPortfoliosToSeed = [
+  ...retailPortfolios,
+  ...affluentSifPortfolios,
+  ...hniPmsPortfolios,
+  ...uhniAifPortfolios,
+].filter((p) => !DEPRECATED_ID_SET.has(p.id));
 
 export function getInstitutionalPortfolioDefinition(id: string) {
-  const fromLegacy = allPortfoliosToSeed.find((p) => p.id === id);
-  if (fromLegacy) return fromLegacy;
+  if (!DEPRECATED_ID_SET.has(id)) {
+    const fromLegacy = allPortfoliosToSeed.find((p) => p.id === id);
+    if (fromLegacy) return fromLegacy;
+  }
   const canonical = resolveCanonicalPortfolio(id);
   if (canonical) {
     return {

@@ -101,7 +101,8 @@ describe("Cross-Engine Institutional Synchronization Guarantees", () => {
 		]);
 		expect(tail.portfolioRobustnessScore).toBeGreaterThan(0);
 
-		const tds = calculateResidentTds("dividend", 6000, 6000, true);
+		// Finance Act 2025 raised Sec 194 dividend TDS threshold from ₹5,000 to ₹10,000
+		const tds = calculateResidentTds("dividend", 12000, 12000, true);
 		expect(tds.tdsApplicable).toBe(true);
 
 		for (const engineId of [

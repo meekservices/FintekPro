@@ -6,7 +6,7 @@ import {
 	stockFinancialMetrics,
 } from "@shared/schema";
 import { screenerShareholding } from "@shared/schema/screener";
-import { and, eq, sql, gte, asc, desc, count, or, ilike } from "drizzle-orm";
+import { and, eq, sql, gte, asc, desc, count, or, ilike, inArray } from "drizzle-orm";
 
 import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
@@ -1609,6 +1609,42 @@ export class StockStrategy extends BaseStrategy {
 			/* non-fatal — POTD proceeds without cross-engine overlays */
 		}
 
+		// ── Cross-Engine Synergy: Pre-batch screener_shareholding on readDb (eliminates N+1 per-stock queries) ──
+		const shareholdingMap = new Map<string, { promoterHolding: number | null; pledgedShares: number | null }>();
+		let shareholdingBatchLoaded = false;
+		const upperSymbols = Array.from(
+			new Set(eligibleStocks.map((s) => (s.symbol ?? "").toUpperCase()).filter(Boolean)),
+		);
+		if (upperSymbols.length > 0) {
+			try {
+				const shBatchRows = await Promise.race([
+					readDb
+						.select({
+							symbol: screenerShareholding.symbol,
+							promoterHolding: screenerShareholding.promoterHolding,
+							pledgedShares: screenerShareholding.pledgedShares,
+						})
+						.from(screenerShareholding)
+						.where(inArray(screenerShareholding.symbol, upperSymbols))
+						.orderBy(desc(screenerShareholding.quarterDate)),
+					new Promise<any[]>((_, reject) => setTimeout(() => reject(new Error("DB timeout")), 1500)),
+				]);
+				for (const row of shBatchRows) {
+					const symKey = (row.symbol ?? "").toUpperCase();
+					if (!symKey || shareholdingMap.has(symKey)) continue; // ordered desc by quarterDate → first row is latest
+					const prom = row.promoterHolding != null ? Number.parseFloat(String(row.promoterHolding)) : null;
+					const pledge = row.pledgedShares != null ? Number.parseFloat(String(row.pledgedShares)) : null;
+					shareholdingMap.set(symKey, {
+						promoterHolding: prom != null && Number.isFinite(prom) ? prom : null,
+						pledgedShares: pledge != null && Number.isFinite(pledge) ? pledge : null,
+					});
+				}
+				shareholdingBatchLoaded = true;
+			} catch {
+				/* non-fatal — individual score() fallback still guards against missing batch */
+			}
+		}
+
 		// Initial pass: fast quantitative scoring without external AI boost (runs in <5ms)
 		const scoringTasks = eligibleStocks.map((stock) => async () => {
 			const symUpper = stock.symbol ? stock.symbol.toUpperCase() : "";
@@ -1619,6 +1655,9 @@ export class StockStrategy extends BaseStrategy {
 				: null;
 			const isEarlyBreakout = this.detectEarlyBreakout(stock, enriched, rsiVal);
 			const alphaBasketBonus = symUpper ? (crossEngineSignals?.activeBySymbol.get(symUpper)?.scoreBonus ?? 0) : 0;
+			const shareholdingOverride = shareholdingBatchLoaded
+				? (symUpper ? (shareholdingMap.get(symUpper) ?? null) : null)
+				: undefined;
 			return {
 				stock,
 				enriched,
@@ -1634,6 +1673,7 @@ export class StockStrategy extends BaseStrategy {
 					thematicInfo,
 					isEarlyBreakout,
 					false, // fast quant-only pass
+					shareholdingOverride,
 				),
 			};
 		});
@@ -1889,20 +1929,24 @@ export class StockStrategy extends BaseStrategy {
 					.toLowerCase()
 					.includes("risk_off");
 
-			let promoterPledgePct: number | null = null;
-			try {
-				const shRows = await db
-					.select({ pledgedShares: screenerShareholding.pledgedShares })
-					.from(screenerShareholding)
-					.where(eq(screenerShareholding.symbol, candSymUpper))
-					.orderBy(desc(screenerShareholding.quarterDate))
-					.limit(1);
-				if (shRows[0]?.pledgedShares != null) {
-					const parsedPledge = Number(shRows[0].pledgedShares);
-					if (Number.isFinite(parsedPledge)) promoterPledgePct = parsedPledge;
+			let promoterPledgePct: number | null = shareholdingBatchLoaded
+				? (shareholdingMap.get(candSymUpper)?.pledgedShares ?? null)
+				: null;
+			if (!shareholdingBatchLoaded) {
+				try {
+					const shRows = await readDb
+						.select({ pledgedShares: screenerShareholding.pledgedShares })
+						.from(screenerShareholding)
+						.where(eq(screenerShareholding.symbol, candSymUpper))
+						.orderBy(desc(screenerShareholding.quarterDate))
+						.limit(1);
+					if (shRows[0]?.pledgedShares != null) {
+						const parsedPledge = Number(shRows[0].pledgedShares);
+						if (Number.isFinite(parsedPledge)) promoterPledgePct = parsedPledge;
+					}
+				} catch {
+					/* non-fatal — missing shareholding row = no pledge veto */
 				}
-			} catch {
-				/* non-fatal — missing shareholding row = no pledge veto */
 			}
 
 			let stockGuardrailReport = evaluateStockInstitutionalGuardrails({
@@ -2210,6 +2254,8 @@ export class StockStrategy extends BaseStrategy {
 		isEarlyBreakoutFlag?: boolean | null,
 		/** Whether to evaluate AI Alpha Boost (defaults to true; set to false for fast initial batch quant ranking) */
 		includeAiBoost = true,
+		/** Optional pre-batched shareholding data from pickBestForSector() to avoid N+1 DB queries */
+		shareholdingOverride?: { promoterHolding: number | null; pledgedShares: number | null } | null,
 	): Promise<number> {
 		let score = 0;
 		const rsiForScore = rsiOverride ?? enriched?.technicals?.rsi ?? null;
@@ -2297,9 +2343,12 @@ export class StockStrategy extends BaseStrategy {
 			let promoterHolding = stock.promoterHolding != null ? Number(stock.promoterHolding) : null;
 			let pledgedPct = stock.promoterPledgePct != null ? Number(stock.promoterPledgePct) : null;
 
-			if (promoterHolding === null && pledgedPct === null) {
+			if (promoterHolding === null && pledgedPct === null && shareholdingOverride !== undefined) {
+				promoterHolding = shareholdingOverride?.promoterHolding ?? null;
+				pledgedPct = shareholdingOverride?.pledgedShares ?? null;
+			} else if (promoterHolding === null && pledgedPct === null) {
 				const queryWithTimeout = Promise.race([
-					db
+					readDb
 						.select({
 							promoterHolding: screenerShareholding.promoterHolding,
 							pledgedShares: screenerShareholding.pledgedShares,

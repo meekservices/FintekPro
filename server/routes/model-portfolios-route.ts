@@ -55,8 +55,15 @@ import {
 import { getInstrument } from "../data/instrument-registry";
 import { lookupByISIN, lookupByNSESymbol } from "../services/isin-registry-service";
 import { unifiedStockPriceService } from "../services/unified-stock-price-service";
-import { modelPortfolioAlgoService, ALGO_ENGINE_VERSION } from "../services/model-portfolio-algo-service";
-import { calculateIntegerShareAllocation } from "../services/model-portfolio-share-sizing";
+import {
+  modelPortfolioAlgoService,
+  ALGO_ENGINE_VERSION,
+  calculateIntegerShareAllocation,
+  analyzeAlphaGaps,
+  generateOptimizationSuggestions,
+  applyApprovedReplacements,
+  modelPortfolioExecutionManager,
+} from "../services/model-portfolio";
 import { stockIntersectionAnalysisService } from "../services/stock-intersection-analysis-service";
 import { portfolioXrayEngine } from "../services/portfolio/portfolio-xray-engine";
 import {
@@ -6320,7 +6327,6 @@ modelPortfoliosRouter.get("/admin/alpha-analysis", requireAdmin, async (_req: Re
 
   const t0 = Date.now();
   try {
-    const { analyzeAlphaGaps } = await import("../services/model-portfolio-optimizer");
     const analyses = await analyzeAlphaGaps();
     const critical = analyses.filter(a => a.status === "critical" || a.status === "underperforming");
     return res.json({
@@ -6346,7 +6352,6 @@ modelPortfoliosRouter.post("/admin/optimize-alpha", requireAdmin, async (req: Re
   const t0 = Date.now();
   try {
     const { portfolioIds } = req.body as { portfolioIds?: string[] };
-    const { generateOptimizationSuggestions } = await import("../services/model-portfolio-optimizer");
     const suggestions = await generateOptimizationSuggestions(portfolioIds);
     return res.json({
       success: true,
@@ -6390,7 +6395,6 @@ modelPortfoliosRouter.post("/admin/apply-optimization", requireAdmin, async (req
     // Use client-supplied key; fall back to server-generated UUID for backwards compat.
     // Clients SHOULD always supply idempotencyKey for cross-retry dedup guarantees.
     const resolvedKey = idempotencyKey?.trim() || crypto.randomUUID();
-    const { applyApprovedReplacements } = await import("../services/model-portfolio-optimizer");
     const result = await applyApprovedReplacements(portfolioId, replacements, advisorId, resolvedKey);
     return res.json({
       success: true,
@@ -7393,7 +7397,6 @@ modelPortfoliosRouter.post("/:id/execution-mode", async (req: Request, res: Resp
     const { executionMode, maxCapitalAllocated, maxTradeAmountPerLeg, dailyLossCapPct, maxSlippageToleranceBps } = req.body || {};
     const actorId = (req as any).user?.id?.toString() || "portfolio_manager";
 
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const result = await modelPortfolioExecutionManager.switchExecutionMode(
       id,
       {
@@ -7430,7 +7433,6 @@ modelPortfoliosRouter.get("/:id/pilot-metrics", async (req: Request, res: Respon
   const t0 = Date.now();
   try {
     const { id } = req.params;
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const metrics = await modelPortfolioExecutionManager.getPilotExecutionMetrics(id);
 
     return res.json({
@@ -7460,7 +7462,6 @@ modelPortfoliosRouter.post("/:id/pilot-execution/run", async (req: Request, res:
     const { capitalAllocated, forceRebalance } = req.body || {};
     const actorId = (req as any).user?.id?.toString() || "pilot_manager";
 
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const result = await modelPortfolioExecutionManager.runProprietaryPilotExecution(id, {
       capitalAllocated: capitalAllocated ? Number(capitalAllocated) : undefined,
       actorId,
@@ -7497,7 +7498,6 @@ modelPortfoliosRouter.post("/:id/client-proposals/generate", async (req: Request
       return res.status(400).json({ success: false, error_code: "MISSING_CLIENT_ID", message: "clientId is required" });
     }
 
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const proposal = await modelPortfolioExecutionManager.generateClientRebalanceProposal(clientId, id, {
       clientPan,
       totalPortfolioValue: totalPortfolioValue ? Number(totalPortfolioValue) : undefined,
@@ -7528,7 +7528,6 @@ modelPortfoliosRouter.get("/client-proposals/:token", async (req: Request, res: 
   const t0 = Date.now();
   try {
     const { token } = req.params;
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const proposal = await modelPortfolioExecutionManager.getClientRebalanceProposal(token);
 
     if (!proposal) {
@@ -7564,7 +7563,6 @@ modelPortfoliosRouter.post("/client-proposals/:token/approve", async (req: Reque
     const ipAddress = req.ip || (req.headers["x-forwarded-for"] as string) || "127.0.0.1";
     const userAgent = req.headers["user-agent"] || "FintekPro App";
 
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const execResult = await modelPortfolioExecutionManager.approveAndExecuteClientRebalance(token, {
       userId,
       clientPan,
@@ -7599,7 +7597,6 @@ modelPortfoliosRouter.get("/:id/discretionary-pma-status/:clientId", async (req:
     const { id, clientId } = req.params;
     const portfolioValue = Number(req.query.portfolioValue) || 5_000_000;
 
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const pmaStatus = await modelPortfolioExecutionManager.verifyDiscretionarySuitability(clientId, id, portfolioValue);
 
     return res.json({
@@ -7632,7 +7629,6 @@ modelPortfoliosRouter.post("/:id/discretionary-stp/execute", async (req: Request
       return res.status(400).json({ success: false, error_code: "MISSING_CLIENT_ID", message: "clientId is required" });
     }
 
-    const { modelPortfolioExecutionManager } = await import("../services/model-portfolio-execution-manager");
     const result = await modelPortfolioExecutionManager.executeDiscretionarySTP(clientId, id, {
       portfolioValue: portfolioValue ? Number(portfolioValue) : 5_000_000,
       clientPan,

@@ -28,7 +28,7 @@
  *   - All changes logged: event = "AI_PORTFOLIO_OPTIMIZATION_APPLIED".
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { sql, eq } from "drizzle-orm";
 import { modelPortfolios } from "../../shared/schema";
 import { logger } from "../logger";
@@ -36,6 +36,7 @@ import { upstoxMarketDataService } from "./upstox-market-data-service";
 import { proThematicScreenerService, type ThematicSynergyInfo } from "./pro-thematic-screener-service";
 import { checkRiskBudget } from "./portfolio-risk-guard";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 export const OPTIMIZER_MODEL_VERSION = "FASP-AI v3.0 / optimizer-v1";
@@ -232,9 +233,11 @@ function classifyStatus(gap: number): AlphaAnalysis["status"] {
  * benchmark (otherwise, no holding would appear "below average").
  */
 export async function analyzeAlphaGaps(): Promise<AlphaAnalysis[]> {
-  const rows = await db.select().from(modelPortfolios);
+  const rows = await readDb.select().from(modelPortfolios);
   const ts = new Date().toISOString();
   const results: AlphaAnalysis[] = [];
+  const cmcb = centralMacroContextBus.getSynchronousSnapshot();
+  const macroHurdleBoost = !cmcb.isDegraded ? (cmcb.fleetDirectives?.modelHurdleRateBoost ?? 0) : 0;
 
   // Collect all stock symbols where currentReturn is missing to enrich them dynamically
   const missingReturnSymbols = new Set<string>();
@@ -251,7 +254,7 @@ export async function analyzeAlphaGaps(): Promise<AlphaAnalysis[]> {
   if (missingReturnSymbols.size > 0) {
     try {
       const symArr = Array.from(missingReturnSymbols);
-      const dmRows = await db.execute(sql`
+      const dmRows = await readDb.execute(sql`
         SELECT symbol, return_1y
         FROM screener_derived_metrics
         WHERE symbol IN (${sql.join(symArr.map(s => sql`${s}`), sql`, `)})
@@ -306,9 +309,9 @@ export async function analyzeAlphaGaps(): Promise<AlphaAnalysis[]> {
     }
 
     const trueAlpha  = cagr1Y - benchCagr;
-    // Fix #16: use risk-profile-aware alpha ratio instead of a flat 0.20 for all portfolios
+    // Fix #16 + CMCB synergy: risk-profile-aware alpha ratio + live macro hurdle boost
     const riskProfile = String(p.riskProfile ?? "default").toLowerCase();
-    const targetAlpha = benchCagr * (TARGET_ALPHA_BY_RISK[riskProfile] ?? TARGET_ALPHA_BY_RISK.default);
+    const targetAlpha = benchCagr * (TARGET_ALPHA_BY_RISK[riskProfile] ?? TARGET_ALPHA_BY_RISK.default) + macroHurdleBoost;
     const alphaGap   = targetAlpha - trueAlpha;
     const status     = classifyStatus(alphaGap);
 
