@@ -728,6 +728,9 @@ export const AlpacaClientHub = lazyWithRetry(
 export const OpenAccountPage = lazyWithRetry(
 	() => import("@/pages/us-trading/open-account"),
 );
+export const EtradeStockPlanPage = lazyWithRetry(
+	() => import("@/pages/etrade-stock-plan"),
+);
 export const AlpacaMarketExplorer = lazyWithRetry(
 	() => import("@/pages/alpaca-market-explorer"),
 );

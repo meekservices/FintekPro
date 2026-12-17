@@ -49,3 +49,4 @@ export * from "./alpha-baskets";
 export * from "./prop-algo-paper";
 export * from "./nism-monetization";
 export * from "./ca-company-compliance";
+export * from "./etrade-stock-plan";

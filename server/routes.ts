@@ -70,6 +70,7 @@ import { registerPlatformStatsRoutes } from "./routes/platform-stats-routes";
 import { registerPortalSystemRoutes } from "./routes/portal-system";
 import { registerBondsMarketRoutes } from "./routes/bonds-market";
 import crossBorderTaxRouter from "./routes/cross-border-tax-routes";
+import etradeStockPlanRouter from "./routes/etrade-stock-plan-routes";
 import { registerUserProfileKYCRoutes } from "./routes/user-profile-kyc";
 import yieldCurveRoutes from "./routes/yield-curve";
 import { registerReportsInlineRoutes } from "./routes/reports-inline";
@@ -761,6 +762,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
 	// Cross-Border Indo-US Tax & Regulatory Engine: /api/cross-border/*
 	app.use("/api/cross-border", crossBorderTaxRouter);
+
+	// E*TRADE from Morgan Stanley RSU / Stock Plan & Schedule FA Connector: /api/etrade-stock-plan/*
+	app.use("/api/etrade-stock-plan", etradeStockPlanRouter);
 
 	// Monte Carlo Goal Simulation: /api/goal-planning/*
 	app.use("/api/goal-planning", monteCarloGoalRouter);

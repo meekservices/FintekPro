@@ -17,6 +17,7 @@ import {
   runFnOContractFlagRepair,
   runDbEfficiencyIndexesAndSnapshotsRepair,
 } from "./schema-repairs";
+import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
 async function main() {
   console.log("Starting FintekPro schema repair job...");
@@ -31,6 +32,8 @@ async function main() {
   await applyFinancialInstrumentsCacheColumns();
   console.log("Phase C-2 — ensuring asset_metadata_cache table...");
   await ensureAssetMetadataCacheTable();
+  console.log("Phase C-3 — ensuring E*TRADE Stock Plan & Schedule FA tables...");
+  await ensureEtradeStockPlanTables();
 
   // ── Phase D: FASP-5 & FASP-6 portfolio seeds ──────────────────────────────
   // Uses Drizzle ORM db.insert().onConflictDoNothing() — same pattern as the

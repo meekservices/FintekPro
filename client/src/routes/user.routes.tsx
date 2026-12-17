@@ -362,6 +362,7 @@ import {
 	AlpacaMarketExplorer,
 	TreasuryDashboard,
 	AlpacaClientHub,
+	EtradeStockPlanPage,
 	USTrading,
 	GlobalAdvisoryPage,
 	GlobalTrading,
@@ -577,6 +578,8 @@ export function UserProtectedRoutes() {
 				<Route path="/us-trading/hub" component={AlpacaClientHub} />
 				<Route path="/us-trading/classic" component={USTrading} />
 				<Route path="/us-trading/open-account" component={OpenAccountPage} />
+				<Route path="/us-trading/etrade" component={EtradeStockPlanPage} />
+				<Route path="/etrade-stock-plan" component={EtradeStockPlanPage} />
 				<Route path="/cart" component={Cart} />
 				<Route path="/unified-cart" component={UnifiedCart} />
 				<Route path="/investment-cart" component={UnifiedCart} />
