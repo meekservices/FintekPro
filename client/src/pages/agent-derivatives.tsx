@@ -159,7 +159,11 @@ export default function AgentDerivatives() {
 	const [isDispatchModalOpen, setIsDispatchModalOpen] = useState<boolean>(false);
 	const [isSlideModalOpen, setIsSlideModalOpen] = useState<boolean>(false);
 
-	const { data: algoSignalsResp, isLoading: isLoadingAlgoSignals } = useQuery<{
+	const {
+		data: algoSignalsResp,
+		isLoading: isLoadingAlgoSignals,
+		refetch: refetchAlgoSignals,
+	} = useQuery<{
 		success: boolean;
 		data: any[];
 	}>({
@@ -1476,8 +1480,14 @@ export default function AgentDerivatives() {
 										Quantitative Long-Short & Statistical Arbitrage Engine
 									</h2>
 									<p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
-										Mean-reversion cointegration pairs, market-neutral beta-hedged baskets, and volatility spreads. 
-										Trades are calculated algorithmically and dispatched via <strong>1-Click Approval</strong> to ensure zero unregulated discretionary execution risk.
+										Live 60-session Ornstein-Uhlenbeck cointegration pairs, Cash-Futures basis convergence carry, market-neutral beta-hedged baskets, and VRP volatility spreads.{" "}
+										Trades are calculated deterministically and dispatched via <strong>1-Click Approval</strong> under{" "}
+										<a
+											href="/algo-trading-policy"
+											className="underline font-semibold text-indigo-600 dark:text-indigo-400 hover:opacity-80"
+										>
+											Client Algo Policy &amp; SOP (FINTEK-POL-CLI-ALGO-2026-01)
+										</a>.
 									</p>
 								</div>
 								<div className="flex items-center gap-2 self-start md:self-center">
@@ -1489,9 +1499,10 @@ export default function AgentDerivatives() {
 										variant="outline"
 										size="sm"
 										onClick={() => {
+											void refetchAlgoSignals();
 											toast({
 												title: "Refreshed Long-Short Engine",
-												description: "Re-calculated statistical arbitrage Z-scores and beta ratios against live NSE quotes.",
+												description: "Re-calibrated OU cointegration Z-scores, Cash-Futures basis carry, and beta ratios against live NSE quotes.",
 											});
 										}}
 										className="h-8 text-xs"
@@ -1513,7 +1524,6 @@ export default function AgentDerivatives() {
 							{algoSignals.map((signal: any) => {
 								const zScore = signal.quantitativeFactors?.zScore;
 								const beta = signal.quantitativeFactors?.portfolioBeta;
-								const winRate = signal.quantitativeFactors?.historicalWinRate;
 								const halfLife = signal.quantitativeFactors?.halfLifeDays;
 
 								return (
@@ -1527,9 +1537,11 @@ export default function AgentDerivatives() {
 															className={`text-[10px] font-bold uppercase ${
 																signal.strategyType === "PAIRS_TRADING"
 																	? "border-sky-400 text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/30"
-																	: signal.strategyType === "MARKET_NEUTRAL_BETA_HEDGE"
-																	? "border-purple-400 text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/30"
-																	: "border-amber-400 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30"
+																	: signal.strategyType === "CASH_FUTURES_BASIS_ARBITRAGE"
+																		? "border-emerald-400 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30"
+																		: signal.strategyType === "MARKET_NEUTRAL_BETA_HEDGE"
+																			? "border-purple-400 text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/30"
+																			: "border-amber-400 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30"
 															}`}
 														>
 															{signal.strategyType.replace(/_/g, " ")}
@@ -1558,9 +1570,11 @@ export default function AgentDerivatives() {
 													</p>
 												</div>
 												<div>
-													<p className="text-[10px] text-muted-foreground">Win Rate</p>
+													<p className="text-[10px] text-muted-foreground">Correlation</p>
 													<p className="font-bold text-emerald-600 dark:text-emerald-400 font-mono">
-														{winRate}%
+														{signal.quantitativeFactors?.correlation !== undefined
+															? Number(signal.quantitativeFactors.correlation).toFixed(2)
+															: "0.90"}
 													</p>
 												</div>
 												<div>

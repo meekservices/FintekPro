@@ -1158,6 +1158,7 @@ class PropAlgoPaperEngine {
 	private ordersInCurrentSec = 0;
 	private liveUsdInrRate = USD_INR_RATE;
 	private currentCycleOrders: Array<{ engineId: string; symbol: string; action: "BUY" | "SELL" }> = [];
+	private lastRegimeSnapshot: IntradayRegimeSnapshot | null = null;
 
 	/**
 	 * Refreshes the live USD/INR FX spot rate from FintekPro's verified macro SSOT
@@ -1532,6 +1533,9 @@ class PropAlgoPaperEngine {
 			} else {
 				priceMap = fetched;
 			}
+		}
+		if (priceMap.size > 0) {
+			this.lastRegimeSnapshot = classifyIntradayMarketRegime(Array.from(priceMap.values()));
 		}
 		const now = new Date();
 
@@ -2864,9 +2868,17 @@ class PropAlgoPaperEngine {
 			return roiB - roiA;
 		});
 
+		const realMoneyAtRisk = accounts
+			.filter((a) => a.executionMode === "UPSTOX_LIVE")
+			.reduce((s, a) => s + Number(a.marketValue), 0);
+		const driftTelemetry = evaluatePropDeskDrift(accounts);
+		const intradayRegime = this.lastRegimeSnapshot ?? classifyIntradayMarketRegime([]);
+
 		return {
 			marketFilter: market,
 			usdInrRate: this.liveUsdInrRate,
+			intradayRegime,
+			driftFindings: driftTelemetry.driftFindings,
 			totalInitialCapital: Number(totalInitial.toFixed(2)),
 			totalEquity: Number(totalEquity.toFixed(2)),
 			totalCash: Number(totalCash.toFixed(2)),
@@ -2888,7 +2900,7 @@ class PropAlgoPaperEngine {
 						),
 					}
 				: null,
-			realMoneyAtRisk: 0,
+			realMoneyAtRisk: Number(realMoneyAtRisk.toFixed(2)),
 			engineVersion: PROP_PAPER_ENGINE_VERSION,
 			calculationTimestamp: new Date().toISOString(),
 			accounts,

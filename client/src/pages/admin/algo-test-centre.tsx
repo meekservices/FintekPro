@@ -105,6 +105,22 @@ interface PropPaperAccount {
 interface OverviewPayload {
 	marketFilter?: "all" | "india" | "us";
 	usdInrRate?: number;
+	intradayRegime?: {
+		regime: "TRENDING_CALM" | "CHOPPY_ROTATION" | "HIGH_VOL_STRESS" | "CRISIS_SHOCK";
+		avgAbsMovePct: number;
+		breadthRatio: number;
+		sampleSize: number;
+		rationale: string;
+	};
+	driftFindings?: Array<{
+		engineId: string;
+		executionMode: string;
+		metric: string;
+		currentValue: number;
+		threshold: number;
+		severity: "warning" | "critical";
+		reason: string;
+	}>;
 	totalInitialCapital: number;
 	totalEquity: number;
 	totalCash: number;
@@ -160,6 +176,7 @@ interface PropPaperTrade {
 	totalCharges: string;
 	netPnl: string | null;
 	signalRationale: string;
+	factorsConsidered?: string[];
 	rmsChecksPassed: boolean;
 	executedAt: string;
 }
@@ -282,11 +299,17 @@ export default function AlgoTestCentrePage() {
 		mutationFn: () =>
 			apiRequest("/api/admin/algo-test-centre/run-cycle", { method: "POST" }),
 		onSuccess: (res: {
-			data?: { executedTrades: number; skippedNoPrice: number; rmsBlocked: number };
+			data?: {
+				executedTrades: number;
+				skippedNoPrice: number;
+				rmsBlocked: number;
+				whipsawBlocked?: number;
+				intradayRegime?: string;
+			};
 		}) => {
 			toast({
-				title: "Paper Evaluation Cycle Complete",
-				description: `Simulated ${res?.data?.executedTrades ?? 0} trade(s) on live exchange prices (${res?.data?.skippedNoPrice ?? 0} skipped, ${res?.data?.rmsBlocked ?? 0} RMS-halted).`,
+				title: `Paper Evaluation Cycle Complete${res?.data?.intradayRegime ? ` (${res.data.intradayRegime})` : ""}`,
+				description: `Simulated ${res?.data?.executedTrades ?? 0} trade(s) on live exchange prices (${res?.data?.skippedNoPrice ?? 0} skipped, ${res?.data?.rmsBlocked ?? 0} RMS-halted, ${res?.data?.whipsawBlocked ?? 0} whipsaw-cooled).`,
 			});
 			invalidateAll();
 		},
@@ -585,6 +608,79 @@ export default function AlgoTestCentrePage() {
 				</Card>
 			</div>
 
+			{/* Institutional Multi-Strategy Regime, VRP Playbook & Execution Learning HUD */}
+			<Card className="border-primary/20 bg-muted/20">
+				<CardContent className="p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+					<div className="space-y-1">
+						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+							Intraday Volatility Regime
+						</div>
+						<div className="flex items-center gap-2 flex-wrap">
+							<Badge
+								variant="outline"
+								className={
+									overview?.intradayRegime?.regime === "CRISIS_SHOCK"
+										? "border-red-500/40 bg-red-500/10 text-red-500 font-mono"
+										: overview?.intradayRegime?.regime === "HIGH_VOL_STRESS"
+											? "border-amber-500/40 bg-amber-500/10 text-amber-500 font-mono"
+											: overview?.intradayRegime?.regime === "CHOPPY_ROTATION"
+												? "border-sky-500/40 bg-sky-500/10 text-sky-500 font-mono"
+												: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500 font-mono"
+								}
+							>
+								{overview?.intradayRegime?.regime ?? "TRENDING_CALM"}
+							</Badge>
+							<span className="font-mono text-muted-foreground">
+								Dispersion {(overview?.intradayRegime?.avgAbsMovePct ?? 0).toFixed(2)}% · Breadth{" "}
+								{((overview?.intradayRegime?.breadthRatio ?? 0.5) * 100).toFixed(0)}%
+							</span>
+						</div>
+					</div>
+
+					<div className="space-y-1">
+						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+							Active VRP Derivative Playbook
+						</div>
+						<div className="font-medium text-foreground">
+							{overview?.intradayRegime?.regime === "CHOPPY_ROTATION" ||
+							overview?.intradayRegime?.regime === "HIGH_VOL_STRESS" ||
+							overview?.intradayRegime?.regime === "CRISIS_SHOCK"
+								? "4-Leg Iron Condor (76–78% POP · Untested-Wing Roll)"
+								: "Credit Verticals / Breakout Spreads (72% POP · 55% Harvester)"}
+						</div>
+						<div className="text-[11px] text-muted-foreground">
+							Pre-trade Net-of-Friction Expectancy Gate · 14:45 IST STT Guard
+						</div>
+					</div>
+
+					<div className="space-y-1">
+						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+							PRO Execution Learning &amp; Drift
+						</div>
+						<div className="flex items-center gap-2 flex-wrap">
+							{(overview?.driftFindings?.length ?? 0) === 0 ? (
+								<Badge
+									variant="outline"
+									className="border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+								>
+									0 Drift Alerts · Optimal
+								</Badge>
+							) : (
+								<Badge
+									variant="outline"
+									className="border-amber-500/40 bg-amber-500/10 text-amber-500"
+								>
+									{overview?.driftFindings?.length} Drift Alert(s) Active
+								</Badge>
+							)}
+							<span className="text-[11px] text-muted-foreground">
+								Same-day whipsaw lock active
+							</span>
+						</div>
+					</div>
+				</CardContent>
+			</Card>
+
 			{/* Daily Equity Curve */}
 			{equityCurve.length > 0 && (
 				<Card>
@@ -807,7 +903,7 @@ export default function AlgoTestCentrePage() {
 						<CardHeader>
 							<CardTitle className="text-base">Open Virtual Paper Positions</CardTitle>
 							<CardDescription>
-								Marked to latest exchange-synced LTP (no synthetic prices). Stop-loss 4% / Target 8% enforced per cycle.
+								Marked to live exchange LTP (Alpaca IEX Snapshots &amp; Upstox NSE). Enforces Breakeven/Trailing SL, 55% VRP Credit Harvester, Untested-Wing Roll Defense, Thursday 14:45 IST Expiry STT Guard, and Short-First Atomic Unwind.
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
@@ -837,6 +933,16 @@ export default function AlgoTestCentrePage() {
 													<TableCell className="font-mono text-xs">{pos.engineId}</TableCell>
 													<TableCell className="font-semibold">
 														{pos.symbol}{" "}
+														<Badge
+															variant="outline"
+															className={`text-[10px] ml-1 ${
+																pos.side === "SHORT"
+																	? "border-amber-500/40 text-amber-500"
+																	: "border-emerald-500/40 text-emerald-500"
+															}`}
+														>
+															{pos.side || "LONG"}
+														</Badge>
 														<Badge variant="outline" className="text-[10px] ml-1">
 															{pos.segment}
 														</Badge>
@@ -916,7 +1022,17 @@ export default function AlgoTestCentrePage() {
 																{tr.action}
 															</Badge>
 														</TableCell>
-														<TableCell className="font-medium">{tr.symbol}</TableCell>
+														<TableCell className="font-medium max-w-xs">
+															<div>{tr.symbol}</div>
+															{tr.signalRationale && (
+																<div
+																	className="text-[10px] text-muted-foreground truncate"
+																	title={tr.signalRationale}
+																>
+																	{tr.signalRationale}
+																</div>
+															)}
+														</TableCell>
 														<TableCell>{tr.quantity}</TableCell>
 														<TableCell className="text-xs">
 															{formatINR(tr.signalPrice)} → {formatINR(tr.simulatedFillPrice)}
@@ -1010,6 +1126,18 @@ export default function AlgoTestCentrePage() {
 								<div className="font-semibold">4. FEMA / ODI / GIFT City IFSC (US Alpaca)</div>
 								<p className="text-xs text-muted-foreground">
 									US Alpaca paper engines are evaluated in virtual INR/USD. Moving US prop trading to real money requires RBI FEMA/ODI or GIFT City IFSC compliance approval in addition to passing all 8 graduation gates. Paper performance does not guarantee live profits.
+								</p>
+							</div>
+							<div className="p-3 rounded-lg border space-y-1">
+								<div className="font-semibold">5. Multi-Strategy Volatility Targeting &amp; Whipsaw Lock</div>
+								<p className="text-xs text-muted-foreground">
+									Dynamically throttles directional momentum sizing in CHOPPY_ROTATION (0.60x) and HIGH_VOL_STRESS (0.45x), halts directional entries in CRISIS_SHOCK (0.00x), and blocks same-day re-entry on symbols stopped out at a loss.
+								</p>
+							</div>
+							<div className="p-3 rounded-lg border space-y-1">
+								<div className="font-semibold">6. VRP Derivative Playbook &amp; Expectancy Hurdle</div>
+								<p className="text-xs text-muted-foreground">
+									Matches 4-leg Iron Condors and Credit Spreads to live volatility regimes, enforces net-of-friction positive expectancy (≥2.5x statutory STT/fees/slippage), 1.5% bid-ask liquidity cap, 55% credit harvesting, Thursday 14:45 IST STT guard, and short-first atomic unwind.
 								</p>
 							</div>
 						</CardContent>
