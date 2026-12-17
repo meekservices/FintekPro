@@ -700,6 +700,45 @@ export class PickOfTheDayService {
 			confidence: any;
 		}> = [];
 
+		// Pre-batch UICS Quarantine + News Grounding across all raw strategy candidates concurrently (concurrency 6)
+		// so Gate 8 inside the sequential cross-asset concentration loop resolves in 0ms instead of blocking 1-by-1.
+		const allRawCandidates: Array<{ category: PickCategory; pick: DailyPickData }> = [];
+		for (const cat of categories) {
+			const out = strategyOutputByCategory.get(cat);
+			if (out && !out.error && out.picks.length > 0) {
+				for (const p of out.picks) {
+					allRawCandidates.push({ category: cat, pick: p });
+				}
+			}
+		}
+		const precheckedAsyncGates = new Map<
+			string,
+			{ uicsResult: { allowed: boolean; reason?: string }; groundResult: any }
+		>();
+		await runWithConcurrency(allRawCandidates, 6, async ({ category: cat, pick: p }) => {
+			const gateKey = `${cat}:::${(p.symbol || p.instrumentName || "").trim().toUpperCase()}`;
+			if (precheckedAsyncGates.has(gateKey)) return;
+			const needsGrounding = cat === "listed_stocks" || cat === "unlisted" || cat === "pre_ipo";
+			const [uicsResult, groundResult] = await Promise.all([
+				p.symbol
+					? unifiedInstrumentConsensusService
+							.isBuyAllowed(p.symbol)
+							.catch(() => ({ allowed: true, reason: undefined }))
+					: Promise.resolve({ allowed: true, reason: undefined }),
+				needsGrounding
+					? pickNewsGrounding
+							.verifyCandidate(p.instrumentName, p.symbol || p.instrumentName, cat)
+							.catch((groundErr) => {
+								logger.warn(
+									`[PickOfTheDay] Grounding check error for ${p.instrumentName} (non-fatal): ${groundErr}`,
+								);
+								return null;
+							})
+					: Promise.resolve(null),
+			]);
+			precheckedAsyncGates.set(gateKey, { uicsResult, groundResult });
+		});
+
 		for (const category of categories) {
 			const stratOut = strategyOutputByCategory.get(category);
 			if (!stratOut || stratOut.error) {
@@ -714,6 +753,11 @@ export class PickOfTheDayService {
 
 			try {
 				const { strategy, recentIds, picks, stratLatencyMs } = stratOut;
+				let acceptedThisCategory = 0;
+				const vetoReasons: Record<string, number> = {};
+				const bumpVeto = (reason: string) => {
+					vetoReasons[reason] = (vetoReasons[reason] || 0) + 1;
+				};
 
 				for (let pick of picks) {
 					pick = enrichPickWithRegulatoryMetadata(pick);
@@ -726,6 +770,7 @@ export class PickOfTheDayService {
 						?? "buy";
 					const isActionable = pickSignal === "strong_buy" || pickSignal === "buy";
 					if (!isActionable) {
+						bumpVeto("non_actionable_signal");
 						logger.info(
 							`[PickOfTheDay] Skipping non-actionable pick ${pick.instrumentName} (signal: ${pickSignal}) — redirected to watchlist`,
 							{ instrument: pick.instrumentName, signal: pickSignal, category },
@@ -738,6 +783,7 @@ export class PickOfTheDayService {
 						(g) => g.category === pick.category && g.instrumentName === pick.instrumentName,
 					);
 					if (isDuplicate) {
+						bumpVeto("duplicate_instrument");
 						logger.info(
 							`[PickOfTheDay] Dedup: skipping duplicate ${pick.category} pick "${pick.instrumentName}"`,
 						);
@@ -754,6 +800,7 @@ export class PickOfTheDayService {
 						);
 						if (alreadyHasSector) {
 							sectorGateBlocked++;
+							bumpVeto("broad_sector_cap");
 							logger.info(
 								`⚠️  [PickOfTheDay] Sector gate: skipping ${pick.instrumentName} ` +
 								`(broad sector "${bsl}" already represented today)`,
@@ -840,6 +887,7 @@ export class PickOfTheDayService {
 					// Allow 0.15% rounding tolerance so exact-boundary targets (e.g. 8.0% rounded to 7.99%) are not falsely dropped
 					const effectiveMinUpside = Math.max(0, minUpside - 0.15);
 					if (upsidePct < effectiveMinUpside || (!isCreditStrategy && liveRemainingUpsidePct < effectiveMinUpside)) {
+						bumpVeto("low_upside");
 						logger.info(
 							`[PickOfTheDay] Skipping low-upside pick ${pick.instrumentName} (reco upside: ${upsidePct.toFixed(1)}%, live upside: ${liveRemainingUpsidePct.toFixed(1)}% < min ${minUpside}%)`,
 							{ instrument: pick.instrumentName, upsidePct, liveRemainingUpsidePct, minUpside, category },
@@ -857,6 +905,7 @@ export class PickOfTheDayService {
 						const riskPerUnit = isCreditStrategy ? stoplossP - recoP : recoP - stoplossP;
 						const rrRatio = riskPerUnit > 0 ? rewardPerUnit / riskPerUnit : 0;
 						if (rrRatio < 1.49) {
+							bumpVeto("rr_floor");
 							logger.warn(
 								`[PickOfTheDay] Guardrail 4 R:R VETO for ${pick.instrumentName}: R:R ${rrRatio.toFixed(2)}x < 1.50x minimum floor`,
 								{ instrument: pick.instrumentName, rrRatio, category },
@@ -887,6 +936,7 @@ export class PickOfTheDayService {
 					}
 
 					if ((pick.confidenceScore ?? 0) < 60) {
+						bumpVeto("low_confidence");
 						logger.warn(
 							`[PickOfTheDay] Guardrail 6 Confidence VETO: ${pick.instrumentName} confidence ${pick.confidenceScore ?? 0}% < 60% floor`,
 							{ instrument: pick.instrumentName, category, confidenceScore: pick.confidenceScore },
@@ -953,6 +1003,7 @@ export class PickOfTheDayService {
 
 						if (!crossAsset.allowed) {
 							sectorGateBlocked++;
+							bumpVeto("cross_asset_concentration");
 							logger.info(`⚠️ [PickOfTheDay] ${crossAsset.reason}`, {
 								event: "CROSS_ASSET_CONCENTRATION_BLOCKED",
 								instrument: pick.instrumentName,
@@ -1014,29 +1065,35 @@ export class PickOfTheDayService {
 						logger.warn(`[PickOfTheDay] Bear-case critique skipped (non-fatal): ${critiqueErr}`);
 					}
 					if (blockedByBearCase) {
+						bumpVeto("bear_case_rr");
 						continue;
 					}
 
-					// ── EXPENSIVE ASYNC GATES (only for picks that survived all fast vetoes) ──
+					// ── EXPENSIVE ASYNC GATES (served from pre-batched parallel lookup when available) ──
 
-					// 8. UICS Quarantine Gate + News Grounding (parallelized when both apply)
+					// 8. UICS Quarantine Gate + News Grounding
 					const needsNewsGrounding =
 						category === "listed_stocks" || category === "unlisted" || category === "pre_ipo";
-					const [uicsResult, groundResult] = await Promise.all([
-						pick.symbol
-							? unifiedInstrumentConsensusService.isBuyAllowed(pick.symbol).catch(() => ({ allowed: true, reason: undefined }))
-							: Promise.resolve({ allowed: true, reason: undefined }),
-						needsNewsGrounding
-							? pickNewsGrounding
-									.verifyCandidate(pick.instrumentName, pick.symbol || pick.instrumentName, category)
-									.catch((groundErr) => {
-										logger.warn(`[PickOfTheDay] Grounding check error for ${pick.instrumentName} (non-fatal): ${groundErr}`);
-										return null;
-									})
-							: Promise.resolve(null),
-					]);
+					const precheckKey = `${category}:::${(pick.symbol || pick.instrumentName || "").trim().toUpperCase()}`;
+					const prechecked = precheckedAsyncGates.get(precheckKey);
+					const [uicsResult, groundResult] = prechecked
+						? [prechecked.uicsResult, prechecked.groundResult]
+						: await Promise.all([
+								pick.symbol
+									? unifiedInstrumentConsensusService.isBuyAllowed(pick.symbol).catch(() => ({ allowed: true, reason: undefined }))
+									: Promise.resolve({ allowed: true, reason: undefined }),
+								needsNewsGrounding
+									? pickNewsGrounding
+											.verifyCandidate(pick.instrumentName, pick.symbol || pick.instrumentName, category)
+											.catch((groundErr) => {
+												logger.warn(`[PickOfTheDay] Grounding check error for ${pick.instrumentName} (non-fatal): ${groundErr}`);
+												return null;
+											})
+									: Promise.resolve(null),
+							]);
 
 					if (!uicsResult.allowed) {
+						bumpVeto("uics_quarantine");
 						logger.warn(
 							`[PickOfTheDay] Guardrail 6 UICS Quarantine VETO: ${pick.symbol} blocked (${uicsResult.reason || "quarantined"})`,
 							{ instrument: pick.instrumentName, symbol: pick.symbol, category },
@@ -1049,6 +1106,7 @@ export class PickOfTheDayService {
 							(pick.keyMetrics as any).newsGrounding = groundResult;
 						}
 						if (groundResult.verdict === "DISQUALIFIED") {
+							bumpVeto("news_grounding_disqualified");
 							logger.warn(
 								`⚠️  [PickOfTheDay] VETOED by Google Search Grounding: ${pick.instrumentName} (${pick.symbol}) — ${groundResult.summary}`,
 								{ event: "PICK_VETOED_NEWS_GROUNDING", symbol: pick.symbol, reason: groundResult.summary },
@@ -1110,6 +1168,7 @@ export class PickOfTheDayService {
 					});
 
 					if (aageCheck.decision === "BLOCK") {
+						bumpVeto("aage_governance_block");
 						logger.warn(
 							`⚠️ [PickOfTheDay] Governance Block for ${pick.instrumentName}: ${aageCheck.audit_id}`,
 						);
@@ -1211,6 +1270,7 @@ export class PickOfTheDayService {
 					}
 
 					generated.push(pick);
+					acceptedThisCategory++;
 					pendingGovernanceAuditLogs.push({ pick, category, governanceOutput, confidence });
 					const sectorTag = bsl ? ` [${bsl}]` : "";
 					logger.info(
@@ -1218,17 +1278,19 @@ export class PickOfTheDayService {
 					);
 				}
 
-				const picksThisCategory = picks.length;
+				const rawCandidatesCount = picks.length;
 				logger.info(`[PickOfTheDay] Strategy complete`, {
-					event:         "PICK_STRATEGY_COMPLETED",
+					event:           "PICK_STRATEGY_COMPLETED",
 					category,
-					picks_generated: picksThisCategory,
-					latency_ms:    stratLatencyMs,
-					regime:        regimeForContext,
-					status:        picksThisCategory > 0 ? "success" : "no_pick",
+					raw_candidates:  rawCandidatesCount,
+					picks_generated: acceptedThisCategory,
+					...(Object.keys(vetoReasons).length > 0 ? { vetoes: vetoReasons } : {}),
+					latency_ms:      stratLatencyMs,
+					regime:          regimeForContext,
+					status:          acceptedThisCategory > 0 ? "success" : rawCandidatesCount > 0 ? "vetoed" : "no_pick",
 				});
 				categoryResults[category] = {
-					status: picksThisCategory > 0 ? "success" : "skipped",
+					status: acceptedThisCategory > 0 ? "success" : "skipped",
 					instrument: picks[0]?.instrumentName,
 					sector: picks[0]?.sectorCategory,
 				};
@@ -1357,6 +1419,20 @@ export class PickOfTheDayService {
 				logger.warn(`[PickOfTheDay] GCS PDF generation failed for ${pick.instrumentName} (non-fatal): ${pdfErr}`);
 			}
 		});
+
+		// Proactively invalidate stale daily/live/stats Redis keys and pre-warm hot caches in background
+		// so the first user request after morning generation hits <200ms hot cache instead of a 2s cold miss.
+		try {
+			const redis = await this.getRedis();
+			if (redis) {
+				await Promise.all([
+					redis.del(`picks:daily:${today}`),
+					redis.del(LIVE_PICKS_CACHE_KEY),
+					redis.del(STATS_CACHE_KEY),
+				]);
+			}
+			void Promise.allSettled([this.getTodaysPicks(today), this.getLivePicks(), this.getPerformanceStats()]);
+		} catch { /* non-fatal */ }
 
 		const picksCount = generated.length;
 		// BUG-1 FIX: use genStart captured at the top of this method.
@@ -2024,6 +2100,8 @@ export class PickOfTheDayService {
 						logger.info("[PickOfTheDay] Invalidated picks Redis caches after price/status updates", {
 							event: "PICKS_LIVE_CACHE_INVALIDATED", updated, latency_ms: 0, status: "success",
 						});
+						// Proactively pre-warm hot caches asynchronously so user requests avoid cold-miss latency
+						void Promise.allSettled([this.getTodaysPicks(), this.getLivePicks(), this.getPerformanceStats()]);
 					}
 				} catch { /* non-fatal */ }
 			}
@@ -2215,8 +2293,8 @@ export class PickOfTheDayService {
 			}
 		} catch { /* cache miss is fine */ }
 
-		// DB read
-		const picks = await db
+		// DB read (offloaded to readDb replica)
+		const picks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(eq(dailyPicks.recoDate, today))
@@ -2283,7 +2361,7 @@ export class PickOfTheDayService {
 		} catch { /* cache miss is fine */ }
 
 		// DB read — retain live + expired/closed picks within (recommended horizon + 1 calendar month)
-		const picks = await db
+		const picks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(
@@ -2367,7 +2445,7 @@ export class PickOfTheDayService {
 			conditions.push(eq(dailyPicks.category, category));
 		}
 
-		const picks = await db
+		const picks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(conditions.length > 0 ? and(...conditions) : undefined)
@@ -2544,7 +2622,7 @@ export class PickOfTheDayService {
 		cutoff.setDate(cutoff.getDate() - 30);
 		const cutoffDate = cutoff.toISOString().split("T")[0];
 
-		const rows = await db
+		const rows = await readDb
 			.select({
 				category: dailyPicks.category,
 				instrumentId: dailyPicks.instrumentId,
@@ -3065,7 +3143,7 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 	}
 
 	async getMostRecentPicks(): Promise<DailyPickData[]> {
-		const distinctDates = await db
+		const distinctDates = await readDb
 			.selectDistinct({ recoDate: dailyPicks.recoDate })
 			.from(dailyPicks)
 			.where(
@@ -3083,7 +3161,7 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 		);
 		const recoDate = validDateRow?.recoDate || distinctDates[0]?.recoDate;
 		if (!recoDate) return [];
-		const picks = await db
+		const picks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(

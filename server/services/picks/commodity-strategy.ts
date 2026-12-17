@@ -28,7 +28,7 @@ import {
 	type NcdexCommodityItem,
 } from "../ncdex-market-service";
 import { telemetryBus } from "../engine-telemetry-bus";
-import { db } from "../../db";
+import { readDb as db } from "../../db";
 import { mcxCommodityQuotes, goldenPrices } from "@shared/schema/pricing";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 

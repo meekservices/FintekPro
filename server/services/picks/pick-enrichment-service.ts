@@ -1,5 +1,5 @@
 import { logger } from "../../logger";
-import { db } from "../../db";
+import { db, readDb } from "../../db";
 import {
 	listedStocks,
 	mutualFunds,
@@ -505,7 +505,7 @@ export async function getLiveInstrumentPrice(
 						});
 					}
 				}
-				const result = await db.execute(sql`
+				const result = await readDb.execute(sql`
           SELECT current_price FROM reits WHERE id::text = ${pick.instrumentId}
           UNION ALL SELECT current_price FROM invits WHERE id::text = ${pick.instrumentId}
           LIMIT 1
@@ -530,7 +530,7 @@ export async function getLiveInstrumentPrice(
 			case "sgb": {
 				// Priority 0: Authoritative golden_prices SSOT (MCX_GOLD_SPOT / COMM_GOLD_MCX / GOLD > ₹85,000/10g)
 				try {
-					const gpRes = await db.execute(sql`
+					const gpRes = await readDb.execute(sql`
             SELECT price
             FROM golden_prices
             WHERE (isin IN ('MCX_GOLD_SPOT', 'COMM_GOLD_MCX', 'MCX_GOLD') OR UPPER(symbol) IN ('GOLD', 'MCX_GOLD', 'COMEX_GOLD'))
@@ -569,7 +569,7 @@ export async function getLiveInstrumentPrice(
 
 				let goldResult: any = null;
 				try {
-					goldResult = await db.execute(sql`
+					goldResult = await readDb.execute(sql`
             SELECT price AS current_price, last_updated FROM commodity_prices WHERE symbol = 'GOLD' ORDER BY last_updated DESC LIMIT 1
           `);
 				} catch {
@@ -1002,14 +1002,14 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 		if (stockSymbolsForPhase2.length === 0) return;
 		const pgArr = sql`ARRAY[${sql.join(stockSymbolsForPhase2.map((s) => sql`${s}`), sql`, `)}]::text[]`;
 		const [lsRes, roicRes, rsiRes, dmRes] = await Promise.all([
-			db
+			readDb
 				.execute(sql`
 					SELECT UPPER(symbol) AS sym, sector, broad_sector, industry, roce
 					FROM listed_stocks
 					WHERE UPPER(symbol) = ANY(${pgArr})
 				`)
 				.catch(() => ({ rows: [] })),
-			db
+			readDb
 				.execute(sql`
 					SELECT DISTINCT ON (UPPER(symbol)) UPPER(symbol) AS sym, roic
 					FROM screener_key_metrics
@@ -1017,7 +1017,7 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 					ORDER BY UPPER(symbol), date DESC
 				`)
 				.catch(() => ({ rows: [] })),
-			db
+			readDb
 				.execute(sql`
 					SELECT DISTINCT ON (UPPER(symbol)) UPPER(symbol) AS sym, rsi_14
 					FROM screener_technical_indicators
@@ -1025,7 +1025,7 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 					ORDER BY UPPER(symbol), date DESC
 				`)
 				.catch(() => ({ rows: [] })),
-			db
+			readDb
 				.execute(sql`
 					SELECT UPPER(symbol) AS sym, return_1y, return_3y, beta, sharpe_ratio_1y, max_drawdown_1y, volatility_30d
 					FROM screener_derived_metrics
