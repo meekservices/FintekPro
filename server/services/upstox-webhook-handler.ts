@@ -109,6 +109,41 @@ export class UpstoxWebhookHandler {
       .limit(1);
 
     if (!tx) {
+      // Check isolated Proprietary Algo Ledger (prop_paper_trades PENDING_FILL / PARTIALLY_FILLED)
+      try {
+        const { propAlgoPaperEngine } = await import("./prop-algo-paper-engine");
+        const propRes = await propAlgoPaperEngine.reconcileBrokerOrderFill({
+          brokerOrderId: orderId,
+          brokerTag: tag,
+          status: mappedStatus,
+          filledQty,
+          averagePrice: avgPrice,
+        });
+        if (propRes.matched) {
+          logger.info("[UpstoxWebhook] Reconciled proprietary algo order postback", {
+            event: "UPSTOX_PROP_ALGO_POSTBACK_PROCESSED",
+            trade_id: propRes.tradeId,
+            order_id: orderId,
+            oms_status: propRes.omsStatus,
+            settled_delta_qty: propRes.settledDeltaQty,
+            latency_ms: Date.now() - t0,
+          });
+          return {
+            processed: true,
+            orderId,
+            transactionNumber: propRes.tradeId,
+            status: propRes.omsStatus || mappedStatus,
+            message: `Proprietary algo trade ${propRes.tradeId} reconciled to ${propRes.omsStatus || mappedStatus}`,
+          };
+        }
+      } catch (propErr: unknown) {
+        logger.warn("[UpstoxWebhook] Error checking proprietary algo trade postback", {
+          orderId,
+          tag,
+          error: propErr instanceof Error ? propErr.message : String(propErr),
+        });
+      }
+
       logger.info("[UpstoxWebhook] No matching model_portfolio_transaction for postback", {
         orderId,
         tag,

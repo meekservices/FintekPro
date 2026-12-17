@@ -13,6 +13,7 @@
  *   - Auto-detects Sandbox mode when UPSTOX_SANDBOX=true.
  */
 
+import crypto from "crypto";
 import axios, { type AxiosInstance } from "axios";
 import {
   type BrokerCapability,
@@ -30,9 +31,36 @@ import { orderAuditHook } from "../../order-audit-hook";
 
 const LIVE_BASE_URL = "https://api.upstox.com/v2";
 const SANDBOX_BASE_URL = "https://sandbox.upstox.com/v2";
+const UPSTOX_MAX_TAG_LENGTH = 20;
+
+/**
+ * Sanitizes and deterministically bounds an order correlation tag to Upstox's
+ * strict <= 20-character alphanumeric/hyphen/underscore schema.
+ *
+ * Purpose   : Prevents HTTP 400 tag-length rejections on Upstox /v2 & /v3 order endpoints.
+ * Inputs    : rawTag - arbitrary idempotency key or algo tag string.
+ * Outputs   : Deterministic 1..20 character string matching /^[A-Za-z0-9_-]{1,20}$/.
+ * Edge cases: Empty/invalid strings return "fp-algo"; >20 char strings retain an 11-char
+ *             prefix plus an 8-char SHA-256 hex digest ("prefix11-hash8" = 20 chars).
+ */
+export function sanitizeUpstoxOrderTag(rawTag: string): string {
+  const cleaned = String(rawTag || "")
+    .replace(/[^A-Za-z0-9_-]/g, "")
+    .trim();
+  if (!cleaned) return "fp-algo";
+  if (cleaned.length <= UPSTOX_MAX_TAG_LENGTH) return cleaned;
+  const hash8 = crypto.createHash("sha256").update(String(rawTag)).digest("hex").slice(0, 8);
+  return `${cleaned.slice(0, 11)}-${hash8}`;
+}
 
 export class UpstoxAdapter extends BaseBroker {
   public readonly brokerId = "UPSTOX";
+  private readonly forceSandbox: boolean;
+
+  constructor(options?: { forceSandbox?: boolean }) {
+    super();
+    this.forceSandbox = Boolean(options?.forceSandbox);
+  }
 
   public readonly capabilities: readonly BrokerCapability[] = [
     "EQUITY_IN",
@@ -59,12 +87,16 @@ export class UpstoxAdapter extends BaseBroker {
     );
   }
 
-  private isSandbox(): boolean {
-    return process.env.UPSTOX_SANDBOX === "true";
+  public isSandbox(overrideMode?: string): boolean {
+    return (
+      this.forceSandbox ||
+      overrideMode === "UPSTOX_SANDBOX" ||
+      process.env.UPSTOX_SANDBOX === "true"
+    );
   }
 
-  private getToken(): string {
-    if (this.isSandbox()) {
+  private getToken(overrideMode?: string): string {
+    if (this.isSandbox(overrideMode)) {
       return (
         process.env.UPSTOX_SANDBOX_ACCESS_TOKEN ||
         process.env.UPSTOX_TRADING_ACCESS_TOKEN ||
@@ -84,11 +116,11 @@ export class UpstoxAdapter extends BaseBroker {
   /**
    * Retrieves an Axios instance configured with either the custom user token or the default system token.
    */
-  public getClient(customToken?: string): AxiosInstance {
-    const baseURL = this.isSandbox() ? SANDBOX_BASE_URL : LIVE_BASE_URL;
-    const token = customToken || this.getToken();
+  public getClient(customToken?: string, overrideMode?: string): AxiosInstance {
+    const baseURL = this.isSandbox(overrideMode) ? SANDBOX_BASE_URL : LIVE_BASE_URL;
+    const token = customToken || this.getToken(overrideMode);
 
-    if (!customToken) {
+    if (!customToken && !overrideMode) {
       if (!this._client || this._client.defaults.baseURL !== baseURL) {
         this._client = axios.create({
           baseURL,
@@ -104,7 +136,7 @@ export class UpstoxAdapter extends BaseBroker {
       return this._client;
     }
 
-    // Return dedicated instance for client-specific OAuth token
+    // Return dedicated instance for client-specific OAuth token or explicit sandbox override
     return axios.create({
       baseURL,
       timeout: 10_000,
@@ -237,20 +269,34 @@ export class UpstoxAdapter extends BaseBroker {
       }
     }
 
-    const isinOrSym = await upstoxMarketDataService.resolveInstrumentKey(order.symbol, exchange);
+    const explicitInstrumentKey =
+      typeof order.meta?.instrumentKey === "string" && order.meta.instrumentKey.includes("|")
+        ? order.meta.instrumentKey.trim()
+        : undefined;
+    const isinOrSym =
+      explicitInstrumentKey ||
+      (await upstoxMarketDataService.resolveInstrumentKey(order.symbol, exchange));
     if (isCurrencyOrIrd && order.meta?.skipLotSizeCheck !== true) {
       await this.validateCdsLotSize(isinOrSym, qty);
     }
     const internalTag = order.idempotencyKey || `fp-${Date.now()}`;
+    const rawRequestedTag =
+      typeof order.meta?.tag === "string" && order.meta.tag.trim()
+        ? order.meta.tag.trim()
+        : internalTag;
+    const brokerTag = sanitizeUpstoxOrderTag(rawRequestedTag);
+    const executionModeOverride =
+      typeof order.meta?.executionMode === "string" ? order.meta.executionMode : undefined;
+    const sandboxActive = this.isSandbox(executionModeOverride);
 
-    // Upstox API v3 Upgrade SOP: Default to v3 endpoints unless legacy v2 is explicitly requested
-    const isV3 = order.meta?.apiVersion !== "v2" && order.meta?.useV2 !== true;
+    // Upstox API v3 Upgrade SOP: Default to v3 endpoints unless legacy v2 or Sandbox is active
+    const isV3 = !sandboxActive && order.meta?.apiVersion !== "v2" && order.meta?.useV2 !== true;
     const payload: Record<string, unknown> = {
       quantity: qty,
       product,
       validity,
       price,
-      tag: internalTag,
+      tag: brokerTag,
       instrument_token: isinOrSym,
       order_type: orderType,
       transaction_type: transactionType,
@@ -270,7 +316,7 @@ export class UpstoxAdapter extends BaseBroker {
       }
     }
 
-    const activeClient = this.getClient(customToken);
+    const activeClient = this.getClient(customToken, executionModeOverride);
 
     const auditProductType = isCurrencyOrIrd
       ? (order.capability === "INTEREST_RATE_DERIVATIVES" ? "interest_rate_derivatives" : "currency_derivatives")
@@ -317,7 +363,7 @@ export class UpstoxAdapter extends BaseBroker {
     });
 
     try {
-      const endpoint = isV3 && !this.isSandbox()
+      const endpoint = isV3 && !sandboxActive
         ? "https://api.upstox.com/v3/order/place"
         : "/order/place";
       const resp = await activeClient.post(endpoint, payload);
@@ -333,12 +379,16 @@ export class UpstoxAdapter extends BaseBroker {
         action: "CONFIRMED",
         newState: {
           brokerOrderId: orderId,
+          brokerTag,
+          instrumentToken: isinOrSym,
           status: "submitted",
           filledPrice: price,
         },
         channel: (order.meta?.channel as any) || "web",
         additionalMetadata: {
           brokerOrderId: orderId,
+          brokerTag,
+          isSandbox: sandboxActive,
           brokerTimestamp: new Date().toISOString(),
         },
       }).catch((auditErr) => {
@@ -346,7 +396,7 @@ export class UpstoxAdapter extends BaseBroker {
       });
 
       return {
-        internalOrderId: order.idempotencyKey,
+        internalOrderId: brokerTag,
         brokerOrderId: orderId,
         status: "submitted",
         filledQty: 0,
@@ -396,10 +446,11 @@ export class UpstoxAdapter extends BaseBroker {
   /**
    * Cancel an open order on Upstox (v3 endpoint).
    */
-  async cancelOrder(orderId: string, customToken?: string): Promise<void> {
+  async cancelOrder(orderId: string, customToken?: string, executionMode?: string): Promise<void> {
     try {
-      const activeClient = this.getClient(customToken);
-      const endpoint = this.isSandbox()
+      const sandboxActive = this.isSandbox(executionMode);
+      const activeClient = this.getClient(customToken, executionMode);
+      const endpoint = sandboxActive
         ? "/order/cancel"
         : "https://api.upstox.com/v3/order/cancel";
       await activeClient.delete(endpoint, {
@@ -418,13 +469,19 @@ export class UpstoxAdapter extends BaseBroker {
   /**
    * Poll Upstox for live order status with deterministic status mapping.
    */
-  async getOrderStatus(orderId: string, customToken?: string): Promise<BrokerOrderResult> {
+  async getOrderStatus(
+    orderId: string,
+    customToken?: string,
+    executionMode?: string
+  ): Promise<BrokerOrderResult> {
     try {
-      const activeClient = this.getClient(customToken);
+      const activeClient = this.getClient(customToken, executionMode);
       const resp = await activeClient.get("/order/history", {
         params: { order_id: orderId },
       });
-      const orderData = resp.data?.data?.[0];
+      const historyList = Array.isArray(resp.data?.data) ? resp.data.data : [];
+      // Upstox /order/history returns chronological lifecycle entries; pick the latest entry
+      const orderData = historyList.length > 0 ? historyList[historyList.length - 1] : undefined;
       const rawStatus = (orderData?.status || "").toLowerCase();
 
       let status: BrokerOrderResult["status"] = "submitted";
@@ -458,6 +515,59 @@ export class UpstoxAdapter extends BaseBroker {
         false
       );
     }
+  }
+
+  /**
+   * Bounded exponential-backoff order fill poller for synchronous multi-leg & OMS confirmation.
+   *
+   * Purpose   : Polls Upstox /order/history up to maxPolls times before returning confirmed fill state.
+   * Inputs    : orderId, options ({ maxPolls, baseDelayMs, customToken, executionMode })
+   * Outputs   : Latest BrokerOrderResult ("filled" | "partially_filled" | "submitted" | "rejected" | "cancelled")
+   * Edge cases: Returns last observed state (or "submitted" fallback) if network/sandbox history endpoint is unavailable.
+   */
+  async waitForOrderFill(
+    orderId: string,
+    options?: {
+      maxPolls?: number;
+      baseDelayMs?: number;
+      customToken?: string;
+      executionMode?: string;
+    }
+  ): Promise<BrokerOrderResult> {
+    const maxPolls = Math.max(1, Math.min(options?.maxPolls ?? 3, 6));
+    const baseDelayMs = Math.max(50, Math.min(options?.baseDelayMs ?? 250, 2000));
+    let latest: BrokerOrderResult = {
+      brokerOrderId: orderId,
+      status: "submitted",
+      filledQty: 0,
+      filledPrice: 0,
+      brokerTimestamp: new Date().toISOString(),
+    };
+
+    for (let attempt = 0; attempt < maxPolls; attempt++) {
+      if (attempt > 0) {
+        const waitMs = baseDelayMs * Math.pow(2, attempt - 1);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      try {
+        latest = await this.getOrderStatus(orderId, options?.customToken, options?.executionMode);
+        if (
+          latest.status === "filled" ||
+          latest.status === "rejected" ||
+          latest.status === "cancelled"
+        ) {
+          return latest;
+        }
+      } catch (err: any) {
+        logger.warn("[UpstoxAdapter] Order status poll transient warning", {
+          event: "UPSTOX_ORDER_POLL_WARNING",
+          orderId,
+          attempt: attempt + 1,
+          message: err?.message,
+        });
+      }
+    }
+    return latest;
   }
 
   /**
@@ -663,8 +773,12 @@ export class UpstoxAdapter extends BaseBroker {
   /**
    * Fetches available funds, cash balance, and margin utilization.
    */
-  async getFundsAndMargin(segment?: "SEC" | "COM", customToken?: string): Promise<any> {
-    const activeClient = this.getClient(customToken);
+  async getFundsAndMargin(
+    segment?: "SEC" | "COM",
+    customToken?: string,
+    executionMode?: string
+  ): Promise<any> {
+    const activeClient = this.getClient(customToken, executionMode);
     const resp = await activeClient.get("/user/get-funds-and-margin", {
       params: segment ? { segment } : undefined,
     });
@@ -699,22 +813,27 @@ export class UpstoxAdapter extends BaseBroker {
   }
 
   /**
-   * Computes upfront margin required for one or more order instruments.
+   * Computes upfront margin required for one or more order instruments (supports Equities + F&O instrument_key).
    */
   async calculateOrderMargin(
     instruments: Array<{
       symbol: string;
+      instrumentKey?: string;
       quantity: number;
       transactionType: "BUY" | "SELL";
       price: number;
       product?: "D" | "I";
     }>,
-    customToken?: string
+    customToken?: string,
+    executionMode?: string
   ): Promise<any> {
-    const activeClient = this.getClient(customToken);
+    const activeClient = this.getClient(customToken, executionMode);
     const payload = {
       instruments: instruments.map((inst) => ({
-        instrument_key: toNseKey(inst.symbol),
+        instrument_key:
+          inst.instrumentKey && inst.instrumentKey.includes("|")
+            ? inst.instrumentKey
+            : toNseKey(inst.symbol),
         quantity: inst.quantity,
         product: inst.product || "D",
         transaction_type: inst.transactionType,
@@ -972,34 +1091,51 @@ export class UpstoxAdapter extends BaseBroker {
   async placeGttOrder(
     params: {
       symbol: string;
+      instrumentKey?: string;
       transactionType: "BUY" | "SELL";
       quantity: number;
       triggerPrice: number;
       limitPrice: number;
       product?: "D" | "I";
+      strategy?: "ENTRY" | "STOPLOSS" | "TARGET";
+      triggerType?: "ABOVE" | "BELOW" | "IMMEDIATE";
+      executionMode?: string;
     },
     customToken?: string
   ): Promise<any> {
-    const activeClient = this.getClient(customToken);
+    const sandboxActive = this.isSandbox(params.executionMode);
+    const activeClient = this.getClient(customToken, params.executionMode);
+    const strategy =
+      params.strategy ?? (params.transactionType === "BUY" ? "ENTRY" : "STOPLOSS");
+    const triggerType =
+      params.triggerType ?? (params.transactionType === "BUY" ? "ABOVE" : "BELOW");
+    const resolvedToken =
+      params.instrumentKey && params.instrumentKey.includes("|")
+        ? params.instrumentKey
+        : await upstoxMarketDataService.resolveInstrumentKey(params.symbol, "NSE");
+
     const payload = {
       type: "SINGLE",
       quantity: Math.max(1, Math.round(params.quantity)),
       product: params.product || "D",
       rules: [
         {
-          strategy: params.transactionType === "BUY" ? "ENTRY" : "STOPLOSS",
-          trigger_type: params.transactionType === "BUY" ? "ABOVE" : "BELOW",
-          trigger_price: params.triggerPrice,
+          strategy,
+          trigger_type: triggerType,
+          trigger_price: Number(params.triggerPrice.toFixed(2)),
         },
       ],
-      instrument_token: toNseKey(params.symbol),
+      instrument_token: resolvedToken,
       transaction_type: params.transactionType,
       order_type: "LIMIT",
-      price: params.limitPrice,
+      price: Number(params.limitPrice.toFixed(2)),
     };
 
     try {
-      const resp = await activeClient.post("/order/gtt/place", payload);
+      const endpoint = sandboxActive
+        ? "/order/gtt/place"
+        : "https://api.upstox.com/v3/order/gtt/place";
+      const resp = await activeClient.post(endpoint, payload);
       return resp.data?.data;
     } catch (err: any) {
       throw new BrokerError(

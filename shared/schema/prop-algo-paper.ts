@@ -40,6 +40,22 @@ export interface RmsAuditDetails {
 	chineseWallPassed: boolean;
 	priceBandPassed: boolean;
 	notes?: string[];
+	/** Live-OMS & Sandbox broker order lifecycle tracking (v2.1.0+) */
+	brokerOrderId?: string;
+	brokerTag?: string;
+	instrumentKey?: string;
+	omsStatus?:
+		| "FILLED"
+		| "PARTIALLY_FILLED"
+		| "PENDING_FILL"
+		| "CANCELLED"
+		| "REJECTED"
+		| "ROLLED_BACK";
+	requestedQty?: number;
+	filledQty?: number;
+	gttStopOrderId?: string;
+	liveMarginAvailableInr?: number;
+	liveMarginRequiredInr?: number;
 }
 
 export const propPaperAccounts = pgTable(

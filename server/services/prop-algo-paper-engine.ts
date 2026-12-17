@@ -38,7 +38,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.0.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.1.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -576,6 +576,8 @@ export function evaluateMacroEventRiskMultiplier(params?: {
 
 export interface OptionSpreadLegPlan {
 	contractSymbol: string;
+	/** Official Upstox exchange instrument key (e.g. "NSE_FO|43821") when resolved from live chain */
+	instrumentKey?: string;
 	side: "buy" | "sell";
 	optionType: "CE" | "PE";
 	strikePrice: number;
@@ -985,6 +987,152 @@ export function sequenceSpreadUnwindLegs<T extends { side: string }>(
 }
 
 /**
+ * Evaluates whether live broker free margin covers required SPAN + Exposure / upfront
+ * order margin plus a mandatory safety cushion (default 15%).
+ *
+ * Purpose   : Prevents exchange RMS margin rejections and mid-basket partial margin failures.
+ * Inputs    : availableMarginInr, requiredMarginInr, optional minBufferRatio (default 0.15)
+ * Outputs   : Deterministic pass/fail decision with requiredWithBufferInr and shortfallInr
+ * Edge cases: Fails closed if either margin input is non-finite or requiredMarginInr <= 0.
+ */
+export function evaluateBrokerMarginBuffer(params: {
+	availableMarginInr: number;
+	requiredMarginInr: number;
+	minBufferRatio?: number;
+}): {
+	passed: boolean;
+	requiredWithBufferInr: number;
+	shortfallInr: number;
+	bufferRatio: number;
+	reason: string;
+} {
+	const bufferRatio = Math.max(0, Math.min(params.minBufferRatio ?? 0.15, 1));
+	if (
+		!Number.isFinite(params.availableMarginInr) ||
+		!Number.isFinite(params.requiredMarginInr) ||
+		params.requiredMarginInr <= 0
+	) {
+		return {
+			passed: false,
+			requiredWithBufferInr: 0,
+			shortfallInr: 0,
+			bufferRatio,
+			reason: "Broker margin check failed closed: non-finite or non-positive margin telemetry",
+		};
+	}
+	const requiredWithBufferInr = Number(
+		(params.requiredMarginInr * (1 + bufferRatio)).toFixed(2),
+	);
+	const shortfallInr = Number(
+		Math.max(0, requiredWithBufferInr - params.availableMarginInr).toFixed(2),
+	);
+	const passed = params.availableMarginInr >= requiredWithBufferInr;
+	return {
+		passed,
+		requiredWithBufferInr,
+		shortfallInr,
+		bufferRatio,
+		reason: passed
+			? `Live broker margin verified: available ₹${params.availableMarginInr.toFixed(0)} >= required ₹${requiredWithBufferInr.toFixed(0)} (incl. ${(bufferRatio * 100).toFixed(0)}% buffer)`
+			: `Insufficient live broker margin: available ₹${params.availableMarginInr.toFixed(0)} < required ₹${requiredWithBufferInr.toFixed(0)} (shortfall ₹${shortfallInr.toFixed(0)})`,
+	};
+}
+
+/**
+ * Computes server-side Exchange GTT (Good-Till-Triggered) protective stop-loss parameters
+ * attached immediately upon a live LONG or SHORT position fill.
+ *
+ * Purpose   : Protects real capital tick-by-tick on Upstox exchange servers between 30-min cron runs.
+ * Inputs    : side ("LONG" | "SHORT"), entryPrice, stopLossPrice, optional limitSlippageBufferPct (default 0.5%)
+ * Outputs   : Upstox GTT rule parameters (transactionType, strategy, triggerType, triggerPrice, limitPrice)
+ * Edge cases: Clamps trigger/limit prices to >= ₹0.05 and ensures marketable limit direction so exchange triggers don't skip.
+ */
+export function computeProtectiveGttStopParams(params: {
+	side: "LONG" | "SHORT";
+	entryPrice: number;
+	stopLossPrice: number;
+	limitSlippageBufferPct?: number;
+}): {
+	transactionType: "BUY" | "SELL";
+	strategy: "STOPLOSS";
+	triggerType: "ABOVE" | "BELOW";
+	triggerPrice: number;
+	limitPrice: number;
+} {
+	const bufferPct = Math.max(0.001, Math.min(params.limitSlippageBufferPct ?? 0.005, 0.03));
+	if (params.side === "SHORT") {
+		const rawTrigger = Math.max(params.entryPrice * 1.01, params.stopLossPrice);
+		const triggerPrice = Number(Math.max(0.1, rawTrigger).toFixed(2));
+		const limitPrice = Number(Math.max(triggerPrice + 0.05, triggerPrice * (1 + bufferPct)).toFixed(2));
+		return {
+			transactionType: "BUY",
+			strategy: "STOPLOSS",
+			triggerType: "ABOVE",
+			triggerPrice,
+			limitPrice,
+		};
+	}
+	const rawTrigger = Math.min(params.entryPrice * 0.99, params.stopLossPrice);
+	const triggerPrice = Number(Math.max(0.1, rawTrigger).toFixed(2));
+	const limitPrice = Number(Math.max(0.05, triggerPrice * (1 - bufferPct)).toFixed(2));
+	return {
+		transactionType: "SELL",
+		strategy: "STOPLOSS",
+		triggerType: "BELOW",
+		triggerPrice,
+		limitPrice,
+	};
+}
+
+/**
+ * Plans emergency orphan-leg rollback unwind orders when a multi-leg F&O spread fails mid-execution.
+ *
+ * Purpose   : Eliminates "legging risk" by flattening any filled legs immediately if a sibling leg rejects/times out.
+ * Inputs    : filledLegs - array of legs already filled during the aborted basket attempt.
+ * Outputs   : Ordered rollback instructions (SHORT legs closed via BUY in Phase 1 before LONG wings closed via SELL in Phase 2).
+ * Edge cases: Filters out non-positive quantities; preserves exact Upstox instrumentKey for each leg.
+ */
+export function planOrphanLegRollbackOrders(
+	filledLegs: ReadonlyArray<{
+		symbol: string;
+		instrumentKey?: string;
+		side: "LONG" | "SHORT";
+		quantity: number;
+		referencePrice: number;
+	}>,
+): Array<{
+	symbol: string;
+	instrumentKey?: string;
+	closeAction: "BUY" | "SELL";
+	quantity: number;
+	referencePrice: number;
+	rollbackPhase: 1 | 2;
+}> {
+	const valid = filledLegs.filter((l) => l.quantity > 0);
+	const shortCloses = valid
+		.filter((l) => l.side === "SHORT")
+		.map((l) => ({
+			symbol: l.symbol,
+			instrumentKey: l.instrumentKey,
+			closeAction: "BUY" as const,
+			quantity: l.quantity,
+			referencePrice: l.referencePrice,
+			rollbackPhase: 1 as const,
+		}));
+	const longCloses = valid
+		.filter((l) => l.side === "LONG")
+		.map((l) => ({
+			symbol: l.symbol,
+			instrumentKey: l.instrumentKey,
+			closeAction: "SELL" as const,
+			quantity: l.quantity,
+			referencePrice: l.referencePrice,
+			rollbackPhase: 2 as const,
+		}));
+	return [...shortCloses, ...longCloses];
+}
+
+/**
  * Builds a deterministic, strictly hedged NSE F&O option spread matched to the live regime:
  *   - CHOPPY_ROTATION / HIGH_VOL_STRESS / CRISIS_SHOCK -> 4-Leg Defined-Risk Iron Condor (VRP harvest, ~76-78% POP)
  *   - TRENDING_CALM (moderate trend <=1.6%)            -> Bull Put / Bear Call Credit Spread (~72% POP)
@@ -1002,7 +1150,10 @@ export function buildSequencedOptionSpreadBasket(params: {
 	lots?: number;
 	regime?: IntradayMarketRegime;
 	/** Optional live Upstox option-chain quotes keyed by `${strike}:${CE|PE}` */
-	optionChainQuotes?: ReadonlyMap<string, { ltp: number; bid: number; ask: number }>;
+	optionChainQuotes?: ReadonlyMap<
+		string,
+		{ ltp: number; bid: number; ask: number; instrumentKey?: string }
+	>;
 }): SequencedOptionSpreadPlan {
 	const upper = params.underlying.toUpperCase().trim();
 	const spec = getCanonicalFnoContractSpec(upper);
@@ -1010,8 +1161,10 @@ export function buildSequencedOptionSpreadBasket(params: {
 	const atmStrike = Math.round(params.spotPrice / spec.strikeStep) * spec.strikeStep;
 	const isBullish = params.dayChangePct >= 0;
 
-	// Resolve strike premium from live Upstox option-chain quote when available, falling back to VRP curve
+	// Resolve strike premium & exchange instrument_key from live Upstox option-chain quote when available
 	let liquidityAllPassed = true;
+	const resolveOptionInstrumentKey = (strike: number, optType: "CE" | "PE"): string | undefined =>
+		params.optionChainQuotes?.get(`${strike}:${optType}`)?.instrumentKey;
 	const resolveOptionPrice = (strike: number, optType: "CE" | "PE", fallbackSteps: number): number => {
 		const live = params.optionChainQuotes?.get(`${strike}:${optType}`);
 		if (live && live.ltp > 0) {
@@ -1040,6 +1193,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 
 	type RawLegSpec = {
 		contractSymbol: string;
+		instrumentKey?: string;
 		side: "buy" | "sell";
 		optionType: "CE" | "PE";
 		strikePrice: number;
@@ -1073,10 +1227,10 @@ export function buildSequencedOptionSpreadBasket(params: {
 		netCreditOrDebitPerUnit = Math.max(4, shortCePrem - wingCePrem + (shortPePrem - wingPePrem));
 
 		rawLegs = [
-			{ contractSymbol: `${upper}${expiryTag}${shortCeStrike}CE`, side: "sell", optionType: "CE", strikePrice: shortCeStrike, price: shortCePrem },
-			{ contractSymbol: `${upper}${expiryTag}${shortPeStrike}PE`, side: "sell", optionType: "PE", strikePrice: shortPeStrike, price: shortPePrem },
-			{ contractSymbol: `${upper}${expiryTag}${wingCeStrike}CE`, side: "buy", optionType: "CE", strikePrice: wingCeStrike, price: wingCePrem },
-			{ contractSymbol: `${upper}${expiryTag}${wingPeStrike}PE`, side: "buy", optionType: "PE", strikePrice: wingPeStrike, price: wingPePrem },
+			{ contractSymbol: `${upper}${expiryTag}${shortCeStrike}CE`, instrumentKey: resolveOptionInstrumentKey(shortCeStrike, "CE"), side: "sell", optionType: "CE", strikePrice: shortCeStrike, price: shortCePrem },
+			{ contractSymbol: `${upper}${expiryTag}${shortPeStrike}PE`, instrumentKey: resolveOptionInstrumentKey(shortPeStrike, "PE"), side: "sell", optionType: "PE", strikePrice: shortPeStrike, price: shortPePrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingCeStrike}CE`, instrumentKey: resolveOptionInstrumentKey(wingCeStrike, "CE"), side: "buy", optionType: "CE", strikePrice: wingCeStrike, price: wingCePrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingPeStrike}PE`, instrumentKey: resolveOptionInstrumentKey(wingPeStrike, "PE"), side: "buy", optionType: "PE", strikePrice: wingPeStrike, price: wingPePrem },
 		];
 	} else if (useCreditVertical) {
 		const shortStep = 1;
@@ -1098,8 +1252,8 @@ export function buildSequencedOptionSpreadBasket(params: {
 		netCreditOrDebitPerUnit = Math.max(4, shortPrem - wingPrem);
 
 		rawLegs = [
-			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optType}`, side: "sell", optionType: optType, strikePrice: shortStrike, price: shortPrem },
-			{ contractSymbol: `${upper}${expiryTag}${wingStrike}${optType}`, side: "buy", optionType: optType, strikePrice: wingStrike, price: wingPrem },
+			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optType}`, instrumentKey: resolveOptionInstrumentKey(shortStrike, optType), side: "sell", optionType: optType, strikePrice: shortStrike, price: shortPrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingStrike}${optType}`, instrumentKey: resolveOptionInstrumentKey(wingStrike, optType), side: "buy", optionType: optType, strikePrice: wingStrike, price: wingPrem },
 		];
 	} else {
 		// Default / Strong Breakout: Bull Call Spread or Bear Put Spread (100% backward-compatible)
@@ -1117,8 +1271,8 @@ export function buildSequencedOptionSpreadBasket(params: {
 
 		// Intentionally pass SELL first to prove sequenceOptionBasketLegs enforces BUY-hedge-first Phase 1
 		rawLegs = [
-			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optionType}`, side: "sell", optionType, strikePrice: shortStrike, price: otmPremium },
-			{ contractSymbol: `${upper}${expiryTag}${hedgeStrike}${optionType}`, side: "buy", optionType, strikePrice: hedgeStrike, price: atmPremium },
+			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optionType}`, instrumentKey: resolveOptionInstrumentKey(shortStrike, optionType), side: "sell", optionType, strikePrice: shortStrike, price: otmPremium },
+			{ contractSymbol: `${upper}${expiryTag}${hedgeStrike}${optionType}`, instrumentKey: resolveOptionInstrumentKey(hedgeStrike, optionType), side: "buy", optionType, strikePrice: hedgeStrike, price: atmPremium },
 		];
 	}
 
@@ -1154,6 +1308,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 		});
 		return {
 			contractSymbol: leg.symbol,
+			instrumentKey: meta.instrumentKey,
 			side: leg.side,
 			optionType: meta.optionType,
 			strikePrice: meta.strikePrice,
@@ -2406,8 +2561,11 @@ class PropAlgoPaperEngine {
 				const spotQuote = indexSym ? priceMap.get(indexSym) : undefined;
 
 				if (freshAccount && indexSym && spotQuote) {
-					// Pull live Upstox NSE Option Chain (5s/300s Redis-cached) when available
-					const liveOptionQuotes = new Map<string, { ltp: number; bid: number; ask: number }>();
+					// Pull live Upstox NSE Option Chain (5s/300s Redis-cached) when available, binding official NSE_FO instrument_key
+					const liveOptionQuotes = new Map<
+						string,
+						{ ltp: number; bid: number; ask: number; instrumentKey?: string }
+					>();
 					try {
 						const { upstoxMarketDataService } = await import("./upstox-market-data-service");
 						if (upstoxMarketDataService.isReady()) {
@@ -2420,6 +2578,7 @@ class PropAlgoPaperEngine {
 											ltp: row.call_options.market_data.ltp,
 											bid: row.call_options.market_data.bid_price ?? 0,
 											ask: row.call_options.market_data.ask_price ?? 0,
+											instrumentKey: row.call_options.instrument_key,
 										});
 									}
 									if (row.put_options?.market_data?.ltp) {
@@ -2427,13 +2586,14 @@ class PropAlgoPaperEngine {
 											ltp: row.put_options.market_data.ltp,
 											bid: row.put_options.market_data.bid_price ?? 0,
 											ask: row.put_options.market_data.ask_price ?? 0,
+											instrumentKey: row.put_options.instrument_key,
 										});
 									}
 								}
 							}
 						}
 					} catch {
-						/* non-fatal fallback to deterministic VRP curve */
+						/* non-fatal fallback to deterministic VRP curve in paper mode */
 					}
 
 					const eventGuard = evaluateMacroEventRiskMultiplier();
@@ -2446,6 +2606,13 @@ class PropAlgoPaperEngine {
 						optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
 					});
 
+					const isSpreadBrokerRouted =
+						freshAccount.executionMode === "UPSTOX_SANDBOX" ||
+						freshAccount.executionMode === "UPSTOX_LIVE";
+					const allLegsHaveInstrumentKeys = spreadPlan.sequencedLegs.every(
+						(l) => typeof l.instrumentKey === "string" && l.instrumentKey.includes("|"),
+					);
+
 					if (!spreadPlan.expectancyPassed) {
 						logger.info("[PropAlgoPaperEngine] Skipped option spread failing net-of-friction expectancy gate", {
 							event: "PROP_PAPER_SPREAD_EXPECTANCY_SKIPPED",
@@ -2455,56 +2622,164 @@ class PropAlgoPaperEngine {
 							roundTripFrictionInr: spreadPlan.roundTripFrictionInr,
 							maxProfitInr: spreadPlan.maxProfitInr,
 						});
+					} else if (isSpreadBrokerRouted && !allLegsHaveInstrumentKeys) {
+						logger.warn("[PropAlgoPaperEngine] Blocked live/sandbox F&O spread missing official Upstox NSE_FO instrument_key", {
+							event: "PROP_LIVE_FNO_MISSING_INSTRUMENT_KEY",
+							engineId: seed.engineId,
+							executionMode: freshAccount.executionMode,
+							strategyName: spreadPlan.strategyName,
+							status: "blocked",
+						});
+						rmsBlocked++;
 					} else if (spreadPlan.isFullyHedged) {
-						let phase1HedgesFilled = 0;
-						const totalPhase1Hedges = spreadPlan.sequencedLegs.filter(
-							(l) => l.executionPhase === 1,
-						).length;
-						for (const leg of spreadPlan.sequencedLegs) {
-							if (heldSymbols.has(leg.contractSymbol)) continue;
-							// Strict BUY-hedge-first invariant: never dispatch Phase 2 short legs unless ALL Phase 1 buy wings filled
-							if (leg.executionPhase === 2 && phase1HedgesFilled < totalPhase1Hedges) break;
-
-							const latestAcc =
-								(
-									await db
-										.select()
-										.from(propPaperAccounts)
-										.where(eq(propPaperAccounts.engineId, seed.engineId))
-										.limit(1)
-								)[0] ?? freshAccount;
-
-							let legFilled = true;
-							for (const childSlice of leg.slices) {
-								const ok = await this.executeSimulatedFill({
-									account: latestAcc,
-									symbol: leg.contractSymbol,
-									isin: null,
-									segment: "NSE_FO",
-									action: leg.side === "buy" ? "BUY" : "SELL",
-									quantity: childSlice.qty,
-									signalPrice: leg.estimatedPremium,
-									allowShortOpen: leg.side === "sell",
-									rationale: `${spreadPlan.strategyName} [${spreadPlan.structureType}, POP ${spreadPlan.popPct}%, E_net +₹${spreadPlan.expectedValueNetInr.toFixed(0)}] (${leg.reason}; slice ${childSlice.sliceIndex}/${childSlice.totalSlices}; SPAN relief ~${spreadPlan.estimatedSpanSavingsPct}%)`,
-									factors: [
-										"multi_leg_option_spread",
-										spreadPlan.strategyName,
-										spreadPlan.structureType,
-										`pop_${spreadPlan.popPct}pct`,
-										`phase_${leg.executionPhase}`,
-										"buy_hedge_first_span_optimized",
-										"net_expectancy_verified",
-									],
-									idempotencyKey: `${seed.engineId}:${leg.side.toUpperCase()}:${leg.contractSymbol}:S${childSlice.sliceIndex}:${cycleStamp}`,
-									source: triggeredBy,
+						// Pre-trade live broker SPAN + Exposure basket margin check (15% cushion) before Leg 1
+						let basketMarginAllowed = true;
+						if (isSpreadBrokerRouted) {
+							const basketMargin = await this.verifyLiveBrokerBasketMargin(
+								freshAccount,
+								spreadPlan.sequencedLegs.map((l) => ({
+									symbol: l.contractSymbol,
+									instrumentKey: l.instrumentKey,
+									quantity: l.qty,
+									transactionType: l.side === "buy" ? ("BUY" as const) : ("SELL" as const),
+									price: l.estimatedPremium,
+								})),
+								spreadPlan.maxLossInr,
+							);
+							if (!basketMargin.passed) {
+								basketMarginAllowed = false;
+								rmsBlocked++;
+								logger.warn("[PropAlgoPaperEngine] Blocked F&O spread failing live broker SPAN margin buffer", {
+									event: "PROP_LIVE_BASKET_MARGIN_BLOCKED",
+									engineId: seed.engineId,
+									executionMode: freshAccount.executionMode,
+									reason: basketMargin.reason,
+									status: "blocked",
 								});
-								if (ok) {
-									executedTrades++;
-								} else {
-									legFilled = false;
+							}
+						}
+
+						if (basketMarginAllowed) {
+							let phase1HedgesFilled = 0;
+							let basketAborted = false;
+							const legKeyMap = new Map<string, string | undefined>(
+								spreadPlan.sequencedLegs.map((l) => [l.contractSymbol, l.instrumentKey]),
+							);
+							const totalPhase1Hedges = spreadPlan.sequencedLegs.filter(
+								(l) => l.executionPhase === 1,
+							).length;
+
+							for (const leg of spreadPlan.sequencedLegs) {
+								if (heldSymbols.has(leg.contractSymbol)) continue;
+								// Strict BUY-hedge-first invariant: never dispatch Phase 2 short legs unless ALL Phase 1 buy wings confirmed filled
+								if (leg.executionPhase === 2 && phase1HedgesFilled < totalPhase1Hedges) {
+									basketAborted = true;
+									break;
+								}
+
+								const latestAcc =
+									(
+										await db
+											.select()
+											.from(propPaperAccounts)
+											.where(eq(propPaperAccounts.engineId, seed.engineId))
+											.limit(1)
+									)[0] ?? freshAccount;
+
+								let legFilled = true;
+								for (const childSlice of leg.slices) {
+									const ok = await this.executeSimulatedFill({
+										account: latestAcc,
+										symbol: leg.contractSymbol,
+										instrumentKey: leg.instrumentKey,
+										isin: null,
+										segment: "NSE_FO",
+										action: leg.side === "buy" ? "BUY" : "SELL",
+										quantity: childSlice.qty,
+										signalPrice: leg.estimatedPremium,
+										allowShortOpen: leg.side === "sell",
+										requireConfirmedFill: isSpreadBrokerRouted,
+										skipSingleLegMarginCheck: isSpreadBrokerRouted, // Basket SPAN margin verified upfront
+										rationale: `${spreadPlan.strategyName} [${spreadPlan.structureType}, POP ${spreadPlan.popPct}%, E_net +₹${spreadPlan.expectedValueNetInr.toFixed(0)}] (${leg.reason}; slice ${childSlice.sliceIndex}/${childSlice.totalSlices}; SPAN relief ~${spreadPlan.estimatedSpanSavingsPct}%)`,
+										factors: [
+											"multi_leg_option_spread",
+											spreadPlan.strategyName,
+											spreadPlan.structureType,
+											`pop_${spreadPlan.popPct}pct`,
+											`phase_${leg.executionPhase}`,
+											"buy_hedge_first_span_optimized",
+											"net_expectancy_verified",
+										],
+										idempotencyKey: `${seed.engineId}:${leg.side.toUpperCase()}:${leg.contractSymbol}:S${childSlice.sliceIndex}:${cycleStamp}`,
+										source: triggeredBy,
+									});
+									if (ok) {
+										executedTrades++;
+									} else {
+										legFilled = false;
+										basketAborted = true;
+										break;
+									}
+								}
+								if (basketAborted) break;
+								if (leg.executionPhase === 1 && legFilled) phase1HedgesFilled++;
+							}
+
+							// Atomic Orphan-Leg Rollback ("Legging Risk" Guard):
+							// If any slice/leg failed mid-basket in live/sandbox mode, unwind all newly opened legs SHORT-first via IOC orders
+							if (basketAborted && isSpreadBrokerRouted) {
+								const currentOpenAfterAbort = await db
+									.select()
+									.from(propPaperPositions)
+									.where(eq(propPaperPositions.engineId, seed.engineId));
+								const orphanPositions = currentOpenAfterAbort.filter(
+									(p) => !heldSymbols.has(p.symbol) && p.segment === "NSE_FO",
+								);
+								if (orphanPositions.length > 0) {
+									const rollbackOrders = planOrphanLegRollbackOrders(
+										orphanPositions.map((p) => ({
+											symbol: p.symbol,
+											instrumentKey: legKeyMap.get(p.symbol),
+											side: p.side === "SHORT" ? ("SHORT" as const) : ("LONG" as const),
+											quantity: p.quantity,
+											referencePrice: Number(p.avgEntryPrice),
+										})),
+									);
+									logger.warn("[PropAlgoPaperEngine] Executing atomic SHORT-first orphan-leg rollback on aborted F&O spread", {
+										event: "PROP_LIVE_SPREAD_ORPHAN_ROLLBACK",
+										engineId: seed.engineId,
+										executionMode: freshAccount.executionMode,
+										orphanCount: rollbackOrders.length,
+									});
+									for (const rb of rollbackOrders) {
+										const rbAcc =
+											(
+												await db
+													.select()
+													.from(propPaperAccounts)
+													.where(eq(propPaperAccounts.engineId, seed.engineId))
+													.limit(1)
+											)[0] ?? freshAccount;
+										await this.executeSimulatedFill({
+											account: rbAcc,
+											symbol: rb.symbol,
+											instrumentKey: rb.instrumentKey,
+											isin: null,
+											segment: "NSE_FO",
+											action: rb.closeAction,
+											quantity: rb.quantity,
+											signalPrice: rb.referencePrice,
+											isProtectiveExitOverride: true,
+											orderValidity: "ioc",
+											skipSingleLegMarginCheck: true,
+											rationale: `Emergency Orphan-Leg Rollback (Phase ${rb.rollbackPhase}) — flattening partial multi-leg F&O basket`,
+											factors: ["orphan_leg_rollback", "short_first_unwind", "legging_risk_guard"],
+											idempotencyKey: `${seed.engineId}:ROLLBACK:${rb.closeAction}:${rb.symbol}:${cycleStamp}`,
+											source: triggeredBy,
+										});
+									}
 								}
 							}
-							if (leg.executionPhase === 1 && legFilled) phase1HedgesFilled++;
 						}
 					}
 				}
@@ -2675,11 +2950,115 @@ class PropAlgoPaperEngine {
 	}
 
 	/**
-	 * Executes a single idempotent simulated fill with slippage, Indian statutory costs, and RMS audit.
+	 * Verifies live broker free funds & SPAN/Exposure basket margin with a 15% safety buffer
+	 * before transmitting real-money or sandbox entry orders.
+	 *
+	 * Purpose   : Prevents exchange RMS margin rejections and mid-basket margin failures.
+	 * Inputs    : account, instruments array, fallbackRequiredInr
+	 * Outputs   : Margin verification result ({ passed, availableMarginInr, requiredMarginInr, reason })
+	 * Edge cases: UPSTOX_LIVE fails closed on API error; UPSTOX_SANDBOX falls back to ledger cashBalance if sandbox omits /charges/margin.
+	 */
+	private async verifyLiveBrokerBasketMargin(
+		account: PropPaperAccount,
+		instruments: Array<{
+			symbol: string;
+			instrumentKey?: string;
+			quantity: number;
+			transactionType: "BUY" | "SELL";
+			price: number;
+		}>,
+		fallbackRequiredInr: number,
+	): Promise<{
+		passed: boolean;
+		availableMarginInr: number;
+		requiredMarginInr: number;
+		reason: string;
+	}> {
+		const isSandbox = account.executionMode === "UPSTOX_SANDBOX";
+		try {
+			const { UpstoxAdapter } = await import("./mpal/adapters/upstoxAdapter");
+			const adapter = new UpstoxAdapter({ forceSandbox: isSandbox });
+			if (!adapter.isConfigured()) {
+				return {
+					passed: false,
+					availableMarginInr: 0,
+					requiredMarginInr: fallbackRequiredInr,
+					reason: "UpstoxAdapter token not configured",
+				};
+			}
+
+			let availableMarginInr = NaN;
+			try {
+				const fundsData = await adapter.getFundsAndMargin("SEC", undefined, account.executionMode);
+				availableMarginInr = Number(
+					fundsData?.equity?.available_margin ?? fundsData?.available_margin ?? NaN,
+				);
+			} catch (err: unknown) {
+				if (!isSandbox) {
+					return {
+						passed: false,
+						availableMarginInr: 0,
+						requiredMarginInr: fallbackRequiredInr,
+						reason: `UPSTOX_LIVE funds check failed closed: ${err instanceof Error ? err.message : String(err)}`,
+					};
+				}
+				availableMarginInr = Number(account.cashBalance);
+			}
+			if (!Number.isFinite(availableMarginInr) && isSandbox) {
+				availableMarginInr = Number(account.cashBalance);
+			}
+
+			let requiredMarginInr = Math.max(1, fallbackRequiredInr);
+			try {
+				const marginData = await adapter.calculateOrderMargin(
+					instruments,
+					undefined,
+					account.executionMode,
+				);
+				const apiMargin = Number(marginData?.final_margin ?? marginData?.required_margin ?? NaN);
+				if (Number.isFinite(apiMargin) && apiMargin > 0) {
+					requiredMarginInr = apiMargin;
+				}
+			} catch (err: unknown) {
+				if (!isSandbox) {
+					return {
+						passed: false,
+						availableMarginInr: Number.isFinite(availableMarginInr) ? availableMarginInr : 0,
+						requiredMarginInr,
+						reason: `UPSTOX_LIVE margin calculation failed closed: ${err instanceof Error ? err.message : String(err)}`,
+					};
+				}
+			}
+
+			const evalRes = evaluateBrokerMarginBuffer({
+				availableMarginInr,
+				requiredMarginInr,
+				minBufferRatio: 0.15,
+			});
+			return {
+				passed: evalRes.passed,
+				availableMarginInr: Number.isFinite(availableMarginInr) ? availableMarginInr : 0,
+				requiredMarginInr,
+				reason: evalRes.reason,
+			};
+		} catch (err: unknown) {
+			return {
+				passed: false,
+				availableMarginInr: 0,
+				requiredMarginInr: fallbackRequiredInr,
+				reason: `Broker margin pre-check error: ${err instanceof Error ? err.message : String(err)}`,
+			};
+		}
+	}
+
+	/**
+	 * Executes a single idempotent fill with slippage, Indian statutory costs, RMS audit,
+	 * poll-confirmed broker OMS settlement, and server-side Exchange GTT stop-loss attachment.
 	 */
 	private async executeSimulatedFill(params: {
 		account: PropPaperAccount;
 		symbol: string;
+		instrumentKey?: string;
 		isin: string | null;
 		segment: PaperSegment;
 		action: "BUY" | "SELL";
@@ -2689,6 +3068,9 @@ class PropAlgoPaperEngine {
 		targetPriceOverride?: number;
 		allowShortOpen?: boolean;
 		isProtectiveExitOverride?: boolean;
+		requireConfirmedFill?: boolean;
+		orderValidity?: "day" | "ioc";
+		skipSingleLegMarginCheck?: boolean;
 		rationale: string;
 		factors: string[];
 		idempotencyKey: string;
@@ -2723,6 +3105,16 @@ class PropAlgoPaperEngine {
 			action === "BUY" ? 1 + slippageBps / 10000 : 1 - slippageBps / 10000;
 		let fillPrice = Number((signalPrice * slippageMultiplier).toFixed(4));
 		let brokerAuditNote = "Execution Mode: PAPER_TRADING (Simulated)";
+		let brokerOrderId: string | undefined;
+		let brokerTag: string | undefined;
+		let omsStatus: RmsAuditDetails["omsStatus"] = "FILLED";
+		let requestedBrokerQty: number | undefined;
+		let liveMarginAvailableInr: number | undefined;
+		let liveMarginRequiredInr: number | undefined;
+		let gttStopOrderId: string | undefined;
+
+		const isProtectiveExit =
+			params.isProtectiveExitOverride === true || (action === "SELL" && !params.allowShortOpen);
 
 		// Real cross-engine STPM Anti-Wash Trade check (FINTEK-POL-PRO-ALGO-2026-01 §3.1)
 		// MUST run BEFORE Stage 2 broker dispatch so no wash order can ever reach the exchange.
@@ -2738,8 +3130,7 @@ class PropAlgoPaperEngine {
 			symbol,
 			action,
 			activePositions: allActivePositions,
-			isProtectiveExit:
-				params.isProtectiveExitOverride === true || (action === "SELL" && !params.allowShortOpen),
+			isProtectiveExit,
 			sameCycleOrders: this.currentCycleOrders,
 		});
 
@@ -2769,6 +3160,21 @@ class PropAlgoPaperEngine {
 			(account.executionMode === "UPSTOX_SANDBOX" || account.executionMode === "UPSTOX_LIVE");
 
 		if (isBrokerRouted) {
+			// Fail closed if an NSE_FO option order lacks its official Upstox NSE_FO|token instrument key
+			if (
+				segment === "NSE_FO" &&
+				(!params.instrumentKey || !params.instrumentKey.includes("|"))
+			) {
+				logger.warn("[PropAlgoPaperEngine] Blocked F&O broker dispatch missing instrumentKey", {
+					event: "PROP_LIVE_FNO_MISSING_INSTRUMENT_KEY",
+					engineId: account.engineId,
+					executionMode: account.executionMode,
+					symbol,
+					status: "blocked",
+				});
+				return false;
+			}
+
 			const guard = evaluateLivePilotGuard({
 				executionMode: account.executionMode,
 				action,
@@ -2799,11 +3205,45 @@ class PropAlgoPaperEngine {
 			}
 
 			effectiveQuantity = guard.adjustedQty;
+			requestedBrokerQty = effectiveQuantity;
 			fillPrice = guard.limitPrice;
+
+			// Pre-trade live broker funds & margin check (skipped on risk-reducing protective exits)
+			if (!isProtectiveExit && !params.skipSingleLegMarginCheck) {
+				const marginCheck = await this.verifyLiveBrokerBasketMargin(
+					account,
+					[
+						{
+							symbol,
+							instrumentKey: params.instrumentKey,
+							quantity: effectiveQuantity,
+							transactionType: action,
+							price: guard.limitPrice,
+						},
+					],
+					guard.limitPrice * effectiveQuantity,
+				);
+				liveMarginAvailableInr = marginCheck.availableMarginInr;
+				liveMarginRequiredInr = marginCheck.requiredMarginInr;
+				if (!marginCheck.passed) {
+					logger.warn("[PropAlgoPaperEngine] Stage 2 broker dispatch blocked by live margin buffer", {
+						event: "PROP_LIVE_MARGIN_BUFFER_BLOCKED",
+						engineId: account.engineId,
+						executionMode: account.executionMode,
+						symbol,
+						action,
+						reason: marginCheck.reason,
+						status: "blocked",
+					});
+					return false;
+				}
+			}
 
 			try {
 				const { UpstoxAdapter } = await import("./mpal/adapters/upstoxAdapter");
-				const adapter = new UpstoxAdapter();
+				const adapter = new UpstoxAdapter({
+					forceSandbox: account.executionMode === "UPSTOX_SANDBOX",
+				});
 				if (!adapter.isConfigured()) {
 					logger.warn("[PropAlgoPaperEngine] UpstoxAdapter not configured — skipping live dispatch", {
 						event: "PROP_LIVE_BROKER_UNCONFIGURED",
@@ -2822,32 +3262,253 @@ class PropAlgoPaperEngine {
 					qty: effectiveQuantity,
 					currency: "INR",
 					type: "limit",
-					timeInForce: "day",
+					timeInForce: params.orderValidity ?? "day",
 					limitPrice: guard.limitPrice,
 					idempotencyKey,
 					meta: {
 						exchange: "NSE",
 						product: "D",
+						instrumentKey: params.instrumentKey,
 						algoId: guard.algoTag,
-						tag: guard.algoTag,
+						tag: idempotencyKey,
 						staticIp: process.env.CLOUD_NAT_STATIC_IP || "8.231.118.86",
 						executionMode: account.executionMode,
 					},
 				});
 
-				if (brokerRes.filledPrice && brokerRes.filledPrice > 0) {
-					fillPrice = Number(brokerRes.filledPrice.toFixed(4));
+				brokerOrderId = brokerRes.brokerOrderId;
+				brokerTag = brokerRes.internalOrderId || guard.algoTag;
+
+				// Poll Upstox /order/history (exponential backoff) instead of optimistically assuming fill
+				const confirmed = await adapter.waitForOrderFill(brokerOrderId, {
+					maxPolls: 3,
+					baseDelayMs: 250,
+					executionMode: account.executionMode,
+				});
+
+				if (confirmed.status === "rejected" || confirmed.status === "cancelled") {
+					const terminalStatus =
+						confirmed.status === "rejected" ? ("REJECTED" as const) : ("CANCELLED" as const);
+					const nowRej = new Date();
+					await db.insert(propPaperTrades).values({
+						idempotencyKey,
+						engineId: account.engineId,
+						symbol,
+						segment,
+						action,
+						quantity: 0,
+						signalPrice: signalPrice.toFixed(4),
+						simulatedFillPrice: guard.limitPrice.toFixed(4),
+						slippageBps: "0.00",
+						grossValue: "0.00",
+						totalCharges: "0.00",
+						netPnl: null,
+						signalRationale: rationale,
+						factorsConsidered: factors,
+						rmsChecksPassed: false,
+						rmsAuditDetails: {
+							singleLegCapPassed: true,
+							dailyLossCapPassed: true,
+							stpmAntiWashPassed: stpmResult.passed,
+							chineseWallPassed: true,
+							priceBandPassed: true,
+							brokerOrderId,
+							brokerTag,
+							instrumentKey: params.instrumentKey,
+							omsStatus: terminalStatus,
+							requestedQty: requestedBrokerQty,
+							filledQty: 0,
+							liveMarginAvailableInr,
+							liveMarginRequiredInr,
+							notes: [`Broker order ${terminalStatus.toLowerCase()} (orderId=${brokerOrderId})`],
+						},
+						engineVersion: PROP_PAPER_ENGINE_VERSION,
+						calculationTimestamp: nowRej,
+						source,
+						executedAt: nowRej,
+					});
+					logger.warn("[PropAlgoPaperEngine] Stage 2 Upstox order rejected/cancelled on exchange", {
+						event: "PROP_LIVE_ORDER_TERMINAL_UNFILLED",
+						engineId: account.engineId,
+						orderId: brokerOrderId,
+						omsStatus: terminalStatus,
+					});
+					return false;
 				}
-				brokerAuditNote = `Broker Routed (${account.executionMode}): orderId=${brokerRes.brokerOrderId}, status=${brokerRes.status}, algoTag=${guard.algoTag}, limit=₹${guard.limitPrice}`;
-				logger.info("[PropAlgoPaperEngine] Stage 2 Upstox order dispatched", {
-					event: "PROP_LIVE_BROKER_ORDER_PLACED",
+
+				const confirmedFilledQty = confirmed.filledQty ?? 0;
+				if (confirmedFilledQty <= 0) {
+					// Order is still open/pending on exchange book — NEVER optimistically book cash or positions
+					if (params.requireConfirmedFill) {
+						await adapter
+							.cancelOrder(brokerOrderId, undefined, account.executionMode)
+							.catch(() => {});
+						const nowCancel = new Date();
+						await db.insert(propPaperTrades).values({
+							idempotencyKey,
+							engineId: account.engineId,
+							symbol,
+							segment,
+							action,
+							quantity: 0,
+							signalPrice: signalPrice.toFixed(4),
+							simulatedFillPrice: guard.limitPrice.toFixed(4),
+							slippageBps: "0.00",
+							grossValue: "0.00",
+							totalCharges: "0.00",
+							netPnl: null,
+							signalRationale: rationale,
+							factorsConsidered: factors,
+							rmsChecksPassed: true,
+							rmsAuditDetails: {
+								singleLegCapPassed: true,
+								dailyLossCapPassed: true,
+								stpmAntiWashPassed: stpmResult.passed,
+								chineseWallPassed: true,
+								priceBandPassed: true,
+								brokerOrderId,
+								brokerTag,
+								instrumentKey: params.instrumentKey,
+								omsStatus: "CANCELLED",
+								requestedQty: requestedBrokerQty,
+								filledQty: 0,
+								notes: [
+									`Multi-leg synchronous fill required: cancelled unfilled orderId=${brokerOrderId} to prevent legging risk`,
+								],
+							},
+							engineVersion: PROP_PAPER_ENGINE_VERSION,
+							calculationTimestamp: nowCancel,
+							source,
+							executedAt: nowCancel,
+						});
+						return false;
+					}
+
+					// Single-leg DAY limit order: record PENDING_FILL for async Upstox postback webhook settlement
+					const nowPending = new Date();
+					await db.insert(propPaperTrades).values({
+						idempotencyKey,
+						engineId: account.engineId,
+						symbol,
+						segment,
+						action,
+						quantity: 0,
+						signalPrice: signalPrice.toFixed(4),
+						simulatedFillPrice: guard.limitPrice.toFixed(4),
+						slippageBps: "0.00",
+						grossValue: "0.00",
+						totalCharges: "0.00",
+						netPnl: null,
+						signalRationale: rationale,
+						factorsConsidered: factors,
+						rmsChecksPassed: true,
+						rmsAuditDetails: {
+							singleLegCapPassed: true,
+							dailyLossCapPassed: true,
+							stpmAntiWashPassed: stpmResult.passed,
+							chineseWallPassed: true,
+							priceBandPassed: true,
+							brokerOrderId,
+							brokerTag,
+							instrumentKey: params.instrumentKey,
+							omsStatus: "PENDING_FILL",
+							requestedQty: requestedBrokerQty,
+							filledQty: 0,
+							liveMarginAvailableInr,
+							liveMarginRequiredInr,
+							notes: [
+								`Awaiting confirmed exchange fill via Upstox webhook/reconciliation (orderId=${brokerOrderId}, tag=${brokerTag})`,
+							],
+						},
+						engineVersion: PROP_PAPER_ENGINE_VERSION,
+						calculationTimestamp: nowPending,
+						source,
+						executedAt: nowPending,
+					});
+					logger.info("[PropAlgoPaperEngine] Stage 2 order recorded as PENDING_FILL awaiting broker fill", {
+						event: "PROP_LIVE_ORDER_PENDING_FILL",
+						engineId: account.engineId,
+						symbol,
+						action,
+						orderId: brokerOrderId,
+						brokerTag,
+					});
+					return false;
+				}
+
+				// Confirmed fill (full or partial): settle ONLY actual filledQty at confirmed average fill price
+				if (confirmed.status === "partially_filled" && params.requireConfirmedFill) {
+					await adapter
+						.cancelOrder(brokerOrderId, undefined, account.executionMode)
+						.catch(() => {});
+				}
+				omsStatus =
+					confirmedFilledQty < effectiveQuantity ? "PARTIALLY_FILLED" : "FILLED";
+				effectiveQuantity = confirmedFilledQty;
+				if (confirmed.filledPrice && confirmed.filledPrice > 0) {
+					fillPrice = Number(confirmed.filledPrice.toFixed(4));
+				}
+
+				// Attach server-side Exchange GTT protective stop-loss on newly opened live/sandbox positions
+				const isOpeningEntry =
+					!isProtectiveExit && (action === "BUY" || (action === "SELL" && params.allowShortOpen));
+				if (isOpeningEntry) {
+					const openSide = action === "SELL" ? ("SHORT" as const) : ("LONG" as const);
+					const targetStop =
+						params.stopLossOverride ??
+						(openSide === "SHORT" ? fillPrice * 1.5 : fillPrice * 0.96);
+					const gttParams = computeProtectiveGttStopParams({
+						side: openSide,
+						entryPrice: fillPrice,
+						stopLossPrice: targetStop,
+					});
+					try {
+						const gttRes = await adapter.placeGttOrder({
+							symbol,
+							instrumentKey: params.instrumentKey,
+							transactionType: gttParams.transactionType,
+							quantity: effectiveQuantity,
+							triggerPrice: gttParams.triggerPrice,
+							limitPrice: gttParams.limitPrice,
+							product: "D",
+							strategy: gttParams.strategy,
+							triggerType: gttParams.triggerType,
+							executionMode: account.executionMode,
+						});
+						gttStopOrderId = String(
+							gttRes?.gtt_order_ids?.[0] || gttRes?.gtt_order_id || "GTT-ATTACHED",
+						);
+						logger.info("[PropAlgoPaperEngine] Attached server-side Exchange GTT stop-loss", {
+							event: "PROP_LIVE_GTT_STOP_ATTACHED",
+							engineId: account.engineId,
+							symbol,
+							gttStopOrderId,
+							triggerPrice: gttParams.triggerPrice,
+							limitPrice: gttParams.limitPrice,
+						});
+					} catch (gttErr: unknown) {
+						logger.warn("[PropAlgoPaperEngine] Non-fatal GTT stop attachment warning", {
+							event: "PROP_LIVE_GTT_STOP_WARNING",
+							engineId: account.engineId,
+							symbol,
+							message: gttErr instanceof Error ? gttErr.message : String(gttErr),
+						});
+					}
+				}
+
+				brokerAuditNote = `Broker Confirmed (${account.executionMode}): orderId=${brokerOrderId}, omsStatus=${omsStatus}, filled=${effectiveQuantity}/${requestedBrokerQty}, avgFill=₹${fillPrice}, tag=${brokerTag}${gttStopOrderId ? `, gttStop=${gttStopOrderId}` : ""}`;
+				logger.info("[PropAlgoPaperEngine] Stage 2 Upstox order fill confirmed", {
+					event: "PROP_LIVE_BROKER_ORDER_CONFIRMED",
 					engineId: account.engineId,
 					executionMode: account.executionMode,
 					symbol,
 					action,
-					qty: effectiveQuantity,
-					orderId: brokerRes.brokerOrderId,
-					algoTag: guard.algoTag,
+					filledQty: effectiveQuantity,
+					requestedQty: requestedBrokerQty,
+					fillPrice,
+					orderId: brokerOrderId,
+					brokerTag,
+					gttStopOrderId,
 					status: "success",
 				});
 			} catch (err: unknown) {
@@ -2875,6 +3536,15 @@ class PropAlgoPaperEngine {
 			chineseWallPassed: true, // Isolated prop_paper_* tables — zero client order flow access
 			priceBandPassed: Math.abs(fillPrice - signalPrice) / signalPrice <= 0.01,
 			notes: [charges.formulaApplied, stpmResult.reason, brokerAuditNote],
+			brokerOrderId,
+			brokerTag,
+			instrumentKey: params.instrumentKey,
+			omsStatus,
+			requestedQty: requestedBrokerQty ?? effectiveQuantity,
+			filledQty: effectiveQuantity,
+			gttStopOrderId,
+			liveMarginAvailableInr,
+			liveMarginRequiredInr,
 		};
 
 		const rmsPassed =
@@ -2894,7 +3564,7 @@ class PropAlgoPaperEngine {
 		let newGrossLoss = Number(account.grossLoss);
 
 		if (action === "BUY") {
-			const existingShort = await db
+			const existingPos = await db
 				.select()
 				.from(propPaperPositions)
 				.where(
@@ -2905,24 +3575,62 @@ class PropAlgoPaperEngine {
 				)
 				.limit(1);
 
-			if (existingShort.length > 0 && existingShort[0].side === "SHORT") {
-				// BUY-to-close of hedged Phase-2 SHORT option leg
-				const entryCreditPrice = Number(existingShort[0].avgEntryPrice);
-				const rawPnl = (entryCreditPrice - fillPrice) * effectiveQuantity;
+			if (existingPos.length > 0 && existingPos[0].side === "SHORT") {
+				// BUY-to-close (full or partial) of hedged Phase-2 SHORT option leg
+				const closeQty = Math.min(effectiveQuantity, existingPos[0].quantity);
+				const entryCreditPrice = Number(existingPos[0].avgEntryPrice);
+				const rawPnl = (entryCreditPrice - fillPrice) * closeQty;
 				netPnl = rawPnl - charges.totalCharges;
-				newCash -= grossValue + charges.totalCharges;
+				newCash -= fillPrice * closeQty + charges.totalCharges;
 				newRealizedPnl += netPnl;
-				newClosed += 1;
-				if (netPnl > 0) {
-					newWins += 1;
-					newGrossProfit += netPnl;
+				const remainingQty = existingPos[0].quantity - closeQty;
+				if (remainingQty <= 0) {
+					newClosed += 1;
+					if (netPnl > 0) {
+						newWins += 1;
+						newGrossProfit += netPnl;
+					} else {
+						newGrossLoss += Math.abs(netPnl);
+					}
+					await db
+						.delete(propPaperPositions)
+						.where(eq(propPaperPositions.id, existingPos[0].id));
 				} else {
-					newGrossLoss += Math.abs(netPnl);
+					if (netPnl > 0) newGrossProfit += netPnl;
+					else newGrossLoss += Math.abs(netPnl);
+					await db
+						.update(propPaperPositions)
+						.set({
+							quantity: remainingQty,
+							lastLtp: fillPrice.toFixed(4),
+							marketValue: (fillPrice * remainingQty).toFixed(2),
+							unrealizedPnl: ((entryCreditPrice - fillPrice) * remainingQty).toFixed(2),
+							updatedAt: now,
+						})
+						.where(eq(propPaperPositions.id, existingPos[0].id));
 				}
-
+			} else if (existingPos.length > 0 && existingPos[0].side === "LONG") {
+				// Scale-in / subsequent partial fill on existing LONG position
+				const totalDebit = grossValue + charges.totalCharges;
+				if (totalDebit > newCash) return false;
+				newCash -= totalDebit;
+				const prevQty = existingPos[0].quantity;
+				const newQty = prevQty + effectiveQuantity;
+				const newAvg =
+					(Number(existingPos[0].avgEntryPrice) * prevQty + fillPrice * effectiveQuantity) /
+					newQty;
 				await db
-					.delete(propPaperPositions)
-					.where(eq(propPaperPositions.id, existingShort[0].id));
+					.update(propPaperPositions)
+					.set({
+						quantity: newQty,
+						avgEntryPrice: newAvg.toFixed(4),
+						lastLtp: signalPrice.toFixed(4),
+						marketValue: (signalPrice * newQty).toFixed(2),
+						unrealizedPnl: ((signalPrice - newAvg) * newQty).toFixed(2),
+						unrealizedPnlPct: (((signalPrice - newAvg) / newAvg) * 100).toFixed(4),
+						updatedAt: now,
+					})
+					.where(eq(propPaperPositions.id, existingPos[0].id));
 			} else {
 				const totalDebit = grossValue + charges.totalCharges;
 				if (totalDebit > newCash) return false;
@@ -2977,23 +3685,59 @@ class PropAlgoPaperEngine {
 					targetPrice: (params.targetPriceOverride ?? fillPrice * 0.4).toFixed(4),
 					source,
 				});
-			} else {
-				const entryPrice = Number(existingPos[0].avgEntryPrice);
-				const rawPnl = (fillPrice - entryPrice) * effectiveQuantity;
-				netPnl = rawPnl - charges.totalCharges;
+			} else if (existingPos[0].side === "SHORT" && params.allowShortOpen) {
+				// Scale-in / subsequent partial fill on existing SHORT leg
 				newCash += grossValue - charges.totalCharges;
-				newRealizedPnl += netPnl;
-				newClosed += 1;
-				if (netPnl > 0) {
-					newWins += 1;
-					newGrossProfit += netPnl;
-				} else {
-					newGrossLoss += Math.abs(netPnl);
-				}
-
+				const prevQty = existingPos[0].quantity;
+				const newQty = prevQty + effectiveQuantity;
+				const newAvg =
+					(Number(existingPos[0].avgEntryPrice) * prevQty + fillPrice * effectiveQuantity) /
+					newQty;
 				await db
-					.delete(propPaperPositions)
+					.update(propPaperPositions)
+					.set({
+						quantity: newQty,
+						avgEntryPrice: newAvg.toFixed(4),
+						lastLtp: signalPrice.toFixed(4),
+						marketValue: (signalPrice * newQty).toFixed(2),
+						unrealizedPnl: ((newAvg - signalPrice) * newQty).toFixed(2),
+						unrealizedPnlPct: (((newAvg - signalPrice) / newAvg) * 100).toFixed(4),
+						updatedAt: now,
+					})
 					.where(eq(propPaperPositions.id, existingPos[0].id));
+			} else {
+				const closeQty = Math.min(effectiveQuantity, existingPos[0].quantity);
+				const entryPrice = Number(existingPos[0].avgEntryPrice);
+				const rawPnl = (fillPrice - entryPrice) * closeQty;
+				netPnl = rawPnl - charges.totalCharges;
+				newCash += fillPrice * closeQty - charges.totalCharges;
+				newRealizedPnl += netPnl;
+				const remainingQty = existingPos[0].quantity - closeQty;
+				if (remainingQty <= 0) {
+					newClosed += 1;
+					if (netPnl > 0) {
+						newWins += 1;
+						newGrossProfit += netPnl;
+					} else {
+						newGrossLoss += Math.abs(netPnl);
+					}
+					await db
+						.delete(propPaperPositions)
+						.where(eq(propPaperPositions.id, existingPos[0].id));
+				} else {
+					if (netPnl > 0) newGrossProfit += netPnl;
+					else newGrossLoss += Math.abs(netPnl);
+					await db
+						.update(propPaperPositions)
+						.set({
+							quantity: remainingQty,
+							lastLtp: fillPrice.toFixed(4),
+							marketValue: (fillPrice * remainingQty).toFixed(2),
+							unrealizedPnl: ((fillPrice - entryPrice) * remainingQty).toFixed(2),
+							updatedAt: now,
+						})
+						.where(eq(propPaperPositions.id, existingPos[0].id));
+				}
 			}
 		}
 
@@ -3043,6 +3787,334 @@ class PropAlgoPaperEngine {
 
 		this.currentCycleOrders.push({ engineId: account.engineId, symbol, action });
 		return true;
+	}
+
+	/**
+	 * Asynchronously reconciles an Upstox postback webhook or EOD order-book fill event
+	 * against any PENDING_FILL or PARTIALLY_FILLED prop_paper_trades row.
+	 *
+	 * Purpose   : Settles cash, positions, statutory charges, and server-side GTT stop-losses
+	 *             strictly upon confirmed broker fill deltas (idempotent under duplicate postbacks).
+	 * Inputs    : brokerOrderId, brokerTag, status, filledQty, averagePrice
+	 * Outputs   : { matched, settledDeltaQty, omsStatus, tradeId }
+	 * Edge cases: No-ops safely if no matching prop trade exists or if filledQty <= previously settled qty.
+	 */
+	async reconcileBrokerOrderFill(params: {
+		brokerOrderId?: string;
+		brokerTag?: string;
+		status: "executed" | "partially_filled" | "failed" | "cancelled" | "submitted";
+		filledQty: number;
+		averagePrice: number;
+	}): Promise<{
+		matched: boolean;
+		tradeId?: string;
+		omsStatus?: string;
+		settledDeltaQty?: number;
+	}> {
+		const { brokerOrderId, brokerTag, status, filledQty, averagePrice } = params;
+		if (!brokerOrderId && !brokerTag) return { matched: false };
+
+		const matchConds = [];
+		if (brokerOrderId) {
+			matchConds.push(sql`${propPaperTrades.rmsAuditDetails}->>'brokerOrderId' = ${brokerOrderId}`);
+		}
+		if (brokerTag) {
+			matchConds.push(sql`${propPaperTrades.rmsAuditDetails}->>'brokerTag' = ${brokerTag}`);
+			matchConds.push(eq(propPaperTrades.idempotencyKey, brokerTag));
+		}
+
+		const [trade] = await db
+			.select()
+			.from(propPaperTrades)
+			.where(sql.join(matchConds, sql` OR `))
+			.limit(1);
+
+		if (!trade) return { matched: false };
+
+		const prevAudit: RmsAuditDetails = trade.rmsAuditDetails ?? {
+			singleLegCapPassed: true,
+			dailyLossCapPassed: true,
+			stpmAntiWashPassed: true,
+			chineseWallPassed: true,
+			priceBandPassed: true,
+		};
+		const prevFilledQty = Number(prevAudit.filledQty ?? trade.quantity ?? 0);
+		const requestedQty = Number(prevAudit.requestedQty ?? Math.max(filledQty, prevFilledQty, 1));
+
+		if (status === "failed" || status === "cancelled") {
+			const termStatus = status === "failed" ? ("REJECTED" as const) : ("CANCELLED" as const);
+			const nextAudit: RmsAuditDetails = {
+				...prevAudit,
+				brokerOrderId: brokerOrderId || prevAudit.brokerOrderId,
+				omsStatus: prevFilledQty > 0 ? "PARTIALLY_FILLED" : termStatus,
+				notes: [
+					...(prevAudit.notes ?? []),
+					`Async postback status=${termStatus} (settled=${prevFilledQty}/${requestedQty})`,
+				],
+			};
+			await db
+				.update(propPaperTrades)
+				.set({ rmsAuditDetails: nextAudit, updatedAt: new Date() })
+				.where(eq(propPaperTrades.id, trade.id));
+			return {
+				matched: true,
+				tradeId: trade.id,
+				omsStatus: nextAudit.omsStatus,
+				settledDeltaQty: 0,
+			};
+		}
+
+		const deltaQty = Math.max(0, Math.round(filledQty) - prevFilledQty);
+		if (deltaQty <= 0 || averagePrice <= 0) {
+			return {
+				matched: true,
+				tradeId: trade.id,
+				omsStatus: prevAudit.omsStatus ?? "FILLED",
+				settledDeltaQty: 0,
+			};
+		}
+
+		const [account] = await db
+			.select()
+			.from(propPaperAccounts)
+			.where(eq(propPaperAccounts.engineId, trade.engineId))
+			.limit(1);
+		if (!account) return { matched: false };
+
+		const segment = (trade.segment as PaperSegment) || "NSE_EQ";
+		const action = trade.action === "SELL" ? "SELL" : "BUY";
+		const deltaCharges = computeStatutoryCharges(
+			averagePrice * deltaQty,
+			action,
+			segment,
+			deltaQty,
+		);
+		const totalCumulativeQty = prevFilledQty + deltaQty;
+		const totalCharges = computeStatutoryCharges(
+			averagePrice * totalCumulativeQty,
+			action,
+			segment,
+			totalCumulativeQty,
+		);
+
+		const now = new Date();
+		let newCash = Number(account.cashBalance);
+		let newRealizedPnl = Number(account.realizedPnl);
+		let newClosed = account.closedTradesCount;
+		let newWins = account.winningTradesCount;
+		let newGrossProfit = Number(account.grossProfit);
+		let newGrossLoss = Number(account.grossLoss);
+		let cumulativeNetPnl: number | null = trade.netPnl !== null ? Number(trade.netPnl) : null;
+
+		const [existingPos] = await db
+			.select()
+			.from(propPaperPositions)
+			.where(
+				and(
+					eq(propPaperPositions.engineId, account.engineId),
+					eq(propPaperPositions.symbol, trade.symbol),
+				),
+			)
+			.limit(1);
+
+		let openedNewPosition = false;
+		if (action === "BUY") {
+			if (existingPos && existingPos.side === "SHORT") {
+				const closeQty = Math.min(deltaQty, existingPos.quantity);
+				const entryCredit = Number(existingPos.avgEntryPrice);
+				const deltaNet = (entryCredit - averagePrice) * closeQty - deltaCharges.totalCharges;
+				cumulativeNetPnl = (cumulativeNetPnl ?? 0) + deltaNet;
+				newCash -= averagePrice * closeQty + deltaCharges.totalCharges;
+				newRealizedPnl += deltaNet;
+				const rem = existingPos.quantity - closeQty;
+				if (rem <= 0) {
+					newClosed += 1;
+					if (deltaNet > 0) {
+						newWins += 1;
+						newGrossProfit += deltaNet;
+					} else {
+						newGrossLoss += Math.abs(deltaNet);
+					}
+					await db.delete(propPaperPositions).where(eq(propPaperPositions.id, existingPos.id));
+				} else {
+					await db
+						.update(propPaperPositions)
+						.set({
+							quantity: rem,
+							marketValue: (averagePrice * rem).toFixed(2),
+							updatedAt: now,
+						})
+						.where(eq(propPaperPositions.id, existingPos.id));
+				}
+			} else if (existingPos && existingPos.side === "LONG") {
+				newCash -= averagePrice * deltaQty + deltaCharges.totalCharges;
+				const newQty = existingPos.quantity + deltaQty;
+				const newAvg =
+					(Number(existingPos.avgEntryPrice) * existingPos.quantity + averagePrice * deltaQty) /
+					newQty;
+				await db
+					.update(propPaperPositions)
+					.set({
+						quantity: newQty,
+						avgEntryPrice: newAvg.toFixed(4),
+						lastLtp: averagePrice.toFixed(4),
+						marketValue: (averagePrice * newQty).toFixed(2),
+						updatedAt: now,
+					})
+					.where(eq(propPaperPositions.id, existingPos.id));
+			} else {
+				newCash -= averagePrice * deltaQty + deltaCharges.totalCharges;
+				openedNewPosition = true;
+				await db.insert(propPaperPositions).values({
+					engineId: account.engineId,
+					symbol: trade.symbol,
+					isin: null,
+					segment,
+					side: "LONG",
+					quantity: deltaQty,
+					avgEntryPrice: averagePrice.toFixed(4),
+					lastLtp: averagePrice.toFixed(4),
+					marketValue: (averagePrice * deltaQty).toFixed(2),
+					unrealizedPnl: "0.00",
+					unrealizedPnlPct: "0.0000",
+					stopLoss: (averagePrice * 0.96).toFixed(4),
+					targetPrice: (averagePrice * 1.08).toFixed(4),
+					source: "api",
+				});
+			}
+		} else if (existingPos && existingPos.side === "LONG") {
+			const closeQty = Math.min(deltaQty, existingPos.quantity);
+			const entryPrice = Number(existingPos.avgEntryPrice);
+			const deltaNet = (averagePrice - entryPrice) * closeQty - deltaCharges.totalCharges;
+			cumulativeNetPnl = (cumulativeNetPnl ?? 0) + deltaNet;
+			newCash += averagePrice * closeQty - deltaCharges.totalCharges;
+			newRealizedPnl += deltaNet;
+			const rem = existingPos.quantity - closeQty;
+			if (rem <= 0) {
+				newClosed += 1;
+				if (deltaNet > 0) {
+					newWins += 1;
+					newGrossProfit += deltaNet;
+				} else {
+					newGrossLoss += Math.abs(deltaNet);
+				}
+				await db.delete(propPaperPositions).where(eq(propPaperPositions.id, existingPos.id));
+			} else {
+				await db
+					.update(propPaperPositions)
+					.set({
+						quantity: rem,
+						marketValue: (averagePrice * rem).toFixed(2),
+						updatedAt: now,
+					})
+					.where(eq(propPaperPositions.id, existingPos.id));
+			}
+		}
+
+		// Attach server-side Exchange GTT stop-loss when a PENDING_FILL opening order completes asynchronously
+		let gttStopOrderId = prevAudit.gttStopOrderId;
+		if (openedNewPosition && !gttStopOrderId) {
+			try {
+				const { UpstoxAdapter } = await import("./mpal/adapters/upstoxAdapter");
+				const adapter = new UpstoxAdapter({
+					forceSandbox: account.executionMode === "UPSTOX_SANDBOX",
+				});
+				if (adapter.isConfigured()) {
+					const gttParams = computeProtectiveGttStopParams({
+						side: "LONG",
+						entryPrice: averagePrice,
+						stopLossPrice: averagePrice * 0.96,
+					});
+					const gttRes = await adapter.placeGttOrder({
+						symbol: trade.symbol,
+						instrumentKey: prevAudit.instrumentKey,
+						transactionType: gttParams.transactionType,
+						quantity: deltaQty,
+						triggerPrice: gttParams.triggerPrice,
+						limitPrice: gttParams.limitPrice,
+						product: "D",
+						strategy: gttParams.strategy,
+						triggerType: gttParams.triggerType,
+						executionMode: account.executionMode,
+					});
+					gttStopOrderId = String(
+						gttRes?.gtt_order_ids?.[0] || gttRes?.gtt_order_id || "GTT-ATTACHED",
+					);
+				}
+			} catch {
+				/* non-fatal on async webhook */
+			}
+		}
+
+		const nextOmsStatus: RmsAuditDetails["omsStatus"] =
+			totalCumulativeQty >= requestedQty && status === "executed"
+				? "FILLED"
+				: "PARTIALLY_FILLED";
+		const nextAudit: RmsAuditDetails = {
+			...prevAudit,
+			brokerOrderId: brokerOrderId || prevAudit.brokerOrderId,
+			omsStatus: nextOmsStatus,
+			filledQty: totalCumulativeQty,
+			requestedQty,
+			gttStopOrderId,
+			notes: [
+				...(prevAudit.notes ?? []),
+				`Async broker fill settled (+${deltaQty} @ ₹${averagePrice.toFixed(2)}; cumulative ${totalCumulativeQty}/${requestedQty})`,
+			],
+		};
+
+		await db
+			.update(propPaperTrades)
+			.set({
+				quantity: totalCumulativeQty,
+				simulatedFillPrice: averagePrice.toFixed(4),
+				grossValue: totalCharges.grossValue.toFixed(2),
+				stt: totalCharges.stt.toFixed(2),
+				brokerage: totalCharges.brokerage.toFixed(2),
+				exchangeFees: totalCharges.exchangeFees.toFixed(2),
+				sebiFee: totalCharges.sebiFee.toFixed(2),
+				stampDuty: totalCharges.stampDuty.toFixed(2),
+				gst: totalCharges.gst.toFixed(2),
+				totalCharges: totalCharges.totalCharges.toFixed(2),
+				netPnl: cumulativeNetPnl !== null ? cumulativeNetPnl.toFixed(2) : null,
+				rmsAuditDetails: nextAudit,
+				updatedAt: now,
+			})
+			.where(eq(propPaperTrades.id, trade.id));
+
+		await db
+			.update(propPaperAccounts)
+			.set({
+				cashBalance: newCash.toFixed(2),
+				realizedPnl: newRealizedPnl.toFixed(2),
+				totalChargesPaid: (
+					Number(account.totalChargesPaid) + deltaCharges.totalCharges
+				).toFixed(2),
+				closedTradesCount: newClosed,
+				winningTradesCount: newWins,
+				grossProfit: newGrossProfit.toFixed(2),
+				grossLoss: newGrossLoss.toFixed(2),
+				updatedAt: now,
+			})
+			.where(eq(propPaperAccounts.id, account.id));
+
+		logger.info("[PropAlgoPaperEngine] Async broker fill reconciled into prop ledger", {
+			event: "PROP_LIVE_ASYNC_FILL_RECONCILED",
+			engineId: account.engineId,
+			tradeId: trade.id,
+			symbol: trade.symbol,
+			deltaQty,
+			totalCumulativeQty,
+			averagePrice,
+			omsStatus: nextOmsStatus,
+		});
+
+		return {
+			matched: true,
+			tradeId: trade.id,
+			omsStatus: nextOmsStatus,
+			settledDeltaQty: deltaQty,
+		};
 	}
 
 	private matchesMarket(engineId: string, market: MarketRegionFilter): boolean {

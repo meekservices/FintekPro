@@ -3,8 +3,10 @@ import {
 	buildSequencedOptionSpreadBasket,
 	classifyIntradayMarketRegime,
 	computeAdaptiveLimitPrice,
+	computeProtectiveGttStopParams,
 	computeStatutoryCharges,
 	computeVolatilityScaledStops,
+	evaluateBrokerMarginBuffer,
 	evaluateDeskConcentrationCap,
 	evaluateGraduationGates,
 	evaluateIronCondorUntestedWingRoll,
@@ -18,10 +20,19 @@ import {
 	evaluateStpmAntiWash,
 	getInstitutionalRegimeSizingMultiplier,
 	getIstTradingDateKey,
+	planOrphanLegRollbackOrders,
 	PROP_PAPER_ENGINE_VERSION,
 	sequenceSpreadUnwindLegs,
 } from "../services/prop-algo-paper-engine";
 import { getCanonicalFnoContractSpec } from "../services/algo-execution-optimizer-service";
+import {
+	sanitizeUpstoxOrderTag,
+	UpstoxAdapter,
+} from "../services/mpal/adapters/upstoxAdapter";
+import {
+	diffBrokerVsPropPositions,
+	evaluatePreMarketLiveAlgoReadiness,
+} from "../services/upstox-reconciliation-service";
 import type { PropPaperAccount } from "@shared/schema/prop-algo-paper";
 
 function makeAccount(overrides: Partial<PropPaperAccount> = {}): PropPaperAccount {
@@ -585,5 +596,152 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 			optionChainQuotes: illiquidChain,
 		});
 		expect(rejectedPlan.expectancyPassed).toBe(false);
+	});
+
+	it("enforces all 6 Live-OMS & Upstox Sandbox real-money execution safeguards (v2.1.0)", () => {
+		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.1.0");
+
+		// 1) Upstox 20-char tag sanitizer is deterministic & collision-free on long idempotency keys
+		const longKeyA = "long-short-derivatives:BUY:NIFTY261224500CE:S1:202612170930";
+		const longKeyB = "long-short-derivatives:BUY:NIFTY261224500PE:S1:202612170930";
+		const tagA = sanitizeUpstoxOrderTag(longKeyA);
+		const tagB = sanitizeUpstoxOrderTag(longKeyB);
+		expect(tagA.length).toBeLessThanOrEqual(20);
+		expect(tagB.length).toBeLessThanOrEqual(20);
+		expect(tagA).toMatch(/^[A-Za-z0-9_-]{1,20}$/);
+		expect(tagA).not.toBe(tagB);
+		expect(sanitizeUpstoxOrderTag(longKeyA)).toBe(tagA);
+		expect(sanitizeUpstoxOrderTag("")).toBe("fp-algo");
+
+		// Sandbox hard-fence guarantees UPSTOX_SANDBOX pods never route to live API even when env UPSTOX_SANDBOX is unset
+		const sandboxAdapter = new UpstoxAdapter({ forceSandbox: true });
+		expect(sandboxAdapter.isSandbox()).toBe(true);
+
+		// 2) Option spread binds exact Upstox NSE_FO|<token> instrumentKey onto each sequenced leg
+		const liveChainWithKeys = new Map<
+			string,
+			{ ltp: number; bid: number; ask: number; instrumentKey?: string }
+		>([
+			["24400:PE", { ltp: 140, bid: 139.6, ask: 140.4, instrumentKey: "NSE_FO|58401" }],
+			["24300:PE", { ltp: 68, bid: 67.8, ask: 68.2, instrumentKey: "NSE_FO|58402" }],
+		]);
+		const keyedPlan = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24450,
+			dayChangePct: 0.6,
+			availableCapitalInr: 250_000,
+			expiryTag: "2612",
+			regime: "TRENDING_CALM",
+			optionChainQuotes: liveChainWithKeys,
+		});
+		expect(keyedPlan.sequencedLegs[0].executionPhase).toBe(1);
+		expect(keyedPlan.sequencedLegs[0].instrumentKey).toBe("NSE_FO|58402"); // BUY wing first
+		expect(keyedPlan.sequencedLegs[1].executionPhase).toBe(2);
+		expect(keyedPlan.sequencedLegs[1].instrumentKey).toBe("NSE_FO|58401"); // SELL short leg second
+
+		// 3) Pre-trade 15% live broker SPAN margin buffer passes with cushion and fails closed on shortfall
+		const marginOk = evaluateBrokerMarginBuffer({
+			availableMarginInr: 120_000,
+			requiredMarginInr: 100_000, // 100k * 1.15 = 115k <= 120k
+		});
+		expect(marginOk.passed).toBe(true);
+		const marginShort = evaluateBrokerMarginBuffer({
+			availableMarginInr: 110_000,
+			requiredMarginInr: 100_000, // 110k < 115k -> shortfall ₹5,000
+		});
+		expect(marginShort.passed).toBe(false);
+		expect(marginShort.shortfallInr).toBe(5000);
+
+		// 4) Server-side Exchange GTT protective stop-loss rule math for LONG & SHORT entries
+		const longGtt = computeProtectiveGttStopParams({
+			side: "LONG",
+			entryPrice: 1000,
+			stopLossPrice: 960,
+		});
+		expect(longGtt.transactionType).toBe("SELL");
+		expect(longGtt.triggerType).toBe("BELOW");
+		expect(longGtt.triggerPrice).toBe(960);
+		expect(longGtt.limitPrice).toBeLessThan(longGtt.triggerPrice);
+
+		const shortGtt = computeProtectiveGttStopParams({
+			side: "SHORT",
+			entryPrice: 140,
+			stopLossPrice: 210,
+		});
+		expect(shortGtt.transactionType).toBe("BUY");
+		expect(shortGtt.triggerType).toBe("ABOVE");
+		expect(shortGtt.triggerPrice).toBe(210);
+		expect(shortGtt.limitPrice).toBeGreaterThan(shortGtt.triggerPrice);
+
+		// 5) Multi-leg orphan-leg rollback strictly orders SHORT closes (Phase 1) before LONG wing closes (Phase 2)
+		const rollback = planOrphanLegRollbackOrders([
+			{
+				symbol: "NIFTY261224300PE",
+				instrumentKey: "NSE_FO|58402",
+				side: "LONG",
+				quantity: 75,
+				referencePrice: 68,
+			},
+			{
+				symbol: "NIFTY261224400PE",
+				instrumentKey: "NSE_FO|58401",
+				side: "SHORT",
+				quantity: 75,
+				referencePrice: 140,
+			},
+		]);
+		expect(rollback).toHaveLength(2);
+		expect(rollback[0]).toMatchObject({
+			symbol: "NIFTY261224400PE",
+			instrumentKey: "NSE_FO|58401",
+			closeAction: "BUY",
+			rollbackPhase: 1,
+		});
+		expect(rollback[1]).toMatchObject({
+			symbol: "NIFTY261224300PE",
+			instrumentKey: "NSE_FO|58402",
+			closeAction: "SELL",
+			rollbackPhase: 2,
+		});
+
+		// 6) Live Broker-vs-DB position reconciliation diff & 09:00 IST pre-market live readiness gate
+		const cleanDiff = diffBrokerVsPropPositions({
+			brokerPositions: [
+				{ symbol: "NSE_EQ|RELIANCE-EQ", quantity: 20 },
+				{ symbol: "NIFTY261224400PE", quantity: -75 },
+			],
+			propPositions: [
+				{ engineId: "potd-tactical-alpha", symbol: "RELIANCE", side: "LONG", quantity: 20 },
+				{ engineId: "long-short-derivatives", symbol: "NIFTY261224400PE", side: "SHORT", quantity: 75 },
+			],
+		});
+		expect(cleanDiff.matched).toBe(true);
+
+		const driftedDiff = diffBrokerVsPropPositions({
+			brokerPositions: [{ symbol: "RELIANCE", quantity: 15 }],
+			propPositions: [
+				{ engineId: "potd-tactical-alpha", symbol: "RELIANCE", side: "LONG", quantity: 20 },
+			],
+		});
+		expect(driftedDiff.matched).toBe(false);
+		expect(driftedDiff.driftItems[0].deltaQty).toBe(-5);
+
+		const staleTokenReadiness = evaluatePreMarketLiveAlgoReadiness({
+			liveExecutionEnabled: true,
+			hasTradingToken: true,
+			tokenAgeHours: 25.4, // >22h daily 03:30 IST expiry -> must fail closed
+			staticIpWhitelisted: true,
+			exchangeAlgoId: "NSE-ALGO-9912",
+		});
+		expect(staleTokenReadiness.readyForLiveExecution).toBe(false);
+
+		const armedReadiness = evaluatePreMarketLiveAlgoReadiness({
+			liveExecutionEnabled: true,
+			hasTradingToken: true,
+			tokenAgeHours: 1.5,
+			staticIpWhitelisted: true,
+			exchangeAlgoId: "NSE-ALGO-9912",
+		});
+		expect(armedReadiness.readyForLiveExecution).toBe(true);
 	});
 });

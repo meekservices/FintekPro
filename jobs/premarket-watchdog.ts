@@ -365,6 +365,37 @@ async function runJobBody(): Promise<number> {
 			});
 		}
 
+		// 8. Proprietary Live Algo Pre-Market Readiness & Auto-Pause Interlock (FINTEK-POL-PRO-ALGO-2026-01)
+		const propLiveStart = Date.now();
+		try {
+			const { upstoxReconciliationService } = await import(
+				"../server/services/upstox-reconciliation-service"
+			);
+			const liveGate = await upstoxReconciliationService.verifyPreMarketLiveReadiness();
+			checks.push({
+				name: "prop_algo_live_readiness",
+				status:
+					liveGate.pausedEnginesCount > 0
+						? "critical"
+						: liveGate.liveExecutionEnabled && !liveGate.readyForLiveExecution
+							? "warning"
+							: "healthy",
+				latencyMs: Date.now() - propLiveStart,
+				details: liveGate.liveExecutionEnabled
+					? liveGate.readyForLiveExecution
+						? "UPSTOX_LIVE armed & pre-market token/static-IP/Algo-ID verified"
+						: `UPSTOX_LIVE blocked (${liveGate.pausedEnginesCount} pod(s) auto-paused): ${liveGate.reasons.join("; ")}`
+					: "PAPER_TRADING / UPSTOX_SANDBOX mode active (PROP_LIVE_EXECUTION_ENABLED=false interlock locked)",
+			});
+		} catch (propErr: any) {
+			checks.push({
+				name: "prop_algo_live_readiness",
+				status: "warning",
+				latencyMs: Date.now() - propLiveStart,
+				details: `Prop algo pre-market readiness check warning: ${propErr?.message}`,
+			});
+		}
+
 		// Log summary
 		const hasCritical = checks.some((c) => c.status === "critical");
 		const hasWarning = checks.some((c) => c.status === "warning");

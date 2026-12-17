@@ -501,7 +501,7 @@ export default function AlgoTestCentrePage() {
 					))}
 				</div>
 				<div className="text-xs text-muted-foreground font-mono">
-					USD/INR Ref: ₹{(overview?.usdInrRate ?? 85).toFixed(2)} · {overview?.engineVersion ?? "prop-paper-v2.0.0"}
+					USD/INR Ref: ₹{(overview?.usdInrRate ?? 85).toFixed(2)} · {overview?.engineVersion ?? "prop-paper-v2.1.0"}
 				</div>
 			</div>
 
@@ -602,7 +602,7 @@ export default function AlgoTestCentrePage() {
 					<CardContent className="text-xs text-muted-foreground">
 						<div>Engines passing 8/8 SOP gates</div>
 						<div className="font-mono text-[10px] mt-0.5">
-							{overview?.engineVersion ?? "prop-paper-v2.0.0"}
+							{overview?.engineVersion ?? "prop-paper-v2.1.0"}
 						</div>
 					</CardContent>
 				</Card>
