@@ -2319,13 +2319,13 @@ class UpstoxMarketDataService {
     if (!this.isReady()) return this._inactive<Record<string, UpstoxCdsIrdQuote>>();
 
     try {
-      const { db } = await import("../db");
+      const { readDb } = await import("../db");
       const { derivativeContracts } = await import("@shared/schema");
       const { and, asc, eq, gte, inArray } = await import("drizzle-orm");
       const { upstoxWsStreamingService } = await import("./upstox-ws-streaming-service");
 
       const today = new Date().toISOString().slice(0, 10);
-      const rows = await db
+      const rows = await readDb
         .select({
           instrumentKey: derivativeContracts.instrumentKey,
           exchange: derivativeContracts.exchange,

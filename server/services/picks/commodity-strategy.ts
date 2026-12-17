@@ -195,6 +195,12 @@ export class CommodityStrategy extends BaseStrategy {
 				isTenderPeriodExcluded: true,
 				deliverySettlementNotice:
 					"Contract tenure strictly exits 5 business days prior to exchange physical tender delivery window to avoid escalating delivery margin requirements.",
+				traderPersonas: [
+					"Commodity Traders",
+					"Active Hedgers",
+					"High Net Worth (HNI)",
+					"Tactical Asset Allocators",
+				],
 			};
 
 			if (selected.openInterest) keyMetrics.openInterest = selected.openInterest;
@@ -218,12 +224,7 @@ export class CommodityStrategy extends BaseStrategy {
 				riskLevel: "high",
 				timeHorizon: "short_term",
 				sectorCategory: selected.sectorCategory,
-				suitableFor: [
-					"Commodity Traders",
-					"Active Hedgers",
-					"High Net Worth (HNI)",
-					"Tactical Asset Allocators",
-				],
+				suitableFor: this.deriveSuitableFor("high", "commodities"),
 				confidenceScore,
 				keyMetrics,
 				engineVersion: "Commodity-v1.0",
@@ -480,30 +481,31 @@ export class CommodityStrategy extends BaseStrategy {
 	}
 
 	/**
-	 * Calibrates target and stop-loss percentages maintaining strict 2:1 Risk-to-Reward ratio.
+	 * Calibrates target and stop-loss percentages with institutional ATR-calibrated risk bands
+	 * (~1.9x R:R) wide enough to avoid 1-session MCX/NCDEX intraday noise stop-outs.
 	 */
 	private calculateTargetStoploss(sectorCategory: string): {
 		targetPct: number;
 		stoplossPct: number;
 	} {
 		if (sectorCategory.includes("Precious Metals")) {
-			// Gold/Silver: Modest volatility, tight risk envelope
-			return { targetPct: 0.05, stoplossPct: 0.025 }; // +5.0% target / -2.5% stop (2:1 R:R)
+			// Gold/Silver: +6.8% target / -3.5% stop (1.94x R:R, avoids 2.5% silver session noise)
+			return { targetPct: 0.068, stoplossPct: 0.035 };
 		}
 		if (sectorCategory.includes("Energy")) {
-			// Crude Oil / Natural Gas: Higher volatility
-			return { targetPct: 0.07, stoplossPct: 0.035 }; // +7.0% target / -3.5% stop (2:1 R:R)
+			// Crude Oil / Natural Gas: +8.0% target / -4.2% stop (1.90x R:R)
+			return { targetPct: 0.08, stoplossPct: 0.042 };
 		}
 		if (sectorCategory.includes("Base Metals")) {
-			// Copper: Industrial swing
-			return { targetPct: 0.055, stoplossPct: 0.0275 }; // +5.5% target / -2.75% stop (2:1 R:R)
+			// Copper / Industrial Metals: +7.2% target / -3.75% stop (1.92x R:R)
+			return { targetPct: 0.072, stoplossPct: 0.0375 };
 		}
 		if (sectorCategory.includes("Agriculture")) {
-			// Spices & seeds: Seasonal / weather elasticity
-			return { targetPct: 0.08, stoplossPct: 0.04 }; // +8.0% target / -4.0% stop (2:1 R:R)
+			// Spices & seeds: +8.5% target / -4.5% stop (1.89x R:R)
+			return { targetPct: 0.085, stoplossPct: 0.045 };
 		}
 
-		// Fallback baseline
-		return { targetPct: 0.06, stoplossPct: 0.03 }; // +6.0% target / -3.0% stop (2:1 R:R)
+		// Fallback baseline: +7.5% target / -4.0% stop (1.88x R:R)
+		return { targetPct: 0.075, stoplossPct: 0.04 };
 	}
 }

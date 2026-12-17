@@ -48,13 +48,23 @@ const CATEGORIES = [
 	{ value: "mutual_funds", label: "Mutual Funds" },
 	{ value: "bonds", label: "Bonds" },
 	{ value: "unlisted", label: "Unlisted Companies" },
+	{ value: "pre_ipo", label: "Pre-IPO" },
 	{ value: "global_stocks", label: "Global Stocks" },
 	{ value: "etfs", label: "ETFs" },
 	{ value: "reits_invits", label: "REITs/InvITs" },
 	{ value: "fixed_deposits", label: "Fixed Deposits" },
 	{ value: "sgb", label: "SGBs" },
-	{ value: "derivatives", label: "Derivatives" },
+	{ value: "derivatives", label: "Derivatives (F&O)" },
+	{ value: "commodities", label: "Commodities (MCX/NCDEX)" },
+	{ value: "currency_derivatives", label: "Currency & IRD" },
 ];
+
+const formatAdminPickPrice = (val: string | number | undefined, category: string) => {
+	const num = typeof val === "number" ? val : Number.parseFloat(val || "0");
+	if (!Number.isFinite(num)) return "—";
+	const sym = category === "global_stocks" ? "$" : "₹";
+	return `${sym}${num.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+};
 
 const STATUSES = [
 	{ value: "all", label: "All Statuses" },
@@ -170,11 +180,9 @@ export default function PicksMonitor() {
 					<div>
 						<h1 className="text-3xl font-bold">Pick of the Day — Monitor</h1>
 						<p className="text-muted-foreground mt-1">
-							Fully automated. Generation runs at{" "}
-							<span className="font-medium">9:00 AM IST</span> daily. Price
-							refresh at <span className="font-medium">12:30 PM</span> and{" "}
-							<span className="font-medium">4:00 PM IST</span>. Auto-heal every
-							6 hours.
+							Fully automated across 13 asset classes. Pre-market generation runs at{" "}
+							<span className="font-medium">8:45 AM IST</span> daily, intraday MTM refresh every 15m during market hours, and MIS square-off at{" "}
+							<span className="font-medium">3:20 PM IST</span>.
 						</p>
 					</div>
 					<div className="flex items-center gap-3">
@@ -291,8 +299,8 @@ export default function PicksMonitor() {
 									>,
 								).map(([cat, s]) => (
 									<div key={cat} className="p-3 rounded-lg border bg-muted/30">
-										<div className="text-xs font-medium text-muted-foreground capitalize mb-1">
-											{cat.replace("_", " ")}
+										<div className="text-xs font-medium text-muted-foreground mb-1">
+											{CATEGORIES.find((c) => c.value === cat)?.label || cat.replace(/_/g, " ")}
 										</div>
 										<div className="text-sm font-bold">
 											{s.hitRate.toFixed(0)}% hit rate
@@ -417,9 +425,9 @@ export default function PicksMonitor() {
 													{format(new Date(pick.recoDate), "d MMM yy")}
 												</TableCell>
 												<TableCell>
-													<Badge variant="secondary" className="text-xs">
+													<Badge variant="secondary" className="text-xs capitalize">
 														{(pick.timeHorizon || "medium_term").replace(
-															"_",
+															/_/g,
 															" ",
 														)}
 													</Badge>
@@ -441,28 +449,18 @@ export default function PicksMonitor() {
 													</div>
 												</TableCell>
 												<TableCell className="text-right font-medium text-sm">
-													₹
-													{Number.parseFloat(pick.recoPrice).toLocaleString(
-														"en-IN",
-													)}
+													{formatAdminPickPrice(pick.recoPrice, pick.category)}
 												</TableCell>
 												<TableCell className="text-right font-bold font-mono text-sm text-blue-600 dark:text-blue-400">
-													₹
-													{(Number.parseFloat(pick.currentPrice || pick.recoPrice) || 0).toLocaleString(
-														"en-IN",
-													)}
+													{formatAdminPickPrice(pick.currentPrice || pick.recoPrice, pick.category)}
 												</TableCell>
 												<TableCell className="text-right text-green-600 text-sm">
-													₹
-													{Number.parseFloat(pick.targetPrice).toLocaleString(
-														"en-IN",
-													)}
+													{formatAdminPickPrice(pick.targetPrice, pick.category)}
 												</TableCell>
 												<TableCell className="text-right text-red-500 text-sm">
-													₹
-													{Number.parseFloat(pick.stoplossPrice).toLocaleString(
-														"en-IN",
-													)}
+													{pick.category === "fixed_deposits"
+														? "Principal Floor"
+														: formatAdminPickPrice(pick.stoplossPrice, pick.category)}
 												</TableCell>
 												<TableCell className="text-right">
 													{pick.returnPct != null && pick.returnPct !== "" ? (

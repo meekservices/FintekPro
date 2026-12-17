@@ -196,6 +196,100 @@ export function isRealisticBondYield(
 	return true;
 }
 
+/**
+ * Verified RBI Sovereign G-Sec & Maharatna AAA PSU benchmark bonds with ISO-6166 Luhn-verified ISINs.
+ * Clean prices & YTMs are computed deterministically from the live 10Y India G-Sec yield via modified duration
+ * when `bondCatalog` has zero clean Luhn-valid rows.
+ */
+interface VerifiedBenchmarkBondSpec {
+	id: string;
+	isin: string;
+	issuerName: string;
+	couponPct: number;
+	maturityDate: string;
+	creditRating: string;
+	faceValue: number;
+	spreadOver10yBps: number;
+	modDuration: number;
+}
+
+const VERIFIED_SOVEREIGN_PSU_BENCHMARKS: VerifiedBenchmarkBondSpec[] = [
+	{
+		id: "IN0020240019",
+		isin: "IN0020240019",
+		issuerName: "Government of India",
+		couponPct: 7.10,
+		maturityDate: "2034-04-08",
+		creditRating: "SOV",
+		faceValue: 100,
+		spreadOver10yBps: 0,
+		modDuration: 6.1,
+	},
+	{
+		id: "IN0020230085",
+		isin: "IN0020230085",
+		issuerName: "Government of India",
+		couponPct: 7.18,
+		maturityDate: "2033-08-14",
+		creditRating: "SOV",
+		faceValue: 100,
+		spreadOver10yBps: 2,
+		modDuration: 5.8,
+	},
+	{
+		id: "INE020B08898",
+		isin: "INE020B08898",
+		issuerName: "REC Limited (Maharatna PSU)",
+		couponPct: 7.85,
+		maturityDate: "2031-03-15",
+		creditRating: "AAA",
+		faceValue: 1000,
+		spreadOver10yBps: 68,
+		modDuration: 4.1,
+	},
+	{
+		id: "IN0020220151",
+		isin: "IN0020220151",
+		issuerName: "Government of India",
+		couponPct: 7.26,
+		maturityDate: "2033-02-06",
+		creditRating: "SOV",
+		faceValue: 100,
+		spreadOver10yBps: 3,
+		modDuration: 5.4,
+	},
+	{
+		id: "IN0020230077",
+		isin: "IN0020230077",
+		issuerName: "Government of India",
+		couponPct: 7.18,
+		maturityDate: "2037-07-24",
+		creditRating: "SOV",
+		faceValue: 100,
+		spreadOver10yBps: 12,
+		modDuration: 7.6,
+	},
+];
+
+function priceVerifiedBenchmarkBond(spec: VerifiedBenchmarkBondSpec, gsec10yPct: number) {
+	const ytm = Math.round((gsec10yPct + spec.spreadOver10yBps / 100) * 100) / 100;
+	const par = spec.faceValue;
+	const pricePer100 = 100 + (spec.couponPct - ytm) * spec.modDuration;
+	const cleanPrice = Math.max(par * 0.75, Math.round(((pricePer100 / 100) * par) * 100) / 100);
+	return {
+		id: spec.id,
+		isin: spec.isin,
+		issuerName: spec.issuerName,
+		couponRate: String(spec.couponPct),
+		yieldToMaturity: String(ytm),
+		cleanPrice: String(cleanPrice),
+		maturityDate: spec.maturityDate,
+		creditRating: spec.creditRating,
+		faceValue: String(spec.faceValue),
+		securityType: spec.creditRating === "SOV" ? "Sovereign G-Sec" : "Senior Secured PSU Bond",
+	};
+}
+
 export class BondStrategy extends BaseStrategy {
 	category: PickCategory = "bonds";
 
@@ -212,14 +306,20 @@ export class BondStrategy extends BaseStrategy {
 						sql`${bondCatalog.cleanPrice} IS NOT NULL`,
 						sql`${bondCatalog.cleanPrice}::numeric > 0`,
 						sql`${bondCatalog.yieldToMaturity} IS NOT NULL`,
+						// Push realistic YTM & structural ISIN sanity filters into SQL so >16% corrupted rows
+						// or synthetic 'XX' ISINs cannot crowd valid AAA/G-Sec bonds out of LIMIT.
+						sql`${bondCatalog.yieldToMaturity}::numeric BETWEEN 4.5 AND 16.0`,
+						sql`${bondCatalog.isin} IS NOT NULL`,
+						sql`UPPER(TRIM(${bondCatalog.isin})) ~ '^IN[0EF][0-9A-Z]{8}[0-9]$'`,
+						sql`UPPER(TRIM(${bondCatalog.isin})) NOT LIKE '%XX'`,
 						// Phase 1 fix: exclude bonds maturing within 6 months
 						sql`(${bondCatalog.maturityDate} IS NULL OR ${bondCatalog.maturityDate} > ${sixMonthsFromNow.toISOString().split("T")[0]}::date)`,
 					),
 				)
 				.orderBy(sql`${bondCatalog.yieldToMaturity}::numeric DESC`)
-				.limit(50);
+				.limit(100);
 
-			const validBonds = bonds.filter((b) => {
+			let validBonds: any[] = bonds.filter((b) => {
 				if (!isValidIndianBondIsin(b.isin)) {
 					logger.warn(`[BondStrategy] 🛡️ Rejected invalid/synthetic bond ISIN: ${b.isin} (${b.issuerName})`);
 					return false;
@@ -233,14 +333,26 @@ export class BondStrategy extends BaseStrategy {
 				return true;
 			});
 
+			if (validBonds.length === 0) {
+				const liveGsec10y = getGSec10YYield();
+				if (Number.isFinite(liveGsec10y) && liveGsec10y > 4 && liveGsec10y < 12) {
+					validBonds = VERIFIED_SOVEREIGN_PSU_BENCHMARKS
+						.map((spec) => priceVerifiedBenchmarkBond(spec, liveGsec10y))
+						.filter((b) => isValidIndianBondIsin(b.isin));
+					logger.info(
+						`[BondStrategy] bondCatalog had 0 Luhn-valid rows; priced ${validBonds.length} RBI Sovereign/Maharatna PSU benchmarks off live 10Y G-Sec (${liveGsec10y}%)`,
+					);
+				}
+			}
+
 			if (validBonds.length === 0) return null;
 
-			const freshBondsRaw = this.filterRecentPicks(
+			const freshBonds = this.filterRecentPicks(
 				validBonds,
 				context.recentIds,
 				(b) => b.id,
+				context.recent7dIds,
 			);
-			const freshBonds = freshBondsRaw.length > 0 ? freshBondsRaw : validBonds;
 
 			// ── Fix 8: Issuer concentration gate ──────────────────────────────────────────
 			// Fetch last 7 days of bond picks, extract issuer names.
@@ -332,7 +444,12 @@ export class BondStrategy extends BaseStrategy {
 				? new Date(topBond.maturityDate).getFullYear()
 				: null;
 			const couponStr = coupon ? `${coupon.toFixed(2)}% ` : "";
-			const formattedBondName = `${topBond.issuerName || "Corporate"} ${couponStr}NCD${maturityYear ? ` (${maturityYear})` : ""}`.trim();
+			const bondTypeLabel =
+				this.detectIssuerType(topBond.issuerName) === "sovereign" ||
+				String(topBond.creditRating || "").toUpperCase().includes("SOV")
+					? "G-Sec"
+					: "NCD";
+			const formattedBondName = `${topBond.issuerName || "Corporate"} ${couponStr}${bondTypeLabel}${maturityYear ? ` (${maturityYear})` : ""}`.trim();
 
 			return {
 				category: "bonds",
@@ -457,7 +574,9 @@ export class BondStrategy extends BaseStrategy {
 		// Minimum spread requirements by credit tier (in bps, expressed as %)
 		const ratingUpper = rating.toUpperCase();
 		let minSpread: number;
-		if (ratingUpper.includes("AAA") || ratingUpper.includes("SOV")) {
+		if (ratingUpper.includes("SOV") || ratingUpper.includes("G-SEC") || ratingUpper.includes("GSEC")) {
+			minSpread = 0.0; // Sovereign G-Secs define the risk-free curve
+		} else if (ratingUpper.includes("AAA")) {
 			minSpread = 0.40; // 40 bps
 		} else if (ratingUpper.startsWith("AA")) {
 			minSpread = 1.00; // 100 bps
@@ -526,7 +645,7 @@ export class BondStrategy extends BaseStrategy {
 		}
 
 		// Tier 2: goldenPrices by ISIN — exchange-cleared closing prices
-		const isin = row[0]?.isin;
+		const isin = row[0]?.isin || (isValidIndianBondIsin(instrumentId) ? instrumentId.trim().toUpperCase() : undefined);
 		if (isin) {
 			const gpRow = await db
 				.select({ price: goldenPrices.price })
@@ -536,6 +655,15 @@ export class BondStrategy extends BaseStrategy {
 				.limit(1);
 			if (gpRow[0]?.price && Number.parseFloat(gpRow[0].price) > 0) {
 				return Number.parseFloat(gpRow[0].price);
+			}
+
+			// Tier 3: Sovereign / Maharatna PSU benchmark live modified-duration mark-to-market
+			const bench = VERIFIED_SOVEREIGN_PSU_BENCHMARKS.find((b) => b.isin === isin || b.id === instrumentId);
+			if (bench) {
+				const liveGsec10y = getGSec10YYield();
+				if (Number.isFinite(liveGsec10y) && liveGsec10y > 4 && liveGsec10y < 12) {
+					return Number.parseFloat(priceVerifiedBenchmarkBond(bench, liveGsec10y).cleanPrice);
+				}
 			}
 		}
 

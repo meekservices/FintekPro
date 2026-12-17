@@ -196,7 +196,7 @@ export class FixedDepositStrategy extends BaseStrategy {
 				expiryDate: this.getExpiryDate(synth.tenureMonths * 30),
 				rationale,
 				riskLevel: synth.riskLevel,
-				suitableFor: ["Conservative", "Moderate"],
+				suitableFor: ["Conservative", "Balanced"],
 				timeHorizon:
 					synth.tenureMonths <= 12
 						? "short_term"
@@ -272,7 +272,7 @@ export class FixedDepositStrategy extends BaseStrategy {
 			expiryDate: this.getExpiryDate(tenureMonths * 30),
 			rationale,
 			riskLevel: interestRate > 8.5 ? "medium" : "low",
-			suitableFor: ["Conservative", "Moderate"],
+			suitableFor: ["Conservative", "Balanced"],
 			timeHorizon:
 				tenureMonths <= 12
 					? "short_term"

@@ -1,4 +1,4 @@
-import { readDb as db } from "../../db";
+import { db as writeDb, readDb as db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
 import { BaseStrategy } from "./base-strategy";
@@ -298,7 +298,7 @@ export class GlobalStockStrategy extends BaseStrategy {
 						const fxRate = briefSnapshot?.currencies?.usdInr ?? 92.3200;
 						const priceInr = Number.parseFloat((livePrice * fxRate).toFixed(2));
 						if (topStock.id) {
-							db.execute(sql`
+							writeDb.execute(sql`
 								UPDATE global_instruments
 								SET last_price = ${String(livePrice)},
 								    last_price_inr = ${priceInr},
@@ -435,7 +435,7 @@ export class GlobalStockStrategy extends BaseStrategy {
 					const price = data?.[0]?.price;
 					if (price != null && Number.isFinite(Number(price)) && Number(price) > 0) {
 						// Update DB in background for next time
-						db.execute(sql`
+						writeDb.execute(sql`
               UPDATE global_instruments
               SET last_price = ${String(price)}, last_updated = NOW()
               WHERE id = ${instrumentId} OR symbol = ${symbol}
@@ -464,7 +464,7 @@ export class GlobalStockStrategy extends BaseStrategy {
 					const quote = data?.["Global Quote"];
 					const price = quote?.["05. price"];
 					if (price && Number.isFinite(Number(price)) && Number(price) > 0) {
-						db.execute(sql`
+						writeDb.execute(sql`
               UPDATE global_instruments
               SET last_price = ${String(price)}, last_updated = NOW()
               WHERE id = ${instrumentId} OR symbol = ${symbol}

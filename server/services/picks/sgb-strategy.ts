@@ -1,4 +1,4 @@
-import { readDb as db } from "../../db";
+import { db as writeDb, readDb as db } from "../../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../../logger";
 import { BaseStrategy } from "./base-strategy";
@@ -252,7 +252,7 @@ export class SGBStrategy extends BaseStrategy {
 					// Persist 10g MCX-equivalent price to golden_prices (consistent with >40000 10g convention)
 					const goldPrice10g = Math.round(goldPrice * 10 * 100) / 100;
 					const today = new Date().toISOString().split("T")[0];
-					db.execute(sql`
+					writeDb.execute(sql`
 						INSERT INTO golden_prices (isin, symbol, asset_class, price, price_date, source, confidence_score, created_at, updated_at)
 						VALUES ('COMEX_GOLD_USD', 'COMEX_GOLD', 'commodity', ${String(goldPrice10g)}, ${today}, 'yahoo_finance', 60, NOW(), NOW())
 						ON CONFLICT (isin, price_date) DO UPDATE

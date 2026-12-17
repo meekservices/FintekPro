@@ -21,6 +21,7 @@ import {
 	Activity,
 	Calculator,
 	Flame,
+	Rocket,
 	ShieldCheck,
 	Tag,
 } from "lucide-react";
@@ -69,6 +70,7 @@ const categoryIcons: Record<string, any> = {
 	mutual_funds: BarChart3,
 	bonds: Landmark,
 	unlisted: Building2,
+	pre_ipo: Rocket,
 	global_stocks: Globe,
 	etfs: Coins,
 	reits_invits: Building2,
@@ -84,6 +86,7 @@ const categoryLabels: Record<string, string> = {
 	mutual_funds: "Mutual Fund",
 	bonds: "Bond",
 	unlisted: "Unlisted",
+	pre_ipo: "Pre-IPO",
 	global_stocks: "Global Stock",
 	etfs: "ETF",
 	reits_invits: "REIT/InvIT",
@@ -121,6 +124,7 @@ export default function PickOfTheDayWidget() {
 		isFallback?: boolean;
 	}>({
 		queryKey: ["/api/picks/today"],
+		staleTime: 30_000,
 	});
 	const [calculatorOpenId, setCalculatorOpenId] = useState<number | null>(null);
 	const [budget, setBudget] = useState<string>("100000");

@@ -49,6 +49,7 @@ export class PreIpoStrategy extends BaseStrategy {
 				.where(
 					and(
 						eq(unlistedCompanies.status, "active"),
+						sql`COALESCE(${unlistedCompanies.publishedBuyPrice}, ${unlistedCompanies.draftBuyPrice}, ${unlistedCompanies.publishedSellPrice}, ${unlistedCompanies.draftSellPrice})::numeric > 0`,
 						// Strict Mutual Exclusivity Gate: ONLY pre-IPO companies.
 						// companies that completed listing become status='inactive' via
 						// InstrumentLifecycleManager.sweepPreIpoListings() — they are
@@ -97,18 +98,23 @@ export class PreIpoStrategy extends BaseStrategy {
 					.map((r) => r.isin!.toLowerCase().trim()),
 			);
 
-			// ── 2. Exclude recently picked instruments & already-listed companies ──
-			const freshCompanies = this.filterRecentPicks(
-				companies,
-				context.recentIds,
-				(c) => c.id.toString(),
-			).filter((c) => {
+			// ── 2. Exclude already-listed companies first, then rotate recent picks ──
+			const strictlyPreIpo = companies.filter((c) => {
 				const cName = c.name.toLowerCase().trim();
 				if (listedNames.has(cName)) return false;
 				if (listedSymbols.has(cName)) return false;
 				if (c.isin && listedIsins.has(c.isin.toLowerCase().trim())) return false;
 				return true;
 			});
+
+			if (strictlyPreIpo.length === 0) return null;
+
+			const freshCompanies = this.filterRecentPicks(
+				strictlyPreIpo,
+				context.recentIds,
+				(c) => c.id.toString(),
+				context.recent7dIds,
+			);
 
 			if (freshCompanies.length === 0) return null;
 
@@ -163,22 +169,14 @@ export class PreIpoStrategy extends BaseStrategy {
 							cash: f.operatingCashFlow ? parseFloat(String(f.operatingCashFlow)) : null,
 						}));
 
-						let currentPrice = parseFloat(
-							company.publishedBuyPrice || company.draftBuyPrice || "0",
+						// Strictly use verified pre-IPO OTC pricing from unlisted_companies (never query NSE listed feeds)
+						const currentPrice = parseFloat(
+							company.publishedBuyPrice ||
+								company.draftBuyPrice ||
+								company.publishedSellPrice ||
+								company.draftSellPrice ||
+								"0",
 						);
-
-						// If price missing or 0, attempt to resolve via unified stock price (NSE / BSE fallback)
-						if (!currentPrice || currentPrice <= 0 || Number.isNaN(currentPrice)) {
-							try {
-								const symCandidate = company.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-								const fetched = await unifiedStockPriceService.getPrice(symCandidate, "NSE");
-								if (fetched?.price && fetched.price > 0) {
-									currentPrice = fetched.price;
-								}
-							} catch {
-								// non-fatal fallback
-							}
-						}
 
 						// STRICT GUARD: Must have positive price
 						if (!currentPrice || currentPrice <= 0 || Number.isNaN(currentPrice)) {

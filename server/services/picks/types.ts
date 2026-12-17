@@ -10,6 +10,8 @@ export interface StrategyContext {
 	today: string;
 	regime: string | null;
 	recentIds: Set<string>;
+	/** Strict 7-day cooldown IDs used to prevent back-to-back repeats when 30d/live pool is saturated */
+	recent7dIds?: Set<string>;
 	service: PickOfTheDayService;
 	/**
 	 * Calibrated minimum quant score threshold from ScorerCalibrationService.

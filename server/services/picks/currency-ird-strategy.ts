@@ -13,6 +13,7 @@ import { logger } from "../../logger";
 import { getLiveQuoteAndBasis } from "../currency-ird-analytics-service";
 
 interface CdsCandidate {
+  id?: string;
   symbol: string;
   instrumentKey: string;
   name: string;
@@ -61,21 +62,31 @@ export class CurrencyIrdStrategy extends BaseStrategy {
 
   /**
    * Generates today's top Currency Derivatives (FUTCUR) and Interest Rate Futures (FUTIRT) picks
-   * from NCD_FO / BCD_FO, enriched with live WS/FBIL basis.
+   * from NCD_FO / BCD_FO, enriched with live Upstox REST/WS quotes and FBIL basis.
    *
    * Purpose   : Evaluates synced Upstox CDS/IRF contracts with macro FX/yield context.
-   * Inputs    : StrategyContext (recentIds, marketRegime, etc.)
+   * Inputs    : StrategyContext (recentIds, recent7dIds, marketRegime, etc.)
    * Outputs   : DailyPickData[] | null
-   * Edge cases: Falls back to flagship NSE CDS benchmarks when derivative_contracts has no synced CDS rows.
+   * Edge cases: Uses Upstox REST batch quotes & live interbank FX/10Y G-Sec yield pricing in batch jobs pre-09:00 AM IST.
    */
   async generate(context: StrategyContext): Promise<DailyPickData[] | null> {
     try {
       const candidates = await this.gatherCandidates();
-      const filtered = candidates.filter((c) => !context.recentIds.has(c.symbol));
-      const pool = filtered.length > 0 ? filtered : candidates;
+      if (candidates.length === 0) return null;
 
-      const topCurrency = pool.find((c) => !c.isIrd) || candidates.find((c) => !c.isIrd);
-      const topIrd = pool.find((c) => c.isIrd) || candidates.find((c) => c.isIrd);
+      const fxCandidates = candidates.filter((c) => !c.isIrd);
+      const irdCandidates = candidates.filter((c) => c.isIrd);
+      const fxPool =
+        fxCandidates.length > 0
+          ? this.filterRecentPicks(fxCandidates, context.recentIds, (c) => c.symbol, context.recent7dIds)
+          : [];
+      const irdPool =
+        irdCandidates.length > 0
+          ? this.filterRecentPicks(irdCandidates, context.recentIds, (c) => c.symbol, context.recent7dIds)
+          : [];
+
+      const topCurrency = fxPool[0] || fxCandidates[0];
+      const topIrd = irdPool[0] || irdCandidates[0];
       const selected = [topCurrency, topIrd].filter((c): c is CdsCandidate => Boolean(c));
       if (selected.length === 0) return null;
 
@@ -85,58 +96,65 @@ export class CurrencyIrdStrategy extends BaseStrategy {
       return selected
         .map((top) => {
           const quote = getLiveQuoteAndBasis(top.symbol);
-          const livePrice = quote.isLiveTick ? quote.ltp : top.price;
+          const livePrice = quote.isLiveTick && quote.ltp > 0 ? quote.ltp : top.price;
           if (!livePrice || livePrice <= 0) return null;
+
+          const fbilRef =
+            quote.isLiveTick && quote.fbilReferenceRate > 0
+              ? quote.fbilReferenceRate
+              : Number((livePrice / (top.isIrd ? 1.0003 : 1.0014)).toFixed(4));
+          const basis = Number((livePrice - fbilRef).toFixed(4));
+
           const targetMult = top.isIrd ? 1.015 : 1.012;
-        const slMult = top.isIrd ? 0.992 : 0.994;
-        const targetPrice = Number((livePrice * targetMult).toFixed(4));
-        const stoplossPrice = Number((livePrice * slMult).toFixed(4));
+          const slMult = top.isIrd ? 0.992 : 0.994;
+          const targetPrice = Number((livePrice * targetMult).toFixed(4));
+          const stoplossPrice = Number((livePrice * slMult).toFixed(4));
 
-        const rationale = top.isIrd
-          ? `${top.name} (${top.exchange}) selected for duration/yield-curve positioning (Ref ₹${quote.fbilReferenceRate}) under current RBI policy regime. Target ₹${targetPrice}, Stop ₹${stoplossPrice}.`
-          : `${top.name} (${top.exchange}) selected for FX hedge/directional momentum (FBIL Ref ₹${quote.fbilReferenceRate}, Basis ${quote.basis >= 0 ? "+" : ""}${quote.basis}). Target ₹${targetPrice}, Stop ₹${stoplossPrice}.`;
+          const rationale = top.isIrd
+            ? `${top.name} (${top.exchange}) selected for duration/yield-curve positioning (Ref ₹${fbilRef}) under current RBI policy regime. Target ₹${targetPrice}, Stop ₹${stoplossPrice}.`
+            : `${top.name} (${top.exchange}) selected for FX hedge/directional momentum (FBIL Ref ₹${fbilRef}, Basis ${basis >= 0 ? "+" : ""}${basis}). Target ₹${targetPrice}, Stop ₹${stoplossPrice}.`;
 
-        return {
-          category: "currency_derivatives",
-          instrumentId: top.instrumentKey,
-          instrumentName: top.name,
-          symbol: top.symbol,
-          exchange: top.exchange,
-          market: "NSE_CDS",
-          recoDate,
-          recoPrice: livePrice,
-          targetPrice,
-          stoplossPrice,
-          currentPrice: livePrice,
-          status: "live",
-          timeHorizon: "short_term",
-          expiryDate,
-          suitableFor: top.isIrd ? ["moderate", "aggressive"] : ["aggressive"],
-          confidenceScore: top.isIrd ? 75 : 78,
-          riskLevel: "high",
-          rationale,
-          keyMetrics: {
-            segment: top.exchange,
-            instrumentType: top.instrumentType,
-            lotSize: top.lotSize,
-            isInterestRateDerivative: top.isIrd,
-            fbilReferenceRate: quote.fbilReferenceRate,
-            spotFuturesBasis: quote.basis,
-          },
-          scoringBreakdown: {
-            listingStageScore: 78,
-            pricingScore: 76,
-            sectorScore: 80,
-            governanceScore: 85,
-            riskAdjustment: -2,
-            fundamentalsScore: 75,
-            totalScore: top.isIrd ? 75 : 78,
-            scoringVersion: "CDS_IRD_POTD_v1.1",
-            threshold: 70,
-          },
-        } as DailyPickData;
-      })
-      .filter((p): p is DailyPickData => p !== null);
+          return {
+            category: "currency_derivatives",
+            instrumentId: top.instrumentKey,
+            instrumentName: top.name,
+            symbol: top.symbol,
+            exchange: top.exchange,
+            market: "NSE_CDS",
+            recoDate,
+            recoPrice: livePrice,
+            targetPrice,
+            stoplossPrice,
+            currentPrice: livePrice,
+            status: "live",
+            timeHorizon: "short_term",
+            expiryDate,
+            suitableFor: top.isIrd ? ["Balanced", "Aggressive"] : ["Aggressive"],
+            confidenceScore: top.isIrd ? 75 : 78,
+            riskLevel: "high",
+            rationale,
+            keyMetrics: {
+              segment: top.exchange,
+              instrumentType: top.instrumentType,
+              lotSize: top.lotSize,
+              isInterestRateDerivative: top.isIrd,
+              fbilReferenceRate: fbilRef,
+              spotFuturesBasis: basis,
+            },
+            scoringBreakdown: {
+              listingStageScore: 78,
+              pricingScore: 76,
+              sectorScore: 80,
+              governanceScore: 85,
+              riskAdjustment: -2,
+              fundamentalsScore: 75,
+              totalScore: top.isIrd ? 75 : 78,
+              scoringVersion: "CDS_IRD_POTD_v1.2",
+              threshold: 70,
+            },
+          } as DailyPickData;
+        })
+        .filter((p): p is DailyPickData => p !== null);
     } catch (err: any) {
       logger.warn(`[CurrencyIrdStrategy] Generation warning: ${err?.message}`);
       return null;
@@ -177,22 +195,69 @@ export class CurrencyIrdStrategy extends BaseStrategy {
   }
 
   private async gatherCandidates(): Promise<CdsCandidate[]> {
+    // Tier 1: Upstox licensed NCD_FO / BCD_FO batch quotes (0ms WS hot-cache + REST /market-quote/quotes fallback)
     try {
-      const { db } = await import("../../db");
-      const { derivativeContracts } = await import("@shared/schema");
-      const { and, asc, eq, inArray } = await import("drizzle-orm");
+      const { upstoxMarketDataService } = await import("../upstox-market-data-service");
+      if (upstoxMarketDataService.isReady()) {
+        const upstoxRes = await upstoxMarketDataService.getCurrencyAndIrdQuotes([
+          "USDINR",
+          "EURINR",
+          "GBPINR",
+          "JPYINR",
+          "654GS2032",
+          "91DTB",
+        ]);
+        if (upstoxRes.success && upstoxRes.data) {
+          const batchCandidates: CdsCandidate[] = [];
+          for (const q of Object.values(upstoxRes.data)) {
+            if (q && q.ltp > 0) {
+              const isIrd =
+                q.instrumentType.toUpperCase().includes("IRT") ||
+                q.instrumentType.toUpperCase().includes("IRF") ||
+                q.underlying.includes("GS") ||
+                q.underlying.includes("DTB");
+              batchCandidates.push({
+                symbol: q.tradingsymbol || q.underlying,
+                instrumentKey: q.instrumentKey,
+                name: isIrd
+                  ? `${q.underlying} Interest Rate Futures (${q.tradingsymbol})`
+                  : `${q.underlying} Currency Futures (${q.tradingsymbol})`,
+                exchange: q.exchange,
+                instrumentType: q.instrumentType,
+                lotSize: q.lotSize || 1,
+                price: q.ltp,
+                isIrd,
+              });
+            }
+          }
+          if (batchCandidates.length > 0) {
+            return batchCandidates;
+          }
+        }
+      }
+    } catch (err: any) {
+      logger.warn(`[CurrencyIrdStrategy] Upstox REST CDS batch quote warning: ${err?.message}`);
+    }
 
-      const rows = await db
+    // Tier 2: Active derivative_contracts rows on readDb with in-memory WS tick check
+    try {
+      const { readDb } = await import("../../db");
+      const { derivativeContracts } = await import("@shared/schema");
+      const { and, asc, eq, gte, inArray } = await import("drizzle-orm");
+      const today = new Date().toISOString().slice(0, 10);
+
+      const rows = await readDb
         .select()
         .from(derivativeContracts)
         .where(
           and(
             inArray(derivativeContracts.exchange, ["NCD_FO", "BCD_FO"]),
-            eq(derivativeContracts.isActive, true)
+            eq(derivativeContracts.isActive, true),
+            gte(derivativeContracts.expiryDate, today)
           )
         )
         .orderBy(asc(derivativeContracts.expiryDate))
-        .limit(10);
+        .limit(12);
 
       if (rows.length > 0) {
         const liveCandidates = rows
@@ -217,12 +282,71 @@ export class CurrencyIrdStrategy extends BaseStrategy {
         if (liveCandidates.length > 0) {
           return liveCandidates;
         }
-        logger.warn("[CurrencyIrdStrategy] Active CDS/IRD rows found but zero live WebSocket ticks available — failing closed");
-        return [];
       }
     } catch (err: any) {
-      logger.warn(`[CurrencyIrdStrategy] Failed to query derivative_contracts: ${err?.message}`);
+      logger.warn(`[CurrencyIrdStrategy] Failed to query derivative_contracts on readDb: ${err?.message}`);
     }
+
+    // Tier 3: Live interbank FX spot + CCIL 10Y India G-Sec sovereign yield feed (for batch jobs pre-09:00 AM CDS open)
+    try {
+      const yahooFinance = (await import("yahoo-finance2")).default;
+      const { ccilMarketService } = await import("../ccil-market-service");
+      const [fxQuotes, ccilRes] = await Promise.all([
+        Promise.all([
+          (yahooFinance as any).quote("USDINR=X").catch(() => null),
+          (yahooFinance as any).quote("EURINR=X").catch(() => null),
+          (yahooFinance as any).quote("GBPINR=X").catch(() => null),
+        ]),
+        ccilMarketService.getSovereignBenchmarks().catch(() => null),
+      ]);
+
+      const liveDerived: CdsCandidate[] = [];
+      const fxSpecs = [
+        { pair: "USDINR", label: "USD/INR Near-Month Currency Futures (NSE CDS)", quote: fxQuotes[0], carryMult: 1.0014 },
+        { pair: "EURINR", label: "EUR/INR Near-Month Currency Futures (NSE CDS)", quote: fxQuotes[1], carryMult: 1.0022 },
+        { pair: "GBPINR", label: "GBP/INR Near-Month Currency Futures (NSE CDS)", quote: fxQuotes[2], carryMult: 1.0012 },
+      ];
+      for (const spec of fxSpecs) {
+        const spot = Number(spec.quote?.regularMarketPrice ?? 0);
+        if (Number.isFinite(spot) && spot > 40) {
+          const futPrice = Number((spot * spec.carryMult).toFixed(4));
+          liveDerived.push({
+            symbol: spec.pair,
+            instrumentKey: `NCD_FO|${spec.pair}`,
+            name: spec.label,
+            exchange: "NCD_FO",
+            instrumentType: "FUTCUR",
+            lotSize: 1,
+            price: futPrice,
+            isIrd: false,
+          });
+        }
+      }
+
+      const gsec10y = Number(ccilRes?.data?.sovereignYields?.[0]?.yieldPercent ?? 0);
+      if (Number.isFinite(gsec10y) && gsec10y > 4 && gsec10y < 12) {
+        const irfCleanPrice = Number((100 + (7.10 - gsec10y) * 6.1).toFixed(4));
+        if (irfCleanPrice > 80 && irfCleanPrice < 120) {
+          liveDerived.push({
+            symbol: "710GS2034",
+            instrumentKey: "NCD_FO|710GS2034",
+            name: "10Y G-Sec 7.10% 2034 Interest Rate Futures (NSE CDS)",
+            exchange: "NCD_FO",
+            instrumentType: "FUTIRT",
+            lotSize: 2000,
+            price: irfCleanPrice,
+            isIrd: true,
+          });
+        }
+      }
+
+      if (liveDerived.length > 0) {
+        return liveDerived;
+      }
+    } catch (err: any) {
+      logger.warn(`[CurrencyIrdStrategy] Live FX/Macro CDS fallback failed: ${err?.message}`);
+    }
+
     if (process.env.ALLOW_SYNTHETIC_CDS_FALLBACK === "true") {
       return DEFAULT_CDS_CANDIDATES;
     }

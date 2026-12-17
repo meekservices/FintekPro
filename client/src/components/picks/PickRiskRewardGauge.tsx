@@ -1,16 +1,17 @@
 /**
  * @file PickRiskRewardGauge.tsx
  * @description Interactive Visual Risk-to-Reward Ratio Gauge & FASP-AI Factor Strip.
- * 
+ *
  * Complies with FintekPro GCR v1.0 & FASP-AI v1.0:
  * - Transparent calculation of entry risk vs reward potential
+ * - Supports Long/Debit directional calls, Option Seller Credit spreads, and Principal-Protected Fixed Deposits
  * - Real-time visual tracking of CMP relative to Stoploss, Entry, and Target
  * - Piotroski F-Score & Multi-factor attribution indicators
  */
 
 import React from "react";
 import { Badge } from "@/components/ui/badge";
-import { ShieldAlert, TrendingUp, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
+import { CheckCircle2, ShieldCheck } from "lucide-react";
 
 interface PickRiskRewardGaugeProps {
 	recoPrice: number;
@@ -36,31 +37,66 @@ export const PickRiskRewardGauge: React.FC<PickRiskRewardGaugeProps> = ({
 	const currencySymbol = category === "global_stocks" ? "$" : "₹";
 	const cmp = currentPrice && currentPrice > 0 ? currentPrice : recoPrice;
 
-	// Computations
 	const entry = Number(recoPrice) || 1;
 	const target = Number(targetPrice) || entry;
-	const sl = Number(stoplossPrice) || entry * 0.95;
+	const rawSl = Number(stoplossPrice);
+	const isCreditStrategy =
+		keyMetrics?.isCreditStrategy === true ||
+		(category === "derivatives" && target < entry && entry > 0);
+	const isPrincipalProtected =
+		!isCreditStrategy &&
+		(category === "fixed_deposits" || (Number.isFinite(rawSl) && rawSl >= entry && target > entry));
 
-	const reward = Math.max(0, target - entry);
-	const risk = Math.max(0.01, entry - sl);
-	const rrRatio = risk > 0 ? (reward / risk).toFixed(1) : "0.0";
+	const sl = Number.isFinite(rawSl) && rawSl > 0
+		? rawSl
+		: isCreditStrategy
+			? entry * 1.35
+			: entry * 0.95;
 
-	const upsidePct = ((target - entry) / entry) * 100;
-	const riskPct = ((entry - sl) / entry) * 100;
-	const currentPnlPct = ((cmp - entry) / entry) * 100;
+	const reward = isCreditStrategy
+		? Math.max(0, entry - target)
+		: Math.max(0, target - entry);
+	const risk = isPrincipalProtected
+		? 0
+		: isCreditStrategy
+			? Math.max(0.01, sl - entry)
+			: Math.max(0.01, entry - sl);
+	const rrNumeric = isPrincipalProtected ? 0 : risk > 0 ? reward / risk : 0;
+	const rrRatio = rrNumeric.toFixed(1);
 
-	// Calculate visual progress along the range [sl, target]
-	const totalSpan = target - sl;
-	const cmpPositionPct =
-		totalSpan > 0 ? Math.min(100, Math.max(0, ((cmp - sl) / totalSpan) * 100)) : 50;
-	const entryPositionPct =
-		totalSpan > 0 ? Math.min(100, Math.max(0, ((entry - sl) / totalSpan) * 100)) : 50;
+	const upsidePct = (reward / entry) * 100;
+	const riskPct = isPrincipalProtected ? 0 : (risk / entry) * 100;
+	const currentPnlPct = isCreditStrategy
+		? ((entry - cmp) / entry) * 100
+		: ((cmp - entry) / entry) * 100;
+
+	// Calculate visual progress along [SL (left, 0%), Entry, Target (right, 100%)]
+	let cmpPositionPct = 50;
+	let entryPositionPct = 50;
+	if (isPrincipalProtected) {
+		entryPositionPct = 0;
+		const span = Math.max(0.01, target - entry);
+		cmpPositionPct = Math.min(100, Math.max(0, ((cmp - entry) / span) * 100));
+	} else if (isCreditStrategy) {
+		const totalSpan = sl - target;
+		entryPositionPct =
+			totalSpan > 0 ? Math.min(100, Math.max(0, ((sl - entry) / totalSpan) * 100)) : 50;
+		cmpPositionPct =
+			totalSpan > 0 ? Math.min(100, Math.max(0, ((sl - cmp) / totalSpan) * 100)) : 50;
+	} else {
+		const totalSpan = target - sl;
+		entryPositionPct =
+			totalSpan > 0 ? Math.min(100, Math.max(0, ((entry - sl) / totalSpan) * 100)) : 50;
+		cmpPositionPct =
+			totalSpan > 0 ? Math.min(100, Math.max(0, ((cmp - sl) / totalSpan) * 100)) : 50;
+	}
 
 	// Factor attribution extraction from keyMetrics
 	const fScore = keyMetrics?.piotroskiScore ?? keyMetrics?.fScore;
 	const rsi = keyMetrics?.rsi ?? keyMetrics?.technicalRsi;
-	const valuationScore = keyMetrics?.valuationScore ?? (keyMetrics?.peRatio ? (keyMetrics.peRatio < 25 ? 8.5 : 7.0) : null);
-	const momentumScore = keyMetrics?.momentumScore ?? (rsi ? (rsi > 50 && rsi < 70 ? 9.0 : 7.5) : null);
+	const valuationScore =
+		keyMetrics?.valuationScore ??
+		(keyMetrics?.peRatio ? (keyMetrics.peRatio < 25 ? 8.5 : 7.0) : null);
 	const newsGrounding = keyMetrics?.newsGrounding;
 
 	const getRrBadgeClass = (rr: number) => {
@@ -75,37 +111,50 @@ export const PickRiskRewardGauge: React.FC<PickRiskRewardGaugeProps> = ({
 			<div className="flex items-center justify-between gap-2 flex-wrap">
 				<div className="flex items-center gap-1.5">
 					<span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-						Risk / Reward
+						{isPrincipalProtected ? "Capital Protection" : "Risk / Reward"}
 					</span>
-					<Badge
-						variant="outline"
-						className={`font-mono font-bold text-[11px] px-2 py-0.5 ${getRrBadgeClass(Number(rrRatio))}`}
-					>
-						1 : {rrRatio}
-					</Badge>
+					{isPrincipalProtected ? (
+						<Badge
+							variant="outline"
+							className="font-mono font-bold text-[11px] px-2 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 flex items-center gap-1"
+						>
+							<ShieldCheck className="h-3 w-3" /> Principal Floor
+						</Badge>
+					) : (
+						<Badge
+							variant="outline"
+							className={`font-mono font-bold text-[11px] px-2 py-0.5 ${getRrBadgeClass(rrNumeric)}`}
+						>
+							1 : {rrRatio}
+						</Badge>
+					)}
 				</div>
 
 				<div className="flex items-center gap-2 text-[11px]">
-					<span className="text-muted-foreground">
-						Max Risk: <strong className="text-rose-600 font-mono">-{riskPct.toFixed(1)}%</strong>
-					</span>
+					{isPrincipalProtected ? (
+						<span className="text-muted-foreground">
+							Drawdown: <strong className="text-emerald-600 font-mono">0.0% (Protected)</strong>
+						</span>
+					) : (
+						<span className="text-muted-foreground">
+							Max Risk: <strong className="text-rose-600 font-mono">-{riskPct.toFixed(1)}%</strong>
+						</span>
+					)}
 					<span className="text-muted-foreground">·</span>
 					<span className="text-muted-foreground">
-						Upside: <strong className="text-emerald-600 font-mono">+{upsidePct.toFixed(1)}%</strong>
+						{isPrincipalProtected ? "Maturity Yield" : isCreditStrategy ? "Decay Target" : "Upside"}:{" "}
+						<strong className="text-emerald-600 font-mono">+{upsidePct.toFixed(1)}%</strong>
 					</span>
 				</div>
 			</div>
 
 			{/* Visual Multi-Zone Progress Slider */}
 			<div className="relative pt-4 pb-2">
-				{/* The underlying track bar */}
 				<div className="h-2 w-full rounded-full bg-border overflow-hidden relative flex">
-					{/* Red zone (Stoploss to Entry) */}
 					<div
 						className="h-full bg-rose-500/30"
 						style={{ width: `${entryPositionPct}%` }}
 					/>
-					{/* Green zone (Entry to Target) */}
 					<div
 						className="h-full bg-emerald-500/40"
 						style={{ width: `${100 - entryPositionPct}%` }}
@@ -116,7 +165,7 @@ export const PickRiskRewardGauge: React.FC<PickRiskRewardGaugeProps> = ({
 				<div
 					className="absolute top-2 w-0.5 h-6 bg-foreground/60 transform -translate-x-1/2"
 					style={{ left: `${entryPositionPct}%` }}
-					title={`Entry: ${currencySymbol}${entry.toLocaleString()}`}
+					title={`Entry: ${currencySymbol}${entry.toLocaleString("en-IN")}`}
 				/>
 
 				{/* CMP Current Marker Pin */}
@@ -134,19 +183,39 @@ export const PickRiskRewardGauge: React.FC<PickRiskRewardGaugeProps> = ({
 				{/* Labels Row below the bar */}
 				<div className="flex justify-between items-center text-[10px] text-muted-foreground mt-2 font-mono">
 					<div className="flex flex-col items-start">
-						<span className="text-rose-600 font-semibold">SL {currencySymbol}{sl.toLocaleString()}</span>
-						<span>-{riskPct.toFixed(1)}%</span>
+						{isPrincipalProtected ? (
+							<>
+								<span className="text-emerald-600 font-semibold">
+									Principal {currencySymbol}{entry.toLocaleString("en-IN")}
+								</span>
+								<span>100% Floor</span>
+							</>
+						) : (
+							<>
+								<span className="text-rose-600 font-semibold">
+									SL {currencySymbol}{sl.toLocaleString("en-IN")}
+								</span>
+								<span>-{riskPct.toFixed(1)}%</span>
+							</>
+						)}
 					</div>
 
 					<div className="flex flex-col items-center">
-						<span className="font-semibold text-foreground">Entry {currencySymbol}{entry.toLocaleString()}</span>
+						<span className="font-semibold text-foreground">
+							{isCreditStrategy ? "Net Credit " : "Entry "}
+							{currencySymbol}{entry.toLocaleString("en-IN")}
+						</span>
 						<span className={currentPnlPct >= 0 ? "text-emerald-600 font-bold" : "text-rose-600 font-bold"}>
-							LTP {currencySymbol}{cmp.toLocaleString()} ({currentPnlPct >= 0 ? "+" : ""}{currentPnlPct.toFixed(1)}%)
+							{isPrincipalProtected ? "Accrued " : "LTP "}
+							{currencySymbol}{cmp.toLocaleString("en-IN")} ({currentPnlPct >= 0 ? "+" : ""}{currentPnlPct.toFixed(1)}%)
 						</span>
 					</div>
 
 					<div className="flex flex-col items-end">
-						<span className="text-emerald-600 font-semibold">TGT {currencySymbol}{target.toLocaleString()}</span>
+						<span className="text-emerald-600 font-semibold">
+							{isPrincipalProtected ? "Maturity " : "TGT "}
+							{currencySymbol}{target.toLocaleString("en-IN")}
+						</span>
 						<span>+{upsidePct.toFixed(1)}%</span>
 					</div>
 				</div>
@@ -191,4 +260,3 @@ export const PickRiskRewardGauge: React.FC<PickRiskRewardGaugeProps> = ({
 	);
 };
 export default PickRiskRewardGauge;
-

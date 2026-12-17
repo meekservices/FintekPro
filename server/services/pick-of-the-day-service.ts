@@ -43,6 +43,10 @@ import {
 	isClosingAuctionWindow,
 	CAS_WINDOW_DISCLAIMER,
 } from "./market-session-service";
+import { attachRecent7dCompanion } from "./picks/base-strategy";
+
+let _rationaleBreakerUntil = 0;
+let _consecutiveRationaleTimeouts = 0;
 import { faspGroundingService } from "./fasp-grounding-service";
 import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 import { FaspAiGuardrailService, faspAiGuardrailService } from "./fasp-ai-guardrail-service";
@@ -2622,9 +2626,21 @@ export class PickOfTheDayService {
 		cutoff.setDate(cutoff.getDate() - 30);
 		const cutoffDate = cutoff.toISOString().split("T")[0];
 
+		const cutoff7d = new Date();
+		cutoff7d.setDate(cutoff7d.getDate() - 7);
+		const cutoff7dDate = cutoff7d.toISOString().split("T")[0];
+		const map7d = new Map<PickCategory, Set<string>>();
+		for (const cat of categories) {
+			const ids = map.get(cat)!;
+			const ids7d = new Set<string>();
+			map7d.set(cat, ids7d);
+			attachRecent7dCompanion(ids, ids7d);
+		}
+
 		const rows = await readDb
 			.select({
 				category: dailyPicks.category,
+				recoDate: dailyPicks.recoDate,
 				instrumentId: dailyPicks.instrumentId,
 				symbol: dailyPicks.symbol,
 				instrumentName: dailyPicks.instrumentName,
@@ -2643,7 +2659,9 @@ export class PickOfTheDayService {
 
 		for (const r of rows) {
 			const ids = map.get(r.category as PickCategory);
+			const ids7d = map7d.get(r.category as PickCategory);
 			if (!ids) continue;
+			const isLast7d = Boolean(r.recoDate && String(r.recoDate) >= cutoff7dDate);
 			for (const val of [r.instrumentId, r.symbol, r.instrumentName, r.isin]) {
 				if (!val) continue;
 				const trimmed = val.trim();
@@ -2651,6 +2669,11 @@ export class PickOfTheDayService {
 				ids.add(trimmed);
 				ids.add(trimmed.toLowerCase());
 				ids.add(trimmed.toUpperCase());
+				if (isLast7d && ids7d) {
+					ids7d.add(trimmed);
+					ids7d.add(trimmed.toLowerCase());
+					ids7d.add(trimmed.toUpperCase());
+				}
 			}
 		}
 
@@ -2663,6 +2686,12 @@ export class PickOfTheDayService {
 	}
 
 	async generateRationale(params: RationaleParams): Promise<string> {
+		// Fast-trip circuit breaker: after 2 consecutive 4.5s timeouts or 429 bursts,
+		// use instant (<5ms) deterministic institutional rationales for 5 minutes so
+		// multi-category generation never burns 20+ × 4.5s waiting on rate-limited providers.
+		if (Date.now() < _rationaleBreakerUntil) {
+			return this.generateFallbackRationale(params);
+		}
 		// Single-pass fast AI call (uses OPTIMIZED speed chain so healthy fast providers respond in <1.5s)
 		// with hard 4.5s deadline and instant deterministic fallback (avoids 10.5s retry stalls).
 		try {
@@ -2682,16 +2711,30 @@ export class PickOfTheDayService {
 					setTimeout(() => reject(new Error("AI rationale generation timeout (4500ms)")), 4500),
 				),
 			]);
+			_consecutiveRationaleTimeouts = 0;
 			const rawResult = result || this.generateFallbackRationale(params);
 			const resultStr =
 				typeof rawResult === "string" ? rawResult : JSON.stringify(rawResult);
 			return this.extractRationaleText(resultStr);
 		} catch (error) {
 			const errorMsg = error instanceof Error ? error.message : String(error);
-			logger.warn(
-				`[PickOfTheDay] AI rationale fast-fallback (${errorMsg}) — using deterministic institutional rationale`,
-				{ event: "AI_RATIONALE_FALLBACK", attempt: 1, error: errorMsg, retryable: false },
-			);
+			_consecutiveRationaleTimeouts++;
+			if (
+				_consecutiveRationaleTimeouts >= 2 ||
+				errorMsg.includes("429") ||
+				errorMsg.includes("RESOURCE_EXHAUSTED")
+			) {
+				_rationaleBreakerUntil = Date.now() + 5 * 60 * 1000;
+				logger.warn(
+					`[PickOfTheDay] Tripped 5m rationale fast-fallback circuit breaker after ${_consecutiveRationaleTimeouts} timeout/quota events (${errorMsg})`,
+					{ event: "AI_RATIONALE_BREAKER_TRIPPED", consecutiveTimeouts: _consecutiveRationaleTimeouts },
+				);
+			} else {
+				logger.warn(
+					`[PickOfTheDay] AI rationale fast-fallback (${errorMsg}) — using deterministic institutional rationale`,
+					{ event: "AI_RATIONALE_FALLBACK", attempt: 1, error: errorMsg, retryable: false },
+				);
+			}
 			return this.generateFallbackRationale(params);
 		}
 	}
@@ -2699,6 +2742,10 @@ export class PickOfTheDayService {
 	private buildRationalePrompt(params: RationaleParams): string {
 		const currentPrice = params.currentPrice ?? 0;
 		const targetPrice = params.targetPrice ?? 0;
+		const isUsd =
+			params.category === "global_stocks" ||
+			String((params.metrics as any)?.currency || "").toUpperCase() === "USD";
+		const ccy = isUsd ? "$" : "₹";
 		const isCredit = (params.metrics as any)?.isCreditStrategy === true ||
 			(params.category === "derivatives" && targetPrice < currentPrice && currentPrice > 0);
 		const upside = isCredit
@@ -2711,8 +2758,8 @@ Return ONLY valid JSON — no markdown, no extra text.
 
 Product: ${params.name}
 Category: ${params.category}
-Current Price: ₹${currentPrice}
-Target Price: ₹${targetPrice} (${targetLabel})
+Current Price: ${ccy}${currentPrice}
+Target Price: ${ccy}${targetPrice} (${targetLabel})
 Metrics: ${JSON.stringify(params.metrics || {})}
 
 Respond with this exact JSON schema:

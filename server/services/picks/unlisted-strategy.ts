@@ -35,6 +35,7 @@ export class UnlistedStrategy extends BaseStrategy {
 				.where(
 					and(
 						eq(unlistedCompanies.status, "active"),
+						sql`COALESCE(${unlistedCompanies.publishedBuyPrice}, ${unlistedCompanies.draftBuyPrice}, ${unlistedCompanies.publishedSellPrice}, ${unlistedCompanies.draftSellPrice})::numeric > 0`,
 						// Strict Mutual Exclusivity Gate: only genuine OTC-unlisted companies.
 						// Explicitly whitelist allowed stages — anything not in this list
 						// (pre_ipo, ipo, listed, inactive, transitioned_to_listed) is excluded.
@@ -87,17 +88,22 @@ export class UnlistedStrategy extends BaseStrategy {
 					.map((r) => r.isin!.toLowerCase().trim()),
 			);
 
-			const freshCompanies = this.filterRecentPicks(
-				companies,
-				context.recentIds,
-				(c) => c.id.toString(),
-			).filter((c) => {
+			const strictlyUnlisted = companies.filter((c) => {
 				const cName = c.name.toLowerCase().trim();
 				if (listedNames.has(cName)) return false;
 				if (listedSymbols.has(cName)) return false;
 				if (c.isin && listedIsins.has(c.isin.toLowerCase().trim())) return false;
 				return true;
 			});
+
+			if (strictlyUnlisted.length === 0) return null;
+
+			const freshCompanies = this.filterRecentPicks(
+				strictlyUnlisted,
+				context.recentIds,
+				(c) => c.id.toString(),
+				context.recent7dIds,
+			);
 
 			if (freshCompanies.length === 0) return null;
 
@@ -151,22 +157,14 @@ export class UnlistedStrategy extends BaseStrategy {
 							cash: f.operatingCashFlow ? parseFloat(String(f.operatingCashFlow)) : null,
 						}));
 
-						let currentPrice = parseFloat(
-							company.publishedBuyPrice || company.draftBuyPrice || "0",
+						// Strictly use verified OTC pricing from unlisted_companies (never query NSE listed feeds for private shares)
+						const currentPrice = parseFloat(
+							company.publishedBuyPrice ||
+								company.draftBuyPrice ||
+								company.publishedSellPrice ||
+								company.draftSellPrice ||
+								"0",
 						);
-
-						// If price is missing or 0, attempt to fetch from market (NSE first, then BSE fallback)
-						if (!currentPrice || currentPrice <= 0 || Number.isNaN(currentPrice)) {
-							try {
-								const symCandidate = company.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-								const fetched = await unifiedStockPriceService.getPrice(symCandidate, "NSE");
-								if (fetched?.price && fetched.price > 0) {
-									currentPrice = fetched.price;
-								}
-							} catch {
-								// non-fatal fallback
-							}
-						}
 
 						// STRICT GUARD: If currentPrice is still <= 0 or NaN, strictly reject this company.
 						// Unlisted picks must NEVER be generated with entry price = 0.

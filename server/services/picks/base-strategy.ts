@@ -2,6 +2,25 @@ import { PickCategory, DailyPickData } from "../pick-of-the-day-service";
 import { IPickStrategy, StrategyContext } from "./types";
 import { logger } from "../../logger";
 
+/**
+ * Companion WeakMap linking a category's full 30-day/active-live novelty set
+ * to its strict 7-day cooldown set so `filterRecentPicks` enforces anti-repeat
+ * rotation across all 13 strategies without breaking downstream `.sort()` calls.
+ */
+const RECENT_7D_COMPANION = new WeakMap<Set<string>, Set<string>>();
+
+/**
+ * Associates a 7-day hard-cooldown ID set with a 30-day/live novelty set.
+ *
+ * @param recentIds - Full 30-day + active-live ID set
+ * @param recent7dIds - Strict last-7-days ID set
+ */
+export function attachRecent7dCompanion(
+	recentIds: Set<string>,
+	recent7dIds: Set<string>,
+): void {
+	RECENT_7D_COMPANION.set(recentIds, recent7dIds);
+}
 
 export abstract class BaseStrategy implements IPickStrategy {
 	abstract category: PickCategory;
@@ -223,11 +242,13 @@ export abstract class BaseStrategy implements IPickStrategy {
 		candidates: T[],
 		recentIds: Set<string>,
 		idExtractor?: (item: T) => string,
+		explicitRecent7dIds?: Set<string>,
 	): T[] {
-		const isUsed = (item: T): boolean => {
+		const matchesSet = (item: T, idSet: Set<string>): boolean => {
+			if (idSet.size === 0) return false;
 			if (idExtractor) {
 				const id = idExtractor(item);
-				if (id && (recentIds.has(id) || recentIds.has(id.toLowerCase()) || recentIds.has(id.toUpperCase()))) {
+				if (id && (idSet.has(id) || idSet.has(id.toLowerCase()) || idSet.has(id.toUpperCase()))) {
 					return true;
 				}
 			}
@@ -247,9 +268,9 @@ export abstract class BaseStrategy implements IPickStrategy {
 			for (const val of candidatesToCheck) {
 				const trimmed = val.trim();
 				if (
-					recentIds.has(trimmed) ||
-					recentIds.has(trimmed.toLowerCase()) ||
-					recentIds.has(trimmed.toUpperCase())
+					idSet.has(trimmed) ||
+					idSet.has(trimmed.toLowerCase()) ||
+					idSet.has(trimmed.toUpperCase())
 				) {
 					return true;
 				}
@@ -257,18 +278,38 @@ export abstract class BaseStrategy implements IPickStrategy {
 			return false;
 		};
 
-		const filtered = candidates.filter((c) => !isUsed(c));
-		if (filtered.length === 0) {
-			logger.info(
-				`[PickStrategy:${this.category}] All candidates recently picked, rotating candidate pool to prevent stale repetitions`,
-			);
-			if (candidates.length > 1) {
-				// Deterministically cycle through candidate pool by day of month so the same top pick isn't repeated daily
-				const shift = (new Date().getDate() || 1) % candidates.length;
-				return [...candidates.slice(shift), ...candidates.slice(0, shift)];
-			}
-			return candidates;
+		const filtered = candidates.filter((c) => !matchesSet(c, recentIds));
+		if (filtered.length > 0) {
+			return filtered;
 		}
-		return filtered;
+
+		// Tier 2: When long-horizon active 'live' picks (90d–365d) saturate recentIds,
+		// strictly exclude anything picked in the last 7 days so top scorers (e.g. MSFT)
+		// cannot repeat on consecutive days.
+		const recent7d = explicitRecent7dIds ?? RECENT_7D_COMPANION.get(recentIds);
+		if (recent7d && recent7d.size > 0) {
+			const fresh7d = candidates.filter((c) => !matchesSet(c, recent7d));
+			if (fresh7d.length > 0) {
+				logger.info(
+					`[PickStrategy:${this.category}] 30d/live pool saturated (${candidates.length} candidates); rotated to ${fresh7d.length} candidates outside 7-day cooldown`,
+				);
+				return fresh7d;
+			}
+		}
+
+		// Tier 3: Very small catalog (<7 candidates all picked within 7 days).
+		// Return a deterministic day-of-year single-slot or half-window slice so downstream
+		// `.sort((a, b) => b.score - a.score)` cannot collapse back to index 0 daily.
+		logger.info(
+			`[PickStrategy:${this.category}] All ${candidates.length} candidates picked within 7d; applying deterministic day-of-year window rotation`,
+		);
+		if (candidates.length > 1) {
+			const now = new Date();
+			const startOfYear = Date.UTC(now.getUTCFullYear(), 0, 0);
+			const dayOfYear = Math.floor((now.getTime() - startOfYear) / 86_400_000) || 1;
+			const idx = dayOfYear % candidates.length;
+			return [candidates[idx]];
+		}
+		return candidates;
 	}
 }

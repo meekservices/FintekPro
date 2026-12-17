@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, Fragment } from "react";
+import { useState, useEffect, useMemo, useDeferredValue, Fragment } from "react";
 import {
 	SectorBarSegment,
 	SectorDot,
@@ -1758,6 +1758,7 @@ function downloadPickNote(pickId: number) {
 export default function AgentPicksPage() {
 	const { toast } = useToast();
 
+	const [activeMainTab, setActiveMainTab] = useState<string>("today");
 	const [todayCategoryFilter, setTodayCategoryFilter] = useState<string>("all");
 	const [curatedThemeFilter, setCuratedThemeFilter] = useState<string>("all");
 	const [liveCategoryFilter, setLiveCategoryFilter] = useState<string>("all");
@@ -1770,6 +1771,17 @@ export default function AgentPicksPage() {
 	const [liveHorizonFilter, setLiveHorizonFilter] = useState<string>("all");
 	const [historyMarketFilter, setHistoryMarketFilter] = useState<string>("all");
 	const [liveSearchQuery, setLiveSearchQuery] = useState<string>("");
+	const deferredLiveSearchQuery = useDeferredValue(liveSearchQuery);
+	const [visibleLiveCount, setVisibleLiveCount] = useState<number>(36);
+	const [visibleHistoryCount, setVisibleHistoryCount] = useState<number>(50);
+
+	useEffect(() => {
+		setVisibleLiveCount(36);
+	}, [liveCategoryFilter, liveHorizonFilter, liveMarketFilter, deferredLiveSearchQuery]);
+
+	useEffect(() => {
+		setVisibleHistoryCount(50);
+	}, [historyCategoryFilter, statusFilter, historyMarketFilter]);
 	const [shareDialogOpen, setShareDialogOpen] = useState(false);
 	const [sharePickId, setSharePickId] = useState<number | null>(null);
 	const [shareEmail, setShareEmail] = useState("");
@@ -1939,26 +1951,39 @@ export default function AgentPicksPage() {
 	const { data: todayData, isLoading: loadingToday } =
 		useQuery<PicksApiResponse>({
 			queryKey: ["/api/picks/today"],
-			refetchInterval: 30000,
+			staleTime: 25 * 1000,
+			refetchInterval: (q) =>
+				q.state.data?.marketStatus === "OPEN" ? 30 * 1000 : 120 * 1000,
+			refetchIntervalInBackground: false,
 			refetchOnWindowFocus: true,
 		});
 
 	const { data: liveData, isLoading: loadingLive } = useQuery<PicksApiResponse>(
 		{
 			queryKey: ["/api/picks/live"],
-			refetchInterval: 30000,
-			refetchOnWindowFocus: true,
+			staleTime: 25 * 1000,
+			refetchInterval: () =>
+				activeMainTab === "live"
+					? todayData?.marketStatus === "OPEN"
+						? 30 * 1000
+						: 120 * 1000
+					: false,
+			refetchIntervalInBackground: false,
+			refetchOnWindowFocus: activeMainTab === "live",
 		},
 	);
 
 	const { data: historyData, isLoading: loadingHistory } =
 		useQuery<PicksApiResponse>({
 			queryKey: ["/api/picks/history"],
+			enabled: activeMainTab === "history",
+			staleTime: 2 * 60 * 1000,
 		});
 
 	const { data: statsData, isLoading: loadingStats } =
 		useQuery<StatsApiResponse>({
 			queryKey: ["/api/picks/stats"],
+			staleTime: 60 * 1000,
 		});
 
 	const { data: watchlistData, isLoading: loadingWatchlist } = useQuery<{
@@ -1966,13 +1991,19 @@ export default function AgentPicksPage() {
 		watchlist: WatchlistItem[];
 	}>({
 		queryKey: ["/api/picks/watchlist"],
+		staleTime: 60 * 1000,
 	});
 
 	const { data: diversificationData } = useQuery<
 		{ success: boolean } & DiversificationData
 	>({
 		queryKey: ["/api/picks/diversification"],
+		enabled: activeMainTab === "watchlist",
+		staleTime: 2 * 60 * 1000,
 	});
+
+	const isPortfolioSubTabActive =
+		todayCategoryFilter === "portfolio" || liveCategoryFilter === "portfolio";
 
 	const { data: aiFiltersData } = useQuery<{
 		success: boolean;
@@ -1982,6 +2013,8 @@ export default function AgentPicksPage() {
 		timeHorizons: string[];
 	}>({
 		queryKey: ["/api/ai-stock-recommendations/filters"],
+		enabled: isPortfolioSubTabActive,
+		staleTime: 5 * 60 * 1000,
 	});
 
 	const { data: quickAIRecs, isLoading: quickAILoading } = useQuery<{
@@ -1989,8 +2022,10 @@ export default function AgentPicksPage() {
 		recommendations: AIStockRecommendation[];
 	}>({
 		queryKey: ["/api/ai-stock-recommendations/quick"],
-		staleTime: 15 * 1000,
-		refetchInterval: 30 * 1000,
+		enabled: isPortfolioSubTabActive,
+		staleTime: 30 * 1000,
+		refetchInterval: isPortfolioSubTabActive ? 60 * 1000 : false,
+		refetchIntervalInBackground: false,
 	});
 
 	// Dynamic fetch for complete fundamentals & returns if selected stock has missing metrics
@@ -2039,18 +2074,26 @@ export default function AgentPicksPage() {
 		select: (data) => (Array.isArray(data) ? (data as any[]) : []),
 	});
 
-	// Upcoming Pre-IPOs & DRHP Pipeline
+	// Upcoming Pre-IPOs & DRHP Pipeline (lazy-loaded on Pre-IPO selection)
 	const { data: upcomingPreIpoRes, isLoading: loadingUpcomingPreIpo } =
 		useQuery<{ success?: boolean; status?: string; data?: any[] }>({
 			queryKey: ["/api/pre-ipo/upcoming"],
-			refetchInterval: 60000,
+			enabled:
+				todayCategoryFilter === "pre_ipo" ||
+				liveCategoryFilter === "pre_ipo" ||
+				historyCategoryFilter === "pre_ipo",
+			staleTime: 5 * 60 * 1000,
 		});
 
-	// Live Current Open IPOs Desk
+	// Live Current Open IPOs Desk (lazy-loaded on IPO selection)
 	const { data: liveIposRes, isLoading: loadingLiveIpos } =
 		useQuery<{ success?: boolean; status?: string; data?: any[] }>({
 			queryKey: ["/api/pre-ipo/current"],
-			refetchInterval: 60000,
+			enabled:
+				todayCategoryFilter === "ipo" ||
+				liveCategoryFilter === "ipo" ||
+				historyCategoryFilter === "ipo",
+			staleTime: 5 * 60 * 1000,
 		});
 
 	// ASBA / Live IPO Application Modal State
@@ -3116,13 +3159,20 @@ export default function AgentPicksPage() {
 		);
 	};
 
-	const todayPicks = Array.isArray(todayData?.picks) ? todayData.picks : [];
+	const todayPicks = useMemo(
+		() => (Array.isArray(todayData?.picks) ? todayData.picks : []),
+		[todayData?.picks],
+	);
 	const isFallback = todayData?.isFallback === true;
 	const fallbackDate = todayData?.fallbackDate;
-	const livePicks = Array.isArray(liveData?.picks) ? liveData.picks : [];
-	const historyPicks = Array.isArray(historyData?.picks)
-		? historyData.picks
-		: [];
+	const livePicks = useMemo(
+		() => (Array.isArray(liveData?.picks) ? liveData.picks : []),
+		[liveData?.picks],
+	);
+	const historyPicks = useMemo(
+		() => (Array.isArray(historyData?.picks) ? historyData.picks : []),
+		[historyData?.picks],
+	);
 	const stats = statsData?.stats;
 
 	const filterByMarket = (pick: DailyPick, marketFilter: string) => {
@@ -3132,129 +3182,137 @@ export default function AgentPicksPage() {
 
 	const isPickVisible = (p: DailyPick) => isWithinHorizonPlusOneMonth(p);
 
-	const filteredTodayPicks = todayPicks.filter((p) => {
-		if (!isPickVisible(p)) return false;
-		if (todayCategoryFilter === "unlisted") {
-			// Strict: only genuinely OTC-unlisted picks — pre_ipo and ipo have their own tabs
-			if (p.category !== "unlisted" || isPreIpoPick(p) || isIpoPick(p)) return false;
-		} else if (todayCategoryFilter === "pre_ipo") {
-			// Strict: only pre-IPO picks — includes backward-compat legacy unlisted+pre_ipo picks
-			if (!isPreIpoPick(p)) return false;
-		} else if (todayCategoryFilter === "ipo") {
-			// Strict: only live / announced IPO picks
-			if (!isIpoPick(p)) return false;
-		} else if (todayCategoryFilter !== "all" && p.category !== todayCategoryFilter) {
-			return false;
-		}
-		if (
-			todayCategoryFilter === "global_stocks" &&
-			!filterByMarket(p, todayMarketFilter)
-		)
-			return false;
-		if (todayHorizonFilter !== "all" && normalizePickHorizon(p.timeHorizon) !== todayHorizonFilter) {
-			return false;
-		}
-		// Curated Theme Quick-Filters
-		if (curatedThemeFilter === "high_conviction" && (p.confidenceScore == null || p.confidenceScore < 80)) {
-			return false;
-		}
-		if (curatedThemeFilter === "option_sellers" && (p.category !== "derivatives" || (p.keyMetrics as any)?.isCreditStrategy !== true)) {
-			return false;
-		}
-		if (curatedThemeFilter === "directional_fo" && (p.category !== "derivatives" || (p.keyMetrics as any)?.isCreditStrategy === true)) {
-			return false;
-		}
-		if (curatedThemeFilter === "thematic_fscore" && (p.category !== "listed_stocks" || !(p.keyMetrics as any)?.thematicLeader)) {
-			return false;
-		}
-		if (curatedThemeFilter === "pre_ipo" && !isPreIpoPick(p)) {
-			return false;
-		}
-		return true;
-	});
+	const filteredTodayPicks = useMemo(
+		() =>
+			todayPicks.filter((p) => {
+				if (!isPickVisible(p)) return false;
+				if (todayCategoryFilter === "unlisted") {
+					if (p.category !== "unlisted" || isPreIpoPick(p) || isIpoPick(p)) return false;
+				} else if (todayCategoryFilter === "pre_ipo") {
+					if (!isPreIpoPick(p)) return false;
+				} else if (todayCategoryFilter === "ipo") {
+					if (!isIpoPick(p)) return false;
+				} else if (todayCategoryFilter !== "all" && p.category !== todayCategoryFilter) {
+					return false;
+				}
+				if (
+					todayCategoryFilter === "global_stocks" &&
+					!filterByMarket(p, todayMarketFilter)
+				)
+					return false;
+				if (todayHorizonFilter !== "all" && normalizePickHorizon(p.timeHorizon) !== todayHorizonFilter) {
+					return false;
+				}
+				if (curatedThemeFilter === "high_conviction" && (p.confidenceScore == null || p.confidenceScore < 80)) {
+					return false;
+				}
+				if (curatedThemeFilter === "option_sellers" && (p.category !== "derivatives" || (p.keyMetrics as any)?.isCreditStrategy !== true)) {
+					return false;
+				}
+				if (curatedThemeFilter === "directional_fo" && (p.category !== "derivatives" || (p.keyMetrics as any)?.isCreditStrategy === true)) {
+					return false;
+				}
+				if (curatedThemeFilter === "thematic_fscore" && (p.category !== "listed_stocks" || !(p.keyMetrics as any)?.thematicLeader)) {
+					return false;
+				}
+				if (curatedThemeFilter === "pre_ipo" && !isPreIpoPick(p)) {
+					return false;
+				}
+				return true;
+			}),
+		[todayPicks, todayCategoryFilter, todayMarketFilter, todayHorizonFilter, curatedThemeFilter],
+	);
 
-	const filteredLivePicks = livePicks.filter((p) => {
-		if (!isPickVisible(p)) return false;
-		if (liveCategoryFilter === "unlisted") {
-			// Strict: only genuinely OTC-unlisted picks — pre_ipo and ipo have their own tabs
-			if (p.category !== "unlisted" || isPreIpoPick(p) || isIpoPick(p)) return false;
-		} else if (liveCategoryFilter === "pre_ipo") {
-			if (!isPreIpoPick(p)) return false;
-		} else if (liveCategoryFilter === "ipo") {
-			if (!isIpoPick(p)) return false;
-		} else if (
-			liveCategoryFilter !== "all" &&
-			liveCategoryFilter !== "portfolio" &&
-			p.category !== liveCategoryFilter
-		) {
-			return false;
-		}
-		if (
-			liveCategoryFilter === "global_stocks" &&
-			!filterByMarket(p, liveMarketFilter)
-		)
-			return false;
-		if (liveHorizonFilter !== "all" && normalizePickHorizon(p.timeHorizon) !== liveHorizonFilter) {
-			return false;
-		}
-		if (liveSearchQuery.trim()) {
-			const q = liveSearchQuery.toLowerCase();
-			const match =
-				p.instrumentName?.toLowerCase().includes(q) ||
-				p.symbol?.toLowerCase().includes(q) ||
-				p.sectorCategory?.toLowerCase().includes(q);
-			if (!match) return false;
-		}
-		return true;
-	});
+	const filteredLivePicks = useMemo(
+		() =>
+			livePicks.filter((p) => {
+				if (!isPickVisible(p)) return false;
+				if (liveCategoryFilter === "unlisted") {
+					if (p.category !== "unlisted" || isPreIpoPick(p) || isIpoPick(p)) return false;
+				} else if (liveCategoryFilter === "pre_ipo") {
+					if (!isPreIpoPick(p)) return false;
+				} else if (liveCategoryFilter === "ipo") {
+					if (!isIpoPick(p)) return false;
+				} else if (
+					liveCategoryFilter !== "all" &&
+					liveCategoryFilter !== "portfolio" &&
+					p.category !== liveCategoryFilter
+				) {
+					return false;
+				}
+				if (
+					liveCategoryFilter === "global_stocks" &&
+					!filterByMarket(p, liveMarketFilter)
+				)
+					return false;
+				if (liveHorizonFilter !== "all" && normalizePickHorizon(p.timeHorizon) !== liveHorizonFilter) {
+					return false;
+				}
+				if (deferredLiveSearchQuery.trim()) {
+					const q = deferredLiveSearchQuery.toLowerCase();
+					const match =
+						p.instrumentName?.toLowerCase().includes(q) ||
+						p.symbol?.toLowerCase().includes(q) ||
+						p.sectorCategory?.toLowerCase().includes(q);
+					if (!match) return false;
+				}
+				return true;
+			}),
+		[livePicks, liveCategoryFilter, liveMarketFilter, liveHorizonFilter, deferredLiveSearchQuery],
+	);
 
-	const filteredHistory = historyPicks.filter((pick) => {
-		if (historyCategoryFilter === "unlisted") {
-			// Strict: only genuinely OTC-unlisted picks — pre_ipo and ipo have their own tabs
-			if (pick.category !== "unlisted" || isPreIpoPick(pick) || isIpoPick(pick)) return false;
-		} else if (historyCategoryFilter === "pre_ipo") {
-			if (!isPreIpoPick(pick)) return false;
-		} else if (historyCategoryFilter === "ipo") {
-			if (!isIpoPick(pick)) return false;
-		} else if (
-			historyCategoryFilter !== "all" &&
-			pick.category !== historyCategoryFilter
-		) {
-			return false;
-		}
-		if (
-			historyCategoryFilter === "global_stocks" &&
-			!filterByMarket(pick, historyMarketFilter)
-		)
-			return false;
-		const effectiveStatus =
-			pick.status === "live" &&
-			pick.expiryDate &&
-			new Date(pick.expiryDate) < new Date()
-				? "expired"
-				: pick.status;
-		if (statusFilter !== "all" && effectiveStatus !== statusFilter)
-			return false;
-		return true;
-	});
+	const filteredHistory = useMemo(
+		() =>
+			historyPicks.filter((pick) => {
+				if (historyCategoryFilter === "unlisted") {
+					if (pick.category !== "unlisted" || isPreIpoPick(pick) || isIpoPick(pick)) return false;
+				} else if (historyCategoryFilter === "pre_ipo") {
+					if (!isPreIpoPick(pick)) return false;
+				} else if (historyCategoryFilter === "ipo") {
+					if (!isIpoPick(pick)) return false;
+				} else if (
+					historyCategoryFilter !== "all" &&
+					pick.category !== historyCategoryFilter
+				) {
+					return false;
+				}
+				if (
+					historyCategoryFilter === "global_stocks" &&
+					!filterByMarket(pick, historyMarketFilter)
+				)
+					return false;
+				const effectiveStatus =
+					pick.status === "live" &&
+					pick.expiryDate &&
+					new Date(pick.expiryDate) < new Date()
+						? "expired"
+						: pick.status;
+				if (statusFilter !== "all" && effectiveStatus !== statusFilter)
+					return false;
+				return true;
+			}),
+		[historyPicks, historyCategoryFilter, historyMarketFilter, statusFilter],
+	);
 
 	// Counts must reflect all picks visible inside the horizon + 1 month retention window
-	const nonExpiredTodayPicks = todayPicks.filter((p) => isPickVisible(p));
-	const nonExpiredLivePicks = livePicks.filter((p) => isPickVisible(p));
+	const nonExpiredTodayPicks = useMemo(
+		() => todayPicks.filter((p) => isPickVisible(p)),
+		[todayPicks],
+	);
+	const nonExpiredLivePicks = useMemo(
+		() => livePicks.filter((p) => isPickVisible(p)),
+		[livePicks],
+	);
 
 	const getCategoryCounts = (picks: DailyPick[], supplementPicks?: DailyPick[]) => {
-		// Include Portfolio with AI badge as a 1st-class product category (+1 makes total 18)
 		const counts: Record<string, number> = {
-			all: picks.length + 1,
-			portfolio: 1,
+			all: picks.length,
+			portfolio: 0,
 		};
 		picks.forEach((p) => {
-			// Strict mutual exclusivity: each pick increments EXACTLY ONE category counter.
 			if (isIpoPick(p)) {
-				// Live / announced IPO is its own distinct tab
 				counts.ipo = (counts.ipo || 0) + 1;
 			} else if (p.category === "pre_ipo" || isPreIpoPick(p)) {
-				// Pre-IPO is its own distinct tab — never counted under unlisted or ipo
 				counts.pre_ipo = (counts.pre_ipo || 0) + 1;
 			} else if (p.category === "unlisted") {
 				counts.unlisted = (counts.unlisted || 0) + 1;
@@ -3263,7 +3321,6 @@ export default function AgentPicksPage() {
 			}
 		});
 
-		// Supplement pre_ipo count with live pre-IPO picks or upcoming pipeline count
 		if (!counts.pre_ipo) {
 			if (supplementPicks) {
 				const livePreIpoCount = supplementPicks.filter(
@@ -3276,11 +3333,9 @@ export default function AgentPicksPage() {
 			}
 		}
 
-		// Supplement IPO count from live open IPOs
+		// Only populate IPO count from real open IPO records (never a synthetic hardcoded count)
 		if (!counts.ipo && liveIposRes?.data?.length) {
 			counts.ipo = liveIposRes.data.length;
-		} else if (!counts.ipo) {
-			counts.ipo = liveIposRes?.data?.length ?? 5;
 		}
 
 		return counts;
@@ -3297,15 +3352,22 @@ export default function AgentPicksPage() {
 		return counts;
 	};
 
-	// Use non-expired filtered lists for counts so badge numbers match card counts
-	// Pass live picks as supplement so pre_ipo tab is visible even on days with no new pre-IPO picks
-	const todayCounts = getCategoryCounts(nonExpiredTodayPicks, nonExpiredLivePicks);
-	const liveCounts = getCategoryCounts(nonExpiredLivePicks);
-	const historyCounts = getCategoryCounts(historyPicks);
+	const todayCounts = useMemo(
+		() => getCategoryCounts(nonExpiredTodayPicks, nonExpiredLivePicks),
+		[nonExpiredTodayPicks, nonExpiredLivePicks, upcomingPreIpoRes?.data?.length, liveIposRes?.data?.length],
+	);
+	const liveCounts = useMemo(
+		() => getCategoryCounts(nonExpiredLivePicks),
+		[nonExpiredLivePicks, upcomingPreIpoRes?.data?.length, liveIposRes?.data?.length],
+	);
+	const historyCounts = useMemo(
+		() => getCategoryCounts(historyPicks),
+		[historyPicks, upcomingPreIpoRes?.data?.length, liveIposRes?.data?.length],
+	);
 
-	const todayMarketCounts = getMarketCounts(nonExpiredTodayPicks);
-	const liveMarketCounts = getMarketCounts(nonExpiredLivePicks);
-	const historyMarketCounts = getMarketCounts(historyPicks);
+	const todayMarketCounts = useMemo(() => getMarketCounts(nonExpiredTodayPicks), [nonExpiredTodayPicks]);
+	const liveMarketCounts = useMemo(() => getMarketCounts(nonExpiredLivePicks), [nonExpiredLivePicks]);
+	const historyMarketCounts = useMemo(() => getMarketCounts(historyPicks), [historyPicks]);
 
 	const lastRefreshed = liveData?.lastRefreshedAt || todayData?.lastRefreshedAt;
 	const categoryLastUpdated =
@@ -3606,7 +3668,7 @@ export default function AgentPicksPage() {
 		URL.revokeObjectURL(url);
 	};
 
-	const historicalChartData = (() => {
+	const historicalChartData = useMemo(() => {
 		const closed = historyPicks
 			.filter((p) => p.status === "target_hit" || p.status === "stoploss_hit")
 			.sort(
@@ -3635,7 +3697,7 @@ export default function AgentPicksPage() {
 				name: p.instrumentName,
 			};
 		});
-	})();
+	}, [historyPicks]);
 
 	return (
 		<div className="container mx-auto py-6 space-y-6">
@@ -3906,9 +3968,12 @@ export default function AgentPicksPage() {
 										"etfs",
 										"fixed_deposits",
 										"unlisted",
+										"pre_ipo",
 										"reits_invits",
 										"sgb",
 										"derivatives",
+										"commodities",
+										"currency_derivatives",
 									] as const).map((catKey) => {
 										const catData = stats.byCategory?.[catKey];
 										// Skip categories with no closed picks
@@ -3936,9 +4001,20 @@ export default function AgentPicksPage() {
 											avgRet >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500";
 
 										return (
-											<div
+											<button
+												type="button"
 												key={catKey}
-												className="flex-shrink-0 w-[128px] rounded-lg border bg-background/60 backdrop-blur-sm px-3 py-2.5 space-y-1.5 hover:border-primary/40 hover:bg-primary/5 transition-colors"
+												onClick={() => {
+													if (activeMainTab === "live") {
+														setLiveCategoryFilter(catKey);
+													} else if (activeMainTab === "history") {
+														setHistoryCategoryFilter(catKey);
+													} else {
+														setActiveMainTab("today");
+														setTodayCategoryFilter(catKey);
+													}
+												}}
+												className="flex-shrink-0 w-[132px] text-left cursor-pointer rounded-lg border bg-background/60 backdrop-blur-sm px-3 py-2.5 space-y-1.5 hover:border-primary/50 hover:bg-primary/5 transition-colors"
 											>
 												{/* Header: icon + label */}
 												<div className="flex items-center gap-1.5">
@@ -3984,7 +4060,7 @@ export default function AgentPicksPage() {
 														</span>
 													)}
 												</div>
-											</div>
+											</button>
 										);
 									})}
 								</div>
@@ -4282,7 +4358,7 @@ export default function AgentPicksPage() {
 				</Card>
 			)}
 
-			<Tabs defaultValue="today" className="space-y-4">
+			<Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="space-y-4">
 				<ScrollableTabsList>
 					<TabsTrigger value="today" className="flex items-center gap-2">
 						<Sparkles className="h-4 w-4" />
@@ -7086,13 +7162,13 @@ export default function AgentPicksPage() {
 
 									{viewMode === "table" ? (
 										<PicksTable
-											picks={filteredLivePicks}
+											picks={filteredLivePicks.slice(0, visibleLiveCount)}
 											onRowClick={setSelectedPick}
 											showReturn
 										/>
 									) : (
 										<div className="grid gap-4 grid-cols-1">
-											{filteredLivePicks.map((pick, index) => (
+											{filteredLivePicks.slice(0, visibleLiveCount).map((pick, index) => (
 												<PickCard
 													key={`live-${pick.id}-${index}`}
 													pick={pick}
@@ -7113,6 +7189,31 @@ export default function AgentPicksPage() {
 													onFaspExplain={(p) => setFaspModalPick(p)}
 												/>
 											))}
+										</div>
+									)}
+
+									{filteredLivePicks.length > visibleLiveCount && (
+										<div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border/50 text-xs text-muted-foreground">
+											<span>
+												Showing <strong className="text-foreground">{visibleLiveCount}</strong> of{" "}
+												<strong className="text-foreground">{filteredLivePicks.length}</strong> live recommendations
+											</span>
+											<div className="flex items-center gap-2">
+												<Button
+													variant="outline"
+													size="sm"
+													onClick={() => setVisibleLiveCount((c) => c + 36)}
+												>
+													Load 36 More
+												</Button>
+												<Button
+													variant="ghost"
+													size="sm"
+													onClick={() => setVisibleLiveCount(filteredLivePicks.length)}
+												>
+													Show All ({filteredLivePicks.length})
+												</Button>
+											</div>
 										</div>
 									)}
 								</div>
@@ -7326,13 +7427,13 @@ export default function AgentPicksPage() {
 								</div>
 							) : viewMode === "table" ? (
 								<PicksTable
-									picks={filteredHistory}
+									picks={filteredHistory.slice(0, visibleHistoryCount)}
 									onRowClick={setSelectedPick}
 									showReturn
 								/>
 							) : (
 								<div className="space-y-3">
-									{filteredHistory.map((pick, index) => (
+									{filteredHistory.slice(0, visibleHistoryCount).map((pick, index) => (
 										<PickCard
 											key={`history-${pick.id}-${index}`}
 											pick={pick}
@@ -7340,6 +7441,31 @@ export default function AgentPicksPage() {
 											compact
 										/>
 									))}
+								</div>
+							)}
+
+							{!loadingHistory && filteredHistory.length > visibleHistoryCount && (
+								<div className="flex flex-wrap items-center justify-between gap-3 pt-4 mt-4 border-t border-border/50 text-xs text-muted-foreground">
+									<span>
+										Showing <strong className="text-foreground">{visibleHistoryCount}</strong> of{" "}
+										<strong className="text-foreground">{filteredHistory.length}</strong> historical picks
+									</span>
+									<div className="flex items-center gap-2">
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() => setVisibleHistoryCount((c) => c + 50)}
+										>
+											Load 50 More
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={() => setVisibleHistoryCount(filteredHistory.length)}
+										>
+											Show All ({filteredHistory.length})
+										</Button>
+									</div>
 								</div>
 							)}
 						</CardContent>
