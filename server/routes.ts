@@ -118,6 +118,7 @@ import { registerAgentAdvisoryPart1Routes } from "./routes/agent-advisory-1";
 import { registerAgentAdvisoryPart2Routes } from "./routes/agent-advisory-2";
 import { registerAgentAdvisoryPart3Routes } from "./routes/agent-advisory-3";
 import { registerAgentProspectAcquisitionPart1Routes } from "./routes/agent-prospect-acquisition-1";
+import { registerAgentProspectAcquisitionPart2Routes } from "./routes/agent-prospect-acquisition-2";
 import testerDiagnosticsRoutes from "./routes/tester-diagnostics-routes";
 import activityCentreRouter from "./routes/activity-centre-routes";
 import taskOversightRouter from "./routes/task-oversight-routes";
@@ -453,6 +454,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	registerAgentAdvisoryPart2Routes(app);
 	registerAgentAdvisoryPart3Routes(app);
 	registerAgentProspectAcquisitionPart1Routes(app);
+	registerAgentProspectAcquisitionPart2Routes(app);
 
 	app.use("/api/meetings", meetingRoutes);
 	app.use("/api/meetings", meetingRoutes2);

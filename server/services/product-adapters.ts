@@ -43,6 +43,23 @@ export class StockAdapter implements ProductAdapter<ListedStock> {
 		};
 	}
 
+	private inferCapTier(stock: ListedStock): "large" | "mid" | "small" {
+		const mcLabel = stock.marketCap?.toLowerCase() || "";
+		if (mcLabel.includes("large")) return "large";
+		if (mcLabel.includes("mid")) return "mid";
+		if (mcLabel.includes("small") || mcLabel.includes("micro")) return "small";
+
+		// Fallback to numeric marketCapValue (stored in ₹ or ₹ Cr depending on ingest feed)
+		const mcv = parseDecimal(stock.marketCapValue);
+		if (mcv >= 200_000_000_000 || (mcv >= 20_000 && mcv < 10_000_000)) {
+			return "large";
+		}
+		if (mcv >= 50_000_000_000 || (mcv >= 5_000 && mcv < 20_000)) {
+			return "mid";
+		}
+		return "small";
+	}
+
 	getRiskLevel(stock: ListedStock): RiskLevel {
 		const riskLevel = stock.riskLevel?.toLowerCase();
 		if (riskLevel === "low") return "conservative";
@@ -50,23 +67,23 @@ export class StockAdapter implements ProductAdapter<ListedStock> {
 		if (riskLevel === "high") return "aggressive";
 		if (riskLevel === "very high") return "very_aggressive";
 
-		const marketCap = stock.marketCap?.toLowerCase();
-		if (marketCap?.includes("large")) return "moderate";
-		if (marketCap?.includes("mid")) return "aggressive";
+		const tier = this.inferCapTier(stock);
+		if (tier === "large") return "moderate";
+		if (tier === "mid") return "aggressive";
 		return "very_aggressive";
 	}
 
 	getLiquidity(stock: ListedStock): LiquidityLevel {
-		const marketCap = stock.marketCap?.toLowerCase();
-		if (marketCap?.includes("large")) return "high";
-		if (marketCap?.includes("mid")) return "medium";
+		const tier = this.inferCapTier(stock);
+		if (tier === "large") return "high";
+		if (tier === "mid") return "medium";
 		return "low";
 	}
 
 	getHorizon(stock: ListedStock): InvestmentHorizon {
-		const marketCap = stock.marketCap?.toLowerCase();
-		if (marketCap?.includes("large")) return "medium";
-		if (marketCap?.includes("mid")) return "long";
+		const tier = this.inferCapTier(stock);
+		if (tier === "large") return "medium";
+		if (tier === "mid") return "long";
 		return "very_long";
 	}
 
@@ -200,12 +217,18 @@ export class BondAdapter implements ProductAdapter<any> {
 	productType: UnifiedProductType = "BOND";
 
 	normalize(bond: any): InvestmentProduct {
-		const isGovSec = bond.securityType !== undefined;
+		const isGovSec =
+			bond.securityType !== undefined &&
+			String(bond.securityType).toLowerCase().includes("g-sec") ||
+			String(bond.creditRating || "").toUpperCase() === "SOV" ||
+			String(bond.isin || "").startsWith("IN00");
+		const displayName =
+			bond.securityName || bond.bondName || bond.instrumentName || bond.issuerName || bond.name;
 		return {
-			product_id: bond.id || bond.isin,
+			product_id: String(bond.id || bond.isin),
 			product_type: "BOND",
-			name: bond.securityName || bond.issuerName || bond.name,
-			issuer: isGovSec ? "Government of India" : bond.issuerName || "Corporate",
+			name: displayName,
+			issuer: isGovSec ? "Government of India" : bond.issuerName || displayName || "Corporate",
 			risk_level: this.getRiskLevel(bond),
 			liquidity: this.getLiquidity(bond),
 			investment_horizon: this.getHorizon(bond),
@@ -213,19 +236,22 @@ export class BondAdapter implements ProductAdapter<any> {
 			volatility_proxy: this.getVolatility(bond),
 			tax_treatment: this.getTaxTreatment(bond),
 			lock_in_period: null,
-			min_investment: parseDecimal(bond.faceValue) || 10000,
+			min_investment: Math.min(10000, parseDecimal(bond.minInvestment) || parseDecimal(bond.faceValue) || 10000),
 			regulatory_tags: isGovSec
 				? ["RBI_REGULATED", "SOVEREIGN"]
 				: ["SEBI_REGULATED"],
 			source: "store",
 			current_price:
-				parseDecimal(bond.lastTradedPrice) || parseDecimal(bond.faceValue),
+				parseDecimal(bond.cleanPrice) ||
+				parseDecimal(bond.lastTradedPrice) ||
+				parseDecimal(bond.faceValue) ||
+				100,
 			yield_or_return:
 				parseDecimal(bond.yieldToMaturity) || parseDecimal(bond.couponRate),
 			rating: bond.creditRating || (isGovSec ? "Sovereign" : undefined),
 			sector: isGovSec ? "Government Securities" : "Corporate Bonds",
 			raw_data: bond,
-			last_updated: bond.lastUpdated || new Date(),
+			last_updated: bond.lastUpdated || bond.updatedAt || new Date(),
 		};
 	}
 
@@ -249,18 +275,30 @@ export class BondAdapter implements ProductAdapter<any> {
 	}
 
 	getLiquidity(bond: any): LiquidityLevel {
-		const isGovSec = bond.securityType !== undefined;
-		if (isGovSec) return "medium";
+		const rating = String(bond.creditRating || "").toUpperCase();
+		const isGovSec =
+			rating === "SOV" ||
+			String(bond.isin || "").startsWith("IN00") ||
+			String(bond.securityType || "").toLowerCase().includes("g-sec");
+		if (isGovSec) return "high";
+		if (rating.includes("AAA") || rating.includes("AA+")) return "medium";
 		return "low";
 	}
 
 	getHorizon(bond: any): InvestmentHorizon {
+		const rating = String(bond.creditRating || "").toUpperCase();
+		const isLiquidInstitutional =
+			rating === "SOV" ||
+			rating.includes("AAA") ||
+			String(bond.isin || "").startsWith("IN00");
 		const maturityDate = bond.maturityDate ? new Date(bond.maturityDate) : null;
-		if (!maturityDate) return "medium";
+		if (!maturityDate || Number.isNaN(maturityDate.getTime())) return "medium";
 
 		const yearsToMaturity =
 			(maturityDate.getTime() - Date.now()) / (365.25 * 24 * 60 * 60 * 1000);
-		if (yearsToMaturity <= 1) return "short";
+		if (yearsToMaturity <= 1.5) return "short";
+		// Secondary-market liquid Sovereign G-Secs and AAA PSU bonds do not force hold-to-maturity lock-in
+		if (isLiquidInstitutional) return yearsToMaturity <= 4 ? "short" : "medium";
 		if (yearsToMaturity <= 3) return "medium";
 		if (yearsToMaturity <= 7) return "long";
 		return "very_long";

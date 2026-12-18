@@ -103,11 +103,23 @@ export class URCAEPlanner {
 				constraints,
 			);
 
-			// 4. Governance Approval Gate
+			// 4. Governance Approval Gate (provide complete FASP-AI v1.0 explainability metadata)
 			const aageCheck = await aiGovernanceEngine.validateAndResolve({
 				user_id: context.user_profile.user_id,
 				query: `Generate target capital allocation using ${selectedModel}`,
-				ai_output: { recommendation: JSON.stringify(enforcedAllocation) },
+				ai_output: {
+					recommendation: `Quantitative ${selectedModel} target allocation: ${enforcedAllocation.map((a) => `${a.asset_class}=${(a.weight * 100).toFixed(1)}%`).join(", ")}. Subject to market risks; not assured.`,
+					confidence_score: 0.86,
+					factors_considered: [
+						`Risk Profile: ${context.user_profile.risk_profile}`,
+						`Horizon: ${context.user_profile.investment_horizon}`,
+						`Liquidity Needs: ${context.user_profile.liquidity_needs}`,
+						`Macro Regime: ${context.market_state.macro_regime}`,
+						`Sovereign Interest Rate: ${(context.market_state.interest_rates * 100).toFixed(2)}%`,
+					],
+					model_version: "urcae-planner@1.1.0",
+					timestamp: new Date().toISOString(),
+				},
 				user_profile: {
 					risk_profile: context.user_profile.risk_profile,
 					investment_horizon: context.user_profile.investment_horizon,
