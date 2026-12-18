@@ -136,8 +136,13 @@ export async function ensureEtradeStockPlanTables(): Promise<void> {
 	logger.info("[EnsureEtradeTables] Verified all 3 etrade_* tables & indexes.");
 }
 
-// Direct CLI execution support
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Direct CLI execution support — only run when executed directly as ensure-etrade-tables,
+// NEVER when bundled by esbuild into dist/startup/schema-repairs-runner.js or dist/index.js
+const _entryPath = process.argv[1] ?? "";
+if (
+	import.meta.url === `file://${_entryPath}` &&
+	/ensure-etrade-tables\.(ts|js|mjs)$/.test(_entryPath)
+) {
 	ensureEtradeStockPlanTables()
 		.then(() => {
 			console.log("ETRADE_TABLES_READY");
