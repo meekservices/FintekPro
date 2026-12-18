@@ -150,9 +150,26 @@ function durationYears(maturityDate: string | null | undefined): number | null {
 export function isValidIndianBondIsin(isin: string | null | undefined): boolean {
 	if (!isin) return false;
 	const clean = isin.trim().toUpperCase();
-	if (!/^IN[0EF][0-9A-Z]{8}[0-9]$/.test(clean)) return false;
+	if (!/^IN[0-9EF][0-9A-Z]{8}[0-9]$/.test(clean)) return false;
 	if (clean.endsWith("XX") || clean.includes("DEMO") || clean.includes("TEST") || clean.includes("FAKE")) {
 		return false;
+	}
+	// Structural NSDL / RBI ISO-6166 format enforcement (rejects random-letter synthetic seeds like INEGSJAPKMR3 / INEBNCUL04U1):
+	// 1) RBI Sovereign G-Sec / T-Bill / SDL: IN + 10 digits (e.g. IN0020240019)
+	if (/^IN[0-4]/.test(clean)) {
+		if (!/^IN[0-4][0-9]{9}$/.test(clean)) return false;
+	} else {
+		// 2) NSDL Corporate / PSU / Trust (INE / INF):
+		//    - Pos 3..6 (4-char issuer code) must contain at least 2 digits (never 4 random letters like GSJA/BNCU)
+		//    - Pos 7..8 (2-char security type: 07/08 NCD, 01 EQ, 14 CP, 20/25 Trust) MUST be 2 digits
+		//    - Pos 9..10 (2-char issue serial) must contain at least 1 digit
+		const issuerCode = clean.slice(3, 7);
+		const secType = clean.slice(7, 9);
+		const serial = clean.slice(9, 11);
+		const issuerDigitCount = (issuerCode.match(/[0-9]/g) || []).length;
+		if (issuerDigitCount < 2) return false;
+		if (!/^[0-9]{2}$/.test(secType)) return false;
+		if (!/[0-9]/.test(serial)) return false;
 	}
 	// ISO 6166 Luhn mod-10 check digit verification
 	let digits = "";
@@ -310,7 +327,7 @@ export class BondStrategy extends BaseStrategy {
 						// or synthetic 'XX' ISINs cannot crowd valid AAA/G-Sec bonds out of LIMIT.
 						sql`${bondCatalog.yieldToMaturity}::numeric BETWEEN 4.5 AND 16.0`,
 						sql`${bondCatalog.isin} IS NOT NULL`,
-						sql`UPPER(TRIM(${bondCatalog.isin})) ~ '^IN[0EF][0-9A-Z]{8}[0-9]$'`,
+						sql`(UPPER(TRIM(${bondCatalog.isin})) ~ '^IN[0-4][0-9]{9}$' OR UPPER(TRIM(${bondCatalog.isin})) ~ '^IN[EF][0-9A-Z]{4}[0-9]{2}[0-9A-Z]{2}[0-9]$')`,
 						sql`UPPER(TRIM(${bondCatalog.isin})) NOT LIKE '%XX'`,
 						// Phase 1 fix: exclude bonds maturing within 6 months
 						sql`(${bondCatalog.maturityDate} IS NULL OR ${bondCatalog.maturityDate} > ${sixMonthsFromNow.toISOString().split("T")[0]}::date)`,

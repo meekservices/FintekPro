@@ -554,9 +554,56 @@ export class PickOfTheDayService {
 			categories = ["sgb", "bonds", "fixed_deposits", "mutual_funds"];
 		}
 
+		let isIncrementalBackfill = false;
 		if (categoriesFilter && categoriesFilter.length > 0) {
 			const filterSet = new Set(categoriesFilter);
 			categories = categories.filter((c) => filterSet.has(c));
+			isIncrementalBackfill = true;
+		} else {
+			// Idempotent Same-Day Gap-Heal:
+			// 1) Purge any synthetic non-NSDL bond picks generated earlier today so bonds can regenerate cleanly.
+			// 2) Only run categories that do not yet have valid picks for `today`, preventing duplicate same-day rows.
+			try {
+				const { isValidIndianBondIsin } = await import("./picks/bond-strategy");
+				const existingToday = await readDb
+					.select({
+						id: dailyPicks.id,
+						category: dailyPicks.category,
+						isin: dailyPicks.isin,
+						symbol: dailyPicks.symbol,
+					})
+					.from(dailyPicks)
+					.where(eq(dailyPicks.recoDate, today));
+
+				if (existingToday.length > 0) {
+					const invalidBondIds = existingToday
+						.filter((r) => r.category === "bonds" && !isValidIndianBondIsin(r.isin || r.symbol))
+						.map((r) => r.id);
+					if (invalidBondIds.length > 0) {
+						await db.delete(dailyPicks).where(inArray(dailyPicks.id, invalidBondIds));
+						logger.warn(
+							`[PickOfTheDay] Purged ${invalidBondIds.length} synthetic-ISIN bond pick(s) on ${today} prior to regeneration`,
+						);
+					}
+					const coveredCategories = new Set<string>(
+						existingToday
+							.filter((r) => !invalidBondIds.includes(r.id))
+							.map((r) => r.category),
+					);
+					if (coveredCategories.size > 0) {
+						isIncrementalBackfill = true;
+						categories = categories.filter((c) => !coveredCategories.has(c));
+						logger.info(
+							`[PickOfTheDay] Idempotent same-day backfill on ${today}: ${coveredCategories.size} categories already covered; evaluating ${categories.length} missing categories [${categories.join(", ")}]`,
+						);
+						if (categories.length === 0) {
+							return [];
+						}
+					}
+				}
+			} catch (existingErr) {
+				logger.warn(`[PickOfTheDay] Same-day idempotency pre-check skipped (non-fatal): ${existingErr}`);
+			}
 		}
 
 		// Batch-fetch recent IDs across all target categories in 1 DB round-trip (was N+1 queries)
@@ -1097,12 +1144,34 @@ export class PickOfTheDayService {
 							]);
 
 					if (!uicsResult.allowed) {
-						bumpVeto("uics_quarantine");
-						logger.warn(
-							`[PickOfTheDay] Guardrail 6 UICS Quarantine VETO: ${pick.symbol} blocked (${uicsResult.reason || "quarantined"})`,
-							{ instrument: pick.instrumentName, symbol: pick.symbol, category },
-						);
-						continue;
+						const derivText = `${pick.instrumentName || ""} ${(pick.keyMetrics as any)?.strategy || ""} ${(pick.keyMetrics as any)?.outlook || ""}`.toLowerCase();
+						const isBearishDerivative =
+							category === "derivatives" &&
+							(derivText.includes("bear put") ||
+								derivText.includes("bear call") ||
+								derivText.includes("long put") ||
+								derivText.includes("protective put") ||
+								derivText.includes("short fut") ||
+								derivText.includes("bearish"));
+						const isSellConsensusOnly =
+							isBearishDerivative &&
+							String(uicsResult.reason || "").toUpperCase().includes("SELL") &&
+							!String(uicsResult.reason || "").toUpperCase().includes("FRAUD") &&
+							!String(uicsResult.reason || "").toUpperCase().includes("SUSPEND");
+
+						if (isSellConsensusOnly) {
+							logger.info(
+								`[PickOfTheDay] Guardrail 6 UICS Bearish Alignment: allowing bearish derivative '${pick.instrumentName}' on SELL-rated ${pick.symbol}`,
+								{ instrument: pick.instrumentName, symbol: pick.symbol, category },
+							);
+						} else {
+							bumpVeto("uics_quarantine");
+							logger.warn(
+								`[PickOfTheDay] Guardrail 6 UICS Quarantine VETO: ${pick.symbol} blocked (${uicsResult.reason || "quarantined"})`,
+								{ instrument: pick.instrumentName, symbol: pick.symbol, category },
+							);
+							continue;
+						}
 					}
 
 					if (groundResult) {
@@ -1280,6 +1349,10 @@ export class PickOfTheDayService {
 					logger.info(
 						`✅ [PickOfTheDay] Accepted ${category}${sectorTag} pick: ${pick.instrumentName}`,
 					);
+					// MutualFundStrategy emits up to 2 distinct-SEBI-category candidates for cross-asset resilience; stop once 1 is accepted.
+					if (category === "mutual_funds" && acceptedThisCategory >= 1) {
+						break;
+					}
 				}
 
 				const rawCandidatesCount = picks.length;
@@ -1485,10 +1558,18 @@ export class PickOfTheDayService {
 			const redis = await this.getRedis();
 			if (redis) {
 				const cacheKey = `picks:daily:${today}`;
-				await redis.setEx(cacheKey, 86400, JSON.stringify(generated));
+				if (isIncrementalBackfill) {
+					// Invalidate daily cache so getTodaysPicks() re-loads the complete merged set from DB
+					await redis.del(cacheKey);
+				} else {
+					await redis.setEx(cacheKey, 86400, JSON.stringify(generated));
+				}
 				await redis.del("picks:live");
 				await redis.del(LIVE_PICKS_CACHE_KEY);
-				logger.info(`[PickOfTheDay] Pre-warmed Redis cache key: ${cacheKey}`);
+				await redis.del("picks:live:v1:all:all:1:60:0");
+				await redis.del("picks:live:v1:all:all:1:60:1");
+				await redis.del(`picks:today:v1:${today}`);
+				logger.info(`[PickOfTheDay] Synced Redis cache keys for ${today} (incremental=${isIncrementalBackfill})`);
 			}
 		} catch (cacheErr) {
 			logger.warn(`[PickOfTheDay] Redis cache pre-warm failed (non-fatal): ${cacheErr}`);

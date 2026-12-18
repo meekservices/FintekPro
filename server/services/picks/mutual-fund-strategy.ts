@@ -10,9 +10,9 @@ import { isFundInvestable } from "../regulatory-investability-service";
 export class MutualFundStrategy extends BaseStrategy {
 	category: PickCategory = "mutual_funds";
 
-	async generate(context: StrategyContext): Promise<DailyPickData | null> {
+	async generate(context: StrategyContext): Promise<DailyPickData | DailyPickData[] | null> {
 		try {
-			const funds = await db
+			const funds = await readDb
 				.select()
 				.from(mutualFunds)
 				.where(
@@ -138,74 +138,97 @@ export class MutualFundStrategy extends BaseStrategy {
 
 			if (scoredFunds.length === 0) return null;
 
-			const topFund = scoredFunds[0].fund;
-			const currentNav = Number.parseFloat(topFund.nav || "0");
+			// Emit up to 2 distinct-SEBI-category Regular Growth candidates (e.g., primary top scorer + diversified
+			// non-sectoral backup) so if candidate #1 is a Banking sectoral fund blocked by cross-asset concentration,
+			// candidate #2 is seamlessly accepted (pick-of-the-day-service caps accepted mutual_funds picks at 1).
+			const chosenItems: typeof scoredFunds = [scoredFunds[0]];
+			const primaryCatUpper = (scoredFunds[0].fund.category || "").toUpperCase().trim();
+			const primaryNameUpper = (scoredFunds[0].fund.schemeName || "").toUpperCase();
+			const primaryIsBanking = primaryCatUpper.includes("BANK") || primaryNameUpper.includes("BANK");
+			const backup = scoredFunds.slice(1).find((item) => {
+				const cUp = (item.fund.category || "").toUpperCase().trim();
+				const nUp = (item.fund.schemeName || "").toUpperCase();
+				if (cUp === primaryCatUpper && cUp !== "") return false;
+				if (primaryIsBanking && (cUp.includes("BANK") || nUp.includes("BANK"))) return false;
+				return true;
+			});
+			if (backup) {
+				chosenItems.push(backup);
+			}
+
 			const { targetPct, stoplossPct } =
 				this.getDynamicTargetStoploss("mutual_funds");
-			const targetNav = Math.round(currentNav * (1 + targetPct) * 100) / 100;
-			const stoplossNav =
-				Math.round(currentNav * (1 - stoplossPct) * 100) / 100;
 
-			const rationale = await context.service.generateRationale({
-				category: "mutual_funds",
-				name: topFund.schemeName,
-				currentPrice: currentNav,
-				targetPrice: targetNav,
-				stoplossPrice: stoplossNav,
-				metrics: {
-					returns1y: topFund.returns1y,
-					returns3y: topFund.returns3y,
-					smartRating: topFund.crisilRating,
-					expenseRatio: topFund.expenseRatio,
-				},
-			});
+			const builtPicks: DailyPickData[] = [];
+			for (const { fund: topFund, score: topFundScore } of chosenItems) {
+				const currentNav = Number.parseFloat(topFund.nav || "0");
+				if (!Number.isFinite(currentNav) || currentNav <= 0) continue;
+				const targetNav = Math.round(currentNav * (1 + targetPct) * 100) / 100;
+				const stoplossNav =
+					Math.round(currentNav * (1 - stoplossPct) * 100) / 100;
 
-			return {
-				category: "mutual_funds",
-				instrumentId: topFund.schemeCode,
-				instrumentName: topFund.schemeName,
-				isin: topFund.isin || undefined,
-				symbol: topFund.schemeCode,
-				recoDate: context.today,
-				recoPrice: currentNav,
-				targetPrice: targetNav,
-				stoplossPrice: stoplossNav,
-				currentPrice: currentNav,
-				status: "live",
-				expiryDate: this.getExpiryDate(180),
-				rationale,
-				riskLevel: topFund.riskLevel || "medium",
-				suitableFor: this.deriveSuitableFor(
-					topFund.riskLevel || "medium",
-					"mutual_funds",
-				),
-				timeHorizon: this.getTimeHorizon("mutual_funds"),
-				confidenceScore: this.getConfidenceScore(
-					"mutual_funds",
-					scoredFunds[0].score,
-					70,
-					// Fix 12 wiring: pass available metrics count for data-density gate
-					[topFund.returns1y, topFund.returns3y, topFund.expenseRatio, topFund.crisilRating].filter(Boolean).length,
-				),
-				sectorCategory: topFund.category || undefined,
-				keyMetrics: {
-					cmp: currentNav,
-					nav: currentNav,
-					returns1y: topFund.returns1y
-						? Number.parseFloat(topFund.returns1y)
-						: undefined,
-					returns3y: topFund.returns3y
-						? Number.parseFloat(topFund.returns3y)
-						: undefined,
-					smartRating: topFund.crisilRating || undefined,
-					fundHouse: topFund.fundHouse || undefined,
-					category: topFund.category || undefined,
-					expenseRatio: topFund.expenseRatio
-						? Number.parseFloat(topFund.expenseRatio)
-						: null,
-					riskLevel: topFund.riskLevel || undefined,
-				},
-			};
+				const rationale = await context.service.generateRationale({
+					category: "mutual_funds",
+					name: topFund.schemeName,
+					currentPrice: currentNav,
+					targetPrice: targetNav,
+					stoplossPrice: stoplossNav,
+					metrics: {
+						returns1y: topFund.returns1y,
+						returns3y: topFund.returns3y,
+						smartRating: topFund.crisilRating,
+						expenseRatio: topFund.expenseRatio,
+					},
+				});
+
+				builtPicks.push({
+					category: "mutual_funds",
+					instrumentId: topFund.schemeCode,
+					instrumentName: topFund.schemeName,
+					isin: topFund.isin || undefined,
+					symbol: topFund.schemeCode,
+					recoDate: context.today,
+					recoPrice: currentNav,
+					targetPrice: targetNav,
+					stoplossPrice: stoplossNav,
+					currentPrice: currentNav,
+					status: "live",
+					expiryDate: this.getExpiryDate(180),
+					rationale,
+					riskLevel: topFund.riskLevel || "medium",
+					suitableFor: this.deriveSuitableFor(
+						topFund.riskLevel || "medium",
+						"mutual_funds",
+					),
+					timeHorizon: this.getTimeHorizon("mutual_funds"),
+					confidenceScore: this.getConfidenceScore(
+						"mutual_funds",
+						topFundScore,
+						70,
+						[topFund.returns1y, topFund.returns3y, topFund.expenseRatio, topFund.crisilRating].filter(Boolean).length,
+					),
+					sectorCategory: topFund.category || undefined,
+					keyMetrics: {
+						cmp: currentNav,
+						nav: currentNav,
+						returns1y: topFund.returns1y
+							? Number.parseFloat(topFund.returns1y)
+							: undefined,
+						returns3y: topFund.returns3y
+							? Number.parseFloat(topFund.returns3y)
+							: undefined,
+						smartRating: topFund.crisilRating || undefined,
+						fundHouse: topFund.fundHouse || undefined,
+						category: topFund.category || undefined,
+						expenseRatio: topFund.expenseRatio
+							? Number.parseFloat(topFund.expenseRatio)
+							: null,
+						riskLevel: topFund.riskLevel || undefined,
+					},
+				});
+			}
+
+			return builtPicks.length > 0 ? builtPicks : null;
 		} catch (error) {
 			logger.error("[MutualFundStrategy] Error:", error instanceof Error ? error : new Error(String(error)));
 			return null;

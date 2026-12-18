@@ -507,7 +507,10 @@ router.get("/live", async (req, res) => {
 		};
 
 		if (redisClient) {
-			redisClient.setEx(cacheKey, 30, JSON.stringify(payload)).catch(() => {});
+			const nowIstMins = ((new Date().getUTCHours() * 60 + new Date().getUTCMinutes()) + 330) % 1440;
+			const isMarketHoursIst = nowIstMins >= 540 && nowIstMins <= 945; // 09:00 - 15:45 IST
+			const liveCacheTtl = isMarketHoursIst ? 120 : 300;
+			redisClient.setEx(cacheKey, liveCacheTtl, JSON.stringify(payload)).catch(() => {});
 		}
 		res.setHeader("X-Cache", "MISS");
 		res.json(payload);

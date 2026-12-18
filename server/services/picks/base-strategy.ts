@@ -238,6 +238,13 @@ export abstract class BaseStrategy implements IPickStrategy {
 		return ["Balanced"];
 	}
 
+	protected getRecent7dSet(
+		recentIds: Set<string>,
+		explicitRecent7dIds?: Set<string>,
+	): Set<string> | undefined {
+		return explicitRecent7dIds ?? RECENT_7D_COMPANION.get(recentIds);
+	}
+
 	protected filterRecentPicks<T extends { id?: string | number }>(
 		candidates: T[],
 		recentIds: Set<string>,

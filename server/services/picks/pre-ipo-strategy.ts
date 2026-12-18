@@ -109,6 +109,25 @@ export class PreIpoStrategy extends BaseStrategy {
 
 			if (strictlyPreIpo.length === 0) return null;
 
+			const recent7d = this.getRecent7dSet(context.recentIds, context.recent7dIds);
+			if (recent7d && recent7d.size > 0) {
+				const outside7d = strictlyPreIpo.filter((c) => {
+					const idStr = String(c.id);
+					const nameStr = c.name.trim();
+					return (
+						!recent7d.has(idStr) &&
+						!recent7d.has(nameStr) &&
+						!recent7d.has(nameStr.toLowerCase())
+					);
+				});
+				if (outside7d.length === 0) {
+					logger.info(
+						`[PreIpoStrategy] All ${strictlyPreIpo.length} priced Pre-IPO candidate(s) recommended within last 7 days — skipping duplicate private-market issuance`,
+					);
+					return null;
+				}
+			}
+
 			const freshCompanies = this.filterRecentPicks(
 				strictlyPreIpo,
 				context.recentIds,

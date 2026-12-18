@@ -98,6 +98,27 @@ export class UnlistedStrategy extends BaseStrategy {
 
 			if (strictlyUnlisted.length === 0) return null;
 
+			// For illiquid 365-day private OTC equities, never re-issue the exact same company on consecutive days
+			// when 100% of priced OTC companies are already inside the 7-day cooldown window.
+			const recent7d = this.getRecent7dSet(context.recentIds, context.recent7dIds);
+			if (recent7d && recent7d.size > 0) {
+				const outside7d = strictlyUnlisted.filter((c) => {
+					const idStr = String(c.id);
+					const nameStr = c.name.trim();
+					return (
+						!recent7d.has(idStr) &&
+						!recent7d.has(nameStr) &&
+						!recent7d.has(nameStr.toLowerCase())
+					);
+				});
+				if (outside7d.length === 0) {
+					logger.info(
+						`[UnlistedStrategy] All ${strictlyUnlisted.length} priced OTC candidate(s) recommended within last 7 days — skipping duplicate private-market issuance`,
+					);
+					return null;
+				}
+			}
+
 			const freshCompanies = this.filterRecentPicks(
 				strictlyUnlisted,
 				context.recentIds,

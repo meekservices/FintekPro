@@ -344,16 +344,20 @@ export class CommodityStrategy extends BaseStrategy {
 				.replace("MCX_", "")
 				.replace("NCDEX_", "");
 
-			// Check MCX benchmarks first
+			// Check MCX benchmarks first (strictly reject static MCX_CMX_INSTITUTIONAL_BENCHMARK baseline 78250/91500/7250/825.50)
 			const mcxRes = await commodityMarketService.getCommodityBenchmarks();
-			if (mcxRes.success && mcxRes.data?.commodities) {
+			if (
+				mcxRes.success &&
+				mcxRes.data?.commodities &&
+				mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK"
+			) {
 				const match = mcxRes.data.commodities.find(
 					(c) =>
 						c.id === cleanId ||
 						c.mcxSymbol.toUpperCase() === cleanId ||
 						c.name.toUpperCase().includes(cleanId),
 				);
-				if (match && match.mcxPrice > 0) {
+				if (match && match.mcxPrice > 0 && match.mcxPrice !== 78250) {
 					return match.mcxPrice;
 				}
 			}
@@ -422,7 +426,11 @@ export class CommodityStrategy extends BaseStrategy {
 
 		if (mcxSettled.status === "fulfilled") {
 			const mcxRes = mcxSettled.value;
-			if (mcxRes.success && mcxRes.data?.commodities) {
+			if (
+				mcxRes.success &&
+				mcxRes.data?.commodities &&
+				mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK"
+			) {
 				for (const item of mcxRes.data.commodities) {
 					if (item.mcxPrice && item.mcxPrice > 0) {
 						candidates.push({

@@ -287,26 +287,38 @@ export class CurrencyIrdStrategy extends BaseStrategy {
       logger.warn(`[CurrencyIrdStrategy] Failed to query derivative_contracts on readDb: ${err?.message}`);
     }
 
-    // Tier 3: Live interbank FX spot + CCIL 10Y India G-Sec sovereign yield feed (for batch jobs pre-09:00 AM CDS open)
+    // Tier 3: Live GoldenPricing CCIL/FBIL FX spot + CCIL 10Y India G-Sec sovereign yield feed (crumb-free in Cloud Run Jobs)
     try {
-      const yahooFinance = (await import("yahoo-finance2")).default;
+      const { getDailyMarketBriefLiveSnapshot } = await import("../golden-pricing/GoldenPricingEngine");
       const { ccilMarketService } = await import("../ccil-market-service");
-      const [fxQuotes, ccilRes] = await Promise.all([
-        Promise.all([
-          (yahooFinance as any).quote("USDINR=X").catch(() => null),
-          (yahooFinance as any).quote("EURINR=X").catch(() => null),
-          (yahooFinance as any).quote("GBPINR=X").catch(() => null),
-        ]),
+      const yahooFinance = (await import("yahoo-finance2")).default;
+      const [briefSnap, ccilRes, eurQuote, gbpQuote] = await Promise.all([
+        getDailyMarketBriefLiveSnapshot("india").catch(() => null),
         ccilMarketService.getSovereignBenchmarks().catch(() => null),
+        (yahooFinance as any).quote("EURINR=X").catch(() => null),
+        (yahooFinance as any).quote("GBPINR=X").catch(() => null),
       ]);
 
       const liveDerived: CdsCandidate[] = [];
-      const fxSpecs = [
-        { pair: "USDINR", label: "USD/INR Near-Month Currency Futures (NSE CDS)", quote: fxQuotes[0], carryMult: 1.0014 },
-        { pair: "EURINR", label: "EUR/INR Near-Month Currency Futures (NSE CDS)", quote: fxQuotes[1], carryMult: 1.0022 },
-        { pair: "GBPINR", label: "GBP/INR Near-Month Currency Futures (NSE CDS)", quote: fxQuotes[2], carryMult: 1.0012 },
+      const liveUsdInr = Number(briefSnap?.currencies?.usdInr ?? 0);
+      if (Number.isFinite(liveUsdInr) && liveUsdInr > 60 && liveUsdInr < 130) {
+        liveDerived.push({
+          symbol: "USDINR",
+          instrumentKey: "NCD_FO|USDINR",
+          name: "USD/INR Near-Month Currency Futures (NSE CDS)",
+          exchange: "NCD_FO",
+          instrumentType: "FUTCUR",
+          lotSize: 1,
+          price: Number((liveUsdInr * 1.0014).toFixed(4)),
+          isIrd: false,
+        });
+      }
+
+      const crossFxSpecs = [
+        { pair: "EURINR", label: "EUR/INR Near-Month Currency Futures (NSE CDS)", quote: eurQuote, carryMult: 1.0022 },
+        { pair: "GBPINR", label: "GBP/INR Near-Month Currency Futures (NSE CDS)", quote: gbpQuote, carryMult: 1.0012 },
       ];
-      for (const spec of fxSpecs) {
+      for (const spec of crossFxSpecs) {
         const spot = Number(spec.quote?.regularMarketPrice ?? 0);
         if (Number.isFinite(spot) && spot > 40) {
           const futPrice = Number((spot * spec.carryMult).toFixed(4));

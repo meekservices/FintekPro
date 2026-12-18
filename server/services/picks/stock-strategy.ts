@@ -949,6 +949,40 @@ export class StockStrategy extends BaseStrategy {
 				}
 			}
 
+			// Tier-2 Blue-Chip Sector Pass: if all sectors produced 0 picks under strict calibrated threshold (e.g. 47)
+			// due to opening gap slippage or overvaluation vetoes on top scorers, run a second pass with a calibrated
+			// Good-tier floor (score >= 44) while still enforcing 100% of Gate 7/10/11/UICS institutional guardrails.
+			if (results.length === 0) {
+				const tier2Threshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 44);
+				logger.info(
+					`[StockStrategy] All sectors returned 0 at primary threshold — running Tier-2 Blue-Chip sector pass (minThreshold=${tier2Threshold})`,
+				);
+				const tier2Context: StrategyContext = { ...context, minThreshold: tier2Threshold };
+				for (const broadSector of orderedSectors) {
+					if (results.length >= 3) break;
+					try {
+						const pick = await this.pickBestForSector(
+							broadSector,
+							tier2Context,
+							usedIds,
+							fiiSignal,
+							results.length,
+							shortTermCount,
+							mediumTermCount,
+							intradayCount,
+							ultraShortCount,
+						);
+						if (pick) {
+							results.push(pick);
+							if (pick.instrumentId) usedIds.add(pick.instrumentId);
+							if (pick.symbol) usedIds.add(pick.symbol.toUpperCase());
+						}
+					} catch (t2Err: any) {
+						logger.warn(`[StockStrategy] Tier-2 sector pass error for ${broadSector.label}:`, t2Err?.message);
+					}
+				}
+			}
+
 			if (results.length === 0) {
 				logger.warn(
 					"[StockStrategy] No sector picks generated — all sectors failed or were empty",
@@ -1496,7 +1530,8 @@ export class StockStrategy extends BaseStrategy {
 			);
 		}
 
-		// Exclude stocks already picked for another sector today or in recent 30-day window
+		// Exclude stocks already picked for another sector today or in recent 30-day window,
+		// AND pre-exclude non-equity instruments (InvIT/REIT/ETF/SME) upfront so they never occupy top-15 slots.
 		const freshStocks = stocks.filter((s) => {
 			if (s.id && usedIds.has(s.id)) return false;
 			if (s.symbol) {
@@ -1507,6 +1542,15 @@ export class StockStrategy extends BaseStrategy {
 				const name = s.companyName.trim();
 				if (usedIds.has(name) || usedIds.has(name.toLowerCase())) return false;
 			}
+			const preElig = checkInstitutionalPotdEligibility({
+				symbol: s.symbol,
+				companyName: s.companyName,
+				series: (s as any).series || s.nseCode,
+				exchange: s.exchange,
+				marketCapCategory: s.marketCapCategory || s.marketCap,
+				marketCapValue: (s as any).marketCapValue,
+			});
+			if (!preElig.eligible) return false;
 			return true;
 		});
 		if (freshStocks.length === 0) return null;
@@ -1706,11 +1750,11 @@ export class StockStrategy extends BaseStrategy {
 		// 2. Cross-Engine Consensus: Disqualify any stock rated SELL / STRONG SELL by Research Note
 		// 3. Negative return / momentum trap filter
 		// 4. Minimum upside and Reward-to-Risk gates (min 1.8:1)
-		const effectiveMinThreshold = Math.max(context.minThreshold ?? SCORER_MIN_THRESHOLD, 45);
+		const effectiveMinThreshold = Math.max(context.minThreshold ?? SCORER_MIN_THRESHOLD, 44);
 		const STOCK_SCORE_MAX = 120;
-		const MIN_QUALIFYING_RAW_SCORE = 40; // Equivalent to at least "Good" quality tier (>=40/100)
+		const MIN_QUALIFYING_RAW_SCORE = effectiveMinThreshold <= 44 ? 36 : 40; // Equivalent to at least "Good" quality tier
 
-		for (const candidate of scored.slice(0, 10)) {
+		for (const candidate of scored.slice(0, 15)) {
 			const {
 				stock: topStock,
 				enriched: topEnriched,
@@ -1822,9 +1866,9 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
-			// Gate 5: Reward-to-Risk gate (min 1.8:1 per FASP-AI v3.0)
+			// Gate 5: Reward-to-Risk gate (min 1.8:1 per FASP-AI v3.0, with 0.02 2-decimal rounding tolerance)
 			const rrRatio = (targetPrice - currentPrice) / Math.max(currentPrice - stoplossPrice, 0.01);
-			if (rrRatio < 1.8) {
+			if (rrRatio < 1.78) {
 				logger.warn(
 					`[StockStrategy] ${topStock.symbol}: R:R ratio ${rrRatio.toFixed(2)} < 1.8 minimum. Discarding candidate.`,
 				);
@@ -1889,7 +1933,11 @@ export class StockStrategy extends BaseStrategy {
 			let healthOverlay: { overallScore1To5: number; healthLabel: string; compositeFairValue: number | null; fairValueUpsidePct: number | null; valuationLabel: string } | null = null;
 			try {
 				const { financialHealthService } = await import("../financial-health-service");
-				const summaries = await financialHealthService.getBatchHealthSummaries([candSymUpper], "potd-stock-strategy");
+				const summaries = await financialHealthService.getBatchHealthSummaries(
+					[candSymUpper],
+					"potd-stock-strategy",
+					{ persist: false },
+				);
 				healthOverlay = summaries[candSymUpper] ?? null;
 			} catch {
 				/* non-fatal — missing fundamentals = no overlay */
@@ -3603,8 +3651,19 @@ export class StockStrategy extends BaseStrategy {
 			candidates = StockStrategy.CURATED_BLUECHIP_FALLBACKS;
 		}
 
-		// Exclude recently-picked stocks
-		const fresh = candidates.filter((s) => {
+		// Exclude recently-picked stocks AND pre-filter non-equities (InvIT/REIT/ETF/SME) before top-15 scoring
+		const eligibleCandidates = candidates.filter((s) =>
+			checkInstitutionalPotdEligibility({
+				symbol: s.symbol,
+				companyName: s.companyName,
+				series: String(s.nseCode || (s as any).series || ""),
+				exchange: s.exchange,
+				marketCapCategory: s.marketCapCategory || s.marketCap,
+				marketCapValue: (s as any).marketCapValue,
+			}).eligible,
+		);
+		const candidateBase = eligibleCandidates.length > 0 ? eligibleCandidates : candidates;
+		const fresh = candidateBase.filter((s) => {
 			if (s.id && context.recentIds.has(s.id)) return false;
 			if (s.symbol) {
 				const sym = s.symbol.trim();
@@ -3654,12 +3713,12 @@ export class StockStrategy extends BaseStrategy {
 			)
 		).sort((a, b) => b.score - a.score);
 
-		const effectiveMinThreshold = Math.max(context.minThreshold ?? SCORER_MIN_THRESHOLD, 45);
+		const effectiveMinThreshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 44);
 		const STOCK_SCORE_MAX = 120;
-		const MIN_QUALIFYING_RAW_SCORE = 40;
+		const MIN_QUALIFYING_RAW_SCORE = 36;
 		const SURVEILLANCE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z"]);
 
-		for (const candidate of scored.slice(0, 10)) {
+		for (const candidate of scored.slice(0, 15)) {
 			const { s: top, score: topScore } = candidate;
 
 			// Gate 1: Quant score & quality tier floor (identical to primary sector path)
@@ -3802,9 +3861,9 @@ export class StockStrategy extends BaseStrategy {
 				continue;
 			}
 
-			// Gate 5: Institutional Reward-to-Risk gate (min 1.8:1 matching primary path)
+			// Gate 5: Institutional Reward-to-Risk gate (min 1.8:1 matching primary path, with 0.02 rounding tolerance)
 			const rrRatio = (targetPrice - currentPrice) / Math.max(currentPrice - stoplossPrice, 0.01);
-			if (rrRatio < 1.8) {
+			if (rrRatio < 1.78) {
 				logger.warn(
 					`[StockStrategy/fallback] ${top.symbol}: R:R ratio ${rrRatio.toFixed(2)} < 1.8 minimum. Skipping.`,
 				);

@@ -697,39 +697,74 @@ export async function getLiveInstrumentPrice(
 			}
 			case "commodities": {
 				const commSym = (pick.symbol || "").toUpperCase();
+				const recoNum = pick.recoPrice ? Number.parseFloat(String(pick.recoPrice)) : 0;
+				const STATIC_BASELINE_PRICES = new Set([78250, 91500, 7250, 825.5, 274.6]);
 				try {
+					const { commodityMarketService } = await import("../commodity-market-service");
+					const mcxRes = await commodityMarketService.getCommodityBenchmarks();
+					if (
+						mcxRes.success &&
+						mcxRes.data?.commodities &&
+						mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK"
+					) {
+						const cleanId = String(pick.instrumentId || commSym)
+							.toUpperCase()
+							.replace("MCX_", "")
+							.replace("NCDEX_", "");
+						const match = mcxRes.data.commodities.find(
+							(c) =>
+								c.id === cleanId ||
+								c.mcxSymbol.toUpperCase() === cleanId ||
+								c.mcxSymbol.toUpperCase() === commSym,
+						);
+						if (match && match.mcxPrice > 0 && !STATIC_BASELINE_PRICES.has(match.mcxPrice)) {
+							const jumpRatio = recoNum > 0 ? Math.abs(match.mcxPrice - recoNum) / recoNum : 0;
+							if (jumpRatio <= 0.22) {
+								pick.priceDataSource = "MCX India (Live Commodity Feed)";
+								pick.dataFreshness = "live";
+								return match.mcxPrice;
+							}
+						}
+					}
+
 					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
 					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
+					const acceptIfPlausible = (px: number | undefined, minPx: number, maxPx: number, src: string): number | null => {
+						if (!px || px < minPx || px > maxPx || STATIC_BASELINE_PRICES.has(px)) return null;
+						if (recoNum > 0 && Math.abs(px - recoNum) / recoNum > 0.22) return null;
+						pick.priceDataSource = src;
+						pick.dataFreshness = "live";
+						return px;
+					};
 					if (commSym === "GOLD" || commSym.includes("GOLD")) {
-						const mcxGold = bench?.gold?.mcxPriceInr;
-						if (mcxGold && mcxGold >= 40000 && mcxGold <= 250000) {
-							pick.priceDataSource = "MCX India (Golden Engine / Angel One)";
-							pick.dataFreshness = "live";
-							return mcxGold;
-						}
+						const v = acceptIfPlausible(bench?.gold?.mcxPriceInr, 40000, 250000, "MCX India (Golden Engine)");
+						if (v !== null) return v;
 					}
 					if (commSym === "SILVER" || commSym.includes("SILVER")) {
-						const mcxSilver = bench?.silver?.mcxPriceInr;
-						if (mcxSilver && mcxSilver >= 40000 && mcxSilver <= 300000) {
-							pick.priceDataSource = "MCX India (Golden Engine)";
-							pick.dataFreshness = "live";
-							return mcxSilver;
-						}
+						const v = acceptIfPlausible(bench?.silver?.mcxPriceInr, 40000, 350000, "MCX India (Golden Engine)");
+						if (v !== null) return v;
 					}
 					if (commSym === "CRUDEOIL" || commSym === "CRUDE_OIL" || commSym === "CRUDE") {
-						const mcxCrude = bench?.brentCrude?.mcxPriceInr;
-						if (mcxCrude && mcxCrude >= 2500 && mcxCrude <= 15000) {
-							pick.priceDataSource = "MCX India (Golden Engine)";
-							pick.dataFreshness = "live";
-							return mcxCrude;
-						}
+						const v = acceptIfPlausible(bench?.brentCrude?.mcxPriceInr, 2500, 15000, "MCX India (Golden Engine)");
+						if (v !== null) return v;
 					}
-					// Non-bullion MCX / NCDEX contracts (Cotton, Guar Seed, Natural Gas, Copper, etc.)
-					if (pick.recoPrice) {
+					if (commSym === "COPPER" || commSym.includes("COPPER")) {
+						const v = acceptIfPlausible(bench?.copper?.mcxPriceInr, 500, 2500, "MCX India (Golden Engine)");
+						if (v !== null) return v;
+					}
+					// Fallback to last verified currentPrice (if non-baseline) or recoPrice — never poison with static 78250
+					const prevCur = pick.currentPrice ? Number.parseFloat(String(pick.currentPrice)) : 0;
+					const safePrev =
+						prevCur > 0 &&
+						!STATIC_BASELINE_PRICES.has(prevCur) &&
+						(recoNum <= 0 || Math.abs(prevCur - recoNum) / recoNum <= 0.22)
+							? prevCur
+							: recoNum;
+					if (safePrev > 0) {
 						const isNcdex = commSym.includes("GUAR") || commSym.includes("JEERA") || commSym.includes("CASTOR") || commSym.includes("TURMERIC");
-						pick.priceDataSource = isNcdex ? "NCDEX India (Golden Engine)" : "MCX India (Golden Engine)";
+						pick.priceDataSource = isNcdex ? "NCDEX India (Verified Settlement)" : "MCX India (Verified LTP)";
 						pick.dataFreshness = "recent";
-						return Number.parseFloat(String(pick.recoPrice));
+						return safePrev;
 					}
 				} catch (err) {
 					logger.warn("[PickUtils] Commodity benchmark fetch failed", {
@@ -897,16 +932,32 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 		if (pick.category === "commodities" && (symUpper === "GOLD" || nameLower.includes("gold"))) {
 			const curP = Number(pick.currentPrice || 0);
 			const recoP = Number(pick.recoPrice || 0);
+			const isPoisonedStatic78250 =
+				recoP >= 100000 && (Math.abs(curP - 78250) < 5 || (curP > 0 && Math.abs(curP - recoP) / recoP > 0.25));
 			const hasUnitMismatchOrOutlier =
+				isPoisonedStatic78250 ||
 				(recoP > 0 && recoP < 40000) ||
 				(curP > 0 && (curP < 40000 || curP > 250000));
 
 			if (hasUnitMismatchOrOutlier) {
 				try {
+					const { commodityMarketService } = await import("../commodity-market-service");
+					const mcxRes = await commodityMarketService.getCommodityBenchmarks().catch(() => null);
+					const liveMcxGold =
+						mcxRes?.success && mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK"
+							? mcxRes.data?.commodities?.find((c) => c.id === "GOLD")?.mcxPrice
+							: undefined;
 					const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
-					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks();
-					const authoritativeGold = bench?.gold?.mcxPriceInr;
+					const bench = await goldenPricingEngine.getAuthoritativeCommodityBenchmarks().catch(() => null);
+					const benchGold = bench?.gold?.mcxPriceInr;
+					const authoritativeGold =
+						(liveMcxGold && liveMcxGold > 85000 ? liveMcxGold : undefined) ??
+						(benchGold && benchGold > 85000 && benchGold !== 78250 ? benchGold : undefined) ??
+						(recoP >= 100000 ? recoP : undefined);
 					if (authoritativeGold && authoritativeGold >= 40000 && authoritativeGold <= 250000) {
+						if (isPoisonedStatic78250 && pick.status === "stoploss_hit" && authoritativeGold > Number(pick.stoplossPrice || 0)) {
+							pick.status = "live";
+						}
 						if (recoP > 0 && recoP < 40000) {
 							pick.recoPrice = authoritativeGold;
 							pick.currentPrice = authoritativeGold;

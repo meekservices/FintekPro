@@ -171,6 +171,18 @@ export class SGBStrategy extends BaseStrategy {
 			}
 		} catch { /* non-fatal */ }
 
+		// Tier 1.5: Live MCX Commodity Feed (reject static baseline 78250)
+		try {
+			const { commodityMarketService } = await import("../commodity-market-service");
+			const mcxRes = await commodityMarketService.getCommodityBenchmarks();
+			if (mcxRes.success && mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK") {
+				const goldItem = mcxRes.data?.commodities?.find((c) => c.id === "GOLD");
+				if (goldItem?.mcxPrice && goldItem.mcxPrice > 85000) {
+					return Math.round((goldItem.mcxPrice / 10) * 10) / 10;
+				}
+			}
+		} catch { /* proceed to GoldenPricingEngine */ }
+
 		// Tier 2: Authoritative Gold benchmark from Golden Pricing Engine (reject stale <= ₹85,000/10g fallback)
 		try {
 			const { goldenPricingEngine } = await import("../golden-pricing/GoldenPricingEngine");
@@ -222,6 +234,27 @@ export class SGBStrategy extends BaseStrategy {
 				}
 			}
 		} catch { /* non-fatal */ }
+
+		// Tier 0.5: Live MCX Commodity Feed (authoritative MCX 24K Gold per 10g -> per 1g; persists back to golden_prices)
+		if (!goldPrice) {
+			try {
+				const { commodityMarketService } = await import("../commodity-market-service");
+				const mcxRes = await commodityMarketService.getCommodityBenchmarks();
+				if (mcxRes.success && mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK") {
+					const goldItem = mcxRes.data?.commodities?.find((c) => c.id === "GOLD");
+					if (goldItem?.mcxPrice && goldItem.mcxPrice > 85000) {
+						goldPrice = Math.round((goldItem.mcxPrice / 10) * 10) / 10;
+						const today = new Date().toISOString().split("T")[0];
+						writeDb.execute(sql`
+							INSERT INTO golden_prices (isin, symbol, asset_class, price, price_date, source, confidence_score, created_at, updated_at)
+							VALUES ('MCX_GOLD_SPOT', 'MCX_GOLD', 'commodity', ${String(goldItem.mcxPrice)}, ${today}, 'mcx_live_feed', 90, NOW(), NOW())
+							ON CONFLICT (isin, price_date) DO UPDATE
+							SET price = EXCLUDED.price, updated_at = NOW(), confidence_score = EXCLUDED.confidence_score
+						`).catch(() => {});
+					}
+				}
+			} catch { /* proceed to GoldenPricingEngine */ }
+		}
 
 		// Tier 1: Authoritative Gold benchmark from Golden Pricing Engine (reject stale <= ₹85,000/10g)
 		if (!goldPrice) {

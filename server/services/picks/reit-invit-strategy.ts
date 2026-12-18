@@ -91,16 +91,16 @@ export class REITInvITStrategy extends BaseStrategy {
       `);
 				all = (reitsList.rows || []) as any[];
 			} catch (dbErr) {
-				logger.warn("[REITInvITStrategy] Failed querying reits/invits tables — skipping category", {
-					event: "REIT_INVIT_DB_QUERY_ERROR",
+				logger.warn("[REITInvITStrategy] reits/invits table query failed — falling back to NSE listedStocks REIT/InvIT universe", {
+					event: "REIT_INVIT_DB_QUERY_FALLBACK",
 					error: dbErr instanceof Error ? dbErr.message : String(dbErr),
 				});
-				return null;
+				all = [];
 			}
 
 			if (all.length === 0) {
 				// Fallback: query flagship NSE-listed Indian REITs & InvITs from listedStocks + Upstox live quotes
-				const NSE_REIT_INVIT_SYMBOLS = ["EMBASSY", "MINDSPACE", "BIRET", "NXST", "PGINVIT", "INDIGRID"];
+				const NSE_REIT_INVIT_SYMBOLS = ["EMBASSY", "MINDSPACE", "BIRET", "NXST", "PGINVIT", "INDIGRID", "SHREMINVIT"];
 				try {
 					const stockRows = await readDb
 						.select({

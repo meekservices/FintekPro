@@ -10,7 +10,7 @@
  */
 
 import { eq, inArray } from "drizzle-orm";
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { logger } from "../logger";
 import { retryWithBackoff } from "../utils/retry-with-backoff";
 import {
@@ -310,6 +310,7 @@ export class FinancialHealthService {
   async getBatchHealthSummaries(
     symbols: string[],
     userId = "system",
+    options?: { persist?: boolean },
   ): Promise<
     Record<
       string,
@@ -336,7 +337,7 @@ export class FinancialHealthService {
 
     const out: Record<string, any> = {};
     try {
-      const existing = await db
+      const existing = await readDb
         .select()
         .from(stockFinancialHealthScores)
         .where(inArray(stockFinancialHealthScores.symbol, clean));
@@ -361,9 +362,10 @@ export class FinancialHealthService {
       // Table may not yet exist before migration; fall through to live compute
     }
 
+    const shouldPersist = options?.persist ?? true;
     const missing = clean.filter((s) => !out[s]).slice(0, 25);
     for (const sym of missing) {
-      const live = await this.evaluateStock(sym, { persist: true, source: "system", userId });
+      const live = await this.evaluateStock(sym, { persist: shouldPersist, source: "system", userId });
       if (live) {
         out[sym] = {
           overallScore1To5: live.overallScore1To5,
