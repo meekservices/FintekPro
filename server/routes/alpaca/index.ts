@@ -7,6 +7,14 @@ import {
 	BarTimeframe,
 } from "../../services/alpaca-market-data-service";
 import { alpacaWsStreamingService } from "../../services/alpaca-ws-streaming-service";
+import {
+	ALPACA_POLICY_ENGINE_VERSION,
+	AlpacaComplianceError,
+} from "../../services/alpaca/core/alpacaRegionConfig";
+import {
+	getUserCompliancePolicySummary,
+	toggleUserKillSwitch,
+} from "../../services/alpaca/core/alpacaRegionRouter";
 import { logger } from "../../logger";
 
 const router = Router();
@@ -305,6 +313,98 @@ router.get("/social/profile/:code", async (req, res) => {
 		res.json({ success: true, data: profile });
 	} catch (error: any) {
 		res.status(404).json({ success: false, message: error.message });
+	}
+});
+
+// --- Dual-Region Compliance & IFSCA Safeguards ---
+
+/**
+ * Get resolved Alpaca region, SEBI Reg 22 engagement mode, allowed capabilities,
+ * kill-switch status, and mandatory IFSCA/SEBI/LRS/IRS disclosures for the authenticated user.
+ * GET /api/alpaca/compliance/policy
+ */
+router.get("/compliance/policy", async (req, res) => {
+	const userId = (req as any).user?.id;
+	if (!userId) {
+		return res.status(401).json({
+			success: false,
+			error_code: "AUTH_REQUIRED",
+			message: "Authentication required",
+			retryable: false,
+		});
+	}
+
+	try {
+		const summary = await getUserCompliancePolicySummary(userId);
+		res.json({
+			success: true,
+			data: summary,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: ALPACA_POLICY_ENGINE_VERSION,
+			},
+		});
+	} catch (error: unknown) {
+		const status = error instanceof AlpacaComplianceError ? error.statusCode : 500;
+		res.status(status).json({
+			success: false,
+			error_code:
+				error instanceof AlpacaComplianceError
+					? error.error_code
+					: "ALPACA_COMPLIANCE_POLICY_ERROR",
+			message: error instanceof Error ? error.message : String(error),
+			retryable: false,
+		});
+	}
+});
+
+/**
+ * Toggle the IFSCA-mandated client-side Kill Switch to immediately freeze/unfreeze trading.
+ * POST /api/alpaca/compliance/kill-switch
+ * Body: { frozen: boolean }
+ */
+router.post("/compliance/kill-switch", async (req, res) => {
+	const userId = (req as any).user?.id;
+	if (!userId) {
+		return res.status(401).json({
+			success: false,
+			error_code: "AUTH_REQUIRED",
+			message: "Authentication required",
+			retryable: false,
+		});
+	}
+
+	const { frozen } = req.body ?? {};
+	if (typeof frozen !== "boolean") {
+		return res.status(400).json({
+			success: false,
+			error_code: "INVALID_KILL_SWITCH_PAYLOAD",
+			message: "Request body must include boolean field 'frozen'.",
+			retryable: false,
+		});
+	}
+
+	try {
+		const result = await toggleUserKillSwitch(userId, frozen);
+		res.json({
+			success: true,
+			data: result,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: ALPACA_POLICY_ENGINE_VERSION,
+			},
+		});
+	} catch (error: unknown) {
+		const status = error instanceof AlpacaComplianceError ? error.statusCode : 500;
+		res.status(status).json({
+			success: false,
+			error_code:
+				error instanceof AlpacaComplianceError
+					? error.error_code
+					: "ALPACA_KILL_SWITCH_ERROR",
+			message: error instanceof Error ? error.message : String(error),
+			retryable: false,
+		});
 	}
 });
 

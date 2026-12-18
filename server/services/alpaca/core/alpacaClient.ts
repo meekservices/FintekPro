@@ -1,23 +1,45 @@
 import axios, { AxiosInstance } from "axios";
 import { logger } from "../../../logger";
-import { alpacaAuthManager } from "./alpacaAuthManager";
+import {
+	AlpacaAuthManager,
+	getAlpacaAuthManager,
+} from "./alpacaAuthManager";
+import { AlpacaRegion } from "./alpacaRegionConfig";
+
+const BLOCKED_SYMBOLS_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 export class AlpacaClient {
+	public readonly region: AlpacaRegion;
+	private readonly authManager: AlpacaAuthManager;
 	private client: AxiosInstance;
 	private failureCount = 0;
 	private lastFailureTime = 0;
 	private readonly MAX_FAILURES = 5;
 	private readonly RESET_TIMEOUT = 60000; // 1 minute
 
-	constructor() {
+	private blockedSymbolsCache: Set<string> | null = null;
+	private blockedSymbolsFetchedAt = 0;
+
+	/**
+	 * Initializes a region-scoped resilient Alpaca Broker HTTP client.
+	 *
+	 * Purpose  : Isolate circuit breakers, auth tokens, and endpoints per region
+	 *            so an outage in GIFT City never trips US Global (and vice versa).
+	 * Inputs   : region ('US_GLOBAL' | 'IN_GIFT')
+	 * Outputs  : AlpacaClient instance
+	 * Edge cases: 429 rate-limits retry with Retry-After/exponential backoff; 5xx trips circuit breaker.
+	 */
+	constructor(region: AlpacaRegion = "US_GLOBAL") {
+		this.region = region;
+		this.authManager = getAlpacaAuthManager(region);
 		this.client = axios.create({
-			baseURL: alpacaAuthManager.getBaseUrl(),
+			baseURL: this.authManager.getBaseUrl(),
 			timeout: 30000,
 		});
 
-		// Request interceptor to attach dynamic headers
+		// Request interceptor to attach dynamic region-scoped headers
 		this.client.interceptors.request.use(async (config) => {
-			const authHeaders = await alpacaAuthManager.getAuthHeaders();
+			const authHeaders = await this.authManager.getAuthHeaders();
 			config.headers = {
 				...config.headers,
 				...authHeaders,
@@ -26,9 +48,24 @@ export class AlpacaClient {
 		});
 
 		logger.info("[AlpacaClient] Resilient Broker Client initialized", {
-			baseUrl: alpacaAuthManager.getBaseUrl(),
-			isPaper: alpacaAuthManager.getBaseUrl().includes("sandbox"),
+			event: "ALPACA_CLIENT_INIT",
+			region: this.region,
+			baseUrl: this.authManager.getBaseUrl(),
+			isPaper: this.authManager.getBaseUrl().includes("sandbox"),
+			status: "ready",
 		});
+	}
+
+	getBaseUrl(): string {
+		return this.authManager.getBaseUrl();
+	}
+
+	getCircuitState(): { region: AlpacaRegion; isOpen: boolean; failureCount: number } {
+		return {
+			region: this.region,
+			isOpen: this.isCircuitOpen(),
+			failureCount: this.failureCount,
+		};
 	}
 
 	private isCircuitOpen(): boolean {
@@ -168,6 +205,81 @@ export class AlpacaClient {
 	async getTransfers(accountId: string) {
 		return this.call(`/accounts/${accountId}/transfers`);
 	}
+
+	// --- GIFT City (IFSCA) Extensions ---
+
+	/**
+	 * Fetches restricted/blocked symbols for GIFT City (IFSCA) accounts.
+	 * Results are cached for 15 minutes to avoid per-order latency overhead.
+	 */
+	async getBlockedSymbols(forceRefresh = false): Promise<Set<string>> {
+		if (
+			!forceRefresh &&
+			this.blockedSymbolsCache &&
+			Date.now() - this.blockedSymbolsFetchedAt < BLOCKED_SYMBOLS_CACHE_TTL_MS
+		) {
+			return this.blockedSymbolsCache;
+		}
+
+		const response = await this.call<Array<string | { symbol?: string }>>(
+			"/blocked-symbols",
+			"GET",
+		);
+		const symbols = new Set<string>();
+		if (Array.isArray(response)) {
+			for (const entry of response) {
+				const raw = typeof entry === "string" ? entry : entry?.symbol;
+				if (raw) symbols.add(raw.trim().toUpperCase());
+			}
+		}
+		this.blockedSymbolsCache = symbols;
+		this.blockedSymbolsFetchedAt = Date.now();
+		return symbols;
+	}
+
+	/**
+	 * Checks whether a ticker symbol is restricted under GIFT City compliance rules.
+	 */
+	async isSymbolBlocked(symbol: string): Promise<boolean> {
+		const blocked = await this.getBlockedSymbols();
+		return blocked.has(symbol.trim().toUpperCase());
+	}
+
+	/**
+	 * Fetches GIFT City LRS / PSP funding instructions.
+	 */
+	async getFundingInstructions(accountId?: string) {
+		const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+		return this.call(`/funding${qs}`, "GET");
+	}
+
+	/**
+	 * Fetches verified Indian source bank accounts linked for LRS repatriation.
+	 */
+	async getRecipientBanks(accountId: string) {
+		return this.call(`/accounts/${accountId}/recipient_banks`, "GET");
+	}
 }
 
-export const alpacaClient = new AlpacaClient();
+const clientRegistry = new Map<AlpacaRegion, AlpacaClient>();
+
+/**
+ * Returns the cached region-scoped AlpacaClient singleton with an isolated circuit breaker.
+ */
+export function getAlpacaClient(region: AlpacaRegion = "US_GLOBAL"): AlpacaClient {
+	let instance = clientRegistry.get(region);
+	if (!instance) {
+		instance = new AlpacaClient(region);
+		clientRegistry.set(region, instance);
+	}
+	return instance;
+}
+
+/**
+ * Clears cached Alpaca clients (intended for test isolation).
+ */
+export function resetAlpacaClients(): void {
+	clientRegistry.clear();
+}
+
+export const alpacaClient = getAlpacaClient("US_GLOBAL");

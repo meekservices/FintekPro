@@ -1,13 +1,18 @@
 import { logger } from "../../../logger";
-import { alpacaClient } from "../core/alpacaClient";
+import { getAlpacaClient } from "../core/alpacaClient";
+import {
+	AlpacaRegion,
+	assertRegionCapability,
+} from "../core/alpacaRegionConfig";
 
 export class AlpacaFixedIncomeService {
 	/**
-	 * Fetches available US Treasuries.
+	 * Fetches available US Treasuries (US_GLOBAL only).
 	 */
-	async getUSTreasuries() {
+	async getUSTreasuries(region: AlpacaRegion = "US_GLOBAL") {
+		assertRegionCapability(region, "fixedIncome");
 		try {
-			return await alpacaClient.call(
+			return await getAlpacaClient(region).call(
 				"/v1/assets/fixed_income/us_treasuries",
 				"GET",
 			);
@@ -21,11 +26,12 @@ export class AlpacaFixedIncomeService {
 	}
 
 	/**
-	 * Fetches available US Corporate Bonds.
+	 * Fetches available US Corporate Bonds (US_GLOBAL only).
 	 */
-	async getUSCorporates() {
+	async getUSCorporates(region: AlpacaRegion = "US_GLOBAL") {
+		assertRegionCapability(region, "fixedIncome");
 		try {
-			return await alpacaClient.call(
+			return await getAlpacaClient(region).call(
 				"/v1/assets/fixed_income/us_corporates",
 				"GET",
 			);

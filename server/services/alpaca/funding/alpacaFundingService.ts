@@ -2,11 +2,21 @@ import { logger } from "../../../logger";
 import { db } from "../../../db";
 import { users } from "../../../../shared/schema";
 import { eq } from "drizzle-orm";
-import { alpacaClient } from "../core/alpacaClient";
+import { getAlpacaClient } from "../core/alpacaClient";
+import {
+	ALPACA_REGION_POLICIES,
+	assertRegionCapability,
+	normalizeAlpacaRegion,
+} from "../core/alpacaRegionConfig";
+
+function maskPan(pan?: string | null): string {
+	if (!pan || pan.length < 4) return "ON_FILE";
+	return `${"*".repeat(Math.max(0, pan.length - 4))}${pan.slice(-4)}`;
+}
 
 export class AlpacaFundingService {
 	/**
-	 * Links a bank account using a Plaid processor token
+	 * Links a bank account using a Plaid processor token (US_GLOBAL only).
 	 */
 	async linkBankWithPlaid(
 		userId: string,
@@ -25,13 +35,17 @@ export class AlpacaFundingService {
 			throw new Error("User does not have an active Alpaca account.");
 		}
 
+		const region = normalizeAlpacaRegion(user.alpacaRegion, "US_GLOBAL");
+		assertRegionCapability(region, "plaidAch");
+		const client = getAlpacaClient(region);
+
 		const achData = {
 			processor_token: processorToken,
 			bank_account_type: "checking", // Default for Plaid integration
 		};
 
 		try {
-			const relationship = await alpacaClient.createAchRelationship(
+			const relationship = await client.createAchRelationship(
 				user.alpacaAccountId,
 				achData,
 			);
@@ -66,8 +80,12 @@ export class AlpacaFundingService {
 			throw new Error("User does not have an active Alpaca account.");
 		}
 
+		const region = normalizeAlpacaRegion(user.alpacaRegion, "US_GLOBAL");
+		assertRegionCapability(region, "plaidAch");
+		const client = getAlpacaClient(region);
+
 		// Get active ACH relationship
-		const relationships = await alpacaClient.getAchRelationships(
+		const relationships = await client.getAchRelationships(
 			user.alpacaAccountId,
 		);
 		const primaryRelationship = (relationships as any[]).find(
@@ -88,7 +106,7 @@ export class AlpacaFundingService {
 		};
 
 		try {
-			const transfer = await alpacaClient.initiateTransfer(
+			const transfer = await client.initiateTransfer(
 				user.alpacaAccountId,
 				transferData,
 			);
@@ -140,8 +158,33 @@ export class AlpacaFundingService {
 			"Investor";
 
 		const wireRef = `${alpacaAccountNumber} / ${fullName}`;
+		const region = normalizeAlpacaRegion(user.alpacaRegion, "IN_GIFT");
+		const policy = ALPACA_REGION_POLICIES[region];
+
+		let giftPspFundingDetails: unknown = null;
+		if (region === "IN_GIFT" && alpacaAccountId) {
+			try {
+				giftPspFundingDetails = await getAlpacaClient("IN_GIFT").getFundingInstructions(
+					alpacaAccountId,
+				);
+			} catch (err: unknown) {
+				logger.warn(
+					"[AlpacaFundingService] GIFT City live funding endpoint unavailable; returning standard LRS template",
+					{
+						event: "ALPACA_GIFT_FUNDING_FALLBACK",
+						user_id: userId,
+						region,
+						status: "fallback",
+						error: err instanceof Error ? err.message : String(err),
+					},
+				);
+			}
+		}
 
 		return {
+			region,
+			complianceRegime: policy.complianceRegime,
+			giftPspFundingDetails,
 			beneficiaryBank: {
 				bankName: "BMO Harris Bank N.A.",
 				swiftBic: "HATRUS44",
@@ -149,9 +192,15 @@ export class AlpacaFundingService {
 				bankAddress: "111 W Monroe St, Chicago, IL 60603, USA",
 			},
 			beneficiaryAccount: {
-				accountName: "Alpaca Securities LLC",
+				accountName:
+					region === "IN_GIFT"
+						? "Alpaca Securities India IFSC Pvt Ltd (via GIFT IBU / PSP)"
+						: "Alpaca Securities LLC",
 				accountNumber: "383-492-1",
-				address: "3200 Ash St, Palo Alto, CA 94306, USA",
+				address:
+					region === "IN_GIFT"
+						? "GIFT City IFSC, Gandhinagar, Gujarat, India"
+						: "3200 Ash St, Palo Alto, CA 94306, USA",
 			},
 			remittanceDetails: {
 				alpacaAccountId: alpacaAccountId || null,
@@ -159,7 +208,7 @@ export class AlpacaFundingService {
 				investorName: fullName,
 				remittanceReference: wireRef,
 				remittanceMemoInstructions:
-					"MANDATORY: You MUST include this exact reference in Field 70 (Remittance Information / Beneficiary Reference) of your outward SWIFT wire so Alpaca automatically credits your sub-account within 24-48 hours.",
+					"MANDATORY: You MUST include this exact reference in Field 70 (Remittance Information / Beneficiary Reference) of your outward wire so your account is automatically credited.",
 			},
 			femaCompliance: {
 				regulatoryScheme: "RBI Liberalised Remittance Scheme (LRS)",
@@ -172,9 +221,11 @@ export class AlpacaFundingService {
 					0,
 					250000 - Number(usAccount?.lrsUsedUsd || 0),
 				),
-				currentFinancialYear: usAccount?.lrsFinancialYear || "2024-25",
+				currentFinancialYear: usAccount?.lrsFinancialYear || "2026-27",
+				tcsThresholdInr: 1_000_000,
 				tcsDisclosure:
-					"As per Section 206C(1G) of the Income Tax Act, TCS @ 20% applies on outward remittances exceeding INR 7,00,000 per financial year for investment purposes.",
+					"As per Section 206C(1G) of the Income Tax Act, 0% TCS applies up to INR 10,00,000 aggregate LRS remittance per financial year, and 20% TCS applies above INR 10,00,000 (claimable as credit/refund in ITR).",
+				mandatoryDisclosures: policy.mandatoryDisclosures,
 				eligibleBanks: [
 					"HDFC Bank (RemitNow)",
 					"ICICI Bank (Money2World)",
@@ -185,9 +236,12 @@ export class AlpacaFundingService {
 			},
 			formA2Guide: {
 				field32A_currency: "USD",
-				field50_orderingCustomer: `${fullName} (PAN: ${user.panNumber || "ON_FILE"})`,
+				field50_orderingCustomer: `${fullName} (PAN: ${maskPan(user.panNumber)})`,
 				field57_beneficiaryBank: "BMO Harris Bank N.A. (SWIFT: HATRUS44)",
-				field59_beneficiary: "Alpaca Securities LLC (A/C: 383-492-1)",
+				field59_beneficiary:
+					region === "IN_GIFT"
+						? "Alpaca Securities India IFSC Pvt Ltd (GIFT IBU / PSP)"
+						: "Alpaca Securities LLC (A/C: 383-492-1)",
 				field70_remittanceInfo: wireRef,
 			},
 		};

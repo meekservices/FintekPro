@@ -1,7 +1,12 @@
 import axios from "axios";
 import { logger } from "../../../logger";
+import {
+	ALPACA_REGION_POLICIES,
+	AlpacaRegion,
+} from "./alpacaRegionConfig";
 
 export class AlpacaAuthManager {
+	public readonly region: AlpacaRegion;
 	private keyId: string;
 	private secretKey: string;
 	private isPaper: boolean;
@@ -9,18 +14,40 @@ export class AlpacaAuthManager {
 	private accessToken: string | null = null;
 	private tokenExpiry: number = 0;
 
-	constructor() {
-		this.keyId =
-			process.env.ALPACA_BROKER_KEY_ID ||
-			process.env.ALPACA_KEY_ID ||
-			process.env.ALPACA_API_KEY ||
-			"";
-		this.secretKey =
-			process.env.ALPACA_BROKER_SECRET_KEY ||
-			process.env.ALPACA_KEY_SECRET ||
-			process.env.ALPACA_SECRET_KEY ||
-			"";
-		this.isPaper = process.env.ALPACA_ENV !== "production";
+	/**
+	 * Initializes region-scoped Alpaca Broker API authentication.
+	 *
+	 * Purpose  : Isolate credentials, OAuth2 token cache, and endpoints between
+	 *            Alpaca India (IN_GIFT / GIFT City) and Alpaca Global (US_GLOBAL).
+	 * Inputs   : region ('US_GLOBAL' | 'IN_GIFT')
+	 * Outputs  : AlpacaAuthManager instance
+	 * Edge cases: Missing env credentials keep isConfigured=false and log a warning on access.
+	 */
+	constructor(region: AlpacaRegion = "US_GLOBAL") {
+		this.region = region;
+		if (region === "IN_GIFT") {
+			this.keyId =
+				process.env.ALPACA_GIFT_CLIENT_ID ||
+				process.env.ALPACA_GIFT_KEY_ID ||
+				"";
+			this.secretKey =
+				process.env.ALPACA_GIFT_CLIENT_SECRET ||
+				process.env.ALPACA_GIFT_SECRET_KEY ||
+				"";
+			this.isPaper = process.env.ALPACA_GIFT_ENV !== "production";
+		} else {
+			this.keyId =
+				process.env.ALPACA_BROKER_KEY_ID ||
+				process.env.ALPACA_KEY_ID ||
+				process.env.ALPACA_API_KEY ||
+				"";
+			this.secretKey =
+				process.env.ALPACA_BROKER_SECRET_KEY ||
+				process.env.ALPACA_KEY_SECRET ||
+				process.env.ALPACA_SECRET_KEY ||
+				"";
+			this.isPaper = process.env.ALPACA_ENV !== "production";
+		}
 	}
 
 	get isConfigured(): boolean {
@@ -115,15 +142,36 @@ export class AlpacaAuthManager {
 	}
 
 	getBaseUrl(): string {
+		const policy = ALPACA_REGION_POLICIES[this.region];
+		if (this.region === "IN_GIFT") {
+			const explicit = process.env.ALPACA_GIFT_BASE_URL?.trim();
+			if (explicit) return explicit.replace(/\/+$/, "");
+			return this.isPaper
+				? policy.defaultSandboxBrokerUrl
+				: policy.defaultProdBrokerUrl;
+		}
+		const explicit = process.env.ALPACA_BASE_URL?.trim();
+		if (explicit) {
+			const cleaned = explicit.replace(/\/+$/, "");
+			return cleaned.endsWith("/v1") ? cleaned : `${cleaned}/v1`;
+		}
 		return this.isPaper
-			? "https://broker-api.sandbox.alpaca.markets/v1"
-			: "https://broker-api.alpaca.markets/v1";
+			? policy.defaultSandboxBrokerUrl
+			: policy.defaultProdBrokerUrl;
 	}
 
 	getAuthUrl(): string {
+		const policy = ALPACA_REGION_POLICIES[this.region];
+		if (this.region === "IN_GIFT") {
+			const explicit = process.env.ALPACA_GIFT_AUTH_URL?.trim();
+			if (explicit) return explicit.replace(/\/+$/, "");
+			return this.isPaper
+				? policy.defaultSandboxAuthUrl
+				: policy.defaultProdAuthUrl;
+		}
 		return this.isPaper
-			? "https://authx.sandbox.alpaca.markets/v1/oauth2/token"
-			: "https://authx.alpaca.markets/v1/oauth2/token";
+			? policy.defaultSandboxAuthUrl
+			: policy.defaultProdAuthUrl;
 	}
 
 	/**
@@ -183,4 +231,27 @@ export class AlpacaAuthManager {
 	}
 }
 
-export const alpacaAuthManager = new AlpacaAuthManager();
+const authManagerRegistry = new Map<AlpacaRegion, AlpacaAuthManager>();
+
+/**
+ * Returns the cached region-scoped AlpacaAuthManager singleton.
+ */
+export function getAlpacaAuthManager(
+	region: AlpacaRegion = "US_GLOBAL",
+): AlpacaAuthManager {
+	let instance = authManagerRegistry.get(region);
+	if (!instance) {
+		instance = new AlpacaAuthManager(region);
+		authManagerRegistry.set(region, instance);
+	}
+	return instance;
+}
+
+/**
+ * Clears cached auth managers (intended for test isolation).
+ */
+export function resetAlpacaAuthManagers(): void {
+	authManagerRegistry.clear();
+}
+
+export const alpacaAuthManager = getAlpacaAuthManager("US_GLOBAL");

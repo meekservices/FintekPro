@@ -131,6 +131,8 @@ export const users = pgTable("users", {
   irisInvestorId: varchar("iris_investor_id"),
   alpacaAccountId: varchar("alpaca_account_id"),
   alpacaAccountType: varchar("alpaca_account_type").default("individual"), // 'individual', 'custodial', 'omnibus'
+  alpacaRegion: varchar("alpaca_region", { length: 16 }).default("US_GLOBAL"), // 'IN_GIFT' | 'US_GLOBAL'
+  sebiEngagementMode: varchar("sebi_engagement_mode", { length: 20 }).default("DISTRIBUTION"), // 'ADVISORY' | 'DISTRIBUTION' (SEBI IA Reg 22 client-level segregation)
   referralCode: varchar("referral_code").unique(),
   isPinSet: boolean("is_pin_set").default(false),
   loginPin: text("login_pin"),
@@ -384,6 +386,8 @@ export const alpacaAccounts = pgTable("alpaca_accounts", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id),
   alpacaAccountId: varchar("alpaca_account_id").notNull().unique(),
+  alpacaRegion: varchar("alpaca_region", { length: 16 }).default("US_GLOBAL").notNull(), // 'IN_GIFT' | 'US_GLOBAL'
+  sebiEngagementMode: varchar("sebi_engagement_mode", { length: 20 }).default("DISTRIBUTION").notNull(), // 'ADVISORY' | 'DISTRIBUTION'
   status: varchar("status").notNull(),
   accountNumber: varchar("account_number"),
   currency: varchar("currency").default("USD"),
@@ -391,6 +395,13 @@ export const alpacaAccounts = pgTable("alpaca_accounts", {
   buyingPower: decimal("buying_power", { precision: 15, scale: 2 }),
   cash: decimal("cash", { precision: 15, scale: 2 }),
   portfolioValue: decimal("portfolio_value", { precision: 15, scale: 2 }),
+  // IFSCA Global Access 2025-2026 client safeguards
+  tradingFrozen: boolean("trading_frozen").default(false).notNull(),
+  tradingFrozenAt: timestamp("trading_frozen_at"),
+  maxSingleOrderUsd: decimal("max_single_order_usd", { precision: 15, scale: 2 }),
+  maxDailyTurnoverUsd: decimal("max_daily_turnover_usd", { precision: 15, scale: 2 }),
+  riskDisclosureAcceptedAt: timestamp("risk_disclosure_accepted_at"),
+  source: varchar("source", { length: 20 }).default("api").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

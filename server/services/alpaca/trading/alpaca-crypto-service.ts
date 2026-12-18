@@ -2,7 +2,11 @@ import { logger } from "../../../logger";
 import { db } from "../../../db";
 import { users, alpacaOrders } from "../../../../shared/schema";
 import { eq } from "drizzle-orm";
-import { alpacaTradingEngine, OrderPayload } from "../core/alpacaTradingEngine";
+import { alpacaTradingEngine } from "../core/alpacaTradingEngine";
+import {
+	assertRegionCapability,
+	normalizeAlpacaRegion,
+} from "../core/alpacaRegionConfig";
 import crypto from "crypto";
 
 export class AlpacaCryptoService {
@@ -28,6 +32,10 @@ export class AlpacaCryptoService {
 		if (!userRecord || !userRecord.alpacaAccountId) {
 			throw new Error(`User does not have an active Alpaca Account mapped.`);
 		}
+
+		// Hard FEMA/LRS gate: crypto is strictly prohibited for IN_GIFT (Resident Indian LRS) accounts
+		const region = normalizeAlpacaRegion(userRecord.alpacaRegion, "US_GLOBAL");
+		assertRegionCapability(region, "crypto");
 
 		const alpacaAccountId = userRecord.alpacaAccountId;
 

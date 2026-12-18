@@ -228,9 +228,15 @@ function collectIssues(isProduction: boolean): EnvIssue[] {
 	// ── §8. BROKER APIs ──────────────────────────────────────────────────────
 
 	if (isProduction && !hasAll("ALPACA_API_KEY", "ALPACA_SECRET_KEY")) {
-		warn("Broker", "Alpaca",
-			"ALPACA_API_KEY / ALPACA_SECRET_KEY not set. US equity trading and algo signals will be UNAVAILABLE. " +
+		warn("Broker", "Alpaca (Global)",
+			"ALPACA_API_KEY / ALPACA_SECRET_KEY not set. US Global equity trading and algo signals will be UNAVAILABLE. " +
 			"Regenerate at https://broker-app.alpaca.markets");
+	}
+
+	if (isProduction && !hasAll("ALPACA_GIFT_CLIENT_ID", "ALPACA_GIFT_CLIENT_SECRET")) {
+		warn("Broker", "Alpaca India (GIFT City / IFSCA)",
+			"ALPACA_GIFT_CLIENT_ID / ALPACA_GIFT_CLIENT_SECRET not set. Resident Indian LRS US equity routing via GIFT City will be UNAVAILABLE. " +
+			"Configure GIFT City OAuth2 credentials from Alpaca India IFSC.");
 	}
 
 	if (!hasAll("IIFL_API_KEY", "IIFL_API_SECRET")) {

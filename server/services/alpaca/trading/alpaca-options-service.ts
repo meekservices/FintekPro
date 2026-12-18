@@ -1,6 +1,20 @@
 import { logger } from "../../../logger";
-import { alpacaClient } from "../core/alpacaClient";
-import moment from "moment";
+import { getAlpacaClient } from "../core/alpacaClient";
+import {
+	AlpacaRegion,
+	assertRegionCapability,
+} from "../core/alpacaRegionConfig";
+
+function formatExpiryYYMMDD(expiry: string): string {
+	const parsed = new Date(expiry);
+	if (Number.isNaN(parsed.getTime())) {
+		throw new Error(`Invalid option expiry date: ${expiry}`);
+	}
+	const yy = String(parsed.getUTCFullYear()).slice(-2);
+	const mm = String(parsed.getUTCMonth() + 1).padStart(2, "0");
+	const dd = String(parsed.getUTCDate()).padStart(2, "0");
+	return `${yy}${mm}${dd}`;
+}
 
 export class AlpacaOptionsService {
 	/**
@@ -14,17 +28,18 @@ export class AlpacaOptionsService {
 		strike: number,
 	) {
 		const symbolPart = underlying.padEnd(6, " ").toUpperCase();
-		const datePart = moment(expiry).format("YYMMDD");
-		const strikePart = (strike * 1000).toString().padStart(8, "0");
+		const datePart = formatExpiryYYMMDD(expiry);
+		const strikePart = Math.round(strike * 1000).toString().padStart(8, "0");
 		return `${symbolPart}${datePart}${type}${strikePart}`.replace(/\s/g, "");
 	}
 
 	/**
-	 * Fetches the option chain for a given underlying symbol.
+	 * Fetches the option chain for a given underlying symbol (US_GLOBAL only; blocked for IN_GIFT under FEMA LRS).
 	 */
-	async getOptionChain(underlying: string) {
+	async getOptionChain(underlying: string, region: AlpacaRegion = "US_GLOBAL") {
+		assertRegionCapability(region, "options");
 		try {
-			const response = await alpacaClient.call(
+			const response = await getAlpacaClient(region).call(
 				`/v1beta1/options/chain/${underlying.toUpperCase()}`,
 				"GET",
 			);
@@ -39,11 +54,12 @@ export class AlpacaOptionsService {
 	}
 
 	/**
-	 * Fetches snapshots for specific option symbols.
+	 * Fetches snapshots for specific option symbols (US_GLOBAL only; blocked for IN_GIFT under FEMA LRS).
 	 */
-	async getOptionSnapshots(symbols: string[]) {
+	async getOptionSnapshots(symbols: string[], region: AlpacaRegion = "US_GLOBAL") {
+		assertRegionCapability(region, "options");
 		try {
-			const response = await alpacaClient.call(
+			const response = await getAlpacaClient(region).call(
 				`/v1beta1/options/snapshots?symbols=${symbols.join(",")}`,
 				"GET",
 			);
