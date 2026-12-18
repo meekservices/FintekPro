@@ -448,8 +448,13 @@ export class AIInvestmentOrchestratorService {
 					const stocks = await readDb
 						.select()
 						.from(listedStocks)
-						.where(isNotNull(listedStocks.currentPrice))
-						.orderBy(desc(listedStocks.marketCapValue))
+						.where(
+							and(
+								isNotNull(listedStocks.currentPrice),
+								sql`${listedStocks.currentPrice}::numeric > 20`,
+							),
+						)
+						.orderBy(sql`${listedStocks.marketCapValue} DESC NULLS LAST`)
 						.limit(this.config.maxProductsPerType);
 					return normalizeProducts(stocks, "STOCK");
 				}
@@ -496,7 +501,7 @@ export class AIInvestmentOrchestratorService {
 								ilike(mutualFunds.schemeName, "%growth%"),
 							),
 						)
-						.orderBy(desc(mutualFunds.crisilPercentile))
+						.orderBy(sql`${mutualFunds.crisilPercentile} DESC NULLS LAST`)
 						.limit(this.config.maxProductsPerType);
 
 					if (baseFunds.length === 0) return [];
