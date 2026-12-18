@@ -1009,6 +1009,22 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 				}
 			}
 		}
+		// 5. Fixed Deposit Principal Floor Auto-Heal: FDs have stoplossPrice === recoPrice (principal protection)
+		// and must NEVER be marked stoploss_hit when currentPrice === recoPrice.
+		if (pick.category === "fixed_deposits" && pick.status === "stoploss_hit") {
+			const isExp = pick.expiryDate ? isPickExpired(pick.expiryDate, pick.timeHorizon, pick.category) : false;
+			pick.status = isExp ? "expired" : "live";
+			pick.returnPct = 0;
+			if (pick.id) {
+				db.execute(sql`
+					UPDATE daily_picks
+					SET status = ${pick.status},
+					    return_pct = '0.00',
+					    updated_at = NOW()
+					WHERE id = ${pick.id}
+				`).catch((err) => logger.warn("[PickUtils] DB FD principal floor heal failed", { error: String(err) }));
+			}
+		}
 	}
 
 	// Pre-batch Upstox Live quotes for all equity/etf/reit picks in a single call (sub-100ms, avoids 429)
@@ -1168,10 +1184,15 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 							}
 
 							let newStatus = pick.status || "live";
+							const isPrincipalProtected =
+								pick.category === "fixed_deposits" ||
+								(!isCreditStrategy && stoplossPrice >= recoPrice && recoPrice > 0);
 							if (pick.status === "live") {
 								if (isCreditStrategy) {
 									if (targetPrice > 0 && freshPrice <= targetPrice) newStatus = "target_hit";
 									else if (stoplossPrice > 0 && freshPrice >= stoplossPrice) newStatus = "stoploss_hit";
+								} else if (isPrincipalProtected) {
+									if (targetPrice > 0 && freshPrice >= targetPrice) newStatus = "target_hit";
 								} else {
 									if (targetPrice > 0 && freshPrice >= targetPrice) newStatus = "target_hit";
 									else if (stoplossPrice > 0 && freshPrice <= stoplossPrice) newStatus = "stoploss_hit";

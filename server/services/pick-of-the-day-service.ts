@@ -1913,9 +1913,16 @@ export class PickOfTheDayService {
 						const isIntraday = pick.timeHorizon === "intraday";
 						const useIntradayExtremes = daysHeld > 0 || isIntraday;
 
+						const isPrincipalProtected =
+							category === "fixed_deposits" ||
+							(!isCreditStrategy && stoplossPrice >= recoPrice && recoPrice > 0);
+
 						if (isCreditStrategy) {
 							hitTarget = (useIntradayExtremes && dayLow != null && dayLow <= targetPrice) || livePrice <= targetPrice;
 							hitStoploss = (useIntradayExtremes && dayHigh != null && dayHigh >= stoplossPrice) || livePrice >= stoplossPrice;
+						} else if (isPrincipalProtected) {
+							hitTarget = targetPrice > 0 && livePrice >= targetPrice;
+							hitStoploss = false;
 						} else {
 							hitTarget = (useIntradayExtremes && dayHigh != null && dayHigh >= targetPrice) || livePrice >= targetPrice;
 							hitStoploss = (useIntradayExtremes && dayLow != null && dayLow <= stoplossPrice) || livePrice <= stoplossPrice;
