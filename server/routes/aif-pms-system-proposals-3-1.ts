@@ -12,9 +12,8 @@ import {
 } from "../error-monitor";
 import { and, or, count } from "drizzle-orm";
 import * as geminiService from "../gemini-service";
-
-// Stub for aiPortfolioService — delegates to geminiService at runtime
-const aiPortfolioService: any = geminiService;
+import { aiPortfolioService, AI_PORTFOLIO_ENGINE_VERSION } from "../ai-portfolio-service";
+import { logger } from "../logger";
 
 const authenticateUser = async (req: any, res: any, next: any) => {
 	if (req.isAuthenticated?.() && req.user) return next();
@@ -123,27 +122,53 @@ export function registerAIFPMSSystemPart3Part1Routes(app: Express): void {
 
 	// Generate AI proposals for monthly surplus allocation
 	app.post("/api/proposals/generate-ai", authenticateUser, async (req, res) => {
+		const t0 = Date.now();
 		try {
 			const userId = (req.user as any).id;
-			const { targetAmount = 72000 } = req.body; // Default to ₹72,000 monthly surplus
+			const rawAmount =
+				req.body?.targetAmount ?? req.body?.body?.targetAmount ?? 72000;
+			const targetAmount = Math.max(1000, Number(rawAmount) || 72000);
 
-			// Generate AI proposal using the portfolio service
+			// Generate FASP-AI v1.0 governed proposal using live MTM portfolio service
 			const proposal =
 				await aiPortfolioService.generateMonthlySurplusAllocationProposal(
 					userId,
 					targetAmount,
 				);
 
+			logger.info("[ProposalsRoute] Generated governed monthly surplus AI proposal", {
+				event: "AI_SURPLUS_PROPOSAL_API_SUCCESS",
+				user_id: userId,
+				target_amount: targetAmount,
+				confidence_score: proposal.confidence_score,
+				latency_ms: Date.now() - t0,
+				status: "success",
+			});
+
 			res.status(201).json({
 				success: true,
+				data: proposal,
 				proposal,
-				message: `AI proposal generated for ₹${targetAmount.toLocaleString()} monthly surplus allocation`,
+				message: `FASP-AI proposal generated for ₹${targetAmount.toLocaleString("en-IN")} monthly surplus allocation`,
+				meta: {
+					timestamp: proposal.calculation_timestamp,
+					version: AI_PORTFOLIO_ENGINE_VERSION,
+				},
 			});
 		} catch (error) {
-			console.error("Error generating AI proposal:", error);
+			logger.error("[ProposalsRoute] Failed to generate AI surplus proposal", {
+				event: "AI_SURPLUS_PROPOSAL_API_ERROR",
+				user_id: (req.user as any)?.id || "unknown",
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: error instanceof Error ? error.message : String(error),
+			});
 			res.status(500).json({
+				success: false,
+				error_code: "AI_PROPOSAL_GENERATION_FAILED",
 				error: "Failed to generate AI investment proposal",
-				details: error instanceof Error ? error.message : "Unknown error",
+				message: error instanceof Error ? error.message : "Unknown error",
+				retryable: true,
 			});
 		}
 	});

@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { readDb as db } from "../db";
 import { dailyPicks, aiPriceHistory, adminSettings } from "@shared/schema";
 import { eq, and, gte, desc, sql, inArray } from "drizzle-orm";
 import { aiAnalyticsEngine } from "./ai-analytics-engine";
@@ -345,13 +345,14 @@ export class AIPortfolioOptimizer {
 				`Initial MVO allocation breached risk budget: ${riskReport.hardBreaches.map(b => b.message).join("; ")}`,
 			);
 
-			// Apply autonomous self-healing: clamp to SEBI 5-Tier concentration guardrails
+			// Apply autonomous self-healing: clamp to SEBI 5-Tier concentration & inverse-volatility guardrails
 			const stockCandidates: PortfolioStockCandidate[] = selected.map(s => ({
 				id: s.pickId,
 				symbol: s.symbol || s.assetId,
 				companyName: s.assetName,
 				sector: s.sector || s.assetClass || "General",
 				confidence: Math.round(s.confidenceScore || 70),
+				volatility: s.volatility,
 			}));
 
 			const guardedWeightsMap = computeGuardedPortfolioWeights(stockCandidates, riskProfile);

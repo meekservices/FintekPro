@@ -16,7 +16,7 @@
  * @module portfolio-backtest-service
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
   modelPortfolios,
   investmentProposals,
@@ -296,14 +296,14 @@ export class PortfolioBacktestService {
     try {
       // 1. Index / Benchmark
       if (normalizedType === "index") {
-        const idx = await db
+        const idx = await readDb
           .select({ id: marketIndices.id })
           .from(marketIndices)
           .where(eq(marketIndices.indexCode, identifier.toUpperCase()))
           .limit(1);
 
         if (idx.length > 0) {
-          const rows = await db
+          const rows = await readDb
             .select({
               navDate: marketIndexNav.navDate,
               closeValue: marketIndexNav.closeValue,
@@ -340,7 +340,7 @@ export class PortfolioBacktestService {
       // 2. Mutual Fund
       if (normalizedType === "mutual_fund") {
         if (inst.schemeCode) {
-          const rows = await db
+          const rows = await readDb
             .select({
               navDate: mfNavHistory.navDate,
               nav: mfNavHistory.nav,
@@ -421,7 +421,7 @@ export class PortfolioBacktestService {
       if (normalizedType === "stock" || normalizedType === "etf") {
         const sym = (inst.symbol || "").toUpperCase();
         if (sym) {
-          const rows = await db
+          const rows = await readDb
             .select({
               date: screenerPriceHistory.date,
               close: screenerPriceHistory.close,
@@ -1017,7 +1017,7 @@ export class PortfolioBacktestService {
     }
 
     // 1. Fetch Model Portfolio metadata
-    const [portfolio] = await db
+    const [portfolio] = await readDb
       .select()
       .from(modelPortfolios)
       .where(eq(modelPortfolios.id, portfolioId))
@@ -1115,7 +1115,7 @@ export class PortfolioBacktestService {
     }
 
     // Check investmentProposals table first
-    const [invProp] = await db
+    const [invProp] = await readDb
       .select()
       .from(investmentProposals)
       .where(eq(investmentProposals.id, proposalId))
@@ -1126,13 +1126,13 @@ export class PortfolioBacktestService {
 
     if (invProp) {
       proposalTitle = (invProp as any).proposalTitle || (invProp as any).title || "Investment Proposal";
-      rawItems = await db
+      rawItems = await readDb
         .select()
         .from(investmentProposalItems)
         .where(eq(investmentProposalItems.proposalId, proposalId));
     } else {
       // Check prospectProposals table
-      const [prospectProp] = await db
+      const [prospectProp] = await readDb
         .select()
         .from(prospectProposals)
         .where(eq(prospectProposals.id, proposalId))
@@ -1205,7 +1205,7 @@ export class PortfolioBacktestService {
     let proposedAllocation: Array<{ assetClass: string; weight: number }> = [];
     let versionNumber = 1;
 
-    const [latestVersion] = await db
+    const [latestVersion] = await readDb
       .select()
       .from(proposalVersions)
       .where(eq(proposalVersions.proposalId, proposalId))
@@ -1222,7 +1222,7 @@ export class PortfolioBacktestService {
 
     if (proposedAllocation.length === 0) {
       // Fallback: check investmentProposalItems or default balanced allocation
-      const items = await db
+      const items = await readDb
         .select()
         .from(investmentProposalItems)
         .where(eq(investmentProposalItems.proposalId, proposalId));

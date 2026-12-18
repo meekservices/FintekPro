@@ -96,5 +96,25 @@ describe("POTD & AI Portfolio Strategy Engine Guardrail Verification", () => {
 			expect(report.approved).toBe(false);
 			expect(report.hardBreaches.some((b) => b.field === "maxSingleWeight")).toBe(true);
 		});
+
+		it("applies deterministic inverse-volatility risk dampening while summing to exact 100.00%", () => {
+			const volBasket = [
+				{ id: "lowVol", symbol: "HDFCBANK", sector: "Banking", confidence: 82, volatility: 13 },
+				{ id: "highVol", symbol: "ADANIENT", sector: "Metals", confidence: 82, volatility: 44 },
+				{ id: "midVol1", symbol: "TCS", sector: "IT", confidence: 80, volatility: 18 },
+				{ id: "midVol2", symbol: "SUNPHARMA", sector: "Healthcare", confidence: 80, volatility: 19 },
+				{ id: "midVol3", symbol: "ITC", sector: "FMCG", confidence: 80, volatility: 16 },
+			];
+
+			const weights = computeGuardedPortfolioWeights(volBasket, "moderate");
+			const total = Object.values(weights).reduce((a, b) => a + b, 0);
+			expect(Math.abs(total - 100)).toBeLessThan(0.001);
+			// Equal 82% conviction, but 13% annualized vol compounder must receive higher weight than 44% vol stock
+			expect(weights["lowVol"]).toBeGreaterThan(weights["highVol"]);
+			for (const w of Object.values(weights)) {
+				expect(w).toBeLessThanOrEqual(25.01);
+				expect(w).toBeGreaterThanOrEqual(3.99);
+			}
+		});
 	});
 });

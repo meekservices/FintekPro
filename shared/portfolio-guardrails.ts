@@ -17,6 +17,10 @@ export interface PortfolioStockCandidate {
 	companyName?: string;
 	sector?: string;
 	confidence?: number;
+	/** Optional annualized volatility (% e.g. 22.5, or decimal e.g. 0.225) for inverse-volatility risk parity tilt */
+	volatility?: number;
+	/** Optional CAPM beta (e.g. 1.25) used as fallback risk damper when annualized volatility is omitted */
+	beta?: number;
 	[key: string]: any;
 }
 
@@ -68,7 +72,23 @@ export function computeGuardedPortfolioWeights(
 	if (n === 1) return { [idOf(stocks[0])]: 100 };
 
 	const limits = getRiskGuardLimits(riskProfile, n);
-	const rawWeights = stocks.map((s) => Math.max(10, Number(s.confidence) || 70));
+	const rawWeights = stocks.map((s) => {
+		const baseConviction = Math.max(10, Number(s.confidence) || 70);
+		const rawVol = Number(s.volatility);
+		const rawBeta = Number(s.beta);
+		let riskScaler = 1;
+
+		// Inverse-square-root volatility dampening (18% annualized baseline equity vol).
+		// Preserves 100% backward compatibility (riskScaler = 1) when volatility/beta are omitted.
+		if (Number.isFinite(rawVol) && rawVol > 0) {
+			const volPct = rawVol <= 1.5 ? rawVol * 100 : rawVol;
+			riskScaler = Math.max(0.55, Math.min(1.45, Math.sqrt(18 / Math.max(6, volPct))));
+		} else if (Number.isFinite(rawBeta) && rawBeta > 0) {
+			riskScaler = Math.max(0.65, Math.min(1.35, 1 / Math.sqrt(Math.max(0.4, rawBeta))));
+		}
+
+		return baseConviction * riskScaler;
+	});
 	const sumRaw = rawWeights.reduce((a, b) => a + b, 0) || 1;
 	let normalized = rawWeights.map((w) => (w / sumRaw) * 100);
 

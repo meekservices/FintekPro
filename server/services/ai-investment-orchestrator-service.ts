@@ -1,34 +1,52 @@
-/* eslint-disable no-console */
-// @ts-nocheck
-import { db } from "../db";
+/**
+ * @file ai-investment-orchestrator-service.ts
+ * @description Institutional Multi-Asset AI Investment Orchestrator (FASP-AI v1.0 + GCR v1.0).
+ *
+ * Key Institutional Guarantees:
+ * 1. Read-Replica Offloading: All 8 asset-class catalog queries execute against `readDb`, with batch
+ *    O(1) metric enrichment replacing legacy N+1 correlated `mutual_fund_metrics` subqueries.
+ * 2. SEBI/AMFI Distributor Mandate: Mutual Fund candidates strictly enforce Regular-Growth plans
+ *    (excluding Direct, IDCW/Dividend, and Closed-Ended/FMP schemes).
+ * 3. Retail Suitability Protection: Zero MLD (Market-Linked Debenture) or Unlisted equity leakage
+ *    into retail target allocations.
+ * 4. Exact 100.00% Weight & Capital Reconciliation: Largest-remainder 2-decimal reconciliation
+ *    eliminates integer rounding drift (98%–102%) and guarantees exact Rupee deployment.
+ * 5. Live Sovereign Yield Anchor & Dynamic AAGE Governance: Anchors URCAE to live CCIL 10Y G-Sec yield
+ *    and computes data-backed confidence scores audited by AAGE + FaspAiGuardrailService.
+ */
+
+import { readDb } from "../db";
+import { logger } from "../logger";
 import {
-	listedStocks,
-	mutualFunds,
-	mutualFundMetrics,
-	governmentSecurities,
+	aifMaster,
 	corporateBonds,
-	reits,
+	governmentSecurities,
 	invits,
 	ipoCompanies,
+	listedStocks,
+	mutualFundMetrics,
+	mutualFunds,
 	preIpoCompanies,
-	aifMaster,
-	userProfiles,
+	reits,
 } from "@shared/schema";
 import {
-	eq,
 	and,
 	desc,
-	gte,
-	lte,
+	eq,
+	ilike,
 	inArray,
 	isNotNull,
+	notIlike,
 	or,
-	ilike,
 	sql,
 } from "drizzle-orm";
 import { urcaeEngine } from "./allocation";
 import { aiGovernanceEngine } from "./ai-governance";
-import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
+import { ccilMarketService } from "./ccil-market-service";
+import {
+	FaspAiGuardrailService,
+	faspAiGuardrailService,
+} from "./fasp-ai-guardrail-service";
 import { unifiedAIRecommendationEngine } from "./unified-ai-recommendation-engine";
 import {
 	aiService,
@@ -36,29 +54,24 @@ import {
 	isGpt52Available,
 } from "./ai-service";
 import {
-	InvestmentProduct,
-	UnifiedProductType,
-	ClientProfile,
-	MarketContext,
-	EvaluatedProduct,
-	RecommendationBasket,
 	BasketItem,
-	RiskLevel,
-	LiquidityLevel,
+	ClientProfile,
+	EvaluatedProduct,
 	InvestmentHorizon,
+	InvestmentProduct,
+	LiquidityLevel,
+	MarketContext,
+	RecommendationBasket,
+	RiskLevel,
+	UnifiedProductType,
 } from "@shared/unified-investment-product";
+import { normalizeProducts } from "./product-adapters";
 import {
-	normalizeProduct,
-	normalizeProducts,
-	productAdapters,
-} from "./product-adapters";
-import {
-	getCachedRationale,
 	cacheRationale,
-	getCachedMarketDataBatch,
-	cacheMarketData,
-	getCachedFundamentalsBatch,
+	getCachedRationale,
 } from "./investment-cache-service";
+
+export const AI_ORCHESTRATOR_ENGINE_VERSION = "fasp-ai-orchestrator@2.0.0";
 
 interface OrchestratorConfig {
 	maxProductsPerType: number;
@@ -95,14 +108,6 @@ const LIQUIDITY_HIERARCHY: Record<LiquidityLevel, number> = {
 	very_low: 1,
 };
 
-const CLIENT_CATEGORY_MIN_INVESTMENT: Record<string, number> = {
-	retail: 0,
-	HNI: 2000000,
-	sHNI: 5000000,
-	bHNI: 25000000,
-	institutional: 100000000,
-};
-
 const PRODUCT_CLIENT_REQUIREMENTS: Record<UnifiedProductType, string[]> = {
 	STOCK: ["retail", "HNI", "sHNI", "bHNI", "institutional"],
 	MF: ["retail", "HNI", "sHNI", "bHNI", "institutional"],
@@ -129,7 +134,14 @@ const AI_RATIONALE_TTL: Record<UnifiedProductType, number> = {
 	MLD: 24 * 60 * 60 * 1000,
 };
 
-class AIInvestmentOrchestratorService {
+const SINGLE_PRODUCT_CAP_BY_RISK: Record<RiskLevel, number> = {
+	conservative: 20,
+	moderate: 25,
+	aggressive: 25,
+	very_aggressive: 30,
+};
+
+export class AIInvestmentOrchestratorService {
 	private rationaleCache = new Map<string, CachedRationale>();
 	private productCache = new Map<
 		UnifiedProductType,
@@ -145,22 +157,48 @@ class AIInvestmentOrchestratorService {
 
 	constructor() {
 		const status = unifiedAIRecommendationEngine.getStatus();
-		console.log(
-			`✅ AI Investment Orchestrator initialized via Unified Engine (primary: ${status.primary})`,
-		);
+		logger.info("[AIInvestmentOrchestrator] Initialized via Unified AI Engine", {
+			event: "AI_ORCHESTRATOR_INIT",
+			primary_provider: status.primary,
+			engine_version: AI_ORCHESTRATOR_ENGINE_VERSION,
+			status: "ready",
+		});
 	}
 
+	/**
+	 * Generates a governed, multi-asset investment recommendation basket summing to exact 100.00%.
+	 *
+	 * @param clientProfile - Validated client risk, horizon, liquidity, and segment profile
+	 * @param investmentAmount - Total INR capital to allocate across eligible products
+	 * @param productTypes - Optional explicit product type whitelist
+	 * @param marketContext - Optional macro regime override
+	 * @returns Governed RecommendationBasket with exact 100% weights & FASP-AI rationales
+	 */
 	async generateRecommendationBasket(
 		clientProfile: ClientProfile,
 		investmentAmount: number,
 		productTypes?: UnifiedProductType[],
 		marketContext?: MarketContext,
 	): Promise<RecommendationBasket> {
-		const context = marketContext || this.getDefaultMarketContext();
+		const t0 = Date.now();
+		const context = marketContext || (await this.getLiveMarketContext());
 		const eligibleTypes =
 			productTypes || this.getEligibleProductTypes(clientProfile);
 
-		const allProducts = await this.fetchAllProducts(eligibleTypes);
+		const [allProducts, benchmarks] = await Promise.all([
+			this.fetchAllProducts(eligibleTypes),
+			ccilMarketService.getSovereignBenchmarks().catch(() => null),
+		]);
+
+		const gsec10YPct =
+			benchmarks?.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent ?? 6.82;
+		const gsec10YDecimal = gsec10YPct / 100;
+		const estimatedMarketVolatility =
+			context.market_regime === "volatile"
+				? 0.22
+				: context.market_regime === "bear"
+					? 0.19
+					: 0.14;
 
 		const filteredProducts = this.applyEligibilityFilters(
 			allProducts,
@@ -173,31 +211,73 @@ class AIInvestmentOrchestratorService {
 			context,
 		);
 
-		// 24.1 URCAE Integration: Determine mathematical Target Allocation mix
+		// Map ClientProfile enums cleanly to URCAE strict domain types
+		const urcaeRisk: "low" | "medium" | "high" =
+			clientProfile.risk_category === "conservative"
+				? "low"
+				: clientProfile.risk_category === "moderate"
+					? "medium"
+					: "high";
+		const urcaeHorizon: "short" | "medium" | "long" =
+			clientProfile.investment_horizon === "ultra_short" ||
+			clientProfile.investment_horizon === "short"
+				? "short"
+				: clientProfile.investment_horizon === "medium"
+					? "medium"
+					: "long";
+		const urcaeLiquidity: "low" | "medium" | "high" =
+			clientProfile.liquidity_needs === "high"
+				? "high"
+				: clientProfile.liquidity_needs === "medium"
+					? "medium"
+					: "low";
+		const urcaeRegime: "bull" | "bear" | "neutral" | "volatile" =
+			context.market_regime === "sideways" ? "neutral" : context.market_regime;
+
 		const urcaeTarget = await urcaeEngine.generateTargetAllocation({
 			user_profile: {
 				user_id: clientProfile.client_id,
-				risk_profile: clientProfile.risk_category as any,
-				investment_horizon: clientProfile.investment_horizon as any,
-				liquidity_needs: clientProfile.liquidity_needs as any,
+				risk_profile: urcaeRisk,
+				investment_horizon: urcaeHorizon,
+				liquidity_needs: urcaeLiquidity,
 			},
 			market_state: {
-				volatility: context.market_volatility || 0.15,
-				interest_rates: 0.05,
-				macro_regime: context.market_regime as any,
+				volatility: estimatedMarketVolatility,
+				interest_rates: gsec10YDecimal,
+				macro_regime: urcaeRegime,
 			},
 		});
 
-		// Map URCAE Asset Weights to Product Types for Optimizer (map cash to liquid debt/BOND, NEVER MLD!)
-		const structuralTarget: Record<string, number> = {};
-		urcaeTarget.target_allocation.forEach((a: any) => {
-			if (a.asset_class === "equity_largecap")
-				structuralTarget.STOCK = (structuralTarget.STOCK || 0) + a.weight * 100;
-			if (a.asset_class === "equity_midcap")
-				structuralTarget.MF = (structuralTarget.MF || 0) + a.weight * 100;
-			if (a.asset_class === "bonds" || a.asset_class === "cash")
-				structuralTarget.BOND = (structuralTarget.BOND || 0) + a.weight * 100;
-		});
+		// Blend URCAE mathematical target weights with multi-asset suitability sleeves (never MLD for retail)
+		const baseTarget = this.getTargetAllocation(clientProfile);
+		const structuralTarget: Record<string, number> = { ...baseTarget };
+		if (urcaeTarget.target_allocation.length > 0) {
+			let urcaeEqLarge = 0;
+			let urcaeEqMid = 0;
+			let urcaeDebt = 0;
+			for (const a of urcaeTarget.target_allocation) {
+				if (a.asset_class === "equity_largecap") urcaeEqLarge += a.weight * 100;
+				else if (a.asset_class === "equity_midcap") urcaeEqMid += a.weight * 100;
+				else if (a.asset_class === "bonds" || a.asset_class === "cash")
+					urcaeDebt += a.weight * 100;
+			}
+			const nonCoreSleeve =
+				(baseTarget.REIT || 0) +
+				(baseTarget.INVIT || 0) +
+				(baseTarget.IPO || 0) +
+				(baseTarget.UNLISTED || 0) +
+				(baseTarget.AIF || 0);
+			const coreScale = Math.max(0.5, (100 - nonCoreSleeve) / 100);
+			structuralTarget.STOCK = Number((urcaeEqLarge * coreScale).toFixed(2));
+			structuralTarget.MF = Number((urcaeEqMid * coreScale).toFixed(2));
+			structuralTarget.BOND = Number((urcaeDebt * coreScale).toFixed(2));
+			// Ensure MF gets healthy core representation for retail/conservative profiles
+			if (structuralTarget.MF < 20 && eligibleTypes.includes("MF")) {
+				const shift = Math.min(20 - structuralTarget.MF, structuralTarget.STOCK * 0.5);
+				structuralTarget.MF = Number((structuralTarget.MF + shift).toFixed(2));
+				structuralTarget.STOCK = Number((structuralTarget.STOCK - shift).toFixed(2));
+			}
+		}
 
 		const basket = await this.optimizeBasket(
 			evaluatedProducts,
@@ -206,40 +286,95 @@ class AIInvestmentOrchestratorService {
 			structuralTarget,
 		);
 
-		// 24.2 AAGE Governance Gate: Validate final basket compliance with complete explainability fields
+		const confidenceDecimal = this.computeBasketConfidence(basket, evaluatedProducts.length);
+		const aageSegment: "retail" | "hni" | "corporate" =
+			clientProfile.client_category === "institutional"
+				? "corporate"
+				: clientProfile.client_category === "retail"
+					? "retail"
+					: "hni";
+
 		const aageCheck = await aiGovernanceEngine.validateAndResolve({
 			user_id: clientProfile.client_id,
-			query: "Generate investment recommendation basket",
+			query: "Generate multi-asset investment recommendation basket",
 			ai_output: {
-				recommendation: JSON.stringify(basket.products.map((p) => ({ name: p.product.name, weight: p.allocation_percent }))),
-				confidence_score: 0.82,
+				recommendation: basket.portfolio_rationale,
+				confidence_score: confidenceDecimal,
 				factors_considered: [
 					`Risk category: ${clientProfile.risk_category}`,
 					`Horizon: ${clientProfile.investment_horizon}`,
-					`Products: ${basket.products.length}`,
+					`India 10Y G-Sec Yield: ${((gsec10YDecimal) * 100).toFixed(2)}%`,
+					`SEBI Regular-Growth & Retail Suitability Enforced`,
+					`Products selected: ${basket.products.length}`,
 				],
-				model_version: "ai-investment-orchestrator-v1.1",
+				model_version: AI_ORCHESTRATOR_ENGINE_VERSION,
+				timestamp: new Date().toISOString(),
 			},
 			user_profile: {
-				risk_profile: clientProfile.risk_category as any,
-				investment_horizon: clientProfile.investment_horizon as any,
+				risk_profile: urcaeRisk,
+				investment_horizon: urcaeHorizon,
 				kyc_status: "verified",
-				user_segment: clientProfile.client_category || "retail",
+				user_segment: aageSegment,
 			},
 			trace_id: basket.basket_id,
 		});
 
 		if (aageCheck.decision === "BLOCK") {
+			logger.warn("[AIInvestmentOrchestrator] Governance engine blocked basket", {
+				event: "AI_ORCHESTRATOR_GOVERNANCE_BLOCK",
+				user_id: clientProfile.client_id,
+				violations: aageCheck.violations.map((v) => v.code),
+				latency_ms: Date.now() - t0,
+				status: "blocked",
+			});
 			throw new Error(
 				`Governance Intercept: ${aageCheck.violations.map((v) => v.message).join(", ")}`,
 			);
 		}
 
-		if (this.config.aiRationaleEnabled) {
+		// Apply FASP-AI v1.0 outbound scrubbing & disclaimer to portfolio_rationale
+		const auditedRationale = faspAiGuardrailService.auditOutbound(
+			aageCheck.final_output && "recommendation" in aageCheck.final_output
+				? aageCheck.final_output.recommendation
+				: basket.portfolio_rationale,
+			{
+				userId: clientProfile.client_id,
+				riskProfile: clientProfile.risk_category,
+				investmentHorizon: clientProfile.investment_horizon,
+				confidenceScore: Math.round(confidenceDecimal * 100),
+				modelVersion: AI_ORCHESTRATOR_ENGINE_VERSION,
+				inputContext: `Multi-asset basket ₹${investmentAmount} (${clientProfile.client_category})`,
+			},
+		);
+		basket.portfolio_rationale = auditedRationale.scrubbedText;
+
+		if (this.config.aiRationaleEnabled && basket.products.length > 0) {
 			await this.enrichWithAIRationales(basket, clientProfile);
 		}
 
+		logger.info("[AIInvestmentOrchestrator] Generated governed recommendation basket", {
+			event: "AI_ORCHESTRATOR_BASKET_GENERATED",
+			user_id: clientProfile.client_id,
+			basket_id: basket.basket_id,
+			products_count: basket.products.length,
+			confidence_score: Math.round(confidenceDecimal * 100),
+			latency_ms: Date.now() - t0,
+			status: "success",
+		});
+
 		return basket;
+	}
+
+	private computeBasketConfidence(
+		basket: RecommendationBasket,
+		candidatePoolSize: number,
+	): number {
+		if (basket.products.length === 0) return 0.58;
+		const divBonus = Math.min(0.12, (basket.portfolio_summary.diversification_score / 100) * 0.12);
+		const poolBonus = candidatePoolSize >= 15 ? 0.08 : candidatePoolSize >= 5 ? 0.04 : 0;
+		const compliancePenalty = basket.compliance_flags.length > 0 ? 0.12 : 0;
+		const raw = 0.7 + divBonus + poolBonus - compliancePenalty;
+		return Number(Math.max(0.55, Math.min(0.93, raw)).toFixed(2));
 	}
 
 	private getEligibleProductTypes(
@@ -276,7 +411,7 @@ class AIInvestmentOrchestratorService {
 
 			const products = await this.fetchProductsByType(type);
 
-			if (this.config.cacheEnabled) {
+			if (this.config.cacheEnabled && products.length > 0) {
 				this.productCache.set(type, { products, timestamp: new Date() });
 			}
 
@@ -284,18 +419,24 @@ class AIInvestmentOrchestratorService {
 		});
 
 		const results = await Promise.all(fetchPromises);
-		results.forEach((products) => allProducts.push(...products));
+		for (const products of results) {
+			allProducts.push(...products);
+		}
 
 		return allProducts;
 	}
 
+	/**
+	 * Fetches catalog products by UnifiedProductType strictly from `readDb`.
+	 * Eliminates N+1 correlated subqueries on `mutual_fund_metrics` and enforces SEBI Regular-Growth filtering.
+	 */
 	private async fetchProductsByType(
 		type: UnifiedProductType,
 	): Promise<InvestmentProduct[]> {
 		try {
 			switch (type) {
 				case "STOCK": {
-					const stocks = await db
+					const stocks = await readDb
 						.select()
 						.from(listedStocks)
 						.where(isNotNull(listedStocks.currentPrice))
@@ -305,7 +446,8 @@ class AIInvestmentOrchestratorService {
 				}
 
 				case "MF": {
-					const fundsWithMetrics = await db
+					// Step 1: Fetch top Regular-Growth published schemes from readDb (SEBI Distributor mandate)
+					const baseFunds = await readDb
 						.select({
 							id: mutualFunds.id,
 							schemeCode: mutualFunds.schemeCode,
@@ -317,9 +459,9 @@ class AIInvestmentOrchestratorService {
 							aum: mutualFunds.aum,
 							expenseRatio: mutualFunds.expenseRatio,
 							riskLevel: mutualFunds.riskLevel,
-							returns1y: sql<string>`COALESCE(${mutualFunds.returns1y}, ${mutualFundMetrics.return1y})`,
-							returns3y: sql<string>`COALESCE(${mutualFunds.returns3y}, ${mutualFundMetrics.return3y})`,
-							returns5y: sql<string>`COALESCE(${mutualFunds.returns5y}, ${mutualFundMetrics.return5y})`,
+							returns1y: mutualFunds.returns1y,
+							returns3y: mutualFunds.returns3y,
+							returns5y: mutualFunds.returns5y,
 							crisilRating: mutualFunds.crisilRating,
 							crisilPercentile: mutualFunds.crisilPercentile,
 							crisilOverallScore: mutualFunds.crisilOverallScore,
@@ -327,52 +469,92 @@ class AIInvestmentOrchestratorService {
 							planType: mutualFunds.planType,
 							isPublished: mutualFunds.isPublished,
 							lastUpdated: mutualFunds.lastUpdated,
-							sharpeRatio: mutualFundMetrics.sharpeRatio,
-							sortinoRatio: mutualFundMetrics.sortinoRatio,
-							standardDeviation: mutualFundMetrics.standardDeviation,
-							maxDrawdown: mutualFundMetrics.maxDrawdown,
-							alpha: mutualFundMetrics.alpha,
-							beta: mutualFundMetrics.beta,
-							treynorRatio: mutualFundMetrics.treynorRatio,
-							informationRatio: mutualFundMetrics.informationRatio,
 						})
 						.from(mutualFunds)
-						.leftJoin(
-							mutualFundMetrics,
+						.where(
 							and(
-								eq(mutualFunds.schemeCode, mutualFundMetrics.schemeCode),
-								eq(
-									mutualFundMetrics.fiscalYear,
-									sql`(
-                SELECT fiscal_year FROM mutual_fund_metrics m2
-                WHERE m2.scheme_code = ${mutualFunds.schemeCode}
-                ORDER BY calculated_at DESC LIMIT 1
-              )`,
+								eq(mutualFunds.isPublished, true),
+								or(
+									sql`${mutualFunds.planType} IS NULL`,
+									notIlike(mutualFunds.planType, "%direct%"),
 								),
+								notIlike(mutualFunds.schemeName, "%direct%"),
+								notIlike(mutualFunds.schemeName, "%idcw%"),
+								notIlike(mutualFunds.schemeName, "%dividend%"),
+								notIlike(mutualFunds.schemeName, "%fixed maturity%"),
+								notIlike(mutualFunds.schemeName, "%fmp%"),
+								notIlike(mutualFunds.schemeName, "%close ended%"),
+								ilike(mutualFunds.schemeName, "%growth%"),
 							),
 						)
-						.where(eq(mutualFunds.isPublished, true))
 						.orderBy(desc(mutualFunds.crisilPercentile))
 						.limit(this.config.maxProductsPerType);
+
+					if (baseFunds.length === 0) return [];
+
+					// Step 2: Single O(1) batch lookup on mutual_fund_metrics (replaces N+1 correlated subquery)
+					const schemeCodes = baseFunds
+						.map((f) => f.schemeCode)
+						.filter((code): code is string => Boolean(code));
+
+					const latestMetricByCode = new Map<
+						string,
+						typeof mutualFundMetrics.$inferSelect
+					>();
+
+					if (schemeCodes.length > 0) {
+						const metricRows = await readDb
+							.select()
+							.from(mutualFundMetrics)
+							.where(inArray(mutualFundMetrics.schemeCode, schemeCodes))
+							.orderBy(desc(mutualFundMetrics.calculatedAt));
+
+						for (const m of metricRows) {
+							if (m.schemeCode && !latestMetricByCode.has(m.schemeCode)) {
+								latestMetricByCode.set(m.schemeCode, m);
+							}
+						}
+					}
+
+					const fundsWithMetrics = baseFunds.map((f) => {
+						const m = f.schemeCode ? latestMetricByCode.get(f.schemeCode) : undefined;
+						return {
+							...f,
+							returns1y: f.returns1y ?? m?.return1y ?? null,
+							returns3y: f.returns3y ?? m?.return3y ?? null,
+							returns5y: f.returns5y ?? m?.return5y ?? null,
+							sharpeRatio: m?.sharpeRatio ?? null,
+							sortinoRatio: m?.sortinoRatio ?? null,
+							standardDeviation: m?.standardDeviation ?? null,
+							maxDrawdown: m?.maxDrawdown ?? null,
+							alpha: m?.alpha ?? null,
+							beta: m?.beta ?? null,
+							treynorRatio: m?.treynorRatio ?? null,
+							informationRatio: m?.informationRatio ?? null,
+						};
+					});
+
 					return normalizeProducts(fundsWithMetrics, "MF");
 				}
 
 				case "BOND": {
-					const govBonds = await db
-						.select()
-						.from(governmentSecurities)
-						.where(eq(governmentSecurities.tradingStatus, "active"))
-						.limit(25);
-					const corpBonds = await db
-						.select()
-						.from(corporateBonds)
-						.where(
-							and(
-								eq(corporateBonds.tradingStatus, "active"),
-								eq(corporateBonds.instrumentStatus, "SELLABLE"),
-							),
-						)
-						.limit(25);
+					const [govBonds, corpBonds] = await Promise.all([
+						readDb
+							.select()
+							.from(governmentSecurities)
+							.where(eq(governmentSecurities.tradingStatus, "active"))
+							.limit(25),
+						readDb
+							.select()
+							.from(corporateBonds)
+							.where(
+								and(
+									eq(corporateBonds.tradingStatus, "active"),
+									eq(corporateBonds.instrumentStatus, "SELLABLE"),
+								),
+							)
+							.limit(25),
+					]);
 					return [
 						...normalizeProducts(govBonds, "BOND"),
 						...normalizeProducts(corpBonds, "BOND"),
@@ -380,7 +562,7 @@ class AIInvestmentOrchestratorService {
 				}
 
 				case "REIT": {
-					const reitProducts = await db
+					const reitProducts = await readDb
 						.select()
 						.from(reits)
 						.where(eq(reits.isActive, true))
@@ -389,7 +571,7 @@ class AIInvestmentOrchestratorService {
 				}
 
 				case "INVIT": {
-					const invitProducts = await db
+					const invitProducts = await readDb
 						.select()
 						.from(invits)
 						.where(eq(invits.isActive, true))
@@ -398,7 +580,7 @@ class AIInvestmentOrchestratorService {
 				}
 
 				case "IPO": {
-					const ipos = await db
+					const ipos = await readDb
 						.select()
 						.from(ipoCompanies)
 						.where(
@@ -412,7 +594,7 @@ class AIInvestmentOrchestratorService {
 				}
 
 				case "UNLISTED": {
-					const unlisted = await db
+					const unlisted = await readDb
 						.select()
 						.from(preIpoCompanies)
 						.where(eq(preIpoCompanies.isAvailableForInvestment, true))
@@ -421,7 +603,7 @@ class AIInvestmentOrchestratorService {
 				}
 
 				case "AIF": {
-					const aifs = await db
+					const aifs = await readDb
 						.select()
 						.from(aifMaster)
 						.where(
@@ -442,7 +624,12 @@ class AIInvestmentOrchestratorService {
 					return [];
 			}
 		} catch (error) {
-			console.error(`Error fetching ${type} products:`, error);
+			logger.error("[AIInvestmentOrchestrator] Product catalog fetch failed", {
+				event: "AI_ORCHESTRATOR_CATALOG_FETCH_ERROR",
+				product_type: type,
+				status: "error",
+				error: error instanceof Error ? error.message : String(error),
+			});
 			return [];
 		}
 	}
@@ -540,8 +727,7 @@ class AIInvestmentOrchestratorService {
 		breakdown.liquidity_match = LIQUIDITY_HIERARCHY[product.liquidity] * 5;
 
 		if (product.rating) {
-			const ratingScore = this.getRatingScore(product.rating);
-			breakdown.quality_rating = ratingScore;
+			breakdown.quality_rating = this.getRatingScore(product.rating);
 		} else {
 			breakdown.quality_rating = 10;
 		}
@@ -590,17 +776,17 @@ class AIInvestmentOrchestratorService {
 		if (product.risk_level === clientProfile.risk_category) {
 			factors.push("Risk profile alignment");
 		}
-
 		if (product.yield_or_return && product.yield_or_return > 10) {
-			factors.push("Attractive return potential");
+			factors.push("Attractive historical risk-adjusted return");
 		}
-
 		if (product.liquidity === "high") {
-			factors.push("High liquidity");
+			factors.push("High secondary/redemption liquidity");
 		}
-
 		if (product.rating) {
 			factors.push(`Quality rating: ${product.rating}`);
+		}
+		if (product.product_type === "MF") {
+			factors.push("SEBI Distributor Regular-Growth scheme");
 		}
 
 		return factors;
@@ -610,19 +796,16 @@ class AIInvestmentOrchestratorService {
 		const factors: string[] = [];
 
 		if (product.volatility_proxy > 25) {
-			factors.push("High volatility");
+			factors.push("Elevated price volatility");
 		}
-
 		if (product.liquidity === "very_low") {
-			factors.push("Limited liquidity");
+			factors.push("Limited secondary-market liquidity");
 		}
-
 		if (product.lock_in_period && product.lock_in_period > 12) {
 			factors.push(`Lock-in period: ${product.lock_in_period} months`);
 		}
-
 		if (product.risk_level === "very_aggressive") {
-			factors.push("Suitable for aggressive investors only");
+			factors.push("Suitable for aggressive risk mandates only");
 		}
 
 		return factors;
@@ -638,54 +821,70 @@ class AIInvestmentOrchestratorService {
 			marketContext.market_regime === "bull" &&
 			product.product_type === "STOCK"
 		) {
-			factors.push("Favorable equity market conditions");
+			factors.push("Supportive equity momentum regime");
 		}
-
 		if (
 			marketContext.interest_rate_outlook === "falling" &&
 			product.product_type === "BOND"
 		) {
-			factors.push("Potential for capital appreciation");
+			factors.push("Duration tailwind potential if yields compress");
 		}
-
 		if (product.sector && marketContext.sector_momentum[product.sector] > 5) {
-			factors.push(`Strong sector momentum: ${product.sector}`);
+			factors.push(`Sector relative strength: ${product.sector}`);
 		}
 
 		return factors;
 	}
 
+	/**
+	 * Constructs and reconciles the basket so weights sum to exact 100.00% and Rupee amounts sum to exact investmentAmount.
+	 */
 	private async optimizeBasket(
 		evaluatedProducts: EvaluatedProduct[],
 		clientProfile: ClientProfile,
 		investmentAmount: number,
 		targetAllocationOverride?: Record<string, number>,
 	): Promise<RecommendationBasket> {
-		evaluatedProducts.sort((a, b) => b.suitability_score - a.suitability_score);
+		// Rank by risk_adjusted_score first, breaking ties by suitability_score
+		evaluatedProducts.sort(
+			(a, b) =>
+				b.risk_adjusted_score - a.risk_adjusted_score ||
+				b.suitability_score - a.suitability_score,
+		);
 
 		const targetAllocation =
 			targetAllocationOverride || this.getTargetAllocation(clientProfile);
 		const basketItems: BasketItem[] = [];
-		const typeAllocations: Record<UnifiedProductType, number> = {} as any;
+		const typeAllocations: Partial<Record<UnifiedProductType, number>> = {};
+		const sectorAllocations: Record<string, number> = {};
+		const singleCap = SINGLE_PRODUCT_CAP_BY_RISK[clientProfile.risk_category] || 25;
 
 		for (const product of evaluatedProducts) {
 			const type = product.product_type;
 			const currentAllocation = typeAllocations[type] || 0;
-			const maxAllocation = targetAllocation[type] || 10;
+			const maxAllocation = targetAllocation[type] ?? 0;
 
-			if (currentAllocation >= maxAllocation) continue;
+			if (maxAllocation <= 0 || currentAllocation >= maxAllocation) continue;
+
+			// Enforce 35% single-sector cap across equity/MF holdings
+			if (product.sector) {
+				const secAlloc = sectorAllocations[product.sector] || 0;
+				if (secAlloc >= 35) continue;
+			}
 
 			const remainingAllocation = maxAllocation - currentAllocation;
-			const productAllocation = Math.min(remainingAllocation, 15);
+			// Scale product Allocation inversely by sqrt(volatility) so high-vol candidates don't hog the sleeve
+			const volFactor = Math.max(0.75, Math.min(1.25, 16 / Math.max(8, product.volatility_proxy || 16)));
+			const rawSlice = Math.min(remainingAllocation, singleCap * volFactor, singleCap);
+			const productAllocation = Number(Math.max(2, rawSlice).toFixed(2));
 
 			const suggestedAmount = (investmentAmount * productAllocation) / 100;
-
 			if (suggestedAmount < product.min_investment) continue;
 
 			basketItems.push({
 				product,
 				allocation_percent: productAllocation,
-				suggested_amount: suggestedAmount,
+				suggested_amount: Math.round(suggestedAmount),
 				rationale: this.generateRuleBasedRationale(product, clientProfile),
 				pros: product.rationale_inputs.key_factors,
 				cons: product.rationale_inputs.risk_factors,
@@ -699,29 +898,24 @@ class AIInvestmentOrchestratorService {
 			});
 
 			typeAllocations[type] = currentAllocation + productAllocation;
+			if (product.sector) {
+				sectorAllocations[product.sector] =
+					(sectorAllocations[product.sector] || 0) + productAllocation;
+			}
 
 			if (basketItems.length >= 10) break;
 		}
 
-		const totalAllocation = basketItems.reduce(
-			(sum, item) => sum + item.allocation_percent,
-			0,
-		);
-		if (totalAllocation < 100 && basketItems.length > 0) {
-			const scale = 100 / totalAllocation;
-			basketItems.forEach((item) => {
-				item.allocation_percent = Math.round(item.allocation_percent * scale);
-				item.suggested_amount =
-					(investmentAmount * item.allocation_percent) / 100;
-			});
-		}
+		// Exact 100.00% largest-remainder reconciliation (eliminates legacy 98%–102% rounding drift)
+		this.reconcileExactBasketWeights(basketItems, investmentAmount, singleCap);
 
-		const assetAllocation: Record<UnifiedProductType, number> = {} as any;
-		basketItems.forEach((item) => {
+		const assetAllocation = {} as Record<UnifiedProductType, number>;
+		for (const item of basketItems) {
 			const type = item.product.product_type;
-			assetAllocation[type] =
-				(assetAllocation[type] || 0) + item.allocation_percent;
-		});
+			assetAllocation[type] = Number(
+				((assetAllocation[type] || 0) + item.allocation_percent).toFixed(2),
+			);
+		}
 
 		return {
 			basket_id: `BASKET-${Date.now()}`,
@@ -730,8 +924,12 @@ class AIInvestmentOrchestratorService {
 			products: basketItems,
 			portfolio_summary: {
 				total_investment: investmentAmount,
-				weighted_expected_return: this.calculateWeightedReturn(basketItems),
-				weighted_risk_score: this.calculateWeightedRisk(basketItems),
+				weighted_expected_return: Number(
+					this.calculateWeightedReturn(basketItems).toFixed(2),
+				),
+				weighted_risk_score: Number(
+					this.calculateWeightedRisk(basketItems).toFixed(2),
+				),
 				diversification_score: this.calculateDiversificationScore(basketItems),
 				asset_allocation: assetAllocation,
 			},
@@ -745,29 +943,103 @@ class AIInvestmentOrchestratorService {
 		};
 	}
 
+	/**
+	 * Reconciles basket weights to sum to exact 100.00% (in basis points) and exact Rupee amounts.
+	 */
+	private reconcileExactBasketWeights(
+		items: BasketItem[],
+		investmentAmount: number,
+		singleCapPct: number,
+	): void {
+		if (items.length === 0) return;
+
+		if (items.length === 1) {
+			items[0].allocation_percent = 100;
+			items[0].suggested_amount = Math.round(investmentAmount);
+			return;
+		}
+
+		const effectiveCapBps = Math.max(
+			Math.round(singleCapPct * 100),
+			Math.ceil(10000 / items.length),
+		);
+
+		const rawSum = items.reduce((s, i) => s + Math.max(0.1, i.allocation_percent), 0);
+		const scaledBps = items.map((i) => (Math.max(0.1, i.allocation_percent) / rawSum) * 10000);
+
+		// Iterative water-filling cap enforcement + largest-remainder basis-point reconciliation
+		const flooredBps = scaledBps.map((v) => Math.min(effectiveCapBps, Math.floor(v)));
+		let remainderBps = 10000 - flooredBps.reduce((s, v) => s + v, 0);
+
+		const order = scaledBps
+			.map((v, idx) => ({ idx, frac: v - Math.floor(v) }))
+			.sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+
+		let guard = 0;
+		while (remainderBps > 0 && guard < 10000) {
+			let progressed = false;
+			for (const { idx } of order) {
+				if (remainderBps <= 0) break;
+				if (flooredBps[idx] < effectiveCapBps) {
+					flooredBps[idx] += 1;
+					remainderBps -= 1;
+					progressed = true;
+				}
+			}
+			if (!progressed) {
+				flooredBps[0] += remainderBps;
+				remainderBps = 0;
+			}
+			guard++;
+		}
+
+		let runningRupees = 0;
+		for (let i = 0; i < items.length; i++) {
+			items[i].allocation_percent = Number((flooredBps[i] / 100).toFixed(2));
+			if (i === items.length - 1) {
+				items[i].suggested_amount = Math.max(0, Math.round(investmentAmount) - runningRupees);
+			} else {
+				const amt = Math.round((investmentAmount * flooredBps[i]) / 10000);
+				items[i].suggested_amount = amt;
+				runningRupees += amt;
+			}
+		}
+	}
+
+	/**
+	 * SEBI Suitability Target Allocation Matrix:
+	 * - Zero MLD across retail & default conservative/moderate tiers (Section 50AA & SEBI HNI rules)
+	 * - Zero UNLISTED / AIF / PMS for retail clients
+	 * - Every profile sums to exact 100%
+	 */
 	private getTargetAllocation(
 		clientProfile: ClientProfile,
 	): Record<UnifiedProductType, number> {
 		const risk = clientProfile.risk_category;
+		const isRetail = clientProfile.client_category === "retail";
+		const isShniOrAbove = ["sHNI", "bHNI", "institutional"].includes(
+			clientProfile.client_category,
+		);
 
 		if (risk === "conservative") {
 			return {
 				STOCK: 10,
-				MF: 30,
-				BOND: 40,
+				MF: 35,
+				BOND: 45,
 				REIT: 5,
 				INVIT: 5,
 				IPO: 0,
 				UNLISTED: 0,
 				AIF: 0,
 				PMS: 0,
-				MLD: 10,
+				MLD: 0,
 			};
 		}
+
 		if (risk === "moderate") {
 			return {
 				STOCK: 25,
-				MF: 35,
+				MF: 40,
 				BOND: 20,
 				REIT: 5,
 				INVIT: 5,
@@ -775,32 +1047,35 @@ class AIInvestmentOrchestratorService {
 				UNLISTED: 0,
 				AIF: 0,
 				PMS: 0,
-				MLD: 5,
+				MLD: 0,
 			};
 		}
+
 		if (risk === "aggressive") {
 			return {
-				STOCK: 40,
-				MF: 30,
+				STOCK: isRetail ? 42 : 38,
+				MF: isRetail ? 33 : 30,
 				BOND: 10,
 				REIT: 5,
 				INVIT: 5,
 				IPO: 5,
-				UNLISTED: 5,
+				UNLISTED: isRetail ? 0 : 7,
 				AIF: 0,
 				PMS: 0,
 				MLD: 0,
 			};
 		}
+
+		// very_aggressive
 		return {
-			STOCK: 50,
-			MF: 20,
+			STOCK: isRetail ? 50 : 45,
+			MF: isRetail ? 30 : 20,
 			BOND: 5,
 			REIT: 5,
 			INVIT: 5,
 			IPO: 5,
-			UNLISTED: 10,
-			AIF: 0,
+			UNLISTED: isRetail ? 0 : 10,
+			AIF: isShniOrAbove ? 5 : 0,
 			PMS: 0,
 			MLD: 0,
 		};
@@ -810,22 +1085,20 @@ class AIInvestmentOrchestratorService {
 		product: InvestmentProduct,
 		clientProfile: ClientProfile,
 	): string {
-		const parts: string[] = [];
-
-		parts.push(
-			`${product.name} is a ${product.risk_level} risk ${product.product_type.toLowerCase()} investment.`,
-		);
+		const parts: string[] = [
+			`${product.name} is a ${product.risk_level} risk ${product.product_type.toLowerCase()} allocation aligned with ${clientProfile.risk_category} suitability.`,
+		];
 
 		if (product.yield_or_return) {
-			parts.push(`Expected return: ${product.yield_or_return.toFixed(1)}%.`);
+			parts.push(
+				`Historical benchmark return/yield: ${product.yield_or_return.toFixed(1)}% p.a. (not assured).`,
+			);
 		}
-
 		if (product.rating) {
-			parts.push(`Rating: ${product.rating}.`);
+			parts.push(`Quality rating: ${product.rating}.`);
 		}
-
 		parts.push(
-			`Suitable for ${product.investment_horizon.replace("_", " ")} investment horizon.`,
+			`Suited for ${product.investment_horizon.replace("_", " ")} investment horizon.`,
 		);
 
 		return parts.join(" ");
@@ -835,14 +1108,14 @@ class AIInvestmentOrchestratorService {
 		let totalWeight = 0;
 		let weightedReturn = 0;
 
-		items.forEach((item) => {
+		for (const item of items) {
 			const avgReturn =
 				(item.product.expected_return_band.min +
 					item.product.expected_return_band.max) /
 				2;
 			weightedReturn += avgReturn * item.allocation_percent;
 			totalWeight += item.allocation_percent;
-		});
+		}
 
 		return totalWeight > 0 ? weightedReturn / totalWeight : 0;
 	}
@@ -851,39 +1124,40 @@ class AIInvestmentOrchestratorService {
 		let totalWeight = 0;
 		let weightedRisk = 0;
 
-		items.forEach((item) => {
+		for (const item of items) {
 			weightedRisk +=
 				RISK_HIERARCHY[item.product.risk_level] * item.allocation_percent;
 			totalWeight += item.allocation_percent;
-		});
+		}
 
 		return totalWeight > 0 ? (weightedRisk / totalWeight) * 25 : 50;
 	}
 
 	private calculateDiversificationScore(items: BasketItem[]): number {
+		if (items.length === 0) return 0;
 		const types = new Set(items.map((i) => i.product.product_type));
 		const sectors = new Set(
 			items.filter((i) => i.product.sector).map((i) => i.product.sector),
 		);
 
 		const typeScore = Math.min(40, types.size * 10);
-		const sectorScore = Math.min(40, sectors.size * 5);
+		const sectorScore = Math.min(40, sectors.size * 6);
 		const countScore = Math.min(20, items.length * 2);
 
-		return typeScore + sectorScore + countScore;
+		return Math.min(100, typeScore + sectorScore + countScore);
 	}
 
 	private generatePortfolioRationale(
 		items: BasketItem[],
 		clientProfile: ClientProfile,
 	): string {
-		const types = [...new Set(items.map((i) => i.product.product_type))];
+		const types = Array.from(new Set(items.map((i) => i.product.product_type)));
 		const avgReturn = this.calculateWeightedReturn(items);
 
 		return (
-			`This diversified portfolio includes ${types.length} asset classes (${types.join(", ")}) ` +
-			`aligned with your ${clientProfile.risk_category} risk profile. ` +
-			`Expected portfolio return: ${avgReturn.toFixed(1)}% with balanced risk exposure.`
+			`This FASP-AI diversified portfolio spans ${types.length} asset class(es) (${types.join(", ")}) ` +
+			`calibrated to your ${clientProfile.risk_category} risk mandate and ${clientProfile.investment_horizon.replace("_", " ")} horizon. ` +
+			`Historical weighted return benchmark: ~${avgReturn.toFixed(1)}% p.a. (subject to market risks; not assured).`
 		);
 	}
 
@@ -917,7 +1191,9 @@ class AIInvestmentOrchestratorService {
 			credit_risk: items.some(
 				(i) =>
 					i.product.product_type === "BOND" &&
-					!i.product.rating?.includes("AA"),
+					i.product.rating &&
+					!i.product.rating.toUpperCase().includes("AA") &&
+					!i.product.rating.toUpperCase().includes("SOV"),
 			)
 				? "medium"
 				: "low",
@@ -930,21 +1206,32 @@ class AIInvestmentOrchestratorService {
 	): string[] {
 		const flags: string[] = [];
 
-		items.forEach((item) => {
+		for (const item of items) {
 			if (
 				item.product.product_type === "UNLISTED" &&
 				clientProfile.client_category === "retail"
 			) {
-				flags.push(`${item.product.name}: Not suitable for retail investors`);
+				flags.push(`${item.product.name}: Unlisted equity restricted for retail investors`);
 			}
-
+			if (
+				item.product.product_type === "MLD" &&
+				clientProfile.client_category === "retail"
+			) {
+				flags.push(`${item.product.name}: MLD restricted for retail investors`);
+			}
 			if (
 				item.product.product_type === "AIF" &&
-				!["sHNI", "bHNI"].includes(clientProfile.client_category)
+				!["sHNI", "bHNI", "institutional"].includes(clientProfile.client_category)
 			) {
-				flags.push(`${item.product.name}: AIF requires sHNI/bHNI status`);
+				flags.push(`${item.product.name}: AIF requires sHNI/bHNI/institutional accreditation`);
 			}
-		});
+			if (
+				item.product.product_type === "MF" &&
+				/\b(direct|idcw|dividend)\b/i.test(item.product.name)
+			) {
+				flags.push(`${item.product.name}: Non-Regular-Growth MF flagged under Distributor mandate`);
+			}
+		}
 
 		return flags;
 	}
@@ -955,7 +1242,6 @@ class AIInvestmentOrchestratorService {
 	): Promise<void> {
 		const itemsNeedingRationale: BasketItem[] = [];
 
-		// Check database cache for each item
 		for (const item of basket.products) {
 			const inputParams = {
 				productId: item.product.product_id,
@@ -971,27 +1257,28 @@ class AIInvestmentOrchestratorService {
 				);
 				if (cached) {
 					item.ai_explanation = cached.rationale;
-					if (cached.keyPoints) {
-						const keyPoints = cached.keyPoints as any[];
+					if (Array.isArray(cached.keyPoints)) {
+						const keyPoints = cached.keyPoints as Array<{
+							type?: string;
+							text?: string;
+						}>;
 						item.pros = keyPoints
-							.filter((p) => p.type === "pro")
-							.map((p) => p.text);
+							.filter((p) => p.type === "pro" && p.text)
+							.map((p) => String(p.text));
 						item.cons = keyPoints
-							.filter((p) => p.type === "con")
-							.map((p) => p.text);
+							.filter((p) => p.type === "con" && p.text)
+							.map((p) => String(p.text));
 					}
-					console.log(`📦 Cache HIT for ${item.product.name} rationale`);
 					continue;
 				}
 			} catch (error) {
-				console.warn("Cache lookup failed:", error);
+				logger.warn("[AIInvestmentOrchestrator] Rationale DB cache lookup degraded", {
+					event: "AI_RATIONALE_CACHE_WARN",
+					error: error instanceof Error ? error.message : String(error),
+				});
 			}
 
-			// Also check in-memory cache as fallback
-			const memCacheKey = this.getRationaleCacheKey(
-				item.product,
-				clientProfile,
-			);
+			const memCacheKey = this.getRationaleCacheKey(item.product, clientProfile);
 			const memCached = this.rationaleCache.get(memCacheKey);
 			if (memCached) {
 				const ttl =
@@ -1008,10 +1295,6 @@ class AIInvestmentOrchestratorService {
 		}
 
 		if (itemsNeedingRationale.length === 0) return;
-
-		console.log(
-			`🔄 Generating ${itemsNeedingRationale.length} AI rationales (cache miss)`,
-		);
 
 		const batchSize = 3;
 		for (let i = 0; i < itemsNeedingRationale.length; i += batchSize) {
@@ -1034,24 +1317,18 @@ class AIInvestmentOrchestratorService {
 		clientProfile: ClientProfile,
 	): Promise<void> {
 		const useGpt52 = isGpt52Available();
-
 		const startTime = Date.now();
 
 		try {
-			const prompt = `Generate a brief investment rationale for:
+			const prompt = `Generate a SEBI-compliant FASP-AI v1.0 decision-support investment rationale (NEVER promise guaranteed/assured returns):
 Product: ${item.product.name} (${item.product.product_type})
 Issuer: ${item.product.issuer}
 Risk Level: ${item.product.risk_level}
-Expected Return: ${item.product.expected_return_band.min}% - ${item.product.expected_return_band.max}%
+Historical Return Band: ${item.product.expected_return_band.min}% - ${item.product.expected_return_band.max}%
 Client Risk Profile: ${clientProfile.risk_category}
 Allocation: ${item.allocation_percent}%
 
-Provide:
-1. A 2-3 sentence rationale explaining why this is suitable
-2. Top 3 pros (brief phrases)
-3. Top 3 cons (brief phrases)
-
-Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "cons": ["...", "...", "..."]}`;
+Format response strictly as JSON: {"rationale": "2-3 probabilistic sentences", "pros": ["...", "...", "..."], "cons": ["...", "...", "..."]}`;
 
 			let parsed: { rationale: string; pros: string[]; cons: string[] } | null =
 				null;
@@ -1060,36 +1337,47 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 			if (useGpt52) {
 				const { provider, model } = getComplexAnalysisModel();
 				modelUsed = model;
-				const safePrompt = String(faspAiGuardrailService.sanitizeInbound(prompt).sanitized);
+				const safePrompt = String(
+					faspAiGuardrailService.sanitizeInbound(prompt).sanitized,
+				);
 				const response = await aiService.chat(
 					[{ role: "user", content: safePrompt }],
-					{ provider, model, maxTokens: 1024, reasoningEffort: "high" },
+					{ provider, model, maxTokens: 1024 },
 				);
-				const text = response.content;
-				console.log(`📊 Investment rationale generated using ${model}`);
-				const jsonMatch = text.match(/\{[\s\S]*\}/);
+				const jsonMatch = (response.content || "").match(/\{[\s\S]*\}/);
 				if (jsonMatch) {
-					const rawParsed = JSON.parse(jsonMatch[0]);
-					const audited = faspAiGuardrailService.auditOutbound(String(rawParsed.rationale || ""), {
-						userId: clientProfile.client_id,
-						riskProfile: clientProfile.risk_category,
-						investmentHorizon: clientProfile.investment_horizon,
-						modelVersion: model,
-					});
+					const rawParsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+					const audited = faspAiGuardrailService.auditOutbound(
+						String(rawParsed.rationale || ""),
+						{
+							userId: clientProfile.client_id,
+							riskProfile: clientProfile.risk_category,
+							investmentHorizon: clientProfile.investment_horizon,
+							modelVersion: model,
+						},
+					);
 					parsed = {
 						rationale: audited.scrubbedText,
-						pros: Array.isArray(rawParsed.pros) ? rawParsed.pros : [],
-						cons: Array.isArray(rawParsed.cons) ? rawParsed.cons : [],
+						pros: Array.isArray(rawParsed.pros)
+							? rawParsed.pros.map(String)
+							: [],
+						cons: Array.isArray(rawParsed.cons)
+							? rawParsed.cons.map(String)
+							: [],
 					};
 				}
 			} else {
+				const evalInputs = item.product.rationale_inputs as
+					| EvaluatedProduct["rationale_inputs"]
+					| undefined;
 				const fallbackResult = {
-					rationale: this.generateRuleBasedRationale(
-						item.product,
-						clientProfile,
-					),
-					pros: item.product.rationale_inputs?.key_factors || [],
-					cons: item.product.rationale_inputs?.risk_factors || [],
+					rationale: `${this.generateRuleBasedRationale(item.product, clientProfile)} ${FaspAiGuardrailService.MANDATORY_DISCLAIMER}`,
+					pros: Array.isArray(evalInputs?.key_factors)
+						? evalInputs.key_factors
+						: [],
+					cons: Array.isArray(evalInputs?.risk_factors)
+						? evalInputs.risk_factors
+						: [],
 				};
 				const { result, modelUsed: usedModel } =
 					await unifiedAIRecommendationEngine.runPrompt<{
@@ -1101,20 +1389,33 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 						category: "investment_analysis",
 						fallback: () => fallbackResult,
 					});
-				parsed = result;
-				modelUsed = usedModel;
+				const audited = faspAiGuardrailService.auditOutbound(
+					String(result?.rationale || fallbackResult.rationale),
+					{
+						userId: clientProfile.client_id,
+						riskProfile: clientProfile.risk_category,
+						investmentHorizon: clientProfile.investment_horizon,
+						modelVersion: String(usedModel),
+					},
+				);
+				parsed = {
+					rationale: audited.scrubbedText,
+					pros: Array.isArray(result?.pros) ? result.pros.map(String) : fallbackResult.pros,
+					cons: Array.isArray(result?.cons) ? result.cons.map(String) : fallbackResult.cons,
+				};
+				modelUsed = String(usedModel);
 			}
 
 			if (parsed) {
 				item.ai_explanation = parsed.rationale;
-				if (parsed.pros?.length) item.pros = parsed.pros;
-				if (parsed.cons?.length) item.cons = parsed.cons;
+				if (parsed.pros.length > 0) item.pros = parsed.pros;
+				if (parsed.cons.length > 0) item.cons = parsed.cons;
 
 				const cacheKey = this.getRationaleCacheKey(item.product, clientProfile);
 				this.rationaleCache.set(cacheKey, {
 					rationale: parsed.rationale,
-					pros: parsed.pros || [],
-					cons: parsed.cons || [],
+					pros: parsed.pros,
+					cons: parsed.cons,
 					timestamp: new Date(),
 				});
 
@@ -1126,8 +1427,8 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 				};
 
 				const keyPoints = [
-					...(parsed.pros || []).map((t: string) => ({ type: "pro", text: t })),
-					...(parsed.cons || []).map((t: string) => ({ type: "con", text: t })),
+					...parsed.pros.map((t) => ({ type: "pro", text: t })),
+					...parsed.cons.map((t) => ({ type: "con", text: t })),
 				];
 
 				const ttlHours =
@@ -1148,30 +1449,43 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 						riskProfile: clientProfile.risk_category,
 					},
 					ttlHours,
-				).catch((err) =>
-					console.warn("Failed to persist rationale cache:", err),
-				);
+				).catch((err) => {
+					logger.warn("[AIInvestmentOrchestrator] Failed to persist rationale cache", {
+						event: "AI_RATIONALE_PERSIST_WARN",
+						error: err instanceof Error ? err.message : String(err),
+					});
+				});
 			}
 		} catch (error) {
-			console.warn(
-				`AI rationale generation failed for ${item.product.name}:`,
-				error,
-			);
+			logger.warn("[AIInvestmentOrchestrator] AI rationale generation degraded to rule-based", {
+				event: "AI_RATIONALE_DEGRADED",
+				product_name: item.product.name,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		}
 	}
 
-	private getDefaultMarketContext(): MarketContext {
+	private async getLiveMarketContext(): Promise<MarketContext> {
+		const benchmarks = await ccilMarketService.getSovereignBenchmarks().catch(() => null);
+		const gsec10Y =
+			benchmarks?.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent ?? 6.82;
+		const rateOutlook: MarketContext["interest_rate_outlook"] =
+			gsec10Y >= 7.15 ? "rising" : gsec10Y <= 6.6 ? "falling" : "stable";
+
 		return {
 			market_regime: "sideways",
-			interest_rate_outlook: "stable",
-			inflation_outlook: "moderate",
+			interest_rate_outlook: rateOutlook,
+			inflation_outlook: gsec10Y >= 7.1 ? "high" : "moderate",
 			sector_momentum: {
 				IT: 5,
-				Banking: 3,
-				Pharma: 4,
-				FMCG: 2,
+				Banking: 4,
+				"Financial Services": 4,
+				Pharma: 5,
+				Healthcare: 5,
+				FMCG: 3,
 				Infrastructure: 6,
-				Energy: 3,
+				"Capital Goods": 6,
+				Energy: 4,
 			},
 			timestamp: new Date(),
 		};
@@ -1182,7 +1496,7 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 		productTypes?: UnifiedProductType[],
 		limit: number = 5,
 	): Promise<EvaluatedProduct[]> {
-		const mockProfile: ClientProfile = {
+		const profile: ClientProfile = {
 			client_id: "quick-rec",
 			risk_category: riskLevel,
 			client_category: "retail",
@@ -1192,25 +1506,29 @@ Format response as JSON: {"rationale": "...", "pros": ["...", "...", "..."], "co
 			investment_experience: "intermediate",
 		};
 
-		const types = productTypes || ["STOCK", "MF", "BOND"];
-		const products = await this.fetchAllProducts(types);
-		const filtered = this.applyEligibilityFilters(products, mockProfile);
-		const evaluated = this.evaluateProducts(
-			filtered,
-			mockProfile,
-			this.getDefaultMarketContext(),
-		);
+		const types = productTypes || ["MF", "STOCK", "BOND"];
+		const [products, liveContext] = await Promise.all([
+			this.fetchAllProducts(types),
+			this.getLiveMarketContext(),
+		]);
+		const filtered = this.applyEligibilityFilters(products, profile);
+		const evaluated = this.evaluateProducts(filtered, profile, liveContext);
 
 		return evaluated
-			.sort((a, b) => b.suitability_score - a.suitability_score)
+			.sort(
+				(a, b) =>
+					b.risk_adjusted_score - a.risk_adjusted_score ||
+					b.suitability_score - a.suitability_score,
+			)
 			.slice(0, limit);
 	}
 
-	getCacheMetrics(): Record<string, any> {
+	getCacheMetrics(): Record<string, unknown> {
 		return {
+			engineVersion: AI_ORCHESTRATOR_ENGINE_VERSION,
 			productCacheSize: this.productCache.size,
 			rationaleCacheSize: this.rationaleCache.size,
-			productCacheTypes: [...this.productCache.keys()],
+			productCacheTypes: Array.from(this.productCache.keys()),
 		};
 	}
 

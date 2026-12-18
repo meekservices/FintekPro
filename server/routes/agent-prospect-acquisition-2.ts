@@ -1,6 +1,13 @@
 import { Express } from "express";
 import { db } from "../db";
+import { storage } from "../storage";
+import { logger } from "../logger";
 import { requireAgent } from "../middleware/roleMiddleware";
+import {
+	aiInvestmentOrchestrator,
+	AI_ORCHESTRATOR_ENGINE_VERSION,
+} from "../services/ai-investment-orchestrator-service";
+import { FaspAiGuardrailService } from "../services/fasp-ai-guardrail-service";
 import {
 	prospectClients,
 	portfolios,
@@ -657,43 +664,103 @@ Provide analysis in JSON format with these sections:
 
 	// ============ CLIENT PORTAL ENDPOINTS (Truly Missing) ============
 
-	// AI Investment Recommendations
+	// Live Governed AI Investment Recommendations (SEBI Regular-Growth MF, Listed Equity & Sovereign/AAA Debt)
 	app.get("/api/ai/investment-recommendations", async (req, res) => {
+		const t0 = Date.now();
 		try {
+			const userId = (req as any).user?.id;
+			let riskLevel: "conservative" | "moderate" | "aggressive" = "moderate";
+
+			if (userId) {
+				const profile = await storage.getUserProfile(userId).catch(() => null);
+				const rawRisk = String((profile as any)?.riskTolerance || "moderate").toLowerCase();
+				if (rawRisk === "conservative" || rawRisk === "aggressive") {
+					riskLevel = rawRisk;
+				}
+			}
+
+			const evaluated = await aiInvestmentOrchestrator.getQuickRecommendations(
+				riskLevel,
+				["MF", "STOCK", "BOND"],
+				6,
+			);
+
+			const recommendations = evaluated.map((item) => {
+				const avgReturn = Number(
+					(
+						(item.expected_return_band.min + item.expected_return_band.max) /
+						2
+					).toFixed(1),
+				);
+				const mappedType =
+					item.product_type === "MF"
+						? "mutual_fund"
+						: item.product_type === "BOND"
+							? "bond"
+							: "stock";
+				const mappedRisk =
+					item.risk_level === "conservative"
+						? "low"
+						: item.risk_level === "moderate"
+							? "moderate"
+							: "high";
+
+				return {
+					id: item.product_id,
+					type: mappedType,
+					name: item.name,
+					issuer: item.issuer,
+					category:
+						item.product_type === "MF"
+							? "Regular-Growth Mutual Fund"
+							: item.product_type === "BOND"
+								? "Sovereign / AAA Fixed Income"
+								: item.sector || "Listed Equity",
+					sector: item.sector,
+					expectedReturn: avgReturn,
+					expectedReturnRange: `${item.expected_return_band.min.toFixed(1)}–${item.expected_return_band.max.toFixed(1)}% p.a.`,
+					yield: item.product_type === "BOND" ? avgReturn : undefined,
+					riskLevel: mappedRisk,
+					matchScore: Math.round(item.suitability_score),
+					riskAdjustedScore: Math.round(item.risk_adjusted_score),
+					keyFactors: item.rationale_inputs?.key_factors || [],
+					planCompliance:
+						item.product_type === "MF"
+							? "Regular-Growth"
+							: "Exchange / Sovereign Verified",
+				};
+			});
+
 			res.json({
-				recommendations: [
-					{
-						id: "1",
-						type: "mutual_fund",
-						name: "HDFC Flexi Cap Fund",
-						category: "Equity",
-						expectedReturn: 12.5,
-						riskLevel: "moderate",
-						matchScore: 92,
-					},
-					{
-						id: "2",
-						type: "stock",
-						name: "Reliance Industries",
-						sector: "Energy",
-						expectedReturn: 15.2,
-						riskLevel: "high",
-						matchScore: 88,
-					},
-					{
-						id: "3",
-						type: "bond",
-						name: "SBI 7.5% Bond",
-						issuer: "SBI",
-						yield: 7.5,
-						riskLevel: "low",
-						matchScore: 95,
-					},
-				],
+				success: true,
+				recommendations,
+				riskProfile: riskLevel,
 				lastUpdated: new Date().toISOString(),
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: AI_ORCHESTRATOR_ENGINE_VERSION,
+					confidenceScore: recommendations.length > 0 ? 84 : 70,
+					factorsConsidered: [
+						`Risk Suitability: ${riskLevel}`,
+						"SEBI Distributor Regular-Growth MF Filter",
+						"CCIL 10Y G-Sec Sovereign Benchmark Anchor",
+					],
+					disclaimer: FaspAiGuardrailService.MANDATORY_DISCLAIMER,
+				},
 			});
 		} catch (error) {
-			res.status(500).json({ message: "Failed to fetch AI recommendations" });
+			logger.error("[AIRecommendationsRoute] Failed to serve live AI investment recommendations", {
+				event: "AI_INVESTMENT_RECOS_ERROR",
+				latency_ms: Date.now() - t0,
+				status: "error",
+				error: error instanceof Error ? error.message : String(error),
+			});
+			res.status(500).json({
+				success: false,
+				error_code: "AI_RECOMMENDATIONS_FAILED",
+				message: "Failed to fetch AI recommendations",
+				retryable: true,
+			});
 		}
 	});
 }

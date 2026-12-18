@@ -9,7 +9,7 @@
  *   Fix: enrich each holding with trailing 12M return from mfapi.in at serve time.
  *
  * Enrichment strategy:
- *   1. Search mfapi.in by fund name → schemeCode (prefer Direct-Growth)
+ *   1. Search mfapi.in by fund name → schemeCode (strictly prefer Regular-Growth per SEBI Distributor mandate)
  *   2. Fetch full NAV history → compute (latest - 1y_ago) / 1y_ago × 100
  *   3. Cache per scheme for 6 hours (mfapi is free, no key required)
  *   4. If mfapi fails → currentReturn stays undefined → frontend shows "—"
@@ -26,7 +26,8 @@ import { Router, Request, Response, NextFunction } from "express";
 import { isAuthenticated } from "../auth-setup";
 import { requireAdmin } from "../middleware/auth";
 import fetch from "node-fetch";
-import { db } from "../db";
+import { db, readDb } from "../db";
+import { computeGuardedPortfolioWeights } from "../../shared/portfolio-guardrails";
 import { modelPortfolios } from "@shared/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { logger } from "../logger";
@@ -1419,8 +1420,11 @@ async function enrichHoldingInternal(h: any): Promise<any> {
         const anyGrowth = results?.find(
           (x) => x.schemeName.toUpperCase().includes("GROWTH") && !x.schemeName.toUpperCase().includes("DIRECT"),
         );
-        // Fallback order: Regular Growth > any non-Direct Growth > first result
-        schemeCode = (regularGrowth ?? anyGrowth ?? results?.[0])?.schemeCode ?? null;
+        const nonDirectNonIdcw = results?.find(
+          (x) => !/\b(direct|idcw|dividend)\b/i.test(x.schemeName),
+        );
+        // Fallback order: Regular Growth > any non-Direct Growth > any non-Direct/non-IDCW scheme
+        schemeCode = (regularGrowth ?? anyGrowth ?? nonDirectNonIdcw)?.schemeCode ?? null;
       }
     }
 
@@ -6876,12 +6880,12 @@ modelPortfoliosRouter.post("/from-ai-strategy", async (req: Request, res: Respon
       });
     }
 
-    // Resolve missing ISINs from listed_stocks
+    // Resolve missing ISINs from listed_stocks on readDb
     const symbols = stocks.map((s: any) => String(s.symbol || "").toUpperCase()).filter(Boolean);
     const isinMap = new Map<string, string>();
     if (symbols.length > 0) {
       try {
-        const lsRows = await db.execute(sql`
+        const lsRows = await readDb.execute(sql`
           SELECT symbol, isin FROM listed_stocks
           WHERE symbol IN (${sql.join(symbols.map((s) => sql`${s}`), sql`, `)})
             AND isin IS NOT NULL
@@ -6896,10 +6900,10 @@ modelPortfoliosRouter.post("/from-ai-strategy", async (req: Request, res: Respon
       }
     }
 
-    // Determine unique portfolio code
+    // Determine unique portfolio code via readDb
     let finalCode = portfolioCode;
     if (!finalCode) {
-      const existingCodes = await db.execute(sql`
+      const existingCodes = await readDb.execute(sql`
         SELECT portfolio_code FROM model_portfolios
         WHERE portfolio_code LIKE 'FP-AI-%'
         ORDER BY id DESC LIMIT 1
@@ -6909,10 +6913,31 @@ modelPortfoliosRouter.post("/from-ai-strategy", async (req: Request, res: Respon
       finalCode = `FP-AI-${nextNum}`;
     }
 
+    // Enforce server-side FASP-AI v3.0 / APRE §5.2 concentration & inverse-volatility guardrails
+    const rawWeightSum = stocks.reduce((sum: number, s: any) => sum + (Number(s.weight) || 0), 0);
+    const guardedWeightsMap = computeGuardedPortfolioWeights(
+      stocks.map((s: any, idx: number) => ({
+        id: String(s.id ?? s.symbol ?? idx),
+        symbol: String(s.symbol || "").toUpperCase(),
+        sector: s.sector || "General",
+        confidence: Number(s.confidence) || 75,
+        volatility: Number(s.volatility) || undefined,
+        beta: Number(s.beta) || undefined,
+      })),
+      riskProfile,
+    );
+    const useServerGuardedWeights =
+      Math.abs(rawWeightSum - 100) > 0.5 ||
+      stocks.some((s: any) => s.weight == null);
+
     // Format holdings
     const holdings = stocks.map((s: any, idx: number) => {
       const sym = String(s.symbol || "").toUpperCase();
+      const key = String(s.id ?? s.symbol ?? idx);
       const isin = s.isin || isinMap.get(sym) || null;
+      const resolvedWeight = useServerGuardedWeights
+        ? Number(guardedWeightsMap[key] ?? (100 / stocks.length).toFixed(2))
+        : Number(s.weight);
       return {
         rank: idx + 1,
         name: s.companyName || s.name || s.symbol,
@@ -6920,8 +6945,8 @@ modelPortfoliosRouter.post("/from-ai-strategy", async (req: Request, res: Respon
         isin,
         type: "equity",
         sector: s.sector || "General",
-        weight: Number(s.weight ?? (100 / stocks.length).toFixed(2)),
-        targetWeight: Number(s.weight ?? (100 / stocks.length).toFixed(2)),
+        weight: resolvedWeight,
+        targetWeight: resolvedWeight,
         currentPrice: s.currentPrice ? Number(s.currentPrice) : undefined,
         currentReturn: s.returns?.returns1Y ?? s.return_1y ?? undefined,
         confidence: s.confidence ? Number(s.confidence) : undefined,

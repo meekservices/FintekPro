@@ -11,10 +11,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollableTabsList } from "@/components/ScrollableTabsList";
 import { Separator } from "@/components/ui/separator";
-import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
 	Brain,
@@ -29,9 +28,8 @@ import {
 	IndianRupee,
 	PieChart,
 } from "lucide-react";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { format } from "date-fns";
 
 interface AIRecommendation {
 	id: string;
@@ -42,8 +40,12 @@ interface AIRecommendation {
 	expectedImpact: string;
 	actionRequired: string;
 	estimatedCost?: number;
+	taxImplication?: string;
 	timeframe: string;
 	riskLevel: "low" | "medium" | "high";
+	confidenceScore?: number;
+	modelVersion?: string;
+	engineVersion?: string;
 }
 
 interface InvestmentProposal {
@@ -58,11 +60,15 @@ interface InvestmentProposal {
 		suggestedInstruments: {
 			name: string;
 			symbol: string;
+			isin?: string;
 			type: string;
+			planType?: string;
 			recommendedAmount: number;
+			allocationPercent?: number;
 			reasoning: string;
 			riskLevel: string;
 			expectedReturn?: string;
+			catalogVerified?: boolean;
 		}[];
 	}[];
 	riskAssessment: {
@@ -82,8 +88,15 @@ interface InvestmentProposal {
 		timeframe: string;
 		priority: "high" | "medium" | "low";
 	}[];
-	generatedAt: Date;
-	validUntil: Date;
+	generatedAt: string | Date;
+	validUntil: string | Date;
+	engine_version?: string;
+	model_version?: string;
+	calculation_timestamp?: string;
+	confidence_score?: number;
+	factors_considered?: string[];
+	disclaimer?: string;
+	human_advisor_review_required?: boolean;
 }
 
 interface AIPortfolioRecommendationsProps {
@@ -94,7 +107,9 @@ export default function AIPortfolioRecommendations({
 	portfolioId,
 }: AIPortfolioRecommendationsProps) {
 	const [activeTab, setActiveTab] = useState("rebalancing");
-	const [additionalCapital, setAdditionalCapital] = useState<number>(0);
+	const [additionalCapital, setAdditionalCapital] = useState<number>(100000);
+	const [generatedProposal, setGeneratedProposal] =
+		useState<InvestmentProposal | null>(null);
 	const { toast } = useToast();
 
 	// AI Rebalancing Recommendations Query
@@ -105,39 +120,37 @@ export default function AIPortfolioRecommendations({
 	} = useQuery({
 		queryKey: [`/api/ai/portfolios/${portfolioId}/rebalancing-recommendations`],
 		enabled: !!portfolioId,
-		staleTime: 5 * 60 * 1000, // 5 minutes
+		staleTime: 5 * 60 * 1000,
 		refetchOnWindowFocus: false,
 	});
 
-	// AI Investment Proposal Mutation
+	// AI Investment Proposal Mutation (passes JSON payload directly per apiRequest(method, url, body) contract)
 	const investmentProposalMutation = useMutation({
-		mutationFn: async (data: { additionalCapital: number }) => {
+		mutationFn: async (payload: { additionalCapital: number }) => {
 			return apiRequest(
 				"POST",
 				`/api/ai/portfolios/${portfolioId}/investment-proposal`,
-				{ body: data },
+				payload,
 			);
 		},
-		onSuccess: (data: any) => {
-			if (data?.success) {
+		onSuccess: (response: any) => {
+			if (response?.success && response?.data) {
+				setGeneratedProposal(response.data as InvestmentProposal);
 				toast({
-					title: "Investment Proposal Generated",
+					title: "FASP-AI Proposal Generated",
 					description:
-						"AI has analyzed your portfolio and generated personalized recommendations.",
-				});
-				queryClient.invalidateQueries({
-					queryKey: [`/api/ai/portfolios/${portfolioId}/investment-proposal`],
+						"Governed multi-asset proposal grounded against verified Regular-Growth & exchange catalogs.",
 				});
 			} else {
 				toast({
 					title: "Generation Failed",
 					description:
-						data?.message || "Unable to generate investment proposal",
+						response?.message || "Unable to generate investment proposal",
 					variant: "destructive",
 				});
 			}
 		},
-		onError: (error) => {
+		onError: () => {
 			toast({
 				title: "Error",
 				description:
@@ -148,7 +161,9 @@ export default function AIPortfolioRecommendations({
 	});
 
 	const handleGenerateProposal = () => {
-		investmentProposalMutation.mutate({ additionalCapital });
+		investmentProposalMutation.mutate({
+			additionalCapital: Math.max(0, Number(additionalCapital) || 0),
+		});
 	};
 
 	const getPriorityColor = (priority: string) => {
@@ -180,19 +195,28 @@ export default function AIPortfolioRecommendations({
 	const rebalancingRecommendations: AIRecommendation[] =
 		(rebalancingData as any)?.data || [];
 	const portfolioSummary = (rebalancingData as any)?.portfolioSummary;
+	const rebalancingMeta = (rebalancingData as any)?.meta;
 
 	return (
 		<div className="space-y-6" data-testid="ai-portfolio-recommendations">
 			{/* Header */}
 			<Card className="bg-gradient-to-r from-purple-50 to-blue-50 dark:from-purple-900/20 dark:to-blue-900/20 border-purple-200 dark:border-purple-800">
 				<CardHeader>
-					<CardTitle className="flex items-center text-purple-700 dark:text-purple-300">
-						<Brain className="w-6 h-6 mr-2" />
-						AI-Powered Portfolio Intelligence
-					</CardTitle>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<CardTitle className="flex items-center text-purple-700 dark:text-purple-300">
+							<Brain className="w-6 h-6 mr-2" />
+							AI-Powered Portfolio Intelligence
+						</CardTitle>
+						{rebalancingMeta?.version && (
+							<Badge variant="outline" className="text-xs font-mono">
+								<LucideShield className="w-3 h-3 mr-1 text-emerald-600" />
+								{rebalancingMeta.version}
+							</Badge>
+						)}
+					</div>
 					<CardDescription className="text-purple-600 dark:text-purple-400">
-						Get personalized investment recommendations and portfolio
-						optimization powered by advanced AI analysis
+						Live Mark-to-Market STCG/LTCG tax-aware rebalancing, look-through
+						X-Ray diagnostics, and SEBI-governed Regular-Growth proposals
 					</CardDescription>
 				</CardHeader>
 			</Card>
@@ -203,16 +227,16 @@ export default function AIPortfolioRecommendations({
 					<CardHeader>
 						<CardTitle className="flex items-center">
 							<PieChart className="w-5 h-5 mr-2 text-blue-600" />
-							Portfolio Overview
+							Live Mark-to-Market Overview
 						</CardTitle>
 					</CardHeader>
 					<CardContent>
-						<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+						<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
 							<div className="text-center">
 								<div className="text-2xl font-bold text-green-600">
 									₹{portfolioSummary.totalValue?.toLocaleString("en-IN") || "0"}
 								</div>
-								<div className="text-sm text-muted-foreground">Total Value</div>
+								<div className="text-sm text-muted-foreground">Live MTM Value</div>
 							</div>
 							<div className="text-center">
 								<div className="text-2xl font-bold text-blue-600">
@@ -222,18 +246,27 @@ export default function AIPortfolioRecommendations({
 							</div>
 							<div className="text-center">
 								<div
-									className={`text-2xl font-bold ${portfolioSummary.performance?.totalGainLossPercent >= 0 ? "text-green-600" : "text-red-600"}`}
+									className={`text-2xl font-bold ${(portfolioSummary.performance?.totalGainLossPercent ?? 0) >= 0 ? "text-green-600" : "text-red-600"}`}
 								>
-									{portfolioSummary.performance?.totalGainLossPercent > 0
+									{(portfolioSummary.performance?.totalGainLossPercent ?? 0) > 0
 										? "+"
 										: ""}
-									{portfolioSummary.performance?.totalGainLossPercent?.toFixed(
-										2,
-									) || "0.00"}
+									{portfolioSummary.performance?.totalGainLossPercent?.toFixed(2) ||
+										"0.00"}
 									%
 								</div>
 								<div className="text-sm text-muted-foreground">
-									Total Return
+									Unrealized Return
+								</div>
+							</div>
+							<div className="text-center">
+								<div className="text-2xl font-bold text-purple-600">
+									{portfolioSummary.xraySummary?.diversificationScore != null
+										? `${Math.round(portfolioSummary.xraySummary.diversificationScore)}/100`
+										: "—"}
+								</div>
+								<div className="text-sm text-muted-foreground">
+									X-Ray Diversification
 								</div>
 							</div>
 						</div>
@@ -307,7 +340,7 @@ export default function AIPortfolioRecommendations({
 												<CardTitle className="text-lg mb-2">
 													{rec.title}
 												</CardTitle>
-												<div className="flex items-center space-x-2">
+												<div className="flex flex-wrap items-center gap-2">
 													<Badge className={getPriorityColor(rec.priority)}>
 														{(rec.priority || "medium").toUpperCase()} Priority
 													</Badge>
@@ -321,6 +354,14 @@ export default function AIPortfolioRecommendations({
 														<Clock className="w-3 h-3 mr-1" />
 														{rec.timeframe}
 													</Badge>
+													{rec.confidenceScore != null && (
+														<Badge
+															variant="outline"
+															className="border-emerald-300 text-emerald-700 dark:text-emerald-300"
+														>
+															Confidence: {rec.confidenceScore}%
+														</Badge>
+													)}
 												</div>
 											</div>
 										</div>
@@ -328,7 +369,7 @@ export default function AIPortfolioRecommendations({
 									<CardContent>
 										<div className="space-y-4">
 											<div>
-												<h4 className="font-medium text-blue-700 dark:text-blue-300 mb-2">
+												<h4 className="font-medium text-blue-700 dark:text-blue-300 mb-1">
 													Recommendation
 												</h4>
 												<p className="text-muted-foreground text-sm">
@@ -337,37 +378,49 @@ export default function AIPortfolioRecommendations({
 											</div>
 
 											<div>
-												<h4 className="font-medium text-green-700 dark:text-green-300 mb-2">
-													Reasoning
+												<h4 className="font-medium text-green-700 dark:text-green-300 mb-1">
+													Quantitative & Tax Rationale
 												</h4>
-												<p className="text-muted-foreground text-sm">
+												<p className="text-muted-foreground text-sm whitespace-pre-line">
 													{rec.reasoning}
 												</p>
 											</div>
 
-											<div>
-												<h4 className="font-medium text-purple-700 dark:text-purple-300 mb-2">
-													Expected Impact
-												</h4>
-												<p className="text-muted-foreground text-sm">
-													{rec.expectedImpact}
-												</p>
+											<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+												<div>
+													<h4 className="font-medium text-purple-700 dark:text-purple-300 mb-1">
+														Expected Impact
+													</h4>
+													<p className="text-muted-foreground text-sm">
+														{rec.expectedImpact}
+													</p>
+												</div>
+												{rec.taxImplication && (
+													<div>
+														<h4 className="font-medium text-amber-700 dark:text-amber-300 mb-1">
+															STCG / LTCG Tax Implication
+														</h4>
+														<p className="text-muted-foreground text-sm">
+															{rec.taxImplication}
+														</p>
+													</div>
+												)}
 											</div>
 
 											<Separator />
 
 											<div>
-												<h4 className="font-medium text-orange-700 dark:text-orange-300 mb-2 flex items-center">
+												<h4 className="font-medium text-orange-700 dark:text-orange-300 mb-1 flex items-center">
 													<CheckCircle className="w-4 h-4 mr-1" />
-													Action Required
+													Decision Support Action (Requires Confirmation)
 												</h4>
 												<p className="text-muted-foreground text-sm">
 													{rec.actionRequired}
 												</p>
-												{rec.estimatedCost && (
+												{rec.estimatedCost != null && rec.estimatedCost > 0 && (
 													<p className="text-sm text-muted-foreground mt-1">
 														<IndianRupee className="w-3 h-3 inline mr-1" />
-														Estimated Cost: ₹
+														Estimated Tax / Friction Cost: ₹
 														{rec.estimatedCost.toLocaleString("en-IN")}
 													</p>
 												)}
@@ -395,6 +448,8 @@ export default function AIPortfolioRecommendations({
 							</CardContent>
 						</Card>
 					)}
+
+					<AIAdvisoryDisclosure variant="compact" />
 				</TabsContent>
 
 				{/* Investment Proposal Tab */}
@@ -403,20 +458,25 @@ export default function AIPortfolioRecommendations({
 						<CardHeader>
 							<CardTitle className="flex items-center">
 								<Target className="w-5 h-5 mr-2 text-purple-600" />
-								Generate Investment Proposal
+								Generate FASP-AI Investment Proposal
 							</CardTitle>
 							<CardDescription>
-								Get a comprehensive AI-generated investment proposal based on
-								your portfolio and goals
+								Constructs an exact-reconciled multi-asset proposal grounded
+								against FintekPro's SEBI Regular-Growth MF, NSE Equity, and
+								Sovereign/AAA Bond catalog
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
 							<div className="space-y-4">
 								<div>
-									<label className="block text-sm font-medium mb-2">
+									<label
+										htmlFor="input-additional-capital"
+										className="block text-sm font-medium mb-2"
+									>
 										Additional Investment Capital (₹)
 									</label>
 									<Input
+										id="input-additional-capital"
 										type="number"
 										placeholder="e.g. 100000"
 										value={additionalCapital || ""}
@@ -426,8 +486,8 @@ export default function AIPortfolioRecommendations({
 										data-testid="input-additional-capital"
 									/>
 									<p className="text-xs text-muted-foreground mt-1">
-										Optional: Specify additional capital you want to invest for
-										personalized recommendations
+										Specify deployable capital for exact Rupee allocation across
+										verified instruments
 									</p>
 								</div>
 
@@ -440,7 +500,7 @@ export default function AIPortfolioRecommendations({
 									{investmentProposalMutation.isPending ? (
 										<>
 											<RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-											Generating Proposal...
+											Generating Governed Proposal...
 										</>
 									) : (
 										<>
@@ -453,15 +513,213 @@ export default function AIPortfolioRecommendations({
 						</CardContent>
 					</Card>
 
-					<Alert>
-						<AlertTriangle className="h-4 w-4" />
-						<AlertDescription>
-							<strong>Disclaimer:</strong> AI-generated recommendations are for
-							informational purposes only and should not be considered as
-							financial advice. Please consult with a qualified financial
-							advisor before making investment decisions.
-						</AlertDescription>
-					</Alert>
+					{/* Render Generated FASP-AI Governed Proposal */}
+					{generatedProposal && (
+						<div className="space-y-4" data-testid="generated-ai-proposal">
+							{generatedProposal.human_advisor_review_required && (
+								<Alert className="border-amber-300 bg-amber-50 dark:bg-amber-950/30">
+									<AlertTriangle className="h-4 w-4 text-amber-600" />
+									<AlertDescription className="text-amber-800 dark:text-amber-300 text-xs">
+										<strong>Human Advisor Review Recommended:</strong> FASP-AI
+										governance flagged this proposal for review by a
+										SEBI-registered RIA / CA advisor prior to execution.
+									</AlertDescription>
+								</Alert>
+							)}
+
+							<Card className="border-purple-200 dark:border-purple-800">
+								<CardHeader>
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<CardTitle className="text-xl">
+											{generatedProposal.title}
+										</CardTitle>
+										<div className="flex flex-wrap items-center gap-2">
+											{generatedProposal.confidence_score != null && (
+												<Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+													Confidence: {generatedProposal.confidence_score}%
+												</Badge>
+											)}
+											{generatedProposal.engine_version && (
+												<Badge variant="outline" className="font-mono text-xs">
+													{generatedProposal.engine_version}
+												</Badge>
+											)}
+										</div>
+									</div>
+									<CardDescription className="text-sm whitespace-pre-line pt-1">
+										{generatedProposal.summary}
+									</CardDescription>
+								</CardHeader>
+								<CardContent className="space-y-6">
+									<div className="flex flex-wrap items-center justify-between gap-4 p-3 rounded-lg bg-muted/50">
+										<div>
+											<div className="text-xs text-muted-foreground">
+												Total Recommended Deployment
+											</div>
+											<div className="text-xl font-bold text-purple-700 dark:text-purple-300">
+												₹
+												{generatedProposal.totalRecommendedInvestment.toLocaleString(
+													"en-IN",
+												)}
+											</div>
+										</div>
+										<div>
+											<div className="text-xs text-muted-foreground">
+												Overall Risk Band
+											</div>
+											<Badge
+												className={getRiskColor(
+													generatedProposal.riskAssessment?.overallRisk ||
+														"medium",
+												)}
+											>
+												{(
+													generatedProposal.riskAssessment?.overallRisk ||
+													"medium"
+												).toUpperCase()}
+											</Badge>
+										</div>
+										{generatedProposal.model_version && (
+											<div>
+												<div className="text-xs text-muted-foreground">
+													Model Provider
+												</div>
+												<div className="text-xs font-mono">
+													{generatedProposal.model_version}
+												</div>
+											</div>
+										)}
+									</div>
+
+									{/* Factors Considered (FASP-AI Explainability) */}
+									{generatedProposal.factors_considered &&
+										generatedProposal.factors_considered.length > 0 && (
+											<div>
+												<h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+													Factors Considered (FASP-AI Explainability Layer)
+												</h4>
+												<div className="flex flex-wrap gap-1.5">
+													{generatedProposal.factors_considered.map(
+														(factor, idx) => (
+															<Badge
+																key={idx}
+																variant="secondary"
+																className="text-xs font-normal"
+															>
+																{factor}
+															</Badge>
+														),
+													)}
+												</div>
+											</div>
+										)}
+
+									{/* Asset Allocation Sleeves & Catalog-Grounded Instruments */}
+									<div className="space-y-4">
+										{generatedProposal.recommendations.map((bucket, bIdx) => (
+											<Card key={bIdx} className="border-border/70">
+												<CardHeader className="pb-3">
+													<div className="flex items-center justify-between">
+														<CardTitle className="text-base">
+															{bucket.assetType} Sleeve
+														</CardTitle>
+														<Badge variant="outline">
+															Current {bucket.currentAllocation}% → Target{" "}
+															{bucket.recommendedAllocation}%
+														</Badge>
+													</div>
+												</CardHeader>
+												<CardContent className="space-y-3">
+													{bucket.suggestedInstruments.map((inst, iIdx) => (
+														<div
+															key={iIdx}
+															className="p-3 rounded-lg border bg-background flex flex-col md:flex-row md:items-center justify-between gap-3"
+														>
+															<div className="space-y-1">
+																<div className="flex flex-wrap items-center gap-2">
+																	<span className="font-semibold text-sm">
+																		{inst.name}
+																	</span>
+																	<Badge
+																		variant="outline"
+																		className="text-[11px] font-mono"
+																	>
+																		{inst.symbol}
+																	</Badge>
+																	{inst.planType && (
+																		<Badge
+																			variant="secondary"
+																			className="text-[11px]"
+																		>
+																			{inst.planType}
+																		</Badge>
+																	)}
+																</div>
+																<p className="text-xs text-muted-foreground">
+																	{inst.reasoning}
+																</p>
+																{inst.expectedReturn && (
+																	<p className="text-xs text-emerald-700 dark:text-emerald-400">
+																		Benchmark Range: {inst.expectedReturn}
+																	</p>
+																)}
+															</div>
+															<div className="text-left md:text-right shrink-0">
+																<div className="text-base font-bold">
+																	₹
+																	{inst.recommendedAmount.toLocaleString(
+																		"en-IN",
+																	)}
+																</div>
+																{inst.allocationPercent != null && (
+																	<div className="text-xs text-muted-foreground">
+																		{inst.allocationPercent}% of capital
+																	</div>
+																)}
+															</div>
+														</div>
+													))}
+												</CardContent>
+											</Card>
+										))}
+									</div>
+
+									{/* Implementation Plan */}
+									{generatedProposal.implementationPlan?.length > 0 && (
+										<div className="space-y-2">
+											<h4 className="text-sm font-semibold">
+												Advisor-Confirmed Implementation Plan
+											</h4>
+											<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+												{generatedProposal.implementationPlan.map((phase) => (
+													<div
+														key={phase.phase}
+														className="p-3 rounded-lg border bg-muted/30 space-y-1"
+													>
+														<div className="flex items-center justify-between">
+															<span className="text-sm font-medium">
+																Phase {phase.phase}: {phase.title}
+															</span>
+															<Badge variant="outline" className="text-xs">
+																{phase.timeframe}
+															</Badge>
+														</div>
+														<ul className="text-xs text-muted-foreground list-disc list-inside space-y-0.5">
+															{phase.actions.map((act, aIdx) => (
+																<li key={aIdx}>{act}</li>
+															))}
+														</ul>
+													</div>
+												))}
+											</div>
+										</div>
+									)}
+								</CardContent>
+							</Card>
+						</div>
+					)}
+
+					<AIAdvisoryDisclosure variant="compact" />
 				</TabsContent>
 			</Tabs>
 		</div>

@@ -22,7 +22,7 @@
  *      All writes include updated_at + source: "ai".
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
   rebalanceProposals,
   irisRebalanceExecutions,
@@ -195,8 +195,8 @@ export async function generateClientRebalanceProposal(
   const t0        = Date.now();
   const timestamp = new Date().toISOString();
 
-  // Load model portfolio
-  const mpRows = await db.execute(
+  // Load model portfolio from read replica
+  const mpRows = await readDb.execute(
     sql`SELECT id, allocation, drift_threshold FROM model_portfolios WHERE id = ${modelPortfolioId} LIMIT 1`,
   );
   const mp = ((mpRows as any).rows ?? mpRows)[0];

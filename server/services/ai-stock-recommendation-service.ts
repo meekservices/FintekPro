@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { dailyPicks, listedStocks, stockFinancialMetrics } from "@shared/schema";
 import {
 	eq,
@@ -336,7 +336,7 @@ class AIStockRecommendationService {
 				conditions.push(inArray(listedStocks.marketCap, marketCap));
 			}
 
-			let eligibleStocks = await db
+			let eligibleStocks = await readDb
 				.select()
 				.from(listedStocks)
 				.where(and(...conditions))
@@ -2328,7 +2328,7 @@ Provide analysis in JSON format:
 			const activeEntryMap = new Map<string, number>();
 			if (anchorFromActivePicks) {
 				try {
-					const activeRows = await db
+					const activeRows = await readDb
 						.select({
 							symbol: dailyPicks.symbol,
 							recoPrice: dailyPicks.recoPrice,
@@ -2592,7 +2592,7 @@ Provide analysis in JSON format:
 		try {
 			const canonical = resolveCanonicalEquityIdentity({ symbol });
 			const symUpper = (canonical?.symbol || symbol).trim().toUpperCase();
-			const stocks = await db
+			const stocks = await readDb
 				.select()
 				.from(listedStocks)
 				.where(sql`UPPER(${listedStocks.symbol}) = ${symUpper}`)

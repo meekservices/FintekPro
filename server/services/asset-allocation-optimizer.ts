@@ -152,7 +152,7 @@ export const ASSET_CLASSES: AssetClass[] = [
 	{
 		type: "money_market",
 		name: "Money Market/Liquid Funds",
-		expectedReturn: 5.5,
+		expectedReturn: 6.4,
 		volatility: 1,
 		minAllocation: 0,
 		maxAllocation: 30,
@@ -162,8 +162,8 @@ export const ASSET_CLASSES: AssetClass[] = [
 	{
 		type: "gold",
 		name: "Gold/Precious Metals",
-		expectedReturn: 6,
-		volatility: 12,
+		expectedReturn: 10.5,
+		volatility: 14,
 		minAllocation: 0,
 		maxAllocation: 15,
 		liquidityScore: 9,
@@ -366,12 +366,26 @@ class AssetAllocationOptimizer {
 
 		const result: Record<string, number> = {};
 		try {
-			const { db } = await import("../db");
+			const { readDb } = await import("../db");
+			const { ccilMarketService } = await import("./ccil-market-service");
 			const { modelPortfolioHoldings } = await import("@shared/schema");
 			const { isNull, avg, sql: drizzleSql } = await import("drizzle-orm");
 
-			// Source 1: Aggregate average cagr_1y per (asset_class, sub_category) from active holdings
-			const rows = await db
+			// Anchor risk-free rate & sovereign debt Capital Market Assumptions to live CCIL 10Y G-Sec & TREPS yields
+			const benchmarks = await ccilMarketService.getSovereignBenchmarks().catch(() => null);
+			const gsec10Y = benchmarks?.data?.sovereignYields?.find((y) => y.tenor === "10Y")?.yieldPercent;
+			const trepsRate = benchmarks?.data?.treps?.weightedAverageRate;
+			if (gsec10Y && gsec10Y > 3 && gsec10Y < 15) {
+				this.riskFreeRate = Number(gsec10Y.toFixed(2));
+				result["government_bonds"] = Number((gsec10Y + 0.25).toFixed(2));
+				result["corporate_bonds"] = Number((gsec10Y + 1.35).toFixed(2));
+				result["money_market"] = Number(
+					(trepsRate && trepsRate > 3 ? trepsRate : Math.max(5.0, gsec10Y - 0.45)).toFixed(2),
+				);
+			}
+
+			// Source 1: Aggregate average cagr_1y per (asset_class, sub_category) from active holdings (readDb)
+			const rows = await readDb
 				.select({
 					assetClass:  modelPortfolioHoldings.assetClass,
 					subCategory: modelPortfolioHoldings.subCategory,
@@ -394,9 +408,8 @@ class AssetAllocationOptimizer {
 				}
 			}
 
-			// Source 2: Supplement equity returns from screener_derived_metrics (Audit #7 upgrade)
-			// This makes the efficient frontier market-adaptive rather than using only portfolio history.
-			const screenerReturns = await db.execute(drizzleSql`
+			// Source 2: Supplement equity returns from screener_derived_metrics on readDb
+			const screenerReturns = await readDb.execute(drizzleSql`
 				SELECT
 					AVG(return_1y) FILTER (WHERE sector NOT IN ('Debt','Liquid') AND market_cap_category = 'Large Cap') AS large_cap_return,
 					AVG(return_1y) FILTER (WHERE sector NOT IN ('Debt','Liquid') AND market_cap_category = 'Mid Cap') AS mid_cap_return,

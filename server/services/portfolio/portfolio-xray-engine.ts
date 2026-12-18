@@ -23,7 +23,7 @@
  * @compliance GCR v1.0 / FASP-AI v3.1
  */
 
-import { db } from "../../db";
+import { readDb as db } from "../../db";
 import { telemetryBus } from "../engine-telemetry-bus";
 import { centralMacroContextBus } from "../macro/central-macro-context-bus";
 import {
