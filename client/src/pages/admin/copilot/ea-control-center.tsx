@@ -10,6 +10,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import OwnAccountProfitTargetPanel from "@/components/admin/OwnAccountProfitTargetPanel";
+import { authedFetch } from "@/lib/queryClient";
 
 type BookingType =
 	| "flight"
@@ -74,7 +75,7 @@ export default function IrisEaControlCenterPage() {
 	const { data: overviewRes } = useQuery({
 		queryKey: ["iris-ea-overview"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/ea/overview");
+			const r = await authedFetch("/api/admin/copilot/ea/overview");
 			return r.json();
 		},
 		refetchInterval: 30_000,
@@ -83,7 +84,7 @@ export default function IrisEaControlCenterPage() {
 	const { data: bookingsRes, isLoading } = useQuery({
 		queryKey: ["iris-ea-bookings", statusFilter],
 		queryFn: async () => {
-			const r = await fetch(
+			const r = await authedFetch(
 				`/api/admin/copilot/ea/bookings?limit=50${statusFilter ? `&status=${statusFilter}` : ""}`,
 			);
 			return r.json();
@@ -98,7 +99,7 @@ export default function IrisEaControlCenterPage() {
 	} = useQuery({
 		queryKey: ["iris-ea-financial-briefing"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/ea/financial-briefing");
+			const r = await authedFetch("/api/admin/copilot/ea/financial-briefing");
 			return r.json();
 		},
 		refetchInterval: 60_000,
@@ -107,7 +108,7 @@ export default function IrisEaControlCenterPage() {
 	const { data: ownPolicyRes } = useQuery({
 		queryKey: ["iris-ea-own-account-policy"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/ea/own-account/policy");
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/policy");
 			return r.json();
 		},
 	});
@@ -115,7 +116,7 @@ export default function IrisEaControlCenterPage() {
 	const { data: ownActionsRes } = useQuery({
 		queryKey: ["iris-ea-own-account-actions"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/ea/own-account/actions?limit=25");
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/actions?limit=25");
 			return r.json();
 		},
 		refetchInterval: 30_000,
@@ -133,7 +134,7 @@ export default function IrisEaControlCenterPage() {
 		setSavingPolicy(true);
 		setPolicyMsg(null);
 		try {
-			const r = await fetch("/api/admin/copilot/ea/own-account/policy", {
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/policy", {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(patch),
@@ -161,7 +162,7 @@ export default function IrisEaControlCenterPage() {
 		}
 		setOwnSubmitting(true);
 		try {
-			const r = await fetch("/api/admin/copilot/ea/own-account/actions", {
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/actions", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -193,7 +194,7 @@ export default function IrisEaControlCenterPage() {
 	async function handleConfirmOwnAction(id: string, decision: "approve" | "reject") {
 		setOwnActionMsg(null);
 		const existingToken = ownConfirmTokens[id];
-		const r = await fetch(`/api/admin/copilot/ea/own-account/actions/${id}/confirm`, {
+		const r = await authedFetch(`/api/admin/copilot/ea/own-account/actions/${id}/confirm`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -238,7 +239,7 @@ export default function IrisEaControlCenterPage() {
 				.map((s) => s.trim())
 				.filter((s) => s.includes("@"));
 
-			const resp = await fetch("/api/admin/copilot/ea/bookings", {
+			const resp = await authedFetch("/api/admin/copilot/ea/bookings", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -282,7 +283,7 @@ export default function IrisEaControlCenterPage() {
 		id: string,
 		decision: "approve" | "complete" | "reject",
 	) {
-		await fetch(`/api/admin/copilot/ea/bookings/${id}/decision`, {
+		await authedFetch(`/api/admin/copilot/ea/bookings/${id}/decision`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ decision }),

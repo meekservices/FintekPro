@@ -12,6 +12,7 @@
  */
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 type ProfitTargetState =
 	| "DISABLED"
@@ -135,7 +136,7 @@ export default function OwnAccountProfitTargetPanel() {
 	const { data: res, isLoading } = useQuery({
 		queryKey: ["own-account-profit-target"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/ea/own-account/profit-target");
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/profit-target");
 			return r.json();
 		},
 		refetchInterval: 60_000,
@@ -161,7 +162,7 @@ export default function OwnAccountProfitTargetPanel() {
 		setBusy(true);
 		setMsg(null);
 		try {
-			const r = await fetch("/api/admin/copilot/ea/own-account/profit-target", {
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/profit-target", {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(patch),
@@ -178,7 +179,7 @@ export default function OwnAccountProfitTargetPanel() {
 		setBusy(true);
 		setMsg(null);
 		try {
-			const r = await fetch("/api/admin/copilot/ea/own-account/profit-target/sweep", {
+			const r = await authedFetch("/api/admin/copilot/ea/own-account/profit-target/sweep", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ dryRun }),

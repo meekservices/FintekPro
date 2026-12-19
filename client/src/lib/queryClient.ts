@@ -81,6 +81,45 @@ export function clearCsrfToken(): void {
 	clearStoredSessionId();
 }
 
+/**
+ * Purpose: Drop-in replacement for `fetch()` that attaches FintekPro auth context
+ *          (cookies, X-Session-ID fallback, X-Pin-Device-Token, CSRF on mutations) while
+ *          still returning a raw `Response` (callers keep using `r.ok` / `r.json()`).
+ * Inputs: url, optional RequestInit. Outputs: Promise<Response> (does NOT throw on 4xx/5xx).
+ * Edge cases: Fetches a CSRF token on demand for POST/PUT/PATCH/DELETE and retries once
+ *             if the server rejects the CSRF token.
+ */
+export async function authedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+	const method = (init.method || "GET").toUpperCase();
+	const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+	const build = (): Headers => {
+		const h = new Headers(init.headers || {});
+		const sid = getStoredSessionId();
+		if (sid && !h.has("X-Session-ID")) h.set("X-Session-ID", sid);
+		const pin = getStoredPinDeviceToken();
+		if (pin && !h.has("X-Pin-Device-Token")) h.set("X-Pin-Device-Token", pin);
+		if (isMutating && csrfToken) h.set("X-CSRF-Token", csrfToken);
+		if (isMutating && !h.has("X-Idempotency-Key") && typeof crypto?.randomUUID === "function") {
+			h.set("X-Idempotency-Key", crypto.randomUUID());
+		}
+		return h;
+	};
+	if (isMutating && !csrfToken) await fetchCsrfToken();
+	let res = await fetch(url, { ...init, method, headers: build(), credentials: "include" });
+	if (isMutating && res.status === 403) {
+		const data = await res.clone().json().catch(() => ({}) as Record<string, unknown>);
+		const code = (data as { code?: string })?.code;
+		if (code === "CSRF_TOKEN_REQUIRED" || code === "CSRF_TOKEN_INVALID" || code === "CSRF_ERROR") {
+			csrfToken = null;
+			await fetchCsrfToken();
+			res = await fetch(url, { ...init, method, headers: build(), credentials: "include" });
+		}
+	}
+	const refreshed = res.headers.get("x-csrf-token-refresh");
+	if (refreshed) csrfToken = refreshed;
+	return res;
+}
+
 const EXCLUDED_401_ENDPOINTS = [
 	"/api/user",
 	"/api/cart",
