@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import OwnAccountProfitTargetPanel from "@/components/admin/OwnAccountProfitTargetPanel";
 
 type BookingType =
 	| "flight"
@@ -1106,6 +1107,8 @@ export default function IrisEaControlCenterPage() {
 								</div>
 							)}
 						</div>
+
+						<OwnAccountProfitTargetPanel />
 
 						<div style={{ marginTop: "0.75rem", fontSize: "0.71rem", color: "#94a3b8" }}>
 							{financial?.guardrails?.disclaimer ||

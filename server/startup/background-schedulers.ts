@@ -1361,6 +1361,36 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 			console.log("[PortfolioIntel] 🧠 Portfolio Intelligence Engine active (daily regime + weekly momentum + calendar rebalance + drift refresh + NAV history + nightly quant scorer + 15m algo sweep)");
 		});
 
+		// ── Phase 5e-2: Own-Account Monthly Profit Withdrawal Sweep (Option A) ───
+		// Runs hourly; the service is idempotent per expiry cycle and only acts on/after the
+		// withdrawal date (5th of the month after NSE monthly expiry, next trading day if holiday).
+		// It only STAGES an Iris-EA bank_transfer_draft — Admin 2-step confirmation + bank OTP still required.
+		runStartupTask("Own-Account Profit Withdrawal Sweep", async () => {
+			const HOURLY_SWEEP_MS = 60 * 60 * 1000;
+			const runProfitSweep = () =>
+				runWithClusterLock("cron:own-account-profit-sweep", 900, async () => {
+					try {
+						const { monthlyProfitTargetService } = await import(
+							"../services/own-account/monthly-profit-target-service"
+						);
+						const result = await monthlyProfitTargetService.runProfitSweep(new Date(), {
+							triggeredBy: "cron",
+						});
+						if (result.status !== "NOT_DUE" && result.status !== "DISABLED") {
+							console.log(
+								`[ProfitSweep] 💸 Cycle ${result.cycleId}: ${result.status} — ₹${result.amountInr} (${result.message})`,
+							);
+						}
+					} catch (err: any) {
+						console.warn("[ProfitSweep] Sweep failed (non-fatal, will retry next hour):", err?.message);
+					}
+				});
+			setTimeout(() => {
+				void runProfitSweep();
+				setInterval(() => void runProfitSweep(), HOURLY_SWEEP_MS);
+			}, 60_000);
+		});
+
 		// ── Phase 5f: Autonomous Quant Retraining Pipeline (Self-Learning SOP) ───
 		runStartupTask("Quant Retraining Scheduler", async () => {
 			try {

@@ -94,6 +94,7 @@ import {
 	listOwnAccountActions,
 	confirmOwnAccountAction,
 } from "../services/admin-copilot/eaOwnAccountService";
+import { monthlyProfitTargetService } from "../services/own-account/monthly-profit-target-service";
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
@@ -1639,6 +1640,89 @@ adminCopilotRouter.post(
 			res
 				.status(400)
 				.json(errorResponse(err.message, "EA_OWN_ACCOUNT_CONFIRM_ERROR"));
+		}
+	},
+);
+
+// ── Own-Account Monthly Profit Target Mode (expiry-to-expiry cycles, 5th-of-month withdrawal) ──
+
+const profitTargetConfigSchema = z.object({
+	enabled: z.boolean().optional(),
+	targetPct: z.number().min(0.25).max(5).optional(),
+	monthlyLossLimitPct: z.number().min(0.5).max(10).optional(),
+	dailyLossLimitPct: z.number().min(0.25).max(5).optional(),
+	withdrawalDayOfMonth: z.number().int().min(3).max(10).optional(),
+	onTargetReached: z.enum(["halt", "defensive"]).optional(),
+	withdrawalMode: z.enum(["reserve", "cycle_profit"]).optional(),
+	warmupMonths: z.number().int().min(0).max(12).optional(),
+	profitSideGuards: z.boolean().optional(),
+	maxRiskPerTradePct: z.number().min(0.1).max(50).optional(),
+	resetPrincipal: z.boolean().optional(),
+	engineIds: z.array(z.string().min(1).max(80)).max(10).optional(),
+	beneficiaryLabel: z.string().min(1).max(120).optional(),
+});
+
+/**
+ * GET /ea/own-account/profit-target
+ * Config, live expiry-cycle P&L, current sizing modulation, 12-cycle withdrawal calendar, recent sweeps.
+ */
+adminCopilotRouter.get(
+	"/ea/own-account/profit-target",
+	async (_req: Request, res: Response) => {
+		try {
+			const status = await monthlyProfitTargetService.getStatus();
+			res.json(successResponse(status));
+		} catch (err: any) {
+			res.status(500).json(errorResponse(err.message, "EA_PROFIT_TARGET_STATUS_ERROR"));
+		}
+	},
+);
+
+/**
+ * PUT /ea/own-account/profit-target
+ * Updates the monthly profit target config. The signed-in admin becomes the withdrawal draft owner.
+ */
+adminCopilotRouter.put(
+	"/ea/own-account/profit-target",
+	async (req: Request, res: Response) => {
+		try {
+			const parsed = profitTargetConfigSchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(
+						errorResponse(
+							parsed.error.issues.map((i) => i.message).join("; "),
+							"VALIDATION_ERROR",
+						),
+					);
+			}
+			const user = (req as any).user;
+			const updated = await monthlyProfitTargetService.updateConfig(user.id, parsed.data);
+			res.json(successResponse(updated));
+		} catch (err: any) {
+			res.status(500).json(errorResponse(err.message, "EA_PROFIT_TARGET_UPDATE_ERROR"));
+		}
+	},
+);
+
+/**
+ * POST /ea/own-account/profit-target/sweep
+ * Manually runs the withdrawal sweep (idempotent per cycle). Body: { dryRun?: boolean }.
+ * Only stages an Iris-EA bank_transfer_draft — never moves money.
+ */
+adminCopilotRouter.post(
+	"/ea/own-account/profit-target/sweep",
+	async (req: Request, res: Response) => {
+		try {
+			const dryRun = req.body?.dryRun === true;
+			const result = await monthlyProfitTargetService.runProfitSweep(new Date(), {
+				dryRun,
+				triggeredBy: "api",
+			});
+			res.json(successResponse(result));
+		} catch (err: any) {
+			res.status(500).json(errorResponse(err.message, "EA_PROFIT_SWEEP_ERROR"));
 		}
 	},
 );

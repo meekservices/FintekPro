@@ -33,6 +33,7 @@ import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { riskEngine } from "./compliance/riskEngine";
+import { monthlyProfitTargetService } from "./own-account/monthly-profit-target-service";
 import {
 	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
@@ -2298,6 +2299,20 @@ class PropAlgoPaperEngine {
 				.from(propPaperPositions)
 				.where(eq(propPaperPositions.engineId, seed.engineId));
 
+			// Own-Account Monthly Profit Target guard — risk-REDUCING only (multiplier ∈ [0,1], never catch-up sizing).
+			// closeOpenPositions = monthly loss-limit kill-switch → square off everything in scope this cycle.
+			const profitTargetGuard = await monthlyProfitTargetService.getSizingGuard(seed.engineId);
+			const profitTargetKill = profitTargetGuard.closeOpenPositions === true;
+			if (profitTargetKill && openPositions.length > 0) {
+				logger.warn("[PropAlgoPaperEngine] Monthly loss-limit kill-switch — squaring off open positions", {
+					event: "PROP_PAPER_PROFIT_TARGET_KILL_SWITCH",
+					engineId: seed.engineId,
+					openPositions: openPositions.length,
+					reason: profitTargetGuard.reason,
+					status: "liquidating",
+				});
+			}
+
 			// 1a) Atomic multi-leg option spread MTM & exit (55% Credit Harvester + 14:45 IST Expiry STT Guard + Short-First Unwind)
 			const isOptionContract = (sym: string) => /^[A-Z]+\d{4}\d+(CE|PE)$/i.test(sym);
 			const optionPositions = openPositions.filter((p) => isOptionContract(p.symbol));
@@ -2331,7 +2346,7 @@ class PropAlgoPaperEngine {
 				}
 
 				if (markedLegs.length === optionPositions.length) {
-					const spreadExit = evaluateOptionSpreadExit({
+					const baseSpreadExit = evaluateOptionSpreadExit({
 						legs: markedLegs.map(({ pos, markPrice }) => ({
 							symbol: pos.symbol,
 							side: pos.side,
@@ -2340,6 +2355,14 @@ class PropAlgoPaperEngine {
 							markPrice,
 						})),
 					});
+					const spreadExit =
+						profitTargetKill && !baseSpreadExit.shouldExit
+							? {
+									...baseSpreadExit,
+									shouldExit: true,
+									reason: `Monthly loss-limit kill-switch: ${profitTargetGuard.reason}`,
+								}
+							: baseSpreadExit;
 
 					if (spreadExit.shouldExit) {
 						const unwindPlan = sequenceSpreadUnwindLegs(
@@ -2549,11 +2572,13 @@ class PropAlgoPaperEngine {
 					: 0;
 				const timeStopHit = heldDays >= MAX_HOLDING_DAYS;
 				const shouldExit =
+					profitTargetKill ||
 					(sl > 0 && quote.price <= sl) || (tgt > 0 && quote.price >= tgt) || timeStopHit;
 
 				if (shouldExit) {
-					const reason =
-						sl > 0 && quote.price <= sl
+					const reason = profitTargetKill
+						? `Monthly loss-limit kill-switch exit at ₹${quote.price.toFixed(2)}: ${profitTargetGuard.reason}`
+						: sl > 0 && quote.price <= sl
 							? `Stop-loss triggered at ₹${quote.price.toFixed(2)} (SL ₹${sl.toFixed(2)})`
 							: tgt > 0 && quote.price >= tgt
 								? `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`
@@ -2593,6 +2618,15 @@ class PropAlgoPaperEngine {
 					engineId: seed.engineId,
 					regime: intradayRegime.regime,
 					avgAbsMovePct: intradayRegime.avgAbsMovePct,
+					status: "blocked",
+				});
+			} else if (!profitTargetGuard.allowNewEntries) {
+				rmsBlocked++;
+				logger.info("[PropAlgoPaperEngine] New entries paused by Monthly Profit Target guard", {
+					event: "PROP_PAPER_PROFIT_TARGET_HALT",
+					engineId: seed.engineId,
+					state: profitTargetGuard.state,
+					reason: profitTargetGuard.reason,
 					status: "blocked",
 				});
 			} else if (seed.engineId === "long-short-derivatives" && heldSymbols.size === 0) {
@@ -2651,8 +2685,11 @@ class PropAlgoPaperEngine {
 						underlying: indexSym,
 						spotPrice: spotQuote.price,
 						dayChangePct: spotQuote.dayChangePct,
-						availableCapitalInr: Number(freshAccount.cashBalance),
-						regime: eventGuard.forceDefinedRiskWings ? "HIGH_VOL_STRESS" : intradayRegime.regime,
+						availableCapitalInr: Number(freshAccount.cashBalance) * profitTargetGuard.multiplier,
+						regime:
+							eventGuard.forceDefinedRiskWings || profitTargetGuard.forceDefinedRisk
+								? "HIGH_VOL_STRESS"
+								: intradayRegime.regime,
 						optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
 					});
 
@@ -2889,7 +2926,10 @@ class PropAlgoPaperEngine {
 					);
 					// Apply institutional volatility-targeted regime + macro event multiplier (strictly capped at 25% SOP leg ceiling)
 					const deployableCash = Math.min(
-						baseDeployableCash * sizingMultiplier * eventGuard.multiplier,
+						baseDeployableCash *
+							sizingMultiplier *
+							eventGuard.multiplier *
+							profitTargetGuard.multiplier,
 						maxLegNotional,
 					);
 					const slippageBps =
@@ -2943,6 +2983,7 @@ class PropAlgoPaperEngine {
 								...chosen.factors,
 								`intraday_regime:${intradayRegime.regime}`,
 								`vol_target_mult:${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x`,
+								`profit_target:${profitTargetGuard.state}:${profitTargetGuard.multiplier.toFixed(2)}x`,
 								`atr_scaled_sl_${volStops.stopDistancePct}pct`,
 								"desk_concentration_20pct_verified",
 							],
