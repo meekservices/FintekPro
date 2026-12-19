@@ -90,8 +90,7 @@ SELECT
   NOW()
 FROM users u
 WHERE COALESCE(u.is_active, true) = true
-  AND NOT EXISTS (SELECT 1 FROM user_profiles up WHERE up.user_id = u.id)
-ON CONFLICT (user_id) DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM user_profiles up WHERE up.user_id = u.id);
 
 INSERT INTO client_risk_profiles (
   user_id,
@@ -116,5 +115,4 @@ SELECT
   NOW()
 FROM users u
 WHERE COALESCE(u.is_active, true) = true
-  AND NOT EXISTS (SELECT 1 FROM client_risk_profiles crp WHERE crp.user_id = u.id)
-ON CONFLICT (user_id) DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM client_risk_profiles crp WHERE crp.user_id = u.id);
