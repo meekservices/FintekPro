@@ -57,6 +57,19 @@ export default function IrisEaControlCenterPage() {
 	const [preferences, setPreferences] = useState("");
 	const [priority, setPriority] = useState<"critical" | "high" | "medium" | "low">("medium");
 
+	// Own-Account Delegation & Draft state
+	const [savingPolicy, setSavingPolicy] = useState(false);
+	const [policyMsg, setPolicyMsg] = useState<string | null>(null);
+	const [ownCapDraft, setOwnCapDraft] = useState<string>("");
+	const [ownActionType, setOwnActionType] = useState<string>("demat_buy_draft");
+	const [ownTitle, setOwnTitle] = useState("");
+	const [ownTarget, setOwnTarget] = useState("");
+	const [ownAmount, setOwnAmount] = useState("");
+	const [ownRationale, setOwnRationale] = useState("");
+	const [ownActionMsg, setOwnActionMsg] = useState<string | null>(null);
+	const [ownSubmitting, setOwnSubmitting] = useState(false);
+	const [ownConfirmTokens, setOwnConfirmTokens] = useState<Record<string, string>>({});
+
 	const { data: overviewRes } = useQuery({
 		queryKey: ["iris-ea-overview"],
 		queryFn: async () => {
@@ -77,10 +90,137 @@ export default function IrisEaControlCenterPage() {
 		refetchInterval: 30_000,
 	});
 
+	const {
+		data: financialRes,
+		isLoading: isFinancialLoading,
+		refetch: refetchFinancial,
+	} = useQuery({
+		queryKey: ["iris-ea-financial-briefing"],
+		queryFn: async () => {
+			const r = await fetch("/api/admin/copilot/ea/financial-briefing");
+			return r.json();
+		},
+		refetchInterval: 60_000,
+	});
+
+	const { data: ownPolicyRes } = useQuery({
+		queryKey: ["iris-ea-own-account-policy"],
+		queryFn: async () => {
+			const r = await fetch("/api/admin/copilot/ea/own-account/policy");
+			return r.json();
+		},
+	});
+
+	const { data: ownActionsRes } = useQuery({
+		queryKey: ["iris-ea-own-account-actions"],
+		queryFn: async () => {
+			const r = await fetch("/api/admin/copilot/ea/own-account/actions?limit=25");
+			return r.json();
+		},
+		refetchInterval: 30_000,
+	});
+
 	const overview = overviewRes?.data;
 	const metrics = overview?.metrics;
 	const workspace = overview?.workspaceStatus;
 	const bookings = bookingsRes?.data ?? [];
+	const financial = financialRes?.data;
+	const ownPolicy = ownPolicyRes?.data;
+	const ownActions = ownActionsRes?.data ?? [];
+
+	async function handleUpdateOwnPolicy(patch: Record<string, unknown>) {
+		setSavingPolicy(true);
+		setPolicyMsg(null);
+		try {
+			const r = await fetch("/api/admin/copilot/ea/own-account/policy", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(patch),
+			});
+			const json = await r.json().catch(() => ({}));
+			if (!r.ok || json?.success === false) {
+				setPolicyMsg(`Error: ${json?.error?.message || r.status}`);
+				return;
+			}
+			setPolicyMsg("Own-account permissions saved.");
+			qc.invalidateQueries({ queryKey: ["iris-ea-own-account-policy"] });
+		} catch (err: any) {
+			setPolicyMsg(`Error: ${err?.message || "Failed to save policy"}`);
+		} finally {
+			setSavingPolicy(false);
+		}
+	}
+
+	async function handleCreateOwnAction(e: React.FormEvent) {
+		e.preventDefault();
+		setOwnActionMsg(null);
+		if (!ownTitle.trim() || !ownTarget.trim()) {
+			setOwnActionMsg("Error: Title and Instrument/Payee are required.");
+			return;
+		}
+		setOwnSubmitting(true);
+		try {
+			const r = await fetch("/api/admin/copilot/ea/own-account/actions", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					actionType: ownActionType,
+					title: ownTitle.trim(),
+					instrumentOrPayee: ownTarget.trim(),
+					amountInr: Number(ownAmount) || 0,
+					rationale: ownRationale.trim() || undefined,
+				}),
+			});
+			const json = await r.json().catch(() => ({}));
+			if (!r.ok || json?.success === false) {
+				setOwnActionMsg(`Error: ${json?.error?.message || r.status}`);
+				return;
+			}
+			setOwnTitle("");
+			setOwnTarget("");
+			setOwnAmount("");
+			setOwnRationale("");
+			setOwnActionMsg("Own-account draft staged. Complete 2-step confirmation to approve.");
+			qc.invalidateQueries({ queryKey: ["iris-ea-own-account-actions"] });
+		} catch (err: any) {
+			setOwnActionMsg(`Error: ${err?.message || "Failed to stage draft"}`);
+		} finally {
+			setOwnSubmitting(false);
+		}
+	}
+
+	async function handleConfirmOwnAction(id: string, decision: "approve" | "reject") {
+		setOwnActionMsg(null);
+		const existingToken = ownConfirmTokens[id];
+		const r = await fetch(`/api/admin/copilot/ea/own-account/actions/${id}/confirm`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				decision,
+				confirmationToken: decision === "approve" ? existingToken : undefined,
+			}),
+		});
+		const json = await r.json().catch(() => ({}));
+		if (!r.ok || json?.success === false) {
+			setOwnActionMsg(`Error: ${json?.error?.message || r.status}`);
+			return;
+		}
+		if (json?.data?.confirmationRequired && json?.data?.confirmationToken) {
+			setOwnConfirmTokens((prev) => ({
+				...prev,
+				[id]: json.data.confirmationToken,
+			}));
+			setOwnActionMsg("Step 1 complete: Click 'Confirm & Approve' again to finalize.");
+			return;
+		}
+		setOwnConfirmTokens((prev) => {
+			const next = { ...prev };
+			delete next[id];
+			return next;
+		});
+		setOwnActionMsg(json?.data?.message || "Action updated.");
+		qc.invalidateQueries({ queryKey: ["iris-ea-own-account-actions"] });
+	}
 
 	async function handleCreateBooking(e: React.FormEvent) {
 		e.preventDefault();
@@ -361,6 +501,618 @@ export default function IrisEaControlCenterPage() {
 						</div>
 					</div>
 				))}
+			</div>
+
+			{/* Read-Only Demat, Bank & Account Aggregator Briefing */}
+			<div
+				style={{
+					background: "rgba(255,255,255,0.04)",
+					border: "1px solid rgba(56,189,248,0.22)",
+					borderRadius: 14,
+					padding: "1.15rem 1.25rem",
+					marginBottom: "1.5rem",
+				}}
+			>
+				<div
+					style={{
+						display: "flex",
+						justifyContent: "space-between",
+						alignItems: "center",
+						flexWrap: "wrap",
+						gap: "0.75rem",
+						marginBottom: "1rem",
+					}}
+				>
+					<div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+						<h2 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 700 }}>
+							🏦 Demat & Bank Briefing (Personal Oversight)
+						</h2>
+						<span
+							style={{
+								background: "rgba(16,185,129,0.16)",
+								color: "#34d399",
+								border: "1px solid rgba(16,185,129,0.35)",
+								borderRadius: 999,
+								padding: "0.14rem 0.6rem",
+								fontSize: "0.68rem",
+								fontWeight: 700,
+							}}
+						>
+							🔒 READ-ONLY · NO TRADES / NO TRANSFERS
+						</span>
+					</div>
+					<div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+						<button
+							type="button"
+							onClick={() => refetchFinancial()}
+							style={{
+								background: "rgba(255,255,255,0.08)",
+								color: "#e2e8f0",
+								border: "1px solid rgba(255,255,255,0.14)",
+								borderRadius: 6,
+								padding: "0.35rem 0.7rem",
+								fontSize: "0.75rem",
+								fontWeight: 600,
+								cursor: "pointer",
+							}}
+						>
+							↻ Refresh
+						</button>
+					</div>
+				</div>
+
+				{isFinancialLoading ? (
+					<div style={{ color: "#94a3b8", fontSize: "0.84rem", padding: "0.75rem 0" }}>
+						Loading read-only Demat & Bank summary...
+					</div>
+				) : (
+					<>
+						<div
+							style={{
+								display: "grid",
+								gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+								gap: "1rem",
+							}}
+						>
+							{/* Card 1: Demat & Holdings */}
+							<div
+								style={{
+									background: "rgba(15,23,42,0.7)",
+									border: "1px solid rgba(255,255,255,0.08)",
+									borderRadius: 10,
+									padding: "0.95rem",
+								}}
+							>
+								<div style={{ fontSize: "0.76rem", color: "#94a3b8", fontWeight: 600 }}>
+									DEMAT & HOLDINGS (CDSL / NSDL)
+								</div>
+								<div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#38bdf8", marginTop: "0.3rem" }}>
+									₹{(financial?.holdingsSummary?.totalMarketValueInr ?? 0).toLocaleString("en-IN")}
+								</div>
+								<div style={{ fontSize: "0.75rem", color: "#cbd5e1", marginTop: "0.2rem" }}>
+									{financial?.holdingsSummary?.totalHoldingsCount ?? 0} holdings · P&L:{" "}
+									<strong
+										style={{
+											color:
+												(financial?.holdingsSummary?.totalGainLossInr ?? 0) >= 0
+													? "#4ade80"
+													: "#f87171",
+										}}
+									>
+										{(financial?.holdingsSummary?.totalGainLossInr ?? 0) >= 0 ? "+" : ""}₹
+										{(financial?.holdingsSummary?.totalGainLossInr ?? 0).toLocaleString("en-IN")} (
+										{financial?.holdingsSummary?.totalGainLossPct ?? 0}%)
+									</strong>
+								</div>
+								{financial?.dematAccounts?.length > 0 && (
+									<div style={{ marginTop: "0.6rem", display: "grid", gap: "0.3rem" }}>
+										{financial.dematAccounts.map((d: any) => (
+											<div
+												key={d.id}
+												style={{ fontSize: "0.74rem", color: "#94a3b8" }}
+											>
+												{d.depositoryType} · {d.dpName} ({d.maskedDematNumber})
+											</div>
+										))}
+									</div>
+								)}
+								{financial?.holdingsSummary?.topHoldings?.length > 0 && (
+									<div style={{ marginTop: "0.65rem", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "0.55rem", display: "grid", gap: "0.3rem" }}>
+										{financial.holdingsSummary.topHoldings.slice(0, 4).map((h: any) => (
+											<div
+												key={`${h.symbol}-${h.dataSource}`}
+												style={{
+													display: "flex",
+													justifyContent: "space-between",
+													fontSize: "0.74rem",
+													color: "#e2e8f0",
+												}}
+											>
+												<span>{h.symbol} ({h.quantity})</span>
+												<span>₹{Number(h.marketValueInr).toLocaleString("en-IN")}</span>
+											</div>
+										))}
+									</div>
+								)}
+							</div>
+
+							{/* Card 2: Linked Bank Accounts */}
+							<div
+								style={{
+									background: "rgba(15,23,42,0.7)",
+									border: "1px solid rgba(255,255,255,0.08)",
+									borderRadius: 10,
+									padding: "0.95rem",
+								}}
+							>
+								<div style={{ fontSize: "0.76rem", color: "#94a3b8", fontWeight: 600 }}>
+									LINKED BANK ACCOUNTS ({financial?.bankAccounts?.length ?? 0})
+								</div>
+								{financial?.bankAccounts?.length > 0 ? (
+									<div style={{ marginTop: "0.55rem", display: "grid", gap: "0.55rem" }}>
+										{financial.bankAccounts.map((b: any) => (
+											<div
+												key={b.id}
+												style={{
+													display: "flex",
+													justifyContent: "space-between",
+													alignItems: "center",
+													fontSize: "0.78rem",
+													padding: "0.45rem 0.6rem",
+													background: "rgba(255,255,255,0.03)",
+													borderRadius: 8,
+												}}
+											>
+												<div>
+													<div style={{ fontWeight: 600, color: "#e2e8f0" }}>
+														{b.bankName} {b.isPrimary ? "★" : ""}
+													</div>
+													<div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
+														{b.maskedAccountNumber} · {b.ifscCode} · {b.accountType}
+													</div>
+												</div>
+												<span
+													style={{
+														fontSize: "0.68rem",
+														fontWeight: 700,
+														color: b.isVerified ? "#4ade80" : "#facc15",
+													}}
+												>
+													{b.isVerified ? "VERIFIED" : "PENDING"}
+												</span>
+											</div>
+										))}
+									</div>
+								) : (
+									<div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "0.6rem" }}>
+										No linked bank accounts on your Admin profile yet.
+									</div>
+								)}
+							</div>
+
+							{/* Card 3: RBI Account Aggregator & Alerts */}
+							<div
+								style={{
+									background: "rgba(15,23,42,0.7)",
+									border: "1px solid rgba(255,255,255,0.08)",
+									borderRadius: 10,
+									padding: "0.95rem",
+								}}
+							>
+								<div style={{ fontSize: "0.76rem", color: "#94a3b8", fontWeight: 600 }}>
+									RBI ACCOUNT AGGREGATOR & ALERTS
+								</div>
+								<div style={{ fontSize: "0.82rem", color: "#e2e8f0", marginTop: "0.45rem" }}>
+									Active Consents:{" "}
+									<strong style={{ color: (financial?.accountAggregator?.activeConsents ?? 0) > 0 ? "#4ade80" : "#facc15" }}>
+										{financial?.accountAggregator?.activeConsents ?? 0}
+									</strong>
+									{financial?.accountAggregator?.latestProvider
+										? ` (${financial.accountAggregator.latestProvider.toUpperCase()} · ${financial.accountAggregator.latestStatus})`
+										: ""}
+								</div>
+								{financial?.alerts?.length > 0 && (
+									<div style={{ marginTop: "0.55rem", display: "grid", gap: "0.4rem" }}>
+										{financial.alerts.map((al: any) => (
+											<div
+												key={`${al.category}-${al.message}`}
+												style={{
+													fontSize: "0.73rem",
+													color: al.severity === "warning" ? "#fde047" : "#cbd5e1",
+													background:
+														al.severity === "warning"
+															? "rgba(234,179,8,0.12)"
+															: "rgba(255,255,255,0.04)",
+													borderRadius: 6,
+													padding: "0.4rem 0.55rem",
+												}}
+											>
+												{al.severity === "warning" ? "⚠️ " : "ℹ️ "}
+												{al.message}
+											</div>
+										))}
+									</div>
+								)}
+							</div>
+						</div>
+
+						{/* Own-Account Delegation & 2-Step Action Controls */}
+						<div
+							style={{
+								marginTop: "1rem",
+								paddingTop: "1rem",
+								borderTop: "1px solid rgba(255,255,255,0.1)",
+							}}
+						>
+							<div
+								style={{
+									display: "flex",
+									justifyContent: "space-between",
+									alignItems: "center",
+									flexWrap: "wrap",
+									gap: "0.75rem",
+									marginBottom: "0.75rem",
+								}}
+							>
+								<div>
+									<div style={{ fontWeight: 700, fontSize: "0.9rem", color: "#f8fafc" }}>
+										⚙️ Allow Iris-EA to Manage My Own Account (Draft + 2-Step Approval)
+									</div>
+									<div style={{ fontSize: "0.74rem", color: "#94a3b8", marginTop: "0.15rem" }}>
+										2-Step Confirmation: <strong>LOCKED ON</strong> · Autonomous Execution: <strong>LOCKED OFF</strong> (FASP-AI v1.0)
+									</div>
+								</div>
+								<button
+									type="button"
+									disabled={savingPolicy}
+									onClick={() =>
+										handleUpdateOwnPolicy({ enabled: !ownPolicy?.enabled })
+									}
+									style={{
+										background: ownPolicy?.enabled ? "#16a34a" : "#334155",
+										color: "#fff",
+										border: "none",
+										borderRadius: 999,
+										padding: "0.42rem 0.95rem",
+										fontSize: "0.78rem",
+										fontWeight: 700,
+										cursor: "pointer",
+									}}
+								>
+									{ownPolicy?.enabled ? "● ENABLED (Click to Pause)" : "○ DISABLED (Enable Own-Account EA)"}
+								</button>
+							</div>
+
+							<div
+								style={{
+									display: "flex",
+									flexWrap: "wrap",
+									gap: "0.75rem",
+									alignItems: "center",
+									marginBottom: "0.75rem",
+									fontSize: "0.78rem",
+								}}
+							>
+								<label
+									htmlFor="ea-scope-demat"
+									style={{ display: "flex", alignItems: "center", gap: "0.4rem", cursor: "pointer" }}
+								>
+									<input
+										id="ea-scope-demat"
+										type="checkbox"
+										checked={Boolean(ownPolicy?.allowDematOrderDrafts)}
+										onChange={(e) =>
+											handleUpdateOwnPolicy({ allowDematOrderDrafts: e.target.checked })
+										}
+									/>
+									Demat Order / SIP / Rebalance Drafts
+								</label>
+								<label
+									htmlFor="ea-scope-bank"
+									style={{ display: "flex", alignItems: "center", gap: "0.4rem", cursor: "pointer" }}
+								>
+									<input
+										id="ea-scope-bank"
+										type="checkbox"
+										checked={Boolean(ownPolicy?.allowBankTransferDrafts)}
+										onChange={(e) =>
+											handleUpdateOwnPolicy({ allowBankTransferDrafts: e.target.checked })
+										}
+									/>
+									Bank Transfer / Bill Payment Drafts
+								</label>
+								<label
+									htmlFor="ea-scope-alerts"
+									style={{ display: "flex", alignItems: "center", gap: "0.4rem", cursor: "pointer" }}
+								>
+									<input
+										id="ea-scope-alerts"
+										type="checkbox"
+										checked={ownPolicy?.allowAutoMonitoringAlerts !== false}
+										onChange={(e) =>
+											handleUpdateOwnPolicy({ allowAutoMonitoringAlerts: e.target.checked })
+										}
+									/>
+									Balance & Holdings Alerts
+								</label>
+								<div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+									<label htmlFor="ea-own-cap" style={{ color: "#94a3b8" }}>
+										Single-Draft Cap (₹):
+									</label>
+									<input
+										id="ea-own-cap"
+										type="number"
+										min={1000}
+										max={5000000}
+										value={
+											ownCapDraft !== ""
+												? ownCapDraft
+												: String(ownPolicy?.maxSingleDraftAmountInr ?? 100000)
+										}
+										onChange={(e) => setOwnCapDraft(e.target.value)}
+										style={{ ...inputStyle, width: 120, padding: "0.3rem 0.5rem" }}
+									/>
+									<button
+										type="button"
+										disabled={savingPolicy}
+										onClick={() => {
+											const cap = Number(
+												ownCapDraft || ownPolicy?.maxSingleDraftAmountInr || 100000,
+											);
+											handleUpdateOwnPolicy({ maxSingleDraftAmountInr: cap });
+										}}
+										style={{
+											background: "#2563eb",
+											color: "#fff",
+											border: "none",
+											borderRadius: 6,
+											padding: "0.32rem 0.65rem",
+											fontSize: "0.74rem",
+											fontWeight: 600,
+											cursor: "pointer",
+										}}
+									>
+										Save Cap
+									</button>
+								</div>
+							</div>
+
+							{policyMsg && (
+								<div
+									style={{
+										marginBottom: "0.75rem",
+										fontSize: "0.76rem",
+										color: policyMsg.startsWith("Error:") ? "#fca5a5" : "#86efac",
+									}}
+								>
+									{policyMsg}
+								</div>
+							)}
+
+							{ownPolicy?.enabled && (
+								<div
+									style={{
+										display: "grid",
+										gridTemplateColumns: "minmax(280px, 380px) 1fr",
+										gap: "1rem",
+										marginTop: "0.75rem",
+										alignItems: "start",
+									}}
+								>
+									<form
+										onSubmit={handleCreateOwnAction}
+										style={{
+											background: "rgba(15,23,42,0.7)",
+											border: "1px solid rgba(255,255,255,0.08)",
+											borderRadius: 10,
+											padding: "0.9rem",
+											display: "grid",
+											gap: "0.6rem",
+										}}
+									>
+										<div style={{ fontWeight: 700, fontSize: "0.84rem" }}>
+											Stage Own-Account Draft
+										</div>
+										<div>
+											<label htmlFor="ea-own-type" style={labelStyle}>
+												Action Type
+											</label>
+											<select
+												id="ea-own-type"
+												value={ownActionType}
+												onChange={(e) => setOwnActionType(e.target.value)}
+												style={inputStyle}
+											>
+												<option value="demat_buy_draft">Demat Buy Draft</option>
+												<option value="demat_sell_draft">Demat Sell Draft (eDIS)</option>
+												<option value="demat_rebalance_draft">Portfolio Rebalance Draft</option>
+												<option value="sip_schedule_draft">SIP Schedule Draft</option>
+												<option value="bank_transfer_draft">Bank Transfer Draft (2FA)</option>
+												<option value="bill_payment_draft">Bill Payment Draft</option>
+												<option value="aa_consent_refresh">RBI AA Consent Refresh</option>
+											</select>
+										</div>
+										<div>
+											<label htmlFor="ea-own-title" style={labelStyle}>
+												Title
+											</label>
+											<input
+												id="ea-own-title"
+												value={ownTitle}
+												onChange={(e) => setOwnTitle(e.target.value)}
+												placeholder="e.g., Monthly Nifty 50 ETF Buy / HDFC SIP Funding"
+												style={inputStyle}
+												required
+											/>
+										</div>
+										<div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+											<div>
+												<label htmlFor="ea-own-target" style={labelStyle}>
+													Symbol / Payee
+												</label>
+												<input
+													id="ea-own-target"
+													value={ownTarget}
+													onChange={(e) => setOwnTarget(e.target.value)}
+													placeholder="NIFTYBEES / Payee"
+													style={inputStyle}
+													required
+												/>
+											</div>
+											<div>
+												<label htmlFor="ea-own-amount" style={labelStyle}>
+													Amount (INR)
+												</label>
+												<input
+													id="ea-own-amount"
+													type="number"
+													min={0}
+													value={ownAmount}
+													onChange={(e) => setOwnAmount(e.target.value)}
+													placeholder="25000"
+													style={inputStyle}
+												/>
+											</div>
+										</div>
+										<div>
+											<label htmlFor="ea-own-rationale" style={labelStyle}>
+												Notes / Rationale
+											</label>
+											<input
+												id="ea-own-rationale"
+												value={ownRationale}
+												onChange={(e) => setOwnRationale(e.target.value)}
+												placeholder="Optional rationale or target price..."
+												style={inputStyle}
+											/>
+										</div>
+										<button
+											type="submit"
+											disabled={ownSubmitting}
+											style={{
+												background: "#0284c7",
+												color: "#fff",
+												border: "none",
+												borderRadius: 8,
+												padding: "0.5rem 0.85rem",
+												fontSize: "0.8rem",
+												fontWeight: 700,
+												cursor: "pointer",
+											}}
+										>
+											{ownSubmitting ? "Staging..." : "+ Stage Draft for 2-Step Approval"}
+										</button>
+									</form>
+
+									<div
+										style={{
+											background: "rgba(15,23,42,0.7)",
+											border: "1px solid rgba(255,255,255,0.08)",
+											borderRadius: 10,
+											padding: "0.9rem",
+										}}
+									>
+										<div style={{ fontWeight: 700, fontSize: "0.84rem", marginBottom: "0.55rem" }}>
+											Own-Account Approval Queue ({ownActions.length})
+										</div>
+										{ownActionMsg && (
+											<div
+												style={{
+													marginBottom: "0.6rem",
+													fontSize: "0.76rem",
+													color: ownActionMsg.startsWith("Error:") ? "#fca5a5" : "#86efac",
+												}}
+											>
+												{ownActionMsg}
+											</div>
+										)}
+										{ownActions.length === 0 ? (
+											<div style={{ fontSize: "0.78rem", color: "#64748b", padding: "0.75rem 0" }}>
+												No own-account drafts staged yet.
+											</div>
+										) : (
+											<div style={{ display: "grid", gap: "0.6rem" }}>
+												{ownActions.map((act: any) => {
+													const hasToken = Boolean(ownConfirmTokens[act.id]);
+													return (
+														<div
+															key={act.id}
+															style={{
+																background: "rgba(255,255,255,0.03)",
+																border: "1px solid rgba(255,255,255,0.08)",
+																borderRadius: 8,
+																padding: "0.7rem",
+															}}
+														>
+															<div
+																style={{
+																	display: "flex",
+																	justifyContent: "space-between",
+																	alignItems: "center",
+																	gap: "0.5rem",
+																	flexWrap: "wrap",
+																}}
+															>
+																<div>
+																	<strong style={{ fontSize: "0.84rem" }}>{act.title}</strong>
+																	<div style={{ fontSize: "0.74rem", color: "#94a3b8" }}>
+																		{act.instrumentOrPayee} · ₹{Number(act.amountInr || 0).toLocaleString("en-IN")} · Status:{" "}
+																		<strong style={{ color: "#e2e8f0" }}>{act.status}</strong>
+																	</div>
+																</div>
+																{act.status === "draft" && (
+																	<div style={{ display: "flex", gap: "0.4rem" }}>
+																		<button
+																			type="button"
+																			onClick={() => handleConfirmOwnAction(act.id, "approve")}
+																			style={{
+																				background: hasToken ? "#ea580c" : "#2563eb",
+																				color: "#fff",
+																				border: "none",
+																				borderRadius: 6,
+																				padding: "0.32rem 0.65rem",
+																				fontSize: "0.73rem",
+																				fontWeight: 700,
+																				cursor: "pointer",
+																			}}
+																		>
+																			{hasToken ? "🔒 Confirm & Approve" : "Approve (2-Step)"}
+																		</button>
+																		<button
+																			type="button"
+																			onClick={() => handleConfirmOwnAction(act.id, "reject")}
+																			style={{
+																				background: "rgba(239,68,68,0.18)",
+																				color: "#f87171",
+																				border: "1px solid rgba(239,68,68,0.35)",
+																				borderRadius: 6,
+																				padding: "0.32rem 0.6rem",
+																				fontSize: "0.73rem",
+																				fontWeight: 600,
+																				cursor: "pointer",
+																			}}
+																		>
+																			Cancel
+																		</button>
+																	</div>
+																)}
+															</div>
+														</div>
+													);
+												})}
+											</div>
+										)}
+									</div>
+								</div>
+							)}
+						</div>
+
+						<div style={{ marginTop: "0.75rem", fontSize: "0.71rem", color: "#94a3b8" }}>
+							{financial?.guardrails?.disclaimer ||
+								"FASP-AI v1.0 & SEBI/RBI Guardrail: Strictly read-only briefing. Iris-EA cannot execute trades, initiate bank transfers, or debit/pledge demat holdings."}
+						</div>
+					</>
+				)}
 			</div>
 
 			{/* Main 2-Column Workspace: Create Booking Draft + Approval Queue */}

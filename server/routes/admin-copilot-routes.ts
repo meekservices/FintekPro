@@ -85,7 +85,15 @@ import {
 	listConciergeRequests,
 	updateConciergeDecision,
 	getEaExecutiveOverview,
+	getEaFinancialBriefing,
 } from "../services/admin-copilot/eaConciergeService";
+import {
+	getOwnAccountPolicy,
+	updateOwnAccountPolicy,
+	createOwnAccountActionDraft,
+	listOwnAccountActions,
+	confirmOwnAccountAction,
+} from "../services/admin-copilot/eaOwnAccountService";
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
@@ -1425,6 +1433,215 @@ adminCopilotRouter.get("/ea/overview", async (_req: Request, res: Response) => {
 		res.status(500).json(errorResponse(err.message, "EA_OVERVIEW_ERROR"));
 	}
 });
+
+/**
+ * GET /ea/financial-briefing
+ * Strictly READ-ONLY Demat, Holdings, Bank & RBI Account Aggregator briefing for the signed-in Admin.
+ */
+adminCopilotRouter.get(
+	"/ea/financial-briefing",
+	async (req: Request, res: Response) => {
+		try {
+			const user = (req as any).user;
+			const briefing = await getEaFinancialBriefing(user.id);
+			res.json(successResponse(briefing));
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "EA_FINANCIAL_BRIEFING_ERROR"));
+		}
+	},
+);
+
+const ownAccountPolicySchema = z.object({
+	enabled: z.boolean().optional(),
+	allowDematOrderDrafts: z.boolean().optional(),
+	allowBankTransferDrafts: z.boolean().optional(),
+	allowAutoMonitoringAlerts: z.boolean().optional(),
+	maxSingleDraftAmountInr: z.number().min(1000).max(5_000_000).optional(),
+});
+
+const ownAccountActionSchema = z.object({
+	actionType: z.enum([
+		"demat_buy_draft",
+		"demat_sell_draft",
+		"demat_rebalance_draft",
+		"sip_schedule_draft",
+		"bank_transfer_draft",
+		"bill_payment_draft",
+		"aa_consent_refresh",
+	]),
+	title: z.string().min(3).max(200),
+	instrumentOrPayee: z.string().min(2).max(160),
+	amountInr: z.number().nonnegative(),
+	quantity: z.number().nonnegative().optional(),
+	accountLabel: z.string().max(120).optional(),
+	rationale: z.string().max(1000).optional(),
+	priority: z.enum(["critical", "high", "medium", "low"]).optional(),
+});
+
+const ownAccountConfirmSchema = z.object({
+	decision: z.enum(["approve", "reject"]),
+	confirmationToken: z.string().optional(),
+	notes: z.string().max(500).optional(),
+});
+
+/**
+ * GET /ea/own-account/policy
+ * Returns the signed-in Admin's Iris-EA Own-Account delegation policy.
+ */
+adminCopilotRouter.get(
+	"/ea/own-account/policy",
+	async (req: Request, res: Response) => {
+		try {
+			const user = (req as any).user;
+			const policy = await getOwnAccountPolicy(user.id);
+			res.json(successResponse(policy));
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "EA_OWN_ACCOUNT_POLICY_ERROR"));
+		}
+	},
+);
+
+/**
+ * PUT /ea/own-account/policy
+ * Allows the signed-in Admin to enable/disable Iris-EA own-account scopes & INR draft cap.
+ */
+adminCopilotRouter.put(
+	"/ea/own-account/policy",
+	async (req: Request, res: Response) => {
+		try {
+			const parsed = ownAccountPolicySchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(
+						errorResponse(
+							parsed.error.issues.map((i) => i.message).join("; "),
+							"VALIDATION_ERROR",
+						),
+					);
+			}
+			const user = (req as any).user;
+			const updated = await updateOwnAccountPolicy(user.id, parsed.data);
+			res.json(successResponse(updated));
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "EA_OWN_ACCOUNT_POLICY_UPDATE_ERROR"));
+		}
+	},
+);
+
+/**
+ * GET /ea/own-account/actions
+ * Paginated list of Iris-EA own-account Demat & Bank action drafts for the signed-in Admin.
+ */
+adminCopilotRouter.get(
+	"/ea/own-account/actions",
+	async (req: Request, res: Response) => {
+		try {
+			const user = (req as any).user;
+			const { page, limit } = getPagination(req.query as any);
+			const status =
+				typeof req.query.status === "string" && req.query.status.trim()
+					? req.query.status.trim()
+					: undefined;
+			const result = await listOwnAccountActions(user.id, {
+				page,
+				limit,
+				status,
+			});
+			res.json(
+				successResponse(result.items, {
+					page: result.page,
+					limit: result.limit,
+					total: result.total,
+					engine_version: result.engine_version,
+					calculation_timestamp: result.calculation_timestamp,
+				}),
+			);
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "EA_OWN_ACCOUNT_LIST_ERROR"));
+		}
+	},
+);
+
+/**
+ * POST /ea/own-account/actions
+ * Stages an own-account Demat/Bank draft (enforces Admin's policy toggles & INR cap).
+ */
+adminCopilotRouter.post(
+	"/ea/own-account/actions",
+	async (req: Request, res: Response) => {
+		try {
+			const parsed = ownAccountActionSchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(
+						errorResponse(
+							parsed.error.issues.map((i) => i.message).join("; "),
+							"VALIDATION_ERROR",
+						),
+					);
+			}
+			const user = (req as any).user;
+			const created = await createOwnAccountActionDraft(user.id, parsed.data);
+			res.status(201).json(successResponse(created));
+		} catch (err: any) {
+			const statusCode =
+				err?.message?.includes("disabled") || err?.message?.includes("exceeds")
+					? 403
+					: 500;
+			res
+				.status(statusCode)
+				.json(errorResponse(err.message, "EA_OWN_ACCOUNT_CREATE_ERROR"));
+		}
+	},
+);
+
+/**
+ * POST /ea/own-account/actions/:id/confirm
+ * 2-step Admin confirmation or cancellation of an own-account Demat/Bank draft.
+ */
+adminCopilotRouter.post(
+	"/ea/own-account/actions/:id/confirm",
+	async (req: Request, res: Response) => {
+		try {
+			const parsed = ownAccountConfirmSchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(
+						errorResponse(
+							parsed.error.issues.map((i) => i.message).join("; "),
+							"VALIDATION_ERROR",
+						),
+					);
+			}
+			const user = (req as any).user;
+			const result = await confirmOwnAccountAction(
+				user.id,
+				req.params.id,
+				parsed.data.decision,
+				{
+					confirmationToken: parsed.data.confirmationToken,
+					notes: parsed.data.notes,
+				},
+			);
+			res.json(successResponse(result));
+		} catch (err: any) {
+			res
+				.status(400)
+				.json(errorResponse(err.message, "EA_OWN_ACCOUNT_CONFIRM_ERROR"));
+		}
+	},
+);
 
 /**
  * GET /ea/bookings

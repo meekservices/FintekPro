@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { executiveSubAgentEngine } from "../services/admin-copilot/executiveSubAgents";
-import { getEaExecutiveOverview } from "../services/admin-copilot/eaConciergeService";
+import {
+	getEaExecutiveOverview,
+	getEaFinancialBriefing,
+} from "../services/admin-copilot/eaConciergeService";
+import { getOwnAccountPolicy } from "../services/admin-copilot/eaOwnAccountService";
 
 describe("Iris-EA Executive Assistant Desk & Concierge", () => {
 	it("returns live Iris-EA desk status with Gmail, meetings, and concierge telemetry", async () => {
@@ -31,5 +35,27 @@ describe("Iris-EA Executive Assistant Desk & Concierge", () => {
 		expect(overview.guardrails.autoSendEmails).toBe(false);
 		expect(overview.guardrails.autoBookPayments).toBe(false);
 		expect(overview.guardrails.twoStepConfirmationRequired).toBe(true);
+	});
+
+	it("returns strictly READ-ONLY Demat & Bank briefing with FASP-AI guardrails", async () => {
+		const briefing = await getEaFinancialBriefing("admin-test");
+		expect(briefing.engine_version).toBe("iris-ea-financial-briefing@1.0");
+		expect(briefing.calculation_timestamp).toBeTruthy();
+		expect(briefing.accessMode).toBe("READ_ONLY");
+		expect(briefing.guardrails.canExecuteTrades).toBe(false);
+		expect(briefing.guardrails.canInitiateTransfers).toBe(false);
+		expect(briefing.guardrails.canPledgeOrDebitDemat).toBe(false);
+		expect(Array.isArray(briefing.bankAccounts)).toBe(true);
+		expect(Array.isArray(briefing.dematAccounts)).toBe(true);
+		expect(Array.isArray(briefing.alerts)).toBe(true);
+		expect(briefing.holdingsSummary).toHaveProperty("totalMarketValueInr");
+	});
+
+	it("enforces FASP-AI v1.0 invariants on Iris-EA own-account delegation policy", async () => {
+		const policy = await getOwnAccountPolicy("admin-test");
+		expect(policy.engine_version).toBe("iris-ea-own-account@1.0");
+		expect(policy.requireTwoStepConfirmation).toBe(true);
+		expect(policy.autonomousExecutionAllowed).toBe(false);
+		expect(policy.maxSingleDraftAmountInr).toBeGreaterThanOrEqual(1000);
 	});
 });

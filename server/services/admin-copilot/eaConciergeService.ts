@@ -23,6 +23,12 @@ import {
 	aiMeetingActions,
 	aiDeskTicketActions,
 } from "@shared/schema/admin-copilot";
+import {
+	userBankAccounts,
+	userDematAccounts,
+	comprehensiveHoldings,
+	aaConsentSessions,
+} from "@shared/schema";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { auditLog, logCopilotEvent } from "../../logger";
 import { googleWorkspaceAuth } from "../google-workspace-auth";
@@ -94,6 +100,71 @@ export interface EaExecutiveOverview {
 		twoStepConfirmationRequired: true;
 		policy: string;
 	};
+}
+
+export interface EaFinancialBriefing {
+	engine_version: string;
+	calculation_timestamp: string;
+	model_version: string;
+	confidence_score: number;
+	factors_considered: string[];
+	accessMode: "READ_ONLY";
+	guardrails: {
+		canExecuteTrades: false;
+		canInitiateTransfers: false;
+		canPledgeOrDebitDemat: false;
+		disclaimer: string;
+	};
+	bankAccounts: Array<{
+		id: string;
+		bankName: string;
+		maskedAccountNumber: string;
+		ifscCode: string;
+		accountType: string;
+		isPrimary: boolean;
+		isVerified: boolean;
+		verificationStatus: string;
+	}>;
+	dematAccounts: Array<{
+		id: string;
+		depositoryType: string;
+		dpName: string;
+		brokerName: string | null;
+		maskedDematNumber: string;
+		isDefaultForEquity: boolean;
+		isActive: boolean;
+	}>;
+	holdingsSummary: {
+		totalHoldingsCount: number;
+		totalMarketValueInr: number;
+		totalInvestedValueInr: number;
+		totalGainLossInr: number;
+		totalGainLossPct: number;
+		asOfDate: string | null;
+		topHoldings: Array<{
+			symbol: string;
+			assetName: string;
+			assetType: string;
+			quantity: number;
+			marketValueInr: number;
+			gainLossPct: number;
+			dataSource: string;
+		}>;
+	};
+	accountAggregator: {
+		activeConsents: number;
+		latestProvider: string | null;
+		latestStatus: string | null;
+		lastDataFetchAt: string | null;
+		expiresAt: string | null;
+		assetTypes: string[];
+	};
+	alerts: Array<{
+		severity: "info" | "warning";
+		category: "bank" | "demat" | "aa_consent";
+		message: string;
+	}>;
+	warnings: string[];
 }
 
 const ENGINE_VERSION = "iris-ea-concierge@1.0";
@@ -538,5 +609,284 @@ export async function getEaExecutiveOverview(): Promise<EaExecutiveOverview> {
 			policy:
 				"FASP-AI v1.0: Iris-EA drafts emails, agendas, and bookings; Admin 2-step confirmation is required before external dispatch.",
 		},
+	};
+}
+
+function maskLast4(raw?: string | null): string {
+	if (!raw) return "XXXX";
+	const cleaned = raw.replace(/\s+/g, "");
+	if (cleaned.length <= 4) return "XXXX";
+	return `XXXX${cleaned.slice(-4)}`;
+}
+
+/**
+ * Purpose: Builds a strictly READ-ONLY Demat, Holdings, Bank & RBI Account Aggregator
+ *          briefing for the authenticated Admin inside Iris-EA Control Center.
+ * Inputs: adminUserId (string).
+ * Outputs: EaFinancialBriefing with masked account identifiers, holdings totals, AA consent
+ *          status, actionable alerts, and FASP-AI v1.0 guardrails.
+ * Edge cases:
+ *  - Never exposes raw account numbers, BOIDs, or PANs.
+ *  - Never executes trades, pledges, or bank transfers.
+ *  - Individual query failures degrade gracefully with a warning rather than crashing.
+ */
+export async function getEaFinancialBriefing(
+	adminUserId: string,
+): Promise<EaFinancialBriefing> {
+	const startMs = Date.now();
+	const warnings: string[] = [];
+
+	const [bankRows, dematRows, holdingRows, consentRows] = await Promise.all([
+		db
+			.select({
+				id: userBankAccounts.id,
+				bankName: userBankAccounts.bankName,
+				accountNumber: userBankAccounts.accountNumber,
+				ifscCode: userBankAccounts.ifscCode,
+				accountType: userBankAccounts.accountType,
+				isPrimary: userBankAccounts.isPrimary,
+				isVerified: userBankAccounts.isVerified,
+				verificationStatus: userBankAccounts.verificationStatus,
+			})
+			.from(userBankAccounts)
+			.where(
+				and(
+					eq(userBankAccounts.userId, adminUserId),
+					eq(userBankAccounts.isActive, true),
+				),
+			)
+			.orderBy(desc(userBankAccounts.isPrimary), desc(userBankAccounts.createdAt))
+			.limit(10)
+			.catch(() => {
+				warnings.push("Bank accounts table temporarily unavailable");
+				return [];
+			}),
+		db
+			.select({
+				id: userDematAccounts.id,
+				depositoryType: userDematAccounts.depositoryType,
+				dematDpName: userDematAccounts.dematDpName,
+				brokerName: userDematAccounts.brokerName,
+				dematAccountNumber: userDematAccounts.dematAccountNumber,
+				isDefaultForEquityTransactions:
+					userDematAccounts.isDefaultForEquityTransactions,
+				isActive: userDematAccounts.isActive,
+			})
+			.from(userDematAccounts)
+			.where(
+				and(
+					eq(userDematAccounts.userId, adminUserId),
+					eq(userDematAccounts.isActive, true),
+				),
+			)
+			.orderBy(desc(userDematAccounts.createdAt))
+			.limit(10)
+			.catch(() => {
+				warnings.push("Demat accounts table temporarily unavailable");
+				return [];
+			}),
+		db
+			.select({
+				symbol: comprehensiveHoldings.symbol,
+				assetName: comprehensiveHoldings.assetName,
+				assetType: comprehensiveHoldings.assetType,
+				quantity: comprehensiveHoldings.quantity,
+				marketValue: comprehensiveHoldings.marketValue,
+				investedValue: comprehensiveHoldings.investedValue,
+				gainLoss: comprehensiveHoldings.gainLoss,
+				gainLossPercent: comprehensiveHoldings.gainLossPercent,
+				dataSource: comprehensiveHoldings.dataSource,
+				holdingDate: comprehensiveHoldings.holdingDate,
+			})
+			.from(comprehensiveHoldings)
+			.where(eq(comprehensiveHoldings.userId, adminUserId))
+			.orderBy(desc(comprehensiveHoldings.marketValue))
+			.limit(100)
+			.catch(() => {
+				warnings.push("Demat holdings table temporarily unavailable");
+				return [];
+			}),
+		db
+			.select({
+				aaProvider: aaConsentSessions.aaProvider,
+				status: aaConsentSessions.status,
+				assetTypes: aaConsentSessions.assetTypes,
+				expiresAt: aaConsentSessions.expiresAt,
+				lastDataFetchAt: aaConsentSessions.lastDataFetchAt,
+				createdAt: aaConsentSessions.createdAt,
+			})
+			.from(aaConsentSessions)
+			.where(eq(aaConsentSessions.userId, adminUserId))
+			.orderBy(desc(aaConsentSessions.createdAt))
+			.limit(5)
+			.catch(() => {
+				warnings.push("Account Aggregator consent sessions unavailable");
+				return [];
+			}),
+	]);
+
+	const bankAccounts = bankRows.map((b) => ({
+		id: b.id,
+		bankName: b.bankName,
+		maskedAccountNumber: maskLast4(b.accountNumber),
+		ifscCode: b.ifscCode,
+		accountType: b.accountType || "savings",
+		isPrimary: Boolean(b.isPrimary),
+		isVerified: Boolean(b.isVerified),
+		verificationStatus: b.verificationStatus || "pending",
+	}));
+
+	const dematAccounts = dematRows.map((d) => ({
+		id: d.id,
+		depositoryType: d.depositoryType,
+		dpName: d.dematDpName,
+		brokerName: d.brokerName ?? null,
+		maskedDematNumber: maskLast4(d.dematAccountNumber),
+		isDefaultForEquity: Boolean(d.isDefaultForEquityTransactions),
+		isActive: Boolean(d.isActive),
+	}));
+
+	let totalMarketValueInr = 0;
+	let totalInvestedValueInr = 0;
+	let asOfDate: string | null = null;
+
+	for (const h of holdingRows) {
+		totalMarketValueInr += Number(h.marketValue ?? 0);
+		totalInvestedValueInr += Number(h.investedValue ?? 0);
+		if (!asOfDate && h.holdingDate) {
+			asOfDate = String(h.holdingDate);
+		}
+	}
+
+	const totalGainLossInr = Number(
+		(totalMarketValueInr - totalInvestedValueInr).toFixed(2),
+	);
+	const totalGainLossPct =
+		totalInvestedValueInr > 0
+			? Number(((totalGainLossInr / totalInvestedValueInr) * 100).toFixed(2))
+			: 0;
+
+	const topHoldings = holdingRows.slice(0, 6).map((h) => ({
+		symbol: h.symbol,
+		assetName: h.assetName,
+		assetType: h.assetType,
+		quantity: Number(h.quantity ?? 0),
+		marketValueInr: Number(Number(h.marketValue ?? 0).toFixed(2)),
+		gainLossPct: Number(Number(h.gainLossPercent ?? 0).toFixed(2)),
+		dataSource: h.dataSource,
+	}));
+
+	const activeConsents = consentRows.filter(
+		(c) => c.status === "approved" || c.status === "active",
+	);
+	const latestConsent = consentRows[0];
+	const consentAssetTypes = Array.isArray(latestConsent?.assetTypes)
+		? (latestConsent.assetTypes as string[])
+		: [];
+
+	const alerts: EaFinancialBriefing["alerts"] = [];
+	if (bankAccounts.length === 0) {
+		alerts.push({
+			severity: "info",
+			category: "bank",
+			message:
+				"No linked bank accounts found for your profile yet. Link a bank account or RBI Account Aggregator consent for balance & cashflow briefings.",
+		});
+	} else if (bankAccounts.some((b) => !b.isVerified)) {
+		alerts.push({
+			severity: "warning",
+			category: "bank",
+			message:
+				"One or more linked bank accounts are pending verification (penny-drop).",
+		});
+	}
+
+	if (dematAccounts.length === 0 && holdingRows.length === 0) {
+		alerts.push({
+			severity: "info",
+			category: "demat",
+			message:
+				"No linked CDSL/NSDL demat accounts synced yet. Connect via Account Aggregator or Profile → Demat to view holdings here.",
+		});
+	}
+
+	if (activeConsents.length === 0) {
+		alerts.push({
+			severity: "info",
+			category: "aa_consent",
+			message:
+				"No active RBI Account Aggregator (Finvu) consent session. Approve an AA consent to enable automated read-only bank & demat refresh.",
+		});
+	} else if (
+		latestConsent?.expiresAt &&
+		new Date(latestConsent.expiresAt).getTime() - Date.now() <
+			7 * 24 * 60 * 60 * 1000
+	) {
+		alerts.push({
+			severity: "warning",
+			category: "aa_consent",
+			message:
+				"Your RBI Account Aggregator consent expires within 7 days — renew to keep read-only briefings uninterrupted.",
+		});
+	}
+
+	const nowIso = new Date().toISOString();
+	logCopilotEvent(
+		"IRIS_EA_FINANCIAL_BRIEFING_READ",
+		adminUserId,
+		Date.now() - startMs,
+		"success",
+		{
+			bankCount: bankAccounts.length,
+			dematCount: dematAccounts.length,
+			holdingsCount: holdingRows.length,
+			activeAaConsents: activeConsents.length,
+		},
+	);
+
+	return {
+		engine_version: "iris-ea-financial-briefing@1.0",
+		calculation_timestamp: nowIso,
+		model_version: MODEL_VERSION,
+		confidence_score: warnings.length === 0 ? 0.99 : 0.78,
+		factors_considered: [
+			`Linked bank accounts: ${bankAccounts.length}`,
+			`Linked demat accounts: ${dematAccounts.length}`,
+			`Synced portfolio holdings: ${holdingRows.length}`,
+			`Active RBI AA consents: ${activeConsents.length}`,
+		],
+		accessMode: "READ_ONLY",
+		guardrails: {
+			canExecuteTrades: false,
+			canInitiateTransfers: false,
+			canPledgeOrDebitDemat: false,
+			disclaimer:
+				"FASP-AI v1.0 & SEBI/RBI Guardrail: Strictly read-only briefing. Iris-EA cannot execute trades, initiate bank transfers, or debit/pledge demat holdings. Market investments are subject to market risks.",
+		},
+		bankAccounts,
+		dematAccounts,
+		holdingsSummary: {
+			totalHoldingsCount: holdingRows.length,
+			totalMarketValueInr: Number(totalMarketValueInr.toFixed(2)),
+			totalInvestedValueInr: Number(totalInvestedValueInr.toFixed(2)),
+			totalGainLossInr,
+			totalGainLossPct,
+			asOfDate,
+			topHoldings,
+		},
+		accountAggregator: {
+			activeConsents: activeConsents.length,
+			latestProvider: latestConsent?.aaProvider ?? null,
+			latestStatus: latestConsent?.status ?? null,
+			lastDataFetchAt: latestConsent?.lastDataFetchAt
+				? new Date(latestConsent.lastDataFetchAt).toISOString()
+				: null,
+			expiresAt: latestConsent?.expiresAt
+				? new Date(latestConsent.expiresAt).toISOString()
+				: null,
+			assetTypes: consentAssetTypes,
+		},
+		alerts,
+		warnings,
 	};
 }
