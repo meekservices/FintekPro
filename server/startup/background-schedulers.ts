@@ -820,6 +820,10 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 				const { dataSufficiencyEngine } = await import(
 					"../services/data-sufficiency-engine"
 				);
+				// Immediately reconcile multi-domain catalogs (REITs/InvITs, AIF/PMS, Unlisted, Commodities, Compliance) on boot
+				void dataSufficiencyEngine.syncSufficiencyMetrics().catch((syncErr: any) => {
+					console.warn("[SufficiencySupervisor] Initial boot sync notice:", syncErr?.message);
+				});
 				dataSufficiencyEngine.startAutonomousSupervisor(30 * 60 * 1000); // Check every 30m
 			} catch (err: any) {
 				console.warn("[SufficiencySupervisor] Startup failed (non-fatal):", err?.message);

@@ -480,6 +480,30 @@ export class McxBhavcopyService {
 			}
 		}
 
+		// Step 5: Deactivate rolled-over / superseded MCX contracts so stale expired futures tokens do not accumulate
+		try {
+			await db.execute(sql`
+				WITH ranked_mcx AS (
+					SELECT
+						id,
+						ROW_NUMBER() OVER (
+							PARTITION BY commodity_symbol, COALESCE((metadata->>'isSpot')::boolean, source = 'MCX_SPOT', false)
+							ORDER BY synced_at DESC NULLS LAST, updated_at DESC NULLS LAST, id DESC
+						) AS rn
+					FROM mcx_commodity_quotes
+					WHERE is_active = true
+				)
+				UPDATE mcx_commodity_quotes mq
+				SET is_active = false,
+				    updated_at = NOW()
+				FROM ranked_mcx rm
+				WHERE mq.id = rm.id
+				  AND rm.rn > 1
+			`);
+		} catch (pruneErr: any) {
+			logger.debug("[McxBhavcopyService] Contract rollover prune notice:", pruneErr?.message);
+		}
+
 		const latencyMs = Date.now() - t0;
 		logger.info(
 			`[McxBhavcopyService] ✅ MCX EOD sync complete: ${updatedQuotes} quotes saved, ${goldenPricesCount} golden_prices recorded in ${latencyMs}ms`,

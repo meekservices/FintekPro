@@ -274,6 +274,60 @@ class YahooFinanceProvider {
 			return null;
 		}
 	}
+	/**
+	 * Purpose: Fallback quote lookup via Yahoo Finance v8 chart API (.NS and .BO) which does not require crumb cookies.
+	 * Inputs: symbol (canonical NSE/BSE REIT or InvIT ticker).
+	 * Outputs: ReitInvitQuote or null if unavailable on both exchanges.
+	 * Edge cases: Handles network timeouts and zero-price bars safely without throwing.
+	 */
+	async fetchChartQuote(symbol: string): Promise<ReitInvitQuote | null> {
+		const suffixes = symbol.includes(".") ? [""] : [".NS", ".BO"];
+		for (const suffix of suffixes) {
+			const ticker = `${symbol}${suffix}`;
+			try {
+				const controller = new AbortController();
+				const timeout = setTimeout(() => controller.abort(), 8000);
+				const response = await fetch(
+					`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=5d`,
+					{
+						signal: controller.signal,
+						headers: {
+							"User-Agent":
+								"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+							Accept: "application/json",
+						},
+					},
+				);
+				clearTimeout(timeout);
+				if (!response.ok) continue;
+
+				const data = await response.json();
+				const meta = data?.chart?.result?.[0]?.meta;
+				const price = Number(meta?.regularMarketPrice || 0);
+				if (price > 0) {
+					const prevClose = Number(meta?.chartPreviousClose || meta?.previousClose || price);
+					const change = Number((price - prevClose).toFixed(2));
+					const changePercent = prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0;
+					return {
+						symbol,
+						name: meta?.shortName || meta?.longName || symbol,
+						currentPrice: price,
+						previousClose: prevClose,
+						change,
+						changePercent,
+						weekHigh52: Number(meta?.fiftyTwoWeekHigh || 0),
+						weekLow52: Number(meta?.fiftyTwoWeekLow || 0),
+						marketCap: 0,
+						volume: Number(meta?.regularMarketVolume || 0),
+						lastUpdated: new Date(),
+					};
+				}
+			} catch {
+				// Proceed to next exchange suffix
+			}
+		}
+		return null;
+	}
 }
 
 class ReitInvitDataService {
@@ -297,6 +351,10 @@ class ReitInvitDataService {
 				`🔄 [ReitInvitDataService] NSE failed for ${symbol}, trying Yahoo Finance...`,
 			);
 			quote = await this.yahooProvider.fetchQuote(symbol);
+		}
+
+		if (!quote || quote.currentPrice === 0) {
+			quote = await this.yahooProvider.fetchChartQuote(symbol);
 		}
 
 		return quote;

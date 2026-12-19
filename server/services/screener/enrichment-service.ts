@@ -1075,45 +1075,51 @@ export async function syncReitInvitToListedStocks(): Promise<{
 
 	try {
 		// ── Sync REITs ──────────────────────────────────────────────────────
-		// Step 1: UPDATE existing rows in listed_stocks that match REIT symbols
+		// Step 1: UPDATE existing REIT rows in listed_stocks (never overwrite unrelated corporate equities or wipe positive prices)
 		await db.execute(sql`
 			UPDATE listed_stocks ls SET
 				company_name   = r.name,
+				isin           = COALESCE(ls.isin, r.isin_code),
 				sector         = 'REIT',
 				broad_sector   = 'Real Estate',
 				industry       = COALESCE(r.sector, 'Real Estate Investment Trust'),
-				current_price  = r.current_price,
-				market_cap_value = r.market_cap,
-				dividend_yield = r.distribution_yield,
-				returns_1m     = r.returns_1m,
-				returns_3m     = r.returns_3m,
-				returns_6m     = r.returns_6m,
-				returns_1y     = r.returns_1y,
-				returns_3y     = r.returns_3y,
-				is_active      = r.is_active,
+				current_price  = COALESCE(NULLIF(r.current_price::numeric, 0), NULLIF(ls.current_price::numeric, 0), NULLIF(r.nav::numeric, 0)),
+				market_cap_value = COALESCE(r.market_cap, ls.market_cap_value),
+				dividend_yield = COALESCE(r.distribution_yield, ls.dividend_yield),
+				returns_1m     = COALESCE(r.returns_1m, ls.returns_1m),
+				returns_3m     = COALESCE(r.returns_3m, ls.returns_3m),
+				returns_6m     = COALESCE(r.returns_6m, ls.returns_6m),
+				returns_1y     = COALESCE(r.returns_1y, ls.returns_1y),
+				returns_3y     = COALESCE(r.returns_3y, ls.returns_3y),
+				is_active      = (COALESCE(r.is_active, true) AND COALESCE(NULLIF(r.current_price::numeric, 0), NULLIF(ls.current_price::numeric, 0), NULLIF(r.nav::numeric, 0), 0) > 0),
 				data_source    = 'reit-sync',
+				last_daily_update = COALESCE(ls.last_daily_update, CURRENT_DATE),
+				last_enriched_at = COALESCE(ls.last_enriched_at, NOW()),
 				last_updated   = NOW()
 			FROM reits r
-			WHERE ls.symbol = r.symbol AND r.is_active = true
+			WHERE ls.symbol = r.symbol
+			  AND r.is_active = true
+			  AND (ls.sector IN ('REIT', 'Real Estate') OR ls.data_source = 'reit-sync' OR ls.isin = r.isin_code)
 		`);
 
-		// Step 2: INSERT new REITs that don't exist yet in listed_stocks
+		// Step 2: INSERT new REITs that don't exist yet in listed_stocks (only when priced or NAV-backed)
 		const reitResult = await db.execute(sql`
 			INSERT INTO listed_stocks (
-				symbol, company_name, exchange, sector, broad_sector, industry,
+				symbol, isin, company_name, exchange, sector, broad_sector, industry,
 				current_price, market_cap_value, market_cap_category,
 				country, currency, is_active, data_source, dividend_yield,
 				returns_1m, returns_3m, returns_6m, returns_1y, returns_3y,
-				created_at, last_updated
+				last_daily_update, last_enriched_at, created_at, last_updated
 			)
 			SELECT
 				r.symbol,
+				r.isin_code,
 				r.name,
 				COALESCE(r.exchange, 'NSE'),
 				'REIT',
 				'Real Estate',
 				COALESCE(r.sector, 'Real Estate Investment Trust'),
-				r.current_price,
+				COALESCE(NULLIF(r.current_price::numeric, 0), NULLIF(r.nav::numeric, 0)),
 				r.market_cap,
 				'unknown',
 				'IN',
@@ -1126,10 +1132,13 @@ export async function syncReitInvitToListedStocks(): Promise<{
 				r.returns_6m,
 				r.returns_1y,
 				r.returns_3y,
+				CURRENT_DATE,
+				NOW(),
 				NOW(),
 				NOW()
 			FROM reits r
 			WHERE r.is_active = true
+			  AND COALESCE(NULLIF(r.current_price::numeric, 0), NULLIF(r.nav::numeric, 0), 0) > 0
 			  AND NOT EXISTS (
 				SELECT 1 FROM listed_stocks ls WHERE ls.symbol = r.symbol
 			  )
@@ -1138,45 +1147,51 @@ export async function syncReitInvitToListedStocks(): Promise<{
 		logger.info(`[REIT-Sync] Inserted ${reitsProcessed} new REITs, updated existing into listed_stocks`);
 
 		// ── Sync InvITs ────────────────────────────────────────────────────
-		// Step 1: UPDATE existing rows
+		// Step 1: UPDATE existing InvIT rows (guarded so corporate stocks like IRB / POWERGRID are never hijacked)
 		await db.execute(sql`
 			UPDATE listed_stocks ls SET
 				company_name   = i.name,
+				isin           = COALESCE(ls.isin, i.isin_code),
 				sector         = 'InvIT',
 				broad_sector   = 'Infrastructure',
 				industry       = COALESCE(i.sector, 'Infrastructure Investment Trust'),
-				current_price  = i.current_price,
-				market_cap_value = i.market_cap,
-				dividend_yield = i.distribution_yield,
-				returns_1m     = i.returns_1m,
-				returns_3m     = i.returns_3m,
-				returns_6m     = i.returns_6m,
-				returns_1y     = i.returns_1y,
-				returns_3y     = i.returns_3y,
-				is_active      = i.is_active,
+				current_price  = COALESCE(NULLIF(i.current_price::numeric, 0), NULLIF(ls.current_price::numeric, 0), NULLIF(i.nav::numeric, 0)),
+				market_cap_value = COALESCE(i.market_cap, ls.market_cap_value),
+				dividend_yield = COALESCE(i.distribution_yield, ls.dividend_yield),
+				returns_1m     = COALESCE(i.returns_1m, ls.returns_1m),
+				returns_3m     = COALESCE(i.returns_3m, ls.returns_3m),
+				returns_6m     = COALESCE(i.returns_6m, ls.returns_6m),
+				returns_1y     = COALESCE(i.returns_1y, ls.returns_1y),
+				returns_3y     = COALESCE(i.returns_3y, ls.returns_3y),
+				is_active      = (COALESCE(i.is_active, true) AND COALESCE(NULLIF(i.current_price::numeric, 0), NULLIF(ls.current_price::numeric, 0), NULLIF(i.nav::numeric, 0), 0) > 0),
 				data_source    = 'invit-sync',
+				last_daily_update = COALESCE(ls.last_daily_update, CURRENT_DATE),
+				last_enriched_at = COALESCE(ls.last_enriched_at, NOW()),
 				last_updated   = NOW()
 			FROM invits i
-			WHERE ls.symbol = i.symbol AND i.is_active = true
+			WHERE ls.symbol = i.symbol
+			  AND i.is_active = true
+			  AND (ls.sector = 'InvIT' OR ls.data_source = 'invit-sync' OR ls.isin = i.isin_code)
 		`);
 
-		// Step 2: INSERT new InvITs
+		// Step 2: INSERT new InvITs (only when priced or NAV-backed)
 		const invitResult = await db.execute(sql`
 			INSERT INTO listed_stocks (
-				symbol, company_name, exchange, sector, broad_sector, industry,
+				symbol, isin, company_name, exchange, sector, broad_sector, industry,
 				current_price, market_cap_value, market_cap_category,
 				country, currency, is_active, data_source, dividend_yield,
 				returns_1m, returns_3m, returns_6m, returns_1y, returns_3y,
-				created_at, last_updated
+				last_daily_update, last_enriched_at, created_at, last_updated
 			)
 			SELECT
 				i.symbol,
+				i.isin_code,
 				i.name,
 				COALESCE(i.exchange, 'NSE'),
 				'InvIT',
 				'Infrastructure',
 				COALESCE(i.sector, 'Infrastructure Investment Trust'),
-				i.current_price,
+				COALESCE(NULLIF(i.current_price::numeric, 0), NULLIF(i.nav::numeric, 0)),
 				i.market_cap,
 				'unknown',
 				'IN',
@@ -1189,10 +1204,13 @@ export async function syncReitInvitToListedStocks(): Promise<{
 				i.returns_6m,
 				i.returns_1y,
 				i.returns_3y,
+				CURRENT_DATE,
+				NOW(),
 				NOW(),
 				NOW()
 			FROM invits i
 			WHERE i.is_active = true
+			  AND COALESCE(NULLIF(i.current_price::numeric, 0), NULLIF(i.nav::numeric, 0), 0) > 0
 			  AND NOT EXISTS (
 				SELECT 1 FROM listed_stocks ls WHERE ls.symbol = i.symbol
 			  )

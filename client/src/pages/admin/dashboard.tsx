@@ -400,8 +400,8 @@ export default function AdminDashboard() {
 					<div
 						className={`p-4 rounded-xl border ${
 							sufficiencyStats.telemetryDegraded || sufficiencyStats.criticalInsufficientCount > 0
-								? "bg-red-500/10 border-red-500/30 text-red-200"
-								: "bg-amber-500/10 border-amber-500/30 text-amber-200"
+								? "bg-red-500/10 border-red-500/30 text-red-800 dark:text-red-200"
+								: "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200"
 						} flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all shadow-sm`}
 					>
 						<div className="flex items-start gap-3">

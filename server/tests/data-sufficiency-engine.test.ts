@@ -321,6 +321,41 @@ describe("Data Sufficiency Engine (FASP-AI v1.0 & SEBI IA Compliance)", () => {
 		}
 	});
 
+	it("evaluates REIT, InvIT, and INF ETF trust vehicles accurately without false corporate P&L deficits", () => {
+		const healthyReit = engine.evaluateStock({
+			symbol: "BIRET",
+			companyName: "Brookfield India Real Estate Trust",
+			exchange: "NSE",
+			sector: "REIT",
+			isin: "INE0FDU25010",
+			currentPrice: 286.5,
+			lastDailyUpdate: new Date(),
+		});
+		expect(healthyReit.severity).toBe("HEALTHY");
+		expect(healthyReit.sufficiencyScore).toBe(100);
+		expect(healthyReit.isExecutionAllowed).toBe(true);
+
+		const unpricedInvit = engine.evaluateStock({
+			symbol: "UNPRICED_INVIT",
+			companyName: "Unpriced Trust",
+			exchange: "NSE",
+			sector: "InvIT",
+			currentPrice: 0,
+			lastDailyUpdate: new Date(),
+		});
+		expect(unpricedInvit.severity).toBe("CRITICAL_INSUFFICIENT");
+		expect(unpricedInvit.isExecutionAllowed).toBe(false);
+	});
+
+	it("initializes zero-record default domain statuses at 0% rather than false 100% sufficiency", () => {
+		const defaults = engine.getDefaultDomainStatuses(false);
+		expect(defaults).toHaveLength(8);
+		for (const dom of defaults) {
+			expect(dom.totalRecords).toBe(0);
+			expect(dom.sufficiencyPercent).toBe(0);
+		}
+	});
+
 	it("evaluates autonomous self-healing and cooldown mechanics correctly", async () => {
 		const res = await dataSufficiencyEngine.autoSelfHealIfDegraded(false);
 		expect(res).toBeDefined();
