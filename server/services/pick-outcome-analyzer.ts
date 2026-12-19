@@ -249,12 +249,15 @@ export function computeInstitutionalTearsheet(
   const trackingError = Math.sqrt(Math.max(1e-8, alphaVar));
   const informationRatio = (meanAlpha / trackingError) * Math.sqrt(periodsPerYear);
 
-  // Cumulative equity curve Max Drawdown
+  // Position-sized portfolio equity curve Max Drawdown (10% allocation per pick, clamped [-100%, +500%])
+  // Prevents a single -100% expired OTM option from zeroing a 100%-compounded sequential series.
+  const POSITION_ALLOCATION_WEIGHT = 0.1;
   let equity = 100;
   let peak = 100;
   let maxDd = 0;
   for (const r of rets) {
-    equity *= 1 + r / 100;
+    const clampedRetPct = Math.min(500, Math.max(-100, r));
+    equity *= 1 + POSITION_ALLOCATION_WEIGHT * (clampedRetPct / 100);
     if (equity > peak) peak = equity;
     const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
     if (dd > maxDd) maxDd = dd;
@@ -704,12 +707,28 @@ export class PickOutcomeAnalyzer {
       }
     }
 
-    // ── Alpha Self-Calibration Feedback Loop ──
-    // Wire overallHitRate into ScorerCalibrationService so the stock-strategy
-    // minimum threshold auto-adjusts based on real pick performance.
+    // ── Alpha Self-Calibration Feedback Loop (Category-Isolated) ──
+    // Calibrate the StockStrategy SCORER_MIN_THRESHOLD specifically against `listed_stocks`
+    // (when sample >= 20) so non-equity categories (`pre_ipo`, `fixed_deposits`, `bonds`)
+    // never contaminate the equity scorer threshold, while also persisting per-category thresholds.
     try {
-      const calibration = await scorerCalibrationService.calibrate(overallHitRate, totalClosed);
-      logger.info("[PickOutcomeAnalyzer] Scorer calibration applied", calibration);
+      const equityCat = byCategory.find((c) => c.category === "listed_stocks");
+      const equityHitRate =
+        equityCat && equityCat.totalClosed >= 20 ? equityCat.hitRate : overallHitRate;
+      const equitySampleCount =
+        equityCat && equityCat.totalClosed >= 20 ? equityCat.totalClosed : totalClosed;
+
+      const [calibration] = await Promise.all([
+        scorerCalibrationService.calibrate(equityHitRate, equitySampleCount),
+        scorerCalibrationService.calibrateCategories(
+          byCategory.map((c) => ({
+            category: c.category,
+            hitRate: c.hitRate,
+            totalClosed: c.totalClosed,
+          })),
+        ),
+      ]);
+      logger.info("[PickOutcomeAnalyzer] Category-isolated scorer calibration applied", calibration);
     } catch (calErr) {
       logger.warn("[PickOutcomeAnalyzer] Scorer calibration failed (non-fatal)", {
         error_code: "SCORER_CALIBRATION_FAILED",

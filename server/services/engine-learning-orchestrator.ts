@@ -34,7 +34,8 @@ import { scorerCalibrationService } from "./scorer-calibration-service";
 import { proThematicScreenerService } from "./pro-thematic-screener-service";
 
 export const LEARNING_CONFIG_KEY = "engine_learning_mode_config";
-export const LEARNING_ORCHESTRATOR_VERSION = "engine-learning-v1.0.0";
+export const LEARNING_RUNTIME_HISTORY_KEY = "engine_learning_runtime_history";
+export const LEARNING_ORCHESTRATOR_VERSION = "engine-learning-v1.1.0";
 
 export interface LearningConfig {
   isLearningModeActive: boolean;
@@ -160,6 +161,25 @@ class EngineLearningOrchestrator {
           overallHitRate: this.lastEfficacyReport.overallHitRate,
           alphaLiftPct: this.lastEfficacyReport.alphaLiftPct,
         });
+      }
+
+      // Also hydrate persisted recent calibrations & drift alerts across restarts
+      const historyRows = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, LEARNING_RUNTIME_HISTORY_KEY))
+        .limit(1);
+      if (historyRows.length > 0 && historyRows[0].value && typeof historyRows[0].value === "object") {
+        const hist = historyRows[0].value as {
+          recentCalibrations?: EngineLearningState["recentCalibrations"];
+          driftAlerts?: EngineLearningState["driftAlerts"];
+        };
+        if (Array.isArray(hist.recentCalibrations)) {
+          this.recentCalibrations = hist.recentCalibrations.slice(-25);
+        }
+        if (Array.isArray(hist.driftAlerts)) {
+          this.driftAlerts = hist.driftAlerts.slice(-25);
+        }
       }
     } catch (err: any) {
       logger.warn("[EngineLearningOrchestrator] Failed to load config/report from DB, using defaults", {
@@ -564,6 +584,16 @@ class EngineLearningOrchestrator {
         category: "Execution & Rebalancing",
         defaultCalibration: "LRS Allocation & FX Translation Rebalancing Active",
       },
+      "prop-algo-paper-engine": {
+        name: "PRO Algo Paper & Live-OMS Engine",
+        category: "Transaction",
+        defaultCalibration: "Signed Short-Liability MTM, SOD Halt Recovery & Strategy-Scoped Signals Active",
+      },
+      "prop-trade-outcome-learner": {
+        name: "Prop Desk Closed-Loop Outcome Learner",
+        category: "AI Orchestration",
+        defaultCalibration: "Bounded Sizing [0.55x–1.15x] & ATR Stop [1.60x–2.30x] Closed-Loop Attribution Active",
+      },
     };
 
     // Index all statuses by engineId
@@ -751,19 +781,31 @@ class EngineLearningOrchestrator {
         logger.warn("[EngineLearningOrchestrator] Pick outcome analysis partial failure", { error: err?.message });
       }
 
-      // ── Step 2: Calibrate Pick Scorer Threshold dynamically ─────────────────
+      // ── Step 2: Calibrate Pick Scorer Threshold dynamically (Equity-Isolated) ──
       let calibrationResult: any;
       if (this.config.autoCalibrateScorer && efficacyReport) {
         try {
+          const equityBucket = Array.isArray(efficacyReport.byCategory)
+            ? efficacyReport.byCategory.find((c) => c.category === "listed_stocks")
+            : undefined;
+          const targetHitRate =
+            equityBucket && equityBucket.totalClosed >= 20
+              ? equityBucket.hitRate
+              : efficacyReport.overallHitRate;
+          const targetClosedCount =
+            equityBucket && equityBucket.totalClosed >= 20
+              ? equityBucket.totalClosed
+              : efficacyReport.totalClosedPicks;
+
           calibrationResult = await scorerCalibrationService.calibrate(
-            efficacyReport.overallHitRate,
-            efficacyReport.totalClosedPicks,
+            targetHitRate,
+            targetClosedCount,
           );
           if (calibrationResult.action !== "held") {
             this.recentCalibrations.push({
               engineId: "pick-of-the-day",
-              action: `${calibrationResult.action.toUpperCase()} Scorer Threshold to ${calibrationResult.newThreshold}`,
-              reason: `Hit rate: ${efficacyReport.overallHitRate.toFixed(1)}% on ${efficacyReport.totalClosedPicks} closed picks`,
+              action: `${calibrationResult.action.toUpperCase()} Equity Scorer Threshold to ${calibrationResult.newThreshold}`,
+              reason: `Equity hit rate: ${targetHitRate.toFixed(1)}% on ${targetClosedCount} closed picks`,
               timestamp: new Date().toISOString(),
             });
           }
@@ -1015,12 +1057,18 @@ class EngineLearningOrchestrator {
 
       // Run PRO Algo Desk telemetry & Algo Signals outcome evaluation concurrently
       await Promise.allSettled([
-        // Phase: Isolated PRO Algo Desk Execution Telemetry & Drift Learning (Paper + Live)
-        // Strict Chinese Wall: evaluates prop_paper_accounts telemetry only; never mutates client thresholds.
+        // Phase: Isolated PRO Algo Desk Execution Telemetry & Closed-Loop Outcome Learning (Paper + Live)
+        // Strict Chinese Wall: evaluates prop_paper_* tables only; never mutates client thresholds.
         (async () => {
           try {
-            const { propAlgoPaperEngine } = await import("./prop-algo-paper-engine");
-            const propTelemetry = await propAlgoPaperEngine.evaluatePropDeskLearningTelemetry();
+            const [{ propAlgoPaperEngine }, { propTradeOutcomeLearner }] = await Promise.all([
+              import("./prop-algo-paper-engine"),
+              import("./prop-trade-outcome-learner"),
+            ]);
+            const [propTelemetry, closedLoopReport] = await Promise.all([
+              propAlgoPaperEngine.evaluatePropDeskLearningTelemetry(),
+              propTradeOutcomeLearner.evaluateAndPersist(60),
+            ]);
             for (const finding of propTelemetry.driftFindings) {
               this.driftAlerts.push({
                 engineId: `prop-desk:${finding.engineId}`,
@@ -1032,12 +1080,23 @@ class EngineLearningOrchestrator {
               });
               newDriftCount++;
             }
-            logger.info("[EngineLearningOrchestrator] PRO Algo Desk telemetry evaluated", {
+            for (const cal of Object.values(closedLoopReport.byEngine)) {
+              if (cal.posture !== "baseline_incubating" && cal.posture !== "steady_optimal") {
+                this.recentCalibrations.push({
+                  engineId: `prop-desk:${cal.engineId}`,
+                  action: `CLOSED_LOOP_${cal.posture.toUpperCase()} (Size ${cal.adaptiveSizingMultiplier}x, ATR ${cal.adaptiveAtrStopMultiplier}x)`,
+                  reason: cal.rationale,
+                  timestamp: closedLoopReport.calculation_timestamp,
+                });
+              }
+            }
+            logger.info("[EngineLearningOrchestrator] PRO Algo Desk telemetry & closed-loop outcome learning evaluated", {
               event: "PROP_DESK_LEARNING_EVALUATED",
               cycleId,
               evaluatedEngines: propTelemetry.evaluatedEngines,
               paperEngines: propTelemetry.paperEngines,
               liveEngines: propTelemetry.liveEngines,
+              closedTradesAnalyzed: closedLoopReport.inputs_used.closedTradesAnalyzed,
               driftFindings: propTelemetry.driftFindings.length,
               status: "success",
             });
@@ -1083,6 +1142,35 @@ class EngineLearningOrchestrator {
           }
         })(),
       ]);
+
+      this.recentCalibrations = this.recentCalibrations.slice(-30);
+      this.driftAlerts = this.driftAlerts.slice(-30);
+      try {
+        const historyPayload = {
+          recentCalibrations: this.recentCalibrations,
+          driftAlerts: this.driftAlerts,
+          updatedAt: new Date().toISOString(),
+        };
+        const existingHist = await db
+          .select({ id: adminSettings.id })
+          .from(adminSettings)
+          .where(eq(adminSettings.key, LEARNING_RUNTIME_HISTORY_KEY))
+          .limit(1);
+        if (existingHist.length > 0) {
+          await db
+            .update(adminSettings)
+            .set({ value: historyPayload as Record<string, unknown>, updatedAt: new Date() })
+            .where(eq(adminSettings.key, LEARNING_RUNTIME_HISTORY_KEY));
+        } else {
+          await db.insert(adminSettings).values({
+            key: LEARNING_RUNTIME_HISTORY_KEY,
+            value: historyPayload as Record<string, unknown>,
+            description: "Persisted runtime calibrations and drift alerts across EngineLearningOrchestrator restarts",
+          });
+        }
+      } catch {
+        /* non-fatal runtime history persistence */
+      }
 
       this.cycleCount++;
       this.lastCycleAt = new Date().toISOString();

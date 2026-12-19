@@ -25,12 +25,22 @@
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 
-const CALIBRATION_VERSION = "1.1.0";
+const CALIBRATION_VERSION = "1.2.0";
 const DEFAULT_THRESHOLD = 45;   // Hardcoded baseline (37.5% of 120 max, >= Good quality tier)
 const MIN_FLOOR = 35;
 const MAX_CAP = 65;
 const REDIS_KEY = "scorer:min_threshold";
+const CATEGORY_THRESHOLDS_KEY = "scorer:category_thresholds";
 const REDIS_TTL = 72 * 3600; // 72h — refreshed on each calibration run
+
+export interface CategoryThresholdCalibration {
+  category: string;
+  previousThreshold: number;
+  newThreshold: number;
+  action: "raised" | "lowered" | "held";
+  hitRate: number;
+  totalClosed: number;
+}
 
 class ScorerCalibrationService {
   private _cachedThreshold: number | null = null;
@@ -220,6 +230,98 @@ class ScorerCalibrationService {
       cachedThreshold: this._cachedThreshold ?? DEFAULT_THRESHOLD,
       calibration_version: CALIBRATION_VERSION,
     };
+  }
+
+  /**
+   * Calibrates independent scorer thresholds per asset category so low hit-rates in
+   * non-equity buckets (`pre_ipo`, `fixed_deposits`, `bonds`) never saturate the
+   * equity (`listed_stocks`, `global_stocks`) scorer threshold.
+   *
+   * Purpose   : Category-isolated threshold self-calibration.
+   * Inputs    : categories - array of { category, hitRate, totalClosed }
+   * Outputs   : Record<string, CategoryThresholdCalibration> persisted to adminSettings
+   * Edge cases: Categories with < 15 closed picks hold their current/default threshold (45).
+   */
+  async calibrateCategories(
+    categories: ReadonlyArray<{ category: string; hitRate: number; totalClosed: number }>,
+  ): Promise<Record<string, CategoryThresholdCalibration>> {
+    let existingMap: Record<string, number> = {};
+    try {
+      const { db } = await import("../db");
+      const { adminSettings } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const rows = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, CATEGORY_THRESHOLDS_KEY))
+        .limit(1);
+      if (rows.length > 0 && rows[0].value && typeof rows[0].value === "object") {
+        existingMap = { ...(rows[0].value as Record<string, number>) };
+      }
+    } catch {
+      /* fallback to defaults */
+    }
+
+    const calibrations: Record<string, CategoryThresholdCalibration> = {};
+    const nextMap: Record<string, number> = { ...existingMap };
+
+    for (const item of categories) {
+      const prev =
+        typeof existingMap[item.category] === "number" &&
+        existingMap[item.category] >= MIN_FLOOR &&
+        existingMap[item.category] <= MAX_CAP
+          ? existingMap[item.category]
+          : DEFAULT_THRESHOLD;
+      let next = prev;
+      let action: "raised" | "lowered" | "held" = "held";
+
+      if (item.totalClosed >= 15) {
+        if (item.hitRate < 50) {
+          next = Math.min(MAX_CAP, prev + 2);
+          action = next === prev ? "held" : "raised";
+        } else if (item.hitRate > 72) {
+          next = Math.max(MIN_FLOOR, prev - 1);
+          action = next === prev ? "held" : "lowered";
+        }
+      }
+
+      nextMap[item.category] = next;
+      calibrations[item.category] = {
+        category: item.category,
+        previousThreshold: prev,
+        newThreshold: next,
+        action,
+        hitRate: Math.round(item.hitRate * 100) / 100,
+        totalClosed: item.totalClosed,
+      };
+    }
+
+    try {
+      const { db } = await import("../db");
+      const { adminSettings } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const existing = await db
+        .select({ id: adminSettings.id })
+        .from(adminSettings)
+        .where(eq(adminSettings.key, CATEGORY_THRESHOLDS_KEY))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(adminSettings)
+          .set({ value: nextMap as unknown as Record<string, unknown>, updatedAt: new Date() })
+          .where(eq(adminSettings.key, CATEGORY_THRESHOLDS_KEY));
+      } else {
+        await db.insert(adminSettings).values({
+          key: CATEGORY_THRESHOLDS_KEY,
+          value: nextMap as unknown as Record<string, unknown>,
+          description: "Per-category calibrated scorer thresholds isolated across asset classes",
+        });
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    return calibrations;
   }
 }
 

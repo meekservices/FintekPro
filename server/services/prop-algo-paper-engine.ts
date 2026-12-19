@@ -34,6 +34,7 @@ import { telemetryBus } from "./engine-telemetry-bus";
 import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { riskEngine } from "./compliance/riskEngine";
 import { monthlyProfitTargetService } from "./own-account/monthly-profit-target-service";
+import { propTradeOutcomeLearner } from "./prop-trade-outcome-learner";
 import {
 	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
@@ -41,7 +42,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.1.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.2.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -472,7 +473,314 @@ const SYMBOL_SECTOR_MAP: Readonly<Record<string, string>> = {
 	GOOGL: "US_COMM",
 	META: "US_COMM",
 	AMZN: "US_CONSUMER",
+	COST: "US_CONSUMER",
+	JPM: "US_FINANCIALS",
+	V: "US_FINANCIALS",
+	MA: "US_FINANCIALS",
+	UNH: "US_HEALTHCARE",
+	LLY: "US_HEALTHCARE",
+	JNJ: "US_HEALTHCARE",
 };
+
+/**
+ * Evaluates whether a UTC timestamp falls inside active India NSE/BSE (09:30–15:15 IST)
+ * or US NYSE/NASDAQ (09:30–16:00 America/New_York, DST-aware across EDT and EST) sessions.
+ *
+ * Purpose   : Prevents pre-market stale-quote trades during US winter EST (when 13:30 UTC is 08:30 ET)
+ *             and captures the full 15:00–16:00 ET closing hour.
+ * Inputs    : now (Date), force (optional boolean override)
+ * Outputs   : { active, session, marketFilter }
+ * Edge cases: Returns inactive on Saturday/Sunday in the respective exchange timezone.
+ */
+export function evaluatePropMarketSessionUtc(
+	now: Date = new Date(),
+	force = false,
+): {
+	active: boolean;
+	session: "FORCED" | "INDIA_NSE" | "US_ALPACA" | "weekend" | "off_hours";
+	marketFilter: MarketRegionFilter;
+} {
+	if (force) {
+		return { active: true, session: "FORCED", marketFilter: "all" };
+	}
+
+	// 1) Check India NSE/BSE in IST (UTC+05:30 — India has no DST): Mon–Fri 09:30–15:15 IST
+	const istDate = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+	const istDay = istDate.getUTCDay();
+	const istMins = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+	if (istDay >= 1 && istDay <= 5 && istMins >= 9 * 60 + 30 && istMins <= 15 * 60 + 15) {
+		return { active: true, session: "INDIA_NSE", marketFilter: "india" };
+	}
+
+	// 2) Check US NYSE/NASDAQ in true America/New_York timezone (auto-adjusts EDT UTC-4 vs EST UTC-5): Mon–Fri 09:30–16:00 ET
+	const nyParts = new Intl.DateTimeFormat("en-US", {
+		timeZone: "America/New_York",
+		weekday: "short",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false,
+	}).formatToParts(now);
+	const nyWeekday = nyParts.find((p) => p.type === "weekday")?.value ?? "";
+	const nyHourRaw = Number(nyParts.find((p) => p.type === "hour")?.value ?? 0);
+	const nyHour = nyHourRaw === 24 ? 0 : nyHourRaw;
+	const nyMinute = Number(nyParts.find((p) => p.type === "minute")?.value ?? 0);
+	const nyMins = nyHour * 60 + nyMinute;
+	const isNyWeekday = ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(nyWeekday);
+
+	if (isNyWeekday && nyMins >= 9 * 60 + 30 && nyMins <= 16 * 60) {
+		return { active: true, session: "US_ALPACA", marketFilter: "us" };
+	}
+
+	const isWeekendBoth = (istDay === 0 || istDay === 6) && !isNyWeekday;
+	return {
+		active: false,
+		session: isWeekendBoth ? "weekend" : "off_hours",
+		marketFilter: "all",
+	};
+}
+
+/**
+ * Computes signed economic position valuation so SHORT option liabilities subtract from
+ * cash balance (`totalEquity = cashBalance + netSignedMarketValue`) rather than inflating assets.
+ *
+ * Purpose   : Eliminates phantom equity spikes and artificial peak-drawdown breaches on short option legs.
+ * Inputs    : positions - array of open positions with side, marketValue, and unrealizedPnl
+ * Outputs   : { longMarketValue, shortLiabilityValue, netSignedMarketValue, grossExposureValue, totalUnrealizedPnl }
+ * Edge cases: Empty positions return all zeros; non-finite numbers coerce safely to 0.
+ */
+export function computeSignedPositionValuation(
+	positions: ReadonlyArray<{
+		side: string;
+		marketValue: string | number;
+		unrealizedPnl: string | number;
+	}>,
+): {
+	longMarketValue: number;
+	shortLiabilityValue: number;
+	netSignedMarketValue: number;
+	grossExposureValue: number;
+	totalUnrealizedPnl: number;
+} {
+	let longMv = 0;
+	let shortMv = 0;
+	let uPnl = 0;
+	for (const p of positions) {
+		const mv = Math.abs(Number(p.marketValue) || 0);
+		if (p.side.toUpperCase() === "SHORT") shortMv += mv;
+		else longMv += mv;
+		uPnl += Number(p.unrealizedPnl) || 0;
+	}
+	const r2 = (n: number) => Math.round(n * 100) / 100;
+	return {
+		longMarketValue: r2(longMv),
+		shortLiabilityValue: r2(shortMv),
+		netSignedMarketValue: r2(longMv - shortMv),
+		grossExposureValue: r2(longMv + shortMv),
+		totalUnrealizedPnl: r2(uPnl),
+	};
+}
+
+/**
+ * Evaluates Start-of-Day (SOD) session rollover and intraday circuit-halt auto-recovery.
+ *
+ * Purpose   : Resets `dailyStartEquity = currentTotalEquity` on each new IST trading day and
+ *             recovers prior-session `circuit_halted` engines back to `active` (unless max drawdown
+ *             breached the 15% hard graduation kill or the admin manually `paused` the engine).
+ * Inputs    : account, currentTotalEquity, maxDrawdownPct, todayIstKey
+ * Outputs   : { dailyStartEquity, dailyMtmPct, nextStatus, rolledNewDay, autoRecoveredFromHalt }
+ * Edge cases: Manual `paused` status is NEVER auto-unpaused.
+ */
+export function evaluateSodAccountRoll(params: {
+	account: Pick<
+		PropPaperAccount,
+		"status" | "initialCapital" | "dailyStartEquity" | "calculationTimestamp"
+	>;
+	currentTotalEquity: number;
+	maxDrawdownPct: number;
+	todayIstKey: string;
+	hardDrawdownKillPct?: number;
+}): {
+	dailyStartEquity: number;
+	dailyMtmPct: number;
+	nextStatus: string;
+	rolledNewDay: boolean;
+	autoRecoveredFromHalt: boolean;
+} {
+	const hardKillPct = params.hardDrawdownKillPct ?? 15.0;
+	const prevCalcDate = params.account.calculationTimestamp
+		? getIstTradingDateKey(new Date(params.account.calculationTimestamp))
+		: "";
+	const legacyNeverRolledHalt =
+		params.account.status === "circuit_halted" &&
+		Math.abs(Number(params.account.dailyStartEquity) - Number(params.account.initialCapital)) < 0.01;
+	const rolledNewDay = prevCalcDate !== params.todayIstKey || legacyNeverRolledHalt;
+
+	const dailyStartEquity = rolledNewDay
+		? params.currentTotalEquity
+		: Number(params.account.dailyStartEquity) || Number(params.account.initialCapital);
+	const dailyMtmPct =
+		dailyStartEquity > 0
+			? ((params.currentTotalEquity - dailyStartEquity) / dailyStartEquity) * 100
+			: 0;
+
+	let nextStatus = params.account.status;
+	let autoRecoveredFromHalt = false;
+
+	if (
+		rolledNewDay &&
+		params.account.status === "circuit_halted" &&
+		Math.abs(params.maxDrawdownPct) <= hardKillPct
+	) {
+		nextStatus = "active";
+		autoRecoveredFromHalt = true;
+	}
+
+	if (dailyMtmPct <= DAILY_LOSS_FREEZE_PCT && nextStatus === "active") {
+		nextStatus = "circuit_halted";
+		autoRecoveredFromHalt = false;
+	}
+
+	return {
+		dailyStartEquity: Number(dailyStartEquity.toFixed(2)),
+		dailyMtmPct: Number(dailyMtmPct.toFixed(4)),
+		nextStatus,
+		rolledNewDay,
+		autoRecoveredFromHalt,
+	};
+}
+
+/**
+ * Computes trade-weighted rolling realized slippage in basis points from actual fill price vs signal price.
+ *
+ * Purpose   : Replaces static constant slippage overwrite so real Upstox Sandbox/Live fills measure true TCA drift.
+ * Inputs    : previousAvgBps, priorTradeCount, signalPrice, fillPrice
+ * Outputs   : Updated average slippage in bps (rounded to 2 decimals)
+ * Edge cases: Clamps individual observation to [0, 500] bps; handles zero prior trades cleanly.
+ */
+export function computeRollingSlippageBps(params: {
+	previousAvgBps: number;
+	priorTradeCount: number;
+	signalPrice: number;
+	fillPrice: number;
+}): number {
+	const realizedBps =
+		params.signalPrice > 0
+			? Math.min(500, (Math.abs(params.fillPrice - params.signalPrice) / params.signalPrice) * 10_000)
+			: Math.max(0, params.previousAvgBps);
+	const n = Math.max(0, Math.min(50, params.priorTradeCount));
+	if (n === 0 || !Number.isFinite(params.previousAvgBps) || params.previousAvgBps <= 0) {
+		return Number(realizedBps.toFixed(2));
+	}
+	const blended = (params.previousAvgBps * n + realizedBps) / (n + 1);
+	return Number(blended.toFixed(2));
+}
+
+/**
+ * Strategy-Differentiated Fallback Selector (v2.2.0).
+ *
+ * Purpose   : Ensures each pod obeys its true investment mandate when no upstream DB signal is matched:
+ *               - `long-short-derivatives` -> NEVER falls back to single-leg equity or spot index buys (returns null).
+ *               - `alpaca-us-mean-reversion` -> Buys controlled blue-chip pullbacks (`dayChangePct ∈ [-3.5%, -0.25%]`),
+ *                 NEVER chases top momentum gainers.
+ *               - Momentum pods (`potd-tactical-alpha`, `alpaca-us-momentum`, `alpaca-us-etf-rotation`) ->
+ *                 Requires genuine positive momentum (`dayChangePct >= +0.30%`), skipping red-day losers.
+ *               - Core / Factor pods (`bharat-alpha-baskets`, `model-portfolio-core`) ->
+ *                 Constructive non-overextended band (`dayChangePct ∈ [-0.25%, +3.5%]`).
+ * Inputs    : engineId, engineName, candidates ({ sym, price, dayChangePct, isin }[])
+ * Outputs   : Selected candidate with mandate-specific rationale & factors, or null if no candidate qualifies.
+ */
+export function selectStrategyDifferentiatedFallback(params: {
+	engineId: string;
+	engineName: string;
+	candidates: ReadonlyArray<{
+		sym: string;
+		price: number;
+		dayChangePct: number;
+		isin: string | null;
+	}>;
+}): {
+	symbol: string;
+	price: number;
+	isin: string | null;
+	stopLoss?: number;
+	targetPrice?: number;
+	rationale: string;
+	factors: string[];
+} | null {
+	if (params.engineId === "long-short-derivatives" || params.candidates.length === 0) {
+		return null;
+	}
+
+	const isMeanReversion =
+		params.engineId === "alpaca-us-mean-reversion" ||
+		params.engineId === "alpaca-us-bluechip-reversion";
+	const isMomentum =
+		params.engineId === "potd-tactical-alpha" ||
+		params.engineId === "alpaca-us-momentum" ||
+		params.engineId === "alpaca-us-etf-rotation";
+
+	if (isMeanReversion) {
+		// Controlled dip buying: oversold session pullback between -3.5% and -0.25% (avoids >3.5% crash knives)
+		const dips = params.candidates
+			.filter((c) => c.dayChangePct <= -0.25 && c.dayChangePct >= -3.5)
+			.sort((a, b) => a.dayChangePct - b.dayChangePct);
+		if (dips.length === 0) return null;
+		const pick = dips[0];
+		return {
+			symbol: pick.sym,
+			price: pick.price,
+			isin: pick.isin,
+			rationale: `${params.engineName} oversold blue-chip pullback (${pick.dayChangePct.toFixed(2)}% dip within [-3.5%, -0.25%] mean-reversion band)`,
+			factors: [
+				"strategy_differentiated_fallback",
+				"mean_reversion_dip_entry",
+				"live_exchange_ltp",
+				"chinese_wall_isolated",
+			],
+		};
+	}
+
+	if (isMomentum) {
+		// Strict positive momentum hurdle: never buy red-day negative movers in a momentum pod
+		const movers = params.candidates
+			.filter((c) => c.dayChangePct >= 0.3 && c.dayChangePct <= 6.5)
+			.sort((a, b) => b.dayChangePct - a.dayChangePct);
+		if (movers.length === 0) return null;
+		const pick = movers[0];
+		return {
+			symbol: pick.sym,
+			price: pick.price,
+			isin: pick.isin,
+			rationale: `${params.engineName} positive momentum breakout (+${pick.dayChangePct.toFixed(2)}% >= +0.30% hurdle)`,
+			factors: [
+				"strategy_differentiated_fallback",
+				"session_momentum_rank",
+				"positive_momentum_hurdle_passed",
+				"live_exchange_ltp",
+				"chinese_wall_isolated",
+			],
+		};
+	}
+
+	// Core / Factor pods (`bharat-alpha-baskets`, `model-portfolio-core`): constructive non-chasing entry
+	const constructive = params.candidates
+		.filter((c) => c.dayChangePct >= -0.25 && c.dayChangePct <= 3.5)
+		.sort((a, b) => b.dayChangePct - a.dayChangePct);
+	if (constructive.length === 0) return null;
+	const pick = constructive[0];
+	return {
+		symbol: pick.sym,
+		price: pick.price,
+		isin: pick.isin,
+		rationale: `${params.engineName} relative-strength factor entry (${pick.dayChangePct >= 0 ? "+" : ""}${pick.dayChangePct.toFixed(2)}% constructive band)`,
+		factors: [
+			"strategy_differentiated_fallback",
+			"core_factor_relative_strength",
+			"live_exchange_ltp",
+			"chinese_wall_isolated",
+		],
+	};
+}
 
 /**
  * Cross-Pod Aggregate Concentration Guard (v2.0.0).
@@ -542,9 +850,11 @@ export function computeVolatilityScaledStops(params: {
 	entryPrice: number;
 	dayChangePct: number;
 	baselineAtrPct?: number;
+	atrStopMultiplier?: number;
 }): { stopLossPrice: number; targetPrice: number; stopDistancePct: number; targetDistancePct: number } {
 	const realizedProxyPct = Math.max(params.baselineAtrPct ?? 1.6, Math.abs(params.dayChangePct));
-	const stopDistancePct = Number(Math.min(7.5, Math.max(2.5, realizedProxyPct * 1.8)).toFixed(2));
+	const atrMult = Math.min(2.4, Math.max(1.5, params.atrStopMultiplier ?? 1.8));
+	const stopDistancePct = Number(Math.min(7.5, Math.max(2.5, realizedProxyPct * atrMult)).toFixed(2));
 	const targetDistancePct = Number(Math.min(14.0, Math.max(5.0, realizedProxyPct * 3.2)).toFixed(2));
 	return {
 		stopLossPrice: Number((params.entryPrice * (1 - stopDistancePct / 100)).toFixed(4)),
@@ -1913,19 +2223,34 @@ class PropAlgoPaperEngine {
 		const refreshed = await Promise.all(
 			accounts.map(async (acc) => {
 				const engPositions = positionsByEngine.get(acc.engineId) ?? [];
-				const marketValue = engPositions.reduce((s, p) => s + Number(p.marketValue), 0);
-				const unrealizedPnl = engPositions.reduce((s, p) => s + Number(p.unrealizedPnl), 0);
+				const signedVal = computeSignedPositionValuation(engPositions);
+				const marketValue = signedVal.netSignedMarketValue;
+				const unrealizedPnl = signedVal.totalUnrealizedPnl;
 				const cash = Number(acc.cashBalance);
 				const totalEquity = cash + marketValue;
 				const peakEquity = Math.max(Number(acc.peakEquity), totalEquity);
 				const currentDdPct = peakEquity > 0 ? ((peakEquity - totalEquity) / peakEquity) * 100 : 0;
 				const maxDrawdownPct = Math.max(Number(acc.maxDrawdownPct), currentDdPct);
-				const dailyStart = Number(acc.dailyStartEquity) || Number(acc.initialCapital);
-				const dailyMtmPct = dailyStart > 0 ? ((totalEquity - dailyStart) / dailyStart) * 100 : 0;
 
-				let nextStatus = acc.status;
-				if (dailyMtmPct <= DAILY_LOSS_FREEZE_PCT && acc.status === "active") {
-					nextStatus = "circuit_halted";
+				const sodRoll = evaluateSodAccountRoll({
+					account: acc,
+					currentTotalEquity: totalEquity,
+					maxDrawdownPct,
+					todayIstKey: todayStr,
+				});
+				const dailyStartEquity = sodRoll.dailyStartEquity;
+				const dailyMtmPct = sodRoll.dailyMtmPct;
+				const nextStatus = sodRoll.nextStatus;
+
+				if (sodRoll.autoRecoveredFromHalt) {
+					logger.info("[PropAlgoPaperEngine] SOD auto-recovered circuit_halted engine for new session", {
+						event: "PROP_PAPER_SOD_HALT_RECOVERED",
+						engineId: acc.engineId,
+						dailyStartEquity,
+						maxDrawdownPct: Number(maxDrawdownPct.toFixed(4)),
+						status: "active",
+					});
+				} else if (nextStatus === "circuit_halted" && acc.status === "active") {
 					import("./workspace-institutional-bridge")
 						.then(({ workspaceInstitutionalBridge }) =>
 							workspaceInstitutionalBridge.notifyAlgoRmsOrDispatchEvent({
@@ -1944,6 +2269,7 @@ class PropAlgoPaperEngine {
 					totalEquity: totalEquity.toFixed(2),
 					peakEquity: peakEquity.toFixed(2),
 					maxDrawdownPct: maxDrawdownPct.toFixed(4),
+					dailyStartEquity: dailyStartEquity.toFixed(2),
 					dailyMtmPct: dailyMtmPct.toFixed(4),
 					status: nextStatus,
 				};
@@ -1966,6 +2292,7 @@ class PropAlgoPaperEngine {
 						totalEquity: candidate.totalEquity,
 						peakEquity: candidate.peakEquity,
 						maxDrawdownPct: candidate.maxDrawdownPct,
+						dailyStartEquity: candidate.dailyStartEquity,
 						dailyMtmPct: candidate.dailyMtmPct,
 						status: nextStatus,
 						graduationStatus,
@@ -1976,7 +2303,8 @@ class PropAlgoPaperEngine {
 					.where(eq(propPaperAccounts.id, acc.id))
 					.returning();
 
-				// Upsert today's daily NAV snapshot (IST calendar date) for equity curve tracking
+				// Upsert today's daily NAV snapshot (IST calendar date) for equity curve tracking.
+				// Preserve source='cycle' once an actual evaluation cycle has counted today's session.
 				const initialCap = Number(saved.initialCapital) || 1;
 				const netPnlVal = Number(saved.totalEquity) - initialCap;
 				const roiPctVal = (netPnlVal / initialCap) * 100;
@@ -1990,7 +2318,7 @@ class PropAlgoPaperEngine {
 						roiPct: roiPctVal.toFixed(4),
 						chargesPaid: saved.totalChargesPaid,
 						drawdownPct: saved.maxDrawdownPct,
-						source: "system",
+						source: "mtm",
 						updatedAt: now,
 					})
 					.onConflictDoUpdate({
@@ -2016,11 +2344,48 @@ class PropAlgoPaperEngine {
 	}
 
 	/**
+	 * Auto-refreshes `algo_signals` for the active prop universe when recent signals (<6h) are absent,
+	 * ensuring US Alpaca and India core pods never starve on an empty `algo_signals` table.
+	 */
+	private async ensureFreshPropUniverseSignals(
+		activeSeeds: ReadonlyArray<(typeof DEFAULT_ENGINE_SEEDS)[number]>,
+	): Promise<void> {
+		try {
+			const sixHoursAgo = new Date(Date.now() - 6 * 3600 * 1000);
+			const freshExisting = await db
+				.select({ id: algoSignals.id })
+				.from(algoSignals)
+				.where(sql`${algoSignals.createdAt} >= ${sixHoursAgo}`)
+				.limit(1);
+			if (freshExisting.length > 0) return;
+
+			const symbols = Array.from(
+				new Set(
+					activeSeeds
+						.filter((s) => s.engineId !== "long-short-derivatives")
+						.flatMap((s) => [...s.universe]),
+				),
+			).slice(0, 18);
+			if (symbols.length === 0) return;
+
+			const { algoSignalEngine } = await import("./algo-signal-engine");
+			await Promise.race([
+				algoSignalEngine.generateSignals(symbols, 0, "moderate", "short"),
+				new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+			]);
+		} catch (err: unknown) {
+			logger.debug("[PropAlgoPaperEngine] Non-fatal prop universe signal refresh skipped", {
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
+	/**
 	 * Resolves a native strategy signal for the given engine from FintekPro's production signal tables:
-	 *  - potd-tactical-alpha -> daily_picks (live high-confidence equity picks)
-	 *  - bharat-alpha-baskets -> alpha_strategy_cohorts (top ML-scored constituents)
-	 *  - alpaca-us-* -> algo_signals (recent US buy signals)
-	 * Returns null if no native signal is available or lacks live price data (caller falls back to universe momentum).
+	 *  - potd-tactical-alpha -> daily_picks (strictly filtered to category='listed_stocks' + ROIC lift preference)
+	 *  - bharat-alpha-baskets -> alpha_strategy_cohorts, self-healing to FastAnalyticalEngine high-F-Score/ROE factor screen
+	 *  - model-portfolio-core & alpaca-us-* -> algo_signals scoped strictly to the pod's regional universe
+	 * Returns null if no native signal is available or lacks live price data.
 	 */
 	private async resolveNativeStrategyCandidate(
 		engineId: string,
@@ -2037,14 +2402,32 @@ class PropAlgoPaperEngine {
 	} | null> {
 		try {
 			if (engineId === "potd-tactical-alpha") {
+				const cutoff14d = new Date(Date.now() - 14 * 24 * 3600 * 1000)
+					.toISOString()
+					.split("T")[0];
 				const picks = await db
 					.select()
 					.from(dailyPicks)
-					.where(eq(dailyPicks.status, "live"))
+					.where(
+						and(
+							eq(dailyPicks.status, "live"),
+							eq(dailyPicks.category, "listed_stocks"),
+							sql`${dailyPicks.recoDate} >= ${cutoff14d}`,
+						),
+					)
 					.orderBy(desc(dailyPicks.confidenceScore), desc(dailyPicks.recoDate))
-					.limit(15);
+					.limit(20);
 
-				const symbolsToLookup = picks
+				// Boost picks carrying high empirical ROIC (>18%, proven 1.49x lift in PickOutcomeAnalyzer)
+				const rankedPicks = [...picks].sort((a, b) => {
+					const kmA = (a.keyMetrics as Record<string, unknown> | null) ?? {};
+					const kmB = (b.keyMetrics as Record<string, unknown> | null) ?? {};
+					const roicA = Number(kmA.roic ?? 0) >= 18 ? 8 : 0;
+					const roicB = Number(kmB.roic ?? 0) >= 18 ? 8 : 0;
+					return (Number(b.confidenceScore ?? 0) + roicB) - (Number(a.confidenceScore ?? 0) + roicA);
+				});
+
+				const symbolsToLookup = rankedPicks
 					.map((p) => p.symbol)
 					.filter(
 						(s): s is string =>
@@ -2055,67 +2438,124 @@ class PropAlgoPaperEngine {
 					for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
 				}
 
-				for (const pick of picks) {
+				for (const pick of rankedPicks) {
 					const sym = pick.symbol;
 					if (!sym || heldSymbols.has(sym)) continue;
 					const quote = priceMap.get(sym);
 					if (!quote) continue;
 					const sl = Number(pick.stoplossPrice);
 					const tgt = Number(pick.targetPrice);
+					const km = (pick.keyMetrics as Record<string, unknown> | null) ?? {};
+					const roicVal = Number(km.roic ?? 0);
 					return {
 						symbol: sym,
 						price: quote.price,
 						isin: pick.isin ?? quote.isin,
 						stopLoss: Number.isFinite(sl) && sl > 0 && sl < quote.price ? sl : undefined,
 						targetPrice: Number.isFinite(tgt) && tgt > quote.price ? tgt : undefined,
-						rationale: `POTD Live Pick (conf ${pick.confidenceScore ?? 70}%): ${(pick.rationale || "").slice(0, 140)}`,
-						factors: ["native_daily_picks", `confidence_${pick.confidenceScore ?? 70}`, "live_exchange_ltp"],
+						rationale: `POTD Live Equity Pick (conf ${pick.confidenceScore ?? 70}%${roicVal > 0 ? `, ROIC ${roicVal.toFixed(1)}%` : ""}): ${(pick.rationale || "").slice(0, 130)}`,
+						factors: [
+							"native_daily_picks",
+							"category_listed_stocks",
+							`confidence_${pick.confidenceScore ?? 70}`,
+							...(roicVal >= 18 ? ["high_roic_lift_verified"] : []),
+							"live_exchange_ltp",
+						],
 					};
 				}
 			}
 
 			if (engineId === "bharat-alpha-baskets") {
-				const cohorts = await db
-					.select()
-					.from(alphaStrategyCohorts)
-					.orderBy(desc(alphaStrategyCohorts.rebalanceDate))
-					.limit(3);
+				// Tier 1: alpha_strategy_cohorts table when present
+				try {
+					const cohorts = await db
+						.select()
+						.from(alphaStrategyCohorts)
+						.orderBy(desc(alphaStrategyCohorts.rebalanceDate))
+						.limit(3);
 
-				const constituents = cohorts
-					.flatMap((c) => (Array.isArray(c.constituents) ? c.constituents : []))
-					.filter((c) => Boolean(c.symbol) && !heldSymbols.has(c.symbol))
-					.sort((a, b) => (b.mlCompositeScore || 0) - (a.mlCompositeScore || 0));
+					const constituents = cohorts
+						.flatMap((c) => (Array.isArray(c.constituents) ? c.constituents : []))
+						.filter((c) => Boolean(c.symbol) && !heldSymbols.has(c.symbol))
+						.sort((a, b) => (b.mlCompositeScore || 0) - (a.mlCompositeScore || 0));
 
-				const missing = constituents
-					.slice(0, 10)
-					.map((c) => c.symbol)
-					.filter((s) => !priceMap.has(s));
-				if (missing.length > 0) {
-					const extraPrices = await this.fetchLivePrices(missing);
-					for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
+					const missing = constituents
+						.slice(0, 10)
+						.map((c) => c.symbol)
+						.filter((s) => !priceMap.has(s));
+					if (missing.length > 0) {
+						const extraPrices = await this.fetchLivePrices(missing);
+						for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
+					}
+
+					for (const item of constituents) {
+						const quote = priceMap.get(item.symbol);
+						if (!quote) continue;
+						return {
+							symbol: item.symbol,
+							price: quote.price,
+							isin: item.isin ?? quote.isin,
+							rationale: `AlphaBaskets Cohort (ML ${item.mlCompositeScore}/100, Health ${item.financialHealthScore}/5): ${(item.rationale || "").slice(0, 120)}`,
+							factors: ["native_alpha_baskets", `ml_${item.mlCompositeScore}`, "live_exchange_ltp"],
+						};
+					}
+				} catch {
+					/* Self-heal when alpha_strategy_cohorts relation is absent -> fall through to FastAnalyticalEngine */
 				}
 
-				for (const item of constituents) {
-					const quote = priceMap.get(item.symbol);
-					if (!quote) continue;
-					return {
-						symbol: item.symbol,
-						price: quote.price,
-						isin: item.isin ?? quote.isin,
-						rationale: `AlphaBaskets Cohort (ML ${item.mlCompositeScore}/100, Health ${item.financialHealthScore}/5): ${(item.rationale || "").slice(0, 120)}`,
-						factors: ["native_alpha_baskets", `ml_${item.mlCompositeScore}`, "live_exchange_ltp"],
-					};
+				// Tier 2 Self-Healing Factor Screen: Piotroski F-Score >= 7 & ROE >= 15% from FastAnalyticalEngine
+				try {
+					const { fastAnalyticalEngine } = await import("./screener/fast-analytical-engine");
+					if (fastAnalyticalEngine.getSnapshotSize() === 0) {
+						await fastAnalyticalEngine.warmFromDatabase();
+					}
+					const factorRes = fastAnalyticalEngine.query({
+						minPiotroski: 7,
+						minRoe: 15,
+						maxDebtToEquity: 1.0,
+						minMarketCap: 150_000_000_000, // >= ₹15,000 Cr liquid institutional universe
+						sortBy: "compositeScore",
+						sortDirection: "DESC",
+						limit: 12,
+					});
+					const factorSyms = factorRes.stocks
+						.map((s) => s.symbol)
+						.filter((sym) => Boolean(sym) && !heldSymbols.has(sym));
+					const missingPrices = factorSyms.filter((sym) => !priceMap.has(sym));
+					if (missingPrices.length > 0) {
+						const extra = await this.fetchLivePrices(missingPrices);
+						for (const [k, v] of extra.entries()) priceMap.set(k, v);
+					}
+					for (const st of factorRes.stocks) {
+						if (!st.symbol || heldSymbols.has(st.symbol)) continue;
+						const quote = priceMap.get(st.symbol);
+						if (!quote || quote.dayChangePct < -1.5) continue;
+						return {
+							symbol: st.symbol,
+							price: quote.price,
+							isin: quote.isin,
+							rationale: `Bharat Factor Basket (F-Score ${st.piotroskiScore ?? 7}/9, ROE ${(st.roe ?? 15).toFixed(1)}%, Score ${st.compositeScore ?? 75})`,
+							factors: [
+								"native_factor_screener",
+								`piotroski_${st.piotroskiScore ?? 7}`,
+								"high_roe_quality_factor",
+								"live_exchange_ltp",
+							],
+						};
+					}
+				} catch {
+					/* non-fatal fallback */
 				}
 			}
 
-			if (engineId === "long-short-derivatives" || engineId === "model-portfolio-core") {
+			if (engineId === "model-portfolio-core") {
 				const seed = DEFAULT_ENGINE_SEEDS.find((s) => s.engineId === engineId);
 				const allowedUniverse = new Set<string>(seed ? [...seed.universe] : []);
 
 				const signals = await db
 					.select()
 					.from(algoSignals)
-					.where(eq(algoSignals.signal, "buy"))
+					.where(and(eq(algoSignals.signal, "buy"), eq(algoSignals.status, "pending")))
 					.orderBy(desc(algoSignals.confidenceScore), desc(algoSignals.createdAt))
 					.limit(20);
 
@@ -2145,23 +2585,32 @@ class PropAlgoPaperEngine {
 			}
 
 			if (US_ENGINE_IDS.has(engineId)) {
+				const seed = DEFAULT_ENGINE_SEEDS.find((s) => s.engineId === engineId);
+				const allowedUsUniverse = new Set<string>(seed ? [...seed.universe] : []);
 				const signals = await db
 					.select()
 					.from(algoSignals)
-					.where(eq(algoSignals.signal, "buy"))
+					.where(and(eq(algoSignals.signal, "buy"), eq(algoSignals.status, "pending")))
 					.orderBy(desc(algoSignals.confidenceScore), desc(algoSignals.createdAt))
-					.limit(15);
+					.limit(25);
 
-				const missing = signals
+				const scopedSignals = signals.filter(
+					(s) =>
+						Boolean(s.symbol) &&
+						!heldSymbols.has(s.symbol) &&
+						(allowedUsUniverse.size === 0 || allowedUsUniverse.has(s.symbol)) &&
+						Number(s.confidenceScore || 0) >= 60,
+				);
+
+				const missing = scopedSignals
 					.map((s) => s.symbol)
-					.filter((s) => !heldSymbols.has(s) && !priceMap.has(s));
+					.filter((s) => !priceMap.has(s));
 				if (missing.length > 0) {
 					const extraPrices = await this.fetchLivePrices(missing);
 					for (const [k, v] of extraPrices.entries()) priceMap.set(k, v);
 				}
 
-				for (const sig of signals) {
-					if (heldSymbols.has(sig.symbol)) continue;
+				for (const sig of scopedSignals) {
 					const quote = priceMap.get(sig.symbol);
 					if (!quote) continue;
 					const slInr = Number(sig.stopLossPrice) * this.liveUsdInrRate;
@@ -2228,21 +2677,30 @@ class PropAlgoPaperEngine {
 			};
 		}
 
-		// Record which engines already have a daily snapshot for today's IST trading date
-		// BEFORE markToMarketAll() upserts today's snapshot — ensures tradingSessions increments
-		// at most once per calendar trading day (not once per 30-min tick).
+		// Record which engines already ran an evaluation cycle today (source='cycle')
+		// so admin /overview refreshes (source='mtm') never block tradingSessions from incrementing.
 		const todayIst = getIstTradingDateKey(new Date());
 		const existingTodaySnapshots = await db
-			.select({ engineId: propPaperDailySnapshots.engineId })
+			.select({
+				engineId: propPaperDailySnapshots.engineId,
+				source: propPaperDailySnapshots.source,
+			})
 			.from(propPaperDailySnapshots)
 			.where(eq(propPaperDailySnapshots.snapshotDate, todayIst));
-		const enginesCountedToday = new Set(existingTodaySnapshots.map((s) => s.engineId));
+		const enginesCountedToday = new Set(
+			existingTodaySnapshots.filter((s) => s.source === "cycle").map((s) => s.engineId),
+		);
 
-		// Scope evaluation to active market session (INDIA_NSE vs US_ALPACA) and fetch live prices ONCE per cycle
+		// Scope evaluation to active market session (INDIA_NSE vs US_ALPACA), hydrate closed-loop learner,
+		// refresh stale prop universe signals, and fetch live prices ONCE per cycle.
 		const activeSeeds =
 			marketFilter === "all"
 				? DEFAULT_ENGINE_SEEDS
 				: DEFAULT_ENGINE_SEEDS.filter((s) => s.market === marketFilter);
+		await Promise.all([
+			propTradeOutcomeLearner.ensureHydrated(),
+			this.ensureFreshPropUniverseSignals(activeSeeds),
+		]);
 		const activeEngineIds = new Set<string>(activeSeeds.map((s) => s.engineId));
 		const openPosSymbols = (await db.select({ engineId: propPaperPositions.engineId, symbol: propPaperPositions.symbol }).from(propPaperPositions))
 			.filter((p) => activeEngineIds.has(p.engineId))
@@ -2286,13 +2744,13 @@ class PropAlgoPaperEngine {
 
 		for (const seed of activeSeeds) {
 			const account = accounts.find((a) => a.engineId === seed.engineId);
-			if (!account || account.status !== "active") continue;
+			// Only manual admin 'paused' skips protective exits; 'circuit_halted' MUST still execute protective SL/TP/unwind exits
+			if (!account || account.status === "paused") continue;
 
 			const dailyMtm = Number(account.dailyMtmPct);
-			if (dailyMtm <= DAILY_LOSS_LIQUIDATE_PCT || dailyMtm <= DAILY_LOSS_FREEZE_PCT) {
-				rmsBlocked++;
-				continue;
-			}
+			const forceDailyLiquidate = dailyMtm <= DAILY_LOSS_LIQUIDATE_PCT;
+			const blockNewEntriesForDailyFreeze =
+				account.status !== "active" || dailyMtm <= DAILY_LOSS_FREEZE_PCT;
 
 			const openPositions = await db
 				.select()
@@ -2302,13 +2760,18 @@ class PropAlgoPaperEngine {
 			// Own-Account Monthly Profit Target guard — risk-REDUCING only (multiplier ∈ [0,1], never catch-up sizing).
 			// closeOpenPositions = monthly loss-limit kill-switch → square off everything in scope this cycle.
 			const profitTargetGuard = await monthlyProfitTargetService.getSizingGuard(seed.engineId);
-			const profitTargetKill = profitTargetGuard.closeOpenPositions === true;
+			const profitTargetKill = profitTargetGuard.closeOpenPositions === true || forceDailyLiquidate;
 			if (profitTargetKill && openPositions.length > 0) {
-				logger.warn("[PropAlgoPaperEngine] Monthly loss-limit kill-switch — squaring off open positions", {
-					event: "PROP_PAPER_PROFIT_TARGET_KILL_SWITCH",
+				logger.warn("[PropAlgoPaperEngine] Loss-limit liquidation guard — squaring off open positions", {
+					event: forceDailyLiquidate
+						? "PROP_PAPER_DAILY_LOSS_LIQUIDATION"
+						: "PROP_PAPER_PROFIT_TARGET_KILL_SWITCH",
 					engineId: seed.engineId,
 					openPositions: openPositions.length,
-					reason: profitTargetGuard.reason,
+					dailyMtmPct: dailyMtm,
+					reason: forceDailyLiquidate
+						? `Intraday MTM ${dailyMtm.toFixed(2)}% breached ${DAILY_LOSS_LIQUIDATE_PCT}% mandatory square-off floor`
+						: profitTargetGuard.reason,
 					status: "liquidating",
 				});
 			}
@@ -2576,21 +3039,32 @@ class PropAlgoPaperEngine {
 					(sl > 0 && quote.price <= sl) || (tgt > 0 && quote.price >= tgt) || timeStopHit;
 
 				if (shouldExit) {
-					const reason = profitTargetKill
-						? `Monthly loss-limit kill-switch exit at ₹${quote.price.toFixed(2)}: ${profitTargetGuard.reason}`
-						: sl > 0 && quote.price <= sl
-							? `Stop-loss triggered at ₹${quote.price.toFixed(2)} (SL ₹${sl.toFixed(2)})`
-							: tgt > 0 && quote.price >= tgt
-								? `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`
-								: `Time-stop exit after ${Math.floor(heldDays)}d holding period at ₹${quote.price.toFixed(2)}`;
+					const reason = forceDailyLiquidate
+						? `Mandatory -4.0% intraday loss square-off at ₹${quote.price.toFixed(2)} (Daily MTM ${dailyMtm.toFixed(2)}%)`
+						: profitTargetGuard.closeOpenPositions === true
+							? `Monthly loss-limit kill-switch exit at ₹${quote.price.toFixed(2)}: ${profitTargetGuard.reason}`
+							: sl > 0 && quote.price <= sl
+								? `Stop-loss triggered at ₹${quote.price.toFixed(2)} (SL ₹${sl.toFixed(2)})`
+								: tgt > 0 && quote.price >= tgt
+									? `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`
+									: `Time-stop exit after ${Math.floor(heldDays)}d holding period at ₹${quote.price.toFixed(2)}`;
+					const latestExitAcc =
+						(
+							await db
+								.select()
+								.from(propPaperAccounts)
+								.where(eq(propPaperAccounts.engineId, seed.engineId))
+								.limit(1)
+						)[0] ?? account;
 					const ok = await this.executeSimulatedFill({
-						account,
+						account: latestExitAcc,
 						symbol: pos.symbol,
 						isin: pos.isin,
-						segment: seed.segment,
+						segment: pos.segment as PaperSegment,
 						action: "SELL",
 						quantity: pos.quantity,
 						signalPrice: quote.price,
+						isProtectiveExitOverride: true,
 						rationale: reason,
 						factors: ["live_ltp_exit", "deterministic_sl_target", "indian_statutory_friction"],
 						idempotencyKey: `${seed.engineId}:SELL:${pos.symbol}:${cycleStamp}`,
@@ -2600,18 +3074,28 @@ class PropAlgoPaperEngine {
 				}
 			}
 
-			// 2) Multi-leg hedged NSE F&O option spread execution for long-short-derivatives
+			// 2) New Entry Evaluation — blocked if engine is circuit_halted or breached daily loss freeze
 			const refreshedPositions = await db
 				.select()
 				.from(propPaperPositions)
 				.where(eq(propPaperPositions.engineId, seed.engineId));
 			const heldSymbols = new Set(refreshedPositions.map((p) => p.symbol));
+			const openOptionCount = refreshedPositions.filter((p) => isOptionContract(p.symbol)).length;
 			const sizingMultiplier = getInstitutionalRegimeSizingMultiplier(
 				seed.engineId,
 				intradayRegime.regime,
 			);
+			const learnedCal = propTradeOutcomeLearner.getEngineCalibrationSync(seed.engineId);
 
-			if (sizingMultiplier <= 0) {
+			if (blockNewEntriesForDailyFreeze) {
+				rmsBlocked++;
+				logger.info("[PropAlgoPaperEngine] New entries blocked by intraday circuit freeze (protective exits remained active)", {
+					event: "PROP_PAPER_DAILY_FREEZE_ENTRY_BLOCKED",
+					engineId: seed.engineId,
+					status: account.status,
+					dailyMtmPct: dailyMtm,
+				});
+			} else if (sizingMultiplier <= 0) {
 				rmsBlocked++;
 				logger.warn("[PropAlgoPaperEngine] New entries halted by CRISIS_SHOCK regime throttle", {
 					event: "PROP_PAPER_REGIME_HALT",
@@ -2629,10 +3113,12 @@ class PropAlgoPaperEngine {
 					reason: profitTargetGuard.reason,
 					status: "blocked",
 				});
-			} else if (seed.engineId === "long-short-derivatives" && heldSymbols.size === 0) {
-				const freshAccount = (
-					await db
-						.select()
+			} else if (seed.engineId === "long-short-derivatives") {
+				// Strictly locked to multi-leg hedged NSE F&O option spreads — never falls through to single-leg spot/equity buys
+				if (openOptionCount === 0) {
+					const freshAccount = (
+						await db
+							.select()
 						.from(propPaperAccounts)
 						.where(eq(propPaperAccounts.engineId, seed.engineId))
 						.limit(1)
@@ -2870,41 +3356,63 @@ class PropAlgoPaperEngine {
 						}
 					}
 				}
+				}
 			} else if (heldSymbols.size < 3) {
+				// Pre-exclude same-day whipsaw symbols AND cross-pod STPM anti-wash conflicts before picking a candidate
+				const allDeskActivePos = await db
+					.select({
+						engineId: propPaperPositions.engineId,
+						symbol: propPaperPositions.symbol,
+						side: propPaperPositions.side,
+					})
+					.from(propPaperPositions);
 				const excludedSymbols = new Set<string>(heldSymbols);
 				for (const sym of seed.universe) {
 					if (stoppedOutToday.has(`${seed.engineId}:${sym}`)) {
 						excludedSymbols.add(sym);
 						whipsawBlocked++;
+						continue;
+					}
+					const stpmPreCheck = evaluateStpmAntiWash({
+						engineId: seed.engineId,
+						symbol: sym,
+						action: "BUY",
+						activePositions: allDeskActivePos,
+						sameCycleOrders: this.currentCycleOrders,
+					});
+					if (!stpmPreCheck.passed) {
+						excludedSymbols.add(sym);
 					}
 				}
 
-				const nativePick = await this.resolveNativeStrategyCandidate(
+				const rawNativePick = await this.resolveNativeStrategyCandidate(
 					seed.engineId,
 					excludedSymbols,
 					priceMap,
 				);
-				const fallbackCandidates = seed.universe
-					.filter((sym) => !excludedSymbols.has(sym) && priceMap.has(sym))
-					.map((sym) => ({ sym, ...priceMap.get(sym)! }))
-					.sort((a, b) => b.dayChangePct - a.dayChangePct);
-
-				const chosen = nativePick
-					? nativePick
-					: fallbackCandidates[0]
-						? {
-								symbol: fallbackCandidates[0].sym,
-								price: fallbackCandidates[0].price,
-								isin: fallbackCandidates[0].isin,
-								rationale: `${seed.engineName} deterministic rank #1 (${fallbackCandidates[0].dayChangePct >= 0 ? "+" : ""}${fallbackCandidates[0].dayChangePct.toFixed(2)}% session momentum) within 25% leg cap`,
-								factors: [
-									"live_exchange_ltp",
-									"session_momentum_rank",
-									"max_25pct_leg_cap",
-									"chinese_wall_isolated",
-								],
-							}
+				const nativePick =
+					rawNativePick &&
+					evaluateStpmAntiWash({
+						engineId: seed.engineId,
+						symbol: rawNativePick.symbol,
+						action: "BUY",
+						activePositions: allDeskActivePos,
+						sameCycleOrders: this.currentCycleOrders,
+					}).passed
+						? rawNativePick
 						: null;
+
+				const universeQuotes = seed.universe
+					.filter((sym) => !excludedSymbols.has(sym) && priceMap.has(sym))
+					.map((sym) => ({ sym, ...priceMap.get(sym)! }));
+
+				const chosen =
+					nativePick ??
+					selectStrategyDifferentiatedFallback({
+						engineId: seed.engineId,
+						engineName: seed.engineName,
+						candidates: universeQuotes,
+					});
 
 				if (!chosen) {
 					skippedNoPrice++;
@@ -2924,12 +3432,14 @@ class PropAlgoPaperEngine {
 						Number(freshAccount.cashBalance) * 0.95,
 						maxLegNotional,
 					);
-					// Apply institutional volatility-targeted regime + macro event multiplier (strictly capped at 25% SOP leg ceiling)
+					// Apply institutional volatility-targeted regime + macro event + closed-loop learner multiplier (strictly capped at 25% SOP leg ceiling)
+					const combinedDynamicMult =
+						sizingMultiplier *
+						eventGuard.multiplier *
+						profitTargetGuard.multiplier *
+						learnedCal.sizingMultiplier;
 					const deployableCash = Math.min(
-						baseDeployableCash *
-							sizingMultiplier *
-							eventGuard.multiplier *
-							profitTargetGuard.multiplier,
+						baseDeployableCash * combinedDynamicMult,
 						maxLegNotional,
 					);
 					const slippageBps =
@@ -2955,6 +3465,7 @@ class PropAlgoPaperEngine {
 					const volStops = computeVolatilityScaledStops({
 						entryPrice: chosen.price,
 						dayChangePct: chosenDayChange,
+						atrStopMultiplier: learnedCal.atrStopMultiplier,
 					});
 
 					if (!concGuard.allowed) {
@@ -2978,11 +3489,12 @@ class PropAlgoPaperEngine {
 							signalPrice: chosen.price,
 							stopLossOverride: chosen.stopLoss ?? volStops.stopLossPrice,
 							targetPriceOverride: chosen.targetPrice ?? volStops.targetPrice,
-							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%]`,
+							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${learnedCal.sizingMultiplier.toFixed(2)}x (${learnedCal.posture}), ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%]`,
 							factors: [
 								...chosen.factors,
 								`intraday_regime:${intradayRegime.regime}`,
 								`vol_target_mult:${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x`,
+								`learned_posture:${learnedCal.posture}:${learnedCal.sizingMultiplier.toFixed(2)}x`,
 								`profit_target:${profitTargetGuard.state}:${profitTargetGuard.multiplier.toFixed(2)}x`,
 								`atr_scaled_sl_${volStops.stopDistancePct}pct`,
 								"desk_concentration_20pct_verified",
@@ -2996,20 +3508,33 @@ class PropAlgoPaperEngine {
 			}
 
 			// Increment trading session counter at most once per IST calendar trading day
+			// and stamp snapshot source='cycle' so dashboard MTM refreshes never mask session counting.
 			if (!enginesCountedToday.has(seed.engineId)) {
-				await db
-					.update(propPaperAccounts)
-					.set({
-						tradingSessions: sql`${propPaperAccounts.tradingSessions} + 1`,
-						updatedAt: new Date(),
-					})
-					.where(eq(propPaperAccounts.engineId, seed.engineId));
+				await Promise.all([
+					db
+						.update(propPaperAccounts)
+						.set({
+							tradingSessions: sql`${propPaperAccounts.tradingSessions} + 1`,
+							updatedAt: new Date(),
+						})
+						.where(eq(propPaperAccounts.engineId, seed.engineId)),
+					db
+						.update(propPaperDailySnapshots)
+						.set({ source: "cycle", updatedAt: new Date() })
+						.where(
+							and(
+								eq(propPaperDailySnapshots.engineId, seed.engineId),
+								eq(propPaperDailySnapshots.snapshotDate, todayIst),
+							),
+						),
+				]);
 				enginesCountedToday.add(seed.engineId);
 			}
 		}
 
 		if (executedTrades > 0) {
 			await this.markToMarketAll(priceMap);
+			void propTradeOutcomeLearner.evaluateAndPersist().catch(() => {});
 		}
 
 		const calculationTimestamp = new Date().toISOString();
@@ -3271,7 +3796,7 @@ class PropAlgoPaperEngine {
 				action,
 				signalPrice,
 				requestedQty: quantity,
-				currentLiveDeployedInr: Number(account.marketValue) || 0,
+				currentLiveDeployedInr: Math.abs(Number(account.marketValue)) || 0,
 				liveExecutionEnabled: process.env.PROP_LIVE_EXECUTION_ENABLED === "true",
 				staticIpWhitelisted:
 					process.env.PROP_STATIC_IP_WHITELISTED !== "false" &&
@@ -3621,8 +4146,10 @@ class PropAlgoPaperEngine {
 
 		const rmsAudit: RmsAuditDetails = {
 			singleLegCapPassed:
+				isProtectiveExit ||
 				grossValue <= Number(account.initialCapital) * MAX_SINGLE_LEG_CAPITAL_PCT * 1.02,
-			dailyLossCapPassed: Number(account.dailyMtmPct) > DAILY_LOSS_FREEZE_PCT,
+			dailyLossCapPassed:
+				isProtectiveExit || Number(account.dailyMtmPct) > DAILY_LOSS_FREEZE_PCT,
 			stpmAntiWashPassed: stpmResult.passed,
 			chineseWallPassed: true, // Isolated prop_paper_* tables — zero client order flow access
 			priceBandPassed: Math.abs(fillPrice - signalPrice) / signalPrice <= 0.01,
@@ -3861,6 +4388,13 @@ class PropAlgoPaperEngine {
 			executedAt: now,
 		});
 
+		const rollingAvgSlippageBps = computeRollingSlippageBps({
+			previousAvgBps: Number(account.avgSlippageBps) || 0,
+			priorTradeCount: account.closedTradesCount || 0,
+			signalPrice,
+			fillPrice,
+		});
+
 		await db
 			.update(propPaperAccounts)
 			.set({
@@ -3871,7 +4405,7 @@ class PropAlgoPaperEngine {
 				winningTradesCount: newWins,
 				grossProfit: newGrossProfit.toFixed(2),
 				grossLoss: newGrossLoss.toFixed(2),
-				avgSlippageBps: slippageBps.toFixed(2),
+				avgSlippageBps: rollingAvgSlippageBps.toFixed(2),
 				updatedAt: now,
 			})
 			.where(eq(propPaperAccounts.id, account.id));
@@ -4239,7 +4773,7 @@ class PropAlgoPaperEngine {
 
 		const realMoneyAtRisk = accounts
 			.filter((a) => a.executionMode === "UPSTOX_LIVE")
-			.reduce((s, a) => s + Number(a.marketValue), 0);
+			.reduce((s, a) => s + Math.abs(Number(a.marketValue)), 0);
 		const driftTelemetry = evaluatePropDeskDrift(accounts);
 		const intradayRegime = this.lastRegimeSnapshot ?? classifyIntradayMarketRegime([]);
 
@@ -4530,6 +5064,157 @@ class PropAlgoPaperEngine {
 		});
 		return result;
 	}
+
+	/**
+	 * Reconciles and self-heals historical paper ledger state from the immutable `prop_paper_trades` blotter:
+	 *   1. Recomputes exact `cashBalance`, `realizedPnl`, `totalChargesPaid`, `closedTradesCount`,
+	 *      `winningTradesCount`, `grossProfit`, and `grossLoss` from `initialCapital` + executed trades.
+	 *   2. Recomputes true economic `totalEquity` (subtracting SHORT option liabilities) and repairs
+	 *      historical SHORT-double-counted `peakEquity` / `maxDrawdownPct` spikes.
+	 *   3. Clears legacy pre-v1.7.0 false-positive `stpmBlocksCount` on protective exits when `rmsViolationsCount === 0`.
+	 */
+	async reconcileAndHealPaperLedger(options?: { dryRun?: boolean }): Promise<{
+		dryRun: boolean;
+		reconciledEngines: Array<{
+			engineId: string;
+			previousCashBalance: number;
+			reconciledCashBalance: number;
+			previousTotalEquity: number;
+			reconciledTotalEquity: number;
+			previousMaxDrawdownPct: number;
+			reconciledMaxDrawdownPct: number;
+			clearedFalseStpmBlocks: number;
+		}>;
+		engine_version: string;
+		calculation_timestamp: string;
+	}> {
+		await this.ensureInitialized();
+		const dryRun = options?.dryRun === true;
+		const [accounts, allPositions, allTrades] = await Promise.all([
+			db.select().from(propPaperAccounts),
+			db.select().from(propPaperPositions),
+			db.select().from(propPaperTrades).orderBy(asc(propPaperTrades.executedAt)),
+		]);
+
+		const reconciledEngines: Array<{
+			engineId: string;
+			previousCashBalance: number;
+			reconciledCashBalance: number;
+			previousTotalEquity: number;
+			reconciledTotalEquity: number;
+			previousMaxDrawdownPct: number;
+			reconciledMaxDrawdownPct: number;
+			clearedFalseStpmBlocks: number;
+		}> = [];
+
+		for (const acc of accounts) {
+			const initial = Number(acc.initialCapital) || 0;
+			const engTrades = allTrades.filter(
+				(t) => t.engineId === acc.engineId && Number(t.quantity) > 0,
+			);
+			const engPos = allPositions.filter((p) => p.engineId === acc.engineId);
+
+			let cash = initial;
+			let realizedPnl = 0;
+			let chargesPaid = 0;
+			let closedCount = 0;
+			let winsCount = 0;
+			let grossProfit = 0;
+			let grossLoss = 0;
+			let runningRealizedEquity = initial;
+			let peakRealizedEquity = initial;
+			let maxRealizedDdPct = 0;
+
+			for (const t of engTrades) {
+				const gross = Number(t.grossValue) || 0;
+				const chg = Number(t.totalCharges) || 0;
+				chargesPaid += chg;
+				if (t.action === "BUY") {
+					cash -= gross + chg;
+				} else {
+					cash += gross - chg;
+				}
+				if (t.netPnl !== null && t.netPnl !== undefined && Number.isFinite(Number(t.netPnl))) {
+					const pnl = Number(t.netPnl);
+					realizedPnl += pnl;
+					closedCount += 1;
+					if (pnl > 0) {
+						winsCount += 1;
+						grossProfit += pnl;
+					} else {
+						grossLoss += Math.abs(pnl);
+					}
+					runningRealizedEquity = initial + realizedPnl;
+					if (runningRealizedEquity > peakRealizedEquity) {
+						peakRealizedEquity = runningRealizedEquity;
+					}
+					const dd =
+						peakRealizedEquity > 0
+							? ((peakRealizedEquity - runningRealizedEquity) / peakRealizedEquity) * 100
+							: 0;
+					if (dd > maxRealizedDdPct) maxRealizedDdPct = dd;
+				}
+			}
+
+			const signedVal = computeSignedPositionValuation(engPos);
+			const totalEquity = cash + signedVal.netSignedMarketValue;
+			const truePeak = Math.max(peakRealizedEquity, totalEquity);
+			const liveDd = truePeak > 0 ? ((truePeak - totalEquity) / truePeak) * 100 : 0;
+			const reconciledMaxDd = Math.max(maxRealizedDdPct, liveDd);
+			const clearedFalseStpm =
+				(acc.rmsViolationsCount || 0) === 0 && (acc.stpmBlocksCount || 0) > 0
+					? acc.stpmBlocksCount
+					: 0;
+
+			reconciledEngines.push({
+				engineId: acc.engineId,
+				previousCashBalance: Number(Number(acc.cashBalance).toFixed(2)),
+				reconciledCashBalance: Number(cash.toFixed(2)),
+				previousTotalEquity: Number(Number(acc.totalEquity).toFixed(2)),
+				reconciledTotalEquity: Number(totalEquity.toFixed(2)),
+				previousMaxDrawdownPct: Number(Number(acc.maxDrawdownPct).toFixed(4)),
+				reconciledMaxDrawdownPct: Number(reconciledMaxDd.toFixed(4)),
+				clearedFalseStpmBlocks: clearedFalseStpm,
+			});
+
+			if (!dryRun) {
+				await db
+					.update(propPaperAccounts)
+					.set({
+						status: acc.status === "paused" ? "paused" : "active",
+						cashBalance: cash.toFixed(2),
+						marketValue: signedVal.netSignedMarketValue.toFixed(2),
+						unrealizedPnl: signedVal.totalUnrealizedPnl.toFixed(2),
+						totalEquity: totalEquity.toFixed(2),
+						dailyStartEquity: totalEquity.toFixed(2),
+						dailyMtmPct: "0.0000",
+						realizedPnl: realizedPnl.toFixed(2),
+						totalChargesPaid: chargesPaid.toFixed(2),
+						closedTradesCount: closedCount,
+						winningTradesCount: winsCount,
+						grossProfit: grossProfit.toFixed(2),
+						grossLoss: grossLoss.toFixed(2),
+						peakEquity: truePeak.toFixed(2),
+						maxDrawdownPct: reconciledMaxDd.toFixed(4),
+						stpmBlocksCount: clearedFalseStpm > 0 ? 0 : acc.stpmBlocksCount,
+						engineVersion: PROP_PAPER_ENGINE_VERSION,
+						updatedAt: new Date(),
+					})
+					.where(eq(propPaperAccounts.id, acc.id));
+			}
+		}
+
+		if (!dryRun) {
+			await this.markToMarketAll();
+		}
+
+		return {
+			dryRun,
+			reconciledEngines,
+			engine_version: PROP_PAPER_ENGINE_VERSION,
+			calculation_timestamp: new Date().toISOString(),
+		};
+	}
 }
 
 export interface PropDeskDriftFinding {
@@ -4725,7 +5410,9 @@ export function getInstitutionalRegimeSizingMultiplier(
 		engineId === "potd-tactical-alpha" || engineId === "alpaca-us-momentum";
 	const isHedgedSpread = engineId === "long-short-derivatives";
 	const isDefensiveMeanRev =
-		engineId === "alpaca-us-bluechip-reversion" || engineId === "alpaca-us-etf-rotation";
+		engineId === "alpaca-us-mean-reversion" ||
+		engineId === "alpaca-us-bluechip-reversion" ||
+		engineId === "alpaca-us-etf-rotation";
 
 	if (regime === "CRISIS_SHOCK") {
 		if (isHedgedSpread || isDefensiveMeanRev) return 0.35;

@@ -19,6 +19,7 @@ import {
 	propAlgoPaperEngine,
 	type MarketRegionFilter,
 } from "../services/prop-algo-paper-engine";
+import { propTradeOutcomeLearner } from "../services/prop-trade-outcome-learner";
 import { algoPolicySopService } from "../services/algo-policy-sop-service";
 
 const router = Router();
@@ -321,6 +322,60 @@ router.post("/engines/:engineId/promote", async (req: Request, res: Response) =>
 		res.status(500).json({
 			success: false,
 			error_code: "ENGINE_PROMOTE_FAILED",
+			message,
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * GET /api/admin/algo-test-centre/learnings
+ * Returns closed-loop trade outcome attribution & bounded adaptive multipliers across all prop pods.
+ */
+router.get("/learnings", async (req: Request, res: Response) => {
+	const start = Date.now();
+	try {
+		const report = await propTradeOutcomeLearner.evaluateAndPersist(60);
+		logger.info("[AlgoTestCentre] Prop closed-loop learnings fetched", {
+			event: "ALGO_TEST_CENTRE_LEARNINGS",
+			user_id: req.user?.id,
+			latency_ms: Date.now() - start,
+			status: "success",
+		});
+		res.json({ success: true, data: report, meta: meta() });
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to evaluate prop desk learnings";
+		res.status(500).json({
+			success: false,
+			error_code: "ALGO_TEST_CENTRE_LEARNINGS_FAILED",
+			message,
+			retryable: true,
+		});
+	}
+});
+
+/**
+ * POST /api/admin/algo-test-centre/reconcile-ledger
+ * Reconciles prop paper account balances, signed SHORT liabilities, and historical peak drawdowns from immutable trade blotter.
+ */
+router.post("/reconcile-ledger", async (req: Request, res: Response) => {
+	const start = Date.now();
+	const dryRun = req.body?.dryRun === true || req.query.dryRun === "true";
+	try {
+		const result = await propAlgoPaperEngine.reconcileAndHealPaperLedger({ dryRun });
+		logger.info("[AlgoTestCentre] Prop paper ledger reconciled", {
+			event: "ALGO_TEST_CENTRE_RECONCILE_LEDGER",
+			user_id: req.user?.id,
+			dryRun,
+			latency_ms: Date.now() - start,
+			status: "success",
+		});
+		res.json({ success: true, data: result, meta: meta() });
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : "Failed to reconcile paper ledger";
+		res.status(500).json({
+			success: false,
+			error_code: "ALGO_TEST_CENTRE_RECONCILE_FAILED",
 			message,
 			retryable: true,
 		});

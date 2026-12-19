@@ -21,12 +21,14 @@ const JOB_NAME = "fintekpro-prop-algo-paper";
 const VERSION = "1.0.0";
 const START_TIME = Date.now();
 
+import { evaluatePropMarketSessionUtc } from "../server/services/prop-algo-paper-engine";
+
 /**
  * Determines whether the current UTC timestamp falls inside active India NSE/BSE
- * or US NYSE/NASDAQ market sessions.
+ * or DST-aware US NYSE/NASDAQ (09:30–16:00 America/New_York) market sessions.
  *
  * Inputs: now (Date)
- * Outputs: { active: boolean; session: string }
+ * Outputs: { active: boolean; session: string; marketFilter: "all" | "india" | "us" }
  * Edge cases: returns inactive on Saturday/Sunday unless FORCE_PROP_PAPER_CYCLE=true.
  */
 function isActiveMarketSessionUtc(now: Date): {
@@ -34,21 +36,7 @@ function isActiveMarketSessionUtc(now: Date): {
 	session: string;
 	marketFilter: "all" | "india" | "us";
 } {
-	if (process.env.FORCE_PROP_PAPER_CYCLE === "true") {
-		return { active: true, session: "FORCED", marketFilter: "all" };
-	}
-	const day = now.getUTCDay();
-	if (day === 0 || day === 6) return { active: false, session: "weekend", marketFilter: "all" };
-	const minsUtc = now.getUTCHours() * 60 + now.getUTCMinutes();
-	// India NSE/BSE: 09:30 - 15:15 IST => 04:00 (240) - 09:45 (585) UTC
-	if (minsUtc >= 240 && minsUtc <= 585) {
-		return { active: true, session: "INDIA_NSE", marketFilter: "india" };
-	}
-	// US NYSE/NASDAQ: 13:30 (810) - 20:00 (1200) UTC (covers EDT & EST)
-	if (minsUtc >= 810 && minsUtc <= 1200) {
-		return { active: true, session: "US_ALPACA", marketFilter: "us" };
-	}
-	return { active: false, session: "off_hours", marketFilter: "all" };
+	return evaluatePropMarketSessionUtc(now, process.env.FORCE_PROP_PAPER_CYCLE === "true");
 }
 
 /**

@@ -4,6 +4,8 @@ import {
 	classifyIntradayMarketRegime,
 	computeAdaptiveLimitPrice,
 	computeProtectiveGttStopParams,
+	computeRollingSlippageBps,
+	computeSignedPositionValuation,
 	computeStatutoryCharges,
 	computeVolatilityScaledStops,
 	evaluateBrokerMarginBuffer,
@@ -16,14 +18,22 @@ import {
 	evaluateOptionLiquidityGate,
 	evaluateOptionSpreadExit,
 	evaluatePropDeskDrift,
+	evaluatePropMarketSessionUtc,
+	evaluateSodAccountRoll,
 	evaluateSpreadExpectancyGate,
 	evaluateStpmAntiWash,
 	getInstitutionalRegimeSizingMultiplier,
 	getIstTradingDateKey,
 	planOrphanLegRollbackOrders,
 	PROP_PAPER_ENGINE_VERSION,
+	selectStrategyDifferentiatedFallback,
 	sequenceSpreadUnwindLegs,
 } from "../services/prop-algo-paper-engine";
+import {
+	computePropClosedLoopLearning,
+	PROP_OUTCOME_LEARNER_VERSION,
+} from "../services/prop-trade-outcome-learner";
+import { computeInstitutionalTearsheet } from "../services/pick-outcome-analyzer";
 import { getCanonicalFnoContractSpec } from "../services/algo-execution-optimizer-service";
 import {
 	sanitizeUpstoxOrderTag,
@@ -598,8 +608,8 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 		expect(rejectedPlan.expectancyPassed).toBe(false);
 	});
 
-	it("enforces all 6 Live-OMS & Upstox Sandbox real-money execution safeguards (v2.1.0)", () => {
-		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.1.0");
+	it("enforces all 6 Live-OMS & Upstox Sandbox real-money execution safeguards (v2.1.0+)", () => {
+		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.2.0");
 
 		// 1) Upstox 20-char tag sanitizer is deterministic & collision-free on long idempotency keys
 		const longKeyA = "long-short-derivatives:BUY:NIFTY261224500CE:S1:202612170930";
@@ -743,5 +753,167 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 			exchangeAlgoId: "NSE-ALGO-9912",
 		});
 		expect(armedReadiness.readyForLiveExecution).toBe(true);
+	});
+});
+
+describe("Prop Algo Paper Engine — v2.2.0 Accounting, Lifecycle, Signal Mandate & Closed-Loop Learning", () => {
+	it("subtracts SHORT option liabilities in signed valuation so short spreads never create phantom equity spikes", () => {
+		// Initial ₹2,50,000 -> Buy LONG leg ₹46,654.62 (-₹46,654.62 cash), Sell SHORT leg ₹21,297.83 (+₹21,297.83 cash)
+		// Cash = ₹2,24,643.21; Open positions at entry LTP: LONG = ₹46,654.62, SHORT = ₹21,297.83
+		const val = computeSignedPositionValuation([
+			{ side: "LONG", marketValue: "46654.62", unrealizedPnl: "0.00" },
+			{ side: "SHORT", marketValue: "21297.83", unrealizedPnl: "0.00" },
+		]);
+		expect(val.longMarketValue).toBe(46654.62);
+		expect(val.shortLiabilityValue).toBe(21297.83);
+		expect(val.netSignedMarketValue).toBe(25356.79);
+		expect(224643.21 + val.netSignedMarketValue).toBeCloseTo(250000, 2);
+	});
+
+	it("rolls dailyStartEquity on new IST trading days and auto-recovers circuit_halted engines while preserving manual paused", () => {
+		const prevDayAccount = makeAccount({
+			status: "circuit_halted",
+			initialCapital: "300000.00",
+			dailyStartEquity: "300000.00",
+			maxDrawdownPct: "4.0000",
+			calculationTimestamp: new Date("2026-12-18T10:00:00.000Z"),
+		});
+		const rolled = evaluateSodAccountRoll({
+			account: prevDayAccount,
+			currentTotalEquity: 291220.91,
+			maxDrawdownPct: 4.0,
+			todayIstKey: "2026-12-19",
+		});
+		expect(rolled.rolledNewDay).toBe(true);
+		expect(rolled.autoRecoveredFromHalt).toBe(true);
+		expect(rolled.nextStatus).toBe("active");
+		expect(rolled.dailyStartEquity).toBe(291220.91);
+		expect(rolled.dailyMtmPct).toBe(0);
+
+		// Manual admin pause must NEVER auto-unpause on SOD rollover
+		const manualPaused = makeAccount({
+			status: "paused",
+			calculationTimestamp: new Date("2026-12-18T10:00:00.000Z"),
+		});
+		const pausedRoll = evaluateSodAccountRoll({
+			account: manualPaused,
+			currentTotalEquity: 310000,
+			maxDrawdownPct: 2.0,
+			todayIstKey: "2026-12-19",
+		});
+		expect(pausedRoll.nextStatus).toBe("paused");
+	});
+
+	it("detects US NYSE market hours accurately across Summer EDT and Winter EST (DST-aware)", () => {
+		// Summer EDT (July, UTC-4): 13:45 UTC = 09:45 ET -> ACTIVE
+		const summerOpen = evaluatePropMarketSessionUtc(new Date("2026-07-15T13:45:00.000Z"));
+		expect(summerOpen).toEqual({ active: true, session: "US_ALPACA", marketFilter: "us" });
+
+		// Winter EST (December, UTC-5): 13:45 UTC = 08:45 ET (pre-market!) -> INACTIVE
+		const winterPreMarket = evaluatePropMarketSessionUtc(new Date("2026-12-16T13:45:00.000Z"));
+		expect(winterPreMarket.active).toBe(false);
+
+		// Winter EST (December, UTC-5): 20:30 UTC = 15:30 ET (final hour before 16:00 close) -> ACTIVE
+		const winterLastHour = evaluatePropMarketSessionUtc(new Date("2026-12-16T20:30:00.000Z"));
+		expect(winterLastHour).toEqual({ active: true, session: "US_ALPACA", marketFilter: "us" });
+	});
+
+	it("enforces strategy-specific mandates on fallback and fixes alpaca-us-mean-reversion regime sizing", () => {
+		expect(getInstitutionalRegimeSizingMultiplier("alpaca-us-mean-reversion", "CHOPPY_ROTATION")).toBe(1.15);
+		expect(getInstitutionalRegimeSizingMultiplier("alpaca-us-mean-reversion", "CRISIS_SHOCK")).toBe(0.35);
+
+		const sampleQuotes = [
+			{ sym: "NVDA", price: 12900, dayChangePct: 2.4, isin: null },
+			{ sym: "JPM", price: 25400, dayChangePct: -1.35, isin: null },
+			{ sym: "UNH", price: 29100, dayChangePct: -4.8, isin: null }, // >3.5% crash knife -> skip
+		];
+
+		// 1) long-short-derivatives NEVER falls back to single-leg equity/spot buys
+		expect(
+			selectStrategyDifferentiatedFallback({
+				engineId: "long-short-derivatives",
+				engineName: "Long-Short Derivatives",
+				candidates: sampleQuotes,
+			}),
+		).toBeNull();
+
+		// 2) alpaca-us-mean-reversion selects controlled pullback (-1.35% JPM), NOT +2.4% NVDA or -4.8% knife
+		const revPick = selectStrategyDifferentiatedFallback({
+			engineId: "alpaca-us-mean-reversion",
+			engineName: "Alpaca US Quality Reversion",
+			candidates: sampleQuotes,
+		});
+		expect(revPick?.symbol).toBe("JPM");
+
+		// 3) Momentum pod rejects all-red negative market days instead of buying "least-bad loser"
+		const redDayMom = selectStrategyDifferentiatedFallback({
+			engineId: "potd-tactical-alpha",
+			engineName: "POTD Tactical Alpha",
+			candidates: [{ sym: "HDFCBANK", price: 870, dayChangePct: -0.45, isin: null }],
+		});
+		expect(redDayMom).toBeNull();
+
+		// 4) Trade-weighted rolling realized slippage blends true fill deviation
+		const slip = computeRollingSlippageBps({
+			previousAvgBps: 20,
+			priorTradeCount: 4,
+			signalPrice: 1000,
+			fillPrice: 1001, // 10 bps
+		});
+		expect(slip).toBe(18);
+	});
+
+	it("calibrates closed-loop sizing & ATR stop multipliers from trade outcomes and bounds multi-pick tearsheet drawdown", () => {
+		const baseTime = new Date("2026-12-10T10:00:00.000Z");
+		const trades = [
+			// Whipsaw pod: 4 stop-loss exits -> widens ATR stop to 2.15x & scales size to 0.72x
+			...Array.from({ length: 4 }, (_, i) => ({
+				engineId: "alpaca-us-mean-reversion",
+				symbol: "JPM",
+				action: "SELL",
+				totalCharges: "2.00",
+				netPnl: "-1200.00",
+				signalRationale: "Stop-loss triggered at ₹25300 (SL ₹25400)",
+				factorsConsidered: ["live_ltp_exit", "intraday_regime:CHOPPY_ROTATION"],
+				executedAt: new Date(baseTime.getTime() + i * 3600_000),
+			})),
+			// High-conviction winning pod: 8 wins, 1 small loss -> boosts sizing to 1.10x
+			...Array.from({ length: 8 }, (_, i) => ({
+				engineId: "alpaca-us-etf-rotation",
+				symbol: "XLK",
+				action: "SELL",
+				totalCharges: "2.00",
+				netPnl: "4500.00",
+				signalRationale: "Target achieved at ₹15376",
+				factorsConsidered: ["native_algo_signals", "intraday_regime:TRENDING_CALM"],
+				executedAt: new Date(baseTime.getTime() + (10 + i) * 3600_000),
+			})),
+		];
+
+		const report = computePropClosedLoopLearning({
+			trades,
+			engineIds: ["alpaca-us-mean-reversion", "alpaca-us-etf-rotation", "potd-tactical-alpha"],
+			maxDrawdownByEngine: {
+				"alpaca-us-mean-reversion": 4.0,
+				"alpaca-us-etf-rotation": 2.0,
+			},
+		});
+
+		expect(report.engine_version).toBe(PROP_OUTCOME_LEARNER_VERSION);
+		expect(report.byEngine["alpaca-us-mean-reversion"].posture).toBe("whipsaw_wider_stops");
+		expect(report.byEngine["alpaca-us-mean-reversion"].adaptiveAtrStopMultiplier).toBe(2.15);
+		expect(report.byEngine["alpaca-us-mean-reversion"].adaptiveSizingMultiplier).toBe(0.72);
+		expect(report.byEngine["alpaca-us-etf-rotation"].posture).toBe("high_conviction_boost");
+		expect(report.byEngine["alpaca-us-etf-rotation"].adaptiveSizingMultiplier).toBe(1.1);
+		expect(report.byEngine["potd-tactical-alpha"].posture).toBe("baseline_incubating");
+
+		// Tearsheet drawdown does NOT saturate to 100% when a single OTM option pick expires at -100%
+		const tearsheet = computeInstitutionalTearsheet([
+			{ returnPct: 12, daysHeld: 10 },
+			{ returnPct: -100, daysHeld: 5 },
+			{ returnPct: 18, daysHeld: 12 },
+		]);
+		expect(tearsheet.maxDrawdownPct).toBeCloseTo(10, 1);
+		expect(tearsheet.maxDrawdownPct).toBeLessThan(25);
 	});
 });
