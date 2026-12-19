@@ -287,7 +287,12 @@ export async function processApproval(
 	}
 
 	// Apply entity update
-	if (action === "approve") {
+	if (
+		action === "approve" ||
+		action === "send_email_after_confirm" ||
+		action === "send_meeting_invite_after_confirm" ||
+		action === "issue_invoice_after_confirm"
+	) {
 		await markEntityApproved(entityType, entityId, adminId);
 	} else if (action === "reject") {
 		await markEntityRejected(entityType, entityId, adminId, notes);

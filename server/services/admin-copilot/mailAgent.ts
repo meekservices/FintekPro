@@ -12,6 +12,7 @@
  */
 
 import { db } from "../../db";
+import { eq } from "drizzle-orm";
 import { aiEmailClassifications } from "@shared/schema/admin-copilot";
 import {
 	googleWorkspaceAuth,
@@ -319,7 +320,7 @@ Body preview: ${content.slice(0, 1500)}
 					confidenceScore: meta.confidence_score,
 					approvalStatus: "draft",
 					externalApiCalled: true,
-					externalService: "zoho_mail",
+					externalService: "google_workspace_gmail",
 					externalCallStatus: "success",
 				});
 			}
@@ -336,7 +337,7 @@ Body preview: ${content.slice(0, 1500)}
 				approvalStatus: "draft",
 				approvingAdmin: undefined,
 				externalApiCalled: true,
-				externalService: "zoho_mail",
+				externalService: "google_workspace_gmail",
 				externalCallStatus: "success",
 				latencyMs: Date.now() - startMs,
 			});
@@ -380,7 +381,7 @@ export async function redraftReply(
 	const [record] = await db
 		.select()
 		.from(aiEmailClassifications)
-		.where((t: any) => t.id.eq(classificationId))
+		.where(eq(aiEmailClassifications.id, classificationId))
 		.limit(1);
 
 	if (!record) throw new Error("Classification record not found");
@@ -409,7 +410,7 @@ Please generate a professional, SEBI-compliant draft reply.
 			draftReplyStatus: "draft",
 			updatedAt: new Date(),
 		})
-		.where((t: any) => t.id.eq(classificationId));
+		.where(eq(aiEmailClassifications.id, classificationId));
 
 	await auditLog({
 		userId: adminUserId,
@@ -421,4 +422,189 @@ Please generate a professional, SEBI-compliant draft reply.
 	});
 
 	return data.draftReply ?? "";
+}
+
+function maskEmail(email: string): string {
+	const [local, domain] = email.split("@");
+	if (!domain) return "***";
+	const visible = local.slice(0, 2);
+	return `${visible}***@${domain}`;
+}
+
+/**
+ * Purpose: Dispatches an Admin-approved email reply via Google Workspace Gmail API (DWD).
+ * Inputs: classificationId, adminUserId, optional editedBody and mailboxEmail override.
+ * Outputs: { gmailMessageId, sentAt, recipientMasked, engine_version, calculation_timestamp }
+ * Edge cases:
+ *  - Guardrail: Rejects if record is not approved or already sent (idempotent).
+ *  - Retries transient 5xx/429 Gmail API errors up to 3 times with exponential backoff.
+ */
+export async function sendApprovedEmailReply(
+	classificationId: string,
+	adminUserId: string,
+	options?: { editedBody?: string; mailboxEmail?: string },
+): Promise<{
+	gmailMessageId: string;
+	sentAt: string;
+	recipientMasked: string;
+	engine_version: string;
+	calculation_timestamp: string;
+}> {
+	const startMs = Date.now();
+	const [record] = await db
+		.select()
+		.from(aiEmailClassifications)
+		.where(eq(aiEmailClassifications.id, classificationId))
+		.limit(1);
+
+	if (!record) {
+		throw new Error("Email classification record not found");
+	}
+	if (record.draftReplyStatus === "sent" && record.sentAt) {
+		throw new Error("Reply has already been sent for this email");
+	}
+	if (record.approvalStatus !== "approved") {
+		throw new Error(
+			"FASP-AI Guardrail: Email reply must be approved by an Admin before sending",
+		);
+	}
+
+	const bodyToSend = (options?.editedBody ?? record.draftReply ?? "")
+		.replace(/This is an AI-generated draft\. Please review before sending\./gi, "")
+		.trim();
+
+	if (!bodyToSend) {
+		throw new Error("Draft reply body is empty");
+	}
+
+	const mailboxEmail = options?.mailboxEmail?.includes("@")
+		? options.mailboxEmail
+		: googleWorkspaceAuth.getDefaultSubjectEmail();
+
+	const accessToken = await googleWorkspaceAuth.getDelegatedAccessToken(
+		[WORKSPACE_SCOPES.GMAIL_SEND, WORKSPACE_SCOPES.GMAIL_MODIFY],
+		mailboxEmail,
+	);
+
+	const subjectLine = record.subject?.toLowerCase().startsWith("re:")
+		? record.subject
+		: `Re: ${record.subject || "Your enquiry with FintekPro"}`;
+
+	const rawMime = [
+		`To: ${record.senderEmail}`,
+		`From: ${mailboxEmail}`,
+		`Subject: ${subjectLine}`,
+		"MIME-Version: 1.0",
+		'Content-Type: text/plain; charset="UTF-8"',
+		"",
+		bodyToSend,
+	].join("\r\n");
+
+	const encoded = Buffer.from(rawMime, "utf8")
+		.toString("base64")
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+
+	let gmailMessageId = "";
+	let lastErr: Error | null = null;
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		try {
+			const resp = await fetch(
+				"https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${accessToken}`,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({ raw: encoded }),
+				},
+			);
+			if (resp.ok) {
+				const data = (await resp.json()) as { id?: string };
+				gmailMessageId = data.id || `gmail_${randomUUID()}`;
+				lastErr = null;
+				break;
+			}
+			const errText = await resp.text().catch(() => "");
+			lastErr = new Error(
+				`Gmail API send failed (HTTP ${resp.status}): ${errText.slice(0, 200)}`,
+			);
+			if (resp.status < 500 && resp.status !== 429) break;
+		} catch (err: any) {
+			lastErr = err instanceof Error ? err : new Error(String(err));
+		}
+		if (attempt < 3) {
+			await new Promise((r) => setTimeout(r, 300 * 2 ** (attempt - 1)));
+		}
+	}
+
+	if (lastErr) {
+		await auditLog({
+			userId: adminUserId,
+			userRole: "admin",
+			agentType: "mail",
+			agentAction: "send_approved_reply",
+			entityId: classificationId,
+			entityType: "ai_email_classifications",
+			status: "failure",
+			errorMessage: lastErr.message,
+			retryable: true,
+			externalApiCalled: true,
+			externalService: "google_workspace_gmail",
+			latencyMs: Date.now() - startMs,
+		});
+		throw lastErr;
+	}
+
+	const sentAt = new Date();
+	await db
+		.update(aiEmailClassifications)
+		.set({
+			draftReply: bodyToSend,
+			draftReplyStatus: "sent",
+			sentAt,
+			updatedAt: sentAt,
+		})
+		.where(eq(aiEmailClassifications.id, classificationId));
+
+	const recipientMasked = maskEmail(record.senderEmail);
+
+	await auditLog({
+		userId: adminUserId,
+		userRole: "admin",
+		agentType: "mail",
+		agentAction: "send_approved_reply",
+		entityId: classificationId,
+		entityType: "ai_email_classifications",
+		outputSummary: `Approved reply sent via Gmail DWD to ${recipientMasked} (msgId=${gmailMessageId})`,
+		approvalStatus: "approved",
+		approvingAdmin: adminUserId,
+		externalApiCalled: true,
+		externalService: "google_workspace_gmail",
+		externalCallStatus: "success",
+		latencyMs: Date.now() - startMs,
+		status: "success",
+	});
+
+	logCopilotEvent(
+		"MAIL_AGENT_SEND_APPROVED",
+		adminUserId,
+		Date.now() - startMs,
+		"success",
+		{
+			classificationId,
+			recipientMasked,
+			gmailMessageId,
+		},
+	);
+
+	return {
+		gmailMessageId,
+		sentAt: sentAt.toISOString(),
+		recipientMasked,
+		engine_version: "iris-ea-mail@1.0",
+		calculation_timestamp: sentAt.toISOString(),
+	};
 }

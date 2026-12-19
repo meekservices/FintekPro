@@ -21,6 +21,16 @@ interface ModuleCard {
 
 const MODULES: ModuleCard[] = [
 	{
+		title: "Iris-EA Control Center",
+		subtitle: "Inbox, appointments, travel & tickets",
+		icon: "🧭",
+		href: "/admin/copilot/ea",
+		phase: 1,
+		color: "from-sky-600 to-blue-700",
+		stat: "LIVE",
+		statLabel: "EA Desk",
+	},
+	{
 		title: "Email Intelligence",
 		subtitle: "Classify & draft replies",
 		icon: "📧",

@@ -148,6 +148,10 @@ MSFT,RSU,GR-2024-001,05/15/2024,45,$416.50,$438.20,$468.35,$135.00,$33.75
 MSFT,RSU,GR-2024-002,11/15/2024,45,$415.00,$438.20,$468.35,$135.00,$33.75
 MSFT,ESPP,ESPP-2025-H1,06/30/2025,28,$395.00,$438.20,$468.35,$64.00,$16.00`;
 
+const SAMPLE_INDMONEY_CSV = `Stock Name,Ticker,Buy Date,Units,Avg Buy Price ($),Current Price ($),Dividend ($),Tax Withheld ($)
+Apple Inc,AAPL,2024-03-18,15,172.50,228.40,14.40,3.60
+NVIDIA Corp,NVDA,2024-08-12,30,109.00,136.50,1.20,0.30`;
+
 function formatInr(value: number): string {
 	return new Intl.NumberFormat("en-IN", {
 		style: "currency",
@@ -193,6 +197,12 @@ export default function EtradeStockPlanPage() {
 	const [advisoryResult, setAdvisoryResult] =
 		useState<ConcentrationAdvisory | null>(null);
 
+	// Inbound ACATS Migration State (INDmoney / Vested / IBKR -> FintekPro Alpaca)
+	const [acatsBrokerId, setAcatsBrokerId] = useState<string>("INDMONEY_ALPACA");
+	const [contraAccountNumber, setContraAccountNumber] = useState<string>("");
+	const [ackWholeShares, setAckWholeShares] = useState<boolean>(false);
+	const [ackFeeBuffer, setAckFeeBuffer] = useState<boolean>(false);
+
 	// Queries
 	const { data: capabilitiesRes } = useQuery<{
 		success: boolean;
@@ -210,6 +220,25 @@ export default function EtradeStockPlanPage() {
 	}>({
 		queryKey: ["/api/etrade-stock-plan/accounts"],
 	});
+
+	const { data: acatsBrokersRes } = useQuery<{
+		success: boolean;
+		data: {
+			brokers: Array<{
+				id: string;
+				name: string;
+				dtcNumber: string;
+				clearingFirm: string;
+				estimatedOutboundFeeUsd: string;
+				notes: string;
+			}>;
+		};
+	}>({
+		queryKey: ["/api/etrade-stock-plan/acats/brokers"],
+	});
+
+	const acatsBrokers = acatsBrokersRes?.data?.brokers || [];
+	const selectedAcatsBroker = acatsBrokers.find((b) => b.id === acatsBrokerId);
 
 	const accounts = accountsRes?.data?.items || [];
 	const effectiveAccountId = selectedAccountId || accounts[0]?.id || "";
@@ -426,6 +455,37 @@ export default function EtradeStockPlanPage() {
 		},
 	});
 
+	const acatsTransferMutation = useMutation({
+		mutationFn: async () => {
+			return apiRequest("/api/etrade-stock-plan/acats/inbound", {
+				method: "POST",
+				body: JSON.stringify({
+					contraBrokerId: acatsBrokerId,
+					contraAccountNumber,
+					transferAll: true,
+					acknowledgedWholeSharesOnly: ackWholeShares,
+					acknowledgedOutboundFeeBuffer: ackFeeBuffer,
+				}),
+			});
+		},
+		onSuccess: (res: {
+			data?: { transferId: string; status: string; estimatedCompletionDays: string };
+		}) => {
+			setContraAccountNumber("");
+			toast({
+				title: "Inbound ACATS Transfer Submitted",
+				description: `Transfer ${res?.data?.transferId || ""} queued (${res?.data?.estimatedCompletionDays || "5–7 US business days"}).`,
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "ACATS Transfer Failed",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
 	const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
 		if (!file) return;
@@ -523,18 +583,21 @@ export default function EtradeStockPlanPage() {
 
 			{/* Main 4-Step Wizard */}
 			<Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-				<TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
+				<TabsList className="grid w-full grid-cols-2 md:grid-cols-5">
 					<TabsTrigger value="connect" className="gap-1.5">
 						<Link2 className="h-4 w-4" /> 1. Connect &amp; W-8BEN
 					</TabsTrigger>
 					<TabsTrigger value="import" className="gap-1.5">
-						<Upload className="h-4 w-4" /> 2. Import RSU CSV
+						<Upload className="h-4 w-4" /> 2. Import CSV
 					</TabsTrigger>
 					<TabsTrigger value="schedule-fa" className="gap-1.5">
-						<FileSpreadsheet className="h-4 w-4" /> 3. Schedule FA &amp; Form 67
+						<FileSpreadsheet className="h-4 w-4" /> 3. Schedule FA
 					</TabsTrigger>
 					<TabsTrigger value="advisory" className="gap-1.5">
-						<Scale className="h-4 w-4" /> 4. Concentration Advisory
+						<Scale className="h-4 w-4" /> 4. Advisory
+					</TabsTrigger>
+					<TabsTrigger value="acats" className="gap-1.5">
+						<Building2 className="h-4 w-4" /> 5. Migrate (ACATS)
 					</TabsTrigger>
 				</TabsList>
 
@@ -752,16 +815,28 @@ export default function EtradeStockPlanPage() {
 										Duplicate lots are safely ignored via SHA-256 idempotency keys.
 									</CardDescription>
 								</div>
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => {
-										setCsvText(SAMPLE_ETRADE_CSV);
-										setCsvPreview(null);
-									}}
-								>
-									Load Sample RSU CSV
-								</Button>
+								<div className="flex flex-wrap gap-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											setCsvText(SAMPLE_ETRADE_CSV);
+											setCsvPreview(null);
+										}}
+									>
+										Sample E*TRADE RSU CSV
+									</Button>
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											setCsvText(SAMPLE_INDMONEY_CSV);
+											setCsvPreview(null);
+										}}
+									>
+										Sample INDmoney US CSV
+									</Button>
+								</div>
 							</div>
 						</CardHeader>
 						<CardContent className="space-y-4">
@@ -1213,6 +1288,112 @@ export default function EtradeStockPlanPage() {
 									</div>
 								</div>
 							)}
+						</CardContent>
+					</Card>
+				</TabsContent>
+
+				{/* TAB 5: INBOUND ACATS MIGRATION (INDmoney / Vested / IBKR -> FintekPro Alpaca) */}
+				<TabsContent value="acats" className="space-y-4">
+					<Card>
+						<CardHeader>
+							<CardTitle>
+								Migrate US Stocks to FintekPro–Alpaca (Tax-Free ACATS Transfer)
+							</CardTitle>
+							<CardDescription>
+								Move whole US shares in-kind from INDmoney (Alpaca / DriveWealth),
+								Vested, E*TRADE, IBKR, or Schwab without selling — zero capital
+								gains tax in India or the US. Inbound ACATS to FintekPro is free.
+							</CardDescription>
+						</CardHeader>
+						<CardContent className="space-y-4">
+							<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+								<div className="space-y-1.5">
+									<Label>Source Brokerage (Contra Broker)</Label>
+									<Select
+										value={acatsBrokerId}
+										onValueChange={setAcatsBrokerId}
+									>
+										<SelectTrigger>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{acatsBrokers.map((b) => (
+												<SelectItem key={b.id} value={b.id}>
+													{b.name} (DTC #{b.dtcNumber})
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+								</div>
+								<div className="space-y-1.5">
+									<Label htmlFor="contra-acct">
+										Source Broker Account Number (from official US statement)
+									</Label>
+									<Input
+										id="contra-acct"
+										placeholder="e.g. 901234567 (from monthly statement)"
+										value={contraAccountNumber}
+										onChange={(e) => setContraAccountNumber(e.target.value)}
+									/>
+								</div>
+							</div>
+
+							{selectedAcatsBroker && (
+								<Alert>
+									<ShieldAlert className="h-4 w-4" />
+									<AlertTitle className="text-sm">
+										{selectedAcatsBroker.clearingFirm} • DTC #
+										{selectedAcatsBroker.dtcNumber} • Est. Outbound Fee:{" "}
+										{selectedAcatsBroker.estimatedOutboundFeeUsd}
+									</AlertTitle>
+									<AlertDescription className="text-xs">
+										{selectedAcatsBroker.notes}
+									</AlertDescription>
+								</Alert>
+							)}
+
+							<div className="space-y-2 rounded-md border p-3 text-xs">
+								<label className="flex items-start gap-2 cursor-pointer">
+									<input
+										type="checkbox"
+										checked={ackWholeShares}
+										onChange={(e) => setAckWholeShares(e.target.checked)}
+										className="mt-0.5"
+									/>
+									<span>
+										I confirm fractional shares have been liquidated at my source
+										broker (ACATS moves whole integer shares only) and my account
+										name matches FintekPro–Alpaca exactly.
+									</span>
+								</label>
+								<label className="flex items-start gap-2 cursor-pointer">
+									<input
+										type="checkbox"
+										checked={ackFeeBuffer}
+										onChange={(e) => setAckFeeBuffer(e.target.checked)}
+										className="mt-0.5"
+									/>
+									<span>
+										I confirm sufficient USD cash buffer ($25–$100) is available
+										in my source brokerage wallet to cover any outbound ACATS /
+										cross-correspondent transfer fee.
+									</span>
+								</label>
+							</div>
+
+							<Button
+								disabled={
+									contraAccountNumber.trim().length < 4 ||
+									!ackWholeShares ||
+									!ackFeeBuffer ||
+									acatsTransferMutation.isPending
+								}
+								onClick={() => acatsTransferMutation.mutate()}
+							>
+								{acatsTransferMutation.isPending
+									? "Submitting ACATS..."
+									: "Initiate In-Kind Inbound ACATS Transfer"}
+							</Button>
 						</CardContent>
 					</Card>
 				</TabsContent>

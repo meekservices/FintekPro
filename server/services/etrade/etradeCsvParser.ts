@@ -18,7 +18,7 @@
 import crypto from "crypto";
 import type { ImportEquityLotInput } from "./etradeSyncService";
 
-export const ETRADE_CSV_PARSER_VERSION = "ETRADE_CSV_PARSER_V1.0.0";
+export const ETRADE_CSV_PARSER_VERSION = "ETRADE_CSV_PARSER_V1.1.0";
 
 export interface EtradeCsvParseWarning {
 	rowNumber: number;
@@ -27,7 +27,12 @@ export interface EtradeCsvParseWarning {
 
 export interface EtradeCsvParseResult {
 	parser_version: string;
-	detectedFormat: "BENEFIT_HISTORY" | "GAIN_LOSS" | "GENERIC_STOCK_PLAN";
+	detectedFormat:
+		| "BENEFIT_HISTORY"
+		| "GAIN_LOSS"
+		| "INDMONEY_US_STATEMENT"
+		| "VESTED_US_STATEMENT"
+		| "GENERIC_STOCK_PLAN";
 	totalRowsScanned: number;
 	validLotsCount: number;
 	skippedRowsCount: number;
@@ -209,10 +214,38 @@ export function parseEtradeStatementCsv(
 
 	const headers = rows[headerRowIdx].map(normalizeHeader);
 
-	const colSymbol = findColumnIndex(headers, ["symbol", "ticker", "stock_symbol", "security"]);
-	const colCompany = findColumnIndex(headers, ["company_name", "company", "issuer", "description", "security_description"]);
-	const colGrantType = findColumnIndex(headers, ["plan_type", "grant_type", "record_type", "award_type", "type"]);
-	const colGrantNum = findColumnIndex(headers, ["grant_number", "grant_id", "award_number", "lot_id"]);
+	const colSymbol = findColumnIndex(headers, [
+		"symbol",
+		"ticker",
+		"stock_symbol",
+		"security",
+		"us_stock_ticker",
+		"scrip_code",
+	]);
+	const colCompany = findColumnIndex(headers, [
+		"company_name",
+		"company",
+		"issuer",
+		"description",
+		"security_description",
+		"stock_name",
+		"name",
+	]);
+	const colGrantType = findColumnIndex(headers, [
+		"plan_type",
+		"grant_type",
+		"record_type",
+		"award_type",
+		"type",
+		"holding_type",
+	]);
+	const colGrantNum = findColumnIndex(headers, [
+		"grant_number",
+		"grant_id",
+		"award_number",
+		"lot_id",
+		"order_id",
+	]);
 	const colAcqDate = findColumnIndex(headers, [
 		"date_acquired",
 		"vest_date",
@@ -220,20 +253,31 @@ export function parseEtradeStatementCsv(
 		"purchase_date",
 		"acquisition_date",
 		"event_date",
+		"buy_date",
+		"trade_date",
+		"date",
 	]);
 	const colQty = findColumnIndex(headers, [
 		"qty",
 		"quantity",
 		"shares",
+		"units",
 		"shares_vested",
 		"vested_qty",
 		"released_qty",
 		"available_qty",
+		"net_quantity",
 	]);
 	const colCostPerShare = findColumnIndex(headers, [
 		"adjusted_cost_basis_per_share",
 		"cost_basis_per_share",
 		"cost_basis_per_share_usd",
+		"avg_buy_price_usd",
+		"avg_buy_price",
+		"avg_cost_usd",
+		"avg_cost",
+		"average_price",
+		"buy_price",
 		"vest_fmv",
 		"fmv",
 		"fair_market_value",
@@ -241,20 +285,71 @@ export function parseEtradeStatementCsv(
 		"purchase_price",
 		"release_price",
 	]);
-	const colTotalCost = findColumnIndex(headers, ["adjusted_cost_basis", "total_cost_basis", "total_cost", "cost_basis"]);
-	const colCurrentPrice = findColumnIndex(headers, ["current_price", "last_price", "market_price", "closing_price"]);
-	const colPeakPrice = findColumnIndex(headers, ["peak_price", "peak_price_usd", "cy_peak_price", "52w_high"]);
-	const colDividends = findColumnIndex(headers, ["dividends", "dividends_received", "gross_dividends", "dividend_usd"]);
-	const colUsTax = findColumnIndex(headers, ["us_tax_withheld", "tax_withheld", "foreign_tax_paid", "withholding_tax"]);
-	const colProceeds = findColumnIndex(headers, ["total_proceeds", "proceeds", "sale_proceeds", "gross_proceeds"]);
-	const colDateSold = findColumnIndex(headers, ["date_sold", "sale_date"]);
+	const colTotalCost = findColumnIndex(headers, [
+		"adjusted_cost_basis",
+		"total_cost_basis",
+		"total_cost",
+		"cost_basis",
+		"invested_value_usd",
+		"invested_amount_usd",
+	]);
+	const colCurrentPrice = findColumnIndex(headers, [
+		"current_price",
+		"current_price_usd",
+		"last_price",
+		"market_price",
+		"closing_price",
+		"ltp_usd",
+		"ltp",
+	]);
+	const colPeakPrice = findColumnIndex(headers, [
+		"peak_price",
+		"peak_price_usd",
+		"cy_peak_price",
+		"52w_high",
+	]);
+	const colDividends = findColumnIndex(headers, [
+		"dividends",
+		"dividend",
+		"dividend_usd",
+		"dividends_received",
+		"gross_dividends",
+		"gross_dividend_usd",
+	]);
+	const colUsTax = findColumnIndex(headers, [
+		"us_tax_withheld",
+		"tax_withheld",
+		"tax_withheld_usd",
+		"foreign_tax_paid",
+		"withholding_tax",
+	]);
+	const colProceeds = findColumnIndex(headers, [
+		"total_proceeds",
+		"proceeds",
+		"sale_proceeds",
+		"gross_proceeds",
+	]);
+	const colDateSold = findColumnIndex(headers, ["date_sold", "sale_date", "sell_date"]);
 
-	const detectedFormat: EtradeCsvParseResult["detectedFormat"] =
-		colDateSold !== -1 || colProceeds !== -1
-			? "GAIN_LOSS"
-			: colGrantNum !== -1 || headers.includes("vest_date")
-				? "BENEFIT_HISTORY"
-				: "GENERIC_STOCK_PLAN";
+	const isIndmoneyFormat =
+		headers.includes("stock_name") ||
+		headers.includes("avg_buy_price") ||
+		headers.includes("avg_buy_price_usd") ||
+		headers.includes("invested_value_usd");
+	const isVestedFormat =
+		headers.includes("avg_cost_usd") ||
+		headers.includes("us_stock_ticker") ||
+		headers.includes("invested_amount_usd");
+
+	const detectedFormat: EtradeCsvParseResult["detectedFormat"] = isIndmoneyFormat
+		? "INDMONEY_US_STATEMENT"
+		: isVestedFormat
+			? "VESTED_US_STATEMENT"
+			: colDateSold !== -1 || colProceeds !== -1
+				? "GAIN_LOSS"
+				: colGrantNum !== -1 || headers.includes("vest_date")
+					? "BENEFIT_HISTORY"
+					: "GENERIC_STOCK_PLAN";
 
 	const lots: ImportEquityLotInput[] = [];
 	const warnings: EtradeCsvParseWarning[] = [];
@@ -308,7 +403,11 @@ export function parseEtradeStatementCsv(
 		}
 
 		const grantType = normalizeGrantType(
-			colGrantType !== -1 ? row[colGrantType] : undefined,
+			colGrantType !== -1
+				? row[colGrantType]
+				: isIndmoneyFormat || isVestedFormat
+					? "OPEN_MARKET"
+					: undefined,
 		);
 		const grantNumber = colGrantNum !== -1 && row[colGrantNum] ? row[colGrantNum] : undefined;
 		const currentPriceUsd =

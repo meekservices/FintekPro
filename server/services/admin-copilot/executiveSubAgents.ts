@@ -16,7 +16,7 @@
  */
 
 import { db, readDb } from "../../db";
-import { sql, count, eq, gte } from "drizzle-orm";
+import { sql, count, eq, gte, ne, desc } from "drizzle-orm";
 import { errorTrackingService } from "../error-tracking-service";
 import { regulatoryIngestionService } from "../regulatory-ingestion-service";
 import { logger } from "../../logger";
@@ -27,11 +27,19 @@ import {
 	aiPayoutSuggestions,
 	aiComplianceAlerts,
 } from "@shared/schema/admin-copilot";
+import {
+	caCompanyEntities,
+	caEntityComplianceFilings,
+	caEntityNotices,
+	caEntityDscTokens,
+	caEntityChangeWorkflows,
+} from "@shared/schema/ca-company-compliance";
+import { caProfiles, agentItrCases } from "@shared/schema/agents";
 import { propPaperAccounts, propPaperTrades } from "@shared/schema/prop-algo-paper";
 import { riskEngine } from "../compliance/riskEngine";
 import { getAudienceQualitySnapshot } from "../executive-sop-governance-service";
 
-export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio";
+export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio" | "ea";
 
 export interface ActionDraft {
 	id: string;
@@ -87,6 +95,79 @@ export interface MasterMentorshipOverview {
 	}>;
 	deskDirectives: Record<ExecutiveRole, TeamMentorshipDirective>;
 	timestamp: string;
+}
+
+export interface CaPortalOversightSnapshot {
+	ownerDesk: "coo";
+	engineVersion: string;
+	calculationTimestamp: string;
+	summary: {
+		totalManagedEntities: number;
+		executiveDeskEntities: number;
+		caPracticeEntities: number;
+		empanelledCas: number;
+		activeCas: number;
+		overdueFilings: number;
+		tdsPendingFilings: number;
+		pendingOtpFilings: number;
+		upcomingFilings: number;
+		filedCompleted: number;
+		openNotices: number;
+		totalNoticeDemandInr: number;
+		expiringDscTokens: number;
+		activeChangeWorkflows: number;
+		activeItrCases: number;
+		complianceHealthScore: number;
+		factorsConsidered: string[];
+	};
+	overdueFilingList: Array<{
+		id: string;
+		entityId: string;
+		entityName: string;
+		regime: string;
+		formCode: string;
+		title: string;
+		dueDate: string;
+		status: string;
+	}>;
+	openNoticeList: Array<{
+		id: string;
+		entityId: string;
+		entityName: string;
+		regime: string;
+		noticeSection: string;
+		dinOrReferenceNo: string;
+		responseDueDate: string;
+		demandAmount: number;
+		status: string;
+	}>;
+	activeItrCaseList: Array<{
+		id: string;
+		assessmentYear: string;
+		itrFormType: string;
+		filingType: string;
+		status: string;
+		taxRegime: string;
+		caAssigned: boolean;
+	}>;
+	expiringDscList: Array<{
+		id: string;
+		holderName: string;
+		holderType: string;
+		certifyingAuthority: string;
+		validTo: string;
+		daysRemaining: number;
+		renewalOrdered: boolean;
+	}>;
+	recentEntities: Array<{
+		id: string;
+		legalName: string;
+		entityType: string;
+		panMasked: string;
+		managedByDesk: string;
+		isOwnCompany: boolean;
+		status: string;
+	}>;
 }
 
 export class ExecutiveSubAgentEngine {
@@ -160,6 +241,9 @@ export class ExecutiveSubAgentEngine {
 				case "cio":
 					status = await this.getCIOStatus();
 					break;
+				case "ea":
+					status = await this.getEAStatus();
+					break;
 				default:
 					status = await this.getCOOStatus();
 			}
@@ -225,9 +309,15 @@ export class ExecutiveSubAgentEngine {
 					: "Sentinel audit completed with no reachable violations.";
 			} else if (role === "coo") {
 				const { propAlgoPaperEngine } = await import("../prop-algo-paper-engine");
-				const accs = await propAlgoPaperEngine.markToMarketAll().catch(() => []);
+				const [accs, caOps] = await Promise.all([
+					propAlgoPaperEngine.markToMarketAll().catch(() => []),
+					this.getCaPortalOversightSnapshot().catch(() => null),
+				]);
 				const halted = accs.filter((a) => a.status === "circuit_halted").length;
-				liveNote = `Prop Algo MTM refreshed across ${accs.length} accounts (${halted} circuit-halted).`;
+				const caNote = caOps
+					? ` · CA Portal Ops: ${caOps.summary.activeItrCases} active ITR case(s), ${caOps.summary.tdsPendingFilings} pending TDS, ${caOps.summary.overdueFilings} overdue filing(s), ${caOps.summary.openNotices} notice(s) for reconciliation.`
+					: "";
+				liveNote = `Prop Algo MTM refreshed across ${accs.length} accounts (${halted} circuit-halted).${caNote}`;
 			} else if (role === "cto") {
 				const dbT0 = Date.now();
 				await readDb.execute(sql`SELECT 1`).catch(() => null);
@@ -510,31 +600,118 @@ export class ExecutiveSubAgentEngine {
 			createdAt: now.toISOString(),
 		});
 
+		const [pendingTasksRes, caOps] = await Promise.all([
+			readDb
+				.select({ c: count() })
+				.from(aiAdminTasks)
+				.where(eq(aiAdminTasks.status, "pending"))
+				.catch(() => [{ c: 0 }]),
+			this.getCaPortalOversightSnapshot().catch(() => null),
+		]);
+		const pendingAdminTasks = Number(pendingTasksRes[0]?.c ?? 0);
+		const caSummary = caOps?.summary;
+
+		if (caSummary && caSummary.overdueFilings > 0) {
+			pendingDrafts.unshift({
+				id: "draft-coo-ca-overdue-filings",
+				role: "coo",
+				title: `[CA Portal Ops] ${caSummary.overdueFilings} Overdue Statutory / TDS Filing(s) Require Assistance`,
+				category: "CA Portal Operations",
+				urgency: "high",
+				amountOrImpact: `${caSummary.overdueFilings} Overdue · ${caSummary.tdsPendingFilings} TDS Pending`,
+				rationale: `COO CA Portal Operations detected ${caSummary.overdueFilings} overdue statutory filing(s) and ${caSummary.pendingOtpFilings} OTP-blocked filing(s) across ${caSummary.totalManagedEntities} managed entities (ITR, TDS, GST, ROC/MCA, PT, EPF/ESIC).`,
+				factorsConsidered: ["ca_entity_compliance_filings", "tds_filing_sla", "statutory_due_date_sla"],
+				confidenceScore: 0.99,
+				proposedAction: "Assist CA partners in clearing overdue & pending-OTP filings in CA Practice Portal",
+				targetRoute: "/admin/ca-portal",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
+		if (caSummary && caSummary.openNotices > 0) {
+			pendingDrafts.unshift({
+				id: "draft-coo-ca-notice-reconciliation",
+				role: "coo",
+				title: `[CA Portal Ops] ${caSummary.openNotices} Open Tax / Statutory Notice(s) Pending Reconciliation`,
+				category: "Notice Reconciliation",
+				urgency: "high",
+				amountOrImpact:
+					caSummary.totalNoticeDemandInr > 0
+						? `₹${(caSummary.totalNoticeDemandInr / 100000).toFixed(2)}L Demand Exposure`
+						: `${caSummary.openNotices} Active Notice(s)`,
+				rationale: `Multi-regime notice reconciliation desk has ${caSummary.openNotices} open notice(s) across ITD, GST, TDS/TRACES, and ROC/MCA awaiting DIN verification, ledger reconciliation, and rebuttal drafting.`,
+				factorsConsidered: ["ca_entity_notices", "din_verification", "notice_reconciliation_sla"],
+				confidenceScore: 0.98,
+				proposedAction: "Open Notice Reconciliation Desk in CA Practice Portal and assist rebuttal submission",
+				targetRoute: "/admin/ca-portal",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
+		if (caSummary && caSummary.activeItrCases > 0) {
+			pendingDrafts.push({
+				id: "draft-coo-ca-itr-queue",
+				role: "coo",
+				title: `[CA Portal Ops] ${caSummary.activeItrCases} Active ITR Filing Case(s) In Progress`,
+				category: "ITR Filing Operations",
+				urgency: "medium",
+				amountOrImpact: `${caSummary.activeItrCases} ITR Cases · ${caSummary.activeCas}/${caSummary.empanelledCas} Active CAs`,
+				rationale: `COO Desk is tracking ${caSummary.activeItrCases} active ITR filing workflows requiring document verification, pre-fill JSON parsing, Schedule FA/capital gains reconciliation, or CA assignment.`,
+				factorsConsidered: ["agent_itr_cases", "ca_profiles_capacity", "itr_filing_sla"],
+				confidenceScore: 0.97,
+				proposedAction: "Review active ITR cases and assist CA filing operations in CA Practice Portal",
+				targetRoute: "/admin/ca-portal",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
+		if (caSummary && caSummary.expiringDscTokens > 0) {
+			pendingDrafts.push({
+				id: "draft-coo-ca-dsc-expiry",
+				role: "coo",
+				title: `[CA Portal Ops] ${caSummary.expiringDscTokens} DSC Token(s) Expiring Within 30 Days`,
+				category: "CA Portal Operations",
+				urgency: "medium",
+				amountOrImpact: `${caSummary.expiringDscTokens} DSC Token(s)`,
+				rationale: `Digital Signature Certificates for CA partners or corporate signatories are expiring within 30 days, risking blocked MCA/ITD/TDS/GST e-filings.`,
+				factorsConsidered: ["ca_entity_dsc_tokens", "30d_expiry_window"],
+				confidenceScore: 0.99,
+				proposedAction: "Coordinate DSC renewal in CA Practice Portal before filing windows close",
+				targetRoute: "/admin/ca-portal",
+				status: "draft",
+				createdAt: now.toISOString(),
+			});
+		}
+
 		const health: "optimal" | "degraded" | "alert" = killSwitch.active
 			? "alert"
-			: circuitHaltedEngines > 0
+			: circuitHaltedEngines > 0 || (caSummary?.overdueFilings ?? 0) > 0 || (caSummary?.openNotices ?? 0) > 0
 				? "degraded"
 				: "optimal";
 
 		const killSwitchLabel = killSwitch.active ? "ACTIVE (HALTED)" : "STANDBY (CLEAR)";
 		const equityLakhs = (totalPaperEquityInr / 100_000).toFixed(2);
-		const pendingTasksRes = await readDb
-			.select({ c: count() })
-			.from(aiAdminTasks)
-			.where(eq(aiAdminTasks.status, "pending"))
-			.catch(() => [{ c: 0 }]);
-		const pendingAdminTasks = Number(pendingTasksRes[0]?.c ?? 0);
+		const caBriefSegment = caSummary
+			? ` CA Portal Operations (ITR/TDS/Notice Reconciliation): ${caSummary.totalManagedEntities} managed entities, ${caSummary.activeItrCases} active ITR case(s), ${caSummary.tdsPendingFilings} pending TDS filing(s), ${caSummary.overdueFilings} overdue filing(s), ${caSummary.openNotices} open notice(s) for reconciliation, and ${caSummary.expiringDscTokens} DSC alert(s) (Ops Score ${caSummary.complianceHealthScore}/100).`
+			: "";
 
 		return {
 			role: "coo",
-			agentName: "Iris-COO (Operations & Algo Surveillance Sentinel)",
+			agentName: "Iris-COO (Operations, CA Portal & Algo Surveillance Sentinel)",
 			status: "active",
 			health,
 			confidenceScore: 0.98,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: now.toISOString(),
-			eventsProcessedToday: tradesToday + pendingAdminTasks,
-			executiveBrief: `Live Prop Algo Test Centre has ${activeEngines}/${totalEngines} active engines (₹${equityLakhs}L virtual equity, ${totalClosedTrades} closed trades, max ${maxSessionsCompleted}/30 IST sessions). Global Kill-Switch is ${killSwitchLabel}; STPM/RMS blocks: ${totalStpmAndRmsBlocks}; ${pendingAdminTasks} pending admin copilot task(s). ${eligibleEngines} engine(s) eligible for Stage 2 UPSTOX_SANDBOX promotion.`,
+			eventsProcessedToday:
+				tradesToday +
+				pendingAdminTasks +
+				(caSummary?.activeItrCases ?? 0) +
+				(caSummary?.openNotices ?? 0),
+			executiveBrief: `Live Prop Algo Test Centre has ${activeEngines}/${totalEngines} active engines (₹${equityLakhs}L virtual equity, ${totalClosedTrades} closed trades, max ${maxSessionsCompleted}/30 IST sessions). Global Kill-Switch is ${killSwitchLabel}; STPM/RMS blocks: ${totalStpmAndRmsBlocks}; ${pendingAdminTasks} pending admin copilot task(s).${caBriefSegment}`,
 			keyMetrics: {
 				activeAlgoEngines: `${activeEngines}/${totalEngines}`,
 				paperDeskEquity: `₹${equityLakhs}L`,
@@ -543,6 +720,13 @@ export class ExecutiveSubAgentEngine {
 				stpmRmsBlocks: totalStpmAndRmsBlocks,
 				tradesExecutedToday: tradesToday,
 				pendingCopilotTasks: pendingAdminTasks,
+				caPortalEntities: caSummary?.totalManagedEntities ?? 0,
+				caActiveItrCases: caSummary?.activeItrCases ?? 0,
+				caTdsPendingFilings: caSummary?.tdsPendingFilings ?? 0,
+				caOverdueFilings: caSummary?.overdueFilings ?? 0,
+				caOpenNotices: caSummary?.openNotices ?? 0,
+				caExpiringDscTokens: caSummary?.expiringDscTokens ?? 0,
+				caOpsHealthScore: `${caSummary?.complianceHealthScore ?? 100}%`,
 			},
 			pendingDrafts,
 		};
@@ -781,6 +965,255 @@ export class ExecutiveSubAgentEngine {
 					createdAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
 				},
 			],
+		};
+	}
+
+	/**
+	 * Aggregates live CA Portal operational telemetry (ITR filing assistance, TDS, GST/ROC
+	 * statutory filings, notice reconciliation, DSC expiries & empanelled CA capacity) for Iris-COO Desk.
+	 * Purpose: Formalize COO Desk operational ownership & assistance over CA Portal workflows.
+	 * Inputs: None (reads live Drizzle tables via readDb).
+	 * Outputs: Deterministic CaPortalOversightSnapshot with masked PANs, health score, and live queues.
+	 * Edge cases: Per-query `.catch()` fallbacks ensure partial results instead of crashing if any table is empty/unavailable.
+	 */
+	async getCaPortalOversightSnapshot(): Promise<CaPortalOversightSnapshot> {
+		const t0 = Date.now();
+		const now = new Date();
+		const thirtyDaysOutMs = now.getTime() + 30 * 24 * 60 * 60 * 1000;
+
+		const [
+			entities,
+			filings,
+			notices,
+			dscTokens,
+			workflows,
+			cas,
+			itrCases,
+		] = await Promise.all([
+			readDb
+				.select({
+					id: caCompanyEntities.id,
+					legalName: caCompanyEntities.legalName,
+					entityType: caCompanyEntities.entityType,
+					pan: caCompanyEntities.pan,
+					managedByDesk: caCompanyEntities.managedByDesk,
+					isOwnCompany: caCompanyEntities.isOwnCompany,
+					status: caCompanyEntities.status,
+				})
+				.from(caCompanyEntities)
+				.orderBy(desc(caCompanyEntities.updatedAt))
+				.limit(200)
+				.catch(() => []),
+			readDb
+				.select({
+					id: caEntityComplianceFilings.id,
+					entityId: caEntityComplianceFilings.entityId,
+					regime: caEntityComplianceFilings.regime,
+					formCode: caEntityComplianceFilings.formCode,
+					title: caEntityComplianceFilings.title,
+					dueDate: caEntityComplianceFilings.dueDate,
+					status: caEntityComplianceFilings.status,
+				})
+				.from(caEntityComplianceFilings)
+				.limit(500)
+				.catch(() => []),
+			readDb
+				.select({
+					id: caEntityNotices.id,
+					entityId: caEntityNotices.entityId,
+					regime: caEntityNotices.regime,
+					noticeSection: caEntityNotices.noticeSection,
+					dinOrReferenceNo: caEntityNotices.dinOrReferenceNo,
+					responseDueDate: caEntityNotices.responseDueDate,
+					demandAmount: caEntityNotices.demandAmount,
+					status: caEntityNotices.status,
+				})
+				.from(caEntityNotices)
+				.where(ne(caEntityNotices.status, "CLOSED"))
+				.limit(200)
+				.catch(() => []),
+			readDb
+				.select({
+					id: caEntityDscTokens.id,
+					holderName: caEntityDscTokens.holderName,
+					holderType: caEntityDscTokens.holderType,
+					certifyingAuthority: caEntityDscTokens.certifyingAuthority,
+					validTo: caEntityDscTokens.validTo,
+					renewalOrdered: caEntityDscTokens.renewalOrdered,
+				})
+				.from(caEntityDscTokens)
+				.limit(200)
+				.catch(() => []),
+			readDb
+				.select({ c: count() })
+				.from(caEntityChangeWorkflows)
+				.where(eq(caEntityChangeWorkflows.status, "IN_PROGRESS"))
+				.catch(() => [{ c: 0 }]),
+			readDb
+				.select({
+					id: caProfiles.id,
+					status: caProfiles.status,
+				})
+				.from(caProfiles)
+				.limit(500)
+				.catch(() => []),
+			readDb
+				.select({
+					id: agentItrCases.id,
+					assessmentYear: agentItrCases.assessmentYear,
+					itrFormType: agentItrCases.itrFormType,
+					filingType: agentItrCases.filingType,
+					status: agentItrCases.status,
+					taxRegime: agentItrCases.taxRegime,
+					caId: agentItrCases.caId,
+				})
+				.from(agentItrCases)
+				.limit(500)
+				.catch(() => []),
+		]);
+
+		const entityNameMap = new Map<string, string>(
+			entities.map((e) => [e.id, e.legalName]),
+		);
+
+		const maskPan = (pan: string | null | undefined): string => {
+			if (!pan || pan.length < 4) return "**********";
+			return `${pan.slice(0, 2)}******${pan.slice(-2)}`;
+		};
+
+		const executiveDeskEntities = entities.filter((e) => e.managedByDesk === "EXECUTIVE_DESK").length;
+		const caPracticeEntities = entities.length - executiveDeskEntities;
+
+		const overdueFilingsList = filings.filter((f) => f.status === "OVERDUE");
+		const tdsPendingFilings = filings.filter(
+			(f) =>
+				f.regime === "TDS_TCS" &&
+				f.status !== "FILED" &&
+				f.status !== "APPROVED" &&
+				f.status !== "NOT_APPLICABLE",
+		).length;
+		const pendingOtpFilings = filings.filter((f) => f.status === "PENDING_OTP").length;
+		const upcomingFilings = filings.filter((f) => f.status === "UPCOMING" || f.status === "IN_PROGRESS").length;
+		const filedCompleted = filings.filter((f) => f.status === "FILED" || f.status === "APPROVED").length;
+
+		const totalNoticeDemandInr = notices.reduce(
+			(sum, n) => sum + (Number.parseFloat(String(n.demandAmount ?? "0")) || 0),
+			0,
+		);
+
+		const expiringDscList = dscTokens
+			.map((d) => {
+				const expiryMs = Date.parse(d.validTo);
+				const daysRemaining = Number.isNaN(expiryMs)
+					? 999
+					: Math.ceil((expiryMs - now.getTime()) / (24 * 60 * 60 * 1000));
+				return {
+					id: d.id,
+					holderName: d.holderName,
+					holderType: d.holderType,
+					certifyingAuthority: d.certifyingAuthority,
+					validTo: d.validTo,
+					daysRemaining,
+					renewalOrdered: d.renewalOrdered,
+					isExpiring: !Number.isNaN(expiryMs) && expiryMs <= thirtyDaysOutMs,
+				};
+			})
+			.filter((d) => d.isExpiring)
+			.sort((a, b) => a.daysRemaining - b.daysRemaining);
+
+		const activeCas = cas.filter((c) => c.status === "active").length;
+		const closedItrStatuses = new Set(["filed", "acknowledged", "completed"]);
+		const activeItrList = itrCases.filter((c) => !closedItrStatuses.has(c.status));
+		const activeItrCases = activeItrList.length;
+		const activeChangeWorkflows = Number(workflows[0]?.c ?? 0);
+
+		// Deterministic operational health score (100 minus weighted filing/reconciliation SLA deductions)
+		const deduction =
+			overdueFilingsList.length * 10 +
+			notices.length * 8 +
+			expiringDscList.filter((d) => !d.renewalOrdered).length * 5 +
+			pendingOtpFilings * 2;
+		const complianceHealthScore = Math.max(0, Math.min(100, 100 - deduction));
+
+		logger.info("[ExecutiveSubAgent] COO CA Portal operations snapshot computed", {
+			event: "COO_CA_PORTAL_OPERATIONS_COMPUTED",
+			user_id: "system",
+			latency_ms: Date.now() - t0,
+			status: "success",
+		});
+
+		return {
+			ownerDesk: "coo",
+			engineVersion: "Iris-COO-CA-Operations-v1.0",
+			calculationTimestamp: now.toISOString(),
+			summary: {
+				totalManagedEntities: entities.length,
+				executiveDeskEntities,
+				caPracticeEntities,
+				empanelledCas: cas.length,
+				activeCas,
+				overdueFilings: overdueFilingsList.length,
+				tdsPendingFilings,
+				pendingOtpFilings,
+				upcomingFilings,
+				filedCompleted,
+				openNotices: notices.length,
+				totalNoticeDemandInr: Math.round(totalNoticeDemandInr * 100) / 100,
+				expiringDscTokens: expiringDscList.length,
+				activeChangeWorkflows,
+				activeItrCases,
+				complianceHealthScore,
+				factorsConsidered: [
+					"ca_company_entities",
+					"ca_entity_compliance_filings",
+					"tds_tcs_filings",
+					"ca_entity_notices",
+					"ca_entity_dsc_tokens",
+					"ca_entity_change_workflows",
+					"ca_profiles",
+					"agent_itr_cases",
+				],
+			},
+			overdueFilingList: overdueFilingsList.slice(0, 10).map((f) => ({
+				id: f.id,
+				entityId: f.entityId,
+				entityName: entityNameMap.get(f.entityId) || "Managed Entity",
+				regime: f.regime,
+				formCode: f.formCode,
+				title: f.title,
+				dueDate: f.dueDate,
+				status: f.status,
+			})),
+			openNoticeList: notices.slice(0, 10).map((n) => ({
+				id: n.id,
+				entityId: n.entityId,
+				entityName: entityNameMap.get(n.entityId) || "Managed Entity",
+				regime: n.regime,
+				noticeSection: n.noticeSection,
+				dinOrReferenceNo: n.dinOrReferenceNo,
+				responseDueDate: n.responseDueDate,
+				demandAmount: Number.parseFloat(String(n.demandAmount ?? "0")) || 0,
+				status: n.status,
+			})),
+			activeItrCaseList: activeItrList.slice(0, 10).map((c) => ({
+				id: c.id,
+				assessmentYear: c.assessmentYear,
+				itrFormType: c.itrFormType || "ITR-TBD",
+				filingType: c.filingType || "original",
+				status: c.status,
+				taxRegime: c.taxRegime || "new",
+				caAssigned: Boolean(c.caId),
+			})),
+			expiringDscList: expiringDscList.slice(0, 10).map(({ isExpiring: _unused, ...rest }) => rest),
+			recentEntities: entities.slice(0, 10).map((e) => ({
+				id: e.id,
+				legalName: e.legalName,
+				entityType: e.entityType,
+				panMasked: maskPan(e.pan),
+				managedByDesk: e.managedByDesk,
+				isOwnCompany: e.isOwnCompany,
+				status: e.status,
+			})),
 		};
 	}
 
@@ -1044,6 +1477,110 @@ export class ExecutiveSubAgentEngine {
 					createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
 				},
 			],
+		};
+	}
+
+	// ── 7. Iris-EA Sub-Agent (Executive Assistant: Gmail, Calendar, Desk & Concierge) ─
+	private async getEAStatus(): Promise<DeskSubAgentStatus> {
+		const { getEaExecutiveOverview } = await import("./eaConciergeService");
+		const overview = await getEaExecutiveOverview();
+		const m = overview.metrics;
+		const dwdReady = overview.workspaceStatus.dwdConfigured;
+
+		const health: DeskSubAgentStatus["health"] =
+			m.urgentEmails > 0
+				? "alert"
+				: !dwdReady || m.pendingEmailDrafts > 10 || m.pendingConciergeBookings > 5
+					? "degraded"
+					: "optimal";
+
+		const pendingDrafts: ActionDraft[] = [];
+		if (m.pendingEmailDrafts > 0) {
+			pendingDrafts.push({
+				id: "ea-draft-email-queue",
+				role: "ea",
+				title: `Review ${m.pendingEmailDrafts} AI-Drafted Client Email Replies (${m.urgentEmails} urgent)`,
+				category: "Email Intelligence",
+				urgency: m.urgentEmails > 0 ? "high" : "medium",
+				amountOrImpact: `${m.pendingEmailDrafts} Gmail drafts`,
+				rationale:
+					"Iris-EA classified incoming client emails and prepared SEBI-compliant Gmail drafts awaiting 2-step Admin send confirmation.",
+				factorsConsidered: [
+					`Pending email drafts: ${m.pendingEmailDrafts}`,
+					`High/critical urgency emails: ${m.urgentEmails}`,
+					`Google Workspace DWD: ${dwdReady ? "Connected" : "Not configured"}`,
+				],
+				confidenceScore: 0.94,
+				proposedAction: "Open Email Intelligence to approve & dispatch replies via Gmail DWD",
+				targetRoute: "/admin/copilot/email",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+		if (m.draftMeetings > 0) {
+			pendingDrafts.push({
+				id: "ea-draft-meetings",
+				role: "ea",
+				title: `Approve ${m.draftMeetings} Scheduled Meeting & Appointment Invites`,
+				category: "Calendar & Meetings",
+				urgency: "medium",
+				amountOrImpact: `${m.draftMeetings} pending invites`,
+				rationale:
+					"Meeting drafts with AI agendas are staged and waiting for Admin approval before Google Calendar / Meet invites are dispatched.",
+				factorsConsidered: [
+					`Draft meetings: ${m.draftMeetings}`,
+					`Active scheduled meetings: ${m.scheduledMeetings}`,
+				],
+				confidenceScore: 0.93,
+				proposedAction: "Review agendas and send Google Meet / Calendar invites",
+				targetRoute: "/admin/copilot/meetings",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+		if (m.pendingConciergeBookings > 0) {
+			pendingDrafts.push({
+				id: "ea-draft-concierge",
+				role: "ea",
+				title: `Confirm ${m.pendingConciergeBookings} Travel, Ticket & Concierge Requests`,
+				category: "Travel & Concierge",
+				urgency: "medium",
+				amountOrImpact: `${m.pendingConciergeBookings} booking drafts`,
+				rationale:
+					"Iris-EA prepared travel/appointment checklists. Human confirmation is required before external booking or payment.",
+				factorsConsidered: [
+					`Pending concierge drafts: ${m.pendingConciergeBookings}`,
+					`Confirmed bookings: ${m.confirmedConciergeBookings}`,
+				],
+				confidenceScore: 0.94,
+				proposedAction: "Open Iris-EA Control Center to confirm or cancel bookings",
+				targetRoute: "/admin/copilot/ea",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+
+		return {
+			role: "ea",
+			agentName: "Iris-EA",
+			status: "active",
+			health,
+			confidenceScore: 0.95,
+			modelVersion: this.MODEL_VERSION,
+			lastAuditAt: new Date().toISOString(),
+			eventsProcessedToday:
+				m.pendingEmailDrafts + m.sentEmailReplies + m.draftMeetings + m.pendingConciergeBookings,
+			executiveBrief: `Iris-EA is actively triaging Admin communications and scheduling. ${m.pendingEmailDrafts} client email drafts (${m.urgentEmails} urgent), ${m.draftMeetings} meeting invites, ${m.openDeskTickets} support tickets, and ${m.pendingConciergeBookings} travel/concierge bookings await 2-step Admin approval. Google Workspace Gmail DWD is ${dwdReady ? "connected" : "awaiting service account configuration"}.`,
+			keyMetrics: {
+				"Pending Email Drafts": m.pendingEmailDrafts,
+				"Urgent Emails": m.urgentEmails,
+				"Sent Replies": m.sentEmailReplies,
+				"Draft Meetings": m.draftMeetings,
+				"Open Desk Tickets": m.openDeskTickets,
+				"Concierge Bookings": m.pendingConciergeBookings,
+				"Gmail DWD": dwdReady ? "Connected" : "Setup Needed",
+			},
+			pendingDrafts,
 		};
 	}
 
@@ -1504,6 +2041,14 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 					status: "active",
 				},
 				{
+					id: "wf-ca-portal-operations",
+					title: "CA Portal Filing Operations — ITR, TDS, GST/ROC & Notice Reconciliation",
+					leadAgent: "Iris-COO",
+					partnerAgents: ["Iris-CCO", "Iris-CFO"],
+					purpose: "Oversee and assist CA Portal daily operations including ITR filing workflows, TDS returns, GST/ROC statutory deadlines, multi-regime notice reconciliation & rebuttal tracking, and DSC token renewals.",
+					status: "active",
+				},
+				{
 					id: "wf-regulatory-auditing",
 					title: "SEBI True-to-Label Scheme & RIA Compliance Audit",
 					leadAgent: "Iris-CCO",
@@ -1529,6 +2074,16 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 				},
 			],
 			deskDirectives: {
+				ea: {
+					deskRole: "ea",
+					executiveTitle: "Executive Assistant (Iris-EA)",
+					mentorGuidance:
+						"Triage incoming client Gmail messages into urgency queues, prepare SEBI-compliant draft replies, coordinate Google Calendar/Meet appointments, and stage travel/ticket itineraries with strict 2-step Admin confirmation before any external dispatch or payment.",
+					priorityFocus: "Inbox Zero Triage, 2-Step Approved Client Replies, Calendar & Travel Concierge",
+					learningPill: "Never auto-send external client emails or confirm paid bookings without explicit Admin 2-step confirmation (FASP-AI v1.0).",
+					riskWatch: "Critical client complaints in Gmail needing <4h SLA response and unconfirmed executive meeting invites.",
+					collaboratingDesks: ["coo", "cbo", "cco"],
+				},
 				cio: {
 					deskRole: "cio",
 					executiveTitle: "Chief Investment Officer",
@@ -1543,10 +2098,10 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 					deskRole: "coo",
 					executiveTitle: "Chief Operating Officer",
 					mentorGuidance:
-						"Coach your trading team on execution slippage discipline. Coordinate with the CTO desk before 9:00 AM to verify Upstox WebSocket feed latency (<100ms). Enforce BUY-first leg sequencing on F&O pairs to preserve margin relief. Review T+1 trade settlement discrepancies before 11:30 AM.",
-					priorityFocus: "Algo Trading Slippage Control & T+1 Settlement Velocity",
-					learningPill: "SEBI F&O margin relief is strictly dependent on leg execution sequencing. Always buy protective wings before writing short legs.",
-					riskWatch: "NDML CKYC registry API peak latency between 2:00 PM and 3:00 PM.",
+						"Oversee CA Portal daily filing operations (ITR filing assistance, TDS returns, GST/ROC due dates, and multi-regime notice reconciliation) alongside trading execution and T+1 settlement velocity. Coordinate with the CTO desk before 9:00 AM on Upstox feed latency and clear overdue CA filings and open tax notices before SLA cutoffs.",
+					priorityFocus: "CA Portal Operations (ITR, TDS, Notice Reconciliation), Algo Slippage Control & T+1 Settlement Velocity",
+					learningPill: "Clear pending-OTP filings, TDS mismatches, and ITD/GST notice rebuttals ahead of statutory due dates; enforce BUY-first leg sequencing on F&O pairs for SEBI margin relief.",
+					riskWatch: "CA Portal overdue ITR/TDS filings, open tax notices awaiting reconciliation, expiring DSC tokens, and NDML CKYC peak latency (2–3 PM).",
 					collaboratingDesks: ["cto", "cfo", "cco"],
 				},
 				cfo: {

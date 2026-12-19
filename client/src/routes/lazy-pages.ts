@@ -1094,6 +1094,9 @@ export const CopilotDeskIntelligence = lazyWithRetry(
 export const CopilotEmailIntelligence = lazyWithRetry(
 	() => import("@/pages/admin/copilot/email-intelligence"),
 );
+export const CopilotIrisEaControlCenter = lazyWithRetry(
+	() => import("@/pages/admin/copilot/ea-control-center"),
+);
 export const CopilotMeetings = lazyWithRetry(
 	() => import("@/pages/admin/copilot/meetings"),
 );

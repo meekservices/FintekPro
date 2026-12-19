@@ -65,7 +65,7 @@ import { cn } from "@/lib/utils";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
-export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio";
+export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio" | "ea";
 
 interface DeskConfig {
 	role: ExecutiveRole;
@@ -108,9 +108,9 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		role: "coo",
 		title: "Chief Operating Officer",
 		executiveName: "COO Command Desk",
-		badge: "Operations & Execution",
+		badge: "Operations & CA Portal",
 		icon: Briefcase,
-		tagline: "KYC throughput, T+1 trade settlements, Maker-Checker SLA velocity & operational risk",
+		tagline: "CA Portal operations (ITR, TDS & notice reconciliation), KYC throughput, T+1 settlements & Maker-Checker SLA",
 		themeColor: "from-blue-600 to-indigo-700",
 		lightBg: "bg-blue-500/10 text-blue-500",
 		borderTheme: "border-blue-500/20",
@@ -183,16 +183,17 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 			},
 			{
 				id: "coo-4",
-				title: "Maker-Checker Fee Model Adjustment Approval",
-				category: "Governance",
+				title: "CA Portal Operations — Assist ITR Filings, TDS Returns & Notice Reconciliation",
+				category: "CA Portal Operations",
 				urgency: "medium",
-				amountOrImpact: "Tier-1 RIA",
-				timeAgo: "3h ago",
-				actionLabel: "Authorize Change",
-				targetRoute: "/admin/approval-queue",
+				amountOrImpact: "ITR · TDS · Notices · DSC",
+				timeAgo: "Live",
+				actionLabel: "Open CA Portal",
+				targetRoute: "/admin/ca-portal",
 			},
 		],
 		tabs: [
+			{ id: "ca_portal_operations", label: "CA Portal Operations", component: "ca_portal" },
 			{ id: "kyc_velocity", label: "KYC & Onboarding SLAs", component: "kyc" },
 			{ id: "settlements", label: "T+1 Trade Settlements", component: "settlements" },
 			{ id: "governance", label: "Maker-Checker Queue", component: "governance" },
@@ -666,6 +667,72 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 			{ id: "uics_consensus", label: "UICS Quarantines", component: "uics_consensus" },
 		],
 	},
+	ea: {
+		role: "ea",
+		title: "Executive Assistant",
+		executiveName: "Iris-EA Command Desk",
+		badge: "Inbox, Calendar & Concierge",
+		icon: Sparkles,
+		tagline: "Admin-controlled Gmail triage, 2-step approved client replies, Google Calendar/Meet scheduling & travel/ticket bookings",
+		themeColor: "from-sky-600 to-blue-700",
+		lightBg: "bg-sky-500/10 text-sky-500",
+		borderTheme: "border-sky-500/20",
+		irisBrief:
+			"Iris-EA monitors your Google Workspace inbox via DWD, drafts SEBI-compliant client replies, stages Google Meet/Calendar appointments, and prepares travel & concierge checklists. Every external send or booking requires 2-step Admin confirmation (FASP-AI v1.0).",
+		kpis: [
+			{
+				label: "Gmail Reply Control",
+				value: "2-Step",
+				change: "FASP-AI v1.0",
+				isPositive: true,
+				subtext: "Drafts staged in Gmail — never auto-sent",
+				icon: Sparkles,
+			},
+			{
+				label: "Meetings & Invites",
+				value: "Google Meet",
+				change: "Calendar Sync",
+				isPositive: true,
+				subtext: "AI agendas & follow-up task extraction",
+				icon: Briefcase,
+			},
+		],
+		actionItems: [
+			{
+				id: "ea-open-control-center",
+				title: "Open Iris-EA Control Center (Travel, Tickets & Appointments)",
+				category: "Concierge",
+				urgency: "medium",
+				amountOrImpact: "Booking Queue",
+				timeAgo: "Live",
+				actionLabel: "Open EA Center",
+				targetRoute: "/admin/copilot/ea",
+			},
+			{
+				id: "ea-open-email",
+				title: "Review & Send Approved Client Email Drafts via Gmail DWD",
+				category: "Email Intelligence",
+				urgency: "high",
+				amountOrImpact: "Inbox Triage",
+				timeAgo: "Live",
+				actionLabel: "Open Inbox",
+				targetRoute: "/admin/copilot/email",
+			},
+			{
+				id: "ea-open-meetings",
+				title: "Approve Scheduled Meeting Agendas & Dispatch Invites",
+				category: "Meetings",
+				urgency: "medium",
+				amountOrImpact: "Calendar",
+				timeAgo: "Live",
+				actionLabel: "Open Meetings",
+				targetRoute: "/admin/copilot/meetings",
+			},
+		],
+		tabs: [
+			{ id: "overview", label: "EA Overview", component: "overview" },
+		],
+	},
 };
 
 export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole?: ExecutiveRole }) {
@@ -683,9 +750,11 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					? "cto"
 					: location.includes("cio-desk")
 						? "cio"
-						: location.includes("coo-desk")
-							? "coo"
-							: initialRole;
+						: location.includes("ea-desk")
+							? "ea"
+							: location.includes("coo-desk")
+								? "coo"
+								: initialRole;
 
 	const config = DESK_CONFIGS[currentRole];
 	const [activeTab, setActiveTab] = useState(config.tabs[0]?.id || "overview");
@@ -949,6 +1018,96 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		refetchInterval: currentRole === "cbo" || currentRole === "cco" ? 60000 : false,
 		refetchIntervalInBackground: false,
 	});
+
+	const {
+		data: caPortalOversightRes,
+		isLoading: caPortalLoading,
+		refetch: refetchCaPortalOversight,
+	} = useQuery<{
+		success: boolean;
+		data: {
+			ownerDesk: "coo";
+			engineVersion: string;
+			calculationTimestamp: string;
+			summary: {
+				totalManagedEntities: number;
+				executiveDeskEntities: number;
+				caPracticeEntities: number;
+				empanelledCas: number;
+				activeCas: number;
+				overdueFilings: number;
+				tdsPendingFilings: number;
+				pendingOtpFilings: number;
+				upcomingFilings: number;
+				filedCompleted: number;
+				openNotices: number;
+				totalNoticeDemandInr: number;
+				expiringDscTokens: number;
+				activeChangeWorkflows: number;
+				activeItrCases: number;
+				complianceHealthScore: number;
+				factorsConsidered: string[];
+			};
+			overdueFilingList: Array<{
+				id: string;
+				entityId: string;
+				entityName: string;
+				regime: string;
+				formCode: string;
+				title: string;
+				dueDate: string;
+				status: string;
+			}>;
+			openNoticeList: Array<{
+				id: string;
+				entityId: string;
+				entityName: string;
+				regime: string;
+				noticeSection: string;
+				dinOrReferenceNo: string;
+				responseDueDate: string;
+				demandAmount: number;
+				status: string;
+			}>;
+			activeItrCaseList: Array<{
+				id: string;
+				assessmentYear: string;
+				itrFormType: string;
+				filingType: string;
+				status: string;
+				taxRegime: string;
+				caAssigned: boolean;
+			}>;
+			expiringDscList: Array<{
+				id: string;
+				holderName: string;
+				holderType: string;
+				certifyingAuthority: string;
+				validTo: string;
+				daysRemaining: number;
+				renewalOrdered: boolean;
+			}>;
+			recentEntities: Array<{
+				id: string;
+				legalName: string;
+				entityType: string;
+				panMasked: string;
+				managedByDesk: string;
+				isOwnCompany: boolean;
+				status: string;
+			}>;
+		};
+	}>({
+		queryKey: ["/api/admin/copilot/desks/coo/ca-portal-operations"],
+		queryFn: async () => {
+			const res = await apiRequest("GET", "/api/admin/copilot/desks/coo/ca-portal-operations");
+			return res.json();
+		},
+		enabled: currentRole === "coo",
+		refetchInterval: currentRole === "coo" ? 60000 : false,
+		refetchIntervalInBackground: false,
+	});
+	const caPortalOversight = caPortalOversightRes?.data;
 
 	const evolveSopMutation = useMutation({
 		mutationFn: async () => {
@@ -1777,7 +1936,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					<span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2 hidden sm:inline">
 						Desks:
 					</span>
-					{(["coo", "cfo", "cbo", "cco", "cto", "cio"] as ExecutiveRole[]).map((r) => {
+					{(["coo", "cfo", "cbo", "cco", "cto", "cio", "ea"] as ExecutiveRole[]).map((r) => {
 						const d = DESK_CONFIGS[r];
 						const isSelected = r === currentRole;
 						const Icon = d.icon;
@@ -2407,6 +2566,248 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					<TabsContent key={tab.id} value={tab.id} className="mt-0">
 						{currentRole === "cto" ? (
 							renderCTOTabContent(tab.id)
+						) : currentRole === "coo" && tab.id === "ca_portal_operations" ? (
+							<Card className="border border-border">
+								<CardHeader>
+									<div className="flex flex-wrap items-center justify-between gap-3">
+										<div>
+											<CardTitle className="text-base font-semibold flex items-center gap-2">
+												<Briefcase className="h-4 w-4 text-blue-500" />
+												CA Portal Operations & Filing Assistance Desk
+												<Badge variant="outline" className="text-[10px] border-blue-500/30 text-blue-600 dark:text-blue-400">
+													Owned by COO Desk
+												</Badge>
+											</CardTitle>
+											<CardDescription className="text-xs mt-0.5">
+												Live operational oversight & assistance for ITR filings, TDS returns, GST/ROC deadlines, multi-regime notice reconciliation & DSC renewals
+											</CardDescription>
+										</div>
+										<div className="flex items-center gap-2">
+											<Button
+												variant="outline"
+												size="sm"
+												className="text-xs gap-1.5"
+												onClick={() => refetchCaPortalOversight()}
+												disabled={caPortalLoading}
+											>
+												<RefreshCw className={cn("h-3.5 w-3.5", caPortalLoading && "animate-spin")} />
+												Refresh
+											</Button>
+											<Button
+												size="sm"
+												className="text-xs gap-1.5"
+												onClick={() => navigate("/admin/ca-portal")}
+											>
+												<span>Open CA Practice Portal</span>
+												<ExternalLink className="h-3.5 w-3.5" />
+											</Button>
+										</div>
+									</div>
+								</CardHeader>
+								<CardContent className="space-y-5">
+									{caPortalLoading && !caPortalOversight ? (
+										<div className="flex items-center justify-center py-10 text-xs text-muted-foreground gap-2">
+											<Loader2 className="h-4 w-4 animate-spin" />
+											Loading live CA Portal operations telemetry...
+										</div>
+									) : caPortalOversight ? (
+										<>
+											{/* Summary Metrics Grid */}
+											<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+												<div className="p-3 rounded-lg border border-border bg-muted/20">
+													<p className="text-[11px] text-muted-foreground">CA Ops Score</p>
+													<p className={cn(
+														"text-xl font-bold mt-0.5",
+														caPortalOversight.summary.complianceHealthScore >= 90
+															? "text-emerald-600 dark:text-emerald-400"
+															: caPortalOversight.summary.complianceHealthScore >= 70
+																? "text-amber-600 dark:text-amber-400"
+																: "text-red-600 dark:text-red-400",
+													)}>
+														{caPortalOversight.summary.complianceHealthScore}%
+													</p>
+													<p className="text-[10px] text-muted-foreground">{caPortalOversight.engineVersion}</p>
+												</div>
+												<div className="p-3 rounded-lg border border-border bg-muted/20">
+													<p className="text-[11px] text-muted-foreground">Active ITR Cases</p>
+													<p className="text-xl font-bold mt-0.5">{caPortalOversight.summary.activeItrCases}</p>
+													<p className="text-[10px] text-muted-foreground">
+														{caPortalOversight.summary.activeCas}/{caPortalOversight.summary.empanelledCas} active CAs
+													</p>
+												</div>
+												<div className="p-3 rounded-lg border border-border bg-muted/20">
+													<p className="text-[11px] text-muted-foreground">TDS / Overdue Filings</p>
+													<p className={cn(
+														"text-xl font-bold mt-0.5",
+														caPortalOversight.summary.overdueFilings > 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400",
+													)}>
+														{caPortalOversight.summary.overdueFilings}
+													</p>
+													<p className="text-[10px] text-muted-foreground">
+														{caPortalOversight.summary.tdsPendingFilings} TDS · {caPortalOversight.summary.pendingOtpFilings} OTP
+													</p>
+												</div>
+												<div className="p-3 rounded-lg border border-border bg-muted/20">
+													<p className="text-[11px] text-muted-foreground">Notice Reconciliation</p>
+													<p className={cn(
+														"text-xl font-bold mt-0.5",
+														caPortalOversight.summary.openNotices > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400",
+													)}>
+														{caPortalOversight.summary.openNotices}
+													</p>
+													<p className="text-[10px] text-muted-foreground">
+														₹{(caPortalOversight.summary.totalNoticeDemandInr / 100000).toFixed(2)}L demand
+													</p>
+												</div>
+												<div className="p-3 rounded-lg border border-border bg-muted/20">
+													<p className="text-[11px] text-muted-foreground">DSC Renewals (30d)</p>
+													<p className={cn(
+														"text-xl font-bold mt-0.5",
+														caPortalOversight.summary.expiringDscTokens > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400",
+													)}>
+														{caPortalOversight.summary.expiringDscTokens}
+													</p>
+													<p className="text-[10px] text-muted-foreground">
+														{caPortalOversight.summary.activeChangeWorkflows} change workflows
+													</p>
+												</div>
+												<div className="p-3 rounded-lg border border-border bg-muted/20">
+													<p className="text-[11px] text-muted-foreground">Managed Entities</p>
+													<p className="text-xl font-bold mt-0.5">{caPortalOversight.summary.totalManagedEntities}</p>
+													<p className="text-[10px] text-muted-foreground">
+														{caPortalOversight.summary.executiveDeskEntities} Exec · {caPortalOversight.summary.caPracticeEntities} CA
+													</p>
+												</div>
+											</div>
+
+											{/* Live Operational Queues Grid */}
+											<div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+												{/* Active ITR Filing Queue */}
+												<div className="rounded-lg border border-border p-3 space-y-2">
+													<div className="flex items-center justify-between">
+														<span className="text-xs font-semibold">ITR Filing Assistance Queue</span>
+														<Badge variant="secondary" className="text-[10px]">
+															{caPortalOversight.activeItrCaseList.length}
+														</Badge>
+													</div>
+													{caPortalOversight.activeItrCaseList.length === 0 ? (
+														<p className="text-xs text-muted-foreground py-3 text-center">No pending ITR filing cases.</p>
+													) : (
+														<div className="space-y-1.5 max-h-52 overflow-y-auto">
+															{caPortalOversight.activeItrCaseList.map((c) => (
+																<div key={c.id} className="p-2 rounded bg-muted/40 text-xs flex items-start justify-between gap-2">
+																	<div className="min-w-0">
+																		<p className="font-medium truncate">
+																			AY {c.assessmentYear} · {c.itrFormType} ({c.filingType})
+																		</p>
+																		<p className="text-[11px] text-muted-foreground truncate">
+																			Regime: {c.taxRegime.toUpperCase()} · {c.caAssigned ? "CA Assigned" : "Needs CA Assignment"}
+																		</p>
+																	</div>
+																	<Badge variant="outline" className="text-[10px] shrink-0">
+																		{c.status}
+																	</Badge>
+																</div>
+															))}
+														</div>
+													)}
+												</div>
+
+												{/* Overdue TDS & Statutory Filings Queue */}
+												<div className="rounded-lg border border-border p-3 space-y-2">
+													<div className="flex items-center justify-between">
+														<span className="text-xs font-semibold">Overdue TDS & Statutory Filings</span>
+														<Badge variant={caPortalOversight.overdueFilingList.length > 0 ? "destructive" : "secondary"} className="text-[10px]">
+															{caPortalOversight.overdueFilingList.length}
+														</Badge>
+													</div>
+													{caPortalOversight.overdueFilingList.length === 0 ? (
+														<p className="text-xs text-muted-foreground py-3 text-center">No overdue TDS or statutory filings.</p>
+													) : (
+														<div className="space-y-1.5 max-h-52 overflow-y-auto">
+															{caPortalOversight.overdueFilingList.map((f) => (
+																<div key={f.id} className="p-2 rounded bg-muted/40 text-xs flex items-start justify-between gap-2">
+																	<div className="min-w-0">
+																		<p className="font-medium truncate">{f.entityName}</p>
+																		<p className="text-[11px] text-muted-foreground truncate">
+																			{f.regime} · {f.formCode} — {f.title}
+																		</p>
+																	</div>
+																	<Badge variant="destructive" className="text-[10px] shrink-0">
+																		Due {f.dueDate}
+																	</Badge>
+																</div>
+															))}
+														</div>
+													)}
+												</div>
+
+												{/* Notice Reconciliation Queue */}
+												<div className="rounded-lg border border-border p-3 space-y-2">
+													<div className="flex items-center justify-between">
+														<span className="text-xs font-semibold">Multi-Regime Notice Reconciliation</span>
+														<Badge variant={caPortalOversight.openNoticeList.length > 0 ? "destructive" : "secondary"} className="text-[10px]">
+															{caPortalOversight.openNoticeList.length}
+														</Badge>
+													</div>
+													{caPortalOversight.openNoticeList.length === 0 ? (
+														<p className="text-xs text-muted-foreground py-3 text-center">Zero open ITD/GST/TDS/ROC notices.</p>
+													) : (
+														<div className="space-y-1.5 max-h-52 overflow-y-auto">
+															{caPortalOversight.openNoticeList.map((n) => (
+																<div key={n.id} className="p-2 rounded bg-muted/40 text-xs flex items-start justify-between gap-2">
+																	<div className="min-w-0">
+																		<p className="font-medium truncate">{n.entityName}</p>
+																		<p className="text-[11px] text-muted-foreground truncate">
+																			{n.regime} · {n.noticeSection} ({n.status})
+																		</p>
+																	</div>
+																	<Badge variant="outline" className="text-[10px] shrink-0">
+																		Due {n.responseDueDate}
+																	</Badge>
+																</div>
+															))}
+														</div>
+													)}
+												</div>
+
+												{/* Expiring DSC Tokens */}
+												<div className="rounded-lg border border-border p-3 space-y-2">
+													<div className="flex items-center justify-between">
+														<span className="text-xs font-semibold">Expiring DSC Tokens (≤30d)</span>
+														<Badge variant={caPortalOversight.expiringDscList.length > 0 ? "destructive" : "secondary"} className="text-[10px]">
+															{caPortalOversight.expiringDscList.length}
+														</Badge>
+													</div>
+													{caPortalOversight.expiringDscList.length === 0 ? (
+														<p className="text-xs text-muted-foreground py-3 text-center">All registered DSC tokens valid &gt;30 days.</p>
+													) : (
+														<div className="space-y-1.5 max-h-52 overflow-y-auto">
+															{caPortalOversight.expiringDscList.map((d) => (
+																<div key={d.id} className="p-2 rounded bg-muted/40 text-xs flex items-start justify-between gap-2">
+																	<div className="min-w-0">
+																		<p className="font-medium truncate">{d.holderName}</p>
+																		<p className="text-[11px] text-muted-foreground truncate">
+																			{d.holderType} · {d.certifyingAuthority}
+																		</p>
+																	</div>
+																	<Badge variant={d.daysRemaining <= 0 ? "destructive" : "outline"} className="text-[10px] shrink-0">
+																		{d.daysRemaining <= 0 ? "Expired" : `${d.daysRemaining}d left`}
+																	</Badge>
+																</div>
+															))}
+														</div>
+													)}
+												</div>
+											</div>
+										</>
+									) : (
+										<p className="text-xs text-muted-foreground text-center py-6">
+											CA Portal operations snapshot unavailable. Click Refresh to retry.
+										</p>
+									)}
+								</CardContent>
+							</Card>
 						) : (
 							<Card className="border border-border">
 								<CardHeader>
@@ -2424,6 +2825,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 											onClick={() => {
 												// Route directly to the corresponding dedicated deep-dive page
 												const targetMap: Record<string, string> = {
+													ca_portal_operations: "/admin/ca-portal",
 													kyc_velocity: "/admin/kyc-v2-management",
 													settlements: "/admin/reconciliation",
 													governance: "/admin/approval-queue",

@@ -30,7 +30,9 @@ import { desc, eq, and, or, sql } from "drizzle-orm";
 import {
 	syncAndClassifyEmails,
 	redraftReply,
+	sendApprovedEmailReply,
 } from "../services/admin-copilot/mailAgent";
+import { googleWorkspaceAuth } from "../services/google-workspace-auth";
 import {
 	createTaskFromSource,
 	updateTaskStatus,
@@ -78,6 +80,12 @@ import {
 	executiveSubAgentEngine,
 	type ExecutiveRole,
 } from "../services/admin-copilot/executiveSubAgents";
+import {
+	createConciergeRequest,
+	listConciergeRequests,
+	updateConciergeDecision,
+	getEaExecutiveOverview,
+} from "../services/admin-copilot/eaConciergeService";
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
@@ -159,6 +167,7 @@ adminCopilotRouter.get("/health", async (_req, res) => {
 					"desk",
 					"books",
 					"meeting", // Phase 2 — LIVE
+					"iris_ea", // Executive Assistant — LIVE
 				],
 			}),
 		);
@@ -170,53 +179,69 @@ adminCopilotRouter.get("/health", async (_req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MAIL AGENT
+// MAIL AGENT (Google Workspace Gmail DWD)
 // ─────────────────────────────────────────────────────────────────────────────
+adminCopilotRouter.get(
+	"/mail/workspace-status",
+	async (_req: Request, res: Response) => {
+		try {
+			const status = googleWorkspaceAuth.getHealthStatus();
+			res.json(successResponse(status));
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "WORKSPACE_STATUS_ERROR"));
+		}
+	},
+);
+
 adminCopilotRouter.post("/mail/sync", async (req: Request, res: Response) => {
 	try {
 		const {
+			mailboxEmail: rawMailboxEmail,
 			connectionId: rawConnectionId,
 			accountId: rawAccountId,
 			limit = 50,
-		} = req.body as {
+		} = (req.body || {}) as {
+			mailboxEmail?: string;
 			connectionId?: string;
 			accountId?: string;
 			limit?: number;
 		};
 
-		let resolvedConnectionId =
+		if (!googleWorkspaceAuth.isDwdConfigured()) {
+			return res.status(503).json(
+				errorResponse(
+					"Google Workspace Domain-Wide Delegation (DWD) is not configured. Set GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON, GOOGLE_WORKSPACE_DOMAIN, and GOOGLE_WORKSPACE_ADMIN_EMAIL.",
+					"WORKSPACE_DWD_NOT_CONFIGURED",
+					false,
+				),
+			);
+		}
+
+		const resolvedMailbox =
+			(rawMailboxEmail?.trim().includes("@") ? rawMailboxEmail.trim() : undefined) ||
+			(rawAccountId?.trim().includes("@") ? rawAccountId.trim() : undefined) ||
+			googleWorkspaceAuth.getDefaultSubjectEmail();
+
+		const resolvedConnectionId =
 			rawConnectionId && rawConnectionId !== "default"
 				? rawConnectionId
-				: undefined;
-		let resolvedAccountId = rawAccountId?.trim() || process.env.ZOHO_MAIL_ACCOUNT_ID?.trim();
+				: "google-workspace-dwd";
 
-		if (!resolvedConnectionId) {
-			const [conn] = await db
-				.select({ id: zohoConnections.id })
-				.from(zohoConnections)
-				.orderBy(desc(zohoConnections.createdAt))
-				.limit(1);
-			resolvedConnectionId = conn?.id;
-		}
-
-		if (!resolvedConnectionId || !resolvedAccountId) {
-			return res
-				.status(400)
-				.json(
-					errorResponse(
-						"No active Zoho Mail connection or accountId configured",
-						"VALIDATION_ERROR",
-					),
-				);
-		}
 		const adminId = (req as any).user.id;
 		const result = await syncAndClassifyEmails(
 			resolvedConnectionId,
-			resolvedAccountId,
+			resolvedMailbox,
 			adminId,
-			limit,
+			Math.min(Math.max(1, Number(limit) || 50), 100),
 		);
-		res.json(successResponse(result));
+		res.json(
+			successResponse({
+				...result,
+				mailbox: resolvedMailbox,
+			}),
+		);
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message, "MAIL_SYNC_ERROR", true));
 	}
@@ -268,6 +293,66 @@ adminCopilotRouter.post(
 			res.json(successResponse({ draftReply: draft, approvalStatus: "draft" }));
 		} catch (err: any) {
 			res.status(500).json(errorResponse(err.message, "DRAFT_REPLY_ERROR"));
+		}
+	},
+);
+
+/**
+ * POST /mail/:id/send
+ * 2-step Admin-confirmed Gmail reply dispatch (FASP-AI v1.0 compliant).
+ * Step 1 (no confirmationToken): returns { confirmationRequired: true, confirmationToken }.
+ * Step 2 (with confirmationToken): approves and sends reply via Google Workspace Gmail DWD.
+ */
+adminCopilotRouter.post(
+	"/mail/:id/send",
+	async (req: Request, res: Response) => {
+		try {
+			const user = (req as any).user;
+			const { confirmationToken, editedBody, mailboxEmail, notes } =
+				(req.body || {}) as {
+					confirmationToken?: string;
+					editedBody?: string;
+					mailboxEmail?: string;
+					notes?: string;
+				};
+
+			const approval = await processApproval({
+				agentType: "mail",
+				entityId: req.params.id,
+				entityType: "ai_email_classifications",
+				action: "send_email_after_confirm",
+				adminId: user.id,
+				adminRole: user.role,
+				editedContent: editedBody ? { draftReply: editedBody } : undefined,
+				notes,
+				confirmationToken,
+			});
+
+			if (!approval.success) {
+				return res
+					.status(400)
+					.json(errorResponse(approval.message, "CONFIRMATION_INVALID"));
+			}
+
+			if (approval.confirmationRequired) {
+				return res.json(successResponse(approval));
+			}
+
+			const sent = await sendApprovedEmailReply(req.params.id, user.id, {
+				editedBody,
+				mailboxEmail,
+			});
+
+			res.json(
+				successResponse({
+					...approval,
+					sent,
+				}),
+			);
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "MAIL_SEND_ERROR", true));
 		}
 	},
 );
@@ -1232,6 +1317,20 @@ adminCopilotRouter.post("/approve", async (req: Request, res: Response) => {
 			adminId: user.id,
 			adminRole: user.role,
 		});
+
+		if (
+			result.success &&
+			!result.confirmationRequired &&
+			req.body?.action === "send_email_after_confirm" &&
+			req.body?.entityId
+		) {
+			const sent = await sendApprovedEmailReply(req.body.entityId, user.id, {
+				editedBody: req.body?.editedContent?.draftReply,
+				mailboxEmail: req.body?.mailboxEmail,
+			});
+			return res.json(successResponse({ ...result, sent }));
+		}
+
 		res.json(successResponse(result));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message, "APPROVAL_ERROR"));
@@ -1281,7 +1380,137 @@ adminCopilotRouter.get("/audit-logs", async (req: Request, res: Response) => {
 // EXECUTIVE C-SUITE DESK SUB-AGENTS (COO, CFO, CBO, CCO, CTO)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const VALID_DESK_ROLES: ExecutiveRole[] = ["coo", "cfo", "cbo", "cco", "cto", "cio"];
+const VALID_DESK_ROLES: ExecutiveRole[] = ["coo", "cfo", "cbo", "cco", "cto", "cio", "ea"];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IRIS-EA EXECUTIVE ASSISTANT CONTROL CENTER (Inbox, Meetings, Travel & Bookings)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const conciergeRequestSchema = z.object({
+	bookingType: z.enum([
+		"flight",
+		"train",
+		"hotel",
+		"cab_transfer",
+		"client_appointment",
+		"executive_meeting",
+		"event_ticket",
+	]),
+	title: z.string().min(3).max(200),
+	travelerOrClient: z.string().min(2).max(120),
+	origin: z.string().max(120).optional(),
+	destination: z.string().max(120).optional(),
+	scheduledDate: z.string().min(4).max(64),
+	returnDate: z.string().max(64).optional(),
+	budgetInr: z.number().nonnegative().optional(),
+	attendeeEmails: z.array(z.string().email()).max(20).optional(),
+	preferences: z.string().max(1000).optional(),
+	priority: z.enum(["critical", "high", "medium", "low"]).optional(),
+});
+
+const conciergeDecisionSchema = z.object({
+	decision: z.enum(["approve", "complete", "reject"]),
+	notes: z.string().max(500).optional(),
+});
+
+/**
+ * GET /ea/overview
+ * Unified Iris-EA operational telemetry (Gmail DWD status, pending drafts, meetings, bookings).
+ */
+adminCopilotRouter.get("/ea/overview", async (_req: Request, res: Response) => {
+	try {
+		const overview = await getEaExecutiveOverview();
+		res.json(successResponse(overview));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "EA_OVERVIEW_ERROR"));
+	}
+});
+
+/**
+ * GET /ea/bookings
+ * Paginated list of Iris-EA travel, ticket, and appointment booking requests.
+ */
+adminCopilotRouter.get("/ea/bookings", async (req: Request, res: Response) => {
+	try {
+		const { page, limit } = getPagination(req.query as any);
+		const status =
+			typeof req.query.status === "string" && req.query.status.trim()
+				? req.query.status.trim()
+				: undefined;
+		const result = await listConciergeRequests({ page, limit, status });
+		res.json(
+			successResponse(result.items, {
+				page: result.page,
+				limit: result.limit,
+				total: result.total,
+				engine_version: result.engine_version,
+				calculation_timestamp: result.calculation_timestamp,
+			}),
+		);
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "EA_BOOKINGS_LIST_ERROR"));
+	}
+});
+
+/**
+ * POST /ea/bookings
+ * Creates a new Iris-EA booking / appointment draft (FASP-AI v1.0 draft-only guardrail).
+ */
+adminCopilotRouter.post("/ea/bookings", async (req: Request, res: Response) => {
+	try {
+		const parsed = conciergeRequestSchema.safeParse(req.body);
+		if (!parsed.success) {
+			return res
+				.status(400)
+				.json(
+					errorResponse(
+						parsed.error.issues.map((i) => i.message).join("; "),
+						"VALIDATION_ERROR",
+					),
+				);
+		}
+		const user = (req as any).user;
+		const created = await createConciergeRequest(parsed.data, user.id);
+		res.status(201).json(successResponse(created));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "EA_BOOKING_CREATE_ERROR"));
+	}
+});
+
+/**
+ * POST /ea/bookings/:id/decision
+ * Admin human-in-the-loop approval, completion, or cancellation of an Iris-EA booking draft.
+ */
+adminCopilotRouter.post(
+	"/ea/bookings/:id/decision",
+	async (req: Request, res: Response) => {
+		try {
+			const parsed = conciergeDecisionSchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(
+						errorResponse(
+							parsed.error.issues.map((i) => i.message).join("; "),
+							"VALIDATION_ERROR",
+						),
+					);
+			}
+			const user = (req as any).user;
+			const updated = await updateConciergeDecision(
+				req.params.id,
+				parsed.data.decision,
+				user.id,
+				parsed.data.notes,
+			);
+			res.json(successResponse(updated));
+		} catch (err: any) {
+			res
+				.status(500)
+				.json(errorResponse(err.message, "EA_BOOKING_DECISION_ERROR"));
+		}
+	},
+);
 
 /**
  * GET /desks/:role/status
@@ -1389,6 +1618,21 @@ adminCopilotRouter.post("/desks/mentorship-advice", async (req: Request, res: Re
 			user?.id,
 		);
 		res.json(successResponse(guidance));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message));
+	}
+});
+
+/**
+ * GET /desks/coo/ca-portal-operations
+ * Returns live CA Portal operational telemetry (ITR filing assistance, TDS/GST/ROC
+ * statutory filings, notice reconciliation queue, expiring DSC tokens & empanelled CAs)
+ * formally owned and assisted by the Iris-COO Executive Desk.
+ */
+adminCopilotRouter.get("/desks/coo/ca-portal-operations", async (_req: Request, res: Response) => {
+	try {
+		const snapshot = await executiveSubAgentEngine.getCaPortalOversightSnapshot();
+		res.json(successResponse(snapshot));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message));
 	}

@@ -154,6 +154,7 @@ import {
 	CopilotCrmIntelligence,
 	CopilotDeskIntelligence,
 	CopilotEmailIntelligence,
+	CopilotIrisEaControlCenter,
 	CopilotMeetings,
 	CopilotProposalDrafts,
 	CopilotTaskManager,
@@ -309,6 +310,13 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<ExecutiveDeskPage initialRole="cio" />
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/ea-desk">
+				{() => (
+					<AdminLayout>
+						<ExecutiveDeskPage initialRole="ea" />
 					</AdminLayout>
 				)}
 			</Route>
@@ -1370,6 +1378,15 @@ export function AdminRoutes() {
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
 							<CopilotEmailIntelligence />
+						</Suspense>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/copilot/ea">
+				{() => (
+					<AdminLayout>
+						<Suspense fallback={<LoadingState variant="dashboard" />}>
+							<CopilotIrisEaControlCenter />
 						</Suspense>
 					</AdminLayout>
 				)}

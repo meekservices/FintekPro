@@ -45,6 +45,7 @@ interface CachedToken {
 export interface WorkspaceHealthStatus {
 	domain: string;
 	defaultSenderEmail: string;
+	secondaryAdminEmail: string | null;
 	dwdConfigured: boolean;
 	oidcSsoConfigured: boolean;
 	chatWebhookConfigured: boolean;
@@ -90,6 +91,17 @@ class GoogleWorkspaceAuthService {
 			process.env.GOOGLE_WORKSPACE_ADMIN_EMAIL ||
 			`support@${domain}`
 		).trim();
+	}
+
+	/**
+	 * Purpose: Returns the secondary/fallback admin email for escalations & notifications.
+	 * Inputs: None.
+	 * Outputs: Trimmed email string or null if not configured.
+	 * Edge cases: May be an external consumer Gmail (e.g., meekservices@gmail.com) — not used for DWD impersonation.
+	 */
+	public getSecondaryAdminEmail(): string | null {
+		const raw = process.env.GOOGLE_WORKSPACE_SECONDARY_ADMIN_EMAIL?.trim();
+		return raw && raw.includes("@") ? raw.toLowerCase() : null;
 	}
 
 	/**
@@ -363,6 +375,7 @@ class GoogleWorkspaceAuthService {
 		return {
 			domain: this.getWorkspaceDomain(),
 			defaultSenderEmail: this.getDefaultSubjectEmail(),
+			secondaryAdminEmail: this.getSecondaryAdminEmail(),
 			dwdConfigured: this.isDwdConfigured(),
 			oidcSsoConfigured: this.isOidcConfigured(),
 			chatWebhookConfigured: Boolean(

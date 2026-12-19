@@ -28,6 +28,7 @@ import {
 	SUPPORTED_SNAPTRADE_BROKERS,
 } from "../services/etrade/snaptradeService";
 import { requireSnaptradeEntitlement } from "../services/etrade/snaptradeEntitlementGuard";
+import { alpacaAcatsService } from "../services/alpaca/funding/alpacaAcatsService";
 import {
 	etradeScheduleFaEngine,
 	SCHEDULE_FA_ENGINE_VERSION,
@@ -158,6 +159,23 @@ const parseCsvSchema = z.object({
 const snaptradeConnectSchema = z.object({
 	broker: z.enum(SUPPORTED_SNAPTRADE_BROKERS).optional(),
 	customRedirect: z.string().url().optional(),
+});
+
+const inboundAcatsSchema = z.object({
+	contraBrokerId: z.string().min(2).max(64),
+	dtcNumber: z.string().regex(/^\d{4}$/).optional(),
+	contraAccountNumber: z.string().min(4).max(64),
+	transferAll: z.boolean().default(true),
+	assets: z
+		.array(
+			z.object({
+				symbol: z.string().min(1).max(16),
+				quantity: z.number().int().positive(),
+			}),
+		)
+		.optional(),
+	acknowledgedWholeSharesOnly: z.boolean(),
+	acknowledgedOutboundFeeBuffer: z.boolean(),
 });
 
 const paginationSchema = z.object({
@@ -639,6 +657,84 @@ router.delete("/snaptrade/disconnect", async (req: Request, res: Response) => {
 				? err.message
 				: "Failed to disconnect SnapTrade account",
 			true,
+		);
+	}
+});
+
+/**
+ * GET /api/etrade-stock-plan/acats/brokers
+ * Returns DTC participant directory for INDmoney, Vested, E*TRADE, IBKR, Schwab, Fidelity.
+ */
+router.get("/acats/brokers", (_req: Request, res: Response) => {
+	return sendSuccess(res, {
+		brokers: alpacaAcatsService.getContraBrokerDirectory(),
+	});
+});
+
+/**
+ * GET /api/etrade-stock-plan/acats/transfers
+ * Lists inbound ACATS transfers for the authenticated user's FintekPro–Alpaca account.
+ */
+router.get("/acats/transfers", async (req: Request, res: Response) => {
+	const userId = getAuthenticatedUserId(req);
+	if (!userId) {
+		return sendError(res, 401, "UNAUTHORIZED", "Authentication required");
+	}
+
+	try {
+		const data = await alpacaAcatsService.listAcatsTransfers(userId);
+		return sendSuccess(res, data);
+	} catch (err: unknown) {
+		return sendError(
+			res,
+			502,
+			"ACATS_LIST_FAILED",
+			err instanceof Error ? err.message : "Failed to load ACATS transfers",
+			true,
+		);
+	}
+});
+
+/**
+ * POST /api/etrade-stock-plan/acats/inbound
+ * Initiates a tax-free in-kind inbound ACATS / Cross-Correspondent transfer to FintekPro–Alpaca.
+ */
+router.post("/acats/inbound", async (req: Request, res: Response) => {
+	const userId = getAuthenticatedUserId(req);
+	if (!userId) {
+		return sendError(res, 401, "UNAUTHORIZED", "Authentication required");
+	}
+
+	const parsed = inboundAcatsSchema.safeParse(req.body);
+	if (!parsed.success) {
+		return sendError(
+			res,
+			400,
+			"VALIDATION_ERROR",
+			parsed.error.issues.map((i) => i.message).join("; "),
+		);
+	}
+
+	try {
+		const result = await alpacaAcatsService.initiateInboundAcats({
+			userId,
+			...parsed.data,
+		});
+		return sendSuccess(res, result, 201);
+	} catch (err: unknown) {
+		const e = err as { error_code?: string; message?: string; retryable?: boolean };
+		const statusCode =
+			e.error_code === "FINTEKPRO_ALPACA_ACCOUNT_REQUIRED"
+				? 412
+				: e.error_code?.startsWith("ACATS_")
+					? 400
+					: 502;
+		return sendError(
+			res,
+			statusCode,
+			e.error_code || "ACATS_TRANSFER_FAILED",
+			e.message || "Failed to initiate inbound ACATS transfer",
+			Boolean(e.retryable),
 		);
 	}
 });

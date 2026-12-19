@@ -4,7 +4,7 @@
  * GUARDRAIL: Admin must approve draft → then use Zoho Mail API to send.
  */
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 
 const URGENCY_COLORS: Record<string, string> = {
@@ -29,10 +29,24 @@ const CAT_LABELS: Record<string, string> = {
 
 export default function EmailIntelligencePage() {
 	const [selected, setSelected] = useState<any>(null);
+	const [editedReply, setEditedReply] = useState<string>("");
+	const [confirmToken, setConfirmToken] = useState<string | null>(null);
+	const [sending, setSending] = useState(false);
+	const [sendStatus, setSendStatus] = useState<string | null>(null);
 	const [syncing, setSyncing] = useState(false);
 	const [syncError, setSyncError] = useState<string | null>(null);
 	const [filter, setFilter] = useState("");
 	const qc = useQueryClient();
+
+	const { data: workspaceData } = useQuery({
+		queryKey: ["copilot-workspace-status"],
+		queryFn: async () => {
+			const r = await fetch("/api/admin/copilot/mail/workspace-status");
+			return r.json();
+		},
+		retry: false,
+	});
+	const workspace = workspaceData?.data;
 
 	const { data, isLoading } = useQuery({
 		queryKey: ["copilot-emails", filter],
@@ -88,6 +102,43 @@ export default function EmailIntelligencePage() {
 		});
 		qc.invalidateQueries({ queryKey: ["copilot-emails"] });
 		setSelected(null);
+	}
+
+	async function handleTwoStepSend(emailId: string) {
+		setSending(true);
+		setSendStatus(null);
+		try {
+			const resp = await fetch(`/api/admin/copilot/mail/${emailId}/send`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					confirmationToken: confirmToken || undefined,
+					editedBody: editedReply || selected?.draftReply,
+				}),
+			});
+			const json = await resp.json().catch(() => ({}));
+			if (!resp.ok || json?.success === false) {
+				setSendStatus(`Error: ${json?.error?.message || resp.status}`);
+				setConfirmToken(null);
+				return;
+			}
+			if (json?.data?.confirmationRequired && json?.data?.confirmationToken) {
+				setConfirmToken(json.data.confirmationToken);
+				setSendStatus(
+					"Step 1 complete: Click 'Confirm & Send via Gmail' again within 5 min to dispatch.",
+				);
+				return;
+			}
+			setConfirmToken(null);
+			setSendStatus(
+				`Sent via Gmail DWD to ${json?.data?.sent?.recipientMasked || "recipient"}.`,
+			);
+			qc.invalidateQueries({ queryKey: ["copilot-emails"] });
+		} catch (err: any) {
+			setSendStatus(`Error: ${err?.message || "Failed to send email"}`);
+		} finally {
+			setSending(false);
+		}
 	}
 
 	const s: any = {
@@ -229,7 +280,12 @@ export default function EmailIntelligencePage() {
 								borderTop: "none",
 								color: "inherit",
 							}}
-							onClick={() => setSelected(e)}
+							onClick={() => {
+								setSelected(e);
+								setEditedReply(e.draftReply || "");
+								setConfirmToken(null);
+								setSendStatus(null);
+							}}
 						>
 							<div
 								style={{
@@ -304,17 +360,34 @@ export default function EmailIntelligencePage() {
 										From: {selected.senderName || selected.senderEmail}
 									</div>
 								</div>
-								<div style={{ display: "flex", gap: "0.75rem" }}>
+								<div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
 									{selected.approvalStatus === "draft" && (
 										<button
 											onClick={() => handleApprove(selected.id)}
 											style={s.btn("#22c55e")}
 										>
-											✓ Approve Draft
+											✓ Approve Only
+										</button>
+									)}
+									{selected.draftReplyStatus !== "sent" && (
+										<button
+											disabled={sending}
+											onClick={() => handleTwoStepSend(selected.id)}
+											style={s.btn(confirmToken ? "#ea580c" : "#2563eb")}
+										>
+											{sending
+												? "Sending..."
+												: confirmToken
+													? "🔒 Confirm & Send via Gmail"
+													: "✉️ Approve & Send via Gmail"}
 										</button>
 									)}
 									<button
-										onClick={() => setSelected(null)}
+										onClick={() => {
+											setSelected(null);
+											setConfirmToken(null);
+											setSendStatus(null);
+										}}
 										style={s.btn("rgba(255,255,255,0.08)")}
 									>
 										Close
@@ -352,22 +425,56 @@ export default function EmailIntelligencePage() {
 										marginBottom: "0.75rem",
 									}}
 								>
-									AI DRAFT REPLY
+									AI DRAFT REPLY (EDITABLE BEFORE 2-STEP GMAIL SEND)
+									{workspace && (
+										<span
+											style={{
+												marginLeft: "0.75rem",
+												fontSize: "0.74rem",
+												color: workspace.dwdConfigured ? "#4ade80" : "#facc15",
+											}}
+										>
+											{workspace.dwdConfigured
+												? `● Gmail DWD (${workspace.defaultSenderEmail})`
+												: "● Gmail DWD Not Configured"}
+										</span>
+									)}
 								</div>
-								<div
+								{sendStatus && (
+									<div
+										style={{
+											marginBottom: "0.75rem",
+											padding: "0.65rem 0.9rem",
+											borderRadius: 8,
+											fontSize: "0.8rem",
+											background: sendStatus.startsWith("Error:")
+												? "rgba(239,68,68,0.16)"
+												: "rgba(34,197,94,0.16)",
+											color: sendStatus.startsWith("Error:")
+												? "#fca5a5"
+												: "#86efac",
+										}}
+									>
+										{sendStatus}
+									</div>
+								)}
+								<textarea
+									rows={8}
+									value={editedReply || selected.draftReply || ""}
+									onChange={(ev) => setEditedReply(ev.target.value)}
 									style={{
+										width: "100%",
+										boxSizing: "border-box",
 										background: "rgba(255,255,255,0.05)",
-										border: "1px solid rgba(255,255,255,0.1)",
+										border: "1px solid rgba(255,255,255,0.14)",
 										borderRadius: 12,
 										padding: "1rem",
 										fontSize: "0.85rem",
 										lineHeight: 1.7,
-										whiteSpace: "pre-wrap" as const,
 										color: "#e2e8f0",
+										fontFamily: "inherit",
 									}}
-								>
-									{selected.draftReply}
-								</div>
+								/>
 								<div
 									style={{
 										marginTop: "0.75rem",
