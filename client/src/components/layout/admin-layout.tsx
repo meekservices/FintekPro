@@ -58,7 +58,6 @@ import {
 	Lightbulb,
 	Award,
 	Bot,
-	Cpu,
 	Search,
 	Cog,
 	Package,
@@ -110,6 +109,9 @@ interface NavItem {
 	badge?: string;
 }
 
+/** Routes rendered inside the IRIS EA shell — highlight the single "IRIS EA" sidebar entry. */
+const IRIS_EA_OWNED_ROUTES = /^\/admin\/(copilot(\/|$)|(coo|cfo|cbo|cco|cto|cio|ea)-desk$|executive-desk$)/;
+
 interface NavCategory {
 	id: string;
 	title: string;
@@ -146,23 +148,12 @@ const navCategories: NavCategory[] = [
 				description: "Human-in-the-loop approvals & exception queue",
 			},
 			{
-				title: "Executive Desk",
-				href: "/admin/executive-desk",
-				icon: Award,
-				description: "Unified COO, CFO, CBO, CCO, CTO, CIO & Iris-EA views",
-			},
-			{
-				title: "Iris-EA Assistant",
-				href: "/admin/copilot/ea",
+				title: "IRIS EA",
+				href: "/admin/iris-ea",
 				icon: Bot,
-				description: "Gmail triage, 2-step replies, meetings & travel bookings",
+				description:
+					"Executive Assistant: today's brief, business health, risk, comms, approvals & advisory desks",
 				badge: "EA",
-			},
-			{
-				title: "Admin Copilot Hub",
-				href: "/admin/copilot",
-				icon: Cpu,
-				description: "All AI Copilot modules (Email, Meetings, Desk, CRM, Tasks)",
 			},
 			{
 				title: "Algo Test Centre",
@@ -345,7 +336,7 @@ const commandOnlyItems: NavItem[] = [
 	{ title: "MF Returns Sync & Enrichment", href: "/admin/mf-enrichment", icon: Layers, description: "AMFI NAV & historical returns sync" },
 	{ title: "Institutional & Master Data", href: "/admin/institutional-data", icon: Database, description: "ISIN master, corporate actions & credit ratings" },
 	{ title: "Store & Product Catalog", href: "/admin/store-management", icon: Store, description: "Curated investment product catalog" },
-	{ title: "IRIS / KFintech Oversight", href: "/admin/iris", icon: Radio, description: "RTA synchronization & MF investor books" },
+	{ title: "KFintech RTA Oversight", href: "/admin/iris", icon: Radio, description: "KFintech IRIS RTA synchronization & MF investor books" },
 	{ title: "MCA Corporate Intelligence", href: "/admin/mca-intelligence", icon: Building2, description: "Radar, ROC filings, Directors & financials" },
 	{ title: "Document & PDF Parser", href: "/admin/parser-config", icon: FileText, description: "CAS, CAMS, Karvy & statement parsing rules" },
 	{ title: "Role Appointments & Approvals", href: "/admin/appointments", icon: UserCog, description: "Corporate appointments & role grants" },
@@ -473,6 +464,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
 	const isHrefActive = (href: string): boolean => {
 		const path = hrefPath(href);
+		// IRIS EA owns its module routes (/admin/copilot/*, /admin/*-desk) inside one shell
+		if (path === "/admin/iris-ea" && IRIS_EA_OWNED_ROUTES.test(location)) return true;
 		if (location !== path && !location.startsWith(path + "/")) return false;
 		const queryPart = href.includes("?") ? href.split("?")[1] : null;
 		if (!queryPart) return true;

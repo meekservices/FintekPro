@@ -38,7 +38,15 @@ const STATUS_BADGE: Record<string, { bg: string; color: string }> = {
 	closed: { bg: "rgba(239,68,68,0.16)", color: "#f87171" },
 };
 
-export default function IrisEaControlCenterPage() {
+/** Which part of the control center to render (IRIS EA shell embeds sections separately). */
+export type IrisEaControlCenterSection = "all" | "concierge" | "account";
+
+export default function IrisEaControlCenterPage({
+	section = "all",
+}: { section?: IrisEaControlCenterSection } = {}) {
+	const showTopBar = section === "all";
+	const showConcierge = section === "all" || section === "concierge";
+	const showAccount = section === "all" || section === "account";
 	const qc = useQueryClient();
 	const [statusFilter, setStatusFilter] = useState("");
 	const [submitting, setSubmitting] = useState(false);
@@ -322,6 +330,7 @@ export default function IrisEaControlCenterPage() {
 			}}
 		>
 			{/* Top Bar */}
+			{showTopBar && (
 			<div
 				style={{
 					display: "flex",
@@ -335,14 +344,14 @@ export default function IrisEaControlCenterPage() {
 				<div>
 					<div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
 						<Link
-							href="/admin/copilot"
+							href="/admin/iris-ea"
 							style={{
 								color: "#94a3b8",
 								textDecoration: "none",
 								fontSize: "0.82rem",
 							}}
 						>
-							← Copilot Hub
+							← IRIS EA
 						</Link>
 						<span
 							style={{
@@ -427,7 +436,9 @@ export default function IrisEaControlCenterPage() {
 					</Link>
 				</div>
 			</div>
+			)}
 
+			{showConcierge && (<>
 			{/* Workspace DWD & Guardrail Banner */}
 			<div
 				style={{
@@ -504,8 +515,10 @@ export default function IrisEaControlCenterPage() {
 					</div>
 				))}
 			</div>
+			</>)}
 
 			{/* Read-Only Demat, Bank & Account Aggregator Briefing */}
+			{showAccount && (
 			<div
 				style={{
 					background: "rgba(255,255,255,0.04)",
@@ -1118,8 +1131,10 @@ export default function IrisEaControlCenterPage() {
 					</>
 				)}
 			</div>
+			)}
 
 			{/* Main 2-Column Workspace: Create Booking Draft + Approval Queue */}
+			{showConcierge && (
 			<div
 				style={{
 					display: "grid",
@@ -1523,6 +1538,7 @@ export default function IrisEaControlCenterPage() {
 					)}
 				</div>
 			</div>
+			)}
 		</div>
 	);
 }

@@ -49,7 +49,7 @@ export default function CopilotAuditLogs() {
 					flexWrap: "wrap",
 				}}
 			>
-				<Link href="/admin/copilot">
+				<Link href="/admin/iris-ea">
 					<span style={{ cursor: "pointer", fontSize: "1.25rem" }}>←</span>
 				</Link>
 				<span style={{ fontSize: "1.5rem" }}>🔍</span>

@@ -1107,6 +1107,14 @@ export const CopilotTaskManager = lazyWithRetry(
 	() => import("@/pages/admin/copilot/task-manager"),
 );
 
+// ─── Admin-Only: IRIS EA (Executive Assistant) ────────────────────────────────
+export const IrisEaTodayPage = lazyWithRetry(
+	() => import("@/pages/admin/iris-ea/today"),
+);
+export const IrisEaAccountPage = lazyWithRetry(
+	() => import("@/pages/admin/iris-ea/account"),
+);
+
 // ─── Miscellaneous ────────────────────────────────────────────────────────────
 export const TreasuryDashboard = lazyWithRetry(
 	() => import("@/pages/treasury-dashboard"),

@@ -95,6 +95,7 @@ import {
 	confirmOwnAccountAction,
 } from "../services/admin-copilot/eaOwnAccountService";
 import { monthlyProfitTargetService } from "../services/own-account/monthly-profit-target-service";
+import { irisEaTodayService } from "../services/admin-copilot/irisEaTodayService";
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
@@ -1643,6 +1644,27 @@ adminCopilotRouter.post(
 		}
 	},
 );
+
+// ── IRIS EA "Today" business briefing ──
+
+/**
+ * GET /ea/today
+ * Ranked top-5 recommended next steps for the Admin, desk pulse, approval backlog (decision support only).
+ */
+adminCopilotRouter.get("/ea/today", async (req: Request, res: Response) => {
+	try {
+		const user = (req as any).user;
+		const briefing = await irisEaTodayService.getTodayBriefing(user.id);
+		res.json(
+			successResponse(briefing, {
+				engine_version: briefing.engine_version,
+				partial: briefing.warnings.length > 0,
+			}),
+		);
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "EA_TODAY_BRIEFING_ERROR", true));
+	}
+});
 
 // ── Own-Account Monthly Profit Target Mode (expiry-to-expiry cycles, 5th-of-month withdrawal) ──
 

@@ -2,6 +2,7 @@ import { Suspense, useEffect } from "react";
 import { Redirect, Route, Switch, useLocation } from "wouter";
 import { LoadingState } from "@/components/LoadingState";
 import { AdminLayout } from "@/components/layout/admin-layout";
+import IrisEaShell from "@/components/iris-ea/IrisEaShell";
 import { useAuth } from "@/hooks/useAuth";
 import { useSubdomain } from "@/hooks/useSubdomain";
 import AuthPage from "@/pages/auth-page";
@@ -146,7 +147,6 @@ import {
 	TaxLawHubPage,
 	LegalLibraryPortal,
 	// Admin-only copilot pages
-	AdminCopilotHub,
 	CopilotAuditLogs,
 	CopilotBiDashboard,
 	CopilotBooksFinance,
@@ -158,6 +158,8 @@ import {
 	CopilotMeetings,
 	CopilotProposalDrafts,
 	CopilotTaskManager,
+	IrisEaTodayPage,
+	IrisEaAccountPage,
 	// Additional pages used in admin routes
 	AIChat,
 	BiometricSettingsPage,
@@ -274,58 +276,83 @@ export function AdminRoutes() {
 			<Route path="/admin/coo-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="coo" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="coo" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/cfo-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="cfo" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="cfo" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/cbo-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="cbo" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="cbo" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/cco-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="cco" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="cco" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/cto-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="cto" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="cto" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/cio-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="cio" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="cio" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
 			<Route path="/admin/ea-desk">
 				{() => (
 					<AdminLayout>
-						<ExecutiveDeskPage initialRole="ea" />
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<ExecutiveDeskPage initialRole="ea" />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
 			</Route>
+			{/* Executive Desk is now the "Advisory Desks" section of IRIS EA */}
 			<Route path="/admin/executive-desk">
-				{() => (
-					<AdminLayout>
-						<ExecutiveDeskPage initialRole="coo" />
-					</AdminLayout>
-				)}
+				<Redirect to="/admin/coo-desk" />
 			</Route>
 			<Route path="/admin/algo-test-centre">
 				{() => (
@@ -1364,20 +1391,39 @@ export function AdminRoutes() {
 				<Redirect to="/profile?tab=kyc-dashboard" />
 			</Route>
 			{/* ── Admin Copilot Routes ── */}
-			<Route path="/admin/copilot">
+			{/* ── IRIS EA (Executive Assistant) — single entry replacing Copilot Hub / Iris-EA / Executive Desk ── */}
+			<Route path="/admin/iris-ea">
 				{() => (
 					<AdminLayout>
-						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<AdminCopilotHub />
-						</Suspense>
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<IrisEaTodayPage />
+							</Suspense>
+						</IrisEaShell>
 					</AdminLayout>
 				)}
+			</Route>
+			<Route path="/admin/iris-ea/account">
+				{() => (
+					<AdminLayout>
+						<IrisEaShell>
+							<Suspense fallback={<LoadingState variant="dashboard" />}>
+								<IrisEaAccountPage />
+							</Suspense>
+						</IrisEaShell>
+					</AdminLayout>
+				)}
+			</Route>
+			<Route path="/admin/copilot">
+				<Redirect to="/admin/iris-ea" />
 			</Route>
 			<Route path="/admin/copilot/email">
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotEmailIntelligence />
+							<IrisEaShell>
+								<CopilotEmailIntelligence />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1386,7 +1432,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotIrisEaControlCenter />
+							<IrisEaShell>
+								<CopilotIrisEaControlCenter section="concierge" />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1395,7 +1443,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotProposalDrafts />
+							<IrisEaShell>
+								<CopilotProposalDrafts />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1404,7 +1454,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotTaskManager />
+							<IrisEaShell>
+								<CopilotTaskManager />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1413,7 +1465,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotAuditLogs />
+							<IrisEaShell>
+								<CopilotAuditLogs />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1422,7 +1476,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotBiDashboard />
+							<IrisEaShell>
+								<CopilotBiDashboard />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1431,7 +1487,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotComplianceAlerts />
+							<IrisEaShell>
+								<CopilotComplianceAlerts />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1440,7 +1498,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotCrmIntelligence />
+							<IrisEaShell>
+								<CopilotCrmIntelligence />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1449,7 +1509,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotDeskIntelligence />
+							<IrisEaShell>
+								<CopilotDeskIntelligence />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1458,7 +1520,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotBooksFinance />
+							<IrisEaShell>
+								<CopilotBooksFinance />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
@@ -1467,7 +1531,9 @@ export function AdminRoutes() {
 				{() => (
 					<AdminLayout>
 						<Suspense fallback={<LoadingState variant="dashboard" />}>
-							<CopilotMeetings />
+							<IrisEaShell>
+								<CopilotMeetings />
+							</IrisEaShell>
 						</Suspense>
 					</AdminLayout>
 				)}
