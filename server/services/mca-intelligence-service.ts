@@ -10,7 +10,7 @@
  * - Comprehensive audit logging
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { eq, gte, lte, desc, and, sql, like, or } from "drizzle-orm";
 import {
 	mcaCompanyMaster,
@@ -202,7 +202,7 @@ class McaIntelligenceService {
 		}>
 	> {
 		try {
-			let query = db.select().from(mcaQueryLog);
+			let query = readDb.select().from(mcaQueryLog);
 
 			const conditions = [];
 			if (params.startDate) {
@@ -1237,7 +1237,7 @@ class McaIntelligenceService {
 	}> {
 		try {
 			// Get total requests from query log
-			const [totalResult] = await db
+			const [totalResult] = await readDb
 				.select({ count: sql<number>`count(*)` })
 				.from(mcaQueryLog);
 
@@ -1246,13 +1246,13 @@ class McaIntelligenceService {
 			startOfMonth.setDate(1);
 			startOfMonth.setHours(0, 0, 0, 0);
 
-			const [monthlyResult] = await db
+			const [monthlyResult] = await readDb
 				.select({ count: sql<number>`count(*)` })
 				.from(mcaQueryLog)
 				.where(gte(mcaQueryLog.createdAt, startOfMonth));
 
 			// Get last request date
-			const [lastRequest] = await db
+			const [lastRequest] = await readDb
 				.select({ createdAt: mcaQueryLog.createdAt })
 				.from(mcaQueryLog)
 				.orderBy(desc(mcaQueryLog.createdAt))
@@ -1670,26 +1670,26 @@ class McaIntelligenceService {
 		walletBalance: number;
 		recentQueries: McaQueryLog[];
 	}> {
-		const [companyCount] = await db
+		const [companyCount] = await readDb
 			.select({ count: sql<number>`count(*)::int` })
 			.from(mcaCompanyMaster);
 
-		const [filingCount] = await db
+		const [filingCount] = await readDb
 			.select({ count: sql<number>`count(*)::int` })
 			.from(mcaFilingTracker);
 
-		const [queryCount] = await db
+		const [queryCount] = await readDb
 			.select({ count: sql<number>`count(*)::int` })
 			.from(mcaQueryLog);
 
-		const [profitableCount] = await db
+		const [profitableCount] = await readDb
 			.select({ count: sql<number>`count(*)::int` })
 			.from(mcaFinancialSnapshot)
 			.where(gte(mcaFinancialSnapshot.profitAfterTax, "10000000"));
 
 		const apiUsage = await this.getApiUsageStats();
 
-		const recentQueries = await db
+		const recentQueries = await readDb
 			.select()
 			.from(mcaQueryLog)
 			.orderBy(desc(mcaQueryLog.createdAt))

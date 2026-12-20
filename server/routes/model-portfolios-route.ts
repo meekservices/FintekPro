@@ -29,7 +29,7 @@ import fetch from "node-fetch";
 import { db, readDb } from "../db";
 import { computeGuardedPortfolioWeights } from "../../shared/portfolio-guardrails";
 import { modelPortfolios } from "@shared/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, inArray } from "drizzle-orm";
 import { logger } from "../logger";
 import { refreshAllModelPortfolioMetrics, computeAndPersistAllPortfolioCAGRs, computeAndPersistAllPortfolioTWRRPeriods, computeAndPersistDividendYields } from "../services/model-portfolio-metrics-service";
 import {
@@ -2794,12 +2794,18 @@ modelPortfoliosRouter.post("/admin/seed-missing-portfolios", requireAdmin, async
     const inserted: string[] = [];
     const skipped: string[] = [];
 
-    // 1. Insert new portfolios
-    for (const p of NEW_PORTFOLIOS) {
-      const existing = await db.select({ id: modelPortfolios.id })
-        .from(modelPortfolios).where(eq(modelPortfolios.id, p.id)).limit(1);
+    // 1. Insert new portfolios (single batched existence check — eliminates N+1 SELECT loop)
+    const candidateIds = NEW_PORTFOLIOS.map((p) => p.id);
+    const existingRows = candidateIds.length > 0
+      ? await readDb
+          .select({ id: modelPortfolios.id })
+          .from(modelPortfolios)
+          .where(inArray(modelPortfolios.id, candidateIds))
+      : [];
+    const existingIdSet = new Set(existingRows.map((r) => r.id));
 
-      if (existing.length > 0) {
+    for (const p of NEW_PORTFOLIOS) {
+      if (existingIdSet.has(p.id)) {
         skipped.push(p.id);
         continue;
       }

@@ -22,7 +22,25 @@ import {
 	MessageSquare,
 	Database,
 	BellRing,
+	LineChart,
 } from "lucide-react";
+
+interface FinanceSheetStatusPayload {
+	configured: boolean;
+	sheetIdMasked: string | null;
+	dwdReady: boolean;
+	feedVersion: string;
+	snapshotSummary: {
+		asOfDate: string;
+		calculationTimestamp: string;
+		rowsLoaded: number;
+		rowsRejected: number;
+		screenerQuotes: number;
+		globalEquities: number;
+		benchmarkHistoryRows: number;
+		fxPairsLoaded: number;
+	} | null;
+}
 
 interface WorkspaceHealthPayload {
 	domain: string;
@@ -68,6 +86,66 @@ export default function GoogleWorkspaceAdminPage() {
 	});
 
 	const health = healthResp?.data;
+
+	const {
+		data: financeResp,
+		isFetching: financeLoading,
+		refetch: refetchFinance,
+	} = useQuery<{ success: boolean; data: FinanceSheetStatusPayload }>({
+		queryKey: ["/api/google-workspace/sheets/finance-status"],
+	});
+
+	const financeStatus = financeResp?.data;
+
+	const syncGoldenPricesMutation = useMutation({
+		mutationFn: async () =>
+			apiRequest("POST", "/api/google-workspace/sheets/sync-golden-prices", {}),
+		onSuccess: async (resp: Response) => {
+			const json = (await resp.json().catch(() => ({}))) as {
+				data?: { upserted?: number; rejected?: number };
+			};
+			refetchFinance();
+			toast({
+				title: "Google Finance Synced to Golden Prices",
+				description: `Upserted ${json?.data?.upserted ?? 0} row(s) (${json?.data?.rejected ?? 0} rejected by corridor).`,
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Golden Prices Sync Failed",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	const provisionFinanceTabsMutation = useMutation({
+		mutationFn: async () =>
+			apiRequest("POST", "/api/google-workspace/sheets/provision-finance-tabs", {
+				overwrite: false,
+			}),
+		onSuccess: async (resp: Response) => {
+			const json = (await resp.json().catch(() => ({}))) as {
+				data?: { createdTabs?: string[]; syncResult?: { upserted?: number } };
+			};
+			refetchFinance();
+			const created = json?.data?.createdTabs?.length ?? 0;
+			toast({
+				title: "Finance Tabs Verified",
+				description:
+					created > 0
+						? `Created ${created} tab(s) and synced ${json?.data?.syncResult?.upserted ?? 0} row(s).`
+						: `All tabs already exist; synced ${json?.data?.syncResult?.upserted ?? 0} row(s).`,
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Tab Provisioning Failed",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
 
 	const testChatMutation = useMutation({
 		mutationFn: async () =>
@@ -349,6 +427,104 @@ export default function GoogleWorkspaceAdminPage() {
 								{bqInstructions}
 							</p>
 						)}
+					</CardContent>
+				</Card>
+
+				<Card className="md:col-span-2 lg:col-span-3">
+					<CardHeader className="pb-2">
+						<CardTitle className="text-base flex items-center justify-between flex-wrap gap-2">
+							<span className="flex items-center gap-2">
+								<LineChart className="h-4 w-4 text-emerald-600" />
+								Google Finance Market Feed (=GOOGLEFINANCE)
+							</span>
+							<div className="flex items-center gap-2">
+								{financeStatus?.feedVersion && (
+									<Badge variant="outline" className="font-mono text-[10px]">
+										{financeStatus.feedVersion}
+									</Badge>
+								)}
+								<StatusBadge
+									ok={financeStatus?.configured}
+									label={financeStatus?.configured ? "Configured" : "Not Configured"}
+								/>
+							</div>
+						</CardTitle>
+						<CardDescription>
+							4-tab Master Sheet ({financeStatus?.sheetIdMasked || "unconfigured"}) —
+							advisory-only ~15m delayed benchmarks, NSE ETFs/equities with volume &amp;
+							beta, Global/ADR quotes, and 365-day NIFTY 50 history. Live execution uses
+							Upstox API v2.
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						<div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
+							<div className="rounded-md border bg-muted/30 p-2.5">
+								<div className="text-lg font-bold">
+									{financeStatus?.snapshotSummary?.rowsLoaded ?? 0}
+								</div>
+								<div className="text-[11px] text-muted-foreground">
+									Live Benchmarks
+								</div>
+							</div>
+							<div className="rounded-md border bg-muted/30 p-2.5">
+								<div className="text-lg font-bold">
+									{financeStatus?.snapshotSummary?.screenerQuotes ?? 0}
+								</div>
+								<div className="text-[11px] text-muted-foreground">
+									Screener &amp; ETFs
+								</div>
+							</div>
+							<div className="rounded-md border bg-muted/30 p-2.5">
+								<div className="text-lg font-bold">
+									{financeStatus?.snapshotSummary?.globalEquities ?? 0}
+								</div>
+								<div className="text-[11px] text-muted-foreground">
+									Global Equities
+								</div>
+							</div>
+							<div className="rounded-md border bg-muted/30 p-2.5">
+								<div className="text-lg font-bold">
+									{financeStatus?.snapshotSummary?.benchmarkHistoryRows ?? 0}
+								</div>
+								<div className="text-[11px] text-muted-foreground">
+									365D NIFTY Closes
+								</div>
+							</div>
+							<div className="rounded-md border bg-muted/30 p-2.5">
+								<div className="text-lg font-bold">
+									{financeStatus?.snapshotSummary?.fxPairsLoaded ?? 0}
+								</div>
+								<div className="text-[11px] text-muted-foreground">
+									FX Crosses
+								</div>
+							</div>
+						</div>
+						<div className="flex flex-wrap items-center gap-2">
+							<Button
+								size="sm"
+								disabled={syncGoldenPricesMutation.isPending || financeLoading}
+								onClick={() => syncGoldenPricesMutation.mutate()}
+							>
+								<RefreshCw
+									className={`h-3.5 w-3.5 mr-2 ${syncGoldenPricesMutation.isPending ? "animate-spin" : ""}`}
+								/>
+								Sync Sheet → Golden Prices
+							</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={provisionFinanceTabsMutation.isPending || financeLoading}
+								onClick={() => provisionFinanceTabsMutation.mutate()}
+							>
+								<LineChart className="h-3.5 w-3.5 mr-2" />
+								Provision / Repair Finance Tabs
+							</Button>
+							{financeStatus?.snapshotSummary?.asOfDate && (
+								<span className="text-xs text-muted-foreground ml-auto">
+									As of: {financeStatus.snapshotSummary.asOfDate}
+								</span>
+							)}
+						</div>
 					</CardContent>
 				</Card>
 			</div>

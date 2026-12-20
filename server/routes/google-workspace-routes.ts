@@ -27,6 +27,7 @@ import {
 	GOOGLE_SHEETS_FEED_VERSION,
 	isGoogleSheetsFeedConfigured,
 	provisionGoogleFinanceWorkspaceTabs,
+	syncGoogleSheetsToGoldenPrices,
 } from "../services/google-sheets-market-feed";
 import { OAuth2Client } from "google-auth-library";
 
@@ -528,6 +529,35 @@ router.post(
 				success: false,
 				error: {
 					error_code: "WORKSPACE_SHEETS_PROVISION_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * POST /api/google-workspace/sheets/sync-golden-prices
+ * Purpose: Trigger an immediate batched sync from the Google Workspace Master Sheet into `golden_prices`.
+ */
+router.post(
+	"/sheets/sync-golden-prices",
+	requireAdmin,
+	async (_req: Request, res: Response) => {
+		try {
+			const result = await syncGoogleSheetsToGoldenPrices(true);
+			return res.json({
+				success: result.success,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: GOOGLE_SHEETS_FEED_VERSION },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			return res.status(500).json({
+				success: false,
+				error: {
+					error_code: "WORKSPACE_SHEETS_SYNC_ERROR",
 					message: msg,
 					retryable: true,
 				},
