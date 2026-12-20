@@ -228,6 +228,35 @@ const EXEMPT_PATHS = [
 	"/api/kyc/sandbox-info",
 ];
 
+const NON_PII_GET_PREFIXES = [
+	"/api/market-data",
+	"/api/screener",
+	"/api/picks",
+	"/api/mutual-funds",
+	"/api/bonds",
+	"/api/quant",
+	"/api/consensus",
+	"/api/isin",
+	"/api/regulatory/frameworks",
+];
+
+const PII_PATH_GUARD_SEGMENTS = [
+	"/orders",
+	"/order",
+	"/user",
+	"/portfolio",
+	"/client",
+	"/kyc",
+	"/admin",
+];
+
+/**
+ * Purpose: Determine whether JSON response PII masking can be safely bypassed for a route.
+ * Inputs: path - full request path (including baseUrl), method - HTTP verb.
+ * Outputs: true for webhooks, explicit exempt verification endpoints, and non-PII catalog/market GETs.
+ * Edge cases: Always keeps masking enabled on mutations (POST/PUT/PATCH/DELETE) and any path
+ *             containing user/order/portfolio/client/kyc/admin segments.
+ */
 function shouldSkipMasking(path: string, method: string): boolean {
 	if (path.includes("/webhook") || path.includes("/webhooks")) {
 		return true;
@@ -237,8 +266,20 @@ function shouldSkipMasking(path: string, method: string): boolean {
 		return true;
 	}
 
-	if (method !== "POST") {
-		return false;
+	if (method === "GET") {
+		const lower = path.toLowerCase();
+		const isCatalogGet = NON_PII_GET_PREFIXES.some(
+			(prefix) =>
+				lower === prefix ||
+				lower.startsWith(`${prefix}/`) ||
+				lower.startsWith(`${prefix}?`),
+		);
+		if (
+			isCatalogGet &&
+			!PII_PATH_GUARD_SEGMENTS.some((seg) => lower.includes(seg))
+		) {
+			return true;
+		}
 	}
 
 	return false;

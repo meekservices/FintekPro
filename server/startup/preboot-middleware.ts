@@ -200,14 +200,32 @@ export function registerPrebootMiddleware(app: Express) {
 		}
 	});
 
-	// ── Cache-Control: no-store on ALL /api/ responses ────────────────────────
-	// Prevents Firebase CDN (and any other proxy) from caching API responses.
-	// Without this, a transient 404 during cold-start (before routes are
-	// registered) gets cached by the CDN and served to every subsequent request.
-	app.use("/api", (_req, res, next) => {
-		res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-		res.setHeader("Pragma", "no-cache");
-		res.setHeader("Expires", "0");
+	// ── Cache-Control: no-store by default; short private SWR on non-PII catalog GETs ──
+	// Prevents Firebase CDN from caching API responses or transient cold-start 404s,
+	// while cutting repeat browser fetches for read-only market/catalog metadata.
+	const PUBLIC_CATALOG_SWR_PREFIXES = [
+		"/api/market-data/",
+		"/api/screener/",
+		"/api/bonds/catalog",
+		"/api/mutual-funds/categories",
+		"/api/consensus/",
+		"/api/regulatory/frameworks",
+	];
+	app.use("/api", (req, res, next) => {
+		const fullPath = `${req.baseUrl || ""}${req.path}`;
+		const allowShortSwr =
+			bootState.routesReady &&
+			req.method === "GET" &&
+			PUBLIC_CATALOG_SWR_PREFIXES.some(
+				(prefix) => fullPath === prefix || fullPath.startsWith(prefix),
+			);
+		if (allowShortSwr) {
+			res.setHeader("Cache-Control", "private, max-age=30, stale-while-revalidate=60");
+		} else {
+			res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+			res.setHeader("Pragma", "no-cache");
+			res.setHeader("Expires", "0");
+		}
 		next();
 	});
 
@@ -239,13 +257,20 @@ export function registerPrebootMiddleware(app: Express) {
 	});
 
 	// ── Body parsers ─────────────────────────────────────────────────────────
-	// The `verify` callback captures the raw Buffer before JSON parsing so that
-	// webhook routes (Alpaca, Cashfree, IRIS, Zoho) can verify HMAC signatures.
+	// The `verify` callback captures the raw Buffer only on signed webhook/callback routes
+	// so large JSON payloads (portfolio imports, AI copilot, bulk uploads) avoid doubling heap.
 	app.use(
 		express.json({
 			limit: "10mb",
 			verify: (req: any, _res, buf) => {
-				req.rawBody = buf;
+				const url = String(req.originalUrl || req.url || "").toLowerCase();
+				if (
+					url.includes("webhook") ||
+					url.startsWith("/api/twilio") ||
+					url.includes("/callback")
+				) {
+					req.rawBody = buf;
+				}
 			},
 		}),
 	);

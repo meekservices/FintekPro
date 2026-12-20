@@ -26,6 +26,8 @@ export const WORKSPACE_SCOPES = {
 	CALENDAR_EVENTS: "https://www.googleapis.com/auth/calendar.events",
 	DRIVE: "https://www.googleapis.com/auth/drive",
 	DRIVE_FILE: "https://www.googleapis.com/auth/drive.file",
+	SHEETS_READONLY: "https://www.googleapis.com/auth/spreadsheets.readonly",
+	SHEETS_READWRITE: "https://www.googleapis.com/auth/spreadsheets",
 	ADMIN_GROUPS_READ:
 		"https://www.googleapis.com/auth/admin.directory.group.readonly",
 	MEET_SPACE_READ:

@@ -8,6 +8,11 @@ import {
 	PickCategory,
 	calculateSuggestedAllocation,
 } from "../pick-of-the-day-service";
+import {
+	fetchGoogleSheetsBenchmarks,
+	isGoogleSheetsFeedConfigured,
+} from "../google-sheets-market-feed";
+import { getGoogleSheetsEquityQuote } from "../screener/google-sheets-provider";
 
 /**
  * Curated global stock pool with SECTOR tags for rotation.
@@ -283,34 +288,54 @@ export class GlobalStockStrategy extends BaseStrategy {
 			const topScore = scored[0].score;
 			const stockSymbol: string = topStock.symbol || "";
 
-			// ── Live price refresh via Golden Pricing Engine (Alpaca -> Alpha Vantage -> Yahoo Finance -> Golden Cache) ────────
+			// ── Live price refresh: Golden Pricing Engine -> Google Workspace Finance zero-block fallback ──
 			let livePrice: number | null = null;
 			let liveChangePercent: number | null = null;
+			let livePriceSource: string | null = null;
+			const gsSnapshot = isGoogleSheetsFeedConfigured()
+				? await fetchGoogleSheetsBenchmarks(false).catch(() => null)
+				: null;
+			const gsUsdInr = gsSnapshot?.forex?.usdInr;
 			if (stockSymbol && topStock.market === "us") {
 				try {
-					const { fetchUSStockPrice, getDailyMarketBriefLiveSnapshot } = await import("../golden-pricing/GoldenPricingEngine");
+					const { fetchUSStockPrice } = await import("../golden-pricing/GoldenPricingEngine");
 					const uRes = await fetchUSStockPrice(stockSymbol);
 					if (uRes?.price && uRes.price > 0) {
 						livePrice = uRes.price;
 						liveChangePercent = uRes.changePercent ?? null;
-						// Persist back to DB global_instruments (fire-and-forget)
-						const briefSnapshot = await getDailyMarketBriefLiveSnapshot("us").catch(() => null);
-						const fxRate = briefSnapshot?.currencies?.usdInr ?? 92.3200;
-						const priceInr = Number.parseFloat((livePrice * fxRate).toFixed(2));
-						if (topStock.id) {
-							writeDb.execute(sql`
-								UPDATE global_instruments
-								SET last_price = ${String(livePrice)},
-								    last_price_inr = ${priceInr},
-								    price_change_percent = ${liveChangePercent},
-								    source = ${uRes.source},
-								    last_updated = NOW()
-								WHERE id = ${topStock.id}
-							`).catch(() => {});
-						}
+						livePriceSource = uRes.source;
 					}
 				} catch {
-					// Fall through to DB/fallback price
+					// Fall through to Google Workspace Finance fallback
+				}
+
+				if (!livePrice && stockSymbol) {
+					const gsQuote = await getGoogleSheetsEquityQuote(stockSymbol).catch(() => null);
+					if (gsQuote?.price && gsQuote.price > 0) {
+						livePrice = gsQuote.price;
+						liveChangePercent = gsQuote.changePercent ?? null;
+						livePriceSource = "google_workspace_sheets";
+					}
+				}
+
+				if (livePrice && livePrice > 0 && topStock.id) {
+					try {
+						const { getDailyMarketBriefLiveSnapshot } = await import("../golden-pricing/GoldenPricingEngine");
+						const briefSnapshot = await getDailyMarketBriefLiveSnapshot("us").catch(() => null);
+						const fxRate = briefSnapshot?.currencies?.usdInr ?? gsUsdInr ?? 92.3200;
+						const priceInr = Number.parseFloat((livePrice * fxRate).toFixed(2));
+						writeDb.execute(sql`
+							UPDATE global_instruments
+							SET last_price = ${String(livePrice)},
+							    last_price_inr = ${priceInr},
+							    price_change_percent = ${liveChangePercent},
+							    source = ${livePriceSource ?? "golden_pricing"},
+							    last_updated = NOW()
+							WHERE id = ${topStock.id}
+						`).catch(() => {});
+					} catch {
+						// non-fatal persistence
+					}
 				}
 			}
 
@@ -420,6 +445,17 @@ export class GlobalStockStrategy extends BaseStrategy {
 			} catch {
 				// keep instrumentId as-is
 			}
+		}
+
+		// Tier 0 (Advisory): Google Workspace Finance sheet (zero datacenter IP blocks, zero API cost)
+		const gsQuote = await getGoogleSheetsEquityQuote(symbol).catch(() => null);
+		if (gsQuote?.price && Number.isFinite(gsQuote.price) && gsQuote.price > 0) {
+			writeDb.execute(sql`
+        UPDATE global_instruments
+        SET last_price = ${String(gsQuote.price)}, source = 'google_workspace_sheets', last_updated = NOW()
+        WHERE id = ${instrumentId} OR symbol = ${symbol}
+      `).catch(() => {});
+			return gsQuote.price;
 		}
 
 		// Tier 1: FMP real-time per-symbol fetch (free plan supports single-symbol)

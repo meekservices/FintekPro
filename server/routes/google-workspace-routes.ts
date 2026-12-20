@@ -22,6 +22,12 @@ import { googleWorkspaceDriveService } from "../services/google-workspace-drive-
 import { gmailWatchService } from "../services/gmail-watch-service";
 import { syncCurrentMonthComplianceDeadlines } from "../services/workspace-sync-scheduler";
 import { bigQueryConnectedSheetsService } from "../services/bigquery-connected-sheets-service";
+import {
+	fetchGoogleSheetsBenchmarks,
+	GOOGLE_SHEETS_FEED_VERSION,
+	isGoogleSheetsFeedConfigured,
+	provisionGoogleFinanceWorkspaceTabs,
+} from "../services/google-sheets-market-feed";
 import { OAuth2Client } from "google-auth-library";
 
 const pubsubOidcClient = new OAuth2Client();
@@ -448,6 +454,80 @@ router.post(
 				success: false,
 				error: {
 					error_code: "COMPLIANCE_CALENDAR_SYNC_ERROR",
+					message: msg,
+					retryable: true,
+				},
+			});
+		}
+	},
+);
+
+/**
+ * GET /api/google-workspace/sheets/finance-status
+ * Purpose: Inspect readiness and latest parsed summary of the Google Workspace Finance sheet feed.
+ */
+router.get(
+	"/sheets/finance-status",
+	requireAdmin,
+	async (_req: Request, res: Response) => {
+		const configured = isGoogleSheetsFeedConfigured();
+		const rawId = process.env.FINTEKPRO_BENCHMARKS_SHEET_ID?.trim() || "";
+		const sheetIdMasked =
+			rawId.length > 8 ? `${rawId.slice(0, 4)}...${rawId.slice(-4)}` : rawId ? "***" : null;
+		const snapshot = configured ? await fetchGoogleSheetsBenchmarks(false) : null;
+
+		return res.json({
+			success: true,
+			data: {
+				configured,
+				sheetIdMasked,
+				dwdReady: googleWorkspaceAuth.isDwdConfigured(),
+				feedVersion: GOOGLE_SHEETS_FEED_VERSION,
+				snapshotSummary: snapshot
+					? {
+							asOfDate: snapshot.asOfDate,
+							calculationTimestamp: snapshot.calculation_timestamp,
+							rowsLoaded: snapshot.rowsLoaded,
+							rowsRejected: snapshot.rowsRejected,
+							screenerQuotes: snapshot.screenerUniverse.length,
+							globalEquities: snapshot.globalEquities?.length ?? 0,
+							benchmarkHistoryRows: snapshot.benchmarkHistory?.length ?? 0,
+							fxPairsLoaded: Object.keys(snapshot.forex).length,
+						}
+					: null,
+			},
+			meta: { timestamp: new Date().toISOString(), version: GOOGLE_SHEETS_FEED_VERSION },
+		});
+	},
+);
+
+/**
+ * POST /api/google-workspace/sheets/provision-finance-tabs
+ * Purpose: Auto-create and populate `Global_Equities` and `Benchmark_History_365D` tabs via DWD.
+ */
+router.post(
+	"/sheets/provision-finance-tabs",
+	requireAdmin,
+	async (req: Request, res: Response) => {
+		try {
+			const schema = z.object({
+				overwrite: z.boolean().optional(),
+			});
+			const parsed = schema.parse(req.body ?? {});
+			const result = await provisionGoogleFinanceWorkspaceTabs({
+				overwrite: parsed.overwrite ?? false,
+			});
+			return res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: GOOGLE_SHEETS_FEED_VERSION },
+			});
+		} catch (err: unknown) {
+			const msg = err instanceof Error ? err.message : String(err);
+			return res.status(400).json({
+				success: false,
+				error: {
+					error_code: "WORKSPACE_SHEETS_PROVISION_ERROR",
 					message: msg,
 					retryable: true,
 				},

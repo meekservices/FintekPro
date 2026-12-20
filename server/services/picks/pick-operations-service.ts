@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { db } from "../../db";
+import { db, readDb } from "../../db";
 import {
 	dailyPicks,
 	listedStocks,
@@ -103,7 +103,7 @@ export class PickOperationsService {
 	async listAllPicks(category?: string, limit = 100, offset = 0) {
 		const safeLimit = Math.min(Math.max(1, limit), 500);
 		const safeOffset = Math.max(0, offset);
-		let query = db.select().from(dailyPicks);
+		let query = readDb.select().from(dailyPicks);
 		if (category) {
 			query = query.where(eq(dailyPicks.category, category as any)) as any;
 		}
@@ -787,7 +787,7 @@ export class PickOperationsService {
 		} catch { /* cache miss */ }
 
 		const [overallResult, catResult, monthResult, confResult] = await Promise.all([
-			db.execute(sql`
+			readDb.execute(sql`
       SELECT
         COUNT(*) as total_picks,
         COUNT(*) FILTER (WHERE status = 'live') as live_picks,
@@ -798,7 +798,7 @@ export class PickOperationsService {
         COALESCE(AVG(days_held) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')), 0) as avg_days_held
       FROM daily_picks
     `),
-			db.execute(sql`
+			readDb.execute(sql`
       SELECT
         category,
         COUNT(*) FILTER (WHERE status IN ('target_hit','stoploss_hit','expired')) as total,
@@ -808,7 +808,7 @@ export class PickOperationsService {
       FROM daily_picks
       GROUP BY category
     `),
-			db.execute(sql`
+			readDb.execute(sql`
       SELECT
         SUBSTRING(reco_date, 1, 7) as month,
         COUNT(*) as picks,
@@ -819,7 +819,7 @@ export class PickOperationsService {
       GROUP BY SUBSTRING(reco_date, 1, 7)
       ORDER BY month
     `),
-			db.execute(sql`
+			readDb.execute(sql`
       SELECT
         (COALESCE(confidence_score, 70) / 10) * 10 as bucket,
         COUNT(*) as predictions,
@@ -912,7 +912,7 @@ export class PickOperationsService {
 
 		// Run all 3 aggregations in parallel; compute profitFactor gains/losses directly in SQL
 		const [overallResult, horizonResult, catResult] = await Promise.all([
-			db.execute(sql`
+			readDb.execute(sql`
 			SELECT
 				COUNT(*)::int AS total_picks,
 				COUNT(*) FILTER (WHERE status = 'live')::int AS live_picks,
@@ -932,7 +932,7 @@ export class PickOperationsService {
 			WHERE (${categoryFilter ? sql`category = ${categoryFilter}` : sql`1=1`})
 			  AND (${horizonFilter ? sql`time_horizon = ${horizonFilter}` : sql`1=1`})
 		`),
-			db.execute(sql`
+			readDb.execute(sql`
 			SELECT
 				COALESCE(time_horizon, 'short_term') AS horizon,
 				COUNT(*)::int AS total,
@@ -943,7 +943,7 @@ export class PickOperationsService {
 			WHERE status IN ('target_hit', 'stoploss_hit', 'expired')
 			GROUP BY COALESCE(time_horizon, 'short_term')
 		`),
-			db.execute(sql`
+			readDb.execute(sql`
 			SELECT
 				category,
 				COUNT(*)::int AS total,

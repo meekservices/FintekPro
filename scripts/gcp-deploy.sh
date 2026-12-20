@@ -481,13 +481,14 @@ run_job_update_bg "fintekpro-compliance" upsert_job fintekpro-compliance \
   --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,EMAIL_HOST=EMAIL_HOST:latest,EMAIL_USER=EMAIL_USER:latest,EMAIL_PASS=EMAIL_PASS:latest,EMAIL_PORT=EMAIL_PORT:latest,EMAIL_FROM=EMAIL_FROM:latest,TWILIO_ACCOUNT_SID=TWILIO_ACCOUNT_SID:latest,TWILIO_AUTH_TOKEN=TWILIO_AUTH_TOKEN:latest,TWILIO_PHONE_NUMBER=TWILIO_PHONE_NUMBER:latest,COMPLIANCE_SECRET=COMPLIANCE_SECRET:latest"
 
 run_job_update_bg "fintekpro-enrichment" upsert_job fintekpro-enrichment \
+  $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=2 \
-  --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536" \
+  --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --task-timeout=1200 \
   --command="node" \
   --args="dist/jobs/enrichment.js" \
-  --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,FMP_API_KEY=FMP_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest,EMAIL_HOST=EMAIL_HOST:latest,EMAIL_USER=EMAIL_USER:latest,EMAIL_PASS=EMAIL_PASS:latest,EMAIL_PORT=EMAIL_PORT:latest,EMAIL_FROM=EMAIL_FROM:latest,IRIS_USERNAME=IRIS_USERNAME:latest,IRIS_PASSWORD=IRIS_PASSWORD:latest,IRIS_TENANT_CODE=IRIS_TENANT_CODE:latest"
+  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,FMP_API_KEY=FMP_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest,EMAIL_HOST=EMAIL_HOST:latest,EMAIL_USER=EMAIL_USER:latest,EMAIL_PASS=EMAIL_PASS:latest,EMAIL_PORT=EMAIL_PORT:latest,EMAIL_FROM=EMAIL_FROM:latest,IRIS_USERNAME=IRIS_USERNAME:latest,IRIS_PASSWORD=IRIS_PASSWORD:latest,IRIS_TENANT_CODE=IRIS_TENANT_CODE:latest"
 
 run_job_update_bg "fintekpro-nav-sync" upsert_job fintekpro-nav-sync \
   --command="node" \
@@ -498,7 +499,7 @@ run_job_update_bg "fintekpro-picks" upsert_job fintekpro-picks \
   $VPC_CONNECTOR_FLAG \
   --memory=4Gi \
   --cpu=2 \
-  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072" \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/picks.js" \
   --set-secrets="${ANGEL_SECRET_FLAG}${EXTRA_AI_SECRET_FLAG}${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,PYTHON_SERVICE_URL=PYTHON_SERVICE_URL:latest,PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,GROQ_API_KEY=GROQ_API_KEY:latest,CEREBRAS_API_KEY=CEREBRAS_API_KEY:latest,CLOUDFLARE_API_KEY=CLOUDFLARE_API_KEY:latest,CLOUDFLARE_ACCOUNT_ID=CLOUDFLARE_ACCOUNT_ID:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,FMP_API_KEY=FMP_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest,POLYGON_API_KEY=POLYGON_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest" \
@@ -509,7 +510,7 @@ run_job_update_bg "fintekpro-picks-refresh" upsert_job fintekpro-picks-refresh \
   $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=2 \
-  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/picks.js,--action=refresh" \
   --set-secrets="${ANGEL_SECRET_FLAG}${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,PYTHON_SERVICE_URL=PYTHON_SERVICE_URL:latest,PYTHON_SERVICE_SECRET=PYTHON_SERVICE_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,FMP_API_KEY=FMP_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest,POLYGON_API_KEY=POLYGON_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest" \
@@ -520,7 +521,7 @@ run_job_update_bg "fintekpro-picks-squareoff" upsert_job fintekpro-picks-squareo
   $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=1 \
-  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/picks.js,--action=square-off" \
   --set-secrets="${ANGEL_SECRET_FLAG}${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest" \
@@ -546,7 +547,7 @@ run_job_update_bg "fintekpro-premarket-watchdog" upsert_job fintekpro-premarket-
   $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=1 \
-  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/premarket-watchdog.js" \
   --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,SANDBOX_API_KEY=SANDBOX_API_KEY:latest,SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FMP_API_KEY=FMP_API_KEY:latest" \
@@ -554,12 +555,13 @@ run_job_update_bg "fintekpro-premarket-watchdog" upsert_job fintekpro-premarket-
   --task-timeout=300
 
 run_job_update_bg "fintekpro-market-intel" upsert_job fintekpro-market-intel \
+  $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=2 \
   --command="node" \
   --args="dist/jobs/market-intel.js" \
   --set-env-vars="FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
-  --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
+  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
   --task-timeout=1200
 
 run_job_update_bg "fintekpro-data-maintenance" upsert_job fintekpro-data-maintenance \

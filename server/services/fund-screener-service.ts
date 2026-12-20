@@ -16,9 +16,9 @@
  *
  * SEBI ref: SEBI/HO/IMD/2023/P/CIR/0188
  */
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { fundPerformanceCache, rebalanceProposals, modelPortfolios } from "@shared/schema";
-import { eq, and, desc, isNotNull } from "drizzle-orm";
+import { eq, and, desc, isNotNull, inArray } from "drizzle-orm";
 import { logger } from "../logger";
 import { createAlert } from "./portfolio-alert-service";
 
@@ -49,7 +49,7 @@ interface SubstitutionProposal {
 
 // ── Rank funds by alpha score within an asset class ──────────────────────────
 export async function rankFundsByAlpha(assetClass: string, limit = 20): Promise<typeof fundPerformanceCache.$inferSelect[]> {
-  return db.select()
+  return readDb.select()
     .from(fundPerformanceCache)
     .where(and(
       eq(fundPerformanceCache.assetClass, assetClass),
@@ -67,14 +67,30 @@ async function detectUnderperformers(holdings: Array<Record<string, unknown>>): 
 }>> {
   const underperformers = [];
 
+  const validIsins = Array.from(
+    new Set(
+      holdings
+        .map((h) => (h["isin"] as string | undefined) ?? "")
+        .filter((isin) => isin.length >= 10),
+    ),
+  );
+  if (validIsins.length === 0) return [];
+
+  const cacheRows = await readDb
+    .select()
+    .from(fundPerformanceCache)
+    .where(inArray(fundPerformanceCache.isin, validIsins));
+  const cacheByIsin = new Map<string, typeof fundPerformanceCache.$inferSelect>();
+  for (const row of cacheRows) {
+    cacheByIsin.set(row.isin, row);
+  }
+
   for (const h of holdings) {
     const isin = (h["isin"] as string | undefined) ?? "";
     if (!isin || isin.length < 10) continue;
 
-    const cacheRows = await db.select().from(fundPerformanceCache).where(eq(fundPerformanceCache.isin, isin)).limit(1);
-    if (!cacheRows[0]) continue;
-
-    const fund = cacheRows[0];
+    const fund = cacheByIsin.get(isin);
+    if (!fund) continue;
     const isDebt = (fund.assetClass ?? "equity") === "debt";
     const alphaThreshold = isDebt ? DEBT_ALPHA_THRESHOLD : EQUITY_ALPHA_THRESHOLD;
     const sharpeMin = isDebt ? DEBT_SHARPE_MIN : EQUITY_SHARPE_MIN;
@@ -104,7 +120,7 @@ async function detectUnderperformers(holdings: Array<Record<string, unknown>>): 
 
 // ── Build substitution proposals for a portfolio ─────────────────────────────
 export async function proposeSubstitutions(portfolioId: string): Promise<SubstitutionProposal[]> {
-  const rows = await db.select({ holdings: modelPortfolios.holdings })
+  const rows = await readDb.select({ holdings: modelPortfolios.holdings })
     .from(modelPortfolios)
     .where(eq(modelPortfolios.id, portfolioId))
     .limit(1);
@@ -249,7 +265,7 @@ export async function runWeeklyScreener(): Promise<void> {
   const t0 = Date.now();
   logger.info("WEEKLY_SCREENER_START", {event: "WEEKLY_SCREENER_START", engine_version: ENGINE_VERSION});
 
-  const portfolios = await db.select({ id: modelPortfolios.id, name: modelPortfolios.name }).from(modelPortfolios);
+  const portfolios = await readDb.select({ id: modelPortfolios.id, name: modelPortfolios.name }).from(modelPortfolios);
   let proposed = 0, clean = 0, errors = 0;
 
   for (const portfolio of portfolios) {

@@ -18,12 +18,15 @@
  */
 
 import { GoogleAuth } from "google-auth-library";
+import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { goldenPrices } from "@shared/schema";
 import { logger } from "../logger";
+import { distributedCache } from "../utils/distributed-cache";
+import { googleWorkspaceAuth, WORKSPACE_SCOPES } from "./google-workspace-auth";
 import { MARKET_BRIEF_CORRIDORS, resolveRegionDate } from "./market-brief-engine";
 
-export const GOOGLE_SHEETS_FEED_VERSION = "1.0.0-workspace-advisory";
+export const GOOGLE_SHEETS_FEED_VERSION = "2.0.0-workspace-advisory";
 export const GOOGLE_SHEETS_ADVISORY_DISCLAIMER =
 	"Indicative market data sourced via Google Workspace / Google Finance (~15 min delayed). For advisory and proposal preparation only; not for live trade execution. Investments in securities market are subject to market risks.";
 
@@ -32,6 +35,10 @@ const MAX_RETRIES = 3;
 const BASE_BACKOFF_MS = 250;
 const REQUEST_TIMEOUT_MS = 6000;
 const CACHE_TTL_MS = 2 * 60 * 1000; // 2-minute in-process cache
+const CACHE_TTL_SECONDS = 120;
+const DISTRIBUTED_CACHE_KEY = "gsheets:benchmarks:snapshot:v2";
+const OPTIONAL_TABS_BACKOFF_MS = 15 * 60 * 1000; // 15-minute backoff when optional tabs are absent
+const GOLDEN_PRICE_BATCH_SIZE = 100;
 
 export interface SheetBenchmarkRow {
 	isin: string;
@@ -61,8 +68,18 @@ export interface SheetScreenerQuote {
 	marketCap: number | null;
 	high52w: number | null;
 	low52w: number | null;
+	volume?: number | null;
+	avgVolume?: number | null;
+	beta?: number | null;
 	currency: string;
 	asOfDate: string;
+}
+
+export interface SheetBenchmarkHistoryRow {
+	isin: string;
+	symbol: string;
+	priceDate: string;
+	closePrice: number;
 }
 
 export interface GoogleSheetsFeedSnapshot {
@@ -100,6 +117,9 @@ export interface GoogleSheetsFeedSnapshot {
 		gbpUsd?: number;
 		usdJpy?: number;
 		usdCny?: number;
+		aedInr?: number;
+		sgdInr?: number;
+		jpyInr?: number;
 	};
 	macro: {
 		gsec10Y?: number;
@@ -123,6 +143,8 @@ export interface GoogleSheetsFeedSnapshot {
 	};
 	equities: SheetBenchmarkRow[];
 	screenerUniverse: SheetScreenerQuote[];
+	globalEquities?: SheetScreenerQuote[];
+	benchmarkHistory?: SheetBenchmarkHistoryRow[];
 	allRows: SheetBenchmarkRow[];
 	explainability: {
 		inputs_used: {
@@ -138,6 +160,15 @@ export interface GoogleSheetsFeedSnapshot {
 
 let cachedSnapshot: { data: GoogleSheetsFeedSnapshot; fetchedAt: number } | null = null;
 let inFlightFetch: Promise<GoogleSheetsFeedSnapshot | null> | null = null;
+let optionalTabsBackoffUntil = 0;
+
+/**
+ * Clears in-process snapshot cache and optional-tab backoff (useful after provisioning or in tests).
+ */
+export function resetGoogleSheetsFeedCache(): void {
+	cachedSnapshot = null;
+	optionalTabsBackoffUntil = 0;
+}
 
 /**
  * Checks whether the Google Sheets benchmark feed is configured via environment variables.
@@ -150,38 +181,103 @@ export function isGoogleSheetsFeedConfigured(): boolean {
 }
 
 /**
- * Resolves Google Sheets API authorization headers using GCP Service Account JSON,
- * Workload Identity / ADC, or an optional API Key for read-only public/domain sheets.
+ * Resolves Google Sheets API authorization headers with precedence:
+ *   1. Fast-path API key when neither DWD nor Service Account JSON is configured
+ *   2. Google Workspace Domain-Wide Delegation (DWD) via googleWorkspaceAuth
+ *   3. GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON or GOOGLE_SERVICE_ACCOUNT_JSON (raw or base64)
+ *   4. GOOGLE_SHEETS_API_KEY fallback
+ *   5. Workload Identity / Application Default Credentials (ADC)
  *
+ * @param scope - OAuth scope (defaults to spreadsheets.readonly)
  * @returns Object containing optional Bearer header and optional API key query parameter
  * @edgeCases Never logs or exposes credentials; falls back cleanly if ADC is unavailable.
  */
-async function resolveSheetsAuth(): Promise<{ authHeader?: string; apiKey?: string }> {
+async function resolveSheetsAuth(
+	scope: string = WORKSPACE_SCOPES.SHEETS_READONLY,
+): Promise<{ authHeader?: string; apiKey?: string }> {
 	const apiKey = process.env.GOOGLE_SHEETS_API_KEY?.trim();
-	const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+	const wsSaRaw = process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON?.trim();
+	const gcpSaRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+	const dwdReady = googleWorkspaceAuth.isDwdConfigured();
 
-	try {
-		const authOptions: ConstructorParameters<typeof GoogleAuth>[0] = {
-			scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
-		};
-		if (serviceAccountJson) {
-			authOptions.credentials = JSON.parse(serviceAccountJson);
+	// 1. Deterministic API-key fast path when no service account / DWD is configured
+	if (apiKey && !dwdReady && !wsSaRaw && !gcpSaRaw) {
+		return { apiKey };
+	}
+
+	// 2. Google Workspace Domain-Wide Delegation (DWD)
+	if (dwdReady) {
+		try {
+			const token = await googleWorkspaceAuth.getDelegatedAccessToken([scope]);
+			if (token) {
+				return { authHeader: `Bearer ${token}` };
+			}
+		} catch {
+			// Fall through to raw Service Account JSON / API key / ADC
 		}
-		const auth = new GoogleAuth(authOptions);
+	}
+
+	// 3. Explicit Service Account JSON (Workspace or legacy env var, raw or base64)
+	const saJson = wsSaRaw || gcpSaRaw;
+	if (saJson) {
+		try {
+			const decoded = saJson.startsWith("{")
+				? saJson
+				: Buffer.from(saJson, "base64").toString("utf8");
+			const auth = new GoogleAuth({
+				scopes: [scope],
+				credentials: JSON.parse(decoded) as Record<string, unknown>,
+			});
+			const client = await auth.getClient();
+			const tokenResponse = await client.getAccessToken();
+			if (tokenResponse?.token) {
+				return { authHeader: `Bearer ${tokenResponse.token}` };
+			}
+		} catch {
+			// Fall through to API key / ADC
+		}
+	}
+
+	// 4. API key fallback
+	if (apiKey) {
+		return { apiKey };
+	}
+
+	// 5. Workload Identity / ADC fallback
+	try {
+		const auth = new GoogleAuth({ scopes: [scope] });
 		const client = await auth.getClient();
 		const tokenResponse = await client.getAccessToken();
 		if (tokenResponse?.token) {
 			return { authHeader: `Bearer ${tokenResponse.token}` };
 		}
 	} catch {
-		// Fall through to API key if ADC/Service Account is not configured in local dev
-	}
-
-	if (apiKey) {
-		return { apiKey };
+		// Unauthenticated fallback
 	}
 
 	return {};
+}
+
+/**
+ * Normalizes a Google Sheets date value (ISO string, slash date, or Excel serial number) to YYYY-MM-DD.
+ *
+ * @param raw - Cell value returned with UNFORMATTED_VALUE render option
+ * @returns YYYY-MM-DD string or null if invalid
+ */
+function parseSheetDate(raw: unknown): string | null {
+	if (raw === null || raw === undefined) return null;
+	if (typeof raw === "number" && Number.isFinite(raw) && raw > 25569 && raw < 80000) {
+		// Google Sheets serial date epoch is 1899-12-30
+		const epochMs = Date.UTC(1899, 11, 30) + Math.floor(raw) * 86_400_000;
+		return new Date(epochMs).toISOString().slice(0, 10);
+	}
+	const s = String(raw).trim();
+	if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+	const parsed = new Date(s);
+	if (!Number.isNaN(parsed.getTime())) {
+		return parsed.toISOString().slice(0, 10);
+	}
+	return null;
 }
 
 /**
@@ -271,13 +367,25 @@ export async function fetchGoogleSheetsBenchmarks(
 		return cachedSnapshot.data;
 	}
 
+	if (!forceRefresh) {
+		try {
+			const shared = await distributedCache.getJson<GoogleSheetsFeedSnapshot>(DISTRIBUTED_CACHE_KEY);
+			if (shared && shared.sheetId === sheetId && Array.isArray(shared.allRows)) {
+				cachedSnapshot = { data: shared, fetchedAt: Date.now() };
+				return shared;
+			}
+		} catch {
+			/* fall through to HTTP fetch */
+		}
+	}
+
 	if (!forceRefresh && inFlightFetch) {
 		return inFlightFetch;
 	}
 
 	const run = async (): Promise<GoogleSheetsFeedSnapshot | null> => {
 		const t0 = Date.now();
-		const auth = await resolveSheetsAuth();
+		const auth = await resolveSheetsAuth(WORKSPACE_SCOPES.SHEETS_READONLY);
 		if (!auth.authHeader && !auth.apiKey) {
 			logger.warn("[GoogleSheetsMarketFeed] Missing GCP credentials or GOOGLE_SHEETS_API_KEY", {
 				event: "GOOGLE_SHEETS_FEED_UNAUTHENTICATED",
@@ -289,9 +397,9 @@ export async function fetchGoogleSheetsBenchmarks(
 		}
 
 		const ranges = [
-			"Live_Quotes!A2:L100",
-			"Official_Macro_Rates!A2:J50",
-			"Screener_Universe!A2:M250",
+			"Live_Quotes!A2:L120",
+			"Official_Macro_Rates!A2:J60",
+			"Screener_Universe!A2:P650",
 		];
 		const params = new URLSearchParams();
 		for (const r of ranges) params.append("ranges", r);
@@ -458,6 +566,15 @@ export async function fetchGoogleSheetsBenchmarks(
 				case "FX_USD_CNY":
 					forex.usdCny = price;
 					break;
+				case "FX_AEDINR":
+					forex.aedInr = price;
+					break;
+				case "FX_SGDINR":
+					forex.sgdInr = price;
+					break;
+				case "FX_JPYINR":
+					forex.jpyInr = price;
+					break;
 				default:
 					if (category.toUpperCase() === "EQUITY_INDIA") {
 						equities.push(parsed);
@@ -521,7 +638,7 @@ export async function fetchGoogleSheetsBenchmarks(
 			}
 		}
 
-		// 3. Parse Screener_Universe tab (live =GOOGLEFINANCE equity prices, PE, EPS, MarketCap, 52W H/L)
+		// 3. Parse Screener_Universe tab (live =GOOGLEFINANCE equity prices, PE, EPS, MarketCap, 52W H/L, volume, avgVolume, beta)
 		for (const row of screenerRowsRaw) {
 			const symbol = String(row[0] ?? "").trim().toUpperCase();
 			const companyName = String(row[1] ?? "").trim();
@@ -544,9 +661,97 @@ export async function fetchGoogleSheetsBenchmarks(
 				marketCap: parseSheetNumber(row[10]),
 				high52w: parseSheetNumber(row[11]),
 				low52w: parseSheetNumber(row[12]),
+				volume: parseSheetNumber(row[13]),
+				avgVolume: parseSheetNumber(row[14]),
+				beta: parseSheetNumber(row[15]),
 				currency: country === "US" ? "USD" : "INR",
 				asOfDate: todayIst,
 			});
+		}
+
+		// 4. Guarded secondary batchGet for optional Workspace tabs (Global_Equities + Benchmark_History_365D)
+		// Skipped on minimal <3-range responses, when disabled, or during HTTP 400 backoff so missing tabs never break core sync.
+		const globalEquities: SheetScreenerQuote[] = [];
+		const benchmarkHistory: SheetBenchmarkHistoryRow[] = [];
+		if (
+			payload.valueRanges.length >= 3 &&
+			process.env.GOOGLE_SHEETS_DISABLE_OPTIONAL_TABS !== "true" &&
+			Date.now() >= optionalTabsBackoffUntil
+		) {
+			try {
+				const optParams = new URLSearchParams();
+				optParams.append("ranges", "Global_Equities!A2:P150");
+				optParams.append("ranges", "Benchmark_History_365D!A2:D400");
+				optParams.set("valueRenderOption", "UNFORMATTED_VALUE");
+				if (auth.apiKey) optParams.set("key", auth.apiKey);
+
+				const optUrl = `${SHEETS_API_BASE}/${encodeURIComponent(sheetId)}/values:batchGet?${optParams.toString()}`;
+				const optRes = await fetch(optUrl, {
+					headers,
+					signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+				});
+
+				if (optRes.status === 400) {
+					optionalTabsBackoffUntil = Date.now() + OPTIONAL_TABS_BACKOFF_MS;
+				} else if (optRes.ok) {
+					const optPayload = (await optRes.json()) as {
+						valueRanges?: Array<{ range?: string; values?: unknown[][] }>;
+					};
+					const globalRows = optPayload.valueRanges?.[0]?.values ?? [];
+					const histRows = optPayload.valueRanges?.[1]?.values ?? [];
+					const existingSymbols = new Set(screenerUniverse.map((q) => q.symbol));
+
+					for (const row of globalRows) {
+						const symbol = String(row[0] ?? "").trim().toUpperCase();
+						const companyName = String(row[1] ?? "").trim();
+						const exchange = String(row[2] ?? "NASDAQ").trim().toUpperCase();
+						const country = String(row[3] ?? "US").trim().toUpperCase();
+						const sector = String(row[4] ?? "Global Equities").trim();
+						const price = parseSheetNumber(row[6]);
+						if (!symbol || price === null || price <= 0) continue;
+						const quote: SheetScreenerQuote = {
+							symbol,
+							companyName: companyName || symbol,
+							exchange,
+							country,
+							sector,
+							price,
+							changePercent: parseSheetNumber(row[7]),
+							pe: parseSheetNumber(row[8]),
+							eps: parseSheetNumber(row[9]),
+							marketCap: parseSheetNumber(row[10]),
+							high52w: parseSheetNumber(row[11]),
+							low52w: parseSheetNumber(row[12]),
+							volume: parseSheetNumber(row[13]),
+							avgVolume: parseSheetNumber(row[14]),
+							beta: parseSheetNumber(row[15]),
+							currency: country === "IN" ? "INR" : "USD",
+							asOfDate: todayIst,
+						};
+						globalEquities.push(quote);
+						if (!existingSymbols.has(symbol)) {
+							screenerUniverse.push(quote);
+							existingSymbols.add(symbol);
+						}
+					}
+
+					for (const row of histRows) {
+						// Supports raw 2-col [Date, Close] from =GOOGLEFINANCE("INDEXNSE:NIFTY_50","close",...)
+						// and explicit 4-col [ISIN, Symbol, Date, Close].
+						const isFourCol = row.length >= 4 && String(row[0] ?? "").includes("_");
+						const isin = isFourCol ? String(row[0] ?? "").trim() : "IDX_NIFTY_50";
+						const symbol = isFourCol ? String(row[1] ?? "NIFTY50").trim() : "NIFTY50";
+						const priceDate = parseSheetDate(isFourCol ? row[2] : row[0]);
+						const closePrice = parseSheetNumber(isFourCol ? row[3] : row[1]);
+						if (!priceDate || closePrice === null || !isWithinBenchmarkCorridor(isin, closePrice)) {
+							continue;
+						}
+						benchmarkHistory.push({ isin, symbol, priceDate, closePrice });
+					}
+				}
+			} catch {
+				// Optional tabs must never fail core market brief/screener sync
+			}
 		}
 
 		const nowIso = new Date().toISOString();
@@ -564,6 +769,8 @@ export async function fetchGoogleSheetsBenchmarks(
 			macro,
 			equities,
 			screenerUniverse,
+			globalEquities,
+			benchmarkHistory,
 			allRows,
 			explainability: {
 				inputs_used: {
@@ -576,12 +783,16 @@ export async function fetchGoogleSheetsBenchmarks(
 				intermediate_steps: [
 					`Fetched ${liveQuoteRowsParsed} live GOOGLEFINANCE quotes from Live_Quotes`,
 					`Fetched ${macroOverrideRowsParsed} date-verified macro benchmarks from Official_Macro_Rates`,
+					`Fetched ${globalEquities.length} global equities and ${benchmarkHistory.length} 365d benchmark closes`,
 					`Rejected ${rowsRejected} out-of-corridor values`,
 				],
 			},
 		};
 
 		cachedSnapshot = { data: snapshot, fetchedAt: Date.now() };
+		distributedCache
+			.setJson(DISTRIBUTED_CACHE_KEY, snapshot, CACHE_TTL_SECONDS)
+			.catch(() => {});
 
 		logger.info("[GoogleSheetsMarketFeed] Benchmark snapshot synced", {
 			event: "GOOGLE_SHEETS_FEED_SYNCED",
@@ -632,68 +843,99 @@ export async function syncGoogleSheetsToGoldenPrices(forceRefresh = true): Promi
 	const nowDate = new Date();
 
 	try {
+		// Combine live snapshot rows + 365D benchmark history, deduplicated on (isin, priceDate)
+		const deduped = new Map<string, typeof goldenPrices.$inferInsert>();
 		for (const row of snapshot.allRows) {
+			const key = `${row.isin}|${row.asOfDate}`;
+			deduped.set(key, {
+				isin: row.isin,
+				symbol: row.symbol,
+				priceDate: row.asOfDate,
+				assetClass: mapCategoryToAssetClass(row.category),
+				price: row.price.toFixed(6),
+				rawPrice: row.price.toFixed(6),
+				changePercent: row.changePercent !== null ? row.changePercent.toFixed(4) : null,
+				source: "google_workspace_sheets",
+				confidenceScore: 90,
+				isValidated: true,
+				isStale: false,
+				isFlagged: false,
+				currency: row.currency,
+				metadata: {
+					name: row.name,
+					exchange: row.exchange,
+					high52w: row.high52w ?? null,
+					low52w: row.low52w ?? null,
+					delayedMinutes: snapshot.delayedMinutes,
+					engine_version: GOOGLE_SHEETS_FEED_VERSION,
+					syncedAt: snapshot.calculation_timestamp,
+				},
+				createdAt: nowDate,
+				updatedAt: nowDate,
+			});
+		}
+
+		for (const h of snapshot.benchmarkHistory ?? []) {
+			const key = `${h.isin}|${h.priceDate}`;
+			if (deduped.has(key)) continue;
+			deduped.set(key, {
+				isin: h.isin,
+				symbol: h.symbol,
+				priceDate: h.priceDate,
+				assetClass: "index",
+				price: h.closePrice.toFixed(6),
+				rawPrice: h.closePrice.toFixed(6),
+				changePercent: null,
+				source: "google_workspace_sheets",
+				confidenceScore: 90,
+				isValidated: true,
+				isStale: false,
+				isFlagged: false,
+				currency: "INR",
+				metadata: {
+					name: "Nifty 50 Index (365D History)",
+					exchange: "NSE",
+					delayedMinutes: snapshot.delayedMinutes,
+					engine_version: GOOGLE_SHEETS_FEED_VERSION,
+					syncedAt: snapshot.calculation_timestamp,
+				},
+				createdAt: nowDate,
+				updatedAt: nowDate,
+			});
+		}
+
+		const batchRows = Array.from(deduped.values());
+		for (let i = 0; i < batchRows.length; i += GOLDEN_PRICE_BATCH_SIZE) {
+			const chunk = batchRows.slice(i, i + GOLDEN_PRICE_BATCH_SIZE);
 			await db
 				.insert(goldenPrices)
-				.values({
-					isin: row.isin,
-					symbol: row.symbol,
-					priceDate: row.asOfDate,
-					assetClass: mapCategoryToAssetClass(row.category),
-					price: row.price.toFixed(6),
-					rawPrice: row.price.toFixed(6),
-					changePercent: row.changePercent !== null ? row.changePercent.toFixed(4) : null,
-					source: "google_workspace_sheets",
-					confidenceScore: 90,
-					isValidated: true,
-					isStale: false,
-					isFlagged: false,
-					currency: row.currency,
-					metadata: {
-						name: row.name,
-						exchange: row.exchange,
-						high52w: row.high52w ?? null,
-						low52w: row.low52w ?? null,
-						delayedMinutes: snapshot.delayedMinutes,
-						engine_version: GOOGLE_SHEETS_FEED_VERSION,
-						syncedAt: snapshot.calculation_timestamp,
-					},
-					createdAt: nowDate,
-					updatedAt: nowDate,
-				})
+				.values(chunk)
 				.onConflictDoUpdate({
 					target: [goldenPrices.isin, goldenPrices.priceDate],
 					set: {
-						symbol: row.symbol,
-						price: row.price.toFixed(6),
-						rawPrice: row.price.toFixed(6),
-						changePercent: row.changePercent !== null ? row.changePercent.toFixed(4) : null,
-						source: "google_workspace_sheets",
-						confidenceScore: 90,
-						isValidated: true,
-						isStale: false,
-						isFlagged: false,
-						metadata: {
-							name: row.name,
-							exchange: row.exchange,
-							high52w: row.high52w ?? null,
-							low52w: row.low52w ?? null,
-							delayedMinutes: snapshot.delayedMinutes,
-							engine_version: GOOGLE_SHEETS_FEED_VERSION,
-							syncedAt: snapshot.calculation_timestamp,
-						},
+						symbol: sql`excluded.symbol`,
+						price: sql`excluded.price`,
+						rawPrice: sql`excluded.raw_price`,
+						changePercent: sql`excluded.change_percent`,
+						source: sql`excluded.source`,
+						confidenceScore: sql`excluded.confidence_score`,
+						isValidated: sql`excluded.is_validated`,
+						isStale: sql`excluded.is_stale`,
+						isFlagged: sql`excluded.is_flagged`,
+						metadata: sql`excluded.metadata`,
 						updatedAt: nowDate,
 					},
 				});
-			upserted++;
+			upserted += chunk.length;
 		}
 
-		logger.info("[GoogleSheetsMarketFeed] Persisted benchmarks to golden_prices", {
+		logger.info("[GoogleSheetsMarketFeed] Persisted benchmarks to golden_prices (batched)", {
 			event: "GOOGLE_SHEETS_GOLDEN_PRICES_UPSERTED",
 			user_id: "SYSTEM",
 			latency_ms: Date.now() - t0,
 			status: "success",
 			upserted,
+			batches: Math.ceil(batchRows.length / GOLDEN_PRICE_BATCH_SIZE),
 			rejected: snapshot.rowsRejected,
 			asOfDate: snapshot.asOfDate,
 		});
@@ -723,4 +965,155 @@ export async function syncGoogleSheetsToGoldenPrices(forceRefresh = true): Promi
 			asOfDate: snapshot.asOfDate,
 		};
 	}
+}
+
+const STARTER_GLOBAL_EQUITIES: Array<[string, string, string, string, string, string]> = [
+	["AAPL", "Apple Inc.", "NASDAQ", "US", "Technology", "NASDAQ:AAPL"],
+	["MSFT", "Microsoft Corp.", "NASDAQ", "US", "Technology", "NASDAQ:MSFT"],
+	["GOOGL", "Alphabet Inc.", "NASDAQ", "US", "Communication", "NASDAQ:GOOGL"],
+	["AMZN", "Amazon.com Inc.", "NASDAQ", "US", "Consumer/Cloud", "NASDAQ:AMZN"],
+	["NVDA", "NVIDIA Corp.", "NASDAQ", "US", "Semiconductors", "NASDAQ:NVDA"],
+	["META", "Meta Platforms", "NASDAQ", "US", "Communication", "NASDAQ:META"],
+	["TSLA", "Tesla Inc.", "NASDAQ", "US", "Auto/EV", "NASDAQ:TSLA"],
+	["ASML", "ASML Holding", "NASDAQ", "US", "Semiconductors", "NASDAQ:ASML"],
+	["TSM", "Taiwan Semiconductor (ADR)", "NYSE", "US", "Semiconductors", "NYSE:TSM"],
+	["JPM", "JPMorgan Chase", "NYSE", "US", "Financials", "NYSE:JPM"],
+	["V", "Visa Inc.", "NYSE", "US", "Financials", "NYSE:V"],
+	["UNH", "UnitedHealth Group", "NYSE", "US", "Healthcare", "NYSE:UNH"],
+	["INFY", "Infosys Ltd (ADR)", "NYSE", "US", "IT Services", "NYSE:INFY"],
+	["HDB", "HDFC Bank Ltd (ADR)", "NYSE", "US", "Banking", "NYSE:HDB"],
+	["IBN", "ICICI Bank Ltd (ADR)", "NYSE", "US", "Banking", "NYSE:IBN"],
+];
+
+/**
+ * Purpose: Auto-provision `Global_Equities` and `Benchmark_History_365D` tabs inside the
+ *          configured Google Workspace Master Sheet using Domain-Wide Delegation write scope,
+ *          populating live `=GOOGLEFINANCE()` formulas so admins never maintain tickers manually.
+ * Inputs: options.overwrite - when true, refreshes formula rows even if tabs already exist.
+ * Outputs: Summary of created tabs, updated ranges, and subsequent golden_prices sync count.
+ * Edge cases: Fails cleanly with descriptive error when DWD/Sheet ID is missing; preserves existing rows when overwrite is false.
+ */
+export async function provisionGoogleFinanceWorkspaceTabs(
+	options: { overwrite?: boolean } = {},
+): Promise<{
+	createdTabs: string[];
+	updatedRanges: string[];
+	syncResult: Awaited<ReturnType<typeof syncGoogleSheetsToGoldenPrices>>;
+}> {
+	const sheetId = process.env.FINTEKPRO_BENCHMARKS_SHEET_ID?.trim();
+	if (!sheetId) {
+		throw new Error("FINTEKPRO_BENCHMARKS_SHEET_ID is not configured.");
+	}
+	const auth = await resolveSheetsAuth(WORKSPACE_SCOPES.SHEETS_READWRITE);
+	if (!auth.authHeader) {
+		throw new Error(
+			"Google Workspace DWD or Service Account write credentials are required to provision sheet tabs.",
+		);
+	}
+
+	const headers: Record<string, string> = {
+		Authorization: auth.authHeader,
+		"Content-Type": "application/json",
+	};
+
+	const metaRes = await fetch(
+		`${SHEETS_API_BASE}/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`,
+		{ headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+	);
+	if (!metaRes.ok) {
+		throw new Error(`Sheets metadata HTTP ${metaRes.status}`);
+	}
+	const metaJson = (await metaRes.json()) as {
+		sheets?: Array<{ properties?: { title?: string } }>;
+	};
+	const existingTitles = new Set(
+		(metaJson.sheets ?? []).map((s) => s.properties?.title).filter((t): t is string => Boolean(t)),
+	);
+
+	const createdTabs: string[] = [];
+	const targetTabs = ["Global_Equities", "Benchmark_History_365D"];
+	const addRequests = targetTabs
+		.filter((t) => !existingTitles.has(t))
+		.map((title) => ({ addSheet: { properties: { title } } }));
+
+	if (addRequests.length > 0) {
+		const batchRes = await fetch(
+			`${SHEETS_API_BASE}/${encodeURIComponent(sheetId)}:batchUpdate`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ requests: addRequests }),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			},
+		);
+		if (!batchRes.ok) {
+			throw new Error(`Sheets addSheet HTTP ${batchRes.status}`);
+		}
+		for (const req of addRequests) createdTabs.push(req.addSheet.properties.title);
+	}
+
+	const valueUpdates: Array<{ range: string; values: unknown[][] }> = [];
+	if (options.overwrite || createdTabs.includes("Global_Equities")) {
+		const rows: unknown[][] = [
+			[
+				"Symbol", "Company", "Exchange", "Country", "Sector", "Ticker",
+				"Price", "ChangePct", "PE", "EPS", "MarketCap",
+				"High52W", "Low52W", "Volume", "AvgVolume", "Beta",
+			],
+		];
+		STARTER_GLOBAL_EQUITIES.forEach(([sym, name, ex, country, sector, ticker], idx) => {
+			const r = idx + 2;
+			rows.push([
+				sym,
+				name,
+				ex,
+				country,
+				sector,
+				ticker,
+				`=IFERROR(GOOGLEFINANCE(F${r},"price"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"changepct"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"pe"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"eps"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"marketcap"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"high52"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"low52"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"volume"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"volumeavg"),"")`,
+				`=IFERROR(GOOGLEFINANCE(F${r},"beta"),"")`,
+			]);
+		});
+		valueUpdates.push({ range: "Global_Equities!A1:P16", values: rows });
+	}
+
+	if (options.overwrite || createdTabs.includes("Benchmark_History_365D")) {
+		valueUpdates.push({
+			range: "Benchmark_History_365D!A1:B1",
+			values: [['=GOOGLEFINANCE("INDEXNSE:NIFTY_50","close",TODAY()-365,TODAY())', ""]],
+		});
+	}
+
+	const updatedRanges: string[] = [];
+	if (valueUpdates.length > 0) {
+		const valRes = await fetch(
+			`${SHEETS_API_BASE}/${encodeURIComponent(sheetId)}/values:batchUpdate`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					valueInputOption: "USER_ENTERED",
+					data: valueUpdates,
+				}),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			},
+		);
+		if (!valRes.ok) {
+			throw new Error(`Sheets values:batchUpdate HTTP ${valRes.status}`);
+		}
+		for (const u of valueUpdates) updatedRanges.push(u.range);
+	}
+
+	resetGoogleSheetsFeedCache();
+	const syncResult = await syncGoogleSheetsToGoldenPrices(true);
+
+	return { createdTabs, updatedRanges, syncResult };
 }

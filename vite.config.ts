@@ -66,11 +66,12 @@ export default defineConfig({
             id.includes("/node_modules/sonner")
           ) return "vendor-ui";
 
+          if (id.includes("/node_modules/lightweight-charts")) return "vendor-trading-charts";
+
           if (
             id.includes("/node_modules/recharts") ||
             id.includes("/node_modules/d3-") ||
             id.includes("/node_modules/victory") ||
-            id.includes("/node_modules/lightweight-charts") ||
             id.includes("/client/src/components/ui/chart") ||
             id.includes("/client/src/components/MemoizedChart")
           ) return "vendor-charts";
@@ -79,10 +80,10 @@ export default defineConfig({
 
           if (
             id.includes("/node_modules/jspdf") ||
-            id.includes("/node_modules/html2canvas") ||
-            id.includes("/node_modules/exceljs") ||
-            id.includes("/node_modules/pptxgenjs")
-          ) return "vendor-docs";
+            id.includes("/node_modules/html2canvas")
+          ) return "vendor-pdf";
+          if (id.includes("/node_modules/exceljs")) return "vendor-excel";
+          if (id.includes("/node_modules/pptxgenjs")) return "vendor-ppt";
 
           if (id.includes("/node_modules/@uppy/")) return "vendor-upload";
 

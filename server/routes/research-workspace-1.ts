@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { logger } from "../logger";
 import {
 	researchLists,
@@ -209,7 +209,7 @@ router.get("/", async (req, res) => {
 			return res.status(401).json({ error: "Unauthorized" });
 		}
 
-		const lists = await db
+		const lists = await readDb
 			.select({
 				id: researchLists.id,
 				name: researchLists.name,
@@ -267,7 +267,7 @@ router.get("/:id", async (req, res, next) => {
 			return res.status(401).json({ error: "Unauthorized" });
 		}
 
-		const [list] = await db
+		const [list] = await readDb
 			.select()
 			.from(researchLists)
 			.where(eq(researchLists.id, id));
@@ -285,7 +285,7 @@ router.get("/:id", async (req, res, next) => {
 		}
 
 		// Get items
-		const items = await db
+		const items = await readDb
 			.select()
 			.from(researchListItems)
 			.where(eq(researchListItems.researchListId, id))
@@ -1165,12 +1165,12 @@ router.get("/:id/analytics", async (req, res) => {
 		}
 
 		const { id } = req.params;
-		const [list] = await db.select().from(researchLists).where(eq(researchLists.id, id));
+		const [list] = await readDb.select().from(researchLists).where(eq(researchLists.id, id));
 		if (!list) {
 			return res.status(404).json({ error: "Research list not found" });
 		}
 
-		const items = await db.select().from(researchListItems).where(eq(researchListItems.researchListId, id));
+		const items = await readDb.select().from(researchListItems).where(eq(researchListItems.researchListId, id));
 
 		const defaultWeight = items.length > 0 ? 100 / items.length : 0;
 		const sectorTotals: Record<string, number> = {};
@@ -1725,7 +1725,7 @@ router.get("/screeners", async (req, res) => {
 			return res.status(401).json({ error: "Unauthorized" });
 		}
 
-		const screeners = await db
+		const screeners = await readDb
 			.select()
 			.from(savedScreeners)
 			.where(

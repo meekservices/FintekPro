@@ -1,6 +1,6 @@
 // @ts-nocheck
 /* eslint-disable */
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { aiService, AICapability } from "./ai-service";
 
 import {
@@ -43,7 +43,7 @@ const DEFAULT_FED_FUNDS_TARGET_RANGE =
 
 export class KnowledgeHubService {
 	async getConfig() {
-		const configs = await db.select().from(knowledgeHubConfig).limit(1);
+		const configs = await readDb.select().from(knowledgeHubConfig).limit(1);
 		if (configs.length === 0) {
 			return {
 				isEnabled: true,
@@ -2026,7 +2026,7 @@ export class KnowledgeHubService {
 	) {
 		const { region = "india", status, limit = 30 } = filters;
 		try {
-			let query = db.select().from(marketBriefs);
+			let query = readDb.select().from(marketBriefs);
 
 			const conditions = [];
 			if (region) conditions.push(eq(marketBriefs.region, region));
@@ -2243,7 +2243,7 @@ export class KnowledgeHubService {
 	async getExplanationTemplates(filters: { category?: string } = {}) {
 		const { category } = filters;
 		try {
-			let query = db.select().from(explanationTemplates);
+			let query = readDb.select().from(explanationTemplates);
 
 			if (category && category !== "all") {
 				query = query.where(eq(explanationTemplates.category, category)) as any;
@@ -2285,7 +2285,7 @@ export class KnowledgeHubService {
 
 	async getAssetClassInsights(assetClass?: string) {
 		try {
-			let query = db.select().from(assetClassInsights);
+			let query = readDb.select().from(assetClassInsights);
 
 			if (assetClass && assetClass !== "all") {
 				query = query.where(eq(assetClassInsights.assetClass, assetClass)) as any;
@@ -2306,7 +2306,7 @@ export class KnowledgeHubService {
 	}
 
 	async getDisclaimers(category?: string) {
-		const query = db.select().from(knowledgeDisclaimers);
+		const query = readDb.select().from(knowledgeDisclaimers);
 
 		const conditions = [eq(knowledgeDisclaimers.isActive, true)];
 		if (category) {
@@ -2463,7 +2463,7 @@ export class KnowledgeHubService {
 			conditions.push(gte(knowledgeAuditLogs.createdAt, startDate));
 		if (endDate) conditions.push(lte(knowledgeAuditLogs.createdAt, endDate));
 
-		let query = db.select().from(knowledgeAuditLogs);
+		let query = readDb.select().from(knowledgeAuditLogs);
 		if (conditions.length > 0) {
 			query = query.where(and(...conditions)) as any;
 		}
@@ -2502,7 +2502,7 @@ export class KnowledgeHubService {
 	}
 
 	async getCertificationQuizzes(level?: string) {
-		let query = db.select().from(certificationQuizzes);
+		let query = readDb.select().from(certificationQuizzes);
 
 		if (level) {
 			query = query.where(
@@ -2727,14 +2727,14 @@ Simplified explanation:`;
 
 		try {
 			// Query NISM course enrolments
-			const nismRows = await db.execute(sql`
+			const nismRows = await readDb.execute(sql`
 				SELECT course_id, status, certificate_number, cpe_credits_earned, last_synced_at, created_at
 				FROM nism_course_enrolments
 				WHERE agent_id = ${agentId}
 			`);
 
 			// Query IRDAI POSP certification
-			const pospRows = await db.execute(sql`
+			const pospRows = await readDb.execute(sql`
 				SELECT certificate_number, score, issued_at
 				FROM irdai_posp_certifications
 				WHERE agent_id = ${agentId}

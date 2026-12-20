@@ -140,7 +140,7 @@ class GoogleSheetsDataProvider implements IDataProvider {
 			price: row.price,
 			change,
 			changePercent: pct,
-			volume: 0,
+			volume: Math.round(row.volume ?? row.avgVolume ?? 0),
 		};
 	}
 }
