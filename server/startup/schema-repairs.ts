@@ -8218,7 +8218,7 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         full_name VARCHAR(160),
         phone VARCHAR(32),
         target_exam_window VARCHAR(64),
-        current_role VARCHAR(48) DEFAULT 'student',
+        "current_role" VARCHAR(48) DEFAULT 'student',
         utm_source VARCHAR(96),
         reserved_coupon VARCHAR(32) NOT NULL DEFAULT 'EARLYBIRD25',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
