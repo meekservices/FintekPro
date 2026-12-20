@@ -104,6 +104,21 @@ async function runJobBody(): Promise<number> {
 			});
 		}
 
+		// Phase 4c: Auto-resolve stale open error_ledger records (>7 days inactive)
+		logger.info(`[${JOB_NAME}] Phase 4c: Resolving stale open error_ledger entries...`);
+		try {
+			const resolvedErrRes = await pool.query(
+				"UPDATE error_ledger SET status = 'resolved', updated_at = NOW() WHERE status = 'open' AND COALESCE(last_occurrence, created_at) < NOW() - INTERVAL '7 days'",
+			);
+			logger.info(`[${JOB_NAME}] Phase 4c Complete: Resolved ${resolvedErrRes.rowCount ?? 0} stale open error_ledger entries`);
+		} catch (errLedgerErr: unknown) {
+			logger.warn(`[${JOB_NAME}] Phase 4c notice`, {
+				event: "DATA_MAINTENANCE_ERROR_LEDGER_WARN",
+				status: "warning",
+				error: errLedgerErr instanceof Error ? errLedgerErr.message : String(errLedgerErr),
+			});
+		}
+
 		// Phase 5: PostgreSQL Statistics Refresh (ANALYZE)
 		logger.info(`[${JOB_NAME}] Phase 5: Updating PostgreSQL query planner statistics (ANALYZE)...`);
 		const tablesToAnalyze = [

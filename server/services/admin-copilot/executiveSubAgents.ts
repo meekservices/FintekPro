@@ -170,6 +170,32 @@ export interface CaPortalOversightSnapshot {
 	}>;
 }
 
+/**
+ * Purpose: Deterministically classify Iris-CTO infrastructure health from live DB, Redis, engine telemetry, and active error windows.
+ * Inputs: `{ dbPingOk, redisPingOk, degradedEngines, criticalIncidents24h, activeCritical1h }`.
+ * Outputs: `"optimal" | "degraded" | "alert"`.
+ * Edge cases: Escalates to `"alert"` only for active DB outages or >=3 critical errors within the last 60 minutes; isolated 24h critical errors surface as `"degraded"` for triage rather than triggering false pre-market halts.
+ */
+export function evaluateCtoDeskHealth(input: {
+	dbPingOk: boolean;
+	redisPingOk: boolean;
+	degradedEngines: number;
+	criticalIncidents24h: number;
+	activeCritical1h: number;
+}): "optimal" | "degraded" | "alert" {
+	if (!input.dbPingOk || input.activeCritical1h >= 3) {
+		return "alert";
+	}
+	if (
+		!input.redisPingOk ||
+		input.degradedEngines > 0 ||
+		input.criticalIncidents24h > 0
+	) {
+		return "degraded";
+	}
+	return "optimal";
+}
+
 export class ExecutiveSubAgentEngine {
 	private readonly MODEL_VERSION = "gemini-2.5-flash / Iris Core v3.0";
 	private readonly DESK_CACHE_TTL_SECONDS = 30;
@@ -1352,8 +1378,10 @@ export class ExecutiveSubAgentEngine {
 	// ── 5. Iris-CTO Sub-Agent ──────────────────────────────────────────────────
 	private async getCTOStatus(): Promise<DeskSubAgentStatus> {
 		const dbStart = Date.now();
-		const [metrics, sopSnapshot, dbPingOk, redisPingOk, telemetryList] = await Promise.all([
-			errorTrackingService.getMetrics().catch(() => null),
+		const nowMs = Date.now();
+		const [metrics24h, metrics1h, sopSnapshot, dbPingOk, redisPingOk, telemetryList] = await Promise.all([
+			errorTrackingService.getMetrics(new Date(nowMs - 24 * 60 * 60 * 1000)).catch(() => null),
+			errorTrackingService.getMetrics(new Date(nowMs - 60 * 60 * 1000)).catch(() => null),
 			getAudienceQualitySnapshot().catch(() => null),
 			readDb
 				.execute(sql`SELECT 1`)
@@ -1374,18 +1402,20 @@ export class ExecutiveSubAgentEngine {
 				.catch(() => [] as Array<{ health: string }>),
 		]);
 		const dbLatencyMs = Date.now() - dbStart;
-		const criticalIncidents = metrics?.bySeverity?.critical || 0;
-		const totalErrors24h = metrics?.totalErrors || 0;
+		const activeCritical1h = metrics1h?.bySeverity?.critical || 0;
+		const criticalIncidents = metrics24h?.bySeverity?.critical || 0;
+		const totalErrors24h = metrics24h?.totalErrors || 0;
 		const degradedEngines = telemetryList.filter(
 			(e) => e.health === "degraded" || e.health === "critical",
 		).length;
 
-		const ctoHealth: "optimal" | "degraded" | "alert" =
-			!dbPingOk || criticalIncidents > 0
-				? "alert"
-				: !redisPingOk || degradedEngines > 0
-					? "degraded"
-					: "optimal";
+		const ctoHealth = evaluateCtoDeskHealth({
+			dbPingOk,
+			redisPingOk,
+			degradedEngines,
+			criticalIncidents24h: criticalIncidents,
+			activeCritical1h,
+		});
 
 		return {
 			role: "cto",
@@ -1397,7 +1427,7 @@ export class ExecutiveSubAgentEngine {
 			lastAuditAt: new Date().toISOString(),
 			eventsProcessedToday: totalErrors24h + telemetryList.length,
 			executiveBrief:
-				`Live Infrastructure Telemetry: Cloud SQL Read-Replica ${dbPingOk ? `HEALTHY (${dbLatencyMs}ms RTT)` : "UNREACHABLE"}, VPC Redis ${redisPingOk ? "CONNECTED" : "DEGRADED"}, ${telemetryList.length} registered engine(s) (${degradedEngines} degraded), and ${criticalIncidents} critical open incident(s) (${totalErrors24h} total tracked errors). SEBI CSCRF DR & CERT-In 6h dispatch hooks armed.`,
+				`Live Infrastructure Telemetry: Cloud SQL Read-Replica ${dbPingOk ? `HEALTHY (${dbLatencyMs}ms RTT)` : "UNREACHABLE"}, VPC Redis ${redisPingOk ? "CONNECTED" : "DEGRADED"}, ${telemetryList.length} registered engine(s) (${degradedEngines} degraded), and ${criticalIncidents} critical open incident(s) in 24h (${activeCritical1h} in last 1h, ${totalErrors24h} total tracked errors). SEBI CSCRF DR & CERT-In 6h dispatch hooks armed.`,
 			keyMetrics: {
 				databaseStatus: dbPingOk ? `HEALTHY (${dbLatencyMs}ms)` : "UNREACHABLE",
 				databaseLatency: `${dbLatencyMs}ms`,
@@ -1405,6 +1435,7 @@ export class ExecutiveSubAgentEngine {
 				registeredEngines: telemetryList.length,
 				degradedEngines,
 				criticalOpenIncidents: criticalIncidents,
+				activeCritical1h,
 				trackedErrorsTotal: totalErrors24h,
 				wormLogSeals: "HMAC-SHA256 Active",
 				certInReadiness: "6-Hour Dispatch Ready",

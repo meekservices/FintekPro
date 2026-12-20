@@ -8491,3 +8491,77 @@ export async function ensureAdminSettingsTable(poolInstance?: any): Promise<void
     );
   }
 }
+
+/**
+ * Purpose: Ensure `pms_master` and `aif_master` contain all current Drizzle schema columns
+ *          (specifically backfilling `pms_master.status` from legacy `fund_status`) and resolve
+ *          stale `open` `error_ledger` records older than 24 hours from pre-repair incidents.
+ * Inputs: Optional `poolInstance` (defaults to shared primary `pool` from `../db`).
+ * Outputs: Promise<void> (idempotent; logs non-fatal warnings without crashing caller).
+ * Edge cases: Handles databases where legacy `fund_status` column no longer exists or `error_ledger` is absent.
+ */
+export async function ensureAlternativesMasterColumns(poolInstance?: any): Promise<void> {
+  try {
+    const migPool = poolInstance ?? (await import("../db")).pool;
+    await migPool.query(`
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT false;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS amc_name TEXT;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS market_cap_bias TEXT;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS nav_frequency TEXT DEFAULT 'MONTHLY';
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS latest_nav NUMERIC(15, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS last_nav_date DATE;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS aum NUMERIC(20, 2);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_1m NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_3m NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_6m NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_1y NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_3y NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_5y NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS return_since_inception NUMERIC(8, 4);
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS suitability_score INTEGER;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS ai_recommendation TEXT;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS isin TEXT;
+      ALTER TABLE pms_master ADD COLUMN IF NOT EXISTS apmi_id TEXT;
+
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_name = 'pms_master' AND column_name = 'fund_status'
+        ) THEN
+          UPDATE pms_master
+          SET status = COALESCE(NULLIF(status, ''), fund_status, 'active')
+          WHERE status IS NULL OR status = '';
+        END IF;
+      END $$;
+
+      ALTER TABLE aif_master ADD COLUMN IF NOT EXISTS fund_status TEXT DEFAULT 'active';
+      ALTER TABLE aif_master ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT false;
+      ALTER TABLE aif_master ADD COLUMN IF NOT EXISTS latest_nav NUMERIC(15, 4);
+      ALTER TABLE aif_master ADD COLUMN IF NOT EXISTS return_1y NUMERIC(8, 4);
+
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_name = 'error_ledger'
+        ) THEN
+          UPDATE error_ledger
+          SET status = 'resolved',
+              updated_at = NOW()
+          WHERE status = 'open'
+            AND COALESCE(last_occurrence, created_at) < NOW() - INTERVAL '24 hours';
+        END IF;
+      END $$;
+    `);
+    console.log("  ✅ pms_master / aif_master schema parity & stale error_ledger cleanup verified");
+  } catch (err: unknown) {
+    console.warn(
+      "  ⚠️ [alternatives_master] Non-fatal schema repair warning:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}

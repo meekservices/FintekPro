@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { errorLedger, ErrorLedgerEntry, users } from "../../shared/schema";
 import { eq, desc, and, gte, lte, sql, like, or, count, inArray } from "drizzle-orm";
 import crypto from "crypto";
@@ -357,14 +357,22 @@ class ErrorTrackingService {
 		return { updatedCount: result.length };
 	}
 
+	/**
+	 * Purpose: Aggregate error ledger counts, severity breakdown, top error codes, trend, and client impact.
+	 * Inputs: Optional `dateFrom` and `dateTo` window boundaries matched against `COALESCE(last_occurrence, created_at)`.
+	 * Outputs: `ErrorMetrics` summary object.
+	 * Edge cases: Reads from `readDb` replica when available so recurring open errors are counted accurately across active windows without stressing primary DB.
+	 */
 	async getMetrics(dateFrom?: Date, dateTo?: Date): Promise<ErrorMetrics> {
+		const reader = readDb ?? db;
+		const effectiveTimestamp = sql`COALESCE(${errorLedger.lastOccurrence}, ${errorLedger.createdAt})`;
 		const conditions = [];
-		if (dateFrom) conditions.push(gte(errorLedger.createdAt, dateFrom));
-		if (dateTo) conditions.push(lte(errorLedger.createdAt, dateTo));
+		if (dateFrom) conditions.push(gte(effectiveTimestamp, dateFrom));
+		if (dateTo) conditions.push(lte(effectiveTimestamp, dateTo));
 
 		const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-		const [totalResult] = await db
+		const [totalResult] = await reader
 			.select({ count: count() })
 			.from(errorLedger)
 			.where(whereClause);
@@ -373,7 +381,7 @@ class ErrorTrackingService {
 		const bySeverityConditions = [eq(errorLedger.status, "open")];
 		if (whereClause) bySeverityConditions.push(whereClause);
 
-		const bySeverityResult = await db
+		const bySeverityResult = await reader
 			.select({
 				severity: errorLedger.severity,
 				count: count(),
@@ -382,7 +390,7 @@ class ErrorTrackingService {
 			.where(and(...bySeverityConditions))
 			.groupBy(errorLedger.severity);
 
-		const byModuleResult = await db
+		const byModuleResult = await reader
 			.select({
 				module: errorLedger.module,
 				count: count(),
@@ -391,7 +399,7 @@ class ErrorTrackingService {
 			.where(whereClause)
 			.groupBy(errorLedger.module);
 
-		const byStatusResult = await db
+		const byStatusResult = await reader
 			.select({
 				status: errorLedger.status,
 				count: count(),
@@ -400,7 +408,7 @@ class ErrorTrackingService {
 			.where(whereClause)
 			.groupBy(errorLedger.status);
 
-		const topErrorCodesResult = await db
+		const topErrorCodesResult = await reader
 			.select({
 				errorCode: errorLedger.errorCode,
 				count: count(),
@@ -414,7 +422,7 @@ class ErrorTrackingService {
 		const sevenDaysAgo = new Date();
 		sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
-		const trendResult = await db
+		const trendResult = await reader
 			.select({
 				date: sql<string>`DATE(${errorLedger.createdAt})`,
 				count: count(),
@@ -424,7 +432,7 @@ class ErrorTrackingService {
 			.groupBy(sql`DATE(${errorLedger.createdAt})`)
 			.orderBy(sql`DATE(${errorLedger.createdAt})`);
 
-		const [impactResult] = await db
+		const [impactResult] = await reader
 			.select({
 				uniqueClients: sql<number>`COUNT(DISTINCT ${errorLedger.clientId})`,
 			})

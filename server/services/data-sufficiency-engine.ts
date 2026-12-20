@@ -15,7 +15,7 @@
  * @version 1.0.0
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
@@ -600,9 +600,10 @@ export class DataSufficiencyEngine {
 			total > 0 ? Math.round((Math.max(0, healthy) / total) * 100) : 0;
 
 		try {
+			const reader = readDb ?? db;
 			const results = await Promise.allSettled([
 				// 1. Listed Equities Domain (unified across listed_stocks, screener_master_snapshots, technicals, golden_prices)
-				db.execute(sql`
+				reader.execute(sql`
 					WITH recent_gp_isin AS (
 						SELECT isin, MAX(price::numeric) AS price, MAX(price_date) AS max_date
 						FROM golden_prices
@@ -663,7 +664,7 @@ export class DataSufficiencyEngine {
 					FROM eq_eval
 				`),
 				// 2. Mutual Funds Domain (weekend-aware 36 trading-hour NAV freshness, excluding wound-up null-NAV placeholders)
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT
 						COUNT(*)::int AS total,
 						COUNT(CASE WHEN nav IS NOT NULL AND CAST(nav AS DECIMAL) > 0 THEN 1 END)::int AS with_nav,
@@ -699,7 +700,7 @@ export class DataSufficiencyEngine {
 					  )
 				`),
 				// 3. Fixed Income / Bonds Domain (uses valid bond_catalog columns: yield_to_maturity, clean_price, dirty_price, status)
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT
 						COUNT(*)::int AS total,
 						COUNT(CASE WHEN clean_price IS NOT NULL OR dirty_price IS NOT NULL OR yield_to_maturity IS NOT NULL THEN 1 END)::int AS with_price,
@@ -712,7 +713,7 @@ export class DataSufficiencyEngine {
 					WHERE status = 'published'
 				`),
 				// 4. Alternative Investments (AIF & PMS)
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT
 						(SELECT COUNT(*)::int FROM aif_master WHERE fund_status = 'active' OR fund_status IS NULL) AS aif_total,
 						(SELECT COUNT(*)::int FROM aif_master WHERE (fund_status = 'active' OR fund_status IS NULL) AND (latest_nav IS NOT NULL OR return_1y IS NOT NULL)) AS aif_with_data,
@@ -720,7 +721,7 @@ export class DataSufficiencyEngine {
 						(SELECT COUNT(*)::int FROM pms_master WHERE (status = 'active' OR status IS NULL) AND (latest_nav IS NOT NULL OR return_1y IS NOT NULL)) AS pms_with_data
 				`),
 				// 5. Real Assets (REITs & InvITs cross-checked against golden_prices and listed_stocks)
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT
 						(SELECT COUNT(*)::int FROM reits WHERE COALESCE(is_active, true) = true) AS reits_total,
 						(
@@ -758,7 +759,7 @@ export class DataSufficiencyEngine {
 						) AS invits_with_price
 				`),
 				// 6. Pre-IPO & Unlisted Equities (unified across unlisted_companies and pre_ipo_companies)
-				db.execute(sql`
+				reader.execute(sql`
 					WITH unified_unlisted AS (
 						SELECT
 							CASE
@@ -801,7 +802,7 @@ export class DataSufficiencyEngine {
 					FROM unified_unlisted
 				`),
 				// 7. Compliance & Risk Profiles (audited across all active platform users)
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT
 						COUNT(u.id)::int AS risk_profiles_total,
 						COUNT(CASE WHEN crp.id IS NOT NULL AND crp.last_assessed_at > NOW() - INTERVAL '365 days' THEN 1 END)::int AS risk_profiles_valid,
@@ -814,7 +815,7 @@ export class DataSufficiencyEngine {
 					WHERE COALESCE(u.is_active, true) = true
 				`),
 				// 8. Commodities Domain (deduplicated active MCX contracts + DISTINCT ON (isin) latest NCDEX spot benchmarks, weekend-aware)
-				db.execute(sql`
+				reader.execute(sql`
 					WITH latest_mcx AS (
 						SELECT DISTINCT ON (commodity_symbol, COALESCE((metadata->>'isSpot')::boolean, source = 'MCX_SPOT', false))
 							commodity_symbol,

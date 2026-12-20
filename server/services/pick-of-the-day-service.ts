@@ -1713,7 +1713,14 @@ export class PickOfTheDayService {
 		return Number(accrued.toFixed(2));
 	}
 
-	async refreshLivePicks(): Promise<PickUpdateResult> {
+	/**
+	 * Purpose: Refreshes live prices, trailing stop-losses, and exit statuses for all active daily picks.
+	 * Inputs: Optional `options.awaitPostRefreshTasks` (when true, awaits outcome analysis, sentinel audit, and cache pre-warming before returning).
+	 * Outputs: Summary `{ updated, errors, details }` of processed live picks.
+	 * Edge cases: Uses Redis distributed lock + in-process guard to prevent overlapping runs; CLI jobs should pass `awaitPostRefreshTasks: true` so background queries complete before `closePool()`.
+	 */
+	async refreshLivePicks(options?: { awaitPostRefreshTasks?: boolean }): Promise<PickUpdateResult> {
+		const awaitPostTasks = options?.awaitPostRefreshTasks === true;
 		let updated = 0;
 		let errors = 0;
 		const details: string[] = [];
@@ -2152,20 +2159,26 @@ export class PickOfTheDayService {
 			});
 
 			if (anyStatusChanged) {
-				pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
+				const outcomePromise = pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
 					logger.warn(`[PickOfTheDay] Outcome analysis non-fatal error: ${e.message}`),
 				);
+				if (awaitPostTasks) {
+					await outcomePromise;
+				}
 			}
 
 			// Throttled intraday Data Quality Sentinel audit (every 30 minutes)
 			const SENTINEL_INTERVAL_MS = 30 * 60 * 1000;
 			if (Date.now() - this._lastSentinelAuditMs >= SENTINEL_INTERVAL_MS) {
 				this._lastSentinelAuditMs = Date.now();
-				import("./picks-data-quality-sentinel")
+				const sentinelPromise = import("./picks-data-quality-sentinel")
 					.then(({ picksDataQualitySentinel }) => picksDataQualitySentinel.auditAndAutoHeal())
 					.catch((e: Error) =>
 						logger.warn(`[PickOfTheDay] Data Quality Sentinel non-fatal error: ${e.message}`),
 					);
+				if (awaitPostTasks) {
+					await sentinelPromise;
+				}
 			}
 
 			return { updated, errors, details };
@@ -2193,8 +2206,18 @@ export class PickOfTheDayService {
 						logger.info("[PickOfTheDay] Invalidated picks Redis caches after price/status updates", {
 							event: "PICKS_LIVE_CACHE_INVALIDATED", updated, latency_ms: 0, status: "success",
 						});
-						// Proactively pre-warm hot caches asynchronously so user requests avoid cold-miss latency
-						void Promise.allSettled([this.getTodaysPicks(), this.getLivePicks(), this.getPerformanceStats()]);
+						// Proactively pre-warm hot caches so user requests avoid cold-miss latency.
+						// In one-shot CLI job mode, await completion so queries finish before closePool().
+						const prewarmPromise = Promise.allSettled([
+							this.getTodaysPicks(),
+							this.getLivePicks(),
+							this.getPerformanceStats(),
+						]);
+						if (awaitPostTasks) {
+							await prewarmPromise;
+						} else {
+							void prewarmPromise;
+						}
 					}
 				} catch { /* non-fatal */ }
 			}
@@ -2208,8 +2231,15 @@ export class PickOfTheDayService {
 	 *   - If returnPct >= 1.0 (or hitTarget): "target_hit"
 	 *   - If returnPct <= -0.8 (or hitStoploss): "stoploss_hit"
 	 *   - Otherwise: "expired" (closed at break-even)
+	 *
+	 * Purpose: Close open intraday picks at end of session and trigger outcome recalibration.
+	 * Inputs: Optional `options.awaitPostRefreshTasks` (when true, awaits outcome analysis before returning).
+	 * Outputs: `{ squaredOff, details }` summary of squared-off picks.
+	 * Edge cases: Non-fatal per-pick quote failures; awaits outcome analysis in CLI job mode to prevent pool-end races.
 	 */
-	async squareOffIntradayPicks(): Promise<{ squaredOff: number; details: string[] }> {
+	async squareOffIntradayPicks(options?: {
+		awaitPostRefreshTasks?: boolean;
+	}): Promise<{ squaredOff: number; details: string[] }> {
 		const today = todayIST();
 		const liveIntradayPicks = await db
 			.select()
@@ -2320,9 +2350,12 @@ export class PickOfTheDayService {
 		});
 
 		if (squaredOff > 0) {
-			void pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
+			const outcomePromise = pickOutcomeAnalyzer.analyzeOutcomes(30).catch((e: Error) =>
 				logger.warn(`[AutoSquareOff] Outcome analysis non-fatal error: ${e.message}`)
 			);
+			if (options?.awaitPostRefreshTasks) {
+				await outcomePromise;
+			}
 			try {
 				const redis = await this.getRedis();
 				if (redis) {

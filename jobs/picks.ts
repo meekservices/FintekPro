@@ -107,7 +107,9 @@ async function runJobBody(): Promise<number> {
 
 		if (actionArg === "refresh") {
 			logger.info(`[${JOB_NAME}] Invoking refreshLivePicks() to update prices and trail stop-losses...`);
-			const refreshResult = await pickOfTheDayService.refreshLivePicks();
+			const refreshResult = await pickOfTheDayService.refreshLivePicks({
+				awaitPostRefreshTasks: true,
+			});
 			resultSummary = {
 				refreshed_count: refreshResult.updated,
 				errors_count: refreshResult.errors,
@@ -115,7 +117,9 @@ async function runJobBody(): Promise<number> {
 			};
 		} else if (actionArg === "square-off") {
 			logger.info(`[${JOB_NAME}] Invoking squareOffIntradayPicks() for 3:25 PM IST auto-square-off...`);
-			const squareOffResult = await pickOfTheDayService.squareOffIntradayPicks();
+			const squareOffResult = await pickOfTheDayService.squareOffIntradayPicks({
+				awaitPostRefreshTasks: true,
+			});
 			resultSummary = {
 				squared_off_count: squareOffResult.squaredOff,
 			};

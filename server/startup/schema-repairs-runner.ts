@@ -24,6 +24,7 @@ import {
   ensureIrisCatalogTables,
   ensureStrategyBacktestRunsTable,
   ensureAdminSettingsTable,
+  ensureAlternativesMasterColumns,
 } from "./schema-repairs";
 import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
@@ -530,6 +531,18 @@ async function main() {
     } catch (err: any) {
       console.warn(`Phase W-2 (${name}) non-fatal error:`, err?.message);
     }
+  }
+
+  // ── Phase W-3: Alternatives Master Schema Parity & Stale Error Cleanup ─────
+  console.log("Phase W-3 — ensuring pms_master/aif_master columns & resolving stale error_ledger rows...");
+  try {
+    await ensureAlternativesMasterColumns();
+    console.log("  ✅ [Phase W-3] ensureAlternativesMasterColumns complete");
+  } catch (err: unknown) {
+    console.warn(
+      "Phase W-3 (ensureAlternativesMasterColumns) non-fatal error:",
+      err instanceof Error ? err.message : String(err),
+    );
   }
 
   console.log("FintekPro schema repair job complete.");

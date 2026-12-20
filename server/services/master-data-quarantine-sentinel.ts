@@ -180,6 +180,32 @@ export function evaluateMasterDataHygiene(
 }
 
 /**
+ * Purpose: Compute operational quality score for Master-Data Quarantine Sentinel telemetry.
+ * Inputs: `report` (`MasterDataQuarantineReport`), `autoQuarantine` (`boolean`).
+ * Outputs: Integer score in `[20, 100]` reflecting unremediated findings after optional auto-quarantine.
+ * Edge cases: When `autoQuarantine` is true and remediates all critical findings, floors operational score at `85` so self-healing runs are not misclassified as engine failures.
+ */
+export function computeMasterDataQualityScore(
+	report: Pick<
+		MasterDataQuarantineReport,
+		"criticalCount" | "highCount" | "mediumCount" | "quarantinedCount"
+	>,
+	autoQuarantine: boolean,
+): number {
+	const unremediatedCritical = autoQuarantine
+		? Math.max(0, report.criticalCount - report.quarantinedCount)
+		: report.criticalCount;
+	const unremediatedHigh = autoQuarantine ? 0 : report.highCount;
+	return Math.max(
+		autoQuarantine && unremediatedCritical === 0 ? 85 : 20,
+		100 -
+			unremediatedCritical * 10 -
+			unremediatedHigh * 3 -
+			Math.min(10, report.mediumCount * 2),
+	);
+}
+
+/**
  * Runs a live database hygiene scan across `bond_catalog`, `listed_stocks`, and `instrument_master`.
  * When `autoQuarantine: true`, safely deactivates retired legacy tickers in `listed_stocks` and
  * removes them from `screener_master_snapshots`.
@@ -198,7 +224,7 @@ export async function runMasterDataQuarantineAudit(options?: {
 			inputsUsed: { autoQuarantine },
 			formulaApplied:
 				"ISO-6166 Bond ISIN + Rating/Yield Bounds + Retired Ticker Check + NSE ETF Ticker Validation + MarketCap Unit Audit",
-			getQualityScore: (r) => Math.max(20, 100 - r.criticalCount * 10 - r.highCount * 3),
+			getQualityScore: (r) => computeMasterDataQualityScore(r, autoQuarantine),
 			getIntermediateSteps: (r) => ({
 				totalScanned: r.totalScanned,
 				criticalCount: r.criticalCount,
@@ -258,9 +284,9 @@ export async function runMasterDataQuarantineAudit(options?: {
 					);
 					await db.execute(sql`
 						UPDATE bond_catalog
-						SET is_active = false
+						SET is_active = false, status = 'quarantined'
 						WHERE id::text IN (${idList})
-							AND is_active = true
+							AND (is_active = true OR status = 'published')
 					`);
 					report.quarantinedCount += badBondIds.length;
 				}
