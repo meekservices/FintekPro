@@ -26,6 +26,10 @@ import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { aiGovernanceEngine } from "./ai-governance";
 import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
+import { readDb } from "../db";
+import { algoSignals } from "@shared/schema";
+import { and, desc, eq, gte } from "drizzle-orm";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 
 export type RebalanceReason =
 	| "DRIFT_THRESHOLD_EXCEEDED"
@@ -1739,85 +1743,138 @@ class AIEnhancedRebalancingService {
 	}
 }
 
+/**
+ * Purpose: Builds enriched cross-engine SELL/rebalance reasons for a symbol by combining
+ *   fundamental/technical snapshots with UICS adverse quarantines and high-conviction Algo SELL signals.
+ * Inputs: symbol (equity ticker).
+ * Outputs: Array of human-readable reason strings.
+ * Edge cases: Surfaces UICS/Algo alerts even if the fundamental snapshot is missing; non-fatal on DB errors.
+ */
 export async function getEnrichedRebalanceReasons(
 	symbol: string,
 ): Promise<string[]> {
 	const reasons: string[] = [];
+	const upperSymbol = symbol.trim().toUpperCase();
 
 	try {
-		const snapshot = await getEnrichedStockSnapshot(symbol);
-		if (!snapshot) return reasons;
+		const cutoff48h = new Date(Date.now() - 48 * 3600 * 1000);
+		const [snapshotResult, consensusResult, algoSellResult] = await Promise.allSettled([
+			getEnrichedStockSnapshot(upperSymbol),
+			unifiedInstrumentConsensusService.getConsensus(upperSymbol),
+			readDb
+				.select({
+					strategy: algoSignals.strategy,
+					confidenceScore: algoSignals.confidenceScore,
+				})
+				.from(algoSignals)
+				.where(
+					and(
+						eq(algoSignals.symbol, upperSymbol),
+						eq(algoSignals.status, "pending"),
+						eq(algoSignals.signal, "sell"),
+						gte(algoSignals.confidenceScore, 70),
+						gte(algoSignals.createdAt, cutoff48h),
+					),
+				)
+				.orderBy(desc(algoSignals.confidenceScore))
+				.limit(1),
+		]);
 
-		if (
-			snapshot.dcf?.upsidePercent != null &&
-			snapshot.dcf.upsidePercent < -20
-		) {
-			reasons.push(
-				`Overvalued - DCF shows ${Math.abs(snapshot.dcf.upsidePercent).toFixed(1)}% downside`,
-			);
-		}
-
-		if (snapshot.fundamentals?.roic != null && snapshot.fundamentals.roic < 5) {
-			reasons.push(
-				`Low capital efficiency - ROIC at ${snapshot.fundamentals.roic.toFixed(1)}%`,
-			);
-		}
-
-		if (snapshot.technicals?.rsi != null && snapshot.technicals.rsi > 70) {
-			reasons.push(
-				`Technically overbought - RSI at ${snapshot.technicals.rsi.toFixed(1)}`,
-			);
-		}
-
-		if (snapshot.analystGrades?.latestGrades?.length) {
-			const downgrade = snapshot.analystGrades.latestGrades.find(
-				(g) =>
-					g.action?.toLowerCase() === "downgrade" ||
-					g.action?.toLowerCase() === "down",
-			);
-			if (downgrade) {
+		// Cross-engine UICS quarantine / adverse consensus signal
+		if (consensusResult.status === "fulfilled" && consensusResult.value) {
+			const consensus = consensusResult.value;
+			if (
+				consensus.consensusStatus === "quarantined" ||
+				consensus.primaryRating === "SELL" ||
+				consensus.primaryRating === "STRONG SELL"
+			) {
 				reasons.push(
-					`Recent analyst downgrade from ${downgrade.previousGrade || "N/A"} to ${downgrade.newGrade || "N/A"}`,
+					`Cross-Engine UICS Alert - ${consensus.primaryRating}${consensus.quarantineReason ? ` (${consensus.quarantineReason})` : ""}`,
 				);
 			}
 		}
 
-		if (snapshot.growth?.epsGrowth != null && snapshot.growth.epsGrowth < 0) {
+		// Cross-engine high-conviction Algo SELL signal
+		if (algoSellResult.status === "fulfilled" && algoSellResult.value.length > 0) {
+			const algoSell = algoSellResult.value[0];
 			reasons.push(
-				`Declining earnings - EPS growth at ${(snapshot.growth.epsGrowth * 100).toFixed(1)}%`,
+				`Algo Signal Engine SELL - ${algoSell.strategy} strategy (${algoSell.confidenceScore}% confidence)`,
 			);
 		}
 
-		// ── Fix 3: screener_derived_metrics risk signals ──────────────────────────
-		// All sourced from OHLCV-computed screener_derived_metrics, not synthetic estimates.
-		const perf = snapshot.performance;
+		const snapshot = snapshotResult.status === "fulfilled" ? snapshotResult.value : null;
+		if (snapshot) {
+			if (
+				snapshot.dcf?.upsidePercent != null &&
+				snapshot.dcf.upsidePercent < -20
+			) {
+				reasons.push(
+					`Overvalued - DCF shows ${Math.abs(snapshot.dcf.upsidePercent).toFixed(1)}% downside`,
+				);
+			}
 
-		if (perf?.beta != null && perf.beta > 1.8) {
-			reasons.push(
-				`High market sensitivity - Beta ${perf.beta.toFixed(2)} (>1.8 amplifies drawdowns in corrections)`,
-			);
-		}
+			if (snapshot.fundamentals?.roic != null && snapshot.fundamentals.roic < 5) {
+				reasons.push(
+					`Low capital efficiency - ROIC at ${snapshot.fundamentals.roic.toFixed(1)}%`,
+				);
+			}
 
-		if (perf?.return1Y != null && perf.return1Y < 0) {
-			reasons.push(
-				`Sustained underperformance - 1Y return ${perf.return1Y.toFixed(1)}% (negative OHLCV-verified)`,
-			);
-		}
+			if (snapshot.technicals?.rsi != null && snapshot.technicals.rsi > 70) {
+				reasons.push(
+					`Technically overbought - RSI at ${snapshot.technicals.rsi.toFixed(1)}`,
+				);
+			}
 
-		if (perf?.maxDrawdown1Y != null && perf.maxDrawdown1Y < -35) {
-			reasons.push(
-				`Severe capital risk - Max 1Y drawdown ${perf.maxDrawdown1Y.toFixed(1)}% (systemic loss pattern)`,
-			);
-		}
+			if (snapshot.analystGrades?.latestGrades?.length) {
+				const downgrade = snapshot.analystGrades.latestGrades.find(
+					(g) =>
+						g.action?.toLowerCase() === "downgrade" ||
+						g.action?.toLowerCase() === "down",
+				);
+				if (downgrade) {
+					reasons.push(
+						`Recent analyst downgrade from ${downgrade.previousGrade || "N/A"} to ${downgrade.newGrade || "N/A"}`,
+					);
+				}
+			}
 
-		if (perf?.returnVsNifty1Y != null && perf.returnVsNifty1Y < -15) {
-			reasons.push(
-				`Alpha deficit - ${perf.returnVsNifty1Y.toFixed(1)}% vs Nifty over 1Y (persistent underperformance vs benchmark)`,
-			);
+			if (snapshot.growth?.epsGrowth != null && snapshot.growth.epsGrowth < 0) {
+				reasons.push(
+					`Declining earnings - EPS growth at ${(snapshot.growth.epsGrowth * 100).toFixed(1)}%`,
+				);
+			}
+
+			// ── Fix 3: screener_derived_metrics risk signals ──────────────────────────
+			// All sourced from OHLCV-computed screener_derived_metrics, not synthetic estimates.
+			const perf = snapshot.performance;
+
+			if (perf?.beta != null && perf.beta > 1.8) {
+				reasons.push(
+					`High market sensitivity - Beta ${perf.beta.toFixed(2)} (>1.8 amplifies drawdowns in corrections)`,
+				);
+			}
+
+			if (perf?.return1Y != null && perf.return1Y < 0) {
+				reasons.push(
+					`Sustained underperformance - 1Y return ${perf.return1Y.toFixed(1)}% (negative OHLCV-verified)`,
+				);
+			}
+
+			if (perf?.maxDrawdown1Y != null && perf.maxDrawdown1Y < -35) {
+				reasons.push(
+					`Severe capital risk - Max 1Y drawdown ${perf.maxDrawdown1Y.toFixed(1)}% (systemic loss pattern)`,
+				);
+			}
+
+			if (perf?.returnVsNifty1Y != null && perf.returnVsNifty1Y < -15) {
+				reasons.push(
+					`Alpha deficit - ${perf.returnVsNifty1Y.toFixed(1)}% vs Nifty over 1Y (persistent underperformance vs benchmark)`,
+				);
+			}
 		}
 	} catch (error: any) {
 		logger.error(
-			`[RebalancingEngine] Error fetching enriched rebalance reasons for ${symbol}:`,
+			`[RebalancingEngine] Error fetching enriched rebalance reasons for ${upperSymbol}:`,
 			error.message,
 		);
 	}

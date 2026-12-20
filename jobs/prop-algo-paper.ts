@@ -109,6 +109,7 @@ async function runJobBody(): Promise<number> {
 		);
 
 		await propAlgoPaperEngine.ensureInitialized();
+		await propAlgoPaperEngine.refreshDeskAlgoSignalsIfStale(marketFilter);
 		const res = await propAlgoPaperEngine.runPaperEvaluationCycle("cron", marketFilter);
 
 		logger.info(`[${JOB_NAME}] ${session} paper evaluation cycle completed`, {

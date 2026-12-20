@@ -26,9 +26,11 @@
  *   - Event logged: AUTO_REBALANCE_APPLIED / REBALANCE_QUEUED_FOR_APPROVAL
  */
 
-import { db } from "../db";
-import { sql, eq } from "drizzle-orm";
+import { db, readDb } from "../db";
+import { sql, eq, and, gte } from "drizzle-orm";
 import { modelPortfolios, faspAdvisoryOutputs } from "../../shared/schema";
+import { dailyPicks } from "@shared/schema/ai";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import { logger } from "../logger";
 import { detectRegime, MarketRegime } from "./market-regime-detector";
 import {
@@ -564,6 +566,29 @@ export async function autoApplyHighConfidenceSwaps(
   const allPortfolios = await db.select().from(modelPortfolios);
   const portfolioMap = new Map(allPortfolios.map(p => [p.id, p]));
 
+  // Cross-engine synergy: preload active fresh POTD BUY convictions (last 7d) via readDb
+  const activePotdSymbols = new Set<string>();
+  const activePotdIsins = new Set<string>();
+  try {
+    const cutoff7d = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString().split("T")[0];
+    const potdRows = await readDb
+      .select({ symbol: dailyPicks.symbol, isin: dailyPicks.isin })
+      .from(dailyPicks)
+      .where(and(eq(dailyPicks.status, "live"), gte(dailyPicks.recoDate, cutoff7d)));
+    for (const row of potdRows) {
+      if (row.symbol) activePotdSymbols.add(row.symbol.toUpperCase());
+      if (row.isin) activePotdIsins.add(row.isin.toUpperCase());
+    }
+  } catch (potdErr: unknown) {
+    logger.warn("[Rebalance] Non-fatal POTD conviction preload skipped", {
+      event: "REBALANCE_POTD_PRELOAD_WARN",
+      user_id: "SYSTEM",
+      status: "degraded",
+      latency_ms: 0,
+      error: potdErr instanceof Error ? potdErr.message : String(potdErr),
+    });
+  }
+
   const results: AutoApplyResult[] = [];
 
   // Group suggestions by portfolio
@@ -638,16 +663,53 @@ export async function autoApplyHighConfidenceSwaps(
         continue;
       }
 
-      const best = suggestion.alternatives[0];
       const idx = holdings.findIndex(
         (h: any) =>
           (h.name && h.name.toLowerCase() === suggestion.alphaDragHolding.name.toLowerCase()) ||
           (suggestion.alphaDragHolding.symbol && h.symbol && h.symbol.toUpperCase() === suggestion.alphaDragHolding.symbol.toUpperCase()) ||
           (h.rank != null && h.rank === suggestion.alphaDragHolding.rank)
       );
-      if (idx === -1 || !best) continue;
+      if (idx === -1 || suggestion.alternatives.length === 0) continue;
 
       const old = holdings[idx];
+
+      // Cross-engine rule POTD_BUY_REBAL_SELL: defer full auto-swap on active POTD BUY convictions
+      const oldSym = old.symbol ? String(old.symbol).toUpperCase() : "";
+      const oldIsin = old.isin ? String(old.isin).toUpperCase() : "";
+      if ((oldSym && activePotdSymbols.has(oldSym)) || (oldIsin && activePotdIsins.has(oldIsin))) {
+        queued.push(
+          `${suggestion.alphaDragHolding.name} → deferred: active POTD BUY conviction (POTD_BUY_REBAL_SELL)`
+        );
+        continue;
+      }
+
+      // Cross-engine UICS Buy Gatekeeper + POTD_BUY_REBAL_BUY tie-breaker on replacement candidates
+      const approvedAlternatives: typeof suggestion.alternatives = [];
+      for (const alt of suggestion.alternatives) {
+        if (!alt.symbol) {
+          approvedAlternatives.push(alt);
+          continue;
+        }
+        try {
+          const uics = await unifiedInstrumentConsensusService.isBuyAllowed(alt.symbol);
+          if (uics.allowed) approvedAlternatives.push(alt);
+        } catch {
+          approvedAlternatives.push(alt);
+        }
+      }
+      if (approvedAlternatives.length === 0) {
+        queued.push(
+          `${suggestion.alphaDragHolding.name} → blocked: replacement quarantined by UICS`
+        );
+        continue;
+      }
+      const best =
+        approvedAlternatives.find(
+          (alt) =>
+            (alt.symbol && activePotdSymbols.has(alt.symbol.toUpperCase())) ||
+            (alt.isin && activePotdIsins.has(alt.isin.toUpperCase())),
+        ) ?? approvedAlternatives[0];
+
       holdings[idx] = {
         ...old,
         name: best.name,

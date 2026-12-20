@@ -529,12 +529,13 @@ run_job_update_bg "fintekpro-picks-squareoff" upsert_job fintekpro-picks-squareo
   --task-timeout=300
 
 run_job_update_bg "fintekpro-rebalance" upsert_job fintekpro-rebalance \
+  $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=2 \
-  --set-env-vars="NODE_OPTIONS=--max-old-space-size=1536" \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/rebalance.js" \
-  --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest" \
+  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,GROQ_API_KEY=GROQ_API_KEY:latest" \
   --max-retries=1 \
   --task-timeout=1200
 
@@ -550,7 +551,7 @@ run_job_update_bg "fintekpro-premarket-watchdog" upsert_job fintekpro-premarket-
   --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/premarket-watchdog.js" \
-  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,SANDBOX_API_KEY=SANDBOX_API_KEY:latest,SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FMP_API_KEY=FMP_API_KEY:latest" \
+  --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,SANDBOX_API_KEY=SANDBOX_API_KEY:latest,SANDBOX_API_SECRET=SANDBOX_API_SECRET:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FMP_API_KEY=FMP_API_KEY:latest,ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest" \
   --max-retries=1 \
   --task-timeout=300
 
@@ -585,7 +586,7 @@ run_job_update_bg "fintekpro-prop-algo-paper" upsert_job fintekpro-prop-algo-pap
   $VPC_CONNECTOR_FLAG \
   --memory=2Gi \
   --cpu=2 \
-  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536" \
+  --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=1536,FINTEKPRO_BENCHMARKS_SHEET_ID=1xzD7NAwDkFZwcuF6ytydbEcE5t5QEre8kQvomcSmHnI" \
   --command="node" \
   --args="dist/jobs/prop-algo-paper.js" \
   --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,ALPACA_TRADING_API_KEY=ALPACA_TRADING_API_KEY:latest,ALPACA_TRADING_SECRET_KEY=ALPACA_TRADING_SECRET_KEY:latest" \
@@ -620,6 +621,38 @@ if [ "$JOB_FAILURES" -gt 0 ]; then
   exit 1
 fi
 echo "✅ All ${#JOB_PIDS[@]} Cloud Run Jobs updated in parallel — next executions will have DB access + latest code."
+
+# ── Ensure Intraday 30-min POTD Refresh Cloud Scheduler trigger exists ────────
+INTRADAY_TRIGGER="fintekpro-picks-intraday-refresh-trigger"
+INTRADAY_URI="https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/fintekpro-picks-refresh:run"
+SCHEDULER_SA="124901641600-compute@developer.gserviceaccount.com"
+echo ""
+echo "⏰ Ensuring Cloud Scheduler trigger ${INTRADAY_TRIGGER} (0,30 10-14 * * 1-5 Asia/Kolkata)..."
+if gcloud scheduler jobs describe "$INTRADAY_TRIGGER" --location="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud scheduler jobs update http "$INTRADAY_TRIGGER" \
+    --location="$REGION" \
+    --project="$PROJECT_ID" \
+    --schedule="0,30 10-14 * * 1-5" \
+    --time-zone="Asia/Kolkata" \
+    --uri="$INTRADAY_URI" \
+    --http-method=POST \
+    --oauth-service-account-email="$SCHEDULER_SA" \
+    --oauth-token-scope="https://www.googleapis.com/auth/cloud-platform" \
+    --description="Refreshes live POTD prices, trailing stops, and target/stoploss hits every 30 min during NSE session (10:00–14:30 IST)" \
+    --quiet >/dev/null && echo "  ✅ ${INTRADAY_TRIGGER} updated"
+else
+  gcloud scheduler jobs create http "$INTRADAY_TRIGGER" \
+    --location="$REGION" \
+    --project="$PROJECT_ID" \
+    --schedule="0,30 10-14 * * 1-5" \
+    --time-zone="Asia/Kolkata" \
+    --uri="$INTRADAY_URI" \
+    --http-method=POST \
+    --oauth-service-account-email="$SCHEDULER_SA" \
+    --oauth-token-scope="https://www.googleapis.com/auth/cloud-platform" \
+    --description="Refreshes live POTD prices, trailing stops, and target/stoploss hits every 30 min during NSE session (10:00–14:30 IST)" \
+    --quiet >/dev/null && echo "  ✅ ${INTRADAY_TRIGGER} created"
+fi
 
 # ── Firebase Hosting Deploy (serves the static frontend at partner.fintekpro.com) ──
 if [ "${SKIP_FIREBASE:-0}" = "1" ]; then

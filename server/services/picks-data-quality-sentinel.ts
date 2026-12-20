@@ -364,6 +364,7 @@ export class PicksDataQualitySentinel {
    * Runs the complete quality audit and self-healing cycle on daily_picks
    */
   public async auditAndAutoHeal(): Promise<PicksQualityAuditReport> {
+    const startMs = Date.now();
     const timestamp = new Date().toISOString();
     const violations: PickQualityViolation[] = [];
     let autoHealedCount = 0;
@@ -561,6 +562,18 @@ export class PicksDataQualitySentinel {
         );
       }
 
+      telemetryBus.report({
+        engineId: "picks-data-quality-sentinel",
+        engineName: "POTD Data Quality & Auto-Heal Sentinel",
+        category: "Data Quality",
+        reportedAt: timestamp,
+        latencyMs: Date.now() - startMs,
+        qualityScore: Math.max(50, 100 - violations.length * 5),
+        itemsProcessed: picks.length,
+        errorCount: 0,
+        meta: { violationsFound: violations.length, autoHealedCount },
+      });
+
       return {
         timestamp,
         totalPicksAudited: picks.length,
@@ -568,8 +581,14 @@ export class PicksDataQualitySentinel {
         autoHealedCount,
         violations,
       };
-    } catch (err: any) {
-      logger.error("[PicksDataQualitySentinel] Audit error:", err?.message);
+    } catch (err: unknown) {
+      logger.error("[PicksDataQualitySentinel] Audit error", {
+        event: "PICKS_SENTINEL_AUDIT_ERROR",
+        user_id: "SYSTEM",
+        latency_ms: Date.now() - startMs,
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      });
       return {
         timestamp,
         totalPicksAudited: 0,

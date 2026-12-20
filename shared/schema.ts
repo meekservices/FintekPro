@@ -11247,7 +11247,7 @@ export type InsertRegulatoryAuditPack = z.infer<typeof insertRegulatoryAuditPack
 // Signals are suggestions; execution always requires explicit user approval.
 export const algoSignals = pgTable("algo_signals", {
   id:                serial("id").primaryKey(),
-  userId:            integer("user_id").references(() => users.id),
+  userId:            varchar("user_id").references(() => users.id),
   symbol:            varchar("symbol", { length: 20 }).notNull(),
   companyName:       varchar("company_name", { length: 200 }),
   // "composite" | "sma_crossover" | "rsi" | "momentum"

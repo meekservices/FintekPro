@@ -658,6 +658,71 @@ class EngineLearningOrchestrator {
         category: "AI Orchestration",
         defaultCalibration: "Bounded Sizing [0.55x–1.15x] & ATR Stop [1.60x–2.30x] Closed-Loop Attribution Active",
       },
+      "alpha-strategy-baskets": {
+        name: "Bharat AlphaBaskets Monthly Strategy Engine",
+        category: "Alpha Generation",
+        defaultCalibration: "Monthly ML Composite & Factor Cohort Rebalance Active",
+      },
+      "financial-health-engine": {
+        name: "5-Pillar Financial Health & 6-Model Fair Value Engine",
+        category: "Alpha Generation",
+        defaultCalibration: "Multi-Model Fair Value & Fundamental Quality Scoring Active",
+      },
+      "central-macro-context-bus": {
+        name: "Central Macro Context Bus",
+        category: "Risk & Regime",
+        defaultCalibration: "Cross-Engine Live Macro Regime & Tripwire Broadcast Active",
+      },
+      "black-litterman-engine": {
+        name: "Black-Litterman Tactical Overlay Engine",
+        category: "Portfolio",
+        defaultCalibration: "Bayesian Equilibrium Returns & View Blending Active",
+      },
+      "unified-ai-recommendation-engine": {
+        name: "Unified AI Recommendation Engine",
+        category: "AI Orchestration",
+        defaultCalibration: "FASP-AI Multi-Asset Suitability & Consensus Gating Active",
+      },
+      "picks-data-quality-sentinel": {
+        name: "POTD Data Quality & Auto-Heal Sentinel",
+        category: "Data Quality",
+        defaultCalibration: "MAD Outlier, Split-Shock & Boundary Quarantine Surveillance Active",
+      },
+      "signal-orchestrator": {
+        name: "POTD & Rebalance Signal Orchestrator",
+        category: "AI Orchestration",
+        defaultCalibration: "Deterministic Conflict Resolution (POTD vs Rebalance) Active",
+      },
+      "portfolio-alpha-synergy": {
+        name: "Core-Satellite Model Portfolio & AlphaBaskets Synergy Engine",
+        category: "Portfolio",
+        defaultCalibration: "Core-Satellite Weight Blending & Conviction Synergy Active",
+      },
+      "potd-derivatives-engine": {
+        name: "POTD Derivatives Strategy Engine",
+        category: "Advisory",
+        defaultCalibration: "Defined-Risk F&O Spread & POP Guardrails Active",
+      },
+      "execution-tca": {
+        name: "Post-Trade Execution TCA Engine",
+        category: "Transaction",
+        defaultCalibration: "Implementation Shortfall & Slippage Attribution Active",
+      },
+      "stat-arb-cointegration": {
+        name: "Stat-Arb Cointegration Engine",
+        category: "Quant",
+        defaultCalibration: "Engle-Granger Spread Z-Score & Half-Life Monitoring Active",
+      },
+      "volatility-surface": {
+        name: "Volatility Surface & Skew Engine",
+        category: "Quant",
+        defaultCalibration: "Implied Vol Term Structure & Skew Calibration Active",
+      },
+      "portfolio-pre-trade-risk": {
+        name: "Portfolio Greeks & Pre-Trade Risk Engine",
+        category: "Risk",
+        defaultCalibration: "Pre-Trade Greeks, Concentration & Margin Limit Checks Active",
+      },
     };
 
     // Index all statuses by engineId

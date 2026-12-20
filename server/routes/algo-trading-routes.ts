@@ -202,7 +202,10 @@ router.get(
 				.select()
 				.from(algoSignals)
 				.where(
-					and(eq(algoSignals.id, signalId), eq(algoSignals.userId, userId)),
+					and(
+						eq(algoSignals.id, signalId),
+						eq(algoSignals.userId, String(userId)),
+					),
 				)
 				.limit(1);
 

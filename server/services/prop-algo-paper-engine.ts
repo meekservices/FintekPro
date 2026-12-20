@@ -13,8 +13,8 @@
  *   - Promotion from PAPER_TRADING -> UPSTOX_SANDBOX -> UPSTOX_LIVE is hard-blocked unless all gates pass
  */
 
-import { db } from "../db";
-import { algoSignals, listedStocks } from "@shared/schema";
+import { db, readDb } from "../db";
+import { algoSignals, goldenPrices, listedStocks } from "@shared/schema";
 import { dailyPicks } from "@shared/schema/ai";
 import { alphaStrategyCohorts } from "@shared/schema/alpha-baskets";
 import {
@@ -28,13 +28,14 @@ import {
 	type PropPaperTrade,
 	type RmsAuditDetails,
 } from "@shared/schema/prop-algo-paper";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { riskEngine } from "./compliance/riskEngine";
 import { monthlyProfitTargetService } from "./own-account/monthly-profit-target-service";
 import { propTradeOutcomeLearner } from "./prop-trade-outcome-learner";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import {
 	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
@@ -2107,6 +2108,59 @@ class PropAlgoPaperEngine {
 			}
 		}
 
+		// 1.5) Tier-1.5 SSOT fallback: golden_prices (last 7d, unflagged) before listedStocks DB cache
+		const missingAfterBroker = symbols.filter((s) => !map.has(s));
+		if (missingAfterBroker.length > 0) {
+			try {
+				const cutoff7d = new Date(Date.now() - 7 * 24 * 3600 * 1000)
+					.toISOString()
+					.split("T")[0];
+				const gpRows = await readDb
+					.select({
+						symbol: goldenPrices.symbol,
+						price: goldenPrices.price,
+						changePercent: goldenPrices.changePercent,
+						isin: goldenPrices.isin,
+						currency: goldenPrices.currency,
+						priceDate: goldenPrices.priceDate,
+					})
+					.from(goldenPrices)
+					.where(
+						and(
+							inArray(goldenPrices.symbol, missingAfterBroker),
+							eq(goldenPrices.isFlagged, false),
+							gte(goldenPrices.priceDate, cutoff7d),
+						),
+					)
+					.orderBy(desc(goldenPrices.priceDate));
+
+				for (const row of gpRows) {
+					const sym = row.symbol;
+					if (!sym || map.has(sym)) continue;
+					const rawPrice = Number(row.price);
+					if (Number.isFinite(rawPrice) && rawPrice > 0) {
+						const inrPrice =
+							row.currency === "USD" || usUniverse.has(sym)
+								? rawPrice * this.liveUsdInrRate
+								: rawPrice;
+						map.set(sym, {
+							price: Number(inrPrice.toFixed(4)),
+							dayChangePct: Number(row.changePercent) || 0,
+							isin: row.isin || null,
+						});
+					}
+				}
+			} catch (gpErr: unknown) {
+				logger.warn("[PropAlgoPaperEngine] Tier-1.5 golden_prices fallback unavailable", {
+					event: "PROP_PAPER_GOLDEN_PRICES_FALLBACK_WARN",
+					user_id: "SYSTEM_PROP_DESK",
+					status: "degraded",
+					latency_ms: 0,
+					error: gpErr instanceof Error ? gpErr.message : String(gpErr),
+				});
+			}
+		}
+
 		// 2) Fallback: Fetch any unresolved India/US symbols from listedStocks DB cache
 		const missingSymbols = symbols.filter((s) => !map.has(s));
 		if (missingSymbols.length > 0) {
@@ -2344,6 +2398,79 @@ class PropAlgoPaperEngine {
 	}
 
 	/**
+	 * Purpose: Refreshes pending system-desk `algo_signals` (`user_id IS NULL`) for active India or US
+	 *   prop algo universes whenever signals are older than 2 hours, so `model-portfolio-core` and
+	 *   `alpaca-us-*` pods consume live SMA/RSI/Momentum signals instead of static seed fallbacks.
+	 * Inputs: marketFilter ("all" | "india" | "us").
+	 * Outputs: { refreshed: number; skippedFresh: boolean }.
+	 * Edge cases: Non-fatal on provider/DB errors; enforces a 2-hour freshness short-circuit via `readDb`.
+	 */
+	public async refreshDeskAlgoSignalsIfStale(
+		marketFilter: "all" | "india" | "us" = "all",
+	): Promise<{ refreshed: number; skippedFresh: boolean }> {
+		const startMs = Date.now();
+		try {
+			const targetSeeds = DEFAULT_ENGINE_SEEDS.filter((seed) => {
+				if (marketFilter === "india") return seed.engineId === "model-portfolio-core";
+				if (marketFilter === "us") return US_ENGINE_IDS.has(seed.engineId);
+				return seed.engineId === "model-portfolio-core" || US_ENGINE_IDS.has(seed.engineId);
+			});
+			const regionalSymbols = Array.from(
+				new Set(targetSeeds.flatMap((seed) => [...seed.universe])),
+			);
+			if (regionalSymbols.length === 0) {
+				return { refreshed: 0, skippedFresh: true };
+			}
+
+			const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+			const freshRows = await readDb
+				.select({ symbol: algoSignals.symbol })
+				.from(algoSignals)
+				.where(
+					and(
+						isNull(algoSignals.userId),
+						eq(algoSignals.status, "pending"),
+						inArray(algoSignals.symbol, regionalSymbols),
+						gte(algoSignals.createdAt, twoHoursAgo),
+					),
+				)
+				.limit(1);
+
+			if (freshRows.length > 0) {
+				return { refreshed: 0, skippedFresh: true };
+			}
+
+			const { algoSignalEngine } = await import("./algo-signal-engine");
+			const generated = await algoSignalEngine.generateSignals(
+				regionalSymbols.slice(0, 20),
+				null,
+				"moderate",
+				"short",
+			);
+
+			logger.info("[PropAlgoPaperEngine] Autonomous desk algo_signals refreshed", {
+				event: "PROP_ALGO_DESK_SIGNALS_REFRESHED",
+				user_id: "SYSTEM_PROP_DESK",
+				marketFilter,
+				refreshedCount: generated.length,
+				latency_ms: Date.now() - startMs,
+				status: "success",
+			});
+			return { refreshed: generated.length, skippedFresh: false };
+		} catch (err: unknown) {
+			logger.warn("[PropAlgoPaperEngine] Non-fatal desk algo_signals warmup skipped", {
+				event: "PROP_ALGO_DESK_SIGNALS_REFRESH_WARN",
+				user_id: "SYSTEM_PROP_DESK",
+				marketFilter,
+				latency_ms: Date.now() - startMs,
+				status: "degraded",
+				error: err instanceof Error ? err.message : String(err),
+			});
+			return { refreshed: 0, skippedFresh: false };
+		}
+	}
+
+	/**
 	 * Auto-refreshes `algo_signals` for the active prop universe when recent signals (<6h) are absent,
 	 * ensuring US Alpaca and India core pods never starve on an empty `algo_signals` table.
 	 */
@@ -2352,10 +2479,10 @@ class PropAlgoPaperEngine {
 	): Promise<void> {
 		try {
 			const sixHoursAgo = new Date(Date.now() - 6 * 3600 * 1000);
-			const freshExisting = await db
+			const freshExisting = await readDb
 				.select({ id: algoSignals.id })
 				.from(algoSignals)
-				.where(sql`${algoSignals.createdAt} >= ${sixHoursAgo}`)
+				.where(and(isNull(algoSignals.userId), gte(algoSignals.createdAt, sixHoursAgo)))
 				.limit(1);
 			if (freshExisting.length > 0) return;
 
@@ -2370,7 +2497,7 @@ class PropAlgoPaperEngine {
 
 			const { algoSignalEngine } = await import("./algo-signal-engine");
 			await Promise.race([
-				algoSignalEngine.generateSignals(symbols, 0, "moderate", "short"),
+				algoSignalEngine.generateSignals(symbols, null, "moderate", "short"),
 				new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
 			]);
 		} catch (err: unknown) {
@@ -3417,6 +3544,24 @@ class PropAlgoPaperEngine {
 				if (!chosen) {
 					skippedNoPrice++;
 				} else {
+					// Cross-engine UICS Quarantine Gate: never open BUY on adversely quarantined securities
+					const uicsGate = await unifiedInstrumentConsensusService
+						.isBuyAllowed(chosen.symbol)
+						.catch(() => ({ allowed: true, consensusStatus: "approved" as const, reason: undefined }));
+					if (!uicsGate.allowed) {
+						rmsBlocked++;
+						logger.warn("[PropAlgoPaperEngine] Blocked BUY entry due to UICS quarantine", {
+							event: "PROP_PAPER_UICS_QUARANTINE_BLOCKED",
+							user_id: "SYSTEM_PROP_DESK",
+							engineId: seed.engineId,
+							symbol: chosen.symbol,
+							reason: uicsGate.reason,
+							latency_ms: 0,
+							status: "blocked",
+						});
+						continue;
+					}
+
 					const freshAccount = (
 						await db
 							.select()

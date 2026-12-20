@@ -2083,6 +2083,8 @@ crypto_status VARCHAR,
 			console.error("[Migration] algo_signals table error:", e?.message);
 		}
 
+		await ensureAdminSettingsTable();
+
 		console.log("✅ Critical schema repairs complete");
 
 		// ── Fix 15: model_portfolios — SEBI compliance + return optimisation columns ─
@@ -8448,5 +8450,44 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");
   } catch (err: any) {
     console.warn("  ⚠️ [GapFix] Non-fatal migration error:", err?.message?.slice(0, 200));
+  }
+}
+
+/**
+ * Ensures the `admin_settings` key-value configuration table and all expected columns/indexes exist.
+ *
+ * Purpose: Guarantees closed-loop persistence for PickOutcomeAnalyzer, EngineLearningOrchestrator,
+ *   PropTradeOutcomeLearner, AiPortfolioOptimizer, MonthlyProfitTargetService, and CentralBankPolicyService.
+ * Inputs: Optional PostgreSQL pool instance (defaults to primary `db`).
+ * Outputs: Resolves when DDL checks complete (non-fatal warning logged on error).
+ * Edge cases: Fully idempotent across repeated runs and existing legacy schemas missing columns or indexes.
+ */
+export async function ensureAdminSettingsTable(poolInstance?: any): Promise<void> {
+  try {
+    const pool = poolInstance ?? (await import("../db")).pool;
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS admin_settings (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        key VARCHAR NOT NULL UNIQUE,
+        value JSONB,
+        description TEXT,
+        updated_by VARCHAR,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS id VARCHAR DEFAULT gen_random_uuid()::text;
+      UPDATE admin_settings SET id = gen_random_uuid()::text WHERE id IS NULL;
+      ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS key VARCHAR;
+      ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS value JSONB;
+      ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS description TEXT;
+      ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS updated_by VARCHAR;
+      ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_admin_settings_key ON admin_settings (key);
+    `);
+    console.log("  ✅ admin_settings table & unique key index verified");
+  } catch (err: unknown) {
+    console.warn(
+      "  ⚠️ [admin_settings] Non-fatal schema repair warning:",
+      err instanceof Error ? err.message : String(err),
+    );
   }
 }

@@ -23,6 +23,7 @@ import {
   ensureMultiVendorInstrumentMasterColumns,
   ensureIrisCatalogTables,
   ensureStrategyBacktestRunsTable,
+  ensureAdminSettingsTable,
 } from "./schema-repairs";
 import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
@@ -520,6 +521,7 @@ async function main() {
     { name: "ensureMultiVendorInstrumentMasterColumns", fn: ensureMultiVendorInstrumentMasterColumns },
     { name: "ensureIrisCatalogTables", fn: ensureIrisCatalogTables },
     { name: "ensureStrategyBacktestRunsTable", fn: ensureStrategyBacktestRunsTable },
+    { name: "ensureAdminSettingsTable", fn: ensureAdminSettingsTable },
   ];
   for (const { name, fn } of parityRepairs) {
     try {

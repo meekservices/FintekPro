@@ -194,6 +194,9 @@ class EngineTelemetryBus {
       { id: "proposal-execution-engine", name: "Proposal Execution Engine", category: "Execution & Rebalancing" },
       { id: "institutional-tearsheet", name: "Screener Institutional Tear-Sheet Engine", category: "Alpha Generation" },
       { id: "prop-algo-paper-engine", name: "PRO Algo Paper & Live-OMS Engine", category: "Transaction" },
+      { id: "prop-trade-outcome-learner", name: "Prop Desk Closed-Loop Outcome Learner", category: "AI Orchestration" },
+      { id: "picks-data-quality-sentinel", name: "POTD Data Quality & Auto-Heal Sentinel", category: "Data Quality" },
+      { id: "signal-orchestrator", name: "POTD & Rebalance Signal Orchestrator", category: "AI Orchestration" },
       { id: "etrade-schedule-fa-engine", name: "E*TRADE Schedule FA & US Estate Tax Engine", category: "Compliance" },
       { id: "model-portfolio-execution-manager", name: "Model Portfolio Execution Manager", category: "Execution & Rebalancing" },
     ];
@@ -208,22 +211,31 @@ class EngineTelemetryBus {
    */
   report(report: EngineReport): void {
     try {
-      const { engineId, engineName, category } = report;
+      const canonicalId =
+        report.engineId === "long-short-algo-engine"
+          ? "long-short-algo"
+          : report.engineId;
+      const normalizedReport: EngineReport =
+        canonicalId === report.engineId
+          ? report
+          : { ...report, engineId: canonicalId };
+      const { engineName, category } = normalizedReport;
+      const engineId = canonicalId;
       this._meta.set(engineId, { name: engineName, category });
 
       const buf = this._buffer.get(engineId) ?? [];
-      buf.push(report);
+      buf.push(normalizedReport);
       if (buf.length > MAX_REPORTS_PER_ENGINE) {
         buf.splice(0, buf.length - MAX_REPORTS_PER_ENGINE);
       }
       this._buffer.set(engineId, buf);
 
       // Track regime from regime detection engine
-      if (engineId === "ai-regime-detection" && report.meta?.regime) {
-        this._latestRegime = String(report.meta.regime);
+      if (engineId === "ai-regime-detection" && normalizedReport.meta?.regime) {
+        this._latestRegime = String(normalizedReport.meta.regime);
       }
 
-      void this._persistToRedis(engineId, report);
+      void this._persistToRedis(engineId, normalizedReport);
 
       logger.info("[TelemetryBus] Engine report recorded", {
         event: "ENGINE_TELEMETRY_REPORT",

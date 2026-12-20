@@ -17,10 +17,12 @@
 // NOTE: @ts-nocheck maintained for compatibility — targeted type fixes tracked in CC-1 backlog
 import { db, readDb } from "../db";
 import { algoSignals, users, screenerPriceHistory, strategyBacktestRuns } from "@shared/schema";
-import { eq, and, inArray, lt, desc, asc, sql, gte, lte } from "drizzle-orm";
+import { eq, and, inArray, isNull, lt, desc, asc, sql, gte, lte } from "drizzle-orm";
 import { alpacaMarketDataService } from "./alpaca-market-data-service";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
 import { centralMacroContextBus } from "./macro/central-macro-context-bus";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import { auditLog } from "../middleware/audit-trail";
 import { auditLogService } from "./audit-log-service";
 import { logger } from "../logger";
@@ -118,34 +120,36 @@ class AlgoSignalEngine {
 	private readonly MODEL = MODEL_VERSION;
 
 	/**
-	 * Generate signals for a list of symbols.
-	 * Persists results to algo_signals table.
-	 *
-	 * @param symbols      List of US ticker symbols (e.g. ["AAPL", "MSFT"])
-	 * @param userId       FintekPro user ID (for per-user signals)
-	 * @param riskProfile  User's risk tolerance
-	 * @param horizon      Investment horizon
-	 * @returns            Generated signal records (unsaved IDs — query DB after)
+	 * Purpose: Generate FASP-AI v1.0 compliant trading signals for a list of symbols and persist to `algo_signals`.
+	 * Inputs: symbols (up to 20 tickers), userId (user ID string/number, or null for autonomous system-desk refreshes),
+	 *   riskProfile, horizon.
+	 * Outputs: Generated SignalResult array persisted to `algo_signals`.
+	 * Edge cases: Skips symbols with <21 real bars (fail-closed); downgrades BUY signals quarantined by UICS to "watch";
+	 *   uses `isNull(algoSignals.userId)` when expiring stale system-desk signals.
 	 */
 	async generateSignals(
 		symbols: string[],
-		userId: number,
+		userId: string | number | null,
 		riskProfile: RiskProfile = "moderate",
 		horizon: InvestmentHorizon = "medium",
 	): Promise<SignalResult[]> {
 		const startMs = Date.now();
+		const normalizedUserId: string | null =
+			userId === null || userId === undefined || String(userId).trim() === ""
+				? null
+				: String(userId);
 		const upperSymbols = [
 			...new Set(symbols.map((s) => s.toUpperCase())),
 		].slice(0, 20); // cap at 20
 
 		logger.info("[AlgoEngine] Generating signals", {
-			userId,
+			userId: normalizedUserId ?? "SYSTEM_DESK",
 			symbols: upperSymbols,
 			riskProfile,
 		});
 
-		// Expire any stale pending signals for this user+symbols
-		await this._expireStaleSignals(userId, upperSymbols);
+		// Expire any stale pending signals for this user/desk + symbols
+		await this._expireStaleSignals(normalizedUserId, upperSymbols);
 
 		// Dual-Market Bar Fetching (Alpaca for US, Upstox for Indian NSE/BSE)
 		const end = new Date();
@@ -327,8 +331,39 @@ class AlgoSignalEngine {
 					}
 				}
 
+				// Cross-engine UICS synergy: never emit BUY on quarantined equities
+				if (result.signal === "buy") {
+					try {
+						const uics = await unifiedInstrumentConsensusService.isBuyAllowed(result.symbol);
+						if (!uics.allowed) {
+							result.signal = "watch";
+							(result.factors as any).uicsQuarantineReason =
+								uics.reason ?? "Quarantined by UICS";
+						}
+					} catch {
+						/* non-fatal UICS lookup fallback */
+					}
+				}
+
+				// Cross-engine UICS feedback: propagate high-conviction algorithmic SELL breakdowns
+				if (result.signal === "sell" && result.confidenceScore >= 78) {
+					void unifiedInstrumentConsensusService
+						.evaluateConsensus({
+							symbol: result.symbol,
+							signals: {
+								aiAdvisory: {
+									confidence: result.confidenceScore,
+									recommendation: "SELL",
+									updatedAt: new Date().toISOString(),
+								},
+							},
+							source: "algo_signal_engine",
+						})
+						.catch(() => {});
+				}
+
 				rowsToInsert.push({
-					userId,
+					userId: normalizedUserId,
 					symbol: result.symbol,
 					strategy: result.strategy,
 					signal: result.signal,
@@ -370,7 +405,7 @@ class AlgoSignalEngine {
 			riskLevel: "low",
 			details: {
 				event: "ALGO_SIGNAL_GENERATED",
-				user_id: userId,
+				user_id: normalizedUserId ?? "SYSTEM_DESK",
 				input_context: { symbols: upperSymbols, riskProfile, horizon },
 				output_summary: {
 					generated: results.length,
@@ -386,6 +421,23 @@ class AlgoSignalEngine {
 			},
 		}).catch(() => {});
 
+		telemetryBus.report({
+			engineId: "long-short-algo",
+			engineName: "Long-Short Strategy & Algorithmic Signal Engine",
+			category: "Alpha Generation",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - startMs,
+			qualityScore: results.length > 0 ? 92 : 78,
+			itemsProcessed: upperSymbols.length,
+			errorCount: 0,
+			meta: {
+				signalsGenerated: results.length,
+				buyCount: results.filter((r) => r.signal === "buy").length,
+				sellCount: results.filter((r) => r.signal === "sell").length,
+				deskMode: normalizedUserId === null,
+			},
+		});
+
 		return results;
 	}
 
@@ -393,7 +445,7 @@ class AlgoSignalEngine {
 	 * List signals for a user with optional filters.
 	 */
 	async listSignals(
-		userId: number,
+		userId: string | number,
 		filters: {
 			status?: string;
 			symbol?: string;
@@ -404,7 +456,7 @@ class AlgoSignalEngine {
 		const { status, symbol, limit = 20, page = 1 } = filters;
 		const offset = (page - 1) * limit;
 
-		const conditions = [eq(algoSignals.userId, userId)];
+		const conditions = [eq(algoSignals.userId, String(userId))];
 		if (status) conditions.push(eq(algoSignals.status, status));
 		if (symbol) conditions.push(eq(algoSignals.symbol, symbol.toUpperCase()));
 
@@ -425,7 +477,8 @@ class AlgoSignalEngine {
 	/**
 	 * Approve a signal — mark as approved and optionally link an order ID.
 	 */
-	async approveSignal(signalId: number, userId: number, orderId?: string) {
+	async approveSignal(signalId: number, userId: string | number, orderId?: string) {
+		const normalizedUserId = String(userId);
 		const [updated] = await db
 			.update(algoSignals)
 			.set({
@@ -434,7 +487,7 @@ class AlgoSignalEngine {
 				orderId: orderId || null,
 				updatedAt: new Date(),
 			})
-			.where(and(eq(algoSignals.id, signalId), eq(algoSignals.userId, userId)))
+			.where(and(eq(algoSignals.id, signalId), eq(algoSignals.userId, normalizedUserId)))
 			.returning();
 
 		if (!updated) throw new Error("Signal not found or not owned by user");
@@ -446,7 +499,7 @@ class AlgoSignalEngine {
 			riskLevel: "medium",
 			details: {
 				event: "ALGO_SIGNAL_APPROVED",
-				user_id: userId,
+				user_id: normalizedUserId,
 				signal_id: signalId,
 				symbol: updated.symbol,
 				signal: updated.signal,
@@ -463,7 +516,8 @@ class AlgoSignalEngine {
 	/**
 	 * Reject a signal — mark as rejected.
 	 */
-	async rejectSignal(signalId: number, userId: number) {
+	async rejectSignal(signalId: number, userId: string | number) {
+		const normalizedUserId = String(userId);
 		const [updated] = await db
 			.update(algoSignals)
 			.set({
@@ -471,7 +525,7 @@ class AlgoSignalEngine {
 				rejectedAt: new Date(),
 				updatedAt: new Date(),
 			})
-			.where(and(eq(algoSignals.id, signalId), eq(algoSignals.userId, userId)))
+			.where(and(eq(algoSignals.id, signalId), eq(algoSignals.userId, normalizedUserId)))
 			.returning();
 
 		if (!updated) throw new Error("Signal not found or not owned by user");
@@ -483,7 +537,7 @@ class AlgoSignalEngine {
 			riskLevel: "low",
 			details: {
 				event: "ALGO_SIGNAL_REJECTED",
-				user_id: userId,
+				user_id: normalizedUserId,
 				signal_id: signalId,
 				symbol: updated.symbol,
 				timestamp: new Date().toISOString(),
@@ -498,7 +552,7 @@ class AlgoSignalEngine {
 	 * BUG-ALGO-1 FIX: was a full table scan + 4× in-memory Array.filter().
 	 * Now uses a single COUNT(*) FILTER query — O(1) DB cost regardless of history size.
 	 */
-	async getPerformance(userId: number) {
+	async getPerformance(userId: string | number) {
 		// One SQL query — all aggregates in the DB
 		const [row] = await db
 			.select({
@@ -514,7 +568,7 @@ class AlgoSignalEngine {
 				avg_confidence: sql<number>`ROUND(AVG(confidence_score))::int`,
 			})
 			.from(algoSignals)
-			.where(eq(algoSignals.userId, userId));
+			.where(eq(algoSignals.userId, String(userId)));
 
 		return {
 			total:         row.total,
@@ -744,14 +798,18 @@ class AlgoSignalEngine {
 		return this._sma(trs, period);
 	}
 
-	private async _expireStaleSignals(userId: number, symbols: string[]) {
+	private async _expireStaleSignals(userId: string | null, symbols: string[]) {
 		// Mark old pending signals for these symbols as expired
+		const ownerFilter =
+			userId === null
+				? isNull(algoSignals.userId)
+				: eq(algoSignals.userId, userId);
 		await db
 			.update(algoSignals)
 			.set({ status: "expired", updatedAt: new Date() })
 			.where(
 				and(
-					eq(algoSignals.userId, userId),
+					ownerFilter,
 					eq(algoSignals.status, "pending"),
 					inArray(algoSignals.symbol, symbols),
 				),
