@@ -11,6 +11,10 @@ import {
 } from "../etf-trading-framework";
 import { unifiedStockPriceService } from "../unified-stock-price-service";
 import { upstoxMarketDataService } from "../upstox-market-data-service";
+import {
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 
 /**
@@ -163,6 +167,14 @@ function scoreETF(etf: any): number {
 		}
 	}
 
+	score -= computeLearnedSignalPenalty(
+		[
+			{ signal: "estimatedTurnoverInr", isActive: turnover >= 2500000, weightPts: 15 },
+			{ signal: "expenseRatio", isActive: expenseRatio <= 0.5, weightPts: 10 },
+		],
+		6,
+	);
+
 	return Math.max(score, 1);
 }
 
@@ -171,6 +183,7 @@ export class ETFStrategy extends BaseStrategy {
 
 	async generate(context: StrategyContext): Promise<DailyPickData[] | DailyPickData | null> {
 		try {
+			await warmSignalWeightOverrides();
 			const etfs = await db
 				.select({
 					id: instrumentMaster.id,

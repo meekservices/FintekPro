@@ -5,6 +5,10 @@ import { logger } from "../../logger";
 import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
+import {
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 interface FdCandidate {
 	id: string;
@@ -105,6 +109,7 @@ export class FixedDepositStrategy extends BaseStrategy {
 
 	async generate(context: StrategyContext): Promise<DailyPickData | null> {
 		try {
+			await warmSignalWeightOverrides();
 			// ── 1. Try fetching FD instruments from instrumentMaster ────────────────
 			let fds: any[] = [];
 			try {
@@ -329,6 +334,15 @@ export class FixedDepositStrategy extends BaseStrategy {
 		// Tenure sweet spot: 12–36 months
 		const tenureMonths = Number.parseInt(String(fd.tenure || fd.tenureMonths || "12")) || 12;
 		if (tenureMonths >= 12 && tenureMonths <= 36) score += 10;
+
+		const apy = rate > 0 ? Math.round((Math.pow(1 + rate / 400, 4) - 1) * 10000) / 100 : 0;
+		score -= computeLearnedSignalPenalty(
+			[
+				{ signal: "interestRate", isActive: rate >= 7.5, weightPts: 20 },
+				{ signal: "annualizedYieldAPY", isActive: apy >= 7.8, weightPts: 10 },
+			],
+			6,
+		);
 
 		return Math.min(100, Math.max(25, score));
 	}

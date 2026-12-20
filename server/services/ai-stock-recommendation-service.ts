@@ -26,6 +26,7 @@ import {
 } from "./screener/enriched-stock-data";
 import { unifiedAIRecommendationEngine } from "./unified-ai-recommendation-engine";
 import { unifiedStockPriceService } from "./unified-stock-price-service";
+import { aiResponseCacheService } from "./ai-response-cache-service";
 import { logger } from "../logger";
 import { getFinancialData } from "../modules/research/dataService";
 import { indianApiService } from "./indian-api-service";
@@ -200,6 +201,7 @@ class AIStockRecommendationService {
 		string,
 		Promise<StockRecommendation[]>
 	>();
+	private lastSeenCalibrationEpoch = "epoch-0";
 	private readonly CACHE_TTL_MS = 10 * 60 * 1000; // 10m cache; live quotes & dynamic signals refresh on every hit
 	private readonly STALE_TTL_MS = 30 * 60 * 1000; // 30m SWR window for non-blocking background refresh
 	private readonly AI_SYNTHESIS_TIMEOUT_MS = 1800; // Strict sub-2s cap to keep Cloud Run p95 < 3000ms
@@ -243,6 +245,12 @@ class AIStockRecommendationService {
 		}
 		const effectiveFilters = { ...filters, timeHorizon: effectiveTimeHorizon };
 
+		const calibrationEpoch = await aiResponseCacheService.getCalibrationEpochAsync();
+		if (this.lastSeenCalibrationEpoch !== calibrationEpoch) {
+			this.recommendationCache.clear();
+			this.lastSeenCalibrationEpoch = calibrationEpoch;
+		}
+
 		const cacheKey = JSON.stringify(effectiveFilters);
 		const cached = this.recommendationCache.get(cacheKey);
 		const now = Date.now();
@@ -279,6 +287,20 @@ class AIStockRecommendationService {
 				await this.refreshLiveQuotesAndDynamicSignals(cached.recommendations);
 				return cached.recommendations;
 			}
+		}
+
+		const tier2Cached = await aiResponseCacheService.getAsync<StockRecommendation[]>(
+			"stock_recommendation",
+			{ filters: effectiveFilters, __calibrationEpoch: calibrationEpoch },
+		);
+		if (tier2Cached && tier2Cached.length > 0) {
+			const hydrated = tier2Cached.map((r) => ({ ...r }));
+			this.recommendationCache.set(cacheKey, {
+				recommendations: hydrated,
+				timestamp: new Date(),
+			});
+			await this.refreshLiveQuotesAndDynamicSignals(hydrated);
+			return hydrated;
 		}
 
 		const existingInFlight = this.inFlightComputations.get(cacheKey);
@@ -477,7 +499,7 @@ class AIStockRecommendationService {
 
 			// Cross-Engine Institutional Sync: Canonical symbol normalization, UICS quarantine, AAGE & FASP guardrails
 			const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
-			const calibratedThreshold = await scorerCalibrationService.getMinThreshold().catch(() => 65);
+			const calibratedThreshold = await scorerCalibrationService.getEffectiveThreshold().catch(() => 65);
 			const syncedRecommendations: StockRecommendation[] = [];
 
 			for (const rec of recommendations) {
@@ -648,6 +670,14 @@ class AIStockRecommendationService {
 				recommendations,
 				timestamp: new Date(),
 			});
+			if (recommendations.length > 0) {
+				const epoch = await aiResponseCacheService.getCalibrationEpochAsync();
+				aiResponseCacheService.set(
+					"stock_recommendation",
+					{ filters: effectiveFilters, __calibrationEpoch: epoch },
+					recommendations,
+				);
+			}
 			return recommendations;
 		} catch (error) {
 			logger.error("Error generating stock recommendations:", error);

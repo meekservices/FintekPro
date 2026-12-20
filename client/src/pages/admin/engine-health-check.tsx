@@ -1157,7 +1157,10 @@ export default function EngineHealthCheck() {
 														{isPositive ? `+${Number(alpha).toFixed(2)}` : Number(alpha).toFixed(2)}%
 													</div>
 													<div className="text-xs text-muted-foreground mt-1">
-														Alpha Lift vs Nifty TRI
+														{learningState?.signalEfficacy?.benchmarkSource ===
+														"golden_prices_idx_nifty_50"
+															? "Alpha Lift vs Date-Matched NIFTY 50"
+															: "Alpha Lift vs Nifty 50 TRI"}
 													</div>
 												</>
 											);
@@ -1211,7 +1214,34 @@ export default function EngineHealthCheck() {
 									>
 										WORM Audit: {learningState?.wormProtectedTables?.length ?? 5} Tables Protected
 									</Badge>
+									<Badge
+										variant="outline"
+										className={`text-[10px] ${
+											(learningState?.signalEfficacy?.openUnderwaterPicksCount ?? 0) > 0
+												? "border-amber-500/40 text-amber-600 dark:text-amber-400"
+												: "border-border text-muted-foreground"
+										}`}
+									>
+										Open Underwater:{" "}
+										{learningState?.signalEfficacy?.openUnderwaterPicksCount ?? 0} /{" "}
+										{learningState?.signalEfficacy?.openLivePicksCount ?? 0} live (avg{" "}
+										{Number(
+											learningState?.signalEfficacy?.openUnrealizedDrawdownPct ?? 0,
+										).toFixed(2)}
+										%)
+									</Badge>
 								</div>
+
+								{Array.isArray(learningState?.activeCircuitBreakers) &&
+									learningState.activeCircuitBreakers.length > 0 && (
+										<div className="rounded-md border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
+											<strong>Protective Circuit Breaker Engaged (+5 pts Scorer Floor):</strong>{" "}
+											{learningState.activeCircuitBreakers
+												.map((cb: { engineId: string; deltaPts: number }) => `${cb.engineId} (+${cb.deltaPts} pts)`)
+												.join(", ")}
+											. Auto-releases once telemetry recovers to healthy (≥75% quality, ≤10% error rate).
+										</div>
+									)}
 
 								<div className="space-y-3 pt-2">
 									<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">

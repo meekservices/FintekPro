@@ -40,6 +40,7 @@ import { momentumSignal } from "../../modules/research/technicalEngine";
 import { priceToTargetUpside } from "../../modules/research/valuationEngine";
 import { unifiedInstrumentConsensusService } from "../unified-instrument-consensus-service";
 import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
+import { warmSignalWeightOverrides } from "./signal-weight-overrides";
 import type { DailyMarketBriefSnapshot } from "../golden-pricing/GoldenPricingEngine";
 
 const BLOCKED_EXCHANGE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z", "MT", "IT", "T", "IV", "RR"]);
@@ -712,50 +713,9 @@ let _metricsTableCheckedAt = 0;
 
 // ── Phase 3: Weight override cache ─────────────────────────────────────────────
 // Reads pick_scoring_weight_overrides from adminSettings (written by outcome-analyzer).
-// In-memory TTL: 1h — avoids a DB read on every score() call while still
-// picking up nightly auto-downgrade changes before next day's generation run.
-let _weightOverridesCache: { data: Record<string, number>; ts: number } | null = null;
-let _weightOverridesInFlight: Promise<Record<string, number>> | null = null;
-const WEIGHT_OVERRIDES_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-
+// Delegates to shared multi-asset 5m TTL + distributedCache override loader.
 async function _getWeightOverrides(): Promise<Record<string, number>> {
-	if (
-		_weightOverridesCache !== null &&
-		Date.now() - _weightOverridesCache.ts < WEIGHT_OVERRIDES_CACHE_TTL_MS
-	) {
-		return _weightOverridesCache.data;
-	}
-	if (_weightOverridesInFlight) return _weightOverridesInFlight;
-
-	_weightOverridesInFlight = (async () => {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		try {
-			const { db: wDb } = await import("../../db");
-			const { adminSettings: wSettings } = await import("@shared/schema");
-			const { eq: wEq } = await import("drizzle-orm");
-			const rows = await Promise.race([
-				wDb
-					.select({ value: wSettings.value })
-					.from(wSettings)
-					.where(wEq(wSettings.key, "pick_scoring_weight_overrides"))
-					.limit(1),
-				new Promise<any[]>((_, reject) => {
-					timer = setTimeout(() => reject(new Error("DB timeout")), 800);
-				}),
-			]);
-			const data = (rows[0]?.value as Record<string, number>) ?? {};
-			_weightOverridesCache = { data, ts: Date.now() };
-			return data;
-		} catch {
-			// Brief negative backoff (60s) to avoid repeated 800ms stalls across concurrent scores
-			_weightOverridesCache = { data: {}, ts: Date.now() - WEIGHT_OVERRIDES_CACHE_TTL_MS + 60_000 };
-			return {};
-		} finally {
-			if (timer !== undefined) clearTimeout(timer);
-			_weightOverridesInFlight = null;
-		}
-	})();
-	return _weightOverridesInFlight;
+	return warmSignalWeightOverrides();
 }
 
 export class StockStrategy extends BaseStrategy {
@@ -2827,6 +2787,8 @@ export class StockStrategy extends BaseStrategy {
 			const overrides = await _getWeightOverrides();
 			if (Object.keys(overrides).length > 0) {
 				let factorPenalty = 0;
+				const icVal = Number((advancedMetrics as any)?.interestCoverage ?? (enriched as any)?.interestCoverage ?? 0);
+				const qrVal = Number((advancedMetrics as any)?.quickRatio ?? (enriched as any)?.quickRatio ?? 0);
 				if (overrides.pe && pe > 0) {
 					factorPenalty += Math.round(15 * (1 - Math.min(1, overrides.pe)));
 				}
@@ -2838,6 +2800,18 @@ export class StockStrategy extends BaseStrategy {
 				}
 				if (overrides.piotroskiFScore && advancedMetrics?.piotroskiFScore && advancedMetrics.piotroskiFScore >= 8) {
 					factorPenalty += Math.round(15 * (1 - Math.min(1, overrides.piotroskiFScore)));
+				}
+				if (overrides.interestCoverage && icVal >= 3) {
+					factorPenalty += Math.round(8 * (1 - Math.min(1, overrides.interestCoverage)));
+				}
+				if (overrides.quickRatio && qrVal >= 1) {
+					factorPenalty += Math.round(6 * (1 - Math.min(1, overrides.quickRatio)));
+				}
+				if (overrides.rawQuantScore && score >= 60) {
+					factorPenalty += Math.round(10 * (1 - Math.min(1, overrides.rawQuantScore)));
+				}
+				if (overrides.compositeScore && score >= 70) {
+					factorPenalty += Math.round(10 * (1 - Math.min(1, overrides.compositeScore)));
 				}
 				// Cap total deduction to 8 pts so candidate pool is not starved below threshold
 				const cappedPenalty = Math.min(8, factorPenalty);

@@ -20,12 +20,13 @@
  * @version 3.0.0
  */
 
-import { db } from "../db";
-import { dailyPicks, adminSettings } from "@shared/schema";
-import { and, sql, gte, isNotNull, eq } from "drizzle-orm";
+import { db, readDb } from "../db";
+import { dailyPicks, adminSettings, goldenPrices } from "@shared/schema";
+import { and, sql, gte, isNotNull, eq, inArray } from "drizzle-orm";
 import { logger } from "../logger";
 import { scorerCalibrationService } from "./scorer-calibration-service";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { invalidateSignalWeightOverridesCache } from "./picks/signal-weight-overrides";
 
 // Key used to persist the latest report in adminSettings (JSON blob)
 const EFFICACY_REPORT_KEY = "pick_signal_efficacy_report";
@@ -82,6 +83,10 @@ export interface SignalEfficacyReport {
   overallHitRate: number;
   overallAvgReturn: number;
   alphaLiftPct: number;
+  benchmarkSource?: "golden_prices_idx_nifty_50" | "mf_benchmark_history" | "hurdle_fallback_12pct";
+  openLivePicksCount?: number;
+  openUnderwaterPicksCount?: number;
+  openUnrealizedDrawdownPct?: number;
   institutionalTearsheet?: InstitutionalTearsheet;
   byCategory: CategoryOutcomeSummary[];
   signalEfficacy: SignalEfficacyEntry[];
@@ -320,13 +325,15 @@ export class PickOutcomeAnalyzer {
       `[PickOutcomeAnalyzer] Starting outcome analysis: last ${windowDays} days (from ${startStr})`,
     );
 
-    // ── Fetch all closed picks in the window ────────────────────────────────
-    const closedPicks = await db
+    // ── Fetch all closed picks in the window (read replica) ─────────────────
+    const closedPicks = await readDb
       .select({
         id: dailyPicks.id,
         category: dailyPicks.category,
         status: dailyPicks.status,
         recoDate: dailyPicks.recoDate,
+        statusUpdatedAt: dailyPicks.statusUpdatedAt,
+        expiryDate: dailyPicks.expiryDate,
         returnPct: dailyPicks.returnPct,
         daysHeld: dailyPicks.daysHeld,
         keyMetrics: dailyPicks.keyMetrics,
@@ -525,18 +532,41 @@ export class PickOutcomeAnalyzer {
       };
     });
 
-    // ── Institutional Tearsheet & Benchmark-Matched Excess Alpha ──────────
-    const tearsheetSamples: Array<{ returnPct: number; daysHeld: number; status: string }> = [];
+    // ── Institutional Tearsheet & Date-Matched NIFTY 50 Excess Alpha ──────
+    const benchResolver = await this.loadNiftyBenchmarkResolver(startStr);
+    const tearsheetSamples: Array<{
+      returnPct: number;
+      benchmarkReturnPct: number;
+      daysHeld: number;
+      status: string;
+    }> = [];
     for (const p of closedPicks) {
       const ret = Number.parseFloat(p.returnPct ?? "NaN");
       if (!Number.isFinite(ret)) continue;
+      const daysHeld = typeof p.daysHeld === "number" && p.daysHeld > 0 ? p.daysHeld : 14;
+      const recoDateStr = p.recoDate ? String(p.recoDate).slice(0, 10) : null;
+      let exitDateStr: string | null = null;
+      if (p.statusUpdatedAt) {
+        const d = p.statusUpdatedAt instanceof Date ? p.statusUpdatedAt : new Date(String(p.statusUpdatedAt));
+        if (!Number.isNaN(d.getTime())) exitDateStr = d.toISOString().slice(0, 10);
+      }
+      if (!exitDateStr && recoDateStr) {
+        const base = new Date(`${recoDateStr}T00:00:00Z`);
+        if (!Number.isNaN(base.getTime())) {
+          base.setUTCDate(base.getUTCDate() + daysHeld);
+          exitDateStr = base.toISOString().slice(0, 10);
+        }
+      }
+      const benchmarkReturnPct = benchResolver.resolveReturnPct(recoDateStr, exitDateStr, daysHeld);
       tearsheetSamples.push({
         returnPct: ret,
-        daysHeld: typeof p.daysHeld === "number" && p.daysHeld > 0 ? p.daysHeld : 14,
+        benchmarkReturnPct,
+        daysHeld,
         status: String(p.status ?? "expired"),
       });
     }
 
+    const openTelemetry = await this.computeOpenUnderwaterTelemetry();
     const institutionalTearsheet = computeInstitutionalTearsheet(tearsheetSamples);
     const alphaLiftPct = institutionalTearsheet.benchmarkMatchedAlphaPct;
 
@@ -547,6 +577,10 @@ export class PickOutcomeAnalyzer {
       overallHitRate,
       overallAvgReturn,
       alphaLiftPct,
+      benchmarkSource: benchResolver.source,
+      openLivePicksCount: openTelemetry.openLivePicksCount,
+      openUnderwaterPicksCount: openTelemetry.openUnderwaterPicksCount,
+      openUnrealizedDrawdownPct: openTelemetry.openUnrealizedDrawdownPct,
       institutionalTearsheet,
       byCategory,
       signalEfficacy: signalEfficacy.sort((a, b) => b.lift - a.lift),
@@ -711,6 +745,7 @@ export class PickOutcomeAnalyzer {
                 updatedAt: new Date(),
               });
           }
+          invalidateSignalWeightOverridesCache();
           await appendEngineCalibrationAuditLog({
             action: "SIGNAL_WEIGHT_OVERRIDES_UPDATED",
             entityType: "engine_calibration",
@@ -733,6 +768,7 @@ export class PickOutcomeAnalyzer {
               updatedAt: new Date(),
             })
             .where(eq(adminSettings.key, WEIGHT_OVERRIDES_KEY));
+          invalidateSignalWeightOverridesCache();
           await appendEngineCalibrationAuditLog({
             action: "SIGNAL_WEIGHT_OVERRIDES_CLEARED",
             entityType: "engine_calibration",
@@ -807,6 +843,176 @@ export class PickOutcomeAnalyzer {
   }
 
 
+  /**
+   * Purpose: Build a deterministic date-matched NIFTY 50 benchmark return resolver for [recoDate, exitDate].
+   * Inputs: startStr - ISO date string (YYYY-MM-DD) marking start of the analysis window.
+   * Outputs: Resolver function and provenance source (`golden_prices_idx_nifty_50`, `mf_benchmark_history`, or `hurdle_fallback_12pct`).
+   * Edge cases: Never throws; gracefully degrades across tiers when historical prices are absent or mocked.
+   */
+  private async loadNiftyBenchmarkResolver(startStr: string): Promise<{
+    resolveReturnPct: (
+      recoDateStr: string | null | undefined,
+      exitDateStr: string | null | undefined,
+      daysHeld: number,
+    ) => number;
+    source: "golden_prices_idx_nifty_50" | "mf_benchmark_history" | "hurdle_fallback_12pct";
+  }> {
+    const fallbackHurdle = (daysHeld: number) => 12.0 * (Math.max(1, daysHeld) / 365);
+
+    // Tier 1: Date-matched NIFTY 50 closes from golden_prices (read replica)
+    try {
+      const lookback = new Date(`${startStr}T00:00:00Z`);
+      lookback.setUTCDate(lookback.getUTCDate() - 14);
+      const lookbackStr = Number.isNaN(lookback.getTime())
+        ? startStr
+        : lookback.toISOString().slice(0, 10);
+
+      const rows = await readDb
+        .select({
+          priceDate: goldenPrices.priceDate,
+          price: goldenPrices.price,
+        })
+        .from(goldenPrices)
+        .where(
+          and(
+            inArray(goldenPrices.isin, ["IDX_NIFTY_50", "NIFTY50"]),
+            gte(goldenPrices.priceDate, lookbackStr),
+          ),
+        )
+        .orderBy(goldenPrices.priceDate);
+
+      const series = Array.isArray(rows)
+        ? rows
+            .map((r: { priceDate?: unknown; price?: unknown }) => ({
+              date: String(r.priceDate ?? "").slice(0, 10),
+              price: Number.parseFloat(String(r.price ?? "NaN")),
+            }))
+            .filter((p) => p.date.length === 10 && Number.isFinite(p.price) && p.price > 0)
+        : [];
+
+      if (series.length >= 2) {
+        const findPriceOnOrBefore = (targetDate: string): { date: string; price: number } | null => {
+          const targetMs = Date.parse(`${targetDate}T00:00:00Z`);
+          if (Number.isNaN(targetMs)) return null;
+          let candidate: { date: string; price: number } | null = null;
+          for (const pt of series) {
+            if (pt.date <= targetDate) candidate = pt;
+            else break;
+          }
+          if (!candidate) return null;
+          const diffDays = (targetMs - Date.parse(`${candidate.date}T00:00:00Z`)) / 86_400_000;
+          return diffDays <= 10 ? candidate : null;
+        };
+
+        return {
+          source: "golden_prices_idx_nifty_50",
+          resolveReturnPct: (recoDateStr, exitDateStr, daysHeld) => {
+            if (!recoDateStr || !exitDateStr) return fallbackHurdle(daysHeld);
+            const startPt = findPriceOnOrBefore(recoDateStr);
+            const endPt = findPriceOnOrBefore(exitDateStr);
+            if (startPt && endPt && startPt.price > 0) {
+              return ((endPt.price - startPt.price) / startPt.price) * 100;
+            }
+            return fallbackHurdle(daysHeld);
+          },
+        };
+      }
+    } catch {
+      /* fall through to Tier 2 */
+    }
+
+    // Tier 2: Latest NIFTY 50 1Y return from mf_benchmark_history (read replica)
+    try {
+      const benchRes = await readDb.execute(
+        sql`SELECT return_1y FROM mf_benchmark_history
+            WHERE index_code = 'NIFTY_50'
+              AND recorded_at > NOW() - INTERVAL '30 days'
+            ORDER BY recorded_at DESC LIMIT 1`,
+      );
+      const row = (benchRes as { rows?: Array<{ return_1y?: string | number | null }> })?.rows?.[0];
+      const nifty1y = row?.return_1y != null ? Number(row.return_1y) : Number.NaN;
+      if (Number.isFinite(nifty1y)) {
+        return {
+          source: "mf_benchmark_history",
+          resolveReturnPct: (_recoDateStr, _exitDateStr, daysHeld) =>
+            nifty1y * (Math.max(1, daysHeld) / 365),
+        };
+      }
+    } catch {
+      /* fall through to Tier 3 */
+    }
+
+    // Tier 3: Deterministic 12% annualized hurdle fallback
+    return {
+      source: "hurdle_fallback_12pct",
+      resolveReturnPct: (_recoDateStr, _exitDateStr, daysHeld) => fallbackHurdle(daysHeld),
+    };
+  }
+
+  /**
+   * Purpose: Compute open mark-to-market underwater exposure across currently live picks
+   * so survivorship bias (closed winners vs open losers) is surfaced transparently.
+   * Inputs: None.
+   * Outputs: Counts of live & underwater picks and mean unrealized drawdown %.
+   * Edge cases: Returns zeroes gracefully when DB query returns empty or throws in offline mocks.
+   */
+  private async computeOpenUnderwaterTelemetry(): Promise<{
+    openLivePicksCount: number;
+    openUnderwaterPicksCount: number;
+    openUnrealizedDrawdownPct: number;
+  }> {
+    try {
+      const liveRows = await readDb
+        .select({
+          recoPrice: dailyPicks.recoPrice,
+          currentPrice: dailyPicks.currentPrice,
+          returnPct: dailyPicks.returnPct,
+        })
+        .from(dailyPicks)
+        .where(eq(dailyPicks.status, "live"));
+
+      if (!Array.isArray(liveRows) || liveRows.length === 0) {
+        return {
+          openLivePicksCount: 0,
+          openUnderwaterPicksCount: 0,
+          openUnrealizedDrawdownPct: 0,
+        };
+      }
+
+      const underwater: number[] = [];
+      for (const p of liveRows) {
+        let mtm = Number.parseFloat(String(p.returnPct ?? "NaN"));
+        if (!Number.isFinite(mtm)) {
+          const reco = Number.parseFloat(String(p.recoPrice ?? "NaN"));
+          const cur = Number.parseFloat(String(p.currentPrice ?? "NaN"));
+          if (Number.isFinite(reco) && reco > 0 && Number.isFinite(cur) && cur > 0) {
+            mtm = ((cur - reco) / reco) * 100;
+          }
+        }
+        if (Number.isFinite(mtm) && mtm < 0) {
+          underwater.push(mtm);
+        }
+      }
+
+      const avgDrawdown =
+        underwater.length > 0
+          ? Math.round((underwater.reduce((a, b) => a + b, 0) / underwater.length) * 100) / 100
+          : 0;
+
+      return {
+        openLivePicksCount: liveRows.length,
+        openUnderwaterPicksCount: underwater.length,
+        openUnrealizedDrawdownPct: avgDrawdown,
+      };
+    } catch {
+      return {
+        openLivePicksCount: 0,
+        openUnderwaterPicksCount: 0,
+        openUnrealizedDrawdownPct: 0,
+      };
+    }
+  }
+
   private emptyReport(windowDays: number): SignalEfficacyReport {
     return {
       generatedAt: new Date().toISOString(),
@@ -815,6 +1021,10 @@ export class PickOutcomeAnalyzer {
       overallHitRate: 0,
       overallAvgReturn: 0,
       alphaLiftPct: 0,
+      benchmarkSource: "hurdle_fallback_12pct",
+      openLivePicksCount: 0,
+      openUnderwaterPicksCount: 0,
+      openUnrealizedDrawdownPct: 0,
       byCategory: [],
       signalEfficacy: [],
       scoringWeightHints: [],

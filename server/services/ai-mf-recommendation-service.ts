@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { readDb } from "../db";
 import {
 	mutualFunds,
 	fundFinancialRatios,
@@ -20,6 +20,7 @@ import {
 } from "drizzle-orm";
 import { liveMFDataService } from "./live-mf-data-service";
 import { FinancialMetricsCalculator, writeMetricsToHoldings } from "./financial-metrics-calculator";
+import { aiResponseCacheService } from "./ai-response-cache-service";
 import { logger } from "../logger";
 import {
 	FaspAiGuardrailService,
@@ -99,6 +100,17 @@ class AIMFRecommendationService {
 	async getSmartRecommendations(
 		filters: RecommendationFilters = {},
 	): Promise<MFRecommendation[]> {
+		return aiResponseCacheService.getOrComputeWithEpoch(
+			"mf_recommendation",
+			filters,
+			() => this.computeSmartRecommendations(filters),
+			(recs) => Array.isArray(recs) && recs.length > 0,
+		);
+	}
+
+	private async computeSmartRecommendations(
+		filters: RecommendationFilters = {},
+	): Promise<MFRecommendation[]> {
 		const {
 			category,
 			riskLevel,
@@ -132,7 +144,7 @@ class AIMFRecommendationService {
 				);
 			}
 
-			let eligibleFunds = await db
+			let eligibleFunds = await readDb
 				.select({
 					id: mutualFunds.id,
 					schemeCode: mutualFunds.schemeCode,
@@ -158,7 +170,7 @@ class AIMFRecommendationService {
 				.limit(100);
 
 			if (includeGoldSilver) {
-				const commodityFunds = await db
+				const commodityFunds = await readDb
 					.select({
 						id: mutualFunds.id,
 						schemeCode: mutualFunds.schemeCode,
@@ -1361,7 +1373,7 @@ class AIMFRecommendationService {
 				conditions.push(inArray(mutualFunds.schemeCode, userHoldings));
 			}
 
-			const underperformers = await db
+			const underperformers = await readDb
 				.select({
 					id: mutualFunds.id,
 					schemeCode: mutualFunds.schemeCode,
@@ -1401,7 +1413,7 @@ class AIMFRecommendationService {
 
 	async getCommodityFOFRecommendations(): Promise<MFRecommendation[]> {
 		try {
-			const commodityFunds = await db
+			const commodityFunds = await readDb
 				.select({
 					id: mutualFunds.id,
 					schemeCode: mutualFunds.schemeCode,
@@ -1547,7 +1559,7 @@ class AIMFRecommendationService {
 
 				// Try to match by scheme code first, then by name
 				if (holding.schemeCode) {
-					const [fund] = await db
+					const [fund] = await readDb
 						.select()
 						.from(mutualFunds)
 						.where(eq(mutualFunds.schemeCode, holding.schemeCode))
@@ -1556,7 +1568,7 @@ class AIMFRecommendationService {
 				}
 
 				if (!fundData && holding.schemeName) {
-					const [fund] = await db
+					const [fund] = await readDb
 						.select()
 						.from(mutualFunds)
 						.where(

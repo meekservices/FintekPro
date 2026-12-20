@@ -673,7 +673,7 @@ for REGISTRY_IMAGE in \
     --filter="NOT tags:cache AND NOT tags:latest" \
     --format="get(version)" \
     --sort-by="~UPDATE_TIME" \
-    --limit=1000 2>/dev/null | tail -n +4)
+    --limit=1000 2>/dev/null | tail -n +4 || true)
 
   if [ -z "$OLD_DIGESTS" ]; then
     echo "  ✅ ${REGISTRY_IMAGE##*/}: already clean (≤3 versions)"
@@ -707,7 +707,7 @@ REVS_TO_DEL=$(gcloud run revisions list \
   --service=$SERVICE_NAME --region=$REGION \
   --format="value(metadata.name)" \
   --sort-by="~metadata.creationTimestamp" \
-  --limit=1000 2>/dev/null | tail -n +6)
+  --limit=1000 2>/dev/null | tail -n +6 || true)
 
 PRUNED=0
 while IFS= read -r rev; do

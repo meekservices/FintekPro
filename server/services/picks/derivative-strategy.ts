@@ -24,6 +24,10 @@ import {
 	analyzeVolatilitySurface,
 	type OptionSurfaceQuote,
 } from "../../core/quant/volatility-surface-engine";
+import {
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type MarketOutlook = "bullish" | "bearish" | "neutral";
@@ -1069,6 +1073,7 @@ export class DerivativeStrategy extends BaseStrategy {
 	 * slot rather than masking the veto with a synthetic fallback pick.
 	 */
 	async generate(context: StrategyContext, symbolOverride?: string): Promise<DailyPickData | DailyPickData[] | null> {
+		await warmSignalWeightOverrides();
 		const { lotSizes = {} } = await derivativesService.getAvailableSymbols().catch(() => ({ lotSizes: {} as Record<string, number> }));
 
 		// ── Single symbol override (e.g. from concentration fallback or explicit single request) ──
@@ -1672,7 +1677,17 @@ export class DerivativeStrategy extends BaseStrategy {
 					timeHorizon,
 					confidenceScore: this.getConfidenceScore(
 						"derivatives",
-						Math.round(payoff.pop * 0.7 + (payoff.allLegsTradeable ? 30 : 0)),
+						Math.max(
+							0,
+							Math.round(payoff.pop * 0.7 + (payoff.allLegsTradeable ? 30 : 0)) -
+								computeLearnedSignalPenalty(
+									[
+										{ signal: "pop", isActive: payoff.pop >= 65, weightPts: 20 },
+										{ signal: "iv", isActive: typeof iv === "number" && iv >= 14 && iv <= 28, weightPts: 10 },
+									],
+									8,
+								),
+						),
 						100,
 						Object.keys(payoff.greeks || {}).length + 4,
 					),
@@ -2422,7 +2437,17 @@ export class DerivativeStrategy extends BaseStrategy {
 				timeHorizon,
 				confidenceScore: this.getConfidenceScore(
 					"derivatives",
-					Math.round(payoff.pop * 0.7 + 30),
+					Math.max(
+						0,
+						Math.round(payoff.pop * 0.7 + 30) -
+							computeLearnedSignalPenalty(
+								[
+									{ signal: "pop", isActive: payoff.pop >= 65, weightPts: 20 },
+									{ signal: "iv", isActive: true, weightPts: 10 },
+								],
+								8,
+							),
+					),
 					100,
 					Object.keys(payoff.greeks || {}).length + 4,
 				),

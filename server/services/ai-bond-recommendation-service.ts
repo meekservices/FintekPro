@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { readDb } from "../db";
 import {
 	governmentSecurities,
 	corporateBonds,
@@ -12,6 +12,7 @@ import {
 	FaspAiGuardrailService,
 	faspAiGuardrailService,
 } from "./fasp-ai-guardrail-service";
+import { aiResponseCacheService } from "./ai-response-cache-service";
 import { logger } from "../logger";
 
 export interface BondRecommendationParams {
@@ -153,6 +154,17 @@ class AIBondRecommendationService {
 	async generateRecommendations(
 		params: BondRecommendationParams,
 	): Promise<BondPortfolioSummary> {
+		return aiResponseCacheService.getOrComputeWithEpoch(
+			"bond_recommendation",
+			params,
+			() => this.computeRecommendations(params),
+			(summary) => Array.isArray(summary?.recommendations) && summary.recommendations.length > 0,
+		);
+	}
+
+	private async computeRecommendations(
+		params: BondRecommendationParams,
+	): Promise<BondPortfolioSummary> {
 		const govBonds = await this.fetchGovernmentSecurities(params);
 		const corpBonds = await this.fetchCorporateBonds(params);
 
@@ -217,7 +229,7 @@ class AIBondRecommendationService {
 		}
 
 		try {
-			const bonds = await db
+			const bonds = await readDb
 				.select()
 				.from(governmentSecurities)
 				.where(
@@ -259,7 +271,7 @@ class AIBondRecommendationService {
 		const acceptableRatings = RATING_ORDER.slice(0, minRatingIndex + 1);
 
 		try {
-			const bonds = await db
+			const bonds = await readDb
 				.select()
 				.from(corporateBonds)
 				.where(

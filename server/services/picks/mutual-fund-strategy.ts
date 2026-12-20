@@ -6,12 +6,17 @@ import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import { isFundInvestable } from "../regulatory-investability-service";
+import {
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 export class MutualFundStrategy extends BaseStrategy {
 	category: PickCategory = "mutual_funds";
 
 	async generate(context: StrategyContext): Promise<DailyPickData | DailyPickData[] | null> {
 		try {
+			await warmSignalWeightOverrides();
 			const funds = await readDb
 				.select()
 				.from(mutualFunds)
@@ -345,6 +350,15 @@ export class MutualFundStrategy extends BaseStrategy {
 				}
 			}
 		} catch { /* non-fatal */ }
+
+		score -= computeLearnedSignalPenalty(
+			[
+				{ signal: "returns3y", isActive: returns3y !== null && returns3y >= 18, weightPts: 15 },
+				{ signal: "returns1y", isActive: returns1y >= 15, weightPts: 20 },
+				{ signal: "expenseRatio", isActive: expenseRatio <= 1.5, weightPts: 15 },
+			],
+			8,
+		);
 
 		return score;
 	}

@@ -32,6 +32,8 @@ import { telemetryBus, type EngineHealthStatus } from "./engine-telemetry-bus";
 import { pickOutcomeAnalyzer, type SignalEfficacyReport } from "./pick-outcome-analyzer";
 import { scorerCalibrationService } from "./scorer-calibration-service";
 import { proThematicScreenerService } from "./pro-thematic-screener-service";
+import { opsAlertService } from "./ops-alert-service";
+import { appendEngineCalibrationAuditLog } from "../utils/calibration-audit-logger";
 
 export const LEARNING_CONFIG_KEY = "engine_learning_mode_config";
 export const LEARNING_RUNTIME_HISTORY_KEY = "engine_learning_runtime_history";
@@ -73,10 +75,20 @@ export interface EngineLearningState {
     totalClosedPicksAnalyzed: number;
     rollingHitRatePct: number;
     alphaLiftPct?: number;
+    benchmarkSource?: string;
+    openLivePicksCount?: number;
+    openUnderwaterPicksCount?: number;
+    openUnrealizedDrawdownPct?: number;
     calibratedScorerThreshold: number;
     activeWeightOverridesCount: number;
     driftAlertsCount: number;
   };
+  activeCircuitBreakers: Array<{
+    engineId: string;
+    deltaPts: number;
+    reason: string;
+    activatedAt: string;
+  }>;
   engines: EngineLearningHealth[];
   recentCalibrations: Array<{
     engineId: string;
@@ -111,13 +123,52 @@ class EngineLearningOrchestrator {
     lastUpdated: new Date().toISOString(),
   };
 
+  private static readonly MAX_DRIFT_ALERTS = 50;
+  private static readonly DRIFT_DEDUP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+
   private startedAt = new Date().toISOString();
   private lastCycleAt: string | null = null;
   private cycleCount = 0;
   private recentCalibrations: EngineLearningState["recentCalibrations"] = [];
   private driftAlerts: EngineLearningState["driftAlerts"] = [];
+  private activeCircuitBreakers = new Map<
+    string,
+    { engineId: string; deltaPts: number; reason: string; activatedAt: string }
+  >();
   private isCycleRunning = false;
   private lastEfficacyReport: SignalEfficacyReport | null = null;
+
+  /**
+   * Purpose: Record a drift alert in a bounded, deduplicated ring buffer (max 50 entries, 1h dedup window).
+   * Inputs: alert - drift alert payload.
+   * Outputs: true if newly added, false if merged into an existing alert within the dedup window.
+   * Edge cases: Updates `currentValue` and `timestamp` in place on duplicate alerts so dashboards stay fresh.
+   */
+  private recordDriftAlert(alert: EngineLearningState["driftAlerts"][number]): boolean {
+    const alertTs = new Date(alert.timestamp).getTime() || Date.now();
+    for (let i = this.driftAlerts.length - 1; i >= 0; i--) {
+      const existing = this.driftAlerts[i];
+      if (
+        existing.engineId === alert.engineId &&
+        existing.metric === alert.metric &&
+        existing.severity === alert.severity
+      ) {
+        const existingTs = new Date(existing.timestamp).getTime() || 0;
+        if (alertTs - existingTs < EngineLearningOrchestrator.DRIFT_DEDUP_WINDOW_MS) {
+          existing.currentValue = alert.currentValue;
+          existing.threshold = alert.threshold;
+          existing.timestamp = alert.timestamp;
+          return false;
+        }
+        break;
+      }
+    }
+    this.driftAlerts.push(alert);
+    if (this.driftAlerts.length > EngineLearningOrchestrator.MAX_DRIFT_ALERTS) {
+      this.driftAlerts = this.driftAlerts.slice(-EngineLearningOrchestrator.MAX_DRIFT_ALERTS);
+    }
+    return true;
+  }
 
   constructor() {
     void this.initializeConfig();
@@ -173,12 +224,25 @@ class EngineLearningOrchestrator {
         const hist = historyRows[0].value as {
           recentCalibrations?: EngineLearningState["recentCalibrations"];
           driftAlerts?: EngineLearningState["driftAlerts"];
+          activeCircuitBreakers?: EngineLearningState["activeCircuitBreakers"];
         };
         if (Array.isArray(hist.recentCalibrations)) {
-          this.recentCalibrations = hist.recentCalibrations.slice(-25);
+          this.recentCalibrations = hist.recentCalibrations.slice(-30);
         }
         if (Array.isArray(hist.driftAlerts)) {
-          this.driftAlerts = hist.driftAlerts.slice(-25);
+          this.driftAlerts = hist.driftAlerts.slice(-EngineLearningOrchestrator.MAX_DRIFT_ALERTS);
+        }
+        if (Array.isArray(hist.activeCircuitBreakers)) {
+          for (const cb of hist.activeCircuitBreakers) {
+            if (cb?.engineId && typeof cb.deltaPts === "number") {
+              this.activeCircuitBreakers.set(cb.engineId, cb);
+              scorerCalibrationService.setProtectiveClamp(
+                cb.engineId,
+                cb.deltaPts,
+                cb.reason || "Restored active drift circuit breaker",
+              );
+            }
+          }
         }
       }
     } catch (err: any) {
@@ -704,10 +768,15 @@ class EngineLearningOrchestrator {
         totalClosedPicksAnalyzed: totalClosed,
         rollingHitRatePct: rollingHitRate,
         alphaLiftPct: alphaLift,
+        benchmarkSource: this.lastEfficacyReport?.benchmarkSource,
+        openLivePicksCount: this.lastEfficacyReport?.openLivePicksCount ?? 0,
+        openUnderwaterPicksCount: this.lastEfficacyReport?.openUnderwaterPicksCount ?? 0,
+        openUnrealizedDrawdownPct: this.lastEfficacyReport?.openUnrealizedDrawdownPct ?? 0,
         calibratedScorerThreshold: currentScorerThreshold,
         activeWeightOverridesCount,
         driftAlertsCount: this.driftAlerts.length,
       },
+      activeCircuitBreakers: Array.from(this.activeCircuitBreakers.values()),
       engines: engineHealths,
       recentCalibrations: this.recentCalibrations.slice(-10),
       driftAlerts: this.driftAlerts.slice(-10),
@@ -1063,25 +1132,65 @@ class EngineLearningOrchestrator {
 
         // Condition A: Critical Quality Breach or Excessive Error Rate (Score < 50 or ErrorRate > 25%)
         if (s.health === "critical" || s.errorRate > 0.25 || s.avgQualityScore < 50) {
-          newDriftCount++;
+          const nowIso = new Date().toISOString();
           const alert = {
             engineId: s.engineId,
             metric: s.errorRate > 0.25 ? "errorRate" : "qualityScore",
             currentValue: s.errorRate > 0.25 ? s.errorRate : s.avgQualityScore,
             threshold: s.errorRate > 0.25 ? 0.25 : 50,
             severity: "critical" as const,
-            timestamp: new Date().toISOString(),
+            timestamp: nowIso,
           };
-          this.driftAlerts.push(alert);
-          logger.error("[EngineLearningOrchestrator] Critical engine drift detected! Triggering circuit mitigation.", alert);
+          const isNewAlert = this.recordDriftAlert(alert);
+          if (isNewAlert) newDriftCount++;
 
-          // Autonomous Action: Log emergency recalibration and trigger adaptive clamp
-          this.recentCalibrations.push({
-            engineId: s.engineId,
-            action: "EMERGENCY_RECALIBRATION_TRIGGERED",
-            reason: `Dynamic quality score breached critical threshold (${s.avgQualityScore}% / errorRate ${s.errorRate})`,
-            timestamp: new Date().toISOString(),
-          });
+          logger.error("[EngineLearningOrchestrator] Critical engine drift detected! Engaging circuit breaker.", alert);
+
+          const alertCode = `ENGINE_DRIFT_CRITICAL_${s.engineId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
+          try {
+            await opsAlertService.fire({
+              code: alertCode,
+              severity: "CRITICAL",
+              title: `Critical Engine Drift: ${s.engineId}`,
+              message:
+                `Engine ${s.engineId} breached critical telemetry threshold ` +
+                `(quality=${s.avgQualityScore}%, errorRate=${(s.errorRate * 100).toFixed(1)}%). ` +
+                `Protective +5 pt scorer confidence floor engaged.`,
+              action: "Open Admin Engine Health Check (/admin/engine-health-check) and run Probe Fleet Quality Live.",
+            });
+          } catch {
+            /* opsAlertService already logs internally */
+          }
+
+          if (!this.activeCircuitBreakers.has(s.engineId)) {
+            const reason = `Dynamic quality score breached critical threshold (${s.avgQualityScore}% / errorRate ${s.errorRate})`;
+            const breaker = {
+              engineId: s.engineId,
+              deltaPts: 5,
+              reason,
+              activatedAt: nowIso,
+            };
+            this.activeCircuitBreakers.set(s.engineId, breaker);
+            scorerCalibrationService.setProtectiveClamp(s.engineId, 5, reason);
+            this.recentCalibrations.push({
+              engineId: s.engineId,
+              action: "CIRCUIT_BREAKER_CONFIDENCE_FLOOR_ELEVATED (+5 pts)",
+              reason,
+              timestamp: nowIso,
+            });
+            await appendEngineCalibrationAuditLog({
+              action: "ENGINE_DRIFT_CIRCUIT_BREAKER_TRIPPED",
+              entityType: "engine_circuit_breaker",
+              entityId: s.engineId,
+              previousState: { clamped: false },
+              newState: {
+                clamped: true,
+                deltaPts: 5,
+                avgQualityScore: s.avgQualityScore,
+                errorRate: s.errorRate,
+              },
+            });
+          }
         }
         // Condition B: Degraded Performance Warning (Score < 75 or ErrorRate > 10%)
         else if (s.health === "degraded" || s.avgQualityScore < 75 || s.errorRate > 0.10) {
@@ -1093,15 +1202,42 @@ class EngineLearningOrchestrator {
             severity: "warning" as const,
             timestamp: new Date().toISOString(),
           };
-          this.driftAlerts.push(warnAlert);
+          const isNewWarn = this.recordDriftAlert(warnAlert);
           logger.warn("[EngineLearningOrchestrator] Engine quality degradation detected. Active tuning engaged.", warnAlert);
 
-          this.recentCalibrations.push({
-            engineId: s.engineId,
-            action: "ADAPTIVE_TUNING_ENGAGED",
-            reason: `Quality score degraded to ${s.avgQualityScore}%. Auto-optimizing operational parameters.`,
-            timestamp: new Date().toISOString(),
-          });
+          if (isNewWarn) {
+            this.recentCalibrations.push({
+              engineId: s.engineId,
+              action: "ADAPTIVE_TUNING_ENGAGED",
+              reason: `Quality score degraded to ${s.avgQualityScore}%. Auto-optimizing operational parameters.`,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        }
+        // Condition C: Healthy Recovery — release previously active circuit breaker
+        else if (s.health === "healthy" && s.avgQualityScore >= 75 && s.errorRate <= 0.10) {
+          if (this.activeCircuitBreakers.has(s.engineId)) {
+            const nowIso = new Date().toISOString();
+            this.activeCircuitBreakers.delete(s.engineId);
+            scorerCalibrationService.clearProtectiveClamp(s.engineId);
+            this.recentCalibrations.push({
+              engineId: s.engineId,
+              action: "CIRCUIT_BREAKER_RELEASED",
+              reason: `Telemetry recovered to healthy (${s.avgQualityScore}% / errorRate ${s.errorRate}). Protective +5 pt floor cleared.`,
+              timestamp: nowIso,
+            });
+            await appendEngineCalibrationAuditLog({
+              action: "ENGINE_DRIFT_CIRCUIT_BREAKER_RELEASED",
+              entityType: "engine_circuit_breaker",
+              entityId: s.engineId,
+              previousState: { clamped: true },
+              newState: {
+                clamped: false,
+                avgQualityScore: s.avgQualityScore,
+                errorRate: s.errorRate,
+              },
+            });
+          }
         }
       }
 
@@ -1120,7 +1256,7 @@ class EngineLearningOrchestrator {
               propTradeOutcomeLearner.evaluateAndPersist(60),
             ]);
             for (const finding of propTelemetry.driftFindings) {
-              this.driftAlerts.push({
+              const isNew = this.recordDriftAlert({
                 engineId: `prop-desk:${finding.engineId}`,
                 metric: finding.metric,
                 currentValue: finding.currentValue,
@@ -1128,7 +1264,7 @@ class EngineLearningOrchestrator {
                 severity: finding.severity,
                 timestamp: propTelemetry.calculationTimestamp,
               });
-              newDriftCount++;
+              if (isNew) newDriftCount++;
             }
             for (const cal of Object.values(closedLoopReport.byEngine)) {
               if (cal.posture !== "baseline_incubating" && cal.posture !== "steady_optimal") {
@@ -1165,7 +1301,7 @@ class EngineLearningOrchestrator {
             const { algoSignalEngine } = await import("./algo-signal-engine");
             const sigOutcomes = await algoSignalEngine.evaluateClosedSignalOutcomes();
             if (sigOutcomes.evaluatedCount >= 10 && sigOutcomes.hitRatePct < 45) {
-              this.driftAlerts.push({
+              const isNew = this.recordDriftAlert({
                 engineId: "algo-signal-engine",
                 metric: "hit_rate_pct",
                 currentValue: sigOutcomes.hitRatePct,
@@ -1173,7 +1309,7 @@ class EngineLearningOrchestrator {
                 severity: "warning",
                 timestamp: new Date().toISOString(),
               });
-              newDriftCount++;
+              if (isNew) newDriftCount++;
             }
             logger.info("[EngineLearningOrchestrator] Algo signal outcomes evaluated", {
               event: "ALGO_SIGNALS_LEARNING_EVALUATED",
@@ -1194,11 +1330,12 @@ class EngineLearningOrchestrator {
       ]);
 
       this.recentCalibrations = this.recentCalibrations.slice(-30);
-      this.driftAlerts = this.driftAlerts.slice(-30);
+      this.driftAlerts = this.driftAlerts.slice(-EngineLearningOrchestrator.MAX_DRIFT_ALERTS);
       try {
         const historyPayload = {
           recentCalibrations: this.recentCalibrations,
           driftAlerts: this.driftAlerts,
+          activeCircuitBreakers: Array.from(this.activeCircuitBreakers.values()),
           updatedAt: new Date().toISOString(),
         };
         const existingHist = await db

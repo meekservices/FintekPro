@@ -5,6 +5,10 @@ import { logger } from "../../logger";
 import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
+import {
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 // ── Fix H: G-Sec 10Y benchmark yield — FBIL primary, RBI secondary ─────────────
 // Primary:  FBIL daily benchmark page (fbil.org.in) — the authoritative India rate
@@ -312,6 +316,7 @@ export class BondStrategy extends BaseStrategy {
 
 	async generate(context: StrategyContext): Promise<DailyPickData | null> {
 		try {
+			await warmSignalWeightOverrides();
 			const sixMonthsFromNow = new Date();
 			sixMonthsFromNow.setMonth(sixMonthsFromNow.getMonth() + 6);
 
@@ -571,6 +576,14 @@ export class BondStrategy extends BaseStrategy {
 		} else if (faceVal >= 1000000) {
 			score -= 8; // Wholesale institutional lot size (₹10 Lakhs ticket hurdle for retail)
 		}
+
+		score -= computeLearnedSignalPenalty(
+			[
+				{ signal: "ytm", isActive: ytm >= 8.0, weightPts: 20 },
+				{ signal: "maturityYears", isActive: yrs !== null && yrs >= 2 && yrs <= 5, weightPts: 8 },
+			],
+			6,
+		);
 
 		return score;
 	}

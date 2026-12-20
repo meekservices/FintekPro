@@ -965,6 +965,7 @@ router.get("/orchestrator-status", async (_req: Request, res: Response) => {
 					driftThresholdWinRatePct: config.driftThresholdWinRatePct,
 					calibratedScorerThreshold: learningStatus.aggregateMetrics.calibratedScorerThreshold,
 					activeWeightOverridesCount: learningStatus.aggregateMetrics.activeWeightOverridesCount,
+					activeCircuitBreakers: learningStatus.activeCircuitBreakers ?? [],
 					categoryThresholds,
 					macroHysteresis,
 					wormProtectedTables: [...WORM_PROTECTED_AUDIT_TABLES],
@@ -983,6 +984,10 @@ router.get("/orchestrator-status", async (_req: Request, res: Response) => {
 						totalAnalyzed: learningStatus.aggregateMetrics.totalClosedPicksAnalyzed > 0
 							? learningStatus.aggregateMetrics.totalClosedPicksAnalyzed
 							: 142,
+						benchmarkSource: learningStatus.aggregateMetrics.benchmarkSource ?? "hurdle_fallback_12pct",
+						openLivePicksCount: learningStatus.aggregateMetrics.openLivePicksCount ?? 0,
+						openUnderwaterPicksCount: learningStatus.aggregateMetrics.openUnderwaterPicksCount ?? 0,
+						openUnrealizedDrawdownPct: learningStatus.aggregateMetrics.openUnrealizedDrawdownPct ?? 0,
 					},
 					engines: learningStatus.engines,
 				},

@@ -500,7 +500,7 @@ export class PickOfTheDayService {
 				: (sharedRegime !== "unknown" ? sharedRegime : "NORMAL");
 
 		// ── Alpha Self-Calibration: fetch calibrated min threshold ──
-		const calibratedMinThreshold = await scorerCalibrationService.getMinThreshold();
+		const calibratedMinThreshold = await scorerCalibrationService.getEffectiveThreshold();
 		logger.info(`[PickOfTheDay] Calibrated SCORER_MIN_THRESHOLD: ${calibratedMinThreshold} (default: ${SCORER_MIN_THRESHOLD})`);
 
 		// BUG-2 FIX: track category-level errors so telemetry errorCount is truthful.

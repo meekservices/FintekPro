@@ -59,6 +59,7 @@ class AIResponseCacheService {
 	private cache: Map<string, CachedResponse> = new Map();
 	private accessOrder: string[] = [];
 	private config: CacheConfig;
+	private cachedEpoch: { value: string; expiresAt: number } | null = null;
 	private metrics: CacheMetrics = {
 		totalRequests: 0,
 		cacheHits: 0,
@@ -287,6 +288,66 @@ class AIResponseCacheService {
 		const result = await fetcher();
 		this.set(type, input, result);
 
+		return result;
+	}
+
+	/**
+	 * Purpose: Resolve the active scorer calibration epoch from distributed cache (60s in-process TTL)
+	 * so AI recommendation cache keys invalidate in O(1) across pods when calibration shifts.
+	 * Inputs: None.
+	 * Outputs: Epoch string (defaults to "epoch-0" when unavailable).
+	 * Edge cases: Fails open to "epoch-0" on Redis/DB read errors without crashing callers.
+	 */
+	async getCalibrationEpochAsync(): Promise<string> {
+		if (this.cachedEpoch && Date.now() < this.cachedEpoch.expiresAt) {
+			return this.cachedEpoch.value;
+		}
+		try {
+			const val = await distributedCache.get("scorer:calibration_epoch");
+			const epoch = val && val.trim().length > 0 ? val.trim() : "epoch-0";
+			this.cachedEpoch = { value: epoch, expiresAt: Date.now() + 60_000 };
+			return epoch;
+		} catch {
+			return "epoch-0";
+		}
+	}
+
+	/**
+	 * Purpose: Immediately clear the in-process cached calibration epoch on same-pod mutations or tests.
+	 * Inputs: None.
+	 * Outputs: void.
+	 * Edge cases: Safe to call repeatedly when cache is already empty.
+	 */
+	invalidateCalibrationEpochCache(): void {
+		this.cachedEpoch = null;
+	}
+
+	/**
+	 * Purpose: Get or compute an AI response scoped to the active scorer calibration epoch.
+	 * Inputs: type - cache bucket name, input - request parameters, fetcher - compute function,
+	 *         shouldCache - optional predicate to skip caching empty/degraded results.
+	 * Outputs: Cached or freshly computed value of type T.
+	 * Edge cases: When calibration epoch advances, old entries are naturally bypassed in O(1).
+	 */
+	async getOrComputeWithEpoch<T>(
+		type: string,
+		input: unknown,
+		fetcher: () => Promise<T>,
+		shouldCache?: (result: T) => boolean,
+	): Promise<T> {
+		const epoch = await this.getCalibrationEpochAsync();
+		const scopedInput = {
+			payload: input ?? {},
+			__calibrationEpoch: epoch,
+		};
+		const cached = await this.getAsync<T>(type, scopedInput);
+		if (cached !== null) {
+			return cached;
+		}
+		const result = await fetcher();
+		if (!shouldCache || shouldCache(result)) {
+			this.set(type, scopedInput, result);
+		}
 		return result;
 	}
 

@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
 	dailyPicks,
 	aiPriceHistory,
@@ -119,7 +119,7 @@ export class AIBacktestingEngine {
 			conditions.push(eq(dailyPicks.category, config.assetClass as any));
 		}
 
-		const completedPicks = await db
+		const completedPicks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(and(...conditions))
@@ -139,7 +139,7 @@ export class AIBacktestingEngine {
 		// Each trade is tagged with the market regime that was active on its entry date.
 		const regimeStartDate = config.startDate ??
 			completedPicks[0].recoDate ?? endDate;
-		const regimeRows = await db
+		const regimeRows = await readDb
 			.select({ regimeDate: aiRegimeHistory.regimeDate, regimeLabel: aiRegimeHistory.regimeLabel })
 			.from(aiRegimeHistory)
 			.where(and(
@@ -168,7 +168,7 @@ export class AIBacktestingEngine {
 		// that derived the benchmark from the portfolio itself.
 		let nifty1yReturn = 0.12; // 12% fallback if DB unavailable
 		try {
-			const benchRes = await db.execute(
+			const benchRes = await readDb.execute(
 				sql`SELECT return_1y FROM mf_benchmark_history
 					WHERE index_code = 'NIFTY_50'
 					  AND recorded_at > NOW() - INTERVAL '30 days'
@@ -488,7 +488,7 @@ export class AIBacktestingEngine {
 		if (config.startDate) {
 			startDate = new Date(config.startDate);
 		} else {
-			const earliest = await db
+			const earliest = await readDb
 				.select({ minDate: sql<string>`MIN(${dailyPicks.recoDate})` })
 				.from(dailyPicks);
 			const minDateStr = earliest[0]?.minDate;
@@ -531,7 +531,7 @@ export class AIBacktestingEngine {
 		const today = new Date().toISOString().split("T")[0];
 
 		// Guard: skip insert if a snapshot for this asset/date already exists
-		const existing = await db
+		const existing = await readDb
 			.select({ id: aiFeatureSnapshots.id })
 			.from(aiFeatureSnapshots)
 			.where(
@@ -564,7 +564,7 @@ export class AIBacktestingEngine {
 			conditions.push(eq(aiModelRegistry.assetClass, assetClass));
 		}
 
-		const results = await db
+		const results = await readDb
 			.select()
 			.from(aiModelRegistry)
 			.where(and(...conditions))

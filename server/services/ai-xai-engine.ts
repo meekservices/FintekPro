@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 // @ts-nocheck
 // NOTE: @ts-nocheck maintained for compatibility — targeted type fixes tracked in CC-1 backlog
-import { db } from "../db";
+import { readDb } from "../db";
 import {
 	dailyPicks,
 	listedStocks,
@@ -99,7 +99,7 @@ class AIXAIEngine {
 	> = new Map();
 
 	async explainPick(pickId: number): Promise<ExplainResult> {
-		const picks = await db
+		const picks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(eq(dailyPicks.id, pickId))
@@ -109,7 +109,7 @@ class AIXAIEngine {
 
 		if (!pick) {
 			// Fallback: check listedStocks in case pickId matches listed stock
-			const stocks = await db
+			const stocks = await readDb
 				.select()
 				.from(listedStocks)
 				.where(eq(listedStocks.id, pickId))
@@ -428,7 +428,7 @@ class AIXAIEngine {
 		pickId: number,
 		limit: number = 5,
 	): Promise<SimilarPattern[]> {
-		const picks = await db
+		const picks = await readDb
 			.select()
 			.from(dailyPicks)
 			.where(eq(dailyPicks.id, pickId))
@@ -466,7 +466,7 @@ class AIXAIEngine {
 			return [];
 		}
 
-		const snapshots = await db
+		const snapshots = await readDb
 			.select()
 			.from(aiFeatureSnapshots)
 			.where(eq(aiFeatureSnapshots.assetClass, pick.category))
@@ -525,7 +525,7 @@ class AIXAIEngine {
 		for (const sim of topSimilar) {
 			if (results.length >= limit) break;
 
-			const matchedPicks = await db
+			const matchedPicks = await readDb
 				.select()
 				.from(dailyPicks)
 				.where(
@@ -620,7 +620,7 @@ class AIXAIEngine {
 	): Promise<ConfidenceCalibration[]> {
 		const completedStatuses = ["target_hit", "stoploss_hit", "expired"];
 
-		let query = db
+		let query = readDb
 			.select({
 				confidenceScore: dailyPicks.confidenceScore,
 				status: dailyPicks.status,
@@ -1011,7 +1011,7 @@ class AIXAIEngine {
 
 	private async computeBaselineScore(assetClass: string): Promise<number> {
 		try {
-			const result = await db
+			const result = await readDb
 				.select({
 					avgScore: sql<number>`AVG(${dailyPicks.confidenceScore})`,
 				})

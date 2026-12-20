@@ -51,6 +51,99 @@ class ScorerCalibrationService {
   private _cachedCategoryThresholds: Record<string, number> | null = null;
   private _cachedCategoryThresholdsExpiresAt = 0;
   private _lastCalibrated: string | null = null;
+  private _protectiveClamps = new Map<string, { deltaPts: number; reason: string; activatedAt: string }>();
+
+  /**
+   * Purpose: Register or update a protective confidence-floor clamp for a critically drifting engine.
+   * Inputs: engineId - drifting engine identifier, deltaPts - positive floor bump (clamped [0, 10]),
+   *         reason - diagnostic rationale for auditability.
+   * Outputs: void.
+   * Edge cases: Bumps distributed calibration epoch and clears local epoch cache so live caches refresh.
+   */
+  setProtectiveClamp(engineId: string, deltaPts: number, reason: string): void {
+    const safeDelta = Math.min(10, Math.max(0, Math.round(deltaPts)));
+    const nowIso = new Date().toISOString();
+    this._protectiveClamps.set(engineId, {
+      deltaPts: safeDelta,
+      reason,
+      activatedAt: nowIso,
+    });
+    this._bumpCalibrationEpochAsync(nowIso).catch(() => {});
+  }
+
+  /**
+   * Purpose: Release an active protective clamp once an engine recovers to healthy telemetry.
+   * Inputs: engineId - recovered engine identifier.
+   * Outputs: true if a clamp existed and was removed, false otherwise.
+   * Edge cases: Bumps distributed calibration epoch when a clamp is actually removed.
+   */
+  clearProtectiveClamp(engineId: string): boolean {
+    const removed = this._protectiveClamps.delete(engineId);
+    if (removed) {
+      this._bumpCalibrationEpochAsync(new Date().toISOString()).catch(() => {});
+    }
+    return removed;
+  }
+
+  /**
+   * Purpose: List all active protective confidence-floor clamps for telemetry and Admin UI display.
+   * Inputs: None.
+   * Outputs: Array of active clamp descriptors.
+   * Edge cases: Returns empty array when no circuit breakers are tripped.
+   */
+  getActiveProtectiveClamps(): Array<{ engineId: string; deltaPts: number; reason: string; activatedAt: string }> {
+    return Array.from(this._protectiveClamps.entries()).map(([engineId, info]) => ({
+      engineId,
+      deltaPts: info.deltaPts,
+      reason: info.reason,
+      activatedAt: info.activatedAt,
+    }));
+  }
+
+  /**
+   * Purpose: Compute the active aggregate protective floor delta (capped at +5 pts).
+   * Inputs: None.
+   * Outputs: 0 when healthy, or positive integer up to 5 when at least one circuit breaker is active.
+   * Edge cases: Never mutates `_cachedThreshold` so baseline calibration remains unpolluted.
+   */
+  getProtectiveClampDelta(): number {
+    if (this._protectiveClamps.size === 0) return 0;
+    let maxDelta = 0;
+    for (const c of this._protectiveClamps.values()) {
+      if (c.deltaPts > maxDelta) maxDelta = c.deltaPts;
+    }
+    return Math.min(5, maxDelta);
+  }
+
+  /**
+   * Purpose: Return the effective global scorer minimum threshold including any active drift clamp.
+   * Inputs: None.
+   * Outputs: Effective threshold bounded by MAX_CAP + 5.
+   * Edge cases: Equals `getMinThreshold()` exactly when no protective clamp is active.
+   */
+  async getEffectiveThreshold(): Promise<number> {
+    const base = await this.getMinThreshold();
+    const delta = this.getProtectiveClampDelta();
+    return delta > 0 ? Math.min(MAX_CAP + 5, base + delta) : base;
+  }
+
+  private async _bumpCalibrationEpochAsync(timestampIso: string): Promise<void> {
+    try {
+      const { aiResponseCacheService } = await import("./ai-response-cache-service");
+      aiResponseCacheService.invalidateCalibrationEpochCache();
+    } catch { /* non-fatal */ }
+    try {
+      const { distributedCache } = await import("../utils/distributed-cache");
+      await distributedCache.set(CALIBRATION_EPOCH_KEY, timestampIso, REDIS_TTL);
+    } catch { /* non-fatal */ }
+    try {
+      const { getSharedRedis } = await import("../utils/redis-client");
+      const redis = await getSharedRedis();
+      if (redis) {
+        await redis.setEx(CALIBRATION_EPOCH_KEY, REDIS_TTL, timestampIso);
+      }
+    } catch { /* non-fatal */ }
+  }
 
   /**
    * Get the current calibrated SCORER_MIN_THRESHOLD.
@@ -183,11 +276,13 @@ class ScorerCalibrationService {
     }
 
     const catVal = categoryMap?.[category];
+    const clampDelta = this.getProtectiveClampDelta();
     if (typeof catVal === "number" && !isNaN(catVal) && catVal >= MIN_FLOOR && catVal <= MAX_CAP) {
-      return catVal;
+      return clampDelta > 0 ? Math.min(MAX_CAP + 5, catVal + clampDelta) : catVal;
     }
 
-    return this.getMinThreshold();
+    const baseThreshold = await this.getMinThreshold();
+    return clampDelta > 0 ? Math.min(MAX_CAP + 5, baseThreshold + clampDelta) : baseThreshold;
   }
 
   /**
@@ -263,6 +358,10 @@ class ScorerCalibrationService {
       }
     } catch {
       // Non-fatal — calibration still logged
+    }
+
+    if (action !== "held") {
+      await this._bumpCalibrationEpochAsync(timestampIso);
     }
 
     try {
@@ -461,6 +560,7 @@ class ScorerCalibrationService {
 
     const changedCategories = Object.values(calibrations).filter((c) => c.action !== "held");
     if (changedCategories.length > 0) {
+      await this._bumpCalibrationEpochAsync(new Date().toISOString());
       await appendEngineCalibrationAuditLog({
         action: "CATEGORY_THRESHOLDS_UPDATED",
         entityType: "engine_calibration",

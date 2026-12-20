@@ -31,6 +31,10 @@ import { telemetryBus } from "../engine-telemetry-bus";
 import { readDb as db } from "../../db";
 import { mcxCommodityQuotes, goldenPrices } from "@shared/schema/pricing";
 import { desc, eq, inArray, sql } from "drizzle-orm";
+import {
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 export interface NormalizedCommodityCandidate {
 	id: string; // e.g. "MCX_GOLD", "NCDEX_JEERA"
@@ -67,6 +71,7 @@ export class CommodityStrategy extends BaseStrategy {
 		);
 
 		try {
+			await warmSignalWeightOverrides();
 			// 1. Gather live/authoritative benchmark candidates from MCX and NCDEX services
 			const candidates = await this.gatherAllCandidates();
 
@@ -328,6 +333,14 @@ export class CommodityStrategy extends BaseStrategy {
 		if (marqueeSymbols.includes(candidate.symbol)) {
 			score += 8;
 		}
+
+		score -= computeLearnedSignalPenalty(
+			[
+				{ signal: "rawQuantScore", isActive: score >= 60, weightPts: 10 },
+				{ signal: "compositeScore", isActive: score >= 70, weightPts: 10 },
+			],
+			6,
+		);
 
 		return Math.min(95, Math.max(30, score));
 	}
