@@ -255,6 +255,28 @@ function baseInstrument(partial: Partial<ResearchCatalogInstrument> & Pick<Resea
 	};
 }
 
+function formatDisplayMarketCap(
+	marketCap?: string | null,
+	marketCapCategory?: string | null,
+	marketCapValue?: number | string | null,
+): string | null {
+	const raw = (marketCap || "").trim();
+	if (raw && raw.toLowerCase() !== "unknown") return raw;
+	const cat = (marketCapCategory || "").trim().toLowerCase();
+	if (cat === "mega" || cat === "mega cap" || cat === "large" || cat === "large cap") return "Large Cap";
+	if (cat === "mid" || cat === "mid cap") return "Mid Cap";
+	if (cat === "small" || cat === "small cap") return "Small Cap";
+	if (cat === "micro" || cat === "micro cap") return "Micro Cap";
+	const val = toNum(marketCapValue);
+	if (val != null && val > 0 && val <= 2.5e13) {
+		if (val >= 2e11) return "Large Cap";
+		if (val >= 5e10) return "Mid Cap";
+		if (val >= 5e9) return "Small Cap";
+		return "Micro Cap";
+	}
+	return null;
+}
+
 async function queryStocks(params: SearchResearchInstrumentsParams, limit: number, offset: number): Promise<ResearchCatalogInstrument[]> {
 	const reader = readDb ?? db;
 	const q = String(params.query || "").trim();
@@ -269,7 +291,18 @@ async function queryStocks(params: SearchResearchInstrumentsParams, limit: numbe
 		);
 	}
 	if (params.sector) conditions.push(ilike(listedStocks.sector, `%${params.sector}%`));
-	if (params.marketCap) conditions.push(eq(listedStocks.marketCap, params.marketCap));
+	if (params.marketCap) {
+		const mcNorm = params.marketCap.trim().toLowerCase();
+		const shortKey = mcNorm.replace(/\s*cap$/, "").trim();
+		const matchingCats =
+			shortKey === "large" ? ["large", "large cap", "mega", "mega cap"] : [shortKey, mcNorm];
+		conditions.push(
+			or(
+				ilike(listedStocks.marketCap, params.marketCap.trim()),
+				sql`LOWER(TRIM(COALESCE(${listedStocks.marketCapCategory}, ''))) IN (${sql.join(matchingCats.map((c) => sql`${c}`), sql`, `)})`,
+			)!,
+		);
+	}
 
 	const rows = await reader
 		.select({
@@ -280,6 +313,9 @@ async function queryStocks(params: SearchResearchInstrumentsParams, limit: numbe
 			sector: listedStocks.sector,
 			industry: listedStocks.industry,
 			marketCap: listedStocks.marketCap,
+			marketCapCategory: listedStocks.marketCapCategory,
+			marketCapValue: listedStocks.marketCapValue,
+			series: listedStocks.series,
 			currentPrice: listedStocks.currentPrice,
 			dayChange: listedStocks.dayChange,
 			dayChangePercent: listedStocks.dayChangePercent,
@@ -292,7 +328,11 @@ async function queryStocks(params: SearchResearchInstrumentsParams, limit: numbe
 		.from(listedStocks)
 		.leftJoin(screenerMasterSnapshots, eq(listedStocks.symbol, screenerMasterSnapshots.symbol))
 		.where(and(...conditions))
-		.orderBy(desc(sql`COALESCE(${listedStocks.marketCapValue}, 0)`))
+		.orderBy(
+			desc(
+				sql`CASE WHEN UPPER(COALESCE(${listedStocks.series}, 'EQ')) NOT IN ('SM', 'ST', 'BZ') AND COALESCE(${listedStocks.marketCapValue}, 0) BETWEEN 1 AND 25000000000000 THEN ${listedStocks.marketCapValue} ELSE 0 END`,
+			),
+		)
 		.limit(limit)
 		.offset(offset);
 
@@ -304,7 +344,7 @@ async function queryStocks(params: SearchResearchInstrumentsParams, limit: numbe
 			isin: r.isin,
 			sector: r.sector,
 			industry: r.industry,
-			marketCap: r.marketCap,
+			marketCap: formatDisplayMarketCap(r.marketCap, r.marketCapCategory, r.marketCapValue),
 			currentPrice: toNum(r.currentPrice),
 			dayChange: toNum(r.dayChange),
 			dayChangePercent: toNum(r.dayChangePercent),

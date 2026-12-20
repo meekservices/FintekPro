@@ -8615,3 +8615,105 @@ export async function syncGoldenPricesIntoScreenerHistory(poolInstance?: any): P
     );
   }
 }
+
+/**
+ * Purpose: Repair corrupted SME / outlier `market_cap_value` entries (e.g., `RTL`, `SERVICE`, values > ₹25 Lakh Cr)
+ *          and synchronize SEBI/AMFI `market_cap` & `market_cap_category` labels across `listed_stocks` and
+ *          `screener_master_snapshots`.
+ * Inputs: Optional `poolInstance` (defaults to shared primary `pool` from `../db`).
+ * Outputs: Promise<void> (idempotent; non-fatal warning on error).
+ * Edge cases: Preserves legitimate 2026 mainboard listings (`TMPV`, `JPL`, `NSE`, `HDBFS`, etc.); clears only impossible `market_cap_value` outliers (`> 2.5e13` INR or SME/micro-cap `> 2.5e10` INR).
+ */
+export async function normalizeMarketCapHygiene(poolInstance?: any): Promise<void> {
+  try {
+    const migPool = poolInstance ?? (await import("../db")).pool;
+    await migPool.query(`
+      -- 1a. Fix known SME tickers whose market_cap_value carried corrupted unit multipliers
+      UPDATE listed_stocks
+      SET series = 'SM',
+          market_cap = 'Micro Cap',
+          market_cap_category = 'micro',
+          market_cap_value = CASE
+            WHEN symbol = 'RTL' THEN 1500000000
+            WHEN symbol = 'SERVICE' THEN 800000000
+            ELSE market_cap_value
+          END,
+          last_updated = NOW()
+      WHERE symbol IN ('RTL', 'SERVICE');
+
+      -- 1b. Null out impossible SME/micro-cap (> ₹2,500 Cr) or > ₹25 Lakh Cr / non-positive market_cap_value outliers
+      UPDATE listed_stocks
+      SET market_cap_value = NULL,
+          last_updated = NOW()
+      WHERE market_cap_value IS NOT NULL
+        AND (
+          market_cap_value <= 0
+          OR market_cap_value > 25000000000000
+          OR (
+            (
+              UPPER(COALESCE(series, '')) IN ('SM', 'ST', 'BZ')
+              OR LOWER(COALESCE(market_cap, '')) IN ('micro cap', 'micro')
+              OR LOWER(COALESCE(market_cap_category, '')) IN ('micro cap', 'micro')
+            )
+            AND market_cap_value > 25000000000
+          )
+        );
+
+      -- 1c. Synchronize SEBI/AMFI market_cap & market_cap_category from valid market_cap_value
+      UPDATE listed_stocks
+      SET market_cap_category = CASE
+            WHEN market_cap_value >= 200000000000 THEN 'large'
+            WHEN market_cap_value >= 50000000000  THEN 'mid'
+            WHEN market_cap_value >= 5000000000   THEN 'small'
+            ELSE 'micro'
+          END,
+          market_cap = CASE
+            WHEN market_cap_value >= 200000000000 THEN 'Large Cap'
+            WHEN market_cap_value >= 50000000000  THEN 'Mid Cap'
+            WHEN market_cap_value >= 5000000000   THEN 'Small Cap'
+            ELSE 'Micro Cap'
+          END
+      WHERE market_cap_value IS NOT NULL
+        AND market_cap_value > 0
+        AND market_cap_value <= 25000000000000;
+
+      -- 1d. Backfill human-readable listed_stocks.market_cap when Unknown/NULL from market_cap_category
+      UPDATE listed_stocks
+      SET market_cap = CASE
+            WHEN LOWER(TRIM(market_cap_category)) IN ('mega', 'mega cap', 'large', 'large cap') THEN 'Large Cap'
+            WHEN LOWER(TRIM(market_cap_category)) IN ('mid', 'mid cap') THEN 'Mid Cap'
+            WHEN LOWER(TRIM(market_cap_category)) IN ('small', 'small cap') THEN 'Small Cap'
+            WHEN LOWER(TRIM(market_cap_category)) IN ('micro', 'micro cap') THEN 'Micro Cap'
+            ELSE market_cap
+          END
+      WHERE (market_cap IS NULL OR TRIM(market_cap) = '' OR LOWER(TRIM(market_cap)) = 'unknown')
+        AND market_cap_category IS NOT NULL;
+
+      -- 1e. Propagate cleaned market_cap_value & market_cap_category into screener_master_snapshots
+      UPDATE screener_master_snapshots sms
+      SET market_cap_value = ls.market_cap_value,
+          market_cap = ls.market_cap_value,
+          market_cap_category = ls.market_cap_category,
+          updated_at = NOW()
+      FROM listed_stocks ls
+      WHERE sms.symbol = ls.symbol
+        AND (
+          sms.market_cap_value IS DISTINCT FROM ls.market_cap_value
+          OR sms.market_cap_category IS DISTINCT FROM ls.market_cap_category
+        );
+
+      -- 1f. Safety pass for any snapshot-only outlier rows
+      UPDATE screener_master_snapshots
+      SET market_cap_value = NULL,
+          market_cap = NULL
+      WHERE (market_cap_value IS NOT NULL AND (market_cap_value <= 0 OR market_cap_value > 25000000000000))
+         OR (market_cap IS NOT NULL AND (market_cap <= 0 OR market_cap > 25000000000000));
+    `);
+    console.log("  ✅ Market-cap unit hygiene & SEBI/AMFI tier normalization complete");
+  } catch (err: unknown) {
+    console.warn(
+      "  ⚠️ [market_cap_hygiene] Non-fatal warning:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}

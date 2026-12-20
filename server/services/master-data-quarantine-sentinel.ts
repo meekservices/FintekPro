@@ -40,7 +40,8 @@ export interface QuarantineFinding {
 		| "UNREALISTIC_BOND_YIELD"
 		| "RETIRED_SYMBOL_ACTIVE"
 		| "NUMERIC_ETF_SYMBOL"
-		| "MARKET_CAP_UNIT_ANOMALY";
+		| "MARKET_CAP_UNIT_ANOMALY"
+		| "IMPOSSIBLE_MARKET_CAP_OUTLIER";
 	reason: string;
 }
 
@@ -57,6 +58,8 @@ export interface MasterDataHygieneInput {
 		id: string;
 		symbol?: string | null;
 		isActive?: boolean | null;
+		series?: string | null;
+		marketCap?: string | null;
 		marketCapValue?: number | string | null;
 		marketCapCategory?: string | null;
 	}>;
@@ -133,21 +136,41 @@ export function evaluateMasterDataHygiene(
 
 		// Detect Large Cap equities accidentally stored in Crores (< 1e8) instead of absolute Rupees (>= 2e11)
 		const rawMcap = eq.marketCapValue != null ? Number(eq.marketCapValue) : null;
-		if (
-			rawMcap != null &&
-			Number.isFinite(rawMcap) &&
-			rawMcap > 0 &&
-			rawMcap < 1e8 &&
-			(eq.marketCapCategory || "").toLowerCase() === "large cap"
-		) {
-			findings.push({
-				table: "listed_stocks",
-				recordId: eq.id,
-				identifier: sym || eq.id,
-				severity: "MEDIUM",
-				ruleCode: "MARKET_CAP_UNIT_ANOMALY",
-				reason: `Large Cap '${sym}' has market_cap_value=${rawMcap} (appears Crore-scaled instead of absolute ₹)`,
-			});
+		const seriesUpper = (eq.series || "").trim().toUpperCase();
+		const mcapLabelLower = (eq.marketCap || "").trim().toLowerCase();
+		const mcapCatLower = (eq.marketCapCategory || "").trim().toLowerCase();
+		const isSmeOrMicro =
+			seriesUpper === "SM" ||
+			seriesUpper === "ST" ||
+			mcapLabelLower === "micro cap" ||
+			mcapLabelLower === "micro" ||
+			mcapCatLower === "micro cap" ||
+			mcapCatLower === "micro";
+
+		if (rawMcap != null && Number.isFinite(rawMcap)) {
+			if (rawMcap > 2.5e13 || (isSmeOrMicro && rawMcap > 2.5e10)) {
+				findings.push({
+					table: "listed_stocks",
+					recordId: eq.id,
+					identifier: sym || eq.id,
+					severity: "HIGH",
+					ruleCode: "IMPOSSIBLE_MARKET_CAP_OUTLIER",
+					reason: `'${sym}' (${isSmeOrMicro ? "SME/Micro" : seriesUpper || "EQ"}) has impossible market_cap_value=${rawMcap}`,
+				});
+			} else if (
+				rawMcap > 0 &&
+				rawMcap < 1e8 &&
+				(mcapCatLower === "large cap" || mcapLabelLower === "large cap")
+			) {
+				findings.push({
+					table: "listed_stocks",
+					recordId: eq.id,
+					identifier: sym || eq.id,
+					severity: "MEDIUM",
+					ruleCode: "MARKET_CAP_UNIT_ANOMALY",
+					reason: `Large Cap '${sym}' has market_cap_value=${rawMcap} (appears Crore-scaled instead of absolute ₹)`,
+				});
+			}
 		}
 	}
 
@@ -244,6 +267,7 @@ export async function runMasterDataQuarantineAudit(options?: {
 				`),
 				reader.execute(sql`
 					SELECT id::text, symbol, is_active AS "isActive",
+					       series, market_cap AS "marketCap",
 					       market_cap_value AS "marketCapValue", market_cap_category AS "marketCapCategory"
 					FROM listed_stocks
 					WHERE is_active = true
@@ -303,6 +327,31 @@ export async function runMasterDataQuarantineAudit(options?: {
 						WHERE UPPER(symbol) = ${f.identifier}
 					`);
 					report.quarantinedCount++;
+				}
+
+				const outlierSyms = Array.from(
+					new Set(
+						report.findings
+							.filter((f) => f.ruleCode === "IMPOSSIBLE_MARKET_CAP_OUTLIER")
+							.map((f) => f.identifier),
+					),
+				);
+				if (outlierSyms.length > 0) {
+					const symList = sql.join(
+						outlierSyms.map((s) => sql`${s}`),
+						sql`, `,
+					);
+					await db.execute(sql`
+						UPDATE listed_stocks
+						SET market_cap_value = NULL, last_updated = NOW()
+						WHERE UPPER(symbol) IN (${symList})
+					`);
+					await db.execute(sql`
+						UPDATE screener_master_snapshots
+						SET market_cap_value = NULL, market_cap = NULL, updated_at = NOW()
+						WHERE UPPER(symbol) IN (${symList})
+					`);
+					report.quarantinedCount += outlierSyms.length;
 				}
 
 				if (report.quarantinedCount > 0) {

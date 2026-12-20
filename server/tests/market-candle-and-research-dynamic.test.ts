@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { evaluateCandleSeriesFreshness } from "../services/market-candle-service";
-import { PRO_SCREENER_ENGINE_VERSION } from "../services/pro-thematic-screener-service";
+import {
+	PRO_SCREENER_ENGINE_VERSION,
+	normalizeMarketCap,
+} from "../services/pro-thematic-screener-service";
+import { evaluateMasterDataHygiene } from "../services/master-data-quarantine-sentinel";
 
 function dayTs(isoDate: string): number {
 	return Math.floor(new Date(`${isoDate}T00:00:00Z`).getTime() / 1000);
@@ -57,8 +61,8 @@ describe("Market Candle Freshness & Dynamic Research Lists", () => {
 	});
 
 	describe("Dynamic Research List wiring invariants", () => {
-		it("pro-thematic-screener-service uses v2.1.0, screenerMasterSnapshots, and active listedStocks filter", () => {
-			expect(PRO_SCREENER_ENGINE_VERSION).toBe("pro-screener@2.1.0");
+		it("pro-thematic-screener-service uses v2.2.0, screenerMasterSnapshots, and active listedStocks filter", () => {
+			expect(PRO_SCREENER_ENGINE_VERSION).toBe("pro-screener@2.2.0");
 			const src = readFileSync(
 				resolve(process.cwd(), "server/services/pro-thematic-screener-service.ts"),
 				"utf8",
@@ -66,6 +70,51 @@ describe("Market Candle Freshness & Dynamic Research Lists", () => {
 			expect(src).toContain("screenerMasterSnapshots");
 			expect(src).toContain("eq(listedStocks.isActive, true)");
 			expect(src).toContain("db.delete(proThematicConstituents)");
+		});
+
+		it("normalizeMarketCap classifies Unknown using marketCapValue and defaults safely to Small Cap", () => {
+			expect(normalizeMarketCap("Unknown", "Unknown", 2.5e11)).toBe("Large Cap");
+			expect(normalizeMarketCap("Unknown", "Unknown", 8e10)).toBe("Mid Cap");
+			expect(normalizeMarketCap("Unknown", "Unknown", 1e10)).toBe("Small Cap");
+			expect(normalizeMarketCap("Unknown", "Unknown", undefined)).toBe("Small Cap");
+			expect(normalizeMarketCap("large", "Unknown")).toBe("Large Cap");
+		});
+
+		it("evaluateMasterDataHygiene flags impossible market-cap outliers while passing RELIANCE", () => {
+			const report = evaluateMasterDataHygiene({
+				bonds: [],
+				etfInstruments: [],
+				listedEquities: [
+					{
+						id: "1",
+						symbol: "RTL",
+						isActive: true,
+						series: "SM",
+						marketCap: "Micro Cap",
+						marketCapValue: 5e13,
+					},
+					{
+						id: "2",
+						symbol: "FAKEBIG",
+						isActive: true,
+						series: "EQ",
+						marketCap: "Large Cap",
+						marketCapValue: 3e13,
+					},
+					{
+						id: "3",
+						symbol: "RELIANCE",
+						isActive: true,
+						series: "EQ",
+						marketCap: "Large Cap",
+						marketCapValue: 1.7e13,
+					},
+				],
+			});
+			const outliers = report.findings
+				.filter((f) => f.ruleCode === "IMPOSSIBLE_MARKET_CAP_OUTLIER")
+				.map((f) => f.identifier);
+			expect(outliers).toEqual(["RTL", "FAKEBIG"]);
 		});
 
 		it("pro-stock-lists-router delegates time-series endpoint to marketCandleService", () => {

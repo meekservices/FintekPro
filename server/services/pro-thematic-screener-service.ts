@@ -83,7 +83,7 @@ interface CandidateRow {
   technicalSignal?: string | null;
 }
 
-export const PRO_SCREENER_ENGINE_VERSION = "pro-screener@2.1.0";
+export const PRO_SCREENER_ENGINE_VERSION = "pro-screener@2.2.0";
 const ALL_SLUGS = [
   "high-potential-upside",
   "analysts",
@@ -102,21 +102,29 @@ const ALL_SLUGS = [
 const MATERIALIZED_TTL_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Purpose: Normalize DB market cap strings to standardized institutional buckets.
- * Inputs: `category` (optional market_cap_category), `cap` (optional market_cap).
+ * Purpose: Normalize DB market cap strings to standardized institutional buckets, falling back to `marketCapValue` when labels are empty or `'Unknown'`.
+ * Inputs: `category` (optional market_cap_category), `cap` (optional market_cap), `marketCapValue` (optional market cap in INR).
  * Outputs: `'Large Cap' | 'Mid Cap' | 'Small Cap'`.
- * Edge cases: Treats `'mega'` as `'Large Cap'` and `'micro'` as `'Small Cap'`.
+ * Edge cases: Treats `'mega'` as `'Large Cap'` and `'micro'` as `'Small Cap'`; defaults unknown rows with no valid market cap value to `'Small Cap'` instead of `'Large Cap'`.
  */
 export function normalizeMarketCap(
   category?: string | null,
   cap?: string | null,
+  marketCapValue?: number | string | null,
 ): "Large Cap" | "Mid Cap" | "Small Cap" {
   const cat = (category || "").toLowerCase().trim();
   const raw = (cap || "").toLowerCase().trim();
   if (cat === "mega" || cat === "large" || cat.includes("large") || raw.includes("large") || raw === "mega") return "Large Cap";
   if (cat === "mid" || cat.includes("mid") || raw.includes("mid")) return "Mid Cap";
-  if (cat === "small" || cat.includes("small") || raw.includes("small") || cat === "micro") return "Small Cap";
-  return "Large Cap";
+  if (cat === "small" || cat.includes("small") || raw.includes("small") || cat === "micro" || raw.includes("micro")) return "Small Cap";
+
+  const val = marketCapValue != null ? Number(marketCapValue) : 0;
+  if (Number.isFinite(val) && val > 0 && val <= 2.5e13) {
+    if (val >= 2e11) return "Large Cap";
+    if (val >= 5e10) return "Mid Cap";
+    return "Small Cap";
+  }
+  return "Small Cap";
 }
 
 function normalizeGrowthPct(raw: unknown): number {
@@ -312,7 +320,13 @@ export class ProThematicScreenerService {
    */
   async queryCategoryCandidates(slug: string, limit = 35): Promise<CandidateRow[]> {
     const reader = readDb ?? db;
-    const baseActive = and(eq(listedStocks.isActive, true), gt(listedStocks.currentPrice, "5"));
+    // Exclude SME Emerge / trade-to-trade / suspended series and impossible > ₹25 Lakh Cr outliers
+    const baseActive = and(
+      eq(listedStocks.isActive, true),
+      gt(listedStocks.currentPrice, "10"),
+      sql`UPPER(COALESCE(${listedStocks.series}, 'EQ')) NOT IN ('SM', 'ST', 'BZ')`,
+      sql`COALESCE(${listedStocks.marketCapValue}, 0) <= 25000000000000`,
+    );
 
     const mergeUnique = (primary: CandidateRow[], extra: CandidateRow[]): CandidateRow[] => {
       const seen = new Set<string>();
@@ -339,7 +353,8 @@ export class ProThematicScreenerService {
 
     switch (slug) {
       case "high-potential-upside": {
-        const targetExpr = sql<number>`COALESCE(${stockAnalystConsensus.targetPriceMean}, ${screenerMasterSnapshots.analystAvgTarget}, ${listedStocks.targetPrice}, ${screenerMasterSnapshots.grahamNumber})`;
+        const consensusTargetExpr = sql<number>`COALESCE(${stockAnalystConsensus.targetPriceMean}, ${screenerMasterSnapshots.analystAvgTarget}, ${listedStocks.targetPrice})`;
+        const targetExpr = sql<number>`COALESCE(${consensusTargetExpr}, CASE WHEN COALESCE(${listedStocks.marketCapValue}, 0) >= 10000000000 THEN ${screenerMasterSnapshots.grahamNumber} ELSE NULL END)`;
         const upsideExpr = sql<number>`ROUND(((${targetExpr} - NULLIF(${listedStocks.currentPrice}, 0)) / NULLIF(${listedStocks.currentPrice}, 0)) * 100, 2)`;
         const rows = await reader
           .select({
@@ -349,8 +364,10 @@ export class ProThematicScreenerService {
             sector: listedStocks.sector,
             marketCap: listedStocks.marketCap,
             marketCapCategory: listedStocks.marketCapCategory,
+            marketCapValue: listedStocks.marketCapValue,
             currentPrice: listedStocks.currentPrice,
             targetPrice: targetExpr.as("target_price"),
+            hasConsensus: sql<number>`CASE WHEN ${consensusTargetExpr} IS NOT NULL THEN 1 ELSE 0 END`.as("has_consensus"),
             upsidePercent: upsideExpr.as("upside_percent"),
           })
           .from(listedStocks)
@@ -363,7 +380,7 @@ export class ProThematicScreenerService {
               sql`${targetExpr} <= ${listedStocks.currentPrice} * 2.2`,
             ),
           )
-          .orderBy(desc(sql`upside_percent`))
+          .orderBy(desc(sql`has_consensus`), desc(sql`upside_percent`))
           .limit(limit * 2);
 
         return mergeUnique(
@@ -373,7 +390,7 @@ export class ProThematicScreenerService {
             companyName: r.companyName,
             sector: r.sector || "Equities",
             marketCap: r.marketCap,
-            marketCapCategory: normalizeMarketCap(r.marketCapCategory, r.marketCap),
+            marketCapCategory: normalizeMarketCap(r.marketCapCategory, r.marketCap, r.marketCapValue),
             currentPrice: r.currentPrice,
             primaryMetricLabel: "Price Forecast Upside %",
             primaryMetricValue: `+${Number(r.upsidePercent || 0).toFixed(2)}%`,
@@ -381,7 +398,7 @@ export class ProThematicScreenerService {
             secondaryMetricValue: `₹ ${Number(r.targetPrice || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`,
             targetPrice: Number(r.targetPrice),
             upsidePercent: Number(r.upsidePercent),
-            themeBadge: "Analyst Target",
+            themeBadge: r.hasConsensus === 1 ? "Analyst Target" : "Intrinsic Value",
           })),
           [],
         );
@@ -958,6 +975,7 @@ export class ProThematicScreenerService {
             ),
           )
           .orderBy(
+            desc(sql`CASE WHEN COALESCE(${listedStocks.marketCapValue}, 0) >= 5000000000 THEN 1 ELSE 0 END`),
             desc(sql`CASE WHEN ${stockTechnicalSignals.trendDirection} = 'bullish' THEN 1 ELSE 0 END`),
             desc(sql`COALESCE(${screenerMasterSnapshots.momentumScore}, ${stockTechnicalSignals.rsi14}, ${screenerMasterSnapshots.rsi14}, 55)`),
           )
@@ -1022,6 +1040,7 @@ export class ProThematicScreenerService {
             ),
           )
           .orderBy(
+            desc(sql`CASE WHEN COALESCE(${listedStocks.marketCapValue}, 0) >= 5000000000 THEN 1 ELSE 0 END`),
             desc(sql`CASE WHEN ${stockTechnicalSignals.trendDirection} = 'bearish' THEN 1 ELSE 0 END`),
             asc(sql`COALESCE(${stockTechnicalSignals.rsi14}, ${screenerMasterSnapshots.rsi14}, 38)`),
           )
