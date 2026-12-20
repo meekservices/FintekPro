@@ -27,6 +27,28 @@ import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { angelOneAdapter, ANGEL_NCDEX_BENCHMARK_TOKENS } from "./adapters/angel-one-adapter";
 
+/**
+ * Purpose: Normalize an NCDEX symbol ID into golden_prices.isin identifiers bounded to VARCHAR(20).
+ * Inputs: rawId (commodity identifier, may contain spaces), isSpot (boolean).
+ * Outputs: Array of unique ISIN keys guaranteed length <= 20.
+ * Edge cases: Truncates long multi-word names like "CASTOR SPOT DEA" safely without violating VARCHAR(20).
+ */
+export function buildNcdexGoldenIsins(rawId: string, isSpot: boolean): string[] {
+	const cleanId = String(rawId || "")
+		.trim()
+		.replace(/\s+/g, "_")
+		.replace(/[^A-Z0-9_]/gi, "")
+		.toUpperCase();
+	const suffix = isSpot ? "_SPOT" : "_FUT";
+	const maxBaseLen = 20 - "NCDEX_".length - suffix.length; // 9 chars for _SPOT, 10 for _FUT
+	const primary = `NCDEX_${cleanId.slice(0, maxBaseLen)}${suffix}`;
+	const isins = [primary];
+	if (isSpot) {
+		isins.push(`COMM_${cleanId.slice(0, 15)}`);
+	}
+	return isins;
+}
+
 export interface NcdexBhavcopyRecord {
 	tradeDate: string; // YYYY-MM-DD
 	id: string; // "JEERA", "TURMERIC", "GUARSEED", "COCUDAKL", "DHANIYA", "CASTORSEED"
@@ -238,11 +260,7 @@ export class NcdexBhavcopyService {
 
 		for (const r of sortedRecords) {
 			try {
-				const isins = [`NCDEX_${r.id}_${r.isSpot ? "SPOT" : "FUT"}`];
-				if (r.isSpot) {
-					// Register alias used by GoldenPricingEngine (e.g. COMM_JEERA)
-					isins.push(`COMM_${r.id}`);
-				}
+				const isins = buildNcdexGoldenIsins(r.id, r.isSpot);
 
 				for (const isin of isins) {
 					await db.execute(sql`

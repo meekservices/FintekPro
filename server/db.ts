@@ -58,37 +58,63 @@ const POOL_CONFIG: PoolConfig & {
 	idle_in_transaction_session_timeout: 15_000, // terminate abandoned transactions after 15s
 };
 
+/**
+ * Purpose: Parse a PostgreSQL or Cloud SQL Unix-socket URL into node-postgres PoolConfig fields.
+ * Inputs: url (connection string), baseConfig (PoolConfig defaults), defaultInstanceName (optional Cloud SQL instance).
+ * Outputs: PoolConfig with explicit host/port/user/password/database for Unix sockets or connectionString for TCP.
+ * Edge cases: Strips `?host=/cloudsql/...` from connectionString because `pg` ignores/rejects it; falls back to TCP proxy host/port when running outside Cloud Run without `/cloudsql`.
+ */
+export function parsePgUrlIntoPoolConfig(
+	url: string,
+	baseConfig: PoolConfig,
+	defaultInstanceName?: string,
+): PoolConfig {
+	const cfg: PoolConfig = { ...baseConfig };
+	const cloudSqlMatch = url.match(
+		/^(?:postgres(?:ql)?):\/\/([^:@]+)?(?::([^@]*))?@\/([^?]+)(?:\?host=(.+))?$/,
+	);
+	if (cloudSqlMatch?.[4]?.startsWith("/")) {
+		cfg.user = cloudSqlMatch[1] || "postgres";
+		cfg.password = cloudSqlMatch[2] || undefined;
+		cfg.database = cloudSqlMatch[3] || "fintekpro";
+		if (existsSync(cloudSqlMatch[4])) {
+			cfg.host = cloudSqlMatch[4];
+			cfg.port = undefined;
+		} else {
+			cfg.host = process.env.DB_HOST || "127.0.0.1";
+			cfg.port = process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 5432;
+		}
+		delete cfg.connectionString;
+	} else {
+		cfg.connectionString = url;
+		if (isProduction && defaultInstanceName) {
+			const socketPath = `/cloudsql/${defaultInstanceName}`;
+			if (existsSync(socketPath)) {
+				cfg.host = socketPath;
+				cfg.port = undefined;
+				delete cfg.connectionString;
+			}
+		}
+	}
+	return cfg;
+}
+
 // The `pg` library does NOT support `?host=` as a URL query parameter.
 // The Cloud SQL URL format `postgresql://user:pass@/db?host=/cloudsql/...` is also
 // non-standard and causes `new URL()` to throw. Use regex parsing instead.
 if (dbUrl) {
-	// Match: postgresql://user:pass@/dbname?host=/cloudsql/...
-	// OR standard: postgresql://user:pass@host:port/dbname
-	const cloudSqlMatch = dbUrl.match(
-		/^(?:postgres(?:ql)?):\/\/([^:@]+)?(?::([^@]*))?@\/([^?]+)(?:\?host=(.+))?$/,
+	Object.assign(
+		POOL_CONFIG,
+		parsePgUrlIntoPoolConfig(dbUrl, POOL_CONFIG, instanceConnectionName),
 	);
-	if (cloudSqlMatch?.[4]?.startsWith("/")) {
-		// Cloud SQL Unix socket format
-		POOL_CONFIG.user = cloudSqlMatch[1] || "postgres";
-		POOL_CONFIG.password = cloudSqlMatch[2] || undefined;
-		POOL_CONFIG.database = cloudSqlMatch[3] || "fintekpro";
-		if (existsSync(cloudSqlMatch[4])) {
-			POOL_CONFIG.host = cloudSqlMatch[4]; // e.g. /cloudsql/fintekpro:asia-south1:fintekpro-db
-			POOL_CONFIG.port = undefined;
-			console.log(
-				`[DB] 🔧 Cloud SQL socket mode: user=${POOL_CONFIG.user} db=${POOL_CONFIG.database} socket=${POOL_CONFIG.host}`,
-			);
-		} else {
-			// Local development with cloud-sql-proxy on TCP 127.0.0.1:5432 (or DB_PORT)
-			POOL_CONFIG.host = process.env.DB_HOST || "127.0.0.1";
-			POOL_CONFIG.port = process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 5432;
-			console.log(
-				`[DB] 📡 Local Cloud SQL Proxy mode: user=${POOL_CONFIG.user} db=${POOL_CONFIG.database} host=${POOL_CONFIG.host}:${POOL_CONFIG.port}`,
-			);
-		}
-	} else {
-		// Standard TCP connection string
-		POOL_CONFIG.connectionString = dbUrl;
+	if (POOL_CONFIG.host?.startsWith("/cloudsql/")) {
+		console.log(
+			`[DB] 🔧 Cloud SQL socket mode: user=${POOL_CONFIG.user} db=${POOL_CONFIG.database} socket=${POOL_CONFIG.host}`,
+		);
+	} else if (!POOL_CONFIG.connectionString) {
+		console.log(
+			`[DB] 📡 Local Cloud SQL Proxy mode: user=${POOL_CONFIG.user} db=${POOL_CONFIG.database} host=${POOL_CONFIG.host}:${POOL_CONFIG.port}`,
+		);
 	}
 } else {
 	POOL_CONFIG.user = user;
@@ -161,20 +187,33 @@ let replicaPoolInstance: InstanceType<typeof Pool> | null = null;
 let replicaDbInstance: ReturnType<typeof drizzle> | null = null;
 
 if (replicaUrl) {
-	replicaPoolInstance = new Pool({
-		connectionString: replicaUrl,
-		max: process.env.DB_READ_POOL_MAX ? parseInt(process.env.DB_READ_POOL_MAX, 10) : 10,
-		min: 0,
-		idleTimeoutMillis: 10_000,
-		connectionTimeoutMillis: isTest ? 1_000 : 10_000,
-		allowExitOnIdle: true,
-		statement_timeout: 30_000,
-	});
+	const replicaInstanceName =
+		process.env.REPLICA_INSTANCE_CONNECTION_NAME ||
+		"fintekpro:asia-south1:fintekpro-db-replica";
+	const replicaPoolConfig = parsePgUrlIntoPoolConfig(
+		replicaUrl,
+		{
+			max: process.env.DB_READ_POOL_MAX
+				? parseInt(process.env.DB_READ_POOL_MAX, 10)
+				: 10,
+			min: 0,
+			idleTimeoutMillis: 10_000,
+			connectionTimeoutMillis: isTest ? 1_000 : 10_000,
+			allowExitOnIdle: true,
+			statement_timeout: 30_000,
+			query_timeout: 30_000,
+			idle_in_transaction_session_timeout: 15_000,
+		},
+		replicaInstanceName,
+	);
+	replicaPoolInstance = new Pool(replicaPoolConfig);
 	replicaPoolInstance.on("error", (err) => {
 		console.warn("[DB] ⚠️ Read-replica pool error (auto-recovering):", err?.message || err);
 	});
 	replicaDbInstance = drizzle(replicaPoolInstance, { schema });
-	console.log("[DB] 📖 Dedicated Read-Replica DB initialized via READ_DATABASE_URL");
+	console.log(
+		`[DB] 📖 Dedicated Read-Replica DB initialized via READ_DATABASE_URL (${replicaPoolConfig.host?.startsWith("/cloudsql/") ? `socket=${replicaPoolConfig.host}` : "tcp"})`,
+	);
 }
 
 export const readDb = replicaDbInstance || db;

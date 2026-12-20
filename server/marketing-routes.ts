@@ -2493,50 +2493,37 @@ export function registerMarketingRoutes(app: Express) {
 					.from(users)
 					.limit(100);
 
+				const now = new Date();
 				let syncedCount = 0;
-				for (const user of allUsers) {
-					try {
-						// Check if intelligence record exists
-						const existing = await db
-							.select()
-							.from(clientIntelligence)
-							.where(eq(clientIntelligence.userId, user.id))
-							.limit(1);
-
-						if (existing.length === 0) {
-							// Create new intelligence record
-							await db.insert(clientIntelligence).values({
-								userId: user.id,
-								email: user.email ?? "",
-								fullName:
-									`${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() ||
-									"Unknown",
-								investmentPotential: "medium",
+				if (allUsers.length > 0) {
+					const rows = allUsers.map((user) => ({
+						userId: user.id,
+						email: user.email ?? "",
+						fullName:
+							`${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() ||
+							"Unknown",
+						investmentPotential: "medium",
+						synced: true,
+						probe42Score: null,
+						updatedAt: now,
+					})) as Array<
+						Parameters<typeof db.insert>[0] extends { values: infer V }
+							? V extends Array<infer Item>
+								? Item
+								: V
+							: never
+					>;
+					await db
+						.insert(clientIntelligence)
+						.values(rows as any)
+						.onConflictDoUpdate({
+							target: clientIntelligence.userId,
+							set: {
 								synced: true,
-								probe42Score: null,
-								updatedAt: new Date(),
-							} as Parameters<typeof db.insert>[0] extends { values: infer V }
-								? V
-								: never);
-							syncedCount++;
-						} else {
-							// Update existing record
-							await db
-								.update(clientIntelligence)
-								.set({ synced: true, updatedAt: new Date() } as Parameters<
-									typeof db.update
-								>[0] extends { set: infer S }
-									? S
-									: never)
-								.where(eq(clientIntelligence.userId, user.id));
-							syncedCount++;
-						}
-					} catch (err) {
-						console.error(
-							`Failed to sync intelligence for user ${user.id}:`,
-							err,
-						);
-					}
+								updatedAt: now,
+							} as any,
+						});
+					syncedCount = allUsers.length;
 				}
 
 				res.json({ success: true, count: syncedCount });

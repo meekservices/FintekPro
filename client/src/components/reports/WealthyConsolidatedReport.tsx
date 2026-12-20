@@ -32,8 +32,7 @@ import {
 	FileCheck,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+// jspdf & jspdf-autotable loaded dynamically on export click to keep vendor-pdf (625 KB) off initial load
 
 interface AssetClassMetric {
 	name: string;
@@ -177,12 +176,16 @@ export function WealthyConsolidatedReport() {
 		},
 	];
 
-	const handleDownloadConsolidatedPdf = () => {
+	const handleDownloadConsolidatedPdf = async () => {
 		toast({
 			title: "Generating Statement",
 			description: "Generating white-labeled Consolidated Family Wealth Statement...",
 		});
 
+		const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+			import("jspdf"),
+			import("jspdf-autotable"),
+		]);
 		const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
 
 		// Institutional Header (Wealthy.in style)
@@ -254,12 +257,16 @@ export function WealthyConsolidatedReport() {
 		});
 	};
 
-	const handleDownloadAuditorCertificate = () => {
+	const handleDownloadAuditorCertificate = async () => {
 		toast({
 			title: "Generating Net Worth Certificate",
 			description: "Preparing CA/Auditor Certified Valuation Certificate...",
 		});
 
+		const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+			import("jspdf"),
+			import("jspdf-autotable"),
+		]);
 		const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
 		const certRef = `FP-NWC-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
 

@@ -330,7 +330,8 @@ export default function BondSeedAdmin() {
 		refetch: refetchRefreshStatus,
 	} = useQuery<RefreshStatusResponse>({
 		queryKey: ["/api/admin/bond-seed/refresh/status"],
-		refetchInterval: 5000,
+		refetchInterval: (query) =>
+			query.state.data?.status?.isRefreshing ? 5_000 : 30_000,
 	});
 
 	const bonds = catalogData?.bonds || [];

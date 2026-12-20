@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import {
 	Card,
 	CardContent,
@@ -112,24 +113,24 @@ export function BrokingDashboard() {
 	// Fetch sentiment data
 	const { data: sentimentData, refetch: refetchSentiment } = useQuery({
 		queryKey: ["/api/market/sentiment"],
-		refetchInterval: 60000, // Refresh every minute
+		refetchInterval: getMarketAwareRefetchInterval(60_000, 300_000, "nse"),
 	});
 
 	const { data: nseGainers } = useQuery({
 		queryKey: ["/api/nse/gainers-losers?type=gainers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	const { data: nseLosers } = useQuery({
 		queryKey: ["/api/nse/gainers-losers?type=losers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	// Stock quote query
 	const { data: stockQuote, refetch: refetchQuote } = useQuery({
 		queryKey: ["/api/nse/quote", selectedStock],
 		enabled: !!selectedStock,
-		refetchInterval: 10000,
+		refetchInterval: getMarketAwareRefetchInterval(10_000, 120_000, "nse"),
 	});
 
 	// Place order mutation

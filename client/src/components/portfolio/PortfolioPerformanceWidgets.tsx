@@ -10,6 +10,7 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useQuery } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import {
 	TrendingUp,
 	TrendingDown,
@@ -107,7 +108,7 @@ export function LivePerformanceTicker({
 	} = useQuery<PerformanceData>({
 		queryKey: ["/api/portfolios", portfolioId, "live-performance"],
 		enabled: !!portfolioId,
-		refetchInterval: 10000,
+		refetchInterval: getMarketAwareRefetchInterval(10_000, 180_000, "nse"),
 		retry: false,
 	});
 
@@ -370,7 +371,7 @@ export function TopMoversWidget({ portfolioId }: { portfolioId?: string }) {
 	} = useQuery<{ gainers: TopMover[]; losers: TopMover[] }>({
 		queryKey: ["/api/portfolios", portfolioId, "top-movers"],
 		enabled: !!portfolioId,
-		refetchInterval: 15000,
+		refetchInterval: getMarketAwareRefetchInterval(15_000, 180_000, "nse"),
 		retry: false,
 	});
 
@@ -625,7 +626,7 @@ export function MarketPulseWidget() {
 		isError,
 	} = useQuery<ApiMarketIndex[]>({
 		queryKey: ["/api/market/indices"],
-		refetchInterval: 10000,
+		refetchInterval: getMarketAwareRefetchInterval(10_000, 120_000, "global"),
 		retry: false,
 	});
 
@@ -789,7 +790,7 @@ export function PortfolioAlertsWidget({
 	} = useQuery<PortfolioAlert[]>({
 		queryKey: ["/api/portfolios", portfolioId, "alerts"],
 		enabled: !!portfolioId,
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 		retry: false,
 	});
 
@@ -989,7 +990,7 @@ export function AssetPerformanceWidget({
 	>({
 		queryKey: ["/api/portfolios", portfolioId, "asset-performance"],
 		enabled: !!portfolioId,
-		refetchInterval: 20000,
+		refetchInterval: getMarketAwareRefetchInterval(20_000, 180_000, "nse"),
 		retry: false,
 	});
 

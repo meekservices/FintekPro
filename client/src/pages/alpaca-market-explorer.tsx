@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import { motion, AnimatePresence } from "framer-motion";
 import {
 	Search,
@@ -171,7 +172,7 @@ export default function AlpacaMarketExplorer() {
 			if (!res.ok) throw new Error("Failed to fetch quote");
 			return res.json() as Promise<StockQuote>;
 		},
-		refetchInterval: 10000, // Update every 10s
+		refetchInterval: getMarketAwareRefetchInterval(10_000, 120_000, "global"),
 	});
 
 	const { data: bars, isLoading: isLoadingBars } = useQuery({

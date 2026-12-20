@@ -84,7 +84,8 @@ export default function AdminMFEnrichment() {
 		refetch,
 	} = useQuery<EnrichmentStatusResponse>({
 		queryKey: ["/api/admin/mf-enrichment-status"],
-		refetchInterval: 5000,
+		refetchInterval: (query) =>
+			query.state.data?.syncStatus?.isRunning ? 5_000 : 30_000,
 		staleTime: 0,
 		gcTime: 0,
 	});

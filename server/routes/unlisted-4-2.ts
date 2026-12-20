@@ -15,7 +15,7 @@ import {
 	type NextFunction,
 } from "express";
 import { storage } from "../storage";
-import { db } from "../db";
+import { readDb as db } from "../db";
 import { apiResponse } from "../utils/responses";
 import { z } from "zod";
 import { eq, and } from "drizzle-orm";

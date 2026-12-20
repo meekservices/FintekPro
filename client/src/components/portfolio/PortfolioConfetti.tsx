@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import Confetti from "react-confetti";
 import confetti from "canvas-confetti";
 
@@ -54,7 +55,7 @@ export function PortfolioConfetti({
 	// Fetch real-time portfolio performance (only when animations enabled)
 	const { data: performance } = useQuery<PortfolioPerformance>({
 		queryKey: ["/api/portfolios", portfolioId, "performance"],
-		refetchInterval: 10000, // Reduced from aggressive 2s polling
+		refetchInterval: getMarketAwareRefetchInterval(10_000, 120_000, "nse"),
 		enabled: effectiveEnabled,
 	});
 

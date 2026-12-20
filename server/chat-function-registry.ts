@@ -1,5 +1,5 @@
 import { storage } from "./storage";
-import { db } from "./db";
+import { readDb as db } from "./db";
 import {
 	bondCatalog,
 	dailyPicks,

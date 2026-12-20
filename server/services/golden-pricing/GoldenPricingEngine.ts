@@ -2976,6 +2976,21 @@ export async function syncMacroAndMarketBriefPrices(
 	}
 
 	// 8. Persist every item into PostgreSQL golden_prices and seed memoryPriceCache
+	const dedupedDbRows = new Map<
+		string,
+		{
+			isin: string;
+			symbol: string;
+			assetClass: AssetClass;
+			price: number;
+			changePercent: number | null;
+			source: string;
+			confidence: number;
+			currency: string;
+			metadataJson: string;
+		}
+	>();
+
 	for (const item of itemsToPersist) {
 		const explainability: ExplainabilityLayer = {
 			inputs_used: {
@@ -3026,19 +3041,39 @@ export async function syncMacroAndMarketBriefPrices(
 		memoryPriceCache.set(`ISIN:${item.isin}`, cacheEntry);
 		memoryPriceCache.set(`SYM:${item.symbol}:NSE`, cacheEntry);
 
-		// PostgreSQL upsert (with error boundary)
+		// Deduplicate on (isin, price_date) before batched PostgreSQL upsert
+		dedupedDbRows.set(item.isin, {
+			isin: item.isin,
+			symbol: item.symbol,
+			assetClass: item.assetClass,
+			price: item.price,
+			changePercent: item.changePercent ?? null,
+			source: item.source,
+			confidence: item.confidence,
+			currency: item.currency ?? "INR",
+			metadataJson: JSON.stringify(goldenResult.metadata),
+		});
+	}
+
+	// Single batched multi-row PostgreSQL upsert (chunked at 100 rows; per-item fallback on error)
+	const rowsToInsert = Array.from(dedupedDbRows.values());
+	const BATCH_SIZE = 100;
+	for (let i = 0; i < rowsToInsert.length; i += BATCH_SIZE) {
+		const chunk = rowsToInsert.slice(i, i + BATCH_SIZE);
 		try {
+			const valuesSql = sql.join(
+				chunk.map(
+					(r) =>
+						sql`(${r.isin}, ${r.symbol}, ${today}, ${r.assetClass}, ${r.price}, ${r.changePercent}, ${r.source}, ${r.confidence}, true, false, false, ${r.currency}, ${r.metadataJson}::jsonb, NOW())`,
+				),
+				sql`, `,
+			);
 			await db.execute(sql`
 				INSERT INTO golden_prices (
 					isin, symbol, price_date, asset_class, price,
 					change_percent, source, confidence_score, is_validated, is_stale,
 					is_flagged, currency, metadata, updated_at
-				) VALUES (
-					${item.isin}, ${item.symbol}, ${today}, ${item.assetClass}, ${item.price},
-					${item.changePercent ?? null}, ${item.source}, ${item.confidence},
-					true, false, false, ${item.currency ?? "INR"},
-					${JSON.stringify(goldenResult.metadata)}::jsonb, NOW()
-				)
+				) VALUES ${valuesSql}
 				ON CONFLICT (isin, price_date) DO UPDATE SET
 					price = EXCLUDED.price,
 					change_percent = EXCLUDED.change_percent,
@@ -3048,8 +3083,33 @@ export async function syncMacroAndMarketBriefPrices(
 					is_stale = false,
 					updated_at = NOW()
 			`);
-		} catch (dbErr: any) {
-			logger.warn(`[GoldenPricing] Failed DB upsert for ${item.isin}: ${dbErr?.message || dbErr}`);
+		} catch (batchErr: any) {
+			logger.warn(`[GoldenPricing] Batched upsert fallback triggered: ${batchErr?.message || batchErr}`);
+			for (const r of chunk) {
+				try {
+					await db.execute(sql`
+						INSERT INTO golden_prices (
+							isin, symbol, price_date, asset_class, price,
+							change_percent, source, confidence_score, is_validated, is_stale,
+							is_flagged, currency, metadata, updated_at
+						) VALUES (
+							${r.isin}, ${r.symbol}, ${today}, ${r.assetClass}, ${r.price},
+							${r.changePercent}, ${r.source}, ${r.confidence},
+							true, false, false, ${r.currency}, ${r.metadataJson}::jsonb, NOW()
+						)
+						ON CONFLICT (isin, price_date) DO UPDATE SET
+							price = EXCLUDED.price,
+							change_percent = EXCLUDED.change_percent,
+							source = EXCLUDED.source,
+							confidence_score = EXCLUDED.confidence_score,
+							metadata = EXCLUDED.metadata,
+							is_stale = false,
+							updated_at = NOW()
+					`);
+				} catch (dbErr: any) {
+					logger.warn(`[GoldenPricing] Failed DB upsert for ${r.isin}: ${dbErr?.message || dbErr}`);
+				}
+			}
 		}
 	}
 

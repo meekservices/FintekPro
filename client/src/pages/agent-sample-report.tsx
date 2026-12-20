@@ -73,7 +73,7 @@ import {
 	Loader2,
 } from "lucide-react";
 import { useLocation } from "wouter";
-import jsPDF from "jspdf";
+// jspdf loaded dynamically on export click to keep vendor-pdf (625 KB) off initial load
 
 const formatCurrency = (value: number) => {
 	if (value >= 10000000) return `₹${(value / 10000000).toFixed(2)} Cr`;
@@ -115,6 +115,7 @@ export default function AgentSampleReport() {
 	const generatePDF = async (report: any) => {
 		setIsGeneratingPdf(true);
 		try {
+			const { default: jsPDF } = await import("jspdf");
 			const doc = new jsPDF();
 			const pageWidth = doc.internal.pageSize.getWidth();
 			let yPos = 20;

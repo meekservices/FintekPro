@@ -205,10 +205,19 @@ export default function TaxSmartFiling() {
 		enabled: !!sessionId,
 	});
 
-	const { data: sessionStatus } = useQuery({
+	const { data: sessionStatus } = useQuery<Record<string, unknown>>({
 		queryKey: ["/api/tax/session", sessionId, "status"],
 		enabled: !!sessionId,
-		refetchInterval: 5000, // Poll every 5 seconds
+		refetchInterval: (query) => {
+			const status = String(query.state.data?.status || "").toLowerCase();
+			if (status === "completed" || status === "filed" || status === "submitted") {
+				return false;
+			}
+			if (status === "processing" || status === "running" || status === "pending") {
+				return 5_000;
+			}
+			return 30_000;
+		},
 	});
 
 	// Mutations

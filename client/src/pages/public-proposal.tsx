@@ -26,7 +26,7 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
-import jsPDF from "jspdf";
+// jspdf loaded dynamically on export click to keep vendor-pdf (625 KB) off initial load
 import {
 	TrendingUp,
 	TrendingDown,
@@ -538,6 +538,7 @@ export default function PublicProposalPage() {
 
 		setIsGeneratingPdf(true);
 		try {
+			const { default: jsPDF } = await import("jspdf");
 			const pdf = new jsPDF("p", "mm", "a4");
 			const proposal = data.proposal;
 			const pageWidth = pdf.internal.pageSize.getWidth();

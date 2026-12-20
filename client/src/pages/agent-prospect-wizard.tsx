@@ -116,7 +116,7 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import jsPDF from "jspdf";
+// jspdf loaded dynamically on export click to keep vendor-pdf (625 KB) off initial load
 import PortfolioImportPanel from "@/components/portfolio/PortfolioImportPanel";
 import { ProposalVersionTimeline } from "@/components/proposal/ProposalVersionTimeline";
 import {
@@ -1579,6 +1579,7 @@ export default function AgentProspectWizard() {
 			if (!response.ok) throw new Error("Failed to fetch proposal");
 			const { proposal: storedProposal } = await response.json();
 
+			const { default: jsPDF } = await import("jspdf");
 			const pdf = new jsPDF("p", "mm", "a4");
 			const pageWidth = pdf.internal.pageSize.getWidth();
 			const pageHeight = pdf.internal.pageSize.getHeight();

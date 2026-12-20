@@ -15,7 +15,7 @@
 
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { db } from "../db";
+import { readDb as db } from "../db";
 import { kycAuditLogs, kycConsentLogs, regulatoryAuditPacks } from "@shared/schema";
 import { eq, desc, and, gte, lte, sql } from "drizzle-orm";
 import { requireAdmin } from "../middleware/auth";

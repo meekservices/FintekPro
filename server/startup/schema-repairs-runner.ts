@@ -18,6 +18,11 @@ import {
   runDbEfficiencyIndexesAndSnapshotsRepair,
   ensureScreenerHistoricalColumns,
   ensureEngineGapFixTables,
+  createISINRegistryTable,
+  applyPhaseC_ISINResolverAndColumns,
+  ensureMultiVendorInstrumentMasterColumns,
+  ensureIrisCatalogTables,
+  ensureStrategyBacktestRunsTable,
 } from "./schema-repairs";
 import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
@@ -485,9 +490,44 @@ async function main() {
     console.warn("Phase W (golden_prices raw_* columns) non-fatal error:", gpErr?.message);
   }
   try {
+    const { pool: qfPool } = await import("../db");
+    await qfPool.query(`
+      DELETE FROM stock_quarterly_financials a
+      USING stock_quarterly_financials b
+      WHERE a.id < b.id
+        AND a.symbol = b.symbol
+        AND a.quarter_end = b.quarter_end
+        AND COALESCE(a.statement_nature, 'CONSOLIDATED') = COALESCE(b.statement_nature, 'CONSOLIDATED');
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_quarterly_symbol_end_nature
+        ON stock_quarterly_financials (symbol, quarter_end, statement_nature);
+    `);
+    console.log("  ✅ [Phase W] stock_quarterly_financials deduplicated & uq_quarterly_symbol_end_nature ensured");
+  } catch (qfErr: any) {
+    console.warn("Phase W (stock_quarterly_financials dedup) non-fatal error:", qfErr?.message);
+  }
+  try {
     await ensureEngineGapFixTables();
   } catch (gapErr: any) {
     console.warn("Phase W (ensureEngineGapFixTables) non-fatal error:", gapErr?.message);
+  }
+
+  // ── Phase W-2: Remaining Startup Repairs (Full Parity with server/index.ts) ─
+  // Ensures all exported schema repairs run in prod when RUN_STARTUP_MIGRATIONS=false.
+  console.log("Phase W-2 — running remaining schema repairs for prod parity...");
+  const parityRepairs: Array<{ name: string; fn: () => Promise<void> }> = [
+    { name: "createISINRegistryTable", fn: createISINRegistryTable },
+    { name: "applyPhaseC_ISINResolverAndColumns", fn: applyPhaseC_ISINResolverAndColumns },
+    { name: "ensureMultiVendorInstrumentMasterColumns", fn: ensureMultiVendorInstrumentMasterColumns },
+    { name: "ensureIrisCatalogTables", fn: ensureIrisCatalogTables },
+    { name: "ensureStrategyBacktestRunsTable", fn: ensureStrategyBacktestRunsTable },
+  ];
+  for (const { name, fn } of parityRepairs) {
+    try {
+      await fn();
+      console.log(`  ✅ [Phase W-2] ${name} complete`);
+    } catch (err: any) {
+      console.warn(`Phase W-2 (${name}) non-fatal error:`, err?.message);
+    }
   }
 
   console.log("FintekPro schema repair job complete.");

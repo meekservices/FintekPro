@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { Express } from "express";
 import { storage } from "../storage";
-import { db } from "../db";
+import { readDb as db } from "../db";
 import { eq, and, or, gte, sql, count, inArray } from "drizzle-orm";
 import { requireAdmin } from "../middleware/roleMiddleware";
 import * as schema from "@shared/schema";

@@ -346,15 +346,21 @@ class NotificationService {
 
 export const notificationService = new NotificationService();
 
-// Auto-process notifications every 30 seconds
-setInterval(async () => {
-	try {
-		await notificationService.processScheduledNotifications();
-		await notificationService.processNotifications();
-	} catch (error) {
-		console.error("Error in notification processing interval:", error);
-	}
-}, 30000);
+// Auto-process notifications every 30 seconds (only when background schedulers are enabled)
+if (
+	process.env.RUN_BACKGROUND_SCHEDULERS !== "false" &&
+	process.env.NODE_ENV !== "test"
+) {
+	const notifTimer = setInterval(async () => {
+		try {
+			await notificationService.processScheduledNotifications();
+			await notificationService.processNotifications();
+		} catch (error) {
+			console.error("Error in notification processing interval:", error);
+		}
+	}, 30000);
+	notifTimer.unref?.();
+}
 
 // Retry failed notifications every 5 minutes
 setInterval(

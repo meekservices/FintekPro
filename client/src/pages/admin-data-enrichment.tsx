@@ -102,7 +102,8 @@ export default function AdminDataEnrichment() {
 		progress: EnrichmentProgress;
 	}>({
 		queryKey: ["/api/admin/enrichment/mf/progress"],
-		refetchInterval: 2000,
+		refetchInterval: (query) =>
+			query.state.data?.progress?.status === "running" ? 2_000 : 30_000,
 	});
 
 	const { data: stockProgress } = useQuery<{
@@ -110,7 +111,8 @@ export default function AdminDataEnrichment() {
 		progress: EnrichmentProgress;
 	}>({
 		queryKey: ["/api/admin/enrichment/stocks/progress"],
-		refetchInterval: 2000,
+		refetchInterval: (query) =>
+			query.state.data?.progress?.status === "running" ? 2_000 : 30_000,
 	});
 
 	const { data: extractionStats, isLoading: extractionLoading } = useQuery<{
@@ -126,7 +128,8 @@ export default function AdminDataEnrichment() {
 		progress: ExtractionProgress;
 	}>({
 		queryKey: ["/api/admin/enrichment/extraction/progress"],
-		refetchInterval: 2000,
+		refetchInterval: (query) =>
+			query.state.data?.progress?.status === "running" ? 2_000 : 30_000,
 	});
 
 	const runExtraction = useMutation({

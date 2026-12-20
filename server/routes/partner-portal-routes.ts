@@ -15,7 +15,7 @@
 
 import { Express, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
   irisFdProducts,
   irisNpsFunds,
@@ -98,10 +98,10 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
             .limit(50),
 
 
-          db.select({ count: sql<number>`count(*)` }).from(irisFdProducts),
-          db.select({ count: sql<number>`count(*)` }).from(irisNpsFunds),
-          db.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "pms")),
-          db.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "aif")),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisFdProducts),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisNpsFunds),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "pms")),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "aif")),
         ]);
 
         const byStatus = invitations.reduce((acc: Record<string, number>, inv) => {
@@ -210,7 +210,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
 
       try {
         const [fds, nps, pms, aif] = await Promise.all([
-          db.select({
+          readDb.select({
             irisProductId: irisFdProducts.irisProductId,
             issuerName:    irisFdProducts.issuerName,
             productName:   irisFdProducts.productName,
@@ -220,7 +220,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
             creditRating:  irisFdProducts.creditRating,
           }).from(irisFdProducts).orderBy(sql`CAST(interest_rate AS DECIMAL) DESC NULLS LAST`).limit(30),
 
-          db.select({
+          readDb.select({
             irisFundCode:    irisNpsFunds.irisFundCode,
             fundManagerName: irisNpsFunds.fundManagerName,
             tier:            irisNpsFunds.tier,
@@ -228,7 +228,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
             return3y:        irisNpsFunds.return3y,
           }).from(irisNpsFunds).limit(20),
 
-          db.select({
+          readDb.select({
             irisProductId: irisPmsAifProducts.irisProductId,
             strategyName:  irisPmsAifProducts.strategyName,
             fundHouse:     irisPmsAifProducts.fundHouse,
@@ -236,7 +236,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
             return3y:      irisPmsAifProducts.return3y,
           }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "pms")).limit(15),
 
-          db.select({
+          readDb.select({
             irisProductId: irisPmsAifProducts.irisProductId,
             strategyName:  irisPmsAifProducts.strategyName,
             fundHouse:     irisPmsAifProducts.fundHouse,
@@ -338,7 +338,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
         ]);
         // Check vault coverage via DB using userId (vault is keyed by userId, not PAN)
         const vaultReady = userRow.length > 0
-          ? (await db.select({ id: kycVault.id })
+          ? (await readDb.select({ id: kycVault.id })
               .from(kycVault)
               .where(eq(kycVault.userId, userRow[0].id))
               .limit(1)).length > 0
@@ -540,7 +540,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
 
       try {
         const [statsRows, recent] = await Promise.all([
-          db.select({
+          readDb.select({
             status: onboardingInvitations.status,
             count:  sql<number>`count(*)`,
           })
@@ -551,7 +551,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
             ))
             .groupBy(onboardingInvitations.status),
 
-          db.select({
+          readDb.select({
             id:           onboardingInvitations.id,
             referralCode: onboardingInvitations.referralCode,
             clientEmail:  onboardingInvitations.clientEmail,
@@ -637,7 +637,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
         : eq(pendingTransactions.masterAgentUserId, partnerId);
 
       const [rows, [{ total }]] = await Promise.all([
-        db.select({
+        readDb.select({
           id:              pendingTransactions.id,
           initiatedByRole: pendingTransactions.initiatedByRole,
           transactionType: pendingTransactions.transactionType,
@@ -655,7 +655,7 @@ export function registerPartnerPortalEnhancementRoutes(app: Express): void {
           .orderBy(desc(pendingTransactions.createdAt))
           .limit(limitNum)
           .offset(offset),
-        db.select({ total: sql<number>`count(*)` })
+        readDb.select({ total: sql<number>`count(*)` })
           .from(pendingTransactions)
           .where(baseWhere),
       ]);

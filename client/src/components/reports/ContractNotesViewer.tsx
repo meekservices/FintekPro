@@ -36,8 +36,7 @@ import {
 	Scale,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+// jspdf & jspdf-autotable loaded dynamically on export click to keep vendor-pdf (625 KB) off initial load
 
 interface ContractNoteRecord {
 	id: string;
@@ -181,12 +180,16 @@ export function ContractNotesViewer() {
 		return matchSegment && matchExchange;
 	});
 
-	const handleDownloadECN = (note: ContractNoteRecord) => {
+	const handleDownloadECN = async (note: ContractNoteRecord) => {
 		toast({
 			title: "Generating Electronic Contract Note",
 			description: `Preparing ECN ${note.contractNoteNo} with cryptographic hash...`,
 		});
 
+		const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+			import("jspdf"),
+			import("jspdf-autotable"),
+		]);
 		const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
 
 		// Header

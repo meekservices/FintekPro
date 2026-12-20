@@ -14,7 +14,7 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { db } from "../db";
+import { readDb as db } from "../db";
 import {
   mutualFunds,
   mutualFundMetrics,

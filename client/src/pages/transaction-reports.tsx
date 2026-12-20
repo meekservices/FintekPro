@@ -46,8 +46,7 @@ import {
 	FileDown,
 } from "lucide-react";
 import { Link } from "wouter";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+// jspdf & jspdf-autotable loaded dynamically on export click to keep vendor-pdf (625 KB) off initial load
 import type { UnifiedOrder } from "@shared/schema";
 
 type TransactionSource = "all" | "fintekpro" | "cashfree" | "phonepe";
@@ -531,7 +530,11 @@ export default function TransactionReports() {
 		window.URL.revokeObjectURL(url);
 	};
 
-	const handleExportPDF = () => {
+	const handleExportPDF = async () => {
+		const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+			import("jspdf"),
+			import("jspdf-autotable"),
+		]);
 		const doc = new jsPDF();
 		const pageWidth = doc.internal.pageSize.getWidth();
 

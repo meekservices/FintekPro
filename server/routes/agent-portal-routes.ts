@@ -13,7 +13,7 @@
 import { Express, Request, Response } from "express";
 import { requireAuth } from "../middleware/auth";
 import { irisKfintechService } from "../services/iris-kfintech-service";
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
   irisFdProducts,
   irisNpsFunds,
@@ -157,7 +157,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
         // Basic: MF + FD available for all KYC levels
         // Full: NPS + PMS/AIF unlocked
         const [fds, nps, pms, aif] = await Promise.all([
-          db.select({
+          readDb.select({
             irisProductId: irisFdProducts.irisProductId,
             issuerName:    irisFdProducts.issuerName,
             productName:   irisFdProducts.productName,
@@ -168,11 +168,11 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
           }).from(irisFdProducts).limit(20),
 
           kycLevel === "full"
-            ? db.select().from(irisNpsFunds).limit(20)
+            ? readDb.select().from(irisNpsFunds).limit(20)
             : Promise.resolve([]),
 
           kycLevel === "full"
-            ? db.select({
+            ? readDb.select({
                 irisProductId: irisPmsAifProducts.irisProductId,
                 strategyName:  irisPmsAifProducts.strategyName,
                 fundHouse:     irisPmsAifProducts.fundHouse,
@@ -183,7 +183,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
             : Promise.resolve([]),
 
           kycLevel === "full"
-            ? db.select({
+            ? readDb.select({
                 irisProductId: irisPmsAifProducts.irisProductId,
                 strategyName:  irisPmsAifProducts.strategyName,
                 fundHouse:     irisPmsAifProducts.fundHouse,
@@ -254,10 +254,10 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
       try {
         // Catalog counts (fast — DB only)
         const [fdCount, npsCount, pmsCount, aifCount] = await Promise.all([
-          db.select({ count: sql<number>`count(*)` }).from(irisFdProducts),
-          db.select({ count: sql<number>`count(*)` }).from(irisNpsFunds),
-          db.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "pms")),
-          db.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "aif")),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisFdProducts),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisNpsFunds),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "pms")),
+          readDb.select({ count: sql<number>`count(*)` }).from(irisPmsAifProducts).where(eq(irisPmsAifProducts.productType, "aif")),
         ]);
 
         agentLog("AGENT_DASHBOARD", { agent_id: agentId, latency_ms: Date.now() - startMs, status: "success" });
@@ -324,7 +324,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
         }
 
         // Find user by PAN to get userId for vault write
-        const userRow = await db.select({ id: users.id }).from(users).where(eq(users.panNumber, pan)).limit(1);
+        const userRow = await readDb.select({ id: users.id }).from(users).where(eq(users.panNumber, pan)).limit(1);
         if (!userRow.length) {
           return apiErr(res, 404, "USER_NOT_FOUND", `No FintekPro user found for PAN ${panMasked}`, false);
         }
@@ -449,7 +449,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
 
       try {
         const [statsRows, recent] = await Promise.all([
-          db.select({
+          readDb.select({
             status: onboardingInvitations.status,
             count:  sql<number>`count(*)`,
           })
@@ -460,7 +460,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
             ))
             .groupBy(onboardingInvitations.status),
 
-          db.select({
+          readDb.select({
             id:             onboardingInvitations.id,
             referralCode:   onboardingInvitations.referralCode,
             clientEmail:    onboardingInvitations.clientEmail,
@@ -548,7 +548,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
         : eq(pendingTransactions.masterAgentUserId, agentId);
 
       const [rows, [{ total }]] = await Promise.all([
-        db.select({
+        readDb.select({
           id:                pendingTransactions.id,
           initiatedByRole:   pendingTransactions.initiatedByRole,
           transactionType:   pendingTransactions.transactionType,
@@ -566,7 +566,7 @@ export function registerAgentPortalEnhancementRoutes(app: Express): void {
           .orderBy(desc(pendingTransactions.createdAt))
           .limit(limitNum)
           .offset(offset),
-        db.select({ total: sql<number>`count(*)` })
+        readDb.select({ total: sql<number>`count(*)` })
           .from(pendingTransactions)
           .where(baseWhere),
       ]);

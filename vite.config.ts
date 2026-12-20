@@ -94,6 +94,7 @@ export default defineConfig({
           // loading (chunk-portfolio ↔ chunk-admin etc.) and TDZ runtime crashes.
           //
           // ── Heavy domain component directories (isolated to avoid monolithic shared chunk) ──
+          if (id.includes("/client/src/components/dashboard/AlpacaAccountDashboard")) return "chunk-us-trading";
           if (id.includes("/client/src/components/dashboard/")) return "chunk-dashboard";
           if (id.includes("/client/src/components/us-trading/")) return "chunk-us-trading";
           if (id.includes("/client/src/components/portfolio/") || id.includes("/client/src/components/portfolio-sync/")) return "chunk-portfolio-comp";

@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 import { db } from "../db";
 import { riskAssessmentQuestions } from "../../shared/schema";
-import { eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 export interface SeedQuestion {
   id: string;
@@ -162,33 +162,37 @@ export const SEBI_RISK_QUESTIONS: SeedQuestion[] = [
   },
 ];
 
+/**
+ * Purpose: Idempotently upsert all SEBI Risk Assessment Questions in one batched SQL query.
+ * Inputs: None (uses SEBI_RISK_QUESTIONS constant).
+ * Outputs: Resolves when all questions are persisted.
+ * Edge cases: Uses excluded.* on conflict to avoid sequential round-trips and drift.
+ */
 export async function seedRiskAssessmentQuestions(): Promise<void> {
   console.log("🌱 Seeding SEBI Risk Assessment Questions...");
-  let count = 0;
-  for (const q of SEBI_RISK_QUESTIONS) {
-    await db
-      .insert(riskAssessmentQuestions)
-      .values({
-        id: q.id,
-        category: q.category,
-        question: q.question,
-        questionType: q.questionType,
-        options: q.options,
-        weightage: q.weightage,
-        isActive: q.isActive,
-      })
-      .onConflictDoUpdate({
-        target: riskAssessmentQuestions.id,
-        set: {
-          category: q.category,
-          question: q.question,
-          options: q.options,
-          weightage: q.weightage,
-          isActive: q.isActive,
-        },
-      });
-    count++;
-  }
-  console.log(`✅ Seeded ${count} SEBI Risk Assessment Questions successfully!`);
+  const rows = SEBI_RISK_QUESTIONS.map((q) => ({
+    id: q.id,
+    category: q.category,
+    question: q.question,
+    questionType: q.questionType,
+    options: q.options,
+    weightage: q.weightage,
+    isActive: q.isActive,
+  }));
+  await db
+    .insert(riskAssessmentQuestions)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: riskAssessmentQuestions.id,
+      set: {
+        category: sql`excluded.category`,
+        question: sql`excluded.question`,
+        questionType: sql`excluded.question_type`,
+        options: sql`excluded.options`,
+        weightage: sql`excluded.weightage`,
+        isActive: sql`excluded.is_active`,
+      },
+    });
+  console.log(`✅ Seeded ${rows.length} SEBI Risk Assessment Questions successfully!`);
 }
 

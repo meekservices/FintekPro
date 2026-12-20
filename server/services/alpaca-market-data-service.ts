@@ -27,6 +27,25 @@ import {
 } from "./guarded-execution";
 import { distributedCache } from "../utils/distributed-cache";
 
+/**
+ * Purpose: Normalize US class-share dot tickers (e.g. BRK.B -> BRK-B) for Yahoo Finance chart API.
+ * Inputs: symbol (ticker string).
+ * Outputs: Yahoo-compatible symbol string.
+ * Edge cases: Preserves exchange suffixes like .NS and .BO untouched.
+ */
+export function normalizeYahooSymbol(symbol: string): string {
+	const trimmed = String(symbol || "").trim();
+	const upper = trimmed.toUpperCase();
+	if (
+		trimmed.includes(".") &&
+		!upper.endsWith(".NS") &&
+		!upper.endsWith(".BO")
+	) {
+		return trimmed.replace(/\./g, "-");
+	}
+	return trimmed;
+}
+
 // ─── Endpoints ─────────────────────────────────────────────────────────────────
 
 const ALPACA_DATA_URL = "https://data.alpaca.markets/v2";
@@ -466,7 +485,8 @@ class AlpacaMarketDataService {
 		interval = "1d",
 		range = "1d",
 	): Promise<any> {
-		const url = `${YF_BASE}/v8/finance/chart/${encodeURIComponent(symbol)}`;
+		const yfSymbol = normalizeYahooSymbol(symbol);
+		const url = `${YF_BASE}/v8/finance/chart/${encodeURIComponent(yfSymbol)}`;
 		const res = await axios.get(url, {
 			params: { interval, range, includePrePost: false },
 			headers: YF_HDRS,
