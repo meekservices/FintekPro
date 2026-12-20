@@ -7895,7 +7895,11 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
 
       ALTER TABLE stock_quarterly_financials ADD COLUMN IF NOT EXISTS statement_nature VARCHAR(16) DEFAULT 'CONSOLIDATED';
       CREATE INDEX IF NOT EXISTS idx_quarterly_symbol_quarter ON stock_quarterly_financials (symbol, quarter_end);
-      CREATE UNIQUE INDEX IF NOT EXISTS uq_quarterly_symbol_end_nature ON stock_quarterly_financials (symbol, quarter_end, statement_nature);
+      DO $$ BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_quarterly_symbol_end_nature ON stock_quarterly_financials (symbol, quarter_end, statement_nature);
+      EXCEPTION WHEN unique_violation THEN
+        RAISE NOTICE 'Skipping uq_quarterly_symbol_end_nature due to existing duplicate rows in stock_quarterly_financials';
+      END $$;
       CREATE INDEX IF NOT EXISTS idx_quarterly_turnaround ON stock_quarterly_financials (is_loss_to_profit_turnaround);
       CREATE INDEX IF NOT EXISTS idx_quarterly_pat_growth ON stock_quarterly_financials (pat_growth_yoy_percent);
 

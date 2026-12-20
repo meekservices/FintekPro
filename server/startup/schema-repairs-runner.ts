@@ -471,6 +471,20 @@ async function main() {
     console.warn("Phase W (ensureScreenerHistoricalColumns) non-fatal error:", scrErr?.message);
   }
   try {
+    const { pool: gpPool } = await import("../db");
+    await gpPool.query(`
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_price DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_open DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_high DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_low DECIMAL(20, 6);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS raw_volume DECIMAL(20, 0);
+      ALTER TABLE golden_prices ADD COLUMN IF NOT EXISTS cumulative_adj_factor DECIMAL(14, 8) DEFAULT 1.0;
+    `);
+    console.log("  ✅ [Phase W] golden_prices raw_* OHLCV preservation columns ensured");
+  } catch (gpErr: any) {
+    console.warn("Phase W (golden_prices raw_* columns) non-fatal error:", gpErr?.message);
+  }
+  try {
     await ensureEngineGapFixTables();
   } catch (gapErr: any) {
     console.warn("Phase W (ensureEngineGapFixTables) non-fatal error:", gapErr?.message);
