@@ -196,7 +196,10 @@ class EngineTelemetryBus {
       { id: "prop-algo-paper-engine", name: "PRO Algo Paper & Live-OMS Engine", category: "Transaction" },
       { id: "prop-trade-outcome-learner", name: "Prop Desk Closed-Loop Outcome Learner", category: "AI Orchestration" },
       { id: "picks-data-quality-sentinel", name: "POTD Data Quality & Auto-Heal Sentinel", category: "Data Quality" },
+      { id: "master-data-quarantine-sentinel", name: "Master-Data Quarantine Sentinel", category: "Data Quality" },
       { id: "signal-orchestrator", name: "POTD & Rebalance Signal Orchestrator", category: "AI Orchestration" },
+      { id: "hrp-optimizer", name: "Hierarchical Risk Parity (HRP) Optimizer", category: "Portfolio" },
+      { id: "performance-attribution-engine", name: "GIPS Performance & Attribution Engine", category: "Portfolio" },
       { id: "etrade-schedule-fa-engine", name: "E*TRADE Schedule FA & US Estate Tax Engine", category: "Compliance" },
       { id: "model-portfolio-execution-manager", name: "Model Portfolio Execution Manager", category: "Execution & Rebalancing" },
     ];

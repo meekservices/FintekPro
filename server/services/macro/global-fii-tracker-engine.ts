@@ -880,8 +880,32 @@ export class GlobalFiiTrackerEngine {
     try {
       const today = report.calculation_timestamp.split("T")[0];
 
-      // 1. Persist Scorecards
-      for (const sc of report.scorecards) {
+      // 1. Batch-persist Scorecards (deduplicated by country_code)
+      const uniqueScorecards = Array.from(
+        new Map(report.scorecards.map((sc) => [sc.countryCode, sc])).values(),
+      );
+      if (uniqueScorecards.length > 0) {
+        const scValues = sql.join(
+          uniqueScorecards.map(
+            (sc) => sql`(
+              ${sc.countryCode},
+              ${sc.countryName},
+              ${sc.region},
+              ${sc.macroGrowthScore},
+              ${sc.fxRiskScore},
+              ${sc.valuationAttractivenessScore},
+              ${sc.liquidityPolicyScore},
+              ${sc.marketAccessibilityScore},
+              ${sc.geopoliticalStabilityScore},
+              ${sc.compositeFiiScore},
+              ${sc.fiiAllocationStance},
+              ${sc.projectedFiiFlowTrend},
+              ${JSON.stringify(sc.keyDrivers)},
+              NOW()
+            )`,
+          ),
+          sql`, `,
+        );
         await db.execute(sql`
           INSERT INTO global_fii_country_scorecards (
             country_code,
@@ -898,22 +922,7 @@ export class GlobalFiiTrackerEngine {
             projected_flow_trend,
             key_drivers,
             updated_at
-          ) VALUES (
-            ${sc.countryCode},
-            ${sc.countryName},
-            ${sc.region},
-            ${sc.macroGrowthScore},
-            ${sc.fxRiskScore},
-            ${sc.valuationAttractivenessScore},
-            ${sc.liquidityPolicyScore},
-            ${sc.marketAccessibilityScore},
-            ${sc.geopoliticalStabilityScore},
-            ${sc.compositeFiiScore},
-            ${sc.fiiAllocationStance},
-            ${sc.projectedFiiFlowTrend},
-            ${JSON.stringify(sc.keyDrivers)},
-            NOW()
-          )
+          ) VALUES ${scValues}
           ON CONFLICT (country_code) DO UPDATE SET
             macro_growth_score = EXCLUDED.macro_growth_score,
             fx_risk_score = EXCLUDED.fx_risk_score,
@@ -949,18 +958,24 @@ export class GlobalFiiTrackerEngine {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_gfsh_date_country
           ON global_fii_scorecard_history (snapshot_date, country_code);
       `);
-      for (const sc of report.scorecards) {
+      if (uniqueScorecards.length > 0) {
+        const histValues = sql.join(
+          uniqueScorecards.map(
+            (sc) => sql`(
+              ${today}, ${sc.countryCode}, ${sc.compositeFiiScore}, ${sc.fiiAllocationStance},
+              ${sc.macroGrowthScore}, ${sc.fxRiskScore}, ${sc.valuationAttractivenessScore},
+              ${sc.liquidityPolicyScore}, ${sc.marketAccessibilityScore}, ${sc.geopoliticalStabilityScore},
+              'system'
+            )`,
+          ),
+          sql`, `,
+        );
         await db.execute(sql`
           INSERT INTO global_fii_scorecard_history (
             snapshot_date, country_code, composite_fii_score, fii_allocation_stance,
             macro_growth_score, fx_risk_score, valuation_score,
             liquidity_policy_score, market_accessibility_score, geopolitical_score, source
-          ) VALUES (
-            ${today}, ${sc.countryCode}, ${sc.compositeFiiScore}, ${sc.fiiAllocationStance},
-            ${sc.macroGrowthScore}, ${sc.fxRiskScore}, ${sc.valuationAttractivenessScore},
-            ${sc.liquidityPolicyScore}, ${sc.marketAccessibilityScore}, ${sc.geopoliticalStabilityScore},
-            'system'
-          )
+          ) VALUES ${histValues}
           ON CONFLICT (snapshot_date, country_code) DO UPDATE SET
             composite_fii_score = EXCLUDED.composite_fii_score,
             fii_allocation_stance = EXCLUDED.fii_allocation_stance,
@@ -973,9 +988,31 @@ export class GlobalFiiTrackerEngine {
         `);
       }
 
-      // 2. Persist Flows with honest provenance
-      for (const fl of report.recentFlows) {
-        const flowSource = fl.countryCode === "IN" && hasLiveIndiaFlow ? "NSE_FII_LIVE" : "STATIC_BENCHMARK_PROXY";
+      // 2. Batch-persist Flows with honest provenance (deduplicated by country_code)
+      const uniqueFlows = Array.from(
+        new Map(report.recentFlows.map((fl) => [fl.countryCode, fl])).values(),
+      );
+      if (uniqueFlows.length > 0) {
+        const flowValues = sql.join(
+          uniqueFlows.map((fl) => {
+            const flowSource =
+              fl.countryCode === "IN" && hasLiveIndiaFlow
+                ? "NSE_FII_LIVE"
+                : "STATIC_BENCHMARK_PROXY";
+            return sql`(
+              ${today},
+              ${fl.countryCode},
+              ${fl.equityNetFlowUsdMn},
+              ${fl.debtNetFlowUsdMn},
+              ${fl.totalNetFlowUsdMn},
+              ${fl.trailing30dCumulativeUsdMn},
+              ${fl.foreignOwnershipPctOfMcap},
+              ${flowSource},
+              NOW()
+            )`;
+          }),
+          sql`, `,
+        );
         await db.execute(sql`
           INSERT INTO global_fii_cross_border_flows (
             flow_date,
@@ -987,17 +1024,7 @@ export class GlobalFiiTrackerEngine {
             foreign_ownership_pct_of_mcap,
             source,
             created_at
-          ) VALUES (
-            ${today},
-            ${fl.countryCode},
-            ${fl.equityNetFlowUsdMn},
-            ${fl.debtNetFlowUsdMn},
-            ${fl.totalNetFlowUsdMn},
-            ${fl.trailing30dCumulativeUsdMn},
-            ${fl.foreignOwnershipPctOfMcap},
-            ${flowSource},
-            NOW()
-          )
+          ) VALUES ${flowValues}
           ON CONFLICT (flow_date, country_code) DO UPDATE SET
             equity_net_flow_usd_mn = EXCLUDED.equity_net_flow_usd_mn,
             debt_net_flow_usd_mn = EXCLUDED.debt_net_flow_usd_mn,

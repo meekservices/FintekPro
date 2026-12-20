@@ -18,7 +18,7 @@
  * @version 1.0.0
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { withEngineEnvelope, type EngineEnvelopeResult } from "./engine-envelope";
@@ -207,21 +207,23 @@ export async function runMasterDataQuarantineAudit(options?: {
 			}),
 		},
 		async () => {
+			const reader = readDb ?? db;
 			const [bondRes, stockRes, etfRes] = await Promise.all([
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT id::text, isin, issuer_name AS "issuerName", credit_rating AS "creditRating",
 					       coupon_rate AS "couponRate", yield_to_maturity AS "yieldToMaturity"
 					FROM bond_catalog
+					WHERE is_active = true
 					LIMIT 2000
 				`),
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT id::text, symbol, is_active AS "isActive",
 					       market_cap_value AS "marketCapValue", market_cap_category AS "marketCapCategory"
 					FROM listed_stocks
 					WHERE is_active = true
 					LIMIT 10000
 				`),
-				db.execute(sql`
+				reader.execute(sql`
 					SELECT id::text, symbol, name
 					FROM instrument_master
 					WHERE asset_class = 'etf'
@@ -237,6 +239,32 @@ export async function runMasterDataQuarantineAudit(options?: {
 			report.dryRun = !autoQuarantine;
 
 			if (autoQuarantine) {
+				const badBondIds = Array.from(
+					new Set(
+						report.findings
+							.filter(
+								(f) =>
+									f.table === "bond_catalog" &&
+									(f.ruleCode === "INVALID_BOND_ISIN" ||
+										f.ruleCode === "UNREALISTIC_BOND_YIELD"),
+							)
+							.map((f) => f.recordId),
+					),
+				);
+				if (badBondIds.length > 0) {
+					const idList = sql.join(
+						badBondIds.map((id) => sql`${id}`),
+						sql`, `,
+					);
+					await db.execute(sql`
+						UPDATE bond_catalog
+						SET is_active = false
+						WHERE id::text IN (${idList})
+							AND is_active = true
+					`);
+					report.quarantinedCount += badBondIds.length;
+				}
+
 				const retiredFindings = report.findings.filter((f) => f.ruleCode === "RETIRED_SYMBOL_ACTIVE");
 				for (const f of retiredFindings) {
 					await db.execute(sql`

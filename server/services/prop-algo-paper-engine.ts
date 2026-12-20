@@ -36,6 +36,7 @@ import { riskEngine } from "./compliance/riskEngine";
 import { monthlyProfitTargetService } from "./own-account/monthly-profit-target-service";
 import { propTradeOutcomeLearner } from "./prop-trade-outcome-learner";
 import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
+import { evaluateExchangeSurveillanceGate } from "./picks-data-quality-sentinel";
 import {
 	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
@@ -3556,6 +3557,28 @@ class PropAlgoPaperEngine {
 							engineId: seed.engineId,
 							symbol: chosen.symbol,
 							reason: uicsGate.reason,
+							latency_ms: 0,
+							status: "blocked",
+						});
+						continue;
+					}
+
+					// Pre-trade NSE/BSE Exchange Surveillance Gate (ASM Stage II+, GSM Stage I+, circuit band proximity)
+					const survGate = evaluateExchangeSurveillanceGate({
+						asmStage: (chosen as { asmStage?: number | null }).asmStage ?? null,
+						gsmStage: (chosen as { gsmStage?: number | null }).gsmStage ?? null,
+						pctFromCircuitBand:
+							(chosen as { pctFromCircuitBand?: number | null })
+								.pctFromCircuitBand ?? null,
+					});
+					if (!survGate.passed) {
+						rmsBlocked++;
+						logger.warn("[PropAlgoPaperEngine] Blocked BUY entry due to exchange surveillance gate", {
+							event: "PROP_PAPER_SURVEILLANCE_GATE_BLOCKED",
+							user_id: "SYSTEM_PROP_DESK",
+							engineId: seed.engineId,
+							symbol: chosen.symbol,
+							vetoReasons: survGate.vetoReasons,
 							latency_ms: 0,
 							status: "blocked",
 						});

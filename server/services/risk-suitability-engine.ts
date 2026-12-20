@@ -1,4 +1,5 @@
-import { db } from "../db";
+import { db, readDb } from "../db";
+const getReadDb = () => readDb ?? db;
 import { eq, and, sql } from "drizzle-orm";
 import {
 	riskProfiles,
@@ -238,7 +239,7 @@ class RiskSuitabilityEngine {
 	}
 
 	private async getQuestionCategory(questionId: string): Promise<string> {
-		const question = await db
+		const question = await getReadDb()
 			.select({ category: riskAssessmentQuestions.category })
 			.from(riskAssessmentQuestions)
 			.where(eq(riskAssessmentQuestions.id, questionId))
@@ -304,7 +305,7 @@ class RiskSuitabilityEngine {
 		assessment: RiskAssessmentResult,
 		answers: RiskQuestionAnswer[],
 	): Promise<void> {
-		const existing = await db
+		const existing = await getReadDb()
 			.select()
 			.from(riskProfiles)
 			.where(eq(riskProfiles.userId, userId))
@@ -376,7 +377,7 @@ class RiskSuitabilityEngine {
 	}
 
 	async getRiskProfile(userId: string): Promise<RiskAssessmentResult | null> {
-		const profile = await db
+		const profile = await getReadDb()
 			.select()
 			.from(riskProfiles)
 			.where(eq(riskProfiles.userId, userId))
@@ -421,7 +422,7 @@ class RiskSuitabilityEngine {
 		}
 		const riskScore = riskProfile.riskScore;
 
-		const segment = await db
+		const segment = await getReadDb()
 			.select()
 			.from(clientSegments)
 			.where(eq(clientSegments.userId, userId))
@@ -539,7 +540,7 @@ class RiskSuitabilityEngine {
 			}
 		}
 
-		const segment = await db
+		const segment = await getReadDb()
 			.select()
 			.from(clientSegments)
 			.where(eq(clientSegments.userId, userId))
@@ -559,7 +560,7 @@ class RiskSuitabilityEngine {
 			);
 		}
 
-		const surplus = await db
+		const surplus = await getReadDb()
 			.select()
 			.from(investableSurplus)
 			.where(eq(investableSurplus.userId, userId))
@@ -629,7 +630,7 @@ class RiskSuitabilityEngine {
 	}> {
 		const riskProfile = await this.getRiskProfile(userId);
 
-		const segment = await db
+		const segment = await getReadDb()
 			.select()
 			.from(clientSegments)
 			.where(eq(clientSegments.userId, userId))
@@ -637,7 +638,7 @@ class RiskSuitabilityEngine {
 
 		const productEligibility = await this.getProductEligibility(userId);
 
-		const surplus = await db
+		const surplus = await getReadDb()
 			.select()
 			.from(investableSurplus)
 			.where(eq(investableSurplus.userId, userId))

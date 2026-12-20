@@ -280,8 +280,8 @@ export function calculateBrinsonFachlerAttribution(
 
       const sumWp = sectors.reduce((s, x) => s + x.portfolioWeight, 0);
       const sumWb = sectors.reduce((s, x) => s + x.benchmarkWeight, 0);
-      const wpScale = sumWp > 1.5 ? 1 / sumWp : 1;
-      const wbScale = sumWb > 1.5 ? 1 / sumWb : 1;
+      const wpScale = sumWp > 0 && Math.abs(sumWp - 1) > 1e-6 ? 1 / sumWp : 1;
+      const wbScale = sumWb > 0 && Math.abs(sumWb - 1) > 1e-6 ? 1 / sumWb : 1;
 
       const normalized = sectors.map((x) => ({
         sector: x.sector,

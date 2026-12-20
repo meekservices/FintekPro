@@ -82,6 +82,28 @@ async function runJobBody(): Promise<number> {
 			logger.warn(`[${JOB_NAME}] Phase 4 notice: ${unlErr?.message}`);
 		}
 
+		// Phase 4b: Master-Data Quarantine Sentinel Sweep
+		logger.info(`[${JOB_NAME}] Phase 4b: Running Master-Data Quarantine Sentinel sweep...`);
+		try {
+			const { runMasterDataQuarantineAudit } = await import(
+				"../server/services/master-data-quarantine-sentinel"
+			);
+			const sentinelRes = await runMasterDataQuarantineAudit({ autoQuarantine: true });
+			logger.info(`[${JOB_NAME}] Phase 4b Complete: Master-Data Quarantine Sentinel finished`, {
+				event: "DATA_MAINTENANCE_MASTER_SENTINEL",
+				totalScanned: sentinelRes.data.totalScanned,
+				totalFindings: sentinelRes.data.totalFindings,
+				quarantinedCount: sentinelRes.data.quarantinedCount,
+				status: "success",
+			});
+		} catch (sentErr: unknown) {
+			logger.warn(`[${JOB_NAME}] Phase 4b notice`, {
+				event: "DATA_MAINTENANCE_MASTER_SENTINEL_WARN",
+				status: "degraded",
+				error: sentErr instanceof Error ? sentErr.message : String(sentErr),
+			});
+		}
+
 		// Phase 5: PostgreSQL Statistics Refresh (ANALYZE)
 		logger.info(`[${JOB_NAME}] Phase 5: Updating PostgreSQL query planner statistics (ANALYZE)...`);
 		const tablesToAnalyze = [

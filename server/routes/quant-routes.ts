@@ -54,6 +54,12 @@ import {
 } from "../services/quant/advanced-quant-factors";
 import { detectRegime as detectMarketRegime } from "../services/market-regime-detector";
 import { quantOrchestrator } from "../services/quant/quant-orchestrator";
+import { optimizeHierarchicalRiskParity } from "../services/quant/hrp-optimizer";
+import {
+	calculateTwrr,
+	calculateModifiedDietz,
+	calculateBrinsonFachlerAttribution,
+} from "../services/quant/performance-attribution-engine";
 import { nightlyFactorScreeningScheduler } from "../services/quant/nightly-factor-screening-scheduler";
 
 const router = Router();
@@ -720,6 +726,134 @@ router.post("/execution/leg-recovery", (req: Request, res: Response): void => {
 		success: true,
 		data,
 		meta: { timestamp: data.calculation_timestamp, version: ALGO_OPTIMIZER_VERSION },
+	});
+});
+
+const hrpRequestSchema = z.object({
+	assets: z.array(z.string().min(1)).min(1),
+	covarianceMatrix: z.array(z.array(z.number().finite())).min(1),
+	maxWeight: z.number().min(0.01).max(1).optional(),
+	calculationTimestamp: z.string().optional(),
+});
+
+/**
+ * POST /api/quant/hrp
+ * Computes deterministic López de Prado Hierarchical Risk Parity (HRP) portfolio weights.
+ */
+router.post("/hrp", (req: Request, res: Response): void => {
+	const parsed = hrpRequestSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_HRP_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	try {
+		const envResult = optimizeHierarchicalRiskParity(parsed.data);
+		res.json({
+			success: true,
+			data: envResult,
+			meta: {
+				timestamp: envResult.calculation_timestamp,
+				version: envResult.engine_version,
+			},
+		});
+	} catch (err: unknown) {
+		res.status(400).json({
+			success: false,
+			error_code: "HRP_COMPUTATION_ERROR",
+			message: errorMessage(err),
+			retryable: false,
+		});
+	}
+});
+
+const attributionRequestSchema = z.object({
+	subPeriods: z
+		.array(
+			z.object({
+				periodId: z.string().min(1),
+				startValue: z.number().finite(),
+				endValue: z.number().finite(),
+				netCashFlow: z.number().finite().optional(),
+			}),
+		)
+		.optional(),
+	totalDays: z.number().finite().positive().optional(),
+	dietzInput: z
+		.object({
+			startValue: z.number().finite(),
+			endValue: z.number().finite(),
+			totalDays: z.number().finite().positive(),
+			cashFlows: z.array(
+				z.object({
+					amount: z.number().finite(),
+					dayOfPeriod: z.number().finite().min(0),
+				}),
+			),
+		})
+		.optional(),
+	sectors: z
+		.array(
+			z.object({
+				sector: z.string().min(1),
+				portfolioWeight: z.number().finite(),
+				benchmarkWeight: z.number().finite(),
+				portfolioReturn: z.number().finite(),
+				benchmarkReturn: z.number().finite(),
+			}),
+		)
+		.optional(),
+	calculationTimestamp: z.string().optional(),
+});
+
+/**
+ * POST /api/quant/attribution
+ * Computes GIPS-compliant TWRR, Modified Dietz return, and/or Brinson-Fachler sector attribution.
+ */
+router.post("/attribution", (req: Request, res: Response): void => {
+	const parsed = attributionRequestSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			success: false,
+			error_code: "INVALID_ATTRIBUTION_INPUT",
+			message: parsed.error.issues.map((i) => i.message).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	const { subPeriods, totalDays, dietzInput, sectors, calculationTimestamp } = parsed.data;
+	if (!subPeriods && !dietzInput && !sectors) {
+		res.status(400).json({
+			success: false,
+			error_code: "EMPTY_ATTRIBUTION_REQUEST",
+			message: "Provide at least one of subPeriods, dietzInput, or sectors.",
+			retryable: false,
+		});
+		return;
+	}
+
+	const ts = calculationTimestamp ?? new Date().toISOString();
+	const data: Record<string, unknown> = {};
+	if (subPeriods) data.twrr = calculateTwrr(subPeriods, totalDays, ts);
+	if (dietzInput) {
+		data.modifiedDietz = calculateModifiedDietz(
+			dietzInput.startValue,
+			dietzInput.endValue,
+			dietzInput.totalDays,
+			dietzInput.cashFlows,
+			ts,
+		);
+	}
+	if (sectors) data.brinsonFachler = calculateBrinsonFachlerAttribution(sectors, ts);
+
+	res.json({
+		success: true,
+		data,
+		meta: { timestamp: ts, version: "1.0.0" },
 	});
 });
 

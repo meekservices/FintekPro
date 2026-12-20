@@ -23,6 +23,7 @@ import {
 	EnrichedStockSnapshot,
 } from "../screener/enriched-stock-data";
 import { FinancialMetricsCalculator } from "../financial-metrics-calculator";
+import { evaluateExchangeSurveillanceGate } from "../picks-data-quality-sentinel";
 import { unifiedAIRecommendationEngine } from "../unified-ai-recommendation-engine";
 import { indianApiService } from "../indian-api-service";
 import {
@@ -85,6 +86,9 @@ export interface StockGuardrailInput {
 	beta?: number | null;
 	indiaVix?: number | null;
 	isRiskOffRegime?: boolean;
+	asmStage?: number | null;
+	gsmStage?: number | null;
+	pctFromCircuitBand?: number | null;
 }
 
 export interface StockGuardrailReport {
@@ -145,7 +149,17 @@ export function evaluateStockInstitutionalGuardrails(
 		"SOLVENCY_LEVERAGE_GATE",
 		"PROMOTER_PLEDGE_GATE",
 		"MACRO_RISK_OFF_INTRADAY_GATE",
+		"EXCHANGE_SURVEILLANCE_ASM_GSM_GATE",
 	];
+
+	const survGate = evaluateExchangeSurveillanceGate({
+		asmStage: input.asmStage,
+		gsmStage: input.gsmStage,
+		pctFromCircuitBand: input.pctFromCircuitBand,
+	});
+	if (!survGate.passed) {
+		failedGuardrails.push(...survGate.vetoReasons);
+	}
 
 	const dailyTurnoverInr =
 		averageVolume !== null && Number.isFinite(averageVolume) && averageVolume > 0 && currentPrice > 0

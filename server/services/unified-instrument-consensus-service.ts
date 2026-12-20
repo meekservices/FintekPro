@@ -17,7 +17,7 @@
  *   4. SEBI RIA Override Support: Controlled manual override with audit logging.
  */
 
-import { db } from "../db";
+import { db, readDb } from "../db";
 import { eq, desc, and, sql } from "drizzle-orm";
 import {
 	instrumentConsensusRecords,
@@ -115,7 +115,8 @@ export class UnifiedInstrumentConsensusService {
 
 		// 2. PostgreSQL lookup
 		try {
-			const rows = await db
+			const reader = readDb ?? db;
+			const rows = await reader
 				.select()
 				.from(instrumentConsensusRecords)
 				.where(eq(instrumentConsensusRecords.symbol, symUpper))
@@ -176,7 +177,8 @@ export class UnifiedInstrumentConsensusService {
 			consensus = cached;
 		} else {
 			try {
-				const rows = await db
+				const reader = readDb ?? db;
+				const rows = await reader
 					.select()
 					.from(instrumentConsensusRecords)
 					.where(eq(instrumentConsensusRecords.symbol, symUpper))
@@ -605,7 +607,8 @@ export class UnifiedInstrumentConsensusService {
 	 */
 	async listQuarantined(limit = 50, offset = 0): Promise<InstrumentConsensusRecord[]> {
 		try {
-			return await db
+			const reader = readDb ?? db;
+			return await reader
 				.select()
 				.from(instrumentConsensusRecords)
 				.where(eq(instrumentConsensusRecords.consensusStatus, "quarantined"))
@@ -625,7 +628,8 @@ export class UnifiedInstrumentConsensusService {
 	 */
 	async listDriftAlerts(limit = 50, offset = 0): Promise<InstrumentConsensusRecord[]> {
 		try {
-			return await db
+			const reader = readDb ?? db;
+			return await reader
 				.select()
 				.from(instrumentConsensusRecords)
 				.where(eq(instrumentConsensusRecords.driftDetected, true))

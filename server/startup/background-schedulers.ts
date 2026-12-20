@@ -105,6 +105,8 @@ async function autoPublishAllInstruments() {
         WHERE is_active = false
           AND face_value IS NOT NULL
           AND maturity_date > NOW()
+          AND isin ~ '^IN[E0-9][A-Z0-9]{8}[0-9]$'
+          AND COALESCE(CAST(coupon_rate AS DECIMAL), 0) <= 16
       `,
 		},
 		{

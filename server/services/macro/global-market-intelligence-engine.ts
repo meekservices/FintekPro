@@ -739,20 +739,24 @@ export class GlobalMarketIntelligenceEngine {
         { flowType: "FII_INDEX_FUTURES", netFlowCr: snapshot.effectiveFlowCr, source: "NSE" },
         { flowType: "FED_NET_LIQUIDITY", netFlowCr: snapshot.fedNetLiquidityUsdBn, source: "FRED" },
       ];
-      for (const r of flowRows) {
-        await db.execute(sql`
-          INSERT INTO global_capital_flows (
-            flow_date, flow_type, net_flow_cr, fpi_long_short_ratio, dii_absorption_ratio, source
-          ) VALUES (
+      const flowValues = sql.join(
+        flowRows.map(
+          (r) => sql`(
             ${snapshot.date}, ${r.flowType}, ${r.netFlowCr},
             ${snapshot.fpiIndexFuturesLongShortRatio}, ${snapshot.diiAbsorptionRatio}, ${r.source}
-          )
-          ON CONFLICT (flow_date, flow_type) DO UPDATE SET
-            net_flow_cr = EXCLUDED.net_flow_cr,
-            fpi_long_short_ratio = EXCLUDED.fpi_long_short_ratio,
-            dii_absorption_ratio = EXCLUDED.dii_absorption_ratio;
-        `);
-      }
+          )`,
+        ),
+        sql`, `,
+      );
+      await db.execute(sql`
+        INSERT INTO global_capital_flows (
+          flow_date, flow_type, net_flow_cr, fpi_long_short_ratio, dii_absorption_ratio, source
+        ) VALUES ${flowValues}
+        ON CONFLICT (flow_date, flow_type) DO UPDATE SET
+          net_flow_cr = EXCLUDED.net_flow_cr,
+          fpi_long_short_ratio = EXCLUDED.fpi_long_short_ratio,
+          dii_absorption_ratio = EXCLUDED.dii_absorption_ratio;
+      `);
     } catch {
       // Non-fatal
     }
@@ -1070,19 +1074,33 @@ export class GlobalMarketIntelligenceEngine {
       }
 
       if (empiricalPairsCount >= 3) {
+        const uniquePairs = Array.from(
+          new Map(
+            computedItems.map((item) => [
+              `${item.domesticSymbol}:${item.globalSymbol}`,
+              item,
+            ]),
+          ).values(),
+        );
         let persistedCount = 0;
-        for (const item of computedItems) {
+        if (uniquePairs.length > 0) {
           try {
+            const pairValues = sql.join(
+              uniquePairs.map(
+                (item) => sql`(
+                  ${asOfDate}, ${item.domesticSymbol}, ${item.globalSymbol},
+                  ${item.correlation30D}, ${item.correlation90D}, ${item.correlation365D},
+                  ${item.rollingBeta90D}, ${item.leadLagRelationship}, NOW(), ${this.engineVersion}
+                )`,
+              ),
+              sql`, `,
+            );
             await db.execute(sql`
               INSERT INTO market_correlation_matrix (
                 calculation_date, domestic_symbol, global_symbol,
                 correlation_30d, correlation_90d, correlation_365d,
                 rolling_beta_90d, lead_lag_relationship, calculation_timestamp, engine_version
-              ) VALUES (
-                ${asOfDate}, ${item.domesticSymbol}, ${item.globalSymbol},
-                ${item.correlation30D}, ${item.correlation90D}, ${item.correlation365D},
-                ${item.rollingBeta90D}, ${item.leadLagRelationship}, NOW(), ${this.engineVersion}
-              )
+              ) VALUES ${pairValues}
               ON CONFLICT (calculation_date, domestic_symbol, global_symbol) DO UPDATE SET
                 correlation_30d = EXCLUDED.correlation_30d,
                 correlation_90d = EXCLUDED.correlation_90d,
@@ -1092,9 +1110,9 @@ export class GlobalMarketIntelligenceEngine {
                 calculation_timestamp = NOW(),
                 engine_version = EXCLUDED.engine_version;
             `);
-            persistedCount += 1;
+            persistedCount = uniquePairs.length;
           } catch {
-            // Continue persisting remaining pairs
+            // Non-fatal batch persistence warning
           }
         }
         return { items: computedItems, source: "COMPUTED_LIVE", persistedCount };
@@ -2036,19 +2054,28 @@ export class GlobalMarketIntelligenceEngine {
         SA: { symbol: "TASI", currency: "SAR" },
       };
 
-      for (const p of profiles) {
+      const uniqueProfiles = Array.from(
+        new Map(profiles.map((p) => [p.countryCode, p])).values(),
+      );
+      if (uniqueProfiles.length > 0) {
+        const profileValues = sql.join(
+          uniqueProfiles.map(
+            (p) => sql`(
+              ${p.countryCode}, ${p.countryName}, ${p.region}, ${p.markets.benchmarkIndex}, ${p.markets.lastClose},
+              ${p.markets.changePct1D}, ${p.markets.changePctYtd}, ${p.markets.peRatio}, ${p.macro.sovereignYield10Y},
+              ${p.macro.centralBankPolicyRate}, ${p.markets.correlationWithNifty90D}, ${p.markets.rollingBetaVsNifty},
+              ${p.macro.macroStatus}, ${p.markets.fiiAllocationStance}, NOW()
+            )`,
+          ),
+          sql`, `,
+        );
         await db.execute(sql`
           INSERT INTO country_market_profiles (
             country_code, country_name, region, benchmark_index, last_close,
             change_pct_1d, change_pct_ytd, pe_ratio, sovereign_yield_10y,
             central_bank_policy_rate, correlation_with_nifty_90d, rolling_beta_vs_nifty,
             macro_status, capital_flow_sentiment, updated_at
-          ) VALUES (
-            ${p.countryCode}, ${p.countryName}, ${p.region}, ${p.markets.benchmarkIndex}, ${p.markets.lastClose},
-            ${p.markets.changePct1D}, ${p.markets.changePctYtd}, ${p.markets.peRatio}, ${p.macro.sovereignYield10Y},
-            ${p.macro.centralBankPolicyRate}, ${p.markets.correlationWithNifty90D}, ${p.markets.rollingBetaVsNifty},
-            ${p.macro.macroStatus}, ${p.markets.fiiAllocationStance}, NOW()
-          )
+          ) VALUES ${profileValues}
           ON CONFLICT (country_code) DO UPDATE SET
             last_close = EXCLUDED.last_close,
             change_pct_1d = EXCLUDED.change_pct_1d,
@@ -2063,15 +2090,38 @@ export class GlobalMarketIntelligenceEngine {
             updated_at = NOW();
         `);
 
-        const idxMeta = symbolByCountry[p.countryCode];
-        if (idxMeta) {
+        const indexRowsMap = new Map<
+          string,
+          { symbol: string; name: string; region: string; lastClose: number; changePct1D: number; currency: string }
+        >();
+        for (const p of uniqueProfiles) {
+          const idxMeta = symbolByCountry[p.countryCode];
+          if (idxMeta) {
+            indexRowsMap.set(idxMeta.symbol, {
+              symbol: idxMeta.symbol,
+              name: p.markets.benchmarkIndex,
+              region: p.region,
+              lastClose: p.markets.lastClose,
+              changePct1D: p.markets.changePct1D,
+              currency: idxMeta.currency,
+            });
+          }
+        }
+        const indexRows = Array.from(indexRowsMap.values());
+        if (indexRows.length > 0) {
+          const idxValues = sql.join(
+            indexRows.map(
+              (idx) => sql`(
+                ${idx.symbol}, ${idx.name}, 'EQUITY_INDEX', ${idx.region},
+                ${idx.lastClose}, ${idx.changePct1D}, ${idx.currency}, NOW()
+              )`,
+            ),
+            sql`, `,
+          );
           await db.execute(sql`
             INSERT INTO global_market_indices (
               symbol, name, asset_class, region, last_price, change_pct_1d, currency, updated_at
-            ) VALUES (
-              ${idxMeta.symbol}, ${p.markets.benchmarkIndex}, 'EQUITY_INDEX', ${p.region},
-              ${p.markets.lastClose}, ${p.markets.changePct1D}, ${idxMeta.currency}, NOW()
-            )
+            ) VALUES ${idxValues}
             ON CONFLICT (symbol) DO UPDATE SET
               last_price = EXCLUDED.last_price,
               change_pct_1d = EXCLUDED.change_pct_1d,
@@ -2079,18 +2129,24 @@ export class GlobalMarketIntelligenceEngine {
           `);
         }
 
+        const profileHistValues = sql.join(
+          uniqueProfiles.map(
+            (p) => sql`(
+              ${today}, ${p.countryCode}, ${p.markets.benchmarkIndex}, ${p.markets.lastClose}, ${p.markets.changePct1D},
+              ${p.macro.sovereignYield10Y}, ${p.macro.yieldSpreadVsIndiaBps}, ${p.macro.centralBankPolicyRate},
+              ${p.markets.correlationWithNifty90D}, ${p.markets.rollingBetaVsNifty}, ${p.markets.fiiAllocationStance},
+              ${p.dataProvenance ?? "PARTIAL_LIVE"}, 'system'
+            )`,
+          ),
+          sql`, `,
+        );
         await db.execute(sql`
           INSERT INTO country_market_profile_history (
             snapshot_date, country_code, benchmark_index, last_close, change_pct_1d,
             sovereign_yield_10y, yield_spread_vs_india_bps, central_bank_policy_rate,
             correlation_with_nifty_90d, rolling_beta_vs_nifty, fii_allocation_stance,
             data_provenance, source
-          ) VALUES (
-            ${today}, ${p.countryCode}, ${p.markets.benchmarkIndex}, ${p.markets.lastClose}, ${p.markets.changePct1D},
-            ${p.macro.sovereignYield10Y}, ${p.macro.yieldSpreadVsIndiaBps}, ${p.macro.centralBankPolicyRate},
-            ${p.markets.correlationWithNifty90D}, ${p.markets.rollingBetaVsNifty}, ${p.markets.fiiAllocationStance},
-            ${p.dataProvenance ?? "PARTIAL_LIVE"}, 'system'
-          )
+          ) VALUES ${profileHistValues}
           ON CONFLICT (snapshot_date, country_code) DO UPDATE SET
             last_close = EXCLUDED.last_close,
             change_pct_1d = EXCLUDED.change_pct_1d,

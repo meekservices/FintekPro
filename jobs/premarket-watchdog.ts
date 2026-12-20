@@ -396,6 +396,30 @@ async function runJobBody(): Promise<number> {
 			});
 		}
 
+		// 9. Master-Data Quarantine Sentinel (auto-heals synthetic bonds & retired symbols pre-POTD)
+		const mdStart = Date.now();
+		try {
+			const { runMasterDataQuarantineAudit } = await import(
+				"../server/services/master-data-quarantine-sentinel"
+			);
+			const mdRes = await runMasterDataQuarantineAudit({ autoQuarantine: true });
+			const d = mdRes.data;
+			const mdHealthy = d.criticalCount === 0 || d.quarantinedCount >= d.criticalCount;
+			checks.push({
+				name: "master_data_hygiene_sentinel",
+				status: mdHealthy ? "healthy" : "warning",
+				latencyMs: Date.now() - mdStart,
+				details: `Scanned ${d.totalScanned} master rows · Findings: ${d.totalFindings} (${d.criticalCount} critical, ${d.highCount} high) · Auto-quarantined: ${d.quarantinedCount}`,
+			});
+		} catch (mdErr: unknown) {
+			checks.push({
+				name: "master_data_hygiene_sentinel",
+				status: "warning",
+				latencyMs: Date.now() - mdStart,
+				details: `Master-data sentinel warning: ${mdErr instanceof Error ? mdErr.message : String(mdErr)}`,
+			});
+		}
+
 		// Log summary
 		const hasCritical = checks.some((c) => c.status === "critical");
 		const hasWarning = checks.some((c) => c.status === "warning");

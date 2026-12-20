@@ -2,6 +2,13 @@ import { randomUUID } from "crypto";
 import { aiService } from "./ai-service";
 import { faspAiGuardrailService } from "./fasp-ai-guardrail-service";
 import { logger } from "../logger";
+import { telemetryBus } from "./engine-telemetry-bus";
+import {
+	optimizeTaxLossHarvesting,
+	type TaxLotInput,
+	type YearToDateCapitalGains,
+	type TlhOptimizationResult,
+} from "./tax/tax-loss-harvesting-engine";
 import type {
 	TaxSession,
 	InsertTaxSession,
@@ -468,6 +475,37 @@ Respond with JSON only:
 			autoSelectSources: ["Form 26AS", "AIS", "CAMS", "KFintech"], // Core sources
 			recommendedDeductions: ["80C", "80D", "24"], // Common deductions
 		};
+	}
+
+	/**
+	 * Purpose: Evaluates deterministic Budget 2024 capital-gains tax-loss & Sec 112A ₹1.25L
+	 *   exempt LTCG harvesting recommendations for a set of tax lots.
+	 * Inputs: taxLots (TaxLotInput[]), ytdGains (optional YTD realized STCG/LTCG), asOfDate (optional ISO string).
+	 * Outputs: TlhOptimizationResult with lot-by-lot actions and FY net tax liability delta.
+	 * Edge cases: Reports telemetry to `telemetryBus` under `tax-loss-harvesting`; Decision Support Only.
+	 */
+	evaluateCapitalGainsHarvesting(
+		taxLots: TaxLotInput[],
+		ytdGains: YearToDateCapitalGains = { realizedStcg: 0, realizedLtcg: 0 },
+		asOfDate?: string,
+	): TlhOptimizationResult {
+		const t0 = Date.now();
+		const result = optimizeTaxLossHarvesting(taxLots, ytdGains, asOfDate);
+		telemetryBus.report({
+			engineId: "tax-loss-harvesting",
+			engineName: "Tax-Loss Harvesting Engine",
+			category: "Portfolio",
+			reportedAt: result.calculation_timestamp,
+			latencyMs: Date.now() - t0,
+			qualityScore: 98,
+			itemsProcessed: taxLots.length,
+			errorCount: 0,
+			meta: {
+				netImmediateTaxSaved: result.taxPositionCurrentFY.netImmediateTaxSaved,
+				potentialTaxSavingsTotal: result.portfolioSummary.potentialTaxSavingsTotal,
+			},
+		});
+		return result;
 	}
 }
 

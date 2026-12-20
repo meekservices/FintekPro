@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { db } from "../db";
+import { db, readDb } from "../db";
+const getReadDb = () => readDb ?? db;
 import { mfSchemeStockHoldings, mutualFunds } from "@shared/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { telemetryBus } from "./engine-telemetry-bus";
@@ -164,7 +165,7 @@ export class OverlapIntelligenceEngine {
 			};
 		}
 
-		const holdings = await db
+		const holdings = await getReadDb()
 			.select()
 			.from(mfSchemeStockHoldings)
 			.where(
@@ -358,7 +359,7 @@ export class OverlapIntelligenceEngine {
 		}
 
 		// Get candidate fund holdings
-		const candidateHoldings = await db
+		const candidateHoldings = await getReadDb()
 			.select()
 			.from(mfSchemeStockHoldings)
 			.where(
@@ -384,7 +385,7 @@ export class OverlapIntelligenceEngine {
 		const existingIsins = existingPortfolio
 			.map((f) => f.mfIsin)
 			.filter(Boolean);
-		const existingHoldings = await db
+		const existingHoldings = await getReadDb()
 			.select()
 			.from(mfSchemeStockHoldings)
 			.where(
@@ -516,7 +517,7 @@ export class OverlapIntelligenceEngine {
 		const fundIsins = funds.map((f) => f.mfIsin).filter(Boolean);
 		if (!fundIsins.length) return [];
 
-		const allHoldings = await db
+		const allHoldings = await getReadDb()
 			.select()
 			.from(mfSchemeStockHoldings)
 			.where(
@@ -678,7 +679,7 @@ export class OverlapIntelligenceEngine {
 		limit: number = 3,
 	): Promise<AlternativeFund[]> {
 		// Get candidate funds in the same category
-		const [fundDetails] = await db
+		const [fundDetails] = await getReadDb()
 			.select()
 			.from(mutualFunds)
 			.where(eq(mutualFunds.isin, fundToReplace.mfIsin))
@@ -690,7 +691,7 @@ export class OverlapIntelligenceEngine {
 		if (!category) return [];
 
 		// Get funds in same category
-		const candidates = await db
+		const candidates = await getReadDb()
 			.select()
 			.from(mutualFunds)
 			.where(eq(mutualFunds.category, category))
@@ -766,7 +767,7 @@ export class OverlapIntelligenceEngine {
 		for (const change of changes) {
 			switch (change.action) {
 				case "ADD": {
-					const addFund = await db
+					const addFund = await getReadDb()
 						.select()
 						.from(mutualFunds)
 						.where(eq(mutualFunds.isin, change.fundIsin))
@@ -801,7 +802,7 @@ export class OverlapIntelligenceEngine {
 							(f) => f.mfIsin === change.fundIsin,
 						);
 						if (idx >= 0) {
-							const replacementFund = await db
+							const replacementFund = await getReadDb()
 								.select()
 								.from(mutualFunds)
 								.where(eq(mutualFunds.isin, change.replacementIsin))
@@ -1026,7 +1027,7 @@ export class OverlapIntelligenceEngine {
 		}> = [];
 
 		for (const fundIsin of candidateFunds) {
-			const [fundDetails] = await db
+			const [fundDetails] = await getReadDb()
 				.select()
 				.from(mutualFunds)
 				.where(eq(mutualFunds.isin, fundIsin))

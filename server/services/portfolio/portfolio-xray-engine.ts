@@ -23,6 +23,11 @@
  * @compliance GCR v1.0 / FASP-AI v3.1
  */
 
+import {
+	calculateBrinsonFachlerAttribution,
+	type BrinsonFachlerResult,
+} from "../quant/performance-attribution-engine";
+
 import { readDb as db } from "../../db";
 import { telemetryBus } from "../engine-telemetry-bus";
 import { centralMacroContextBus } from "../macro/central-macro-context-bus";
@@ -1071,6 +1076,7 @@ export interface PortfolioXRayResult {
 		redFlags: string[];
 		recommendedActions: string[];
 	};
+	brinsonAttribution?: BrinsonFachlerResult;
 	disclaimer: string;
 }
 
@@ -1219,6 +1225,40 @@ export function computePortfolioXRay(input: PortfolioBreakdownInput): PortfolioX
 		meta: { healthScore: score, healthCategory, riskProfile, macroRegime: macroCtx.macroRegime },
 	});
 
+	const brinsonEnv = calculateBrinsonFachlerAttribution(
+		[
+			{
+				sector: "Equity",
+				portfolioWeight: totalEquity / safeTotal,
+				benchmarkWeight: idealEquityPct / 100,
+				portfolioReturn: equityMF > 0 ? 0.12 - commissionDiff : 0.12,
+				benchmarkReturn: 0.12,
+			},
+			{
+				sector: "Debt",
+				portfolioWeight: debt / safeTotal,
+				benchmarkWeight: idealDebtPct / 100,
+				portfolioReturn: 0.072,
+				benchmarkReturn: 0.072,
+			},
+			{
+				sector: "Gold",
+				portfolioWeight: gold / safeTotal,
+				benchmarkWeight: idealGoldPct / 100,
+				portfolioReturn: 0.085,
+				benchmarkReturn: 0.085,
+			},
+			{
+				sector: "Cash",
+				portfolioWeight: cash / safeTotal,
+				benchmarkWeight: idealCashPct / 100,
+				portfolioReturn: 0.045,
+				benchmarkReturn: 0.045,
+			},
+		],
+		calcTimestamp,
+	);
+
 	return {
 		engine_version: "FASP-XRAY-1.0",
 		calculation_timestamp: calcTimestamp,
@@ -1253,6 +1293,7 @@ export function computePortfolioXRay(input: PortfolioBreakdownInput): PortfolioX
 			redFlags,
 			recommendedActions,
 		},
+		brinsonAttribution: brinsonEnv.data,
 		disclaimer:
 			"This Financial Diagnostic Report is generated as an informational decision support tool by FintekPro. Investments in securities market are subject to market risks. Read all scheme related documents carefully. Consult a SEBI-registered Investment Advisor (RIA) before executing investment decisions.",
 	};

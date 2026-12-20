@@ -1,4 +1,5 @@
-import { db } from "../db";
+import { db, readDb } from "../db";
+const getReadDb = () => readDb ?? db;
 import {
 	partnerCommissionRules,
 	partnerCommissionLedger,
@@ -33,7 +34,7 @@ export class CommissionWaterfallEngine {
 			return this.processCaMarketplaceCommission(data);
 		}
 
-		const [rule] = await db
+		const [rule] = await getReadDb()
 			.select()
 			.from(partnerCommissionRules)
 			.where(
@@ -303,7 +304,7 @@ export class CommissionWaterfallEngine {
 
 	// Get wallet balance
 	async getWallet(partnerId: string): Promise<any> {
-		const [wallet] = await db
+		const [wallet] = await getReadDb()
 			.select()
 			.from(partnerWallets)
 			.where(eq(partnerWallets.partnerId, partnerId))
@@ -323,7 +324,7 @@ export class CommissionWaterfallEngine {
 		partnerId: string,
 		limit: number = 50,
 	): Promise<any[]> {
-		return db
+		return getReadDb()
 			.select()
 			.from(partnerCommissionLedger)
 			.where(eq(partnerCommissionLedger.partnerId, partnerId))
@@ -371,7 +372,7 @@ export class CommissionWaterfallEngine {
 
 	// Get all commission rules
 	async getCommissionRules(): Promise<any[]> {
-		return db
+		return getReadDb()
 			.select()
 			.from(partnerCommissionRules)
 			.where(eq(partnerCommissionRules.isActive, true))
@@ -388,7 +389,7 @@ export class CommissionWaterfallEngine {
 			platformPct: number;
 		}>,
 	): Promise<{ success: boolean; error?: string }> {
-		const [existing] = await db
+		const [existing] = await getReadDb()
 			.select()
 			.from(partnerCommissionRules)
 			.where(eq(partnerCommissionRules.id, ruleId))
@@ -462,7 +463,7 @@ export class CommissionWaterfallEngine {
 	}): Promise<{ success: boolean; ledgerEntries?: any[]; error?: string }> {
 		try {
 			// 1. Fetch dynamic config
-			let [config] = await db.select().from(platformConfig).limit(1);
+			let [config] = await getReadDb().select().from(platformConfig).limit(1);
 			if (!config) {
 				// Fallback to defaults if no config row exists yet
 				config = {
@@ -479,7 +480,7 @@ export class CommissionWaterfallEngine {
 			);
 
 			// 2. Resolve the CA and their referring partner
-			const [caRegistry] = await db
+			const [caRegistry] = await getReadDb()
 				.select()
 				.from(fintekproCaRegistry)
 				.where(eq(fintekproCaRegistry.partnersTableId, data.sellingPartnerId))
@@ -489,7 +490,7 @@ export class CommissionWaterfallEngine {
 			let referrerPartnerId: string | null = null;
 
 			if (referrerCode) {
-				const [referrer] = await db
+				const [referrer] = await getReadDb()
 					.select({ id: fintekproCaRegistry.partnersTableId })
 					.from(fintekproCaRegistry)
 					.where(eq(fintekproCaRegistry.referralCode, referrerCode))

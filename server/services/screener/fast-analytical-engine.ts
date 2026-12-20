@@ -102,19 +102,32 @@ export class FastAnalyticalEngine {
 	}
 
 	/**
+	 * Purpose: Reports whether the in-memory vectorized snapshot is populated and within the freshness SLA.
+	 * Inputs: maxAgeMs (defaults to 15 minutes).
+	 * Outputs: boolean.
+	 * Edge cases: Returns false when unpopulated or stale.
+	 */
+	public isWarm(maxAgeMs = 15 * 60 * 1000): boolean {
+		return (
+			this._snapshot.length > 0 && Date.now() - this._lastRefreshedAt <= maxAgeMs
+		);
+	}
+
+	/**
 	 * Automatically warms or refreshes the in-memory fast snapshot.
 	 * Prioritizes pre-computed metrics from screener_master_snapshots (1 indexed query);
 	 * gracefully falls back to listed_stocks if master snapshots are empty.
 	 */
 	public async warmFromDatabase(): Promise<number> {
 		try {
-			const { db } = await import("../../db");
+			const { db, readDb } = await import("../../db");
+			const reader = readDb ?? db;
 			const { screenerMasterSnapshots, listedStocks } = await import("@shared/schema");
 			const { eq, sql } = await import("drizzle-orm");
 
 			// Tier 1: Pull from high-fidelity screener_master_snapshots
 			try {
-				const masterRows = await db
+				const masterRows = await reader
 					.select({
 						symbol: screenerMasterSnapshots.symbol,
 						companyName: screenerMasterSnapshots.companyName,
@@ -170,7 +183,7 @@ export class FastAnalyticalEngine {
 			}
 
 			// Tier 2 Fallback: listed_stocks if screener_master_snapshots is unpopulated
-			const rows = await db
+			const rows = await reader
 				.select({
 					symbol: listedStocks.symbol,
 					companyName: listedStocks.companyName,

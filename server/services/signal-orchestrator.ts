@@ -1,5 +1,8 @@
 import type { DailyPickData } from "./pick-of-the-day-service";
 import type { RebalanceRecommendation } from "./agent-prospect-wizard-service";
+import { telemetryBus } from "./engine-telemetry-bus";
+
+export const SIGNAL_ORCHESTRATOR_VERSION = "1.1.0";
 
 export type OrchestratedAction =
 	| "BUY"
@@ -229,6 +232,7 @@ class SignalOrchestrator {
 		rebalanceRecs: RebalanceRecommendation[],
 		potdPicks: DailyPickData[],
 	): OrchestratedRecommendation[] {
+		const startMs = Date.now();
 		const results: OrchestratedRecommendation[] = [];
 		const matchedRebalanceIndices = new Set<number>();
 		const matchedPotdIndices = new Set<number>();
@@ -310,6 +314,23 @@ class SignalOrchestrator {
 				pick.confidenceScore,
 			);
 		}
+
+		telemetryBus.report({
+			engineId: "signal-orchestrator",
+			engineName: "POTD & Rebalance Signal Orchestrator",
+			category: "AI Orchestration",
+			reportedAt: new Date().toISOString(),
+			latencyMs: Date.now() - startMs,
+			qualityScore: 98,
+			itemsProcessed: results.length,
+			errorCount: 0,
+			meta: {
+				rebalanceCount: rebalanceRecs.length,
+				potdCount: potdPicks.length,
+				conflictsResolved: results.filter((r) => r.signalSource === "orchestrated").length,
+				engineVersion: SIGNAL_ORCHESTRATOR_VERSION,
+			},
+		});
 
 		return results;
 	}

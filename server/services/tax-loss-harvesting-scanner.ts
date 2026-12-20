@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
 	portfolios,
 	portfolioHoldings,
@@ -10,6 +10,12 @@ import {
 	CESS_RATE,
 	type TaxAssetClass,
 } from "./tax-regime-config";
+import {
+	optimizeTaxLossHarvesting,
+	type TaxLotInput,
+	type YearToDateCapitalGains,
+	type TlhOptimizationResult,
+} from "./tax/tax-loss-harvesting-engine";
 import { stockIntersectionAnalysisService } from "./stock-intersection-analysis-service";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
@@ -48,6 +54,8 @@ export interface TaxLossHarvestScanResult {
 	totalPotentialTaxSavings: number;
 	harvestableLotsCount: number;
 	lots: HarvestableLot[];
+	lotOptimization?: TlhOptimizationResult;
+	exemptLtcgHarvestCount?: number;
 	replacementStrategy: {
 		action: "REINVEST_IN_PARALLEL_SCHEME" | "HOLD_CASH";
 		rationale: string;
@@ -72,11 +80,19 @@ export class TaxLossHarvestingScanner {
 	}
 
 	/**
-	 * Scans an existing user portfolio for tax-loss harvesting opportunities
+	 * Purpose: Scans an existing user portfolio for both tax-loss harvesting and Sec 112A ₹1.25L
+	 *   exempt LTCG harvesting opportunities using the canonical TaxLossHarvestingEngine.
+	 * Inputs: portfolioId (string), ytdGains (optional realized STCG/LTCG in current FY).
+	 * Outputs: TaxLossHarvestScanResult with legacy loss lots plus full lotOptimization envelope.
+	 * Edge cases: Uses `readDb ?? db` for read-only lookups; skips zero-quantity/zero-price lots in lotOptimization.
 	 */
-	async scanPortfolio(portfolioId: string): Promise<TaxLossHarvestScanResult> {
+	async scanPortfolio(
+		portfolioId: string,
+		ytdGains: YearToDateCapitalGains = { realizedStcg: 0, realizedLtcg: 0 },
+	): Promise<TaxLossHarvestScanResult> {
 		const startTime = Date.now();
-		const [portfolio] = await db
+		const reader = readDb ?? db;
+		const [portfolio] = await reader
 			.select()
 			.from(portfolios)
 			.where(eq(portfolios.id, portfolioId))
@@ -86,7 +102,7 @@ export class TaxLossHarvestingScanner {
 			throw new Error(`Portfolio not found with ID: ${portfolioId}`);
 		}
 
-		const holdings = await db
+		const holdings = await reader
 			.select()
 			.from(portfolioHoldings)
 			.where(eq(portfolioHoldings.portfolioId, portfolioId));
@@ -164,7 +180,7 @@ export class TaxLossHarvestingScanner {
 		for (const lot of candidateLots) {
 			if (lot.lockInRestricted) continue;
 			try {
-				const [currentFund] = await db
+				const [currentFund] = await reader
 					.select()
 					.from(mutualFunds)
 					.where(or(eq(mutualFunds.isin, lot.identifier), eq(mutualFunds.schemeCode, lot.identifier)))
@@ -172,7 +188,7 @@ export class TaxLossHarvestingScanner {
 
 				if (currentFund && currentFund.category) {
 					// Find an alternative top-tier fund in the same category with low overlap
-					const alternatives = await db
+					const alternatives = await reader
 						.select()
 						.from(mutualFunds)
 						.where(
@@ -220,6 +236,41 @@ export class TaxLossHarvestingScanner {
 		);
 
 		const calcTimestamp = new Date().toISOString();
+		// Run unified Budget 2024 TLH + ₹1.25L Sec 112A exempt LTCG optimization across all holdings
+		const taxLotInputs: TaxLotInput[] = holdings
+			.map((h, idx) => {
+				const qty = Number(h.quantity || 0);
+				const invested = Number(h.investedValue || 0);
+				const currentVal = Number(h.currentValue || 0);
+				const buyPrice = Number(h.avgPrice || (qty > 0 ? invested / qty : 0));
+				const currentPrice = qty > 0 && currentVal > 0 ? currentVal / qty : buyPrice;
+				const rawType = String((h as any).assetType || (h as any).instrumentType || "").toUpperCase();
+				const assetType: TaxLotInput["assetType"] = rawType.includes("DEBT") || rawType.includes("BOND")
+					? "DEBT"
+					: rawType.includes("ETF")
+						? "ETF"
+						: rawType.includes("MUTUAL") || rawType.includes("MF")
+							? "EQUITY_MUTUAL_FUND"
+							: "EQUITY";
+				return {
+					lotId: String(h.id ?? `${portfolioId}-${idx}`),
+					symbol: String((h as any).symbol || (h as any).isin || `LOT-${idx}`),
+					companyName: String((h as any).name || (h as any).instrumentName || ""),
+					assetType,
+					buyDate: h.purchaseDate
+						? new Date(h.purchaseDate).toISOString().split("T")[0]
+						: new Date(now.getTime() - 180 * 86400000).toISOString().split("T")[0],
+					buyPrice,
+					quantity: qty,
+					currentPrice,
+				};
+			})
+			.filter((lot) => lot.quantity > 0 && lot.buyPrice > 0 && lot.currentPrice > 0);
+		const lotOptimization = optimizeTaxLossHarvesting(taxLotInputs, ytdGains, calcTimestamp);
+		const exemptLtcgHarvestCount = lotOptimization.recommendations.filter(
+			(r) => r.action === "REALIZE_EXEMPT_LTCG",
+		).length;
+
 		telemetryBus.report({
 			engineId: "tax-loss-harvesting",
 			engineName: "Tax-Loss Harvesting Engine",
@@ -227,9 +278,9 @@ export class TaxLossHarvestingScanner {
 			reportedAt: calcTimestamp,
 			latencyMs: Date.now() - startTime,
 			qualityScore: 95,
-			itemsProcessed: candidateLots.length,
+			itemsProcessed: candidateLots.length + taxLotInputs.length,
 			errorCount: 0,
-			meta: { portfolioId, totalPotentialTaxSavings },
+			meta: { portfolioId, totalPotentialTaxSavings, exemptLtcgHarvestCount },
 		});
 
 		return {
@@ -241,6 +292,8 @@ export class TaxLossHarvestingScanner {
 			totalPotentialTaxSavings: Math.round(totalPotentialTaxSavings * 100) / 100,
 			harvestableLotsCount: candidateLots.length,
 			lots: candidateLots,
+			lotOptimization,
+			exemptLtcgHarvestCount,
 			replacementStrategy: {
 				action: "REINVEST_IN_PARALLEL_SCHEME",
 				rationale: "Reinvesting proceeds immediately in a high-performing peer fund ensures zero market drawdown/underperformance while banking capital loss credits under IT Act.",

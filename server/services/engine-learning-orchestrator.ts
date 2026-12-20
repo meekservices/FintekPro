@@ -723,6 +723,21 @@ class EngineLearningOrchestrator {
         category: "Risk",
         defaultCalibration: "Pre-Trade Greeks, Concentration & Margin Limit Checks Active",
       },
+      "master-data-quarantine-sentinel": {
+        name: "Master-Data Quarantine Sentinel",
+        category: "Data Quality",
+        defaultCalibration: "ISO-6166 Bond ISIN, Yield Bound, Retired Ticker & ETF Symbol Auto-Quarantine Active",
+      },
+      "hrp-optimizer": {
+        name: "Hierarchical Risk Parity (HRP) Optimizer",
+        category: "Portfolio",
+        defaultCalibration: "Matrix-Inversion-Free Single-Linkage Seriation & Tail-Risk CVaR Blend Active",
+      },
+      "performance-attribution-engine": {
+        name: "GIPS Performance & Attribution Engine",
+        category: "Portfolio",
+        defaultCalibration: "Geometric TWRR, Modified Dietz & Brinson-Fachler Active Return Attribution Active",
+      },
     };
 
     // Index all statuses by engineId

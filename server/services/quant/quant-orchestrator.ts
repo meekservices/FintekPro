@@ -34,6 +34,10 @@ import {
 	type TailRiskAnalysisResult,
 	type PortfolioAssetInput,
 } from "./tail-risk-stress-engine";
+import {
+	optimizeHierarchicalRiskParity,
+	type HrpOutput,
+} from "./hrp-optimizer";
 import { telemetryBus } from "../engine-telemetry-bus";
 
 export interface QuantInput {
@@ -61,10 +65,12 @@ export interface QuantOutput {
 	optimizedWeights: Record<string, number>;
 	mvoResult: MVOResult | null;
 	blResult: BLResult | null;
+	hrpResult?: HrpOutput | null;
 	driftResult: DriftPredictionResult | null;
 	tailRiskResult?: TailRiskAnalysisResult | null;
 	usedMvo: boolean;
 	usedBl: boolean;
+	usedHrp?: boolean;
 	usedDriftPrediction: boolean;
 	usedTransitionOptimizer: boolean;
 	usedTailRiskStress?: boolean;
@@ -178,9 +184,32 @@ class QuantOrchestrator {
 				const tm = mvoResult.transitionMetrics;
 				logger.info("[QuantOrch] MVO transition complete", { sharpe: mvoResult.sharpeRatio, vol: mvoResult.portfolioVolatility, turnover: tm?.turnover });
 			} catch (error: any) {
-				logger.error("[QuantOrch] MVO failed, using fallback", { error: error.message });
+				logger.error("[QuantOrch] MVO failed, using HRP/fallback", { error: error.message });
 				result.fallbackUsed = true;
 				await this.logFallback(portfolioId, "MVO_TRANSITION", error.message);
+
+				if (assetsData.length >= 2) {
+					try {
+						const { assets, matrix } = this.buildSampleCovarianceMatrix(assetsData);
+						const hrpEnv = optimizeHierarchicalRiskParity({
+							assets,
+							covarianceMatrix: matrix,
+							maxWeight: policy.maxAssetWeight,
+						});
+						result.hrpResult = hrpEnv.data;
+						result.usedHrp = true;
+						result.optimizedWeights = { ...hrpEnv.data.weights };
+						result.modelVersions.push(`hrp@${hrpEnv.engine_version}`);
+						logger.info("[QuantOrch] HRP fallback weights applied", {
+							assetsCount: assets.length,
+							portfolioVolatilityPct: hrpEnv.data.portfolioVolatilityPct,
+						});
+					} catch (hrpErr: unknown) {
+						logger.warn("[QuantOrch] HRP fallback non-fatal warning", {
+							error: hrpErr instanceof Error ? hrpErr.message : String(hrpErr),
+						});
+					}
+				}
 			}
 		}
 
@@ -446,6 +475,48 @@ class QuantOrchestrator {
 					});
 					result.highRiskCategories.push("ELEVATED_TAIL_RISK_CVAR");
 				}
+
+				// Synergy Upgrade: Blend 50/50 with matrix-inversion-free HRP when fat-tail CVaR spikes
+				if (
+					(tailRisk.riskClassification === "CRITICAL_FAT_TAIL" ||
+						tailRisk.varMetrics.cvar95_expectedShortfallPct > 22) &&
+					assetsData.length >= 2
+				) {
+					try {
+						const { assets, matrix } = this.buildSampleCovarianceMatrix(assetsData);
+						const hrpEnv = optimizeHierarchicalRiskParity({
+							assets,
+							covarianceMatrix: matrix,
+							maxWeight: policy.maxAssetWeight,
+						});
+						const blended: Record<string, number> = {};
+						const allKeys = new Set([
+							...Object.keys(result.optimizedWeights),
+							...Object.keys(hrpEnv.data.weights),
+						]);
+						let weightSum = 0;
+						for (const key of allKeys) {
+							const w =
+								0.5 * (result.optimizedWeights[key] ?? 0) +
+								0.5 * (hrpEnv.data.weights[key] ?? 0);
+							blended[key] = w;
+							weightSum += w;
+						}
+						if (weightSum > 0) {
+							for (const key of Object.keys(blended)) {
+								blended[key] = Number((blended[key] / weightSum).toFixed(6));
+							}
+							result.optimizedWeights = blended;
+							result.hrpResult = hrpEnv.data;
+							result.usedHrp = true;
+							result.modelVersions.push(`hrp@${hrpEnv.engine_version}`);
+						}
+					} catch (hrpBlendErr: unknown) {
+						logger.warn("[QuantOrch] HRP tail-risk blend skipped", {
+							error: hrpBlendErr instanceof Error ? hrpBlendErr.message : String(hrpBlendErr),
+						});
+					}
+				}
 			} catch (stressErr: any) {
 				logger.warn("[QuantOrch] Tail risk stress validation non-fatal warning", {
 					error: stressErr?.message,
@@ -472,6 +543,7 @@ class QuantOrchestrator {
 			meta: {
 				usedMvo: result.usedMvo,
 				usedBl: result.usedBl,
+				usedHrp: Boolean(result.usedHrp),
 				usedTailRiskStress: result.usedTailRiskStress,
 				portfolioRobustnessScore: result.tailRiskResult?.portfolioRobustnessScore,
 			},
@@ -502,6 +574,62 @@ class QuantOrchestrator {
 		logger.info("[QuantOrch] Pipeline complete", { latency_ms: result.totalRunTimeMs, models: result.modelVersions });
 
 		return result;
+	}
+
+	// ---------------------------------------------------------------------------
+	// Deterministic annualized covariance builder for HRP fallback & tail-risk blend
+	// ---------------------------------------------------------------------------
+
+	/**
+	 * Purpose: Builds a symmetric, positive-variance annualized N x N covariance matrix from asset return series.
+	 * Inputs: assetsData (AssetData[]).
+	 * Outputs: { assets: string[]; matrix: number[][] }.
+	 * Edge cases: Shrinks toward diagonal variance (volatility^2 or 0.18^2) when return history is short (<10 obs).
+	 */
+	private buildSampleCovarianceMatrix(assetsData: AssetData[]): {
+		assets: string[];
+		matrix: number[][];
+	} {
+		const assets = assetsData.map((a) => a.category);
+		const n = assets.length;
+		const diagVars = assetsData.map((a) => {
+			const rets = Array.isArray(a.returns) ? a.returns : [];
+			if (rets.length >= 10) {
+				const mean = rets.reduce((s, x) => s + x, 0) / rets.length;
+				const sampleVar =
+					rets.reduce((s, x) => s + (x - mean) * (x - mean), 0) /
+					Math.max(1, rets.length - 1);
+				return Math.max(1e-6, sampleVar * 252);
+			}
+			const vol = Number((a as any).volatility) || 0.18;
+			return Math.max(1e-6, vol * vol);
+		});
+
+		const matrix: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+		const shrinkage = 0.2;
+		for (let i = 0; i < n; i++) {
+			matrix[i][i] = diagVars[i];
+			const ri = Array.isArray(assetsData[i].returns) ? assetsData[i].returns : [];
+			for (let j = i + 1; j < n; j++) {
+				const rj = Array.isArray(assetsData[j].returns) ? assetsData[j].returns : [];
+				const len = Math.min(ri.length, rj.length);
+				let cov = 0;
+				if (len >= 10) {
+					const sliceI = ri.slice(-len);
+					const sliceJ = rj.slice(-len);
+					const meanI = sliceI.reduce((s, x) => s + x, 0) / len;
+					const meanJ = sliceJ.reduce((s, x) => s + x, 0) / len;
+					let sum = 0;
+					for (let k = 0; k < len; k++) {
+						sum += (sliceI[k] - meanI) * (sliceJ[k] - meanJ);
+					}
+					cov = (sum / Math.max(1, len - 1)) * 252 * (1 - shrinkage);
+				}
+				matrix[i][j] = cov;
+				matrix[j][i] = cov;
+			}
+		}
+		return { assets, matrix };
 	}
 
 	// ---------------------------------------------------------------------------
