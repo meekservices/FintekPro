@@ -85,6 +85,7 @@ export function MarketChart({
 		lastVolume: number;
 		avgVolume: number;
 		totalVolume: number;
+		latestDateLabel: string;
 	} | null>(null);
 
 	const { data: candles, isLoading, error } = useStockCandles(symbol, "D", 365);
@@ -128,7 +129,7 @@ export function MarketChart({
 			},
 			timeScale: {
 				borderColor: isDark ? "#334155" : "#e2e8f0",
-				timeVisible: true,
+				timeVisible: false,
 				secondsVisible: false,
 			},
 			handleScroll: true,
@@ -258,11 +259,21 @@ export function MarketChart({
 
 		if (cleanPoints.length === 0) return;
 
-		// Filter by timeframe
+		// Filter by timeframe (relative-anchor fallback prevents dumping 1Y history onto 1M/1W)
 		const nowSec = Date.now() / 1000;
-		const cutoff = nowSec - TIMEFRAME_DAYS[timeframe] * 86400;
-		const filtered = cleanPoints.filter((p) => p.ts >= cutoff);
-		const displayPoints = filtered.length >= 3 ? filtered : cleanPoints;
+		const latestTs = cleanPoints[cleanPoints.length - 1].ts;
+		const wallCutoff = nowSec - TIMEFRAME_DAYS[timeframe] * 86400;
+		const wallFiltered = cleanPoints.filter((p) => p.ts >= wallCutoff);
+		const relativeCutoff = latestTs - TIMEFRAME_DAYS[timeframe] * 86400;
+		const relativeFiltered = cleanPoints.filter((p) => p.ts >= relativeCutoff);
+		const displayPoints =
+			wallFiltered.length >= 3
+				? wallFiltered
+				: relativeFiltered.length >= 2
+					? relativeFiltered
+					: cleanPoints.slice(
+							-Math.max(5, Math.ceil(TIMEFRAME_DAYS[timeframe] * 0.75)),
+						);
 
 		const t = displayPoints.map((p) => p.ts);
 		const o = displayPoints.map((p) => p.open);
@@ -393,6 +404,15 @@ export function MarketChart({
 		const lastVol = v.length > 0 ? (v[v.length - 1] ?? 0) : 0;
 		const avgVol = v.length > 0 ? Math.round(totalVol / v.length) : 0;
 
+		const latestDateLabel = new Date(t[t.length - 1] * 1000).toLocaleDateString(
+			"en-IN",
+			{
+				day: "2-digit",
+				month: "short",
+				year: "numeric",
+			},
+		);
+
 		setStats({
 			open: o[o.length - 1],
 			high: Math.max(...h),
@@ -403,6 +423,7 @@ export function MarketChart({
 			lastVolume: lastVol,
 			avgVolume: avgVol,
 			totalVolume: totalVol,
+			latestDateLabel,
 		});
 	}, [candles, timeframe, chartType, showVolume, containerEl]);
 
@@ -580,7 +601,12 @@ export function MarketChart({
 					</div>
 				) : (
 					<div className="flex items-center gap-2 text-[11px] text-muted-foreground pt-1">
-						<span>Hover over chart to inspect precise price & volume action</span>
+						<span>
+							{stats?.latestDateLabel
+								? `As of ${stats.latestDateLabel} · `
+								: ""}
+							Hover over chart to inspect precise price & volume action
+						</span>
 					</div>
 				)}
 			</CardHeader>

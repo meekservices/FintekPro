@@ -16,7 +16,8 @@ import {
 import { proThematicScreenerService } from "../services/pro-thematic-screener-service";
 import { logger } from "../logger";
 import { db } from "../db";
-import { toNseKey, upstoxMarketDataService } from "../services/upstox-market-data-service";
+import { toNseKey } from "../services/upstox-market-data-service";
+import { marketCandleService } from "../services/market-candle-service";
 import { researchLists, researchListItems, agents } from "@shared/schema";
 import { eq } from "drizzle-orm";
 
@@ -228,25 +229,31 @@ proStockListsRouter.post("/:slug/save-to-research-list", async (req: Request, re
 });
 
 // ── GET /api/research-lists/pro-stock-lists/time-series/:symbol ────────────────
-// Returns daily OHLCV candles & normalized sparkline points for dynamic plotting
+// Returns daily OHLCV candles & normalized sparkline points via self-healing marketCandleService
 proStockListsRouter.get("/time-series/:symbol", async (req: Request, res: Response) => {
   const t0 = Date.now();
   const rawSymbol = req.params.symbol.trim().toUpperCase();
   const days = Math.min(Math.max(Number.parseInt(req.query.days as string, 10) || 30, 5), 365);
-  const toDate = new Date().toISOString().split("T")[0];
-  const fromDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+  const toTs = Math.floor(Date.now() / 1000);
+  const fromTs = toTs - days * 24 * 60 * 60;
 
   try {
-    let candles: Array<{ timestamp: string; open: number; high: number; low: number; close: number; volume: number }> = [];
+    const candleRes = await marketCandleService.getCandles({
+      symbol: rawSymbol,
+      resolution: "D",
+      fromTs,
+      toTs,
+    });
 
-    if (upstoxMarketDataService.isReady()) {
-      const result = await upstoxMarketDataService.getHistoricalData(rawSymbol, "day", fromDate, toDate, "NSE");
-      if (result.success && result.data && result.data.length > 0) {
-        candles = result.data;
-      }
-    }
+    const candles = (candleRes.t || []).map((ts, idx) => ({
+      timestamp: new Date(ts * 1000).toISOString(),
+      open: candleRes.o[idx] ?? candleRes.c[idx] ?? 0,
+      high: candleRes.h[idx] ?? candleRes.c[idx] ?? 0,
+      low: candleRes.l[idx] ?? candleRes.c[idx] ?? 0,
+      close: candleRes.c[idx] ?? 0,
+      volume: candleRes.v[idx] ?? 0,
+    }));
 
-    // Normalized sparkline data points
     const sparkline = candles.map((c) => ({
       date: c.timestamp.split("T")[0],
       close: c.close,
@@ -272,15 +279,19 @@ proStockListsRouter.get("/time-series/:symbol", async (req: Request, res: Respon
       },
       meta: {
         timestamp: new Date().toISOString(),
-        version: "1.0.0",
-        provider: candles.length > 0 ? "UPSTOX" : "UNAVAILABLE",
+        version: candleRes.engine_version,
+        provider: candleRes.source,
         latency_ms: Date.now() - t0,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     logger.warn("[ProStockListsRouter] Failed to fetch time-series for plotting", {
+      event: "PRO_STOCK_LIST_PLOT_ERROR",
+      user_id: "SYSTEM",
       symbol: rawSymbol,
-      error: error?.message || String(error),
+      latency_ms: Date.now() - t0,
+      status: "warning",
+      error: error instanceof Error ? error.message : String(error),
     });
     res.status(500).json({
       success: false,
@@ -289,7 +300,7 @@ proStockListsRouter.get("/time-series/:symbol", async (req: Request, res: Respon
         message: `Failed to retrieve plotting time-series for ${rawSymbol}`,
         retryable: true,
       },
-      meta: { timestamp: new Date().toISOString(), version: "1.0.0" },
+      meta: { timestamp: new Date().toISOString(), version: "2.0.0" },
     });
   }
 });

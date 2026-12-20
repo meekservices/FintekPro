@@ -73,6 +73,34 @@ async function runJobBody(): Promise<number> {
 			logger.warn(`[${JOB_NAME}] Phase A0-BSE failed (non-fatal)`, { error: String(err) });
 		}
 
+		// Phase A0-SPH: Keep screener_price_history & benchmark indices fresh nightly
+		logger.info(`[${JOB_NAME}] Phase A0-SPH: Syncing benchmark indices & stale screener_price_history symbols`);
+		try {
+			const { ingestBenchmarkSymbols, ingestPriceHistory } = await import(
+				"../server/services/screener/screener-price-history-service"
+			);
+			const benchRes = await ingestBenchmarkSymbols(["^NSEI", "^BSESN", "^NSEBANK"]);
+			const sphRes = await ingestPriceHistory(250, false, 0);
+			logger.info(`[${JOB_NAME}] Phase A0-SPH complete`, {
+				event: "ENRICHMENT_PRICE_HISTORY_SYNC",
+				user_id: "SYSTEM",
+				benchmarks: benchRes.length,
+				processed: sphRes.processed,
+				succeeded: sphRes.succeeded,
+				rows: sphRes.totalRows,
+				latency_ms: Date.now() - START_TIME,
+				status: "success",
+			});
+		} catch (sphErr: unknown) {
+			logger.warn(`[${JOB_NAME}] Phase A0-SPH failed (non-fatal)`, {
+				event: "ENRICHMENT_PRICE_HISTORY_SYNC_WARN",
+				user_id: "SYSTEM",
+				latency_ms: Date.now() - START_TIME,
+				status: "warning",
+				error: sphErr instanceof Error ? sphErr.message : String(sphErr),
+			});
+		}
+
 		// Phase A0-FO: Official NSE F&O Participant Open Interest Ingestion
 		logger.info(`[${JOB_NAME}] Phase A0-FO: Ingesting official NSE F&O Participant OI`);
 		try {

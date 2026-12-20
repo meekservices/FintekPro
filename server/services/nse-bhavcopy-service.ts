@@ -467,6 +467,77 @@ export class NseBhavcopyService {
 				trade_date: effectiveDate,
 				latency_ms: Date.now() - t0,
 			});
+
+			// 3b. Mirror non-flagged daily OHLCV into screener_price_history (₹0 incremental cost)
+			try {
+				const validSphRecords = sortedRecords.filter((r) => {
+					const prev = prevPriceMap.get(r.isin);
+					const isSuspect =
+						prev !== undefined &&
+						prev > 0 &&
+						Math.abs((r.close - prev) / prev) > 0.9;
+					return !isSuspect && r.symbol && r.close > 0 && r.series !== "GB";
+				});
+				const sphDedup = new Map<string, (typeof validSphRecords)[number]>();
+				for (const r of validSphRecords) {
+					sphDedup.set(r.symbol.trim().toUpperCase(), r);
+				}
+				const sphRows = Array.from(sphDedup.values());
+				const sphBatchSize = 500;
+				let sphUpserted = 0;
+				for (let i = 0; i < sphRows.length; i += sphBatchSize) {
+					const batch = sphRows.slice(i, i + sphBatchSize);
+					if (batch.length === 0) continue;
+					const vals = batch.map((r) => {
+						const chgPct =
+							r.prevClose > 0 ? ((r.close - r.prevClose) / r.prevClose) * 100 : 0;
+						return sql`(
+							gen_random_uuid(),
+							${r.symbol.trim().toUpperCase()}::varchar,
+							${effectiveDate}::date,
+							${r.open.toFixed(2)}::numeric,
+							${r.high.toFixed(2)}::numeric,
+							${r.low.toFixed(2)}::numeric,
+							${r.close.toFixed(2)}::numeric,
+							${r.close.toFixed(2)}::numeric,
+							${Math.round(r.volume)}::numeric,
+							${chgPct.toFixed(4)}::numeric,
+							NOW()
+						)`;
+					});
+					await db.execute(sql`
+						INSERT INTO screener_price_history
+							(id, symbol, date, open, high, low, close, adj_close, volume, change_percent, created_at)
+						VALUES ${sql.join(vals, sql`, `)}
+						ON CONFLICT (symbol, date) DO UPDATE SET
+							open = EXCLUDED.open,
+							high = EXCLUDED.high,
+							low = EXCLUDED.low,
+							close = EXCLUDED.close,
+							adj_close = EXCLUDED.adj_close,
+							volume = EXCLUDED.volume,
+							change_percent = EXCLUDED.change_percent
+					`);
+					sphUpserted += batch.length;
+				}
+				logger.info("[NseBhavcopy] screener_price_history daily sync complete", {
+					event: "SCREENER_PRICE_HISTORY_BHAVCOPY_SYNC",
+					user_id: "SYSTEM",
+					trade_date: effectiveDate,
+					upserted: sphUpserted,
+					latency_ms: Date.now() - t0,
+					status: "success",
+				});
+			} catch (sphErr: unknown) {
+				logger.warn("[NseBhavcopy] screener_price_history sync error (non-fatal)", {
+					event: "SCREENER_PRICE_HISTORY_BHAVCOPY_SYNC_WARN",
+					user_id: "SYSTEM",
+					trade_date: effectiveDate,
+					latency_ms: Date.now() - t0,
+					status: "warning",
+					error: sphErr instanceof Error ? sphErr.message : String(sphErr),
+				});
+			}
 		} catch (gpErr: any) {
 			logger.warn("[NseBhavcopy] golden_prices upsert error (non-fatal)", {
 				error: gpErr?.message,

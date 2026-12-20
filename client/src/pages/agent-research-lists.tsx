@@ -75,6 +75,8 @@ const universeTypes = [
 	{ value: "BOND", label: "Bonds" },
 	{ value: "ETF", label: "ETFs" },
 	{ value: "FD", label: "Fixed Deposits" },
+	{ value: "REIT", label: "REITs & InvITs" },
+	{ value: "AIF_PMS", label: "AIF & PMS" },
 	{ value: "MIXED", label: "Mixed" },
 ];
 
@@ -178,6 +180,8 @@ export default function AgentResearchLists() {
 			BOND: "bg-amber-500/20 text-amber-400 border border-amber-500/30",
 			ETF: "bg-purple-500/20 text-purple-400 border border-purple-500/30",
 			FD: "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30",
+			REIT: "bg-orange-500/20 text-orange-400 border border-orange-500/30",
+			AIF_PMS: "bg-indigo-500/20 text-indigo-400 border border-indigo-500/30",
 			MIXED: "bg-muted text-muted-foreground",
 		};
 		return colors[universe] || "bg-muted text-muted-foreground";

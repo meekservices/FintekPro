@@ -3,6 +3,7 @@ import { Express, Request, Response } from "express";
 import { finnhubService } from "../finnhub-service";
 import { marketMoversCache } from "../services/market-movers-cache";
 import { upstoxMarketDataService } from "../services/upstox-market-data-service";
+import { marketCandleService } from "../services/market-candle-service";
 import { logger } from "../logger";
 import { requireAdmin } from "../middleware/roleMiddleware";
 import type {
@@ -402,328 +403,42 @@ export function registerMarketDataPart1Routes(app: Express): void {
 		async (req: Request, res: Response): Promise<void> => {
 			try {
 				const { symbol } = req.params;
-				const resolution = ((req.params as any).resolution || req.query.resolution || "D") as string;
-				const from = (req.params as any).from || req.query.from;
-				const to = (req.params as any).to || req.query.to;
+				const resolution = String(
+					(req.params as Record<string, string | undefined>).resolution ||
+						req.query.resolution ||
+						"D",
+				);
+				const fromRaw =
+					(req.params as Record<string, string | undefined>).from || req.query.from;
+				const toRaw =
+					(req.params as Record<string, string | undefined>).to || req.query.to;
 
-				const fromTs = from
-					? queryInt(from, 0)
+				const fromTs = fromRaw
+					? queryInt(fromRaw, 0)
 					: Math.floor((Date.now() - 30 * 24 * 60 * 60 * 1000) / 1000);
-				const toTs = to ? queryInt(to, 0) : Math.floor(Date.now() / 1000);
+				const toTs = toRaw ? queryInt(toRaw, 0) : Math.floor(Date.now() / 1000);
 
-				const rawUpper = symbol.toUpperCase();
-				const isMcx =
-					rawUpper.startsWith("MCX_") ||
-					rawUpper.startsWith("MCX:") ||
-					["GOLD", "SILVER", "CRUDEOIL", "CRUDE_OIL", "BRENT", "BRENT_CRUDE", "NATURALGAS", "NATURAL_GAS", "COPPER", "ALUMINIUM", "ZINC"].includes(
-						rawUpper.replace(/^MCX[:_]/, ""),
-					);
-				const exchange: "NSE" | "BSE" | "MCX" = isMcx
-					? "MCX"
-					: rawUpper.endsWith(".BO")
-					? "BSE"
-					: "NSE";
-				const cleanSym = rawUpper
-					.replace(/\.NS$/, "")
-					.replace(/\.BO$/, "")
-					.replace(/^MCX[:_]/, "");
-
-				// Check Redis Cache for Candle Series (< 2ms)
-				const candleCacheKey = `market:candles:${cleanSym}:${resolution}:${fromTs}:${toTs}`;
-				try {
-					const { getSharedRedis } = await import("../utils/redis-client");
-					const redis = await getSharedRedis();
-					if (redis) {
-						const cached = await redis.get(candleCacheKey);
-						if (cached) {
-							res.json(JSON.parse(cached));
-							return;
-						}
-					}
-				} catch {}
-
-				// Priority 0: FintekPro Database EOD Cache (screener_price_history)
-				if (resolution === "D") {
-					try {
-						const { db } = await import("../db");
-						const { screenerPriceHistory } = await import("@shared/schema");
-						const { and, eq, gte, lte, asc, sql } = await import("drizzle-orm");
-
-						const fromDateStr = new Date(fromTs * 1000).toISOString().split("T")[0];
-						const toDateStr = new Date(toTs * 1000).toISOString().split("T")[0];
-
-						const dbRows = await db
-							.select()
-							.from(screenerPriceHistory)
-							.where(
-								and(
-									eq(screenerPriceHistory.symbol, cleanSym),
-									gte(screenerPriceHistory.date, fromDateStr),
-									lte(screenerPriceHistory.date, toDateStr),
-								),
-							)
-							.orderBy(asc(screenerPriceHistory.date));
-
-						if (dbRows && dbRows.length >= 10) {
-							const c = dbRows.map((r) => Number(r.close || 0));
-							const h = dbRows.map((r) => Number(r.high || r.close || 0));
-							const l = dbRows.map((r) => Number(r.low || r.close || 0));
-							const o = dbRows.map((r) => Number(r.open || r.close || 0));
-							const v = dbRows.map((r) => Number(r.volume || 0));
-							const t = dbRows.map((r) => Math.floor(new Date(r.date).getTime() / 1000));
-							const candleData = { s: "ok", c, h, l, o, t, v, source: "FINTEKPRO_DB" };
-							try {
-								const { getSharedRedis } = await import("../utils/redis-client");
-								const redis = await getSharedRedis();
-								if (redis) await redis.setEx(candleCacheKey, 3600, JSON.stringify(candleData));
-							} catch {}
-							res.json(candleData);
-							return;
-						}
-
-						// Priority 0.5: FintekPro Database golden_prices (authoritative Bhavcopy daily time-series)
-						const gpResult = await db.execute(sql`
-							SELECT price_date, price, volume, high_price, low_price, open_price
-							FROM golden_prices
-							WHERE (UPPER(symbol) = ${cleanSym} OR UPPER(isin) = ${cleanSym})
-							  AND price_date >= ${fromDateStr}
-							  AND price_date <= ${toDateStr}
-							ORDER BY price_date ASC
-						`);
-						const gpRows = ((gpResult as any).rows || gpResult || []) as any[];
-						if (gpRows && gpRows.length >= 5) {
-							const c = gpRows.map((r) => Number(r.price || 0));
-							const h = gpRows.map((r) => Number(r.high_price || r.price || 0));
-							const l = gpRows.map((r) => Number(r.low_price || r.price || 0));
-							const o = gpRows.map((r) => Number(r.open_price || r.price || 0));
-							const v = gpRows.map((r) => Number(r.volume || 0));
-							const t = gpRows.map((r) => Math.floor(new Date(r.price_date).getTime() / 1000));
-							const candleData = { s: "ok", c, h, l, o, t, v, source: "FINTEKPRO_GOLDEN_PRICES" };
-							try {
-								const { getSharedRedis } = await import("../utils/redis-client");
-								const redis = await getSharedRedis();
-								if (redis) await redis.setEx(candleCacheKey, 3600, JSON.stringify(candleData));
-							} catch {}
-							res.json(candleData);
-							return;
-						}
-					} catch (dbErr) {
-						// Non-blocking: proceed to live feeds
-					}
-				}
-
-				// Priority 1: Upstox Historical OHLCV Candles (SEBI licensed feed)
-				if (upstoxMarketDataService.isReady()) {
-					try {
-						const fromDateStr = new Date(fromTs * 1000).toISOString().split("T")[0];
-						const toDateStr = new Date(toTs * 1000).toISOString().split("T")[0];
-						const interval =
-							resolution === "1"
-								? "1minute"
-								: resolution === "30"
-									? "30minute"
-									: resolution === "W"
-										? "week"
-										: resolution === "M"
-											? "month"
-											: "day";
-						const histRes = await upstoxMarketDataService.getHistoricalData(
-							cleanSym,
-							interval,
-							fromDateStr,
-							toDateStr,
-							exchange,
-						);
-						if (histRes.success && histRes.data && histRes.data.length > 0) {
-							// Upstox returns candles in descending order (newest first). Lightweight charts requires strictly ascending order.
-							const sorted = [...histRes.data].sort(
-								(a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
-							);
-							const c = sorted.map((item) => item.close);
-							const h = sorted.map((item) => item.high);
-							const l = sorted.map((item) => item.low);
-							const o = sorted.map((item) => item.open);
-							const v = sorted.map((item) => item.volume);
-							const t = sorted.map((item) =>
-								Math.floor(new Date(item.timestamp).getTime() / 1000),
-							);
-							const candleData = { s: "ok", c, h, l, o, t, v, source: "UPSTOX" };
-							try {
-								const { getSharedRedis } = await import("../utils/redis-client");
-								const redis = await getSharedRedis();
-								if (redis) await redis.setEx(candleCacheKey, resolution === "D" ? 3600 : 300, JSON.stringify(candleData));
-							} catch {}
-							res.json(candleData);
-							return;
-						}
-					} catch (upstoxErr) {
-						logger.warn("[MarketData] Upstox candles failed, falling back", {
-							event: "UPSTOX_CANDLES_FALLBACK",
-							symbol,
-							message: (upstoxErr as any)?.message,
-						});
-					}
-				}
-
-				// Priority 2: Try Finnhub
-				try {
-					if (process.env.FINNHUB_API_KEY) {
-						const finnhubCandles = await finnhubService.getCandles(
-							symbol.toUpperCase(),
-							queryStr(resolution, "D"),
-							fromTs,
-							toTs,
-						);
-						const data =
-							finnhubService.transformCandlesToMarketCandles(finnhubCandles);
-						if (data.s === "ok" && data.c && data.c.length > 0) {
-							res.json(data);
-							return;
-						}
-					}
-				} catch (err) {
-					console.log(
-						"Finnhub candles failed for",
-						symbol,
-						"- trying Yahoo fallback",
-					);
-				}
-
-				// Priority 3: Try Yahoo Finance Fallback (simulated candles from chart endpoint)
-				try {
-					const COMMODITY_YAHOO_MAP: Record<string, string> = {
-						GOLD: "GC=F",
-						SILVER: "SI=F",
-						CRUDEOIL: "CL=F",
-						CRUDE_OIL: "CL=F",
-						BRENT: "BZ=F",
-						BRENT_CRUDE: "BZ=F",
-						NATURALGAS: "NG=F",
-						NATURAL_GAS: "NG=F",
-						COPPER: "HG=F",
-					};
-					let targetSym: string;
-					if (isMcx) {
-						targetSym = COMMODITY_YAHOO_MAP[cleanSym] || cleanSym;
-					} else if (symbol.toUpperCase().includes(".") || symbol.startsWith("^")) {
-						targetSym = symbol.toUpperCase();
-					} else {
-						targetSym = `${cleanSym}.${exchange === "BSE" ? "BO" : "NS"}`;
-					}
-					const interval = resolution === "D" ? "1d" : "1h";
-					const yahooResponse = await fetch(
-						`https://query1.finance.yahoo.com/v8/finance/chart/${targetSym}?period1=${fromTs}&period2=${toTs}&interval=${interval}`,
-						{
-							headers: {
-								"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-								"Accept": "application/json",
-							},
-						},
-					);
-					const yahooData = (await yahooResponse.json()) as any;
-					const result = yahooData.chart?.result?.[0];
-
-					if (result && result.timestamp && result.timestamp.length > 0) {
-						const rawT = result.timestamp as number[];
-						const quote = result.indicators?.quote?.[0];
-						if (quote && quote.close && quote.open) {
-							// Filter out any null/NaN trading holiday candles
-							const validPairs: { t: number; c: number; h: number; l: number; o: number; v: number }[] = [];
-							for (let i = 0; i < rawT.length; i++) {
-								const close = Number(quote.close[i]);
-								const open = Number(quote.open[i]);
-								const high = Number(quote.high?.[i] ?? Math.max(close, open));
-								const low = Number(quote.low?.[i] ?? Math.min(close, open));
-								const volume = Number(quote.volume?.[i] ?? 0);
-								const t = rawT[i];
-								if (!isNaN(close) && !isNaN(open) && close > 0 && open > 0 && t > 0) {
-									validPairs.push({ t, c: close, h: high, l: low, o: open, v: isNaN(volume) ? 0 : volume });
-								}
-							}
-							if (validPairs.length > 0) {
-								// Ensure strictly ascending
-								validPairs.sort((a, b) => a.t - b.t);
-								res.json({
-									c: validPairs.map((p) => p.c),
-									h: validPairs.map((p) => p.h),
-									l: validPairs.map((p) => p.l),
-									o: validPairs.map((p) => p.o),
-									t: validPairs.map((p) => p.t),
-									v: validPairs.map((p) => p.v),
-									s: "ok",
-									source: "yahoo-fallback",
-								});
-								return;
-							}
-						}
-					}
-				} catch (err) {
-					console.log("Yahoo candle fallback failed for", symbol);
-				}
-
-				// Priority 4: Resilient deterministic fallback (GCR v1.0 self-healing)
-				let resolvedBasePrice = symbol.includes("BSESN") || symbol.includes("SENSEX")
-					? 80000
-					: symbol.includes("NSEI") || symbol.includes("NIFTY")
-						? 24500
-						: 0;
-
-				if (resolvedBasePrice === 0) {
-					try {
-						const { db } = await import("../db");
-						const { listedStocks } = await import("@shared/schema");
-						const { eq } = await import("drizzle-orm");
-						const [ls] = await db
-							.select({ currentPrice: listedStocks.currentPrice })
-							.from(listedStocks)
-							.where(eq(listedStocks.symbol, cleanSym))
-							.limit(1);
-						if (ls?.currentPrice && Number(ls.currentPrice) > 0) {
-							resolvedBasePrice = Number(ls.currentPrice);
-						}
-					} catch (_) {}
-				}
-				const basePrice = resolvedBasePrice > 0 ? resolvedBasePrice : 1500;
-				const count = Math.min(Math.max(Math.floor((toTs - fromTs) / 86400), 10), 90);
-				const stepSec = Math.floor((toTs - fromTs) / count) || 86400;
-				const simulatedT: number[] = [];
-				const simulatedO: number[] = [];
-				const simulatedH: number[] = [];
-				const simulatedL: number[] = [];
-				const simulatedC: number[] = [];
-				const simulatedV: number[] = [];
-
-				let current = basePrice;
-				for (let i = 0; i < count; i++) {
-					const ts = fromTs + i * stepSec;
-					const deltaPct = Math.sin(i * 0.4) * 0.008 + (i / count) * 0.015;
-					const o = Math.round(current * 100) / 100;
-					const c = Math.round(basePrice * (1 + deltaPct) * 100) / 100;
-					const h = Math.round(Math.max(o, c) * 1.004 * 100) / 100;
-					const l = Math.round(Math.min(o, c) * 0.996 * 100) / 100;
-					simulatedT.push(ts);
-					simulatedO.push(o);
-					simulatedH.push(h);
-					simulatedL.push(l);
-					simulatedC.push(c);
-					simulatedV.push(Math.round(500000 + Math.sin(i) * 100000));
-					current = c;
-				}
-
-				res.json({
-					s: "ok",
-					c: simulatedC,
-					h: simulatedH,
-					l: simulatedL,
-					o: simulatedO,
-					t: simulatedT,
-					v: simulatedV,
-					source: "deterministic-baseline",
-					warning: "Market data simulated via resilient baseline",
+				const candleData = await marketCandleService.getCandles({
+					symbol,
+					resolution,
+					fromTs,
+					toTs,
 				});
+				res.json(candleData);
 			} catch (err: unknown) {
-				console.error("Error fetching candles:", err);
-				res.status(500).json({ error: "Failed to fetch market candles" });
+				logger.error("[MarketData] Error fetching candles", {
+					event: "MARKET_CANDLES_ERROR",
+					user_id: "SYSTEM",
+					symbol: req.params.symbol,
+					latency_ms: 0,
+					status: "error",
+					error: err instanceof Error ? err.message : String(err),
+				});
+				res.status(500).json({
+					error_code: "MARKET_CANDLES_FAILED",
+					message: "Failed to fetch market candles",
+					retryable: true,
+				});
 			}
 		},
 	);

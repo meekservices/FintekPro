@@ -25,6 +25,7 @@ import {
   ensureStrategyBacktestRunsTable,
   ensureAdminSettingsTable,
   ensureAlternativesMasterColumns,
+  syncGoldenPricesIntoScreenerHistory,
 } from "./schema-repairs";
 import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
@@ -538,6 +539,8 @@ async function main() {
   try {
     await ensureAlternativesMasterColumns();
     console.log("  ✅ [Phase W-3] ensureAlternativesMasterColumns complete");
+    await syncGoldenPricesIntoScreenerHistory();
+    console.log("  ✅ [Phase W-3] syncGoldenPricesIntoScreenerHistory complete");
   } catch (err: unknown) {
     console.warn(
       "Phase W-3 (ensureAlternativesMasterColumns) non-fatal error:",

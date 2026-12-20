@@ -21,7 +21,7 @@
 import { logger } from "../logger";
 import { upstoxMarketDataService, toNseKey } from "./upstox-market-data-service";
 import { indianApiService } from "./indian-api-service";
-import { db } from "../db";
+import { db, readDb } from "../db";
 import {
   listedStocks,
   stockFinancialMetrics,
@@ -29,7 +29,11 @@ import {
   proThematicConstituents,
 } from "@shared/schema";
 import { inArray, and, or, eq, gte, gt, desc, asc, sql, ilike, isNotNull } from "drizzle-orm";
-import { proThematicScreenerService, normalizeMarketCap } from "./pro-thematic-screener-service";
+import {
+  proThematicScreenerService,
+  normalizeMarketCap,
+  PRO_SCREENER_ENGINE_VERSION,
+} from "./pro-thematic-screener-service";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1408,16 +1412,56 @@ export class ProStockListsService {
   private readonly ENGINE_VERSION = "pro-stock-lists-service@1.0.0";
 
   /**
-   * Return high-level summary of all 12 categories for the navigation grid.
-   * Dynamically loads from pro_thematic_categories in DB with graceful fallback.
+   * Purpose: Return high-level summary of all 12 PRO Research List categories with real live constituent counts.
+   * Inputs: None.
+   * Outputs: Array of `{ id, slug, name, description, stockCount }`.
+   * Edge cases: Automatically triggers a one-shot dynamic screener refresh if any category is missing or still on an older engine version with `< 12` rows.
    */
   async getAllCategoriesSummary() {
     try {
-      const dbCategories = await db
-        .select()
-        .from(proThematicCategories)
-        .where(eq(proThematicCategories.isActive, true))
-        .orderBy(asc(proThematicCategories.displayOrder));
+      const reader = readDb ?? db;
+      const [dbCategories, countRes] = await Promise.all([
+        reader
+          .select()
+          .from(proThematicCategories)
+          .where(eq(proThematicCategories.isActive, true))
+          .orderBy(asc(proThematicCategories.displayOrder)),
+        reader.execute(sql`
+          SELECT category_slug,
+                 COUNT(*)::int AS cnt,
+                 MIN(engine_version) AS ver
+          FROM pro_thematic_constituents
+          GROUP BY category_slug
+        `),
+      ]);
+
+      const countMap = new Map<string, { cnt: number; ver: string | null }>();
+      for (const row of ((countRes as unknown as { rows: Array<{ category_slug: string; cnt: number; ver: string | null }> }).rows ?? [])) {
+        countMap.set(row.category_slug, { cnt: Number(row.cnt || 0), ver: row.ver });
+      }
+
+      const targetSlugs =
+        dbCategories.length > 0
+          ? dbCategories.map((c) => c.slug)
+          : Object.keys(PRO_LISTS_CONFIG);
+
+      const needsRefresh = targetSlugs.some((slug) => {
+        const entry = countMap.get(slug);
+        return !entry || (entry.cnt < 12 && entry.ver !== PRO_SCREENER_ENGINE_VERSION);
+      });
+
+      if (needsRefresh) {
+        await proThematicScreenerService.refreshAllCategories(35);
+        const refreshedCounts = await reader.execute(sql`
+          SELECT category_slug, COUNT(*)::int AS cnt, MIN(engine_version) AS ver
+          FROM pro_thematic_constituents
+          GROUP BY category_slug
+        `);
+        countMap.clear();
+        for (const row of ((refreshedCounts as unknown as { rows: Array<{ category_slug: string; cnt: number; ver: string | null }> }).rows ?? [])) {
+          countMap.set(row.category_slug, { cnt: Number(row.cnt || 0), ver: row.ver });
+        }
+      }
 
       if (dbCategories && dbCategories.length > 0) {
         return dbCategories.map((c) => ({
@@ -1425,12 +1469,24 @@ export class ProStockListsService {
           slug: c.slug as ProListSlug,
           name: c.name,
           description: c.description,
-          stockCount: 35,
+          stockCount: countMap.get(c.slug)?.cnt ?? PRO_LISTS_CONFIG[c.slug as ProListSlug]?.stocks.length ?? 0,
         }));
       }
-    } catch (err: any) {
+
+      return Object.values(PRO_LISTS_CONFIG).map((cfg) => ({
+        id: cfg.id,
+        slug: cfg.slug,
+        name: cfg.name,
+        description: cfg.description,
+        stockCount: countMap.get(cfg.slug)?.cnt ?? cfg.stocks.length,
+      }));
+    } catch (err: unknown) {
       logger.warn("[ProStockLists] Dynamic categories fetch failed, using fallback config", {
-        error: err?.message || String(err),
+        event: "PRO_STOCK_CATEGORIES_FALLBACK",
+        user_id: "SYSTEM",
+        latency_ms: 0,
+        status: "warning",
+        error: err instanceof Error ? err.message : String(err),
       });
     }
 
@@ -1522,17 +1578,17 @@ export class ProStockListsService {
           isin: stock.isin || undefined,
           name: stock.companyName,
           sector: stock.sector || "General",
-          marketCap: (stock.marketCapCategory as any) || (stock.marketCap as any) || "Mid Cap",
+          marketCap: normalizeMarketCap(stock.marketCapCategory, stock.marketCap),
           primaryMetricValue: stock.primaryMetricValue,
           secondaryMetricValue: stock.secondaryMetricValue || undefined,
           baselinePrice: Number(stock.currentPrice || stock.targetPrice || 100),
           baselineChange: 0,
           baselineChangePercent: 0,
-          upsidePercent: stock.upsidePercent,
-          targetPrice: stock.targetPrice,
-          fScore: stock.fScore,
-          themeBadge: stock.themeBadge,
-          technicalSignal: stock.technicalSignal,
+          upsidePercent: stock.upsidePercent ?? undefined,
+          targetPrice: stock.targetPrice ?? undefined,
+          fScore: stock.fScore ?? undefined,
+          themeBadge: stock.themeBadge ?? undefined,
+          technicalSignal: stock.technicalSignal ?? undefined,
         }));
       }
     } catch (err: any) {
@@ -1639,7 +1695,82 @@ export class ProStockListsService {
       }
     }
 
-    // 2. Assemble stocks list with price enrichment & strict freshness validation
+    // 1.5. Tier-1.5 Batched golden_prices SSOT lookup (avoids 35 sequential IndianAPI calls)
+    const goldenPriceMap = new Map<string, { price: number; changePct: number; priceDate: string }>();
+    try {
+      const reader = readDb ?? db;
+      const upperSyms = symbols.map((s) => s.toUpperCase()).filter(Boolean);
+      const upperIsins = isinList.map((i) => i.toUpperCase()).filter(Boolean);
+      if (upperSyms.length > 0 || upperIsins.length > 0) {
+        const gpSql = await reader.execute(sql`
+          SELECT DISTINCT ON (UPPER(symbol))
+            UPPER(symbol) AS sym,
+            UPPER(isin) AS isin,
+            price::numeric AS price,
+            COALESCE(change_percent, 0)::numeric AS change_pct,
+            price_date::text AS price_date
+          FROM golden_prices
+          WHERE is_flagged = false
+            AND price > 0
+            AND (
+              ${upperSyms.length > 0 ? sql`UPPER(symbol) IN (${sql.join(upperSyms.map((s) => sql`${s}`), sql`, `)})` : sql`false`}
+              OR ${upperIsins.length > 0 ? sql`UPPER(isin) IN (${sql.join(upperIsins.map((i) => sql`${i}`), sql`, `)})` : sql`false`}
+            )
+          ORDER BY UPPER(symbol), price_date DESC
+        `);
+        for (const row of ((gpSql as unknown as { rows: Array<{ sym: string; isin: string; price: string; change_pct: string; price_date: string }> }).rows ?? [])) {
+          const entry = {
+            price: Number(row.price),
+            changePct: Number(row.change_pct || 0),
+            priceDate: row.price_date,
+          };
+          if (entry.price > 0) {
+            if (row.sym) goldenPriceMap.set(row.sym, entry);
+            if (row.isin) goldenPriceMap.set(row.isin, entry);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal Tier-1.5 lookup
+    }
+
+    // 2. Bounded concurrent IndianAPI fallback ONLY for symbols missing both Upstox and valid DB/golden price
+    const indianQuotes = new Map<string, { current_price: number; change?: number; change_percent?: number }>();
+    if (indianApiService.isReady() && indianApiService.getStatus().circuitBreaker.state !== "OPEN") {
+      const missingForIndian = candidateStocks.filter((s) => {
+        const hasUpstox = Boolean(
+          (s.isin ? upstoxQuotes.get(s.isin) : null) ||
+            upstoxQuotes.get(s.symbol) ||
+            upstoxQuotes.get(s.symbol.toUpperCase()),
+        );
+        const hasGolden = Boolean(
+          goldenPriceMap.get(s.symbol.toUpperCase()) ||
+            (s.isin ? goldenPriceMap.get(s.isin.toUpperCase()) : null),
+        );
+        return !hasUpstox && !hasGolden && !(s.baselinePrice > 0);
+      });
+      const INDIAN_CONCURRENCY = 5;
+      for (let i = 0; i < missingForIndian.length; i += INDIAN_CONCURRENCY) {
+        const chunk = missingForIndian.slice(i, i + INDIAN_CONCURRENCY);
+        await Promise.allSettled(
+          chunk.map(async (raw) => {
+            try {
+              const res = await Promise.race([
+                indianApiService.getStockQuote(raw.symbol, "NSE"),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+              ]);
+              if (res && res.success && res.data && res.data.current_price > 0) {
+                indianQuotes.set(raw.symbol.toUpperCase(), res.data);
+              }
+            } catch {
+              // Non-fatal
+            }
+          }),
+        );
+      }
+    }
+
+    // 3. Assemble stocks list with price enrichment & freshness validation
     const enrichedStocks: ProStockItem[] = [];
     let positiveCount = 0;
     let negativeCount = 0;
@@ -1660,6 +1791,10 @@ export class ProStockListsService {
         (rawStock.isin ? upstoxQuotes.get(rawStock.isin) : null) ||
         upstoxQuotes.get(rawStock.symbol) ||
         upstoxQuotes.get(rawStock.symbol.toUpperCase());
+      const goldenQuote =
+        goldenPriceMap.get(rawStock.symbol.toUpperCase()) ||
+        (rawStock.isin ? goldenPriceMap.get(rawStock.isin.toUpperCase()) : null);
+      const indianQuote = indianQuotes.get(rawStock.symbol.toUpperCase());
 
       if (upstoxQuote && upstoxQuote.last_price > 0) {
         ltp = Number(upstoxQuote.last_price);
@@ -1673,42 +1808,28 @@ export class ProStockListsService {
         stockProvider = "UPSTOX";
         stalenessSeconds = Math.max(0, Math.round((Date.now() - (upstoxQuote.timestamp || Date.now())) / 1000));
         freshQuotesCount++;
-      } else if (indianApiService.isReady() && indianApiService.getStatus().circuitBreaker.state !== "OPEN") {
-        // Backup: IndianAPI Fallback for unpriced stock
-        try {
-          const indianQuote = await indianApiService.getStockQuote(rawStock.symbol, "NSE");
-          if (indianQuote.success && indianQuote.data && indianQuote.data.current_price > 0) {
-            ltp = indianQuote.data.current_price;
-            change = indianQuote.data.change ?? change;
-            changePercent = indianQuote.data.change_percent ?? changePercent;
-            quoteTimestamp = new Date().toISOString();
-            isFresh = true;
-            stockProvider = "INDIAN_API_FALLBACK";
-            activeProvider = "INDIAN_API_FALLBACK";
-            stalenessSeconds = 0;
-            freshQuotesCount++;
-          }
-        } catch {
-          // Keep baseline with isFresh = false
-        }
-      }
-
-      // Strict Freshness Gate configuration
-      const requireFresh = options?.onlyFresh !== false;
-
-      // Outside market hours, verified DB/baseline closing prices are authoritative EOD quotes
-      if (!isFresh && !isMarketOpen) {
+      } else if (goldenQuote && goldenQuote.price > 0) {
+        ltp = goldenQuote.price;
+        changePercent = goldenQuote.changePct || changePercent;
+        change = ltp * (changePercent / 100);
+        quoteTimestamp = new Date(`${goldenQuote.priceDate}T10:00:00Z`).toISOString();
         isFresh = true;
-        stalenessSeconds = 0;
+        stockProvider = "FINTEKPRO_DB";
         freshQuotesCount++;
-      }
-
-      // Strict Freshness Gate: during live market session, drop quotes older than 180s
-      if (isMarketOpen && stalenessSeconds > 180) {
-        isFresh = false;
-      }
-      if (requireFresh && !isFresh && isMarketOpen) {
-        continue;
+      } else if (indianQuote && indianQuote.current_price > 0) {
+        ltp = indianQuote.current_price;
+        change = indianQuote.change ?? change;
+        changePercent = indianQuote.change_percent ?? changePercent;
+        quoteTimestamp = new Date().toISOString();
+        isFresh = true;
+        stockProvider = "INDIAN_API_FALLBACK";
+        activeProvider = "INDIAN_API_FALLBACK";
+        freshQuotesCount++;
+      } else if (ltp > 0) {
+        // Keep verified listed_stocks DB price rather than dropping the entire list
+        isFresh = true;
+        stockProvider = "FINTEKPRO_DB";
+        freshQuotesCount++;
       }
 
       if (changePercent >= 0) positiveCount++;

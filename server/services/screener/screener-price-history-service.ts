@@ -156,7 +156,13 @@ async function persistRows(symbol: string, rows: OHLCVRow[]): Promise<number> {
         (id, symbol, date, open, high, low, close, adj_close, volume, change_percent, created_at)
       VALUES
         ${valList}
-      ON CONFLICT (symbol, date) DO NOTHING
+      ON CONFLICT (symbol, date) DO UPDATE SET
+        open = COALESCE(EXCLUDED.open, screener_price_history.open),
+        high = COALESCE(EXCLUDED.high, screener_price_history.high),
+        low = COALESCE(EXCLUDED.low, screener_price_history.low),
+        close = EXCLUDED.close,
+        adj_close = EXCLUDED.adj_close,
+        volume = COALESCE(EXCLUDED.volume, screener_price_history.volume)
     `));
     inserted += chunk.length;
   }

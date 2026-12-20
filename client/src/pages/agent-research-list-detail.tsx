@@ -160,6 +160,7 @@ export default function AgentResearchListDetail() {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [activeTab, setActiveTab] = useState("basics");
 	const [instrumentSearch, setInstrumentSearch] = useState("");
+	const [catalogAssetFilter, setCatalogAssetFilter] = useState<string>("ALL");
 
 	// Local target weights
 	const [localWeights, setLocalWeights] = useState<Record<string, number>>({});
@@ -199,6 +200,22 @@ export default function AgentResearchListDetail() {
 	const isStockUniverse =
 		universe === "STOCK" || universe === "STOCKS" || universe === "EQUITY";
 
+	const universeLabelMap: Record<string, string> = {
+		STOCK: "stocks",
+		STOCKS: "stocks",
+		EQUITY: "stocks",
+		MF: "mutual funds",
+		MUTUAL_FUND: "mutual funds",
+		ETF: "ETFs",
+		BOND: "bonds",
+		FD: "fixed deposits",
+		REIT: "REITs & InvITs",
+		AIF_PMS: "AIF & PMS",
+		MIXED: "multi-asset instruments",
+	};
+	const universeLabel =
+		universeLabelMap[universe.toUpperCase()] || "instruments";
+
 	// Fetch X-Ray Analytics
 	const { data: analyticsData } = useQuery<{
 		success: boolean;
@@ -217,6 +234,7 @@ export default function AgentResearchListDetail() {
 		queryKey: [
 			"/api/research-lists/instruments/search",
 			universe,
+			catalogAssetFilter,
 			instrumentSearch.trim(),
 		],
 		queryFn: async () => {
@@ -224,6 +242,9 @@ export default function AgentResearchListDetail() {
 				universe,
 				query: instrumentSearch.trim(),
 			});
+			if (universe.toUpperCase() === "MIXED" && catalogAssetFilter !== "ALL") {
+				params.set("assetType", catalogAssetFilter);
+			}
 			return apiRequest(
 				`/api/research-lists/instruments/search?${params.toString()}`,
 			);
@@ -288,6 +309,17 @@ export default function AgentResearchListDetail() {
 						dayChange: instrument.dayChange,
 						weekHigh52: instrument.weekHigh52,
 						weekLow52: instrument.weekLow52,
+						yieldToMaturity: instrument.yieldToMaturity
+							? Number(instrument.yieldToMaturity)
+							: undefined,
+						couponRate: instrument.couponRate
+							? Number(instrument.couponRate)
+							: undefined,
+						interestRate: instrument.interestRate
+							? Number(instrument.interestRate)
+							: undefined,
+						creditRating: instrument.creditRating || undefined,
+						category: instrument.category || undefined,
 					},
 				}),
 			});
@@ -1143,8 +1175,7 @@ export default function AgentResearchListDetail() {
 										No instruments in this list yet.
 									</p>
 									<p className="text-sm text-muted-foreground mt-1">
-										Start building your research list by adding{" "}
-										{isStockUniverse ? "stocks" : "mutual funds"}.
+										Start building your research list by adding {universeLabel}.
 									</p>
 									{list.isEditable && (
 										<Button
@@ -1522,20 +1553,42 @@ export default function AgentResearchListDetail() {
 					<DialogHeader>
 						<DialogTitle>Add Instrument to {list.name}</DialogTitle>
 						<DialogDescription>
-							Search and add{" "}
-							{isStockUniverse ? "stocks" : "mutual funds"} to your
-							research list.
+							Search and add live {universeLabel} to your research list.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="space-y-4 py-4">
+						{universe.toUpperCase() === "MIXED" && (
+							<div className="flex flex-wrap gap-1.5">
+								{[
+									{ code: "ALL", label: "All" },
+									{ code: "STOCK", label: "Stocks" },
+									{ code: "MF", label: "Mutual Funds" },
+									{ code: "ETF", label: "ETFs" },
+									{ code: "BOND", label: "Bonds" },
+									{ code: "FD", label: "FDs" },
+									{ code: "REIT", label: "REITs" },
+									{ code: "AIF_PMS", label: "AIF & PMS" },
+								].map((pill) => (
+									<button
+										key={pill.code}
+										type="button"
+										onClick={() => setCatalogAssetFilter(pill.code)}
+										className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+											catalogAssetFilter === pill.code
+												? "bg-primary text-primary-foreground border-primary"
+												: "bg-background hover:bg-muted text-muted-foreground border-border"
+										}`}
+									>
+										{pill.label}
+									</button>
+								))}
+							</div>
+						)}
+
 						<div className="relative">
 							<Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
 							<Input
-								placeholder={`Search ${
-									isStockUniverse
-										? "stocks by name or symbol (e.g. PERSISTENT, RELIANCE)"
-										: "mutual funds by name or AMC"
-								}...`}
+								placeholder={`Search ${universeLabel} by name, symbol, or ISIN...`}
 								value={instrumentSearch}
 								onChange={(e) => setInstrumentSearch(e.target.value)}
 								autoFocus
@@ -1546,68 +1599,107 @@ export default function AgentResearchListDetail() {
 						{isSearching && (
 							<div className="text-center py-6 text-muted-foreground flex items-center justify-center gap-2">
 								<div className="animate-spin rounded-full h-4 w-4 border-2 border-primary border-t-transparent" />
-								Searching{" "}
-								{isStockUniverse ? "stocks" : "mutual funds"}...
+								Loading live {universeLabel}...
 							</div>
 						)}
 
 						{!isSearching &&
 							searchResults?.instruments &&
 							searchResults.instruments.length > 0 && (
-								<div className="max-h-[350px] overflow-y-auto border border-border rounded-lg divide-y divide-border">
-									{searchResults.instruments.map((inst) => {
-										const isAlreadyAdded = items.some(
-											(item) =>
-												(item.instrumentId &&
-													item.instrumentId === String(inst.id)) ||
-												(item.instrumentSymbol &&
-													inst.symbol &&
-													item.instrumentSymbol.toUpperCase() ===
-														inst.symbol.toUpperCase()) ||
-												(item.instrumentIsin &&
-													inst.isin &&
-													item.instrumentIsin === inst.isin),
-										);
-										return (
-											<div
-												key={inst.id || inst.symbol || inst.isin}
-												className="p-3 hover:bg-muted/50 flex items-center justify-between gap-3"
-											>
-												<div className="min-w-0 flex-1">
-													<div className="font-medium text-foreground truncate flex items-center gap-2">
-														<span>
-															{inst.name ||
-																inst.companyName ||
-																inst.schemeName}
-														</span>
-														{inst.symbol && (
+								<div className="space-y-1.5">
+									<div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground px-1">
+										<span>
+											{instrumentSearch.trim()
+												? `Matches (${searchResults.instruments.length})`
+												: `Suggested Live Instruments (${searchResults.instruments.length})`}
+										</span>
+										<span className="uppercase">{universeLabel}</span>
+									</div>
+									<div className="max-h-[350px] overflow-y-auto border border-border rounded-lg divide-y divide-border">
+										{searchResults.instruments.map((inst) => {
+											const isAlreadyAdded = items.some(
+												(item) =>
+													(item.instrumentId &&
+														item.instrumentId === String(inst.id)) ||
+													(item.instrumentSymbol &&
+														inst.symbol &&
+														item.instrumentSymbol.toUpperCase() ===
+															inst.symbol.toUpperCase()) ||
+													(item.instrumentIsin &&
+														inst.isin &&
+														item.instrumentIsin === inst.isin),
+											);
+											const typeBadgeLabel =
+												inst.type === "mutual_fund"
+													? "MF"
+													: inst.type === "reit_invit"
+														? "REIT"
+														: inst.type === "aif_pms"
+															? "AIF/PMS"
+															: String(inst.type || "ASSET").toUpperCase();
+											return (
+												<div
+													key={inst.id || inst.symbol || inst.isin}
+													className="p-3 hover:bg-muted/50 flex items-center justify-between gap-3"
+												>
+													<div className="min-w-0 flex-1">
+														<div className="font-medium text-foreground truncate flex items-center gap-2">
 															<Badge
-																variant="outline"
-																className="text-xs shrink-0"
+																variant="secondary"
+																className="text-[10px] px-1.5 py-0 shrink-0"
 															>
-																{inst.symbol}
+																{typeBadgeLabel}
 															</Badge>
-														)}
+															<span className="truncate">
+																{inst.name ||
+																	inst.companyName ||
+																	inst.schemeName}
+															</span>
+															{inst.symbol && (
+																<Badge
+																	variant="outline"
+																	className="text-xs shrink-0"
+																>
+																	{inst.symbol}
+																</Badge>
+															)}
+														</div>
+														<div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
+															{inst.sector && <span>{inst.sector}</span>}
+															{inst.category && <span>{inst.category}</span>}
+															{inst.creditRating && (
+																<span>• {inst.creditRating}</span>
+															)}
+															{inst.marketCap && <span>• {inst.marketCap}</span>}
+															{inst.isin && <span>• {inst.isin}</span>}
+														</div>
 													</div>
-													<div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
-														{inst.sector && <span>{inst.sector}</span>}
-														{inst.category && <span>{inst.category}</span>}
-														{inst.marketCap && <span>• {inst.marketCap}</span>}
-														{inst.isin && <span>• {inst.isin}</span>}
-													</div>
-												</div>
-												<div className="flex items-center gap-3 shrink-0">
-													{(inst.currentPrice || inst.nav) && (
+													<div className="flex items-center gap-3 shrink-0">
 														<div className="text-right">
-															<div className="text-sm font-semibold text-foreground">
-																₹
-																{Number(
-																	inst.currentPrice || inst.nav,
-																).toLocaleString("en-IN", {
-																	maximumFractionDigits: 2,
-																})}
-															</div>
-															{inst.dayChangePercent !== undefined &&
+															{(inst.currentPrice || inst.nav) && (
+																<div className="text-sm font-semibold text-foreground">
+																	₹
+																	{Number(
+																		inst.currentPrice || inst.nav,
+																	).toLocaleString("en-IN", {
+																		maximumFractionDigits: 2,
+																	})}
+																</div>
+															)}
+															{inst.yieldToMaturity != null && (
+																<div className="text-xs text-emerald-500 font-medium">
+																	YTM {Number(inst.yieldToMaturity).toFixed(2)}%
+																</div>
+															)}
+															{inst.yieldToMaturity == null &&
+																inst.interestRate != null && (
+																	<div className="text-xs text-emerald-500 font-medium">
+																		{Number(inst.interestRate).toFixed(2)}% p.a.
+																	</div>
+																)}
+															{inst.yieldToMaturity == null &&
+																inst.interestRate == null &&
+																inst.dayChangePercent !== undefined &&
 																inst.dayChangePercent !== null && (
 																	<div
 																		className={`text-xs ${
@@ -1623,26 +1715,26 @@ export default function AgentResearchListDetail() {
 																	</div>
 																)}
 														</div>
-													)}
-													{isAlreadyAdded ? (
-														<Badge variant="secondary" className="text-xs">
-															Added
-														</Badge>
-													) : (
-														<Button
-															size="sm"
-															disabled={addItemMutation.isPending}
-															onClick={() => addItemMutation.mutate(inst)}
-															className="gap-1"
-														>
-															<Plus className="h-4 w-4" />
-															Add
-														</Button>
-													)}
+														{isAlreadyAdded ? (
+															<Badge variant="secondary" className="text-xs">
+																Added
+															</Badge>
+														) : (
+															<Button
+																size="sm"
+																disabled={addItemMutation.isPending}
+																onClick={() => addItemMutation.mutate(inst)}
+																className="gap-1"
+															>
+																<Plus className="h-4 w-4" />
+																Add
+															</Button>
+														)}
+													</div>
 												</div>
-											</div>
-										);
-									})}
+											);
+										})}
+									</div>
 								</div>
 							)}
 
@@ -1650,8 +1742,7 @@ export default function AgentResearchListDetail() {
 							instrumentSearch.trim().length >= 2 &&
 							searchResults?.instruments?.length === 0 && (
 								<div className="text-center py-6 text-muted-foreground">
-									No {isStockUniverse ? "stocks" : "mutual funds"}{" "}
-									found matching "{instrumentSearch}"
+									No {universeLabel} found matching "{instrumentSearch}"
 								</div>
 							)}
 

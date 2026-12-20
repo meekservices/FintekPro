@@ -8565,3 +8565,53 @@ export async function ensureAlternativesMasterColumns(poolInstance?: any): Promi
     );
   }
 }
+
+/**
+ * Purpose: Mirror validated equity/ETF/index OHLCV rows from `golden_prices` into `screener_price_history`
+ *          so charting and technical engines immediately reflect recent Bhavcopy settlements.
+ * Inputs: Optional `poolInstance` (defaults to shared primary `pool` from `../db`).
+ * Outputs: Promise<void> (idempotent upsert; non-fatal warning on error).
+ * Edge cases: Filters out null/empty symbols, flagged prices, and non-positive values; deduplicates per `(symbol, date)`.
+ */
+export async function syncGoldenPricesIntoScreenerHistory(poolInstance?: any): Promise<void> {
+  try {
+    const migPool = poolInstance ?? (await import("../db")).pool;
+    await migPool.query(`
+      INSERT INTO screener_price_history
+        (id, symbol, date, open, high, low, close, adj_close, volume, change_percent, created_at)
+      SELECT DISTINCT ON (UPPER(TRIM(symbol)), price_date)
+        gen_random_uuid(),
+        UPPER(TRIM(symbol)),
+        price_date,
+        COALESCE(open_price, price),
+        COALESCE(high_price, price),
+        COALESCE(low_price, price),
+        price,
+        price,
+        volume,
+        change_percent,
+        NOW()
+      FROM golden_prices
+      WHERE symbol IS NOT NULL
+        AND TRIM(symbol) <> ''
+        AND is_flagged = false
+        AND price > 0
+        AND LOWER(COALESCE(asset_class, 'equity')) IN ('equity', 'etf', 'index')
+      ORDER BY UPPER(TRIM(symbol)), price_date, updated_at DESC NULLS LAST
+      ON CONFLICT (symbol, date) DO UPDATE SET
+        open = COALESCE(EXCLUDED.open, screener_price_history.open),
+        high = COALESCE(EXCLUDED.high, screener_price_history.high),
+        low = COALESCE(EXCLUDED.low, screener_price_history.low),
+        close = EXCLUDED.close,
+        adj_close = EXCLUDED.adj_close,
+        volume = COALESCE(EXCLUDED.volume, screener_price_history.volume),
+        change_percent = COALESCE(EXCLUDED.change_percent, screener_price_history.change_percent);
+    `);
+    console.log("  ✅ golden_prices → screener_price_history mirror sync complete");
+  } catch (err: unknown) {
+    console.warn(
+      "  ⚠️ [screener_price_history mirror] Non-fatal warning:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}

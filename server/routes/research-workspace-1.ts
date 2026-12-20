@@ -15,7 +15,14 @@ import {
 	modelPortfolios,
 	modelPortfolioHoldings,
 	prospectProposals,
+	bondCatalog,
+	irisFdProducts,
+	reits,
+	invits,
+	aifMaster,
+	pmsMaster,
 } from "@shared/schema";
+import { searchResearchUniverseInstruments } from "../services/research-instrument-catalog-service";
 import {
 	eq,
 	and,
@@ -350,9 +357,11 @@ router.post("/:id/refresh-quotes", async (req, res) => {
 			const sm = (it.snapshotMetrics as Record<string, any>) || {};
 			let updated = false;
 
-			if (it.instrumentSymbol || it.instrumentIsin) {
-				if (list.universeType.toUpperCase().includes("STOCK")) {
-					const [stock] = await db
+			if (it.instrumentSymbol || it.instrumentIsin || it.instrumentId) {
+				const typeNorm = String(it.instrumentType || list.universeType || "").toLowerCase();
+
+				if (typeNorm.includes("stock") || typeNorm === "equity") {
+					const [stock] = await readDb
 						.select()
 						.from(listedStocks)
 						.where(
@@ -374,10 +383,108 @@ router.post("/:id/refresh-quotes", async (req, res) => {
 						if (stock.marketCap) sm.marketCap = stock.marketCap;
 						updated = true;
 					}
+				} else if (typeNorm.includes("mutual") || typeNorm === "mf") {
+					const [mf] = await readDb
+						.select()
+						.from(mutualFunds)
+						.where(
+							or(
+								it.instrumentSymbol ? eq(mutualFunds.schemeCode, it.instrumentSymbol) : undefined,
+								it.instrumentId ? eq(mutualFunds.id, it.instrumentId) : undefined,
+							),
+						)
+						.limit(1);
+					if (mf) {
+						if (mf.nav) {
+							sm.nav = Number(mf.nav);
+							sm.currentPrice = Number(mf.nav);
+						}
+						if (mf.returns1y) sm.returns1y = Number(mf.returns1y);
+						if (mf.returns3y) sm.returns3y = Number(mf.returns3y);
+						if (mf.expenseRatio) sm.expenseRatio = Number(mf.expenseRatio);
+						if (mf.category) sm.category = mf.category;
+						updated = true;
+					}
+				} else if (typeNorm.includes("bond")) {
+					const [bond] = await readDb
+						.select()
+						.from(bondCatalog)
+						.where(
+							or(
+								it.instrumentIsin ? eq(bondCatalog.isin, it.instrumentIsin) : undefined,
+								it.instrumentId ? eq(bondCatalog.id, it.instrumentId) : undefined,
+							),
+						)
+						.limit(1);
+					if (bond) {
+						if (bond.cleanPrice || bond.faceValue) {
+							sm.currentPrice = Number(bond.cleanPrice ?? bond.faceValue);
+						}
+						if (bond.yieldToMaturity) sm.yieldToMaturity = Number(bond.yieldToMaturity);
+						if (bond.couponRate) sm.couponRate = Number(bond.couponRate);
+						if (bond.creditRating) sm.creditRating = bond.creditRating;
+						if (bond.instrumentType) sm.sector = bond.instrumentType;
+						updated = true;
+					}
+				} else if (typeNorm === "fd" || typeNorm.includes("fixed_deposit")) {
+					const [fd] = await readDb
+						.select()
+						.from(irisFdProducts)
+						.where(
+							or(
+								it.instrumentId ? eq(irisFdProducts.id, it.instrumentId) : undefined,
+								it.instrumentSymbol ? eq(irisFdProducts.productCode, it.instrumentSymbol) : undefined,
+							),
+						)
+						.limit(1);
+					if (fd) {
+						if (fd.interestRate) {
+							sm.interestRate = Number(fd.interestRate);
+							sm.returns1y = Number(fd.interestRate);
+						}
+						if (fd.minInvestment) sm.currentPrice = Number(fd.minInvestment);
+						if (fd.creditRating) sm.creditRating = fd.creditRating;
+						updated = true;
+					}
+				} else if (typeNorm.includes("reit") || typeNorm.includes("invit")) {
+					const [reit] = await readDb
+						.select()
+						.from(reits)
+						.where(or(it.instrumentSymbol ? eq(reits.symbol, it.instrumentSymbol) : undefined, it.instrumentIsin ? eq(reits.isinCode, it.instrumentIsin) : undefined))
+						.limit(1);
+					const [invit] = !reit
+						? await readDb
+								.select()
+								.from(invits)
+								.where(or(it.instrumentSymbol ? eq(invits.symbol, it.instrumentSymbol) : undefined, it.instrumentIsin ? eq(invits.isinCode, it.instrumentIsin) : undefined))
+								.limit(1)
+						: [undefined];
+					const match = reit || invit;
+					if (match) {
+						if (match.currentPrice || match.nav) sm.currentPrice = Number(match.currentPrice ?? match.nav);
+						if (match.nav) sm.nav = Number(match.nav);
+						if (match.returns1Y) sm.returns1y = Number(match.returns1Y);
+						if (match.distributionYield) sm.yieldToMaturity = Number(match.distributionYield);
+						if (match.sector) sm.sector = match.sector;
+						updated = true;
+					}
+				} else if (typeNorm.includes("aif") || typeNorm.includes("pms")) {
+					const [aif] = await readDb.select().from(aifMaster).where(eq(aifMaster.id, it.instrumentId)).limit(1);
+					const [pms] = !aif ? await readDb.select().from(pmsMaster).where(eq(pmsMaster.id, it.instrumentId)).limit(1) : [undefined];
+					const match = aif || pms;
+					if (match) {
+						if (match.latestNav) {
+							sm.nav = Number(match.latestNav);
+							sm.currentPrice = Number(match.latestNav);
+						}
+						if (match.return1Y) sm.returns1y = Number(match.return1Y);
+						if (match.return3Y) sm.returns3y = Number(match.return3Y);
+						updated = true;
+					}
 				}
 
-				if (!sm.sector || sm.sector === "—") {
-					const [im] = await db
+				if (!sm.sector || sm.sector === "—" || !sm.currentPrice) {
+					const [im] = await readDb
 						.select()
 						.from(instrumentMaster)
 						.where(
@@ -388,8 +495,8 @@ router.post("/:id/refresh-quotes", async (req, res) => {
 						)
 						.limit(1);
 					if (im) {
-						if (im.sector) sm.sector = im.sector;
-						if (im.lastPrice) sm.currentPrice = Number(im.lastPrice);
+						if (im.sector && (!sm.sector || sm.sector === "—")) sm.sector = im.sector;
+						if (im.lastPrice && !sm.currentPrice) sm.currentPrice = Number(im.lastPrice);
 						updated = true;
 					}
 				}
@@ -1417,11 +1524,12 @@ Provide structured JSON with keys:
 // INSTRUMENT UNIVERSE SEARCH
 // =====================================================
 
-// GET /api/research-lists/instruments/search - Search instruments
+// GET /api/research-lists/instruments/search - Dynamic multi-asset catalog search
 router.get("/instruments/search", async (req, res) => {
 	try {
 		const {
 			universe = "MF",
+			assetType,
 			query = "",
 			category,
 			minAum,
@@ -1433,282 +1541,34 @@ router.get("/instruments/search", async (req, res) => {
 			offset = "0",
 		} = req.query;
 
-		const limitNum = Math.min(Number.parseInt(limit as string) || 50, 100);
-		const offsetNum = Number.parseInt(offset as string) || 0;
-		const queryTrimmed = String(query || "").trim();
-		const universeNorm = String(universe || "MF").toUpperCase();
-
-		let instruments: any[] = [];
-
-		if (
-			universeNorm === "MF" ||
-			universeNorm === "MUTUAL_FUND" ||
-			universeNorm === "MUTUAL_FUNDS"
-		) {
-			let queryBuilder = db
-				.select({
-					id: mutualFunds.id,
-					name: mutualFunds.schemeName,
-					symbol: mutualFunds.schemeCode,
-					category: mutualFunds.category,
-					fundHouse: mutualFunds.fundHouse,
-					nav: mutualFunds.nav,
-					expenseRatio: mutualFunds.expenseRatio,
-					aum: mutualFunds.aum,
-					riskLevel: mutualFunds.riskLevel,
-					returns1y: mutualFunds.returns1y,
-					returns3y: mutualFunds.returns3y,
-					returns5y: mutualFunds.returns5y,
-					rating: mutualFunds.crisilRating,
-					type: sql<string>`'mutual_fund'`.as("type"),
-				})
-				.from(mutualFunds)
-				.limit(limitNum)
-				.offset(offsetNum);
-
-			// Apply filters
-			const conditions: any[] = [];
-
-			if (queryTrimmed) {
-				conditions.push(
-					or(
-						ilike(mutualFunds.schemeName, `%${queryTrimmed}%`),
-						ilike(mutualFunds.schemeCode, `%${queryTrimmed}%`),
-						ilike(mutualFunds.fundHouse, `%${queryTrimmed}%`),
-					),
-				);
-			}
-
-			if (category) {
-				conditions.push(ilike(mutualFunds.category, `%${category}%`));
-			}
-
-			if (minAum) {
-				conditions.push(gte(mutualFunds.aum, minAum as string));
-			}
-
-			if (maxExpenseRatio) {
-				conditions.push(
-					lte(mutualFunds.expenseRatio, maxExpenseRatio as string),
-				);
-			}
-
-			if (minReturns3y) {
-				conditions.push(gte(mutualFunds.returns3y, minReturns3y as string));
-			}
-
-			if (conditions.length > 0) {
-				queryBuilder = queryBuilder.where(and(...conditions)) as any;
-			}
-
-			instruments = await queryBuilder;
-
-			// Fallback to instrumentMaster if search query provided
-			if (queryTrimmed && instruments.length < limitNum) {
-				try {
-					const existingCodes = new Set(
-						instruments.map((i) => (i.symbol || "").toUpperCase()).filter(Boolean),
-					);
-					const remaining = limitNum - instruments.length;
-					const imMFs = await db
-						.select({
-							id: instrumentMaster.id,
-							name: instrumentMaster.name,
-							symbol: instrumentMaster.symbol,
-							isin: instrumentMaster.isin,
-							category: instrumentMaster.category,
-							fundHouse: instrumentMaster.issuer,
-							nav: instrumentMaster.lastPrice,
-							riskLevel: instrumentMaster.riskLevel,
-							type: sql<string>`'mutual_fund'`.as("type"),
-						})
-						.from(instrumentMaster)
-						.where(
-							and(
-								eq(instrumentMaster.assetClass, "mutual_fund"),
-								or(
-									ilike(instrumentMaster.name, `%${queryTrimmed}%`),
-									ilike(instrumentMaster.symbol, `%${queryTrimmed}%`),
-									ilike(instrumentMaster.isin, `%${queryTrimmed}%`),
-								),
-							),
-						)
-						.limit(remaining);
-
-					for (const mf of imMFs) {
-						if (mf.symbol && existingCodes.has(mf.symbol.toUpperCase())) continue;
-						instruments.push({
-							...mf,
-							expenseRatio: null,
-							aum: null,
-							returns1y: null,
-							returns3y: null,
-							returns5y: null,
-							rating: null,
-						});
-					}
-				} catch (imErr) {
-					logger.warn("[InstrumentSearch] instrumentMaster MF fallback failed", { error: String(imErr) });
-				}
-			}
-		} else if (
-			universeNorm === "STOCK" ||
-			universeNorm === "STOCKS" ||
-			universeNorm === "EQUITY"
-		) {
-			let queryBuilder = db
-				.select({
-					id: listedStocks.id,
-					name: listedStocks.companyName,
-					symbol: listedStocks.symbol,
-					isin: listedStocks.isin,
-					sector: listedStocks.sector,
-					industry: listedStocks.industry,
-					marketCap: listedStocks.marketCap,
-					currentPrice: listedStocks.currentPrice,
-					dayChange: listedStocks.dayChange,
-					dayChangePercent: listedStocks.dayChangePercent,
-					weekHigh52: listedStocks.weekHigh52,
-					weekLow52: listedStocks.weekLow52,
-					type: sql<string>`'stock'`.as("type"),
-				})
-				.from(listedStocks)
-				.limit(limitNum)
-				.offset(offsetNum);
-
-			const conditions: any[] = [];
-
-			if (queryTrimmed) {
-				conditions.push(
-					or(
-						ilike(listedStocks.companyName, `%${queryTrimmed}%`),
-						ilike(listedStocks.symbol, `%${queryTrimmed}%`),
-						ilike(listedStocks.isin, `%${queryTrimmed}%`),
-					),
-				);
-			}
-
-			if (sector) {
-				conditions.push(ilike(listedStocks.sector, `%${sector}%`));
-			}
-
-			if (marketCap) {
-				conditions.push(eq(listedStocks.marketCap, marketCap as string));
-			}
-
-			if (conditions.length > 0) {
-				queryBuilder = queryBuilder.where(and(...conditions)) as any;
-			}
-
-			instruments = await queryBuilder;
-
-			// If query provided and fewer results than limit, enrich from instrumentMaster
-			if (queryTrimmed && instruments.length < limitNum) {
-				try {
-					const existingSymbols = new Set(
-						instruments.map((i) => (i.symbol || "").toUpperCase()).filter(Boolean),
-					);
-					const remaining = limitNum - instruments.length;
-					const imStocks = await db
-						.select({
-							id: instrumentMaster.id,
-							name: instrumentMaster.name,
-							symbol: instrumentMaster.symbol,
-							isin: instrumentMaster.isin,
-							sector: instrumentMaster.sector,
-							industry: instrumentMaster.category,
-							currentPrice: instrumentMaster.lastPrice,
-							type: sql<string>`'stock'`.as("type"),
-						})
-						.from(instrumentMaster)
-						.where(
-							and(
-								eq(instrumentMaster.assetClass, "equity"),
-								or(
-									ilike(instrumentMaster.name, `%${queryTrimmed}%`),
-									ilike(instrumentMaster.symbol, `%${queryTrimmed}%`),
-									ilike(instrumentMaster.isin, `%${queryTrimmed}%`),
-								),
-							),
-						)
-						.limit(remaining);
-
-					for (const s of imStocks) {
-						if (s.symbol && existingSymbols.has(s.symbol.toUpperCase())) continue;
-						instruments.push({
-							...s,
-							marketCap: null,
-							dayChange: null,
-							dayChangePercent: null,
-							weekHigh52: null,
-							weekLow52: null,
-						});
-					}
-				} catch (imErr) {
-					logger.warn("[InstrumentSearch] instrumentMaster stock fallback failed", { error: String(imErr) });
-				}
-			}
-		} else {
-			// Fallback for ETF, BOND, etc.
-			try {
-				const assetClassMap: Record<string, string> = {
-					ETF: "etf",
-					BOND: "bond",
-					FD: "fd",
-				};
-				const targetAsset = assetClassMap[universeNorm] || "equity";
-				const conditions: any[] = [eq(instrumentMaster.assetClass, targetAsset as any)];
-
-				if (queryTrimmed) {
-					conditions.push(
-						or(
-							ilike(instrumentMaster.name, `%${queryTrimmed}%`),
-							ilike(instrumentMaster.symbol, `%${queryTrimmed}%`),
-							ilike(instrumentMaster.isin, `%${queryTrimmed}%`),
-						),
-					);
-				}
-
-				const imResults = await db
-					.select({
-						id: instrumentMaster.id,
-						name: instrumentMaster.name,
-						symbol: instrumentMaster.symbol,
-						isin: instrumentMaster.isin,
-						sector: instrumentMaster.sector,
-						industry: instrumentMaster.category,
-						currentPrice: instrumentMaster.lastPrice,
-						type: sql<string>`'instrument'`.as("type"),
-					})
-					.from(instrumentMaster)
-					.where(and(...conditions))
-					.limit(limitNum)
-					.offset(offsetNum);
-
-				instruments = imResults.map((it) => ({
-					...it,
-					marketCap: null,
-					dayChange: null,
-					dayChangePercent: null,
-					weekHigh52: null,
-					weekLow52: null,
-				}));
-			} catch (e) {
-				logger.warn("[InstrumentSearch] Generic search failed", { error: String(e) });
-			}
-		}
+		const result = await searchResearchUniverseInstruments({
+			universe: String(universe || "MF"),
+			assetType: assetType ? String(assetType) : undefined,
+			query: String(query || ""),
+			category: category ? String(category) : undefined,
+			minAum: minAum ? String(minAum) : undefined,
+			maxExpenseRatio: maxExpenseRatio ? String(maxExpenseRatio) : undefined,
+			minReturns3y: minReturns3y ? String(minReturns3y) : undefined,
+			sector: sector ? String(sector) : undefined,
+			marketCap: marketCap ? String(marketCap) : undefined,
+			limit: Number.parseInt(String(limit), 10) || 50,
+			offset: Number.parseInt(String(offset), 10) || 0,
+		});
 
 		res.json({
 			success: true,
-			instruments,
-			pagination: {
-				limit: limitNum,
-				offset: offsetNum,
-				hasMore: instruments.length === limitNum,
-			},
+			universe: result.universe,
+			instruments: result.instruments,
+			pagination: result.pagination,
 		});
 	} catch (error) {
-		logger.error("[InstrumentSearch] Error", { error: String(error) });
+		logger.error("[InstrumentSearch] Error", {
+			event: "RESEARCH_INSTRUMENTS_SEARCH_ERROR",
+			user_id: "SYSTEM",
+			latency_ms: 0,
+			status: "error",
+			error: String(error),
+		});
 		res.status(500).json({ error: "Failed to search instruments" });
 	}
 });
