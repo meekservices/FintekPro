@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -42,22 +43,22 @@ interface NCDEXMarketStatus {
 export function NCDEXData() {
 	const { data: commodities, isLoading: commoditiesLoading } = useQuery({
 		queryKey: ["/api/ncdex/commodities"],
-		refetchInterval: 30000, // Refetch every 30 seconds
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	const { data: gainers, isLoading: gainersLoading } = useQuery({
 		queryKey: ["/api/ncdex/gainers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	const { data: losers, isLoading: losersLoading } = useQuery({
 		queryKey: ["/api/ncdex/losers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	const { data: marketStatus, isLoading: statusLoading } = useQuery({
 		queryKey: ["/api/ncdex/market-status"],
-		refetchInterval: 60000, // Refetch every minute
+		refetchInterval: getMarketAwareRefetchInterval(60_000, 300_000, "nse"),
 	});
 
 	const formatPrice = (price: number) => `₹${price.toFixed(2)}`;

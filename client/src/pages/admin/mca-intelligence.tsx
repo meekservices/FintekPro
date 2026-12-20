@@ -69,7 +69,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 
 interface ApiUsageInfo {
 	paymentMode: string;
@@ -250,7 +250,7 @@ export default function McaIntelligence() {
 			if (patMin) params.set("pat_min", patMin);
 			if (stateFilter) params.set("state", stateFilter);
 			if (industryFilter) params.set("industry", industryFilter);
-			const res = await fetch(`/api/mca/profitable-companies?${params}`);
+			const res = await authedFetch(`/api/mca/profitable-companies?${params}`);
 			return res.json();
 		},
 	});

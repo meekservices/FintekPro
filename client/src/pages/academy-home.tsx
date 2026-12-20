@@ -27,6 +27,7 @@ import {
 import { AcademyLayout } from "@/components/layout/AcademyLayout";
 import { useSubdomain } from "@/hooks/useSubdomain";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 type TrackCategory =
 	| "student_careers"
@@ -106,7 +107,7 @@ export default function AcademyHomePage() {
 		if (!waitlistTrack || !email.trim()) return;
 		setSubmitting(true);
 		try {
-			const res = await fetch("/api/academy/waitlist", {
+			const res = await authedFetch("/api/academy/waitlist", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

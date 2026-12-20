@@ -38,7 +38,7 @@ import { ClientTransactionHistory } from "@/components/store/ClientTransactionHi
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useOrderGuard } from "@/hooks/use-order-guard";
 import { OrderBlocker } from "@/components/OrderBlocker";
@@ -3546,7 +3546,7 @@ export default function Bonds() {
 		useQuery<EnhancedCatalogResponse>({
 			queryKey: ["/api/bonds/enhanced-catalog", catalogQueryString],
 			queryFn: async () => {
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/bonds/enhanced-catalog${catalogQueryString}`,
 					{
 						credentials: "include",

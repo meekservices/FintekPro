@@ -44,6 +44,7 @@ import {
 import { LoadingState } from "@/components/LoadingState";
 import { EmptyState } from "@/components/EmptyState";
 import { format } from "date-fns";
+import { authedFetch } from "@/lib/queryClient";
 
 interface ComplianceAlert {
 	id: string;
@@ -89,7 +90,7 @@ export default function UnlistedComplianceAlerts() {
 	}>({
 		queryKey: ["/api/unlisted/admin/compliance/stats", refreshKey],
 		queryFn: async () => {
-			const response = await fetch("/api/unlisted/admin/compliance/stats", {
+			const response = await authedFetch("/api/unlisted/admin/compliance/stats", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch compliance stats");

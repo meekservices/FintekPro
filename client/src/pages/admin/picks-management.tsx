@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { AdminLayout } from "@/components/layout/admin-layout";
-import { queryClient } from "@/lib/queryClient";
+import { queryClient, authedFetch } from "@/lib/queryClient";
 
 const CATEGORIES = [
 	{ value: "all", label: "All Categories" },
@@ -151,7 +151,7 @@ export default function PicksMonitor() {
 			if (categoryFilter !== "all") params.set("category", categoryFilter);
 			if (statusFilter !== "all") params.set("status", statusFilter);
 			params.set("limit", "200");
-			const res = await fetch(`/api/picks/admin/list?${params}`);
+			const res = await authedFetch(`/api/picks/admin/list?${params}`);
 			return res.json();
 		},
 		refetchInterval: 5 * 60 * 1000, // auto-refresh every 5 minutes

@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { ComplianceStatusBadge } from "@/components/regulatory/ComplianceStatusBadge";
 import { PartnerMarketPulsePanel } from "@/components/partner/PartnerMarketPulsePanel";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function PartnerPortal() {
 	const [location] = useLocation();
@@ -102,7 +103,7 @@ export default function PartnerPortal() {
 			if (statementFromDate) params.set("from_date", statementFromDate);
 			if (statementToDate) params.set("to_date", statementToDate);
 			params.set("group_by", statementGroupBy);
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/partner-hierarchy/payout-statement/${partnerId}?${params.toString()}`,
 			);
 			if (!res.ok) throw new Error("Failed to fetch statement");
@@ -122,7 +123,7 @@ export default function PartnerPortal() {
 			status,
 			resolution,
 		}: { id: string; status: string; resolution?: string }) => {
-			const response = await fetch(`/api/partner/support/tickets/${id}`, {
+			const response = await authedFetch(`/api/partner/support/tickets/${id}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ status, resolution }),

@@ -41,7 +41,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	ArrowLeft,
 	Search,
@@ -189,7 +189,7 @@ export default function RecommendationProductsAdmin() {
 			if (riskFilter !== "all") params.set("riskProfile", riskFilter);
 			if (activeFilter !== "all") params.set("isActive", activeFilter);
 			if (searchQuery) params.set("search", searchQuery);
-			const res = await fetch(`/api/admin/recommendation-products?${params}`);
+			const res = await authedFetch(`/api/admin/recommendation-products?${params}`);
 			return res.json();
 		},
 	});

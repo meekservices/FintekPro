@@ -24,6 +24,7 @@ import { AcademyPracticeWithMeHub } from "@/components/AcademyPracticeWithMeHub"
 import { NismExamPassModal } from "@/components/NismExamPassModal";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface SampleMcqItem {
 	id: string;
@@ -261,7 +262,7 @@ export default function AcademyTrackDetailPage() {
 		}
 		setIssuingCert(true);
 		try {
-			const res = await fetch("/api/academy/certificates/issue", {
+			const res = await authedFetch("/api/academy/certificates/issue", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -296,7 +297,7 @@ export default function AcademyTrackDetailPage() {
 		if (!track || !email.trim()) return;
 		setSubmitting(true);
 		try {
-			const r = await fetch("/api/academy/waitlist", {
+			const r = await authedFetch("/api/academy/waitlist", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

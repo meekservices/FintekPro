@@ -28,6 +28,7 @@ import {
 	PieChart,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 interface PortfolioFund {
 	mfIsin?: string;
@@ -253,7 +254,7 @@ export function StockOverlapAnalysis({
 			funds.map((f) => f.mfIsin).join(","),
 		],
 		queryFn: async () => {
-			const response = await fetch("/api/stock-intersection/analyze", {
+			const response = await authedFetch("/api/stock-intersection/analyze", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

@@ -59,7 +59,7 @@ import {
 	CommandList,
 } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useDropzone } from "react-dropzone";
 import { cn } from "@/lib/utils";
 import {
@@ -384,7 +384,7 @@ export default function AgentInvestmentAdvisory() {
 					q: instrumentSearch,
 					limit: "10",
 				});
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/instruments/unified-search?${params}`,
 				);
 				const data = await response.json();
@@ -724,7 +724,7 @@ export default function AgentInvestmentAdvisory() {
 		mutationFn: async (file: File) => {
 			const formData = new FormData();
 			formData.append("file", file);
-			const response = await fetch("/api/ai-investment/portfolio/preview-pdf", {
+			const response = await authedFetch("/api/ai-investment/portfolio/preview-pdf", {
 				method: "POST",
 				body: formData,
 				credentials: "include",
@@ -3820,7 +3820,7 @@ function GoalPlanningTab({
 	} = useQuery<InvestmentGoal[]>({
 		queryKey: ["/api/ai-investment/goals", clientId],
 		queryFn: async () => {
-			const res = await fetch(`/api/ai-investment/goals/${clientId}`);
+			const res = await authedFetch(`/api/ai-investment/goals/${clientId}`);
 			if (!res.ok) throw new Error("Failed to fetch goals");
 			return res.json();
 		},
@@ -5008,7 +5008,7 @@ function BenchmarkComparisonTab({
 	const { data: benchmarkData, isLoading } = useQuery<any>({
 		queryKey: ["/api/ai-investment/benchmark", clientId],
 		queryFn: async () => {
-			const res = await fetch(`/api/ai-investment/benchmark/${clientId}`);
+			const res = await authedFetch(`/api/ai-investment/benchmark/${clientId}`);
 			if (!res.ok) throw new Error("Failed to fetch benchmark data");
 			return res.json();
 		},

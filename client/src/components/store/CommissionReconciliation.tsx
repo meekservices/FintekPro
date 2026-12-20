@@ -28,7 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { format } from "date-fns";
 import {
 	RefreshCw,
@@ -148,7 +148,7 @@ export function CommissionReconciliation() {
 					params.append("productType", selectedProductType);
 				if (selectedSyncStatus !== "all")
 					params.append("syncStatus", selectedSyncStatus);
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/admin/commission-reconciliation?${params}`,
 					{ credentials: "include" },
 				);
@@ -231,7 +231,7 @@ export function CommissionReconciliation() {
 			payoutId,
 			forceLocalApproval = false,
 		}: { payoutId: string; forceLocalApproval?: boolean }) => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/admin/commission-payouts/${payoutId}/approve`,
 				{
 					method: "POST",

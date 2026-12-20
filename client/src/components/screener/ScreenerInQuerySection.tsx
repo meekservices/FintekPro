@@ -20,6 +20,7 @@ import {
   Users,
   Compass,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 export interface ScreenerInPreset {
   id: string;
@@ -169,7 +170,7 @@ export const ScreenerInQuerySection: React.FC<Props> = ({
     if (!clean) return;
     setIsCompilingNl(true);
     try {
-      const res = await fetch("/api/research-copilot/nl-screener", {
+      const res = await authedFetch("/api/research-copilot/nl-screener", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: clean, limit: 1 }),

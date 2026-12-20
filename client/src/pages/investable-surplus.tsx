@@ -62,7 +62,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	ResponsiveContainer,
 	PieChart,
@@ -166,7 +166,7 @@ export default function InvestableSurplusPage() {
 	} = useQuery({
 		queryKey: ["/api/surplus/summary", userId],
 		queryFn: async () => {
-			const res = await fetch(`/api/surplus/summary/${userId}`);
+			const res = await authedFetch(`/api/surplus/summary/${userId}`);
 			if (!res.ok) throw new Error("Failed to fetch summary");
 			return res.json();
 		},

@@ -30,6 +30,7 @@ import { Slider } from "@/components/ui/slider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
 import {
 	ArrowUpDown,
 	Filter,
@@ -53,6 +54,7 @@ function EnhancedInsuranceMarketplace({
 	coverage,
 	city,
 }: EnhancedInsuranceMarketplaceProps) {
+	const { toast } = useToast();
 	const [viewMode, setViewMode] = useState<"grid" | "comparison">("grid");
 	const [sortBy, setSortBy] = useState("premium");
 	const [selectedProviders, setSelectedProviders] = useState<string[]>([]);
@@ -95,7 +97,11 @@ function EnhancedInsuranceMarketplace({
 
 	const handleCompareQuotes = () => {
 		if (selectedQuotes.length < 2) {
-			alert("Please select at least 2 plans to compare");
+			toast({
+				title: "Select Plans to Compare",
+				description: "Please select at least 2 plans to compare.",
+				variant: "destructive",
+			});
 			return;
 		}
 

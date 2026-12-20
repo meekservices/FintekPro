@@ -12,6 +12,7 @@
 
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -220,7 +221,7 @@ export function KycOnboardingPage() {
 
   const diffMutation = useMutation<{ data: DiffResult }, Error, { brokerId: string; segment: string }>({
     mutationFn: async ({ brokerId, segment }) => {
-      const res = await fetch("/api/orchestrator/diff", {
+      const res = await authedFetch("/api/orchestrator/diff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, brokerId, segment }),
@@ -238,7 +239,7 @@ export function KycOnboardingPage() {
 
   const submitMutation = useMutation<{ data: typeof submissionResult }, Error>({
     mutationFn: async () => {
-      const res = await fetch("/api/orchestrator/submit", {
+      const res = await authedFetch("/api/orchestrator/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

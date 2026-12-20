@@ -72,7 +72,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { z } from "zod";
 import type {
 	InsertPartner,
@@ -253,7 +253,7 @@ export default function StakeholdersPage() {
 	} = useQuery<{ success: boolean; data: StakeholderStats }>({
 		queryKey: ["/api/admin/stakeholders/stats"],
 		queryFn: async () => {
-			const res = await fetch("/api/admin/stakeholders/stats", {
+			const res = await authedFetch("/api/admin/stakeholders/stats", {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch stats");
@@ -342,7 +342,7 @@ export default function StakeholdersPage() {
 	const { data: allAgentsData } = useQuery<any>({
 		queryKey: ["/api/admin/agents/list"],
 		queryFn: async () => {
-			const res = await fetch("/api/admin/agents?limit=100", {
+			const res = await authedFetch("/api/admin/agents?limit=100", {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch agents");

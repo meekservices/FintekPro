@@ -12,7 +12,7 @@ import {
 	useMutation,
 	UseMutationResult,
 } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -950,7 +950,7 @@ export const TaxProvider: React.FC<{ children: React.ReactNode }> = ({
 			const formData = new FormData();
 			formData.append("file", file);
 			formData.append("assessmentYear", assessmentYear);
-			const res = await fetch("/api/tax/itr/parse-form16", {
+			const res = await authedFetch("/api/tax/itr/parse-form16", {
 				method: "POST",
 				body: formData,
 				credentials: "include",
@@ -1000,7 +1000,7 @@ export const TaxProvider: React.FC<{ children: React.ReactNode }> = ({
 			formData.append("brokerId", brokerId);
 			formData.append("assessmentYear", assessmentYear);
 
-			const resp = await fetch("/api/tax/capital-gains/upload", {
+			const resp = await authedFetch("/api/tax/capital-gains/upload", {
 				method: "POST",
 				body: formData,
 				credentials: "include",

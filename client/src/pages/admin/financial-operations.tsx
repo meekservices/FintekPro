@@ -47,7 +47,7 @@ import {
 } from "@/components/ui/form";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Search,
 	DollarSign,
@@ -195,7 +195,7 @@ export default function FinancialOperations() {
 	}>({
 		queryKey: ["/api/admin/financial/cashfree-transactions", statusFilter],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/financial/cashfree-transactions${cashfreeQueryStr}`,
 				{ credentials: "include" },
 			);
@@ -215,7 +215,7 @@ export default function FinancialOperations() {
 	}>({
 		queryKey: ["/api/admin/financial/phonepe-transactions", statusFilter],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/financial/phonepe-transactions${phonePeQueryStr}`,
 				{ credentials: "include" },
 			);
@@ -250,7 +250,7 @@ export default function FinancialOperations() {
 	}>({
 		queryKey: ["/api/admin/financial/refunds", statusFilter],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/financial/refunds${refundsQueryStr}`,
 				{ credentials: "include" },
 			);

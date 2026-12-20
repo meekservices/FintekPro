@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -530,7 +530,7 @@ export function PortfolioEditor({
 
 				let instrument: Instrument | null = null;
 				try {
-					const res = await fetch(
+					const res = await authedFetch(
 						`/api/instruments/search?q=${encodeURIComponent(partial.isin)}&limit=1`,
 					);
 					const data = await res.json();
@@ -695,7 +695,7 @@ export function PortfolioEditor({
 		queryKey: ["/api/instruments/search", searchQuery],
 		queryFn: async () => {
 			if (searchQuery.length < 2) return { instruments: [] };
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/instruments/search?q=${encodeURIComponent(searchQuery)}&limit=15`,
 			);
 			return res.json();

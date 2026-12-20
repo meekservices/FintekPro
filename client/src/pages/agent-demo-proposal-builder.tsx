@@ -47,7 +47,7 @@ import {
 	DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import {
 	FileText,
@@ -1171,7 +1171,7 @@ export default function AgentDemoProposalBuilder() {
 	const fetchProspectPortfolio = async (prospectId: string) => {
 		setPortfolioLoading(true);
 		try {
-			const res = await fetch(`/api/agent/prospects/${prospectId}/portfolio`, {
+			const res = await authedFetch(`/api/agent/prospects/${prospectId}/portfolio`, {
 				credentials: "include",
 			});
 			if (res.ok) {

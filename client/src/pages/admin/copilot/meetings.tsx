@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotMeetings() {
 	const [showNoShows, setShowNoShows] = useState(false);
@@ -33,7 +34,7 @@ export default function CopilotMeetings() {
 		queryKey: ["copilot-meeting-detail", selectedId],
 		enabled: Boolean(selectedId),
 		queryFn: async () => {
-			const r = await fetch(`/api/admin/copilot/meetings/${selectedId}`);
+			const r = await authedFetch(`/api/admin/copilot/meetings/${selectedId}`);
 			return r.json();
 		},
 	});
@@ -47,7 +48,7 @@ export default function CopilotMeetings() {
 		setSubmitting(true);
 		setError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/meetings/schedule", {
+			const r = await authedFetch("/api/admin/copilot/meetings/schedule", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

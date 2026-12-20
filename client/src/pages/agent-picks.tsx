@@ -53,7 +53,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient, getStoredSessionId } from "@/lib/queryClient";
+import { apiRequest, queryClient, getStoredSessionId, authedFetch } from "@/lib/queryClient";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { calculateIpoListingGain } from "@shared/calculations";
@@ -242,9 +242,35 @@ type PicksApiResponse = {
 	};
 };
 
+type InstitutionalTearsheetSummary = {
+	winRatePct: number;
+	alphaLiftPct: number;
+	benchmarkSource:
+		| "golden_prices_idx_nifty_50"
+		| "mf_benchmark_history"
+		| "hurdle_fallback_12pct";
+	sharpeRatio: number;
+	sortinoRatio: number;
+	informationRatio: number;
+	profitFactor: number;
+	maxDrawdownPct: number;
+	totalAnalyzed: number;
+	openLivePicksCount: number;
+	openUnderwaterPicksCount: number;
+	openUnrealizedDrawdownPct: number;
+	isStatisticallySignificant: boolean;
+	minimumSampleMet: boolean;
+	categoryThresholds: Record<string, number>;
+	effectiveGlobalThreshold: number;
+	calibrationEpoch: string;
+	engineVersion: string;
+	calculationTimestamp: string;
+};
+
 type StatsApiResponse = {
 	success: boolean;
 	stats: PickStats;
+	institutionalTearsheet?: InstitutionalTearsheetSummary | null;
 	asOfDate?: string;
 	lastDataRefresh?: string;
 	disclaimer?: string;
@@ -4559,7 +4585,7 @@ export default function AgentPicksPage() {
 										onClick={async () => {
 											try {
 												setIsRefreshingPrices(true);
-												await fetch("/api/picks/refresh-prices", { method: "POST" }).catch(() => {});
+												await authedFetch("/api/picks/refresh-prices", { method: "POST" }).catch(() => {});
 												await Promise.all([
 													queryClient.invalidateQueries({ queryKey: ["/api/picks/today"] }),
 													queryClient.invalidateQueries({ queryKey: ["/api/picks/live"] }),
@@ -6880,7 +6906,7 @@ export default function AgentPicksPage() {
 										onClick={async () => {
 											try {
 												setIsRefreshingPrices(true);
-												await fetch("/api/picks/refresh-prices", { method: "POST" }).catch(() => {});
+												await authedFetch("/api/picks/refresh-prices", { method: "POST" }).catch(() => {});
 												await Promise.all([
 													queryClient.invalidateQueries({ queryKey: ["/api/picks/today"] }),
 													queryClient.invalidateQueries({ queryKey: ["/api/picks/live"] }),
@@ -7223,6 +7249,121 @@ export default function AgentPicksPage() {
 				</TabsContent>
 
 				<TabsContent value="history" className="space-y-4">
+					{statsData?.institutionalTearsheet && (
+						<Card className="border-primary/20 bg-gradient-to-br from-primary/5 via-background to-background">
+							<CardHeader className="pb-3">
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<div>
+										<CardTitle className="text-base flex items-center gap-2">
+											<LucideShield className="h-4 w-4 text-primary" />
+											Institutional Performance Tearsheet & Calibration Gate
+										</CardTitle>
+										<CardDescription className="text-xs mt-0.5">
+											90-day risk-adjusted attribution, survivorship-bias MTM check & live scorer gates ({statsData.institutionalTearsheet.engineVersion})
+										</CardDescription>
+									</div>
+									<div className="flex flex-wrap items-center gap-1.5">
+										<Badge variant="outline" className="text-[10px]">
+											{statsData.institutionalTearsheet.benchmarkSource ===
+											"golden_prices_idx_nifty_50"
+												? "Live IDX_NIFTY_50 Date-Matched"
+												: statsData.institutionalTearsheet.benchmarkSource ===
+														"mf_benchmark_history"
+													? "NIFTY 50 TRI Matched"
+													: "12% Hurdle Benchmark"}
+										</Badge>
+										<Badge variant="secondary" className="text-[10px] font-mono">
+											Epoch {String(statsData.institutionalTearsheet.calibrationEpoch || "init").slice(0, 10)}
+										</Badge>
+										{statsData.institutionalTearsheet.isStatisticallySignificant && (
+											<Badge className="text-[10px] bg-emerald-600 text-white">
+												Stat. Sig.
+											</Badge>
+										)}
+									</div>
+								</div>
+							</CardHeader>
+							<CardContent className="space-y-3">
+								<div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+									<div className="rounded-lg border bg-background/80 p-2.5">
+										<div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+											NIFTY 50 Alpha
+										</div>
+										<div
+											className={`text-lg font-bold ${statsData.institutionalTearsheet.alphaLiftPct >= 0 ? "text-emerald-600" : "text-rose-600"}`}
+										>
+											{statsData.institutionalTearsheet.alphaLiftPct >= 0 ? "+" : ""}
+											{statsData.institutionalTearsheet.alphaLiftPct.toFixed(2)}%
+										</div>
+									</div>
+									<div className="rounded-lg border bg-background/80 p-2.5">
+										<div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+											Sharpe Ratio
+										</div>
+										<div className="text-lg font-bold">
+											{statsData.institutionalTearsheet.sharpeRatio.toFixed(2)}
+										</div>
+									</div>
+									<div className="rounded-lg border bg-background/80 p-2.5">
+										<div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+											Sortino Ratio
+										</div>
+										<div className="text-lg font-bold">
+											{statsData.institutionalTearsheet.sortinoRatio.toFixed(2)}
+										</div>
+									</div>
+									<div className="rounded-lg border bg-background/80 p-2.5">
+										<div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+											Info. Ratio
+										</div>
+										<div className="text-lg font-bold">
+											{statsData.institutionalTearsheet.informationRatio.toFixed(2)}
+										</div>
+									</div>
+									<div className="rounded-lg border bg-background/80 p-2.5">
+										<div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+											Profit Factor
+										</div>
+										<div className="text-lg font-bold">
+											{statsData.institutionalTearsheet.profitFactor.toFixed(2)}
+										</div>
+									</div>
+									<div className="rounded-lg border bg-amber-50/70 dark:bg-amber-950/20 border-amber-300/60 dark:border-amber-800/60 p-2.5">
+										<div className="text-[10px] uppercase tracking-wide text-amber-800 dark:text-amber-300">
+											Open Underwater MTM
+										</div>
+										<div className="text-sm font-bold text-amber-900 dark:text-amber-200">
+											{statsData.institutionalTearsheet.openUnderwaterPicksCount} picks
+											<span className="block text-[11px] font-normal">
+												Avg DD: {statsData.institutionalTearsheet.openUnrealizedDrawdownPct.toFixed(2)}%
+											</span>
+										</div>
+									</div>
+								</div>
+
+								<div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+									<div className="flex flex-wrap items-center gap-1.5">
+										<span className="font-semibold text-muted-foreground uppercase mr-1">
+											Calibrated Gates:
+										</span>
+										<Badge variant="outline" className="text-[10px]">
+											Global ≥ {statsData.institutionalTearsheet.effectiveGlobalThreshold}
+										</Badge>
+										{Object.entries(
+											statsData.institutionalTearsheet.categoryThresholds || {},
+										).map(([cat, thr]) => (
+											<Badge key={cat} variant="outline" className="text-[10px]">
+												{cat.replace(/_/g, " ")} ≥ {thr}
+											</Badge>
+										))}
+									</div>
+									<span className="text-muted-foreground">
+										Decision support only · Past performance does not guarantee future returns
+									</span>
+								</div>
+							</CardContent>
+						</Card>
+					)}
 					<Card>
 						<CardHeader>
 							<div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">

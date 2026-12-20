@@ -43,7 +43,7 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -1570,7 +1570,7 @@ export default function AgentProspectWizard() {
 
 		setIsGeneratingPdf(true);
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/agent-wizard/public/proposal/${proposal.shareToken}`,
 				{
 					credentials: "include",
@@ -2318,7 +2318,7 @@ export default function AgentProspectWizard() {
 		queryKey: ["/api/agent-wizard/prospects", effectiveProspectId, "direct"],
 		queryFn: async () => {
 			if (!effectiveProspectId) return null;
-			const res = await fetch(`/api/agent-wizard/prospects/${effectiveProspectId}`, { credentials: "include" });
+			const res = await authedFetch(`/api/agent-wizard/prospects/${effectiveProspectId}`, { credentials: "include" });
 			if (!res.ok) return null;
 			return res.json();
 		},
@@ -2343,7 +2343,7 @@ export default function AgentProspectWizard() {
 		const loadSavedHoldings = async () => {
 			if (prospectId && !savedHoldingsLoaded) {
 				try {
-					const response = await fetch(
+					const response = await authedFetch(
 						`/api/agent-wizard/prospects/${prospectId}/holdings`,
 						{
 							credentials: "include",
@@ -2398,7 +2398,7 @@ export default function AgentProspectWizard() {
 		const loadSavedGoals = async () => {
 			if (prospectId && !savedGoalsLoaded) {
 				try {
-					const response = await fetch(
+					const response = await authedFetch(
 						`/api/agent-wizard/prospects/${prospectId}/goals`,
 						{
 							credentials: "include",
@@ -2459,7 +2459,7 @@ export default function AgentProspectWizard() {
 
 		goalsAutoSaveTimeoutRef.current = setTimeout(async () => {
 			try {
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/agent-wizard/prospects/${prospectId}/goals`,
 					{
 						method: "POST",
@@ -2506,7 +2506,7 @@ export default function AgentProspectWizard() {
 				const assetClass =
 					assetClassMap[newHolding.productType || "mutual_fund"] || "";
 
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/instruments/search?q=${encodeURIComponent(productSearchQuery)}&assetClass=${assetClass}&limit=10`,
 				);
 				if (response.ok) {
@@ -2534,7 +2534,7 @@ export default function AgentProspectWizard() {
 	): Promise<number> => {
 		try {
 			setIsFetchingPrice(true);
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/instruments/price/${encodeURIComponent(isin)}`,
 			);
 			if (priceFetchRef.current !== fetchId) return 0;
@@ -2706,7 +2706,7 @@ export default function AgentProspectWizard() {
 	const reloadHoldingsFromServer = async () => {
 		if (!prospectId) return;
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/agent-wizard/prospects/${prospectId}/holdings`,
 				{
 					credentials: "include",
@@ -2734,7 +2734,7 @@ export default function AgentProspectWizard() {
 		mutationFn: async (file: File) => {
 			const formData = new FormData();
 			formData.append("portfolio", file);
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/agent/prospects/${prospectId}/portfolio/upload`,
 				{
 					method: "POST",
@@ -2765,7 +2765,7 @@ export default function AgentProspectWizard() {
 
 					// Persist merged holdings to backend using bulk merge endpoint
 					try {
-						const mergeRes = await fetch(
+						const mergeRes = await authedFetch(
 							`/api/agent-wizard/prospects/${prospectId}/holdings/merge`,
 							{
 								method: "POST",
@@ -2879,7 +2879,7 @@ export default function AgentProspectWizard() {
 
 					// Persist merged holdings to backend using bulk merge endpoint
 					try {
-						const mergeRes = await fetch(
+						const mergeRes = await authedFetch(
 							`/api/agent-wizard/prospects/${prospectId}/holdings/merge`,
 							{
 								method: "POST",
@@ -2956,7 +2956,7 @@ export default function AgentProspectWizard() {
 			const formData = new FormData();
 			formData.append("file", file);
 			formData.append("type", casUploadType || "cas");
-			const res = await fetch(`/api/agent-wizard/portfolio/parse-cas`, {
+			const res = await authedFetch(`/api/agent-wizard/portfolio/parse-cas`, {
 				method: "POST",
 				body: formData,
 				credentials: "include",
@@ -3013,7 +3013,7 @@ export default function AgentProspectWizard() {
 				eligibleForTax: h.eligibleForTax,
 			}));
 
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/agent-wizard/prospects/${prospectId}/holdings/merge`,
 				{
 					method: "POST",
@@ -3101,7 +3101,7 @@ export default function AgentProspectWizard() {
 					}
 					const exitLoadRes =
 						mfHoldings.length > 0
-							? await fetch("/api/capital-gains/exit-load-status", {
+							? await authedFetch("/api/capital-gains/exit-load-status", {
 									method: "POST",
 									headers: { "Content-Type": "application/json" },
 									body: JSON.stringify({
@@ -3125,7 +3125,7 @@ export default function AgentProspectWizard() {
 						}
 					}
 
-					const analyticsRes = await fetch(
+					const analyticsRes = await authedFetch(
 						"/api/agent-wizard/proposal-analytics",
 						{
 							method: "POST",
@@ -5592,7 +5592,7 @@ export default function AgentProspectWizard() {
 																onClick={async () => {
 																	if (prospectId) {
 																		try {
-																			const res = await fetch(
+																			const res = await authedFetch(
 																				`/api/agent-wizard/prospects/${prospectId}/holdings`,
 																				{
 																					credentials: "include",
@@ -6660,7 +6660,7 @@ export default function AgentProspectWizard() {
 
 												// Try DD-MMM-YYYY or DD/MMM/YYYY (e.g., "18-Mar-2024")
 												const ddMmmYyyyMatch = str.match(
-													/^(\d{1,2})[-\/]([A-Za-z]{3})[-\/](\d{4})$/,
+													/^(\d{1,2})[-/]([A-Za-z]{3})[-/](\d{4})$/,
 												);
 												if (ddMmmYyyyMatch) {
 													const months: Record<string, number> = {
@@ -6688,7 +6688,7 @@ export default function AgentProspectWizard() {
 
 												// Try DD/MM/YYYY or DD-MM-YYYY
 												const ddMmYyyyMatch = str.match(
-													/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/,
+													/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/,
 												);
 												if (ddMmYyyyMatch) {
 													const day = Number.parseInt(ddMmYyyyMatch[1], 10);
@@ -11830,7 +11830,7 @@ export default function AgentProspectWizard() {
 									for (const holding of editableHoldings) {
 										if (holding.id) {
 											try {
-												const res = await fetch(
+												const res = await authedFetch(
 													`/api/ai/portfolio/update/${holding.id}`,
 													{
 														method: "PUT",

@@ -27,7 +27,8 @@
 
 			"correctness": {
 				"useExhaustiveDependencies": "off",
-				"noVoidTypeReturn": "off"
+				"noVoidTypeReturn": "off",
+				"noComponentHookFactories": "warn"
 			},
 
 			"performance": {
@@ -40,7 +41,10 @@
 				"useButtonType": "off",
 				"useAriaPropsForRole": "off",
 				"useValidAnchor": "off",
-				"noRedundantAlt": "off"
+				"noRedundantAlt": "off",
+				"noLabelWithoutControl": "warn",
+				"noStaticElementInteractions": "warn",
+				"useSemanticElements": "warn"
 			},
 
 			"style": {

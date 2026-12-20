@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -153,7 +153,7 @@ export default function BBPSPage() {
 			// Fetch verified status from backend instead of trusting URL params
 			const verifyPaymentStatus = async () => {
 				try {
-					const response = await fetch(
+					const response = await authedFetch(
 						`/api/bbps/transactions/${transactionId}/status`,
 					);
 
@@ -237,7 +237,7 @@ export default function BBPSPage() {
 	// Fetch bill mutation
 	const fetchBillMutation = useMutation({
 		mutationFn: async (data: { billerId: string; customerParam: string }) => {
-			const response = await fetch("/api/bbps/fetch-bill", {
+			const response = await authedFetch("/api/bbps/fetch-bill", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -271,7 +271,7 @@ export default function BBPSPage() {
 	// Pay bill mutation
 	const payBillMutation = useMutation({
 		mutationFn: async (data: { billId: string; paymentAmount: string }) => {
-			const response = await fetch("/api/bbps/pay-bill", {
+			const response = await authedFetch("/api/bbps/pay-bill", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",

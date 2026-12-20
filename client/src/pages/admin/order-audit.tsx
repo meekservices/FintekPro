@@ -58,6 +58,7 @@ import type {
 	CartItemStatus,
 	CartItemSource,
 } from "@shared/schema";
+import { authedFetch } from "@/lib/queryClient";
 
 interface OrderAuditFilters {
 	category: "all" | ProductCategory;
@@ -207,7 +208,7 @@ export default function OrderAuditDashboard() {
 			if (filters.status !== "all") params.set("status", filters.status);
 			params.set("page", String(currentPage));
 			params.set("limit", String(pageSize));
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/unified-cart/admin/all?${params.toString()}`,
 				{
 					credentials: "include",

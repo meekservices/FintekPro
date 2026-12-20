@@ -625,7 +625,7 @@ export function PortfolioBacktestModal({
 
                 {/* Constituents Breakdown Tab */}
                 <TabsContent value="constituents" className="pt-2">
-                  <div className="border rounded-lg overflow-hidden max-h-[260px] overflow-y-auto">
+                  <div className="border rounded-lg overflow-x-auto max-h-[260px] overflow-y-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-muted/50 border-b text-[10px] uppercase font-semibold text-muted-foreground sticky top-0">
                         <tr>

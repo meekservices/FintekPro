@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { authedFetch } from "@/lib/queryClient";
 
 export interface PracticeQuestionItem {
 	id: string;
@@ -373,7 +374,7 @@ export function AcademyPracticeWithMeHub({
 			return;
 		}
 		let cancelled = false;
-		fetch(`/api/academy/practice-state/${encodeURIComponent(trackSlug)}`, { credentials: "include" })
+		authedFetch(`/api/academy/practice-state/${encodeURIComponent(trackSlug)}`, { credentials: "include" })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((json: { success?: boolean; data?: { mistakes?: Record<string, MistakeRecord>; masteredCards?: Record<string, boolean>; synced?: boolean } } | null) => {
 				if (cancelled || !json?.success || !json.data) return;
@@ -555,7 +556,7 @@ export function AcademyPracticeWithMeHub({
 	useEffect(() => {
 		if (!isAuthenticated || !hydratedFromCloud) return;
 		const timer = window.setTimeout(() => {
-			fetch(`/api/academy/practice-state/${encodeURIComponent(trackSlug)}`, {
+			authedFetch(`/api/academy/practice-state/${encodeURIComponent(trackSlug)}`, {
 				method: "PUT",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },

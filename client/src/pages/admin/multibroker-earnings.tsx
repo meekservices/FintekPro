@@ -49,6 +49,7 @@ import {
 	Info,
 } from "lucide-react";
 import { format } from "date-fns";
+import { authedFetch } from "@/lib/queryClient";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -339,7 +340,7 @@ export default function MultibrokerEarningsDashboard() {
 		queryFn: () => {
 			const params = new URLSearchParams({ days });
 			if (brokerFilter !== "ALL") params.set("brokerId", brokerFilter);
-			return fetch(`/api/mpal/admin/earnings?${params}`).then((r) => r.json());
+			return authedFetch(`/api/mpal/admin/earnings?${params}`).then((r) => r.json());
 		},
 		staleTime: 60_000,
 		refetchInterval: 120_000,

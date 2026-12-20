@@ -41,7 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { PortfolioEditor } from "@/components/portfolio/PortfolioEditor";
 import {
 	Command,
@@ -685,7 +685,7 @@ export default function AgentProspectProposalsPage() {
 
 			setIsSearching(true);
 			try {
-				const res = await fetch(
+				const res = await authedFetch(
 					`/api/store/products/search?query=${encodeURIComponent(query)}&productType=${productType}&limit=15`,
 				);
 				const data = await res.json();
@@ -751,7 +751,7 @@ export default function AgentProspectProposalsPage() {
 			const formData = new FormData();
 			formData.append("file", file);
 
-			const response = await fetch("/api/agent/parse-holding-report", {
+			const response = await authedFetch("/api/agent/parse-holding-report", {
 				method: "POST",
 				body: formData,
 				credentials: "include",

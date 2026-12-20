@@ -47,6 +47,7 @@ import {
 	Pencil,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import { authedFetch } from "@/lib/queryClient";
 
 interface FinancialGoal {
 	id: string;
@@ -74,7 +75,7 @@ const goalIcons = {
 export function GoalPlanning() {
 	const calculateSipMutation = useMutation({
 		mutationFn: async (params: any) => {
-			const res = await fetch("/api/goals/calculate-sip", {
+			const res = await authedFetch("/api/goals/calculate-sip", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(params),
@@ -85,7 +86,7 @@ export function GoalPlanning() {
 
 	const calculateLumpsumMutation = useMutation({
 		mutationFn: async (params: any) => {
-			const res = await fetch("/api/goals/calculate-lumpsum", {
+			const res = await authedFetch("/api/goals/calculate-lumpsum", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(params),

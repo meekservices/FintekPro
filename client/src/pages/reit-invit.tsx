@@ -63,6 +63,7 @@ import {
 	Search,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 type ReitData = {
 	id: string;
@@ -294,7 +295,7 @@ export default function ReitInvitPage() {
 		queryKey: ["/api/reit-invit/reits", reitFilters],
 		queryFn: async () => {
 			const queryStr = buildQueryString(reitFilters);
-			const response = await fetch(`/api/reit-invit/reits${queryStr}`);
+			const response = await authedFetch(`/api/reit-invit/reits${queryStr}`);
 			if (!response.ok) throw new Error("Failed to fetch REITs");
 			return response.json();
 		},
@@ -304,7 +305,7 @@ export default function ReitInvitPage() {
 		queryKey: ["/api/reit-invit/invits", invitFilters],
 		queryFn: async () => {
 			const queryStr = buildQueryString(invitFilters);
-			const response = await fetch(`/api/reit-invit/invits${queryStr}`);
+			const response = await authedFetch(`/api/reit-invit/invits${queryStr}`);
 			if (!response.ok) throw new Error("Failed to fetch InvITs");
 			return response.json();
 		},
@@ -314,7 +315,7 @@ export default function ReitInvitPage() {
 		useQuery<any>({
 			queryKey: ["/api/reit-invit/ai-recommendations"],
 			queryFn: async () => {
-				const response = await fetch(
+				const response = await authedFetch(
 					"/api/reit-invit/ai-recommendations?riskProfile=moderate",
 				);
 				if (!response.ok) throw new Error("Failed to fetch AI recommendations");
@@ -329,7 +330,7 @@ export default function ReitInvitPage() {
 				const qs = unlistedReitSearch
 					? `?search=${encodeURIComponent(unlistedReitSearch)}`
 					: "";
-				const res = await fetch(`/api/reit-invit/unlisted-reits${qs}`);
+				const res = await authedFetch(`/api/reit-invit/unlisted-reits${qs}`);
 				if (!res.ok) throw new Error("Failed");
 				return res.json();
 			},
@@ -348,7 +349,7 @@ export default function ReitInvitPage() {
 				if (unlistedInvitIndustry !== "all")
 					params.set("industry", unlistedInvitIndustry);
 				const qs = params.toString() ? `?${params.toString()}` : "";
-				const res = await fetch(`/api/reit-invit/unlisted-invits${qs}`);
+				const res = await authedFetch(`/api/reit-invit/unlisted-invits${qs}`);
 				if (!res.ok) throw new Error("Failed");
 				return res.json();
 			},

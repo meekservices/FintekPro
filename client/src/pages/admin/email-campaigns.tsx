@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 
 interface EmailCampaign {
 	id: string;
@@ -66,7 +66,7 @@ export default function EmailCampaigns() {
 	const { data: campaigns, isLoading } = useQuery<EmailCampaign[]>({
 		queryKey: ["/api/admin/marketing/campaigns"],
 		queryFn: async () => {
-			const response = await fetch("/api/admin/marketing/campaigns?type=email");
+			const response = await authedFetch("/api/admin/marketing/campaigns?type=email");
 			if (!response.ok) throw new Error("Failed to fetch campaigns");
 			return response.json();
 		},
@@ -96,7 +96,7 @@ export default function EmailCampaigns() {
 			campaignId,
 			sendNow,
 		}: { campaignId: string; sendNow: boolean }) => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/admin/marketing/campaigns/${campaignId}/send-email`,
 				{
 					method: "POST",

@@ -650,7 +650,7 @@ export function CaseWorkspaceDrawer({
 										</div>
 
 										{/* Discrepancy Breakdown Table */}
-										<div className="border rounded-md overflow-hidden">
+										<div className="border rounded-md overflow-x-auto">
 											<table className="w-full text-xs">
 												<thead className="bg-muted font-medium">
 													<tr>

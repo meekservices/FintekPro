@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,25 +36,25 @@ export function MCXData() {
 		isLoading: commoditiesLoading,
 	} = useQuery({
 		queryKey: ["/api/mcx/commodities"],
-		refetchInterval: 30000, // Refresh every 30 seconds
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "mcx"),
 	});
 
 	// Fetch MCX gainers
 	const { data: gainersData, refetch: refetchGainers } = useQuery({
 		queryKey: ["/api/mcx/gainers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "mcx"),
 	});
 
 	// Fetch MCX losers
 	const { data: losersData, refetch: refetchLosers } = useQuery({
 		queryKey: ["/api/mcx/losers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "mcx"),
 	});
 
 	// Fetch MCX market status
 	const { data: statusData } = useQuery({
 		queryKey: ["/api/mcx/market-status"],
-		refetchInterval: 60000, // Refresh every minute
+		refetchInterval: getMarketAwareRefetchInterval(60_000, 300_000, "mcx"),
 	});
 
 	const handleRefresh = () => {

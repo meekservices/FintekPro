@@ -48,7 +48,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	RefreshCw,
 	DollarSign,
@@ -357,7 +357,7 @@ export default function CorporateActionsPanel({
 				limit: "100",
 			});
 			if (filterType !== "all") params.set("types", filterType);
-			return fetch(
+			return authedFetch(
 				`/api/us-trading/broker/corporate-actions/announcements?${params}`,
 			).then((r) => r.json());
 		},

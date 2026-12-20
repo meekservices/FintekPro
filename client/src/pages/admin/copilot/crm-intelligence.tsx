@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotCrmIntelligence() {
 	const [statusFilter, setStatusFilter] = useState("");
@@ -19,7 +20,7 @@ export default function CopilotCrmIntelligence() {
 		queryFn: async () => {
 			const params = new URLSearchParams({ limit: "50" });
 			if (statusFilter) params.set("approvalStatus", statusFilter);
-			const r = await fetch(`/api/admin/copilot/crm/leads?${params.toString()}`);
+			const r = await authedFetch(`/api/admin/copilot/crm/leads?${params.toString()}`);
 			return r.json();
 		},
 	});
@@ -28,7 +29,7 @@ export default function CopilotCrmIntelligence() {
 		queryKey: ["copilot-crm-lead-detail", selectedId],
 		enabled: Boolean(selectedId),
 		queryFn: async () => {
-			const r = await fetch(`/api/admin/copilot/crm/leads/${selectedId}`);
+			const r = await authedFetch(`/api/admin/copilot/crm/leads/${selectedId}`);
 			return r.json();
 		},
 	});
@@ -40,7 +41,7 @@ export default function CopilotCrmIntelligence() {
 		setSyncing(true);
 		setError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/crm/sync", {
+			const r = await authedFetch("/api/admin/copilot/crm/sync", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ connectionId: connectionId.trim() || "default" }),
@@ -59,7 +60,7 @@ export default function CopilotCrmIntelligence() {
 	async function handleApproveStage(lead: any) {
 		setError(null);
 		const stage = lead.suggestedStage || lead.nextStage || "Qualified";
-		const r = await fetch(`/api/admin/copilot/crm/leads/${lead.id}/stage`, {
+		const r = await authedFetch(`/api/admin/copilot/crm/leads/${lead.id}/stage`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { APP_VERSION, VERSION_CHECK_INTERVAL } from "@shared/version";
+import { authedFetch } from "@/lib/queryClient";
 
 interface VersionInfo {
 	version: string;
@@ -38,7 +39,7 @@ export function useVersionCheck(): VersionCheckResult {
 
 		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 			try {
-				const response = await fetch("/api/version", {
+				const response = await authedFetch("/api/version", {
 					cache: "no-store",
 					headers: {
 						"Cache-Control": "no-cache",

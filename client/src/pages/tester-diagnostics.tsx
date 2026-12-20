@@ -52,7 +52,7 @@ import {
 	XCircle,
 	Info,
 } from "lucide-react";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 
@@ -472,7 +472,7 @@ function ExportDataTab() {
 	async function handleExport() {
 		setIsExporting(true);
 		try {
-			const res = await fetch("/api/tester/errors/export", {
+			const res = await authedFetch("/api/tester/errors/export", {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Export failed");

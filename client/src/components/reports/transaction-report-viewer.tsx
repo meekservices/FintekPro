@@ -31,6 +31,7 @@ import {
 	IndianRupee,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface TransactionReport {
 	id: string;
@@ -74,7 +75,7 @@ export function TransactionReportViewer() {
 			if (selectedUserId !== "all") params.append("userId", selectedUserId);
 			if (selectedFY !== "all") params.append("financialYear", selectedFY);
 
-			const response = await fetch(`/api/transaction-reports?${params}`);
+			const response = await authedFetch(`/api/transaction-reports?${params}`);
 			if (!response.ok) throw new Error("Failed to fetch transaction reports");
 			return response.json();
 		},
@@ -86,7 +87,7 @@ export function TransactionReportViewer() {
 			financialYear: string;
 			clientId: string;
 		}) => {
-			const response = await fetch("/api/reports/fetch-from-nsdl", {
+			const response = await authedFetch("/api/reports/fetch-from-nsdl", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(params),
@@ -117,7 +118,7 @@ export function TransactionReportViewer() {
 			dpId: string;
 			clientId: string;
 		}) => {
-			const response = await fetch("/api/reports/fetch-from-cdsl", {
+			const response = await authedFetch("/api/reports/fetch-from-cdsl", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(params),
@@ -187,7 +188,7 @@ export function TransactionReportViewer() {
 		format: "csv" | "pdf" | "json" = "csv",
 	) => {
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/transaction-reports/${reportId}/download?format=${format}`,
 			);
 			if (!response.ok) throw new Error("Download failed");

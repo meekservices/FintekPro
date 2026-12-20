@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 export type UserIntentType =
 	| "SESSION_INITIALIZED"
@@ -39,7 +40,7 @@ export function useUserIntent() {
 
 			// Non-blocking fire-and-forget delivery
 			if (typeof window !== "undefined") {
-				fetch("/api/user-intent/signal", {
+				authedFetch("/api/user-intent/signal", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: payload,
@@ -97,7 +98,7 @@ export function usePrewarmedContext() {
 	return useQuery({
 		queryKey: ["/api/user-intent/prewarmed"],
 		queryFn: async () => {
-			const res = await fetch("/api/user-intent/prewarmed");
+			const res = await authedFetch("/api/user-intent/prewarmed");
 			if (!res.ok) throw new Error("Failed to load pre-warmed context");
 			return res.json();
 		},

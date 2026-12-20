@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface DigiLockerDocument {
 	id: string;
@@ -111,7 +112,7 @@ export default function DigiLockerPage() {
 	// Auto-populate KYC mutation
 	const autoPopulateKYC = useMutation({
 		mutationFn: async (): Promise<{ kycData: KYCData }> => {
-			const res = await fetch("/api/digilocker/auto-populate-kyc", {
+			const res = await authedFetch("/api/digilocker/auto-populate-kyc", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 			});
@@ -137,7 +138,7 @@ export default function DigiLockerPage() {
 	// Fetch document content mutation
 	const fetchDocumentContent = useMutation({
 		mutationFn: async (documentId: string) => {
-			const res = await fetch(`/api/digilocker/documents/${documentId}/fetch`, {
+			const res = await authedFetch(`/api/digilocker/documents/${documentId}/fetch`, {
 				method: "POST",
 			});
 			if (!res.ok) throw new Error("Failed to fetch document content");
@@ -165,7 +166,7 @@ export default function DigiLockerPage() {
 		setIsInitiatingShare(true);
 
 		try {
-			const res = await fetch("/api/digilocker/initiate-sharing", {
+			const res = await authedFetch("/api/digilocker/initiate-sharing", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ docTypes: ["aadhaar", "pan"], flow: "signin" }),

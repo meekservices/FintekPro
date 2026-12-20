@@ -35,7 +35,7 @@ import {
 	Shuffle,
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	useMutualFunds,
 	useSearchMutualFunds,
@@ -457,7 +457,7 @@ export default function FundComparison() {
 			timePeriod: string;
 			comparisonType: string;
 		}) => {
-			const response = await fetch("/api/funds/compare", {
+			const response = await authedFetch("/api/funds/compare", {
 				method: "POST",
 				body: JSON.stringify(data),
 				headers: { "Content-Type": "application/json" },

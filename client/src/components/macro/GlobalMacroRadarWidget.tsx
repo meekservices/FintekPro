@@ -53,6 +53,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 interface PillarScore {
 	pillarId: string;
@@ -168,7 +169,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: leaderboardData } = useQuery<{ success: boolean; data: any[] }>({
 		queryKey: ["/api/macro/fii/leaderboard"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/fii/leaderboard");
+			const res = await authedFetch("/api/macro/fii/leaderboard");
 			if (!res.ok) throw new Error("Failed to fetch FII leaderboard");
 			return res.json();
 		},
@@ -179,7 +180,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: fiiData } = useQuery<{ success: boolean; data: any }>({
 		queryKey: ["/api/macro/fii/scorecards"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/fii/scorecards");
+			const res = await authedFetch("/api/macro/fii/scorecards");
 			if (!res.ok) throw new Error("Failed to fetch FII scorecards");
 			return res.json();
 		},
@@ -190,7 +191,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: rotationData } = useQuery<{ success: boolean; data: any }>({
 		queryKey: ["/api/macro/fii/rotation-signals"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/fii/rotation-signals");
+			const res = await authedFetch("/api/macro/fii/rotation-signals");
 			if (!res.ok) throw new Error("Failed to fetch rotation signals");
 			return res.json();
 		},
@@ -201,7 +202,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: adrData } = useQuery<{ success: boolean; data: any }>({
 		queryKey: ["/api/macro/intelligence/indian-adrs"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/intelligence/indian-adrs");
+			const res = await authedFetch("/api/macro/intelligence/indian-adrs");
 			if (!res.ok) throw new Error("Failed to fetch Indian ADRs");
 			return res.json();
 		},
@@ -212,7 +213,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: msciData } = useQuery<{ success: boolean; data: any }>({
 		queryKey: ["/api/macro/intelligence/msci-factors"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/intelligence/msci-factors");
+			const res = await authedFetch("/api/macro/intelligence/msci-factors");
 			if (!res.ok) throw new Error("Failed to fetch MSCI factors");
 			return res.json();
 		},
@@ -223,7 +224,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: creditCycleData } = useQuery<{ success: boolean; data: any }>({
 		queryKey: ["/api/macro/credit-cycle/summary"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/credit-cycle/summary");
+			const res = await authedFetch("/api/macro/credit-cycle/summary");
 			if (!res.ok) throw new Error("Failed to fetch credit cycle summary");
 			return res.json();
 		},
@@ -234,7 +235,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: usMacroData } = useQuery<{ success: boolean; data: any }>({
 		queryKey: ["/api/macro/us-indicators/summary"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/us-indicators/summary");
+			const res = await authedFetch("/api/macro/us-indicators/summary");
 			if (!res.ok) throw new Error("Failed to fetch US macro indicators");
 			return res.json();
 		},
@@ -245,7 +246,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 	const { data: tripwiresData } = useQuery<{ success: boolean; data: any[] }>({
 		queryKey: ["/api/macro/tripwires"],
 		queryFn: async () => {
-			const res = await fetch("/api/macro/tripwires");
+			const res = await authedFetch("/api/macro/tripwires");
 			if (!res.ok) throw new Error("Failed to fetch tripwires");
 			return res.json();
 		},
@@ -284,7 +285,7 @@ export function GlobalMacroRadarWidget({ asOfDate }: { asOfDate?: string } = {})
 				{ name: "Oil & Natural Gas Corp", symbol: "ONGC", weight: 15, sector: "Energy" },
 				{ name: "Sovereign Gold Bond", symbol: "SGB", weight: 15, assetClass: "Gold" },
 			];
-			const res = await fetch("/api/macro/stress-test", {
+			const res = await authedFetch("/api/macro/stress-test", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ holdings: sampleHoldings, scenario }),

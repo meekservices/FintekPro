@@ -60,6 +60,7 @@ import {
 	Phone,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 // Form Schemas
 const accountSetupSchema = z.object({
@@ -160,7 +161,7 @@ export default function CDSLServices() {
 	// Mutations
 	const accountSetupMutation = useMutation({
 		mutationFn: async (data: any) => {
-			const response = await fetch("/api/cdsl/account/setup", {
+			const response = await authedFetch("/api/cdsl/account/setup", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -183,7 +184,7 @@ export default function CDSLServices() {
 
 	const edisConsentMutation = useMutation({
 		mutationFn: async (data: any) => {
-			const response = await fetch("/api/cdsl/edis/consent", {
+			const response = await authedFetch("/api/cdsl/edis/consent", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -206,7 +207,7 @@ export default function CDSLServices() {
 
 	const pledgeCreateMutation = useMutation({
 		mutationFn: async (data: any) => {
-			const response = await fetch("/api/cdsl/pledge/create", {
+			const response = await authedFetch("/api/cdsl/pledge/create", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -229,7 +230,7 @@ export default function CDSLServices() {
 
 	const elasMutation = useMutation({
 		mutationFn: async (data: any) => {
-			const response = await fetch("/api/cdsl/elas/pledge", {
+			const response = await authedFetch("/api/cdsl/elas/pledge", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -252,7 +253,7 @@ export default function CDSLServices() {
 
 	const tpinGenerateMutation = useMutation({
 		mutationFn: async (data: any) => {
-			const response = await fetch("/api/cdsl/tpin/generate", {
+			const response = await authedFetch("/api/cdsl/tpin/generate", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -279,7 +280,7 @@ export default function CDSLServices() {
 	const holdingsQuery = useQuery({
 		queryKey: ["/api/cdsl/holdings", selectedBoId],
 		queryFn: async () => {
-			const response = await fetch(`/api/cdsl/holdings/${selectedBoId}`);
+			const response = await authedFetch(`/api/cdsl/holdings/${selectedBoId}`);
 			return response.json();
 		},
 		enabled: !!selectedBoId,

@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotAuditLogs() {
 	const [agentType, setAgentType] = useState("");
@@ -20,7 +21,7 @@ export default function CopilotAuditLogs() {
 			});
 			if (agentType) params.set("agentType", agentType);
 			if (status) params.set("status", status);
-			const r = await fetch(
+			const r = await authedFetch(
 				`/api/admin/copilot/audit-logs?${params.toString()}`,
 			);
 			return r.json();

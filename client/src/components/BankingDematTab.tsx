@@ -32,7 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Plus,
 	Edit,
@@ -146,7 +146,7 @@ export function BankingTab() {
 			setIfscError(null);
 
 			try {
-				const response = await fetch(`/api/ifsc/${ifscCode.toUpperCase()}`);
+				const response = await authedFetch(`/api/ifsc/${ifscCode.toUpperCase()}`);
 
 				if (!response.ok) {
 					const error = await response.json();

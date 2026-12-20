@@ -29,6 +29,7 @@ import {
 	TrendingDown,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface CapitalGainsReport {
 	id: string;
@@ -68,7 +69,7 @@ export function CapitalGainsReportViewer() {
 			if (selectedClientId !== "all") params.append("userId", selectedClientId);
 			if (selectedFY !== "all") params.append("financialYear", selectedFY);
 
-			const response = await fetch(`/api/capital-gains-reports?${params}`);
+			const response = await authedFetch(`/api/capital-gains-reports?${params}`);
 			if (!response.ok) throw new Error("Failed to fetch reports");
 			return response.json();
 		},
@@ -80,7 +81,7 @@ export function CapitalGainsReportViewer() {
 			financialYear: string;
 			panNumber: string;
 		}) => {
-			const response = await fetch("/api/reports/fetch-from-iris", {
+			const response = await authedFetch("/api/reports/fetch-from-iris", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(params),
@@ -136,7 +137,7 @@ export function CapitalGainsReportViewer() {
 		format: "csv" | "pdf" | "json" = "csv",
 	) => {
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/capital-gains-reports/${reportId}/download?format=${format}`,
 			);
 			if (!response.ok) throw new Error("Download failed");

@@ -312,6 +312,7 @@ export function BasketBacktestDialog({
 						<div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
 							<div className="p-3 rounded-lg border bg-card">
 								<div className="text-xs font-semibold mb-2">Constituent Contribution Breakdown</div>
+								<div className="overflow-x-auto">
 								<table className="w-full text-xs">
 									<thead className="text-[10px] uppercase text-muted-foreground border-b">
 										<tr>
@@ -334,10 +335,12 @@ export function BasketBacktestDialog({
 										))}
 									</tbody>
 								</table>
+								</div>
 							</div>
 
 							<div className="p-3 rounded-lg border bg-card">
 								<div className="text-xs font-semibold mb-2">Calendar Year Returns vs Benchmark</div>
+								<div className="overflow-x-auto">
 								<table className="w-full text-xs">
 									<thead className="text-[10px] uppercase text-muted-foreground border-b">
 										<tr>
@@ -361,6 +364,7 @@ export function BasketBacktestDialog({
 										})}
 									</tbody>
 								</table>
+								</div>
 							</div>
 						</div>
 

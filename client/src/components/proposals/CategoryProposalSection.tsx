@@ -10,7 +10,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import {
 	Brain,
@@ -122,7 +122,7 @@ export default function CategoryProposalSection({
 	const { data: proposals = [], isLoading } = useQuery({
 		queryKey: ["/api/unified-proposals/by-category", category],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unified-proposals/by-category/${category}`,
 				{ credentials: "include" },
 			);

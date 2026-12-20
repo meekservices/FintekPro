@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { LoadingState } from "@/components/LoadingState";
 import { EmptyState } from "@/components/EmptyState";
 import { format } from "date-fns";
@@ -179,7 +179,7 @@ export default function GovernmentSchemes() {
 	>({
 		queryKey: ["/api/government-schemes/consents", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/government-schemes/consents`);
+			const response = await authedFetch(`/api/government-schemes/consents`);
 			if (!response.ok) throw new Error("Failed to fetch consents");
 			return response.json();
 		},
@@ -193,7 +193,7 @@ export default function GovernmentSchemes() {
 	>({
 		queryKey: ["/api/government-schemes/epf", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/government-schemes/epf`);
+			const response = await authedFetch(`/api/government-schemes/epf`);
 			if (!response.ok) throw new Error("Failed to fetch EPF data");
 			const result = await response.json();
 			const raw = result?.data ?? result;
@@ -210,7 +210,7 @@ export default function GovernmentSchemes() {
 	>({
 		queryKey: ["/api/government-schemes/nps", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/government-schemes/nps`);
+			const response = await authedFetch(`/api/government-schemes/nps`);
 			if (!response.ok) throw new Error("Failed to fetch NPS data");
 			const result = await response.json();
 			const raw = result?.data ?? result;
@@ -227,7 +227,7 @@ export default function GovernmentSchemes() {
 	>({
 		queryKey: ["/api/government-schemes/ppf", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/government-schemes/ppf`);
+			const response = await authedFetch(`/api/government-schemes/ppf`);
 			if (!response.ok) throw new Error("Failed to fetch PPF data");
 			const result = await response.json();
 			const raw = result?.data ?? result;
@@ -244,7 +244,7 @@ export default function GovernmentSchemes() {
 	>({
 		queryKey: ["/api/government-schemes/apy", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/government-schemes/apy`);
+			const response = await authedFetch(`/api/government-schemes/apy`);
 			if (!response.ok) throw new Error("Failed to fetch APY data");
 			const result = await response.json();
 			const raw = result?.data ?? result;
@@ -261,7 +261,7 @@ export default function GovernmentSchemes() {
 	>({
 		queryKey: ["/api/government-schemes/insurance", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/government-schemes/insurance`);
+			const response = await authedFetch(`/api/government-schemes/insurance`);
 			if (!response.ok) throw new Error("Failed to fetch insurance data");
 			const result = await response.json();
 			const raw = result?.data ?? result;

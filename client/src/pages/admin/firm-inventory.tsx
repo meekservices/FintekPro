@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Card,
@@ -209,7 +209,7 @@ export default function AdminFirmInventory() {
 	} = useQuery<{ transactions: FirmTransaction[] }>({
 		queryKey: ["/api/admin/firm-inventory/transactions", page],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/firm-inventory/transactions?page=${page}&limit=50`,
 			);
 			if (!res.ok) throw new Error("Failed");

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import { Calculator, TrendingUp, AlertCircle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 interface EligibilityResult {
 	isEligible: boolean;
@@ -42,7 +43,7 @@ export function LoanEligibilityCalculator() {
 
 		setIsCalculating(true);
 		try {
-			const response = await fetch("/api/loans/eligibility", {
+			const response = await authedFetch("/api/loans/eligibility", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",

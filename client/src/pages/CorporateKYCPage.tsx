@@ -34,7 +34,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Building2,
 	Users,
@@ -140,7 +140,7 @@ export default function CorporateKYCPage() {
 	// Verify Company Mutation
 	const verifyCompanyMutation = useMutation({
 		mutationFn: async (data: z.infer<typeof companyVerificationSchema>) => {
-			const response = await fetch("/api/corporate-kyc/verify-entity", {
+			const response = await authedFetch("/api/corporate-kyc/verify-entity", {
 				method: "POST",
 				body: JSON.stringify({
 					entityType: selectedEntityType,
@@ -192,7 +192,7 @@ export default function CorporateKYCPage() {
 	// Submit Corporate KYC Mutation
 	const submitKYCMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch("/api/corporate-kyc/submit", {
+			const response = await authedFetch("/api/corporate-kyc/submit", {
 				method: "POST",
 				body: JSON.stringify({
 					entityType: selectedEntityType,

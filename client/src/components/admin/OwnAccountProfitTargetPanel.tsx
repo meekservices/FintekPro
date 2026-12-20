@@ -132,6 +132,7 @@ export default function OwnAccountProfitTargetPanel() {
 	});
 	const [msg, setMsg] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [confirmRelock, setConfirmRelock] = useState(false);
 
 	const { data: res, isLoading } = useQuery({
 		queryKey: ["own-account-profit-target"],
@@ -278,7 +279,15 @@ export default function OwnAccountProfitTargetPanel() {
 								</span>
 							</div>
 							<div style={{ color: "#94a3b8", marginTop: "0.25rem" }}>All scoped engines shown; only LIVE engines are drafted on the withdrawal date.</div>
-							<button type="button" disabled={busy} onClick={() => { if (window.confirm("Re-lock principal at current realized equity? Use this after adding or removing capital.")) void save({ resetPrincipal: true }); }} style={{ marginTop: "0.5rem", background: "#334155", color: "#fff", border: "none", borderRadius: 6, padding: "0.35rem 0.7rem", cursor: "pointer", fontSize: "0.74rem" }}>Re-lock principal</button>
+							{!confirmRelock ? (
+								<button type="button" disabled={busy} onClick={() => setConfirmRelock(true)} style={{ marginTop: "0.5rem", background: "#334155", color: "#fff", border: "none", borderRadius: 6, padding: "0.35rem 0.7rem", cursor: "pointer", fontSize: "0.74rem" }}>Re-lock principal</button>
+							) : (
+								<div style={{ marginTop: "0.5rem", display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+									<span style={{ color: "#fbbf24", fontSize: "0.72rem" }}>Re-lock principal at current realized equity?</span>
+									<button type="button" disabled={busy} onClick={() => { setConfirmRelock(false); void save({ resetPrincipal: true }); }} style={{ background: "#dc2626", color: "#fff", border: "none", borderRadius: 6, padding: "0.3rem 0.65rem", cursor: "pointer", fontSize: "0.72rem" }}>Confirm</button>
+									<button type="button" disabled={busy} onClick={() => setConfirmRelock(false)} style={{ background: "#334155", color: "#fff", border: "none", borderRadius: 6, padding: "0.3rem 0.65rem", cursor: "pointer", fontSize: "0.72rem" }}>Cancel</button>
+								</div>
+							)}
 						</div>
 					)}
 
@@ -334,6 +343,7 @@ export default function OwnAccountProfitTargetPanel() {
 					{/* Calendar */}
 					<div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 10, padding: "0.9rem", fontSize: "0.76rem" }}>
 						<div style={{ fontWeight: 700, fontSize: "0.84rem", marginBottom: "0.5rem" }}>Expiry → Withdrawal calendar</div>
+						<div className="overflow-x-auto">
 						<table style={{ width: "100%", borderCollapse: "collapse" }}>
 							<thead>
 								<tr style={{ color: "#94a3b8", textAlign: "left" }}><th>Cycle</th><th>NSE monthly expiry</th><th>Withdrawal</th></tr>
@@ -346,6 +356,7 @@ export default function OwnAccountProfitTargetPanel() {
 								))}
 							</tbody>
 						</table>
+						</div>
 						{status.recentSweeps.length > 0 && (
 							<div style={{ marginTop: "0.6rem" }}>
 								<div style={{ fontWeight: 700, marginBottom: "0.25rem" }}>Recent sweeps</div>

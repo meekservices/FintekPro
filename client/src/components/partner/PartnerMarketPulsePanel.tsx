@@ -16,6 +16,7 @@ import {
 	Clock,
 	FileSpreadsheet,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface MarketPulseIndex {
 	name: string;
@@ -99,7 +100,7 @@ export function PartnerMarketPulsePanel() {
 	} = useQuery<{ success: boolean; data: PartnerMarketPulseData }>({
 		queryKey: ["/api/partner/portal/market-pulse"],
 		queryFn: async () => {
-			const res = await fetch("/api/partner/portal/market-pulse");
+			const res = await authedFetch("/api/partner/portal/market-pulse");
 			if (!res.ok) throw new Error("Failed to load partner market pulse");
 			return res.json();
 		},
@@ -111,7 +112,7 @@ export function PartnerMarketPulsePanel() {
 	const handleForceRefresh = async () => {
 		setIsRefreshing(true);
 		try {
-			const res = await fetch("/api/partner/portal/market-pulse?refresh=true");
+			const res = await authedFetch("/api/partner/portal/market-pulse?refresh=true");
 			if (!res.ok) throw new Error("Refresh failed");
 			await refetch();
 			toast({

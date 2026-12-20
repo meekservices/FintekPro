@@ -23,6 +23,7 @@ import {
 	CheckCircle,
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 interface EMIResult {
 	emi: number;
@@ -115,7 +116,7 @@ export default function BajajFinance() {
 	const calculateEMI = async () => {
 		if (!emiForm.principal || !emiForm.interestRate || !emiForm.tenure) return;
 
-		const response = await fetch("/api/bajaj-finance/calculate-emi", {
+		const response = await authedFetch("/api/bajaj-finance/calculate-emi", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(emiForm),
@@ -131,7 +132,7 @@ export default function BajajFinance() {
 	const calculatePersonalLoan = async () => {
 		if (!personalLoanForm.amount || !personalLoanForm.tenure) return;
 
-		const response = await fetch("/api/bajaj-finance/personal-loan", {
+		const response = await authedFetch("/api/bajaj-finance/personal-loan", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(personalLoanForm),
@@ -152,7 +153,7 @@ export default function BajajFinance() {
 		)
 			return;
 
-		const response = await fetch("/api/bajaj-finance/business-loan", {
+		const response = await authedFetch("/api/bajaj-finance/business-loan", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(businessLoanForm),
@@ -168,7 +169,7 @@ export default function BajajFinance() {
 	const calculateFD = async () => {
 		if (!fdForm.amount || !fdForm.tenure) return;
 
-		const response = await fetch("/api/bajaj-finance/fixed-deposit", {
+		const response = await authedFetch("/api/bajaj-finance/fixed-deposit", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(fdForm),
@@ -189,7 +190,7 @@ export default function BajajFinance() {
 		)
 			return;
 
-		const response = await fetch("/api/bajaj-finance/check-eligibility", {
+		const response = await authedFetch("/api/bajaj-finance/check-eligibility", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(eligibilityForm),

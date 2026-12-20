@@ -63,6 +63,7 @@ import {
 	IfscResult,
 	BankDetailsForRefund,
 } from "../types";
+import { authedFetch } from "@/lib/queryClient";
 
 export const ReviewSection: React.FC = (): React.ReactElement => {
 	const {
@@ -952,7 +953,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch("/api/tax/export/itr-json", {
+									const resp = await authedFetch("/api/tax/export/itr-json", {
 										method: "POST",
 										headers: { "Content-Type": "application/json" },
 										body: JSON.stringify({
@@ -1010,7 +1011,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch("/api/tax/export/computation", {
+									const resp = await authedFetch("/api/tax/export/computation", {
 										method: "POST",
 										headers: { "Content-Type": "application/json" },
 										body: JSON.stringify({
@@ -1157,7 +1158,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 										return;
 									}
 									try {
-										const resp = await fetch("/api/tax/challan/prepare", {
+										const resp = await authedFetch("/api/tax/challan/prepare", {
 											method: "POST",
 											headers: { "Content-Type": "application/json" },
 											body: JSON.stringify({
@@ -1351,7 +1352,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												return;
 											}
 											try {
-												const resp = await fetch("/api/tax/calculator/hra", {
+												const resp = await authedFetch("/api/tax/calculator/hra", {
 													method: "POST",
 													headers: { "Content-Type": "application/json" },
 													body: JSON.stringify({
@@ -1497,7 +1498,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												return;
 											}
 											try {
-												const resp = await fetch(
+												const resp = await authedFetch(
 													"/api/tax/calculator/form10e",
 													{
 														method: "POST",
@@ -1571,7 +1572,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 										className="text-xs"
 										onClick={async (): Promise<void> => {
 											try {
-												const resp = await fetch(
+												const resp = await authedFetch(
 													"/api/tax/optimizer/suggestions",
 													{
 														method: "POST",
@@ -1665,7 +1666,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch("/api/tax/validate/pre-filing", {
+									const resp = await authedFetch("/api/tax/validate/pre-filing", {
 										method: "POST",
 										headers: { "Content-Type": "application/json" },
 										body: JSON.stringify({
@@ -1714,7 +1715,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch(
+									const resp = await authedFetch(
 										`/api/tax/refund/status?pan=${panContext?.pan || ""}&assessmentYear=${assessmentYear}`,
 									);
 									const result = await resp.json();
@@ -1736,7 +1737,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch("/api/tax/deadlines");
+									const resp = await authedFetch("/api/tax/deadlines");
 									const result = await resp.json();
 									if (result.success) {
 										setDeadlinesData(result.data);
@@ -1765,7 +1766,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch("/api/tax/reconcile/26as", {
+									const resp = await authedFetch("/api/tax/reconcile/26as", {
 										method: "POST",
 										headers: { "Content-Type": "application/json" },
 										body: JSON.stringify({
@@ -1793,7 +1794,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 							className="text-xs h-auto py-2"
 							onClick={async (): Promise<void> => {
 								try {
-									const resp = await fetch("/api/tax/efile/direct", {
+									const resp = await authedFetch("/api/tax/efile/direct", {
 										method: "POST",
 										headers: { "Content-Type": "application/json" },
 										body: JSON.stringify({
@@ -2048,7 +2049,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 											return;
 										}
 										try {
-											const resp = await fetch("/api/tax/share/email", {
+											const resp = await authedFetch("/api/tax/share/email", {
 												method: "POST",
 												headers: { "Content-Type": "application/json" },
 												body: JSON.stringify({
@@ -2090,7 +2091,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 											return;
 										}
 										try {
-											const resp = await fetch("/api/tax/share/whatsapp", {
+											const resp = await authedFetch("/api/tax/share/whatsapp", {
 												method: "POST",
 												headers: { "Content-Type": "application/json" },
 												body: JSON.stringify({
@@ -2221,7 +2222,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												)?.value;
 												if (!code) return;
 												try {
-													const resp = await fetch(
+													const resp = await authedFetch(
 														`/api/tax/lookup/ifsc/${code}`,
 													);
 													const result = await resp.json();
@@ -2254,7 +2255,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												)?.value;
 												if (!code) return;
 												try {
-													const resp = await fetch(
+													const resp = await authedFetch(
 														`/api/tax/lookup/bsr/${code}`,
 													);
 													const result = await resp.json();
@@ -2287,7 +2288,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												)?.value;
 												if (!tan) return;
 												try {
-													const resp = await fetch(
+													const resp = await authedFetch(
 														`/api/tax/lookup/tan/${tan}`,
 													);
 													const result = await resp.json();

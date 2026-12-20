@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 interface PortfolioFund {
 	mfIsin: string;
@@ -75,7 +76,7 @@ export function SIPRoutingVisualization({
 			candidateFunds.join(","),
 		],
 		queryFn: async () => {
-			const response = await fetch("/api/portfolio/optimize-sip", {
+			const response = await authedFetch("/api/portfolio/optimize-sip", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

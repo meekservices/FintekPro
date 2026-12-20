@@ -32,6 +32,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { LoadingState } from "@/components/LoadingState";
 import { format } from "date-fns";
 import { Slider } from "@/components/ui/slider";
+import { authedFetch } from "@/lib/queryClient";
 
 interface Negotiation {
 	id: string;
@@ -115,7 +116,7 @@ export default function UnlistedNegotiations() {
 			if (minPrice) params.append("minPrice", minPrice);
 			if (maxPrice) params.append("maxPrice", maxPrice);
 
-			const res = await fetch(`/api/unlisted/admin/negotiations?${params}`);
+			const res = await authedFetch(`/api/unlisted/admin/negotiations?${params}`);
 			if (!res.ok) throw new Error("Failed to fetch negotiations");
 			return res.json();
 		},

@@ -31,6 +31,16 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import {
@@ -95,6 +105,7 @@ export function DematTab() {
 	const queryClient = useQueryClient();
 	const [isAddingAccount, setIsAddingAccount] = useState(false);
 	const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+	const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
 	// Fetch demat accounts
 	const { data: dematAccounts, isLoading } = useQuery<DematAccount[]>({
@@ -238,9 +249,7 @@ export function DematTab() {
 	};
 
 	const handleDelete = (id: string) => {
-		if (window.confirm("Are you sure you want to remove this demat account?")) {
-			deleteAccountMutation.mutate(id);
-		}
+		setPendingDeleteId(id);
 	};
 
 	const handleSetDefault = (
@@ -740,6 +749,37 @@ export function DematTab() {
 					</CardContent>
 				</Card>
 			)}
+
+			<AlertDialog
+				open={pendingDeleteId !== null}
+				onOpenChange={(open) => {
+					if (!open) setPendingDeleteId(null);
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Remove Demat Account?</AlertDialogTitle>
+						<AlertDialogDescription>
+							Are you sure you want to remove this demat account from your
+							profile? You can re-add it later if needed.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+							onClick={() => {
+								if (pendingDeleteId) {
+									deleteAccountMutation.mutate(pendingDeleteId);
+								}
+								setPendingDeleteId(null);
+							}}
+						>
+							Remove Account
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }

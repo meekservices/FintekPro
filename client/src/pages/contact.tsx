@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { SiWhatsapp } from "react-icons/si";
 import { useMutation } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 const contactSchema = z.object({
 	fullName: z.string().min(1, "Full name is required"),
@@ -70,7 +71,7 @@ export default function Contact() {
 
 	const submitContactMutation = useMutation({
 		mutationFn: async (data: ContactFormData) => {
-			const response = await fetch("/api/contact/submit", {
+			const response = await authedFetch("/api/contact/submit", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",

@@ -43,6 +43,7 @@ import {
 	Filter,
 } from "lucide-react";
 import { useLocation } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 interface AuditLogEntry {
 	id: string;
@@ -107,7 +108,7 @@ export function ForensicAuditTrail() {
 			if (riskFilter !== "all") params.set("riskLevel", riskFilter);
 			if (alertId) params.set("id", alertId);
 
-			const res = await fetch(`/api/compliance/audit-log?${params.toString()}`);
+			const res = await authedFetch(`/api/compliance/audit-log?${params.toString()}`);
 			if (!res.ok) throw new Error("Failed to fetch forensic audit trail");
 			return res.json();
 		},

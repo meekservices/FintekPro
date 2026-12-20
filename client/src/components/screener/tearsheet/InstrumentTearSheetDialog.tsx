@@ -29,6 +29,7 @@ import {
 	TrendingUp,
 	Info,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 export type NonEquityInstrumentType = "mutual_fund" | "bond" | "debt" | "reit_invit" | "etf";
 
@@ -82,7 +83,7 @@ export function InstrumentTearSheetDialog({
 	}>({
 		queryKey: [`/api/screener/instruments/${encodeURIComponent(id)}/tearsheet`, instType],
 		queryFn: async () => {
-			const r = await fetch(
+			const r = await authedFetch(
 				`/api/screener/instruments/${encodeURIComponent(id)}/tearsheet?type=${encodeURIComponent(instType)}`,
 				{ credentials: "include" },
 			);
@@ -273,6 +274,7 @@ export function InstrumentTearSheetDialog({
 										{ts.mutualFundDetails.topHoldings.length === 0 ? (
 											<p className="text-xs text-muted-foreground py-4 text-center">No underlying holdings data available for this scheme.</p>
 										) : (
+											<div className="overflow-x-auto">
 											<table className="w-full text-xs">
 												<thead className="text-[10px] uppercase text-muted-foreground border-b">
 													<tr>
@@ -291,6 +293,7 @@ export function InstrumentTearSheetDialog({
 													))}
 												</tbody>
 											</table>
+											</div>
 										)}
 									</div>
 
@@ -299,6 +302,7 @@ export function InstrumentTearSheetDialog({
 										{ts.mutualFundDetails.categoryPeers.length === 0 ? (
 											<p className="text-xs text-muted-foreground py-4 text-center">No category peers found.</p>
 										) : (
+											<div className="overflow-x-auto">
 											<table className="w-full text-xs">
 												<thead className="text-[10px] uppercase text-muted-foreground border-b">
 													<tr>
@@ -319,6 +323,7 @@ export function InstrumentTearSheetDialog({
 													))}
 												</tbody>
 											</table>
+											</div>
 										)}
 										{ts.mutualFundDetails.sectorAllocation.length > 0 && (
 											<div className="pt-2 border-t space-y-1.5">
@@ -364,6 +369,7 @@ export function InstrumentTearSheetDialog({
 
 								<div className="p-3 rounded-lg border bg-card">
 									<div className="text-xs font-semibold mb-2">Duration & Convexity Price Sensitivity Matrix (Rate Shock Scenarios)</div>
+									<div className="overflow-x-auto">
 									<table className="w-full text-xs">
 										<thead className="text-[10px] uppercase text-muted-foreground border-b">
 											<tr>
@@ -386,6 +392,7 @@ export function InstrumentTearSheetDialog({
 											))}
 										</tbody>
 									</table>
+									</div>
 								</div>
 							</div>
 						)}

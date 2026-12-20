@@ -12,6 +12,7 @@ import { Clock, LogOut } from "lucide-react";
 import {
 	clearStoredSessionId,
 	clearAuthenticationFlag,
+	authedFetch,
 } from "@/lib/queryClient";
 
 interface IdleTimeoutManagerProps {
@@ -61,7 +62,7 @@ export function IdleTimeoutManager({
 		}
 
 		try {
-			await fetch("/api/logout", {
+			await authedFetch("/api/logout", {
 				method: "POST",
 				credentials: "include",
 			});

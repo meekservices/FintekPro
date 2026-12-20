@@ -100,7 +100,7 @@ import {
 import { loadSavedExportBranding } from "@/components/screener/tearsheet/ExportBrandingDialog";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectorDistributionPanel } from "@/components/screener/SectorDistributionPanel";
@@ -180,7 +180,7 @@ function GlobalStocksPanel() {
 		queryKey: ["/api/us-trading/market/screener", exchange, debouncedSearch, page],
 		queryFn: async () => {
 			const p = new URLSearchParams({ exchange, search: debouncedSearch, page: String(page), limit: String(LIMIT) });
-			const r = await fetch(`/api/us-trading/market/screener?${p}`);
+			const r = await authedFetch(`/api/us-trading/market/screener?${p}`);
 			if (!r.ok) throw new Error(await r.text());
 			return r.json();
 		},
@@ -1029,7 +1029,7 @@ export default function AgentScreener() {
 		],
 		enabled: screenerType === "stock",
 		queryFn: () =>
-			fetch(`/api/screener/stocks?${buildQueryParams()}`, {
+			authedFetch(`/api/screener/stocks?${buildQueryParams()}`, {
 				credentials: "include",
 			}).then((r) => {
 				if (!r.ok) throw new Error("Failed to fetch screener data");
@@ -1142,7 +1142,7 @@ export default function AgentScreener() {
 		],
 		enabled: isNonStockType,
 		queryFn: () =>
-			fetch(`/api/screener/instruments?${buildInstrumentParams()}`, {
+			authedFetch(`/api/screener/instruments?${buildInstrumentParams()}`, {
 				credentials: "include",
 			}).then((r) => {
 				if (!r.ok) throw new Error(`Failed to fetch ${screenerType} screener`);

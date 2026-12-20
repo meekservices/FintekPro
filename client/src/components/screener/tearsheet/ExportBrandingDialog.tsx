@@ -9,7 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Palette, RotateCcw, Save } from "lucide-react";
 
@@ -68,7 +68,7 @@ export function ExportBrandingDialog({
 		setForm(saved);
 
 		// Hydrate any empty credential fields from advisor brand profile
-		fetch("/api/agent/advisor-brand-profile", { credentials: "include" })
+		authedFetch("/api/agent/advisor-brand-profile", { credentials: "include" })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((profile) => {
 				if (!profile || typeof profile !== "object") return;

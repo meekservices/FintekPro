@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 export interface ClientCapabilities {
 	canUseAi: boolean;
@@ -20,7 +21,7 @@ export function useClientCapabilities() {
 	const query = useQuery<CapabilitiesResponse>({
 		queryKey: ["/api/fee-mode/capabilities"],
 		queryFn: async () => {
-			const response = await fetch("/api/fee-mode/capabilities", {
+			const response = await authedFetch("/api/fee-mode/capabilities", {
 				credentials: "include",
 			});
 			if (!response.ok) {

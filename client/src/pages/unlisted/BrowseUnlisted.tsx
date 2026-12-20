@@ -30,6 +30,7 @@ import { LoadingState } from "@/components/LoadingState";
 import { EmptyState } from "@/components/EmptyState";
 import { CartBadge } from "@/components/UnlistedCart";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 type UnlistedCompany = {
 	id: string;
@@ -60,7 +61,7 @@ export default function BrowseUnlisted() {
 			if (statusFilter !== "all") params.append("status", statusFilter);
 			if (sectorFilter !== "all") params.append("sector", sectorFilter);
 
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies?${params.toString()}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch companies");

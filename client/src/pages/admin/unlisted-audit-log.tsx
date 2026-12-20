@@ -50,6 +50,7 @@ import {
 	Play,
 	Eye,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface AuditEntry {
 	id: string;
@@ -177,7 +178,7 @@ export default function UnlistedAuditLog() {
 			if (actionFilter !== "all") {
 				params.set("actionType", actionFilter);
 			}
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/audit-log?${params.toString()}`,
 				{ credentials: "include" },
 			);

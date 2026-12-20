@@ -33,6 +33,7 @@ import {
   Check,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface StatuteSection {
   id: string;
@@ -259,7 +260,7 @@ export default function TaxLawHubPage() {
 
   // Load sections and corporate modules from API
   useEffect(() => {
-    fetch("/api/tax-law/sections")
+    authedFetch("/api/tax-law/sections")
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.data && data.data.length > 0) {
@@ -270,7 +271,7 @@ export default function TaxLawHubPage() {
         // Keeps fallback golden data
       });
 
-    fetch("/api/tax-law/corporate-modules")
+    authedFetch("/api/tax-law/corporate-modules")
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.data && data.data.length > 0) {
@@ -281,7 +282,7 @@ export default function TaxLawHubPage() {
         // Fallback
       });
 
-    fetch("/api/regulatory-sync/proposals")
+    authedFetch("/api/regulatory-sync/proposals")
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.data) {
@@ -295,7 +296,7 @@ export default function TaxLawHubPage() {
   const handlePollNow = async () => {
     setIsPollingRegulators(true);
     try {
-      const res = await fetch("/api/regulatory-sync/poll-now", { method: "POST" });
+      const res = await authedFetch("/api/regulatory-sync/poll-now", { method: "POST" });
       const data = await res.json();
       if (data.success) {
         setProposals(data.data.stagedProposals);
@@ -319,7 +320,7 @@ export default function TaxLawHubPage() {
   const handleApproveProposal = async (proposalId: string) => {
     setApprovingProposalId(proposalId);
     try {
-      const res = await fetch(`/api/regulatory-sync/proposals/${proposalId}/approve`, {
+      const res = await authedFetch(`/api/regulatory-sync/proposals/${proposalId}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ approverId: "compliance-head", approverRole: "compliance_officer" }),
@@ -376,7 +377,7 @@ export default function TaxLawHubPage() {
         valuationDate: new Date().toISOString().split("T")[0],
       };
 
-      const res = await fetch("/api/tax-law/cs-valuation-11ua", {
+      const res = await authedFetch("/api/tax-law/cs-valuation-11ua", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -456,7 +457,7 @@ export default function TaxLawHubPage() {
         },
       ];
 
-      const res = await fetch("/api/tax-law/audit-scan", {
+      const res = await authedFetch("/api/tax-law/audit-scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transactions: sampleTxns }),
@@ -494,7 +495,7 @@ export default function TaxLawHubPage() {
         clientType: "corporate",
       };
 
-      const res = await fetch("/api/tax-law/notice-advisor", {
+      const res = await authedFetch("/api/tax-law/notice-advisor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

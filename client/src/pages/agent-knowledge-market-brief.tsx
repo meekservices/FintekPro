@@ -37,7 +37,7 @@ import {
 	Info,
 	RotateCcw,
 } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -657,7 +657,7 @@ export default function AgentKnowledgeMarketBrief() {
 		queryKey: ["/api/knowledge-hub/sentinel/health"],
 		queryFn: async () => {
 			try {
-				const res = await fetch(`/api/knowledge-hub/sentinel/health?t=${Date.now()}`);
+				const res = await authedFetch(`/api/knowledge-hub/sentinel/health?t=${Date.now()}`);
 				if (res.ok) return await res.json();
 			} catch {}
 			return null;
@@ -668,7 +668,7 @@ export default function AgentKnowledgeMarketBrief() {
 	const handleTriggerAutoHeal = async () => {
 		setIsAutoHealing(true);
 		try {
-			const res = await fetch("/api/knowledge-hub/sentinel/auto-heal", {
+			const res = await authedFetch("/api/knowledge-hub/sentinel/auto-heal", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -706,7 +706,7 @@ export default function AgentKnowledgeMarketBrief() {
 	const handlePurgeEngine = async () => {
 		setIsPurging(true);
 		try {
-			const res = await fetch("/api/knowledge-hub/market-brief/purge", {
+			const res = await authedFetch("/api/knowledge-hub/market-brief/purge", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -765,7 +765,7 @@ export default function AgentKnowledgeMarketBrief() {
 			}
 
 			try {
-				const res = await fetch(
+				const res = await authedFetch(
 					`/api/knowledge-hub/market-brief/today?region=${selectedRegion}&t=${Date.now()}`,
 				);
 				if (res.ok) {
@@ -777,7 +777,7 @@ export default function AgentKnowledgeMarketBrief() {
 			}
 
 			try {
-				const dbEodRes = await fetch(
+				const dbEodRes = await authedFetch(
 					`/api/knowledge-hub/market-briefs?region=${selectedRegion}&status=published&limit=1`,
 				);
 				if (dbEodRes.ok) {
@@ -813,7 +813,7 @@ export default function AgentKnowledgeMarketBrief() {
 			}
 
 			try {
-				const res = await fetch(
+				const res = await authedFetch(
 					`/api/knowledge-hub/market-briefs?region=${selectedRegion}&status=published&limit=10`,
 				);
 				if (res.ok) {
@@ -849,7 +849,7 @@ export default function AgentKnowledgeMarketBrief() {
 				console.warn("GMIE apiRequest failed, trying direct fetch:", e);
 			}
 			try {
-				const res = await fetch(`/api/macro/intelligence/summary?t=${Date.now()}`);
+				const res = await authedFetch(`/api/macro/intelligence/summary?t=${Date.now()}`);
 				if (res.ok) {
 					return await res.json();
 				}
@@ -1175,7 +1175,7 @@ export default function AgentKnowledgeMarketBrief() {
 						onClick={async () => {
 							setIsSyncingAll(true);
 							try {
-								await fetch(`/api/knowledge-hub/market-brief/today?region=${selectedRegion}&refresh=true&t=${Date.now()}`);
+								await authedFetch(`/api/knowledge-hub/market-brief/today?region=${selectedRegion}&refresh=true&t=${Date.now()}`);
 								await Promise.all([
 									refetch(),
 									queryClient.invalidateQueries({ queryKey: ["/api/market/indices"] }),

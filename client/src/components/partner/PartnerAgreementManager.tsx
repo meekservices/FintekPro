@@ -21,6 +21,7 @@ import {
 	ArrowUpRight,
 	Clock,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface CommissionSchedule {
 	equityDeliveryPct?: number;
@@ -113,7 +114,7 @@ export function PartnerAgreementManager({ partnerId }: { partnerId: string }) {
 	// Mutation: Upload Agreement
 	const uploadMutation = useMutation({
 		mutationFn: async (payload: any) => {
-			const res = await fetch("/api/partner/agreements/upload", {
+			const res = await authedFetch("/api/partner/agreements/upload", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),

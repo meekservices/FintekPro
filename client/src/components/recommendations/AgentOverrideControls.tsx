@@ -35,7 +35,7 @@ import {
 	CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Settings,
 	Shield as LucideShield,
@@ -85,7 +85,7 @@ export function AgentOverrideControls({
 	}>({
 		queryKey: ["/api/recommendations/overrides", clientId],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/recommendations/overrides/${clientId}`,
 				{
 					credentials: "include",

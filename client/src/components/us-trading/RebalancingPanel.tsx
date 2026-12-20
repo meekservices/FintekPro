@@ -56,7 +56,7 @@ import {
 	AlertTriangle,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 
 interface RebalancingPortfolio {
 	id: string;
@@ -106,7 +106,7 @@ export default function RebalancingPanel({ accountId }: RebalancingPanelProps) {
 	} = useQuery<{ success: boolean; portfolios: RebalancingPortfolio[] }>({
 		queryKey: ["/api/us-trading/broker/rebalancing/portfolios"],
 		queryFn: () =>
-			fetch("/api/us-trading/broker/rebalancing/portfolios").then((r) =>
+			authedFetch("/api/us-trading/broker/rebalancing/portfolios").then((r) =>
 				r.json(),
 			),
 		staleTime: 60_000,

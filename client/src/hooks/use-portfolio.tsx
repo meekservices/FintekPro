@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import type {
 	Portfolio,
@@ -423,7 +423,7 @@ export function useSmartImport() {
 			if (prospectId) formData.append("prospectId", prospectId);
 			if (password) formData.append("password", password);
 
-			const res = await fetch("/api/portfolio/import/smart", {
+			const res = await authedFetch("/api/portfolio/import/smart", {
 				method: "POST",
 				body: formData,
 				credentials: "include",

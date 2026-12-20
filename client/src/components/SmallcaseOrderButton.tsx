@@ -18,6 +18,7 @@
 import { useState, useCallback } from "react";
 import { useSmallcaseGateway } from "../hooks/use-smallcase-gateway";
 import type { SmallcaseTransactionResponse } from "../types/smallcase-gateway";
+import { authedFetch } from "@/lib/queryClient";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -81,7 +82,7 @@ export function SmallcaseOrderButton({
 
     try {
       // Step 1: Create transaction on server
-      const txRes = await fetch("/api/smallcase/transaction/create", {
+      const txRes = await authedFetch("/api/smallcase/transaction/create", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",

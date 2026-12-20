@@ -34,6 +34,7 @@ import {
 	DeductionDetails,
 	IncomeSource,
 } from "../types";
+import { authedFetch } from "@/lib/queryClient";
 
 export const BasicInfoSection: React.FC = (): React.ReactElement => {
 	const {
@@ -377,7 +378,7 @@ export const BasicInfoSection: React.FC = (): React.ReactElement => {
 									const formData = new FormData();
 									formData.append("file", file);
 									try {
-										const resp = await fetch("/api/tax/import/itr-json", {
+										const resp = await authedFetch("/api/tax/import/itr-json", {
 											method: "POST",
 											body: formData,
 										});
@@ -447,7 +448,7 @@ export const BasicInfoSection: React.FC = (): React.ReactElement => {
 									const formData = new FormData();
 									formData.append("file", file);
 									try {
-										const resp = await fetch("/api/tax/import/ais-tis", {
+										const resp = await authedFetch("/api/tax/import/ais-tis", {
 											method: "POST",
 											body: formData,
 										});
@@ -509,7 +510,7 @@ export const BasicInfoSection: React.FC = (): React.ReactElement => {
 									formData.append("file", file);
 									formData.append("broker", "auto");
 									try {
-										const resp = await fetch("/api/tax/import/broker-cg-v2", {
+										const resp = await authedFetch("/api/tax/import/broker-cg-v2", {
 											method: "POST",
 											body: formData,
 										});

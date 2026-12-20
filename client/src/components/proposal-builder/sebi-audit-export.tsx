@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface AuditLog {
 	id: string;
@@ -90,7 +91,7 @@ export function SEBIAuditExport({
 	} = useQuery<AuditSummary>({
 		queryKey: ["/api/sebi-audit/summary", proposalId],
 		queryFn: async () => {
-			const response = await fetch(`/api/sebi-audit/summary/${proposalId}`);
+			const response = await authedFetch(`/api/sebi-audit/summary/${proposalId}`);
 			const result = await response.json();
 			if (!result.success) throw new Error(result.error);
 			return result.data;
@@ -101,7 +102,7 @@ export function SEBIAuditExport({
 
 	const handleExportCSV = async () => {
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/sebi-audit/export?proposalId=${proposalId}`,
 			);
 			if (!response.ok) throw new Error("Export failed");

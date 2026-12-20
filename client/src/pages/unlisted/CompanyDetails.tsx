@@ -43,6 +43,7 @@ import {
 	ResponsiveContainer,
 } from "recharts";
 import { format } from "date-fns";
+import { authedFetch } from "@/lib/queryClient";
 
 type UnlistedCompany = {
 	id: string;
@@ -103,7 +104,7 @@ export default function CompanyDetails() {
 		useQuery<UnlistedCompany>({
 			queryKey: ["/api/unlisted/companies", id],
 			queryFn: async () => {
-				const response = await fetch(`/api/unlisted/companies/${id}`);
+				const response = await authedFetch(`/api/unlisted/companies/${id}`);
 				if (!response.ok) throw new Error("Failed to fetch company");
 				const result = await response.json();
 				return result.data;
@@ -116,7 +117,7 @@ export default function CompanyDetails() {
 	>({
 		queryKey: ["/api/unlisted/companies", id, "financials"],
 		queryFn: async () => {
-			const response = await fetch(`/api/unlisted/companies/${id}/financials`);
+			const response = await authedFetch(`/api/unlisted/companies/${id}/financials`);
 			if (!response.ok) {
 				if (response.status === 401)
 					throw {
@@ -136,7 +137,7 @@ export default function CompanyDetails() {
 	const { data: ratios, error: ratiosError } = useQuery<CompanyRatios[]>({
 		queryKey: ["/api/unlisted/companies", id, "ratios"],
 		queryFn: async () => {
-			const response = await fetch(`/api/unlisted/companies/${id}/ratios`);
+			const response = await authedFetch(`/api/unlisted/companies/${id}/ratios`);
 			if (!response.ok) {
 				if (response.status === 401)
 					throw { status: 401, message: "Please sign in to view ratio data" };
@@ -155,7 +156,7 @@ export default function CompanyDetails() {
 	>({
 		queryKey: ["/api/unlisted/companies", id, "price-history"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies/${id}/price-history?limit=50`,
 			);
 			if (!response.ok) {

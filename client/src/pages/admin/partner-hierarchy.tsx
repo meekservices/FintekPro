@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Card,
@@ -311,7 +311,7 @@ export default function AdminPartnerHierarchy() {
 			if (auditFilter.entityId) params.set("entityId", auditFilter.entityId);
 			if (auditFilter.action) params.set("action", auditFilter.action);
 			params.set("limit", "100");
-			const res = await fetch(`/api/partner-hierarchy/audit-logs?${params}`);
+			const res = await authedFetch(`/api/partner-hierarchy/audit-logs?${params}`);
 			if (!res.ok) throw new Error("Failed");
 			const data = await res.json();
 			return Array.isArray(data) ? data : data.logs || [];
@@ -326,7 +326,7 @@ export default function AdminPartnerHierarchy() {
 		],
 		enabled: !!downlineDialog,
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/partner-hierarchy/partners/${downlineDialog!.id}/downline`,
 			);
 			if (!res.ok) throw new Error("Failed");
@@ -338,7 +338,7 @@ export default function AdminPartnerHierarchy() {
 		queryKey: ["/api/partner-hierarchy/wallet", walletDialog?.id],
 		enabled: !!walletDialog,
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/partner-hierarchy/wallet/${walletDialog!.id}`,
 			);
 			if (!res.ok) throw new Error("Failed");

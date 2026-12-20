@@ -761,7 +761,7 @@ export default function TDSCompliancePage() {
 									<Skeleton className="h-10 w-full" />
 								</div>
 							) : (
-								<div className="rounded-md border">
+								<div className="rounded-md border overflow-x-auto">
 									<table className="w-full text-sm">
 										<thead>
 											<tr className="border-b bg-muted/50">

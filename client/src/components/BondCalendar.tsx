@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Calendar,
 	CalendarDays,
@@ -674,7 +674,7 @@ export function BondCalendar() {
 
 	const handleAddToGoogleCalendar = async (eventId: string) => {
 		try {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/bond-calendar/events/${eventId}/google-calendar`,
 			);
 			const data = await res.json();

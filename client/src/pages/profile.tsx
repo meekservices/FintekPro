@@ -46,7 +46,7 @@ import {
 	DialogTrigger,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import {
 	User,
@@ -122,7 +122,7 @@ function ExchangeRatesTable({ baseCurrency }: { baseCurrency: string }) {
 	const { data: ratesData, isLoading } = useQuery({
 		queryKey: ["/api/currencies/rates", baseCurrency],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/currencies/rates?base=${baseCurrency}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch exchange rates");
@@ -842,7 +842,7 @@ export default function ProfilePage() {
 	const { data: recentOrders, isLoading: recentOrdersLoading } = useQuery({
 		queryKey: ["/api/orders", { limit: 5 }],
 		queryFn: async () => {
-			const response = await fetch("/api/orders?limit=5", {
+			const response = await authedFetch("/api/orders?limit=5", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch orders");

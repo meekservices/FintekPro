@@ -30,7 +30,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { HierarchyTab } from "../components/agent/HierarchyTab";
 import {
@@ -13100,7 +13100,7 @@ function LasTab() {
 	// ── Mutations ──────────────────────────────────────────────────────────────
 	const initiatePledge = useMutation({
 		mutationFn: async (body: Record<string, unknown>) => {
-			const res = await fetch("/api/iris/las/mf/pledge", {
+			const res = await authedFetch("/api/iris/las/mf/pledge", {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -13122,7 +13122,7 @@ function LasTab() {
 
 	const initiateSmallcaseLending = useMutation({
 		mutationFn: async (body: Record<string, unknown>) => {
-			const res = await fetch("/api/smallcase/las/transaction", {
+			const res = await authedFetch("/api/smallcase/las/transaction", {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },

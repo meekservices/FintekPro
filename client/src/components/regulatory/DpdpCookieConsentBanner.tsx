@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Shield, Lock, Cookie, Settings, Check, X } from "lucide-react";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 const CONSENT_STORAGE_KEY = "dpdp_cookie_consent_choice";
 
@@ -53,7 +54,7 @@ export function DpdpCookieConsentBanner() {
 		};
 		try {
 			localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(prefs));
-			fetch("/api/consent", {
+			authedFetch("/api/consent", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

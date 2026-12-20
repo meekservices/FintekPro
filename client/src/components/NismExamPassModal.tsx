@@ -29,7 +29,7 @@ import {
 	UserPlus,
 	Trash2,
 } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 interface PricingOutput {
@@ -387,7 +387,7 @@ ${sheet.statutoryLimits.map((r) => `<tr><td><strong>${esc(r.metric)}</strong></t
 		setIsCheckingOut(true);
 		try {
 			const idempotencyKey = `nism-${selectedPlan.code}-${courseId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-			const response = await fetch("/api/academy/nism/checkout", {
+			const response = await authedFetch("/api/academy/nism/checkout", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",

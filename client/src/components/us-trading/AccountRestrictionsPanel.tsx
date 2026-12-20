@@ -26,7 +26,7 @@ import {
 	AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	ShieldAlert,
 	ShieldCheck,
@@ -75,7 +75,7 @@ export default function AccountRestrictionsPanel({
 	}>({
 		queryKey: ["/api/us-trading/broker/accounts", accountId, "restrictions"],
 		queryFn: () =>
-			fetch(`/api/us-trading/broker/accounts/${accountId}/restrictions`).then(
+			authedFetch(`/api/us-trading/broker/accounts/${accountId}/restrictions`).then(
 				(r) => r.json(),
 			),
 		enabled: !!accountId,

@@ -45,7 +45,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 
 interface WhatsAppServiceStatus {
 	configured: boolean;
@@ -273,7 +273,7 @@ export default function WhatsAppCampaigns() {
 	>({
 		queryKey: ["/api/admin/marketing/audience/all", audienceFilter],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/admin/marketing/audience/all?filter=${actualFilter}&consentOnly=${isConsentRequired}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch audience");

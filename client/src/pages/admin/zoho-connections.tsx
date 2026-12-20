@@ -29,7 +29,7 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Trash2,
 	Plus,
@@ -113,7 +113,7 @@ export default function ZohoConnectionsPage() {
 				dataCenter,
 			});
 
-			const response = await fetch(`/api/zoho/auth/url?${params}`);
+			const response = await authedFetch(`/api/zoho/auth/url?${params}`);
 			const data = await response.json();
 
 			// Redirect to Zoho OAuth

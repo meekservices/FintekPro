@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -157,7 +157,7 @@ export default function LegalLibraryPortalPage() {
 			if (searchQuery) params.set("q", searchQuery);
 			if (domainFilter !== "all") params.set("domain", domainFilter);
 			if (actFilter !== "all") params.set("actCode", actFilter);
-			const res = await fetch(`/api/legal-library/statutes?${params.toString()}`, {
+			const res = await authedFetch(`/api/legal-library/statutes?${params.toString()}`, {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch statutes");
@@ -178,7 +178,7 @@ export default function LegalLibraryPortalPage() {
 			if (searchQuery) params.set("q", searchQuery);
 			if (domainFilter !== "all") params.set("domain", domainFilter);
 			if (treatmentFilter !== "all") params.set("treatmentStatus", treatmentFilter);
-			const res = await fetch(`/api/legal-library/precedents?${params.toString()}`, {
+			const res = await authedFetch(`/api/legal-library/precedents?${params.toString()}`, {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch precedents");
@@ -193,7 +193,7 @@ export default function LegalLibraryPortalPage() {
 			const params = new URLSearchParams();
 			if (searchQuery) params.set("q", searchQuery);
 			if (domainFilter !== "all") params.set("domain", domainFilter);
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/legal-library/problem-solvers?${params.toString()}`,
 				{ credentials: "include" },
 			);
@@ -206,7 +206,7 @@ export default function LegalLibraryPortalPage() {
 	const { data: mattersRes, refetch: refetchMatters } = useQuery<any>({
 		queryKey: ["/api/legal-library/matters"],
 		queryFn: async () => {
-			const res = await fetch("/api/legal-library/matters", {
+			const res = await authedFetch("/api/legal-library/matters", {
 				credentials: "include",
 			});
 			if (!res.ok) return { data: [] };

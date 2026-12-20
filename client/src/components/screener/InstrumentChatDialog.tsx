@@ -41,6 +41,7 @@ import {
 	HelpCircle,
 } from "lucide-react";
 import { IRIS_CONFIG } from "@shared/iris-config";
+import { authedFetch } from "@/lib/queryClient";
 
 export interface ChatInstrumentTarget {
 	type?:
@@ -240,7 +241,7 @@ Ask any question about fundamentals, valuation multiples, thematic catalysts, ri
 		try {
 			const instType = (instrument.type || instrument.assetType || "stock").toLowerCase();
 			const instSymbol = instrument.symbolOrId || instrument.symbol || instrument.id || "";
-			const res = await fetch("/api/screener/instruments/chat", {
+			const res = await authedFetch("/api/screener/instruments/chat", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

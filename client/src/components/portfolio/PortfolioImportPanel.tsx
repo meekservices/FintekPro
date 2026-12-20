@@ -62,6 +62,7 @@ import {
 	type ImportSource,
 	type ImportHistoryEntry,
 } from "@/hooks/use-portfolio";
+import { authedFetch } from "@/lib/queryClient";
 
 const ASSET_TYPE_OPTIONS: { value: AssetType; label: string }[] = [
 	{ value: "equity", label: "Equity" },
@@ -221,7 +222,7 @@ export function PortfolioImportPanel({
 	// IRIS auto-fetch mutation — calls POST /api/portfolio/iris-fetch
 	const irisFetch = useMutation({
 		mutationFn: async () => {
-			const res = await fetch("/api/portfolio/iris-fetch", {
+			const res = await authedFetch("/api/portfolio/iris-fetch", {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },

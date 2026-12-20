@@ -37,7 +37,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient as qc } from "@/lib/queryClient";
+import { apiRequest, queryClient as qc, authedFetch } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import {
 	Brain,
@@ -257,7 +257,7 @@ export default function MyProposalsPage() {
 	} = useQuery({
 		queryKey: ["/api/unified-proposals"],
 		queryFn: async () => {
-			const response = await fetch("/api/unified-proposals", {
+			const response = await authedFetch("/api/unified-proposals", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch proposals");

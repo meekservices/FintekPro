@@ -32,6 +32,7 @@ import {
 	Download,
 	IndianRupee,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface Transaction {
 	id: string;
@@ -116,7 +117,7 @@ export function ClientTransactionHistory({
 			params.append("limit", limit.toString());
 			params.append("offset", (page * limit).toString());
 
-			const response = await fetch(`/api/client/transactions?${params}`, {
+			const response = await authedFetch(`/api/client/transactions?${params}`, {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch transactions");

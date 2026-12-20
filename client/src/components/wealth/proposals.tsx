@@ -12,6 +12,18 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/hooks/use-toast";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
+import {
 	TrendingUp,
 	Target,
 	AlertTriangle,
@@ -28,7 +40,7 @@ import {
 	Send,
 	FlaskConical,
 } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { PortfolioBacktestModal } from "@/components/wealth/PortfolioBacktestModal";
 
 interface ProposalItem {
@@ -54,8 +66,10 @@ interface ProposalsProps {
 }
 
 export function Proposals({ portfolioId }: ProposalsProps) {
+	const { toast } = useToast();
 	const [selectedProposals, setSelectedProposals] = useState<string[]>([]);
 	const [showBacktest, setShowBacktest] = useState(false);
+	const [showExecuteConfirm, setShowExecuteConfirm] = useState(false);
 	const queryClient = useQueryClient();
 
 	// Fetch investment proposals
@@ -66,13 +80,13 @@ export function Proposals({ portfolioId }: ProposalsProps) {
 		refetch,
 	} = useQuery<ProposalItem[]>({
 		queryKey: ["/api/proposals", portfolioId],
-		refetchInterval: 30000, // Refresh every 30 seconds
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 180_000, "nse"),
 	});
 
 	// Execute proposals mutation
 	const executeProposalsMutation = useMutation({
 		mutationFn: async (proposalIds: string[]) => {
-			const response = await fetch(`/api/proposals/execute`, {
+			const response = await authedFetch(`/api/proposals/execute`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ proposalIds, portfolioId }),
@@ -85,13 +99,20 @@ export function Proposals({ portfolioId }: ProposalsProps) {
 				queryKey: ["/api/proposals", portfolioId],
 			});
 			setSelectedProposals([]);
-			alert(
-				"Proposals executed successfully! Your investment orders have been placed through MF Central.",
-			);
+			setShowExecuteConfirm(false);
+			toast({
+				title: "Proposals Executed",
+				description:
+					"Your investment orders have been submitted through MF Central.",
+			});
 		},
-		onError: (error) => {
-			console.error("Failed to execute proposals:", error);
-			alert("Failed to execute proposals. Please try again.");
+		onError: () => {
+			setShowExecuteConfirm(false);
+			toast({
+				title: "Execution Failed",
+				description: "Failed to execute proposals. Please try again.",
+				variant: "destructive",
+			});
 		},
 	});
 
@@ -157,25 +178,22 @@ export function Proposals({ portfolioId }: ProposalsProps) {
 
 	const handleExecuteSelected = () => {
 		if (selectedProposals.length === 0) {
-			alert("Please select at least one proposal to execute.");
+			toast({
+				title: "No Proposals Selected",
+				description: "Please select at least one proposal to execute.",
+				variant: "destructive",
+			});
 			return;
 		}
-
-		const selectedItems =
-			proposals?.filter((p) => selectedProposals.includes(p.id)) || [];
-		const totalAmount = selectedItems.reduce(
-			(sum, item) => sum + item.amount,
-			0,
-		);
-
-		if (
-			confirm(
-				`Execute ${selectedProposals.length} proposals with total amount ${formatCurrency(totalAmount)}?`,
-			)
-		) {
-			executeProposalsMutation.mutate(selectedProposals);
-		}
+		setShowExecuteConfirm(true);
 	};
+
+	const selectedItemsForConfirm =
+		proposals?.filter((p) => selectedProposals.includes(p.id)) || [];
+	const selectedConfirmTotal = selectedItemsForConfirm.reduce(
+		(sum, item) => sum + item.amount,
+		0,
+	);
 
 	if (isLoading) {
 		return (
@@ -475,6 +493,54 @@ export function Proposals({ portfolioId }: ProposalsProps) {
 					</CardContent>
 				</Card>
 			)}
+
+			{/* FASP-AI v1.0 Explicit User Confirmation Dialog */}
+			<AlertDialog open={showExecuteConfirm} onOpenChange={setShowExecuteConfirm}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle className="flex items-center gap-2">
+							<LucideShield className="w-5 h-5 text-primary" />
+							Confirm Proposal Execution
+						</AlertDialogTitle>
+						<AlertDialogDescription className="space-y-2 text-left">
+							<p>
+								You are about to submit{" "}
+								<strong className="text-foreground">
+									{selectedProposals.length} investment proposal
+									{selectedProposals.length === 1 ? "" : "s"}
+								</strong>{" "}
+								totalling{" "}
+								<strong className="text-foreground">
+									{formatCurrency(selectedConfirmTotal)}
+								</strong>{" "}
+								via MF Central.
+							</p>
+							<p className="text-xs rounded-md border border-amber-300/60 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-800/60 p-2.5 text-amber-900 dark:text-amber-200">
+								<strong>Risk Disclosure (FASP-AI v1.0):</strong> AI recommendations
+								are decision-support only and never execute autonomously. Mutual fund
+								and market-linked investments are subject to market risks; please read
+								all scheme-related documents carefully before confirming.
+							</p>
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={executeProposalsMutation.isPending}>
+							Cancel
+						</AlertDialogCancel>
+						<AlertDialogAction
+							disabled={executeProposalsMutation.isPending}
+							onClick={(e) => {
+								e.preventDefault();
+								executeProposalsMutation.mutate(selectedProposals);
+							}}
+						>
+							{executeProposalsMutation.isPending
+								? "Submitting..."
+								: "Confirm & Execute"}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 
 			{/* Universal Proposals Backtesting Modal */}
 			<PortfolioBacktestModal

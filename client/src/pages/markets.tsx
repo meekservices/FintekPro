@@ -17,7 +17,7 @@ import { useMarketQuote, useMarketIndices } from "@/hooks/use-market-data";
 import { GLOBAL_INDICES } from "@/lib/constants";
 import { useState, } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	StoryViewer,
 	type MarketStoryData,
@@ -63,7 +63,7 @@ export default function Markets() {
 	const { data: exchangeRates } = useQuery({
 		queryKey: ["/api/currencies/rates", selectedCurrency],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/currencies/rates?base=${selectedCurrency}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch exchange rates");

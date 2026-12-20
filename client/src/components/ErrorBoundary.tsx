@@ -17,7 +17,7 @@ import {
 	MessageSquare,
 	Send,
 } from "lucide-react";
-import { ApiError } from "@/lib/queryClient";
+import { ApiError, authedFetch } from "@/lib/queryClient";
 import { trackException } from "@/lib/error-tracking";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -107,7 +107,7 @@ export class ErrorBoundary extends Component<Props, State> {
 		this.setState({ feedbackSubmitting: true });
 
 		try {
-			const response = await fetch("/api/errors/feedback", {
+			const response = await authedFetch("/api/errors/feedback", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

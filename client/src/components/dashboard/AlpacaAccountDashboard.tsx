@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	LineChart,
 	Line,
@@ -329,7 +329,7 @@ function PortfolioChart({
 	}>({
 		queryKey: ["/api/us-trading/alpaca/portfolio/history", period],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/alpaca/portfolio/history?period=${period}&timeframe=${PERIOD_TIMEFRAME[period]}`,
 			).then((r) => r.json()),
 		staleTime: 60000,
@@ -644,7 +644,7 @@ function OrdersTable({
 	}>({
 		queryKey: ["/api/us-trading/alpaca/orders", statusFilter],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/alpaca/orders?status=${statusFilter}&limit=50`,
 			).then((r) => r.json()),
 		staleTime: 15000,
@@ -1066,7 +1066,7 @@ function WalletTab({ accountId }: { accountId: string }) {
 			"ach-relationships",
 		],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/accounts/${accountId}/ach-relationships`,
 			).then((r) => r.json()),
 		staleTime: 60000,
@@ -1079,7 +1079,7 @@ function WalletTab({ accountId }: { accountId: string }) {
 	} = useQuery<{ transfers: Transfer[] }>({
 		queryKey: ["/api/us-trading/broker/accounts", accountId, "transfers"],
 		queryFn: () =>
-			fetch(`/api/us-trading/broker/accounts/${accountId}/transfers`).then(
+			authedFetch(`/api/us-trading/broker/accounts/${accountId}/transfers`).then(
 				(r) => r.json(),
 			),
 		staleTime: 30000,
@@ -1571,7 +1571,7 @@ function ActivitiesTab({ accountId }: { accountId: string }) {
 		queryFn: () => {
 			const params =
 				activityType !== "all" ? `?activity_type=${activityType}` : "";
-			return fetch(
+			return authedFetch(
 				`/api/us-trading/broker/accounts/${accountId}/activities${params}`,
 			).then((r) => r.json());
 		},
@@ -1885,7 +1885,7 @@ function DocumentsTab({ accountId }: { accountId: string }) {
 	}>({
 		queryKey: ["/api/us-trading/broker/accounts", accountId, "documents"],
 		queryFn: () =>
-			fetch(`/api/us-trading/broker/accounts/${accountId}/documents`).then(
+			authedFetch(`/api/us-trading/broker/accounts/${accountId}/documents`).then(
 				(r) => r.json(),
 			),
 		staleTime: 120000,
@@ -1893,7 +1893,7 @@ function DocumentsTab({ accountId }: { accountId: string }) {
 
 	const downloadMutation = useMutation({
 		mutationFn: (docId: string) =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/accounts/${accountId}/documents/${docId}/download`,
 			).then((r) => r.json()),
 		onSuccess: (data: any) => {
@@ -2196,7 +2196,7 @@ function LrsTrackerCard() {
 	}>({
 		queryKey: ["/api/global-advisory/lrs/status"],
 		queryFn: () =>
-			fetch("/api/global-advisory/lrs/status").then((r) => r.json()),
+			authedFetch("/api/global-advisory/lrs/status").then((r) => r.json()),
 		staleTime: 120_000,
 	});
 

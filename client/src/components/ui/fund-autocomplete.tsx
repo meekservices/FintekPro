@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useDebounce } from "@/hooks/use-debounce";
+import { authedFetch } from "@/lib/queryClient";
 
 export interface FundOption {
 	schemeCode: string;
@@ -53,7 +54,7 @@ export function FundAutocomplete({
 
 		setIsLoading(true);
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/mutual-funds/autocomplete?q=${encodeURIComponent(query)}&limit=15`,
 			);
 			const data = await response.json();

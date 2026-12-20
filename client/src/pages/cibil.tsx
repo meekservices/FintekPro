@@ -29,8 +29,10 @@ import {
 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Cibil() {
+	const { toast } = useToast();
 	// Navigation state for responsive layout
 	const [isNavCollapsed, setIsNavCollapsed] = useState(() => {
 		try {
@@ -140,7 +142,11 @@ export default function Cibil() {
 
 	const handleCreditCheck = () => {
 		if (!consentGiven) {
-			alert("Please provide consent to check your credit score");
+			toast({
+				title: "Consent Required",
+				description: "Please provide consent to check your credit score.",
+				variant: "destructive",
+			});
 			return;
 		}
 

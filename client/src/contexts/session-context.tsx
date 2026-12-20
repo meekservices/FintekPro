@@ -10,6 +10,7 @@ import {
 import {
 	clearAuthenticationFlag,
 	clearStoredSessionId,
+	authedFetch,
 } from "@/lib/queryClient";
 
 interface RetryContext {
@@ -71,7 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 		isLoggingOut.current = true;
 
 		try {
-			await fetch("/api/logout", {
+			await authedFetch("/api/logout", {
 				method: "POST",
 				credentials: "include",
 			});

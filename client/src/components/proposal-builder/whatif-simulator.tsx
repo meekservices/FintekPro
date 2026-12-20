@@ -21,7 +21,7 @@ import {
 	TableHeader,
 	TableRow,
 } from "@/components/ui/table";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	TrendingUp,
@@ -102,7 +102,7 @@ export function WhatIfSimulator({ proposalId }: WhatIfSimulatorProps) {
 	}>({
 		queryKey: ["/api/proposal-builder/what-if", proposalId, "scenarios"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/what-if/${proposalId}/scenarios`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch scenarios");

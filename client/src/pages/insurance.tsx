@@ -15,6 +15,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { LoadingState } from "@/components/LoadingState";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function Insurance() {
 	const [selectedType, setSelectedType] = useState<string>("all");
@@ -24,7 +25,7 @@ export default function Insurance() {
 		queryFn: async () => {
 			const params = new URLSearchParams({ category: "insurance" });
 			if (selectedType !== "all") params.append("subcategory", selectedType);
-			const res = await fetch(`/api/products?${params.toString()}`);
+			const res = await authedFetch(`/api/products?${params.toString()}`);
 			if (!res.ok) throw new Error("Failed to fetch products");
 			return res.json();
 		},

@@ -25,7 +25,7 @@ import {
 	DialogTrigger,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	FlaskConical,
 	Users,
@@ -81,7 +81,7 @@ export function ABTestingDashboard({ className = "" }: { className?: string }) {
 	}>({
 		queryKey: ["/api/admin/ab-testing/summary"],
 		queryFn: async () => {
-			const response = await fetch("/api/admin/ab-testing/summary", {
+			const response = await authedFetch("/api/admin/ab-testing/summary", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch summary");
@@ -95,7 +95,7 @@ export function ABTestingDashboard({ className = "" }: { className?: string }) {
 	}>({
 		queryKey: ["/api/admin/ab-testing/metrics"],
 		queryFn: async () => {
-			const response = await fetch("/api/admin/ab-testing/metrics", {
+			const response = await authedFetch("/api/admin/ab-testing/metrics", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch metrics");
@@ -109,7 +109,7 @@ export function ABTestingDashboard({ className = "" }: { className?: string }) {
 	}>({
 		queryKey: ["/api/admin/ab-testing/safety-thresholds"],
 		queryFn: async () => {
-			const response = await fetch("/api/admin/ab-testing/safety-thresholds", {
+			const response = await authedFetch("/api/admin/ab-testing/safety-thresholds", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch thresholds");
@@ -123,7 +123,7 @@ export function ABTestingDashboard({ className = "" }: { className?: string }) {
 	}>({
 		queryKey: ["/api/admin/recommendations/kill-switch"],
 		queryFn: async () => {
-			const response = await fetch("/api/admin/recommendations/kill-switch", {
+			const response = await authedFetch("/api/admin/recommendations/kill-switch", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch kill switch status");

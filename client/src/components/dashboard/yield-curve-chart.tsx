@@ -28,6 +28,7 @@ import {
 	ArrowUpRight,
 	ArrowDownRight,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface YieldDataPoint {
 	maturity: string;
@@ -125,7 +126,7 @@ export function YieldCurveChart() {
 	const { data: yieldData, isLoading } = useQuery<YieldCurveData>({
 		queryKey: ["/api/bonds/yield-curve/public", timeRange],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/bonds/yield-curve/public?timeRange=${timeRange}`,
 			);
 			if (!res.ok) throw new Error("Failed to fetch yield curve data");

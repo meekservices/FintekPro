@@ -95,7 +95,7 @@ import { InvestmentModal } from "@/components/InvestmentModal";
 import { KYCWarningBanner } from "@/components/KYCWarningBanner";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Sparkles,
 	ThumbsUp,
@@ -912,7 +912,7 @@ function PopularFundsSection({
 	const { data: popularFunds } = useSuspenseQuery<MutualFundData[]>({
 		queryKey: ["/api/mutual-funds/popular"],
 		queryFn: async () => {
-			const res = await fetch("/api/mutual-funds/popular");
+			const res = await authedFetch("/api/mutual-funds/popular");
 			if (!res.ok) throw new Error("Failed to fetch popular funds");
 			const result = await res.json();
 			return result.data || result;
@@ -1006,7 +1006,7 @@ function StoreFundsGrid({
 					...(storeFundHouse !== "all" && { fundHouse: storeFundHouse }),
 					...(storeSearchTerm && { search: storeSearchTerm }),
 				});
-				const res = await fetch(`/api/public/mutual-funds?${params}`);
+				const res = await authedFetch(`/api/public/mutual-funds?${params}`);
 				if (!res.ok) throw new Error("Failed to fetch published funds");
 				return res.json();
 			},
@@ -1190,6 +1190,7 @@ function StoreFundsGrid({
 }
 
 export default function MutualFunds() {
+	const { toast } = useToast();
 	const [searchTerm, setSearchTerm] = useState("");
 	const [selectedFilterCategory, setSelectedFilterCategory] = useState("All");
 	const [selectedRisk, setSelectedRisk] = useState("all");
@@ -1248,7 +1249,7 @@ export default function MutualFunds() {
 				...(storeFundHouse !== "all" && { fundHouse: storeFundHouse }),
 				...(storeSearchTerm && { search: storeSearchTerm }),
 			});
-			const res = await fetch(`/api/public/mutual-funds?${params}`);
+			const res = await authedFetch(`/api/public/mutual-funds?${params}`);
 			if (!res.ok) throw new Error("Failed to fetch published funds");
 			return res.json();
 		},
@@ -1322,7 +1323,11 @@ export default function MutualFunds() {
 		const expectedReturns = Number.parseFloat(sipReturns);
 
 		if (!monthlyAmount || !years || !expectedReturns) {
-			alert("Please fill in all fields");
+			toast({
+				title: "Missing Inputs",
+				description: "Please fill in all fields to calculate SIP returns.",
+				variant: "destructive",
+			});
 			return;
 		}
 
@@ -4299,7 +4304,12 @@ export default function MutualFunds() {
 											</p>
 											<Button
 												className="bg-finance-green hover:bg-green-700"
-												onClick={() => alert("Redirecting to SIP setup...")}
+												onClick={() =>
+													toast({
+														title: "SIP Setup",
+														description: "Select a mutual fund scheme to begin your SIP setup.",
+													})
+												}
 												data-testid="start-sip-button"
 											>
 												Start SIP Now
@@ -4327,9 +4337,11 @@ export default function MutualFunds() {
 									<Button
 										variant="outline"
 										onClick={() =>
-											alert(
-												"Please select a fund from the Explore Funds tab to start investing",
-											)
+											toast({
+												title: "Select a Fund",
+												description:
+													"Please select a fund from the Explore Funds tab to start investing.",
+											})
 										}
 									>
 										Invest Now

@@ -41,7 +41,7 @@ import {
 	Clock,
 	RefreshCw,
 } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 
@@ -132,7 +132,7 @@ export default function RiskComplianceExport() {
 
 	const exportCSV = async () => {
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/sebi-risk-profiling/compliance/export/csv?fromDate=${fromDate}&toDate=${toDate}`,
 				{ credentials: "include" },
 			);

@@ -46,7 +46,7 @@ import {
 	Shield as LucideShield,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 
 interface TrustedContactPanelProps {
 	accountId?: string;
@@ -94,7 +94,7 @@ export default function TrustedContactPanel({
 	}>({
 		queryKey: qKey,
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/accounts/${accountId}/trusted-contact`,
 			).then((r) => r.json()),
 		enabled: !!accountId,

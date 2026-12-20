@@ -73,7 +73,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 
 function EnvironmentBanner() {
 	const { data, isLoading } = useQuery<{
@@ -2603,7 +2603,7 @@ function VcipExpiryTab() {
 	}>({
 		queryKey: ["/api/admin/kyc/vcip-expiry"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/kyc/vcip-expiry");
+			const r = await authedFetch("/api/admin/kyc/vcip-expiry");
 			if (!r.ok) throw new Error("Failed to load V-CIP expiry data");
 			return r.json();
 		},
@@ -2732,7 +2732,7 @@ function AllKycSessionsTab() {
 		queryKey: ["/api/admin/kyc/sessions", outcomeFilter],
 		queryFn: async () => {
 			const param = outcomeFilter !== "all" ? `?outcome=${outcomeFilter}` : "";
-			const r = await fetch(`/api/admin/kyc/sessions${param}`);
+			const r = await authedFetch(`/api/admin/kyc/sessions${param}`);
 			if (!r.ok) throw new Error("Failed");
 			return r.json();
 		},

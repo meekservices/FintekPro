@@ -32,7 +32,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	RefreshCw,
@@ -109,7 +109,7 @@ export function SipAttribution({ proposalId }: SipAttributionProps) {
 	const { data: summary, isLoading } = useQuery<SipSummary>({
 		queryKey: ["/api/proposal-builder/sips", proposalId, "summary"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/sips/${proposalId}/summary`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch SIP summary");

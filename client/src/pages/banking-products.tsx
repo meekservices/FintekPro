@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function BankingProducts() {
 	const [selectedCategory, setSelectedCategory] = useState<string>("all");
@@ -23,7 +24,7 @@ export default function BankingProducts() {
 			const params = new URLSearchParams({ category: "banking" });
 			if (selectedCategory !== "all")
 				params.append("subcategory", selectedCategory);
-			const res = await fetch(`/api/products?${params.toString()}`);
+			const res = await authedFetch(`/api/products?${params.toString()}`);
 			if (!res.ok) throw new Error("Failed to fetch products");
 			return res.json();
 		},

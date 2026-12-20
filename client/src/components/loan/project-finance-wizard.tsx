@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/table";
 import { ScrollableTabsList } from "@/components/ScrollableTabsList";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Building2,
 	MapPin,
@@ -666,7 +666,7 @@ export default function ProjectFinanceWizard({
 				);
 				return Number.isNaN(num) ? undefined : num;
 			};
-			const res = await fetch("/api/developer-finance/match-lenders", {
+			const res = await authedFetch("/api/developer-finance/match-lenders", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				credentials: "include",

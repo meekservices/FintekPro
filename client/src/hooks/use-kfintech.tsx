@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 // API request helper
 async function apiRequest(url: string, data?: any): Promise<any> {
@@ -995,7 +996,7 @@ export function useIrisDeleteAlert() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async (alertId: string) => {
-			const res = await fetch(`/api/iris/alerts/${alertId}`, {
+			const res = await authedFetch(`/api/iris/alerts/${alertId}`, {
 				method: "DELETE",
 			});
 			if (!res.ok) throw new Error("Failed to delete alert");

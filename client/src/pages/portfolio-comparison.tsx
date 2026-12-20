@@ -37,7 +37,7 @@ import {
 	FolderOpen,
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 interface PortfolioData {
@@ -750,7 +750,7 @@ export default function PortfolioComparison() {
 			benchmarkIndex: string;
 			comparisonType: string;
 		}) => {
-			const response = await fetch("/api/portfolios/compare", {
+			const response = await authedFetch("/api/portfolios/compare", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(requestData),

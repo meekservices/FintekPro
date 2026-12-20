@@ -32,6 +32,7 @@ import {
   Clock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 // ─── Types (mirror server/services/et-markets-service.ts) ────────────────────
 
@@ -207,7 +208,7 @@ export function MarketNewsWidget({ className, compact = false }: MarketNewsWidge
   }>({
     queryKey: ["market-news-summary"],
     queryFn: async () => {
-      const res = await fetch("/api/market-news/summary");
+      const res = await authedFetch("/api/market-news/summary");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },

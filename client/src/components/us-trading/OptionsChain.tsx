@@ -47,7 +47,7 @@ import {
 	AlertTriangle,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import type { AlpacaOptionContract } from "@/components/us-trading/types";
 
 function formatExpiry(d: string) {
@@ -91,7 +91,7 @@ export default function OptionsChain({
 			const params = new URLSearchParams({ symbol: underlying, limit: "100" });
 			if (expiryFilter) params.set("expiry_from", expiryFilter);
 			if (typeFilter) params.set("type", typeFilter);
-			return fetch(`/api/us-trading/options/contracts?${params}`).then((r) =>
+			return authedFetch(`/api/us-trading/options/contracts?${params}`).then((r) =>
 				r.json(),
 			);
 		},

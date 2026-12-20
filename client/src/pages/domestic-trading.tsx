@@ -21,7 +21,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollableTabsList } from "@/components/ScrollableTabsList";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -98,7 +98,7 @@ export default function DomesticTrading() {
 	} = useQuery({
 		queryKey: ["/api/market/movers"],
 		queryFn: async () => {
-			const response = await fetch("/api/market/movers");
+			const response = await authedFetch("/api/market/movers");
 			if (!response.ok) throw new Error("Failed to fetch market data");
 			return response.json();
 		},
@@ -108,7 +108,7 @@ export default function DomesticTrading() {
 	const { data: marketStatus } = useQuery({
 		queryKey: ["/api/market/status"],
 		queryFn: async () => {
-			const response = await fetch("/api/market/status");
+			const response = await authedFetch("/api/market/status");
 			if (!response.ok) throw new Error("Failed");
 			return response.json();
 		},
@@ -118,7 +118,7 @@ export default function DomesticTrading() {
 	const { data: indicesData } = useQuery({
 		queryKey: ["/api/market/indices"],
 		queryFn: async () => {
-			const response = await fetch("/api/market/indices");
+			const response = await authedFetch("/api/market/indices");
 			if (!response.ok) throw new Error("Failed");
 			return response.json();
 		},
@@ -128,7 +128,7 @@ export default function DomesticTrading() {
 	const { data: ordersData, isLoading: ordersLoading } = useQuery({
 		queryKey: ["/api/orders"],
 		queryFn: async () => {
-			const response = await fetch("/api/orders?productType=equity&limit=20", {
+			const response = await authedFetch("/api/orders?productType=equity&limit=20", {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch orders");

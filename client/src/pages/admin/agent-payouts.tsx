@@ -29,7 +29,7 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { LoadingState } from "@/components/LoadingState";
 import {
 	IndianRupee,
@@ -136,7 +136,7 @@ export default function AdminAgentPayoutsPage() {
 	} = useQuery<{ success: boolean; data: PayoutClaim[] }>({
 		queryKey: ["/api/admin/agent-payouts/payout-claims", statusFilter],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/admin/agent-payouts/payout-claims?status=${statusFilter}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch claims");

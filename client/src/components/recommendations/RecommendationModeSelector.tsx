@@ -25,6 +25,7 @@ import {
 	Info,
 	Lock,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface RecommendationMode {
 	id: string;
@@ -60,7 +61,7 @@ export function RecommendationModeSelector({
 	}>({
 		queryKey: ["/api/recommendations/modes"],
 		queryFn: async () => {
-			const response = await fetch("/api/recommendations/modes");
+			const response = await authedFetch("/api/recommendations/modes");
 			if (!response.ok) throw new Error("Failed to fetch modes");
 			return response.json();
 		},

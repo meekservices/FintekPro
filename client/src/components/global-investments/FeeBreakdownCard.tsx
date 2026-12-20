@@ -10,6 +10,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { authedFetch } from "@/lib/queryClient";
 
 interface FeeBreakdownCardProps {
 	orderValueInr: number;
@@ -35,7 +36,7 @@ export function FeeBreakdownCard({
 	}>({
 		queryKey: ["/api/fee-mode/calculate-fees", { orderValue: orderValueInr }],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/fee-mode/calculate-fees?orderValue=${orderValueInr}`,
 				{
 					credentials: "include",

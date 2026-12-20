@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	ArrowLeft,
 	Search,
@@ -324,7 +324,7 @@ export default function SeedUnlistedPage() {
 	>({
 		queryKey: ["/api/unlisted/admin/companies"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				"/api/unlisted/admin/companies?status=active",
 			);
 			if (!response.ok) throw new Error("Failed to fetch companies");
@@ -344,7 +344,7 @@ export default function SeedUnlistedPage() {
 	} = useQuery<ReconciliationData>({
 		queryKey: ["/api/unlisted/admin/reconciliation/moneycontrol"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				"/api/unlisted/admin/reconciliation/moneycontrol",
 			);
 			if (!response.ok)
@@ -369,7 +369,7 @@ export default function SeedUnlistedPage() {
 		useQuery<UnifiedSearchResponse>({
 			queryKey: ["/api/unlisted/admin/unified-search", debouncedUnifiedSearch],
 			queryFn: async () => {
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/unlisted/admin/unified-search?q=${encodeURIComponent(debouncedUnifiedSearch)}`,
 				);
 				if (!response.ok) throw new Error("Failed to search companies");
@@ -528,7 +528,7 @@ export default function SeedUnlistedPage() {
 		}));
 
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/price-suggestions/${companyId}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch price suggestions");
@@ -717,7 +717,7 @@ export default function SeedUnlistedPage() {
 		setSyncingCompanies((prev) => new Set(prev).add(isin));
 
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				"/api/unlisted/admin/reconciliation/sync-batch",
 				{
 					method: "POST",
@@ -818,7 +818,7 @@ export default function SeedUnlistedPage() {
 				}));
 
 				try {
-					const response = await fetch(
+					const response = await authedFetch(
 						"/api/unlisted/admin/reconciliation/sync-batch",
 						{
 							method: "POST",
@@ -833,16 +833,20 @@ export default function SeedUnlistedPage() {
 					if (response.ok && result.success && result.data) {
 						totalSuccess += result.data.success?.length || 0;
 						totalFailed += result.data.failed?.length || 0;
-						result.data.failed?.forEach((f: any) =>
-							failedIsins.add(f.isin || f.name),
-						);
+						result.data.failed?.forEach((f: any) => {
+							failedIsins.add(f.isin || f.name);
+						});
 					} else {
 						totalFailed += batch.length;
-						batch.forEach((s) => failedIsins.add(s.externalCompany.isin));
+						batch.forEach((s) => {
+							failedIsins.add(s.externalCompany.isin);
+						});
 					}
 				} catch {
 					totalFailed += batch.length;
-					batch.forEach((s) => failedIsins.add(s.externalCompany.isin));
+					batch.forEach((s) => {
+						failedIsins.add(s.externalCompany.isin);
+					});
 				}
 			}
 
@@ -890,7 +894,7 @@ export default function SeedUnlistedPage() {
 
 	const handleRefreshReconciliation = async () => {
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				"/api/unlisted/admin/reconciliation/moneycontrol?refresh=true",
 			);
 			if (!response.ok) throw new Error("Failed to refresh");

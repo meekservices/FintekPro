@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 const URGENCY_COLORS: Record<string, string> = {
 	critical: "#ef4444",
@@ -41,7 +42,7 @@ export default function EmailIntelligencePage() {
 	const { data: workspaceData } = useQuery({
 		queryKey: ["copilot-workspace-status"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/mail/workspace-status");
+			const r = await authedFetch("/api/admin/copilot/mail/workspace-status");
 			return r.json();
 		},
 		retry: false,
@@ -51,7 +52,7 @@ export default function EmailIntelligencePage() {
 	const { data, isLoading } = useQuery({
 		queryKey: ["copilot-emails", filter],
 		queryFn: async () => {
-			const r = await fetch(
+			const r = await authedFetch(
 				`/api/admin/copilot/mail/inbox?limit=50${filter ? `&urgency=${filter}` : ""}`,
 			);
 			return r.json();
@@ -65,7 +66,7 @@ export default function EmailIntelligencePage() {
 		setSyncing(true);
 		setSyncError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/mail/sync", {
+			const r = await authedFetch("/api/admin/copilot/mail/sync", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -90,7 +91,7 @@ export default function EmailIntelligencePage() {
 	}
 
 	async function handleApprove(emailId: string) {
-		await fetch("/api/admin/copilot/approve", {
+		await authedFetch("/api/admin/copilot/approve", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -108,7 +109,7 @@ export default function EmailIntelligencePage() {
 		setSending(true);
 		setSendStatus(null);
 		try {
-			const resp = await fetch(`/api/admin/copilot/mail/${emailId}/send`, {
+			const resp = await authedFetch(`/api/admin/copilot/mail/${emailId}/send`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

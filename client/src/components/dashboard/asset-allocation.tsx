@@ -30,6 +30,7 @@ import {
 import { RebalanceDashboard } from "./rebalance-dashboard";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 interface AssetAllocationProps {
 	portfolioId: string;
@@ -52,7 +53,7 @@ export function AssetAllocation({ portfolioId }: AssetAllocationProps) {
 
 	const optimizeMutation = useMutation({
 		mutationFn: async (params: any) => {
-			const res = await fetch("/api/allocation/optimize", {
+			const res = await authedFetch("/api/allocation/optimize", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(params),

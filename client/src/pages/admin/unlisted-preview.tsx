@@ -37,7 +37,7 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Building2,
 	TrendingUp,
@@ -299,7 +299,7 @@ export default function UnlistedPreviewPage(): React.JSX.Element {
 	} = useQuery<UnlistedCompany>({
 		queryKey: ["/api/unlisted/admin/companies", id],
 		queryFn: async () => {
-			const response = await fetch(`/api/unlisted/admin/companies/${id}`, {
+			const response = await authedFetch(`/api/unlisted/admin/companies/${id}`, {
 				credentials: "include",
 			});
 			if (response.status === 404) return null;
@@ -324,7 +324,7 @@ export default function UnlistedPreviewPage(): React.JSX.Element {
 	} = useQuery<CompanyFinancials[]>({
 		queryKey: ["/api/unlisted/admin/companies", id, "financials"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/companies/${id}/financials`,
 				{
 					credentials: "include",
@@ -344,7 +344,7 @@ export default function UnlistedPreviewPage(): React.JSX.Element {
 	} = useQuery<CompanyRatios[]>({
 		queryKey: ["/api/unlisted/admin/companies", id, "ratios"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/companies/${id}/ratios`,
 				{
 					credentials: "include",
@@ -361,7 +361,7 @@ export default function UnlistedPreviewPage(): React.JSX.Element {
 		useQuery<DataQualityInfo>({
 			queryKey: ["/api/unlisted/admin/companies", id, "data-quality"],
 			queryFn: async () => {
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/unlisted/admin/companies/${id}/data-quality`,
 					{
 						credentials: "include",
@@ -389,10 +389,10 @@ export default function UnlistedPreviewPage(): React.JSX.Element {
 
 			const needsSectorEnrich =
 				!company?.sector ||
-				(company?.sector as string).toLowerCase().includes("unknown");
+				String(company?.sector ?? "").toLowerCase().includes("unknown");
 			const needsIndustryEnrich =
 				!company?.industry ||
-				(company?.industry as string).toLowerCase().includes("unknown");
+				String(company?.industry ?? "").toLowerCase().includes("unknown");
 
 			if (!needsSectorEnrich && !needsIndustryEnrich) return;
 

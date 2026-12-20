@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Calendar, RefreshCw, CheckCircle2, Clock } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 function toISO(d: Date) {
 	return d.toISOString().slice(0, 10);
@@ -30,7 +31,7 @@ export default function MarketCalendarPanel() {
 	}>({
 		queryKey: ["/api/us-trading/broker/calendar"],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/calendar?start=${toISO(today)}&end=${toISO(in60)}`,
 			).then((r) => r.json()),
 		staleTime: 3_600_000, // 1 hour

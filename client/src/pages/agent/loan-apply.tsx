@@ -52,7 +52,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { LoadingState } from "@/components/LoadingState";
 import {
 	Building2,
@@ -451,7 +451,7 @@ export default function AgentLoanApplyPage() {
 	>({
 		queryKey: ["/api/agent/clients-for-loan"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				"/api/admin/marketing/audience/all?filter=all&consentOnly=false",
 			);
 			if (!response.ok) return [];
@@ -547,7 +547,7 @@ export default function AgentLoanApplyPage() {
 					bankerSearchQuery.length >= 3
 						? `?search=${encodeURIComponent(bankerSearchQuery)}`
 						: "";
-				const res = await fetch(`/api/agent/loans/banker-contacts${params}`, {
+				const res = await authedFetch(`/api/agent/loans/banker-contacts${params}`, {
 					credentials: "include",
 				});
 				if (!res.ok) throw new Error("Failed to fetch contacts");
@@ -2917,7 +2917,7 @@ export default function AgentLoanApplyPage() {
 												try {
 													const formData = new FormData();
 													formData.append("file", file);
-													const res = await fetch(
+													const res = await authedFetch(
 														"/api/agent/loans/banker-contacts/import-excel",
 														{
 															method: "POST",
@@ -3171,7 +3171,7 @@ export default function AgentLoanApplyPage() {
 							const formData = new FormData(e.currentTarget);
 							const productRaw = (formData.get("productNames") as string) || "";
 							const products = productRaw
-								.split(/[,&\/]+/)
+								.split(/[,&/]+/)
 								.map((p) => p.trim().toUpperCase())
 								.filter(Boolean);
 							try {

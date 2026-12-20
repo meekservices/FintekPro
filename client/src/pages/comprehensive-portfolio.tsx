@@ -16,7 +16,7 @@ import { Separator } from "@/components/ui/separator";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient } from "@/lib/queryClient";
+import { queryClient, authedFetch } from "@/lib/queryClient";
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -114,7 +114,7 @@ export default function ComprehensivePortfolioPage() {
 	// Populate comprehensive portfolio
 	const populatePortfolioMutation = useMutation({
 		mutationFn: async (settings: PopulateSettings & { date: string }) => {
-			const response = await fetch("/api/portfolios/comprehensive/populate", {
+			const response = await authedFetch("/api/portfolios/comprehensive/populate", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -142,7 +142,7 @@ export default function ComprehensivePortfolioPage() {
 			// First try to get existing data, if not found, populate it
 			try {
 				if (!portfolioId) return null;
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/portfolios/${portfolioId}/comprehensive/${selectedDate}`,
 				);
 				if (!response.ok) {
@@ -153,7 +153,7 @@ export default function ComprehensivePortfolioPage() {
 							date: selectedDate,
 						});
 						// Retry fetching
-						const retryResponse = await fetch(
+						const retryResponse = await authedFetch(
 							`/api/portfolios/${portfolioId}/comprehensive/${selectedDate}`,
 						);
 						const retryData = await retryResponse.json();

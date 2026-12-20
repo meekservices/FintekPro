@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -207,7 +207,7 @@ export default function AdminDLMPage() {
 			if (statusFilter !== "all") params.append("status", statusFilter);
 			if (entityTypeFilter !== "all")
 				params.append("entityType", entityTypeFilter);
-			const res = await fetch(`/api/dlm/documents?${params.toString()}`, {
+			const res = await authedFetch(`/api/dlm/documents?${params.toString()}`, {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch documents");

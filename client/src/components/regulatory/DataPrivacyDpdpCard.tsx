@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export function DataPrivacyDpdpCard() {
 	const { toast } = useToast();
@@ -40,7 +41,7 @@ export function DataPrivacyDpdpCard() {
 	const handleExportData = async () => {
 		setIsExporting(true);
 		try {
-			const res = await fetch("/api/privacy/export-my-data");
+			const res = await authedFetch("/api/privacy/export-my-data");
 			if (!res.ok) {
 				throw new Error("Failed to export data");
 			}
@@ -83,7 +84,7 @@ export function DataPrivacyDpdpCard() {
 
 		setIsSubmittingErasure(true);
 		try {
-			const res = await fetch("/api/privacy/request-erasure", {
+			const res = await authedFetch("/api/privacy/request-erasure", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ reason: erasureReason }),

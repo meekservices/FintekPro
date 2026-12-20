@@ -34,7 +34,7 @@ import type { LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { Badge } from "@/components/ui/badge";
 import { MobileBottomNav } from "./mobile-bottom-nav";
 
@@ -473,7 +473,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 							className="w-full"
 							onClick={async () => {
 								try {
-									await fetch("/api/logout", {
+									await authedFetch("/api/logout", {
 										method: "POST",
 										credentials: "include",
 									});

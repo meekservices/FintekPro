@@ -19,7 +19,7 @@ import {
 	TrendingUp,
 	Globe,
 } from "lucide-react";
-import { queryClient } from "@/lib/queryClient";
+import { queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 interface KYCStatus {
@@ -51,7 +51,7 @@ export function KYCStatusCard() {
 
 	const triggerReKYCMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch("/api/profile/trigger-rekyc", {
+			const response = await authedFetch("/api/profile/trigger-rekyc", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 			});

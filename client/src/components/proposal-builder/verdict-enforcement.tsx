@@ -34,7 +34,7 @@ import {
 	DialogFooter,
 	DialogDescription,
 } from "@/components/ui/dialog";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Scale,
@@ -122,7 +122,7 @@ export function VerdictEnforcement({
 	const { data: validation } = useQuery<VerdictValidation>({
 		queryKey: ["/api/proposal-builder/verdicts", proposalId, "validate"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/verdicts/${proposalId}/validate`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch validation");
@@ -134,7 +134,7 @@ export function VerdictEnforcement({
 	const { data: summary, isLoading } = useQuery<VerdictSummary>({
 		queryKey: ["/api/proposal-builder/verdicts", proposalId, "summary"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/verdicts/${proposalId}/summary`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch summary");

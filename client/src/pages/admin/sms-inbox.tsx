@@ -46,7 +46,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { format, formatDistanceToNow } from "date-fns";
 
 interface InboundMessage {
@@ -168,7 +168,7 @@ export default function SmsInbox() {
 			params.set("limit", pageSize.toString());
 			params.set("offset", (page * pageSize).toString());
 
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/twilio/admin/messages?${params.toString()}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch messages");
@@ -189,7 +189,7 @@ export default function SmsInbox() {
 			params.set("limit", pageSize.toString());
 			params.set("offset", (page * pageSize).toString());
 
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/twilio/admin/calls?${params.toString()}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch calls");

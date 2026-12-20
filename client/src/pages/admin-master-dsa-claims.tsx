@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -213,7 +213,7 @@ export default function AdminMasterDsaClaims() {
 		{
 			queryKey: ["/api/admin/master-dsa-claims", selectedClaimId],
 			queryFn: async () => {
-				const res = await fetch(
+				const res = await authedFetch(
 					`/api/admin/master-dsa-claims/${selectedClaimId}`,
 					{ credentials: "include" },
 				);

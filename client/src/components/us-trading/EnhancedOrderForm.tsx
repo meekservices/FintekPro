@@ -37,7 +37,7 @@ import {
 	Zap,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useKycGuard } from "@/hooks/use-kyc-guard";
 import { KycGuardModal } from "@/components/kyc/KycGuardModal";
 
@@ -127,7 +127,7 @@ export default function EnhancedOrderForm({
 	}>({
 		queryKey: ["/api/us-trading/market/quote", symbol.toUpperCase()],
 		queryFn: () =>
-			fetch(`/api/us-trading/market/quote/${symbol.toUpperCase()}`).then((r) =>
+			authedFetch(`/api/us-trading/market/quote/${symbol.toUpperCase()}`).then((r) =>
 				r.json(),
 			),
 		enabled: symbol.length >= 1,

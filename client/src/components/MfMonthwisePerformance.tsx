@@ -18,7 +18,7 @@ import {
 	Calendar,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 
@@ -58,7 +58,7 @@ export function MfMonthwisePerformance({
 			months,
 		],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/mutual-funds/${schemeCode}/monthwise-performance?months=${months}`,
 			);
 			if (!response.ok)

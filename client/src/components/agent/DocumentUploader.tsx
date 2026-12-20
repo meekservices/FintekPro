@@ -14,7 +14,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { getCsrfToken, fetchCsrfToken } from "@/lib/queryClient";
+import { getCsrfToken, fetchCsrfToken, authedFetch } from "@/lib/queryClient";
 import {
 	Upload,
 	FileText,
@@ -93,7 +93,7 @@ export default function DocumentUploader({
 				}
 			};
 
-			let response = await fetch("/api/documents/upload/for-signing", {
+			let response = await authedFetch("/api/documents/upload/for-signing", {
 				method: "POST",
 				body: formData,
 				credentials: "include",
@@ -112,7 +112,7 @@ export default function DocumentUploader({
 					errData.error === "Invalid CSRF token"
 				) {
 					token = await fetchCsrfToken();
-					response = await fetch("/api/documents/upload/for-signing", {
+					response = await authedFetch("/api/documents/upload/for-signing", {
 						method: "POST",
 						body: formData,
 						credentials: "include",
@@ -125,7 +125,7 @@ export default function DocumentUploader({
 			// Retry once on 500 (storage warming up or cold start)
 			if (response.status === 500) {
 				token = await fetchCsrfToken();
-				response = await fetch("/api/documents/upload/for-signing", {
+				response = await authedFetch("/api/documents/upload/for-signing", {
 					method: "POST",
 					body: formData,
 					credentials: "include",

@@ -45,6 +45,7 @@ import {
 	TrendingDown,
 	Calculator,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface TaxLot {
 	id?: string;
@@ -134,7 +135,7 @@ export default function TaxLotsPanel({ accountId }: TaxLotsPanelProps) {
 			"positions/tax-lots",
 		],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/accounts/${accountId}/positions/tax-lots`,
 			).then((r) => r.json()),
 		enabled: !!accountId,
@@ -157,9 +158,9 @@ export default function TaxLotsPanel({ accountId }: TaxLotsPanelProps) {
 		const sym = item.symbol ?? "Unknown";
 		if (!grouped[sym]) grouped[sym] = [];
 		if (item.lots) {
-			item.lots.forEach((l: TaxLot) =>
-				grouped[sym].push({ ...l, symbol: sym }),
-			);
+			item.lots.forEach((l: TaxLot) => {
+				grouped[sym].push({ ...l, symbol: sym });
+			});
 		} else {
 			grouped[sym].push(item as TaxLot);
 		}

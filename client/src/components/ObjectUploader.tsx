@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { X, Upload, File, CheckCircle, AlertCircle } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 import {
 	Dialog,
 	DialogContent,
@@ -54,6 +55,7 @@ export function ObjectUploader({
 	children,
 	acceptedTypes = [],
 }: ObjectUploaderProps) {
+	const { toast } = useToast();
 	const [showModal, setShowModal] = useState(false);
 	const [uploadFiles, setUploadFiles] = useState<UploadFile[]>([]);
 	const [isDragging, setIsDragging] = useState(false);
@@ -78,7 +80,11 @@ export function ObjectUploader({
 		const currentFileCount = uploadFiles.length;
 
 		if (currentFileCount + fileArray.length > maxNumberOfFiles) {
-			alert(`Maximum ${maxNumberOfFiles} file(s) allowed`);
+			toast({
+				title: "File Limit Exceeded",
+				description: `Maximum ${maxNumberOfFiles} file(s) allowed.`,
+				variant: "destructive",
+			});
 			return;
 		}
 

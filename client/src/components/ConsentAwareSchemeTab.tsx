@@ -24,6 +24,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface ConsentAwareSchemeTabProps {
 	schemeType: SchemeType;
@@ -84,7 +85,7 @@ export function ConsentAwareSchemeTab({
 			if (!user?.panNumber) {
 				throw new Error("PAN number not available");
 			}
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/government-schemes/consent/${user.panNumber}/${schemeType}`,
 				{
 					credentials: "include",
@@ -107,7 +108,7 @@ export function ConsentAwareSchemeTab({
 
 	const initiateRefreshMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/government-schemes/${schemeType}/refresh`,
 				{
 					method: "POST",
@@ -159,7 +160,7 @@ export function ConsentAwareSchemeTab({
 				throw new Error("Missing challenge ID or OTP");
 			}
 
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/government-schemes/${schemeType}/otp/verify`,
 				{
 					method: "POST",

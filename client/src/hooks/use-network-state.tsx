@@ -7,6 +7,7 @@ import {
 	ReactNode,
 	useRef,
 } from "react";
+import { authedFetch } from "@/lib/queryClient";
 
 export type NetworkStatus = "online" | "offline" | "slow" | "server-error" | "initializing";
 
@@ -146,7 +147,7 @@ export function NetworkProvider({ children }: NetworkProviderProps) {
 				const controller = new AbortController();
 				const timeoutId = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
 
-				const response = await fetch("/api/health", {
+				const response = await authedFetch("/api/health", {
 					method: "HEAD",
 					signal: controller.signal,
 					cache: "no-store",

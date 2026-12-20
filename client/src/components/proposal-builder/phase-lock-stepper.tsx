@@ -26,6 +26,7 @@ import {
 	Scale,
 	FileText,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 type ProposalPhase =
 	| "risk_profile"
@@ -123,7 +124,7 @@ export function PhaseLockStepper({
 	} = useQuery<ProposalFlowStatus>({
 		queryKey: ["/api/proposal-builder/flow-state", proposalId],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/flow-state/${proposalId}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch flow status");

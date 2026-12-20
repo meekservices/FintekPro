@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 
 export interface Market {
 	id: string;
@@ -82,7 +82,7 @@ export function useAllMarkets() {
 	return useQuery<{ success: boolean; markets: Market[] }>({
 		queryKey: ["/api/global-advisory/markets", "all"],
 		queryFn: async () => {
-			const response = await fetch("/api/global-advisory/markets?all=true", {
+			const response = await authedFetch("/api/global-advisory/markets?all=true", {
 				credentials: "include",
 			});
 			return response.json();
@@ -94,7 +94,7 @@ export function useMarket(marketCode: string) {
 	return useQuery<{ success: boolean; market: Market }>({
 		queryKey: ["/api/global-advisory/markets", marketCode],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/markets/${marketCode}`,
 				{ credentials: "include" },
 			);
@@ -108,7 +108,7 @@ export function useMarketProducts(marketCode: string) {
 	return useQuery<{ success: boolean; products: MarketProduct[] }>({
 		queryKey: ["/api/global-advisory/markets", marketCode, "products"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/markets/${marketCode}/products`,
 				{ credentials: "include" },
 			);
@@ -172,7 +172,7 @@ export function useFeatureFlag(flagKey: string) {
 	return useQuery<{ success: boolean; isEnabled: boolean; flag: FeatureFlag }>({
 		queryKey: ["/api/global-advisory/feature-flags", flagKey],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/feature-flags/${flagKey}`,
 				{ credentials: "include" },
 			);
@@ -186,7 +186,7 @@ export function useCanExecuteInMarket(marketCode: string) {
 	return useQuery<{ success: boolean; canExecute: boolean; reason?: string }>({
 		queryKey: ["/api/global-advisory/can-execute", marketCode],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/can-execute/${marketCode}`,
 				{ credentials: "include" },
 			);
@@ -206,7 +206,7 @@ export function useHasAcknowledged(marketCode: string, type: string) {
 	return useQuery<{ success: boolean; hasAcknowledged: boolean }>({
 		queryKey: ["/api/global-advisory/acknowledgments/check", marketCode, type],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/acknowledgments/check/${marketCode}/${type}`,
 				{ credentials: "include" },
 			);
@@ -287,7 +287,7 @@ export function useMarketEligibilityForMarket(marketCode: string) {
 	return useQuery<{ success: boolean; eligibility: MarketEligibility }>({
 		queryKey: ["/api/global-advisory/eligibility", marketCode],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/eligibility/${marketCode}`,
 				{ credentials: "include" },
 			);
@@ -315,7 +315,7 @@ export function useCurrencyConversion(
 				from: fromCurrency,
 				to: toCurrency,
 			});
-			const response = await fetch(`/api/global-advisory/convert?${params}`, {
+			const response = await authedFetch(`/api/global-advisory/convert?${params}`, {
 				credentials: "include",
 			});
 			return response.json();
@@ -333,7 +333,7 @@ export function useExchangeRates(baseCurrency: string = "INR") {
 		queryKey: ["/api/global-advisory/exchange-rates", baseCurrency],
 		queryFn: async () => {
 			const params = new URLSearchParams({ baseCurrency });
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/exchange-rates?${params}`,
 				{ credentials: "include" },
 			);

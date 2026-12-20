@@ -52,6 +52,7 @@ import {
 	LineChart,
 	Line,
 } from "recharts";
+import { authedFetch } from "@/lib/queryClient";
 
 interface RevenueMetrics {
 	totalRevenue: number;
@@ -119,7 +120,7 @@ export default function RevenueAnalytics() {
 		useQuery<RevenueAnalyticsData>({
 			queryKey: ["/api/admin/revenue-analytics", period],
 			queryFn: async () => {
-				const response = await fetch(
+				const response = await authedFetch(
 					`/api/admin/revenue-analytics?period=${period}`,
 					{ credentials: "include" },
 				);

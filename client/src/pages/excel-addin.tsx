@@ -34,6 +34,7 @@ import {
 	Info,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface OptionRow {
 	strike: number;
@@ -154,7 +155,7 @@ export default function ExcelAddinPage() {
 	} = useQuery<ChainResponse>({
 		queryKey: ["/api/excel/chain", symbol, expiry],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/excel/chain/${symbol}${expiry ? `?expiry=${expiry}` : ""}`,
 			).then((r) => r.json()),
 		enabled: !!symbol,

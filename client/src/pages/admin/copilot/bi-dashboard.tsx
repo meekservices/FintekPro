@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotBiDashboard() {
 	const [question, setQuestion] = useState("");
@@ -15,7 +16,7 @@ export default function CopilotBiDashboard() {
 	const { data, isLoading, refetch } = useQuery({
 		queryKey: ["copilot-bi-summary"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/bi/summary");
+			const r = await authedFetch("/api/admin/copilot/bi/summary");
 			return r.json();
 		},
 	});
@@ -28,7 +29,7 @@ export default function CopilotBiDashboard() {
 		setAsking(true);
 		setAskError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/bi/ask", {
+			const r = await authedFetch("/api/admin/copilot/bi/ask", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

@@ -117,6 +117,7 @@ import {
   Pie,
   Cell,
 } from "recharts";
+import { authedFetch } from "@/lib/queryClient";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -3636,7 +3637,7 @@ function PerformancePeriodTable({ portfolioId, twrr1Y, cagr1Y, cagr3Y, cagr5Y, b
   const [perfView, setPerfView] = useState<"cagr" | "absolute" | "rolling">("cagr");
 
   useEffect(() => {
-    fetch(`/api/model-portfolios/${portfolioId}/ai-track-record`)
+    authedFetch(`/api/model-portfolios/${portfolioId}/ai-track-record`)
       .then(r => r.json())
       .then(res => { if (res.success) setLiveData(res.data?.performancePeriods ?? null); })
       .catch(() => {});
@@ -4245,7 +4246,7 @@ function PortfolioXrayTab({ portfolioId }: { portfolioId: string }) {
   const { data: resp, isLoading, error } = useQuery<{ success: boolean; data: any }>({
     queryKey: ["model-portfolio-xray", portfolioId],
     queryFn: async () => {
-      const res = await fetch(`/api/model-portfolios/${portfolioId}/xray`);
+      const res = await authedFetch(`/api/model-portfolios/${portfolioId}/xray`);
       if (!res.ok) throw new Error("Failed to load portfolio X-Ray");
       return res.json();
     },
@@ -4547,7 +4548,7 @@ function AiTrackRecordTab({ portfolioId }: { portfolioId: string }) {
   useEffect(() => {
     setLoading(true);
     setError(null);
-    fetch(`/api/model-portfolios/${portfolioId}/ai-track-record`)
+    authedFetch(`/api/model-portfolios/${portfolioId}/ai-track-record`)
       .then((r) => r.json())
       .then((res) => {
         if (res.success) setData(res.data);
@@ -4816,7 +4817,7 @@ export default function AgentModelPortfoliosPage() {
   const fetchNavHistory = async (portfolioId: string) => {
     if (navHistoryCache[portfolioId]) return; // already loaded
     try {
-      const r = await fetch(`/api/model-portfolios/${portfolioId}/nav-history?limit=24`);
+      const r = await authedFetch(`/api/model-portfolios/${portfolioId}/nav-history?limit=24`);
       if (r.ok) {
         const json = await r.json();
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -5091,7 +5092,7 @@ export default function AgentModelPortfoliosPage() {
     if (!selectedPortfolio || !canViewFullHoldings) return;
     const id = selectedPortfolio.id;
     if (proposals[id]) return;
-    fetch(`/api/model-portfolios/${id}/proposals`)
+    authedFetch(`/api/model-portfolios/${id}/proposals`)
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data?.success) {
@@ -5104,7 +5105,7 @@ export default function AgentModelPortfoliosPage() {
   // Fetch unread alert count
   useEffect(() => {
     if (!canViewFullHoldings) return;
-    fetch('/api/model-portfolios/alerts?includeRead=false')
+    authedFetch('/api/model-portfolios/alerts?includeRead=false')
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data?.success) setAlertsUnread(data.meta?.total ?? 0);
@@ -5115,7 +5116,7 @@ export default function AgentModelPortfoliosPage() {
   const handleApproveProposal = async (portfolioId: string, proposalId: string) => {
     setApprovingProposal(proposalId);
     try {
-      const res = await fetch(`/api/model-portfolios/${portfolioId}/proposals/${proposalId}/approve`, { method: 'POST' });
+      const res = await authedFetch(`/api/model-portfolios/${portfolioId}/proposals/${proposalId}/approve`, { method: 'POST' });
       const data = await res.json();
       if (data.success) {
         setProposals(prev => ({ ...prev, [portfolioId]: (prev[portfolioId] ?? []).filter(p => p.id !== proposalId) }));
@@ -5133,7 +5134,7 @@ export default function AgentModelPortfoliosPage() {
   const handleRejectProposal = async (portfolioId: string, proposalId: string) => {
     setRejectingProposal(proposalId);
     try {
-      const res = await fetch(`/api/model-portfolios/${portfolioId}/proposals/${proposalId}/reject`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Rejected by advisor' }) });
+      const res = await authedFetch(`/api/model-portfolios/${portfolioId}/proposals/${proposalId}/reject`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Rejected by advisor' }) });
       const data = await res.json();
       if (data.success) {
         setProposals(prev => ({ ...prev, [portfolioId]: (prev[portfolioId] ?? []).filter(p => p.id !== proposalId) }));
@@ -5155,7 +5156,7 @@ export default function AgentModelPortfoliosPage() {
     if (!apiData?.data) return; // Static fallback IDs don't exist in DB — skip
     const id = selectedPortfolio.id;
     if (quantSignals[id]) return; // Already cached
-    fetch(`/api/model-portfolios/${id}/quant-signals`)
+    authedFetch(`/api/model-portfolios/${id}/quant-signals`)
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data?.success && data.data) {
@@ -5176,7 +5177,7 @@ export default function AgentModelPortfoliosPage() {
       setTimeout(() => {
         const id = p.id;
         if (!id || quantSignals[id]) return; // Skip if already fetched
-        fetch(`/api/model-portfolios/${id}/quant-signals`)
+        authedFetch(`/api/model-portfolios/${id}/quant-signals`)
           .then(r => r.ok ? r.json() : null)
           .then(data => {
             if (data?.success && data.data) {
@@ -5211,7 +5212,7 @@ export default function AgentModelPortfoliosPage() {
     if (!amt || amt < 100) { setInvestPreview([]); return; }
     const timer = setTimeout(() => {
       setInvestLoading(true);
-      fetch(`/api/model-portfolios/${selectedPortfolio.id}/invest/preview?amount=${amt}&type=${investType}`)
+      authedFetch(`/api/model-portfolios/${selectedPortfolio.id}/invest/preview?amount=${amt}&type=${investType}`)
         .then(r => r.ok ? r.json() : null)
         .then(data => {
           if (data?.success) setInvestPreview(data.data.allocation ?? []);
@@ -5230,7 +5231,7 @@ export default function AgentModelPortfoliosPage() {
     const modeToUse = modeOverride ?? rebalanceMode;
     const inflowToUse = inflowOverride ?? inflowAmount;
     try {
-      const res = await fetch(`/api/model-portfolios/${portfolioId}/rebalance`, {
+      const res = await authedFetch(`/api/model-portfolios/${portfolioId}/rebalance`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
@@ -5260,7 +5261,7 @@ export default function AgentModelPortfoliosPage() {
   const handleExecuteRebalance = async (portfolioId: string) => {
     setExecutingRebalance(true);
     try {
-      const res = await fetch(`/api/model-portfolios/${portfolioId}/rebalance`, {
+      const res = await authedFetch(`/api/model-portfolios/${portfolioId}/rebalance`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
@@ -5315,14 +5316,14 @@ export default function AgentModelPortfoliosPage() {
     setTriggeringPaperAlgo(true);
     try {
       // 1. Ensure algo trading is enabled in PAPER_TRADING mode
-      await fetch(`/api/model-portfolios/${portfolioId}/algo-trading/enable`, {
+      await authedFetch(`/api/model-portfolios/${portfolioId}/algo-trading/enable`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ executionMode: "PAPER_TRADING", autoExecute: true }),
       });
 
       // 2. Execute simulated paper rebalance
-      const res = await fetch(`/api/model-portfolios/${portfolioId}/algo-trading/execute`, {
+      const res = await authedFetch(`/api/model-portfolios/${portfolioId}/algo-trading/execute`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -5355,7 +5356,7 @@ export default function AgentModelPortfoliosPage() {
   const handleRunBatchSweep = async () => {
     setRunningBatchSweep(true);
     try {
-      const res = await fetch("/api/model-portfolios/algo-trading/sweep", { method: "POST" });
+      const res = await authedFetch("/api/model-portfolios/algo-trading/sweep", { method: "POST" });
       const data = await res.json();
       if (data.success) {
         toast({
@@ -5409,7 +5410,7 @@ export default function AgentModelPortfoliosPage() {
     // 401 requests. A per-query override would bypass that guard.
     queryFn: async () => {
       const { getStoredSessionId, getStoredPinDeviceToken } = await import("@/lib/queryClient");
-      const r = await fetch(`/api/model-portfolios/${selectedPortfolio!.id}/holdings`, {
+      const r = await authedFetch(`/api/model-portfolios/${selectedPortfolio!.id}/holdings`, {
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
@@ -8356,7 +8357,7 @@ export default function AgentModelPortfoliosPage() {
                 if (!investAmount || Number.parseFloat(investAmount) < selectedPortfolio.minInvestment) return;
                 setInvestSubmitting(true);
                 try {
-                  const r = await fetch(`/api/model-portfolios/${selectedPortfolio.id}/invest`, {
+                  const r = await authedFetch(`/api/model-portfolios/${selectedPortfolio.id}/invest`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({

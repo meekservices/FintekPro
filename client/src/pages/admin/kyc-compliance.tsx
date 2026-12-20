@@ -52,7 +52,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 
 type ActiveTab = "dashboard" | "submissions" | "documents" | "alerts";
 
@@ -435,7 +435,7 @@ export default function KycCompliancePage() {
 				requiresConfirmation: false,
 				onExecute: async (items) => {
 					try {
-						const response = await fetch("/api/admin/kyc/batch-export", {
+						const response = await authedFetch("/api/admin/kyc/batch-export", {
 							method: "POST",
 							headers: { "Content-Type": "application/json" },
 							body: JSON.stringify({

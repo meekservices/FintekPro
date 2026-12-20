@@ -116,7 +116,7 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { RiskProfileViewer } from "@/components/risk-profiling/risk-profile-viewer";
@@ -136,7 +136,7 @@ function AIGovernancePanel() {
 		queryKey: ["/api/admin/ai/prompts", selectedPrompt, "history"],
 		queryFn: async () => {
 			if (!selectedPrompt) return null;
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/ai/prompts/${encodeURIComponent(selectedPrompt)}/history`,
 				{ credentials: "include" },
 			);
@@ -1313,7 +1313,7 @@ function UnlistedMarketplaceTab() {
 
 	const seedMarketplaceMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch("/api/unlisted/admin/seed", {
+			const response = await authedFetch("/api/unlisted/admin/seed", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				credentials: "include",

@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 const PRIORITY_COLORS: Record<string, string> = {
 	critical: "#ef4444",
@@ -31,7 +32,7 @@ export default function CopilotTaskManager() {
 			const params = new URLSearchParams({ limit: "50" });
 			if (statusFilter) params.set("status", statusFilter);
 			if (priorityFilter) params.set("priority", priorityFilter);
-			const r = await fetch(`/api/admin/copilot/tasks?${params.toString()}`);
+			const r = await authedFetch(`/api/admin/copilot/tasks?${params.toString()}`);
 			return r.json();
 		},
 	});
@@ -40,7 +41,7 @@ export default function CopilotTaskManager() {
 
 	async function handleStatusChange(id: string, status: string) {
 		setError(null);
-		const r = await fetch(`/api/admin/copilot/tasks/${id}`, {
+		const r = await authedFetch(`/api/admin/copilot/tasks/${id}`, {
 			method: "PATCH",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ status }),
@@ -60,7 +61,7 @@ export default function CopilotTaskManager() {
 		setSubmitting(true);
 		setError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/tasks/create", {
+			const r = await authedFetch("/api/admin/copilot/tasks/create", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

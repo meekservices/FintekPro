@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Globe,
 	Settings,
@@ -74,7 +74,7 @@ export default function GlobalAdvisoryManagement() {
 	}>({
 		queryKey: ["/api/global-advisory/markets", "all"],
 		queryFn: async () => {
-			const response = await fetch("/api/global-advisory/markets?all=true", {
+			const response = await authedFetch("/api/global-advisory/markets?all=true", {
 				credentials: "include",
 			});
 			return response.json();
@@ -87,7 +87,7 @@ export default function GlobalAdvisoryManagement() {
 	}>({
 		queryKey: ["/api/global-advisory/market-products"],
 		queryFn: async () => {
-			const response = await fetch("/api/global-advisory/market-products", {
+			const response = await authedFetch("/api/global-advisory/market-products", {
 				credentials: "include",
 			});
 			return response.json();
@@ -684,7 +684,7 @@ function AuditLogsSection() {
 			if (filters.eventType) params.set("eventType", filters.eventType);
 			params.set("limit", "50");
 
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/global-advisory/audit-logs?${params}`,
 				{ credentials: "include" },
 			);

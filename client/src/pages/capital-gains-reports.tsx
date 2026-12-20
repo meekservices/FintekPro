@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import {
 	FileText,
@@ -186,7 +186,7 @@ export default function CapitalGainsReports() {
 				...(data.transactionType && { transactionType: data.transactionType }),
 				...(data.folioNumber && { folioNumber: data.folioNumber }),
 			});
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/kfintech/capital-gains?${queryParams}`,
 			);
 			if (!response.ok) {
@@ -224,7 +224,7 @@ export default function CapitalGainsReports() {
 				...(data.transactionType && { transactionType: data.transactionType }),
 				...(data.folioNumber && { folioNumber: data.folioNumber }),
 			});
-			const response = await fetch(`/api/cams/capital-gains?${queryParams}`);
+			const response = await authedFetch(`/api/cams/capital-gains?${queryParams}`);
 			if (!response.ok) {
 				throw new Error(`HTTP error! status: ${response.status}`);
 			}
@@ -300,7 +300,7 @@ export default function CapitalGainsReports() {
 	>({
 		queryKey: ["/api/capital-gains/reports", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/capital-gains/reports/${userId}`);
+			const response = await authedFetch(`/api/capital-gains/reports/${userId}`);
 			const result = await response.json();
 			return result.data;
 		},

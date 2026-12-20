@@ -29,7 +29,7 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Bitcoin,
 	TrendingUp,
@@ -113,7 +113,7 @@ export default function CryptoTradingPanel({ accountId }: Props) {
 	}>({
 		queryKey: ["/api/us-trading/crypto/positions", accountId],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/crypto/positions${accountId ? `?account_id=${accountId}` : ""}`,
 			).then((r) => r.json()),
 		staleTime: 30_000,

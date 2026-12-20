@@ -14,6 +14,7 @@ import {
 	Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 interface KycGapItem {
 	key: string;
@@ -77,7 +78,7 @@ export function useKycGap(productCode: string) {
 	return useQuery<KycGapData>({
 		queryKey: ["/api/kyc/gap", productCode],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/kyc/gap?productCode=${encodeURIComponent(productCode)}`,
 				{
 					credentials: "include",

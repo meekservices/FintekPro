@@ -58,6 +58,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 
 import { motion, AnimatePresence } from "framer-motion";
+import { authedFetch } from "@/lib/queryClient";
 type ForecastData = {
 	date: string;
 	expectedInflow: number;
@@ -121,7 +122,7 @@ export function TreasuryDashboard() {
 
 	const syncMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch(`/api/treasury/entities/${entityId}/sync`, {
+			const response = await authedFetch(`/api/treasury/entities/${entityId}/sync`, {
 				method: "POST",
 			});
 			if (!response.ok) throw new Error("Sync failed");

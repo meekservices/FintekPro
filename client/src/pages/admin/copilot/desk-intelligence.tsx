@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotDeskIntelligence() {
 	const [filter, setFilter] = useState<"all" | "highRisk" | "slaBreach">("all");
@@ -20,7 +21,7 @@ export default function CopilotDeskIntelligence() {
 			const params = new URLSearchParams({ limit: "50" });
 			if (filter === "highRisk") params.set("isHighRisk", "true");
 			if (filter === "slaBreach") params.set("slaBreach", "true");
-			const r = await fetch(
+			const r = await authedFetch(
 				`/api/admin/copilot/desk/tickets?${params.toString()}`,
 			);
 			return r.json();
@@ -31,7 +32,7 @@ export default function CopilotDeskIntelligence() {
 		queryKey: ["copilot-desk-ticket-detail", selectedId],
 		enabled: Boolean(selectedId),
 		queryFn: async () => {
-			const r = await fetch(`/api/admin/copilot/desk/tickets/${selectedId}`);
+			const r = await authedFetch(`/api/admin/copilot/desk/tickets/${selectedId}`);
 			return r.json();
 		},
 	});
@@ -43,7 +44,7 @@ export default function CopilotDeskIntelligence() {
 		setSyncing(true);
 		setError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/desk/sync", {
+			const r = await authedFetch("/api/admin/copilot/desk/sync", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ connectionId: connectionId.trim() || "default" }),
@@ -61,7 +62,7 @@ export default function CopilotDeskIntelligence() {
 
 	async function handleDraftResponse(id: string) {
 		setError(null);
-		const r = await fetch(`/api/admin/copilot/desk/tickets/${id}/draft-response`, {
+		const r = await authedFetch(`/api/admin/copilot/desk/tickets/${id}/draft-response`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({}),
@@ -76,7 +77,7 @@ export default function CopilotDeskIntelligence() {
 
 	async function handleEscalate(id: string) {
 		setError(null);
-		const r = await fetch(`/api/admin/copilot/desk/tickets/${id}/escalate`, {
+		const r = await authedFetch(`/api/admin/copilot/desk/tickets/${id}/escalate`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({

@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	IndianRupee,
 	TrendingUp,
@@ -124,7 +124,7 @@ export default function CommissionLedgerPage() {
 			const params = new URLSearchParams();
 			if (statusFilter !== "all") params.append("status", statusFilter);
 			if (providerFilter !== "all") params.append("providerId", providerFilter);
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/loan-commission/ledger?${params.toString()}`,
 			);
 			return res.json();
@@ -145,7 +145,7 @@ export default function CommissionLedgerPage() {
 		{
 			queryKey: ["/api/loan-commission/calculate", calcAmount, calcProduct],
 			queryFn: async () => {
-				const res = await fetch("/api/loan-commission/calculate", {
+				const res = await authedFetch("/api/loan-commission/calculate", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({

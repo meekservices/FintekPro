@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useLocation } from "wouter";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 interface SearchResult {
 	stocks: Array<{ symbol: string; name: string; type: string }>;
@@ -130,7 +131,7 @@ export function GlobalSearch() {
 	}>({
 		queryKey: ["/api/features/search", { q: debouncedQuery, category }],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/features/search?q=${encodeURIComponent(debouncedQuery)}&category=${category}`,
 			);
 			return res.json();

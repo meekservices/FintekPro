@@ -32,7 +32,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Building2,
 	Search,
@@ -148,7 +148,7 @@ export default function MutualFundsSeeding() {
 			if (schemeSearchQuery) params.append("search", schemeSearchQuery);
 			params.append("limit", "100");
 
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/regular-schemes?${params.toString()}`,
 			);
 			if (!res.ok) throw new Error("Failed to fetch schemes");

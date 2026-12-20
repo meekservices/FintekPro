@@ -23,6 +23,7 @@ import {
 	AlertTriangle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { authedFetch } from "@/lib/queryClient";
 
 interface PortfolioFund {
 	mfIsin: string;
@@ -78,7 +79,7 @@ export function SIPSimulatorUI({
 			candidateFunds.join(","),
 		],
 		queryFn: async () => {
-			const response = await fetch("/api/sip/simulate", {
+			const response = await authedFetch("/api/sip/simulate", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

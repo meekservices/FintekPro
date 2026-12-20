@@ -50,6 +50,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { format } from "date-fns";
+import { authedFetch } from "@/lib/queryClient";
 
 interface ProductKnowledge {
 	id: string;
@@ -169,7 +170,7 @@ export default function AgentKnowledgeProducts() {
 				typeof f === "string" ? f : f.feature,
 			);
 
-			const res = await fetch("/api/knowledge-hub/generate-pitch", {
+			const res = await authedFetch("/api/knowledge-hub/generate-pitch", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -223,7 +224,7 @@ export default function AgentKnowledgeProducts() {
 		queryKey: ["/api/knowledge-hub/amc/schemes", selectedProduct?.title],
 		queryFn: async () => {
 			if (!selectedProduct?.title) return null;
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/knowledge-hub/amc/schemes/${encodeURIComponent(selectedProduct.title)}/factsheet`,
 			);
 			if (!res.ok) return null;
@@ -235,7 +236,7 @@ export default function AgentKnowledgeProducts() {
 	const handleSyncAmc = async () => {
 		try {
 			setIsSyncingAmc(true);
-			const res = await fetch("/api/knowledge-hub/amc/sync", { method: "POST" });
+			const res = await authedFetch("/api/knowledge-hub/amc/sync", { method: "POST" });
 			const data = await res.json();
 			if (res.ok && data.success) {
 				toast({
@@ -268,7 +269,7 @@ export default function AgentKnowledgeProducts() {
 			if (productType !== "all") params.append("productType", productType);
 			if (riskProfile !== "all") params.append("riskProfile", riskProfile);
 			params.append("status", "published");
-			const response = await fetch(`/api/knowledge-hub/products?${params}`);
+			const response = await authedFetch(`/api/knowledge-hub/products?${params}`);
 			if (!response.ok) throw new Error("Failed to fetch products");
 			return response.json();
 		},

@@ -33,6 +33,7 @@ import {
 	CheckCircle,
 	AlertCircle,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface DematAccount {
 	clientId: string;
@@ -174,7 +175,7 @@ export default function NSDLServices() {
 	// Account Opening Mutation
 	const accountOpeningMutation = useMutation({
 		mutationFn: async (data: typeof accountForm) => {
-			const response = await fetch("/api/nsdl/demat/account/open", {
+			const response = await authedFetch("/api/nsdl/demat/account/open", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -201,7 +202,7 @@ export default function NSDLServices() {
 	// OTP Generation Mutation
 	const otpMutation = useMutation({
 		mutationFn: async (data: { accountNumber: string; mobile: string }) => {
-			const response = await fetch("/api/nsdl/edis/otp/generate", {
+			const response = await authedFetch("/api/nsdl/edis/otp/generate", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -220,7 +221,7 @@ export default function NSDLServices() {
 	// eDIS Instruction Mutation
 	const edisMutation = useMutation({
 		mutationFn: async (data: typeof edisForm) => {
-			const response = await fetch("/api/nsdl/edis/instruction", {
+			const response = await authedFetch("/api/nsdl/edis/instruction", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -239,7 +240,7 @@ export default function NSDLServices() {
 	// Margin Pledge Mutation
 	const pledgeMutation = useMutation({
 		mutationFn: async (data: typeof pledgeForm) => {
-			const response = await fetch("/api/nsdl/margin/pledge/create", {
+			const response = await authedFetch("/api/nsdl/margin/pledge/create", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -259,7 +260,7 @@ export default function NSDLServices() {
 	// Loan Application Mutation
 	const loanMutation = useMutation({
 		mutationFn: async (data: typeof loanForm) => {
-			const response = await fetch("/api/nsdl/las/loan/apply", {
+			const response = await authedFetch("/api/nsdl/las/loan/apply", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),

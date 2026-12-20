@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import {
   Card,
   CardHeader,
@@ -172,7 +173,7 @@ export function DeskLicensingManager() {
   // Fetch Partner Circuit Breaker Status
   const { data: circuitData } = useQuery<{ success: boolean; data: Record<string, CircuitMetrics> }>({
     queryKey: ["/api/admin/desks/circuits"],
-    refetchInterval: 10000,
+    refetchInterval: getMarketAwareRefetchInterval(10_000, 60_000, "nse"),
   });
 
   // Fetch Multi-Partner per Product Mapping

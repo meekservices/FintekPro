@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 const SEVERITY_COLORS: Record<string, string> = {
 	critical: "#ef4444",
@@ -25,7 +26,7 @@ export default function CopilotComplianceAlerts() {
 			const params = new URLSearchParams({ limit: "50" });
 			if (severity) params.set("severity", severity);
 			if (status) params.set("status", status);
-			const r = await fetch(
+			const r = await authedFetch(
 				`/api/admin/copilot/compliance/alerts?${params.toString()}`,
 			);
 			return r.json();
@@ -36,7 +37,7 @@ export default function CopilotComplianceAlerts() {
 
 	async function handleResolve(id: string, action: "approve" | "reject") {
 		setError(null);
-		const r = await fetch("/api/admin/copilot/approve", {
+		const r = await authedFetch("/api/admin/copilot/approve", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({

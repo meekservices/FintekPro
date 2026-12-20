@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Card,
@@ -134,7 +134,7 @@ export default function JournalsPanel() {
 	}>({
 		queryKey: qKey,
 		queryFn: () =>
-			fetch("/api/us-trading/broker/journals").then((r) => r.json()),
+			authedFetch("/api/us-trading/broker/journals").then((r) => r.json()),
 		staleTime: 30_000,
 	});
 
@@ -224,7 +224,7 @@ export default function JournalsPanel() {
 			const params = new URLSearchParams({ limit: "50" });
 			if (transferDirection !== "all")
 				params.set("direction", transferDirection);
-			return fetch(`/api/us-trading/broker/transfers?${params}`).then((r) =>
+			return authedFetch(`/api/us-trading/broker/transfers?${params}`).then((r) =>
 				r.json(),
 			);
 		},

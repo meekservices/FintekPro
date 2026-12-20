@@ -64,6 +64,7 @@ import type {
 import { USFundingCard } from "@/components/social/USFundingCard";
 import { USTradingCard } from "@/components/social/USTradingCard";
 import { AlgoSignalsView } from "./algo-signals";
+import { authedFetch } from "@/lib/queryClient";
 
 // Mock data for initial design - will be replaced with real Alpaca API calls via usTradingService
 const MOCK_ACCOUNT = {
@@ -216,7 +217,7 @@ export default function AlpacaClientHub() {
 				{ riskProfile: "moderate", limit: 9 },
 			],
 			queryFn: () =>
-				fetch("/api/alpaca/market/best-buys?riskProfile=moderate&limit=9").then(
+				authedFetch("/api/alpaca/market/best-buys?riskProfile=moderate&limit=9").then(
 					(r) => r.json(),
 				),
 			staleTime: 60_000, // 1 min — screener is heavier

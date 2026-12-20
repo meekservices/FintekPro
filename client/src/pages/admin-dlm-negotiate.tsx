@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -391,7 +391,7 @@ export default function AdminDLMNegotiatePage() {
 	const { data: documentData, isLoading: documentLoading } = useQuery<any>({
 		queryKey: ["/api/dlm/documents", documentId],
 		queryFn: async () => {
-			const res = await fetch(`/api/dlm/documents/${documentId}`, {
+			const res = await authedFetch(`/api/dlm/documents/${documentId}`, {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch document");
@@ -408,7 +408,7 @@ export default function AdminDLMNegotiatePage() {
 	} = useQuery<any>({
 		queryKey: ["/api/dlm/documents", documentId, "changes"],
 		queryFn: async () => {
-			const res = await fetch(`/api/dlm/documents/${documentId}/changes`, {
+			const res = await authedFetch(`/api/dlm/documents/${documentId}/changes`, {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch changes");
@@ -425,7 +425,7 @@ export default function AdminDLMNegotiatePage() {
 	} = useQuery<any>({
 		queryKey: ["/api/dlm/documents", documentId, "comments"],
 		queryFn: async () => {
-			const res = await fetch(`/api/dlm/documents/${documentId}/comments`, {
+			const res = await authedFetch(`/api/dlm/documents/${documentId}/comments`, {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch comments");
@@ -438,7 +438,7 @@ export default function AdminDLMNegotiatePage() {
 	const { data: aiReviewData } = useQuery<any>({
 		queryKey: ["/api/dlm/documents", documentId, "ai-review"],
 		queryFn: async () => {
-			const res = await fetch(`/api/dlm/documents/${documentId}/ai-review`, {
+			const res = await authedFetch(`/api/dlm/documents/${documentId}/ai-review`, {
 				credentials: "include",
 			});
 			if (!res.ok) return null;

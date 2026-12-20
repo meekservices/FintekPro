@@ -54,7 +54,7 @@ import {
 	Cell,
 	Pie,
 } from "recharts";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 interface LoanOffer {
@@ -163,7 +163,7 @@ export default function LoanComparison() {
 				}),
 			});
 
-			const response = await fetch(`/api/loan-comparison/offers?${params}`);
+			const response = await authedFetch(`/api/loan-comparison/offers?${params}`);
 			if (!response.ok) {
 				throw new Error("Failed to fetch loan offers");
 			}

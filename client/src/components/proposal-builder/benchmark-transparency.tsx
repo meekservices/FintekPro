@@ -26,7 +26,7 @@ import {
 	DialogDescription,
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Target,
@@ -80,7 +80,7 @@ export function BenchmarkTransparency({
 				riskProfile,
 				horizonYears: String(horizonYears),
 			});
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/benchmarks/select?${params}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch benchmark");

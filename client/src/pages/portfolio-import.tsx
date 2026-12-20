@@ -21,7 +21,7 @@ import {
 	RefreshCw,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient } from "@/lib/queryClient";
+import { queryClient, authedFetch } from "@/lib/queryClient";
 import { PortfolioImportPanel } from "@/components/portfolio/PortfolioImportPanel";
 import { DataErrorBoundary } from "@/components/DataErrorBoundary";
 import { formatCurrency } from "@/lib/format";
@@ -63,7 +63,7 @@ export default function PortfolioImport() {
 	} = useQuery<ExternalHoldingsResponse>({
 		queryKey: ["/api/portfolio/external-holdings"],
 		queryFn: async () => {
-			const res = await fetch("/api/portfolio/external-holdings", {
+			const res = await authedFetch("/api/portfolio/external-holdings", {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch holdings");

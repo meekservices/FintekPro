@@ -17,7 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import {
 	FileText,
@@ -93,7 +93,7 @@ export default function ITRPrefilledPage() {
 	>({
 		queryKey: ["/api/itr/data-sources", userId],
 		queryFn: async () => {
-			const response = await fetch(`/api/itr/data-sources/${userId}`);
+			const response = await authedFetch(`/api/itr/data-sources/${userId}`);
 			const result = await response.json();
 			return result.data || [];
 		},
@@ -107,7 +107,7 @@ export default function ITRPrefilledPage() {
 	} = useQuery<ITRPrefilledData>({
 		queryKey: ["/api/itr/prefilled", userId, selectedAssessmentYear],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/itr/prefilled/${userId}?assessmentYear=${selectedAssessmentYear}`,
 			);
 			const result = await response.json();

@@ -53,7 +53,7 @@ import {
 	ShieldAlert,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import type { AlpacaAccountConfig } from "@/components/us-trading/types";
 
 interface AccountConfigPanelProps {
@@ -84,7 +84,7 @@ export default function AccountConfigPanel({
 	const { data: aprTiersData } = useQuery<{ success: boolean; tiers: any[] }>({
 		queryKey: ["/api/us-trading/cash-interest/tiers"],
 		queryFn: () =>
-			fetch("/api/us-trading/cash-interest/tiers").then((r) => r.json()),
+			authedFetch("/api/us-trading/cash-interest/tiers").then((r) => r.json()),
 		staleTime: 300_000,
 		enabled: !!accountId,
 	});
@@ -95,7 +95,7 @@ export default function AccountConfigPanel({
 	}>({
 		queryKey: ["/api/us-trading/broker/accounts", accountId, "fpsl"],
 		queryFn: () =>
-			fetch(`/api/us-trading/broker/accounts/${accountId}/fpsl/status`).then(
+			authedFetch(`/api/us-trading/broker/accounts/${accountId}/fpsl/status`).then(
 				(r) => r.json(),
 			),
 		staleTime: 60_000,
@@ -196,7 +196,7 @@ export default function AccountConfigPanel({
 	}>({
 		queryKey: ["/api/us-trading/broker/accounts", accountId, "restrictions"],
 		queryFn: () =>
-			fetch(`/api/us-trading/broker/accounts/${accountId}/restrictions`).then(
+			authedFetch(`/api/us-trading/broker/accounts/${accountId}/restrictions`).then(
 				(r) => r.json(),
 			),
 		staleTime: 60_000,

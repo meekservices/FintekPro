@@ -15,7 +15,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	FileText,
@@ -51,7 +51,7 @@ export function SmartReportBuilder({ proposalId }: SmartReportBuilderProps) {
 	}>({
 		queryKey: ["/api/proposal-builder/report-sections", proposalId],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/proposal-builder/report-sections/${proposalId}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch report sections");

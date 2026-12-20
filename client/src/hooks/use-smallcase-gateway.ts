@@ -19,6 +19,7 @@ import type {
   SmallcaseTransactionResponse,
   SmallcaseInitResponse,
 } from "../types/smallcase-gateway";
+import { authedFetch } from "@/lib/queryClient";
 
 // ── Config ─────────────────────────────────────────────────────────────────────
 
@@ -140,7 +141,7 @@ export function useSmallcaseGateway(
 
     try {
       // Fetch guest/connected auth token from our server
-      const tokenRes = await fetch("/api/smallcase/auth/token", {
+      const tokenRes = await authedFetch("/api/smallcase/auth/token", {
         method:  "GET",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -193,7 +194,7 @@ export function useSmallcaseGateway(
 
       // Persist smallcaseAuthId to user profile if returned
       if (result.smallcaseAuthId) {
-        await fetch("/api/smallcase/auth/save", {
+        await authedFetch("/api/smallcase/auth/save", {
           method:  "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",

@@ -59,6 +59,7 @@ import {
 	Eye,
 	EyeOff,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 // Form validation schemas
 const sessionSchema = z.object({
@@ -213,7 +214,7 @@ export default function TaxSmartFiling() {
 	// Mutations
 	const createSessionMutation = useMutation({
 		mutationFn: async (data: SessionForm) => {
-			const response = await fetch("/api/tax/session", {
+			const response = await authedFetch("/api/tax/session", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -236,7 +237,7 @@ export default function TaxSmartFiling() {
 
 	const initializeDataSourcesMutation = useMutation({
 		mutationFn: async (sessionId: string) => {
-			const response = await fetch(`/api/tax/session/${sessionId}/initialize`, {
+			const response = await authedFetch(`/api/tax/session/${sessionId}/initialize`, {
 				method: "POST",
 			});
 			if (!response.ok) throw new Error("Failed to initialize data sources");
@@ -255,7 +256,7 @@ export default function TaxSmartFiling() {
 
 	const syncAllMutation = useMutation({
 		mutationFn: async (sessionId: string) => {
-			const response = await fetch(`/api/tax/session/${sessionId}/sync-all`, {
+			const response = await authedFetch(`/api/tax/session/${sessionId}/sync-all`, {
 				method: "POST",
 			});
 			if (!response.ok) throw new Error("Failed to sync data");
@@ -275,7 +276,7 @@ export default function TaxSmartFiling() {
 
 	const validateMutation = useMutation({
 		mutationFn: async (sessionId: string) => {
-			const response = await fetch(`/api/tax/session/${sessionId}/validate`, {
+			const response = await authedFetch(`/api/tax/session/${sessionId}/validate`, {
 				method: "POST",
 			});
 			if (!response.ok) throw new Error("Failed to validate data");
@@ -295,7 +296,7 @@ export default function TaxSmartFiling() {
 
 	const optimizeMutation = useMutation({
 		mutationFn: async (sessionId: string) => {
-			const response = await fetch(`/api/tax/session/${sessionId}/optimize`, {
+			const response = await authedFetch(`/api/tax/session/${sessionId}/optimize`, {
 				method: "POST",
 			});
 			if (!response.ok) throw new Error("Failed to generate suggestions");
@@ -315,7 +316,7 @@ export default function TaxSmartFiling() {
 
 	const generateMutation = useMutation({
 		mutationFn: async (sessionId: string) => {
-			const response = await fetch(`/api/tax/session/${sessionId}/generate`, {
+			const response = await authedFetch(`/api/tax/session/${sessionId}/generate`, {
 				method: "POST",
 			});
 			if (!response.ok) throw new Error("Failed to generate ITR");
@@ -337,7 +338,7 @@ export default function TaxSmartFiling() {
 			sessionId,
 			itrJson,
 		}: { sessionId: string; itrJson: string }) => {
-			const response = await fetch(`/api/tax/session/${sessionId}/file`, {
+			const response = await authedFetch(`/api/tax/session/${sessionId}/file`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ itrJson, verificationMethod: "aadhaar" }),

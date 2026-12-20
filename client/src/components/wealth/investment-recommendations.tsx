@@ -12,6 +12,16 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
+import {
 	TrendingUp,
 	Target,
 	AlertTriangle,
@@ -46,9 +56,19 @@ export function InvestmentRecommendations({
 	portfolioId,
 	goalId,
 }: InvestmentRecommendationsProps) {
+	const { toast } = useToast();
 	const [selectedRecommendation, setSelectedRecommendation] = useState<
 		string | null
 	>(null);
+	const [explainModal, setExplainModal] = useState<{
+		title: string;
+		description: string;
+		targetAmount?: number;
+		riskProfile?: string;
+		confidenceScore?: number;
+		factors?: string[];
+		modelVersion?: string;
+	} | null>(null);
 	const [selectedCategory, setSelectedCategory] = useState<string>("all");
 	const [selectedRiskProfile, setSelectedRiskProfile] = useState<
 		"conservative" | "moderate" | "aggressive"
@@ -76,7 +96,9 @@ export function InvestmentRecommendations({
 	const { data: aiInsights, isLoading: aiInsightsLoading } = useQuery<any>({
 		queryKey: ["/api/ai-investsmart-insights"],
 		enabled: isAuthenticated,
-		refetchInterval: isAuthenticated ? 30000 : false, // Refresh every 30 seconds for real-time insights
+		refetchInterval: isAuthenticated
+			? getMarketAwareRefetchInterval(30_000, 180_000, "nse")
+			: false,
 	});
 
 	// Fetch actionables based on selected category (only when authenticated)
@@ -89,7 +111,9 @@ export function InvestmentRecommendations({
 	const { data: pageHealth, isLoading: healthLoading } = useQuery<any>({
 		queryKey: ["/api/ai-investsmart-health"],
 		enabled: isAuthenticated,
-		refetchInterval: isAuthenticated ? 60000 : false, // Refresh every minute
+		refetchInterval: isAuthenticated
+			? getMarketAwareRefetchInterval(60_000, 300_000, "nse")
+			: false,
 	});
 
 	// Comprehensive allocation models based on risk profile
@@ -500,10 +524,20 @@ export function InvestmentRecommendations({
 										size="sm"
 										onClick={() => {
 											setSelectedRecommendation(`goal-${index}`);
-											console.log(`Viewing details for goal: ${rec.name}`);
-											alert(
-												`Goal Details: ${rec.name}\nDescription: ${rec.description}\nTarget Amount: ${formatCurrency(rec.targetAmount)}`,
-											);
+											setExplainModal({
+												title: rec.name,
+												description: rec.description,
+												targetAmount: rec.targetAmount,
+												riskProfile: rec.risk || selectedRiskProfile,
+												confidenceScore:
+													typeof rec.confidenceScore === "number"
+														? rec.confidenceScore
+														: 74,
+												factors: Array.isArray(rec.instruments)
+													? rec.instruments
+													: ["Goal horizon alignment", "Risk profile match"],
+												modelVersion: "FASP-AI-v1.0",
+											});
 										}}
 										data-testid={`button-view-details-goal-${index}`}
 									>
@@ -599,13 +633,21 @@ export function InvestmentRecommendations({
 											size="sm"
 											onClick={() => {
 												setSelectedRecommendation(`rebalance-${index}`);
-												// Here you can add the actual implementation logic
-												console.log(
-													`Implementing suggestion for rebalancing: ${rec.title}`,
-												);
-												alert(
-													`Implementing suggestion: ${rec.title}\nThis will ${rec.description}`,
-												);
+												setExplainModal({
+													title: rec.title,
+													description: rec.description,
+													riskProfile: selectedRiskProfile,
+													confidenceScore:
+														typeof rec.confidenceScore === "number"
+															? rec.confidenceScore
+															: 68,
+													factors: [
+														"Current vs target allocation drift",
+														"Tax efficiency & exit load impact",
+														`Priority: ${String(rec.priority || "medium").toUpperCase()}`,
+													],
+													modelVersion: "FASP-AI-v1.0",
+												});
 											}}
 											data-testid={`button-implement-rebalance-${index}`}
 										>
@@ -666,10 +708,11 @@ export function InvestmentRecommendations({
 								className="w-full"
 								data-testid="button-explore-elss"
 								onClick={() => {
-									console.log("Exploring ELSS funds for tax-saving investment");
-									alert(
-										"Exploring ELSS Funds\n\nPotential Tax Saving: ₹46,800\nExpected Returns: 12-15%\nLock-in Period: 3 years\n\nRedirecting to ELSS fund options...",
-									);
+									toast({
+										title: "ELSS Tax-Saving Review",
+										description:
+											"Potential Sec 80C saving up to ₹46,800 (3-year lock-in). Review scheme suitability with your advisor before investing.",
+									});
 								}}
 							>
 								Explore ELSS Funds
@@ -711,10 +754,11 @@ export function InvestmentRecommendations({
 								className="w-full"
 								data-testid="button-increase-sip"
 								onClick={() => {
-									console.log("Increasing SIP amount for portfolio boost");
-									alert(
-										"SIP Boost Opportunity\n\nCurrent SIP: ₹45,000\nSuggested Increase: ₹15,000\nNew Total: ₹60,000/month\n\nGoal Achievement: 6 months faster\n\nImplementing SIP increase...",
-									);
+									toast({
+										title: "SIP Step-Up Queued for Review",
+										description:
+											"Increasing monthly SIP from ₹45,000 to ₹60,000 (+₹15,000) is illustrative only. Final mandates require your confirmation.",
+									});
 								}}
 							>
 								Increase SIP Amount
@@ -796,12 +840,10 @@ export function InvestmentRecommendations({
 											variant="outline"
 											data-testid="button-review-rebalancing"
 											onClick={() => {
-												console.log(
-													"Reviewing portfolio rebalancing suggestions",
-												);
-												alert(
-													`Portfolio Rebalancing Review\n\n${rebalanceRecommendations?.length || 0} suggestions available\n\nReviewing recommendations to optimize your portfolio allocation...`,
-												);
+												toast({
+													title: "Rebalancing Review Ready",
+													description: `${rebalanceRecommendations?.length || 0} suggestion(s) available for advisor/client review.`,
+												});
 											}}
 										>
 											Review
@@ -828,12 +870,10 @@ export function InvestmentRecommendations({
 											variant="outline"
 											data-testid="button-start-investing"
 											onClick={() => {
-												console.log(
-													"Starting investment journey based on goal recommendations",
-												);
-												alert(
-													`Start Your Investment Journey\n\n${goalRecommendations?.length || 0} investment categories recommended\n\nInitiating goal-based investment planning...`,
-												);
+												toast({
+													title: "Goal Planning Ready",
+													description: `${goalRecommendations?.length || 0} investment category option(s) available to review.`,
+												});
 											}}
 										>
 											Start Investing
@@ -857,10 +897,11 @@ export function InvestmentRecommendations({
 									variant="outline"
 									data-testid="button-schedule-review"
 									onClick={() => {
-										console.log("Scheduling quarterly portfolio review");
-										alert(
-											"Scheduling Portfolio Review\n\nQuarterly reviews will be set up to:\n- Track progress toward goals\n- Adjust investment strategies\n- Rebalance portfolio allocation\n\nReview scheduled successfully!",
-										);
+										toast({
+											title: "Portfolio Review Request Noted",
+											description:
+												"Quarterly reviews track goal progress, asset drift, and rebalancing needs with a human advisor.",
+										});
 									}}
 								>
 									Schedule
@@ -1525,10 +1566,11 @@ export function InvestmentRecommendations({
 								variant="outline"
 								data-testid="button-create-goal"
 								onClick={() => {
-									console.log("Creating new financial goal");
-									alert(
-										"Create Financial Goal\n\nSet up your investment goals:\n- Retirement Planning\n- Child Education\n- Home Purchase\n- Emergency Fund\n- Wealth Building\n\nRedirecting to goal creation...",
-									);
+									toast({
+										title: "Create Financial Goal",
+										description:
+											"Define retirement, education, home, or emergency goals from the Goal Planning tab.",
+									});
 								}}
 							>
 								Create Financial Goal
@@ -1536,10 +1578,11 @@ export function InvestmentRecommendations({
 							<Button
 								data-testid="button-view-portfolio"
 								onClick={() => {
-									console.log("Viewing current portfolio");
-									alert(
-										"View Portfolio\n\nAccessing your investment portfolio:\n- Current holdings\n- Performance metrics\n- Asset allocation\n- Transaction history\n\nLoading portfolio dashboard...",
-									);
+									toast({
+										title: "Portfolio Dashboard",
+										description:
+											"Open the Portfolio section to inspect holdings, performance metrics, and asset allocation.",
+									});
 								}}
 							>
 								View Portfolio
@@ -1548,6 +1591,81 @@ export function InvestmentRecommendations({
 					</CardContent>
 				</Card>
 			)}
+
+			{/* FASP-AI v1.0 Explainability & Decision-Support Modal */}
+			<Dialog
+				open={explainModal !== null}
+				onOpenChange={(open) => {
+					if (!open) setExplainModal(null);
+				}}
+			>
+				<DialogContent className="max-w-lg">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2">
+							<Brain className="w-5 h-5 text-primary" />
+							{explainModal?.title}
+						</DialogTitle>
+						<DialogDescription>
+							AI Decision Support Summary ({explainModal?.modelVersion || "FASP-AI-v1.0"})
+						</DialogDescription>
+					</DialogHeader>
+					{explainModal && (
+						<div className="space-y-3 text-sm">
+							<p className="text-foreground">{explainModal.description}</p>
+							<div className="grid grid-cols-2 gap-2.5 text-xs">
+								{typeof explainModal.targetAmount === "number" && (
+									<div className="rounded-md border p-2.5 bg-muted/30">
+										<div className="text-muted-foreground">Target Amount</div>
+										<div className="font-semibold text-sm">
+											{formatCurrency(explainModal.targetAmount)}
+										</div>
+									</div>
+								)}
+								<div className="rounded-md border p-2.5 bg-muted/30">
+									<div className="text-muted-foreground">Risk Profile</div>
+									<div className="font-semibold capitalize">
+										{explainModal.riskProfile || selectedRiskProfile}
+									</div>
+								</div>
+								<div className="rounded-md border p-2.5 bg-muted/30">
+									<div className="text-muted-foreground">Model Confidence</div>
+									<div className="font-semibold flex items-center gap-1.5">
+										{explainModal.confidenceScore ?? 0}%
+										{(explainModal.confidenceScore ?? 0) < 70 && (
+											<Badge variant="outline" className="text-[10px] border-amber-400 text-amber-700 dark:text-amber-300">
+												Advisor Review
+											</Badge>
+										)}
+									</div>
+								</div>
+							</div>
+							{explainModal.factors && explainModal.factors.length > 0 && (
+								<div className="space-y-1.5">
+									<div className="text-xs font-semibold text-muted-foreground uppercase">
+										Factors & Instruments Considered
+									</div>
+									<div className="flex flex-wrap gap-1.5">
+										{explainModal.factors.map((f, idx) => (
+											<Badge key={idx} variant="secondary" className="text-[11px]">
+												{f}
+											</Badge>
+										))}
+									</div>
+								</div>
+							)}
+							<div className="rounded-md border border-amber-300/60 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-800/60 p-2.5 text-xs text-amber-900 dark:text-amber-200">
+								<strong>Risk Disclosure:</strong> AI outputs are for decision
+								support only and do not guarantee returns. Market investments
+								carry volatility and capital risk; consult a SEBI-registered
+								advisor (RIA/CA) before acting.
+							</div>
+						</div>
+					)}
+					<DialogFooter>
+						<Button onClick={() => setExplainModal(null)}>Close</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }

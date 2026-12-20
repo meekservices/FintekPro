@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Globe,
 	Search,
@@ -247,7 +247,7 @@ export default function GlobalSeedAdmin() {
 			if (marketFilter !== "all") params.set("market", marketFilter);
 			if (search) params.set("search", search);
 			params.set("limit", "100");
-			const response = await fetch(`/api/admin/global-instruments?${params}`, {
+			const response = await authedFetch(`/api/admin/global-instruments?${params}`, {
 				credentials: "include",
 			});
 			return response.json();

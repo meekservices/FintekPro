@@ -11,6 +11,7 @@ import {
 	MessageSquare,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { authedFetch } from "@/lib/queryClient";
 
 export function TreasuryCopilotUI() {
 	const [isOpen, setIsOpen] = useState(false);
@@ -35,7 +36,7 @@ export function TreasuryCopilotUI() {
 		setIsLoading(true);
 
 		try {
-			const response = await fetch("/api/ai/copilot/query", {
+			const response = await authedFetch("/api/ai/copilot/query", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

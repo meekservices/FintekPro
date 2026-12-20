@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient } from "@/lib/queryClient";
+import { queryClient, authedFetch } from "@/lib/queryClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -144,7 +144,7 @@ export function UniPortfolioDashboard({
 	} = useQuery({
 		queryKey: ["/api/portfolio/unified", riskScore, horizon, segment],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/portfolio/unified?riskScore=${riskScore}&horizon=${horizon}&segment=${segment}`,
 				{ credentials: "include" },
 			);
@@ -160,7 +160,7 @@ export function UniPortfolioDashboard({
 
 	const refreshMutation = useMutation({
 		mutationFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/portfolio/unified/refresh?riskScore=${riskScore}&horizon=${horizon}&segment=${segment}`,
 				{ method: "POST", credentials: "include" },
 			);

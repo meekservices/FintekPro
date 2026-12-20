@@ -43,6 +43,7 @@ import { useToast } from "@/hooks/use-toast";
 import { AppLayout } from "@/components/layout/app-layout";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { authedFetch } from "@/lib/queryClient";
 
 // --- Types ---
 
@@ -139,7 +140,7 @@ export default function AlpacaMarketExplorer() {
 	const { data: status } = useQuery({
 		queryKey: ["alpaca-market-status"],
 		queryFn: async () => {
-			const res = await fetch("/api/alpaca/market/status");
+			const res = await authedFetch("/api/alpaca/market/status");
 			if (!res.ok) throw new Error("Failed to fetch market status");
 			return res.json();
 		},
@@ -150,7 +151,7 @@ export default function AlpacaMarketExplorer() {
 		queryKey: ["alpaca-search", searchQuery],
 		queryFn: async () => {
 			if (!searchQuery) return [];
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/alpaca/market/search?q=${encodeURIComponent(searchQuery)}`,
 			);
 			if (!res.ok) throw new Error("Search failed");
@@ -166,7 +167,7 @@ export default function AlpacaMarketExplorer() {
 	} = useQuery({
 		queryKey: ["alpaca-quote", selectedSymbol],
 		queryFn: async () => {
-			const res = await fetch(`/api/alpaca/market/quote/${selectedSymbol}`);
+			const res = await authedFetch(`/api/alpaca/market/quote/${selectedSymbol}`);
 			if (!res.ok) throw new Error("Failed to fetch quote");
 			return res.json() as Promise<StockQuote>;
 		},
@@ -176,7 +177,7 @@ export default function AlpacaMarketExplorer() {
 	const { data: bars, isLoading: isLoadingBars } = useQuery({
 		queryKey: ["alpaca-bars", selectedSymbol, timeframe],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/alpaca/market/bars/${selectedSymbol}?timeframe=${timeframe}`,
 			);
 			if (!res.ok) throw new Error("Failed to fetch chart data");

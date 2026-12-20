@@ -54,6 +54,7 @@ import {
 	queryClient,
 	getCsrfToken,
 	fetchCsrfToken,
+	authedFetch,
 } from "@/lib/queryClient";
 import { useDropzone } from "react-dropzone";
 import { format, addDays, formatDistanceToNow } from "date-fns";
@@ -559,7 +560,7 @@ export default function AgentESignPage() {
 				}
 			};
 
-			let response = await fetch("/api/documents/upload/for-signing", {
+			let response = await authedFetch("/api/documents/upload/for-signing", {
 				method: "POST",
 				body: formData,
 				credentials: "include",
@@ -580,7 +581,7 @@ export default function AgentESignPage() {
 					errData.error === "Invalid CSRF token"
 				) {
 					token = await fetchCsrfToken();
-					response = await fetch("/api/documents/upload/for-signing", {
+					response = await authedFetch("/api/documents/upload/for-signing", {
 						method: "POST",
 						body: formData,
 						credentials: "include",
@@ -593,7 +594,7 @@ export default function AgentESignPage() {
 			// Retry once on 500 — handles GCS storage cold-start (PRIVATE_OBJECT_DIR warming up)
 			if (response.status === 500) {
 				token = await fetchCsrfToken();
-				response = await fetch("/api/documents/upload/for-signing", {
+				response = await authedFetch("/api/documents/upload/for-signing", {
 					method: "POST",
 					body: formData,
 					credentials: "include",
@@ -1965,7 +1966,7 @@ export default function AgentESignPage() {
 												: signers.length === 0
 													? "Add at least one signer"
 													: documentSource === "upload" &&
-															!!uploadedFile &&
+															uploadedFile &&
 															!uploadedDocumentData
 														? "Document upload in progress or failed"
 														: allowEditing && openCorrectionCount > 0

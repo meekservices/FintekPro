@@ -30,7 +30,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { format } from "date-fns";
 import {
 	ArrowLeft,
@@ -223,7 +223,7 @@ export default function UnlistedPricingPreviewPage() {
 	} = useQuery<CompanyData>({
 		queryKey: ["/api/unlisted/companies", companyId],
 		queryFn: async () => {
-			const response = await fetch(`/api/unlisted/companies/${companyId}`, {
+			const response = await authedFetch(`/api/unlisted/companies/${companyId}`, {
 				credentials: "include",
 			});
 			if (!response.ok) throw new Error("Failed to fetch company");
@@ -256,7 +256,7 @@ export default function UnlistedPricingPreviewPage() {
 					errors: ["Buy and sell prices are required"],
 				};
 			}
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies/${companyId}/validate-prices?buyPrice=${effectiveBuyPrice}&sellPrice=${effectiveSellPrice}`,
 				{ credentials: "include" },
 			);
@@ -278,7 +278,7 @@ export default function UnlistedPricingPreviewPage() {
 	>({
 		queryKey: ["/api/unlisted/companies", companyId, "audit-log"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies/${companyId}/audit-log?limit=10`,
 				{
 					credentials: "include",

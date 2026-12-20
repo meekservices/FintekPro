@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Upload,
 	FileText,
@@ -85,7 +85,7 @@ export function DocumentUpload({
 			}, 200);
 
 			try {
-				const response = await fetch("/api/unlisted/documents/upload", {
+				const response = await authedFetch("/api/unlisted/documents/upload", {
 					method: "POST",
 					body: formData,
 					credentials: "include",

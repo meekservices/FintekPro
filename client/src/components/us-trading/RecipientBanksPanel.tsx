@@ -42,7 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Landmark, Plus, Trash2, AlertTriangle, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 
 interface RecipientBanksPanelProps {
 	alpacaAccountId: string;
@@ -83,7 +83,7 @@ export default function RecipientBanksPanel({
 			"recipient-banks",
 		],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/accounts/${alpacaAccountId}/recipient-banks`,
 			).then((r) => r.json()),
 		staleTime: 60_000,

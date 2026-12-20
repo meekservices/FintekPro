@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 
 interface SMSServiceStatus {
 	configured: boolean;
@@ -96,7 +96,7 @@ export default function SMSCampaigns() {
 	>({
 		queryKey: ["/api/admin/marketing/audience", audienceFilter],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/admin/marketing/audience?filter=${audienceFilter}&consentOnly=true`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch audience");

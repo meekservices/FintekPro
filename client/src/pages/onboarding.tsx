@@ -65,7 +65,7 @@ import {
 	ChevronDown,
 	ChevronUp,
 } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
@@ -909,7 +909,7 @@ export default function SmartKYCOnboarding() {
 		if (mode === "edit") {
 			setIsEditMode(true);
 			// Fetch field rules for edit mode
-			fetch("/api/kyc/edit/field-rules", { credentials: "include" })
+			authedFetch("/api/kyc/edit/field-rules", { credentials: "include" })
 				.then((res) => res.json())
 				.then((data) => {
 					if (data.success) {
@@ -941,7 +941,7 @@ export default function SmartKYCOnboarding() {
 			setReferralLoading(true);
 
 			// Validate the referral code
-			fetch(`/api/onboarding-invitations/validate/${ref}`)
+			authedFetch(`/api/onboarding-invitations/validate/${ref}`)
 				.then((res) => res.json())
 				.then((data) => {
 					setReferralLoading(false);
@@ -5523,7 +5523,7 @@ export default function SmartKYCOnboarding() {
 														onClick={async () => {
 															setEditOtpSending(true);
 															try {
-																const res = await fetch(
+																const res = await authedFetch(
 																	"/api/kyc/profile-change/send-otp",
 																	{
 																		method: "POST",
@@ -5619,7 +5619,7 @@ export default function SmartKYCOnboarding() {
 														onClick={async () => {
 															setEditOtpSending(true);
 															try {
-																const res = await fetch(
+																const res = await authedFetch(
 																	"/api/kyc/profile-change/send-otp",
 																	{
 																		method: "POST",
@@ -5697,7 +5697,7 @@ export default function SmartKYCOnboarding() {
 														onClick={async () => {
 															setEditOtpVerifying(true);
 															try {
-																const res = await fetch(
+																const res = await authedFetch(
 																	"/api/kyc/profile-change/verify-otp",
 																	{
 																		method: "POST",
@@ -5834,7 +5834,7 @@ export default function SmartKYCOnboarding() {
 																editFieldRules?.currentValues?.lastName
 																? "name"
 																: "address";
-														const res = await fetch(
+														const res = await authedFetch(
 															"/api/kyc/profile-change/upload-document",
 															{
 																method: "POST",

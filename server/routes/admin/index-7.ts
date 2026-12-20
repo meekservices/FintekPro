@@ -738,20 +738,69 @@ export function registerAdminPanelPart7Routes(app: Express): void {
 
 	app.get("/api/admin/data-providers/usage", requireAdmin, async (req, res) => {
 		try {
-			const { fmpUsageMonitor } = await import(
-				"../../services/screener/fmp-usage-monitor"
-			);
-			const { getAlphaVantageProvider } = await import(
-				"../../services/screener/alpha-vantage-provider"
-			);
+			const [
+				{ fmpUsageMonitor },
+				{ getAlphaVantageProvider },
+				gsFeedMod,
+				{ googleWorkspaceAuth },
+			] = await Promise.all([
+				import("../../services/screener/fmp-usage-monitor"),
+				import("../../services/screener/alpha-vantage-provider"),
+				import("../../services/google-sheets-market-feed"),
+				import("../../services/google-workspace-auth"),
+			]);
 
 			const fmpStats = await fmpUsageMonitor.getDailyStats();
 			const avProvider = getAlphaVantageProvider();
 			const avStats = avProvider.getUsageStats();
+			const sheetsConfigured = gsFeedMod.isGoogleSheetsFeedConfigured();
+			const rawSheetId = process.env.FINTEKPRO_BENCHMARKS_SHEET_ID?.trim() || "";
+			const sheetSnapshot = sheetsConfigured
+				? await gsFeedMod.fetchGoogleSheetsBenchmarks(false).catch(() => null)
+				: null;
 
 			res.json({
 				success: true,
 				usage: {
+					upstox: {
+						configured: Boolean(
+							process.env.UPSTOX_ACCESS_TOKEN || process.env.UPSTOX_API_KEY,
+						),
+						tier: "Tier 0 — Licensed NSE/BSE Live Feed",
+					},
+					googleWorkspaceSheets: {
+						engineVersion: gsFeedMod.GOOGLE_SHEETS_FEED_VERSION,
+						sheetConfigured: sheetsConfigured,
+						sheetIdMasked:
+							rawSheetId.length > 8
+								? `${rawSheetId.slice(0, 4)}...${rawSheetId.slice(-4)}`
+								: rawSheetId
+									? "***"
+									: null,
+						authMode: googleWorkspaceAuth.isDwdConfigured()
+							? "dwd_service_account"
+							: process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON
+								? "service_account_json"
+								: process.env.GOOGLE_SHEETS_API_KEY
+									? "api_key"
+									: "unconfigured",
+						cachedQuotes: sheetSnapshot?.rowsLoaded ?? 0,
+						cachedScreenerRows: sheetSnapshot?.screenerUniverse?.length ?? 0,
+						cachedGlobalQuotes: sheetSnapshot?.globalEquities?.length ?? 0,
+						cachedBenchmarkHistoryPoints:
+							sheetSnapshot?.benchmarkHistory?.length ?? 0,
+						fxPairsLoaded: sheetSnapshot
+							? Object.keys(sheetSnapshot.forex || {}).length
+							: 0,
+						lastFetchedAt: sheetSnapshot?.calculation_timestamp ?? null,
+						secondaryTabsDisabledUntil: null,
+					},
+					indianApi: {
+						configured: Boolean(
+							process.env.INDIAN_API_KEY || process.env.INDIAN_STOCK_API_KEY,
+						),
+						tier: "Tier 2 — Fundamentals & Corporate Actions",
+					},
 					fmp: {
 						dailyCalls: (fmpStats as any).used,
 						maxDaily: fmpStats.limit,

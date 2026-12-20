@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 export type AnalyticsSection =
 	| "capitalGains"
@@ -109,7 +110,7 @@ export function useSectionAnalytics({
 			}));
 
 			try {
-				const response = await fetch("/api/agent-wizard/proposal-analytics", {
+				const response = await authedFetch("/api/agent-wizard/proposal-analytics", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					credentials: "include",
@@ -206,7 +207,9 @@ export function useSectionAnalytics({
 				});
 				setLoadedSections((prev) => {
 					const newSet = new Set(prev);
-					sections.forEach((s) => newSet.add(s));
+					sections.forEach((s) => {
+						newSet.add(s);
+					});
 					return newSet;
 				});
 				return {};
@@ -225,7 +228,7 @@ export function useSectionAnalytics({
 			});
 
 			try {
-				const response = await fetch("/api/agent-wizard/proposal-analytics", {
+				const response = await authedFetch("/api/agent-wizard/proposal-analytics", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					credentials: "include",
@@ -273,7 +276,9 @@ export function useSectionAnalytics({
 
 					setLoadedSections((prev) => {
 						const newSet = new Set(prev);
-						sectionsToLoad.forEach((s) => newSet.add(s));
+						sectionsToLoad.forEach((s) => {
+							newSet.add(s);
+						});
 						return newSet;
 					});
 
@@ -294,7 +299,9 @@ export function useSectionAnalytics({
 				});
 				return {};
 			} finally {
-				sectionsToLoad.forEach((s) => loadingRef.current.delete(s));
+				sectionsToLoad.forEach((s) => {
+					loadingRef.current.delete(s);
+				});
 			}
 		},
 		[holdings, riskProfile, analysis, holdingsHash, enabled],

@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, TrendingDown, ShieldAlert, CheckCircle2 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 const STORAGE_KEY = "sebi_fno_risk_disclosure_acknowledged_date";
 
@@ -33,7 +34,7 @@ export function SebiFnoRiskDisclosureModal() {
 		try {
 			const today = new Date().toISOString().split("T")[0];
 			localStorage.setItem(STORAGE_KEY, today);
-			fetch("/api/consent", {
+			authedFetch("/api/consent", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

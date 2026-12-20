@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface DiversificationScore {
 	score: number;
@@ -225,7 +226,7 @@ export function AdvisorTrainingPanel({
 	} = useQuery<{ prompts: TrainingPrompt[]; totalPrompts: number }>({
 		queryKey: ["/api/sip/training-prompts", diversificationScore.score],
 		queryFn: async () => {
-			const response = await fetch("/api/sip/training-prompts", {
+			const response = await authedFetch("/api/sip/training-prompts", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

@@ -25,6 +25,7 @@ import { DiversificationScoreWidget } from "./diversification-score-widget";
 import { ReplaceFundPanel } from "./replace-fund-panel";
 import { AdvisorTalkingPoints } from "./advisor-talking-points";
 import { DiversificationImpactPreview } from "./diversification-impact-preview";
+import { authedFetch } from "@/lib/queryClient";
 
 interface PortfolioFund {
 	mfIsin: string;
@@ -140,7 +141,7 @@ export function PortfolioIntelligencePanel({
 			funds.map((f) => f.mfIsin).join(","),
 		],
 		queryFn: async () => {
-			const response = await fetch("/api/portfolio/intelligence", {
+			const response = await authedFetch("/api/portfolio/intelligence", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ funds }),
@@ -166,7 +167,7 @@ export function PortfolioIntelligencePanel({
 		mutationFn: async (
 			changes: { action: string; fundIsin: string; replacementIsin?: string }[],
 		) => {
-			const response = await fetch("/api/portfolio/simulate-impact", {
+			const response = await authedFetch("/api/portfolio/simulate-impact", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ currentPortfolio: funds, changes }),

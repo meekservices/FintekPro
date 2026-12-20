@@ -71,7 +71,7 @@ import { CRM_PORTAL_TAXONOMY } from "@shared/types/crm-taxonomy";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	BarChart,
 	Bar,
@@ -383,7 +383,7 @@ export default function AgentBulkCommunication() {
 		{
 			queryKey: ["/api/agent/campaigns"],
 			queryFn: async () => {
-				const response = await fetch("/api/agent/campaigns");
+				const response = await authedFetch("/api/agent/campaigns");
 				if (!response.ok) {
 					return [];
 				}
@@ -395,7 +395,7 @@ export default function AgentBulkCommunication() {
 	const { data: clients, isLoading: clientsLoading } = useQuery<Client[]>({
 		queryKey: ["/api/agent/clients"],
 		queryFn: async () => {
-			const response = await fetch("/api/agent/clients");
+			const response = await authedFetch("/api/agent/clients");
 			if (!response.ok) {
 				return [];
 			}
@@ -407,7 +407,7 @@ export default function AgentBulkCommunication() {
 	const { data: rawLeadsData, isLoading: leadsLoading } = useQuery<any>({
 		queryKey: ["/api/agent/leads"],
 		queryFn: async () => {
-			const response = await fetch("/api/agent/leads");
+			const response = await authedFetch("/api/agent/leads");
 			if (!response.ok) {
 				return [];
 			}
@@ -419,7 +419,7 @@ export default function AgentBulkCommunication() {
 	const { data: whatsappTemplates } = useQuery<WhatsAppTemplate[]>({
 		queryKey: ["/api/marketing/whatsapp/templates"],
 		queryFn: async () => {
-			const response = await fetch("/api/marketing/whatsapp/templates");
+			const response = await authedFetch("/api/marketing/whatsapp/templates");
 			if (!response.ok) {
 				return [];
 			}

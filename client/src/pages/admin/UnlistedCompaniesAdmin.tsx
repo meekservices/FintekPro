@@ -73,7 +73,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import type {
 	UnlistedCompany,
 	CompanyFinancials,
@@ -382,7 +382,7 @@ function CompanyListView({
 			if (statusFilter !== "all") params.append("status", statusFilter);
 			if (sectorFilter !== "all") params.append("sector", sectorFilter);
 
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/companies?${params.toString()}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch companies");
@@ -1308,7 +1308,7 @@ function AllListingsView() {
 		queryFn: async () => {
 			const params = new URLSearchParams();
 			if (statusFilter !== "all") params.append("status", statusFilter);
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/all-listings?${params.toString()}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch listings");
@@ -1506,7 +1506,7 @@ function AllBuyRequestsView() {
 		queryFn: async () => {
 			const params = new URLSearchParams();
 			if (statusFilter !== "all") params.append("status", statusFilter);
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/all-buy-requests?${params.toString()}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch buy requests");
@@ -1721,7 +1721,7 @@ function NSDLISINSearchDialog({ onClose }: { onClose: () => void }) {
 
 		setIsSearching(true);
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/nsdl/search-isin?name=${encodeURIComponent(searchQuery)}&securityType=${securityType}&limit=15`,
 			);
 			if (!response.ok) throw new Error("Search failed");
@@ -1989,7 +1989,7 @@ function CredhiveSearchDialog({ onClose }: { onClose: () => void }) {
 
 		setIsSearching(true);
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/credhive/search?q=${encodeURIComponent(searchQuery)}`,
 			);
 			if (!response.ok) throw new Error("Search failed");
@@ -2122,7 +2122,7 @@ function CompanyDetailsView({
 		useQuery<UnlistedCompany>({
 			queryKey: ["/api/unlisted/companies", companyId],
 			queryFn: async () => {
-				const response = await fetch(`/api/unlisted/companies/${companyId}`);
+				const response = await authedFetch(`/api/unlisted/companies/${companyId}`);
 				if (!response.ok) throw new Error("Failed to fetch company");
 				const result = await response.json();
 				return result.data;
@@ -2132,7 +2132,7 @@ function CompanyDetailsView({
 	const { data: financials } = useQuery<CompanyFinancials[]>({
 		queryKey: ["/api/unlisted/companies", companyId, "financials"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies/${companyId}/financials`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch financials");
@@ -2144,7 +2144,7 @@ function CompanyDetailsView({
 	const { data: ratios } = useQuery<CompanyRatios[]>({
 		queryKey: ["/api/unlisted/companies", companyId, "ratios"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies/${companyId}/ratios`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch ratios");
@@ -2156,7 +2156,7 @@ function CompanyDetailsView({
 	const { data: priceHistory } = useQuery<UnlistedPriceHistory[]>({
 		queryKey: ["/api/unlisted/companies", companyId, "price-history"],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/companies/${companyId}/price-history`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch price history");
@@ -3041,7 +3041,7 @@ function MoneyControlImportDialog({ onClose }: { onClose: () => void }) {
 
 	const previewMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch("/api/unlisted/moneycontrol/preview");
+			const response = await authedFetch("/api/unlisted/moneycontrol/preview");
 			if (!response.ok) {
 				const error = await response.json();
 				throw new Error(error.message || "Failed to preview import");
@@ -3345,7 +3345,7 @@ function DeleteCompanyDialog({ onClose }: { onClose: () => void }) {
 	const { data: companies, isLoading } = useQuery<UnlistedCompany[]>({
 		queryKey: ["/api/unlisted/admin/companies"],
 		queryFn: async () => {
-			const response = await fetch("/api/unlisted/admin/companies");
+			const response = await authedFetch("/api/unlisted/admin/companies");
 			if (!response.ok) throw new Error("Failed to fetch companies");
 			const result = await response.json();
 			return result.data || [];
@@ -3766,7 +3766,7 @@ function ListingTransitionDialog({ onClose }: { onClose: () => void }) {
 	const { data: companies, isLoading } = useQuery<UnlistedCompany[]>({
 		queryKey: ["/api/unlisted/admin/companies"],
 		queryFn: async () => {
-			const response = await fetch("/api/unlisted/admin/companies");
+			const response = await authedFetch("/api/unlisted/admin/companies");
 			if (!response.ok) throw new Error("Failed to fetch companies");
 			const result = await response.json();
 			return result.data || [];
@@ -3781,7 +3781,7 @@ function ListingTransitionDialog({ onClose }: { onClose: () => void }) {
 		],
 		queryFn: async () => {
 			if (!selectedCompanyId || !targetStage) return null;
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/admin/transition/validate?companyId=${selectedCompanyId}&targetStage=${targetStage}`,
 			);
 			if (!response.ok) return null;

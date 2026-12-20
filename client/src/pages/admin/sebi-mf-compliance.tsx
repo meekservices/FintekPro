@@ -30,7 +30,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import {
 	Shield as LucideShield,
 	RefreshCw,
@@ -1230,7 +1230,7 @@ function AuditLogTab() {
 				limit: String(limit),
 			});
 			if (filterApplied) params.append("schemeCode", filterApplied);
-			return fetch(`/api/admin/sebi/categorization-audit?${params}`).then((r) =>
+			return authedFetch(`/api/admin/sebi/categorization-audit?${params}`).then((r) =>
 				r.json(),
 			);
 		},

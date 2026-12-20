@@ -27,7 +27,7 @@ import { Separator } from "@/components/ui/separator";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Brain,
 	FileText,
@@ -133,7 +133,7 @@ export default function AIProposalReviewPage() {
 	const { data: proposals = [], isLoading: loadingProposals } = useQuery({
 		queryKey: ["/api/ai-proposals/proposals"],
 		queryFn: async () => {
-			const res = await fetch("/api/ai-proposals/proposals", {
+			const res = await authedFetch("/api/ai-proposals/proposals", {
 				credentials: "include",
 			});
 			if (!res.ok) throw new Error("Failed to fetch proposals");
@@ -149,7 +149,7 @@ export default function AIProposalReviewPage() {
 
 	const loadProposalDetails = async (proposalId: string) => {
 		try {
-			const res = await fetch(`/api/ai-proposals/proposals/${proposalId}`, {
+			const res = await authedFetch(`/api/ai-proposals/proposals/${proposalId}`, {
 				credentials: "include",
 			});
 			const data = await res.json();
@@ -157,7 +157,7 @@ export default function AIProposalReviewPage() {
 			setProposalItems(data.items || []);
 
 			if (data.proposal?.diagnosticsId) {
-				const diagRes = await fetch(
+				const diagRes = await authedFetch(
 					`/api/ai-proposals/diagnostics/${data.proposal.diagnosticsId}`,
 					{ credentials: "include" },
 				);

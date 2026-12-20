@@ -52,6 +52,7 @@ import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { calculateIpoListingGain } from "@shared/calculations";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function PreIPOPage() {
 	const { toast } = useToast();
@@ -102,7 +103,7 @@ export default function PreIPOPage() {
 
 		setSubmittingInterest(true);
 		try {
-			const res = await fetch("/api/pre-ipo/interest", {
+			const res = await authedFetch("/api/pre-ipo/interest", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -176,7 +177,7 @@ export default function PreIPOPage() {
 
 	const handleInvestment = async (companyId: string) => {
 		try {
-			const response = await fetch("/api/pre-ipo/invest", {
+			const response = await authedFetch("/api/pre-ipo/invest", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

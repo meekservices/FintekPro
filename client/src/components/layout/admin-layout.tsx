@@ -92,7 +92,7 @@ import type { LucideIcon } from "lucide-react";
 import { Suspense, useState, useEffect, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { AdminMfaPanel } from "@/components/security/AdminMfaPanel";
 import { LoadingState } from "@/components/LoadingState";
 import { ADMIN_PORTAL_ROLES, type RoleId } from "@shared/roles";
@@ -585,7 +585,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 							className="w-full"
 							onClick={async () => {
 								try {
-									await fetch("/api/logout", {
+									await authedFetch("/api/logout", {
 										method: "POST",
 										credentials: "include",
 									});

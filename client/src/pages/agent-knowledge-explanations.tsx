@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 
 interface ExplanationTemplate {
 	id: string;
@@ -90,7 +90,7 @@ export default function AgentKnowledgeExplanations() {
 			const params = new URLSearchParams();
 			if (category !== "all") params.append("category", category);
 			params.append("status", "published");
-			const response = await fetch(`/api/knowledge-hub/explanations?${params}`);
+			const response = await authedFetch(`/api/knowledge-hub/explanations?${params}`);
 			if (!response.ok) throw new Error("Failed to fetch templates");
 			return response.json();
 		},

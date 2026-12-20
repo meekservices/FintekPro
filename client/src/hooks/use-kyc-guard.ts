@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export type TransactionType =
 	| "mutual_funds"
@@ -53,7 +54,7 @@ export function useKycGuard() {
 		async (transactionType: TransactionType, action: () => void) => {
 			setIsChecking(true);
 			try {
-				const res = await fetch(
+				const res = await authedFetch(
 					`/api/kyc/transaction-check?type=${transactionType}`,
 					{
 						credentials: "include",

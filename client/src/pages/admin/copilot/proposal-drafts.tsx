@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotProposalDrafts() {
 	const [statusFilter, setStatusFilter] = useState("");
@@ -23,7 +24,7 @@ export default function CopilotProposalDrafts() {
 		queryFn: async () => {
 			const params = new URLSearchParams({ limit: "50" });
 			if (statusFilter) params.set("approvalStatus", statusFilter);
-			const r = await fetch(`/api/admin/copilot/proposals?${params.toString()}`);
+			const r = await authedFetch(`/api/admin/copilot/proposals?${params.toString()}`);
 			return r.json();
 		},
 	});
@@ -32,7 +33,7 @@ export default function CopilotProposalDrafts() {
 		queryKey: ["copilot-proposal-detail", selectedId],
 		enabled: Boolean(selectedId),
 		queryFn: async () => {
-			const r = await fetch(`/api/admin/copilot/proposals/${selectedId}`);
+			const r = await authedFetch(`/api/admin/copilot/proposals/${selectedId}`);
 			return r.json();
 		},
 	});
@@ -46,7 +47,7 @@ export default function CopilotProposalDrafts() {
 		setGenerating(true);
 		setError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/proposals/generate", {
+			const r = await authedFetch("/api/admin/copilot/proposals/generate", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -72,7 +73,7 @@ export default function CopilotProposalDrafts() {
 
 	async function handleDecision(id: string, action: "approve" | "reject") {
 		setError(null);
-		const r = await fetch("/api/admin/copilot/approve", {
+		const r = await authedFetch("/api/admin/copilot/approve", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({

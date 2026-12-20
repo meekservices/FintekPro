@@ -89,6 +89,7 @@ import { NetworkStatusBanner } from "@/components/NetworkStatusBanner";
 import { SyncStatusIndicator } from "@/components/SyncStatusIndicator";
 import { useNetworkState } from "@/hooks/use-network-state";
 import { DataErrorBoundary } from "@/components/DataErrorBoundary";
+import { authedFetch } from "@/lib/queryClient";
 
 interface UnifiedOrder {
 	id: string;
@@ -644,7 +645,7 @@ export default function Portfolio() {
 	const { data: convertedPortfolio, isLoading: conversionLoading } = useQuery({
 		queryKey: ["/api/portfolios", portfolioId, "convert", selectedCurrency],
 		queryFn: async () => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/portfolios/${portfolioId}/convert?targetCurrency=${selectedCurrency}`,
 			);
 			if (!response.ok) throw new Error("Failed to convert portfolio");

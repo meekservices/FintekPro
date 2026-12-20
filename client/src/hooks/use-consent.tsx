@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 
 export type SchemeType = "epf" | "ppf" | "eps" | "nps" | "apy" | "insurance";
 
@@ -34,7 +34,7 @@ export function useConsent(): ConsentHook {
 		panNumber: string,
 		schemeType: SchemeType,
 	): Promise<ConsentStatus> => {
-		const response = await fetch(
+		const response = await authedFetch(
 			`/api/government-schemes/consent/${panNumber}/${schemeType}`,
 			{
 				credentials: "include",
@@ -85,7 +85,7 @@ export function useConsent(): ConsentHook {
 			panNumber,
 			schemeType,
 		}: { panNumber: string; schemeType: SchemeType }) => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/government-schemes/consent/${panNumber}/${schemeType}`,
 				{
 					method: "DELETE",
@@ -110,7 +110,7 @@ export function useConsent(): ConsentHook {
 	const consentsQuery = useQuery({
 		queryKey: ["government-schemes", "consents"],
 		queryFn: async () => {
-			const response = await fetch("/api/government-schemes/consents", {
+			const response = await authedFetch("/api/government-schemes/consents", {
 				credentials: "include",
 			});
 

@@ -7,6 +7,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 interface ModuleCard {
 	title: string;
@@ -148,7 +149,7 @@ export default function AdminCopilotHub() {
 	const { data: health } = useQuery({
 		queryKey: ["copilot-health"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/health");
+			const r = await authedFetch("/api/admin/copilot/health");
 			return r.json();
 		},
 		retry: false,
@@ -158,7 +159,7 @@ export default function AdminCopilotHub() {
 	const { data: complianceData } = useQuery({
 		queryKey: ["copilot-compliance-count"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/compliance/alerts?limit=1");
+			const r = await authedFetch("/api/admin/copilot/compliance/alerts?limit=1");
 			return r.json();
 		},
 		retry: false,
@@ -167,7 +168,7 @@ export default function AdminCopilotHub() {
 	const { data: taskData } = useQuery({
 		queryKey: ["copilot-task-count"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/tasks?status=draft&limit=1");
+			const r = await authedFetch("/api/admin/copilot/tasks?status=draft&limit=1");
 			return r.json();
 		},
 		retry: false,
@@ -176,7 +177,7 @@ export default function AdminCopilotHub() {
 	const { data: emailData } = useQuery({
 		queryKey: ["copilot-email-count"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/mail/inbox?limit=1");
+			const r = await authedFetch("/api/admin/copilot/mail/inbox?limit=1");
 			return r.json();
 		},
 		retry: false,
@@ -185,7 +186,7 @@ export default function AdminCopilotHub() {
 	const { data: proposalData } = useQuery({
 		queryKey: ["copilot-proposal-count"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/proposals?limit=1");
+			const r = await authedFetch("/api/admin/copilot/proposals?limit=1");
 			return r.json();
 		},
 		retry: false,
@@ -194,7 +195,7 @@ export default function AdminCopilotHub() {
 	const { data: auditData } = useQuery({
 		queryKey: ["copilot-audit-count"],
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/audit-logs?limit=1");
+			const r = await authedFetch("/api/admin/copilot/audit-logs?limit=1");
 			return r.json();
 		},
 		retry: false,

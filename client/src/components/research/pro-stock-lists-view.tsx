@@ -44,7 +44,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { Link } from "wouter";
 import { AlphaBasketsPanel } from "./AlphaBasketsPanel";
 import {
@@ -208,7 +208,7 @@ export function ProStockListsView() {
     queryKey: ["/api/research-lists/pro-stock-lists/time-series", plottingStock?.symbol],
     queryFn: async () => {
       if (!plottingStock?.symbol) return null;
-      const res = await fetch(`/api/research-lists/pro-stock-lists/time-series/${plottingStock.symbol}?days=30`);
+      const res = await authedFetch(`/api/research-lists/pro-stock-lists/time-series/${plottingStock.symbol}?days=30`);
       if (!res.ok) throw new Error("Failed to fetch plot data");
       return res.json();
     },
@@ -246,7 +246,7 @@ export function ProStockListsView() {
       if (searchQuery.trim()) params.append("search", searchQuery.trim());
       params.append("onlyFresh", String(onlyFresh));
       const queryStr = params.toString() ? `?${params.toString()}` : "";
-      const res = await fetch(`/api/research-lists/pro-stock-lists/${activeSlug}${queryStr}`);
+      const res = await authedFetch(`/api/research-lists/pro-stock-lists/${activeSlug}${queryStr}`);
       if (!res.ok) throw new Error("Failed to fetch PRO stock list");
       return res.json();
     },
@@ -261,7 +261,7 @@ export function ProStockListsView() {
       if (searchQuery.trim()) params.append("search", searchQuery.trim());
       params.append("onlyFresh", String(onlyFresh));
       params.append("refresh", "true");
-      const res = await fetch(`/api/research-lists/pro-stock-lists/${activeSlug}?${params.toString()}`);
+      const res = await authedFetch(`/api/research-lists/pro-stock-lists/${activeSlug}?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to refresh live quotes");
       const json = await res.json();
       queryClient.setQueryData(

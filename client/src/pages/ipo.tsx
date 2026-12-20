@@ -41,6 +41,7 @@ import { format } from "date-fns";
 import type { IpoCompany, IpoNews } from "@shared/schema";
 import { KYCWarningBanner } from "@/components/KYCWarningBanner";
 import { LoadingState } from "@/components/LoadingState";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function IPO() {
 	const { toast } = useToast();
@@ -142,7 +143,7 @@ export default function IPO() {
 			const unitQty = lotSize * lots;
 			const finalPrice = useCutOff ? Number(selectedIpoForApply.priceBandMax || 100) : Number(bidPrice || 100);
 
-			const res = await fetch("/api/ipo/apply", {
+			const res = await authedFetch("/api/ipo/apply", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

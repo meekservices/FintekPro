@@ -17,6 +17,7 @@ import {
 	Users,
 } from "lucide-react";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 interface ConsentPreferences {
 	essential: boolean;
@@ -82,7 +83,7 @@ export function GDPRConsent() {
 		localStorage.setItem("gdpr-consent", JSON.stringify(consentData));
 
 		// Send to backend for audit trail
-		fetch("/api/consent", {
+		authedFetch("/api/consent", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(consentData),

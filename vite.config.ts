@@ -151,7 +151,20 @@ export default defineConfig({
             id.includes("/client/src/components/KYCProductAccessPanel") ||
             id.includes("/client/src/components/KYCStatusCard") ||
             id.includes("/client/src/components/re-ckyc-workflow") ||
-            id.includes("/client/src/components/ObjectUploader")
+            id.includes("/client/src/components/ObjectUploader") ||
+            id.includes("/client/src/components/ai-portfolio-recommendations") ||
+            id.includes("/client/src/components/InvestmentModal") ||
+            id.includes("/client/src/components/UnlistedCart") ||
+            id.includes("/client/src/components/MarketNewsWidget") ||
+            id.includes("/client/src/components/meetings/BookMeetingDialog") ||
+            id.includes("/client/src/components/pan-data-dashboard") ||
+            id.includes("/client/src/components/security/AdminMfaPanel") ||
+            id.includes("/client/src/components/SettlementDashboard") ||
+            id.includes("/client/src/components/ConsentAwareSchemeTab") ||
+            id.includes("/client/src/components/pan-consent-modal") ||
+            id.includes("/client/src/components/tax-reminder-dashboard") ||
+            id.includes("/client/src/components/agent-risk-breakdown") ||
+            id.includes("/client/src/components/product-details-modal")
           ) return undefined;
 
           // ── True shared primitives & utilities ──
@@ -259,10 +272,18 @@ export default defineConfig({
           ) {
             return "agent-knowledge";
           }
+          if (id.includes("/pages/agent-picks")) {
+            return "agent-picks";
+          }
           if (
-            id.includes("/pages/agent-investment-advisory") || id.includes("/pages/agent-picks") ||
-            id.includes("/pages/agent-stock-ai") || id.includes("/pages/agent-quant-") ||
-            id.includes("/pages/agent-research-") || id.includes("/pages/agent-screener") ||
+            id.includes("/pages/agent-screener") ||
+            id.includes("/pages/agent-research-") ||
+            id.includes("/pages/agent-quant-")
+          ) {
+            return "agent-research-screener";
+          }
+          if (
+            id.includes("/pages/agent-investment-advisory") || id.includes("/pages/agent-stock-ai") ||
             id.includes("/pages/agent-bond-") || id.includes("/pages/agent-derivatives") ||
             id.includes("/pages/agent-field-view")
           ) {
@@ -298,6 +319,9 @@ export default defineConfig({
             id.includes("/pages/distribution-partner")
           ) {
             return "chunk-partner";
+          }
+          if (id.includes("/pages/agent-iris-hub")) {
+            return "agent-iris";
           }
           if (
             id.includes("/pages/agent") ||

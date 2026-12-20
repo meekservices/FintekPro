@@ -69,7 +69,7 @@ import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/LoadingState";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
 	BulkSelectTable,
@@ -751,7 +751,7 @@ export default function UserManagement() {
 				requiresConfirmation: false,
 				onExecute: async (items) => {
 					try {
-						const response = await fetch("/api/admin/users/batch-export", {
+						const response = await authedFetch("/api/admin/users/batch-export", {
 							method: "POST",
 							headers: { "Content-Type": "application/json" },
 							body: JSON.stringify({

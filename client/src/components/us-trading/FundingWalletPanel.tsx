@@ -46,7 +46,7 @@ import {
 	ShieldCheck,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 
 interface FundingWalletPanelProps {
 	alpacaAccountId: string;
@@ -74,7 +74,7 @@ export default function FundingWalletPanel({
 			"funding-wallet",
 		],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`/api/us-trading/broker/accounts/${alpacaAccountId}/funding-wallet`,
 			).then((r) => r.json()),
 		staleTime: 60_000,

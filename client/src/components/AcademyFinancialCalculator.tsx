@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { authedFetch } from "@/lib/queryClient";
 
 type CalcTab =
 	| "tvm"
@@ -172,7 +173,7 @@ export function AcademyFinancialCalculator({
 				};
 			}
 
-			const res = await fetch("/api/academy/calculator", {
+			const res = await authedFetch("/api/academy/calculator", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),

@@ -29,6 +29,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { authedFetch } from "@/lib/queryClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -108,7 +109,7 @@ export default function GlobalStocksPage() {
 				page:   String(page),
 				limit:  String(LIMIT),
 			});
-			const res = await fetch(`/api/us-trading/market/screener?${params}`);
+			const res = await authedFetch(`/api/us-trading/market/screener?${params}`);
 			if (!res.ok) throw new Error(await res.text());
 			return res.json();
 		},

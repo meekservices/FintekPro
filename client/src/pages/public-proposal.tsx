@@ -53,6 +53,7 @@ import {
 	FlaskConical,
 } from "lucide-react";
 import { PortfolioBacktestModal } from "@/components/wealth/PortfolioBacktestModal";
+import { authedFetch } from "@/lib/queryClient";
 
 function formatIndianCurrency(val: number | string | null | undefined): string {
 	if (val === null || val === undefined) return "N/A";
@@ -438,7 +439,7 @@ export default function PublicProposalPage() {
 		mutationFn: async () => {
 			if (!data?.proposal?.id) throw new Error("Proposal ID not found");
 			// Step 1: Record statutory compliance consent
-			const consentRes = await fetch(`/api/agent/proposals/${data.proposal.id}/consent`, {
+			const consentRes = await authedFetch(`/api/agent/proposals/${data.proposal.id}/consent`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -455,7 +456,7 @@ export default function PublicProposalPage() {
 			}
 
 			// Step 2: Carve unified transaction on FintekPro
-			const txRes = await fetch(`/api/agent/proposals/${data.proposal.id}/initiate-transaction`, {
+			const txRes = await authedFetch(`/api/agent/proposals/${data.proposal.id}/initiate-transaction`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -491,7 +492,7 @@ export default function PublicProposalPage() {
 	>({
 		queryKey: ["/api/public/proposal", shareToken],
 		queryFn: async () => {
-			const res = await fetch(`/api/public/proposal/${shareToken}`);
+			const res = await authedFetch(`/api/public/proposal/${shareToken}`);
 			if (!res.ok) {
 				const err = await res.json();
 				const proposalError: ProposalError = new Error(
@@ -519,7 +520,7 @@ export default function PublicProposalPage() {
 
 	const trackClickMutation = useMutation({
 		mutationFn: async () => {
-			await fetch(`/api/public/proposal/${shareToken}/onboarding-click`, {
+			await authedFetch(`/api/public/proposal/${shareToken}/onboarding-click`, {
 				method: "POST",
 			});
 		},

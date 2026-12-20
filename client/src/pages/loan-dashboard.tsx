@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 
 interface LoanApplicationStatus {
 	applicationId: string;
@@ -105,7 +105,7 @@ export default function LoanDashboard() {
 			applicationId,
 			lenderId,
 		}: { applicationId: string; lenderId: string }) => {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/loans/${applicationId}/status?lenderId=${lenderId}`,
 			);
 			return await response.json();

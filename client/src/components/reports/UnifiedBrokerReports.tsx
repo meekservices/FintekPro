@@ -42,6 +42,7 @@ import {
 	ArrowDownRight,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { authedFetch } from "@/lib/queryClient";
 
 interface UnifiedBrokerReportsProps {
 	initialTab?: "tax-pnl" | "ledger";
@@ -66,7 +67,7 @@ export function UnifiedBrokerReports({
 	} = useQuery({
 		queryKey: ["/api/reports/tax-pnl", financialYear, quarter],
 		queryFn: async () => {
-			const res = await fetch(`/api/reports/tax-pnl?financialYear=${financialYear}&quarter=${quarter}`);
+			const res = await authedFetch(`/api/reports/tax-pnl?financialYear=${financialYear}&quarter=${quarter}`);
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error || "Failed to fetch Tax P&L");
 			return data.data;
@@ -81,7 +82,7 @@ export function UnifiedBrokerReports({
 	} = useQuery({
 		queryKey: ["/api/reports/financial-ledger", ledgerCategory],
 		queryFn: async () => {
-			const res = await fetch(`/api/reports/financial-ledger?category=${ledgerCategory}`);
+			const res = await authedFetch(`/api/reports/financial-ledger?category=${ledgerCategory}`);
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error || "Failed to fetch Financial Ledger");
 			return data.data;

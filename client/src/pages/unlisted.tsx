@@ -59,6 +59,7 @@ import {
 	Landmark,
 } from "lucide-react";
 import { getRegulatoryStageConfig } from "@shared/regulatory-stage";
+import { authedFetch } from "@/lib/queryClient";
 
 // Unlisted Securities Categories Component
 function UnlistedCategoriesSection({ onSelectTab }: { onSelectTab?: (tab: string) => void }) {
@@ -210,7 +211,7 @@ function MarketplaceSection() {
 	const { data: listings, isLoading } = useQuery<any[]>({
 		queryKey: ["/api/unlisted/listings/published"],
 		queryFn: async () => {
-			const response = await fetch("/api/unlisted/listings/published");
+			const response = await authedFetch("/api/unlisted/listings/published");
 			if (!response.ok) throw new Error("Failed to fetch listings");
 			const result = await response.json();
 			// API returns { data: { listings: [...], pagination: {...} } }
@@ -368,7 +369,7 @@ function AIPicksSection() {
 		queryKey: ["/api/unlisted/ai-recommendations", riskProfile, investmentGoal],
 		queryFn: async () => {
 			const queryString = buildQueryString();
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/unlisted/ai-recommendations?${queryString}`,
 			);
 			if (!response.ok) throw new Error("Failed to fetch recommendations");
@@ -762,7 +763,7 @@ function PreIpoRunwaySection() {
 
 		setSubmitting(true);
 		try {
-			const res = await fetch("/api/pre-ipo/interest", {
+			const res = await authedFetch("/api/pre-ipo/interest", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

@@ -92,7 +92,7 @@ import {
 import { useState, useEffect, useCallback, useMemo, } from "react";
 import { cn } from "@/lib/utils";
 import { useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useCart } from "@/hooks/use-cart";
 import { MobileBottomNav } from "./mobile-bottom-nav";
 import {
@@ -972,7 +972,7 @@ export function AgentLayout({ children }: AgentLayoutProps) {
 								className="w-full"
 								onClick={async () => {
 									try {
-										await fetch("/api/logout", {
+										await authedFetch("/api/logout", {
 											method: "POST",
 											credentials: "include",
 										});

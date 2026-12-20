@@ -53,7 +53,7 @@ import {
 import { useState, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	useCreditProducts,
 	useCreditEligibility,
@@ -198,7 +198,7 @@ export default function Loans() {
 	// Mutations
 	const createLoanRequestMutation = useMutation({
 		mutationFn: async (data: LoanRequestFormData) => {
-			const response = await fetch("/api/marketplace/loan-requests", {
+			const response = await authedFetch("/api/marketplace/loan-requests", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				credentials: "include",
@@ -231,7 +231,7 @@ export default function Loans() {
 	const generateOffers = async (requestId: string) => {
 		setIsGeneratingOffers(true);
 		try {
-			const response = await fetch(
+			const response = await authedFetch(
 				`/api/marketplace/loan-requests/${requestId}/generate-offers`,
 				{
 					method: "POST",
@@ -251,7 +251,7 @@ export default function Loans() {
 
 			if (borderlineOffers.length > 0 || generatedOffers.length === 0) {
 				try {
-					await fetch("/api/loans/background-routing", {
+					await authedFetch("/api/loans/background-routing", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						credentials: "include",
@@ -366,7 +366,7 @@ export default function Loans() {
 
 		setIsCalculating(true);
 		try {
-			const response = await fetch("/api/marketplace/emi-calculator", {
+			const response = await authedFetch("/api/marketplace/emi-calculator", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -1854,7 +1854,7 @@ export default function Loans() {
 												months)
 											</h4>
 										</div>
-										<div className="max-h-96 overflow-y-auto">
+										<div className="max-h-96 overflow-auto">
 											<table className="w-full text-sm">
 												<thead className="bg-muted sticky top-0">
 													<tr>

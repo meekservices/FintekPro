@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	ArrowLeft,
 	Search,
@@ -191,8 +191,8 @@ export default function ListedStocksSeed() {
 		const pollProgress = async () => {
 			try {
 				const [nseRes, bseRes] = await Promise.all([
-					fetch("/api/admin/exchange-sync/progress/nse").then((r) => r.json()),
-					fetch("/api/admin/exchange-sync/progress/bse").then((r) => r.json()),
+					authedFetch("/api/admin/exchange-sync/progress/nse").then((r) => r.json()),
+					authedFetch("/api/admin/exchange-sync/progress/bse").then((r) => r.json()),
 				]);
 				setNseProgress(nseRes);
 				setBseProgress(bseRes);

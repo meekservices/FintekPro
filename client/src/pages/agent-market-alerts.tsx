@@ -20,6 +20,7 @@ import {
 	Activity,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { authedFetch } from "@/lib/queryClient";
 
 interface AlertClient {
 	clientId: string;
@@ -65,7 +66,7 @@ export default function AgentMarketAlerts() {
 	const { data, isLoading, refetch, isFetching } = useQuery<AlertsData>({
 		queryKey,
 		queryFn: async () => {
-			const res = await fetch(`/api/agent/market-alerts?minMove=${minMove}`);
+			const res = await authedFetch(`/api/agent/market-alerts?minMove=${minMove}`);
 			if (!res.ok) throw new Error("Failed to fetch");
 			return res.json();
 		},

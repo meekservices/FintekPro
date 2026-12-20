@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -281,7 +281,7 @@ export function AIRecommendations({
 			if (productTypes && productTypes.length > 0) {
 				params.set("productTypes", productTypes.join(","));
 			}
-			const response = await fetch(`/api/ai-recommendations/quick?${params}`);
+			const response = await authedFetch(`/api/ai-recommendations/quick?${params}`);
 			if (!response.ok) throw new Error("Failed to fetch recommendations");
 			return response.json();
 		},

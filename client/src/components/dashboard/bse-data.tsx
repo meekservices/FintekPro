@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
@@ -30,25 +31,25 @@ export function BSEData() {
 		isLoading: indicesLoading,
 	} = useQuery({
 		queryKey: ["/api/bse/indices"],
-		refetchInterval: 30000, // Refresh every 30 seconds
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	// Fetch BSE gainers
 	const { data: gainersData, refetch: refetchGainers } = useQuery({
 		queryKey: ["/api/bse/gainers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	// Fetch BSE losers
 	const { data: losersData, refetch: refetchLosers } = useQuery({
 		queryKey: ["/api/bse/losers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	// Fetch BSE top turnovers
 	const { data: turnoversData, refetch: refetchTurnovers } = useQuery({
 		queryKey: ["/api/bse/top-turnovers"],
-		refetchInterval: 30000,
+		refetchInterval: getMarketAwareRefetchInterval(30_000, 300_000, "nse"),
 	});
 
 	const handleRefresh = () => {

@@ -37,6 +37,7 @@ import {
 	Layers,
 } from "lucide-react";
 import { LoadingState } from "@/components/LoadingState";
+import { authedFetch } from "@/lib/queryClient";
 
 interface TableInfo {
 	tableName: string;
@@ -87,7 +88,7 @@ export default function AdminDatabase() {
 		queryKey: ["/api/admin/database/tables", selectedTable, "columns"],
 		queryFn: async () => {
 			if (!selectedTable) return { success: true, columns: [] };
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/database/tables/${selectedTable}/columns`,
 			);
 			return res.json();
@@ -125,7 +126,7 @@ export default function AdminDatabase() {
 				};
 			const params = new URLSearchParams({ page: String(page), limit: "50" });
 			if (searchTerm) params.append("search", searchTerm);
-			const res = await fetch(
+			const res = await authedFetch(
 				`/api/admin/database/tables/${selectedTable}/data?${params}`,
 			);
 			return res.json();

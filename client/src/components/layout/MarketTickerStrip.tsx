@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, ShieldCheck, Globe2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getMarketAwareRefetchInterval } from "@/lib/market-hours";
 
 interface IndexQuote {
 	symbol: string;
@@ -95,13 +96,13 @@ export function MarketTickerStrip() {
 
 	const { data: indicesData } = useQuery<IndexQuote[]>({
 		queryKey: ["/api/market/indices"],
-		refetchInterval: 15000,
+		refetchInterval: getMarketAwareRefetchInterval(15_000, 120_000, "global"),
 		staleTime: 10000,
 	});
 
 	const { data: statusData } = useQuery<MarketStatusResponse>({
 		queryKey: ["/api/market/status"],
-		refetchInterval: 60000,
+		refetchInterval: getMarketAwareRefetchInterval(60_000, 300_000, "global"),
 		staleTime: 30000,
 	});
 

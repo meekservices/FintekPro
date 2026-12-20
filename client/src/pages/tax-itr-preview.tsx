@@ -36,7 +36,7 @@ import {
 	XCircle,
 	Info,
 } from "lucide-react";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 interface ITRDraft {
@@ -113,7 +113,7 @@ export default function TaxITRPreviewPage() {
 
 	const exportMutation = useMutation({
 		mutationFn: async () => {
-			const response = await fetch("/api/tax/export/computation-pdf", {
+			const response = await authedFetch("/api/tax/export/computation-pdf", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

@@ -547,16 +547,82 @@ router.get("/history", async (req, res) => {
 	}
 });
 
+let _tearsheetCache: { data: Record<string, unknown> | null; cachedAt: number } = {
+	data: null,
+	cachedAt: 0,
+};
+const TEARSHEET_CACHE_TTL_MS = 120_000;
+
+/**
+ * Purpose: Fetch and cache (120s TTL) institutional tearsheet + scorer calibration gates for /api/picks/stats.
+ * Inputs: None.
+ * Outputs: Tearsheet telemetry object or null if analytics services fail transiently.
+ * Edge cases: Always degrades gracefully so core /api/picks/stats never throws on cold starts.
+ */
+async function getCachedInstitutionalTearsheet(): Promise<Record<string, unknown> | null> {
+	if (
+		_tearsheetCache.data &&
+		Date.now() - _tearsheetCache.cachedAt < TEARSHEET_CACHE_TTL_MS
+	) {
+		return _tearsheetCache.data;
+	}
+	try {
+		const [{ scorerCalibrationService }, { aiResponseCacheService }] =
+			await Promise.all([
+				import("../services/scorer-calibration-service"),
+				import("../services/ai-response-cache-service"),
+			]);
+		const [report, categoryThresholds, calibrationEpoch, effectiveThreshold] =
+			await Promise.all([
+				pickOutcomeAnalyzer.analyzeOutcomes(90),
+				scorerCalibrationService.getCategoryThresholdsSnapshot(),
+				aiResponseCacheService.getCalibrationEpochAsync(),
+				scorerCalibrationService.getEffectiveThreshold(),
+			]);
+		const ts = report?.institutionalTearsheet;
+		const payload: Record<string, unknown> = {
+			winRatePct: Number((report?.overallHitRate ?? 0).toFixed(2)),
+			alphaLiftPct: Number((report?.alphaLiftPct ?? 0).toFixed(2)),
+			benchmarkSource: report?.benchmarkSource ?? "hurdle_fallback_12pct",
+			sharpeRatio: ts?.sharpeRatio ?? 0,
+			sortinoRatio: ts?.sortinoRatio ?? 0,
+			informationRatio: ts?.informationRatio ?? 0,
+			profitFactor: ts?.profitFactor ?? 0,
+			maxDrawdownPct: ts?.maxDrawdownPct ?? 0,
+			totalAnalyzed: report?.totalClosedPicks ?? 0,
+			openLivePicksCount: report?.openLivePicksCount ?? 0,
+			openUnderwaterPicksCount: report?.openUnderwaterPicksCount ?? 0,
+			openUnrealizedDrawdownPct: report?.openUnrealizedDrawdownPct ?? 0,
+			isStatisticallySignificant: ts?.isStatisticallySignificant ?? false,
+			minimumSampleMet: ts?.minimumSampleMet ?? false,
+			categoryThresholds,
+			effectiveGlobalThreshold: effectiveThreshold,
+			calibrationEpoch,
+			engineVersion: "POTD-Tearsheet-v2.1",
+			calculationTimestamp: report?.generatedAt ?? new Date().toISOString(),
+		};
+		_tearsheetCache = { data: payload, cachedAt: Date.now() };
+		return payload;
+	} catch (err) {
+		logger.warn("[API/Picks] Institutional tearsheet unavailable", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return _tearsheetCache.data;
+	}
+}
+
 router.get("/stats", async (req, res) => {
 	try {
-		const [stats, maxUpdated] = await Promise.all([
+		const [stats, maxUpdated, institutionalTearsheet] = await Promise.all([
 			pickOfTheDayService.getPerformanceStats(),
 			pickOperationsService.getLastPickRefreshTimestamp(false),
+			getCachedInstitutionalTearsheet(),
 		]);
 
 		res.json({
 			success: true,
 			stats,
+			institutionalTearsheet,
 			asOfDate: new Date().toISOString(),
 			lastDataRefresh: maxUpdated || new Date().toISOString(),
 			dataSources: DATA_SOURCES,

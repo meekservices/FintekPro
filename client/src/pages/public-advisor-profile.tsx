@@ -20,6 +20,7 @@ import { FaLinkedin as Linkedin, FaTwitter as Twitter } from "react-icons/fa";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { authedFetch } from "@/lib/queryClient";
 
 interface PublicProfile {
 	fullName: string;
@@ -58,7 +59,7 @@ export default function PublicAdvisorProfile() {
 	} = useQuery<PublicProfile>({
 		queryKey: [`/api/public/advisor/${code}`],
 		queryFn: async () => {
-			const res = await fetch(`/api/public/advisor/${code}`);
+			const res = await authedFetch(`/api/public/advisor/${code}`);
 			if (!res.ok) throw new Error("not found");
 			return res.json();
 		},

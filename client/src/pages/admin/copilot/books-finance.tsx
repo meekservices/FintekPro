@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { authedFetch } from "@/lib/queryClient";
 
 export default function CopilotBooksFinance() {
 	const [tab, setTab] = useState<"invoices" | "payouts" | "reconciliation">(
@@ -19,7 +20,7 @@ export default function CopilotBooksFinance() {
 		queryKey: ["copilot-books-invoices"],
 		enabled: tab === "invoices",
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/books/invoices?limit=50");
+			const r = await authedFetch("/api/admin/copilot/books/invoices?limit=50");
 			return r.json();
 		},
 	});
@@ -28,7 +29,7 @@ export default function CopilotBooksFinance() {
 		queryKey: ["copilot-books-payouts"],
 		enabled: tab === "payouts",
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/books/payouts?limit=50");
+			const r = await authedFetch("/api/admin/copilot/books/payouts?limit=50");
 			return r.json();
 		},
 	});
@@ -37,7 +38,7 @@ export default function CopilotBooksFinance() {
 		queryKey: ["copilot-books-reconciliation"],
 		enabled: tab === "reconciliation",
 		queryFn: async () => {
-			const r = await fetch("/api/admin/copilot/books/reconciliation");
+			const r = await authedFetch("/api/admin/copilot/books/reconciliation");
 			return r.json();
 		},
 	});
@@ -46,7 +47,7 @@ export default function CopilotBooksFinance() {
 		setSyncing(true);
 		setError(null);
 		try {
-			const r = await fetch("/api/admin/copilot/books/sync", {
+			const r = await authedFetch("/api/admin/copilot/books/sync", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ connectionId: connectionId.trim() || "default" }),
@@ -66,7 +67,7 @@ export default function CopilotBooksFinance() {
 
 	async function handleIssueInvoice(id: string) {
 		setError(null);
-		const r = await fetch(`/api/admin/copilot/books/invoices/${id}/issue`, {
+		const r = await authedFetch(`/api/admin/copilot/books/invoices/${id}/issue`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ connectionId: connectionId.trim() || "default" }),

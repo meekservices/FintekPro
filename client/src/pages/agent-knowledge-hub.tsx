@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
+import { authedFetch } from "@/lib/queryClient";
 
 interface DashboardStats {
 	hasTodaysBrief: boolean;
@@ -473,7 +474,7 @@ export default function AgentKnowledgeHub() {
 	}>({
 		queryKey: ["/api/knowledge-hub/omnisearch", debouncedQuery],
 		queryFn: async () => {
-			const res = await fetch(`/api/knowledge-hub/omnisearch?q=${encodeURIComponent(debouncedQuery)}`);
+			const res = await authedFetch(`/api/knowledge-hub/omnisearch?q=${encodeURIComponent(debouncedQuery)}`);
 			return res.json();
 		},
 		enabled: debouncedQuery.length >= 2,
@@ -482,7 +483,7 @@ export default function AgentKnowledgeHub() {
 	const { data: flashcardsData } = useQuery<{ success: boolean; flashcards: Flashcard[] }>({
 		queryKey: ["/api/knowledge-hub/flashcards", flashcardCategory],
 		queryFn: async () => {
-			const res = await fetch(`/api/knowledge-hub/flashcards?category=${encodeURIComponent(flashcardCategory)}`);
+			const res = await authedFetch(`/api/knowledge-hub/flashcards?category=${encodeURIComponent(flashcardCategory)}`);
 			return res.json();
 		},
 		enabled: showFlashcards,

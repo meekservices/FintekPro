@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2, Calculator, FileText, User, CreditCard } from "lucide-react";
@@ -84,7 +84,7 @@ export function LoanApplicationForm({
 			portfolioId: string;
 			requestedAmount: string;
 		}) => {
-			const response = await fetch("/api/loans/eligibility", {
+			const response = await authedFetch("/api/loans/eligibility", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -121,7 +121,7 @@ export function LoanApplicationForm({
 
 	const submitLoanMutation = useMutation({
 		mutationFn: async (data: LoanApplicationForm) => {
-			const response = await fetch("/api/loans/apply", {
+			const response = await authedFetch("/api/loans/apply", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",

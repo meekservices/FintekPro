@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Card,
@@ -96,7 +96,7 @@ export default function WatchlistsPanel({ accountId }: WatchlistsPanelProps) {
 	}>({
 		queryKey: qKey,
 		queryFn: () =>
-			fetch(`/api/broker/accounts/${accountId}/watchlists`).then((r) =>
+			authedFetch(`/api/broker/accounts/${accountId}/watchlists`).then((r) =>
 				r.json(),
 			),
 		enabled: !!accountId,

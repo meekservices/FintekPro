@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 
 interface LoanOffer {
 	lenderId: string;
@@ -111,7 +112,7 @@ export default function LoanApplication() {
 	// Step 1: Eligibility Check
 	const checkEligibilityMutation = useMutation({
 		mutationFn: async (data: typeof eligibilityForm) => {
-			const response = await fetch("/api/loans/eligibility", {
+			const response = await authedFetch("/api/loans/eligibility", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -146,7 +147,7 @@ export default function LoanApplication() {
 	// Step 2: Compare Offers
 	const compareOffersMutation = useMutation({
 		mutationFn: async (data: typeof eligibilityForm) => {
-			const response = await fetch("/api/loans/compare", {
+			const response = await authedFetch("/api/loans/compare", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),
@@ -165,7 +166,7 @@ export default function LoanApplication() {
 	// Step 3: Apply for Loan
 	const applyLoanMutation = useMutation({
 		mutationFn: async (data: any) => {
-			const response = await fetch("/api/loans/apply", {
+			const response = await authedFetch("/api/loans/apply", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(data),

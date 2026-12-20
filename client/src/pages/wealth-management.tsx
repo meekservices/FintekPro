@@ -44,6 +44,7 @@ import { RetirementPlanning } from "@/components/wealth/retirement-planning";
 import { RiskAssessment } from "@/components/wealth/risk-assessment";
 import { InvestmentRecommendations } from "@/components/wealth/investment-recommendations";
 import { Proposals } from "@/components/wealth/proposals";
+import { authedFetch } from "@/lib/queryClient";
 
 interface FinancialAnalysis {
 	monthlyIncome: number;
@@ -101,7 +102,7 @@ function ReturnForecast({ holdings }: { holdings: PortfolioHolding[] }) {
 
 			if (assets.length === 0) return null;
 
-			const res = await fetch("/api/returns/portfolio", {
+			const res = await authedFetch("/api/returns/portfolio", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ assets }),

@@ -25,6 +25,7 @@ import {
   TrendingUp,
   RefreshCw,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
 
 interface CdsStatusResponse {
   success: boolean;
@@ -273,7 +274,7 @@ export function UpstoxCurrencyIrdPanel({
       product,
     ],
     queryFn: async () => {
-      const resp = await fetch("/api/currency-derivatives/margin", {
+      const resp = await authedFetch("/api/currency-derivatives/margin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -296,7 +297,7 @@ export function UpstoxCurrencyIrdPanel({
   const { data: irdHedgeData } = useQuery<IrdHedgeResponse>({
     queryKey: ["/api/currency-derivatives/ird-hedge-calc", irdSymbol, irdPrice, portfolioValueInr, portfolioDuration],
     queryFn: async () => {
-      const resp = await fetch("/api/currency-derivatives/ird-hedge-calc", {
+      const resp = await authedFetch("/api/currency-derivatives/ird-hedge-calc", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -316,7 +317,7 @@ export function UpstoxCurrencyIrdPanel({
 
   const saveExposureMutation = useMutation({
     mutationFn: async () => {
-      const resp = await fetch("/api/currency-derivatives/exposure-declaration", {
+      const resp = await authedFetch("/api/currency-derivatives/exposure-declaration", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -338,7 +339,7 @@ export function UpstoxCurrencyIrdPanel({
 
   const placeOrderMutation = useMutation({
     mutationFn: async () => {
-      const resp = await fetch("/api/currency-derivatives/orders", {
+      const resp = await authedFetch("/api/currency-derivatives/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -376,7 +377,7 @@ export function UpstoxCurrencyIrdPanel({
 
   const squareOffMutation = useMutation({
     mutationFn: async (pos: CdsPosition) => {
-      const resp = await fetch("/api/currency-derivatives/positions/square-off", {
+      const resp = await authedFetch("/api/currency-derivatives/positions/square-off", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
