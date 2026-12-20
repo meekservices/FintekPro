@@ -4,6 +4,9 @@ import { logger } from "../logger";
 import { failOrchestrator } from "../services/fail-orchestrator";
 import { engineLearningOrchestrator } from "../services/engine-learning-orchestrator";
 import { telemetryBus } from "../services/engine-telemetry-bus";
+import { scorerCalibrationService } from "../services/scorer-calibration-service";
+import { macroRegimeClassifier } from "../services/picks/macro-regime-classifier";
+import { WORM_PROTECTED_AUDIT_TABLES } from "../startup/worm-audit-triggers";
 import { taxAmendmentService, TAX_AMENDMENT_ENGINE_VERSION } from "../services/tax-amendment-service";
 import { z } from "zod";
 
@@ -930,6 +933,8 @@ router.get("/orchestrator-status", async (_req: Request, res: Response) => {
 		const config = await engineLearningOrchestrator.getConfig();
 		const alphaSignal = telemetryBus.getAlphaSignal();
 		const allStatuses = telemetryBus.getAllStatuses();
+		const categoryThresholds = await scorerCalibrationService.getCategoryThresholdsSnapshot();
+		const macroHysteresis = macroRegimeClassifier.getHysteresisSnapshot();
 
 		const healthyCount = allStatuses.filter((s) => s.health === "healthy").length;
 		const degradedCount = allStatuses.filter((s) => s.health === "degraded").length;
@@ -955,6 +960,17 @@ router.get("/orchestrator-status", async (_req: Request, res: Response) => {
 					learningModeLevel: learningStatus.learningModeLevel,
 					autoCalibrateScorer: config.autoCalibrateScorer,
 					autoTuneThematicWeights: config.autoTuneThematicWeights,
+					minSampleSizeForTuning: config.minSampleSizeForTuning,
+					maxDailyThresholdShift: config.maxDailyThresholdShift,
+					driftThresholdWinRatePct: config.driftThresholdWinRatePct,
+					calibratedScorerThreshold: learningStatus.aggregateMetrics.calibratedScorerThreshold,
+					activeWeightOverridesCount: learningStatus.aggregateMetrics.activeWeightOverridesCount,
+					categoryThresholds,
+					macroHysteresis,
+					wormProtectedTables: [...WORM_PROTECTED_AUDIT_TABLES],
+					mutationsSuppressed:
+						!learningStatus.isLearningModeActive ||
+						learningStatus.learningModeLevel !== "continuous_adaptive",
 					totalEnginesTracked: learningStatus.engines.length,
 					activeCalibrationsCount: learningStatus.recentCalibrations.length,
 					signalEfficacy: {

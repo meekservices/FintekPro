@@ -21,27 +21,40 @@ import { Separator } from "@/components/ui/separator";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
-	Smartphone,
-	Wifi,
-	WifiOff,
 	RefreshCw,
-	QrCode,
 	CheckCircle2,
 	AlertCircle,
-	Play,
 	Info,
 	Mail,
 	MessageSquare,
 	Phone,
 	Save,
 	ListOrdered,
+	ShieldCheck,
+	Cloud,
 } from "lucide-react";
+
+interface SmsTransportStatus {
+	isReady: boolean;
+	isFast2Sms: boolean;
+	isTwilioSms: boolean;
+	providerOrder: string[];
+	dltConfigured: boolean;
+	senderId: string;
+}
 
 interface WhatsAppStatus {
 	isReady: boolean;
 	hasQrCode: boolean;
 	qrDataUrl: string | null;
 	isTwilio?: boolean;
+	isMetaCloudApi?: boolean;
+	isIris?: boolean;
+	provider?: "meta" | "iris" | "twilio" | "none";
+	businessNumber?: string;
+	whatsappProviderOrder?: string[];
+	webhookPath?: string;
+	sms?: SmsTransportStatus;
 }
 
 interface OtpPriorityData {
@@ -51,7 +64,7 @@ interface OtpPriorityData {
 
 const CHANNEL_LABELS: Record<
 	string,
-	{ label: string; icon: any; color: string }
+	{ label: string; icon: typeof Mail; color: string }
 > = {
 	email: { label: "Email", icon: Mail, color: "text-blue-500" },
 	whatsapp: { label: "WhatsApp", icon: MessageSquare, color: "text-green-500" },
@@ -60,9 +73,16 @@ const CHANNEL_LABELS: Record<
 
 const ALL_CHANNELS = ["email", "whatsapp", "sms"];
 
+const PROVIDER_DISPLAY: Record<string, string> = {
+	meta: "META CLOUD API",
+	iris: "IRIS KFINTECH",
+	twilio: "TWILIO",
+	fast2sms: "FAST2SMS",
+	none: "UNCONFIGURED",
+};
+
 export default function WhatsAppSetupPage() {
 	const { toast } = useToast();
-	const [polling, setPolling] = useState(false);
 	const [priority, setPriority] = useState<string[]>([
 		"email",
 		"whatsapp",
@@ -75,11 +95,6 @@ export default function WhatsAppSetupPage() {
 		refetch,
 	} = useQuery<WhatsAppStatus>({
 		queryKey: ["/api/admin/whatsapp/status"],
-		// Poll every 5s whenever not yet connected — catches the post-scan ready event automatically
-		refetchInterval: (query) => {
-			const data = query.state.data as WhatsAppStatus | undefined;
-			return !data?.isReady ? 5000 : false;
-		},
 	});
 
 	const { data: otpPriority, isLoading: priorityLoading } =
@@ -93,30 +108,29 @@ export default function WhatsAppSetupPage() {
 		}
 	}, [otpPriority]);
 
-	useEffect(() => {
-		if (status?.isReady && polling) {
-			setPolling(false);
-			toast({
-				title: "✅ WhatsApp Connected",
-				description: "Your device is now linked and ready to send messages.",
-			});
-		}
-	}, [status?.isReady, polling]);
-
 	const initMutation = useMutation({
-		mutationFn: () =>
-			apiRequest("/api/admin/whatsapp/init", { method: "POST" }),
-		onSuccess: () => {
-			toast({
-				title: "WhatsApp initializing",
-				description: "Starting up — QR code will appear in ~10 seconds.",
-			});
-			setPolling(true);
-			setTimeout(() => refetch(), 10000);
+		mutationFn: async () => {
+			const res = await apiRequest("/api/admin/whatsapp/init", "POST");
+			return (await res.json()) as {
+				success: boolean;
+				provider?: string;
+				isReady?: boolean;
+				message?: string;
+			};
 		},
-		onError: (err: any) => {
+		onSuccess: (data) => {
 			toast({
-				title: "Initialization failed",
+				title: data.isReady
+					? "Cloud Transport Verified"
+					: "Cloud Transport Unconfigured",
+				description:
+					data.message ?? "Checked WhatsApp Cloud API provider readiness.",
+			});
+			refetch();
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Verification failed",
 				description: err.message,
 				variant: "destructive",
 			});
@@ -125,10 +139,7 @@ export default function WhatsAppSetupPage() {
 
 	const priorityMutation = useMutation({
 		mutationFn: (channels: string[]) =>
-			apiRequest("/api/admin/settings/otp-priority", {
-				method: "PUT",
-				body: JSON.stringify({ channels }),
-			}),
+			apiRequest("/api/admin/settings/otp-priority", "PUT", { channels }),
 		onSuccess: () => {
 			toast({
 				title: "OTP priority saved",
@@ -138,7 +149,7 @@ export default function WhatsAppSetupPage() {
 				queryKey: ["/api/admin/settings/otp-priority"],
 			});
 		},
-		onError: (err: any) => {
+		onError: (err: Error) => {
 			toast({
 				title: "Save failed",
 				description: err.message,
@@ -165,23 +176,24 @@ export default function WhatsAppSetupPage() {
 		queryClient.invalidateQueries({ queryKey: ["/api/admin/whatsapp/status"] });
 	};
 
-	const isConnected = status?.isReady;
-	const hasQr = status?.hasQrCode;
-	const qrImage = status?.qrDataUrl;
+	const primaryProvider = status?.provider ?? "none";
+	const waOrder = status?.whatsappProviderOrder ?? ["meta", "iris", "twilio"];
+	const smsOrder = status?.sms?.providerOrder ?? ["fast2sms", "twilio"];
 
 	return (
-		<div className="p-6 max-w-2xl mx-auto space-y-6">
-			<div className="flex items-center justify-between">
+		<div className="p-6 max-w-3xl mx-auto space-y-6">
+			<div className="flex items-center justify-between gap-4">
 				<div>
 					<h1 className="text-2xl font-bold text-foreground">
-						WhatsApp &amp; OTP Setup
+						WhatsApp, SMS &amp; OTP Setup
 					</h1>
 					<p className="text-muted-foreground mt-1">
-						Configure WhatsApp device linking and the global OTP delivery
-						channel priority.
+						Stateless Cloud Run messaging failover — Meta WhatsApp Cloud API,
+						Fast2SMS India DLT, and global OTP priority.
 					</p>
 				</div>
 				<Button
+					type="button"
 					variant="outline"
 					size="sm"
 					onClick={handleRefresh}
@@ -194,6 +206,7 @@ export default function WhatsAppSetupPage() {
 				</Button>
 			</div>
 
+			{/* ── Card 1: OTP Channel Priority ─────────────────────────────── */}
 			<Card>
 				<CardHeader className="pb-3">
 					<CardTitle className="flex items-center gap-2 text-base">
@@ -201,8 +214,8 @@ export default function WhatsAppSetupPage() {
 						OTP Channel Priority
 					</CardTitle>
 					<CardDescription>
-						Set the global default delivery order for login and registration
-						OTPs. Users can override this in their own communication settings.
+						Global default delivery order for login and registration OTPs. Users
+						can override this in their communication settings.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
@@ -261,6 +274,7 @@ export default function WhatsAppSetupPage() {
 									Current order: <strong>{priority.join(" → ")}</strong>
 								</p>
 								<Button
+									type="button"
 									size="sm"
 									disabled={!isDirty || priorityMutation.isPending}
 									onClick={() => priorityMutation.mutate(priority)}
@@ -280,163 +294,268 @@ export default function WhatsAppSetupPage() {
 
 			<Separator />
 
+			{/* ── Card 2: WhatsApp Cloud API Failover ──────────────────────── */}
 			<Card>
 				<CardHeader className="pb-3">
-					<CardTitle className="flex items-center gap-2 text-base">
-						<Smartphone className="h-5 w-5" />
-						WhatsApp Connection Status
-					</CardTitle>
-				</CardHeader>
-				<CardContent>
-					{isLoading ? (
-						<div className="flex items-center gap-2 text-muted-foreground">
-							<RefreshCw className="h-4 w-4 animate-spin" />
-							Checking status…
-						</div>
-					) : isConnected ? (
-						<div className="flex items-center gap-3">
-							<Wifi className="h-6 w-6 text-green-500" />
-							<div>
-								<p className="font-medium text-green-600 dark:text-green-400">
-									{status?.isTwilio ? "Connected via Twilio API" : "Connected"}
-								</p>
-								<p className="text-sm text-muted-foreground">
-									{status?.isTwilio
-										? "Using Twilio WhatsApp API service (+919686854321) for reliable, serverless message delivery."
-										: "WhatsApp is active and ready to send messages."}
-								</p>
-							</div>
-							<Badge className="ml-auto bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300">
+					<div className="flex items-center justify-between gap-2">
+						<CardTitle className="flex items-center gap-2 text-base">
+							<MessageSquare className="h-5 w-5 text-green-600" />
+							WhatsApp Cloud API Failover
+						</CardTitle>
+						<Badge
+							variant={status?.isReady ? "default" : "secondary"}
+							className={
+								status?.isReady
+									? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+									: ""
+							}
+						>
+							{status?.isReady ? (
 								<CheckCircle2 className="h-3 w-3 mr-1" />
-								{status?.isTwilio ? "API" : "Live"}
-							</Badge>
+							) : (
+								<AlertCircle className="h-3 w-3 mr-1" />
+							)}
+							{PROVIDER_DISPLAY[primaryProvider] ?? "UNCONFIGURED"}
+						</Badge>
+					</div>
+					<CardDescription>
+						Direct HTTPS Graph API transport with automatic multi-provider
+						failover — zero browser sessions or QR linking required.
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="space-y-4">
+					{isLoading ? (
+						<div className="flex items-center gap-2 text-muted-foreground text-sm">
+							<RefreshCw className="h-4 w-4 animate-spin" />
+							Checking Cloud API status…
 						</div>
 					) : (
-						<div className="flex items-center gap-3">
-							<WifiOff className="h-6 w-6 text-muted-foreground" />
-							<div>
-								<p className="font-medium">Not connected</p>
-								<p className="text-sm text-muted-foreground">
-									{hasQr
-										? "QR code ready — scan it below."
-										: "WhatsApp client is not running."}
-								</p>
+						<>
+							<div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+								<div className="rounded-lg border border-border p-3">
+									<div className="text-xs text-muted-foreground">
+										Meta Graph API v22.0
+									</div>
+									<div className="mt-1 flex items-center gap-1.5 text-sm font-medium">
+										{status?.isMetaCloudApi ? (
+											<>
+												<CheckCircle2 className="h-4 w-4 text-emerald-600" />
+												<span>Ready</span>
+											</>
+										) : (
+											<>
+												<AlertCircle className="h-4 w-4 text-amber-500" />
+												<span>Unconfigured</span>
+											</>
+										)}
+									</div>
+								</div>
+								<div className="rounded-lg border border-border p-3">
+									<div className="text-xs text-muted-foreground">
+										IRIS KFintech
+									</div>
+									<div className="mt-1 flex items-center gap-1.5 text-sm font-medium">
+										{status?.isIris ? (
+											<>
+												<CheckCircle2 className="h-4 w-4 text-emerald-600" />
+												<span>Ready</span>
+											</>
+										) : (
+											<>
+												<AlertCircle className="h-4 w-4 text-muted-foreground" />
+												<span>Standby</span>
+											</>
+										)}
+									</div>
+								</div>
+								<div className="rounded-lg border border-border p-3">
+									<div className="text-xs text-muted-foreground">
+										Twilio Fallback
+									</div>
+									<div className="mt-1 flex items-center gap-1.5 text-sm font-medium">
+										{status?.isTwilio ? (
+											<>
+												<CheckCircle2 className="h-4 w-4 text-emerald-600" />
+												<span>Ready</span>
+											</>
+										) : (
+											<>
+												<AlertCircle className="h-4 w-4 text-muted-foreground" />
+												<span>Unconfigured</span>
+											</>
+										)}
+									</div>
+								</div>
 							</div>
-							<Badge variant="secondary" className="ml-auto">
-								<AlertCircle className="h-3 w-3 mr-1" />
-								Offline
-							</Badge>
-						</div>
+
+							<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-muted/40 p-3 text-xs">
+								<div className="space-y-1">
+									<div>
+										Business Number:{" "}
+										<strong className="font-mono">
+											{status?.businessNumber ?? "+919686854321"}
+										</strong>
+									</div>
+									<div>
+										Failover Order:{" "}
+										<strong className="uppercase">
+											{waOrder.join(" → ")}
+										</strong>
+									</div>
+									<div className="flex items-center gap-1.5">
+										<ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+										<span>Signed HMAC Webhook:</span>
+										<code className="bg-background px-1.5 py-0.5 rounded border border-border">
+											{status?.webhookPath ?? "/api/webhooks/meta-whatsapp"}
+										</code>
+									</div>
+								</div>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={initMutation.isPending}
+									onClick={() => initMutation.mutate()}
+								>
+									{initMutation.isPending ? (
+										<RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+									) : (
+										<Cloud className="h-4 w-4 mr-2" />
+									)}
+									Verify Cloud Transport
+								</Button>
+							</div>
+						</>
 					)}
 				</CardContent>
 			</Card>
 
-			{!isConnected && !hasQr && (
-				<Card>
-					<CardHeader className="pb-3">
+			{/* ── Card 3: India SMS Failover (Fast2SMS → Twilio) ───────────── */}
+			<Card>
+				<CardHeader className="pb-3">
+					<div className="flex items-center justify-between gap-2">
 						<CardTitle className="flex items-center gap-2 text-base">
-							<Play className="h-5 w-5" />
-							Start WhatsApp
+							<Phone className="h-5 w-5 text-orange-500" />
+							India SMS Failover (Fast2SMS → Twilio)
 						</CardTitle>
-						<CardDescription>
-							Initializes the WhatsApp Web client and generates a QR code. Make
-							sure{" "}
-							<code className="text-xs bg-muted px-1 rounded">
-								ENABLE_WHATSAPP=true
-							</code>{" "}
-							is set in Railway environment variables before deploying.
-						</CardDescription>
-					</CardHeader>
-					<CardContent>
-						<Button
-							onClick={() => initMutation.mutate()}
-							disabled={initMutation.isPending}
-							className="bg-[#25d366] hover:bg-[#1ebe57] text-white"
+						<Badge
+							variant="outline"
+							className={
+								status?.sms?.dltConfigured
+									? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+									: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+							}
 						>
-							{initMutation.isPending ? (
-								<RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-							) : (
-								<QrCode className="h-4 w-4 mr-2" />
-							)}
-							{initMutation.isPending ? "Starting…" : "Generate QR Code"}
-						</Button>
-						{polling && (
-							<p className="text-sm text-muted-foreground mt-3 flex items-center gap-1">
-								<RefreshCw className="h-3 w-3 animate-spin" />
-								Waiting for QR code… (checking every 5 s)
-							</p>
-						)}
-					</CardContent>
-				</Card>
-			)}
-
-			{hasQr && !isConnected && (
-				<Card className="border-[#25d366]">
-					<CardHeader className="pb-3">
-						<CardTitle className="flex items-center gap-2 text-base text-[#128c7e]">
-							<QrCode className="h-5 w-5" />
-							Scan to Link Device
-						</CardTitle>
-						<CardDescription>
-							Open WhatsApp on your phone → tap the three-dot menu →{" "}
-							<strong>Linked Devices</strong> → <strong>Link a Device</strong> →
-							scan this code.
-						</CardDescription>
-					</CardHeader>
-					<CardContent className="flex flex-col items-center gap-4">
-						{qrImage ? (
-							<>
-								<img
-									src={qrImage}
-									alt="WhatsApp QR Code"
-									className="w-64 h-64 border-4 border-[#25d366] rounded-xl"
-								/>
-								<p className="text-xs text-muted-foreground">
-									QR codes expire after ~60 seconds. Click Refresh if it stops
-									working.
-								</p>
-								<Button variant="outline" size="sm" onClick={handleRefresh}>
-									<RefreshCw className="h-4 w-4 mr-2" />
-									Refresh QR
-								</Button>
-							</>
-						) : (
-							<div className="text-muted-foreground text-sm">
-								QR image loading… click Refresh.
+							{status?.sms?.dltConfigured
+								? "DLT Route Active"
+								: "Quick/OTP Route Active — DLT Pending"}
+						</Badge>
+					</div>
+					<CardDescription>
+						Cost-effective primary SMS transport for India (+91) with automatic
+						failover to Twilio for fallback and international numbers.
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="space-y-3">
+					<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+						<div className="rounded-lg border border-border p-3">
+							<div className="text-xs text-muted-foreground">
+								Fast2SMS (India +91 Primary)
 							</div>
-						)}
-					</CardContent>
-				</Card>
-			)}
+							<div className="mt-1 flex items-center gap-1.5 text-sm font-medium">
+								{status?.sms?.isFast2Sms ? (
+									<>
+										<CheckCircle2 className="h-4 w-4 text-emerald-600" />
+										<span>Configured</span>
+									</>
+								) : (
+									<>
+										<AlertCircle className="h-4 w-4 text-amber-500" />
+										<span>Unconfigured</span>
+									</>
+								)}
+							</div>
+						</div>
+						<div className="rounded-lg border border-border p-3">
+							<div className="text-xs text-muted-foreground">
+								Twilio SMS (Fallback &amp; International)
+							</div>
+							<div className="mt-1 flex items-center gap-1.5 text-sm font-medium">
+								{status?.sms?.isTwilioSms ? (
+									<>
+										<CheckCircle2 className="h-4 w-4 text-emerald-600" />
+										<span>Configured</span>
+									</>
+								) : (
+									<>
+										<AlertCircle className="h-4 w-4 text-muted-foreground" />
+										<span>Unconfigured</span>
+									</>
+								)}
+							</div>
+						</div>
+					</div>
+					<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 p-3 text-xs">
+						<div>
+							Failover Order:{" "}
+							<strong className="uppercase">{smsOrder.join(" → ")}</strong>
+						</div>
+						<div>
+							TRAI DLT Sender ID:{" "}
+							<code className="bg-background px-1.5 py-0.5 rounded border border-border">
+								{status?.sms?.senderId ?? "FNTKPR"}
+							</code>
+						</div>
+					</div>
+				</CardContent>
+			</Card>
 
 			<Alert>
 				<Info className="h-4 w-4" />
-				<AlertDescription className="text-sm space-y-1">
+				<AlertDescription className="text-xs space-y-1">
 					<p>
-						<strong>Railway setup checklist:</strong>
+						<strong>GCP Cloud Run &amp; Secret Manager Architecture:</strong>
 					</p>
 					<ul className="list-disc list-inside space-y-1 mt-1">
 						<li>
-							Add{" "}
-							<code className="bg-muted px-1 rounded text-xs">
-								ENABLE_WHATSAPP=true
-							</code>{" "}
-							to Railway environment variables
+							WhatsApp secrets auto-wired via{" "}
+							<code className="bg-muted px-1 rounded">
+								bash scripts/gcp-deploy.sh
+							</code>
+							:{" "}
+							<code className="bg-muted px-1 rounded">
+								META_WHATSAPP_PHONE_NUMBER_ID
+							</code>
+							,{" "}
+							<code className="bg-muted px-1 rounded">
+								META_WHATSAPP_ACCESS_TOKEN
+							</code>
+							,{" "}
+							<code className="bg-muted px-1 rounded">
+								META_WHATSAPP_APP_SECRET
+							</code>
+							,{" "}
+							<code className="bg-muted px-1 rounded">
+								META_WHATSAPP_VERIFY_TOKEN
+							</code>
+							.
 						</li>
 						<li>
-							Mount a persistent volume at{" "}
-							<code className="bg-muted px-1 rounded text-xs">
-								/whatsapp-sessions
-							</code>{" "}
-							and set{" "}
-							<code className="bg-muted px-1 rounded text-xs">
-								WHATSAPP_SESSION_PATH=/whatsapp-sessions
-							</code>{" "}
-							— this keeps you logged in across deploys
-						</li>
-						<li>
-							Scan the QR once; subsequent deploys will resume the saved session
-							automatically
+							SMS secrets auto-wired:{" "}
+							<code className="bg-muted px-1 rounded">FAST2SMS_API_KEY</code>{" "}
+							plus optional TRAI DLT keys (
+							<code className="bg-muted px-1 rounded">
+								FAST2SMS_DLT_SENDER_ID
+							</code>
+							,{" "}
+							<code className="bg-muted px-1 rounded">
+								FAST2SMS_DLT_ENTITY_ID
+							</code>
+							,{" "}
+							<code className="bg-muted px-1 rounded">
+								FAST2SMS_DLT_OTP_TEMPLATE_ID
+							</code>
+							).
 						</li>
 					</ul>
 				</AlertDescription>

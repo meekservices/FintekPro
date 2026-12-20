@@ -1,6 +1,9 @@
 import { Express } from "express";
 import { requireAdmin } from "../middleware/roleMiddleware";
 import { whatsappService } from "../whatsapp";
+import { resolveProviderOrder } from "../services/whatsapp-dispatcher";
+import { fast2SmsService } from "../services/fast2sms-service";
+import { resolveSmsProviderOrder } from "../services/sms-service";
 import { storage } from "../storage";
 import { db } from "../db";
 import { eq } from "drizzle-orm";
@@ -25,7 +28,29 @@ export function registerAdminMiscRoutes(app: Express): void {
 
 	app.get("/api/admin/whatsapp/status", requireAdmin, (_req, res) => {
 		const status = whatsappService.getStatus();
-		res.json({ ...status, qrDataUrl: null });
+		const isTwilioSms = Boolean(
+			process.env.TWILIO_PRIMARY_PHONE ||
+				process.env.TWILIO_PHONE_NUMBER ||
+				process.env.TWILIO_MESSAGING_SERVICE_SID,
+		);
+		const dltConfigured = Boolean(
+			process.env.FAST2SMS_DLT_SENDER_ID?.trim() &&
+				process.env.FAST2SMS_DLT_OTP_TEMPLATE_ID?.trim(),
+		);
+		res.json({
+			...status,
+			qrDataUrl: null,
+			whatsappProviderOrder: resolveProviderOrder(),
+			webhookPath: "/api/webhooks/meta-whatsapp",
+			sms: {
+				isReady: fast2SmsService.isConfigured || isTwilioSms,
+				isFast2Sms: fast2SmsService.isConfigured,
+				isTwilioSms,
+				providerOrder: resolveSmsProviderOrder(),
+				dltConfigured,
+				senderId: process.env.FAST2SMS_DLT_SENDER_ID?.trim() || "FNTKPR",
+			},
+		});
 	});
 
 	app.post("/api/admin/whatsapp/init", requireAdmin, async (_req, res) => {

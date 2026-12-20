@@ -476,6 +476,70 @@ class ScorerCalibrationService {
 
     return calibrations;
   }
+
+  /**
+   * Returns a snapshot of all calibrated per-category scorer thresholds for Admin UI observability.
+   *
+   * Purpose   : Surface isolated category thresholds (in-process 5m TTL -> Redis -> DB) without mutating state.
+   * Inputs    : None
+   * Outputs   : Record<string, number> mapping pick category keys to thresholds (empty object if none persisted)
+   * Edge cases: Returns {} when Redis and DB are unavailable or uncalibrated.
+   */
+  async getCategoryThresholdsSnapshot(): Promise<Record<string, number>> {
+    // 1. In-process cache (5m TTL)
+    if (this._cachedCategoryThresholds !== null) {
+      if (
+        this._cachedCategoryThresholdsExpiresAt === 0 ||
+        Date.now() < this._cachedCategoryThresholdsExpiresAt
+      ) {
+        return { ...this._cachedCategoryThresholds };
+      }
+      this._cachedCategoryThresholds = null;
+      this._cachedCategoryThresholdsExpiresAt = 0;
+    }
+
+    // 2. Redis cache
+    try {
+      const { getSharedRedis } = await import("../utils/redis-client");
+      const redis = await getSharedRedis();
+      if (redis) {
+        const raw = await redis.get(CATEGORY_THRESHOLDS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const map = parsed as Record<string, number>;
+            this._cachedCategoryThresholds = map;
+            this._cachedCategoryThresholdsExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+            return { ...map };
+          }
+        }
+      }
+    } catch {
+      // Redis unavailable — fallback to DB
+    }
+
+    // 3. Persistent DB fallback
+    try {
+      const { db } = await import("../db");
+      const { adminSettings } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const rows = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, CATEGORY_THRESHOLDS_KEY))
+        .limit(1);
+      if (rows.length > 0 && rows[0].value && typeof rows[0].value === "object") {
+        const map = { ...(rows[0].value as Record<string, number>) };
+        this._cachedCategoryThresholds = map;
+        this._cachedCategoryThresholdsExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+        return { ...map };
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    return {};
+  }
 }
 
 export const scorerCalibrationService = new ScorerCalibrationService();

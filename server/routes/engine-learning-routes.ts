@@ -44,12 +44,30 @@ router.get("/status", async (_req: Request, res: Response) => {
 // ── POST /toggle ────────────────────────────────────────────────────────────
 router.post("/toggle", async (req: Request, res: Response) => {
   try {
-    const { isLearningModeActive, learningModeLevel, autoCalibrateScorer, autoTuneThematicWeights } = req.body;
+    const {
+      isLearningModeActive,
+      learningModeLevel,
+      autoCalibrateScorer,
+      autoTuneThematicWeights,
+      minSampleSizeForTuning,
+      maxDailyThresholdShift,
+    } = req.body;
+    const clampedMinSample =
+      typeof minSampleSizeForTuning === "number" && Number.isFinite(minSampleSizeForTuning)
+        ? Math.max(5, Math.min(200, Math.round(minSampleSizeForTuning)))
+        : undefined;
+    const clampedMaxShift =
+      typeof maxDailyThresholdShift === "number" && Number.isFinite(maxDailyThresholdShift)
+        ? Math.max(0, Math.min(10, Math.round(maxDailyThresholdShift)))
+        : undefined;
+
     const updatedConfig = await engineLearningOrchestrator.configureLearningMode({
       ...(typeof isLearningModeActive === "boolean" ? { isLearningModeActive } : {}),
       ...(learningModeLevel ? { learningModeLevel } : {}),
       ...(typeof autoCalibrateScorer === "boolean" ? { autoCalibrateScorer } : {}),
       ...(typeof autoTuneThematicWeights === "boolean" ? { autoTuneThematicWeights } : {}),
+      ...(clampedMinSample !== undefined ? { minSampleSizeForTuning: clampedMinSample } : {}),
+      ...(clampedMaxShift !== undefined ? { maxDailyThresholdShift: clampedMaxShift } : {}),
     });
 
     res.json({

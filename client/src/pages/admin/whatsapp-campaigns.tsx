@@ -757,7 +757,7 @@ export default function WhatsAppCampaigns() {
 							)}
 						</div>
 						<p className="text-xs text-muted-foreground mt-1">
-							{serviceStatus?.fromNumber || "Twilio WhatsApp not configured"}
+							{serviceStatus?.fromNumber || "WhatsApp Cloud API not configured"}
 						</p>
 					</CardContent>
 				</Card>

@@ -783,10 +783,14 @@ export default function EngineHealthCheck() {
 								Continuous Learning
 							</div>
 							<div className="text-lg font-bold text-foreground mt-0.5 capitalize">
-								{learningState?.learningModeLevel?.replace("_", " ") ?? "Adaptive"}
+								{learningState?.isLearningModeActive === false ? (
+									<span className="text-amber-500">Paused (Read-Only)</span>
+								) : (
+									learningState?.learningModeLevel?.replace(/_/g, " ") ?? "Adaptive"
+								)}
 							</div>
 							<div className="text-xs text-muted-foreground mt-1">
-								{learningState?.activeCalibrationsCount ?? 0} Active Calibrations
+								Gate: {learningState?.calibratedScorerThreshold ?? 45} pts · {learningState?.activeCalibrationsCount ?? 0} Calibrations
 							</div>
 						</div>
 						<div className="p-2.5 rounded-lg bg-amber-500/10 text-amber-600">
@@ -969,6 +973,31 @@ export default function EngineHealthCheck() {
 								</CardDescription>
 							</CardHeader>
 							<CardContent className="space-y-4">
+								<div className="flex items-center justify-between pb-3 border-b border-border">
+									<div className="space-y-0.5">
+										<div className="text-sm font-medium text-foreground">
+											Learning Mode Active
+										</div>
+										<div className="text-xs text-muted-foreground">
+											Master toggle for automated calibration cycles
+										</div>
+									</div>
+									<Switch
+										checked={Boolean(learningState?.isLearningModeActive ?? true)}
+										onCheckedChange={(checked) =>
+											handleToggleLearningConfig({ isLearningModeActive: checked })
+										}
+									/>
+								</div>
+
+								{(learningState?.isLearningModeActive === false ||
+									(learningState?.learningModeLevel &&
+										learningState.learningModeLevel !== "continuous_adaptive")) && (
+									<div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
+										<strong>Mutations Suppressed:</strong> Outcome analysis &amp; XAI cache refresh remain active, while automated threshold &amp; signal-weight writes are locked by governance policy.
+									</div>
+								)}
+
 								<div className="space-y-2">
 									<span className="block text-xs font-semibold text-muted-foreground uppercase">
 										Learning Mode Level
@@ -1028,6 +1057,33 @@ export default function EngineHealthCheck() {
 											handleToggleLearningConfig({ autoTuneThematicWeights: checked })
 										}
 									/>
+								</div>
+
+								<div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[11px]">
+									<div className="rounded-md bg-muted/40 p-2">
+										<div className="text-muted-foreground">Min Sample Gate</div>
+										<div className="font-semibold text-foreground">
+											≥ {learningState?.minSampleSizeForTuning ?? 20} closed picks
+										</div>
+									</div>
+									<div className="rounded-md bg-muted/40 p-2">
+										<div className="text-muted-foreground">Max Step Shift</div>
+										<div className="font-semibold text-foreground">
+											±{learningState?.maxDailyThresholdShift ?? 2} pts / cycle
+										</div>
+									</div>
+									<div className="rounded-md bg-muted/40 p-2">
+										<div className="text-muted-foreground">Equity Scorer Gate</div>
+										<div className="font-semibold text-foreground">
+											{learningState?.calibratedScorerThreshold ?? 45} pts (5m TTL)
+										</div>
+									</div>
+									<div className="rounded-md bg-muted/40 p-2">
+										<div className="text-muted-foreground">Penalized Signals</div>
+										<div className="font-semibold text-foreground">
+											{learningState?.activeWeightOverridesCount ?? 0} active (auto-clears on recovery)
+										</div>
+									</div>
 								</div>
 
 								<div className="border-t border-border pt-4 flex flex-col gap-2.5">
@@ -1117,6 +1173,44 @@ export default function EngineHealthCheck() {
 											Tracked Recommendations
 										</div>
 									</div>
+								</div>
+
+								{/* Category Gates, Macro Hysteresis & WORM Lineage */}
+								<div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/20 p-2.5 text-[11px]">
+									<span className="font-semibold text-muted-foreground uppercase mr-1">
+										Category Gates:
+									</span>
+									{learningState?.categoryThresholds &&
+									Object.keys(learningState.categoryThresholds).length > 0 ? (
+										Object.entries(learningState.categoryThresholds).map(([cat, val]) => (
+											<Badge key={cat} variant="secondary" className="text-[10px] font-mono">
+												{cat}: {String(val)} pts
+											</Badge>
+										))
+									) : (
+										<Badge variant="secondary" className="text-[10px] font-mono">
+											Global Scorer Gate: {learningState?.calibratedScorerThreshold ?? 45} pts
+										</Badge>
+									)}
+									<span className="mx-1 text-border">|</span>
+									<Badge variant="outline" className="text-[10px] border-blue-500/30 text-blue-600 dark:text-blue-400">
+										{learningState?.macroHysteresis?.regime
+											? `Macro Hysteresis: ${learningState.macroHysteresis.regime}`
+											: "Macro Hysteresis: EWMA Armed"}
+									</Badge>
+									<Badge
+										variant="outline"
+										className="text-[10px] border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+										title={(learningState?.wormProtectedTables ?? [
+											"immutable_audit_logs",
+											"sebi_audit_logs",
+											"platform_audit_logs",
+											"ai_governance_audit_logs",
+											"ai_advisory_decision_ledger",
+										]).join(", ")}
+									>
+										WORM Audit: {learningState?.wormProtectedTables?.length ?? 5} Tables Protected
+									</Badge>
 								</div>
 
 								<div className="space-y-3 pt-2">

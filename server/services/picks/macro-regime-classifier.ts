@@ -400,6 +400,23 @@ export class MacroRegimeClassifier {
 		consecutiveCandidateSessions: number;
 	} | null = null;
 
+	/**
+	 * Returns a read-only snapshot of the active EWMA macro regime hysteresis state.
+	 *
+	 * Purpose   : Expose hysteresis state (`regime`, smoothed scores, persistence count) for Admin UI telemetry.
+	 * Inputs    : None
+	 * Outputs   : Hysteresis state snapshot or null if not yet hydrated
+	 * Edge cases: Returns a shallow copy to prevent external mutation.
+	 */
+	public getHysteresisSnapshot(): {
+		regime: MacroRegimeType;
+		smoothedGrowth?: number;
+		smoothedInflation?: number;
+		consecutiveCandidateSessions: number;
+	} | null {
+		return this._hysteresisState ? { ...this._hysteresisState } : null;
+	}
+
 	private async hydrateHysteresisState(): Promise<void> {
 		if (this._hysteresisState) return;
 		try {

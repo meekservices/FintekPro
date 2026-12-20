@@ -342,7 +342,7 @@ const commandOnlyItems: NavItem[] = [
 	{ title: "Role Appointments & Approvals", href: "/admin/appointments", icon: UserCog, description: "Corporate appointments & role grants" },
 	{ title: "Marketing Studio", href: "/admin/bulk-communication", icon: Send, description: "Omnichannel campaigns for clients & prospects" },
 	{ title: "SMS 2-Way Inbox", href: "/admin/sms-inbox", icon: Inbox, description: "Inbound client SMS communications" },
-	{ title: "WhatsApp Device Setup", href: "/admin/whatsapp-setup", icon: MessageSquare, description: "Link WhatsApp Web QR & connection state" },
+	{ title: "WhatsApp, SMS & OTP Setup", href: "/admin/whatsapp-setup", icon: MessageSquare, description: "Meta Cloud API, Fast2SMS & OTP channel priority" },
 	{ title: "Notifications Management", href: "/admin/notification-management", icon: BellIcon, description: "Push & in-app notification settings" },
 ];
 

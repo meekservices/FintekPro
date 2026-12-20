@@ -2,6 +2,7 @@
 /* eslint-disable no-console */
 import twilio from "twilio";
 import { getTwilioClient } from "./twilio-client";
+import { metaWhatsAppService } from "./meta-whatsapp-service";
 import { db } from "../db";
 import {
 	users,
@@ -666,15 +667,26 @@ class WhatsAppMarketingService {
 
 	getStatus(): {
 		configured: boolean;
+		provider: "meta" | "twilio" | "none";
 		fromNumber: string;
 		templates: Array<{ type: string; configured: boolean }>;
 		capabilities: string[];
 	} {
+		const metaReady = metaWhatsAppService.isConfigured;
+		const configured = metaReady || this.isConfigured;
+		const provider: "meta" | "twilio" | "none" = metaReady
+			? "meta"
+			: this.isConfigured
+				? "twilio"
+				: "none";
 		return {
-			configured: this.isConfigured,
-			fromNumber: this.fromNumber || "Not configured",
+			configured,
+			provider,
+			fromNumber: metaReady
+				? `${metaWhatsAppService.businessNumber} (Meta Cloud API)`
+				: this.fromNumber || "Not configured",
 			templates: this.getAvailableTemplates(),
-			capabilities: this.isConfigured
+			capabilities: configured
 				? [
 						"template_messages",
 						"bulk_marketing",
