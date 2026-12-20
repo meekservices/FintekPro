@@ -260,12 +260,10 @@ export default function AdminDashboard() {
 			if (deficitSearch.trim()) {
 				params.set("search", deficitSearch.trim());
 			}
-			const res = await fetch(`/api/admin/data-sufficiency/stocks?${params.toString()}`, {
-				credentials: "include",
-			});
-			if (!res.ok) {
-				throw new Error("Failed to load flagged securities");
-			}
+			const res = await apiRequest(
+				"GET",
+				`/api/admin/data-sufficiency/stocks?${params.toString()}`,
+			);
 			return res.json();
 		},
 		enabled: showDeficitsModal,

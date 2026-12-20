@@ -225,9 +225,7 @@ export default function AdminInstrumentLifecyclePage() {
 		queryKey: ["/api/admin/instruments/lifecycle/governance", govStatusFilter],
 		queryFn: async () => {
 			const qs = govStatusFilter === "all" ? "?limit=50" : `?status=${encodeURIComponent(govStatusFilter)}&limit=50`;
-			const res = await fetch(`/api/admin/instruments/lifecycle/governance${qs}`, {
-				credentials: "include",
-			});
+			const res = await apiRequest("GET", `/api/admin/instruments/lifecycle/governance${qs}`);
 			return res.json();
 		},
 	});
@@ -238,9 +236,9 @@ export default function AdminInstrumentLifecyclePage() {
 	}>({
 		queryKey: ["/api/admin/instruments/lifecycle/quarantine", quarantineStatusFilter],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await apiRequest(
+				"GET",
 				`/api/admin/instruments/lifecycle/quarantine?status=${encodeURIComponent(quarantineStatusFilter)}&limit=50`,
-				{ credentials: "include" },
 			);
 			return res.json();
 		},
@@ -253,9 +251,9 @@ export default function AdminInstrumentLifecyclePage() {
 	}>({
 		queryKey: ["/api/admin/instruments/lifecycle/outbox", outboxStatusFilter],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await apiRequest(
+				"GET",
 				`/api/admin/instruments/lifecycle/outbox?status=${encodeURIComponent(outboxStatusFilter)}&limit=50`,
-				{ credentials: "include" },
 			);
 			return res.json();
 		},
@@ -268,9 +266,9 @@ export default function AdminInstrumentLifecyclePage() {
 	}>({
 		queryKey: ["/api/admin/instruments/lifecycle/reconciliation", reconStatusFilter],
 		queryFn: async () => {
-			const res = await fetch(
+			const res = await apiRequest(
+				"GET",
 				`/api/admin/instruments/lifecycle/reconciliation?status=${encodeURIComponent(reconStatusFilter)}&limit=50`,
-				{ credentials: "include" },
 			);
 			return res.json();
 		},

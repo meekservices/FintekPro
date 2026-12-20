@@ -447,6 +447,18 @@ async function main() {
     throw migErr;
   }
 
+  // ── Phase V: Multi-Domain Sufficiency & Catalog Reconciliation ─────────────
+  console.log("Phase V — reconciling multi-domain sufficiency catalogs (AIF, PMS, Unlisted, Commodities, Equities)...");
+  try {
+    const { dataSufficiencyEngine } = await import("../services/data-sufficiency-engine");
+    const syncRes = await dataSufficiencyEngine.syncSufficiencyMetrics();
+    console.log(
+      `  ✅ [Phase V] Multi-domain catalogs & equity sufficiency reconciled (deactivated=${syncRes.inactiveDeactivated}, piotroski=${syncRes.piotroskiSynced}, technicals=${syncRes.technicalsSynced}).`,
+    );
+  } catch (suffErr: any) {
+    console.warn("Phase V (multi-domain catalog reconciliation) non-fatal error:", suffErr?.message);
+  }
+
   console.log("FintekPro schema repair job complete.");
   try {
     const { pool } = await import("../db");

@@ -172,7 +172,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 10, name: "Shyam Metalics & Energy",    symbol: "SHYAMMETL",  isin: "INE0P0V01012", weight: 5,  type: "equity", sector: "Metals" },
       { rank: 11, name: "Clean Science & Technology", symbol: "CLEAN",       isin: "INE0FJ501017", weight: 4,  type: "equity", sector: "Specialty Chemicals" },
       { rank: 12, name: "Garuda Construction & Engg",  symbol: "GARUDA",      isin: "INE0IY201019", weight: 4,  type: "equity", sector: "Construction" },
-      { rank: 13, name: "Salaar Consumer Products",   symbol: "SALAAR",      isin: "INE102I01014", weight: 4,  type: "equity", sector: "FMCG" },
+      { rank: 13, name: "Mrs. Bectors Food Specialities", symbol: "BECTORFOOD", isin: "INE495P01012", weight: 4, type: "equity", sector: "FMCG" },
       { rank: 14, name: "Tracxn Technologies",        symbol: "TRACXN",      isin: "INE0M5001019", weight: 4,  type: "equity", sector: "Internet" },
       { rank: 15, name: "Mukand",                     symbol: "MUKANDLTD",  isin: "INE304A01026", weight: 4,  type: "equity", sector: "Metals" },
       { rank: 16, name: "Himatsingka Seide",          symbol: "HIMATSEIDE", isin: "INE049C01025", weight: 4,  type: "equity", sector: "Textiles" },
@@ -180,7 +180,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 18, name: "Elin Electronics",           symbol: "ELIN",        isin: "INE0IYC01019", weight: 4,  type: "equity", sector: "Electronics" },
       { rank: 19, name: "Capri Global Capital",       symbol: "CGCL",        isin: "INE180C01040", weight: 4,  type: "equity", sector: "NBFC" },
       { rank: 20, name: "Flair Writing Industries",   symbol: "FLAIR",       isin: "INE0ONK01019", weight: 4,  type: "equity", sector: "Consumer" },
-      { rank: 21, name: "Mtar Technologies",          symbol: "MTAR",        isin: "INE0CE801011", weight: 4,  type: "equity", sector: "Defence" },
+      { rank: 21, name: "Mtar Technologies",          symbol: "MTARTECH",    isin: "INE864I01014", weight: 4,  type: "equity", sector: "Defence" },
       { rank: 22, name: "EPL Limited",                symbol: "EPL",         isin: "INE255A01020", weight: 3,  type: "equity", sector: "Packaging" },
       { rank: 23, name: "Man Infraconstruction",      symbol: "MANINFRA",    isin: "INE949H01033", weight: 3,  type: "equity", sector: "Construction" },
     ],
@@ -253,7 +253,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 18, name: "Bank of Baroda",        symbol: "BANKBARODA",isin: "INE028A01039", weight: 4,  type: "equity", sector: "Banking" },
       { rank: 19, name: "Indian Bank",           symbol: "INDIANB",   isin: "INE562A01011", weight: 4,  type: "equity", sector: "Banking" },
       { rank: 20, name: "Balrampur Chini Mills", symbol: "BALRAMCHIN",isin: "INE119A01028", weight: 3,  type: "equity", sector: "Sugar" },
-      { rank: 21, name: "Bhansali Engineering",  symbol: "BHANSPIPES",isin: "INE318H01019", weight: 3,  type: "equity", sector: "Industrial" },
+      { rank: 21, name: "Bhansali Engineering Polymers", symbol: "BEPL",     isin: "INE922A01025", weight: 3,  type: "equity", sector: "Industrial" },
     ],
     allocation: [
       { type: "energy",   label: "Energy & Gas",   weight: 37, color: "#D97706" },
@@ -296,7 +296,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 7,  name: "ITC",               symbol: "ITC",        isin: "INE154A01025", weight: 10, type: "equity", sector: "FMCG" },
       { rank: 8,  name: "Havells India",     symbol: "HAVELLS",    isin: "INE176B01034", weight: 8,  type: "equity", sector: "Electrical" },
       { rank: 9,  name: "HCL Technologies",  symbol: "HCLTECH",    isin: "INE860A01027", weight: 10, type: "equity", sector: "IT" },
-      { rank: 10, name: "LTIMindtree",       symbol: "LTIMINDTREE",isin: "INE214T01019", weight: 8,  type: "equity", sector: "IT" },
+      { rank: 10, name: "LTIMindtree",       symbol: "LTIM",       isin: "INE214T01019", weight: 8,  type: "equity", sector: "IT" },
     ],
     allocation: [
       { type: "it_tech",        label: "IT & Technology",      weight: 40, color: "#0891B2" },
@@ -376,7 +376,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
     highlight: "Bajaj Finance, LTIMindtree, Varun Beverages — momentum leaders",
     holdings: [
       { rank: 1,  name: "Bajaj Finance",              symbol: "BAJFINANCE",  isin: "INE296A01024", weight: 7,  type: "equity", sector: "NBFC" },
-      { rank: 2,  name: "LTIMindtree",               symbol: "LTIMINDTREE", isin: "INE214T01019", weight: 7,  type: "equity", sector: "IT" },
+      { rank: 2,  name: "LTIMindtree",               symbol: "LTIM",        isin: "INE214T01019", weight: 7,  type: "equity", sector: "IT" },
       { rank: 3,  name: "Varun Beverages",           symbol: "VBL",         isin: "INE200M01013", weight: 6,  type: "equity", sector: "Beverages" },
       { rank: 4,  name: "Coforge",                   symbol: "COFORGE",     isin: "INE591G01017", weight: 6,  type: "equity", sector: "IT" },
       { rank: 5,  name: "Tube Investments of India",  symbol: "TIINDIA",     isin: "INE974X01010", weight: 6,  type: "equity", sector: "Engineering" },
@@ -540,7 +540,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 19, name: "Ashoka Buildcon",               symbol: "ASHOKA",     isin: "INE442H01029", weight: 4,  type: "equity", sector: "Roads" },
       { rank: 20, name: "Capacite Infraprojects",        symbol: "CAPACITE",   isin: "INE264T01014",   weight: 4,  type: "equity", sector: "Construction" },
       { rank: 21, name: "HCC (Hindustan Construction)",  symbol: "HCC",        isin: "INE549A01026", weight: 4,  type: "equity", sector: "Construction" },
-      { rank: 22, name: "REC Limited",                   symbol: "REC",        isin: "INE020B01018", weight: 3,  type: "equity", sector: "PSU Financing" },
+      { rank: 22, name: "REC Limited",                   symbol: "RECLTD",     isin: "INE020B01018", weight: 3,  type: "equity", sector: "PSU Financing" },
       { rank: 23, name: "Power Finance Corporation (PFC)",symbol: "PFC",       isin: "INE134E01011", weight: 3,  type: "equity", sector: "PSU Financing" },
     ],
     allocation: [
@@ -609,9 +609,9 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 13, name: "RITES",                          symbol: "RITES",      isin: "INE320J01015", weight: 4,  type: "equity", sector: "PSU Engineering" },
       { rank: 14, name: "IRCON International",            symbol: "IRCON",       isin: "INE962Y01021", weight: 4,  type: "equity", sector: "Railways" },
       { rank: 15, name: "Data Patterns India",            symbol: "DATAPATTNS",  isin: "INE0IAV01011", weight: 4,  type: "equity", sector: "Defence" },
-      { rank: 16, name: "Paras Defence & Space Tech",     symbol: "PARASDEF",   isin: "INE05ND01010", weight: 4,  type: "equity", sector: "Defence" },
+      { rank: 16, name: "Paras Defence & Space Tech",     symbol: "PARAS",      isin: "INE045601015", weight: 4,  type: "equity", sector: "Defence" },
       { rank: 17, name: "Astra Microwave Products",       symbol: "ASTRAMICRO", isin: "INE386C01029", weight: 4,  type: "equity", sector: "Defence" },
-      { rank: 18, name: "MTAR Technologies",              symbol: "MTAR",       isin: "INE0CE801011", weight: 4,  type: "equity", sector: "Defence" },
+      { rank: 18, name: "MTAR Technologies",              symbol: "MTARTECH",   isin: "INE864I01014", weight: 4,  type: "equity", sector: "Defence" },
       { rank: 19, name: "Centum Electronics",             symbol: "CENTUM",     isin: "INE231O01010", weight: 4,  type: "equity", sector: "Defence" },
       { rank: 20, name: "Ideaforge Technology",           symbol: "IDEAFORGE",  isin: "INE0LHD01015", weight: 4,  type: "equity", sector: "Drones" },
       { rank: 21, name: "Indian Railway Catering (IRCTC)",symbol: "IRCTC",     isin: "INE335Y01020", weight: 4,  type: "equity", sector: "Railways" },
@@ -634,7 +634,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 2,  name: "Infosys",                   symbol: "INFY",        isin: "INE009A01021", weight: 14, type: "equity", sector: "IT" },
       { rank: 3,  name: "HCL Technologies",          symbol: "HCLTECH",     isin: "INE860A01027", weight: 12, type: "equity", sector: "IT" },
       { rank: 4,  name: "Wipro",                     symbol: "WIPRO",       isin: "INE075A01022", weight: 10, type: "equity", sector: "IT" },
-      { rank: 5,  name: "LTIMindtree",               symbol: "LTIMINDTREE", isin: "INE214T01019", weight: 10, type: "equity", sector: "IT" },
+      { rank: 5,  name: "LTIMindtree",               symbol: "LTIM",        isin: "INE214T01019", weight: 10, type: "equity", sector: "IT" },
       { rank: 6,  name: "Mphasis",                   symbol: "MPHASIS",     isin: "INE356A01018", weight: 10, type: "equity", sector: "IT" },
       { rank: 7,  name: "Persistent Systems",        symbol: "PERSISTENT",  isin: "INE262H01021", weight: 10, type: "equity", sector: "IT" },
       { rank: 8,  name: "Tech Mahindra",             symbol: "TECHM",       isin: "INE669C01036", weight: 10, type: "equity", sector: "IT" },
@@ -642,7 +642,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 10, name: "Bharti Airtel",             symbol: "BHARTIARTL",  isin: "INE397D01024", weight: 5,  type: "equity", sector: "Telecom" },
       // ── Diversification additions — risk diversification (≥20 instruments) ──
       { rank: 11, name: "Wipro",                     symbol: "WIPRO",       isin: "INE075A01022", weight: 5,  type: "equity", sector: "IT" },
-      { rank: 12, name: "LTIMindtree",               symbol: "LTIMINDTREE", isin: "INE214T01019", weight: 5,  type: "equity", sector: "IT" },
+      { rank: 12, name: "LTIMindtree",               symbol: "LTIM",        isin: "INE214T01019", weight: 5,  type: "equity", sector: "IT" },
       { rank: 13, name: "Coforge",                   symbol: "COFORGE",     isin: "INE591G01017", weight: 5,  type: "equity", sector: "IT" },
       { rank: 14, name: "Zomato / Eternal",          symbol: "ETERNAL",     isin: "INE758T01015", weight: 4,  type: "equity", sector: "Consumer Tech" },
       { rank: 15, name: "Info Edge (Naukri)",        symbol: "NAUKRI",      isin: "INE663F01024", weight: 4,  type: "equity", sector: "Internet" },
@@ -700,7 +700,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 5,  name: "Bajaj Finance",              symbol: "BAJFINANCE", isin: "INE296A01024", weight: 8,  type: "equity", sector: "NBFC" },
       { rank: 6,  name: "ICICI Bank",                 symbol: "ICICIBANK",  isin: "INE090A01021", weight: 7,  type: "equity", sector: "Banking" },
       { rank: 7,  name: "IRFC",                       symbol: "IRFC",       isin: "INE053F01010", weight: 15, type: "equity", sector: "PSU Financing" },
-      { rank: 8,  name: "REC Limited",                symbol: "REC",        isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
+      { rank: 8,  name: "REC Limited",                symbol: "RECLTD",     isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
       { rank: 9,  name: "Power Grid Corporation",     symbol: "POWERGRID",  isin: "INE752E01010", weight: 10, type: "debt",   sector: "Power" },
       { rank: 10, name: "Sovereign Gold Bond FY27",   symbol: "SGB",        isin: null,           weight: 8,  type: "gold",   sector: "Gold" },
       // ── Diversification additions — risk diversification (≥20 instruments) ──
@@ -770,7 +770,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 4,  name: "Bajaj Finance",             symbol: "BAJFINANCE",isin: "INE296A01024", weight: 7,  type: "equity",    sector: "NBFC" },
       { rank: 5,  name: "Sun Pharmaceutical",        symbol: "SUNPHARMA", isin: "INE044A01036", weight: 5,  type: "equity",    sector: "Pharma" },
       { rank: 6,  name: "IRFC",                      symbol: "IRFC",      isin: "INE053F01010", weight: 15, type: "equity", sector: "PSU Financing" },
-      { rank: 7,  name: "REC Limited",               symbol: "REC",       isin: "INE020B01018", weight: 10, type: "equity", sector: "PSU Financing" },
+      { rank: 7,  name: "REC Limited",               symbol: "RECLTD",    isin: "INE020B01018", weight: 10, type: "equity", sector: "PSU Financing" },
       { rank: 8,  name: "Power Grid Corporation",    symbol: "POWERGRID", isin: "INE752E01010", weight: 10, type: "debt",      sector: "Power" },
       { rank: 9,  name: "NTPC (Dividend Yield)",     symbol: "NTPC",      isin: "INE733E01010", weight: 10, type: "debt",      sector: "Power" },
       { rank: 10, name: "NMDC",                      symbol: "NMDC",      isin: "INE584A01023", weight: 5,  type: "commodity", sector: "Metals" },
@@ -810,7 +810,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 5, name: "Titan Company",             symbol: "TITAN",      isin: "INE280A01028", weight: 10, type: "equity", sector: "Consumer" },
       { rank: 6, name: "Bajaj Finance",             symbol: "BAJFINANCE", isin: "INE296A01024", weight: 10, type: "equity", sector: "NBFC" },
       { rank: 7, name: "IRFC",                      symbol: "IRFC",       isin: "INE053F01010", weight: 20, type: "equity", sector: "PSU Financing" },
-      { rank: 8,  name: "REC Limited",               symbol: "REC",        isin: "INE020B01018", weight: 20, type: "equity", sector: "PSU Financing" },
+      { rank: 8,  name: "REC Limited",               symbol: "RECLTD",     isin: "INE020B01018", weight: 20, type: "equity", sector: "PSU Financing" },
       // ── Diversification additions — risk diversification (≥20 instruments) ──
       { rank: 9,  name: "ICICI Bank",                 symbol: "ICICIBANK",  isin: "INE090A01021", weight: 5,  type: "equity", sector: "Banking" },
       { rank: 10, name: "Axis Bank",                  symbol: "AXISBANK",   isin: "INE238A01034", weight: 5,  type: "equity", sector: "Banking" },
@@ -842,7 +842,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 3, name: "Infosys",               symbol: "INFY",      isin: "INE009A01021", weight: 10, type: "equity", sector: "IT" },
       { rank: 4, name: "ICICI Bank",            symbol: "ICICIBANK", isin: "INE090A01021", weight: 10, type: "equity", sector: "Banking" },
       { rank: 5, name: "IRFC",                  symbol: "IRFC",      isin: "INE053F01010", weight: 25, type: "equity", sector: "PSU Financing" },
-      { rank: 6, name: "REC Limited",           symbol: "REC",       isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
+      { rank: 6, name: "REC Limited",           symbol: "RECLTD",    isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
       { rank: 7, name: "NHPC",                  symbol: "NHPC",      isin: "INE848E01016", weight: 10, type: "debt",   sector: "Power" },
       { rank: 8, name: "Sovereign Gold Bond FY27",symbol: "SGB",     isin: null,           weight: 10, type: "gold",   sector: "Gold" },
       // ── Diversification additions — risk diversification (≥20 instruments) ──
@@ -876,7 +876,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 3, name: "Titan Company",            symbol: "TITAN",    isin: "INE280A01028", weight: 10, type: "equity", sector: "Consumer" },
       { rank: 4, name: "Infosys",                  symbol: "INFY",     isin: "INE009A01021", weight: 10, type: "equity", sector: "IT" },
       { rank: 5, name: "IRFC",                     symbol: "IRFC",     isin: "INE053F01010", weight: 20, type: "equity", sector: "PSU Financing" },
-      { rank: 6, name: "REC Limited",              symbol: "REC",      isin: "INE020B01018", weight: 16, type: "equity", sector: "PSU Financing" },
+      { rank: 6, name: "REC Limited",              symbol: "RECLTD",   isin: "INE020B01018", weight: 16, type: "equity", sector: "PSU Financing" },
       { rank: 7, name: "Sovereign Gold Bond FY27", symbol: "SGB",      isin: null,           weight: 20, type: "gold",   sector: "Gold" },
     ],
     allocation: [
@@ -897,7 +897,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 4,  name: "Power Grid Corporation",symbol: "POWERGRID", isin: "INE752E01010", weight: 8,  type: "equity", sector: "Power" },
       { rank: 5,  name: "HDFC Bank",             symbol: "HDFCBANK",  isin: "INE040A01034", weight: 8,  type: "equity", sector: "Banking" },
       { rank: 6,  name: "IRFC",                  symbol: "IRFC",      isin: "INE053F01010", weight: 20, type: "equity", sector: "PSU Financing" },
-      { rank: 7,  name: "REC Limited",           symbol: "REC",       isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
+      { rank: 7,  name: "REC Limited",           symbol: "RECLTD",    isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
       { rank: 8,  name: "NHPC",                  symbol: "NHPC",      isin: "INE848E01016", weight: 10, type: "debt",   sector: "Power" },
       { rank: 9,  name: "GAIL",                  symbol: "GAIL",      isin: "INE129A01019", weight: 7,  type: "debt",   sector: "Gas" },
       { rank: 10, name: "Sovereign Gold Bond FY27",symbol: "SGB",     isin: null,           weight: 8,  type: "gold",   sector: "Gold" },
@@ -932,7 +932,7 @@ const STOCK_SEEDS: PortfolioSeed[] = [
       { rank: 3, name: "Power Grid Corporation",symbol: "POWERGRID", isin: "INE752E01010", weight: 8,  type: "equity", sector: "Power" },
       { rank: 4, name: "Indian Oil Corporation",symbol: "IOC",       isin: "INE242A01010", weight: 10, type: "equity", sector: "Energy" },
       { rank: 5, name: "IRFC",                  symbol: "IRFC",      isin: "INE053F01010", weight: 20, type: "equity", sector: "PSU Financing" },
-      { rank: 6, name: "REC Limited",           symbol: "REC",       isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
+      { rank: 6, name: "REC Limited",           symbol: "RECLTD",    isin: "INE020B01018", weight: 15, type: "equity", sector: "PSU Financing" },
       { rank: 7, name: "NHPC",                  symbol: "NHPC",      isin: "INE848E01016", weight: 12, type: "debt",   sector: "Power" },
       { rank: 8, name: "GAIL",                  symbol: "GAIL",      isin: "INE129A01019", weight: 10, type: "debt",   sector: "Gas" },
       { rank: 9, name: "Sovereign Gold Bond FY27",symbol: "SGB",     isin: null,           weight: 5,  type: "gold",   sector: "Gold" },
@@ -1116,12 +1116,14 @@ export async function seedListedStocksFromPortfolios(db: any): Promise<void> {
 
   for (const portfolio of STOCK_SEEDS) {
     for (const h of portfolio.holdings) {
-      if (!h.symbol || seen.has(h.symbol.toUpperCase())) continue;
+      // Only seed genuine corporate equity securities (exclude liquid MFs like SBILIQ, gold bonds like SGB, debt proxies, or null ISINs)
+      if (!h.symbol || h.type !== "equity" || !h.isin || h.isin.toUpperCase().startsWith("INF")) continue;
+      if (seen.has(h.symbol.toUpperCase())) continue;
       seen.add(h.symbol.toUpperCase());
       toSeed.push({
         symbol: h.symbol.toUpperCase(),
         name:   h.name,
-        isin:   h.isin ?? null,
+        isin:   h.isin,
         sector: h.sector ?? "Equity",
       });
     }
@@ -1143,7 +1145,7 @@ export async function seedListedStocksFromPortfolios(db: any): Promise<void> {
           ${s.sector},
           ${s.sector},
           'EQ',
-          true,
+          false,
           'portfolio_seed',
           NOW(),
           NOW()
@@ -1152,7 +1154,10 @@ export async function seedListedStocksFromPortfolios(db: any): Promise<void> {
           company_name  = COALESCE(listed_stocks.company_name, EXCLUDED.company_name),
           isin          = COALESCE(listed_stocks.isin, EXCLUDED.isin),
           sector        = COALESCE(listed_stocks.sector, EXCLUDED.sector),
-          is_active     = true,
+          is_active     = CASE
+                            WHEN COALESCE(listed_stocks.current_price::numeric, 0) > 0 THEN listed_stocks.is_active
+                            ELSE false
+                          END,
           last_updated  = NOW()
       `);
       inserted++;

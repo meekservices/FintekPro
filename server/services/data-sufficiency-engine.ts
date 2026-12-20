@@ -1658,7 +1658,15 @@ export class DataSufficiencyEngine {
 					WHERE symbol = 'PGINFRA' AND NOT EXISTS (SELECT 1 FROM invits WHERE symbol = 'PGINVIT')
 				`);
 				await db.execute(sql`DELETE FROM invits WHERE symbol IN ('IRB', 'POWERGRID', 'PGINFRA', 'ORIENTGREEN', 'JIOINVIT')`);
-				await db.execute(sql`UPDATE listed_stocks SET is_active = false WHERE symbol IN ('BROOKFIELD', 'NEXUSSELECT', 'PGINFRA', 'JIOINVIT') AND is_active = true`);
+				await db.execute(sql`
+					UPDATE listed_stocks
+					SET is_active = false
+					WHERE symbol IN (
+						'BROOKFIELD', 'NEXUSSELECT', 'PGINFRA', 'JIOINVIT',
+						'BHANSPIPES', 'LTIMINDTREE', 'MTAR', 'PARASDEF', 'REC', 'SALAAR', 'SBILIQ', 'SGB'
+					)
+					  AND is_active = true
+				`);
 
 				await db.execute(sql`
 					UPDATE reits r
