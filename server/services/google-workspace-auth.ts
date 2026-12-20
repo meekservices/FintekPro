@@ -262,6 +262,15 @@ class GoogleWorkspaceAuthService {
 				return tokenResponse.access_token;
 			} catch (err) {
 				lastError = err;
+				const errMsg = err instanceof Error ? err.message : String(err);
+				// Fail fast on non-transient OAuth scope/delegation errors instead of burning retry backoff
+				if (
+					errMsg.includes("unauthorized_client") ||
+					errMsg.includes("invalid_grant") ||
+					errMsg.includes("invalid_scope")
+				) {
+					break;
+				}
 				if (attempt < MAX_RETRIES) {
 					await new Promise((r) => setTimeout(r, 500 * 2 ** (attempt - 1)));
 				}

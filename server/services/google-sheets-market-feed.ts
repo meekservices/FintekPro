@@ -161,13 +161,16 @@ export interface GoogleSheetsFeedSnapshot {
 let cachedSnapshot: { data: GoogleSheetsFeedSnapshot; fetchedAt: number } | null = null;
 let inFlightFetch: Promise<GoogleSheetsFeedSnapshot | null> | null = null;
 let optionalTabsBackoffUntil = 0;
+let dwdSheetsBackoffUntil = 0;
+const DWD_SCOPE_BACKOFF_MS = 30 * 60 * 1000;
 
 /**
- * Clears in-process snapshot cache and optional-tab backoff (useful after provisioning or in tests).
+ * Clears in-process snapshot cache and optional-tab/DWD backoffs (useful after provisioning or in tests).
  */
 export function resetGoogleSheetsFeedCache(): void {
 	cachedSnapshot = null;
 	optionalTabsBackoffUntil = 0;
+	dwdSheetsBackoffUntil = 0;
 }
 
 /**
@@ -206,13 +209,21 @@ async function resolveSheetsAuth(
 	}
 
 	// 2. Google Workspace Domain-Wide Delegation (DWD)
-	if (dwdReady) {
+	if (dwdReady && Date.now() >= dwdSheetsBackoffUntil) {
 		try {
 			const token = await googleWorkspaceAuth.getDelegatedAccessToken([scope]);
 			if (token) {
 				return { authHeader: `Bearer ${token}` };
 			}
-		} catch {
+		} catch (dwdErr) {
+			const errMsg = dwdErr instanceof Error ? dwdErr.message : String(dwdErr);
+			if (
+				errMsg.includes("unauthorized_client") ||
+				errMsg.includes("invalid_scope") ||
+				errMsg.includes("invalid_grant")
+			) {
+				dwdSheetsBackoffUntil = Date.now() + DWD_SCOPE_BACKOFF_MS;
+			}
 			// Fall through to raw Service Account JSON / API key / ADC
 		}
 	}
@@ -949,12 +960,26 @@ export async function syncGoogleSheetsToGoldenPrices(forceRefresh = true): Promi
 		};
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
+		const cause = (
+			err as {
+				cause?: {
+					code?: string;
+					message?: string;
+					detail?: string;
+					constraint?: string;
+				};
+			}
+		)?.cause;
 		logger.error("[GoogleSheetsMarketFeed] DB upsert failed", {
 			event: "GOOGLE_SHEETS_DB_UPSERT_ERROR",
 			user_id: "SYSTEM",
 			latency_ms: Date.now() - t0,
 			status: "error",
-			error: message,
+			pgCode: cause?.code,
+			pgMessage: cause?.message,
+			pgDetail: cause?.detail,
+			pgConstraint: cause?.constraint,
+			error: message.slice(0, 500),
 			upsertedBeforeFailure: upserted,
 		});
 		return {

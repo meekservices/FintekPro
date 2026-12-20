@@ -16,6 +16,8 @@ import {
   runProspectLeadsDedupRepair,
   runFnOContractFlagRepair,
   runDbEfficiencyIndexesAndSnapshotsRepair,
+  ensureScreenerHistoricalColumns,
+  ensureEngineGapFixTables,
 } from "./schema-repairs";
 import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
@@ -457,6 +459,21 @@ async function main() {
     );
   } catch (suffErr: any) {
     console.warn("Phase V (multi-domain catalog reconciliation) non-fatal error:", suffErr?.message);
+  }
+
+  // ── Phase W: Engine Gap-Fix Tables & Screener Historical JSONB Columns ──────
+  // Previously only wired in server/index.ts (skipped in prod because RUN_STARTUP_MIGRATIONS=false).
+  // Ensures golden_prices raw_* OHLCV preservation columns and screener_financials JSONB columns exist.
+  console.log("Phase W — ensuring screener historical JSONB columns & engine gap-fix tables (golden_prices raw_*)...");
+  try {
+    await ensureScreenerHistoricalColumns();
+  } catch (scrErr: any) {
+    console.warn("Phase W (ensureScreenerHistoricalColumns) non-fatal error:", scrErr?.message);
+  }
+  try {
+    await ensureEngineGapFixTables();
+  } catch (gapErr: any) {
+    console.warn("Phase W (ensureEngineGapFixTables) non-fatal error:", gapErr?.message);
   }
 
   console.log("FintekPro schema repair job complete.");
