@@ -1949,17 +1949,21 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 				}
 			};
 
-			// 1. Initial audit check on boot (delayed 15s to allow other services to initialize)
+			// 1. Initial audit check on boot (delayed 15s, cluster-locked across pods)
 			setTimeout(() => {
-				void runAudit("startup");
+				void runWithClusterLock("cron:engine-learning-cycle", 1800, () =>
+					runAudit("startup"),
+				);
 			}, 15000);
 
-			// 2. Periodic post-market learning cycle (runs every 12 hours)
+			// 2. Periodic post-market learning cycle (runs every 12 hours, cluster-locked)
 			setInterval(() => {
 				const now = new Date();
 				const dayOfWeek = now.getDay(); // 0 = Sun, 6 = Sat
 				const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-				void runAudit(isWeekend ? "weekend_audit" : "scheduled_eod");
+				void runWithClusterLock("cron:engine-learning-cycle", 1800, () =>
+					runAudit(isWeekend ? "weekend_audit" : "scheduled_eod"),
+				);
 			}, 12 * 60 * 60 * 1000);
 
 			console.log("[SelfImprovement] 🤖 Autonomous engine learning & performance audit scheduler active");

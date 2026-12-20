@@ -168,12 +168,15 @@ export class AIBacktestingEngine {
 		// that derived the benchmark from the portfolio itself.
 		let nifty1yReturn = 0.12; // 12% fallback if DB unavailable
 		try {
-			const [benchmarkRow] = await db.execute(
+			const benchRes = await db.execute(
 				sql`SELECT return_1y FROM mf_benchmark_history
 					WHERE index_code = 'NIFTY_50'
 					  AND recorded_at > NOW() - INTERVAL '30 days'
 					ORDER BY recorded_at DESC LIMIT 1`,
-			) as any;
+			);
+			const benchmarkRow = (
+				benchRes as { rows?: Array<{ return_1y?: string | number | null }> }
+			).rows?.[0];
 			if (benchmarkRow?.return_1y != null) {
 				nifty1yReturn = Number(benchmarkRow.return_1y) / 100; // stored as percentage
 			}

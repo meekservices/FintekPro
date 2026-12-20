@@ -770,10 +770,18 @@ class EngineLearningOrchestrator {
         level: this.config.learningModeLevel,
       });
 
+      const canAutoMutate =
+        Boolean(this.config.isLearningModeActive) &&
+        this.config.learningModeLevel === "continuous_adaptive";
+
       // ── Step 1: Run Pick Outcome Analysis (statistical signal lift) ─────────
+      // Pass skipCalibration: true so Step 2 owns threshold calibration exactly once.
       let efficacyReport: SignalEfficacyReport | undefined;
       try {
-        efficacyReport = await pickOutcomeAnalyzer.analyzeOutcomes(90);
+        efficacyReport = await pickOutcomeAnalyzer.analyzeOutcomes(90, {
+          applyMutations: canAutoMutate,
+          skipCalibration: true,
+        });
         if (efficacyReport) {
           this.lastEfficacyReport = efficacyReport;
         }
@@ -783,24 +791,43 @@ class EngineLearningOrchestrator {
 
       // ── Step 2: Calibrate Pick Scorer Threshold dynamically (Equity-Isolated) ──
       let calibrationResult: any;
-      if (this.config.autoCalibrateScorer && efficacyReport) {
+      if (!canAutoMutate) {
+        logger.info("[EngineLearningOrchestrator] Automated learning mutations suppressed by governance config", {
+          event: "LEARNING_MUTATIONS_SUPPRESSED",
+          isLearningModeActive: this.config.isLearningModeActive,
+          learningModeLevel: this.config.learningModeLevel,
+        });
+      } else if (this.config.autoCalibrateScorer && efficacyReport) {
         try {
           const equityBucket = Array.isArray(efficacyReport.byCategory)
             ? efficacyReport.byCategory.find((c) => c.category === "listed_stocks")
             : undefined;
           const targetHitRate =
-            equityBucket && equityBucket.totalClosed >= 20
+            equityBucket && equityBucket.totalClosed >= this.config.minSampleSizeForTuning
               ? equityBucket.hitRate
               : efficacyReport.overallHitRate;
           const targetClosedCount =
-            equityBucket && equityBucket.totalClosed >= 20
+            equityBucket && equityBucket.totalClosed >= this.config.minSampleSizeForTuning
               ? equityBucket.totalClosed
               : efficacyReport.totalClosedPicks;
 
           calibrationResult = await scorerCalibrationService.calibrate(
             targetHitRate,
             targetClosedCount,
+            {
+              minSampleSize: this.config.minSampleSizeForTuning,
+              maxStepShift: this.config.maxDailyThresholdShift,
+            },
           );
+          if (Array.isArray(efficacyReport.byCategory) && efficacyReport.byCategory.length > 0) {
+            await scorerCalibrationService.calibrateCategories(
+              efficacyReport.byCategory.map((c) => ({
+                category: c.category,
+                hitRate: c.hitRate,
+                totalClosed: c.totalClosed,
+              })),
+            );
+          }
           if (calibrationResult.action !== "held") {
             this.recentCalibrations.push({
               engineId: "pick-of-the-day",
@@ -999,6 +1026,29 @@ class EngineLearningOrchestrator {
             });
           } catch (err: any) {
             logger.warn("[EngineLearningOrchestrator] AI Portfolio Optimizer audit non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7h: Warm AIXAIEngine Confidence Calibration Cache
+        (async () => {
+          try {
+            const { aiXAIEngine } = await import("./ai-xai-engine");
+            const assetClasses = [
+              "listed_stocks",
+              "mutual_funds",
+              "bonds",
+              "derivatives",
+              "etfs",
+              "commodities",
+            ];
+            await Promise.allSettled(
+              assetClasses.map((cat) => aiXAIEngine.refreshCalibrationCache(cat)),
+            );
+            logger.info("[EngineLearningOrchestrator] AIXAIEngine confidence calibration cache refreshed", {
+              assetClassesCount: assetClasses.length,
+            });
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] AIXAIEngine calibration cache refresh non-fatal", { error: err?.message });
           }
         })(),
       ]);

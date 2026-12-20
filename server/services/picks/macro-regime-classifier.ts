@@ -392,6 +392,81 @@ export class MacroRegimeClassifier {
 	private _ssotCache = new Map<string, { value: MacroRegimeClassification; expiresAt: number }>();
 	private _ssotInFlight = new Map<string, Promise<MacroRegimeClassification>>();
 	private readonly SSOT_CACHE_TTL_MS = 180_000; // 3 minutes
+	private readonly HYSTERESIS_STATE_KEY = "macro_regime_hysteresis_state";
+	private _hysteresisState: {
+		regime: MacroRegimeType;
+		smoothedGrowth?: number;
+		smoothedInflation?: number;
+		consecutiveCandidateSessions: number;
+	} | null = null;
+
+	private async hydrateHysteresisState(): Promise<void> {
+		if (this._hysteresisState) return;
+		try {
+			const [{ db }, { adminSettings }, { eq }] = await Promise.all([
+				import("../../db"),
+				import("@shared/schema"),
+				import("drizzle-orm"),
+			]);
+			const rows = await db
+				.select()
+				.from(adminSettings)
+				.where(eq(adminSettings.key, this.HYSTERESIS_STATE_KEY))
+				.limit(1);
+			if (rows.length > 0 && rows[0].value && typeof rows[0].value === "object") {
+				const v = rows[0].value as {
+					regime?: MacroRegimeType;
+					smoothedGrowth?: number;
+					smoothedInflation?: number;
+					consecutiveCandidateSessions?: number;
+				};
+				if (
+					v.regime &&
+					["REFLATION", "STAGFLATION", "DEFLATION", "GOLDILOCKS"].includes(v.regime)
+				) {
+					this._hysteresisState = {
+						regime: v.regime,
+						smoothedGrowth: typeof v.smoothedGrowth === "number" ? v.smoothedGrowth : undefined,
+						smoothedInflation: typeof v.smoothedInflation === "number" ? v.smoothedInflation : undefined,
+						consecutiveCandidateSessions:
+							typeof v.consecutiveCandidateSessions === "number" ? v.consecutiveCandidateSessions : 0,
+					};
+				}
+			}
+		} catch {
+			// Non-fatal — proceed with fresh hysteresis state
+		}
+	}
+
+	private async persistHysteresisState(): Promise<void> {
+		if (!this._hysteresisState) return;
+		try {
+			const [{ db }, { adminSettings }, { eq }] = await Promise.all([
+				import("../../db"),
+				import("@shared/schema"),
+				import("drizzle-orm"),
+			]);
+			const existing = await db
+				.select({ id: adminSettings.id })
+				.from(adminSettings)
+				.where(eq(adminSettings.key, this.HYSTERESIS_STATE_KEY))
+				.limit(1);
+			if (existing.length > 0) {
+				await db
+					.update(adminSettings)
+					.set({ value: this._hysteresisState as unknown as Record<string, unknown>, updatedAt: new Date() })
+					.where(eq(adminSettings.key, this.HYSTERESIS_STATE_KEY));
+			} else {
+				await db.insert(adminSettings).values({
+					key: this.HYSTERESIS_STATE_KEY,
+					value: this._hysteresisState as unknown as Record<string, unknown>,
+					description: "Persisted EWMA hysteresis state for live macro regime classification",
+				});
+			}
+		} catch {
+			// Non-fatal
+		}
+	}
 
 	/**
 	 * Institutional SSOT classification: automatically hydrates G-Sec 10Y, Brent Crude, USD/INR,
@@ -449,10 +524,60 @@ export class MacroRegimeClassifier {
 					fiiNetFlowTrend: fiiTrend,
 				});
 
-				const result: MacroRegimeClassification = {
+				let result: MacroRegimeClassification = {
 					...classification,
 					provenance_tier: ssot.provenanceTier,
 				};
+
+				const isLiveEvaluation = Object.keys(overrides).every((k) => k === "indiaVix");
+				if (isLiveEvaluation) {
+					await this.hydrateHysteresisState();
+					const candidateGrowth = classification.intermediate_scores?.growthScore ?? 0;
+					const candidateInflation = classification.intermediate_scores?.inflationPressure ?? 0;
+					const effectiveVix = classification.inputs_used?.indiaVix ?? liveVix ?? 14.5;
+
+					if (this._hysteresisState) {
+						const decision = evaluateMacroHysteresis({
+							candidateRegime: classification.regime,
+							previousRegime: this._hysteresisState.regime,
+							growthScore: candidateGrowth,
+							inflationPressure: candidateInflation,
+							indiaVix: effectiveVix,
+							previousSmoothedGrowth: this._hysteresisState.smoothedGrowth,
+							previousSmoothedInflation: this._hysteresisState.smoothedInflation,
+							consecutiveCandidateSessions: this._hysteresisState.consecutiveCandidateSessions,
+						});
+
+						const effectiveMultipliers = REGIME_CATEGORY_MULTIPLIERS[decision.effectiveRegime];
+						result = {
+							...result,
+							regime: decision.effectiveRegime,
+							categoryWeightMultipliers: effectiveMultipliers,
+							overweightSegments: Object.entries(effectiveMultipliers)
+								.filter(([, mult]) => mult >= 1.15)
+								.map(([seg]) => seg),
+							underweightSegments: Object.entries(effectiveMultipliers)
+								.filter(([, mult]) => mult <= 0.85)
+								.map(([seg]) => seg),
+							rationale: `${result.rationale} [Hysteresis: ${decision.reason}]`,
+						};
+
+						this._hysteresisState = {
+							regime: decision.effectiveRegime,
+							smoothedGrowth: decision.smoothedGrowthScore,
+							smoothedInflation: decision.smoothedInflationPressure,
+							consecutiveCandidateSessions: decision.consecutiveCandidateSessions,
+						};
+					} else {
+						this._hysteresisState = {
+							regime: classification.regime,
+							smoothedGrowth: candidateGrowth,
+							smoothedInflation: candidateInflation,
+							consecutiveCandidateSessions: 0,
+						};
+					}
+					await this.persistHysteresisState();
+				}
 
 				if (this._ssotCache.size >= 32) {
 					const firstKey = this._ssotCache.keys().next().value;

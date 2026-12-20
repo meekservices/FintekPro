@@ -10,6 +10,8 @@ export const WORM_PROTECTED_AUDIT_TABLES = [
 	"immutable_audit_logs",
 	"sebi_audit_logs",
 	"platform_audit_logs",
+	"ai_governance_audit_logs",
+	"ai_advisory_decision_ledger",
 ] as const;
 
 export const WORM_TRIGGER_FUNCTION_SQL = `

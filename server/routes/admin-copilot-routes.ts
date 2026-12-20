@@ -132,14 +132,26 @@ function errorResponse(
 	};
 }
 
-/** RBAC guard: admin and superadmin only */
+/**
+ * RBAC guard: admin and superadmin only.
+ * Purpose: Allow Admin / Super Admin while normalising legacy role shapes.
+ * Inputs: req.user with `role` (string) and/or `roles` (string[]).
+ * Outputs: next() or 403 FORBIDDEN.
+ * Edge cases: Accepts "super_admin" (legacy) as "superadmin" and checks the `roles` array,
+ *             matching the normalisation used by roleMiddleware/mfa-enforcement.
+ */
 function requireAdminOrSuperadmin(
 	req: Request,
 	res: Response,
 	next: NextFunction,
 ) {
 	const user = (req as any).user;
-	if (!user || !["admin", "superadmin"].includes(user.role)) {
+	const rawRoles: string[] = [
+		...(Array.isArray(user?.roles) ? user.roles : []),
+		...(typeof user?.role === "string" ? [user.role] : []),
+	];
+	const roles = rawRoles.map((r) => (r === "super_admin" ? "superadmin" : r));
+	if (!user || !roles.some((r) => r === "admin" || r === "superadmin")) {
 		return res
 			.status(403)
 			.json(errorResponse("Admin or Superadmin role required", "FORBIDDEN"));

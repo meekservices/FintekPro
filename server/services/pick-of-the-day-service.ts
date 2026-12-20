@@ -643,6 +643,7 @@ export class PickOfTheDayService {
 		const runSingleStrategy = async (category: PickCategory): Promise<StrategyRunOutput> => {
 			const strategy = this.getStrategy(category);
 			const recentIds = recentIdsByCategory.get(category) ?? new Set<string>();
+			const categoryMinThreshold = await scorerCalibrationService.getCategoryThreshold(category);
 			const stratStart = Date.now();
 			try {
 				const result = await strategy.generate({
@@ -650,7 +651,7 @@ export class PickOfTheDayService {
 					regime: regimeForContext,
 					recentIds,
 					service: this,
-					minThreshold: calibratedMinThreshold,
+					minThreshold: categoryMinThreshold,
 				});
 				const stratLatencyMs = Date.now() - stratStart;
 				const picks: DailyPickData[] = Array.isArray(result)

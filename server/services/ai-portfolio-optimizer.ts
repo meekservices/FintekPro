@@ -1428,8 +1428,16 @@ export class AIPortfolioOptimizer {
 		let reason = "MVO parameters aligned with rolling risk-return profile";
 		let calibrated = false;
 
-		// Tighten risk in turbulent regimes or if risk breach avoidance dropped
-		if (sharedRegime === "volatile" || sharedRegime === "bear" || metrics.riskBreachAvoidanceRate < 70) {
+		// Tighten risk in turbulent regimes (matches both AI Regime Engine "high_vol" and legacy "volatile") or if risk breach avoidance dropped
+		const normRegime = String(sharedRegime || "").toLowerCase();
+		const isTurbulentRegime =
+			normRegime === "high_vol" ||
+			normRegime === "volatile" ||
+			normRegime === "bear" ||
+			normRegime === "bearish" ||
+			normRegime === "crisis" ||
+			normRegime === "black_swan";
+		if (isTurbulentRegime || metrics.riskBreachAvoidanceRate < 70) {
 			if (this.calibratedMaxSingleWeight > 0.18) {
 				this.calibratedMaxSingleWeight = 0.18;
 				this.calibratedCovRidge = 5e-4; // Amplify ridge to safeguard matrix stability

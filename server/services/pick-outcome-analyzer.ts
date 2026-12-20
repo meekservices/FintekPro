@@ -303,9 +303,15 @@ export class PickOutcomeAnalyzer {
    * Runs the feedback loop analysis over the last `windowDays` of closed picks.
    *
    * @param windowDays  Look-back window in days (default 90)
+   * @param options     Optional governance flags: applyMutations (default true), skipCalibration (default false)
    * @returns SignalEfficacyReport with signal lift scores and weight hints
    */
-  async analyzeOutcomes(windowDays = 90): Promise<SignalEfficacyReport> {
+  async analyzeOutcomes(
+    windowDays = 90,
+    options?: { applyMutations?: boolean; skipCalibration?: boolean },
+  ): Promise<SignalEfficacyReport> {
+    const applyMutations = options?.applyMutations ?? true;
+    const skipCalibration = options?.skipCalibration ?? false;
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - windowDays);
     const startStr = startDate.toISOString().split("T")[0];
@@ -662,43 +668,83 @@ export class PickOutcomeAnalyzer {
       }
     }
 
-    if (Object.keys(autoDowngrades).length > 0) {
+    if (applyMutations) {
+      const WEIGHT_OVERRIDES_KEY = "pick_scoring_weight_overrides";
       try {
-        const WEIGHT_OVERRIDES_KEY = "pick_scoring_weight_overrides";
+        const { appendEngineCalibrationAuditLog } = await import("../utils/calibration-audit-logger");
         const existingOverride = await db
-          .select({ id: adminSettings.id })
+          .select({ id: adminSettings.id, value: adminSettings.value })
           .from(adminSettings)
           .where(eq(adminSettings.key, WEIGHT_OVERRIDES_KEY))
           .limit(1);
 
-        if (existingOverride.length > 0) {
+        const prevOverrides =
+          existingOverride.length > 0 &&
+          existingOverride[0].value &&
+          typeof existingOverride[0].value === "object"
+            ? (existingOverride[0].value as Record<string, number>)
+            : {};
+
+        if (Object.keys(autoDowngrades).length > 0) {
+          if (existingOverride.length > 0) {
+            await db
+              .update(adminSettings)
+              .set({
+                value: autoDowngrades as any,
+                description:
+                  "Auto-generated scoring weight overrides from pick-outcome-analyzer. " +
+                  "Signals with lift < 0.7 on ≥30 picks are penalised by 20%. " +
+                  "FASP-AI v3.0: only decreases are automated — increases require human approval.",
+                updatedAt: new Date(),
+              })
+              .where(eq(adminSettings.key, WEIGHT_OVERRIDES_KEY));
+          } else {
+            await db
+              .insert(adminSettings)
+              .values({
+                key: WEIGHT_OVERRIDES_KEY,
+                value: autoDowngrades as any,
+                description:
+                  "Auto-generated scoring weight overrides from pick-outcome-analyzer. " +
+                  "Signals with lift < 0.7 on ≥30 picks are penalised by 20%. " +
+                  "FASP-AI v3.0: only decreases are automated — increases require human approval.",
+                updatedAt: new Date(),
+              });
+          }
+          await appendEngineCalibrationAuditLog({
+            action: "SIGNAL_WEIGHT_OVERRIDES_UPDATED",
+            entityType: "engine_calibration",
+            entityId: WEIGHT_OVERRIDES_KEY,
+            previousState: prevOverrides,
+            newState: autoDowngrades,
+            metadata: { windowDays, totalClosed },
+          });
+          logger.info(
+            `[PickOutcomeAnalyzer] Weight overrides persisted: ${JSON.stringify(autoDowngrades)}`,
+          );
+        } else if (existingOverride.length > 0 && Object.keys(prevOverrides).length > 0) {
+          // Clear sticky penalties when all previously weak signals have recovered
           await db
             .update(adminSettings)
             .set({
-              value: autoDowngrades as any,
+              value: {} as any,
               description:
-                "Auto-generated scoring weight overrides from pick-outcome-analyzer. " +
-                "Signals with lift < 0.7 on ≥30 picks are penalised by 20%. " +
-                "FASP-AI v3.0: only decreases are automated — increases require human approval.",
+                "Cleared auto-generated scoring weight overrides — previously weak signals recovered above lift threshold.",
               updatedAt: new Date(),
             })
             .where(eq(adminSettings.key, WEIGHT_OVERRIDES_KEY));
-        } else {
-          await db
-            .insert(adminSettings)
-            .values({
-              key: WEIGHT_OVERRIDES_KEY,
-              value: autoDowngrades as any,
-              description:
-                "Auto-generated scoring weight overrides from pick-outcome-analyzer. " +
-                "Signals with lift < 0.7 on ≥30 picks are penalised by 20%. " +
-                "FASP-AI v3.0: only decreases are automated — increases require human approval.",
-              updatedAt: new Date(),
-            });
+          await appendEngineCalibrationAuditLog({
+            action: "SIGNAL_WEIGHT_OVERRIDES_CLEARED",
+            entityType: "engine_calibration",
+            entityId: WEIGHT_OVERRIDES_KEY,
+            previousState: prevOverrides,
+            newState: {},
+            metadata: { windowDays, totalClosed },
+          });
+          logger.info(
+            `[PickOutcomeAnalyzer] Sticky weight overrides cleared after signal recovery`,
+          );
         }
-        logger.info(
-          `[PickOutcomeAnalyzer] Weight overrides persisted: ${JSON.stringify(autoDowngrades)}`,
-        );
       } catch (weightErr) {
         logger.warn(
           `[PickOutcomeAnalyzer] Failed to persist weight overrides (non-fatal): ` +
@@ -711,30 +757,32 @@ export class PickOutcomeAnalyzer {
     // Calibrate the StockStrategy SCORER_MIN_THRESHOLD specifically against `listed_stocks`
     // (when sample >= 20) so non-equity categories (`pre_ipo`, `fixed_deposits`, `bonds`)
     // never contaminate the equity scorer threshold, while also persisting per-category thresholds.
-    try {
-      const equityCat = byCategory.find((c) => c.category === "listed_stocks");
-      const equityHitRate =
-        equityCat && equityCat.totalClosed >= 20 ? equityCat.hitRate : overallHitRate;
-      const equitySampleCount =
-        equityCat && equityCat.totalClosed >= 20 ? equityCat.totalClosed : totalClosed;
+    if (applyMutations && !skipCalibration) {
+      try {
+        const equityCat = byCategory.find((c) => c.category === "listed_stocks");
+        const equityHitRate =
+          equityCat && equityCat.totalClosed >= 20 ? equityCat.hitRate : overallHitRate;
+        const equitySampleCount =
+          equityCat && equityCat.totalClosed >= 20 ? equityCat.totalClosed : totalClosed;
 
-      const [calibration] = await Promise.all([
-        scorerCalibrationService.calibrate(equityHitRate, equitySampleCount),
-        scorerCalibrationService.calibrateCategories(
-          byCategory.map((c) => ({
-            category: c.category,
-            hitRate: c.hitRate,
-            totalClosed: c.totalClosed,
-          })),
-        ),
-      ]);
-      logger.info("[PickOutcomeAnalyzer] Category-isolated scorer calibration applied", calibration);
-    } catch (calErr) {
-      logger.warn("[PickOutcomeAnalyzer] Scorer calibration failed (non-fatal)", {
-        error_code: "SCORER_CALIBRATION_FAILED",
-        message: calErr instanceof Error ? calErr.message : String(calErr),
-        retryable: true,
-      });
+        const [calibration] = await Promise.all([
+          scorerCalibrationService.calibrate(equityHitRate, equitySampleCount),
+          scorerCalibrationService.calibrateCategories(
+            byCategory.map((c) => ({
+              category: c.category,
+              hitRate: c.hitRate,
+              totalClosed: c.totalClosed,
+            })),
+          ),
+        ]);
+        logger.info("[PickOutcomeAnalyzer] Category-isolated scorer calibration applied", calibration);
+      } catch (calErr) {
+        logger.warn("[PickOutcomeAnalyzer] Scorer calibration failed (non-fatal)", {
+          error_code: "SCORER_CALIBRATION_FAILED",
+          message: calErr instanceof Error ? calErr.message : String(calErr),
+          retryable: true,
+        });
+      }
     }
 
     // Report to telemetry bus

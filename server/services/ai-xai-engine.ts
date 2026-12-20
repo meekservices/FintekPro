@@ -693,6 +693,8 @@ class AIXAIEngine {
 
 		if (cached && Date.now() - cached.cachedAt < CALIBRATION_CACHE_TTL_MS) {
 			calibrationData = cached.data;
+		} else {
+			void this.refreshCalibrationCache(assetClass).catch(() => {});
 		}
 
 		if (!calibrationData) {

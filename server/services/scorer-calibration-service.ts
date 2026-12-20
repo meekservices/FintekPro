@@ -24,14 +24,17 @@
 
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
+import { appendEngineCalibrationAuditLog } from "../utils/calibration-audit-logger";
 
-const CALIBRATION_VERSION = "1.2.0";
+const CALIBRATION_VERSION = "1.3.0";
 const DEFAULT_THRESHOLD = 45;   // Hardcoded baseline (37.5% of 120 max, >= Good quality tier)
 const MIN_FLOOR = 35;
 const MAX_CAP = 65;
 const REDIS_KEY = "scorer:min_threshold";
+const CALIBRATION_EPOCH_KEY = "scorer:calibration_epoch";
 const CATEGORY_THRESHOLDS_KEY = "scorer:category_thresholds";
 const REDIS_TTL = 72 * 3600; // 72h — refreshed on each calibration run
+const IN_MEMORY_CACHE_TTL_MS = 5 * 60 * 1000; // 5m — keep multi-pod Cloud Run instances fresh
 
 export interface CategoryThresholdCalibration {
   category: string;
@@ -44,16 +47,29 @@ export interface CategoryThresholdCalibration {
 
 class ScorerCalibrationService {
   private _cachedThreshold: number | null = null;
+  private _cachedThresholdExpiresAt = 0;
+  private _cachedCategoryThresholds: Record<string, number> | null = null;
+  private _cachedCategoryThresholdsExpiresAt = 0;
   private _lastCalibrated: string | null = null;
 
   /**
    * Get the current calibrated SCORER_MIN_THRESHOLD.
    * Falls back to DEFAULT_THRESHOLD if Redis is unavailable or
-   * calibrate() has never run.
+   * calibrate() has never run. Uses a 5-minute in-process TTL so
+   * multi-instance Cloud Run pods pick up cron calibrations promptly.
    */
   async getMinThreshold(): Promise<number> {
-    // 1. In-process cache (valid for the current request)
-    if (this._cachedThreshold !== null) return this._cachedThreshold;
+    // 1. In-process cache (valid for 5m; 0 allows direct test injection)
+    if (this._cachedThreshold !== null) {
+      if (
+        this._cachedThresholdExpiresAt === 0 ||
+        Date.now() < this._cachedThresholdExpiresAt
+      ) {
+        return this._cachedThreshold;
+      }
+      this._cachedThreshold = null;
+      this._cachedThresholdExpiresAt = 0;
+    }
 
     // 2. Redis cache
     try {
@@ -65,6 +81,7 @@ class ScorerCalibrationService {
           const parsed = parseInt(stored, 10);
           if (!isNaN(parsed) && parsed >= MIN_FLOOR && parsed <= MAX_CAP) {
             this._cachedThreshold = parsed;
+            this._cachedThresholdExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
             return parsed;
           }
         }
@@ -87,6 +104,7 @@ class ScorerCalibrationService {
         const val = typeof rows[0].value === "number" ? rows[0].value : parseInt(String(rows[0].value), 10);
         if (!isNaN(val) && val >= MIN_FLOOR && val <= MAX_CAP) {
           this._cachedThreshold = val;
+          this._cachedThresholdExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
           return val;
         }
       }
@@ -98,13 +116,93 @@ class ScorerCalibrationService {
   }
 
   /**
+   * Returns the calibrated scorer minimum threshold isolated for a specific pick category.
+   *
+   * Purpose   : Prevent equity-calibrated thresholds from spilling into non-equity categories
+   *             (and vice versa) when `scorer:category_thresholds` has a category entry.
+   * Inputs    : category - Pick category key (e.g. "listed_stocks", "bonds", "mutual_funds")
+   * Outputs   : Bounded threshold in [MIN_FLOOR, MAX_CAP], falling back to global min threshold
+   * Edge cases: Uses 5-minute in-process TTL, then Redis, then DB `adminSettings`, then global threshold.
+   */
+  async getCategoryThreshold(category: string): Promise<number> {
+    let categoryMap: Record<string, number> | null = null;
+
+    // 1. In-process cache (5m TTL)
+    if (this._cachedCategoryThresholds !== null) {
+      if (
+        this._cachedCategoryThresholdsExpiresAt === 0 ||
+        Date.now() < this._cachedCategoryThresholdsExpiresAt
+      ) {
+        categoryMap = this._cachedCategoryThresholds;
+      } else {
+        this._cachedCategoryThresholds = null;
+        this._cachedCategoryThresholdsExpiresAt = 0;
+      }
+    }
+
+    // 2. Redis cache
+    if (!categoryMap) {
+      try {
+        const { getSharedRedis } = await import("../utils/redis-client");
+        const redis = await getSharedRedis();
+        if (redis) {
+          const raw = await redis.get(CATEGORY_THRESHOLDS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as unknown;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              categoryMap = parsed as Record<string, number>;
+              this._cachedCategoryThresholds = categoryMap;
+              this._cachedCategoryThresholdsExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+            }
+          }
+        }
+      } catch {
+        // Redis unavailable — fallback to DB
+      }
+    }
+
+    // 3. Persistent DB fallback (adminSettings)
+    if (!categoryMap) {
+      try {
+        const { db } = await import("../db");
+        const { adminSettings } = await import("@shared/schema");
+        const { eq } = await import("drizzle-orm");
+        const rows = await db
+          .select()
+          .from(adminSettings)
+          .where(eq(adminSettings.key, CATEGORY_THRESHOLDS_KEY))
+          .limit(1);
+        if (rows.length > 0 && rows[0].value && typeof rows[0].value === "object") {
+          categoryMap = { ...(rows[0].value as Record<string, number>) };
+          this._cachedCategoryThresholds = categoryMap;
+          this._cachedCategoryThresholdsExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+        }
+      } catch {
+        // DB unavailable — fallback to global threshold
+      }
+    }
+
+    const catVal = categoryMap?.[category];
+    if (typeof catVal === "number" && !isNaN(catVal) && catVal >= MIN_FLOOR && catVal <= MAX_CAP) {
+      return catVal;
+    }
+
+    return this.getMinThreshold();
+  }
+
+  /**
    * Run calibration against the latest pick performance stats.
-   * Called weekly by PickOutcomeAnalyzer / cron-jobs.ts.
+   * Called weekly by PickOutcomeAnalyzer / EngineLearningOrchestrator.
    *
    * @param hitRate - Overall hit rate (0-100) from getPerformanceStats()
    * @param totalClosed - Total closed picks used to compute the hit rate
+   * @param options - Optional minSampleSize and maxStepShift guardrails
    */
-  async calibrate(hitRate: number, totalClosed: number): Promise<{
+  async calibrate(
+    hitRate: number,
+    totalClosed: number,
+    options?: { minSampleSize?: number; maxStepShift?: number },
+  ): Promise<{
     previousThreshold: number;
     newThreshold: number;
     action: "raised" | "lowered" | "held";
@@ -114,12 +212,14 @@ class ScorerCalibrationService {
     calculation_timestamp: string;
   }> {
     const t0 = Date.now();
+    const minSample = Math.max(1, options?.minSampleSize ?? 20);
+    const maxStep = Math.max(0, options?.maxStepShift ?? 2);
 
-    // Need at least 20 closed picks for calibration to be meaningful
-    if (totalClosed < 20) {
+    // Need sufficient closed picks for calibration to be meaningful
+    if (totalClosed < minSample) {
       logger.info("[ScorerCalibration] Skipping calibration — insufficient closed picks", {
         totalClosed,
-        required: 20,
+        required: minSample,
       });
       const current = await this.getMinThreshold();
       return {
@@ -138,14 +238,18 @@ class ScorerCalibrationService {
     let action: "raised" | "lowered" | "held" = "held";
 
     if (hitRate < 55) {
-      // Underperforming — tighten the gate
-      next = Math.min(MAX_CAP, previous + 2);
+      // Underperforming — tighten the gate (bounded by maxStepShift)
+      const delta = Math.min(2, maxStep);
+      next = Math.min(MAX_CAP, previous + delta);
       action = previous === next ? "held" : "raised";
     } else if (hitRate > 75) {
-      // Outperforming — relax slightly to allow more picks
-      next = Math.max(MIN_FLOOR, previous - 1);
+      // Outperforming — relax slightly to allow more picks (bounded by maxStepShift)
+      const delta = Math.min(1, maxStep);
+      next = Math.max(MIN_FLOOR, previous - delta);
       action = previous === next ? "held" : "lowered";
     }
+
+    const timestampIso = new Date().toISOString();
 
     // Persist to Redis & DB
     try {
@@ -153,6 +257,9 @@ class ScorerCalibrationService {
       const redis = await getSharedRedis();
       if (redis) {
         await redis.setEx(REDIS_KEY, REDIS_TTL, String(next));
+        if (action !== "held") {
+          await redis.setEx(CALIBRATION_EPOCH_KEY, REDIS_TTL, timestampIso);
+        }
       }
     } catch {
       // Non-fatal — calibration still logged
@@ -186,7 +293,25 @@ class ScorerCalibrationService {
     }
 
     this._cachedThreshold = next;
-    this._lastCalibrated = new Date().toISOString();
+    this._cachedThresholdExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+    this._lastCalibrated = timestampIso;
+
+    if (action !== "held") {
+      await appendEngineCalibrationAuditLog({
+        action: `SCORER_THRESHOLD_${action.toUpperCase()}`,
+        entityType: "engine_calibration",
+        entityId: REDIS_KEY,
+        previousState: { threshold: previous },
+        newState: { threshold: next },
+        metadata: {
+          hitRate: Math.round(hitRate * 100) / 100,
+          totalClosed,
+          minSample,
+          maxStep,
+          calibration_version: CALIBRATION_VERSION,
+        },
+      });
+    }
 
     const latencyMs = Date.now() - t0;
     const result = {
@@ -297,6 +422,16 @@ class ScorerCalibrationService {
     }
 
     try {
+      const { getSharedRedis } = await import("../utils/redis-client");
+      const redis = await getSharedRedis();
+      if (redis) {
+        await redis.setEx(CATEGORY_THRESHOLDS_KEY, REDIS_TTL, JSON.stringify(nextMap));
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    try {
       const { db } = await import("../db");
       const { adminSettings } = await import("@shared/schema");
       const { eq } = await import("drizzle-orm");
@@ -319,6 +454,24 @@ class ScorerCalibrationService {
       }
     } catch {
       /* non-fatal */
+    }
+
+    this._cachedCategoryThresholds = nextMap;
+    this._cachedCategoryThresholdsExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+
+    const changedCategories = Object.values(calibrations).filter((c) => c.action !== "held");
+    if (changedCategories.length > 0) {
+      await appendEngineCalibrationAuditLog({
+        action: "CATEGORY_THRESHOLDS_UPDATED",
+        entityType: "engine_calibration",
+        entityId: CATEGORY_THRESHOLDS_KEY,
+        previousState: existingMap,
+        newState: nextMap,
+        metadata: {
+          changedCategories,
+          calibration_version: CALIBRATION_VERSION,
+        },
+      });
     }
 
     return calibrations;
