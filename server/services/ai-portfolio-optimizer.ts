@@ -691,10 +691,10 @@ export class AIPortfolioOptimizer {
 								"NSE"
 							);
 							if (candleRes.success && Array.isArray(candleRes.data) && candleRes.data.length >= 5) {
-								const closes = candleRes.data
+								const closes = [...candleRes.data]
+									.sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)))
 									.map((c) => c.close)
-									.filter((c) => Number.isFinite(c) && c > 0)
-									.reverse(); // Upstox candles come newest-first, reverse to chronological
+									.filter((c) => Number.isFinite(c) && c > 0);
 								if (closes.length >= 5) {
 									results.set(assetId, aiAnalyticsEngine.pricesToReturns(closes));
 									logger.info(`[AIPortfolioOptimizer] Upstox loaded ${closes.length} real historical candles for ${symbol}`);

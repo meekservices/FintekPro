@@ -8,8 +8,10 @@ import {
 	computeSignedPositionValuation,
 	computeStatutoryCharges,
 	computeVolatilityScaledStops,
+	estimateOptionContractMarkPrice,
 	evaluateBrokerMarginBuffer,
 	evaluateDeskConcentrationCap,
+	evaluateEquityTimeStop,
 	evaluateGraduationGates,
 	evaluateIronCondorUntestedWingRoll,
 	evaluateKillSwitchGuard,
@@ -34,6 +36,8 @@ import {
 	PROP_OUTCOME_LEARNER_VERSION,
 } from "../services/prop-trade-outcome-learner";
 import { computeInstitutionalTearsheet } from "../services/pick-outcome-analyzer";
+import { sortUpstoxCandlesChronologically } from "../services/upstox-market-data-service";
+import { isIndianSymbol } from "../services/algo-signal-engine";
 import { getCanonicalFnoContractSpec } from "../services/algo-execution-optimizer-service";
 import {
 	sanitizeUpstoxOrderTag,
@@ -609,7 +613,7 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 	});
 
 	it("enforces all 6 Live-OMS & Upstox Sandbox real-money execution safeguards (v2.1.0+)", () => {
-		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.2.0");
+		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.2.1");
 
 		// 1) Upstox 20-char tag sanitizer is deterministic & collision-free on long idempotency keys
 		const longKeyA = "long-short-derivatives:BUY:NIFTY261224500CE:S1:202612170930";
@@ -915,5 +919,80 @@ describe("Prop Algo Paper Engine — v2.2.0 Accounting, Lifecycle, Signal Mandat
 		]);
 		expect(tearsheet.maxDrawdownPct).toBeCloseTo(10, 1);
 		expect(tearsheet.maxDrawdownPct).toBeLessThan(25);
+	});
+
+	it("normalizes newest-first Upstox candles chronologically, marks open options, and prevents Day-10 friction churn on winners (v2.2.1)", () => {
+		// 1) Upstox V2 returns candles newest-first -> must sort oldest-first so length-1 is today
+		const newestFirst = [
+			{ timestamp: "2026-12-21T00:00:00+05:30", open: 865, high: 872, low: 860, close: 868.45, volume: 1000 },
+			{ timestamp: "2026-10-17T00:00:00+05:30", open: 710, high: 715, low: 708, close: 712.0, volume: 900 },
+			{ timestamp: "2026-11-20T00:00:00+05:30", open: 820, high: 830, low: 815, close: 825.5, volume: 950 },
+		];
+		const chronological = sortUpstoxCandlesChronologically(newestFirst);
+		expect(chronological.map((c) => c.close)).toEqual([712.0, 825.5, 868.45]);
+
+		// 2) Core factor pod (`bharat-alpha-baskets`) does NOT churn a 10-day position (base window = 20d)
+		const coreHold = evaluateEquityTimeStop({
+			engineId: "bharat-alpha-baskets",
+			heldDays: 11,
+			entryPrice: 303.1,
+			currentPrice: 304.5,
+			currentStopLoss: 290.98,
+		});
+		expect(coreHold.shouldExit).toBe(false);
+
+		// 3) Tactical pod (`potd-tactical-alpha`) with +2.5% profitable winner at Day 11 ratchets breakeven+35bps floor and extends to 20d
+		const tacticalWinner = evaluateEquityTimeStop({
+			engineId: "potd-tactical-alpha",
+			heldDays: 11,
+			entryPrice: 1000,
+			currentPrice: 1025,
+			currentStopLoss: 965,
+		});
+		expect(tacticalWinner.shouldExit).toBe(false);
+		expect(tacticalWinner.ratchetedStopLoss).toBe(1003.5);
+
+		// Tactical pod flat/underwater at Day 11 -> exits to recycle dead capital
+		const tacticalStale = evaluateEquityTimeStop({
+			engineId: "potd-tactical-alpha",
+			heldDays: 11,
+			entryPrice: 1000,
+			currentPrice: 998,
+			currentStopLoss: 965,
+		});
+		expect(tacticalStale.shouldExit).toBe(true);
+
+		// 4) Legacy non-option single-leg row inside `long-short-derivatives` triggers immediate mandate cleanup
+		const legacyFnoCleanup = evaluateEquityTimeStop({
+			engineId: "long-short-derivatives",
+			heldDays: 3,
+			entryPrice: 25672,
+			currentPrice: 25562,
+			currentStopLoss: 24883,
+		});
+		expect(legacyFnoCleanup.shouldExit).toBe(true);
+
+		// 5) Option mark estimator decays Call value when NIFTY spot drops below short Call strike
+		const callAtEntry = estimateOptionContractMarkPrice({
+			contractSymbol: "NIFTY261225650CE",
+			spotPrice: 25640,
+			heldDays: 0,
+		});
+		const callAfterSpotDrop = estimateOptionContractMarkPrice({
+			contractSymbol: "NIFTY261225650CE",
+			spotPrice: 25562,
+			heldDays: 0.5,
+		});
+		expect(callAtEntry).not.toBeNull();
+		expect(callAfterSpotDrop).not.toBeNull();
+		expect(callAfterSpotDrop!).toBeLessThan(callAtEntry!);
+
+		// 6) Indian vs US symbol routing classifies full prop universe accurately (including HINDUNILVR & NETWEB)
+		expect(isIndianSymbol("HINDUNILVR")).toBe(true);
+		expect(isIndianSymbol("NETWEB")).toBe(true);
+		expect(isIndianSymbol("HDFCBANK")).toBe(true);
+		expect(isIndianSymbol("AVGO")).toBe(false);
+		expect(isIndianSymbol("LLY")).toBe(false);
+		expect(isIndianSymbol("XLK")).toBe(false);
 	});
 });

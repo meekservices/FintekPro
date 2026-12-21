@@ -44,7 +44,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.2.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.2.1";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -675,6 +675,76 @@ export function computeRollingSlippageBps(params: {
 	}
 	const blended = (params.previousAvgBps * n + realizedBps) / (n + 1);
 	return Number(blended.toFixed(2));
+}
+
+/**
+ * Friction-Aware Equity Holding-Period & Mandate Time-Stop Evaluator (v2.2.1).
+ *
+ * Purpose   : Eliminates needless 75 bps round-trip delivery STT + slippage churn on Day-10 profitable
+ *             or core factor positions while enforcing immediate cleanup of legacy non-option rows
+ *             inside `long-short-derivatives`:
+ *               - `long-short-derivatives` non-option rows -> unwind immediately to free margin for hedged F&O spreads.
+ *               - Core / Factor / ETF pods (`bharat-alpha-baskets`, `model-portfolio-core`, `alpaca-us-etf-rotation`) ->
+ *                 20d base holding window; extends to 30d with breakeven+35bps floor when unrealized gain >= +0.75%.
+ *               - Tactical pods (`potd-tactical-alpha`, `alpaca-us-momentum`, `alpaca-us-mean-reversion`) ->
+ *                 10d base holding window; extends to 20d with breakeven+35bps floor when unrealized gain >= +0.75%.
+ * Inputs    : engineId, heldDays, entryPrice, currentPrice, currentStopLoss
+ * Outputs   : { shouldExit, ratchetedStopLoss, reason }
+ */
+export function evaluateEquityTimeStop(params: {
+	engineId: string;
+	heldDays: number;
+	entryPrice: number;
+	currentPrice: number;
+	currentStopLoss: number;
+}): {
+	shouldExit: boolean;
+	ratchetedStopLoss: number | null;
+	reason: string;
+} {
+	if (params.engineId === "long-short-derivatives") {
+		return {
+			shouldExit: true,
+			ratchetedStopLoss: null,
+			reason: `Mandate alignment exit at ₹${params.currentPrice.toFixed(2)}: unwinding legacy non-option position to free margin for hedged F&O spreads`,
+		};
+	}
+
+	const isCoreFactorPod =
+		params.engineId === "bharat-alpha-baskets" ||
+		params.engineId === "model-portfolio-core" ||
+		params.engineId === "alpaca-us-etf-rotation";
+	const baseMaxDays = isCoreFactorPod ? 20 : MAX_HOLDING_DAYS;
+	const extendedMaxDays = isCoreFactorPod ? 30 : 20;
+
+	if (params.heldDays < baseMaxDays) {
+		return { shouldExit: false, ratchetedStopLoss: null, reason: "Within base holding window" };
+	}
+
+	const gainPct =
+		params.entryPrice > 0
+			? ((params.currentPrice - params.entryPrice) / params.entryPrice) * 100
+			: 0;
+
+	// Profitable trend clearing round-trip friction hurdle (+0.75%): protect breakeven+35bps & extend window
+	if (gainPct >= 0.75 && params.heldDays < extendedMaxDays) {
+		const frictionFloor = Number((params.entryPrice * 1.0035).toFixed(4));
+		const nextSl =
+			frictionFloor < params.currentPrice && frictionFloor > params.currentStopLoss
+				? frictionFloor
+				: null;
+		return {
+			shouldExit: false,
+			ratchetedStopLoss: nextSl,
+			reason: `Extended profitable trend (+${gainPct.toFixed(2)}% >= 0.75% friction hurdle; max ${extendedMaxDays}d)`,
+		};
+	}
+
+	return {
+		shouldExit: true,
+		ratchetedStopLoss: null,
+		reason: `Time-stop exit after ${Math.floor(params.heldDays)}d holding period at ₹${params.currentPrice.toFixed(2)}`,
+	};
 }
 
 /**
@@ -1887,12 +1957,12 @@ class PropAlgoPaperEngine {
 				graduation_status VARCHAR(32) NOT NULL DEFAULT 'incubating',
 				graduation_checklist JSONB DEFAULT '[]'::jsonb,
 				live_unlocked_by VARCHAR(120),
-				live_unlocked_at TIMESTAMP,
+				live_unlocked_at TIMESTAMPTZ,
 				engine_version VARCHAR(48) NOT NULL DEFAULT 'prop-paper-v1.0.0',
-				calculation_timestamp TIMESTAMP NOT NULL DEFAULT NOW(),
+				calculation_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				source VARCHAR(24) NOT NULL DEFAULT 'system',
-				created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-				updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 		`);
 
@@ -1912,11 +1982,11 @@ class PropAlgoPaperEngine {
 				unrealized_pnl_pct DECIMAL(8,4) NOT NULL DEFAULT 0,
 				stop_loss DECIMAL(16,4),
 				target_price DECIMAL(16,4),
-				opened_at TIMESTAMP NOT NULL DEFAULT NOW(),
-				last_marked_at TIMESTAMP NOT NULL DEFAULT NOW(),
+				opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				last_marked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				source VARCHAR(24) NOT NULL DEFAULT 'system',
-				created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-				updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				UNIQUE(engine_id, symbol)
 			);
 		`);
@@ -1947,11 +2017,11 @@ class PropAlgoPaperEngine {
 				rms_checks_passed BOOLEAN NOT NULL DEFAULT TRUE,
 				rms_audit_details JSONB,
 				engine_version VARCHAR(48) NOT NULL DEFAULT 'prop-paper-v1.0.0',
-				calculation_timestamp TIMESTAMP NOT NULL DEFAULT NOW(),
+				calculation_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				source VARCHAR(24) NOT NULL DEFAULT 'system',
-				executed_at TIMESTAMP NOT NULL DEFAULT NOW(),
-				created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-				updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+				executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			);
 		`);
 
@@ -1966,10 +2036,41 @@ class PropAlgoPaperEngine {
 				charges_paid DECIMAL(16,2) NOT NULL DEFAULT 0,
 				drawdown_pct DECIMAL(8,4) NOT NULL DEFAULT 0,
 				source VARCHAR(24) NOT NULL DEFAULT 'system',
-				created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-				updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				UNIQUE(engine_id, snapshot_date)
 			);
+		`);
+
+		// Idempotent upgrade of legacy TIMESTAMP WITHOUT TIME ZONE columns to TIMESTAMPTZ (interpreting stored Cloud Run wall-clock as UTC)
+		await db.execute(sql`
+			DO $$
+			BEGIN
+				IF EXISTS (
+					SELECT 1 FROM information_schema.columns
+					WHERE table_schema = 'public' AND table_name = 'prop_paper_trades'
+					  AND column_name = 'executed_at' AND data_type = 'timestamp without time zone'
+				) THEN
+					ALTER TABLE prop_paper_accounts
+						ALTER COLUMN live_unlocked_at TYPE TIMESTAMPTZ USING live_unlocked_at AT TIME ZONE 'UTC',
+						ALTER COLUMN calculation_timestamp TYPE TIMESTAMPTZ USING calculation_timestamp AT TIME ZONE 'UTC',
+						ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC',
+						ALTER COLUMN updated_at TYPE TIMESTAMPTZ USING updated_at AT TIME ZONE 'UTC';
+					ALTER TABLE prop_paper_positions
+						ALTER COLUMN opened_at TYPE TIMESTAMPTZ USING opened_at AT TIME ZONE 'UTC',
+						ALTER COLUMN last_marked_at TYPE TIMESTAMPTZ USING last_marked_at AT TIME ZONE 'UTC',
+						ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC',
+						ALTER COLUMN updated_at TYPE TIMESTAMPTZ USING updated_at AT TIME ZONE 'UTC';
+					ALTER TABLE prop_paper_trades
+						ALTER COLUMN calculation_timestamp TYPE TIMESTAMPTZ USING calculation_timestamp AT TIME ZONE 'UTC',
+						ALTER COLUMN executed_at TYPE TIMESTAMPTZ USING executed_at AT TIME ZONE 'UTC',
+						ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC',
+						ALTER COLUMN updated_at TYPE TIMESTAMPTZ USING updated_at AT TIME ZONE 'UTC';
+					ALTER TABLE prop_paper_daily_snapshots
+						ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC',
+						ALTER COLUMN updated_at TYPE TIMESTAMPTZ USING updated_at AT TIME ZONE 'UTC';
+				END IF;
+			END $$;
 		`);
 
 		// Seed the 4 virtual paper accounts totaling ₹10,00,000 if missing
@@ -2205,22 +2306,93 @@ class PropAlgoPaperEngine {
 		await this.ensureInitialized();
 		const accounts = await db.select().from(propPaperAccounts);
 		const allPositions = await db.select().from(propPaperPositions);
-		const symbols = Array.from(new Set(allPositions.map((p) => p.symbol)));
+		const optionRegex = /^([A-Z]+)(\d{4})(\d+)(CE|PE)$/i;
+		const optionUnderlyings = new Set<string>();
+		for (const p of allPositions) {
+			const m = p.symbol.toUpperCase().match(optionRegex);
+			if (m) optionUnderlyings.add(m[1]);
+		}
+		const symbols = Array.from(
+			new Set([
+				...allPositions.filter((p) => !optionRegex.test(p.symbol)).map((p) => p.symbol),
+				...Array.from(optionUnderlyings),
+			]),
+		);
 		const missingFromPreloaded = preloadedPriceMap
 			? symbols.filter((s) => !preloadedPriceMap.has(s))
 			: symbols;
-		let priceMap = preloadedPriceMap ?? new Map<string, { price: number; dayChangePct: number; isin: string | null }>();
+		let priceMap = preloadedPriceMap
+			? new Map(preloadedPriceMap)
+			: new Map<string, { price: number; dayChangePct: number; isin: string | null }>();
 		if (missingFromPreloaded.length > 0) {
 			const fetched = await this.fetchLivePrices(missingFromPreloaded);
-			if (preloadedPriceMap) {
-				priceMap = new Map(preloadedPriceMap);
-				for (const [k, v] of fetched.entries()) priceMap.set(k, v);
-			} else {
-				priceMap = fetched;
-			}
+			for (const [k, v] of fetched.entries()) priceMap.set(k, v);
 		}
 		if (priceMap.size > 0) {
-			this.lastRegimeSnapshot = classifyIntradayMarketRegime(Array.from(priceMap.values()));
+			const equityQuotesOnly = Array.from(priceMap.entries())
+				.filter(([sym]) => !optionRegex.test(sym))
+				.map(([, q]) => q);
+			if (equityQuotesOnly.length > 0) {
+				this.lastRegimeSnapshot = classifyIntradayMarketRegime(equityQuotesOnly);
+			}
+		}
+
+		// Resolve live option-chain marks for open F&O option legs (with deterministic VRP fallback)
+		if (optionUnderlyings.size > 0) {
+			const chainQuoteByUnderlyingStrike = new Map<string, number>();
+			try {
+				const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+				if (upstoxMarketDataService.isReady()) {
+					await Promise.all(
+						Array.from(optionUnderlyings).map(async (und) => {
+							try {
+								const chainRes = await upstoxMarketDataService.getOptionChain(und);
+								if (chainRes.success && Array.isArray(chainRes.data)) {
+									for (const row of chainRes.data) {
+										const k = Math.round(Number(row.strike_price));
+										const ceLtp = Number(row.call_options?.market_data?.ltp ?? 0);
+										const peLtp = Number(row.put_options?.market_data?.ltp ?? 0);
+										if (ceLtp > 0) chainQuoteByUnderlyingStrike.set(`${und}:${k}:CE`, ceLtp);
+										if (peLtp > 0) chainQuoteByUnderlyingStrike.set(`${und}:${k}:PE`, peLtp);
+									}
+								}
+							} catch {
+								/* fall back to spot-anchored option mark estimator */
+							}
+						}),
+					);
+				}
+			} catch {
+				/* non-fatal */
+			}
+
+			for (const pos of allPositions) {
+				const m = pos.symbol.toUpperCase().match(optionRegex);
+				if (!m || priceMap.has(pos.symbol)) continue;
+				const [, und, , strikeStr, optType] = m;
+				const liveOptLtp = chainQuoteByUnderlyingStrike.get(`${und}:${Number(strikeStr)}:${optType}`);
+				const spotQuote = priceMap.get(und);
+				const heldDays = pos.openedAt
+					? Math.max(0, (Date.now() - new Date(pos.openedAt).getTime()) / (1000 * 60 * 60 * 24))
+					: 0;
+				const markPrice =
+					liveOptLtp && liveOptLtp > 0
+						? liveOptLtp
+						: spotQuote
+							? estimateOptionContractMarkPrice({
+									contractSymbol: pos.symbol,
+									spotPrice: spotQuote.price,
+									heldDays,
+								})
+							: null;
+				if (markPrice && markPrice > 0) {
+					priceMap.set(pos.symbol, {
+						price: markPrice,
+						dayChangePct: 0,
+						isin: null,
+					});
+				}
+			}
 		}
 		const now = new Date();
 
@@ -2637,15 +2809,26 @@ class PropAlgoPaperEngine {
 					if (fastAnalyticalEngine.getSnapshotSize() === 0) {
 						await fastAnalyticalEngine.warmFromDatabase();
 					}
-					const factorRes = fastAnalyticalEngine.query({
-						minPiotroski: 7,
+					let factorRes = fastAnalyticalEngine.query({
+						minPiotroski: 6,
 						minRoe: 15,
 						maxDebtToEquity: 1.0,
-						minMarketCap: 150_000_000_000, // >= ₹15,000 Cr liquid institutional universe
+						minMarketCap: 75_000_000_000, // >= ₹7,500 Cr liquid institutional universe
 						sortBy: "compositeScore",
 						sortDirection: "DESC",
 						limit: 12,
 					});
+					// Tier 2b resilience: if piotroskiScore is unpopulated on snapshots, rank by ROE/ROCE quality without dropping the screen
+					if (factorRes.stocks.length === 0) {
+						factorRes = fastAnalyticalEngine.query({
+							minRoe: 16,
+							maxDebtToEquity: 1.0,
+							minMarketCap: 75_000_000_000,
+							sortBy: "roce",
+							sortDirection: "DESC",
+							limit: 12,
+						});
+					}
 					const factorSyms = factorRes.stocks
 						.map((s) => s.symbol)
 						.filter((sym) => Boolean(sym) && !heldSymbols.has(sym));
@@ -3161,10 +3344,25 @@ class PropAlgoPaperEngine {
 				const heldDays = pos.openedAt
 					? (Date.now() - new Date(pos.openedAt).getTime()) / (1000 * 60 * 60 * 24)
 					: 0;
-				const timeStopHit = heldDays >= MAX_HOLDING_DAYS;
+				const timeStopEval = evaluateEquityTimeStop({
+					engineId: seed.engineId,
+					heldDays,
+					entryPrice: entry,
+					currentPrice: quote.price,
+					currentStopLoss: sl,
+				});
+				if (!timeStopEval.shouldExit && timeStopEval.ratchetedStopLoss !== null) {
+					sl = timeStopEval.ratchetedStopLoss;
+					await db
+						.update(propPaperPositions)
+						.set({ stopLoss: sl.toFixed(4), updatedAt: new Date() })
+						.where(eq(propPaperPositions.id, pos.id));
+				}
 				const shouldExit =
 					profitTargetKill ||
-					(sl > 0 && quote.price <= sl) || (tgt > 0 && quote.price >= tgt) || timeStopHit;
+					(sl > 0 && quote.price <= sl) ||
+					(tgt > 0 && quote.price >= tgt) ||
+					timeStopEval.shouldExit;
 
 				if (shouldExit) {
 					const reason = forceDailyLiquidate
@@ -3175,7 +3373,7 @@ class PropAlgoPaperEngine {
 								? `Stop-loss triggered at ₹${quote.price.toFixed(2)} (SL ₹${sl.toFixed(2)})`
 								: tgt > 0 && quote.price >= tgt
 									? `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`
-									: `Time-stop exit after ${Math.floor(heldDays)}d holding period at ₹${quote.price.toFixed(2)}`;
+									: timeStopEval.reason;
 					const latestExitAcc =
 						(
 							await db

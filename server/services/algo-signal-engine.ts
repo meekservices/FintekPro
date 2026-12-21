@@ -95,21 +95,36 @@ const NOTIONAL_BY_RISK: Record<RiskProfile, number> = {
 	very_aggressive: 3000,
 };
 
+/**
+ * Purpose: Deterministically classify whether a ticker belongs to Indian exchanges (NSE/BSE) vs US venues.
+ * Inputs: symbol (raw ticker or exchange-prefixed symbol such as NSE:RELIANCE or HINDUNILVR.NS).
+ * Outputs: boolean (true for NSE/BSE equities & indices; false for US equities/ETFs).
+ * Edge cases: Covers full Nifty-50, Nifty-Next-50, and FintekPro prop desk universes (e.g., HINDUNILVR, NETWEB).
+ */
 export function isIndianSymbol(symbol: string): boolean {
 	const s = symbol.toUpperCase().trim();
 	if (s.startsWith("NSE:") || s.startsWith("BSE:") || s.startsWith("NSE_EQ|") || s.startsWith("BSE_EQ|")) return true;
 	if (s.endsWith(".NS") || s.endsWith(".BO")) return true;
 	const knownUS = new Set([
-		"AAPL", "MSFT", "GOOGL", "GOOG", "AMZN", "NVDA", "TSLA", "META",
-		"SPY", "QQQ", "DIA", "IWM", "AMD", "NFLX", "INTC", "BRK.B", "JNJ", "JPM", "V", "PG",
+		"AAPL", "MSFT", "GOOGL", "GOOG", "AMZN", "NVDA", "TSLA", "META", "AVGO",
+		"SPY", "QQQ", "DIA", "IWM", "XLK", "XLF", "XLE", "XLV", "GLD", "TLT",
+		"AMD", "NFLX", "INTC", "BRK.B", "JNJ", "JPM", "V", "MA", "PG", "UNH", "COST", "LLY",
 	]);
 	if (knownUS.has(s)) return false;
 	const knownIndian = new Set([
 		"RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN", "BHARTIARTL",
 		"KOTAKBANK", "LT", "ITC", "AXISBANK", "WIPRO", "HCLTECH", "BAJFINANCE",
-		"MARUTI", "TATAMOTORS", "SUNPHARMA", "ONGC", "NTPC", "POWERGRID", "TITAN",
-		"ULTRACEMCO", "ASIANPAINT", "COALINDIA", "TATASTEEL", "ADANIENT", "ADANIPORTS",
-		"JSWSTEEL", "NIFTY", "BANKNIFTY",
+		"BAJAJFINSV", "BAJAJ-AUTO", "MARUTI", "TATAMOTORS", "M&M", "SUNPHARMA",
+		"ONGC", "NTPC", "POWERGRID", "TITAN", "HINDUNILVR", "NESTLEIND", "BRITANNIA",
+		"TATACONSUM", "ULTRACEMCO", "GRASIM", "ASIANPAINT", "COALINDIA", "TATASTEEL",
+		"JSWSTEEL", "HINDALCO", "ADANIENT", "ADANIPORTS", "CIPLA", "DRREDDY",
+		"DIVISLAB", "APOLLOHOSP", "EICHERMOT", "HEROMOTOCO", "TECHM", "LTIM",
+		"INDUSINDBK", "SBILIFE", "HDFCLIFE", "BPCL", "BEL", "TRENT", "SHRIRAMFIN",
+		"HAL", "DLF", "VBL", "ZOMATO", "ETERNAL", "JIOFIN", "PFC", "RECLTD",
+		"SIEMENS", "ABB", "PIDILITIND", "GODREJCP", "DABUR", "MARICO", "HAVELLS",
+		"CHOLAFIN", "BANKBARODA", "PNB", "CANBK", "VEDL", "TATAPOWER", "ADANIGREEN",
+		"ADANIPOWER", "AMBUJACEM", "SHREECEM", "PERSISTENT", "COFORGE", "DIXON",
+		"POLYCAB", "IRCTC", "INDIGO", "NETWEB", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY",
 	]);
 	return knownIndian.has(s);
 }
@@ -233,7 +248,13 @@ class AlgoSignalEngine {
 							if (upstoxMarketDataService.isReady()) {
 								const hist = await upstoxMarketDataService.getHistoricalData(clean, "day", startStr, endStr, "NSE");
 								if (hist.success && Array.isArray(hist.data) && hist.data.length >= 21) {
-									barsMap.set(sym, hist.data.map((d) => ({ c: d.close, h: d.high, l: d.low, v: d.volume })));
+									const chronological = [...hist.data].sort((a, b) =>
+										String(a.timestamp).localeCompare(String(b.timestamp)),
+									);
+									barsMap.set(
+										sym,
+										chronological.map((d) => ({ c: d.close, h: d.high, l: d.low, v: d.volume })),
+									);
 									fetched = true;
 								}
 							}
@@ -295,6 +316,62 @@ class AlgoSignalEngine {
 				} catch (dbErr: any) {
 					logger.warn(`[AlgoEngine] Batched readDb historical bar fallback error: ${dbErr?.message}`);
 				}
+			}
+
+			// 3. Live NSE LTP parity & corporate-action split normalization for Indian bar series
+			try {
+				const resolvedClean = Array.from(
+					new Set(indianSymbols.filter((s) => barsMap.has(s)).map((s) => cleanBySym.get(s)!)),
+				);
+				if (resolvedClean.length > 0) {
+					const liveRows = await readDb.execute(sql`
+						SELECT symbol, current_price FROM listed_stocks
+						WHERE symbol = ANY(${resolvedClean})
+					`);
+					const liveLtpByClean = new Map<string, number>();
+					for (const row of (liveRows.rows ?? []) as Array<{
+						symbol: string;
+						current_price: string | number;
+					}>) {
+						const p = Number(row.current_price);
+						if (Number.isFinite(p) && p > 0) {
+							liveLtpByClean.set(row.symbol.toUpperCase(), p);
+						}
+					}
+
+					for (const sym of indianSymbols) {
+						const series = barsMap.get(sym);
+						const liveLtp = liveLtpByClean.get(cleanBySym.get(sym)!);
+						if (!series || series.length === 0 || !liveLtp) continue;
+						const lastBarClose = series[series.length - 1].c;
+						if (!Number.isFinite(lastBarClose) || lastBarClose <= 0) continue;
+
+						const ratio = liveLtp / lastBarClose;
+						if (Math.abs(ratio - 1) > 0.14 && ratio >= 0.15 && ratio <= 5.0) {
+							// Re-base unadjusted bonus/split or stale-level bar series to current exchange LTP parity
+							barsMap.set(
+								sym,
+								series.map((b) => ({
+									c: Number((b.c * ratio).toFixed(4)),
+									h: Number((b.h * ratio).toFixed(4)),
+									l: Number((b.l * ratio).toFixed(4)),
+									v: b.v,
+								})),
+							);
+						} else if (Math.abs(ratio - 1) > 0.001 && Math.abs(ratio - 1) <= 0.14) {
+							// Anchor terminal candle close/high/low to latest intraday exchange LTP
+							const last = series[series.length - 1];
+							series[series.length - 1] = {
+								c: liveLtp,
+								h: Math.max(last.h, liveLtp),
+								l: Math.min(last.l, liveLtp),
+								v: last.v,
+							};
+						}
+					}
+				}
+			} catch {
+				/* non-fatal live LTP parity anchor */
 			}
 		}
 

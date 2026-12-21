@@ -141,6 +141,20 @@ export interface UpstoxHistoricalCandle {
   volume: number;
 }
 
+/**
+ * Normalizes Upstox V2 historical candles (returned newest-first by the API) into
+ * strict chronological oldest-first order so technical indicators (SMA, RSI, ATR, OU)
+ * evaluate forward in time with the most recent bar at `length - 1`.
+ */
+export function sortUpstoxCandlesChronologically(
+  candles: ReadonlyArray<UpstoxHistoricalCandle>,
+): UpstoxHistoricalCandle[] {
+  if (!Array.isArray(candles) || candles.length <= 1) {
+    return Array.isArray(candles) ? [...candles] : [];
+  }
+  return [...candles].sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
+}
+
 export interface UpstoxOptionContractItem {
   instrument_key: string;
   tradingsymbol: string;
@@ -1199,9 +1213,10 @@ class UpstoxMarketDataService {
       if (redis?.isOpen) {
         const cached = await redis.get(cacheKey);
         if (cached) {
+          const parsed = JSON.parse(cached) as UpstoxHistoricalCandle[];
           return {
             success: true,
-            data: JSON.parse(cached) as UpstoxHistoricalCandle[],
+            data: sortUpstoxCandlesChronologically(parsed),
             meta: this._meta(t0),
           };
         }
@@ -1226,15 +1241,16 @@ class UpstoxMarketDataService {
           meta: this._meta(t0),
         };
       }
-      const mappedCandles: UpstoxHistoricalCandle[] = candles.map(
-        ([ts, open, high, low, close, volume]: any[]) => ({
+      // Upstox V2 returns candles newest-first (descending); normalize to chronological oldest-first
+      const mappedCandles: UpstoxHistoricalCandle[] = sortUpstoxCandlesChronologically(
+        candles.map(([ts, open, high, low, close, volume]: any[]) => ({
           timestamp: String(ts),
           open: Number(open),
           high: Number(high),
           low: Number(low),
           close: Number(close),
           volume: Number(volume),
-        })
+        })),
       );
 
       // Asynchronously cache in Redis
