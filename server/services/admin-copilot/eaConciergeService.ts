@@ -1,15 +1,15 @@
 /**
- * eaConciergeService.ts — Iris-EA Executive Assistant Concierge & Booking Service
+ * eaConciergeService.ts — Clara-EA Executive Assistant Concierge & Booking Service
  *
  * Purpose:
- *   Powers Admin control of Iris as an Executive Assistant (Iris-EA):
+ *   Powers Admin control of Clara as an Executive Assistant (Clara-EA):
  *   - Unified EA Overview (Gmail drafts, upcoming meetings, support tickets, travel/booking queue)
  *   - Structured booking & concierge drafts (flights, trains, hotels, cabs, client appointments,
  *     executive meetings, event tickets) stored via Drizzle ORM in `ai_admin_tasks`
- *     with `source = "iris_ea_concierge"`.
+ *     with `source = "clara_ea_concierge"`.
  *
  * FASP-AI v1.0 & GCR v1.0 Compliance:
- *   - Decision Support Only: Iris-EA prepares itineraries, meeting drafts, and checklists.
+ *   - Decision Support Only: Clara-EA prepares itineraries, meeting drafts, and checklists.
  *   - NEVER purchases tickets, charges cards, or sends external invites autonomously.
  *   - Every response includes: engine_version, calculation_timestamp, confidence_score,
  *     factors_considered, model_version.
@@ -29,7 +29,7 @@ import {
 	comprehensiveHoldings,
 	aaConsentSessions,
 } from "@shared/schema";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { auditLog, logCopilotEvent } from "../../logger";
 import { googleWorkspaceAuth } from "../google-workspace-auth";
 import { scheduleMeeting } from "./meetingAgent";
@@ -167,9 +167,11 @@ export interface EaFinancialBriefing {
 	warnings: string[];
 }
 
-const ENGINE_VERSION = "iris-ea-concierge@1.0";
-const MODEL_VERSION = "Iris-EA Core v3.0";
-const CONCIERGE_SOURCE = "iris_ea_concierge";
+const ENGINE_VERSION = "clara-ea-concierge@1.0";
+const MODEL_VERSION = "Clara-EA Core v3.0";
+const CONCIERGE_SOURCE = "clara_ea_concierge";
+const LEGACY_CONCIERGE_SOURCE = "iris_ea_concierge";
+const CONCIERGE_SOURCES = [CONCIERGE_SOURCE, LEGACY_CONCIERGE_SOURCE];
 
 function buildDeterministicChecklist(input: ConciergeRequestInput): string[] {
 	switch (input.bookingType) {
@@ -268,7 +270,7 @@ function parseTaskToConcierge(row: any): ConciergeBookingRecord {
 }
 
 /**
- * Purpose: Creates a new Iris-EA booking / appointment / travel concierge draft.
+ * Purpose: Creates a new Clara-EA booking / appointment / travel concierge draft.
  * Inputs: ConciergeRequestInput + adminUserId.
  * Outputs: Created ConciergeBookingRecord + explainability metadata.
  * Edge cases: Invalid date falls back safely; never executes external purchase.
@@ -302,7 +304,7 @@ export async function createConciergeRequest(
 				{
 					meetingType: input.bookingType,
 					title: input.title,
-					description: input.preferences || `Scheduled via Iris-EA for ${input.travelerOrClient}`,
+					description: input.preferences || `Scheduled via Clara-EA for ${input.travelerOrClient}`,
 					scheduledAt: validDueDate,
 					durationMin: 45,
 					attendees: (input.attendeeEmails || []).map((email) => ({
@@ -344,7 +346,7 @@ export async function createConciergeRequest(
 	await auditLog({
 		userId: adminUserId,
 		userRole: "admin",
-		agentType: "iris_ea",
+		agentType: "clara_ea",
 		agentAction: "concierge_draft_created",
 		entityId: booking.id,
 		entityType: "ai_admin_tasks",
@@ -353,7 +355,7 @@ export async function createConciergeRequest(
 			destination: input.destination,
 			scheduledDate: input.scheduledDate,
 		},
-		outputSummary: `Iris-EA drafted ${input.bookingType} request: "${input.title}"`,
+		outputSummary: `Clara-EA drafted ${input.bookingType} request: "${input.title}"`,
 		confidenceScore: 0.94,
 		modelVersion: MODEL_VERSION,
 		approvalStatus: "draft",
@@ -361,7 +363,7 @@ export async function createConciergeRequest(
 		status: "success",
 	});
 
-	logCopilotEvent("IRIS_EA_CONCIERGE_CREATED", adminUserId, Date.now() - startMs, "success", {
+	logCopilotEvent("CLARA_EA_CONCIERGE_CREATED", adminUserId, Date.now() - startMs, "success", {
 		bookingId: booking.id,
 		bookingType: input.bookingType,
 	});
@@ -380,12 +382,12 @@ export async function createConciergeRequest(
 		engine_version: ENGINE_VERSION,
 		calculation_timestamp: nowIso,
 		disclaimer:
-			"FASP-AI v1.0 Guardrail: Iris-EA is a Decision Support System. No external tickets, payments, or client invites are executed without explicit Admin approval.",
+			"FASP-AI v1.0 Guardrail: Clara-EA is a Decision Support System. No external tickets, payments, or client invites are executed without explicit Admin approval.",
 	};
 }
 
 /**
- * Purpose: Lists paginated Iris-EA concierge / travel / appointment requests.
+ * Purpose: Lists paginated Clara-EA concierge / travel / appointment requests.
  * Inputs: page, limit, optional status filter.
  * Outputs: { items, total, page, limit, engine_version, calculation_timestamp }
  * Edge cases: Clamps page >= 1 and limit 1..100.
@@ -406,7 +408,7 @@ export async function listConciergeRequests(params: {
 	const limit = Math.min(100, Math.max(1, params.limit ?? 20));
 	const offset = (page - 1) * limit;
 
-	const conditions = [eq(aiAdminTasks.source, CONCIERGE_SOURCE)];
+	const conditions = [inArray(aiAdminTasks.source, CONCIERGE_SOURCES)];
 	if (params.status) {
 		conditions.push(eq(aiAdminTasks.status, params.status));
 	}
@@ -436,10 +438,10 @@ export async function listConciergeRequests(params: {
 }
 
 /**
- * Purpose: Admin approves, completes, or cancels an Iris-EA concierge booking draft.
+ * Purpose: Admin approves, completes, or cancels a Clara-EA concierge booking draft.
  * Inputs: bookingId, decision ('approve' | 'complete' | 'reject'), adminUserId, optional notes.
  * Outputs: Updated ConciergeBookingRecord.
- * Edge cases: Throws if bookingId does not exist or is not an Iris-EA concierge task.
+ * Edge cases: Throws if bookingId does not exist or is not a Clara-EA concierge task.
  */
 export async function updateConciergeDecision(
 	bookingId: string,
@@ -451,11 +453,11 @@ export async function updateConciergeDecision(
 	const [existing] = await db
 		.select()
 		.from(aiAdminTasks)
-		.where(and(eq(aiAdminTasks.id, bookingId), eq(aiAdminTasks.source, CONCIERGE_SOURCE)))
+		.where(and(eq(aiAdminTasks.id, bookingId), inArray(aiAdminTasks.source, CONCIERGE_SOURCES)))
 		.limit(1);
 
 	if (!existing) {
-		throw new Error("Iris-EA concierge request not found");
+		throw new Error("Clara-EA concierge request not found");
 	}
 
 	const now = new Date();
@@ -483,11 +485,11 @@ export async function updateConciergeDecision(
 	await auditLog({
 		userId: adminUserId,
 		userRole: "admin",
-		agentType: "iris_ea",
+		agentType: "clara_ea",
 		agentAction: `concierge_${decision}`,
 		entityId: bookingId,
 		entityType: "ai_admin_tasks",
-		outputSummary: `Admin ${decision}d Iris-EA concierge request "${existing.title}"${notes ? ` (${notes})` : ""}`,
+		outputSummary: `Admin ${decision}d Clara-EA concierge request "${existing.title}"${notes ? ` (${notes})` : ""}`,
 		approvalStatus: nextApproval,
 		approvingAdmin: adminUserId,
 		latencyMs: Date.now() - startMs,
@@ -498,7 +500,7 @@ export async function updateConciergeDecision(
 }
 
 /**
- * Purpose: Aggregates real-time operational telemetry for the Iris-EA Control Center.
+ * Purpose: Aggregates real-time operational telemetry for the Clara-EA Control Center.
  * Inputs: None.
  * Outputs: EaExecutiveOverview with Workspace health, queue counts, and active guardrails.
  * Edge cases: Individual table count failures degrade gracefully to 0 rather than crashing.
@@ -570,7 +572,7 @@ export async function getEaExecutiveOverview(): Promise<EaExecutiveOverview> {
 				.from(aiAdminTasks)
 				.where(
 					and(
-						eq(aiAdminTasks.source, CONCIERGE_SOURCE),
+						inArray(aiAdminTasks.source, CONCIERGE_SOURCES),
 						eq(aiAdminTasks.status, "draft"),
 					),
 				),
@@ -581,7 +583,7 @@ export async function getEaExecutiveOverview(): Promise<EaExecutiveOverview> {
 				.from(aiAdminTasks)
 				.where(
 					and(
-						eq(aiAdminTasks.source, CONCIERGE_SOURCE),
+						inArray(aiAdminTasks.source, CONCIERGE_SOURCES),
 						sql`${aiAdminTasks.status} IN ('approved', 'completed')`,
 					),
 				),
@@ -607,7 +609,7 @@ export async function getEaExecutiveOverview(): Promise<EaExecutiveOverview> {
 			autoBookPayments: false,
 			twoStepConfirmationRequired: true,
 			policy:
-				"FASP-AI v1.0: Iris-EA drafts emails, agendas, and bookings; Admin 2-step confirmation is required before external dispatch.",
+				"FASP-AI v1.0: Clara-EA drafts emails, agendas, and bookings; Admin 2-step confirmation is required before external dispatch.",
 		},
 	};
 }
@@ -621,7 +623,7 @@ function maskLast4(raw?: string | null): string {
 
 /**
  * Purpose: Builds a strictly READ-ONLY Demat, Holdings, Bank & RBI Account Aggregator
- *          briefing for the authenticated Admin inside Iris-EA Control Center.
+ *          briefing for the authenticated Admin inside Clara-EA Control Center.
  * Inputs: adminUserId (string).
  * Outputs: EaFinancialBriefing with masked account identifiers, holdings totals, AA consent
  *          status, actionable alerts, and FASP-AI v1.0 guardrails.
@@ -832,7 +834,7 @@ export async function getEaFinancialBriefing(
 
 	const nowIso = new Date().toISOString();
 	logCopilotEvent(
-		"IRIS_EA_FINANCIAL_BRIEFING_READ",
+		"CLARA_EA_FINANCIAL_BRIEFING_READ",
 		adminUserId,
 		Date.now() - startMs,
 		"success",
@@ -845,7 +847,7 @@ export async function getEaFinancialBriefing(
 	);
 
 	return {
-		engine_version: "iris-ea-financial-briefing@1.0",
+		engine_version: "clara-ea-financial-briefing@1.0",
 		calculation_timestamp: nowIso,
 		model_version: MODEL_VERSION,
 		confidence_score: warnings.length === 0 ? 0.99 : 0.78,
@@ -861,7 +863,7 @@ export async function getEaFinancialBriefing(
 			canInitiateTransfers: false,
 			canPledgeOrDebitDemat: false,
 			disclaimer:
-				"FASP-AI v1.0 & SEBI/RBI Guardrail: Strictly read-only briefing. Iris-EA cannot execute trades, initiate bank transfers, or debit/pledge demat holdings. Market investments are subject to market risks.",
+				"FASP-AI v1.0 & SEBI/RBI Guardrail: Strictly read-only briefing. Clara-EA cannot execute trades, initiate bank transfers, or debit/pledge demat holdings. Market investments are subject to market risks.",
 		},
 		bankAccounts,
 		dematAccounts,

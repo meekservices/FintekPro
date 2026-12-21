@@ -1,13 +1,13 @@
 /**
- * eaOwnAccountService.ts — Iris-EA Own-Account Management (Admin Self-Service)
+ * eaOwnAccountService.ts — Clara-EA Own-Account Management (Admin Self-Service)
  *
  * Purpose:
  *   Allows an authenticated Admin from the Admin Portal (/admin/copilot/ea) to
- *   explicitly grant/revoke Iris-EA permissions to assist with their OWN Demat &
+ *   explicitly grant/revoke Clara-EA permissions to assist with their OWN Demat &
  *   Bank accounts — strictly under FASP-AI v1.0 & SEBI/RBI guardrails:
  *   - Admin configures opt-in scopes and per-draft INR limits (persisted in `admin_settings`).
- *   - Iris-EA stages own-account order, SIP, rebalance, bank transfer, or bill-payment
- *     drafts in `ai_admin_tasks` (`source = "iris_ea_own_account"`), strictly scoped to
+ *   - Clara-EA stages own-account order, SIP, rebalance, bank transfer, or bill-payment
+ *     drafts in `ai_admin_tasks` (`source = "clara_ea_own_account"`), strictly scoped to
  *     the signed-in Admin's own `userId`.
  *   - Every approval requires a 2-step confirmation token before handoff to broker/bank
  *     2FA/OTP/eDIS execution.
@@ -19,7 +19,7 @@
 import { db } from "../../db";
 import { adminSettings } from "@shared/schema";
 import { aiAdminTasks } from "@shared/schema/admin-copilot";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { auditLog, logCopilotEvent } from "../../logger";
 
@@ -32,7 +32,7 @@ export type OwnAccountActionType =
 	| "bill_payment_draft"
 	| "aa_consent_refresh";
 
-export interface IrisEaOwnAccountPolicy {
+export interface ClaraEaOwnAccountPolicy {
 	enabled: boolean;
 	allowDematOrderDrafts: boolean;
 	allowBankTransferDrafts: boolean;
@@ -78,9 +78,11 @@ export interface OwnAccountActionRecord {
 	updatedAt: string;
 }
 
-const ENGINE_VERSION = "iris-ea-own-account@1.0";
-const MODEL_VERSION = "Iris-EA Core v3.0";
-const OWN_ACCOUNT_SOURCE = "iris_ea_own_account";
+const ENGINE_VERSION = "clara-ea-own-account@1.0";
+const MODEL_VERSION = "Clara-EA Core v3.0";
+const OWN_ACCOUNT_SOURCE = "clara_ea_own_account";
+const LEGACY_OWN_ACCOUNT_SOURCE = "iris_ea_own_account";
+const OWN_ACCOUNT_SOURCES = [OWN_ACCOUNT_SOURCE, LEGACY_OWN_ACCOUNT_SOURCE];
 const MAX_ALLOWED_CAP_INR = 5_000_000; // ₹50 Lakh safety ceiling per draft
 
 const pendingConfirmations = new Map<
@@ -89,10 +91,14 @@ const pendingConfirmations = new Map<
 >();
 
 function policyKey(adminUserId: string): string {
+	return `clara_ea_own_account_policy:${adminUserId}`;
+}
+
+function legacyPolicyKey(adminUserId: string): string {
 	return `iris_ea_own_account_policy:${adminUserId}`;
 }
 
-function defaultPolicy(adminUserId: string): IrisEaOwnAccountPolicy {
+function defaultPolicy(adminUserId: string): ClaraEaOwnAccountPolicy {
 	const now = new Date().toISOString();
 	return {
 		enabled: false,
@@ -130,14 +136,14 @@ function buildOwnAccountChecklist(input: OwnAccountActionInput): string[] {
 			return [
 				`Verify ${input.instrumentOrPayee} allocation against Admin risk profile & margin`,
 				`Confirm draft amount ₹${input.amountInr.toLocaleString("en-IN")} is within own-account policy cap`,
-				"Complete 2-step Admin confirmation in Iris-EA",
+				"Complete 2-step Admin confirmation in Clara-EA",
 				"Authorize final order execution in broker session (Upstox/exchange 2FA)",
 			];
 		case "demat_sell_draft":
 			return [
 				`Verify free (non-pledged) holdings for ${input.instrumentOrPayee}`,
 				"Estimate STCG/LTCG tax impact prior to order placement",
-				"Complete 2-step Admin confirmation in Iris-EA",
+				"Complete 2-step Admin confirmation in Clara-EA",
 				"Authorize CDSL/NSDL eDIS (TPIN + OTP) at execution time",
 			];
 		case "bank_transfer_draft":
@@ -145,7 +151,7 @@ function buildOwnAccountChecklist(input: OwnAccountActionInput): string[] {
 			return [
 				`Verify beneficiary / biller details for ${input.instrumentOrPayee}`,
 				`Confirm debit amount ₹${input.amountInr.toLocaleString("en-IN")} is within own-account policy cap`,
-				"Complete 2-step Admin confirmation in Iris-EA",
+				"Complete 2-step Admin confirmation in Clara-EA",
 				"Complete bank OTP / MPIN authorization to release funds",
 			];
 		case "aa_consent_refresh":
@@ -206,21 +212,31 @@ function parseTaskToOwnAccountAction(row: {
 }
 
 /**
- * Purpose: Fetches the signed-in Admin's Iris-EA Own-Account delegation policy.
+ * Purpose: Fetches the signed-in Admin's Clara-EA Own-Account delegation policy.
  * Inputs: adminUserId (string).
- * Outputs: IrisEaOwnAccountPolicy with FASP-AI v1.0 invariants enforced.
+ * Outputs: ClaraEaOwnAccountPolicy with FASP-AI v1.0 invariants enforced.
  * Edge cases: Returns safe disabled default if DB setting does not exist or is unreachable.
  */
 export async function getOwnAccountPolicy(
 	adminUserId: string,
-): Promise<IrisEaOwnAccountPolicy> {
+): Promise<ClaraEaOwnAccountPolicy> {
 	const fallback = defaultPolicy(adminUserId);
 	try {
-		const [row] = await db
+		const [primaryRow] = await db
 			.select()
 			.from(adminSettings)
 			.where(eq(adminSettings.key, policyKey(adminUserId)))
 			.limit(1);
+
+		const row =
+			primaryRow ??
+			(
+				await db
+					.select()
+					.from(adminSettings)
+					.where(eq(adminSettings.key, legacyPolicyKey(adminUserId)))
+					.limit(1)
+			)[0];
 
 		if (!row || !row.value || typeof row.value !== "object") {
 			return fallback;
@@ -253,9 +269,9 @@ export async function getOwnAccountPolicy(
 }
 
 /**
- * Purpose: Updates the signed-in Admin's Iris-EA Own-Account delegation policy.
+ * Purpose: Updates the signed-in Admin's Clara-EA Own-Account delegation policy.
  * Inputs: adminUserId, partial policy updates.
- * Outputs: Saved IrisEaOwnAccountPolicy.
+ * Outputs: Saved ClaraEaOwnAccountPolicy.
  * Edge cases: Always forces requireTwoStepConfirmation=true & autonomousExecutionAllowed=false.
  */
 export async function updateOwnAccountPolicy(
@@ -267,12 +283,12 @@ export async function updateOwnAccountPolicy(
 		allowAutoMonitoringAlerts: boolean;
 		maxSingleDraftAmountInr: number;
 	}>,
-): Promise<IrisEaOwnAccountPolicy> {
+): Promise<ClaraEaOwnAccountPolicy> {
 	const startMs = Date.now();
 	const current = await getOwnAccountPolicy(adminUserId);
 	const now = new Date();
 
-	const next: IrisEaOwnAccountPolicy = {
+	const next: ClaraEaOwnAccountPolicy = {
 		enabled:
 			typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
 		allowDematOrderDrafts:
@@ -322,7 +338,7 @@ export async function updateOwnAccountPolicy(
 		await db.insert(adminSettings).values({
 			key,
 			value: next,
-			description: `Iris-EA own-account management policy for admin ${adminUserId}`,
+			description: `Clara-EA own-account management policy for admin ${adminUserId}`,
 			updatedBy: adminUserId,
 			updatedAt: now,
 		});
@@ -331,12 +347,12 @@ export async function updateOwnAccountPolicy(
 	await auditLog({
 		userId: adminUserId,
 		userRole: "admin",
-		agentType: "iris_ea",
+		agentType: "clara_ea",
 		agentAction: "own_account_policy_updated",
 		entityId: key,
 		entityType: "admin_settings",
 		inputContext: patch,
-		outputSummary: `Admin updated Iris-EA own-account policy: enabled=${next.enabled}, dematDrafts=${next.allowDematOrderDrafts}, bankDrafts=${next.allowBankTransferDrafts}, cap=INR ${next.maxSingleDraftAmountInr}`,
+		outputSummary: `Admin updated Clara-EA own-account policy: enabled=${next.enabled}, dematDrafts=${next.allowDematOrderDrafts}, bankDrafts=${next.allowBankTransferDrafts}, cap=INR ${next.maxSingleDraftAmountInr}`,
 		approvalStatus: "approved",
 		approvingAdmin: adminUserId,
 		latencyMs: Date.now() - startMs,
@@ -344,7 +360,7 @@ export async function updateOwnAccountPolicy(
 	});
 
 	logCopilotEvent(
-		"IRIS_EA_OWN_ACCOUNT_POLICY_UPDATED",
+		"CLARA_EA_OWN_ACCOUNT_POLICY_UPDATED",
 		adminUserId,
 		Date.now() - startMs,
 		"success",
@@ -383,17 +399,17 @@ export async function createOwnAccountActionDraft(
 
 	if (!policy.enabled) {
 		throw new Error(
-			"Iris-EA Own-Account Management is currently disabled. Enable it in the Own-Account Permissions panel first.",
+			"Clara-EA Own-Account Management is currently disabled. Enable it in the Own-Account Permissions panel first.",
 		);
 	}
 	if (isDematAction(input.actionType) && !policy.allowDematOrderDrafts) {
 		throw new Error(
-			"Demat order/rebalance drafting is disabled in your Iris-EA Own-Account Policy.",
+			"Demat order/rebalance drafting is disabled in your Clara-EA Own-Account Policy.",
 		);
 	}
 	if (isBankAction(input.actionType) && !policy.allowBankTransferDrafts) {
 		throw new Error(
-			"Bank transfer/bill-payment drafting is disabled in your Iris-EA Own-Account Policy.",
+			"Bank transfer/bill-payment drafting is disabled in your Clara-EA Own-Account Policy.",
 		);
 	}
 	if (
@@ -438,7 +454,7 @@ export async function createOwnAccountActionDraft(
 	await auditLog({
 		userId: adminUserId,
 		userRole: "admin",
-		agentType: "iris_ea",
+		agentType: "clara_ea",
 		agentAction: "own_account_draft_created",
 		entityId: action.id,
 		entityType: "ai_admin_tasks",
@@ -447,7 +463,7 @@ export async function createOwnAccountActionDraft(
 			instrumentOrPayee: input.instrumentOrPayee,
 			amountInr: input.amountInr,
 		},
-		outputSummary: `Iris-EA staged own-account ${input.actionType} draft: "${input.title}" (INR ${input.amountInr})`,
+		outputSummary: `Clara-EA staged own-account ${input.actionType} draft: "${input.title}" (INR ${input.amountInr})`,
 		confidenceScore: 0.94,
 		modelVersion: MODEL_VERSION,
 		approvalStatus: "draft",
@@ -456,7 +472,7 @@ export async function createOwnAccountActionDraft(
 	});
 
 	logCopilotEvent(
-		"IRIS_EA_OWN_ACCOUNT_DRAFT_CREATED",
+		"CLARA_EA_OWN_ACCOUNT_DRAFT_CREATED",
 		adminUserId,
 		Date.now() - startMs,
 		"success",
@@ -478,12 +494,12 @@ export async function createOwnAccountActionDraft(
 		engine_version: ENGINE_VERSION,
 		calculation_timestamp: nowIso,
 		disclaimer:
-			"FASP-AI v1.0 & SEBI/RBI Risk Disclosure: Iris-EA is a Decision Support System and never autonomously executes trades or bank transfers. Market investments are subject to market risks; final execution requires your explicit 2-step approval and broker/bank OTP/eDIS.",
+			"FASP-AI v1.0 & SEBI/RBI Risk Disclosure: Clara-EA is a Decision Support System and never autonomously executes trades or bank transfers. Market investments are subject to market risks; final execution requires your explicit 2-step approval and broker/bank OTP/eDIS.",
 	};
 }
 
 /**
- * Purpose: Lists paginated Iris-EA own-account action drafts owned by the signed-in Admin.
+ * Purpose: Lists paginated Clara-EA own-account action drafts owned by the signed-in Admin.
  * Inputs: adminUserId, pagination & optional status filter.
  * Outputs: Paginated list with engine_version and calculation_timestamp.
  * Edge cases: Strictly filtered by assignedToUserId === adminUserId.
@@ -504,7 +520,7 @@ export async function listOwnAccountActions(
 	const offset = (page - 1) * limit;
 
 	const conditions = [
-		eq(aiAdminTasks.source, OWN_ACCOUNT_SOURCE),
+		inArray(aiAdminTasks.source, OWN_ACCOUNT_SOURCES),
 		eq(aiAdminTasks.assignedToUserId, adminUserId),
 	];
 	if (params.status) {
@@ -560,7 +576,7 @@ export async function confirmOwnAccountAction(
 		.where(
 			and(
 				eq(aiAdminTasks.id, actionId),
-				eq(aiAdminTasks.source, OWN_ACCOUNT_SOURCE),
+				inArray(aiAdminTasks.source, OWN_ACCOUNT_SOURCES),
 				eq(aiAdminTasks.assignedToUserId, adminUserId),
 			),
 		)
@@ -622,7 +638,7 @@ export async function confirmOwnAccountAction(
 	await auditLog({
 		userId: adminUserId,
 		userRole: "admin",
-		agentType: "iris_ea",
+		agentType: "clara_ea",
 		agentAction: `own_account_${decision}`,
 		entityId: actionId,
 		entityType: "ai_admin_tasks",

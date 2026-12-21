@@ -127,7 +127,7 @@ export function CAPracticeSaasPanel() {
         "Form 3CD Tax Audit Scanner & Alert Radar",
         "Rule 11UA unlisted equity share valuation",
         "Section 43B(h) MSME 45-day payment tracker",
-        "Iris AI Co-pilot for tax notices & appeals",
+        "Clara AI Co-pilot for tax notices & appeals",
         "UDIN generation & tracking assistant",
         "Client white-labeled tax reports",
       ],

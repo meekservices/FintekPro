@@ -36,6 +36,11 @@ import { aiAdvisoryDecisionService } from "../ai-advisory-decision-service";
 
 /** FASP-AI §21.1: confidence threshold below which recommendation is downgraded (aligned with ExplainabilityValidator & FaspAiGuardrailService). */
 const LOW_CONFIDENCE_THRESHOLD = 0.6;
+const DETERMINISTIC_LANGUAGE_CODES = new Set([
+	"COMP_001",
+	"CERTAINTY_LANGUAGE",
+	"DETERMINISTIC_PROMISE",
+]);
 
 export class AIGovernanceDecisionEngine {
 	private validators = [
@@ -229,11 +234,15 @@ export class AIGovernanceDecisionEngine {
 			);
 			governanceOutput.audit_id = auditId;
 
-			const mappedDecision = (finalDecision as string) === "APPROVE"
-				? "APPROVED"
-				: (finalDecision as string) === "MODIFY"
-					? "MODIFIED"
-					: "BLOCKED";
+			const resolvedDecision: string = finalDecision as string;
+			const ledgerDecision: "APPROVED" | "MODIFIED" | "BLOCKED" | "DOWNGRADED" =
+				resolvedDecision === "BLOCK"
+					? "BLOCKED"
+					: lowConfidenceTriggered
+						? "DOWNGRADED"
+						: resolvedDecision === "MODIFY"
+							? "MODIFIED"
+							: "APPROVED";
 
 			// Record into Real-Time AI Advisory Decision Ledger for live monitoring
 			aiAdvisoryDecisionService.recordDecision({
@@ -249,14 +258,21 @@ export class AIGovernanceDecisionEngine {
 				finalOutput: governanceOutput.final_output as any,
 				confidenceScore: input.ai_output?.confidence_score ?? 0.85,
 				factorsConsidered: input.ai_output?.factors_considered || [],
-				deterministicLanguageScan: allViolations.some((v: any) => v.code === "CERTAINTY_LANGUAGE" || v.code === "DETERMINISTIC_PROMISE")
+				deterministicLanguageScan: allViolations.some(
+					(v: { code?: string }) =>
+						typeof v?.code === "string" &&
+						DETERMINISTIC_LANGUAGE_CODES.has(v.code),
+				)
 					? "FLAGGED_DETERMINISTIC_PROMISE"
 					: "CLEAN",
-				governanceDecision: mappedDecision,
+				governanceDecision: ledgerDecision,
 				regulatoryNotes: allViolations.length > 0
 					? allViolations.map((v: any) => v.message).join(" | ")
 					: "SEBI IA Reg 17 suitability compliant. No deterministic profit promises.",
-				humanAdvisorReviewRequired: mappedDecision === "BLOCKED" || (input.ai_output?.confidence_score ?? 1) < 0.75,
+				humanAdvisorReviewRequired:
+					ledgerDecision === "BLOCKED" ||
+					ledgerDecision === "DOWNGRADED" ||
+					(input.ai_output?.confidence_score ?? 1) < 0.75,
 				modelVersion: input.ai_output?.model_version || "FASP-AI v3.2-prod",
 				traceId: input.trace_id,
 				partnerRiaId: input.b2b_context?.partner_ria_id,

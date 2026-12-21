@@ -604,7 +604,7 @@ export async function sendApprovedEmailReply(
 		gmailMessageId,
 		sentAt: sentAt.toISOString(),
 		recipientMasked,
-		engine_version: "iris-ea-mail@1.0",
+		engine_version: "clara-ea-mail@1.0",
 		calculation_timestamp: sentAt.toISOString(),
 	};
 }

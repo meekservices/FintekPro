@@ -413,7 +413,7 @@ export class AIService {
 		};
 	}
 
-	// ── OpenAI $20 Paid Fallback Budget Guard (managed by Iris-CFO Desk) ──
+	// ── OpenAI $20 Paid Fallback Budget Guard (managed by Clara-CFO Desk) ──
 	private openAiBudget = {
 		totalCreditsUsd: 20.0,
 		totalCapUsd: 18.0, // Keep $2.00 safety buffer
@@ -462,7 +462,7 @@ export class AIService {
 		this.syncOpenAiDailyWindow();
 		const remaining = Math.max(0, Number((this.openAiBudget.totalCreditsUsd - this.openAiBudget.totalSpendUsd).toFixed(4)));
 		let blockReason: string | null = null;
-		if (this.openAiBudget.paused) blockReason = "Paused by Iris-CFO Executive Desk";
+		if (this.openAiBudget.paused) blockReason = "Paused by Clara-CFO Executive Desk";
 		else if (this.openAiBudget.dailySpendUsd >= this.openAiBudget.dailyCapUsd) blockReason = "Daily spend cap reached";
 		else if (this.openAiBudget.totalSpendUsd >= this.openAiBudget.totalCapUsd) blockReason = "Total safety cap reached";
 

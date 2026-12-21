@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
-	IRIS_EA_CONFIDENCE_THRESHOLD,
+	CLARA_EA_CONFIDENCE_THRESHOLD,
 	rankBriefingRecommendations,
 	summariseBusinessHealth,
 	type BriefingCandidate,
-} from "../core/iris-ea-briefing";
+} from "../core/clara-ea-briefing";
 
 const base = (over: Partial<BriefingCandidate>): BriefingCandidate => ({
 	id: "x",
@@ -19,7 +19,7 @@ const base = (over: Partial<BriefingCandidate>): BriefingCandidate => ({
 	...over,
 });
 
-describe("IRIS EA Today — recommendation ranking", () => {
+describe("CLARA EA Today — recommendation ranking", () => {
 	it("ranks by urgency × confidence", () => {
 		const ranked = rankBriefingRecommendations([
 			base({ id: "a", urgency: "medium", confidenceScore: 0.9 }), // 1.8
@@ -32,7 +32,7 @@ describe("IRIS EA Today — recommendation ranking", () => {
 	});
 
 	it("downgrades low-confidence items and flags them for human verification", () => {
-		const [r] = rankBriefingRecommendations([base({ id: "a", urgency: "high", confidenceScore: IRIS_EA_CONFIDENCE_THRESHOLD - 0.1 })]);
+		const [r] = rankBriefingRecommendations([base({ id: "a", urgency: "high", confidenceScore: CLARA_EA_CONFIDENCE_THRESHOLD - 0.1 })]);
 		expect(r.effectiveUrgency).toBe("medium");
 		expect(r.requiresHumanVerification).toBe(true);
 	});

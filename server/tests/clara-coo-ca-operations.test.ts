@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { executiveSubAgentEngine } from "../services/admin-copilot/executiveSubAgents";
 
-describe("Iris-COO Executive Desk — CA Portal Operations (ITR, TDS & Notice Reconciliation)", () => {
+describe("Clara-COO Executive Desk — CA Portal Operations (ITR, TDS & Notice Reconciliation)", () => {
 	it("returns a deterministic CA Portal operations snapshot owned by COO", async () => {
 		const snapshot = await executiveSubAgentEngine.getCaPortalOversightSnapshot();
 		expect(snapshot.ownerDesk).toBe("coo");
-		expect(snapshot.engineVersion).toBe("Iris-COO-CA-Operations-v1.0");
+		expect(snapshot.engineVersion).toBe("Clara-COO-CA-Operations-v1.0");
 		expect(snapshot.calculationTimestamp).toBeTruthy();
 		expect(snapshot.summary.complianceHealthScore).toBeGreaterThanOrEqual(0);
 		expect(snapshot.summary.complianceHealthScore).toBeLessThanOrEqual(100);
@@ -32,14 +32,14 @@ describe("Iris-COO Executive Desk — CA Portal Operations (ITR, TDS & Notice Re
 		expect(status.keyMetrics).toHaveProperty("caOpsHealthScore");
 	});
 
-	it("registers CA Portal Operations workflow led by Iris-COO in master mentorship", async () => {
+	it("registers CA Portal Operations workflow led by Clara-COO in master mentorship", async () => {
 		const overview = await executiveSubAgentEngine.getMasterMentorship("admin-test");
 		expect(overview.deskDirectives.coo.priorityFocus).toContain("CA Portal Operations");
 		const caOpsWf = overview.activeCrossDeskWorkflows.find(
 			(w) => w.id === "wf-ca-portal-operations",
 		);
 		expect(caOpsWf).toBeDefined();
-		expect(caOpsWf?.leadAgent).toBe("Iris-COO");
+		expect(caOpsWf?.leadAgent).toBe("Clara-COO");
 		expect(caOpsWf?.purpose).toContain("ITR filing");
 		expect(caOpsWf?.purpose).toContain("notice reconciliation");
 	});

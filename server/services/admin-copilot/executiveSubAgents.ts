@@ -2,11 +2,11 @@
  * executiveSubAgents.ts — Autonomous Executive C-Suite Desk Sub-Agents
  *
  * Implements specialized sub-agents for:
- *   1. Iris-COO  — Operations, KYC velocity, T+1 settlement matching & Maker-Checker SLA
- *   2. Iris-CFO  — Treasury, Multibroker order-flow revenue, payout batching & API cost burn
- *   3. Iris-CBO  — Marketplaces GTV, MCA corporate pipeline & partner conversion network
- *   4. Iris-CCO  — SEBI/RBI compliance, desk licensing, risk surveillance & true-to-label audits
- *   5. Iris-CTO  — Platform telemetry, pricing engine freshness, auto-healing & zero-defect release
+ *   1. Clara-COO  — Operations, KYC velocity, T+1 settlement matching & Maker-Checker SLA
+ *   2. Clara-CFO  — Treasury, Multibroker order-flow revenue, payout batching & API cost burn
+ *   3. Clara-CBO  — Marketplaces GTV, MCA corporate pipeline & partner conversion network
+ *   4. Clara-CCO  — SEBI/RBI compliance, desk licensing, risk surveillance & true-to-label audits
+ *   5. Clara-CTO  — Platform telemetry, pricing engine freshness, auto-healing & zero-defect release
  *
  * FASP-AI v1.0 & GCR v1.0 COMPLIANCE:
  *   - AI is a Decision Support System only: Sub-agents audit and prepare action drafts.
@@ -171,7 +171,7 @@ export interface CaPortalOversightSnapshot {
 }
 
 /**
- * Purpose: Deterministically classify Iris-CTO infrastructure health from live DB, Redis, engine telemetry, and active error windows.
+ * Purpose: Deterministically classify Clara-CTO infrastructure health from live DB, Redis, engine telemetry, and active error windows.
  * Inputs: `{ dbPingOk, redisPingOk, degradedEngines, criticalIncidents24h, activeCritical1h }`.
  * Outputs: `"optimal" | "degraded" | "alert"`.
  * Edge cases: Escalates to `"alert"` only for active DB outages or >=3 critical errors within the last 60 minutes; isolated 24h critical errors surface as `"degraded"` for triage rather than triggering false pre-market halts.
@@ -197,7 +197,7 @@ export function evaluateCtoDeskHealth(input: {
 }
 
 export class ExecutiveSubAgentEngine {
-	private readonly MODEL_VERSION = "gemini-2.5-flash / Iris Core v3.0";
+	private readonly MODEL_VERSION = "gemini-2.5-flash / Clara Core v3.0";
 	private readonly DESK_CACHE_TTL_SECONDS = 30;
 
 	private async getDeskCacheKey(role: ExecutiveRole): Promise<string> {
@@ -372,7 +372,7 @@ export class ExecutiveSubAgentEngine {
 
 		const refreshedStatus = await this.getDeskStatus(role, adminUserId, true);
 		const draftsGenerated = refreshedStatus.pendingDrafts.length;
-		const auditSummary = `Iris-${role.toUpperCase()} live forensic audit complete [health=${refreshedStatus.health.toUpperCase()}]. ${liveNote} ${draftsGenerated} active action draft(s) ready for C-suite review.`;
+		const auditSummary = `Clara-${role.toUpperCase()} live forensic audit complete [health=${refreshedStatus.health.toUpperCase()}]. ${liveNote} ${draftsGenerated} active action draft(s) ready for C-suite review.`;
 
 		// Proactive escalation to Google Chat if desk audit reports ALERT
 		if (refreshedStatus.health === "alert") {
@@ -390,7 +390,7 @@ export class ExecutiveSubAgentEngine {
 		// Record audit log entry in aiAuditLogs
 		try {
 			await db.insert(aiAuditLogs).values({
-				agentType: `iris_${role}_agent`,
+				agentType: `clara_${role}_agent`,
 				agentAction: "autonomous_deep_audit",
 				userId: adminUserId,
 				entityType: "executive_desk",
@@ -466,7 +466,7 @@ export class ExecutiveSubAgentEngine {
 
 		try {
 			await db.insert(aiAuditLogs).values({
-				agentType: `iris_${role}_agent`,
+				agentType: `clara_${role}_agent`,
 				agentAction: `execute_${action || "approve"}`,
 				userId: adminUserId,
 				userRole,
@@ -504,7 +504,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 1. Iris-COO Sub-Agent ──────────────────────────────────────────────────
+	// ── 1. Clara-COO Sub-Agent ──────────────────────────────────────────────────
 	private async getCOOStatus(): Promise<DeskSubAgentStatus> {
 		const now = new Date();
 		const startOfTodayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -539,7 +539,7 @@ export class ExecutiveSubAgentEngine {
 				.where(gte(propPaperTrades.executedAt, startOfTodayUtc));
 			tradesToday = Number(todayCountRow?.total || 0);
 		} catch (err: unknown) {
-			logger.warn("[Iris-COO] Live prop_paper telemetry query unavailable, returning safe defaults", {
+			logger.warn("[Clara-COO] Live prop_paper telemetry query unavailable, returning safe defaults", {
 				event: "COO_TELEMETRY_FALLBACK",
 				error: err instanceof Error ? err.message : String(err),
 				status: "degraded",
@@ -726,7 +726,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "coo",
-			agentName: "Iris-COO (Operations, CA Portal & Algo Surveillance Sentinel)",
+			agentName: "Clara-COO (Operations, CA Portal & Algo Surveillance Sentinel)",
 			status: "active",
 			health,
 			confidenceScore: 0.98,
@@ -758,7 +758,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 2. Iris-CFO Sub-Agent ──────────────────────────────────────────────────
+	// ── 2. Clara-CFO Sub-Agent ──────────────────────────────────────────────────
 	private async getCFOStatus(): Promise<DeskSubAgentStatus> {
 		const { aiService } = await import("../ai-service");
 		const [aiBudget, sopSnapshot, paperAccounts, pendingPayoutsRes] = await Promise.all([
@@ -788,7 +788,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "cfo",
-			agentName: "Iris-CFO (Treasury & Revenue Realization Sentinel)",
+			agentName: "Clara-CFO (Treasury & Revenue Realization Sentinel)",
 			status: "active",
 			health: cfoHealth,
 			confidenceScore: 0.96,
@@ -843,7 +843,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 3. Iris-CBO Sub-Agent (Primary Revenue Generation Engine) ──────────────
+	// ── 3. Clara-CBO Sub-Agent (Primary Revenue Generation Engine) ──────────────
 	private async getCBOStatus(): Promise<DeskSubAgentStatus> {
 		const [sopSnapshot, pendingProposalsRes] = await Promise.all([
 			getAudienceQualitySnapshot().catch(() => null),
@@ -879,7 +879,7 @@ export class ExecutiveSubAgentEngine {
 				rationale: `Scheduled runway dropped below the YT-SOP v3.5.0 5-day SLA. Trigger CBO Audience Evolution & next-wave Practice With Me production.`,
 				factorsConsidered: ["yt_sop_v3_5_runway_sla", "audience_quality_score", "zero_wait_wave_chaining"],
 				confidenceScore: 0.96,
-				proposedAction: "Run Iris-CBO Autonomous SOP Evolution & stage next high-AQS wave",
+				proposedAction: "Run Clara-CBO Autonomous SOP Evolution & stage next high-AQS wave",
 				targetRoute: "/api/admin/copilot/desks/cbo/academy-sop/evolve",
 				status: "draft",
 				createdAt: new Date().toISOString(),
@@ -905,7 +905,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "cbo",
-			agentName: "Iris-CBO (Revenue, Dual-Asset Academy & Gurukul Audience Growth Engine)",
+			agentName: "Clara-CBO (Revenue, Dual-Asset Academy & Gurukul Audience Growth Engine)",
 			status: "active",
 			health: sopSnapshot?.runway.runwayLow || (gurukul?.reachable && gurukul.queue.runwayLow) ? "degraded" : "optimal",
 			confidenceScore: 0.96,
@@ -996,7 +996,7 @@ export class ExecutiveSubAgentEngine {
 
 	/**
 	 * Aggregates live CA Portal operational telemetry (ITR filing assistance, TDS, GST/ROC
-	 * statutory filings, notice reconciliation, DSC expiries & empanelled CA capacity) for Iris-COO Desk.
+	 * statutory filings, notice reconciliation, DSC expiries & empanelled CA capacity) for Clara-COO Desk.
 	 * Purpose: Formalize COO Desk operational ownership & assistance over CA Portal workflows.
 	 * Inputs: None (reads live Drizzle tables via readDb).
 	 * Outputs: Deterministic CaPortalOversightSnapshot with masked PANs, health score, and live queues.
@@ -1170,7 +1170,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			ownerDesk: "coo",
-			engineVersion: "Iris-COO-CA-Operations-v1.0",
+			engineVersion: "Clara-COO-CA-Operations-v1.0",
 			calculationTimestamp: now.toISOString(),
 			summary: {
 				totalManagedEntities: entities.length,
@@ -1243,7 +1243,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 4. Iris-CCO Sub-Agent ──────────────────────────────────────────────────
+	// ── 4. Clara-CCO Sub-Agent ──────────────────────────────────────────────────
 	private async getCCOStatus(): Promise<DeskSubAgentStatus> {
 		const now = new Date();
 		const startOfTodayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -1317,7 +1317,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "cco",
-			agentName: "Iris-CCO (Compliance & Risk Sentinel)",
+			agentName: "Clara-CCO (Compliance & Risk Sentinel)",
 			status: "active",
 			health: ccoHealth,
 			confidenceScore: 0.99,
@@ -1375,7 +1375,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 5. Iris-CTO Sub-Agent ──────────────────────────────────────────────────
+	// ── 5. Clara-CTO Sub-Agent ──────────────────────────────────────────────────
 	private async getCTOStatus(): Promise<DeskSubAgentStatus> {
 		const dbStart = Date.now();
 		const nowMs = Date.now();
@@ -1419,7 +1419,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "cto",
-			agentName: "Iris-CTO (Infrastructure, SRE & Cyber Resilience Sentinel)",
+			agentName: "Clara-CTO (Infrastructure, SRE & Cyber Resilience Sentinel)",
 			status: "active",
 			health: ctoHealth,
 			confidenceScore: 0.99,
@@ -1511,7 +1511,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 7. Iris-EA Sub-Agent (Executive Assistant: Gmail, Calendar, Desk & Concierge) ─
+	// ── 7. Clara-EA Sub-Agent (Executive Assistant: Gmail, Calendar, Desk & Concierge) ─
 	private async getEAStatus(): Promise<DeskSubAgentStatus> {
 		const { getEaExecutiveOverview } = await import("./eaConciergeService");
 		const overview = await getEaExecutiveOverview();
@@ -1535,7 +1535,7 @@ export class ExecutiveSubAgentEngine {
 				urgency: m.urgentEmails > 0 ? "high" : "medium",
 				amountOrImpact: `${m.pendingEmailDrafts} Gmail drafts`,
 				rationale:
-					"Iris-EA classified incoming client emails and prepared SEBI-compliant Gmail drafts awaiting 2-step Admin send confirmation.",
+					"Clara-EA classified incoming client emails and prepared SEBI-compliant Gmail drafts awaiting 2-step Admin send confirmation.",
 				factorsConsidered: [
 					`Pending email drafts: ${m.pendingEmailDrafts}`,
 					`High/critical urgency emails: ${m.urgentEmails}`,
@@ -1578,13 +1578,13 @@ export class ExecutiveSubAgentEngine {
 				urgency: "medium",
 				amountOrImpact: `${m.pendingConciergeBookings} booking drafts`,
 				rationale:
-					"Iris-EA prepared travel/appointment checklists. Human confirmation is required before external booking or payment.",
+					"Clara-EA prepared travel/appointment checklists. Human confirmation is required before external booking or payment.",
 				factorsConsidered: [
 					`Pending concierge drafts: ${m.pendingConciergeBookings}`,
 					`Confirmed bookings: ${m.confirmedConciergeBookings}`,
 				],
 				confidenceScore: 0.94,
-				proposedAction: "Open Iris-EA Control Center to confirm or cancel bookings",
+				proposedAction: "Open Clara-EA Control Center to confirm or cancel bookings",
 				targetRoute: "/admin/copilot/ea",
 				status: "draft",
 				createdAt: new Date().toISOString(),
@@ -1593,7 +1593,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "ea",
-			agentName: "Iris-EA",
+			agentName: "Clara-EA",
 			status: "active",
 			health,
 			confidenceScore: 0.95,
@@ -1601,7 +1601,7 @@ export class ExecutiveSubAgentEngine {
 			lastAuditAt: new Date().toISOString(),
 			eventsProcessedToday:
 				m.pendingEmailDrafts + m.sentEmailReplies + m.draftMeetings + m.pendingConciergeBookings,
-			executiveBrief: `Iris-EA is actively triaging Admin communications and scheduling. ${m.pendingEmailDrafts} client email drafts (${m.urgentEmails} urgent), ${m.draftMeetings} meeting invites, ${m.openDeskTickets} support tickets, and ${m.pendingConciergeBookings} travel/concierge bookings await 2-step Admin approval. Google Workspace Gmail DWD is ${dwdReady ? "connected" : "awaiting service account configuration"}.`,
+			executiveBrief: `Clara-EA is actively triaging Admin communications and scheduling. ${m.pendingEmailDrafts} client email drafts (${m.urgentEmails} urgent), ${m.draftMeetings} meeting invites, ${m.openDeskTickets} support tickets, and ${m.pendingConciergeBookings} travel/concierge bookings await 2-step Admin approval. Google Workspace Gmail DWD is ${dwdReady ? "connected" : "awaiting service account configuration"}.`,
 			keyMetrics: {
 				"Pending Email Drafts": m.pendingEmailDrafts,
 				"Urgent Emails": m.urgentEmails,
@@ -1615,7 +1615,7 @@ export class ExecutiveSubAgentEngine {
 		};
 	}
 
-	// ── 6. Iris-CIO Sub-Agent (POTD Health, Improvement & Data Sufficiency) ───
+	// ── 6. Clara-CIO Sub-Agent (POTD Health, Improvement & Data Sufficiency) ───
 	private async getCIOStatus(): Promise<DeskSubAgentStatus> {
 		const [scorecard, sufficiency, learningState, quarantined, potdTelemetry, derivTelemetry] =
 			await Promise.all([
@@ -1708,7 +1708,7 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "cio",
-			agentName: "Iris-CIO (POTD Quant, Data Sufficiency & Alpha Research Sentinel)",
+			agentName: "Clara-CIO (POTD Quant, Data Sufficiency & Alpha Research Sentinel)",
 			status: "active",
 			health,
 			confidenceScore: 0.97,
@@ -2007,7 +2007,7 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 		// Record in immutable aiAuditLogs
 		try {
 			await db.insert(aiAuditLogs).values({
-				agentType: "iris_cto_agent",
+				agentType: "clara_cto_agent",
 				agentAction: "simulated_dr_drill_execution",
 				userId: adminUserId || "system",
 				entityType: "executive_desk",
@@ -2051,55 +2051,55 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 
 		return {
 			masterBrief:
-				`Iris Master Copilot is actively orchestrating all 6 C-Suite sub-agents (COO, CFO, CBO, CCO, CTO, CIO). Live rollup: ${optimalCount}/6 optimal, ${degradedCount} degraded, ${alertCount} alert (synergy ${(crossAgentSynergyScore * 100).toFixed(1)}%). Primary focus: POTD alpha & data sufficiency via CIO, algorithmic trading discipline under COO with CTO live latency governance, and compliance readiness via CCO.`,
+				`Clara Master Copilot is actively orchestrating all 6 C-Suite sub-agents (COO, CFO, CBO, CCO, CTO, CIO). Live rollup: ${optimalCount}/6 optimal, ${degradedCount} degraded, ${alertCount} alert (synergy ${(crossAgentSynergyScore * 100).toFixed(1)}%). Primary focus: POTD alpha & data sufficiency via CIO, algorithmic trading discipline under COO with CTO live latency governance, and compliance readiness via CCO.`,
 			overallEcosystemHealth,
 			crossAgentSynergyScore,
 			activeCrossDeskWorkflows: [
 				{
 					id: "wf-algo-trading",
 					title: "Algorithmic Trading & Execution Pipeline",
-					leadAgent: "Iris-COO",
-					partnerAgents: ["Iris-CTO", "Iris-CFO", "Iris-CCO"],
+					leadAgent: "Clara-COO",
+					partnerAgents: ["Clara-CTO", "Clara-CFO", "Clara-CCO"],
 					purpose: "Operate low-latency F&O pairs trading on NSE while monitoring WebSocket tick latency (<100ms), margin float, and SEBI OTR limits.",
 					status: "active",
 				},
 				{
 					id: "wf-unlisted-liquidity",
 					title: "Pre-IPO Secondary Marketplace Deal Monetization",
-					leadAgent: "Iris-CBO",
-					partnerAgents: ["Iris-CFO", "Iris-CCO"],
+					leadAgent: "Clara-CBO",
+					partnerAgents: ["Clara-CFO", "Clara-CCO"],
 					purpose: "Match institutional buyer demand with pre-IPO seller blocks at 1.2% spread, verifying investor accreditation and escrow settlement.",
 					status: "active",
 				},
 				{
 					id: "wf-ca-portal-operations",
 					title: "CA Portal Filing Operations — ITR, TDS, GST/ROC & Notice Reconciliation",
-					leadAgent: "Iris-COO",
-					partnerAgents: ["Iris-CCO", "Iris-CFO"],
+					leadAgent: "Clara-COO",
+					partnerAgents: ["Clara-CCO", "Clara-CFO"],
 					purpose: "Oversee and assist CA Portal daily operations including ITR filing workflows, TDS returns, GST/ROC statutory deadlines, multi-regime notice reconciliation & rebuttal tracking, and DSC token renewals.",
 					status: "active",
 				},
 				{
 					id: "wf-regulatory-auditing",
 					title: "SEBI True-to-Label Scheme & RIA Compliance Audit",
-					leadAgent: "Iris-CCO",
-					partnerAgents: ["Iris-COO", "Iris-CBO"],
+					leadAgent: "Clara-CCO",
+					partnerAgents: ["Clara-COO", "Clara-CBO"],
 					purpose: "Conduct daily drift scans across 412 MF schemes and audit 12 newly empanelled Chartered Accountant distributor firms.",
 					status: "active",
 				},
 				{
 					id: "wf-telemetry-auto-heal",
 					title: "Autonomous Circuit-Breaker & Telemetry Sentinel",
-					leadAgent: "Iris-CTO",
-					partnerAgents: ["Iris-COO"],
+					leadAgent: "Clara-CTO",
+					partnerAgents: ["Clara-COO"],
 					purpose: "Suppress duplicate error ledger ingestion during sidecar or AI provider latency and auto-heal recovered services.",
 					status: "active",
 				},
 				{
 					id: "wf-potd-quant-governance",
 					title: "POTD Alpha Surveillance, Data Sufficiency & Walk-Forward Calibration",
-					leadAgent: "Iris-CIO",
-					partnerAgents: ["Iris-CTO", "Iris-CCO", "Iris-COO"],
+					leadAgent: "Clara-CIO",
+					partnerAgents: ["Clara-CTO", "Clara-CCO", "Clara-COO"],
 					purpose: "Continuously audit POTD executive quality scorecards, universe data sufficiency, UICS quarantines, and institutional tearsheet attribution before recommending human-approved calibration updates.",
 					status: "active",
 				},
@@ -2107,7 +2107,7 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 			deskDirectives: {
 				ea: {
 					deskRole: "ea",
-					executiveTitle: "Executive Assistant (Iris-EA)",
+					executiveTitle: "Executive Assistant (Clara-EA)",
 					mentorGuidance:
 						"Triage incoming client Gmail messages into urgency queues, prepare SEBI-compliant draft replies, coordinate Google Calendar/Meet appointments, and stage travel/ticket itineraries with strict 2-step Admin confirmation before any external dispatch or payment.",
 					priorityFocus: "Inbox Zero Triage, 2-Step Approved Client Replies, Calendar & Travel Concierge",
@@ -2207,7 +2207,7 @@ Reporting Officer: ${params.reportedBy || "CTO & CISO Operational Desk"} (compli
 		if (cleanQuestion.length > 0) {
 			try {
 				const { aiService } = await import("../ai-service");
-				const prompt = `You are Iris Master Copilot advising the ${role.toUpperCase()} Desk of FintekPro (a SEBI-regulated Indian wealth & trading platform).
+				const prompt = `You are Clara Master Copilot advising the ${role.toUpperCase()} Desk of FintekPro (a SEBI-regulated Indian wealth & trading platform).
 Live Desk Telemetry:
 - Health: ${liveDesk.health}
 - Brief: ${liveDesk.executiveBrief}
@@ -2264,7 +2264,7 @@ Respond ONLY with valid JSON (no markdown fences):
 		return {
 			role,
 			topic: cleanTopic,
-			mentorGuidance: `Iris Mentorship for ${role.toUpperCase()} Desk [${liveDesk.health.toUpperCase()}] on "${cleanTopic}"${cleanQuestion ? ` (Re: "${cleanQuestion.slice(0, 120)}")` : ""}: ${liveDesk.executiveBrief} Coordinate cross-desk dependencies and confirm maker-checker approval before executing any of the ${liveDesk.pendingDrafts.length} pending draft(s).`,
+			mentorGuidance: `Clara Mentorship for ${role.toUpperCase()} Desk [${liveDesk.health.toUpperCase()}] on "${cleanTopic}"${cleanQuestion ? ` (Re: "${cleanQuestion.slice(0, 120)}")` : ""}: ${liveDesk.executiveBrief} Coordinate cross-desk dependencies and confirm maker-checker approval before executing any of the ${liveDesk.pendingDrafts.length} pending draft(s).`,
 			practicalRecommendations: [
 				`Inspect current ${role.toUpperCase()} desk health (${liveDesk.health.toUpperCase()}) and ${liveDesk.pendingDrafts.length} pending action draft(s).`,
 				"Verify pre-requisite signals from partner sub-agents before triggering high-volume batches.",
@@ -2282,14 +2282,14 @@ Respond ONLY with valid JSON (no markdown fences):
 	private getFallbackStatus(role: ExecutiveRole): DeskSubAgentStatus {
 		return {
 			role,
-			agentName: `Iris-${role.toUpperCase()}`,
+			agentName: `Clara-${role.toUpperCase()}`,
 			status: "idle",
 			health: "degraded",
 			confidenceScore: 0.2,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date().toISOString(),
 			eventsProcessedToday: 0,
-			executiveBrief: `Iris-${role.toUpperCase()} live telemetry probe failed (fail-closed degraded fallback). Investigate backend database/service connectivity before approving automated actions.`,
+			executiveBrief: `Clara-${role.toUpperCase()} live telemetry probe failed (fail-closed degraded fallback). Investigate backend database/service connectivity before approving automated actions.`,
 			keyMetrics: { status: "DEGRADED — Telemetry Unavailable" },
 			pendingDrafts: [],
 		};

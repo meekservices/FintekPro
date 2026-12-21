@@ -22,7 +22,7 @@ export const AI_MODELS = {
 		instant: process.env.GROQ_INSTANT_MODEL || "llama-3.1-8b-instant",
 	},
 	openai: {
-		/** Paid fallback model (gated by Iris-CFO budget controls) */
+		/** Paid fallback model (gated by Clara-CFO budget controls) */
 		fallback: process.env.OPENAI_FALLBACK_MODEL || "gpt-5-nano",
 		/** High-capability reasoning model when explicitly requested */
 		standard: process.env.OPENAI_STANDARD_MODEL || "gpt-4o-mini",

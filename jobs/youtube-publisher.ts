@@ -172,7 +172,7 @@ function computeGrowthCadencePublishAt(
 			if (utcMs > floorUtcMs) candidates.push(new Date(utcMs).toISOString());
 		}
 	} else if (kind === "short") {
-		// Dynamic Shorts slots governed by Iris-CBO Green-Zone SOP (default 2/day: 08:00 & 13:15 IST)
+		// Dynamic Shorts slots governed by Clara-CBO Green-Zone SOP (default 2/day: 08:00 & 13:15 IST)
 		const defaultShortSlots = [
 			{ h: 8, m: 0 },
 			{ h: 13, m: 15 },
@@ -210,7 +210,7 @@ function computeGrowthCadencePublishAt(
 			}
 		}
 	} else {
-		// 1 Long-Form/day at Iris-CBO governed peak IST slot (default 19:30 IST)
+		// 1 Long-Form/day at Clara-CBO governed peak IST slot (default 19:30 IST)
 		const mainSlot = parseSlot(activeSop?.peak_main_slot_ist || "19:30", 19, 30);
 		for (let dayOffset = 0; dayOffset <= 30; dayOffset++) {
 			const dIst = new Date(
@@ -231,10 +231,10 @@ function computeGrowthCadencePublishAt(
 }
 
 /**
- * YT-SOP v3.5.0 Post-Publish Autonomous Telemetry, Quiz Seeding & Iris-CBO SOP Evolution Pass.
+ * YT-SOP v3.5.0 Post-Publish Autonomous Telemetry, Quiz Seeding & Clara-CBO SOP Evolution Pass.
  * Syncs live YouTube statistics (1 quota unit per 50 videos), computes deterministic AQS scores,
- * seeds 1-Mark Exam Quiz comments on newly live videos, triggers Iris-CBO Green-Zone SOP evolution
- * (gated by Iris-CCO Veto Firewall), and emits YT_QUEUE_RUNWAY_REPORT / YT_QUEUE_RUNWAY_LOW.
+ * seeds 1-Mark Exam Quiz comments on newly live videos, triggers Clara-CBO Green-Zone SOP evolution
+ * (gated by Clara-CCO Veto Firewall), and emits YT_QUEUE_RUNWAY_REPORT / YT_QUEUE_RUNWAY_LOW.
  */
 async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<void> {
 	const passStart = Date.now();
@@ -340,7 +340,7 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 			}
 		}
 
-		// 3. Run Iris-CBO Autonomous SOP Evolution Cycle (gated by Iris-CCO Veto Firewall) & emit runway report
+		// 3. Run Clara-CBO Autonomous SOP Evolution Cycle (gated by Clara-CCO Veto Firewall) & emit runway report
 		const evolution = await runCboAudienceEvolutionCycle(`system:${JOB_NAME}`, "cron");
 		logger.info(`[${JOB_NAME}] Post-publish AQS telemetry & Executive Desk SOP evolution complete`, {
 			event: "YT_QUEUE_RUNWAY_REPORT",
@@ -666,7 +666,7 @@ async function runJobBody(): Promise<number> {
 		return 0;
 	}
 
-	// Load active Iris-CBO governed Green-Zone SOP parameters (YT-SOP v3.5.0)
+	// Load active Clara-CBO governed Green-Zone SOP parameters (YT-SOP v3.5.0)
 	const activeSop = await getActiveSopParameters();
 
 	// Query existing future scheduled publish slots per kind to prevent cross-wave collisions
@@ -986,7 +986,7 @@ async function runJobBody(): Promise<number> {
 		}
 	}
 
-	// YT-SOP v3.5.0: Run live YouTube stats sync, AQS scoring, quiz seeding & Iris-CBO SOP auto-evolution
+	// YT-SOP v3.5.0: Run live YouTube stats sync, AQS scoring, quiz seeding & Clara-CBO SOP auto-evolution
 	await runPostPublishTelemetryAndCboEvolution(token);
 
 	logger.info(`[${JOB_NAME}] Autonomous YouTube publisher cycle complete`, {

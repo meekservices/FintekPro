@@ -854,7 +854,8 @@ export default function ICICILoans() {
 										<RefreshCw className="w-6 h-6 animate-spin" />
 										<span className="ml-2">Loading applications...</span>
 									</div>
-								) : myApplications?.data?.length > 0 ? (
+								) : Array.isArray(myApplications?.data) &&
+								  myApplications.data.length > 0 ? (
 									<div className="space-y-4">
 										{myApplications.data.map((application: any) => (
 											<Card

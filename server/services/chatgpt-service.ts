@@ -8,7 +8,7 @@ import type {
 	ChatSession,
 	ChatMessage,
 } from "../../shared/schema";
-import { IRIS_CONFIG } from "../../shared/iris-config";
+import { CLARA_CONFIG } from "../../shared/clara-config";
 
 /**
  * Safely parse JSON content - handles both string and already-parsed object cases
@@ -609,7 +609,7 @@ Respond in JSON format:
 		sessionType: string | null | undefined,
 	): string {
 		if (!sessionType) sessionType = "general";
-		const baseRule = `${IRIS_CONFIG.systemPromptPersona}\nMandatory rule: Include "${IRIS_CONFIG.disclaimers.faspAi}" when providing advisory guidance.`;
+		const baseRule = `${CLARA_CONFIG.systemPromptPersona}\nMandatory rule: Include "${CLARA_CONFIG.disclaimers.faspAi}" when providing advisory guidance.`;
 
 		const prompts: Record<string, string> = {
 			general: `${baseRule}

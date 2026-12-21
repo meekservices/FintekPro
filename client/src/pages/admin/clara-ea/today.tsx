@@ -1,7 +1,7 @@
 /**
- * IRIS EA — Today's Brief (/admin/iris-ea)
+ * CLARA EA — Today's Brief (/admin/clara-ea)
  *
- * Purpose: Landing view of IRIS EA. Shows overall business health, the top 5 ranked recommended
+ * Purpose: Landing view of CLARA EA. Shows overall business health, the top 5 ranked recommended
  *          next steps (why it matters, suggested step, confidence, review link), the pulse of every
  *          advisory desk, and the approval backlog — so the Admin can take the right step to keep
  *          FintekPro healthy.
@@ -75,13 +75,16 @@ const SOURCE_LABEL: Record<string, string> = {
 	books: "Books",
 	admin_prompt: "Admin prompts",
 	manual: "Manual",
+	clara_ea_own_account: "Own account",
 	iris_ea_own_account: "Own account",
+	clara_ea_concierge: "Concierge",
+	iris_ea_concierge: "Concierge",
 };
 
-/** Purpose: Renders the IRIS EA Today briefing. */
-export default function IrisEaTodayPage() {
+/** Purpose: Renders the CLARA EA Today briefing. */
+export default function ClaraEaTodayPage() {
 	const { data, isLoading, isError, refetch, isFetching } = useQuery({
-		queryKey: ["iris-ea-today"],
+		queryKey: ["clara-ea-today"],
 		queryFn: async () => {
 			const r = await authedFetch("/api/admin/copilot/ea/today");
 			const json = await r.json();
@@ -114,7 +117,7 @@ export default function IrisEaTodayPage() {
 				</button>
 			</div>
 
-			{isLoading && <div style={{ color: "#94a3b8" }}>IRIS EA is preparing today's brief…</div>}
+			{isLoading && <div style={{ color: "#94a3b8" }}>CLARA EA is preparing today's brief…</div>}
 			{isError && <div style={{ color: "#f87171" }}>Could not load the brief. Try refreshing.</div>}
 
 			{data && (

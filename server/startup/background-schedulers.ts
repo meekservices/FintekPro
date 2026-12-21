@@ -1370,7 +1370,7 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 		// ── Phase 5e-2: Own-Account Monthly Profit Withdrawal Sweep (Option A) ───
 		// Runs hourly; the service is idempotent per expiry cycle and only acts on/after the
 		// withdrawal date (5th of the month after NSE monthly expiry, next trading day if holiday).
-		// It only STAGES an Iris-EA bank_transfer_draft — Admin 2-step confirmation + bank OTP still required.
+		// It only STAGES a Clara-EA bank_transfer_draft — Admin 2-step confirmation + bank OTP still required.
 		runStartupTask("Own-Account Profit Withdrawal Sweep", async () => {
 			const HOURLY_SWEEP_MS = 60 * 60 * 1000;
 			const runProfitSweep = () =>

@@ -12,7 +12,10 @@
  */
 
 import { db } from "../db";
-import { aiAdvisoryDecisionLedger, type AiAdvisoryDecisionLedger } from "@shared/schema";
+import {
+	aiAdvisoryDecisionLedger,
+	aiAdvisoryRiaEscalations,
+} from "@shared/schema";
 import { sql, eq, desc, and } from "drizzle-orm";
 import { logger } from "../logger";
 import { v4 as uuidv4 } from "uuid";
@@ -145,6 +148,21 @@ class AiAdvisoryDecisionService {
 				CREATE INDEX IF NOT EXISTS idx_ai_adv_ledger_user ON ai_advisory_decision_ledger(user_id);
 				CREATE INDEX IF NOT EXISTS idx_ai_adv_ledger_decision ON ai_advisory_decision_ledger(governance_decision);
 				CREATE INDEX IF NOT EXISTS idx_ai_adv_ledger_timestamp ON ai_advisory_decision_ledger(timestamp DESC);
+			`);
+
+			await db.execute(sql`
+				CREATE TABLE IF NOT EXISTS ai_advisory_ria_escalations (
+					id SERIAL PRIMARY KEY,
+					decision_id VARCHAR(255) NOT NULL,
+					action VARCHAR(50) NOT NULL DEFAULT 'DOWNGRADED',
+					reason TEXT NOT NULL,
+					escalated_by VARCHAR(255) NOT NULL,
+					source VARCHAR(50) NOT NULL DEFAULT 'api',
+					created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+					updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+				);
+				CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_adv_ria_esc_decision ON ai_advisory_ria_escalations(decision_id);
+				CREATE INDEX IF NOT EXISTS idx_ai_adv_ria_esc_created ON ai_advisory_ria_escalations(created_at DESC);
 			`);
 
 			// Seed initial demo baseline records ONLY in explicit non-production demo mode
@@ -284,14 +302,8 @@ class AiAdvisoryDecisionService {
 				timestamp: now,
 				createdAt: now,
 				updatedAt: now,
-			}).onConflictDoUpdate({
+			}).onConflictDoNothing({
 				target: aiAdvisoryDecisionLedger.id,
-				set: {
-					recommendation: input.recommendation,
-					governanceDecision: input.governanceDecision || "APPROVED",
-					regulatoryNotes: input.regulatoryNotes || "Updated by governance supervisor.",
-					updatedAt: now,
-				},
 			});
 
 			// Mandatory structured telemetry log per GCR v1.0 & FASP-AI v1.0
@@ -338,9 +350,10 @@ class AiAdvisoryDecisionService {
 		await this.ensureTableAndBaseline();
 
 		try {
+			const effectiveDecision = sql<string>`COALESCE(${aiAdvisoryRiaEscalations.action}, ${aiAdvisoryDecisionLedger.governanceDecision})`;
 			const conditions = [];
 			if (filter.decision) {
-				conditions.push(eq(aiAdvisoryDecisionLedger.governanceDecision, filter.decision));
+				conditions.push(sql`${effectiveDecision} = ${filter.decision}`);
 			}
 			if (filter.userId) {
 				conditions.push(eq(aiAdvisoryDecisionLedger.userId, filter.userId));
@@ -349,8 +362,15 @@ class AiAdvisoryDecisionService {
 			const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
 			const rows = await db
-				.select()
+				.select({
+					ledger: aiAdvisoryDecisionLedger,
+					escalation: aiAdvisoryRiaEscalations,
+				})
 				.from(aiAdvisoryDecisionLedger)
+				.leftJoin(
+					aiAdvisoryRiaEscalations,
+					eq(aiAdvisoryDecisionLedger.id, aiAdvisoryRiaEscalations.decisionId),
+				)
 				.where(whereClause)
 				.orderBy(desc(aiAdvisoryDecisionLedger.timestamp))
 				.limit(limit)
@@ -359,17 +379,25 @@ class AiAdvisoryDecisionService {
 			const countRows = await db
 				.select({ count: sql<number>`count(*)::int` })
 				.from(aiAdvisoryDecisionLedger)
+				.leftJoin(
+					aiAdvisoryRiaEscalations,
+					eq(aiAdvisoryDecisionLedger.id, aiAdvisoryRiaEscalations.decisionId),
+				)
 				.where(whereClause);
 
 			const total = Number(countRows[0]?.count || 0);
 
 			const summaryRows = await db
 				.select({
-					decision: aiAdvisoryDecisionLedger.governanceDecision,
+					decision: effectiveDecision,
 					count: sql<number>`count(*)::int`,
 				})
 				.from(aiAdvisoryDecisionLedger)
-				.groupBy(aiAdvisoryDecisionLedger.governanceDecision);
+				.leftJoin(
+					aiAdvisoryRiaEscalations,
+					eq(aiAdvisoryDecisionLedger.id, aiAdvisoryRiaEscalations.decisionId),
+				)
+				.groupBy(effectiveDecision);
 
 			const summary: DecisionSummaryCounts = {
 				total: 0,
@@ -387,7 +415,7 @@ class AiAdvisoryDecisionService {
 				else if (row.decision === "DOWNGRADED") summary.downgraded = c;
 			}
 
-			const items = rows.map((r: AiAdvisoryDecisionLedger) => ({
+			const items = rows.map(({ ledger: r, escalation: esc }) => ({
 				id: r.id,
 				timestamp: r.timestamp.toISOString(),
 				userId: r.userId,
@@ -401,9 +429,11 @@ class AiAdvisoryDecisionService {
 				confidenceScore: Number(r.confidenceScore || 0.85),
 				factorsConsidered: Array.isArray(r.factorsConsidered) ? (r.factorsConsidered as string[]) : [],
 				deterministicLanguageScan: r.deterministicLanguageScan,
-				governanceDecision: r.governanceDecision,
-				regulatoryNotes: r.regulatoryNotes || "",
-				humanAdvisorReviewRequired: Boolean(r.humanAdvisorReviewRequired),
+				governanceDecision: esc?.action || r.governanceDecision,
+				regulatoryNotes: esc
+					? `${r.regulatoryNotes ? `${r.regulatoryNotes} | ` : ""}DOWNGRADED BY RIA (${esc.escalatedBy}): ${esc.reason}`
+					: r.regulatoryNotes || "",
+				humanAdvisorReviewRequired: Boolean(r.humanAdvisorReviewRequired || esc),
 				traceId: r.traceId ?? null,
 				partnerRiaId: r.partnerRiaId ?? null,
 				source: r.source,
@@ -483,15 +513,32 @@ class AiAdvisoryDecisionService {
 				};
 			}
 
+			const existingEscalation = await db
+				.select({ id: aiAdvisoryRiaEscalations.id })
+				.from(aiAdvisoryRiaEscalations)
+				.where(eq(aiAdvisoryRiaEscalations.decisionId, eventId))
+				.limit(1);
+
+			if (existingEscalation.length > 0) {
+				return {
+					success: true,
+					eventId,
+					status: "ALREADY_DOWNGRADED",
+				};
+			}
+
 			await db
-				.update(aiAdvisoryDecisionLedger)
-				.set({
-					governanceDecision: "DOWNGRADED",
-					humanAdvisorReviewRequired: true,
-					regulatoryNotes: sql`CONCAT(COALESCE(${aiAdvisoryDecisionLedger.regulatoryNotes}, ''), ' | DOWNGRADED BY RIA: ', ${reason}::text)`,
+				.insert(aiAdvisoryRiaEscalations)
+				.values({
+					decisionId: eventId,
+					action: "DOWNGRADED",
+					reason,
+					escalatedBy: adminUserId,
+					source: "api",
+					createdAt: now,
 					updatedAt: now,
 				})
-				.where(eq(aiAdvisoryDecisionLedger.id, eventId));
+				.onConflictDoNothing({ target: aiAdvisoryRiaEscalations.decisionId });
 
 			logger.info("[AiAdvisoryDecisionService] Advice event downgraded to human RIA review", {
 				event: "AI_ADVICE_DOWNGRADED",

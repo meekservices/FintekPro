@@ -1094,7 +1094,7 @@ export const CopilotDeskIntelligence = lazyWithRetry(
 export const CopilotEmailIntelligence = lazyWithRetry(
 	() => import("@/pages/admin/copilot/email-intelligence"),
 );
-export const CopilotIrisEaControlCenter = lazyWithRetry(
+export const CopilotClaraEaControlCenter = lazyWithRetry(
 	() => import("@/pages/admin/copilot/ea-control-center"),
 );
 export const CopilotMeetings = lazyWithRetry(
@@ -1107,12 +1107,12 @@ export const CopilotTaskManager = lazyWithRetry(
 	() => import("@/pages/admin/copilot/task-manager"),
 );
 
-// ─── Admin-Only: IRIS EA (Executive Assistant) ────────────────────────────────
-export const IrisEaTodayPage = lazyWithRetry(
-	() => import("@/pages/admin/iris-ea/today"),
+// ─── Admin-Only: CLARA EA (Executive Assistant) ───────────────────────────────
+export const ClaraEaTodayPage = lazyWithRetry(
+	() => import("@/pages/admin/clara-ea/today"),
 );
-export const IrisEaAccountPage = lazyWithRetry(
-	() => import("@/pages/admin/iris-ea/account"),
+export const ClaraEaAccountPage = lazyWithRetry(
+	() => import("@/pages/admin/clara-ea/account"),
 );
 
 // ─── Miscellaneous ────────────────────────────────────────────────────────────

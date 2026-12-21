@@ -180,12 +180,19 @@ export default function Loans() {
 	const { data: mpalApplications } = useCreditApplications();
 
 	// Legacy mappings for existing UI compatibility
-	const loanProducts = { data: mpalProducts || [] };
-	const applications = { data: mpalApplications || [] };
+	const loanProducts = {
+		data: Array.isArray(mpalProducts) ? mpalProducts : [],
+	};
+	const applications = {
+		data: Array.isArray(mpalApplications) ? mpalApplications : [],
+	};
 
 	const { data: loanProviders } = useQuery<{ data: any[] }>({
-		queryKey: ["/api/mpal/providers"],
+		queryKey: ["/api/marketplace/loan-providers"],
 	});
+	const providerList = Array.isArray(loanProviders?.data)
+		? loanProviders.data
+		: [];
 
 	const { data: creditProfile } = useQuery({
 		queryKey: ["/api/marketplace/credit-profile"],
@@ -432,35 +439,40 @@ export default function Loans() {
 						</div>
 					</div>
 
-					{mpalEligibility && mpalEligibility.score > 0 && (
-						<Card className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-900 border-none text-white shadow-xl overflow-hidden mt-6">
-							<CardContent className="p-6 flex items-center justify-between">
-								<div>
-									<h3 className="text-xl font-bold flex items-center gap-2">
-										<Star className="h-5 w-5 text-yellow-400 fill-yellow-400" />
-										Pre-approved based on your Portfolio!
-									</h3>
-									<p className="text-white/80 mt-1 text-sm">
-										Because of your existing investments, you qualify for
-										instant liquidity up to
-										<span className="font-bold text-green-400 ml-1">
-											₹{mpalEligibility.approvedAmount.toLocaleString("en-IN")}
-										</span>
-										.
-									</p>
-								</div>
-								<Button
-									onClick={() => {
-										setActiveTab("marketplace");
-										toast({ title: "Portfolio-Backed Offers Unlocked" });
-									}}
-									className="bg-white text-blue-900 hover:bg-white/90 shadow-lg shrink-0 ml-4"
-								>
-									View Instant Offers
-								</Button>
-							</CardContent>
-						</Card>
-					)}
+					{mpalEligibility &&
+						typeof mpalEligibility.score === "number" &&
+						mpalEligibility.score > 0 && (
+							<Card className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-900 border-none text-white shadow-xl overflow-hidden mt-6">
+								<CardContent className="p-6 flex items-center justify-between">
+									<div>
+										<h3 className="text-xl font-bold flex items-center gap-2">
+											<Star className="h-5 w-5 text-yellow-400 fill-yellow-400" />
+											Pre-approved based on your Portfolio!
+										</h3>
+										<p className="text-white/80 mt-1 text-sm">
+											Because of your existing investments, you qualify for
+											instant liquidity up to
+											<span className="font-bold text-green-400 ml-1">
+												₹
+												{(mpalEligibility.approvedAmount ?? 0).toLocaleString(
+													"en-IN",
+												)}
+											</span>
+											.
+										</p>
+									</div>
+									<Button
+										onClick={() => {
+											setActiveTab("marketplace");
+											toast({ title: "Portfolio-Backed Offers Unlocked" });
+										}}
+										className="bg-white text-blue-900 hover:bg-white/90 shadow-lg shrink-0 ml-4"
+									>
+										View Instant Offers
+									</Button>
+								</CardContent>
+							</Card>
+						)}
 				</div>
 
 				<Tabs
@@ -521,7 +533,7 @@ export default function Loans() {
 										</div>
 										<div>
 											<p className="text-2xl font-bold text-foreground">
-												{loanProviders?.data?.length || 0}
+												{providerList.length}
 											</p>
 											<p className="text-sm text-muted-foreground">
 												Partner Lenders
@@ -571,9 +583,29 @@ export default function Loans() {
 								<LoadingState variant="card" count={6} />
 							) : (
 								<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-									{loanProducts?.data?.map((product: any, index: number) => {
-										const productKey = product.productKey || product.key;
+									{(Array.isArray(loanProducts?.data)
+										? loanProducts.data
+										: []
+									).map((product: any, index: number) => {
+										const productKey =
+											product.productKey ||
+											product.key ||
+											product.id ||
+											`product-${index}`;
 										const IconComponent = getIcon(productKey);
+										const rateLabel =
+											product.minInterestRate != null &&
+											product.maxInterestRate != null
+												? `${product.minInterestRate}% - ${product.maxInterestRate}%`
+												: product.interestRate != null
+													? `${product.interestRate}%`
+													: "N/A";
+										const tenureLabel =
+											product.minTenure != null && product.maxTenure != null
+												? `${Math.round(product.minTenure / 12)} - ${Math.round(product.maxTenure / 12)} years`
+												: product.maxTenureMonths && product.maxTenureMonths > 0
+													? `Up to ${Math.round(product.maxTenureMonths / 12)} years`
+													: "Flexible";
 										return (
 											<Card
 												key={product.id || productKey}
@@ -597,22 +629,20 @@ export default function Loans() {
 														<div className="flex justify-between">
 															<span>Rate Range:</span>
 															<span className="font-semibold text-green-600">
-																{product.minInterestRate}% -{" "}
-																{product.maxInterestRate}%
+																{rateLabel}
 															</span>
 														</div>
 														<div className="flex justify-between">
 															<span>Amount:</span>
 															<span className="font-semibold">
-																{formatCurrency(product.minAmount)} -{" "}
-																{formatCurrency(product.maxAmount)}
+																{formatCurrency(product.minAmount ?? 0)} -{" "}
+																{formatCurrency(product.maxAmount ?? 0)}
 															</span>
 														</div>
 														<div className="flex justify-between">
 															<span>Tenure:</span>
 															<span className="font-semibold">
-																{Math.round(product.minTenure / 12)} -{" "}
-																{Math.round(product.maxTenure / 12)} years
+																{tenureLabel}
 															</span>
 														</div>
 													</div>
@@ -645,8 +675,8 @@ export default function Loans() {
 								Our Partner Network
 							</h2>
 							<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-								{loanProviders?.data
-									?.slice(0, 8)
+								{providerList
+									.slice(0, 8)
 									.map((provider: any, index: number) => (
 										<Card
 											key={provider.id || `provider-${index}`}
@@ -709,14 +739,26 @@ export default function Loans() {
 																</SelectTrigger>
 															</FormControl>
 															<SelectContent>
-																{loanProducts?.data?.map((product: any) => (
-																	<SelectItem
-																		key={product.id || product.productKey}
-																		value={product.productKey || product.key}
-																	>
-																		{product.productName || product.name}
-																	</SelectItem>
-																))}
+																{(Array.isArray(loanProducts?.data)
+																	? loanProducts.data
+																	: []
+																).map((product: any, index: number) => {
+																	const itemValue =
+																		product.productKey ||
+																		product.key ||
+																		product.id ||
+																		`loan-${index}`;
+																	return (
+																		<SelectItem
+																			key={product.id || itemValue}
+																			value={itemValue}
+																		>
+																			{product.productName ||
+																				product.name ||
+																				"Loan Product"}
+																		</SelectItem>
+																	);
+																})}
 															</SelectContent>
 														</Select>
 														<FormMessage />
@@ -1569,7 +1611,8 @@ export default function Loans() {
 								My Applications
 							</h2>
 
-							{!applications?.data || applications.data.length === 0 ? (
+							{!Array.isArray(applications?.data) ||
+							applications.data.length === 0 ? (
 								<Card className="border-dashed border-2 border-border">
 									<CardContent className="flex flex-col items-center justify-center py-12">
 										<CheckCircle className="h-12 w-12 text-muted-foreground mb-4" />
@@ -1590,74 +1633,98 @@ export default function Loans() {
 								</Card>
 							) : (
 								<div className="space-y-4">
-									{applications.data.map((application: any) => (
-										<Card
-											key={application.id}
-											data-testid={`application-${application.id}`}
-										>
-											<CardContent className="p-6">
-												<div className="flex justify-between items-start mb-4">
-													<div>
-														<h3 className="font-semibold text-lg">
-															{application.providerId} -{" "}
-															{application.amount &&
-																formatCurrency(application.amount)}
-														</h3>
-														<p className="text-muted-foreground">
-															Applied on{" "}
-															{new Date(
-																application.submittedAt,
-															).toLocaleDateString()}
-														</p>
+									{applications.data.map((application: any, index: number) => {
+										const appId = String(application.id ?? `app-${index}`);
+										const amount = Number(
+											application.amount ?? application.requestedAmount ?? 0,
+										);
+										const appliedDate =
+											application.submittedAt ?? application.createdAt;
+										const interestRate =
+											application.interestRate ??
+											application.approvedInterestRate;
+										const tenureYears =
+											application.tenure ??
+											(application.requestedTenureMonths
+												? Math.round(application.requestedTenureMonths / 12)
+												: null);
+										const monthlyEmi = application.monthlyEmi;
+										return (
+											<Card key={appId} data-testid={`application-${appId}`}>
+												<CardContent className="p-6">
+													<div className="flex justify-between items-start mb-4">
+														<div>
+															<h3 className="font-semibold text-lg">
+																{application.providerId} -{" "}
+																{amount > 0 ? formatCurrency(amount) : "N/A"}
+															</h3>
+															<p className="text-muted-foreground">
+																Applied on{" "}
+																{appliedDate
+																	? new Date(appliedDate).toLocaleDateString()
+																	: "N/A"}
+															</p>
+														</div>
+														<Badge
+															variant={
+																application.status === "approved" ||
+																application.status === "APPROVED"
+																	? "default"
+																	: application.status === "rejected" ||
+																			application.status === "REJECTED"
+																		? "destructive"
+																		: application.status === "processing" ||
+																				application.status === "UNDER_REVIEW"
+																			? "secondary"
+																			: "outline"
+															}
+														>
+															{application.status}
+														</Badge>
 													</div>
-													<Badge
-														variant={
-															application.status === "approved"
-																? "default"
-																: application.status === "rejected"
-																	? "destructive"
-																	: application.status === "processing"
-																		? "secondary"
-																		: "outline"
-														}
-													>
-														{application.status}
-													</Badge>
-												</div>
 
-												<div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-													<div>
-														<p className="text-muted-foreground">
-															Interest Rate
-														</p>
-														<p className="font-semibold">
-															{application.interestRate}%
-														</p>
+													<div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+														<div>
+															<p className="text-muted-foreground">
+																Interest Rate
+															</p>
+															<p className="font-semibold">
+																{interestRate != null
+																	? `${interestRate}%`
+																	: "TBD"}
+															</p>
+														</div>
+														<div>
+															<p className="text-muted-foreground">Tenure</p>
+															<p className="font-semibold">
+																{tenureYears != null
+																	? `${tenureYears} years`
+																	: "TBD"}
+															</p>
+														</div>
+														<div>
+															<p className="text-muted-foreground">
+																Monthly EMI
+															</p>
+															<p className="font-semibold">
+																{monthlyEmi != null
+																	? formatCurrency(monthlyEmi)
+																	: "TBD"}
+															</p>
+														</div>
+														<div>
+															<p className="text-muted-foreground">
+																Application ID
+															</p>
+															<p className="font-mono text-xs">
+																{appId.slice(0, 8)}...
+															</p>
+														</div>
 													</div>
-													<div>
-														<p className="text-muted-foreground">Tenure</p>
-														<p className="font-semibold">
-															{application.tenure} years
-														</p>
-													</div>
-													<div>
-														<p className="text-muted-foreground">Monthly EMI</p>
-														<p className="font-semibold">
-															{formatCurrency(application.monthlyEmi)}
-														</p>
-													</div>
-													<div>
-														<p className="text-muted-foreground">
-															Application ID
-														</p>
-														<p className="font-mono text-xs">
-															{application.id.slice(0, 8)}...
-														</p>
-													</div>
-												</div>
-											</CardContent>
-										</Card>
-									))}
+												</CardContent>
+											</Card>
+										);
+									})}
 								</div>
 							)}
 						</div>

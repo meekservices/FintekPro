@@ -280,6 +280,21 @@ export class FaspAiGuardrailService {
 			timestamp: explainability.calculation_timestamp,
 		});
 
+		const ledgerDecision: "APPROVED" | "MODIFIED" | "DOWNGRADED" =
+			lowConfidenceDowngrade
+				? "DOWNGRADED"
+				: violations.length > 0
+					? "MODIFIED"
+					: "APPROVED";
+		const regulatoryNotes =
+			violations.length > 0 && lowConfidenceDowngrade
+				? `DOWNGRADED & SCRUBBED BY FASP-AI: ${violations.join(", ")} scrubbed; confidence (${confidenceScore}%) below 60% threshold — routed for human RIA review.`
+				: lowConfidenceDowngrade
+					? `DOWNGRADED BY FASP-AI: Confidence score (${confidenceScore}%) below 60% threshold — routed for human RIA review.`
+					: violations.length > 0
+						? `MODIFIED BY AAGE: ${violations.join(", ")} scrubbed to risk-aware phrasing.`
+						: "SEBI IA Reg 17 suitability compliant.";
+
 		// Persist decision into Real-Time AI Advisory Decision Ledger
 		aiAdvisoryDecisionService.recordDecision({
 			userId: options.userId || "anonymous",
@@ -290,10 +305,8 @@ export class FaspAiGuardrailService {
 			confidenceScore: confidenceScore / 100,
 			factorsConsidered: explainability.factors_considered,
 			deterministicLanguageScan: violations.length > 0 ? "FLAGGED_DETERMINISTIC_PROMISE" : "CLEAN",
-			governanceDecision: violations.length > 0 ? "MODIFIED" : "APPROVED",
-			regulatoryNotes: violations.length > 0
-				? `MODIFIED BY AAGE: ${violations.join(", ")} scrubbed to risk-aware phrasing.`
-				: "SEBI IA Reg 17 suitability compliant.",
+			governanceDecision: ledgerDecision,
+			regulatoryNotes,
 			humanAdvisorReviewRequired: violations.length > 0 || lowConfidenceDowngrade,
 			modelVersion: explainability.engine_version,
 			source: "api",

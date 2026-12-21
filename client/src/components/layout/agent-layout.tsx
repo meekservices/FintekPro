@@ -407,10 +407,10 @@ const agentNavCategories: NavCategory[] = [
 				badge: "AI",
 			},
 			{
-				title: "Ask Iris (AI Co-pilot)",
+				title: "Ask Clara (AI Co-pilot)",
 				href: "/agent/chat",
 				icon: MessageSquare,
-				description: "Iris by FintekPro advisory assistant",
+				description: "Clara by FintekPro advisory assistant",
 				badge: "AI",
 			},
 			{

@@ -1,6 +1,6 @@
 /**
- * Iris-EA Executive Assistant Control Center — /admin/copilot/ea
- * Unified Admin control plane for Iris-EA:
+ * Clara-EA Executive Assistant Control Center — /admin/copilot/ea
+ * Unified Admin control plane for Clara-EA:
  *  - Google Workspace Gmail DWD health & inbox triage metrics
  *  - Meetings & appointments scheduling overview
  *  - Travel, hotel, cab, event ticket & client appointment booking queue
@@ -38,12 +38,12 @@ const STATUS_BADGE: Record<string, { bg: string; color: string }> = {
 	closed: { bg: "rgba(239,68,68,0.16)", color: "#f87171" },
 };
 
-/** Which part of the control center to render (IRIS EA shell embeds sections separately). */
-export type IrisEaControlCenterSection = "all" | "concierge" | "account";
+/** Which part of the control center to render (CLARA EA shell embeds sections separately). */
+export type ClaraEaControlCenterSection = "all" | "concierge" | "account";
 
-export default function IrisEaControlCenterPage({
+export default function ClaraEaControlCenterPage({
 	section = "all",
-}: { section?: IrisEaControlCenterSection } = {}) {
+}: { section?: ClaraEaControlCenterSection } = {}) {
 	const showTopBar = section === "all";
 	const showConcierge = section === "all" || section === "concierge";
 	const showAccount = section === "all" || section === "account";
@@ -81,7 +81,7 @@ export default function IrisEaControlCenterPage({
 	const [ownConfirmTokens, setOwnConfirmTokens] = useState<Record<string, string>>({});
 
 	const { data: overviewRes } = useQuery({
-		queryKey: ["iris-ea-overview"],
+		queryKey: ["clara-ea-overview"],
 		queryFn: async () => {
 			const r = await authedFetch("/api/admin/copilot/ea/overview");
 			return r.json();
@@ -90,7 +90,7 @@ export default function IrisEaControlCenterPage({
 	});
 
 	const { data: bookingsRes, isLoading } = useQuery({
-		queryKey: ["iris-ea-bookings", statusFilter],
+		queryKey: ["clara-ea-bookings", statusFilter],
 		queryFn: async () => {
 			const r = await authedFetch(
 				`/api/admin/copilot/ea/bookings?limit=50${statusFilter ? `&status=${statusFilter}` : ""}`,
@@ -105,7 +105,7 @@ export default function IrisEaControlCenterPage({
 		isLoading: isFinancialLoading,
 		refetch: refetchFinancial,
 	} = useQuery({
-		queryKey: ["iris-ea-financial-briefing"],
+		queryKey: ["clara-ea-financial-briefing"],
 		queryFn: async () => {
 			const r = await authedFetch("/api/admin/copilot/ea/financial-briefing");
 			return r.json();
@@ -114,7 +114,7 @@ export default function IrisEaControlCenterPage({
 	});
 
 	const { data: ownPolicyRes } = useQuery({
-		queryKey: ["iris-ea-own-account-policy"],
+		queryKey: ["clara-ea-own-account-policy"],
 		queryFn: async () => {
 			const r = await authedFetch("/api/admin/copilot/ea/own-account/policy");
 			return r.json();
@@ -122,7 +122,7 @@ export default function IrisEaControlCenterPage({
 	});
 
 	const { data: ownActionsRes } = useQuery({
-		queryKey: ["iris-ea-own-account-actions"],
+		queryKey: ["clara-ea-own-account-actions"],
 		queryFn: async () => {
 			const r = await authedFetch("/api/admin/copilot/ea/own-account/actions?limit=25");
 			return r.json();
@@ -153,7 +153,7 @@ export default function IrisEaControlCenterPage({
 				return;
 			}
 			setPolicyMsg("Own-account permissions saved.");
-			qc.invalidateQueries({ queryKey: ["iris-ea-own-account-policy"] });
+			qc.invalidateQueries({ queryKey: ["clara-ea-own-account-policy"] });
 		} catch (err: any) {
 			setPolicyMsg(`Error: ${err?.message || "Failed to save policy"}`);
 		} finally {
@@ -191,7 +191,7 @@ export default function IrisEaControlCenterPage({
 			setOwnAmount("");
 			setOwnRationale("");
 			setOwnActionMsg("Own-account draft staged. Complete 2-step confirmation to approve.");
-			qc.invalidateQueries({ queryKey: ["iris-ea-own-account-actions"] });
+			qc.invalidateQueries({ queryKey: ["clara-ea-own-account-actions"] });
 		} catch (err: any) {
 			setOwnActionMsg(`Error: ${err?.message || "Failed to stage draft"}`);
 		} finally {
@@ -229,7 +229,7 @@ export default function IrisEaControlCenterPage({
 			return next;
 		});
 		setOwnActionMsg(json?.data?.message || "Action updated.");
-		qc.invalidateQueries({ queryKey: ["iris-ea-own-account-actions"] });
+		qc.invalidateQueries({ queryKey: ["clara-ea-own-account-actions"] });
 	}
 
 	async function handleCreateBooking(e: React.FormEvent) {
@@ -276,10 +276,10 @@ export default function IrisEaControlCenterPage({
 			setAttendeeEmails("");
 			setPreferences("");
 			setFormSuccess(
-				"Draft created in Iris-EA queue. Review checklist and approve to confirm.",
+				"Draft created in Clara-EA queue. Review checklist and approve to confirm.",
 			);
-			qc.invalidateQueries({ queryKey: ["iris-ea-bookings"] });
-			qc.invalidateQueries({ queryKey: ["iris-ea-overview"] });
+			qc.invalidateQueries({ queryKey: ["clara-ea-bookings"] });
+			qc.invalidateQueries({ queryKey: ["clara-ea-overview"] });
 		} catch (err: any) {
 			setFormError(err?.message || "Failed to create booking draft");
 		} finally {
@@ -296,8 +296,8 @@ export default function IrisEaControlCenterPage({
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ decision }),
 		});
-		qc.invalidateQueries({ queryKey: ["iris-ea-bookings"] });
-		qc.invalidateQueries({ queryKey: ["iris-ea-overview"] });
+		qc.invalidateQueries({ queryKey: ["clara-ea-bookings"] });
+		qc.invalidateQueries({ queryKey: ["clara-ea-overview"] });
 	}
 
 	const inputStyle: React.CSSProperties = {
@@ -344,14 +344,14 @@ export default function IrisEaControlCenterPage({
 				<div>
 					<div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
 						<Link
-							href="/admin/iris-ea"
+							href="/admin/clara-ea"
 							style={{
 								color: "#94a3b8",
 								textDecoration: "none",
 								fontSize: "0.82rem",
 							}}
 						>
-							← IRIS EA
+							← CLARA EA
 						</Link>
 						<span
 							style={{
@@ -364,11 +364,11 @@ export default function IrisEaControlCenterPage({
 								fontWeight: 700,
 							}}
 						>
-							IRIS-EA · FASP-AI v1.0
+							CLARA-EA · FASP-AI v1.0
 						</span>
 					</div>
 					<h1 style={{ margin: "0.4rem 0 0", fontSize: "1.65rem", fontWeight: 800 }}>
-						Iris-EA Executive Assistant Control Center
+						Clara-EA Executive Assistant Control Center
 					</h1>
 					<p style={{ margin: "0.25rem 0 0", color: "#94a3b8", fontSize: "0.86rem" }}>
 						Admin-controlled Gmail triage, 2-step approved replies, client appointments,
@@ -771,7 +771,7 @@ export default function IrisEaControlCenterPage({
 							>
 								<div>
 									<div style={{ fontWeight: 700, fontSize: "0.9rem", color: "#f8fafc" }}>
-										⚙️ Allow Iris-EA to Manage My Own Account (Draft + 2-Step Approval)
+										⚙️ Allow Clara-EA to Manage My Own Account (Draft + 2-Step Approval)
 									</div>
 									<div style={{ fontSize: "0.74rem", color: "#94a3b8", marginTop: "0.15rem" }}>
 										2-Step Confirmation: <strong>LOCKED ON</strong> · Autonomous Execution: <strong>LOCKED OFF</strong> (FASP-AI v1.0)
@@ -1126,7 +1126,7 @@ export default function IrisEaControlCenterPage({
 
 						<div style={{ marginTop: "0.75rem", fontSize: "0.71rem", color: "#94a3b8" }}>
 							{financial?.guardrails?.disclaimer ||
-								"FASP-AI v1.0 & SEBI/RBI Guardrail: Strictly read-only briefing. Iris-EA cannot execute trades, initiate bank transfers, or debit/pledge demat holdings."}
+								"FASP-AI v1.0 & SEBI/RBI Guardrail: Strictly read-only briefing. Clara-EA cannot execute trades, initiate bank transfers, or debit/pledge demat holdings."}
 						</div>
 					</>
 				)}
@@ -1157,7 +1157,7 @@ export default function IrisEaControlCenterPage({
 						New EA Booking / Appointment Draft
 					</h2>
 					<p style={{ margin: "0 0 1rem", fontSize: "0.76rem", color: "#94a3b8" }}>
-						Iris-EA prepares the checklist and stages a calendar invite (for meetings) for your confirmation.
+						Clara-EA prepares the checklist and stages a calendar invite (for meetings) for your confirmation.
 					</p>
 
 					{formError && (
@@ -1338,7 +1338,7 @@ export default function IrisEaControlCenterPage({
 								opacity: submitting ? 0.7 : 1,
 							}}
 						>
-							{submitting ? "Staging Draft..." : "+ Stage Iris-EA Draft"}
+							{submitting ? "Staging Draft..." : "+ Stage Clara-EA Draft"}
 						</button>
 					</div>
 				</form>
@@ -1391,11 +1391,11 @@ export default function IrisEaControlCenterPage({
 
 					{isLoading ? (
 						<div style={{ padding: "2rem", textAlign: "center", color: "#94a3b8" }}>
-							Loading Iris-EA queue...
+							Loading Clara-EA queue...
 						</div>
 					) : bookings.length === 0 ? (
 						<div style={{ padding: "2.5rem", textAlign: "center", color: "#64748b" }}>
-							No Iris-EA booking drafts yet. Use the form on the left to stage a flight,
+							No Clara-EA booking drafts yet. Use the form on the left to stage a flight,
 							hotel, ticket, or client appointment.
 						</div>
 					) : (

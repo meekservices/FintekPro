@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { IRIS_CONFIG } from "@shared/iris-config";
+import { CLARA_CONFIG } from "@shared/clara-config";
 
 interface Message {
 	id: string;
@@ -164,7 +164,7 @@ export function FloatingChatWidget() {
 					onClick={() => setIsOpen(true)}
 					className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg z-50 bg-indigo-600 hover:bg-indigo-700 text-white"
 					size="icon"
-					title={IRIS_CONFIG.ui.pillLabel}
+					title={CLARA_CONFIG.ui.pillLabel}
 					data-testid="button-open-chat"
 				>
 					<MessageCircle className="h-6 w-6" />
@@ -183,9 +183,9 @@ export function FloatingChatWidget() {
 					<CardHeader className="flex flex-row items-center justify-between p-3.5 border-b">
 						<CardTitle className="text-sm font-semibold flex items-center gap-2">
 							<Bot className="h-4 w-4 text-indigo-500" />
-							<span>{IRIS_CONFIG.productBranding}</span>
+							<span>{CLARA_CONFIG.productBranding}</span>
 							<span className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-normal">
-								{IRIS_CONFIG.ui.pillLabel}
+								{CLARA_CONFIG.ui.pillLabel}
 							</span>
 						</CardTitle>
 						<div className="flex gap-1">
@@ -271,7 +271,7 @@ export function FloatingChatWidget() {
 												<div className="rounded-lg p-2.5 bg-secondary flex items-center gap-2">
 													<Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
 													<span className="text-[11px] font-medium text-muted-foreground">
-														{IRIS_CONFIG.ui.statusAnalyzing}
+														{CLARA_CONFIG.ui.statusAnalyzing}
 													</span>
 												</div>
 											</div>
@@ -289,8 +289,8 @@ export function FloatingChatWidget() {
 										onKeyPress={handleKeyPress}
 										placeholder={
 											!currentSessionId
-												? "Initializing Iris..."
-												: IRIS_CONFIG.ui.widgetPlaceholder
+												? "Initializing Clara..."
+												: CLARA_CONFIG.ui.widgetPlaceholder
 										}
 										disabled={
 											!currentSessionId ||
@@ -323,7 +323,7 @@ export function FloatingChatWidget() {
 
 							{/* Mandatory FASP-AI Disclaimer */}
 							<div className="px-3 pb-2 text-[10px] text-center text-muted-foreground leading-tight">
-								{IRIS_CONFIG.disclaimers.faspAi}
+								{CLARA_CONFIG.disclaimers.faspAi}
 							</div>
 						</CardContent>
 					)}

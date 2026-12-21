@@ -416,7 +416,7 @@ async function main() {
       "02:14 Financial Planning, Proposal Builder, Stock Overlap & Digital E-Sign",
       "03:02 Product Store, KFintech IRIS Hub, Alpaca US Equities & 1-Click Trade Dispatch",
       "03:48 Operations: SIP Health Monitor, Portfolio Drift & Revenue / Payout Cockpit",
-      "04:19 Ask Iris AI Co-Pilot (FASP-AI v1.0), Knowledge Hub & NISM CPE Training",
+      "04:19 Ask Clara AI Co-Pilot (FASP-AI v1.0), Knowledge Hub & NISM CPE Training",
       "04:55 Regulatory Compliance & Getting Started",
       "",
       `Register: https://partner.fintekpro.com/partner/register | Channel: ${channelUrl}`,

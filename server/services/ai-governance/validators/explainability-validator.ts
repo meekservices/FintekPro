@@ -38,7 +38,10 @@ export class ExplainabilityValidator implements GovernanceValidator {
 			});
 		}
 
-		if (!ai_output.confidence_score) {
+		if (
+			ai_output.confidence_score === undefined ||
+			ai_output.confidence_score === null
+		) {
 			violations.push({
 				module: "ExplainabilityValidator",
 				severity: "MINOR",
@@ -46,10 +49,10 @@ export class ExplainabilityValidator implements GovernanceValidator {
 				code: "EXP_003",
 			});
 		} else if (ai_output.confidence_score < 0.6) {
-			// Low confidence failure handling required
+			// Low confidence triggers downgrade (MODIFY) + mandatory human advisor review
 			violations.push({
 				module: "ExplainabilityValidator",
-				severity: "CRITICAL",
+				severity: "MEDIUM",
 				message:
 					"AI confidence score below threshold. Must suggest human advisor.",
 				code: "EXP_004",

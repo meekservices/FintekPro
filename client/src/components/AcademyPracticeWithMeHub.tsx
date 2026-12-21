@@ -876,7 +876,7 @@ h2{font-size:14px;border-bottom:2px solid #0284c7;padding-bottom:3px;margin:16px
 														<span>
 															{showTutorBreakdown
 																? "Hide Exam Tutor Hint"
-																: "Ask Iris: Why Do Candidates Miss This?"}
+																: "Ask Clara: Why Do Candidates Miss This?"}
 														</span>
 													</Button>
 

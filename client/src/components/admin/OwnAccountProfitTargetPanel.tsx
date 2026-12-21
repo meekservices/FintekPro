@@ -1,5 +1,5 @@
 /**
- * OwnAccountProfitTargetPanel — Iris-EA Control Center (/admin/copilot/ea)
+ * OwnAccountProfitTargetPanel — Clara-EA Control Center (/admin/copilot/ea)
  *
  * Purpose: Admin controls for the Own-Account "Monthly Profit Target Mode":
  *   - target %, monthly/daily loss limits, behaviour on target, withdrawal day (Option A: 5th)
@@ -7,7 +7,7 @@
  *     locked principal, reserve progress, gap-risk warning, optional legacy profit-side throttles
  *   - live expiry-to-expiry cycle P&L, current risk-reducing sizing multiplier & state
  *   - 12-cycle calendar (NSE monthly expiry → withdrawal date) and recent sweep outcomes
- *   - manual dry-run / run of the withdrawal sweep (only stages an Iris-EA bank draft)
+ *   - manual dry-run / run of the withdrawal sweep (only stages a Clara-EA bank draft)
  * Edge cases: Renders gracefully while loading or if the API is unavailable.
  */
 import { useEffect, useState } from "react";
@@ -188,7 +188,7 @@ export default function OwnAccountProfitTargetPanel() {
 			const json = await r.json().catch(() => ({}));
 			setMsg(json?.data?.message || json?.error?.message || "Sweep request failed");
 			qc.invalidateQueries({ queryKey: ["own-account-profit-target"] });
-			qc.invalidateQueries({ queryKey: ["iris-ea-own-account-actions"] });
+			qc.invalidateQueries({ queryKey: ["clara-ea-own-account-actions"] });
 		} finally {
 			setBusy(false);
 		}

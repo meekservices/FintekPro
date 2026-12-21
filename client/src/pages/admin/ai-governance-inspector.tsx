@@ -190,10 +190,17 @@ export default function AiGovernanceInspectorPage() {
 		},
 	});
 
-	const events = eventsResponse?.data || [];
+	const events = Array.isArray(eventsResponse?.data)
+		? eventsResponse.data
+		: [];
 	const totalFiltered = eventsResponse?.total ?? events.length;
 	const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
-	const prompts = promptsResponse?.prompts || [];
+	const prompts = Array.isArray(promptsResponse?.prompts)
+		? promptsResponse.prompts
+		: [];
+	const promptHistory = Array.isArray(promptHistoryResponse?.history)
+		? promptHistoryResponse.history
+		: [];
 
 	const summary = eventsResponse?.summary;
 	const totalCycles = summary?.total ?? totalFiltered;
@@ -250,7 +257,7 @@ export default function AiGovernanceInspectorPage() {
 						<div className="flex items-center gap-3">
 							<ShieldCheck className="h-6 w-6 text-blue-600 dark:text-blue-400 flex-shrink-0" />
 							<div className="text-xs text-muted-foreground">
-								<strong className="text-foreground">FASP-AI Core Mandate:</strong> AI is strictly a <strong>Decision Support System (DSS)</strong>. It is prohibited from autonomous trade execution or tax filings. Outputs with confidence <strong>&lt; 0.50</strong> are auto-downgraded by AAGE, and outputs <strong>&lt; 0.75</strong> are flagged for human RIA review.
+								<strong className="text-foreground">FASP-AI Core Mandate:</strong> AI is strictly a <strong>Decision Support System (DSS)</strong>. It is prohibited from autonomous trade execution or tax filings. Outputs with confidence <strong>&lt; 0.60</strong> are auto-downgraded by AAGE, and outputs <strong>&lt; 0.75</strong> are flagged for human RIA review.
 							</div>
 						</div>
 						<Badge variant="outline" className="border-blue-400 text-blue-700 dark:text-blue-300 font-semibold whitespace-nowrap ml-4">
@@ -391,11 +398,12 @@ export default function AiGovernanceInspectorPage() {
 														<TableCell className="max-w-md">
 															<div className="text-xs font-semibold text-foreground line-clamp-1">{event.query}</div>
 															<div className="text-xs text-muted-foreground line-clamp-2 mt-0.5">{event.recommendation}</div>
-															{event.factorsConsidered?.length > 0 && (
-																<div className="text-[10px] text-blue-600 dark:text-blue-400 mt-1">
-																	Factors: {event.factorsConsidered.join(" • ")}
-																</div>
-															)}
+															{Array.isArray(event.factorsConsidered) &&
+																event.factorsConsidered.length > 0 && (
+																	<div className="text-[10px] text-blue-600 dark:text-blue-400 mt-1">
+																		Factors: {event.factorsConsidered.join(" • ")}
+																	</div>
+																)}
 														</TableCell>
 														<TableCell>
 															<Badge
@@ -601,18 +609,23 @@ export default function AiGovernanceInspectorPage() {
 								</div>
 							</div>
 
-							{selectedEvent?.factorsConsidered && selectedEvent.factorsConsidered.length > 0 && (
-								<div className="p-3 border rounded-md space-y-1.5">
-									<div className="font-semibold">Factors Considered</div>
-									<div className="flex flex-wrap gap-1.5">
-										{selectedEvent.factorsConsidered.map((factor, idx) => (
-											<Badge key={idx} variant="secondary" className="text-[11px] font-normal">
-												{factor}
-											</Badge>
-										))}
+							{Array.isArray(selectedEvent?.factorsConsidered) &&
+								selectedEvent.factorsConsidered.length > 0 && (
+									<div className="p-3 border rounded-md space-y-1.5">
+										<div className="font-semibold">Factors Considered</div>
+										<div className="flex flex-wrap gap-1.5">
+											{selectedEvent.factorsConsidered.map((factor, idx) => (
+												<Badge
+													key={idx}
+													variant="secondary"
+													className="text-[11px] font-normal"
+												>
+													{factor}
+												</Badge>
+											))}
+										</div>
 									</div>
-								</div>
-							)}
+								)}
 
 							<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 								<div className="p-3 border rounded-md bg-muted/20">
@@ -685,7 +698,7 @@ export default function AiGovernanceInspectorPage() {
 							<div className="py-8 text-center text-xs text-muted-foreground">Loading prompt usage history...</div>
 						) : promptHistoryError ? (
 							<div className="py-8 text-center text-xs text-red-600">Failed to load prompt usage history.</div>
-						) : !promptHistoryResponse?.history?.length ? (
+						) : promptHistory.length === 0 ? (
 							<div className="py-8 text-center text-xs text-muted-foreground">No usage history recorded for this prompt yet.</div>
 						) : (
 							<Table>
@@ -699,7 +712,7 @@ export default function AiGovernanceInspectorPage() {
 									</TableRow>
 								</TableHeader>
 								<TableBody>
-									{promptHistoryResponse.history.map((h) => (
+									{promptHistory.map((h) => (
 										<TableRow key={h.id}>
 											<TableCell className="text-xs whitespace-nowrap">
 												{new Date(h.usedAt).toLocaleString()}

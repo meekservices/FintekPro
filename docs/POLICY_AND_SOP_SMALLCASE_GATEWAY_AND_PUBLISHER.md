@@ -3,7 +3,7 @@
 **Document Code**: `POL-SOP-SC-2026-01`  
 **Governing Standard**: FintekPro FASP-AI v1.0 & GCR v1.0  
 **Effective Date**: November 2026  
-**Formulated & Monitored By**: **IRIS AI Compliance & Advisory Copilot** (FintekPro Advisory Support Platform / FASP-AI v1.0)  
+**Formulated & Monitored By**: **CLARA AI Compliance & Advisory Copilot** (FintekPro Advisory Support Platform / FASP-AI v1.0)  
 **Governing Authorities**: 
 - Securities and Exchange Board of India (SEBI) — IA Regulations 2013, RA Regulations 2014, CSCRF (Cybersecurity and Cyber Resilience Framework), Circular on AI/ML in Securities Markets
 - Reserve Bank of India (RBI) — Digital Lending Guidelines & Demat Loan Against Securities (LAS) Regulations
@@ -18,7 +18,7 @@
 
 This document sets forth the comprehensive technical evaluation of **Smallcase Technologies Private Limited** API infrastructure and formalizes the **Statutory Policy and Standard Operating Procedure (SOP)** governing its integration into the **FintekPro** multi-asset wealth platform.
 
-Formulated under the supervision of **IRIS AI**—FintekPro’s institutional advisory intelligence and regulatory gatekeeper—this policy operationalizes:
+Formulated under the supervision of **CLARA AI**—FintekPro’s institutional advisory intelligence and regulatory gatekeeper—this policy operationalizes:
 1. **Smallcase Gateway**: Non-custodial multi-broker equity/ETF transaction routing, Demat holdings aggregation, and Loan Against Securities (LAS) pledge flows across 16+ Indian brokerage houses.
 2. **Smallcase Publisher**: Model portfolio creation, quantitative research distribution, subscription fee management, and systematic rebalance publishing for SEBI-registered RIAs and RAs.
 3. **FASP-AI v1.0 Fiduciary Boundaries**: Strict enforcement of non-autonomous order generation, mandatory human advisor review, and multi-factor client consent.
@@ -87,12 +87,12 @@ With Smallcase expanding its architecture to **Global / Offshore Investing**, In
 In strict adherence to **FintekPro Global Coding Rules (GCR v1.0)**, **FASP-AI v1.0**, and **SEBI Regulations**:
 
 ### 3.1 Non-Autonomous Execution & Zero-Discretion Mandate
-1. **Decision Support Only**: IRIS AI and FintekPro quantitative models serve strictly as an advisor decision support system. Under no circumstances shall IRIS AI or Smallcase Gateway autonomously submit, execute, or modify trade orders.
+1. **Decision Support Only**: CLARA AI and FintekPro quantitative models serve strictly as an advisor decision support system. Under no circumstances shall CLARA AI or Smallcase Gateway autonomously submit, execute, or modify trade orders.
 2. **Explicit Client Confirmation**: Every basket order, rebalance, and LAS pledge requires affirmative client confirmation inside the Smallcase Gateway SDK modal, authenticated via the client's own broker credentials (2FA/TOTP/Biometric).
 3. **No Discretionary Power of Attorney (PoA)**: Neither FintekPro nor Smallcase holds PoA on client demat accounts. The investor retains sovereign custody at their depository participant (NSDL/CDSL).
 
 ### 3.2 Suitability, Risk Profiling & Concentration Limits
-1. **IRIS AI Suitability Verification**: Prior to generating a Smallcase transaction intent, IRIS AI computes the client’s risk score ($S \in [1, 100]$) and validates that the basket’s risk tier matches the client's profile.
+1. **CLARA AI Suitability Verification**: Prior to generating a Smallcase transaction intent, CLARA AI computes the client’s risk score ($S \in [1, 100]$) and validates that the basket’s risk tier matches the client's profile.
 2. **Diversification & Exposure Caps**:
    - Single equity allocation $\le 15\%$ of total portfolio equity value.
    - Single sector exposure $\le 25\%$ (unless specifically categorized as a thematic/sectoral basket with explicit risk warnings).
@@ -115,21 +115,21 @@ In strict adherence to **FintekPro Global Coding Rules (GCR v1.0)**, **FASP-AI v
    - Smallcase Global transactions are restricted strictly to **cash delivery and fractional spot equity/ETF acquisition**.
 3. **Tax Collected at Source (TCS) Tracking under Section 206C(1G)**:
    - For cumulative overseas remittances exceeding ₹7,00,000 in a financial year, a mandatory **20% TCS** applies.
-   - IRIS AI calculates and surfaces indicative TCS liability during order preview before client confirmation.
+   - CLARA AI calculates and surfaces indicative TCS liability during order preview before client confirmation.
 4. **US IRS Withholding & Double Tax Avoidance (DTAA)**:
    - Automated electronic **Form W-8BEN** validation is required for US-listed asset holding to cap dividend withholding at 25% under the India-US DTAA.
    - Capital gains on overseas assets are taxed in India under Section 112 (Long-term: holding period $\ge 24$ months at 12.5% without indexation; Short-term: slab rates).
 
 ---
 
-## 4. IRIS AI Standard Operating Procedures (SOP)
+## 4. CLARA AI Standard Operating Procedures (SOP)
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Investor as Client / Mobile User
     participant FintekPro as FintekPro Client (Web/Mobile)
-    participant IrisAI as IRIS AI FASP Engine
+    participant ClaraAI as CLARA AI FASP Engine
     participant Server as FintekPro Gateway Service
     participant SC_API as Smallcase API v2
     participant Broker as Partner Broker (Zerodha/Upstox/etc.)
@@ -144,9 +144,9 @@ sequenceDiagram
     SC_API-->>FintekPro: OnConnected (smallcaseAuthId)
     FintekPro->>Server: POST /api/smallcase/auth/save (smallcaseAuthId)
 
-    Note over Investor,Broker: 2. IRIS AI Advisory & Transaction Intent Flow
-    IrisAI->>Server: Generate Model Portfolio Proposal (ISINs, Weights)
-    IrisAI->>IrisAI: Evaluate Suitability & Concentration Caps
+    Note over Investor,Broker: 2. CLARA AI Advisory & Transaction Intent Flow
+    ClaraAI->>Server: Generate Model Portfolio Proposal (ISINs, Weights)
+    ClaraAI->>ClaraAI: Evaluate Suitability & Concentration Caps
     Investor->>FintekPro: Review Proposal & Click "Invest via Broker"
     FintekPro->>Server: POST /api/smallcase/transaction/create
     Server->>SC_API: POST /api/v2/transaction (JWT + Holdings)
@@ -157,7 +157,7 @@ sequenceDiagram
     Investor->>Broker: Approve Execution
     Broker-->>SC_API: Execution Completed
     SC_API->>Server: Webhook: TRANSACTION_SUCCESS
-    Server->>IrisAI: Update Portfolio State & Ledger
+    Server->>ClaraAI: Update Portfolio State & Ledger
 ```
 
 ### SOP 1: Client Onboarding & Multi-Broker Linkage
@@ -168,18 +168,18 @@ sequenceDiagram
 5. **Auth ID Storage**: Smallcase returns a unique `smallcaseAuthId`. FintekPro encrypts and saves this identifier to `users.default_broker_id` via Drizzle ORM. Subsequent requests use connected user JWTs containing the `sub` claim.
 
 ### SOP 2: RIA Model Portfolio Publishing & Rebalancing
-1. **Portfolio Formulation**: The SEBI-registered RIA / Research Analyst creates a stock basket using IRIS AI Research Workbench.
-2. **Backtesting & Factsheet**: IRIS AI runs quantitative backtests against benchmark indices, generating volatility, Sharpe ratio, max drawdown, and turnover analytics.
+1. **Portfolio Formulation**: The SEBI-registered RIA / Research Analyst creates a stock basket using CLARA AI Research Workbench.
+2. **Backtesting & Factsheet**: CLARA AI runs quantitative backtests against benchmark indices, generating volatility, Sharpe ratio, max drawdown, and turnover analytics.
 3. **Publisher Upload**: The model portfolio is uploaded to Smallcase Publisher with regulatory risk disclosures.
 4. **Rebalance Trigger**: When fundamental or macroeconomic shifts necessitate rebalancing:
    - The RIA triggers a rebalance event in the dashboard.
    - Smallcase Publisher broadcasts differential trade notices (buy X shares of A, sell Y shares of B) to subscribed clients.
-   - IRIS AI logs the rebalance rationales in the statutory compliance archive.
+   - CLARA AI logs the rebalance rationales in the statutory compliance archive.
 
 ### SOP 3: Transaction Intent Creation & Pre-Trade Validation
 1. **Pre-Trade Compliance Gate**:
    - `transactionComplianceGate.ts` validates that the user's KYC status is verified.
-   - IRIS AI verifies the client’s risk tolerance matches the basket risk rating.
+   - CLARA AI verifies the client’s risk tolerance matches the basket risk rating.
 2. **Server-Side Intent Generation**:
    - FintekPro server invokes `POST https://gateway.smallcase.com/api/v2/transaction` with the signed JWT.
    - Transaction payload specifies `intent: "TRANSACTION"`, securities legs (`isin`, `quantity`, `action: "BUY"|"SELL"`), and portfolio title.
@@ -223,7 +223,7 @@ sequenceDiagram
 ### SOP 7: Global / Offshore Smallcase Execution & FEMA LRS Pre-Flight Gate
 1. **Selection & Advisory Review**:
    - Investor selects a curated offshore basket (e.g. "Global AI & Tech Titans", min $100 USD) via `/api/smallcase/offshore/baskets`.
-   - IRIS AI verifies investor suitability score ($S \ge 70$ for high-risk offshore equities).
+   - CLARA AI verifies investor suitability score ($S \ge 70$ for high-risk offshore equities).
 2. **LRS Quota & Compliance Verification**:
    - `transactionComplianceGate.ts` (Gate 5) evaluates the investor's cumulative LRS remittances for the financial year against the statutory $250,000 USD limit.
    - If estimated remittance exceeds remaining quota, the transaction is hard-blocked with remediation instructions.
@@ -261,7 +261,7 @@ Every Smallcase interaction must emit structured JSON logs adhering to GCR v1.0:
   "intent": "TRANSACTION",
   "holdings_count": 8,
   "model_version": "sc-gateway-v2.0",
-  "iris_suitability_score": 84,
+  "clara_suitability_score": 84,
   "risk_profile": "MODERATE_AGGRESSIVE",
   "latency_ms": 182,
   "status": "success",
@@ -271,12 +271,12 @@ Every Smallcase interaction must emit structured JSON logs adhering to GCR v1.0:
 
 ### 5.2 Mandatory Statutory Disclaimers
 All client interfaces displaying Smallcase baskets, publisher models, or lending quotes must prominently display:
-1. **SEBI Registration Disclaimer**: *"Investment in securities market are subject to market risks. Read all the related documents carefully before investing. FintekPro / IRIS AI provides decision support and analytical tools; final investment execution is performed directly by the client through SEBI-registered brokers."*
+1. **SEBI Registration Disclaimer**: *"Investment in securities market are subject to market risks. Read all the related documents carefully before investing. FintekPro / CLARA AI provides decision support and analytical tools; final investment execution is performed directly by the client through SEBI-registered brokers."*
 2. **No Guaranteed Returns**: *"Past performance of smallcases or model portfolios is not indicative of future returns. Neither FintekPro nor the Research Analyst guarantees any returns or capital protection."*
 3. **Borrowing Risk Warning (LAS)**: *"Loan Against Securities involves market volatility risk. In the event of a significant decline in the market value of pledged securities, the lender reserves the statutory right to request margin calls or liquidate pledged securities as per SEBI/RBI regulations."*
 
 ---
 
-*Policy Document Certified By*: **IRIS AI Regulatory Governance Engine & FintekPro Compliance Council**  
-*Audit Trail Verification Code*: `IRIS-FASP-SC-VERIFIED-2026-Q4`  
+*Policy Document Certified By*: **CLARA AI Regulatory Governance Engine & FintekPro Compliance Council**  
+*Audit Trail Verification Code*: `CLARA-FASP-SC-VERIFIED-2026-Q4`  
 *Next Mandatory Review Date*: May 2027

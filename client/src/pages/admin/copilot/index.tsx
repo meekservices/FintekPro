@@ -22,7 +22,7 @@ interface ModuleCard {
 
 const MODULES: ModuleCard[] = [
 	{
-		title: "Iris-EA Control Center",
+		title: "Clara-EA Control Center",
 		subtitle: "Inbox, appointments, travel & tickets",
 		icon: "🧭",
 		href: "/admin/copilot/ea",

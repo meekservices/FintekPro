@@ -372,14 +372,14 @@ export async function getAudienceQualitySnapshot(): Promise<ExecutiveAcademySopS
 }
 
 /**
- * Purpose: Validate a proposed SOP amendment via the Iris-CCO Veto Firewall, persist it in PostgreSQL, and auto-apply if Green-Zone compliant.
+ * Purpose: Validate a proposed SOP amendment via the Clara-CCO Veto Firewall, persist it in PostgreSQL, and auto-apply if Green-Zone compliant.
  * Inputs: SopAmendmentProposal, actorId string, source ('api' | 'system' | 'cron').
  * Outputs: Persisted amendment record plus CCO veto evaluation result.
  * Edge cases: Hard-vetoes Red-Zone violations and records them in audit logs without applying.
  */
 export async function applyExecutiveSopAmendment(
 	proposal: SopAmendmentProposal,
-	actorId = "iris-cbo-autonomous",
+	actorId = "clara-cbo-autonomous",
 	source: "api" | "system" | "cron" = "system",
 ) {
 	const t0 = Date.now();
@@ -410,7 +410,7 @@ export async function applyExecutiveSopAmendment(
 
 	try {
 		await db.insert(aiAuditLogs).values({
-			agentType: `iris_${proposal.proposedByDesk}_agent`,
+			agentType: `clara_${proposal.proposedByDesk}_agent`,
 			agentAction: ccoCheck.allowed ? "sop_amendment_auto_applied" : `sop_amendment_${ccoCheck.status}`,
 			userId: actorId,
 			entityType: "academy_sop_amendment",
@@ -422,7 +422,7 @@ export async function applyExecutiveSopAmendment(
 				evidenceMetrics: proposal.evidenceMetrics ?? {},
 			},
 			outputSummary: ccoCheck.allowed
-				? `Iris-${proposal.proposedByDesk.toUpperCase()} autonomously modified Green-Zone SOP "${proposal.parameterKey}" -> ${JSON.stringify(proposal.proposedValue)} (Iris-CCO Veto Gate PASSED). Rationale: ${proposal.rationale}`
+				? `Clara-${proposal.proposedByDesk.toUpperCase()} autonomously modified Green-Zone SOP "${proposal.parameterKey}" -> ${JSON.stringify(proposal.proposedValue)} (Clara-CCO Veto Gate PASSED). Rationale: ${proposal.rationale}`
 				: `Blocked SOP modification "${proposal.parameterKey}": ${ccoCheck.vetoReason}`,
 			approvalStatus: ccoCheck.allowed ? "approved" : ccoCheck.status === "vetoed" ? "rejected" : "pending",
 			confidenceScore: 0.96,
@@ -450,7 +450,7 @@ export async function applyExecutiveSopAmendment(
 }
 
 /**
- * Purpose: Run Iris-CBO's autonomous audience-taste evaluation cycle and auto-apply any Green-Zone SOP upgrades cleared by Iris-CCO.
+ * Purpose: Run Clara-CBO's autonomous audience-taste evaluation cycle and auto-apply any Green-Zone SOP upgrades cleared by Clara-CCO.
  * Inputs: `triggeredBy` actor string and `source` ('api' | 'system' | 'cron').
  * Outputs: Summary of evaluated metrics, applied amendments, and any CCO vetoes.
  * Edge cases: Skips cleanly if insufficient scored videos (<3) or if all parameters are already optimal.
@@ -518,7 +518,7 @@ export async function rollbackSopAmendment(amendmentId: number, adminUserId: str
 
 	try {
 		await db.insert(aiAuditLogs).values({
-			agentType: "iris_cbo_agent",
+			agentType: "clara_cbo_agent",
 			agentAction: "sop_amendment_rolled_back",
 			userId: adminUserId,
 			entityType: "academy_sop_amendment",

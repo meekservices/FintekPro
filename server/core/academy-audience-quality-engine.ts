@@ -4,8 +4,8 @@
  *
  * Governs:
  *   1. Deterministic Audience Quality Score (AQS 0..100) for every published Academy video.
- *   2. Iris-CCO Regulatory Veto Firewall for all proposed SOP parameter modifications.
- *   3. Iris-CBO Autonomous Green-Zone SOP Evolution recommendations to increase views & acceptance.
+ *   2. Clara-CCO Regulatory Veto Firewall for all proposed SOP parameter modifications.
+ *   3. Clara-CBO Autonomous Green-Zone SOP Evolution recommendations to increase views & acceptance.
  */
 
 export const AQS_ENGINE_VERSION = "fintekpro-aqs-v1.0.0";
@@ -193,7 +193,7 @@ export function computeAudienceQualityScore(
 }
 
 /**
- * Purpose: Iris-CCO deterministic Regulatory Veto Firewall validating every Executive Desk SOP amendment.
+ * Purpose: Clara-CCO deterministic Regulatory Veto Firewall validating every Executive Desk SOP amendment.
  * Inputs: SopAmendmentProposal (`parameterKey`, `proposedValue`, `rationale`, `proposedByDesk`).
  * Outputs: CcoVetoEvaluation deciding whether the amendment can be auto-applied (Green Zone), held for CCO sign-off, or hard-vetoed (Red Zone).
  * Edge cases: Hard-vetoes any Red-Zone key, prohibited compliance/trademark strings, or out-of-bounds numeric/time parameters.
@@ -217,7 +217,7 @@ export function evaluateSopAmendmentCompliance(
 			zone: "red",
 			status: "vetoed",
 			vetoReason:
-				"Iris-CCO Veto: Proposed SOP modification touches a Red-Zone regulatory, disclaimer, pricing, ad-spend, PII, or trademark invariant.",
+				"Clara-CCO Veto: Proposed SOP modification touches a Red-Zone regulatory, disclaimer, pricing, ad-spend, PII, or trademark invariant.",
 			checkedRules,
 		};
 	}
@@ -234,7 +234,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: shorts_per_day must be an integer between 1 and 4 (YouTube notification & spam safety bound).",
+					vetoReason: "Clara-CCO Veto: shorts_per_day must be an integer between 1 and 4 (YouTube notification & spam safety bound).",
 					checkedRules,
 				};
 			}
@@ -248,7 +248,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: practice_with_me_mix_pct must stay between 20% and 70% to preserve core curriculum depth.",
+					vetoReason: "Clara-CCO Veto: practice_with_me_mix_pct must stay between 20% and 70% to preserve core curriculum depth.",
 					checkedRules,
 				};
 			}
@@ -262,7 +262,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: thumbnail_max_words must be an integer between 3 and 5 for mobile legibility.",
+					vetoReason: "Clara-CCO Veto: thumbnail_max_words must be an integer between 3 and 5 for mobile legibility.",
 					checkedRules,
 				};
 			}
@@ -276,7 +276,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: beat_duration_sec must stay between 6s and 11s.",
+					vetoReason: "Clara-CCO Veto: beat_duration_sec must stay between 6s and 11s.",
 					checkedRules,
 				};
 			}
@@ -290,7 +290,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: hook_max_sec must stay between 6s and 15s.",
+					vetoReason: "Clara-CCO Veto: hook_max_sec must stay between 6s and 15s.",
 					checkedRules,
 				};
 			}
@@ -304,7 +304,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: tts_speaking_rate must stay between 0.95x and 1.12x for voice clarity.",
+					vetoReason: "Clara-CCO Veto: tts_speaking_rate must stay between 0.95x and 1.12x for voice clarity.",
 					checkedRules,
 				};
 			}
@@ -323,7 +323,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: peak_short_slots_ist must be 1..4 valid HH:MM IST strings.",
+					vetoReason: "Clara-CCO Veto: peak_short_slots_ist must be 1..4 valid HH:MM IST strings.",
 					checkedRules,
 				};
 			}
@@ -337,7 +337,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: peak_main_slot_ist must be a valid HH:MM IST string.",
+					vetoReason: "Clara-CCO Veto: peak_main_slot_ist must be a valid HH:MM IST string.",
 					checkedRules,
 				};
 			}
@@ -356,7 +356,7 @@ export function evaluateSopAmendmentCompliance(
 					allowed: false,
 					zone: "red",
 					status: "vetoed",
-					vetoReason: "Iris-CCO Veto: priority_exam_tracks must be 1..8 valid lowercase track slugs.",
+					vetoReason: "Clara-CCO Veto: priority_exam_tracks must be 1..8 valid lowercase track slugs.",
 					checkedRules,
 				};
 			}
@@ -386,7 +386,7 @@ export function evaluateSopAmendmentCompliance(
 }
 
 /**
- * Purpose: Deterministically recommend Green-Zone SOP parameter evolutions for Iris-CBO based on live channel AQS telemetry.
+ * Purpose: Deterministically recommend Green-Zone SOP parameter evolutions for Clara-CBO based on live channel AQS telemetry.
  * Inputs: ChannelTelemetrySummary and current ActiveGreenZoneSopParameters.
  * Outputs: Array of SopAmendmentProposal items (only proposals whose proposedValue differs from current value).
  * Edge cases: Returns empty array when scoredVideos < 3 (insufficient sample size) to prevent noisy early over-fitting.

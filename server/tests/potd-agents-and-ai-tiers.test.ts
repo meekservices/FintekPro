@@ -168,7 +168,7 @@ describe("POTD Cross-Asset Concentration & Bear-Case Critique Agents", () => {
 		expect(aiServiceSrc).toContain('{ provider: "gemini", model: "gemini-3.5-flash-lite" }');
 	});
 
-	it("enforces $20 OpenAI paid fallback budget guardrails and Iris-CFO pause/cap controls", async () => {
+	it("enforces $20 OpenAI paid fallback budget guardrails and Clara-CFO pause/cap controls", async () => {
 		const { aiService } = await import("../services/ai-service");
 		const initial = aiService.getOpenAIBudgetStatus();
 		expect(initial.totalCreditsUsd).toBe(20);

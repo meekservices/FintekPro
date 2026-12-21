@@ -95,7 +95,7 @@ import {
 	confirmOwnAccountAction,
 } from "../services/admin-copilot/eaOwnAccountService";
 import { monthlyProfitTargetService } from "../services/own-account/monthly-profit-target-service";
-import { irisEaTodayService } from "../services/admin-copilot/irisEaTodayService";
+import { claraEaTodayService } from "../services/admin-copilot/claraEaTodayService";
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
@@ -189,7 +189,7 @@ adminCopilotRouter.get("/health", async (_req, res) => {
 					"desk",
 					"books",
 					"meeting", // Phase 2 — LIVE
-					"iris_ea", // Executive Assistant — LIVE
+					"clara_ea", // Executive Assistant — LIVE
 				],
 			}),
 		);
@@ -1405,7 +1405,7 @@ adminCopilotRouter.get("/audit-logs", async (req: Request, res: Response) => {
 const VALID_DESK_ROLES: ExecutiveRole[] = ["coo", "cfo", "cbo", "cco", "cto", "cio", "ea"];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// IRIS-EA EXECUTIVE ASSISTANT CONTROL CENTER (Inbox, Meetings, Travel & Bookings)
+// CLARA-EA EXECUTIVE ASSISTANT CONTROL CENTER (Inbox, Meetings, Travel & Bookings)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const conciergeRequestSchema = z.object({
@@ -1437,7 +1437,7 @@ const conciergeDecisionSchema = z.object({
 
 /**
  * GET /ea/overview
- * Unified Iris-EA operational telemetry (Gmail DWD status, pending drafts, meetings, bookings).
+ * Unified Clara-EA operational telemetry (Gmail DWD status, pending drafts, meetings, bookings).
  */
 adminCopilotRouter.get("/ea/overview", async (_req: Request, res: Response) => {
 	try {
@@ -1502,7 +1502,7 @@ const ownAccountConfirmSchema = z.object({
 
 /**
  * GET /ea/own-account/policy
- * Returns the signed-in Admin's Iris-EA Own-Account delegation policy.
+ * Returns the signed-in Admin's Clara-EA Own-Account delegation policy.
  */
 adminCopilotRouter.get(
 	"/ea/own-account/policy",
@@ -1521,7 +1521,7 @@ adminCopilotRouter.get(
 
 /**
  * PUT /ea/own-account/policy
- * Allows the signed-in Admin to enable/disable Iris-EA own-account scopes & INR draft cap.
+ * Allows the signed-in Admin to enable/disable Clara-EA own-account scopes & INR draft cap.
  */
 adminCopilotRouter.put(
 	"/ea/own-account/policy",
@@ -1551,7 +1551,7 @@ adminCopilotRouter.put(
 
 /**
  * GET /ea/own-account/actions
- * Paginated list of Iris-EA own-account Demat & Bank action drafts for the signed-in Admin.
+ * Paginated list of Clara-EA own-account Demat & Bank action drafts for the signed-in Admin.
  */
 adminCopilotRouter.get(
 	"/ea/own-account/actions",
@@ -1657,7 +1657,7 @@ adminCopilotRouter.post(
 	},
 );
 
-// ── IRIS EA "Today" business briefing ──
+// ── CLARA EA "Today" business briefing ──
 
 /**
  * GET /ea/today
@@ -1666,7 +1666,7 @@ adminCopilotRouter.post(
 adminCopilotRouter.get("/ea/today", async (req: Request, res: Response) => {
 	try {
 		const user = (req as any).user;
-		const briefing = await irisEaTodayService.getTodayBriefing(user.id);
+		const briefing = await claraEaTodayService.getTodayBriefing(user.id);
 		res.json(
 			successResponse(briefing, {
 				engine_version: briefing.engine_version,
@@ -1743,7 +1743,7 @@ adminCopilotRouter.put(
 /**
  * POST /ea/own-account/profit-target/sweep
  * Manually runs the withdrawal sweep (idempotent per cycle). Body: { dryRun?: boolean }.
- * Only stages an Iris-EA bank_transfer_draft — never moves money.
+ * Only stages a Clara-EA bank_transfer_draft — never moves money.
  */
 adminCopilotRouter.post(
 	"/ea/own-account/profit-target/sweep",
@@ -1763,7 +1763,7 @@ adminCopilotRouter.post(
 
 /**
  * GET /ea/bookings
- * Paginated list of Iris-EA travel, ticket, and appointment booking requests.
+ * Paginated list of Clara-EA travel, ticket, and appointment booking requests.
  */
 adminCopilotRouter.get("/ea/bookings", async (req: Request, res: Response) => {
 	try {
@@ -1789,7 +1789,7 @@ adminCopilotRouter.get("/ea/bookings", async (req: Request, res: Response) => {
 
 /**
  * POST /ea/bookings
- * Creates a new Iris-EA booking / appointment draft (FASP-AI v1.0 draft-only guardrail).
+ * Creates a new Clara-EA booking / appointment draft (FASP-AI v1.0 draft-only guardrail).
  */
 adminCopilotRouter.post("/ea/bookings", async (req: Request, res: Response) => {
 	try {
@@ -1814,7 +1814,7 @@ adminCopilotRouter.post("/ea/bookings", async (req: Request, res: Response) => {
 
 /**
  * POST /ea/bookings/:id/decision
- * Admin human-in-the-loop approval, completion, or cancellation of an Iris-EA booking draft.
+ * Admin human-in-the-loop approval, completion, or cancellation of a Clara-EA booking draft.
  */
 adminCopilotRouter.post(
 	"/ea/bookings/:id/decision",
@@ -1849,7 +1849,7 @@ adminCopilotRouter.post(
 
 /**
  * GET /desks/:role/status
- * Fetches real-time sub-agent telemetry, Iris executive briefing, and pending action drafts.
+ * Fetches real-time sub-agent telemetry, Clara executive briefing, and pending action drafts.
  */
 adminCopilotRouter.get("/desks/:role/status", async (req: Request, res: Response) => {
 	try {
@@ -1870,7 +1870,7 @@ adminCopilotRouter.get("/desks/:role/status", async (req: Request, res: Response
 
 /**
  * POST /desks/:role/audit
- * Triggers an on-demand deep autonomous audit by the specialized sub-agent (e.g. Iris-COO, Iris-CTO).
+ * Triggers an on-demand deep autonomous audit by the specialized sub-agent (e.g. Clara-COO, Clara-CTO).
  */
 adminCopilotRouter.post("/desks/:role/audit", async (req: Request, res: Response) => {
 	try {
@@ -1926,7 +1926,7 @@ adminCopilotRouter.post("/desks/:role/execute-action", async (req: Request, res:
 
 /**
  * GET /desks/master-mentorship
- * Retrieves Iris Copilot's master cross-desk coordination matrix and tailored executive mentorship directives.
+ * Retrieves Clara Copilot's master cross-desk coordination matrix and tailored executive mentorship directives.
  */
 adminCopilotRouter.get("/desks/master-mentorship", async (req: Request, res: Response) => {
 	try {
@@ -1940,7 +1940,7 @@ adminCopilotRouter.get("/desks/master-mentorship", async (req: Request, res: Res
 
 /**
  * POST /desks/mentorship-advice
- * Allows executives or team members to consult Iris Mentor on operational, financial, or regulatory challenges.
+ * Allows executives or team members to consult Clara Mentor on operational, financial, or regulatory challenges.
  */
 adminCopilotRouter.post("/desks/mentorship-advice", async (req: Request, res: Response) => {
 	try {
@@ -1962,7 +1962,7 @@ adminCopilotRouter.post("/desks/mentorship-advice", async (req: Request, res: Re
  * GET /desks/coo/ca-portal-operations
  * Returns live CA Portal operational telemetry (ITR filing assistance, TDS/GST/ROC
  * statutory filings, notice reconciliation queue, expiring DSC tokens & empanelled CAs)
- * formally owned and assisted by the Iris-COO Executive Desk.
+ * formally owned and assisted by the Clara-COO Executive Desk.
  */
 adminCopilotRouter.get("/desks/coo/ca-portal-operations", async (_req: Request, res: Response) => {
 	try {
@@ -2009,13 +2009,13 @@ adminCopilotRouter.get("/desks/cbo/academy-sop", async (_req: Request, res: Resp
 
 /**
  * POST /desks/cbo/academy-sop/evolve
- * Empowers Iris-CBO to autonomously evolve Green-Zone SOP parameters from live AQS audience telemetry
- * OR apply an explicit CBO/Executive Desk parameter override gated by the Iris-CCO Veto Firewall.
+ * Empowers Clara-CBO to autonomously evolve Green-Zone SOP parameters from live AQS audience telemetry
+ * OR apply an explicit CBO/Executive Desk parameter override gated by the Clara-CCO Veto Firewall.
  */
 adminCopilotRouter.post("/desks/cbo/academy-sop/evolve", async (req: Request, res: Response) => {
 	try {
 		const user = (req as any).user;
-		const actorId = user?.id || "iris-cbo-executive";
+		const actorId = user?.id || "clara-cbo-executive";
 
 		if (req.body && typeof req.body.parameterKey === "string") {
 			const parsed = sopAmendmentRequestSchema.safeParse(req.body);
@@ -2108,7 +2108,7 @@ adminCopilotRouter.post("/desks/cto/trigger-dr-drill", async (req: Request, res:
 
 /**
  * GET /ai-budget
- * Returns live OpenAI $20 paid fallback budget & spend telemetry for Iris-CFO Desk.
+ * Returns live OpenAI $20 paid fallback budget & spend telemetry for Clara-CFO Desk.
  */
 adminCopilotRouter.get("/ai-budget", async (_req: Request, res: Response) => {
 	try {
@@ -2141,18 +2141,18 @@ adminCopilotRouter.post("/ai-budget", async (req: Request, res: Response) => {
 
 		try {
 			await db.insert(aiAuditLogs).values({
-				agentType: "iris_cfo_agent",
+				agentType: "clara_cfo_agent",
 				agentAction: "update_openai_fallback_budget",
 				userId: user?.id,
 				userRole: user?.role,
 				entityType: "openai_fallback_budget",
 				entityId: "gpt-5-nano",
 				inputContext: { dailyCapUsd, totalCapUsd, paused, resetDaily },
-				outputSummary: `Iris-CFO updated OpenAI fallback budget: dailyCap=$${updated.dailyCapUsd}, totalCap=$${updated.totalCapUsd}, paused=${updated.paused}.`,
+				outputSummary: `Clara-CFO updated OpenAI fallback budget: dailyCap=$${updated.dailyCapUsd}, totalCap=$${updated.totalCapUsd}, paused=${updated.paused}.`,
 				approvalStatus: "approved",
 				approvingAdmin: user?.id || "admin",
 				confidenceScore: 1.0,
-				modelVersion: "Iris Core v3.0",
+				modelVersion: "Clara Core v3.0",
 				status: "success",
 			});
 		} catch {

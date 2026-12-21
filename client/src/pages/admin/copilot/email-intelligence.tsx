@@ -198,7 +198,7 @@ export default function EmailIntelligencePage() {
 	return (
 		<div style={s.page}>
 			<div style={s.topbar}>
-				<Link href="/admin/iris-ea">
+				<Link href="/admin/clara-ea">
 					<span style={{ fontSize: "1.25rem", cursor: "pointer" }}>←</span>
 				</Link>
 				<span style={{ fontSize: "1.25rem" }}>📧</span>

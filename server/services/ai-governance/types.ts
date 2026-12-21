@@ -46,7 +46,7 @@ export type DecisionType = "APPROVE" | "MODIFY" | "BLOCK";
 
 export interface ValidationViolation {
 	module: string;
-	severity: "MINOR" | "CRITICAL";
+	severity: "MINOR" | "MEDIUM" | "CRITICAL";
 	message: string;
 	code: string;
 }

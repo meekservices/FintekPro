@@ -1,18 +1,18 @@
 /**
- * @file server/core/iris-ea-briefing.ts
- * @description Pure, deterministic ranking logic for the IRIS EA "Today" business briefing.
+ * @file server/core/clara-ea-briefing.ts
+ * @description Pure, deterministic ranking logic for the CLARA EA "Today" business briefing.
  *
- * IRIS EA is a Decision Support System (FASP-AI v1.0): it ranks and explains recommended next steps
+ * CLARA EA is a Decision Support System (FASP-AI v1.0): it ranks and explains recommended next steps
  * for the Admin; it never executes them. Recommendations below the confidence threshold are
  * downgraded and flagged for human verification.
  *
  * Same input → same output (no randomness, no I/O).
  */
 
-export const IRIS_EA_BRIEFING_ENGINE_VERSION = "iris-ea-today@1.0.0";
-export const IRIS_EA_MODEL_VERSION = "Iris-EA Core v3.0";
+export const CLARA_EA_BRIEFING_ENGINE_VERSION = "clara-ea-today@1.0.0";
+export const CLARA_EA_MODEL_VERSION = "Clara-EA Core v3.0";
 /** Below this confidence a recommendation is downgraded and marked "verify with a human". */
-export const IRIS_EA_CONFIDENCE_THRESHOLD = 0.6;
+export const CLARA_EA_CONFIDENCE_THRESHOLD = 0.6;
 
 export type BriefingUrgency = "high" | "medium" | "low";
 export type BriefingDomain =
@@ -77,7 +77,7 @@ export function rankBriefingRecommendations(
 			const confidence = Number.isFinite(c.confidenceScore)
 				? Math.min(1, Math.max(0, c.confidenceScore))
 				: 0;
-			const lowConfidence = confidence < IRIS_EA_CONFIDENCE_THRESHOLD;
+			const lowConfidence = confidence < CLARA_EA_CONFIDENCE_THRESHOLD;
 			const effectiveUrgency = lowConfidence ? DOWNGRADE[c.urgency] : c.urgency;
 			return {
 				...c,

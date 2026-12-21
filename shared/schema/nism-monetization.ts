@@ -317,7 +317,7 @@ export const academyYoutubeVideos = pgTable(
 		invideoArchived: boolean("invideo_archived").notNull().default(false),
 		retryCount: integer("retry_count").notNull().default(0),
 		lastError: text("last_error"),
-		// Live YouTube audience quality telemetry (YT-SOP v3.5.0 — Iris-CBO governed)
+		// Live YouTube audience quality telemetry (YT-SOP v3.5.0 — Clara-CBO governed)
 		viewsCount: integer("views_count").notNull().default(0),
 		likesCount: integer("likes_count").notNull().default(0),
 		commentsCount: integer("comments_count").notNull().default(0),
@@ -369,8 +369,8 @@ export type InsertAcademyLearnerPracticeStateRow = typeof academyLearnerPractice
 
 /**
  * Executive Desk Self-Evolving SOP Amendments Ledger (YT-SOP v3.5.0).
- * Stores versioned Green-Zone SOP modifications auto-applied by Iris-CBO (after passing
- * the deterministic Iris-CCO Regulatory Veto Firewall) and any Red-Zone drafts awaiting sign-off.
+ * Stores versioned Green-Zone SOP modifications auto-applied by Clara-CBO (after passing
+ * the deterministic Clara-CCO Regulatory Veto Firewall) and any Red-Zone drafts awaiting sign-off.
  */
 export const academySopAmendments = pgTable(
 	"academy_sop_amendments",

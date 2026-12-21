@@ -48,14 +48,51 @@ export interface CreditApplication {
 	updatedAt: string;
 }
 
+export interface CreditEligibility {
+	score: number;
+	approvedAmount: number;
+	riskTier: "LOW" | "MEDIUM" | "HIGH";
+	reasons: string[];
+	breakdown: {
+		assetBackedScore: number;
+		liabilityScore: number;
+		kycScore: number;
+	};
+}
+
+/**
+ * Purpose: Unwraps the standard FintekPro API envelope `{ success, data, meta }` returned by MPAL endpoints.
+ * Inputs: `raw` - Raw JSON payload returned by `getQueryFn`.
+ * Outputs: The unwrapped `data` field when present on an object, otherwise `raw` cast to `T | undefined`.
+ * Edge cases: Returns `undefined` when `raw` is null/undefined; passes through already-unwrapped values safely.
+ */
+export function unwrapMpalResponse<T>(raw: unknown): T | undefined {
+	if (raw !== null && typeof raw === "object" && "data" in raw) {
+		return (raw as { data: T }).data;
+	}
+	return raw as T | undefined;
+}
+
+/**
+ * Purpose: Safely unwraps an MPAL list endpoint response into a guaranteed array.
+ * Inputs: `raw` - Raw JSON payload (envelope or raw array) returned by `getQueryFn`.
+ * Outputs: Array of `T` items, or an empty array when the payload is missing or not an array.
+ * Edge cases: Never throws on null, undefined, primitives, or non-array error objects.
+ */
+export function unwrapMpalArray<T>(raw: unknown): T[] {
+	const payload = unwrapMpalResponse<unknown>(raw);
+	return Array.isArray(payload) ? (payload as T[]) : [];
+}
+
 // ==========================================
 // Financial Profile Hooks
 // ==========================================
 
 export function useUnifiedFinancialProfile() {
-	return useQuery<UnifiedFinancialProfile>({
+	return useQuery<unknown, Error, UnifiedFinancialProfile | undefined>({
 		queryKey: ["/api/mpal/financial-profile"],
 		// Fetch user's unified financial profile from MPAL
+		select: (raw) => unwrapMpalResponse<UnifiedFinancialProfile>(raw),
 	});
 }
 
@@ -64,24 +101,16 @@ export function useUnifiedFinancialProfile() {
 // ==========================================
 
 export function useCreditProducts() {
-	return useQuery<CreditProduct[]>({
+	return useQuery<unknown, Error, CreditProduct[]>({
 		queryKey: ["/api/mpal/credit/products"],
+		select: (raw) => unwrapMpalArray<CreditProduct>(raw),
 	});
 }
 
 export function useCreditEligibility() {
-	return useQuery<{
-		score: number;
-		approvedAmount: number;
-		riskTier: "LOW" | "MEDIUM" | "HIGH";
-		reasons: string[];
-		breakdown: {
-			assetBackedScore: number;
-			liabilityScore: number;
-			kycScore: number;
-		};
-	}>({
+	return useQuery<unknown, Error, CreditEligibility | undefined>({
 		queryKey: ["/api/mpal/credit/eligibility"],
+		select: (raw) => unwrapMpalResponse<CreditEligibility>(raw),
 	});
 }
 
@@ -117,8 +146,9 @@ export function useSubmitCreditApplication() {
 }
 
 export function useCreditApplications() {
-	return useQuery<CreditApplication[]>({
+	return useQuery<unknown, Error, CreditApplication[]>({
 		queryKey: ["/api/mpal/credit/applications"],
+		select: (raw) => unwrapMpalArray<CreditApplication>(raw),
 	});
 }
 
@@ -129,15 +159,17 @@ export function useCreditApplications() {
 export function useBrokerMarketData(
 	assetClass: "US_EQUITY" | "INDIAN_EQUITY" | "MUTUAL_FUND" | "UNLISTED",
 ) {
-	return useQuery({
+	return useQuery<unknown, Error, unknown[]>({
 		queryKey: ["/api/mpal/broker", assetClass, "quotes"],
+		select: (raw) => unwrapMpalArray<unknown>(raw),
 	});
 }
 
 export function useBrokerPositions(
 	assetClass: "US_EQUITY" | "INDIAN_EQUITY" | "MUTUAL_FUND" | "UNLISTED",
 ) {
-	return useQuery({
+	return useQuery<unknown, Error, unknown[]>({
 		queryKey: ["/api/mpal/broker", assetClass, "positions"],
+		select: (raw) => unwrapMpalArray<unknown>(raw),
 	});
 }

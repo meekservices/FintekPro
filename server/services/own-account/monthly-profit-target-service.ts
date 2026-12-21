@@ -7,7 +7,7 @@
  *   2. Compute live expiry-to-expiry cycle P&L from `prop_paper_*` tables and expose a cached,
  *      RISK-REDUCING sizing guard consumed by the prop algo engine (multiplier ∈ [0, 1]).
  *   3. On the withdrawal date (5th of the month after NSE monthly expiry, next trading day if holiday),
- *      stage an Iris-EA own-account `bank_transfer_draft` for LIVE engines only. Paper-mode profits are
+ *      stage an Clara-EA own-account `bank_transfer_draft` for LIVE engines only. Paper-mode profits are
  *      reported as simulated and never drafted. Two withdrawal modes:
  *        - "reserve" (v2.0 default): FIXED amount = target % of enrollment principal, paid only from the
  *          accumulated realized profit reserve above principal, after a warm-up buffer. Principal is never paid out.
@@ -15,7 +15,7 @@
  *      The backtest (NIFTY+VIX 2015–2026) showed the legacy mode + profit-side throttles eroded capital.
  *
  * Compliance (GCR v1.0 + FASP-AI v1.0 + FINTEK-POL-PRO-ALGO-2026-01):
- *   - Never executes a bank transfer: drafts go through the existing 2-step Iris-EA confirmation + bank OTP.
+ *   - Never executes a bank transfer: drafts go through the existing 2-step Clara-EA confirmation + bank OTP.
  *   - Idempotent sweep keyed by cycleId (`own_account_profit_sweep:<cycleId>`).
  *   - Self-healing: guard evaluation failures fall back to a conservative 0.5x multiplier, never crash the engine.
  *   - Structured logs { event, user_id, latency_ms, status } + audit trail for every sweep.
@@ -474,7 +474,7 @@ class MonthlyProfitTargetService {
 	/**
 	 * Purpose: Sum of non-rejected withdrawals drafted since principal was locked.
 	 * Inputs: config. Outputs: { withdrawnToDateInr, withdrawalsStarted }.
-	 * Edge cases: Drafts rejected in Iris-EA are excluded (money stays in the reserve).
+	 * Edge cases: Drafts rejected in Clara-EA are excluded (money stays in the reserve).
 	 *             Engine equity does not reflect external bank transfers, so drafted amounts are subtracted here.
 	 */
 	async getWithdrawnToDate(config: MonthlyProfitTargetConfig): Promise<{ withdrawnToDateInr: number; withdrawalsStarted: boolean }> {
@@ -555,14 +555,14 @@ class MonthlyProfitTargetService {
 			calendar,
 			recentSweeps: recentSweeps.map((r) => r.value as SweepResult),
 			disclaimer:
-				"Own-account proprietary trading. Sizing guards only reduce risk; nothing here guarantees returns. Withdrawals are a fixed amount paid only from realized LIVE profit above locked principal (principal is never withdrawn) and require 2-step Iris-EA confirmation plus bank OTP. Past backtest results do not assure future performance.",
+				"Own-account proprietary trading. Sizing guards only reduce risk; nothing here guarantees returns. Withdrawals are a fixed amount paid only from realized LIVE profit above locked principal (principal is never withdrawn) and require 2-step Clara-EA confirmation plus bank OTP. Past backtest results do not assure future performance.",
 			engine_version: MONTHLY_PROFIT_TARGET_ENGINE_VERSION,
 			calculation_timestamp: now.toISOString(),
 		};
 	}
 
 	/**
-	 * Purpose: Withdrawal sweep — on/after the due withdrawal date, stage an Iris-EA bank transfer draft
+	 * Purpose: Withdrawal sweep — on/after the due withdrawal date, stage an Clara-EA bank transfer draft
 	 *          for the completed cycle's REALIZED LIVE profit (capped at target % of capital and available cash).
 	 * Inputs: now, options { dryRun, triggeredBy }.
 	 * Outputs: SweepResult (idempotent per cycleId; BLOCKED results may be retried).
@@ -745,7 +745,7 @@ class MonthlyProfitTargetService {
 			});
 			return persist({
 				...common, status: "DRAFTED", ...sweepMeta, draftActionId: draft.action.id,
-				message: `Drafted ₹${sweep.amountInr.toLocaleString("en-IN")} withdrawal for cycle ${cycle.cycleId}. Approve in Iris-EA (2-step) and complete bank OTP.`,
+				message: `Drafted ₹${sweep.amountInr.toLocaleString("en-IN")} withdrawal for cycle ${cycle.cycleId}. Approve in Clara-EA (2-step) and complete bank OTP.`,
 				retryable: false,
 			});
 		} catch (err) {

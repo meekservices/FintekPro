@@ -188,7 +188,7 @@ async function runJobBody(): Promise<number> {
 				boilerplate_fallbacks: boilerplateFallbackCount,
 			};
 
-			// Automated Iris-CIO Morning Scorecard to Google Chat / Gmail (non-fatal)
+			// Automated Clara-CIO Morning Scorecard to Google Chat / Gmail (non-fatal)
 			try {
 				const { workspaceInstitutionalBridge } = await import(
 					"../server/services/workspace-institutional-bridge"
@@ -204,7 +204,7 @@ async function runJobBody(): Promise<number> {
 					exchangeNote,
 				});
 			} catch (scorecardErr) {
-				logger.warn(`[${JOB_NAME}] Iris-CIO Morning Scorecard dispatch skipped (non-fatal)`, {
+				logger.warn(`[${JOB_NAME}] Clara-CIO Morning Scorecard dispatch skipped (non-fatal)`, {
 					error: scorecardErr instanceof Error ? scorecardErr.message : String(scorecardErr),
 				});
 			}

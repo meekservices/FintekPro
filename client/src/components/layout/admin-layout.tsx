@@ -109,8 +109,8 @@ interface NavItem {
 	badge?: string;
 }
 
-/** Routes rendered inside the IRIS EA shell — highlight the single "IRIS EA" sidebar entry. */
-const IRIS_EA_OWNED_ROUTES = /^\/admin\/(copilot(\/|$)|(coo|cfo|cbo|cco|cto|cio|ea)-desk$|executive-desk$)/;
+/** Routes rendered inside the CLARA EA shell — highlight the single "CLARA EA" sidebar entry. */
+const CLARA_EA_OWNED_ROUTES = /^\/admin\/(copilot(\/|$)|(coo|cfo|cbo|cco|cto|cio|ea)-desk$|executive-desk$)/;
 
 interface NavCategory {
 	id: string;
@@ -148,8 +148,8 @@ const navCategories: NavCategory[] = [
 				description: "Human-in-the-loop approvals & exception queue",
 			},
 			{
-				title: "IRIS EA",
-				href: "/admin/iris-ea",
+				title: "CLARA EA",
+				href: "/admin/clara-ea",
 				icon: Bot,
 				description:
 					"Executive Assistant: today's brief, business health, risk, comms, approvals & advisory desks",
@@ -464,8 +464,8 @@ export function AdminLayout({ children }: AdminLayoutProps) {
 
 	const isHrefActive = (href: string): boolean => {
 		const path = hrefPath(href);
-		// IRIS EA owns its module routes (/admin/copilot/*, /admin/*-desk) inside one shell
-		if (path === "/admin/iris-ea" && IRIS_EA_OWNED_ROUTES.test(location)) return true;
+		// CLARA EA owns its module routes (/admin/copilot/*, /admin/*-desk) inside one shell
+		if (path === "/admin/clara-ea" && CLARA_EA_OWNED_ROUTES.test(location)) return true;
 		if (location !== path && !location.startsWith(path + "/")) return false;
 		const queryPart = href.includes("?") ? href.split("?")[1] : null;
 		if (!queryPart) return true;

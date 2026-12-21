@@ -44,7 +44,7 @@ test("AQS engine: deterministic scoring across winner, optimize, and pivot video
 	assert.ok(weak.aqsScore < 50);
 });
 
-test("Iris-CCO Veto Firewall: allows bounded Green-Zone SOP edits and hard-vetoes Red-Zone / out-of-bounds edits", () => {
+test("Clara-CCO Veto Firewall: allows bounded Green-Zone SOP edits and hard-vetoes Red-Zone / out-of-bounds edits", () => {
 	const greenOk = evaluateSopAmendmentCompliance({
 		parameterKey: "shorts_per_day",
 		previousValue: 2,
@@ -88,7 +88,7 @@ test("Iris-CCO Veto Firewall: allows bounded Green-Zone SOP edits and hard-vetoe
 	assert.equal(outOfBounds.status, "vetoed");
 });
 
-test("Iris-CBO Evolution Engine: autonomously generates Green-Zone SOP upgrades from live audience taste", () => {
+test("Clara-CBO Evolution Engine: autonomously generates Green-Zone SOP upgrades from live audience taste", () => {
 	const proposals = recommendExecutiveSopEvolutions(
 		{
 			totalPublished: 16,

@@ -389,10 +389,10 @@ export function EnhancedNavigation() {
 					badge: "AI",
 				},
 				{
-					name: "Ask Iris (AI Co-pilot)",
+					name: "Ask Clara (AI Co-pilot)",
 					href: "/chat",
 					icon: MessageSquare,
-					description: "Iris by FintekPro decision support copilot",
+					description: "Clara by FintekPro decision support copilot",
 					badge: "AI",
 				},
 			],

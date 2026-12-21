@@ -1036,6 +1036,25 @@ export type AiAdvisoryDecisionLedger = typeof aiAdvisoryDecisionLedger.$inferSel
 export type InsertAiAdvisoryDecisionLedger = typeof aiAdvisoryDecisionLedger.$inferInsert;
 export const insertAiAdvisoryDecisionLedgerSchema = createInsertSchema(aiAdvisoryDecisionLedger);
 
+// ── Append-only RIA Escalation Records (keeps ai_advisory_decision_ledger strictly WORM) ──
+export const aiAdvisoryRiaEscalations = pgTable("ai_advisory_ria_escalations", {
+  id: serial("id").primaryKey(),
+  decisionId: varchar("decision_id", { length: 255 }).notNull(),
+  action: varchar("action", { length: 50 }).notNull().default("DOWNGRADED"),
+  reason: text("reason").notNull(),
+  escalatedBy: varchar("escalated_by", { length: 255 }).notNull(),
+  source: varchar("source", { length: 50 }).notNull().default("api"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("uq_ai_adv_ria_esc_decision").on(table.decisionId),
+  index("idx_ai_adv_ria_esc_created").on(table.createdAt),
+]);
+
+export type AiAdvisoryRiaEscalation = typeof aiAdvisoryRiaEscalations.$inferSelect;
+export type InsertAiAdvisoryRiaEscalation = typeof aiAdvisoryRiaEscalations.$inferInsert;
+export const insertAiAdvisoryRiaEscalationSchema = createInsertSchema(aiAdvisoryRiaEscalations);
+
 // ARSE: Recommendations tracked for scoring
 export const arRecommendations = pgTable("ar_recommendations", {
   id: varchar("id", { length: 255 }).primaryKey(),

@@ -77,7 +77,7 @@ interface DeskConfig {
 	themeColor: string;
 	lightBg: string;
 	borderTheme: string;
-	irisBrief: string;
+	claraBrief: string;
 	kpis: Array<{
 		label: string;
 		value: string;
@@ -114,7 +114,7 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		themeColor: "from-blue-600 to-indigo-700",
 		lightBg: "bg-blue-500/10 text-blue-500",
 		borderTheme: "border-blue-500/20",
-		irisBrief:
+		claraBrief:
 			"Platform operations are running at 99.98% SLA compliance. Median Smart KYC processing time is 3.8 minutes. 14 manual exception documents require Maker-Checker sign-off. T+1 trade reconciliation matched 99.4% of today's exchange executions cleanly.",
 		kpis: [
 			{
@@ -210,7 +210,7 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		themeColor: "from-emerald-600 to-teal-700",
 		lightBg: "bg-emerald-500/10 text-emerald-500",
 		borderTheme: "border-emerald-500/20",
-		irisBrief:
+		claraBrief:
 			"Gross brokerage & order-flow revenue reached ₹48.2L this month (+14.2% MoM), led by unlisted secondary trades and Upstox F&O volume. ₹12.8L in verified partner payout claims are queued for disbursement. Vendor API burn is 3.1% of gross margin.",
 		kpis: [
 			{
@@ -305,7 +305,7 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		themeColor: "from-amber-500 to-orange-600",
 		lightBg: "bg-amber-500/10 text-amber-500",
 		borderTheme: "border-amber-500/20",
-		irisBrief:
+		claraBrief:
 			"Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM) driven by secondary unlisted equity spreads and bond placements. Marketplace GTV accelerated to ₹18.6 Cr (+22.4% WoW). Active syndication pipeline expanded to ₹38.5 Cr across 14 institutional mandates. Net monetization take-rate widened by +12 bps to 1.85%.",
 		kpis: [
 			{
@@ -400,7 +400,7 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		themeColor: "from-purple-600 to-indigo-800",
 		lightBg: "bg-purple-500/10 text-purple-500",
 		borderTheme: "border-purple-500/20",
-		irisBrief:
+		claraBrief:
 			"Compliance posture is 100% NOMINAL with zero regulatory breaches. SEBI MF 2026 True-to-Label Scheme categorisation audit passed for 412 schemes. Desk licensing circuit breakers and order kill-switches are in active standby with 0 quarantined trades.",
 		kpis: [
 			{
@@ -495,7 +495,7 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		themeColor: "from-cyan-600 to-blue-800",
 		lightBg: "bg-cyan-500/10 text-cyan-500",
 		borderTheme: "border-cyan-500/20",
-		irisBrief:
+		claraBrief:
 			"Core API uptime is 99.98% in asia-south1. SEBI CSCRF resilience compliance score is 98.4% with sub-2ms NTP atomic clock sync (NPL standard). DR RPO (1.8m) and RTO (14m) exceed statutory benchmarks. Upstox WebSocket feed tick latency is 38ms with active circuit breaker auto-heal. Production container images verified with 0 critical CVEs.",
 		kpis: [
 			{
@@ -592,8 +592,8 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		themeColor: "from-violet-600 to-purple-700",
 		lightBg: "bg-violet-500/10 text-violet-500",
 		borderTheme: "border-violet-500/20",
-		irisBrief:
-			"Iris-CIO continuously audits POTD engine telemetry, Sentinel data-quality scorecards, universe data sufficiency coverage, UICS adverse quarantines, and institutional tearsheet attribution (Sharpe, Sortino, Information Ratio) to surface human-approved improvement proposals.",
+		claraBrief:
+			"Clara-CIO continuously audits POTD engine telemetry, Sentinel data-quality scorecards, universe data sufficiency coverage, UICS adverse quarantines, and institutional tearsheet attribution (Sharpe, Sortino, Information Ratio) to surface human-approved improvement proposals.",
 		kpis: [
 			{
 				label: "POTD Executive Grade",
@@ -670,15 +670,15 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 	ea: {
 		role: "ea",
 		title: "Executive Assistant",
-		executiveName: "Iris-EA Command Desk",
+		executiveName: "Clara-EA Command Desk",
 		badge: "Inbox, Calendar & Concierge",
 		icon: Sparkles,
 		tagline: "Admin-controlled Gmail triage, 2-step approved client replies, Google Calendar/Meet scheduling & travel/ticket bookings",
 		themeColor: "from-sky-600 to-blue-700",
 		lightBg: "bg-sky-500/10 text-sky-500",
 		borderTheme: "border-sky-500/20",
-		irisBrief:
-			"Iris-EA monitors your Google Workspace inbox via DWD, drafts SEBI-compliant client replies, stages Google Meet/Calendar appointments, and prepares travel & concierge checklists. Every external send or booking requires 2-step Admin confirmation (FASP-AI v1.0).",
+		claraBrief:
+			"Clara-EA monitors your Google Workspace inbox via DWD, drafts SEBI-compliant client replies, stages Google Meet/Calendar appointments, and prepares travel & concierge checklists. Every external send or booking requires 2-step Admin confirmation (FASP-AI v1.0).",
 		kpis: [
 			{
 				label: "Gmail Reply Control",
@@ -700,7 +700,7 @@ const DESK_CONFIGS: Record<ExecutiveRole, DeskConfig> = {
 		actionItems: [
 			{
 				id: "ea-open-control-center",
-				title: "Open Iris-EA Control Center (Travel, Tickets & Appointments)",
+				title: "Open Clara-EA Control Center (Travel, Tickets & Appointments)",
 				category: "Concierge",
 				urgency: "medium",
 				amountOrImpact: "Booking Queue",
@@ -850,7 +850,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 	const mentorshipData = mentorshipResponse?.data;
 	const currentDirective = mentorshipData?.deskDirectives?.[currentRole];
 
-	// ── Live LLM-Grounded "Ask Iris Mentor" Coach Mutation ──────────────────────
+	// ── Live LLM-Grounded "Ask Clara Mentor" Coach Mutation ──────────────────────
 	const [mentorQuestion, setMentorQuestion] = useState("");
 	const [mentorAnswer, setMentorAnswer] = useState<{
 		mentorGuidance: string;
@@ -876,7 +876,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		},
 		onError: (err: any) => {
 			toast({
-				title: "Iris Mentor Unavailable",
+				title: "Clara Mentor Unavailable",
 				description: err.message,
 				variant: "destructive",
 			});
@@ -892,7 +892,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		onSuccess: (data) => {
 			queryClient.invalidateQueries({ queryKey: ["/api/admin/copilot/desks", currentRole, "status"] });
 			toast({
-				title: `Iris-${currentRole.toUpperCase()} Audit Completed`,
+				title: `Clara-${currentRole.toUpperCase()} Audit Completed`,
 				description:
 					data?.data?.auditSummary ||
 					`Autonomous audit completed across 14 operational checks with 0 critical exceptions.`,
@@ -1117,10 +1117,10 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		onSuccess: (res) => {
 			const applied = res?.data?.appliedAmendments?.length ?? 0;
 			toast({
-				title: applied > 0 ? `Iris-CBO Auto-Evolved ${applied} SOP Rule(s)` : "SOP Parameters Already Optimal",
+				title: applied > 0 ? `Clara-CBO Auto-Evolved ${applied} SOP Rule(s)` : "SOP Parameters Already Optimal",
 				description:
 					applied > 0
-						? "Green-Zone YT-SOP v3.5.0 amendments passed Iris-CCO Veto Firewall and are live."
+						? "Green-Zone YT-SOP v3.5.0 amendments passed Clara-CCO Veto Firewall and are live."
 						: `Evaluated ${res?.data?.telemetry?.scoredVideos ?? 0} live videos (AQS ${res?.data?.telemetry?.avgAqsScore ?? 0}/100).`,
 			});
 			refetchDualSop();
@@ -1198,7 +1198,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 			refetchAiBudget();
 			toast({
 				title: "OpenAI Fallback Budget Updated",
-				description: "Iris-CFO spend guardrails updated.",
+				description: "Clara-CFO spend guardrails updated.",
 			});
 		},
 		onError: (err: any) => {
@@ -2031,12 +2031,12 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 							onClick={() => navigate("/admin/chat")}
 						>
 							<Sparkles className="h-4 w-4" />
-							<span>Ask Iris {currentRole.toUpperCase()}</span>
+							<span>Ask Clara {currentRole.toUpperCase()}</span>
 						</Button>
 					</div>
 				</div>
 
-				{/* Iris AI Executive Intelligence Summary Box */}
+				{/* Clara AI Executive Intelligence Summary Box */}
 				<div className="mt-6 p-4 rounded-xl border border-indigo-500/20 bg-indigo-500/5 dark:bg-indigo-950/20 relative">
 					<div className="flex items-start gap-3">
 						<div className="h-7 w-7 rounded-lg bg-indigo-600 flex items-center justify-center text-white flex-shrink-0 mt-0.5 shadow-sm">
@@ -2046,7 +2046,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<div className="flex items-center gap-2">
 									<span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
-										Iris Autonomous Briefing · {currentRole.toUpperCase()} Perspective
+										Clara Autonomous Briefing · {currentRole.toUpperCase()} Perspective
 									</span>
 									<Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 border-indigo-500/40 text-indigo-500 font-mono">
 										Confidence: {Math.round((deskData?.confidenceScore ?? 0.98) * 100)}%
@@ -2060,10 +2060,10 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 								</span>
 							</div>
 							<p className="text-sm text-foreground/90 leading-relaxed font-normal">
-								{deskData?.executiveBrief || config.irisBrief}
+								{deskData?.executiveBrief || config.claraBrief}
 							</p>
 							<div className="flex items-center gap-3 pt-1 text-[11px] text-muted-foreground">
-								<span>Model: <strong className="font-mono text-foreground/80">{deskData?.modelVersion ?? "Iris Core v3.0 / gemini-2.5-flash"}</strong></span>
+								<span>Model: <strong className="font-mono text-foreground/80">{deskData?.modelVersion ?? "Clara Core v3.0 / gemini-2.5-flash"}</strong></span>
 								<span>·</span>
 								<span>FASP-AI Decision Support Mode: <strong className="text-emerald-600 dark:text-emerald-400 font-medium">Human Maker-Checker Enforced</strong></span>
 							</div>
@@ -2081,7 +2081,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 									Dual-Asset Media Governance &amp; Self-Evolving SOP ({dualSop.sop_version})
 								</span>
 								<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600">
-									Iris-CCO Veto Firewall Active
+									Clara-CCO Veto Firewall Active
 								</Badge>
 							</div>
 							<Button
@@ -2174,7 +2174,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					</div>
 				)}
 
-				{/* Iris-CFO OpenAI $20 Paid Fallback Guard */}
+				{/* Clara-CFO OpenAI $20 Paid Fallback Guard */}
 				{currentRole === "cfo" && aiBudget && (
 					<div className="mt-4 p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 dark:bg-emerald-950/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
 						<div className="space-y-1">
@@ -2219,7 +2219,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 				)}
 			</div>
 
-			{/* Iris AI Master Orchestrator & Team Mentorship Directive */}
+			{/* Clara AI Master Orchestrator & Team Mentorship Directive */}
 			<Card className="border border-indigo-500/30 bg-gradient-to-br from-indigo-950/20 via-card to-card overflow-hidden shadow-sm">
 				<CardHeader className="pb-3">
 					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2230,7 +2230,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 							<div>
 								<div className="flex flex-wrap items-center gap-2">
 									<CardTitle className="text-sm font-bold flex items-center gap-1.5 text-foreground">
-										<span>Iris AI Team Mentorship & Cross-Agent Orchestrator</span>
+										<span>Clara AI Team Mentorship & Cross-Agent Orchestrator</span>
 									</CardTitle>
 									<Badge variant="outline" className="text-[10px] font-mono border-indigo-500/40 text-indigo-500">
 										<Network className="h-3 w-3 mr-1" />
@@ -2249,7 +2249,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 							onClick={() => navigate("/admin/chat")}
 						>
 							<Brain className="h-3.5 w-3.5" />
-							<span>Consult Iris Mentor</span>
+							<span>Consult Clara Mentor</span>
 						</Button>
 					</div>
 				</CardHeader>
@@ -2287,7 +2287,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 						</div>
 					)}
 
-					{/* Interactive Ask Iris Mentor (Live LLM-Grounded Coach) */}
+					{/* Interactive Ask Clara Mentor (Live LLM-Grounded Coach) */}
 					<div className="p-3 rounded-lg bg-muted/40 border border-indigo-500/20 space-y-2.5">
 						<div className="flex flex-col sm:flex-row gap-2">
 							<input
@@ -2299,7 +2299,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 										mentorshipAdviceMutation.mutate(mentorQuestion.trim());
 									}
 								}}
-								placeholder={`Ask Iris Mentor about ${config.title} KPIs, risks, or SEBI compliance...`}
+								placeholder={`Ask Clara Mentor about ${config.title} KPIs, risks, or SEBI compliance...`}
 								className="flex-1 h-8 px-3 rounded-md border border-border bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
 							/>
 							<Button
@@ -2309,7 +2309,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 								onClick={() => mentorshipAdviceMutation.mutate(mentorQuestion.trim())}
 							>
 								<Brain className="h-3.5 w-3.5" />
-								<span>{mentorshipAdviceMutation.isPending ? "Consulting..." : "Ask Iris"}</span>
+								<span>{mentorshipAdviceMutation.isPending ? "Consulting..." : "Ask Clara"}</span>
 							</Button>
 						</div>
 						{mentorAnswer && (
@@ -2869,7 +2869,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 												{tab.label} Cockpit Active
 											</p>
 											<p className="text-xs text-muted-foreground max-w-md mx-auto">
-												Live continuous telemetry is monitored by Iris AI. You can inspect deep forensic records or trigger automated reconciliation batches directly.
+												Live continuous telemetry is monitored by Clara AI. You can inspect deep forensic records or trigger automated reconciliation batches directly.
 											</p>
 										</div>
 										<div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -2888,7 +2888,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 												onClick={() => navigate("/admin/chat")}
 											>
 												<Sparkles className="h-3.5 w-3.5 mr-1.5" />
-												Consult Iris Assistant
+												Consult Clara Assistant
 											</Button>
 										</div>
 									</div>

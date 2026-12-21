@@ -76,7 +76,7 @@ const partnerNavSections: NavSection[] = [
 				badge: "Live",
 			},
 			{
-				title: "Ask Iris AI",
+				title: "Ask Clara AI",
 				href: "/partner/chat",
 				icon: MessageSquare,
 				description: "Tax, ROC, advisory & proposal co-pilot",

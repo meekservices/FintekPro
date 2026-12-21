@@ -1,11 +1,11 @@
 /**
- * @file server/services/admin-copilot/irisEaTodayService.ts
- * @description IRIS EA "Today" briefing — one ranked list of what the Admin should look at today
+ * @file server/services/admin-copilot/claraEaTodayService.ts
+ * @description CLARA EA "Today" briefing — one ranked list of what the Admin should look at today
  *              to keep the FintekPro business healthy.
  *
  * Sources (all read-only):
  *   - Executive desks (COO, CFO, CBO, CCO, CTO, CIO, EA) → pending action drafts + health + brief
- *   - Iris approval backlog (`ai_admin_tasks` with status = draft, grouped by source)
+ *   - Clara approval backlog (`ai_admin_tasks` with status = draft, grouped by source)
  *   - Own-account monthly profit target guard state (prop desk risk halts)
  *
  * FASP-AI v1.0: Decision support only. Every recommendation links to a review screen where the Admin
@@ -24,15 +24,15 @@ import {
 } from "./executiveSubAgents";
 import { monthlyProfitTargetService } from "../own-account/monthly-profit-target-service";
 import {
-	IRIS_EA_BRIEFING_ENGINE_VERSION,
-	IRIS_EA_CONFIDENCE_THRESHOLD,
-	IRIS_EA_MODEL_VERSION,
+	CLARA_EA_BRIEFING_ENGINE_VERSION,
+	CLARA_EA_CONFIDENCE_THRESHOLD,
+	CLARA_EA_MODEL_VERSION,
 	rankBriefingRecommendations,
 	summariseBusinessHealth,
 	type BriefingCandidate,
 	type BriefingDomain,
 	type RankedRecommendation,
-} from "../../core/iris-ea-briefing";
+} from "../../core/clara-ea-briefing";
 
 const DESK_ROLES: ExecutiveRole[] = ["coo", "cfo", "cbo", "cco", "cto", "cio", "ea"];
 const SOURCE_TIMEOUT_MS = 4_000;
@@ -57,7 +57,7 @@ export interface DeskPulse {
 	reviewRoute: string;
 }
 
-export interface IrisEaTodayBriefing {
+export interface ClaraEaTodayBriefing {
 	headline: string;
 	businessHealth: "optimal" | "degraded" | "alert";
 	recommendations: RankedRecommendation[];
@@ -109,12 +109,12 @@ export function deskStatusToCandidates(status: DeskSubAgentStatus): BriefingCand
 		}));
 }
 
-class IrisEaTodayService {
+class ClaraEaTodayService {
 	/**
 	 * Purpose: Builds the Admin's "Today" briefing.
-	 * Inputs: adminUserId. Outputs: IrisEaTodayBriefing (partial results + warnings on source failure).
+	 * Inputs: adminUserId. Outputs: ClaraEaTodayBriefing (partial results + warnings on source failure).
 	 */
-	async getTodayBriefing(adminUserId: string, now: Date = new Date()): Promise<IrisEaTodayBriefing> {
+	async getTodayBriefing(adminUserId: string, now: Date = new Date()): Promise<ClaraEaTodayBriefing> {
 		const startMs = Date.now();
 		const warnings: string[] = [];
 		const candidates: BriefingCandidate[] = [];
@@ -159,7 +159,7 @@ class IrisEaTodayService {
 			}
 		});
 
-		// 2) Approval backlog across Iris modules
+		// 2) Approval backlog across Clara modules
 		let pendingApprovals = { total: 0, bySource: {} as Record<string, number> };
 		try {
 			const rows = await withTimeout(
@@ -207,7 +207,7 @@ class IrisEaTodayService {
 						`sizing multiplier ${guard.multiplier.toFixed(2)}x`,
 						`expected P&L to date ${guard.explainability.intermediate.expectedPnlPctToDate}%`,
 					],
-					reviewRoute: "/admin/iris-ea/account",
+					reviewRoute: "/admin/clara-ea/account",
 				});
 			}
 		} catch (err) {
@@ -227,7 +227,7 @@ class IrisEaTodayService {
 			? Number((recommendations.reduce((s, r) => s + r.confidenceScore, 0) / recommendations.length).toFixed(3))
 			: deskPulse.length ? 0.9 : 0.5;
 
-		const briefing: IrisEaTodayBriefing = {
+		const briefing: ClaraEaTodayBriefing = {
 			headline,
 			businessHealth,
 			recommendations,
@@ -244,20 +244,20 @@ class IrisEaTodayService {
 				`${pendingApprovals.total} pending approvals`,
 				"Ranking: urgency × confidence, low-confidence items downgraded",
 			],
-			model_version: IRIS_EA_MODEL_VERSION,
-			engine_version: IRIS_EA_BRIEFING_ENGINE_VERSION,
+			model_version: CLARA_EA_MODEL_VERSION,
+			engine_version: CLARA_EA_BRIEFING_ENGINE_VERSION,
 			timestamp: now.toISOString(),
-			confidence_threshold: IRIS_EA_CONFIDENCE_THRESHOLD,
+			confidence_threshold: CLARA_EA_CONFIDENCE_THRESHOLD,
 			disclaimer:
-				"IRIS EA is a decision support system. Recommendations are suggestions for the Admin and are never executed automatically; every action requires your review and approval. Market-linked outcomes are subject to market risk and volatility.",
+				"CLARA EA is a decision support system. Recommendations are suggestions for the Admin and are never executed automatically; every action requires your review and approval. Market-linked outcomes are subject to market risk and volatility.",
 		};
 
-		logger.info("[IrisEA] Today briefing generated", {
+		logger.info("[ClaraEA] Today briefing generated", {
 			event: "AI_ADVICE_GENERATED",
 			user_id: adminUserId,
 			input_context: { desks: deskPulse.length, candidates: candidates.length, pendingApprovals: pendingApprovals.total },
 			output_summary: headline,
-			model_version: IRIS_EA_MODEL_VERSION,
+			model_version: CLARA_EA_MODEL_VERSION,
 			timestamp: briefing.timestamp,
 			latency_ms: Date.now() - startMs,
 			status: warnings.length ? "partial" : "success",
@@ -267,4 +267,4 @@ class IrisEaTodayService {
 	}
 }
 
-export const irisEaTodayService = new IrisEaTodayService();
+export const claraEaTodayService = new ClaraEaTodayService();

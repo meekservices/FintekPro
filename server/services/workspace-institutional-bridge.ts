@@ -219,7 +219,7 @@ class WorkspaceInstitutionalBridge {
 	}
 
 	/**
-	 * Dispatches the automated Iris-CIO Morning POTD Scorecard to Google Chat (Ops space)
+	 * Dispatches the automated Clara-CIO Morning POTD Scorecard to Google Chat (Ops space)
 	 * and optionally Gmail/SMTP when `CIO_DIGEST_EMAIL` or `ADMIN_EMAIL` is configured.
 	 *
 	 * Purpose: Give the CIO desk immediate post-run visibility into daily POTD coverage,
@@ -262,7 +262,7 @@ class WorkspaceInstitutionalBridge {
 			try {
 				await googleChatService.sendAlert({
 					space: "ops",
-					title: `Iris-CIO Morning POTD Scorecard (${params.recoDate})`,
+					title: `Clara-CIO Morning POTD Scorecard (${params.recoDate})`,
 					subtitle: `${params.totalPicks} picks · ${coverageRatio} categories · ${(params.latencyMs / 1000).toFixed(1)}s`,
 					severity,
 					message: summaryLines.join("\n"),
@@ -272,13 +272,13 @@ class WorkspaceInstitutionalBridge {
 						{ label: "Category Coverage", value: coverageRatio },
 						{ label: "Fallback Rationales", value: `${params.boilerplateFallbackCount}/${params.totalPicks}` },
 					],
-					userId: "iris_cio_desk",
+					userId: "clara_cio_desk",
 				});
 				chatSent = true;
 			} catch (err) {
-				logger.warn("[WorkspaceBridge] Iris-CIO Chat scorecard failed (non-fatal)", {
-					event: "IRIS_CIO_CHAT_SCORECARD_ERROR",
-					user_id: "iris_cio_desk",
+				logger.warn("[WorkspaceBridge] Clara-CIO Chat scorecard failed (non-fatal)", {
+					event: "CLARA_CIO_CHAT_SCORECARD_ERROR",
+					user_id: "clara_cio_desk",
 					latency_ms: Date.now() - t0,
 					status: "error",
 					error: err instanceof Error ? err.message : String(err),
@@ -292,9 +292,9 @@ class WorkspaceInstitutionalBridge {
 				const { emailService } = await import("../email-service");
 				await emailService.sendEmail({
 					to: digestEmail,
-					subject: `[Iris-CIO] POTD Morning Scorecard — ${params.recoDate} (${params.totalPicks} picks, ${coverageRatio} categories)`,
+					subject: `[Clara-CIO] POTD Morning Scorecard — ${params.recoDate} (${params.totalPicks} picks, ${coverageRatio} categories)`,
 					html: `
-						<h2>Iris-CIO Morning POTD Scorecard (${params.recoDate})</h2>
+						<h2>Clara-CIO Morning POTD Scorecard (${params.recoDate})</h2>
 						<p><strong>Session Mode:</strong> ${params.sessionMode}${params.exchangeNote ? ` — ${params.exchangeNote}` : ""}</p>
 						<ul>
 							<li><strong>Total Picks Generated:</strong> ${params.totalPicks}</li>
@@ -303,15 +303,15 @@ class WorkspaceInstitutionalBridge {
 							<li><strong>Generic Fallback Rationales:</strong> ${params.boilerplateFallbackCount}/${params.totalPicks}</li>
 							<li><strong>Job Latency:</strong> ${(params.latencyMs / 1000).toFixed(1)}s</li>
 						</ul>
-						<p style="font-size:12px;color:#666;">FintekPro Iris-CIO Desk · FASP-AI v1.0 Decision Support Telemetry</p>
+						<p style="font-size:12px;color:#666;">FintekPro Clara-CIO Desk · FASP-AI v1.0 Decision Support Telemetry</p>
 					`,
 					text: summaryLines.join("\n"),
 				});
 				emailSent = true;
 			} catch (err) {
-				logger.warn("[WorkspaceBridge] Iris-CIO Email scorecard failed (non-fatal)", {
-					event: "IRIS_CIO_EMAIL_SCORECARD_ERROR",
-					user_id: "iris_cio_desk",
+				logger.warn("[WorkspaceBridge] Clara-CIO Email scorecard failed (non-fatal)", {
+					event: "CLARA_CIO_EMAIL_SCORECARD_ERROR",
+					user_id: "clara_cio_desk",
 					latency_ms: Date.now() - t0,
 					status: "error",
 					error: err instanceof Error ? err.message : String(err),
@@ -319,9 +319,9 @@ class WorkspaceInstitutionalBridge {
 			}
 		}
 
-		logger.info("[WorkspaceBridge] Iris-CIO Morning Scorecard processed", {
-			event: "IRIS_CIO_SCORECARD_DISPATCHED",
-			user_id: "iris_cio_desk",
+		logger.info("[WorkspaceBridge] Clara-CIO Morning Scorecard processed", {
+			event: "CLARA_CIO_SCORECARD_DISPATCHED",
+			user_id: "clara_cio_desk",
 			latency_ms: Date.now() - t0,
 			status: "success",
 			chatSent,
