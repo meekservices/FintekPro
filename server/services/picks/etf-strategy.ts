@@ -28,6 +28,36 @@ export function isValidNseEtfSymbol(symbol: string | null | undefined): boolean 
 	return /^[A-Z][A-Z0-9&-]{1,19}$/.test(clean);
 }
 
+/**
+ * Purpose: Validates that an instrument candidate is genuinely an exchange-traded fund (ETF)
+ *          and not a misclassified corporate equity (e.g., `MYSORPETRO` / `INE...`).
+ * Inputs: `{ symbol, isin, name }` from `instrument_master` or `daily_picks`.
+ * Outputs: `true` if ETF-eligible, `false` if corporate equity or invalid.
+ * Edge cases: Rejects any `INE*` ISIN immediately (Indian ETFs use `INF*`); rejects `"Limited"`/`"Ltd"` corporate names lacking `ETF`/`BeES`.
+ */
+export function isValidEtfInstrument(etf: {
+	symbol?: string | null;
+	isin?: string | null;
+	name?: string | null;
+}): boolean {
+	const isinUpper = String(etf.isin || "").trim().toUpperCase();
+	if (isinUpper.startsWith("INE")) return false;
+	const name = String(etf.name || "").trim();
+	if (!name) return false;
+	const hasExplicitEtfTag = /\b(etf|bees)\b/i.test(name);
+	const hasEtfKeyword =
+		/\b(etf|bees|exchange\s+traded|index|nifty|sensex|bharat\s*22|cpse|gold|silver|nasdaq|hang\s*seng|fangi|mon100)\b/i.test(
+			name,
+		);
+	if (!hasEtfKeyword) return false;
+	const looksLikeCorporate =
+		/\b(petro|chemicals?|limited|ltd\.?|industries|pharma|motors|cements?|steels?|mills)\b/i.test(
+			name,
+		);
+	if (looksLikeCorporate && !hasExplicitEtfTag) return false;
+	return true;
+}
+
 /** Detect ETF type from name for accurate sectorCategory display. */
 function detectEtfType(name: string | null | undefined): string {
 	if (!name) return "Index ETF";
@@ -214,9 +244,13 @@ export class ETFStrategy extends BaseStrategy {
 
 			if (etfs.length === 0) return null;
 
+			// Filter out misclassified corporate equities (e.g. MYSORPETRO / INE* ISINs)
+			const verifiedEtfs = etfs.filter((e) => isValidEtfInstrument(e));
+			if (verifiedEtfs.length === 0) return null;
+
 			// Filter out numeric AMFI scheme codes (e.g. 151857, 121146) when real NSE ETF tickers exist
-			const tickerEtfs = etfs.filter((e) => isValidNseEtfSymbol(e.symbol));
-			const eligibleEtfs = tickerEtfs.length > 0 ? tickerEtfs : etfs;
+			const tickerEtfs = verifiedEtfs.filter((e) => isValidNseEtfSymbol(e.symbol));
+			const eligibleEtfs = tickerEtfs.length > 0 ? tickerEtfs : verifiedEtfs;
 
 			// Phase 1 fix: filterRecentPicks was completely missing before
 			const freshEtfs = this.filterRecentPicks(

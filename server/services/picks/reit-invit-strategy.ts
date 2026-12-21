@@ -271,19 +271,23 @@ export class REITInvITStrategy extends BaseStrategy {
 		}
 
 		try {
+			const cleanId = String(instrumentId || "").trim();
 			const result = await db.execute(sql`
-        SELECT symbol, current_price FROM reits WHERE id::text = ${instrumentId}
-        UNION ALL SELECT symbol, current_price FROM invits WHERE id::text = ${instrumentId}
+        SELECT symbol, current_price FROM reits WHERE id::text = ${cleanId} OR UPPER(TRIM(symbol)) = UPPER(${cleanId})
+        UNION ALL SELECT symbol, current_price FROM invits WHERE id::text = ${cleanId} OR UPPER(TRIM(symbol)) = UPPER(${cleanId})
         LIMIT 1
       `);
 			const reitRow = result.rows?.[0] as any;
-			if (reitRow?.symbol) {
+			const lookupSym =
+				reitRow?.symbol ||
+				(/^[A-Z0-9&-]{2,15}$/i.test(cleanId) ? cleanId.toUpperCase() : null);
+			if (lookupSym) {
 				try {
-					const quote = await unifiedStockPriceService.getPrice(reitRow.symbol, "NSE");
+					const quote = await unifiedStockPriceService.getPrice(lookupSym, "NSE");
 					if (quote && Number.isFinite(quote.price) && quote.price > 0) return quote.price;
 				} catch (err) {
 					logger.debug("[REITInvITStrategy] Live exchange lookup failed", {
-						symbol: reitRow.symbol,
+						symbol: lookupSym,
 						error: err instanceof Error ? err.message : String(err),
 					});
 				}

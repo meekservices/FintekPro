@@ -27,6 +27,7 @@ import {
   ensureAlternativesMasterColumns,
   syncGoldenPricesIntoScreenerHistory,
   normalizeMarketCapHygiene,
+  repairPotdCorruptedPicksHygiene,
 } from "./schema-repairs";
 import { ensureEtradeStockPlanTables } from "./ensure-etrade-tables";
 
@@ -544,6 +545,8 @@ async function main() {
     console.log("  ✅ [Phase W-3] syncGoldenPricesIntoScreenerHistory complete");
     await normalizeMarketCapHygiene();
     console.log("  ✅ [Phase W-3] normalizeMarketCapHygiene complete");
+    await repairPotdCorruptedPicksHygiene();
+    console.log("  ✅ [Phase W-3] repairPotdCorruptedPicksHygiene complete");
   } catch (err: unknown) {
     console.warn(
       "Phase W-3 (ensureAlternativesMasterColumns) non-fatal error:",

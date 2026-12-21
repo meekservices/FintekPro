@@ -600,96 +600,43 @@ export async function getLiveInstrumentPrice(
 				return null;
 			}
 			case "derivatives": {
-				// For derivatives: return current option strategy value (premium * lotSize)
+				// Delegate to DerivativeStrategy.evaluateLiveStrategyMtm so per-leg livePremium,
+				// P&L, spotPrice, and exact-expiry quotes stay synchronized across API & DB.
 				const derivSym = pick.symbol || pick.instrumentId;
 				if (!derivSym) return null;
 				try {
-					const km = typeof pick.keyMetrics === "string" ? JSON.parse(pick.keyMetrics) : (pick.keyMetrics || {});
-					const lotSize: number = Number(km.lotSize) || ({ NIFTY: 25, BANKNIFTY: 15, FINNIFTY: 40 } as Record<string, number>)[derivSym] || 50;
-
-					// If recommendation is brand new (Day 0), baseline to entry price unless market is actively moving with verified quotes
-					const isDay0 = (pick.daysHeld ?? 0) === 0;
-
-					const { derivativesService } = await import("../derivatives-service");
-					const chain = await (derivativesService as any).getOptionsChain(derivSym);
-
-					// If strategy has defined legs, price the exact portfolio of legs from options chain
-					if (Array.isArray(km.legs) && km.legs.length > 0 && chain?.options) {
-						let totalUnitValue = 0;
-						let allLegsFound = true;
-
-						for (const leg of km.legs) {
-							const list = String(leg.type).toUpperCase() === "CE" ? chain.options.calls : chain.options.puts;
-							const opt = list?.find((o: any) => o.strikePrice === leg.strikePrice);
-							if (opt?.lastPrice && opt.lastPrice > 0) {
-								const qty = Number(leg.quantity || 1);
-								// For credit / seller legs (SELL), cost to close is positive debit
-								// For buyer legs (BUY), value to close is recovery (credit)
-								if (String(leg.action).toUpperCase() === "SELL") {
-									totalUnitValue += opt.lastPrice * qty;
-								} else {
-									totalUnitValue -= opt.lastPrice * qty;
-								}
-							} else {
-								allLegsFound = false;
-								break;
-							}
+					const km =
+						typeof pick.keyMetrics === "string"
+							? JSON.parse(pick.keyMetrics)
+							: (pick.keyMetrics || {});
+					const { derivativeStrategy } = await import("./derivative-strategy");
+					const mtm = await derivativeStrategy.evaluateLiveStrategyMtm(
+						pick.instrumentId || derivSym,
+						{ ...pick, keyMetrics: km },
+					);
+					if (mtm && mtm.price > 0) {
+						if (mtm.updatedLegs) {
+							pick.keyMetrics = {
+								...km,
+								legs: mtm.updatedLegs,
+								entrySpotPrice: km.entrySpotPrice ?? km.spotPrice,
+								liveSpotPrice: mtm.liveSpotPrice || km.spotPrice,
+								spotPrice: mtm.liveSpotPrice || km.spotPrice,
+								liveNetPremiumPerUnit: mtm.liveNetPremiumPerUnit,
+								dte: mtm.dte ?? km.dte,
+							};
 						}
-
-						if (allLegsFound && totalUnitValue > 0) {
-							return Math.round(totalUnitValue * lotSize * 100) / 100;
-						}
+						pick.priceDataSource = "NSE F&O Live Options Chain / MTM";
+						pick.dataFreshness = "live";
+						return mtm.price;
 					}
-
-					// Single leg or fallback strike lookup
-					const strikePrice: number = km.strikePrice;
-					const strategy: string = km.strategy || "Long Call";
-					const callOption = strikePrice && chain?.options?.calls?.find((c: any) => c.strikePrice === strikePrice);
-					const putOption = strikePrice && chain?.options?.puts?.find((p: any) => p.strikePrice === strikePrice);
-					const callPrice = callOption?.lastPrice || 0;
-					const putPrice = putOption?.lastPrice || 0;
-
-					let premiumNow = 0;
-					// Multi-leg spread netting: if legs array exists (e.g. Bull Call Spread / Iron Condor),
-					// compute net spread value across legs instead of gross single-leg callPrice.
-					if (Array.isArray(km.legs) && km.legs.length >= 2 && chain?.options) {
-						let netLegPremium = 0;
-						let allLegsPriced = true;
-						for (const leg of km.legs) {
-							const legType = String(leg.type || "").toUpperCase();
-							const list = legType === "PE" || legType === "PUT" ? chain.options.puts : chain.options.calls;
-							const match = list?.find((o: any) => Number(o.strikePrice) === Number(leg.strikePrice));
-							const px = Number(match?.lastPrice || 0);
-							if (px <= 0) {
-								allLegsPriced = false;
-								break;
-							}
-							const sign = String(leg.action || "").toUpperCase() === "SELL" ? -1 : 1;
-							netLegPremium += sign * px * (Number(leg.quantity) || 1);
-						}
-						if (allLegsPriced && Math.abs(netLegPremium) > 0) {
-							premiumNow = Math.abs(netLegPremium);
-						}
-					} else if (strategy.includes("Straddle") || strategy.includes("Strangle")) {
-						premiumNow = callPrice + putPrice;
-					} else if (strategy.toLowerCase().includes("put") || strategy.toLowerCase().includes("bear")) {
-						premiumNow = putPrice;
-					} else if (strategy.toLowerCase().includes("call") || strategy.toLowerCase().includes("bull")) {
-						premiumNow = callPrice;
-					}
-
-					if (premiumNow > 0) {
-						return Math.round(premiumNow * lotSize * 100) / 100;
-					}
-
-					// If option chain quotes are offline/incomplete:
-					// On Day 0, return recoPrice (entry price) so return is 0.00% without distortion.
-					// Never synthesize artificial spot * 0.0045 which creates phantom gains/losses.
-					if (isDay0 && pick.recoPrice) {
+					if ((pick.daysHeld ?? 0) === 0 && pick.recoPrice) {
 						return Number.parseFloat(pick.recoPrice);
 					}
 					return null;
-				} catch { return null; }
+				} catch {
+					return null;
+				}
 			}
 			case "fixed_deposits": {
 				// FDs don't have a market price — return the stored recoPrice (principal investment)
@@ -800,6 +747,7 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 		returnPct: string;
 		daysHeld: number;
 		status: string;
+		keyMetrics?: Record<string, unknown>;
 	}[] = [];
 
 	// ── PHASE 1 & 2 run in parallel: price enrichment + secondary metrics ─────
@@ -1200,15 +1148,19 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 							}
 							if (newStatus !== pick.status) pick.status = newStatus;
 
-							// Delta-gate DB write-back on GET: only persist if status changed or price moved >= 0.2%
+							// Delta-gate DB write-back on GET: only persist if status changed, price moved >= 0.2%, or derivative legs updated
 							const priceDeltaPct = prevPrice > 0 ? (Math.abs(freshPrice - prevPrice) / prevPrice) * 100 : 100;
-							if (pick.id && (newStatus !== prevStatus || priceDeltaPct >= 0.2)) {
+							const isDerivWithLegs =
+								pick.category === "derivatives" &&
+								Array.isArray((pick.keyMetrics as any)?.legs);
+							if (pick.id && (newStatus !== prevStatus || priceDeltaPct >= 0.2 || isDerivWithLegs)) {
 								picksToUpdateInDb.push({
 									id: pick.id,
 									currentPrice: freshPrice.toString(),
 									returnPct: pick.returnPct?.toString() ?? "0",
 									daysHeld: pick.daysHeld ?? 0,
 									status: pick.status,
+									...(isDerivWithLegs ? { keyMetrics: pick.keyMetrics } : {}),
 								});
 							}
 						}
@@ -1381,6 +1333,7 @@ export async function enrichPicksWithDataSource(picks: any[]) {
 						returnPct: u.returnPct,
 						daysHeld: u.daysHeld,
 						status: u.status as any,
+						...(u.keyMetrics ? { keyMetrics: u.keyMetrics } : {}),
 						updatedAt: new Date(),
 					})
 					.where(eq(dailyPicks.id, u.id))

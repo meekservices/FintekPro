@@ -54,6 +54,17 @@ export function formatPickForRole(pick: Record<string, unknown>, role: string | 
 
   // Preserve full derivative architecture & Greeks across all user roles
   // (Mandatory under SEBI circular SEBI/HO/MRD/POD1/CIR/P/2024/132 for complete risk disclosure)
+  const rawExpiry = String(pick.expiryDate ?? km.expiryDate ?? km.expiry ?? "").split("T")[0];
+  const computedDte =
+    isDerivative && /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry)
+      ? Math.max(
+          0,
+          Math.ceil(
+            (new Date(`${rawExpiry}T15:30:00+05:30`).getTime() - Date.now()) / 86400000,
+          ),
+        )
+      : (km.dte ?? km.daysToExpiry);
+
   const derivativeMetrics = isDerivative
     ? {
         strategy: km.strategy,
@@ -62,9 +73,14 @@ export function formatPickForRole(pick: Record<string, unknown>, role: string | 
         iv: km.iv ?? km.impliedVolatility,
         impliedVolatility: km.impliedVolatility ?? km.iv,
         lotSize: km.lotSize,
-        spotPrice: km.spotPrice,
+        minOrderQuantity: km.minOrderQuantity ?? km.lotSize,
+        orderMultiple: km.orderMultiple ?? km.lotSize,
+        spotPrice: km.liveSpotPrice ?? km.spotPrice,
+        entrySpotPrice: km.entrySpotPrice ?? km.spotPrice,
+        liveSpotPrice: km.liveSpotPrice ?? km.spotPrice,
         strikePrice: km.strikePrice,
         premiumPerUnit: km.premiumPerUnit,
+        liveNetPremiumPerUnit: km.liveNetPremiumPerUnit,
         totalNetPremium: km.totalNetPremium,
         maxProfit: km.maxProfit,
         maxLoss: km.maxLoss,
@@ -75,10 +91,25 @@ export function formatPickForRole(pick: Record<string, unknown>, role: string | 
         outlook: km.outlook,
         ivRegime: km.ivRegime,
         regulatoryNote: km.regulatoryNote,
+        advisoryDisclaimer: km.advisoryDisclaimer,
         expiryDayELMPct: km.expiryDayELMPct,
         cashMarginRequiredPct: km.cashMarginRequiredPct,
         sebiCircularRef: km.sebiCircularRef,
         description: km.description,
+        dte: computedDte,
+        daysToExpiry: computedDte,
+        expiry: km.expiry ?? pick.expiryDate,
+        expiryDate: km.expiryDate ?? pick.expiryDate,
+        pop: km.pop ?? km.probabilityOfProfit,
+        probabilityOfProfit: km.probabilityOfProfit ?? km.pop,
+        horizonLabel: km.horizonLabel,
+        timeHorizon: km.timeHorizon ?? pick.timeHorizon,
+        productType: km.productType,
+        overnightCarryAllowed: km.overnightCarryAllowed,
+        timeStopIst: km.timeStopIst,
+        combinedStopLossPct: km.combinedStopLossPct,
+        executionGuidance: km.executionGuidance,
+        rrRatio: km.rrRatio,
       }
     : {};
 

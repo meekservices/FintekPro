@@ -6603,11 +6603,33 @@ export async function runEtfInstrumentClassificationRepair(poolInstance?: any): 
              updated_at = NOW()
        WHERE (category ILIKE '%ETF%' OR name ILIKE '%ETF%')
          AND name NOT ILIKE '%FOF%'
+         AND UPPER(COALESCE(isin, '')) NOT LIKE 'INE%'
          AND (asset_class != 'etf' OR category != 'ETF');
     `);
     const count = etfUpdateRes.rowCount ?? 0;
     if (count > 0) {
       console.log(`  ✅ [ETF-Classification-Repair] Classified ${count} ETF instruments as asset_class = 'etf' in instrument_master`);
+    }
+
+    // 3. Revert misclassified corporate equities (e.g. MYSORPETRO / INE* ISIN) back to equity
+    const revertRes = await migPool.query(`
+      UPDATE instrument_master
+         SET asset_class = 'equity',
+             category = 'Equity',
+             updated_at = NOW()
+       WHERE asset_class = 'etf'
+         AND (
+           UPPER(COALESCE(isin, '')) LIKE 'INE%'
+           OR (
+             name ILIKE '%Limited%'
+             AND name NOT ILIKE '%ETF%'
+             AND name NOT ILIKE '%BeES%'
+           )
+         );
+    `);
+    const revertCount = revertRes.rowCount ?? 0;
+    if (revertCount > 0) {
+      console.log(`  ✅ [ETF-Classification-Repair] Reverted ${revertCount} misclassified corporate equity rows out of etf`);
     }
   } catch (err: any) {
     console.warn("  ⚠️ [ETF-Classification-Repair] Non-fatal error:", err?.message?.slice(0, 120));
@@ -8790,6 +8812,131 @@ export async function normalizeMarketCapHygiene(poolInstance?: any): Promise<voi
   } catch (err: unknown) {
     console.warn(
       "  ⚠️ [market_cap_hygiene] Non-fatal warning:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+/**
+ * Purpose: Heal misclassified ETFs in `instrument_master`, expire legacy synthetic-ISIN bonds,
+ *          closed-ended FMP mutual funds, and SEBI-discontinued `(Weekly)` index labels in `daily_picks`,
+ *          and perform a one-time migration-guarded deletion of 2026-12-21 corrupted POTD picks so
+ *          `fintekpro-picks` regenerates clean replacements immediately after deploy.
+ * Inputs: Optional `poolInstance` (defaults to shared primary `pool` from `../db`).
+ * Outputs: Promise<void> (idempotent; non-fatal warning on error).
+ * Edge cases: The 2026-12-21 DELETE block is strictly guarded by `fintekpro_schema_migrations` key
+ *             `'20261221_potd_corrupted_picks_hygiene_v1'` so later runs never delete freshly regenerated picks.
+ */
+export async function repairPotdCorruptedPicksHygiene(poolInstance?: any): Promise<void> {
+  try {
+    const migPool = poolInstance ?? (await import("../db")).pool;
+
+    // 1. Always-idempotent: revert misclassified corporate equities (MYSORPETRO / INE*) out of instrument_master ETFs
+    await migPool.query(`
+      UPDATE instrument_master
+      SET asset_class = 'equity',
+          category = 'Equity',
+          updated_at = NOW()
+      WHERE asset_class = 'etf'
+        AND (
+          UPPER(COALESCE(isin, '')) LIKE 'INE%'
+          OR UPPER(COALESCE(symbol, '')) = 'MYSORPETRO'
+          OR (
+            name ILIKE '%Limited%'
+            AND name NOT ILIKE '%ETF%'
+            AND name NOT ILIKE '%BeES%'
+          )
+        );
+    `);
+
+    // 2. Always-idempotent: expire misclassified corporate equity rows inside daily_picks (etfs)
+    await migPool.query(`
+      UPDATE daily_picks
+      SET status = 'expired',
+          status_updated_at = NOW(),
+          updated_at = NOW()
+      WHERE category = 'etfs'
+        AND status = 'live'
+        AND (
+          UPPER(COALESCE(symbol, '')) = 'MYSORPETRO'
+          OR UPPER(COALESCE(isin, '')) LIKE 'INE%'
+          OR (
+            instrument_name ILIKE '%Limited%'
+            AND instrument_name NOT ILIKE '%ETF%'
+            AND instrument_name NOT ILIKE '%BeES%'
+          )
+        );
+    `);
+
+    // 3. Always-idempotent: expire stale live synthetic-ISIN bonds, closed-ended FMPs, and discontinued weekly index labels
+    await migPool.query(`
+      UPDATE daily_picks
+      SET status = 'expired',
+          status_updated_at = NOW(),
+          updated_at = NOW()
+      WHERE status = 'live'
+        AND (
+          (
+            category = 'bonds'
+            AND (
+              UPPER(COALESCE(symbol, isin, '')) LIKE '%XX'
+              OR UPPER(COALESCE(symbol, isin, '')) ~ '^INE[A-Z]{4}'
+              OR UPPER(COALESCE(isin, '')) LIKE '%XX'
+              OR UPPER(COALESCE(isin, '')) ~ '^INE[A-Z]{4}'
+            )
+          )
+          OR (
+            category = 'mutual_funds'
+            AND (
+              instrument_name ILIKE '%Fixed Term%'
+              OR instrument_name ILIKE '%Dual Advantage%'
+              OR instrument_name ILIKE '%Close Ended%'
+            )
+          )
+          OR (
+            category = 'derivatives'
+            AND UPPER(COALESCE(symbol, '')) IN ('BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'BANKEX')
+            AND instrument_name ILIKE '%(Weekly)%'
+          )
+        );
+    `);
+
+    // 4. One-time guarded cleanup of 2026-12-21 corrupted picks so fintekpro-picks regenerates clean replacements
+    await migPool.query(`
+      CREATE TABLE IF NOT EXISTS fintekpro_schema_migrations (
+        filename VARCHAR(255) PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    const markerRes = await migPool.query(`
+      INSERT INTO fintekpro_schema_migrations (filename)
+      VALUES ('20261221_potd_corrupted_picks_hygiene_v1')
+      ON CONFLICT DO NOTHING
+      RETURNING filename;
+    `);
+    if (markerRes.rows && markerRes.rows.length > 0) {
+      const delRes = await migPool.query(`
+        DELETE FROM daily_picks
+        WHERE reco_date = '2026-12-21'
+          AND (
+            id IN (3167, 3171, 3172, 3173, 3175, 3180)
+            OR category = 'derivatives'
+            OR (
+              category IN ('commodities', 'reits_invits')
+              AND status = 'target_hit'
+              AND COALESCE(return_pct::numeric, 0) > 18
+            )
+          );
+      `);
+      console.log(
+        `  ✅ [POTD Hygiene v1] Deleted ${delRes.rowCount ?? 0} corrupted 2026-12-21 pick(s) for clean regeneration`,
+      );
+    }
+
+    console.log("  ✅ POTD corrupted picks hygiene & ETF/Bond/MF/F&O cleanup complete");
+  } catch (err: unknown) {
+    console.warn(
+      "  ⚠️ [potd_corrupted_picks_hygiene] Non-fatal warning:",
       err instanceof Error ? err.message : String(err),
     );
   }

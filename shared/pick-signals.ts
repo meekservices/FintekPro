@@ -466,7 +466,9 @@ export function computeDynamicInstrumentSignal(
 				signal: "book_profit",
 				label: "Book Profit",
 				rating: confidence >= 75 ? 4 : 3,
-				action: "Book Partial Profit · Trail SL",
+				action: isCredit
+					? "Buy Back Spread · Lock Profit"
+					: "Book Partial Profit · Trail SL",
 				actionTone: "profit",
 				reason: `${prog.toFixed(0)}% of target captured with ${remUp.toFixed(1)}% upside remaining — tighten trailing stop-loss.`,
 				progressToTargetPct,
@@ -480,9 +482,11 @@ export function computeDynamicInstrumentSignal(
 			signal: "hold",
 			label: "↔ Hold · Trail",
 			rating: confidence >= 75 ? 4 : 3,
-			action: "Hold · Trail Stop-Loss Higher",
+			action: isCredit
+				? "Hold Short Spread · Trail SL"
+				: "Hold · Trail Stop-Loss Higher",
 			actionTone: "neutral",
-			reason: `Strong run-up (+${diff.toFixed(1)}%) — hold existing shares with a raised stop-loss rather than chasing fresh entry.`,
+			reason: `Strong run-up (+${diff.toFixed(1)}%) — hold existing position with a raised stop-loss rather than chasing fresh entry.`,
 			progressToTargetPct,
 			remainingUpsidePct,
 			diffFromEntryPct,
@@ -507,10 +511,83 @@ export function computeDynamicInstrumentSignal(
 			signal: "hold",
 			label: "↔ Caution · SL Near",
 			rating: 2,
-			action: "Hold Carefully · Near Stop-Loss",
+			action: isCredit
+				? "Defend Spread · Near Stop-Loss"
+				: "Hold Carefully · Near Stop-Loss",
 			actionTone: "danger",
-			reason:
-				"Price is approaching stop-loss buffer — avoid averaging down unless support holds firmly.",
+			reason: isCredit
+				? "Spread cost-to-close is approaching stop-loss threshold — do not add short legs."
+				: "Price is approaching stop-loss buffer — avoid averaging down unless support holds firmly.",
+			progressToTargetPct,
+			remainingUpsidePct,
+			diffFromEntryPct,
+			isTargetAchieved: false,
+			isStopLossHit: false,
+		};
+	}
+
+	// Derivative-Specific Risk Discipline (never advise equity-style "Accumulate on Dip" on F&O)
+	if (input.category === "derivatives") {
+		if (diff <= -5) {
+			return {
+				signal: "hold",
+				label: isCredit ? "↔ Monitor · Spread Wide" : "↔ Hold · Watch SL",
+				rating: diff <= -20 ? 2 : 3,
+				action: isCredit
+					? "Do Not Add · Respect Stop-Loss"
+					: "Hold · Respect Stop-Loss (No Averaging)",
+				actionTone: diff <= -15 ? "danger" : "neutral",
+				reason: isCredit
+					? `Credit spread moved ${diff.toFixed(1)}% against entry — monitor cost-to-close strictly versus stop-loss.`
+					: `Option spread is ${diff.toFixed(1)}% below entry — never average down decaying F&O premiums.`,
+				progressToTargetPct,
+				remainingUpsidePct,
+				diffFromEntryPct,
+				isTargetAchieved: false,
+				isStopLossHit: false,
+			};
+		}
+		if (prog >= 35) {
+			return {
+				signal: "hold",
+				label: isCredit ? "↔ Hold · Theta Decay" : "↔ Hold · In Profit",
+				rating: 4,
+				action: isCredit
+					? "Hold Short Spread · Trail SL"
+					: "Ride Spread · Trail Stop-Loss",
+				actionTone: "positive",
+				reason: isCredit
+					? `Theta decay progressing (${prog.toFixed(0)}% of credit target captured) — hold with trailing stop-loss.`
+					: `Spread moving favorably (${prog.toFixed(0)}% of target captured) — trail stop-loss to protect gains.`,
+				progressToTargetPct,
+				remainingUpsidePct,
+				diffFromEntryPct,
+				isTargetAchieved: false,
+				isStopLossHit: false,
+			};
+		}
+		if (isCredit) {
+			return {
+				signal: confidence >= 78 ? "strong_buy" : "buy",
+				label: confidence >= 78 ? "⚡ Initiate · Credit" : "⚡ Sell Spread",
+				rating: confidence >= 78 ? 5 : 4,
+				action: "Initiate Credit Spread (1 Lot)",
+				actionTone: confidence >= 78 ? "strong_positive" : "positive",
+				reason: `Defined-risk credit spread (${Math.round(confidence)}% conviction) with positive theta decay profile.`,
+				progressToTargetPct,
+				remainingUpsidePct,
+				diffFromEntryPct,
+				isTargetAchieved: false,
+				isStopLossHit: false,
+			};
+		}
+		return {
+			signal: confidence >= 78 ? "strong_buy" : "buy",
+			label: confidence >= 78 ? "↑↑ Buy Spread" : "↑ Buy Spread",
+			rating: confidence >= 78 ? 5 : 4,
+			action: "Enter Debit Spread · Strict SL",
+			actionTone: confidence >= 78 ? "strong_positive" : "positive",
+			reason: `Defined-risk debit spread (${Math.round(confidence)}% conviction) in entry zone with strict combined SL.`,
 			progressToTargetPct,
 			remainingUpsidePct,
 			diffFromEntryPct,

@@ -53,6 +53,8 @@ export interface NormalizedCommodityCandidate {
 	volume?: number;
 }
 
+export const STATIC_MCX_BASELINE_PRICES = new Set([78250, 91500, 7250, 825.5, 274.6]);
+
 export class CommodityStrategy extends BaseStrategy {
 	public category: PickCategory = "commodities";
 
@@ -115,7 +117,28 @@ export class CommodityStrategy extends BaseStrategy {
 			}
 
 			const selected = top.candidate;
-			const currentPrice = selected.price;
+			let currentPrice = selected.price;
+
+			if (!Number.isFinite(currentPrice) || currentPrice <= 0 || STATIC_MCX_BASELINE_PRICES.has(currentPrice)) {
+				logger.warn(
+					`[CommodityStrategy] Baseline/invalid price for ${selected.id}: ${currentPrice}. Attempting live verification.`,
+				);
+				const verifiedOnly = await this.getLivePrice(selected.id);
+				if (!verifiedOnly || !Number.isFinite(verifiedOnly) || verifiedOnly <= 0 || STATIC_MCX_BASELINE_PRICES.has(verifiedOnly)) {
+					return null;
+				}
+				currentPrice = verifiedOnly;
+			} else {
+				const liveVerified = await this.getLivePrice(selected.id);
+				if (liveVerified && Number.isFinite(liveVerified) && liveVerified > 0 && !STATIC_MCX_BASELINE_PRICES.has(liveVerified)) {
+					if (Math.abs(liveVerified - currentPrice) / currentPrice > 0.10) {
+						logger.info(
+							`[CommodityStrategy] Replaced divergent candidate price ₹${currentPrice} with liveVerified ₹${liveVerified} for ${selected.id}.`,
+						);
+						currentPrice = liveVerified;
+					}
+				}
+			}
 
 			if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
 				logger.warn(
@@ -370,7 +393,7 @@ export class CommodityStrategy extends BaseStrategy {
 						c.mcxSymbol.toUpperCase() === cleanId ||
 						c.name.toUpperCase().includes(cleanId),
 				);
-				if (match && match.mcxPrice > 0 && match.mcxPrice !== 78250) {
+				if (match && match.mcxPrice > 0 && !STATIC_MCX_BASELINE_PRICES.has(match.mcxPrice)) {
 					return match.mcxPrice;
 				}
 			}
@@ -445,7 +468,7 @@ export class CommodityStrategy extends BaseStrategy {
 				mcxRes.meta?.source !== "MCX_CMX_INSTITUTIONAL_BENCHMARK"
 			) {
 				for (const item of mcxRes.data.commodities) {
-					if (item.mcxPrice && item.mcxPrice > 0) {
+					if (item.mcxPrice && item.mcxPrice > 0 && !STATIC_MCX_BASELINE_PRICES.has(item.mcxPrice)) {
 						candidates.push({
 							id: `MCX_${item.id}`,
 							symbol: item.mcxSymbol || item.id,

@@ -15,6 +15,7 @@ import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import {
 	derivativesService,
+	normalizeOptionExpiryIso,
 	SEBI_FNO_FRAMEWORK_2026,
 } from "../derivatives-service";
 import { marketHolidayService } from "../market-holiday-service";
@@ -59,6 +60,15 @@ export interface StrategyLegOutput {
 	type: "CE" | "PE" | "FUT";
 	strikePrice: number;
 	premium: number;
+	entryPremium?: number;
+	livePremium?: number;
+	legPnlPerUnit?: number;
+	legPnlPerLot?: number;
+	legReturnPct?: number;
+	liveBidPrice?: number;
+	liveAskPrice?: number;
+	priceSource?: "exchange_chain" | "bsm_theoretical" | "entry_cached";
+	updatedAt?: string;
 	name: string;
 	executionPriority?: number; // 1 = Buy hedge wing first (SEBI margin relief), 2 = Sell leg
 	executionNote?: string;
@@ -1101,7 +1111,8 @@ export class DerivativeStrategy extends BaseStrategy {
 		const istDay = Math.floor((Date.now() + 5.5 * 3600000) / 86400000);
 
 		const intradaySymbol = istDay % 2 === 0 ? "NIFTY" : "BANKNIFTY";
-		const weeklySymbol = intradaySymbol === "NIFTY" ? "BANKNIFTY" : "NIFTY";
+		// SEBI/HO/MRD/POD1/CIR/P/2024/132: weekly expiry contracts are permitted strictly on NIFTY/SENSEX.
+		const weeklySymbol = "NIFTY";
 		const stockPool = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK"];
 		const freshStockPool = stockPool.filter((s) => !context.recentIds.has(s) && !context.recentIds.has(s.toLowerCase()));
 		const activeStockPool = freshStockPool.length > 0 ? freshStockPool : stockPool;
@@ -1264,7 +1275,33 @@ export class DerivativeStrategy extends BaseStrategy {
 				}
 			}
 
-			const chain = await derivativesService.getOptionsChain(selectedSymbol).catch(() => null);
+			const todayStr = new Date().toISOString().split("T")[0];
+
+			// ── Expiry Selection (live exchange expiries first, normalized to YYYY-MM-DD) ──
+			const rawExpiries = await derivativesService.getExpiryDates(selectedSymbol).catch(() => []);
+			const liveExpiries = Array.from(
+				new Set(
+					rawExpiries
+						.map((ed: string) => normalizeOptionExpiryIso(ed))
+						.filter((ed): ed is string => ed !== null && ed >= todayStr),
+				),
+			).sort();
+
+			let targetExpiry: string;
+			if (timeHorizon === "short_term") {
+				const positionalExpiry = liveExpiries.find((ed) => {
+					const edDte = Math.ceil((new Date(`${ed}T15:30:00+05:30`).getTime() - Date.now()) / 86400000);
+					return edDte >= 12;
+				});
+				targetExpiry = positionalExpiry || liveExpiries[0] || this.getUpcomingExpiry(selectedSymbol, new Date(), true);
+			} else {
+				targetExpiry = liveExpiries[0] || this.getUpcomingExpiry(selectedSymbol, new Date(), false);
+			}
+
+			let chain = await derivativesService.getOptionsChain(selectedSymbol, targetExpiry).catch(() => null);
+			if (!chain || !chain.underlyingValue || chain.underlyingValue <= 0) {
+				chain = await derivativesService.getOptionsChain(selectedSymbol).catch(() => null);
+			}
 			if (!chain || !chain.underlyingValue || chain.underlyingValue <= 0) {
 				return { pick: null, outcome: "FEED_UNAVAILABLE", reason: "OPTIONS_CHAIN_UNAVAILABLE" };
 			}
@@ -1303,24 +1340,8 @@ export class DerivativeStrategy extends BaseStrategy {
 					}
 				}
 			}
-			const todayStr = new Date().toISOString().split("T")[0];
 
-			// ── Expiry Selection (with Institutional Buyer Near-Expiry Auto-Roll) ──────
-			let targetExpiry: string;
-			if (timeHorizon === "short_term") {
-				targetExpiry = this.getUpcomingExpiry(selectedSymbol, new Date(), true);
-				if (!isIndexSymbol) {
-					const stockExpiries = await derivativesService.getExpiryDates(selectedSymbol).catch(() => []);
-					const validMonthly = stockExpiries.find((ed: string) => ed >= todayStr);
-					if (validMonthly) targetExpiry = validMonthly;
-				}
-			} else {
-				targetExpiry =
-					chain.expiryDates?.find((ed: string) => ed >= todayStr) ||
-					this.getUpcomingExpiry(selectedSymbol, new Date(), false);
-			}
-
-			let dteMs = new Date(targetExpiry).getTime() - Date.now();
+			let dteMs = new Date(`${targetExpiry}T15:30:00+05:30`).getTime() - Date.now();
 			let dte = Math.max(1, Math.ceil(dteMs / 86400000));
 
 			// Evaluate Volatility Surface BEFORE strategy selection so RR25/BF25 & skew guide routing
@@ -1349,8 +1370,8 @@ export class DerivativeStrategy extends BaseStrategy {
 				timeHorizon !== "short_term" &&
 				dte <= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_BUYER_AUTO_ROLL_THRESHOLD
 			) {
-				const rolledFromChain = chain.expiryDates?.find((ed: string) => {
-					const candidateDte = Math.ceil((new Date(ed).getTime() - Date.now()) / 86400000);
+				const rolledFromChain = liveExpiries.find((ed) => {
+					const candidateDte = Math.ceil((new Date(`${ed}T15:30:00+05:30`).getTime() - Date.now()) / 86400000);
 					return candidateDte >= 4;
 				});
 				const nextWeekRef = new Date(Date.now() + 7 * 86400000);
@@ -1361,26 +1382,40 @@ export class DerivativeStrategy extends BaseStrategy {
 						{ event: "DERIVATIVE_EXPIRY_AUTO_ROLLED", symbol: selectedSymbol, fromExpiry: targetExpiry, toExpiry: rolledExpiry, originalDte: dte },
 					);
 					targetExpiry = rolledExpiry;
-					dteMs = new Date(targetExpiry).getTime() - Date.now();
+					dteMs = new Date(`${targetExpiry}T15:30:00+05:30`).getTime() - Date.now();
 					dte = Math.max(1, Math.ceil(dteMs / 86400000));
 					macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+					const refreshedChain = await derivativesService.getOptionsChain(selectedSymbol, targetExpiry).catch(() => null);
+					if (refreshedChain && refreshedChain.underlyingValue > 0) chain = refreshedChain;
 				}
 			}
 
-			// Dynamic OI-Wall Wing Placement for Iron Condor when live OI walls exist
-			if (
-				strategy.name === "Iron Condor" &&
-				microstructure.hasLiveOi &&
-				microstructure.recommendedIronCondorStepOffset > 1
-			) {
-				const step = microstructure.recommendedIronCondorStepOffset;
+			// Dynamic OI-Wall Wing Placement & wider wings for high-value indices (e.g. BANKNIFTY >= 40000)
+			if (strategy.name === "Iron Condor") {
+				const wingPad = spotPrice >= 40000 ? 2 : 1;
+				const step =
+					microstructure.hasLiveOi && microstructure.recommendedIronCondorStepOffset > 1
+						? microstructure.recommendedIronCondorStepOffset
+						: 1;
+				if (step > 1 || wingPad > 1) {
+					strategy = {
+						...strategy,
+						legs: [
+							{ action: "BUY", type: "PE", strikeOffsetSteps: -(step + wingPad) },
+							{ action: "SELL", type: "PE", strikeOffsetSteps: -step },
+							{ action: "SELL", type: "CE", strikeOffsetSteps: step },
+							{ action: "BUY", type: "CE", strikeOffsetSteps: step + wingPad },
+						],
+					};
+				}
+			} else if (strategy.name === "Iron Butterfly" && spotPrice >= 40000) {
 				strategy = {
 					...strategy,
 					legs: [
-						{ action: "BUY", type: "PE", strikeOffsetSteps: -(step + 1) },
-						{ action: "SELL", type: "PE", strikeOffsetSteps: -step },
-						{ action: "SELL", type: "CE", strikeOffsetSteps: step },
-						{ action: "BUY", type: "CE", strikeOffsetSteps: step + 1 },
+						{ action: "BUY", type: "PE", strikeOffsetSteps: -2 },
+						{ action: "SELL", type: "PE", strikeOffsetSteps: 0 },
+						{ action: "SELL", type: "CE", strikeOffsetSteps: 0 },
+						{ action: "BUY", type: "CE", strikeOffsetSteps: 2 },
 					],
 				};
 			}
@@ -1395,22 +1430,26 @@ export class DerivativeStrategy extends BaseStrategy {
 					: null;
 
 			if (timeHorizon === "short_term" && multiExpiryComparison?.calls && multiExpiryComparison.calls.length >= 2) {
+				const prevTargetExpiry = targetExpiry;
 				if (strategy.strategyType === "BUYER") {
 					const m2 = multiExpiryComparison.calls.find((c: any) => c.tenure === "next_month");
-					if (m2?.expiryDate) {
-						targetExpiry = m2.expiryDate;
-						dteMs = new Date(targetExpiry).getTime() - Date.now();
-						dte = Math.max(1, Math.ceil(dteMs / 86400000));
-						macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+					const m2Iso = normalizeOptionExpiryIso(m2?.expiryDate);
+					if (m2Iso) {
+						targetExpiry = m2Iso;
 					}
 				} else {
 					const m1 = multiExpiryComparison.calls.find((c: any) => c.tenure === "near_month");
-					if (m1?.expiryDate) {
-						targetExpiry = m1.expiryDate;
-						dteMs = new Date(targetExpiry).getTime() - Date.now();
-						dte = Math.max(1, Math.ceil(dteMs / 86400000));
-						macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+					const m1Iso = normalizeOptionExpiryIso(m1?.expiryDate);
+					if (m1Iso) {
+						targetExpiry = m1Iso;
 					}
+				}
+				if (targetExpiry !== prevTargetExpiry) {
+					dteMs = new Date(`${targetExpiry}T15:30:00+05:30`).getTime() - Date.now();
+					dte = Math.max(1, Math.ceil(dteMs / 86400000));
+					macroContext = evaluateMacroCatalystWindow(new Date(), targetExpiry);
+					const refreshedChain = await derivativesService.getOptionsChain(selectedSymbol, targetExpiry).catch(() => null);
+					if (refreshedChain && refreshedChain.underlyingValue > 0) chain = refreshedChain;
 				}
 			}
 
@@ -1581,8 +1620,23 @@ export class DerivativeStrategy extends BaseStrategy {
 						? "Low IV (Option Buyer favored)"
 						: "Normal IV (Balanced Theta)";
 
-			const horizonTag = timeHorizon === "intraday" ? "INTRADAY" : timeHorizon === "ultra_short_term" ? "WEEKLY" : "MONTHLY";
-			const horizonLabel = timeHorizon === "intraday" ? "Intraday" : timeHorizon === "ultra_short_term" ? "Weekly" : "Monthly";
+			const isWeeklyEligible = (
+				SEBI_FNO_FRAMEWORK_2026.ALLOWED_WEEKLY_EXPIRY_INDICES as readonly string[]
+			).includes(selectedSymbol);
+			const effectiveHorizonTag =
+				timeHorizon === "intraday"
+					? "INTRADAY"
+					: timeHorizon === "ultra_short_term" && isWeeklyEligible
+						? "WEEKLY"
+						: "MONTHLY";
+			const effectiveHorizonLabel =
+				timeHorizon === "intraday"
+					? "Intraday"
+					: timeHorizon === "ultra_short_term" && isWeeklyEligible
+						? "Weekly"
+						: "Monthly";
+			const horizonTag = effectiveHorizonTag;
+			const horizonLabel = effectiveHorizonLabel;
 			const instrumentId = `${selectedSymbol}_${horizonTag}_${strategy.name.replace(/\s+/g, '_').toUpperCase()}`;
 			const instrumentName = `${selectedSymbol} ${strategy.name} (${horizonLabel})`;
 
@@ -1709,7 +1763,10 @@ export class DerivativeStrategy extends BaseStrategy {
 						executionGuidance,
 						strikePrice: atmStrike,
 						spotPrice,
+						entrySpotPrice: spotPrice,
+						liveSpotPrice: spotPrice,
 						premiumPerUnit: payoff.netPremium,
+						liveNetPremiumPerUnit: payoff.netPremium,
 						totalNetPremium: payoff.totalNetPremium,
 						iv,
 						impliedVolatility: iv,
@@ -1801,33 +1858,46 @@ export class DerivativeStrategy extends BaseStrategy {
 			let askPrice = 0;
 			let legIv = iv;
 
-			// 1. Try resolving real market quote & strike-specific IV from options chain
+			const normTarget = normalizeOptionExpiryIso(targetExpiry);
+			let matchedExchangeQuote = false;
+
+			// 1. Try resolving real market quote & strike-specific IV from options chain (strict expiry parity)
 			if (chain?.options) {
 				const list = Array.isArray(chain.options)
 					? chain.options.filter((o: any) => (o.optionType || o.type) === tmpl.type)
 					: (tmpl.type === "CE" ? chain.options.calls : chain.options.puts);
-				const match = list?.find((o: any) => o.strikePrice === strikePrice);
+				const match = list?.find((o: any) => Number(o.strikePrice) === strikePrice);
 				if (match) {
-					if (match.lastPrice > 0) premium = match.lastPrice;
-					if (typeof match.impliedVolatility === "number" && match.impliedVolatility > 1 && match.impliedVolatility < 250) {
-						legIv = match.impliedVolatility;
-					}
-					openInterest = match.openInterest || 0;
-					tradingVolume = match.totalTradedVolume || match.volume || 0;
-					bidPrice = match.bidPrice || match.bid || 0;
-					askPrice = match.askPrice || match.ask || 0;
+					const matchExp = normalizeOptionExpiryIso(match.expiryDate);
+					const expiryMatches = !normTarget || !matchExp || normTarget === matchExp;
+					if (expiryMatches) {
+						openInterest = match.openInterest || 0;
+						tradingVolume = match.totalTradedVolume || match.volume || 0;
+						bidPrice = match.bidPrice || match.bid || 0;
+						askPrice = match.askPrice || match.ask || 0;
+						if (match.lastPrice > 0) {
+							premium = match.lastPrice;
+							matchedExchangeQuote = true;
+						} else if (bidPrice > 0 && askPrice > 0) {
+							premium = alignToTick((bidPrice + askPrice) / 2);
+							matchedExchangeQuote = true;
+						}
+						if (typeof match.impliedVolatility === "number" && match.impliedVolatility > 1 && match.impliedVolatility < 250) {
+							legIv = match.impliedVolatility;
+						}
 
-					// Enforce per-leg bid-ask spread cap when two-sided exchange quotes exist
-					const midQuote = bidPrice > 0 && askPrice > 0 ? (bidPrice + askPrice) / 2 : 0;
-					const spreadPct = midQuote > 0 ? ((askPrice - bidPrice) / midQuote) * 100 : 0;
-					const maxAllowedSpreadPct = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(symbol.toUpperCase())
-						? 4.0
-						: 6.0;
-					const spreadAcceptable = midQuote === 0 || spreadPct <= maxAllowedSpreadPct;
+						// Enforce per-leg bid-ask spread cap when two-sided exchange quotes exist
+						const midQuote = bidPrice > 0 && askPrice > 0 ? (bidPrice + askPrice) / 2 : 0;
+						const spreadPct = midQuote > 0 ? ((askPrice - bidPrice) / midQuote) * 100 : 0;
+						const maxAllowedSpreadPct = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"].includes(symbol.toUpperCase())
+							? 4.0
+							: 6.0;
+						const spreadAcceptable = midQuote === 0 || spreadPct <= maxAllowedSpreadPct;
 
-					// A leg is confirmed tradeable if listed on exchange with real price, liquidity, and acceptable spread
-					if (premium > 0 && spreadAcceptable && (openInterest > 0 || tradingVolume > 0 || (bidPrice > 0 && askPrice > 0))) {
-						isLegTradeable = true;
+						// A leg is confirmed tradeable if listed on exchange with real price, liquidity, and acceptable spread
+						if (premium > 0 && spreadAcceptable && (openInterest > 0 || tradingVolume > 0 || (bidPrice > 0 && askPrice > 0))) {
+							isLegTradeable = true;
+						}
 					}
 				}
 			}
@@ -1866,6 +1936,15 @@ export class DerivativeStrategy extends BaseStrategy {
 				type: tmpl.type,
 				strikePrice,
 				premium,
+				entryPremium: premium,
+				livePremium: premium,
+				legPnlPerUnit: 0,
+				legPnlPerLot: 0,
+				legReturnPct: 0,
+				liveBidPrice: bidPrice > 0 ? bidPrice : undefined,
+				liveAskPrice: askPrice > 0 ? askPrice : undefined,
+				priceSource: matchedExchangeQuote ? "exchange_chain" : "bsm_theoretical",
+				updatedAt: new Date().toISOString(),
 				name: `${symbol} ${strikePrice} ${tmpl.type}`,
 				executionPriority: tmpl.action === "BUY" ? 1 : 2,
 				executionNote:
@@ -1881,21 +1960,39 @@ export class DerivativeStrategy extends BaseStrategy {
 			});
 		}
 
-		// Calculate net debit / credit per unit with real Bid/Ask spread execution modeling
+		// Symmetrical MTM valuation: compute netDebit strictly from leg.premium (LTP/mid/BSM)
+		// so recoPrice === sum(leg.premium * lotSize) and matches getLivePrice() at T=0.
 		let netDebit = 0;
+		let execWorstCaseDebit = 0;
+		let hasTwoSidedQuotes = false;
 		for (const leg of legs) {
 			const sign = leg.action === "BUY" ? 1 : -1;
-			// Real-world execution modeling: buy at Ask price, sell at Bid price when exchange quotes exist
+			netDebit += sign * leg.premium * leg.quantity;
 			const execPrice = leg.action === "BUY"
 				? (leg.askPrice && leg.askPrice > 0 ? leg.askPrice : leg.premium)
 				: (leg.bidPrice && leg.bidPrice > 0 ? leg.bidPrice : leg.premium);
-			netDebit += sign * execPrice * leg.quantity;
+			if ((leg.askPrice && leg.askPrice > 0) || (leg.bidPrice && leg.bidPrice > 0)) {
+				hasTwoSidedQuotes = true;
+			}
+			execWorstCaseDebit += sign * execPrice * leg.quantity;
 		}
 		netDebit = Math.round(netDebit * 100) / 100;
+		execWorstCaseDebit = Math.round(execWorstCaseDebit * 100) / 100;
 
 		const isCredit = strategy.strategyType === "SELLER" || netDebit < 0;
 		const netPremium = isCredit ? Math.max(0.05, Math.abs(netDebit)) : Math.max(0.05, netDebit);
 		const totalNetPremium = Math.round(netPremium * lotSize * 100) / 100;
+
+		// Separate Bid/Ask slippage liquidity gate (> 22% of netPremium marks strategy untradeable)
+		if (hasTwoSidedQuotes && netPremium > 0) {
+			const slippagePerUnit = Math.abs(execWorstCaseDebit - netDebit);
+			if (slippagePerUnit / netPremium > 0.22) {
+				untradeableCount = Math.max(untradeableCount, 1);
+				for (const leg of legs) {
+					leg.isTradeable = false;
+				}
+			}
+		}
 
 		// Compute Max Profit, Max Loss, and Breakeven
 		let maxProfit: number | "Unlimited";
@@ -2216,9 +2313,10 @@ export class DerivativeStrategy extends BaseStrategy {
 					sector: "Index Derivatives",
 				};
 			} else if (timeHorizon === "intraday") {
-				targetItem = FALLBACK_INDEX[0]; // NIFTY
+				targetItem = FALLBACK_INDEX[1]; // BANKNIFTY (monthly expiry contract, intraday horizon)
 			} else if (timeHorizon === "ultra_short_term") {
-				targetItem = FALLBACK_INDEX[1]; // BANKNIFTY
+				// SEBI/HO/MRD/POD1/CIR/P/2024/132: weekly expiry permitted strictly on NIFTY/SENSEX
+				targetItem = FALLBACK_INDEX[0]; // NIFTY
 			} else {
 				targetItem = FALLBACK_INDEX[2]; // RELIANCE
 			}
@@ -2362,8 +2460,21 @@ export class DerivativeStrategy extends BaseStrategy {
 			const advisoryDisclaimer =
 				"Decision-support signal only (FASP-AI). Derivatives trading carries substantial risk of capital loss and rapid time-decay near expiry; confirm suitability with your risk profile or SEBI-registered advisor.";
 
-			const horizonTag = timeHorizon === "intraday" ? "INTRADAY" : timeHorizon === "ultra_short_term" ? "WEEKLY" : "MONTHLY";
-			const horizonLabel = timeHorizon === "intraday" ? "Intraday" : timeHorizon === "ultra_short_term" ? "Weekly" : "Monthly";
+			const isWeeklyEligible = (
+				SEBI_FNO_FRAMEWORK_2026.ALLOWED_WEEKLY_EXPIRY_INDICES as readonly string[]
+			).includes(symbol);
+			const horizonTag =
+				timeHorizon === "intraday"
+					? "INTRADAY"
+					: timeHorizon === "ultra_short_term" && isWeeklyEligible
+						? "WEEKLY"
+						: "MONTHLY";
+			const horizonLabel =
+				timeHorizon === "intraday"
+					? "Intraday"
+					: timeHorizon === "ultra_short_term" && isWeeklyEligible
+						? "Weekly"
+						: "Monthly";
 			const instrumentId = `${symbol}_${horizonTag}_${strategy.name.replace(/\s+/g, '_').toUpperCase()}`;
 			const instrumentName = `${symbol} ${strategy.name} (${horizonLabel})`;
 
@@ -2469,7 +2580,10 @@ export class DerivativeStrategy extends BaseStrategy {
 					executionGuidance,
 					strikePrice: atmStrike,
 					spotPrice,
+					entrySpotPrice: spotPrice,
+					liveSpotPrice: spotPrice,
 					premiumPerUnit: payoff.netPremium,
+					liveNetPremiumPerUnit: payoff.netPremium,
 					totalNetPremium: payoff.totalNetPremium,
 					iv: 18,
 					impliedVolatility: 18,
@@ -2538,104 +2652,255 @@ export class DerivativeStrategy extends BaseStrategy {
 	}
 
 	/**
-	 * Computes live Mark-to-Market (MTM) strategy pricing for derivative positions.
-	 * Evaluates individual option legs against live quotes or Black-Scholes pricing
-	 * to return the real-time total net strategy premium.
+	 * Purpose: Evaluates live Mark-to-Market (MTM) pricing for an option strategy AND every individual leg,
+	 *          preserving immutable `entryPremium` / `premium` while attaching `livePremium`, `legPnlPerUnit`,
+	 *          `legPnlPerLot`, `legReturnPct`, `liveBidPrice`, `liveAskPrice`, `priceSource`, and `updatedAt`.
+	 * Inputs: instrumentId (fallback symbol token), optional pick record containing `keyMetrics.legs`.
+	 * Outputs: `{ price, liveSpotPrice, dte, liveNetPremiumPerUnit, updatedLegs }` or `null`.
+	 * Edge cases: Enforces strict expiry-date parity when matching chain quotes; falls back to Black-Scholes
+	 *             or cached entry premium without mutating `entryPremium`.
 	 */
-	async getLivePrice(instrumentId: string, pick?: any): Promise<number | null> {
+	public async evaluateLiveStrategyMtm(
+		instrumentId: string,
+		pick?: any,
+	): Promise<{
+		price: number;
+		liveSpotPrice: number;
+		dte: number;
+		liveNetPremiumPerUnit: number;
+		updatedLegs?: StrategyLegOutput[];
+	} | null> {
 		try {
-			// 1. If pick with keyMetrics.legs is provided, compute live MTM from legs
-			if (pick?.keyMetrics?.legs && Array.isArray(pick.keyMetrics.legs) && pick.keyMetrics.legs.length > 0) {
-				const symbol = (pick.symbol || instrumentId.split(/[ _]/)[0] || "NIFTY").toUpperCase();
+			const km =
+				typeof pick?.keyMetrics === "string"
+					? JSON.parse(pick.keyMetrics)
+					: (pick?.keyMetrics || {});
 
-				// Fetch options chain first — chain.underlyingValue already carries live spot price
-				// avoiding a redundant sequential getSpotPrice() network round-trip.
-				const chain = await derivativesService.getOptionsChain(symbol).catch(() => null);
+			if (Array.isArray(km.legs) && km.legs.length > 0) {
+				const symbol = String(
+					pick?.symbol || (instrumentId || "").split(/[ _]/)[0] || "NIFTY",
+				).toUpperCase();
+				const targetExpiry =
+					normalizeOptionExpiryIso(
+						pick?.expiryDate || km.expiryDate || km.expiry,
+					) || undefined;
+				const dte = targetExpiry
+					? Math.max(
+							0,
+							Math.ceil(
+								(new Date(`${targetExpiry}T15:30:00+05:30`).getTime() - Date.now()) /
+									86400000,
+							),
+						)
+					: Number(km.dte ?? 7);
+				const bsmDte = Math.max(1, dte);
+				const baseIv = Number(km.iv || km.impliedVolatility || 18);
+				const lotSize = Number(
+					km.lotSize ||
+						SEBI_FNO_FRAMEWORK_2026.LOT_SIZES[
+							symbol as keyof typeof SEBI_FNO_FRAMEWORK_2026.LOT_SIZES
+						] ||
+						65,
+				);
+
+				const chain = await derivativesService
+					.getOptionsChain(symbol, targetExpiry)
+					.catch(() => null);
 				let spotPrice = Number((chain as any)?.underlyingValue || 0);
-
 				if (spotPrice <= 0) {
 					try {
 						spotPrice = await derivativesService.getSpotPrice(symbol);
 					} catch {
-						spotPrice = Number(pick.keyMetrics.spotPrice || pick.recoPrice || 0);
+						spotPrice = Number(km.liveSpotPrice || km.spotPrice || 0);
 					}
 				}
-
 				if (spotPrice <= 0) {
-					spotPrice = Number(pick.keyMetrics.spotPrice || 0);
+					spotPrice = Number(km.liveSpotPrice || km.spotPrice || 0);
 				}
 
-				const targetExpiry = pick.expiryDate || pick.keyMetrics.expiryDate || pick.keyMetrics.expiry;
-				const dteMs = targetExpiry ? new Date(targetExpiry).getTime() - Date.now() : 7 * 86400000;
-				const dte = Math.max(1, Math.ceil(dteMs / 86400000));
-				const iv = Number(pick.keyMetrics.iv || pick.keyMetrics.impliedVolatility || 18);
-				const lotSize = Number(pick.keyMetrics.lotSize || 65);
-
+				const nowIso = new Date().toISOString();
+				const updatedLegs: StrategyLegOutput[] = [];
 				let netDebit = 0;
-				for (const leg of pick.keyMetrics.legs) {
-					let legPremium = 0;
+
+				for (const rawLeg of km.legs) {
+					const leg = rawLeg as StrategyLegOutput;
 					const strikePrice = Number(leg.strikePrice);
-					const legType = leg.type as "CE" | "PE" | "FUT";
+					const legType = String(leg.type).toUpperCase() as "CE" | "PE" | "FUT";
+					const entryPremium = alignToTick(
+						Number(leg.entryPremium ?? leg.premium ?? 0.05),
+					);
+					const qty = Number(leg.quantity || 1);
+					const isBuy = String(leg.action).toUpperCase() === "BUY";
+
+					let livePremium = 0;
+					let liveBidPrice: number | undefined;
+					let liveAskPrice: number | undefined;
+					let legIv = baseIv;
+					let priceSource: "exchange_chain" | "bsm_theoretical" | "entry_cached" =
+						"entry_cached";
 
 					if (chain?.options && strikePrice > 0) {
 						const list = Array.isArray(chain.options)
-							? chain.options.filter((o: any) => (o.optionType || o.type) === legType)
-							: (legType === "CE" ? chain.options.calls : chain.options.puts);
-						const match = list?.find((o: any) => Number(o.strikePrice) === strikePrice);
-						if (match && Number(match.lastPrice) > 0) {
-							legPremium = Number(match.lastPrice);
+							? chain.options.filter(
+									(o: any) => (o.optionType || o.type) === legType,
+								)
+							: legType === "CE"
+								? chain.options.calls
+								: chain.options.puts;
+						const match = list?.find(
+							(o: any) => Number(o.strikePrice) === strikePrice,
+						);
+						if (match) {
+							const matchExp = normalizeOptionExpiryIso(match.expiryDate);
+							const expiryMatches =
+								!targetExpiry || !matchExp || matchExp === targetExpiry;
+							if (expiryMatches) {
+								const bid = Number(match.bidPrice || match.bid || 0);
+								const ask = Number(match.askPrice || match.ask || 0);
+								if (bid > 0) liveBidPrice = bid;
+								if (ask > 0) liveAskPrice = ask;
+								if (
+									typeof match.impliedVolatility === "number" &&
+									match.impliedVolatility > 1 &&
+									match.impliedVolatility < 250
+								) {
+									legIv = match.impliedVolatility;
+								}
+								if (Number(match.lastPrice) > 0) {
+									livePremium = Number(match.lastPrice);
+									priceSource = "exchange_chain";
+								} else if (bid > 0 && ask > 0) {
+									livePremium = (bid + ask) / 2;
+									priceSource = "exchange_chain";
+								}
+							}
 						}
 					}
 
-					// Fallback to Black-Scholes theoretical price if exchange quote not present
-					if (legPremium <= 0 && spotPrice > 0 && strikePrice > 0) {
-						legPremium = calculateBlackScholesPrice(
+					if (livePremium <= 0 && spotPrice > 0 && strikePrice > 0 && legType !== "FUT") {
+						livePremium = calculateBlackScholesPrice(
 							spotPrice,
 							strikePrice,
-							dte,
-							iv / 100,
+							bsmDte,
+							legIv / 100,
 							legType === "CE" ? "call" : "put",
 						);
+						priceSource = "bsm_theoretical";
 					}
 
-					if (legPremium <= 0) {
-						legPremium = Number(leg.premium || 0.05);
+					if (livePremium <= 0) {
+						livePremium = entryPremium;
+						priceSource = "entry_cached";
 					}
 
-					legPremium = alignToTick(legPremium);
-					const sign = leg.action === "BUY" ? 1 : -1;
-					netDebit += sign * legPremium * (leg.quantity || 1);
+					livePremium = alignToTick(livePremium);
+					const legPnlPerUnit = +(
+						isBuy ? livePremium - entryPremium : entryPremium - livePremium
+					).toFixed(2);
+					const legPnlPerLot = Math.round(legPnlPerUnit * qty * lotSize);
+					const legReturnPct =
+						entryPremium > 0
+							? +((legPnlPerUnit / entryPremium) * 100).toFixed(2)
+							: 0;
+
+					netDebit += (isBuy ? 1 : -1) * livePremium * qty;
+
+					updatedLegs.push({
+						...leg,
+						premium: entryPremium,
+						entryPremium,
+						livePremium,
+						legPnlPerUnit,
+						legPnlPerLot,
+						legReturnPct,
+						liveBidPrice,
+						liveAskPrice,
+						priceSource,
+						updatedAt: nowIso,
+						expiryDate: targetExpiry || leg.expiryDate,
+					});
 				}
 
 				netDebit = Math.round(netDebit * 100) / 100;
-				const isCredit = (pick.keyMetrics as any)?.isCreditStrategy === true ||
-					(pick.keyMetrics as any)?.strategyType === "SELLER" ||
+				const isCredit =
+					km.isCreditStrategy === true ||
+					km.strategyType === "SELLER" ||
 					netDebit < 0;
+				const liveNetPremiumPerUnit = isCredit
+					? Math.max(0.05, Math.abs(netDebit))
+					: Math.max(0.05, netDebit);
+				const totalNetPremium =
+					Math.round(liveNetPremiumPerUnit * lotSize * 100) / 100;
 
-				const netPremium = isCredit ? Math.max(0.05, Math.abs(netDebit)) : Math.max(0.05, netDebit);
-				const totalNetPremium = Math.round(netPremium * lotSize * 100) / 100;
-
-				return totalNetPremium;
+				return {
+					price: totalNetPremium,
+					liveSpotPrice: spotPrice,
+					dte,
+					liveNetPremiumPerUnit,
+					updatedLegs,
+				};
 			}
 
-			// 2. Fallback when only instrumentId is given (e.g. underlying symbol)
+			// Fallback when only instrumentId is given (no legs array)
 			const cleanSymbol = (instrumentId || "").toUpperCase().split(/[ _]/)[0];
 			if (cleanSymbol) {
 				const spot = await derivativesService.getSpotPrice(cleanSymbol).catch(() => null);
-				if (spot && spot > 0) return spot;
+				if (spot && spot > 0) {
+					return {
+						price: spot,
+						liveSpotPrice: spot,
+						dte: 7,
+						liveNetPremiumPerUnit: spot,
+					};
+				}
 			}
 
 			return null;
 		} catch (err) {
-			logger.warn(`[DerivativeStrategy.getLivePrice] Error computing live MTM price for ${instrumentId}: ${err}`);
+			logger.warn(
+				`[DerivativeStrategy.evaluateLiveStrategyMtm] Error computing live MTM for ${instrumentId}: ${err}`,
+			);
 			return null;
 		}
 	}
 
-	async getLiveQuote(instrumentId: string, pick?: any): Promise<{ price: number; dayHigh?: number; dayLow?: number } | null> {
-		const price = await this.getLivePrice(instrumentId, pick);
-		if (price == null || price <= 0) return null;
-		return { price };
+	/**
+	 * Computes live Mark-to-Market (MTM) strategy pricing for derivative positions.
+	 * Delegates to `evaluateLiveStrategyMtm()`.
+	 */
+	async getLivePrice(instrumentId: string, pick?: any): Promise<number | null> {
+		const mtm = await this.evaluateLiveStrategyMtm(instrumentId, pick);
+		return mtm?.price ?? null;
+	}
+
+	async getLiveQuote(
+		instrumentId: string,
+		pick?: any,
+	): Promise<{
+		price: number;
+		dayHigh?: number;
+		dayLow?: number;
+		keyMetricsPatch?: Record<string, any>;
+	} | null> {
+		const mtm = await this.evaluateLiveStrategyMtm(instrumentId, pick);
+		if (!mtm || mtm.price <= 0) return null;
+		const km =
+			typeof pick?.keyMetrics === "string"
+				? JSON.parse(pick.keyMetrics)
+				: (pick?.keyMetrics || {});
+		return {
+			price: mtm.price,
+			keyMetricsPatch: mtm.updatedLegs
+				? {
+						legs: mtm.updatedLegs,
+						entrySpotPrice: km.entrySpotPrice ?? km.spotPrice,
+						liveSpotPrice: mtm.liveSpotPrice || km.spotPrice,
+						spotPrice: mtm.liveSpotPrice || km.spotPrice,
+						liveNetPremiumPerUnit: mtm.liveNetPremiumPerUnit,
+						dte: mtm.dte,
+					}
+				: undefined,
+		};
 	}
 }
 

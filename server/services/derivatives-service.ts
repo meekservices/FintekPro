@@ -245,6 +245,45 @@ export function validateWeeklyExpiryEligibility(
 	};
 }
 
+const OPTION_MONTH_MAP: Record<string, string> = {
+	jan: "01",
+	feb: "02",
+	mar: "03",
+	apr: "04",
+	may: "05",
+	jun: "06",
+	jul: "07",
+	aug: "08",
+	sep: "09",
+	oct: "10",
+	nov: "11",
+	dec: "12",
+};
+
+/**
+ * Purpose: Normalize option expiry strings from ISO (`2027-01-25` / timestamp) or NSE format (`25-Jan-2027`) into canonical `YYYY-MM-DD`.
+ * Inputs: raw optional expiry string.
+ * Outputs: Canonical `YYYY-MM-DD` string or `null` if unparseable.
+ * Edge cases: Handles whitespace, case variations, and ISO datetime suffixes safely.
+ */
+export function normalizeOptionExpiryIso(raw?: string | null): string | null {
+	if (!raw) return null;
+	const trimmed = String(raw).trim();
+	if (!trimmed) return null;
+	const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+	if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+	const nseMatch = /^(\d{1,2})[-/\s]([A-Za-z]{3})[-/\s](\d{4})$/.exec(trimmed);
+	if (nseMatch) {
+		const mm = OPTION_MONTH_MAP[nseMatch[2].toLowerCase()];
+		if (mm) return `${nseMatch[3]}-${mm}-${nseMatch[1].padStart(2, "0")}`;
+	}
+	const parsed = new Date(trimmed);
+	if (!Number.isNaN(parsed.getTime())) {
+		return parsed.toISOString().split("T")[0];
+	}
+	return null;
+}
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const NSE_SYMBOLS = [
@@ -954,13 +993,19 @@ class DerivativesService {
 		try {
 			const nseData = await this.fetchNSEOptionChain(symbol, expiryDate);
 			if (nseData?.records?.data?.length) {
-				const expiries: string[] = nseData.records.expiryDates || [];
-				const selected = expiryDate || expiries[0];
+				const rawExpiries: string[] = nseData.records.expiryDates || [];
+				const expiries: string[] = Array.from(
+					new Set(rawExpiries.map((e) => normalizeOptionExpiryIso(e) || e).filter(Boolean)),
+				);
+				const normTargetExpiry = normalizeOptionExpiryIso(expiryDate);
+				const selected = normTargetExpiry || expiries[0];
 				const underlying =
 					nseData.records.underlyingValue || nseData.filtered?.IVs?.[0] || 0;
 
-				const filtered = expiryDate
-					? nseData.records.data.filter((d: any) => d.expiryDate === expiryDate)
+				const filtered = normTargetExpiry
+					? nseData.records.data.filter(
+							(d: any) => normalizeOptionExpiryIso(d.expiryDate) === normTargetExpiry,
+						)
 					: nseData.filtered?.data || nseData.records.data;
 
 				const strikePrices = [

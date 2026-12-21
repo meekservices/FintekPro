@@ -27,6 +27,6 @@ export interface IPickStrategy {
 	): Promise<DailyPickData | DailyPickData[] | null>;
 	score(instrument: any, enriched?: any): number | Promise<number>;
 	getLivePrice(instrumentId: string, pick?: any): Promise<number | null>;
-	getLiveQuote?(instrumentId: string, pick?: any): Promise<{ price: number; dayHigh?: number; dayLow?: number } | null>;
+	getLiveQuote?(instrumentId: string, pick?: any): Promise<{ price: number; dayHigh?: number; dayLow?: number; keyMetricsPatch?: Record<string, any> } | null>;
 	refresh?(pick: DailyPickData): Promise<number | null>;
 }

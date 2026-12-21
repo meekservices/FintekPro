@@ -81,9 +81,19 @@ export const SlideToConfirmOrderModal: React.FC<SlideToConfirmOrderModalProps> =
 		return hasBuy && hasSell;
 	}, [legs]);
 
-	// Economics calculations scaled by lot count
+	// Economics calculations scaled by lot count (fix double lotSize multiplication: recoPrice is already per 1 lot)
 	const totalQty = lots * lotSize;
-	const totalNetPremium = Math.round(recoPrice * totalQty);
+	const liveNetPerUnit = Math.abs(
+		legs.reduce((sum, l) => {
+			const sign = String(l.action).toUpperCase() === "BUY" ? 1 : -1;
+			const px = Number(l.livePremium ?? l.premium ?? 0);
+			return sum + sign * px * Number(l.quantity ?? 1);
+		}, 0),
+	);
+	const totalNetPremium =
+		liveNetPerUnit > 0
+			? Math.round(liveNetPerUnit * totalQty)
+			: Math.round(recoPrice * lots);
 	const totalMargin = isCreditStrategy ? marginRequired * lots : totalNetPremium;
 	const scaledMaxProfit = typeof maxProfit === "number" ? maxProfit * lots : maxProfit;
 	const scaledMaxLoss = typeof maxLoss === "number" ? maxLoss * lots : maxLoss;
@@ -250,8 +260,21 @@ export const SlideToConfirmOrderModal: React.FC<SlideToConfirmOrderModalProps> =
 													</span>
 												)}
 											</div>
-											<span className="font-bold">
-												{leg.premium != null ? `₹${leg.premium}` : "Market"}
+											<span className="font-bold text-right">
+												{leg.livePremium != null ? (
+													<>
+														<span>LTP ₹{leg.livePremium}</span>
+														{Math.abs(Number(leg.livePremium) - Number(leg.entryPremium ?? leg.premium ?? 0)) >= 0.05 && (
+															<span className="block text-[9px] font-normal text-muted-foreground">
+																(Entry ₹{leg.entryPremium ?? leg.premium})
+															</span>
+														)}
+													</>
+												) : leg.premium != null ? (
+													`₹${leg.premium}`
+												) : (
+													"Market"
+												)}
 											</span>
 										</div>
 									);

@@ -40,6 +40,14 @@ export interface StrategyLegItem {
 	type: "CE" | "PE" | string;
 	strikePrice?: number;
 	premium?: number;
+	entryPremium?: number;
+	livePremium?: number;
+	legPnlPerUnit?: number;
+	legPnlPerLot?: number;
+	legReturnPct?: number;
+	liveBidPrice?: number;
+	liveAskPrice?: number;
+	priceSource?: string;
 	quantity?: number;
 	name?: string;
 }
@@ -169,7 +177,7 @@ function calculatePayoffAtExpiry(spot: number, legs: StrategyLegItem[], lotSize:
 		const isBuy = String(leg.action).toUpperCase() === "BUY";
 		const isCall = String(leg.type).toUpperCase() === "CE";
 		const strike = Number(leg.strikePrice || spot);
-		const premium = Number(leg.premium || 0);
+		const premium = Number(leg.entryPremium ?? leg.premium ?? 0);
 		const qty = Number(leg.quantity || 1);
 
 		let intrinsic = 0;
@@ -206,7 +214,7 @@ function calculatePayoffAtTargetDate(
 		const isBuy = String(leg.action).toUpperCase() === "BUY";
 		const isCall = String(leg.type).toUpperCase() === "CE";
 		const strike = Number(leg.strikePrice || spot);
-		const entryPremium = Number(leg.premium || 0);
+		const entryPremium = Number(leg.entryPremium ?? leg.premium ?? 0);
 		const qty = Number(leg.quantity || 1);
 
 		const bs = blackScholes(spot, strike, timeInYears, iv, 0.07, isCall);

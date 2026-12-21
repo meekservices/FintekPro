@@ -1073,6 +1073,57 @@ export interface DerivativeEconomics {
 	theta?: number;
 }
 
+export function computeLiveDte(pick: DailyPick): number {
+	const km = (pick.keyMetrics as any) || {};
+	const raw = String(km.expiryDate || km.expiry || pick.expiryDate || "").split("T")[0];
+	if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+		const expTs = new Date(`${raw}T15:30:00+05:30`).getTime();
+		if (Number.isFinite(expTs)) {
+			return Math.max(0, Math.ceil((expTs - Date.now()) / 86400000));
+		}
+	}
+	return Number(km.dte ?? km.daysToExpiry ?? 7);
+}
+
+export function resolveLegPricing(leg: any, lotSize: number): {
+	entryPrem: number | null;
+	livePrem: number | null;
+	hasLiveDelta: boolean;
+	pnlPerLot: number | null;
+	pnlPct: number | null;
+	isLegWinning: boolean;
+} {
+	const entryRaw = leg?.entryPremium ?? leg?.premium;
+	const entryPrem = entryRaw != null && Number.isFinite(Number(entryRaw)) ? Number(entryRaw) : null;
+	const liveRaw = leg?.livePremium;
+	const livePrem = liveRaw != null && Number.isFinite(Number(liveRaw)) ? Number(liveRaw) : null;
+	const hasLiveDelta =
+		entryPrem != null && livePrem != null && Math.abs(livePrem - entryPrem) >= 0.01;
+	const isBuy = String(leg?.action || "").toUpperCase() === "BUY";
+	const qty = Number(leg?.quantity || 1);
+	let pnlPerLot: number | null =
+		leg?.legPnlPerLot != null && Number.isFinite(Number(leg.legPnlPerLot))
+			? Number(leg.legPnlPerLot)
+			: null;
+	let pnlPct: number | null =
+		leg?.legReturnPct != null && Number.isFinite(Number(leg.legReturnPct))
+			? Number(leg.legReturnPct)
+			: null;
+	if (pnlPerLot == null && entryPrem != null && livePrem != null) {
+		const diff = isBuy ? livePrem - entryPrem : entryPrem - livePrem;
+		pnlPerLot = Math.round(diff * qty * lotSize);
+		pnlPct = entryPrem > 0 ? Number(((diff / entryPrem) * 100).toFixed(1)) : 0;
+	}
+	return {
+		entryPrem,
+		livePrem,
+		hasLiveDelta,
+		pnlPerLot,
+		pnlPct,
+		isLegWinning: (pnlPerLot ?? 0) >= 0,
+	};
+}
+
 /**
  * Computes deterministic analytical economics (Max Profit, Max Loss, Breakeven, Margin)
  * for any derivative strategy. Eliminates placeholder dashes ("—") even if the API
@@ -1087,14 +1138,14 @@ export function computeDerivativeEconomics(
 	const km = (pick.keyMetrics as any) || {};
 	const stratName = (km.strategy || pick.instrumentName || "").toLowerCase();
 
-	// 1. Calculate net premium directly from all legs
+	// 1. Calculate net premium directly from immutable entry leg premiums
 	let netCreditPerUnit = 0;
 	let allBuy = true;
 	let allSell = true;
 
 	for (const leg of legs) {
 		const isBuy = String(leg.action).toUpperCase() === "BUY";
-		const prem = Number(leg.premium || 0);
+		const prem = Number(leg.entryPremium ?? leg.premium ?? 0);
 		const qty = Number(leg.quantity || 1);
 		if (isBuy) {
 			allSell = false;
@@ -8143,6 +8194,7 @@ export default function AgentPicksPage() {
 										(selectedPick.symbol?.toUpperCase().includes("BANK") ? 15 : 65),
 								);
 								const curSpot =
+									safeNum(km.liveSpotPrice) ||
 									safeNum(km.spotPrice) ||
 									safeNum(selectedPick.currentPrice) ||
 									safeNum(selectedPick.recoPrice) ||
@@ -8240,25 +8292,50 @@ export default function AgentPicksPage() {
 																</div>
 															</div>
 															<div className="text-right shrink-0">
-																<div className="font-bold text-xs text-foreground">
-																	{leg.premium != null
-																		? `₹${Number(leg.premium).toLocaleString("en-IN")}`
-																		: "Market"}
-																	<span className="text-[10px] text-muted-foreground font-normal ml-0.5">
-																		/ unit
-																	</span>
-																</div>
-																<div className="text-[10px] text-muted-foreground">
-																	Leg Total:{" "}
-																	<span className="font-semibold text-foreground">
-																		₹
-																		{leg.premium != null
-																			? Math.round(
-																					Number(leg.premium) * lotSize,
-																				).toLocaleString("en-IN")
-																			: "—"}
-																	</span>
-																</div>
+																{(() => {
+																	const lp = resolveLegPricing(leg, lotSize);
+																	const displayPx = lp.livePrem ?? lp.entryPrem;
+																	return (
+																		<>
+																			<div className="font-bold text-xs text-foreground">
+																				{lp.livePrem != null && (
+																					<span className="text-[9px] uppercase text-blue-600 dark:text-blue-400 mr-1 font-sans">
+																						LTP
+																					</span>
+																				)}
+																				{displayPx != null
+																					? `₹${displayPx.toLocaleString("en-IN")}`
+																					: "Market"}
+																				<span className="text-[10px] text-muted-foreground font-normal ml-0.5">
+																					/ unit
+																				</span>
+																			</div>
+																			{lp.livePrem != null && lp.entryPrem != null && (
+																				<div className="text-[9.5px] font-sans flex items-center justify-end gap-1">
+																					<span className="text-muted-foreground">
+																						Entry ₹{lp.entryPrem.toLocaleString("en-IN")}
+																					</span>
+																					{lp.pnlPerLot != null && lp.hasLiveDelta && (
+																						<span
+																							className={`font-semibold ${lp.isLegWinning ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
+																						>
+																							({lp.pnlPerLot >= 0 ? "+" : ""}₹{lp.pnlPerLot.toLocaleString("en-IN")})
+																						</span>
+																					)}
+																				</div>
+																			)}
+																			<div className="text-[10px] text-muted-foreground">
+																				{lp.livePrem != null ? "Live Total:" : "Leg Total:"}{" "}
+																				<span className="font-semibold text-foreground">
+																					₹
+																					{displayPx != null
+																						? Math.round(displayPx * lotSize).toLocaleString("en-IN")
+																						: "—"}
+																				</span>
+																			</div>
+																		</>
+																	);
+																})()}
 															</div>
 														</div>
 													);
@@ -8342,7 +8419,7 @@ export default function AgentPicksPage() {
 													maxLoss={economics.maxLoss}
 													breakeven={economics.breakeven ?? undefined}
 													marginRequired={economics.marginRequired}
-													daysToExpiry={Number(km.dte || km.daysToExpiry || 7)}
+													daysToExpiry={computeLiveDte(selectedPick)}
 													impliedVolatility={Number(km.iv || km.impliedVolatility || 0.14)}
 													pop={Number(km.pop || km.probabilityOfProfit) || undefined}
 												/>
@@ -9869,6 +9946,7 @@ function PicksTable({
 								(pick.symbol?.toUpperCase().includes("BANK") ? 15 : 65),
 						);
 						const curSpot =
+							safeNum(km.liveSpotPrice) ||
 							safeNum(km.spotPrice) ||
 							safeNum(pick.currentPrice) ||
 							safeNum(pick.recoPrice) ||
@@ -9944,11 +10022,27 @@ function PicksTable({
 															<span className="font-bold">
 																{contractTicker}
 															</span>
-															{leg.premium != null && (
-																<span className="opacity-80 font-normal">
-																	@₹{leg.premium}
-																</span>
-															)}
+															{(() => {
+																const lp = resolveLegPricing(leg, lotSize);
+																if (lp.entryPrem == null && lp.livePrem == null) return null;
+																if (lp.hasLiveDelta && lp.livePrem != null && lp.entryPrem != null) {
+																	return (
+																		<span className="opacity-95 font-normal">
+																			@₹{lp.entryPrem} →{" "}
+																			<span
+																				className={`font-semibold ${lp.isLegWinning ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}`}
+																			>
+																				LTP ₹{lp.livePrem}
+																			</span>
+																		</span>
+																	);
+																}
+																return (
+																	<span className="opacity-80 font-normal">
+																		@₹{lp.livePrem ?? lp.entryPrem}
+																	</span>
+																);
+															})()}
 														</span>
 													);
 												})}
@@ -10179,7 +10273,7 @@ function PicksTable({
 														</h4>
 														<p className="text-[10px] text-muted-foreground mt-0.5">
 															Underlying Spot: ₹{curSpot.toLocaleString("en-IN")}{" "}
-															· Lot Size: {lotSize} · Min Order Qty: {km.minOrderQuantity ?? lotSize} (1 Lot) · DTE: {km.dte ?? 7} Days ·
+															· Lot Size: {lotSize} · Min Order Qty: {km.minOrderQuantity ?? lotSize} (1 Lot) · DTE: {computeLiveDte(pick)} Days ·
 															Expiry: {expiryFormatted}
 														</p>
 													</div>
@@ -10275,25 +10369,50 @@ function PicksTable({
 																</div>
 															</div>
 															<div className="text-right shrink-0 pl-2">
-																<div className="font-bold text-xs sm:text-sm text-foreground">
-																	{leg.premium != null
-																		? `₹${Number(leg.premium).toLocaleString("en-IN")}`
-																		: "Market"}
-																	<span className="text-[10px] text-muted-foreground font-normal ml-0.5">
-																		/ unit
-																	</span>
-																</div>
-																<div className="text-[10px] text-muted-foreground">
-																	Leg Total:{" "}
-																	<span className="font-semibold text-foreground">
-																		₹
-																		{leg.premium != null
-																			? Math.round(
-																					Number(leg.premium) * lotSize,
-																				).toLocaleString("en-IN")
-																			: "—"}
-																	</span>
-																</div>
+																{(() => {
+																	const lp = resolveLegPricing(leg, lotSize);
+																	const displayPx = lp.livePrem ?? lp.entryPrem;
+																	return (
+																		<>
+																			<div className="font-bold text-xs sm:text-sm text-foreground">
+																				{lp.livePrem != null && (
+																					<span className="text-[9px] uppercase text-blue-600 dark:text-blue-400 mr-1 font-sans">
+																						LTP
+																					</span>
+																				)}
+																				{displayPx != null
+																					? `₹${displayPx.toLocaleString("en-IN")}`
+																					: "Market"}
+																				<span className="text-[10px] text-muted-foreground font-normal ml-0.5">
+																					/ unit
+																				</span>
+																			</div>
+																			{lp.livePrem != null && lp.entryPrem != null && (
+																				<div className="text-[9.5px] font-sans flex items-center justify-end gap-1">
+																					<span className="text-muted-foreground">
+																						Entry ₹{lp.entryPrem.toLocaleString("en-IN")}
+																					</span>
+																					{lp.pnlPerLot != null && lp.hasLiveDelta && (
+																						<span
+																							className={`font-semibold ${lp.isLegWinning ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
+																						>
+																							({lp.pnlPerLot >= 0 ? "+" : ""}₹{lp.pnlPerLot.toLocaleString("en-IN")})
+																						</span>
+																					)}
+																				</div>
+																			)}
+																			<div className="text-[10px] text-muted-foreground">
+																				{lp.livePrem != null ? "Live Total:" : "Leg Total:"}{" "}
+																				<span className="font-semibold text-foreground">
+																					₹
+																					{displayPx != null
+																						? Math.round(displayPx * lotSize).toLocaleString("en-IN")
+																						: "—"}
+																				</span>
+																			</div>
+																		</>
+																	);
+																})()}
 															</div>
 														</div>
 													);
@@ -10375,7 +10494,7 @@ function PicksTable({
 													maxLoss={economics.maxLoss}
 													breakeven={economics.breakeven ?? undefined}
 													marginRequired={economics.marginRequired}
-													daysToExpiry={Number((pick.keyMetrics as any)?.dte || (pick.keyMetrics as any)?.daysToExpiry || 7)}
+													daysToExpiry={computeLiveDte(pick)}
 													impliedVolatility={Number((pick.keyMetrics as any)?.iv || (pick.keyMetrics as any)?.impliedVolatility || 0.14)}
 													pop={Number((pick.keyMetrics as any)?.pop || (pick.keyMetrics as any)?.probabilityOfProfit) || undefined}
 												/>
@@ -11892,25 +12011,50 @@ function PickCard({
 															</div>
 														</div>
 														<div className="text-right shrink-0">
-															<div className="font-bold text-xs text-foreground">
-																{leg.premium != null
-																	? `₹${Number(leg.premium).toLocaleString("en-IN")}`
-																	: "Market"}
-																<span className="text-[10px] text-muted-foreground font-normal ml-0.5">
-																	/ unit
-																</span>
-															</div>
-															<div className="text-[10px] text-muted-foreground">
-																Leg Total:{" "}
-																<span className="font-semibold text-foreground">
-																	₹
-																	{leg.premium != null
-																		? Math.round(
-																				Number(leg.premium) * lotSize,
-																			).toLocaleString("en-IN")
-																		: "—"}
-																</span>
-															</div>
+															{(() => {
+																const lp = resolveLegPricing(leg, lotSize);
+																const displayPx = lp.livePrem ?? lp.entryPrem;
+																return (
+																	<>
+																		<div className="font-bold text-xs text-foreground">
+																			{lp.livePrem != null && (
+																				<span className="text-[9px] uppercase text-blue-600 dark:text-blue-400 mr-1 font-sans">
+																					LTP
+																				</span>
+																			)}
+																			{displayPx != null
+																				? `₹${displayPx.toLocaleString("en-IN")}`
+																				: "Market"}
+																			<span className="text-[10px] text-muted-foreground font-normal ml-0.5">
+																				/ unit
+																			</span>
+																		</div>
+																		{lp.livePrem != null && lp.entryPrem != null && (
+																			<div className="text-[9.5px] font-sans flex items-center justify-end gap-1">
+																				<span className="text-muted-foreground">
+																					Entry ₹{lp.entryPrem.toLocaleString("en-IN")}
+																				</span>
+																				{lp.pnlPerLot != null && lp.hasLiveDelta && (
+																					<span
+																						className={`font-semibold ${lp.isLegWinning ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
+																					>
+																						({lp.pnlPerLot >= 0 ? "+" : ""}₹{lp.pnlPerLot.toLocaleString("en-IN")})
+																					</span>
+																				)}
+																			</div>
+																		)}
+																		<div className="text-[10px] text-muted-foreground">
+																			{lp.livePrem != null ? "Live Total:" : "Leg Total:"}{" "}
+																			<span className="font-semibold text-foreground">
+																				₹
+																				{displayPx != null
+																					? Math.round(displayPx * lotSize).toLocaleString("en-IN")
+																					: "—"}
+																			</span>
+																		</div>
+																	</>
+																);
+															})()}
 														</div>
 													</div>
 												);
@@ -11983,7 +12127,7 @@ function PickCard({
 												maxLoss={economics.maxLoss}
 												breakeven={economics.breakeven ?? undefined}
 												marginRequired={economics.marginRequired}
-												daysToExpiry={Number(km.dte || km.daysToExpiry || 7)}
+												daysToExpiry={computeLiveDte(pick)}
 												impliedVolatility={Number(km.iv || km.impliedVolatility || 0.14)}
 												pop={Number(km.pop || km.probabilityOfProfit) || undefined}
 											/>

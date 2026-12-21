@@ -127,6 +127,7 @@ export type PickViolationType =
   | "INVERTED_BOUNDARY_INVARIANT"
   | "FALSE_TARGET_HIT"
   | "NON_EQUITY_IN_STOCKS"
+  | "NON_EQUITY_IN_ETFS"
   | "DAY0_PRICE_DISLOCATION"
   | "DERIVATIVE_STRUCTURAL_BREACH"
   | "COVERAGE_STARVATION";
@@ -250,6 +251,27 @@ export function auditLivePickRecords(
       });
     }
 
+    // Check A2: Corporate equity misclassified inside etfs (e.g., MYSORPETRO / INE* ISIN)
+    if (cat === "etfs") {
+      const isinUpper = String((p as any).isin ?? "").trim().toUpperCase();
+      const hasEtfTag = /\b(etf|bees)\b/i.test(name);
+      const isCorpName =
+        /\b(petro|chemicals?|limited|ltd\.?|industries|pharma|motors|cements?|steels?|mills)\b/i.test(
+          name,
+        );
+      if (isinUpper.startsWith("INE") || (isCorpName && !hasEtfTag)) {
+        violations.push({
+          pickId: p.id,
+          category: cat,
+          instrumentName: name || sym,
+          violationType: "NON_EQUITY_IN_ETFS",
+          severity: "critical",
+          details: `Corporate equity '${sym || name}' misclassified under etfs.`,
+          autoHealed: false,
+        });
+      }
+    }
+
     // Check B: Day-0 Price Dislocation (> 10% gap between recoPrice and currentPrice on generation day)
     if (
       recoDate === todayStr &&
@@ -285,6 +307,19 @@ export function auditLivePickRecords(
           violationType: "DERIVATIVE_STRUCTURAL_BREACH",
           severity: "critical",
           details: `Live derivative pick has expired contract date ${expiryDate} (< ${todayStr}).`,
+          autoHealed: false,
+        });
+      } else if (
+        ["BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "BANKEX"].includes(sym) &&
+        /\(weekly\)/i.test(name)
+      ) {
+        violations.push({
+          pickId: p.id,
+          category: cat,
+          instrumentName: name || sym,
+          violationType: "DERIVATIVE_STRUCTURAL_BREACH",
+          severity: "critical",
+          details: `SEBI discontinued weekly index expiry label '(Weekly)' detected on ${sym}.`,
           autoHealed: false,
         });
       } else if (isLongVol && dte !== null && dte <= 2) {
@@ -491,6 +526,110 @@ export class PicksDataQualitySentinel {
               autoHealed: true,
             });
           }
+        }
+
+        // ── 2b. Commodity Silver Baseline/Outlier Check (Quarantine Only) ──
+        if (cat === "commodities" && (sym === "SILVER" || name.toUpperCase().includes("SILVER"))) {
+          const recoDateStr = String(pick.reco_date || "").slice(0, 10);
+          const todayStrLocal = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+          const isStaticSilver = recoP === 91500 || curP === 91500;
+          const isDay0Jump =
+            recoDateStr === todayStrLocal && recoP > 0 && Math.abs(curP - recoP) / recoP > 0.25;
+          if (isStaticSilver || recoP < 105000 || isDay0Jump) {
+            const reason = `MCX Silver price outlier/baseline detected (entry: ₹${recoP}, LTP: ₹${curP}) — quarantined without mutating published prices.`;
+            const existingMetrics = (pick.key_metrics && typeof pick.key_metrics === "object") ? pick.key_metrics : {};
+            await db
+              .update(dailyPicks)
+              .set({
+                status: "expired",
+                keyMetrics: {
+                  ...existingMetrics,
+                  quarantined: true,
+                  quarantineReason: reason,
+                  quarantinedAt: new Date().toISOString(),
+                },
+                updatedAt: new Date(),
+              })
+              .where(eq(dailyPicks.id, Number(pick.id)));
+            autoHealedCount++;
+            violations.push({
+              pickId: pick.id,
+              category: cat,
+              instrumentName: name,
+              violationType: "COMMODITY_PRICE_OUTLIER",
+              details: reason,
+              autoHealed: true,
+            });
+          }
+        }
+
+        // ── 2c. Quarantine Corporate Equity Misclassified Inside ETFs ──
+        if (cat === "etfs") {
+          const isinUpper = String(pick.isin || "").trim().toUpperCase();
+          const hasEtfTag = /\b(etf|bees)\b/i.test(name);
+          const isCorpName =
+            /\b(petro|chemicals?|limited|ltd\.?|industries|pharma|motors|cements?|steels?|mills)\b/i.test(
+              name,
+            );
+          if (isinUpper.startsWith("INE") || (isCorpName && !hasEtfTag)) {
+            const reason = `Corporate equity '${sym || name}' misclassified inside etfs — quarantined.`;
+            const existingMetrics = (pick.key_metrics && typeof pick.key_metrics === "object") ? pick.key_metrics : {};
+            await db
+              .update(dailyPicks)
+              .set({
+                status: "expired",
+                keyMetrics: {
+                  ...existingMetrics,
+                  quarantined: true,
+                  quarantineReason: reason,
+                  quarantinedAt: new Date().toISOString(),
+                },
+                updatedAt: new Date(),
+              })
+              .where(eq(dailyPicks.id, Number(pick.id)));
+            autoHealedCount++;
+            violations.push({
+              pickId: pick.id,
+              category: cat,
+              instrumentName: name,
+              violationType: "NON_EQUITY_IN_ETFS",
+              details: reason,
+              autoHealed: true,
+            });
+          }
+        }
+
+        // ── 2d. Quarantine SEBI-discontinued Weekly Index Labels ──
+        if (
+          cat === "derivatives" &&
+          pick.status === "live" &&
+          ["BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "BANKEX"].includes(sym) &&
+          /\(weekly\)/i.test(name)
+        ) {
+          const reason = `SEBI-discontinued weekly index contract label '${name}' — quarantined.`;
+          const existingMetrics = (pick.key_metrics && typeof pick.key_metrics === "object") ? pick.key_metrics : {};
+          await db
+            .update(dailyPicks)
+            .set({
+              status: "expired",
+              keyMetrics: {
+                ...existingMetrics,
+                quarantined: true,
+                quarantineReason: reason,
+                quarantinedAt: new Date().toISOString(),
+              },
+              updatedAt: new Date(),
+            })
+            .where(eq(dailyPicks.id, Number(pick.id)));
+          autoHealedCount++;
+          violations.push({
+            pickId: pick.id,
+            category: cat,
+            instrumentName: name,
+            violationType: "DERIVATIVE_STRUCTURAL_BREACH",
+            details: reason,
+            autoHealed: true,
+          });
         }
 
         // ── 3. Boundary Invariant Gate: SL < Target for Long positions (Quarantine Only) ──

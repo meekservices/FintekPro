@@ -1857,6 +1857,7 @@ export class PickOfTheDayService {
 					let livePrice: number | null = null;
 					let dayHigh: number | undefined;
 					let dayLow: number | undefined;
+					let keyMetricsPatch: Record<string, any> | undefined;
 
 					if (strategy.getLiveQuote) {
 						const quote = await strategy.getLiveQuote(
@@ -1867,6 +1868,7 @@ export class PickOfTheDayService {
 							livePrice = quote.price;
 							dayHigh = quote.dayHigh;
 							dayLow = quote.dayLow;
+							keyMetricsPatch = quote.keyMetricsPatch;
 						}
 					}
 					if (livePrice == null) {
@@ -2026,14 +2028,24 @@ export class PickOfTheDayService {
 							}
 						} catch { /* non-fatal */ }
 
-						// Skip DB write if price, status, stoploss, peak price, and daysHeld are unchanged
+						// Skip DB write if price, status, stoploss, peak price, legs, and daysHeld are unchanged
 						const prevPrice = Number.parseFloat(pick.currentPrice ?? "0");
 						const priceUnchanged = Number.isFinite(prevPrice) && Math.abs(prevPrice - exitPrice) < 0.005;
+						const hasLegPriceUpdate = Boolean(
+							keyMetricsPatch?.legs &&
+								JSON.stringify(
+									(keyMetricsPatch.legs as any[]).map((l) => l.livePremium),
+								) !==
+									JSON.stringify(
+										((prevMetrics.legs as any[]) || []).map((l) => l.livePremium),
+									),
+						);
 						if (
 							priceUnchanged &&
 							newStatus === pick.status &&
 							!stoplossAdjusted &&
 							!peakPriceChanged &&
+							!hasLegPriceUpdate &&
 							daysHeld === (pick.daysHeld ?? -1)
 						) {
 							return;
@@ -2041,6 +2053,7 @@ export class PickOfTheDayService {
 
 						const updatedKeyMetrics = {
 							...prevMetrics,
+							...(keyMetricsPatch || {}),
 							peakPriceSinceEntry: Math.round(peakPriceSinceEntry * 100) / 100,
 							...(newStatus === "expired" ? { expiredProfitable: exitReturnPct > 0 } : {}),
 							...(exitAnalysis ? { exitStrategy: exitAnalysis } : {}),
@@ -2261,6 +2274,7 @@ export class PickOfTheDayService {
 				let livePrice: number | null = null;
 				let dayHigh: number | undefined;
 				let dayLow: number | undefined;
+				let keyMetricsPatch: Record<string, any> | undefined;
 
 				if (strategy.getLiveQuote) {
 					const quote = await strategy.getLiveQuote(pick.instrumentId || pick.symbol || "", pick);
@@ -2268,6 +2282,7 @@ export class PickOfTheDayService {
 						livePrice = quote.price;
 						dayHigh = quote.dayHigh;
 						dayLow = quote.dayLow;
+						keyMetricsPatch = quote.keyMetricsPatch;
 					}
 				}
 				if (livePrice == null) {
@@ -2323,6 +2338,14 @@ export class PickOfTheDayService {
 						currentPrice: exitPrice.toString(),
 						returnPct: finalReturnPct.toFixed(2),
 						status: finalStatus,
+						...(keyMetricsPatch
+							? {
+									keyMetrics: {
+										...((pick.keyMetrics as Record<string, any>) || {}),
+										...keyMetricsPatch,
+									},
+								}
+							: {}),
 						statusUpdatedAt: new Date(),
 						daysHeld: 0,
 						updatedAt: new Date(),
