@@ -25,7 +25,7 @@ export default function CopilotMeetings() {
 			const url = showNoShows
 				? "/api/admin/copilot/meetings/no-shows"
 				: "/api/admin/copilot/meetings?limit=50";
-			const r = await fetch(url);
+			const r = await authedFetch(url);
 			return r.json();
 		},
 	});
@@ -78,7 +78,7 @@ export default function CopilotMeetings() {
 			action === "invite"
 				? `/api/admin/copilot/meetings/${id}/invite`
 				: `/api/admin/copilot/meetings/${id}/followups/extract`;
-		const r = await fetch(url, {
+		const r = await authedFetch(url, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ connectionId: connectionId.trim() || "default" }),
@@ -110,7 +110,7 @@ export default function CopilotMeetings() {
 					flexWrap: "wrap",
 				}}
 			>
-				<Link href="/admin/iris-ea">
+				<Link href="/admin/clara-ea">
 					<span style={{ cursor: "pointer", fontSize: "1.25rem" }}>←</span>
 				</Link>
 				<span style={{ fontSize: "1.5rem" }}>📅</span>

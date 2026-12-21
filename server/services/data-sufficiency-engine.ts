@@ -1939,11 +1939,42 @@ export class DataSufficiencyEngine {
 					updatedAt: new Date(),
 				}));
 				if (toInsert.length > 0) {
-					await db.insert(aifMaster).values(toInsert).onConflictDoNothing();
+					let insertedAif = 0;
+					const batchSize = 25;
+					for (let i = 0; i < toInsert.length; i += batchSize) {
+						const batch = toInsert.slice(i, i + batchSize);
+						try {
+							await db.insert(aifMaster).values(batch).onConflictDoNothing();
+							insertedAif += batch.length;
+						} catch (batchErr: any) {
+							let firstRowErrLogged = false;
+							for (const row of batch) {
+								try {
+									await db.insert(aifMaster).values(row).onConflictDoNothing();
+									insertedAif++;
+								} catch (rowErr: any) {
+									if (!firstRowErrLogged) {
+										firstRowErrLogged = true;
+										logger.warn("[DataSufficiency] AIF row insert failed:", {
+											registrationNo: row.registrationNo,
+											batchError: batchErr?.message,
+											rowError: rowErr?.message,
+										});
+									}
+								}
+							}
+						}
+					}
+					const postAifCnt = Number(((await db.execute(sql`SELECT COUNT(*)::int AS cnt FROM aif_master`)).rows?.[0] as any)?.cnt || 0);
+					logger.info("[DataSufficiency] AIF catalog reconciliation complete", {
+						attempted: toInsert.length,
+						batchProcessed: insertedAif,
+						totalInTable: postAifCnt,
+					});
 				}
 			}
 		} catch (err: any) {
-			logger.debug("[DataSufficiency] AIF catalog reconciliation notice:", { error: err?.message });
+			logger.warn("[DataSufficiency] AIF catalog reconciliation notice:", { error: err?.message });
 		}
 
 		// 7b. Bootstrap deterministic SEBI PMS catalog if empty
@@ -1984,11 +2015,42 @@ export class DataSufficiencyEngine {
 					updatedAt: new Date(),
 				}));
 				if (toInsert.length > 0) {
-					await db.insert(pmsMaster).values(toInsert).onConflictDoNothing();
+					let insertedPms = 0;
+					const batchSize = 25;
+					for (let i = 0; i < toInsert.length; i += batchSize) {
+						const batch = toInsert.slice(i, i + batchSize);
+						try {
+							await db.insert(pmsMaster).values(batch).onConflictDoNothing();
+							insertedPms += batch.length;
+						} catch (batchErr: any) {
+							let firstRowErrLogged = false;
+							for (const row of batch) {
+								try {
+									await db.insert(pmsMaster).values(row).onConflictDoNothing();
+									insertedPms++;
+								} catch (rowErr: any) {
+									if (!firstRowErrLogged) {
+										firstRowErrLogged = true;
+										logger.warn("[DataSufficiency] PMS row insert failed:", {
+											registrationNo: row.registrationNo,
+											batchError: batchErr?.message,
+											rowError: rowErr?.message,
+										});
+									}
+								}
+							}
+						}
+					}
+					const postPmsCnt = Number(((await db.execute(sql`SELECT COUNT(*)::int AS cnt FROM pms_master`)).rows?.[0] as any)?.cnt || 0);
+					logger.info("[DataSufficiency] PMS catalog reconciliation complete", {
+						attempted: toInsert.length,
+						batchProcessed: insertedPms,
+						totalInTable: postPmsCnt,
+					});
 				}
 			}
 		} catch (err: any) {
-			logger.debug("[DataSufficiency] PMS catalog reconciliation notice:", { error: err?.message });
+			logger.warn("[DataSufficiency] PMS catalog reconciliation notice:", { error: err?.message });
 		}
 
 		// 7c. Bootstrap Unlisted / Privately Listed trusts into unlisted_companies if completely empty
@@ -1999,7 +2061,7 @@ export class DataSufficiencyEngine {
 				await seedAllReitsInvits();
 			}
 		} catch (err: any) {
-			logger.debug("[DataSufficiency] Unlisted catalog reconciliation notice:", { error: err?.message });
+			logger.warn("[DataSufficiency] Unlisted catalog reconciliation notice:", { error: err?.message });
 		}
 
 		// 7d. Ensure every active user has baseline KYC tier and SEBI IA Reg 17 risk profile row
@@ -2022,7 +2084,7 @@ export class DataSufficiencyEngine {
 				  AND NOT EXISTS (SELECT 1 FROM client_risk_profiles crp WHERE crp.user_id = u.id)
 			`);
 		} catch (err: any) {
-			logger.debug("[DataSufficiency] Compliance profile baseline notice:", { error: err?.message });
+			logger.warn("[DataSufficiency] Compliance profile baseline notice:", { error: err?.message });
 		}
 
 		// 7e. Refresh MCX & NCDEX settlement quotes if stale or missing, and prune rolled-over duplicate MCX rows
@@ -2043,7 +2105,7 @@ export class DataSufficiencyEngine {
 				await ncdexBhavcopyService.syncLatestBhavcopy();
 			}
 		} catch (err: any) {
-			logger.debug("[DataSufficiency] Commodity freshness reconciliation notice:", { error: err?.message });
+			logger.warn("[DataSufficiency] Commodity freshness reconciliation notice:", { error: err?.message });
 		}
 	}
 

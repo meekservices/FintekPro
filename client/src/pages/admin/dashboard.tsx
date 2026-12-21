@@ -25,7 +25,6 @@ import {
 	Activity,
 	ShieldCheck,
 	TrendingUp,
-	TrendingDown,
 	DollarSign,
 	FileCheck,
 	AlertTriangle,
@@ -53,8 +52,6 @@ import {
 	CartesianGrid,
 	Tooltip,
 	ResponsiveContainer,
-	BarChart,
-	Bar,
 	PieChart,
 	Pie,
 	Cell,
@@ -130,25 +127,36 @@ interface SystemHealthReport {
 	services: ServiceHealth[];
 }
 
-const COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
-
 export default function AdminDashboard() {
 	const {
 		data: dashboardData,
 		isLoading: dashboardLoading,
+		isFetching: dashboardFetching,
+		isError: dashboardError,
 		refetch: refetchDashboard,
 	} = useQuery<DashboardStats>({
 		queryKey: ["/api/admin/dashboard"],
 		staleTime: 30000,
 	});
 
-	const { data: systemHealth, isLoading: systemHealthLoading } =
-		useQuery<SystemHealthReport>({
-			queryKey: ["/api/admin/system-health"],
-			staleTime: 30000,
-		});
+	const {
+		data: systemHealth,
+		isLoading: systemHealthLoading,
+		isFetching: systemHealthFetching,
+		isError: systemHealthError,
+		refetch: refetchSystemHealth,
+	} = useQuery<SystemHealthReport>({
+		queryKey: ["/api/admin/system-health"],
+		staleTime: 30000,
+	});
 
-	const { data: kycResponse, isLoading: kycLoading } = useQuery<{
+	const {
+		data: kycResponse,
+		isLoading: kycLoading,
+		isFetching: kycFetching,
+		isError: kycError,
+		refetch: refetchKyc,
+	} = useQuery<{
 		success: boolean;
 		data: KycStats;
 	}>({
@@ -157,21 +165,36 @@ export default function AdminDashboard() {
 	});
 	const kycStats = kycResponse?.data;
 
-	const { data: stakeholderResponse, isLoading: stakeholderLoading } =
-		useQuery<{ stats: StakeholderStats }>({
-			queryKey: ["/api/admin/stakeholders/stats"],
-			staleTime: 30000,
-		});
+	const {
+		data: stakeholderResponse,
+		isLoading: stakeholderLoading,
+		isFetching: stakeholderFetching,
+		isError: stakeholderError,
+		refetch: refetchStakeholders,
+	} = useQuery<{ stats: StakeholderStats }>({
+		queryKey: ["/api/admin/stakeholders/stats"],
+		staleTime: 30000,
+	});
 	const stakeholderStats = stakeholderResponse?.stats;
 
-	const { data: pendingOrdersData, isLoading: ordersLoading } =
-		useQuery<PendingOrdersCount>({
-			queryKey: ["/api/admin/pending-orders/count"],
-			staleTime: 30000,
-		});
+	const {
+		data: pendingOrdersData,
+		isLoading: ordersLoading,
+		isFetching: ordersFetching,
+		isError: ordersError,
+		refetch: refetchPendingOrders,
+	} = useQuery<PendingOrdersCount>({
+		queryKey: ["/api/admin/pending-orders/count"],
+		staleTime: 30000,
+	});
 
 	// Data Sufficiency & Filing Quality Assurance Telemetry (FASP-AI v1.0 & SEBI IA)
-	const { data: sufficiencyResponse, refetch: refetchSufficiency } = useQuery<{
+	const {
+		data: sufficiencyResponse,
+		isFetching: sufficiencyFetching,
+		isError: sufficiencyError,
+		refetch: refetchSufficiency,
+	} = useQuery<{
 		success: boolean;
 		data: {
 			totalStocks: number;
@@ -225,10 +248,78 @@ export default function AdminDashboard() {
 	const sufficiencyStats = sufficiencyResponse?.data;
 	const queryClient = useQueryClient();
 	const [enrichmentTriggering, setEnrichmentTriggering] = useState(false);
+	const [isRefreshingAll, setIsRefreshingAll] = useState(false);
 	const [showDomainDetails, setShowDomainDetails] = useState(false);
 	const [showDeficitsModal, setShowDeficitsModal] = useState(false);
 	const [deficitSearch, setDeficitSearch] = useState("");
 	const { toast } = useToast();
+
+	const handleRefreshAll = async () => {
+		setIsRefreshingAll(true);
+		try {
+			const forceSufficiencyPromise = apiRequest(
+				"GET",
+				"/api/admin/data-sufficiency/status?force=true",
+			)
+				.then((r) => r.json())
+				.then((json) => {
+					if (json?.success) {
+						queryClient.setQueryData(
+							["/api/admin/data-sufficiency/status"],
+							json,
+						);
+					}
+				})
+				.catch(() => refetchSufficiency());
+
+			await Promise.allSettled([
+				refetchDashboard(),
+				refetchSystemHealth(),
+				refetchKyc(),
+				refetchStakeholders(),
+				refetchPendingOrders(),
+				forceSufficiencyPromise,
+			]);
+		} finally {
+			setIsRefreshingAll(false);
+		}
+	};
+
+	const isAnyRefreshing =
+		isRefreshingAll ||
+		dashboardFetching ||
+		systemHealthFetching ||
+		kycFetching ||
+		stakeholderFetching ||
+		ordersFetching ||
+		sufficiencyFetching;
+
+	const failedFeeds = [
+		dashboardError ? "Dashboard KPIs" : null,
+		systemHealthError ? "Infrastructure Telemetry" : null,
+		kycError ? "KYC Stats" : null,
+		stakeholderError ? "Stakeholder Stats" : null,
+		ordersError ? "Pending Orders" : null,
+		sufficiencyError ? "Data Sufficiency" : null,
+	].filter(Boolean) as string[];
+
+	const totalSubdomains =
+		sufficiencyStats?.domains?.reduce(
+			(acc, d) => acc + (d.subdomains?.length || 0),
+			0,
+		) ?? 0;
+
+	const sortedServices = systemHealth?.services
+		? [...systemHealth.services].sort((a, b) => {
+				const order: Record<ServiceHealth["status"], number> = {
+					down: 0,
+					degraded: 1,
+					unknown: 2,
+					healthy: 3,
+				};
+				return (order[a.status] ?? 2) - (order[b.status] ?? 2);
+			})
+		: [];
 
 	const {
 		data: deficitStocksResponse,
@@ -377,17 +468,43 @@ export default function AdminDashboard() {
 				<Button
 					variant="outline"
 					size="sm"
-					onClick={() => {
-						refetchDashboard();
-						refetchSufficiency();
-					}}
+					disabled={isAnyRefreshing}
+					onClick={() => void handleRefreshAll()}
 					className="border-border text-muted-foreground hover:bg-muted"
 					data-testid="btn-refresh-dashboard"
 				>
-					<RefreshCw className="w-4 h-4 mr-2" />
-					Refresh
+					<RefreshCw
+						className={`w-4 h-4 mr-2 ${isAnyRefreshing ? "animate-spin" : ""}`}
+					/>
+					{isAnyRefreshing ? "Refreshing..." : "Refresh"}
 				</Button>
 			</div>
+
+			{/* Fail-Closed Telemetry Error Banner */}
+			{failedFeeds.length > 0 && (
+				<div
+					className="p-3 rounded-xl border bg-red-500/10 border-red-500/30 text-red-800 dark:text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+					role="alert"
+				>
+					<div className="flex items-center gap-2 text-xs">
+						<AlertTriangle className="h-4 w-4 text-red-500 shrink-0" />
+						<span>
+							Telemetry feed(s) unavailable:{" "}
+							<span className="font-semibold">{failedFeeds.join(", ")}</span>.
+							Displayed figures may be incomplete.
+						</span>
+					</div>
+					<Button
+						size="sm"
+						variant="outline"
+						className="text-xs border-red-500/40 hover:bg-red-500/10 shrink-0"
+						onClick={() => void handleRefreshAll()}
+					>
+						<RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+						Retry All
+					</Button>
+				</div>
+			)}
 
 			{/* Data Insufficiency & Regulatory Warning Banner (FASP-AI v1.0 & SEBI IA) */}
 			{sufficiencyStats &&
@@ -524,32 +641,51 @@ export default function AdminDashboard() {
 			{/* Multi-Domain Data Freshness & Quality Matrix */}
 			{sufficiencyStats?.domains && sufficiencyStats.domains.length > 0 && (
 				<Card className="bg-card border-border shadow-sm">
-					<CardHeader className="pb-3 flex flex-row items-center justify-between">
+					<CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
 						<div>
-							<CardTitle className="text-base font-semibold flex items-center gap-2">
+							<CardTitle className="text-base font-semibold flex flex-wrap items-center gap-2">
 								<Database className="h-4 w-4 text-primary" />
 								Multi-Domain Data Freshness & Quality Inspection
-								<Badge variant="outline" className="text-[10px] font-mono ml-2">
-									{sufficiencyStats.domains.length} Core Domains • 19 Subdomains
+								<Badge variant="outline" className="text-[10px] font-mono">
+									{sufficiencyStats.domains.length} Core Domains • {totalSubdomains} Subdomains
 								</Badge>
 							</CardTitle>
 							<CardDescription className="text-xs mt-1">
 								Autonomous inspection of prices, filings, NAVs, YTM yields, and statutory KYC/Risk validity across all financial asset classes
+								{sufficiencyStats.lastAuditedAt ? (
+									<span className="ml-2 font-mono text-[10px] text-muted-foreground/80">
+										• Last audited: {new Date(sufficiencyStats.lastAuditedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "short" })} IST
+									</span>
+								) : null}
 							</CardDescription>
 						</div>
-						<Button
-							variant="ghost"
-							size="sm"
-							onClick={() => setShowDomainDetails(!showDomainDetails)}
-							className="text-xs text-muted-foreground hover:text-foreground shrink-0"
-						>
-							{showDomainDetails ? "Collapse Subdomains" : "View Subdomains"}
-							{showDomainDetails ? (
-								<ChevronUp className="w-3.5 h-3.5 ml-1" />
-							) : (
-								<ChevronDown className="w-3.5 h-3.5 ml-1" />
-							)}
-						</Button>
+						<div className="flex items-center gap-2 shrink-0">
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={enrichmentTriggering}
+								onClick={handleTriggerEnrichment}
+								className="text-xs"
+							>
+								<RefreshCw
+									className={`w-3.5 h-3.5 mr-1.5 ${enrichmentTriggering ? "animate-spin" : ""}`}
+								/>
+								{enrichmentTriggering ? "Syncing..." : "Sync Catalogs"}
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								onClick={() => setShowDomainDetails(!showDomainDetails)}
+								className="text-xs text-muted-foreground hover:text-foreground shrink-0"
+							>
+								{showDomainDetails ? "Collapse Subdomains" : "View Subdomains"}
+								{showDomainDetails ? (
+									<ChevronUp className="w-3.5 h-3.5 ml-1" />
+								) : (
+									<ChevronDown className="w-3.5 h-3.5 ml-1" />
+								)}
+							</Button>
+						</div>
 					</CardHeader>
 					<CardContent className="space-y-4">
 						<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -768,7 +904,7 @@ export default function AdminDashboard() {
 							</div>
 						</Link>
 
-						<Link href="/admin/duplicates">
+						<Link href="/admin/approval-queue">
 							<div
 								className="bg-red-50 dark:bg-red-950/20 rounded-lg p-4 hover:bg-red-100 dark:hover:bg-red-950/40 transition-colors cursor-pointer border border-red-200 dark:border-red-900"
 								data-testid="link-compliance-alerts"
@@ -830,6 +966,9 @@ export default function AdminDashboard() {
 									)}
 								</div>
 								<p className="text-sm font-medium text-foreground">Pending Orders</p>
+								<p className="text-[11px] text-muted-foreground mt-0.5">
+									Unlisted: {pendingOrdersData?.unlistedPending || 0} • Bonds: {pendingOrdersData?.bondPending || 0}
+								</p>
 								<div className="flex items-center gap-1 mt-2 text-xs text-blue-500 font-medium">
 									Manage Orders <ArrowRight className="w-3 h-3" />
 								</div>
@@ -861,16 +1000,17 @@ export default function AdminDashboard() {
 											<stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
 										</linearGradient>
 									</defs>
-									<CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-									<XAxis dataKey="name" stroke="#9ca3af" fontSize={12} />
-									<YAxis stroke="#9ca3af" fontSize={12} />
+									<CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+									<XAxis dataKey="name" stroke="hsl(var(--muted-foreground))" fontSize={12} />
+									<YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
 									<Tooltip
 										contentStyle={{
-											backgroundColor: "#1f2937",
-											border: "1px solid #374151",
+											backgroundColor: "hsl(var(--popover))",
+											border: "1px solid hsl(var(--border))",
 											borderRadius: "8px",
+											color: "hsl(var(--popover-foreground))",
 										}}
-										labelStyle={{ color: "#fff" }}
+										labelStyle={{ color: "hsl(var(--popover-foreground))" }}
 									/>
 									<Area
 										type="monotone"
@@ -921,10 +1061,12 @@ export default function AdminDashboard() {
 												</Pie>
 												<Tooltip
 													contentStyle={{
-														backgroundColor: "#1f2937",
-														border: "1px solid #374151",
+														backgroundColor: "hsl(var(--popover))",
+														border: "1px solid hsl(var(--border))",
 														borderRadius: "8px",
+														color: "hsl(var(--popover-foreground))",
 													}}
+													itemStyle={{ color: "hsl(var(--popover-foreground))" }}
 												/>
 											</PieChart>
 										</ResponsiveContainer>
@@ -1140,8 +1282,8 @@ export default function AdminDashboard() {
 									<Skeleton className="h-6 w-32 bg-muted" />
 								</div>
 							))
-						) : systemHealth?.services && systemHealth.services.length > 0 ? (
-							systemHealth.services.slice(0, 4).map((service) => (
+						) : sortedServices.length > 0 ? (
+							sortedServices.slice(0, 8).map((service) => (
 								<div key={service.name} className="bg-muted/50 rounded-lg p-4">
 									<div className="flex items-center justify-between mb-2">
 										<span className="text-xs font-semibold text-foreground truncate max-w-[140px]">

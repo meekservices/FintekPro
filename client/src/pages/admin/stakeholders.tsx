@@ -276,7 +276,7 @@ export default function StakeholdersPage() {
 		queryKey: ["/api/admin/users", queryParams],
 		queryFn: async () => {
 			const url = buildUrl("/api/admin/users", queryParams);
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch clients");
 			const data = await res.json();
 			return { data: data.users || [], total: data.pagination?.total || 0 };
@@ -292,7 +292,7 @@ export default function StakeholdersPage() {
 		queryKey: ["/api/admin/partners", queryParams],
 		queryFn: async () => {
 			const url = buildUrl("/api/admin/partners", queryParams);
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch partners");
 			const json = await res.json();
 			return json.data || { data: [], total: 0 };
@@ -308,7 +308,7 @@ export default function StakeholdersPage() {
 		queryKey: ["/api/admin/agents", queryParams],
 		queryFn: async () => {
 			const url = buildUrl("/api/admin/agents", queryParams);
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch agents");
 			const json = await res.json();
 			// Handle multiple response formats from different endpoints
@@ -330,7 +330,7 @@ export default function StakeholdersPage() {
 		queryKey: ["/api/admin/suppliers", queryParams],
 		queryFn: async () => {
 			const url = buildUrl("/api/admin/suppliers", queryParams);
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch suppliers");
 			const json = await res.json();
 			return json.data || { data: [], total: 0 };

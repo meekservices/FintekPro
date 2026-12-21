@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
 	Card,
@@ -159,7 +159,7 @@ export default function McaDirectPayments() {
 			if (filter.feeType && filter.feeType !== "all")
 				params.set("feeType", filter.feeType);
 			const url = `/api/mca/direct-payments${params.toString() ? `?${params.toString()}` : ""}`;
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch payments");
 			return res.json();
 		},

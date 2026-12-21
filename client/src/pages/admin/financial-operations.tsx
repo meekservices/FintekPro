@@ -179,7 +179,7 @@ export default function FinancialOperations() {
 		],
 		queryFn: async () => {
 			const url = `/api/admin/financial/orders${ordersQueryStr ? `?${ordersQueryStr}` : ""}`;
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error(`Failed to fetch orders: ${res.status}`);
 			return res.json();
 		},

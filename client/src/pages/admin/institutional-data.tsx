@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { authedFetch } from "@/lib/queryClient";
 import {
 	Card,
 	CardContent,
@@ -54,7 +55,7 @@ export default function InstitutionalData() {
 				searchQuery.length >= 2
 					? `/api/institutional/security-master?q=${encodeURIComponent(searchQuery)}`
 					: "/api/institutional/security-master";
-			const res = await fetch(url);
+			const res = await authedFetch(url);
 			if (!res.ok) throw new Error("Failed to fetch security master");
 			return res.json();
 		},

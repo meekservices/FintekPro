@@ -88,7 +88,7 @@ import {
 	Lock,
 	KeyRound,
 } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { format, parseISO } from "date-fns";
 
@@ -184,7 +184,7 @@ function StatusBadge({ status }: { status: string }) {
 function KpiRow() {
 	const { data: accounts } = useQuery<{ accounts: any[] }>({
 		queryKey: ["/api/us-trading/broker/accounts"],
-		queryFn: () => fetch(`${BASE}/broker/accounts`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/accounts`).then((r) => r.json()),
 	});
 
 	const { data: revenue } = useQuery<any>({
@@ -290,7 +290,7 @@ function AccountsTab() {
 	}>({
 		queryKey: ["/api/us-trading/broker/accounts", status, search],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/accounts?${new URLSearchParams({
 					...(search ? { query: search } : {}),
 					...(status !== "all" ? { status } : {}),
@@ -302,7 +302,7 @@ function AccountsTab() {
 		queryKey: ["/api/us-trading/broker/accounts/cip", selectedAcc?.id],
 		enabled: !!selectedAcc?.id && cipOpen,
 		queryFn: () =>
-			fetch(`${BASE}/broker/accounts/${selectedAcc.id}/cip`).then((r) =>
+			authedFetch(`${BASE}/broker/accounts/${selectedAcc.id}/cip`).then((r) =>
 				r.json(),
 			),
 	});
@@ -557,7 +557,7 @@ function OrdersTab() {
 	}>({
 		queryKey: ["/api/us-trading/broker/orders", acctId, orderStatus],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/orders?${new URLSearchParams({
 					...(acctId ? { account_id: acctId } : {}),
 					...(orderStatus !== "all" ? { status: orderStatus } : {}),
@@ -684,7 +684,7 @@ function OrdersTab() {
 function PositionsTab() {
 	const { data, isLoading, refetch } = useQuery<any>({
 		queryKey: ["/api/us-trading/positions"],
-		queryFn: () => fetch(`${BASE}/positions`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/positions`).then((r) => r.json()),
 		refetchInterval: 30_000,
 	});
 
@@ -855,7 +855,7 @@ function ActivitiesTab() {
 	const { data, isLoading, refetch } = useQuery<{ activities: any[] }>({
 		queryKey: ["/api/us-trading/broker/activities", actType],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/activities${actType ? `?activity_type=${actType}` : ""}`,
 			).then((r) => r.json()),
 	});
@@ -1001,7 +1001,7 @@ function FundingTab() {
 	const { data, isLoading, refetch } = useQuery<{ journals: any[] }>({
 		queryKey: ["/api/us-trading/broker/journals", entryType],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/journals${entryType !== "all" ? `?entry_type=${entryType}` : ""}`,
 			).then((r) => r.json()),
 	});
@@ -1272,7 +1272,7 @@ function FundingTab() {
 function ComplianceTab() {
 	const { data: accounts } = useQuery<{ accounts: any[] }>({
 		queryKey: ["/api/us-trading/broker/accounts"],
-		queryFn: () => fetch(`${BASE}/broker/accounts`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/accounts`).then((r) => r.json()),
 	});
 
 	const accs = accounts?.accounts || [];
@@ -1484,7 +1484,7 @@ function ReportsTab() {
 
 	const { data, isLoading, refetch } = useQuery<{ reports: any[] }>({
 		queryKey: ["/api/us-trading/broker/reports"],
-		queryFn: () => fetch(`${BASE}/broker/reports`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/reports`).then((r) => r.json()),
 	});
 
 	const createMutation = useMutation({
@@ -1511,7 +1511,7 @@ function ReportsTab() {
 
 	const downloadMutation = useMutation({
 		mutationFn: (id: string) =>
-			fetch(`${BASE}/broker/reports/${id}/download`).then((r) => r.json()),
+			authedFetch(`${BASE}/broker/reports/${id}/download`).then((r) => r.json()),
 		onSuccess: (d: any) => {
 			if (d?.url) window.open(d.url, "_blank");
 			else toast({ title: "Download unavailable", variant: "destructive" });
@@ -1730,7 +1730,7 @@ export default function AlpacaHubAdmin() {
 		baseUrl: string;
 	}>({
 		queryKey: ["/api/us-trading/alpaca/config"],
-		queryFn: () => fetch(`${BASE}/alpaca/config`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/alpaca/config`).then((r) => r.json()),
 		staleTime: 60_000,
 	});
 

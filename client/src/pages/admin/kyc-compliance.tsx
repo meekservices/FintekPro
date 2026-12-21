@@ -152,7 +152,7 @@ export default function KycCompliancePage() {
 				tier: tierFilter === "all" ? undefined : tierFilter,
 				search: searchQuery || undefined,
 			});
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch submissions");
 			return res.json();
 		},
@@ -175,7 +175,7 @@ export default function KycCompliancePage() {
 							? "false"
 							: undefined,
 			});
-			const res = await fetch(url, { credentials: "include" });
+			const res = await authedFetch(url, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to fetch alerts");
 			return res.json();
 		},

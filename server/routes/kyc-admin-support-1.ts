@@ -136,19 +136,38 @@ export function registerKYCAdminSupporPart1Routes(app: Express): void {
 					.where(eq(schema.manualKycDocuments.verificationStatus, "pending")),
 			]);
 
-			// ── KYC tier counts ────────────────────────────────────────────────
+			// ── KYC tier counts (source of truth: user_profiles.kyc_tier) ──────
 			let tier1Count = 0, tier2Count = 0, tier3Count = 0;
 			try {
-				const [basic, verified, completed] = await Promise.all([
-					db.select({ count: sql<number>`count(*)` }).from(schema.users).where(eq(schema.users.kycStatus, "pending")),
-					db.select({ count: sql<number>`count(*)` }).from(schema.users).where(eq(schema.users.kycStatus, "verified")),
-					db.select({ count: sql<number>`count(*)` }).from(schema.users).where(eq(schema.users.kycStatus, "completed")),
-				]);
-				tier1Count = Number(basic[0]?.count) || 0;
-				tier2Count = Number(verified[0]?.count) || 0;
-				tier3Count = Number(completed[0]?.count) || 0;
-			} catch (_tierErr) {
-				// kycStatus column may not exist yet — silently use defaults
+				const tierRes = await db.execute(sql`
+					SELECT
+						COUNT(*) FILTER (WHERE LOWER(COALESCE(kyc_tier, 'standard')) IN ('basic', 'standard', 'tier1', 'tier_1'))::int AS tier1_count,
+						COUNT(*) FILTER (WHERE LOWER(COALESCE(kyc_tier, '')) IN ('enhanced', 'tier2', 'tier_2', 'verified'))::int AS tier2_count,
+						COUNT(*) FILTER (WHERE LOWER(COALESCE(kyc_tier, '')) IN ('accredited', 'tier3', 'tier_3', 'hni'))::int AS tier3_count
+					FROM user_profiles
+				`);
+				const tierRow = (tierRes.rows?.[0] ?? {}) as Record<string, unknown>;
+				tier1Count = Number(tierRow.tier1_count) || 0;
+				tier2Count = Number(tierRow.tier2_count) || 0;
+				tier3Count = Number(tierRow.tier3_count) || 0;
+			} catch (_profileTierErr) {
+				// Fallback below if user_profiles table is unavailable
+			}
+
+			// Fallback to legacy users.kycStatus only when user_profiles has no tiered rows
+			if (tier1Count + tier2Count + tier3Count === 0) {
+				try {
+					const [basic, verified, completed] = await Promise.all([
+						db.select({ count: sql<number>`count(*)` }).from(schema.users).where(eq(schema.users.kycStatus, "pending")),
+						db.select({ count: sql<number>`count(*)` }).from(schema.users).where(eq(schema.users.kycStatus, "verified")),
+						db.select({ count: sql<number>`count(*)` }).from(schema.users).where(eq(schema.users.kycStatus, "completed")),
+					]);
+					tier1Count = Number(basic[0]?.count) || 0;
+					tier2Count = Number(verified[0]?.count) || 0;
+					tier3Count = Number(completed[0]?.count) || 0;
+				} catch (_tierErr) {
+					// kycStatus column may not exist yet — silently use defaults
+				}
 			}
 
 			// ── IRIS live enrichment (non-blocking — partial failure returns null) ──

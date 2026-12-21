@@ -1798,7 +1798,7 @@ function DirectRejectTab() {
 			const url = debouncedSearch
 				? `/api/admin/kyc/submissions?search=${encodeURIComponent(debouncedSearch)}&limit=30`
 				: `/api/admin/kyc/submissions?limit=30`;
-			return fetch(url).then((r) => r.json());
+			return authedFetch(url).then((r) => r.json());
 		},
 	});
 

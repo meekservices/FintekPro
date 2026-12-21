@@ -115,7 +115,7 @@ export default function UnlistedComplianceAlerts() {
 			if (activeTab !== "all") params.set("type", activeTab);
 			if (severityFilter !== "all") params.set("severity", severityFilter);
 			const url = `/api/unlisted/admin/compliance/alerts${params.toString() ? `?${params.toString()}` : ""}`;
-			const response = await fetch(url, { credentials: "include" });
+			const response = await authedFetch(url, { credentials: "include" });
 			if (!response.ok) throw new Error("Failed to fetch compliance alerts");
 			return response.json();
 		},

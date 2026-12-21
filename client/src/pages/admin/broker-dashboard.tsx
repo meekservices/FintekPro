@@ -73,7 +73,7 @@ import {
 	Rocket,
 	Power,
 } from "lucide-react";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, authedFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 
@@ -555,7 +555,7 @@ function AccountsTab() {
 	const { data, isLoading, refetch } = useQuery<AccountsResponse>({
 		queryKey: ["/api/us-trading/broker/accounts", status, search],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/accounts?${new URLSearchParams({ ...(search ? { query: search } : {}), ...(status !== "all" ? { status } : {}) })}`,
 			).then((r) => r.json()),
 	});
@@ -566,7 +566,7 @@ function AccountsTab() {
 		enabled: !!selectedAccount?.id && cipDialogOpen,
 		queryFn: () => {
 			if (!selectedAccount?.id) throw new Error("No account selected");
-			return fetch(`${BASE}/broker/accounts/${selectedAccount.id}/cip`).then(
+			return authedFetch(`${BASE}/broker/accounts/${selectedAccount.id}/cip`).then(
 				(r) => r.json(),
 			);
 		},
@@ -855,7 +855,7 @@ function JournalsTab() {
 	}>({
 		queryKey: ["/api/us-trading/broker/journals", entryType],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/journals${entryType !== "all" ? `?entry_type=${entryType}` : ""}`,
 			).then((r) => r.json()),
 	});
@@ -1155,7 +1155,7 @@ function ReportsTab() {
 		reports: BrokerReport[];
 	}>({
 		queryKey: ["/api/us-trading/broker/reports"],
-		queryFn: () => fetch(`${BASE}/broker/reports`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/reports`).then((r) => r.json()),
 	});
 
 	const createMutation = useMutation({
@@ -1182,7 +1182,7 @@ function ReportsTab() {
 
 	const downloadMutation = useMutation({
 		mutationFn: (reportId: string) =>
-			fetch(`${BASE}/broker/reports/${reportId}/download`).then((r) =>
+			authedFetch(`${BASE}/broker/reports/${reportId}/download`).then((r) =>
 				r.json(),
 			),
 		onSuccess: (data) => {
@@ -1389,7 +1389,7 @@ function ActivitiesTab() {
 	}>({
 		queryKey: ["/api/us-trading/broker/activities", activityType],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/activities${activityType ? `?activity_type=${activityType}` : ""}`,
 			).then((r) => r.json()),
 	});
@@ -1524,7 +1524,7 @@ function CorporateActionsTab() {
 	}>({
 		queryKey: ["/api/us-trading/broker/corporate-actions", caType, symbol],
 		queryFn: () =>
-			fetch(
+			authedFetch(
 				`${BASE}/broker/corporate-actions?${new URLSearchParams({ ...(caType ? { ca_types: caType } : {}), ...(symbol ? { symbol } : {}) })}`,
 			).then((r) => r.json()),
 	});
@@ -1778,13 +1778,13 @@ function AppRegistrationTab() {
 		ips: string[];
 	}>({
 		queryKey: ["/api/us-trading/broker/ip-allowlist"],
-		queryFn: () => fetch(`${BASE}/broker/ip-allowlist`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/ip-allowlist`).then((r) => r.json()),
 	});
 
 	const { data: teamData } = useQuery<{ success: boolean; team: TeamMember[] }>(
 		{
 			queryKey: ["/api/us-trading/admin/team"],
-			queryFn: () => fetch(`${BASE}/admin/team`).then((r) => r.json()),
+			queryFn: () => authedFetch(`${BASE}/admin/team`).then((r) => r.json()),
 		},
 	);
 
@@ -2541,7 +2541,7 @@ export default function BrokerDashboard() {
 		baseUrl: string;
 	}>({
 		queryKey: ["/api/us-trading/alpaca/config"],
-		queryFn: () => fetch(`${BASE}/alpaca/config`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/alpaca/config`).then((r) => r.json()),
 	});
 
 	const { data: flagsData, refetch: refetchFlags } = useQuery<{
@@ -2552,7 +2552,7 @@ export default function BrokerDashboard() {
 	}>({
 		queryKey: ["/api/us-trading/feature-flags"],
 		queryFn: () =>
-			fetch(`${BASE}/feature-flags`)
+			authedFetch(`${BASE}/feature-flags`)
 				.then((r) => r.json())
 				.then((r) => r.flags ?? r),
 	});
@@ -2589,7 +2589,7 @@ export default function BrokerDashboard() {
 		accounts: BrokerAccount[];
 	}>({
 		queryKey: ["/api/us-trading/broker/accounts"],
-		queryFn: () => fetch(`${BASE}/broker/accounts`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/accounts`).then((r) => r.json()),
 		enabled: authOk && isBrokerApi,
 	});
 
@@ -2598,7 +2598,7 @@ export default function BrokerDashboard() {
 		account: FirmAccount;
 	}>({
 		queryKey: ["/api/us-trading/broker/firm-account"],
-		queryFn: () => fetch(`${BASE}/broker/firm-account`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/firm-account`).then((r) => r.json()),
 		enabled: authOk && isBrokerApi,
 	});
 
@@ -2607,7 +2607,7 @@ export default function BrokerDashboard() {
 		summary: { totalUsed: number; count: number };
 	}>({
 		queryKey: ["/api/us-trading/broker/lrs-summary"],
-		queryFn: () => fetch(`${BASE}/broker/lrs-summary`).then((r) => r.json()),
+		queryFn: () => authedFetch(`${BASE}/broker/lrs-summary`).then((r) => r.json()),
 		enabled: authOk,
 	});
 

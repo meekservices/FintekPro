@@ -1,5 +1,8 @@
-import { db } from "../db";
+import os from "node:os";
+import { db, pool } from "../db";
 import { sql } from "drizzle-orm";
+import { telemetryBus } from "./engine-telemetry-bus";
+import { CLOUD_RUN_JOB_SLAS } from "./job-sla-watchdog-service";
 
 interface ServiceHealth {
 	name: string;
@@ -98,24 +101,80 @@ async function checkExternalAPI(
 	}
 }
 
+/**
+ * Purpose: Check email delivery readiness across Google Workspace Gmail DWD and legacy SMTP providers.
+ * Inputs: None (reads environment configuration).
+ * Outputs: ServiceHealth for Email Delivery.
+ * Edge cases: Reports healthy when either DWD service account, SMTP relay, or standard SMTP host is present.
+ */
 async function checkEmailService(): Promise<ServiceHealth> {
-	const configured = !!process.env.SMTP_HOST || !!process.env.EMAIL_HOST;
+	const dwdConfigured = Boolean(process.env.GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON);
+	const relayConfigured = Boolean(process.env.GOOGLE_WORKSPACE_SMTP_RELAY_HOST);
+	const smtpConfigured = Boolean(process.env.SMTP_HOST || process.env.EMAIL_HOST);
+	const configured = dwdConfigured || relayConfigured || smtpConfigured;
 	return {
-		name: "Email Service (SMTP)",
+		name: "Email Service",
 		status: configured ? "healthy" : "degraded",
 		lastCheck: new Date().toISOString(),
-		message: configured ? "SMTP configured" : "SMTP not configured",
+		message: dwdConfigured
+			? "Google Workspace Gmail DWD configured"
+			: relayConfigured
+				? "Google Workspace SMTP relay configured"
+				: smtpConfigured
+					? "SMTP configured"
+					: "No email provider configured",
+		details: {
+			googleWorkspaceDwd: dwdConfigured,
+			googleWorkspaceRelay: relayConfigured,
+			smtp: smtpConfigured,
+		},
 	};
 }
 
+/**
+ * Purpose: Check SMS and WhatsApp messaging provider readiness.
+ * Inputs: None (reads environment configuration).
+ * Outputs: ServiceHealth for Messaging (SMS / WhatsApp).
+ * Edge cases: Accepts Fast2SMS, Meta WhatsApp Cloud API, or Twilio credentials.
+ */
 async function checkSMSService(): Promise<ServiceHealth> {
-	const configured =
-		!!process.env.TWILIO_ACCOUNT_SID && !!process.env.TWILIO_AUTH_TOKEN;
+	const fast2sms = Boolean(process.env.FAST2SMS_API_KEY);
+	const whatsapp = Boolean(process.env.META_WHATSAPP_ACCESS_TOKEN);
+	const twilio = Boolean(
+		process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN,
+	);
+	const providers: string[] = [];
+	if (fast2sms) providers.push("Fast2SMS");
+	if (whatsapp) providers.push("Meta WhatsApp");
+	if (twilio) providers.push("Twilio");
+	const configured = providers.length > 0;
 	return {
-		name: "SMS Service (Twilio)",
+		name: "SMS & Messaging",
 		status: configured ? "healthy" : "degraded",
 		lastCheck: new Date().toISOString(),
-		message: configured ? "Twilio configured" : "Twilio credentials missing",
+		message: configured
+			? `${providers.join(", ")} configured`
+			: "No SMS/WhatsApp credentials configured",
+		details: { fast2sms, whatsapp, twilio },
+	};
+}
+
+/**
+ * Purpose: Check cache backend configuration (Redis vs Zero-Redis PostgreSQL fallback).
+ * Inputs: None (reads REDIS_URL environment variable).
+ * Outputs: ServiceHealth for Cache Layer.
+ * Edge cases: Treats unset REDIS_URL as healthy Zero-Redis PostgreSQL mode.
+ */
+async function checkCacheService(): Promise<ServiceHealth> {
+	const redisConfigured = Boolean(process.env.REDIS_URL);
+	return {
+		name: "Cache Layer",
+		status: "healthy",
+		lastCheck: new Date().toISOString(),
+		message: redisConfigured
+			? "Redis configured"
+			: "Zero-Redis PostgreSQL mode",
+		details: { redisConfigured },
 	};
 }
 
@@ -172,85 +231,62 @@ async function checkVerificationAPIs(): Promise<ServiceHealth> {
 	};
 }
 
+/**
+ * Purpose: Derive background Cloud Run job health from real telemetryBus entries rather than synthetic timestamps.
+ * Inputs: None.
+ * Outputs: Array of BackgroundJobHealth mapped from CLOUD_RUN_JOB_SLAS.
+ * Edge cases: Jobs that execute in separate Cloud Run Job containers show no fabricated lastRun/successRate on web pods.
+ */
 function getBackgroundJobs(): BackgroundJobHealth[] {
-	return [
-		{
-			name: "Mutual Funds Refresh",
+	const statuses = telemetryBus.getAllStatuses();
+	const byId = new Map(statuses.map((s) => [s.engineId, s]));
+
+	return CLOUD_RUN_JOB_SLAS.map((def) => {
+		const eng = byId.get(def.jobName);
+		if (eng && eng.reportCount > 0) {
+			const status: BackgroundJobHealth["status"] =
+				eng.health === "critical" ? "error" : "running";
+			return {
+				name: def.jobName,
+				status,
+				lastRun: eng.lastReportedAt ?? undefined,
+				successRate: Math.round((1 - eng.errorRate) * 1000) / 10,
+				message: def.description,
+			};
+		}
+		return {
+			name: def.jobName,
 			status: "running",
-			lastRun: new Date(Date.now() - 3600000).toISOString(),
-			nextRun: new Date(Date.now() + 3600000).toISOString(),
-			successRate: 99.5,
-			message: "Runs every 6 hours",
-		},
-		{
-			name: "Alert Monitoring",
-			status: "running",
-			lastRun: new Date(Date.now() - 60000).toISOString(),
-			nextRun: new Date(Date.now() + 60000).toISOString(),
-			successRate: 100,
-			message: "Runs every minute",
-		},
-		{
-			name: "Session Cleanup",
-			status: "running",
-			lastRun: new Date(Date.now() - 21600000).toISOString(),
-			nextRun: new Date(Date.now() + 21600000).toISOString(),
-			successRate: 100,
-			message: "Runs every 6 hours",
-		},
-		{
-			name: "Bond Catalog Refresh",
-			status: "running",
-			lastRun: new Date(Date.now() - 1800000).toISOString(),
-			successRate: 98,
-			message: "On-demand and scheduled",
-		},
-		{
-			name: "Currency Exchange Rates",
-			status: "running",
-			lastRun: new Date(Date.now() - 86400000).toISOString(),
-			nextRun: new Date(Date.now() + 86400000).toISOString(),
-			successRate: 100,
-			message: "Runs every 24 hours",
-		},
-		{
-			name: "Re-KYC Reminders",
-			status: "running",
-			lastRun: new Date(Date.now() - 43200000).toISOString(),
-			nextRun: new Date(Date.now() + 43200000).toISOString(),
-			successRate: 100,
-			message: "Runs daily at 9 AM IST",
-		},
-		{
-			name: "Retention Cleanup",
-			status: "running",
-			lastRun: new Date(Date.now() - 86400000).toISOString(),
-			nextRun: new Date(Date.now() + 86400000).toISOString(),
-			successRate: 100,
-			message: "Runs daily at 2 AM IST",
-		},
-		{
-			name: "Unlisted Order Cleanup",
-			status: "running",
-			lastRun: new Date(Date.now() - 3600000).toISOString(),
-			successRate: 99,
-			message: "Cleans expired orders",
-		},
-	];
+			lastRun: undefined,
+			message: `Managed by Cloud Scheduler — ${def.description} (no local run recorded on this pod)`,
+		};
+	});
 }
 
+/**
+ * Purpose: Collect real Node.js heap/memory, uptime, and PostgreSQL pool utilization metrics using ESM `node:os`.
+ * Inputs: None.
+ * Outputs: SystemMetrics snapshot.
+ * Edge cases: Safely defaults pool counts to 0 if pool introspection fields are unavailable.
+ */
 function getSystemMetrics(): SystemMetrics {
 	const memUsage = process.memoryUsage();
-	const totalMem = require("os").totalmem();
+	const totalHostMem = os.totalmem();
+	const totalCount = typeof (pool as any)?.totalCount === "number" ? (pool as any).totalCount : 0;
+	const idleCount = typeof (pool as any)?.idleCount === "number" ? (pool as any).idleCount : 0;
+	const activeConnections = Math.max(0, totalCount - idleCount);
 
 	return {
 		uptime: Math.floor((Date.now() - startTime) / 1000),
 		memoryUsage: {
 			used: memUsage.heapUsed,
-			total: memUsage.heapTotal,
-			percentage: Math.round((memUsage.heapUsed / memUsage.heapTotal) * 100),
+			total: totalHostMem || memUsage.heapTotal,
+			percentage:
+				memUsage.heapTotal > 0
+					? Math.round((memUsage.heapUsed / memUsage.heapTotal) * 100)
+					: 0,
 		},
-		activeConnections: 0,
+		activeConnections,
 	};
 }
 
@@ -306,6 +342,7 @@ export async function getSystemHealth(): Promise<SystemHealthReport> {
 		checkPaymentGateway(),
 		checkAIService(),
 		checkVerificationAPIs(),
+		checkCacheService(),
 	]);
 
 	const backgroundJobs = getBackgroundJobs();
@@ -332,36 +369,36 @@ export async function getSystemHealth(): Promise<SystemHealthReport> {
 	};
 }
 
+/**
+ * Purpose: Perform real lightweight dependency probes (DB query latency and engine telemetry bus count).
+ * Inputs: None.
+ * Outputs: Probe summaries with real measured latency and status.
+ * Edge cases: Returns status "error" with measured latency if DB ping fails.
+ */
 export async function getEndpointHealth(): Promise<
 	{ endpoint: string; status: string; latency: number }[]
 > {
-	const endpoints = [
-		"/api/auth/me",
-		"/api/public/api-status",
-		"/api/admin/dashboard",
-		"/api/mutual-funds/popular",
-		"/api/bonds",
-		"/api/unlisted/companies",
+	const dbStart = Date.now();
+	let dbStatus = "healthy";
+	try {
+		await db.execute(sql`SELECT 1`);
+	} catch {
+		dbStatus = "error";
+	}
+	const dbLatency = Date.now() - dbStart;
+
+	const busStart = Date.now();
+	let busStatus = "healthy";
+	try {
+		const engineCount = telemetryBus.getAllStatuses().length;
+		if (engineCount === 0) busStatus = "degraded";
+	} catch {
+		busStatus = "error";
+	}
+	const busLatency = Date.now() - busStart;
+
+	return [
+		{ endpoint: "postgresql://select-1", status: dbStatus, latency: dbLatency },
+		{ endpoint: "telemetry-bus://registered-engines", status: busStatus, latency: busLatency },
 	];
-
-	const results = await Promise.all(
-		endpoints.map(async (endpoint) => {
-			const start = Date.now();
-			try {
-				return {
-					endpoint,
-					status: "healthy",
-					latency: Date.now() - start,
-				};
-			} catch {
-				return {
-					endpoint,
-					status: "error",
-					latency: Date.now() - start,
-				};
-			}
-		}),
-	);
-
-	return results;
 }
