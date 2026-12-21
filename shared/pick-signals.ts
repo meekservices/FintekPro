@@ -278,9 +278,16 @@ export function computeDynamicInstrumentSignal(
 			live > 0 &&
 			(isCredit ? live <= target : live >= target));
 
+	const isPrincipalProtected =
+		input.category === "fixed_deposits" ||
+		(!isCredit && entry > 0 && sl >= entry);
+
 	const isStopLossHit =
 		input.status === "stoploss_hit" ||
-		(sl > 0 && live > 0 && (isCredit ? live >= sl : live <= sl));
+		(!isPrincipalProtected &&
+			sl > 0 &&
+			live > 0 &&
+			(isCredit ? live >= sl : live <= sl));
 
 	// 1. Terminal Risk / Stop-Loss Breached
 	if (isStopLossHit) {
@@ -404,7 +411,25 @@ export function computeDynamicInstrumentSignal(
 		};
 	}
 
-	// 5. Yield / Non-Spread Instruments (Fixed Deposits, Bonds, Pre-IPO without directional spread)
+	// 5. Yield / Principal-Protected Fixed Deposits (never treat sl === entry as stop-loss breach)
+	if (input.category === "fixed_deposits") {
+		return {
+			signal: confidence >= 80 ? "strong_buy" : "buy",
+			label: confidence >= 80 ? "↑↑ Lock Rate" : "↑ Allocate · FD",
+			rating: confidence >= 80 ? 5 : 4,
+			action: "Lock Assured FD Rate",
+			actionTone: confidence >= 80 ? "strong_positive" : "positive",
+			reason:
+				"Principal-protected fixed deposit offering stable accrued interest over selected tenure.",
+			progressToTargetPct,
+			remainingUpsidePct,
+			diffFromEntryPct,
+			isTargetAchieved: false,
+			isStopLossHit: false,
+		};
+	}
+
+	// 5b. Yield / Non-Spread Instruments (Bonds, Pre-IPO without directional spread)
 	const hasDirectionalSpread =
 		target > 0 && entry > 0 && Math.abs(target - entry) / entry >= 0.005;
 	if (!hasDirectionalSpread) {
@@ -459,8 +484,8 @@ export function computeDynamicInstrumentSignal(
 	const diff = diffFromEntryPct ?? 0;
 	const rsi = input.rsi != null && Number.isFinite(input.rsi) ? input.rsi : null;
 
-	// Near Target (>= 82% of move complete or < 2.5% upside remaining)
-	if (prog >= 82 || (remUp > 0 && remUp < 2.5)) {
+	// Near Target (>= 82% of move complete, or >= 50% complete with < 2.5% upside remaining)
+	if (prog >= 82 || (prog >= 50 && remUp > 0 && remUp < 2.5)) {
 		if (prog >= 92 || (rsi !== null && rsi >= 74)) {
 			return {
 				signal: "book_profit",
@@ -495,9 +520,9 @@ export function computeDynamicInstrumentSignal(
 		};
 	}
 
-	// Check risk buffer above stop-loss
+	// Check risk buffer above stop-loss (skip for principal-protected instruments)
 	let slBufferSafe = true;
-	if (sl > 0 && entry > 0 && live > 0) {
+	if (!isPrincipalProtected && sl > 0 && entry > 0 && live > 0) {
 		const initialRisk = isCredit ? Math.abs(sl - entry) : Math.abs(entry - sl);
 		const remainingRisk = isCredit ? sl - live : live - sl;
 		if (initialRisk > 0 && remainingRisk / initialRisk < 0.25) {

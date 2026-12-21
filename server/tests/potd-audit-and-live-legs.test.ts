@@ -330,4 +330,34 @@ describe("POTD Audit Fixes & Live Derivative Leg Pricing", () => {
 		expect(types).toContain("NON_EQUITY_IN_ETFS");
 		expect(types).toContain("DERIVATIVE_STRUCTURAL_BREACH");
 	});
+
+	it("exempts principal-protected fixed_deposits (sl === entry) from false exit_stoploss signal", () => {
+		const res = computeDynamicInstrumentSignal({
+			category: "fixed_deposits",
+			recoPrice: 100000,
+			currentPrice: 100000,
+			targetPrice: 107713.59,
+			stoplossPrice: 100000,
+			status: "live",
+			confidenceScore: 72,
+		});
+		expect(res.isStopLossHit).toBe(false);
+		expect(res.signal).toBe("buy");
+		expect(res.action).toBe("Lock Assured FD Rate");
+		expect(res.rating).toBe(4);
+	});
+
+	it("does not fire 'Trail Stop-Loss Higher' on tight-spread currency_derivatives at entry (0% progress)", () => {
+		const res = computeDynamicInstrumentSignal({
+			category: "currency_derivatives",
+			recoPrice: 98.475,
+			currentPrice: 98.475,
+			targetPrice: 99.9521,
+			stoplossPrice: 97.6872,
+			status: "live",
+			confidenceScore: 73,
+		});
+		expect(res.action).not.toContain("Trail Stop-Loss");
+		expect(res.signal).toBe("hold");
+	});
 });
