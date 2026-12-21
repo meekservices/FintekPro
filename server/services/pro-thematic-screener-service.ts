@@ -22,7 +22,7 @@
  * Compliance: FintekPro GCR v1.0 & FASP-AI v1.0
  *
  * @module pro-thematic-screener-service
- * @version 2.1.0
+ * @version 2.3.0
  */
 
 import { db, readDb } from "../db";
@@ -83,7 +83,7 @@ interface CandidateRow {
   technicalSignal?: string | null;
 }
 
-export const PRO_SCREENER_ENGINE_VERSION = "pro-screener@2.2.0";
+export const PRO_SCREENER_ENGINE_VERSION = "pro-screener@2.3.0";
 const ALL_SLUGS = [
   "high-potential-upside",
   "analysts",
@@ -353,8 +353,19 @@ export class ProThematicScreenerService {
 
     switch (slug) {
       case "high-potential-upside": {
-        const consensusTargetExpr = sql<number>`COALESCE(${stockAnalystConsensus.targetPriceMean}, ${screenerMasterSnapshots.analystAvgTarget}, ${listedStocks.targetPrice})`;
-        const targetExpr = sql<number>`COALESCE(${consensusTargetExpr}, CASE WHEN COALESCE(${listedStocks.marketCapValue}, 0) >= 10000000000 THEN ${screenerMasterSnapshots.grahamNumber} ELSE NULL END)`;
+        const analystCountExpr = sql<number>`COALESCE(${stockAnalystConsensus.totalAnalysts}, ${screenerMasterSnapshots.analystCount}, ${listedStocks.numberOfAnalysts}, 0)`;
+        const verifiedAnalystTargetExpr = sql<number>`COALESCE(
+          ${stockAnalystConsensus.targetPriceMean},
+          ${screenerMasterSnapshots.analystAvgTarget},
+          CASE
+            WHEN (${analystCountExpr} >= 3 OR COALESCE(${listedStocks.marketCapValue}, 0) >= 50000000000)
+              AND ${listedStocks.targetPrice} IS NOT NULL
+              AND ABS(${listedStocks.targetPrice} - ${listedStocks.currentPrice} * 2.2) > ${listedStocks.currentPrice} * 0.01
+            THEN ${listedStocks.targetPrice}
+            ELSE NULL
+          END
+        )`;
+        const targetExpr = sql<number>`COALESCE(${verifiedAnalystTargetExpr}, CASE WHEN COALESCE(${listedStocks.marketCapValue}, 0) >= 50000000000 THEN ${screenerMasterSnapshots.grahamNumber} ELSE NULL END)`;
         const upsideExpr = sql<number>`ROUND(((${targetExpr} - NULLIF(${listedStocks.currentPrice}, 0)) / NULLIF(${listedStocks.currentPrice}, 0)) * 100, 2)`;
         const rows = await reader
           .select({
@@ -367,7 +378,8 @@ export class ProThematicScreenerService {
             marketCapValue: listedStocks.marketCapValue,
             currentPrice: listedStocks.currentPrice,
             targetPrice: targetExpr.as("target_price"),
-            hasConsensus: sql<number>`CASE WHEN ${consensusTargetExpr} IS NOT NULL THEN 1 ELSE 0 END`.as("has_consensus"),
+            hasConsensus: sql<number>`CASE WHEN ${verifiedAnalystTargetExpr} IS NOT NULL THEN 1 ELSE 0 END`.as("has_consensus"),
+            isLargeOrMid: sql<number>`CASE WHEN COALESCE(${listedStocks.marketCapValue}, 0) >= 50000000000 THEN 1 ELSE 0 END`.as("is_large_or_mid"),
             upsidePercent: upsideExpr.as("upside_percent"),
           })
           .from(listedStocks)
@@ -377,10 +389,11 @@ export class ProThematicScreenerService {
             and(
               baseActive,
               sql`${targetExpr} > ${listedStocks.currentPrice} * 1.08`,
-              sql`${targetExpr} <= ${listedStocks.currentPrice} * 2.2`,
+              sql`${targetExpr} <= ${listedStocks.currentPrice} * 1.85`,
+              sql`(COALESCE(${listedStocks.marketCapValue}, 0) >= 15000000000 OR ${analystCountExpr} >= 3)`,
             ),
           )
-          .orderBy(desc(sql`has_consensus`), desc(sql`upside_percent`))
+          .orderBy(desc(sql`has_consensus`), desc(sql`is_large_or_mid`), desc(sql`upside_percent`))
           .limit(limit * 2);
 
         return mergeUnique(

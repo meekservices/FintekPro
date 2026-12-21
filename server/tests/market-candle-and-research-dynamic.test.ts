@@ -61,8 +61,8 @@ describe("Market Candle Freshness & Dynamic Research Lists", () => {
 	});
 
 	describe("Dynamic Research List wiring invariants", () => {
-		it("pro-thematic-screener-service uses v2.2.0, screenerMasterSnapshots, and active listedStocks filter", () => {
-			expect(PRO_SCREENER_ENGINE_VERSION).toBe("pro-screener@2.2.0");
+		it("pro-thematic-screener-service uses v2.3.0, screenerMasterSnapshots, and active listedStocks filter", () => {
+			expect(PRO_SCREENER_ENGINE_VERSION).toBe("pro-screener@2.3.0");
 			const src = readFileSync(
 				resolve(process.cwd(), "server/services/pro-thematic-screener-service.ts"),
 				"utf8",
@@ -70,6 +70,8 @@ describe("Market Candle Freshness & Dynamic Research Lists", () => {
 			expect(src).toContain("screenerMasterSnapshots");
 			expect(src).toContain("eq(listedStocks.isActive, true)");
 			expect(src).toContain("db.delete(proThematicConstituents)");
+			expect(src).toContain("verifiedAnalystTargetExpr");
+			expect(src).toContain("currentPrice} * 1.85");
 		});
 
 		it("normalizeMarketCap classifies Unknown using marketCapValue and defaults safely to Small Cap", () => {
@@ -125,7 +127,7 @@ describe("Market Candle Freshness & Dynamic Research Lists", () => {
 			expect(src).toContain("marketCandleService.getCandles(");
 		});
 
-		it("research-instrument-catalog-service covers all 7 asset universes and MIXED", () => {
+		it("research-instrument-catalog-service covers all 7 asset universes, MIXED, and exact/prefix relevance ranking", () => {
 			const src = readFileSync(
 				resolve(process.cwd(), "server/services/research-instrument-catalog-service.ts"),
 				"utf8",
@@ -136,6 +138,23 @@ describe("Market Candle Freshness & Dynamic Research Lists", () => {
 			expect(src).toContain("irisFdProducts");
 			expect(src).toContain("bondCatalog");
 			expect(src).toContain("HIGH_GRADE_FD_FALLBACK");
+			expect(src).toContain("stockOrderBy");
+			expect(src).toContain("mfOrderBy");
+			expect(src).toContain("etfImOrderBy");
+			expect(src).toContain("bondOrderBy");
+		});
+
+		it("schema-repairs normalizeMarketCapHygiene enforces Nifty-100 Large-Cap floor and clears 2.2x target artifacts", () => {
+			const src = readFileSync(
+				resolve(process.cwd(), "server/startup/schema-repairs.ts"),
+				"utf8",
+			);
+			for (const sym of ["'HAL'", "'BEL'", "'LT'"]) {
+				expect(src).toContain(sym);
+			}
+			expect(src).toContain("screener_key_metrics");
+			expect(src).toContain("ABS(target_price - current_price * 2.2)");
+			expect(src).toContain("market_cap_value = COALESCE(market_cap_value, 350000000000)");
 		});
 	});
 });

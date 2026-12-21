@@ -11,7 +11,7 @@
  *   - Structured logs: { event, user_id, latency_ms, status }
  */
 
-import { and, desc, eq, gt, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, or, sql } from "drizzle-orm";
 import { db, readDb } from "../db";
 import { logger } from "../logger";
 import {
@@ -304,6 +304,25 @@ async function queryStocks(params: SearchResearchInstrumentsParams, limit: numbe
 		);
 	}
 
+	const stockOrderBy = [
+		...(q
+			? [
+					asc(
+						sql`CASE
+							WHEN LOWER(COALESCE(${listedStocks.symbol}, '')) = ${q.toLowerCase()}
+								OR LOWER(COALESCE(${listedStocks.isin}, '')) = ${q.toLowerCase()} THEN 0
+							WHEN LOWER(COALESCE(${listedStocks.symbol}, '')) LIKE ${`${q.toLowerCase()}%`} THEN 1
+							WHEN LOWER(COALESCE(${listedStocks.companyName}, '')) LIKE ${`${q.toLowerCase()}%`} THEN 2
+							ELSE 3
+						END`,
+					),
+				]
+			: []),
+		desc(
+			sql`CASE WHEN UPPER(COALESCE(${listedStocks.series}, 'EQ')) NOT IN ('SM', 'ST', 'BZ') AND COALESCE(${listedStocks.marketCapValue}, 0) BETWEEN 1 AND 25000000000000 THEN ${listedStocks.marketCapValue} ELSE 0 END`,
+		),
+	];
+
 	const rows = await reader
 		.select({
 			id: listedStocks.id,
@@ -328,11 +347,7 @@ async function queryStocks(params: SearchResearchInstrumentsParams, limit: numbe
 		.from(listedStocks)
 		.leftJoin(screenerMasterSnapshots, eq(listedStocks.symbol, screenerMasterSnapshots.symbol))
 		.where(and(...conditions))
-		.orderBy(
-			desc(
-				sql`CASE WHEN UPPER(COALESCE(${listedStocks.series}, 'EQ')) NOT IN ('SM', 'ST', 'BZ') AND COALESCE(${listedStocks.marketCapValue}, 0) BETWEEN 1 AND 25000000000000 THEN ${listedStocks.marketCapValue} ELSE 0 END`,
-			),
-		)
+		.orderBy(...stockOrderBy)
 		.limit(limit)
 		.offset(offset);
 
@@ -380,6 +395,22 @@ async function queryMutualFunds(params: SearchResearchInstrumentsParams, limit: 
 	if (params.maxExpenseRatio) conditions.push(sql`CAST(NULLIF(${mutualFunds.expenseRatio}::text, '') AS numeric) <= ${Number(params.maxExpenseRatio)}`);
 	if (params.minReturns3y) conditions.push(sql`CAST(NULLIF(${mutualFunds.returns3y}::text, '') AS numeric) >= ${Number(params.minReturns3y)}`);
 
+	const mfOrderBy = [
+		...(q
+			? [
+					asc(
+						sql`CASE
+							WHEN LOWER(COALESCE(${mutualFunds.schemeCode}, '')) = ${q.toLowerCase()} THEN 0
+							WHEN LOWER(COALESCE(${mutualFunds.schemeName}, '')) LIKE ${`${q.toLowerCase()}%`} THEN 1
+							ELSE 2
+						END`,
+					),
+				]
+			: []),
+		desc(sql`COALESCE(CAST(NULLIF(${mutualFunds.aum}::text, '') AS numeric), 0)`),
+		desc(sql`COALESCE(CAST(NULLIF(${mutualFunds.returns3y}::text, '') AS numeric), 0)`),
+	];
+
 	const rows = await reader
 		.select({
 			id: mutualFunds.id,
@@ -398,10 +429,7 @@ async function queryMutualFunds(params: SearchResearchInstrumentsParams, limit: 
 		})
 		.from(mutualFunds)
 		.where(and(...conditions))
-		.orderBy(
-			desc(sql`COALESCE(CAST(NULLIF(${mutualFunds.aum}::text, '') AS numeric), 0)`),
-			desc(sql`COALESCE(CAST(NULLIF(${mutualFunds.returns3y}::text, '') AS numeric), 0)`),
-		)
+		.orderBy(...mfOrderBy)
 		.limit(limit)
 		.offset(offset);
 
@@ -455,6 +483,39 @@ async function queryEtfs(params: SearchResearchInstrumentsParams, limit: number,
 		);
 	}
 
+	const qLower = q.toLowerCase();
+	const etfImOrderBy = [
+		...(q
+			? [
+					asc(
+						sql`CASE
+							WHEN LOWER(COALESCE(${instrumentMaster.symbol}, '')) = ${qLower}
+								OR LOWER(COALESCE(${instrumentMaster.isin}, '')) = ${qLower} THEN 0
+							WHEN LOWER(COALESCE(${instrumentMaster.symbol}, '')) LIKE ${`${qLower}%`} THEN 1
+							WHEN LOWER(COALESCE(${instrumentMaster.name}, '')) LIKE ${`${qLower}%`} THEN 2
+							ELSE 3
+						END`,
+					),
+				]
+			: []),
+		desc(sql`CASE WHEN COALESCE(${instrumentMaster.lastPrice}, 0) > 0 THEN 1 ELSE 0 END`),
+		desc(instrumentMaster.updatedAt),
+	];
+	const etfMfOrderBy = [
+		...(q
+			? [
+					asc(
+						sql`CASE
+							WHEN LOWER(COALESCE(${mutualFunds.schemeCode}, '')) = ${qLower} THEN 0
+							WHEN LOWER(COALESCE(${mutualFunds.schemeName}, '')) LIKE ${`${qLower}%`} THEN 1
+							ELSE 2
+						END`,
+					),
+				]
+			: []),
+		desc(sql`COALESCE(CAST(NULLIF(${mutualFunds.aum}::text, '') AS numeric), 0)`),
+	];
+
 	const [imRows, mfRows] = await Promise.all([
 		reader
 			.select({
@@ -470,7 +531,7 @@ async function queryEtfs(params: SearchResearchInstrumentsParams, limit: number,
 			})
 			.from(instrumentMaster)
 			.where(and(...imConds))
-			.orderBy(desc(sql`CASE WHEN COALESCE(${instrumentMaster.lastPrice}, 0) > 0 THEN 1 ELSE 0 END`), desc(instrumentMaster.updatedAt))
+			.orderBy(...etfImOrderBy)
 			.limit(limit)
 			.offset(offset),
 		reader
@@ -488,7 +549,7 @@ async function queryEtfs(params: SearchResearchInstrumentsParams, limit: number,
 			})
 			.from(mutualFunds)
 			.where(and(...mfConds))
-			.orderBy(desc(sql`COALESCE(CAST(NULLIF(${mutualFunds.aum}::text, '') AS numeric), 0)`))
+			.orderBy(...etfMfOrderBy)
 			.limit(Math.max(5, Math.ceil(limit / 2))),
 	]);
 
@@ -556,6 +617,22 @@ async function queryBonds(params: SearchResearchInstrumentsParams, limit: number
 		);
 	}
 
+	const bondOrderBy = [
+		...(q
+			? [
+					asc(
+						sql`CASE
+							WHEN LOWER(COALESCE(${bondCatalog.isin}, '')) = ${q.toLowerCase()} THEN 0
+							WHEN LOWER(COALESCE(${bondCatalog.bondName}, '')) LIKE ${`${q.toLowerCase()}%`}
+								OR LOWER(COALESCE(${bondCatalog.issuerName}, '')) LIKE ${`${q.toLowerCase()}%`} THEN 1
+							ELSE 2
+						END`,
+					),
+				]
+			: []),
+		desc(sql`COALESCE(${bondCatalog.yieldToMaturity}, ${bondCatalog.couponRate}, 0)`),
+	];
+
 	const rows = await reader
 		.select({
 			id: bondCatalog.id,
@@ -571,7 +648,7 @@ async function queryBonds(params: SearchResearchInstrumentsParams, limit: number
 		})
 		.from(bondCatalog)
 		.where(and(...conds))
-		.orderBy(desc(sql`COALESCE(${bondCatalog.yieldToMaturity}, ${bondCatalog.couponRate}, 0)`))
+		.orderBy(...bondOrderBy)
 		.limit(limit)
 		.offset(offset);
 

@@ -8659,6 +8659,33 @@ export async function normalizeMarketCapHygiene(poolInstance?: any): Promise<voi
           )
         );
 
+      -- 1b-2. Guarded backfill of missing market_cap_value from latest screener_key_metrics.market_cap
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_name = 'screener_key_metrics' AND column_name = 'market_cap'
+        ) THEN
+          WITH latest_km AS (
+            SELECT DISTINCT ON (UPPER(TRIM(symbol)))
+              UPPER(TRIM(symbol)) AS sym,
+              market_cap
+            FROM screener_key_metrics
+            WHERE symbol IS NOT NULL
+              AND market_cap BETWEEN 100000000 AND 25000000000000
+            ORDER BY UPPER(TRIM(symbol)), date DESC NULLS LAST
+          )
+          UPDATE listed_stocks ls
+          SET market_cap_value = km.market_cap,
+              last_updated = NOW()
+          FROM latest_km km
+          WHERE UPPER(TRIM(ls.symbol)) = km.sym
+            AND ls.market_cap_value IS NULL
+            AND UPPER(COALESCE(ls.series, 'EQ')) NOT IN ('SM', 'ST', 'BZ');
+        END IF;
+      END $$;
+
       -- 1c. Synchronize SEBI/AMFI market_cap & market_cap_category from valid market_cap_value
       UPDATE listed_stocks
       SET market_cap_category = CASE
@@ -8676,6 +8703,30 @@ export async function normalizeMarketCapHygiene(poolInstance?: any): Promise<voi
       WHERE market_cap_value IS NOT NULL
         AND market_cap_value > 0
         AND market_cap_value <= 25000000000000;
+
+      -- 1c-2. Canonical Nifty-100 & marquee mainboard Large-Cap floor
+      UPDATE listed_stocks
+      SET market_cap = 'Large Cap',
+          market_cap_category = 'large',
+          market_cap_value = COALESCE(market_cap_value, 350000000000),
+          last_updated = NOW()
+      WHERE UPPER(TRIM(symbol)) IN (
+        'RELIANCE', 'TCS', 'HDFCBANK', 'BHARTIARTL', 'ICICIBANK', 'INFY', 'SBIN', 'LICI', 'ITC', 'HINDUNILVR',
+        'LT', 'BAJFINANCE', 'HCLTECH', 'MARUTI', 'SUNPHARMA', 'ADANIENT', 'KOTAKBANK', 'TITAN', 'ONGC', 'TATAMOTORS',
+        'TMPV', 'NTPC', 'AXISBANK', 'DMART', 'ADANIPORTS', 'ULTRACEMCO', 'ASIANPAINT', 'COALINDIA', 'BAJAJFINSV', 'BAJAJ-AUTO',
+        'POWERGRID', 'NESTLEIND', 'WIPRO', 'M&M', 'JSWSTEEL', 'TATASTEEL', 'HAL', 'DLF', 'VBL', 'IOC',
+        'SIEMENS', 'IRFC', 'ADANIPOWER', 'BEL', 'LTIM', 'TRENT', 'PIDILITIND', 'GRASIM', 'SBILIFE', 'TECHM',
+        'HDFCLIFE', 'BRITANNIA', 'BANKBARODA', 'ETERNAL', 'GODREJCP', 'INDIGO', 'EICHERMOT', 'DIVISLAB', 'HINDALCO', 'AMBUJACEM',
+        'ABB', 'PFC', 'RECLTD', 'GAIL', 'TATAPOWER', 'CHOLAFIN', 'PNB', 'SHREECEM', 'TVSMOTOR', 'VEDL',
+        'BPCL', 'HAVELLS', 'DABUR', 'DRREDDY', 'CIPLA', 'APOLLOHOSP', 'HEROMOTOCO', 'INDUSINDBK', 'SHRIRAMFIN', 'WAAREEENER',
+        'MAZDOCK', 'SOLARINDS', 'CGPOWER', 'CUMMINSIND', 'POLYCAB', 'DIXON', 'PERSISTENT', 'BSE', 'MCX', 'CDSL'
+      )
+        AND UPPER(COALESCE(series, 'EQ')) NOT IN ('SM', 'ST', 'BZ')
+        AND (
+          market_cap IS DISTINCT FROM 'Large Cap'
+          OR market_cap_category IS DISTINCT FROM 'large'
+          OR market_cap_value IS NULL
+        );
 
       -- 1d. Backfill human-readable listed_stocks.market_cap when Unknown/NULL from market_cap_category
       UPDATE listed_stocks
@@ -8708,6 +8759,32 @@ export async function normalizeMarketCapHygiene(poolInstance?: any): Promise<voi
           market_cap = NULL
       WHERE (market_cap_value IS NOT NULL AND (market_cap_value <= 0 OR market_cap_value > 25000000000000))
          OR (market_cap IS NOT NULL AND (market_cap <= 0 OR market_cap > 25000000000000));
+
+      -- 1g. Null out synthetic 2.2x (+120%) target_price artifacts on unverified/micro-cap rows
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_name = 'stock_analyst_consensus'
+        ) THEN
+          UPDATE listed_stocks
+          SET target_price = NULL,
+              last_updated = NOW()
+          WHERE target_price IS NOT NULL
+            AND current_price > 0
+            AND (
+              ABS(target_price - current_price * 2.2) <= GREATEST(0.15, current_price * 0.005)
+              OR (
+                COALESCE(number_of_analysts, 0) < 2
+                AND COALESCE(market_cap_value, 0) < 15000000000
+                AND NOT EXISTS (
+                  SELECT 1 FROM stock_analyst_consensus sac WHERE sac.symbol = listed_stocks.symbol
+                )
+              )
+            );
+        END IF;
+      END $$;
     `);
     console.log("  ✅ Market-cap unit hygiene & SEBI/AMFI tier normalization complete");
   } catch (err: unknown) {
