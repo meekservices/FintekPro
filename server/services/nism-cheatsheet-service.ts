@@ -2319,6 +2319,414 @@ const CHEAT_SHEETS_DB: Record<
 			"Never use raw Accuracy for 0.1% fraud datasets (use PR-AUC & Recall@FPR); pair DB writes with Transactional Outbox for atomic Kafka events.",
 		],
 	},
+	"ce-nism-cpe-multi": {
+		seriesCode: "NISM CPE RENEWAL",
+		title: "NISM Multi-Series CPE Renewal Cheat Sheet (V-A, V-D, X-A/B, XV, XXI-A & XIX)",
+		regulatoryEdition: "2026 SEBI / NISM Continuing Professional Education Edition",
+		examPattern: "4.0 Structured CE Hours • Zero Negative Marking • Verifiable CE Certificate",
+		formulas: [
+			{ label: "CPE Renewal Window", formula: "Valid Expiry Date − 12 Months ≤ Attend 1-Day CPE ≤ Expiry Date", workedExample: "Lapsing past expiry requires retaking the full proctored NISM exam" },
+			{ label: "Ticket Size Ladder", formula: "MF ₹100+ • SIF ₹10L • PMS PRIM ₹25L • Standard PMS ₹50L • AIF ₹1Cr", workedExample: "SIF minimum is exempt for SEBI Accredited Investors" },
+		],
+		statutoryLimits: [
+			{ metric: "AIF Reg 29B Dissolution Period", rule2026: "≥75% investor consent by value + ≥25% unliquidated value bids arranged" },
+			{ metric: "IA / RA Supervision", rule2026: "BSE operates IAASB (Investment Advisers) and RAASB (Research Analysts)" },
+		],
+		examTraps: [
+			"Do not confuse standard ₹50L PMS with the ₹25L MF/ETF-only PRIM route, or miss the 12-month CPE renewal window.",
+		],
+	},
+	"ce-regulatory-circulars-2026": {
+		seriesCode: "CIRCULARS 2026 CE",
+		title: "2026 Regulatory Circulars to Practice (Budget 2026, SEBI & IRDAI 2024)",
+		regulatoryEdition: "Finance Act 2025/2026 • IRDAI 2024 Master Circulars • SEBI Updates",
+		examPattern: "3.0 Structured CE Hours • Effective-Dated Case Drills • Transcript Exportable",
+		formulas: [
+			{ label: "Equity LTCG (§112A)", formula: "max(0, LTCG − ₹1,25,000) × 12.5% + 4% Cess (No §87A rebate)", workedExample: "₹2.50L LTCG -> ₹1.25L taxable -> ₹15,625 + 4% cess = ₹16,250" },
+			{ label: "NPS Employer Deduction §80CCD(2)", formula: "Up to 14% of Basic (+DA) under §115BAC New Tax Regime", workedExample: "Enhanced from 10% to 14% for private-sector employees" },
+		],
+		statutoryLimits: [
+			{ metric: "IRDAI 2024 Uniform Free-Look", rule2026: "30 days uniformly for both physical & electronic/distance marketing policies" },
+			{ metric: "IRDAI Health PED / Moratorium / TAT", rule2026: "36m max PED • 60m (5-yr) moratorium • 1h pre-auth / 3h discharge TAT" },
+		],
+		examTraps: [
+			"§87A rebate NEVER offsets special-rate §112A (12.5%) or §111A (20%) capital gains; §50AA debt MFs are taxed at slab regardless of holding period.",
+		],
+	},
+	"ce-pmla-aml-cscrf": {
+		seriesCode: "AML & CSCRF CE",
+		title: "Annual PMLA/AML, SEBI CSCRF Cybersecurity & DPDP Act 2023 Refresher",
+		regulatoryEdition: "PMLA 2002 / FIU-IND • SEBI CSCRF • DPDP Act 2023",
+		examPattern: "4.0 AML & Compliance CE Hours • Annual Audit Attestation",
+		formulas: [
+			{ label: "FIU-IND STR Deadline", formula: "Conclusion of Suspicion → File STR within 7 Working Days", workedExample: "Strictly zero tipping-off to client during review or post-filing" },
+			{ label: "Record Retention Floor", formula: "Transaction Date / Relationship End + Minimum 5 Years", workedExample: "Applies to KYC, suitability logs, orders & audit trails" },
+		],
+		statutoryLimits: [
+			{ metric: "SEBI CSCRF Incident Reporting", rule2026: "Promptly escalate critical incidents to SEBI, CERT-In & MIIs; preserve forensic logs" },
+			{ metric: "DPDP Act 2023 Consent", rule2026: "Free, specific, informed, unconditional & unambiguous with easy withdrawal" },
+		],
+		examTraps: [
+			"Never tell a client an STR is being filed or ask them to restructure cash below ₹10L; bundled silent consent is invalid under DPDP.",
+		],
+	},
+	"ce-fiduciary-ethics-practice": {
+		seriesCode: "ETHICS & SER CE",
+		title: "Fiduciary Ethics, Suitability & AI Governance CE (2.0 Ethics Hours)",
+		regulatoryEdition: "SEBI IA Reg 17 • Insurance Act §41 • CFA® SER • FASP-AI v1.0",
+		examPattern: "2.0 Ethics CE Hours • Dilemma Scenarios • Counts Toward Ethics Quota",
+		formulas: [
+			{ label: "Fiduciary Suitability Triad", formula: "Risk Profile + Investment Horizon + Liquidity / Capacity for Loss", workedExample: "Documented BEFORE every recommendation under SEBI IA Reg 17" },
+			{ label: "AI Advisory Escalation", formula: "Confidence < Threshold → Downgrade + Human RIA/CA Review", workedExample: "AI is strictly Decision Support, never autonomous trade execution" },
+		],
+		statutoryLimits: [
+			{ metric: "Insurance Act §41 Rebating", rule2026: "Strict prohibition on sharing/rebating commission or premium as inducement" },
+			{ metric: "MNPI & Front-Running", rule2026: "Zero trading/tipping on MNPI (SEBI PIT) and zero client front-running (PFUTP)" },
+		],
+		examTraps: [
+			"Never promise guaranteed returns or deterministic profits on market-linked assets; always prioritize client orders ahead of personal accounts.",
+		],
+	},
+	"ce-us-equities-schedule-fa": {
+		seriesCode: "US EQ & SCHED FA",
+		title: "US Equities, LRS/TCS & Schedule FA Compliance Cheat Sheet",
+		regulatoryEdition: "Finance Act 2024/2025 • Black Money Act §43 • India-US DTAA",
+		examPattern: "4.0 Structured CE Hours • Cross-Border Cases • Zero Negative Marking",
+		formulas: [
+			{ label: "US Dividend Withholding (W-8BEN)", formula: "30% Statutory → 25% under India–US DTAA Art. 10 (Claim FTC via Form 67)", workedExample: "Convert foreign values using SBI TT Buying Rate on peak/closing dates" },
+			{ label: "LRS Overseas Investing TCS", formula: "20% TCS u/s 206C(1G) on remittances > ₹10L / PAN / FY", workedExample: "Raised from ₹7L to ₹10L; creditable against ITR liability" },
+		],
+		statutoryLimits: [
+			{ metric: "Schedule FA Reporting Period", rule2026: "Calendar Year (Jan 1 – Dec 31), NOT April–March Financial Year" },
+			{ metric: "Black Money Act §43 / US Estate Tax", rule2026: "₹10L penalty (movable relief ≤ ₹20L) • USD 60k US NRA estate exemption (UCITS mitigates)" },
+		],
+		examTraps: [
+			"TDS deducted on RSUs in Form 16 does NOT exempt reporting those shares in ITR-2 Schedule FA Table A3.",
+		],
+	},
+	"ce-unlisted-preipo-esop": {
+		seriesCode: "UNLISTED & ESOP",
+		title: "Unlisted Shares, Pre-IPO Transfers & ESOP Liquidity Cheat Sheet",
+		regulatoryEdition: "Finance Act 2024 • SEBI ICDR • Rule 11UA • DPIIT §80-IAC",
+		examPattern: "3.0 Structured CE Hours • Deal Cases • Zero Negative Marking",
+		formulas: [
+			{ label: "Unlisted Equity LTCG (§112)", formula: "Holding > 24 Months → 12.5% Flat (No Indexation, No §112A ₹1.25L)", workedExample: "Off-market transfers lack STT, so §112A never applies" },
+			{ label: "Below-FMV Buyer Tax (§56(2)(x))", formula: "(Rule 11UA FMV − Purchase Price) × Qty taxed if > ₹50,000", workedExample: "Taxed immediately as Income from Other Sources in buyer's hands" },
+		],
+		statutoryLimits: [
+			{ metric: "SEBI Post-IPO Lock-In", rule2026: "6 months from IPO allotment for non-promoter pre-IPO shareholders" },
+			{ metric: "Stamp Duty & Startup ESOP", rule2026: "0.015% delivery stamp duty • DPIIT ESOP tax deferred up to 48 months post-AY" },
+		],
+		examTraps: [
+			"Never promise immediate listing-day liquidity on pre-IPO shares (6-month lock-in) or apply §112A exemption without STT.",
+		],
+	},
+	"ce-fixed-income-obpp-desk": {
+		seriesCode: "OBPP BONDS CE",
+		title: "Fixed Income Desk, SEBI OBPP Bonds & §50AA MLD Cheat Sheet",
+		regulatoryEdition: "SEBI OBPP • ₹10,000 Face Value • §193 TDS • §50AA MLDs",
+		examPattern: "3.0 Structured CE Hours • Yield & Tax Drills • Zero Negative Marking",
+		formulas: [
+			{ label: "Dirty (Settlement) Price", formula: "Dirty Price = Quoted Clean Price + Accrued Coupon Interest", workedExample: "₹101.20 clean + ₹2.80 accrued = ₹104.00 settlement invoice" },
+			{ label: "Duration Price Shock", formula: "ΔP / P ≈ −Modified Duration × Δy", workedExample: "ModDur 12.5, yield −50 bps → ~+6.25% price rise" },
+		],
+		statutoryLimits: [
+			{ metric: "§193 Listed Bond TDS / §50AA MLD", rule2026: "10% resident TDS on listed demat NCDs • MLDs taxed at slab as STCG regardless of tenure" },
+			{ metric: "SEBI OBPP Face Value & AT1", rule2026: "₹10,000 min private-placement bond face value • AT1 carries discretionary skip & PONV write-down" },
+		],
+		examTraps: [
+			"AT1 perpetual bank bonds are subordinated with PONV write-down risk — never equate their yield spread to senior secured NCDs.",
+		],
+	},
+	"ce-las-lamf-credit-desk": {
+		seriesCode: "LAS / LAMF CE",
+		title: "Loan Against Securities (LAS / LAMF) & Credit Structuring Cheat Sheet",
+		regulatoryEdition: "RBI 50% Equity LTV • CDSL/NSDL & MFCentral Digital Pledge",
+		examPattern: "2.0 Structured CE Hours • Credit Cases • Zero Negative Marking",
+		formulas: [
+			{ label: "Margin Shortfall Formula", formula: "Shortfall = Drawn Loan − (Current Collateral Value × Max LTV %)", workedExample: "₹10L drawn vs ₹16L equity @ 50% LTV (₹8L limit) → ₹2L shortfall" },
+			{ label: "Overdraft Interest", formula: "Interest = Utilized Daily Balance × (Annual Rate ÷ 365) × Days", workedExample: "Zero interest charged on unutilized sanctioned limit" },
+		],
+		statutoryLimits: [
+			{ metric: "RBI Max Equity LTV", rule2026: "50% maximum LTV on equity shares & equity-oriented MFs" },
+			{ metric: "Digital Pledge Ownership", rule2026: "Borrower retains beneficial ownership, dividends & NAV upside under lien" },
+		],
+		examTraps: [
+			"Avoid concentrated micro-cap collateral on high-LTV facilities; always disclose margin-call liquidation risk.",
+		],
+	},
+	"reits-invits-smreits": {
+		seriesCode: "REITs & SM-REITs",
+		title: "REITs, InvITs & SEBI SM-REITs Yield & §115UA Tax Cheat Sheet",
+		regulatoryEdition: "SEBI SM-REIT 2024 • Finance Act 2024 (12m LTCG)",
+		examPattern: "3.0 CE Hours • Yield & Tax MCQs • Zero Negative Marking",
+		formulas: [
+			{ label: "Cap Rate", formula: "Capitalization Rate = Net Operating Income (NOI) ÷ Property Value", workedExample: "₹8 Cr NOI / ₹100 Cr value = 8.0% Cap Rate" },
+			{ label: "3-Way NDCF Tax (§115UA)", formula: "Interest: Slab • Dividend: Exempt if non-§115BAA SPV • Debt Repay: Basis↓ then §56(2)(xii)", workedExample: "Check each SPV's §115BAA election status every payout" },
+		],
+		statutoryLimits: [
+			{ metric: "SM-REITs Size & Ticket", rule2026: "₹50–500 Cr asset value per scheme • ₹10 lakh minimum investor ticket" },
+			{ metric: "NDCF, Completed Assets & LTCG", rule2026: "≥90% NDCF distributed • ≥80% completed rent-generating • 12m listed LTCG" },
+		],
+		examTraps: [
+			"Debt repayment payouts are NOT infinitely tax-free — excess above adjusted unit cost triggers tax u/s 56(2)(xii).",
+		],
+	},
+	"gift-ifsc-fme-fema": {
+		seriesCode: "GIFT FME & FEMA",
+		title: "GIFT City IFSC FME / FIF & FEMA FDI/ODI Structuring Cheat Sheet",
+		regulatoryEdition: "IFSCA FME Regs • §80LA / §10(4D) • RBI OI Rules 2022",
+		examPattern: "4.0 CE Hours • 2 Courses • Zero Negative Marking",
+		formulas: [
+			{ label: "ODI vs OPI Test (OI Rules 2022)", formula: "ODI = Any Unlisted Foreign Stake OR ≥10% (or Control) in Listed Foreign Entity", workedExample: "ODI-FDI round-tripping capped at 2 layers of subsidiaries" },
+			{ label: "IFSC Tax Shield", formula: "§80LA: 100% Profit Deduction for 10 Consecutive Yrs (out of 15-Yr Block)", workedExample: "Plus §10(4D) exemption for eligible Cat III non-resident income" },
+		],
+		statutoryLimits: [
+			{ metric: "FIF Corpus & LRS Cap", rule2026: "USD 10M single-family FIF (within 3 yrs) • USD 250k/FY resident LRS limit" },
+			{ metric: "FEMA Filing Deadlines", rule2026: "FC-GPR: 30 days • FC-TRS: 60 days • Annual FLA Return: July 15" },
+		],
+		examTraps: [
+			"Do not miss July 15 FLA Return even with provisional accounts; technical lapses can be regularized via FEMA §15 compounding.",
+		],
+	},
+	"ce-new-income-tax-act": {
+		seriesCode: "NEW IT ACT CE",
+		title: "New Income-tax Act Transition & Faceless Assessments Cheat Sheet",
+		regulatoryEdition: "New Income-tax Bill • Finance Act 2025 • §144B Faceless",
+		examPattern: "4.0 Structured CE Hours • Tax Cases • Zero Negative Marking",
+		formulas: [
+			{ label: "Tax Year Terminology", formula: "Single 'Tax Year' (April 1 – March 31) replaces PY / AY split", workedExample: "Streamlines filing dates and penalty windows" },
+			{ label: "ITR-U Updated Return", formula: "48 Months from End of Relevant AY (doubled from 24m)", workedExample: "Graduated additional tax applies per filing year" },
+		],
+		statutoryLimits: [
+			{ metric: "Form 35 CIT(A) Appeal", rule2026: "30 days from service of assessment order / demand notice" },
+			{ metric: "Form 10-IEA Opt-Out", rule2026: "Mandatory for business/professional assessees opting out of default §115BAC" },
+		],
+		examTraps: [
+			"Always reconcile AIS/TIS against broker P&L/contract notes before filing to avoid §139(9) defective-return notices.",
+		],
+	},
+	"ce-portfolio-tax-harvesting": {
+		seriesCode: "TAX HARVESTING",
+		title: "Portfolio Diagnostics, Overlap & Tax-Loss Harvesting Lab Cheat Sheet",
+		regulatoryEdition: "§112A ₹1.25L Reset • FIFO • SWP vs IDCW • §70/§74 Set-Off",
+		examPattern: "2.0 Structured CE Hours • Applied Cases • Zero Negative Marking",
+		formulas: [
+			{ label: "Annual §112A Reset", formula: "Redeem Unrealized Equity LTCG ≤ ₹1,25,000 → Reinvest (Factor STT/Exit Load)", workedExample: "No US-style 30-day wash-sale disallowance in India" },
+			{ label: "Set-Off Hierarchy (§70/§74)", formula: "STCL → STCG & LTCG • LTCL → LTCG ONLY (8 AY Carry-Forward)", workedExample: "FIFO applies per folio/demat when computing gains" },
+		],
+		statutoryLimits: [
+			{ metric: "SWP vs IDCW Tax", rule2026: "SWP taxes only gain fraction (12.5% LTCG); IDCW is 100% slab-taxed" },
+			{ metric: "Rolling Returns", rule2026: "Preferred over trailing point-to-point to remove recency bias" },
+		],
+		examTraps: [
+			"Never promise guaranteed higher returns from overlap consolidation; frame strictly as structural diversification.",
+		],
+	},
+	"ce-insurance-claims-ombudsman": {
+		seriesCode: "CLAIMS & OMBUDS",
+		title: "Insurance Claims Advocacy, Portability & Ombudsman Mastery Sheet",
+		regulatoryEdition: "IRDAI 2024 Health Master Circular • Ombudsman ₹50L",
+		examPattern: "2.0 Structured CE Hours • Dispute Cases • Zero Negative Marking",
+		formulas: [
+			{ label: "Proportionate Deduction Carve-Out", formula: "Applies to Room-Linked Fees — EXCLUDES MRP Pharmacy, Implants & Diagnostics", workedExample: "Check IRDAI standard billing schedules before accepting cuts" },
+			{ label: "Escalation Ladder", formula: "Insurer GRO / Bima Bharosa (15–30d) → Insurance Ombudsman (Zero Fee)", workedExample: "Ombudsman adjudicates claims up to ₹50 lakh" },
+		],
+		statutoryLimits: [
+			{ metric: "Portability & Moratorium", rule2026: "Apply 45–60d pre-renewal • 60m (5-yr) non-contestable moratorium (fraud only)" },
+			{ metric: "Cashless Delay Liability", rule2026: "1h pre-auth / 3h discharge TAT — insurer pays extra delay charges beyond 3h" },
+		],
+		examTraps: [
+			"Policyholders must represent to the insurer's GRO/Bima Bharosa first before approaching the Ombudsman.",
+		],
+	},
+	"nism-iiic": {
+		seriesCode: "NISM III-C / XIX",
+		title: "NISM Series III-C (Fund Compliance) & Series XIX-D / E (Modular AIF)",
+		regulatoryEdition: "SEBI SCORES 2.0 • 2024 AIF Amendments • Reg 29B",
+		examPattern: "Authentic −0.25 NISM Negative Marking • Fund Intermediaries",
+		formulas: [
+			{ label: "AIF Reg 29B Dissolution", formula: "≥75% Investor Value Consent + ≥25% Unliquidated Value Bids", workedExample: "Replaces legacy Liquidation Scheme route" },
+			{ label: "Cat III Leverage Limit", formula: "Gross Exposure ≤ 2× (200%) of Fund NAV", workedExample: "Requires explicit investor consent & risk disclosures" },
+		],
+		statutoryLimits: [
+			{ metric: "SCORES 2.0 ATR Timeline", rule2026: "21 calendar days (reduced from 30 days)" },
+			{ metric: "AIF Modernization", rule2026: "Mandatory demat units • Custodian extended across Cat I/II/III • Annual PPM audit" },
+		],
+		examTraps: [
+			"Business income (PGBP) in Cat I/II AIFs does NOT get §115UB pass-through; PIT trading window closes from quarter-end until 48h post-results.",
+		],
+	},
+	"icai-indas-bank-audit": {
+		seriesCode: "IND AS & AUDIT",
+		title: "Ind AS 109 (ECL), IFRS 17 / Ind AS 117, Bank Audit & DISA Sheet",
+		regulatoryEdition: "ICAI / Ind AS / RBI IRAC & LFAR Standards",
+		examPattern: "4.0 CE Hours • Zero Negative Marking • ICAI Ready",
+		formulas: [
+			{ label: "Ind AS 109 ECL Staging", formula: "Stage 1: 12-Month ECL • Stage 2 (SICR) & Stage 3: Lifetime ECL", workedExample: "RBI SMA-0 (1-30d), SMA-1 (31-60d), SMA-2 (61-90d) → NPA >90d" },
+			{ label: "ICAI UDIN Format", formula: "YY (2 digits) + Membership No (6 digits) + Unique Hash (10 chars) = 18 Chars", workedExample: "Mandatory on audit reports & statutory certificates" },
+		],
+		statutoryLimits: [
+			{ metric: "IFRS 17 / Ind AS 117 CSM", rule2026: "Unearned profit deferred & released over coverage period; onerous loss Day-1" },
+			{ metric: "DISA CBS Controls", rule2026: "Maker-Checker RBAC Segregation of Duties prevents unilateral fraud" },
+		],
+		examTraps: [
+			"Do not defer onerous insurance contract losses into CSM — recognize Day-1 in profit or loss.",
+		],
+	},
+	"ibbi-rv-land-plant": {
+		seriesCode: "IBBI L&B / P&M",
+		title: "IBBI Registered Valuer — Land & Building + Plant & Machinery Sheet",
+		regulatoryEdition: "Companies (Registered Valuers) Rules 2017 • IVS",
+		examPattern: "3.0 CE Hours • Zero Negative Marking • IBBI Trilogy Complete",
+		formulas: [
+			{ label: "Depreciated Replacement Cost", formula: "DRC = Replacement Cost New − Physical Dep − Functional/Economic Obsolescence", workedExample: "₹10Cr RCN − ₹2.5Cr phys − ₹1Cr func = ₹6.5Cr DRC" },
+			{ label: "Income Capitalization", formula: "Value = Stabilized Net Operating Income (NOI) ÷ Cap Rate", workedExample: "Preferred approach for leased commercial office assets" },
+		],
+		statutoryLimits: [
+			{ metric: "HBU 4-Part Test (IVS)", rule2026: "Physically possible • Legally permissible • Financially feasible • Maximally productive" },
+			{ metric: "IBBI Ethics Rule", rule2026: "Strict ban on contingent/success-based valuation fees" },
+		],
+		examTraps: [
+			"Regulatory bans on a manufacturing process cause functional/economic obsolescence, NOT physical deterioration.",
+		],
+	},
+	"cipm-gips-performance": {
+		seriesCode: "CIPM® & GIPS®",
+		title: "CIPM® & GIPS® Performance Measurement & Attribution Sheet",
+		regulatoryEdition: "GIPS® Standards • TWRR / Dietz / Brinson Attribution",
+		examPattern: "3.0 CE Hours • Zero Negative Marking • CFA® PL Ready",
+		formulas: [
+			{ label: "Brinson-Fachler Allocation", formula: "(w_p − w_b) × (R_b,i − R_B)", workedExample: "(0.20 − 0.15) × (10% − 6%) = +0.20%" },
+			{ label: "Information Ratio", formula: "IR = Active Return ÷ Tracking Error", workedExample: "2.4% active / 4.0% TE = 0.60 IR" },
+		],
+		statutoryLimits: [
+			{ metric: "TWRR vs MWRR", rule2026: "Use TWRR for manager skill; MWRR/XIRR for client cash-flow experience" },
+			{ metric: "GIPS® Firm-Wide Rule", rule2026: "All actual fee-paying discretionary portfolios in ≥1 composite; independent verifier" },
+		],
+		examTraps: [
+			"Modified Dietz mid-month cash flow weight is 0.50; selective strategy GIPS® compliance is strictly prohibited.",
+		],
+	},
+	"basel-icaap-ecl-risk": {
+		seriesCode: "BASEL III/IV",
+		title: "Basel III / IV, ICAAP, IRRBB & Bank ALM Liquidity Cheat Sheet",
+		regulatoryEdition: "RBI Basel III • Basel IV 72.5% Output Floor",
+		examPattern: "3.0 CE Hours • Zero Negative Marking • GARP® CPD Ready",
+		formulas: [
+			{ label: "LCR & NSFR", formula: "LCR = HQLA ÷ 30-Day Net Outflows ≥ 100% • NSFR = ASF ÷ RSF ≥ 100%", workedExample: "LCR = short-term stress survival; NSFR = 1-yr funding stability" },
+			{ label: "RBI Min Capital Ratios", formula: "CET1 5.5% + CCB 2.5% = 8.0% • Total CRAR 9.0% + CCB 2.5% = 11.5%", workedExample: "Stricter than BCBS 8.0% + 2.5% = 10.5% floor" },
+		],
+		statutoryLimits: [
+			{ metric: "Basel IV Output Floor", rule2026: "IRB RWAs floored at 72.5% of standardized-approach RWAs" },
+			{ metric: "IRRBB & Reverse Stress", rule2026: "ΔEVE (long-term economic value) vs ΔNII (1–3 yr earnings); work back from breach" },
+		],
+		examTraps: [
+			"Remember RBI mandates 9.0% base CRAR + 2.5% CCB = 11.5%, not BCBS 10.5%.",
+		],
+	},
+	"uae-corp-tax-adit": {
+		seriesCode: "UAE TAX & ADIT®",
+		title: "UAE Federal Corporate Tax (9%), GCC VAT & ADIT® Cheat Sheet",
+		regulatoryEdition: "UAE CT Law 47/2022 • Pillar Two 15% • India-UAE DTAA",
+		examPattern: "3.0 CE Hours • Zero Negative Marking • ICAI Ready",
+		formulas: [
+			{ label: "UAE CT Statutory Slabs", formula: "0% up to AED 375,000 • 9% above AED 375,000", workedExample: "AED 1M taxable profit → (625k × 9%) = AED 56,250 tax" },
+			{ label: "GCC VAT & Pillar Two", formula: "5% Standard VAT (RCM on B2B imports) • 15% GMT for MNEs ≥ €750M", workedExample: "DMTT/IIR applies only above €750M consolidated revenue" },
+		],
+		statutoryLimits: [
+			{ metric: "QFZP 0% & SBR", rule2026: "QFZP requires substance + de minimis + TP + audit • SBR ≤ AED 3M (through 2026)" },
+			{ metric: "India–UAE DTAA Proof", rule2026: "Valid FTA Tax Residency Certificate (TRC) + e-filed Form 10F" },
+		],
+		examTraps: [
+			"Free Zone entities lose 0% QFZP status if non-qualifying revenue breaches de minimis thresholds.",
+		],
+	},
+	"cisa-free-ai-governance": {
+		seriesCode: "CISA® & FREE-AI",
+		title: "CISA®, BFSI IT Audit & RBI FREE-AI / SR 11-7 Governance Sheet",
+		regulatoryEdition: "RBI FREE-AI 7 Sutras • SR 11-7 • SEBI AI Circular",
+		examPattern: "3.0 CE Hours • Zero Negative Marking • Audit Attestation",
+		formulas: [
+			{ label: "SR 11-7 Validation Triad", formula: "Conceptual Soundness + Ongoing Monitoring + Outcomes Analysis", workedExample: "Performed by an independent challenge team (never model builder)" },
+			{ label: "Zero-Hallucination AI Stack", formula: "LLM Narrative + Deterministic Code Engine + Grounded Citations", workedExample: "Never trust probabilistic LLM arithmetic for financial outputs" },
+		],
+		statutoryLimits: [
+			{ metric: "SEBI AI Accountability", rule2026: "Intermediary remains 100% legally liable for AI outputs & client data privacy" },
+			{ metric: "ITGC & Prompt Injection", rule2026: "Change mgmt + SoD • Guard against indirect prompt injection in PDFs/emails" },
+		],
+		examTraps: [
+			"Open-source LLM vendors do NOT absorb SEBI liability — the regulated entity always does.",
+		],
+	},
+	"wealthtech-rta-ops": {
+		seriesCode: "WEALTHTECH OPS",
+		title: "WealthTech Operations, RTA (CAMS/KFintech) & KRA/KYC Sheet",
+		regulatoryEdition: "SEBI 3 PM NAV Rule • MFCentral • KRA Validation Tiers",
+		examPattern: "2.0 CE Hours • Zero Negative Marking • Branch Ops Ready",
+		formulas: [
+			{ label: "Uniform 3:00 PM NAV Rule", formula: "NAV = Business Day When Funds Realize in AMC Account Before 3:00 PM", workedExample: "Order at 1:30 PM + NEFT clearing at 4:15 PM → Next business day NAV" },
+			{ label: "KRA Status Tiers", formula: "KYC Validated = Multi-AMC Seamless • KYC Registered = Re-KYC on New AMC", workedExample: "Verify Aadhaar/OVD + email/mobile to hold Validated status" },
+		],
+		statutoryLimits: [
+			{ metric: "EUIN Mandate", rule2026: "Mandatory for advised distributor sales; blank only with execution-only opt-out" },
+			{ metric: "Transmission & Mandates", rule2026: "UPI AutoPay faster than paper NACH • Nominee receives as trustee for heirs" },
+		],
+		examTraps: [
+			"Nomination streamlines operational transmission but does NOT override a valid Will or legal succession rights.",
+		],
+	},
+	"ce-icsi-lodr-rpt-pit": {
+		seriesCode: "ICSI LODR / PIT",
+		title: "ICSI CS Refresher: SEBI (LODR), Material RPTs, PIT & SDD Sheet",
+		regulatoryEdition: "SEBI LODR 2015 • PIT SDD • Reg 24A ASCR • FY 2025-26",
+		examPattern: "3.0 Unstructured CPE Credits • Zero Negative Marking • ICSI Ready",
+		formulas: [
+			{ label: "Material RPT Threshold (Reg 23)", formula: "min(₹1,000 Cr, 10% of Annual Consolidated Turnover)", workedExample: "Prior Audit Committee + non-related shareholder approval required" },
+			{ label: "Reg 30 Disclosure Clocks", formula: "Board Outcome: 30 min • Internal Event: 12 hrs • External Event: 24 hrs", workedExample: "Reg 30(11) rumour verification within 24 hrs on material price move" },
+		],
+		statutoryLimits: [
+			{ metric: "PIT Structured Digital Database", rule2026: "Maintained INTERNALLY (never outsourced) • Tamper-evident • Retain ≥ 8 yrs" },
+			{ metric: "ASCR & ID Resolution", rule2026: "Reg 24A ASCR within 60d of FY end • ID appt/removal via Special Resolution (≥75%)" },
+		],
+		examTraps: [
+			"Never outsource SDD maintenance to a vendor — SEBI treats SDD as a strictly internal, tamper-evident database.",
+		],
+	},
+	"ce-icsi-secretarial-mca-v3": {
+		seriesCode: "ICSI MR-3 / MCA",
+		title: "ICSI CS Refresher: Secretarial Audit (MR-3), MCA V3 & Rule 9B Sheet",
+		regulatoryEdition: "Companies Act 2013 • MCA V3 • ICSI CPE Guidelines",
+		examPattern: "3.0 Unstructured CPE Credits • Zero Negative Marking • ICSI Ready",
+		formulas: [
+			{ label: "§204 MR-3 Applicability", formula: "Listed Co • Public (Capital ≥ ₹50 Cr OR Turnover ≥ ₹250 Cr) • Loans ≥ ₹100 Cr", workedExample: "Issued in Form MR-3 by a Practicing Company Secretary (PCS)" },
+			{ label: "ICSI Annual CPE Cycle", formula: "20 Credits / FY (Apr–Mar): ≥8 Structured + ≤12 Unstructured (10 for 60+)", workedExample: "Distinct from ICAI's 40 hrs / calendar year cycle" },
+		],
+		statutoryLimits: [
+			{ metric: "Rule 9B Demat & §90 SBO", rule2026: "Non-small private cos must demat shares • BEN-2 SBO at ≥10% indirect/control" },
+			{ metric: "§173 Board & §135 CSR", rule2026: "≥4 meetings/yr, ≤120d gap • CSR 2% if NW ≥₹500Cr / Turn ≥₹1,000Cr / NP ≥₹5Cr" },
+		],
+		examTraps: [
+			"Exceeding ₹100 Cr bank/PFI borrowings triggers §204 MR-3 Secretarial Audit even for private companies.",
+		],
+	},
+	"ce-icmai-cost-audit-gst": {
+		seriesCode: "ICMAI COST & GST",
+		title: "ICMAI CMA Refresher: Cost Audit (CRA-2/3/4), CAS-4 & GSTR-9/9C Sheet",
+		regulatoryEdition: "Companies Act §148 • CAS-4 (Revised 2018) • GST GSTR-9/9C",
+		examPattern: "3.0 Unstructured CEP Hours • Zero Negative Marking • ICMAI Ready",
+		formulas: [
+			{ label: "§148 Cost Audit Thresholds", formula: "Regulated: ≥₹50 Cr overall / ≥₹25 Cr product • Non-Regulated: ≥₹100 Cr / ≥₹35 Cr", workedExample: "CRA-2 (appt) → CRA-3 (report, 180d) → CRA-4 (XBRL, 30d)" },
+			{ label: "CAS-4 Captive / Rule 30 GST", formula: "Assessable Value = 110% × Cost of Production / Acquisition", workedExample: "GSTR-9C reconciliation mandatory above ₹5 Cr aggregate turnover" },
+		],
+		statutoryLimits: [
+			{ metric: "GST ITC §16(2)(aa)", rule2026: "Supplier must file GSTR-1/IFF and invoice must reflect in recipient's GSTR-2B" },
+			{ metric: "ICMAI Annual CEP Mandate", rule2026: "15 CEP hrs / FY (Apr–Mar) for COP holders <65 yrs (min 10 structured + 5 unstruct.)" },
+		],
+		examTraps: [
+			"CRA-3 goes to the Board within 180 days of FY end; CRA-4 is filed by the COMPANY with MCA within 30 days of CRA-3 receipt.",
+		],
+	},
 };
 
 export const PUBLIC_SEO_COURSE_SLUGS: Array<{
@@ -2489,7 +2897,13 @@ class NismCheatSheetService {
 																	? "btech-quant-probability"
 																	: raw === "btech-ml-credit-rag"
 																		? "btech-fintech-systems"
-																		: raw;
+																		: raw.startsWith("nism-cpe-")
+																			? "ce-nism-cpe-multi"
+																			: raw === "fema-fdi-odi-structuring"
+																				? "gift-ifsc-fme-fema"
+																				: raw === "nism-xixd" || raw === "nism-xixe"
+																					? "nism-iiic"
+																					: raw;
 
 		const preset = CHEAT_SHEETS_DB[canonical];
 		const courseMeta = DEFAULT_COURSES.find((c) => c.id.toLowerCase() === raw);

@@ -403,3 +403,278 @@ export const academySopAmendments = pgTable(
 
 export type AcademySopAmendmentRow = typeof academySopAmendments.$inferSelect;
 export type InsertAcademySopAmendmentRow = typeof academySopAmendments.$inferInsert;
+
+/**
+ * Persisted Registry of Issued FintekPro Academy Certificates & CE Credentials.
+ * Enables server-side auditability, revocation, expiry tracking, and annual CE transcripts.
+ */
+export const academyCertificates = pgTable(
+	"academy_certificates",
+	{
+		id: serial("id").primaryKey(),
+		certId: varchar("cert_id", { length: 512 }).notNull().unique(),
+		displayCode: varchar("display_code", { length: 96 }).notNull(),
+		userId: varchar("user_id", { length: 128 }),
+		candidateName: varchar("candidate_name", { length: 120 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		courseTitle: varchar("course_title", { length: 240 }).notNull(),
+		governingBody: varchar("governing_body", { length: 160 }).notNull(),
+		scorePct: integer("score_pct").notNull(),
+		gradeBand: varchar("grade_band", { length: 24 }).notNull(),
+		ceHours: numeric("ce_hours", { precision: 5, scale: 2 }).notNull().default("0.00"),
+		ceCategory: varchar("ce_category", { length: 32 }).notNull().default("technical"), // technical | ethics | regulatory | aml_compliance
+		accreditationType: varchar("accreditation_type", { length: 32 }).notNull().default("exam_prep"), // structured_ce | unstructured_cpd | exam_prep
+		attemptSessionId: varchar("attempt_session_id", { length: 96 }),
+		issuedAt: varchar("issued_at", { length: 16 }).notNull(),
+		expiresAt: varchar("expires_at", { length: 16 }),
+		revokedAt: timestamp("revoked_at", { withTimezone: true }),
+		revocationReason: text("revocation_reason"),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		index("idx_academy_certs_user_track").on(table.userId, table.trackSlug),
+		index("idx_academy_certs_display_code").on(table.displayCode),
+	],
+);
+
+export type AcademyCertificateRow = typeof academyCertificates.$inferSelect;
+export type InsertAcademyCertificateRow = typeof academyCertificates.$inferInsert;
+
+/**
+ * Unified Multi-Regulator Professional Credentials Wallet for Continuing Education Renewal Radar.
+ * Tracks NISM, AMFI ARN/EUIN, IRDAI POSP/Agent, SEBI RIA/RA, ICAI CA, FPSB CFP, CFA & GARP FRM.
+ */
+export const academyProfessionalCredentials = pgTable(
+	"academy_professional_credentials",
+	{
+		id: serial("id").primaryKey(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		credentialType: varchar("credential_type", { length: 32 }).notNull(), // NISM | AMFI_ARN | EUIN | IRDAI_POSP | IRDAI_AGENT | SEBI_RIA | SEBI_RA | ICAI_CA | FPSB_CFP | CFA | GARP_FRM
+		credentialNumber: varchar("credential_number", { length: 96 }).notNull(),
+		seriesOrSubtype: varchar("series_or_subtype", { length: 96 }),
+		issuingBody: varchar("issuing_body", { length: 120 }).notNull(),
+		issuedDate: varchar("issued_date", { length: 16 }),
+		expiryDate: varchar("expiry_date", { length: 16 }),
+		annualCeTargetHours: numeric("annual_ce_target_hours", { precision: 5, scale: 2 }).notNull().default("0.00"),
+		ethicsTargetHours: numeric("ethics_target_hours", { precision: 5, scale: 2 }).notNull().default("0.00"),
+		verificationStatus: varchar("verification_status", { length: 24 }).notNull().default("self_declared"), // digilocker_verified | amfi_verified | admin_verified | self_declared
+		digilockerUri: varchar("digilocker_uri", { length: 255 }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_prof_cred_user_type_num").on(
+			table.userId,
+			table.credentialType,
+			table.credentialNumber,
+		),
+		index("idx_academy_prof_cred_user_expiry").on(table.userId, table.expiryDate),
+	],
+);
+
+export type AcademyProfessionalCredentialRow = typeof academyProfessionalCredentials.$inferSelect;
+export type InsertAcademyProfessionalCredentialRow = typeof academyProfessionalCredentials.$inferInsert;
+
+/**
+ * Multi-Body Continuing Education (CE / CPE / CPD / PL) Credits Ledger.
+ * Idempotent per (userId, idempotencyKey) for safe retries and annual audit transcript exports.
+ */
+export const academyCeCreditsLedger = pgTable(
+	"academy_ce_credits_ledger",
+	{
+		id: serial("id").primaryKey(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+		bodyCode: varchar("body_code", { length: 32 }).notNull(), // NISM | AMFI | IRDAI | FPSB_CFP | ICAI | CFA_PL | GARP_CPD | SEBI_PMLA
+		cycleYear: integer("cycle_year").notNull(),
+		courseId: varchar("course_id", { length: 64 }),
+		moduleTitle: varchar("module_title", { length: 240 }).notNull(),
+		circularReference: varchar("circular_reference", { length: 160 }),
+		ceHours: numeric("ce_hours", { precision: 5, scale: 2 }).notNull(),
+		category: varchar("category", { length: 32 }).notNull().default("technical"), // technical | ethics | regulatory | aml_compliance
+		seatTimeMinutes: integer("seat_time_minutes").notNull().default(0),
+		verificationSource: varchar("verification_source", { length: 32 }).notNull().default("fintekpro_ce"), // fintekpro_ce | nism_xapi | digilocker | external_self_declared
+		certificateId: varchar("certificate_id", { length: 512 }),
+		earnedAt: timestamp("earned_at", { withTimezone: true }).defaultNow().notNull(),
+		expiresAt: timestamp("expires_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_ce_user_idem").on(table.userId, table.idempotencyKey),
+		index("idx_academy_ce_user_body_year").on(table.userId, table.bodyCode, table.cycleYear),
+	],
+);
+
+export type AcademyCeCreditLedgerRow = typeof academyCeCreditsLedger.$inferSelect;
+export type InsertAcademyCeCreditLedgerRow = typeof academyCeCreditsLedger.$inferInsert;
+
+/**
+ * Reusable Anti-Skipping Verified CE Seat-Time Sessions.
+ * Enforces tab visibility and minimum heartbeat intervals before crediting structured CE minutes.
+ */
+export const academyCeSeatTimeSessions = pgTable(
+	"academy_ce_seat_time_sessions",
+	{
+		id: serial("id").primaryKey(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		requiredMinutes: integer("required_minutes").notNull().default(30),
+		verifiedMinutes: integer("verified_minutes").notNull().default(0),
+		heartbeatCount: integer("heartbeat_count").notNull().default(0),
+		attentionChecksPassed: integer("attention_checks_passed").notNull().default(0),
+		tabHiddenCount: integer("tab_hidden_count").notNull().default(0),
+		lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
+		completedAt: timestamp("completed_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_ce_seattime_user_course").on(table.userId, table.courseId),
+		index("idx_academy_ce_seattime_user_track").on(table.userId, table.trackSlug),
+	],
+);
+
+export type AcademyCeSeatTimeSessionRow = typeof academyCeSeatTimeSessions.$inferSelect;
+export type InsertAcademyCeSeatTimeSessionRow = typeof academyCeSeatTimeSessions.$inferInsert;
+
+/**
+ * B2B Firm Compliance Officer Mandatory CE Assignments.
+ * Allows Principal Officers / Compliance Officers to assign annual or quarterly CE modules with due dates.
+ */
+export const academyB2bCeAssignments = pgTable(
+	"academy_b2b_ce_assignments",
+	{
+		id: serial("id").primaryKey(),
+		orgId: integer("org_id").notNull(),
+		assignedByUserId: varchar("assigned_by_user_id", { length: 128 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		title: varchar("title", { length: 200 }).notNull(),
+		bodyCode: varchar("body_code", { length: 32 }).notNull().default("SEBI_PMLA"),
+		requiredCeHours: numeric("required_ce_hours", { precision: 5, scale: 2 }).notNull().default("2.00"),
+		dueDate: varchar("due_date", { length: 16 }).notNull(),
+		isMandatory: boolean("is_mandatory").notNull().default(true),
+		isActive: boolean("is_active").notNull().default(true),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		uniqueIndex("unq_academy_b2b_assign_org_course_due").on(
+			table.orgId,
+			table.courseId,
+			table.dueDate,
+		),
+		index("idx_academy_b2b_assign_org_active").on(table.orgId, table.isActive),
+	],
+);
+
+export type AcademyB2bCeAssignmentRow = typeof academyB2bCeAssignments.$inferSelect;
+export type InsertAcademyB2bCeAssignmentRow = typeof academyB2bCeAssignments.$inferInsert;
+
+/**
+ * ADL xAPI 1.0.3 (Tin Can) Learning Record Store (LRS) Statements Ledger.
+ * Enables enterprise LMS interoperability (Workday, SAP SuccessFactors, Cornerstone, Moodle).
+ */
+export const academyXapiStatements = pgTable(
+	"academy_xapi_statements",
+	{
+		id: serial("id").primaryKey(),
+		statementId: varchar("statement_id", { length: 64 }).notNull().unique(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		orgId: integer("org_id"),
+		actorEmail: varchar("actor_email", { length: 160 }),
+		verbId: varchar("verb_id", { length: 128 }).notNull(),
+		verbDisplay: varchar("verb_display", { length: 32 }).notNull(),
+		objectId: varchar("object_id", { length: 255 }).notNull(),
+		objectName: varchar("object_name", { length: 240 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		scoreScaled: numeric("score_scaled", { precision: 5, scale: 4 }),
+		success: boolean("success"),
+		completion: boolean("completion"),
+		durationIso: varchar("duration_iso", { length: 32 }),
+		statementJson: jsonb("statement_json").$type<Record<string, unknown>>().notNull(),
+		occurredAt: timestamp("occurred_at", { withTimezone: true }).defaultNow().notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [
+		index("idx_academy_xapi_user_occurred").on(table.userId, table.occurredAt),
+		index("idx_academy_xapi_org_occurred").on(table.orgId, table.occurredAt),
+	],
+);
+
+export type AcademyXapiStatementRow = typeof academyXapiStatements.$inferSelect;
+export type InsertAcademyXapiStatementRow = typeof academyXapiStatements.$inferInsert;
+
+/**
+ * Exam Integrity Telemetry Ledger for institutional & CE assessments.
+ * Captures seeded shuffle audits, tab-switch / blur / copy anomalies, latency, and integrity band.
+ */
+export const academyExamIntegrityLogs = pgTable(
+	"academy_exam_integrity_logs",
+	{
+		id: serial("id").primaryKey(),
+		sessionId: varchar("session_id", { length: 96 }).notNull().unique(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		shuffleSeed: varchar("shuffle_seed", { length: 64 }).notNull(),
+		tabSwitchCount: integer("tab_switch_count").notNull().default(0),
+		windowBlurCount: integer("window_blur_count").notNull().default(0),
+		copyAttemptCount: integer("copy_attempt_count").notNull().default(0),
+		fullscreenExits: integer("fullscreen_exits").notNull().default(0),
+		totalDurationSec: integer("total_duration_sec").notNull().default(0),
+		avgItemLatencySec: numeric("avg_item_latency_sec", { precision: 6, scale: 2 }).notNull().default("0.00"),
+		integrityScore: integer("integrity_score").notNull().default(100),
+		integrityBand: varchar("integrity_band", { length: 24 }).notNull().default("verified_clean"),
+		attestationAccepted: boolean("attestation_accepted").notNull().default(false),
+		clientFingerprintHash: varchar("client_fingerprint_hash", { length: 64 }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [index("idx_academy_integrity_user_course").on(table.userId, table.courseId)],
+);
+
+export type AcademyExamIntegrityLogRow = typeof academyExamIntegrityLogs.$inferSelect;
+export type InsertAcademyExamIntegrityLogRow = typeof academyExamIntegrityLogs.$inferInsert;
+
+/**
+ * Learner MCQ / Regulatory Circular Challenge Moderation Queue.
+ * Powers institutional quality assurance when circulars or Finance Act rules change.
+ */
+export const academyQuestionChallenges = pgTable(
+	"academy_question_challenges",
+	{
+		id: serial("id").primaryKey(),
+		userId: varchar("user_id", { length: 128 }).notNull(),
+		trackSlug: varchar("track_slug", { length: 64 }).notNull(),
+		courseId: varchar("course_id", { length: 64 }).notNull(),
+		questionId: varchar("question_id", { length: 96 }).notNull(),
+		challengeType: varchar("challenge_type", { length: 32 }).notNull(), // outdated_circular | ambiguous_stem | wrong_answer_key | typo
+		circularReference: varchar("circular_reference", { length: 160 }),
+		rationale: text("rationale").notNull(),
+		status: varchar("status", { length: 24 }).notNull().default("open"), // open | under_review | accepted | rejected
+		reviewerUserId: varchar("reviewer_user_id", { length: 128 }),
+		resolutionNote: text("resolution_note"),
+		resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+		source: varchar("source", { length: 16 }).$type<NismRecordSource>().notNull().default("api"),
+	},
+	(table) => [index("idx_academy_challenges_status_track").on(table.status, table.trackSlug)],
+);
+
+export type AcademyQuestionChallengeRow = typeof academyQuestionChallenges.$inferSelect;
+export type InsertAcademyQuestionChallengeRow = typeof academyQuestionChallenges.$inferInsert;

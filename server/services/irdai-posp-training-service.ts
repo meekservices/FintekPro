@@ -186,16 +186,16 @@ export const POSP_QUESTION_BANK: PospQuestionItem[] = [
 	},
 	{
 		id: "q3",
-		question: "What is the standard statutory Free-Look Period allowed to a policyholder from the receipt of an insurance policy?",
+		question: "What is the standard statutory Free-Look Period allowed to a policyholder from the receipt of an insurance policy under IRDAI Policyholder Protection Regulations, 2024?",
 		options: [
 			   "7 days",
-			   "15 days (30 days for electronic/distance marketing policies)",
+			   "30 days uniformly for both physical and electronic/distance marketing policies",
 			   "45 days",
 			   "60 days"
 			],
 		correctIndex: 1,
 		category: "Regulations & Conduct",
-		explanation: "IRDAI mandates a 15-day free-look period for physical policies, extended to 30 days for policies sourced through electronic or distance marketing modes.",
+		explanation: "Under IRDAI (Protection of Policyholders' Interests, Operations and Allied Matters of Insurers) Regulations, 2024, the free-look period was standardized uniformly to 30 days from receipt of the policy document for both physical and electronic/distance marketing policies (replacing the earlier 15-day physical / 30-day electronic split).",
 		paperId: "paper-1",
 	},
 	{

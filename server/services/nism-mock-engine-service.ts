@@ -26,6 +26,11 @@ import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
 import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
 import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
+import { ACADEMY_CE_QUESTION_BANK } from "../data/academy-ce-question-bank";
+import { ACADEMY_WAVE12_QUESTION_BANK } from "../data/academy-wave12-question-bank";
+import { ACADEMY_WAVE13_QUESTION_BANK } from "../data/academy-wave13-question-bank";
+import { ACADEMY_WAVE14_ICSI_QUESTION_BANK } from "../data/academy-wave14-icsi-question-bank";
+import { ACADEMY_WAVE15_ICMAI_QUESTION_BANK } from "../data/academy-wave15-icmai-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
 import { POSP_QUESTION_BANK } from "./irdai-posp-training-service";
@@ -183,7 +188,19 @@ export function getCourseNegativeMarking(courseId: string): number {
 		id.startsWith("campus-") ||
 		id.startsWith("student-") ||
 		id.startsWith("school-") ||
-		id.startsWith("btech-")
+		id.startsWith("btech-") ||
+		id.startsWith("ce-") ||
+		id.startsWith("nism-cpe-") ||
+		id === "reits-invits-smreits" ||
+		id === "gift-ifsc-fme-fema" ||
+		id === "fema-fdi-odi-structuring" ||
+		id === "icai-indas-bank-audit" ||
+		id === "ibbi-rv-land-plant" ||
+		id === "cipm-gips-performance" ||
+		id === "basel-icaap-ecl-risk" ||
+		id === "uae-corp-tax-adit" ||
+		id === "cisa-free-ai-governance" ||
+		id === "wealthtech-rta-ops"
 	) {
 		return 0;
 	}
@@ -229,6 +246,11 @@ function mapPospToPracticeQuestions(
 export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] {
 	const id = courseId.trim().toLowerCase();
 	const combinedBank = [
+		...ACADEMY_WAVE15_ICMAI_QUESTION_BANK,
+		...ACADEMY_WAVE14_ICSI_QUESTION_BANK,
+		...ACADEMY_WAVE13_QUESTION_BANK,
+		...ACADEMY_WAVE12_QUESTION_BANK,
+		...ACADEMY_CE_QUESTION_BANK,
 		...ACADEMY_WAVE10_QUESTION_BANK,
 		...ACADEMY_WAVE9_QUESTION_BANK,
 		...IIBF_PAPERS_QUESTION_BANK,
@@ -347,6 +369,30 @@ export function getCourseQuestionPool(courseId: string): NismPracticeQuestion[] 
 	} else if (id === "cmt-l2") {
 		inherited = combinedBank.filter((q) =>
 			["cmt-l1", "ncfm-technical-analysis"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "nism-cpe-ia") {
+		inherited = combinedBank.filter((q) =>
+			["ce-nism-cpe-multi", "nism-xa", "nism-xb"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "nism-cpe-ra") {
+		inherited = combinedBank.filter((q) =>
+			["ce-nism-cpe-multi", "nism-xv"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "nism-cpe-ed") {
+		inherited = combinedBank.filter((q) =>
+			["ce-nism-cpe-multi", "nism-viii"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "nism-cpe-pms") {
+		inherited = combinedBank.filter((q) =>
+			["ce-nism-cpe-multi", "nism-xxia"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "nism-cpe-aif") {
+		inherited = combinedBank.filter((q) =>
+			["ce-nism-cpe-multi", "nism-xixa"].includes(q.courseId.toLowerCase()),
+		);
+	} else if (id === "nism-xixe") {
+		inherited = combinedBank.filter((q) =>
+			["nism-xixd", "nism-xixa"].includes(q.courseId.toLowerCase()),
 		);
 	} else if (id === "sebi-grade-a") {
 		inherited = combinedBank.filter((q) =>

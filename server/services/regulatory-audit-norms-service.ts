@@ -316,6 +316,31 @@ const NORMS: RegulatoryNorm[] = [
 			"Audit the user table for accounts with elevated roles (superadmin, admin). Ensure no dormant accounts hold elevated privileges.",
 		autoCheckable: true,
 	},
+	// ── Continuing Education & License Freshness Norms ───────
+	{
+		id: "NORM-CE-001",
+		title: "Advisor License & Credential Freshness (NISM / ARN / IRDAI)",
+		description:
+			"All registered advisors and distributors must hold unexpired NISM, AMFI ARN/EUIN, and IRDAI licenses. Renewals must be initiated inside the 90/365-day CPE window.",
+		regulator: "SEBI",
+		regulation: "SEBI (CAPSM) & AMFI ARN Renewal Guidelines",
+		severity: "high",
+		remediation:
+			"Open FintekPro Academy CE & Renewals Radar to complete required CPE refreshers or update renewed certificate expiry dates.",
+		autoCheckable: true,
+	},
+	{
+		id: "NORM-CE-002",
+		title: "Annual Staff PMLA/AML & SEBI CSCRF Continuing Education",
+		description:
+			"Intermediary staff and Principal Officers must complete annual PMLA 2002 / FIU-IND AML and SEBI CSCRF cybersecurity refresher training with audit evidence.",
+		regulator: "PMLA",
+		regulation: "PMLA 2002 Sec 12 & SEBI CSCRF Annual Staff Training",
+		severity: "high",
+		remediation:
+			"Assign and complete the annual PMLA/AML & SEBI CSCRF CE track (ce-pmla-aml-cscrf) via the Firm Compliance Officer B2B panel.",
+		autoCheckable: true,
+	},
 ];
 
 // ============================================================
@@ -953,6 +978,132 @@ async function checkSYS004(): Promise<NormCheckResult> {
 	};
 }
 
+async function checkCE001(): Promise<NormCheckResult> {
+	const now = new Date();
+	const credStats = await safeQuery(
+		async () => {
+			const res = await db.execute(sql`
+				SELECT
+					COUNT(*) FILTER (WHERE expiry_date IS NOT NULL AND expiry_date <> '' AND expiry_date < TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD'))::int AS expired_count,
+					COUNT(*) FILTER (WHERE expiry_date IS NOT NULL AND expiry_date <> '' AND expiry_date >= TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AND expiry_date <= TO_CHAR(CURRENT_DATE + INTERVAL '90 days', 'YYYY-MM-DD'))::int AS expiring_soon_count
+				FROM academy_professional_credentials
+			`);
+			const row = (res.rows?.[0] || {}) as Record<string, unknown>;
+			return {
+				expired: Number(row.expired_count || 0),
+				expiringSoon: Number(row.expiring_soon_count || 0),
+			};
+		},
+		{ expired: 0, expiringSoon: 0 },
+	);
+
+	const agentArnStats = await safeQuery(
+		async () => {
+			const res = await db.execute(sql`
+				SELECT
+					COUNT(*) FILTER (WHERE arn_expiry_date IS NOT NULL AND arn_expiry_date < NOW())::int AS expired_arn,
+					COUNT(*) FILTER (WHERE arn_expiry_date IS NOT NULL AND arn_expiry_date >= NOW() AND arn_expiry_date <= NOW() + INTERVAL '90 days')::int AS expiring_arn
+				FROM agents
+				WHERE status = 'active'
+			`);
+			const row = (res.rows?.[0] || {}) as Record<string, unknown>;
+			return {
+				expired: Number(row.expired_arn || 0),
+				expiringSoon: Number(row.expiring_arn || 0),
+			};
+		},
+		{ expired: 0, expiringSoon: 0 },
+	);
+
+	const totalExpired = credStats.expired + agentArnStats.expired;
+	const totalExpiringSoon = credStats.expiringSoon + agentArnStats.expiringSoon;
+
+	if (totalExpired > 0) {
+		return {
+			normId: "NORM-CE-001",
+			status: "fail",
+			message: `${totalExpired} advisor license(s)/credential(s) are expired`,
+			detail: `Credentials wallet expired: ${credStats.expired}, Active agent ARN expired: ${agentArnStats.expired}.`,
+			count: totalExpired,
+			checkedAt: now,
+		};
+	}
+	if (totalExpiringSoon > 0) {
+		return {
+			normId: "NORM-CE-001",
+			status: "warn",
+			message: `${totalExpiringSoon} license(s)/credential(s) expire within 90 days`,
+			detail: `Initiate NISM/AMFI/IRDAI CPE renewal immediately inside the Renewal Radar.`,
+			count: totalExpiringSoon,
+			checkedAt: now,
+		};
+	}
+	return {
+		normId: "NORM-CE-001",
+		status: "pass",
+		message: "All tracked advisor licenses and credentials are current",
+		checkedAt: now,
+	};
+}
+
+async function checkCE002(): Promise<NormCheckResult> {
+	const now = new Date();
+	const currentYear = now.getUTCFullYear();
+	const amlCreditsCount = await safeQuery(
+		async () => {
+			const res = await db.execute(sql`
+				SELECT COUNT(*)::int AS cnt
+				FROM academy_ce_credits_ledger
+				WHERE cycle_year = ${currentYear}
+					AND (body_code = 'SEBI_PMLA' OR category = 'aml_compliance')
+			`);
+			return Number((res.rows?.[0] as Record<string, unknown> | undefined)?.cnt || 0);
+		},
+		0,
+	);
+
+	const overdueMandatory = await safeQuery(
+		async () => {
+			const res = await db.execute(sql`
+				SELECT COUNT(*)::int AS cnt
+				FROM academy_b2b_ce_assignments
+				WHERE is_active = TRUE
+					AND is_mandatory = TRUE
+					AND due_date < TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
+			`);
+			return Number((res.rows?.[0] as Record<string, unknown> | undefined)?.cnt || 0);
+		},
+		0,
+	);
+
+	if (overdueMandatory > 0) {
+		return {
+			normId: "NORM-CE-002",
+			status: "warn",
+			message: `${overdueMandatory} mandatory firm CE assignment(s) are past due date`,
+			detail: `Review the B2B Firm Compliance Officer panel and export audit status.`,
+			count: overdueMandatory,
+			checkedAt: now,
+		};
+	}
+	if (amlCreditsCount > 0) {
+		return {
+			normId: "NORM-CE-002",
+			status: "pass",
+			message: `${amlCreditsCount} annual PMLA/AML & CSCRF CE completion(s) recorded for ${currentYear}`,
+			count: amlCreditsCount,
+			checkedAt: now,
+		};
+	}
+	return {
+		normId: "NORM-CE-002",
+		status: "warn",
+		message: `No PMLA/AML & SEBI CSCRF CE completions logged yet for ${currentYear}`,
+		detail: `Assign the annual ce-pmla-aml-cscrf refresher module to staff and Principal Officers.`,
+		checkedAt: now,
+	};
+}
+
 // Norm-ID → check function map
 const AUTO_CHECKS: Record<string, () => Promise<NormCheckResult>> = {
 	"NORM-IA-001": checkIA001,
@@ -971,6 +1122,8 @@ const AUTO_CHECKS: Record<string, () => Promise<NormCheckResult>> = {
 	"NORM-SYS-001": checkSYS001,
 	"NORM-SYS-002": checkSYS002,
 	"NORM-SYS-004": checkSYS004,
+	"NORM-CE-001": checkCE001,
+	"NORM-CE-002": checkCE002,
 };
 
 // ============================================================

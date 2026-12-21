@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
 	Card,
@@ -54,6 +55,7 @@ interface QuizQuestion {
 }
 
 export default function AgentTrainingPage() {
+	const [, setLocation] = useLocation();
 	const { toast } = useToast();
 	const [selectedPlaybook, setSelectedPlaybook] = useState<Playbook | null>(
 		null,
@@ -168,12 +170,22 @@ export default function AgentTrainingPage() {
 						Complete training modules to unlock advanced features
 					</p>
 				</div>
-				{(certifications as any)?.isCertified && (
-					<Badge className="bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-200 px-4 py-2">
-						<Award className="h-4 w-4 mr-2" />
-						Growth-Optimized Certified
-					</Badge>
-				)}
+				<div className="flex items-center gap-2 flex-wrap">
+					<Button
+						size="sm"
+						variant="outline"
+						className="text-xs font-semibold border-emerald-500/40"
+						onClick={() => setLocation("/agent/knowledge-hub/certifications?tab=ce")}
+					>
+						Open CE &amp; Renewal Radar
+					</Button>
+					{(certifications as any)?.isCertified && (
+						<Badge className="bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-200 px-4 py-2">
+							<Award className="h-4 w-4 mr-2" />
+							Growth-Optimized Certified
+						</Badge>
+					)}
+				</div>
 			</div>
 
 			<Tabs defaultValue="playbooks">

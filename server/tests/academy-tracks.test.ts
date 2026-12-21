@@ -23,6 +23,10 @@ import { ACADEMY_WAVE7_QUESTION_BANK } from "../data/academy-wave7-question-bank
 import { ACADEMY_WAVE8_QUESTION_BANK } from "../data/academy-wave8-question-bank";
 import { ACADEMY_WAVE9_QUESTION_BANK } from "../data/academy-wave9-question-bank";
 import { ACADEMY_WAVE10_QUESTION_BANK } from "../data/academy-wave10-question-bank";
+import { ACADEMY_WAVE12_QUESTION_BANK } from "../data/academy-wave12-question-bank";
+import { ACADEMY_WAVE13_QUESTION_BANK } from "../data/academy-wave13-question-bank";
+import { ACADEMY_WAVE14_ICSI_QUESTION_BANK } from "../data/academy-wave14-icsi-question-bank";
+import { ACADEMY_WAVE15_ICMAI_QUESTION_BANK } from "../data/academy-wave15-icmai-question-bank";
 import { IIBF_PAPERS_QUESTION_BANK } from "../data/iibf-papers-question-bank";
 import { academyCertificateService } from "../services/academy-certificate-service";
 import { IRDAI_IC38_BQP_QUESTION_BANK } from "../data/irdai-ic38-bqp-question-bank";
@@ -36,9 +40,9 @@ import {
 } from "../services/nism-monetization-service";
 import { nismCheatSheetService } from "../services/nism-cheatsheet-service";
 
-describe("FintekPro Academy Multi-Track Portal (Full 10-Wave Expansion — 51 Tracks)", () => {
-	it("exposes all 51 certification, practitioner, student, school & engineering tracks with topic weights summing strictly to 100%", () => {
-		expect(ACADEMY_TRACKS.length).toBe(51);
+describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tracks)", () => {
+	it("exposes all 75 certification, continuing education, practitioner, student, school & engineering tracks with topic weights summing strictly to 100%", () => {
+		expect(ACADEMY_TRACKS.length).toBe(75);
 		const slugs = ACADEMY_TRACKS.map((t) => t.slug);
 		expect(slugs).toEqual([
 			"nism",
@@ -92,6 +96,30 @@ describe("FintekPro Academy Multi-Track Portal (Full 10-Wave Expansion — 51 Tr
 			"cuet-ug-commerce",
 			"btech-quant-strats",
 			"btech-fintech-ml",
+			"ce-nism-cpe-renewal",
+			"ce-regulatory-circulars-2026",
+			"ce-pmla-aml-cscrf",
+			"ce-fiduciary-ethics-practice",
+			"ce-us-equities-schedule-fa",
+			"ce-unlisted-preipo-esop",
+			"ce-fixed-income-obpp-desk",
+			"ce-las-lamf-credit-desk",
+			"reits-invits-smreits",
+			"gift-ifsc-fme-fema",
+			"ce-new-income-tax-act",
+			"ce-portfolio-tax-harvesting",
+			"ce-insurance-claims-ombudsman",
+			"nism-fund-compliance-aif",
+			"icai-indas-bank-audit",
+			"ibbi-rv-land-plant",
+			"cipm-gips-performance",
+			"basel-icaap-ecl-risk",
+			"uae-corp-tax-adit",
+			"cisa-free-ai-governance",
+			"wealthtech-rta-ops",
+			"ce-icsi-lodr-rpt-pit",
+			"ce-icsi-secretarial-mca-v3",
+			"ce-icmai-cost-audit-gst",
 		]);
 
 		for (const track of ACADEMY_TRACKS) {
@@ -129,9 +157,9 @@ describe("FintekPro Academy Multi-Track Portal (Full 10-Wave Expansion — 51 Tr
 	});
 
 	it("returns paginated track catalog and resolves CFP/FRM/CFA detail blueprints with original LOS questions & cheat sheets", async () => {
-		const catalog = await academyTracksService.listTracks({ page: 1, limit: 60 });
-		expect(catalog.total).toBe(51);
-		expect(catalog.items.length).toBe(51);
+		const catalog = await academyTracksService.listTracks({ page: 1 });
+		expect(catalog.total).toBe(75);
+		expect(catalog.items.length).toBe(75);
 
 		const cfp = await academyTracksService.getTrackBySlug("cfp");
 		expect(cfp).not.toBeNull();
@@ -758,5 +786,240 @@ describe("FintekPro Academy Multi-Track Portal (Full 10-Wave Expansion — 51 Tr
 		expect(xml).toContain("https://academy.fintekpro.com/tracks/cuet-ug-commerce");
 		expect(xml).toContain("https://academy.fintekpro.com/tracks/btech-quant-strats");
 		expect(xml).toContain("https://academy.fintekpro.com/tracks/btech-fintech-ml");
+	});
+
+	it("validates Wave 11 Continuing Education (CE/CPE) tracks, 24 MCQs, NISM CPE refreshers, cheat sheets & annual CE plans", async () => {
+		const ceCatalog = await academyTracksService.listTracks({
+			page: 1,
+			limit: 20,
+			category: "continuing_education",
+		});
+		expect(ceCatalog.total).toBe(14);
+
+		for (const cid of [
+			"ce-nism-cpe-multi",
+			"ce-regulatory-circulars-2026",
+			"ce-pmla-aml-cscrf",
+			"ce-fiduciary-ethics-practice",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		for (const cpeId of ["nism-cpe-ia", "nism-cpe-ra", "nism-cpe-ed", "nism-cpe-pms", "nism-cpe-aif"]) {
+			expect(getCourseNegativeMarking(cpeId)).toBe(0);
+			expect(getCourseQuestionPool(cpeId).length).toBeGreaterThanOrEqual(6);
+			expect(
+				nismCheatSheetService.getWatermarkedCheatSheet({
+					courseId: cpeId,
+					candidateName: "RIA Renewal",
+				}).seriesCode,
+			).toBe("NISM CPE RENEWAL");
+		}
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		expect(planCodes).toContain("academy_ce_annual_pro");
+		expect(planCodes).toContain("academy_ce_b2b_25");
+
+		const xml = academyTracksService.generateSitemapXml();
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-nism-cpe-renewal");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-regulatory-circulars-2026");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-pmla-aml-cscrf");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-fiduciary-ethics-practice");
+	});
+
+	it("validates Wave 12 Product-Aligned CE & Institutional Pack (6 tracks, 7 courses, 42 MCQs, cheat sheets & plans)", async () => {
+		expect(ACADEMY_WAVE12_QUESTION_BANK.length).toBe(42);
+
+		for (const cid of [
+			"ce-us-equities-schedule-fa",
+			"ce-unlisted-preipo-esop",
+			"ce-fixed-income-obpp-desk",
+			"ce-las-lamf-credit-desk",
+			"reits-invits-smreits",
+			"gift-ifsc-fme-fema",
+			"fema-fdi-odi-structuring",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-us-equities-schedule-fa",
+				candidateName: "CA Mehta",
+			}).seriesCode,
+		).toBe("US EQ & SCHED FA");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-unlisted-preipo-esop",
+				candidateName: "HNI Desk",
+			}).seriesCode,
+		).toBe("UNLISTED & ESOP");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-fixed-income-obpp-desk",
+				candidateName: "Bond Desk",
+			}).seriesCode,
+		).toBe("OBPP BONDS CE");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-las-lamf-credit-desk",
+				candidateName: "Credit RM",
+			}).seriesCode,
+		).toBe("LAS / LAMF CE");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "reits-invits-smreits",
+				candidateName: "Yield Desk",
+			}).seriesCode,
+		).toBe("REITs & SM-REITs");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "fema-fdi-odi-structuring",
+				candidateName: "GIFT Counsel",
+			}).seriesCode,
+		).toBe("GIFT FME & FEMA");
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		expect(planCodes).toContain("reits_smreits_180d");
+		expect(planCodes).toContain("gift_ifsc_fme_180d");
+		expect(planCodes).toContain("academy_ce_annual_pro");
+
+		const xml = academyTracksService.generateSitemapXml();
+		for (const slug of [
+			"ce-us-equities-schedule-fa",
+			"ce-unlisted-preipo-esop",
+			"ce-fixed-income-obpp-desk",
+			"ce-las-lamf-credit-desk",
+			"reits-invits-smreits",
+			"gift-ifsc-fme-fema",
+		]) {
+			expect(xml).toContain(`https://academy.fintekpro.com/tracks/${slug}`);
+		}
+	});
+
+	it("validates Wave 13 Complete CE, Statutory, Global & WealthTech Pack (11 tracks, 12 courses, 72 MCQs, NISM III-C/XIX-D/E & plans)", async () => {
+		expect(ACADEMY_WAVE13_QUESTION_BANK.length).toBe(72);
+
+		// Non-NISM & CE courses enforce 0 negative marking
+		for (const cid of [
+			"ce-new-income-tax-act",
+			"ce-portfolio-tax-harvesting",
+			"ce-insurance-claims-ombudsman",
+			"icai-indas-bank-audit",
+			"ibbi-rv-land-plant",
+			"cipm-gips-performance",
+			"basel-icaap-ecl-risk",
+			"uae-corp-tax-adit",
+			"cisa-free-ai-governance",
+			"wealthtech-rta-ops",
+		]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		// Authentic -0.25 NISM negative marking on Series III-C, XIX-D & XIX-E
+		for (const nismId of ["nism-iiic", "nism-xixd", "nism-xixe"]) {
+			expect(getCourseNegativeMarking(nismId)).toBe(0.25);
+			expect(getCourseQuestionPool(nismId).length).toBeGreaterThanOrEqual(6);
+		}
+
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "cipm-gips-performance",
+				candidateName: "PMS Quant",
+			}).seriesCode,
+		).toBe("CIPM® & GIPS®");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "nism-xixe",
+				candidateName: "AIF Manager",
+			}).seriesCode,
+		).toBe("NISM III-C / XIX");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "uae-corp-tax-adit",
+				candidateName: "GCC CA",
+			}).seriesCode,
+		).toBe("UAE TAX & ADIT®");
+
+		const planCodes = DEFAULT_NISM_PASS_PLANS.map((p) => p.code);
+		for (const code of [
+			"nism_fund_compliance_180d",
+			"icai_indas_audit_180d",
+			"ibbi_rv_land_plant_180d",
+			"cipm_gips_180d",
+			"basel_icaap_180d",
+			"uae_tax_adit_180d",
+			"cisa_free_ai_180d",
+			"wealthtech_rta_ops_180d",
+		]) {
+			expect(planCodes).toContain(code);
+		}
+
+		const xml = academyTracksService.generateSitemapXml();
+		for (const slug of [
+			"ce-new-income-tax-act",
+			"ce-portfolio-tax-harvesting",
+			"ce-insurance-claims-ombudsman",
+			"nism-fund-compliance-aif",
+			"icai-indas-bank-audit",
+			"ibbi-rv-land-plant",
+			"cipm-gips-performance",
+			"basel-icaap-ecl-risk",
+			"uae-corp-tax-adit",
+			"cisa-free-ai-governance",
+			"wealthtech-rta-ops",
+		]) {
+			expect(xml).toContain(`https://academy.fintekpro.com/tracks/${slug}`);
+		}
+	});
+
+	it("validates Wave 14 ICSI Company Secretary (CS) CPE tracks, 12 MCQs, cheat sheets & sitemap entries", async () => {
+		expect(ACADEMY_WAVE14_ICSI_QUESTION_BANK.length).toBe(12);
+
+		for (const cid of ["ce-icsi-lodr-rpt-pit", "ce-icsi-secretarial-mca-v3"]) {
+			expect(getCourseNegativeMarking(cid)).toBe(0);
+			expect(getCourseQuestionPool(cid).length).toBe(6);
+		}
+
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-icsi-lodr-rpt-pit",
+				candidateName: "PCS Verma",
+			}).seriesCode,
+		).toBe("ICSI LODR / PIT");
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-icsi-secretarial-mca-v3",
+				candidateName: "ACS Joshi",
+			}).seriesCode,
+		).toBe("ICSI MR-3 / MCA");
+
+		const annual = DEFAULT_NISM_PASS_PLANS.find((p) => p.code === "academy_ce_annual_pro");
+		expect(annual?.courseIds).toContain("ce-icsi-lodr-rpt-pit");
+		expect(annual?.courseIds).toContain("ce-icsi-secretarial-mca-v3");
+
+		const xml = academyTracksService.generateSitemapXml();
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit");
+		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-icsi-secretarial-mca-v3");
+	});
+
+	it("validates Wave 15 ICMAI CMA India CEP track, 6 MCQs, cheat sheet & statutory CA+CS+CMA trilogy completion", async () => {
+		expect(ACADEMY_WAVE15_ICMAI_QUESTION_BANK.length).toBe(6);
+		expect(getCourseNegativeMarking("ce-icmai-cost-audit-gst")).toBe(0);
+		expect(getCourseQuestionPool("ce-icmai-cost-audit-gst").length).toBe(6);
+		expect(
+			nismCheatSheetService.getWatermarkedCheatSheet({
+				courseId: "ce-icmai-cost-audit-gst",
+				candidateName: "CMA Deshmukh",
+			}).seriesCode,
+		).toBe("ICMAI COST & GST");
+		const annual = DEFAULT_NISM_PASS_PLANS.find((p) => p.code === "academy_ce_annual_pro");
+		expect(annual?.courseIds).toContain("ce-icmai-cost-audit-gst");
+		expect(academyTracksService.generateSitemapXml()).toContain(
+			"https://academy.fintekpro.com/tracks/ce-icmai-cost-audit-gst",
+		);
 	});
 });

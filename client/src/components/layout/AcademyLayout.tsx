@@ -55,6 +55,7 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 	const base = isAcademyPortal ? "" : "/academy";
 	const navItems = [
 		{ label: "Explore Tracks", href: base || "/" },
+		{ label: "Continuing Ed (CE)", href: `${base || "/"}?category=continuing_education` },
 		{ label: "NISM", href: `${base}/tracks/nism` },
 		{ label: "IRDAI", href: `${base}/tracks/irdai` },
 		{ label: "CFP®", href: `${base}/tracks/cfp` },
@@ -78,7 +79,7 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 							<div className="leading-tight">
 								<span className="block text-sm sm:text-base">FintekPro Academy</span>
 								<span className="block text-[9px] text-amber-300/90 font-mono tracking-wider uppercase">
-									NISM • IRDAI • CFP® • FRM® • CFA®
+									CE / CPE • NISM • IRDAI • CFP® • FRM® • CFA®
 								</span>
 							</div>
 						</Link>
@@ -213,7 +214,7 @@ export function AcademyLayout({ children }: AcademyLayoutProps) {
 					</div>
 
 					<div className="pt-4 border-t border-white/10 text-[10px] text-slate-400 leading-relaxed">
-						CFA® and Chartered Financial Analyst® are registered trademarks owned by CFA Institute. GARP® and FRM® are registered trademarks of the Global Association of Risk Professionals. CFP® is a registered mark of Financial Planning Standards Board (FPSB). FintekPro Academy is an independent educational preparation provider and is not affiliated with, sponsored, or endorsed by CFA Institute, GARP, FPSB, NISM, SEBI, or IRDAI. Official examination fees are paid directly to the respective certifying bodies.
+						CFA®, CIPM®, GIPS®, and Chartered Financial Analyst® are registered trademarks owned by CFA Institute. GARP®, FRM®, and SCR® are registered trademarks of the Global Association of Risk Professionals. CFP® is a registered mark of Financial Planning Standards Board (FPSB). CISA® is a registered mark of ISACA. FintekPro Academy is an independent educational preparation provider and is not affiliated with, sponsored, or endorsed by CFA Institute, GARP, FPSB, ISACA, ICAI, ICSI, ICMAI, IFSCA, IBBI, NISM, SEBI, RBI, or IRDAI. Official examination fees are paid directly to the respective certifying bodies.
 					</div>
 				</div>
 			</footer>

@@ -15,6 +15,7 @@ export interface PracticeStatePayload {
 	mistakes: Record<string, unknown>;
 	masteredCards: Record<string, boolean>;
 	readinessPct: number;
+	completedVideos?: Record<string, number[]>;
 	updatedAt: string | null;
 }
 
@@ -82,20 +83,29 @@ class AcademyPracticeStateService {
 			status: "ok",
 		});
 
+		const rawMistakes = (row?.mistakesJson as Record<string, unknown>) || {};
+		const completedVideos =
+			rawMistakes.__completedVideos && typeof rawMistakes.__completedVideos === "object"
+				? (rawMistakes.__completedVideos as Record<string, number[]>)
+				: undefined;
+		const cleanMistakes = { ...rawMistakes };
+		delete cleanMistakes.__completedVideos;
+
 		return {
 			trackSlug,
-			mistakes: (row?.mistakesJson as Record<string, unknown>) || {},
+			mistakes: cleanMistakes,
 			masteredCards: (row?.masteredCardsJson as Record<string, boolean>) || {},
 			readinessPct: row?.readinessPct ?? 0,
+			completedVideos,
 			updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : null,
 		};
 	}
 
 	/**
-	 * Upserts a signed-in learner's Mistake Notebook & Flashcards state idempotently.
+	 * Upserts a signed-in learner's Mistake Notebook, Flashcards & Video Chapter state idempotently.
 	 *
-	 * Purpose: Persist active-recall mastery and wrong-question logs across sessions and devices.
-	 * Inputs: userId, trackSlug, mistakes map, masteredCards map, readinessPct (0-100).
+	 * Purpose: Persist active-recall mastery, wrong-question logs & video progress across sessions and devices.
+	 * Inputs: userId, trackSlug, mistakes map, masteredCards map, readinessPct (0-100), optional completedVideos map.
 	 * Outputs: PracticeStatePayload.
 	 * Edge cases: Clamps readinessPct cleanly to [0, 100].
 	 */
@@ -105,18 +115,23 @@ class AcademyPracticeStateService {
 		mistakes: Record<string, unknown>,
 		masteredCards: Record<string, boolean>,
 		readinessPct: number,
+		completedVideos?: Record<string, number[]>,
 	): Promise<PracticeStatePayload> {
 		const start = Date.now();
 		await ensurePracticeStateTable();
 		const safeReadiness = Math.min(100, Math.max(0, Math.round(readinessPct || 0)));
 		const now = new Date();
+		const storedMistakes =
+			completedVideos !== undefined
+				? { ...mistakes, __completedVideos: completedVideos }
+				: mistakes;
 
 		await db
 			.insert(academyLearnerPracticeState)
 			.values({
 				userId,
 				trackSlug,
-				mistakesJson: mistakes,
+				mistakesJson: storedMistakes,
 				masteredCardsJson: masteredCards,
 				readinessPct: safeReadiness,
 				updatedAt: now,
@@ -125,7 +140,7 @@ class AcademyPracticeStateService {
 			.onConflictDoUpdate({
 				target: [academyLearnerPracticeState.userId, academyLearnerPracticeState.trackSlug],
 				set: {
-					mistakesJson: mistakes,
+					mistakesJson: storedMistakes,
 					masteredCardsJson: masteredCards,
 					readinessPct: safeReadiness,
 					updatedAt: now,
@@ -147,6 +162,7 @@ class AcademyPracticeStateService {
 			mistakes,
 			masteredCards,
 			readinessPct: safeReadiness,
+			completedVideos,
 			updatedAt: now.toISOString(),
 		};
 	}

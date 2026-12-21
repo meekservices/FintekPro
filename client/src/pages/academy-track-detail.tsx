@@ -13,7 +13,21 @@ import {
 	FileText,
 	Sparkles,
 	XCircle,
+	Clock,
+	Code2,
+	Copy,
+	Download,
+	ExternalLink,
+	Flag,
+	Headphones,
+	ShieldCheck,
+	BookOpenCheck,
 } from "lucide-react";
+import {
+	buildColabStarterIpynb,
+	buildNotebookLmStudyBriefMarkdown,
+	type AcademyStudyCompanionConfig,
+} from "@shared/academy-study-companion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -112,6 +126,43 @@ interface TrackDetailPayload {
 	youtubeChannelUrl?: string;
 	youtubePlaylistUrl?: string;
 	trademarkDisclaimer: string;
+	category?: string;
+	ceHours?: number;
+	ceCategory?: "technical" | "ethics" | "regulatory" | "aml_compliance";
+	circularEdition?: string;
+	notebookLmUrl?: string;
+	colabNotebookUrl?: string;
+	studyCompanion?: AcademyStudyCompanionConfig;
+	smeGovernance?: {
+		reviewedBy: string;
+		reviewerCredentials: string;
+		lastReviewedAt: string;
+		nextReviewDueAt: string;
+		daysSinceReview: number;
+		reviewCycleDays: number;
+		freshnessStatus: "fresh" | "review_due_soon" | "stale_requires_sme_audit";
+		effectiveEdition: string;
+	};
+	caseVignettes?: Array<{
+		id: string;
+		title: string;
+		domainBadge: string;
+		difficulty: "Institutional" | "Capstone" | "Compliance";
+		scenarioNarrative: string;
+		exhibit: {
+			caption: string;
+			headers: string[];
+			rows: string[][];
+		};
+		questions: Array<{
+			id: string;
+			question: string;
+			options: string[];
+			correctIndex: number;
+			explanation: string;
+			bloomLevel: "Application" | "Analysis" | "Evaluation";
+		}>;
+	}>;
 }
 
 export default function AcademyTrackDetailPage() {
@@ -141,6 +192,12 @@ export default function AcademyTrackDetailPage() {
 	const [fullName, setFullName] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 	const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+	const [vignetteAnswers, setVignetteAnswers] = useState<Record<string, number>>({});
+	const [challengeQuestionId, setChallengeQuestionId] = useState<string | null>(null);
+	const [challengeType, setChallengeType] = useState<"outdated_circular" | "ambiguous_stem" | "wrong_answer_key" | "typo">("outdated_circular");
+	const [challengeRef, setChallengeRef] = useState("");
+	const [challengeRationale, setChallengeRationale] = useState("");
+	const [challengeSubmitting, setChallengeSubmitting] = useState(false);
 	const [activeSubCourseId, setActiveSubCourseId] = useState<string | null>(null);
 	const [activeVideoLessonId, setActiveVideoLessonId] = useState<string | null>(null);
 	const [passModalOpen, setPassModalOpen] = useState(false);
@@ -250,6 +307,15 @@ export default function AcademyTrackDetailPage() {
 	const handleClaimCertificate = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!track) return;
+		if (!user) {
+			toast({
+				title: "Sign In Required",
+				description: "Sign in to mint an authenticated, registry-backed certificate and post CE hours to your transcript.",
+				variant: "destructive",
+			});
+			setLocation(`/auth?redirect=${encodeURIComponent(`/academy/tracks/${track.slug}`)}`);
+			return;
+		}
 		const scorePct =
 			answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
 		if (scorePct < 50) {
@@ -270,6 +336,8 @@ export default function AcademyTrackDetailPage() {
 					trackSlug: track.slug,
 					courseId: activeSubCourse?.courseId || track.courseId,
 					scorePct,
+					ceHours: track.ceHours,
+					ceCategory: track.ceCategory,
 				}),
 			});
 			const json = await res.json();
@@ -328,8 +396,126 @@ export default function AcademyTrackDetailPage() {
 
 	const activeQuestions =
 		activeSubCourse?.sampleQuestions ?? track?.sampleQuestions ?? [];
+	const handleSubmitQuestionChallenge = async (questionId: string) => {
+		if (!user || !track) {
+			toast({
+				title: "Sign in required",
+				description: "Please sign in to submit an MCQ or outdated-circular challenge.",
+				variant: "destructive",
+			});
+			return;
+		}
+		if (challengeRationale.trim().length < 10) {
+			toast({
+				title: "More detail needed",
+				description: "Please enter at least 10 characters explaining the issue.",
+				variant: "destructive",
+			});
+			return;
+		}
+		setChallengeSubmitting(true);
+		try {
+			const r = await authedFetch("/api/academy/questions/challenge", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					trackSlug: track.slug,
+					courseId: activeCourseId,
+					questionId,
+					challengeType,
+					circularReference: challengeRef.trim() || undefined,
+					rationale: challengeRationale.trim(),
+				}),
+			});
+			const json = await r.json();
+			if (!r.ok || !json.success) {
+				throw new Error(json.message || "Challenge submission failed");
+			}
+			toast({
+				title: "Challenge Submitted to SME Queue",
+				description: `Ref #${json.data?.id ?? ""} logged for regulatory & editorial review.`,
+			});
+			setChallengeQuestionId(null);
+			setChallengeRef("");
+			setChallengeRationale("");
+		} catch (err) {
+			toast({
+				title: "Submission Error",
+				description: err instanceof Error ? err.message : "Could not submit challenge.",
+				variant: "destructive",
+			});
+		} finally {
+			setChallengeSubmitting(false);
+		}
+	};
+
 	const activeCheatSheet =
 		activeSubCourse?.cheatSheetPreview ?? track?.cheatSheetPreview;
+
+	const handleCopyNotebookLmBrief = async () => {
+		if (!track) return;
+		const briefMd = buildNotebookLmStudyBriefMarkdown({
+			trackSlug: track.slug,
+			trackName: activeSubCourse?.title || track.name,
+			governingBody: track.governingBody,
+			circularEdition: track.circularEdition,
+			ceHours: track.ceHours,
+			syllabusModules: track.syllabusModules,
+			formulas: activeCheatSheet?.formulas,
+			examTraps: activeCheatSheet?.examTraps,
+			customPrompts: track.studyCompanion?.notebookLmPrompts,
+		});
+		try {
+			if (navigator?.clipboard?.writeText) {
+				await navigator.clipboard.writeText(briefMd);
+			} else {
+				const textarea = document.createElement("textarea");
+				textarea.value = briefMd;
+				textarea.style.position = "fixed";
+				textarea.style.opacity = "0";
+				document.body.appendChild(textarea);
+				textarea.select();
+				document.execCommand("copy");
+				document.body.removeChild(textarea);
+			}
+			toast({
+				title: "NotebookLM Study Brief Copied",
+				description:
+					"Paste as a source in Google NotebookLM to generate an Audio Overview podcast or Q&A.",
+			});
+		} catch {
+			toast({
+				title: "Clipboard Unavailable",
+				description: "Unable to copy automatically. Please allow clipboard access and retry.",
+				variant: "destructive",
+			});
+		}
+	};
+
+	const handleDownloadColabNotebook = () => {
+		if (!track || !track.studyCompanion?.colabLab) return;
+		const lab = track.studyCompanion.colabLab;
+		const ipynbJson = buildColabStarterIpynb({
+			trackName: track.name,
+			labTitle: lab.title,
+			subtitle: lab.subtitle,
+			pythonCode: lab.pythonCode,
+			trackSlug: track.slug,
+		});
+		const blob = new Blob([ipynbJson], { type: "application/x-ipynb+json;charset=utf-8" });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement("a");
+		a.href = url;
+		a.download = lab.filename || `${track.slug}-fintekpro-lab.ipynb`;
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		URL.revokeObjectURL(url);
+		toast({
+			title: "Colab Starter Notebook Downloaded",
+			description: "Upload this .ipynb file to colab.research.google.com to run interactively for free.",
+		});
+	};
 	const activeCourseId = activeSubCourse?.courseId ?? track?.courseId ?? "nism-vd";
 	const activeCourseTitle = activeSubCourse?.title ?? track?.name ?? "";
 	const activePlanCode = activeSubCourse?.proPlanCode ?? track?.proPlanCode ?? "nism_spec_60d";
@@ -361,16 +547,141 @@ export default function AcademyTrackDetailPage() {
 		(q) => selectedAnswers[q.id] === q.correctIndex,
 	).length;
 
+	// Verified CE Seat-Time anti-skipping heartbeat tracker (active only for signed-in CE tracks)
+	const isCeTrack = track?.category === "continuing_education";
+	const [seatTimeState, setSeatTimeState] = useState<{
+		verifiedMinutes: number;
+		requiredMinutes: number;
+		seatTimePct: number;
+		isCompleted: boolean;
+		lastNote: string | null;
+	} | null>(null);
+	const [sendingHeartbeat, setSendingHeartbeat] = useState(false);
+
+	useEffect(() => {
+		if (!user || !isCeTrack || !track) {
+			setSeatTimeState(null);
+			return;
+		}
+		let cancelled = false;
+
+		const fetchSeatTime = async () => {
+			try {
+				const r = await authedFetch(
+					`/api/academy/ce/seat-time/${encodeURIComponent(activeCourseId)}?trackSlug=${encodeURIComponent(track.slug)}`,
+				);
+				if (!r.ok) return;
+				const json = await r.json();
+				if (!cancelled && json?.success && json?.data) {
+					setSeatTimeState({
+						verifiedMinutes: json.data.verifiedMinutes ?? 0,
+						requiredMinutes: json.data.requiredMinutes ?? 30,
+						seatTimePct: json.data.seatTimePct ?? 0,
+						isCompleted: Boolean(json.data.isCompleted),
+						lastNote: null,
+					});
+				}
+			} catch {
+				// Graceful degradation
+			}
+		};
+
+		const sendHeartbeat = async (attentionPassed = false) => {
+			const visible = document.visibilityState === "visible";
+			try {
+				const r = await authedFetch("/api/academy/ce/seat-time/heartbeat", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						trackSlug: track.slug,
+						courseId: activeCourseId,
+						tabVisible: visible,
+						attentionChallengePassed: attentionPassed,
+					}),
+				});
+				if (!r.ok) return;
+				const json = await r.json();
+				if (!cancelled && json?.success && json?.data?.status) {
+					const st = json.data.status;
+					setSeatTimeState({
+						verifiedMinutes: st.verifiedMinutes,
+						requiredMinutes: st.requiredMinutes,
+						seatTimePct: st.seatTimePct,
+						isCompleted: Boolean(st.isCompleted),
+						lastNote: json.data.accepted
+							? "+1 verified min logged"
+							: json.data.reason === "TAB_NOT_VISIBLE"
+								? "Paused while tab hidden"
+								: `Active (next tick in ${json.data.retryAfterSec}s)`,
+					});
+				}
+			} catch {
+				// Non-blocking
+			}
+		};
+
+		fetchSeatTime();
+		const intervalId = window.setInterval(() => {
+			if (document.visibilityState === "visible") {
+				void sendHeartbeat(false);
+			}
+		}, 60_000);
+		const onVisChange = () => {
+			if (document.visibilityState === "hidden") {
+				void sendHeartbeat(false);
+			}
+		};
+		document.addEventListener("visibilitychange", onVisChange);
+
+		return () => {
+			cancelled = true;
+			window.clearInterval(intervalId);
+			document.removeEventListener("visibilitychange", onVisChange);
+		};
+	}, [user, isCeTrack, track?.slug, activeCourseId]);
+
+	const handleConfirmActiveStudy = async () => {
+		if (!user || !track) return;
+		setSendingHeartbeat(true);
+		try {
+			const r = await authedFetch("/api/academy/ce/seat-time/heartbeat", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					trackSlug: track.slug,
+					courseId: activeCourseId,
+					tabVisible: document.visibilityState === "visible",
+					attentionChallengePassed: true,
+				}),
+			});
+			const json = await r.json();
+			if (r.ok && json?.success && json?.data?.status) {
+				const st = json.data.status;
+				setSeatTimeState({
+					verifiedMinutes: st.verifiedMinutes,
+					requiredMinutes: st.requiredMinutes,
+					seatTimePct: st.seatTimePct,
+					isCompleted: Boolean(st.isCompleted),
+					lastNote: json.data.accepted
+						? "Active study confirmed (+1 min)"
+						: `Wait ${json.data.retryAfterSec}s before next verified tick`,
+				});
+			}
+		} finally {
+			setSendingHeartbeat(false);
+		}
+	};
+
 	const defaultCalcTab =
-		track?.slug === "frm" || track?.slug === "climate-carbon" || track?.slug === "commodities-agri"
+		track?.slug === "frm" || track?.slug === "climate-carbon" || track?.slug === "commodities-agri" || track?.slug === "basel-icaap-ecl-risk"
 			? "parametric_var"
-			: track?.slug === "cfa" || track?.slug === "regulatory-officers" || track?.slug === "retail-investor" || track?.slug === "trade-treasury" || track?.slug === "securitization-credit" || track?.slug === "municipal-public-finance" || track?.slug === "islamic-finance"
+			: track?.slug === "cfa" || track?.slug === "regulatory-officers" || track?.slug === "retail-investor" || track?.slug === "trade-treasury" || track?.slug === "securitization-credit" || track?.slug === "municipal-public-finance" || track?.slug === "islamic-finance" || track?.slug === "ce-fixed-income-obpp-desk"
 				? "bond_duration"
 				: track?.slug === "cfp" || track?.slug === "pfrda" || track?.slug === "wealth" || track?.slug === "iii-fellowship" || track?.slug === "cross-border-gcc" || track?.slug === "step-family-office" || track?.slug === "singapore-apac-wealth" || track?.slug === "advisor-growth-behavior" || track?.slug === "global-mobility-tax"
 					? "tvm"
-					: track?.slug === "iibf" || track?.slug === "practitioner" || track?.slug === "bfsi-compliance" || track?.slug === "rera-infra" || track?.slug === "governance-forensic" || track?.slug === "internal-audit-erm" || track?.slug === "microfinance-sfb" || track?.slug === "gift-leasing"
+					: track?.slug === "iibf" || track?.slug === "practitioner" || track?.slug === "bfsi-compliance" || track?.slug === "rera-infra" || track?.slug === "governance-forensic" || track?.slug === "internal-audit-erm" || track?.slug === "microfinance-sfb" || track?.slug === "gift-leasing" || track?.slug === "ce-las-lamf-credit-desk" || track?.slug === "icai-indas-bank-audit"
 						? "credit_underwriting"
-						: track?.slug === "ibbi" || track?.slug === "ncfm" || track?.slug === "campus" || track?.slug === "global-accounting" || track?.slug === "vc-ma-deals" || track?.slug === "ai-finance-tools" || track?.slug === "vda-rwa-compliance" || track?.slug === "distressed-arc" || track?.slug === "sector-valuation-labs"
+						: track?.slug === "ibbi" || track?.slug === "ncfm" || track?.slug === "campus" || track?.slug === "global-accounting" || track?.slug === "vc-ma-deals" || track?.slug === "ai-finance-tools" || track?.slug === "vda-rwa-compliance" || track?.slug === "distressed-arc" || track?.slug === "sector-valuation-labs" || track?.slug === "ce-unlisted-preipo-esop" || track?.slug === "reits-invits-smreits" || track?.slug === "ibbi-rv-land-plant"
 							? "dcf_wacc"
 							: track?.slug === "caia" || track?.slug === "cmt" || track?.slug === "quant-algo"
 								? "option_greeks"
@@ -401,6 +712,16 @@ export default function AcademyTrackDetailPage() {
 									{track.totalMcqsAvailable}+ Mapped MCQs Ready
 								</Badge>
 							)}
+							{typeof track.ceHours === "number" && track.ceHours > 0 && (
+								<Badge className="bg-teal-400 text-slate-950 font-extrabold text-[10px]">
+									{track.ceHours.toFixed(1)} CE HOURS • {(track.ceCategory || "regulatory").replace("_", " ").toUpperCase()}
+								</Badge>
+							)}
+							{track.circularEdition && (
+								<Badge variant="outline" className="border-amber-300/40 bg-amber-500/20 text-amber-100 text-[10px]">
+									{track.circularEdition}
+								</Badge>
+							)}
 						</div>
 
 						<h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
@@ -412,11 +733,110 @@ export default function AcademyTrackDetailPage() {
 						<div className="text-xs font-mono bg-black/25 border border-white/15 rounded-lg px-3 py-2 w-fit">
 							{track.examFormat}
 						</div>
+						{track.smeGovernance && (
+							<div className="flex items-center gap-2 flex-wrap pt-1 text-[11px] text-white/90">
+								<span className="inline-flex items-center gap-1 rounded-full bg-white/10 border border-white/20 px-2.5 py-0.5 font-semibold">
+									<ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
+									Reviewed by {track.smeGovernance.reviewedBy} ({track.smeGovernance.reviewerCredentials})
+								</span>
+								<Badge
+									className={`text-[10px] font-mono ${
+										track.smeGovernance.freshnessStatus === "fresh"
+											? "bg-emerald-500 text-slate-950"
+											: track.smeGovernance.freshnessStatus === "review_due_soon"
+												? "bg-amber-400 text-slate-950"
+												: "bg-red-500 text-white"
+									}`}
+								>
+									Freshness SLA:{" "}
+									{track.smeGovernance.freshnessStatus === "fresh"
+										? "FRESH"
+										: track.smeGovernance.freshnessStatus === "review_due_soon"
+											? "REVIEW DUE SOON"
+											: "AUDIT DUE"}
+								</Badge>
+								<span className="text-[10px] font-mono text-white/75">
+									Last Reviewed: {track.smeGovernance.lastReviewedAt} • Next: {track.smeGovernance.nextReviewDueAt}
+								</span>
+							</div>
+						)}
 					</div>
 
 					<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 						{/* Main Left Column */}
 						<div className="lg:col-span-8 space-y-6">
+							{/* Verified CE Seat-Time Anti-Skipping Tracker */}
+							{user && isCeTrack && seatTimeState && (
+								<div className="p-4 rounded-2xl border border-teal-500/35 bg-teal-500/5 space-y-2.5">
+									<div className="flex items-center justify-between gap-2 flex-wrap">
+										<div className="flex items-center gap-2">
+											<Clock className="h-4 w-4 text-teal-500" />
+											<span className="text-sm font-extrabold text-foreground">
+												Verified CE Seat-Time Tracker
+											</span>
+											<Badge
+												className={
+													seatTimeState.isCompleted
+														? "bg-emerald-600 text-white text-[10px] font-mono"
+														: "bg-teal-600 text-white text-[10px] font-mono"
+												}
+											>
+												{seatTimeState.isCompleted ? "TIME REQUIREMENT MET" : "ANTI-SKIPPING ACTIVE"}
+											</Badge>
+										</div>
+										<Button
+											size="sm"
+											variant="outline"
+											disabled={sendingHeartbeat}
+											className="h-7 text-[11px] font-semibold border-teal-500/40"
+											onClick={handleConfirmActiveStudy}
+										>
+											{sendingHeartbeat ? "Confirming..." : "Confirm Active Study"}
+										</Button>
+									</div>
+									<div className="flex items-center justify-between text-xs">
+										<span className="text-muted-foreground">
+											Active tab heartbeats logged automatically every 60s
+											{seatTimeState.lastNote ? ` • ${seatTimeState.lastNote}` : ""}
+										</span>
+										<span className="font-mono font-bold text-foreground">
+											{seatTimeState.verifiedMinutes} / {seatTimeState.requiredMinutes} min ({seatTimeState.seatTimePct}%)
+										</span>
+									</div>
+									<Progress value={seatTimeState.seatTimePct} className="h-2" />
+								</div>
+							)}
+
+							{/* Experienced Professional Fast-Track Diagnostic Banner */}
+							{isCeTrack && (
+								<div className={`p-4 rounded-2xl border space-y-2 ${
+									answeredCount >= 4 && Math.round((correctCount / answeredCount) * 100) >= 80
+										? "border-emerald-500/40 bg-emerald-500/10"
+										: "border-amber-500/35 bg-amber-500/5"
+								}`}>
+									<div className="flex items-center justify-between gap-2 flex-wrap">
+										<div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
+											<Sparkles className="h-4 w-4 text-amber-500" />
+											<span>Experienced Professional Fast-Track Diagnostic</span>
+										</div>
+										<Badge className={`text-[10px] font-mono ${
+											answeredCount >= 4 && Math.round((correctCount / answeredCount) * 100) >= 80
+												? "bg-emerald-600 text-white"
+												: "bg-amber-600 text-white"
+										}`}>
+											{answeredCount === 0
+												? "READY"
+												: `${correctCount}/${answeredCount} (${Math.round((correctCount / answeredCount) * 100)}%)`}
+										</Badge>
+									</div>
+									<p className="text-xs text-muted-foreground leading-relaxed">
+										{answeredCount >= 4 && Math.round((correctCount / answeredCount) * 100) >= 80
+											? "Fast-Track Diagnostic Passed (≥80%)! You have demonstrated mastery — claim your verifiable CE certificate below to auto-post credits to your transcript."
+											: "Already familiar with baseline concepts? Complete at least 4 diagnostic MCQs below with ≥80% accuracy to confirm mastery and focus straight on regulatory deltas."}
+									</p>
+								</div>
+							)}
+
 							{/* Multi-Course Sub-Course Catalog Switcher (e.g., 5 IRDAI Courses: POSP + IC-38 Life/Health/General + BQP) */}
 							{track.subCourses && track.subCourses.length > 0 && (
 								<div className="p-5 rounded-2xl border border-sky-500/30 bg-card space-y-4">
@@ -424,14 +844,14 @@ export default function AcademyTrackDetailPage() {
 										<div>
 											<h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
 												<GraduationCap className="h-4 w-4 text-sky-500" />
-												Select Your {track.shortName} Licensing Course ({track.subCourses.length} Live Courses)
+												Select Your {track.shortName} {track.category === "continuing_education" ? "CE Module" : "Course"} ({track.subCourses.length} Live {track.subCourses.length === 1 ? "Module" : "Courses"})
 											</h2>
 											<p className="text-xs text-muted-foreground">
-												Click any course below to switch the interactive free practice quiz, IRDAI 2024 cheat sheet &amp; Pro pass checkout.
+												Click any module below to switch the interactive free practice quiz, watermarked cheat sheet &amp; Pro pass checkout.
 											</p>
 										</div>
 										<Badge className="bg-sky-600 text-white font-mono text-[10px]">
-											IRDAI 2024 UPDATED
+											{track.circularEdition || track.launchTarget || "2026 UPDATED"}
 										</Badge>
 									</div>
 
@@ -572,11 +992,83 @@ export default function AcademyTrackDetailPage() {
 														})}
 													</div>
 													{isAnswered && (
-														<div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-foreground leading-relaxed">
-															<strong className="text-emerald-700 dark:text-emerald-400">
-																Worked Rationale:
-															</strong>{" "}
-															{q.explanation}
+														<div className="space-y-2">
+															<div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-foreground leading-relaxed">
+																<strong className="text-emerald-700 dark:text-emerald-400">
+																	Worked Rationale:
+																</strong>{" "}
+																{q.explanation}
+															</div>
+															<div className="flex items-center justify-end">
+																<button
+																	type="button"
+																	onClick={() => {
+																		setChallengeQuestionId(
+																			challengeQuestionId === q.id ? null : q.id,
+																		);
+																		setChallengeRef("");
+																		setChallengeRationale("");
+																	}}
+																	className="inline-flex items-center gap-1 text-[10px] font-semibold text-muted-foreground hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+																>
+																	<Flag className="h-3 w-3" />
+																	Flag Outdated Circular / Challenge MCQ
+																</button>
+															</div>
+															{challengeQuestionId === q.id && (
+																<div className="p-3 rounded-lg border border-amber-500/35 bg-amber-500/5 space-y-2 text-xs">
+																	<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+																		<select
+																			value={challengeType}
+																			onChange={(e) =>
+																				setChallengeType(
+																					e.target.value as
+																						| "outdated_circular"
+																						| "ambiguous_stem"
+																						| "wrong_answer_key"
+																						| "typo",
+																				)
+																			}
+																			className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+																		>
+																			<option value="outdated_circular">Outdated Circular / Rule</option>
+																			<option value="wrong_answer_key">Wrong Answer Key</option>
+																			<option value="ambiguous_stem">Ambiguous Stem</option>
+																			<option value="typo">Typo / Formatting</option>
+																		</select>
+																		<Input
+																			value={challengeRef}
+																			onChange={(e) => setChallengeRef(e.target.value)}
+																			placeholder="Circular / Act Ref (optional)"
+																			className="h-8 text-xs"
+																		/>
+																	</div>
+																	<Input
+																		value={challengeRationale}
+																		onChange={(e) => setChallengeRationale(e.target.value)}
+																		placeholder="Briefly explain the correction or circular update (min 10 chars)"
+																		className="h-8 text-xs"
+																	/>
+																	<div className="flex items-center justify-end gap-2">
+																		<Button
+																			size="sm"
+																			variant="ghost"
+																			className="h-7 text-[11px]"
+																			onClick={() => setChallengeQuestionId(null)}
+																		>
+																			Cancel
+																		</Button>
+																		<Button
+																			size="sm"
+																			disabled={challengeSubmitting}
+																			className="h-7 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold"
+																			onClick={() => void handleSubmitQuestionChallenge(q.id)}
+																		>
+																			{challengeSubmitting ? "Submitting..." : "Submit to SME Queue"}
+																		</Button>
+																	</div>
+																</div>
+															)}
 														</div>
 													)}
 												</div>
@@ -650,6 +1142,136 @@ export default function AcademyTrackDetailPage() {
 							)}
 
 							{/* Interactive Practice With Me Studio: Timed Drills, Flip Flashcards, Mistake Notebook & Step-by-Step Numerical Lab */}
+							{/* Institutional Case-Study Vignettes / Item-Set Studio */}
+							{track.caseVignettes && track.caseVignettes.length > 0 && (
+								<div className="p-5 rounded-2xl border border-indigo-500/35 bg-card space-y-5">
+									<div className="flex items-center justify-between gap-2 flex-wrap">
+										<div>
+											<h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+												<BookOpenCheck className="h-5 w-5 text-indigo-500" />
+												Institutional Case-Study Vignettes / Item Sets ({track.caseVignettes.length})
+											</h2>
+											<p className="text-xs text-muted-foreground">
+												Multi-question scenario item sets with financial exhibits calibrated to CFA L2/L3, CFP Capstone &amp; Board-level governance standards.
+											</p>
+										</div>
+										<Badge className="bg-indigo-600 text-white text-[10px] font-mono">
+											VIGNETTE MODE
+										</Badge>
+									</div>
+
+									{track.caseVignettes.map((vig) => (
+										<div
+											key={vig.id}
+											className="p-4 rounded-xl border border-border bg-muted/15 space-y-4"
+										>
+											<div className="space-y-1.5">
+												<div className="flex items-center gap-2 flex-wrap">
+													<Badge variant="outline" className="font-mono text-[10px] border-indigo-500/40 text-indigo-600 dark:text-indigo-400">
+														{vig.domainBadge}
+													</Badge>
+													<Badge variant="secondary" className="text-[10px]">
+														{vig.difficulty}
+													</Badge>
+												</div>
+												<h3 className="text-sm sm:text-base font-extrabold text-foreground">
+													{vig.title}
+												</h3>
+												<p className="text-xs text-muted-foreground leading-relaxed">
+													{vig.scenarioNarrative}
+												</p>
+											</div>
+
+											<div className="overflow-x-auto rounded-lg border border-border bg-card">
+												<div className="px-3 py-1.5 bg-muted/40 text-[11px] font-bold border-b border-border">
+													{vig.exhibit.caption}
+												</div>
+												<table className="w-full text-xs">
+													<thead>
+														<tr className="border-b border-border bg-muted/20 text-left">
+															{vig.exhibit.headers.map((h, hi) => (
+																<th key={hi} className="px-3 py-2 font-semibold text-muted-foreground">
+																	{h}
+																</th>
+															))}
+														</tr>
+													</thead>
+													<tbody>
+														{vig.exhibit.rows.map((r, ri) => (
+															<tr key={ri} className="border-b border-border/50 last:border-0">
+																{r.map((cell, ci) => (
+																	<td key={ci} className="px-3 py-1.5 font-mono text-[11px]">
+																		{cell}
+																	</td>
+																))}
+															</tr>
+														))}
+													</tbody>
+												</table>
+											</div>
+
+											<div className="space-y-3">
+												{vig.questions.map((vq, vqi) => {
+													const picked = vignetteAnswers[vq.id];
+													const answered = typeof picked === "number";
+													const right = picked === vq.correctIndex;
+													return (
+														<div key={vq.id} className="p-3 rounded-lg border border-border bg-card space-y-2">
+															<div className="flex items-center justify-between gap-2 flex-wrap">
+																<span className="text-xs font-bold text-foreground">
+																	Item {vqi + 1}: {vq.question}
+																</span>
+																<Badge variant="outline" className="text-[9px] font-mono">
+																	Bloom: {vq.bloomLevel}
+																</Badge>
+															</div>
+															<div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+																{vq.options.map((opt, oi) => {
+																	const showCorrect = answered && oi === vq.correctIndex;
+																	const showWrong = answered && picked === oi && !right;
+																	return (
+																		<button
+																			key={`${vq.id}-${oi}`}
+																			type="button"
+																			onClick={() =>
+																				setVignetteAnswers((prev) => ({
+																					...prev,
+																					[vq.id]: oi,
+																				}))
+																			}
+																			className={`text-left text-[11px] p-2 rounded border transition-all flex items-start gap-1.5 ${
+																				showCorrect
+																					? "border-emerald-500 bg-emerald-500/15 font-semibold"
+																					: showWrong
+																						? "border-destructive bg-destructive/10"
+																						: "border-border bg-muted/20 hover:border-indigo-500/50"
+																			}`}
+																		>
+																			<span className="font-mono font-bold shrink-0">
+																				{String.fromCharCode(65 + oi)}.
+																			</span>
+																			<span className="flex-1">{opt}</span>
+																		</button>
+																	);
+																})}
+															</div>
+															{answered && (
+																<div className="p-2.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-[11px] leading-relaxed">
+																	<strong className="text-indigo-600 dark:text-indigo-400">
+																		Solution:
+																	</strong>{" "}
+																	{vq.explanation}
+																</div>
+															)}
+														</div>
+													);
+												})}
+											</div>
+										</div>
+									))}
+								</div>
+							)}
+
 							<AcademyPracticeWithMeHub
 								trackSlug={track.slug}
 								trackName={activeSubCourse?.shortTitle || track.shortName}
@@ -736,6 +1358,158 @@ export default function AcademyTrackDetailPage() {
 											</div>
 										))}
 									</div>
+								</div>
+							)}
+
+							{/* Study Companion: Google NotebookLM & Colab Lab (Zero GCP Compute/Egress) */}
+							{track.studyCompanion && (
+								<div className="p-5 rounded-2xl border border-indigo-500/30 bg-indigo-500/5 space-y-4">
+									<div className="flex items-center justify-between gap-2 flex-wrap">
+										<h3 className="text-base font-extrabold flex items-center gap-2">
+											<Headphones className="h-4 w-4 text-indigo-500" />
+											Study Companion: Google NotebookLM &amp; Colab Lab
+										</h3>
+										<Badge variant="outline" className="font-mono text-[10px]">
+											Free External Tools • ₹0 Extra
+										</Badge>
+									</div>
+
+									<div
+										className={`grid grid-cols-1 ${
+											track.colabNotebookUrl || track.studyCompanion.colabLab
+												? "md:grid-cols-2"
+												: ""
+										} gap-3`}
+									>
+										{/* Google NotebookLM Card */}
+										<div className="p-4 rounded-xl bg-card border border-border space-y-3 flex flex-col justify-between">
+											<div className="space-y-2">
+												<div className="flex items-center justify-between gap-2">
+													<div className="text-sm font-extrabold flex items-center gap-1.5">
+														<Headphones className="h-4 w-4 text-indigo-500" />
+														Google NotebookLM (Audio &amp; Q&amp;A)
+													</div>
+													<Badge variant="secondary" className="text-[9px] font-mono">
+														Podcast Brief
+													</Badge>
+												</div>
+												<p className="text-xs text-muted-foreground leading-relaxed">
+													{track.studyCompanion.audioBriefingFocus}
+												</p>
+												<details className="text-[11px] text-muted-foreground">
+													<summary className="cursor-pointer font-semibold text-foreground hover:underline">
+														Preview 3 curated NotebookLM prompts
+													</summary>
+													<ul className="mt-2 space-y-1.5 list-disc pl-4">
+														{track.studyCompanion.notebookLmPrompts.map((p, idx) => (
+															<li key={idx}>{p}</li>
+														))}
+													</ul>
+												</details>
+											</div>
+											<div className="flex flex-wrap items-center gap-2 pt-1">
+												{(track.notebookLmUrl || track.studyCompanion.notebookLmUrl) && (
+													<a
+														href={track.notebookLmUrl || track.studyCompanion.notebookLmUrl}
+														target="_blank"
+														rel="noreferrer"
+													>
+														<Button
+															size="sm"
+															className="h-8 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold gap-1"
+														>
+															Open Track Notebook in NotebookLM
+															<ExternalLink className="h-3 w-3" />
+														</Button>
+													</a>
+												)}
+												<Button
+													size="sm"
+													variant="outline"
+													className="h-8 text-xs font-semibold gap-1"
+													onClick={handleCopyNotebookLmBrief}
+												>
+													<Copy className="h-3.5 w-3.5" />
+													Copy Study Brief for NotebookLM
+												</Button>
+												<a
+													href="https://notebooklm.google.com/"
+													target="_blank"
+													rel="noreferrer"
+													className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+												>
+													<span>Open NotebookLM</span>
+													<ExternalLink className="h-3 w-3" />
+												</a>
+											</div>
+										</div>
+
+										{/* Google Colab Interactive Python Lab Card */}
+										{(track.colabNotebookUrl || track.studyCompanion.colabLab) && (
+											<div className="p-4 rounded-xl bg-card border border-border space-y-3 flex flex-col justify-between">
+												<div className="space-y-2">
+													<div className="flex items-center justify-between gap-2">
+														<div className="text-sm font-extrabold flex items-center gap-1.5">
+															<Code2 className="h-4 w-4 text-amber-500" />
+															Google Colab Python Lab
+														</div>
+														<Badge variant="secondary" className="text-[9px] font-mono">
+															nbformat 4.5
+														</Badge>
+													</div>
+													<div className="text-xs font-bold text-foreground">
+														{track.studyCompanion.colabLab?.title ||
+															`${track.shortName} Interactive Python Lab`}
+													</div>
+													<p className="text-xs text-muted-foreground leading-relaxed">
+														{track.studyCompanion.colabLab?.subtitle ||
+															"Run hands-on calculations in Google Colab's free Python runtime with zero API keys."}
+													</p>
+												</div>
+												<div className="flex flex-wrap items-center gap-2 pt-1">
+													{track.colabNotebookUrl && (
+														<a
+															href={track.colabNotebookUrl}
+															target="_blank"
+															rel="noreferrer"
+														>
+															<Button
+																size="sm"
+																className="h-8 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold gap-1"
+															>
+																Launch Live Lab in Google Colab
+																<ExternalLink className="h-3 w-3" />
+															</Button>
+														</a>
+													)}
+													{track.studyCompanion.colabLab && (
+														<Button
+															size="sm"
+															variant="outline"
+															className="h-8 text-xs font-semibold gap-1"
+															onClick={handleDownloadColabNotebook}
+														>
+															<Download className="h-3.5 w-3.5" />
+															Download Starter .ipynb
+														</Button>
+													)}
+													<a
+														href="https://colab.research.google.com/"
+														target="_blank"
+														rel="noreferrer"
+														className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+													>
+														<span>Open Google Colab</span>
+														<ExternalLink className="h-3 w-3" />
+													</a>
+												</div>
+											</div>
+										)}
+									</div>
+
+									<p className="text-[10px] text-muted-foreground">
+										Google NotebookLM and Google Colab are external services by Google LLC. Official CE seat-time verification, exams, and certificates remain inside FintekPro Academy.
+									</p>
 								</div>
 							)}
 

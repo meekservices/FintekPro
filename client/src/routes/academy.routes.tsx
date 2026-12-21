@@ -11,6 +11,7 @@ const AuthPage = lazy(() => import("@/pages/auth-page"));
 const AgentKnowledgeCertifications = lazy(
 	() => import("@/pages/agent-knowledge-certifications"),
 );
+const AgentTrainingPage = lazy(() => import("@/pages/agent-training"));
 
 /**
  * Dedicated route tree for academy.fintekpro.com (?academy=true in dev/staging).
@@ -30,6 +31,7 @@ export function AcademyRoutes() {
 			<Route path="/auth" component={AuthPage} />
 			<Route path="/my-learning" component={AgentKnowledgeCertifications} />
 			<Route path="/agent/knowledge-hub/certifications" component={AgentKnowledgeCertifications} />
+			<Route path="/agent/training" component={AgentTrainingPage} />
 			<Route>
 				<Redirect to="/" />
 			</Route>

@@ -30,6 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import { authedFetch } from "@/lib/queryClient";
 
 type TrackCategory =
+	| "continuing_education"
 	| "student_careers"
 	| "indian_regulatory"
 	| "banking_valuation"
@@ -56,6 +57,9 @@ interface TrackSummary {
 	badgeLabel: string;
 	waitlistCount: number;
 	freeStarterNismSlugs: string[];
+	ceHours?: number;
+	ceCategory?: string;
+	circularEdition?: string;
 }
 
 export default function AcademyHomePage() {
@@ -65,7 +69,19 @@ export default function AcademyHomePage() {
 	const base = isAcademyPortal ? "" : "/academy";
 
 	const [waitlistTrack, setWaitlistTrack] = useState<TrackSummary | null>(null);
-	const [activeCategory, setActiveCategory] = useState<"all" | TrackCategory>("all");
+	const [activeCategory, setActiveCategory] = useState<"all" | TrackCategory>(() => {
+		if (typeof window === "undefined") return "all";
+		const cat = new URLSearchParams(window.location.search).get("category");
+		const allowed = new Set<string>([
+			"continuing_education",
+			"indian_regulatory",
+			"banking_valuation",
+			"global_designation",
+			"practitioner_bootcamp",
+			"student_careers",
+		]);
+		return cat && allowed.has(cat) ? (cat as TrackCategory) : "all";
+	});
 	const [searchQuery, setSearchQuery] = useState("");
 	const [email, setEmail] = useState("");
 	const [fullName, setFullName] = useState("");
@@ -96,6 +112,7 @@ export default function AcademyHomePage() {
 			t.governingBody.toLowerCase().includes(normalizedQuery)
 		);
 	});
+	const ceTracks = filteredTracks.filter((t) => t.category === "continuing_education");
 	const studentTracks = filteredTracks.filter((t) => t.category === "student_careers");
 	const indianTracks = filteredTracks.filter((t) => t.category === "indian_regulatory");
 	const bankingTracks = filteredTracks.filter((t) => t.category === "banking_valuation");
@@ -168,10 +185,21 @@ export default function AcademyHomePage() {
 						</h1>
 
 						<p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-							51 institutional, student, school &amp; engineering tracks &amp; 145+ courses spanning Students, Schools &amp; Engineering (CBSE/ICSE Class 11–12 Commerce &amp; Applied Math, CUET-UG, B.Tech Quant &amp; FinTech ML, IB/Big 4 Placements, SBI/IBPS/NABARD, CA/CS/CMA, Excel/SQL/Python, UPI/AA &amp; ₹99 First-Salary/IPO Lab), Indian regulatory licensing (NISM, IRDAI, PFRDA, III, RERA, WDRA), Banking &amp; Valuation (IIBF JAIIB/CAIIB, IBBI, ARCs, GIFT Leasing), and Global Designations (CFP®, FRM®, CAIA®, CFA®, CMA®, CPA®, ACCA®).
+							{tracks.length || 75} continuing education, licensing, global &amp; career tracks spanning Professional Continuing Education (14 CE tracks / 42.0 hrs: CA/ICAI, CS/ICSI, CMA/ICMAI Cost Audit &amp; GST, NISM CPE, 2026 Circulars, PMLA/CSCRF, Ethics, US Equities/Schedule FA, Unlisted/ESOP, OBPP Bonds, LAS/LAMF, New IT Act, Tax Harvesting &amp; Claims Advocacy), Indian regulatory licensing (NISM III-C/XIX-D/E, IRDAI, PFRDA, REITs/SM-REITs, III, RERA, WDRA), Banking &amp; Valuation (IIBF, IBBI Trilogy, Ind AS 109 / IFRS 17, GIFT IFSC FME &amp; FEMA), Global Designations (CFP®, FRM®, CIPM®/GIPS®, Basel III/IV, UAE Tax/ADIT®, CAIA®, CFA®, CMA®, CPA®, ACCA®), CISA® / RBI FREE-AI &amp; WealthTech Ops.
 						</p>
 
 						<div className="flex items-center gap-3 flex-wrap pt-1">
+							<Button
+								size="lg"
+								className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm gap-2"
+								onClick={() => {
+									setActiveCategory("continuing_education");
+									document.getElementById("academy-catalog-section")?.scrollIntoView({ behavior: "smooth" });
+								}}
+							>
+								<ShieldCheck className="h-4 w-4" />
+								<span>Explore Continuing Ed (CE / CPE)</span>
+							</Button>
 							<Button
 								size="lg"
 								className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs sm:text-sm gap-2"
@@ -194,16 +222,17 @@ export default function AcademyHomePage() {
 				</section>
 
 				{/* Category Filter Pills & Catalog Search */}
-				<section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-card border border-border rounded-2xl p-3.5">
+				<section id="academy-catalog-section" className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-card border border-border rounded-2xl p-3.5">
 					<div className="flex items-center gap-1.5 flex-wrap">
 						{(
 							[
 								{ id: "all", label: `All Tracks (${tracks.length})` },
-								{ id: "student_careers", label: "Students, Schools & B.Tech (From ₹99)" },
+								{ id: "continuing_education", label: "Continuing Education & CPE (Professionals)" },
 								{ id: "indian_regulatory", label: "Indian Regulatory (NISM/IRDAI/PFRDA)" },
 								{ id: "banking_valuation", label: "Banking & Valuation (IIBF/IBBI)" },
 								{ id: "global_designation", label: "Global & Market Designations" },
 								{ id: "practitioner_bootcamp", label: "Practitioner & Campus B2B" },
+								{ id: "student_careers", label: "Students, Schools & B.Tech (From ₹99)" },
 							] as const
 						).map((tab) => (
 							<Button
@@ -220,10 +249,98 @@ export default function AcademyHomePage() {
 					<Input
 						value={searchQuery}
 						onChange={(e) => setSearchQuery(e.target.value)}
-						placeholder="Search CBSE, CUET, B.Tech Quant, IB, Big 4, SBI PO, CA, Excel, Python, UPI, NISM..."
+						placeholder="Search NISM, ICSI, ICAI, ICMAI, OBPP, REITs, GIFT City, CFP, FRM, CBSE..."
 						className="h-8 text-xs md:w-80"
 					/>
 				</section>
+
+				{/* Wave 11: Continuing Education & Regulatory Refreshers (Professionals First) */}
+				{ceTracks.length > 0 && (
+				<section className="space-y-4">
+					<div className="flex items-center justify-between gap-2 flex-wrap">
+						<div>
+							<h2 className="text-xl sm:text-2xl font-extrabold text-foreground flex items-center gap-2">
+								<ShieldCheck className="h-5 w-5 text-teal-500" />
+								Continuing Education, CPE Renewal &amp; Regulatory Updates (Professionals)
+							</h2>
+							<p className="text-xs sm:text-sm text-muted-foreground">
+								Built for licensed MFDs, RIAs, RAs, CAs, CFP® &amp; CFA® professionals — auto-posts to your Annual CE Transcript &amp; Renewal Radar.
+							</p>
+						</div>
+						<Button
+							size="sm"
+							variant="outline"
+							className="h-8 text-xs font-semibold border-teal-500/40 text-teal-600 dark:text-teal-400"
+							onClick={() => setLocation("/agent/knowledge-hub/certifications?tab=ce")}
+						>
+							Open My Renewal Radar
+						</Button>
+					</div>
+
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+						{ceTracks.map((track) => (
+							<div
+								key={track.slug}
+								className="rounded-2xl border border-teal-500/30 bg-card overflow-hidden shadow-sm hover:shadow-lg hover:border-teal-500/60 transition-all flex flex-col justify-between"
+							>
+								<div>
+									<div className={`p-5 bg-gradient-to-br ${track.accentGradient} text-white space-y-2`}>
+										<div className="flex items-center justify-between gap-2">
+											<Badge className="bg-emerald-300 text-slate-950 font-extrabold text-[10px]">
+												{track.badgeLabel}
+											</Badge>
+											<span className="text-[11px] font-mono text-white/80">
+												{track.governingBody}
+											</span>
+										</div>
+										<h3 className="text-lg sm:text-xl font-extrabold leading-snug">
+											{track.name}
+										</h3>
+										<p className="text-xs text-white/85">{track.tagline}</p>
+									</div>
+									<div className="p-5 space-y-3">
+										<p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+											{track.description}
+										</p>
+										<div className="text-xs font-mono text-foreground bg-muted/40 border border-border/60 rounded-lg px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+											<span>{track.examFormat}</span>
+											{track.circularEdition && (
+												<Badge variant="outline" className="text-[9px]">
+													{track.circularEdition}
+												</Badge>
+											)}
+										</div>
+									</div>
+								</div>
+								<div className="px-5 pb-5 pt-3 border-t border-border/60 flex items-center justify-between gap-3 flex-wrap">
+									<div>
+										<div className="flex items-baseline gap-1.5">
+											<span className="text-xl font-extrabold text-foreground">
+												₹{track.priceFromInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-xs text-muted-foreground line-through">
+												₹{track.marketComparisonInr.toLocaleString("en-IN")}
+											</span>
+											<span className="text-[11px] text-muted-foreground">+ GST / Year</span>
+										</div>
+										<div className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold">
+											{track.ceHours ? `${track.ceHours.toFixed(1)} Structured CE Hours` : track.validityLabel} • Annual CE Pass
+										</div>
+									</div>
+									<Button
+										size="sm"
+										className="h-9 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs gap-1"
+										onClick={() => setLocation(`${base}/tracks/${track.slug}`)}
+									>
+										<span>Start CE Module</span>
+										<ArrowRight className="h-3.5 w-3.5" />
+									</Button>
+								</div>
+							</div>
+						))}
+					</div>
+				</section>
+				)}
 
 				{/* Wave 9: Students, Campus Placements & Govt Banking Exams */}
 				{studentTracks.length > 0 && (

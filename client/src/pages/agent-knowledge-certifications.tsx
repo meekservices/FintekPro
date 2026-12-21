@@ -63,11 +63,13 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/useAuth";
+import { apiRequest, authedFetch } from "@/lib/queryClient";
 import { NismCurriculumModal } from "@/components/NismCurriculumModal";
 import { NismInstitutionalVideoPlayer } from "@/components/NismInstitutionalVideoPlayer";
 import { NismExamPassModal } from "@/components/NismExamPassModal";
 import { FintekProAcademyStorefront } from "@/components/FintekProAcademyStorefront";
+import { AcademyCeComplianceHub } from "@/components/AcademyCeComplianceHub";
 
 interface CertificationLevel {
 	level: number;
@@ -248,7 +250,13 @@ const safeOpenUrl = (url?: string, target = "_blank") => {
 
 export default function AgentKnowledgeCertifications() {
 	const [, setLocation] = useLocation();
-	const [activeTab, setActiveTab] = useState("nism");
+	const { user } = useAuth();
+	const [activeTab, setActiveTab] = useState(() => {
+		if (typeof window === "undefined") return "nism";
+		const tabParam = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+		const allowed = new Set(["nism", "ce", "videos", "irdai", "internal", "flashcards"]);
+		return tabParam && allowed.has(tabParam) ? tabParam : "nism";
+	});
 	const [selectedQuiz, setSelectedQuiz] = useState<Quiz | null>(null);
 	const [answers, setAnswers] = useState<Record<string, string>>({});
 	const [quizResult, setQuizResult] = useState<{
@@ -355,6 +363,41 @@ export default function AgentKnowledgeCertifications() {
 		}
 	});
 
+	// Hydrate completed video chapters from PostgreSQL when authenticated
+	useEffect(() => {
+		if (!user) return;
+		let cancelled = false;
+		(async () => {
+			try {
+				const r = await authedFetch("/api/academy/practice-state/nism-videos");
+				if (!r.ok) return;
+				const json = await r.json();
+				const remote = json?.data?.completedVideos as Record<string, number[]> | undefined;
+				if (!cancelled && remote && Object.keys(remote).length > 0) {
+					setCompletedChaptersByCourse((prev) => {
+						const merged: Record<string, number[]> = { ...prev };
+						for (const [k, vals] of Object.entries(remote)) {
+							if (Array.isArray(vals)) {
+								merged[k] = Array.from(new Set([...(merged[k] || []), ...vals]));
+							}
+						}
+						try {
+							localStorage.setItem("fintekpro_nism_completed_chapters", JSON.stringify(merged));
+						} catch {
+							// Ignore storage quota errors
+						}
+						return merged;
+					});
+				}
+			} catch {
+				// Graceful fallback to localStorage
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [user]);
+
 	const markVideoChapterCompleted = (cId: string, chNum: number) => {
 		setCompletedChaptersByCourse((prev) => {
 			const current = prev[cId] || [];
@@ -364,6 +407,20 @@ export default function AgentKnowledgeCertifications() {
 				localStorage.setItem("fintekpro_nism_completed_chapters", JSON.stringify(updated));
 			} catch {
 				// Ignore storage quota errors
+			}
+			if (user) {
+				authedFetch("/api/academy/practice-state/nism-videos", {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						mistakes: {},
+						masteredCards: {},
+						readinessPct: 0,
+						completedVideos: updated,
+					}),
+				}).catch(() => {
+					// Non-blocking sync
+				});
 			}
 			return updated;
 		});
@@ -1144,10 +1201,14 @@ export default function AgentKnowledgeCertifications() {
 
 			{/* Main Tabs */}
 			<Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-				<TabsList className="bg-card border border-border p-1 w-full max-w-4xl grid grid-cols-2 sm:grid-cols-5">
+				<TabsList className="bg-card border border-border p-1 w-full max-w-5xl grid grid-cols-2 sm:grid-cols-6">
 					<TabsTrigger value="nism" className="data-[state=active]:bg-emerald-600 data-[state=active]:text-white flex items-center gap-1.5 text-xs sm:text-sm">
 						<GraduationCap className="h-4 w-4" />
 						NISM Academy
+					</TabsTrigger>
+					<TabsTrigger value="ce" className="data-[state=active]:bg-teal-600 data-[state=active]:text-white flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+						<Award className="h-4 w-4" />
+						CE &amp; Renewals
 					</TabsTrigger>
 					<TabsTrigger value="videos" className="data-[state=active]:bg-amber-600 data-[state=active]:text-white flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
 						<Play className="h-4 w-4 fill-current" />
@@ -2053,6 +2114,11 @@ export default function AgentKnowledgeCertifications() {
 							Loading flashcards...
 						</div>
 					)}
+				</TabsContent>
+
+				{/* TAB 6: Continuing Education (CE / CPE) Ledger & License Renewal Radar */}
+				<TabsContent value="ce" className="space-y-6">
+					<AcademyCeComplianceHub />
 				</TabsContent>
 			</Tabs>
 
