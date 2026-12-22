@@ -23,6 +23,8 @@ import {
 	type CertificateVaultItem,
 } from "@shared/schema";
 import { logger } from "../logger";
+import { PANConsentService } from "./pan-consent-service";
+import { hashPan } from "./ca-individual-client-service";
 
 export interface CreateCompanyEntityInput {
 	caPartnerId: string;
@@ -86,14 +88,36 @@ export interface GeneratedFilingSpec {
 }
 
 /**
- * Masks PAN for safe structured logging (e.g. ABYFM7655C -> ABYFM****C).
+ * Masks PAN for safe UI display and structured logging (e.g. ABYFM7655C -> ABXXXXX5C).
  *
- * @param pan Raw PAN string
+ * @param pan Raw or already-masked PAN string
  * @returns Masked PAN string
  */
+export function maskCompanyPan(pan?: string | null): string {
+	const clean = (pan || "").trim().toUpperCase();
+	if (!clean || clean.length < 6) return "***";
+	if (clean.includes("XXXXX")) return clean;
+	return `${clean.slice(0, 2)}XXXXX${clean.slice(-2)}`;
+}
+
 function maskPan(pan?: string | null): string {
-	if (!pan || pan.length < 6) return "***";
-	return `${pan.slice(0, 5)}****${pan.slice(-1)}`;
+	return maskCompanyPan(pan);
+}
+
+/**
+ * Strips sensitive `encryptedPan` blobs and guarantees masked `pan` / `maskedPan`
+ * on every outbound company compliance entity DTO.
+ */
+export function sanitizeCompanyEntityDto(
+	entity: CaCompanyEntity,
+): Omit<CaCompanyEntity, "encryptedPan"> {
+	const safeMasked = entity.maskedPan || maskCompanyPan(entity.pan);
+	const { encryptedPan: _omitEncryptedPan, ...rest } = entity;
+	return {
+		...rest,
+		pan: safeMasked,
+		maskedPan: safeMasked,
+	};
 }
 
 /**
@@ -620,6 +644,11 @@ export class CACompanyComplianceService {
 
 		if (existing.length > 0) return;
 
+		const seedPan = "ABYFM7655C";
+		const seedPanHash = hashPan(seedPan);
+		const seedEncryptedPan = await PANConsentService.encryptPAN(seedPan);
+		const seedMaskedPan = maskCompanyPan(seedPan);
+
 		const [entity] = await db
 			.insert(caCompanyEntities)
 			.values({
@@ -628,7 +657,10 @@ export class CACompanyComplianceService {
 				legalName: "FINTEKPRO FINANCIAL SERVICES LLP",
 				tradeName: "FINTEKPRO FINANCIAL SERVICES LLP",
 				cinOrLlpin: "ACD6942",
-				pan: "ABYFM7655C",
+				pan: seedMaskedPan,
+				panHash: seedPanHash,
+				encryptedPan: seedEncryptedPan,
+				maskedPan: seedMaskedPan,
 				incorporationDate: "2023-10-31",
 				registeredState: "Karnataka",
 				ptState: "Karnataka",
@@ -799,7 +831,7 @@ export class CACompanyComplianceService {
 
 				const health = this.computeComplianceHealthScore(entity, gstins, filings, notices, dscs);
 				return {
-					...entity,
+					...sanitizeCompanyEntityDto(entity),
 					gstins,
 					filingsCount: filings.length,
 					openNoticesCount: notices.filter((n) => n.status !== "CLOSED").length,
@@ -855,7 +887,15 @@ export class CACompanyComplianceService {
 		]);
 
 		const health = this.computeComplianceHealthScore(entity, gstins, filings, notices, dscs);
-		return { entity, gstins, filings, notices, workflows, dscs, health };
+		return {
+			entity: sanitizeCompanyEntityDto(entity),
+			gstins,
+			filings,
+			notices,
+			workflows,
+			dscs,
+			health,
+		};
 	}
 
 	/**
@@ -863,13 +903,40 @@ export class CACompanyComplianceService {
 	 *
 	 * @param input Validated entity creation payload
 	 */
-	async createEntity(input: CreateCompanyEntityInput): Promise<CaCompanyEntity> {
+	async createEntity(
+		input: CreateCompanyEntityInput,
+	): Promise<Omit<CaCompanyEntity, "encryptedPan">> {
 		const start = Date.now();
+		const normalizedPan = input.pan.trim().toUpperCase();
+		const panHash = hashPan(normalizedPan);
+		const maskedPan = maskCompanyPan(normalizedPan);
+
+		const [existing] = await db
+			.select({ id: caCompanyEntities.id })
+			.from(caCompanyEntities)
+			.where(
+				and(
+					eq(caCompanyEntities.caPartnerId, input.caPartnerId),
+					eq(caCompanyEntities.panHash, panHash),
+				),
+			)
+			.limit(1);
+		if (existing) {
+			throw new Error(
+				"A company/entity with this PAN already exists in your compliance roster.",
+			);
+		}
+
+		const encryptedPan = await PANConsentService.encryptPAN(normalizedPan);
+
 		const [created] = await db
 			.insert(caCompanyEntities)
 			.values({
 				...input,
-				pan: input.pan.trim().toUpperCase(),
+				pan: maskedPan,
+				panHash,
+				encryptedPan,
+				maskedPan,
 				tan: input.tan?.trim().toUpperCase(),
 				cinOrLlpin: input.cinOrLlpin?.trim().toUpperCase(),
 				udyamNumber: input.udyamNumber?.trim().toUpperCase(),
@@ -883,12 +950,12 @@ export class CACompanyComplianceService {
 			event: "CA_COMPANY_ENTITY_CREATED",
 			user_id: input.caPartnerId,
 			entity_id: created.id,
-			pan_masked: maskPan(created.pan),
+			pan_masked: maskedPan,
 			latency_ms: Date.now() - start,
 			status: "success",
 		});
 
-		return created;
+		return sanitizeCompanyEntityDto(created);
 	}
 
 	/**
@@ -902,19 +969,31 @@ export class CACompanyComplianceService {
 		caPartnerId: string,
 		entityId: string,
 		patch: Partial<CreateCompanyEntityInput>,
-	): Promise<CaCompanyEntity | null> {
+	): Promise<Omit<CaCompanyEntity, "encryptedPan"> | null> {
+		let panUpdate: Partial<typeof caCompanyEntities.$inferInsert> = {};
+		if (patch.pan) {
+			const normalizedPan = patch.pan.trim().toUpperCase();
+			const maskedPan = maskCompanyPan(normalizedPan);
+			panUpdate = {
+				pan: maskedPan,
+				panHash: hashPan(normalizedPan),
+				encryptedPan: await PANConsentService.encryptPAN(normalizedPan),
+				maskedPan,
+			};
+		}
+
 		const [updated] = await db
 			.update(caCompanyEntities)
 			.set({
 				...patch,
-				pan: patch.pan ? patch.pan.trim().toUpperCase() : undefined,
+				...panUpdate,
 				tan: patch.tan ? patch.tan.trim().toUpperCase() : undefined,
 				updatedAt: new Date(),
 			})
 			.where(and(eq(caCompanyEntities.id, entityId), eq(caCompanyEntities.caPartnerId, caPartnerId)))
 			.returning();
 
-		return updated || null;
+		return updated ? sanitizeCompanyEntityDto(updated) : null;
 	}
 
 	/**

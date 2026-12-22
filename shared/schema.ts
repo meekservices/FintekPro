@@ -16,6 +16,8 @@ export * from "./schema/ca-portal-wave1.ts";
 export * from "./schema/ca-portal-wave2.ts";
 export * from "./schema/ca-portal-wave4.ts";
 export * from "./schema/ca-portal-wave5.ts";
+export * from "./schema/ca-tax-carry-forward.ts";
+export * from "./schema/ca-client-relationships.ts";
 import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, decimal, timestamp, jsonb, boolean, index, uniqueIndex, integer, date, bigint, numeric, serial, uuid, real, bigserial } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";

@@ -125,6 +125,9 @@ export const caCompanyEntities = pgTable(
 		tradeName: varchar("trade_name", { length: 255 }),
 		cinOrLlpin: varchar("cin_or_llpin", { length: 30 }),
 		pan: varchar("pan", { length: 20 }).notNull(),
+		panHash: varchar("pan_hash", { length: 64 }),
+		encryptedPan: text("encrypted_pan"),
+		maskedPan: varchar("masked_pan", { length: 16 }),
 		tan: varchar("tan", { length: 20 }),
 		incorporationDate: varchar("incorporation_date", { length: 20 }),
 		registeredState: varchar("registered_state", { length: 60 }).notNull().default("Karnataka"),
@@ -169,6 +172,11 @@ export const caCompanyEntities = pgTable(
 	(table) => [
 		index("idx_ca_company_entities_partner").on(table.caPartnerId),
 		index("idx_ca_company_entities_pan").on(table.pan),
+		index("idx_ca_company_entities_pan_hash").on(table.panHash),
+		uniqueIndex("uq_ca_company_entities_partner_pan_hash").on(
+			table.caPartnerId,
+			table.panHash,
+		),
 	],
 );
 

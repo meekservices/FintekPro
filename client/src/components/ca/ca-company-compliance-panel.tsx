@@ -38,12 +38,22 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
+	CATaxMemoryDialog,
+	type TaxMemoryOwnerRef,
+} from "./ca-tax-memory-dialog";
+import {
+	CAClientRelationshipsDialog,
+	type RelationshipNodeRef,
+} from "./ca-client-relationships-dialog";
+import {
 	Building2,
 	CheckCircle2,
 	AlertTriangle,
 	Plus,
 	Calendar,
+	Database,
 	FileText,
+	GitFork,
 	Scale,
 	ShieldCheck,
 	RefreshCw,
@@ -168,6 +178,10 @@ export function CACompanyCompliancePanel() {
 	const [addCompanyOpen, setAddCompanyOpen] = useState(false);
 	const [addNoticeOpen, setAddNoticeOpen] = useState(false);
 	const [draftReplyText, setDraftReplyText] = useState<string | null>(null);
+	const [taxMemoryOwner, setTaxMemoryOwner] =
+		useState<TaxMemoryOwnerRef | null>(null);
+	const [relationshipNode, setRelationshipNode] =
+		useState<RelationshipNodeRef | null>(null);
 
 	const [newCompany, setNewCompany] = useState({
 		entityType: "LLP",
@@ -603,6 +617,33 @@ export function CACompanyCompliancePanel() {
 								<Button
 									size="sm"
 									variant="outline"
+									onClick={() =>
+										setTaxMemoryOwner({
+											ownerType: "company",
+											id: detail.entity.id,
+											label: detail.entity.legalName,
+										})
+									}
+								>
+									<Database className="h-3.5 w-3.5 mr-1" /> Tax Memory
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() =>
+										setRelationshipNode({
+											nodeType: "COMPANY",
+											id: detail.entity.id,
+											name: detail.entity.legalName,
+											maskedPan: detail.entity.pan,
+										})
+									}
+								>
+									<GitFork className="h-3.5 w-3.5 mr-1" /> Links
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
 									disabled={generateScheduleMutation.isPending}
 									onClick={() => generateScheduleMutation.mutate(detail.entity.id)}
 								>
@@ -914,6 +955,22 @@ export function CACompanyCompliancePanel() {
 					</CardContent>
 				</Card>
 			)}
+
+			<CATaxMemoryDialog
+				owner={taxMemoryOwner}
+				open={Boolean(taxMemoryOwner)}
+				onOpenChange={(open) => {
+					if (!open) setTaxMemoryOwner(null);
+				}}
+			/>
+
+			<CAClientRelationshipsDialog
+				node={relationshipNode}
+				open={Boolean(relationshipNode)}
+				onOpenChange={(open) => {
+					if (!open) setRelationshipNode(null);
+				}}
+			/>
 		</div>
 	);
 }

@@ -32,9 +32,30 @@ interface AuditLogRequest {
 }
 
 export class PANConsentService {
-	private static readonly ENCRYPTION_KEY =
-		process.env.PAN_ENCRYPTION_KEY || crypto.randomBytes(32).toString("hex");
 	private static readonly ALGORITHM = "aes-256-gcm";
+
+	/**
+	 * Resolves a deterministic 32-byte AES-256-GCM key from environment secrets.
+	 * Fails closed in production if no encryption key is configured.
+	 */
+	private static resolveKey(): Buffer {
+		const raw =
+			process.env.PAN_ENCRYPTION_KEY ||
+			process.env.FIELD_ENCRYPTION_KEY ||
+			process.env.ENCRYPTION_MASTER_KEY;
+		if (raw) {
+			if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+				return Buffer.from(raw, "hex");
+			}
+			return crypto.createHash("sha256").update(raw).digest();
+		}
+		if (process.env.NODE_ENV === "production") {
+			throw new Error(
+				"CRITICAL: PAN_ENCRYPTION_KEY, FIELD_ENCRYPTION_KEY, or ENCRYPTION_MASTER_KEY must be configured in production.",
+			);
+		}
+		return crypto.createHash("sha256").update("fintekpro-dev-pan-key-v1").digest();
+	}
 
 	/**
 	 * Public async wrapper for PAN encryption
@@ -57,7 +78,7 @@ export class PANConsentService {
 	 */
 	private static encryptPANInternal(panNumber: string): string {
 		try {
-			const key = Buffer.from(PANConsentService.ENCRYPTION_KEY, "hex");
+			const key = PANConsentService.resolveKey();
 			const iv = crypto.randomBytes(16);
 			const cipher = crypto.createCipheriv(
 				PANConsentService.ALGORITHM,
@@ -85,7 +106,7 @@ export class PANConsentService {
 	 */
 	private static decryptPANInternal(encryptedPAN: string): string {
 		try {
-			const key = Buffer.from(PANConsentService.ENCRYPTION_KEY, "hex");
+			const key = PANConsentService.resolveKey();
 			const parts = encryptedPAN.split(":");
 
 			if (parts.length !== 3) {

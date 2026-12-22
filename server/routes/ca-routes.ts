@@ -49,6 +49,35 @@ import {
 	CAIndividualClientError,
 	validateIndividualPan,
 } from "../services/ca-individual-client-service";
+import {
+	caTaxCarryForwardService,
+	CATaxCarryForwardError,
+} from "../services/ca-tax-carry-forward-service";
+import {
+	caClientOnboardingService,
+	CAClientOnboardingError,
+} from "../services/ca-client-onboarding-service";
+import {
+	bulkImportCommitSchema,
+	bulkImportPreviewSchema,
+	checkPanDuplicateSchema,
+	createClientRelationshipSchema,
+	listRelationshipsQuerySchema,
+} from "@shared/ca-client-onboarding-validation";
+import {
+	createCarryForwardItemSchema,
+	createForeignLotSchema,
+	createLotDisposalSchema,
+	createScheduleFaSnapshotSchema,
+	paginationQuerySchema,
+	updateCarryForwardItemSchema,
+	updateForeignLotSchema,
+	type TaxMemoryOwnerInput,
+} from "@shared/ca-tax-carry-forward-validation";
+import type {
+	CarryForwardItemCategory,
+	CarryForwardItemStatus,
+} from "@shared/schema/ca-tax-carry-forward";
 import { caRevisedItrService } from "../services/ca-revised-itr-service";
 import { classifyPanEntity } from "@shared/pan-entity-classifier";
 import { verifyICAIMembership } from "../services/icai-verification-service";
@@ -4614,6 +4643,624 @@ router.patch(
 			});
 		} catch (error) {
 			sendGovernanceError(res, error, "CA_SECURITY_POLICY_UPDATE_FAILED");
+		}
+	},
+);
+
+// =========================================================================
+// Tax Carry-Forward Register ("Tax Memory") — PAN-Type-Aware Dual Routes
+// =========================================================================
+
+function sendTaxMemoryError(
+	res: Response,
+	error: unknown,
+	fallbackCode: string,
+): void {
+	if (error instanceof CATaxCarryForwardError) {
+		res.status(error.statusCode).json({
+			success: false,
+			error_code: error.errorCode,
+			message: error.message,
+			retryable: error.retryable,
+			details: error.details,
+		});
+		return;
+	}
+	if (error instanceof z.ZodError) {
+		res.status(400).json({
+			success: false,
+			error_code: "VALIDATION_ERROR",
+			message: error.issues[0]?.message || "Invalid request payload",
+			retryable: false,
+			details: { issues: error.issues },
+		});
+		return;
+	}
+	logger.error(fallbackCode, {
+		event: fallbackCode,
+		status: "error",
+		error: error instanceof Error ? error.message : String(error),
+	});
+	res.status(500).json({
+		success: false,
+		error_code: fallbackCode,
+		message: "An unexpected error occurred in Tax Memory.",
+		retryable: true,
+	});
+}
+
+function requireTaxMemoryActor(req: AuthRequest, res: Response) {
+	const userId = req.user?.id;
+	if (!userId) {
+		res.status(401).json({
+			success: false,
+			error_code: "UNAUTHORIZED",
+			message: "Authentication required",
+			retryable: false,
+		});
+		return null;
+	}
+	return {
+		userId,
+		complianceOwnerId: resolveComplianceOwnerId(req),
+	};
+}
+
+function registerTaxMemoryRoutes(
+	basePath: string,
+	buildOwner: (req: AuthRequest) => TaxMemoryOwnerInput,
+): void {
+	const guards = [requireAuth, injectRoleInfo, requirePartnerPortal] as const;
+
+	router.get(
+		`${basePath}/profile`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const data = await caTaxCarryForwardService.getTrackProfile(
+					actor,
+					buildOwner(req),
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_PROFILE_FAILED");
+			}
+		},
+	);
+
+	router.get(
+		`${basePath}/lots`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { page, limit } = paginationQuerySchema.parse(req.query);
+				const result = await caTaxCarryForwardService.listLots(
+					actor,
+					buildOwner(req),
+					page,
+					limit,
+				);
+				res.json({
+					success: true,
+					data: result.items,
+					pagination: result.pagination,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_LOTS_LIST_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/lots`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = createForeignLotSchema.parse(req.body);
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const result = await caTaxCarryForwardService.createLot(
+					actor,
+					buildOwner(req),
+					parsed,
+					headerKey,
+				);
+				res.status(result.idempotentReplay ? 200 : 201).json({
+					success: true,
+					data: result.lot,
+					meta: {
+						timestamp: new Date().toISOString(),
+						version: "1.0",
+						idempotentReplay: result.idempotentReplay,
+					},
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_LOT_CREATE_FAILED");
+			}
+		},
+	);
+
+	router.patch(
+		`${basePath}/lots/:lotId`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = updateForeignLotSchema.parse(req.body);
+				const data = await caTaxCarryForwardService.updateLot(
+					actor,
+					buildOwner(req),
+					req.params.lotId,
+					parsed,
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_LOT_UPDATE_FAILED");
+			}
+		},
+	);
+
+	router.get(
+		`${basePath}/lots/:lotId/disposals`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { page, limit } = paginationQuerySchema.parse(req.query);
+				const result = await caTaxCarryForwardService.listDisposals(
+					actor,
+					buildOwner(req),
+					req.params.lotId,
+					page,
+					limit,
+				);
+				res.json({
+					success: true,
+					data: result.items,
+					pagination: result.pagination,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_DISPOSALS_LIST_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/lots/:lotId/disposals`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = createLotDisposalSchema.parse(req.body);
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const result = await caTaxCarryForwardService.recordDisposal(
+					actor,
+					buildOwner(req),
+					req.params.lotId,
+					parsed,
+					headerKey,
+				);
+				res.status(result.idempotentReplay ? 200 : 201).json({
+					success: true,
+					data: { disposal: result.disposal, lot: result.lot },
+					meta: {
+						timestamp: new Date().toISOString(),
+						version: "1.0",
+						idempotentReplay: result.idempotentReplay,
+					},
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_DISPOSAL_CREATE_FAILED");
+			}
+		},
+	);
+
+	router.get(
+		`${basePath}/schedule-fa-snapshots`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { page, limit } = paginationQuerySchema.parse(req.query);
+				const result = await caTaxCarryForwardService.listScheduleFaSnapshots(
+					actor,
+					buildOwner(req),
+					page,
+					limit,
+				);
+				res.json({
+					success: true,
+					data: result.items,
+					pagination: result.pagination,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_FA_LIST_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/schedule-fa-snapshots`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = createScheduleFaSnapshotSchema.parse(req.body);
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const result = await caTaxCarryForwardService.createScheduleFaSnapshot(
+					actor,
+					buildOwner(req),
+					parsed,
+					headerKey,
+				);
+				res.status(result.idempotentReplay ? 200 : 201).json({
+					success: true,
+					data: result.snapshot,
+					meta: {
+						timestamp: new Date().toISOString(),
+						version: "1.0",
+						idempotentReplay: result.idempotentReplay,
+					},
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_FA_CREATE_FAILED");
+			}
+		},
+	);
+
+	router.get(
+		`${basePath}/items`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { page, limit } = paginationQuerySchema.parse(req.query);
+				const filters = {
+					status:
+						typeof req.query.status === "string"
+							? (req.query.status as CarryForwardItemStatus)
+							: undefined,
+					category:
+						typeof req.query.category === "string"
+							? (req.query.category as CarryForwardItemCategory)
+							: undefined,
+					targetTaxYear:
+						typeof req.query.targetTaxYear === "string"
+							? req.query.targetTaxYear
+							: undefined,
+				};
+				const result = await caTaxCarryForwardService.listCarryForwardItems(
+					actor,
+					buildOwner(req),
+					filters,
+					page,
+					limit,
+				);
+				res.json({
+					success: true,
+					data: result.items,
+					pagination: result.pagination,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_ITEMS_LIST_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/items`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = createCarryForwardItemSchema.parse(req.body);
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const result = await caTaxCarryForwardService.createCarryForwardItem(
+					actor,
+					buildOwner(req),
+					parsed,
+					headerKey,
+				);
+				res.status(result.idempotentReplay ? 200 : 201).json({
+					success: true,
+					data: result.item,
+					meta: {
+						timestamp: new Date().toISOString(),
+						version: "1.0",
+						idempotentReplay: result.idempotentReplay,
+					},
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_ITEM_CREATE_FAILED");
+			}
+		},
+	);
+
+	router.patch(
+		`${basePath}/items/:itemId`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = updateCarryForwardItemSchema.parse(req.body);
+				const data = await caTaxCarryForwardService.updateCarryForwardItem(
+					actor,
+					buildOwner(req),
+					req.params.itemId,
+					parsed,
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_ITEM_UPDATE_FAILED");
+			}
+		},
+	);
+}
+
+registerTaxMemoryRoutes("/individual-clients/:clientId/tax-memory", (req) => ({
+	ownerType: "individual",
+	individualClientId: req.params.clientId,
+}));
+
+registerTaxMemoryRoutes("/company-entities/:entityId/tax-memory", (req) => ({
+	ownerType: "company",
+	companyEntityId: req.params.entityId,
+}));
+
+// =========================================================================
+// Cross-Table PAN Dedup, Bulk CSV Import & Client Relationship Graph
+// =========================================================================
+
+function sendOnboardingError(
+	res: Response,
+	error: unknown,
+	fallbackCode: string,
+): void {
+	if (error instanceof CAClientOnboardingError) {
+		res.status(error.statusCode).json({
+			success: false,
+			error_code: error.errorCode,
+			message: error.message,
+			retryable: error.retryable,
+			details: error.details,
+		});
+		return;
+	}
+	if (error instanceof z.ZodError) {
+		res.status(400).json({
+			success: false,
+			error_code: "VALIDATION_ERROR",
+			message: error.issues[0]?.message || "Invalid request payload",
+			retryable: false,
+			details: { issues: error.issues },
+		});
+		return;
+	}
+	logger.error(fallbackCode, {
+		event: fallbackCode,
+		status: "error",
+		error: error instanceof Error ? error.message : String(error),
+	});
+	res.status(500).json({
+		success: false,
+		error_code: fallbackCode,
+		message: "An unexpected onboarding error occurred.",
+		retryable: true,
+	});
+}
+
+async function requireOnboardingActor(req: AuthRequest, res: Response) {
+	const userId = req.user?.id;
+	if (!userId) {
+		res.status(401).json({
+			success: false,
+			error_code: "UNAUTHORIZED",
+			message: "Authentication required",
+			retryable: false,
+		});
+		return null;
+	}
+	return {
+		userId,
+		caPartnerId: await resolveCaPartnerId(req),
+		complianceOwnerId: resolveComplianceOwnerId(req),
+	};
+}
+
+router.post(
+	"/pan/check-duplicate",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const actor = await requireOnboardingActor(req, res);
+			if (!actor) return;
+			const parsed = checkPanDuplicateSchema.parse(req.body);
+			const data = await caClientOnboardingService.checkCrossTableDuplicate(
+				actor,
+				parsed.pan,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendOnboardingError(res, error, "CA_PAN_DUPLICATE_CHECK_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/clients/bulk-import/preview",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const actor = await requireOnboardingActor(req, res);
+			if (!actor) return;
+			const parsed = bulkImportPreviewSchema.parse(req.body);
+			const data = await caClientOnboardingService.previewBulkImport(
+				actor,
+				parsed,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendOnboardingError(res, error, "CA_BULK_IMPORT_PREVIEW_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/clients/bulk-import/commit",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const actor = await requireOnboardingActor(req, res);
+			if (!actor) return;
+			const parsed = bulkImportCommitSchema.parse(req.body);
+			const headerKey =
+				(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+			const data = await caClientOnboardingService.commitBulkImport(
+				actor,
+				parsed,
+				getRequestBaseUrl(req),
+				headerKey,
+			);
+			res.status(201).json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendOnboardingError(res, error, "CA_BULK_IMPORT_COMMIT_FAILED");
+		}
+	},
+);
+
+router.get(
+	"/relationships",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const actor = await requireOnboardingActor(req, res);
+			if (!actor) return;
+			const { nodeType, nodeId, page, limit } =
+				listRelationshipsQuerySchema.parse(req.query);
+			const result = await caClientOnboardingService.listRelationships(
+				actor,
+				nodeType,
+				nodeId,
+				page,
+				limit,
+			);
+			res.json({
+				success: true,
+				data: result.items,
+				pagination: result.pagination,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendOnboardingError(res, error, "CA_RELATIONSHIPS_LIST_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/relationships",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const actor = await requireOnboardingActor(req, res);
+			if (!actor) return;
+			const parsed = createClientRelationshipSchema.parse(req.body);
+			const headerKey =
+				(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+			const result = await caClientOnboardingService.createRelationship(
+				actor,
+				parsed,
+				headerKey,
+			);
+			res.status(result.idempotentReplay ? 200 : 201).json({
+				success: true,
+				data: result.relationship,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "1.0",
+					idempotentReplay: result.idempotentReplay,
+				},
+			});
+		} catch (error) {
+			sendOnboardingError(res, error, "CA_RELATIONSHIP_CREATE_FAILED");
+		}
+	},
+);
+
+router.delete(
+	"/relationships/:id",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const actor = await requireOnboardingActor(req, res);
+			if (!actor) return;
+			const data = await caClientOnboardingService.deleteRelationship(
+				actor,
+				req.params.id,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendOnboardingError(res, error, "CA_RELATIONSHIP_DELETE_FAILED");
 		}
 	},
 );

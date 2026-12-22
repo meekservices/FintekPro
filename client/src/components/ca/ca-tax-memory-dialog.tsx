@@ -1,0 +1,818 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from "@/components/ui/table";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+import {
+	CheckCircle2,
+	Database,
+	FileSpreadsheet,
+	History,
+	Layers,
+	Plus,
+	ShieldAlert,
+} from "lucide-react";
+
+export type TaxMemoryOwnerRef =
+	| { ownerType: "individual"; id: string; label?: string }
+	| { ownerType: "company"; id: string; label?: string };
+
+interface TrackProfile {
+	ownerType: "individual" | "company";
+	ownerId: string;
+	displayName: string;
+	maskedPan: string;
+	ownerTrack: "INDIVIDUAL_HUF" | "NON_INDIVIDUAL";
+	panEntityCode: string;
+	entityLabel: string;
+	shortLabel: string;
+	allowedLotTypes: string[];
+	allowedItemTypes: string[];
+	defaultTabs: Array<"lots" | "schedule_fa" | "reinvestment" | "carry_forward">;
+	explanation: string;
+	disclaimer: string;
+	engineVersion: string;
+}
+
+interface LotRecord {
+	id: string;
+	assetClass: string;
+	symbol: string;
+	issuerName: string;
+	custodianName: string;
+	custodianAccountMasked: string | null;
+	qtyAcquired: number;
+	qtyOpen: number;
+	acquisitionDate: string;
+	acquisitionCostInr: number;
+	indiaLongTermDate: string;
+	status: string;
+}
+
+interface CarryForwardItemRecord {
+	id: string;
+	originTaxYear: string;
+	targetTaxYear: string;
+	category: string;
+	title: string;
+	amountInr: string | null;
+	dueDate: string | null;
+	status: "OPEN" | "DONE" | "WAIVED";
+	priority: string;
+}
+
+interface ScheduleFaSnapshotRecord {
+	id: string;
+	calendarYear: number;
+	assessmentYear: string;
+	ackNo: string | null;
+	createdAt: string;
+}
+
+const TAB_LABELS: Record<
+	"lots" | "schedule_fa" | "reinvestment" | "carry_forward",
+	string
+> = {
+	lots: "Foreign / Investment Lots",
+	schedule_fa: "Schedule FA",
+	reinvestment: "Reinvestment (54F/86)",
+	carry_forward: "Carry-Forward",
+};
+
+const REINVESTMENT_CATEGORIES = new Set([
+	"EXEMPTION_54F_86",
+	"CGAS",
+	"HOUSE_LOCKIN",
+]);
+
+function formatCategoryLabel(value: string): string {
+	return value
+		.toLowerCase()
+		.split("_")
+		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+		.join(" ");
+}
+
+interface CATaxMemoryDialogProps {
+	owner: TaxMemoryOwnerRef | null;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}
+
+/**
+ * PAN-type-aware Tax Carry-Forward Register ("Tax Memory") Dialog.
+ * Automatically adapts visible tabs, allowed lot asset classes, and carry-forward
+ * categories based on the resolved PAN entity profile from the server.
+ */
+export function CATaxMemoryDialog({
+	owner,
+	open,
+	onOpenChange,
+}: CATaxMemoryDialogProps) {
+	const { toast } = useToast();
+	const queryClient = useQueryClient();
+
+	const baseUrl = useMemo(() => {
+		if (!owner) return null;
+		return owner.ownerType === "individual"
+			? `/api/ca/individual-clients/${owner.id}/tax-memory`
+			: `/api/ca/company-entities/${owner.id}/tax-memory`;
+	}, [owner]);
+
+	const [activeTab, setActiveTab] = useState<string>("carry_forward");
+
+	// Quick Add Lot form
+	const [lotAssetClass, setLotAssetClass] = useState("PURCHASE");
+	const [lotSymbol, setLotSymbol] = useState("");
+	const [lotIssuer, setLotIssuer] = useState("");
+	const [lotCustodian, setLotCustodian] = useState("");
+	const [lotAccount, setLotAccount] = useState("");
+	const [lotQty, setLotQty] = useState("");
+	const [lotDate, setLotDate] = useState("");
+	const [lotFmvFx, setLotFmvFx] = useState("");
+	const [lotFxRate, setLotFxRate] = useState("85");
+
+	// Quick Add Carry-Forward Item form
+	const [itemCategory, setItemCategory] = useState("OTHER");
+	const [itemTitle, setItemTitle] = useState("");
+	const [itemOriginYear, setItemOriginYear] = useState("FY 2025-26");
+	const [itemTargetYear, setItemTargetYear] = useState("FY 2026-27");
+	const [itemAmount, setItemAmount] = useState("");
+	const [itemDueDate, setItemDueDate] = useState("");
+
+	const { data: profileRes, isLoading: profileLoading } = useQuery<{
+		success: boolean;
+		data: TrackProfile;
+	}>({
+		queryKey: [baseUrl, "profile"],
+		enabled: Boolean(open && baseUrl),
+		queryFn: () => apiRequest(`${baseUrl}/profile`),
+	});
+
+	const profile = profileRes?.data;
+
+	useEffect(() => {
+		if (!profile) return;
+		if (profile.defaultTabs.length > 0) {
+			setActiveTab(profile.defaultTabs[0]);
+		}
+		if (
+			profile.allowedLotTypes.length > 0 &&
+			!profile.allowedLotTypes.includes(lotAssetClass)
+		) {
+			setLotAssetClass(profile.allowedLotTypes[0]);
+		}
+		if (
+			profile.allowedItemTypes.length > 0 &&
+			!profile.allowedItemTypes.includes(itemCategory)
+		) {
+			setItemCategory(profile.allowedItemTypes[0]);
+		}
+	}, [profile]);
+
+	const { data: lotsRes } = useQuery<{ success: boolean; data: LotRecord[] }>({
+		queryKey: [baseUrl, "lots"],
+		enabled: Boolean(open && baseUrl && profile),
+		queryFn: () => apiRequest(`${baseUrl}/lots?page=1&limit=50`),
+	});
+
+	const { data: itemsRes } = useQuery<{
+		success: boolean;
+		data: CarryForwardItemRecord[];
+	}>({
+		queryKey: [baseUrl, "items"],
+		enabled: Boolean(open && baseUrl && profile),
+		queryFn: () => apiRequest(`${baseUrl}/items?page=1&limit=50`),
+	});
+
+	const { data: faRes } = useQuery<{
+		success: boolean;
+		data: ScheduleFaSnapshotRecord[];
+	}>({
+		queryKey: [baseUrl, "schedule-fa-snapshots"],
+		enabled: Boolean(
+			open && baseUrl && profile?.defaultTabs.includes("schedule_fa"),
+		),
+		queryFn: () => apiRequest(`${baseUrl}/schedule-fa-snapshots?page=1&limit=20`),
+	});
+
+	const createLotMutation = useMutation({
+		mutationFn: () =>
+			apiRequest(`${baseUrl}/lots`, {
+				method: "POST",
+				headers: {
+					"x-idempotency-key": `lot-${owner?.id}-${lotSymbol}-${lotDate}-${Date.now()}`,
+				},
+				body: JSON.stringify({
+					assetClass: lotAssetClass,
+					symbol: lotSymbol,
+					issuerName: lotIssuer || lotSymbol,
+					custodianName: lotCustodian,
+					custodianAccount: lotAccount || undefined,
+					qtyAcquired: Number(lotQty),
+					acquisitionDate: lotDate,
+					acquisitionFmvPerShareFx: Number(lotFmvFx),
+					acquisitionFxRate: Number(lotFxRate),
+				}),
+			}),
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: [baseUrl, "lots"] });
+			setLotSymbol("");
+			setLotIssuer("");
+			setLotAccount("");
+			setLotQty("");
+			setLotDate("");
+			setLotFmvFx("");
+			toast({ title: "Lot added to Tax Memory" });
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Could not add lot",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	const createItemMutation = useMutation({
+		mutationFn: () =>
+			apiRequest(`${baseUrl}/items`, {
+				method: "POST",
+				headers: {
+					"x-idempotency-key": `cf-${owner?.id}-${itemCategory}-${Date.now()}`,
+				},
+				body: JSON.stringify({
+					originTaxYear: itemOriginYear,
+					targetTaxYear: itemTargetYear,
+					category: itemCategory,
+					title: itemTitle,
+					amountInr: itemAmount ? Number(itemAmount) : undefined,
+					dueDate: itemDueDate || undefined,
+				}),
+			}),
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: [baseUrl, "items"] });
+			setItemTitle("");
+			setItemAmount("");
+			setItemDueDate("");
+			toast({ title: "Carry-forward item saved" });
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Could not save item",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	const updateItemStatusMutation = useMutation({
+		mutationFn: ({
+			itemId,
+			status,
+		}: {
+			itemId: string;
+			status: "OPEN" | "DONE" | "WAIVED";
+		}) =>
+			apiRequest(`${baseUrl}/items/${itemId}`, {
+				method: "PATCH",
+				body: JSON.stringify({ status }),
+			}),
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: [baseUrl, "items"] });
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Status update failed",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	const lots = lotsRes?.data ?? [];
+	const items = itemsRes?.data ?? [];
+	const reinvestmentItems = items.filter((item) =>
+		REINVESTMENT_CATEGORIES.has(item.category),
+	);
+	const faSnapshots = faRes?.data ?? [];
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="max-w-4xl max-h-[88vh] overflow-y-auto">
+				<DialogHeader>
+					<DialogTitle className="flex flex-wrap items-center gap-2">
+						<Database className="h-5 w-5 text-indigo-600" />
+						<span>Tax Memory — {profile?.displayName || owner?.label || "Client"}</span>
+						{profile && (
+							<Badge variant="outline" className="text-xs font-normal">
+								{profile.entityLabel} ({profile.panEntityCode}) •{" "}
+								{profile.ownerTrack === "INDIVIDUAL_HUF"
+									? "Individual/HUF Track"
+									: "Non-Individual Track"}
+							</Badge>
+						)}
+					</DialogTitle>
+					<DialogDescription>
+						{profile ? (
+							<>
+								PAN: <span className="font-mono">{profile.maskedPan}</span> •{" "}
+								{profile.explanation}
+							</>
+						) : (
+							"Loading PAN-type track configuration..."
+						)}
+					</DialogDescription>
+				</DialogHeader>
+
+				{profileLoading && (
+					<p className="text-sm text-muted-foreground py-6">
+						Resolving PAN entity track...
+					</p>
+				)}
+
+				{profile && (
+					<>
+						<div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900 p-2.5 text-xs text-amber-900 dark:text-amber-200">
+							<ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+							<span>{profile.disclaimer}</span>
+						</div>
+
+						<Tabs value={activeTab} onValueChange={setActiveTab} className="mt-2">
+							<TabsList className="flex flex-wrap h-auto">
+								{profile.defaultTabs.map((tab) => (
+									<TabsTrigger key={tab} value={tab} className="text-xs gap-1">
+										{tab === "lots" && <Layers className="h-3.5 w-3.5" />}
+										{tab === "schedule_fa" && (
+											<FileSpreadsheet className="h-3.5 w-3.5" />
+										)}
+										{tab === "carry_forward" && (
+											<History className="h-3.5 w-3.5" />
+										)}
+										{TAB_LABELS[tab]}
+									</TabsTrigger>
+								))}
+							</TabsList>
+
+							{/* Lots Tab */}
+							{profile.defaultTabs.includes("lots") && (
+								<TabsContent value="lots" className="space-y-4 mt-3">
+									<div className="grid grid-cols-2 md:grid-cols-4 gap-2 rounded-md border p-3 bg-muted/20">
+										<div className="space-y-1">
+											<Label className="text-xs">Asset Class</Label>
+											<Select
+												value={lotAssetClass}
+												onValueChange={setLotAssetClass}
+											>
+												<SelectTrigger className="h-8 text-xs">
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													{profile.allowedLotTypes.map((type) => (
+														<SelectItem key={type} value={type} className="text-xs">
+															{type}
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">Symbol</Label>
+											<Input
+												className="h-8 text-xs"
+												placeholder="e.g. PANW"
+												value={lotSymbol}
+												onChange={(e) => setLotSymbol(e.target.value)}
+											/>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">Custodian</Label>
+											<Input
+												className="h-8 text-xs"
+												placeholder="e.g. E*TRADE"
+												value={lotCustodian}
+												onChange={(e) => setLotCustodian(e.target.value)}
+											/>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">Account (masked on save)</Label>
+											<Input
+												className="h-8 text-xs"
+												placeholder="Optional"
+												value={lotAccount}
+												onChange={(e) => setLotAccount(e.target.value)}
+											/>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">Issuer</Label>
+											<Input
+												className="h-8 text-xs"
+												placeholder="Issuer name"
+												value={lotIssuer}
+												onChange={(e) => setLotIssuer(e.target.value)}
+											/>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">Qty</Label>
+											<Input
+												className="h-8 text-xs"
+												type="number"
+												step="any"
+												value={lotQty}
+												onChange={(e) => setLotQty(e.target.value)}
+											/>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">Acq. Date</Label>
+											<Input
+												className="h-8 text-xs"
+												type="date"
+												value={lotDate}
+												onChange={(e) => setLotDate(e.target.value)}
+											/>
+										</div>
+										<div className="space-y-1">
+											<Label className="text-xs">FMV (FX) / FX Rate</Label>
+											<div className="flex gap-1">
+												<Input
+													className="h-8 text-xs"
+													type="number"
+													step="any"
+													placeholder="FMV"
+													value={lotFmvFx}
+													onChange={(e) => setLotFmvFx(e.target.value)}
+												/>
+												<Input
+													className="h-8 text-xs w-20"
+													type="number"
+													step="any"
+													placeholder="FX"
+													value={lotFxRate}
+													onChange={(e) => setLotFxRate(e.target.value)}
+												/>
+											</div>
+										</div>
+										<div className="col-span-2 md:col-span-4 flex justify-end">
+											<Button
+												size="sm"
+												className="h-8 text-xs gap-1"
+												disabled={
+													createLotMutation.isPending ||
+													!lotSymbol ||
+													!lotCustodian ||
+													!lotQty ||
+													!lotDate ||
+													!lotFmvFx
+												}
+												onClick={() => createLotMutation.mutate()}
+											>
+												<Plus className="h-3.5 w-3.5" /> Add Lot
+											</Button>
+										</div>
+									</div>
+
+									<Table>
+										<TableHeader>
+											<TableRow>
+												<TableHead className="text-xs">Symbol / Class</TableHead>
+												<TableHead className="text-xs">Custodian</TableHead>
+												<TableHead className="text-xs">Acq. Date</TableHead>
+												<TableHead className="text-xs">India LT Date</TableHead>
+												<TableHead className="text-xs text-right">Open / Acq</TableHead>
+												<TableHead className="text-xs text-right">Cost (INR)</TableHead>
+												<TableHead className="text-xs">Status</TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{lots.length === 0 ? (
+												<TableRow>
+													<TableCell
+														colSpan={7}
+														className="text-center text-xs text-muted-foreground py-6"
+													>
+														No lots recorded yet.
+													</TableCell>
+												</TableRow>
+											) : (
+												lots.map((lot) => (
+													<TableRow key={lot.id}>
+														<TableCell className="text-xs">
+															<div className="font-medium">{lot.symbol}</div>
+															<div className="text-muted-foreground text-[11px]">
+																{lot.assetClass}
+															</div>
+														</TableCell>
+														<TableCell className="text-xs">
+															{lot.custodianName}
+															{lot.custodianAccountMasked && (
+																<div className="font-mono text-[11px] text-muted-foreground">
+																	{lot.custodianAccountMasked}
+																</div>
+															)}
+														</TableCell>
+														<TableCell className="text-xs font-mono">
+															{lot.acquisitionDate}
+														</TableCell>
+														<TableCell className="text-xs font-mono">
+															{lot.indiaLongTermDate}
+														</TableCell>
+														<TableCell className="text-xs text-right font-mono">
+															{lot.qtyOpen} / {lot.qtyAcquired}
+														</TableCell>
+														<TableCell className="text-xs text-right font-mono">
+															{Number(lot.acquisitionCostInr).toLocaleString("en-IN")}
+														</TableCell>
+														<TableCell className="text-xs">
+															<Badge variant="outline" className="text-[10px]">
+																{lot.status}
+															</Badge>
+														</TableCell>
+													</TableRow>
+												))
+											)}
+										</TableBody>
+									</Table>
+								</TabsContent>
+							)}
+
+							{/* Schedule FA Tab (Individual / HUF only) */}
+							{profile.defaultTabs.includes("schedule_fa") && (
+								<TabsContent value="schedule_fa" className="space-y-3 mt-3">
+									<Table>
+										<TableHeader>
+											<TableRow>
+												<TableHead className="text-xs">Calendar Year</TableHead>
+												<TableHead className="text-xs">Assessment Year</TableHead>
+												<TableHead className="text-xs">Ack No.</TableHead>
+												<TableHead className="text-xs">Captured At</TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{faSnapshots.length === 0 ? (
+												<TableRow>
+													<TableCell
+														colSpan={4}
+														className="text-center text-xs text-muted-foreground py-6"
+													>
+														No Schedule FA snapshots stored yet.
+													</TableCell>
+												</TableRow>
+											) : (
+												faSnapshots.map((snap) => (
+													<TableRow key={snap.id}>
+														<TableCell className="text-xs font-mono">
+															CY {snap.calendarYear}
+														</TableCell>
+														<TableCell className="text-xs">
+															{snap.assessmentYear}
+														</TableCell>
+														<TableCell className="text-xs font-mono">
+															{snap.ackNo || "Draft"}
+														</TableCell>
+														<TableCell className="text-xs text-muted-foreground">
+															{new Date(snap.createdAt).toLocaleDateString()}
+														</TableCell>
+													</TableRow>
+												))
+											)}
+										</TableBody>
+									</Table>
+								</TabsContent>
+							)}
+
+							{/* Reinvestment Tab (Individual / HUF only) */}
+							{profile.defaultTabs.includes("reinvestment") && (
+								<TabsContent value="reinvestment" className="space-y-3 mt-3">
+									<Table>
+										<TableHeader>
+											<TableRow>
+												<TableHead className="text-xs">Category</TableHead>
+												<TableHead className="text-xs">Title</TableHead>
+												<TableHead className="text-xs">Target FY</TableHead>
+												<TableHead className="text-xs">Due Date</TableHead>
+												<TableHead className="text-xs text-right">Amount (INR)</TableHead>
+												<TableHead className="text-xs">Status</TableHead>
+											</TableRow>
+										</TableHeader>
+										<TableBody>
+											{reinvestmentItems.length === 0 ? (
+												<TableRow>
+													<TableCell
+														colSpan={6}
+														className="text-center text-xs text-muted-foreground py-6"
+													>
+														No s.54F/86, CGAS, or house lock-in items yet. Add them in Carry-Forward.
+													</TableCell>
+												</TableRow>
+											) : (
+												reinvestmentItems.map((item) => (
+													<TableRow key={item.id}>
+														<TableCell className="text-xs">
+															{formatCategoryLabel(item.category)}
+														</TableCell>
+														<TableCell className="text-xs font-medium">
+															{item.title}
+														</TableCell>
+														<TableCell className="text-xs">
+															{item.targetTaxYear}
+														</TableCell>
+														<TableCell className="text-xs font-mono">
+															{item.dueDate || "—"}
+														</TableCell>
+														<TableCell className="text-xs text-right font-mono">
+															{item.amountInr
+																? Number(item.amountInr).toLocaleString("en-IN")
+																: "—"}
+														</TableCell>
+														<TableCell className="text-xs">
+															<Badge variant="outline" className="text-[10px]">
+																{item.status}
+															</Badge>
+														</TableCell>
+													</TableRow>
+												))
+											)}
+										</TableBody>
+									</Table>
+								</TabsContent>
+							)}
+
+							{/* Carry-Forward Checklist Tab */}
+							<TabsContent value="carry_forward" className="space-y-4 mt-3">
+								<div className="grid grid-cols-2 md:grid-cols-6 gap-2 rounded-md border p-3 bg-muted/20">
+									<div className="col-span-2 md:col-span-2 space-y-1">
+										<Label className="text-xs">Category ({profile.shortLabel})</Label>
+										<Select value={itemCategory} onValueChange={setItemCategory}>
+											<SelectTrigger className="h-8 text-xs">
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												{profile.allowedItemTypes.map((cat) => (
+													<SelectItem key={cat} value={cat} className="text-xs">
+														{formatCategoryLabel(cat)}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</div>
+									<div className="col-span-2 md:col-span-2 space-y-1">
+										<Label className="text-xs">Title</Label>
+										<Input
+											className="h-8 text-xs"
+											placeholder="e.g. Carry-forward STCL / MAT Credit"
+											value={itemTitle}
+											onChange={(e) => setItemTitle(e.target.value)}
+										/>
+									</div>
+									<div className="space-y-1">
+										<Label className="text-xs">Origin FY</Label>
+										<Input
+											className="h-8 text-xs"
+											value={itemOriginYear}
+											onChange={(e) => setItemOriginYear(e.target.value)}
+										/>
+									</div>
+									<div className="space-y-1">
+										<Label className="text-xs">Target FY</Label>
+										<Input
+											className="h-8 text-xs"
+											value={itemTargetYear}
+											onChange={(e) => setItemTargetYear(e.target.value)}
+										/>
+									</div>
+									<div className="space-y-1">
+										<Label className="text-xs">Amount (INR)</Label>
+										<Input
+											className="h-8 text-xs"
+											type="number"
+											value={itemAmount}
+											onChange={(e) => setItemAmount(e.target.value)}
+										/>
+									</div>
+									<div className="space-y-1">
+										<Label className="text-xs">Due Date</Label>
+										<Input
+											className="h-8 text-xs"
+											type="date"
+											value={itemDueDate}
+											onChange={(e) => setItemDueDate(e.target.value)}
+										/>
+									</div>
+									<div className="col-span-2 md:col-span-4 flex items-end justify-end">
+										<Button
+											size="sm"
+											className="h-8 text-xs gap-1"
+											disabled={createItemMutation.isPending || !itemTitle.trim()}
+											onClick={() => createItemMutation.mutate()}
+										>
+											<Plus className="h-3.5 w-3.5" /> Add Carry-Forward Item
+										</Button>
+									</div>
+								</div>
+
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead className="text-xs">Category</TableHead>
+											<TableHead className="text-xs">Title</TableHead>
+											<TableHead className="text-xs">Years</TableHead>
+											<TableHead className="text-xs">Due</TableHead>
+											<TableHead className="text-xs text-right">Amount (INR)</TableHead>
+											<TableHead className="text-xs">Status</TableHead>
+											<TableHead className="text-xs text-right">Action</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{items.length === 0 ? (
+											<TableRow>
+												<TableCell
+													colSpan={7}
+													className="text-center text-xs text-muted-foreground py-6"
+												>
+													No carry-forward items recorded yet.
+												</TableCell>
+											</TableRow>
+										) : (
+											items.map((item) => (
+												<TableRow key={item.id}>
+													<TableCell className="text-xs">
+														{formatCategoryLabel(item.category)}
+													</TableCell>
+													<TableCell className="text-xs font-medium">
+														{item.title}
+													</TableCell>
+													<TableCell className="text-xs whitespace-nowrap">
+														{item.originTaxYear} → {item.targetTaxYear}
+													</TableCell>
+													<TableCell className="text-xs font-mono">
+														{item.dueDate || "—"}
+													</TableCell>
+													<TableCell className="text-xs text-right font-mono">
+														{item.amountInr
+															? Number(item.amountInr).toLocaleString("en-IN")
+															: "—"}
+													</TableCell>
+													<TableCell className="text-xs">
+														<Badge
+															variant={item.status === "DONE" ? "default" : "outline"}
+															className="text-[10px]"
+														>
+															{item.status}
+														</Badge>
+													</TableCell>
+													<TableCell className="text-right">
+														{item.status === "OPEN" && (
+															<Button
+																variant="ghost"
+																size="sm"
+																className="h-7 text-xs gap-1"
+																onClick={() =>
+																	updateItemStatusMutation.mutate({
+																		itemId: item.id,
+																		status: "DONE",
+																	})
+																}
+															>
+																<CheckCircle2 className="h-3.5 w-3.5" /> Done
+															</Button>
+														)}
+													</TableCell>
+												</TableRow>
+											))
+										)}
+									</TableBody>
+								</Table>
+							</TabsContent>
+						</Tabs>
+					</>
+				)}
+			</DialogContent>
+		</Dialog>
+	);
+}

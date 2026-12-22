@@ -41,13 +41,22 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { CATaxMemoryDialog } from "./ca-tax-memory-dialog";
+import { CABulkImportDialog } from "./ca-bulk-import-dialog";
+import {
+	CAClientRelationshipsDialog,
+	type RelationshipNodeRef,
+} from "./ca-client-relationships-dialog";
 import {
 	Building2,
 	CheckCircle2,
 	Copy,
+	Database,
 	ExternalLink,
 	Eye,
 	FilePlus2,
+	FileSpreadsheet,
+	GitFork,
 	Link2,
 	RefreshCw,
 	Search,
@@ -223,6 +232,11 @@ export function CAIndividualClientsPanel({
 	// Quick "+ New Case" Dialog state
 	const [caseModalClient, setCaseModalClient] =
 		useState<IndividualClientRecord | null>(null);
+	const [taxMemoryClient, setTaxMemoryClient] =
+		useState<IndividualClientRecord | null>(null);
+	const [bulkImportOpen, setBulkImportOpen] = useState(false);
+	const [relationshipNode, setRelationshipNode] =
+		useState<RelationshipNodeRef | null>(null);
 	const [newCaseAy, setNewCaseAy] = useState("2026-27");
 	const [newCaseForm, setNewCaseForm] = useState("ITR-1");
 	const [newCaseService, setNewCaseService] = useState("ITR_FILING");
@@ -547,6 +561,15 @@ export function CAIndividualClientsPanel({
 					<Button
 						variant="outline"
 						className="gap-2"
+						onClick={() => setBulkImportOpen(true)}
+						data-testid="btn-bulk-import-clients"
+					>
+						<FileSpreadsheet className="h-4 w-4" />
+						Bulk Import CSV
+					</Button>
+					<Button
+						variant="outline"
+						className="gap-2"
 						onClick={onOpenInviteDialog}
 						data-testid="btn-invite-client"
 					>
@@ -782,6 +805,31 @@ export function CAIndividualClientsPanel({
 																New Case
 															</Button>
 														)}
+														<Button
+															variant="ghost"
+															size="sm"
+															className="h-7 text-xs gap-1"
+															onClick={() => setTaxMemoryClient(client)}
+														>
+															<Database className="h-3.5 w-3.5" />
+															Tax Memory
+														</Button>
+														<Button
+															variant="ghost"
+															size="sm"
+															className="h-7 text-xs gap-1"
+															onClick={() =>
+																setRelationshipNode({
+																	nodeType: "INDIVIDUAL",
+																	id: client.id,
+																	name: client.fullName,
+																	maskedPan: client.maskedPan,
+																})
+															}
+														>
+															<GitFork className="h-3.5 w-3.5" />
+															Links
+														</Button>
 														{(client.consentStatus === "PENDING_CONSENT" ||
 															client.consentStatus === "WALK_IN_ACTIVE") && (
 															<Button
@@ -1471,6 +1519,35 @@ export function CAIndividualClientsPanel({
 					</div>
 				</DialogContent>
 			</Dialog>
+
+			<CATaxMemoryDialog
+				owner={
+					taxMemoryClient
+						? {
+								ownerType: "individual",
+								id: taxMemoryClient.id,
+								label: taxMemoryClient.fullName,
+							}
+						: null
+				}
+				open={Boolean(taxMemoryClient)}
+				onOpenChange={(open) => {
+					if (!open) setTaxMemoryClient(null);
+				}}
+			/>
+
+			<CABulkImportDialog
+				open={bulkImportOpen}
+				onOpenChange={setBulkImportOpen}
+			/>
+
+			<CAClientRelationshipsDialog
+				node={relationshipNode}
+				open={Boolean(relationshipNode)}
+				onOpenChange={(open) => {
+					if (!open) setRelationshipNode(null);
+				}}
+			/>
 		</div>
 	);
 }
