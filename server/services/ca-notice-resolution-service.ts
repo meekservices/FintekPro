@@ -1,4 +1,12 @@
 
+import { eq } from "drizzle-orm";
+import { db } from "../db";
+import { agentItrCases } from "@shared/schema";
+import {
+	buildFaspAiEnvelope,
+	type FaspAiGovernanceEnvelope,
+} from "@shared/ca-assurance-engine";
+
 export interface NoticeInputData {
 	din: string;
 	noticeSection: "143(1)(a)" | "142(1)" | "143(2)" | "148" | "156" | "245" | "139(9)";
@@ -49,6 +57,7 @@ export interface LegalRebuttalDraft {
 	statutoryRulesCited: string[];
 	engineVersion: string;
 	generatedAt: string;
+	faspAiGovernance: FaspAiGovernanceEnvelope;
 }
 
 export interface CitAppealForm35Draft {
@@ -60,6 +69,7 @@ export interface CitAppealForm35Draft {
 		groundText: string; // within 1,000 characters portal limit
 	}[];
 	reliefSought: string;
+	faspAiGovernance: FaspAiGovernanceEnvelope;
 }
 
 /**
@@ -123,6 +133,9 @@ export class CANoticeResolutionService {
 	 * @param input Notice input data
 	 */
 	async reconcileNoticeDiscrepancy(input: NoticeInputData): Promise<{
+		dataSource: "DB_CASE_RECORD" | "STATUTORY_ESTIMATE";
+		engine_version: string;
+		calculation_timestamp: string;
 		summary: {
 			totalProposedAddition: number;
 			totalDemand: number;
@@ -131,38 +144,77 @@ export class CANoticeResolutionService {
 		variances: NoticeReconciliationVariance[];
 	}> {
 		const variances: NoticeReconciliationVariance[] = [];
+		let dbCase: typeof agentItrCases.$inferSelect | null = null;
+		if (input.caseId) {
+			try {
+				const [row] = await db
+					.select()
+					.from(agentItrCases)
+					.where(eq(agentItrCases.id, input.caseId))
+					.limit(1);
+				dbCase = row || null;
+			} catch {
+				dbCase = null;
+			}
+		}
+
+		const dataSource: "DB_CASE_RECORD" | "STATUTORY_ESTIMATE" = dbCase
+			? "DB_CASE_RECORD"
+			: "STATUTORY_ESTIMATE";
 
 		if (input.issueCategory === "CAPITAL_GAINS_MISMATCH") {
+			const realCg = dbCase
+				? Number(dbCase.capitalGainsStcg || 0) +
+					Number(dbCase.capitalGainsLtcg || 0)
+				: Math.max(0, input.proposedAdditionAmount - 125000);
+			const variance = dbCase
+				? Math.abs(input.proposedAdditionAmount - realCg)
+				: input.proposedAdditionAmount;
 			variances.push({
 				head: "Capital Gains under Section 111A / 112A",
-				claimedInItr: Math.max(0, input.proposedAdditionAmount - 125000),
+				claimedInItr: realCg,
 				proposedByCpc: input.proposedAdditionAmount,
-				fintekProVerified: Math.max(0, input.proposedAdditionAmount - 125000),
-				disputedVariance: input.proposedAdditionAmount,
-				reconciliationNote:
-					"CPC computed capital gains on gross sale consideration reported in AIS without adjusting for Section 112A grandfathering (FMV as of 31-Jan-2018) and broker turnover trade expenses.",
+				fintekProVerified: realCg,
+				disputedVariance: variance,
+				reconciliationNote: dbCase
+					? `Reconciled directly against Case ${dbCase.id} filed Schedule CG (₹${realCg.toLocaleString("en-IN")}) vs CPC proposed figure.`
+					: "CPC computed capital gains on gross sale consideration reported in AIS without adjusting for Section 112A grandfathering (FMV as of 31-Jan-2018) and broker turnover trade expenses.",
 				statutorySection: "Section 112A / Section 48",
 			});
 		} else if (input.issueCategory === "TDS_CREDIT_MISMATCH") {
+			const realTds = dbCase
+				? Number(dbCase.tdsPaid || 0) + Number(dbCase.advanceTaxPaid || 0)
+				: input.demandAmount;
+			const variance = dbCase
+				? Math.abs(input.demandAmount - realTds)
+				: input.demandAmount;
 			variances.push({
 				head: "TDS Credit under Section 199 / Rule 37BA",
-				claimedInItr: input.demandAmount,
+				claimedInItr: realTds,
 				proposedByCpc: 0,
-				fintekProVerified: input.demandAmount,
-				disputedVariance: input.demandAmount,
-				reconciliationNote:
-					"TDS deducted by employer or bank was delayed in Form 24Q/26Q filing, leading to temporary absence in 26AS at time of initial CPC batch processing.",
+				fintekProVerified: realTds,
+				disputedVariance: variance,
+				reconciliationNote: dbCase
+					? `Reconciled against Case ${dbCase.id} recorded TDS/Advance Tax (₹${realTds.toLocaleString("en-IN")}).`
+					: "TDS deducted by employer or bank was delayed in Form 24Q/26Q filing, leading to temporary absence in 26AS at time of initial CPC batch processing.",
 				statutorySection: "Section 199 / Rule 37BA",
 			});
 		} else if (input.issueCategory === "DEDUCTION_DISALLOWANCE") {
+			const realDed = dbCase
+				? Number(dbCase.totalDeductions || 0)
+				: input.proposedAdditionAmount;
+			const variance = dbCase
+				? Math.abs(input.proposedAdditionAmount - realDed)
+				: input.proposedAdditionAmount;
 			variances.push({
 				head: "Chapter VI-A Deductions (§ 80C / § 80D / § 80CCD)",
-				claimedInItr: input.proposedAdditionAmount,
+				claimedInItr: realDed,
 				proposedByCpc: 0,
-				fintekProVerified: input.proposedAdditionAmount,
-				disputedVariance: input.proposedAdditionAmount,
-				reconciliationNote:
-					"Deductions disallowed prima facie u/s 143(1)(a)(ii) due to mismatch with Part B of Form 16, though valid eligible receipts are preserved on record.",
+				fintekProVerified: realDed,
+				disputedVariance: variance,
+				reconciliationNote: dbCase
+					? `Reconciled against Case ${dbCase.id} recorded deductions (₹${realDed.toLocaleString("en-IN")}).`
+					: "Deductions disallowed prima facie u/s 143(1)(a)(ii) due to mismatch with Part B of Form 16, though valid eligible receipts are preserved on record.",
 				statutorySection: "Section 143(1)(a) / Section 80C",
 			});
 		} else {
@@ -178,11 +230,16 @@ export class CANoticeResolutionService {
 			});
 		}
 
+		const totalDisputed = variances.reduce((s, v) => s + v.disputedVariance, 0);
+
 		return {
+			dataSource,
+			engine_version: this.engineVersion,
+			calculation_timestamp: new Date().toISOString(),
 			summary: {
 				totalProposedAddition: input.proposedAdditionAmount,
 				totalDemand: input.demandAmount,
-				disputedVariance: input.proposedAdditionAmount,
+				disputedVariance: totalDisputed,
 			},
 			variances,
 		};
@@ -288,6 +345,23 @@ Authorized Representative
 Dated: ${new Date().toLocaleDateString("en-IN")}
 `.trim();
 
+		const confidence =
+			dinValidation.isValidDin && input.issueCategory !== "OTHER" ? 0.86 : 0.68;
+		const faspAiGovernance = buildFaspAiEnvelope({
+			recommendation: `Draft written submission under Section ${input.noticeSection} for AY ${input.assessmentYear} contesting proposed addition of ₹${input.proposedAdditionAmount.toLocaleString("en-IN")}.`,
+			confidenceScore: confidence,
+			factorsConsidered: [
+				`din_valid:${dinValidation.isValidDin}`,
+				`notice_section:${input.noticeSection}`,
+				`issue_category:${input.issueCategory}`,
+				"cbdt_circular_19_2019",
+				...groundDetails.judicialPrecedents.slice(0, 2),
+			],
+			modelVersion: this.engineVersion,
+			investmentOrComplianceHorizon: `response_due_${input.responseDueDate}`,
+			userSegment: "CA_LITIGATION_DESK",
+		});
+
 		return {
 			noticeSection: input.noticeSection,
 			din: input.din,
@@ -308,6 +382,7 @@ Dated: ${new Date().toLocaleDateString("en-IN")}
 			statutoryRulesCited: ["Section 143(1)(a)", "Section 112A", "Section 199", "CBDT Circular 19/2019"],
 			engineVersion: this.engineVersion,
 			generatedAt: new Date().toISOString(),
+			faspAiGovernance,
 		};
 	}
 
@@ -318,6 +393,7 @@ Dated: ${new Date().toLocaleDateString("en-IN")}
 	 * @param clientName Assessee name
 	 */
 	draftCitAppeal(input: NoticeInputData, clientName: string): CitAppealForm35Draft {
+		const dinValidation = this.validateNoticeAndDin(input);
 		const sof = `1. The Appellant, ${clientName}, is an individual tax resident of India who filed return of income for AY ${input.assessmentYear}.\n2. The Assessing Officer / CPC passed an order / intimation making an arbitrary addition of ₹${input.proposedAdditionAmount.toLocaleString("en-IN")} and creating an unwarranted tax demand of ₹${input.demandAmount.toLocaleString("en-IN")}.\n3. The addition was made without considering the written submissions and documentary proofs furnished by the Appellant. Being aggrieved, this appeal is preferred.`;
 
 		const grounds: { groundNumber: number; groundText: string }[] = [
@@ -335,12 +411,28 @@ Dated: ${new Date().toLocaleDateString("en-IN")}
 			},
 		];
 
+		const appealConfidence = dinValidation.isValidDin ? 0.82 : 0.68;
+		const faspAiGovernance = buildFaspAiEnvelope({
+			recommendation: `Draft Form 35 CIT(A) appeal against Section ${input.noticeSection} order/intimation for AY ${input.assessmentYear} (demand ₹${input.demandAmount.toLocaleString("en-IN")}).`,
+			confidenceScore: appealConfidence,
+			factorsConsidered: [
+				`din_valid:${dinValidation.isValidDin}`,
+				`section_appealed:${input.noticeSection}`,
+				"form_35_1000_char_portal_limit",
+				"section_112a_199_statutory_grounds",
+			],
+			modelVersion: this.engineVersion,
+			investmentOrComplianceHorizon: `response_due_${input.responseDueDate}`,
+			userSegment: "CA_APPELLATE_DESK",
+		});
+
 		return {
 			assessmentYear: input.assessmentYear,
 			sectionAppealed: input.noticeSection,
 			statementOfFacts: sof,
 			groundsOfAppeal: grounds,
 			reliefSought: `The Appellant prays that the impugned addition of ₹${input.proposedAdditionAmount.toLocaleString("en-IN")} and demand of ₹${input.demandAmount.toLocaleString("en-IN")} be deleted in full.`,
+			faspAiGovernance,
 		};
 	}
 
@@ -373,6 +465,7 @@ Dated: ${new Date().toLocaleDateString("en-IN")}
 		formattedReplyText: string;
 		engine_version: string;
 		calculation_timestamp: string;
+		faspAiGovernance: FaspAiGovernanceEnvelope;
 	} {
 		const configMap: Record<
 			string,
@@ -446,6 +539,19 @@ ${input.caName || "Authorized Representative / Chartered Accountant"}
 Dated: ${new Date().toLocaleDateString("en-IN")}
 `.trim();
 
+		const faspAiGovernance = buildFaspAiEnvelope({
+			recommendation: `Draft ${input.regime} statutory reply (${cfg.replyForm}) for notice ${input.noticeSection} covering ${input.taxPeriod}.`,
+			confidenceScore: 0.84,
+			factorsConsidered: [
+				`regime:${input.regime}`,
+				`reply_form:${cfg.replyForm}`,
+				...cfg.citations,
+			],
+			modelVersion: this.engineVersion,
+			investmentOrComplianceHorizon: `response_due_${input.responseDueDate}`,
+			userSegment: "CA_CORPORATE_COMPLIANCE_DESK",
+		});
+
 		return {
 			regime: input.regime,
 			noticeSection: input.noticeSection,
@@ -455,6 +561,7 @@ Dated: ${new Date().toLocaleDateString("en-IN")}
 			formattedReplyText,
 			engine_version: this.engineVersion,
 			calculation_timestamp: new Date().toISOString(),
+			faspAiGovernance,
 		};
 	}
 }

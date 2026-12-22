@@ -8467,6 +8467,374 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_ca_entity_workflows_entity ON ca_entity_change_workflows (entity_id);
+
+      -- CA Portal: Individual & HUF Client Roster (Encrypted PAN + DPDP Consent)
+      CREATE TABLE IF NOT EXISTS ca_individual_clients (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        ca_user_id VARCHAR NOT NULL,
+        client_user_id VARCHAR REFERENCES users(id),
+        pan_hash VARCHAR(64) NOT NULL,
+        encrypted_pan TEXT NOT NULL,
+        masked_pan VARCHAR(16) NOT NULL,
+        taxpayer_category VARCHAR(20) NOT NULL,
+        full_name VARCHAR(200) NOT NULL,
+        pan_verified_name VARCHAR(200),
+        pan_verification_status VARCHAR(30) NOT NULL DEFAULT 'unverified',
+        pan_verification_source VARCHAR(40),
+        aadhaar_seeding_status VARCHAR(20) DEFAULT 'UNKNOWN',
+        email VARCHAR(200),
+        mobile VARCHAR(20),
+        date_of_birth VARCHAR(20),
+        residential_status VARCHAR(20) NOT NULL DEFAULT 'RESIDENT',
+        client_origin VARCHAR(30) NOT NULL,
+        consent_status VARCHAR(30) NOT NULL DEFAULT 'PENDING_CONSENT',
+        consent_token_hash VARCHAR(64),
+        consent_token_expires_at TIMESTAMP,
+        consented_at TIMESTAMP,
+        consent_ip_address VARCHAR(64),
+        assessment_year VARCHAR(15),
+        default_itr_form VARCHAR(20),
+        service_type VARCHAR(40) NOT NULL DEFAULT 'ITR_FILING',
+        notes TEXT,
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_ind_clients_ca_user ON ca_individual_clients (ca_user_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_ind_clients_ca_partner ON ca_individual_clients (ca_partner_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_ind_clients_pan_hash ON ca_individual_clients (pan_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_ind_clients_ca_pan ON ca_individual_clients (ca_user_id, pan_hash);
+      CREATE INDEX IF NOT EXISTS idx_ca_ind_clients_consent_token ON ca_individual_clients (consent_token_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_ind_clients_idempotency ON ca_individual_clients (idempotency_key);
+
+      -- CA Portal Wave 1: Client Approval Tokens, SaaS Subscriptions, Fee Schedules & DSC Custody
+      CREATE TABLE IF NOT EXISTS ca_client_approval_tokens (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        case_id VARCHAR NOT NULL REFERENCES agent_itr_cases(id) ON DELETE CASCADE,
+        ca_partner_id VARCHAR NOT NULL,
+        token_hash VARCHAR(64) NOT NULL,
+        computation_snapshot JSONB NOT NULL,
+        statutory_declaration TEXT NOT NULL,
+        status VARCHAR(25) NOT NULL DEFAULT 'PENDING_APPROVAL',
+        expires_at TIMESTAMP NOT NULL,
+        approved_at TIMESTAMP,
+        approver_ip VARCHAR(64),
+        approver_user_agent TEXT,
+        pan_last4_verified BOOLEAN NOT NULL DEFAULT FALSE,
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_approval_token_hash ON ca_client_approval_tokens (token_hash);
+      CREATE INDEX IF NOT EXISTS idx_ca_approval_case_id ON ca_client_approval_tokens (case_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_approval_partner ON ca_client_approval_tokens (ca_partner_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_approval_idempotency ON ca_client_approval_tokens (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_saas_subscriptions (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        subscription_id VARCHAR(60) NOT NULL,
+        ca_user_id VARCHAR NOT NULL,
+        ca_partner_id VARCHAR,
+        tier_key VARCHAR(30) NOT NULL,
+        billing_cycle VARCHAR(20) NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+        supplier_state_code VARCHAR(5) NOT NULL DEFAULT '27',
+        client_state_code VARCHAR(5) NOT NULL DEFAULT '27',
+        base_amount_inr DECIMAL(12, 2) NOT NULL,
+        cgst_amount_inr DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        sgst_amount_inr DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        igst_amount_inr DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        total_payable_inr DECIMAL(12, 2) NOT NULL,
+        sac_code VARCHAR(15) NOT NULL DEFAULT '998315',
+        start_date TIMESTAMP NOT NULL,
+        current_period_end TIMESTAMP NOT NULL,
+        next_billing_date TIMESTAMP NOT NULL,
+        pre_debit_notice_date TIMESTAMP NOT NULL,
+        auto_renew BOOLEAN NOT NULL DEFAULT TRUE,
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_saas_sub_id ON ca_saas_subscriptions (subscription_id);
+      CREATE INDEX IF NOT EXISTS idx_ca_saas_user_status ON ca_saas_subscriptions (ca_user_id, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_saas_idempotency ON ca_saas_subscriptions (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_partner_fee_schedules (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        partner_id VARCHAR NOT NULL,
+        base_fee_itr1 INTEGER NOT NULL DEFAULT 500,
+        base_fee_itr2 INTEGER NOT NULL DEFAULT 1500,
+        base_fee_itr3 INTEGER NOT NULL DEFAULT 3000,
+        base_fee_itr4 INTEGER NOT NULL DEFAULT 2000,
+        base_fee_gst_monthly INTEGER NOT NULL DEFAULT 1500,
+        base_fee_notice_reply INTEGER NOT NULL DEFAULT 2999,
+        base_fee_form_15cb INTEGER NOT NULL DEFAULT 3499,
+        currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_fee_schedule_partner ON ca_partner_fee_schedules (partner_id);
+
+      ALTER TABLE ca_entity_dsc_tokens ADD COLUMN IF NOT EXISTS custody_status VARCHAR(30) NOT NULL DEFAULT 'IN_VAULT';
+      ALTER TABLE ca_entity_dsc_tokens ADD COLUMN IF NOT EXISTS custody_holder VARCHAR(120);
+      ALTER TABLE ca_entity_dsc_tokens ADD COLUMN IF NOT EXISTS last_checked_out_at TIMESTAMP;
+
+      -- CA Portal Wave 2: Firm RBAC, Maker-Checker/EQCR, UDIN Register, ISQM 1 / Peer Review, Working Papers Vault & WIP Billing
+      CREATE TABLE IF NOT EXISTS ca_firm_members (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        member_user_id VARCHAR REFERENCES users(id),
+        full_name VARCHAR(160) NOT NULL,
+        email VARCHAR(200) NOT NULL,
+        icai_membership_number VARCHAR(20),
+        seat_role VARCHAR(30) NOT NULL,
+        department VARCHAR(40) NOT NULL DEFAULT 'DIRECT_TAX',
+        hourly_billing_rate_inr INTEGER NOT NULL DEFAULT 2500,
+        weekly_capacity_hours INTEGER NOT NULL DEFAULT 40,
+        status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+        can_approve_filings BOOLEAN NOT NULL DEFAULT FALSE,
+        can_sign_certificates BOOLEAN NOT NULL DEFAULT FALSE,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_firm_members_partner ON ca_firm_members (ca_partner_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_firm_members_partner_email ON ca_firm_members (ca_partner_id, email);
+
+      CREATE TABLE IF NOT EXISTS ca_engagement_signoffs (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        case_id VARCHAR REFERENCES agent_itr_cases(id) ON DELETE SET NULL,
+        entity_id VARCHAR REFERENCES ca_company_entities(id) ON DELETE SET NULL,
+        client_name VARCHAR(200) NOT NULL,
+        engagement_type VARCHAR(30) NOT NULL,
+        assessment_or_fy VARCHAR(20) NOT NULL,
+        preparer_member_id VARCHAR,
+        preparer_name VARCHAR(160),
+        prepared_at TIMESTAMP,
+        reviewer_member_id VARCHAR,
+        reviewer_name VARCHAR(160),
+        reviewed_at TIMESTAMP,
+        partner_member_id VARCHAR,
+        partner_name VARCHAR(160),
+        partner_approved_at TIMESTAMP,
+        eqcr_required BOOLEAN NOT NULL DEFAULT FALSE,
+        eqcr_reviewer_member_id VARCHAR,
+        eqcr_reviewer_name VARCHAR(160),
+        eqcr_completed_at TIMESTAMP,
+        status VARCHAR(25) NOT NULL DEFAULT 'DRAFT',
+        rejection_reason TEXT,
+        checklist_snapshot JSONB DEFAULT '[]'::jsonb,
+        signoff_hash VARCHAR(64),
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_signoffs_partner_status ON ca_engagement_signoffs (ca_partner_id, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_signoffs_idempotency ON ca_engagement_signoffs (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_udin_register (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        udin VARCHAR(18) NOT NULL,
+        icai_membership_number VARCHAR(12) NOT NULL,
+        document_category VARCHAR(30) NOT NULL,
+        document_description TEXT NOT NULL,
+        client_name VARCHAR(200) NOT NULL,
+        masked_client_pan VARCHAR(16),
+        case_id VARCHAR,
+        entity_id VARCHAR,
+        financial_year VARCHAR(15) NOT NULL,
+        document_date VARCHAR(20) NOT NULL,
+        udin_generated_date VARCHAR(20) NOT NULL,
+        revocation_deadline_date VARCHAR(20) NOT NULL,
+        late_generation_flag BOOLEAN NOT NULL DEFAULT FALSE,
+        verification_status VARCHAR(25) NOT NULL DEFAULT 'FORMAT_VALID',
+        revoked_at TIMESTAMP,
+        revocation_reason TEXT,
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_udin_register_udin ON ca_udin_register (udin);
+      CREATE INDEX IF NOT EXISTS idx_ca_udin_partner_status ON ca_udin_register (ca_partner_id, verification_status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_udin_idempotency ON ca_udin_register (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_quality_compliance_records (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        record_type VARCHAR(35) NOT NULL,
+        client_name VARCHAR(200) NOT NULL,
+        masked_client_pan VARCHAR(16),
+        case_id VARCHAR,
+        entity_id VARCHAR,
+        financial_year VARCHAR(15) NOT NULL,
+        risk_score INTEGER NOT NULL DEFAULT 20,
+        risk_rating VARCHAR(20) NOT NULL DEFAULT 'LOW',
+        eqcr_triggered BOOLEAN NOT NULL DEFAULT FALSE,
+        independence_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+        conflict_disclosure TEXT,
+        engagement_scope TEXT,
+        fee_agreed_inr DECIMAL(14, 2) DEFAULT 0,
+        signed_by_client_at TIMESTAMP,
+        signed_by_partner_at TIMESTAMP,
+        status VARCHAR(25) NOT NULL DEFAULT 'DRAFT',
+        checklist_items JSONB DEFAULT '[]'::jsonb,
+        document_hash VARCHAR(64),
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_quality_partner_type ON ca_quality_compliance_records (ca_partner_id, record_type);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_quality_idempotency ON ca_quality_compliance_records (idempotency_key);
+
+      CREATE TABLE IF NOT EXISTS ca_working_papers (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        case_id VARCHAR,
+        entity_id VARCHAR,
+        client_name VARCHAR(200) NOT NULL,
+        financial_year VARCHAR(15) NOT NULL,
+        folder_section VARCHAR(30) NOT NULL,
+        index_code VARCHAR(20) NOT NULL,
+        title VARCHAR(200) NOT NULL,
+        file_name VARCHAR(255) NOT NULL,
+        mime_type VARCHAR(100) NOT NULL DEFAULT 'application/pdf',
+        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        storage_path TEXT,
+        sha256_checksum VARCHAR(64) NOT NULL,
+        version_number INTEGER NOT NULL DEFAULT 1,
+        uploaded_by VARCHAR(160) NOT NULL,
+        reviewed_by VARCHAR(160),
+        reviewed_at TIMESTAMP,
+        worm_locked BOOLEAN NOT NULL DEFAULT FALSE,
+        worm_locked_at TIMESTAMP,
+        retention_until VARCHAR(20) NOT NULL,
+        notes TEXT,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_workpapers_partner_folder ON ca_working_papers (ca_partner_id, folder_section);
+      CREATE INDEX IF NOT EXISTS idx_ca_workpapers_case ON ca_working_papers (case_id);
+
+      CREATE TABLE IF NOT EXISTS ca_engagement_time_entries (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        member_id VARCHAR REFERENCES ca_firm_members(id) ON DELETE SET NULL,
+        member_name VARCHAR(160) NOT NULL,
+        case_id VARCHAR,
+        entity_id VARCHAR,
+        client_name VARCHAR(200) NOT NULL,
+        work_category VARCHAR(30) NOT NULL,
+        work_date VARCHAR(20) NOT NULL,
+        duration_minutes INTEGER NOT NULL,
+        billable BOOLEAN NOT NULL DEFAULT TRUE,
+        hourly_rate_inr DECIMAL(10, 2) NOT NULL,
+        billable_amount_inr DECIMAL(12, 2) NOT NULL,
+        billed_status VARCHAR(20) NOT NULL DEFAULT 'WIP',
+        invoice_number VARCHAR(60),
+        sac_code VARCHAR(15) NOT NULL DEFAULT '998221',
+        notes TEXT,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_time_entries_partner_status ON ca_engagement_time_entries (ca_partner_id, billed_status);
+
+      -- CA Portal Wave 4: White-Label Firm Branding & Automated PBC Chasing
+      CREATE TABLE IF NOT EXISTS ca_firm_branding_profiles (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        partner_id VARCHAR NOT NULL,
+        firm_display_name VARCHAR(200) NOT NULL,
+        custom_subdomain_slug VARCHAR(80),
+        logo_url TEXT,
+        primary_color_hex VARCHAR(16) NOT NULL DEFAULT '#4f46e5',
+        letterhead_address TEXT,
+        icai_frn VARCHAR(30),
+        footer_disclaimer TEXT,
+        whatsapp_sender_name VARCHAR(120),
+        auto_chase_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        chase_cadence_days INTEGER NOT NULL DEFAULT 3,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_branding_partner ON ca_firm_branding_profiles (partner_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_branding_slug ON ca_firm_branding_profiles (custom_subdomain_slug);
+
+      CREATE TABLE IF NOT EXISTS ca_pbc_document_requests (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        case_id VARCHAR,
+        client_name VARCHAR(200) NOT NULL,
+        client_email VARCHAR(200),
+        client_mobile VARCHAR(20),
+        assessment_or_fy VARCHAR(20) NOT NULL DEFAULT 'AY 2026-27',
+        requested_documents JSONB NOT NULL DEFAULT '[]'::jsonb,
+        due_date VARCHAR(20) NOT NULL,
+        escalation_level INTEGER NOT NULL DEFAULT 0,
+        status VARCHAR(25) NOT NULL DEFAULT 'OPEN',
+        last_chased_at TIMESTAMP,
+        chase_count INTEGER NOT NULL DEFAULT 0,
+        last_channel VARCHAR(20),
+        idempotency_key VARCHAR(120),
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_pbc_partner_status ON ca_pbc_document_requests (ca_partner_id, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_pbc_idempotency ON ca_pbc_document_requests (idempotency_key);
+
+      -- Wave 5: Enterprise Assurance, Tamper-Evident WORM Audit Trail & Security Policies
+      CREATE TABLE IF NOT EXISTS ca_worm_audit_events (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        ca_partner_id VARCHAR NOT NULL,
+        actor_user_id VARCHAR,
+        event_type VARCHAR(50) NOT NULL,
+        entity_type VARCHAR(40) NOT NULL,
+        entity_id VARCHAR(120) NOT NULL,
+        input_context JSONB NOT NULL DEFAULT '{}'::jsonb,
+        output_summary TEXT NOT NULL,
+        confidence_score NUMERIC(5, 2),
+        factors_considered JSONB NOT NULL DEFAULT '[]'::jsonb,
+        model_version VARCHAR(80) NOT NULL,
+        mandatory_disclaimer TEXT,
+        human_reviewed BOOLEAN NOT NULL DEFAULT false,
+        reviewed_by VARCHAR(150),
+        reviewed_at TIMESTAMP,
+        prev_event_hash VARCHAR(64) NOT NULL,
+        event_hash VARCHAR(64) NOT NULL,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ca_worm_audit_partner_created ON ca_worm_audit_events (ca_partner_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_ca_worm_audit_event_type ON ca_worm_audit_events (ca_partner_id, event_type);
+
+      CREATE TABLE IF NOT EXISTS ca_security_policies (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        partner_id VARCHAR NOT NULL,
+        mfa_enforced_for_team BOOLEAN NOT NULL DEFAULT true,
+        allowed_ip_cidrs JSONB NOT NULL DEFAULT '[]'::jsonb,
+        session_timeout_minutes INTEGER NOT NULL DEFAULT 30,
+        require_pan_masking_in_exports BOOLEAN NOT NULL DEFAULT true,
+        require_human_approval_for_ai_drafts BOOLEAN NOT NULL DEFAULT true,
+        dpdp_data_retention_years INTEGER NOT NULL DEFAULT 8,
+        soc2_last_assessed_at TIMESTAMP,
+        iso27001_last_assessed_at TIMESTAMP,
+        source VARCHAR(20) NOT NULL DEFAULT 'api',
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_security_policy_partner ON ca_security_policies (partner_id);
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");

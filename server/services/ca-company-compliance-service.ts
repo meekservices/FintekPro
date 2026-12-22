@@ -322,13 +322,17 @@ export class CACompanyComplianceService {
 		}
 
 		const itrForm =
-			entity.entityType === "LLP" || entity.entityType === "PARTNERSHIP"
+			entity.entityType === "LLP" ||
+			entity.entityType === "PARTNERSHIP" ||
+			entity.entityType === "AOP_BOI"
 				? "ITR-5"
 				: entity.entityType === "PRIVATE_LIMITED" ||
 						entity.entityType === "PUBLIC_LIMITED" ||
 						entity.entityType === "OPC"
 					? "ITR-6"
-					: "ITR-3/ITR-4";
+					: entity.entityType === "TRUST"
+						? "ITR-7"
+						: "ITR-3/ITR-4";
 		const itrDueDate =
 			entity.isTaxAuditApplicable ||
 			["PRIVATE_LIMITED", "PUBLIC_LIMITED", "OPC"].includes(entity.entityType)

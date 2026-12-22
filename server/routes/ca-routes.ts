@@ -3,7 +3,13 @@ import { taxAmendmentService } from "../services/tax-amendment-service";
 import { Router, Request, Response } from "express";
 import { db } from "../db";
 import { eq, and, sql, desc, ilike, or, inArray } from "drizzle-orm";
-import { partners, caProfiles, agentItrCases, users } from "@shared/schema";
+import {
+	partners,
+	caProfiles,
+	caPartnerFeeSchedules,
+	agentItrCases,
+	users,
+} from "@shared/schema";
 import { caAssignmentService } from "../services/ca-assignment-service";
 import { caCaseService } from "../services/ca-case-service";
 import { caReconciliationService } from "../services/ca-reconciliation-service";
@@ -11,13 +17,40 @@ import { caCertificationService } from "../services/ca-certification-service";
 import { caItdParserService } from "../services/ca-itd-parser-service";
 import { caAdvanceTaxService } from "../services/ca-advance-tax-service";
 import { caScheduleFaService } from "../services/ca-schedule-fa-service";
-import { caDscService } from "../services/ca-dsc-service";
+import { caDscService, type DscCustodyStatus } from "../services/ca-dsc-service";
 import { caClientApprovalService } from "../services/ca-client-approval-service";
+import { caSaasSubscriptionService } from "../services/ca-saas-subscription-service";
+import {
+	caFirmGovernanceService,
+	CAGovernanceError,
+} from "../services/ca-firm-governance-service";
+import { caClientChasingService } from "../services/ca-client-chasing-service";
+import {
+	caAssuranceService,
+	maskPanForAudit,
+} from "../services/ca-assurance-service";
+import { crossBorderTaxService } from "../services/cross-border-tax-service";
+import { fatcaCrsService } from "../services/fatca-crs-service";
+import { taxLawEngine } from "../services/tax-law-engine";
+import {
+	DTAA_TREATY_MATRIX,
+	ITD_COUNTRY_CATALOG,
+	screenTransferPricingAndBeps,
+	convertMultiCurrencySummary,
+	CA_INTL_TAX_ENGINE_VERSION,
+} from "@shared/ca-international-tax-engine";
 import { caNoticeResolutionService } from "../services/ca-notice-resolution-service";
 import { caGstReconciliationService } from "../services/ca-gst-reconciliation-service";
 import { caMsmeAuditService } from "../services/ca-msme-audit-service";
 import { caComplianceCalendarService, type CalendarRegime } from "../services/ca-compliance-calendar-service";
 import { caCompanyComplianceService } from "../services/ca-company-compliance-service";
+import {
+	caIndividualClientService,
+	CAIndividualClientError,
+	validateIndividualPan,
+} from "../services/ca-individual-client-service";
+import { caRevisedItrService } from "../services/ca-revised-itr-service";
+import { classifyPanEntity } from "@shared/pan-entity-classifier";
 import { verifyICAIMembership } from "../services/icai-verification-service";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -28,6 +61,11 @@ import {
 	requireAgentPortal,
 	injectRoleInfo,
 } from "../middleware/roleMiddleware";
+import {
+	requireCaPartnerOwnership,
+	requireCaCaseOwnership,
+	resolveOwnedCaIdentities,
+} from "../middleware/caOwnershipMiddleware";
 
 interface AuthRequest extends Request {
 	user?: {
@@ -107,6 +145,278 @@ const caRegistrationSchema = z.object({
 	bankAccountHolderName: z.string().min(3),
 	bio: z.string().optional(),
 });
+
+// --- PUBLIC VERIFIED CA DIRECTORY (NO SENSITIVE PII) ---
+
+router.get("/directory", async (_req: Request, res: Response): Promise<void> => {
+	try {
+		const verified = await db
+			.select({
+				id: partners.id,
+				name: partners.companyName,
+				firmName: partners.caFirmName,
+				membershipType: partners.icaiMembershipType,
+				specializations: partners.caSpecializations,
+				city: partners.caCity,
+				state: partners.caState,
+				experienceYears: partners.caExperienceYears,
+				rating: partners.caAverageRating,
+				totalRatings: partners.caTotalRatings,
+				completedCases: partners.caCompletedCases,
+				responseTime: partners.caResponseTime,
+				availability: partners.caAvailability,
+			})
+			.from(partners)
+			.where(
+				and(
+					eq(partners.partnerType, "chartered_accountant"),
+					eq(partners.isActive, true),
+					eq(partners.isVerified, true),
+					eq(partners.caVerificationStatus, "verified"),
+				),
+			)
+			.orderBy(desc(partners.caCompletedCases));
+
+		const totalVerifiedCAs = verified.length;
+		const totalReturnsFiled = verified.reduce(
+			(sum, ca) => sum + Number(ca.completedCases || 0),
+			0,
+		);
+		const rated = verified.filter((ca) => ca.rating !== null);
+		const avgRating =
+			rated.length > 0
+				? Number(
+						(
+							rated.reduce((s, ca) => s + Number.parseFloat(String(ca.rating)), 0) /
+							rated.length
+						).toFixed(1),
+					)
+				: null;
+
+		res.json({
+			success: true,
+			data: {
+				cas: verified.map((ca) => ({
+					id: ca.id,
+					name: ca.name,
+					firmName: ca.firmName,
+					membershipType: ca.membershipType || "ACA",
+					specializations: ca.specializations || [],
+					city: ca.city || "",
+					state: ca.state || "",
+					experienceYears: ca.experienceYears ?? 0,
+					rating: Number.parseFloat(String(ca.rating || "0")),
+					totalRatings: ca.totalRatings ?? 0,
+					completedCases: ca.completedCases ?? 0,
+					responseTime: ca.responseTime || "24h",
+					availability: ca.availability || "available",
+				})),
+				stats: {
+					totalVerifiedCAs,
+					totalReturnsFiled,
+					avgRating,
+				},
+			},
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (error: unknown) {
+		logger.error("Error loading public CA directory:", error);
+		res.status(500).json({
+			success: false,
+			error_code: "CA_DIRECTORY_FAILED",
+			message: "Failed to load verified CA directory",
+			retryable: true,
+		});
+	}
+});
+
+// --- CA PARTNER FEE SCHEDULE & PRACTICE PROFILE SETTINGS ---
+
+const feeScheduleUpdateSchema = z.object({
+	baseFeeItr1: z.coerce.number().int().min(0).max(500000),
+	baseFeeItr2: z.coerce.number().int().min(0).max(500000),
+	baseFeeItr3: z.coerce.number().int().min(0).max(500000),
+	baseFeeItr4: z.coerce.number().int().min(0).max(500000),
+	baseFeeGstMonthly: z.coerce.number().int().min(0).max(500000).default(1500),
+	baseFeeNoticeReply: z.coerce.number().int().min(0).max(500000).default(2999),
+	baseFeeForm15cb: z.coerce.number().int().min(0).max(500000).default(3499),
+});
+
+const caProfileUpdateSchema = z.object({
+	caFirmName: z.string().max(200).optional(),
+	caMaxCasesPerMonth: z.coerce.number().int().min(1).max(1000).optional(),
+	caResponseTime: z.enum(["4h", "12h", "24h", "48h"]).optional(),
+	caBio: z.string().max(1500).optional(),
+	caSpecializations: z.array(z.string().max(60)).max(20).optional(),
+});
+
+router.get(
+	"/fees/:partnerId",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	requireCaPartnerOwnership(),
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const { partnerId } = req.params;
+			const [schedule] = await db
+				.select()
+				.from(caPartnerFeeSchedules)
+				.where(eq(caPartnerFeeSchedules.partnerId, partnerId))
+				.limit(1);
+
+			res.json({
+				success: true,
+				data: schedule || {
+					partnerId,
+					baseFeeItr1: 500,
+					baseFeeItr2: 1500,
+					baseFeeItr3: 3000,
+					baseFeeItr4: 2000,
+					baseFeeGstMonthly: 1500,
+					baseFeeNoticeReply: 2999,
+					baseFeeForm15cb: 3499,
+					currency: "INR",
+				},
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			logger.error("Error fetching CA fee schedule:", error);
+			res.status(500).json({
+				success: false,
+				error_code: "CA_FEES_FETCH_FAILED",
+				message: "Failed to fetch fee schedule",
+				retryable: true,
+			});
+		}
+	},
+);
+
+router.patch(
+	"/fees/:partnerId",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	requireCaPartnerOwnership(),
+	async (req: Request, res: Response): Promise<void> => {
+		const parsed = feeScheduleUpdateSchema.safeParse(req.body);
+		if (!parsed.success) {
+			res.status(400).json({
+				success: false,
+				error_code: "VALIDATION_ERROR",
+				message: parsed.error.message,
+				retryable: false,
+			});
+			return;
+		}
+		try {
+			const { partnerId } = req.params;
+			const now = new Date();
+			const [existing] = await db
+				.select({ id: caPartnerFeeSchedules.id })
+				.from(caPartnerFeeSchedules)
+				.where(eq(caPartnerFeeSchedules.partnerId, partnerId))
+				.limit(1);
+
+			const [saved] = existing
+				? await db
+						.update(caPartnerFeeSchedules)
+						.set({ ...parsed.data, updatedAt: now })
+						.where(eq(caPartnerFeeSchedules.partnerId, partnerId))
+						.returning()
+				: await db
+						.insert(caPartnerFeeSchedules)
+						.values({
+							partnerId,
+							...parsed.data,
+							currency: "INR",
+							source: "api",
+							createdAt: now,
+							updatedAt: now,
+						})
+						.returning();
+
+			res.json({
+				success: true,
+				data: saved,
+				meta: { timestamp: now.toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			logger.error("Error updating CA fee schedule:", error);
+			res.status(500).json({
+				success: false,
+				error_code: "CA_FEES_UPDATE_FAILED",
+				message: "Failed to update fee schedule",
+				retryable: true,
+			});
+		}
+	},
+);
+
+router.patch(
+	"/profile/:partnerId",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	requireCaPartnerOwnership(),
+	async (req: Request, res: Response): Promise<void> => {
+		const parsed = caProfileUpdateSchema.safeParse(req.body);
+		if (!parsed.success) {
+			res.status(400).json({
+				success: false,
+				error_code: "VALIDATION_ERROR",
+				message: parsed.error.message,
+				retryable: false,
+			});
+			return;
+		}
+		try {
+			const { partnerId } = req.params;
+			const [updated] = await db
+				.update(partners)
+				.set({ ...parsed.data, updatedAt: new Date() })
+				.where(
+					and(
+						eq(partners.id, partnerId),
+						eq(partners.partnerType, "chartered_accountant"),
+					),
+				)
+				.returning({
+					id: partners.id,
+					companyName: partners.companyName,
+					caFirmName: partners.caFirmName,
+					caMaxCasesPerMonth: partners.caMaxCasesPerMonth,
+					caResponseTime: partners.caResponseTime,
+					caBio: partners.caBio,
+					caSpecializations: partners.caSpecializations,
+				});
+
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "CA_PARTNER_NOT_FOUND",
+					message: "CA profile not found",
+					retryable: false,
+				});
+				return;
+			}
+
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			logger.error("Error updating CA profile:", error);
+			res.status(500).json({
+				success: false,
+				error_code: "CA_PROFILE_UPDATE_FAILED",
+				message: "Failed to update practice settings",
+				retryable: true,
+			});
+		}
+	},
+);
 
 router.post("/register", async (req: Request, res: Response): Promise<void> => {
 	try {
@@ -342,6 +652,7 @@ router.get(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { partnerId } = req.params;
@@ -400,6 +711,7 @@ router.get(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { partnerId } = req.params;
@@ -432,6 +744,7 @@ router.get(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId } = req.params;
@@ -464,6 +777,7 @@ router.patch(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId } = req.params;
@@ -501,6 +815,7 @@ router.patch(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId } = req.params;
@@ -523,6 +838,7 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId } = req.params;
@@ -551,6 +867,7 @@ router.patch(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId, queryIndex } = req.params;
@@ -579,6 +896,7 @@ router.patch(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId } = req.params;
@@ -602,6 +920,7 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId, aisData, form26asData } = req.body;
@@ -660,6 +979,7 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership("partnerId", ["caPartnerId"]),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const draft = await caCertificationService.draftForm15CB(req.body);
@@ -678,6 +998,7 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership("partnerId", ["caPartnerId"]),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const cert = await caCertificationService.generateNetWorthCertificate(req.body);
@@ -696,6 +1017,7 @@ router.get(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { partnerId } = req.params;
@@ -712,6 +1034,7 @@ router.patch(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { partnerId } = req.params;
@@ -754,6 +1077,8 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership(),
+	requireCaPartnerOwnership("partnerId", ["caPartnerId"]),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId } = req.params;
@@ -1260,6 +1585,7 @@ router.get(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const user = (req as AuthRequest).user;
@@ -1267,7 +1593,10 @@ router.get(
 				res.status(401).json({ success: false, error: "Unauthorized" });
 				return;
 			}
-			const caUserId = user.id;
+			const owned = await resolveOwnedCaIdentities(user);
+			const clientIdsScope = owned.allCaIds.includes(req.params.partnerId)
+				? owned.allCaIds
+				: [req.params.partnerId];
 
 			const clientCases = await db
 				.select({
@@ -1282,7 +1611,7 @@ router.get(
 					createdAt: agentItrCases.createdAt,
 				})
 				.from(agentItrCases)
-				.where(eq(agentItrCases.caId, caUserId))
+				.where(inArray(agentItrCases.caId, clientIdsScope))
 				.orderBy(desc(agentItrCases.createdAt));
 
 			const uniqueClientIds = [...new Set(clientCases.map((c) => c.clientId))];
@@ -1528,6 +1857,7 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaCaseOwnership("caseId", true),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { rawJson, caseId } = req.body;
@@ -1601,10 +1931,11 @@ router.get(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership(),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { partnerId } = req.params;
-			const tokens = caDscService.listTokens(partnerId);
+			const tokens = await caDscService.listTokens(partnerId);
 			res.json({ success: true, tokens });
 		} catch (error: unknown) {
 			logger.error("Error listing DSC tokens:", error);
@@ -1618,6 +1949,7 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership("partnerId", ["partnerId", "caPartnerId"]),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { partnerId, token } = req.body;
@@ -1625,11 +1957,68 @@ router.post(
 				res.status(400).json({ success: false, error: "Partner ID and token details required" });
 				return;
 			}
-			const created = caDscService.registerToken(partnerId, token);
-			res.json({ success: true, token: created });
+			const created = await caDscService.registerToken(partnerId, token);
+			res.status(201).json({ success: true, token: created });
 		} catch (error: unknown) {
 			logger.error("Error registering DSC token:", error);
 			res.status(500).json({ success: false, error: "Failed to register DSC token" });
+		}
+	},
+);
+
+router.patch(
+	"/tools/dsc/:tokenId/custody",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	requireCaPartnerOwnership("partnerId", ["partnerId", "caPartnerId"]),
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const { tokenId } = req.params;
+			const { partnerId, custodyStatus, custodyHolder } = req.body;
+			const allowed: DscCustodyStatus[] = [
+				"IN_VAULT",
+				"CHECKED_OUT",
+				"LOST",
+				"RETURNED_TO_CLIENT",
+			];
+			if (!partnerId || !allowed.includes(custodyStatus)) {
+				res.status(400).json({
+					success: false,
+					error_code: "INVALID_CUSTODY_UPDATE",
+					message: "Valid partnerId and custodyStatus are required",
+					retryable: false,
+				});
+				return;
+			}
+			const updated = await caDscService.updateCustody(
+				partnerId,
+				tokenId,
+				custodyStatus,
+				custodyHolder,
+			);
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "DSC_TOKEN_NOT_FOUND",
+					message: "DSC token not found for this partner",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			logger.error("Error updating DSC custody:", error);
+			res.status(500).json({
+				success: false,
+				error_code: "DSC_CUSTODY_UPDATE_FAILED",
+				message: "Failed to update DSC custody status",
+				retryable: true,
+			});
 		}
 	},
 );
@@ -1639,6 +2028,8 @@ router.post(
 	requireAuth,
 	injectRoleInfo,
 	requirePartnerPortal,
+	requireCaPartnerOwnership("partnerId", ["caPartnerId", "partnerId"]),
+	requireCaCaseOwnership("caseId", false),
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { caseId, caPartnerId } = req.body;
@@ -1650,8 +2041,14 @@ router.post(
 			const protocol = req.headers["x-forwarded-proto"] || "https";
 			const host = req.headers["x-forwarded-host"] || req.headers.host || "fintekpro.com";
 			const baseUrl = `${protocol}://${host}`;
+			const idempotencyKey = req.get("x-idempotency-key") || undefined;
 
-			const sheet = await caClientApprovalService.generateApprovalSheet(caseId, caPartnerId, baseUrl);
+			const sheet = await caClientApprovalService.generateApprovalSheet(
+				caseId,
+				caPartnerId,
+				baseUrl,
+				idempotencyKey,
+			);
 			res.json({ success: true, sheet });
 		} catch (error: unknown) {
 			logger.error("Error generating client approval sheet:", error);
@@ -1663,18 +2060,206 @@ router.post(
 	},
 );
 
+router.get(
+	"/tools/client-approval/preview/:token",
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const { token } = req.params;
+			const preview = await caClientApprovalService.getApprovalPreview(token);
+			if (!preview) {
+				res.status(404).json({
+					success: false,
+					error_code: "APPROVAL_TOKEN_NOT_FOUND",
+					message: "Invalid approval link",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: preview,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			logger.error("Error fetching approval preview:", error);
+			res.status(500).json({
+				success: false,
+				error_code: "APPROVAL_PREVIEW_FAILED",
+				message: "Failed to load computation summary",
+				retryable: true,
+			});
+		}
+	},
+);
+
 router.post(
 	"/tools/client-approval/verify/:token",
 	async (req: Request, res: Response): Promise<void> => {
 		try {
 			const { token } = req.params;
-			const result = await caClientApprovalService.verifyApproval(token);
+			const result = await caClientApprovalService.verifyApproval(token, {
+				panLast4: req.body?.panLast4,
+				ipAddress: req.ip,
+				userAgent: req.get("user-agent") || undefined,
+			});
 			res.json(result);
 		} catch (error: unknown) {
 			logger.error("Error verifying client approval:", error);
+			const msg = error instanceof Error ? error.message : "Failed to verify approval";
+			const statusCode =
+				msg.includes("Invalid") || msg.includes("expired") || msg.includes("revoked")
+					? 400
+					: msg.includes("already been approved")
+						? 409
+						: msg.includes("Last 4")
+							? 403
+							: 500;
+			res.status(statusCode).json({
+				success: false,
+				error: msg,
+				message: msg,
+			});
+		}
+	},
+);
+
+// --- CA PRACTICE SAAS SUBSCRIPTIONS (PARTNER-SCOPED, DB-PERSISTED) ---
+
+const caSaasInvoiceSchema = z.object({
+	tierKey: z.enum(["CA_STARTER", "CA_PROFESSIONAL", "CA_ENTERPRISE"]),
+	billingCycle: z.enum(["MONTHLY", "ANNUAL"]),
+	supplierStateCode: z.string().min(2).max(5).optional(),
+	clientStateCode: z.string().min(2).max(5).optional(),
+});
+
+router.get(
+	"/saas/tiers",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (_req: Request, res: Response): Promise<void> => {
+		res.json({
+			success: true,
+			data: caSaasSubscriptionService.getAvailableTiers(),
+			meta: { timestamp: new Date().toISOString(), version: "1.1" },
+		});
+	},
+);
+
+router.post(
+	"/saas/invoice-preview",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: Request, res: Response): Promise<void> => {
+		const parsed = caSaasInvoiceSchema.safeParse(req.body);
+		if (!parsed.success) {
+			res.status(400).json({
+				success: false,
+				error_code: "VALIDATION_ERROR",
+				message: parsed.error.message,
+				retryable: false,
+			});
+			return;
+		}
+		try {
+			const invoice = caSaasSubscriptionService.calculateInvoice(parsed.data);
+			res.json({
+				success: true,
+				data: invoice,
+				meta: { timestamp: new Date().toISOString(), version: "1.1" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "INVOICE_CALCULATION_ERROR",
+				message: error instanceof Error ? error.message : "Failed to preview invoice",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.get(
+	"/saas/subscription",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const userId = req.user?.id;
+			if (!userId) {
+				res.status(401).json({ success: false, error: "Authentication required" });
+				return;
+			}
+			const subscription = await caSaasSubscriptionService.getActiveSubscription(userId);
+			res.json({
+				success: true,
+				data: subscription,
+				meta: { timestamp: new Date().toISOString(), version: "1.1" },
+			});
+		} catch (error: unknown) {
+			logger.error("Error fetching CA SaaS subscription:", error);
 			res.status(500).json({
 				success: false,
-				error: error instanceof Error ? error.message : "Failed to verify approval",
+				error_code: "CA_SAAS_FETCH_FAILED",
+				message: "Failed to fetch subscription",
+				retryable: true,
+			});
+		}
+	},
+);
+
+router.post(
+	"/saas/subscribe",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		const userId = req.user?.id;
+		if (!userId) {
+			res.status(401).json({ success: false, error: "Authentication required" });
+			return;
+		}
+		const parsed = caSaasInvoiceSchema.safeParse(req.body);
+		if (!parsed.success) {
+			res.status(400).json({
+				success: false,
+				error_code: "VALIDATION_ERROR",
+				message: parsed.error.message,
+				retryable: false,
+			});
+			return;
+		}
+		try {
+			const owned = await resolveOwnedCaIdentities({ id: userId, email: req.user?.email });
+			const idempotencyKey = req.get("x-idempotency-key") || undefined;
+			const result = await caSaasSubscriptionService.createOrUpgradeSubscription({
+				caUserId: userId,
+				caPartnerId: owned.partnerIds[0] || undefined,
+				tierKey: parsed.data.tierKey,
+				billingCycle: parsed.data.billingCycle,
+				supplierStateCode: parsed.data.supplierStateCode,
+				clientStateCode: parsed.data.clientStateCode,
+				idempotencyKey,
+			});
+			res.status(result.replayed ? 200 : 201).json({
+				success: true,
+				data: result.subscription,
+				invoice: result.invoice,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "1.1",
+					replayed: result.replayed,
+				},
+			});
+		} catch (error: unknown) {
+			logger.error("Error activating CA SaaS subscription:", error);
+			res.status(500).json({
+				success: false,
+				error_code: "CA_SAAS_SUBSCRIBE_FAILED",
+				message: error instanceof Error ? error.message : "Failed to activate subscription",
+				retryable: true,
 			});
 		}
 	},
@@ -1736,6 +2321,40 @@ router.post(
 				caName || "Authorized Representative",
 				icaiNumber,
 			);
+			try {
+				const authReq = req as AuthRequest;
+				const owned = authReq.user?.id
+					? await resolveOwnedCaIdentities({
+							id: authReq.user.id,
+							email: authReq.user.email,
+						})
+					: { partnerIds: [] as string[] };
+				const targetPartnerId = owned.partnerIds[0];
+				if (targetPartnerId) {
+					await caAssuranceService.appendWormAuditEvent(targetPartnerId, {
+						actorUserId: authReq.user?.id,
+						eventType: "NOTICE_REBUTTAL_DRAFTED",
+						entityType: "IT_NOTICE",
+						entityId: String(notice.din || notice.noticeSection || "UNKNOWN"),
+						inputContext: {
+							noticeSection: notice.noticeSection,
+							assessmentYear: notice.assessmentYear,
+							issueCategory: notice.issueCategory,
+							maskedPan: maskPanForAudit(clientPan),
+							demandAmount: notice.demandAmount,
+						},
+						outputSummary: draft.faspAiGovernance.recommendation,
+						confidenceScore: draft.faspAiGovernance.confidence_score,
+						factorsConsidered: draft.faspAiGovernance.factors_considered,
+						modelVersion: draft.faspAiGovernance.model_version,
+						mandatoryDisclaimer: draft.faspAiGovernance.mandatory_disclaimer,
+					});
+				}
+			} catch (auditErr) {
+				logger.warn("Non-fatal: failed to persist NOTICE_REBUTTAL_DRAFTED WORM event", {
+					error: auditErr instanceof Error ? auditErr.message : String(auditErr),
+				});
+			}
 			res.json({ success: true, draft });
 		} catch (error: unknown) {
 			res.status(500).json({
@@ -1755,6 +2374,38 @@ router.post(
 		try {
 			const { notice, clientName } = req.body;
 			const draft = caNoticeResolutionService.draftCitAppeal(notice, clientName || "Appellant");
+			try {
+				const authReq = req as AuthRequest;
+				const owned = authReq.user?.id
+					? await resolveOwnedCaIdentities({
+							id: authReq.user.id,
+							email: authReq.user.email,
+						})
+					: { partnerIds: [] as string[] };
+				const targetPartnerId = owned.partnerIds[0];
+				if (targetPartnerId && notice) {
+					await caAssuranceService.appendWormAuditEvent(targetPartnerId, {
+						actorUserId: authReq.user?.id,
+						eventType: "CIT_APPEAL_DRAFTED",
+						entityType: "FORM_35_APPEAL",
+						entityId: String(notice.din || notice.noticeSection || "UNKNOWN"),
+						inputContext: {
+							noticeSection: notice.noticeSection,
+							assessmentYear: notice.assessmentYear,
+							demandAmount: notice.demandAmount,
+						},
+						outputSummary: draft.faspAiGovernance.recommendation,
+						confidenceScore: draft.faspAiGovernance.confidence_score,
+						factorsConsidered: draft.faspAiGovernance.factors_considered,
+						modelVersion: draft.faspAiGovernance.model_version,
+						mandatoryDisclaimer: draft.faspAiGovernance.mandatory_disclaimer,
+					});
+				}
+			} catch (auditErr) {
+				logger.warn("Non-fatal: failed to persist CIT_APPEAL_DRAFTED WORM event", {
+					error: auditErr instanceof Error ? auditErr.message : String(auditErr),
+				});
+			}
 			res.json({ success: true, draft });
 		} catch (error: unknown) {
 			res.status(500).json({
@@ -1953,7 +2604,16 @@ router.post(
 // ─────────────────────────────────────────────────────────────────────────────
 
 const companyEntityCreateSchema = z.object({
-	entityType: z.enum(["LLP", "PRIVATE_LIMITED", "PUBLIC_LIMITED", "OPC", "PARTNERSHIP", "PROPRIETORSHIP"]),
+	entityType: z.enum([
+		"LLP",
+		"PRIVATE_LIMITED",
+		"PUBLIC_LIMITED",
+		"OPC",
+		"PARTNERSHIP",
+		"PROPRIETORSHIP",
+		"TRUST",
+		"AOP_BOI",
+	]),
 	legalName: z.string().min(2).max(255),
 	tradeName: z.string().max(255).optional(),
 	cinOrLlpin: z.string().max(30).optional(),
@@ -2429,6 +3089,1531 @@ router.patch(
 				message: error instanceof Error ? error.message : "Failed to update change workflow",
 				retryable: false,
 			});
+		}
+	},
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// INDIVIDUAL & HUF CLIENT ONBOARDING (ENCRYPTED PAN + DPDP CONSENT)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const validatePanSchema = z.object({
+	pan: z.string().min(1).max(16),
+	fullName: z.string().max(200).optional(),
+	runLiveCheck: z.boolean().optional().default(false),
+});
+
+const addIndividualClientSchema = z.object({
+	pan: z.string().min(10).max(12),
+	fullName: z.string().min(2).max(200),
+	email: z.string().email().optional().or(z.literal("")),
+	mobile: z.string().min(10).max(15).optional().or(z.literal("")),
+	dateOfBirth: z.string().max(20).optional().or(z.literal("")),
+	residentialStatus: z.enum(["RESIDENT", "NRI", "RNOR"]).default("RESIDENT"),
+	assessmentYear: z.string().min(7).max(10).default("2026-27"),
+	defaultItrForm: z
+		.enum(["ITR-1", "ITR-2", "ITR-3", "ITR-4"])
+		.default("ITR-1"),
+	serviceType: z
+		.enum([
+			"ITR_FILING",
+			"ADVANCE_TAX",
+			"TAX_NOTICE",
+			"FORM_15CB",
+			"NET_WORTH_CERT",
+		])
+		.default("ITR_FILING"),
+	notes: z.string().max(1000).optional(),
+	autoCreateCase: z.boolean().optional().default(true),
+	idempotencyKey: z.string().max(120).optional(),
+});
+
+const createIndividualCaseSchema = z.object({
+	assessmentYear: z.string().min(7).max(10),
+	itrFormType: z.enum(["ITR-1", "ITR-2", "ITR-3", "ITR-4"]).optional(),
+	serviceType: z
+		.enum([
+			"ITR_FILING",
+			"ADVANCE_TAX",
+			"TAX_NOTICE",
+			"FORM_15CB",
+			"NET_WORTH_CERT",
+		])
+		.optional(),
+	priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+});
+
+const respondConsentSchema = z.object({
+	action: z.enum(["approve", "reject"]),
+	panLast4: z.string().min(4).max(10),
+});
+
+const inviteIntakeSchema = z.object({
+	referralCode: z.string().min(3).max(80),
+	pan: z.string().min(10).max(12),
+	assessmentYear: z.string().min(7).max(10).default("2026-27"),
+	itrFormType: z.enum(["ITR-1", "ITR-2", "ITR-3", "ITR-4"]).default("ITR-1"),
+	serviceType: z
+		.enum([
+			"ITR_FILING",
+			"ADVANCE_TAX",
+			"TAX_NOTICE",
+			"FORM_15CB",
+			"NET_WORTH_CERT",
+		])
+		.default("ITR_FILING"),
+});
+
+function getRequestBaseUrl(req: Request): string {
+	const protocol = req.headers["x-forwarded-proto"] || req.protocol || "https";
+	const host =
+		req.headers["x-forwarded-host"] || req.headers.host || "fintekpro.com";
+	return `${protocol}://${host}`;
+}
+
+async function resolveCaPartnerId(req: AuthRequest): Promise<string> {
+	const email = req.user?.email;
+	if (email) {
+		const [partner] = await db
+			.select({ id: partners.id })
+			.from(partners)
+			.where(
+				and(
+					eq(partners.contactEmail, email),
+					eq(partners.partnerType, "chartered_accountant"),
+				),
+			)
+			.limit(1);
+		if (partner?.id) return partner.id;
+	}
+	return req.user?.id || "ca-partner";
+}
+
+function sendIndividualClientError(res: Response, error: unknown, fallbackCode: string): void {
+	if (error instanceof CAIndividualClientError) {
+		res.status(error.statusCode).json({
+			success: false,
+			error_code: error.errorCode,
+			message: error.message,
+			retryable: error.retryable,
+			details: error.details,
+		});
+		return;
+	}
+	if (error instanceof z.ZodError) {
+		res.status(400).json({
+			success: false,
+			error_code: "VALIDATION_ERROR",
+			message: error.issues[0]?.message || "Invalid request payload",
+			retryable: false,
+			details: { issues: error.issues },
+		});
+		return;
+	}
+	logger.error(fallbackCode, {
+		event: fallbackCode,
+		status: "error",
+		error: error instanceof Error ? error.message : String(error),
+	});
+	res.status(500).json({
+		success: false,
+		error_code: fallbackCode,
+		message: "An unexpected error occurred while processing the request.",
+		retryable: true,
+	});
+}
+
+// 0. Unified PAN Classifier (auto-detect Individual vs HUF vs Non-Individual + downstream rules)
+router.post(
+	"/pan/classify",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = validatePanSchema.parse(req.body);
+			const classification = classifyPanEntity(parsed.pan);
+
+			let liveVerification = null;
+			if (
+				classification.valid &&
+				classification.isIndividualOrHuf &&
+				parsed.runLiveCheck &&
+				parsed.fullName
+			) {
+				liveVerification =
+					await caIndividualClientService.verifyIndividualPanWithFallback(
+						classification.normalizedPan,
+						parsed.fullName,
+					);
+			}
+
+			res.json({
+				success: true,
+				data: {
+					...classification,
+					normalizedPan: undefined,
+					liveVerification,
+				},
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_PAN_CLASSIFY_FAILED");
+		}
+	},
+);
+
+// 1. Validate Individual/HUF PAN (must be registered BEFORE any :id routes)
+router.post(
+	"/individual-clients/validate-pan",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = validatePanSchema.parse(req.body);
+			const validation = validateIndividualPan(parsed.pan);
+
+			let liveVerification = null;
+			if (validation.valid && parsed.runLiveCheck && parsed.fullName) {
+				liveVerification =
+					await caIndividualClientService.verifyIndividualPanWithFallback(
+						validation.normalizedPan,
+						parsed.fullName,
+					);
+			}
+
+			res.json({
+				success: true,
+				data: {
+					...validation,
+					// Never echo raw normalizedPan unnecessarily beyond masked form
+					normalizedPan: undefined,
+					liveVerification,
+				},
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_PAN_VALIDATE_FAILED");
+		}
+	},
+);
+
+// 2. List paginated Individual/HUF clients for the authenticated CA
+router.get(
+	"/individual-clients",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const caUserId = req.user?.id;
+			if (!caUserId) {
+				res.status(401).json({
+					success: false,
+					error_code: "UNAUTHORIZED",
+					message: "Authentication required",
+					retryable: false,
+				});
+				return;
+			}
+			const page = Number.parseInt((req.query.page as string) || "1", 10);
+			const limit = Number.parseInt((req.query.limit as string) || "20", 10);
+			const search =
+				typeof req.query.search === "string" ? req.query.search : undefined;
+			const consentStatus =
+				typeof req.query.consentStatus === "string"
+					? req.query.consentStatus
+					: undefined;
+
+			const result = await caIndividualClientService.listIndividualClients(
+				caUserId,
+				{ page, limit, search, consentStatus },
+			);
+
+			res.json({
+				success: true,
+				data: result.items,
+				pagination: result.pagination,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_IND_CLIENTS_LIST_FAILED");
+		}
+	},
+);
+
+// 3. Add Individual/HUF client by PAN
+router.post(
+	"/individual-clients",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const caUserId = req.user?.id;
+			if (!caUserId) {
+				res.status(401).json({
+					success: false,
+					error_code: "UNAUTHORIZED",
+					message: "Authentication required",
+					retryable: false,
+				});
+				return;
+			}
+			const parsed = addIndividualClientSchema.parse(req.body);
+			const headerIdempKey =
+				(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+			const caPartnerId = await resolveCaPartnerId(req);
+
+			const result = await caIndividualClientService.addIndividualClient({
+				caUserId,
+				caPartnerId,
+				pan: parsed.pan,
+				fullName: parsed.fullName,
+				email: parsed.email || undefined,
+				mobile: parsed.mobile || undefined,
+				dateOfBirth: parsed.dateOfBirth || undefined,
+				residentialStatus: parsed.residentialStatus,
+				assessmentYear: parsed.assessmentYear,
+				defaultItrForm: parsed.defaultItrForm,
+				serviceType: parsed.serviceType,
+				notes: parsed.notes,
+				autoCreateCase: parsed.autoCreateCase,
+				baseUrl: getRequestBaseUrl(req),
+				idempotencyKey: parsed.idempotencyKey || headerIdempKey,
+			});
+
+			res.status(result.alreadyExists || result.idempotentReplay ? 200 : 201).json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_IND_CLIENT_CREATE_FAILED");
+		}
+	},
+);
+
+// 4. Open a new AY / service case for an existing Individual/HUF client
+router.post(
+	"/individual-clients/:id/cases",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const caUserId = req.user?.id;
+			if (!caUserId) {
+				res.status(401).json({
+					success: false,
+					error_code: "UNAUTHORIZED",
+					message: "Authentication required",
+					retryable: false,
+				});
+				return;
+			}
+			const parsed = createIndividualCaseSchema.parse(req.body);
+			const result =
+				await caIndividualClientService.createCaseForIndividualClient(
+					caUserId,
+					req.params.id,
+					parsed,
+				);
+			res.status(result.alreadyExists ? 200 : 201).json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_IND_CASE_CREATE_FAILED");
+		}
+	},
+);
+
+// 5. Rotate and resend a 7-day DPDP consent link
+router.post(
+	"/individual-clients/:id/resend-consent",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const caUserId = req.user?.id;
+			if (!caUserId) {
+				res.status(401).json({
+					success: false,
+					error_code: "UNAUTHORIZED",
+					message: "Authentication required",
+					retryable: false,
+				});
+				return;
+			}
+			const result = await caIndividualClientService.resendConsentLink(
+				caUserId,
+				req.params.id,
+				getRequestBaseUrl(req),
+			);
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_CONSENT_RESEND_FAILED");
+		}
+	},
+);
+
+// 6. Public token-gated preview of a CA consent request
+router.get(
+	"/client-consent/:token",
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const preview = await caIndividualClientService.getConsentRequestByToken(
+				req.params.token,
+			);
+			res.json({
+				success: true,
+				data: preview,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_CONSENT_FETCH_FAILED");
+		}
+	},
+);
+
+// 7. Public token-gated consent response (requires last 4 chars of PAN)
+router.post(
+	"/client-consent/:token/respond",
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const parsed = respondConsentSchema.parse(req.body);
+			const result = await caIndividualClientService.respondToConsent(
+				req.params.token,
+				{
+					action: parsed.action,
+					panLast4: parsed.panLast4,
+					ipAddress:
+						(req.headers["x-forwarded-for"] as string | undefined)
+							?.split(",")[0]
+							?.trim() || req.ip,
+				},
+			);
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_CONSENT_RESPOND_FAILED");
+		}
+	},
+);
+
+// 8. Public referral resolver for /itr-tax-services?ref=<code>
+router.get(
+	"/referral-info/:code",
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const referral = await caIndividualClientService.resolveReferralCode(
+				req.params.code,
+			);
+			if (!referral) {
+				res.status(404).json({
+					success: false,
+					error_code: "INVALID_REFERRAL_CODE",
+					message: "CA invite link could not be found.",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: {
+					caName: referral.caName,
+					firmName: referral.firmName,
+					icaiNumber: referral.icaiNumber,
+					city: referral.city,
+					specializations: referral.specializations,
+					referralCode: referral.referralCode,
+				},
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_REFERRAL_LOOKUP_FAILED");
+		}
+	},
+);
+
+// 9. Authenticated client self-attribution via CA invite link (?ref=<code>)
+router.post(
+	"/invite-intake",
+	requireAuth,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const userId = req.user?.id;
+			if (!userId) {
+				res.status(401).json({
+					success: false,
+					error_code: "UNAUTHORIZED",
+					message: "Authentication required",
+					retryable: false,
+				});
+				return;
+			}
+			const parsed = inviteIntakeSchema.parse(req.body);
+			const result = await caIndividualClientService.attributeSelfClientToCA(
+				userId,
+				{
+					referralCode: parsed.referralCode,
+					pan: parsed.pan,
+					assessmentYear: parsed.assessmentYear,
+					itrFormType: parsed.itrFormType,
+					serviceType: parsed.serviceType,
+					ipAddress:
+						(req.headers["x-forwarded-for"] as string | undefined)
+							?.split(",")[0]
+							?.trim() || req.ip,
+				},
+			);
+			res.status(result.caseAlreadyExists ? 200 : 201).json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "CA_INVITE_INTAKE_FAILED");
+		}
+	},
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REVISED ITR u/s 139(5) WORKBENCH (KDK SOFTWARE & ITD PORTAL JSON BRIDGE)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const itrFiguresSchema = z.object({
+	salaryIncome: z.coerce.number().min(0).default(0),
+	housePropertyIncome: z.coerce.number().default(0),
+	businessIncome: z.coerce.number().default(0),
+	capitalGainsStcg111A: z.coerce.number().min(0).default(0),
+	capitalGainsLtcg112A: z.coerce.number().min(0).default(0),
+	dividendIncome: z.coerce.number().min(0).default(0),
+	interestIncome: z.coerce.number().min(0).default(0),
+	otherIncome: z.coerce.number().min(0).default(0),
+	section80C: z.coerce.number().min(0).default(0),
+	section80D: z.coerce.number().min(0).default(0),
+	section80G: z.coerce.number().min(0).default(0),
+	otherDeductions: z.coerce.number().min(0).default(0),
+	tdsPaid: z.coerce.number().min(0).default(0),
+	tcsPaid: z.coerce.number().min(0).default(0),
+	advanceTaxPaid: z.coerce.number().min(0).default(0),
+	selfAssessmentTaxPaid: z.coerce.number().min(0).default(0),
+});
+
+const challan280Schema = z.object({
+	bsrCode: z.string().min(4).max(10),
+	depositDate: z.string().min(8).max(12),
+	serialNumber: z.string().min(1).max(20),
+	amount: z.coerce.number().min(0),
+});
+
+const revisedItrComputeSchema = z.object({
+	pan: z.string().min(10).max(12),
+	assessmentYear: z.string().min(7).max(10),
+	originalAckNumber: z.string().max(20).default(""),
+	originalFilingDate: z.string().max(15).default(""),
+	taxRegime: z.enum(["new", "old"]).default("new"),
+	originalFigures: itrFiguresSchema,
+	revisedFigures: itrFiguresSchema,
+	challans280: z.array(challan280Schema).optional().default([]),
+});
+
+const revisedItrGenerateSchema = revisedItrComputeSchema.extend({
+	assesseeName: z.string().min(1).max(200).default("Assessee"),
+	itrFormType: z.string().max(15).optional(),
+	reasonForRevision: z.string().max(500).optional(),
+	originalRawJson: z.union([z.string(), z.record(z.string(), z.unknown())]).nullable().optional(),
+});
+
+const revisedItrSaveToCaseSchema = z.object({
+	caseId: z.string().min(1),
+	originalAckNumber: z.string().min(15).max(15),
+	originalFilingDate: z.string().min(8).max(15),
+	revisedAckNumber: z.string().max(20).optional().or(z.literal("")),
+	reasonForRevision: z.string().max(500).optional(),
+	taxRegime: z.enum(["new", "old"]).default("new"),
+	revisedFigures: itrFiguresSchema,
+	challans280: z.array(challan280Schema).optional().default([]),
+});
+
+router.post(
+	"/revised-itr/parse-original",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const { rawJson } = req.body || {};
+			if (!rawJson) {
+				res.status(400).json({
+					success: false,
+					error_code: "RAW_JSON_REQUIRED",
+					message: "Original ITR JSON payload is required.",
+					retryable: false,
+				});
+				return;
+			}
+			const data = caRevisedItrService.parseOriginal(rawJson);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			res.status(400).json({
+				success: false,
+				error_code: "REVISED_ITR_PARSE_FAILED",
+				message:
+					error instanceof Error
+						? error.message
+						: "Failed to parse original ITR JSON.",
+				retryable: false,
+			});
+		}
+	},
+);
+
+router.post(
+	"/revised-itr/compute",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = revisedItrComputeSchema.parse(req.body);
+			const data = caRevisedItrService.compute(parsed);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "REVISED_ITR_COMPUTE_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/revised-itr/generate-json",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = revisedItrGenerateSchema.parse(req.body);
+			const data = caRevisedItrService.generateJson(parsed);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "REVISED_ITR_GENERATE_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/revised-itr/save-to-case",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	requireCaCaseOwnership("caseId", true),
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const caUserId = req.user?.id || "ca-partner";
+			const parsed = revisedItrSaveToCaseSchema.parse(req.body);
+			const updatedCase = await caRevisedItrService.saveRevisedFilingToCase(
+				caUserId,
+				{
+					...parsed,
+					revisedAckNumber: parsed.revisedAckNumber || undefined,
+				},
+			);
+			res.json({
+				success: true,
+				data: { case: updatedCase },
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error: unknown) {
+			sendIndividualClientError(res, error, "REVISED_ITR_SAVE_FAILED");
+		}
+	},
+);
+
+// ─── WAVE 2: FIRM GOVERNANCE, RBAC, EQCR, UDIN REGISTER, ISQM 1, WORKPAPERS & WIP ───
+
+const govSeatRoleEnum = z.enum([
+	"MANAGING_PARTNER",
+	"ENGAGEMENT_PARTNER",
+	"MANAGER",
+	"SENIOR",
+	"ARTICLE_CLERK",
+	"EXTERNAL_REVIEWER",
+]);
+
+const govDeptEnum = z.enum([
+	"DIRECT_TAX",
+	"INDIRECT_TAX",
+	"AUDIT_ASSURANCE",
+	"CORPORATE_LAW",
+	"INTERNATIONAL_TAX",
+]);
+
+const govMemberCreateSchema = z.object({
+	fullName: z.string().min(2).max(160),
+	email: z.string().email(),
+	icaiMembershipNumber: z.string().max(20).optional(),
+	seatRole: govSeatRoleEnum,
+	department: govDeptEnum.optional(),
+	hourlyBillingRateInr: z.coerce.number().int().min(0).max(100000).optional(),
+	weeklyCapacityHours: z.coerce.number().int().min(1).max(80).optional(),
+});
+
+const govMemberUpdateSchema = z.object({
+	seatRole: govSeatRoleEnum.optional(),
+	department: govDeptEnum.optional(),
+	hourlyBillingRateInr: z.coerce.number().int().min(0).max(100000).optional(),
+	weeklyCapacityHours: z.coerce.number().int().min(1).max(80).optional(),
+	status: z.enum(["ACTIVE", "INVITED", "SUSPENDED"]).optional(),
+});
+
+const govSignoffCreateSchema = z.object({
+	clientName: z.string().min(2).max(200),
+	engagementType: z.enum([
+		"ITR_FILING",
+		"TAX_AUDIT_3CD",
+		"FORM_15CB",
+		"GST_ANNUAL_9C",
+		"STATUTORY_AUDIT",
+		"NOTICE_DEFENSE",
+	]),
+	assessmentOrFy: z.string().min(4).max(20),
+	caseId: z.string().optional(),
+	entityId: z.string().optional(),
+	eqcrRequired: z.boolean().optional(),
+	checklistSnapshot: z
+		.array(z.object({ item: z.string(), checked: z.boolean() }))
+		.optional(),
+	idempotencyKey: z.string().max(120).optional(),
+});
+
+const govSignoffAdvanceSchema = z.object({
+	targetAction: z.enum([
+		"PREPARE",
+		"REVIEW",
+		"COMPLETE_EQCR",
+		"PARTNER_APPROVE",
+		"REJECT",
+	]),
+	actorId: z.string().min(1),
+	actorName: z.string().min(2).max(160),
+	actorRole: govSeatRoleEnum,
+	rejectionReason: z.string().max(500).optional(),
+	allowSoloOverride: z.boolean().optional(),
+});
+
+const govUdinCreateSchema = z.object({
+	udin: z.string().min(18).max(18),
+	icaiMembershipNumber: z.string().min(4).max(12),
+	documentCategory: z.enum([
+		"GST_TAX_AUDIT",
+		"STATUTORY_AUDIT",
+		"CERTIFICATES",
+		"FORM_15CB",
+		"NET_WORTH",
+		"OTHER_ATTEST",
+	]),
+	documentDescription: z.string().min(3).max(500),
+	clientName: z.string().min(2).max(200),
+	clientPan: z.string().max(12).optional(),
+	caseId: z.string().optional(),
+	entityId: z.string().optional(),
+	financialYear: z.string().min(4).max(15),
+	documentDate: z.string().min(8).max(20),
+	udinGeneratedDate: z.string().min(8).max(20),
+	idempotencyKey: z.string().max(120).optional(),
+});
+
+const govQualityCreateSchema = z.object({
+	recordType: z.enum([
+		"ENGAGEMENT_LETTER_SA210",
+		"INDEPENDENCE_DECLARATION",
+		"CLIENT_ACCEPTANCE_SQC1",
+		"ISQM1_RISK_ASSESSMENT",
+	]),
+	clientName: z.string().min(2).max(200),
+	clientPan: z.string().max(12).optional(),
+	caseId: z.string().optional(),
+	entityId: z.string().optional(),
+	financialYear: z.string().min(4).max(15),
+	independenceConfirmed: z.boolean().optional(),
+	conflictDisclosure: z.string().max(1000).optional(),
+	engagementScope: z.string().max(2000).optional(),
+	feeAgreedInr: z.coerce.number().min(0).optional(),
+	checklistItems: z
+		.array(z.object({ label: z.string(), completed: z.boolean() }))
+		.optional(),
+	riskInputs: z
+		.object({
+			isListedEntity: z.boolean(),
+			hasCrossBorderFema: z.boolean(),
+			hasPriorTaxLitigation: z.boolean(),
+			isHighRiskSector: z.boolean(),
+			feeDependencePercent: z.coerce.number().min(0).max(100),
+			kycAndPanVerified: z.boolean(),
+		})
+		.optional(),
+	idempotencyKey: z.string().max(120).optional(),
+});
+
+const govWorkpaperCreateSchema = z.object({
+	clientName: z.string().min(2).max(200),
+	financialYear: z.string().min(4).max(15),
+	folderSection: z.enum([
+		"PBC_CLIENT_DOCS",
+		"TRIAL_BALANCE",
+		"TAX_COMPUTATION",
+		"AUDIT_WORKPAPERS",
+		"SIGNED_DELIVERABLES",
+		"CORRESPONDENCE",
+	]),
+	indexCode: z.string().min(1).max(20),
+	title: z.string().min(2).max(200),
+	fileName: z.string().min(1).max(255),
+	mimeType: z.string().max(100).optional(),
+	fileSizeBytes: z.coerce.number().int().min(0).optional(),
+	storagePath: z.string().max(1000).optional(),
+	sha256Checksum: z.string().max(64).optional(),
+	uploadedBy: z.string().min(2).max(160),
+	caseId: z.string().optional(),
+	entityId: z.string().optional(),
+	notes: z.string().max(1000).optional(),
+});
+
+const govTimeEntryCreateSchema = z.object({
+	memberId: z.string().optional(),
+	memberName: z.string().min(2).max(160),
+	clientName: z.string().min(2).max(200),
+	caseId: z.string().optional(),
+	entityId: z.string().optional(),
+	workCategory: z.enum([
+		"TAX_PREP",
+		"REVIEW",
+		"AUDIT_FIELDWORK",
+		"ADVISORY",
+		"NOTICE_LITIGATION",
+		"COMPLIANCE_FILING",
+	]),
+	workDate: z.string().min(8).max(20),
+	durationMinutes: z.coerce.number().int().min(1).max(1440),
+	billable: z.boolean().default(true),
+	hourlyRateInr: z.coerce.number().min(0).max(100000),
+	notes: z.string().max(500).optional(),
+});
+
+function sendGovernanceError(res: Response, error: unknown, fallbackCode: string): void {
+	if (error instanceof z.ZodError) {
+		res.status(400).json({
+			success: false,
+			error_code: "VALIDATION_ERROR",
+			message: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+			retryable: false,
+		});
+		return;
+	}
+	if (error instanceof CAGovernanceError) {
+		res.status(error.statusCode).json({
+			success: false,
+			error_code: error.errorCode,
+			message: error.message,
+			retryable: error.retryable,
+		});
+		return;
+	}
+	logger.error(fallbackCode, error);
+	res.status(500).json({
+		success: false,
+		error_code: fallbackCode,
+		message: error instanceof Error ? error.message : "Governance operation failed",
+		retryable: true,
+	});
+}
+
+const govGuards = [
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	requireCaPartnerOwnership(),
+];
+
+router.get("/governance/:partnerId/members", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.listFirmMembers(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_MEMBERS_LIST_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/members", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govMemberCreateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.addFirmMember(req.params.partnerId, parsed);
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_MEMBER_CREATE_FAILED");
+	}
+});
+
+router.patch("/governance/:partnerId/members/:memberId", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govMemberUpdateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.updateFirmMember(req.params.partnerId, req.params.memberId, parsed);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_MEMBER_UPDATE_FAILED");
+	}
+});
+
+router.get("/governance/:partnerId/signoffs", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.listSignoffs(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_SIGNOFFS_LIST_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/signoffs", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govSignoffCreateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.createSignoff(req.params.partnerId, {
+			...parsed,
+			idempotencyKey: parsed.idempotencyKey || req.get("x-idempotency-key") || undefined,
+		});
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_SIGNOFF_CREATE_FAILED");
+	}
+});
+
+router.patch("/governance/:partnerId/signoffs/:signoffId/advance", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govSignoffAdvanceSchema.parse(req.body);
+		const data = await caFirmGovernanceService.advanceSignoffStage(
+			req.params.partnerId,
+			req.params.signoffId,
+			parsed,
+		);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_SIGNOFF_ADVANCE_FAILED");
+	}
+});
+
+router.get("/governance/:partnerId/udin", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.listUdinEntries(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_UDIN_LIST_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/udin", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govUdinCreateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.registerUdin(req.params.partnerId, {
+			...parsed,
+			idempotencyKey: parsed.idempotencyKey || req.get("x-idempotency-key") || undefined,
+		});
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_UDIN_CREATE_FAILED");
+	}
+});
+
+router.patch("/governance/:partnerId/udin/:udinId/revoke", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const reason = typeof req.body?.reason === "string" ? req.body.reason : "";
+		const data = await caFirmGovernanceService.revokeUdin(
+			req.params.partnerId,
+			req.params.udinId,
+			reason,
+		);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_UDIN_REVOKE_FAILED");
+	}
+});
+
+router.get("/governance/:partnerId/quality", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const recordType = req.query.recordType as any;
+		const data = await caFirmGovernanceService.listQualityRecords(req.params.partnerId, recordType || undefined);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_QUALITY_LIST_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/quality", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govQualityCreateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.createQualityRecord(req.params.partnerId, {
+			...parsed,
+			idempotencyKey: parsed.idempotencyKey || req.get("x-idempotency-key") || undefined,
+		});
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_QUALITY_CREATE_FAILED");
+	}
+});
+
+router.patch("/governance/:partnerId/quality/:recordId/execute", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.markQualityRecordExecuted(
+			req.params.partnerId,
+			req.params.recordId,
+			{
+				signedByClient: Boolean(req.body?.signedByClient),
+				signedByPartner: req.body?.signedByPartner !== false,
+			},
+		);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_QUALITY_EXECUTE_FAILED");
+	}
+});
+
+router.get("/governance/:partnerId/peer-review-pack", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.generatePeerReviewAuditPack(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_PEER_REVIEW_PACK_FAILED");
+	}
+});
+
+router.get("/governance/:partnerId/workpapers", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.listWorkingPapers(req.params.partnerId, {
+			caseId: (req.query.caseId as string) || undefined,
+			folderSection: (req.query.folderSection as any) || undefined,
+		});
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_WORKPAPERS_LIST_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/workpapers", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govWorkpaperCreateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.addWorkingPaper(req.params.partnerId, parsed);
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_WORKPAPER_CREATE_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/workpapers/:wpId/lock-worm", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.lockWorkingPaperWorm(
+			req.params.partnerId,
+			req.params.wpId,
+		);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_WORKPAPER_LOCK_FAILED");
+	}
+});
+
+router.get("/governance/:partnerId/time-entries", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caFirmGovernanceService.listTimeEntries(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_TIME_LIST_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/time-entries", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = govTimeEntryCreateSchema.parse(req.body);
+		const data = await caFirmGovernanceService.logTimeEntry(req.params.partnerId, parsed);
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_TIME_CREATE_FAILED");
+	}
+});
+
+router.post("/governance/:partnerId/time-entries/bill", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const entryIds = Array.isArray(req.body?.entryIds) ? req.body.entryIds : [];
+		const invoiceNumber = typeof req.body?.invoiceNumber === "string" ? req.body.invoiceNumber : "";
+		if (!invoiceNumber.trim()) {
+			res.status(400).json({
+				success: false,
+				error_code: "MISSING_INVOICE_NUMBER",
+				message: "Invoice number is required",
+				retryable: false,
+			});
+			return;
+		}
+		const data = await caFirmGovernanceService.markEntriesBilled(
+			req.params.partnerId,
+			entryIds,
+			invoiceNumber,
+		);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "GOV_TIME_BILL_FAILED");
+	}
+});
+
+// ─── WAVE 3: INTERNATIONAL & CROSS-BORDER INSTITUTIONAL TAX DESK ───
+
+const intlGuards = [requireAuth, injectRoleInfo, requirePartnerPortal];
+
+router.get("/international/treaties", ...intlGuards, (_req: Request, res: Response): void => {
+	res.json({
+		success: true,
+		data: {
+			treaties: DTAA_TREATY_MATRIX,
+			countries: ITD_COUNTRY_CATALOG,
+			crsJurisdictions: fatcaCrsService.getParticipatingJurisdictions(),
+			usIndiciaTypes: fatcaCrsService.getUSIndiciaTypes(),
+		},
+		meta: { timestamp: new Date().toISOString(), version: CA_INTL_TAX_ENGINE_VERSION },
+	});
+});
+
+router.post("/international/residency", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = crossBorderTaxService.determineResidency(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_RESIDENCY_ERROR",
+			message: error instanceof Error ? error.message : "Failed to classify tax residency",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/fbar-fatca", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = crossBorderTaxService.scanFbarFatca(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_FBAR_FATCA_ERROR",
+			message: error instanceof Error ? error.message : "Failed to scan FBAR/FATCA thresholds",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/pfic", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = crossBorderTaxService.assessPficHoldings(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_PFIC_ERROR",
+			message: error instanceof Error ? error.message : "Failed to assess PFIC holdings",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/form1116-ftc", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = crossBorderTaxService.calculateForeignTaxCredit(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_FORM1116_ERROR",
+			message: error instanceof Error ? error.message : "Failed to compute Form 1116 FTC",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/bilateral-pack", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = crossBorderTaxService.generateBilateralAuditPack(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_BILATERAL_PACK_ERROR",
+			message: error instanceof Error ? error.message : "Failed to generate bilateral audit pack",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/schedule-fa/full", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = caScheduleFaService.generateFullScheduleFaReport(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: data.engine_version } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_SCHEDULE_FA_ERROR",
+			message: error instanceof Error ? error.message : "Failed to generate full Schedule FA report",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/tp-beps-pillar2", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = screenTransferPricingAndBeps(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: data.engine_version } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_TP_BEPS_ERROR",
+			message: error instanceof Error ? error.message : "Failed to run Transfer Pricing / Pillar Two screen",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/multi-currency", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const items = Array.isArray(req.body?.items) ? req.body.items : [];
+		const fxRatesToInr = req.body?.fxRatesToInr || {};
+		const data = convertMultiCurrencySummary(items, fxRatesToInr);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: data.engine_version } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "INTL_FX_ERROR",
+			message: error instanceof Error ? error.message : "Failed to convert multi-currency summary",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/tax-law/valuation-11ua", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const data = taxLawEngine.calculateRule11UAValuation(req.body);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: data.engine_version } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "TAX_LAW_11UA_ERROR",
+			message: error instanceof Error ? error.message : "Failed to calculate Rule 11UA valuation",
+			retryable: false,
+		});
+	}
+});
+
+router.post("/international/tax-law/scan-3cd", ...intlGuards, (req: Request, res: Response): void => {
+	try {
+		const txns = Array.isArray(req.body?.transactions) ? req.body.transactions : [];
+		const data = taxLawEngine.runForm3cdAuditScan(txns);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: data.engine_version } });
+	} catch (error) {
+		res.status(400).json({
+			success: false,
+			error_code: "TAX_LAW_3CD_SCAN_ERROR",
+			message: error instanceof Error ? error.message : "Failed to run Form 3CD audit scan",
+			retryable: false,
+		});
+	}
+});
+
+// ─── WAVE 4: WHITE-LABEL BRANDING & AUTOMATED PBC DOCUMENT CHASING ───
+
+const brandingUpdateSchema = z.object({
+	firmDisplayName: z.string().min(2).max(200),
+	customSubdomainSlug: z.string().max(80).nullable().optional(),
+	logoUrl: z.string().max(500).nullable().optional(),
+	primaryColorHex: z.string().max(16).optional(),
+	letterheadAddress: z.string().max(500).nullable().optional(),
+	icaiFrn: z.string().max(30).nullable().optional(),
+	footerDisclaimer: z.string().max(1000).nullable().optional(),
+	whatsappSenderName: z.string().max(120).nullable().optional(),
+	autoChaseEnabled: z.boolean().optional(),
+	chaseCadenceDays: z.coerce.number().int().min(1).max(30).optional(),
+});
+
+const pbcCreateSchema = z.object({
+	caseId: z.string().optional(),
+	clientName: z.string().min(2).max(200),
+	clientEmail: z.string().email().optional().or(z.literal("")),
+	clientMobile: z.string().max(20).optional(),
+	assessmentOrFy: z.string().max(20).optional(),
+	dueDate: z.string().min(8).max(20),
+	documents: z.array(z.object({ docId: z.string(), label: z.string() })).optional(),
+	idempotencyKey: z.string().max(120).optional(),
+});
+
+router.get("/branding/:partnerId", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caClientChasingService.getBrandingProfile(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_BRANDING_FETCH_FAILED");
+	}
+});
+
+router.patch("/branding/:partnerId", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = brandingUpdateSchema.parse(req.body);
+		const data = await caClientChasingService.upsertBrandingProfile(req.params.partnerId, parsed);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_BRANDING_UPDATE_FAILED");
+	}
+});
+
+router.get("/pbc/:partnerId", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caClientChasingService.listPbcRequests(req.params.partnerId);
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_LIST_FAILED");
+	}
+});
+
+router.post("/pbc/:partnerId", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = pbcCreateSchema.parse(req.body);
+		const data = await caClientChasingService.createPbcRequest(req.params.partnerId, {
+			...parsed,
+			clientEmail: parsed.clientEmail || undefined,
+			idempotencyKey: parsed.idempotencyKey || req.get("x-idempotency-key") || undefined,
+		});
+		res.status(201).json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_CREATE_FAILED");
+	}
+});
+
+router.patch("/pbc/:partnerId/:requestId/documents", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const { docId, received } = req.body;
+		if (!docId || typeof received !== "boolean") {
+			res.status(400).json({
+				success: false,
+				error_code: "VALIDATION_ERROR",
+				message: "docId and boolean received flag are required",
+				retryable: false,
+			});
+			return;
+		}
+		const data = await caClientChasingService.updatePbcDocumentReceipt(
+			req.params.partnerId,
+			req.params.requestId,
+			docId,
+			received,
+		);
+		if (!data) {
+			res.status(404).json({
+				success: false,
+				error_code: "PBC_NOT_FOUND",
+				message: "PBC request not found",
+				retryable: false,
+			});
+			return;
+		}
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_DOC_UPDATE_FAILED");
+	}
+});
+
+router.post("/pbc/:partnerId/:requestId/chase", ...govGuards, async (req: Request, res: Response): Promise<void> => {
+	try {
+		const channel = ["WHATSAPP", "EMAIL", "PORTAL"].includes(req.body?.channel)
+			? req.body.channel
+			: "WHATSAPP";
+		const data = await caClientChasingService.triggerPbcChase(
+			req.params.partnerId,
+			req.params.requestId,
+			channel,
+		);
+		if (!data) {
+			res.status(404).json({
+				success: false,
+				error_code: "PBC_NOT_FOUND",
+				message: "PBC request not found",
+				retryable: false,
+			});
+			return;
+		}
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_CHASE_FAILED");
+	}
+});
+
+// ─── WAVE 5: ENTERPRISE ASSURANCE, WORM AUDIT TRAIL & SECURITY POLICIES ───
+
+const securityPolicyPatchSchema = z.object({
+	mfaEnforcedForTeam: z.boolean().optional(),
+	allowedIpCidrs: z
+		.array(
+			z
+				.string()
+				.trim()
+				.regex(
+					/^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/,
+					"Each IP rule must be a valid IPv4 address or CIDR",
+				),
+		)
+		.max(50)
+		.optional(),
+	sessionTimeoutMinutes: z.coerce.number().int().min(5).max(480).optional(),
+	requirePanMaskingInExports: z.boolean().optional(),
+	requireHumanApprovalForAiDrafts: z.boolean().optional(),
+	dpdpDataRetentionYears: z.coerce.number().int().min(8).max(15).optional(),
+});
+
+router.get(
+	"/assurance/:partnerId/compliance-pack",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const data = await caAssuranceService.generateEnterpriseCompliancePack(
+				req.params.partnerId,
+				req.user?.id,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: data.posture.engine_version,
+				},
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_ASSURANCE_PACK_FAILED");
+		}
+	},
+);
+
+router.get(
+	"/assurance/:partnerId/audit-trail",
+	...govGuards,
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const limit = Number(req.query.limit) || 50;
+			const data = await caAssuranceService.listWormAuditEvents(
+				req.params.partnerId,
+				limit,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "1.0",
+					total: data.chainVerification.checkedCount,
+				},
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_ASSURANCE_AUDIT_LIST_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/assurance/:partnerId/audit-trail/:eventId/review",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const reviewerName =
+				typeof req.body?.reviewerName === "string" &&
+				req.body.reviewerName.trim().length > 0
+					? req.body.reviewerName.trim()
+					: req.user?.email || "Practicing CA";
+			const updated = await caAssuranceService.markAdvisoryReviewed(
+				req.params.partnerId,
+				req.params.eventId,
+				reviewerName,
+				req.user?.id,
+			);
+			if (!updated) {
+				res.status(404).json({
+					success: false,
+					error_code: "AUDIT_EVENT_NOT_FOUND",
+					message: "WORM audit event not found for this partner",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: updated,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_ASSURANCE_REVIEW_FAILED");
+		}
+	},
+);
+
+router.get(
+	"/assurance/:partnerId/security-policy",
+	...govGuards,
+	async (req: Request, res: Response): Promise<void> => {
+		try {
+			const data = await caAssuranceService.getSecurityPolicy(
+				req.params.partnerId,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_SECURITY_POLICY_FETCH_FAILED");
+		}
+	},
+);
+
+router.patch(
+	"/assurance/:partnerId/security-policy",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = securityPolicyPatchSchema.parse(req.body);
+			const data = await caAssuranceService.upsertSecurityPolicy(
+				req.params.partnerId,
+				parsed,
+				req.user?.id,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_SECURITY_POLICY_UPDATE_FAILED");
 		}
 	},
 );

@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { eq, and, sql, inArray, desc, or } from "drizzle-orm";
 import { partners, agentItrCases, users } from "@shared/schema";
+import { computeCaCaseTax } from "@shared/ca-tax-engine";
 
 export interface CACaseSummary {
 	id: string;
@@ -331,51 +332,44 @@ export class CACaseService {
 		const ltcg = input.capitalGainsLtcg ?? Number.parseFloat(String(currentCase.capitalGainsLtcg || "0"));
 		const business = input.businessIncome ?? Number.parseFloat(String(currentCase.businessIncome || "0"));
 		const other = input.otherIncome ?? Number.parseFloat(String(currentCase.otherIncome || "0"));
+		const s80c =
+			input.section80c ?? Number.parseFloat(String(currentCase.section80c || "0"));
+		const s80d =
+			input.section80d ?? Number.parseFloat(String(currentCase.section80d || "0"));
+		const otherDeds =
+			input.otherDeductions ??
+			Number.parseFloat(String(currentCase.otherDeductions || "0"));
 
-		const totalGrossIncome = salary + interest + dividend + stcg + ltcg + business + other;
+		const taxRegime: "old" | "new" =
+			(input.taxRegime ?? currentCase.taxRegime ?? "new") === "old"
+				? "old"
+				: "new";
+		const tds =
+			input.tdsPaid ?? Number.parseFloat(String(currentCase.tdsPaid || "0"));
+		const advTax =
+			input.advanceTaxPaid ??
+			Number.parseFloat(String(currentCase.advanceTaxPaid || "0"));
+		const saTax =
+			input.selfAssessmentTax ??
+			Number.parseFloat(String(currentCase.selfAssessmentTax || "0"));
 
-		const s80c = input.section80c ?? Number.parseFloat(String(currentCase.section80c || "0"));
-		const s80d = input.section80d ?? Number.parseFloat(String(currentCase.section80d || "0"));
-		const otherDeds = input.otherDeductions ?? Number.parseFloat(String(currentCase.otherDeductions || "0"));
-		const totalDeductions = s80c + s80d + otherDeds;
-
-		const taxRegime = input.taxRegime ?? currentCase.taxRegime ?? "new";
-		
-		// In New Regime (Sec 115BAC), standard deduction of 75,000 applies
-		const taxableIncome = taxRegime === "new"
-			? Math.max(0, totalGrossIncome - 75000)
-			: Math.max(0, totalGrossIncome - 50000 - totalDeductions);
-
-		// Calculate basic tax payable (Standard Indian slab simulation for decision support)
-		let taxPayable = 0;
-		if (taxRegime === "new") {
-			if (taxableIncome <= 300000) taxPayable = 0;
-			else if (taxableIncome <= 700000) taxPayable = (taxableIncome - 300000) * 0.05;
-			else if (taxableIncome <= 1000000) taxPayable = 20000 + (taxableIncome - 700000) * 0.10;
-			else if (taxableIncome <= 1200000) taxPayable = 50000 + (taxableIncome - 1000000) * 0.15;
-			else if (taxableIncome <= 1500000) taxPayable = 80000 + (taxableIncome - 1200000) * 0.20;
-			else taxPayable = 140000 + (taxableIncome - 1500000) * 0.30;
-
-			// Section 87A rebate for new regime if total taxable <= 7 Lakh
-			if (taxableIncome <= 700000) taxPayable = 0;
-		} else {
-			if (taxableIncome <= 250000) taxPayable = 0;
-			else if (taxableIncome <= 500000) taxPayable = (taxableIncome - 250000) * 0.05;
-			else if (taxableIncome <= 1000000) taxPayable = 12500 + (taxableIncome - 500000) * 0.20;
-			else taxPayable = 112500 + (taxableIncome - 1000000) * 0.30;
-
-			// Section 87A rebate for old regime if total taxable <= 5 Lakh
-			if (taxableIncome <= 500000) taxPayable = 0;
-		}
-
-		// 4% Health & Education Cess
-		taxPayable = Math.round(taxPayable * 1.04);
-
-		const tds = input.tdsPaid ?? Number.parseFloat(String(currentCase.tdsPaid || "0"));
-		const advTax = input.advanceTaxPaid ?? Number.parseFloat(String(currentCase.advanceTaxPaid || "0"));
-		const saTax = input.selfAssessmentTax ?? Number.parseFloat(String(currentCase.selfAssessmentTax || "0"));
-		const totalPaid = tds + advTax + saTax;
-		const refundOrDue = taxPayable - totalPaid;
+		const result = computeCaCaseTax({
+			assessmentYear: currentCase.assessmentYear || "2026-27",
+			taxRegime,
+			salaryIncome: salary,
+			businessIncome: business,
+			capitalGainsStcg: stcg,
+			capitalGainsLtcg: ltcg,
+			dividendIncome: dividend,
+			interestIncome: interest,
+			otherIncome: other,
+			section80c: s80c,
+			section80d: s80d,
+			otherDeductions: otherDeds,
+			tdsPaid: tds,
+			advanceTaxPaid: advTax,
+			selfAssessmentTax: saTax,
+		});
 
 		const [updated] = await db
 			.update(agentItrCases)
@@ -387,18 +381,18 @@ export class CACaseService {
 				capitalGainsLtcg: ltcg.toString(),
 				businessIncome: business.toString(),
 				otherIncome: other.toString(),
-				totalGrossIncome: totalGrossIncome.toString(),
+				totalGrossIncome: result.totalGrossIncome.toString(),
 				section80c: s80c.toString(),
 				section80d: s80d.toString(),
 				otherDeductions: otherDeds.toString(),
-				totalDeductions: totalDeductions.toString(),
+				totalDeductions: result.totalDeductions.toString(),
 				taxRegime,
-				taxableIncome: taxableIncome.toString(),
-				taxPayable: taxPayable.toString(),
+				taxableIncome: result.taxableIncome.toString(),
+				taxPayable: result.totalTaxLiability.toString(),
 				tdsPaid: tds.toString(),
 				advanceTaxPaid: advTax.toString(),
 				selfAssessmentTax: saTax.toString(),
-				refundOrDue: refundOrDue.toString(),
+				refundOrDue: result.refundOrDue.toString(),
 				updatedAt: new Date(),
 			})
 			.where(eq(agentItrCases.id, caseId))
@@ -407,18 +401,10 @@ export class CACaseService {
 		return {
 			success: true,
 			case: updated,
-			computation: {
-				totalGrossIncome,
-				totalDeductions,
-				taxableIncome,
-				taxPayable,
-				totalTdsAndAdvanceTax: totalPaid,
-				refundOrDue,
-				status: refundOrDue > 0 ? "TAX_PAYABLE" : refundOrDue < 0 ? "REFUND_DUE" : "NIL_BALANCE",
-			},
+			computation: result,
 			meta: {
-				engineVersion: this.engineVersion,
-				calculationTimestamp: new Date().toISOString(),
+				engineVersion: result.engine_version,
+				calculationTimestamp: result.calculation_timestamp,
 			},
 		};
 	}

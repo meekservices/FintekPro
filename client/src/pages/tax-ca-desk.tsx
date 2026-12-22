@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import {
 	Card,
 	CardContent,
@@ -18,16 +19,14 @@ import {
 	Building2,
 	Shield as LucideShield,
 	Star,
-	Clock,
 	CheckCircle,
-	ArrowRight,
 	Phone,
 	MessageSquare,
 	Award,
-	IndianRupee,
 	ChevronRight,
 	Briefcase,
 	Receipt,
+	RefreshCw,
 } from "lucide-react";
 
 interface CAService {
@@ -37,9 +36,37 @@ interface CAService {
 	price: string;
 	duration: string;
 	features: string[];
-	icon: any;
+	icon: typeof Users;
 	badge?: string;
 	route: string;
+}
+
+interface DirectoryCA {
+	id: string;
+	name: string;
+	firmName: string | null;
+	membershipType: string;
+	specializations: string[];
+	city: string;
+	state: string;
+	experienceYears: number;
+	rating: number;
+	totalRatings: number;
+	completedCases: number;
+	responseTime: string;
+	availability: string;
+}
+
+interface DirectoryResponse {
+	success: boolean;
+	data: {
+		cas: DirectoryCA[];
+		stats: {
+			totalVerifiedCAs: number;
+			totalReturnsFiled: number;
+			avgRating: number | null;
+		};
+	};
 }
 
 const CA_SERVICES: CAService[] = [
@@ -165,7 +192,7 @@ const CA_SERVICES: CAService[] = [
 			"Structure review",
 		],
 		icon: Calculator,
-		route: "/tax/ca-desk",
+		route: "/tax/itr",
 	},
 	{
 		id: "company-tax",
@@ -184,95 +211,82 @@ const CA_SERVICES: CAService[] = [
 	},
 ];
 
-const EXPERT_CAS = [
-	{
-		id: "1",
-		name: "CA Vikram Mehta",
-		specialization: "Individual Taxation",
-		rating: 4.9,
-		reviews: 234,
-		experience: "12 years",
-	},
-	{
-		id: "2",
-		name: "CA Neha Gupta",
-		specialization: "Business Taxation",
-		rating: 4.8,
-		reviews: 189,
-		experience: "10 years",
-	},
-	{
-		id: "3",
-		name: "CA Rahul Verma",
-		specialization: "NRI Taxation",
-		rating: 4.9,
-		reviews: 156,
-		experience: "15 years",
-	},
-	{
-		id: "4",
-		name: "CA Priya Sharma",
-		specialization: "Capital Gains",
-		rating: 4.7,
-		reviews: 145,
-		experience: "8 years",
-	},
-];
-
 export default function TaxCADeskPage() {
 	const [, navigate] = useLocation();
 	const [selectedService, setSelectedService] = useState<string | null>(null);
 
+	const { data: directoryRes, isLoading: directoryLoading } =
+		useQuery<DirectoryResponse>({
+			queryKey: ["/api/ca/directory"],
+		});
+
+	const expertCAs = directoryRes?.data?.cas || [];
+	const stats = directoryRes?.data?.stats;
+
 	return (
 		<div className="container mx-auto p-6 space-y-6">
 			{/* Page Header */}
-			<div className="flex items-center justify-between">
+			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
 				<div>
 					<h1 className="text-3xl font-bold flex items-center gap-3">
 						<Users className="h-8 w-8 text-purple-500" />
 						CA Desk
 					</h1>
 					<p className="text-muted-foreground">
-						Get expert assistance from qualified Chartered Accountants
+						Get expert assistance from ICAI-verified Chartered Accountants
 					</p>
 				</div>
 				<Button
 					variant="outline"
 					className="gap-2"
 					data-testid="button-contact-support"
+					onClick={() => navigate("/support")}
 				>
 					<Phone className="h-4 w-4" /> Contact Support
 				</Button>
 			</div>
 
 			{/* Hero Banner */}
-			<Card className="bg-gradient-to-r from-purple-600 to-indigo-600 text-foreground border-0">
+			<Card className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-0">
 				<CardContent className="py-8">
 					<div className="flex items-center justify-between">
 						<div className="space-y-4">
 							<h2 className="text-2xl font-bold">Expert Tax Assistance</h2>
 							<p className="text-purple-100 max-w-lg">
-								Our team of qualified CAs is here to help you with all your tax
-								needs. From simple ITR filing to complex tax notices.
+								Our network of ICAI-verified Chartered Accountants helps with
+								everything from salaried ITR filing to complex notices and
+								cross-border Form 15CB certifications.
 							</p>
-							<div className="flex items-center gap-6 text-sm">
+							<div className="flex flex-wrap items-center gap-6 text-sm">
 								<div className="flex items-center gap-2">
 									<Award className="h-5 w-5" />
-									<span>50+ Expert CAs</span>
+									<span>
+										{stats
+											? `${stats.totalVerifiedCAs} Verified CA${stats.totalVerifiedCAs === 1 ? "" : "s"}`
+											: "ICAI-Verified Network"}
+									</span>
 								</div>
 								<div className="flex items-center gap-2">
 									<CheckCircle className="h-5 w-5" />
-									<span>10,000+ Returns Filed</span>
+									<span>
+										{stats && stats.totalReturnsFiled > 0
+											? `${stats.totalReturnsFiled.toLocaleString("en-IN")} Returns Completed`
+											: "End-to-End Audit Trail"}
+									</span>
 								</div>
 								<div className="flex items-center gap-2">
 									<Star className="h-5 w-5 text-yellow-300" />
-									<span>4.8 Avg Rating</span>
+									<span>
+										{stats?.avgRating
+											? `${stats.avgRating.toFixed(1)} Avg Rating`
+											: "DPDP Consent Protected"}
+									</span>
 								</div>
 							</div>
 						</div>
 						<div className="hidden md:block">
-							<div className="p-6 bg-card/10 rounded-2xl backdrop-blur">
-								<Users className="h-24 w-24 text-foreground/80" />
+							<div className="p-6 bg-white/10 rounded-2xl backdrop-blur">
+								<Users className="h-24 w-24 text-white/80" />
 							</div>
 						</div>
 					</div>
@@ -298,7 +312,9 @@ export default function TaxCADeskPage() {
 											<Icon className="h-6 w-6 text-purple-600" />
 										</div>
 										{service.badge && (
-											<Badge className="bg-purple-600">{service.badge}</Badge>
+											<Badge className="bg-purple-600 text-white">
+												{service.badge}
+											</Badge>
 										)}
 									</div>
 									<CardTitle className="text-lg mt-2">{service.name}</CardTitle>
@@ -329,7 +345,10 @@ export default function TaxCADeskPage() {
 										</div>
 										<Button
 											size="sm"
-											onClick={() => navigate(service.route)}
+											onClick={(e) => {
+												e.stopPropagation();
+												navigate(service.route);
+											}}
 											data-testid={`button-get-${service.id}`}
 										>
 											Get Started
@@ -342,45 +361,96 @@ export default function TaxCADeskPage() {
 				</div>
 			</div>
 
-			{/* Featured CAs */}
+			{/* Live ICAI-Verified CAs */}
 			<Card data-testid="card-featured-cas">
 				<CardHeader>
 					<CardTitle className="flex items-center gap-2">
 						<Award className="h-5 w-5 text-yellow-500" />
-						Our Expert CAs
+						Verified Chartered Accountants
 					</CardTitle>
 					<CardDescription>
-						Experienced professionals ready to assist you
+						Live directory of active, ICAI-verified CA partners on FintekPro
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
-					<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-						{EXPERT_CAS.map((ca) => (
-							<div
-								key={ca.id}
-								className="p-4 border rounded-lg text-center hover:shadow-md transition-shadow"
-								data-testid={`ca-${ca.id}`}
-							>
-								<div className="w-16 h-16 mx-auto bg-purple-100 dark:bg-purple-900 rounded-full flex items-center justify-center mb-3">
-									<Users className="h-8 w-8 text-purple-600" />
-								</div>
-								<h4 className="font-semibold">{ca.name}</h4>
-								<p className="text-sm text-muted-foreground">
-									{ca.specialization}
-								</p>
-								<div className="flex items-center justify-center gap-1 mt-2">
-									<Star className="h-4 w-4 text-yellow-500 fill-yellow-500" />
-									<span className="font-medium">{ca.rating}</span>
-									<span className="text-xs text-muted-foreground">
-										({ca.reviews} reviews)
-									</span>
-								</div>
-								<Badge variant="secondary" className="mt-2">
-									{ca.experience}
-								</Badge>
+					{directoryLoading ? (
+						<div className="flex justify-center py-10 text-muted-foreground">
+							<RefreshCw className="h-5 w-5 animate-spin mr-2" />
+							<span className="text-sm">Loading verified CA directory...</span>
+						</div>
+					) : expertCAs.length === 0 ? (
+						<div className="text-center py-10 space-y-3 border rounded-lg bg-muted/20">
+							<Users className="h-10 w-10 mx-auto text-muted-foreground" />
+							<h4 className="font-semibold">
+								Verified ICAI Chartered Accountants Onboarding
+							</h4>
+							<p className="text-sm text-muted-foreground max-w-md mx-auto">
+								Start an ITR filing or consultation request and our desk will
+								match you with a verified specialist.
+							</p>
+							<div className="flex justify-center gap-3 pt-1">
+								<Button
+									size="sm"
+									onClick={() => navigate("/itr-tax-services")}
+								>
+									Request Matched CA
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() => navigate("/ca-registration")}
+								>
+									Join as CA Partner
+								</Button>
 							</div>
-						))}
-					</div>
+						</div>
+					) : (
+						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+							{expertCAs.map((ca) => (
+								<div
+									key={ca.id}
+									className="p-4 border rounded-lg text-center hover:shadow-md transition-shadow"
+									data-testid={`ca-${ca.id}`}
+								>
+									<div className="w-16 h-16 mx-auto bg-purple-100 dark:bg-purple-900 rounded-full flex items-center justify-center mb-3">
+										<Users className="h-8 w-8 text-purple-600" />
+									</div>
+									<h4 className="font-semibold">{ca.name}</h4>
+									<p className="text-xs text-muted-foreground">
+										{ca.firmName || `${ca.membershipType} • ICAI Verified`}
+									</p>
+									<p className="text-xs text-muted-foreground mt-1 capitalize">
+										{(ca.specializations[0] || "tax advisory").replace(
+											/_/g,
+											" ",
+										)}
+										{ca.city ? ` • ${ca.city}` : ""}
+									</p>
+									<div className="flex items-center justify-center gap-1 mt-2">
+										<Star className="h-4 w-4 text-yellow-500 fill-yellow-500" />
+										<span className="font-medium">
+											{ca.rating > 0 ? ca.rating.toFixed(1) : "New"}
+										</span>
+										{ca.totalRatings > 0 && (
+											<span className="text-xs text-muted-foreground">
+												({ca.totalRatings} reviews)
+											</span>
+										)}
+									</div>
+									<div className="flex items-center justify-center gap-1.5 mt-2">
+										<Badge variant="secondary">
+											{ca.experienceYears > 0
+												? `${ca.experienceYears} yrs exp`
+												: ca.membershipType}
+										</Badge>
+										<Badge variant="outline" className="text-[10px]">
+											{ca.responseTime} SLA
+										</Badge>
+									</div>
+								</div>
+							))}
+						</div>
+					)}
 				</CardContent>
 			</Card>
 
@@ -415,8 +485,8 @@ export default function TaxCADeskPage() {
 							},
 							{
 								step: 4,
-								title: "Submit & Pay",
-								description: "Review, approve and complete payment",
+								title: "Approve & File",
+								description: "Verify summary, approve and complete payment",
 								icon: CheckCircle,
 							},
 						].map((item) => {
@@ -426,7 +496,7 @@ export default function TaxCADeskPage() {
 									<div className="w-12 h-12 mx-auto bg-purple-100 dark:bg-purple-900 rounded-full flex items-center justify-center mb-3">
 										<Icon className="h-6 w-6 text-purple-600" />
 									</div>
-									<Badge className="absolute -top-2 left-1/2 -translate-x-1/2 bg-purple-600">
+									<Badge className="absolute -top-2 left-1/2 -translate-x-1/2 bg-purple-600 text-white">
 										Step {item.step}
 									</Badge>
 									<h4 className="font-semibold mt-4">{item.title}</h4>
@@ -446,7 +516,7 @@ export default function TaxCADeskPage() {
 			{/* Contact CTA */}
 			<Card className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 border-blue-200">
 				<CardContent className="py-6">
-					<div className="flex items-center justify-between">
+					<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
 						<div className="flex items-center gap-4">
 							<div className="p-3 bg-blue-100 dark:bg-blue-900 rounded-full">
 								<MessageSquare className="h-8 w-8 text-blue-600" />
@@ -459,10 +529,17 @@ export default function TaxCADeskPage() {
 							</div>
 						</div>
 						<div className="flex gap-3">
-							<Button variant="outline" data-testid="button-schedule-call">
+							<Button
+								variant="outline"
+								data-testid="button-schedule-call"
+								onClick={() => navigate("/support")}
+							>
 								<Phone className="h-4 w-4 mr-2" /> Schedule Call
 							</Button>
-							<Button data-testid="button-chat-now">
+							<Button
+								data-testid="button-chat-now"
+								onClick={() => navigate("/chat")}
+							>
 								<MessageSquare className="h-4 w-4 mr-2" /> Chat Now
 							</Button>
 						</div>

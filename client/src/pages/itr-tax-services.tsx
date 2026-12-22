@@ -1,4 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import { useLocation } from "wouter";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { classifyPanEntity } from "@shared/pan-entity-classifier";
+import { apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -560,6 +564,94 @@ export default function ITRTaxServices() {
 
 	const { isAuthenticated, user } = useAuth();
 	const { toast } = useToast();
+	const [, setLocation] = useLocation();
+
+	// CA Invite Referral (?ref=<code>) Attribution State
+	const referralCode = useMemo(() => {
+		if (typeof window === "undefined") return "";
+		return new URLSearchParams(window.location.search).get("ref")?.trim() || "";
+	}, []);
+	const [invitePan, setInvitePan] = useState("");
+	const [inviteAy, setInviteAy] = useState("2026-27");
+	const [inviteItrForm, setInviteItrForm] = useState("ITR-1");
+	const [inviteLinkedCase, setInviteLinkedCase] = useState<{
+		caseId: string;
+		assessmentYear: string;
+		itrFormType: string;
+		caName: string;
+	} | null>(null);
+
+	const invitePanClass = useMemo(
+		() => classifyPanEntity(invitePan),
+		[invitePan],
+	);
+
+	useEffect(() => {
+		if (
+			invitePanClass.workflowTrack === "INDIVIDUAL_HUF" &&
+			invitePanClass.defaultItrForm &&
+			!invitePanClass.eligibleItrForms.includes(inviteItrForm)
+		) {
+			setInviteItrForm(invitePanClass.defaultItrForm);
+		}
+	}, [invitePanClass, inviteItrForm]);
+
+	const { data: referralInfoRes } = useQuery<{
+		success: boolean;
+		data: {
+			caName: string;
+			firmName: string | null;
+			icaiNumber: string | null;
+			city: string | null;
+			referralCode: string;
+		};
+	}>({
+		queryKey: [`/api/ca/referral-info/${encodeURIComponent(referralCode)}`],
+		enabled: Boolean(referralCode),
+		retry: false,
+	});
+
+	const referralInfo = referralInfoRes?.data;
+
+	const inviteIntakeMutation = useMutation({
+		mutationFn: async () => {
+			return await apiRequest("/api/ca/invite-intake", {
+				method: "POST",
+				body: JSON.stringify({
+					referralCode,
+					pan: invitePan.trim().toUpperCase(),
+					assessmentYear: inviteAy,
+					itrFormType: inviteItrForm,
+					serviceType: "ITR_FILING",
+				}),
+			});
+		},
+		onSuccess: (res: {
+			success: boolean;
+			data: {
+				taxCase: { id: string; assessmentYear: string; itrFormType: string };
+				ca: { caName: string };
+			};
+		}) => {
+			setInviteLinkedCase({
+				caseId: res.data.taxCase.id,
+				assessmentYear: res.data.taxCase.assessmentYear,
+				itrFormType: res.data.taxCase.itrFormType,
+				caName: res.data.ca.caName,
+			});
+			toast({
+				title: "Linked to Your CA!",
+				description: `Your ITR case for AY ${res.data.taxCase.assessmentYear} has been assigned to ${res.data.ca.caName}.`,
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Could Not Link PAN",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
 
 	const categories = [
 		"All",
@@ -614,6 +706,144 @@ export default function ITRTaxServices() {
 
 	return (
 		<div className="container mx-auto px-4 py-8 space-y-8">
+			{/* CA Invite Referral Attribution Banner */}
+			{referralCode && referralInfo && (
+				<Card className="border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 dark:border-indigo-800">
+					<CardContent className="py-5 space-y-4">
+						<div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+							<div>
+								<div className="flex items-center gap-2 mb-1">
+									<Badge className="bg-indigo-600 text-white text-[10px]">
+										CA Invite
+									</Badge>
+									{referralInfo.icaiNumber && (
+										<span className="text-xs font-mono text-muted-foreground">
+											ICAI: {referralInfo.icaiNumber}
+										</span>
+									)}
+								</div>
+								<h2 className="text-lg font-semibold">
+									Invited by {referralInfo.caName}
+									{referralInfo.firmName ? ` (${referralInfo.firmName})` : ""}
+								</h2>
+								<p className="text-xs text-muted-foreground">
+									Enter your PAN to link directly with this CA. Entity type and
+									eligible ITR forms are detected automatically.
+								</p>
+							</div>
+						</div>
+
+						{inviteLinkedCase ? (
+							<div className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-md p-3">
+								<CheckCircle className="h-4 w-4 shrink-0" />
+								<span>
+									Linked with <strong>{inviteLinkedCase.caName}</strong> for AY{" "}
+									{inviteLinkedCase.assessmentYear} (
+									{inviteLinkedCase.itrFormType}). Case ID:{" "}
+									<code className="font-mono text-xs">
+										{inviteLinkedCase.caseId.slice(0, 8)}
+									</code>
+								</span>
+							</div>
+						) : !isAuthenticated ? (
+							<Button
+								onClick={() =>
+									setLocation(
+										`/auth?redirect=${encodeURIComponent(
+											window.location.pathname + window.location.search,
+										)}`,
+									)
+								}
+								data-testid="btn-invite-signin"
+							>
+								Sign In to Link PAN & Start Filing
+							</Button>
+						) : (
+							<div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+								<div>
+									<label className="text-xs font-medium block mb-1">
+										Your PAN (10 chars)
+									</label>
+									<Input
+										maxLength={10}
+										placeholder="ABCDE1234F"
+										value={invitePan}
+										onChange={(e) => setInvitePan(e.target.value.toUpperCase())}
+										className="font-mono uppercase bg-background"
+										data-testid="input-invite-pan"
+									/>
+								</div>
+								<div>
+									<label className="text-xs font-medium block mb-1">
+										Assessment Year
+									</label>
+									<Select value={inviteAy} onValueChange={setInviteAy}>
+										<SelectTrigger className="bg-background">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="2026-27">AY 2026-27</SelectItem>
+											<SelectItem value="2025-26">AY 2025-26</SelectItem>
+											<SelectItem value="2024-25">AY 2024-25</SelectItem>
+										</SelectContent>
+									</Select>
+								</div>
+								<div>
+									<label className="text-xs font-medium block mb-1">
+										ITR Form
+									</label>
+									<Select
+										value={inviteItrForm}
+										onValueChange={setInviteItrForm}
+									>
+										<SelectTrigger className="bg-background">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{(invitePanClass.eligibleItrForms.length > 0 &&
+											invitePanClass.isIndividualOrHuf
+												? invitePanClass.eligibleItrForms
+												: ["ITR-1", "ITR-2", "ITR-3", "ITR-4"]
+											).map((f) => (
+												<SelectItem key={f} value={f}>
+													{f}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+								</div>
+								<Button
+									disabled={
+										!invitePanClass.valid ||
+										!invitePanClass.isIndividualOrHuf ||
+										inviteIntakeMutation.isPending
+									}
+									onClick={() => inviteIntakeMutation.mutate()}
+									data-testid="btn-submit-invite-pan"
+								>
+									{inviteIntakeMutation.isPending
+										? "Linking..."
+										: "Link PAN & Start Filing"}
+								</Button>
+							</div>
+						)}
+
+						{invitePan.length >= 4 && invitePanClass.broadCategory && (
+							<p className="text-xs text-muted-foreground">
+								Detected:{" "}
+								<strong className="text-foreground">
+									{invitePanClass.entityLabel}
+								</strong>{" "}
+								({invitePanClass.entityCode})
+								{!invitePanClass.isIndividualOrHuf
+									? " — Self-serve invite links currently support Individual (P) & HUF (H) PANs."
+									: ` • Eligible forms: ${invitePanClass.eligibleItrForms.join(", ")}`}
+							</p>
+						)}
+					</CardContent>
+				</Card>
+			)}
+
 			{/* Hero Section */}
 			<div className="relative bg-gradient-to-br from-green-600 via-blue-600 to-purple-600 rounded-3xl p-8 md:p-12 text-foreground overflow-hidden">
 				<div className="absolute inset-0 bg-black/10" />

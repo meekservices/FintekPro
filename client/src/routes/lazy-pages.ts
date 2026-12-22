@@ -698,6 +698,12 @@ export const TaxRegimeComparison = lazyWithRetry(
 export const ITRTaxServices = lazyWithRetry(
 	() => import("@/pages/itr-tax-services"),
 );
+export const CAClientConsentPage = lazyWithRetry(
+	() => import("@/pages/ca-client-consent"),
+);
+export const TaxApprovalPage = lazyWithRetry(
+	() => import("@/pages/tax-approval"),
+);
 
 // ─── Investments & Trading ────────────────────────────────────────────────────
 export const MLDs = lazyWithRetry(() => import("@/pages/mlds"));

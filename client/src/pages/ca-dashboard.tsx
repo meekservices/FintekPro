@@ -42,8 +42,18 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient as qc } from "@/lib/queryClient";
+import {
+	ResponsiveContainer,
+	BarChart,
+	Bar,
+	XAxis,
+	YAxis,
+	Tooltip,
+	CartesianGrid,
+} from "recharts";
 import {
 	BarChart3,
 	Briefcase,
@@ -69,8 +79,19 @@ import {
 	Receipt,
 	Building2,
 	Sparkles,
+	FileDiff,
+	ShieldCheck,
+	Globe,
+	Send,
+	PanelLeftClose,
+	PanelLeftOpen,
+	Lock,
 } from "lucide-react";
 import { CaseWorkspaceDrawer } from "@/components/ca/case-workspace-drawer";
+import { CAFirmGovernancePanel } from "@/components/ca/ca-firm-governance-panel";
+import { CAAssurancePanel } from "@/components/ca/ca-assurance-panel";
+import { CAInternationalDeskPanel } from "@/components/ca/ca-international-desk-panel";
+import { CAClientChasingPanel } from "@/components/ca/ca-client-chasing-panel";
 import { CACertificationsPanel } from "@/components/ca/ca-certifications-panel";
 import { CANoticeResolutionPanel } from "@/components/ca/ca-notice-resolution-panel";
 import { CAAdvanceTaxPanel } from "@/components/ca/ca-advance-tax-panel";
@@ -79,6 +100,8 @@ import { CAMsmePanel } from "@/components/ca/ca-msme-panel";
 import { CAComplianceRadarPanel } from "@/components/ca/ca-compliance-radar-panel";
 import { CAPracticeSaasPanel } from "@/components/ca/ca-practice-saas-panel";
 import { CACompanyCompliancePanel } from "@/components/ca/ca-company-compliance-panel";
+import { CAIndividualClientsPanel } from "@/components/ca/ca-individual-clients-panel";
+import { CARevisedItrPanel } from "@/components/ca/ca-revised-itr-panel";
 
 interface DashboardStats {
 	activeCases: number;
@@ -87,7 +110,23 @@ interface DashboardStats {
 	avgRating: number;
 	totalEarnings: number;
 	thisMonthEarnings: number;
+	pendingEarnings?: number;
+	monthlyEarnings?: Array<{
+		month: string;
+		earnings: number;
+		completedCases: number;
+	}>;
 	casesByType: Record<string, number>;
+}
+
+interface FeeSchedule {
+	baseFeeItr1: number;
+	baseFeeItr2: number;
+	baseFeeItr3: number;
+	baseFeeItr4: number;
+	baseFeeGstMonthly: number;
+	baseFeeNoticeReply: number;
+	baseFeeForm15cb: number;
 }
 
 interface CAProfile {
@@ -96,6 +135,9 @@ interface CAProfile {
 	email: string;
 	icaiNumber: string;
 	membershipType: string;
+	firmName?: string;
+	responseTime?: string;
+	bio?: string;
 	specializations: string[];
 	city: string;
 	state: string;
@@ -172,11 +214,63 @@ const PRIORITY_COLORS: Record<string, string> = {
 	urgent: "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300",
 };
 
+const COCKPIT_NAV_GROUPS = [
+	{
+		group: "Command & Practice Ops",
+		items: [
+			{ value: "overview", label: "Overview", icon: BarChart3 },
+			{ value: "cases", label: "My Cases", icon: Briefcase },
+			{ value: "clients", label: "My Clients", icon: Users },
+			{ value: "pbc_branding", label: "PBC Chasing & Brand", icon: Send },
+		],
+	},
+	{
+		group: "Individual & HNI Tax",
+		items: [
+			{ value: "revised_itr", label: "Revised ITR (139(5))", icon: FileDiff },
+			{ value: "advance_tax", label: "Advance Tax", icon: Calendar },
+			{ value: "notices", label: "Notice Resolution", icon: Scale },
+		],
+	},
+	{
+		group: "Corporate & Indirect",
+		items: [
+			{ value: "companies", label: "Company Compliance", icon: Building2 },
+			{ value: "gst", label: "GST Hub (2B)", icon: Receipt },
+			{ value: "msme", label: "MSME § 43B(h)", icon: Building2 },
+			{ value: "radar", label: "Compliance Radar", icon: Calendar },
+		],
+	},
+	{
+		group: "International Desk",
+		items: [
+			{ value: "international", label: "International Desk", icon: Globe },
+			{ value: "certifications", label: "Certificates & UDIN", icon: Award },
+		],
+	},
+	{
+		group: "Quality & Audit (ISQM 1)",
+		items: [
+			{ value: "governance", label: "Firm & Quality", icon: ShieldCheck },
+			{ value: "assurance", label: "Security & SOC 2", icon: Lock },
+		],
+	},
+	{
+		group: "Billing & Practice SaaS",
+		items: [
+			{ value: "earnings", label: "Earnings", icon: IndianRupee },
+			{ value: "performance", label: "Performance", icon: TrendingUp },
+			{ value: "practice_saas", label: "SaaS Plan & Billing", icon: Sparkles },
+		],
+	},
+];
+
 export default function CADashboard() {
 	const { toast } = useToast();
 	const [, setLocation] = useLocation();
 	const queryClient = useQueryClient();
 	const { user, isLoading: authLoading } = useAuth();
+	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 	const [activeTab, setActiveTab] = useState(() => {
 		if (typeof window !== "undefined") {
 			const p = new URLSearchParams(window.location.search).get("tab");
@@ -197,6 +291,23 @@ export default function CADashboard() {
 	const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
 	const [workspaceOpen, setWorkspaceOpen] = useState<boolean>(false);
 	const [workspaceTab, setWorkspaceTab] = useState<string>("computation");
+	const [feesDialogOpen, setFeesDialogOpen] = useState(false);
+	const [feeDraft, setFeeDraft] = useState<FeeSchedule>({
+		baseFeeItr1: 500,
+		baseFeeItr2: 1500,
+		baseFeeItr3: 3000,
+		baseFeeItr4: 2000,
+		baseFeeGstMonthly: 1500,
+		baseFeeNoticeReply: 2999,
+		baseFeeForm15cb: 3499,
+	});
+	const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+	const [settingsDraft, setSettingsDraft] = useState({
+		caFirmName: "",
+		caMaxCasesPerMonth: 50,
+		caResponseTime: "24h" as "4h" | "12h" | "24h" | "48h",
+		caBio: "",
+	});
 
 	const openCaseWorkspace = (caseId: string, tab: string = "computation") => {
 		setSelectedCaseId(caseId);
@@ -248,6 +359,76 @@ export default function CADashboard() {
 	}>({
 		queryKey: [`/api/ca/clients/${partnerId}`],
 		enabled: !!partnerId,
+	});
+
+	const { data: feeScheduleData } = useQuery<{
+		success: boolean;
+		data: FeeSchedule;
+	}>({
+		queryKey: [`/api/ca/fees/${partnerId}`],
+		enabled: !!partnerId,
+	});
+
+	const feeSchedule: FeeSchedule = feeScheduleData?.data || {
+		baseFeeItr1: 500,
+		baseFeeItr2: 1500,
+		baseFeeItr3: 3000,
+		baseFeeItr4: 2000,
+		baseFeeGstMonthly: 1500,
+		baseFeeNoticeReply: 2999,
+		baseFeeForm15cb: 3499,
+	};
+
+	const updateFeesMutation = useMutation({
+		mutationFn: async (payload: FeeSchedule) => {
+			return await apiRequest(`/api/ca/fees/${partnerId}`, {
+				method: "PATCH",
+				body: JSON.stringify(payload),
+			});
+		},
+		onSuccess: () => {
+			queryClient.invalidateQueries({
+				queryKey: [`/api/ca/fees/${partnerId}`],
+			});
+			setFeesDialogOpen(false);
+			toast({
+				title: "Fee Structure Updated",
+				description: "Your published service fees have been saved.",
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Update Failed",
+				description: err.message || "Could not update fee schedule.",
+				variant: "destructive",
+			});
+		},
+	});
+
+	const updateProfileMutation = useMutation({
+		mutationFn: async (payload: typeof settingsDraft) => {
+			return await apiRequest(`/api/ca/profile/${partnerId}`, {
+				method: "PATCH",
+				body: JSON.stringify(payload),
+			});
+		},
+		onSuccess: () => {
+			queryClient.invalidateQueries({
+				queryKey: [`/api/ca/dashboard/${partnerId}`],
+			});
+			setSettingsDialogOpen(false);
+			toast({
+				title: "Practice Settings Saved",
+				description: "Your capacity and response SLA settings were updated.",
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Update Failed",
+				description: err.message || "Could not update practice settings.",
+				variant: "destructive",
+			});
+		},
 	});
 
 	const inviteMutation = useMutation({
@@ -406,6 +587,17 @@ export default function CADashboard() {
 								variant="outline"
 								size="icon"
 								data-testid="button-settings"
+								onClick={() => {
+									setSettingsDraft({
+										caFirmName: profile?.firmName || "",
+										caMaxCasesPerMonth: profile?.maxCases || 50,
+										caResponseTime:
+											(profile?.responseTime as "4h" | "12h" | "24h" | "48h") ||
+											"24h",
+										caBio: profile?.bio || "",
+									});
+									setSettingsDialogOpen(true);
+								}}
 							>
 								<Settings className="h-4 w-4" />
 							</Button>
@@ -416,62 +608,93 @@ export default function CADashboard() {
 
 			<div className="max-w-7xl mx-auto px-4 py-6">
 				<Tabs value={activeTab} onValueChange={setActiveTab}>
-					<ScrollableTabsList>
-						<TabsTrigger value="overview" data-testid="tab-overview">
-							<BarChart3 className="h-4 w-4 mr-2" />
-							Overview
-						</TabsTrigger>
-						<TabsTrigger value="companies" data-testid="tab-companies">
-							<Building2 className="h-4 w-4 mr-2 text-indigo-500" />
-							Company Compliance
-						</TabsTrigger>
-						<TabsTrigger value="cases" data-testid="tab-cases">
-							<Briefcase className="h-4 w-4 mr-2" />
-							My Cases
-						</TabsTrigger>
-						<TabsTrigger value="earnings" data-testid="tab-earnings">
-							<IndianRupee className="h-4 w-4 mr-2" />
-							Earnings
-						</TabsTrigger>
-						<TabsTrigger value="performance" data-testid="tab-performance">
-							<TrendingUp className="h-4 w-4 mr-2" />
-							Performance
-						</TabsTrigger>
-						<TabsTrigger value="clients" data-testid="tab-clients">
-							<Users className="h-4 w-4 mr-2" />
-							My Clients
-						</TabsTrigger>
-						<TabsTrigger value="certifications" data-testid="tab-certifications">
-							<Award className="h-4 w-4 mr-2" />
-							Certificates & UDIN
-						</TabsTrigger>
-						<TabsTrigger value="notices" data-testid="tab-notices">
-							<Scale className="h-4 w-4 mr-2" />
-							Notice Resolution
-						</TabsTrigger>
-						<TabsTrigger value="advance_tax" data-testid="tab-advance-tax">
-							<Calendar className="h-4 w-4 mr-2" />
-							Advance Tax
-						</TabsTrigger>
-						<TabsTrigger value="gst" data-testid="tab-gst">
-							<Receipt className="h-4 w-4 mr-2" />
-							GST Hub (2B)
-						</TabsTrigger>
-						<TabsTrigger value="msme" data-testid="tab-msme">
-							<Building2 className="h-4 w-4 mr-2" />
-							MSME § 43B(h)
-						</TabsTrigger>
-						<TabsTrigger value="radar" data-testid="tab-radar">
-							<Calendar className="h-4 w-4 mr-2" />
-							Compliance Radar
-						</TabsTrigger>
-						<TabsTrigger value="practice_saas" data-testid="tab-practice-saas">
-							<Sparkles className="h-4 w-4 mr-2 text-indigo-400" />
-							SaaS Plan & Invoicing
-						</TabsTrigger>
-					</ScrollableTabsList>
+					{/* Mobile Compact Switcher */}
+					<div className="lg:hidden mb-4">
+						<Select value={activeTab} onValueChange={setActiveTab}>
+							<SelectTrigger className="w-full">
+								<SelectValue placeholder="Navigate CA Cockpit" />
+							</SelectTrigger>
+							<SelectContent>
+								{COCKPIT_NAV_GROUPS.flatMap((g) =>
+									g.items.map((it) => (
+										<SelectItem key={it.value} value={it.value}>
+											{g.group} — {it.label}
+										</SelectItem>
+									)),
+								)}
+							</SelectContent>
+						</Select>
+					</div>
 
-					<TabsContent value="overview" className="mt-6 space-y-6">
+					<div
+						className={`lg:grid gap-6 items-start ${sidebarCollapsed ? "lg:grid-cols-[64px_1fr]" : "lg:grid-cols-[232px_1fr]"}`}
+					>
+						{/* Desktop 6-Domain Institutional Sidebar */}
+						<aside className="hidden lg:block sticky top-4 rounded-xl border bg-card p-2.5 space-y-4">
+							<div className="flex items-center justify-between px-1.5">
+								{!sidebarCollapsed && (
+									<span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+										CA Cockpit
+									</span>
+								)}
+								<Button
+									variant="ghost"
+									size="icon"
+									className="h-7 w-7 ml-auto"
+									onClick={() => setSidebarCollapsed((c) => !c)}
+									title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+								>
+									{sidebarCollapsed ? (
+										<PanelLeftOpen className="h-4 w-4" />
+									) : (
+										<PanelLeftClose className="h-4 w-4" />
+									)}
+								</Button>
+							</div>
+							{COCKPIT_NAV_GROUPS.map((group) => (
+								<div key={group.group} className="space-y-1">
+									{!sidebarCollapsed && (
+										<p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+											{group.group}
+										</p>
+									)}
+									{group.items.map((item) => {
+										const Icon = item.icon;
+										const isActive = activeTab === item.value;
+										return (
+											<button
+												key={item.value}
+												type="button"
+												data-testid={`tab-${item.value}`}
+												onClick={() => setActiveTab(item.value)}
+												title={item.label}
+												className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+													isActive
+														? "bg-primary text-primary-foreground shadow-sm"
+														: "text-muted-foreground hover:bg-muted hover:text-foreground"
+												}`}
+											>
+												<Icon className="h-4 w-4 shrink-0" />
+												{!sidebarCollapsed && (
+													<span className="truncate">{item.label}</span>
+												)}
+											</button>
+										);
+									})}
+								</div>
+							))}
+						</aside>
+
+						<div className="min-w-0">
+
+					<TabsContent value="pbc_branding" className="mt-0 lg:mt-0 space-y-6">
+						<CAClientChasingPanel
+							partnerId={partnerId}
+							caProfile={dashboardData?.profile}
+						/>
+					</TabsContent>
+
+					<TabsContent value="overview" className="mt-0 space-y-6">
 						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
 							<Card>
 								<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -831,7 +1054,9 @@ export default function CADashboard() {
 										</div>
 										<div className="p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
 											<p className="text-sm text-muted-foreground">Pending</p>
-											<p className="text-2xl font-bold text-yellow-600">₹0</p>
+											<p className="text-2xl font-bold text-yellow-600">
+												₹{(stats.pendingEarnings ?? 0).toLocaleString("en-IN")}
+											</p>
 										</div>
 										<div className="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg">
 											<p className="text-sm text-muted-foreground">
@@ -842,16 +1067,42 @@ export default function CADashboard() {
 												{stats.completedCases > 0
 													? Math.round(
 															stats.totalEarnings / stats.completedCases,
-														).toLocaleString()
+														).toLocaleString("en-IN")
 													: 0}
 											</p>
 										</div>
 									</div>
 
-									<div className="text-center py-8 text-muted-foreground border rounded-lg">
-										<BarChart3 className="h-12 w-12 mx-auto mb-3 opacity-50" />
-										<p>Earnings chart will be displayed here</p>
-									</div>
+									{stats.monthlyEarnings &&
+									stats.monthlyEarnings.some((m) => m.earnings > 0) ? (
+										<div className="h-64 w-full border rounded-lg p-3">
+											<ResponsiveContainer width="100%" height="100%">
+												<BarChart data={stats.monthlyEarnings}>
+													<CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+													<XAxis dataKey="month" fontSize={12} />
+													<YAxis fontSize={12} />
+													<Tooltip
+														formatter={(val: number) => [
+															`₹${Number(val).toLocaleString("en-IN")}`,
+															"Earnings",
+														]}
+													/>
+													<Bar
+														dataKey="earnings"
+														fill="#10b981"
+														radius={[4, 4, 0, 0]}
+													/>
+												</BarChart>
+											</ResponsiveContainer>
+										</div>
+									) : (
+										<div className="text-center py-8 text-muted-foreground border rounded-lg">
+											<BarChart3 className="h-12 w-12 mx-auto mb-3 opacity-50" />
+											<p className="text-sm">
+												No completed billing recorded in the last 6 months yet
+											</p>
+										</div>
+									)}
 								</CardContent>
 							</Card>
 
@@ -862,28 +1113,52 @@ export default function CADashboard() {
 										Your base fees by service type
 									</CardDescription>
 								</CardHeader>
-								<CardContent className="space-y-4">
+								<CardContent className="space-y-3">
 									<div className="flex justify-between items-center p-3 bg-muted rounded-lg">
 										<span>ITR-1</span>
-										<span className="font-semibold">₹500</span>
+										<span className="font-semibold font-mono">
+											₹{feeSchedule.baseFeeItr1.toLocaleString("en-IN")}
+										</span>
 									</div>
 									<div className="flex justify-between items-center p-3 bg-muted rounded-lg">
 										<span>ITR-2</span>
-										<span className="font-semibold">₹1,500</span>
+										<span className="font-semibold font-mono">
+											₹{feeSchedule.baseFeeItr2.toLocaleString("en-IN")}
+										</span>
 									</div>
 									<div className="flex justify-between items-center p-3 bg-muted rounded-lg">
 										<span>ITR-3</span>
-										<span className="font-semibold">₹3,000</span>
+										<span className="font-semibold font-mono">
+											₹{feeSchedule.baseFeeItr3.toLocaleString("en-IN")}
+										</span>
 									</div>
 									<div className="flex justify-between items-center p-3 bg-muted rounded-lg">
 										<span>ITR-4</span>
-										<span className="font-semibold">₹2,000</span>
+										<span className="font-semibold font-mono">
+											₹{feeSchedule.baseFeeItr4.toLocaleString("en-IN")}
+										</span>
+									</div>
+									<div className="flex justify-between items-center p-3 bg-muted rounded-lg">
+										<span>GST (Monthly)</span>
+										<span className="font-semibold font-mono">
+											₹{feeSchedule.baseFeeGstMonthly.toLocaleString("en-IN")}
+										</span>
+									</div>
+									<div className="flex justify-between items-center p-3 bg-muted rounded-lg">
+										<span>Form 15CB</span>
+										<span className="font-semibold font-mono">
+											₹{feeSchedule.baseFeeForm15cb.toLocaleString("en-IN")}
+										</span>
 									</div>
 									<Separator />
 									<Button
 										variant="outline"
 										className="w-full"
 										data-testid="button-update-fees"
+										onClick={() => {
+											setFeeDraft(feeSchedule);
+											setFeesDialogOpen(true);
+										}}
 									>
 										Update Fee Structure
 									</Button>
@@ -1010,34 +1285,28 @@ export default function CADashboard() {
 							</Card>
 						</div>
 					</TabsContent>
-					<TabsContent value="clients" className="mt-6 space-y-4">
-						{/* Header row */}
-						<div className="flex items-center justify-between">
-							<div>
-								<h2 className="text-xl font-semibold">My Clients</h2>
-								<p className="text-sm text-muted-foreground mt-0.5">
-									Clients whose tax cases are assigned to you
-								</p>
-							</div>
-							<Dialog
-								open={inviteOpen}
-								onOpenChange={(v) => {
-									setInviteOpen(v);
-									if (!v) {
-										setInviteLink("");
-										setInviteName("");
-										setInviteEmail("");
-										setInviteMobile("");
-									}
-								}}
-							>
-								<DialogTrigger asChild>
-									<Button className="gap-2" data-testid="btn-invite-client">
-										<UserPlus className="h-4 w-4" />
-										Invite Client
-									</Button>
-								</DialogTrigger>
-								<DialogContent className="sm:max-w-md">
+					<TabsContent value="clients" className="mt-6 space-y-6">
+						<CAIndividualClientsPanel
+							partnerId={partnerId}
+							onOpenCaseWorkspace={openCaseWorkspace}
+							onSwitchToCompanies={() => setActiveTab("companies")}
+							onOpenInviteDialog={() => setInviteOpen(true)}
+						/>
+
+						{/* Invite Client Dialog (triggered from CAIndividualClientsPanel) */}
+						<Dialog
+							open={inviteOpen}
+							onOpenChange={(v) => {
+								setInviteOpen(v);
+								if (!v) {
+									setInviteLink("");
+									setInviteName("");
+									setInviteEmail("");
+									setInviteMobile("");
+								}
+							}}
+						>
+							<DialogContent className="sm:max-w-md">
 									<DialogHeader>
 										<DialogTitle className="flex items-center gap-2">
 											<UserPlus className="h-5 w-5 text-violet-600" />
@@ -1163,7 +1432,6 @@ export default function CADashboard() {
 									)}
 								</DialogContent>
 							</Dialog>
-						</div>
 
 						{/* Summary cards */}
 						<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1331,22 +1599,208 @@ export default function CADashboard() {
 						<CAPracticeSaasPanel />
 					</TabsContent>
 
+					<TabsContent value="governance" className="mt-6">
+						<CAFirmGovernancePanel
+							partnerId={partnerId}
+							caProfile={dashboardData?.profile}
+						/>
+					</TabsContent>
+
+					<TabsContent value="assurance" className="mt-0 space-y-6">
+						<CAAssurancePanel
+							partnerId={partnerId}
+							caProfile={dashboardData?.profile}
+						/>
+					</TabsContent>
+
+					<TabsContent value="international" className="mt-6">
+						<CAInternationalDeskPanel />
+					</TabsContent>
+
 					<TabsContent value="companies" className="mt-6">
 						<CACompanyCompliancePanel />
 					</TabsContent>
+
+					<TabsContent value="revised_itr" className="mt-6">
+						<CARevisedItrPanel
+							partnerId={partnerId}
+							cases={cases}
+							onCaseUpdated={() => {
+								qc.invalidateQueries({
+									queryKey: [`/api/ca/cases/${partnerId}`],
+								});
+								qc.invalidateQueries({
+									queryKey: [`/api/ca/dashboard/${partnerId}`],
+								});
+								qc.invalidateQueries({
+									queryKey: ["/api/ca/individual-clients"],
+								});
+							}}
+						/>
+					</TabsContent>
+						</div>
+					</div>
 				</Tabs>
 			</div>
 
 			<CaseWorkspaceDrawer
 				caseId={selectedCaseId}
+				partnerId={partnerId}
 				isOpen={workspaceOpen}
 				onClose={() => setWorkspaceOpen(false)}
 				initialTab={workspaceTab}
 				onCaseUpdated={() => {
 					qc.invalidateQueries({ queryKey: [`/api/ca/cases/${partnerId}`] });
 					qc.invalidateQueries({ queryKey: [`/api/ca/dashboard/${partnerId}`] });
+					qc.invalidateQueries({ queryKey: ["/api/ca/individual-clients"] });
 				}}
 			/>
+
+			{/* Edit Fee Structure Dialog */}
+			<Dialog open={feesDialogOpen} onOpenChange={setFeesDialogOpen}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>Update Fee Structure (INR)</DialogTitle>
+					</DialogHeader>
+					<div className="grid grid-cols-2 gap-3 py-2">
+						{(
+							[
+								["baseFeeItr1", "ITR-1"],
+								["baseFeeItr2", "ITR-2"],
+								["baseFeeItr3", "ITR-3"],
+								["baseFeeItr4", "ITR-4"],
+								["baseFeeGstMonthly", "GST (Monthly)"],
+								["baseFeeNoticeReply", "Notice Reply"],
+								["baseFeeForm15cb", "Form 15CB"],
+							] as Array<[keyof FeeSchedule, string]>
+						).map(([key, label]) => (
+							<div key={key}>
+								<Label htmlFor={`fee-${key}`} className="text-xs">
+									{label}
+								</Label>
+								<Input
+									id={`fee-${key}`}
+									type="number"
+									min={0}
+									value={feeDraft[key]}
+									onChange={(e) =>
+										setFeeDraft((prev) => ({
+											...prev,
+											[key]: Number(e.target.value || 0),
+										}))
+									}
+									className="h-8 text-xs mt-1 font-mono"
+								/>
+							</div>
+						))}
+					</div>
+					<Button
+						className="w-full"
+						disabled={updateFeesMutation.isPending}
+						onClick={() => updateFeesMutation.mutate(feeDraft)}
+					>
+						{updateFeesMutation.isPending ? "Saving..." : "Save Fee Structure"}
+					</Button>
+				</DialogContent>
+			</Dialog>
+
+			{/* Practice Settings Dialog */}
+			<Dialog open={settingsDialogOpen} onOpenChange={setSettingsDialogOpen}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>Practice Settings</DialogTitle>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<div>
+							<Label htmlFor="settings-firm" className="text-xs">
+								Firm Name
+							</Label>
+							<Input
+								id="settings-firm"
+								value={settingsDraft.caFirmName}
+								onChange={(e) =>
+									setSettingsDraft((prev) => ({
+										...prev,
+										caFirmName: e.target.value,
+									}))
+								}
+								placeholder="e.g. Mohanty & Associates"
+								className="h-9 text-sm mt-1"
+							/>
+						</div>
+						<div className="grid grid-cols-2 gap-3">
+							<div>
+								<Label htmlFor="settings-max-cases" className="text-xs">
+									Max Cases / Month
+								</Label>
+								<Input
+									id="settings-max-cases"
+									type="number"
+									min={1}
+									max={1000}
+									value={settingsDraft.caMaxCasesPerMonth}
+									onChange={(e) =>
+										setSettingsDraft((prev) => ({
+											...prev,
+											caMaxCasesPerMonth: Number(e.target.value || 50),
+										}))
+									}
+									className="h-9 text-sm mt-1"
+								/>
+							</div>
+							<div>
+								<Label className="text-xs">Response SLA</Label>
+								<Select
+									value={settingsDraft.caResponseTime}
+									onValueChange={(v) =>
+										setSettingsDraft((prev) => ({
+											...prev,
+											caResponseTime: v as "4h" | "12h" | "24h" | "48h",
+										}))
+									}
+								>
+									<SelectTrigger className="h-9 text-sm mt-1">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="4h">4 hours</SelectItem>
+										<SelectItem value="12h">12 hours</SelectItem>
+										<SelectItem value="24h">24 hours</SelectItem>
+										<SelectItem value="48h">48 hours</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+						</div>
+						<div>
+							<Label htmlFor="settings-bio" className="text-xs">
+								Practice Bio
+							</Label>
+							<Textarea
+								id="settings-bio"
+								rows={3}
+								value={settingsDraft.caBio}
+								onChange={(e) =>
+									setSettingsDraft((prev) => ({
+										...prev,
+										caBio: e.target.value,
+									}))
+								}
+								placeholder="Brief summary of your practice & specializations"
+								className="text-sm mt-1"
+							/>
+						</div>
+					</div>
+					<Button
+						className="w-full"
+						disabled={updateProfileMutation.isPending}
+						onClick={() => updateProfileMutation.mutate(settingsDraft)}
+					>
+						{updateProfileMutation.isPending
+							? "Saving..."
+							: "Save Practice Settings"}
+					</Button>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }

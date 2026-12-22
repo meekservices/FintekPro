@@ -22,6 +22,8 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { computeCaCaseTax } from "@shared/ca-tax-engine";
+import { parseAisTisJson } from "@shared/ca-ingestion-parsers";
 import {
 	Calculator,
 	FileCheck2,
@@ -34,10 +36,13 @@ import {
 	Save,
 	Sparkles,
 	Coins,
+	Lock,
+	Upload,
 } from "lucide-react";
 
 interface CaseWorkspaceDrawerProps {
 	caseId: string | null;
+	partnerId?: string;
 	isOpen: boolean;
 	onClose: () => void;
 	initialTab?: string;
@@ -46,6 +51,7 @@ interface CaseWorkspaceDrawerProps {
 
 export function CaseWorkspaceDrawer({
 	caseId,
+	partnerId,
 	isOpen,
 	onClose,
 	initialTab = "computation",
@@ -71,6 +77,24 @@ export function CaseWorkspaceDrawer({
 	});
 
 	const caseData = caseDetailData?.data;
+
+	// Fetch linked immutable working papers for this case (if partnerId supplied)
+	const { data: linkedWorkpapersRes } = useQuery<{
+		success: boolean;
+		data: Array<{
+			id: string;
+			indexCode: string;
+			title: string;
+			folderSection: string;
+			sha256Checksum: string;
+			wormLocked: boolean;
+			retentionUntil: string;
+		}>;
+	}>({
+		queryKey: [`/api/ca/governance/${partnerId}/workpapers?caseId=${caseId}`],
+		enabled: Boolean(partnerId && caseId && isOpen),
+	});
+	const linkedWorkpapers = linkedWorkpapersRes?.data || [];
 
 	// Computation Form State
 	const [salaryIncome, setSalaryIncome] = useState<number>(0);
@@ -270,14 +294,81 @@ export function CaseWorkspaceDrawer({
 		},
 	});
 
-	// Computed calculations for live display
-	const totalGross = salaryIncome + interestIncome + dividendIncome + stcg + ltcg + businessIncome + otherIncome;
-	const totalDeductions = taxRegime === "new" ? 75000 : 50000 + section80c + section80d + otherDeductions;
-	const taxable = Math.max(0, totalGross - totalDeductions);
-	const estimatedTax = taxRegime === "new"
-		? taxable <= 700000 ? 0 : Math.round((taxable * 0.15) * 1.04)
-		: taxable <= 500000 ? 0 : Math.round((taxable * 0.20) * 1.04);
-	const netRefundOrDue = estimatedTax - (tdsPaid + advanceTaxPaid);
+	const handleImportItdJson = async (file?: File) => {
+		if (!file || !caseId) return;
+		try {
+			const rawJson = await file.text();
+			const res = await apiRequest("POST", "/api/ca/tools/itd-json/parse", {
+				rawJson,
+				caseId,
+			});
+			const data = await res.json();
+			const p = data.parsed;
+			if (p) {
+				setSalaryIncome(Number(p.salaryIncome?.netSalary || p.salaryIncome?.grossSalary || 0));
+				setInterestIncome(Number((p.otherIncome?.savingsInterest || 0) + (p.otherIncome?.fdInterest || 0)));
+				setDividendIncome(Number(p.otherIncome?.dividendIncome || 0));
+				setStcg(Number(p.capitalGains?.stcg111a || 0));
+				setLtcg(Number(p.capitalGains?.ltcg112a || 0));
+				setSection80c(Number(p.deductions?.section80c || 0));
+				setSection80d(Number(p.deductions?.section80d || 0));
+				setTdsPaid(Number(p.taxesPaid?.tdsSalary || 0) + Number(p.taxesPaid?.tdsOther || 0));
+				setAdvanceTaxPaid(Number(p.taxesPaid?.advanceTax || 0));
+			}
+			toast({
+				title: "ITD Pre-Fill JSON Imported",
+				description: "Income, deductions, and TDS fields populated from portal JSON.",
+			});
+		} catch (err: any) {
+			toast({ title: "ITD Import Failed", description: err.message, variant: "destructive" });
+		}
+	};
+
+	const handleImportAisJson = async (file?: File) => {
+		if (!file) return;
+		try {
+			const text = await file.text();
+			const parsed = parseAisTisJson(text);
+			setAisStcg(parsed.aisData.reportedStcg);
+			setAisLtcg(parsed.aisData.reportedLtcg);
+			setAisDividend(parsed.aisData.reportedDividendIncome);
+			setAisInterest(
+				parsed.aisData.reportedSavingsInterest +
+					parsed.aisData.reportedFdInterest,
+			);
+			if (parsed.form26asData.totalTdsClaimed > 0) {
+				setForm26asTds(parsed.form26asData.totalTdsClaimed);
+			}
+			toast({
+				title: "AIS / TIS JSON Imported",
+				description: `Loaded summary (${parsed.detectedEntriesCount} category entries).`,
+			});
+		} catch (err: any) {
+			toast({ title: "AIS Import Failed", description: err.message, variant: "destructive" });
+		}
+	};
+
+	// Canonical shared tax engine calculation (matches server 1-for-1)
+	const liveTax = computeCaCaseTax({
+		assessmentYear: caseData?.assessmentYear || "2026-27",
+		taxRegime,
+		salaryIncome,
+		businessIncome,
+		capitalGainsStcg: stcg,
+		capitalGainsLtcg: ltcg,
+		dividendIncome,
+		interestIncome,
+		otherIncome,
+		section80c,
+		section80d,
+		otherDeductions,
+		tdsPaid,
+		advanceTaxPaid,
+	});
+	const totalGross = liveTax.totalGrossIncome;
+	const taxable = liveTax.taxableIncome;
+	const estimatedTax = liveTax.totalTaxLiability;
+	const netRefundOrDue = liveTax.refundOrDue;
 
 	return (
 		<Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -381,15 +472,25 @@ export function CaseWorkspaceDrawer({
 									</Card>
 								</div>
 
-								{/* Regime Switcher */}
-								<div className="flex items-center justify-between p-3 bg-muted/30 rounded-md border">
+								{/* Regime Switcher & ITD JSON Import */}
+								<div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/30 rounded-md border">
 									<div>
 										<Label className="text-sm font-semibold">Tax Regime</Label>
 										<p className="text-xs text-muted-foreground">
-											{taxRegime === "new" ? "New Regime (§ 115BAC) with ₹75k Standard Deduction" : "Old Regime with Chapter VI-A Deductions"}
+											{liveTax.statutory_references.regimeLabel}
 										</p>
 									</div>
-									<div className="flex gap-2">
+									<div className="flex flex-wrap gap-2">
+										<label className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md border text-xs cursor-pointer hover:bg-muted">
+											<Upload className="w-3.5 h-3.5" />
+											Import ITD JSON
+											<input
+												type="file"
+												accept=".json"
+												className="hidden"
+												onChange={(e) => handleImportItdJson(e.target.files?.[0])}
+											/>
+										</label>
 										<Button
 											size="sm"
 											variant={taxRegime === "new" ? "default" : "outline"}
@@ -539,6 +640,59 @@ export function CaseWorkspaceDrawer({
 									</Card>
 								</div>
 
+								{/* Deterministic Tax Breakdown */}
+								<Card className="bg-muted/20 border">
+									<CardHeader className="py-2.5 px-4">
+										<div className="flex items-center justify-between">
+											<CardTitle className="text-xs font-semibold">Tax Computation Breakdown</CardTitle>
+											<Badge variant="outline" className="text-[10px] font-mono">
+												{liveTax.engine_version}
+											</Badge>
+										</div>
+									</CardHeader>
+									<CardContent className="px-4 pb-3 space-y-1.5 text-xs">
+										<div className="flex justify-between">
+											<span className="text-muted-foreground">Normal Slab Tax (after std ded &amp; VI-A)</span>
+											<span className="font-mono">₹{liveTax.normalSlabTaxRaw.toLocaleString("en-IN")}</span>
+										</div>
+										{liveTax.rebate87A > 0 && (
+											<div className="flex justify-between text-emerald-600">
+												<span>Less: Rebate u/s 87A</span>
+												<span className="font-mono">-₹{liveTax.rebate87A.toLocaleString("en-IN")}</span>
+											</div>
+										)}
+										{liveTax.marginalRelief87A > 0 && (
+											<div className="flex justify-between text-emerald-600">
+												<span>Less: Marginal Relief u/s 87A</span>
+												<span className="font-mono">-₹{liveTax.marginalRelief87A.toLocaleString("en-IN")}</span>
+											</div>
+										)}
+										<div className="flex justify-between">
+											<span className="text-muted-foreground">STCG u/s 111A (20%)</span>
+											<span className="font-mono">₹{liveTax.stcg111ATax.toLocaleString("en-IN")}</span>
+										</div>
+										<div className="flex justify-between">
+											<span className="text-muted-foreground">LTCG u/s 112A (12.5% above ₹1.25L)</span>
+											<span className="font-mono">₹{liveTax.ltcg112ATax.toLocaleString("en-IN")}</span>
+										</div>
+										{liveTax.surcharge > 0 && (
+											<div className="flex justify-between">
+												<span className="text-muted-foreground">Surcharge (net of marginal relief)</span>
+												<span className="font-mono">₹{liveTax.surcharge.toLocaleString("en-IN")}</span>
+											</div>
+										)}
+										<div className="flex justify-between">
+											<span className="text-muted-foreground">Health &amp; Education Cess (4%)</span>
+											<span className="font-mono">₹{liveTax.cess.toLocaleString("en-IN")}</span>
+										</div>
+										<Separator className="my-1" />
+										<div className="flex justify-between font-semibold">
+											<span>Total Tax Liability</span>
+											<span className="font-mono">₹{estimatedTax.toLocaleString("en-IN")}</span>
+										</div>
+									</CardContent>
+								</Card>
+
 								<Button
 									className="w-full h-9 font-medium text-xs flex items-center justify-center gap-2"
 									disabled={updateComputationMutation.isPending}
@@ -561,15 +715,27 @@ export function CaseWorkspaceDrawer({
 												Cross-checks broker portfolio capital gains and 26AS credits against Income Tax Department records.
 											</CardDescription>
 										</div>
-										<Button
-											size="sm"
-											className="h-8 text-xs flex items-center gap-1.5"
-											disabled={runReconMutation.isPending}
-											onClick={() => runReconMutation.mutate()}
-										>
-											<RefreshCw className={`w-3.5 h-3.5 ${runReconMutation.isPending ? "animate-spin" : ""}`} />
-											Run Reconciliation
-										</Button>
+										<div className="flex items-center gap-2">
+											<label className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md border text-xs cursor-pointer hover:bg-muted">
+												<Upload className="w-3.5 h-3.5" />
+												AIS JSON
+												<input
+													type="file"
+													accept=".json"
+													className="hidden"
+													onChange={(e) => handleImportAisJson(e.target.files?.[0])}
+												/>
+											</label>
+											<Button
+												size="sm"
+												className="h-8 text-xs flex items-center gap-1.5"
+												disabled={runReconMutation.isPending}
+												onClick={() => runReconMutation.mutate()}
+											>
+												<RefreshCw className={`w-3.5 h-3.5 ${runReconMutation.isPending ? "animate-spin" : ""}`} />
+												Run Reconciliation
+											</Button>
+										</div>
 									</div>
 
 									<Separator className="my-3" />
@@ -738,6 +904,48 @@ export function CaseWorkspaceDrawer({
 										})}
 									</CardContent>
 								</Card>
+
+								{partnerId && (
+									<Card>
+										<CardHeader className="py-3 px-4">
+											<CardTitle className="text-xs font-semibold flex items-center gap-1.5">
+												<Lock className="w-3.5 h-3.5 text-emerald-600" /> Linked Working Papers (WORM Vault)
+											</CardTitle>
+										</CardHeader>
+										<CardContent className="px-4 pb-4 space-y-2">
+											{linkedWorkpapers.length === 0 ? (
+												<p className="text-xs text-muted-foreground">
+													No indexed working papers linked to this case yet. Add them under Firm &amp; Quality → Vault &amp; WIP.
+												</p>
+											) : (
+												linkedWorkpapers.map((wp) => (
+													<div
+														key={wp.id}
+														className="flex items-center justify-between p-2 rounded border text-xs"
+													>
+														<div>
+															<p className="font-medium">
+																<span className="font-mono text-muted-foreground mr-1.5">
+																	{wp.indexCode}
+																</span>
+																{wp.title}
+															</p>
+															<p className="text-[10px] font-mono text-muted-foreground">
+																SHA-256: {wp.sha256Checksum.slice(0, 12)}… • Retain until {wp.retentionUntil}
+															</p>
+														</div>
+														<Badge
+															variant={wp.wormLocked ? "default" : "outline"}
+															className="text-[10px]"
+														>
+															{wp.wormLocked ? "WORM Locked" : "Unlocked"}
+														</Badge>
+													</div>
+												))
+											)}
+										</CardContent>
+									</Card>
+								)}
 							</TabsContent>
 
 							{/* TAB 4: CLIENT QUERIES */}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,16 +7,30 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import {
+	parseGstr2bJson,
+	parsePurchaseRegisterCsv,
+	parseTallyXmlVouchers,
+	type ParsedPurchaseInvoice,
+	type ParsedGstr2bInvoice,
+	type ParsedTallyVoucher,
+} from "@shared/ca-ingestion-parsers";
+import {
 	Receipt,
 	AlertTriangle,
 	RefreshCw,
+	Upload,
 } from "lucide-react";
 
 export function CAGstPanel() {
 	const { toast } = useToast();
+	const purchaseFileRef = useRef<HTMLInputElement>(null);
+	const gstr2bFileRef = useRef<HTMLInputElement>(null);
 
 	const [returnPeriod, setReturnPeriod] = useState("102024");
 	const [report, setReport] = useState<any>(null);
+	const [uploadedPurchase, setUploadedPurchase] = useState<ParsedPurchaseInvoice[] | null>(null);
+	const [uploadedGstr2b, setUploadedGstr2b] = useState<ParsedGstr2bInvoice[] | null>(null);
+	const [tallyCashAlerts, setTallyCashAlerts] = useState<ParsedTallyVoucher[]>([]);
 
 	// Sample Purchase Register Invoices
 	const samplePurchaseInvoices = [
@@ -85,12 +99,54 @@ export function CAGstPanel() {
 		},
 	];
 
+	const handlePurchaseUpload = async (file?: File) => {
+		if (!file) return;
+		try {
+			const text = await file.text();
+			if (file.name.toLowerCase().endsWith(".xml")) {
+				const parsed = parseTallyXmlVouchers(text);
+				setUploadedPurchase(parsed.purchaseInvoices);
+				setTallyCashAlerts(parsed.cash40A3Alerts);
+				toast({
+					title: "Tally XML Imported",
+					description: `${parsed.vouchers.length} vouchers (${parsed.purchaseInvoices.length} purchases, ${parsed.cash40A3Alerts.length} § 40A(3) cash alerts).`,
+				});
+			} else {
+				const parsed = parsePurchaseRegisterCsv(text);
+				setUploadedPurchase(parsed.invoices);
+				setTallyCashAlerts([]);
+				toast({
+					title: "Purchase Register CSV Imported",
+					description: `${parsed.rowCount} invoices loaded (Tax: ₹${parsed.totalTaxInr.toLocaleString("en-IN")}).`,
+				});
+			}
+		} catch (err: any) {
+			toast({ title: "Import Failed", description: err.message, variant: "destructive" });
+		}
+	};
+
+	const handleGstr2bUpload = async (file?: File) => {
+		if (!file) return;
+		try {
+			const text = await file.text();
+			const parsed = parseGstr2bJson(text);
+			setUploadedGstr2b(parsed.invoices);
+			if (parsed.returnPeriod) setReturnPeriod(parsed.returnPeriod);
+			toast({
+				title: "GSTR-2B JSON Imported",
+				description: `${parsed.invoices.length} invoices from ${parsed.supplierCount} suppliers.`,
+			});
+		} catch (err: any) {
+			toast({ title: "GSTR-2B Import Failed", description: err.message, variant: "destructive" });
+		}
+	};
+
 	const reconcileMutation = useMutation({
 		mutationFn: async () => {
 			const res = await apiRequest("POST", "/api/ca/gst/reconcile-2b", {
 				returnPeriod,
-				purchaseInvoices: samplePurchaseInvoices,
-				gstr2bInvoices: sampleGstr2bInvoices,
+				purchaseInvoices: uploadedPurchase || samplePurchaseInvoices,
+				gstr2bInvoices: uploadedGstr2b || sampleGstr2bInvoices,
 			});
 			return res.json();
 		},
@@ -139,6 +195,53 @@ export function CAGstPanel() {
 					</div>
 				</CardHeader>
 				<CardContent className="px-4 pb-4 space-y-4">
+					{/* Real Ingestion File Uploads */}
+					<div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg border bg-muted/20 text-xs">
+						<input
+							ref={purchaseFileRef}
+							type="file"
+							accept=".csv,.xml"
+							className="hidden"
+							onChange={(e) => handlePurchaseUpload(e.target.files?.[0])}
+						/>
+						<input
+							ref={gstr2bFileRef}
+							type="file"
+							accept=".json"
+							className="hidden"
+							onChange={(e) => handleGstr2bUpload(e.target.files?.[0])}
+						/>
+						<Button
+							size="sm"
+							variant="outline"
+							className="h-7 text-xs gap-1.5"
+							onClick={() => purchaseFileRef.current?.click()}
+						>
+							<Upload className="h-3.5 w-3.5" />
+							Upload Purchase Register (CSV / Tally XML)
+						</Button>
+						<Button
+							size="sm"
+							variant="outline"
+							className="h-7 text-xs gap-1.5"
+							onClick={() => gstr2bFileRef.current?.click()}
+						>
+							<Upload className="h-3.5 w-3.5" />
+							Upload GSTN GSTR-2B JSON
+						</Button>
+						<Badge variant="outline" className="text-[10px]">
+							Books: {uploadedPurchase ? `${uploadedPurchase.length} uploaded` : "Sample demo"}
+						</Badge>
+						<Badge variant="outline" className="text-[10px]">
+							2B: {uploadedGstr2b ? `${uploadedGstr2b.length} uploaded` : "Sample demo"}
+						</Badge>
+						{tallyCashAlerts.length > 0 && (
+							<Badge variant="destructive" className="text-[10px]">
+								{tallyCashAlerts.length} § 40A(3) Cash Alert(s) &gt; ₹10,000
+							</Badge>
+						)}
+					</div>
+
 					{report ? (
 						<div className="space-y-4">
 							{/* Summary Cards */}

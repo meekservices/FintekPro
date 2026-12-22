@@ -332,6 +332,12 @@ export class CAAssignmentService {
 		avgRating: number;
 		totalEarnings: number;
 		thisMonthEarnings: number;
+		pendingEarnings: number;
+		monthlyEarnings: Array<{
+			month: string;
+			earnings: number;
+			completedCases: number;
+		}>;
 		casesByType: Record<string, number>;
 	}> {
 		const [ca] = await db
@@ -354,11 +360,31 @@ export class CAAssignmentService {
 			}
 		}
 
+		// Build deterministic 6-month bucket labels ending with current month
+		const now = new Date();
+		const monthBuckets: Array<{
+			key: string;
+			month: string;
+			earnings: number;
+			completedCases: number;
+		}> = [];
+		for (let i = 5; i >= 0; i--) {
+			const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+			const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+			const label = d.toLocaleString("en-IN", {
+				month: "short",
+				year: "2-digit",
+			});
+			monthBuckets.push({ key, month: label, earnings: 0, completedCases: 0 });
+		}
+		const bucketMap = new Map(monthBuckets.map((b) => [b.key, b]));
+
 		let activeCases = ca?.caCurrentActiveCases || 0;
 		let completedCases = ca?.caCompletedCases || 0;
 		let pendingCases = 0;
 		let totalEarnings = Number.parseFloat(ca?.totalCommissionsEarned || "0");
 		let thisMonthEarnings = 0;
+		let pendingEarnings = 0;
 		const casesByType: Record<string, number> = {
 			itr: 0,
 			gst: 0,
@@ -386,11 +412,21 @@ export class CAAssignmentService {
 					if (["completed", "filed", "acknowledged"].includes(c.status)) {
 						completedCases++;
 						totalEarnings += fee;
-						if (c.completedAt && new Date(c.completedAt) >= startOfMonth) {
-							thisMonthEarnings += fee;
+						const refDate = c.completedAt ? new Date(c.completedAt) : c.updatedAt ? new Date(c.updatedAt) : null;
+						if (refDate) {
+							if (refDate >= startOfMonth) {
+								thisMonthEarnings += fee;
+							}
+							const key = `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(2, "0")}`;
+							const bucket = bucketMap.get(key);
+							if (bucket) {
+								bucket.earnings += Math.round(fee);
+								bucket.completedCases += 1;
+							}
 						}
 					} else {
 						activeCases++;
+						pendingEarnings += fee;
 						if (["documents_pending", "under_review"].includes(c.status)) {
 							pendingCases++;
 						}
@@ -413,6 +449,12 @@ export class CAAssignmentService {
 			avgRating: Number.parseFloat(ca?.caAverageRating || "5.0"),
 			totalEarnings,
 			thisMonthEarnings,
+			pendingEarnings: Math.round(pendingEarnings),
+			monthlyEarnings: monthBuckets.map(({ month, earnings, completedCases: cc }) => ({
+				month,
+				earnings,
+				completedCases: cc,
+			})),
 			casesByType,
 		};
 	}

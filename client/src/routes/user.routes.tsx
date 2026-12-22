@@ -368,6 +368,8 @@ import {
 	GlobalTrading,
 	DomesticTrading,
 	ITRTaxServices,
+	CAClientConsentPage,
+	TaxApprovalPage,
 	NRIServices,
 	InvestmentDashboard,
 	PartnerApplication,
@@ -566,6 +568,8 @@ export function UserProtectedRoutes() {
 				<Route path="/gift-city" component={GiftCity} />
 				<Route path="/nri-services" component={NRIServices} />
 				<Route path="/itr-tax-services" component={ITRTaxServices} />
+				<Route path="/ca-client-consent/:token" component={CAClientConsentPage} />
+				<Route path="/tax-approval/:token" component={TaxApprovalPage} />
 				<Route path="/tds-compliance" component={TDSCompliance} />
 				<Route
 					path="/tax-compliance/form15"

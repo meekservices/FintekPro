@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { classifyPanEntity } from "@shared/pan-entity-classifier";
 import {
 	Card,
 	CardContent,
@@ -391,6 +392,8 @@ export function CACompanyCompliancePanel() {
 										<SelectItem value="OPC">One Person Company (OPC)</SelectItem>
 										<SelectItem value="PARTNERSHIP">Partnership Firm</SelectItem>
 										<SelectItem value="PROPRIETORSHIP">Proprietorship</SelectItem>
+										<SelectItem value="TRUST">Trust</SelectItem>
+										<SelectItem value="AOP_BOI">AOP / BOI</SelectItem>
 									</SelectContent>
 								</Select>
 							</div>
@@ -408,13 +411,49 @@ export function CACompanyCompliancePanel() {
 								</Select>
 							</div>
 							<div>
-								<Label>PAN (10 chars) *</Label>
+								<div className="flex items-center justify-between mb-1">
+									<Label>PAN (10 chars) *</Label>
+									{newCompany.pan.length >= 4 && (() => {
+										const detected = classifyPanEntity(newCompany.pan);
+										if (!detected.broadCategory) return null;
+										return (
+											<Badge
+												variant={detected.isIndividualOrHuf ? "secondary" : "default"}
+												className="text-[10px]"
+											>
+												{detected.entityLabel} ({detected.entityCode})
+											</Badge>
+										);
+									})()}
+								</div>
 								<Input
 									maxLength={10}
 									value={newCompany.pan}
-									onChange={(e) => setNewCompany({ ...newCompany, pan: e.target.value.toUpperCase() })}
+									onChange={(e) => {
+										const upper = e.target.value.toUpperCase();
+										const detected = classifyPanEntity(upper);
+										setNewCompany((prev) => ({
+											...prev,
+											pan: upper,
+											entityType: detected.defaultCompanyEntityType
+												? detected.defaultCompanyEntityType
+												: prev.entityType,
+										}));
+									}}
 									placeholder="ABYFM7655C"
+									className="font-mono uppercase"
 								/>
+								{newCompany.pan.length >= 4 && (() => {
+									const detected = classifyPanEntity(newCompany.pan);
+									if (detected.isIndividualOrHuf) {
+										return (
+											<p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+												Detected {detected.entityLabel} PAN. For personal ITR filing, add under My Clients.
+											</p>
+										);
+									}
+									return null;
+								})()}
 							</div>
 							<div>
 								<Label>TAN</Label>

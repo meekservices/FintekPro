@@ -20,7 +20,9 @@ export type CompanyEntityType =
 	| "PUBLIC_LIMITED"
 	| "OPC"
 	| "PARTNERSHIP"
-	| "PROPRIETORSHIP";
+	| "PROPRIETORSHIP"
+	| "TRUST"
+	| "AOP_BOI";
 
 export type ComplianceRegime =
 	| "GST"
@@ -309,6 +311,9 @@ export const caEntityDscTokens = pgTable(
 		contactEmail: varchar("contact_email", { length: 120 }),
 		contactMobile: varchar("contact_mobile", { length: 20 }),
 		renewalOrdered: boolean("renewal_ordered").default(false).notNull(),
+		custodyStatus: varchar("custody_status", { length: 30 }).default("IN_VAULT").notNull(), // IN_VAULT | CHECKED_OUT | LOST | RETURNED_TO_CLIENT
+		custodyHolder: varchar("custody_holder", { length: 120 }),
+		lastCheckedOutAt: timestamp("last_checked_out_at"),
 		source: varchar("source", { length: 20 }).default("api").notNull(),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 		updatedAt: timestamp("updated_at").defaultNow().notNull(),
