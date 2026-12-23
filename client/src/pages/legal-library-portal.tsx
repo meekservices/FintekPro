@@ -86,7 +86,8 @@ export default function LegalLibraryPortalPage() {
 	const isAdvocate =
 		roles.includes("advocate") ||
 		roles.includes("admin") ||
-		roles.includes("superadmin");
+		roles.includes("superadmin") ||
+		roles.includes("super_admin");
 
 	const [activeTab, setActiveTab] = useState(isAdvocate ? "problem-solver" : "statutes");
 	const [location] = useLocation();
@@ -362,7 +363,7 @@ export default function LegalLibraryPortalPage() {
 				</div>
 				<div className="flex items-center gap-2 flex-wrap">
 					<Badge variant="outline" className="font-mono text-xs">
-						{isAdvocate ? "ADVOCATE WORKSPACE (BCI)" : "LEGAL REFERENCE VIEW"}
+						{isAdvocate ? "LEGAL WORKSPACE (BCI)" : "LEGAL REFERENCE VIEW"}
 					</Badge>
 					<Badge className="bg-indigo-600 text-white text-xs">
 						Institutional Citator v1.0
@@ -1221,7 +1222,7 @@ export default function LegalLibraryPortalPage() {
 								<CardHeader>
 									<CardTitle className="text-lg">Add Private Litigation Matter</CardTitle>
 									<CardDescription>
-										Strictly isolated to your Advocate account; never shared with CAs, CSs, or agreement vetting.
+										Strictly isolated to your Legal Portal account; never shared with CAs, CSs, or agreement vetting.
 									</CardDescription>
 								</CardHeader>
 								<CardContent className="space-y-3">

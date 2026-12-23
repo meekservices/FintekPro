@@ -232,10 +232,24 @@ export function PartnerRoutes() {
 					</PartnerShell>
 				)}
 			</Route>
+			<Route path="/legal">
+				{() => (
+					<PartnerShell>
+						<CaPortalRoleGate
+							allowed={["advocate", "ca", "cs"]}
+							portalName="Legal Portal"
+						>
+							<Suspense fallback={<PartnerLoading />}>
+								<LegalLibraryPortal />
+							</Suspense>
+						</CaPortalRoleGate>
+					</PartnerShell>
+				)}
+			</Route>
 			<Route path="/advocate">
 				{() => (
 					<PartnerShell>
-						<CaPortalRoleGate allowed={["advocate"]} portalName="Advocate Legal Library">
+						<CaPortalRoleGate allowed={["advocate"]} portalName="Legal Portal">
 							<Suspense fallback={<PartnerLoading />}>
 								<LegalLibraryPortal />
 							</Suspense>

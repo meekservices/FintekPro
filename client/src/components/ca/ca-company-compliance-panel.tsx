@@ -386,8 +386,8 @@ export function CACompanyCompliancePanel() {
 			{/* Header */}
 			<div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
 				<div>
-					<h2 className="text-xl font-semibold flex items-center gap-2">
-						<Landmark className="h-5 w-5 text-indigo-500" />
+					<h2 className="text-xl font-semibold text-foreground flex items-center gap-2">
+						<Landmark className="h-5 w-5 text-indigo-500 shrink-0" />
 						Company & LLP Statutory Compliance Master
 					</h2>
 					<p className="text-sm text-muted-foreground">
@@ -769,13 +769,16 @@ export function CACompanyCompliancePanel() {
 												{ent.entityType} • {ent.registeredState} • PAN: {ent.pan}
 											</CardDescription>
 										</div>
-										<Badge variant={ent.health.score >= 85 ? "default" : ent.health.score >= 65 ? "secondary" : "destructive"}>
+										<Badge
+											variant={ent.health.score >= 85 ? "default" : ent.health.score >= 65 ? "secondary" : "destructive"}
+											className="whitespace-nowrap shrink-0"
+										>
 											{ent.health.score}/100
 										</Badge>
 									</div>
 									<div className="flex flex-wrap gap-1 pt-1">
 										{ent.managedByDesk === "EXECUTIVE_DESK" && (
-											<Badge className="bg-indigo-600 text-white text-[10px]">
+											<Badge className="bg-indigo-600 text-white text-[10px] whitespace-nowrap shrink-0">
 												Executive Desk {ent.isOwnCompany ? "• Own Entity" : ""}
 											</Badge>
 										)}
@@ -803,23 +806,28 @@ export function CACompanyCompliancePanel() {
 			{detail && (
 				<Card>
 					<CardHeader className="pb-3">
-						<div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-							<div>
-								<CardTitle className="text-lg flex items-center gap-2">
-									<Building2 className="h-5 w-5 text-indigo-500" />
-									{detail.entity.legalName}
+						<div className="flex flex-col gap-3">
+							<div className="space-y-1 min-w-0">
+								<div className="flex flex-wrap items-center gap-2">
+									<Building2 className="h-5 w-5 text-indigo-500 shrink-0" />
+									<CardTitle className="text-lg text-foreground">
+										{detail.entity.legalName}
+									</CardTitle>
 									{detail.entity.managedByDesk === "EXECUTIVE_DESK" && (
-										<Badge className="bg-indigo-600 text-white text-xs">FintekPro Executive Desk</Badge>
+										<Badge className="bg-indigo-600 text-white text-xs whitespace-nowrap shrink-0">
+											FintekPro Executive Desk
+										</Badge>
 									)}
-								</CardTitle>
-								<CardDescription>
+								</div>
+								<CardDescription className="text-xs">
 									CIN/LLPIN: {detail.entity.cinOrLlpin || "—"} • PAN: {detail.entity.pan} • TAN: {detail.entity.tan || "Not Added"} • State: {detail.entity.registeredState}
 								</CardDescription>
 							</div>
-							<div className="flex items-center gap-2">
+							<div className="flex flex-wrap items-center gap-2">
 								<Button
 									size="sm"
 									variant="outline"
+									className="h-8 text-xs whitespace-nowrap"
 									onClick={() =>
 										setTaxMemoryOwner({
 											ownerType: "company",
@@ -833,6 +841,7 @@ export function CACompanyCompliancePanel() {
 								<Button
 									size="sm"
 									variant="outline"
+									className="h-8 text-xs whitespace-nowrap"
 									onClick={() =>
 										setVaultOwner({
 											ownerType: "company",
@@ -846,6 +855,7 @@ export function CACompanyCompliancePanel() {
 								<Button
 									size="sm"
 									variant="outline"
+									className="h-8 text-xs whitespace-nowrap"
 									onClick={() =>
 										setRelationshipNode({
 											nodeType: "COMPANY",
@@ -860,6 +870,7 @@ export function CACompanyCompliancePanel() {
 								<Button
 									size="sm"
 									variant="outline"
+									className="h-8 text-xs whitespace-nowrap"
 									disabled={generateScheduleMutation.isPending}
 									onClick={() => generateScheduleMutation.mutate(detail.entity.id)}
 								>

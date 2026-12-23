@@ -218,7 +218,10 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 	const { user, isLoading } = useAuth();
 	const { isCaPortal } = useSubdomain();
 	const [location] = useLocation();
-	const [sidebarOpen, setSidebarOpen] = useState(true);
+	const cleanPath = location.split("?")[0];
+	const isCaCockpitRoute =
+		cleanPath === "/ca" || (isCaPortal && cleanPath === "/");
+	const [sidebarOpen, setSidebarOpen] = useState(() => !isCaCockpitRoute);
 	const [expandedItems, setExpandedItems] = useState<string[]>([]);
 
 	const { data: caStatus } = useQuery<{ isCaQualified: boolean }>({
@@ -264,52 +267,58 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 	const accountSection =
 		partnerNavSections.find((s) => s.id === "account") || partnerNavSections[partnerNavSections.length - 1];
 
-	const advocateNavSections: NavSection[] = [
+	const legalNavAllItems: NavItem[] = [
 		{
-			id: "advocate-practice",
-			section: "Advocate Legal Portal",
-			items: [
-				{
-					title: "AI Problem Solver",
-					href: "/legal-library?view=problem-solver",
-					icon: Scale,
-					description: "Civil, Criminal, Commercial & Writ strategy solver",
-					badge: "BCI",
-				},
-				{
-					title: "Bare Acts & BNS/IPC Crosswalk",
-					href: "/legal-library?view=statutes",
-					icon: BookOpen,
-					description: "BNS/BNSS/BSA <-> IPC/CrPC/IEA, CPC, NI Act, IBC & SEBI",
-				},
-				{
-					title: "Precedents & Citator",
-					href: "/legal-library?view=precedents",
-					icon: Gavel,
-					description: "SC/HC digest with Good Law & Overruled status",
-				},
-				{
-					title: "Playbooks & Limitation",
-					href: "/legal-library?view=playbooks",
-					icon: Compass,
-					description: "Procedural playbooks & Limitation Act calculator",
-				},
-				{
-					title: "Pleading & Notice Drafter",
-					href: "/legal-library?view=drafter",
-					icon: FileText,
-					description: "Bail pleas, quashing, Sec 138 notices & plaints",
-				},
-				{
-					title: "My Matters & Hearing Diary",
-					href: "/legal-library?view=matters",
-					icon: Briefcase,
-					description: "Private advocate docket & hearing tracker",
-				},
-			],
+			title: "AI Problem Solver",
+			href: "/legal?view=problem-solver",
+			icon: Scale,
+			description: "Civil, Criminal, Commercial & Writ strategy solver",
+			badge: "BCI",
 		},
-		accountSection,
+		{
+			title: "Bare Acts & BNS/IPC Crosswalk",
+			href: "/legal?view=statutes",
+			icon: BookOpen,
+			description: "BNS/BNSS/BSA <-> IPC/CrPC/IEA, CPC, NI Act, IBC & SEBI",
+		},
+		{
+			title: "Precedents & Citator",
+			href: "/legal?view=precedents",
+			icon: Gavel,
+			description: "SC/HC digest with Good Law & Overruled status",
+		},
+		{
+			title: "Playbooks & Limitation",
+			href: "/legal?view=playbooks",
+			icon: Compass,
+			description: "Procedural playbooks & Limitation Act calculator",
+		},
+		{
+			title: "Pleading & Notice Drafter",
+			href: "/legal?view=drafter",
+			icon: FileText,
+			description: "Bail pleas, quashing, Sec 138 notices & plaints",
+		},
+		{
+			title: "My Matters & Hearing Diary",
+			href: "/legal?view=matters",
+			icon: Briefcase,
+			description: "Private legal docket & hearing tracker",
+		},
 	];
+
+	const legalNavSection: NavSection = {
+		id: "legal-practice",
+		section: "Legal Portal",
+		items:
+			isAdminRole || isAdvocateRole
+				? legalNavAllItems
+				: legalNavAllItems.filter((item) =>
+						["statutes", "precedents", "playbooks"].some((v) =>
+							item.href?.includes(`view=${v}`),
+						),
+					),
+	};
 
 	const caRoleNavSections: NavSection[] = [
 		{
@@ -330,7 +339,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 				},
 				{
 					title: "Legal Reference Library",
-					href: "/legal-library?view=statutes",
+					href: "/legal?view=statutes",
 					icon: Scale,
 					description: "Bare Acts, Citator & Limitation reference",
 				},
@@ -358,7 +367,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 				},
 				{
 					title: "Legal Reference Library",
-					href: "/legal-library?view=statutes",
+					href: "/legal?view=statutes",
 					icon: Scale,
 					description: "Bare Acts, IBC, Arbitration & Citator reference",
 				},
@@ -366,6 +375,73 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 		},
 		accountSection,
 	];
+
+	const BOOK_PATHS = [
+		"/ca",
+		"/cs",
+		"/legal",
+		"/advocate",
+		"/legal-library",
+		"/tax-law",
+		"/ca-support",
+	];
+	const isPracticeBookMode =
+		isCaPortal ||
+		BOOK_PATHS.includes(cleanPath) ||
+		(isAdvocateRole && !isAdminRole && !roles.includes("partner"));
+
+	const availableBookPages: Array<{
+		id: "ca" | "cs" | "legal";
+		pageNo: string;
+		label: string;
+		subtitle: string;
+		href: string;
+		icon: LucideIcon;
+	}> = [];
+
+	if (isAdminRole || isCaRole) {
+		availableBookPages.push({
+			id: "ca",
+			pageNo: "01",
+			label: "CA",
+			subtitle: "Practice",
+			href: "/ca",
+			icon: Briefcase,
+		});
+	}
+	if (isAdminRole || isCsRole) {
+		availableBookPages.push({
+			id: "cs",
+			pageNo: "02",
+			label: "CS",
+			subtitle: "Governance",
+			href: "/cs",
+			icon: Building2,
+		});
+	}
+	if (isAdminRole || isAdvocateRole || isCaRole || isCsRole) {
+		availableBookPages.push({
+			id: "legal",
+			pageNo: "03",
+			label: "Legal",
+			subtitle: "Portal",
+			href: "/legal",
+			icon: Scale,
+		});
+	}
+
+	const activeBookPage: "ca" | "cs" | "legal" =
+		cleanPath === "/cs"
+			? "cs"
+			: ["/legal", "/advocate", "/legal-library"].includes(cleanPath)
+				? "legal"
+				: ["/ca", "/tax-law", "/ca-support"].includes(cleanPath)
+					? "ca"
+					: isAdvocateRole && !isCaRole && !isCsRole && !isAdminRole
+						? "legal"
+						: isCsRole && !isCaRole && !isAdminRole
+							? "cs"
+							: (availableBookPages[0]?.id ?? "ca");
 
 	const isCaOrCs = isCaRole || isCsRole || roles.includes("partner") || isAdminRole;
 
@@ -375,21 +451,14 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 			: s,
 	);
 
-	if (isCaPortal || (isAdvocateRole && !isAdminRole && !roles.includes("partner"))) {
-		if (isAdminRole) {
-			visibleNavSections = [
-				caRoleNavSections[0],
-				csRoleNavSections[0],
-				advocateNavSections[0],
-				accountSection,
-			];
-		} else if (isAdvocateRole && !isCaRole && !isCsRole) {
-			visibleNavSections = advocateNavSections;
-		} else if (isCsRole && !isCaRole && !isAdvocateRole) {
-			visibleNavSections = csRoleNavSections;
-		} else if (isCaRole) {
-			visibleNavSections = caRoleNavSections;
-		}
+	if (isPracticeBookMode) {
+		const activePageSection =
+			activeBookPage === "cs"
+				? csRoleNavSections[0]
+				: activeBookPage === "legal"
+					? legalNavSection
+					: caRoleNavSections[0];
+		visibleNavSections = [activePageSection, accountSection];
 	}
 
 	const toggleExpanded = (title: string) => {
@@ -459,8 +528,8 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 					</h1>
 					<p className="text-muted-foreground mb-2">
 						{isCaPortal
-							? "ca.fintekpro.com is restricted strictly to registered Chartered Accountants (CA), Company Secretaries (CS), and Advocates."
-							: "This portal is restricted to registered Chartered Accountants (CAs), Company Secretaries (CSs), Advocates, and Professional Partners."}
+							? "ca.fintekpro.com is restricted strictly to registered Chartered Accountants (CA), Company Secretaries (CS), and Legal Professionals."
+							: "This portal is restricted to registered Chartered Accountants (CAs), Company Secretaries (CSs), Legal Professionals, and Professional Partners."}
 					</p>
 					{user.email && (
 						<p className="text-sm text-muted-foreground mb-6">
@@ -519,16 +588,67 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 							<PortalLogo size="md" showTagline />
 							<div className="hidden sm:block">
 								<h1 className="text-sm font-bold text-white">
-									{isCaPortal ? "FintekPro CA & CS" : "FintekPro Partner"}
+									{isPracticeBookMode
+										? "FintekPro CA · CS · Legal"
+										: "FintekPro Partner"}
 								</h1>
 								<p className="text-[10px] text-indigo-300">
-									{isCaPortal
-										? "Chartered Accountant & Company Secretary Portal"
+									{isPracticeBookMode
+										? "Tax Practice, Corporate Governance & Legal Portal"
 										: "Advisory, Proposals & Partner Practice Portal"}
 								</p>
 							</div>
 						</div>
 					</div>
+
+					{isPracticeBookMode && availableBookPages.length > 1 && (
+						<nav
+							aria-label="Practice Book Pages"
+							data-testid="practice-book-tabs"
+							className="hidden md:inline-flex items-center gap-1 rounded-xl bg-indigo-950/90 p-1 border border-indigo-800 shadow-inner"
+						>
+							{availableBookPages.map((page) => {
+								const PageIcon = page.icon;
+								const isCurrent = activeBookPage === page.id;
+								return (
+									<Link
+										key={page.id}
+										href={page.href}
+										data-testid={`book-tab-${page.id}`}
+										className={cn(
+											"flex items-center rounded-lg text-xs transition-all whitespace-nowrap",
+											isCurrent
+												? "bg-white text-indigo-950 shadow-sm font-semibold px-3.5 py-1.5 gap-2"
+												: "text-indigo-200 hover:text-white hover:bg-indigo-800/70 px-3 py-1.5 gap-1.5",
+										)}
+									>
+										<span
+											className={cn(
+												"text-[10px] font-mono px-1.5 py-0.5 rounded leading-none",
+												isCurrent
+													? "font-bold text-violet-700 bg-violet-100"
+													: "text-indigo-400",
+											)}
+										>
+											{page.pageNo}
+										</span>
+										<PageIcon
+											className={cn(
+												"h-3.5 w-3.5 shrink-0",
+												isCurrent && "text-violet-700",
+											)}
+										/>
+										<span>{page.label}</span>
+										{isCurrent && (
+											<span className="hidden xl:inline text-[11px] font-normal text-slate-500">
+												{page.subtitle}
+											</span>
+										)}
+									</Link>
+								);
+							})}
+						</nav>
+					)}
 
 					<div className="flex items-center gap-4">
 						{deskStatus && (
@@ -663,6 +783,35 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 						</div>
 					</div>
 				</div>
+				{isPracticeBookMode && availableBookPages.length > 1 && (
+					<nav
+						aria-label="Practice Book Pages Mobile"
+						className="flex md:hidden items-center gap-1 px-4 pb-2.5"
+					>
+						{availableBookPages.map((page) => {
+							const PageIcon = page.icon;
+							const isCurrent = activeBookPage === page.id;
+							return (
+								<Link
+									key={page.id}
+									href={page.href}
+									className={cn(
+										"flex-1 flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs transition-all",
+										isCurrent
+											? "bg-white text-indigo-950 font-semibold shadow-sm"
+											: "bg-indigo-950/60 text-indigo-200 border border-indigo-800",
+									)}
+								>
+									<span className="text-[10px] font-mono opacity-75">
+										{page.pageNo}
+									</span>
+									<PageIcon className="h-3.5 w-3.5 shrink-0" />
+									<span>{page.label}</span>
+								</Link>
+							);
+						})}
+					</nav>
+				)}
 			</header>
 
 			{deskStatus?.mode === "TEST_SANDBOX" && (
@@ -692,19 +841,77 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 
 				<aside
 					className={cn(
-						"bg-indigo-900 border-r border-indigo-800 transition-all duration-300 overflow-y-auto",
+						"bg-indigo-900 border-r border-indigo-800 transition-all duration-300 overflow-y-auto shrink-0",
 						"md:sticky md:top-[73px] md:h-[calc(100vh-73px)]",
 						"max-md:fixed max-md:top-[73px] max-md:left-0 max-md:h-[calc(100vh-73px)] max-md:z-50 max-md:shadow-2xl",
 						sidebarOpen
-							? "md:w-72 max-md:w-72 max-md:translate-x-0"
-							: "md:w-0 md:border-0 max-md:-translate-x-full max-md:w-72",
+							? "md:w-64 max-md:w-64 max-md:translate-x-0"
+							: isCaCockpitRoute
+								? "md:w-14 md:border-r md:border-indigo-800 max-md:-translate-x-full max-md:w-64"
+								: "md:w-0 md:border-0 max-md:-translate-x-full max-md:w-64",
 					)}
 				>
+					{!sidebarOpen && isCaCockpitRoute && (
+						<nav className="hidden md:flex flex-col items-center py-3 gap-1.5">
+							{visibleNavSections.flatMap((section) =>
+								section.items
+									.filter((it) => Boolean(it.href))
+									.map((item) => {
+										const Icon = item.icon;
+										const itemPath = (item.href || "").split("?")[0];
+										const isActive =
+											cleanPath === itemPath ||
+											(itemPath === "/ca" && isCaCockpitRoute);
+										return (
+											<Link
+												key={`${section.id}-${item.href}`}
+												href={item.href!}
+												title={`${section.section}: ${item.title}`}
+												className={cn(
+													"flex items-center justify-center h-9 w-9 rounded-lg transition-colors",
+													isActive
+														? "bg-violet-600 text-white"
+														: "text-indigo-300 hover:bg-indigo-800 hover:text-white",
+												)}
+											>
+												<Icon className="h-4 w-4" />
+											</Link>
+										);
+									}),
+							)}
+						</nav>
+					)}
 					{sidebarOpen && (
-						<nav className="p-4 space-y-4">
+						<nav className="p-3.5 space-y-3">
+							{isPracticeBookMode && availableBookPages.length > 1 && (
+								<div className="space-y-1.5 pb-2 border-b border-indigo-800">
+									<p className="px-1 text-[10px] font-semibold uppercase tracking-wider text-indigo-400">
+										Open Book Page
+									</p>
+									<div className="grid grid-cols-3 gap-1 rounded-lg bg-indigo-950/80 p-1 border border-indigo-800">
+										{availableBookPages.map((page) => {
+											const isCurrent = activeBookPage === page.id;
+											return (
+												<Link
+													key={page.id}
+													href={page.href}
+													className={cn(
+														"text-center rounded-md py-1 text-[11px] font-medium transition-colors",
+														isCurrent
+															? "bg-white text-indigo-950 shadow-sm font-semibold"
+															: "text-indigo-300 hover:text-white hover:bg-indigo-800/70",
+													)}
+												>
+													{page.label}
+												</Link>
+											);
+										})}
+									</div>
+								</div>
+							)}
 							{visibleNavSections.map((section) => (
 								<div key={section.id}>
-									<h3 className="px-3 mb-2 text-xs font-semibold text-indigo-400 uppercase tracking-wider">
+									<h3 className="px-3 mb-1.5 text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">
 										{section.section}
 									</h3>
 									<div className="space-y-1">
@@ -725,7 +932,8 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 												(itemQuery
 													? currentPath === itemPath &&
 														currentQuery === itemQuery
-													: location === itemHref || currentPath === itemPath);
+													: location === itemHref ||
+														currentPath === itemPath);
 											const hasChildren =
 												item.children && item.children.length > 0;
 											const isExpanded = expandedItems.includes(item.title);
@@ -741,7 +949,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 															)}
 														>
 															<Icon className="h-4 w-4 flex-shrink-0" />
-															<span className="flex-1 text-sm font-medium text-indigo-200 group-hover:text-foreground">
+															<span className="flex-1 text-sm font-medium text-indigo-200 group-hover:text-white">
 																{item.title}
 															</span>
 															{isExpanded ? (
@@ -797,8 +1005,8 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 														className={cn(
 															"text-sm font-medium flex-1",
 															isActive
-																? "text-foreground"
-																: "text-indigo-200 group-hover:text-foreground",
+																? "text-white"
+																: "text-indigo-200 group-hover:text-white",
 														)}
 													>
 														{item.title}
@@ -821,8 +1029,21 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 					)}
 				</aside>
 
-				<main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto px-3 py-4 sm:p-6 pb-20 md:pb-6">
-					<div className="w-full max-w-7xl mx-auto">{children}</div>
+				<main
+					className={cn(
+						"flex-1 min-w-0 overflow-x-hidden overflow-y-auto",
+						isCaCockpitRoute
+							? "p-0 bg-muted text-foreground pb-16 md:pb-0"
+							: isPracticeBookMode
+								? "px-3 py-4 sm:p-6 bg-muted text-foreground pb-20 md:pb-6"
+								: "px-3 py-4 sm:p-6 pb-20 md:pb-6",
+					)}
+				>
+					<div
+						className={isCaCockpitRoute ? "w-full" : "w-full max-w-7xl mx-auto"}
+					>
+						{children}
+					</div>
 				</main>
 			</div>
 

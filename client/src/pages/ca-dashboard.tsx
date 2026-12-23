@@ -641,36 +641,45 @@ export default function CADashboard() {
 	}
 
 	return (
-		<div className="min-h-screen bg-muted">
+		<div className="min-h-screen bg-muted text-foreground">
 			<div className="border-b bg-card">
-				<div className="max-w-7xl mx-auto px-4 py-4">
-					<div className="flex items-center justify-between">
-						<div className="flex items-center gap-4">
-							<Avatar className="h-12 w-12">
-								<AvatarFallback className="bg-blue-100 dark:bg-blue-900/30 text-blue-600 font-semibold">
+				<div className="max-w-[1600px] mx-auto px-4 py-2.5">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="flex items-center gap-2.5 min-w-0">
+							<Avatar className="h-8 w-8 shrink-0">
+								<AvatarFallback className="bg-blue-100 dark:bg-blue-900/30 text-blue-600 text-xs font-semibold">
 									{profile?.name
 										?.split(" ")
 										.map((n) => n[0])
 										.join("") || "CA"}
 								</AvatarFallback>
 							</Avatar>
-							<div>
-								<h1 className="text-xl font-bold text-foreground">
-									{profile?.name || "CA Dashboard"}
-								</h1>
-								<div className="flex items-center gap-2 text-sm text-muted-foreground">
-									<span>{profile?.icaiNumber}</span>
-									<span>•</span>
-									<Badge variant="outline">{profile?.membershipType}</Badge>
-								</div>
-							</div>
+							<h1 className="text-base font-semibold text-foreground truncate">
+								{profile?.firmName || profile?.name || "CA Practice Cockpit"}
+							</h1>
+							{Boolean(profile?.icaiNumber?.trim()) && (
+								<Badge
+									variant="outline"
+									className="font-mono text-[11px] whitespace-nowrap shrink-0"
+								>
+									ICAI {profile?.icaiNumber}
+								</Badge>
+							)}
+							{Boolean(profile?.membershipType?.trim()) && (
+								<Badge
+									variant="secondary"
+									className="text-[11px] whitespace-nowrap shrink-0"
+								>
+									{profile?.membershipType}
+								</Badge>
+							)}
 						</div>
 
-						<div className="flex flex-wrap items-center gap-2.5">
+						<div className="flex flex-wrap items-center gap-2">
 							<Button
 								variant="outline"
 								size="sm"
-								className="h-9 gap-2 text-xs text-muted-foreground min-w-[190px] justify-between"
+								className="h-8 gap-2 text-xs text-muted-foreground min-w-[180px] justify-between"
 								onClick={() => setCommandOpen(true)}
 								data-testid="button-command-palette"
 							>
@@ -685,7 +694,7 @@ export default function CADashboard() {
 
 							<Select value={globalAy} onValueChange={setGlobalAy}>
 								<SelectTrigger
-									className="w-[128px] h-9 text-xs font-medium"
+									className="w-[122px] h-8 text-xs font-medium"
 									data-testid="select-global-ay"
 								>
 									<SelectValue placeholder="AY" />
@@ -704,7 +713,7 @@ export default function CADashboard() {
 								}
 							>
 								<SelectTrigger
-									className="w-[150px]"
+									className="w-[136px] h-8 text-xs"
 									data-testid="select-availability"
 								>
 									<SelectValue placeholder="Status" />
@@ -725,7 +734,8 @@ export default function CADashboard() {
 
 							<Button
 								variant="outline"
-								size="icon"
+								size="sm"
+								className="h-8 px-2.5 text-xs gap-1.5"
 								data-testid="button-settings"
 								onClick={() => {
 									setSettingsDraft({
@@ -739,14 +749,15 @@ export default function CADashboard() {
 									setSettingsDialogOpen(true);
 								}}
 							>
-								<Settings className="h-4 w-4" />
+								<Settings className="h-3.5 w-3.5" />
+								<span className="hidden xl:inline">Practice SLA</span>
 							</Button>
 						</div>
 					</div>
 				</div>
 			</div>
 
-			<div className="max-w-7xl mx-auto px-4 py-6">
+			<div className="max-w-[1600px] mx-auto px-4 py-4">
 				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					{/* Mobile Compact Switcher */}
 					<div className="lg:hidden mb-4">
@@ -767,7 +778,7 @@ export default function CADashboard() {
 					</div>
 
 					<div
-						className={`lg:grid gap-6 items-start ${sidebarCollapsed ? "lg:grid-cols-[64px_1fr]" : "lg:grid-cols-[232px_1fr]"}`}
+						className={`lg:grid gap-4 items-start ${sidebarCollapsed ? "lg:grid-cols-[60px_1fr]" : "lg:grid-cols-[220px_1fr]"}`}
 					>
 						{/* Desktop 6-Domain Institutional Sidebar */}
 						<aside className="hidden lg:block sticky top-4 rounded-xl border bg-card p-2.5 space-y-4">

@@ -570,7 +570,7 @@ export function CAIndividualClientsPanel({
 			{/* Action Header */}
 			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
 				<div>
-					<h2 className="text-xl font-semibold">My Clients (PAN Auto-Detect)</h2>
+					<h2 className="text-xl font-semibold text-foreground">My Clients (PAN Auto-Detect)</h2>
 					<p className="text-sm text-muted-foreground mt-0.5">
 						Enter any PAN — FintekPro auto-detects Individual, HUF, Company,
 						Firm/LLP, or Trust and routes to the right workflow.
