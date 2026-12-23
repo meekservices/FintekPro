@@ -409,7 +409,7 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 									size="sm"
 									variant="outline"
 									className="text-xs h-8"
-									onClick={() => navigate("/tax/law-hub")}
+									onClick={() => navigate("/tax/itr/audit")}
 								>
 									Prepare Audit
 								</Button>

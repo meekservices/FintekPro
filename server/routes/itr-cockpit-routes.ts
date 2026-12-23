@@ -21,6 +21,20 @@ import {
 	parseDomesticBrokerPnl,
 	reconcileGstVsAisTurnover,
 } from "../core/itr-self-employed-engine";
+import {
+	FORM_3CD_CLAUSE_GROUPS,
+	buildForm3cb3cdJson,
+	computeClause40RatiosFromFS,
+	computeDualFinancialStatements,
+	exportClause35ToScheduleQD,
+	generateAccountingPolicies,
+	parseTrialBalanceFile,
+	validateForm3CB3CD,
+} from "../core/tax-audit-3cd-engine";
+import {
+	renderForm3cdDocx,
+	renderForm3cdPdf,
+} from "../core/tax-audit-exporter";
 import { emailService } from "../email-service";
 import { logger } from "../logger";
 
@@ -495,5 +509,117 @@ router.post(
 		}
 	},
 );
+
+// ── P2 Tax Audit (Form 3CB–3CD) & Dual Financial Statements Routes ──────────
+router.get("/audit/clauses", (_req: Request, res: Response) => {
+	return res.json(envelope(FORM_3CD_CLAUSE_GROUPS));
+});
+
+router.post(
+	"/audit/parse-trial-balance",
+	upload.single("file"),
+	async (req: Request, res: Response) => {
+		const file = req.file;
+		if (!file) {
+			return res
+				.status(400)
+				.json(errEnvelope("NO_FILE", "Upload a Trial Balance CSV, XLSX, or JSON file"));
+		}
+		try {
+			const ledgers = await parseTrialBalanceFile(
+				file.buffer,
+				file.originalname,
+			);
+			const financials = computeDualFinancialStatements(ledgers);
+			return res.json(envelope({ ledgers, financials }));
+		} catch (err) {
+			return res
+				.status(400)
+				.json(
+					errEnvelope(
+						"TB_PARSE_ERROR",
+						err instanceof Error ? err.message : "Failed to parse Trial Balance",
+					),
+				);
+		}
+	},
+);
+
+router.post("/audit/dual-financials", (req: Request, res: Response) => {
+	const ledgers = Array.isArray(req.body?.ledgers) ? req.body.ledgers : [];
+	return res.json(envelope(computeDualFinancialStatements(ledgers)));
+});
+
+router.post("/audit/accounting-policies", (req: Request, res: Response) => {
+	const framework = req.body?.framework === "INDAS" ? "INDAS" : "AS";
+	const responseStyle =
+		req.body?.responseStyle === "concise" ? "concise" : "detailed";
+	return res.json(
+		envelope(
+			generateAccountingPolicies({
+				framework,
+				responseStyle,
+				assesseeName:
+					typeof req.body?.assesseeName === "string"
+						? req.body.assesseeName
+						: undefined,
+				businessNature:
+					typeof req.body?.businessNature === "string"
+						? req.body.businessNature
+						: undefined,
+			}),
+		),
+	);
+});
+
+router.post("/audit/clause40-from-fs", (req: Request, res: Response) => {
+	const ledgers = Array.isArray(req.body?.ledgers) ? req.body.ledgers : [];
+	const fs = computeDualFinancialStatements(ledgers);
+	return res.json(envelope(computeClause40RatiosFromFS(fs)));
+});
+
+router.post("/audit/clause35-to-qd", (req: Request, res: Response) => {
+	const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+	return res.json(envelope(exportClause35ToScheduleQD(rows)));
+});
+
+router.post("/audit/validate", (req: Request, res: Response) => {
+	return res.json(envelope(validateForm3CB3CD(req.body || {})));
+});
+
+router.post("/audit/export/json", (req: Request, res: Response) => {
+	return res.json(envelope(buildForm3cb3cdJson(req.body || {})));
+});
+
+router.post("/audit/export/document", async (req: Request, res: Response) => {
+	try {
+		const format = req.body?.format === "docx" ? "docx" : "pdf";
+		const payload = req.body?.payload || req.body;
+		const ay = String(payload?.assessmentYear || "2026-27").replace(/[^0-9-]/g, "");
+		if (format === "docx") {
+			const buf = renderForm3cdDocx(payload);
+			res.setHeader(
+				"Content-Type",
+				"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+			);
+			res.setHeader("Content-Disposition", `attachment; filename="Form3CB3CD_AY${ay}.docx"`);
+			return res.send(buf);
+		}
+		const buf = await renderForm3cdPdf(payload);
+		res.setHeader("Content-Type", "application/pdf");
+		res.setHeader("Content-Disposition", `attachment; filename="Form3CB3CD_AY${ay}.pdf"`);
+		return res.send(buf);
+	} catch (err) {
+		return res
+			.status(500)
+			.json(
+				errEnvelope(
+					"AUDIT_EXPORT_ERROR",
+					err instanceof Error ? err.message : "Failed to export Form 3CD document",
+					true,
+				),
+			);
+	}
+});
 
 export default router;

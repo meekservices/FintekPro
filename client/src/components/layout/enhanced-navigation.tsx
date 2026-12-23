@@ -495,6 +495,12 @@ export function EnhancedNavigation() {
 							badge: "NEW",
 						},
 						{
+							name: "Tax Audit (3CB–3CD)",
+							href: "/tax/itr/audit",
+							description: "Trial Balance, Schedule III & Form 3CD",
+							badge: "CA",
+						},
+						{
 							name: "Self Filing",
 							href: "/tax/itr?mode=self",
 							description: "File ITR-1 to ITR-7 yourself",

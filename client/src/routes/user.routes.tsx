@@ -207,6 +207,7 @@ import {
 	OneClickTaxFiling,
 	TaxITRPage,
 	TaxITRCockpitPage,
+	TaxAuditWorkbenchPage,
 	TaxITRSelfPage,
 	TaxITRExpertPage,
 	TaxITRPreviewPage,
@@ -505,6 +506,7 @@ export function UserProtectedRoutes() {
 				{/* Unified Tax & Compliance Module */}
 				<Route path="/tax/itr" component={TaxITRPage} />
 				<Route path="/tax/itr/dashboard" component={TaxITRCockpitPage} />
+				<Route path="/tax/itr/audit" component={TaxAuditWorkbenchPage} />
 				<Route path="/tax/itr/self" component={TaxITRSelfPage} />
 				<Route path="/tax/itr/expert" component={TaxITRExpertPage} />
 				<Route path="/tax/itr/preview/:draftId" component={TaxITRPreviewPage} />

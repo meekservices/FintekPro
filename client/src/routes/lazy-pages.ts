@@ -656,6 +656,9 @@ export const TaxITRPage = lazyWithRetry(() => import("@/pages/tax-itr"));
 export const TaxITRCockpitPage = lazyWithRetry(
 	() => import("@/pages/tax-itr-cockpit"),
 );
+export const TaxAuditWorkbenchPage = lazyWithRetry(
+	() => import("@/pages/tax-audit-workbench"),
+);
 export const TaxITRSelfPage = lazyWithRetry(
 	() => import("@/pages/tax-itr-self"),
 );
