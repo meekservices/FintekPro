@@ -657,12 +657,15 @@ export class CACompanyComplianceService {
 				legalName: "FINTEKPRO FINANCIAL SERVICES LLP",
 				tradeName: "FINTEKPRO FINANCIAL SERVICES LLP",
 				cinOrLlpin: "ACD6942",
+				tan: "BLRM45653G",
 				pan: seedMaskedPan,
 				panHash: seedPanHash,
 				encryptedPan: seedEncryptedPan,
 				maskedPan: seedMaskedPan,
 				incorporationDate: "2023-10-31",
 				registeredState: "Karnataka",
+				udyamNumber: "UDYAM-KR-03-0332619",
+				udyamCategory: "MICRO",
 				ptState: "Karnataka",
 				gstFilingScheme: "MONTHLY",
 				isTaxAuditApplicable: false,
@@ -691,6 +694,24 @@ export class CACompanyComplianceService {
 				},
 				certificateVault: [
 					{
+						type: "UDYAM",
+						label: "Udyam Registration Certificate (Updated Name)",
+						issueDate: "2026-12-23",
+						arnOrReference: "UDYAM-KR-03-0332619",
+					},
+					{
+						type: "TAN",
+						label: "TAN Change Request Acknowledgement (Name Update)",
+						issueDate: "2026-12-23",
+						arnOrReference: "88302941018972",
+					},
+					{
+						type: "GST_REG_06",
+						label: "GST Registration Certificate (Legal Name + 4 Trade Names)",
+						issueDate: "2026-12-23",
+						arnOrReference: "AA291226077854P",
+					},
+					{
 						type: "GST_REG_06",
 						label: "GST Registration Certificate (Updated Legal Name)",
 						issueDate: "2026-12-16",
@@ -708,10 +729,10 @@ export class CACompanyComplianceService {
 			stateCode: "29",
 			stateName: "Karnataka",
 			legalNameOnGstn: "FINTEKPRO FINANCIAL SERVICES LLP",
-			tradeNameOnGstn: "MS FINTEKPRO ADVISORS LLP",
+			tradeNameOnGstn: "FINTEKPRO FINANCIAL SERVICES LLP",
 			registrationType: "REGULAR",
 			filingFrequency: "MONTHLY",
-			reg06IssueDate: "2026-12-16",
+			reg06IssueDate: "2026-12-23",
 			status: "ACTIVE",
 			source: "system",
 		});
@@ -730,7 +751,29 @@ export class CACompanyComplianceService {
 				};
 			}
 			if (s.stepKey === "gst_trade_name") {
-				return { ...s, status: "IN_PROGRESS" as const, notes: "Still shows MS FINTEKPRO ADVISORS LLP on GSTN" };
+				return {
+					...s,
+					status: "COMPLETED" as const,
+					arnOrReference: "AA291226077854P",
+					completedAt: "2026-12-23",
+					notes: "Approved: FINTEKPRO FINANCIAL SERVICES LLP + Gurukul by Fintekpro, UpRank by Fintekpro, Fintekpro",
+				};
+			}
+			if (s.stepKey === "udyam_update") {
+				return {
+					...s,
+					status: "COMPLETED" as const,
+					arnOrReference: "UDYAM-KR-03-0332619",
+					completedAt: "2026-12-23",
+					notes: "Enterprise Name & Unit Name updated to FINTEKPRO FINANCIAL SERVICES LLP",
+				};
+			}
+			if (s.stepKey === "pt_update") {
+				return {
+					...s,
+					status: "IN_PROGRESS" as const,
+					notes: "Next portal in queue (ptax.karnataka.gov.in)",
+				};
 			}
 			return s;
 		});
