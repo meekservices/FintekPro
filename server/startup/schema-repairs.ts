@@ -1352,7 +1352,7 @@ ADD COLUMN IF NOT EXISTS cop_number VARCHAR,
 			);
 		}
 
-		// 13. partners ICAI
+		// 13. partners ICAI & CA/Hierarchy schema sync
 		try {
 			await migDb.execute(migSql`
           ALTER TABLE partners
@@ -1361,7 +1361,70 @@ ADD COLUMN IF NOT EXISTS cop_number VARCHAR,
             ADD COLUMN IF NOT EXISTS icai_scraper_run_at     TIMESTAMPTZ,
             ADD COLUMN IF NOT EXISTS icai_scraper_source     VARCHAR,
             ADD COLUMN IF NOT EXISTS icai_confidence_score   NUMERIC(4,2),
-            ADD COLUMN IF NOT EXISTS icai_cop_status         VARCHAR
+            ADD COLUMN IF NOT EXISTS icai_cop_status         VARCHAR,
+            ADD COLUMN IF NOT EXISTS gstin                   VARCHAR,
+            ADD COLUMN IF NOT EXISTS cin                     VARCHAR,
+            ADD COLUMN IF NOT EXISTS product_types           TEXT[] DEFAULT ARRAY[]::text[],
+            ADD COLUMN IF NOT EXISTS arn_code                VARCHAR,
+            ADD COLUMN IF NOT EXISTS euin_number             VARCHAR,
+            ADD COLUMN IF NOT EXISTS posp_number             VARCHAR,
+            ADD COLUMN IF NOT EXISTS ria_number              VARCHAR,
+            ADD COLUMN IF NOT EXISTS dsa_code                VARCHAR,
+            ADD COLUMN IF NOT EXISTS pan_number              VARCHAR,
+            ADD COLUMN IF NOT EXISTS aadhar_number           VARCHAR,
+            ADD COLUMN IF NOT EXISTS bank_account_number     VARCHAR,
+            ADD COLUMN IF NOT EXISTS ifsc_code               VARCHAR,
+            ADD COLUMN IF NOT EXISTS bank_account_holder_name VARCHAR,
+            ADD COLUMN IF NOT EXISTS upi_id                  VARCHAR,
+            ADD COLUMN IF NOT EXISTS cashfree_vendor_id      VARCHAR,
+            ADD COLUMN IF NOT EXISTS cashfree_vendor_status  VARCHAR DEFAULT 'not_registered',
+            ADD COLUMN IF NOT EXISTS cashfree_bank_verified  BOOLEAN DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS cashfree_registered_at  TIMESTAMP,
+            ADD COLUMN IF NOT EXISTS commission_tier         VARCHAR DEFAULT 'standard',
+            ADD COLUMN IF NOT EXISTS volume_bonus_enabled    BOOLEAN DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS volume_bonus_rate       NUMERIC(5,2),
+            ADD COLUMN IF NOT EXISTS volume_threshold        NUMERIC(15,2),
+            ADD COLUMN IF NOT EXISTS settlement_frequency    VARCHAR DEFAULT 'monthly',
+            ADD COLUMN IF NOT EXISTS settlement_day          INTEGER DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS min_settlement_amount   NUMERIC(10,2) DEFAULT 1000.00,
+            ADD COLUMN IF NOT EXISTS total_clients_referred  INTEGER DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS active_clients_count    INTEGER DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS total_commissions_earned NUMERIC(15,2) DEFAULT 0.00,
+            ADD COLUMN IF NOT EXISTS total_commissions_paid  NUMERIC(15,2) DEFAULT 0.00,
+            ADD COLUMN IF NOT EXISTS pending_commissions     NUMERIC(15,2) DEFAULT 0.00,
+            ADD COLUMN IF NOT EXISTS last_settlement_date    TIMESTAMP,
+            ADD COLUMN IF NOT EXISTS icai_membership_number  VARCHAR,
+            ADD COLUMN IF NOT EXISTS icai_membership_type    VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_firm_name            VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_firm_registration_number VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_specializations      TEXT[] DEFAULT ARRAY[]::text[],
+            ADD COLUMN IF NOT EXISTS ca_experience_years     INTEGER,
+            ADD COLUMN IF NOT EXISTS ca_qualification_year   INTEGER,
+            ADD COLUMN IF NOT EXISTS ca_city                 VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_state                VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_availability         VARCHAR DEFAULT 'available',
+            ADD COLUMN IF NOT EXISTS ca_max_cases_per_month  INTEGER DEFAULT 50,
+            ADD COLUMN IF NOT EXISTS ca_current_active_cases INTEGER DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS ca_completed_cases      INTEGER DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS ca_average_rating       NUMERIC(3,2),
+            ADD COLUMN IF NOT EXISTS ca_total_ratings        INTEGER DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS ca_response_time        VARCHAR DEFAULT '24h',
+            ADD COLUMN IF NOT EXISTS ca_verification_status  VARCHAR DEFAULT 'pending',
+            ADD COLUMN IF NOT EXISTS ca_verified_at          TIMESTAMP,
+            ADD COLUMN IF NOT EXISTS ca_verified_by          VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_profile_photo        VARCHAR,
+            ADD COLUMN IF NOT EXISTS ca_bio                  TEXT,
+            ADD COLUMN IF NOT EXISTS parent_partner_id       VARCHAR,
+            ADD COLUMN IF NOT EXISTS partner_level           VARCHAR DEFAULT 'L1',
+            ADD COLUMN IF NOT EXISTS hierarchy_partner_type  VARCHAR DEFAULT 'MASTER',
+            ADD COLUMN IF NOT EXISTS hierarchy_status        VARCHAR DEFAULT 'ACTIVE',
+            ADD COLUMN IF NOT EXISTS kyc_status              VARCHAR DEFAULT 'PENDING',
+            ADD COLUMN IF NOT EXISTS approval_status         VARCHAR DEFAULT 'PENDING',
+            ADD COLUMN IF NOT EXISTS agreement_id            VARCHAR,
+            ADD COLUMN IF NOT EXISTS max_depth               INTEGER DEFAULT 7,
+            ADD COLUMN IF NOT EXISTS created_by              VARCHAR,
+            ADD COLUMN IF NOT EXISTS referred_by_id          VARCHAR,
+            ADD COLUMN IF NOT EXISTS user_id                 VARCHAR
         `);
 		} catch (e: any) {
 			console.warn(
@@ -9051,6 +9114,95 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");
   } catch (err: any) {
     console.warn("  ⚠️ [GapFix] Non-fatal migration error:", err?.message?.slice(0, 200));
+  }
+
+  // Isolated idempotent sync for partners & agent_itr_cases (migration 0026)
+  // Kept outside the large GapFix batch so earlier non-fatal issues never skip it.
+  try {
+    const syncPool = poolInstance ?? (await import("../db")).pool;
+    await syncPool.query(`
+      ALTER TABLE partners
+        ADD COLUMN IF NOT EXISTS gstin VARCHAR,
+        ADD COLUMN IF NOT EXISTS cin VARCHAR,
+        ADD COLUMN IF NOT EXISTS product_types TEXT[] DEFAULT ARRAY[]::text[],
+        ADD COLUMN IF NOT EXISTS arn_code VARCHAR,
+        ADD COLUMN IF NOT EXISTS euin_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS posp_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS ria_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS dsa_code VARCHAR,
+        ADD COLUMN IF NOT EXISTS pan_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS aadhar_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS bank_account_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS ifsc_code VARCHAR,
+        ADD COLUMN IF NOT EXISTS bank_account_holder_name VARCHAR,
+        ADD COLUMN IF NOT EXISTS upi_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS cashfree_vendor_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS cashfree_vendor_status VARCHAR DEFAULT 'not_registered',
+        ADD COLUMN IF NOT EXISTS cashfree_bank_verified BOOLEAN DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS cashfree_registered_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS commission_tier VARCHAR DEFAULT 'standard',
+        ADD COLUMN IF NOT EXISTS volume_bonus_enabled BOOLEAN DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS volume_bonus_rate NUMERIC(5,2),
+        ADD COLUMN IF NOT EXISTS volume_threshold NUMERIC(15,2),
+        ADD COLUMN IF NOT EXISTS settlement_frequency VARCHAR DEFAULT 'monthly',
+        ADD COLUMN IF NOT EXISTS settlement_day INTEGER DEFAULT 1,
+        ADD COLUMN IF NOT EXISTS min_settlement_amount NUMERIC(10,2) DEFAULT 1000.00,
+        ADD COLUMN IF NOT EXISTS total_clients_referred INTEGER DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS active_clients_count INTEGER DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS total_commissions_earned NUMERIC(15,2) DEFAULT 0.00,
+        ADD COLUMN IF NOT EXISTS total_commissions_paid NUMERIC(15,2) DEFAULT 0.00,
+        ADD COLUMN IF NOT EXISTS pending_commissions NUMERIC(15,2) DEFAULT 0.00,
+        ADD COLUMN IF NOT EXISTS last_settlement_date TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS icai_membership_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS icai_membership_type VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_firm_name VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_firm_registration_number VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_specializations TEXT[] DEFAULT ARRAY[]::text[],
+        ADD COLUMN IF NOT EXISTS ca_experience_years INTEGER,
+        ADD COLUMN IF NOT EXISTS ca_qualification_year INTEGER,
+        ADD COLUMN IF NOT EXISTS ca_city VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_state VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_availability VARCHAR DEFAULT 'available',
+        ADD COLUMN IF NOT EXISTS ca_max_cases_per_month INTEGER DEFAULT 50,
+        ADD COLUMN IF NOT EXISTS ca_current_active_cases INTEGER DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS ca_completed_cases INTEGER DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS ca_average_rating NUMERIC(3,2),
+        ADD COLUMN IF NOT EXISTS ca_total_ratings INTEGER DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS ca_response_time VARCHAR DEFAULT '24h',
+        ADD COLUMN IF NOT EXISTS ca_verification_status VARCHAR DEFAULT 'pending',
+        ADD COLUMN IF NOT EXISTS ca_verified_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS ca_verified_by VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_profile_photo VARCHAR,
+        ADD COLUMN IF NOT EXISTS ca_bio TEXT,
+        ADD COLUMN IF NOT EXISTS parent_partner_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS partner_level VARCHAR DEFAULT 'L1',
+        ADD COLUMN IF NOT EXISTS hierarchy_partner_type VARCHAR DEFAULT 'MASTER',
+        ADD COLUMN IF NOT EXISTS hierarchy_status VARCHAR DEFAULT 'ACTIVE',
+        ADD COLUMN IF NOT EXISTS kyc_status VARCHAR DEFAULT 'PENDING',
+        ADD COLUMN IF NOT EXISTS approval_status VARCHAR DEFAULT 'PENDING',
+        ADD COLUMN IF NOT EXISTS agreement_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS max_depth INTEGER DEFAULT 7,
+        ADD COLUMN IF NOT EXISTS created_by VARCHAR,
+        ADD COLUMN IF NOT EXISTS referred_by_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS user_id VARCHAR;
+
+      ALTER TABLE agent_itr_cases
+        ADD COLUMN IF NOT EXISTS client_queries JSONB DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS internal_notes JSONB DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS priority VARCHAR DEFAULT 'normal',
+        ADD COLUMN IF NOT EXISTS due_date TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS sla_breached BOOLEAN DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS source_product VARCHAR,
+        ADD COLUMN IF NOT EXISTS referral_code VARCHAR,
+        ADD COLUMN IF NOT EXISTS zoho_synced_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS zoho_invoice_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS zoho_bill_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS zoho_sync_status VARCHAR,
+        ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP;
+    `);
+    console.log("  ✅ [Migration 0026] partners & agent_itr_cases columns synchronized");
+  } catch (err: any) {
+    console.warn("  ⚠️ [Migration 0026] Non-fatal schema sync warning:", err?.message?.slice(0, 200));
   }
 }
 

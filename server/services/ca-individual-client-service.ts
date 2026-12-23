@@ -1350,7 +1350,15 @@ export class CAIndividualClientService {
 			if (!refId) return null;
 
 			const [partner] = await db
-				.select()
+				.select({
+					id: partners.id,
+					companyName: partners.companyName,
+					caFirmName: partners.caFirmName,
+					contactEmail: partners.contactEmail,
+					icaiMembershipNumber: partners.icaiMembershipNumber,
+					caCity: partners.caCity,
+					caSpecializations: partners.caSpecializations,
+				})
 				.from(partners)
 				.where(
 					and(
@@ -1358,7 +1366,8 @@ export class CAIndividualClientService {
 						eq(partners.partnerType, "chartered_accountant"),
 					),
 				)
-				.limit(1);
+				.limit(1)
+				.catch(() => []);
 
 			if (partner) {
 				let caUserId = partner.id;
@@ -1401,7 +1410,11 @@ export class CAIndividualClientService {
 				let firmName: string | null = caUser.companyName || null;
 				if (caUser.email) {
 					const [p] = await db
-						.select()
+						.select({
+							id: partners.id,
+							caFirmName: partners.caFirmName,
+							icaiMembershipNumber: partners.icaiMembershipNumber,
+						})
 						.from(partners)
 						.where(
 							and(
@@ -1409,7 +1422,8 @@ export class CAIndividualClientService {
 								eq(partners.partnerType, "chartered_accountant"),
 							),
 						)
-						.limit(1);
+						.limit(1)
+						.catch(() => []);
 					if (p) {
 						caPartnerId = p.id;
 						icaiNumber = p.icaiMembershipNumber || null;

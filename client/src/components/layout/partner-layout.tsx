@@ -31,7 +31,7 @@ import {
 	Activity,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, authedFetch } from "@/lib/queryClient";
@@ -222,6 +222,11 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 	const isCaCockpitRoute =
 		cleanPath === "/ca" || (isCaPortal && cleanPath === "/");
 	const [sidebarOpen, setSidebarOpen] = useState(() => !isCaCockpitRoute);
+	useEffect(() => {
+		if (isCaCockpitRoute) {
+			setSidebarOpen(false);
+		}
+	}, [isCaCockpitRoute]);
 	const [expandedItems, setExpandedItems] = useState<string[]>([]);
 
 	const { data: caStatus } = useQuery<{ isCaQualified: boolean }>({

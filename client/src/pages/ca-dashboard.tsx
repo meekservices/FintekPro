@@ -424,13 +424,10 @@ export default function CADashboard() {
 		};
 	}>({
 		queryKey: [`/api/ca/cockpit-summary/${partnerId}`, globalAy],
-		queryFn: async () => {
-			const r = await fetch(
+		queryFn: () =>
+			apiRequest(
 				`/api/ca/cockpit-summary/${partnerId}?assessmentYear=${encodeURIComponent(globalAy)}`,
-				{ credentials: "include" },
-			);
-			return r.json();
-		},
+			),
 		enabled: !!partnerId,
 	});
 	const cockpit = cockpitRes?.data;
@@ -449,6 +446,10 @@ export default function CADashboard() {
 		cases: Case[];
 	}>({
 		queryKey: [`/api/ca/cases/${partnerId}`, statusFilter],
+		queryFn: () =>
+			apiRequest(
+				`/api/ca/cases/${partnerId}?status=${encodeURIComponent(statusFilter)}`,
+			),
 		enabled: !!partnerId,
 	});
 

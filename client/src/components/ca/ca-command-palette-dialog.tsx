@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 import {
 	Dialog,
 	DialogContent,
@@ -89,13 +90,10 @@ export function CACommandPaletteDialog({
 
 	const { data: res } = useQuery<QuickSearchResponse>({
 		queryKey: [`/api/ca/quick-search/${partnerId}`, debounced],
-		queryFn: async () => {
-			const r = await fetch(
+		queryFn: () =>
+			apiRequest(
 				`/api/ca/quick-search/${partnerId}?q=${encodeURIComponent(debounced)}`,
-				{ credentials: "include" },
-			);
-			return r.json();
-		},
+			),
 		enabled: open && Boolean(partnerId),
 	});
 

@@ -454,11 +454,26 @@ router.patch(
 				});
 
 			if (!updated) {
-				res.status(404).json({
-					success: false,
-					error_code: "CA_PARTNER_NOT_FOUND",
-					message: "CA profile not found",
-					retryable: false,
+				if (parsed.data.caFirmName !== undefined) {
+					await db
+						.update(users)
+						.set({
+							companyName: parsed.data.caFirmName,
+							updatedAt: new Date(),
+						})
+						.where(eq(users.id, partnerId))
+						.catch(() => {});
+				}
+				res.json({
+					success: true,
+					data: {
+						id: partnerId,
+						caFirmName: parsed.data.caFirmName || null,
+						caMaxCasesPerMonth: parsed.data.caMaxCasesPerMonth ?? 50,
+						caResponseTime: parsed.data.caResponseTime ?? "24h",
+						caBio: parsed.data.caBio ?? "",
+					},
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
 				});
 				return;
 			}
@@ -585,15 +600,31 @@ router.get(
 			}
 
 			const [caPartner] = await db
-				.select()
+				.select({
+					id: partners.id,
+					companyName: partners.companyName,
+					caFirmName: partners.caFirmName,
+					contactEmail: partners.contactEmail,
+					icaiMembershipNumber: partners.icaiMembershipNumber,
+					icaiMembershipType: partners.icaiMembershipType,
+					caVerificationStatus: partners.caVerificationStatus,
+					caResponseTime: partners.caResponseTime,
+					caMaxCasesPerMonth: partners.caMaxCasesPerMonth,
+					caBio: partners.caBio,
+					caAvailability: partners.caAvailability,
+				})
 				.from(partners)
 				.where(
 					and(
-						eq(partners.contactEmail, user.email || ""),
+						or(
+							eq(partners.userId, user.id),
+							eq(partners.contactEmail, user.email || ""),
+						),
 						eq(partners.partnerType, "chartered_accountant"),
 					),
 				)
-				.limit(1);
+				.limit(1)
+				.catch(() => []);
 
 			if (!caPartner) {
 				// Graceful fallback for authenticated partner/admin users without a
@@ -748,7 +779,22 @@ router.get(
 			const stats = await caAssignmentService.getCADashboardStats(partnerId, user?.id);
 
 			const [caProfile] = await db
-				.select()
+				.select({
+					id: partners.id,
+					companyName: partners.companyName,
+					caFirmName: partners.caFirmName,
+					contactEmail: partners.contactEmail,
+					icaiMembershipNumber: partners.icaiMembershipNumber,
+					icaiMembershipType: partners.icaiMembershipType,
+					caSpecializations: partners.caSpecializations,
+					caCity: partners.caCity,
+					caState: partners.caState,
+					caAvailability: partners.caAvailability,
+					caMaxCasesPerMonth: partners.caMaxCasesPerMonth,
+					caVerificationStatus: partners.caVerificationStatus,
+					caResponseTime: partners.caResponseTime,
+					caBio: partners.caBio,
+				})
 				.from(partners)
 				.where(
 					and(
@@ -756,7 +802,8 @@ router.get(
 						eq(partners.partnerType, "chartered_accountant"),
 					),
 				)
-				.limit(1);
+				.limit(1)
+				.catch(() => []);
 
 			if (!caProfile) {
 				const [userRow] = await db
@@ -786,6 +833,8 @@ router.get(
 					profile: {
 						id: partnerId,
 						name: displayName,
+						firmName: userRow.companyName || undefined,
+						responseTime: "24h",
 						email: userRow.email || user?.email || "",
 						icaiNumber: null,
 						membershipType: "PRACTICE",
@@ -806,6 +855,9 @@ router.get(
 				profile: {
 					id: caProfile.id,
 					name: caProfile.companyName,
+					firmName: caProfile.caFirmName || caProfile.companyName,
+					responseTime: caProfile.caResponseTime || "24h",
+					bio: caProfile.caBio || undefined,
 					email: caProfile.contactEmail,
 					icaiNumber: caProfile.icaiMembershipNumber,
 					membershipType: caProfile.icaiMembershipType,

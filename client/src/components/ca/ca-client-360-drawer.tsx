@@ -146,13 +146,10 @@ export function CAClient360Drawer({
 
 	const { data: res, isLoading, refetch } = useQuery<Client360Response>({
 		queryKey: [`/api/ca/client-360/${partnerId}/individual/${client?.id}`, globalAy],
-		queryFn: async () => {
-			const r = await fetch(
+		queryFn: () =>
+			apiRequest(
 				`/api/ca/client-360/${partnerId}/individual/${client?.id}?assessmentYear=${encodeURIComponent(globalAy)}`,
-				{ credentials: "include" },
-			);
-			return r.json();
-		},
+			),
 		enabled: open && Boolean(partnerId && client?.id),
 	});
 

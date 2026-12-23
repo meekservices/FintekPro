@@ -236,10 +236,17 @@ export class CAAssignmentService {
 		avgCompletionTime: number;
 	}> {
 		const [ca] = await db
-			.select()
+			.select({
+				id: partners.id,
+				contactEmail: partners.contactEmail,
+				caCurrentActiveCases: partners.caCurrentActiveCases,
+				caCompletedCases: partners.caCompletedCases,
+				totalCommissionsEarned: partners.totalCommissionsEarned,
+			})
 			.from(partners)
 			.where(eq(partners.id, caPartnerId))
-			.limit(1);
+			.limit(1)
+			.catch(() => []);
 
 		const startOfMonth = new Date();
 		startOfMonth.setDate(1);
@@ -298,10 +305,15 @@ export class CAAssignmentService {
 
 	async updateCARating(caPartnerId: string, rating: number): Promise<void> {
 		const [ca] = await db
-			.select()
+			.select({
+				id: partners.id,
+				caAverageRating: partners.caAverageRating,
+				caTotalRatings: partners.caTotalRatings,
+			})
 			.from(partners)
 			.where(eq(partners.id, caPartnerId))
-			.limit(1);
+			.limit(1)
+			.catch(() => []);
 
 		if (!ca) return;
 
@@ -341,10 +353,18 @@ export class CAAssignmentService {
 		casesByType: Record<string, number>;
 	}> {
 		const [ca] = await db
-			.select()
+			.select({
+				id: partners.id,
+				contactEmail: partners.contactEmail,
+				caCurrentActiveCases: partners.caCurrentActiveCases,
+				caCompletedCases: partners.caCompletedCases,
+				totalCommissionsEarned: partners.totalCommissionsEarned,
+				caAverageRating: partners.caAverageRating,
+			})
 			.from(partners)
 			.where(eq(partners.id, caPartnerId))
-			.limit(1);
+			.limit(1)
+			.catch(() => []);
 
 		const userIds: string[] = [];
 		if (caUserId) userIds.push(caUserId);

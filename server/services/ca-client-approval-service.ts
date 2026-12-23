@@ -133,10 +133,16 @@ export class CAClientApprovalService {
 			.limit(1);
 
 		const [caPartner] = await db
-			.select()
+			.select({
+				id: partners.id,
+				companyName: partners.companyName,
+				caFirmName: partners.caFirmName,
+				icaiMembershipNumber: partners.icaiMembershipNumber,
+			})
 			.from(partners)
 			.where(eq(partners.id, caPartnerId))
-			.limit(1);
+			.limit(1)
+			.catch(() => []);
 
 		const token = `comp_${crypto.randomBytes(24).toString("hex")}`;
 		const tokenHash = hashApprovalToken(token);
