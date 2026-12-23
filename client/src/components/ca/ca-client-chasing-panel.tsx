@@ -27,6 +27,7 @@ import {
 	Plus,
 	MessageCircle,
 	CheckCircle2,
+	Link2,
 } from "lucide-react";
 
 interface CAClientChasingPanelProps {
@@ -144,7 +145,10 @@ export function CAClientChasingPanel({
 		mutationFn: (p: { requestId: string; channel: "WHATSAPP" | "EMAIL" }) =>
 			apiRequest(`/api/ca/pbc/${partnerId}/${p.requestId}/chase`, {
 				method: "POST",
-				body: JSON.stringify({ channel: p.channel }),
+				body: JSON.stringify({
+					channel: p.channel,
+					baseUrl: window.location.origin,
+				}),
 			}),
 		onSuccess: (res: any, vars) => {
 			queryClient.invalidateQueries({ queryKey: [`/api/ca/pbc/${partnerId}`] });
@@ -153,13 +157,33 @@ export function CAClientChasingPanel({
 				window.open(msg.whatsAppUrl, "_blank", "noopener,noreferrer");
 				toast({
 					title: `${msg.escalationLabel} Ready`,
-					description: "Opened branded WhatsApp follow-up link.",
+					description: "Opened branded WhatsApp follow-up link with upload portal.",
 				});
 			} else if (msg?.emailBody) {
 				navigator.clipboard?.writeText(`${msg.subject}\n\n${msg.emailBody}`);
 				toast({
 					title: "Email Reminder Copied",
-					description: `${msg.escalationLabel} copied to clipboard.`,
+					description: `${msg.escalationLabel} copied to clipboard with upload portal link.`,
+				});
+			}
+		},
+		onError: (e: Error) =>
+			toast({ title: "Error", description: e.message, variant: "destructive" }),
+	});
+
+	const issueUploadLinkMutation = useMutation({
+		mutationFn: (requestId: string) =>
+			apiRequest(`/api/ca/pbc/${partnerId}/${requestId}/upload-link`, {
+				method: "POST",
+				body: JSON.stringify({ expiresInDays: 14 }),
+			}),
+		onSuccess: (res: any) => {
+			const url = res?.data?.uploadUrl;
+			if (url) {
+				navigator.clipboard?.writeText(url);
+				toast({
+					title: "Self-Serve Upload Link Copied",
+					description: "Valid for 14 days. Share directly with the client.",
 				});
 			}
 		},
@@ -214,7 +238,17 @@ export function CAClientChasingPanel({
 											</p>
 										</div>
 										{req.status !== "COMPLETED" && (
-											<div className="flex gap-2">
+											<div className="flex flex-wrap gap-2">
+												<Button
+													size="sm"
+													variant="outline"
+													className="h-7 text-xs gap-1"
+													disabled={issueUploadLinkMutation.isPending}
+													onClick={() => issueUploadLinkMutation.mutate(req.id)}
+												>
+													<Link2 className="h-3.5 w-3.5 text-indigo-600" />
+													Copy Upload Link
+												</Button>
 												<Button
 													size="sm"
 													variant="outline"
@@ -271,6 +305,16 @@ export function CAClientChasingPanel({
 											</label>
 										))}
 									</div>
+									{Array.isArray(req.clientNotes) && req.clientNotes.length > 0 && (
+										<div className="rounded-md bg-muted/40 border px-3 py-2 space-y-1">
+											<p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+												Latest Client Note
+											</p>
+											<p className="text-xs">
+												{req.clientNotes[req.clientNotes.length - 1]?.message}
+											</p>
+										</div>
+									)}
 								</div>
 							);
 						})

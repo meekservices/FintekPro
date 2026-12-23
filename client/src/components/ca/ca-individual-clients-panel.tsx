@@ -142,7 +142,9 @@ type UnifiedAddResult = AddIndividualResultPayload | AddCompanyResultPayload;
 
 interface CAIndividualClientsPanelProps {
 	partnerId: string;
+	globalAy?: string;
 	onOpenCaseWorkspace: (caseId: string, tab?: string) => void;
+	onOpenClient360?: (client: IndividualClientRecord) => void;
 	onSwitchToCompanies: () => void;
 	onOpenInviteDialog: () => void;
 }
@@ -200,7 +202,9 @@ const CONSENT_BADGE_MAP: Record<string, { label: string; className: string }> = 
  */
 export function CAIndividualClientsPanel({
 	partnerId,
+	globalAy,
 	onOpenCaseWorkspace,
+	onOpenClient360,
 	onSwitchToCompanies,
 	onOpenInviteDialog,
 }: CAIndividualClientsPanelProps) {
@@ -223,7 +227,7 @@ export function CAIndividualClientsPanel({
 	const [residentialStatus, setResidentialStatus] = useState<
 		"RESIDENT" | "NRI" | "RNOR"
 	>("RESIDENT");
-	const [assessmentYear, setAssessmentYear] = useState("2026-27");
+	const [assessmentYear, setAssessmentYear] = useState(globalAy || "2026-27");
 	const [defaultItrForm, setDefaultItrForm] = useState("ITR-1");
 	const [serviceType, setServiceType] = useState("ITR_FILING");
 	const [autoCreateCase, setAutoCreateCase] = useState(true);
@@ -740,9 +744,13 @@ export function CAIndividualClientsPanel({
 															</AvatarFallback>
 														</Avatar>
 														<div>
-															<p className="font-medium text-sm">
+															<button
+																type="button"
+																onClick={() => onOpenClient360?.(client)}
+																className="font-medium text-sm text-left hover:text-primary hover:underline underline-offset-2"
+															>
 																{client.fullName}
-															</p>
+															</button>
 															<p className="text-xs text-muted-foreground">
 																{client.email || client.mobile || (
 																	<span className="italic">
@@ -793,6 +801,18 @@ export function CAIndividualClientsPanel({
 												</TableCell>
 												<TableCell className="text-right">
 													<div className="flex items-center justify-end gap-1.5">
+														{onOpenClient360 && (
+															<Button
+																variant="default"
+																size="sm"
+																className="h-7 text-xs gap-1"
+																onClick={() => onOpenClient360(client)}
+																data-testid={`btn-client-360-${client.id}`}
+															>
+																<Sparkles className="h-3.5 w-3.5" />
+																360°
+															</Button>
+														)}
 														<Button
 															variant="outline"
 															size="sm"

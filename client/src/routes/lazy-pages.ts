@@ -701,6 +701,9 @@ export const ITRTaxServices = lazyWithRetry(
 export const CAClientConsentPage = lazyWithRetry(
 	() => import("@/pages/ca-client-consent"),
 );
+export const CAPbcUploadPage = lazyWithRetry(
+	() => import("@/pages/ca-pbc-upload"),
+);
 export const TaxApprovalPage = lazyWithRetry(
 	() => import("@/pages/tax-approval"),
 );

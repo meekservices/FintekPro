@@ -24,6 +24,19 @@ export interface PbcRequestedDoc {
 	label: string;
 	received: boolean;
 	receivedAt?: string;
+	workingPaperId?: string;
+	uploadedFileName?: string;
+	uploadedBy?: "CLIENT" | "CA";
+	sha256Checksum?: string;
+	fileSizeBytes?: number;
+	clientRemark?: string;
+}
+
+export interface PbcClientNote {
+	id: string;
+	author: "CLIENT" | "CA";
+	message: string;
+	createdAt: string;
 }
 
 /**
@@ -69,6 +82,14 @@ export const caPbcDocumentRequests = pgTable(
 			.default(sql`gen_random_uuid()`),
 		caPartnerId: varchar("ca_partner_id").notNull(),
 		caseId: varchar("case_id"),
+		individualClientId: varchar("individual_client_id"),
+		companyEntityId: varchar("company_entity_id"),
+		uploadTokenHash: varchar("upload_token_hash", { length: 64 }),
+		uploadTokenExpiresAt: timestamp("upload_token_expires_at"),
+		clientNotes: jsonb("client_notes")
+			.$type<PbcClientNote[]>()
+			.notNull()
+			.default([]),
 		clientName: varchar("client_name", { length: 200 }).notNull(),
 		clientEmail: varchar("client_email", { length: 200 }),
 		clientMobile: varchar("client_mobile", { length: 20 }),
@@ -95,6 +116,11 @@ export const caPbcDocumentRequests = pgTable(
 	},
 	(table) => [
 		index("idx_ca_pbc_partner_status").on(table.caPartnerId, table.status),
+		index("idx_ca_pbc_ind_client").on(
+			table.caPartnerId,
+			table.individualClientId,
+		),
+		uniqueIndex("uq_ca_pbc_upload_token").on(table.uploadTokenHash),
 		uniqueIndex("uq_ca_pbc_idempotency").on(table.idempotencyKey),
 	],
 );

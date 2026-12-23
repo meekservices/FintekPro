@@ -90,6 +90,23 @@ import {
 	extractBucketsFromAisJson,
 	runThreeWayReconciliation,
 } from "../core/ca-three-way-reconciliation-engine";
+import { caCockpitTriageService } from "../services/ca-cockpit-triage-service";
+import {
+	compareOldVsNewTaxRegime,
+	computeDomesticCgScheduleMatrix,
+	parseDomesticBrokerCgCsv,
+	parseForm16Statement,
+} from "../core/ca-form16-and-domestic-cg-engine";
+import {
+	domesticCgMatrixSchema,
+	form16ParseSchema,
+	issuePbcUploadTokenSchema,
+	lockReconWorkpaperSchema,
+	publicPbcDocUploadSchema,
+	publicPbcNoteSchema,
+	regimeComparisonSchema,
+} from "@shared/ca-wave6-validation";
+import { unifiedPDFParser } from "../services/unified-pdf-parser";
 import type {
 	CarryForwardItemCategory,
 	CarryForwardItemStatus,
@@ -4467,6 +4484,8 @@ const brandingUpdateSchema = z.object({
 
 const pbcCreateSchema = z.object({
 	caseId: z.string().optional(),
+	individualClientId: z.string().optional(),
+	companyEntityId: z.string().optional(),
 	clientName: z.string().min(2).max(200),
 	clientEmail: z.string().email().optional().or(z.literal("")),
 	clientMobile: z.string().max(20).optional(),
@@ -4497,7 +4516,20 @@ router.patch("/branding/:partnerId", ...govGuards, async (req: Request, res: Res
 
 router.get("/pbc/:partnerId", ...govGuards, async (req: Request, res: Response): Promise<void> => {
 	try {
-		const data = await caClientChasingService.listPbcRequests(req.params.partnerId);
+		const individualClientId =
+			typeof req.query.individualClientId === "string"
+				? req.query.individualClientId
+				: undefined;
+		const companyEntityId =
+			typeof req.query.companyEntityId === "string"
+				? req.query.companyEntityId
+				: undefined;
+		const caseId =
+			typeof req.query.caseId === "string" ? req.query.caseId : undefined;
+		const data = await caClientChasingService.listPbcRequests(
+			req.params.partnerId,
+			{ individualClientId, companyEntityId, caseId },
+		);
 		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
 	} catch (error) {
 		sendGovernanceError(res, error, "CA_PBC_LIST_FAILED");
@@ -4556,10 +4588,16 @@ router.post("/pbc/:partnerId/:requestId/chase", ...govGuards, async (req: Reques
 		const channel = ["WHATSAPP", "EMAIL", "PORTAL"].includes(req.body?.channel)
 			? req.body.channel
 			: "WHATSAPP";
+		const origin = `${req.protocol}://${req.get("host")}`;
+		const baseUrl =
+			(typeof req.body?.baseUrl === "string" && req.body.baseUrl.startsWith("http")
+				? req.body.baseUrl
+				: process.env.PUBLIC_APP_URL) || origin;
 		const data = await caClientChasingService.triggerPbcChase(
 			req.params.partnerId,
 			req.params.requestId,
 			channel,
+			baseUrl,
 		);
 		if (!data) {
 			res.status(404).json({
@@ -4573,6 +4611,110 @@ router.post("/pbc/:partnerId/:requestId/chase", ...govGuards, async (req: Reques
 		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
 	} catch (error) {
 		sendGovernanceError(res, error, "CA_PBC_CHASE_FAILED");
+	}
+});
+
+// Issue / rotate self-serve PBC document upload portal link
+router.post("/pbc/:partnerId/:requestId/upload-link", ...govGuards, async (req: AuthRequest, res: Response): Promise<void> => {
+	try {
+		const parsed = issuePbcUploadTokenSchema.parse(req.body || {});
+		const origin = `${req.protocol}://${req.get("host")}`;
+		const baseUrl = process.env.PUBLIC_APP_URL || origin;
+		const data = await caClientChasingService.issuePbcUploadToken(
+			req.params.partnerId,
+			req.params.requestId,
+			baseUrl,
+			parsed.expiresInDays,
+			req.user?.id,
+		);
+		if (!data) {
+			res.status(404).json({
+				success: false,
+				error_code: "PBC_NOT_FOUND",
+				message: "PBC request not found",
+				retryable: false,
+			});
+			return;
+		}
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_UPLOAD_LINK_FAILED");
+	}
+});
+
+// Public token-gated Self-Serve PBC Upload Portal routes (no login required)
+router.get("/pbc-portal/:token", async (req: Request, res: Response): Promise<void> => {
+	try {
+		const data = await caClientChasingService.getPublicPbcPortal(req.params.token);
+		if (!data) {
+			res.status(404).json({
+				success: false,
+				error_code: "PBC_TOKEN_NOT_FOUND",
+				message: "This document upload link is invalid or has been replaced.",
+				retryable: false,
+			});
+			return;
+		}
+		res.json({ success: true, data, meta: { timestamp: new Date().toISOString(), version: "1.0" } });
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_PORTAL_FETCH_FAILED");
+	}
+});
+
+router.post("/pbc-portal/:token/upload", async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = publicPbcDocUploadSchema.parse(req.body);
+		const result = await caClientChasingService.submitPublicPbcDocument(
+			req.params.token,
+			parsed,
+		);
+		if ("errorCode" in result) {
+			res.status(result.status).json({
+				success: false,
+				error_code: result.errorCode,
+				message:
+					result.errorCode === "TOKEN_EXPIRED"
+						? "This upload link has expired. Please request a fresh link from your CA."
+						: result.errorCode === "DOC_NOT_IN_CHECKLIST"
+							? "Requested document slot was not found on this checklist."
+							: "Invalid upload link.",
+				retryable: false,
+			});
+			return;
+		}
+		res.json({
+			success: true,
+			data: { portal: result.portal, workingPaperId: result.workingPaperId },
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_PORTAL_UPLOAD_FAILED");
+	}
+});
+
+router.post("/pbc-portal/:token/notes", async (req: Request, res: Response): Promise<void> => {
+	try {
+		const parsed = publicPbcNoteSchema.parse(req.body);
+		const result = await caClientChasingService.addPublicPbcClientNote(
+			req.params.token,
+			parsed.message,
+		);
+		if ("errorCode" in result) {
+			res.status(result.status).json({
+				success: false,
+				error_code: result.errorCode,
+				message: "Upload link is invalid or expired.",
+				retryable: false,
+			});
+			return;
+		}
+		res.json({
+			success: true,
+			data: { clientNotes: result.clientNotes },
+			meta: { timestamp: new Date().toISOString(), version: "1.0" },
+		});
+	} catch (error) {
+		sendGovernanceError(res, error, "CA_PBC_PORTAL_NOTE_FAILED");
 	}
 });
 
@@ -5722,6 +5864,259 @@ router.post(
 			});
 		} catch (error) {
 			sendTaxMemoryError(res, error, "CA_THREE_WAY_RECON_FAILED");
+		}
+	},
+);
+
+// Lock & save signed-off 3-Way Recon snapshot into 8-year WORM Working Papers
+router.post(
+	"/reconciliation/three-way/lock-workpaper",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = lockReconWorkpaperSchema.parse(req.body);
+			const identities = await resolveOwnedCaIdentities({
+				id: req.user?.id || "",
+				email: req.user?.email,
+			});
+			const partnerId = identities.partnerIds[0] || req.user?.id || "";
+			if (!partnerId) {
+				res.status(403).json({
+					success: false,
+					error_code: "CA_IDENTITY_REQUIRED",
+					message: "CA partner identity could not be resolved.",
+					retryable: false,
+				});
+				return;
+			}
+			const locked = await caCockpitTriageService.lockReconReportToWorkingPapers(
+				partnerId,
+				req.user?.email || req.user?.id || "CA_PARTNER",
+				parsed,
+			);
+			res.status(201).json({
+				success: true,
+				data: locked,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_RECON_LOCK_FAILED");
+		}
+	},
+);
+
+// =========================================================================
+// Wave 6: CA Cockpit Triage, Global Quick Search (⌘K), & Client 360° Prefill
+// =========================================================================
+router.get(
+	"/cockpit-summary/:partnerId",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const assessmentYear =
+				typeof req.query.assessmentYear === "string"
+					? req.query.assessmentYear
+					: "2026-27";
+			const data = await caCockpitTriageService.getCockpitSummary(
+				req.params.partnerId,
+				req.user?.id,
+				assessmentYear,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_COCKPIT_SUMMARY_FAILED");
+		}
+	},
+);
+
+router.get(
+	"/quick-search/:partnerId",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const q = typeof req.query.q === "string" ? req.query.q : "";
+			const data = await caCockpitTriageService.quickSearch(
+				req.params.partnerId,
+				req.user?.id,
+				q,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_QUICK_SEARCH_FAILED");
+		}
+	},
+);
+
+router.get(
+	"/client-360/:partnerId/:ownerType/:ownerId",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const ownerType =
+				req.params.ownerType === "company" ? "company" : "individual";
+			const assessmentYear =
+				typeof req.query.assessmentYear === "string"
+					? req.query.assessmentYear
+					: "2026-27";
+			const data = await caCockpitTriageService.getClient360Prefill(
+				req.params.partnerId,
+				req.user?.id,
+				{
+					ownerType,
+					ownerId: req.params.ownerId,
+					assessmentYear,
+				},
+			);
+			if (!data) {
+				res.status(404).json({
+					success: false,
+					error_code: "CLIENT_NOT_FOUND",
+					message: "Client or company entity not found.",
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_CLIENT_360_FAILED");
+		}
+	},
+);
+
+// =========================================================================
+// Wave 6: Form 16 PDF/Text Parser, Domestic CG Matrix, & Old vs New Regime
+// =========================================================================
+router.post(
+	"/tools/form16/parse",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		const start = Date.now();
+		try {
+			const parsed = form16ParseSchema.parse(req.body);
+			let text = parsed.rawText?.trim() || "";
+			if (!text && parsed.pdfBase64) {
+				const extract = await unifiedPDFParser.extractTextSafe(
+					parsed.pdfBase64,
+					{
+						password: parsed.pdfPassword || undefined,
+						enableOCRFallback: false,
+					},
+				);
+				if (!extract.success || !extract.result?.text) {
+					res.status(400).json({
+						success: false,
+						error_code: extract.errorCode || "PDF_EXTRACT_FAILED",
+						message:
+							extract.error || "Could not extract readable text from Form 16 PDF.",
+						retryable: false,
+					});
+					return;
+				}
+				text = extract.result.text;
+			}
+			const result = parseForm16Statement(text, parsed.assessmentYear);
+			logger.info("CA_FORM16_PARSED", {
+				event: "CA_FORM16_PARSED",
+				user_id: req.user?.id || "ca",
+				latency_ms: Date.now() - start,
+				status: "success",
+			});
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_FORM16_PARSE_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/tools/domestic-cg/matrix",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		const start = Date.now();
+		try {
+			const parsed = domesticCgMatrixSchema.parse(req.body);
+			let transactions = parsed.transactions || [];
+			let csvWarnings: string[] = [];
+			if (parsed.csvText && parsed.csvText.trim().length > 0) {
+				const csvOut = parseDomesticBrokerCgCsv(parsed.csvText);
+				transactions = [...transactions, ...csvOut.transactions];
+				csvWarnings = csvOut.warnings;
+			}
+			const matrix = computeDomesticCgScheduleMatrix({
+				financialYear: parsed.financialYear,
+				transactions,
+			});
+			matrix.warnings = [...csvWarnings, ...matrix.warnings];
+			logger.info("CA_DOMESTIC_CG_MATRIX_COMPUTED", {
+				event: "CA_DOMESTIC_CG_MATRIX_COMPUTED",
+				user_id: req.user?.id || "ca",
+				latency_ms: Date.now() - start,
+				status: "success",
+			});
+			res.json({
+				success: true,
+				data: matrix,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_DOMESTIC_CG_MATRIX_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/tools/regime-comparison",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		const start = Date.now();
+		try {
+			const parsed = regimeComparisonSchema.parse(req.body);
+			const result = compareOldVsNewTaxRegime(parsed);
+			logger.info("AI_ADVICE_GENERATED", {
+				event: "AI_ADVICE_GENERATED",
+				user_id: req.user?.id || "ca",
+				input_context: {
+					assessmentYear: parsed.assessmentYear,
+					taxpayerCategory: parsed.taxpayerCategory,
+					residentialStatus: parsed.residentialStatus,
+				},
+				output_summary: `Regime comparison recommended ${result.recommendedRegime} (diff ₹${result.taxSavingsInr})`,
+				model_version: result.model_version,
+				latency_ms: Date.now() - start,
+				timestamp: result.timestamp,
+				status: "success",
+			});
+			res.json({
+				success: true,
+				data: result,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_REGIME_COMPARISON_FAILED");
 		}
 	},
 );

@@ -34,7 +34,15 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	TableDensityToggle,
+	type TableDensity,
 } from "@/components/ui/table";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
@@ -61,6 +69,10 @@ import {
 	RefreshCw,
 	Landmark,
 	ClipboardList,
+	LayoutGrid,
+	List,
+	MoreHorizontal,
+	Search,
 } from "lucide-react";
 
 interface CompanyEntitySummary {
@@ -177,6 +189,9 @@ export function CACompanyCompliancePanel() {
 	const { toast } = useToast();
 	const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
 	const [regimeFilter, setRegimeFilter] = useState<string>("ALL");
+	const [entitySearch, setEntitySearch] = useState("");
+	const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+	const [tableDensity, setTableDensity] = useState<TableDensity>("compact");
 	const [addCompanyOpen, setAddCompanyOpen] = useState(false);
 	const [addNoticeOpen, setAddNoticeOpen] = useState(false);
 	const [draftReplyText, setDraftReplyText] = useState<string | null>(null);
@@ -223,6 +238,16 @@ export function CACompanyCompliancePanel() {
 	});
 
 	const entities = companiesRes?.data || [];
+	const filteredEntities = entities.filter((ent) => {
+		const q = entitySearch.trim().toLowerCase();
+		if (!q) return true;
+		return (
+			ent.legalName.toLowerCase().includes(q) ||
+			ent.pan.toLowerCase().includes(q) ||
+			(ent.cinOrLlpin || "").toLowerCase().includes(q) ||
+			ent.registeredState.toLowerCase().includes(q)
+		);
+	});
 	const activeEntityId = selectedEntityId || entities[0]?.id || null;
 
 	const { data: detailRes, isLoading: detailLoading } = useQuery<CompanyEntityDetailResponse>({
@@ -548,12 +573,187 @@ export function CACompanyCompliancePanel() {
 				</Dialog>
 			</div>
 
-			{/* Entity Selector Cards */}
+			{/* Entity Search + View Toggle + Dense Table / Cards */}
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="relative w-72">
+					<Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+					<Input
+						placeholder="Search legal name, masked PAN, CIN, state..."
+						value={entitySearch}
+						onChange={(e) => setEntitySearch(e.target.value)}
+						className="pl-8 h-8 text-xs"
+					/>
+				</div>
+				<div className="flex items-center gap-2">
+					{viewMode === "table" && (
+						<TableDensityToggle
+							density={tableDensity}
+							onDensityChange={setTableDensity}
+						/>
+					)}
+					<div className="inline-flex rounded-md border p-0.5 bg-card">
+						<Button
+							size="sm"
+							variant={viewMode === "table" ? "default" : "ghost"}
+							className="h-7 px-2 text-xs gap-1"
+							onClick={() => setViewMode("table")}
+						>
+							<List className="h-3.5 w-3.5" /> Table
+						</Button>
+						<Button
+							size="sm"
+							variant={viewMode === "cards" ? "default" : "ghost"}
+							className="h-7 px-2 text-xs gap-1"
+							onClick={() => setViewMode("cards")}
+						>
+							<LayoutGrid className="h-3.5 w-3.5" /> Cards
+						</Button>
+					</div>
+				</div>
+			</div>
+
 			{isLoading ? (
 				<Card><CardContent className="p-6 text-sm text-muted-foreground">Loading company compliance entities...</CardContent></Card>
+			) : viewMode === "table" ? (
+				<Card>
+					<CardContent className="p-0">
+						<Table density={tableDensity}>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Entity</TableHead>
+									<TableHead>Type / State</TableHead>
+									<TableHead>Masked PAN</TableHead>
+									<TableHead className="text-center">Filings</TableHead>
+									<TableHead className="text-center">Notices</TableHead>
+									<TableHead className="text-center">Health</TableHead>
+									<TableHead className="text-right">Actions</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{filteredEntities.map((ent) => {
+									const isSelected = ent.id === activeEntityId;
+									return (
+										<TableRow
+											key={ent.id}
+											className={`cursor-pointer ${isSelected ? "bg-indigo-50/70 dark:bg-indigo-950/30" : ""}`}
+											onClick={() => setSelectedEntityId(ent.id)}
+										>
+											<TableCell className="font-medium text-xs">
+												<div className="flex items-center gap-1.5">
+													<span>{ent.legalName}</span>
+													{ent.managedByDesk === "EXECUTIVE_DESK" && (
+														<Badge className="bg-indigo-600 text-white text-[9px]">
+															Exec
+														</Badge>
+													)}
+												</div>
+												{ent.cinOrLlpin && (
+													<p className="text-[10px] font-mono text-muted-foreground">
+														{ent.cinOrLlpin}
+													</p>
+												)}
+											</TableCell>
+											<TableCell className="text-xs">
+												{ent.entityType} • {ent.registeredState}
+											</TableCell>
+											<TableCell className="font-mono text-xs">{ent.pan}</TableCell>
+											<TableCell className="text-center text-xs font-mono">
+												{ent.filingsCount}
+											</TableCell>
+											<TableCell className="text-center text-xs font-mono">
+												{ent.openNoticesCount > 0 ? (
+													<Badge variant="destructive" className="text-[10px]">
+														{ent.openNoticesCount}
+													</Badge>
+												) : (
+													"0"
+												)}
+											</TableCell>
+											<TableCell className="text-center">
+												<Badge
+													variant={
+														ent.health.score >= 85
+															? "default"
+															: ent.health.score >= 65
+																? "secondary"
+																: "destructive"
+													}
+													className="text-[10px]"
+												>
+													{ent.health.score}/100
+												</Badge>
+											</TableCell>
+											<TableCell
+												className="text-right"
+												onClick={(e) => e.stopPropagation()}
+											>
+												<DropdownMenu>
+													<DropdownMenuTrigger asChild>
+														<Button
+															variant="ghost"
+															size="icon"
+															className="h-7 w-7"
+														>
+															<MoreHorizontal className="h-4 w-4" />
+														</Button>
+													</DropdownMenuTrigger>
+													<DropdownMenuContent align="end" className="w-44">
+														<DropdownMenuItem
+															onClick={() => setSelectedEntityId(ent.id)}
+														>
+															<Building2 className="h-3.5 w-3.5 mr-2" />
+															Open Workspace
+														</DropdownMenuItem>
+														<DropdownMenuItem
+															onClick={() =>
+																setTaxMemoryOwner({
+																	ownerType: "company",
+																	id: ent.id,
+																	label: ent.legalName,
+																})
+															}
+														>
+															<Database className="h-3.5 w-3.5 mr-2" />
+															Tax Memory
+														</DropdownMenuItem>
+														<DropdownMenuItem
+															onClick={() =>
+																setVaultOwner({
+																	ownerType: "company",
+																	id: ent.id,
+																	label: ent.legalName,
+																})
+															}
+														>
+															<KeyRound className="h-3.5 w-3.5 mr-2" />
+															Portal Vault
+														</DropdownMenuItem>
+														<DropdownMenuItem
+															onClick={() =>
+																setRelationshipNode({
+																	nodeType: "COMPANY",
+																	id: ent.id,
+																	name: ent.legalName,
+																	maskedPan: ent.pan,
+																})
+															}
+														>
+															<GitFork className="h-3.5 w-3.5 mr-2" />
+															Entity Graph
+														</DropdownMenuItem>
+													</DropdownMenuContent>
+												</DropdownMenu>
+											</TableCell>
+										</TableRow>
+									);
+								})}
+							</TableBody>
+						</Table>
+					</CardContent>
+				</Card>
 			) : (
 				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-					{entities.map((ent) => {
+					{filteredEntities.map((ent) => {
 						const isSelected = ent.id === activeEntityId;
 						return (
 							<Card

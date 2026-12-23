@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
@@ -86,6 +86,11 @@ import {
 	PanelLeftClose,
 	PanelLeftOpen,
 	Lock,
+	Calculator,
+	ChevronDown,
+	ChevronRight,
+	Search,
+	AlertTriangle,
 } from "lucide-react";
 import { CaseWorkspaceDrawer } from "@/components/ca/case-workspace-drawer";
 import { CAFirmGovernancePanel } from "@/components/ca/ca-firm-governance-panel";
@@ -101,8 +106,16 @@ import { CAComplianceRadarPanel } from "@/components/ca/ca-compliance-radar-pane
 import { CAPracticeSaasPanel } from "@/components/ca/ca-practice-saas-panel";
 import { CACompanyCompliancePanel } from "@/components/ca/ca-company-compliance-panel";
 import { CAIndividualClientsPanel } from "@/components/ca/ca-individual-clients-panel";
-import { CAThreeWayReconDialog } from "@/components/ca/ca-three-way-recon-dialog";
+import {
+	CAThreeWayReconWorkbench,
+} from "@/components/ca/ca-three-way-recon-dialog";
 import { CARevisedItrPanel } from "@/components/ca/ca-revised-itr-panel";
+import { CARegimeAndCgWorkbench } from "@/components/ca/ca-regime-and-cg-workbench";
+import {
+	CAClient360Drawer,
+	type Client360Ref,
+} from "@/components/ca/ca-client-360-drawer";
+import { CACommandPaletteDialog } from "@/components/ca/ca-command-palette-dialog";
 
 interface DashboardStats {
 	activeCases: number;
@@ -230,6 +243,7 @@ const COCKPIT_NAV_GROUPS = [
 		items: [
 			{ value: "revised_itr", label: "Revised ITR (139(5))", icon: FileDiff },
 			{ value: "three_way_recon", label: "3-Way AIS / 26AS Recon", icon: Scale },
+			{ value: "regime_cg", label: "Regime & CG Matrix", icon: Calculator },
 			{ value: "advance_tax", label: "Advance Tax", icon: Calendar },
 			{ value: "notices", label: "Notice Resolution", icon: Scale },
 		],
@@ -304,7 +318,18 @@ export default function CADashboard() {
 		baseFeeForm15cb: 3499,
 	});
 	const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
-	const [reconModalOpen, setReconModalOpen] = useState(false);
+	const [globalAy, setGlobalAy] = useState("2026-27");
+	const [commandOpen, setCommandOpen] = useState(false);
+	const [client360Open, setClient360Open] = useState(false);
+	const [client360Target, setClient360Target] = useState<Client360Ref | null>(
+		null,
+	);
+	const [collapsedGroups, setCollapsedGroups] = useState<
+		Record<string, boolean>
+	>({
+		"Quality & Audit (ISQM 1)": true,
+		"Billing & Practice SaaS": true,
+	});
 	const [settingsDraft, setSettingsDraft] = useState({
 		caFirmName: "",
 		caMaxCasesPerMonth: 50,
@@ -318,6 +343,22 @@ export default function CADashboard() {
 		setWorkspaceOpen(true);
 	};
 
+	const openClient360 = (client: Client360Ref) => {
+		setClient360Target(client);
+		setClient360Open(true);
+	};
+
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+				e.preventDefault();
+				setCommandOpen((prev) => !prev);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, []);
+
 	const { data: caPartnerData } = useQuery<{
 		success: boolean;
 		partnerId: string;
@@ -327,6 +368,72 @@ export default function CADashboard() {
 	});
 
 	const partnerId = caPartnerData?.partnerId || "";
+
+	const { data: cockpitRes } = useQuery<{
+		success: boolean;
+		data: {
+			badges: {
+				openCases: number;
+				pendingConsents: number;
+				openPbc: number;
+				openNotices: number;
+				openTaxMemoryAlerts: number;
+			};
+			funnel: {
+				pbcPending: number;
+				inReviewAndRecon: number;
+				draftReady: number;
+				filedAndVerified: number;
+				total: number;
+			};
+			statutoryMilestones: Array<{
+				id: string;
+				date: string;
+				title: string;
+				regime: string;
+				priority: "CRITICAL" | "HIGH" | "MEDIUM";
+			}>;
+			taxMemoryAlerts: Array<{
+				id: string;
+				title: string;
+				priority: string;
+				dueDate: string | null;
+				targetTaxYear: string;
+			}>;
+			pendingConsents: Array<{
+				id: string;
+				fullName: string;
+				maskedPan: string;
+			}>;
+			urgentPbc: Array<{
+				id: string;
+				clientName: string;
+				assessmentOrFy: string;
+				dueDate: string;
+				receivedCount: number;
+				totalDocs: number;
+				isOverdue: boolean;
+			}>;
+			overduePbcCount: number;
+			openNotices: Array<{
+				id: string;
+				regime: string;
+				noticeSection: string;
+				responseDueDate: string;
+			}>;
+		};
+	}>({
+		queryKey: [`/api/ca/cockpit-summary/${partnerId}`, globalAy],
+		queryFn: async () => {
+			const r = await fetch(
+				`/api/ca/cockpit-summary/${partnerId}?assessmentYear=${encodeURIComponent(globalAy)}`,
+				{ credentials: "include" },
+			);
+			return r.json();
+		},
+		enabled: !!partnerId,
+	});
+	const cockpit = cockpitRes?.data;
 
 	const { data: dashboardData, isLoading } = useQuery<{
 		success: boolean;
@@ -559,7 +666,37 @@ export default function CADashboard() {
 							</div>
 						</div>
 
-						<div className="flex items-center gap-3">
+						<div className="flex flex-wrap items-center gap-2.5">
+							<Button
+								variant="outline"
+								size="sm"
+								className="h-9 gap-2 text-xs text-muted-foreground min-w-[190px] justify-between"
+								onClick={() => setCommandOpen(true)}
+								data-testid="button-command-palette"
+							>
+								<span className="flex items-center gap-1.5">
+									<Search className="h-3.5 w-3.5" />
+									Search PAN / Client
+								</span>
+								<Badge variant="secondary" className="text-[10px] font-mono px-1.5">
+									⌘K
+								</Badge>
+							</Button>
+
+							<Select value={globalAy} onValueChange={setGlobalAy}>
+								<SelectTrigger
+									className="w-[128px] h-9 text-xs font-medium"
+									data-testid="select-global-ay"
+								>
+									<SelectValue placeholder="AY" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="2027-28">AY 2027-28</SelectItem>
+									<SelectItem value="2026-27">AY 2026-27</SelectItem>
+									<SelectItem value="2025-26">AY 2025-26</SelectItem>
+								</SelectContent>
+							</Select>
+
 							<Select
 								value={profile?.availability || "available"}
 								onValueChange={(value) =>
@@ -654,38 +791,88 @@ export default function CADashboard() {
 									)}
 								</Button>
 							</div>
-							{COCKPIT_NAV_GROUPS.map((group) => (
-								<div key={group.group} className="space-y-1">
-									{!sidebarCollapsed && (
-										<p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-											{group.group}
-										</p>
-									)}
-									{group.items.map((item) => {
-										const Icon = item.icon;
-										const isActive = activeTab === item.value;
-										return (
+							{COCKPIT_NAV_GROUPS.map((group) => {
+								const isCollapsed = Boolean(collapsedGroups[group.group]);
+								const isCollapsible =
+									group.group === "Quality & Audit (ISQM 1)" ||
+									group.group === "Billing & Practice SaaS";
+								return (
+									<div key={group.group} className="space-y-1">
+										{!sidebarCollapsed && (
 											<button
-												key={item.value}
 												type="button"
-												data-testid={`tab-${item.value}`}
-												onClick={() => setActiveTab(item.value)}
-												title={item.label}
-												className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
-													isActive
-														? "bg-primary text-primary-foreground shadow-sm"
-														: "text-muted-foreground hover:bg-muted hover:text-foreground"
-												}`}
+												onClick={() =>
+													isCollapsible &&
+													setCollapsedGroups((prev) => ({
+														...prev,
+														[group.group]: !prev[group.group],
+													}))
+												}
+												className={`w-full flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground ${isCollapsible ? "hover:text-foreground cursor-pointer" : "cursor-default"}`}
 											>
-												<Icon className="h-4 w-4 shrink-0" />
-												{!sidebarCollapsed && (
-													<span className="truncate">{item.label}</span>
-												)}
+												<span className="truncate">{group.group}</span>
+												{isCollapsible &&
+													(isCollapsed ? (
+														<ChevronRight className="h-3 w-3 shrink-0" />
+													) : (
+														<ChevronDown className="h-3 w-3 shrink-0" />
+													))}
 											</button>
-										);
-									})}
-								</div>
-							))}
+										)}
+										{(!isCollapsible || !isCollapsed || sidebarCollapsed) &&
+											group.items.map((item) => {
+												const Icon = item.icon;
+												const isActive = activeTab === item.value;
+												const badgeCount =
+													item.value === "cases"
+														? cockpit?.badges.openCases
+														: item.value === "clients"
+															? cockpit?.badges.pendingConsents
+															: item.value === "pbc_branding"
+																? cockpit?.badges.openPbc
+																: item.value === "notices"
+																	? cockpit?.badges.openNotices
+																	: 0;
+												return (
+													<button
+														key={item.value}
+														type="button"
+														data-testid={`tab-${item.value}`}
+														onClick={() => setActiveTab(item.value)}
+														title={item.label}
+														className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+															isActive
+																? "bg-primary text-primary-foreground shadow-sm"
+																: "text-muted-foreground hover:bg-muted hover:text-foreground"
+														}`}
+													>
+														<Icon className="h-4 w-4 shrink-0" />
+														{!sidebarCollapsed && (
+															<>
+																<span className="truncate flex-1 text-left">
+																	{item.label}
+																</span>
+																{Boolean(badgeCount && badgeCount > 0) && (
+																	<span
+																		className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+																			isActive
+																				? "bg-primary-foreground/20 text-primary-foreground"
+																				: item.value === "notices"
+																					? "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+																					: "bg-muted text-foreground"
+																		}`}
+																	>
+																		{badgeCount}
+																	</span>
+																)}
+															</>
+														)}
+													</button>
+												);
+											})}
+									</div>
+								);
+							})}
 						</aside>
 
 						<div className="min-w-0">
@@ -828,58 +1015,140 @@ export default function CADashboard() {
 							</Card>
 
 							<Card>
-								<CardHeader>
-									<CardTitle>Your Specializations</CardTitle>
-									<CardDescription>
-										Areas where you provide services
+								<CardHeader className="pb-3">
+									<CardTitle className="text-base flex items-center gap-2">
+										<AlertTriangle className="h-4 w-4 text-amber-500" />
+										Statutory Deadlines &amp; Action Required
+									</CardTitle>
+									<CardDescription className="text-xs">
+										Filing pipeline funnel, urgent compliance cutoffs &amp;
+										open Tax Memory alerts for AY {globalAy}
 									</CardDescription>
 								</CardHeader>
-								<CardContent>
-									<div className="flex flex-wrap gap-2">
-										{profile?.specializations?.map((spec) => (
-											<Badge
-												key={spec}
-												variant="secondary"
-												className="capitalize"
-											>
-												{spec.replace(/_/g, " ")}
-											</Badge>
-										)) || (
-											<p className="text-muted-foreground">
-												No specializations set
+								<CardContent className="space-y-4">
+									{/* Pipeline Funnel */}
+									<div className="grid grid-cols-4 gap-2 text-center text-xs">
+										<button
+											type="button"
+											onClick={() => setActiveTab("pbc_branding")}
+											className="rounded-lg border p-2 hover:bg-muted/60"
+										>
+											<p className="text-lg font-bold font-mono text-amber-600">
+												{cockpit?.funnel.pbcPending ?? 0}
 											</p>
-										)}
+											<p className="text-[10px] text-muted-foreground">
+												PBC Pending
+											</p>
+										</button>
+										<button
+											type="button"
+											onClick={() => setActiveTab("three_way_recon")}
+											className="rounded-lg border p-2 hover:bg-muted/60"
+										>
+											<p className="text-lg font-bold font-mono text-blue-600">
+												{cockpit?.funnel.inReviewAndRecon ?? 0}
+											</p>
+											<p className="text-[10px] text-muted-foreground">
+												Recon / Review
+											</p>
+										</button>
+										<button
+											type="button"
+											onClick={() => setActiveTab("cases")}
+											className="rounded-lg border p-2 hover:bg-muted/60"
+										>
+											<p className="text-lg font-bold font-mono text-indigo-600">
+												{cockpit?.funnel.draftReady ?? 0}
+											</p>
+											<p className="text-[10px] text-muted-foreground">
+												Draft Ready
+											</p>
+										</button>
+										<button
+											type="button"
+											onClick={() => setActiveTab("cases")}
+											className="rounded-lg border p-2 hover:bg-muted/60"
+										>
+											<p className="text-lg font-bold font-mono text-emerald-600">
+												{cockpit?.funnel.filedAndVerified ?? 0}
+											</p>
+											<p className="text-[10px] text-muted-foreground">
+												Filed / Done
+											</p>
+										</button>
 									</div>
 
-									<Separator className="my-4" />
-
-									<div className="space-y-3">
-										<div className="flex justify-between text-sm">
-											<span className="text-muted-foreground">Location</span>
-											<span>
-												{profile?.city}, {profile?.state}
-											</span>
-										</div>
-										<div className="flex justify-between text-sm">
-											<span className="text-muted-foreground">
-												Max Cases/Month
-											</span>
-											<span>{profile?.maxCases || 50}</span>
-										</div>
-										<div className="flex justify-between text-sm">
-											<span className="text-muted-foreground">
-												Verification Status
-											</span>
-											<Badge
-												variant={
-													profile?.verificationStatus === "verified"
-														? "default"
-														: "secondary"
-												}
+									{/* Statutory Milestones */}
+									<div className="space-y-1.5">
+										<p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+											Upcoming Statutory Milestones
+										</p>
+										{(cockpit?.statutoryMilestones || []).slice(0, 3).map((m) => (
+											<div
+												key={m.id}
+												className="flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs"
 											>
-												{profile?.verificationStatus || "pending"}
-											</Badge>
-										</div>
+												<span className="truncate font-medium">{m.title}</span>
+												<Badge
+													variant={
+														m.priority === "CRITICAL"
+															? "destructive"
+															: "outline"
+													}
+													className="text-[10px] font-mono shrink-0"
+												>
+													{m.date}
+												</Badge>
+											</div>
+										))}
+									</div>
+
+									{/* Tax Memory & Consent / PBC Quick Queue */}
+									<div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-7 text-xs gap-1"
+											onClick={() => setActiveTab("clients")}
+										>
+											Pending Consents:{" "}
+											<strong className="font-mono">
+												{cockpit?.badges.pendingConsents ?? 0}
+											</strong>
+										</Button>
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-7 text-xs gap-1"
+											onClick={() => setActiveTab("pbc_branding")}
+										>
+											Open PBCs:{" "}
+											<strong className="font-mono">
+												{cockpit?.badges.openPbc ?? 0}
+											</strong>
+										</Button>
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-7 text-xs gap-1"
+											onClick={() => setActiveTab("clients")}
+										>
+											Tax Memory Alerts:{" "}
+											<strong className="font-mono">
+												{cockpit?.badges.openTaxMemoryAlerts ?? 0}
+											</strong>
+										</Button>
+										<Button
+											size="sm"
+											variant="outline"
+											className="h-7 text-xs gap-1"
+											onClick={() => setActiveTab("notices")}
+										>
+											Open Notices:{" "}
+											<strong className="font-mono">
+												{cockpit?.badges.openNotices ?? 0}
+											</strong>
+										</Button>
 									</div>
 								</CardContent>
 							</Card>
@@ -1291,7 +1560,9 @@ export default function CADashboard() {
 					<TabsContent value="clients" className="mt-6 space-y-6">
 						<CAIndividualClientsPanel
 							partnerId={partnerId}
+							globalAy={globalAy}
 							onOpenCaseWorkspace={openCaseWorkspace}
+							onOpenClient360={openClient360}
 							onSwitchToCompanies={() => setActiveTab("companies")}
 							onOpenInviteDialog={() => setInviteOpen(true)}
 						/>
@@ -1652,28 +1923,64 @@ export default function CADashboard() {
 								<CardDescription>
 									Compare ITD AIS/TIS JSON exports, Form 26AS TDS/TCS credits,
 									and Books/ITR figures side-by-side to catch s.143(1)(a)
-									omission risks and LRS → Schedule FA triggers before filing.
+									omission risks and lock snapshots to 8-year working papers.
 								</CardDescription>
 							</CardHeader>
 							<CardContent>
-								<Button
-									className="gap-2"
-									onClick={() => setReconModalOpen(true)}
-								>
-									<Scale className="h-4 w-4" />
-									Open 3-Way Reconciliation Workbench
-								</Button>
+								<CAThreeWayReconWorkbench
+									partnerId={partnerId}
+									defaultAssessmentYear={globalAy}
+								/>
 							</CardContent>
 						</Card>
-						<CAThreeWayReconDialog
-							open={reconModalOpen}
-							onOpenChange={setReconModalOpen}
-						/>
+					</TabsContent>
+
+					<TabsContent value="regime_cg" className="mt-6">
+						<CARegimeAndCgWorkbench defaultAssessmentYear={globalAy} />
 					</TabsContent>
 						</div>
 					</div>
 				</Tabs>
 			</div>
+
+			<CAClient360Drawer
+				open={client360Open}
+				onOpenChange={setClient360Open}
+				partnerId={partnerId}
+				globalAy={globalAy}
+				client={client360Target}
+				onOpenCaseWorkspace={openCaseWorkspace}
+			/>
+
+			<CACommandPaletteDialog
+				open={commandOpen}
+				onOpenChange={setCommandOpen}
+				partnerId={partnerId}
+				navItems={COCKPIT_NAV_GROUPS.flatMap((g) =>
+					g.items.map((it) => ({
+						value: it.value,
+						label: it.label,
+						group: g.group,
+					})),
+				)}
+				onSelectTab={setActiveTab}
+				onSelectIndividual={(ind) =>
+					openClient360({
+						id: ind.id,
+						fullName: ind.fullName,
+						maskedPan: ind.maskedPan,
+						taxpayerCategory: ind.taxpayerCategory,
+						residentialStatus: ind.residentialStatus,
+						consentStatus: ind.consentStatus,
+						email: ind.email,
+						mobile: ind.mobile,
+						defaultItrForm: ind.defaultItrForm,
+						assessmentYear: ind.assessmentYear,
+					})
+				}
+				onSelectCompany={() => setActiveTab("companies")}
+				onSelectCase={(caseId) => openCaseWorkspace(caseId, "computation")}
+			/>
 
 			<CaseWorkspaceDrawer
 				caseId={selectedCaseId}

@@ -9036,6 +9036,16 @@ export async function ensureEngineGapFixTables(poolInstance?: any): Promise<void
       CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_cred_ind_portal ON ca_client_portal_credentials (ca_partner_id, individual_client_id, portal_type) WHERE individual_client_id IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_cred_co_portal ON ca_client_portal_credentials (ca_partner_id, company_entity_id, portal_type) WHERE company_entity_id IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_cred_partner_idemp ON ca_client_portal_credentials (ca_partner_id, idempotency_key);
+
+      -- Wave 6: Self-Serve Client PBC Upload Portal & Client 360 Linkage
+      ALTER TABLE ca_pbc_document_requests
+        ADD COLUMN IF NOT EXISTS individual_client_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS company_entity_id VARCHAR,
+        ADD COLUMN IF NOT EXISTS upload_token_hash VARCHAR(64),
+        ADD COLUMN IF NOT EXISTS upload_token_expires_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS client_notes JSONB NOT NULL DEFAULT '[]'::jsonb;
+      CREATE INDEX IF NOT EXISTS idx_ca_pbc_ind_client ON ca_pbc_document_requests (ca_partner_id, individual_client_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_pbc_upload_token ON ca_pbc_document_requests (upload_token_hash) WHERE upload_token_hash IS NOT NULL;
     `);
 
     console.log("  ✅ [GapFix] Engine gap-fix tables, sufficiency sync, columns, daily_picks, and quarterly financials healed");
