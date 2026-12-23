@@ -101,6 +101,7 @@ import { CAComplianceRadarPanel } from "@/components/ca/ca-compliance-radar-pane
 import { CAPracticeSaasPanel } from "@/components/ca/ca-practice-saas-panel";
 import { CACompanyCompliancePanel } from "@/components/ca/ca-company-compliance-panel";
 import { CAIndividualClientsPanel } from "@/components/ca/ca-individual-clients-panel";
+import { CAThreeWayReconDialog } from "@/components/ca/ca-three-way-recon-dialog";
 import { CARevisedItrPanel } from "@/components/ca/ca-revised-itr-panel";
 
 interface DashboardStats {
@@ -228,6 +229,7 @@ const COCKPIT_NAV_GROUPS = [
 		group: "Individual & HNI Tax",
 		items: [
 			{ value: "revised_itr", label: "Revised ITR (139(5))", icon: FileDiff },
+			{ value: "three_way_recon", label: "3-Way AIS / 26AS Recon", icon: Scale },
 			{ value: "advance_tax", label: "Advance Tax", icon: Calendar },
 			{ value: "notices", label: "Notice Resolution", icon: Scale },
 		],
@@ -302,6 +304,7 @@ export default function CADashboard() {
 		baseFeeForm15cb: 3499,
 	});
 	const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+	const [reconModalOpen, setReconModalOpen] = useState(false);
 	const [settingsDraft, setSettingsDraft] = useState({
 		caFirmName: "",
 		caMaxCasesPerMonth: 50,
@@ -1636,6 +1639,35 @@ export default function CADashboard() {
 									queryKey: ["/api/ca/individual-clients"],
 								});
 							}}
+						/>
+					</TabsContent>
+
+					<TabsContent value="three_way_recon" className="mt-6">
+						<Card>
+							<CardHeader>
+								<CardTitle className="flex items-center gap-2 text-lg">
+									<Scale className="h-5 w-5 text-indigo-600" />
+									AIS / TIS / Form 26AS — 3-Way Reconciliation Workbench
+								</CardTitle>
+								<CardDescription>
+									Compare ITD AIS/TIS JSON exports, Form 26AS TDS/TCS credits,
+									and Books/ITR figures side-by-side to catch s.143(1)(a)
+									omission risks and LRS → Schedule FA triggers before filing.
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<Button
+									className="gap-2"
+									onClick={() => setReconModalOpen(true)}
+								>
+									<Scale className="h-4 w-4" />
+									Open 3-Way Reconciliation Workbench
+								</Button>
+							</CardContent>
+						</Card>
+						<CAThreeWayReconDialog
+							open={reconModalOpen}
+							onOpenChange={setReconModalOpen}
 						/>
 					</TabsContent>
 						</div>

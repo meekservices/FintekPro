@@ -38,6 +38,13 @@ import {
 	TableHeader,
 	TableRow,
 } from "@/components/ui/table";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -61,6 +68,7 @@ import {
 	GitFork,
 	KeyRound,
 	Link2,
+	MoreHorizontal,
 	RefreshCw,
 	Scale,
 	Search,
@@ -565,33 +573,42 @@ export function CAIndividualClientsPanel({
 					</p>
 				</div>
 				<div className="flex items-center gap-2">
-					<Button
-						variant="outline"
-						className="gap-2"
-						onClick={() => setReconOpen(true)}
-						data-testid="btn-three-way-recon"
-					>
-						<Scale className="h-4 w-4" />
-						3-Way Recon
-					</Button>
-					<Button
-						variant="outline"
-						className="gap-2"
-						onClick={() => setBulkImportOpen(true)}
-						data-testid="btn-bulk-import-clients"
-					>
-						<FileSpreadsheet className="h-4 w-4" />
-						Bulk Import CSV
-					</Button>
-					<Button
-						variant="outline"
-						className="gap-2"
-						onClick={onOpenInviteDialog}
-						data-testid="btn-invite-client"
-					>
-						<Link2 className="h-4 w-4" />
-						Invite Client
-					</Button>
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button
+								variant="outline"
+								className="gap-2"
+								data-testid="btn-clients-more-actions"
+							>
+								<MoreHorizontal className="h-4 w-4" />
+								Tools &amp; Import
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="w-52">
+							<DropdownMenuItem
+								onClick={() => setBulkImportOpen(true)}
+								data-testid="btn-bulk-import-clients"
+							>
+								<FileSpreadsheet className="h-4 w-4 mr-2" />
+								Bulk Import CSV
+							</DropdownMenuItem>
+							<DropdownMenuItem
+								onClick={() => setReconOpen(true)}
+								data-testid="btn-three-way-recon"
+							>
+								<Scale className="h-4 w-4 mr-2" />
+								3-Way AIS / 26AS Recon
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								onClick={onOpenInviteDialog}
+								data-testid="btn-invite-client"
+							>
+								<Link2 className="h-4 w-4 mr-2" />
+								Invite Client via Link
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
 					<Button
 						className="gap-2"
 						onClick={() => {
@@ -776,9 +793,18 @@ export function CAIndividualClientsPanel({
 												</TableCell>
 												<TableCell className="text-right">
 													<div className="flex items-center justify-end gap-1.5">
+														<Button
+															variant="outline"
+															size="sm"
+															className="h-7 text-xs gap-1"
+															onClick={() => setTaxMemoryClient(client)}
+														>
+															<Database className="h-3.5 w-3.5" />
+															Tax Memory
+														</Button>
 														{client.latestCaseId && (
 															<Button
-																variant="outline"
+																variant="ghost"
 																size="sm"
 																className="h-7 text-xs gap-1"
 																onClick={() =>
@@ -792,84 +818,81 @@ export function CAIndividualClientsPanel({
 																Workspace
 															</Button>
 														)}
-														{canOpenNewCase && (
-															<Button
-																variant="ghost"
-																size="sm"
-																className="h-7 text-xs gap-1"
-																onClick={() => {
-																	const fallbackForm =
-																		client.taxpayerCategory === "HUF"
-																			? "ITR-2"
-																			: "ITR-1";
-																	setNewCaseAy(
-																		client.assessmentYear || "2026-27",
-																	);
-																	setNewCaseForm(
-																		client.taxpayerCategory === "HUF" &&
-																			client.defaultItrForm === "ITR-1"
-																			? "ITR-2"
-																			: client.defaultItrForm || fallbackForm,
-																	);
-																	setNewCaseService(
-																		client.serviceType || "ITR_FILING",
-																	);
-																	setCaseModalClient(client);
-																}}
-															>
-																<FilePlus2 className="h-3.5 w-3.5" />
-																New Case
-															</Button>
-														)}
-														<Button
-															variant="ghost"
-															size="sm"
-															className="h-7 text-xs gap-1"
-															onClick={() => setTaxMemoryClient(client)}
-														>
-															<Database className="h-3.5 w-3.5" />
-															Tax Memory
-														</Button>
-														<Button
-															variant="ghost"
-															size="sm"
-															className="h-7 text-xs gap-1"
-															onClick={() => setVaultClient(client)}
-														>
-															<KeyRound className="h-3.5 w-3.5" />
-															Vault
-														</Button>
-														<Button
-															variant="ghost"
-															size="sm"
-															className="h-7 text-xs gap-1"
-															onClick={() =>
-																setRelationshipNode({
-																	nodeType: "INDIVIDUAL",
-																	id: client.id,
-																	name: client.fullName,
-																	maskedPan: client.maskedPan,
-																})
-															}
-														>
-															<GitFork className="h-3.5 w-3.5" />
-															Links
-														</Button>
-														{(client.consentStatus === "PENDING_CONSENT" ||
-															client.consentStatus === "WALK_IN_ACTIVE") && (
-															<Button
-																variant="ghost"
-																size="sm"
-																className="h-7 text-xs gap-1"
-																disabled={resendConsentMutation.isPending}
-																onClick={() =>
-																	resendConsentMutation.mutate(client.id)
-																}
-															>
-																<Copy className="h-3.5 w-3.5" />
-																Consent Link
-															</Button>
-														)}
+														<DropdownMenu>
+															<DropdownMenuTrigger asChild>
+																<Button
+																	variant="ghost"
+																	size="icon"
+																	className="h-7 w-7"
+																	title="More client actions"
+																>
+																	<MoreHorizontal className="h-4 w-4" />
+																</Button>
+															</DropdownMenuTrigger>
+															<DropdownMenuContent align="end" className="w-48">
+																<DropdownMenuItem
+																	onClick={() => setVaultClient(client)}
+																>
+																	<KeyRound className="h-4 w-4 mr-2" />
+																	Portal Vault &amp; AIS Password
+																</DropdownMenuItem>
+																<DropdownMenuItem
+																	onClick={() =>
+																		setRelationshipNode({
+																			nodeType: "INDIVIDUAL",
+																			id: client.id,
+																			name: client.fullName,
+																			maskedPan: client.maskedPan,
+																		})
+																	}
+																>
+																	<GitFork className="h-4 w-4 mr-2" />
+																	Linked Group / Family
+																</DropdownMenuItem>
+																{canOpenNewCase && (
+																	<DropdownMenuItem
+																		onClick={() => {
+																			const fallbackForm =
+																				client.taxpayerCategory === "HUF"
+																					? "ITR-2"
+																					: "ITR-1";
+																			setNewCaseAy(
+																				client.assessmentYear || "2026-27",
+																			);
+																			setNewCaseForm(
+																				client.taxpayerCategory === "HUF" &&
+																					client.defaultItrForm === "ITR-1"
+																					? "ITR-2"
+																					: client.defaultItrForm ||
+																							fallbackForm,
+																			);
+																			setNewCaseService(
+																				client.serviceType || "ITR_FILING",
+																			);
+																			setCaseModalClient(client);
+																		}}
+																	>
+																		<FilePlus2 className="h-4 w-4 mr-2" />
+																		Open New AY Case
+																	</DropdownMenuItem>
+																)}
+																{(client.consentStatus === "PENDING_CONSENT" ||
+																	client.consentStatus === "WALK_IN_ACTIVE") && (
+																	<>
+																		<DropdownMenuSeparator />
+																		<DropdownMenuItem
+																			disabled={resendConsentMutation.isPending}
+																			onClick={() =>
+																				resendConsentMutation.mutate(client.id)
+																			}
+																		>
+																			<Copy className="h-4 w-4 mr-2" />
+																			Copy Consent Link
+																		</DropdownMenuItem>
+																	</>
+																)}
+															</DropdownMenuContent>
+														</DropdownMenu>
 													</div>
 												</TableCell>
 											</TableRow>

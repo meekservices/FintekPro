@@ -169,6 +169,16 @@ export function CATaxMemoryDialog({
 	const [itemTargetYear, setItemTargetYear] = useState("FY 2026-27");
 	const [itemAmount, setItemAmount] = useState("");
 	const [itemDueDate, setItemDueDate] = useState("");
+	const [cfStatusFilter, setCfStatusFilter] = useState<"ALL" | "OPEN" | "DONE">(
+		"ALL",
+	);
+
+	// Inline Record Disposal form state
+	const [sellingLot, setSellingLot] = useState<LotRecord | null>(null);
+	const [saleDate, setSaleDate] = useState("");
+	const [saleQty, setSaleQty] = useState("");
+	const [saleProceedsFx, setSaleProceedsFx] = useState("");
+	const [saleFxRate, setSaleFxRate] = useState("89");
 
 	// P2 Broker Importer + Rollover state
 	const [brokerType, setBrokerType] = useState<
@@ -457,8 +467,78 @@ export function CATaxMemoryDialog({
 		},
 	});
 
+	const recordDisposalMutation = useMutation({
+		mutationFn: () =>
+			apiRequest(`${baseUrl}/lots/${sellingLot?.id}/disposals`, {
+				method: "POST",
+				headers: {
+					"x-idempotency-key": `disp-${sellingLot?.id}-${saleDate}-${Date.now()}`,
+				},
+				body: JSON.stringify({
+					saleDate,
+					qty: Number(saleQty),
+					proceedsFx: Number(saleProceedsFx),
+					rule115FxRate: Number(saleFxRate),
+				}),
+			}),
+		onSuccess: (res: {
+			data: { disposal: { indiaTerm: string; gainInr: string } };
+		}) => {
+			queryClient.invalidateQueries({ queryKey: [baseUrl, "lots"] });
+			queryClient.invalidateQueries({ queryKey: [baseUrl, "alerts"] });
+			setSellingLot(null);
+			setSaleDate("");
+			setSaleQty("");
+			setSaleProceedsFx("");
+			toast({
+				title: `Disposal recorded (${res.data.disposal.indiaTerm})`,
+				description: `Computed Indian gain: ₹${Number(res.data.disposal.gainInr).toLocaleString("en-IN")}`,
+			});
+		},
+		onError: (err: Error) => {
+			toast({
+				title: "Could not record disposal",
+				description: err.message,
+				variant: "destructive",
+			});
+		},
+	});
+
+	const getLtPill = (ltDateStr: string) => {
+		const today = new Date().toISOString().slice(0, 10);
+		if (today >= ltDateStr) {
+			return (
+				<Badge className="text-[10px] bg-emerald-600 hover:bg-emerald-600 text-white">
+					LT Eligible ✓
+				</Badge>
+			);
+		}
+		const days = Math.ceil(
+			(Date.parse(ltDateStr) - Date.parse(today)) / (24 * 60 * 60 * 1000),
+		);
+		if (days <= 60) {
+			return (
+				<Badge
+					variant="secondary"
+					className="text-[10px] bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+				>
+					LT in {days}d
+				</Badge>
+			);
+		}
+		return (
+			<Badge variant="outline" className="text-[10px]">
+				ST ({days}d)
+			</Badge>
+		);
+	};
+
 	const lots = lotsRes?.data ?? [];
 	const items = itemsRes?.data ?? [];
+	const filteredItems =
+		cfStatusFilter === "ALL"
+			? items
+			: items.filter((item) => item.status === cfStatusFilter);
 	const reinvestmentItems = items.filter((item) =>
 		REINVESTMENT_CATEGORIES.has(item.category),
 	);
@@ -642,6 +722,70 @@ export function CATaxMemoryDialog({
 										</div>
 									</div>
 
+									{sellingLot && (
+										<div className="rounded-md border border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 p-3 space-y-2">
+											<div className="flex items-center justify-between text-xs font-medium">
+												<span>
+													Record Disposal — {sellingLot.symbol} (Open:{" "}
+													{sellingLot.qtyOpen})
+												</span>
+												<Button
+													size="sm"
+													variant="ghost"
+													className="h-6 text-xs"
+													onClick={() => setSellingLot(null)}
+												>
+													Cancel
+												</Button>
+											</div>
+											<div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+												<Input
+													className="h-8 text-xs"
+													type="date"
+													value={saleDate}
+													onChange={(e) => setSaleDate(e.target.value)}
+												/>
+												<Input
+													className="h-8 text-xs"
+													type="number"
+													step="any"
+													placeholder={`Qty (max ${sellingLot.qtyOpen})`}
+													value={saleQty}
+													onChange={(e) => setSaleQty(e.target.value)}
+												/>
+												<Input
+													className="h-8 text-xs"
+													type="number"
+													step="any"
+													placeholder="Proceeds (FX)"
+													value={saleProceedsFx}
+													onChange={(e) => setSaleProceedsFx(e.target.value)}
+												/>
+												<Input
+													className="h-8 text-xs"
+													type="number"
+													step="any"
+													placeholder="Rule 115 FX"
+													value={saleFxRate}
+													onChange={(e) => setSaleFxRate(e.target.value)}
+												/>
+												<Button
+													size="sm"
+													className="h-8 text-xs"
+													disabled={
+														recordDisposalMutation.isPending ||
+														!saleDate ||
+														!saleQty ||
+														!saleProceedsFx
+													}
+													onClick={() => recordDisposalMutation.mutate()}
+												>
+													Save Sale
+												</Button>
+											</div>
+										</div>
+									)}
+
 									<Table>
 										<TableHeader>
 											<TableRow>
@@ -652,13 +796,14 @@ export function CATaxMemoryDialog({
 												<TableHead className="text-xs text-right">Open / Acq</TableHead>
 												<TableHead className="text-xs text-right">Cost (INR)</TableHead>
 												<TableHead className="text-xs">Status</TableHead>
+												<TableHead className="text-xs text-right">Action</TableHead>
 											</TableRow>
 										</TableHeader>
 										<TableBody>
 											{lots.length === 0 ? (
 												<TableRow>
 													<TableCell
-														colSpan={7}
+														colSpan={8}
 														className="text-center text-xs text-muted-foreground py-6"
 													>
 														No lots recorded yet.
@@ -684,8 +829,13 @@ export function CATaxMemoryDialog({
 														<TableCell className="text-xs font-mono">
 															{lot.acquisitionDate}
 														</TableCell>
-														<TableCell className="text-xs font-mono">
-															{lot.indiaLongTermDate}
+														<TableCell className="text-xs">
+															<div className="font-mono">
+																{lot.indiaLongTermDate}
+															</div>
+															<div className="mt-0.5">
+																{getLtPill(lot.indiaLongTermDate)}
+															</div>
 														</TableCell>
 														<TableCell className="text-xs text-right font-mono">
 															{lot.qtyOpen} / {lot.qtyAcquired}
@@ -697,6 +847,21 @@ export function CATaxMemoryDialog({
 															<Badge variant="outline" className="text-[10px]">
 																{lot.status}
 															</Badge>
+														</TableCell>
+														<TableCell className="text-right">
+															{lot.status !== "CLOSED" && lot.qtyOpen > 0 && (
+																<Button
+																	size="sm"
+																	variant="ghost"
+																	className="h-7 text-xs"
+																	onClick={() => {
+																		setSellingLot(lot);
+																		setSaleQty(String(lot.qtyOpen));
+																	}}
+																>
+																	Sell
+																</Button>
+															)}
 														</TableCell>
 													</TableRow>
 												))
@@ -881,6 +1046,26 @@ export function CATaxMemoryDialog({
 									</div>
 								</div>
 
+								<div className="flex items-center gap-1.5">
+									{(["ALL", "OPEN", "DONE"] as const).map((statusKey) => (
+										<Button
+											key={statusKey}
+											size="sm"
+											variant={
+												cfStatusFilter === statusKey ? "default" : "outline"
+											}
+											className="h-7 text-xs px-2.5"
+											onClick={() => setCfStatusFilter(statusKey)}
+										>
+											{statusKey === "ALL"
+												? `All (${items.length})`
+												: statusKey === "OPEN"
+													? `Open (${items.filter((i) => i.status === "OPEN").length})`
+													: `Done (${items.filter((i) => i.status === "DONE").length})`}
+										</Button>
+									))}
+								</div>
+
 								<Table>
 									<TableHeader>
 										<TableRow>
@@ -894,17 +1079,17 @@ export function CATaxMemoryDialog({
 										</TableRow>
 									</TableHeader>
 									<TableBody>
-										{items.length === 0 ? (
+										{filteredItems.length === 0 ? (
 											<TableRow>
 												<TableCell
 													colSpan={7}
 													className="text-center text-xs text-muted-foreground py-6"
 												>
-													No carry-forward items recorded yet.
+													No carry-forward items matching filter.
 												</TableCell>
 											</TableRow>
 										) : (
-											items.map((item) => (
+											filteredItems.map((item) => (
 												<TableRow key={item.id}>
 													<TableCell className="text-xs">
 														{formatCategoryLabel(item.category)}
