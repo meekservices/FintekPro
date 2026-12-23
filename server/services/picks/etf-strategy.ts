@@ -12,7 +12,9 @@ import {
 import { unifiedStockPriceService } from "../unified-stock-price-service";
 import { upstoxMarketDataService } from "../upstox-market-data-service";
 import {
+	computeApprovedSignalBoost,
 	computeLearnedSignalPenalty,
+	selectThresholdQualifiedCandidates,
 	warmSignalWeightOverrides,
 } from "./signal-weight-overrides";
 
@@ -197,13 +199,12 @@ function scoreETF(etf: any): number {
 		}
 	}
 
-	score -= computeLearnedSignalPenalty(
-		[
-			{ signal: "estimatedTurnoverInr", isActive: turnover >= 2500000, weightPts: 15 },
-			{ signal: "expenseRatio", isActive: expenseRatio <= 0.5, weightPts: 10 },
-		],
-		6,
-	);
+	const etfSignalSpecs = [
+		{ signal: "estimatedTurnoverInr", isActive: turnover >= 2500000, weightPts: 15 },
+		{ signal: "expenseRatio", isActive: expenseRatio <= 0.5, weightPts: 10 },
+	];
+	score -= computeLearnedSignalPenalty(etfSignalSpecs, 6);
+	score += computeApprovedSignalBoost(etfSignalSpecs, 6);
 
 	return Math.max(score, 1);
 }
@@ -260,11 +261,31 @@ export class ETFStrategy extends BaseStrategy {
 			);
 
 			// Phase 1 fix: score all candidates (previously always picked etfs[0])
-			const scored = freshEtfs
+			const allScored = freshEtfs
 				.map((etf) => ({ etf, score: scoreETF(etf) }))
 				.sort((a, b) => b.score - a.score);
 
-			if (scored.length === 0) return null;
+			// Scale calibrated threshold proportionally to ETF strategy's ~88-pt max range
+			const scaledEtfThreshold =
+				typeof context.minThreshold === "number" ? context.minThreshold * 0.85 : undefined;
+			const scored = selectThresholdQualifiedCandidates(
+				allScored,
+				(item) => item.score,
+				scaledEtfThreshold,
+				25,
+			);
+
+			if (scored.length === 0) {
+				if (typeof context.minThreshold === "number" && allScored.length > 0) {
+					logger.warn("[ETFStrategy] No ETF met calibrated minThreshold", {
+						event: "POTD_ETF_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						scaledThreshold: Math.round(scaledEtfThreshold ?? 0),
+						topScore: allScored[0].score,
+					});
+				}
+				return null;
+			}
 
 			// Select up to 3 diversified picks across distinct ETF types (e.g. Index, Commodity, Sector)
 			const selectedPicks: typeof scored = [];

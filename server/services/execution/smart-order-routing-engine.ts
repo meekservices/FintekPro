@@ -357,7 +357,11 @@ export function generateSmartRoutingPlan(
 	const t0 = Date.now();
 	const timestamp = customTimestamp || new Date().toISOString();
 	const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
-	const effectiveMacroSlippageBps = macroCtx.fleetDirectives?.sorSlippageToleranceBps ?? 35;
+	const rawMacroSlippage = macroCtx.fleetDirectives?.sorSlippageToleranceBps;
+	const effectiveMacroSlippageBps =
+		typeof rawMacroSlippage === "number" && rawMacroSlippage > 0
+			? rawMacroSlippage
+			: 35;
 	const {
 		symbol,
 		side,

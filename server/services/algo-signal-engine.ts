@@ -16,7 +16,7 @@
  */
 // NOTE: @ts-nocheck maintained for compatibility — targeted type fixes tracked in CC-1 backlog
 import { db, readDb } from "../db";
-import { algoSignals, users, screenerPriceHistory, strategyBacktestRuns } from "@shared/schema";
+import { algoSignals, users, screenerPriceHistory, strategyBacktestRuns, adminSettings } from "@shared/schema";
 import { eq, and, inArray, isNull, lt, desc, asc, sql, gte, lte } from "drizzle-orm";
 import { alpacaMarketDataService } from "./alpaca-market-data-service";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
@@ -87,13 +87,185 @@ const DISCLAIMER =
 	"Market conditions can change rapidly. Always consider your risk profile and consult a SEBI-registered " +
 	"Investment Advisor before acting on any signal. Capital is at risk.";
 
-// Risk-based notional position sizing (USD)
+// Risk-based notional position sizing (USD for US, INR for India NSE/BSE)
 const NOTIONAL_BY_RISK: Record<RiskProfile, number> = {
 	conservative: 500,
 	moderate: 1000,
 	aggressive: 2000,
 	very_aggressive: 3000,
 };
+
+const INR_NOTIONAL_BY_RISK: Record<RiskProfile, number> = {
+	conservative: 25000,
+	moderate: 50000,
+	aggressive: 100000,
+	very_aggressive: 150000,
+};
+
+export interface AlgoFactorWeights {
+	sma: number;
+	rsi: number;
+	momentum: number;
+}
+
+export const DEFAULT_ALGO_FACTOR_WEIGHTS: Readonly<AlgoFactorWeights> = {
+	sma: 0.4,
+	rsi: 0.3,
+	momentum: 0.3,
+};
+
+const ALGO_FACTOR_WEIGHTS_DB_KEY = "algo_signal_factor_weights";
+const ALGO_FACTOR_WEIGHTS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * Purpose: Deterministically replay chronological OHLC bars to evaluate a signal's path-dependent outcome.
+ * Inputs: signal ({ signal, entryPrice, targetPrice?, stopLossPrice? }), chronological bars, optional fallbackPrice.
+ * Outputs: { outcome: "target_hit" | "stoploss_hit" | "open_or_expired", returnPct, hit }.
+ * Edge cases: Conservative same-bar tie-break favors stoploss_hit first when both high/low breach thresholds.
+ */
+export function evaluateSignalPathOutcome(
+	signal: {
+		signal: "buy" | "sell";
+		entryPrice: number;
+		targetPrice?: number | null;
+		stopLossPrice?: number | null;
+	},
+	bars: ReadonlyArray<{ h: number; l: number; c: number }>,
+	fallbackPrice?: number,
+): {
+	outcome: "target_hit" | "stoploss_hit" | "open_or_expired";
+	returnPct: number;
+	hit: boolean;
+} {
+	const entry = Number(signal.entryPrice);
+	if (!Number.isFinite(entry) || entry <= 0) {
+		return { outcome: "open_or_expired", returnPct: 0, hit: false };
+	}
+	const target =
+		signal.targetPrice != null && Number.isFinite(Number(signal.targetPrice)) && Number(signal.targetPrice) > 0
+			? Number(signal.targetPrice)
+			: null;
+	const stop =
+		signal.stopLossPrice != null && Number.isFinite(Number(signal.stopLossPrice)) && Number(signal.stopLossPrice) > 0
+			? Number(signal.stopLossPrice)
+			: null;
+
+	for (const bar of bars) {
+		if (signal.signal === "buy") {
+			if (stop !== null && bar.l <= stop) {
+				return {
+					outcome: "stoploss_hit",
+					returnPct: Number((((stop - entry) / entry) * 100).toFixed(2)),
+					hit: false,
+				};
+			}
+			if (target !== null && bar.h >= target) {
+				return {
+					outcome: "target_hit",
+					returnPct: Number((((target - entry) / entry) * 100).toFixed(2)),
+					hit: true,
+				};
+			}
+		} else {
+			if (stop !== null && bar.h >= stop) {
+				return {
+					outcome: "stoploss_hit",
+					returnPct: Number((((entry - stop) / entry) * 100).toFixed(2)),
+					hit: false,
+				};
+			}
+			if (target !== null && bar.l <= target) {
+				return {
+					outcome: "target_hit",
+					returnPct: Number((((entry - target) / entry) * 100).toFixed(2)),
+					hit: true,
+				};
+			}
+		}
+	}
+
+	const lastPrice =
+		bars.length > 0 && Number.isFinite(bars[bars.length - 1].c) && bars[bars.length - 1].c > 0
+			? bars[bars.length - 1].c
+			: fallbackPrice && Number.isFinite(fallbackPrice) && fallbackPrice > 0
+				? fallbackPrice
+				: entry;
+	const dirRet =
+		signal.signal === "buy" ? ((lastPrice - entry) / entry) * 100 : ((entry - lastPrice) / entry) * 100;
+	return {
+		outcome: "open_or_expired",
+		returnPct: Number(dirRet.toFixed(2)),
+		hit: dirRet > 0,
+	};
+}
+
+/**
+ * Purpose: Deterministically calibrate SMA/RSI/Momentum factor weights from evaluated signal outcomes.
+ * Inputs: evaluatedSignals (array of { hit, signal?, factors? }), currentWeights (defaults to 0.40/0.30/0.30).
+ * Outputs: Bounded normalized AlgoFactorWeights (each in [0.15, 0.55], sum === 1.0).
+ * Edge cases: Holds currentWeights unchanged when sample size < 15; shifts each weight by at most ±0.05 per cycle.
+ */
+export function calibrateAlgoFactorWeights(
+	evaluatedSignals: ReadonlyArray<{
+		hit: boolean;
+		signal?: "buy" | "sell";
+		factors?: Partial<SignalFactors> | null;
+	}>,
+	currentWeights: AlgoFactorWeights = { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+): AlgoFactorWeights {
+	if (evaluatedSignals.length < 15) {
+		return {
+			sma: Number(currentWeights.sma.toFixed(4)),
+			rsi: Number(currentWeights.rsi.toFixed(4)),
+			momentum: Number(currentWeights.momentum.toFixed(4)),
+		};
+	}
+
+	const stats: Record<keyof AlgoFactorWeights, { agreeWins: number; agreeTotal: number }> = {
+		sma: { agreeWins: 0, agreeTotal: 0 },
+		rsi: { agreeWins: 0, agreeTotal: 0 },
+		momentum: { agreeWins: 0, agreeTotal: 0 },
+	};
+
+	for (const ev of evaluatedSignals) {
+		const f = ev.factors;
+		if (!f) continue;
+		const signDir = ev.signal === "sell" ? -1 : 1;
+		const entries: Array<[keyof AlgoFactorWeights, number | undefined]> = [
+			["sma", f.smaScore],
+			["rsi", f.rsiScore],
+			["momentum", f.momentumScore],
+		];
+		for (const [key, val] of entries) {
+			if (typeof val !== "number" || !Number.isFinite(val) || Math.abs(val) < 0.05) continue;
+			const agrees = ev.signal ? val * signDir > 0 : val > 0;
+			if (agrees) {
+				stats[key].agreeTotal += 1;
+				if (ev.hit) stats[key].agreeWins += 1;
+			}
+		}
+	}
+
+	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+	const rawNext: AlgoFactorWeights = { ...currentWeights };
+	(["sma", "rsi", "momentum"] as const).forEach((key) => {
+		const st = stats[key];
+		if (st.agreeTotal >= 5) {
+			const acc = st.agreeWins / st.agreeTotal;
+			const delta = clamp((acc - 0.5) * 0.15, -0.05, 0.05);
+			rawNext[key] = clamp(currentWeights[key] + delta, 0.15, 0.55);
+		} else {
+			rawNext[key] = clamp(currentWeights[key], 0.15, 0.55);
+		}
+	});
+
+	const sum = rawNext.sma + rawNext.rsi + rawNext.momentum;
+	if (sum <= 0) return { ...DEFAULT_ALGO_FACTOR_WEIGHTS };
+	const sma = Number((rawNext.sma / sum).toFixed(4));
+	const rsi = Number((rawNext.rsi / sum).toFixed(4));
+	const momentum = Number((1 - sma - rsi).toFixed(4));
+	return { sma, rsi, momentum };
+}
 
 /**
  * Purpose: Deterministically classify whether a ticker belongs to Indian exchanges (NSE/BSE) vs US venues.
@@ -133,6 +305,23 @@ export function isIndianSymbol(symbol: string): boolean {
 
 class AlgoSignalEngine {
 	private readonly MODEL = MODEL_VERSION;
+	private _cachedWeights: AlgoFactorWeights = { ...DEFAULT_ALGO_FACTOR_WEIGHTS };
+	private _cachedWeightsExpiresAt = 0;
+
+	/**
+	 * Purpose: Return the active bounded factor weights synchronously for signal scoring.
+	 * Inputs: None.
+	 * Outputs: AlgoFactorWeights ({ sma, rsi, momentum } summing to 1.0).
+	 * Edge cases: Falls back to defaults (0.40/0.30/0.30) when cache is cold or expired.
+	 */
+	getCalibratedFactorWeightsSync(): AlgoFactorWeights {
+		if (this._cachedWeightsExpiresAt === 0 || Date.now() < this._cachedWeightsExpiresAt) {
+			return { ...this._cachedWeights };
+		}
+		this._cachedWeights = { ...DEFAULT_ALGO_FACTOR_WEIGHTS };
+		this._cachedWeightsExpiresAt = 0;
+		return { ...this._cachedWeights };
+	}
 
 	/**
 	 * Purpose: Generate FASP-AI v1.0 compliant trading signals for a list of symbols and persist to `algo_signals`.
@@ -733,9 +922,10 @@ class AlgoSignalEngine {
 		const volBoost = pvaResult.quantBoostFactor;
 		const momentumScore = +(momentumRaw * volBoost).toFixed(3);
 
-		// ── Composite confidence ─────────────────────────────────────────────────
-		// Weights: SMA=40%, RSI=30%, Momentum=30%
-		const compositeRaw = smaScore * 0.4 + rsiScore * 0.3 + momentumScore * 0.3;
+		// ── Composite confidence (uses bounded calibrated weights when warm) ─────
+		const weights = this.getCalibratedFactorWeightsSync();
+		const compositeRaw =
+			smaScore * weights.sma + rsiScore * weights.rsi + momentumScore * weights.momentum;
 		const confidenceScore = Math.round(
 			Math.min(100, Math.abs(compositeRaw) * 100),
 		);
@@ -772,12 +962,12 @@ class AlgoSignalEngine {
 					? +(currentPrice + atr14 * atrMultiplier).toFixed(4)
 					: entryPrice;
 
-		const suggestedNotional = NOTIONAL_BY_RISK[riskProfile];
+		const isIN = isIndianSymbol(symbol);
+		const suggestedNotional = isIN ? INR_NOTIONAL_BY_RISK[riskProfile] : NOTIONAL_BY_RISK[riskProfile];
 
 		// Market-aware signal expiration:
 		// NSE/BSE close is 15:30 IST (10:00 UTC)
 		// US NYSE close is 16:00 ET (20:00 UTC EDT / 21:00 UTC EST)
-		const isIN = isIndianSymbol(symbol);
 		const expiresAt = new Date();
 		if (isIN) {
 			expiresAt.setUTCHours(10, 0, 0, 0); // 15:30 IST
@@ -896,22 +1086,31 @@ class AlgoSignalEngine {
 
 	/**
 	 * Closed-loop outcome evaluator for actionable `algo_signals` (buy/sell) over the last 30 days.
-	 * Compares entryPrice/targetPrice/stopLossPrice against latest verified `listed_stocks` prices
-	 * so `EngineLearningOrchestrator` tracks realized hit-rate and forward alpha.
+	 * Uses chronological OHLC path replay (`screener_price_history`) + latest verified prices from
+	 * BOTH `listed_stocks` (IN) and `global_instruments` (US), and calibrates bounded SMA/RSI/Momentum
+	 * factor weights when >= 15 signals are evaluated.
 	 */
 	async evaluateClosedSignalOutcomes(): Promise<{
 		evaluatedCount: number;
 		hitCount: number;
 		hitRatePct: number;
 		avgForwardReturnPct: number;
+		targetHits: number;
+		stopLossHits: number;
+		calibratedWeights: AlgoFactorWeights;
 	}> {
 		try {
 			const cutoff = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+			const cutoffDateStr = cutoff.toISOString().split("T")[0];
 			const rows = await readDb
 				.select({
 					symbol: algoSignals.symbol,
 					signal: algoSignals.signal,
 					entryPrice: algoSignals.entryPrice,
+					targetPrice: algoSignals.targetPrice,
+					stopLossPrice: algoSignals.stopLossPrice,
+					factors: algoSignals.factors,
+					createdAt: algoSignals.createdAt,
 				})
 				.from(algoSignals)
 				.where(
@@ -924,43 +1123,191 @@ class AlgoSignalEngine {
 				.limit(200);
 
 			if (rows.length === 0) {
-				return { evaluatedCount: 0, hitCount: 0, hitRatePct: 0, avgForwardReturnPct: 0 };
+				return {
+					evaluatedCount: 0,
+					hitCount: 0,
+					hitRatePct: 0,
+					avgForwardReturnPct: 0,
+					targetHits: 0,
+					stopLossHits: 0,
+					calibratedWeights: this.getCalibratedFactorWeightsSync(),
+				};
 			}
 
 			const syms = Array.from(new Set(rows.map((r) => r.symbol.toUpperCase())));
-			const priceRes = await readDb.execute(sql`
-				SELECT symbol, current_price FROM listed_stocks
-				WHERE symbol = ANY(${syms})
-			`);
+			const indianSyms = syms.filter((s) => isIndianSymbol(s));
+			const usSyms = syms.filter((s) => !isIndianSymbol(s));
 			const priceBySym = new Map<string, number>();
-			for (const pr of (priceRes.rows ?? []) as Array<{ symbol: string; current_price: string | number }>) {
-				const p = Number(pr.current_price);
-				if (Number.isFinite(p) && p > 0) priceBySym.set(pr.symbol.toUpperCase(), p);
+
+			// 1. Fetch Indian latest prices (listed_stocks)
+			if (indianSyms.length > 0) {
+				try {
+					const priceRes = await readDb.execute(sql`
+						SELECT symbol, current_price FROM listed_stocks
+						WHERE symbol = ANY(${indianSyms})
+					`);
+					for (const pr of (priceRes.rows ?? []) as Array<{ symbol: string; current_price: string | number }>) {
+						const p = Number(pr.current_price);
+						if (Number.isFinite(p) && p > 0) priceBySym.set(pr.symbol.toUpperCase(), p);
+					}
+				} catch { /* non-fatal */ }
 			}
+
+			// 2. Fetch US latest prices (global_instruments)
+			if (usSyms.length > 0) {
+				try {
+					const usPriceRes = await readDb.execute(sql`
+						SELECT symbol, last_price FROM global_instruments
+						WHERE UPPER(symbol) = ANY(${usSyms})
+					`);
+					for (const pr of (usPriceRes.rows ?? []) as Array<{ symbol: string; last_price: string | number }>) {
+						const p = Number(pr.last_price);
+						if (Number.isFinite(p) && p > 0) priceBySym.set(pr.symbol.toUpperCase(), p);
+					}
+				} catch { /* non-fatal */ }
+			}
+
+			// 3. Fetch chronological OHLC bars for path-dependent target/stop replay
+			const barsBySym = new Map<string, Array<{ date: string; h: number; l: number; c: number }>>();
+			try {
+				const barRows = await readDb
+					.select({
+						symbol: screenerPriceHistory.symbol,
+						date: screenerPriceHistory.date,
+						high: screenerPriceHistory.high,
+						low: screenerPriceHistory.low,
+						close: screenerPriceHistory.close,
+					})
+					.from(screenerPriceHistory)
+					.where(
+						and(
+							inArray(screenerPriceHistory.symbol, syms),
+							gte(screenerPriceHistory.date, cutoffDateStr),
+						),
+					)
+					.orderBy(asc(screenerPriceHistory.date));
+
+				for (const b of barRows) {
+					const key = b.symbol.toUpperCase();
+					const arr = barsBySym.get(key) ?? [];
+					const c = Number(b.close);
+					if (!Number.isFinite(c) || c <= 0) continue;
+					arr.push({
+						date: String(b.date).slice(0, 10),
+						h: Number(b.high || c),
+						l: Number(b.low || c),
+						c,
+					});
+					barsBySym.set(key, arr);
+				}
+			} catch { /* non-fatal fallback to latest price */ }
 
 			let evaluatedCount = 0;
 			let hitCount = 0;
+			let targetHits = 0;
+			let stopLossHits = 0;
 			let totalReturnPct = 0;
+			const factorEvalInputs: Array<{
+				hit: boolean;
+				signal: "buy" | "sell";
+				factors: Partial<SignalFactors> | null;
+			}> = [];
 
 			for (const r of rows) {
+				const sym = r.symbol.toUpperCase();
 				const entry = Number(r.entryPrice);
-				const curr = priceBySym.get(r.symbol.toUpperCase());
-				if (!curr || !Number.isFinite(entry) || entry <= 0) continue;
-				const dirReturnPct =
-					r.signal === "buy" ? ((curr - entry) / entry) * 100 : ((entry - curr) / entry) * 100;
+				if (!Number.isFinite(entry) || entry <= 0) continue;
+				const sigDir: "buy" | "sell" = r.signal === "sell" ? "sell" : "buy";
+				const createdDateStr = r.createdAt
+					? new Date(r.createdAt).toISOString().slice(0, 10)
+					: cutoffDateStr;
+				const symBars = (barsBySym.get(sym) ?? []).filter((b) => b.date >= createdDateStr);
+				const fallbackPrice = priceBySym.get(sym);
+
+				if (symBars.length === 0 && !fallbackPrice) continue;
+
+				const pathRes = evaluateSignalPathOutcome(
+					{
+						signal: sigDir,
+						entryPrice: entry,
+						targetPrice: r.targetPrice != null ? Number(r.targetPrice) : null,
+						stopLossPrice: r.stopLossPrice != null ? Number(r.stopLossPrice) : null,
+					},
+					symBars,
+					fallbackPrice,
+				);
+
 				evaluatedCount++;
-				totalReturnPct += dirReturnPct;
-				if (dirReturnPct > 0) hitCount++;
+				totalReturnPct += pathRes.returnPct;
+				if (pathRes.hit) hitCount++;
+				if (pathRes.outcome === "target_hit") targetHits++;
+				if (pathRes.outcome === "stoploss_hit") stopLossHits++;
+				factorEvalInputs.push({
+					hit: pathRes.hit,
+					signal: sigDir,
+					factors: (r.factors as Partial<SignalFactors> | null) ?? null,
+				});
 			}
 
 			const hitRatePct =
 				evaluatedCount > 0 ? Number(((hitCount / evaluatedCount) * 100).toFixed(1)) : 0;
 			const avgForwardReturnPct =
 				evaluatedCount > 0 ? Number((totalReturnPct / evaluatedCount).toFixed(2)) : 0;
-			return { evaluatedCount, hitCount, hitRatePct, avgForwardReturnPct };
+
+			const calibratedWeights = calibrateAlgoFactorWeights(
+				factorEvalInputs,
+				this.getCalibratedFactorWeightsSync(),
+			);
+			if (evaluatedCount >= 15) {
+				this._cachedWeights = calibratedWeights;
+				this._cachedWeightsExpiresAt = Date.now() + ALGO_FACTOR_WEIGHTS_CACHE_TTL_MS;
+				try {
+					const existing = await db
+						.select({ id: adminSettings.id })
+						.from(adminSettings)
+						.where(eq(adminSettings.key, ALGO_FACTOR_WEIGHTS_DB_KEY))
+						.limit(1);
+					const payload = {
+						...calibratedWeights,
+						evaluatedCount,
+						hitRatePct,
+						updatedAt: new Date().toISOString(),
+					};
+					if (existing.length > 0) {
+						await db
+							.update(adminSettings)
+							.set({ value: payload as any, updatedAt: new Date() })
+							.where(eq(adminSettings.key, ALGO_FACTOR_WEIGHTS_DB_KEY));
+					} else {
+						await db.insert(adminSettings).values({
+							key: ALGO_FACTOR_WEIGHTS_DB_KEY,
+							value: payload as any,
+							description: "Bounded adaptive SMA/RSI/Momentum factor weights calibrated from algo_signals outcomes",
+						});
+					}
+				} catch { /* non-fatal persistence */ }
+			}
+
+			return {
+				evaluatedCount,
+				hitCount,
+				hitRatePct,
+				avgForwardReturnPct,
+				targetHits,
+				stopLossHits,
+				calibratedWeights,
+			};
 		} catch (err: any) {
 			logger.warn(`[AlgoEngine] Signal outcome evaluation warning: ${err?.message}`);
-			return { evaluatedCount: 0, hitCount: 0, hitRatePct: 0, avgForwardReturnPct: 0 };
+			return {
+				evaluatedCount: 0,
+				hitCount: 0,
+				hitRatePct: 0,
+				avgForwardReturnPct: 0,
+				targetHits: 0,
+				stopLossHits: 0,
+				calibratedWeights: this.getCalibratedFactorWeightsSync(),
+			};
 		}
 	}
 }
@@ -987,6 +1334,7 @@ export interface AlgoBacktestConfig {
 	stampDutyRate?: number;    // default 0.00015 (0.015% on buy)
 	gstRate?: number;          // default 0.18 (18% on brokerage + exchange)
 	riskFreeRate?: number;     // default 0.065 (RBI 6.5% for IN) or 0.045 (US)
+	confidenceThreshold?: number; // default 0.40 for walk-forward signal coverage; pass 0.60 for strict live FASP-AI parity
 }
 
 export interface BacktestTrade {
@@ -1048,6 +1396,8 @@ export interface AlgoBacktestResult {
 		profitFactor: number;
 		expectancy: number;
 		totalBars: number;
+		effectiveConfidenceThreshold?: number;
+		liveParityConfidenceThreshold?: number;
 		totalFrictionDeducted: number;
 		frictionBreakdown: {
 			totalBrokerage: number;
@@ -1401,7 +1751,7 @@ class AlgoBacktestEngine {
 		}
 
 		// ── Walk-Forward Simulation with Statutory Frictions ────────────────────
-		const CONF_THRESHOLD = 0.4; // 40% confidence actionable threshold for walk-forward entries
+		const CONF_THRESHOLD = config.confidenceThreshold ?? 0.4; // default 0.40; live FASP-AI parity threshold (0.60) surfaced in summary
 		let capital = config.initialCapital;
 		let peakCapital = capital;
 		let inTrade = false;
@@ -1661,6 +2011,8 @@ class AlgoBacktestEngine {
 			profitFactor,
 			expectancy,
 			totalBars: btEndIdx - btStartIdx + 1,
+			effectiveConfidenceThreshold: CONF_THRESHOLD,
+			liveParityConfidenceThreshold: 0.6,
 			totalFrictionDeducted,
 			frictionBreakdown: {
 				totalBrokerage: +totalBrokerage.toFixed(2),

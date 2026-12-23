@@ -219,9 +219,147 @@ export function evaluateCashFuturesBasisCarry(params: {
 	};
 }
 
+export interface PairConvergenceOutcome {
+	pairId: string;
+	converged: boolean;
+	predictedHalfLifeDays: number;
+	realizedConvergenceDays: number;
+	returnPct: number;
+	realizedSlippageBps?: number;
+}
+
+export interface PairOuCalibrationResult {
+	engine_version: string;
+	calculation_timestamp: string;
+	inputs_used: {
+		sampleSize: number;
+		previousEntryZScore: number;
+		previousMaxTimeStopMultiplier: number;
+		previousSlippageBpsPerLeg: number;
+	};
+	formula_applied: string;
+	intermediate_steps: {
+		minSampleSize: number;
+		convergenceRatePct: number;
+		avgHalfLifeRatio: number;
+		avgReturnPct: number;
+	};
+	posture: "incubating" | "tightened_entry" | "relaxed_entry" | "steady";
+	calibratedEntryZScore: number;
+	maxTimeStopMultiplier: number;
+	calibratedSlippageBpsPerLeg: number;
+	rationale: string;
+}
+
+/**
+ * Purpose: Deterministically calibrate Ornstein-Uhlenbeck pair-trading entry Z-score,
+ *          half-life time-stop multiplier, and rolling slippage bps from realized convergence outcomes.
+ * Inputs: outcomes (PairConvergenceOutcome[]), optional current defaults.
+ * Outputs: PairOuCalibrationResult with bounded entryZScore [1.8, 2.8], maxTimeStopMultiplier [1.5, 3.0],
+ *          and calibratedSlippageBpsPerLeg [5, 40].
+ * Edge cases: Holds Z-score and time-stop multiplier when sample size < 6 (`posture: "incubating"`).
+ */
+export function calibratePairOuParameters(
+	outcomes: ReadonlyArray<PairConvergenceOutcome>,
+	current?: {
+		entryZScore?: number;
+		maxTimeStopMultiplier?: number;
+		slippageBpsPerLeg?: number;
+	},
+): PairOuCalibrationResult {
+	const r2 = (n: number) => Math.round(n * 100) / 100;
+	const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+	const MIN_SAMPLE = 6;
+
+	const prevZ = clamp(current?.entryZScore ?? 2.0, 1.8, 2.8);
+	const prevTimeMult = clamp(current?.maxTimeStopMultiplier ?? 2.0, 1.5, 3.0);
+	const prevSlip = clamp(current?.slippageBpsPerLeg ?? 15, 5, 40);
+
+	const slipSamples = outcomes
+		.map((o) => o.realizedSlippageBps)
+		.filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+	const calibratedSlippageBpsPerLeg =
+		slipSamples.length > 0
+			? clamp(r2(slipSamples.reduce((a, b) => a + b, 0) / slipSamples.length), 5, 40)
+			: prevSlip;
+
+	const n = outcomes.length;
+	const convergedList = outcomes.filter((o) => o.converged);
+	const convergenceRatePct = n > 0 ? r2((convergedList.length / n) * 100) : 0;
+	const avgReturnPct = n > 0 ? r2(outcomes.reduce((a, o) => a + o.returnPct, 0) / n) : 0;
+
+	const ratioSamples = convergedList
+		.filter((o) => o.predictedHalfLifeDays > 0 && o.realizedConvergenceDays >= 0)
+		.map((o) => o.realizedConvergenceDays / o.predictedHalfLifeDays);
+	const avgHalfLifeRatio =
+		ratioSamples.length > 0
+			? r2(ratioSamples.reduce((a, b) => a + b, 0) / ratioSamples.length)
+			: 1.0;
+
+	let calibratedEntryZScore = prevZ;
+	let maxTimeStopMultiplier = prevTimeMult;
+	let posture: PairOuCalibrationResult["posture"] = "incubating";
+	let rationale = `Incubating sample (${n} < ${MIN_SAMPLE} closed pair trades) — holding entry Z=${prevZ.toFixed(2)} & time-stop=${prevTimeMult.toFixed(2)}x half-life.`;
+
+	if (n >= MIN_SAMPLE) {
+		if (convergenceRatePct < 55) {
+			calibratedEntryZScore = clamp(r2(prevZ + 0.2), 1.8, 2.8);
+			posture = "tightened_entry";
+			rationale = `Low convergence rate (${convergenceRatePct}% on ${n} trades) — raising entry Z-score to ${calibratedEntryZScore.toFixed(2)}σ.`;
+		} else if (n >= 10 && convergenceRatePct >= 75 && avgReturnPct > 0) {
+			calibratedEntryZScore = clamp(r2(prevZ - 0.1), 1.8, 2.8);
+			posture = "relaxed_entry";
+			rationale = `Strong convergence (${convergenceRatePct}%, avg +${avgReturnPct}%) — relaxing entry Z-score to ${calibratedEntryZScore.toFixed(2)}σ.`;
+		} else {
+			posture = "steady";
+			rationale = `Balanced convergence (${convergenceRatePct}%) — holding entry Z-score at ${calibratedEntryZScore.toFixed(2)}σ.`;
+		}
+
+		// Scale time-stop multiplier smoothly against realized/predicted half-life ratio
+		if (ratioSamples.length >= 3) {
+			maxTimeStopMultiplier = clamp(r2(prevTimeMult * Math.sqrt(Math.max(0.5, avgHalfLifeRatio))), 1.5, 3.0);
+		}
+	}
+
+	return {
+		engine_version: ENGINE_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		inputs_used: {
+			sampleSize: n,
+			previousEntryZScore: prevZ,
+			previousMaxTimeStopMultiplier: prevTimeMult,
+			previousSlippageBpsPerLeg: prevSlip,
+		},
+		formula_applied:
+			"Bounded OU Pair Calibration: EntryZ ∈ [1.8, 2.8], TimeStopMult ∈ [1.5, 3.0] scaled by sqrt(avgHalfLifeRatio), SlippageBps ∈ [5, 40]",
+		intermediate_steps: {
+			minSampleSize: MIN_SAMPLE,
+			convergenceRatePct,
+			avgHalfLifeRatio,
+			avgReturnPct,
+		},
+		posture,
+		calibratedEntryZScore,
+		maxTimeStopMultiplier,
+		calibratedSlippageBpsPerLeg,
+		rationale,
+	};
+}
+
 class LongShortAlgoEngine {
 	private readonly engineVersion = ENGINE_VERSION;
 	private readonly modelVersion = MODEL_VERSION;
+	private pairCalibrations = new Map<string, PairOuCalibrationResult>();
+
+	/** Store a calibrated OU parameter set for a pair identifier. */
+	public setPairCalibration(pairId: string, calibration: PairOuCalibrationResult): void {
+		this.pairCalibrations.set(pairId, calibration);
+	}
+
+	/** Retrieve the latest calibrated OU parameter set for a pair identifier, if any. */
+	public getPairCalibration(pairId: string): PairOuCalibrationResult | undefined {
+		return this.pairCalibrations.get(pairId);
+	}
 
 	/**
 	 * Evaluates a live statistical-arbitrage pair using the deterministic Ornstein-Uhlenbeck
@@ -639,12 +777,14 @@ class LongShortAlgoEngine {
 			Math.ceil((new Date(`${activeExpiry}T15:30:00+05:30`).getTime() - Date.now()) / (86400 * 1000)),
 		);
 		const relFutEst = Number((relPrice * (1 + 0.0095 * (daysToExp / 25))).toFixed(2));
+		const basisCal = this.pairCalibrations.get("LS-ARB-BASIS-RELIANCE");
 		const basisEval = evaluateCashFuturesBasisCarry({
 			symbol: "RELIANCE",
 			spotPrice: relPrice,
 			futuresPrice: relFutEst,
 			lotSize: 250,
 			daysToExpiry: daysToExp,
+			...(basisCal ? { slippageBpsPerLeg: basisCal.calibratedSlippageBpsPerLeg } : {}),
 		});
 		signals.push({
 			id: "LS-ARB-BASIS-RELIANCE",

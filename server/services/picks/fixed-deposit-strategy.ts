@@ -6,7 +6,9 @@ import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import {
+	computeApprovedSignalBoost,
 	computeLearnedSignalPenalty,
+	selectThresholdQualifiedCandidates,
 	warmSignalWeightOverrides,
 } from "./signal-weight-overrides";
 
@@ -151,9 +153,25 @@ export class FixedDepositStrategy extends BaseStrategy {
 
 			// ── 3. Score and pick best candidate ────────────────────────────────────
 			if (freshFds.length > 0) {
-				const scoredFds = (freshFds as FdCandidate[])
+				const allScoredFds = (freshFds as FdCandidate[])
 					.map((fd) => ({ fd, score: this.score(fd) }))
 					.sort((a, b) => b.score - a.score);
+				const scoredFds = selectThresholdQualifiedCandidates(
+					allScoredFds,
+					(item) => item.score,
+					context.minThreshold,
+					35,
+				);
+				if (scoredFds.length === 0) {
+					if (typeof context.minThreshold === "number") {
+						logger.warn("[FixedDepositStrategy] No FD met calibrated minThreshold", {
+							event: "POTD_FD_BELOW_THRESHOLD",
+							minThreshold: context.minThreshold,
+							topScore: allScoredFds[0]?.score ?? 0,
+						});
+					}
+					return null;
+				}
 				const topFd = scoredFds[0].fd;
 				return this.buildPick(context, topFd);
 			}
@@ -336,13 +354,12 @@ export class FixedDepositStrategy extends BaseStrategy {
 		if (tenureMonths >= 12 && tenureMonths <= 36) score += 10;
 
 		const apy = rate > 0 ? Math.round((Math.pow(1 + rate / 400, 4) - 1) * 10000) / 100 : 0;
-		score -= computeLearnedSignalPenalty(
-			[
-				{ signal: "interestRate", isActive: rate >= 7.5, weightPts: 20 },
-				{ signal: "annualizedYieldAPY", isActive: apy >= 7.8, weightPts: 10 },
-			],
-			6,
-		);
+		const fdSignalSpecs = [
+			{ signal: "interestRate", isActive: rate >= 7.5, weightPts: 20 },
+			{ signal: "annualizedYieldAPY", isActive: apy >= 7.8, weightPts: 10 },
+		];
+		score -= computeLearnedSignalPenalty(fdSignalSpecs, 6);
+		score += computeApprovedSignalBoost(fdSignalSpecs, 6);
 
 		return Math.min(100, Math.max(25, score));
 	}

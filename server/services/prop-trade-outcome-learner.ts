@@ -21,7 +21,7 @@ import { desc, eq, gte } from "drizzle-orm";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 
-export const PROP_OUTCOME_LEARNER_VERSION = "prop-outcome-learner-v1.1.0";
+export const PROP_OUTCOME_LEARNER_VERSION = "prop-outcome-learner-v1.2.0";
 export const PROP_LEARNING_STATE_KEY = "prop_desk_learning_state";
 
 export type PropSignalSourceBucket =
@@ -54,8 +54,19 @@ export interface EngineAdaptiveCalibration {
 	expectancyPerTradeInr: number;
 	adaptiveSizingMultiplier: number;
 	adaptiveAtrStopMultiplier: number;
+	sampleConfidence: number;
 	posture: "baseline_incubating" | "defensive_dampening" | "whipsaw_wider_stops" | "high_conviction_boost" | "steady_optimal";
 	rationale: string;
+}
+
+export interface PropEffectiveEntryModifiers {
+	sizingMultiplier: number;
+	signalSourceMultiplier: number;
+	regimeMultiplier: number;
+	combinedMultiplier: number;
+	atrStopMultiplier: number;
+	effectiveSlippageBps: number;
+	posture: EngineAdaptiveCalibration["posture"];
 }
 
 export interface AttributionBucketSummary {
@@ -88,6 +99,9 @@ export interface PropDeskClosedLoopLearningReport {
 	bySignalSource: AttributionBucketSummary[];
 	byRegime: AttributionBucketSummary[];
 	byExitReason: AttributionBucketSummary[];
+	signalSourceMultipliers: Record<PropSignalSourceBucket, number>;
+	regimeMultipliers: Record<string, number>;
+	effectiveSlippageBpsBySegment: Record<string, number>;
 }
 
 /**
@@ -191,17 +205,19 @@ export function computePropClosedLoopLearning(params: {
 	>;
 	engineIds: ReadonlyArray<string>;
 	maxDrawdownByEngine?: Readonly<Record<string, number>>;
+	avgSlippageBySegment?: Readonly<Record<string, number>>;
 	windowDays?: number;
 }): PropDeskClosedLoopLearningReport {
 	const windowDays = params.windowDays ?? 60;
 	const r2 = (n: number) => Math.round(n * 100) / 100;
 	const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-	// Map latest entry trade metadata `(engineId:symbol)` -> `{ source, regime }` so exit legs inherit entry attribution
+	// FIFO entry metadata queue `(engineId:symbol)` -> [{ source, regime }] so scaled/multi-leg exits inherit matching lot attribution
 	const sortedChronological = [...params.trades].sort(
 		(a, b) => new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime(),
 	);
 
+	const entryMetaQueue = new Map<string, Array<{ source: PropSignalSourceBucket; regime: string }>>();
 	const lastEntryMeta = new Map<string, { source: PropSignalSourceBucket; regime: string }>();
 	const sourceAgg = new Map<string, { trades: number; closed: number; wins: number; pnl: number; charges: number }>();
 	const regimeAgg = new Map<string, { trades: number; closed: number; wins: number; pnl: number; charges: number }>();
@@ -249,12 +265,17 @@ export function computePropClosedLoopLearning(params: {
 		if (!isClosed) {
 			const src = classifyPropSignalSource(t.factorsConsidered);
 			const reg = extractTradeRegimeTag(t.factorsConsidered);
-			lastEntryMeta.set(key, { source: src, regime: reg });
+			const meta = { source: src, regime: reg };
+			const q = entryMetaQueue.get(key) ?? [];
+			q.push(meta);
+			entryMetaQueue.set(key, q);
+			lastEntryMeta.set(key, meta);
 			bump(sourceAgg, src, false, 0, charges);
 			bump(regimeAgg, reg, false, 0, charges);
 		} else {
 			closedTradesAnalyzed++;
-			const inherited = lastEntryMeta.get(key);
+			const q = entryMetaQueue.get(key);
+			const inherited = q && q.length > 0 ? q.shift() : lastEntryMeta.get(key);
 			const directSrc = classifyPropSignalSource(t.factorsConsidered);
 			const effectiveSrc =
 				directSrc !== "OTHER" ? directSrc : (inherited?.source ?? "OTHER");
@@ -377,6 +398,7 @@ export function computePropClosedLoopLearning(params: {
 			expectancyPerTradeInr,
 			adaptiveSizingMultiplier: clamp(r2(sizingMult), 0.55, 1.15),
 			adaptiveAtrStopMultiplier: clamp(r2(atrMult), 1.6, 2.3),
+			sampleConfidence: r2(stats.closed / (stats.closed + 6)),
 			posture,
 			rationale,
 		};
@@ -397,6 +419,54 @@ export function computePropClosedLoopLearning(params: {
 			}))
 			.sort((a, b) => b.netPnlInr - a.netPnlInr);
 
+	const bySignalSource = formatBuckets(sourceAgg);
+	const byRegime = formatBuckets(regimeAgg);
+	const byExitReason = formatBuckets(exitAgg);
+
+	const signalSourceMultipliers: Record<PropSignalSourceBucket, number> = {
+		NATIVE_DAILY_PICKS: 1.0,
+		NATIVE_FACTOR_BASKET: 1.0,
+		NATIVE_ALGO_SIGNALS: 1.0,
+		MULTI_LEG_OPTION_SPREAD: 1.0,
+		STRATEGY_FALLBACK: 1.0,
+		OTHER: 1.0,
+	};
+	for (const s of bySignalSource) {
+		const bucket = s.bucket as PropSignalSourceBucket;
+		if (!(bucket in signalSourceMultipliers)) continue;
+		if (s.closedCount >= 4 && s.winRatePct < 45 && s.netPnlInr < 0) {
+			signalSourceMultipliers[bucket] = bucket === "STRATEGY_FALLBACK" ? 0.55 : 0.65;
+		} else if (s.closedCount >= 8 && s.winRatePct >= 58 && s.netPnlInr > 0) {
+			signalSourceMultipliers[bucket] = 1.08;
+		}
+	}
+
+	const regimeMultipliers: Record<string, number> = {};
+	for (const r of byRegime) {
+		if (r.bucket === "UNCLASSIFIED") continue;
+		if (r.closedCount >= 4 && r.winRatePct < 42 && r.netPnlInr < 0) {
+			regimeMultipliers[r.bucket] = 0.7;
+		} else if (r.closedCount >= 8 && r.winRatePct >= 58 && r.netPnlInr > 0) {
+			regimeMultipliers[r.bucket] = 1.05;
+		} else {
+			regimeMultipliers[r.bucket] = 1.0;
+		}
+	}
+
+	const defaultSlippageBySegment: Record<string, number> = {
+		NSE_EQ: 20,
+		NSE_FO: 20,
+		US_EQ: 10,
+	};
+	const effectiveSlippageBpsBySegment: Record<string, number> = { ...defaultSlippageBySegment };
+	if (params.avgSlippageBySegment) {
+		for (const [seg, rawBps] of Object.entries(params.avgSlippageBySegment)) {
+			if (typeof rawBps === "number" && Number.isFinite(rawBps) && rawBps > 0) {
+				effectiveSlippageBpsBySegment[seg] = clamp(r2(rawBps), 5, 50);
+			}
+		}
+	}
+
 	return {
 		engine_version: PROP_OUTCOME_LEARNER_VERSION,
 		calculation_timestamp: new Date().toISOString(),
@@ -407,7 +477,7 @@ export function computePropClosedLoopLearning(params: {
 			enginesEvaluated: allEngineIds.length,
 		},
 		formula_applied:
-			"Bounded Closed-Loop Prop Attribution: SizingMult ∈ [0.55, 1.15], AtrStopMult ∈ [1.60, 2.30] calibrated from rolling ProfitFactor, WinRate, StopOutRate & MaxDrawdown",
+			"Bounded Closed-Loop Prop Attribution: SizingMult ∈ [0.55, 1.15], AtrStopMult ∈ [1.60, 2.30], SourceMult ∈ [0.50, 1.10], RegimeMult ∈ [0.55, 1.10], SlippageBps ∈ [5, 50] calibrated from FIFO rolling outcomes",
 		intermediate_steps: {
 			minClosedTradesForDampening: 4,
 			minClosedTradesForBoost: 8,
@@ -415,9 +485,76 @@ export function computePropClosedLoopLearning(params: {
 			atrMultiplierBounds: [1.6, 2.3],
 		},
 		byEngine,
-		bySignalSource: formatBuckets(sourceAgg),
-		byRegime: formatBuckets(regimeAgg),
-		byExitReason: formatBuckets(exitAgg),
+		bySignalSource,
+		byRegime,
+		byExitReason,
+		signalSourceMultipliers,
+		regimeMultipliers,
+		effectiveSlippageBpsBySegment,
+	};
+}
+
+/**
+ * Purpose   : Resolve combined bounded entry modifiers (engine sizing, signal source, intraday regime,
+ *             ATR stop multiplier, and rolling TCA slippage bps) from a learning report.
+ * Inputs    : report (nullable PropDeskClosedLoopLearningReport), params ({ engineId, signalSource?, regime?, segment? })
+ * Outputs   : PropEffectiveEntryModifiers with combinedMultiplier strictly clamped to [0.40, 1.15].
+ * Edge cases: Returns neutral defaults (1.0x multipliers, 1.80x ATR, 20 bps IN / 10 bps US) on cold start.
+ */
+export function getEffectivePropEntryModifiers(
+	report: PropDeskClosedLoopLearningReport | null | undefined,
+	params: {
+		engineId: string;
+		signalSource?: PropSignalSourceBucket;
+		regime?: string;
+		segment?: string;
+	},
+): PropEffectiveEntryModifiers {
+	const r2 = (n: number) => Math.round(n * 100) / 100;
+	const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+	const seg = params.segment ?? "NSE_EQ";
+	const defaultSlippage = seg === "US_EQ" ? 10 : 20;
+
+	const eng = report?.byEngine?.[params.engineId];
+	const sizingMultiplier = eng?.adaptiveSizingMultiplier ?? 1.0;
+	const atrStopMultiplier = eng?.adaptiveAtrStopMultiplier ?? 1.8;
+	const posture = eng?.posture ?? "baseline_incubating";
+
+	const rawSrcMult =
+		params.signalSource && report?.signalSourceMultipliers
+			? report.signalSourceMultipliers[params.signalSource]
+			: 1.0;
+	const signalSourceMultiplier = clamp(
+		typeof rawSrcMult === "number" && Number.isFinite(rawSrcMult) ? rawSrcMult : 1.0,
+		0.5,
+		1.1,
+	);
+
+	const rawRegMult =
+		params.regime && report?.regimeMultipliers
+			? report.regimeMultipliers[params.regime]
+			: 1.0;
+	const regimeMultiplier = clamp(
+		typeof rawRegMult === "number" && Number.isFinite(rawRegMult) ? rawRegMult : 1.0,
+		0.55,
+		1.1,
+	);
+
+	const rawSlip = report?.effectiveSlippageBpsBySegment?.[seg];
+	const effectiveSlippageBps = clamp(
+		typeof rawSlip === "number" && Number.isFinite(rawSlip) && rawSlip > 0 ? rawSlip : defaultSlippage,
+		5,
+		50,
+	);
+
+	return {
+		sizingMultiplier,
+		signalSourceMultiplier,
+		regimeMultiplier,
+		combinedMultiplier: clamp(r2(sizingMultiplier * signalSourceMultiplier * regimeMultiplier), 0.4, 1.15),
+		atrStopMultiplier,
+		effectiveSlippageBps,
+		posture,
 	};
 }
 
@@ -447,6 +584,21 @@ class PropTradeOutcomeLearner {
 			atrStopMultiplier: cal.adaptiveAtrStopMultiplier,
 			posture: cal.posture,
 		};
+	}
+
+	/**
+	 * Purpose   : Synchronous lookup for combined bounded entry modifiers (engine + source + regime + TCA slippage).
+	 * Inputs    : params - { engineId, signalSource?, regime?, segment? }
+	 * Outputs   : PropEffectiveEntryModifiers
+	 * Edge cases: Returns neutral defaults when report cache is cold.
+	 */
+	getEntryModifiersSync(params: {
+		engineId: string;
+		signalSource?: PropSignalSourceBucket;
+		regime?: string;
+		segment?: string;
+	}): PropEffectiveEntryModifiers {
+		return getEffectivePropEntryModifiers(this.cachedReport, params);
 	}
 
 	/**
@@ -498,14 +650,33 @@ class PropTradeOutcomeLearner {
 
 		const engineIds = accounts.map((a) => a.engineId);
 		const maxDrawdownByEngine: Record<string, number> = {};
+		const slipBuckets: Record<string, { sum: number; count: number }> = {};
 		for (const a of accounts) {
 			maxDrawdownByEngine[a.engineId] = Math.abs(Number(a.maxDrawdownPct) || 0);
+			const rawSlip = Number(a.avgSlippageBps);
+			if (Number.isFinite(rawSlip) && rawSlip > 0) {
+				const seg =
+					a.engineId === "long-short-derivatives"
+						? "NSE_FO"
+						: a.engineId.startsWith("alpaca-")
+							? "US_EQ"
+							: "NSE_EQ";
+				const b = slipBuckets[seg] ?? { sum: 0, count: 0 };
+				b.sum += rawSlip;
+				b.count += 1;
+				slipBuckets[seg] = b;
+			}
+		}
+		const avgSlippageBySegment: Record<string, number> = {};
+		for (const [seg, b] of Object.entries(slipBuckets)) {
+			if (b.count > 0) avgSlippageBySegment[seg] = b.sum / b.count;
 		}
 
 		const report = computePropClosedLoopLearning({
 			trades,
 			engineIds,
 			maxDrawdownByEngine,
+			avgSlippageBySegment,
 			windowDays,
 		});
 

@@ -41,7 +41,11 @@ import { momentumSignal } from "../../modules/research/technicalEngine";
 import { priceToTargetUpside } from "../../modules/research/valuationEngine";
 import { unifiedInstrumentConsensusService } from "../unified-instrument-consensus-service";
 import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
-import { warmSignalWeightOverrides } from "./signal-weight-overrides";
+import {
+	computeApprovedSignalBoost,
+	computeLearnedSignalPenalty,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 import type { DailyMarketBriefSnapshot } from "../golden-pricing/GoldenPricingEngine";
 
 const BLOCKED_EXCHANGE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z", "MT", "IT", "T", "IV", "RR"]);
@@ -927,7 +931,7 @@ export class StockStrategy extends BaseStrategy {
 			// due to opening gap slippage or overvaluation vetoes on top scorers, run a second pass with a calibrated
 			// Good-tier floor (score >= 44) while still enforcing 100% of Gate 7/10/11/UICS institutional guardrails.
 			if (results.length === 0) {
-				const tier2Threshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 44);
+				const tier2Threshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 35);
 				logger.info(
 					`[StockStrategy] All sectors returned 0 at primary threshold — running Tier-2 Blue-Chip sector pass (minThreshold=${tier2Threshold})`,
 				);
@@ -1724,9 +1728,10 @@ export class StockStrategy extends BaseStrategy {
 		// 2. Cross-Engine Consensus: Disqualify any stock rated SELL / STRONG SELL by Research Note
 		// 3. Negative return / momentum trap filter
 		// 4. Minimum upside and Reward-to-Risk gates (min 1.8:1)
-		const effectiveMinThreshold = Math.max(context.minThreshold ?? SCORER_MIN_THRESHOLD, 44);
+		const effectiveMinThreshold = Math.max(context.minThreshold ?? SCORER_MIN_THRESHOLD, 35);
 		const STOCK_SCORE_MAX = 120;
-		const MIN_QUALIFYING_RAW_SCORE = effectiveMinThreshold <= 44 ? 36 : 40; // Equivalent to at least "Good" quality tier
+		const MIN_QUALIFYING_RAW_SCORE =
+			effectiveMinThreshold <= 40 ? 35 : effectiveMinThreshold <= 44 ? 36 : 40; // Equivalent to at least "Good" quality tier
 
 		for (const candidate of scored.slice(0, 15)) {
 			const {
@@ -2795,42 +2800,38 @@ export class StockStrategy extends BaseStrategy {
 		// ── Phase 3: Apply adaptive weight-override multipliers (Surgical) ───
 		// Weight overrides are auto-written by pick-outcome-analyzer when a signal
 		// has lift < 0.7 on ≥30 closed picks (FASP-AI v3.0 defensive-only rule).
-		// Multiplier (typically 0.80) attenuates only the relevant factor contribution,
-		// preventing a death-spiral blanket penalty across the entire candidate universe.
+		// Uses shared computeLearnedSignalPenalty with exact SIGNAL_THRESHOLDS parity.
 		try {
 			const overrides = await _getWeightOverrides();
 			if (Object.keys(overrides).length > 0) {
-				let factorPenalty = 0;
 				const icVal = Number((advancedMetrics as any)?.interestCoverage ?? (enriched as any)?.interestCoverage ?? 0);
 				const qrVal = Number((advancedMetrics as any)?.quickRatio ?? (enriched as any)?.quickRatio ?? 0);
-				if (overrides.pe && pe > 0) {
-					factorPenalty += Math.round(15 * (1 - Math.min(1, overrides.pe)));
-				}
-				if (overrides.roic && advancedMetrics?.roic && advancedMetrics.roic > 20) {
-					factorPenalty += Math.round(10 * (1 - Math.min(1, overrides.roic)));
-				}
-				if (overrides.rsi && rsiForScore !== null && rsiForScore >= 40 && rsiForScore <= 65) {
-					factorPenalty += Math.round(8 * (1 - Math.min(1, overrides.rsi)));
-				}
-				if (overrides.piotroskiFScore && advancedMetrics?.piotroskiFScore && advancedMetrics.piotroskiFScore >= 8) {
-					factorPenalty += Math.round(15 * (1 - Math.min(1, overrides.piotroskiFScore)));
-				}
-				if (overrides.interestCoverage && icVal >= 3) {
-					factorPenalty += Math.round(8 * (1 - Math.min(1, overrides.interestCoverage)));
-				}
-				if (overrides.quickRatio && qrVal >= 1) {
-					factorPenalty += Math.round(6 * (1 - Math.min(1, overrides.quickRatio)));
-				}
-				if (overrides.rawQuantScore && score >= 60) {
-					factorPenalty += Math.round(10 * (1 - Math.min(1, overrides.rawQuantScore)));
-				}
-				if (overrides.compositeScore && score >= 70) {
-					factorPenalty += Math.round(10 * (1 - Math.min(1, overrides.compositeScore)));
-				}
-				// Cap total deduction to 8 pts so candidate pool is not starved below threshold
-				const cappedPenalty = Math.min(8, factorPenalty);
+				const signalSpecs = [
+					{ signal: "pe", isActive: pe > 0 && pe < 25, weightPts: 15 },
+					{ signal: "roic", isActive: Boolean(advancedMetrics?.roic && advancedMetrics.roic > 20), weightPts: 10 },
+					{ signal: "rsi", isActive: rsiForScore !== null && rsiForScore >= 40 && rsiForScore <= 65, weightPts: 8 },
+					{ signal: "piotroskiFScore", isActive: Boolean(advancedMetrics?.piotroskiFScore && advancedMetrics.piotroskiFScore >= 7), weightPts: 15 },
+					{ signal: "interestCoverage", isActive: icVal >= 3, weightPts: 8 },
+					{ signal: "quickRatio", isActive: qrVal >= 1, weightPts: 6 },
+					{ signal: "rawQuantScore", isActive: score >= 60, weightPts: 10 },
+					{ signal: "compositeScore", isActive: score >= 70, weightPts: 10 },
+				];
+				const cappedPenalty = computeLearnedSignalPenalty(signalSpecs, 8, overrides);
 				score = Math.max(0, score - cappedPenalty);
 			}
+			score += computeApprovedSignalBoost(
+				[
+					{ signal: "pe", isActive: pe > 0 && pe < 25, weightPts: 15 },
+					{ signal: "roic", isActive: Boolean(advancedMetrics?.roic && advancedMetrics.roic > 20), weightPts: 10 },
+					{ signal: "rsi", isActive: rsiForScore !== null && rsiForScore >= 40 && rsiForScore <= 65, weightPts: 8 },
+					{ signal: "piotroskiFScore", isActive: Boolean(advancedMetrics?.piotroskiFScore && advancedMetrics.piotroskiFScore >= 7), weightPts: 15 },
+					{ signal: "interestCoverage", isActive: Number((advancedMetrics as any)?.interestCoverage ?? (enriched as any)?.interestCoverage ?? 0) >= 3, weightPts: 8 },
+					{ signal: "quickRatio", isActive: Number((advancedMetrics as any)?.quickRatio ?? (enriched as any)?.quickRatio ?? 0) >= 1, weightPts: 6 },
+					{ signal: "rawQuantScore", isActive: score >= 60, weightPts: 10 },
+					{ signal: "compositeScore", isActive: score >= 70, weightPts: 10 },
+				],
+				6,
+			);
 		} catch { /* non-fatal */ }
 
 		// ── Institutional Upgrade #16: Cross-Asset Commodity & Sector Transmission ──
@@ -3701,9 +3702,9 @@ export class StockStrategy extends BaseStrategy {
 			)
 		).sort((a, b) => b.score - a.score);
 
-		const effectiveMinThreshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 44);
+		const effectiveMinThreshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 35);
 		const STOCK_SCORE_MAX = 120;
-		const MIN_QUALIFYING_RAW_SCORE = 36;
+		const MIN_QUALIFYING_RAW_SCORE = effectiveMinThreshold <= 40 ? 35 : 36;
 		const SURVEILLANCE_SERIES = new Set(["BE", "BZ", "SZ", "SM", "ST", "Z"]);
 
 		for (const candidate of scored.slice(0, 15)) {

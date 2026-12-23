@@ -526,30 +526,30 @@ export class CommodityStrategy extends BaseStrategy {
 
 	/**
 	 * Calibrates target and stop-loss percentages with institutional ATR-calibrated risk bands
-	 * (~1.9x R:R) wide enough to avoid 1-session MCX/NCDEX intraday noise stop-outs.
+	 * enforcing strict 2.0:1 Reward-to-Risk while avoiding 1-session MCX/NCDEX intraday noise stop-outs.
 	 */
 	private calculateTargetStoploss(sectorCategory: string): {
 		targetPct: number;
 		stoplossPct: number;
 	} {
 		if (sectorCategory.includes("Precious Metals")) {
-			// Gold/Silver: +6.8% target / -3.5% stop (1.94x R:R, avoids 2.5% silver session noise)
-			return { targetPct: 0.068, stoplossPct: 0.035 };
+			// Gold/Silver: +7.0% target / -3.5% stop (exact 2.00x R:R)
+			return { targetPct: 0.07, stoplossPct: 0.035 };
 		}
 		if (sectorCategory.includes("Energy")) {
-			// Crude Oil / Natural Gas: +8.0% target / -4.2% stop (1.90x R:R)
-			return { targetPct: 0.08, stoplossPct: 0.042 };
+			// Crude Oil / Natural Gas: +8.4% target / -4.2% stop (exact 2.00x R:R)
+			return { targetPct: 0.084, stoplossPct: 0.042 };
 		}
 		if (sectorCategory.includes("Base Metals")) {
-			// Copper / Industrial Metals: +7.2% target / -3.75% stop (1.92x R:R)
-			return { targetPct: 0.072, stoplossPct: 0.0375 };
+			// Copper / Industrial Metals: +7.5% target / -3.75% stop (exact 2.00x R:R)
+			return { targetPct: 0.075, stoplossPct: 0.0375 };
 		}
 		if (sectorCategory.includes("Agriculture")) {
-			// Spices & seeds: +8.5% target / -4.5% stop (1.89x R:R)
-			return { targetPct: 0.085, stoplossPct: 0.045 };
+			// Spices & seeds: +9.0% target / -4.5% stop (exact 2.00x R:R)
+			return { targetPct: 0.09, stoplossPct: 0.045 };
 		}
 
-		// Fallback baseline: +7.5% target / -4.0% stop (1.88x R:R)
-		return { targetPct: 0.075, stoplossPct: 0.04 };
+		// Fallback baseline: +8.0% target / -4.0% stop (exact 2.00x R:R)
+		return { targetPct: 0.08, stoplossPct: 0.04 };
 	}
 }

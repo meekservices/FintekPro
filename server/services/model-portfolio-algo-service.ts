@@ -20,10 +20,11 @@ import {
   unifiedOrders,
   orderLifecycleEvents,
   portfolioAiDecisions,
+  adminSettings,
   type ModelPortfolioTransaction,
   type ModelPortfolioRow,
 } from "@shared/schema";
-import { eq, and, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, desc, sql, inArray, gte } from "drizzle-orm";
 import { logger } from "../logger";
 import {
   runPortfolioRebalance,
@@ -46,6 +47,122 @@ import { getInstrument } from "../data/instrument-registry";
 import { telemetryBus } from "./engine-telemetry-bus";
 
 export const ALGO_ENGINE_VERSION = "FASP-AI-v3.1-ALGO";
+export const MODEL_PORTFOLIO_ALGO_LEARNING_KEY = "model_portfolio_algo_learning_state";
+
+export interface ModelPortfolioAlgoTelemetrySample {
+  totalOrders: number;
+  failedOrders: number;
+  avgRealizedSlippagePct: number;
+  avgTransactionCostPct: number;
+  avgDriftBeforePct: number;
+}
+
+export interface ModelPortfolioAlgoCalibration {
+  engine_version: string;
+  calculation_timestamp: string;
+  inputs_used: {
+    sample: ModelPortfolioAlgoTelemetrySample;
+    previousSlippageTolerancePct: number;
+    previousDriftThresholdPct: number;
+  };
+  formula_applied: string;
+  intermediate_steps: {
+    minOrdersForAdaptation: number;
+    slippageBoundsPct: [number, number];
+    driftBoundsPct: [number, number];
+  };
+  failureRatePct: number;
+  calibratedSlippageTolerancePct: number;
+  calibratedDriftThresholdPct: number;
+  posture: "incubating" | "anti_churn_widened" | "slippage_widened" | "tightened_optimal" | "steady";
+  rationale: string;
+}
+
+/**
+ * Purpose: Deterministically calibrate model portfolio limit-order slippage tolerance and drift threshold
+ *          from recent execution telemetry (failure rate, realized slippage, friction %, pre-trade drift).
+ * Inputs: sample (ModelPortfolioAlgoTelemetrySample), optional current parameters.
+ * Outputs: ModelPortfolioAlgoCalibration with slippageTolerancePct in [0.10, 0.75] and driftThresholdPct in [2.5, 8.0].
+ * Edge cases: Holds current parameters unchanged when totalOrders < 10 (`posture: "incubating"`).
+ */
+export function calibrateModelPortfolioAlgoParams(
+  sample: ModelPortfolioAlgoTelemetrySample,
+  current?: { slippageTolerancePct?: number; driftThresholdPct?: number },
+): ModelPortfolioAlgoCalibration {
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const MIN_ORDERS = 10;
+
+  const prevSlip = clamp(r2(current?.slippageTolerancePct ?? 0.3), 0.1, 0.75);
+  const prevDrift = clamp(r2(current?.driftThresholdPct ?? 5.0), 2.5, 8.0);
+  const failureRatePct =
+    sample.totalOrders > 0 ? r2((sample.failedOrders / sample.totalOrders) * 100) : 0;
+
+  let nextSlip = prevSlip;
+  let nextDrift = prevDrift;
+  let posture: ModelPortfolioAlgoCalibration["posture"] = "incubating";
+  let rationale = `Incubating execution sample (${sample.totalOrders}/${MIN_ORDERS} orders) — holding slippage=${prevSlip.toFixed(2)}%, drift=${prevDrift.toFixed(2)}%.`;
+
+  if (sample.totalOrders >= MIN_ORDERS) {
+    posture = "steady";
+    const notes: string[] = [];
+
+    if (failureRatePct > 15) {
+      const bump = sample.avgRealizedSlippagePct > prevSlip ? 0.1 : 0.05;
+      nextSlip = clamp(r2(prevSlip + bump), 0.1, 0.75);
+      posture = "slippage_widened";
+      notes.push(`failureRate ${failureRatePct}% > 15% -> widened slippage to ${nextSlip.toFixed(2)}%`);
+    } else if (
+      failureRatePct <= 5 &&
+      sample.avgRealizedSlippagePct > 0 &&
+      sample.avgRealizedSlippagePct < prevSlip * 0.6
+    ) {
+      nextSlip = clamp(r2(Math.max(0.15, prevSlip - 0.05)), 0.1, 0.75);
+      posture = "tightened_optimal";
+      notes.push(`low failure (${failureRatePct}%) & realized slippage (${sample.avgRealizedSlippagePct}%) -> tightened slippage to ${nextSlip.toFixed(2)}%`);
+    }
+
+    if (sample.avgTransactionCostPct > 0.35) {
+      nextDrift = clamp(r2(prevDrift + 0.5), 2.5, 8.0);
+      posture = "anti_churn_widened";
+      notes.push(`high friction (${sample.avgTransactionCostPct}%) -> widened drift band to ${nextDrift.toFixed(2)}%`);
+    } else if (
+      sample.avgDriftBeforePct > prevDrift * 1.4 &&
+      sample.avgTransactionCostPct <= 0.25
+    ) {
+      nextDrift = clamp(r2(prevDrift - 0.25), 2.5, 8.0);
+      if (posture === "steady") posture = "tightened_optimal";
+      notes.push(`elevated drift (${sample.avgDriftBeforePct}%) with low friction -> tightened drift band to ${nextDrift.toFixed(2)}%`);
+    }
+
+    rationale =
+      notes.length > 0
+        ? notes.join("; ")
+        : `Balanced execution telemetry (fail=${failureRatePct}%, cost=${sample.avgTransactionCostPct}%) — holding parameters.`;
+  }
+
+  return {
+    engine_version: ALGO_ENGINE_VERSION,
+    calculation_timestamp: new Date().toISOString(),
+    inputs_used: {
+      sample,
+      previousSlippageTolerancePct: prevSlip,
+      previousDriftThresholdPct: prevDrift,
+    },
+    formula_applied:
+      "Bounded Model Portfolio Algo Calibration: slippageTolerancePct ∈ [0.10, 0.75], driftThresholdPct ∈ [2.5, 8.0]",
+    intermediate_steps: {
+      minOrdersForAdaptation: MIN_ORDERS,
+      slippageBoundsPct: [0.1, 0.75],
+      driftBoundsPct: [2.5, 8.0],
+    },
+    failureRatePct,
+    calibratedSlippageTolerancePct: nextSlip,
+    calibratedDriftThresholdPct: nextDrift,
+    posture,
+    rationale,
+  };
+}
 
 export const ALGO_DISCLAIMER =
   "⚠️ Algorithmic execution is enabled strictly for this model portfolio. " +
@@ -105,6 +222,120 @@ export interface AlgoExecutionResult {
 }
 
 export class ModelPortfolioAlgoService {
+  private _cachedCalibration: ModelPortfolioAlgoCalibration | null = null;
+
+  /** Return the latest adaptive slippage/drift calibration synchronously (null when uncalibrated). */
+  getAdaptiveCalibrationSync(): ModelPortfolioAlgoCalibration | null {
+    return this._cachedCalibration;
+  }
+
+  /** Set the active adaptive calibration in memory. */
+  setAdaptiveCalibration(cal: ModelPortfolioAlgoCalibration | null): void {
+    this._cachedCalibration = cal;
+  }
+
+  /**
+   * Purpose: Aggregate recent `model_portfolio_transactions` and calibrate bounded slippage tolerance & drift threshold.
+   * Inputs: windowDays (default 30).
+   * Outputs: ModelPortfolioAlgoCalibration.
+   * Edge cases: Non-fatal on DB errors; persists state to `admin_settings` under MODEL_PORTFOLIO_ALGO_LEARNING_KEY.
+   */
+  async calibrateFromRecentTransactions(windowDays = 30): Promise<ModelPortfolioAlgoCalibration> {
+    const cutoff = new Date(Date.now() - windowDays * 24 * 3600 * 1000);
+    let totalOrders = 0;
+    let failedOrders = 0;
+    let slipSum = 0;
+    let slipCount = 0;
+    let costPctSum = 0;
+    let costCount = 0;
+    let driftSum = 0;
+    let driftCount = 0;
+
+    try {
+      const rows = await db
+        .select({
+          amount: modelPortfolioTransactions.amount,
+          driftBeforePct: modelPortfolioTransactions.driftBeforePct,
+          executionStatus: modelPortfolioTransactions.executionStatus,
+          factorsConsidered: modelPortfolioTransactions.factorsConsidered,
+        })
+        .from(modelPortfolioTransactions)
+        .where(gte(modelPortfolioTransactions.executedAt, cutoff))
+        .limit(500);
+
+      for (const r of rows) {
+        totalOrders++;
+        if (r.executionStatus === "failed") failedOrders++;
+        const d = Number(r.driftBeforePct);
+        if (Number.isFinite(d) && d > 0) {
+          driftSum += d;
+          driftCount++;
+        }
+        const amt = Number(r.amount);
+        const fc = r.factorsConsidered as Record<string, unknown> | null;
+        if (fc) {
+          const slip = Number(fc.slippageTolerancePct);
+          if (Number.isFinite(slip) && slip > 0) {
+            slipSum += slip;
+            slipCount++;
+          }
+          const costObj = fc.indianTransactionCost as { totalCharges?: number } | undefined;
+          const charges = Number(costObj?.totalCharges);
+          if (Number.isFinite(charges) && charges >= 0 && Number.isFinite(amt) && amt > 0) {
+            costPctSum += (charges / amt) * 100;
+            costCount++;
+          }
+        }
+      }
+    } catch (err: unknown) {
+      logger.warn("[ModelPortfolioAlgo] Failed to load transactions for calibration (non-fatal)", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    const cal = calibrateModelPortfolioAlgoParams(
+      {
+        totalOrders,
+        failedOrders,
+        avgRealizedSlippagePct: slipCount > 0 ? Math.round((slipSum / slipCount) * 1000) / 1000 : 0,
+        avgTransactionCostPct: costCount > 0 ? Math.round((costPctSum / costCount) * 1000) / 1000 : 0,
+        avgDriftBeforePct: driftCount > 0 ? Math.round((driftSum / driftCount) * 100) / 100 : 0,
+      },
+      this._cachedCalibration
+        ? {
+            slippageTolerancePct: this._cachedCalibration.calibratedSlippageTolerancePct,
+            driftThresholdPct: this._cachedCalibration.calibratedDriftThresholdPct,
+          }
+        : undefined,
+    );
+
+    this._cachedCalibration = cal;
+
+    try {
+      const existing = await db
+        .select({ id: adminSettings.id })
+        .from(adminSettings)
+        .where(eq(adminSettings.key, MODEL_PORTFOLIO_ALGO_LEARNING_KEY))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(adminSettings)
+          .set({ value: cal as unknown as Record<string, unknown>, updatedAt: new Date() })
+          .where(eq(adminSettings.key, MODEL_PORTFOLIO_ALGO_LEARNING_KEY));
+      } else {
+        await db.insert(adminSettings).values({
+          key: MODEL_PORTFOLIO_ALGO_LEARNING_KEY,
+          value: cal as unknown as Record<string, unknown>,
+          description: "Closed-loop slippage tolerance & drift threshold calibration for ModelPortfolioAlgoService",
+        });
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    return cal;
+  }
+
   /**
    * Generates unique transaction number: MPT-YYYYMMDD-XXXX
    */
@@ -515,7 +746,10 @@ export class ModelPortfolioAlgoService {
     const alphaScore = scorePortfolioAlpha(quantInput);
 
     const algoConfig = (portfolio.algoConfig as ModelPortfolioAlgoConfig) ?? {};
-    const effectiveThreshold = algoConfig.rebalanceThresholdPct ?? (portfolio.driftThreshold ? parseFloat(portfolio.driftThreshold) : 5);
+    const effectiveThreshold =
+      algoConfig.rebalanceThresholdPct ??
+      this._cachedCalibration?.calibratedDriftThresholdPct ??
+      (portfolio.driftThreshold ? parseFloat(portfolio.driftThreshold) : 5);
     const isDrifting = driftReport.driftScore >= effectiveThreshold;
 
     if (!isDrifting && !forceExecution && driftReport.status !== "needs_rebalance") {
@@ -782,7 +1016,15 @@ export class ModelPortfolioAlgoService {
       const canRouteInstrument = shouldRouteToBroker && Boolean(holdingSymbol);
 
       // Adaptive limit price calculation with tick-level buffer (NSE 5 paise tick)
-      const slippagePct = Math.min(1.0, Math.max(0, algoConfig.slippageTolerancePct ?? 0.3));
+      const slippagePct = Math.min(
+        1.0,
+        Math.max(
+          0,
+          algoConfig.slippageTolerancePct ??
+            this._cachedCalibration?.calibratedSlippageTolerancePct ??
+            0.3,
+        ),
+      );
       const tickSize = 0.05;
       const orderTypeChoice: "limit" | "market" = algoConfig.orderType ?? "limit";
       let computedLimitPrice = nav;

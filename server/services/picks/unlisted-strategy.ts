@@ -20,6 +20,7 @@ import {
 	type EVResult,
 } from "@shared/enterprise-valuation";
 import { unifiedStockPriceService } from "../unified-stock-price-service";
+import { selectThresholdQualifiedCandidates } from "./signal-weight-overrides";
 
 export class UnlistedStrategy extends BaseStrategy {
 	category: PickCategory = "unlisted";
@@ -219,10 +220,30 @@ export class UnlistedStrategy extends BaseStrategy {
 				)
 			).filter((item): item is NonNullable<typeof item> => item !== null && item.currentPrice > 0);
 
-			const scoredCompanies = scoredCompaniesRaw.sort(
+			const allScoredCompanies = scoredCompaniesRaw.sort(
 				(a, b) => b.scoringBreakdown.totalScore - a.scoringBreakdown.totalScore,
 			);
-			if (scoredCompanies.length === 0) return null;
+
+			// Scale calibrated threshold proportionally to Unlisted strategy's ~75-pt max range
+			const scaledUnlistedThreshold =
+				typeof context.minThreshold === "number" ? context.minThreshold * 0.75 : undefined;
+			const scoredCompanies = selectThresholdQualifiedCandidates(
+				allScoredCompanies,
+				(item) => item.scoringBreakdown.totalScore,
+				scaledUnlistedThreshold,
+				25,
+			);
+			if (scoredCompanies.length === 0) {
+				if (typeof context.minThreshold === "number" && allScoredCompanies.length > 0) {
+					logger.warn("[UnlistedStrategy] No unlisted company met calibrated minThreshold", {
+						event: "POTD_UNLISTED_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						scaledThreshold: Math.round(scaledUnlistedThreshold ?? 0),
+						topScore: allScoredCompanies[0].scoringBreakdown.totalScore,
+					});
+				}
+				return null;
+			}
 
 			const top = scoredCompanies[0];
 			const company = top.company;

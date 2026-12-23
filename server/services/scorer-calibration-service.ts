@@ -51,24 +51,37 @@ class ScorerCalibrationService {
   private _cachedCategoryThresholds: Record<string, number> | null = null;
   private _cachedCategoryThresholdsExpiresAt = 0;
   private _lastCalibrated: string | null = null;
-  private _protectiveClamps = new Map<string, { deltaPts: number; reason: string; activatedAt: string }>();
+  private _protectiveClamps = new Map<
+    string,
+    { deltaPts: number; reason: string; activatedAt: string; affectsPotdScorer: boolean }
+  >();
 
   /**
    * Purpose: Register or update a protective confidence-floor clamp for a critically drifting engine.
    * Inputs: engineId - drifting engine identifier, deltaPts - positive floor bump (clamped [0, 10]),
-   *         reason - diagnostic rationale for auditability.
+   *         reason - diagnostic rationale for auditability,
+   *         options - { affectsPotdScorer?: boolean } (default true for backward compatibility).
    * Outputs: void.
-   * Edge cases: Bumps distributed calibration epoch and clears local epoch cache so live caches refresh.
+   * Edge cases: Bumps distributed calibration epoch only when `affectsPotdScorer` is true.
    */
-  setProtectiveClamp(engineId: string, deltaPts: number, reason: string): void {
+  setProtectiveClamp(
+    engineId: string,
+    deltaPts: number,
+    reason: string,
+    options?: { affectsPotdScorer?: boolean },
+  ): void {
     const safeDelta = Math.min(10, Math.max(0, Math.round(deltaPts)));
+    const affectsPotdScorer = options?.affectsPotdScorer ?? true;
     const nowIso = new Date().toISOString();
     this._protectiveClamps.set(engineId, {
       deltaPts: safeDelta,
       reason,
       activatedAt: nowIso,
+      affectsPotdScorer,
     });
-    this._bumpCalibrationEpochAsync(nowIso).catch(() => {});
+    if (affectsPotdScorer) {
+      this._bumpCalibrationEpochAsync(nowIso).catch(() => {});
+    }
   }
 
   /**
@@ -91,25 +104,33 @@ class ScorerCalibrationService {
    * Outputs: Array of active clamp descriptors.
    * Edge cases: Returns empty array when no circuit breakers are tripped.
    */
-  getActiveProtectiveClamps(): Array<{ engineId: string; deltaPts: number; reason: string; activatedAt: string }> {
+  getActiveProtectiveClamps(): Array<{
+    engineId: string;
+    deltaPts: number;
+    reason: string;
+    activatedAt: string;
+    affectsPotdScorer: boolean;
+  }> {
     return Array.from(this._protectiveClamps.entries()).map(([engineId, info]) => ({
       engineId,
       deltaPts: info.deltaPts,
       reason: info.reason,
       activatedAt: info.activatedAt,
+      affectsPotdScorer: info.affectsPotdScorer,
     }));
   }
 
   /**
-   * Purpose: Compute the active aggregate protective floor delta (capped at +5 pts).
+   * Purpose: Compute the active aggregate protective floor delta (capped at +5 pts) for POTD-dependent engines.
    * Inputs: None.
-   * Outputs: 0 when healthy, or positive integer up to 5 when at least one circuit breaker is active.
+   * Outputs: 0 when healthy or only isolated non-POTD engines are clamped, or positive integer up to 5.
    * Edge cases: Never mutates `_cachedThreshold` so baseline calibration remains unpolluted.
    */
   getProtectiveClampDelta(): number {
     if (this._protectiveClamps.size === 0) return 0;
     let maxDelta = 0;
     for (const c of this._protectiveClamps.values()) {
+      if (c.affectsPotdScorer === false) continue;
       if (c.deltaPts > maxDelta) maxDelta = c.deltaPts;
     }
     return Math.min(5, maxDelta);
@@ -454,6 +475,75 @@ class ScorerCalibrationService {
       cachedThreshold: this._cachedThreshold ?? DEFAULT_THRESHOLD,
       calibration_version: CALIBRATION_VERSION,
     };
+  }
+
+  /**
+   * Purpose: Restore the global equity scorer minimum threshold to a prior champion value (rollback).
+   * Inputs: targetThreshold (clamped [MIN_FLOOR, MAX_CAP]), reason, actor (default "SYSTEM").
+   * Outputs: { previousThreshold, restoredThreshold }.
+   * Edge cases: Updates in-memory cache, Redis, DB `adminSettings`, bumps epoch, and writes WORM audit log.
+   */
+  async restoreThreshold(
+    targetThreshold: number,
+    reason: string,
+    actor = "SYSTEM",
+  ): Promise<{ previousThreshold: number; restoredThreshold: number }> {
+    const previousThreshold = await this.getMinThreshold();
+    const restoredThreshold = Math.min(MAX_CAP, Math.max(MIN_FLOOR, Math.round(targetThreshold)));
+    const timestampIso = new Date().toISOString();
+
+    try {
+      const { getSharedRedis } = await import("../utils/redis-client");
+      const redis = await getSharedRedis();
+      if (redis) {
+        await redis.setEx(REDIS_KEY, REDIS_TTL, String(restoredThreshold));
+        await redis.setEx(CALIBRATION_EPOCH_KEY, REDIS_TTL, timestampIso);
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    await this._bumpCalibrationEpochAsync(timestampIso);
+
+    try {
+      const { db } = await import("../db");
+      const { adminSettings } = await import("@shared/schema");
+      const { eq } = await import("drizzle-orm");
+      const existing = await db
+        .select({ id: adminSettings.id })
+        .from(adminSettings)
+        .where(eq(adminSettings.key, REDIS_KEY))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(adminSettings)
+          .set({ value: restoredThreshold, updatedAt: new Date() })
+          .where(eq(adminSettings.key, REDIS_KEY));
+      } else {
+        await db.insert(adminSettings).values({
+          key: REDIS_KEY,
+          value: restoredThreshold,
+          description: "Calibrated SCORER_MIN_THRESHOLD for Stock Strategy alpha generation",
+        });
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    this._cachedThreshold = restoredThreshold;
+    this._cachedThresholdExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
+    this._lastCalibrated = timestampIso;
+
+    await appendEngineCalibrationAuditLog({
+      action: "SCORER_THRESHOLD_ROLLBACK",
+      entityType: "engine_calibration",
+      entityId: REDIS_KEY,
+      previousState: { threshold: previousThreshold },
+      newState: { threshold: restoredThreshold },
+      metadata: { reason, actor, calibration_version: CALIBRATION_VERSION },
+    });
+
+    return { previousThreshold, restoredThreshold };
   }
 
   /**

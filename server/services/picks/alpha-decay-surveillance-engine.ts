@@ -87,7 +87,14 @@ export class AlphaDecaySurveillanceEngine {
 			[key: string]: any;
 		},
 		currentPrice?: number,
-		options?: { highestPriceSeen?: number; daysHeldOverride?: number },
+		options?: {
+			highestPriceSeen?: number;
+			daysHeldOverride?: number;
+			/** Optional adaptive profit retention floor (%) calibrated by evaluateAlphaDecayCounterfactual (clamped [35, 65]) */
+			adaptiveRetentionFloorPct?: number;
+			/** Optional daily ATR as % of price to normalize stop-proximity warnings */
+			atrPct?: number;
+		},
 	): AlphaDecayEvaluation {
 		const calculationTimestamp = new Date().toISOString();
 
@@ -158,18 +165,31 @@ export class AlphaDecaySurveillanceEngine {
 			score -= 20; // Severe thesis stagnation
 		}
 
-		// 2. Profit Surrender Penalization: Gave back >50% of peak gains
-		if (highestGainPct >= 5 && profitRetentionPct < 50) {
+		// 2. Profit Surrender Penalization: Gave back > (100 - retentionFloor)% of peak gains
+		const retentionFloorPct =
+			typeof options?.adaptiveRetentionFloorPct === "number" &&
+			Number.isFinite(options.adaptiveRetentionFloorPct)
+				? Math.min(65, Math.max(35, options.adaptiveRetentionFloorPct))
+				: 50;
+		if (highestGainPct >= 5 && profitRetentionPct < retentionFloorPct) {
 			score -= 35; // Momentum exhausted / significant profit surrender
-		} else if (highestGainPct >= 3 && profitRetentionPct < 70) {
+		} else if (highestGainPct >= 3 && profitRetentionPct < Math.min(85, retentionFloorPct + 20)) {
 			score -= 20;
 		}
 
-		// 3. Proximity to Stoploss
+		// 3. Proximity to Stoploss (ATR-normalized when caller supplies atrPct)
 		const distToStopPct = curP > 0 ? Math.abs((curP - stoplossP) / curP) * 100 : 100;
-		if (distToStopPct < 1.5) {
+		const nearStopBandPct =
+			typeof options?.atrPct === "number" && Number.isFinite(options.atrPct) && options.atrPct > 0
+				? Math.max(1.0, options.atrPct * 0.75)
+				: 1.5;
+		const watchStopBandPct =
+			typeof options?.atrPct === "number" && Number.isFinite(options.atrPct) && options.atrPct > 0
+				? Math.max(2.0, options.atrPct * 1.5)
+				: 3.0;
+		if (distToStopPct < nearStopBandPct) {
 			score -= 30;
-		} else if (distToStopPct < 3.0) {
+		} else if (distToStopPct < watchStopBandPct) {
 			score -= 15;
 		}
 
@@ -249,6 +269,173 @@ export class AlphaDecaySurveillanceEngine {
 			},
 		};
 	}
+}
+
+export interface AlphaDecayCounterfactualSample {
+	instrumentName: string;
+	action: AlphaPrescriptiveAction;
+	actionPrice: number;
+	forwardPrice5d?: number | null;
+	forwardPrice15d?: number | null;
+	isCreditStrategy?: boolean;
+}
+
+export interface AlphaDecayCounterfactualReport {
+	engine_version: string;
+	calculation_timestamp: string;
+	inputs_used: {
+		totalActions: number;
+		minSampleForAdaptation: number;
+	};
+	formula_applied: string;
+	intermediate_steps: {
+		prematureStopThresholdPct: number;
+		baselineRetentionFloorPct: number;
+	};
+	totalActions: number;
+	prematureStopCount: number;
+	prematureStopRatePct: number;
+	avgSavedDrawdownPct: number;
+	avgMissedUpsidePct: number;
+	netCounterfactualAlphaPct: number;
+	recommendedRetentionFloorPct: number;
+	rationale: string;
+	byAction: Record<
+		string,
+		{
+			count: number;
+			prematureStopRatePct: number;
+			avgSavedDrawdownPct: number;
+			avgMissedUpsidePct: number;
+		}
+	>;
+}
+
+/**
+ * Purpose: Evaluate whether past AlphaDecay trailing-stop / tactical-exit actions saved drawdown
+ *          or prematurely choked winning positions, recommending a bounded retention floor.
+ * Inputs: samples - array of AlphaDecayCounterfactualSample with forward prices (+5d/+15d).
+ * Outputs: AlphaDecayCounterfactualReport with recommendedRetentionFloorPct in {40, 50, 55}.
+ * Edge cases: Holds baseline 50% retention floor when < 10 valid samples are provided.
+ */
+export function evaluateAlphaDecayCounterfactual(
+	samples: ReadonlyArray<AlphaDecayCounterfactualSample>,
+): AlphaDecayCounterfactualReport {
+	const r2 = (n: number) => Math.round(n * 100) / 100;
+	const MIN_SAMPLE = 10;
+	const PREMATURE_MOVE_PCT = 3.0;
+	const BASELINE_FLOOR = 50;
+
+	const valid = samples.filter((s) => {
+		const fwd = s.forwardPrice15d ?? s.forwardPrice5d;
+		return (
+			Number.isFinite(s.actionPrice) &&
+			s.actionPrice > 0 &&
+			typeof fwd === "number" &&
+			Number.isFinite(fwd) &&
+			fwd > 0
+		);
+	});
+
+	if (valid.length === 0) {
+		return {
+			engine_version: ALPHA_DECAY_VERSION,
+			calculation_timestamp: new Date().toISOString(),
+			inputs_used: { totalActions: 0, minSampleForAdaptation: MIN_SAMPLE },
+			formula_applied:
+				"Counterfactual AlphaDecay Evaluation: netAlpha = avgSavedDrawdown - avgMissedUpside; relax floor to 40% if prematureStopRate > 45% & netAlpha < 0, tighten to 55% if < 25% & netAlpha > 1.5%",
+			intermediate_steps: {
+				prematureStopThresholdPct: PREMATURE_MOVE_PCT,
+				baselineRetentionFloorPct: BASELINE_FLOOR,
+			},
+			totalActions: 0,
+			prematureStopCount: 0,
+			prematureStopRatePct: 0,
+			avgSavedDrawdownPct: 0,
+			avgMissedUpsidePct: 0,
+			netCounterfactualAlphaPct: 0,
+			recommendedRetentionFloorPct: BASELINE_FLOOR,
+			rationale: "No valid counterfactual samples — maintaining baseline 50% profit retention floor.",
+			byAction: {},
+		};
+	}
+
+	let prematureStopCount = 0;
+	let totalSaved = 0;
+	let totalMissed = 0;
+	const actionAgg = new Map<string, { count: number; premature: number; saved: number; missed: number }>();
+
+	for (const s of valid) {
+		const fwd = (s.forwardPrice15d ?? s.forwardPrice5d) as number;
+		const postActionMovePct = s.isCreditStrategy
+			? ((s.actionPrice - fwd) / s.actionPrice) * 100
+			: ((fwd - s.actionPrice) / s.actionPrice) * 100;
+		const savedDrawdownPct = Math.max(0, -postActionMovePct);
+		const missedUpsidePct = Math.max(0, postActionMovePct);
+		const isPremature = postActionMovePct >= PREMATURE_MOVE_PCT;
+
+		if (isPremature) prematureStopCount++;
+		totalSaved += savedDrawdownPct;
+		totalMissed += missedUpsidePct;
+
+		const bucket = actionAgg.get(s.action) ?? { count: 0, premature: 0, saved: 0, missed: 0 };
+		bucket.count++;
+		if (isPremature) bucket.premature++;
+		bucket.saved += savedDrawdownPct;
+		bucket.missed += missedUpsidePct;
+		actionAgg.set(s.action, bucket);
+	}
+
+	const n = valid.length;
+	const prematureStopRatePct = r2((prematureStopCount / n) * 100);
+	const avgSavedDrawdownPct = r2(totalSaved / n);
+	const avgMissedUpsidePct = r2(totalMissed / n);
+	const netCounterfactualAlphaPct = r2(avgSavedDrawdownPct - avgMissedUpsidePct);
+
+	let recommendedRetentionFloorPct = BASELINE_FLOOR;
+	let rationale = `Balanced counterfactual efficacy (net ${netCounterfactualAlphaPct >= 0 ? "+" : ""}${netCounterfactualAlphaPct}%, premature stops ${prematureStopRatePct}%) — holding 50% retention floor.`;
+	if (n >= MIN_SAMPLE) {
+		if (prematureStopRatePct > 45 && netCounterfactualAlphaPct < 0) {
+			recommendedRetentionFloorPct = 40;
+			rationale = `Trailing stops choking winners (${prematureStopRatePct}% premature exits, net ${netCounterfactualAlphaPct}%) — relax retention floor to 40%.`;
+		} else if (prematureStopRatePct < 25 && netCounterfactualAlphaPct > 1.5) {
+			recommendedRetentionFloorPct = 55;
+			rationale = `Strong drawdown protection (${prematureStopRatePct}% premature exits, net +${netCounterfactualAlphaPct}%) — tighten retention floor to 55%.`;
+		}
+	} else {
+		rationale = `Incubating sample (${n} < ${MIN_SAMPLE} actions) — holding baseline 50% retention floor.`;
+	}
+
+	const byAction: AlphaDecayCounterfactualReport["byAction"] = {};
+	for (const [act, b] of actionAgg.entries()) {
+		byAction[act] = {
+			count: b.count,
+			prematureStopRatePct: r2((b.premature / b.count) * 100),
+			avgSavedDrawdownPct: r2(b.saved / b.count),
+			avgMissedUpsidePct: r2(b.missed / b.count),
+		};
+	}
+
+	return {
+		engine_version: ALPHA_DECAY_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		inputs_used: { totalActions: n, minSampleForAdaptation: MIN_SAMPLE },
+		formula_applied:
+			"Counterfactual AlphaDecay Evaluation: netAlpha = avgSavedDrawdown - avgMissedUpside; relax floor to 40% if prematureStopRate > 45% & netAlpha < 0, tighten to 55% if < 25% & netAlpha > 1.5%",
+		intermediate_steps: {
+			prematureStopThresholdPct: PREMATURE_MOVE_PCT,
+			baselineRetentionFloorPct: BASELINE_FLOOR,
+		},
+		totalActions: n,
+		prematureStopCount,
+		prematureStopRatePct,
+		avgSavedDrawdownPct,
+		avgMissedUpsidePct,
+		netCounterfactualAlphaPct,
+		recommendedRetentionFloorPct,
+		rationale,
+		byAction,
+	};
 }
 
 export const alphaDecaySurveillanceEngine = new AlphaDecaySurveillanceEngine();

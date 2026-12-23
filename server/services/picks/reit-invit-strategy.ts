@@ -6,6 +6,12 @@ import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import { unifiedStockPriceService } from "../unified-stock-price-service";
+import {
+	computeApprovedSignalBoost,
+	computeLearnedSignalPenalty,
+	selectThresholdQualifiedCandidates,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 /**
  * Phase 1 fix: Score a REIT/InvIT by multiple signals.
@@ -57,6 +63,13 @@ function scoreREIT(reit: any): number {
 	)
 		score += 4;
 
+	const reitSignalSpecs = [
+		{ signal: "ytm", isActive: yield_ >= 8.0, weightPts: 20 },
+		{ signal: "compositeScore", isActive: score >= 70, weightPts: 10 },
+	];
+	score -= computeLearnedSignalPenalty(reitSignalSpecs, 6);
+	score += computeApprovedSignalBoost(reitSignalSpecs, 6);
+
 	return Math.max(score, 1); // always > 0 so sorting works
 }
 
@@ -65,6 +78,7 @@ export class REITInvITStrategy extends BaseStrategy {
 
 	async generate(context: StrategyContext): Promise<DailyPickData | null> {
 		try {
+			await warmSignalWeightOverrides();
 			// ── Fetch active REITs & InvITs from authoritative DB tables (fail closed if empty) ──
 			let all: any[] = [];
 			try {
@@ -145,9 +159,31 @@ export class REITInvITStrategy extends BaseStrategy {
 			const pool = freshPool.length > 0 ? freshPool : all;
 
 			// Phase 1 fix: Score all candidates and pick the highest scoring one
-			const scored = pool
+			const allScored = pool
 				.map((r) => ({ r, score: scoreREIT(r) }))
 				.sort((a, b) => b.score - a.score);
+
+			// Scale calibrated threshold proportionally to REIT/InvIT strategy's ~65-pt max range
+			const scaledReitThreshold =
+				typeof context.minThreshold === "number" ? context.minThreshold * 0.65 : undefined;
+			const scored = selectThresholdQualifiedCandidates(
+				allScored,
+				(item) => item.score,
+				scaledReitThreshold,
+				20,
+			);
+
+			if (scored.length === 0) {
+				if (typeof context.minThreshold === "number" && allScored.length > 0) {
+					logger.warn("[REITInvITStrategy] No REIT/InvIT met calibrated minThreshold", {
+						event: "POTD_REIT_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						scaledThreshold: Math.round(scaledReitThreshold ?? 0),
+						topScore: allScored[0].score,
+					});
+				}
+				return null;
+			}
 
 			const top = scored[0].r;
 			const topScore = scored[0].score;

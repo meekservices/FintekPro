@@ -6,7 +6,9 @@ import { BaseStrategy } from "./base-strategy";
 import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import {
+	computeApprovedSignalBoost,
 	computeLearnedSignalPenalty,
+	selectThresholdQualifiedCandidates,
 	warmSignalWeightOverrides,
 } from "./signal-weight-overrides";
 
@@ -420,9 +422,24 @@ export class BondStrategy extends BaseStrategy {
 				})
 				.sort((a, b) => b.score - a.score);
 
-			if (scoredBonds.length === 0) return null;
+			const qualifiedBonds = selectThresholdQualifiedCandidates(
+				scoredBonds,
+				(item) => item.score,
+				context.minThreshold,
+				30,
+			);
+			if (qualifiedBonds.length === 0) {
+				if (typeof context.minThreshold === "number" && scoredBonds.length > 0) {
+					logger.warn("[BondStrategy] No bond met calibrated minThreshold", {
+						event: "POTD_BOND_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						topScore: scoredBonds[0].score,
+					});
+				}
+				return null;
+			}
 
-			const topBond = scoredBonds[0].bond;
+			const topBond = qualifiedBonds[0].bond;
 			const currentPrice = Number.parseFloat(topBond.cleanPrice || "0");
 			const ytm = topBond.yieldToMaturity
 				? Number.parseFloat(topBond.yieldToMaturity)
@@ -577,13 +594,12 @@ export class BondStrategy extends BaseStrategy {
 			score -= 8; // Wholesale institutional lot size (₹10 Lakhs ticket hurdle for retail)
 		}
 
-		score -= computeLearnedSignalPenalty(
-			[
-				{ signal: "ytm", isActive: ytm >= 8.0, weightPts: 20 },
-				{ signal: "maturityYears", isActive: yrs !== null && yrs >= 2 && yrs <= 5, weightPts: 8 },
-			],
-			6,
-		);
+		const bondSignalSpecs = [
+			{ signal: "ytm", isActive: ytm >= 8.0, weightPts: 20 },
+			{ signal: "maturityYears", isActive: yrs !== null && yrs >= 2 && yrs <= 5, weightPts: 8 },
+		];
+		score -= computeLearnedSignalPenalty(bondSignalSpecs, 6);
+		score += computeApprovedSignalBoost(bondSignalSpecs, 6);
 
 		return score;
 	}

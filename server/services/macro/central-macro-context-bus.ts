@@ -491,7 +491,7 @@ class CentralMacroContextBus extends EventEmitter {
       fleetDirectives: {
         mvoAssetTilts: {},
         screenerSectorFilter: [],
-        sorSlippageToleranceBps: 0,
+        sorSlippageToleranceBps: 15,
         modelHurdleRateBoost: 0,
         rebalancingBandMultiplier: 1.0,
       },

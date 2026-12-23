@@ -37,7 +37,109 @@ import { appendEngineCalibrationAuditLog } from "../utils/calibration-audit-logg
 
 export const LEARNING_CONFIG_KEY = "engine_learning_mode_config";
 export const LEARNING_RUNTIME_HISTORY_KEY = "engine_learning_runtime_history";
-export const LEARNING_ORCHESTRATOR_VERSION = "engine-learning-v1.1.0";
+export const CHAMPION_CHALLENGER_KEY = "engine_champion_challenger_state";
+export const LEARNING_ORCHESTRATOR_VERSION = "engine-learning-v1.3.0";
+
+export interface ChampionChallengerCheckpoint {
+  checkpointId: string;
+  engineId: string;
+  createdAt: string;
+  championThreshold: number;
+  challengerThreshold: number;
+  baselineHitRatePct: number;
+  baselineAlphaLiftPct: number;
+  baselineClosedCount: number;
+  status: "monitoring" | "promoted" | "rolled_back";
+  evaluatedAt?: string;
+  evaluationSummary?: string;
+  triggerReason: string;
+}
+
+/**
+ * Purpose: Deterministically evaluate an active Champion/Challenger checkpoint against post-change outcomes.
+ * Inputs: checkpoint, current ({ totalClosedPicks, hitRatePct, alphaLiftPct }), minNewClosedPicks (default 10).
+ * Outputs: Decision ("hold_monitoring" | "promote_challenger" | "rollback_to_champion") with deltas and rationale.
+ * Edge cases: Holds monitoring until at least `minNewClosedPicks` new closed picks accrue since checkpoint creation.
+ */
+export function evaluateChampionChallengerCheckpoint(
+  checkpoint: ChampionChallengerCheckpoint,
+  current: { totalClosedPicks: number; hitRatePct: number; alphaLiftPct: number },
+  minNewClosedPicks = 10,
+): {
+  decision: "hold_monitoring" | "promote_challenger" | "rollback_to_champion";
+  reason: string;
+  deltaClosed: number;
+  hitRateDeltaPct: number;
+  alphaLiftDeltaPct: number;
+} {
+  const deltaClosed = Math.max(0, current.totalClosedPicks - checkpoint.baselineClosedCount);
+  const hitRateDeltaPct = Math.round((current.hitRatePct - checkpoint.baselineHitRatePct) * 100) / 100;
+  const alphaLiftDeltaPct = Math.round((current.alphaLiftPct - checkpoint.baselineAlphaLiftPct) * 100) / 100;
+
+  if (deltaClosed < minNewClosedPicks) {
+    return {
+      decision: "hold_monitoring",
+      reason: `Monitoring challenger (${deltaClosed}/${minNewClosedPicks} new closed picks accrued).`,
+      deltaClosed,
+      hitRateDeltaPct,
+      alphaLiftDeltaPct,
+    };
+  }
+
+  if (hitRateDeltaPct <= -5.0 && alphaLiftDeltaPct <= -1.5) {
+    return {
+      decision: "rollback_to_champion",
+      reason: `Challenger degraded performance (hitRate ${hitRateDeltaPct.toFixed(1)}%, alphaLift ${alphaLiftDeltaPct.toFixed(2)}% over +${deltaClosed} picks); rolling back to champion threshold ${checkpoint.championThreshold}.`,
+      deltaClosed,
+      hitRateDeltaPct,
+      alphaLiftDeltaPct,
+    };
+  }
+
+  if (hitRateDeltaPct >= -1.0 && alphaLiftDeltaPct >= 0) {
+    return {
+      decision: "promote_challenger",
+      reason: `Challenger validated (hitRate ${hitRateDeltaPct >= 0 ? "+" : ""}${hitRateDeltaPct.toFixed(1)}%, alphaLift ${alphaLiftDeltaPct >= 0 ? "+" : ""}${alphaLiftDeltaPct.toFixed(2)}% over +${deltaClosed} picks).`,
+      deltaClosed,
+      hitRateDeltaPct,
+      alphaLiftDeltaPct,
+    };
+  }
+
+  if (deltaClosed >= minNewClosedPicks * 2) {
+    return alphaLiftDeltaPct < -1.0
+      ? {
+          decision: "rollback_to_champion",
+          reason: `Mixed sample matured (+${deltaClosed} picks) with negative alpha drift (${alphaLiftDeltaPct.toFixed(2)}%); rolling back to champion.`,
+          deltaClosed,
+          hitRateDeltaPct,
+          alphaLiftDeltaPct,
+        }
+      : {
+          decision: "promote_challenger",
+          reason: `Mixed sample matured (+${deltaClosed} picks) within acceptable alpha tolerance (${alphaLiftDeltaPct.toFixed(2)}%); promoting challenger.`,
+          deltaClosed,
+          hitRateDeltaPct,
+          alphaLiftDeltaPct,
+        };
+  }
+
+  return {
+    decision: "hold_monitoring",
+    reason: `Mixed challenger telemetry (hitRate ${hitRateDeltaPct.toFixed(1)}%, alphaLift ${alphaLiftDeltaPct.toFixed(2)}%); extending monitoring to ${minNewClosedPicks * 2} new picks.`,
+    deltaClosed,
+    hitRateDeltaPct,
+    alphaLiftDeltaPct,
+  };
+}
+
+/** Engine telemetry categories whose critical drift directly threatens POTD scoring integrity. */
+export const POTD_SCORER_DEPENDENT_CATEGORIES = new Set<string>([
+  "Alpha Generation",
+  "Advisory",
+  "Data Quality",
+  "Risk & Regime",
+]);
 
 export interface LearningConfig {
   isLearningModeActive: boolean;
@@ -88,6 +190,7 @@ export interface EngineLearningState {
     deltaPts: number;
     reason: string;
     activatedAt: string;
+    affectsPotdScorer?: boolean;
   }>;
   engines: EngineLearningHealth[];
   recentCalibrations: Array<{
@@ -133,10 +236,36 @@ class EngineLearningOrchestrator {
   private driftAlerts: EngineLearningState["driftAlerts"] = [];
   private activeCircuitBreakers = new Map<
     string,
-    { engineId: string; deltaPts: number; reason: string; activatedAt: string }
+    { engineId: string; deltaPts: number; reason: string; activatedAt: string; affectsPotdScorer?: boolean }
   >();
+  private championChallengerHistory: ChampionChallengerCheckpoint[] = [];
   private isCycleRunning = false;
   private lastEfficacyReport: SignalEfficacyReport | null = null;
+
+  private async persistChampionChallengerHistory(): Promise<void> {
+    this.championChallengerHistory = this.championChallengerHistory.slice(-20);
+    try {
+      const existing = await db
+        .select({ id: adminSettings.id })
+        .from(adminSettings)
+        .where(eq(adminSettings.key, CHAMPION_CHALLENGER_KEY))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(adminSettings)
+          .set({ value: this.championChallengerHistory as unknown as Record<string, unknown>, updatedAt: new Date() })
+          .where(eq(adminSettings.key, CHAMPION_CHALLENGER_KEY));
+      } else {
+        await db.insert(adminSettings).values({
+          key: CHAMPION_CHALLENGER_KEY,
+          value: this.championChallengerHistory as unknown as Record<string, unknown>,
+          description: "Champion/Challenger shadow validation checkpoints and rollback ledger",
+        });
+      }
+    } catch {
+      /* non-fatal */
+    }
+  }
 
   /**
    * Purpose: Record a drift alert in a bounded, deduplicated ring buffer (max 50 entries, 1h dedup window).
@@ -240,10 +369,21 @@ class EngineLearningOrchestrator {
                 cb.engineId,
                 cb.deltaPts,
                 cb.reason || "Restored active drift circuit breaker",
+                { affectsPotdScorer: cb.affectsPotdScorer ?? true },
               );
             }
           }
         }
+      }
+
+      // Hydrate Champion/Challenger shadow checkpoint history
+      const ccRows = await db
+        .select()
+        .from(adminSettings)
+        .where(eq(adminSettings.key, CHAMPION_CHALLENGER_KEY))
+        .limit(1);
+      if (ccRows.length > 0 && Array.isArray(ccRows[0].value)) {
+        this.championChallengerHistory = (ccRows[0].value as ChampionChallengerCheckpoint[]).slice(-20);
       }
     } catch (err: any) {
       logger.warn("[EngineLearningOrchestrator] Failed to load config/report from DB, using defaults", {
@@ -738,6 +878,121 @@ class EngineLearningOrchestrator {
         category: "Portfolio",
         defaultCalibration: "Geometric TWRR, Modified Dietz & Brinson-Fachler Active Return Attribution Active",
       },
+      "ai-ml-scoring-engine": {
+        name: "AI/ML Quantitative Scoring Engine",
+        category: "AI Orchestration",
+        defaultCalibration: "Ensemble Feature Weighting & Confidence Calibration Active",
+      },
+      "ai-stock-recommendation": {
+        name: "AI Stock Recommendation Service",
+        category: "Alpha Generation",
+        defaultCalibration: "Multi-Factor Equity Scoring & Calibrated Gate Active",
+      },
+      "alpaca-trading-engine": {
+        name: "Alpaca Global Trading Engine",
+        category: "Transaction",
+        defaultCalibration: "US Equity Order Routing, Pre-Trade RMS & Fill Sync Active",
+      },
+      "model-portfolio-execution-manager": {
+        name: "Model Portfolio Execution Manager",
+        category: "Execution & Rebalancing",
+        defaultCalibration: "Pilot Slippage, Turnover & Execution Circuit-Breaker Active",
+      },
+      "proposal-orchestrator": {
+        name: "Advisory Proposal Orchestrator",
+        category: "AI Orchestration",
+        defaultCalibration: "End-to-End Suitability, Allocation & Proposal Pipeline Active",
+      },
+      "proposal-execution-engine": {
+        name: "Proposal Execution Engine",
+        category: "Execution & Rebalancing",
+        defaultCalibration: "HITL-Approved Order Basket Sequencing & Idempotency Active",
+      },
+      "research-copilot-engine": {
+        name: "Unified FASP-AI Research Copilot Engine",
+        category: "AI Orchestration",
+        defaultCalibration: "Grounded Multi-Source Synthesis & Citation Verification Active",
+      },
+      "chart-vision-engine": {
+        name: "Multimodal Chart Vision & Technical Setup Engine",
+        category: "AI Orchestration",
+        defaultCalibration: "Pattern Recognition & Confidence-Gated Technical Signals Active",
+      },
+      "concall-filing-ai": {
+        name: "Earnings Concall & Exchange Filing AI Engine",
+        category: "AI Orchestration",
+        defaultCalibration: "Filing Sentiment & Key-Driver Extraction Active",
+      },
+      "nl-screener-compiler": {
+        name: "Natural-Language-to-Screener Deterministic Compiler",
+        category: "Alpha Generation",
+        defaultCalibration: "Zero-Injection Deterministic DSL Compilation Active",
+      },
+      "sovereign-yield-curve": {
+        name: "India Sovereign Yield Curve (2Y/5Y/10Y) Dynamic SSOT Engine",
+        category: "Data Quality",
+        defaultCalibration: "FBIL/CCIL G-Sec Term Structure & Spread Calibration Active",
+      },
+      "central-bank-policy-service": {
+        name: "Central Bank Policy Rate SSOT",
+        category: "Risk & Regime",
+        defaultCalibration: "RBI/Fed/ECB Policy Rate & Stance Synchronization Active",
+      },
+      "dollar-index-service": {
+        name: "US Dollar Index (DXY) Engine",
+        category: "Risk & Regime",
+        defaultCalibration: "DXY FX Basket & Global Liquidity Regime Signal Active",
+      },
+      "india-cpi-engine": {
+        name: "India CPI Inflation Service",
+        category: "Risk & Regime",
+        defaultCalibration: "MoSPI CPI Headline/Core Inflation Regime Tracking Active",
+      },
+      "us-macro-indicators": {
+        name: "US Macro Indicators Service",
+        category: "Risk & Regime",
+        defaultCalibration: "FRED Treasury Yields, Payrolls & CPI Feed Active",
+      },
+      "institutional-tearsheet": {
+        name: "Screener Institutional Tear-Sheet Engine",
+        category: "Alpha Generation",
+        defaultCalibration: "Factor Attribution, Valuation & Risk Tear-Sheet Active",
+      },
+      "multi-leg-fill-recovery": {
+        name: "Multi-Leg Fill Recovery State Machine",
+        category: "Transaction",
+        defaultCalibration: "Slippage-Capped Phase-2 Chase & Orphan-Leg Rollback Active",
+      },
+      "iris-transaction-engine": {
+        name: "IRIS Transaction Engine",
+        category: "Transaction",
+        defaultCalibration: "MF/Bond Order Lifecycle & Idempotent Sync Active",
+      },
+      "transaction-automation-engine": {
+        name: "Transaction Automation Engine",
+        category: "Transaction",
+        defaultCalibration: "SIP/STP/SWP Schedule Execution & Retry Guard Active",
+      },
+      "transaction-orchestrator": {
+        name: "Unified Transaction Orchestrator",
+        category: "Transaction",
+        defaultCalibration: "Cross-Asset Pre-Trade Compliance & Routing Active",
+      },
+      "user-intent-prewarm-engine": {
+        name: "User Intent Prewarm Engine",
+        category: "AI Orchestration",
+        defaultCalibration: "Predictive SWR Cache Pre-Warming Active",
+      },
+      "etrade-schedule-fa-engine": {
+        name: "E*TRADE Schedule FA & US Estate Tax Engine",
+        category: "Compliance",
+        defaultCalibration: "FY Foreign Asset Peak/Closing Valuation & Schedule FA Active",
+      },
+      "fail-orchestrator": {
+        name: "FintekPro AI Lifecycle Orchestrator",
+        category: "AI Orchestration",
+        defaultCalibration: "Fail-Closed Governance, Kill-Switch & Fallback Routing Active",
+      },
     };
 
     // Index all statuses by engineId
@@ -978,15 +1233,72 @@ class EngineLearningOrchestrator {
             );
           }
           if (calibrationResult.action !== "held") {
+            const nowIso = new Date().toISOString();
             this.recentCalibrations.push({
               engineId: "pick-of-the-day",
               action: `${calibrationResult.action.toUpperCase()} Equity Scorer Threshold to ${calibrationResult.newThreshold}`,
               reason: `Equity hit rate: ${targetHitRate.toFixed(1)}% on ${targetClosedCount} closed picks`,
-              timestamp: new Date().toISOString(),
+              timestamp: nowIso,
             });
+            // Register Champion/Challenger monitoring checkpoint for the new threshold
+            this.championChallengerHistory.push({
+              checkpointId: `cc-${Date.now()}`,
+              engineId: "pick-of-the-day",
+              createdAt: nowIso,
+              championThreshold: calibrationResult.previousThreshold,
+              challengerThreshold: calibrationResult.newThreshold,
+              baselineHitRatePct: efficacyReport.overallHitRate,
+              baselineAlphaLiftPct: efficacyReport.alphaLiftPct,
+              baselineClosedCount: efficacyReport.totalClosedPicks,
+              status: "monitoring",
+              triggerReason: `Auto-calibration ${calibrationResult.action}: ${calibrationResult.previousThreshold} -> ${calibrationResult.newThreshold}`,
+            });
+            await this.persistChampionChallengerHistory();
           }
         } catch (err: any) {
           logger.warn("[EngineLearningOrchestrator] Scorer calibration failed", { error: err?.message });
+        }
+      }
+
+      // ── Step 2b: Evaluate Active Champion/Challenger Checkpoint (Auto-Rollback Guard) ──
+      if (canAutoMutate && efficacyReport) {
+        const activeIdx = [...this.championChallengerHistory]
+          .reverse()
+          .findIndex((c) => c.status === "monitoring");
+        if (activeIdx >= 0) {
+          const idx = this.championChallengerHistory.length - 1 - activeIdx;
+          const active = this.championChallengerHistory[idx];
+          const evalRes = evaluateChampionChallengerCheckpoint(active, {
+            totalClosedPicks: efficacyReport.totalClosedPicks,
+            hitRatePct: efficacyReport.overallHitRate,
+            alphaLiftPct: efficacyReport.alphaLiftPct,
+          });
+          if (evalRes.decision === "rollback_to_champion") {
+            await scorerCalibrationService.restoreThreshold(active.championThreshold, evalRes.reason, "SYSTEM_CC_GUARD");
+            active.status = "rolled_back";
+            active.evaluatedAt = new Date().toISOString();
+            active.evaluationSummary = evalRes.reason;
+            this.recentCalibrations.push({
+              engineId: active.engineId,
+              action: "CHAMPION_CHALLENGER_ROLLBACK",
+              reason: evalRes.reason,
+              timestamp: active.evaluatedAt,
+            });
+            await appendEngineCalibrationAuditLog({
+              action: "CHAMPION_CHALLENGER_ROLLBACK",
+              entityType: "champion_challenger",
+              entityId: active.checkpointId,
+              previousState: { threshold: active.challengerThreshold },
+              newState: { threshold: active.championThreshold },
+              metadata: evalRes,
+            });
+            await this.persistChampionChallengerHistory();
+          } else if (evalRes.decision === "promote_challenger") {
+            active.status = "promoted";
+            active.evaluatedAt = new Date().toISOString();
+            active.evaluationSummary = evalRes.reason;
+            await this.persistChampionChallengerHistory();
+          }
         }
       }
 
@@ -1116,6 +1428,36 @@ class EngineLearningOrchestrator {
               executionMode: pilot.executionMode,
               avgSlippageBps: pilot.avgSlippageBps,
             });
+            if (canAutoMutate) {
+              try {
+                const { evaluatePersistedReplacementOutcomes } = await import("./model-portfolio-optimizer");
+                if (typeof evaluatePersistedReplacementOutcomes === "function") {
+                  const repCal = await evaluatePersistedReplacementOutcomes();
+                  if (repCal.posture !== "incubating" && repCal.posture !== "steady") {
+                    this.recentCalibrations.push({
+                      engineId: "model-portfolio-optimizer",
+                      action: `REPLACEMENT_${repCal.posture.toUpperCase()} (minConf=${repCal.minConfidenceForReplace})`,
+                      reason: repCal.rationale,
+                      timestamp: repCal.calculation_timestamp,
+                    });
+                  }
+                }
+              } catch { /* non-fatal */ }
+              try {
+                const { modelPortfolioAlgoService } = await import("./model-portfolio-algo-service");
+                if (typeof modelPortfolioAlgoService?.calibrateFromRecentTransactions === "function") {
+                  const algoCal = await modelPortfolioAlgoService.calibrateFromRecentTransactions(30);
+                  if (algoCal.posture !== "incubating" && algoCal.posture !== "steady") {
+                    this.recentCalibrations.push({
+                      engineId: "model-portfolio-algo",
+                      action: `ALGO_${algoCal.posture.toUpperCase()} (slip=${algoCal.calibratedSlippageTolerancePct}%, drift=${algoCal.calibratedDriftThresholdPct}%)`,
+                      reason: algoCal.rationale,
+                      timestamp: algoCal.calculation_timestamp,
+                    });
+                  }
+                }
+              } catch { /* non-fatal */ }
+            }
           } catch (err: any) {
             logger.warn("[EngineLearningOrchestrator] Model portfolio execution audit non-fatal", { error: err?.message });
           }
@@ -1165,6 +1507,25 @@ class EngineLearningOrchestrator {
                 reason: calibration.reason,
                 timestamp: new Date().toISOString(),
               });
+            }
+            if (
+              canAutoMutate &&
+              efficacyReport &&
+              typeof aiPortfolioOptimizer.calibrateFromPickOutcomes === "function"
+            ) {
+              const haircutCal = aiPortfolioOptimizer.calibrateFromPickOutcomes({
+                totalClosedPicks: efficacyReport.totalClosedPicks,
+                overallHitRate: efficacyReport.overallHitRate,
+                overallAvgReturn: efficacyReport.overallAvgReturn,
+              });
+              if (haircutCal.calibrated) {
+                this.recentCalibrations.push({
+                  engineId: "ai-portfolio-optimizer",
+                  action: `RETURN_HAIRCUT_${haircutCal.action.toUpperCase()} (${haircutCal.returnHaircut.toFixed(2)}x)`,
+                  reason: haircutCal.reason,
+                  timestamp: haircutCal.calculation_timestamp,
+                });
+              }
             }
             logger.info("[EngineLearningOrchestrator] AI Portfolio Optimizer audited in self-improvement cycle", {
               totalOptimizations: learningMetrics.totalOptimizations,
@@ -1243,18 +1604,27 @@ class EngineLearningOrchestrator {
           }
 
           if (!this.activeCircuitBreakers.has(s.engineId)) {
+            const affectsPotdScorer = POTD_SCORER_DEPENDENT_CATEGORIES.has(s.category);
             const reason = `Dynamic quality score breached critical threshold (${s.avgQualityScore}% / errorRate ${s.errorRate})`;
             const breaker = {
               engineId: s.engineId,
-              deltaPts: 5,
+              deltaPts: affectsPotdScorer ? 5 : 0,
               reason,
               activatedAt: nowIso,
+              affectsPotdScorer,
             };
             this.activeCircuitBreakers.set(s.engineId, breaker);
-            scorerCalibrationService.setProtectiveClamp(s.engineId, 5, reason);
+            scorerCalibrationService.setProtectiveClamp(
+              s.engineId,
+              affectsPotdScorer ? 5 : 0,
+              reason,
+              { affectsPotdScorer },
+            );
             this.recentCalibrations.push({
               engineId: s.engineId,
-              action: "CIRCUIT_BREAKER_CONFIDENCE_FLOOR_ELEVATED (+5 pts)",
+              action: affectsPotdScorer
+                ? "CIRCUIT_BREAKER_CONFIDENCE_FLOOR_ELEVATED (+5 pts)"
+                : "ENGINE_CIRCUIT_BREAKER_ISOLATED (POTD unaffected)",
               reason,
               timestamp: nowIso,
             });
@@ -1265,7 +1635,8 @@ class EngineLearningOrchestrator {
               previousState: { clamped: false },
               newState: {
                 clamped: true,
-                deltaPts: 5,
+                affectsPotdScorer,
+                deltaPts: affectsPotdScorer ? 5 : 0,
                 avgQualityScore: s.avgQualityScore,
                 errorRate: s.errorRate,
               },
@@ -1585,6 +1956,84 @@ class EngineLearningOrchestrator {
     });
 
     return { probedCount: probeReports.length, durationMs, reports: probeReports };
+  }
+
+  /**
+   * Purpose: Return HITL governance summary (pending offensive weight hints, approved boosts, and Champion/Challenger checkpoints).
+   * Inputs: None.
+   * Outputs: Governance summary object for Admin UI review.
+   * Edge cases: Returns empty arrays/maps safely when caches are cold.
+   */
+  async getGovernanceSummary() {
+    const { warmApprovedSignalBoosts } = await import("./picks/signal-weight-overrides");
+    const approvedBoosts = await warmApprovedSignalBoosts();
+    const hints = this.lastEfficacyReport?.scoringWeightHints ?? [];
+    const pendingBoostHints = hints.filter((h) => h.suggestedAction === "increase");
+    const activeCheckpoint =
+      [...this.championChallengerHistory].reverse().find((c) => c.status === "monitoring") ?? null;
+    return {
+      pendingBoostHints,
+      approvedBoosts,
+      activeCheckpoint,
+      checkpointHistory: this.championChallengerHistory.slice(-10).reverse(),
+      orchestratorVersion: LEARNING_ORCHESTRATOR_VERSION,
+    };
+  }
+
+  /**
+   * Purpose: Open a monitoring checkpoint when an admin approves an offensive signal weight boost.
+   * Inputs: signal, adminId.
+   * Outputs: Newly created ChampionChallengerCheckpoint.
+   * Edge cases: Snapshots current scorer threshold and latest efficacy metrics as baseline.
+   */
+  async openBoostCheckpoint(signal: string, adminId: string): Promise<ChampionChallengerCheckpoint> {
+    const currentThreshold = await scorerCalibrationService.getMinThreshold();
+    const cp: ChampionChallengerCheckpoint = {
+      checkpointId: `cc-boost-${Date.now()}`,
+      engineId: `potd-boost:${signal}`,
+      createdAt: new Date().toISOString(),
+      championThreshold: currentThreshold,
+      challengerThreshold: currentThreshold,
+      baselineHitRatePct: this.lastEfficacyReport?.overallHitRate ?? 0,
+      baselineAlphaLiftPct: this.lastEfficacyReport?.alphaLiftPct ?? 0,
+      baselineClosedCount: this.lastEfficacyReport?.totalClosedPicks ?? 0,
+      status: "monitoring",
+      triggerReason: `HITL approved offensive boost for signal '${signal}' by ${adminId}`,
+    };
+    this.championChallengerHistory.push(cp);
+    await this.persistChampionChallengerHistory();
+    return cp;
+  }
+
+  /**
+   * Purpose: Manually roll back the active scorer threshold to the latest champion checkpoint value.
+   * Inputs: adminId, reason (>=5 chars).
+   * Outputs: Rollback result including previousThreshold, restoredThreshold, and checkpointId.
+   * Edge cases: Throws if no monitoring/promoted checkpoint exists to roll back to.
+   */
+  async forceRollbackToChampion(adminId: string, reason: string) {
+    const target = [...this.championChallengerHistory]
+      .reverse()
+      .find((c) => c.status === "monitoring" || c.status === "promoted");
+    if (!target) {
+      throw new Error("No eligible Champion/Challenger checkpoint found to roll back.");
+    }
+    const res = await scorerCalibrationService.restoreThreshold(
+      target.championThreshold,
+      reason,
+      adminId,
+    );
+    target.status = "rolled_back";
+    target.evaluatedAt = new Date().toISOString();
+    target.evaluationSummary = `Manual rollback by ${adminId}: ${reason}`;
+    this.recentCalibrations.push({
+      engineId: target.engineId,
+      action: "MANUAL_CHAMPION_ROLLBACK",
+      reason: target.evaluationSummary,
+      timestamp: target.evaluatedAt,
+    });
+    await this.persistChampionChallengerHistory();
+    return { ...res, checkpointId: target.checkpointId };
   }
 }
 

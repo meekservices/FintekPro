@@ -34,7 +34,11 @@ import { telemetryBus } from "./engine-telemetry-bus";
 import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { riskEngine } from "./compliance/riskEngine";
 import { monthlyProfitTargetService } from "./own-account/monthly-profit-target-service";
-import { propTradeOutcomeLearner } from "./prop-trade-outcome-learner";
+import {
+	classifyPropSignalSource,
+	propTradeOutcomeLearner,
+	type PropSignalSourceBucket,
+} from "./prop-trade-outcome-learner";
 import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import { evaluateExchangeSurveillanceGate } from "./picks-data-quality-sentinel";
 import {
@@ -1556,6 +1560,8 @@ export function buildSequencedOptionSpreadBasket(params: {
 	expiryTag?: string;
 	lots?: number;
 	regime?: IntradayMarketRegime;
+	/** Optional TCA rolling slippage bps override per leg (defaults to DEFAULT_INDIA_SLIPPAGE_BPS) */
+	slippageBpsPerLeg?: number;
 	/** Optional live Upstox option-chain quotes keyed by `${strike}:${CE|PE}` */
 	optionChainQuotes?: ReadonlyMap<
 		string,
@@ -1740,6 +1746,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 		popPct,
 		maxProfitInr,
 		maxLossInr,
+		slippageBpsPerLeg: params.slippageBpsPerLeg,
 	});
 
 	const hasBuyHedge = sequencedLegs.some((l) => l.side === "buy" && l.executionPhase === 1);
@@ -3493,15 +3500,26 @@ class PropAlgoPaperEngine {
 					}
 
 					const eventGuard = evaluateMacroEventRiskMultiplier();
+					const spreadModifiers = propTradeOutcomeLearner.getEntryModifiersSync({
+						engineId: seed.engineId,
+						signalSource: "MULTI_LEG_OPTION_SPREAD",
+						regime: intradayRegime.regime,
+						segment: "NSE_FO",
+					});
+					const effectiveSpreadMult = Math.min(
+						1.15,
+						Math.max(0.35, sizingMultiplier * profitTargetGuard.multiplier * spreadModifiers.combinedMultiplier),
+					);
 					const spreadPlan = buildSequencedOptionSpreadBasket({
 						underlying: indexSym,
 						spotPrice: spotQuote.price,
 						dayChangePct: spotQuote.dayChangePct,
-						availableCapitalInr: Number(freshAccount.cashBalance) * profitTargetGuard.multiplier,
+						availableCapitalInr: Number(freshAccount.cashBalance) * effectiveSpreadMult,
 						regime:
 							eventGuard.forceDefinedRiskWings || profitTargetGuard.forceDefinedRisk
 								? "HIGH_VOL_STRESS"
 								: intradayRegime.regime,
+						slippageBpsPerLeg: spreadModifiers.effectiveSlippageBps,
 						optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
 					});
 
@@ -3599,6 +3617,7 @@ class PropAlgoPaperEngine {
 										allowShortOpen: leg.side === "sell",
 										requireConfirmedFill: isSpreadBrokerRouted,
 										skipSingleLegMarginCheck: isSpreadBrokerRouted, // Basket SPAN margin verified upfront
+										slippageBpsOverride: spreadModifiers.effectiveSlippageBps,
 										rationale: `${spreadPlan.strategyName} [${spreadPlan.structureType}, POP ${spreadPlan.popPct}%, E_net +₹${spreadPlan.expectedValueNetInr.toFixed(0)}] (${leg.reason}; slice ${childSlice.sliceIndex}/${childSlice.totalSlices}; SPAN relief ~${spreadPlan.estimatedSpanSavingsPct}%)`,
 										factors: [
 											"multi_leg_option_spread",
@@ -3606,6 +3625,9 @@ class PropAlgoPaperEngine {
 											spreadPlan.structureType,
 											`pop_${spreadPlan.popPct}pct`,
 											`phase_${leg.executionPhase}`,
+											`intraday_regime:${intradayRegime.regime}`,
+											`learned_posture:${spreadModifiers.posture}:${spreadModifiers.combinedMultiplier.toFixed(2)}x`,
+											`tca_slippage_bps:${spreadModifiers.effectiveSlippageBps}`,
 											"buy_hedge_first_span_optimized",
 											"net_expectancy_verified",
 										],
@@ -3791,6 +3813,16 @@ class PropAlgoPaperEngine {
 							.limit(1)
 					)[0];
 
+					const candidateSource: PropSignalSourceBucket = nativePick
+						? classifyPropSignalSource(nativePick.factors)
+						: "STRATEGY_FALLBACK";
+					const entryModifiers = propTradeOutcomeLearner.getEntryModifiersSync({
+						engineId: seed.engineId,
+						signalSource: candidateSource,
+						regime: intradayRegime.regime,
+						segment: seed.segment,
+					});
+
 					const eventGuard = evaluateMacroEventRiskMultiplier();
 					const maxLegNotional =
 						Number(freshAccount.initialCapital) * MAX_SINGLE_LEG_CAPITAL_PCT;
@@ -3798,18 +3830,17 @@ class PropAlgoPaperEngine {
 						Number(freshAccount.cashBalance) * 0.95,
 						maxLegNotional,
 					);
-					// Apply institutional volatility-targeted regime + macro event + closed-loop learner multiplier (strictly capped at 25% SOP leg ceiling)
+					// Apply institutional volatility-targeted regime + macro event + closed-loop learner modifiers (strictly capped at 25% SOP leg ceiling)
 					const combinedDynamicMult =
 						sizingMultiplier *
 						eventGuard.multiplier *
 						profitTargetGuard.multiplier *
-						learnedCal.sizingMultiplier;
+						entryModifiers.combinedMultiplier;
 					const deployableCash = Math.min(
 						baseDeployableCash * combinedDynamicMult,
 						maxLegNotional,
 					);
-					const slippageBps =
-						seed.segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
+					const slippageBps = entryModifiers.effectiveSlippageBps;
 					const qty = Math.floor(deployableCash / (chosen.price * (1 + slippageBps / 10000)));
 
 					// Cross-Pod Aggregate Concentration Guard (max 20% symbol / 35% sector across regional desk)
@@ -3831,7 +3862,7 @@ class PropAlgoPaperEngine {
 					const volStops = computeVolatilityScaledStops({
 						entryPrice: chosen.price,
 						dayChangePct: chosenDayChange,
-						atrStopMultiplier: learnedCal.atrStopMultiplier,
+						atrStopMultiplier: entryModifiers.atrStopMultiplier,
 					});
 
 					if (!concGuard.allowed) {
@@ -3855,12 +3886,16 @@ class PropAlgoPaperEngine {
 							signalPrice: chosen.price,
 							stopLossOverride: chosen.stopLoss ?? volStops.stopLossPrice,
 							targetPriceOverride: chosen.targetPrice ?? volStops.targetPrice,
-							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${learnedCal.sizingMultiplier.toFixed(2)}x (${learnedCal.posture}), ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%]`,
+							slippageBpsOverride: entryModifiers.effectiveSlippageBps,
+							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${entryModifiers.combinedMultiplier.toFixed(2)}x (${entryModifiers.posture}, src=${entryModifiers.signalSourceMultiplier.toFixed(2)}x, reg=${entryModifiers.regimeMultiplier.toFixed(2)}x), TCA: ${entryModifiers.effectiveSlippageBps}bps, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%]`,
 							factors: [
 								...chosen.factors,
 								`intraday_regime:${intradayRegime.regime}`,
 								`vol_target_mult:${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x`,
-								`learned_posture:${learnedCal.posture}:${learnedCal.sizingMultiplier.toFixed(2)}x`,
+								`learned_posture:${entryModifiers.posture}:${entryModifiers.combinedMultiplier.toFixed(2)}x`,
+								`learned_source_mult:${entryModifiers.signalSourceMultiplier.toFixed(2)}x`,
+								`learned_regime_mult:${entryModifiers.regimeMultiplier.toFixed(2)}x`,
+								`tca_slippage_bps:${entryModifiers.effectiveSlippageBps}`,
 								`profit_target:${profitTargetGuard.state}:${profitTargetGuard.multiplier.toFixed(2)}x`,
 								`atr_scaled_sl_${volStops.stopDistancePct}pct`,
 								"desk_concentration_20pct_verified",
@@ -4053,6 +4088,7 @@ class PropAlgoPaperEngine {
 		requireConfirmedFill?: boolean;
 		orderValidity?: "day" | "ioc";
 		skipSingleLegMarginCheck?: boolean;
+		slippageBpsOverride?: number;
 		rationale: string;
 		factors: string[];
 		idempotencyKey: string;
@@ -4082,7 +4118,13 @@ class PropAlgoPaperEngine {
 
 		let effectiveQuantity = quantity;
 		const slippageBps =
-			segment === "US_EQ" ? DEFAULT_US_SLIPPAGE_BPS : DEFAULT_INDIA_SLIPPAGE_BPS;
+			typeof params.slippageBpsOverride === "number" &&
+			Number.isFinite(params.slippageBpsOverride) &&
+			params.slippageBpsOverride > 0
+				? Math.min(50, Math.max(5, params.slippageBpsOverride))
+				: segment === "US_EQ"
+					? DEFAULT_US_SLIPPAGE_BPS
+					: DEFAULT_INDIA_SLIPPAGE_BPS;
 		const slippageMultiplier =
 			action === "BUY" ? 1 + slippageBps / 10000 : 1 - slippageBps / 10000;
 		let fillPrice = Number((signalPrice * slippageMultiplier).toFixed(4));

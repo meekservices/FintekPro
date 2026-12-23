@@ -13,6 +13,12 @@ import {
 	isGoogleSheetsFeedConfigured,
 } from "../google-sheets-market-feed";
 import { getGoogleSheetsEquityQuote } from "../screener/google-sheets-provider";
+import {
+	computeApprovedSignalBoost,
+	computeLearnedSignalPenalty,
+	selectThresholdQualifiedCandidates,
+	warmSignalWeightOverrides,
+} from "./signal-weight-overrides";
 
 /**
  * Curated global stock pool with SECTOR tags for rotation.
@@ -205,6 +211,19 @@ function scoreGlobalStock(stock: any): number {
 		}
 	}
 
+	const roic = Number.parseFloat(
+		String(stock.roic ?? stock.returnOnInvestedCapital ?? "0"),
+	);
+	const rsi = Number.parseFloat(String(stock.rsi ?? "0"));
+	const globalSignalSpecs = [
+		{ signal: "pe", isActive: pe > 0 && pe < 25, weightPts: 15 },
+		{ signal: "roic", isActive: roic > 20, weightPts: 10 },
+		{ signal: "rsi", isActive: rsi >= 40 && rsi <= 65, weightPts: 8 },
+		{ signal: "compositeScore", isActive: score >= 70, weightPts: 10 },
+	];
+	score -= computeLearnedSignalPenalty(globalSignalSpecs, 8);
+	score += computeApprovedSignalBoost(globalSignalSpecs, 6);
+
 	return Math.max(score, 1);
 }
 
@@ -213,6 +232,7 @@ export class GlobalStockStrategy extends BaseStrategy {
 
 	async generate(context: StrategyContext): Promise<DailyPickData | null> {
 		try {
+			await warmSignalWeightOverrides();
 			// Phase 1 fix: ORDER BY meaningful signals (momentum + market cap), not RANDOM()
 			// Exclude ETFs / index trusts (QQQ, SPY, etc.) — they belong in ETFs, not global_stocks
 			let rows: any[] = [];
@@ -280,9 +300,31 @@ export class GlobalStockStrategy extends BaseStrategy {
 			const pool = this.filterRecentPicks(candidates, context.recentIds);
 
 			// Phase 1 fix: score all candidates, pick top scorer (not random)
-			const scored = pool
+			const allScored = pool
 				.map((s) => ({ s, score: scoreGlobalStock(s) }))
 				.sort((a, b) => b.score - a.score);
+
+			// Scale calibrated threshold proportionally to global stock strategy's ~75-pt max range
+			const scaledGlobalThreshold =
+				typeof context.minThreshold === "number" ? context.minThreshold * 0.75 : undefined;
+			const scored = selectThresholdQualifiedCandidates(
+				allScored,
+				(item) => item.score,
+				scaledGlobalThreshold,
+				20,
+			);
+
+			if (scored.length === 0) {
+				if (typeof context.minThreshold === "number" && allScored.length > 0) {
+					logger.warn("[GlobalStockStrategy] No global stock met calibrated minThreshold", {
+						event: "POTD_GLOBAL_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						scaledThreshold: Math.round(scaledGlobalThreshold ?? 0),
+						topScore: allScored[0].score,
+					});
+				}
+				return null;
+			}
 
 			const topStock = scored[0].s;
 			const topScore = scored[0].score;

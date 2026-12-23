@@ -35,6 +35,7 @@ import {
 	type EVResult,
 } from "@shared/enterprise-valuation";
 import { unifiedStockPriceService } from "../unified-stock-price-service";
+import { selectThresholdQualifiedCandidates } from "./signal-weight-overrides";
 
 export class PreIpoStrategy extends BaseStrategy {
 	/** Category key — must match the DB enum value added in schema-repairs */
@@ -228,11 +229,31 @@ export class PreIpoStrategy extends BaseStrategy {
 				)
 			).filter((item): item is NonNullable<typeof item> => item !== null && item.currentPrice > 0);
 
-			const scored = scoredRaw.sort(
+			const allScored = scoredRaw.sort(
 				(a, b) => b.breakdown.totalScore - a.breakdown.totalScore,
 			);
 
-			if (scored.length === 0) return null;
+			// Scale calibrated threshold proportionally to Pre-IPO strategy's ~85-pt max range
+			const scaledPreIpoThreshold =
+				typeof context.minThreshold === "number" ? context.minThreshold * 0.85 : undefined;
+			const scored = selectThresholdQualifiedCandidates(
+				allScored,
+				(item) => item.breakdown.totalScore,
+				scaledPreIpoThreshold,
+				30,
+			);
+
+			if (scored.length === 0) {
+				if (typeof context.minThreshold === "number" && allScored.length > 0) {
+					logger.warn("[PreIpoStrategy] No pre-IPO candidate met calibrated minThreshold", {
+						event: "POTD_PREIPO_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						scaledThreshold: Math.round(scaledPreIpoThreshold ?? 0),
+						topScore: allScored[0].breakdown.totalScore,
+					});
+				}
+				return null;
+			}
 
 			const top = scored[0];
 			const company = top.company;

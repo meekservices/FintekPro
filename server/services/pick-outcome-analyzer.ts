@@ -55,10 +55,19 @@ export interface CategoryOutcomeSummary {
   category: string;
   totalClosed: number;
   hitRate: number;
+  profitableCloseRate?: number;
   avgReturn: number;
   avgDaysHeld: number;
   bestSignals: string[];  // top 3 signals with lift > 1.2 for this category
   weakSignals: string[];  // signals with lift < 0.8 for this category
+}
+
+export interface RegimeOutcomeSummary {
+  regime: string;
+  totalClosed: number;
+  hitRate: number;
+  profitableCloseRate: number;
+  avgReturn: number;
 }
 
 export interface InstitutionalTearsheet {
@@ -81,14 +90,17 @@ export interface SignalEfficacyReport {
   windowDays: number;
   totalClosedPicks: number;
   overallHitRate: number;
+  positiveExpectancyWinRatePct?: number;
   overallAvgReturn: number;
   alphaLiftPct: number;
   benchmarkSource?: "golden_prices_idx_nifty_50" | "mf_benchmark_history" | "hurdle_fallback_12pct";
   openLivePicksCount?: number;
   openUnderwaterPicksCount?: number;
   openUnrealizedDrawdownPct?: number;
+  openUnderwaterRiskWarning?: boolean;
   institutionalTearsheet?: InstitutionalTearsheet;
   byCategory: CategoryOutcomeSummary[];
+  byRegime?: RegimeOutcomeSummary[];
   signalEfficacy: SignalEfficacyEntry[];
   /**
    * Suggested scoring weight nudges for the engineering team to review.
@@ -195,7 +207,63 @@ const SIGNAL_THRESHOLDS: Record<
   },
 };
 
-const ENGINE_VERSION = "pick-outcome-analyzer-v3.1-institutional";
+const ENGINE_VERSION = "pick-outcome-analyzer-v3.2-institutional";
+
+/**
+ * Nominal scoring point weights attributed to each tracked signal across POTD strategies.
+ * Surfaced in `scoringWeightHints.currentWeight` so HITL reviewers see actual point exposure.
+ */
+export const NOMINAL_SIGNAL_WEIGHTS: Readonly<Record<string, number>> = {
+  pe: 15,
+  roic: 10,
+  rsi: 8,
+  rawQuantScore: 10,
+  compositeScore: 10,
+  piotroskiFScore: 15,
+  interestCoverage: 8,
+  quickRatio: 6,
+  returns3y: 25,
+  returns1y: 15,
+  expenseRatio: 10,
+  ytm: 25,
+  maturityYears: 10,
+  pop: 20,
+  iv: 15,
+  interestRate: 25,
+  annualizedYieldAPY: 20,
+  estimatedTurnoverInr: 15,
+};
+
+/**
+ * Purpose: Resolve an asset-class-appropriate benchmark return over `daysHeld` for excess alpha attribution.
+ * Inputs: category - POTD pick category, recoDateStr/exitDateStr - ISO dates, daysHeld - holding period,
+ *         niftyReturnPct - pre-resolved NIFTY 50 return over the same window.
+ * Outputs: Benchmark return percentage for the holding period.
+ * Edge cases: Delegates equity/equity-linked/unknown categories to NIFTY 50 to preserve strict equity alpha parity.
+ */
+export function resolveCategoryBenchmarkReturnPct(
+  category: string | null | undefined,
+  daysHeld: number,
+  niftyReturnPct: number,
+): number {
+  const safeDays = Math.max(1, daysHeld);
+  switch (category) {
+    case "bonds":
+    case "fixed_deposits":
+      return 7.0 * (safeDays / 365); // 10Y G-Sec / sovereign fixed-income hurdle
+    case "sgb":
+    case "commodities":
+      return 9.0 * (safeDays / 365); // MCX Gold / commodity hurdle
+    case "global_stocks":
+      return 10.0 * (safeDays / 365); // S&P 500 historical hurdle
+    case "reits_invits":
+      return 8.5 * (safeDays / 365); // Yield + modest capital growth hurdle
+    case "currency_derivatives":
+      return 6.8 * (safeDays / 365); // RBI T-Bill / carry hurdle
+    default:
+      return niftyReturnPct;
+  }
+}
 
 /**
  * Pure deterministic institutional performance tearsheet calculator.
@@ -358,6 +426,12 @@ export class PickOutcomeAnalyzer {
     const totalClosed = closedPicks.length;
     const hits = closedPicks.filter((p) => p.status === "target_hit").length;
     const overallHitRate = Math.round((hits / totalClosed) * 1000) / 10;
+    const positiveExpectancyWins = closedPicks.filter((p) => {
+      const ret = Number.parseFloat(p.returnPct ?? "NaN");
+      return p.status === "target_hit" || (Number.isFinite(ret) && ret > 0);
+    }).length;
+    const positiveExpectancyWinRatePct =
+      Math.round((positiveExpectancyWins / totalClosed) * 1000) / 10;
     const returns = closedPicks
       .map((p) => Number.parseFloat(p.returnPct ?? "0"))
       .filter((r) => !Number.isNaN(r));
@@ -368,22 +442,41 @@ export class PickOutcomeAnalyzer {
           ) / 100
         : 0;
 
-    // ── Per-category summary ────────────────────────────────────────────────
+    // ── Per-category & per-regime summary ───────────────────────────────────
     const catMap = new Map<
       string,
-      { total: number; hits: number; returns: number[]; days: number[] }
+      { total: number; hits: number; profitableCloses: number; returns: number[]; days: number[] }
+    >();
+    const regimeMap = new Map<
+      string,
+      { total: number; hits: number; profitableCloses: number; returns: number[] }
     >();
     for (const p of closedPicks) {
       const cat = p.category ?? "unknown";
-      const entry = catMap.get(cat) ?? { total: 0, hits: 0, returns: [], days: [] };
+      const entry = catMap.get(cat) ?? { total: 0, hits: 0, profitableCloses: 0, returns: [], days: [] };
       entry.total++;
+      const ret = Number.parseFloat(p.returnPct ?? "NaN");
+      const isProfitable = p.status === "target_hit" || (Number.isFinite(ret) && ret > 0);
       if (p.status === "target_hit") entry.hits++;
-      const ret = Number.parseFloat(p.returnPct ?? "0");
-      if (!Number.isNaN(ret)) entry.returns.push(ret);
+      if (isProfitable) entry.profitableCloses++;
+      if (Number.isFinite(ret)) entry.returns.push(ret);
       if (p.daysHeld != null && typeof p.daysHeld === "number" && !Number.isNaN(p.daysHeld)) {
         entry.days.push(p.daysHeld);
       }
       catMap.set(cat, entry);
+
+      const km = p.keyMetrics as Record<string, unknown> | null;
+      const rawRegime = km?.macroRegime ?? km?.regime;
+      const regimeKey =
+        typeof rawRegime === "string" && rawRegime.trim().length > 0
+          ? rawRegime.trim().toUpperCase()
+          : "UNCLASSIFIED";
+      const regEntry = regimeMap.get(regimeKey) ?? { total: 0, hits: 0, profitableCloses: 0, returns: [] };
+      regEntry.total++;
+      if (p.status === "target_hit") regEntry.hits++;
+      if (isProfitable) regEntry.profitableCloses++;
+      if (Number.isFinite(ret)) regEntry.returns.push(ret);
+      regimeMap.set(regimeKey, regEntry);
     }
 
     const byCategory: CategoryOutcomeSummary[] = Array.from(catMap.entries()).map(
@@ -391,6 +484,7 @@ export class PickOutcomeAnalyzer {
         category,
         totalClosed: data.total,
         hitRate: Math.round((data.hits / data.total) * 1000) / 10,
+        profitableCloseRate: Math.round((data.profitableCloses / data.total) * 1000) / 10,
         avgReturn:
           data.returns.length > 0
             ? Math.round(
@@ -405,6 +499,21 @@ export class PickOutcomeAnalyzer {
         weakSignals: [],
       }),
     );
+
+    const byRegime: RegimeOutcomeSummary[] = Array.from(regimeMap.entries())
+      .map(([regime, data]) => ({
+        regime,
+        totalClosed: data.total,
+        hitRate: Math.round((data.hits / data.total) * 1000) / 10,
+        profitableCloseRate: Math.round((data.profitableCloses / data.total) * 1000) / 10,
+        avgReturn:
+          data.returns.length > 0
+            ? Math.round(
+                (data.returns.reduce((a, b) => a + b, 0) / data.returns.length) * 100,
+              ) / 100
+            : 0,
+      }))
+      .sort((a, b) => b.totalClosed - a.totalClosed);
 
     // ── Safe numeric parser for keyMetrics signals ──────────────────────────
     const parseMetricValue = (val: any): number | null => {
@@ -526,7 +635,7 @@ export class PickOutcomeAnalyzer {
       }
       return {
         signal: entry.signal,
-        currentWeight: "not_tracked" as const,
+        currentWeight: NOMINAL_SIGNAL_WEIGHTS[entry.signal] ?? ("not_tracked" as const),
         suggestedAction,
         rationale,
       };
@@ -557,7 +666,12 @@ export class PickOutcomeAnalyzer {
           exitDateStr = base.toISOString().slice(0, 10);
         }
       }
-      const benchmarkReturnPct = benchResolver.resolveReturnPct(recoDateStr, exitDateStr, daysHeld);
+      const niftyBenchmarkReturnPct = benchResolver.resolveReturnPct(recoDateStr, exitDateStr, daysHeld);
+      const benchmarkReturnPct = resolveCategoryBenchmarkReturnPct(
+        p.category,
+        daysHeld,
+        niftyBenchmarkReturnPct,
+      );
       tearsheetSamples.push({
         returnPct: ret,
         benchmarkReturnPct,
@@ -567,6 +681,24 @@ export class PickOutcomeAnalyzer {
     }
 
     const openTelemetry = await this.computeOpenUnderwaterTelemetry();
+    const openUnderwaterRatio =
+      openTelemetry.openLivePicksCount > 0
+        ? openTelemetry.openUnderwaterPicksCount / openTelemetry.openLivePicksCount
+        : 0;
+    const openUnderwaterRiskWarning =
+      openTelemetry.openLivePicksCount >= 5 &&
+      openUnderwaterRatio >= 0.65 &&
+      openTelemetry.openUnrealizedDrawdownPct <= -4.0;
+    if (openUnderwaterRiskWarning) {
+      logger.warn("[PickOutcomeAnalyzer] Open underwater MTM risk warning triggered", {
+        event: "PICK_OPEN_UNDERWATER_RISK",
+        user_id: "SYSTEM",
+        openLivePicksCount: openTelemetry.openLivePicksCount,
+        openUnderwaterPicksCount: openTelemetry.openUnderwaterPicksCount,
+        openUnrealizedDrawdownPct: openTelemetry.openUnrealizedDrawdownPct,
+        status: "warning",
+      });
+    }
     const institutionalTearsheet = computeInstitutionalTearsheet(tearsheetSamples);
     const alphaLiftPct = institutionalTearsheet.benchmarkMatchedAlphaPct;
 
@@ -575,14 +707,17 @@ export class PickOutcomeAnalyzer {
       windowDays,
       totalClosedPicks: totalClosed,
       overallHitRate,
+      positiveExpectancyWinRatePct,
       overallAvgReturn,
       alphaLiftPct,
       benchmarkSource: benchResolver.source,
       openLivePicksCount: openTelemetry.openLivePicksCount,
       openUnderwaterPicksCount: openTelemetry.openUnderwaterPicksCount,
       openUnrealizedDrawdownPct: openTelemetry.openUnrealizedDrawdownPct,
+      openUnderwaterRiskWarning,
       institutionalTearsheet,
       byCategory,
+      byRegime,
       signalEfficacy: signalEfficacy.sort((a, b) => b.lift - a.lift),
       scoringWeightHints,
       meta: {

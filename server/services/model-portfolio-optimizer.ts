@@ -30,7 +30,7 @@
 
 import { db, readDb } from "../db";
 import { sql, eq } from "drizzle-orm";
-import { modelPortfolios } from "../../shared/schema";
+import { modelPortfolios, adminSettings } from "../../shared/schema";
 import { logger } from "../logger";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
 import { proThematicScreenerService, type ThematicSynergyInfo } from "./pro-thematic-screener-service";
@@ -40,6 +40,262 @@ import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 export const OPTIMIZER_MODEL_VERSION = "FASP-AI v3.0 / optimizer-v1";
+export const MODEL_PORTFOLIO_OPTIMIZER_LEARNING_KEY = "model_portfolio_optimizer_learning_state";
+
+export interface OptimizerScoringWeights {
+  returns1y: number;
+  sharpe: number;
+  alpha: number;
+  betaPenalty: number;
+  expense: number;
+}
+
+export const DEFAULT_OPTIMIZER_SCORING_WEIGHTS: Readonly<OptimizerScoringWeights> = {
+  returns1y: 0.4,
+  sharpe: 0.25,
+  alpha: 0.2,
+  betaPenalty: 0.1,
+  expense: 0.05,
+};
+
+export interface ReplacementOutcomeSample {
+  portfolioId: string;
+  oldSymbol?: string | null;
+  newSymbol?: string | null;
+  oldReturnPct: number;
+  newReturnPct: number;
+  replacedAt?: string;
+}
+
+export interface ReplacementLearningCalibration {
+  engine_version: string;
+  calculation_timestamp: string;
+  inputs_used: {
+    sampleSize: number;
+    previousMinConfidence: number;
+    previousWeights: OptimizerScoringWeights;
+  };
+  formula_applied: string;
+  intermediate_steps: {
+    minSampleForAdaptation: number;
+    confidenceBounds: [number, number];
+    weightBounds: [number, number];
+  };
+  sampleSize: number;
+  replacementWinRatePct: number;
+  avgAlphaLiftPct: number;
+  minConfidenceForReplace: number;
+  scoringWeights: OptimizerScoringWeights;
+  posture: "incubating" | "defensive_quality_tilt" | "validated_alpha_recovery" | "steady";
+  rationale: string;
+}
+
+let _calibratedWeights: OptimizerScoringWeights = { ...DEFAULT_OPTIMIZER_SCORING_WEIGHTS };
+let _calibratedMinConfidence = 0.6;
+
+function normalizeOptimizerWeights(raw: OptimizerScoringWeights): OptimizerScoringWeights {
+  const clampW = (v: number) => Math.min(0.5, Math.max(0.03, Number.isFinite(v) ? v : 0.05));
+  const w: OptimizerScoringWeights = {
+    returns1y: clampW(raw.returns1y),
+    sharpe: clampW(raw.sharpe),
+    alpha: clampW(raw.alpha),
+    betaPenalty: clampW(raw.betaPenalty),
+    expense: clampW(raw.expense),
+  };
+  const sum = w.returns1y + w.sharpe + w.alpha + w.betaPenalty + w.expense;
+  const r4 = (v: number) => Math.round(v * 10000) / 10000;
+  const returns1y = r4(w.returns1y / sum);
+  const sharpe = r4(w.sharpe / sum);
+  const alpha = r4(w.alpha / sum);
+  const betaPenalty = r4(w.betaPenalty / sum);
+  const expense = r4(1 - returns1y - sharpe - alpha - betaPenalty);
+  return { returns1y, sharpe, alpha, betaPenalty, expense };
+}
+
+/**
+ * Purpose: Return cached adaptive optimizer scoring weights and replacement confidence gate synchronously.
+ * Inputs: None.
+ * Outputs: { minConfidenceForReplace, scoringWeights }.
+ * Edge cases: Always returns normalized defaults when uncalibrated.
+ */
+export function getCalibratedOptimizerConfigSync(): {
+  minConfidenceForReplace: number;
+  scoringWeights: OptimizerScoringWeights;
+} {
+  return {
+    minConfidenceForReplace: _calibratedMinConfidence,
+    scoringWeights: { ..._calibratedWeights },
+  };
+}
+
+/**
+ * Purpose: Set calibrated optimizer configuration in process memory (with clamping & normalization).
+ * Inputs: config ({ minConfidenceForReplace, scoringWeights }).
+ * Outputs: void.
+ * Edge cases: Clamps minConfidenceForReplace to [0.55, 0.78] and weights to [0.03, 0.50] summing to 1.0.
+ */
+export function setCalibratedOptimizerConfig(config: {
+  minConfidenceForReplace?: number;
+  scoringWeights?: OptimizerScoringWeights;
+}): void {
+  if (typeof config.minConfidenceForReplace === "number" && Number.isFinite(config.minConfidenceForReplace)) {
+    _calibratedMinConfidence = Math.min(0.78, Math.max(0.55, Math.round(config.minConfidenceForReplace * 100) / 100));
+  }
+  if (config.scoringWeights) {
+    _calibratedWeights = normalizeOptimizerWeights(config.scoringWeights);
+  }
+}
+
+/**
+ * Purpose: Deterministically calibrate model portfolio replacement confidence threshold and composite scoring weights
+ *          from realized old-vs-new holding return outcomes.
+ * Inputs: samples (ReplacementOutcomeSample[]), optional current parameters.
+ * Outputs: ReplacementLearningCalibration with bounded weights (sum === 1.0) and minConfidence in [0.55, 0.78].
+ * Edge cases: Holds defaults unchanged when sample size < 10 (`posture: "incubating"`).
+ */
+export function calibrateOptimizerFromReplacementOutcomes(
+  samples: ReadonlyArray<ReplacementOutcomeSample>,
+  current?: {
+    minConfidenceForReplace?: number;
+    scoringWeights?: OptimizerScoringWeights;
+  },
+): ReplacementLearningCalibration {
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const MIN_SAMPLE = 10;
+
+  const prevConf = clamp(r2(current?.minConfidenceForReplace ?? 0.6), 0.55, 0.78);
+  const prevWeights = normalizeOptimizerWeights(current?.scoringWeights ?? DEFAULT_OPTIMIZER_SCORING_WEIGHTS);
+  const valid = samples.filter(
+    (s) => Number.isFinite(s.oldReturnPct) && Number.isFinite(s.newReturnPct),
+  );
+  const n = valid.length;
+  const wins = valid.filter((s) => s.newReturnPct > s.oldReturnPct).length;
+  const replacementWinRatePct = n > 0 ? r2((wins / n) * 100) : 0;
+  const avgAlphaLiftPct =
+    n > 0 ? r2(valid.reduce((a, s) => a + (s.newReturnPct - s.oldReturnPct), 0) / n) : 0;
+
+  let nextConf = prevConf;
+  let nextWeights: OptimizerScoringWeights = { ...prevWeights };
+  let posture: ReplacementLearningCalibration["posture"] = "incubating";
+  let rationale = `Incubating replacement sample (${n}/${MIN_SAMPLE}) — holding minConfidence=${prevConf.toFixed(2)} and baseline scoring weights.`;
+
+  if (n >= MIN_SAMPLE) {
+    if (replacementWinRatePct < 50 || avgAlphaLiftPct < 0) {
+      nextConf = clamp(r2(prevConf + 0.05), 0.55, 0.78);
+      nextWeights = normalizeOptimizerWeights({
+        ...prevWeights,
+        returns1y: prevWeights.returns1y - 0.04,
+        sharpe: prevWeights.sharpe + 0.02,
+        alpha: prevWeights.alpha + 0.02,
+      });
+      posture = "defensive_quality_tilt";
+      rationale = `Underperforming replacements (WR ${replacementWinRatePct}%, avgLift ${avgAlphaLiftPct}%): raised confidence gate to ${nextConf.toFixed(2)} and tilted 4% weight from returns1y to Sharpe/alpha.`;
+    } else if (replacementWinRatePct >= 65 && avgAlphaLiftPct >= 2.0) {
+      nextConf = clamp(r2(Math.max(0.58, prevConf - 0.02)), 0.55, 0.78);
+      posture = "validated_alpha_recovery";
+      rationale = `Validated replacement alpha (WR ${replacementWinRatePct}%, avgLift +${avgAlphaLiftPct}%): relaxed confidence gate to ${nextConf.toFixed(2)} while maintaining balanced weights.`;
+    } else {
+      posture = "steady";
+      rationale = `Balanced replacement efficacy (WR ${replacementWinRatePct}%, avgLift ${avgAlphaLiftPct >= 0 ? "+" : ""}${avgAlphaLiftPct}%): holding calibrated parameters.`;
+    }
+  }
+
+  return {
+    engine_version: OPTIMIZER_MODEL_VERSION,
+    calculation_timestamp: new Date().toISOString(),
+    inputs_used: {
+      sampleSize: n,
+      previousMinConfidence: prevConf,
+      previousWeights: prevWeights,
+    },
+    formula_applied:
+      "Bounded Replacement-Outcome Learning: minConfidence ∈ [0.55, 0.78], normalized scoring weights ∈ [0.03, 0.50] summing to 1.0",
+    intermediate_steps: {
+      minSampleForAdaptation: MIN_SAMPLE,
+      confidenceBounds: [0.55, 0.78],
+      weightBounds: [0.03, 0.5],
+    },
+    sampleSize: n,
+    replacementWinRatePct,
+    avgAlphaLiftPct,
+    minConfidenceForReplace: nextConf,
+    scoringWeights: nextWeights,
+    posture,
+    rationale,
+  };
+}
+
+/**
+ * Purpose: Evaluate persisted holding replacements across all `model_portfolios`, calibrate scoring weights
+ *          and confidence threshold, update L1 cache, and persist state to `admin_settings` (non-fatal).
+ * Inputs: None.
+ * Outputs: ReplacementLearningCalibration.
+ * Edge cases: Gracefully returns incubating baseline on DB read/write failure or zero replaced holdings.
+ */
+export async function evaluatePersistedReplacementOutcomes(): Promise<ReplacementLearningCalibration> {
+  const samples: ReplacementOutcomeSample[] = [];
+  try {
+    const portfolios = await readDb
+      .select({ id: modelPortfolios.id, holdings: modelPortfolios.holdings })
+      .from(modelPortfolios);
+
+    for (const p of portfolios) {
+      const holdings = Array.isArray(p.holdings) ? p.holdings : [];
+      for (const h of holdings as Array<Record<string, unknown>>) {
+        if (!h || !h._replacedAt) continue;
+        const oldRet = Number(h._replacedOldReturn);
+        const newRet = Number(h.currentReturn);
+        if (Number.isFinite(oldRet) && Number.isFinite(newRet)) {
+          samples.push({
+            portfolioId: p.id,
+            oldSymbol: typeof h._replacedOldSymbol === "string" ? h._replacedOldSymbol : null,
+            newSymbol: typeof h.symbol === "string" ? h.symbol : null,
+            oldReturnPct: oldRet,
+            newReturnPct: newRet,
+            replacedAt: String(h._replacedAt),
+          });
+        }
+      }
+    }
+  } catch (err: unknown) {
+    logger.warn("[Optimizer] Failed to read persisted replacement outcomes (non-fatal)", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  const cal = calibrateOptimizerFromReplacementOutcomes(samples, getCalibratedOptimizerConfigSync());
+  if (cal.posture !== "incubating") {
+    setCalibratedOptimizerConfig({
+      minConfidenceForReplace: cal.minConfidenceForReplace,
+      scoringWeights: cal.scoringWeights,
+    });
+  }
+
+  try {
+    const existing = await db
+      .select({ id: adminSettings.id })
+      .from(adminSettings)
+      .where(eq(adminSettings.key, MODEL_PORTFOLIO_OPTIMIZER_LEARNING_KEY))
+      .limit(1);
+    if (existing.length > 0) {
+      await db
+        .update(adminSettings)
+        .set({ value: cal as unknown as Record<string, unknown>, updatedAt: new Date() })
+        .where(eq(adminSettings.key, MODEL_PORTFOLIO_OPTIMIZER_LEARNING_KEY));
+    } else {
+      await db.insert(adminSettings).values({
+        key: MODEL_PORTFOLIO_OPTIMIZER_LEARNING_KEY,
+        value: cal as unknown as Record<string, unknown>,
+        description: "Closed-loop replacement-outcome learning state for Model Portfolio Quant Optimizer",
+      });
+    }
+  } catch {
+    /* non-fatal */
+  }
+
+  return cal;
+}
 
 const RISK_DISCLAIMER =
   "AI-generated suggestion. Past returns do not guarantee future performance. " +
@@ -182,12 +438,13 @@ function compositeScore(
   alpha?: number | null,
   expenseRatio?: number | null,
 ): number {
-  const returnScore   = r1y * 0.40;                                     // 0–40 range for typical returns
-  const sharpeScore   = Math.min(10, (sharpe ?? 0.5) * 10) * 0.25;     // cap at Sharpe=4 → max 10pts
-  const alphaScore    = Math.min(8, Math.max(-8, (alpha ?? 0) * 2)) * 0.20; // alpha in %
-  const betaPenalty   = Math.abs((beta ?? 1.0) - 1.0) * 10 * 0.10;    // 0 penalty at beta=1
+  const w = _calibratedWeights;
+  const returnScore   = r1y * w.returns1y;                                         // 0–40 range for typical returns
+  const sharpeScore   = Math.min(10, (sharpe ?? 0.5) * 10) * w.sharpe;             // cap at Sharpe=4 → max 10pts
+  const alphaScore    = Math.min(8, Math.max(-8, (alpha ?? 0) * 2)) * w.alpha;     // alpha in %
+  const betaPenalty   = Math.abs((beta ?? 1.0) - 1.0) * 10 * w.betaPenalty;        // 0 penalty at beta=1
   const expensebonus  = expenseRatio != null && expenseRatio > 0
-    ? Math.min(2, (1 / expenseRatio)) * 0.05
+    ? Math.min(2, (1 / expenseRatio)) * w.expense
     : 0;
   return returnScore + sharpeScore + alphaScore - betaPenalty + expensebonus;
 }
@@ -1137,11 +1394,12 @@ export async function applyApprovedReplacements(
       sharpe: undefined,
       screenerUrl: undefined,
       amfiSchemeCode: undefined,
-      // Audit trail
+      // Audit trail (includes _replacedOldReturn for closed-loop replacement attribution)
       _replacedAt: ts,
       _replacedBy: advisorId,
       _replacedOldName: old.name,
       _replacedOldSymbol: old.symbol ?? null,
+      _replacedOldReturn: old.currentReturn ?? null,
       _idempotencyKey: idempotencyKey,
       _modelVersion: OPTIMIZER_MODEL_VERSION,
     };

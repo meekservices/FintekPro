@@ -7,7 +7,9 @@ import { StrategyContext } from "./types";
 import { DailyPickData, PickCategory } from "../pick-of-the-day-service";
 import { isFundInvestable } from "../regulatory-investability-service";
 import {
+	computeApprovedSignalBoost,
 	computeLearnedSignalPenalty,
+	selectThresholdQualifiedCandidates,
 	warmSignalWeightOverrides,
 } from "./signal-weight-overrides";
 
@@ -134,14 +136,28 @@ export class MutualFundStrategy extends BaseStrategy {
 				logger.warn(`[MFStrategy] Category dedup failed (non-fatal): ${dedupErr instanceof Error ? dedupErr.message : String(dedupErr)}`);
 			}
 
-			const scoredFunds = categoryDedupFunds
-				.map((fund) => ({
-					fund,
-					score: this.score(fund),
-				}))
-				.sort((a, b) => b.score - a.score);
+			const scoredFunds = selectThresholdQualifiedCandidates(
+				categoryDedupFunds
+					.map((fund) => ({
+						fund,
+						score: this.score(fund),
+					}))
+					.sort((a, b) => b.score - a.score),
+				(item) => item.score,
+				context.minThreshold,
+				30,
+			);
 
-			if (scoredFunds.length === 0) return null;
+			if (scoredFunds.length === 0) {
+				if (typeof context.minThreshold === "number") {
+					logger.warn("[MutualFundStrategy] No fund met calibrated minThreshold", {
+						event: "POTD_MF_BELOW_THRESHOLD",
+						minThreshold: context.minThreshold,
+						candidateCount: categoryDedupFunds.length,
+					});
+				}
+				return null;
+			}
 
 			// Emit up to 2 distinct-SEBI-category Regular Growth candidates (e.g., primary top scorer + diversified
 			// non-sectoral backup) so if candidate #1 is a Banking sectoral fund blocked by cross-asset concentration,
@@ -351,14 +367,13 @@ export class MutualFundStrategy extends BaseStrategy {
 			}
 		} catch { /* non-fatal */ }
 
-		score -= computeLearnedSignalPenalty(
-			[
-				{ signal: "returns3y", isActive: returns3y !== null && returns3y >= 18, weightPts: 15 },
-				{ signal: "returns1y", isActive: returns1y >= 15, weightPts: 20 },
-				{ signal: "expenseRatio", isActive: expenseRatio <= 1.5, weightPts: 15 },
-			],
-			8,
-		);
+		const mfSignalSpecs = [
+			{ signal: "returns3y", isActive: returns3y !== null && returns3y >= 18, weightPts: 15 },
+			{ signal: "returns1y", isActive: returns1y >= 15, weightPts: 20 },
+			{ signal: "expenseRatio", isActive: expenseRatio <= 1.5, weightPts: 15 },
+		];
+		score -= computeLearnedSignalPenalty(mfSignalSpecs, 8);
+		score += computeApprovedSignalBoost(mfSignalSpecs, 6);
 
 		return score;
 	}

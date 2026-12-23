@@ -11,7 +11,12 @@
  */
 
 import { Router, Request, Response } from "express";
-import { engineLearningOrchestrator } from "../services/engine-learning-orchestrator";
+import { engineLearningOrchestrator, LEARNING_ORCHESTRATOR_VERSION } from "../services/engine-learning-orchestrator";
+import {
+  approveSignalWeightBoost,
+  revokeSignalWeightBoost,
+} from "../services/picks/signal-weight-overrides";
+import { requireAdmin } from "../middleware/roleMiddleware";
 import { logger } from "../logger";
 
 const router = Router();
@@ -145,6 +150,176 @@ router.post("/probe-fleet", async (_req: Request, res: Response) => {
       error_code: "PROBE_FLEET_FAILED",
       message: err?.message || "Failed to probe fleet quality live",
       retryable: true,
+    });
+  }
+});
+
+// ── GET /weight-boosts (Admin HITL Governance Summary) ──────────────────────
+router.get("/weight-boosts", requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    const summary = await engineLearningOrchestrator.getGovernanceSummary();
+    res.json({
+      success: true,
+      data: summary,
+      meta: {
+        timestamp: new Date().toISOString(),
+        version: LEARNING_ORCHESTRATOR_VERSION,
+      },
+    });
+  } catch (err: unknown) {
+    logger.error("[EngineLearningRoutes] Failed to fetch weight-boost governance summary", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(500).json({
+      success: false,
+      error_code: "WEIGHT_BOOSTS_FETCH_ERROR",
+      message: "Failed to load HITL signal weight-boost governance summary",
+      retryable: true,
+    });
+  }
+});
+
+// ── POST /weight-boosts/approve (Admin HITL Offensive Signal Boost) ─────────
+router.post("/weight-boosts/approve", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { signal, multiplier, reason, liftAtApproval, sampleSizeAtApproval } = req.body ?? {};
+    if (typeof signal !== "string" || signal.trim().length === 0) {
+      return res.status(400).json({
+        success: false,
+        error_code: "INVALID_SIGNAL",
+        message: "A valid non-empty signal identifier is required.",
+        retryable: false,
+      });
+    }
+    if (
+      typeof multiplier !== "number" ||
+      !Number.isFinite(multiplier) ||
+      multiplier <= 1.0 ||
+      multiplier > 1.25
+    ) {
+      return res.status(400).json({
+        success: false,
+        error_code: "INVALID_MULTIPLIER",
+        message: "Boost multiplier must be strictly within (1.0, 1.25].",
+        retryable: false,
+      });
+    }
+    if (typeof reason !== "string" || reason.trim().length < 5) {
+      return res.status(400).json({
+        success: false,
+        error_code: "REASON_REQUIRED",
+        message: "A substantive approval reason (at least 5 characters) is required.",
+        retryable: false,
+      });
+    }
+
+    const adminUser = (req as Request & { user?: { id?: string; email?: string } }).user;
+    const approvedBy = adminUser?.email || adminUser?.id || "admin";
+    const result = await approveSignalWeightBoost({
+      signal: signal.trim(),
+      multiplier,
+      approvedBy,
+      reason: reason.trim(),
+      ...(typeof liftAtApproval === "number" ? { liftAtApproval } : {}),
+      ...(typeof sampleSizeAtApproval === "number" ? { sampleSizeAtApproval } : {}),
+    });
+    const checkpoint = await engineLearningOrchestrator.openBoostCheckpoint(signal.trim(), approvedBy);
+
+    res.json({
+      success: true,
+      data: { ...result, checkpoint },
+      meta: {
+        timestamp: new Date().toISOString(),
+        version: LEARNING_ORCHESTRATOR_VERSION,
+      },
+    });
+  } catch (err: unknown) {
+    logger.error("[EngineLearningRoutes] Failed to approve signal weight boost", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(500).json({
+      success: false,
+      error_code: "WEIGHT_BOOST_APPROVE_ERROR",
+      message: err instanceof Error ? err.message : "Failed to approve signal weight boost",
+      retryable: false,
+    });
+  }
+});
+
+// ── POST /weight-boosts/revoke (Admin HITL Revoke Boost) ────────────────────
+router.post("/weight-boosts/revoke", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { signal, reason } = req.body ?? {};
+    if (typeof signal !== "string" || signal.trim().length === 0) {
+      return res.status(400).json({
+        success: false,
+        error_code: "INVALID_SIGNAL",
+        message: "A valid non-empty signal identifier is required.",
+        retryable: false,
+      });
+    }
+    const adminUser = (req as Request & { user?: { id?: string; email?: string } }).user;
+    const revokedBy = adminUser?.email || adminUser?.id || "admin";
+    const result = await revokeSignalWeightBoost({
+      signal: signal.trim(),
+      revokedBy,
+      reason: typeof reason === "string" && reason.trim().length > 0 ? reason.trim() : "Admin revocation",
+    });
+
+    res.json({
+      success: true,
+      data: result,
+      meta: {
+        timestamp: new Date().toISOString(),
+        version: LEARNING_ORCHESTRATOR_VERSION,
+      },
+    });
+  } catch (err: unknown) {
+    logger.error("[EngineLearningRoutes] Failed to revoke signal weight boost", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(500).json({
+      success: false,
+      error_code: "WEIGHT_BOOST_REVOKE_ERROR",
+      message: err instanceof Error ? err.message : "Failed to revoke signal weight boost",
+      retryable: false,
+    });
+  }
+});
+
+// ── POST /champion-challenger/rollback (Admin Manual Rollback) ──────────────
+router.post("/champion-challenger/rollback", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { reason } = req.body ?? {};
+    if (typeof reason !== "string" || reason.trim().length < 5) {
+      return res.status(400).json({
+        success: false,
+        error_code: "REASON_REQUIRED",
+        message: "A substantive rollback reason (at least 5 characters) is required.",
+        retryable: false,
+      });
+    }
+    const adminUser = (req as Request & { user?: { id?: string; email?: string } }).user;
+    const adminId = adminUser?.email || adminUser?.id || "admin";
+    const result = await engineLearningOrchestrator.forceRollbackToChampion(adminId, reason.trim());
+
+    res.json({
+      success: true,
+      data: result,
+      meta: {
+        timestamp: new Date().toISOString(),
+        version: LEARNING_ORCHESTRATOR_VERSION,
+      },
+    });
+  } catch (err: unknown) {
+    logger.error("[EngineLearningRoutes] Manual champion rollback failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(400).json({
+      success: false,
+      error_code: "CHAMPION_ROLLBACK_ERROR",
+      message: err instanceof Error ? err.message : "Failed to execute champion rollback",
+      retryable: false,
     });
   }
 });

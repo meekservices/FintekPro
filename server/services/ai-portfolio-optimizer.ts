@@ -1,4 +1,4 @@
-import { readDb as db } from "../db";
+import { readDb as db, db as writeDb } from "../db";
 import { dailyPicks, aiPriceHistory, adminSettings } from "@shared/schema";
 import { eq, and, gte, desc, sql, inArray } from "drizzle-orm";
 import { aiAnalyticsEngine } from "./ai-analytics-engine";
@@ -125,23 +125,264 @@ export interface OptimizationConfig {
 	includeAlternatives?: boolean;
 }
 
+export const AI_PORTFOLIO_LEARNING_STATE_KEY = "ai_portfolio_optimizer_learning_state";
+
+/**
+ * Regime-aware expected return multipliers calibrated to Indian market transitions (BSE 500 historical data).
+ * Supports both legacy ("volatile", "bear", "bull") and canonical AI Regime Engine aliases ("high_vol", "crisis", "black_swan", "bearish", "bullish").
+ */
+export const REGIME_FACTOR_MAP: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+	bull: {
+		listed_stocks: 1.1, equity: 1.1, large_cap: 1.08, mid_cap: 1.12, small_cap: 1.15,
+		debt: 0.9, gilt: 0.88, gold: 0.92, alternatives: 1.05, international: 1.08,
+	},
+	bear: {
+		listed_stocks: 0.7, equity: 0.7, large_cap: 0.78, mid_cap: 0.65, small_cap: 0.55,
+		debt: 1.2, gilt: 1.25, gold: 1.25, alternatives: 0.85, international: 0.75,
+	},
+	volatile: {
+		listed_stocks: 0.8, equity: 0.8, large_cap: 0.85, mid_cap: 0.75, small_cap: 0.7,
+		debt: 1.1, gilt: 1.15, gold: 1.2, alternatives: 0.9, international: 0.8,
+	},
+	normal: {},
+};
+
+/**
+ * Purpose: Resolve normalized asset-class return multipliers for a given macro/volatility regime name.
+ * Inputs: regime string (e.g. "high_vol", "volatile", "black_swan", "crisis", "bearish", "bullish", "normal").
+ * Outputs: Map of asset class keys to return multipliers (empty object for normal/unknown).
+ * Edge cases: Case-insensitive; maps AI Regime Engine labels to canonical profiles so high_vol/crisis never fall through to neutral.
+ */
+export function resolveRegimeAssetMultipliers(regime: string): Record<string, number> {
+	const key = String(regime || "normal").trim().toLowerCase();
+	if (key === "high_vol" || key === "volatile") return { ...REGIME_FACTOR_MAP.volatile };
+	if (key === "bear" || key === "bearish" || key === "crisis" || key === "black_swan") {
+		return { ...REGIME_FACTOR_MAP.bear };
+	}
+	if (key === "bull" || key === "bullish") return { ...REGIME_FACTOR_MAP.bull };
+	return {};
+}
+
+/**
+ * Purpose: Apply Ledoit-Wolf-style diagonal shrinkage to a symmetric covariance matrix.
+ * Inputs: covMatrix (N×N covariance matrix), alpha (shrinkage weight clamped to [0, 0.5]).
+ * Outputs: New shrunk N×N covariance matrix without mutating input.
+ * Edge cases: Preserves diagonal variances exactly; returns empty/shallow copy for degenerate matrices.
+ */
+export function applyCovarianceShrinkage(covMatrix: number[][], alpha: number): number[][] {
+	const a = Math.min(0.5, Math.max(0, Number.isFinite(alpha) ? alpha : 0));
+	const n = covMatrix.length;
+	if (n === 0) return [];
+	return covMatrix.map((row, i) =>
+		row.map((val, j) => (i === j ? val : val * (1 - a))),
+	);
+}
+
+export interface PortfolioReturnHaircutResult {
+	calibrated: boolean;
+	action: "held" | "tightened" | "relaxed";
+	previousHaircut: number;
+	returnHaircut: number;
+	reason: string;
+	engine_version: string;
+	calculation_timestamp: string;
+	inputs_used: {
+		totalClosedPicks: number;
+		overallHitRate: number;
+		overallAvgReturn: number;
+		expectedAvgTargetPct: number;
+	};
+	formula_applied: string;
+}
+
+/**
+ * Purpose: Deterministically calibrate an expected-return haircut multiplier from realized POTD pick outcomes.
+ * Inputs: input ({ totalClosedPicks, overallHitRate, overallAvgReturn, expectedAvgTargetPct? }), currentHaircut (default 1.0).
+ * Outputs: PortfolioReturnHaircutResult with returnHaircut strictly bounded in [0.60, 1.05].
+ * Edge cases: Holds currentHaircut unchanged when totalClosedPicks < 15.
+ */
+export function calibratePortfolioReturnHaircut(
+	input: {
+		totalClosedPicks: number;
+		overallHitRate: number;
+		overallAvgReturn: number;
+		expectedAvgTargetPct?: number;
+	},
+	currentHaircut = 1.0,
+): PortfolioReturnHaircutResult {
+	const r2 = (v: number) => Math.round(v * 100) / 100;
+	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+	const prev = clamp(r2(currentHaircut), 0.6, 1.05);
+	const expectedAvgTargetPct = input.expectedAvgTargetPct ?? 12.0;
+	const formula =
+		"Bounded Realized-Outcome Return Haircut ∈ [0.60, 1.05]: tightens on hitRate<55% or avgReturn<0%, relaxes on hitRate>=68% & avgReturn>=8%";
+	const ts = new Date().toISOString();
+
+	if (input.totalClosedPicks < 15) {
+		return {
+			calibrated: false,
+			action: "held",
+			previousHaircut: prev,
+			returnHaircut: prev,
+			reason: `Insufficient closed picks (${input.totalClosedPicks}/15) — holding return haircut at ${prev.toFixed(2)}x.`,
+			engine_version: "mvo-optimizer-v2.0",
+			calculation_timestamp: ts,
+			inputs_used: {
+				totalClosedPicks: input.totalClosedPicks,
+				overallHitRate: input.overallHitRate,
+				overallAvgReturn: input.overallAvgReturn,
+				expectedAvgTargetPct,
+			},
+			formula_applied: formula,
+		};
+	}
+
+	let next = 0.95;
+	if (input.overallAvgReturn < -2) {
+		next = 0.65;
+	} else if (input.overallHitRate < 45 || input.overallAvgReturn < 0) {
+		next = Math.max(0.6, Math.min(prev, 0.75));
+	} else if (input.overallHitRate < 55) {
+		next = 0.85;
+	} else if (input.overallHitRate >= 75 && input.overallAvgReturn >= expectedAvgTargetPct) {
+		next = 1.05;
+	} else if (input.overallHitRate >= 68 && input.overallAvgReturn >= 8) {
+		next = 1.0;
+	} else {
+		next = 0.95;
+	}
+
+	next = clamp(r2(next), 0.6, 1.05);
+	const action: PortfolioReturnHaircutResult["action"] =
+		next < prev ? "tightened" : next > prev ? "relaxed" : "held";
+
+	return {
+		calibrated: action !== "held",
+		action,
+		previousHaircut: prev,
+		returnHaircut: next,
+		reason: `HitRate ${input.overallHitRate.toFixed(1)}%, avgRet ${input.overallAvgReturn.toFixed(2)}% on ${input.totalClosedPicks} closed picks -> returnHaircut ${prev.toFixed(2)}x -> ${next.toFixed(2)}x.`,
+		engine_version: "mvo-optimizer-v2.0",
+		calculation_timestamp: ts,
+		inputs_used: {
+			totalClosedPicks: input.totalClosedPicks,
+			overallHitRate: input.overallHitRate,
+			overallAvgReturn: input.overallAvgReturn,
+			expectedAvgTargetPct,
+		},
+		formula_applied: formula,
+	};
+}
+
+export interface OptimizationHistoryEntry {
+	timestamp: string;
+	sharpeRatio: number;
+	volatility: number;
+	diversificationRatio: number;
+	selfHealed: boolean;
+	riskScore: number;
+	positionsCount: number;
+}
+
 export class AIPortfolioOptimizer {
-	private optimizationHistory: Array<{
-		timestamp: string;
-		sharpeRatio: number;
-		volatility: number;
-		diversificationRatio: number;
-		selfHealed: boolean;
-		riskScore: number;
-		positionsCount: number;
-	}> = [];
+	private optimizationHistory: OptimizationHistoryEntry[] = [];
 	private calibratedMaxSingleWeight: number = 0.25;
 	private calibratedCovRidge: number = 1e-4;
+	private calibratedReturnHaircut: number = 1.0;
+	private calibratedShrinkageAlpha: number = 0.1;
+
+	constructor() {
+		void this.hydrateLearningState();
+	}
+
+	private async hydrateLearningState(): Promise<void> {
+		try {
+			const rows = await db
+				.select({ value: adminSettings.value })
+				.from(adminSettings)
+				.where(eq(adminSettings.key, AI_PORTFOLIO_LEARNING_STATE_KEY))
+				.limit(1);
+			const state = rows[0]?.value as
+				| {
+						calibratedMaxSingleWeight?: number;
+						calibratedCovRidge?: number;
+						calibratedReturnHaircut?: number;
+						calibratedShrinkageAlpha?: number;
+						optimizationHistory?: OptimizationHistoryEntry[];
+				  }
+				| undefined;
+			if (!state || typeof state !== "object") return;
+			if (typeof state.calibratedMaxSingleWeight === "number" && state.calibratedMaxSingleWeight >= 0.1 && state.calibratedMaxSingleWeight <= 0.35) {
+				this.calibratedMaxSingleWeight = state.calibratedMaxSingleWeight;
+			}
+			if (typeof state.calibratedCovRidge === "number" && state.calibratedCovRidge >= 1e-5 && state.calibratedCovRidge <= 1e-2) {
+				this.calibratedCovRidge = state.calibratedCovRidge;
+			}
+			if (typeof state.calibratedReturnHaircut === "number" && state.calibratedReturnHaircut >= 0.6 && state.calibratedReturnHaircut <= 1.05) {
+				this.calibratedReturnHaircut = state.calibratedReturnHaircut;
+			}
+			if (typeof state.calibratedShrinkageAlpha === "number" && state.calibratedShrinkageAlpha >= 0 && state.calibratedShrinkageAlpha <= 0.5) {
+				this.calibratedShrinkageAlpha = state.calibratedShrinkageAlpha;
+			}
+			if (Array.isArray(state.optimizationHistory) && this.optimizationHistory.length === 0) {
+				this.optimizationHistory = state.optimizationHistory.slice(-50);
+			}
+		} catch {
+			/* non-fatal on offline environments */
+		}
+	}
+
+	private async persistLearningState(): Promise<void> {
+		try {
+			const payload = {
+				calibratedMaxSingleWeight: this.calibratedMaxSingleWeight,
+				calibratedCovRidge: this.calibratedCovRidge,
+				calibratedReturnHaircut: this.calibratedReturnHaircut,
+				calibratedShrinkageAlpha: this.calibratedShrinkageAlpha,
+				optimizationHistory: this.optimizationHistory.slice(-50),
+				updatedAt: new Date().toISOString(),
+			};
+			const existing = await writeDb
+				.select({ id: adminSettings.id })
+				.from(adminSettings)
+				.where(eq(adminSettings.key, AI_PORTFOLIO_LEARNING_STATE_KEY))
+				.limit(1);
+			if (existing.length > 0) {
+				await writeDb
+					.update(adminSettings)
+					.set({ value: payload as unknown as Record<string, unknown>, updatedAt: new Date() })
+					.where(eq(adminSettings.key, AI_PORTFOLIO_LEARNING_STATE_KEY));
+			} else {
+				await writeDb.insert(adminSettings).values({
+					key: AI_PORTFOLIO_LEARNING_STATE_KEY,
+					value: payload as unknown as Record<string, unknown>,
+					description: "Persisted closed-loop calibration state for AIPortfolioOptimizer (MVO v2.0)",
+				});
+			}
+		} catch {
+			/* non-fatal */
+		}
+	}
 
 	async optimizeBasket(config?: OptimizationConfig): Promise<OptimizedBasket> {
+		const cacheParams = {
+			config,
+			maxW: this.calibratedMaxSingleWeight,
+			ridge: this.calibratedCovRidge,
+			haircut: this.calibratedReturnHaircut,
+			shrink: this.calibratedShrinkageAlpha,
+			liveRegime: telemetryBus.getLatestRegime(),
+		};
+		if (typeof aiResponseCacheService.getOrComputeWithEpoch === "function") {
+			return aiResponseCacheService.getOrComputeWithEpoch(
+				"portfolio_optimization",
+				cacheParams,
+				async () => this.optimizeBasketInternal(config),
+			);
+		}
 		return aiResponseCacheService.getOrCompute(
 			"portfolio_optimization",
-			{ config },
+			cacheParams,
 			async () => this.optimizeBasketInternal(config),
 		);
 	}
@@ -193,7 +434,7 @@ export class AIPortfolioOptimizer {
 			};
 		}
 
-		const candidates = await this.computeAssetMetrics(livePicks);
+		const candidates = await this.computeAssetMetrics(livePicks, cfg.riskFreeRate);
 
 		if (candidates.length === 0) {
 			return {
@@ -222,17 +463,7 @@ export class AIPortfolioOptimizer {
 		}
 
 		// Fix 11: Apply regime-aware expected return multipliers before candidate ranking.
-		// The regime field was accepted but never used — bull/bear/volatile produced identical portfolios.
-		// Multipliers calibrated to Indian market regime transitions (BSE 500 historical data).
-		const REGIME_FACTORS: Record<string, Record<string, number>> = {
-			bull:     { listed_stocks: 1.10, equity: 1.10, large_cap: 1.08, mid_cap: 1.12, small_cap: 1.15,
-				        debt: 0.90, gilt: 0.88, gold: 0.92, alternatives: 1.05, international: 1.08 },
-			bear:     { listed_stocks: 0.70, equity: 0.70, large_cap: 0.78, mid_cap: 0.65, small_cap: 0.55,
-				        debt: 1.20, gilt: 1.25, gold: 1.25, alternatives: 0.85, international: 0.75 },
-			volatile: { listed_stocks: 0.80, equity: 0.80, large_cap: 0.85, mid_cap: 0.75, small_cap: 0.70,
-				        debt: 1.10, gilt: 1.15, gold: 1.20, alternatives: 0.90, international: 0.80 },
-			normal:   {},  // no adjustment
-		};
+		// Supports canonical AI Regime Engine names ("high_vol", "crisis", "black_swan") and legacy aliases.
 		let regime = (cfg.regime ?? "normal").toLowerCase();
 		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 		// Cross-Engine Synergy: Pull shared macro regime if regime is default "normal"
@@ -246,7 +477,7 @@ export class AIPortfolioOptimizer {
 				cfg.regime = regime;
 			}
 		}
-		const regimeFactor = REGIME_FACTORS[regime] ?? {};
+		const regimeFactor = resolveRegimeAssetMultipliers(regime);
 		const macroMvoTilts = macroCtx.fleetDirectives?.mvoAssetTilts ?? {};
 
 		// Cross-Engine Synergy: Ingest thematic screener synergy map for high-conviction candidate boost
@@ -259,7 +490,8 @@ export class AIPortfolioOptimizer {
 			});
 		}
 
-		// Clone candidates with canonical identity, regime factor, CMCB macro tilts, and thematic screener synergy conviction
+		// Clone candidates with canonical identity, regime factor, learned return haircut, CMCB macro tilts,
+		// and thematic screener synergy conviction, then recompute Sharpe ratio BEFORE top-N ranking.
 		const adjustedCandidates = candidates.map(c => {
 			const rFactor = regimeFactor[c.assetClass] ?? 1.0;
 			let synergyMultiplier = 1.0;
@@ -281,10 +513,17 @@ export class AIPortfolioOptimizer {
 								? (macroMvoTilts.Fixed_Income ?? 0)
 								: 0;
 			const macroFactor = Math.max(0.85, Math.min(1.15, 1 + macroTiltPct / 100));
+			const adjustedExpectedReturn =
+				c.expectedReturn * rFactor * synergyMultiplier * macroFactor * this.calibratedReturnHaircut;
+			const adjustedSharpe =
+				c.volatility > 0
+					? (adjustedExpectedReturn - cfg.riskFreeRate) / c.volatility
+					: 0;
 			return {
 				...c,
 				symbol: sym || c.symbol,
-				expectedReturn: c.expectedReturn * rFactor * synergyMultiplier * macroFactor,
+				expectedReturn: adjustedExpectedReturn,
+				sharpeRatio: adjustedSharpe,
 			};
 		});
 
@@ -306,8 +545,9 @@ export class AIPortfolioOptimizer {
 			}
 		}
 
-		const covMatrix =
+		const rawCovMatrix =
 			aiAnalyticsEngine.computeCovarianceMatrix(returnSeriesArr);
+		const covMatrix = applyCovarianceShrinkage(rawCovMatrix, this.calibratedShrinkageAlpha);
 
 		// H-03: Track data quality — if any selected asset fell back to synthetic returns
 		const usedSynthetic = syntheticAssetIds.length > 0;
@@ -527,7 +767,7 @@ export class AIPortfolioOptimizer {
 		} as any;
 	}
 
-	async computeAssetMetrics(picks: any[]): Promise<AssetCandidate[]> {
+	async computeAssetMetrics(picks: any[], riskFreeRate: number = 0.065): Promise<AssetCandidate[]> {
 		const candidates: AssetCandidate[] = [];
 		const assetIds = picks.map(
 			(p) => p.instrumentId || p.symbol || `pick-${p.id}`,
@@ -590,7 +830,6 @@ export class AIPortfolioOptimizer {
 
 				volatility = Math.max(volatility, 0.05);
 
-				const riskFreeRate = 0.065;
 				const sharpeRatio =
 					volatility > 0 ? (expectedReturn - riskFreeRate) / volatility : 0;
 				const confidenceScore = pick.confidenceScore || 70;
@@ -1023,16 +1262,40 @@ export class AIPortfolioOptimizer {
 				? (expectedReturn - riskFreeRate) / expectedVolatility
 				: 0;
 
-		const downside = candidates.map((c, i) => {
-			const dr = c.expectedReturn < 0 ? c.expectedReturn : 0;
-			return w[i] * dr;
-		});
-		const downsideVar = downside.reduce((s, d) => s + d * d, 0);
-		const downsideVol = Math.sqrt(downsideVar);
-		const sortinoRatio =
-			downsideVol > 0
-				? (expectedReturn - riskFreeRate) / downsideVol
-				: sharpeRatio;
+		// Compute true portfolio downside deviation from historical daily return series when available
+		const minSeriesLen = candidates.reduce((minLen, c) => {
+			const len = Array.isArray(c.returnSeries) ? c.returnSeries.length : 0;
+			return Math.min(minLen, len);
+		}, Number.POSITIVE_INFINITY);
+		let sortinoRatio = sharpeRatio;
+		if (Number.isFinite(minSeriesLen) && minSeriesLen >= 5) {
+			const dailyRf = riskFreeRate / 252;
+			let downSqSum = 0;
+			for (let t = 0; t < minSeriesLen; t++) {
+				let portDailyRet = 0;
+				for (let i = 0; i < n; i++) {
+					portDailyRet += w[i] * (candidates[i].returnSeries?.[t] ?? 0);
+				}
+				const downDiff = Math.min(0, portDailyRet - dailyRf);
+				downSqSum += downDiff * downDiff;
+			}
+			const annualizedDownsideVol = Math.sqrt((downSqSum / minSeriesLen) * 252);
+			sortinoRatio =
+				annualizedDownsideVol > 1e-6
+					? (expectedReturn - riskFreeRate) / annualizedDownsideVol
+					: sharpeRatio;
+		} else {
+			const downside = candidates.map((c, i) => {
+				const dr = c.expectedReturn < 0 ? c.expectedReturn : 0;
+				return w[i] * dr;
+			});
+			const downsideVar = downside.reduce((s, d) => s + d * d, 0);
+			const downsideVol = Math.sqrt(downsideVar);
+			sortinoRatio =
+				downsideVol > 0
+					? (expectedReturn - riskFreeRate) / downsideVol
+					: sharpeRatio;
+		}
 
 		const volatilities = candidates.map((c) => c.volatility);
 		const diversificationRatio = this.computeDiversificationRatio(
@@ -1366,6 +1629,8 @@ export class AIPortfolioOptimizer {
 		riskBreachAvoidanceRate: number;
 		currentCalibratedMaxWeight: number;
 		currentCalibratedRidge: number;
+		currentReturnHaircut: number;
+		currentShrinkageAlpha: number;
 		historySize: number;
 	} {
 		const count = this.optimizationHistory.length;
@@ -1378,6 +1643,8 @@ export class AIPortfolioOptimizer {
 				riskBreachAvoidanceRate: 100,
 				currentCalibratedMaxWeight: this.calibratedMaxSingleWeight,
 				currentCalibratedRidge: this.calibratedCovRidge,
+				currentReturnHaircut: this.calibratedReturnHaircut,
+				currentShrinkageAlpha: this.calibratedShrinkageAlpha,
 				historySize: 0,
 			};
 		}
@@ -1401,8 +1668,29 @@ export class AIPortfolioOptimizer {
 			riskBreachAvoidanceRate: Math.round((safeCount / count) * 100),
 			currentCalibratedMaxWeight: this.calibratedMaxSingleWeight,
 			currentCalibratedRidge: this.calibratedCovRidge,
+			currentReturnHaircut: this.calibratedReturnHaircut,
+			currentShrinkageAlpha: this.calibratedShrinkageAlpha,
 			historySize: count,
 		};
+	}
+
+	/**
+	 * Purpose: Calibrate expected-return haircut multiplier from realized POTD pick outcomes and persist state.
+	 * Inputs: report ({ totalClosedPicks, overallHitRate, overallAvgReturn }).
+	 * Outputs: PortfolioReturnHaircutResult.
+	 * Edge cases: Holds current haircut when totalClosedPicks < 15.
+	 */
+	calibrateFromPickOutcomes(report: {
+		totalClosedPicks: number;
+		overallHitRate: number;
+		overallAvgReturn: number;
+	}): PortfolioReturnHaircutResult {
+		const res = calibratePortfolioReturnHaircut(report, this.calibratedReturnHaircut);
+		if (res.calibrated) {
+			this.calibratedReturnHaircut = res.returnHaircut;
+			void this.persistLearningState();
+		}
+		return res;
 	}
 
 	/**
@@ -1441,27 +1729,40 @@ export class AIPortfolioOptimizer {
 			if (this.calibratedMaxSingleWeight > 0.18) {
 				this.calibratedMaxSingleWeight = 0.18;
 				this.calibratedCovRidge = 5e-4; // Amplify ridge to safeguard matrix stability
+				this.calibratedShrinkageAlpha = 0.25; // Stronger diagonal shrinkage in turbulent correlations
 				calibrated = true;
 				action = "TIGHTENED_MAX_WEIGHT_AND_RIDGE";
-				reason = `Regime=${sharedRegime}, avoidanceRate=${metrics.riskBreachAvoidanceRate}%. Clamped max asset weight to 18% and amplified covariance ridge.`;
+				reason = `Regime=${sharedRegime}, avoidanceRate=${metrics.riskBreachAvoidanceRate}%. Clamped max asset weight to 18%, amplified ridge & covariance shrinkage (0.25).`;
 			}
 		} else if (metrics.avgSharpe >= 1.2 && metrics.riskBreachAvoidanceRate >= 90) {
 			if (this.calibratedMaxSingleWeight < 0.25) {
 				this.calibratedMaxSingleWeight = 0.25;
 				this.calibratedCovRidge = 1e-4;
+				this.calibratedShrinkageAlpha = 0.1;
 				calibrated = true;
 				action = "RESTORED_STANDARD_WEIGHT_CAP";
-				reason = `Strong rolling Sharpe (${metrics.avgSharpe}) and 0-drift compliance (${metrics.riskBreachAvoidanceRate}%). Restored 25% single-asset cap.`;
+				reason = `Strong rolling Sharpe (${metrics.avgSharpe}) and 0-drift compliance (${metrics.riskBreachAvoidanceRate}%). Restored 25% single-asset cap and 0.10 shrinkage.`;
 			}
+		}
+
+		if (calibrated) {
+			void this.persistLearningState();
 		}
 
 		return { calibrated, action, reason };
 	}
 
-	getCalibratedParameters(): { maxWeight: number; covRidge: number } {
+	getCalibratedParameters(): {
+		maxWeight: number;
+		covRidge: number;
+		returnHaircut: number;
+		shrinkageAlpha: number;
+	} {
 		return {
 			maxWeight: this.calibratedMaxSingleWeight,
 			covRidge: this.calibratedCovRidge,
+			returnHaircut: this.calibratedReturnHaircut,
+			shrinkageAlpha: this.calibratedShrinkageAlpha,
 		};
 	}
 }

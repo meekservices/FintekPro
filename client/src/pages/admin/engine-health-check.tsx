@@ -277,6 +277,12 @@ export default function EngineHealthCheck() {
 	const [killSwitchModalOpen, setKillSwitchModalOpen] = useState(false);
 	const [killSwitchReason, setKillSwitchReason] = useState("");
 	const [killSwitchSubmitting, setKillSwitchSubmitting] = useState(false);
+	const [approveBoostModalSignal, setApproveBoostModalSignal] = useState<string | null>(null);
+	const [approveBoostMultiplier, setApproveBoostMultiplier] = useState("1.15");
+	const [approveBoostReason, setApproveBoostReason] = useState("");
+	const [rollbackModalOpen, setRollbackModalOpen] = useState(false);
+	const [rollbackReason, setRollbackReason] = useState("");
+	const [governanceActionLoading, setGovernanceActionLoading] = useState(false);
 
 	const [expandedResults, setExpandedResults] = useState<Set<string>>(
 		new Set(),
@@ -323,6 +329,53 @@ export default function EngineHealthCheck() {
 	}>({
 		queryKey: ["/api/model-portfolios/algo-trading/status"],
 		refetchInterval: 15000,
+	});
+
+	const {
+		data: weightBoostsData,
+		refetch: refetchWeightBoosts,
+	} = useQuery<{
+		success: boolean;
+		data: {
+			pendingBoostHints: Array<{
+				signal: string;
+				currentWeight: number | "not_tracked";
+				suggestedAction: string;
+				rationale: string;
+			}>;
+			approvedBoosts: Record<
+				string,
+				{
+					multiplier: number;
+					approvedBy: string;
+					approvedAt: string;
+					reason: string;
+				}
+			>;
+			activeCheckpoint: {
+				checkpointId: string;
+				engineId: string;
+				championThreshold: number;
+				challengerThreshold: number;
+				baselineHitRatePct: number;
+				baselineAlphaLiftPct: number;
+				baselineClosedCount: number;
+				status: string;
+				triggerReason: string;
+			} | null;
+			checkpointHistory: Array<{
+				checkpointId: string;
+				engineId: string;
+				championThreshold: number;
+				challengerThreshold: number;
+				status: string;
+				createdAt: string;
+				evaluationSummary?: string;
+			}>;
+		};
+	}>({
+		queryKey: ["/api/engine-learning/weight-boosts"],
+		refetchInterval: 20000,
 	});
 
 	const [algoEnabling, setAlgoEnabling] = useState(false);
@@ -516,6 +569,115 @@ export default function EngineHealthCheck() {
 			});
 		} finally {
 			setKillSwitchSubmitting(false);
+		}
+	};
+
+	const handleApproveBoostSubmit = async () => {
+		if (!approveBoostModalSignal) return;
+		const mult = Number.parseFloat(approveBoostMultiplier);
+		if (!Number.isFinite(mult) || mult <= 1.0 || mult > 1.25) {
+			toast({
+				title: "Invalid Multiplier",
+				description: "Boost multiplier must be strictly within (1.0, 1.25].",
+				variant: "destructive",
+			});
+			return;
+		}
+		if (approveBoostReason.trim().length < 5) {
+			toast({
+				title: "Reason Required",
+				description: "Enter at least 5 characters justifying this offensive signal boost.",
+				variant: "destructive",
+			});
+			return;
+		}
+		setGovernanceActionLoading(true);
+		try {
+			const res = await apiRequest("/api/engine-learning/weight-boosts/approve", "POST", {
+				signal: approveBoostModalSignal,
+				multiplier: mult,
+				reason: approveBoostReason.trim(),
+			});
+			const json = await res.json();
+			if (!json?.success) throw new Error(json?.message || "Approval failed");
+			setApproveBoostModalSignal(null);
+			setApproveBoostReason("");
+			setApproveBoostMultiplier("1.15");
+			refetchWeightBoosts();
+			refetchOrchestrator();
+			toast({
+				title: "Signal Weight Boost Approved",
+				description: `Approved ${mult.toFixed(2)}x boost for '${approveBoostModalSignal}' with Champion/Challenger monitoring checkpoint.`,
+			});
+		} catch (err: any) {
+			toast({
+				title: "Approval Failed",
+				description: err?.message || "Could not approve signal weight boost",
+				variant: "destructive",
+			});
+		} finally {
+			setGovernanceActionLoading(false);
+		}
+	};
+
+	const handleRevokeBoost = async (signal: string) => {
+		setGovernanceActionLoading(true);
+		try {
+			const res = await apiRequest("/api/engine-learning/weight-boosts/revoke", "POST", {
+				signal,
+				reason: "Revoked via Admin Engine Health Check governance panel",
+			});
+			const json = await res.json();
+			if (!json?.success) throw new Error(json?.message || "Revocation failed");
+			refetchWeightBoosts();
+			refetchOrchestrator();
+			toast({
+				title: "Signal Weight Boost Revoked",
+				description: `Removed approved boost for '${signal}'.`,
+			});
+		} catch (err: any) {
+			toast({
+				title: "Revocation Failed",
+				description: err?.message || "Could not revoke signal weight boost",
+				variant: "destructive",
+			});
+		} finally {
+			setGovernanceActionLoading(false);
+		}
+	};
+
+	const handleChampionRollbackSubmit = async () => {
+		if (rollbackReason.trim().length < 5) {
+			toast({
+				title: "Reason Required",
+				description: "Enter at least 5 characters explaining the manual champion rollback.",
+				variant: "destructive",
+			});
+			return;
+		}
+		setGovernanceActionLoading(true);
+		try {
+			const res = await apiRequest("/api/engine-learning/champion-challenger/rollback", "POST", {
+				reason: rollbackReason.trim(),
+			});
+			const json = await res.json();
+			if (!json?.success) throw new Error(json?.message || "Rollback failed");
+			setRollbackModalOpen(false);
+			setRollbackReason("");
+			refetchWeightBoosts();
+			refetchOrchestrator();
+			toast({
+				title: "Rolled Back to Champion Threshold",
+				description: `Restored scorer threshold from ${json.data?.previousThreshold} to ${json.data?.restoredThreshold} pts.`,
+			});
+		} catch (err: any) {
+			toast({
+				title: "Rollback Failed",
+				description: err?.message || "No eligible checkpoint available for rollback",
+				variant: "destructive",
+			});
+		} finally {
+			setGovernanceActionLoading(false);
 		}
 	};
 
@@ -1242,6 +1404,165 @@ export default function EngineHealthCheck() {
 											. Auto-releases once telemetry recovers to healthy (≥75% quality, ≤10% error rate).
 										</div>
 									)}
+
+								{/* HITL Signal Weight Boosts & Champion/Challenger Shadow Guard */}
+								<div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
+									<div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+										<div className="flex items-center justify-between gap-2">
+											<h4 className="text-xs font-semibold text-foreground uppercase flex items-center gap-1.5">
+												<Sparkles className="h-3.5 w-3.5 text-amber-500" />
+												HITL Signal Weight Boosts (FASP-AI v3.0)
+											</h4>
+											<Badge variant="outline" className="text-[10px]">
+												{Object.keys(weightBoostsData?.data?.approvedBoosts ?? {}).length} Active
+											</Badge>
+										</div>
+
+										{Object.keys(weightBoostsData?.data?.approvedBoosts ?? {}).length > 0 && (
+											<div className="space-y-1.5">
+												<div className="text-[10px] font-semibold uppercase text-muted-foreground">
+													Approved Active Boosts
+												</div>
+												{Object.entries(weightBoostsData?.data?.approvedBoosts ?? {}).map(([sig, info]) => (
+													<div
+														key={sig}
+														className="flex items-center justify-between gap-2 rounded border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-1.5 text-xs"
+													>
+														<div className="min-w-0">
+															<span className="font-mono font-semibold">{sig}</span>{" "}
+															<Badge variant="secondary" className="text-[10px] font-mono">
+																{info.multiplier.toFixed(2)}x
+															</Badge>
+															<div className="text-[10px] text-muted-foreground truncate">
+																By {info.approvedBy} — {info.reason}
+															</div>
+														</div>
+														<Button
+															size="sm"
+															variant="outline"
+															className="h-7 text-[11px] shrink-0"
+															disabled={governanceActionLoading}
+															onClick={() => handleRevokeBoost(sig)}
+														>
+															Revoke
+														</Button>
+													</div>
+												))}
+											</div>
+										)}
+
+										<div className="space-y-1.5">
+											<div className="text-[10px] font-semibold uppercase text-muted-foreground">
+												Pending High-Lift Hints
+											</div>
+											{(weightBoostsData?.data?.pendingBoostHints ?? []).length === 0 ? (
+												<p className="text-[11px] text-muted-foreground">
+													No pending offensive weight-increase hints in the current 90-day efficacy window.
+												</p>
+											) : (
+												(weightBoostsData?.data?.pendingBoostHints ?? []).map((hint) => (
+													<div
+														key={hint.signal}
+														className="flex items-center justify-between gap-2 rounded border border-border bg-card px-2.5 py-1.5 text-xs"
+													>
+														<div className="min-w-0">
+															<span className="font-mono font-semibold">{hint.signal}</span>{" "}
+															<span className="text-[10px] text-muted-foreground">
+																(base: {String(hint.currentWeight)} pts)
+															</span>
+															<div className="text-[10px] text-muted-foreground truncate">
+																{hint.rationale}
+															</div>
+														</div>
+														<Button
+															size="sm"
+															variant="default"
+															className="h-7 text-[11px] shrink-0"
+															disabled={governanceActionLoading}
+															onClick={() => {
+																setApproveBoostModalSignal(hint.signal);
+																setApproveBoostMultiplier("1.15");
+																setApproveBoostReason(hint.rationale);
+															}}
+														>
+															Approve
+														</Button>
+													</div>
+												))
+											)}
+										</div>
+									</div>
+
+									<div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+										<div className="flex items-center justify-between gap-2">
+											<h4 className="text-xs font-semibold text-foreground uppercase flex items-center gap-1.5">
+												<ShieldCheck className="h-3.5 w-3.5 text-blue-500" />
+												Champion / Challenger Shadow Guard
+											</h4>
+											<Button
+												size="sm"
+												variant="destructive"
+												className="h-7 text-[11px]"
+												disabled={
+													governanceActionLoading ||
+													!(weightBoostsData?.data?.checkpointHistory ?? []).some(
+														(c) => c.status === "monitoring" || c.status === "promoted",
+													)
+												}
+												onClick={() => setRollbackModalOpen(true)}
+											>
+												Rollback to Champion
+											</Button>
+										</div>
+
+										{weightBoostsData?.data?.activeCheckpoint ? (
+											<div className="rounded border border-blue-500/30 bg-blue-500/5 p-2 text-xs space-y-1">
+												<div className="flex items-center justify-between">
+													<span className="font-semibold">
+														{weightBoostsData.data.activeCheckpoint.championThreshold} →{" "}
+														{weightBoostsData.data.activeCheckpoint.challengerThreshold} pts
+													</span>
+													<Badge variant="outline" className="text-[10px] border-blue-500/40 text-blue-600 dark:text-blue-400">
+														{weightBoostsData.data.activeCheckpoint.status}
+													</Badge>
+												</div>
+												<div className="text-[10px] text-muted-foreground">
+													Baseline: {weightBoostsData.data.activeCheckpoint.baselineHitRatePct}% hit rate,{" "}
+													{weightBoostsData.data.activeCheckpoint.baselineAlphaLiftPct}% alpha lift (N=
+													{weightBoostsData.data.activeCheckpoint.baselineClosedCount})
+												</div>
+												<div className="text-[10px] text-muted-foreground">
+													{weightBoostsData.data.activeCheckpoint.triggerReason}
+												</div>
+											</div>
+										) : (
+											<p className="text-[11px] text-muted-foreground">
+												No active challenger checkpoint currently under shadow monitoring.
+											</p>
+										)}
+
+										{(weightBoostsData?.data?.checkpointHistory ?? []).length > 0 && (
+											<div className="space-y-1">
+												<div className="text-[10px] font-semibold uppercase text-muted-foreground">
+													Recent Checkpoints
+												</div>
+												{(weightBoostsData?.data?.checkpointHistory ?? []).slice(0, 3).map((cp) => (
+													<div
+														key={cp.checkpointId}
+														className="flex items-center justify-between text-[11px] rounded border border-border/60 bg-card px-2 py-1"
+													>
+														<span className="font-mono truncate mr-2">
+															{cp.engineId}: {cp.championThreshold}→{cp.challengerThreshold}
+														</span>
+														<Badge variant="secondary" className="text-[10px] shrink-0">
+															{cp.status}
+														</Badge>
+													</div>
+												))}
+											</div>
+										)}
+									</div>
+								</div>
 
 								<div className="space-y-3 pt-2">
 									<div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -2280,6 +2601,114 @@ export default function EngineHealthCheck() {
 								<Lock className="h-4 w-4 mr-1.5" />
 							)}
 							{isKillSwitchActive ? "Confirm Disengage" : "Confirm Kill Switch"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			{/* ── HITL Offensive Signal Weight Boost Approval Dialog ─────────── */}
+			<Dialog
+				open={approveBoostModalSignal !== null}
+				onOpenChange={(open) => {
+					if (!open) setApproveBoostModalSignal(null);
+				}}
+			>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2">
+							<Sparkles className="h-5 w-5 text-amber-500" />
+							Approve Signal Weight Boost: {approveBoostModalSignal}
+						</DialogTitle>
+						<DialogDescription>
+							FASP-AI v3.0: Offensive boosts are bounded within (1.0, 1.25], WORM-audited, and automatically tracked by a Champion/Challenger rollback checkpoint.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<div>
+							<span className="block text-xs font-semibold text-muted-foreground uppercase mb-1">
+								Boost Multiplier (1.01 – 1.25)
+							</span>
+							<Input
+								type="number"
+								step="0.01"
+								min="1.01"
+								max="1.25"
+								value={approveBoostMultiplier}
+								onChange={(e) => setApproveBoostMultiplier(e.target.value)}
+								className="text-sm font-mono"
+							/>
+						</div>
+						<div>
+							<span className="block text-xs font-semibold text-muted-foreground uppercase mb-1">
+								Approval Rationale (WORM Audited)
+							</span>
+							<Textarea
+								value={approveBoostReason}
+								onChange={(e) => setApproveBoostReason(e.target.value)}
+								rows={3}
+								className="text-sm"
+								placeholder="Justify boost with empirical lift & sample size..."
+							/>
+						</div>
+					</div>
+					<DialogFooter className="gap-2 sm:gap-0">
+						<Button
+							variant="outline"
+							onClick={() => setApproveBoostModalSignal(null)}
+							disabled={governanceActionLoading}
+						>
+							Cancel
+						</Button>
+						<Button
+							onClick={handleApproveBoostSubmit}
+							disabled={governanceActionLoading || approveBoostReason.trim().length < 5}
+						>
+							{governanceActionLoading && <RefreshCw className="h-4 w-4 animate-spin mr-1.5" />}
+							Confirm Approval
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
+			{/* ── Champion/Challenger Manual Rollback Dialog ─────────────────── */}
+			<Dialog open={rollbackModalOpen} onOpenChange={setRollbackModalOpen}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle className="flex items-center gap-2 text-destructive">
+							<AlertTriangle className="h-5 w-5" />
+							Rollback Scorer Threshold to Champion
+						</DialogTitle>
+						<DialogDescription>
+							Restores the POTD scorer minimum threshold to the latest Champion checkpoint value and writes a permanent rollback audit record.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-3 py-2">
+						<span className="block text-xs font-semibold text-muted-foreground uppercase">
+							Rollback Reason (WORM Audited)
+						</span>
+						<Textarea
+							value={rollbackReason}
+							onChange={(e) => setRollbackReason(e.target.value)}
+							rows={3}
+							className="text-sm"
+							placeholder="e.g., 'Post-calibration hit-rate drop observed in live advisory picks'"
+						/>
+					</div>
+					<DialogFooter className="gap-2 sm:gap-0">
+						<Button
+							variant="outline"
+							onClick={() => setRollbackModalOpen(false)}
+							disabled={governanceActionLoading}
+						>
+							Cancel
+						</Button>
+						<Button
+							variant="destructive"
+							onClick={handleChampionRollbackSubmit}
+							disabled={governanceActionLoading || rollbackReason.trim().length < 5}
+						>
+							{governanceActionLoading && <RefreshCw className="h-4 w-4 animate-spin mr-1.5" />}
+							Confirm Rollback
 						</Button>
 					</DialogFooter>
 				</DialogContent>
