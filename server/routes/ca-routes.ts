@@ -3775,7 +3775,7 @@ router.post(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// REVISED ITR u/s 139(5) WORKBENCH (KDK SOFTWARE & ITD PORTAL JSON BRIDGE)
+// REVISED ITR u/s 139(5) WORKBENCH (ITD OFFLINE UTILITY & PORTAL JSON BRIDGE)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const itrFiguresSchema = z.object({

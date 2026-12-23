@@ -105,6 +105,8 @@ export const TaxesPaidSchema = z.object({
   advanceTaxQ3: z.number().nonnegative().default(0), // By Dec 15
   advanceTaxQ4: z.number().nonnegative().default(0), // By Mar 15
   selfAssessmentTax: z.number().nonnegative().default(0),
+  monthsLateFiling: z.number().int().nonnegative().default(0).optional(),
+  isBelatedReturn: z.boolean().default(false).optional(),
 });
 export type TaxesPaid = z.infer<typeof TaxesPaidSchema>;
 
@@ -115,6 +117,7 @@ export const TaxCalculationRequestSchema = z.object({
   regime: TaxRegimeEnum.default("new"),
   entityType: TaxEntityTypeEnum.default("individual"),
   ageCategory: AgeCategoryEnum.default("below_60"),
+  companyTaxRate: z.enum(["22", "25", "30"]).optional(),
   salary: SalaryIncomeSchema.optional().default(() => SalaryIncomeSchema.parse({})),
   houseProperty: HousePropertyIncomeSchema.optional().default(() => HousePropertyIncomeSchema.parse({})),
   capitalGains: CapitalGainsIncomeSchema.optional().default(() => CapitalGainsIncomeSchema.parse({})),
@@ -165,6 +168,7 @@ export interface TaxCalculationResultData {
   interestSec234A: number;
   interestSec234B: number;
   interestSec234C: number;
+  feeSec234F?: number;
   totalInterestPenalties: number;
 
   // Final Settlement

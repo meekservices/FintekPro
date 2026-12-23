@@ -489,6 +489,12 @@ export function EnhancedNavigation() {
 					description: "Income tax returns",
 					subItems: [
 						{
+							name: "ITR 360° Cockpit",
+							href: "/tax/itr/dashboard",
+							description: "Unified AY dashboard, AIS diff & notices",
+							badge: "NEW",
+						},
+						{
 							name: "Self Filing",
 							href: "/tax/itr?mode=self",
 							description: "File ITR-1 to ITR-7 yourself",

@@ -165,7 +165,7 @@ const COPILOT_PROMPT_CHIPS = [
 
 /**
  * Unified Wave 7 FASP-AI CA Co-Pilot Suite:
- * - Tab A: KDK-Style "Notice Protect" Pre-Filing Scrutiny Shield & "WHY ITR-X?"
+ * - Tab A: "Notice Protect" Pre-Filing Scrutiny Shield & "WHY ITR-X?"
  * - Tab B: AI Vision Smart Document Dropzone (Gemini Vision OCR + Structured Extraction)
  * - Tab C: Contextual "Ask Clara CA Co-Pilot" & Client Advisory Drafter
  *
@@ -483,7 +483,7 @@ export function CAScrutinyShieldAndCopilotPanel({
 							FASP-AI Notice Protect, Vision OCR &amp; Clara CA Co-Pilot
 						</h2>
 						<p className="text-xs text-muted-foreground">
-							KDK-style pre-filing CASS scrutiny shield, Gemini Vision document extraction, and PII-masked decision support with WORM sign-off.
+							Pre-filing CASS scrutiny shield, Gemini Vision document extraction, and PII-masked decision support with WORM sign-off.
 						</p>
 					</div>
 					{prefill?.clientName && (
@@ -729,7 +729,7 @@ export function CAScrutinyShieldAndCopilotPanel({
 
 					{shieldData && (
 						<div className="space-y-4">
-							{/* KDK-Style Readiness Banner */}
+							{/* Readiness Banner */}
 							<div
 								className={`rounded-lg border p-4 flex flex-wrap items-center justify-between gap-3 ${
 									shieldData.shield.readyToFile &&
@@ -764,7 +764,7 @@ export function CAScrutinyShieldAndCopilotPanel({
 									</div>
 								</div>
 
-								{/* KDK-style Form + WHY ITR-X? badge */}
+								{/* Form + WHY ITR-X? badge */}
 								<button
 									type="button"
 									onClick={() => setShowWhyForm((v) => !v)}
@@ -794,7 +794,7 @@ export function CAScrutinyShieldAndCopilotPanel({
 								</Card>
 							)}
 
-							{/* 3 KDK-Style Buckets */}
+							{/* 3 Pre-Filing Buckets */}
 							<div className="space-y-2.5">
 								{[
 									{

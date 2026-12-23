@@ -11,6 +11,12 @@ import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { irisKfintechService } from "./services/iris-kfintech-service";
 import { logger } from "./logger";
+import { buildCbdtItrJson } from "./core/cbdt-itr-json-builder";
+import {
+	buildComputationDocumentModel,
+	renderComputationPdf,
+} from "./core/itr-computation-exporter";
+import { itrDraftRepository } from "./data/itr-draft-repository";
 
 const upload = multer({
 	storage: multer.memoryStorage(),
@@ -914,12 +920,12 @@ router.post("/itr/calculate", async (req: Request, res: Response) => {
 			}
 		}
 
-		// ── Sandbox fallback ──────────────────────────────────────────────────
-		if (!sandboxITRService.isConfigured()) {
-			return res.status(503).json({ success: false, error: "TAX_SERVICE_UNAVAILABLE", message: "Tax calculation service unavailable. Neither IRIS nor Sandbox credentials are configured." });
-		}
+		// ── Native Deterministic Calculation Fallback ─────────────────────────
 		const result = await sandboxITRService.calculateTaxFromWizard(validation.data);
-		res.json({ ...result, _provider: "sandbox" });
+		res.json({
+			...result,
+			_provider: sandboxITRService.isConfigured() ? "sandbox" : "native",
+		});
 	} catch (error) {
 		console.error("[Tax Route] /itr/calculate error:", error);
 		res.status(500).json({ success: false, error: "CALCULATION_FAILED", message: error instanceof Error ? error.message : "Tax calculation failed" });
@@ -1306,12 +1312,29 @@ router.post("/itr/draft", async (req: Request, res: Response) => {
 			};
 			itrDraftStorage.set(draftId, savedDraft);
 			snapshotDraftVersion(draftId, savedDraft, userId, "Draft updated");
-			res.json({
-				success: true,
-				draft: savedDraft,
-				updated: true,
-				warning: immutabilityCheck.warning,
-			});
+			try {
+				const persisted = await itrDraftRepository.upsertDraft({
+					...savedDraft,
+					userId,
+					assessmentYear: draftData.assessmentYear,
+				});
+				return res.json({
+					success: true,
+					draft: persisted.draft,
+					updated: true,
+					warning: immutabilityCheck.warning,
+					persistenceSource: "postgresql",
+				});
+			} catch (dbErr) {
+				console.warn("[Tax Route] DB draft update failed, using memory fallback:", (dbErr as Error).message);
+				return res.json({
+					success: true,
+					draft: savedDraft,
+					updated: true,
+					warning: immutabilityCheck.warning,
+					persistenceSource: "memory_fallback",
+				});
+			}
 		} else {
 			draftId = draftIdCounter++;
 
@@ -1322,7 +1345,7 @@ router.post("/itr/draft", async (req: Request, res: Response) => {
 				newStatus: "draft",
 				userId,
 				userRole,
-				changesDescription: `New ITR draft created for PAN ${draftData.pan}, AY ${draftData.assessmentYear}`,
+				changesDescription: `New ITR draft created for AY ${draftData.assessmentYear}`,
 			});
 
 			const savedDraft = {
@@ -1335,7 +1358,27 @@ router.post("/itr/draft", async (req: Request, res: Response) => {
 			};
 			itrDraftStorage.set(draftId, savedDraft);
 			snapshotDraftVersion(draftId, savedDraft, userId, "Draft created");
-			res.json({ success: true, draft: savedDraft, created: true });
+			try {
+				const persisted = await itrDraftRepository.upsertDraft({
+					...savedDraft,
+					userId,
+					assessmentYear: draftData.assessmentYear,
+				});
+				return res.json({
+					success: true,
+					draft: persisted.draft,
+					created: true,
+					persistenceSource: "postgresql",
+				});
+			} catch (dbErr) {
+				console.warn("[Tax Route] DB draft create failed, using memory fallback:", (dbErr as Error).message);
+				return res.json({
+					success: true,
+					draft: savedDraft,
+					created: true,
+					persistenceSource: "memory_fallback",
+				});
+			}
 		}
 	} catch (error) {
 		console.error("Error saving ITR draft:", error);
@@ -1351,6 +1394,15 @@ router.get("/itr/drafts", async (req: Request, res: Response) => {
 
 		if (!userId) {
 			return res.status(401).json({ error: "User not authenticated" });
+		}
+
+		try {
+			const dbDrafts = await itrDraftRepository.listDraftsByUser(userId);
+			if (dbDrafts.length > 0) {
+				return res.json(dbDrafts);
+			}
+		} catch (dbErr) {
+			console.warn("[Tax Route] DB draft list failed, using memory fallback:", (dbErr as Error).message);
 		}
 
 		const userDrafts = Array.from(itrDraftStorage.values()).filter(
@@ -1372,6 +1424,18 @@ router.get("/itr/draft/:id", async (req: Request, res: Response) => {
 
 		if (!userId) {
 			return res.status(401).json({ error: "User not authenticated" });
+		}
+
+		try {
+			const dbDraft = await itrDraftRepository.getDraftById(req.params.id);
+			if (dbDraft) {
+				if (dbDraft.userId !== userId) {
+					return res.status(403).json({ error: "Access denied" });
+				}
+				return res.json(dbDraft);
+			}
+		} catch {
+			// Fall through to numeric memory draft lookup
 		}
 
 		const draftId = Number.parseInt(req.params.id);
@@ -2197,15 +2261,6 @@ router.post("/itr/questionnaire-log", async (req: Request, res: Response) => {
 
 router.post("/itr/regime-compare", async (req: Request, res: Response) => {
 	try {
-		if (!sandboxITRService.isConfigured()) {
-			return res.status(503).json({
-				success: false,
-				error: "SANDBOX_API_NOT_CONFIGURED",
-				message:
-					"Tax regime comparison requires Sandbox.co.in API. Not configured.",
-			});
-		}
-
 		const validation = wizardCalcSchema.safeParse(req.body);
 		if (!validation.success) {
 			return res.status(400).json({
@@ -2220,10 +2275,12 @@ router.post("/itr/regime-compare", async (req: Request, res: Response) => {
 		const [oldRegimeResult, newRegimeResult] = await Promise.all([
 			sandboxITRService.calculateTaxFromWizard({
 				...data,
+				regime: "old",
 				taxRegime: "old",
 			} as any),
 			sandboxITRService.calculateTaxFromWizard({
 				...data,
+				regime: "new",
 				taxRegime: "new",
 			} as any),
 		]);
@@ -3640,7 +3697,7 @@ router.get(
 );
 
 router.post(
-	"/api/tax/import/broker-cg",
+	"/import/broker-cg",
 	upload.single("file"),
 	async (req: Request, res: Response) => {
 		try {
@@ -3789,7 +3846,7 @@ router.post(
 );
 
 router.post(
-	"/api/tax/import/itr-json",
+	"/import/itr-json",
 	upload.single("file"),
 	async (req: Request, res: Response) => {
 		try {
@@ -3912,7 +3969,7 @@ router.post(
 	},
 );
 
-router.post("/api/tax/export/itr-json", async (req: Request, res: Response) => {
+router.post("/export/itr-json", async (req: Request, res: Response) => {
 	try {
 		const { pan, assessmentYear, itrForm, data } = req.body;
 		if (!pan || !assessmentYear || !itrForm) {
@@ -3924,86 +3981,32 @@ router.post("/api/tax/export/itr-json", async (req: Request, res: Response) => {
 				});
 		}
 
-		const itrJSON: any = {
-			[itrForm]: {
-				CreationInfo: {
-					SWVersionNo: "1.0",
-					SWCreatedBy: "FintekPro",
-					JSONCreatedBy: "FintekPro",
-					JSONCreationDate: new Date().toISOString().split("T")[0],
-					IntermediaryCity: "Mumbai",
-					Aboression: "FintekPro Digital Platform",
-				},
-				Form_ITR: {
-					FormName: itrForm,
-					Description: `Income Tax Return - ${itrForm}`,
-					AssessmentYear: assessmentYear,
-					SchemaVer: "Ver1.0",
-				},
-				PersonalInfo: {
-					AssesseeName: { FirstName: data.name || "", PAN: pan },
-					AY: assessmentYear,
-					PAN: pan,
-					FilingStatus: {
-						ReturnFileSec: data.filingSection || "139(1)",
-						OptOutNewTaxRegime: data.taxRegime === "old" ? "Y" : "N",
-					},
-					ResidentialStatus:
-						data.residentialStatus === "resident"
-							? "RES"
-							: data.residentialStatus === "nri"
-								? "NRI"
-								: "RNOR",
-				},
-				IncomeDeductions: {
-					GrossSalary: data.salaryDetails?.grossSalary || 0,
-					DeductionUs16: data.salaryDetails?.standardDeduction || 0,
-					IncomeFromSal: Math.max(
-						0,
-						(data.salaryDetails?.grossSalary || 0) -
-							(data.salaryDetails?.standardDeduction || 0),
-					),
-				},
-				PartB_TI: {
-					Salaries: data.salaryDetails?.grossSalary || 0,
-					IncFromHP: data.housePropertyIncome || 0,
-					ProfBusGain: data.businessIncome || 0,
-					CapGain: {
-						ShortTerm: {
-							TotalSTCG: data.capitalGainsDetails?.shortTermGains || 0,
-						},
-						LongTerm: {
-							TotalLTCG: data.capitalGainsDetails?.longTermGains || 0,
-						},
-					},
-					IncFromOS: data.otherIncome || 0,
-					GrossTotIncome: data.grossTotalIncome || 0,
-					TotalChapVIADeductions: data.totalDeductions || 0,
-					TotalIncome: data.taxableIncome || 0,
-				},
-				PartB_TTI: {
-					TotalIncome: data.taxableIncome || 0,
-					TaxPayableOnTotInc: data.taxPayable || 0,
-					Refund: data.refundDue || 0,
-				},
-				TaxPaid: {
-					TDS: { TotalTDSSal: data.taxPaymentDetails?.tdsSalary || 0 },
-					TCS: { TotalTCS: data.taxPaymentDetails?.tcsCollected || 0 },
-					AdvanceTax: data.taxPaymentDetails?.advanceTaxPaid || 0,
-					SelfAssessment: data.taxPaymentDetails?.selfAssessmentTax || 0,
-				},
-				Verification: {
-					Declaration: { AssesseeName: data.name || pan },
-					Place: data.city || "Mumbai",
-					Date: new Date().toISOString().split("T")[0],
-				},
-			},
-		};
+		const built = buildCbdtItrJson({
+			pan,
+			assessmentYear,
+			itrForm,
+			name: data?.name,
+			city: data?.city,
+			filingSection: data?.filingSection,
+			taxRegime: data?.taxRegime === "old" ? "old" : "new",
+			residentialStatus: data?.residentialStatus,
+			signatoryCapacity:
+				data?.signatoryCapacity === "Representative" ? "Representative" : "Self",
+			signatoryName: data?.signatoryName,
+			signatoryPan: data?.signatoryPan,
+			form10IEAAckNo: data?.form10IEAAckNo,
+			form10IEADate: data?.form10IEADate,
+			seventhProviso139: Boolean(data?.seventhProviso139),
+			data,
+		});
 
 		res.json({
 			success: true,
-			data: itrJSON,
-			fileName: `${itrForm}_${pan}_${assessmentYear}.json`,
+			data: built.payload,
+			digest: built.digest,
+			fileName: built.fileName,
+			engine_version: built.engine_version,
+			calculation_timestamp: built.calculation_timestamp,
 			message: `${itrForm} JSON generated successfully`,
 		});
 	} catch (err: any) {
@@ -4016,9 +4019,7 @@ router.post("/api/tax/export/itr-json", async (req: Request, res: Response) => {
 	}
 });
 
-router.post(
-	"/api/tax/export/computation-sheet",
-	async (req: Request, res: Response) => {
+const handleComputationSheet = async (req: Request, res: Response) => {
 		try {
 			const { data, pan, assessmentYear, name } = req.body;
 			if (!pan || !assessmentYear) {
@@ -4196,13 +4197,14 @@ router.post(
 					message: err.message || "Failed to generate computation sheet",
 				});
 		}
-	},
-);
+};
+router.post("/export/computation-sheet", handleComputationSheet);
+router.post("/export/computation", handleComputationSheet);
 
 const clientDashboardStorage = new Map<string, any>();
 
 router.get(
-	"/api/tax/practice/clients",
+	"/practice/clients",
 	async (_req: Request, res: Response) => {
 		try {
 			const clients = Array.from(clientDashboardStorage.values());
@@ -4214,7 +4216,7 @@ router.get(
 );
 
 router.post(
-	"/api/tax/practice/clients",
+	"/practice/clients",
 	async (req: Request, res: Response) => {
 		try {
 			const { pan, name, email, phone, itrForm, assessmentYear, status } =
@@ -4248,7 +4250,7 @@ router.post(
 );
 
 router.patch(
-	"/api/tax/practice/clients/:clientId",
+	"/practice/clients/:clientId",
 	async (req: Request, res: Response) => {
 		try {
 			const client = clientDashboardStorage.get(req.params.clientId);
@@ -4265,7 +4267,7 @@ router.patch(
 	},
 );
 
-router.post("/api/tax/challan/prepare", async (req: Request, res: Response) => {
+router.post("/challan/prepare", async (req: Request, res: Response) => {
 	try {
 		const { pan, assessmentYear, taxAmount, challanType, paymentMode } =
 			req.body;
@@ -4406,7 +4408,7 @@ router.post("/api/tax/challan/prepare", async (req: Request, res: Response) => {
 });
 
 router.post(
-	"/api/tax/form12bb/generate",
+	"/form12bb/generate",
 	async (req: Request, res: Response) => {
 		try {
 			const {
@@ -4473,7 +4475,7 @@ router.post(
 	},
 );
 
-router.post("/api/tax/calculator/hra", async (req: Request, res: Response) => {
+router.post("/calculator/hra", async (req: Request, res: Response) => {
 	try {
 		const { basicSalary, daReceived, hraReceived, rentPaid, metroCity } =
 			req.body;
@@ -4518,7 +4520,7 @@ router.post("/api/tax/calculator/hra", async (req: Request, res: Response) => {
 });
 
 router.post(
-	"/api/tax/calculator/form10e",
+	"/calculator/form10e",
 	async (req: Request, res: Response) => {
 		try {
 			const { currentYearArrears, totalIncome, arrearYears } = req.body;
@@ -4691,7 +4693,7 @@ function computeSimpleTax(income: number): number {
 }
 
 router.post(
-	"/api/tax/optimizer/suggestions",
+	"/optimizer/suggestions",
 	async (req: Request, res: Response) => {
 		try {
 			const { taxableIncome, taxRegime, deductions, age } = req.body;
@@ -4777,7 +4779,7 @@ router.post(
 // GAP G1: AIS/TIS Integration
 // ==========================================
 router.post(
-	"/api/tax/import/ais-tis",
+	"/import/ais-tis",
 	upload.single("file"),
 	async (req: Request, res: Response) => {
 		try {
@@ -4920,7 +4922,7 @@ router.post(
 // ==========================================
 // GAP G2: Form 26AS Auto-Reconciliation
 // ==========================================
-router.post("/api/tax/reconcile/26as", async (req: Request, res: Response) => {
+router.post("/reconcile/26as", async (req: Request, res: Response) => {
 	try {
 		const { tdsEntered, tds26AS } = req.body;
 		if (!tdsEntered || !tds26AS)
@@ -5368,7 +5370,7 @@ const SUPPORTED_BROKERS = [
 	},
 ];
 
-router.get("/api/tax/brokers/supported", (_req: Request, res: Response) => {
+router.get("/brokers/supported", (_req: Request, res: Response) => {
 	res.json({
 		success: true,
 		data: SUPPORTED_BROKERS,
@@ -5377,7 +5379,7 @@ router.get("/api/tax/brokers/supported", (_req: Request, res: Response) => {
 });
 
 router.post(
-	"/api/tax/import/broker-cg-v2",
+	"/import/broker-cg-v2",
 	upload.single("file"),
 	async (req: Request, res: Response) => {
 		try {
@@ -5535,7 +5537,7 @@ router.post(
 // ==========================================
 // GAP G4: Direct ERI e-Filing API (via Sandbox.co.in)
 // ==========================================
-router.post("/api/tax/efile/direct", async (req: Request, res: Response) => {
+router.post("/efile/direct", async (req: Request, res: Response) => {
 	try {
 		const {
 			pan,
@@ -5702,7 +5704,7 @@ router.post("/api/tax/efile/direct", async (req: Request, res: Response) => {
 });
 
 router.get(
-	"/api/tax/efile/itrv/:token",
+	"/efile/itrv/:token",
 	async (req: Request, res: Response) => {
 		try {
 			res.json({
@@ -5727,7 +5729,7 @@ router.get(
 // GAP G5: Challan 281/282 Support
 // ==========================================
 router.post(
-	"/api/tax/challan/prepare-extended",
+	"/challan/prepare-extended",
 	async (req: Request, res: Response) => {
 		try {
 			const {
@@ -5831,7 +5833,7 @@ const BSR_CODES: Record<string, string> = {
 };
 
 router.get(
-	"/api/tax/lookup/ifsc/:code",
+	"/lookup/ifsc/:code",
 	async (req: Request, res: Response) => {
 		try {
 			const code = req.params.code?.toUpperCase();
@@ -5887,7 +5889,7 @@ router.get(
 	},
 );
 
-router.get("/api/tax/lookup/bsr/:code", async (req: Request, res: Response) => {
+router.get("/lookup/bsr/:code", async (req: Request, res: Response) => {
 	try {
 		const code = req.params.code;
 		if (!code)
@@ -5911,7 +5913,7 @@ router.get("/api/tax/lookup/bsr/:code", async (req: Request, res: Response) => {
 // ==========================================
 // GAP G7: TAN / AO Code Finder
 // ==========================================
-router.get("/api/tax/lookup/tan/:tan", async (req: Request, res: Response) => {
+router.get("/lookup/tan/:tan", async (req: Request, res: Response) => {
 	try {
 		const tan = req.params.tan?.toUpperCase();
 		if (!tan || tan.length !== 10)
@@ -5956,7 +5958,7 @@ router.get("/api/tax/lookup/tan/:tan", async (req: Request, res: Response) => {
 	}
 });
 
-router.get("/api/tax/lookup/ao-code", async (req: Request, res: Response) => {
+router.get("/lookup/ao-code", async (req: Request, res: Response) => {
 	try {
 		const { city, areaCode, rangeCode, aoType } = req.query;
 		const aoCodes = [
@@ -6057,7 +6059,7 @@ router.get("/api/tax/lookup/ao-code", async (req: Request, res: Response) => {
 // GAP G19: Tax PnL Calculator (via Sandbox.co.in API)
 // ==========================================
 router.post(
-	"/api/tax/calculate/tax-pnl",
+	"/calculate/tax-pnl",
 	async (req: Request, res: Response) => {
 		try {
 			const { assetClass, transactions } = req.body;
@@ -6109,7 +6111,7 @@ router.post(
 // GAP G20: Indexed Cost Calculator (via Sandbox.co.in API)
 // ==========================================
 router.post(
-	"/api/tax/calculate/indexed-cost",
+	"/calculate/indexed-cost",
 	async (req: Request, res: Response) => {
 		try {
 			const { items } = req.body;
@@ -6138,7 +6140,7 @@ router.post(
 // GAP G21: Capital Gains Report (via Sandbox.co.in API)
 // ==========================================
 router.post(
-	"/api/tax/report/capital-gains",
+	"/report/capital-gains",
 	async (req: Request, res: Response) => {
 		try {
 			const { pan, assessmentYear, assetClass } = req.body;
@@ -6165,7 +6167,7 @@ router.post(
 // ==========================================
 // GAP G8 & G9: Email & WhatsApp Sharing (via Nodemailer)
 // ==========================================
-router.post("/api/tax/share/email", async (req: Request, res: Response) => {
+router.post("/share/email", async (req: Request, res: Response) => {
 	try {
 		const {
 			recipientEmail,
@@ -6254,7 +6256,7 @@ router.post("/api/tax/share/email", async (req: Request, res: Response) => {
 	}
 });
 
-router.post("/api/tax/share/whatsapp", async (req: Request, res: Response) => {
+router.post("/share/whatsapp", async (req: Request, res: Response) => {
 	try {
 		const { phoneNumber, documentType, pan, assessmentYear, message } =
 			req.body;
@@ -6332,14 +6334,89 @@ router.post("/api/tax/share/whatsapp", async (req: Request, res: Response) => {
 // GAP G10: PDF Computation Sheet (via Sandbox.co.in Calculator API)
 // ==========================================
 router.post(
-	"/api/tax/export/computation-pdf",
+	"/export/computation-pdf",
 	async (req: Request, res: Response) => {
 		try {
-			const { pan, name, assessmentYear, itrForm, data } = req.body;
+			const { pan, name, assessmentYear, itrForm, data, downloadPdf, mode, fontSize } = req.body;
 			if (!pan)
 				return res
 					.status(400)
 					.json({ success: false, message: "PAN required" });
+
+			if (downloadPdf === true || req.headers.accept?.includes("application/pdf")) {
+				const grossSal = Number(data?.salaryDetails?.grossSalary || 0);
+				const stdDed = Number(data?.salaryDetails?.standardDeduction ?? (data?.taxRegime === "old" ? 50000 : 75000));
+				const hpInc = Number(data?.housePropertyIncome || 0);
+				const bpInc = Number(data?.businessIncome || 0);
+				const stcgVal = Number(data?.capitalGainsDetails?.shortTermGains || 0);
+				const ltcgVal = Number(data?.capitalGainsDetails?.longTermGains || 0);
+				const osInc =
+					Number(data?.otherIncomeDetails?.interestIncome || 0) +
+					Number(data?.otherIncomeDetails?.dividendIncome || 0) +
+					Number(data?.otherIncomeDetails?.otherIncome || 0);
+				const netSal = Math.max(0, grossSal - stdDed);
+				const gtiVal = netSal + hpInc + bpInc + stcgVal + ltcgVal + osInc;
+				const dedVal = Number(data?.totals?.totalDeductions || 0);
+				const taxableRounded = Math.round(Math.max(0, gtiVal - dedVal) / 10) * 10;
+				const tdsVal =
+					Number(data?.taxPaymentDetails?.tdsSalary || 0) +
+					Number(data?.taxPaymentDetails?.tdsOtherThanSalary || 0) +
+					Number(data?.taxPaymentDetails?.tcsCollected || 0) +
+					Number(data?.taxPaymentDetails?.tdsDeducted || 0);
+				const advVal = Number(data?.taxPaymentDetails?.advanceTaxPaid || 0);
+				const satVal = Number(data?.taxPaymentDetails?.selfAssessmentTax || 0);
+				const grossTaxVal = Number(data?.totals?.taxLiability || data?.taxPayable || 0);
+				const model = buildComputationDocumentModel({
+					assesseeName: String(name || "Assessee"),
+					panMasked: String(pan).length >= 10 ? `${String(pan).slice(0, 2)}XXX${String(pan).slice(5, 9)}${String(pan).slice(9)}` : "XXXXX0000X",
+					assessmentYear: String(assessmentYear || "2026-27"),
+					itrForm: String(itrForm || "ITR-1"),
+					taxRegime: data?.taxRegime === "old" ? "old" : "new",
+					incomeHeads: {
+						grossSalary: grossSal,
+						standardDeduction: stdDed,
+						netSalary: netSal,
+						houseProperty: hpInc,
+						businessProfession: bpInc,
+						capitalGainsStcg: stcgVal,
+						capitalGainsLtcg: ltcgVal,
+						otherSources: osInc,
+					},
+					deductionsChapter6A: [],
+					slabBreakdown: [],
+					specialRateBreakdown: [],
+					taxSummary: {
+						grossTotalIncome: gtiVal,
+						totalDeductions: dedVal,
+						totalIncomeRounded288A: taxableRounded,
+						normalSlabTax: grossTaxVal,
+						specialRateTax: 0,
+						rebate87A: 0,
+						surcharge: 0,
+						cess: 0,
+						grossTaxLiability: grossTaxVal,
+						tdsTcsCredit: tdsVal,
+						advanceTaxPaid: advVal,
+						selfAssessmentTaxPaid: satVal,
+						interest234A: 0,
+						interest234B: 0,
+						interest234C: 0,
+						fee234F: 0,
+						netTaxPayable: Math.max(0, grossTaxVal - tdsVal - advVal - satVal),
+						netRefundDue: Math.max(0, tdsVal + advVal + satVal - grossTaxVal),
+					},
+				});
+				const pdfBuffer = await renderComputationPdf(model, {
+					mode: mode === "mini" ? "mini" : "main",
+					fontSize: fontSize === "lg" || fontSize === "sm" ? fontSize : "md",
+				});
+				res.setHeader("Content-Type", "application/pdf");
+				res.setHeader(
+					"Content-Disposition",
+					`attachment; filename="Computation_AY${String(assessmentYear || "2026-27")}.pdf"`,
+				);
+				return res.send(pdfBuffer);
+			}
 
 			const salaryIncome =
 				Number(data?.salaryDetails?.grossSalary || 0) -
@@ -6586,7 +6663,7 @@ router.post(
 // ==========================================
 // GAP G11: Refund Status Tracking (via Sandbox.co.in API)
 // ==========================================
-router.get("/api/tax/refund/status", async (req: Request, res: Response) => {
+router.get("/refund/status", async (req: Request, res: Response) => {
 	try {
 		const { pan, assessmentYear, acknowledgmentNumber } = req.query;
 		if (!pan)
@@ -6708,7 +6785,7 @@ router.get("/api/tax/refund/status", async (req: Request, res: Response) => {
 // ==========================================
 // GAP G12: Filing Deadline Reminders
 // ==========================================
-router.get("/api/tax/deadlines", async (_req: Request, res: Response) => {
+router.get("/deadlines", async (_req: Request, res: Response) => {
 	try {
 		const deadlines = [
 			{
@@ -6816,7 +6893,7 @@ router.get("/api/tax/deadlines", async (_req: Request, res: Response) => {
 // ==========================================
 // GAP G14: ITR-V PDF Generation (via Sandbox.co.in API)
 // ==========================================
-router.post("/api/tax/generate/itrv", async (req: Request, res: Response) => {
+router.post("/generate/itrv", async (req: Request, res: Response) => {
 	try {
 		const {
 			pan,
@@ -6934,7 +7011,7 @@ router.post("/api/tax/generate/itrv", async (req: Request, res: Response) => {
 // ==========================================
 const computationHistory = new Map<string, any[]>();
 
-router.post("/api/tax/history/save", async (req: Request, res: Response) => {
+router.post("/history/save", async (req: Request, res: Response) => {
 	try {
 		const { pan, assessmentYear, data } = req.body;
 		if (!pan || !assessmentYear)
@@ -6956,7 +7033,7 @@ router.post("/api/tax/history/save", async (req: Request, res: Response) => {
 	}
 });
 
-router.get("/api/tax/history/:pan", async (req: Request, res: Response) => {
+router.get("/history/:pan", async (req: Request, res: Response) => {
 	try {
 		const pan = req.params.pan?.toUpperCase();
 		if (!pan)
@@ -6972,7 +7049,7 @@ router.get("/api/tax/history/:pan", async (req: Request, res: Response) => {
 // GAP G16: Form 49A (PAN Application)
 // ==========================================
 router.post(
-	"/api/tax/form49a/generate",
+	"/form49a/generate",
 	async (req: Request, res: Response) => {
 		try {
 			const {
@@ -7047,7 +7124,7 @@ router.post(
 // GAP G17: Pre-Filing Error Detection Engine
 // ==========================================
 router.post(
-	"/api/tax/validate/pre-filing",
+	"/validate/pre-filing",
 	async (req: Request, res: Response) => {
 		try {
 			const { pan, assessmentYear, itrForm, data } = req.body;
@@ -7121,11 +7198,20 @@ router.post(
 
 			const stcg = Number(data?.capitalGainsDetails?.shortTermGains || 0);
 			const ltcg = Number(data?.capitalGainsDetails?.longTermGains || 0);
-			if ((stcg !== 0 || ltcg !== 0) && itrForm === "ITR-1")
+			const ltcg112A = Number(data?.capitalGainsDetails?.ltcg112A ?? ltcg);
+			const hasBfCapLoss = Boolean(data?.hasBroughtForwardCapitalLoss);
+			const hasOnlyExempt112A =
+				stcg === 0 &&
+				ltcg > 0 &&
+				ltcg === ltcg112A &&
+				ltcg112A <= 125000 &&
+				!hasBfCapLoss;
+			if ((stcg !== 0 || ltcg !== 0) && !hasOnlyExempt112A && itrForm === "ITR-1")
 				errors.push({
 					code: "E006",
 					field: "itrForm",
-					message: "Capital gains not allowed in ITR-1 — use ITR-2 or ITR-3",
+					message:
+						"Capital gains exceeding ITR-1 limits (allowed only LTCG u/s 112A ≤ ₹1.25L without brought-forward losses) — use ITR-2 or ITR-3",
 					severity: "error",
 				});
 
@@ -7315,7 +7401,7 @@ router.post(
 // GAP G18: Bulk JSON Upload for Multiple Clients
 // ==========================================
 router.post(
-	"/api/tax/practice/bulk-upload",
+	"/practice/bulk-upload",
 	upload.single("file"),
 	async (req: Request, res: Response) => {
 		try {

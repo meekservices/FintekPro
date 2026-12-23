@@ -246,11 +246,11 @@ const KDK_FIELD_META: Array<{
 ];
 
 export const KDK_IMPORT_CHECKLIST = [
-	"Log in to KDK Software (Zen Tax / Spectrum) using your own firm credentials — FintekPro never stores or asks for your KDK password.",
+	"Log in to your firm's Income Tax e-Filing utility or incometax.gov.in using your own authorized credentials — FintekPro never stores or asks for your portal password.",
 	"Open the client by PAN → Select the Assessment Year → Go to Filing Status and switch section to 'Revised Return u/s 139(5)' (ReturnFileSec = 17).",
-	"Use KDK 'Import JSON / ITD Offline JSON' with the downloaded file — OR enter only the highlighted changed fields from the KDK Quick-Entry Mapping table below.",
+	"Import the downloaded JSON using 'Import JSON / ITD Offline JSON' — OR enter only the highlighted changed fields from the Quick-Entry Mapping table below.",
 	"Verify Original 15-digit Acknowledgement Number (ReceiptNo), Original Filing Date, and any new Challan 280 (BSR code, date, serial number).",
-	"Validate the return inside KDK / Income Tax Offline Utility, generate/verify the final e-Filing JSON, upload to incometax.gov.in, and e-Verify (Aadhaar OTP / EVC / DSC).",
+	"Validate the return inside the Income Tax Offline Utility, generate/verify the final e-Filing JSON, upload to incometax.gov.in, and e-Verify (Aadhaar OTP / EVC / DSC).",
 	"Paste the new 15-digit Revised Acknowledgement Number back into 'Post-Filing Tracker' below to lock the audit trail in FintekPro.",
 ];
 
@@ -467,7 +467,7 @@ export function computeTaxSnapshot(
 
 	if (taxpayerCategory === "NON_INDIVIDUAL") {
 		rawNormalTax = Math.round(normalSlabIncome * 0.25);
-		regimeNote = "Estimated flat 25% non-individual base rate (verify MAT/AMT & surcharge in KDK).";
+		regimeNote = "Estimated flat 25% non-individual base rate (verify MAT/AMT & surcharge in utility).";
 	} else if (taxRegime === "new") {
 		if (normalSlabIncome <= 300000) {
 			rawNormalTax = 0;
@@ -541,7 +541,7 @@ export function computeTaxSnapshot(
 }
 
 /**
- * Computes Original vs Revised tax delta and generates a KDK field-by-field mapping table.
+ * Computes Original vs Revised tax delta and generates a field-by-field mapping table.
  */
 export function computeOriginalVsRevisedDelta(input: {
 	originalFigures: Partial<ItrFigures>;
@@ -630,7 +630,7 @@ export function computeOriginalVsRevisedDelta(input: {
 }
 
 /**
- * Parses an original filed ITR JSON (from incometax.gov.in or KDK export) and extracts
+ * Parses an original filed ITR JSON (from incometax.gov.in or offline utility export) and extracts
  * FilingStatus metadata plus baseline income/deduction/tax figures for revision.
  */
 export function parseOriginalItrJson(rawJson: string | Record<string, unknown>) {

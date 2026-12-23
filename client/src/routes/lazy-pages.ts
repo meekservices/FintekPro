@@ -653,6 +653,9 @@ export const OneClickTaxFiling = lazyWithRetry(
 	() => import("@/pages/one-click-tax-filing"),
 );
 export const TaxITRPage = lazyWithRetry(() => import("@/pages/tax-itr"));
+export const TaxITRCockpitPage = lazyWithRetry(
+	() => import("@/pages/tax-itr-cockpit"),
+);
 export const TaxITRSelfPage = lazyWithRetry(
 	() => import("@/pages/tax-itr-self"),
 );

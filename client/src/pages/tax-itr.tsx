@@ -223,20 +223,32 @@ export default function TaxITRPage(): React.ReactElement {
 			</Card>
 
 			{/* Page Header */}
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h1 className="text-3xl font-bold">Income Tax Return Filing</h1>
 					<p className="text-muted-foreground">
-						AY 2025-26 (FY 2024-25) | Due Date: July 31, 2025 &nbsp;·&nbsp; AY
-						2026-27 (FY 2025-26) opens April 1, 2026
+						AY 2026-27 (FY 2025-26) | Non-Audit Due Date: July 31, 2026 &nbsp;·&nbsp; TY 2026-27 (Income Tax Act, 2025) ready
 					</p>
 				</div>
 				<div className="flex items-center gap-2">
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() => navigate("/tax/itr/dashboard")}
+						data-testid="button-open-itr-cockpit"
+					>
+						Open 360° ITR Cockpit
+					</Button>
 					<Badge
 						variant="outline"
 						className="text-orange-600 border-orange-300 dark:border-orange-700"
 					>
-						<Clock className="h-3 w-3 mr-1" /> 45 days left
+						<Clock className="h-3 w-3 mr-1" />{" "}
+						{(() => {
+							const due = new Date("2026-07-31T23:59:59+05:30").getTime();
+							const days = Math.ceil((due - Date.now()) / (1000 * 60 * 60 * 24));
+							return days > 0 ? `${days} days left` : "Belated / ITR-U window open";
+						})()}
 					</Badge>
 				</div>
 			</div>

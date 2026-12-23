@@ -998,20 +998,32 @@ class SandboxITRService {
 		// - Income from one house property (not loss brought forward)
 		// - Income from other sources (excluding lottery, racehorses, legal gambling)
 		// - Agricultural income up to Rs. 5,000
-		// NOT applicable if: Foreign assets, foreign income, director of company, capital gains,
+		// - From AY 2025-26 onward: LTCG u/s 112A up to Rs. 1,25,000 with no brought-forward capital losses
+		// NOT applicable if: Foreign assets, foreign income, director of company, other capital gains,
 		//                   more than one house property, business income
+		const ltcg112AOnly = Number((incomeDetails as any).ltcg112A || 0);
+		const hasBroughtForwardCapitalLoss = Boolean(
+			(incomeDetails as any).hasBroughtForwardCapitalLoss,
+		);
+		const hasOnlyExempt112ACg =
+			capitalGains > 0 &&
+			ltcg112AOnly > 0 &&
+			capitalGains === ltcg112AOnly &&
+			ltcg112AOnly <= 125000 &&
+			!hasBroughtForwardCapitalLoss;
 		if (
 			entityType === "individual" &&
 			totalIncome <= 5000000 &&
 			businessIncome === 0 &&
-			capitalGains === 0 &&
+			(capitalGains === 0 || hasOnlyExempt112ACg) &&
 			(rentalIncome === 0 || rentalIncome > 0)
 		) {
 			// Only one house property allowed
 			return {
 				form: "ITR-1",
-				reason:
-					"ITR-1 (Sahaj) is the simplest form for salaried individuals with total income up to Rs. 50 lakhs, no capital gains, and no business income",
+				reason: hasOnlyExempt112ACg
+					? "ITR-1 (Sahaj) is eligible for resident individuals with total income up to Rs. 50 lakhs and LTCG u/s 112A up to Rs. 1,25,000 without brought-forward capital losses (AY 2025-26+ CBDT schema)"
+					: "ITR-1 (Sahaj) is the simplest form for salaried individuals with total income up to Rs. 50 lakhs, no capital gains, and no business income",
 				applicableForms: ["ITR-1", "ITR-2", "ITR-3", "ITR-4"],
 			};
 		}
@@ -1710,7 +1722,7 @@ class SandboxITRService {
 				"2022-23": 331,
 				"2023-24": 348,
 				"2024-25": 363,
-				"2025-26": 380,
+				"2025-26": 376,
 			};
 			const results = items.map((item) => {
 				const ciiAcquisition = CII_VALUES[item.acquisitionYear] || 100;

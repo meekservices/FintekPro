@@ -53,13 +53,14 @@ const OLD_REGIME_SLABS = [
 	{ min: 1000000, max: Number.POSITIVE_INFINITY, rate: 30 },
 ];
 
-const NEW_REGIME_SLABS_2024 = [
-	{ min: 0, max: 300000, rate: 0 },
-	{ min: 300000, max: 700000, rate: 5 },
-	{ min: 700000, max: 1000000, rate: 10 },
-	{ min: 1000000, max: 1200000, rate: 15 },
-	{ min: 1200000, max: 1500000, rate: 20 },
-	{ min: 1500000, max: Number.POSITIVE_INFINITY, rate: 30 },
+const NEW_REGIME_SLABS_2026 = [
+	{ min: 0, max: 400000, rate: 0 },
+	{ min: 400000, max: 800000, rate: 5 },
+	{ min: 800000, max: 1200000, rate: 10 },
+	{ min: 1200000, max: 1600000, rate: 15 },
+	{ min: 1600000, max: 2000000, rate: 20 },
+	{ min: 2000000, max: 2400000, rate: 25 },
+	{ min: 2400000, max: Number.POSITIVE_INFINITY, rate: 30 },
 ];
 
 export default function TaxRegimeComparison() {
@@ -133,10 +134,10 @@ export default function TaxRegimeComparison() {
 		const gross = Number.parseFloat(grossIncome) || 0;
 		const standardDeduction = 75000;
 		const taxableIncome = Math.max(0, gross - standardDeduction);
-		const tax = calculateTax(taxableIncome, NEW_REGIME_SLABS_2024);
+		const tax = calculateTax(taxableIncome, NEW_REGIME_SLABS_2026);
 
-		const rebate = taxableIncome <= 700000 ? Math.min(tax, 25000) : 0;
-		const taxAfterRebate = tax - rebate;
+		const rebate = taxableIncome <= 1200000 ? Math.min(tax, 60000) : 0;
+		const taxAfterRebate = Math.max(0, tax - rebate);
 		const cess = taxAfterRebate * 0.04;
 		const totalTax = taxAfterRebate + cess;
 		const effectiveRate = gross > 0 ? (totalTax / gross) * 100 : 0;

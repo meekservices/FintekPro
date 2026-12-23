@@ -138,6 +138,68 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 	const { toast } = useToast();
 	const apiData = sandboxTaxResult?.data;
 	const isCalculating = taxCalcMutation.isPending;
+	const [gateResult, setGateResult] = React.useState<any | null>(null);
+	const [gateLoading, setGateLoading] = React.useState(false);
+	const [signatoryCapacity, setSignatoryCapacity] = React.useState<"Self" | "Representative">("Self");
+
+	React.useEffect(() => {
+		let mounted = true;
+		setGateLoading(true);
+		authedFetch("/api/tax/cockpit/pre-filing-gate", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				assessmentYear:
+					/^\d{4}-\d{2}$/.test(assessmentYear) ? assessmentYear : "2026-27",
+				selectedRegime: taxRegime === "old" ? "OLD_REGIME" : "NEW_REGIME",
+				grossSalary: Number(salaryDetails?.grossSalary || 0),
+				stcg111a: Number(capitalGainsDetails?.shortTermGains || 0),
+				ltcg112aGross: Number(capitalGainsDetails?.longTermGains || 0),
+				otherIncomeSavingsFd: Number(otherIncomeDetails?.interestIncome || 0),
+				dividendIncome: Number(otherIncomeDetails?.dividendIncome || 0),
+				sec80C: Number(deductionDetails?.section80C || 0),
+				sec80D: Number(deductionDetails?.section80D || 0),
+				tdsClaimedInItr:
+					Number(taxPaymentDetails?.tdsSalary || 0) +
+					Number(taxPaymentDetails?.tdsOtherThanSalary || 0),
+				tdsIn26As:
+					Number(taxPaymentDetails?.tdsSalary || 0) +
+					Number(taxPaymentDetails?.tdsOtherThanSalary || 0),
+				itrReportedGrossIncomeTotal: Number(totals?.grossTotalIncome || 0),
+				hasBusinessOrProfessionIncome: Boolean(incomeSources?.hasBusinessIncome),
+				holdsForeignAssetsOrSigningAuthority: Boolean(
+					incomeSources?.hasForeignIncome,
+				),
+				includeAiNarrative: false,
+			}),
+		})
+			.then((r) => r.json())
+			.then((json) => {
+				if (mounted && json?.success) setGateResult(json.data);
+			})
+			.catch(() => {})
+			.finally(() => {
+				if (mounted) setGateLoading(false);
+			});
+		return () => {
+			mounted = false;
+		};
+	}, [
+		assessmentYear,
+		taxRegime,
+		salaryDetails?.grossSalary,
+		capitalGainsDetails?.shortTermGains,
+		capitalGainsDetails?.longTermGains,
+		otherIncomeDetails?.interestIncome,
+		otherIncomeDetails?.dividendIncome,
+		deductionDetails?.section80C,
+		deductionDetails?.section80D,
+		taxPaymentDetails?.tdsSalary,
+		taxPaymentDetails?.tdsOtherThanSalary,
+		totals?.grossTotalIncome,
+		incomeSources?.hasBusinessIncome,
+		incomeSources?.hasForeignIncome,
+	]);
 
 	const allStepValidations = activeSteps
 		.filter((s: Step): boolean => s.id !== "review")
@@ -152,6 +214,147 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 
 	return (
 		<div className="space-y-6">
+			{/* 3-Bucket Pre-Filing Gate + Explainable Form Selector + Signatory Capacity */}
+			<Card className="border-primary/25">
+				<CardHeader className="pb-3">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<CardTitle className="text-base flex items-center gap-2">
+								<LucideShield className="h-4 w-4 text-primary" /> Pre-Filing
+								Review Gate & Form Explainability
+							</CardTitle>
+							<CardDescription className="text-xs">
+								3-tier deterministic checks: Schema Errors, Scrutiny Shield
+								(Notice Protect), and Warnings.
+							</CardDescription>
+						</div>
+						<div className="flex items-center gap-2 text-xs">
+							<Label htmlFor="signatory-cap" className="text-xs text-muted-foreground">
+								Signed by:
+							</Label>
+							<Select
+								value={signatoryCapacity}
+								onValueChange={(v) =>
+									setSignatoryCapacity(v as "Self" | "Representative")
+								}
+							>
+								<SelectTrigger id="signatory-cap" className="h-8 w-36 text-xs">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="Self">Self</SelectItem>
+									<SelectItem value="Representative">Representative</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+					</div>
+				</CardHeader>
+				<CardContent className="space-y-4">
+					{gateLoading ? (
+						<p className="text-xs text-muted-foreground">
+							Running pre-filing checks and form eligibility rules...
+						</p>
+					) : gateResult ? (
+						<>
+							<div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+								<div className="p-3 rounded border border-red-200 dark:border-red-900 bg-red-50/40 dark:bg-red-950/20 space-y-1">
+									<div className="flex items-center justify-between font-semibold text-red-700 dark:text-red-300">
+										<span>Errors (Blockers)</span>
+										<Badge variant="destructive" className="text-[10px]">
+											{gateResult.errors?.length || 0}
+										</Badge>
+									</div>
+									{(gateResult.errors || []).length === 0 ? (
+										<p className="text-muted-foreground">
+											Nothing blocking submission.
+										</p>
+									) : (
+										gateResult.errors.map((e: any) => (
+											<p key={e.code} className="text-red-700 dark:text-red-300">
+												• {e.title}
+											</p>
+										))
+									)}
+								</div>
+								<div className="p-3 rounded border border-amber-200 dark:border-amber-900 bg-amber-50/40 dark:bg-amber-950/20 space-y-1">
+									<div className="flex items-center justify-between font-semibold text-amber-800 dark:text-amber-300">
+										<span>Notice Protect</span>
+										<Badge className="bg-amber-500 text-white text-[10px]">
+											{gateResult.noticeProtectFlags?.length || 0}
+										</Badge>
+									</div>
+									{(gateResult.noticeProtectFlags || []).length === 0 ? (
+										<p className="text-muted-foreground">
+											No scrutiny-risk flags detected.
+										</p>
+									) : (
+										gateResult.noticeProtectFlags.map((f: any) => (
+											<p key={f.code} className="text-amber-800 dark:text-amber-300">
+												• {f.title} ({f.statutoryReference})
+											</p>
+										))
+									)}
+								</div>
+								<div className="p-3 rounded border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 space-y-1">
+									<div className="flex items-center justify-between font-semibold text-blue-800 dark:text-blue-300">
+										<span>Warnings</span>
+										<Badge variant="secondary" className="text-[10px]">
+											{gateResult.warnings?.length || 0}
+										</Badge>
+									</div>
+									{(gateResult.warnings || []).length === 0 ? (
+										<p className="text-muted-foreground">
+											Nothing worth a second look.
+										</p>
+									) : (
+										gateResult.warnings.map((w: any) => (
+											<p key={w.code} className="text-blue-800 dark:text-blue-300">
+												• {w.title}
+											</p>
+										))
+									)}
+								</div>
+							</div>
+
+							{gateResult.itrEligibility && (
+								<div className="p-3 rounded border bg-muted/20 text-xs space-y-2">
+									<div className="flex items-center justify-between">
+										<span className="font-semibold flex items-center gap-1.5">
+											<HelpCircle className="h-3.5 w-3.5 text-primary" />
+											WHY {gateResult.itrEligibility.recommendedForm}?
+										</span>
+										<Badge variant="outline">
+											Recommended: {gateResult.itrEligibility.recommendedForm}
+										</Badge>
+									</div>
+									<ul className="list-disc pl-5 space-y-0.5 text-muted-foreground">
+										{(gateResult.itrEligibility.whyThisFormReasons || []).map(
+											(reason: string, i: number) => (
+												<li key={i}>{reason}</li>
+											),
+										)}
+									</ul>
+									{(gateResult.itrEligibility.disqualifiedForms || []).map(
+										(dq: any) =>
+											dq.reasons?.length > 0 && (
+												<div
+													key={dq.form}
+													className="pt-1 border-t text-[11px] text-muted-foreground"
+												>
+													<span className="font-semibold text-foreground">
+														Why {dq.form} was ruled out:{" "}
+													</span>
+													{dq.reasons.join(" · ")}
+												</div>
+											),
+									)}
+								</div>
+							)}
+						</>
+					) : null}
+				</CardContent>
+			</Card>
+
 			{allStepValidations.length > 0 && (
 				<Alert className="bg-red-50 dark:bg-red-950 border-red-200 dark:border-red-800">
 					<XCircle className="h-4 w-4 text-red-600" />
@@ -965,6 +1168,7 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												filingSection,
 												taxRegime,
 												residentialStatus,
+												signatoryCapacity,
 												salaryDetails,
 												capitalGainsDetails,
 												otherIncomeDetails,

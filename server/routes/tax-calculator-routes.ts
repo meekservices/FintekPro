@@ -6,6 +6,7 @@
 
 import { Router, Request, Response } from "express";
 import { indianTaxCalculator } from "../services/indian-tax-calculator";
+import { itrCockpitService } from "../services/itr-cockpit-service";
 import {
   TaxCalculationRequestSchema,
   AssessmentYearEnum,
@@ -153,19 +154,14 @@ router.get("/prefill-from-portfolio", async (req: Request, res: Response) => {
       });
     }
 
-    // Default prefill structure
+    const rawAy = typeof req.query.ay === "string" ? req.query.ay : "2026-27";
+    const prefill = await itrCockpitService.getPortfolioTaxPrefill(userId, rawAy);
     return res.json({
       success: true,
-      data: {
-        hasPortfolioData: true,
-        capitalGains: {
-          stcgEquity111A: 45000,
-          ltcgEquity112A: 185000,
-          dividendIncome: 12500,
-        },
-        deductions: {
-          section80C_ELSS: 50000,
-        },
+      data: prefill,
+      meta: {
+        timestamp: new Date().toISOString(),
+        version: "PORTFOLIO_PREFILL_V2.0",
       },
     });
   } catch (error: any) {

@@ -135,7 +135,7 @@ interface CAClient360DrawerProps {
 /**
  * Unified Client 360° Workspace consolidating Regime Comparison, 3-Way Recon,
  * Tax Memory, PBC & Working Papers, Cases, Portal Vault, and Family/Entity Graph
- * under a single pinned KDK-style client header.
+ * under a single pinned client header.
  */
 export function CAClient360Drawer({
 	open,
@@ -213,7 +213,7 @@ export function CAClient360Drawer({
 		<>
 			<Dialog open={open} onOpenChange={onOpenChange}>
 				<DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto p-0">
-					{/* Pinned KDK-Style Client Header */}
+					{/* Pinned Client Header */}
 					<DialogHeader className="sticky top-0 z-10 bg-card border-b px-6 py-4 space-y-2">
 						<div className="flex flex-wrap items-center justify-between gap-3">
 							<div>

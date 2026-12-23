@@ -1,7 +1,7 @@
 /**
  * CA Portal Wave 7 Pure Deterministic Core Engine:
  * 1. CBDT ITR Form Eligibility Recommender ("WHY ITR-X?") — `CA_ITR_ELIGIBILITY_V1.0`
- * 2. KDK-Style "Notice Protect" Pre-Filing CASS Scrutiny Shield & Opportunity Scanner — `CA_SCRUTINY_SHIELD_V1.0`
+ * 2. Pre-Filing CASS Scrutiny Shield & Opportunity Scanner ("Notice Protect") — `CA_SCRUTINY_SHIELD_V1.0`
  * 3. Deterministic Tax Document Classifier, Structured Field Extractor & PBC Slot Verifier — `CA_DOC_EXTRACTOR_V1.0`
  *
  * Strictly pure — zero DB calls, zero network calls, zero randomness.
@@ -271,7 +271,7 @@ function computeTotalGrossIncome(input: ScrutinyShieldInput): number {
  * Deterministically selects the appropriate CBDT ITR Form (ITR-1/2/3/4) and explains
  * "WHY ITR-X?" plus exact disqualification reasons for simpler forms.
  *
- * Purpose: Powers KDK-style "ITR-2 — WHY ITR-2?" eligibility badges in CA Client 360°.
+ * Purpose: Powers "ITR-2 — WHY ITR-2?" eligibility badges in CA Client 360°.
  * Inputs: `ScrutinyShieldInput` and optional `fixedTimestamp` (for deterministic tests).
  * Outputs: `ItrEligibilityResult` with explainability layer.
  * Edge cases: Presumptive 44AD/44ADA with F&O, capital gains, or foreign assets is forced out of ITR-4.
@@ -450,7 +450,7 @@ export function recommendItrFormDeterministically(
 }
 
 /**
- * Runs KDK-style "Notice Protect" pre-filing CASS scrutiny checks, blocker errors,
+ * Runs "Notice Protect" pre-filing CASS scrutiny checks, blocker errors,
  * warnings, ITR form eligibility, and proactive tax-saving opportunity scanning.
  *
  * Purpose: Gives CAs an instant pre-filing audit gate before uploading JSON to ITD.

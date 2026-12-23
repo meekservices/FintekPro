@@ -243,9 +243,9 @@ function computeDeadlineBadge(ay: string) {
 }
 
 /**
- * Revised ITR u/s 139(5) Workbench — KDK Software & ITD Portal JSON Bridge.
- * Zero KDK API key or password required: prepares Section 139(5) deltas, exports
- * ITD/KDK-compatible JSON (`ReturnFileSec = 17`), and records revised filing trail.
+ * Revised ITR u/s 139(5) Workbench — ITD Offline Utility & Portal JSON Bridge.
+ * Zero external API key or password required: prepares Section 139(5) deltas, exports
+ * ITD-compatible JSON (`ReturnFileSec = 17`), and records revised filing trail.
  */
 export function CARevisedItrPanel({
 	cases,
@@ -424,7 +424,7 @@ export function CARevisedItrPanel({
 
 			toast({
 				title: "Revised ITR JSON Downloaded",
-				description: `${res.data.suggestedFilename} (${res.data.mode === "SURGICAL_PATCH" ? "Surgical Patch" : "Clean Schema"}) ready for KDK / ITD upload.`,
+				description: `${res.data.suggestedFilename} (${res.data.mode === "SURGICAL_PATCH" ? "Surgical Patch" : "Clean Schema"}) ready for ITD Offline Utility / Portal upload.`,
 			});
 		},
 		onError: (err: Error) => {
@@ -504,7 +504,7 @@ export function CARevisedItrPanel({
 								</Badge>
 								<Badge variant="outline" className="text-[10px] gap-1">
 									<ShieldCheck className="h-3 w-3 text-emerald-600" />
-									No KDK API Key or Password Stored
+									No External Portal API Key or Password Stored
 								</Badge>
 								{originalRawJson && (
 									<Badge className="bg-indigo-600 text-white text-[10px]">
@@ -514,11 +514,11 @@ export function CARevisedItrPanel({
 							</div>
 							<CardTitle className="flex items-center gap-2 text-xl">
 								<FileDiff className="h-5 w-5 text-amber-600" />
-								Revised ITR Workbench (KDK Software & ITD JSON Bridge)
+								Revised ITR Workbench (ITD Offline Utility & Portal JSON Bridge)
 							</CardTitle>
 							<CardDescription className="mt-1">
 								Compare Original vs Revised figures, compute exact tax/Challan
-								280 delta, export standard Section 139(5) JSON for KDK Import or{" "}
+								280 delta, export standard Section 139(5) JSON for Offline Utility Import or{" "}
 								<code>incometax.gov.in</code> upload, and log the Revised
 								Acknowledgement Number.
 							</CardDescription>
@@ -559,7 +559,7 @@ export function CARevisedItrPanel({
 								1. Original Return Details & Entity Detection
 							</CardTitle>
 							<CardDescription className="text-xs">
-								Upload the original filed ITR JSON (from KDK / ITD) to auto-fill
+								Upload the original filed ITR JSON (from ITD portal export) to auto-fill
 								all baseline fields, or enter manually.
 							</CardDescription>
 						</div>
@@ -970,7 +970,7 @@ export function CARevisedItrPanel({
 							) : (
 								<Calculator className="h-4 w-4" />
 							)}
-							Compute Delta & Preview KDK Mapping
+							Compute Delta & Preview Schedule Mapping
 						</Button>
 						<Button
 							className="gap-2"
@@ -989,7 +989,7 @@ export function CARevisedItrPanel({
 				</CardContent>
 			</Card>
 
-			{/* Section 3: Eligibility, Delta Summary, KDK Mapping & Filing Tracker */}
+			{/* Section 3: Eligibility, Delta Summary, Field Mapping & Filing Tracker */}
 			{(activeEligibility || activeDelta) && (
 				<div className="space-y-4">
 					{activeEligibility &&
@@ -1101,14 +1101,14 @@ export function CARevisedItrPanel({
 							<CardHeader className="pb-2">
 								<CardTitle className="text-sm flex items-center gap-2">
 									<FileJson className="h-4 w-4 text-primary" />
-									KDK Software Quick-Entry Mapping (Changed Fields Only)
+									Quick-Entry Mapping (Changed Fields Only)
 								</CardTitle>
 							</CardHeader>
 							<CardContent>
 								<Table>
 									<TableHeader>
 										<TableRow>
-											<TableHead>KDK Screen</TableHead>
+											<TableHead>Utility Screen</TableHead>
 											<TableHead>ITD Schedule</TableHead>
 											<TableHead>Field</TableHead>
 											<TableHead className="text-right">Original (₹)</TableHead>
@@ -1152,7 +1152,7 @@ export function CARevisedItrPanel({
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<CardTitle className="text-sm flex items-center gap-2">
 										<CheckCircle2 className="h-4 w-4 text-emerald-600" />
-										KDK Software & incometax.gov.in Upload Checklist
+										ITD Offline Utility & incometax.gov.in Upload Checklist
 									</CardTitle>
 									<Button
 										variant="outline"
@@ -1188,7 +1188,7 @@ export function CARevisedItrPanel({
 					<Card>
 						<CardHeader className="pb-2">
 							<CardTitle className="text-sm">
-								Post-Filing Audit Tracker (After KDK / ITD Submission)
+								Post-Filing Audit Tracker (After ITD Portal Submission)
 							</CardTitle>
 							<CardDescription className="text-xs">
 								Link a case above and record the new 15-digit Revised
@@ -1203,7 +1203,7 @@ export function CARevisedItrPanel({
 								<Input
 									id="new-rev-ack"
 									maxLength={15}
-									placeholder="15-digit ack number after filing in KDK/ITD"
+									placeholder="15-digit ack number after filing on ITD portal"
 									value={revisedAckNumber}
 									onChange={(e) =>
 										setRevisedAckNumber(e.target.value.replace(/\D/g, ""))

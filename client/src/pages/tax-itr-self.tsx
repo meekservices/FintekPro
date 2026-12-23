@@ -1,3 +1,4 @@
+import React, { useState } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,9 @@ import {
 import { TaxProvider, useTax } from "./tax-itr/TaxContext";
 import { ITRSectionRenderer } from "./tax-itr/ITRSectionRenderer";
 import { TaxHistoryItem, Step } from "./tax-itr/types";
+import { ITRLiveRegimeBar } from "@/components/tax-itr/ITRLiveRegimeBar";
+import { ITRFloatingDrawers } from "@/components/tax-itr/ITRFloatingDrawers";
+import { ITRComputationStudio } from "@/components/tax-itr/ITRComputationStudio";
 
 function ITRWizard() {
 	const {
@@ -33,6 +37,13 @@ function ITRWizard() {
 		assessmentYear,
 		recommendedForm,
 		taxRegime,
+		setTaxRegime,
+		totals,
+		salaryDetails,
+		capitalGainsDetails,
+		otherIncomeDetails,
+		deductionDetails,
+		taxPaymentDetails,
 		activeSubTab,
 		setActiveSubTab,
 		panContext,
@@ -44,9 +55,11 @@ function ITRWizard() {
 		goToStep,
 		visitedSteps,
 		validateStep,
+		saveDraft,
 	} = useTax();
 
 	const [, navigate] = useLocation();
+	const [compStudioOpen, setCompStudioOpen] = useState(false);
 
 	if (panLoading) {
 		return (
@@ -62,7 +75,106 @@ function ITRWizard() {
 	if (activeSubTab === "history") {
 		return (
 			<div className="container mx-auto p-4 sm:p-6 space-y-4 max-w-5xl">
-				<div className="flex items-center gap-3">
+				<ITRLiveRegimeBar
+				assessmentYear={assessmentYear}
+				taxRegime={taxRegime}
+				priorYearRegime="new"
+				grossSalary={Number(salaryDetails?.grossSalary || 0)}
+				housePropertyIncome={Number(totals?.housePropertyIncome || 0)}
+				stcg={Number(capitalGainsDetails?.shortTermGains || 0)}
+				ltcg={Number(capitalGainsDetails?.longTermGains || 0)}
+				otherSourcesIncome={Number(totals?.otherIncome || 0)}
+				deductionsOld={Number(totals?.totalDeductions || 0)}
+				onToggleRegime={(r) => setTaxRegime(r)}
+				onOpenCockpit={() => navigate("/tax/itr/dashboard")}
+				onOpenComputation={() => setCompStudioOpen(true)}
+				onOpenReview={() => goToStep("review")}
+			/>
+
+			<ITRFloatingDrawers
+				steps={activeSteps}
+				currentStepId={currentStepId}
+				onSelectStep={(id) => goToStep(id)}
+				taxRegime={taxRegime}
+				onSelectRegime={(r) => setTaxRegime(r)}
+				grossTotalIncome={Number(totals?.grossTotalIncome || 0)}
+				totalDeductions={Number(totals?.totalDeductions || 0)}
+			/>
+
+			<ITRComputationStudio
+				open={compStudioOpen}
+				onOpenChange={setCompStudioOpen}
+				input={{
+					assesseeName: panContext?.name || "Assessee",
+					panMasked: panContext?.pan
+						? `${panContext.pan.slice(0, 2)}XXX${panContext.pan.slice(5, 9)}${panContext.pan.slice(9)}`
+						: "XXXXX0000X",
+					assessmentYear,
+					itrForm: recommendedForm,
+					taxRegime,
+					incomeHeads: {
+						grossSalary: Number(salaryDetails?.grossSalary || 0),
+						standardDeduction: Number(
+							salaryDetails?.standardDeduction ??
+								(taxRegime === "old" ? 50000 : 75000),
+						),
+						netSalary: Math.max(0, Number(totals?.salaryIncome || 0)),
+						houseProperty: Number(totals?.housePropertyIncome || 0),
+						businessProfession: Number(totals?.businessIncome || 0),
+						capitalGainsStcg: Number(capitalGainsDetails?.shortTermGains || 0),
+						capitalGainsLtcg: Number(capitalGainsDetails?.longTermGains || 0),
+						otherSources: Number(totals?.otherIncome || 0),
+					},
+					deductionsChapter6A: [
+						{
+							section: "80C",
+							claimed: Number(deductionDetails?.section80C || 0),
+							eligible: Math.min(150000, Number(deductionDetails?.section80C || 0)),
+						},
+						{
+							section: "80D",
+							claimed: Number(deductionDetails?.section80D || 0),
+							eligible: Math.min(100000, Number(deductionDetails?.section80D || 0)),
+						},
+					].filter((d) => d.claimed > 0),
+					slabBreakdown: [],
+					specialRateBreakdown: [],
+					taxSummary: {
+						grossTotalIncome: Number(totals?.grossTotalIncome || 0),
+						totalDeductions: Number(totals?.totalDeductions || 0),
+						totalIncomeRounded288A:
+							Math.round(
+								Math.max(
+									0,
+									Number(totals?.grossTotalIncome || 0) -
+										Number(totals?.totalDeductions || 0),
+								) / 10,
+							) * 10,
+						normalSlabTax: 0,
+						specialRateTax: 0,
+						rebate87A: 0,
+						surcharge: 0,
+						cess: 0,
+						grossTaxLiability: 0,
+						tdsTcsCredit:
+							Number(taxPaymentDetails?.tdsSalary || 0) +
+							Number(taxPaymentDetails?.tdsOtherThanSalary || 0) +
+							Number(taxPaymentDetails?.tcsCollected || 0),
+						advanceTaxPaid: Number(taxPaymentDetails?.advanceTaxPaid || 0),
+						selfAssessmentTaxPaid: Number(
+							taxPaymentDetails?.selfAssessmentTax || 0,
+						),
+						interest234A: 0,
+						interest234B: 0,
+						interest234C: 0,
+						fee234F: 0,
+						netTaxPayable: 0,
+						netRefundDue: 0,
+					},
+				}}
+			/>
+
+			<div className="flex items-center gap-3">
 					<Button
 						variant="ghost"
 						size="icon"
@@ -165,6 +277,105 @@ function ITRWizard() {
 			className="container mx-auto p-4 sm:p-6 space-y-4 max-w-5xl"
 			data-testid="page-itr-self"
 		>
+			<ITRLiveRegimeBar
+				assessmentYear={assessmentYear}
+				taxRegime={taxRegime}
+				priorYearRegime="new"
+				grossSalary={Number(salaryDetails?.grossSalary || 0)}
+				housePropertyIncome={Number(totals?.housePropertyIncome || 0)}
+				stcg={Number(capitalGainsDetails?.shortTermGains || 0)}
+				ltcg={Number(capitalGainsDetails?.longTermGains || 0)}
+				otherSourcesIncome={Number(totals?.otherIncome || 0)}
+				deductionsOld={Number(totals?.totalDeductions || 0)}
+				onToggleRegime={(r) => setTaxRegime(r)}
+				onOpenCockpit={() => navigate("/tax/itr/dashboard")}
+				onOpenComputation={() => setCompStudioOpen(true)}
+				onOpenReview={() => goToStep("review")}
+			/>
+
+			<ITRFloatingDrawers
+				steps={activeSteps}
+				currentStepId={currentStepId}
+				onSelectStep={(id) => goToStep(id)}
+				taxRegime={taxRegime}
+				onSelectRegime={(r) => setTaxRegime(r)}
+				grossTotalIncome={Number(totals?.grossTotalIncome || 0)}
+				totalDeductions={Number(totals?.totalDeductions || 0)}
+			/>
+
+			<ITRComputationStudio
+				open={compStudioOpen}
+				onOpenChange={setCompStudioOpen}
+				input={{
+					assesseeName: panContext?.name || "Assessee",
+					panMasked: panContext?.pan
+						? `${panContext.pan.slice(0, 2)}XXX${panContext.pan.slice(5, 9)}${panContext.pan.slice(9)}`
+						: "XXXXX0000X",
+					assessmentYear,
+					itrForm: recommendedForm,
+					taxRegime,
+					incomeHeads: {
+						grossSalary: Number(salaryDetails?.grossSalary || 0),
+						standardDeduction: Number(
+							salaryDetails?.standardDeduction ??
+								(taxRegime === "old" ? 50000 : 75000),
+						),
+						netSalary: Math.max(0, Number(totals?.salaryIncome || 0)),
+						houseProperty: Number(totals?.housePropertyIncome || 0),
+						businessProfession: Number(totals?.businessIncome || 0),
+						capitalGainsStcg: Number(capitalGainsDetails?.shortTermGains || 0),
+						capitalGainsLtcg: Number(capitalGainsDetails?.longTermGains || 0),
+						otherSources: Number(totals?.otherIncome || 0),
+					},
+					deductionsChapter6A: [
+						{
+							section: "80C",
+							claimed: Number(deductionDetails?.section80C || 0),
+							eligible: Math.min(150000, Number(deductionDetails?.section80C || 0)),
+						},
+						{
+							section: "80D",
+							claimed: Number(deductionDetails?.section80D || 0),
+							eligible: Math.min(100000, Number(deductionDetails?.section80D || 0)),
+						},
+					].filter((d) => d.claimed > 0),
+					slabBreakdown: [],
+					specialRateBreakdown: [],
+					taxSummary: {
+						grossTotalIncome: Number(totals?.grossTotalIncome || 0),
+						totalDeductions: Number(totals?.totalDeductions || 0),
+						totalIncomeRounded288A:
+							Math.round(
+								Math.max(
+									0,
+									Number(totals?.grossTotalIncome || 0) -
+										Number(totals?.totalDeductions || 0),
+								) / 10,
+							) * 10,
+						normalSlabTax: 0,
+						specialRateTax: 0,
+						rebate87A: 0,
+						surcharge: 0,
+						cess: 0,
+						grossTaxLiability: 0,
+						tdsTcsCredit:
+							Number(taxPaymentDetails?.tdsSalary || 0) +
+							Number(taxPaymentDetails?.tdsOtherThanSalary || 0) +
+							Number(taxPaymentDetails?.tcsCollected || 0),
+						advanceTaxPaid: Number(taxPaymentDetails?.advanceTaxPaid || 0),
+						selfAssessmentTaxPaid: Number(
+							taxPaymentDetails?.selfAssessmentTax || 0,
+						),
+						interest234A: 0,
+						interest234B: 0,
+						interest234C: 0,
+						fee234F: 0,
+						netTaxPayable: 0,
+						netRefundDue: 0,
+					},
+				}}
+			/>
+
 			<div className="flex items-center gap-3">
 				<Button
 					variant="ghost"
@@ -264,7 +475,12 @@ function ITRWizard() {
 					</Button>
 
 					<div className="flex gap-2">
-						<Button variant="outline" className="gap-2 hidden sm:flex">
+						<Button
+							variant="outline"
+							onClick={saveDraft}
+							className="gap-2 hidden sm:flex"
+							data-testid="btn-save-draft"
+						>
 							<Save className="h-4 w-4" /> Save Draft
 						</Button>
 						<Button onClick={nextStep} className="gap-2 min-w-[120px]">

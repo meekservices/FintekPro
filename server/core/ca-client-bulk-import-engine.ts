@@ -141,7 +141,7 @@ function splitCsvLine(line: string): string[] {
 /**
  * Parses an RFC-4180 CSV string into structured bulk client rows using flexible header aliases.
  *
- * Purpose: Support bulk onboarding exports from Excel, KDK, Winman, CompuTax, and Tally.
+ * Purpose: Support bulk onboarding exports from Excel, CSV, offline tax utilities, and accounting software.
  * Inputs: csvText - raw CSV text content (max 200 data rows).
  * Outputs: BulkEngineEnvelope<RawBulkClientRow[]>.
  * Edge cases: Handles CRLF/LF, BOM prefix, quoted commas, and rejects batches > 200 rows.

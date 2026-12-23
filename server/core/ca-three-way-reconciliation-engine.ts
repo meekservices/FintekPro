@@ -144,7 +144,7 @@ export function extractBucketsFromAisJson(
  * and Books / Reported ITR figures, flagging omissions, s.143(1)(a) defect risks,
  * and LRS-to-Schedule FA triggers.
  *
- * Purpose: Provide KDK/Winman-grade pre-filing mismatch detection for CA sign-off.
+ * Purpose: Provide enterprise-grade pre-filing mismatch detection for CA sign-off.
  * Inputs: assessmentYear, aisTis, form26As, booksReported.
  * Outputs: ThreeWayReconciliationReport with full explainability envelope.
  * Edge cases: Flags `OMISSION_ALERT` whenever AIS/26AS reports income > ₹100 but Books reports ₹0.

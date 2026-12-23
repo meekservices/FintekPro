@@ -7,6 +7,7 @@ import {
 	ValidationBanner,
 	formatCurrency,
 } from "@/components/tax-itr/TaxITRHelpers";
+import { InlineAisPanel } from "@/components/tax-itr/InlineAisPanel";
 import { useTax } from "../TaxContext";
 import { OtherIncomeDetails } from "../types";
 
@@ -16,6 +17,7 @@ export const OtherIncomeSection: React.FC = (): React.ReactElement => {
 		setOtherIncomeDetails,
 		recommendedForm,
 		totals,
+		aisData,
 		validateStep,
 		currentStepId,
 	} = useTax();
@@ -29,6 +31,36 @@ export const OtherIncomeSection: React.FC = (): React.ReactElement => {
 				Interest, dividends, and other sources. TDS on these is usually
 				reflected in your Form 26AS.
 			</p>
+
+			<InlineAisPanel
+				title="AIS / Form 26AS Interest & Dividend Reference"
+				entries={[
+					{
+						id: "ais-interest",
+						label: "Interest Income (Savings / FD / RD)",
+						source: "AIS / Form 26AS",
+						amount: Number(aisData?.interestIncome || 0),
+						currentValue: Number(otherIncomeDetails?.interestIncome || 0),
+						onAutoFill: (amt) =>
+							setOtherIncomeDetails((prev: OtherIncomeDetails) => ({
+								...prev,
+								interestIncome: amt,
+							})),
+					},
+					{
+						id: "ais-dividend",
+						label: "Dividend Income",
+						source: "AIS / Form 26AS",
+						amount: Number(aisData?.dividendIncome || 0),
+						currentValue: Number(otherIncomeDetails?.dividendIncome || 0),
+						onAutoFill: (amt) =>
+							setOtherIncomeDetails((prev: OtherIncomeDetails) => ({
+								...prev,
+								dividendIncome: amt,
+							})),
+					},
+				]}
+			/>
 
 			<div className="grid grid-cols-1 md:grid-cols-2 gap-5">
 				<div className="space-y-1.5">

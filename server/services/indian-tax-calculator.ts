@@ -128,6 +128,7 @@ interface TaxCalculationParams {
 	companyTurnover?: number;
 	companySection?: "115BAA" | "115BAB" | "normal";
 	aopMembersIdentifiable?: boolean;
+	taxRegime?: TaxRegime;
 }
 
 interface WizardData {
@@ -189,6 +190,7 @@ interface WizardData {
 	companyTurnover?: number;
 	companySection?: "115BAA" | "115BAB" | "normal";
 	aopMembersIdentifiable?: boolean;
+	taxRegime?: TaxRegime;
 }
 
 interface OptimalRegimeResult {
@@ -815,7 +817,8 @@ export class IndianTaxCalculator {
 	calculateTaxFromWizard(wizardData: WizardData): ITRCalculationResponse {
 		try {
 			const entityType = (wizardData.entityType || "individual") as EntityType;
-			const regime: TaxRegime = wizardData.regime || "new";
+			const regime: TaxRegime =
+				wizardData.regime || wizardData.taxRegime || "new";
 
 			const totalCapitalGains = Math.max(
 				0,
@@ -1426,36 +1429,74 @@ export class IndianTaxCalculator {
 		);
 		const totalTaxableIncome = totalTaxableIncomeDec.toNumber();
 
-		// 7. Normal Slab Tax & Slab Breakdown
+		// 7. Normal Slab Tax & Slab Breakdown (honors entityType for firms/LLPs/companies)
 		const slabBreakdown: SlabBreakdownItem[] = [];
 		let normalSlabTaxDec = new Decimal(0);
 		const config = this.getYearConfig(ay);
 
-		const activeSlabs =
-			regime === "new"
-				? config.newRegime.slabs
-				: isSuperSenior
-					? config.oldRegime.slabs.superSeniorAbove80
-					: isSenior
-						? config.oldRegime.slabs.senior60to80
-						: config.oldRegime.slabs.below60;
+		const isFirmOrLlp = entity === "partnership_firm" || entity === "llp";
+		const isDomesticCorp = entity === "domestic_company";
+		const isForeignCorp = entity === "foreign_company";
 
-		for (const s of activeSlabs) {
-			if (normalTaxableIncomeDec.gt(s.min)) {
-				const slabUpper = s.max != null ? d(s.max) : normalTaxableIncomeDec;
-				const taxableInSlabDec = Decimal.min(normalTaxableIncomeDec, slabUpper).minus(
-					s.min,
-				);
-				const taxInSlabDec = taxableInSlabDec.times(s.rate).dividedBy(100);
-				normalSlabTaxDec = normalSlabTaxDec.plus(taxInSlabDec);
-				slabBreakdown.push({
-					slabRange: s.max
-						? `₹${(s.min / 100000).toFixed(1)}L – ₹${(s.max / 100000).toFixed(1)}L`
-						: `Above ₹${(s.min / 100000).toFixed(1)}L`,
-					ratePercent: s.rate,
-					taxableAmountInSlab: taxableInSlabDec.toNumber(),
-					taxAmount: taxInSlabDec.toNumber(),
-				});
+		if (isFirmOrLlp) {
+			normalSlabTaxDec = normalTaxableIncomeDec.times("0.30");
+			slabBreakdown.push({
+				slabRange: "Flat Firm / LLP Rate",
+				ratePercent: 30,
+				taxableAmountInSlab: normalTaxableIncomeDec.toNumber(),
+				taxAmount: normalSlabTaxDec.toNumber(),
+			});
+		} else if (isDomesticCorp) {
+			const corpRatePercent =
+				req.companyTaxRate === "22"
+					? 22
+					: req.companyTaxRate === "30"
+						? 30
+						: 25;
+			normalSlabTaxDec = normalTaxableIncomeDec
+				.times(corpRatePercent)
+				.dividedBy(100);
+			slabBreakdown.push({
+				slabRange: `Domestic Company Flat Rate (${corpRatePercent}%)`,
+				ratePercent: corpRatePercent,
+				taxableAmountInSlab: normalTaxableIncomeDec.toNumber(),
+				taxAmount: normalSlabTaxDec.toNumber(),
+			});
+		} else if (isForeignCorp) {
+			normalSlabTaxDec = normalTaxableIncomeDec.times("0.35");
+			slabBreakdown.push({
+				slabRange: "Foreign Company Flat Rate (Finance Act 2024)",
+				ratePercent: 35,
+				taxableAmountInSlab: normalTaxableIncomeDec.toNumber(),
+				taxAmount: normalSlabTaxDec.toNumber(),
+			});
+		} else {
+			const activeSlabs =
+				regime === "new"
+					? config.newRegime.slabs
+					: isSuperSenior
+						? config.oldRegime.slabs.superSeniorAbove80
+						: isSenior
+							? config.oldRegime.slabs.senior60to80
+							: config.oldRegime.slabs.below60;
+
+			for (const s of activeSlabs) {
+				if (normalTaxableIncomeDec.gt(s.min)) {
+					const slabUpper = s.max != null ? d(s.max) : normalTaxableIncomeDec;
+					const taxableInSlabDec = Decimal.min(normalTaxableIncomeDec, slabUpper).minus(
+						s.min,
+					);
+					const taxInSlabDec = taxableInSlabDec.times(s.rate).dividedBy(100);
+					normalSlabTaxDec = normalSlabTaxDec.plus(taxInSlabDec);
+					slabBreakdown.push({
+						slabRange: s.max
+							? `₹${(s.min / 100000).toFixed(1)}L – ₹${(s.max / 100000).toFixed(1)}L`
+							: `Above ₹${(s.min / 100000).toFixed(1)}L`,
+						ratePercent: s.rate,
+						taxableAmountInSlab: taxableInSlabDec.toNumber(),
+						taxAmount: taxInSlabDec.toNumber(),
+					});
+				}
 			}
 		}
 		const normalSlabTax = normalSlabTaxDec.toNumber();
@@ -1465,26 +1506,27 @@ export class IndianTaxCalculator {
 		const taxBeforeRebateDec = normalSlabTaxDec.plus(specialRateTaxDec);
 		const taxBeforeRebate = taxBeforeRebateDec.toNumber();
 
-		// 8. Section 87A Rebate with Marginal Relief (Finance Act 2025 proviso: restricted strictly to normalSlabTaxDec, NEVER special-rate 111A/112A/115BB/115BBH)
+		// 8. Section 87A Rebate with Marginal Relief (only individuals; restricted strictly to normalSlabTaxDec)
 		let rebate87ADec = new Decimal(0);
-		if (regime === "new") {
-			const limit = config.newRegime.rebate87ALimit;
-			const maxRebate = config.newRegime.rebate87AMaxAmount;
-			if (totalTaxableIncomeDec.lte(limit)) {
-				rebate87ADec = Decimal.min(normalSlabTaxDec, maxRebate);
-			} else {
-				// Marginal relief in new regime: normal-slab tax payable cannot exceed income in excess of rebate threshold
-				const excessIncomeDec = totalTaxableIncomeDec.minus(limit);
-				if (normalSlabTaxDec.gt(excessIncomeDec)) {
-					rebate87ADec = Decimal.max(
-						0,
-						normalSlabTaxDec.minus(excessIncomeDec),
-					);
+		if (entity === "individual") {
+			if (regime === "new") {
+				const limit = config.newRegime.rebate87ALimit;
+				const maxRebate = config.newRegime.rebate87AMaxAmount;
+				if (totalTaxableIncomeDec.lte(limit)) {
+					rebate87ADec = Decimal.min(normalSlabTaxDec, maxRebate);
+				} else {
+					const excessIncomeDec = totalTaxableIncomeDec.minus(limit);
+					if (normalSlabTaxDec.gt(excessIncomeDec)) {
+						rebate87ADec = Decimal.max(
+							0,
+							normalSlabTaxDec.minus(excessIncomeDec),
+						);
+					}
 				}
-			}
-		} else {
-			if (totalTaxableIncomeDec.lte(500000)) {
-				rebate87ADec = Decimal.min(normalSlabTaxDec, 12500);
+			} else {
+				if (totalTaxableIncomeDec.lte(500000)) {
+					rebate87ADec = Decimal.min(normalSlabTaxDec, 12500);
+				}
 			}
 		}
 		const rebate87A = rebate87ADec.toNumber();
@@ -1563,32 +1605,45 @@ export class IndianTaxCalculator {
 			.toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
 		const totalTaxLiability = totalTaxLiabilityDec.toNumber();
 
-		// 11. Advance Tax & Interest (234A/B/C)
+		// 11. Advance Tax & Interest (234A/B/C) + Late Fee (234F)
 		const totalTdsTcsDec = FinancialMath.add(
 			tp.tdsSalary || 0,
 			tp.tdsOtherThanSalary || 0,
 			tp.tcsDeducted || 0,
 		);
 		const assessedTaxDec = Decimal.max(0, totalTaxLiabilityDec.minus(totalTdsTcsDec));
+		const q1 = d(tp.advanceTaxQ1);
+		const q2 = d(tp.advanceTaxQ2);
+		const q3 = d(tp.advanceTaxQ3);
+		const q4 = d(tp.advanceTaxQ4);
+		const totalAdvanceTax = FinancialMath.add(q1, q2, q3, q4);
+		const unpaidBefore234A = Decimal.max(
+			0,
+			assessedTaxDec.minus(totalAdvanceTax).minus(tp.selfAssessmentTax || 0),
+		);
 
-		const interestSec234A = 0;
+		const monthsLate = Math.max(0, Math.floor(Number(tp.monthsLateFiling || 0)));
+		const interestSec234A =
+			monthsLate > 0 && unpaidBefore234A.gt(0)
+				? roundRupee(unpaidBefore234A.times("0.01").times(monthsLate))
+				: 0;
+
 		let interestSec234B = 0;
 		let interestSec234C = 0;
 
 		if (assessedTaxDec.gte(10000)) {
-			const q1 = d(tp.advanceTaxQ1);
-			const q2 = d(tp.advanceTaxQ2);
-			const q3 = d(tp.advanceTaxQ3);
-			const q4 = d(tp.advanceTaxQ4);
-			const totalAdvanceTax = FinancialMath.add(q1, q2, q3, q4);
+			// 234C Deferment of installments with statutory 12% (Q1) and 36% (Q2) safe-harbor thresholds
+			const cumQ1 = q1;
+			const cumQ2 = q1.plus(q2);
+			const cumQ3 = q1.plus(q2).plus(q3);
 
-			// 234C Deferment of installments
-			const sf1 = Decimal.max(0, assessedTaxDec.times("0.15").minus(q1));
-			const sf2 = Decimal.max(0, assessedTaxDec.times("0.45").minus(q1.plus(q2)));
-			const sf3 = Decimal.max(
-				0,
-				assessedTaxDec.times("0.75").minus(q1.plus(q2).plus(q3)),
-			);
+			const sf1 = cumQ1.lt(assessedTaxDec.times("0.12"))
+				? Decimal.max(0, assessedTaxDec.times("0.15").minus(cumQ1))
+				: new Decimal(0);
+			const sf2 = cumQ2.lt(assessedTaxDec.times("0.36"))
+				? Decimal.max(0, assessedTaxDec.times("0.45").minus(cumQ2))
+				: new Decimal(0);
+			const sf3 = Decimal.max(0, assessedTaxDec.times("0.75").minus(cumQ3));
 			const sf4 = Decimal.max(0, assessedTaxDec.minus(totalAdvanceTax));
 			interestSec234C = roundRupee(
 				sf1
@@ -1605,7 +1660,28 @@ export class IndianTaxCalculator {
 			}
 		}
 
-		const totalInterestPenalties = interestSec234A + interestSec234B + interestSec234C;
+		// Section 234F Late Filing Fee (belated returns filed after due date)
+		const basicExemptionLimit =
+			regime === "new"
+				? ay === "2026-27"
+					? 400000
+					: 300000
+				: isSuperSenior
+					? 500000
+					: isSenior
+						? 300000
+						: 250000;
+		let feeSec234F = 0;
+		if (tp.isBelatedReturn) {
+			if (totalTaxableIncomeDec.gt(500000)) {
+				feeSec234F = 5000;
+			} else if (totalTaxableIncomeDec.gt(basicExemptionLimit)) {
+				feeSec234F = 1000;
+			}
+		}
+
+		const totalInterestPenalties =
+			interestSec234A + interestSec234B + interestSec234C + feeSec234F;
 		const totalTaxAndInterestDec = totalTaxLiabilityDec.plus(totalInterestPenalties);
 		const totalTaxAndInterest = totalTaxAndInterestDec.toNumber();
 		const totalTaxesPaidDec = FinancialMath.add(
@@ -1651,6 +1727,7 @@ export class IndianTaxCalculator {
 			interestSec234A,
 			interestSec234B,
 			interestSec234C,
+			feeSec234F,
 			totalInterestPenalties,
 			totalTaxAndInterest,
 			totalTaxesPaid,
