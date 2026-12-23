@@ -82,6 +82,7 @@ interface ITRComputationStudioProps {
 	onOpenChange: (open: boolean) => void;
 	input: ComputationStudioInput;
 	onConfigureSection?: (sectionKey: string) => void;
+	onOpenAmtSchedule?: () => void;
 }
 
 const fmt = (v: number) => `₹${Math.round(v || 0).toLocaleString("en-IN")}`;
@@ -91,6 +92,7 @@ export const ITRComputationStudio: React.FC<ITRComputationStudioProps> = ({
 	onOpenChange,
 	input,
 	onConfigureSection,
+	onOpenAmtSchedule,
 }) => {
 	const { toast } = useToast();
 	const [mode, setMode] = useState<"main" | "mini">("main");
@@ -246,6 +248,16 @@ export const ITRComputationStudio: React.FC<ITRComputationStudioProps> = ({
 					</div>
 
 					<div className="flex flex-wrap items-center gap-2">
+						{onOpenAmtSchedule && (
+							<Button
+								size="sm"
+								variant="outline"
+								className="h-8 text-xs"
+								onClick={onOpenAmtSchedule}
+							>
+								Schedule AMT & AMTC
+							</Button>
+						)}
 						<Button
 							size="sm"
 							variant="outline"

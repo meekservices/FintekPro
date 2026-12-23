@@ -87,12 +87,15 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 	// 3-Column Advance Tax Planner state
 	const [advLines, setAdvLines] = useState([
 		{ head: "Salary", pyIncome: 1200000, ytdAisIncome: 800000, estimatedIncome: 1200000 },
-		{ head: "Business & Profession", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
+		{ head: "BP Presumptive (u/s 58 / 44AD-44ADA)", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
+		{ head: "BP Regular (Non-Presumptive)", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 		{ head: "Capital Gains", pyIncome: 150000, ytdAisIncome: 75000, estimatedIncome: 150000 },
 		{ head: "Other Sources", pyIncome: 50000, ytdAisIncome: 25000, estimatedIncome: 50000 },
+		{ head: "Virtual Digital Assets (§115BBH)", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 	]);
 	const [advTds, setAdvTds] = useState("100000");
 	const [advOldDed, setAdvOldDed] = useState("150000");
+	const [advMatAmtCredit, setAdvMatAmtCredit] = useState("0");
 	const [include234C, setInclude234C] = useState(true);
 	const [isPresumptiveAdv, setIsPresumptiveAdv] = useState(false);
 	const [advPlanResult, setAdvPlanResult] = useState<any | null>(null);
@@ -988,7 +991,7 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 							</table>
 						</div>
 
-						<div className="grid grid-cols-2 gap-3">
+						<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
 							<div>
 								<Label className="text-xs">Estimated TDS/TCS Credit</Label>
 								<Input
@@ -1005,6 +1008,15 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 									className="h-8 text-xs mt-1"
 									value={advOldDed}
 									onChange={(e) => setAdvOldDed(e.target.value)}
+								/>
+							</div>
+							<div>
+								<Label className="text-xs">MAT / AMT Credit (115JD)</Label>
+								<Input
+									type="number"
+									className="h-8 text-xs mt-1"
+									value={advMatAmtCredit}
+									onChange={(e) => setAdvMatAmtCredit(e.target.value)}
 								/>
 							</div>
 						</div>

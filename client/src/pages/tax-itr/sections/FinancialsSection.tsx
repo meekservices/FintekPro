@@ -14,6 +14,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTax } from "../TaxContext";
+import { Sec32DepreciationWorkbench } from "@/components/tax-itr/Sec32DepreciationWorkbench";
+import { BusinessInfoGstQdPanel } from "@/components/tax-itr/BusinessInfoGstQdPanel";
 import {
 	BalanceSheet,
 	ProfitLoss,
@@ -418,6 +420,17 @@ export const FinancialsSection: React.FC = (): React.ReactElement => {
 					</Button>
 				</CardContent>
 			</Card>
+
+			<Sec32DepreciationWorkbench
+				onSyncDepreciationTotal={(totalDep) =>
+					setProfitLoss((p: ProfitLossDetails) => ({
+						...p,
+						depreciation: totalDep,
+					}))
+				}
+			/>
+
+			<BusinessInfoGstQdPanel itrTurnover={autoTotalRevenue} />
 
 			{recommendedForm === "ITR-3" && (
 				<Card>

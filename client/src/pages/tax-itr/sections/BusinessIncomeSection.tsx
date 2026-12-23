@@ -20,6 +20,7 @@ import {
 	formatCurrency,
 } from "@/components/tax-itr/TaxITRHelpers";
 import { InlineAisPanel } from "@/components/tax-itr/InlineAisPanel";
+import { MultiBusinessRegistry } from "@/components/tax-itr/MultiBusinessRegistry";
 import { useTax } from "../TaxContext";
 import { BusinessDetails } from "../types";
 
@@ -484,6 +485,17 @@ export const BusinessIncomeSection: React.FC = (): React.ReactElement => {
 			)}
 
 			<ValidationBanner validation={currentValidation} />
+
+			<MultiBusinessRegistry
+				onConsolidatedChange={(totalScheduleBp) => {
+					if (totalScheduleBp > 0) {
+						setBusinessDetails((prev: BusinessDetails) => ({
+							...prev,
+							businessIncome: totalScheduleBp,
+						}));
+					}
+				}}
+			/>
 		</div>
 	);
 };

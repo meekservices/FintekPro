@@ -280,16 +280,59 @@ export function buildCbdtItrJson(input: CbdtItrJsonInput): CbdtItrJsonOutput {
 					...(Array.isArray(d.depreciationEntries) && d.depreciationEntries.length > 0
 						? { ScheduleDEP: { AssetBlocks: d.depreciationEntries } }
 						: {}),
-					...(d.gstin
+					...(d.gstin || (Array.isArray(d.gstEntries) && d.gstEntries.length > 0)
 						? {
-								ScheduleGST: {
-									GSTIN: String(d.gstin),
-									AnnualValueOfOutwardSupplies: n(
-										d.profitLoss?.grossRevenue || d.businessDetails?.grossTurnover,
-									),
+								ScheduleGST: Array.isArray(d.gstEntries) && d.gstEntries.length > 0
+									? d.gstEntries.map((g: any) => ({
+											GSTIN: String(g.gstin || "").toUpperCase(),
+											State: String(g.state || ""),
+											AnnualValueOfOutwardSupplies: n(g.gstReturnTurnover),
+											AisGstTurnover: n(g.aisGstTurnover),
+										}))
+									: {
+											GSTIN: String(d.gstin),
+											AnnualValueOfOutwardSupplies: n(
+												d.profitLoss?.grossRevenue || d.businessDetails?.grossTurnover,
+											),
+										},
+							}
+						: {}),
+					...(Array.isArray(d.consolidatedBusinesses) && d.consolidatedBusinesses.length > 0
+						? { ConsolidatedBusinesses: d.consolidatedBusinesses }
+						: {}),
+					...(d.scheduleQD
+						? {
+								ScheduleQD: {
+									TradingConcern: Array.isArray(d.scheduleQD.trading)
+										? d.scheduleQD.trading.slice(0, 20)
+										: [],
+									ManufacturingRawMaterial: Array.isArray(d.scheduleQD.rawMaterials)
+										? d.scheduleQD.rawMaterials.slice(0, 20)
+										: [],
+									ManufacturingFinishedGoods: Array.isArray(d.scheduleQD.finishedGoods)
+										? d.scheduleQD.finishedGoods.slice(0, 20)
+										: [],
 								},
 							}
 						: {}),
+				}
+			: {}),
+		...(Array.isArray(d.vdaEntries) && d.vdaEntries.length > 0
+			? {
+					ScheduleVDA: {
+						IncomeFromVDADtls: d.vdaEntries.map((v: any) => {
+							const cost = n(v.costOfAcquisition);
+							const cons = n(v.saleConsideration);
+							return {
+								DateOfAcq: String(v.acquisitionDate || ""),
+								DateOfTransfer: String(v.transferDate || ""),
+								HeadOfIncome: "CG_OR_BP",
+								CostOfAcq: cost,
+								Consideration: cons,
+								IncomeFromTransferVDA: Math.max(0, cons - cost),
+							};
+						}),
+					},
 				}
 			: {}),
 		PartB_TI: {

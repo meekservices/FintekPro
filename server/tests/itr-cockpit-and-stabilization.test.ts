@@ -22,6 +22,15 @@ import {
 } from "../core/itr-computation-exporter";
 import { buildCbdtItrJson } from "../core/cbdt-itr-json-builder";
 import { itrCockpitService } from "../services/itr-cockpit-service";
+import {
+	computeSec32DepreciationSchedule,
+	computeVdaSchedule115BBH,
+	consolidateScheduleBP,
+	getBlankBrokerPnlCsvTemplate,
+	parseDomesticBrokerPnl,
+	reconcileGstVsAisTurnover,
+	validateScheduleQD,
+} from "../core/itr-self-employed-engine";
 
 describe("ITR Stabilization, 360° Cockpit Engine & Exporters", () => {
 	it("uses official CBDT FY 2025-26 Cost Inflation Index (376) across modules", async () => {
@@ -540,5 +549,89 @@ describe("ITR Stabilization, 360° Cockpit Engine & Exporters", () => {
 		expect(node.PartA_PL.GrossRevenue).toBe(25000000);
 		expect(node.ScheduleGST.GSTIN).toBe("27ABCDE1234F1Z5");
 		expect(node.FilingStatus.Form10IEADetails.AckNo).toBe("112233445566778");
+	});
+
+	it("consolidates multi-business Schedule BP across all 6 income types", () => {
+		const res = consolidateScheduleBP([
+			{ id: "b1", name: "SaaS Consulting", sector: "IT", businessCode: "14001", incomeType: "regular", netProfit: 800000 },
+			{ id: "b2", name: "Advisory Practice", sector: "Prof", businessCode: "16007", incomeType: "presumptive", presumptiveSection: "44ADA", turnover: 2000000, netProfit: 0 },
+			{ id: "b3", name: "Intraday Trades", sector: "Fin", businessCode: "13001", incomeType: "speculative", netProfit: -50000 },
+			{ id: "b4", name: "LLP Partner", sector: "Prof", businessCode: "16002", incomeType: "partner_remuneration", partnerRemuneration: 400000, partnerInterest: 50000, partnerExemptProfitShare: 300000 },
+			{ id: "b5", name: "Small Shop", sector: "Trading", businessCode: "09005", incomeType: "no_accounts", grossProfit: 350000, expenses: 150000 },
+			{ id: "b6", name: "Cold Chain", sector: "Mfg", businessCode: "01001", incomeType: "specified_35ad", netProfit: 500000, capexDeduction35AD: 200000 },
+		]);
+		expect(res.totalBusinesses).toBe(6);
+		expect(res.presumptiveProfit).toBe(1000000);
+		expect(res.partnerTaxableIncome).toBe(450000);
+		expect(res.exemptPartnerProfitToScheduleEI).toBe(300000);
+		expect(res.noAccountsProfit).toBe(200000);
+		expect(res.specified35ADNetProfit).toBe(300000);
+		expect(res.totalNonSpeculativeProfit).toBe(2750000);
+		expect(res.requiresItr3).toBe(true);
+		expect(res.warnings.length).toBeGreaterThan(0); // speculative loss warning
+	});
+
+	it("enforces VDA 115BBH 30% flat tax without loss set-off and Sec 32 depreciation split", () => {
+		const vda = computeVdaSchedule115BBH([
+			{ acquisitionDate: "2026-01-01", transferDate: "2026-06-01", costOfAcquisition: 100000, saleConsideration: 150000 },
+			{ acquisitionDate: "2026-02-01", transferDate: "2026-07-01", costOfAcquisition: 80000, saleConsideration: 40000 },
+		]);
+		expect(vda.totalTaxableVdaIncome).toBe(50000);
+		expect(vda.totalDisallowedLosses).toBe(40000);
+		expect(vda.flatTax30Percent).toBe(15000);
+		expect(vda.totalTaxPayable).toBe(15600);
+
+		const dep = computeSec32DepreciationSchedule([
+			{ id: "d1", blockName: "Computers", ratePercent: 40, openingWdv: 100000, additionsGe180Days: 50000, additionsLt180Days: 50000, saleValue: 0 },
+			{ id: "d2", blockName: "Furniture", ratePercent: 10, openingWdv: 50000, additionsGe180Days: 0, additionsLt180Days: 0, saleValue: 80000 },
+		]);
+		// Computers: full = 150k * 40% = 60k; half = 50k * 20% = 10k => total 70k, closing = 130k
+		expect(dep.blocks[0].totalAllowableDepreciation).toBe(70000);
+		expect(dep.blocks[0].closingWdv).toBe(130000);
+		// Furniture: sold for 80k > 50k => Sec 50 STCG = 30k
+		expect(dep.blocks[1].sec50ShortTermCapitalGain).toBe(30000);
+		expect(dep.totalSec50Stcg).toBe(30000);
+	});
+
+	it("reconciles multi-GSTIN turnover, flags Schedule QD >20 rows, parses broker CSV, and emits JSON schedules", async () => {
+		const gst = reconcileGstVsAisTurnover(
+			[{ gstin: "27abcde1234f1z5", state: "MH", gstReturnTurnover: 5000000, aisGstTurnover: 4800000 }],
+			5000000,
+		);
+		expect(gst.totalGstReturn).toBe(5000000);
+		expect(gst.rows[0].gstin).toBe("27ABCDE1234F1Z5");
+
+		const qdRows = Array.from({ length: 22 }, (_, i) => ({
+			itemName: `Item ${i + 1}`,
+			unit: "Nos",
+			openingStock: 10,
+			purchases: 5,
+			sales: 8,
+			closingStock: 7,
+		}));
+		const qd = validateScheduleQD({ trading: qdRows });
+		expect(qd.overflowCount).toBe(2);
+		expect(qd.trading[20].exceedsJsonLimit).toBe(true);
+
+		const csvBuf = Buffer.from(getBlankBrokerPnlCsvTemplate(), "utf-8");
+		const pnl = await parseDomesticBrokerPnl(csvBuf, "sample_broker.csv");
+		expect(pnl.detectedRows).toBe(4);
+		expect(pnl.fnoNonSpeculativePnl).toBeGreaterThan(0);
+
+		const built = buildCbdtItrJson({
+			pan: "ABCDE1234F",
+			assessmentYear: "2026-27",
+			itrForm: "ITR-3",
+			data: {
+				businessIncome: 500000,
+				gstEntries: [{ gstin: "27ABCDE1234F1Z5", state: "MH", gstReturnTurnover: 5000000, aisGstTurnover: 5000000 }],
+				scheduleQD: { trading: qdRows },
+				vdaEntries: [{ acquisitionDate: "2026-01-01", transferDate: "2026-05-01", costOfAcquisition: 10000, saleConsideration: 25000 }],
+			},
+		});
+		const node = (built.payload as any).ITR["ITR-3"];
+		expect(node.ScheduleVDA.IncomeFromVDADtls[0].IncomeFromTransferVDA).toBe(15000);
+		expect(node.ScheduleQD.TradingConcern.length).toBe(20); // strictly capped at 20!
+		expect(Array.isArray(node.ScheduleGST)).toBe(true);
 	});
 });

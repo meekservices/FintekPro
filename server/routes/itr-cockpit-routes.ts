@@ -12,6 +12,15 @@ import multer from "multer";
 import { z } from "zod";
 import { itrCockpitService } from "../services/itr-cockpit-service";
 import { computeTaxCreditReconciliation } from "../core/itr-cockpit-engine";
+import {
+	BUSINESS_SECTORS_AND_CODES,
+	computeSec32DepreciationSchedule,
+	computeVdaSchedule115BBH,
+	consolidateScheduleBP,
+	getBlankBrokerPnlCsvTemplate,
+	parseDomesticBrokerPnl,
+	reconcileGstVsAisTurnover,
+} from "../core/itr-self-employed-engine";
 import { emailService } from "../email-service";
 import { logger } from "../logger";
 
@@ -412,5 +421,79 @@ router.post("/import/audit-json", async (req: Request, res: Response) => {
 	});
 	return res.json(envelope(result));
 });
+
+// ── Self-Employed (ITR-3 / ITR-4) P1 Endpoints ──────────────────────────────
+router.get("/business-codes", (_req: Request, res: Response) => {
+	return res.json(envelope(BUSINESS_SECTORS_AND_CODES));
+});
+
+router.post("/consolidate-bp", (req: Request, res: Response) => {
+	const businesses = Array.isArray(req.body?.businesses)
+		? req.body.businesses
+		: [];
+	return res.json(envelope(consolidateScheduleBP(businesses)));
+});
+
+router.post("/vda-115bbh", (req: Request, res: Response) => {
+	const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+	return res.json(envelope(computeVdaSchedule115BBH(entries)));
+});
+
+router.post("/depreciation-sec32", (req: Request, res: Response) => {
+	const blocks = Array.isArray(req.body?.blocks) ? req.body.blocks : [];
+	return res.json(envelope(computeSec32DepreciationSchedule(blocks)));
+});
+
+router.post("/reconcile-gst-turnover", (req: Request, res: Response) => {
+	const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+	const itrTurnover = Number(req.body?.itrReportedTurnover || 0);
+	return res.json(envelope(reconcileGstVsAisTurnover(entries, itrTurnover)));
+});
+
+router.get("/templates/broker-pnl.csv", (_req: Request, res: Response) => {
+	res.setHeader("Content-Type", "text/csv; charset=utf-8");
+	res.setHeader(
+		"Content-Disposition",
+		'attachment; filename="FintekPro_Broker_PnL_Template.csv"',
+	);
+	return res.send(getBlankBrokerPnlCsvTemplate());
+});
+
+router.post(
+	"/import/domestic-broker-pnl",
+	upload.single("file"),
+	async (req: Request, res: Response) => {
+		const t0 = Date.now();
+		const userId = getUserId(req) || "anonymous";
+		const file = req.file;
+		if (!file) {
+			return res
+				.status(400)
+				.json(errEnvelope("NO_FILE", "Upload a broker P&L CSV or XLSX file"));
+		}
+		try {
+			const parsed = await parseDomesticBrokerPnl(
+				file.buffer,
+				file.originalname,
+			);
+			logger.info("[ItrCockpitAPI] Domestic broker P&L parsed", {
+				event: "DOMESTIC_BROKER_PNL_IMPORT",
+				user_id: userId,
+				latency_ms: Date.now() - t0,
+				status: "success",
+			});
+			return res.json(envelope(parsed));
+		} catch (err) {
+			return res
+				.status(400)
+				.json(
+					errEnvelope(
+						"BROKER_PNL_PARSE_ERROR",
+						err instanceof Error ? err.message : "Failed to parse P&L file",
+					),
+				);
+		}
+	},
+);
 
 export default router;

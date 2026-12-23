@@ -125,6 +125,10 @@ function ITRWizard() {
 			<ITRComputationStudio
 				open={compStudioOpen}
 				onOpenChange={setCompStudioOpen}
+				onOpenAmtSchedule={() => {
+					setCompStudioOpen(false);
+					goToStep("mat_amt");
+				}}
 				input={{
 					assesseeName: panContext?.name || "Assessee",
 					panMasked: panContext?.pan
@@ -346,6 +350,10 @@ function ITRWizard() {
 			<ITRComputationStudio
 				open={compStudioOpen}
 				onOpenChange={setCompStudioOpen}
+				onOpenAmtSchedule={() => {
+					setCompStudioOpen(false);
+					goToStep("mat_amt");
+				}}
 				input={{
 					assesseeName: panContext?.name || "Assessee",
 					panMasked: panContext?.pan
