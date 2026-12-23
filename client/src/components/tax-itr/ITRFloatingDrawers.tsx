@@ -12,6 +12,7 @@ interface ITRFloatingDrawersProps {
 	onSelectRegime: (regime: "old" | "new") => void;
 	grossTotalIncome: number;
 	totalDeductions: number;
+	hasSalary?: boolean;
 }
 
 export const ITRFloatingDrawers: React.FC<ITRFloatingDrawersProps> = ({
@@ -22,13 +23,17 @@ export const ITRFloatingDrawers: React.FC<ITRFloatingDrawersProps> = ({
 	onSelectRegime,
 	grossTotalIncome,
 	totalDeductions,
+	hasSalary = false,
 }) => {
 	const [leftOpen, setLeftOpen] = useState(false);
 	const [rightOpen, setRightOpen] = useState(false);
 
 	const fmt = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
-	const taxableNew = Math.max(0, grossTotalIncome - 75000);
-	const taxableOld = Math.max(0, grossTotalIncome - 50000 - totalDeductions);
+	const taxableNew = Math.max(0, grossTotalIncome - (hasSalary ? 75000 : 0));
+	const taxableOld = Math.max(
+		0,
+		grossTotalIncome - (hasSalary ? 50000 : 0) - totalDeductions,
+	);
 
 	return (
 		<>

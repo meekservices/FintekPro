@@ -1310,8 +1310,24 @@ export class IndianTaxCalculator {
 		);
 		const totalCgGains = totalCgGainsDec.toNumber();
 
-		// 4. Business Income
-		const netBusinessIncomeDec = d(biz.netProfit);
+		// 4. Business Income (with presumptive 44AD/44ADA auto deemed-profit floor when netProfit === 0)
+		const isPresumptive44AD = biz.presumptiveSection === "44AD";
+		const isPresumptive44ADA = biz.presumptiveSection === "44ADA";
+		const isPresumptive44ADOr44ADA = isPresumptive44AD || isPresumptive44ADA;
+		let computedBusinessDec = d(biz.netProfit);
+		if ((biz.grossReceiptsOrTurnover || 0) > 0 && computedBusinessDec.eq(0)) {
+			if (isPresumptive44AD) {
+				const digitalPct = biz.digitalReceiptsPercent ?? 100;
+				const rate = digitalPct >= 95 ? "0.06" : "0.08";
+				computedBusinessDec = d(biz.grossReceiptsOrTurnover).times(rate);
+			} else if (isPresumptive44ADA) {
+				computedBusinessDec = d(biz.grossReceiptsOrTurnover).times("0.50");
+			}
+		}
+		const netBusinessIncomeDec = computedBusinessDec.toDecimalPlaces(
+			0,
+			Decimal.ROUND_HALF_EVEN,
+		);
 		const netBusinessIncome = netBusinessIncomeDec.toNumber();
 
 		// 5. Other Sources
@@ -1371,8 +1387,18 @@ export class IndianTaxCalculator {
 				);
 			}
 		} else {
-			// Old Regime Deductions
-			const sec80C = Decimal.min(d(ded.section80C), 150000);
+			// Old Regime Deductions (incl. self-employed Sec 80CCD(1) 20% GTI & Sec 80GG rent)
+			const salBase = FinancialMath.add(sal.basicSalary || 0, sal.dearnessAllowance || 0);
+			const selfEmpNpsCap = salBase.eq(0)
+				? grossTotalIncomeDec.times("0.20")
+				: new Decimal(0);
+			const sec80CCD1SelfEmp = salBase.eq(0)
+				? Decimal.min(d(ded.section80CCD1_SelfEmployedNps || 0), selfEmpNpsCap)
+				: new Decimal(0);
+			const sec80C = Decimal.min(
+				d(ded.section80C).plus(sec80CCD1SelfEmp),
+				150000,
+			); // Section 80CCE aggregate ₹1.5L cap
 			const sec80DSelf = Decimal.min(
 				d(ded.section80DSelf),
 				isSenior || isSuperSenior ? 50000 : 25000,
@@ -1382,7 +1408,6 @@ export class IndianTaxCalculator {
 				ded.isParentsSeniorCitizen ? 50000 : 25000,
 			);
 			const sec80CCD1B = Decimal.min(d(ded.section80CCD1B_NPS), 50000);
-			const salBase = FinancialMath.add(sal.basicSalary || 0, sal.dearnessAllowance || 0);
 			const sec80CCD2 = salBase.gt(0)
 				? Decimal.min(d(sal.employerNps80CCD2), salBase.times("0.10"))
 				: new Decimal(0);
@@ -1394,7 +1419,7 @@ export class IndianTaxCalculator {
 					: Decimal.min(d(ded.section80TTA_Savings), 10000);
 			const secOther = d(ded.otherDeductions);
 
-			const sumDed = FinancialMath.add(
+			const baseDedSum = FinancialMath.add(
 				sec80C,
 				sec80DSelf,
 				sec80DParents,
@@ -1405,6 +1430,18 @@ export class IndianTaxCalculator {
 				secInterest,
 				secOther,
 			);
+
+			// Section 80GG (non-salaried or no HRA received): least of ₹60,000, 25% of adjusted TI, rent - 10% of adjusted TI
+			let sec80GG = new Decimal(0);
+			const rentPaid80GG = d(ded.section80GG_RentPaid || 0);
+			if (rentPaid80GG.gt(0) && (grossSalary === 0 || (sal.hraReceived || 0) === 0)) {
+				const adjustedTI = Decimal.max(0, normalGTIDec.minus(baseDedSum));
+				const cap25Pct = adjustedTI.times("0.25");
+				const excessRent = Decimal.max(0, rentPaid80GG.minus(adjustedTI.times("0.10")));
+				sec80GG = Decimal.min(new Decimal(60000), Decimal.min(cap25Pct, excessRent));
+			}
+
+			const sumDed = baseDedSum.plus(sec80GG);
 			totalEligibleDeductionsDec = Decimal.min(sumDed, normalGTIDec);
 		}
 		const totalEligibleDeductions = totalEligibleDeductionsDec.toNumber();
@@ -1632,26 +1669,32 @@ export class IndianTaxCalculator {
 		let interestSec234C = 0;
 
 		if (assessedTaxDec.gte(10000)) {
-			// 234C Deferment of installments with statutory 12% (Q1) and 36% (Q2) safe-harbor thresholds
-			const cumQ1 = q1;
-			const cumQ2 = q1.plus(q2);
-			const cumQ3 = q1.plus(q2).plus(q3);
+			if (isPresumptive44ADOr44ADA) {
+				// Section 211(1)(b): Presumptive 44AD/44ADA filers pay 100% in ONE installment by March 15
+				const sf4 = Decimal.max(0, assessedTaxDec.minus(totalAdvanceTax));
+				interestSec234C = roundRupee(sf4.times("0.01"));
+			} else {
+				// 234C Deferment of installments with statutory 12% (Q1) and 36% (Q2) safe-harbor thresholds
+				const cumQ1 = q1;
+				const cumQ2 = q1.plus(q2);
+				const cumQ3 = q1.plus(q2).plus(q3);
 
-			const sf1 = cumQ1.lt(assessedTaxDec.times("0.12"))
-				? Decimal.max(0, assessedTaxDec.times("0.15").minus(cumQ1))
-				: new Decimal(0);
-			const sf2 = cumQ2.lt(assessedTaxDec.times("0.36"))
-				? Decimal.max(0, assessedTaxDec.times("0.45").minus(cumQ2))
-				: new Decimal(0);
-			const sf3 = Decimal.max(0, assessedTaxDec.times("0.75").minus(cumQ3));
-			const sf4 = Decimal.max(0, assessedTaxDec.minus(totalAdvanceTax));
-			interestSec234C = roundRupee(
-				sf1
-					.times("0.03")
-					.plus(sf2.times("0.03"))
-					.plus(sf3.times("0.03"))
-					.plus(sf4.times("0.01")),
-			);
+				const sf1 = cumQ1.lt(assessedTaxDec.times("0.12"))
+					? Decimal.max(0, assessedTaxDec.times("0.15").minus(cumQ1))
+					: new Decimal(0);
+				const sf2 = cumQ2.lt(assessedTaxDec.times("0.36"))
+					? Decimal.max(0, assessedTaxDec.times("0.45").minus(cumQ2))
+					: new Decimal(0);
+				const sf3 = Decimal.max(0, assessedTaxDec.times("0.75").minus(cumQ3));
+				const sf4 = Decimal.max(0, assessedTaxDec.minus(totalAdvanceTax));
+				interestSec234C = roundRupee(
+					sf1
+						.times("0.03")
+						.plus(sf2.times("0.03"))
+						.plus(sf3.times("0.03"))
+						.plus(sf4.times("0.01")),
+				);
+			}
 
 			// 234B Default in payment of 90% advance tax
 			if (totalAdvanceTax.lt(assessedTaxDec.times("0.90"))) {

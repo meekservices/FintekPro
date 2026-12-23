@@ -155,6 +155,7 @@ const advanceTaxPlanSchema = z.object({
 	assessmentYear: z.string().regex(/^\d{4}-\d{2}$/).default("2027-28"),
 	autoFillFromPy: z.boolean().default(false),
 	include234CInterest: z.boolean().default(true),
+	isPresumptive44ADOr44ADA: z.boolean().default(false),
 	lines: z
 		.array(
 			z.object({

@@ -76,6 +76,10 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 		incomeSources,
 		totals,
 		businessDetails,
+		balanceSheet,
+		profitLoss,
+		depreciationEntries,
+		foIncome,
 		foreignIncomeDetails,
 		regimeCompareMutation,
 		regimeComparison,
@@ -141,6 +145,13 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 	const [gateResult, setGateResult] = React.useState<any | null>(null);
 	const [gateLoading, setGateLoading] = React.useState(false);
 	const [signatoryCapacity, setSignatoryCapacity] = React.useState<"Self" | "Representative">("Self");
+	const [form10IeaAckNo, setForm10IeaAckNo] = React.useState("");
+	const [form10IeaDate, setForm10IeaDate] = React.useState("");
+
+	const fnoNetTurnover =
+		Math.abs(Number(foIncome?.futuresGains || 0)) +
+		Math.abs(Number(foIncome?.optionsGains || 0)) +
+		Math.abs(Number(foIncome?.intradayGains || 0));
 
 	React.useEffect(() => {
 		let mounted = true;
@@ -167,6 +178,19 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 					Number(taxPaymentDetails?.tdsOtherThanSalary || 0),
 				itrReportedGrossIncomeTotal: Number(totals?.grossTotalIncome || 0),
 				hasBusinessOrProfessionIncome: Boolean(incomeSources?.hasBusinessIncome),
+				businessGrossReceipts: Number(
+					businessDetails?.businessType === "profession"
+						? businessDetails?.grossReceipts || 0
+						: businessDetails?.grossTurnover || 0,
+				),
+				isPresumptive44ADOr44ADA: Boolean(
+					businessDetails?.isPresumptive &&
+						(businessDetails?.businessType === "business" ||
+							businessDetails?.businessType === "profession"),
+				),
+				hasFnoOrIntradayTurnover: fnoNetTurnover > 0,
+				fnoTurnover: fnoNetTurnover,
+				form10IeaFiled: Boolean(form10IeaAckNo.trim()),
 				holdsForeignAssetsOrSigningAuthority: Boolean(
 					incomeSources?.hasForeignIncome,
 				),
@@ -199,6 +223,12 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 		totals?.grossTotalIncome,
 		incomeSources?.hasBusinessIncome,
 		incomeSources?.hasForeignIncome,
+		businessDetails?.businessType,
+		businessDetails?.grossReceipts,
+		businessDetails?.grossTurnover,
+		businessDetails?.isPresumptive,
+		fnoNetTurnover,
+		form10IeaAckNo,
 	]);
 
 	const allStepValidations = activeSteps
@@ -250,6 +280,30 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 					</div>
 				</CardHeader>
 				<CardContent className="space-y-4">
+					{incomeSources?.hasBusinessIncome && taxRegime === "old" && (
+						<div className="p-3 rounded border border-orange-300 bg-orange-50/60 dark:bg-orange-950/30 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+							<div>
+								<Label className="text-xs">
+									Form 10-IEA Ack No (Required for Old Regime)
+								</Label>
+								<Input
+									className="h-8 text-xs mt-1 bg-background"
+									placeholder="e.g. 123456789012345"
+									value={form10IeaAckNo}
+									onChange={(e) => setForm10IeaAckNo(e.target.value)}
+								/>
+							</div>
+							<div>
+								<Label className="text-xs">Form 10-IEA Filing Date</Label>
+								<Input
+									type="date"
+									className="h-8 text-xs mt-1 bg-background"
+									value={form10IeaDate}
+									onChange={(e) => setForm10IeaDate(e.target.value)}
+								/>
+							</div>
+						</div>
+					)}
 					{gateLoading ? (
 						<p className="text-xs text-muted-foreground">
 							Running pre-filing checks and form eligibility rules...
@@ -1169,7 +1223,15 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 												taxRegime,
 												residentialStatus,
 												signatoryCapacity,
+												form10IEAAckNo: form10IeaAckNo || undefined,
+												form10IEADate: form10IeaDate || undefined,
 												salaryDetails,
+												businessDetails,
+												businessIncome: totals.businessIncome,
+												balanceSheet,
+												profitLoss,
+												depreciationEntries,
+												foIncome,
 												capitalGainsDetails,
 												otherIncomeDetails,
 												deductionDetails,

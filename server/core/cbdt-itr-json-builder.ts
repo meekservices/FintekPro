@@ -209,6 +209,89 @@ export function buildCbdtItrJson(input: CbdtItrJsonInput): CbdtItrJsonOutput {
 		ScheduleTDS2: { TDSOthThanSalaryDtls: d.tds2Entries || [] },
 		ScheduleTCS: { TCS: d.tcsEntries || [] },
 		ScheduleIT: { TaxPayment: d.challanEntries || [] },
+		...(formCode === "ITR-3" || formCode === "ITR-4" || businessIncome > 0
+			? {
+					ScheduleBP: {
+						NetProfitOrLossFromSpeculative: n(d.foIncome?.isSpeculative ? d.foIncome?.intradayGains : 0),
+						NetProfitOrLossFromNonSpeculative:
+							businessIncome +
+							n(d.foIncome?.futuresGains) +
+							n(d.foIncome?.optionsGains) +
+							n(d.foIncome?.isSpeculative ? 0 : d.foIncome?.intradayGains),
+						TotalDepreciation: n(d.profitLoss?.depreciation),
+						PresumptiveIncome:
+							n(d.businessDetails?.presumptiveIncome44AD) +
+							n(d.businessDetails?.presumptiveIncome44ADA) +
+							n(d.businessDetails?.presumptiveIncome44AE),
+					},
+					...(d.businessDetails?.isPresumptive
+						? {
+								Schedule44AD:
+									d.businessDetails?.businessType === "business"
+										? {
+												GrossTurnover: n(d.businessDetails?.grossTurnover),
+												DigitalReceiptsPercent: n(d.businessDetails?.digitalReceiptsPercent ?? 100),
+												PresumptiveIncome: n(d.businessDetails?.presumptiveIncome44AD),
+											}
+										: undefined,
+								Schedule44ADA:
+									d.businessDetails?.businessType === "profession"
+										? {
+												GrossReceipts: n(d.businessDetails?.grossReceipts),
+												PresumptiveIncome: n(d.businessDetails?.presumptiveIncome44ADA),
+											}
+										: undefined,
+								Schedule44AE:
+									d.businessDetails?.businessType === "transport"
+										? {
+												VehicleCount: n(d.businessDetails?.vehicleCount),
+												PresumptiveIncome: n(d.businessDetails?.presumptiveIncome44AE),
+											}
+										: undefined,
+							}
+						: {}),
+					...(d.balanceSheet
+						? {
+								PartA_BS: {
+									FixedAssets: n(d.balanceSheet.fixedAssets),
+									Investments: n(d.balanceSheet.investments),
+									CurrentAssets: n(d.balanceSheet.currentAssets),
+									Capital: n(d.balanceSheet.capital),
+									ReservesAndSurplus: n(d.balanceSheet.reservesAndSurplus),
+									SecuredLoans: n(d.balanceSheet.securedLoans),
+									UnsecuredLoans: n(d.balanceSheet.unsecuredLoans),
+									CurrentLiabilities: n(d.balanceSheet.currentLiabilities),
+								},
+							}
+						: {}),
+					...(d.profitLoss
+						? {
+								PartA_PL: {
+									GrossRevenue: n(d.profitLoss.grossRevenue),
+									OtherOperatingIncome: n(d.profitLoss.otherOperatingIncome),
+									DirectExpenses: n(d.profitLoss.purchasesAndDirectExpenses),
+									EmployeeExpenses: n(d.profitLoss.employeeBenefitExpenses),
+									Depreciation: n(d.profitLoss.depreciation),
+									OtherExpenses: n(d.profitLoss.otherExpenses),
+									NetProfit: businessIncome,
+								},
+							}
+						: {}),
+					...(Array.isArray(d.depreciationEntries) && d.depreciationEntries.length > 0
+						? { ScheduleDEP: { AssetBlocks: d.depreciationEntries } }
+						: {}),
+					...(d.gstin
+						? {
+								ScheduleGST: {
+									GSTIN: String(d.gstin),
+									AnnualValueOfOutwardSupplies: n(
+										d.profitLoss?.grossRevenue || d.businessDetails?.grossTurnover,
+									),
+								},
+							}
+						: {}),
+				}
+			: {}),
 		PartB_TI: {
 			Salaries: netSalary,
 			IncomeFromHP: hpIncome,

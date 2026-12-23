@@ -64,6 +64,7 @@ export const BusinessIncomeSchema = z.object({
   netProfit: z.number().default(0),
   presumptiveSection: z.enum(["none", "44AD", "44ADA", "44AE"]).default("none"),
   grossReceiptsOrTurnover: z.number().nonnegative().default(0),
+  digitalReceiptsPercent: z.number().min(0).max(100).default(100).optional(),
 });
 export type BusinessIncome = z.infer<typeof BusinessIncomeSchema>;
 
@@ -90,6 +91,8 @@ export const DeductionsSchema = z.object({
   section80G_Donations: z.number().nonnegative().default(0),
   section80TTA_Savings: z.number().nonnegative().default(0), // Max 10k (non-seniors)
   section80TTB_SeniorSavings: z.number().nonnegative().default(0), // Max 50k (seniors)
+  section80GG_RentPaid: z.number().nonnegative().default(0).optional(), // Non-salaried / no HRA (max 60k)
+  section80CCD1_SelfEmployedNps: z.number().nonnegative().default(0).optional(), // Self-employed NPS (20% GTI, inside 80CCE 1.5L cap)
   otherDeductions: z.number().nonnegative().default(0),
 });
 export type Deductions = z.infer<typeof DeductionsSchema>;

@@ -39,6 +39,8 @@ function ITRWizard() {
 		taxRegime,
 		setTaxRegime,
 		totals,
+		incomeSources,
+		businessDetails,
 		salaryDetails,
 		capitalGainsDetails,
 		otherIncomeDetails,
@@ -84,6 +86,24 @@ function ITRWizard() {
 				stcg={Number(capitalGainsDetails?.shortTermGains || 0)}
 				ltcg={Number(capitalGainsDetails?.longTermGains || 0)}
 				otherSourcesIncome={Number(totals?.otherIncome || 0)}
+				businessIncome={Number(totals?.businessIncome || 0)}
+				presumptiveSection={
+					businessDetails?.isPresumptive
+						? businessDetails.businessType === "profession"
+							? "44ADA"
+							: businessDetails.businessType === "transport"
+								? "44AE"
+								: "44AD"
+						: "none"
+				}
+				businessTurnover={Number(
+					businessDetails?.businessType === "profession"
+						? businessDetails?.grossReceipts || 0
+						: businessDetails?.grossTurnover || 0,
+				)}
+				hasBusinessIncome={Boolean(
+					incomeSources?.hasBusinessIncome || Number(totals?.businessIncome || 0) > 0,
+				)}
 				deductionsOld={Number(totals?.totalDeductions || 0)}
 				onToggleRegime={(r) => setTaxRegime(r)}
 				onOpenCockpit={() => navigate("/tax/itr/dashboard")}
@@ -99,6 +119,7 @@ function ITRWizard() {
 				onSelectRegime={(r) => setTaxRegime(r)}
 				grossTotalIncome={Number(totals?.grossTotalIncome || 0)}
 				totalDeductions={Number(totals?.totalDeductions || 0)}
+				hasSalary={Number(salaryDetails?.grossSalary || 0) > 0}
 			/>
 
 			<ITRComputationStudio
@@ -286,6 +307,24 @@ function ITRWizard() {
 				stcg={Number(capitalGainsDetails?.shortTermGains || 0)}
 				ltcg={Number(capitalGainsDetails?.longTermGains || 0)}
 				otherSourcesIncome={Number(totals?.otherIncome || 0)}
+				businessIncome={Number(totals?.businessIncome || 0)}
+				presumptiveSection={
+					businessDetails?.isPresumptive
+						? businessDetails.businessType === "profession"
+							? "44ADA"
+							: businessDetails.businessType === "transport"
+								? "44AE"
+								: "44AD"
+						: "none"
+				}
+				businessTurnover={Number(
+					businessDetails?.businessType === "profession"
+						? businessDetails?.grossReceipts || 0
+						: businessDetails?.grossTurnover || 0,
+				)}
+				hasBusinessIncome={Boolean(
+					incomeSources?.hasBusinessIncome || Number(totals?.businessIncome || 0) > 0,
+				)}
 				deductionsOld={Number(totals?.totalDeductions || 0)}
 				onToggleRegime={(r) => setTaxRegime(r)}
 				onOpenCockpit={() => navigate("/tax/itr/dashboard")}
@@ -301,6 +340,7 @@ function ITRWizard() {
 				onSelectRegime={(r) => setTaxRegime(r)}
 				grossTotalIncome={Number(totals?.grossTotalIncome || 0)}
 				totalDeductions={Number(totals?.totalDeductions || 0)}
+				hasSalary={Number(salaryDetails?.grossSalary || 0) > 0}
 			/>
 
 			<ITRComputationStudio

@@ -87,12 +87,14 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 	// 3-Column Advance Tax Planner state
 	const [advLines, setAdvLines] = useState([
 		{ head: "Salary", pyIncome: 1200000, ytdAisIncome: 800000, estimatedIncome: 1200000 },
+		{ head: "Business & Profession", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 		{ head: "Capital Gains", pyIncome: 150000, ytdAisIncome: 75000, estimatedIncome: 150000 },
 		{ head: "Other Sources", pyIncome: 50000, ytdAisIncome: 25000, estimatedIncome: 50000 },
 	]);
 	const [advTds, setAdvTds] = useState("100000");
 	const [advOldDed, setAdvOldDed] = useState("150000");
 	const [include234C, setInclude234C] = useState(true);
+	const [isPresumptiveAdv, setIsPresumptiveAdv] = useState(false);
 	const [advPlanResult, setAdvPlanResult] = useState<any | null>(null);
 
 	// Challan 280 Modal state
@@ -143,6 +145,7 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 					assessmentYear: "2027-28",
 					autoFillFromPy,
 					include234CInterest: include234C,
+					isPresumptive44ADOr44ADA: isPresumptiveAdv,
 					lines: advLines,
 					oldRegimeDeductions: Number(advOldDed) || 0,
 					estimatedTdsTcs: Number(advTds) || 0,
@@ -939,9 +942,15 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 									Recalculate
 								</Button>
 							</div>
-							<div className="flex items-center gap-2">
-								<Switch checked={include234C} onCheckedChange={setInclude234C} />
-								<Label className="text-xs">With 234C / 425 Interest</Label>
+							<div className="flex flex-wrap items-center gap-4">
+								<div className="flex items-center gap-2">
+									<Switch checked={isPresumptiveAdv} onCheckedChange={setIsPresumptiveAdv} />
+									<Label className="text-xs">Presumptive 44AD/44ADA (Single Mar 15)</Label>
+								</div>
+								<div className="flex items-center gap-2">
+									<Switch checked={include234C} onCheckedChange={setInclude234C} />
+									<Label className="text-xs">With 234C / 425 Interest</Label>
+								</div>
 							</div>
 						</div>
 

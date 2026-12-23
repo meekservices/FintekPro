@@ -809,6 +809,7 @@ export interface Granular234ScheduleInput {
 	};
 	selfAssessmentTaxPaid?: number;
 	months234B?: number;
+	isPresumptive44ADOr44ADA?: boolean;
 }
 
 export interface Ledger234BRow {
@@ -887,13 +888,21 @@ export function computeGranular234BAnd234CSchedules(
 		safePct: number;
 		months: number;
 		cumPaid: number;
-	}> = [
-		{ cutoffKey: "jun15", label: "Up to 15 Jun", pct: 15, safePct: 12, months: 3, cumPaid: p1 },
-		{ cutoffKey: "sep15", label: "Up to 15 Sep", pct: 45, safePct: 36, months: 3, cumPaid: p1 + p2 },
-		{ cutoffKey: "dec15", label: "Up to 15 Dec", pct: 75, safePct: 75, months: 3, cumPaid: p1 + p2 + p3 },
-		{ cutoffKey: "mar15", label: "Up to 15 Mar", pct: 100, safePct: 100, months: 1, cumPaid: p1 + p2 + p3 + p4 },
-		{ cutoffKey: "mar31", label: "Up to 31 Mar", pct: 100, safePct: 100, months: 0, cumPaid: p1 + p2 + p3 + p4 + p5 },
-	];
+	}> = input.isPresumptive44ADOr44ADA
+		? [
+				{ cutoffKey: "jun15", label: "Up to 15 Jun (Exempt u/s 211(1)(b))", pct: 0, safePct: 0, months: 0, cumPaid: p1 },
+				{ cutoffKey: "sep15", label: "Up to 15 Sep (Exempt u/s 211(1)(b))", pct: 0, safePct: 0, months: 0, cumPaid: p1 + p2 },
+				{ cutoffKey: "dec15", label: "Up to 15 Dec (Exempt u/s 211(1)(b))", pct: 0, safePct: 0, months: 0, cumPaid: p1 + p2 + p3 },
+				{ cutoffKey: "mar15", label: "Up to 15 Mar (Single Installment)", pct: 100, safePct: 100, months: 1, cumPaid: p1 + p2 + p3 + p4 },
+				{ cutoffKey: "mar31", label: "Up to 31 Mar", pct: 100, safePct: 100, months: 0, cumPaid: p1 + p2 + p3 + p4 + p5 },
+			]
+		: [
+				{ cutoffKey: "jun15", label: "Up to 15 Jun", pct: 15, safePct: 12, months: 3, cumPaid: p1 },
+				{ cutoffKey: "sep15", label: "Up to 15 Sep", pct: 45, safePct: 36, months: 3, cumPaid: p1 + p2 },
+				{ cutoffKey: "dec15", label: "Up to 15 Dec", pct: 75, safePct: 75, months: 3, cumPaid: p1 + p2 + p3 },
+				{ cutoffKey: "mar15", label: "Up to 15 Mar", pct: 100, safePct: 100, months: 1, cumPaid: p1 + p2 + p3 + p4 },
+				{ cutoffKey: "mar31", label: "Up to 31 Mar", pct: 100, safePct: 100, months: 0, cumPaid: p1 + p2 + p3 + p4 + p5 },
+			];
 
 	const section234CCutoffs: Cutoff234CColumn[] = cutoffDefs.map((c) => {
 		const minRequiredAmount = roundInr(FinancialMath.d(assessedTax).times(c.pct / 100));
@@ -1004,6 +1013,7 @@ export interface AdvanceTaxPlannerInput {
 	assessmentYear: string;
 	autoFillFromPy?: boolean;
 	include234CInterest?: boolean;
+	isPresumptive44ADOr44ADA?: boolean;
 	lines: ThreeColumnIncomeLine[];
 	oldRegimeDeductions?: number;
 	estimatedTdsTcs?: number;
@@ -1123,12 +1133,23 @@ export function computeThreeColumnAdvanceTaxPlan(
 		);
 		const grossTaxWithCess = quickSlabTax(taxableIncome, regime, dualAct.assessmentYear);
 		const assessedTax = Math.max(0, grossTaxWithCess - tds);
-		const qDefs = [
-			{ quarter: "Q1", dueDate: `${fyStart}-06-15`, pct: 15, safePct: 12, months: 3, cumPaid: num(paid.q1) },
-			{ quarter: "Q2", dueDate: `${fyStart}-09-15`, pct: 45, safePct: 36, months: 3, cumPaid: num(paid.q1) + num(paid.q2) },
-			{ quarter: "Q3", dueDate: `${fyStart}-12-15`, pct: 75, safePct: 75, months: 3, cumPaid: num(paid.q1) + num(paid.q2) + num(paid.q3) },
-			{ quarter: "Q4", dueDate: `${fyStart + 1}-03-15`, pct: 100, safePct: 100, months: 1, cumPaid: num(paid.q1) + num(paid.q2) + num(paid.q3) + num(paid.q4) },
-		];
+		const qDefs = input.isPresumptive44ADOr44ADA
+			? [
+					{
+						quarter: "Single Installment (u/s 211(1)(b) / 408)",
+						dueDate: `${fyStart + 1}-03-15`,
+						pct: 100,
+						safePct: 100,
+						months: 1,
+						cumPaid: num(paid.q1) + num(paid.q2) + num(paid.q3) + num(paid.q4),
+					},
+				]
+			: [
+					{ quarter: "Q1", dueDate: `${fyStart}-06-15`, pct: 15, safePct: 12, months: 3, cumPaid: num(paid.q1) },
+					{ quarter: "Q2", dueDate: `${fyStart}-09-15`, pct: 45, safePct: 36, months: 3, cumPaid: num(paid.q1) + num(paid.q2) },
+					{ quarter: "Q3", dueDate: `${fyStart}-12-15`, pct: 75, safePct: 75, months: 3, cumPaid: num(paid.q1) + num(paid.q2) + num(paid.q3) },
+					{ quarter: "Q4", dueDate: `${fyStart + 1}-03-15`, pct: 100, safePct: 100, months: 1, cumPaid: num(paid.q1) + num(paid.q2) + num(paid.q3) + num(paid.q4) },
+				];
 		const installments = qDefs.map((q) => {
 			const cumulativeDue = roundInr(FinancialMath.d(assessedTax).times(q.pct / 100));
 			const safeDue = roundInr(FinancialMath.d(assessedTax).times(q.safePct / 100));
@@ -1189,5 +1210,149 @@ export function computeThreeColumnAdvanceTaxPlan(
 			`Gross Estimated Income = ₹${grossEst.toLocaleString("en-IN")}`,
 			`New Regime Tax = ₹${newRegime.grossTaxWithCess.toLocaleString("en-IN")} vs Old = ₹${oldRegime.grossTaxWithCess.toLocaleString("en-IN")}`,
 		],
+	};
+}
+
+// ── 9. Self-Employed Compliance Evaluator (44AD/44ADA/44AB/Form 10-IEA) ─────
+
+export interface SelfEmployedComplianceInput {
+	turnover: number;
+	businessType: "business" | "profession" | "transport";
+	isPresumptive: boolean;
+	cashReceiptsPercent?: number;
+	cashPaymentsPercent?: number;
+	declaredProfit?: number;
+	taxRegime?: "new" | "old";
+	form10IeaFiled?: boolean;
+	assessmentYear?: string;
+}
+
+export interface SelfEmployedComplianceResult {
+	presumptiveEligible: boolean;
+	presumptiveLimitInr: number;
+	minDeemedProfitRatePercent: number;
+	minDeemedProfitInr: number;
+	auditRequired44AB: boolean;
+	auditReason: string | null;
+	advanceTaxRule: "SINGLE_MARCH_15" | "QUARTERLY_4_INSTALLMENTS";
+	advanceTaxLabel: string;
+	form10IeaRequired: boolean;
+	form10IeaWarning: string | null;
+	lockInWarning44AD4: string | null;
+	filingDueDate: string;
+	auditReportDueDate: string | null;
+	recommendedForm: "ITR-3" | "ITR-4";
+	engine_version: string;
+	calculation_timestamp: string;
+}
+
+/**
+ * Evaluates statutory compliance rules for self-employed / business & profession taxpayers.
+ *
+ * Purpose: Surface live Sec 44AD/44ADA eligibility limits, Sec 44AB tax audit triggers,
+ *          Sec 211(1)(b) advance tax rules, Sec 44AD(4) lock-in advisories, and Form 10-IEA mandates.
+ * Inputs: SelfEmployedComplianceInput.
+ * Outputs: SelfEmployedComplianceResult.
+ * Edge cases: Cash receipts/payments <= 5% unlock enhanced ₹3 Cr / ₹75L presumptive and ₹10 Cr audit thresholds.
+ */
+export function evaluateSelfEmployedCompliance(
+	input: SelfEmployedComplianceInput,
+): SelfEmployedComplianceResult {
+	const ayStart =
+		Number.parseInt((input.assessmentYear || "2026-27").split("-")[0], 10) ||
+		2026;
+	const turnover = Math.max(0, num(input.turnover));
+	const cashReceiptsPct = Math.max(0, Math.min(100, Number(input.cashReceiptsPercent ?? 0)));
+	const cashPaymentsPct = Math.max(0, Math.min(100, Number(input.cashPaymentsPercent ?? 0)));
+	const digitalEligible = cashReceiptsPct <= 5;
+	const auditEnhancedEligible = cashReceiptsPct <= 5 && cashPaymentsPct <= 5;
+
+	let presumptiveLimitInr = 0;
+	let minDeemedProfitRatePercent = 0;
+	let auditRequired44AB = false;
+	let auditReason: string | null = null;
+
+	if (input.businessType === "business") {
+		presumptiveLimitInr = digitalEligible ? 30_000_000 : 20_000_000;
+		minDeemedProfitRatePercent = digitalEligible ? 6 : 8;
+		const auditThreshold = auditEnhancedEligible ? 100_000_000 : 10_000_000;
+		if (turnover > auditThreshold && !input.isPresumptive) {
+			auditRequired44AB = true;
+			auditReason = `Business turnover exceeds ₹${(auditThreshold / 10_000_000).toFixed(0)} Cr threshold u/s 44AB.`;
+		} else if (
+			input.isPresumptive &&
+			turnover <= presumptiveLimitInr &&
+			num(input.declaredProfit) > 0 &&
+			num(input.declaredProfit) < Math.round(turnover * (minDeemedProfitRatePercent / 100))
+		) {
+			auditRequired44AB = true;
+			auditReason = `Declared profit is below ${minDeemedProfitRatePercent}% presumptive floor u/s 44AD (requires books & audit u/s 44AB if income > basic exemption).`;
+		}
+	} else if (input.businessType === "profession") {
+		presumptiveLimitInr = digitalEligible ? 7_500_000 : 5_000_000;
+		minDeemedProfitRatePercent = 50;
+		if (turnover > 5_000_000 && !input.isPresumptive) {
+			auditRequired44AB = true;
+			auditReason = "Professional gross receipts exceed ₹50 Lakh threshold u/s 44AB.";
+		} else if (
+			input.isPresumptive &&
+			turnover <= presumptiveLimitInr &&
+			num(input.declaredProfit) > 0 &&
+			num(input.declaredProfit) < Math.round(turnover * 0.5)
+		) {
+			auditRequired44AB = true;
+			auditReason = "Declared profit is below 50% presumptive floor u/s 44ADA (requires books & audit u/s 44AB).";
+		}
+	} else {
+		presumptiveLimitInr = 0;
+		minDeemedProfitRatePercent = 0;
+	}
+
+	const presumptiveEligible =
+		input.businessType === "transport"
+			? true
+			: turnover <= presumptiveLimitInr;
+	const minDeemedProfitInr = Math.round(
+		turnover * (minDeemedProfitRatePercent / 100),
+	);
+
+	const usesSingleInstallment =
+		input.isPresumptive &&
+		presumptiveEligible &&
+		(input.businessType === "business" || input.businessType === "profession");
+
+	const form10IeaRequired = input.taxRegime === "old";
+	const form10IeaWarning =
+		form10IeaRequired && !input.form10IeaFiled
+			? "Form 10-IEA is mandatory on/before the Sec 139(1) due date to opt into Old Regime with business/profession income (Sec 115BAC(6)). Re-entry is permitted only once in a lifetime."
+			: null;
+
+	const lockInWarning44AD4 =
+		input.businessType === "business" && !input.isPresumptive
+			? "If you opted out of Sec 44AD after previously declaring presumptive income, Sec 44AD(4) bars re-entry for the next 5 consecutive assessment years."
+			: null;
+
+	return {
+		presumptiveEligible,
+		presumptiveLimitInr,
+		minDeemedProfitRatePercent,
+		minDeemedProfitInr,
+		auditRequired44AB,
+		auditReason,
+		advanceTaxRule: usesSingleInstallment
+			? "SINGLE_MARCH_15"
+			: "QUARTERLY_4_INSTALLMENTS",
+		advanceTaxLabel: usesSingleInstallment
+			? "Single installment (100% by March 15) u/s 211(1)(b) / IT Act 2025 Sec 408"
+			: "4 quarterly installments (15% / 45% / 75% / 100%) u/s 211",
+		form10IeaRequired,
+		form10IeaWarning,
+		lockInWarning44AD4,
+		filingDueDate: auditRequired44AB ? `${ayStart}-10-31` : `${ayStart}-07-31`,
+		auditReportDueDate: auditRequired44AB ? `${ayStart}-09-30` : null,
+		recommendedForm:
+			input.isPresumptive && presumptiveEligible ? "ITR-4" : "ITR-3",
+		engine_version: ITR_COCKPIT_ENGINE_VERSION,
+		calculation_timestamp: isoNow(),
 	};
 }

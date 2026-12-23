@@ -15,6 +15,10 @@ interface ITRLiveRegimeBarProps {
 	stcg: number;
 	ltcg: number;
 	otherSourcesIncome: number;
+	businessIncome?: number;
+	presumptiveSection?: "none" | "44AD" | "44ADA" | "44AE";
+	businessTurnover?: number;
+	hasBusinessIncome?: boolean;
 	deductionsOld: number;
 	onToggleRegime: (regime: "old" | "new") => void;
 	onOpenCockpit: () => void;
@@ -37,6 +41,10 @@ export const ITRLiveRegimeBar: React.FC<ITRLiveRegimeBarProps> = ({
 	stcg,
 	ltcg,
 	otherSourcesIncome,
+	businessIncome = 0,
+	presumptiveSection = "none",
+	businessTurnover = 0,
+	hasBusinessIncome = false,
 	deductionsOld,
 	onToggleRegime,
 	onOpenCockpit,
@@ -91,6 +99,11 @@ export const ITRLiveRegimeBar: React.FC<ITRLiveRegimeBarProps> = ({
 							ltcgNormal20: 0,
 							ltcgNormal12_5: 0,
 						},
+						business: {
+							netProfit: Math.max(0, businessIncome),
+							presumptiveSection,
+							grossReceiptsOrTurnover: Math.max(0, businessTurnover),
+						},
 						otherSources: {
 							savingsBankInterest: 0,
 							fixedDepositInterest: Math.max(0, otherSourcesIncome),
@@ -136,6 +149,9 @@ export const ITRLiveRegimeBar: React.FC<ITRLiveRegimeBarProps> = ({
 		stcg,
 		ltcg,
 		otherSourcesIncome,
+		businessIncome,
+		presumptiveSection,
+		businessTurnover,
 		deductionsOld,
 	]);
 
@@ -234,6 +250,18 @@ export const ITRLiveRegimeBar: React.FC<ITRLiveRegimeBarProps> = ({
 						Updating any data here may overwrite your original return snapshot
 						and computation. File a Revised Return u/s 139(5) to preserve the
 						original record.
+					</AlertDescription>
+				</Alert>
+			)}
+
+			{hasBusinessIncome && taxRegime === "old" && (
+				<Alert className="py-1.5 border-orange-400 bg-orange-50 dark:bg-orange-950/40 text-orange-900 dark:text-orange-200">
+					<AlertTriangle className="h-3.5 w-3.5 text-orange-600" />
+					<AlertDescription className="text-xs">
+						<strong>Form 10-IEA Required (Sec 115BAC(6)):</strong> Taxpayers
+						with business or profession income opting into the Old Regime must
+						submit Form 10-IEA on/before the Sec 139(1) due date. Re-entry is
+						allowed only once in a lifetime.
 					</AlertDescription>
 				</Alert>
 			)}

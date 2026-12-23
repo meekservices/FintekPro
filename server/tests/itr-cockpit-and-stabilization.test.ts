@@ -12,6 +12,7 @@ import {
 	computeThreeColumnAdvanceTaxPlan,
 	computeYoYComparison,
 	evaluateItrUEligibility,
+	evaluateSelfEmployedCompliance,
 	getDualActMetadata,
 } from "../core/itr-cockpit-engine";
 import {
@@ -402,5 +403,142 @@ describe("ITR Stabilization, 360° Cockpit Engine & Exporters", () => {
 		expect(model.taxSummary.normalSlabTax).toBeGreaterThan(0);
 		expect(model.taxSummary.grossTaxLiability).toBeGreaterThan(0);
 		expect(model.taxSummary.netTaxPayable).toBeGreaterThan(0);
+	});
+
+	it("supports self-employed 44AD/44ADA deemed profit, Sec 211(1)(b) single Mar 15 rule, 80GG & 80CCD(1)", () => {
+		const res44AD = indianTaxCalculator.calculateComprehensive({
+			assessmentYear: "2026-27",
+			regime: "new",
+			entityType: "individual",
+			ageCategory: "below_60",
+			business: {
+				netProfit: 0,
+				presumptiveSection: "44AD",
+				grossReceiptsOrTurnover: 25000000, // ₹2.5 Cr digital => 6% = ₹15,00,000
+				digitalReceiptsPercent: 100,
+			},
+			taxesPaid: {
+				tdsSalary: 0,
+				tdsOtherThanSalary: 0,
+				tcsDeducted: 0,
+				advanceTaxQ1: 0,
+				advanceTaxQ2: 0,
+				advanceTaxQ3: 0,
+				advanceTaxQ4: 150000, // Single Mar 15 payment covers full liability
+				selfAssessmentTax: 0,
+			},
+		});
+		expect(res44AD.data.netBusinessIncome).toBe(1500000);
+		expect(res44AD.data.salaryStandardDeduction).toBe(0);
+		expect(res44AD.data.interestSec234C).toBe(0); // Exempt Q1-Q3 u/s 211(1)(b)
+
+		const resOldSelfEmp = indianTaxCalculator.calculateComprehensive({
+			assessmentYear: "2026-27",
+			regime: "old",
+			entityType: "individual",
+			ageCategory: "below_60",
+			business: {
+				netProfit: 0,
+				presumptiveSection: "44ADA",
+				grossReceiptsOrTurnover: 4000000, // 50% = ₹20,00,000
+			},
+			deductions: {
+				section80C: 50000,
+				section80DSelf: 0,
+				section80DParents: 0,
+				isParentsSeniorCitizen: false,
+				section80CCD1B_NPS: 0,
+				section80E_EducationLoan: 0,
+				section80G_Donations: 0,
+				section80TTA_Savings: 0,
+				section80TTB_SeniorSavings: 0,
+				section80GG_RentPaid: 300000, // Capped at ₹60,000
+				section80CCD1_SelfEmployedNps: 100000, // Combines with 80C to hit ₹1,50,000 cap
+				otherDeductions: 0,
+			},
+		});
+		expect(resOldSelfEmp.data.netBusinessIncome).toBe(2000000);
+		expect(resOldSelfEmp.data.totalEligibleDeductions).toBe(210000); // 1.5L (80CCE) + 60k (80GG)
+	});
+
+	it("evaluates Sec 44AD/44ADA/44AB compliance and generates single Mar 15 Advance Tax schedules", () => {
+		const comp = evaluateSelfEmployedCompliance({
+			turnover: 25000000,
+			businessType: "business",
+			isPresumptive: true,
+			cashReceiptsPercent: 2,
+			cashPaymentsPercent: 2,
+			declaredProfit: 1500000,
+			taxRegime: "old",
+			form10IeaFiled: false,
+			assessmentYear: "2026-27",
+		});
+		expect(comp.presumptiveEligible).toBe(true);
+		expect(comp.presumptiveLimitInr).toBe(30000000);
+		expect(comp.minDeemedProfitRatePercent).toBe(6);
+		expect(comp.advanceTaxRule).toBe("SINGLE_MARCH_15");
+		expect(comp.form10IeaRequired).toBe(true);
+		expect(comp.form10IeaWarning).not.toBeNull();
+		expect(comp.recommendedForm).toBe("ITR-4");
+
+		const auditComp = evaluateSelfEmployedCompliance({
+			turnover: 8000000,
+			businessType: "profession",
+			isPresumptive: false,
+			assessmentYear: "2026-27",
+		});
+		expect(auditComp.auditRequired44AB).toBe(true);
+		expect(auditComp.filingDueDate).toBe("2026-10-31");
+		expect(auditComp.auditReportDueDate).toBe("2026-09-30");
+
+		const sched = computeGranular234BAnd234CSchedules({
+			assessmentYear: "2026-27",
+			normalIncomeTax: 200000,
+			tdsTcsCredit: 0,
+			advanceTaxPaidByCutoff: { jun15: 0, sep15: 0, dec15: 0, mar15: 208000 },
+			isPresumptive44ADOr44ADA: true,
+		});
+		expect(sched.totalInterest234C).toBe(0);
+
+		const plan = computeThreeColumnAdvanceTaxPlan({
+			assessmentYear: "2027-28",
+			isPresumptive44ADOr44ADA: true,
+			include234CInterest: true,
+			lines: [{ head: "Business & Profession", pyIncome: 1800000, ytdAisIncome: 900000, estimatedIncome: 1800000 }],
+		});
+		expect(plan.newRegime.installments.length).toBe(1);
+		expect(plan.newRegime.taxableIncome).toBe(1800000); // Zero salary std deduction!
+	});
+
+	it("emits ScheduleBP, Schedule44AD, PartA_BS and PartA_PL for ITR-3/ITR-4 JSON exports", () => {
+		const out = buildCbdtItrJson({
+			pan: "ABCDE1234F",
+			assessmentYear: "2026-27",
+			itrForm: "ITR-3",
+			name: "Freelancer",
+			taxRegime: "old",
+			form10IEAAckNo: "112233445566778",
+			data: {
+				businessIncome: 1800000,
+				businessDetails: {
+					isPresumptive: true,
+					businessType: "business",
+					grossTurnover: 25000000,
+					presumptiveIncome44AD: 1500000,
+				},
+				balanceSheet: { fixedAssets: 200000, capital: 500000 },
+				profitLoss: { grossRevenue: 25000000, depreciation: 50000 },
+				foIncome: { futuresGains: 100000, optionsGains: -20000, intradayGains: 30000, isSpeculative: true },
+				gstin: "27ABCDE1234F1Z5",
+			},
+		});
+		const node = (out.payload as any).ITR["ITR-3"];
+		expect(node.ScheduleBP).toBeDefined();
+		expect(node.ScheduleBP.NetProfitOrLossFromSpeculative).toBe(30000);
+		expect(node.Schedule44AD.GrossTurnover).toBe(25000000);
+		expect(node.PartA_BS.FixedAssets).toBe(200000);
+		expect(node.PartA_PL.GrossRevenue).toBe(25000000);
+		expect(node.ScheduleGST.GSTIN).toBe("27ABCDE1234F1Z5");
+		expect(node.FilingStatus.Form10IEADetails.AckNo).toBe("112233445566778");
 	});
 });
