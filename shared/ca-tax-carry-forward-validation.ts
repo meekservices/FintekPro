@@ -155,6 +155,64 @@ export const paginationQuerySchema = z.object({
 	limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+export const importBrokerFileSchema = z
+	.object({
+		brokerType: z.enum(["ETRADE_XLSX", "INDMONEY_CSV", "CARTA_CSV"]),
+		fileBase64: z.string().optional(),
+		csvText: z.string().optional(),
+		defaultFxRate: z.number().finite().positive().default(85),
+		dryRun: z.boolean().default(true),
+		idempotencyKey: z.string().trim().min(1).max(120).optional(),
+	})
+	.refine(
+		(v) =>
+			(v.brokerType === "ETRADE_XLSX" && Boolean(v.fileBase64?.trim())) ||
+			(v.brokerType !== "ETRADE_XLSX" &&
+				Boolean(v.csvText?.trim() || v.fileBase64?.trim())),
+		{
+			message:
+				"Provide fileBase64 for ETRADE_XLSX, or csvText/fileBase64 for INDMONEY_CSV / CARTA_CSV.",
+		},
+	);
+
+export const rolloverPreviewSchema = z.object({
+	targetTaxYear: z.string().trim().min(4).max(15).default("AY 2027-28"),
+});
+
+export const createOrganizerSchema = z.object({
+	targetTaxYear: z.string().trim().min(4).max(15).default("AY 2027-28"),
+	dueDate: ISO_DATE_SCHEMA.optional(),
+	idempotencyKey: z.string().trim().min(1).max(120).optional(),
+});
+
+const threeWayBucketSchema = z.object({
+	salary: z.number().finite().nonnegative().optional(),
+	domesticDividends: z.number().finite().nonnegative().optional(),
+	foreignDividends: z.number().finite().nonnegative().optional(),
+	savingsInterest: z.number().finite().nonnegative().optional(),
+	fdRdNcdInterest: z.number().finite().nonnegative().optional(),
+	stcg: z.number().finite().nonnegative().optional(),
+	ltcg: z.number().finite().nonnegative().optional(),
+	lrsRemittance: z.number().finite().nonnegative().optional(),
+	tdsTotal: z.number().finite().nonnegative().optional(),
+	tcsTotal: z.number().finite().nonnegative().optional(),
+});
+
+export const threeWayReconciliationSchema = z.object({
+	assessmentYear: z.string().trim().min(7).max(15).default("2026-27"),
+	aisJson: z.record(z.string(), z.unknown()).optional(),
+	aisTis: threeWayBucketSchema.default({}),
+	form26As: threeWayBucketSchema.default({}),
+	booksReported: threeWayBucketSchema.default({}),
+});
+
+export type ImportBrokerFileInput = z.infer<typeof importBrokerFileSchema>;
+export type RolloverPreviewInput = z.infer<typeof rolloverPreviewSchema>;
+export type CreateOrganizerInput = z.infer<typeof createOrganizerSchema>;
+export type ThreeWayReconciliationInput = z.infer<
+	typeof threeWayReconciliationSchema
+>;
+
 export type CreateForeignLotInput = z.infer<typeof createForeignLotSchema>;
 export type UpdateForeignLotInput = z.infer<typeof updateForeignLotSchema>;
 export type CreateLotDisposalInput = z.infer<typeof createLotDisposalSchema>;

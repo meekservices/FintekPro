@@ -56,4 +56,5 @@ export * from "./ca-portal-wave4";
 export * from "./ca-portal-wave5";
 export * from "./ca-tax-carry-forward";
 export * from "./ca-client-relationships";
+export * from "./ca-portal-credentials";
 export * from "./etrade-stock-plan";

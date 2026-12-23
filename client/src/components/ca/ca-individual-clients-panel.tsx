@@ -42,7 +42,9 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { CATaxMemoryDialog } from "./ca-tax-memory-dialog";
+import { CAPortalCredentialsDialog } from "./ca-portal-credentials-dialog";
 import { CABulkImportDialog } from "./ca-bulk-import-dialog";
+import { CAThreeWayReconDialog } from "./ca-three-way-recon-dialog";
 import {
 	CAClientRelationshipsDialog,
 	type RelationshipNodeRef,
@@ -57,8 +59,10 @@ import {
 	FilePlus2,
 	FileSpreadsheet,
 	GitFork,
+	KeyRound,
 	Link2,
 	RefreshCw,
+	Scale,
 	Search,
 	ShieldCheck,
 	Sparkles,
@@ -234,7 +238,10 @@ export function CAIndividualClientsPanel({
 		useState<IndividualClientRecord | null>(null);
 	const [taxMemoryClient, setTaxMemoryClient] =
 		useState<IndividualClientRecord | null>(null);
+	const [vaultClient, setVaultClient] =
+		useState<IndividualClientRecord | null>(null);
 	const [bulkImportOpen, setBulkImportOpen] = useState(false);
+	const [reconOpen, setReconOpen] = useState(false);
 	const [relationshipNode, setRelationshipNode] =
 		useState<RelationshipNodeRef | null>(null);
 	const [newCaseAy, setNewCaseAy] = useState("2026-27");
@@ -561,6 +568,15 @@ export function CAIndividualClientsPanel({
 					<Button
 						variant="outline"
 						className="gap-2"
+						onClick={() => setReconOpen(true)}
+						data-testid="btn-three-way-recon"
+					>
+						<Scale className="h-4 w-4" />
+						3-Way Recon
+					</Button>
+					<Button
+						variant="outline"
+						className="gap-2"
 						onClick={() => setBulkImportOpen(true)}
 						data-testid="btn-bulk-import-clients"
 					>
@@ -813,6 +829,15 @@ export function CAIndividualClientsPanel({
 														>
 															<Database className="h-3.5 w-3.5" />
 															Tax Memory
+														</Button>
+														<Button
+															variant="ghost"
+															size="sm"
+															className="h-7 text-xs gap-1"
+															onClick={() => setVaultClient(client)}
+														>
+															<KeyRound className="h-3.5 w-3.5" />
+															Vault
 														</Button>
 														<Button
 															variant="ghost"
@@ -1536,10 +1561,28 @@ export function CAIndividualClientsPanel({
 				}}
 			/>
 
+			<CAPortalCredentialsDialog
+				owner={
+					vaultClient
+						? {
+								ownerType: "individual",
+								id: vaultClient.id,
+								label: vaultClient.fullName,
+							}
+						: null
+				}
+				open={Boolean(vaultClient)}
+				onOpenChange={(open) => {
+					if (!open) setVaultClient(null);
+				}}
+			/>
+
 			<CABulkImportDialog
 				open={bulkImportOpen}
 				onOpenChange={setBulkImportOpen}
 			/>
+
+			<CAThreeWayReconDialog open={reconOpen} onOpenChange={setReconOpen} />
 
 			<CAClientRelationshipsDialog
 				node={relationshipNode}

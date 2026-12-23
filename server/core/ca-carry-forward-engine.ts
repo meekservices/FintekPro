@@ -594,3 +594,324 @@ export function nextLotStatus(
 	if (qtyOpen + 1e-9 < qtyAcquired) return "PARTIAL";
 	return "OPEN";
 }
+
+export interface TaxMemoryAlert {
+	code:
+		| "LOT_TURNING_LT_SOON"
+		| "SURCHARGE_CLIFF_PROXIMITY"
+		| "DEADLINE_APPROACHING"
+		| "UNLISTED_SHARES_DISCLOSURE";
+	severity: "INFO" | "WARNING" | "CRITICAL";
+	title: string;
+	detail: string;
+	dueDate?: string;
+}
+
+/**
+ * Evaluates deterministic Tax Memory diagnostic alerts (LT conversion within 60 days,
+ * surcharge cliff proximity within ₹10L of ₹50L/₹1Cr/₹2Cr, upcoming carry-forward
+ * deadlines within 45 days, and unlisted foreign equity disclosure reminders).
+ *
+ * Purpose: Surface actionable CA review diagnostics without auto-executing actions.
+ * Inputs: openLots, openItems, asOfDate (YYYY-MM-DD), optional projectedIncomeInr.
+ * Outputs: EngineOutput<TaxMemoryAlert[]>.
+ * Edge cases: Gracefully skips missing dates or non-positive income estimates.
+ */
+export function generateTaxMemoryAlerts(params: {
+	openLots: Array<{
+		id: string;
+		symbol: string;
+		assetClass: ForeignLotAssetClass;
+		qtyOpen: number;
+		indiaLongTermDate: string;
+		lotRef?: string | null;
+	}>;
+	openItems: Array<{
+		id: string;
+		category: CarryForwardItemCategory;
+		title: string;
+		dueDate?: string | null;
+		priority: string;
+		status: string;
+	}>;
+	asOfDate: string;
+	projectedIncomeInr?: number;
+}): EngineOutput<TaxMemoryAlert[]> {
+	const asOfMs = parseIsoDateUtc(params.asOfDate).getTime();
+	const dayMs = 24 * 60 * 60 * 1000;
+	const alerts: TaxMemoryAlert[] = [];
+
+	// 1. Lots turning LT within 60 days
+	for (const lot of params.openLots) {
+		if (lot.qtyOpen <= 1e-9) continue;
+		const ltMs = parseIsoDateUtc(lot.indiaLongTermDate).getTime();
+		const daysToLt = Math.round((ltMs - asOfMs) / dayMs);
+		if (daysToLt >= 0 && daysToLt <= 60) {
+			alerts.push({
+				code: "LOT_TURNING_LT_SOON",
+				severity: "INFO",
+				title: `${lot.symbol} (${lot.lotRef || lot.id.slice(0, 6)}) turns Long-Term in ${daysToLt} day(s)`,
+				detail: `${lot.qtyOpen} open shares qualify for Indian LTCG (>24m) on ${lot.indiaLongTermDate}. Deferring sales until then avoids slab-rate STCG.`,
+				dueDate: lot.indiaLongTermDate,
+			});
+		}
+	}
+
+	// 2. Unlisted foreign/private equity disclosure flag
+	if (
+		params.openLots.some(
+			(l) => l.assetClass === "UNLISTED_PRIVATE" && l.qtyOpen > 1e-9,
+		)
+	) {
+		alerts.push({
+			code: "UNLISTED_SHARES_DISCLOSURE",
+			severity: "WARNING",
+			title: "Set HeldUnlistedEqShrPrYrFlg = Y in ITR-2 / ITR-3",
+			detail:
+				"Open unlisted private equity lots exist. Disclose opening/closing shares, cost, and face value in Part A-General.",
+		});
+	}
+
+	// 3. Surcharge cliff proximity (within ₹10L of ₹50L, ₹1Cr, ₹2Cr)
+	if (params.projectedIncomeInr && params.projectedIncomeInr > 0) {
+		const cliffs = [
+			{ threshold: 5_000_000, label: "₹50L (0% → 10% surcharge)" },
+			{ threshold: 10_000_000, label: "₹1 Cr (10% → 15% surcharge)" },
+			{ threshold: 20_000_000, label: "₹2 Cr (15% → 25% surcharge)" },
+		];
+		for (const cliff of cliffs) {
+			const diff = Math.abs(params.projectedIncomeInr - cliff.threshold);
+			if (diff <= 1_000_000) {
+				alerts.push({
+					code: "SURCHARGE_CLIFF_PROXIMITY",
+					severity: "WARNING",
+					title: `Projected income near ${cliff.label} cliff`,
+					detail: `Projected total income ₹${Math.round(params.projectedIncomeInr).toLocaleString("en-IN")} is within ₹10L of ${cliff.label}. Review marginal relief & timing of capital gains.`,
+				});
+			}
+		}
+	}
+
+	// 4. Open carry-forward items due within 45 days (or overdue)
+	for (const item of params.openItems) {
+		if (item.status !== "OPEN" || !item.dueDate) continue;
+		const dueMs = parseIsoDateUtc(item.dueDate).getTime();
+		const daysLeft = Math.round((dueMs - asOfMs) / dayMs);
+		if (daysLeft <= 45) {
+			alerts.push({
+				code: "DEADLINE_APPROACHING",
+				severity:
+					daysLeft <= 10 || item.priority === "CRITICAL" ? "CRITICAL" : "WARNING",
+				title:
+					daysLeft < 0
+						? `OVERDUE (${Math.abs(daysLeft)}d): ${item.title}`
+						: `Due in ${daysLeft}d (${item.dueDate}): ${item.title}`,
+				detail: `Category: ${item.category} · Priority: ${item.priority}.`,
+				dueDate: item.dueDate,
+			});
+		}
+	}
+
+	return {
+		engine_version: CA_CF_ENGINE_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		inputs: {
+			openLotsCount: params.openLots.length,
+			openItemsCount: params.openItems.length,
+			asOfDate: params.asOfDate,
+			projectedIncomeInr: params.projectedIncomeInr ?? null,
+		},
+		formula:
+			"LT<=60d + UnlistedFlag + SurchargeCliff(±₹10L) + OpenDeadlines<=45d",
+		steps: [`Evaluated 4 deterministic diagnostic rules; emitted ${alerts.length} alert(s).`],
+		result: alerts,
+	};
+}
+
+export interface RolloverDraftPreview {
+	priorCalendarYear: number | null;
+	targetTaxYear: string;
+	carriedOpenLots: Array<{
+		id: string;
+		symbol: string;
+		assetClass: ForeignLotAssetClass;
+		custodianName: string;
+		qtyOpen: number;
+		acquisitionDate: string;
+		indiaLongTermDate: string;
+		acquisitionCostInr: number;
+	}>;
+	closedLotsExcludedCount: number;
+	openCarryForwardItems: Array<{
+		id: string;
+		category: CarryForwardItemCategory;
+		title: string;
+		dueDate: string | null;
+		amountInr: number | null;
+		priority: string;
+	}>;
+	diffSummary: string[];
+	disclaimer: string;
+}
+
+/**
+ * Generates a read-only Pro-Forma Rollover Preview comparing the prior Schedule FA
+ * snapshot against current open lots and carry-forward obligations for the next tax year.
+ *
+ * Purpose: UltraTax/CCH-style rollover preview for CA review (never auto-files).
+ * Inputs: priorSnapshot, lots, items, targetTaxYear.
+ * Outputs: EngineOutput<RolloverDraftPreview>.
+ * Edge cases: Works even when no prior Schedule FA snapshot exists yet.
+ */
+export function buildRolloverDraft(params: {
+	priorSnapshot: {
+		calendarYear: number;
+		assessmentYear: string;
+		totalsJsonb?: Record<string, unknown>;
+	} | null;
+	lots: Array<{
+		id: string;
+		symbol: string;
+		assetClass: ForeignLotAssetClass;
+		custodianName: string;
+		qtyOpen: number;
+		acquisitionDate: string;
+		indiaLongTermDate: string;
+		acquisitionCostInr: number;
+		status: string;
+	}>;
+	items: Array<{
+		id: string;
+		category: CarryForwardItemCategory;
+		title: string;
+		dueDate: string | null;
+		amountInr: number | null;
+		priority: string;
+		status: string;
+	}>;
+	targetTaxYear: string;
+}): EngineOutput<RolloverDraftPreview> {
+	const openLots = params.lots.filter(
+		(l) => l.status !== "CLOSED" && l.qtyOpen > 1e-9,
+	);
+	const closedCount = params.lots.length - openLots.length;
+	const openItems = params.items.filter((i) => i.status === "OPEN");
+
+	const diffSummary: string[] = [
+		params.priorSnapshot
+			? `Baseline: Prior CY ${params.priorSnapshot.calendarYear} (AY ${params.priorSnapshot.assessmentYear}) Schedule FA snapshot.`
+			: "No prior Schedule FA snapshot on file — drafting fresh opening register.",
+		`${openLots.length} open foreign/unlisted lot(s) rolled forward; ${closedCount} fully closed lot(s) excluded from closing balance.`,
+		`${openItems.length} open carry-forward obligation(s) carried into ${params.targetTaxYear}.`,
+	];
+
+	return {
+		engine_version: CA_CF_ENGINE_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		inputs: {
+			priorCalendarYear: params.priorSnapshot?.calendarYear ?? null,
+			totalLots: params.lots.length,
+			targetTaxYear: params.targetTaxYear,
+		},
+		formula: "filter(lots, OPEN|PARTIAL) + filter(items, OPEN) -> DraftRolloverDiff",
+		steps: diffSummary,
+		result: {
+			priorCalendarYear: params.priorSnapshot?.calendarYear ?? null,
+			targetTaxYear: params.targetTaxYear,
+			carriedOpenLots: openLots.map((l) => ({
+				id: l.id,
+				symbol: l.symbol,
+				assetClass: l.assetClass,
+				custodianName: l.custodianName,
+				qtyOpen: l.qtyOpen,
+				acquisitionDate: l.acquisitionDate,
+				indiaLongTermDate: l.indiaLongTermDate,
+				acquisitionCostInr: l.acquisitionCostInr,
+			})),
+			closedLotsExcludedCount: closedCount,
+			openCarryForwardItems: openItems.map((i) => ({
+				id: i.id,
+				category: i.category,
+				title: i.title,
+				dueDate: i.dueDate,
+				amountInr: i.amountInr,
+				priority: i.priority,
+			})),
+			diffSummary,
+			disclaimer:
+				"Decision Support Preview Only: Review every rolled-forward lot and obligation before preparing the return.",
+		},
+	};
+}
+
+/**
+ * Generates a tailored PBC document organizer list (`PbcRequestedDoc[]`) driven
+ * directly by the client's open custodians, asset classes, and carry-forward items.
+ *
+ * Purpose: Automate next-year client document chasing (UltraTax/CCH Organizer parity).
+ * Inputs: lots, items, targetTaxYear.
+ * Outputs: EngineOutput<Array<{ docId: string; label: string; received: boolean }>>.
+ * Edge cases: Deduplicates `docId` cleanly when multiple lots share one custodian.
+ */
+export function buildOrganizerDocs(params: {
+	lots: Array<{
+		assetClass: ForeignLotAssetClass;
+		custodianName: string;
+		qtyOpen: number;
+	}>;
+	items: Array<{ category: CarryForwardItemCategory; status: string }>;
+	targetTaxYear: string;
+}): EngineOutput<Array<{ docId: string; label: string; received: boolean }>> {
+	const docs = new Map<string, string>();
+	docs.set("ais_tis", `AIS & TIS Statement (${params.targetTaxYear})`);
+	docs.set("form_26as", `Form 26AS Tax Credit Statement (${params.targetTaxYear})`);
+	docs.set("bank_interest", `Bank SB & FD/RD Interest Certificates (${params.targetTaxYear})`);
+
+	const custodians = params.lots
+		.filter((l) => l.qtyOpen > 1e-9)
+		.map((l) => l.custodianName.toLowerCase());
+	const classes = new Set(params.lots.map((l) => l.assetClass));
+	const openCategories = new Set(
+		params.items.filter((i) => i.status === "OPEN").map((i) => i.category),
+	);
+
+	if (custodians.some((c) => c.includes("trade") || c.includes("morgan"))) {
+		docs.set("etrade_gl", `E*TRADE G&L Expanded & Benefit History (${params.targetTaxYear})`);
+		docs.set("etrade_dec_stmt", `E*TRADE December Year-End Statement (${params.targetTaxYear})`);
+		docs.set("form_12ba", `Form 12BA / RSU-ESPP Perquisite Schedule (${params.targetTaxYear})`);
+	}
+	if (custodians.some((c) => c.includes("alpaca") || c.includes("indmoney"))) {
+		docs.set("alpaca_stmt", `Alpaca Monthly Statements & INDmoney Tax Report (${params.targetTaxYear})`);
+	}
+	if (classes.has("UNLISTED_PRIVATE") || custodians.some((c) => c.includes("carta"))) {
+		docs.set("carta_holdings", `Carta Holdings, Certificates & 409A FMV Valuation (${params.targetTaxYear})`);
+	}
+	if (openCategories.has("EXEMPTION_54F_86") || openCategories.has("CGAS")) {
+		docs.set("house_54f_docs", `House Purchase Deed / Form 26QB / CGAS Passbook (${params.targetTaxYear})`);
+	}
+	if (openCategories.has("FAST_DS")) {
+		docs.set("fast_ds_orders", `FAST-DS 2026 Forms 2, 3, 4 & ITNS 289 Challan`);
+	}
+	if (openCategories.has("MAT_CREDIT") || openCategories.has("BUSINESS_LOSS")) {
+		docs.set("audited_financials", `Audited Balance Sheet, P&L & Form 3CD (${params.targetTaxYear})`);
+	}
+
+	const list = Array.from(docs.entries()).map(([docId, label]) => ({
+		docId,
+		label,
+		received: false,
+	}));
+
+	return {
+		engine_version: CA_CF_ENGINE_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+		inputs: {
+			lotsCount: params.lots.length,
+			openItemsCount: openCategories.size,
+			targetTaxYear: params.targetTaxYear,
+		},
+		formula: "baseDocs + custodianRules(lots) + categoryRules(openItems)",
+		steps: [`Generated ${list.length} tailored PBC document request items for ${params.targetTaxYear}.`],
+		result: list,
+	};
+}

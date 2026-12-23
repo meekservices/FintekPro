@@ -58,6 +58,14 @@ import {
 	CAClientOnboardingError,
 } from "../services/ca-client-onboarding-service";
 import {
+	caPortalCredentialsService,
+	CAPortalCredentialError,
+} from "../services/ca-portal-credentials-service";
+import {
+	revealPortalCredentialSchema,
+	upsertPortalCredentialSchema,
+} from "@shared/ca-portal-credentials-validation";
+import {
 	bulkImportCommitSchema,
 	bulkImportPreviewSchema,
 	checkPanDuplicateSchema,
@@ -68,12 +76,20 @@ import {
 	createCarryForwardItemSchema,
 	createForeignLotSchema,
 	createLotDisposalSchema,
+	createOrganizerSchema,
 	createScheduleFaSnapshotSchema,
+	importBrokerFileSchema,
 	paginationQuerySchema,
+	rolloverPreviewSchema,
+	threeWayReconciliationSchema,
 	updateCarryForwardItemSchema,
 	updateForeignLotSchema,
 	type TaxMemoryOwnerInput,
 } from "@shared/ca-tax-carry-forward-validation";
+import {
+	extractBucketsFromAisJson,
+	runThreeWayReconciliation,
+} from "../core/ca-three-way-reconciliation-engine";
 import type {
 	CarryForwardItemCategory,
 	CarryForwardItemStatus,
@@ -5028,6 +5044,121 @@ function registerTaxMemoryRoutes(
 			}
 		},
 	);
+
+	router.post(
+		`${basePath}/import-broker`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = importBrokerFileSchema.parse(req.body);
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const data = await caTaxCarryForwardService.importBrokerFile(
+					actor,
+					buildOwner(req),
+					parsed,
+					headerKey,
+				);
+				res.status(parsed.dryRun ? 200 : 201).json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_BROKER_IMPORT_FAILED");
+			}
+		},
+	);
+
+	router.get(
+		`${basePath}/alerts`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const asOfDate =
+					typeof req.query.asOfDate === "string"
+						? req.query.asOfDate
+						: undefined;
+				const projectedIncomeInr =
+					typeof req.query.projectedIncomeInr === "string" &&
+					req.query.projectedIncomeInr.trim()
+						? Number(req.query.projectedIncomeInr)
+						: undefined;
+				const data = await caTaxCarryForwardService.getAlerts(
+					actor,
+					buildOwner(req),
+					asOfDate,
+					Number.isFinite(projectedIncomeInr) ? projectedIncomeInr : undefined,
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_ALERTS_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/rollover-preview`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { targetTaxYear } = rolloverPreviewSchema.parse(req.body || {});
+				const data = await caTaxCarryForwardService.getRolloverPreview(
+					actor,
+					buildOwner(req),
+					targetTaxYear,
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_ROLLOVER_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/organizer`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = createOrganizerSchema.parse(req.body || {});
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const result = await caTaxCarryForwardService.createOrganizerPbc(
+					actor,
+					buildOwner(req),
+					parsed,
+					headerKey,
+				);
+				res.status(result.idempotentReplay ? 200 : 201).json({
+					success: true,
+					data: result,
+					meta: {
+						timestamp: new Date().toISOString(),
+						version: "1.0",
+						idempotentReplay: result.idempotentReplay,
+					},
+				});
+			} catch (error) {
+				sendTaxMemoryError(res, error, "CA_TAX_MEMORY_ORGANIZER_FAILED");
+			}
+		},
+	);
 }
 
 registerTaxMemoryRoutes("/individual-clients/:clientId/tax-memory", (req) => ({
@@ -5261,6 +5392,276 @@ router.delete(
 			});
 		} catch (error) {
 			sendOnboardingError(res, error, "CA_RELATIONSHIP_DELETE_FAILED");
+		}
+	},
+);
+
+// =========================================================================
+// Audited Encrypted Portal Credential Vault (ITD / GST / TRACES / MCA)
+// =========================================================================
+
+function sendPortalCredentialError(
+	res: Response,
+	error: unknown,
+	fallbackCode: string,
+): void {
+	if (
+		error instanceof CAPortalCredentialError ||
+		error instanceof CATaxCarryForwardError
+	) {
+		res.status(error.statusCode).json({
+			success: false,
+			error_code: error.errorCode,
+			message: error.message,
+			retryable: error.retryable,
+			details: error.details,
+		});
+		return;
+	}
+	if (error instanceof z.ZodError) {
+		res.status(400).json({
+			success: false,
+			error_code: "VALIDATION_ERROR",
+			message: error.issues[0]?.message || "Invalid request payload",
+			retryable: false,
+			details: { issues: error.issues },
+		});
+		return;
+	}
+	logger.error(fallbackCode, {
+		event: fallbackCode,
+		status: "error",
+		error: error instanceof Error ? error.message : String(error),
+	});
+	res.status(500).json({
+		success: false,
+		error_code: fallbackCode,
+		message: "An unexpected portal credential vault error occurred.",
+		retryable: true,
+	});
+}
+
+function getClientIp(req: Request): string {
+	const forwarded = req.headers["x-forwarded-for"];
+	if (typeof forwarded === "string" && forwarded.trim()) {
+		return forwarded.split(",")[0].trim();
+	}
+	return req.ip || "unknown";
+}
+
+function registerPortalCredentialRoutes(
+	basePath: string,
+	buildOwner: (req: AuthRequest) => TaxMemoryOwnerInput,
+): void {
+	const guards = [requireAuth, injectRoleInfo, requirePartnerPortal] as const;
+
+	router.get(
+		basePath,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { page, limit } = paginationQuerySchema.parse(req.query);
+				const result = await caPortalCredentialsService.listCredentials(
+					actor,
+					buildOwner(req),
+					page,
+					limit,
+				);
+				res.json({
+					success: true,
+					data: result,
+					pagination: result.pagination,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendPortalCredentialError(res, error, "CA_PORTAL_CREDENTIALS_LIST_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		basePath,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const parsed = upsertPortalCredentialSchema.parse(req.body);
+				const headerKey =
+					(req.headers["x-idempotency-key"] as string | undefined) || undefined;
+				const result = await caPortalCredentialsService.upsertCredential(
+					actor,
+					buildOwner(req),
+					parsed,
+					headerKey,
+					getClientIp(req),
+				);
+				res.status(result.idempotentReplay ? 200 : 201).json({
+					success: true,
+					data: result.credential,
+					meta: {
+						timestamp: new Date().toISOString(),
+						version: "1.0",
+						idempotentReplay: result.idempotentReplay,
+					},
+				});
+			} catch (error) {
+				sendPortalCredentialError(
+					res,
+					error,
+					"CA_PORTAL_CREDENTIAL_UPSERT_FAILED",
+				);
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/ais-pdf-password`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { reason } = revealPortalCredentialSchema.parse(req.body || {});
+				const data =
+					await caPortalCredentialsService.deriveAndRevealAisPassword(
+						actor,
+						buildOwner(req),
+						reason,
+						getClientIp(req),
+					);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendPortalCredentialError(res, error, "CA_AIS_PASSWORD_DERIVE_FAILED");
+			}
+		},
+	);
+
+	router.post(
+		`${basePath}/:credentialId/reveal`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const { reason } = revealPortalCredentialSchema.parse(req.body || {});
+				const data = await caPortalCredentialsService.revealCredential(
+					actor,
+					buildOwner(req),
+					req.params.credentialId,
+					reason,
+					getClientIp(req),
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendPortalCredentialError(
+					res,
+					error,
+					"CA_PORTAL_CREDENTIAL_REVEAL_FAILED",
+				);
+			}
+		},
+	);
+
+	router.delete(
+		`${basePath}/:credentialId`,
+		...guards,
+		async (req: AuthRequest, res: Response): Promise<void> => {
+			try {
+				const actor = requireTaxMemoryActor(req, res);
+				if (!actor) return;
+				const data = await caPortalCredentialsService.deleteCredential(
+					actor,
+					buildOwner(req),
+					req.params.credentialId,
+					getClientIp(req),
+				);
+				res.json({
+					success: true,
+					data,
+					meta: { timestamp: new Date().toISOString(), version: "1.0" },
+				});
+			} catch (error) {
+				sendPortalCredentialError(
+					res,
+					error,
+					"CA_PORTAL_CREDENTIAL_DELETE_FAILED",
+				);
+			}
+		},
+	);
+}
+
+registerPortalCredentialRoutes(
+	"/individual-clients/:clientId/portal-credentials",
+	(req) => ({
+		ownerType: "individual",
+		individualClientId: req.params.clientId,
+	}),
+);
+
+registerPortalCredentialRoutes(
+	"/company-entities/:entityId/portal-credentials",
+	(req) => ({
+		ownerType: "company",
+		companyEntityId: req.params.entityId,
+	}),
+);
+
+// =========================================================================
+// AIS / TIS / Form 26AS / Books — 3-Way Reconciliation Engine
+// =========================================================================
+router.post(
+	"/reconciliation/three-way",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		const start = Date.now();
+		try {
+			const parsed = threeWayReconciliationSchema.parse(req.body);
+			const aisBuckets = parsed.aisJson
+				? extractBucketsFromAisJson(parsed.aisJson)
+				: parsed.aisTis;
+
+			const mergedAis = {
+				...aisBuckets,
+				...Object.fromEntries(
+					Object.entries(parsed.aisTis).filter(([, v]) => v !== undefined),
+				),
+			};
+
+			const report = runThreeWayReconciliation({
+				assessmentYear: parsed.assessmentYear,
+				aisTis: mergedAis,
+				form26As: parsed.form26As,
+				booksReported: parsed.booksReported,
+			});
+
+			logger.info("CA_THREE_WAY_RECON_COMPUTED", {
+				event: "CA_THREE_WAY_RECON_COMPUTED",
+				user_id: req.user?.id || "ca",
+				latency_ms: Date.now() - start,
+				status: "success",
+			});
+
+			res.json({
+				success: true,
+				data: report,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_THREE_WAY_RECON_FAILED");
 		}
 	},
 );

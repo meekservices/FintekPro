@@ -7,6 +7,7 @@ import {
 	caClientScheduleFaSnapshots,
 	caCompanyEntities,
 	caIndividualClients,
+	caPbcDocumentRequests,
 	type CaClientCarryForwardItem,
 	type CaClientForeignLot,
 	type CaClientForeignLotDisposal,
@@ -20,7 +21,9 @@ import {
 	type CreateCarryForwardItemInput,
 	type CreateForeignLotInput,
 	type CreateLotDisposalInput,
+	type CreateOrganizerInput,
 	type CreateScheduleFaSnapshotInput,
+	type ImportBrokerFileInput,
 	type TaxMemoryOwnerInput,
 	type UpdateCarryForwardItemInput,
 	type UpdateForeignLotInput,
@@ -28,12 +31,20 @@ import {
 import {
 	CA_CF_ENGINE_VERSION,
 	CarryForwardEngineError,
+	buildOrganizerDocs,
+	buildRolloverDraft,
 	computeDisposalInr,
 	computeIndiaLongTermDate,
+	generateTaxMemoryAlerts,
 	nextLotStatus,
 	resolveOwnerTrack,
 	type OwnerTrackProfile,
 } from "../core/ca-carry-forward-engine";
+import {
+	parseCartaCsv,
+	parseEtradeGlExpandedXlsx,
+	parseIndmoneyAlpacaCsv,
+} from "../core/ca-broker-import-engine";
 import { PANConsentService } from "./pan-consent-service";
 import { logger } from "../logger";
 
@@ -564,7 +575,7 @@ export class CATaxCarryForwardService {
 					currency: input.currency.toUpperCase(),
 					acquisitionFxRate: String(input.acquisitionFxRate),
 					acquisitionCostInr: String(acquisitionCostInr),
-					perquisiteTaxedInr: String(input.perquisiteTaxedInr),
+					perquisiteTaxedInr: String(input.perquisiteTaxedInr ?? 0),
 					perquisiteFy: input.perquisiteFy ?? null,
 					indiaLongTermDate: ltDateEval.result,
 					status: "OPEN",
@@ -1141,6 +1152,352 @@ export class CATaxCarryForwardService {
 			);
 		}
 		return updated;
+	}
+
+	/**
+	 * Parses an E*TRADE `.xlsx`, INDmoney/Alpaca CSV, or Carta CSV in memory and
+	 * returns a preview (dryRun=true) or idempotently persists parsed lots & disposals.
+	 *
+	 * Purpose: Tax Memory P2 broker ingestion with zero permanent raw file storage.
+	 * Inputs: actor, owner, ImportBrokerFileInput, optional header idempotency key.
+	 * Outputs: Parsed preview + commit counts when dryRun=false.
+	 * Edge cases: Rejects asset classes disallowed for the owner's PAN track cleanly.
+	 */
+	async importBrokerFile(
+		actor: TaxMemoryActor,
+		owner: TaxMemoryOwnerInput,
+		input: ImportBrokerFileInput,
+		headerIdempotencyKey?: string,
+	) {
+		const start = Date.now();
+		const resolved = await this.resolveOwner(actor, owner);
+
+		let parsed;
+		try {
+			if (input.brokerType === "ETRADE_XLSX") {
+				const buf = Buffer.from(input.fileBase64 || "", "base64");
+				parsed = await parseEtradeGlExpandedXlsx(buf, input.defaultFxRate);
+			} else if (input.brokerType === "INDMONEY_CSV") {
+				const text =
+					input.csvText ||
+					Buffer.from(input.fileBase64 || "", "base64").toString("utf8");
+				parsed = parseIndmoneyAlpacaCsv(text, input.defaultFxRate);
+			} else {
+				const text =
+					input.csvText ||
+					Buffer.from(input.fileBase64 || "", "base64").toString("utf8");
+				parsed = parseCartaCsv(text, input.defaultFxRate);
+			}
+		} catch (err) {
+			throw new CATaxCarryForwardError(
+				400,
+				"BROKER_FILE_PARSE_FAILED",
+				err instanceof Error ? err.message : "Failed to parse broker file.",
+				false,
+			);
+		}
+
+		if (input.dryRun) {
+			return {
+				dryRun: true,
+				...parsed,
+				committedLots: 0,
+				committedDisposals: 0,
+				skippedLots: 0,
+			};
+		}
+
+		const batchKey =
+			input.idempotencyKey || headerIdempotencyKey || `brk-${Date.now()}`;
+		let committedLots = 0;
+		let committedDisposals = 0;
+		let skippedLots = 0;
+		const commitErrors: string[] = [];
+
+		for (let i = 0; i < parsed.lots.length; i++) {
+			const lot = parsed.lots[i];
+			if (!resolved.profile.allowedLotTypes.includes(lot.assetClass)) {
+				skippedLots++;
+				commitErrors.push(
+					`Lot ${lot.symbol} (${lot.assetClass}) skipped — disallowed for PAN code '${resolved.panEntityCode}'.`,
+				);
+				continue;
+			}
+			try {
+				const lotKey = `${batchKey}-lot-${i}`;
+				const created = await this.createLot(
+					actor,
+					owner,
+					{
+						assetClass: lot.assetClass,
+						symbol: lot.symbol,
+						issuerName: lot.issuerName,
+						countryIso: lot.countryIso,
+						custodianName: lot.custodianName,
+						grantId: lot.grantId,
+						lotRef: lot.lotRef,
+						qtyAcquired: lot.qtyAcquired,
+						acquisitionDate: lot.acquisitionDate,
+						acquisitionFmvPerShareFx: lot.acquisitionFmvPerShareFx,
+						currency: lot.currency,
+						acquisitionFxRate: lot.acquisitionFxRate,
+						acquisitionCostInr: lot.acquisitionCostInr,
+						perquisiteTaxedInr: 0,
+						notes: lot.notes,
+						idempotencyKey: lotKey,
+					},
+					lotKey,
+				);
+				committedLots++;
+
+				if (lot.disposal) {
+					const dispKey = `${batchKey}-disp-${i}`;
+					await this.recordDisposal(
+						actor,
+						owner,
+						created.lot.id,
+						{
+							saleDate: lot.disposal.saleDate,
+							qty: lot.disposal.qty,
+							proceedsFx: lot.disposal.proceedsFx,
+							rule115FxRate: input.defaultFxRate,
+							idempotencyKey: dispKey,
+						},
+						dispKey,
+					);
+					committedDisposals++;
+				}
+			} catch (err) {
+				skippedLots++;
+				commitErrors.push(
+					`Lot ${lot.symbol} (${lot.acquisitionDate}): ${err instanceof Error ? err.message : "insert failed"}`,
+				);
+			}
+		}
+
+		logger.info("CA_TAX_MEMORY_BROKER_IMPORTED", {
+			event: "CA_TAX_MEMORY_BROKER_IMPORTED",
+			user_id: actor.userId,
+			latency_ms: Date.now() - start,
+			status: "success",
+		});
+
+		return {
+			dryRun: false,
+			...parsed,
+			warnings: [...parsed.warnings, ...commitErrors],
+			committedLots,
+			committedDisposals,
+			skippedLots,
+		};
+	}
+
+	/**
+	 * Evaluates deterministic Tax Memory diagnostic alerts for an owner.
+	 *
+	 * Purpose: Surface LT conversions, surcharge cliffs, unlisted flags, and deadlines.
+	 * Inputs: actor, owner, optional asOfDate (default today), optional projectedIncomeInr.
+	 * Outputs: EngineOutput<TaxMemoryAlert[]>.
+	 * Edge cases: Scoped strictly to resolved owner.
+	 */
+	async getAlerts(
+		actor: TaxMemoryActor,
+		owner: TaxMemoryOwnerInput,
+		asOfDate?: string,
+		projectedIncomeInr?: number,
+	) {
+		const resolved = await this.resolveOwner(actor, owner);
+		const [lots, items] = await withDbRetry(() =>
+			Promise.all([
+				db
+					.select()
+					.from(caClientForeignLots)
+					.where(ownerWhereClause(caClientForeignLots, resolved)),
+				db
+					.select()
+					.from(caClientCarryForwardItems)
+					.where(ownerWhereClause(caClientCarryForwardItems, resolved)),
+			]),
+		);
+
+		const effectiveDate = asOfDate || new Date().toISOString().slice(0, 10);
+		return generateTaxMemoryAlerts({
+			openLots: lots.map((l) => ({
+				id: l.id,
+				symbol: l.symbol,
+				assetClass: l.assetClass,
+				qtyOpen: Number(l.qtyOpen),
+				indiaLongTermDate: String(l.indiaLongTermDate),
+				lotRef: l.lotRef,
+			})),
+			openItems: items.map((i) => ({
+				id: i.id,
+				category: i.category,
+				title: i.title,
+				dueDate: i.dueDate ? String(i.dueDate) : null,
+				priority: i.priority,
+				status: i.status,
+			})),
+			asOfDate: effectiveDate,
+			projectedIncomeInr,
+		});
+	}
+
+	/**
+	 * Builds a read-only Pro-Forma Rollover Preview for the next tax year.
+	 *
+	 * Purpose: Compare prior Schedule FA snapshot vs open lots & obligations (never auto-files).
+	 * Inputs: actor, owner, targetTaxYear.
+	 * Outputs: EngineOutput<RolloverDraftPreview>.
+	 * Edge cases: Works cleanly when no prior Schedule FA snapshot exists yet.
+	 */
+	async getRolloverPreview(
+		actor: TaxMemoryActor,
+		owner: TaxMemoryOwnerInput,
+		targetTaxYear: string,
+	) {
+		const resolved = await this.resolveOwner(actor, owner);
+		const [snapshots, lots, items] = await withDbRetry(() =>
+			Promise.all([
+				db
+					.select()
+					.from(caClientScheduleFaSnapshots)
+					.where(ownerWhereClause(caClientScheduleFaSnapshots, resolved))
+					.orderBy(desc(caClientScheduleFaSnapshots.calendarYear))
+					.limit(1),
+				db
+					.select()
+					.from(caClientForeignLots)
+					.where(ownerWhereClause(caClientForeignLots, resolved)),
+				db
+					.select()
+					.from(caClientCarryForwardItems)
+					.where(ownerWhereClause(caClientCarryForwardItems, resolved)),
+			]),
+		);
+
+		const latestSnap = snapshots[0]
+			? {
+					calendarYear: snapshots[0].calendarYear,
+					assessmentYear: snapshots[0].assessmentYear,
+					totalsJsonb: snapshots[0].totalsJsonb,
+				}
+			: null;
+
+		return buildRolloverDraft({
+			priorSnapshot: latestSnap,
+			lots: lots.map((l) => ({
+				id: l.id,
+				symbol: l.symbol,
+				assetClass: l.assetClass,
+				custodianName: l.custodianName,
+				qtyOpen: Number(l.qtyOpen),
+				acquisitionDate: String(l.acquisitionDate),
+				indiaLongTermDate: String(l.indiaLongTermDate),
+				acquisitionCostInr: Number(l.acquisitionCostInr),
+				status: l.status,
+			})),
+			items: items.map((i) => ({
+				id: i.id,
+				category: i.category,
+				title: i.title,
+				dueDate: i.dueDate ? String(i.dueDate) : null,
+				amountInr: i.amountInr ? Number(i.amountInr) : null,
+				priority: i.priority,
+				status: i.status,
+			})),
+			targetTaxYear,
+		});
+	}
+
+	/**
+	 * Generates and persists a tailored `ca_pbc_document_requests` organizer record
+	 * driven by the client's open lots, custodians, and carry-forward items.
+	 *
+	 * Purpose: One-click next-year PBC organizer creation (UltraTax/CCH Organizer parity).
+	 * Inputs: actor, owner, input (`targetTaxYear`, optional `dueDate`), optional idempotency key.
+	 * Outputs: `{ pbcRequest, docsCount, idempotentReplay }`.
+	 * Edge cases: Replays existing PBC request cleanly on duplicate idempotency key.
+	 */
+	async createOrganizerPbc(
+		actor: TaxMemoryActor,
+		owner: TaxMemoryOwnerInput,
+		input: CreateOrganizerInput,
+		headerIdempotencyKey?: string,
+	) {
+		const resolved = await this.resolveOwner(actor, owner);
+		const idempotencyKey = input.idempotencyKey || headerIdempotencyKey || null;
+
+		if (idempotencyKey) {
+			const [existing] = await withDbRetry(() =>
+				db
+					.select()
+					.from(caPbcDocumentRequests)
+					.where(eq(caPbcDocumentRequests.idempotencyKey, idempotencyKey))
+					.limit(1),
+			);
+			if (existing) {
+				return {
+					pbcRequest: existing,
+					docsCount: Array.isArray(existing.requestedDocuments)
+						? existing.requestedDocuments.length
+						: 0,
+					idempotentReplay: true,
+				};
+			}
+		}
+
+		const [lots, items] = await withDbRetry(() =>
+			Promise.all([
+				db
+					.select()
+					.from(caClientForeignLots)
+					.where(ownerWhereClause(caClientForeignLots, resolved)),
+				db
+					.select()
+					.from(caClientCarryForwardItems)
+					.where(ownerWhereClause(caClientCarryForwardItems, resolved)),
+			]),
+		);
+
+		const org = buildOrganizerDocs({
+			lots: lots.map((l) => ({
+				assetClass: l.assetClass,
+				custodianName: l.custodianName,
+				qtyOpen: Number(l.qtyOpen),
+			})),
+			items: items.map((i) => ({
+				category: i.category,
+				status: i.status,
+			})),
+			targetTaxYear: input.targetTaxYear,
+		});
+
+		const defaultDueDate =
+			input.dueDate ||
+			new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+		const [created] = await withDbRetry(() =>
+			db
+				.insert(caPbcDocumentRequests)
+				.values({
+					caPartnerId: resolved.caPartnerId,
+					clientName: resolved.displayName,
+					assessmentOrFy: input.targetTaxYear,
+					requestedDocuments: org.result,
+					dueDate: defaultDueDate,
+					status: "OPEN",
+					idempotencyKey,
+					source: "api",
+				})
+				.returning(),
+		);
+
+		return {
+			pbcRequest: created,
+			docsCount: org.result.length,
+			idempotentReplay: false,
+		};
 	}
 }
 

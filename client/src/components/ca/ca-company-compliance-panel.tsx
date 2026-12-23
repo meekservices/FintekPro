@@ -41,6 +41,7 @@ import {
 	CATaxMemoryDialog,
 	type TaxMemoryOwnerRef,
 } from "./ca-tax-memory-dialog";
+import { CAPortalCredentialsDialog } from "./ca-portal-credentials-dialog";
 import {
 	CAClientRelationshipsDialog,
 	type RelationshipNodeRef,
@@ -54,6 +55,7 @@ import {
 	Database,
 	FileText,
 	GitFork,
+	KeyRound,
 	Scale,
 	ShieldCheck,
 	RefreshCw,
@@ -180,6 +182,7 @@ export function CACompanyCompliancePanel() {
 	const [draftReplyText, setDraftReplyText] = useState<string | null>(null);
 	const [taxMemoryOwner, setTaxMemoryOwner] =
 		useState<TaxMemoryOwnerRef | null>(null);
+	const [vaultOwner, setVaultOwner] = useState<TaxMemoryOwnerRef | null>(null);
 	const [relationshipNode, setRelationshipNode] =
 		useState<RelationshipNodeRef | null>(null);
 
@@ -631,6 +634,19 @@ export function CACompanyCompliancePanel() {
 									size="sm"
 									variant="outline"
 									onClick={() =>
+										setVaultOwner({
+											ownerType: "company",
+											id: detail.entity.id,
+											label: detail.entity.legalName,
+										})
+									}
+								>
+									<KeyRound className="h-3.5 w-3.5 mr-1" /> Vault
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
+									onClick={() =>
 										setRelationshipNode({
 											nodeType: "COMPANY",
 											id: detail.entity.id,
@@ -961,6 +977,14 @@ export function CACompanyCompliancePanel() {
 				open={Boolean(taxMemoryOwner)}
 				onOpenChange={(open) => {
 					if (!open) setTaxMemoryOwner(null);
+				}}
+			/>
+
+			<CAPortalCredentialsDialog
+				owner={vaultOwner}
+				open={Boolean(vaultOwner)}
+				onOpenChange={(open) => {
+					if (!open) setVaultOwner(null);
 				}}
 			/>
 
