@@ -19,6 +19,18 @@ export type PbcRequestStatus =
 	| "COMPLETED"
 	| "OVERDUE";
 
+export interface PbcDocAiVerification {
+	verified: boolean;
+	status: "VERIFIED_MATCH" | "NEEDS_CA_REVIEW" | "MISMATCH_WARNING" | "SKIPPED";
+	detectedDocType: string;
+	detectedAssessmentYear: string | null;
+	detectedMaskedPan: string | null;
+	confidence: "high" | "medium" | "low" | "unknown";
+	ocrProvider: "gemini" | "pdf_text" | "none";
+	warnings: string[];
+	verifiedAt: string;
+}
+
 export interface PbcRequestedDoc {
 	docId: string;
 	label: string;
@@ -30,6 +42,7 @@ export interface PbcRequestedDoc {
 	sha256Checksum?: string;
 	fileSizeBytes?: number;
 	clientRemark?: string;
+	aiVerification?: PbcDocAiVerification;
 }
 
 export interface PbcClientNote {

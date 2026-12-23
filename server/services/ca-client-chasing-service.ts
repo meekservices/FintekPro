@@ -12,11 +12,21 @@ import {
 	caFirmBrandingProfiles,
 	caPbcDocumentRequests,
 	type PbcClientNote,
+	type PbcDocAiVerification,
 	type PbcRequestedDoc,
 	type PbcRequestStatus,
 } from "@shared/schema";
 import { caFirmGovernanceService } from "./ca-firm-governance-service";
 import { caAssuranceService } from "./ca-assurance-service";
+import { unifiedPDFParser } from "./unified-pdf-parser";
+import {
+	unifiedOCRService,
+	type DocumentMimeType,
+} from "./unified-ocr-service";
+import {
+	classifyAndExtractStructuredTaxDoc,
+	verifyPbcSlotMatch,
+} from "../core/ca-scrutiny-shield-and-doc-classifier";
 import { logger } from "../logger";
 
 function hashPortalToken(rawToken: string): string {
@@ -451,6 +461,7 @@ export class CAClientChasingService {
 			fileSizeBytes: number;
 			sha256Checksum?: string;
 			clientRemark?: string;
+			fileBase64?: string;
 		},
 	) {
 		const startMs = Date.now();
@@ -505,6 +516,96 @@ export class CAClientChasingService {
 			},
 		);
 
+		// Non-blocking AI document verification when base64 payload (<= 5 MB) is attached
+		let aiVerification: PbcDocAiVerification | undefined;
+		if (
+			payload.fileBase64 &&
+			payload.fileSizeBytes <= 5 * 1024 * 1024 &&
+			(payload.mimeType === "application/pdf" ||
+				payload.mimeType.startsWith("image/"))
+		) {
+			try {
+				const rawB64 =
+					payload.fileBase64.startsWith("data:") &&
+					payload.fileBase64.includes(",")
+						? payload.fileBase64.slice(payload.fileBase64.indexOf(",") + 1)
+						: payload.fileBase64;
+				const buf = Buffer.from(rawB64.trim(), "base64");
+				let text = "";
+				let ocrProvider: PbcDocAiVerification["ocrProvider"] = "none";
+				let confidence: PbcDocAiVerification["confidence"] = "unknown";
+
+				if (payload.mimeType === "application/pdf") {
+					const ex = await unifiedPDFParser.extractTextSafe(buf, {
+						enableOCRFallback: true,
+						ocrHint: "tax_document",
+					});
+					if (ex.success && ex.result?.text) {
+						text = ex.result.text;
+						ocrProvider = ex.ocrFallbackUsed ? "gemini" : "pdf_text";
+						confidence = ex.ocrConfidence || "high";
+					} else if (ex.isPasswordProtected) {
+						aiVerification = {
+							verified: false,
+							status: "NEEDS_CA_REVIEW",
+							detectedDocType: "UNKNOWN",
+							detectedAssessmentYear: null,
+							detectedMaskedPan: null,
+							confidence: "unknown",
+							ocrProvider: "none",
+							warnings: [
+								"Uploaded PDF is password-protected; CA should unlock using lowercase(PAN)+DDMMYYYY.",
+							],
+							verifiedAt: new Date().toISOString(),
+						};
+					}
+				} else {
+					const ocr = await unifiedOCRService.extractText(
+						buf,
+						payload.mimeType as DocumentMimeType,
+						"tax_document",
+					);
+					if (ocr.success && ocr.text) {
+						text = ocr.text;
+						ocrProvider = ocr.provider === "gemini" ? "gemini" : "none";
+						confidence = ocr.confidence;
+					}
+				}
+
+				if (!aiVerification && text.trim().length > 0) {
+					const classification = classifyAndExtractStructuredTaxDoc(
+						text,
+						"AUTO",
+						row.assessmentOrFy.match(/\d{4}-\d{2}/)?.[0] || "2026-27",
+					);
+					aiVerification = verifyPbcSlotMatch({
+						slotLabel: targetDoc.label,
+						expectedAy: row.assessmentOrFy,
+						classification,
+						ocrProvider,
+						confidence,
+					});
+				}
+			} catch (err) {
+				logger.warn("CA_PBC_AI_VERIFY_SKIPPED", {
+					event: "CA_PBC_AI_VERIFY_SKIPPED",
+					user_id: "client_portal",
+					error: err instanceof Error ? err.message : String(err),
+				});
+				aiVerification = {
+					verified: false,
+					status: "SKIPPED",
+					detectedDocType: "UNKNOWN",
+					detectedAssessmentYear: null,
+					detectedMaskedPan: null,
+					confidence: "unknown",
+					ocrProvider: "none",
+					warnings: ["Automated verification skipped; queued for manual CA review."],
+					verifiedAt: new Date().toISOString(),
+				};
+			}
+		}
+
 		const nowIso = new Date().toISOString();
 		const updatedDocs: PbcRequestedDoc[] = (row.requestedDocuments || []).map(
 			(d) =>
@@ -519,6 +620,7 @@ export class CAClientChasingService {
 							sha256Checksum: workingPaper.sha256Checksum,
 							fileSizeBytes: payload.fileSizeBytes,
 							clientRemark: payload.clientRemark,
+							...(aiVerification ? { aiVerification } : {}),
 						}
 					: d,
 		);
@@ -554,6 +656,31 @@ export class CAClientChasingService {
 				outputSummary: `Client uploaded ${targetDoc.label} (${sanitizedFileName}) via self-serve PBC portal`,
 				modelVersion: "CA_PBC_PORTAL_V1.0",
 			});
+			if (aiVerification) {
+				await caAssuranceService.appendWormAuditEvent(row.caPartnerId, {
+					actorUserId: "client_portal",
+					eventType: "PBC_AI_DOC_VERIFIED",
+					entityType: "WORKING_PAPER",
+					entityId: workingPaper.id,
+					inputContext: {
+						requestId: row.id,
+						docId: payload.docId,
+						status: aiVerification.status,
+						detectedDocType: aiVerification.detectedDocType,
+						detectedAssessmentYear: aiVerification.detectedAssessmentYear,
+						detectedMaskedPan: aiVerification.detectedMaskedPan,
+						ocrProvider: aiVerification.ocrProvider,
+					},
+					outputSummary: `AI PBC slot check: ${aiVerification.status} (${aiVerification.detectedDocType})`,
+					confidenceScore:
+						aiVerification.confidence === "high"
+							? 90
+							: aiVerification.confidence === "medium"
+								? 72
+								: 50,
+					modelVersion: "CA_DOC_EXTRACTOR_V1.0",
+				});
+			}
 		} catch {
 			// Non-blocking audit fallback
 		}
@@ -568,7 +695,12 @@ export class CAClientChasingService {
 		});
 
 		const portal = await this.getPublicPbcPortal(rawToken);
-		return { status: 200 as const, portal, workingPaperId: workingPaper.id };
+		return {
+			status: 200 as const,
+			portal,
+			workingPaperId: workingPaper.id,
+			aiVerification: aiVerification || null,
+		};
 	}
 
 	/**

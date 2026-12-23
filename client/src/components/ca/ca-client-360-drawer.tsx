@@ -17,6 +17,7 @@ import { CAThreeWayReconWorkbench } from "./ca-three-way-recon-dialog";
 import { CATaxMemoryDialog } from "./ca-tax-memory-dialog";
 import { CAPortalCredentialsDialog } from "./ca-portal-credentials-dialog";
 import { CAClientRelationshipsDialog } from "./ca-client-relationships-dialog";
+import { CAScrutinyShieldAndCopilotPanel } from "./ca-scrutiny-shield-and-copilot-panel";
 import {
 	Briefcase,
 	Database,
@@ -81,6 +82,13 @@ interface Client360Response {
 				docId: string;
 				label: string;
 				received: boolean;
+				aiVerification?: {
+					verified: boolean;
+					status: string;
+					detectedDocType: string;
+					detectedAssessmentYear: string | null;
+					warnings: string[];
+				};
 			}>;
 		}>;
 		workingPapers: Array<{
@@ -139,7 +147,7 @@ export function CAClient360Drawer({
 }: CAClient360DrawerProps) {
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
-	const [subTab, setSubTab] = useState("regime");
+	const [subTab, setSubTab] = useState("ai_shield");
 	const [taxMemoryOpen, setTaxMemoryOpen] = useState(false);
 	const [vaultOpen, setVaultOpen] = useState(false);
 	const [relationsOpen, setRelationsOpen] = useState(false);
@@ -259,8 +267,11 @@ export function CAClient360Drawer({
 						) : (
 							<Tabs value={subTab} onValueChange={setSubTab} className="space-y-4">
 								<TabsList className="flex flex-wrap h-auto gap-1">
+									<TabsTrigger value="ai_shield" className="text-xs gap-1">
+										<Sparkles className="h-3.5 w-3.5 text-indigo-600" /> Notice Protect &amp; AI
+									</TabsTrigger>
 									<TabsTrigger value="regime" className="text-xs gap-1">
-										<Sparkles className="h-3.5 w-3.5" /> Regime &amp; CG
+										<Scale className="h-3.5 w-3.5" /> Regime &amp; CG
 									</TabsTrigger>
 									<TabsTrigger value="recon" className="text-xs gap-1">
 										<Scale className="h-3.5 w-3.5" /> 3-Way Recon
@@ -281,6 +292,44 @@ export function CAClient360Drawer({
 										<GitFork className="h-3.5 w-3.5" /> Group / Family
 									</TabsTrigger>
 								</TabsList>
+
+								<TabsContent value="ai_shield">
+									<CAScrutinyShieldAndCopilotPanel
+										partnerId={partnerId}
+										globalAy={globalAy}
+										compact
+										prefill={{
+											individualClientId: client.id,
+											caseId: latestCase?.id,
+											clientName: client.fullName,
+											maskedPan: client.maskedPan,
+											taxpayerCategory: client.taxpayerCategory,
+											residentialStatus: client.residentialStatus,
+											grossSalary: data?.reconPrefill.salary ?? 0,
+											otherIncomeSavingsFd: data?.reconPrefill.savingsInterest ?? 0,
+											dividendIncome: data?.reconPrefill.domesticDividends ?? 0,
+											stcg111a: data?.reconPrefill.stcg ?? 0,
+											ltcg112aGross: data?.reconPrefill.ltcg ?? 0,
+											foreignStcgInr: data?.taxMemorySummary.foreignDisposalStcgInr ?? 0,
+											foreignLtcgInr: data?.taxMemorySummary.foreignDisposalLtcgInr ?? 0,
+											tdsClaimedInItr: data?.reconPrefill.tdsTotal ?? 0,
+											tdsIn26As: data?.reconPrefill.tdsTotal ?? 0,
+											holdsForeignAssetsOrSigningAuthority:
+												(data?.taxMemorySummary.totalLots ?? 0) > 0,
+											pbcProofsRequiredCount: (data?.pbcRequests || []).reduce(
+												(acc, r) => acc + (r.requestedDocuments || []).length,
+												0,
+											),
+											pbcProofsReceivedCount: (data?.pbcRequests || []).reduce(
+												(acc, r) =>
+													acc +
+													(r.requestedDocuments || []).filter((d) => d.received)
+														.length,
+												0,
+											),
+										}}
+									/>
+								</TabsContent>
 
 								<TabsContent value="regime">
 									<CARegimeAndCgWorkbench
@@ -444,6 +493,35 @@ export function CAClient360Drawer({
 																{rec}/{(req.requestedDocuments || []).length}{" "}
 																received • {req.status.replace(/_/g, " ")}
 															</p>
+															{(req.requestedDocuments || []).some(
+																(d) => d.aiVerification,
+															) && (
+																<div className="flex flex-wrap gap-1 mt-1">
+																	{(req.requestedDocuments || [])
+																		.filter((d) => d.aiVerification)
+																		.map((d) => (
+																			<Badge
+																				key={d.docId}
+																				variant={
+																					d.aiVerification?.status ===
+																					"MISMATCH_WARNING"
+																						? "destructive"
+																						: d.aiVerification?.status ===
+																								"VERIFIED_MATCH"
+																							? "default"
+																							: "secondary"
+																				}
+																				className="text-[10px]"
+																			>
+																				{d.label}:{" "}
+																				{d.aiVerification?.status.replace(
+																					/_/g,
+																					" ",
+																				)}
+																			</Badge>
+																		))}
+																</div>
+															)}
 														</div>
 														<Button
 															size="sm"

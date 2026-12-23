@@ -59,6 +59,8 @@ interface Form16Result {
 	sec80GAndOtherVia: number;
 	tdsDeductedSec192: number;
 	warnings: string[];
+	ocrFallbackUsed?: boolean;
+	ocrConfidence?: string;
 }
 
 interface CgPeriodRow {
@@ -252,12 +254,17 @@ export function CARegimeAndCgWorkbench({
 	};
 
 	const parseForm16Mutation = useMutation({
-		mutationFn: async (payload: { rawText?: string; pdfBase64?: string }) =>
+		mutationFn: async (payload: {
+			rawText?: string;
+			pdfBase64?: string;
+			mimeType?: string;
+		}) =>
 			(await apiRequest("/api/ca/tools/form16/parse", {
 				method: "POST",
 				body: JSON.stringify({
 					...payload,
 					pdfPassword: form16Password || undefined,
+					enableOcr: true,
 					assessmentYear,
 				}),
 			})) as { success: boolean; data: Form16Result },
@@ -351,7 +358,10 @@ export function CARegimeAndCgWorkbench({
 	const handleForm16Pdf = async (file?: File | null) => {
 		if (!file) return;
 		const pdfBase64 = await fileToBase64(file);
-		parseForm16Mutation.mutate({ pdfBase64 });
+		parseForm16Mutation.mutate({
+			pdfBase64,
+			mimeType: file.type || "application/pdf",
+		});
 	};
 
 	const handleCgCsvFile = async (file?: File | null) => {
@@ -460,14 +470,19 @@ export function CARegimeAndCgWorkbench({
 							/>
 							<label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium cursor-pointer hover:bg-muted">
 								<Upload className="h-3.5 w-3.5" />
-								Upload Form 16 PDF
+								Upload Form 16 PDF / Image (OCR)
 								<input
 									type="file"
-									accept=".pdf,application/pdf"
+									accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
 									className="hidden"
 									onChange={(e) => handleForm16Pdf(e.target.files?.[0])}
 								/>
 							</label>
+							{form16Result?.ocrFallbackUsed && (
+								<Badge variant="secondary" className="text-[10px]">
+									Gemini Vision OCR ({form16Result.ocrConfidence || "ok"})
+								</Badge>
+							)}
 						</div>
 						<Textarea
 							rows={2}

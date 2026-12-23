@@ -99,6 +99,7 @@ import { CAInternationalDeskPanel } from "@/components/ca/ca-international-desk-
 import { CAClientChasingPanel } from "@/components/ca/ca-client-chasing-panel";
 import { CACertificationsPanel } from "@/components/ca/ca-certifications-panel";
 import { CANoticeResolutionPanel } from "@/components/ca/ca-notice-resolution-panel";
+import { CAScrutinyShieldAndCopilotPanel } from "@/components/ca/ca-scrutiny-shield-and-copilot-panel";
 import { CAAdvanceTaxPanel } from "@/components/ca/ca-advance-tax-panel";
 import { CAGstPanel } from "@/components/ca/ca-gst-panel";
 import { CAMsmePanel } from "@/components/ca/ca-msme-panel";
@@ -241,6 +242,7 @@ const COCKPIT_NAV_GROUPS = [
 	{
 		group: "Individual & HNI Tax",
 		items: [
+			{ value: "ai_copilot", label: "AI Co-Pilot & Notice Protect", icon: Sparkles },
 			{ value: "revised_itr", label: "Revised ITR (139(5))", icon: FileDiff },
 			{ value: "three_way_recon", label: "3-Way AIS / 26AS Recon", icon: Scale },
 			{ value: "regime_cg", label: "Regime & CG Matrix", icon: Calculator },
@@ -1862,7 +1864,16 @@ export default function CADashboard() {
 					</TabsContent>
 
 					<TabsContent value="notices" className="mt-6">
-						<CANoticeResolutionPanel caProfile={dashboardData?.profile} />
+						<CANoticeResolutionPanel
+							caProfile={dashboardData?.profile}
+							partnerId={partnerId}
+						/>
+					</TabsContent>
+					<TabsContent value="ai_copilot" className="mt-6">
+						<CAScrutinyShieldAndCopilotPanel
+							partnerId={partnerId}
+							globalAy={globalAy}
+						/>
 					</TabsContent>
 
 					<TabsContent value="advance_tax" className="mt-6">

@@ -107,6 +107,17 @@ import {
 	regimeComparisonSchema,
 } from "@shared/ca-wave6-validation";
 import { unifiedPDFParser } from "../services/unified-pdf-parser";
+import {
+	unifiedOCRService,
+	type DocumentMimeType,
+} from "../services/unified-ocr-service";
+import { caAiCopilotService } from "../services/ca-ai-copilot-service";
+import {
+	caCopilotQuerySchema,
+	groundedNoticeRebuttalSchema,
+	scrutinyShieldInputSchema,
+	smartDocumentExtractSchema,
+} from "@shared/ca-wave7-ai-validation";
 import type {
 	CarryForwardItemCategory,
 	CarryForwardItemStatus,
@@ -4736,7 +4747,11 @@ router.post("/pbc-portal/:token/upload", async (req: Request, res: Response): Pr
 		}
 		res.json({
 			success: true,
-			data: { portal: result.portal, workingPaperId: result.workingPaperId },
+			data: {
+				portal: result.portal,
+				workingPaperId: result.workingPaperId,
+				aiVerification: result.aiVerification,
+			},
 			meta: { timestamp: new Date().toISOString(), version: "1.0" },
 		});
 	} catch (error) {
@@ -6062,36 +6077,68 @@ router.post(
 		try {
 			const parsed = form16ParseSchema.parse(req.body);
 			let text = parsed.rawText?.trim() || "";
+			let ocrFallbackUsed = false;
+			let ocrConfidence: "high" | "medium" | "low" | "unknown" = "high";
 			if (!text && parsed.pdfBase64) {
-				const extract = await unifiedPDFParser.extractTextSafe(
-					parsed.pdfBase64,
-					{
+				const rawB64 =
+					parsed.pdfBase64.startsWith("data:") &&
+					parsed.pdfBase64.includes(",")
+						? parsed.pdfBase64.slice(parsed.pdfBase64.indexOf(",") + 1)
+						: parsed.pdfBase64;
+				const buf = Buffer.from(rawB64.trim(), "base64");
+				if (parsed.mimeType.startsWith("image/")) {
+					const ocr = await unifiedOCRService.extractText(
+						buf,
+						parsed.mimeType as DocumentMimeType,
+						"tax_document",
+					);
+					if (!ocr.success || !ocr.text) {
+						res.status(400).json({
+							success: false,
+							error_code: "IMAGE_OCR_FAILED",
+							message:
+								ocr.error ||
+								"Could not extract readable text from Form 16 image via Gemini Vision OCR.",
+							retryable: false,
+						});
+						return;
+					}
+					text = ocr.text;
+					ocrFallbackUsed = true;
+					ocrConfidence = ocr.confidence;
+				} else {
+					const extract = await unifiedPDFParser.extractTextSafe(buf, {
 						password: parsed.pdfPassword || undefined,
-						enableOCRFallback: false,
-					},
-				);
-				if (!extract.success || !extract.result?.text) {
-					res.status(400).json({
-						success: false,
-						error_code: extract.errorCode || "PDF_EXTRACT_FAILED",
-						message:
-							extract.error || "Could not extract readable text from Form 16 PDF.",
-						retryable: false,
+						enableOCRFallback: parsed.enableOcr !== false,
+						ocrHint: "tax_document",
 					});
-					return;
+					if (!extract.success || !extract.result?.text) {
+						res.status(400).json({
+							success: false,
+							error_code: extract.errorCode || "PDF_EXTRACT_FAILED",
+							message:
+								extract.error ||
+								"Could not extract readable text from Form 16 PDF.",
+							retryable: false,
+						});
+						return;
+					}
+					text = extract.result.text;
+					ocrFallbackUsed = Boolean(extract.ocrFallbackUsed);
+					ocrConfidence = extract.ocrConfidence || "high";
 				}
-				text = extract.result.text;
 			}
 			const result = parseForm16Statement(text, parsed.assessmentYear);
 			logger.info("CA_FORM16_PARSED", {
 				event: "CA_FORM16_PARSED",
 				user_id: req.user?.id || "ca",
+				ocr_fallback_used: ocrFallbackUsed,
 				latency_ms: Date.now() - start,
 				status: "success",
 			});
 			res.json({
 				success: true,
-				data: result,
+				data: { ...result, ocrFallbackUsed, ocrConfidence },
 				meta: { timestamp: new Date().toISOString(), version: "1.0" },
 			});
 		} catch (error) {
@@ -6169,6 +6216,127 @@ router.post(
 			});
 		} catch (error) {
 			sendTaxMemoryError(res, error, "CA_REGIME_COMPARISON_FAILED");
+		}
+	},
+);
+
+// =========================================================================
+// Wave 7: FASP-AI Powered CA Co-Pilot Suite (7A + 7B + 7C)
+// =========================================================================
+router.post(
+	"/ai/scrutiny-shield",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = scrutinyShieldInputSchema.parse(req.body);
+			const identities = await resolveOwnedCaIdentities({
+				id: req.user?.id || "",
+				email: req.user?.email,
+			});
+			const partnerId = identities.partnerIds[0] || req.user?.id || "";
+			const data = await caAiCopilotService.evaluateScrutinyShield(
+				partnerId,
+				req.user?.id || partnerId,
+				parsed,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_SCRUTINY_SHIELD_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/ai/document-extract",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = smartDocumentExtractSchema.parse(req.body);
+			const identities = await resolveOwnedCaIdentities({
+				id: req.user?.id || "",
+				email: req.user?.email,
+			});
+			const partnerId = identities.partnerIds[0] || req.user?.id || "";
+			const out = await caAiCopilotService.extractSmartTaxDocument(
+				partnerId,
+				req.user?.id || partnerId,
+				parsed,
+			);
+			if (!out.ok) {
+				res.status(out.status).json({
+					success: false,
+					error_code: out.error_code,
+					message: out.message,
+					retryable: false,
+				});
+				return;
+			}
+			res.json({
+				success: true,
+				data: out.data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_SMART_DOC_EXTRACT_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/ai/notices/grounded-rebuttal",
+	requireAuth,
+	injectRoleInfo,
+	requirePartnerPortal,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = groundedNoticeRebuttalSchema.parse(req.body);
+			const identities = await resolveOwnedCaIdentities({
+				id: req.user?.id || "",
+				email: req.user?.email,
+			});
+			const partnerId = identities.partnerIds[0] || req.user?.id || "";
+			const data = await caAiCopilotService.draftGroundedNoticeRebuttal(
+				partnerId,
+				req.user?.id || partnerId,
+				parsed,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendTaxMemoryError(res, error, "CA_GROUNDED_REBUTTAL_FAILED");
+		}
+	},
+);
+
+router.post(
+	"/ai/copilot/:partnerId",
+	...govGuards,
+	async (req: AuthRequest, res: Response): Promise<void> => {
+		try {
+			const parsed = caCopilotQuerySchema.parse(req.body);
+			const data = await caAiCopilotService.askClient360Copilot(
+				req.params.partnerId,
+				req.user?.id || req.params.partnerId,
+				parsed,
+			);
+			res.json({
+				success: true,
+				data,
+				meta: { timestamp: new Date().toISOString(), version: "1.0" },
+			});
+		} catch (error) {
+			sendGovernanceError(res, error, "CA_COPILOT_QUERY_FAILED");
 		}
 	},
 );

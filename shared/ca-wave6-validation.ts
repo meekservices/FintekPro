@@ -29,6 +29,7 @@ export const publicPbcDocUploadSchema = z.object({
 		.regex(/^[a-fA-F0-9]{64}$/, "sha256Checksum must be a 64-character hex digest")
 		.optional(),
 	clientRemark: z.string().max(500).optional(),
+	fileBase64: z.string().max(8_000_000).optional(),
 	idempotencyKey: z.string().max(120).optional(),
 });
 
@@ -55,6 +56,17 @@ export const form16ParseSchema = z
 		rawText: z.string().max(250_000).optional(),
 		pdfBase64: z.string().max(20_000_000).optional(),
 		pdfPassword: z.string().max(64).optional(),
+		mimeType: z
+			.enum([
+				"application/pdf",
+				"image/jpeg",
+				"image/png",
+				"image/webp",
+				"image/heic",
+				"image/heif",
+			])
+			.default("application/pdf"),
+		enableOcr: z.boolean().default(true),
 		assessmentYear: z
 			.string()
 			.regex(/^\d{4}-\d{2}$/)

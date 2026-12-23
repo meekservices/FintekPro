@@ -25,13 +25,28 @@ import {
 	Copy,
 	BookOpen,
 	Sparkles,
+	Upload,
+	UserCheck,
 } from "lucide-react";
 
 interface CANoticeResolutionPanelProps {
 	caProfile?: any;
+	partnerId?: string;
 }
 
-export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelProps) {
+function noticeFileToBase64(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result || ""));
+		reader.onerror = () => reject(new Error("Could not read file"));
+		reader.readAsDataURL(file);
+	});
+}
+
+export function CANoticeResolutionPanel({
+	caProfile,
+	partnerId,
+}: CANoticeResolutionPanelProps) {
 	const { toast } = useToast();
 
 	// Notice Form State
@@ -46,13 +61,114 @@ export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelPr
 
 	// Client Context
 	const [clientName, setClientName] = useState("Rajesh V. Sharma");
-	const [clientPan, setClientPan] = useState("ABCDE1234F");
+	const [clientPan, setClientPan] = useState("ABXXXXX34F");
+	const [extractedNoticeText, setExtractedNoticeText] = useState("");
 
 	// Results State
 	const [dinResult, setDinResult] = useState<any>(null);
 	const [reconciliationResult, setReconciliationResult] = useState<any>(null);
 	const [rebuttalDraft, setRebuttalDraft] = useState<any>(null);
+	const [groundedRebuttal, setGroundedRebuttal] = useState<any>(null);
+	const [signedEventId, setSignedEventId] = useState<string | null>(null);
 	const [appealDraft, setAppealDraft] = useState<any>(null);
+
+	const ocrNoticeMutation = useMutation({
+		mutationFn: async (payload: {
+			fileName: string;
+			mimeType: string;
+			fileBase64: string;
+		}) =>
+			apiRequest("POST", "/api/ca/ai/document-extract", {
+				...payload,
+				expectedDocType: "ITD_NOTICE",
+				assessmentYear,
+			}),
+		onSuccess: (res: any) => {
+			const data = res?.data;
+			const f = data?.extractedFields || {};
+			if (f.din) setDin(String(f.din));
+			if (f.noticeSection) setNoticeSection(String(f.noticeSection));
+			if (f.assessmentYear) setAssessmentYear(String(f.assessmentYear));
+			if (f.noticeDate) setNoticeDate(String(f.noticeDate));
+			if (f.responseDueDate) setResponseDueDate(String(f.responseDueDate));
+			if (typeof f.demandAmount === "number" && f.demandAmount > 0) {
+				setDemandAmount(f.demandAmount);
+			}
+			if (
+				typeof f.proposedAdditionAmount === "number" &&
+				f.proposedAdditionAmount > 0
+			) {
+				setProposedAddition(f.proposedAdditionAmount);
+			}
+			if (f.issueCategory) setIssueCategory(String(f.issueCategory));
+			if (data?.maskedPanDetected) setClientPan(String(data.maskedPanDetected));
+			if (data?.textPreviewSanitized) {
+				setExtractedNoticeText(String(data.textPreviewSanitized));
+			}
+			toast({
+				title: "Notice PDF / Image Extracted via AI Vision",
+				description: `Section ${f.noticeSection || "detected"} • Please verify all fields before validating DIN or drafting reply.`,
+			});
+		},
+		onError: (err: Error) =>
+			toast({
+				title: "AI Notice OCR failed",
+				description: err.message,
+				variant: "destructive",
+			}),
+	});
+
+	const groundedRebuttalMutation = useMutation({
+		mutationFn: async () =>
+			apiRequest("POST", "/api/ca/ai/notices/grounded-rebuttal", {
+				notice: {
+					din,
+					noticeSection,
+					assessmentYear,
+					noticeDate,
+					responseDueDate,
+					demandAmount,
+					proposedAdditionAmount: proposedAddition,
+					issueCategory,
+					extractedNoticeText: extractedNoticeText || undefined,
+				},
+				clientName,
+				clientMaskedPan: clientPan,
+				caFirmName: caProfile?.name
+					? `${caProfile.name} & Associates`
+					: "Chartered Accountants",
+				caName: caProfile?.name || "Authorized Representative",
+				icaiNumber: caProfile?.icaiNumber,
+			}),
+		onSuccess: (res: any) => {
+			setGroundedRebuttal(res?.data || null);
+			setSignedEventId(null);
+			toast({
+				title: "AI-Grounded Legal Rebuttal Ready",
+				description:
+					"Drafted with CBDT Circular 19/2019, statutory notes & WORM audit logging.",
+			});
+		},
+		onError: (err: Error) =>
+			toast({
+				title: "AI Rebuttal failed",
+				description: err.message,
+				variant: "destructive",
+			}),
+	});
+
+	const signOffNoticeMutation = useMutation({
+		mutationFn: async (eventId: string) =>
+			apiRequest(
+				"POST",
+				`/api/ca/assurance/${partnerId}/audit-trail/${eventId}/review`,
+				{},
+			),
+		onSuccess: (_, eventId) => {
+			setSignedEventId(eventId);
+			toast({ title: "CA Human Sign-Off Recorded in WORM Log" });
+		},
+	});
 
 	// Validate DIN Mutation
 	const validateDinMutation = useMutation({
@@ -183,12 +299,38 @@ export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelPr
 				<TabsContent value="intake" className="mt-4 space-y-4">
 					<Card>
 						<CardHeader className="py-3 px-4">
-							<CardTitle className="text-sm font-semibold flex items-center gap-2">
-								<ShieldAlert className="w-4 h-4 text-primary" /> Income Tax Notice Ingestion & CBDT DIN Authenticator
-							</CardTitle>
-							<CardDescription className="text-xs">
-								Parses notice details, checks Document Identification Number (DIN) validity under CBDT Circular 19/2019, and monitors response deadlines.
-							</CardDescription>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<div>
+									<CardTitle className="text-sm font-semibold flex items-center gap-2">
+										<ShieldAlert className="w-4 h-4 text-primary" /> Income Tax Notice Ingestion &amp; CBDT DIN Authenticator
+									</CardTitle>
+									<CardDescription className="text-xs">
+										Upload a Notice PDF / screenshot for AI Vision auto-fill or enter DIN manually to verify under CBDT Circular 19/2019.
+									</CardDescription>
+								</div>
+								<label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border bg-primary text-primary-foreground text-xs font-medium cursor-pointer hover:opacity-90">
+									<Upload className="w-3.5 h-3.5" />
+									{ocrNoticeMutation.isPending
+										? "Extracting via OCR..."
+										: "Upload Notice PDF / Image (AI Vision)"}
+									<input
+										type="file"
+										accept=".pdf,image/jpeg,image/png,image/webp"
+										className="hidden"
+										disabled={ocrNoticeMutation.isPending}
+										onChange={async (e) => {
+											const f = e.target.files?.[0];
+											if (!f) return;
+											const b64 = await noticeFileToBase64(f);
+											ocrNoticeMutation.mutate({
+												fileName: f.name,
+												mimeType: f.type || "application/pdf",
+												fileBase64: b64,
+											});
+										}}
+									/>
+								</label>
+							</div>
 						</CardHeader>
 						<CardContent className="px-4 pb-4 space-y-4">
 							<div className="grid grid-cols-2 gap-4">
@@ -212,9 +354,11 @@ export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelPr
 											<SelectItem value="139(9)">Section 139(9) - Defective Return</SelectItem>
 											<SelectItem value="142(1)">Section 142(1) - Inquiry Before Assessment</SelectItem>
 											<SelectItem value="143(2)">Section 143(2) - Scrutiny Notice</SelectItem>
+											<SelectItem value="148A(b)">Section 148A(b) - Show Cause Reassessment</SelectItem>
 											<SelectItem value="148">Section 148 - Income Escaping Reassessment</SelectItem>
 											<SelectItem value="156">Section 156 - Notice of Demand</SelectItem>
 											<SelectItem value="245">Section 245 - Refund Set-Off Adjustment</SelectItem>
+											<SelectItem value="FAST_DS_ADVISORY">FAST-DS 2026 - Foreign Asset Advisory</SelectItem>
 										</SelectContent>
 									</Select>
 								</div>
@@ -279,6 +423,7 @@ export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelPr
 											<SelectItem value="TDS_CREDIT_MISMATCH">TDS Credit Mismatch (§ 199 / 26AS)</SelectItem>
 											<SelectItem value="DEDUCTION_DISALLOWANCE">Chapter VI-A Deductions Disallowance</SelectItem>
 											<SelectItem value="HIGH_VALUE_TRANSACTION">High Value SFT Cash / Property Transaction</SelectItem>
+											<SelectItem value="FOREIGN_ASSETS_DISCLOSURE">Foreign Assets / Schedule FA / FAST-DS</SelectItem>
 											<SelectItem value="OTHER">Other Disputed Additions</SelectItem>
 										</SelectContent>
 									</Select>
@@ -426,15 +571,29 @@ export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelPr
 										Generates a formal written submission letter with preliminary objections, factual proof, and judicial precedents.
 									</CardDescription>
 								</div>
-								<Button
-									size="sm"
-									className="h-8 text-xs flex items-center gap-1.5"
-									disabled={generateRebuttalMutation.isPending}
-									onClick={() => generateRebuttalMutation.mutate()}
-								>
-									<Sparkles className="w-3.5 h-3.5" />
-									{generateRebuttalMutation.isPending ? "Drafting..." : "Generate Written Submission"}
-								</Button>
+								<div className="flex flex-wrap gap-2">
+									<Button
+										size="sm"
+										variant="outline"
+										className="h-8 text-xs flex items-center gap-1.5"
+										disabled={generateRebuttalMutation.isPending}
+										onClick={() => generateRebuttalMutation.mutate()}
+									>
+										<FileText className="w-3.5 h-3.5" />
+										{generateRebuttalMutation.isPending ? "Drafting..." : "Template Draft"}
+									</Button>
+									<Button
+										size="sm"
+										className="h-8 text-xs flex items-center gap-1.5"
+										disabled={groundedRebuttalMutation.isPending}
+										onClick={() => groundedRebuttalMutation.mutate()}
+									>
+										<Sparkles className="w-3.5 h-3.5" />
+										{groundedRebuttalMutation.isPending
+											? "Drafting AI Rebuttal..."
+											: "Draft AI-Grounded Rebuttal (FASP-AI)"}
+									</Button>
+								</div>
 							</div>
 						</CardHeader>
 						<CardContent className="px-4 pb-4 space-y-4">
@@ -482,6 +641,70 @@ export function CANoticeResolutionPanel({ caProfile }: CANoticeResolutionPanelPr
 										value={rebuttalDraft.formattedSubmissionText}
 										className="font-mono text-xs leading-relaxed bg-muted/20"
 									/>
+								</div>
+							)}
+
+							{groundedRebuttal && (
+								<div className="space-y-3 rounded-lg border p-3 bg-indigo-50/30 dark:bg-indigo-950/20">
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<div className="flex flex-wrap items-center gap-1.5">
+											<Badge className="text-[10px]">
+												FASP-AI Confidence: {groundedRebuttal.faspAi?.confidence_score}%
+											</Badge>
+											<Badge variant="outline" className="text-[10px]">
+												{groundedRebuttal.faspAi?.used_llm_provider
+													? "LLM Grounded"
+													: "Deterministic Fallback"}
+											</Badge>
+										</div>
+										<div className="flex items-center gap-2">
+											{partnerId && groundedRebuttal.wormAuditEventId && (
+												<Button
+													size="sm"
+													variant={
+														signedEventId === groundedRebuttal.wormAuditEventId
+															? "secondary"
+															: "outline"
+													}
+													className="h-7 text-[11px] gap-1"
+													disabled={
+														signedEventId === groundedRebuttal.wormAuditEventId ||
+														signOffNoticeMutation.isPending
+													}
+													onClick={() =>
+														signOffNoticeMutation.mutate(
+															groundedRebuttal.wormAuditEventId,
+														)
+													}
+												>
+													<UserCheck className="w-3.5 h-3.5" />
+													{signedEventId === groundedRebuttal.wormAuditEventId
+														? "CA Signed Off"
+														: "Record CA Sign-Off"}
+												</Button>
+											)}
+											<Button
+												size="sm"
+												variant="secondary"
+												className="h-7 text-xs gap-1"
+												onClick={() => {
+													navigator.clipboard?.writeText(groundedRebuttal.rebuttalText);
+													toast({ title: "AI Rebuttal copied to clipboard" });
+												}}
+											>
+												<Copy className="w-3.5 h-3.5" /> Copy
+											</Button>
+										</div>
+									</div>
+									<Textarea
+										rows={14}
+										readOnly
+										value={groundedRebuttal.rebuttalText}
+										className="font-mono text-xs leading-relaxed bg-card"
+									/>
+									<p className="text-[10px] text-muted-foreground">
+										{groundedRebuttal.faspAi?.mandatory_disclaimer}
+									</p>
 								</div>
 							)}
 						</CardContent>

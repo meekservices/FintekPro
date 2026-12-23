@@ -24,6 +24,15 @@ import {
 	Upload,
 } from "lucide-react";
 
+interface PbcDocAiVerification {
+	verified: boolean;
+	status: "VERIFIED_MATCH" | "NEEDS_CA_REVIEW" | "MISMATCH_WARNING" | "SKIPPED";
+	detectedDocType: string;
+	detectedAssessmentYear: string | null;
+	detectedMaskedPan: string | null;
+	warnings: string[];
+}
+
 interface PbcDocItem {
 	docId: string;
 	label: string;
@@ -33,6 +42,7 @@ interface PbcDocItem {
 	uploadedBy?: "CLIENT" | "CA";
 	sha256Checksum?: string;
 	clientRemark?: string;
+	aiVerification?: PbcDocAiVerification;
 }
 
 interface PbcNoteItem {
@@ -104,18 +114,28 @@ export default function CAPbcUploadPage() {
 			mimeType: string;
 			fileSizeBytes: number;
 			sha256Checksum?: string;
+			fileBase64?: string;
 		}) =>
 			apiRequest(`/api/ca/pbc-portal/${token}/upload`, {
 				method: "POST",
 				body: JSON.stringify(payload),
 			}),
-		onSuccess: () => {
+		onSuccess: (res: any) => {
 			setUploadingDocId(null);
 			refetch();
+			const v = res?.data?.aiVerification as PbcDocAiVerification | null;
 			toast({
-				title: "Document received",
+				title:
+					v?.status === "MISMATCH_WARNING"
+						? "Document received (please check warning)"
+						: "Document received",
 				description:
-					"Your file checksum has been verified and logged in your CA's working-paper vault.",
+					v?.status === "MISMATCH_WARNING" && v.warnings?.length
+						? v.warnings[0]
+						: v?.status === "VERIFIED_MATCH"
+							? `AI verified as ${v.detectedDocType.replace(/_/g, " ")} and logged in your CA's vault.`
+							: "Your file checksum has been verified and logged in your CA's working-paper vault.",
+				variant: v?.status === "MISMATCH_WARNING" ? "destructive" : "default",
 			});
 		},
 		onError: (err: Error) => {
@@ -160,12 +180,30 @@ export default function CAPbcUploadPage() {
 		}
 		setUploadingDocId(docId);
 		const sha256Checksum = await computeSha256Hex(file);
+		let fileBase64: string | undefined;
+		const mimeType = file.type || "application/octet-stream";
+		if (
+			file.size <= 5 * 1024 * 1024 &&
+			(mimeType === "application/pdf" || mimeType.startsWith("image/"))
+		) {
+			try {
+				fileBase64 = await new Promise<string>((resolve, reject) => {
+					const reader = new FileReader();
+					reader.onload = () => resolve(String(reader.result || ""));
+					reader.onerror = () => reject(new Error("read failed"));
+					reader.readAsDataURL(file);
+				});
+			} catch {
+				fileBase64 = undefined;
+			}
+		}
 		uploadMutation.mutate({
 			docId,
 			fileName: file.name,
-			mimeType: file.type || "application/octet-stream",
+			mimeType,
 			fileSizeBytes: Math.max(1, file.size),
 			sha256Checksum,
+			fileBase64,
 		});
 	};
 
@@ -289,6 +327,28 @@ export default function CAPbcUploadPage() {
 												? ` • SHA-256 ${doc.sha256Checksum.slice(0, 10)}…`
 												: ""}
 										</p>
+									)}
+									{doc.aiVerification && (
+										<div className="pl-6 pt-0.5 flex flex-wrap items-center gap-1.5">
+											<Badge
+												variant={
+													doc.aiVerification.status === "MISMATCH_WARNING"
+														? "destructive"
+														: doc.aiVerification.status === "VERIFIED_MATCH"
+															? "default"
+															: "secondary"
+												}
+												className="text-[10px]"
+											>
+												AI Check:{" "}
+												{doc.aiVerification.status.replace(/_/g, " ")}
+											</Badge>
+											{doc.aiVerification.warnings?.[0] && (
+												<span className="text-[10px] text-amber-700 dark:text-amber-300">
+													{doc.aiVerification.warnings[0]}
+												</span>
+											)}
+										</div>
 									)}
 								</div>
 								{!portal.isExpired && (
