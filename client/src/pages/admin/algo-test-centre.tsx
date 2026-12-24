@@ -137,6 +137,12 @@ interface OverviewPayload {
 			liveUsdInr: number;
 			usFxReturnContributionPct: number;
 		};
+		microstructure?: {
+			niftyOiBuildup: string | null;
+			bankNiftyOiBuildup: string | null;
+			avgIndiaSpreadBps: number | null;
+			fnoBannedCount: number;
+		};
 	};
 	driftFindings?: Array<{
 		engineId: string;
@@ -697,6 +703,19 @@ export default function AlgoTestCentrePage() {
 									? "4-Leg Iron Condor (76–78% POP · Untested-Wing Roll) · 14:45 IST STT Guard"
 									: "Dual-Underlying NIFTY+BANKNIFTY · Credit Verticals · 4× Friction Gate"}
 						</div>
+						{overview?.dynamicStrategyContext?.microstructure && (
+							<div className="text-[10px] font-mono text-muted-foreground">
+								OI:{" "}
+								{overview.dynamicStrategyContext.microstructure.niftyOiBuildup ?? "—"} (NIFTY)
+								{overview.dynamicStrategyContext.microstructure.bankNiftyOiBuildup
+									? ` · ${overview.dynamicStrategyContext.microstructure.bankNiftyOiBuildup} (BNF)`
+									: ""}
+								{overview.dynamicStrategyContext.microstructure.avgIndiaSpreadBps !== null
+									? ` · Avg L1 ${overview.dynamicStrategyContext.microstructure.avgIndiaSpreadBps.toFixed(1)} bps`
+									: ""}
+								{` · F&O Ban: ${overview.dynamicStrategyContext.microstructure.fnoBannedCount}`}
+							</div>
+						)}
 						{overview?.dynamicStrategyContext?.fxAttribution &&
 							Math.abs(overview.dynamicStrategyContext.fxAttribution.usFxReturnContributionPct) >= 0.05 && (
 								<div className="text-[10px] font-mono text-muted-foreground">

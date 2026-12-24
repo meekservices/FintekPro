@@ -932,15 +932,34 @@ class LongShortAlgoEngine {
 			},
 		});
 
+		// Filter out any strategy referencing an underlying currently in NSE F&O ban period (MWPL >= 95%)
+		const banInfo = await derivativesService
+			.getNseFoBannedSymbols()
+			.catch(() => ({ symbols: new Set<string>() }));
+		const eligibleSignals =
+			banInfo.symbols.size > 0
+				? signals.filter(
+						(s) =>
+							!s.legs.some(
+								(l) =>
+									(l.instrumentType === "FUT" ||
+										l.instrumentType === "CE" ||
+										l.instrumentType === "PE") &&
+									banInfo.symbols.has(l.symbol.toUpperCase()),
+							),
+					)
+				: signals;
+
 		logger.info("[LongShortAlgoEngine] Signals generated successfully", {
 			event: "LONG_SHORT_SIGNALS_GENERATED",
-			count: signals.length,
+			count: eligibleSignals.length,
+			fnoBannedFiltered: signals.length - eligibleSignals.length,
 			latency_ms: Date.now() - t0,
 			engine_version: this.engineVersion,
 		});
 
-		const avgConfidence = signals.length > 0
-			? signals.reduce((acc, s) => acc + (s.confidenceScore || 50), 0) / signals.length / 100
+		const avgConfidence = eligibleSignals.length > 0
+			? eligibleSignals.reduce((acc, s) => acc + (s.confidenceScore || 50), 0) / eligibleSignals.length / 100
 			: 0.5;
 		const dynamicQualityScore = Math.max(40, Math.min(100, Math.round(avgConfidence * 100)));
 
@@ -951,11 +970,11 @@ class LongShortAlgoEngine {
 			reportedAt: new Date().toISOString(),
 			latencyMs: Date.now() - t0,
 			qualityScore: dynamicQualityScore,
-			itemsProcessed: signals.length,
+			itemsProcessed: eligibleSignals.length,
 			errorCount: 0,
 		});
 
-		return signals;
+		return eligibleSignals;
 	}
 
 	/**
@@ -987,6 +1006,21 @@ class LongShortAlgoEngine {
 		const signal = signals.find((s) => s.id === signalId);
 		if (!signal) {
 			throw new Error(`SIGNAL_NOT_FOUND: Long-Short signal with ID ${signalId} not found.`);
+		}
+
+		// Official NSE F&O Security-in-Ban gate (MWPL >= 95%) before staging fresh F&O legs
+		const banInfo = await derivativesService
+			.getNseFoBannedSymbols()
+			.catch(() => ({ symbols: new Set<string>() }));
+		for (const leg of signal.legs) {
+			if (
+				(leg.instrumentType === "FUT" || leg.instrumentType === "CE" || leg.instrumentType === "PE") &&
+				banInfo.symbols.has(leg.symbol.toUpperCase())
+			) {
+				throw new Error(
+					`FNO_BAN_GATE_FAILED: ${leg.symbol} is currently in NSE F&O ban period (MWPL >= 95%).`,
+				);
+			}
 		}
 
 		// Institutional Leg Sequencing: Enforce BUY legs execute FIRST to secure exchange margin relief

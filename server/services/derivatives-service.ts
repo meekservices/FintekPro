@@ -467,9 +467,39 @@ const nseSession = new NseSession();
 
 // ── Main Service ──────────────────────────────────────────────────────────────
 
+/**
+ * Purpose: Deterministically parse NSE `fo_secban.csv` into an uppercase Set of banned F&O tickers.
+ * Inputs:  csvText (raw text downloaded from `nsearchives.nseindia.com/content/fo/fo_secban.csv`).
+ * Outputs: Set<string> of normalized NSE symbols currently in F&O Security-in-Ban period (MWPL >= 95%).
+ * Edge cases: Skips headers, empty lines, NIL/NONE markers, and strips CRLF / sequence numbers.
+ */
+export function parseNseFoSecBanCsv(csvText: string): Set<string> {
+	const banned = new Set<string>();
+	if (!csvText || typeof csvText !== "string") return banned;
+	const lines = csvText.split(/\r?\n/);
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		if (/Securities\s+in\s+Ban|Trade\s+Date|Sr\.?\s*No/i.test(line)) continue;
+		const parts = line.split(",");
+		const candidate = parts[parts.length - 1]?.replace(/"/g, "").trim().toUpperCase();
+		if (!candidate || candidate === "NIL" || candidate === "NONE" || candidate === "NA") continue;
+		if (/^[A-Z][A-Z0-9&-]{1,19}$/.test(candidate)) {
+			banned.add(candidate);
+		}
+	}
+	return banned;
+}
+
 class DerivativesService {
 	private cache = new Map<string, { data: any; ts: number }>();
 	private readonly CACHE_TTL = 60_000; // 1 min
+	private fnoBanCache: {
+		symbols: Set<string>;
+		source: "nse_archives" | "redis_cache" | "env_override" | "fallback_empty";
+		fetchedAt: string;
+		expiresAt: number;
+	} | null = null;
 
 	constructor() {
 		console.log(
@@ -743,6 +773,127 @@ class DerivativesService {
 	}
 
 	/**
+	 * Purpose: Fetch and cache the official NSE F&O Security-in-Ban list (`MWPL >= 95%`).
+	 *          Reads from `nsearchives.nseindia.com/content/fo/fo_secban.csv` (Cloud-Run-reachable CDN),
+	 *          layered with 15m in-memory + 30m Redis cache and optional `NSE_FNO_BAN_OVERRIDE` env CSV.
+	 * Inputs:  forceRefresh (optional boolean, default false).
+	 * Outputs: { symbols: Set<string>; source; fetchedAt }.
+	 * Edge cases: Fails safe to cached/env symbols (never throws) when archive CDN is unreachable.
+	 */
+	async getNseFoBannedSymbols(forceRefresh = false): Promise<{
+		symbols: Set<string>;
+		source: "nse_archives" | "redis_cache" | "env_override" | "fallback_empty";
+		fetchedAt: string;
+	}> {
+		const envSymbols = new Set<string>();
+		const envRaw = process.env.NSE_FNO_BAN_OVERRIDE;
+		if (envRaw) {
+			for (const s of envRaw.split(",")) {
+				const clean = s.trim().toUpperCase();
+				if (/^[A-Z][A-Z0-9&-]{1,19}$/.test(clean)) envSymbols.add(clean);
+			}
+		}
+
+		if (!forceRefresh && this.fnoBanCache && Date.now() < this.fnoBanCache.expiresAt) {
+			const merged = new Set<string>([...this.fnoBanCache.symbols, ...envSymbols]);
+			return {
+				symbols: merged,
+				source: this.fnoBanCache.source,
+				fetchedAt: this.fnoBanCache.fetchedAt,
+			};
+		}
+
+		const REDIS_KEY = "fno:nse:secban:v1";
+		if (!forceRefresh) {
+			try {
+				const { getSharedRedis } = await import("../utils/redis-client");
+				const redis = await getSharedRedis();
+				if (redis?.isOpen) {
+					const raw = await redis.get(REDIS_KEY);
+					if (raw) {
+						const parsed = JSON.parse(raw) as { symbols?: string[]; fetchedAt?: string };
+						if (Array.isArray(parsed.symbols)) {
+							const set = new Set<string>(parsed.symbols.map((s) => s.toUpperCase()));
+							const fetchedAt = parsed.fetchedAt || new Date().toISOString();
+							this.fnoBanCache = {
+								symbols: set,
+								source: "redis_cache",
+								fetchedAt,
+								expiresAt: Date.now() + 15 * 60_000,
+							};
+							return {
+								symbols: new Set<string>([...set, ...envSymbols]),
+								source: "redis_cache",
+								fetchedAt,
+							};
+						}
+					}
+				}
+			} catch {
+				/* non-fatal redis cache miss */
+			}
+		}
+
+		const fetchedAt = new Date().toISOString();
+		try {
+			const resp = await fetch("https://nsearchives.nseindia.com/content/fo/fo_secban.csv", {
+				headers: {
+					"User-Agent":
+						"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+					Accept: "text/csv,*/*",
+				},
+				signal: AbortSignal.timeout(4000),
+			});
+			if (resp.ok) {
+				const csv = await resp.text();
+				const parsed = parseNseFoSecBanCsv(csv);
+				this.fnoBanCache = {
+					symbols: parsed,
+					source: "nse_archives",
+					fetchedAt,
+					expiresAt: Date.now() + 15 * 60_000,
+				};
+				try {
+					const { getSharedRedis } = await import("../utils/redis-client");
+					const redis = await getSharedRedis();
+					if (redis?.isOpen) {
+						await redis.setEx(
+							REDIS_KEY,
+							1800,
+							JSON.stringify({ symbols: Array.from(parsed), fetchedAt }),
+						);
+					}
+				} catch {
+					/* non-fatal redis cache write */
+				}
+				return {
+					symbols: new Set<string>([...parsed, ...envSymbols]),
+					source: "nse_archives",
+					fetchedAt,
+				};
+			}
+		} catch (err) {
+			logger.warn("[DerivativesService] Official NSE fo_secban.csv fetch unavailable", {
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+
+		const fallbackSource: "env_override" | "fallback_empty" =
+			envSymbols.size > 0 ? "env_override" : "fallback_empty";
+		this.fnoBanCache = {
+			symbols: new Set<string>(envSymbols),
+			source: fallbackSource,
+			fetchedAt,
+			expiresAt: Date.now() + 5 * 60_000,
+		};
+		return {
+			symbols: new Set<string>(envSymbols),
+			source: fallbackSource,
+			fetchedAt,
+		};
+	}
+
+	/**
 	 * Checks whether an F&O underlying symbol is currently in the SEBI / NSE F&O ban period (MWPL >= 95%)
 	 * or approaching critical limits (MWPL >= 85%).
 	 * When banned, no new positions can be initiated by market participants, so POTD must disqualify the candidate.
@@ -758,8 +909,22 @@ class DerivativesService {
 			return { isBanned: false, mwplPct: 0 };
 		}
 
+		// 1. Official NSE Security-in-Ban archive (MWPL >= 95%)
 		try {
-			// Query live OI analysis to check extreme concentration or skew
+			const banList = await this.getNseFoBannedSymbols();
+			if (banList.symbols.has(sym)) {
+				return {
+					isBanned: true,
+					mwplPct: 96,
+					reason: `${sym} is in official NSE F&O Security-in-Ban period (MWPL >= 95%)`,
+				};
+			}
+		} catch {
+			/* fall through to OI concentration check */
+		}
+
+		try {
+			// 2. Query live OI analysis to check extreme concentration or skew
 			const oi = await this.getOIAnalysis(sym).catch(() => null);
 			if (oi && oi.pcr) {
 				// Extreme outlier PCR with elevated OI suggests extreme imbalance or circuit freeze
@@ -1193,6 +1358,134 @@ class DerivativesService {
 		const cached = this.getCached<FuturesData[]>(cacheKey);
 		if (cached) return cached;
 
+		// ── Tier 0: Licensed Upstox F&O quotes + Option-Chain OI Delta (Cloud-Run safe) ──
+		try {
+			if (upstoxMarketDataService.isReady()) {
+				const upper = symbol.toUpperCase().trim();
+				const [spotPrice, chainRes] = await Promise.all([
+					this.getSpotPrice(upper),
+					upstoxMarketDataService.getOptionChain(upper).catch(() => null),
+				]);
+				let totalOi = 0;
+				let totalPrevOi = 0;
+				let totalVol = 0;
+				if (chainRes?.success && Array.isArray(chainRes.data)) {
+					for (const row of chainRes.data) {
+						const cMd = row.call_options?.market_data;
+						const pMd = row.put_options?.market_data;
+						if (cMd) {
+							totalOi += Number(cMd.oi || 0);
+							totalPrevOi += Number(cMd.prev_oi || 0);
+							totalVol += Number(cMd.volume || 0);
+						}
+						if (pMd) {
+							totalOi += Number(pMd.oi || 0);
+							totalPrevOi += Number(pMd.prev_oi || 0);
+							totalVol += Number(pMd.volume || 0);
+						}
+					}
+				}
+				const aggregateOiChange = totalPrevOi > 0 ? totalOi - totalPrevOi : 0;
+
+				// Try active FUT contracts synced in PostgreSQL `derivative_contracts`
+				const futRows: Array<{
+					instrumentKey: string;
+					tradingsymbol: string;
+					expiryDate: string;
+				}> = [];
+				try {
+					const { db } = await import("../db");
+					const { derivativeContracts } = await import("@shared/schema");
+					const { and, asc, eq, gte, inArray } = await import("drizzle-orm");
+					const todayIso = new Date().toISOString().split("T")[0];
+					const rows = await db
+						.select({
+							instrumentKey: derivativeContracts.instrumentKey,
+							tradingsymbol: derivativeContracts.tradingsymbol,
+							expiryDate: derivativeContracts.expiryDate,
+						})
+						.from(derivativeContracts)
+						.where(
+							and(
+								eq(derivativeContracts.underlyingSymbol, upper),
+								inArray(derivativeContracts.instrumentType, ["FUT", "FUTIDX", "FUTSTK"]),
+								gte(derivativeContracts.expiryDate, todayIso),
+							),
+						)
+						.orderBy(asc(derivativeContracts.expiryDate))
+						.limit(3);
+					futRows.push(...rows);
+				} catch {
+					/* non-fatal if derivative_contracts table empty */
+				}
+
+				if (futRows.length > 0 && spotPrice > 0) {
+					const liveResults: FuturesData[] = [];
+					for (const fut of futRows) {
+						const qRes = await upstoxMarketDataService
+							.getFullQuote(fut.instrumentKey, "NSE")
+							.catch(() => null);
+						const q = qRes?.success ? qRes.data : undefined;
+						if (q && q.last_price > 0) {
+							const basis = Number((q.last_price - spotPrice).toFixed(2));
+							liveResults.push({
+								symbol: fut.tradingsymbol,
+								expiryDate: fut.expiryDate,
+								lastPrice: q.last_price,
+								change: q.change ?? 0,
+								pChange: q.change_percent ?? 0,
+								openInterest: q.open_interest ?? totalOi,
+								changeinOpenInterest: aggregateOiChange,
+								totalTradedVolume: q.volume ?? totalVol,
+								underlyingValue: spotPrice,
+								premium: basis,
+								basis,
+								basisPct: Number(((basis / spotPrice) * 100).toFixed(2)),
+								dataSource: "upstox",
+							});
+						}
+					}
+					if (liveResults.length > 0) {
+						this.setCached(cacheKey, liveResults);
+						return liveResults;
+					}
+				}
+
+				// Fallback inside Tier 0: anchor near-month contract to real Upstox spot & option-chain OI delta
+				if (spotPrice > 0 && totalOi > 0) {
+					const spotQuote = await upstoxMarketDataService
+						.getFullQuote(upper, "NSE")
+						.catch(() => null);
+					const expiries = await this.getExpiryDates(upper);
+					const nearExpiry = expiries[0] ?? new Date().toISOString().split("T")[0];
+					const dte = Math.max(1, this.daysToExpiry(nearExpiry));
+					const carry = Number((spotPrice * 0.065 * (dte / 365)).toFixed(2));
+					const futPrice = Number((spotPrice + carry).toFixed(2));
+					const upstoxResult: FuturesData[] = [
+						{
+							symbol: `${upper}CUR`,
+							expiryDate: nearExpiry,
+							lastPrice: futPrice,
+							change: spotQuote?.success ? (spotQuote.data?.change ?? 0) : 0,
+							pChange: spotQuote?.success ? (spotQuote.data?.change_percent ?? 0) : 0,
+							openInterest: totalOi,
+							changeinOpenInterest: aggregateOiChange,
+							totalTradedVolume: totalVol,
+							underlyingValue: spotPrice,
+							premium: carry,
+							basis: carry,
+							basisPct: Number(((carry / spotPrice) * 100).toFixed(2)),
+							dataSource: "upstox",
+						},
+					];
+					this.setCached(cacheKey, upstoxResult);
+					return upstoxResult;
+				}
+			}
+		} catch {
+			/* fall through to NSE / deterministic reference tiers */
+		}
+
 		// ── Tier 1: NSE real futures data ────────────────────────────────────
 		try {
 			const nseData = await this.fetchNSEFutures(symbol);
@@ -1239,33 +1532,31 @@ class DerivativesService {
 			/* fall through */
 		}
 
-		// ── Tier 2/3: synthetic with real spot price ─────────────────────────
+		// ── Tier 3: deterministic cost-of-carry reference fallback (zero Math.random) ──
 		const spotPrice = await this.getSpotPrice(symbol);
 		const expiries = await this.getExpiryDates(symbol);
 		const monthly = expiries.filter((_, i) => i % 4 === 0).slice(0, 3);
 		const labels = ["Current", "Next", "Far"];
 
 		const result: FuturesData[] = monthly.map((expiry, i) => {
-			const dte = this.daysToExpiry(expiry);
-			const carry = spotPrice * 0.065 * (dte / 365);
-			const noise = (Math.random() - 0.5) * spotPrice * 0.003;
-			const futPrice = spotPrice + carry + noise;
-			const basis = futPrice - spotPrice;
+			const dte = Math.max(0, this.daysToExpiry(expiry));
+			const carry = Number((spotPrice * 0.065 * (dte / 365)).toFixed(2));
+			const futPrice = Number((spotPrice + carry).toFixed(2));
+			const basis = Number((futPrice - spotPrice).toFixed(2));
 			return {
 				symbol: `${symbol}${labels[i].toUpperCase().slice(0, 3)}`,
 				expiryDate: expiry,
-				lastPrice: Math.round(futPrice * 100) / 100,
-				change:
-					Math.round((Math.random() - 0.5) * spotPrice * 0.01 * 100) / 100,
-				pChange: Math.round((Math.random() - 0.5) * 1 * 100) / 100,
-				openInterest: Math.floor(Math.random() * 800_000) + 100_000,
-				changeinOpenInterest: Math.floor((Math.random() - 0.5) * 30_000),
-				totalTradedVolume: Math.floor(Math.random() * 400_000),
+				lastPrice: futPrice,
+				change: 0,
+				pChange: 0,
+				openInterest: 100_000,
+				changeinOpenInterest: 0,
+				totalTradedVolume: 0,
 				underlyingValue: spotPrice,
-				premium: Math.round(basis * 100) / 100,
-				basis: Math.round(basis * 100) / 100,
-				basisPct: Math.round((basis / spotPrice) * 10000) / 100,
-				dataSource: "synthetic",
+				premium: basis,
+				basis,
+				basisPct: spotPrice > 0 ? Math.round((basis / spotPrice) * 10000) / 100 : 0,
+				dataSource: "reference_fallback",
 			};
 		});
 

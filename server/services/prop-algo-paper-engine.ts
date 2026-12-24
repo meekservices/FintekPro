@@ -41,6 +41,7 @@ import {
 } from "./prop-trade-outcome-learner";
 import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import { evaluateExchangeSurveillanceGate } from "./picks-data-quality-sentinel";
+import { classifyFnoBuildup, type FnoBuildupType } from "./derivatives/fno-buildup-engine";
 import {
 	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
@@ -48,7 +49,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.3.0";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.4.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -1467,6 +1468,192 @@ export function evaluateEquityFrictionExpectancyGate(params: {
 }
 
 /**
+ * Purpose: Deterministically adjust expected entry slippage using live L1 bid-ask spread
+ *          and L5 orderbook depth impact, vetoing excessively wide/illiquid orderbooks.
+ * Inputs:  symbol, baseSlippageBps, optional spreadBps, orderNotionalInr, top5AskNotionalInr,
+ *          isLowVolEtf, isDefensiveCashPark.
+ * Outputs: { allowed, effectiveSlippageBps, maxAllowedSpreadBps, depthImpactBps, reason }.
+ * Edge cases: Falls back cleanly to baseSlippageBps when L1 spread is unavailable; enforces
+ *             tighter 50 bps spread ceiling on defensive cash-park shields.
+ */
+export function computeOrderbookAwareSlippageBps(params: {
+	symbol: string;
+	baseSlippageBps: number;
+	spreadBps?: number | null;
+	orderNotionalInr?: number | null;
+	top5AskNotionalInr?: number | null;
+	isLowVolEtf?: boolean;
+	isDefensiveCashPark?: boolean;
+}): {
+	allowed: boolean;
+	effectiveSlippageBps: number;
+	maxAllowedSpreadBps: number;
+	depthImpactBps: number;
+	reason: string;
+} {
+	const upper = params.symbol.toUpperCase().trim();
+	const isEtf = params.isLowVolEtf === true || /(BEES|IETF|ETF)$/i.test(upper);
+	const maxAllowedSpreadBps = params.isDefensiveCashPark
+		? 50
+		: isEtf
+			? 85
+			: 65;
+
+	if (
+		typeof params.spreadBps !== "number" ||
+		!Number.isFinite(params.spreadBps) ||
+		params.spreadBps <= 0
+	) {
+		return {
+			allowed: true,
+			effectiveSlippageBps: params.baseSlippageBps,
+			maxAllowedSpreadBps,
+			depthImpactBps: 0,
+			reason: "Fallback baseline slippage (no live L1 depth)",
+		};
+	}
+
+	if (params.spreadBps > maxAllowedSpreadBps) {
+		const estSlippage = Math.round((params.spreadBps / 2 + 5) * 100) / 100;
+		return {
+			allowed: false,
+			effectiveSlippageBps: estSlippage,
+			maxAllowedSpreadBps,
+			depthImpactBps: 0,
+			reason: `Wide L1 spread veto (${upper}): ${params.spreadBps.toFixed(1)} bps > max ${maxAllowedSpreadBps} bps`,
+		};
+	}
+
+	let depthImpactBps = 0;
+	if (
+		typeof params.orderNotionalInr === "number" &&
+		Number.isFinite(params.orderNotionalInr) &&
+		params.orderNotionalInr > 0 &&
+		typeof params.top5AskNotionalInr === "number" &&
+		Number.isFinite(params.top5AskNotionalInr) &&
+		params.top5AskNotionalInr > 0 &&
+		params.orderNotionalInr > 0.25 * params.top5AskNotionalInr
+	) {
+		const rawImpact = (params.orderNotionalInr / params.top5AskNotionalInr - 0.25) * 20;
+		depthImpactBps = Math.min(50, Number(rawImpact.toFixed(2)));
+	}
+
+	const effectiveSlippageBps = Number(
+		Math.max(params.baseSlippageBps * 0.6, params.spreadBps / 2 + depthImpactBps + 3).toFixed(2),
+	);
+	return {
+		allowed: true,
+		effectiveSlippageBps,
+		maxAllowedSpreadBps,
+		depthImpactBps,
+		reason: `L1/L5 orderbook slippage (${upper}): spread ${params.spreadBps.toFixed(1)} bps, depth impact ${depthImpactBps.toFixed(1)} bps -> ${effectiveSlippageBps} bps`,
+	};
+}
+
+/**
+ * Purpose: Align proposed directional equity/F&O entries with deterministic 4-quadrant
+ *          institutional Open Interest buildup classification.
+ * Inputs:  symbol, segment, proposedDirection, optional priceChangePct, oiChangePct, buildup.
+ * Outputs: { allowed, sizingMultiplier, pivotToNeutralOrOpposite, buildup, reason }.
+ * Edge cases: Blocks/pivots NSE_FO trades directly opposing fresh SHORT_BUILDUP / LONG_BUILDUP;
+ *             penalizes or vetoes NSE_EQ longs into severe institutional short buildup.
+ */
+export function evaluateFnoOiBuildupAlignment(params: {
+	symbol: string;
+	segment: PaperSegment;
+	proposedDirection: "BULLISH" | "BEARISH" | "NEUTRAL";
+	priceChangePct?: number | null;
+	oiChangePct?: number | null;
+	buildup?: FnoBuildupType | null;
+}): {
+	allowed: boolean;
+	sizingMultiplier: number;
+	pivotToNeutralOrOpposite: boolean;
+	buildup: FnoBuildupType;
+	reason: string;
+} {
+	const resolvedBuildup: FnoBuildupType =
+		params.buildup ??
+		classifyFnoBuildup(params.priceChangePct ?? 0, params.oiChangePct ?? 0).buildup;
+	const oiPct = params.oiChangePct ?? 0;
+	const pricePct = params.priceChangePct ?? 0;
+
+	if (params.segment === "NSE_FO") {
+		if (params.proposedDirection === "BULLISH" && resolvedBuildup === "SHORT_BUILDUP") {
+			return {
+				allowed: false,
+				sizingMultiplier: 0,
+				pivotToNeutralOrOpposite: true,
+				buildup: resolvedBuildup,
+				reason: `F&O OI gate (${params.symbol}): blocking bullish spread into fresh SHORT_BUILDUP`,
+			};
+		}
+		if (params.proposedDirection === "BEARISH" && resolvedBuildup === "LONG_BUILDUP") {
+			return {
+				allowed: false,
+				sizingMultiplier: 0,
+				pivotToNeutralOrOpposite: true,
+				buildup: resolvedBuildup,
+				reason: `F&O OI gate (${params.symbol}): blocking bearish spread into fresh LONG_BUILDUP`,
+			};
+		}
+		if (
+			(params.proposedDirection === "BULLISH" && resolvedBuildup === "LONG_BUILDUP") ||
+			(params.proposedDirection === "BEARISH" && resolvedBuildup === "SHORT_BUILDUP")
+		) {
+			return {
+				allowed: true,
+				sizingMultiplier: 1.08,
+				pivotToNeutralOrOpposite: false,
+				buildup: resolvedBuildup,
+				reason: `F&O OI confirmation (${params.symbol}): ${resolvedBuildup} aligns with ${params.proposedDirection} bias (1.08x)`,
+			};
+		}
+		if (
+			(params.proposedDirection === "BULLISH" && resolvedBuildup === "SHORT_COVERING") ||
+			(params.proposedDirection === "BEARISH" && resolvedBuildup === "LONG_UNWINDING")
+		) {
+			return {
+				allowed: true,
+				sizingMultiplier: 0.92,
+				pivotToNeutralOrOpposite: false,
+				buildup: resolvedBuildup,
+				reason: `F&O OI caution (${params.symbol}): ${resolvedBuildup} indicates covering/unwinding (0.92x)`,
+			};
+		}
+	}
+
+	if (params.segment === "NSE_EQ" && params.proposedDirection === "BULLISH") {
+		if (resolvedBuildup === "SHORT_BUILDUP" && oiPct >= 6.0 && pricePct <= -1.0) {
+			return {
+				allowed: false,
+				sizingMultiplier: 0,
+				pivotToNeutralOrOpposite: false,
+				buildup: resolvedBuildup,
+				reason: `Cash/F&O OI veto (${params.symbol}): severe SHORT_BUILDUP (OI +${oiPct.toFixed(1)}%, price ${pricePct.toFixed(2)}%)`,
+			};
+		}
+		if (resolvedBuildup === "SHORT_BUILDUP" && oiPct >= 3.0) {
+			return {
+				allowed: true,
+				sizingMultiplier: 0.65,
+				pivotToNeutralOrOpposite: false,
+				buildup: resolvedBuildup,
+				reason: `Cash/F&O OI throttle (${params.symbol}): moderate SHORT_BUILDUP (0.65x sizing)`,
+			};
+		}
+	}
+
+	return {
+		allowed: true,
+		sizingMultiplier: 1.0,
+		pivotToNeutralOrOpposite: false,
+		buildup: resolvedBuildup,
+		reason: `F&O OI neutral (${params.symbol}): ${resolvedBuildup}`,
+	};
+}
+
+/**
  * Macro Event-Volatility Buffer (RBI MPC / US FOMC / Earnings Window + live CMCB macro regime).
  * Halves single-stock directional sizing (0.50x) when a macro policy/event window is active,
  * and throttles to 0.65x when live CMCB flags GLOBAL_RISK_OFF, LIQUIDITY_CONTRACTION, or a critical tripwire.
@@ -2090,6 +2277,8 @@ export function buildSequencedOptionSpreadBasket(params: {
 	pcr?: number;
 	/** Optional TCA rolling slippage bps override per leg (defaults to DEFAULT_INDIA_SLIPPAGE_BPS) */
 	slippageBpsPerLeg?: number;
+	/** Optional live 4-quadrant F&O Open Interest buildup classification */
+	oiBuildup?: FnoBuildupType | null;
 	/** Optional live Upstox option-chain quotes keyed by `${strike}:${CE|PE}` */
 	optionChainQuotes?: ReadonlyMap<
 		string,
@@ -2134,16 +2323,43 @@ export function buildSequencedOptionSpreadBasket(params: {
 		return Number(Math.max(4, params.spotPrice * pct).toFixed(2));
 	};
 
-	const useIronCondor =
+	let useIronCondor =
 		params.regime === "CHOPPY_ROTATION" ||
 		params.regime === "HIGH_VOL_STRESS" ||
 		params.regime === "CRISIS_SHOCK";
-	const useBearishCreditVertical =
+	let useBearishCreditVertical =
 		params.regime === "TRENDING_BEARISH" && Math.abs(params.dayChangePct) <= 1.8;
 	const useBearishBreakdownDebit =
 		params.regime === "TRENDING_BEARISH" && params.dayChangePct < -1.8;
-	const useCreditVertical =
+	let useCreditVertical =
 		params.regime === "TRENDING_CALM" && Math.abs(params.dayChangePct) <= 1.6;
+	let oiForcedBullishCredit = false;
+	let oiForcedBearishCredit = false;
+
+	// Pivot away from naive spot direction when institutional OI buildup directly opposes it
+	if (!useIronCondor && params.oiBuildup) {
+		const wouldBeBullish =
+			!useBearishCreditVertical && !useBearishBreakdownDebit && isBullish;
+		const wouldBeBearish =
+			useBearishCreditVertical || useBearishBreakdownDebit || !isBullish;
+		if (params.oiBuildup === "SHORT_BUILDUP" && wouldBeBullish) {
+			if (Math.abs(params.dayChangePct) <= 1.2) {
+				useIronCondor = true;
+			} else {
+				useBearishCreditVertical = true;
+				useCreditVertical = false;
+				oiForcedBearishCredit = true;
+			}
+		} else if (params.oiBuildup === "LONG_BUILDUP" && wouldBeBearish) {
+			if (Math.abs(params.dayChangePct) <= 1.2) {
+				useIronCondor = true;
+			} else {
+				useBearishCreditVertical = false;
+				useCreditVertical = true;
+				oiForcedBullishCredit = true;
+			}
+		}
+	}
 
 	type RawLegSpec = {
 		contractSymbol: string;
@@ -2206,19 +2422,20 @@ export function buildSequencedOptionSpreadBasket(params: {
 			{ contractSymbol: `${upper}${expiryTag}${wingStrike}${optType}`, instrumentKey: resolveOptionInstrumentKey(wingStrike, optType), side: "buy", optionType: optType, strikePrice: wingStrike, price: wingPrem },
 		];
 	} else if (useCreditVertical) {
+		const effectiveBullish = oiForcedBullishCredit ? true : isBullish;
 		const shortStep = 1;
 		const wingStep = 3;
-		const optType: "CE" | "PE" = isBullish ? "PE" : "CE";
-		const shortStrike = isBullish
+		const optType: "CE" | "PE" = effectiveBullish ? "PE" : "CE";
+		const shortStrike = effectiveBullish
 			? atmStrike - spec.strikeStep * shortStep
 			: atmStrike + spec.strikeStep * shortStep;
-		const wingStrike = isBullish
+		const wingStrike = effectiveBullish
 			? atmStrike - spec.strikeStep * wingStep
 			: atmStrike + spec.strikeStep * wingStep;
 		const shortPrem = resolveOptionPrice(shortStrike, optType, shortStep);
 		const wingPrem = resolveOptionPrice(wingStrike, optType, wingStep);
 
-		strategyName = isBullish ? "Bull Put Credit Spread" : "Bear Call Credit Spread";
+		strategyName = effectiveBullish ? "Bull Put Credit Spread" : "Bear Call Credit Spread";
 		structureType = "NET_CREDIT";
 		popPct = 72;
 		widthPoints = spec.strikeStep * (wingStep - shortStep);
@@ -2230,7 +2447,7 @@ export function buildSequencedOptionSpreadBasket(params: {
 		];
 	} else {
 		// Default / Strong Breakout: Bull Call Spread or Bear Put Spread (100% backward-compatible)
-		const forceBearishDebit = useBearishBreakdownDebit;
+		const forceBearishDebit = oiForcedBearishCredit ? false : useBearishBreakdownDebit;
 		const optionType: "CE" | "PE" = forceBearishDebit ? "PE" : isBullish ? "CE" : "PE";
 		const hedgeStrike = atmStrike;
 		const shortStrike = optionType === "CE" ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
@@ -2456,6 +2673,17 @@ class PropAlgoPaperEngine {
 	private liveUsdInrRate = USD_INR_RATE;
 	private currentCycleOrders: Array<{ engineId: string; symbol: string; action: "BUY" | "SELL" }> = [];
 	private lastRegimeSnapshot: IntradayRegimeSnapshot | null = null;
+	private lastMicrostructureSnapshot: {
+		niftyOiBuildup: FnoBuildupType | null;
+		bankNiftyOiBuildup: FnoBuildupType | null;
+		avgIndiaSpreadBps: number | null;
+		fnoBannedCount: number;
+	} = {
+		niftyOiBuildup: null,
+		bankNiftyOiBuildup: null,
+		avgIndiaSpreadBps: null,
+		fnoBannedCount: 0,
+	};
 
 	/**
 	 * Refreshes the live USD/INR FX spot rate from FintekPro's verified macro SSOT
@@ -2713,8 +2941,36 @@ class PropAlgoPaperEngine {
 	 */
 	private async fetchLivePrices(
 		symbols: string[],
-	): Promise<Map<string, { price: number; dayChangePct: number; isin: string | null }>> {
-		const map = new Map<string, { price: number; dayChangePct: number; isin: string | null }>();
+	): Promise<
+		Map<
+			string,
+			{
+				price: number;
+				dayChangePct: number;
+				isin: string | null;
+				bidPrice?: number;
+				askPrice?: number;
+				spreadBps?: number;
+				vwap?: number;
+				top5AskNotionalInr?: number;
+				pctFromCircuitBand?: number;
+			}
+		>
+	> {
+		const map = new Map<
+			string,
+			{
+				price: number;
+				dayChangePct: number;
+				isin: string | null;
+				bidPrice?: number;
+				askPrice?: number;
+				spreadBps?: number;
+				vwap?: number;
+				top5AskNotionalInr?: number;
+				pctFromCircuitBand?: number;
+			}
+		>();
 		if (symbols.length === 0) return map;
 
 		const usUniverse = new Set<string>(
@@ -2743,10 +2999,19 @@ class PropAlgoPaperEngine {
 								? Number((((liveUsd - prevCloseUsd) / prevCloseUsd) * 100).toFixed(3))
 								: 0;
 						if (Number.isFinite(liveUsd) && liveUsd > 0) {
+							const usSpreadBps =
+								ask > 0 && bid > 0 && ask >= bid
+									? Math.round(((ask - bid) / ((ask + bid) / 2)) * 10_000 * 100) / 100
+									: undefined;
+							const vwapUsd = Number(snap?.dailyBar?.vw || 0);
 							map.set(sym, {
 								price: Number((liveUsd * this.liveUsdInrRate).toFixed(4)),
 								dayChangePct,
 								isin: null,
+								bidPrice: bid > 0 ? Number((bid * this.liveUsdInrRate).toFixed(4)) : undefined,
+								askPrice: ask > 0 ? Number((ask * this.liveUsdInrRate).toFixed(4)) : undefined,
+								spreadBps: usSpreadBps,
+								vwap: vwapUsd > 0 ? Number((vwapUsd * this.liveUsdInrRate).toFixed(4)) : undefined,
 							});
 						}
 					}
@@ -2794,6 +3059,12 @@ class PropAlgoPaperEngine {
 								price: Number(q.last_price.toFixed(4)),
 								dayChangePct: Number(q.change_percent) || 0,
 								isin: q.isin ?? null,
+								bidPrice: q.bid_price,
+								askPrice: q.ask_price,
+								spreadBps: q.spread_bps,
+								vwap: q.vwap,
+								top5AskNotionalInr: q.top5_ask_notional,
+								pctFromCircuitBand: q.pct_from_circuit_band,
 							});
 						}
 					}
@@ -3633,6 +3904,30 @@ class PropAlgoPaperEngine {
 		const priceMap = await this.fetchLivePrices(allUniverseSymbols);
 		const accounts = await this.markToMarketAll(priceMap);
 
+		// Compute average India L1 bid-ask spread telemetry & load official NSE F&O Security-in-Ban list once per cycle
+		const indiaSpreadValues = Array.from(priceMap.entries())
+			.filter(([sym, q]) => !DEFAULT_ENGINE_SEEDS.filter((s) => s.market === "us").some((s) => (s.universe as readonly string[]).includes(sym)) && typeof q.spreadBps === "number" && q.spreadBps > 0)
+			.map(([, q]) => q.spreadBps as number);
+		const avgIndiaSpreadBps =
+			indiaSpreadValues.length > 0
+				? Number((indiaSpreadValues.reduce((a, b) => a + b, 0) / indiaSpreadValues.length).toFixed(2))
+				: null;
+		let fnoBannedSet = new Set<string>();
+		if (marketFilter !== "us") {
+			try {
+				const { derivativesService } = await import("./derivatives-service");
+				const banRes = await derivativesService.getNseFoBannedSymbols();
+				fnoBannedSet = banRes.symbols;
+			} catch {
+				/* non-fatal archive miss */
+			}
+		}
+		this.lastMicrostructureSnapshot = {
+			...this.lastMicrostructureSnapshot,
+			avgIndiaSpreadBps,
+			fnoBannedCount: fnoBannedSet.size,
+		};
+
 		// Institutional Multi-Strategy Volatility Targeting & Intraday Regime Classification
 		const intradayRegime = classifyIntradayMarketRegime(Array.from(priceMap.values()));
 
@@ -4089,19 +4384,45 @@ class PropAlgoPaperEngine {
 					)[0];
 					const preferredUnderlyings = ["NIFTY", "BANKNIFTY"];
 					let indexSym = preferredUnderlyings.find(
-						(u) => !activeOptionUnderlyings.has(u) && priceMap.has(u),
+						(u) => !activeOptionUnderlyings.has(u) && !fnoBannedSet.has(u) && priceMap.has(u),
 					);
 					if (!indexSym) {
-						// Fallback: check OU cointegrated stock option underlyings via longShortAlgoEngine
+						// Fallback: check OU cointegrated stock option underlyings via longShortAlgoEngine (skipping NSE F&O banned scrips)
 						try {
 							const { longShortAlgoEngine } = await import("./derivatives/long-short-algo-engine");
 							const ouSignals = await longShortAlgoEngine.getActiveSignals();
-							const pairSym = ouSignals
-								.flatMap((sig) => sig.legs.map((l) => l.symbol))
-								.find((s) => !activeOptionUnderlyings.has(s) && priceMap.has(s));
-							indexSym = pairSym ?? seed.universe.find((u) => !activeOptionUnderlyings.has(u) && priceMap.has(u));
+							const rawPairSyms = ouSignals.flatMap((sig) => sig.legs.map((l) => l.symbol));
+							const bannedCandidate = rawPairSyms.find((s) => fnoBannedSet.has(s.toUpperCase()));
+							if (bannedCandidate) {
+								rmsBlocked++;
+								logger.warn("[PropAlgoPaperEngine] Blocked stock-option underlying in NSE F&O ban period", {
+									event: "PROP_PAPER_FNO_BAN_BLOCKED",
+									engineId: seed.engineId,
+									symbol: bannedCandidate,
+									status: "blocked",
+								});
+							}
+							const pairSym = rawPairSyms.find(
+								(s) =>
+									!activeOptionUnderlyings.has(s) &&
+									!fnoBannedSet.has(s.toUpperCase()) &&
+									priceMap.has(s),
+							);
+							indexSym =
+								pairSym ??
+								seed.universe.find(
+									(u) =>
+										!activeOptionUnderlyings.has(u) &&
+										!fnoBannedSet.has(u.toUpperCase()) &&
+										priceMap.has(u),
+								);
 						} catch {
-							indexSym = seed.universe.find((u) => !activeOptionUnderlyings.has(u) && priceMap.has(u));
+							indexSym = seed.universe.find(
+								(u) =>
+									!activeOptionUnderlyings.has(u) &&
+									!fnoBannedSet.has(u.toUpperCase()) &&
+									priceMap.has(u),
+							);
 						}
 					}
 					const spotQuote = indexSym ? priceMap.get(indexSym) : undefined;
@@ -4122,6 +4443,8 @@ class PropAlgoPaperEngine {
 							}
 						>();
 						let livePcr: number | undefined;
+						let totalChainOi = 0;
+						let totalChainPrevOi = 0;
 						try {
 							const { upstoxMarketDataService } = await import("./upstox-market-data-service");
 							if (upstoxMarketDataService.isReady()) {
@@ -4131,6 +4454,14 @@ class PropAlgoPaperEngine {
 										const k = Math.round(Number(row.strike_price));
 										if (livePcr === undefined && typeof row.pcr === "number" && Number.isFinite(row.pcr)) {
 											livePcr = row.pcr;
+										}
+										if (row.call_options?.market_data) {
+											totalChainOi += Number(row.call_options.market_data.oi ?? 0);
+											totalChainPrevOi += Number(row.call_options.market_data.prev_oi ?? 0);
+										}
+										if (row.put_options?.market_data) {
+											totalChainOi += Number(row.put_options.market_data.oi ?? 0);
+											totalChainPrevOi += Number(row.put_options.market_data.prev_oi ?? 0);
 										}
 										if (row.call_options?.market_data?.ltp) {
 											liveOptionQuotes.set(`${k}:CE`, {
@@ -4163,6 +4494,29 @@ class PropAlgoPaperEngine {
 							/* non-fatal fallback to deterministic VRP curve in paper mode */
 						}
 
+						const chainOiChangePct =
+							totalChainPrevOi > 0
+								? Number((((totalChainOi - totalChainPrevOi) / totalChainPrevOi) * 100).toFixed(2))
+								: 0;
+						const liveOiBuildup =
+							totalChainPrevOi > 0
+								? classifyFnoBuildup(spotQuote.dayChangePct, chainOiChangePct).buildup
+								: "NEUTRAL";
+						if (indexSym === "NIFTY") {
+							this.lastMicrostructureSnapshot.niftyOiBuildup = liveOiBuildup;
+						} else if (indexSym === "BANKNIFTY") {
+							this.lastMicrostructureSnapshot.bankNiftyOiBuildup = liveOiBuildup;
+						}
+
+						const oiAlignment = evaluateFnoOiBuildupAlignment({
+							symbol: indexSym,
+							segment: "NSE_FO",
+							proposedDirection: spotQuote.dayChangePct >= 0 ? "BULLISH" : "BEARISH",
+							priceChangePct: spotQuote.dayChangePct,
+							oiChangePct: chainOiChangePct,
+							buildup: liveOiBuildup,
+						});
+
 						const eventGuard = evaluateMacroEventRiskMultiplier();
 						const spreadModifiers = propTradeOutcomeLearner.getEntryModifiersSync({
 							engineId: seed.engineId,
@@ -4170,9 +4524,10 @@ class PropAlgoPaperEngine {
 							regime: intradayRegime.regime,
 							segment: "NSE_FO",
 						});
+						const oiSizeFactor = oiAlignment.allowed ? oiAlignment.sizingMultiplier : 0.85;
 						const effectiveSpreadMult = Math.min(
 							1.15,
-							Math.max(0.35, sizingMultiplier * profitTargetGuard.multiplier * spreadModifiers.combinedMultiplier),
+							Math.max(0.35, sizingMultiplier * profitTargetGuard.multiplier * spreadModifiers.combinedMultiplier * oiSizeFactor),
 						);
 						const perBasketCapital =
 							activeOptionUnderlyings.size === 0
@@ -4189,6 +4544,7 @@ class PropAlgoPaperEngine {
 									: intradayRegime.regime,
 							breadthRatio: intradayRegime.breadthRatio,
 							pcr: livePcr,
+							oiBuildup: liveOiBuildup,
 							slippageBpsPerLeg: spreadModifiers.effectiveSlippageBps,
 							optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
 						});
@@ -4478,13 +4834,22 @@ class PropAlgoPaperEngine {
 						continue;
 					}
 
-					// Pre-trade NSE/BSE Exchange Surveillance Gate (ASM Stage II+, GSM Stage I+, circuit band proximity)
+					// Pre-trade NSE/BSE Exchange Surveillance Gate (ASM Stage II+, GSM Stage I+, circuit band proximity, L1 spread ceiling)
+					const chosenQuoteSnap = priceMap.get(chosen.symbol);
+					const isLowVolEtfEarly = NON_EQUITY_ZERO_STT_ETFS.has(chosen.symbol.toUpperCase());
+					const isDefensiveCashParkFlag =
+						seed.engineId === "model-portfolio-core" &&
+						(chosen.symbol === "LIQUIDBEES" || chosen.symbol === "LIQUIDETF");
 					const survGate = evaluateExchangeSurveillanceGate({
 						asmStage: (chosen as { asmStage?: number | null }).asmStage ?? null,
 						gsmStage: (chosen as { gsmStage?: number | null }).gsmStage ?? null,
 						pctFromCircuitBand:
+							chosenQuoteSnap?.pctFromCircuitBand ??
 							(chosen as { pctFromCircuitBand?: number | null })
-								.pctFromCircuitBand ?? null,
+								.pctFromCircuitBand ??
+							null,
+						spreadBps: chosenQuoteSnap?.spreadBps ?? null,
+						maxSpreadBps: isDefensiveCashParkFlag ? 50 : isLowVolEtfEarly ? 85 : 65,
 					});
 					if (!survGate.passed) {
 						rmsBlocked++;
@@ -4548,7 +4913,17 @@ class PropAlgoPaperEngine {
 						baseDeployableCash * combinedDynamicMult,
 						maxLegNotional,
 					);
-					const slippageBps = entryModifiers.effectiveSlippageBps;
+					const isLowVolEtf = NON_EQUITY_ZERO_STT_ETFS.has(chosen.symbol.toUpperCase());
+					const orderbookCheck = computeOrderbookAwareSlippageBps({
+						symbol: chosen.symbol,
+						baseSlippageBps: entryModifiers.effectiveSlippageBps,
+						spreadBps: chosenQuoteSnap?.spreadBps,
+						orderNotionalInr: deployableCash,
+						top5AskNotionalInr: chosenQuoteSnap?.top5AskNotionalInr,
+						isLowVolEtf,
+						isDefensiveCashPark: isDefensiveCashParkFlag,
+					});
+					const slippageBps = orderbookCheck.effectiveSlippageBps;
 					const qty = Math.floor(deployableCash / (chosen.price * (1 + slippageBps / 10000)));
 
 					// Cross-Pod Aggregate Concentration Guard (max 20% symbol / 35% sector across regional desk)
@@ -4584,8 +4959,7 @@ class PropAlgoPaperEngine {
 						/* non-fatal fallback to volatility proxy */
 					}
 
-					const isLowVolEtf = NON_EQUITY_ZERO_STT_ETFS.has(chosen.symbol.toUpperCase());
-					const chosenDayChange = priceMap.get(chosen.symbol)?.dayChangePct ?? 0;
+					const chosenDayChange = chosenQuoteSnap?.dayChangePct ?? 0;
 					const volStops = computeVolatilityScaledStops({
 						entryPrice: chosen.price,
 						dayChangePct: chosenDayChange,
@@ -4602,12 +4976,20 @@ class PropAlgoPaperEngine {
 						targetPrice: effectiveTarget,
 						quantity: Math.max(1, qty),
 						slippageBps,
-						isDefensiveCashPark:
-							seed.engineId === "model-portfolio-core" &&
-							(chosen.symbol === "LIQUIDBEES" || chosen.symbol === "LIQUIDETF"),
+						isDefensiveCashPark: isDefensiveCashParkFlag,
 					});
 
-					if (!concGuard.allowed) {
+					if (!orderbookCheck.allowed) {
+						noQualifiedSetup++;
+						logger.info("[PropAlgoPaperEngine] Skipped entry exceeding L1 bid-ask spread ceiling", {
+							event: "PROP_PAPER_ORDERBOOK_SPREAD_BLOCKED",
+							engineId: seed.engineId,
+							symbol: chosen.symbol,
+							spreadBps: chosenQuoteSnap?.spreadBps,
+							maxAllowedSpreadBps: orderbookCheck.maxAllowedSpreadBps,
+							reason: orderbookCheck.reason,
+						});
+					} else if (!concGuard.allowed) {
 						rmsBlocked++;
 						logger.info("[PropAlgoPaperEngine] Blocked entry exceeding cross-pod desk concentration cap", {
 							event: "PROP_PAPER_DESK_CONCENTRATION_BLOCKED",
@@ -4637,8 +5019,8 @@ class PropAlgoPaperEngine {
 							signalPrice: chosen.price,
 							stopLossOverride: chosen.stopLoss ?? volStops.stopLossPrice,
 							targetPriceOverride: effectiveTarget,
-							slippageBpsOverride: entryModifiers.effectiveSlippageBps,
-							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, DMIE: ${domesticOverlay.posture}(${domesticOverlay.multiplier.toFixed(2)}x), Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${entryModifiers.combinedMultiplier.toFixed(2)}x (${entryModifiers.posture}, src=${entryModifiers.signalSourceMultiplier.toFixed(2)}x, reg=${entryModifiers.regimeMultiplier.toFixed(2)}x), TCA: ${entryModifiers.effectiveSlippageBps}bps, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%${realAtrPct ? " (14D)" : ""}]`,
+							slippageBpsOverride: slippageBps,
+							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, DMIE: ${domesticOverlay.posture}(${domesticOverlay.multiplier.toFixed(2)}x), Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${entryModifiers.combinedMultiplier.toFixed(2)}x (${entryModifiers.posture}, src=${entryModifiers.signalSourceMultiplier.toFixed(2)}x, reg=${entryModifiers.regimeMultiplier.toFixed(2)}x), Slippage: ${slippageBps}bps${chosenQuoteSnap?.spreadBps ? ` (L1 ${chosenQuoteSnap.spreadBps.toFixed(1)}bps)` : ""}, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%${realAtrPct ? " (14D)" : ""}]`,
 							factors: [
 								...chosen.factors,
 								`intraday_regime:${intradayRegime.regime}`,
@@ -4647,7 +5029,8 @@ class PropAlgoPaperEngine {
 								`learned_posture:${entryModifiers.posture}:${entryModifiers.combinedMultiplier.toFixed(2)}x`,
 								`learned_source_mult:${entryModifiers.signalSourceMultiplier.toFixed(2)}x`,
 								`learned_regime_mult:${entryModifiers.regimeMultiplier.toFixed(2)}x`,
-								`tca_slippage_bps:${entryModifiers.effectiveSlippageBps}`,
+								`tca_slippage_bps:${slippageBps}`,
+								...(chosenQuoteSnap?.spreadBps ? [`l1_spread_bps:${chosenQuoteSnap.spreadBps}`] : []),
 								`profit_target:${profitTargetGuard.state}:${profitTargetGuard.multiplier.toFixed(2)}x`,
 								`atr_scaled_sl_${volStops.stopDistancePct}pct`,
 								"friction_gate_4x_verified",
@@ -5979,6 +6362,7 @@ class PropAlgoPaperEngine {
 					liveUsdInr: this.liveUsdInrRate,
 					usFxReturnContributionPct,
 				},
+				microstructure: this.lastMicrostructureSnapshot,
 			},
 			driftFindings: driftTelemetry.driftFindings,
 			totalInitialCapital: Number(totalInitial.toFixed(2)),

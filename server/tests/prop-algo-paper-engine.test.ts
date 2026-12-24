@@ -617,7 +617,7 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 	});
 
 	it("enforces all 6 Live-OMS & Upstox Sandbox real-money execution safeguards (v2.1.0+)", () => {
-		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.3.0");
+		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.4.0");
 
 		// 1) Upstox 20-char tag sanitizer is deterministic & collision-free on long idempotency keys
 		const longKeyA = "long-short-derivatives:BUY:NIFTY261224500CE:S1:202612170930";

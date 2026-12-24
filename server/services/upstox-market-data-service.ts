@@ -64,9 +64,142 @@ export interface UpstoxQuote {
   open_interest?: number;
   change?: number;
   change_percent?: number;
+  /** Session VWAP (`average_price` from Upstox `/market-quote/quotes`) */
+  vwap?: number;
+  /** Best L1 bid price & quantity */
+  bid_price?: number;
+  bid_qty?: number;
+  /** Best L1 ask price & quantity */
+  ask_price?: number;
+  ask_qty?: number;
+  /** L1 bid-ask spread in basis points relative to mid price */
+  spread_bps?: number;
+  /** Aggregate notional value across top 5 bid levels (INR) */
+  top5_bid_notional?: number;
+  /** Aggregate notional value across top 5 ask levels (INR) */
+  top5_ask_notional?: number;
+  /** Exchange lower/upper circuit price limits */
+  lower_circuit_limit?: number;
+  upper_circuit_limit?: number;
+  /** Minimum % distance from nearest exchange circuit band */
+  pct_from_circuit_band?: number;
   timestamp: number;
   data_source: "UPSTOX";
   engine_version: string;
+}
+
+export interface OrderbookMicrostructure {
+  vwap?: number;
+  bid_price?: number;
+  bid_qty?: number;
+  ask_price?: number;
+  ask_qty?: number;
+  spread_bps?: number;
+  top5_bid_notional?: number;
+  top5_ask_notional?: number;
+  lower_circuit_limit?: number;
+  upper_circuit_limit?: number;
+  pct_from_circuit_band?: number;
+}
+
+/**
+ * Purpose: Deterministically extract L1/L5 bid-ask spread, orderbook depth notional,
+ *          session VWAP, and exchange circuit-band proximity from a raw Upstox full quote.
+ * Inputs:  lastPrice, optional averagePrice, depthBuy/depthSell arrays, lower/upper circuit limits.
+ * Outputs: Normalized OrderbookMicrostructure (undefined fields omitted when source data absent).
+ * Edge cases: Ignores zero/negative levels, clamps circuit distance >= 0, handles inverted quotes safely.
+ */
+export function computeOrderbookMicrostructure(params: {
+  lastPrice: number;
+  averagePrice?: number | null;
+  depthBuy?: ReadonlyArray<{ price?: number | string; quantity?: number | string }> | null;
+  depthSell?: ReadonlyArray<{ price?: number | string; quantity?: number | string }> | null;
+  lowerCircuitLimit?: number | string | null;
+  upperCircuitLimit?: number | string | null;
+}): OrderbookMicrostructure {
+  const out: OrderbookMicrostructure = {};
+
+  const avgP = Number(params.averagePrice ?? 0);
+  if (Number.isFinite(avgP) && avgP > 0) {
+    out.vwap = Number(avgP.toFixed(4));
+  }
+
+  const buyLevels = Array.isArray(params.depthBuy) ? params.depthBuy.slice(0, 5) : [];
+  const sellLevels = Array.isArray(params.depthSell) ? params.depthSell.slice(0, 5) : [];
+
+  const firstBuyPrice = Number(buyLevels[0]?.price ?? 0);
+  const firstBuyQty = Number(buyLevels[0]?.quantity ?? 0);
+  if (Number.isFinite(firstBuyPrice) && firstBuyPrice > 0) {
+    out.bid_price = Number(firstBuyPrice.toFixed(4));
+    if (Number.isFinite(firstBuyQty) && firstBuyQty >= 0) {
+      out.bid_qty = Math.floor(firstBuyQty);
+    }
+  }
+
+  const firstSellPrice = Number(sellLevels[0]?.price ?? 0);
+  const firstSellQty = Number(sellLevels[0]?.quantity ?? 0);
+  if (Number.isFinite(firstSellPrice) && firstSellPrice > 0) {
+    out.ask_price = Number(firstSellPrice.toFixed(4));
+    if (Number.isFinite(firstSellQty) && firstSellQty >= 0) {
+      out.ask_qty = Math.floor(firstSellQty);
+    }
+  }
+
+  if (out.bid_price && out.ask_price && out.ask_price >= out.bid_price) {
+    const mid = (out.ask_price + out.bid_price) / 2;
+    if (mid > 0) {
+      out.spread_bps = Math.round(((out.ask_price - out.bid_price) / mid) * 10_000 * 100) / 100;
+    }
+  }
+
+  let bidNotional = 0;
+  let hasBidNotional = false;
+  for (const lvl of buyLevels) {
+    const p = Number(lvl?.price ?? 0);
+    const q = Number(lvl?.quantity ?? 0);
+    if (Number.isFinite(p) && p > 0 && Number.isFinite(q) && q > 0) {
+      bidNotional += p * q;
+      hasBidNotional = true;
+    }
+  }
+  if (hasBidNotional) {
+    out.top5_bid_notional = Number(bidNotional.toFixed(2));
+  }
+
+  let askNotional = 0;
+  let hasAskNotional = false;
+  for (const lvl of sellLevels) {
+    const p = Number(lvl?.price ?? 0);
+    const q = Number(lvl?.quantity ?? 0);
+    if (Number.isFinite(p) && p > 0 && Number.isFinite(q) && q > 0) {
+      askNotional += p * q;
+      hasAskNotional = true;
+    }
+  }
+  if (hasAskNotional) {
+    out.top5_ask_notional = Number(askNotional.toFixed(2));
+  }
+
+  const lower = Number(params.lowerCircuitLimit ?? 0);
+  const upper = Number(params.upperCircuitLimit ?? 0);
+  if (Number.isFinite(lower) && lower > 0) out.lower_circuit_limit = Number(lower.toFixed(4));
+  if (Number.isFinite(upper) && upper > 0) out.upper_circuit_limit = Number(upper.toFixed(4));
+
+  const last = Number(params.lastPrice ?? 0);
+  if (Number.isFinite(last) && last > 0) {
+    const distances: number[] = [];
+    if (out.lower_circuit_limit && out.lower_circuit_limit > 0) {
+      distances.push(Math.max(0, ((last - out.lower_circuit_limit) / last) * 100));
+    }
+    if (out.upper_circuit_limit && out.upper_circuit_limit > 0) {
+      distances.push(Math.max(0, ((out.upper_circuit_limit - last) / last) * 100));
+    }
+    if (distances.length > 0) {
+      out.pct_from_circuit_band = Math.round(Math.min(...distances) * 1000) / 1000;
+    }
+  }
+
+  return out;
 }
 
 export interface UpstoxCdsIrdQuote {
@@ -1194,9 +1327,7 @@ class UpstoxMarketDataService {
     const key =
       exchange === "MCX"
         ? toMcxKey(symbol)
-        : exchange === "BSE"
-        ? toBseKey(symbol)
-        : toNseKey(symbol);
+        : await this.resolveInstrumentKey(symbol, exchange);
     const encodedKey = encodeURIComponent(key);
     const cacheKey = `upstox:candles:${encodedKey}:${interval}:${fromDate}:${toDate}`;
 
@@ -1270,6 +1401,130 @@ class UpstoxMarketDataService {
         meta: this._meta(t0),
       };
     }, t0);
+  }
+
+  /**
+   * Purpose: Fetch current-session intraday OHLCV candles from Upstox API v2 (`/historical-candle/intraday`).
+   * Inputs:  symbol (NSE/BSE/MCX ticker or instrument key), interval ("1minute" | "30minute"), exchange.
+   * Outputs: Chronologically ordered UpstoxServiceResult<UpstoxHistoricalCandle[]>.
+   * Edge cases: Returns inactive when Upstox token is missing; Redis caches 60s live / 900s off-market.
+   */
+  async getIntradayCandles(
+    symbol: string,
+    interval: "1minute" | "30minute" = "30minute",
+    exchange: "NSE" | "BSE" | "MCX" = "NSE"
+  ): Promise<UpstoxServiceResult<UpstoxHistoricalCandle[]>> {
+    const t0 = Date.now();
+    if (!this.isReady()) return this._inactive<UpstoxHistoricalCandle[]>();
+
+    const key =
+      exchange === "MCX"
+        ? toMcxKey(symbol)
+        : await this.resolveInstrumentKey(symbol, exchange);
+    const encodedKey = encodeURIComponent(key);
+    const cacheKey = `upstox:intraday:${encodedKey}:${interval}`;
+    const isLiveMarket = this._getCacheTTL() === 15_000;
+    const ttlSec = isLiveMarket ? 60 : 900;
+
+    try {
+      const { getSharedRedis } = await import("../utils/redis-client");
+      const redis = await getSharedRedis();
+      if (redis?.isOpen) {
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached) as UpstoxHistoricalCandle[];
+          return {
+            success: true,
+            data: sortUpstoxCandlesChronologically(parsed),
+            meta: this._meta(t0),
+          };
+        }
+      }
+    } catch {
+      // Non-fatal cache lookup fallback
+    }
+
+    return this._withRetry<UpstoxHistoricalCandle[]>(async () => {
+      const res = await this.client!.get(
+        `/historical-candle/intraday/${encodedKey}/${interval}`
+      );
+      const candles = res.data?.data?.candles;
+      if (!Array.isArray(candles)) {
+        return {
+          success: false,
+          error: {
+            error_code: "NO_INTRADAY_CANDLES",
+            message: `No intraday ${interval} candles for ${symbol}`,
+            retryable: false,
+          },
+          meta: this._meta(t0),
+        };
+      }
+      const mappedCandles: UpstoxHistoricalCandle[] = sortUpstoxCandlesChronologically(
+        candles.map(([ts, open, high, low, close, volume]: any[]) => ({
+          timestamp: String(ts),
+          open: Number(open),
+          high: Number(high),
+          low: Number(low),
+          close: Number(close),
+          volume: Number(volume),
+        })),
+      );
+
+      try {
+        const { getSharedRedis } = await import("../utils/redis-client");
+        const redis = await getSharedRedis();
+        if (redis?.isOpen) {
+          await redis.setEx(cacheKey, ttlSec, JSON.stringify(mappedCandles));
+        }
+      } catch {
+        // Non-fatal cache write
+      }
+
+      return {
+        success: true,
+        data: mappedCandles,
+        meta: this._meta(t0),
+      };
+    }, t0);
+  }
+
+  /**
+   * Purpose: Merge recent multi-day 30m historical candles with today's live intraday 30m candles.
+   * Inputs:  symbol, lookbackDays (default 5 calendar days), exchange ("NSE" | "BSE").
+   * Outputs: Deduplicated chronologically ordered UpstoxHistoricalCandle[].
+   * Edge cases: Degrades cleanly to whichever feed succeeded; returns [] when inactive or both fail.
+   */
+  async getMergedIntraday30mCandles(
+    symbol: string,
+    lookbackDays = 5,
+    exchange: "NSE" | "BSE" = "NSE"
+  ): Promise<UpstoxHistoricalCandle[]> {
+    if (!this.isReady()) return [];
+    const now = new Date();
+    const toDate = now.toISOString().split("T")[0];
+    const fromDate = new Date(now.getTime() - Math.max(1, lookbackDays) * 86_400_000)
+      .toISOString()
+      .split("T")[0];
+
+    const [histRes, intraRes] = await Promise.allSettled([
+      this.getHistoricalData(symbol, "30minute", fromDate, toDate, exchange),
+      this.getIntradayCandles(symbol, "30minute", exchange),
+    ]);
+
+    const byTs = new Map<string, UpstoxHistoricalCandle>();
+    const ingest = (res: PromiseSettledResult<UpstoxServiceResult<UpstoxHistoricalCandle[]>>) => {
+      if (res.status !== "fulfilled" || !res.value.success || !Array.isArray(res.value.data)) return;
+      for (const c of res.value.data) {
+        if (c && c.timestamp && Number.isFinite(c.close) && c.close > 0) {
+          byTs.set(String(c.timestamp), c);
+        }
+      }
+    };
+    ingest(histRes);
+    ingest(intraRes);
+
+    return sortUpstoxCandlesChronologically(Array.from(byTs.values()));
   }
 
   // ── Nifty 50 / Sensex Index ────────────────────────────────────────────────
@@ -2785,6 +3040,15 @@ class UpstoxMarketDataService {
         ? Math.round(((change / prevClose) * 100) * 100) / 100
         : undefined;
 
+    const micro = computeOrderbookMicrostructure({
+      lastPrice,
+      averagePrice: raw.average_price,
+      depthBuy: raw.depth?.buy,
+      depthSell: raw.depth?.sell,
+      lowerCircuitLimit: raw.lower_circuit_limit,
+      upperCircuitLimit: raw.upper_circuit_limit,
+    });
+
     return {
       symbol,
       exchange,
@@ -2799,6 +3063,7 @@ class UpstoxMarketDataService {
       open_interest: raw.oi ? Number(raw.oi) : undefined,
       change,
       change_percent: changePct,
+      ...micro,
       timestamp: Date.now(),
       data_source: "UPSTOX",
       engine_version: ENGINE_VERSION,

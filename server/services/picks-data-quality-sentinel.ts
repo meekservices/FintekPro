@@ -95,12 +95,18 @@ export function detectUnadjustedSplitShock(
 
 /**
  * NSE/BSE Exchange Surveillance Gate: vetoes ASM Stage II+, GSM Stage I+,
- * and securities trading within 0.5% of exchange circuit price bands.
+ * securities trading within 0.5% of exchange circuit price bands,
+ * official NSE F&O ban / elevated MWPL pre-ban periods, and excessively wide L1 spreads.
  */
 export function evaluateExchangeSurveillanceGate(params: {
   asmStage?: number | null;
   gsmStage?: number | null;
   pctFromCircuitBand?: number | null;
+  isFnoSegment?: boolean;
+  fnoBanned?: boolean | null;
+  mwplPct?: number | null;
+  spreadBps?: number | null;
+  maxSpreadBps?: number | null;
 }): { passed: boolean; vetoReasons: string[] } {
   const vetoReasons: string[] = [];
   if (typeof params.asmStage === "number" && params.asmStage >= 2) {
@@ -111,6 +117,28 @@ export function evaluateExchangeSurveillanceGate(params: {
   }
   if (typeof params.pctFromCircuitBand === "number" && Number.isFinite(params.pctFromCircuitBand) && params.pctFromCircuitBand <= 0.5) {
     vetoReasons.push("EXCHANGE_CIRCUIT_BAND_PROXIMITY_VETO");
+  }
+  if (
+    params.fnoBanned === true ||
+    (params.isFnoSegment === true && typeof params.mwplPct === "number" && Number.isFinite(params.mwplPct) && params.mwplPct >= 95)
+  ) {
+    vetoReasons.push("NSE_FNO_BAN_PERIOD_VETO");
+  } else if (
+    params.isFnoSegment === true &&
+    typeof params.mwplPct === "number" &&
+    Number.isFinite(params.mwplPct) &&
+    params.mwplPct >= 88
+  ) {
+    vetoReasons.push("NSE_FNO_MWPL_PRE_BAN_VETO");
+  }
+  if (
+    typeof params.spreadBps === "number" &&
+    Number.isFinite(params.spreadBps) &&
+    typeof params.maxSpreadBps === "number" &&
+    params.maxSpreadBps > 0 &&
+    params.spreadBps > params.maxSpreadBps
+  ) {
+    vetoReasons.push("ORDERBOOK_WIDE_SPREAD_VETO");
   }
   return {
     passed: vetoReasons.length === 0,

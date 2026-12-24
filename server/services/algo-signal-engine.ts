@@ -48,6 +48,13 @@ export interface SignalFactors {
 	momentumScore: number; // -1 to +1
 	pvaClassification?: string;
 	pvaScore?: number;
+	sessionVwap?: number;
+	intraday30mRsi14?: number;
+	intraday30mTrend?: "BULLISH" | "BEARISH" | "NEUTRAL";
+	vwapExtensionAtr?: number;
+	intradayConfirmationDelta?: number;
+	intradayConfirmationReason?: string;
+	spreadBps?: number;
 }
 
 export interface SignalResult {
@@ -116,6 +123,158 @@ export const DEFAULT_ALGO_FACTOR_WEIGHTS: Readonly<AlgoFactorWeights> = {
 
 const ALGO_FACTOR_WEIGHTS_DB_KEY = "algo_signal_factor_weights";
 const ALGO_FACTOR_WEIGHTS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * Purpose: Deterministically evaluate intraday 30m trend (EMA9 vs EMA21 + RSI14) and session VWAP
+ *          extension to filter overextended daily-signal entries and wide L1 bid-ask spreads.
+ * Inputs:  direction ("buy" | "sell"), currentPrice, dailyAtr14, optional sessionVwap, bars30m, spreadBps.
+ * Outputs: Bounded confidenceDelta in [-18, +6] plus resolved intraday telemetry and rationale.
+ * Edge cases: Returns 0 delta when neither sessionVwap nor 30m bars are available; ignores zero volume bars.
+ */
+export function evaluateIntraday30mVwapConfirmation(params: {
+	direction: "buy" | "sell";
+	currentPrice: number;
+	dailyAtr14: number;
+	sessionVwap?: number | null;
+	bars30m?: ReadonlyArray<{ timestamp?: string; h: number; l: number; c: number; v: number }> | null;
+	spreadBps?: number | null;
+}): {
+	confidenceDelta: number;
+	sessionVwap?: number;
+	intraday30mRsi14?: number;
+	intraday30mTrend?: "BULLISH" | "BEARISH" | "NEUTRAL";
+	vwapExtensionAtr?: number;
+	reason: string;
+} {
+	const bars = Array.isArray(params.bars30m)
+		? params.bars30m.filter((b) => Number.isFinite(b.c) && b.c > 0)
+		: [];
+
+	let resolvedVwap: number | undefined;
+	if (typeof params.sessionVwap === "number" && Number.isFinite(params.sessionVwap) && params.sessionVwap > 0) {
+		resolvedVwap = params.sessionVwap;
+	} else if (bars.length > 0) {
+		const latestDate = bars[bars.length - 1].timestamp
+			? String(bars[bars.length - 1].timestamp).slice(0, 10)
+			: null;
+		const sessionBars = latestDate
+			? bars.filter((b) => String(b.timestamp ?? "").slice(0, 10) === latestDate)
+			: bars.slice(-13);
+		let pvSum = 0;
+		let vSum = 0;
+		for (const b of sessionBars) {
+			const vol = Number(b.v);
+			if (Number.isFinite(vol) && vol > 0) {
+				const typical = (b.h + b.l + b.c) / 3;
+				pvSum += typical * vol;
+				vSum += vol;
+			}
+		}
+		if (vSum > 0) {
+			resolvedVwap = pvSum / vSum;
+		}
+	}
+
+	const vwapExtensionAtr =
+		resolvedVwap && resolvedVwap > 0 && Number.isFinite(params.dailyAtr14) && params.dailyAtr14 > 0
+			? Number(((params.currentPrice - resolvedVwap) / params.dailyAtr14).toFixed(3))
+			: undefined;
+
+	let intraday30mRsi14: number | undefined;
+	let intraday30mTrend: "BULLISH" | "BEARISH" | "NEUTRAL" | undefined;
+	if (bars.length >= 15) {
+		const closes = bars.map((b) => b.c);
+		const computeEma = (values: number[], period: number): number => {
+			const k = 2 / (period + 1);
+			let ema = values[0];
+			for (let i = 1; i < values.length; i++) {
+				ema = values[i] * k + ema * (1 - k);
+			}
+			return ema;
+		};
+		const ema9 = computeEma(closes, 9);
+		const ema21 = computeEma(closes, 21);
+		if (ema9 > ema21 * 1.0005) intraday30mTrend = "BULLISH";
+		else if (ema9 < ema21 * 0.9995) intraday30mTrend = "BEARISH";
+		else intraday30mTrend = "NEUTRAL";
+
+		let gains = 0;
+		let losses = 0;
+		for (let i = closes.length - 14; i < closes.length; i++) {
+			const diff = closes[i] - closes[i - 1];
+			if (diff > 0) gains += diff;
+			else losses += -diff;
+		}
+		const avgGain = gains / 14;
+		const avgLoss = losses / 14;
+		const rsi = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+		intraday30mRsi14 = Number(rsi.toFixed(2));
+	}
+
+	let delta = 0;
+	const notes: string[] = [];
+
+	if (params.direction === "buy") {
+		if (vwapExtensionAtr !== undefined && vwapExtensionAtr > 1.5) {
+			delta -= intraday30mRsi14 !== undefined && intraday30mRsi14 > 75 ? 16 : 12;
+			notes.push("Overextended >1.5x ATR above session VWAP");
+		} else if (
+			vwapExtensionAtr !== undefined &&
+			vwapExtensionAtr < -0.5 &&
+			intraday30mTrend === "BEARISH" &&
+			(intraday30mRsi14 === undefined || intraday30mRsi14 < 42)
+		) {
+			delta -= 8;
+			notes.push("Below session VWAP with bearish 30m structure");
+		} else if (
+			vwapExtensionAtr !== undefined &&
+			vwapExtensionAtr >= -0.2 &&
+			vwapExtensionAtr <= 0.9 &&
+			intraday30mTrend === "BULLISH" &&
+			(intraday30mRsi14 === undefined || (intraday30mRsi14 >= 46 && intraday30mRsi14 <= 70))
+		) {
+			delta += 5;
+			notes.push("Constructive 30m trend + session VWAP support");
+		}
+	} else {
+		if (vwapExtensionAtr !== undefined && vwapExtensionAtr < -1.5) {
+			delta -= intraday30mRsi14 !== undefined && intraday30mRsi14 < 25 ? 16 : 12;
+			notes.push("Overextended >1.5x ATR below session VWAP");
+		} else if (
+			vwapExtensionAtr !== undefined &&
+			vwapExtensionAtr > 0.5 &&
+			intraday30mTrend === "BULLISH" &&
+			(intraday30mRsi14 === undefined || intraday30mRsi14 > 58)
+		) {
+			delta -= 8;
+			notes.push("Above session VWAP with bullish 30m structure");
+		} else if (
+			vwapExtensionAtr !== undefined &&
+			vwapExtensionAtr >= -0.9 &&
+			vwapExtensionAtr <= 0.2 &&
+			intraday30mTrend === "BEARISH" &&
+			(intraday30mRsi14 === undefined || (intraday30mRsi14 >= 30 && intraday30mRsi14 <= 54))
+		) {
+			delta += 5;
+			notes.push("Constructive 30m downtrend + VWAP rejection");
+		}
+	}
+
+	if (typeof params.spreadBps === "number" && Number.isFinite(params.spreadBps) && params.spreadBps > 65) {
+		delta -= 6;
+		notes.push(`Wide L1 spread (${params.spreadBps.toFixed(1)} bps)`);
+	}
+
+	const confidenceDelta = Math.max(-18, Math.min(6, delta));
+	return {
+		confidenceDelta,
+		sessionVwap: resolvedVwap !== undefined ? Number(resolvedVwap.toFixed(4)) : undefined,
+		intraday30mRsi14,
+		intraday30mTrend,
+		vwapExtensionAtr,
+		reason: notes.length > 0 ? notes.join("; ") : "Neutral intraday 30m/VWAP alignment",
+	};
+}
 
 /**
  * Purpose: Deterministically replay chronological OHLC bars to evaluate a signal's path-dependent outcome.
@@ -530,12 +689,66 @@ class AlgoSignalEngine {
 				}
 			}
 
-			// 3. Live NSE LTP parity & corporate-action split normalization for Indian bar series
+			// 3. Live NSE LTP parity, L1 spread/VWAP enrichment, 30m intraday candles, & split normalization
+			const liveQuoteByClean = new Map<string, { lastPrice: number; vwap?: number; spreadBps?: number }>();
+			const bars30mBySym = new Map<
+				string,
+				Array<{ timestamp?: string; h: number; l: number; c: number; v: number }>
+			>();
 			try {
+				const resolvedIndianSyms = indianSymbols.filter((s) => barsMap.has(s));
 				const resolvedClean = Array.from(
-					new Set(indianSymbols.filter((s) => barsMap.has(s)).map((s) => cleanBySym.get(s)!)),
+					new Set(resolvedIndianSyms.map((s) => cleanBySym.get(s)!)),
 				);
 				if (resolvedClean.length > 0) {
+					if (upstoxMarketDataService.isReady()) {
+						try {
+							const batchRes = await upstoxMarketDataService.getBatchQuotes(resolvedClean, "NSE");
+							if (batchRes.success && batchRes.data) {
+								for (const clean of resolvedClean) {
+									const q = batchRes.data.get(clean.toUpperCase());
+									if (q && Number.isFinite(q.last_price) && q.last_price > 0) {
+										liveQuoteByClean.set(clean.toUpperCase(), {
+											lastPrice: q.last_price,
+											vwap: q.vwap,
+											spreadBps: q.spread_bps,
+										});
+									}
+								}
+							}
+						} catch {
+							/* non-fatal live Upstox quote enrichment fallback */
+						}
+
+						// Bounded-concurrency fetch of merged 30m candles (historical + current intraday session)
+						const CONCURRENCY_30M = 6;
+						for (let i = 0; i < resolvedIndianSyms.length; i += CONCURRENCY_30M) {
+							const chunk = resolvedIndianSyms.slice(i, i + CONCURRENCY_30M);
+							await Promise.all(
+								chunk.map(async (sym) => {
+									const clean = cleanBySym.get(sym)!;
+									try {
+										const c30 = await upstoxMarketDataService.getMergedIntraday30mCandles(clean, 5, "NSE");
+										if (c30.length > 0) {
+											bars30mBySym.set(
+												sym,
+												c30.map((b) => ({
+													timestamp: b.timestamp,
+													h: b.high,
+													l: b.low,
+													c: b.close,
+													v: b.volume,
+												})),
+											);
+										}
+									} catch {
+										/* non-fatal 30m confirmation fallback */
+									}
+								}),
+							);
+						}
+					}
+
 					const liveRows = await readDb.execute(sql`
 						SELECT symbol, current_price FROM listed_stocks
 						WHERE symbol = ANY(${resolvedClean})
@@ -553,7 +766,9 @@ class AlgoSignalEngine {
 
 					for (const sym of indianSymbols) {
 						const series = barsMap.get(sym);
-						const liveLtp = liveLtpByClean.get(cleanBySym.get(sym)!);
+						const cleanKey = cleanBySym.get(sym)!.toUpperCase();
+						const liveLtp =
+							liveQuoteByClean.get(cleanKey)?.lastPrice ?? liveLtpByClean.get(cleanKey);
 						if (!series || series.length === 0 || !liveLtp) continue;
 						const lastBarClose = series[series.length - 1].c;
 						if (!Number.isFinite(lastBarClose) || lastBarClose <= 0) continue;
@@ -610,6 +825,37 @@ class AlgoSignalEngine {
 
 				const result = this._computeSignal(symbol, bars, riskProfile);
 				if (!result) continue;
+
+				// Intraday 30m + session VWAP + L1 spread confirmation for NSE/BSE symbols
+				if (isIndianSymbol(symbol)) {
+					const cleanKey = (cleanBySym.get(symbol) ?? symbol).toUpperCase();
+					const liveQ = liveQuoteByClean.get(cleanKey);
+					const b30 = bars30mBySym.get(symbol);
+					const confirm = evaluateIntraday30mVwapConfirmation({
+						direction: result.signal === "sell" ? "sell" : "buy",
+						currentPrice: result.entryPrice,
+						dailyAtr14: result.factors.atr14,
+						sessionVwap: liveQ?.vwap,
+						bars30m: b30,
+						spreadBps: liveQ?.spreadBps,
+					});
+					result.factors.sessionVwap = confirm.sessionVwap;
+					result.factors.intraday30mRsi14 = confirm.intraday30mRsi14;
+					result.factors.intraday30mTrend = confirm.intraday30mTrend;
+					result.factors.vwapExtensionAtr = confirm.vwapExtensionAtr;
+					result.factors.intradayConfirmationDelta = confirm.confidenceDelta;
+					result.factors.intradayConfirmationReason = confirm.reason;
+					result.factors.spreadBps = liveQ?.spreadBps;
+					if ((result.signal === "buy" || result.signal === "sell") && confirm.confidenceDelta !== 0) {
+						result.confidenceScore = Math.max(
+							0,
+							Math.min(98, result.confidenceScore + confirm.confidenceDelta),
+						);
+						if (result.confidenceScore < 60) {
+							result.signal = "watch";
+						}
+					}
+				}
 
 				// Macro-regime alpha filter: in live Risk-Off / Liquidity Contraction, penalize weak BUY conviction & throttle notional by 25%
 				if (isLiveMacroRiskOff && result.signal === "buy") {
