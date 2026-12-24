@@ -1,8 +1,8 @@
 # FintekPro Policy & SOP: Commercial Website Operations, Multi-Regulator Fee Collection & Billing Governance
 
 **Document ID**: FINTEK-POL-SOP-COMM-FEES-2026-01  
-**Standard Version**: WFC-1.1.0  
-**Effective Date**: December 2026 (Updated from November 2026)  
+**Standard Version**: WFC-1.2.0  
+**Effective Date**: December 25, 2026 (Updated from November & early December 2026)  
 **Governing Authority**: FintekPro Legal, Regulatory & Compliance Council  
 **Statutory Jurisdiction**: SEBI, RBI, CCPA / Ministry of Consumer Affairs, MeitY / DPDP Act 2023, Ministry of Finance (GST Council), CERT-In, IRDAI, PFRDA  
 **Enforcement Mandate**: **100% Perpetual Adherence — Strictly Zero Exception**
@@ -99,6 +99,7 @@ flowchart TD
 | **CAT-RA** | Research Analyst Reports / Stock Thematic Dossiers | SEBI RA Reg 2014, CeFCoM Circular 2024 | Flat subscription or per-report fee; No performance sharing | CeFCoM or authorized PA; No profit-share fees permitted |
 | **CAT-EOP** | Direct Mutual Fund Execution Services | SEBI EOP Regulations 2023, AMFI | Capped transaction/subscription fee under EOP guidelines | Exchange / MFU / AMC approved payment aggregator routes |
 | **CAT-DIST** | Regular Mutual Funds / Insurance / Corporate Bonds | SEBI Mutual Fund Regs, IRDAI, PFRDA | **Zero client fee**; Distribution fee earned solely from AMC/Issuer | Direct client payment strictly routed to AMC/Issuer escrow |
+| **CAT-EDTECH-OUT** | Out-of-Perimeter Ring-Fenced EdTech (**UpRank by FintekPro** — `uprank.fintekpro.com`) | Contract Act, Consumer Protection 2019, CCPA Dark Patterns 2023, GST SAC 9992 / 9983 | Independent CE/Pro Pass fees (e.g., `UPRANK_CE_ANNUAL` ₹1,999 + 18% GST); zero advisory/distribution bundling; optional zero-PII 40% partner coupon (`UPR5CR-`) | Independent `uprank.fintekpro.com` checkout (`academy_db`, `UPR_` order IDs) via RBI-authorized PA (Cashfree PG HMAC webhook) |
 
 ---
 
@@ -184,6 +185,21 @@ Every commercial FintekPro website, marketing landing page, and web application 
    - Link to Privacy Policy, Terms & Conditions, Pricing & Refund Policy.
    - Grievance Officer details: Name, Email, Phone, and Resolution Timelines.
 
+### SOP-FEES-08: Ring-Fenced UpRank Continuing Education Billing & ₹5 Cr AUM Zero-PII Partner Coupon SOP
+1. **Objective**: Maintain strict billing, database, and regulatory segregation between regulated FintekPro advisory/distribution revenues and independent **UpRank by FintekPro (`uprank.fintekpro.com`)** Continuing Education & EdTech subscriptions.
+2. **Independent UpRank Checkout & 18% GST Transparency**:
+   - All UpRank checkouts (`UPRANK_CE_ANNUAL` ₹1,999 + 18% GST and Pro Passes) execute solely on `uprank.fintekpro.com` backed by isolated `academy_db` and prefixed `UPR_` order IDs.
+   - Every quote and checkout screen displays an itemized CCPA-compliant breakup (`grossBaseInr`, `discountInr`, `netTaxableInr`, `gstInr` at 18% on net discounted base, and `totalPayableInr`) with zero drip pricing and zero pre-ticked add-ons.
+   - Cashfree PG webhook signatures are verified via HMAC before unlocking entitlements or issuing `UPR-` certificates (legacy `FPA-` certificate IDs remain verifiable for continuity).
+3. **Strict ₹5 Cr AUM Zero-PII Partner Discount Coupon Issuance (`fintekpro-app`)**:
+   - Legacy SSO-based complimentary partner access is **permanently abolished**.
+   - Eligible partners claim a 40% discount token via FintekPro's authenticated partner endpoints:
+     - `GET /api/partner/uprank-coupon/eligibility`
+     - `POST /api/partner/uprank-coupon/issue`
+   - **Hard Eligibility Gate**: Requires verified partner role **AND** `verifiedAumInr >= 50_000_000` (₹5,00,00,000 / ₹5 Cr verified managed AUM). No admin bypass or override without verified AUM is permitted.
+   - **Zero-PII Token Format**: `UPR5CR-40-<YYYYMMDD>-<NONCE4>-<SIG10>` (40% discount, 30-day expiry) signed via HMAC-SHA256 using `UPRANK_COUPON_SIGNING_SECRET`. The token encodes **zero** partner ID, PAN, email, name, or AUM figure.
+   - **Offline Constant-Time Verification**: UpRank validates tokens exclusively offline (`verifySignedPartnerAumCoupon()` with constant-time signature comparison and expiry check), making **zero runtime API or database calls** back to FintekPro.
+
 ---
 
 ## 5. Automated Verification & Breach Escalation Matrix
@@ -207,16 +223,17 @@ flowchart TD
 
 ---
 
-## Addendum (v1.1.0 — December 2026): FintekPro Academy Commercialization & EdTech Billing
+## Addendum (v1.2.0 — December 2026): UpRank by FintekPro (`uprank.fintekpro.com`) Ring-Fenced Commercialization & Zero-PII Partner Perk Governance
 
-1. **Multi-Track Professional Licensing & Certification Storefront**:
-   - Covers standalone FintekPro Academy tracks: **NISM** (Series V-A, VIII, X-A, X-B, XV, XXI-A, etc.), **IRDAI** (POSP 2024 Regs, IC-38 Life/Health/General, Broker BQP), **CFP India**, **FRM Part 1**, and **CFA**.
-   - Educational fees are strictly separated from SEBI RIA advisory fees and brokerage/distribution commissions (zero cross-subsidization or bundling with investment advice).
-2. **Transparent UPI Pass Billing & Deterministic GST Engine**:
-   - All checkout flows display base course fee, promo discount (e.g., `EARLYBIRD25`), and 18% GST (`CGST + SGST` or `IGST` based on state of supply) itemized prior to UPI payment confirmation, with zero pre-ticked add-ons.
-3. **Partner Fee-Back & B2B Corporate/College Bulk Seats**:
-   - **100% Partner Fee-Back** credits apply exclusively as transparent educational fee offsets upon verified NISM/IRDAI certification completion and active partner onboarding, subject to GST credit-note / TDS compliance.
-   - **B2B Corporate & College Bulk Seat Portal** requires formal GSTIN capture, pro-forma invoice issuance, and seat-utilization audit logs.
+1. **Spin-Out & Perimeter Segregation from Regulated Advisory/Distribution**:
+   - Legacy "FintekPro Academy" (`academy.fintekpro.com`) is formally spun out into standalone **UpRank by FintekPro (`https://uprank.fintekpro.com`)**, operating **outside FintekPro's regulated compliance perimeter** across **34 tracks** (**14 Continuing Education CE/CPE/CPD tracks** leading the catalog + **20 certification tracks**: NISM, IRDAI, CFP India, CFA, FRM, IIBF, IBBI, Regulatory Officers, BFSI Compliance).
+   - UpRank EdTech fees (`UPRANK_CE_ANNUAL` ₹1,999 + 18% GST, Pro Passes, `UPR_` order IDs) are billed independently on `academy_db` and strictly segregated from SEBI RIA advisory fees, RA subscriptions, and distribution commissions (zero cross-subsidization or bundling).
+2. **Transparent Checkout & Deterministic 18% GST Engine**:
+   - All checkout flows display `grossBaseInr`, coupon `discountInr` (e.g., `UPRANK20`, `PROCE25`, or partner `UPR5CR-` token), `netTaxableInr`, 18% GST (`CGST + SGST` or `IGST`), and `totalPayableInr` upfront prior to payment confirmation, with zero pre-ticked add-ons and HMAC-verified Cashfree PG webhooks.
+3. **Zero-PII Offline-Signed ₹5 Cr AUM Partner Discount Coupon Policy (Replaces Legacy SSO Tier)**:
+   - Legacy FintekPro SSO complimentary access is **permanently prohibited**. Instead, FintekPro Partners with verified managed AUM **≥ ₹5 Cr (`50,000,000` INR)** receive stateless HMAC-SHA256 40% discount tokens (`UPR5CR-40-<YYYYMMDD>-<NONCE4>-<SIG10>`, 30-day expiry) via `SOP-FEES-08`, carrying zero PII and verified completely offline by UpRank via `UPRANK_COUPON_SIGNING_SECRET`.
+4. **B2B Corporate & College Bulk Seats**:
+   - Institutional bulk seat purchases require formal GSTIN capture, pro-forma invoice issuance, and seat-utilization audit logs inside isolated `academy_db`.
 
 ---
 

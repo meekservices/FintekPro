@@ -1,9 +1,9 @@
 # FintekPro Policy & Standard Operating Procedure (SOP): YouTube Video & Tutorial Creation
 
 **Document Code**: `FINTEK-POL-SOP-YT-2026-01`  
-**Standard Version**: `YT-SOP v3.5.0`  
+**Standard Version**: `YT-SOP v3.6.0`  
 **Quality Tier**: **100% Cloud Autonomous Self-Developing Institutional Media & Revenue Engine** *(Executive-Desk Governed, Audience-Adaptive, Zero-Mac, Zero-Admin-Wait & Zero-GCP-Egress Standard)*  
-**Effective Date**: December 13, 2026 (v3.5.0 Executive Desk Self-Evolving SOP Governance & Deterministic Audience Quality Score `AQS`; v3.4.0 Dec 13, 2026 Zero-Wait Autonomous Operations, Continuous Wave Chaining & Inform-After-Action Governance; v3.3.0 Dec 12, 2026 "Practice With Me" Quantitative Whiteboard Series & Institutional Learning Toolkit; v3.2.0 Dec 12, 2026 Full Academy Dedicated Quota `100 video_insert / 15/day`, Exact Pacific-Midnight Quota Window, Zero-Copy Marathon Streaming, Growth Cadence Separation & Post-Upload Cleanup Governance; v3.1.0 Dec 11, 2026 Cloud Autonomous Publisher & Compliance Gate; v3.0.0 Autonomous Asset Governance; v2.2.0 Native 30fps Swift Studio; v2.1.0 Dec 9, 2026; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
+**Effective Date**: December 25, 2026 (v3.6.0 UpRank by FintekPro `uprank.fintekpro.com` Perimeter Separation, `UPRANK / BY FINTEKPRO` Brand Lockup, Zero-PII ₹5 Cr AUM Partner Coupon Bridge & OAuth Renewal Helper SOP; v3.5.0 Dec 13, 2026 Executive Desk Self-Evolving SOP Governance & Deterministic Audience Quality Score `AQS`; v3.4.0 Dec 13, 2026 Zero-Wait Autonomous Operations, Continuous Wave Chaining & Inform-After-Action Governance; v3.3.0 Dec 12, 2026 "Practice With Me" Quantitative Whiteboard Series & Institutional Learning Toolkit; v3.2.0 Dec 12, 2026 Full Academy Dedicated Quota `100 video_insert / 15/day`, Exact Pacific-Midnight Quota Window, Zero-Copy Marathon Streaming, Growth Cadence Separation & Post-Upload Cleanup Governance; v3.1.0 Dec 11, 2026 Cloud Autonomous Publisher & Compliance Gate; v3.0.0 Autonomous Asset Governance; v2.2.0 Native 30fps Swift Studio; v2.1.0 Dec 9, 2026; v2.0.0 Dec 7, 2026; original v1.0.0 Dec 5, 2026)  
 **Regulatory Learning Mode**: **ACTIVE (Multi-Regulator Continuous Ingestion & SOP Evolution)**  
 **Governing Authorities**: SEBI (IA, MFD, Advertising & Educational Content Circulars), NISM, AMFI, CBDT / Ministry of Finance, RBI, IRDAI, PFRDA, MCA, IRS, YouTube Creator & Synthetic Media Policies, & FintekPro Legal/Compliance Council  
 **Applicability**: Academy Content Desk, Marketing & Growth, Engineering & Automation Scripts, Compliance Officers, Partner Educators, and All AI Agents  
@@ -40,7 +40,7 @@ flowchart TD
     D --> E[Metadata & Chapter Validation<br/>00:00 Start, >=3 Unique Chapters >=10s Apart]
     E --> F[Upload via API / Studio<br/>Staggered Schedule + Playlist + Soft .srt CC]
     F --> G[Post-Upload Retention Stack<br/>End Screen + Pinned MCQ + Community Quiz + Shorts]
-    G --> H[FintekPro Academy LMS Sync<br/>nism-*-youtube-links.json + Git Commit]
+    G --> H[UpRank by FintekPro LMS Sync<br/>uprank.fintekpro.com • academy_db • Zero SSO]
     H --> I[Continuous Regulatory Learning Loop<br/>Monitor Regulators -> Triage -> Patch Video & SOP]
 ```
 
@@ -93,7 +93,7 @@ Double captions (burned-in subtitles colliding with YouTube's black-box `Automat
 * **Profile Avatar**: `800×800` high-contrast **icon-only** mark (no micro-text; must stay crisp at `32×32px` mobile/comment size).
 * **Video Watermark**: `150×150` square PNG (`≤1 MB`), configured to display across **Entire video**.
 * **Official Contact Email**: `support@fintekpro.com` (never personal/legacy Gmail addresses).
-* **Header Links**: `partner.fintekpro.com` (NISM Mock Exams & LMS), `fintekpro.com`, and `partner.fintekpro.com/partner/register`.
+* **Header Links**: `uprank.fintekpro.com` (Independent CE & NISM/IRDAI/CFP Mock Exams — **zero login wall**, outside FintekPro's regulated perimeter), `fintekpro.com`, and `partner.fintekpro.com/partner/register` (regulated partner onboarding only).
 * **Home Tab**: Always enabled as default landing tab with a Channel Trailer (non-subscribers), Featured Video (returning subscribers), and curated Course/Playlist shelves.
 
 ### 5.2 Custom Video Thumbnails (`1280×720` PNG)
@@ -125,7 +125,7 @@ Every description follows this ordered structure:
 2. **Official Syllabus / Regulatory Version**: Workbook/Circular edition & effective date.
 3. **`Chapters:`**: Valid `00:00`-anchored timestamps.
 4. **`Course Navigation:`**: Full Course Playlist URL + Previous Chapter URL + Next Chapter URL.
-5. **Conversion & LMS CTA**: `https://partner.fintekpro.com` + `https://www.youtube.com/@fintekpro`.
+5. **Conversion & UpRank CTA**: `https://uprank.fintekpro.com/<track>` (public, zero login wall; never legacy `academy.fintekpro.com` or login-walled `partner.fintekpro.com`) + `https://www.youtube.com/@fintekpro`.
 6. **Copyright & Mandatory Risk Disclaimer**.
 7. **Hashtags**: Exactly **3 targeted hashtags** at the bottom (e.g., `#NISMSeriesVD #MFSIF #MutualFundDistributor`).
 8. **Video Tags & Defaults**: 10–15 specific tags (`≤480` chars), `categoryId: "27"` (Education), `defaultLanguage: "en-IN"`, `defaultAudioLanguage: "en-IN"`.
@@ -133,7 +133,7 @@ Every description follows this ordered structure:
 ### 6.4 Binge-Watching & Engagement Stack (Post-Upload)
 1. **Playlists & Hygiene**: Every series video belongs to its ordered Public Playlist (e.g., `PLToqn5Fb4iaQ`). **Zero `[Deleted video]` or private stubs** are permitted in any public playlist (use `optimize-existing-youtube-videos.mjs --clean-playlist` whenever videos are replaced).
 2. **End Screens**: Every video has a non-overlapping 3-element End Screen (`Next Chapter / Best for viewer` + `Course Playlist` + `Subscribe`).
-3. **Practice MCQ Comments**: Post (and pin once Advanced Features are active) 1 accredited chapter MCQ sourced from `server/services/nism-question-bank.ts` with a CTA to `https://partner.fintekpro.com`.
+3. **Practice MCQ Comments**: Post (and pin once Advanced Features are active) 1 accredited chapter MCQ sourced from `server/services/nism-question-bank.ts` with a CTA to `https://uprank.fintekpro.com/<track>`.
 4. **Community Tab & Shorts Flywheel**: Publish 3–5 weekly MCQ Quizzes in the `Posts` tab and cut 30–50s vertical Shorts (1 formula/rule/MCQ per Short) linked via YouTube's `Related video` field to the matching chapter.
 
 ---
@@ -141,9 +141,10 @@ Every description follows this ordered structure:
 ## 7. Publishing Cadence, Automation Hygiene & Academy LMS Sync
 
 1. **Staggered Publishing**: Avoid bulk-dumping 10+ videos in a single hour on active channels (cannibalizes initial impression testing). When backfilling a course, respect YouTube's daily upload/thumbnail rate limits; for ongoing releases, schedule **1 video/day or 3–5 videos/week**.
-2. **YouTube Feature Tier & OAuth Scopes**:
+2. **YouTube Feature Tier & Standardized OAuth Renewal SOP (`v3.6.0`)**:
    - Maintain **Advanced Features** enabled in YouTube Studio (unlocks clickable description links, comment pinning, A/B thumbnail testing, and higher daily upload quotas).
-   - OAuth refresh tokens (`.env.youtube`, strictly gitignored, `0600`) must request `youtube.upload`, `youtube`, and `youtube.force-ssl`.
+   - OAuth refresh tokens (`.env.youtube`, strictly gitignored, `0600`, mirrored to GCP Secret Manager `YOUTUBE_REFRESH_TOKEN`) must request `youtube.upload`, `youtube`, and `youtube.force-ssl`.
+   - When a refresh token expires or is revoked (`invalid_grant`), renew strictly via **`node scripts/reauthorize-youtube-oauth.mjs`** (`--open` to launch consent with the registered `redirect_uri=https://developers.google.com/oauthplayground`, then `--code "<redirect_url_or_code>"`). The helper enforces the **Dual-Channel Firewall** (`channel.id === "UCmYaciIu5DxAZ5w0ydgjomg"` for `@fintekpro`, hard-aborting `@fintekprogurukul` or any mismatch) before updating `.env.youtube` (`0600`) and GCP Secret Manager `YOUTUBE_REFRESH_TOKEN`.
 3. **100% Cloud Staging, Zero-Copy Streaming & Zero-Mac Publishing (`v3.2.0`)**:
    - Production publishing MUST NOT depend on local macOS laptops, iCloud-evictable (`dataless`) folders, or local cron (`daily-nism-youtube-sync.sh`).
    - Stage queued `.mp4` masters (including `400MB–1GB` One-Shot Marathons) and `1280×720` `.png` thumbnails in the `@fintekpro` invideo Pro workspace (`FintekPro Academy YouTube Queue — Wave *`, `\$0.00` credits) and sync the compact (`<64 KB`) queue manifest into GCP Secret Manager **`YOUTUBE_STAGE_QUEUE_JSON`** via `scripts/sync-youtube-stage-secret.mjs`.
@@ -237,6 +238,7 @@ When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descri
 | 2026-12-12 | FintekPro Cloud Ops, GCP Quota & YouTube Growth | **Full Dedicated Academy Quota (`15/day`), Exact Pacific-Midnight Window, Zero-Copy Streaming & Growth Cadence Separation (`YT-SOP v3.2.0`)** | Verified live `fintekpro` (`124901641600`, isolated from Gurukul) GCP quotas via `serviceusage.googleapis.com`: `youtube.googleapis.com/video_insert` = **`100` uploads/day** (dedicated bucket) + `10,000` general units/day (`500` units/chapter, `100` units/Marathon, `0` general units/Short); empirically measured YouTube channel-level `uploadLimitExceeded` ceiling (`10–11/rolling 24h` on Intermediate Features, `100/day` once Advanced Features enabled). Raised `fintekpro-youtube-publisher` daily cap from `6` → **`15/day`**, replaced drifting 24h rolling cutoff with exact **`00:00 America/Los_Angeles` (`13:30 IST`)** window (`getYouTubeQuotaWindowStartUtc()`), shifted Cloud Scheduler to **`03:30 AM IST`** (`30 3 * * *`) for clean 24h channel roll-off, upgraded `400MB–1GB` Marathon uploads to zero-copy `HEAD` + `duplex: "half"` streaming (`30-min` timeout/lock), separated batch upload capacity from **Recommended Growth Cadence** (`2 Shorts/day @ 08:00 & 13:15 IST`, `1 Long-Form/day @ 19:30 IST`, `1 Sunday 11:00 IST Marathon`) with cross-wave PostgreSQL anti-collision + scheduled-private embed hiding, and codified post-upload cleanup/archive hygiene | `jobs/youtube-publisher.ts`, `server/services/academy-tracks-service.ts`, `scripts/sync-youtube-stage-secret.mjs`, `scripts/gcp-deploy.sh`, `docs/POLICY_AND_SOP_YOUTUBE_VIDEO_TUTORIAL_CREATION.md`, `.agents/rules/youtube-video-tutorial-policy.md` | `v3.2.0` |
 | 2026-12-13 | FintekPro Autonomous Operations Council | **Zero-Wait Autonomous Wave Chaining & Inform-After-Action Governance (`YT-SOP v3.4.0`)** | Eliminated routine admin `"yes"` approval gates inside the Green Zone: once any staged wave clears the Pre-Publish Compliance Gate and the previous manifest is ingested in PostgreSQL, AI agents and automated pipelines MUST immediately chain and arm the next wave (`YOUTUBE_STAGE_QUEUE_JSON` / PostgreSQL `academy_youtube_videos`), enforce a `≥5-day` minimum scheduled runway SLA per content tier (`short`, `main`, `marathon`), execute post-publish hygiene (1-Mark Quiz comment seeding, CTA/chapter audits, archival of drained invideo spaces) autonomously, and report outcomes post-hoc (*Inform-After-Action*, never *Ask-Before-Action* inside Green Zone) while preserving strict Red-Zone human/Compliance halts | `docs/POLICY_AND_SOP_YOUTUBE_VIDEO_TUTORIAL_CREATION.md`, `.agents/rules/youtube-video-tutorial-policy.md`, `jobs/youtube-publisher.ts` | `v3.4.0` |
 | 2026-12-13 | FintekPro Executive Desk (`Clara-CBO` + `Clara-CCO` Veto) | **Executive Desk Audience Quality Governance & Self-Evolving SOP Authority (`YT-SOP v3.5.0`)** | Empowered the **Executive Desk (`Clara-CBO` primary owner; `Clara-CCO` regulatory veto co-pilot; `Clara-CFO` unit economics; `Clara-CTO` runway SRE)** to continuously score published videos via a deterministic **Audience Quality Score (`AQS`, 0–100)** (`server/core/academy-audience-quality-engine.ts`) and **autonomously modify Green-Zone SOP production & release parameters** (format mix ratios, daily Shorts cadence, thumbnail headline word cap, progressive beat pacing, hook duration, IST publish windows, and viewer-comment topic prioritization) in `academy_sop_amendments` to maximize views and audience acceptance, subject to an automated `Clara-CCO` Red-Zone Veto Firewall & 1-click audit rollback | `docs/POLICY_AND_SOP_YOUTUBE_VIDEO_TUTORIAL_CREATION.md`, `.agents/rules/youtube-video-tutorial-policy.md`, `shared/schema/nism-monetization.ts`, `migrations/0005_academy_sop_amendments.sql`, `server/core/academy-audience-quality-engine.ts`, `server/services/executive-sop-governance-service.ts`, `server/services/admin-copilot/executiveSubAgents.ts`, `server/routes/admin-copilot-routes.ts`, `jobs/youtube-publisher.ts` | `v3.5.0` |
+| 2026-12-25 | FintekPro Legal, Brand & Cloud Ops | **UpRank by FintekPro (`uprank.fintekpro.com`) Spin-Out, Perimeter Ring-Fence & YouTube OAuth Renewal SOP (`YT-SOP v3.6.0`)** | Migrated legacy "FintekPro Academy" (`academy.fintekpro.com`) to standalone **UpRank by FintekPro (`https://uprank.fintekpro.com`)** outside FintekPro's regulated compliance perimeter (34 tracks: 14 CE/CPE/CPD + 20 professional certifications; official lockup `UPRANK / BY FINTEKPRO` without `.COM`). Codified strict zero-SSO / CORS / WebAuthn isolation, FintekPro `301` load-shedding redirects, offline HMAC-signed zero-PII ₹5 Cr AUM 40% partner coupon bridge (`UPR5CR-`), `@fintekpro` YouTube CTA migration (`https://uprank.fintekpro.com/<track>`), and standardized OAuth renewal via `scripts/reauthorize-youtube-oauth.mjs` (`redirect_uri=https://developers.google.com/oauthplayground` + `UCmYaciIu5DxAZ5w0ydgjomg` Dual-Channel Firewall) | `docs/COMPLIANCE_POLICY.md`, `docs/POLICY_AND_SOP_WEBSITE_COMMERCIAL_FEE_COLLECTION.md`, `docs/BRAND_AND_MARKETING_COMPLIANCE_POLICY.md`, `.agents/rules/brand-and-marketing-compliance-policy.md`, `.agents/rules/infra-policy.md`, `docs/POLICY_AND_SOP_YOUTUBE_VIDEO_TUTORIAL_CREATION.md`, `.agents/rules/youtube-video-tutorial-policy.md`, `scripts/reauthorize-youtube-oauth.mjs`, `scripts/optimize-youtube-growth-funnel.mjs`, `FintekPro-Academy/docs/POLICY_AND_SOP_UPRANK_CONTINUING_EDUCATION.md` | `v3.6.0` |
 
 ---
 
@@ -257,7 +259,7 @@ When any AI agent works on FintekPro YouTube videos, scripts, thumbnails, descri
 
 ## 10. Autonomous Self-Developing Media, Brand & Revenue Asset Governance (`YT-SOP v3.0.0`)
 
-FintekPro operates as an **autonomous, self-developing digital asset platform**. AI agents managing FintekPro Academy and `@fintekpro` YouTube assets are authorized—and required—to continuously grow channel reach, brand authority, and Academy Pro Pass profitability strictly within regulatory and financial guardrails.
+FintekPro operates as an **autonomous, self-developing digital asset platform**. AI agents managing **UpRank by FintekPro** (`https://uprank.fintekpro.com` — spun out outside FintekPro's regulated perimeter) and `@fintekpro` YouTube assets are authorized—and required—to continuously grow channel reach, brand authority, and UpRank CE / Pro Pass profitability strictly within regulatory and financial guardrails.
 
 ### 10.1 The Autonomous Self-Developing Loop (`Measure → Diagnose → Build → Monetize → Learn`)
 
@@ -322,7 +324,7 @@ Before `fintekpro-youtube-publisher` initiates any autonomous YouTube upload on 
 ### 10.7 Zero-Touch Monetization & Dual-Channel Isolation Firewall (`v3.1.0`)
 - **Automated Revenue & Entitlement Loop:** Every YouTube video routes to public `https://uprank.fintekpro.com/<track>` (free cheatsheet + 1 free mock) → paid Pro Pass checkout via **Cashfree PG (primary) + PhonePe PG (automatic failover)** (`POLICY_AND_SOP_WEBSITE_COMMERCIAL_FEE_COLLECTION.md`), with cryptographic webhook verification unlocking entitlements and generating GST invoices automatically (zero manual tickets).
 - **Strict Dual-Channel & Infrastructure Firewall:**
-  - **FintekPro Academy (`@fintekpro`, `UCmYaciIu5DxAZ5w0ydgjomg`):** Finance, NISM, IRDAI, CFP, Markets (`fintekpro.com` / `uprank.fintekpro.com`). Always `madeForKids: false`; SEBI/IRDAI Compliance Gate mandatory.
+  - **UpRank by FintekPro (`@fintekpro`, `UCmYaciIu5DxAZ5w0ydgjomg`):** Independent Continuing Education (CE/CPE/CPD) & professional certifications (`https://uprank.fintekpro.com` — 34 tracks: 14 CE + 20 NISM/IRDAI/CFP/CFA/FRM/IIBF/IBBI). Ring-fenced **outside FintekPro's regulated perimeter**: isolated Cloud Run (`academy-app`), isolated PostgreSQL (`academy_db`), isolated Firebase Hosting (`academy-fintekpro`), **zero SSO/CORS/WebAuthn** with `fintekpro.com` (offline HMAC `UPR5CR-` ₹5 Cr AUM partner coupons only). Always `madeForKids: false`; SEBI/IRDAI non-affiliation & educational Compliance Gate mandatory.
   - **Gurukul by FintekPro (`@fintekprogurukul`, `UCzxXnlATkv0RTZFXV1BJC9A`):** Preschool (Bal Vatika) through Class 12 & General Beyond-12 (`gurukul.fintekpro.com`). Strictly isolated PostgreSQL (`gurukul_db`), isolated Cloud Run service (`gurukul-app`), isolated Firebase Hosting (`gurukul-fintekpro`), separate YouTube OAuth token, and DPDP child-safety (`madeForKids: true` for Bal Vatika & Primary).
 
 ### 10.8 "Practice With Me" Quantitative Whiteboard Series & Institutional Learning Toolkit (`v3.3.0`)

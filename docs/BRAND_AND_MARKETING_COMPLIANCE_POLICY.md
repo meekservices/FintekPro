@@ -1,5 +1,5 @@
 # FintekPro Brand, Trademark & Marketing Compliance Policy
-# BRAND-POLICY v1.0 | Effective: 2026-11-20
+# BRAND-POLICY v1.0 (Updated v1.1 — Sub-Brand Perimeter Separation | Effective: 2026-12-25)
 # Authority: Legal & Regulatory Compliance Council
 # Scope: All Engineers, Contributors, CI/CD Pipelines, and AI Agents
 
@@ -44,7 +44,19 @@ Mentioning third-party institutional names (e.g. *Bloomberg*, *Reuters*, *JP Mor
 
 ---
 
-## 4. Automated Enforcement Mandate
+## 4. Sub-Brand Perimeter Architecture & Ring-Fencing Invariants
+
+All brand properties MUST strictly communicate their regulatory perimeter and never blur regulated financial services with independent education:
+
+| Brand Property & Domain(s) | Regulatory Perimeter | Approved Visual / Brand Identity & Non-Negotiable Rules |
+| :--- | :--- | :--- |
+| **FintekPro** (`fintekpro.com`, `partner.fintekpro.com`, `taxlegal.fintekpro.com`, `admin.fintekpro.com`) | **Regulated Financial Perimeter** (SEBI, RBI, IRDAI, PMLA, CBDT, DPDP) | Institutional wealth, broking, advisory, distribution, and tax/legal services. Mandatory SEBI/AMFI registrations, SCORES/SMART ODR links, and market-risk disclosures. |
+| **UpRank by FintekPro** (`uprank.fintekpro.com`) | **Out-of-Perimeter Independent Education** (Non-Regulated CE/CPE/CPD & Certification Prep) | Official wordmark **`UPRANK`** with subtitle **`BY FINTEKPRO`** (strictly **no `.COM`** in the logo lockup; Book-Cradle `U` + Architectural Split-Chevron emblem). **Prohibited** from displaying `"fintekpro.com Ecosystem"` header chrome, sharing SSO/cookies/CORS/WebAuthn with `fintekpro.com`, or pitching investment/advisory products. Mandatory non-affiliation disclosures for **NISM, SEBI, IRDAI, ICAI, ICSI, ICMAI, FPSB, CFA Institute, GARP, IIBF, and IBBI**. Legacy `"FintekPro Academy"` (`academy.fintekpro.com`) is retired and `301`-redirected to `https://uprank.fintekpro.com`. |
+| **Gurukul by FintekPro** (`gurukul.fintekpro.com`) | **Out-of-Perimeter Academic Education** (DPDP Child-Safety / `madeForKids`) | Independent K-12 & Beyond-12 academic platform with strictly isolated database (`gurukul_db`), Cloud Run (`gurukul-app`), Firebase Hosting (`gurukul-fintekpro`), and YouTube channel (`@fintekprogurukul`). |
+
+---
+
+## 5. Automated Enforcement Mandate
 
 Every PR, code generator, and build process must verify that no prohibited trademark terms exist in user-facing UI components (`client/src/pages/`, `client/src/components/`).
 Automated tests in `server/tests/marketing-and-brand-compliance.test.ts` continuously validate that client pages remain 100% compliant.

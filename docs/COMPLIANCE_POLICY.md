@@ -1,7 +1,7 @@
-# FintekPro Regulatory Compliance Policy (RCP v1.1)
+# FintekPro Regulatory Compliance Policy (RCP v1.2)
 
-**Standard Version**: RCP-1.1.0  
-**Effective Date**: December 2026 (Original: October 2026; Updated November & December 2026)  
+**Standard Version**: RCP-1.2.0  
+**Effective Date**: December 25, 2026 (Original: October 2026; Updated November & December 2026)  
 **Governing Authority**: FintekPro Legal, Regulatory & Compliance Council  
 **Statutory Jurisdiction**: SEBI (Securities and Exchange Board of India), RBI (Reserve Bank of India), CBDT / Income Tax Department, DPDP Act 2023, MeitY, FIU-IND (Financial Intelligence Unit / PMLA), IRDAI, PFRDA, AMFI, and CERT-In
 
@@ -55,6 +55,9 @@ Because product classes and regulatory jurisdictions operate under distinct stat
 - **Redis Infrastructure & Scalable Architecture Policy**: [`REDIS_ACTIVATION_AND_INFRASTRUCTURE_POLICY.md`](file:///Users/sangrammohanty/Documents/GitHub/FintekPro/docs/REDIS_ACTIVATION_AND_INFRASTRUCTURE_POLICY.md) (Operational Tier 1 Redis acceleration with PostgreSQL 7-year WORM audit store for multi-pod Cloud Run consistency).
 - **Third-Party Partner & Broker API Governance SOP**: [`SOP_PARTNER_BROKER_AND_API_INTEGRATIONS.md`](file:///Users/sangrammohanty/Documents/GitHub/FintekPro/docs/SOP_PARTNER_BROKER_AND_API_INTEGRATIONS.md) (Standard operating procedures for Upstox API v2/v3, KFintech IRIS Hub, Alpaca Broker API, Smallcase Gateway, and Angel One SmartAPI NCDEX: token lifecycles, circuit breakers, self-healing fallbacks, FEMA LRS cash accounts, and CERT-In/SEBI audit logging).
 - **Smallcase Gateway & Publisher Platform Policy & SOP**: [`POLICY_AND_SOP_SMALLCASE_GATEWAY_AND_PUBLISHER.md`](file:///Users/sangrammohanty/Documents/GitHub/FintekPro/docs/POLICY_AND_SOP_SMALLCASE_GATEWAY_AND_PUBLISHER.md) (POL-SOP-SC-2026-01: Governed through CLARA AI copilot; multi-broker basket execution across 16+ brokers, RIA/RA publisher model rebalancing, Demat LAS lending guardrails, non-autonomous FASP-AI rules, and DPDP Act compliance).
+
+> **Out-of-Perimeter Ring-Fenced Educational Platforms (Non-Regulated Scope)**:  
+> Educational platforms **UpRank by FintekPro** (`https://uprank.fintekpro.com` — Continuing Education CE/CPE/CPD & professional certifications; standalone policy [`POLICY_AND_SOP_UPRANK_CONTINUING_EDUCATION.md`](file:///Users/sangrammohanty/Documents/GitHub/FintekPro-Academy/docs/POLICY_AND_SOP_UPRANK_CONTINUING_EDUCATION.md)) and **Gurukul by FintekPro** (`https://gurukul.fintekpro.com` — K-12 & Beyond-12 academic platform under DPDP child-safety isolation) are **structurally ring-fenced outside FintekPro's regulated compliance perimeter** (see Section 9 below).
 
 ---
 
@@ -192,15 +195,37 @@ flowchart LR
 
 ---
 
-## Addendum (RCP v1.1.0 — December 2026): Updated Statutory SOP Registry & Production Controls
+## 9. Structural Ring-Fencing of Out-of-Perimeter Educational Platforms (`UpRank by FintekPro` — `uprank.fintekpro.com`)
+
+To preserve strict regulatory clarity and prevent educational workloads from imposing compliance, security, or compute load on FintekPro's regulated financial-intermediary stack, **UpRank by FintekPro (`https://uprank.fintekpro.com`)** operates **outside FintekPro's SEBI/RBI/IRDAI/PMLA/DPDP financial-intermediary perimeter** under the following mandatory architectural invariants:
+
+1. **Exclusive Educational Scope (Zero Financial Advice or Execution)**:
+   - UpRank operates solely as an independent **Continuing Education (CE/CPE/CPD)** and professional certification preparation platform (**34 tracks**: **14 CE/CPE/CPD tracks** leading the catalog + **20 certification tracks** covering NISM, IRDAI, CFP, CFA, FRM, IIBF, IBBI, Regulatory Officers, and BFSI Compliance).
+   - Zero investment, tax, or legal advice; zero trade/order execution; zero access to FintekPro client KYC, PAN, Aadhaar, bank, demat, or portfolio PII.
+2. **Infrastructure & Data Isolation**:
+   - Standalone source repository (`/Users/sangrammohanty/Documents/GitHub/FintekPro-Academy`), standalone Cloud Run service (`academy-app`), separate PostgreSQL database (`academy_db`), separate Firebase Hosting site (`academy-fintekpro`), and separate session signing secret (`ACADEMY_SESSION_SECRET`).
+   - Legacy `academy.fintekpro.com` is retired as a regulated portal and issues `301` redirects to `https://uprank.fintekpro.com`.
+3. **Zero Identity, CORS, or WebAuthn Coupling**:
+   - `POST /api/academy/auth/fintekpro-sso` and `FINTEKPRO_SSO_SHARED_SECRET` are **permanently abolished**. Zero shared cookies, session tokens, or cross-origin authentication between FintekPro and UpRank.
+   - `https://uprank.fintekpro.com` and legacy `https://academy.fintekpro.com` are explicitly **excluded** ahead of FintekPro's `*.fintekpro.com` CORS wildcard in `server/startup/preboot-middleware.ts` and `services/insurance/src/middleware/cors.ts`, and removed from WebAuthn `EXPECTED_ORIGIN` in `server/services/webauthn-service.ts`.
+4. **FintekPro Load-Shedding**:
+   - Regulated `fintekpro-app` serves stateless `301` redirects on `academy.fintekpro.com`, `/academy*`, and `/nism*` to `https://uprank.fintekpro.com` and lazy-loads legacy route chunks via `createLazyRouter` so question banks and curriculum modules are shed from `fintekpro-app` startup memory and primary bundle.
+5. **Zero-PII Cryptographic ₹5 Cr AUM Partner Coupon Bridge**:
+   - Verified FintekPro Partners with **verified managed AUM ≥ ₹5,00,00,000 (`50,000,000` INR)** may mint stateless HMAC-SHA256 40% discount tokens (`UPR5CR-40-<YYYYMMDD>-<NONCE4>-<SIG10>`) signed with `UPRANK_COUPON_SIGNING_SECRET` via `/api/partner/uprank-coupon/issue`.
+   - Tokens carry **zero PII** (no partner ID, PAN, email, name, or AUM figure) and are verified completely **offline** by UpRank using constant-time HMAC comparison with **zero runtime API or database calls back to FintekPro**.
+
+---
+
+## Addendum (RCP v1.2.0 — December 2026): Updated Statutory SOP Registry & UpRank Perimeter Separation
 
 1. **Separated Algorithmic Trading Governance (`v1.2.0`)**:
    - **Proprietary Desk (`admin.fintekpro.com`)**: `FINTEK-POL-PRO-ALGO-2026-01` (`POL-PRO-ALGO-1.2.0`), enforced behind `requireAdmin` + CSCRF 4.3 TOTP MFA, ₹20L paper incubation desk (`prop-paper-v1.5.0`), and isolated Alpaca Trading API secrets.
    - **Client Portal (`fintekpro.com`)**: `FINTEK-POL-CLI-ALGO-2026-01` (`POL-CLI-ALGO-1.2.0`), published publicly at `/algo-trading-policy`, enforcing Track A (1-click 15-min TTL) vs. Track B (PMS ≥ ₹50L), 9-gate RMS, and US LRS/FATCA/W-8BEN controls.
-2. **IRDAI & Multi-Track Academy Compliance**:
-   - FintekPro Academy expanded to NISM, IRDAI (POSP 2024, IC-38 Life/Health/General, Broker BQP), CFP India, FRM Part 1, and CFA under `YT-SOP v2.1.0` (zero GCP/Firebase MP4 hosting; YouTube unlisted/public LMS links) and `WFC-1.1.0` billing rules.
+2. **UpRank by FintekPro (`uprank.fintekpro.com`) Spin-Out & Continuing Education Perimeter Separation (`RCP v1.2.0`)**:
+   - Legacy "FintekPro Academy" (`academy.fintekpro.com`) is spun out into standalone **UpRank by FintekPro (`https://uprank.fintekpro.com`)** outside FintekPro's regulated compliance perimeter (34 tracks led by 14 CE/CPE/CPD tracks + 20 NISM/IRDAI/CFP/CFA/FRM/IIBF/IBBI certification tracks).
+   - Enforces zero SSO, CORS/WebAuthn exclusion, `301` load-shedding redirects on `fintekpro-app`, and zero-PII offline HMAC-SHA256 partner coupon verification (≥ ₹5 Cr verified managed AUM) governed by `UPRANK-POL-SOP-2026-01`, `WFC-1.2.0`, `BRAND-POLICY v1.0 (Addendum v1.1)`, and `YT-SOP v3.6.0` (zero GCP/Firebase MP4 hosting; exclusive `youtube-nocookie.com` LMS embeds).
 3. **100% GCP Cloud Run Sovereign Operations**:
-   - All production workloads run exclusively on Google Cloud Platform (`asia-south1`: `fintekpro-app`, 11 scheduled Cloud Run Jobs, Cloud SQL, Secret Manager, Firebase Hosting); legacy Railway/Replit deployment pathways are permanently retired.
+   - All production workloads run exclusively on Google Cloud Platform (`asia-south1`: `fintekpro-app`, isolated satellite services `academy-app` and `gurukul-app`, scheduled Cloud Run Jobs, Cloud SQL, Secret Manager, Firebase Hosting); legacy Railway/Replit deployment pathways are permanently retired.
 
 ---
 
