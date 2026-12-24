@@ -115,7 +115,7 @@ async function main() {
         likes: Number(v.statistics.likeCount || 0),
         comments: Number(v.statistics.commentCount || 0),
         hasChapters: /(?:^|\n)00?:00\s/.test(desc),
-        hasAcademyUrl: /academy\.fintekpro\.com/i.test(desc),
+        hasAcademyUrl: /uprank\.fintekpro\.com/i.test(desc),
         hasPartnerUrl: /partner\.fintekpro\.com/i.test(desc),
         hasQuizCta: /comment\s+a\s*,?\s*b/i.test(desc) || /practice\s+mcq/i.test(desc),
         hasCaptions: v.contentDetails.caption === "true",

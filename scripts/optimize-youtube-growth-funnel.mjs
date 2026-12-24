@@ -37,6 +37,7 @@ const MAX_COMMENTS = (() => {
 })();
 
 const UPGRADED_CHANNEL_KEYWORDS = [
+  '"UpRank by FintekPro"',
   '"FintekPro Academy"',
   '"NISM exam prep"',
   '"NISM Series V-A"',
@@ -134,7 +135,7 @@ function resolveAcademyTarget(title) {
   if (/Series\s+IV\b/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-iv-ird", trackLabel: "NISM Series IV" };
   if (/Series\s+I\b|Currency/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-i-cd", trackLabel: "NISM Series I" };
   if (/IRDAI|POSP|IC-38|Broker\s+BQP/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/irdai", trackLabel: "IRDAI 2024 Suite" };
-  return { url: "https://uprank.fintekpro.com/tracks/nism", trackLabel: "FintekPro Academy" };
+  return { url: "https://uprank.fintekpro.com/tracks/nism", trackLabel: "UpRank by FintekPro" };
 }
 
 /**
@@ -148,23 +149,29 @@ function optimizeDescription(v) {
   const changes = [];
   const { url, trackLabel } = resolveAcademyTarget(v.snippet.title || "");
 
-  // 1. Replace legacy partner.fintekpro.com link with public Academy storefront link
-  if (!/academy\.fintekpro\.com/i.test(desc)) {
+  // 0. Migrate any existing academy.fintekpro.com links in place to uprank.fintekpro.com
+  if (/academy\.fintekpro\.com/i.test(desc)) {
+    desc = desc.replace(/academy\.fintekpro\.com/gi, "uprank.fintekpro.com");
+    changes.push("migrated_academy_to_uprank_url");
+  }
+
+  // 1. Replace legacy partner.fintekpro.com link with public UpRank storefront link
+  if (!/uprank\.fintekpro\.com/i.test(desc)) {
     if (/https?:\/\/partner\.fintekpro\.com[^\s]*/i.test(desc)) {
       desc = desc.replace(/https?:\/\/partner\.fintekpro\.com[^\s]*/gi, url);
-      changes.push("upgraded_partner_to_academy_url");
+      changes.push("upgraded_partner_to_uprank_url");
     } else {
       desc = `${desc.trim()}\n\nPractice Free ${trackLabel} Sample Mocks & Formula Sheets: ${url}`;
-      changes.push("appended_academy_url");
+      changes.push("appended_uprank_url");
     }
   }
 
   // 2. Add top-of-description conversion CTA line if first 280 chars lack uprank.fintekpro.com
   const topFold = desc.slice(0, 280);
-  if (!/academy\.fintekpro\.com/i.test(topFold)) {
+  if (!/uprank\.fintekpro\.com/i.test(topFold)) {
     const ctaBanner = `Free ${trackLabel} Mock Tests & Formula Cheat Sheets: ${url}\n\n`;
     desc = ctaBanner + desc.trim();
-    changes.push("added_above_fold_academy_cta");
+    changes.push("added_above_fold_uprank_cta");
   }
 
   // 3. Inject 00:00-anchored chapters if missing
