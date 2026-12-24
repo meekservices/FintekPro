@@ -125,6 +125,81 @@ const ALGO_FACTOR_WEIGHTS_DB_KEY = "algo_signal_factor_weights";
 const ALGO_FACTOR_WEIGHTS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
+ * Purpose: Deterministically apply region-isolated CMCB macro confidence adjustments to BUY signals.
+ *          Prevents India/global `LIQUIDITY_CONTRACTION` or `DOMESTIC_LIQUIDITY_STRESS` from
+ *          throttling bullish US equity signals when global tailwinds are constructive.
+ * Inputs:  { symbol, signal, macroRegime, globalTailwindScore, domesticScore, domesticRegime, hasCriticalTripwire, isDegraded }.
+ * Outputs: { confidenceDelta, notionalMultiplier, reason }.
+ * Edge cases: Returns no penalty when context is degraded or signal !== "buy".
+ */
+export function computeRegionalMacroConfidenceAdjustment(params: {
+	symbol: string;
+	signal: "buy" | "sell" | "watch" | "hold";
+	macroRegime?: string | null;
+	globalTailwindScore?: number | null;
+	domesticScore?: number | null;
+	domesticRegime?: string | null;
+	hasCriticalTripwire?: boolean;
+	isDegraded?: boolean;
+}): {
+	confidenceDelta: number;
+	notionalMultiplier: number;
+	reason: string;
+} {
+	if (params.isDegraded === true || params.signal !== "buy") {
+		return {
+			confidenceDelta: 0,
+			notionalMultiplier: 1.0,
+			reason: "No macro penalty",
+		};
+	}
+
+	const isIN = isIndianSymbol(params.symbol);
+	if (isIN) {
+		const indiaStress =
+			params.macroRegime === "GLOBAL_RISK_OFF" ||
+			params.macroRegime === "LIQUIDITY_CONTRACTION" ||
+			params.hasCriticalTripwire === true ||
+			params.domesticRegime === "DOMESTIC_LIQUIDITY_STRESS" ||
+			(typeof params.domesticScore === "number" &&
+				Number.isFinite(params.domesticScore) &&
+				params.domesticScore < 45);
+		if (indiaStress) {
+			return {
+				confidenceDelta: -10,
+				notionalMultiplier: 0.75,
+				reason: "India/global macro stress active (-10 pt BUY confidence, 0.75x notional)",
+			};
+		}
+		return {
+			confidenceDelta: 0,
+			notionalMultiplier: 1.0,
+			reason: "India macro constructive — no penalty",
+		};
+	}
+
+	// US symbols are isolated from India-centric LIQUIDITY_CONTRACTION / DOMESTIC_LIQUIDITY_STRESS
+	const globalStress =
+		params.macroRegime === "GLOBAL_RISK_OFF" ||
+		params.hasCriticalTripwire === true ||
+		(typeof params.globalTailwindScore === "number" &&
+			Number.isFinite(params.globalTailwindScore) &&
+			params.globalTailwindScore < 40);
+	if (globalStress) {
+		return {
+			confidenceDelta: -10,
+			notionalMultiplier: 0.75,
+			reason: "Global risk-off / critical tripwire active (-10 pt US BUY confidence, 0.75x notional)",
+		};
+	}
+	return {
+		confidenceDelta: 0,
+		notionalMultiplier: 1.0,
+		reason: "US symbol isolated from India/liquidity-contraction penalty",
+	};
+}
+
+/**
  * Purpose: Deterministically evaluate intraday 30m trend (EMA9 vs EMA21 + RSI14) and session VWAP
  *          extension to filter overextended daily-signal entries and wide L1 bid-ask spreads.
  * Inputs:  direction ("buy" | "sell"), currentPrice, dailyAtr14, optional sessionVwap, bars30m, spreadBps.
@@ -802,13 +877,9 @@ class AlgoSignalEngine {
 			}
 		}
 
-		// Read CMCB macro regime (<1ms synchronous) to throttle counter-trend longs during live Risk-Off / Liquidity Contraction
+		// Read CMCB macro regime (<1ms synchronous) for region-isolated BUY throttling
 		const cmcbSnap = centralMacroContextBus.getSynchronousSnapshot();
-		const isLiveMacroRiskOff =
-			!cmcbSnap.isDegraded &&
-			(cmcbSnap.macroRegime === "GLOBAL_RISK_OFF" ||
-				cmcbSnap.macroRegime === "LIQUIDITY_CONTRACTION" ||
-				cmcbSnap.tripwires.some((t) => t.status === "BREACH_CRITICAL"));
+		const hasCriticalTripwire = cmcbSnap.tripwires.some((t) => t.status === "BREACH_CRITICAL");
 
 		const results: SignalResult[] = [];
 		const rowsToInsert: Array<typeof algoSignals.$inferInsert> = [];
@@ -857,12 +928,24 @@ class AlgoSignalEngine {
 					}
 				}
 
-				// Macro-regime alpha filter: in live Risk-Off / Liquidity Contraction, penalize weak BUY conviction & throttle notional by 25%
-				if (isLiveMacroRiskOff && result.signal === "buy") {
-					result.confidenceScore = Math.max(0, result.confidenceScore - 10);
-					result.suggestedNotional = Math.round(result.suggestedNotional * 0.75);
-					if (result.confidenceScore < 60) {
-						result.signal = "watch";
+				// Region-isolated macro-regime alpha filter (US isolated from India liquidity-contraction penalties)
+				if (result.signal === "buy") {
+					const macroAdj = computeRegionalMacroConfidenceAdjustment({
+						symbol: result.symbol,
+						signal: result.signal,
+						macroRegime: cmcbSnap.macroRegime,
+						globalTailwindScore: cmcbSnap.globalTailwindScore,
+						domesticScore: cmcbSnap.domesticScore,
+						domesticRegime: cmcbSnap.domesticRegime,
+						hasCriticalTripwire,
+						isDegraded: cmcbSnap.isDegraded,
+					});
+					if (macroAdj.confidenceDelta !== 0) {
+						result.confidenceScore = Math.max(0, result.confidenceScore + macroAdj.confidenceDelta);
+						result.suggestedNotional = Math.round(result.suggestedNotional * macroAdj.notionalMultiplier);
+						if (result.confidenceScore < 60) {
+							result.signal = "watch";
+						}
 					}
 				}
 
@@ -1386,6 +1469,7 @@ class AlgoSignalEngine {
 				.select({
 					symbol: algoSignals.symbol,
 					signal: algoSignals.signal,
+					confidenceScore: algoSignals.confidenceScore,
 					entryPrice: algoSignals.entryPrice,
 					targetPrice: algoSignals.targetPrice,
 					stopLossPrice: algoSignals.stopLossPrice,
@@ -1396,13 +1480,23 @@ class AlgoSignalEngine {
 				.where(
 					and(
 						gte(algoSignals.createdAt, cutoff),
-						inArray(algoSignals.signal, ["buy", "sell"]),
+						inArray(algoSignals.signal, ["buy", "sell", "watch"]),
 					),
 				)
 				.orderBy(desc(algoSignals.createdAt))
 				.limit(200);
 
-			if (rows.length === 0) {
+			// Prioritize actionable buy/sell rows; also include high-conviction watch counterfactuals (>= 48)
+			const actionableOrCounterfactual = rows.filter((r) => {
+				if (r.signal === "buy" || r.signal === "sell") return true;
+				const conf = Number(r.confidenceScore ?? 0);
+				if (conf < 48) return false;
+				const f = r.factors as Partial<SignalFactors> | null;
+				const bias = Number(f?.smaScore ?? 0) + Number(f?.momentumScore ?? 0);
+				return Number.isFinite(bias) && Math.abs(bias) >= 0.15;
+			});
+
+			if (actionableOrCounterfactual.length === 0) {
 				return {
 					evaluatedCount: 0,
 					hitCount: 0,
@@ -1414,7 +1508,9 @@ class AlgoSignalEngine {
 				};
 			}
 
-			const syms = Array.from(new Set(rows.map((r) => r.symbol.toUpperCase())));
+			const syms = Array.from(
+				new Set(actionableOrCounterfactual.map((r) => r.symbol.toUpperCase())),
+			);
 			const indianSyms = syms.filter((s) => isIndianSymbol(s));
 			const usSyms = syms.filter((s) => !isIndianSymbol(s));
 			const priceBySym = new Map<string, number>();
@@ -1442,6 +1538,26 @@ class AlgoSignalEngine {
 					`);
 					for (const pr of (usPriceRes.rows ?? []) as Array<{ symbol: string; last_price: string | number }>) {
 						const p = Number(pr.last_price);
+						if (Number.isFinite(p) && p > 0) priceBySym.set(pr.symbol.toUpperCase(), p);
+					}
+				} catch { /* non-fatal */ }
+			}
+
+			// 2b. Tier-3 fallback: golden_prices (last 7d, unflagged) for ETFs (GOLDBEES, SPY, QQQ, etc.)
+			const missingSyms = syms.filter((s) => !priceBySym.has(s));
+			if (missingSyms.length > 0) {
+				try {
+					const gpCutoff = new Date(Date.now() - 7 * 86_400_000).toISOString().split("T")[0];
+					const gpRes = await readDb.execute(sql`
+						SELECT DISTINCT ON (UPPER(symbol)) UPPER(symbol) AS symbol, price
+						FROM golden_prices
+						WHERE UPPER(symbol) = ANY(${missingSyms})
+						  AND is_flagged = false
+						  AND price_date >= ${gpCutoff}
+						ORDER BY UPPER(symbol), price_date DESC
+					`);
+					for (const pr of (gpRes.rows ?? []) as Array<{ symbol: string; price: string | number }>) {
+						const p = Number(pr.price);
 						if (Number.isFinite(p) && p > 0) priceBySym.set(pr.symbol.toUpperCase(), p);
 					}
 				} catch { /* non-fatal */ }
@@ -1503,11 +1619,19 @@ class AlgoSignalEngine {
 				factors: Partial<SignalFactors> | null;
 			}> = [];
 
-			for (const r of rows) {
+			for (const r of actionableOrCounterfactual) {
 				const sym = r.symbol.toUpperCase();
 				const entry = Number(r.entryPrice);
 				if (!Number.isFinite(entry) || entry <= 0) continue;
-				const sigDir: "buy" | "sell" = r.signal === "sell" ? "sell" : "buy";
+				const fObj = (r.factors as Partial<SignalFactors> | null) ?? null;
+				const sigDir: "buy" | "sell" =
+					r.signal === "sell"
+						? "sell"
+						: r.signal === "buy"
+							? "buy"
+							: Number(fObj?.smaScore ?? 0) + Number(fObj?.momentumScore ?? 0) >= 0
+								? "buy"
+								: "sell";
 				const createdDateStr = r.createdAt
 					? new Date(r.createdAt).toISOString().slice(0, 10)
 					: cutoffDateStr;

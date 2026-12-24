@@ -30,6 +30,91 @@ import { invalidateSignalWeightOverridesCache } from "./picks/signal-weight-over
 
 // Key used to persist the latest report in adminSettings (JSON blob)
 const EFFICACY_REPORT_KEY = "pick_signal_efficacy_report";
+const EFFICACY_REPORT_30D_KEY = "pick_signal_efficacy_report_30d";
+
+/** Non-directional / accrual categories whose performance is yield- or maturity-based rather than equity target_hit. */
+export const ACCRUAL_NON_DIRECTIONAL_CATEGORIES = new Set<string>([
+  "fixed_deposits",
+  "bonds",
+  "pre_ipo",
+  "sgb",
+]);
+
+/**
+ * Purpose: Identify non-directional / accrual pick categories that should not trigger equity hit-rate degradation alerts.
+ * Inputs:  category (string).
+ * Outputs: boolean.
+ * Edge cases: Case-insensitive and trims whitespace.
+ */
+export function isAccrualNonDirectionalCategory(category: string): boolean {
+  return ACCRUAL_NON_DIRECTIONAL_CATEGORIES.has(String(category || "").trim().toLowerCase());
+}
+
+/**
+ * Purpose: Quarantine corrupted returns (negative FD returns, unadjusted split/dislocation outliers)
+ *          before computing mean returns or degradation alerts.
+ * Inputs:  category (string), rawReturnPct (number).
+ * Outputs: { valid, value, reason? }.
+ * Edge cases: Non-finite values are rejected; valid extreme returns outside bounds return valid=false.
+ */
+export function sanitizeClosedPickReturnPct(
+  category: string,
+  rawReturnPct: number,
+): { valid: boolean; value: number; reason?: string } {
+  if (!Number.isFinite(rawReturnPct)) {
+    return { valid: false, value: 0, reason: "non_finite" };
+  }
+  const cat = String(category || "").trim().toLowerCase();
+  if (cat === "fixed_deposits" && rawReturnPct < 0) {
+    return { valid: false, value: 0, reason: "corrupted_negative_fd_return" };
+  }
+  if ((cat === "etfs" || cat === "mutual_funds") && Math.abs(rawReturnPct) > 100) {
+    return { valid: false, value: 0, reason: "outlier_return_anomaly" };
+  }
+  if (cat === "listed_stocks" && Math.abs(rawReturnPct) > 150) {
+    return { valid: false, value: 0, reason: "outlier_return_anomaly" };
+  }
+  return { valid: true, value: rawReturnPct };
+}
+
+/**
+ * Purpose: Compose defensive signal weight overrides across 30-day and 90-day evaluation windows
+ *          so a subsequent 90-day run does not clobber a 30-day penalty (e.g. `pe: 0.8`) without
+ *          statistical recovery evidence.
+ * Inputs:  { prevOverrides, currentDowngrades, currentSignalEfficacy, windowDays }.
+ * Outputs: Merged Record<string, number> of defensive attenuation multipliers (< 1.0).
+ * Edge cases: Releases a prior penalty when current window shows lift >= 0.90 on >= 20 picks,
+ *             or when windowDays >= 90 and lift >= 0.85 on >= 30 picks.
+ */
+export function mergeWindowWeightOverrides(params: {
+  prevOverrides: Record<string, number>;
+  currentDowngrades: Record<string, number>;
+  currentSignalEfficacy: ReadonlyArray<{
+    signal: string;
+    lift: number;
+    picksWithSignal: number;
+  }>;
+  windowDays: number;
+}): Record<string, number> {
+  const merged: Record<string, number> = { ...params.currentDowngrades };
+  const efficacyBySig = new Map(params.currentSignalEfficacy.map((e) => [e.signal, e]));
+
+  for (const [sig, prevMult] of Object.entries(params.prevOverrides)) {
+    if (sig in merged) continue;
+    if (typeof prevMult !== "number" || !Number.isFinite(prevMult) || prevMult >= 1 || prevMult < 0) {
+      continue;
+    }
+    const ev = efficacyBySig.get(sig);
+    const recoveredStrict = Boolean(ev && ev.picksWithSignal >= 20 && ev.lift >= 0.9);
+    const recoveredLongWindow = Boolean(
+      params.windowDays >= 90 && ev && ev.picksWithSignal >= 30 && ev.lift >= 0.85,
+    );
+    if (!recoveredStrict && !recoveredLongWindow) {
+      merged[sig] = prevMult;
+    }
+  }
+  return merged;
+}
 
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -473,8 +558,12 @@ export class PickOutcomeAnalyzer {
     const netOfFrictionWinRatePct =
       Math.round((netOfFrictionWins / totalClosed) * 1000) / 10;
     const returns = closedPicks
-      .map((p) => Number.parseFloat(p.returnPct ?? "0"))
-      .filter((r) => !Number.isNaN(r));
+      .map((p) => {
+        const raw = Number.parseFloat(p.returnPct ?? "NaN");
+        return sanitizeClosedPickReturnPct(p.category ?? "unknown", raw);
+      })
+      .filter((s) => s.valid)
+      .map((s) => s.value);
     const overallAvgReturn =
       returns.length > 0
         ? Math.round(
@@ -516,7 +605,8 @@ export class PickOutcomeAnalyzer {
       if (p.status === "target_hit") entry.hits++;
       if (isProfitable) entry.profitableCloses++;
       if (isNetWin) entry.netOfFrictionWins++;
-      if (Number.isFinite(ret)) entry.returns.push(ret);
+      const sanitizedRet = sanitizeClosedPickReturnPct(cat, ret);
+      if (sanitizedRet.valid) entry.returns.push(sanitizedRet.value);
       if (p.daysHeld != null && typeof p.daysHeld === "number" && !Number.isNaN(p.daysHeld)) {
         entry.days.push(p.daysHeld);
       }
@@ -795,10 +885,27 @@ export class PickOutcomeAnalyzer {
     const DEGRADED_HIT_RATE_THRESHOLD = 40;
     const MIN_PICKS_FOR_DEGRADATION_ALERT = 10;
     for (const cat of byCategory) {
-      if (
-        cat.totalClosed >= MIN_PICKS_FOR_DEGRADATION_ALERT &&
-        cat.hitRate < DEGRADED_HIT_RATE_THRESHOLD
-      ) {
+      if (cat.totalClosed < MIN_PICKS_FOR_DEGRADATION_ALERT) continue;
+      if (isAccrualNonDirectionalCategory(cat.category)) {
+        // Non-directional accrual assets only degrade when sanitized mean return turns negative
+        if (cat.avgReturn < 0) {
+          logger.warn(`[PickOutcomeAnalyzer] ACCRUAL CATEGORY DEGRADED: ${cat.category} avg return ${cat.avgReturn}% on ${cat.totalClosed} picks`, {
+            event:        "PICK_CATEGORY_DEGRADED",
+            user_id:      "SYSTEM",
+            category:     cat.category,
+            hit_rate:     cat.hitRate,
+            total_closed: cat.totalClosed,
+            avg_return:   cat.avgReturn,
+            threshold:    0,
+            latency_ms:   0,
+            status:       "alert",
+            retryable:    false,
+            engine_version: ENGINE_VERSION,
+          });
+        }
+        continue;
+      }
+      if (cat.hitRate < DEGRADED_HIT_RATE_THRESHOLD) {
         logger.warn(`[PickOutcomeAnalyzer] CATEGORY DEGRADED: ${cat.category} hit rate ${cat.hitRate}% on ${cat.totalClosed} picks`, {
           event:        "PICK_CATEGORY_DEGRADED",
           user_id:      "SYSTEM",
@@ -835,11 +942,13 @@ export class PickOutcomeAnalyzer {
     // FASP-AI mandate: scoring weight hints must be VISIBLE to be actionable.
     // Stored as a JSONB blob under key "pick_signal_efficacy_report".
     // No schema migration required — adminSettings is a key-value store.
+    // Keep canonical 90-day key isolated from shorter 30-day post-square-off runs
+    const targetReportKey = windowDays <= 35 ? EFFICACY_REPORT_30D_KEY : EFFICACY_REPORT_KEY;
     try {
       const existing = await db
         .select({ id: adminSettings.id })
         .from(adminSettings)
-        .where(eq(adminSettings.key, EFFICACY_REPORT_KEY))
+        .where(eq(adminSettings.key, targetReportKey))
         .limit(1);
 
       if (existing.length > 0) {
@@ -847,23 +956,23 @@ export class PickOutcomeAnalyzer {
           .update(adminSettings)
           .set({
             value: report as any,
-            description: "Latest Pick of the Day signal efficacy report (auto-generated weekly). " +
+            description: "Latest Pick of the Day signal efficacy report (auto-generated). " +
               "FASP-AI v3.0 — review scoringWeightHints and escalate approved changes to engineering.",
             updatedAt: new Date(),
           })
-          .where(eq(adminSettings.key, EFFICACY_REPORT_KEY));
+          .where(eq(adminSettings.key, targetReportKey));
       } else {
         await db
           .insert(adminSettings)
           .values({
-            key: EFFICACY_REPORT_KEY,
+            key: targetReportKey,
             value: report as any,
-            description: "Latest Pick of the Day signal efficacy report (auto-generated weekly). " +
+            description: "Latest Pick of the Day signal efficacy report (auto-generated). " +
               "FASP-AI v3.0 — review scoringWeightHints and escalate approved changes to engineering.",
             updatedAt: new Date(),
           });
       }
-      logger.info(`[PickOutcomeAnalyzer] Efficacy report persisted to adminSettings key='${EFFICACY_REPORT_KEY}'`);
+      logger.info(`[PickOutcomeAnalyzer] Efficacy report persisted to adminSettings key='${targetReportKey}'`);
     } catch (persistErr) {
       // Non-fatal: log but don't fail the analysis
       logger.warn(
@@ -913,14 +1022,21 @@ export class PickOutcomeAnalyzer {
             ? (existingOverride[0].value as Record<string, number>)
             : {};
 
-        if (Object.keys(autoDowngrades).length > 0) {
+        const mergedOverrides = mergeWindowWeightOverrides({
+          prevOverrides,
+          currentDowngrades: autoDowngrades,
+          currentSignalEfficacy: signalEfficacy,
+          windowDays,
+        });
+
+        if (Object.keys(mergedOverrides).length > 0) {
           if (existingOverride.length > 0) {
             await db
               .update(adminSettings)
               .set({
-                value: autoDowngrades as any,
+                value: mergedOverrides as any,
                 description:
-                  "Auto-generated scoring weight overrides from pick-outcome-analyzer. " +
+                  "Auto-generated scoring weight overrides from pick-outcome-analyzer (30d/90d blended). " +
                   "Signals with lift < 0.7 on ≥30 picks are penalised by 20%. " +
                   "FASP-AI v3.0: only decreases are automated — increases require human approval.",
                 updatedAt: new Date(),
@@ -931,9 +1047,9 @@ export class PickOutcomeAnalyzer {
               .insert(adminSettings)
               .values({
                 key: WEIGHT_OVERRIDES_KEY,
-                value: autoDowngrades as any,
+                value: mergedOverrides as any,
                 description:
-                  "Auto-generated scoring weight overrides from pick-outcome-analyzer. " +
+                  "Auto-generated scoring weight overrides from pick-outcome-analyzer (30d/90d blended). " +
                   "Signals with lift < 0.7 on ≥30 picks are penalised by 20%. " +
                   "FASP-AI v3.0: only decreases are automated — increases require human approval.",
                 updatedAt: new Date(),
@@ -945,11 +1061,11 @@ export class PickOutcomeAnalyzer {
             entityType: "engine_calibration",
             entityId: WEIGHT_OVERRIDES_KEY,
             previousState: prevOverrides,
-            newState: autoDowngrades,
+            newState: mergedOverrides,
             metadata: { windowDays, totalClosed },
           });
           logger.info(
-            `[PickOutcomeAnalyzer] Weight overrides persisted: ${JSON.stringify(autoDowngrades)}`,
+            `[PickOutcomeAnalyzer] Weight overrides persisted: ${JSON.stringify(mergedOverrides)}`,
           );
         } else if (existingOverride.length > 0 && Object.keys(prevOverrides).length > 0) {
           // Clear sticky penalties when all previously weak signals have recovered

@@ -1623,8 +1623,15 @@ class EngineLearningOrchestrator {
         // Only evaluate engines with live operational reports
         if (s.reportCount === 0) continue;
 
-        // Condition A: Critical Quality Breach or Excessive Error Rate (Score < 50 or ErrorRate > 25%)
-        if (s.health === "critical" || s.errorRate > 0.25 || s.avgQualityScore < 50) {
+        // Condition A: Sustained Critical Quality Breach or Excessive Error Rate
+        // Guard against 1-sample cold-start blips (e.g. 1/1 = 100%) tripping false critical circuit breakers.
+        const sustainedErrorRateBreach = s.errorRate > 0.25 && s.reportCount >= 3;
+        const sustainedLowQuality = s.avgQualityScore < 50 && s.reportCount >= 2;
+        if (
+          (s.health === "critical" && s.reportCount >= 2) ||
+          sustainedErrorRateBreach ||
+          sustainedLowQuality
+        ) {
           const nowIso = new Date().toISOString();
           const alert = {
             engineId: s.engineId,

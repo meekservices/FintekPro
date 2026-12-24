@@ -29,7 +29,7 @@ import { appendEngineCalibrationAuditLog } from "../utils/calibration-audit-logg
 const CALIBRATION_VERSION = "1.3.0";
 const DEFAULT_THRESHOLD = 45;   // Hardcoded baseline (37.5% of 120 max, >= Good quality tier)
 const MIN_FLOOR = 35;
-const MAX_CAP = 65;
+const MAX_CAP = 75;
 const REDIS_KEY = "scorer:min_threshold";
 const CALIBRATION_EPOCH_KEY = "scorer:calibration_epoch";
 const CATEGORY_THRESHOLDS_KEY = "scorer:category_thresholds";
@@ -80,7 +80,7 @@ export function computeRegimeAdjustedCategoryThreshold(params: {
   if (isStress) {
     if (cat === "listed_stocks") {
       return {
-        effectiveThreshold: Math.min(70, base + 5),
+        effectiveThreshold: Math.min(78, base + 5),
         regimeDeltaPts: 5,
         suppressTier2Relaxation: true,
         reason: "Domestic liquidity stress / bearish breadth: +5 pt equity threshold surcharge & Tier-2 relaxation suppressed",

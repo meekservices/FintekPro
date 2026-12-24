@@ -35,6 +35,8 @@ import {
 
 export const CMCB_VERSION = "CMCB-v1.1.0-ssot";
 const CONTEXT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const CMCB_REDIS_CACHE_KEY = "cmcb:live_context:v1";
+const CMCB_REDIS_TTL_SECONDS = 600; // 10 minutes shared across Cloud Run Jobs
 
 export type MacroRegime =
   | "GLOBAL_RISK_ON"
@@ -148,6 +150,26 @@ class CentralMacroContextBus extends EventEmitter {
   async getLiveContext(forceRefresh = false): Promise<CentralMacroContext> {
     if (!forceRefresh && this.cachedContext && Date.now() < this.expiresAt) {
       return this.cachedContext;
+    }
+    // Check shared Redis L2 cache first so ephemeral Cloud Run Jobs skip redundant GMIE write-backs & 404 retries
+    if (!forceRefresh) {
+      try {
+        const { getSharedRedis } = await import("../../utils/redis-client");
+        const redis = await getSharedRedis();
+        if (redis?.isOpen) {
+          const raw = await redis.get(CMCB_REDIS_CACHE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as CentralMacroContext;
+            if (parsed && !parsed.isDegraded && parsed.macroRegime) {
+              this.cachedContext = parsed;
+              this.expiresAt = Date.now() + CONTEXT_CACHE_TTL_MS;
+              return parsed;
+            }
+          }
+        }
+      } catch {
+        // Non-fatal Redis miss — proceed with live refresh
+      }
     }
     return this.refreshContext();
   }
@@ -288,6 +310,23 @@ class CentralMacroContextBus extends EventEmitter {
 
       this.cachedContext = newContext;
       this.expiresAt = Date.now() + CONTEXT_CACHE_TTL_MS;
+
+      // Persist healthy snapshot to shared Redis L2 cache for ephemeral Cloud Run Jobs (non-fatal)
+      if (!newContext.isDegraded) {
+        try {
+          const { getSharedRedis } = await import("../../utils/redis-client");
+          const redis = await getSharedRedis();
+          if (redis?.isOpen) {
+            await redis.setEx(
+              CMCB_REDIS_CACHE_KEY,
+              CMCB_REDIS_TTL_SECONDS,
+              JSON.stringify(newContext),
+            );
+          }
+        } catch {
+          // Non-fatal Redis write
+        }
+      }
 
       // Event emission on Regime Shift
       if (prevRegime && prevRegime !== macroRegime) {

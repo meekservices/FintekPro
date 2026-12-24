@@ -84,15 +84,28 @@ export class CommodityStrategy extends BaseStrategy {
 				return null;
 			}
 
-			// 2. Filter out recent picks to enforce novelty and rotation
+			// 2. Filter out recent picks AND guard against bearish/breakdown/parabolic exhaustion entries
 			const freshCandidates = this.filterRecentPicks(
 				candidates,
 				context.recentIds,
 				(c) => c.id,
 			);
 
+			const nonExhausted = (freshCandidates.length > 0 ? freshCandidates : candidates).filter(
+				(c) => c.trend !== "Bearish" && c.changePercent >= -1.0 && c.changePercent <= 4.0,
+			);
 			const poolToScore =
-				freshCandidates.length > 0 ? freshCandidates : candidates;
+				nonExhausted.length > 0
+					? nonExhausted
+					: (freshCandidates.length > 0 ? freshCandidates : candidates).filter(
+							(c) => c.trend !== "Bearish",
+						);
+			if (poolToScore.length === 0) {
+				logger.info(
+					`[CommodityStrategy] All commodity candidates are in Bearish trend — skipping long commodity pick to protect capital.`,
+				);
+				return null;
+			}
 
 			// 3. Score all candidates using institutional quantitative scoring
 			const scoredCandidates = await Promise.all(
@@ -305,28 +318,28 @@ export class CommodityStrategy extends BaseStrategy {
 	public score(candidate: NormalizedCommodityCandidate): number {
 		let score = 50; // Base baseline
 
-		// 1. Technical Trend Alignment (up to +18 / -8 pts)
+		// 1. Technical Trend Alignment (up to +15 / -16 pts)
 		if (candidate.trend === "Bullish") {
 			score += 15;
 		} else if (candidate.trend === "Neutral") {
 			score += 5;
 		} else if (candidate.trend === "Bearish") {
-			score -= 6;
+			score -= 16;
 		}
 
-		// 2. Momentum & Price Velocity (up to +12 pts)
-		// Healthy swing expansion: +0.2% to +2.5%
+		// 2. Momentum & Price Velocity (up to +10 / -12 pts)
+		// Healthy swing expansion: +0.25% to +2.2%
 		const chg = candidate.changePercent;
 		if (chg >= 0.25 && chg <= 2.2) {
 			score += 10; // Ideal institutional follow-through momentum
 		} else if (chg > 2.2 && chg <= 4.0) {
 			score += 6; // Strong momentum, but minor overbought drag
 		} else if (chg > 4.0) {
-			score += 2; // Parabolic surge risk (whipsaw potential)
+			score -= 8; // Parabolic surge risk (mean-reversion whipsaw)
 		} else if (chg >= -0.5 && chg < 0.25) {
 			score += 4; // Constructive consolidation near breakout
 		} else if (chg < -1.5) {
-			score -= 8; // Heavy selling pressure
+			score -= 12; // Heavy selling pressure
 		}
 
 		// 3. Asset Class Structural Demand & Tailwinds (up to +10 pts)
@@ -533,23 +546,23 @@ export class CommodityStrategy extends BaseStrategy {
 		stoplossPct: number;
 	} {
 		if (sectorCategory.includes("Precious Metals")) {
-			// Gold/Silver: +7.0% target / -3.5% stop (exact 2.00x R:R)
-			return { targetPct: 0.07, stoplossPct: 0.035 };
+			// Gold/Silver: +6.0% target / -3.0% stop (exact 2.00x R:R)
+			return { targetPct: 0.06, stoplossPct: 0.03 };
 		}
 		if (sectorCategory.includes("Energy")) {
-			// Crude Oil / Natural Gas: +8.4% target / -4.2% stop (exact 2.00x R:R)
-			return { targetPct: 0.084, stoplossPct: 0.042 };
+			// Crude Oil / Natural Gas: +7.0% target / -3.5% stop (exact 2.00x R:R)
+			return { targetPct: 0.07, stoplossPct: 0.035 };
 		}
 		if (sectorCategory.includes("Base Metals")) {
-			// Copper / Industrial Metals: +7.5% target / -3.75% stop (exact 2.00x R:R)
-			return { targetPct: 0.075, stoplossPct: 0.0375 };
+			// Copper / Industrial Metals: +6.5% target / -3.25% stop (exact 2.00x R:R)
+			return { targetPct: 0.065, stoplossPct: 0.0325 };
 		}
 		if (sectorCategory.includes("Agriculture")) {
-			// Spices & seeds: +9.0% target / -4.5% stop (exact 2.00x R:R)
-			return { targetPct: 0.09, stoplossPct: 0.045 };
+			// Spices & seeds: +7.5% target / -3.75% stop (exact 2.00x R:R)
+			return { targetPct: 0.075, stoplossPct: 0.0375 };
 		}
 
-		// Fallback baseline: +8.0% target / -4.0% stop (exact 2.00x R:R)
-		return { targetPct: 0.08, stoplossPct: 0.04 };
+		// Fallback baseline: +6.5% target / -3.25% stop (exact 2.00x R:R)
+		return { targetPct: 0.065, stoplossPct: 0.0325 };
 	}
 }

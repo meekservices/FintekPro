@@ -159,11 +159,11 @@ export abstract class BaseStrategy implements IPickStrategy {
 			let stoplossPct: number;
 			let targetPct: number;
 			if (category === "etfs") {
-				stoplossPct = Math.min(0.055, Math.max(0.035, Math.round(atrFrac * 2.0 * 1000) / 1000));
-				targetPct = Math.min(0.11, Math.max(0.065, Math.round(Math.max(atrFrac * 3.5, stoplossPct * 1.8) * 1000) / 1000));
+				stoplossPct = Math.min(0.045, Math.max(0.03, Math.round(atrFrac * 1.8 * 1000) / 1000));
+				targetPct = Math.min(0.085, Math.max(0.052, Math.round(Math.max(atrFrac * 2.8, stoplossPct * 1.65) * 1000) / 1000));
 			} else if (category === "listed_stocks") {
-				stoplossPct = Math.min(0.075, Math.max(0.045, Math.round(atrFrac * 2.0 * 1000) / 1000));
-				targetPct = Math.min(0.16, Math.max(0.08, Math.round(Math.max(atrFrac * 3.8, stoplossPct * 1.8) * 1000) / 1000));
+				stoplossPct = Math.min(0.065, Math.max(0.04, Math.round(atrFrac * 1.9 * 1000) / 1000));
+				targetPct = Math.min(0.12, Math.max(0.065, Math.round(Math.max(atrFrac * 3.1, stoplossPct * 1.65) * 1000) / 1000));
 			} else {
 				stoplossPct = Math.min(0.11, Math.max(0.045, Math.round(atrFrac * 2.0 * 1000) / 1000));
 				targetPct = Math.min(0.30, Math.max(0.11, Math.round(Math.max(atrFrac * 4.2, stoplossPct * 2.0) * 1000) / 1000));
