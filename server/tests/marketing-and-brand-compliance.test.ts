@@ -73,4 +73,16 @@ describe("FintekPro Brand, Trademark & SEBI Advertising Compliance (BT-AC v1.0)"
 		const content = fs.readFileSync(multiRegPolicyPath, "utf-8");
 		expect(content).toContain("2.4 Brand, Trademark & Advertising Compliance Guardrail");
 	});
+
+	it("verifies taxlegal.fintekpro.com is ring-fenced outside the SEBI retail financial-intermediary perimeter under ICAI/ICSI/BCI", () => {
+		for (const policyPath of [standaloneDocPolicyPath, agentPolicyPath]) {
+			const content = fs.readFileSync(policyPath, "utf-8");
+			expect(content).toContain("BRAND-POLICY v1.0 (Updated v1.2");
+			expect(content).toContain("`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`");
+			expect(content).not.toContain("`partner.fintekpro.com`, `taxlegal.fintekpro.com`, `admin.fintekpro.com`");
+			expect(content).toContain("TaxLegal by FintekPro");
+			expect(content).toContain("ICAI, ICSI, BCI Ethics");
+			expect(content).toContain("BSA 2023 Sec. 132");
+		}
+	});
 });

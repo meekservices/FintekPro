@@ -1,7 +1,7 @@
 # FintekPro Policy & SOP: Commercial Website Operations, Multi-Regulator Fee Collection & Billing Governance
 
 **Document ID**: FINTEK-POL-SOP-COMM-FEES-2026-01  
-**Standard Version**: WFC-1.2.0  
+**Standard Version**: WFC-1.3.0  
 **Effective Date**: December 25, 2026 (Updated from November & early December 2026)  
 **Governing Authority**: FintekPro Legal, Regulatory & Compliance Council  
 **Statutory Jurisdiction**: SEBI, RBI, CCPA / Ministry of Consumer Affairs, MeitY / DPDP Act 2023, Ministry of Finance (GST Council), CERT-In, IRDAI, PFRDA  
@@ -94,7 +94,8 @@ flowchart TD
 
 | Category Code | Product / Service Type | Governing Regulatory Regimes | Permissible Fee Structure | Payment Channel Standard |
 | :--- | :--- | :--- | :--- | :--- |
-| **CAT-SAAS** | FintekPro Terminal SaaS / Wealth Analytics / CA Desk | Contract Act, Consumer Protection 2019, GST SAC 9983 | Monthly / Annual recurring subscription; Tiered user seats | RBI-authorized PA, UPI Autopay with 24-hr pre-debit alert |
+| **CAT-SAAS** | FintekPro Terminal SaaS / Wealth Analytics | Contract Act, Consumer Protection 2019, GST SAC 9983 | Monthly / Annual recurring subscription; Tiered user seats | RBI-authorized PA, UPI Autopay with 24-hr pre-debit alert |
+| **CAT-PRACTICE-SAAS** | TaxLegal by FintekPro B2B Practice SaaS (`taxlegal.fintekpro.com`) | ICAI / ICSI / BCI zero fee-splitting, Contract Act, Consumer Protection 2019, GST SAC 998315 | Flat monthly / annual practice seat subscription; **zero** % share of professional fees; **exempt** from SEBI IA caps & CeFCoM | Isolated `taxlegal_db` checkout via RBI-authorized PA with B2B GSTIN ITC tax invoice & 24-hr pre-debit alert |
 | **CAT-RIA** | Investment Advisory Services (Fee-Only) | SEBI IA Reg 2013, CeFCoM Circular 2024, BASL | Capped at ₹1.25L/yr fixed or 2.5% AUA; max 6-mo advance | CeFCoM portal or direct traceable bank transfer / authorized PA |
 | **CAT-RA** | Research Analyst Reports / Stock Thematic Dossiers | SEBI RA Reg 2014, CeFCoM Circular 2024 | Flat subscription or per-report fee; No performance sharing | CeFCoM or authorized PA; No profit-share fees permitted |
 | **CAT-EOP** | Direct Mutual Fund Execution Services | SEBI EOP Regulations 2023, AMFI | Capped transaction/subscription fee under EOP guidelines | Exchange / MFU / AMC approved payment aggregator routes |
@@ -200,6 +201,16 @@ Every commercial FintekPro website, marketing landing page, and web application 
    - **Zero-PII Token Format**: `UPR5CR-40-<YYYYMMDD>-<NONCE4>-<SIG10>` (40% discount, 30-day expiry) signed via HMAC-SHA256 using `UPRANK_COUPON_SIGNING_SECRET`. The token encodes **zero** partner ID, PAN, email, name, or AUM figure.
    - **Offline Constant-Time Verification**: UpRank validates tokens exclusively offline (`verifySignedPartnerAumCoupon()` with constant-time signature comparison and expiry check), making **zero runtime API or database calls** back to FintekPro.
 
+### SOP-FEES-09: Ring-Fenced TaxLegal B2B Practice SaaS Billing (ICAI / ICSI / BCI Fee-Splitting Prohibition & SEBI CeFCoM Exemption)
+1. **Objective**: Segregate B2B practice-management SaaS subscriptions on **`TaxLegal by FintekPro` (`taxlegal.fintekpro.com`)** from regulated FintekPro retail advisory/distribution revenues and comply strictly with **ICAI**, **ICSI**, and **BCI** ethics rules.
+2. **Flat SaaS Subscription Only (Zero Fee-Splitting)**:
+   - TaxLegal bills flat monthly/annual tiers (`Practice Starter`, `Practice Professional`, `Firm & Chamber Enterprise Cockpit`) under **SAC `998315`** with **18% GST** (CGST+SGST intra-state / IGST inter-state) and **B2B GSTIN Input Tax Credit** invoicing, persisted solely in isolated `taxlegal_db`.
+   - Percentage shares of CA audit fees, CS secretarial fees, or Advocate litigation/contingency fees are **strictly prohibited** under *CA Act 1949 First Schedule Part I Cl. (2)*, *CS Act 1980*, and *BCI Rules Part VI Ch. II*.
+3. **Exemption from Retail SEBI IA Fee Rules**:
+   - Because TaxLegal is B2B software sold to licensed practitioners — **not** investment advisory sold to retail investors — it is **exempt** from SEBI IA Regulation 15A fee caps (₹1.25L / 2.5% AUA), 2-quarter advance caps, and the SEBI CeFCoM portal mandate.
+4. **Consumer & Payment Hygiene**:
+   - Full GST breakup displayed upfront (CCPA Dark Patterns Prevention 2023 — zero drip pricing, zero pre-checked renewals); recurring e-mandates provide initial AFA, **24-hour pre-debit notifications**, and 1-click self-service cancellation via RBI-authorized Payment Aggregators.
+
 ---
 
 ## 5. Automated Verification & Breach Escalation Matrix
@@ -223,7 +234,13 @@ flowchart TD
 
 ---
 
-## Addendum (v1.2.0 — December 2026): UpRank by FintekPro (`uprank.fintekpro.com`) Ring-Fenced Commercialization & Zero-PII Partner Perk Governance
+## Addendum (v1.3.0 — December 2026): TaxLegal B2B Practice SaaS & UpRank Ring-Fenced Commercialization
+
+1. **TaxLegal B2B Practice SaaS Segregation (`SOP-FEES-09`)**:
+   - Practice SaaS billing for Chartered Accountants (**ICAI**), Company Secretaries (**ICSI**), and Advocates (**BCI**) runs exclusively on standalone **`taxlegal.fintekpro.com`** backed by isolated `taxlegal_db` (`CAT-PRACTICE-SAAS`, `SAC 998315`, 18% GST with B2B GSTIN ITC).
+   - Strictly exempt from SEBI IA fee caps & CeFCoM; strictly prohibited from percentage fee-splitting or commingling with FintekPro wealth/advisory revenues.
+
+### Prior Addendum (v1.2.0 — December 2026): UpRank by FintekPro (`uprank.fintekpro.com`) Ring-Fenced Commercialization & Zero-PII Partner Perk Governance
 
 1. **Spin-Out & Perimeter Segregation from Regulated Advisory/Distribution**:
    - Legacy "FintekPro Academy" (`academy.fintekpro.com`) is formally spun out into standalone **UpRank by FintekPro (`https://uprank.fintekpro.com`)**, operating **outside FintekPro's regulated compliance perimeter** across **34 tracks** (**14 Continuing Education CE/CPE/CPD tracks** leading the catalog + **20 certification tracks**: NISM, IRDAI, CFP India, CFA, FRM, IIBF, IBBI, Regulatory Officers, BFSI Compliance).

@@ -216,7 +216,26 @@ To preserve strict regulatory clarity and prevent educational workloads from imp
 
 ---
 
-## Addendum (RCP v1.2.0 — December 2026): Updated Statutory SOP Registry & UpRank Perimeter Separation
+## 10. Structural Ring-Fencing of B2B Statutory & Legal Practice Platform (`TaxLegal by FintekPro` — `taxlegal.fintekpro.com`)
+
+To ensure **Chartered Accountants (ICAI)**, **Company Secretaries (ICSI)**, and **Advocates (BCI)** operate strictly under their own statutory ethics codes without retail securities-intermediary interference, **TaxLegal by FintekPro (`https://taxlegal.fintekpro.com`)** operates as a **standalone B2B Statutory & Legal Practice SaaS platform** outside FintekPro's retail SEBI/AMFI/IRDAI compliance perimeter (`TAXLEGAL-POL-SOP-2026-01`, `TL-AI v1.0`):
+
+1. **Tri-Regulator Professional Governance (`ICAI` · `ICSI` · `BCI`)**:
+   - Technology-enabler positioning only — **not** a CA firm (*CA Act, 1949*), CS firm (*CS Act, 1980*), or Law Firm (*Advocates Act, 1961*).
+   - Enforces **zero fee-splitting** (ICAI First Schedule Part I Cl. 2), **zero solicitation / ranking directories** (BCI Rule 36; ICAI Cl. 6 & 7), **ICAI/ICSI UDIN & eCSin** validation, **BSA 2023 Sec. 132–134 Advocate-Client Privilege**, and hard exclusion of `overruled` precedents from automated legal strategy memos.
+   - **Explicitly exempt** from retail SEBI IA/RA fee caps, CeFCoM, AMFI ARN/EUIN, SCORES 2.0, SMART ODR, and `"Investments in securities are subject to market risks"` notices.
+2. **DPDP Act, 2023 Role Segregation & Portal Credential Isolation**:
+   - On TaxLegal, the **CA / CS / Law Firm is the Data Fiduciary**, and **TaxLegal acts strictly as a Contracted B2B Data Processor** (unlike `fintekpro.com`, where FintekPro is the Data Fiduciary / SDF).
+   - Zero wealth/distribution access to client rosters, working papers, privileged legal briefs, or AES-256-GCM encrypted ITD/GSTN/TRACES/MCA portal credentials.
+3. **Infrastructure, Session & CORS Isolation**:
+   - Standalone source repository (`FintekPro-TaxLegal`), Cloud Run service (`taxlegal-app`), isolated PostgreSQL database (`taxlegal_db`), Firebase Hosting site (`taxlegal-fintekpro`), and host-only session (`taxlegal.sid` / `TAXLEGAL_SESSION_SECRET`).
+   - Strict CORS allowlist (zero `*.fintekpro.com` wildcard). Regulated `fintekpro-app` lazy-loads and `301`-offloads `/api/ca`, `/api/tax-law`, and `/api/legal-library`.
+4. **Only Permitted Cross-Perimeter Channel (Signed Consent Bridge)**:
+   - HMAC-SHA256 signed, client-consented, zero-raw-PAN `TLCG-` (24h read-only Capital Gains) and `TLSSO-` (60s practitioner ticket) tokens via `TAXLEGAL_BRIDGE_SIGNING_SECRET`. Zero shared DB connections or session cookies.
+
+---
+
+## Addendum (RCP v1.3.0 — December 2026): Updated Statutory SOP Registry, TaxLegal & UpRank Perimeter Separation
 
 1. **Separated Algorithmic Trading Governance (`v1.2.0`)**:
    - **Proprietary Desk (`admin.fintekpro.com`)**: `FINTEK-POL-PRO-ALGO-2026-01` (`POL-PRO-ALGO-1.2.0`), enforced behind `requireAdmin` + CSCRF 4.3 TOTP MFA, ₹20L paper incubation desk (`prop-paper-v1.5.0`), and isolated Alpaca Trading API secrets.
@@ -224,8 +243,11 @@ To preserve strict regulatory clarity and prevent educational workloads from imp
 2. **UpRank by FintekPro (`uprank.fintekpro.com`) Spin-Out & Continuing Education Perimeter Separation (`RCP v1.2.0`)**:
    - Legacy "FintekPro Academy" (`academy.fintekpro.com`) is spun out into standalone **UpRank by FintekPro (`https://uprank.fintekpro.com`)** outside FintekPro's regulated compliance perimeter (34 tracks led by 14 CE/CPE/CPD tracks + 20 NISM/IRDAI/CFP/CFA/FRM/IIBF/IBBI certification tracks).
    - Enforces zero SSO, CORS/WebAuthn exclusion, `301` load-shedding redirects on `fintekpro-app`, and zero-PII offline HMAC-SHA256 partner coupon verification (≥ ₹5 Cr verified managed AUM) governed by `UPRANK-POL-SOP-2026-01`, `WFC-1.2.0`, `BRAND-POLICY v1.0 (Addendum v1.1)`, and `YT-SOP v3.6.0` (zero GCP/Firebase MP4 hosting; exclusive `youtube-nocookie.com` LMS embeds).
-3. **100% GCP Cloud Run Sovereign Operations**:
-   - All production workloads run exclusively on Google Cloud Platform (`asia-south1`: `fintekpro-app`, isolated satellite services `academy-app` and `gurukul-app`, scheduled Cloud Run Jobs, Cloud SQL, Secret Manager, Firebase Hosting); legacy Railway/Replit deployment pathways are permanently retired.
+3. **TaxLegal by FintekPro (`taxlegal.fintekpro.com`) Spin-Out & Tri-Regulator Perimeter Separation (`RCP v1.3.0`)**:
+   - Practice workflows for Chartered Accountants (**ICAI**), Company Secretaries (**ICSI**), and Advocates (**BCI**) are spun out into standalone **TaxLegal by FintekPro** (`FintekPro-TaxLegal`, `taxlegal-app`, `taxlegal_db`, `taxlegal-fintekpro`), governed by `TAXLEGAL-POL-SOP-2026-01`, `TAXLEGAL-SOP-CORPUS-2026-01`, `TL-AI v1.0`, `TL-GOV v1.0`, `WFC-1.3.0` (`SOP-FEES-09`), and `BRAND-POLICY v1.0 (Updated v1.2)`.
+   - Removes retail SEBI IA/RA/AMFI/CeFCoM/`FASP-AI` constraints while enforcing zero fee-splitting, BCI Rule 36 / ICAI / ICSI anti-solicitation, BSA 2023 Sec. 132 privilege isolation, DPDP Data Processor role, and the signed HMAC-SHA256 `TLCG-`/`TLSSO-` consent bridge.
+4. **100% GCP Cloud Run Sovereign Operations**:
+   - All production workloads run exclusively on Google Cloud Platform (`asia-south1`: `fintekpro-app`, isolated satellite services `taxlegal-app`, `academy-app`, and `gurukul-app`, scheduled Cloud Run Jobs, Cloud SQL, Secret Manager, Firebase Hosting); legacy Railway/Replit deployment pathways are permanently retired.
 
 ---
 

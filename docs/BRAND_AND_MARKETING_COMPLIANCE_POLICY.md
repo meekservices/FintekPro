@@ -1,5 +1,5 @@
 # FintekPro Brand, Trademark & Marketing Compliance Policy
-# BRAND-POLICY v1.0 (Updated v1.1 — Sub-Brand Perimeter Separation | Effective: 2026-12-25)
+# BRAND-POLICY v1.0 (Updated v1.2 — TaxLegal & UpRank Sub-Brand Perimeter Separation | Effective: 2026-12-25)
 # Authority: Legal & Regulatory Compliance Council
 # Scope: All Engineers, Contributors, CI/CD Pipelines, and AI Agents
 
@@ -50,7 +50,8 @@ All brand properties MUST strictly communicate their regulatory perimeter and ne
 
 | Brand Property & Domain(s) | Regulatory Perimeter | Approved Visual / Brand Identity & Non-Negotiable Rules |
 | :--- | :--- | :--- |
-| **FintekPro** (`fintekpro.com`, `partner.fintekpro.com`, `taxlegal.fintekpro.com`, `admin.fintekpro.com`) | **Regulated Financial Perimeter** (SEBI, RBI, IRDAI, PMLA, CBDT, DPDP) | Institutional wealth, broking, advisory, distribution, and tax/legal services. Mandatory SEBI/AMFI registrations, SCORES/SMART ODR links, and market-risk disclosures. |
+| **FintekPro** (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`) | **Regulated Financial Perimeter** (SEBI, RBI, IRDAI, PMLA, CBDT, DPDP) | Institutional wealth, broking, advisory, and distribution services. Mandatory SEBI/AMFI registrations, SCORES/SMART ODR links, and market-risk disclosures. |
+| **TaxLegal by FintekPro** (`taxlegal.fintekpro.com`) | **Ring-Fenced B2B Statutory & Legal Practice SaaS Perimeter** (ICAI, ICSI, BCI Ethics; BSA 2023 Sec. 132 Privilege; DPDP Data Processor) | Standalone practice software (`FintekPro-TaxLegal`, `taxlegal-app`, `taxlegal_db`, `taxlegal-fintekpro`) serving licensed CAs, CSs, and Advocates. **Exempt** from retail SEBI IA/RA fee caps, CeFCoM, AMFI ARN/EUIN, SCORES/SMART ODR, and market-risk disclaimers. Enforces **zero fee-splitting**, **BCI Rule 36 / ICAI / ICSI anti-solicitation**, **BSA 2023 Sec. 132 privilege isolation**, and nominative fair-use non-affiliation notices for **ICAI, ICSI, and Bar Council of India**. Only permitted cross-perimeter bridge: HMAC-SHA256 `TLCG-` / `TLSSO-` tokens via `TAXLEGAL_BRIDGE_SIGNING_SECRET`. |
 | **UpRank by FintekPro** (`uprank.fintekpro.com`) | **Out-of-Perimeter Independent Education** (Non-Regulated CE/CPE/CPD & Certification Prep) | Official wordmark **`UPRANK`** with subtitle **`BY FINTEKPRO`** (strictly **no `.COM`** in the logo lockup; Book-Cradle `U` + Architectural Split-Chevron emblem). **Prohibited** from displaying `"fintekpro.com Ecosystem"` header chrome, sharing SSO/cookies/CORS/WebAuthn with `fintekpro.com`, or pitching investment/advisory products. Mandatory non-affiliation disclosures for **NISM, SEBI, IRDAI, ICAI, ICSI, ICMAI, FPSB, CFA Institute, GARP, IIBF, and IBBI**. Legacy `"FintekPro Academy"` (`academy.fintekpro.com`) is retired and `301`-redirected to `https://uprank.fintekpro.com`. |
 | **Gurukul by FintekPro** (`gurukul.fintekpro.com`) | **Out-of-Perimeter Academic Education** (DPDP Child-Safety / `madeForKids`) | Independent K-12 & Beyond-12 academic platform with strictly isolated database (`gurukul_db`), Cloud Run (`gurukul-app`), Firebase Hosting (`gurukul-fintekpro`), and YouTube channel (`@fintekprogurukul`). |
 
