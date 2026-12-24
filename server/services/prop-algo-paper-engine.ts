@@ -42,6 +42,7 @@ import {
 import { unifiedInstrumentConsensusService } from "./unified-instrument-consensus-service";
 import { evaluateExchangeSurveillanceGate } from "./picks-data-quality-sentinel";
 import { classifyFnoBuildup, type FnoBuildupType } from "./derivatives/fno-buildup-engine";
+import { marketHolidayService } from "./market-holiday-service";
 import {
 	getCanonicalFnoContractSpec,
 	sequenceOptionBasketLegs,
@@ -643,7 +644,14 @@ export function evaluatePropMarketSessionUtc(
 		return { active: true, session: "INDIA_NSE", marketFilter: "india" };
 	}
 
-	// 2) Check US NYSE/NASDAQ in true America/New_York timezone (auto-adjusts EDT UTC-4 vs EST UTC-5): Mon–Fri 09:30–16:00 ET
+	// 2) Check US NYSE/NASDAQ in true America/New_York timezone (auto-adjusts EDT UTC-4 vs EST UTC-5):
+	//    Mon–Fri 09:30–16:00 ET (or 13:00 ET on NYSE early-close sessions)
+	const nyDateStr = new Intl.DateTimeFormat("en-CA", {
+		timeZone: "America/New_York",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(now);
 	const nyParts = new Intl.DateTimeFormat("en-US", {
 		timeZone: "America/New_York",
 		weekday: "short",
@@ -657,8 +665,10 @@ export function evaluatePropMarketSessionUtc(
 	const nyMinute = Number(nyParts.find((p) => p.type === "minute")?.value ?? 0);
 	const nyMins = nyHour * 60 + nyMinute;
 	const isNyWeekday = ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(nyWeekday);
+	const usEarlyCloseEt = marketHolidayService.getUsEarlyCloseTimeEt(nyDateStr, "NYSE");
+	const usCloseMins = usEarlyCloseEt === "13:00" ? 13 * 60 : 16 * 60;
 
-	if (isNyWeekday && nyMins >= 9 * 60 + 30 && nyMins <= 16 * 60) {
+	if (isNyWeekday && nyMins >= 9 * 60 + 30 && nyMins <= usCloseMins) {
 		return { active: true, session: "US_ALPACA", marketFilter: "us" };
 	}
 

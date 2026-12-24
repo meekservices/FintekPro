@@ -3,6 +3,7 @@ import { storage } from "../storage";
 import { finnhubService } from "../finnhub-service";
 import { marketMoversCache } from "../services/market-movers-cache";
 import { requireAdmin, requireAuth } from "../middleware/roleMiddleware";
+import type { Exchange } from "../services/market-holiday-service";
 import { and } from "drizzle-orm";
 
 export function registerMarketDataPart2Routes(app: Express): void {
@@ -112,8 +113,7 @@ export function registerMarketDataPart2Routes(app: Express): void {
 			const targetYear = year
 				? Number.parseInt(year as string)
 				: new Date().getFullYear();
-			const targetExchange =
-				(exchange as "NSE" | "BSE" | "MCX" | "NCDEX") || undefined;
+			const targetExchange = (exchange as Exchange) || undefined;
 
 			const holidays = marketHolidayService.getHolidaysForYear(
 				targetYear,
@@ -141,8 +141,7 @@ export function registerMarketDataPart2Routes(app: Express): void {
 			const { count, exchange } = req.query;
 
 			const limit = count ? Number.parseInt(count as string) : 10;
-			const targetExchange =
-				(exchange as "NSE" | "BSE" | "MCX" | "NCDEX") || "NSE";
+			const targetExchange = (exchange as Exchange) || "NSE";
 
 			const holidays = marketHolidayService.getUpcomingHolidays(
 				limit,
@@ -172,8 +171,7 @@ export function registerMarketDataPart2Routes(app: Express): void {
 			const start = (startDate as string) || format(new Date(), "yyyy-MM-dd");
 			const end =
 				(endDate as string) || format(addDays(new Date(), 30), "yyyy-MM-dd");
-			const targetExchange =
-				(exchange as "NSE" | "BSE" | "MCX" | "NCDEX") || "NSE";
+			const targetExchange = (exchange as Exchange) || "NSE";
 
 			const calendar = marketHolidayService.getTradingCalendar(
 				start,
@@ -212,8 +210,7 @@ export function registerMarketDataPart2Routes(app: Express): void {
 			const { format } = await import("date-fns");
 
 			const targetDate = (date as string) || format(new Date(), "yyyy-MM-dd");
-			const targetExchange =
-				(exchange as "NSE" | "BSE" | "MCX" | "NCDEX") || "NSE";
+			const targetExchange = (exchange as Exchange) || "NSE";
 
 			const isTradingDay = marketHolidayService.isTradingDay(
 				targetDate,
@@ -254,8 +251,7 @@ export function registerMarketDataPart2Routes(app: Express): void {
 			const { format } = await import("date-fns");
 
 			const targetDate = (date as string) || format(new Date(), "yyyy-MM-dd");
-			const targetExchange =
-				(exchange as "NSE" | "BSE" | "MCX" | "NCDEX") || "NSE";
+			const targetExchange = (exchange as Exchange) || "NSE";
 
 			const nextTradingDay = marketHolidayService.getNextTradingDay(
 				targetDate,
@@ -280,6 +276,59 @@ export function registerMarketDataPart2Routes(app: Express): void {
 		} catch (error) {
 			console.error("Error getting next trading day:", error);
 			res.status(500).json({ error: "Failed to get next trading day" });
+		}
+	});
+
+	// Admin: Audit current/next-year holiday calendar readiness
+	app.get("/api/market/holidays/audit", requireAdmin, async (_req, res) => {
+		try {
+			const { marketHolidayService } = await import(
+				"../services/market-holiday-service"
+			);
+			await marketHolidayService.hydrateFromDatabase().catch(() => {});
+			const audit = marketHolidayService.getCalendarAuditStatus();
+			res.json({
+				success: true,
+				data: audit,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "2.0.0",
+				},
+			});
+		} catch (error) {
+			console.error("Error auditing market holiday calendar:", error);
+			res.status(500).json({
+				error_code: "HOLIDAY_AUDIT_FAILED",
+				message: "Failed to audit market holiday calendar",
+				retryable: true,
+			});
+		}
+	});
+
+	// Admin: Trigger annual exchange holiday sync (Upstox + deterministic US Rule 7.2 + DB persist)
+	app.post("/api/market/holidays/annual-sync", requireAdmin, async (_req, res) => {
+		try {
+			const { marketHolidayService } = await import(
+				"../services/market-holiday-service"
+			);
+			const report = await marketHolidayService.runAnnualCalendarRefresh({
+				trigger: "admin_api",
+			});
+			res.json({
+				success: true,
+				data: report,
+				meta: {
+					timestamp: new Date().toISOString(),
+					version: "2.0.0",
+				},
+			});
+		} catch (error) {
+			console.error("Error running annual holiday sync:", error);
+			res.status(500).json({
+				error_code: "HOLIDAY_SYNC_FAILED",
+				message: "Failed to execute annual exchange holiday sync",
+				retryable: true,
+			});
 		}
 	});
 

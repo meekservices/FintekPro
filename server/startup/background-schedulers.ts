@@ -2068,13 +2068,48 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 
 		// ─── Autonomous Prop Algo Paper Trading Test Centre Scheduler (₹20L Desk) ────
 		runStartupTask("Prop Algo Paper Trading Market-Hours Scheduler", async () => {
-			const { evaluatePropMarketSessionUtc, propAlgoPaperEngine } = await import(
-				"../services/prop-algo-paper-engine"
-			);
+			const [{ evaluatePropMarketSessionUtc, propAlgoPaperEngine }, { marketHolidayService }] =
+				await Promise.all([
+					import("../services/prop-algo-paper-engine"),
+					import("../services/market-holiday-service"),
+				]);
 
 			const runPaperTick = async () => {
-				const { active, session, marketFilter } = evaluatePropMarketSessionUtc(new Date());
+				const now = new Date();
+				const { active, session, marketFilter } = evaluatePropMarketSessionUtc(now);
 				if (!active) return;
+
+				if (session === "INDIA_NSE" || session === "US_ALPACA") {
+					try {
+						await marketHolidayService.hydrateFromDatabase().catch(() => {});
+						const exchange = session === "INDIA_NSE" ? "NSE" : "NYSE";
+						const dateKey =
+							session === "INDIA_NSE"
+								? new Date(now.getTime() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0]
+								: new Intl.DateTimeFormat("en-CA", {
+										timeZone: "America/New_York",
+										year: "numeric",
+										month: "2-digit",
+										day: "2-digit",
+									}).format(now);
+						const isOpen =
+							marketHolidayService.isTradingDay(dateKey, exchange) ||
+							(exchange === "NSE" && marketHolidayService.hasSpecialSession(dateKey, "NSE"));
+						if (!isOpen) {
+							const holiday = marketHolidayService.getHoliday(dateKey, exchange);
+							console.log(
+								`🏖️ [PropPaperCron] Skipping ${session} cycle — ${dateKey} is a ${exchange} holiday (${holiday?.name || "Closed"})`,
+							);
+							return;
+						}
+					} catch (holErr: unknown) {
+						console.warn(
+							"[PropPaperCron] Holiday check warning (non-fatal):",
+							holErr instanceof Error ? holErr.message : String(holErr),
+						);
+					}
+				}
+
 				try {
 					await propAlgoPaperEngine.refreshDeskAlgoSignalsIfStale(marketFilter);
 					const res = await propAlgoPaperEngine.runPaperEvaluationCycle("cron", marketFilter);
@@ -2103,6 +2138,45 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 
 			console.log(
 				"[PropPaperCron] 🧪 Autonomous ₹20L paper trading scheduler active (every 30m during India NSE & US Alpaca sessions)",
+			);
+		});
+
+		// ─── Exchange Holiday Calendar Hydration & Yearly Refresh Scheduler ───────────
+		runStartupTask("Exchange Holiday Calendar Hydration & Yearly Refresh Scheduler", async () => {
+			const { marketHolidayService } = await import("../services/market-holiday-service");
+
+			const runPeriodicHolidayCheck = async () => {
+				try {
+					const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+					const istMonth = ist.getUTCMonth() + 1;
+					const istDay = ist.getUTCDate();
+					const audit = marketHolidayService.getCalendarAuditStatus();
+					const shouldRefresh =
+						istMonth === 12 ||
+						(istMonth === 1 && istDay <= 15) ||
+						(istMonth >= 11 && !audit.nextYearReady);
+					if (!shouldRefresh) return;
+					await marketHolidayService.runAnnualCalendarRefresh({ trigger: "annual_cron" });
+				} catch (err: unknown) {
+					console.warn(
+						"[HolidayCalendarCron] Annual refresh warning (non-fatal):",
+						err instanceof Error ? err.message : String(err),
+					);
+				}
+			};
+
+			// Hydrate persisted calendar from admin_settings shortly after boot
+			setTimeout(() => {
+				void marketHolidayService.hydrateFromDatabase().catch(() => {});
+			}, 15_000);
+
+			// Daily check under cluster lock (runs full sync automatically in Dec, early Jan, or if nextYear is missing in Nov/Dec)
+			setInterval(() => {
+				void runWithClusterLock("cron:annual-holiday-calendar-check", 1800, runPeriodicHolidayCheck);
+			}, 24 * 60 * 60 * 1000);
+
+			console.log(
+				"[HolidayCalendarCron] 📅 Exchange holiday DB hydration & yearly refresh scheduler active",
 			);
 		});
 

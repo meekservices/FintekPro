@@ -824,6 +824,12 @@ describe("Prop Algo Paper Engine — v2.2.0 Accounting, Lifecycle, Signal Mandat
 		// Winter EST (December, UTC-5): 20:30 UTC = 15:30 ET (final hour before 16:00 close) -> ACTIVE
 		const winterLastHour = evaluatePropMarketSessionUtc(new Date("2026-12-16T20:30:00.000Z"));
 		expect(winterLastHour).toEqual({ active: true, session: "US_ALPACA", marketFilter: "us" });
+
+		// US Early Close (Christmas Eve 2026-12-24 closes 13:00 ET = 18:00 UTC)
+		const xmasEveOpen = evaluatePropMarketSessionUtc(new Date("2026-12-24T17:30:00.000Z"));
+		expect(xmasEveOpen).toEqual({ active: true, session: "US_ALPACA", marketFilter: "us" });
+		const xmasEveClosed = evaluatePropMarketSessionUtc(new Date("2026-12-24T18:30:00.000Z"));
+		expect(xmasEveClosed).toEqual({ active: false, session: "off_hours", marketFilter: "all" });
 	});
 
 	it("enforces strategy-specific mandates on fallback and fixes alpaca-us-mean-reversion regime sizing", () => {

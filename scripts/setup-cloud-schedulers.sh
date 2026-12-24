@@ -146,8 +146,15 @@ upsert_scheduler_job \
   "fintekpro-data-maintenance" \
   "Autonomous weekly database hygiene: session purge, stale lock eviction, cache cleanup, and query optimizer statistics refresh"
 
+# 10. Annual Exchange Holiday Calendar Sync & Audit (December 15 09:00 AM IST every year)
+upsert_scheduler_job \
+  "fintekpro-annual-holiday-sync-trigger" \
+  "0 9 15 12 *" \
+  "fintekpro-data-maintenance" \
+  "Annual exchange holiday calendar sync (NSE/BSE/MCX/NYSE/NASDAQ) and next-year readiness audit every Dec 15"
+
 echo ""
 echo "================================================================="
-echo "✅ All 9 Cloud Scheduler triggers configured successfully!"
+echo "✅ All 10 Cloud Scheduler triggers configured successfully!"
 echo "================================================================="
 

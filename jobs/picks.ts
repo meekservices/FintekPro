@@ -58,6 +58,7 @@ async function runJobBody(): Promise<number> {
 		const { marketHolidayService } = await import(
 			"../server/services/market-holiday-service"
 		);
+		await marketHolidayService.hydrateFromDatabase().catch(() => {});
 		const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 		const todayIST = new Date(Date.now() + IST_OFFSET_MS)
 			.toISOString()

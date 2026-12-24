@@ -119,6 +119,33 @@ async function runJobBody(): Promise<number> {
 			});
 		}
 
+		// Phase 4d: Periodic Exchange Holiday Calendar Sync & Yearly Readiness Audit
+		logger.info(`[${JOB_NAME}] Phase 4d: Running exchange holiday calendar sync & yearly audit...`);
+		try {
+			const { marketHolidayService } = await import(
+				"../server/services/market-holiday-service"
+			);
+			const holidayReport = await marketHolidayService.runAnnualCalendarRefresh({
+				trigger: "data_maintenance",
+			});
+			logger.info(`[${JOB_NAME}] Phase 4d Complete: Exchange holiday sync finished`, {
+				event: "DATA_MAINTENANCE_HOLIDAY_SYNC",
+				upstox_fetched: holidayReport.upstoxFetched,
+				persisted_to_db: holidayReport.persistedToDb,
+				next_year_ready: holidayReport.audit.nextYearReady,
+				india_next_year_count: holidayReport.audit.indiaNextYearCount,
+				us_next_year_count: holidayReport.audit.usNextYearCount,
+				alerts_fired: holidayReport.alertsFired,
+				status: holidayReport.audit.nextYearReady ? "success" : "warning",
+			});
+		} catch (holErr: unknown) {
+			logger.warn(`[${JOB_NAME}] Phase 4d notice (non-fatal)`, {
+				event: "DATA_MAINTENANCE_HOLIDAY_SYNC_WARN",
+				status: "degraded",
+				error: holErr instanceof Error ? holErr.message : String(holErr),
+			});
+		}
+
 		// Phase 5: PostgreSQL Statistics Refresh (ANALYZE)
 		logger.info(`[${JOB_NAME}] Phase 5: Updating PostgreSQL query planner statistics (ANALYZE)...`);
 		const tablesToAnalyze = [

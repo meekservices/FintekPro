@@ -72,11 +72,17 @@ async function runJobBody(): Promise<number> {
 	if (session === "INDIA_NSE" || session === "US_ALPACA") {
 		try {
 			const { marketHolidayService } = await import("../server/services/market-holiday-service");
+			await marketHolidayService.hydrateFromDatabase().catch(() => {});
 			const exchange = session === "INDIA_NSE" ? "NSE" : "NYSE";
 			const dateKey =
 				session === "INDIA_NSE"
 					? new Date(now.getTime() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0]
-					: now.toISOString().split("T")[0];
+					: new Intl.DateTimeFormat("en-CA", {
+							timeZone: "America/New_York",
+							year: "numeric",
+							month: "2-digit",
+							day: "2-digit",
+						}).format(now);
 			const isOpen =
 				marketHolidayService.isTradingDay(dateKey, exchange) ||
 				(exchange === "NSE" && marketHolidayService.hasSpecialSession(dateKey, "NSE"));

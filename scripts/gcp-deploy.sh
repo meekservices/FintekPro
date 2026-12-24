@@ -565,10 +565,14 @@ run_job_update_bg "fintekpro-market-intel" upsert_job fintekpro-market-intel \
   --set-secrets="${EXTRA_WORKSPACE_SECRET_FLAG}PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,READ_DATABASE_URL=READ_DATABASE_URL:latest,REDIS_URL=REDIS_URL:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,INDIAN_API_KEY=INDIAN_API_KEY:latest,FINNHUB_API_KEY=FINNHUB_API_KEY:latest,ALPHA_VANTAGE_API_KEY=ALPHA_VANTAGE_API_KEY:latest" \
   --task-timeout=1200
 
+MAINT_SECRETS="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest"
+if has_secret "ERROR_ALERT_WEBHOOK"; then
+  MAINT_SECRETS="${MAINT_SECRETS},ERROR_ALERT_WEBHOOK=ERROR_ALERT_WEBHOOK:latest"
+fi
 run_job_update_bg "fintekpro-data-maintenance" upsert_job fintekpro-data-maintenance \
   --command="node" \
   --args="dist/jobs/data-maintenance.js" \
-  --set-secrets="PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest,DATABASE_URL=DATABASE_URL:latest" \
+  --set-secrets="${MAINT_SECRETS}" \
   --task-timeout=600
 
 run_job_update_bg "fintekpro-reconciliation" upsert_job fintekpro-reconciliation \
@@ -652,6 +656,37 @@ else
     --oauth-token-scope="https://www.googleapis.com/auth/cloud-platform" \
     --description="Refreshes live POTD prices, trailing stops, and target/stoploss hits every 30 min during NSE session (10:00–14:30 IST)" \
     --quiet >/dev/null && echo "  ✅ ${INTRADAY_TRIGGER} created"
+fi
+
+# ── Ensure Annual Exchange Holiday Calendar Sync Scheduler trigger exists ───
+ANNUAL_HOLIDAY_TRIGGER="fintekpro-annual-holiday-sync-trigger"
+ANNUAL_HOLIDAY_URI="https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/fintekpro-data-maintenance:run"
+echo ""
+echo "⏰ Ensuring Cloud Scheduler trigger ${ANNUAL_HOLIDAY_TRIGGER} (0 9 15 12 * Asia/Kolkata)..."
+if gcloud scheduler jobs describe "$ANNUAL_HOLIDAY_TRIGGER" --location="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud scheduler jobs update http "$ANNUAL_HOLIDAY_TRIGGER" \
+    --location="$REGION" \
+    --project="$PROJECT_ID" \
+    --schedule="0 9 15 12 *" \
+    --time-zone="Asia/Kolkata" \
+    --uri="$ANNUAL_HOLIDAY_URI" \
+    --http-method=POST \
+    --oauth-service-account-email="$SCHEDULER_SA" \
+    --oauth-token-scope="https://www.googleapis.com/auth/cloud-platform" \
+    --description="Annual exchange holiday calendar sync (NSE/BSE/MCX/NYSE/NASDAQ) and next-year readiness audit every Dec 15" \
+    --quiet >/dev/null && echo "  ✅ ${ANNUAL_HOLIDAY_TRIGGER} updated"
+else
+  gcloud scheduler jobs create http "$ANNUAL_HOLIDAY_TRIGGER" \
+    --location="$REGION" \
+    --project="$PROJECT_ID" \
+    --schedule="0 9 15 12 *" \
+    --time-zone="Asia/Kolkata" \
+    --uri="$ANNUAL_HOLIDAY_URI" \
+    --http-method=POST \
+    --oauth-service-account-email="$SCHEDULER_SA" \
+    --oauth-token-scope="https://www.googleapis.com/auth/cloud-platform" \
+    --description="Annual exchange holiday calendar sync (NSE/BSE/MCX/NYSE/NASDAQ) and next-year readiness audit every Dec 15" \
+    --quiet >/dev/null && echo "  ✅ ${ANNUAL_HOLIDAY_TRIGGER} created"
 fi
 
 # ── Firebase Hosting Deploy (serves the static frontend at partner.fintekpro.com) ──
