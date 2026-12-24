@@ -490,18 +490,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
 	// Production offload: 301-redirect legacy /academy* and /nism* web traffic to UpRank
 	// so FintekPro sheds all continuing-education & certification frontend load.
+	// Uses app.use() prefix mount (Express 5 / path-to-regexp v8 rejects bare `*` wildcards).
 	if (
 		process.env.NODE_ENV === "production" &&
 		process.env.OFFLOAD_ACADEMY_TO_UPRANK !== "false"
 	) {
-		app.get(["/academy", "/academy/*", "/nism", "/nism/*"], (req, res) => {
-			const pathOnly = req.path || "/academy";
+		app.use(["/academy", "/nism"], (req, res, next) => {
+			if (req.method !== "GET" && req.method !== "HEAD") {
+				return next();
+			}
+			const basePath = req.baseUrl || "";
+			const subPath = req.path === "/" ? "" : req.path;
+			const pathOnly = `${basePath}${subPath}` || "/academy";
 			const queryIdx = req.originalUrl.indexOf("?");
 			const query = queryIdx >= 0 ? req.originalUrl.slice(queryIdx) : "";
 			let targetPath = "/";
-			if (pathOnly.startsWith("/academy/tracks/")) {
-				targetPath = pathOnly.slice("/academy".length);
-			} else if (pathOnly.startsWith("/academy/verify/")) {
+			if (
+				pathOnly.startsWith("/academy/tracks/") ||
+				pathOnly.startsWith("/academy/verify/")
+			) {
 				targetPath = pathOnly.slice("/academy".length);
 			} else if (pathOnly.startsWith("/nism")) {
 				targetPath = pathOnly;
