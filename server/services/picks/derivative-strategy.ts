@@ -463,6 +463,7 @@ export function evaluateDerivativeGuardrails(
 	const failedGuardrails: string[] = [];
 	const warnings: string[] = [];
 	const checksEvaluated = [
+		"INTRADAY_LONG_VOLATILITY_GATE",
 		"DTE_LONG_VOLATILITY_GATE",
 		"IV_REGIME_LONG_VOLATILITY_GATE",
 		"POST_EVENT_IV_CRUSH_COOLDOWN_GATE",
@@ -492,6 +493,11 @@ export function evaluateDerivativeGuardrails(
 		if (maxP > 0) {
 			legSymmetryRatio = +(Math.min(p0, p1) / maxP).toFixed(4);
 		}
+	}
+
+	// 0. Intraday Long-Volatility Gate (blocks buying straddles/strangles for same-day square-off without a catalyst)
+	if (isLongVol && input.timeHorizon === "intraday" && !hasCatalystBeforeExpiry) {
+		failedGuardrails.push("LONG_VOL_INTRADAY_NO_CATALYST_BLOCKED");
 	}
 
 	// 1. DTE Gate for Long Straddle / Long Strangle (blocks 0-2 DTE theta traps without catalyst)
@@ -1006,11 +1012,12 @@ export function selectStrategy(
 		else if (smaDeviation < -0.015) outlook = "bearish";
 	}
 
-	// Institutional Gate: Permit Long Straddle / Long Strangle ONLY when DTE >= 3, IV is compressed,
-	// not in post-event IV-crush cooldown, and not pinned between tight OI walls (unless catalyst exists)
+	// Institutional Gate: Permit Long Straddle / Long Strangle ONLY when non-intraday (unless catalyst exists),
+	// DTE >= 3, IV is compressed, not in post-event IV-crush cooldown, and not pinned between tight OI walls
 	const allowLongVolatility =
 		(options?.hasCatalystBeforeExpiry === true) ||
-		((options?.dte === undefined || options.dte >= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_LONG_VOLATILITY) &&
+		(options?.timeHorizon !== "intraday" &&
+			(options?.dte === undefined || options.dte >= INSTITUTIONAL_OPTIONS_GUARDRAILS.MIN_DTE_LONG_VOLATILITY) &&
 			iv <= maxLongVolIv &&
 			options?.inPostEventCooldown !== true &&
 			options?.isPinnedBetweenOiWalls !== true);
@@ -1068,6 +1075,73 @@ export function selectStrategy(
 	// 4. Any fresh eligible strategy overall
 	const anyFresh = STRATEGY_CATALOGUE.filter((s) => isEligible(s) && !isRecent(s)).sort(sortByDefinedRisk);
 	return anyFresh[0] || STRATEGY_CATALOGUE.find(isEligible) || STRATEGY_CATALOGUE[0];
+}
+
+/**
+ * Purpose: Deterministically guard against inverted LLM rationales on options structures
+ *          (e.g., citing "premium erosion" / "theta harvest" on a BUYER Long Straddle, or
+ *          "explosive volatility expansion" on a SELLER Iron Condor).
+ * Inputs:  { rationale, strategyName, strategyType, symbol, horizonLabel, targetPrice, stoplossPrice, breakeven? }.
+ * Outputs: { rationale, corrected, reason? }.
+ * Edge cases: Replaces empty or contradictory text with a deterministic payoff-accurate rationale.
+ */
+export function enforceDerivativeRationaleConsistency(params: {
+	rationale: string;
+	strategyName: string;
+	strategyType: "BUYER" | "SELLER";
+	symbol: string;
+	horizonLabel: string;
+	targetPrice: number;
+	stoplossPrice: number;
+	breakeven?: number | number[];
+}): { rationale: string; corrected: boolean; reason?: string } {
+	const text = String(params.rationale || "").trim();
+	const beText = Array.isArray(params.breakeven)
+		? params.breakeven.map((b) => `₹${b}`).join(" / ")
+		: params.breakeven !== undefined
+			? `₹${params.breakeven}`
+			: "expiry spot";
+
+	const buildDeterministic = () =>
+		params.strategyType === "BUYER"
+			? `${params.symbol} ${params.strategyName} (${params.horizonLabel}) is a defined-risk debit structure targeting directional or volatility expansion beyond breakeven (${beText}). Target net premium ₹${params.targetPrice}; disciplined combined stop-loss ₹${params.stoplossPrice}. Decision-support signal only — confirm suitability before execution.`
+			: `${params.symbol} ${params.strategyName} (${params.horizonLabel}) is a defined-risk credit structure positioned to capture net theta decay while price remains within breakeven bounds (${beText}). Target net premium ₹${params.targetPrice}; protective combined stop-loss ₹${params.stoplossPrice}. Decision-support signal only — confirm suitability before execution.`;
+
+	if (!text) {
+		return {
+			rationale: buildDeterministic(),
+			corrected: true,
+			reason: "empty_rationale",
+		};
+	}
+
+	if (
+		params.strategyType === "BUYER" &&
+		/\b(premium\s+erosion|theta\s+(decay\s+)?harvest|collect\s+(net\s+)?credit|sell\s+premium|short\s+volatility)\b/i.test(
+			text,
+		)
+	) {
+		return {
+			rationale: buildDeterministic(),
+			corrected: true,
+			reason: "buyer_strategy_cited_seller_thesis",
+		};
+	}
+
+	if (
+		params.strategyType === "SELLER" &&
+		/\b(explosive\s+volatility\s+expansion|unlimited\s+upside\s+breakout|buy\s+both\s+legs\s+for\s+gamma)\b/i.test(
+			text,
+		)
+	) {
+		return {
+			rationale: buildDeterministic(),
+			corrected: true,
+			reason: "seller_strategy_cited_buyer_thesis",
+		};
+	}
+
+	return { rationale: text, corrected: false };
 }
 
 export class DerivativeStrategy extends BaseStrategy {
@@ -1646,7 +1720,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					? `Product: ${productType}${overnightCarryAllowed ? "" : " (No Overnight Carry)"}. Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry structure (${dte} DTE): combined stoploss at ₹${stoplossPrice} (${combinedStopLossPct}%). Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
 					: `Product: ${productType}. Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O (${dte} DTE): target monthly trend continuation with combined stoploss at ₹${stoplossPrice}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
 
-			const rationale = await context.service.generateRationale({
+			const rawRationale = await context.service.generateRationale({
 				category: "derivatives",
 				name: instrumentName,
 				symbol: selectedSymbol,
@@ -1691,6 +1765,31 @@ export class DerivativeStrategy extends BaseStrategy {
 				);
 				return { pick: null, outcome: "GUARDRAIL_VETO", reason: "UNHEDGED_OPTION_SELLER_BLOCKED" };
 			}
+
+			const { rationale: guardedRationale, corrected: rationaleCorrected, reason: rationaleFixReason } =
+				enforceDerivativeRationaleConsistency({
+					rationale: rawRationale,
+					strategyName: strategy.name,
+					strategyType: strategy.strategyType,
+					symbol: selectedSymbol,
+					horizonLabel,
+					targetPrice,
+					stoplossPrice,
+					breakeven: payoff.breakeven,
+				});
+			if (rationaleCorrected) {
+				logger.warn("[DerivativeStrategy] Replaced contradictory LLM rationale with deterministic thesis", {
+					event: "DERIVATIVE_RATIONALE_CORRECTED",
+					symbol: selectedSymbol,
+					strategy: strategy.name,
+					strategyType: strategy.strategyType,
+					reason: rationaleFixReason,
+				});
+			}
+			const rationale = guardedRationale;
+			const entryPriceSource = payoff.legs.some((l) => l.priceSource === "bsm_theoretical")
+				? "bsm_theoretical"
+				: "exchange_chain";
 
 			telemetryBus.report({
 				engineId: "potd-derivatives-engine",
@@ -1773,6 +1872,7 @@ export class DerivativeStrategy extends BaseStrategy {
 						ivRegime: ivRegimeLabel,
 						volPreference: strategy.volPreference,
 						isCreditStrategy: payoff.isCredit,
+						entryPriceSource,
 						expiry: targetExpiry,
 						expiryDate: targetExpiry,
 						legs: payoff.legs,
@@ -2484,7 +2584,7 @@ export class DerivativeStrategy extends BaseStrategy {
 					? `Product: ${productType}${overnightCarryAllowed ? "" : " (No Overnight Carry)"}. Minimum execution order is 1 Lot (${lotSize} units). Weekly expiry structure (${dte} DTE): combined stoploss at ₹${stoplossPrice} (${combinedStopLossPct}%). Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`
 					: `Product: ${productType}. Minimum execution order is 1 Lot (${lotSize} units). Positional monthly swing F&O (${dte} DTE): target monthly trend continuation with combined stoploss at ₹${stoplossPrice}. Contract notional: ₹${Math.round(lotSize * spotPrice).toLocaleString("en-IN")}.`;
 
-			const rationale = await context.service.generateRationale({
+			const rawRationale = await context.service.generateRationale({
 				category: "derivatives",
 				name: instrumentName,
 				symbol,
@@ -2519,6 +2619,16 @@ export class DerivativeStrategy extends BaseStrategy {
 					horizonLabel,
 					dataSource: "fallback_curated",
 				},
+			});
+			const { rationale } = enforceDerivativeRationaleConsistency({
+				rationale: rawRationale,
+				strategyName: strategy.name,
+				strategyType: strategy.strategyType,
+				symbol,
+				horizonLabel,
+				targetPrice,
+				stoplossPrice,
+				breakeven: payoff.breakeven,
 			});
 
 			if (strategy.strategyType === "SELLER" && payoff.maxLoss === "Unlimited") {
@@ -2589,6 +2699,9 @@ export class DerivativeStrategy extends BaseStrategy {
 					impliedVolatility: 18,
 					dataSource: "fallback_curated",
 					isCreditStrategy: payoff.isCredit,
+					entryPriceSource: payoff.legs.some((l) => l.priceSource === "bsm_theoretical")
+						? "bsm_theoretical"
+						: "exchange_chain",
 					expiry: targetExpiry,
 					expiryDate: targetExpiry,
 					legs: payoff.legs,
@@ -2897,6 +3010,9 @@ export class DerivativeStrategy extends BaseStrategy {
 						liveSpotPrice: mtm.liveSpotPrice || km.spotPrice,
 						spotPrice: mtm.liveSpotPrice || km.spotPrice,
 						liveNetPremiumPerUnit: mtm.liveNetPremiumPerUnit,
+						livePriceSource: mtm.updatedLegs.every((l) => l.priceSource === "exchange_chain")
+							? "exchange_chain"
+							: "mixed_or_bsm",
 						dte: mtm.dte,
 					}
 				: undefined,

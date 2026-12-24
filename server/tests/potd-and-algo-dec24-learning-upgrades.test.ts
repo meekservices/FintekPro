@@ -22,6 +22,13 @@ import {
 	type NormalizedCommodityCandidate,
 } from "../services/picks/commodity-strategy";
 import { computeRegionalMacroConfidenceAdjustment } from "../services/algo-signal-engine";
+import {
+	STRATEGY_CATALOGUE,
+	enforceDerivativeRationaleConsistency,
+	evaluateDerivativeGuardrails,
+	selectStrategy,
+} from "../services/picks/derivative-strategy";
+import { shouldReanchorPreMarketIntradayDerivative } from "../services/pick-of-the-day-service";
 
 class TestBaseStrategy extends BaseStrategy {
 	public category = "listed_stocks" as const;
@@ -220,5 +227,125 @@ describe("Dec 24 POTD & Algo Closed-Loop Learning Upgrades", () => {
 		});
 		expect(usLowGlobalTailwind.confidenceDelta).toBe(-10);
 		expect(usLowGlobalTailwind.notionalMultiplier).toBe(0.75);
+	});
+
+	it("7. blocks intraday Long Straddle without catalyst while allowing catalyst or weekly setups", () => {
+		const intradayBuyer = selectStrategy(52000, 13, [52000], undefined, "BANKNIFTY", "BUYER", {
+			dte: 6,
+			timeHorizon: "intraday",
+			hasCatalystBeforeExpiry: false,
+		});
+		expect(["Long Straddle", "Long Strangle"]).not.toContain(intradayBuyer.name);
+
+		const catalystBuyer = selectStrategy(52000, 13, [52000], undefined, "BANKNIFTY", "BUYER", {
+			dte: 6,
+			timeHorizon: "intraday",
+			hasCatalystBeforeExpiry: true,
+		});
+		expect(catalystBuyer.name).toBe("Long Straddle");
+
+		const straddle = STRATEGY_CATALOGUE.find((s) => s.name === "Long Straddle")!;
+		const report = evaluateDerivativeGuardrails({
+			symbol: "BANKNIFTY",
+			strategy: straddle,
+			spotPrice: 52000,
+			atmStrike: 52000,
+			strikeInterval: 100,
+			dte: 6,
+			iv: 13,
+			isIndexSymbol: true,
+			timeHorizon: "intraday",
+			hasCatalystBeforeExpiry: false,
+			payoff: {
+				legs: [
+					{ action: "BUY", type: "CE", strikePrice: 52000, expiryDate: "2026-12-31", quantity: 1, lotSize: 30, premium: 415, isTradeable: true },
+					{ action: "BUY", type: "PE", strikePrice: 52000, expiryDate: "2026-12-31", quantity: 1, lotSize: 30, premium: 415, isTradeable: true },
+				],
+				netPremium: 830,
+				totalNetPremium: 24900,
+				isCredit: false,
+				maxProfit: "Unlimited",
+				maxLoss: 24900,
+				breakeven: [51170, 52830],
+				pop: 44,
+				greeks: { delta: 0, theta: -90, vega: 120 },
+				marginRequired: 24900,
+				allLegsTradeable: true,
+				untradeableLegsCount: 0,
+			},
+			rrRatio: 1.67,
+		});
+		expect(report.passed).toBe(false);
+		expect(report.failedGuardrails).toContain("LONG_VOL_INTRADAY_NO_CATALYST_BLOCKED");
+	});
+
+	it("8. replaces inverted LLM rationale on BANKNIFTY Long Straddle and re-anchors pre-market entries at open", () => {
+		const fixed = enforceDerivativeRationaleConsistency({
+			rationale: "We expect rapid premium erosion in low IV environment, favoring quick decay.",
+			strategyName: "Long Straddle",
+			strategyType: "BUYER",
+			symbol: "BANKNIFTY",
+			horizonLabel: "Intraday",
+			targetPrice: 32385,
+			stoplossPrice: 20427,
+			breakeven: [51170, 52830],
+		});
+		expect(fixed.corrected).toBe(true);
+		expect(fixed.reason).toBe("buyer_strategy_cited_seller_thesis");
+		expect(fixed.rationale).not.toMatch(/premium erosion/i);
+		expect(fixed.rationale).toContain("defined-risk debit structure");
+
+		const aligned = enforceDerivativeRationaleConsistency({
+			rationale: "BANKNIFTY debit spread targets directional breakout above 52,500.",
+			strategyName: "Bull Call Spread",
+			strategyType: "BUYER",
+			symbol: "BANKNIFTY",
+			horizonLabel: "Weekly",
+			targetPrice: 12000,
+			stoplossPrice: 6000,
+		});
+		expect(aligned.corrected).toBe(false);
+
+		// Created pre-market (03:15 UTC = 08:45 IST), refreshed at 09:30 IST with live exchange_chain quote
+		expect(
+			shouldReanchorPreMarketIntradayDerivative({
+				category: "derivatives",
+				timeHorizon: "intraday",
+				recoPrice: 24912,
+				livePrice: 22100,
+				createdAt: "2026-12-24T03:15:44.000Z",
+				keyMetrics: { entryPriceSource: "bsm_theoretical" },
+				livePriceSource: "exchange_chain",
+				nowIstMinutes: 9 * 60 + 30,
+			}),
+		).toMatchObject({ shouldReanchor: true });
+
+		// Never re-anchor twice
+		expect(
+			shouldReanchorPreMarketIntradayDerivative({
+				category: "derivatives",
+				timeHorizon: "intraday",
+				recoPrice: 22100,
+				livePrice: 21500,
+				createdAt: "2026-12-24T03:15:44.000Z",
+				keyMetrics: { reanchoredAtOpen: true, entryPriceSource: "bsm_theoretical" },
+				livePriceSource: "exchange_chain",
+				nowIstMinutes: 9 * 60 + 45,
+			}),
+		).toMatchObject({ shouldReanchor: false });
+
+		// Outside 09:20–10:15 IST window
+		expect(
+			shouldReanchorPreMarketIntradayDerivative({
+				category: "derivatives",
+				timeHorizon: "intraday",
+				recoPrice: 24912,
+				livePrice: 20020.5,
+				createdAt: "2026-12-24T03:15:44.000Z",
+				keyMetrics: { entryPriceSource: "bsm_theoretical" },
+				livePriceSource: "exchange_chain",
+				nowIstMinutes: 15 * 60 + 25,
+			}),
+		).toMatchObject({ shouldReanchor: false });
 	});
 });

@@ -678,12 +678,23 @@ export class PickOutcomeAnalyzer {
     const signalEfficacy: SignalEfficacyEntry[] = [];
 
     for (const [signal, thresholds] of Object.entries(SIGNAL_THRESHOLDS)) {
-      const withGood = closedPicks.filter((p) => {
+      // Evaluate `pop` specifically on SELLER / credit structures so long-vol buyer picks do not distort credit POP lift
+      let cohort = closedPicks;
+      if (signal === "pop") {
+        const sellerCohort = closedPicks.filter((p) => {
+          const km = p.keyMetrics as Record<string, unknown> | null;
+          return km?.strategyType === "SELLER" || km?.isCreditStrategy === true;
+        });
+        if (sellerCohort.length >= 6) {
+          cohort = sellerCohort;
+        }
+      }
+      const withGood = cohort.filter((p) => {
         const km = p.keyMetrics as Record<string, any> | null;
         const v = parseMetricValue(km?.[signal]);
         return v != null && thresholds.good(v);
       });
-      const withBad = closedPicks.filter((p) => {
+      const withBad = cohort.filter((p) => {
         const km = p.keyMetrics as Record<string, any> | null;
         const v = parseMetricValue(km?.[signal]);
         return v != null && thresholds.bad(v);

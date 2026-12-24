@@ -299,6 +299,69 @@ export function calculateSuggestedAllocation(
 	return 2;
 }
 
+/**
+ * Purpose: Determine whether a pre-market or BSM-priced intraday derivative pick should
+ *          be re-anchored to live exchange-chain opening quotes during 09:20–10:15 IST so
+ *          overnight theta/IV crush never creates a false morning stop-loss.
+ * Inputs:  { category, timeHorizon, recoPrice, livePrice, createdAt?, keyMetrics?, livePriceSource?, nowIstMinutes }.
+ * Outputs: { shouldReanchor: boolean; reason?: string }.
+ * Edge cases: Never re-anchors twice; rejects out-of-band quote jumps (>2.5x or <0.4x) or BSM live quotes.
+ */
+export function shouldReanchorPreMarketIntradayDerivative(params: {
+	category: string;
+	timeHorizon?: string | null;
+	recoPrice: number;
+	livePrice: number;
+	createdAt?: Date | string | null;
+	keyMetrics?: Record<string, unknown> | null;
+	livePriceSource?: string | null;
+	nowIstMinutes: number;
+}): { shouldReanchor: boolean; reason?: string } {
+	if (params.category !== "derivatives" || params.timeHorizon !== "intraday") {
+		return { shouldReanchor: false };
+	}
+	if (!Number.isFinite(params.recoPrice) || params.recoPrice <= 0 || !Number.isFinite(params.livePrice) || params.livePrice <= 0) {
+		return { shouldReanchor: false };
+	}
+	const km = params.keyMetrics ?? {};
+	if (km.reanchoredAtOpen === true) {
+		return { shouldReanchor: false };
+	}
+	// Opening re-anchor window: 09:20 – 10:15 IST
+	if (params.nowIstMinutes < 9 * 60 + 20 || params.nowIstMinutes > 10 * 60 + 15) {
+		return { shouldReanchor: false };
+	}
+	if (params.livePriceSource && params.livePriceSource !== "exchange_chain") {
+		return { shouldReanchor: false };
+	}
+	const ratio = params.livePrice / params.recoPrice;
+	if (ratio < 0.4 || ratio > 2.5) {
+		return { shouldReanchor: false };
+	}
+
+	const legs = Array.isArray(km.legs) ? (km.legs as Array<{ priceSource?: string }>) : [];
+	const entryWasBsm =
+		km.entryPriceSource === "bsm_theoretical" ||
+		legs.some((l) => l.priceSource === "bsm_theoretical");
+	if (entryWasBsm) {
+		return { shouldReanchor: true, reason: "entry_bsm_theoretical" };
+	}
+
+	if (params.createdAt) {
+		const dt = params.createdAt instanceof Date ? params.createdAt : new Date(String(params.createdAt));
+		if (!Number.isNaN(dt.getTime())) {
+			const istMs = dt.getTime() + 5.5 * 3600_000;
+			const istDate = new Date(istMs);
+			const createdIstMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+			if (createdIstMinutes < 9 * 60 + 15) {
+				return { shouldReanchor: true, reason: "created_pre_market_before_0915_ist" };
+			}
+		}
+	}
+
+	return { shouldReanchor: false };
+}
+
 export class PickOfTheDayService {
 	private strategies: Map<PickCategory, IPickStrategy>;
 	private _isGenerating = false;
@@ -1901,7 +1964,76 @@ export class PickOfTheDayService {
 							return;
 						}
 
-						const isCreditStrategy = (pick.keyMetrics as any)?.isCreditStrategy === true ||
+						const prevMetrics = ((pick.keyMetrics as Record<string, any>) || {});
+						const nowIstDate = new Date(Date.now() + 5.5 * 3600_000);
+						const nowIstMinutes = nowIstDate.getUTCHours() * 60 + nowIstDate.getUTCMinutes();
+						const reanchorCheck = shouldReanchorPreMarketIntradayDerivative({
+							category,
+							timeHorizon: pick.timeHorizon,
+							recoPrice,
+							livePrice,
+							createdAt: pick.createdAt,
+							keyMetrics: prevMetrics,
+							livePriceSource:
+								typeof keyMetricsPatch?.livePriceSource === "string"
+									? keyMetricsPatch.livePriceSource
+									: null,
+							nowIstMinutes,
+						});
+						if (reanchorCheck.shouldReanchor) {
+							const targetMult = targetPrice / recoPrice;
+							const slMult = stoplossPrice / recoPrice;
+							const newTarget = Math.round(livePrice * targetMult * 100) / 100;
+							const newStoploss = Math.round(livePrice * slMult * 100) / 100;
+							const patchedLegs = Array.isArray(keyMetricsPatch?.legs)
+								? (keyMetricsPatch.legs as Array<Record<string, any>>).map((leg) => ({
+										...leg,
+										entryPremium: leg.livePremium ?? leg.entryPremium ?? leg.premium,
+										premium: leg.livePremium ?? leg.premium,
+										legPnlPerUnit: 0,
+										legPnlPerLot: 0,
+										legReturnPct: 0,
+									}))
+								: prevMetrics.legs;
+							const reanchoredMetrics = {
+								...prevMetrics,
+								...(keyMetricsPatch || {}),
+								...(patchedLegs ? { legs: patchedLegs } : {}),
+								reanchoredAtOpen: true,
+								reanchorReason: reanchorCheck.reason,
+								preMarketRecoPrice: recoPrice,
+								reanchoredAt: new Date().toISOString(),
+								peakPriceSinceEntry: livePrice,
+							};
+							await db
+								.update(dailyPicks)
+								.set({
+									recoPrice: livePrice.toString(),
+									currentPrice: livePrice.toString(),
+									targetPrice: newTarget.toString(),
+									stoplossPrice: newStoploss.toString(),
+									returnPct: "0.00",
+									status: "live",
+									keyMetrics: reanchoredMetrics,
+									updatedAt: new Date(),
+								})
+								.where(eq(dailyPicks.id, pick.id));
+							updated++;
+							logger.info(
+								`[PickOfTheDay] Re-anchored pre-market intraday derivative ${pick.instrumentName} at open: ₹${recoPrice} -> ₹${livePrice} (${reanchorCheck.reason})`,
+								{
+									event: "POTD_INTRADAY_DERIVATIVE_REANCHORED_AT_OPEN",
+									pick_id: pick.id,
+									symbol: pick.symbol,
+									preMarketRecoPrice: recoPrice,
+									liveOpenPrice: livePrice,
+									reason: reanchorCheck.reason,
+								},
+							);
+							return;
+						}
+
+						const isCreditStrategy = prevMetrics?.isCreditStrategy === true ||
 							(category === "derivatives" && targetPrice < recoPrice && recoPrice > 0);
 
 						const returnPct = isCreditStrategy
@@ -1909,7 +2041,6 @@ export class PickOfTheDayService {
 							: ((livePrice - recoPrice) / recoPrice) * 100;
 
 						// Persist high-water mark (long) or low-water mark (credit) since entry for Profit Surrender surveillance
-						const prevMetrics = ((pick.keyMetrics as Record<string, any>) || {});
 						const prevPeakRaw = Number(prevMetrics.peakPriceSinceEntry);
 						const prevPeakValid = Number.isFinite(prevPeakRaw) && prevPeakRaw > 0 ? prevPeakRaw : recoPrice;
 						const peakPriceSinceEntry = isCreditStrategy
