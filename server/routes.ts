@@ -26,6 +26,7 @@ import agentRoutes from "./agent-routes";
 import agentEmpanelmentRoutes from "./routes/agent-empanelment";
 import knowledgeHubRoutes from "./routes/knowledge-hub-routes";
 import uprankPartnerCouponRoutes from "./routes/uprank-partner-coupon-routes";
+import taxlegalBridgeRoutes from "./routes/taxlegal-bridge-routes";
 import cloudSchedulerRouter from "./routes/cloud-scheduler-routes";
 import userIntentRouter from "./routes/user-intent-routes";
 import agentTrackerRoutes from "./routes/agent-tracker";
@@ -46,8 +47,6 @@ import { registerOrderRoutes } from "./order-routes";
 import { taxRoutes } from "./tax-routes";
 import taxCalculatorRouter from "./routes/tax-calculator-routes";
 import itrCockpitRouter from "./routes/itr-cockpit-routes";
-import taxLawRouter from "./routes/tax-law-routes";
-import legalLibraryRouter from "./routes/legal-library-routes";
 import regulatorySyncRouter from "./routes/regulatory-sync-routes";
 import { registerKYCVaultRoutes } from "./kyc-vault-routes";
 import { orchestratorRouter } from "./routes/orchestrator-routes";
@@ -225,7 +224,6 @@ import stockEnrichmentRouter from "./routes/stock-enrichment-routes";
 import storeMldRouter from "./routes/store-mld";
 import taxServicesRouter from "./routes/tax-services-routes";
 import platformFeesRouter from "./routes/platform-fees";
-import caRouter from "./routes/ca-routes";
 import panProviderRouter from "./routes/pan-provider-routes";
 import cacheAdminRouter from "./routes/cache-admin";
 import esignRouter from "./routes/esign-routes"; // /api/esign/*, /api/agent/esign/requests
@@ -462,6 +460,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/unified-cart", unifiedCartRouter);
 	app.use("/api/knowledge-hub", knowledgeHubRoutes);
 	app.use("/api/partner/uprank-coupon", uprankPartnerCouponRoutes);
+	app.use("/api/taxlegal-bridge", taxlegalBridgeRoutes);
 
 	// Load-shedding: lazy-import legacy Academy/NISM routers only on first request so
 	// FintekPro's cold-start heap drops >3 MB of static question banks into a split chunk.
@@ -524,8 +523,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/tax", taxCalculatorRouter);
 	app.use("/api/tax/cockpit", itrCockpitRouter);
 	app.use("/api/tax", taxRoutes);
-	app.use("/api/tax-law", taxLawRouter);
-	app.use("/api/legal-library", legalLibraryRouter);
+	app.use(
+		"/api/tax-law",
+		createLazyRouter(() => import("./routes/tax-law-routes")),
+	);
+	app.use(
+		"/api/legal-library",
+		createLazyRouter(() => import("./routes/legal-library-routes")),
+	);
 	app.use("/api/regulatory-sync", requireAdmin, regulatorySyncRouter);
 	registerKYCVaultRoutes(app);
 	// KYC Broker Orchestrator — diff, submit, status
@@ -625,7 +630,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/store/admin", requireAdmin);
 	app.use("/api/store", storeMldRouter);
 	app.use("/api/ca/admin", requireAdmin);
-	app.use("/api/ca", caRouter);
+	app.use(
+		"/api/ca",
+		createLazyRouter(() => import("./routes/ca-routes")),
+	);
+
+	// Production offload: 301-redirect standalone TaxLegal pages to taxlegal.fintekpro.com
+	// (Express 5-safe app.use prefix mount, zero wildcard crash risk).
+	if (
+		process.env.NODE_ENV === "production" &&
+		process.env.OFFLOAD_TAXLEGAL !== "false"
+	) {
+		app.use(["/ca-registration", "/legal-library"], (req, res, next) => {
+			if (req.method !== "GET" && req.method !== "HEAD") return next();
+			const queryIdx = req.originalUrl.indexOf("?");
+			const query = queryIdx >= 0 ? req.originalUrl.slice(queryIdx) : "";
+			res.redirect(301, `https://taxlegal.fintekpro.com${req.baseUrl}${req.path === "/" ? "" : req.path}${query}`);
+		});
+	}
 	app.use(instrumentsRouter); // /api/instruments/search + /api/instruments/price/:isin (proposal builder ISIN lookup)
 	app.use("/api/instruments", unifiedInstrumentsRouter); // /api/instruments/unified (unified catalog — mutual exclusivity guaranteed)
 	app.use(instrumentsV2Router); // /api/v2/instruments/* and /api/v2/advisory/*

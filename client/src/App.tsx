@@ -55,6 +55,33 @@ function UprankExternalRedirect({
 		</div>
 	);
 }
+function TaxLegalExternalRedirect({
+	targetPath,
+}: {
+	targetPath: string;
+}) {
+	const search = typeof window !== "undefined" ? window.location.search : "";
+	const destination = `https://taxlegal.fintekpro.com${targetPath}${search}`;
+	if (typeof window !== "undefined") {
+		window.location.replace(destination);
+	}
+	return (
+		<div className="min-h-screen flex items-center justify-center bg-background p-6 text-center">
+			<div className="max-w-md space-y-3">
+				<h1 className="text-lg font-semibold">Redirecting to TaxLegal by FintekPro…</h1>
+				<p className="text-sm text-muted-foreground">
+					CA, CS, and Legal Practice workflows run on our isolated TaxLegal platform.
+				</p>
+				<a
+					href={destination}
+					className="inline-block text-sm font-semibold text-primary underline"
+				>
+					Continue to {destination}
+				</a>
+			</div>
+		</div>
+	);
+}
 const UserProtectedRoutes = lazy(() =>
 	import("@/routes/user.routes").then((m) => ({ default: m.UserProtectedRoutes })),
 );
@@ -124,8 +151,15 @@ function Router() {
 		);
 	}
 
-	// Render Tax & Legal practice portal on taxlegal.fintekpro.com
+	// Standalone TaxLegal platform (taxlegal.fintekpro.com) runs on isolated taxlegal-app service
 	if (isCaPortal) {
+		if (
+			typeof window !== "undefined" &&
+			window.location.hostname.toLowerCase() !== "taxlegal.fintekpro.com" &&
+			!window.location.hostname.toLowerCase().includes("localhost")
+		) {
+			return <TaxLegalExternalRedirect targetPath={window.location.pathname} />;
+		}
 		return (
 			<ErrorBoundary>
 				<Suspense fallback={<LoadingState />}>
