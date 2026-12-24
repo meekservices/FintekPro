@@ -207,10 +207,39 @@ export async function verifyFintekProPassword(
 }
 
 /**
+ * Purpose: Convert an Indian Income Tax Assessment Year (`YYYY-YY`) into its corresponding Financial Year.
+ * Inputs: assessmentYear string in `YYYY-YY` format (e.g. `"2026-27"`).
+ * Outputs: Financial Year string in `YYYY-YY` format (e.g. `"2025-26"`).
+ * Edge cases: Handles century rollovers (`"2000-01"` → `"1999-00"`); throws `INVALID_ASSESSMENT_YEAR` on invalid format.
+ */
+export function assessmentYearToFinancialYear(assessmentYear: string): string {
+	const clean = String(assessmentYear || "").trim();
+	const match = clean.match(/^(\d{4})-(\d{2})$/);
+	if (!match) {
+		throw new Error("INVALID_ASSESSMENT_YEAR");
+	}
+	const startYear = Number(match[1]);
+	const endTwo = Number(match[2]);
+	const expectedEndTwo = (startYear + 1) % 100;
+	if (endTwo !== expectedEndTwo) {
+		throw new Error("INVALID_ASSESSMENT_YEAR");
+	}
+	const fyStart = startYear - 1;
+	const fyEndTwo = String(startYear % 100).padStart(2, "0");
+	return `${fyStart}-${fyEndTwo}`;
+}
+
+export type CapitalGainsBridgeSource =
+	| "capital_gains_reports"
+	| "itr_prefilled_forms"
+	| "agent_itr_cases"
+	| "none";
+
+/**
  * Purpose: Build deterministic Sec 112A / STCG 111A export payload with GCR v1.0 explainability.
- * Inputs: maskedPan, assessmentYear, raw realized gains inputs.
- * Outputs: Explainable deterministic Capital Gains schedule.
- * Edge cases: Exemption capped at ₹1,25,000 per Finance (No. 2) Act 2024 for AY 2025-26+.
+ * Inputs: maskedPan, assessmentYear, raw realized gains inputs, and optional source provenance fields.
+ * Outputs: Explainable deterministic Capital Gains schedule with inputs, formula, and intermediate steps.
+ * Edge cases: Exemption capped at ₹1,25,000 per Finance (No. 2) Act 2024; clamps negative inputs to 0.
  */
 export function buildDeterministicCapitalGainsExport(input: {
 	maskedPan: string;
@@ -218,32 +247,58 @@ export function buildDeterministicCapitalGainsExport(input: {
 	stcg111aInr: number;
 	ltcg112aGrossInr: number;
 	grandfatheredCostAppliedInr: number;
+	dataSource?: CapitalGainsBridgeSource;
+	sourceRegistrars?: string[];
+	dividendInr?: number;
+	tdsDeductedInr?: number;
+	recordCount?: number;
 }) {
 	const exemptionLimit = 125_000;
+	const financialYear = assessmentYearToFinancialYear(input.assessmentYear);
 	const stcg = Math.max(0, Number(input.stcg111aInr) || 0);
 	const ltcgGross = Math.max(0, Number(input.ltcg112aGrossInr) || 0);
 	const ltcgExempt = Math.min(ltcgGross, exemptionLimit);
 	const ltcgTaxable = Math.max(0, ltcgGross - ltcgExempt);
 	const gfCost = Math.max(0, Number(input.grandfatheredCostAppliedInr) || 0);
+	const dividendInr = Math.max(0, Number(input.dividendInr) || 0);
+	const tdsDeductedInr = Math.max(0, Number(input.tdsDeductedInr) || 0);
+	const dataSource: CapitalGainsBridgeSource = input.dataSource || "none";
+	const sourceRegistrars = Array.from(
+		new Set((input.sourceRegistrars || []).filter(Boolean)),
+	).sort();
+	const recordCount = Math.max(0, Math.floor(Number(input.recordCount) || 0));
 
 	return {
 		assessment_year: input.assessmentYear,
+		financial_year: financialYear,
 		client_masked_pan: input.maskedPan,
+		data_source: dataSource,
+		source_registrars: sourceRegistrars,
+		record_count: recordCount,
 		stcg_111a_inr: stcg,
 		ltcg_112a_inr: ltcgTaxable,
 		ltcg_112a_exempt_inr: ltcgExempt,
 		grandfathered_cost_applied_inr: gfCost,
+		dividend_inr: dividendInr,
+		tds_deducted_inr: tdsDeductedInr,
 		engine_version: TAXLEGAL_BRIDGE_ENGINE_VERSION,
 		calculation_timestamp: new Date().toISOString(),
 		inputs_used: {
+			financial_year: financialYear,
+			data_source: dataSource,
+			source_registrars: sourceRegistrars,
+			record_count: recordCount,
 			stcg_111a_inr: stcg,
 			ltcg_112a_gross_inr: ltcgGross,
 			grandfathered_cost_applied_inr: gfCost,
+			dividend_inr: dividendInr,
+			tds_deducted_inr: tdsDeductedInr,
 			sec_112a_exemption_cap_inr: exemptionLimit,
 		},
 		formula_applied:
 			"Taxable_LTCG_112A = max(0, Gross_LTCG_112A - min(Gross_LTCG_112A, 125000))",
 		intermediate_steps: [
+			`Source resolved: ${dataSource} (${recordCount} record(s), FY ${financialYear}${sourceRegistrars.length ? `, registrars: ${sourceRegistrars.join("/")}` : ""})`,
 			`STCG u/s 111A reported: INR ${stcg.toFixed(2)}`,
 			`Gross LTCG u/s 112A (post grandfathering cost INR ${gfCost.toFixed(2)}): INR ${ltcgGross.toFixed(2)}`,
 			`Section 112A exemption applied (cap INR 1,25,000): INR ${ltcgExempt.toFixed(2)}`,

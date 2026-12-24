@@ -1,21 +1,19 @@
 import { Router, type Request, type Response } from "express";
-import { eq, ilike, or } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "../db";
-import { users } from "@shared/schema";
 import { requireAuth } from "../middleware/auth";
-import { logger } from "../logger";
 import {
 	TAXLEGAL_ALLOWED_ROLES,
 	TAXLEGAL_BRIDGE_ENGINE_VERSION,
-	buildDeterministicCapitalGainsExport,
 	issueCapitalGainsConsentToken,
 	issueTaxLegalSsoTicket,
 	maskPanForBridge,
 	verifyCapitalGainsConsentToken,
-	verifyFintekProPassword,
 	verifyTaxLegalBridgeSignature,
 } from "../core/taxlegal-consent-bridge-engine";
+import {
+	resolveConsentedClientCapitalGains,
+	verifyPractitionerForBridge,
+} from "../services/taxlegal-consent-bridge-service";
 
 const router = Router();
 
@@ -59,7 +57,6 @@ const redeemSchema = z.object({
  * CA / CS / Advocate / Admin users to sign into standalone `taxlegal-app` seamlessly.
  */
 router.post("/verify-practitioner", async (req: Request, res: Response) => {
-	const t0 = Date.now();
 	const secret = getBridgeSecret();
 	if (!secret) {
 		res.status(503).json({
@@ -96,85 +93,27 @@ router.post("/verify-practitioner", async (req: Request, res: Response) => {
 		return;
 	}
 
-	const idValue = parsed.data.identifier.trim();
-	try {
-		const [user] = await db
-			.select({
-				id: users.id,
-				email: users.email,
-				mobile: users.mobile,
-				password: users.password,
-				firstName: users.firstName,
-				lastName: users.lastName,
-				roles: users.roles,
-			})
-			.from(users)
-			.where(
-				or(
-					ilike(users.email, idValue),
-					eq(users.mobile, idValue),
-					eq(users.userId, idValue),
-				),
-			)
-			.limit(1);
-
-		if (
-			!user?.password ||
-			!(await verifyFintekProPassword(parsed.data.password, user.password))
-		) {
-			res.status(401).json({
-				error_code: "AUTH_FAILED",
-				message: "Invalid credentials.",
-				retryable: false,
-			});
-			return;
-		}
-
-		const roles = Array.isArray(user.roles) ? user.roles : [];
-		if (!hasAllowedPractitionerRole(roles)) {
-			res.status(403).json({
-				error_code: "ROLE_FORBIDDEN",
-				message: "Only CA, CS, Advocate, and Admin roles may access TaxLegal.",
-				retryable: false,
-			});
-			return;
-		}
-
-		logger.info("TAXLEGAL_BRIDGE_PRACTITIONER_VERIFIED", {
-			event: "TAXLEGAL_BRIDGE_PRACTITIONER_VERIFIED",
-			user_id: user.id,
-			latency_ms: Date.now() - t0,
-			status: "ok",
+	const result = await verifyPractitionerForBridge(
+		parsed.data.identifier,
+		parsed.data.password,
+	);
+	if (!result.ok) {
+		res.status(result.status).json({
+			error_code: result.error_code,
+			message: result.message,
+			retryable: result.retryable,
 		});
-
-		res.json({
-			success: true,
-			data: {
-				id: user.id,
-				email: user.email,
-				firstName: user.firstName,
-				lastName: user.lastName,
-				mobile: user.mobile,
-				roles,
-			},
-			meta: {
-				timestamp: new Date().toISOString(),
-				version: TAXLEGAL_BRIDGE_ENGINE_VERSION,
-			},
-		});
-	} catch (err) {
-		logger.error("TAXLEGAL_BRIDGE_VERIFY_ERROR", {
-			event: "TAXLEGAL_BRIDGE_VERIFY_ERROR",
-			latency_ms: Date.now() - t0,
-			status: "error",
-			error: err instanceof Error ? err.message : String(err),
-		});
-		res.status(500).json({
-			error_code: "BRIDGE_VERIFY_ERROR",
-			message: "Could not verify practitioner credentials.",
-			retryable: true,
-		});
+		return;
 	}
+
+	res.json({
+		success: true,
+		data: result.practitioner,
+		meta: {
+			timestamp: new Date().toISOString(),
+			version: TAXLEGAL_BRIDGE_ENGINE_VERSION,
+		},
+	});
 });
 
 /**
@@ -191,7 +130,13 @@ router.post("/sso-ticket", requireAuth, (req: Request, res: Response) => {
 		});
 		return;
 	}
-	const user = req.user as any;
+	const user = req.user as {
+		id: string;
+		email?: string | null;
+		firstName?: string | null;
+		lastName?: string | null;
+		roles?: string[] | null;
+	};
 	const roles: string[] = Array.isArray(user?.roles) ? user.roles : [];
 	if (!hasAllowedPractitionerRole(roles)) {
 		res.status(403).json({
@@ -204,7 +149,7 @@ router.post("/sso-ticket", requireAuth, (req: Request, res: Response) => {
 	const { ticket, expiresAt } = issueTaxLegalSsoTicket(
 		{
 			fintekproUserId: user.id,
-			email: user.email,
+			email: user.email || "",
 			firstName: user.firstName ?? null,
 			lastName: user.lastName ?? null,
 			roles,
@@ -248,7 +193,11 @@ router.post("/consent-token", requireAuth, (req: Request, res: Response) => {
 		});
 		return;
 	}
-	const user = req.user as any;
+	const user = req.user as {
+		id: string;
+		panNumber?: string | null;
+		pan?: string | null;
+	};
 	const idempotencyKey = req.get("idempotency-key")?.trim();
 	const { token, expiresAt } = issueCapitalGainsConsentToken(
 		{
@@ -276,10 +225,9 @@ router.post("/consent-token", requireAuth, (req: Request, res: Response) => {
 
 /**
  * POST /api/taxlegal-bridge/redeem-capital-gains
- * HMAC-authenticated endpoint redeemed by standalone `taxlegal-app` to import read-only Sec 112A/STCG gains.
+ * HMAC-authenticated endpoint redeemed by standalone `taxlegal-app` to import live read-only Sec 112A/STCG gains.
  */
 router.post("/redeem-capital-gains", async (req: Request, res: Response) => {
-	const t0 = Date.now();
 	const secret = getBridgeSecret();
 	if (!secret) {
 		res.status(503).json({
@@ -329,19 +277,11 @@ router.post("/redeem-capital-gains", async (req: Request, res: Response) => {
 		return;
 	}
 
-	const data = buildDeterministicCapitalGainsExport({
+	const { data, warning } = await resolveConsentedClientCapitalGains({
+		userId: payload.userId,
 		maskedPan: payload.maskedPan,
 		assessmentYear: payload.assessmentYear,
-		stcg111aInr: 0,
-		ltcg112aGrossInr: 0,
-		grandfatheredCostAppliedInr: 0,
-	});
-
-	logger.info("TAXLEGAL_BRIDGE_CG_REDEEMED", {
-		event: "TAXLEGAL_BRIDGE_CG_REDEEMED",
-		user_id: payload.userId,
-		latency_ms: Date.now() - t0,
-		status: "ok",
+		practitionerId: parsed.data.practitionerId,
 	});
 
 	res.json({
@@ -350,6 +290,7 @@ router.post("/redeem-capital-gains", async (req: Request, res: Response) => {
 		meta: {
 			timestamp: new Date().toISOString(),
 			version: TAXLEGAL_BRIDGE_ENGINE_VERSION,
+			...(warning ? { warning } : {}),
 		},
 	});
 });
