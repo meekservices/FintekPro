@@ -71,9 +71,90 @@ const TARGET_ALLOCATIONS: AllocationTarget = {
 
 const US_EQUITY_TARGET_WITHIN_EQUITY = 0.2;
 
+/**
+ * Pure deterministic macro-dynamic cross-border India/US target allocation & LRS/FX friction hurdle.
+ *
+ * Purpose   : Replaces the static 20% US equity sleeve with a bounded [15%, 30%] target driven by
+ *             GMTE vs DMIE strength, while widening rebalance drift bands under LRS TCS (>₹10L) or FX appreciation.
+ * Inputs    : baseUsShareWithinEquity, isDegraded, domesticScore, globalTailwindScore,
+ *             indiaDecouplingScore, usdInrAppreciationPct, annualLrsRemittanceInr.
+ * Outputs   : { dynamicUsShareWithinEquity, buyDriftTriggerPct, sellDriftTriggerPct, lrsTcsApplicable, estimatedFrictionPct, rationale }.
+ * Edge cases: Returns exact baseline 0.20 / [-3.0, 5.0] when macro context is cold or degraded.
+ */
+export function computeDynamicCrossBorderTargetAndHurdle(params: {
+	baseUsShareWithinEquity?: number;
+	isDegraded?: boolean;
+	domesticScore?: number | null;
+	globalTailwindScore?: number | null;
+	indiaDecouplingScore?: number | null;
+	usdInrAppreciationPct?: number | null;
+	annualLrsRemittanceInr?: number;
+}): {
+	dynamicUsShareWithinEquity: number;
+	buyDriftTriggerPct: number;
+	sellDriftTriggerPct: number;
+	lrsTcsApplicable: boolean;
+	estimatedFrictionPct: number;
+	rationale: string;
+} {
+	const base = params.baseUsShareWithinEquity ?? US_EQUITY_TARGET_WITHIN_EQUITY;
+	if (params.isDegraded) {
+		return {
+			dynamicUsShareWithinEquity: base,
+			buyDriftTriggerPct: -3.0,
+			sellDriftTriggerPct: 5.0,
+			lrsTcsApplicable: false,
+			estimatedFrictionPct: 0.75,
+			rationale: "Baseline 20% US equity sleeve (macro degraded/cold)",
+		};
+	}
+
+	const globalScore =
+		typeof params.globalTailwindScore === "number" && Number.isFinite(params.globalTailwindScore)
+			? params.globalTailwindScore
+			: 50;
+	const domesticScore =
+		typeof params.domesticScore === "number" && Number.isFinite(params.domesticScore)
+			? params.domesticScore
+			: 50;
+	const decoupling =
+		typeof params.indiaDecouplingScore === "number" && Number.isFinite(params.indiaDecouplingScore)
+			? params.indiaDecouplingScore
+			: 0;
+	const spread = globalScore - domesticScore;
+	const rawShift = Math.min(0.1, Math.max(-0.05, spread * 0.0025));
+	const decouplingPenalty = decoupling >= 1.5 ? 0.02 : 0;
+	const dynamicUsShareWithinEquity = Number(
+		Math.min(0.3, Math.max(0.15, base + rawShift - decouplingPenalty)).toFixed(4),
+	);
+
+	const lrsTcsApplicable = (params.annualLrsRemittanceInr ?? 0) > 1_000_000;
+	const estimatedFrictionPct = lrsTcsApplicable ? 2.25 : 0.75;
+	const buyDriftTriggerPct = lrsTcsApplicable ? -4.5 : -3.0;
+	const sellDriftTriggerPct = (params.usdInrAppreciationPct ?? 0) > 2.0 ? 6.5 : 5.0;
+
+	return {
+		dynamicUsShareWithinEquity,
+		buyDriftTriggerPct,
+		sellDriftTriggerPct,
+		lrsTcsApplicable,
+		estimatedFrictionPct,
+		rationale: `Dynamic US equity sleeve ${(dynamicUsShareWithinEquity * 100).toFixed(1)}% (GMTE ${globalScore.toFixed(0)} vs DMIE ${domesticScore.toFixed(0)}, LRS TCS=${lrsTcsApplicable}, drift=[${buyDriftTriggerPct}%, +${sellDriftTriggerPct}%])`,
+	};
+}
+
 class UsRebalancingEngine {
 	async analyzePortfolio(userId: string): Promise<RebalancingAnalysis | null> {
 		const startTime = Date.now();
+		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
+		const cbPolicy = computeDynamicCrossBorderTargetAndHurdle({
+			baseUsShareWithinEquity: US_EQUITY_TARGET_WITHIN_EQUITY,
+			isDegraded: macroCtx.isDegraded,
+			domesticScore: macroCtx.domesticScore,
+			globalTailwindScore: macroCtx.globalTailwindScore,
+			indiaDecouplingScore: macroCtx.indiaDecouplingScore,
+		});
+		const effectiveUsShare = cbPolicy.dynamicUsShareWithinEquity;
 		const [riskProfile] = await db
 			.select()
 			.from(riskProfiles)
@@ -110,7 +191,7 @@ class UsRebalancingEngine {
 
 		const estimatedTotalPortfolio =
 			usEquityValue /
-				(US_EQUITY_TARGET_WITHIN_EQUITY * (targets.equity / 100)) ||
+				(effectiveUsShare * (targets.equity / 100)) ||
 			usEquityValue * 5;
 
 		const currentAllocation = {
@@ -121,16 +202,16 @@ class UsRebalancingEngine {
 			domesticEquity:
 				estimatedTotalPortfolio > 0
 					? targets.equity - (usEquityValue / estimatedTotalPortfolio) * 100
-					: targets.equity * 0.8,
+					: targets.equity * (1 - effectiveUsShare),
 			debt: targets.debt,
 			gold: targets.gold,
 			cash: targets.cash,
 			other: 0,
 		};
 
-		const targetUsEquity = targets.equity * US_EQUITY_TARGET_WITHIN_EQUITY;
+		const targetUsEquity = targets.equity * effectiveUsShare;
 		const targetDomesticEquity =
-			targets.equity * (1 - US_EQUITY_TARGET_WITHIN_EQUITY);
+			targets.equity * (1 - effectiveUsShare);
 
 		const targetAllocation = {
 			usEquity: targetUsEquity,
@@ -153,6 +234,7 @@ class UsRebalancingEngine {
 			holdingsBySymbol,
 			estimatedTotalPortfolio,
 			riskTolerance,
+			cbPolicy,
 		);
 
 		const maxDeviation = Math.max(
@@ -198,7 +280,6 @@ class UsRebalancingEngine {
 			pythonEnhanced,
 		});
 
-		const macroCtx = centralMacroContextBus.getSynchronousSnapshot();
 		telemetryBus.report({
 			engineId: "us-rebalancing-engine",
 			engineName: "US Cross-Border Rebalancing Engine",
@@ -208,7 +289,13 @@ class UsRebalancingEngine {
 			qualityScore: pythonEnhanced ? 96 : 88,
 			itemsProcessed: suggestedTrades.length,
 			errorCount: 0,
-			meta: { userId, riskScore, macroRegime: macroCtx.macroRegime },
+			meta: {
+				userId,
+				riskScore,
+				macroRegime: macroCtx.macroRegime,
+				dynamicUsShareWithinEquity: effectiveUsShare,
+				estimatedFrictionPct: cbPolicy.estimatedFrictionPct,
+			},
 		});
 
 		return {
@@ -233,6 +320,7 @@ class UsRebalancingEngine {
 		>,
 		totalPortfolio: number,
 		riskTolerance: string,
+		cbPolicy?: { buyDriftTriggerPct: number; sellDriftTriggerPct: number },
 	): Promise<SuggestedTrade[]> {
 		const trades: SuggestedTrade[] = [];
 
@@ -264,7 +352,7 @@ class UsRebalancingEngine {
 				}
 			}
 
-			if (deviations.usEquity < -3) {
+			if (deviations.usEquity < (cbPolicy?.buyDriftTriggerPct ?? -3)) {
 				const targetIncrease =
 					(Math.abs(deviations.usEquity) / 100) * totalPortfolio;
 				const stocksToConsider =
@@ -311,7 +399,7 @@ class UsRebalancingEngine {
 				}
 			}
 
-			if (deviations.usEquity > 5) {
+			if (deviations.usEquity > (cbPolicy?.sellDriftTriggerPct ?? 5)) {
 				const targetDecrease = (deviations.usEquity / 100) * totalPortfolio;
 				let remainingToSell = targetDecrease;
 

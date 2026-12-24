@@ -11,8 +11,11 @@ import {
 	estimateOptionContractMarkPrice,
 	evaluateBrokerMarginBuffer,
 	evaluateDeskConcentrationCap,
+	evaluateDynamicMultiAssetRegimeExit,
+	evaluateEquityFrictionExpectancyGate,
 	evaluateEquityTimeStop,
 	evaluateGraduationGates,
+	evaluateIndiaDomesticMacroOverlay,
 	evaluateIronCondorUntestedWingRoll,
 	evaluateKillSwitchGuard,
 	evaluateLivePilotGuard,
@@ -28,6 +31,7 @@ import {
 	getIstTradingDateKey,
 	planOrphanLegRollbackOrders,
 	PROP_PAPER_ENGINE_VERSION,
+	selectDynamicIndiaMultiAssetCandidate,
 	selectStrategyDifferentiatedFallback,
 	sequenceSpreadUnwindLegs,
 } from "../services/prop-algo-paper-engine";
@@ -613,7 +617,7 @@ describe("Prop Algo Paper Engine — Institutional VRP Derivative Playbook & Ato
 	});
 
 	it("enforces all 6 Live-OMS & Upstox Sandbox real-money execution safeguards (v2.1.0+)", () => {
-		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.2.1");
+		expect(PROP_PAPER_ENGINE_VERSION).toBe("prop-paper-v2.3.0");
 
 		// 1) Upstox 20-char tag sanitizer is deterministic & collision-free on long idempotency keys
 		const longKeyA = "long-short-derivatives:BUY:NIFTY261224500CE:S1:202612170930";
@@ -994,5 +998,243 @@ describe("Prop Algo Paper Engine — v2.2.0 Accounting, Lifecycle, Signal Mandat
 		expect(isIndianSymbol("AVGO")).toBe(false);
 		expect(isIndianSymbol("LLY")).toBe(false);
 		expect(isIndianSymbol("XLK")).toBe(false);
+	});
+});
+
+describe("Prop Algo Paper Engine — Dynamic India Alpha Strategy (v2.3.0)", () => {
+	it("classifies low-breadth selloffs as TRENDING_BEARISH while keeping bullish breadth as TRENDING_CALM", () => {
+		const bearish = classifyIntradayMarketRegime([
+			{ dayChangePct: -1.3 },
+			{ dayChangePct: -0.9 },
+			{ dayChangePct: -1.1 },
+			{ dayChangePct: -0.8 },
+			{ dayChangePct: -1.2 },
+			{ dayChangePct: 0.4 },
+		]);
+		expect(bearish.regime).toBe("TRENDING_BEARISH");
+		expect(bearish.breadthRatio).toBeLessThanOrEqual(0.35);
+
+		const bullish = classifyIntradayMarketRegime([
+			{ dayChangePct: 0.9 },
+			{ dayChangePct: 1.1 },
+			{ dayChangePct: 0.7 },
+			{ dayChangePct: -0.2 },
+		]);
+		expect(bullish.regime).toBe("TRENDING_CALM");
+		expect(bullish.breadthRatio).toBeGreaterThanOrEqual(0.65);
+
+		expect(getInstitutionalRegimeSizingMultiplier("potd-tactical-alpha", "TRENDING_BEARISH")).toBe(0.0);
+		expect(getInstitutionalRegimeSizingMultiplier("bharat-alpha-baskets", "TRENDING_BEARISH")).toBe(0.35);
+		expect(getInstitutionalRegimeSizingMultiplier("model-portfolio-core", "TRENDING_BEARISH")).toBe(1.1);
+		expect(getInstitutionalRegimeSizingMultiplier("long-short-derivatives", "TRENDING_BEARISH")).toBe(1.15);
+	});
+
+	it("applies 0% STT on non-equity NSE safe-haven ETFs while preserving 0.10% STT on equities", () => {
+		for (const etf of ["GOLDBEES", "GSEC10IETF", "LIQUIDBEES"]) {
+			const buy = computeStatutoryCharges(100_000, "BUY", "NSE_EQ", 100, etf);
+			const sell = computeStatutoryCharges(100_000, "SELL", "NSE_EQ", 100, etf);
+			expect(buy.stt).toBe(0);
+			expect(sell.stt).toBe(0);
+			expect(buy.formulaApplied).toContain("0% STT");
+		}
+		const relBuy = computeStatutoryCharges(100_000, "BUY", "NSE_EQ", 40, "RELIANCE");
+		const tcsSell = computeStatutoryCharges(100_000, "SELL", "NSE_EQ", 25, "TCS");
+		expect(relBuy.stt).toBe(100);
+		expect(tcsSell.stt).toBe(100);
+	});
+
+	it("rotates model-portfolio-core into safe-haven ETFs under TRENDING_BEARISH and exits lagging cyclicals", () => {
+		const prices = new Map([
+			["GOLDBEES", { price: 82, dayChangePct: 0.9, isin: "INF204KB17I5" }],
+			["GSEC10IETF", { price: 24, dayChangePct: 0.15, isin: "INF109KC1847" }],
+			["LIQUIDBEES", { price: 1000, dayChangePct: 0.02, isin: "INF732E01037" }],
+			["MID150BEES", { price: 210, dayChangePct: 1.4, isin: "INF204KB1V68" }],
+			["TCS", { price: 3900, dayChangePct: 0.8, isin: "INE467B01029" }],
+		]);
+
+		const shield = selectDynamicIndiaMultiAssetCandidate({
+			regime: "TRENDING_BEARISH",
+			excludedSymbols: new Set(),
+			priceMap: prices,
+		});
+		expect(shield?.mode).toBe("SAFE_HAVEN_SHIELD");
+		expect(shield?.symbol).toBe("GOLDBEES");
+
+		const offensive = selectDynamicIndiaMultiAssetCandidate({
+			regime: "TRENDING_CALM",
+			domesticScore: 68,
+			excludedSymbols: new Set(),
+			priceMap: prices,
+		});
+		expect(offensive?.mode).toBe("OFFENSIVE_ALPHA");
+		expect(offensive?.symbol).toBe("MID150BEES");
+
+		// Lagging cyclical exits early in TRENDING_BEARISH, while GOLDBEES ballast stays held
+		const exitCyclical = evaluateDynamicMultiAssetRegimeExit({
+			engineId: "model-portfolio-core",
+			symbol: "TCS",
+			regime: "TRENDING_BEARISH",
+			entryPrice: 4000,
+			currentPrice: 3920,
+			heldDays: 2,
+		});
+		expect(exitCyclical.shouldExit).toBe(true);
+
+		const holdGold = evaluateDynamicMultiAssetRegimeExit({
+			engineId: "model-portfolio-core",
+			symbol: "GOLDBEES",
+			regime: "TRENDING_BEARISH",
+			entryPrice: 82,
+			currentPrice: 80,
+			heldDays: 2,
+		});
+		expect(holdGold.shouldExit).toBe(false);
+
+		// Fallback mandates obey TRENDING_BEARISH
+		expect(
+			selectStrategyDifferentiatedFallback({
+				engineId: "potd-tactical-alpha",
+				engineName: "POTD Tactical Alpha",
+				candidates: [{ sym: "BEL", price: 300, dayChangePct: 0.9, isin: null }],
+				regime: "TRENDING_BEARISH",
+			}),
+		).toBeNull();
+		expect(
+			selectStrategyDifferentiatedFallback({
+				engineId: "bharat-alpha-baskets",
+				engineName: "Bharat AlphaBaskets",
+				candidates: [{ sym: "LT", price: 3500, dayChangePct: 0.2, isin: null }],
+				regime: "TRENDING_BEARISH",
+			}),
+		).toBeNull();
+		expect(
+			selectStrategyDifferentiatedFallback({
+				engineId: "bharat-alpha-baskets",
+				engineName: "Bharat AlphaBaskets",
+				candidates: [{ sym: "SUNPHARMA", price: 1850, dayChangePct: 0.85, isin: null }],
+				regime: "TRENDING_BEARISH",
+			})?.symbol,
+		).toBe("SUNPHARMA");
+	});
+
+	it("throttles single-stock India longs under DMIE stress & unabsorbed FII outflows while boosting safe-haven ETFs", () => {
+		const eqStress = evaluateIndiaDomesticMacroOverlay({
+			market: "india",
+			engineId: "potd-tactical-alpha",
+			symbol: "HDFCBANK",
+			domesticScore: 41,
+			domesticRegime: "DOMESTIC_LIQUIDITY_STRESS",
+			fiiCashNetCr: -3200,
+			diiAbsorptionRatio: 0.6,
+			fiiPrunedSectors: ["FINANCIALS"],
+		});
+		expect(eqStress.preferSafeHavenEtfs).toBe(true);
+		expect(eqStress.posture).toBe("DOMESTIC_STRESS_THROTTLE");
+		expect(eqStress.multiplier).toBeLessThan(0.6);
+
+		const goldStress = evaluateIndiaDomesticMacroOverlay({
+			market: "india",
+			engineId: "model-portfolio-core",
+			symbol: "GOLDBEES",
+			domesticScore: 41,
+			domesticRegime: "DOMESTIC_LIQUIDITY_STRESS",
+			fiiCashNetCr: -3200,
+			diiAbsorptionRatio: 0.6,
+		});
+		expect(goldStress.posture).toBe("SAFE_HAVEN_ROTATION");
+		expect(goldStress.multiplier).toBe(1.05);
+
+		const usNeutral = evaluateIndiaDomesticMacroOverlay({
+			market: "us",
+			engineId: "alpaca-us-momentum",
+			symbol: "NVDA",
+			domesticScore: 30,
+			fiiCashNetCr: -5000,
+		});
+		expect(usNeutral.multiplier).toBe(1.0);
+		expect(usNeutral.posture).toBe("NEUTRAL");
+	});
+
+	it("uses real 14D ATR stops, tighter ETF bounds, and enforces the 4x friction expectancy gate", () => {
+		const realAtrStop = computeVolatilityScaledStops({
+			entryPrice: 1000,
+			dayChangePct: 0.2,
+			realAtrPct: 2.8,
+		});
+		expect(realAtrStop.stopDistancePct).toBeCloseTo(5.04, 1);
+
+		const etfStop = computeVolatilityScaledStops({
+			entryPrice: 100,
+			dayChangePct: 0.1,
+			realAtrPct: 0.4,
+			isLowVolEtf: true,
+		});
+		expect(etfStop.stopDistancePct).toBe(1.2);
+		expect(etfStop.targetDistancePct).toBe(2.8);
+
+		const lowRewardChurn = evaluateEquityFrictionExpectancyGate({
+			symbol: "RELIANCE",
+			segment: "NSE_EQ",
+			entryPrice: 2500,
+			targetPrice: 2525, // +1.0% vs ~0.68% RT friction (< 4x)
+			quantity: 20,
+			slippageBps: 20,
+		});
+		expect(lowRewardChurn.passed).toBe(false);
+
+		const strongEdge = evaluateEquityFrictionExpectancyGate({
+			symbol: "RELIANCE",
+			segment: "NSE_EQ",
+			entryPrice: 2500,
+			targetPrice: 2700, // +8.0% (> 4x RT friction)
+			quantity: 20,
+			slippageBps: 20,
+		});
+		expect(strongEdge.passed).toBe(true);
+
+		const liquidPark = evaluateEquityFrictionExpectancyGate({
+			symbol: "LIQUIDBEES",
+			segment: "NSE_EQ",
+			entryPrice: 1000,
+			targetPrice: 1001,
+			quantity: 50,
+			slippageBps: 10,
+			isDefensiveCashPark: true,
+		});
+		expect(liquidPark.passed).toBe(true);
+	});
+
+	it("builds Bear Call Credit Spreads in TRENDING_BEARISH even on minor green bounces and refines POP via live Greeks", () => {
+		const bearCall = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24500,
+			dayChangePct: 0.15, // dead-cat bounce in a broad bearish market
+			availableCapitalInr: 250_000,
+			expiryTag: "2612",
+			regime: "TRENDING_BEARISH",
+		});
+		expect(bearCall.strategyName).toBe("Bear Call Credit Spread");
+		expect(bearCall.structureType).toBe("NET_CREDIT");
+		expect(bearCall.popPct).toBe(74);
+		expect(bearCall.sequencedLegs[0].side).toBe("buy");
+		expect(bearCall.sequencedLegs[0].executionPhase).toBe(1);
+		expect(bearCall.sequencedLegs[1].side).toBe("sell");
+		expect(bearCall.sequencedLegs[1].executionPhase).toBe(2);
+
+		const liveGreeksChain = new Map([
+			["24550:CE", { ltp: 145, bid: 144.5, ask: 145.5, delta: 0.21, pop: 79, iv: 15.2 }],
+			["24650:CE", { ltp: 72, bid: 71.7, ask: 72.3, delta: 0.11, iv: 14.8 }],
+		]);
+		const greeksPlan = buildSequencedOptionSpreadBasket({
+			underlying: "NIFTY",
+			spotPrice: 24500,
+			dayChangePct: -0.4,
+			availableCapitalInr: 250_000,
+			expiryTag: "2612",
+			regime: "TRENDING_BEARISH",
+			optionChainQuotes: liveGreeksChain,
+		});
+		expect(greeksPlan.popPct).toBe(79);
+		expect(greeksPlan.expectancyPassed).toBe(true);
 	});
 });

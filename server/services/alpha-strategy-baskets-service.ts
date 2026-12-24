@@ -17,6 +17,7 @@ import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { db } from "../db";
 import { logger } from "../logger";
 import {
+  adminSettings,
   alphaStrategyBaskets,
   alphaStrategyCohorts,
   alphaStrategyRotations,
@@ -42,6 +43,121 @@ import { resolveCanonicalEquityIdentity } from "./instrument-lifecycle-manager";
 
 export const ALPHA_BASKETS_ENGINE_VERSION = "alpha-baskets@1.0.0";
 export const ALPHA_BASKETS_MODEL_VERSION = "FASP-AI-v3.0";
+export const ALPHA_BASKETS_LEARNING_KEY = "alpha_baskets_pillar_calibration";
+
+export interface AlphaBasketsCalibrationState {
+  engine_version: string;
+  calculation_timestamp: string;
+  inputs_used: {
+    addedCount: number;
+    retainedCount: number;
+    previousMomentumWeightMult: number;
+    previousQualityWeightMult: number;
+    previousRetentionBonusPts: number;
+  };
+  formula_applied: string;
+  intermediate_steps: {
+    minSampleSize: number;
+    avgAddedReturnPct: number;
+    avgRetainedReturnPct: number;
+    momentumBounds: [number, number];
+    qualityBounds: [number, number];
+    retentionBonusBounds: [number, number];
+  };
+  momentumWeightMult: number;
+  qualityWeightMult: number;
+  retentionBonusPts: number;
+  posture: "incubating" | "anti_churn_quality_tilt" | "momentum_alpha_validated" | "steady";
+  rationale: string;
+}
+
+/**
+ * Pure deterministic closed-loop calibrator for Bharat AlphaBaskets pillar weights and anti-churn buffer.
+ *
+ * Purpose   : Evaluates realized/live return spread between ADDED vs RETAINED cohort constituents to
+ *             throttle churning momentum rotations and reinforce high-quality retention when friction drags.
+ * Inputs    : rotations (array of { action, realizedOrLiveReturnPct }), optional current multipliers.
+ * Outputs   : AlphaBasketsCalibrationState with bounded multipliers and full GCR explainability.
+ * Edge cases: Holds current defaults (1.0 / 1.0 / 3.5) when sample size < 8 (`posture: "incubating"`).
+ */
+export function calibrateAlphaBasketsFromRotations(
+  rotations: ReadonlyArray<{ action: string; realizedOrLiveReturnPct: number | null }>,
+  current?: {
+    momentumWeightMult?: number;
+    qualityWeightMult?: number;
+    retentionBonusPts?: number;
+  },
+): AlphaBasketsCalibrationState {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+  const MIN_SAMPLE = 8;
+
+  const prevMom = clamp(r2(current?.momentumWeightMult ?? 1.0), 0.75, 1.2);
+  const prevQual = clamp(r2(current?.qualityWeightMult ?? 1.0), 0.85, 1.25);
+  const prevRet = clamp(r2(current?.retentionBonusPts ?? 3.5), 2.0, 6.0);
+
+  const added = rotations
+    .filter((r) => r.action === "ADDED" && typeof r.realizedOrLiveReturnPct === "number" && Number.isFinite(r.realizedOrLiveReturnPct))
+    .map((r) => Number(r.realizedOrLiveReturnPct));
+  const retained = rotations
+    .filter((r) => r.action === "RETAINED" && typeof r.realizedOrLiveReturnPct === "number" && Number.isFinite(r.realizedOrLiveReturnPct))
+    .map((r) => Number(r.realizedOrLiveReturnPct));
+
+  const avg = (arr: number[]) => (arr.length > 0 ? r2(arr.reduce((s, v) => s + v, 0) / arr.length) : 0);
+  const avgAdded = avg(added);
+  const avgRetained = avg(retained);
+
+  let nextMom = prevMom;
+  let nextQual = prevQual;
+  let nextRet = prevRet;
+  let posture: AlphaBasketsCalibrationState["posture"] = "incubating";
+  let rationale = `Incubating rotation sample (${added.length + retained.length}/${MIN_SAMPLE}) — holding momentum=${prevMom.toFixed(2)}x, quality=${prevQual.toFixed(2)}x, retentionBonus=${prevRet.toFixed(2)} pts.`;
+
+  if (added.length + retained.length >= MIN_SAMPLE) {
+    if (avgAdded < 0 || (retained.length >= 3 && avgAdded < avgRetained - 0.7)) {
+      nextMom = clamp(r2(prevMom - 0.1), 0.75, 1.2);
+      nextQual = clamp(r2(prevQual + 0.1), 0.85, 1.25);
+      nextRet = clamp(r2(prevRet + 0.75), 2.0, 6.0);
+      posture = "anti_churn_quality_tilt";
+      rationale = `ADDED cohort lagged (avg ${avgAdded.toFixed(2)}% vs RETAINED ${avgRetained.toFixed(2)}%) — tilted to quality (${nextQual.toFixed(2)}x), dampened momentum (${nextMom.toFixed(2)}x), raised retention buffer to +${nextRet.toFixed(2)} pts.`;
+    } else if (added.length >= 4 && avgAdded >= 1.5 && avgAdded >= avgRetained + 0.7) {
+      nextMom = clamp(r2(prevMom + 0.08), 0.75, 1.2);
+      nextRet = clamp(r2(prevRet - 0.5), 2.0, 6.0);
+      posture = "momentum_alpha_validated";
+      rationale = `ADDED cohort outperformed (avg +${avgAdded.toFixed(2)}% vs RETAINED ${avgRetained.toFixed(2)}%) — raised momentum (${nextMom.toFixed(2)}x) & eased retention buffer to +${nextRet.toFixed(2)} pts.`;
+    } else {
+      posture = "steady";
+      rationale = `Balanced rotation spread (ADDED ${avgAdded.toFixed(2)}% vs RETAINED ${avgRetained.toFixed(2)}%) — holding calibrated weights.`;
+    }
+  }
+
+  return {
+    engine_version: ALPHA_BASKETS_ENGINE_VERSION,
+    calculation_timestamp: new Date().toISOString(),
+    inputs_used: {
+      addedCount: added.length,
+      retainedCount: retained.length,
+      previousMomentumWeightMult: prevMom,
+      previousQualityWeightMult: prevQual,
+      previousRetentionBonusPts: prevRet,
+    },
+    formula_applied:
+      "Bounded AlphaBaskets Rotation Calibration: MomentumMult ∈ [0.75, 1.20], QualityMult ∈ [0.85, 1.25], RetentionBonusPts ∈ [2.0, 6.0]",
+    intermediate_steps: {
+      minSampleSize: MIN_SAMPLE,
+      avgAddedReturnPct: avgAdded,
+      avgRetainedReturnPct: avgRetained,
+      momentumBounds: [0.75, 1.2],
+      qualityBounds: [0.85, 1.25],
+      retentionBonusBounds: [2.0, 6.0],
+    },
+    momentumWeightMult: nextMom,
+    qualityWeightMult: nextQual,
+    retentionBonusPts: nextRet,
+    posture,
+    rationale,
+  };
+}
 
 export type BharatStrategySlug =
   | "bharat-market-outperformers"
@@ -266,6 +382,81 @@ function currentMonthIST(): { cohortMonth: string; rebalanceDate: string } {
 
 export class AlphaStrategyBasketsService {
   private inMemoryIdempotency = new Map<string, StrategyDetailResponse>();
+  private _cachedCalibration: AlphaBasketsCalibrationState | null = null;
+
+  /** Returns the latest cached pillar/retention calibration synchronously (null when uncalibrated). */
+  getAdaptiveCalibrationSync(): AlphaBasketsCalibrationState | null {
+    return this._cachedCalibration;
+  }
+
+  /** Overrides the active in-memory pillar/retention calibration (used by orchestrator & unit tests). */
+  setAdaptiveCalibration(cal: AlphaBasketsCalibrationState | null): void {
+    this._cachedCalibration = cal;
+  }
+
+  /**
+   * Calibrates Bharat AlphaBaskets pillar multipliers & anti-churn retention buffer from persisted
+   * `alpha_strategy_rotations` outcomes and stores state in `admin_settings`.
+   *
+   * Inputs    : None.
+   * Outputs   : AlphaBasketsCalibrationState.
+   * Edge cases: Non-fatal on offline DB or empty rotation ledger.
+   */
+  async calibrateFromPersistedRotations(): Promise<AlphaBasketsCalibrationState> {
+    let rotationSamples: Array<{ action: string; realizedOrLiveReturnPct: number | null }> = [];
+    try {
+      const rows = await db
+        .select({
+          action: alphaStrategyRotations.action,
+          realizedOrLiveReturnPct: alphaStrategyRotations.realizedOrLiveReturnPct,
+        })
+        .from(alphaStrategyRotations)
+        .orderBy(desc(alphaStrategyRotations.createdAt))
+        .limit(300);
+      rotationSamples = rows.map((r) => ({
+        action: String(r.action),
+        realizedOrLiveReturnPct: toNum(r.realizedOrLiveReturnPct),
+      }));
+    } catch {
+      /* non-fatal offline fallback */
+    }
+
+    const cal = calibrateAlphaBasketsFromRotations(
+      rotationSamples,
+      this._cachedCalibration
+        ? {
+            momentumWeightMult: this._cachedCalibration.momentumWeightMult,
+            qualityWeightMult: this._cachedCalibration.qualityWeightMult,
+            retentionBonusPts: this._cachedCalibration.retentionBonusPts,
+          }
+        : undefined,
+    );
+    this._cachedCalibration = cal;
+
+    try {
+      const existing = await db
+        .select({ id: adminSettings.id })
+        .from(adminSettings)
+        .where(eq(adminSettings.key, ALPHA_BASKETS_LEARNING_KEY))
+        .limit(1);
+      if (existing.length > 0) {
+        await db
+          .update(adminSettings)
+          .set({ value: cal as unknown as Record<string, unknown>, updatedAt: new Date() })
+          .where(eq(adminSettings.key, ALPHA_BASKETS_LEARNING_KEY));
+      } else {
+        await db.insert(adminSettings).values({
+          key: ALPHA_BASKETS_LEARNING_KEY,
+          value: cal as unknown as Record<string, unknown>,
+          description: "Closed-loop pillar weight & anti-churn calibration for Bharat AlphaBaskets",
+        });
+      }
+    } catch {
+      /* non-fatal */
+    }
+
+    return cal;
+  }
 
   /**
    * Lists all 6 Bharat Alpha Strategies with paginated metadata and TWRR benchmark metrics.
@@ -439,24 +630,7 @@ export class AlphaStrategyBasketsService {
       }
     }
 
-    const universe = await this.loadEquityUniverse();
-    const scoredAll = this.rankCandidatesForStrategy(def, universe, rebalanceDate);
-
-    // Filter out any stocks quarantined by Unified Instrument Consensus Service (ASQB Buy Gatekeeper)
-    const uicsFiltered: AlphaConstituentSnapshot[] = [];
-    for (const candidate of scoredAll) {
-      const gate = await unifiedInstrumentConsensusService
-        .isBuyAllowed(candidate.symbol)
-        .catch(() => ({ allowed: true, consensusStatus: "approved" as const }));
-      if (gate.allowed) {
-        uicsFiltered.push(candidate);
-      }
-      if (uicsFiltered.length >= def.targetHoldingsCount + 6) break;
-    }
-    const scored = uicsFiltered.length >= def.targetHoldingsCount ? uicsFiltered : scoredAll;
-    const selected = scored.slice(0, def.targetHoldingsCount);
-
-    // Load previous cohort (if any) to compute exact Added / Removed / Retained ledger
+    // Load previous cohort (if any) BEFORE ranking so incumbent anti-churn retention buffer applies
     let previousSymbols = new Map<string, AlphaConstituentSnapshot>();
     try {
       const prevRows = await db
@@ -472,6 +646,28 @@ export class AlphaStrategyBasketsService {
     } catch {
       // No prior DB cohort
     }
+
+    const universe = await this.loadEquityUniverse();
+    const scoredAll = this.rankCandidatesForStrategy(
+      def,
+      universe,
+      rebalanceDate,
+      previousSymbols.size > 0 ? new Set(previousSymbols.keys()) : undefined,
+    );
+
+    // Filter out any stocks quarantined by Unified Instrument Consensus Service (ASQB Buy Gatekeeper)
+    const uicsFiltered: AlphaConstituentSnapshot[] = [];
+    for (const candidate of scoredAll) {
+      const gate = await unifiedInstrumentConsensusService
+        .isBuyAllowed(candidate.symbol)
+        .catch(() => ({ allowed: true, consensusStatus: "approved" as const }));
+      if (gate.allowed) {
+        uicsFiltered.push(candidate);
+      }
+      if (uicsFiltered.length >= def.targetHoldingsCount + 6) break;
+    }
+    const scored = uicsFiltered.length >= def.targetHoldingsCount ? uicsFiltered : scoredAll;
+    const selected = scored.slice(0, def.targetHoldingsCount);
 
     // If no prior DB cohort exists, deterministically compare against ranks 4..18 as prior baseline
     // so the transparent Added/Removed/Retained diff ledger is immediately auditable
@@ -830,9 +1026,18 @@ export class AlphaStrategyBasketsService {
     def: StrategyDefinition,
     universe: RawCandidateRow[],
     rebalanceDate: string,
+    previousHeldSymbols?: ReadonlySet<string>,
   ): AlphaConstituentSnapshot[] {
     const equalWeight = Number((100 / def.targetHoldingsCount).toFixed(2));
     const macroSnap = centralMacroContextBus.getSynchronousSnapshot();
+    const cal = this._cachedCalibration;
+    const momMult = cal?.momentumWeightMult ?? 1.0;
+    const qualMult = cal?.qualityWeightMult ?? 1.0;
+    const retentionBonusPts = cal?.retentionBonusPts ?? 3.5;
+    const domesticStress =
+      !macroSnap.isDegraded &&
+      (macroSnap.domesticRegime === "DOMESTIC_LIQUIDITY_STRESS" ||
+        (typeof macroSnap.domesticScore === "number" && macroSnap.domesticScore < 45));
     const dynamicKePct = Number(
       (macroSnap.india10YYield + 5.5 + (macroSnap.fleetDirectives?.modelHurdleRateBoost ?? 0)).toFixed(2),
     );
@@ -892,8 +1097,8 @@ export class AlphaStrategyBasketsService {
         case "bharat-bargains":
           strategyScore =
             hf.pillars.relativeValue * 0.45 +
-            hf.pillars.cashFlowHealth * 0.25 +
-            hf.pillars.profitabilityHealth * 0.2 +
+            hf.pillars.cashFlowHealth * 0.25 * qualMult +
+            hf.pillars.profitabilityHealth * 0.2 * qualMult +
             Math.max(-15, Math.min(25, fvUpside * 0.5));
           if (hf.fairValue.compositeFairValue !== null) {
             factors.push(`Fair Value Upside ${fvUpside >= 0 ? "+" : ""}${fvUpside.toFixed(1)}%`);
@@ -901,17 +1106,17 @@ export class AlphaStrategyBasketsService {
           break;
         case "bharat-midcap-movers":
           strategyScore =
-            hf.pillars.growthHealth * 0.38 +
-            hf.pillars.priceMomentum * 0.35 +
-            hf.pillars.profitabilityHealth * 0.27 +
+            hf.pillars.growthHealth * 0.38 * momMult +
+            hf.pillars.priceMomentum * 0.35 * momMult +
+            hf.pillars.profitabilityHealth * 0.27 * qualMult +
             (c.marketCapCategory === "Mid Cap" ? 18 : -12);
           if (c.earningsGrowthPct !== null) factors.push(`PAT Growth ${c.earningsGrowthPct.toFixed(1)}%`);
           break;
         case "bharat-smallcap-gems":
           strategyScore =
-            hf.pillars.profitabilityHealth * 0.35 +
-            hf.pillars.cashFlowHealth * 0.3 +
-            hf.pillars.growthHealth * 0.35 +
+            hf.pillars.profitabilityHealth * 0.35 * qualMult +
+            hf.pillars.cashFlowHealth * 0.3 * qualMult +
+            hf.pillars.growthHealth * 0.35 * momMult +
             (c.marketCapCategory === "Small Cap" ? 20 : -15);
           if (c.rocePct !== null) factors.push(`ROCE ${c.rocePct.toFixed(1)}%`);
           break;
@@ -921,27 +1126,42 @@ export class AlphaStrategyBasketsService {
           );
           strategyScore =
             hf.overallPercentile * 0.75 +
-            hf.pillars.growthHealth * 0.25 +
+            hf.pillars.growthHealth * 0.25 * momMult +
             (isInfra ? 28 : -20);
           if (isInfra) factors.push(`Core Capex/Infra Sector (${c.sector})`);
           break;
         }
         case "bharat-quality-compounders":
           strategyScore =
-            hf.pillars.profitabilityHealth * 0.45 +
-            hf.pillars.cashFlowHealth * 0.35 +
-            hf.pillars.growthHealth * 0.2;
+            hf.pillars.profitabilityHealth * 0.45 * qualMult +
+            hf.pillars.cashFlowHealth * 0.35 * qualMult +
+            hf.pillars.growthHealth * 0.2 * momMult;
           if (c.roePct !== null) factors.push(`ROE ${c.roePct.toFixed(1)}%`);
           break;
         case "bharat-market-outperformers":
         default:
           strategyScore =
             hf.overallPercentile * 0.55 +
-            hf.pillars.priceMomentum * 0.25 +
-            hf.pillars.profitabilityHealth * 0.2 +
+            hf.pillars.priceMomentum * 0.25 * momMult +
+            hf.pillars.profitabilityHealth * 0.2 * qualMult +
             (c.marketCapCategory === "Large Cap" ? 8 : 0);
           if (c.return1YPct !== null) factors.push(`1Y Return ${c.return1YPct >= 0 ? "+" : ""}${c.return1YPct.toFixed(1)}%`);
           break;
+      }
+
+      if (domesticStress) {
+        if ((c.debtToEquity ?? 0) > 0.8) {
+          strategyScore -= 6;
+          factors.push("DMIE Stress High-Leverage Penalty (-6 pts)");
+        } else if (c.debtToEquity !== null && c.debtToEquity <= 0.3) {
+          strategyScore += 3;
+          factors.push("DMIE Stress Low-Debt Solvency Bonus (+3 pts)");
+        }
+      }
+
+      if (previousHeldSymbols && previousHeldSymbols.has(c.symbol)) {
+        strategyScore += retentionBonusPts;
+        factors.push(`Incumbent Anti-Churn Retention Buffer (+${retentionBonusPts.toFixed(1)} pts)`);
       }
 
       const clampedScore = Number(Math.max(10, Math.min(99, strategyScore)).toFixed(2));

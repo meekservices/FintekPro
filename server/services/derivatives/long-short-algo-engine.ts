@@ -42,6 +42,8 @@ export interface LongShortLeg {
 
 export interface QuantitativeFactors {
 	zScore?: number;             // For Pairs Trading: Spread Z-Score
+	calibratedEntryZScore?: number;
+	meetsCalibratedZGate?: boolean;
 	halfLifeDays?: number;       // Mean-reversion half life
 	correlation?: number;        // Historical correlation (e.g. 0.88)
 	portfolioBeta?: number;      // Net beta (e.g. +0.02 for market-neutral)
@@ -362,6 +364,82 @@ class LongShortAlgoEngine {
 	}
 
 	/**
+	 * Hydrates & calibrates Ornstein-Uhlenbeck pair parameters from persisted outcome telemetry.
+	 *
+	 * Purpose   : Closes the feedback loop for Long-Short statistical arbitrage pairs inside EngineLearningOrchestrator.
+	 * Inputs    : None (reads `admin_settings` key `long_short_ou_pair_calibrations` when present).
+	 * Outputs   : Record<pairId, PairOuCalibrationResult>.
+	 * Edge cases: Non-fatal on offline DB; holds incubating defaults (entryZ=2.0) when sample < 6.
+	 */
+	public async calibrateFromHistoricalOutcomes(): Promise<Record<string, PairOuCalibrationResult>> {
+		const PAIR_IDS = ["LS-PAIR-HDFCBANK-ICICIBANK", "LS-PAIR-TCS-INFY"];
+		const DB_KEY = "long_short_ou_pair_calibrations";
+		const outcomesByPair: Record<string, PairConvergenceOutcome[]> = {};
+
+		try {
+			const { adminSettings } = await import("@shared/schema");
+			const rows = await db
+				.select({ value: adminSettings.value })
+				.from(adminSettings)
+				.where(eq(adminSettings.key, DB_KEY))
+				.limit(1);
+			const stored = rows[0]?.value as { outcomesByPair?: Record<string, PairConvergenceOutcome[]> } | undefined;
+			if (stored?.outcomesByPair && typeof stored.outcomesByPair === "object") {
+				Object.assign(outcomesByPair, stored.outcomesByPair);
+			}
+		} catch {
+			/* non-fatal offline fallback */
+		}
+
+		const results: Record<string, PairOuCalibrationResult> = {};
+		for (const pairId of PAIR_IDS) {
+			const prev = this.pairCalibrations.get(pairId);
+			const cal = calibratePairOuParameters(
+				outcomesByPair[pairId] ?? [],
+				prev
+					? {
+							entryZScore: prev.calibratedEntryZScore,
+							maxTimeStopMultiplier: prev.maxTimeStopMultiplier,
+							slippageBpsPerLeg: prev.calibratedSlippageBpsPerLeg,
+						}
+					: undefined,
+			);
+			this.setPairCalibration(pairId, cal);
+			results[pairId] = cal;
+		}
+
+		try {
+			const { adminSettings } = await import("@shared/schema");
+			const payload = {
+				calibrations: results,
+				outcomesByPair,
+				updatedAt: new Date().toISOString(),
+			};
+			const existing = await db
+				.select({ id: adminSettings.id })
+				.from(adminSettings)
+				.where(eq(adminSettings.key, DB_KEY))
+				.limit(1);
+			if (existing.length > 0) {
+				await db
+					.update(adminSettings)
+					.set({ value: payload as unknown as Record<string, unknown>, updatedAt: new Date() })
+					.where(eq(adminSettings.key, DB_KEY));
+			} else {
+				await db.insert(adminSettings).values({
+					key: DB_KEY,
+					value: payload as unknown as Record<string, unknown>,
+					description: "Closed-loop OU Z-score & slippage calibrations for LongShortAlgoEngine pairs",
+				});
+			}
+		} catch {
+			/* non-fatal */
+		}
+
+		return results;
+	}
+
+	/**
 	 * Evaluates a live statistical-arbitrage pair using the deterministic Ornstein-Uhlenbeck
 	 * cointegration engine (OLS hedge ratio, ADF stationarity, half-life, and Z-score bounds).
 	 */
@@ -465,13 +543,21 @@ class LongShortAlgoEngine {
 		const bankShortSpread = bankZ >= 0;
 		const bankHalfLife = hdfcIciciOu?.ou.halfLifeDays ?? 8.5;
 		const bankCorr = hdfcIciciOu?.ols.correlation ?? 0.89;
-		const bankConf = hdfcIciciOu ? Math.max(60, hdfcIciciOu.confidenceScore) : 88;
+		const bankCal = this.getPairCalibration("LS-PAIR-HDFCBANK-ICICIBANK");
+		const bankEntryZ = bankCal?.calibratedEntryZScore ?? 2.0;
+		const bankMeetsZ = Math.abs(bankZ) >= bankEntryZ;
+		const bankBaseConf = hdfcIciciOu ? Math.max(60, hdfcIciciOu.confidenceScore) : 88;
+		const bankConf = bankMeetsZ ? bankBaseConf : Math.max(60, Math.min(66, bankBaseConf - 18));
 
 		const itZ = tcsInfyOu?.ols.currentZScore ?? -2.18;
 		const itLongSpread = itZ <= 0;
 		const itHalfLife = tcsInfyOu?.ou.halfLifeDays ?? 9.2;
 		const itCorr = tcsInfyOu?.ols.correlation ?? 0.92;
-		const itConf = tcsInfyOu ? Math.max(60, tcsInfyOu.confidenceScore) : 86;
+		const itCal = this.getPairCalibration("LS-PAIR-TCS-INFY");
+		const itEntryZ = itCal?.calibratedEntryZScore ?? 2.0;
+		const itMeetsZ = Math.abs(itZ) >= itEntryZ;
+		const itBaseConf = tcsInfyOu ? Math.max(60, tcsInfyOu.confidenceScore) : 86;
+		const itConf = itMeetsZ ? itBaseConf : Math.max(60, Math.min(66, itBaseConf - 18));
 
 		const signals: LongShortAlgoSignal[] = [
 			// 1. STATISTICAL ARBITRAGE: Private Bank Divergence (HDFCBANK vs ICICIBANK — Live OU Calibrated)
@@ -533,6 +619,8 @@ class LongShortAlgoEngine {
 						],
 				quantitativeFactors: {
 					zScore: bankZ,
+					calibratedEntryZScore: bankEntryZ,
+					meetsCalibratedZGate: bankMeetsZ,
 					halfLifeDays: bankHalfLife,
 					correlation: bankCorr,
 					portfolioBeta: 0.04,
@@ -686,6 +774,8 @@ class LongShortAlgoEngine {
 						],
 				quantitativeFactors: {
 					zScore: itZ,
+					calibratedEntryZScore: itEntryZ,
+					meetsCalibratedZGate: itMeetsZ,
 					halfLifeDays: itHalfLife,
 					correlation: itCorr,
 					portfolioBeta: 0.03,

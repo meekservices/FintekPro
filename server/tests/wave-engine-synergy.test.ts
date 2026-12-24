@@ -188,6 +188,7 @@ vi.mock("../services/market-regime-detector", () => ({
 
 vi.mock("../services/model-portfolio-optimizer", () => ({
 	analyzeAlphaGaps: vi.fn(async () => []),
+	getCalibratedOptimizerConfigSync: vi.fn(() => ({ minConfidenceForReplace: 0.6 })),
 	generateOptimizationSuggestions: vi.fn(async () => [
 		{
 			portfolioId: "pf-1",

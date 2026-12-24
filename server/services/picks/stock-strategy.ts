@@ -41,6 +41,8 @@ import { momentumSignal } from "../../modules/research/technicalEngine";
 import { priceToTargetUpside } from "../../modules/research/valuationEngine";
 import { unifiedInstrumentConsensusService } from "../unified-instrument-consensus-service";
 import { resolveCanonicalEquityIdentity } from "../instrument-lifecycle-manager";
+import { centralMacroContextBus } from "../macro/central-macro-context-bus";
+import { computeRegimeAdjustedCategoryThreshold } from "../scorer-calibration-service";
 import {
 	computeApprovedSignalBoost,
 	computeLearnedSignalPenalty,
@@ -813,6 +815,25 @@ export class StockStrategy extends BaseStrategy {
 			} catch { /* non-fatal */ }
 
 			const orderedSectors = reorderBroadSectorsByFII(BROAD_SECTORS, fiiSignal);
+			const cmcbSnap = centralMacroContextBus.getSynchronousSnapshot();
+			const regimeAdj = computeRegimeAdjustedCategoryThreshold({
+				category: "listed_stocks",
+				baseThreshold: context.minThreshold ?? SCORER_MIN_THRESHOLD,
+				domesticScore: cmcbSnap.isDegraded ? null : cmcbSnap.domesticScore,
+				domesticRegime: cmcbSnap.isDegraded ? null : cmcbSnap.domesticRegime,
+			});
+			const effectiveContext: StrategyContext =
+				regimeAdj.regimeDeltaPts !== 0
+					? { ...context, minThreshold: regimeAdj.effectiveThreshold }
+					: context;
+			if (regimeAdj.regimeDeltaPts !== 0) {
+				logger.info(`[StockStrategy] Domestic regime threshold adjustment: ${regimeAdj.reason}`, {
+					event: "STOCK_STRATEGY_REGIME_THRESHOLD_ADJ",
+					baseThreshold: context.minThreshold ?? SCORER_MIN_THRESHOLD,
+					effectiveThreshold: regimeAdj.effectiveThreshold,
+					suppressTier2Relaxation: regimeAdj.suppressTier2Relaxation,
+				});
+			}
 
 			const totalSectors = orderedSectors.length;
 			let intradayCount = 0;
@@ -844,7 +865,7 @@ export class StockStrategy extends BaseStrategy {
 							// cross-sector symbol deduplication is enforced deterministically below.
 							const pick = await this.pickBestForSector(
 								broadSector,
-								context,
+								effectiveContext,
 								new Set(usedIds),
 								fiiSignal,
 								idx,
@@ -907,7 +928,7 @@ export class StockStrategy extends BaseStrategy {
 					try {
 						const pick = await this.pickBestForSector(
 							broadSector,
-							context,
+							effectiveContext,
 							usedIds,
 							fiiSignal,
 							results.length,
@@ -930,7 +951,7 @@ export class StockStrategy extends BaseStrategy {
 			// Tier-2 Blue-Chip Sector Pass: if all sectors produced 0 picks under strict calibrated threshold (e.g. 47)
 			// due to opening gap slippage or overvaluation vetoes on top scorers, run a second pass with a calibrated
 			// Good-tier floor (score >= 44) while still enforcing 100% of Gate 7/10/11/UICS institutional guardrails.
-			if (results.length === 0) {
+			if (results.length === 0 && !regimeAdj.suppressTier2Relaxation) {
 				const tier2Threshold = Math.max((context.minThreshold ?? SCORER_MIN_THRESHOLD) - 3, 35);
 				logger.info(
 					`[StockStrategy] All sectors returned 0 at primary threshold — running Tier-2 Blue-Chip sector pass (minThreshold=${tier2Threshold})`,

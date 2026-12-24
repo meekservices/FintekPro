@@ -1033,7 +1033,7 @@ export class PickOfTheDayService {
 										regime: regimeForContext,
 										recentIds,
 										service: this,
-										minThreshold: calibratedMinThreshold,
+										minThreshold: await scorerCalibrationService.getCategoryThreshold(category),
 									},
 									"NIFTY",
 								);

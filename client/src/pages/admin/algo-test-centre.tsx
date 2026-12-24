@@ -106,11 +106,37 @@ interface OverviewPayload {
 	marketFilter?: "all" | "india" | "us";
 	usdInrRate?: number;
 	intradayRegime?: {
-		regime: "TRENDING_CALM" | "CHOPPY_ROTATION" | "HIGH_VOL_STRESS" | "CRISIS_SHOCK";
+		regime:
+			| "TRENDING_CALM"
+			| "TRENDING_BEARISH"
+			| "CHOPPY_ROTATION"
+			| "HIGH_VOL_STRESS"
+			| "CRISIS_SHOCK";
 		avgAbsMovePct: number;
 		breadthRatio: number;
 		sampleSize: number;
 		rationale: string;
+	};
+	dynamicStrategyContext?: {
+		activeRegime:
+			| "TRENDING_CALM"
+			| "TRENDING_BEARISH"
+			| "CHOPPY_ROTATION"
+			| "HIGH_VOL_STRESS"
+			| "CRISIS_SHOCK";
+		indiaAllocationMode: "SAFE_HAVEN_SHIELD" | "DEFENSIVE_BARBELL" | "OFFENSIVE_ALPHA";
+		domesticMacro: {
+			domesticScore: number | null;
+			domesticRegime: string | null;
+			fiiCashNetCr: number | null;
+			diiAbsorptionRatio: number | null;
+			indiaVix: number | null;
+		};
+		fxAttribution: {
+			baselineUsdInr: number;
+			liveUsdInr: number;
+			usFxReturnContributionPct: number;
+		};
 	};
 	driftFindings?: Array<{
 		engineId: string;
@@ -621,11 +647,13 @@ export default function AlgoTestCentrePage() {
 								className={
 									overview?.intradayRegime?.regime === "CRISIS_SHOCK"
 										? "border-red-500/40 bg-red-500/10 text-red-500 font-mono"
-										: overview?.intradayRegime?.regime === "HIGH_VOL_STRESS"
-											? "border-amber-500/40 bg-amber-500/10 text-amber-500 font-mono"
-											: overview?.intradayRegime?.regime === "CHOPPY_ROTATION"
-												? "border-sky-500/40 bg-sky-500/10 text-sky-500 font-mono"
-												: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500 font-mono"
+										: overview?.intradayRegime?.regime === "TRENDING_BEARISH"
+											? "border-rose-500/40 bg-rose-500/10 text-rose-500 font-mono"
+											: overview?.intradayRegime?.regime === "HIGH_VOL_STRESS"
+												? "border-amber-500/40 bg-amber-500/10 text-amber-500 font-mono"
+												: overview?.intradayRegime?.regime === "CHOPPY_ROTATION"
+													? "border-sky-500/40 bg-sky-500/10 text-sky-500 font-mono"
+													: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500 font-mono"
 								}
 							>
 								{overview?.intradayRegime?.regime ?? "TRENDING_CALM"}
@@ -635,22 +663,50 @@ export default function AlgoTestCentrePage() {
 								{((overview?.intradayRegime?.breadthRatio ?? 0.5) * 100).toFixed(0)}%
 							</span>
 						</div>
+						{overview?.dynamicStrategyContext?.domesticMacro?.domesticScore !== null &&
+							overview?.dynamicStrategyContext?.domesticMacro?.domesticScore !== undefined && (
+								<div className="text-[11px] text-muted-foreground">
+									DMIE {overview.dynamicStrategyContext.domesticMacro.domesticScore}
+									{overview.dynamicStrategyContext.domesticMacro.fiiCashNetCr !== null
+										? ` · FII ₹${overview.dynamicStrategyContext.domesticMacro.fiiCashNetCr.toFixed(0)}Cr`
+										: ""}
+									{overview.dynamicStrategyContext.domesticMacro.indiaVix !== null
+										? ` · VIX ${overview.dynamicStrategyContext.domesticMacro.indiaVix.toFixed(1)}`
+										: ""}
+								</div>
+							)}
 					</div>
 
 					<div className="space-y-1">
 						<div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-							Active VRP Derivative Playbook
+							Active India Dynamic &amp; VRP Playbook
 						</div>
 						<div className="font-medium text-foreground">
-							{overview?.intradayRegime?.regime === "CHOPPY_ROTATION" ||
-							overview?.intradayRegime?.regime === "HIGH_VOL_STRESS" ||
-							overview?.intradayRegime?.regime === "CRISIS_SHOCK"
-								? "4-Leg Iron Condor (76–78% POP · Untested-Wing Roll)"
-								: "Credit Verticals / Breakout Spreads (72% POP · 55% Harvester)"}
+							{overview?.dynamicStrategyContext?.indiaAllocationMode === "SAFE_HAVEN_SHIELD"
+								? "Safe-Haven ETF Shield (GOLDBEES/GSEC10IETF/LIQUIDBEES · 0% STT)"
+								: overview?.dynamicStrategyContext?.indiaAllocationMode === "DEFENSIVE_BARBELL"
+									? "Defensive Barbell (Gold/G-Sec/Pharma/NiftyBEES)"
+									: "Offensive Multi-Cap & Sector ETFs (MID150/JUNIOR/BANKBEES)"}
 						</div>
 						<div className="text-[11px] text-muted-foreground">
-							Pre-trade Net-of-Friction Expectancy Gate · 14:45 IST STT Guard
+							{overview?.intradayRegime?.regime === "TRENDING_BEARISH"
+								? "Dual-Underlying NIFTY+BANKNIFTY · Bear Call Credit Spreads · Live Greeks"
+								: overview?.intradayRegime?.regime === "CHOPPY_ROTATION" ||
+									  overview?.intradayRegime?.regime === "HIGH_VOL_STRESS" ||
+									  overview?.intradayRegime?.regime === "CRISIS_SHOCK"
+									? "4-Leg Iron Condor (76–78% POP · Untested-Wing Roll) · 14:45 IST STT Guard"
+									: "Dual-Underlying NIFTY+BANKNIFTY · Credit Verticals · 4× Friction Gate"}
 						</div>
+						{overview?.dynamicStrategyContext?.fxAttribution &&
+							Math.abs(overview.dynamicStrategyContext.fxAttribution.usFxReturnContributionPct) >= 0.05 && (
+								<div className="text-[10px] font-mono text-muted-foreground">
+									US FX Tailwind:{" "}
+									{overview.dynamicStrategyContext.fxAttribution.usFxReturnContributionPct > 0 ? "+" : ""}
+									{overview.dynamicStrategyContext.fxAttribution.usFxReturnContributionPct.toFixed(2)}% (USD/INR{" "}
+									{overview.dynamicStrategyContext.fxAttribution.liveUsdInr.toFixed(2)} vs{" "}
+									{overview.dynamicStrategyContext.fxAttribution.baselineUsdInr.toFixed(2)})
+								</div>
+							)}
 					</div>
 
 					<div className="space-y-1">

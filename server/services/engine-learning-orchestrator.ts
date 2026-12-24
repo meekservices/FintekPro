@@ -1517,6 +1517,14 @@ class EngineLearningOrchestrator {
                 totalClosedPicks: efficacyReport.totalClosedPicks,
                 overallHitRate: efficacyReport.overallHitRate,
                 overallAvgReturn: efficacyReport.overallAvgReturn,
+                byCategory: Array.isArray(efficacyReport.byCategory)
+                  ? efficacyReport.byCategory.map((c) => ({
+                      category: c.category,
+                      totalClosed: c.totalClosed,
+                      hitRate: c.hitRate,
+                      avgReturn: c.avgReturn,
+                    }))
+                  : undefined,
               });
               if (haircutCal.calibrated) {
                 this.recentCalibrations.push({
@@ -1559,6 +1567,50 @@ class EngineLearningOrchestrator {
             });
           } catch (err: any) {
             logger.warn("[EngineLearningOrchestrator] AIXAIEngine calibration cache refresh non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7i: Closed-Loop Bharat AlphaBaskets Pillar & Anti-Churn Calibration
+        (async () => {
+          if (!canAutoMutate) return;
+          try {
+            const { alphaStrategyBasketsService } = await import("./alpha-strategy-baskets-service");
+            if (typeof alphaStrategyBasketsService?.calibrateFromPersistedRotations === "function") {
+              const alphaCal = await alphaStrategyBasketsService.calibrateFromPersistedRotations();
+              if (alphaCal.posture !== "incubating" && alphaCal.posture !== "steady") {
+                this.recentCalibrations.push({
+                  engineId: "bharat-alpha-baskets",
+                  action: `ALPHA_BASKETS_${alphaCal.posture.toUpperCase()} (mom=${alphaCal.momentumWeightMult}x, qual=${alphaCal.qualityWeightMult}x)`,
+                  reason: alphaCal.rationale,
+                  timestamp: alphaCal.calculation_timestamp,
+                });
+              }
+            }
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] AlphaBaskets calibration non-fatal", { error: err?.message });
+          }
+        })(),
+
+        // Step 7j: Closed-Loop Long-Short OU Pair Z-Score & Slippage Calibration
+        (async () => {
+          if (!canAutoMutate) return;
+          try {
+            const { longShortAlgoEngine } = await import("./derivatives/long-short-algo-engine");
+            if (typeof longShortAlgoEngine?.calibrateFromHistoricalOutcomes === "function") {
+              const pairCals = await longShortAlgoEngine.calibrateFromHistoricalOutcomes();
+              for (const [pairId, cal] of Object.entries(pairCals)) {
+                if (cal.posture !== "incubating" && cal.posture !== "steady") {
+                  this.recentCalibrations.push({
+                    engineId: `long-short:${pairId}`,
+                    action: `OU_PAIR_${cal.posture.toUpperCase()} (Z>=${cal.calibratedEntryZScore})`,
+                    reason: cal.rationale,
+                    timestamp: cal.calculation_timestamp,
+                  });
+                }
+              }
+            }
+          } catch (err: any) {
+            logger.warn("[EngineLearningOrchestrator] Long-Short OU calibration non-fatal", { error: err?.message });
           }
         })(),
       ]);

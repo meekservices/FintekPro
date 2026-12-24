@@ -19,6 +19,7 @@ import {
 	selectThresholdQualifiedCandidates,
 	warmSignalWeightOverrides,
 } from "./signal-weight-overrides";
+import { scorerCalibrationService } from "../scorer-calibration-service";
 
 /**
  * Curated global stock pool with SECTOR tags for rotation.
@@ -304,9 +305,13 @@ export class GlobalStockStrategy extends BaseStrategy {
 				.map((s) => ({ s, score: scoreGlobalStock(s) }))
 				.sort((a, b) => b.score - a.score);
 
-			// Scale calibrated threshold proportionally to global stock strategy's ~75-pt max range
+			// Scale calibrated category-isolated threshold proportionally to global stock strategy's ~75-pt max range
+			const rawGlobalThreshold =
+				typeof context.minThreshold === "number"
+					? context.minThreshold
+					: await scorerCalibrationService.getCategoryThreshold("global_stocks").catch(() => undefined);
 			const scaledGlobalThreshold =
-				typeof context.minThreshold === "number" ? context.minThreshold * 0.75 : undefined;
+				typeof rawGlobalThreshold === "number" ? rawGlobalThreshold * 0.75 : undefined;
 			const scored = selectThresholdQualifiedCandidates(
 				allScored,
 				(item) => item.score,

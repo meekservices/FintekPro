@@ -42,10 +42,12 @@ import { FaspAIv2Service } from "./fasp-ai-v2-service";
 import {
   analyzeAlphaGaps,
   generateOptimizationSuggestions,
+  getCalibratedOptimizerConfigSync,
   AlphaAnalysis,
   OptimizationSuggestion,
   OPTIMIZER_MODEL_VERSION,
 } from "./model-portfolio-optimizer";
+import { centralMacroContextBus } from "./macro/central-macro-context-bus";
 import { checkDrawdownCircuitBreaker } from "./model-portfolio-quant-service";
 import { normalizePortfolioHoldings } from "../utils/portfolio-holdings-normalizer";
 import { upstoxMarketDataService } from "./upstox-market-data-service";
@@ -225,16 +227,42 @@ interface GuardrailResult {
   blockedReasons: string[];
 }
 
+/**
+ * Resolves the effective auto-apply confidence threshold from closed-loop optimizer calibration
+ * plus a +0.05 defensive surcharge during BEAR regimes or domestic liquidity stress (DMIE < 45).
+ *
+ * Inputs    : regime (optional MarketRegime), domesticScore (optional DMIE score).
+ * Outputs   : Clamped confidence threshold in [0.55, 0.85].
+ * Edge cases: Preserves baseline 0.65 when optimizer calibration is at its uncalibrated 0.60 default.
+ */
+export function resolveEffectiveAutoApplyConfidence(
+  regime?: MarketRegime,
+  domesticScore?: number | null,
+): number {
+  const optConf = getCalibratedOptimizerConfigSync().minConfidenceForReplace;
+  const base = Math.abs(optConf - 0.6) > 0.001 ? optConf : MIN_CONFIDENCE_AUTO_APPLY;
+  const stress =
+    regime === "BEAR" ||
+    (typeof domesticScore === "number" && Number.isFinite(domesticScore) && domesticScore < 45);
+  const adjusted = base + (stress ? 0.05 : 0);
+  return Math.round(Math.min(0.85, Math.max(0.55, adjusted)) * 100) / 100;
+}
+
 function checkGuardrails(
   suggestion: OptimizationSuggestion,
   riskReport: RiskReport,
   regime: MarketRegime
 ): GuardrailResult {
   const reasons: string[] = [];
+  const cmcb = centralMacroContextBus.getSynchronousSnapshot();
+  const minAutoApplyConf = resolveEffectiveAutoApplyConfidence(
+    regime,
+    cmcb.isDegraded ? null : cmcb.domesticScore,
+  );
 
   // ── Existing guardrails ────────────────────────────────────────────────────
-  if (suggestion.confidence_score < MIN_CONFIDENCE_AUTO_APPLY) {
-    reasons.push(`confidence ${suggestion.confidence_score} < threshold ${MIN_CONFIDENCE_AUTO_APPLY}`);
+  if (suggestion.confidence_score < minAutoApplyConf) {
+    reasons.push(`confidence ${suggestion.confidence_score} < threshold ${minAutoApplyConf}`);
   }
 
   // Recommendation status guard: only explicit "replace" can be auto-applied.
@@ -1039,9 +1067,14 @@ export async function autoApplyCalendarRebalancing(): Promise<{
       }
 
       // Filter for high-confidence suggestions with actionable recommendations
+      const cmcbCal = centralMacroContextBus.getSynchronousSnapshot();
+      const minCalConf = resolveEffectiveAutoApplyConfidence(
+        undefined,
+        cmcbCal.isDegraded ? null : cmcbCal.domesticScore,
+      );
       const applicableSuggestions = suggestions.filter(
         (s) =>
-          s.confidence_score >= MIN_CONFIDENCE_AUTO_APPLY &&
+          s.confidence_score >= minCalConf &&
           (s.recommendation === "replace" || s.recommendation === "reduce_weight")
       );
 

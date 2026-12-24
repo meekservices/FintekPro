@@ -297,6 +297,13 @@ export function isIndianSymbol(symbol: string): boolean {
 		"CHOLAFIN", "BANKBARODA", "PNB", "CANBK", "VEDL", "TATAPOWER", "ADANIGREEN",
 		"ADANIPOWER", "AMBUJACEM", "SHREECEM", "PERSISTENT", "COFORGE", "DIXON",
 		"POLYCAB", "IRCTC", "INDIGO", "NETWEB", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY",
+		// NSE ETFs (broad index, sector, commodity, sovereign debt & liquid ballast)
+		"NIFTYBEES", "SETFNIF50", "HDFCNIFTY", "ICICINIFTY", "KOTAKNIFTY", "UTINIFTETF",
+		"JUNIORBEES", "MID150BEES", "MOM100", "SMALLCAP", "SENSEXBEES",
+		"BANKBEES", "SETFNIFBK", "PSUBNKBEES", "ITBEES", "SBIETFIT", "AUTOBEES",
+		"PHARMABEES", "INFRABEES", "CPSEETF", "BHARAT22", "ENERGYBEES", "METALIETF",
+		"GOLDBEES", "HDFCGOLD", "SETFGOLD", "KOTAKGOLD", "AXISGOLD", "TATAGOLD",
+		"SILVERBEES", "HDFCSILVER", "LIQUIDBEES", "LIQUIDETF", "GSEC10IETF",
 	]);
 	return knownIndian.has(s);
 }
@@ -306,19 +313,35 @@ export function isIndianSymbol(symbol: string): boolean {
 class AlgoSignalEngine {
 	private readonly MODEL = MODEL_VERSION;
 	private _cachedWeights: AlgoFactorWeights = { ...DEFAULT_ALGO_FACTOR_WEIGHTS };
+	private _cachedWeightsByMarket: {
+		global: AlgoFactorWeights;
+		india: AlgoFactorWeights;
+		us: AlgoFactorWeights;
+	} = {
+		global: { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+		india: { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+		us: { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+	};
 	private _cachedWeightsExpiresAt = 0;
 
 	/**
 	 * Purpose: Return the active bounded factor weights synchronously for signal scoring.
-	 * Inputs: None.
+	 * Inputs: market ("global" | "india" | "us", defaults to "global").
 	 * Outputs: AlgoFactorWeights ({ sma, rsi, momentum } summing to 1.0).
 	 * Edge cases: Falls back to defaults (0.40/0.30/0.30) when cache is cold or expired.
 	 */
-	getCalibratedFactorWeightsSync(): AlgoFactorWeights {
+	getCalibratedFactorWeightsSync(market: "global" | "india" | "us" = "global"): AlgoFactorWeights {
 		if (this._cachedWeightsExpiresAt === 0 || Date.now() < this._cachedWeightsExpiresAt) {
+			if (market === "india") return { ...this._cachedWeightsByMarket.india };
+			if (market === "us") return { ...this._cachedWeightsByMarket.us };
 			return { ...this._cachedWeights };
 		}
 		this._cachedWeights = { ...DEFAULT_ALGO_FACTOR_WEIGHTS };
+		this._cachedWeightsByMarket = {
+			global: { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+			india: { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+			us: { ...DEFAULT_ALGO_FACTOR_WEIGHTS },
+		};
 		this._cachedWeightsExpiresAt = 0;
 		return { ...this._cachedWeights };
 	}
@@ -902,14 +925,24 @@ class AlgoSignalEngine {
 		const smaDiff = sma50 > 0 ? (sma20 - sma50) / sma50 : 0;
 		const smaScore = Math.max(-1, Math.min(1, smaDiff * 20)); // scale: 5% diff → ±1
 
-		// RSI Mean Reversion
-		let rsiScore = 0;
-		if (rsi14 < 30)
-			rsiScore = +(1 - rsi14 / 30).toFixed(3); // oversold → buy
-		else if (rsi14 > 70) rsiScore = +(-((rsi14 - 70) / 30)).toFixed(3); // overbought → sell
-
 		// Momentum + Price Volume Action (PVA) Wyckoff confirmation
 		const momentumRaw = Math.max(-1, Math.min(1, momentum20d / 15)); // 15% → ±1
+
+		// RSI Mean Reversion + Constructive Trend-Aligned Regime Score
+		let rsiScore = 0;
+		if (rsi14 < 30) {
+			rsiScore = +(1 - rsi14 / 30).toFixed(3); // oversold → buy
+		} else if (rsi14 > 70) {
+			rsiScore = +(-((rsi14 - 70) / 30)).toFixed(3); // overbought → sell
+		} else if (smaScore > 0.15 && momentumRaw > 0.1 && rsi14 >= 45 && rsi14 <= 68) {
+			// Healthy trend pullback / continuation zone avoids dead-zone starvation on compounders
+			const rawAligned = (1 - Math.abs(rsi14 - 57) / 15) * 0.35;
+			rsiScore = +Math.max(0.05, Math.min(0.35, rawAligned)).toFixed(3);
+		} else if (smaScore < -0.15 && momentumRaw < -0.1 && rsi14 >= 32 && rsi14 <= 55) {
+			const rawAligned = (1 - Math.abs(rsi14 - 43) / 15) * 0.35;
+			rsiScore = +(-Math.max(0.05, Math.min(0.35, rawAligned))).toFixed(3);
+		}
+
 		const pvaResult = analyzePriceVolumeAction(
 			symbol,
 			bars.map((b) => ({
@@ -922,8 +955,9 @@ class AlgoSignalEngine {
 		const volBoost = pvaResult.quantBoostFactor;
 		const momentumScore = +(momentumRaw * volBoost).toFixed(3);
 
-		// ── Composite confidence (uses bounded calibrated weights when warm) ─────
-		const weights = this.getCalibratedFactorWeightsSync();
+		// ── Composite confidence (uses region-split bounded calibrated weights when warm) ─────
+		const marketBucket = isIndianSymbol(symbol) ? "india" : "us";
+		const weights = this.getCalibratedFactorWeightsSync(marketBucket);
 		const compositeRaw =
 			smaScore * weights.sma + rsiScore * weights.rsi + momentumScore * weights.momentum;
 		const confidenceScore = Math.round(
@@ -1212,6 +1246,16 @@ class AlgoSignalEngine {
 				signal: "buy" | "sell";
 				factors: Partial<SignalFactors> | null;
 			}> = [];
+			const indiaFactorEvalInputs: Array<{
+				hit: boolean;
+				signal: "buy" | "sell";
+				factors: Partial<SignalFactors> | null;
+			}> = [];
+			const usFactorEvalInputs: Array<{
+				hit: boolean;
+				signal: "buy" | "sell";
+				factors: Partial<SignalFactors> | null;
+			}> = [];
 
 			for (const r of rows) {
 				const sym = r.symbol.toUpperCase();
@@ -1242,11 +1286,17 @@ class AlgoSignalEngine {
 				if (pathRes.hit) hitCount++;
 				if (pathRes.outcome === "target_hit") targetHits++;
 				if (pathRes.outcome === "stoploss_hit") stopLossHits++;
-				factorEvalInputs.push({
+				const evalItem = {
 					hit: pathRes.hit,
 					signal: sigDir,
 					factors: (r.factors as Partial<SignalFactors> | null) ?? null,
-				});
+				};
+				factorEvalInputs.push(evalItem);
+				if (isIndianSymbol(sym)) {
+					indiaFactorEvalInputs.push(evalItem);
+				} else {
+					usFactorEvalInputs.push(evalItem);
+				}
 			}
 
 			const hitRatePct =
@@ -1256,10 +1306,23 @@ class AlgoSignalEngine {
 
 			const calibratedWeights = calibrateAlgoFactorWeights(
 				factorEvalInputs,
-				this.getCalibratedFactorWeightsSync(),
+				this.getCalibratedFactorWeightsSync("global"),
 			);
-			if (evaluatedCount >= 15) {
+			const indiaCalibratedWeights = calibrateAlgoFactorWeights(
+				indiaFactorEvalInputs,
+				this.getCalibratedFactorWeightsSync("india"),
+			);
+			const usCalibratedWeights = calibrateAlgoFactorWeights(
+				usFactorEvalInputs,
+				this.getCalibratedFactorWeightsSync("us"),
+			);
+			if (evaluatedCount >= 15 || indiaFactorEvalInputs.length >= 15 || usFactorEvalInputs.length >= 15) {
 				this._cachedWeights = calibratedWeights;
+				this._cachedWeightsByMarket = {
+					global: calibratedWeights,
+					india: indiaCalibratedWeights,
+					us: usCalibratedWeights,
+				};
 				this._cachedWeightsExpiresAt = Date.now() + ALGO_FACTOR_WEIGHTS_CACHE_TTL_MS;
 				try {
 					const existing = await db
@@ -1269,7 +1332,13 @@ class AlgoSignalEngine {
 						.limit(1);
 					const payload = {
 						...calibratedWeights,
+						byMarket: {
+							india: indiaCalibratedWeights,
+							us: usCalibratedWeights,
+						},
 						evaluatedCount,
+						indiaEvaluatedCount: indiaFactorEvalInputs.length,
+						usEvaluatedCount: usFactorEvalInputs.length,
 						hitRatePct,
 						updatedAt: new Date().toISOString(),
 					};

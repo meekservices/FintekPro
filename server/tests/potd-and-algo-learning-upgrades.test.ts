@@ -242,4 +242,33 @@ describe("POTD & Algo Engine Learning Upgrades (P0 + P1)", () => {
 		});
 		expect(await scorerCalibrationService.getEffectiveThreshold()).toBe(50);
 	});
+
+	it("classifies NSE safe-haven ETFs as Indian, supports region-split factor weights, and scores constructive trend-aligned RSI", () => {
+		expect(isIndianSymbol("GOLDBEES")).toBe(true);
+		expect(isIndianSymbol("GSEC10IETF")).toBe(true);
+		expect(isIndianSymbol("LIQUIDBEES")).toBe(true);
+		expect(isIndianSymbol("MID150BEES")).toBe(true);
+
+		expect(algoSignalEngine.getCalibratedFactorWeightsSync("india")).toEqual(DEFAULT_ALGO_FACTOR_WEIGHTS);
+		expect(algoSignalEngine.getCalibratedFactorWeightsSync("us")).toEqual(DEFAULT_ALGO_FACTOR_WEIGHTS);
+
+		const bars = Array.from({ length: 55 }, (_, i) => {
+			// Gentle uptrend with mild alternating pullbacks keeping RSI in constructive 52–65 zone
+			const wave = i % 3 === 0 ? -0.9 : 1.0;
+			const c = 100 + i * 0.45 + wave;
+			return { c, h: c + 1.2, l: c - 1.2, v: 100_000 };
+		});
+		const compute = (algoSignalEngine as unknown as {
+			_computeSignal: (
+				symbol: string,
+				b: typeof bars,
+				risk: string,
+			) => { factors: { rsi14: number; rsiScore: number; smaScore: number } } | null;
+		})._computeSignal.bind(algoSignalEngine);
+		const sig = compute("MID150BEES", bars, "moderate");
+		expect(sig).not.toBeNull();
+		expect(sig!.factors.rsi14).toBeGreaterThanOrEqual(45);
+		expect(sig!.factors.rsi14).toBeLessThanOrEqual(68);
+		expect(sig!.factors.rsiScore).toBeGreaterThan(0);
+	});
 });

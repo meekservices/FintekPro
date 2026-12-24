@@ -104,11 +104,15 @@ async function runJobBody(): Promise<number> {
 	}
 
 	try {
-		const { propAlgoPaperEngine } = await import(
-			"../server/services/prop-algo-paper-engine"
-		);
+		const [{ propAlgoPaperEngine }, { centralMacroContextBus }] = await Promise.all([
+			import("../server/services/prop-algo-paper-engine"),
+			import("../server/services/macro/central-macro-context-bus"),
+		]);
 
-		await propAlgoPaperEngine.ensureInitialized();
+		await Promise.all([
+			propAlgoPaperEngine.ensureInitialized(),
+			centralMacroContextBus.getLiveContext().catch(() => null),
+		]);
 		await propAlgoPaperEngine.refreshDeskAlgoSignalsIfStale(marketFilter);
 		const res = await propAlgoPaperEngine.runPaperEvaluationCycle("cron", marketFilter);
 

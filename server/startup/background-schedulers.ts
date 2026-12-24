@@ -2068,32 +2068,18 @@ export function startBackgroundSchedulers(delayMs = SCHEDULER_START_DELAY_MS) {
 
 		// ─── Autonomous Prop Algo Paper Trading Test Centre Scheduler (₹20L Desk) ────
 		runStartupTask("Prop Algo Paper Trading Market-Hours Scheduler", async () => {
-			const { propAlgoPaperEngine } = await import(
+			const { evaluatePropMarketSessionUtc, propAlgoPaperEngine } = await import(
 				"../services/prop-algo-paper-engine"
 			);
 
-			const isActiveMarketSessionUtc = (now: Date): { active: boolean; session: string } => {
-				const day = now.getUTCDay(); // 0 = Sun, 6 = Sat
-				if (day === 0 || day === 6) return { active: false, session: "weekend" };
-				const minsUtc = now.getUTCHours() * 60 + now.getUTCMinutes();
-				// India NSE/BSE: 09:30 - 15:15 IST => 04:00 (240) - 09:45 (585) UTC
-				if (minsUtc >= 240 && minsUtc <= 585) {
-					return { active: true, session: "INDIA_NSE" };
-				}
-				// US NYSE/NASDAQ: 13:30 (810) - 20:00 (1200) UTC (covers EDT & EST)
-				if (minsUtc >= 810 && minsUtc <= 1200) {
-					return { active: true, session: "US_ALPACA" };
-				}
-				return { active: false, session: "off_hours" };
-			};
-
 			const runPaperTick = async () => {
-				const { active, session } = isActiveMarketSessionUtc(new Date());
+				const { active, session, marketFilter } = evaluatePropMarketSessionUtc(new Date());
 				if (!active) return;
 				try {
-					const res = await propAlgoPaperEngine.runPaperEvaluationCycle("cron");
+					await propAlgoPaperEngine.refreshDeskAlgoSignalsIfStale(marketFilter);
+					const res = await propAlgoPaperEngine.runPaperEvaluationCycle("cron", marketFilter);
 					console.log(
-						`🧪 [PropPaperCron] ${session} cycle complete: ${res.executedTrades} fill(s), ${res.skippedNoPrice} skipped, ${res.rmsBlocked} RMS-halted`,
+						`🧪 [PropPaperCron] ${session} (${marketFilter}) cycle complete: ${res.executedTrades} fill(s), ${res.skippedNoPrice} no-price, ${res.noQualifiedSetup ?? 0} no-setup, ${res.rmsBlocked} RMS-halted`,
 					);
 				} catch (err: unknown) {
 					console.warn(

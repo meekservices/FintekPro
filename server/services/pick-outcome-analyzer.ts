@@ -51,11 +51,42 @@ export interface SignalEfficacyEntry {
   avgReturnWhenBad: number;
 }
 
+const NON_EQUITY_ZERO_STT_ETF_SET = new Set<string>([
+  "GOLDBEES",
+  "HDFCGOLD",
+  "SETFGOLD",
+  "SILVERBEES",
+  "LIQUIDBEES",
+  "LIQUIDETF",
+  "GSEC10IETF",
+]);
+
+/**
+ * Resolves the minimum round-trip percentage return required to count as a net-of-friction win.
+ *
+ * Purpose   : Aligns outcome evaluation with realistic statutory taxes & execution slippage per market.
+ * Inputs    : category - Pick category key; symbol - optional ticker for zero-STT ETF detection.
+ * Outputs   : Hurdle percentage (e.g. 0.70 for NSE delivery equities, 0.20 for US equities, 0.15 for zero-STT ETFs).
+ * Edge cases: Returns 0.0 for fixed-income/MF/SGB/unclassified categories.
+ */
+export function resolveNetOfFrictionWinHurdlePct(category: string, symbol?: string | null): number {
+  const cat = String(category || "").trim().toLowerCase();
+  if (cat === "listed_stocks") return 0.7;
+  if (cat === "global_stocks") return 0.2;
+  if (cat === "derivatives") return 0.45;
+  if (cat === "etfs") {
+    const upper = String(symbol || "").toUpperCase().trim();
+    return upper && NON_EQUITY_ZERO_STT_ETF_SET.has(upper) ? 0.15 : 0.35;
+  }
+  return 0.0;
+}
+
 export interface CategoryOutcomeSummary {
   category: string;
   totalClosed: number;
   hitRate: number;
   profitableCloseRate?: number;
+  netOfFrictionWinRatePct?: number;
   avgReturn: number;
   avgDaysHeld: number;
   bestSignals: string[];  // top 3 signals with lift > 1.2 for this category
@@ -91,6 +122,7 @@ export interface SignalEfficacyReport {
   totalClosedPicks: number;
   overallHitRate: number;
   positiveExpectancyWinRatePct?: number;
+  netOfFrictionWinRatePct?: number;
   overallAvgReturn: number;
   alphaLiftPct: number;
   benchmarkSource?: "golden_prices_idx_nifty_50" | "mf_benchmark_history" | "hurdle_fallback_12pct";
@@ -398,6 +430,7 @@ export class PickOutcomeAnalyzer {
       .select({
         id: dailyPicks.id,
         category: dailyPicks.category,
+        symbol: dailyPicks.symbol,
         status: dailyPicks.status,
         recoDate: dailyPicks.recoDate,
         statusUpdatedAt: dailyPicks.statusUpdatedAt,
@@ -432,6 +465,13 @@ export class PickOutcomeAnalyzer {
     }).length;
     const positiveExpectancyWinRatePct =
       Math.round((positiveExpectancyWins / totalClosed) * 1000) / 10;
+    const netOfFrictionWins = closedPicks.filter((p) => {
+      const ret = Number.parseFloat(p.returnPct ?? "NaN");
+      const hurdle = resolveNetOfFrictionWinHurdlePct(p.category ?? "unknown", p.symbol);
+      return p.status === "target_hit" || (Number.isFinite(ret) && ret >= hurdle);
+    }).length;
+    const netOfFrictionWinRatePct =
+      Math.round((netOfFrictionWins / totalClosed) * 1000) / 10;
     const returns = closedPicks
       .map((p) => Number.parseFloat(p.returnPct ?? "0"))
       .filter((r) => !Number.isNaN(r));
@@ -445,7 +485,14 @@ export class PickOutcomeAnalyzer {
     // ── Per-category & per-regime summary ───────────────────────────────────
     const catMap = new Map<
       string,
-      { total: number; hits: number; profitableCloses: number; returns: number[]; days: number[] }
+      {
+        total: number;
+        hits: number;
+        profitableCloses: number;
+        netOfFrictionWins: number;
+        returns: number[];
+        days: number[];
+      }
     >();
     const regimeMap = new Map<
       string,
@@ -453,12 +500,22 @@ export class PickOutcomeAnalyzer {
     >();
     for (const p of closedPicks) {
       const cat = p.category ?? "unknown";
-      const entry = catMap.get(cat) ?? { total: 0, hits: 0, profitableCloses: 0, returns: [], days: [] };
+      const entry = catMap.get(cat) ?? {
+        total: 0,
+        hits: 0,
+        profitableCloses: 0,
+        netOfFrictionWins: 0,
+        returns: [],
+        days: [],
+      };
       entry.total++;
       const ret = Number.parseFloat(p.returnPct ?? "NaN");
       const isProfitable = p.status === "target_hit" || (Number.isFinite(ret) && ret > 0);
+      const hurdle = resolveNetOfFrictionWinHurdlePct(cat, p.symbol);
+      const isNetWin = p.status === "target_hit" || (Number.isFinite(ret) && ret >= hurdle);
       if (p.status === "target_hit") entry.hits++;
       if (isProfitable) entry.profitableCloses++;
+      if (isNetWin) entry.netOfFrictionWins++;
       if (Number.isFinite(ret)) entry.returns.push(ret);
       if (p.daysHeld != null && typeof p.daysHeld === "number" && !Number.isNaN(p.daysHeld)) {
         entry.days.push(p.daysHeld);
@@ -485,6 +542,7 @@ export class PickOutcomeAnalyzer {
         totalClosed: data.total,
         hitRate: Math.round((data.hits / data.total) * 1000) / 10,
         profitableCloseRate: Math.round((data.profitableCloses / data.total) * 1000) / 10,
+        netOfFrictionWinRatePct: Math.round((data.netOfFrictionWins / data.total) * 1000) / 10,
         avgReturn:
           data.returns.length > 0
             ? Math.round(
@@ -708,6 +766,7 @@ export class PickOutcomeAnalyzer {
       totalClosedPicks: totalClosed,
       overallHitRate,
       positiveExpectancyWinRatePct,
+      netOfFrictionWinRatePct,
       overallAvgReturn,
       alphaLiftPct,
       benchmarkSource: benchResolver.source,

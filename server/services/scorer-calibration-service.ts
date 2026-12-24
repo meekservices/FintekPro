@@ -45,6 +45,80 @@ export interface CategoryThresholdCalibration {
   totalClosed: number;
 }
 
+/**
+ * Pure deterministic regime-adjusted category threshold helper aligned with Dynamic India Alpha v2.3.0.
+ *
+ * Purpose   : Tightens Indian equity selection (+5 pts) and suppresses relaxed Tier-2 fallback passes
+ *             during domestic liquidity stress or bearish breadth, while relaxing defensive ballast
+ *             categories (`etfs`, `sgb`, `bonds`) by -2 pts. Leaves `global_stocks` isolated.
+ * Inputs    : category, baseThreshold, optional domesticScore, domesticRegime, breadthRatio.
+ * Outputs   : { effectiveThreshold, regimeDeltaPts, suppressTier2Relaxation, reason }.
+ * Edge cases: Strictly clamps `effectiveThreshold` inside [35, 70].
+ */
+export function computeRegimeAdjustedCategoryThreshold(params: {
+  category: string;
+  baseThreshold: number;
+  domesticScore?: number | null;
+  domesticRegime?: string | null;
+  breadthRatio?: number | null;
+}): {
+  effectiveThreshold: number;
+  regimeDeltaPts: number;
+  suppressTier2Relaxation: boolean;
+  reason: string;
+} {
+  const cat = String(params.category || "").trim().toLowerCase();
+  const base = Number.isFinite(params.baseThreshold) ? params.baseThreshold : DEFAULT_THRESHOLD;
+  const isStress =
+    params.domesticRegime === "DOMESTIC_LIQUIDITY_STRESS" ||
+    (typeof params.domesticScore === "number" && Number.isFinite(params.domesticScore) && params.domesticScore < 45) ||
+    (typeof params.breadthRatio === "number" && Number.isFinite(params.breadthRatio) && params.breadthRatio <= 0.35);
+  const isBull =
+    params.domesticRegime === "DOMESTIC_BULL_EXPANSION" ||
+    (typeof params.domesticScore === "number" && Number.isFinite(params.domesticScore) && params.domesticScore >= 68);
+
+  if (isStress) {
+    if (cat === "listed_stocks") {
+      return {
+        effectiveThreshold: Math.min(70, base + 5),
+        regimeDeltaPts: 5,
+        suppressTier2Relaxation: true,
+        reason: "Domestic liquidity stress / bearish breadth: +5 pt equity threshold surcharge & Tier-2 relaxation suppressed",
+      };
+    }
+    if (cat === "etfs" || cat === "sgb" || cat === "bonds") {
+      return {
+        effectiveThreshold: Math.max(35, base - 2),
+        regimeDeltaPts: -2,
+        suppressTier2Relaxation: false,
+        reason: "Domestic liquidity stress: -2 pt defensive ballast threshold relief",
+      };
+    }
+    return {
+      effectiveThreshold: base,
+      regimeDeltaPts: 0,
+      suppressTier2Relaxation: false,
+      reason: `Category '${cat}' isolated from India domestic stress surcharge`,
+    };
+  }
+
+  if (isBull && cat === "listed_stocks") {
+    return {
+      effectiveThreshold: Math.max(35, base - 1),
+      regimeDeltaPts: -1,
+      suppressTier2Relaxation: false,
+      reason: "Domestic bull expansion: -1 pt equity threshold relief",
+    };
+  }
+
+  return {
+    effectiveThreshold: base,
+    regimeDeltaPts: 0,
+    suppressTier2Relaxation: false,
+    reason: "Neutral domestic regime — holding calibrated category threshold",
+  };
+}
+
 class ScorerCalibrationService {
   private _cachedThreshold: number | null = null;
   private _cachedThresholdExpiresAt = 0;

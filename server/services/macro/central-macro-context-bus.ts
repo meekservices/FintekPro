@@ -65,6 +65,15 @@ export interface CentralMacroContext {
   indiaDecouplingScore: number; // Standard deviations (e.g. +2.1 sigma)
   globalTailwindScore: number; // 0-100
   macroBias: string;
+  domesticScore?: number;
+  domesticRegime?:
+    | "DOMESTIC_BULL_EXPANSION"
+    | "DEFENSIVE_SIP_BALLAST"
+    | "SELECTIVE_STOCK_PICKING"
+    | "DOMESTIC_LIQUIDITY_STRESS"
+    | string;
+  indiaVix?: number;
+  niftyPcr?: number;
 
   // ── 2. Liquidity & Capital Flow Footprint ──
   diiAbsorptionRatio: number;
@@ -249,6 +258,10 @@ class CentralMacroContextBus extends EventEmitter {
         indiaDecouplingScore,
         globalTailwindScore,
         macroBias,
+        domesticScore: dmie?.domesticComposite?.domesticScore,
+        domesticRegime: dmie?.domesticComposite?.domesticRegime,
+        indiaVix: dmie?.microFactors?.volatility?.indiaVix,
+        niftyPcr: dmie?.microFactors?.derivativesStructure?.niftyPcr,
         diiAbsorptionRatio,
         fiiCashNetCr,
         diiCashNetCr,

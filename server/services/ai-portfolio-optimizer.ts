@@ -284,11 +284,111 @@ export interface OptimizationHistoryEntry {
 	positionsCount: number;
 }
 
+const NON_EQUITY_ZERO_STT_ETF_SYMBOLS = new Set<string>([
+	"GOLDBEES",
+	"HDFCGOLD",
+	"SETFGOLD",
+	"SILVERBEES",
+	"LIQUIDBEES",
+	"LIQUIDETF",
+	"GSEC10IETF",
+]);
+
+/**
+ * Resolves decimal round-trip statutory/slippage friction drag deducted from expected return pre-MVO.
+ *
+ * Purpose   : Prevents MVO from overweighting high-turnover NSE delivery equities against low-friction assets.
+ * Inputs    : assetClass string, optional symbol ticker for zero-STT ETF detection.
+ * Outputs   : Decimal round-trip friction drag (e.g. 0.007 = 70 bps).
+ * Edge cases: Unknown asset classes default to 0.0.
+ */
+export function resolveAssetSegmentFrictionDrag(assetClass: string, symbol?: string): number {
+	const ac = String(assetClass || "").trim().toLowerCase();
+	if (
+		ac === "listed_stocks" ||
+		ac === "equity" ||
+		ac === "large_cap" ||
+		ac === "mid_cap" ||
+		ac === "small_cap"
+	) {
+		return 0.007;
+	}
+	if (ac === "international" || ac === "global_stocks") return 0.002;
+	if (ac === "gold" || ac === "debt" || ac === "gilt" || ac === "bonds") return 0.0012;
+	if (ac === "etfs") {
+		const upper = String(symbol || "").toUpperCase().trim();
+		return upper && NON_EQUITY_ZERO_STT_ETF_SYMBOLS.has(upper) ? 0.0012 : 0.0035;
+	}
+	return 0.0;
+}
+
+/**
+ * Calibrates isolated expected-return haircuts per pick category from realized POTD outcomes.
+ *
+ * Purpose   : Prevents high-hit-rate bonds/FDs from inflating Indian equity expected returns (and vice versa).
+ * Inputs    : byCategory outcome summaries, optional currentMap.
+ * Outputs   : Record<category, boundedHaircut ∈ [0.60, 1.05]>.
+ * Edge cases: Categories with < 15 closed picks retain their prior haircut (default 1.0).
+ */
+export function calibrateCategoryReturnHaircuts(
+	byCategory: ReadonlyArray<{
+		category: string;
+		totalClosed: number;
+		hitRate: number;
+		avgReturn: number;
+	}>,
+	currentMap?: Readonly<Record<string, number>>,
+): Record<string, number> {
+	const next: Record<string, number> = { ...(currentMap ?? {}) };
+	for (const c of byCategory) {
+		if (!c.category) continue;
+		const res = calibratePortfolioReturnHaircut(
+			{
+				totalClosedPicks: c.totalClosed,
+				overallHitRate: c.hitRate,
+				overallAvgReturn: c.avgReturn,
+			},
+			next[c.category] ?? 1.0,
+		);
+		next[c.category] = res.returnHaircut;
+	}
+	return next;
+}
+
+/**
+ * Computes dynamic Ledoit-Wolf diagonal covariance shrinkage scaled by live India VIX & DMIE stress.
+ *
+ * Purpose   : Stabilizes MVO weights when equity correlations spike during domestic or volatility stress.
+ * Inputs    : baseAlpha ∈ [0, 0.5], optional macro snapshot ({ isDegraded, indiaVix, domesticScore }).
+ * Outputs   : Effective shrinkage alpha in [0, 0.5].
+ * Edge cases: Returns clamped baseAlpha when macro snapshot is absent or degraded.
+ */
+export function computeDynamicShrinkageAlpha(
+	baseAlpha: number,
+	macro?: { isDegraded?: boolean; indiaVix?: number; domesticScore?: number },
+): number {
+	const safeBase = Math.min(0.5, Math.max(0, Number.isFinite(baseAlpha) ? baseAlpha : 0.1));
+	if (!macro || macro.isDegraded) return safeBase;
+	const vix = typeof macro.indiaVix === "number" && Number.isFinite(macro.indiaVix) ? macro.indiaVix : 0;
+	const domScore =
+		typeof macro.domesticScore === "number" && Number.isFinite(macro.domesticScore)
+			? macro.domesticScore
+			: null;
+	if (vix > 22 || (domScore !== null && domScore < 42)) {
+		return Math.max(safeBase, 0.38);
+	}
+	if (vix > 18 || (domScore !== null && domScore < 50)) {
+		return Math.max(safeBase, 0.28);
+	}
+	return safeBase;
+}
+
 export class AIPortfolioOptimizer {
 	private optimizationHistory: OptimizationHistoryEntry[] = [];
 	private calibratedMaxSingleWeight: number = 0.25;
 	private calibratedCovRidge: number = 1e-4;
 	private calibratedReturnHaircut: number = 1.0;
+	private calibratedCategoryHaircuts: Record<string, number> = {};
 	private calibratedShrinkageAlpha: number = 0.1;
 
 	constructor() {
@@ -307,6 +407,7 @@ export class AIPortfolioOptimizer {
 						calibratedMaxSingleWeight?: number;
 						calibratedCovRidge?: number;
 						calibratedReturnHaircut?: number;
+						calibratedCategoryHaircuts?: Record<string, number>;
 						calibratedShrinkageAlpha?: number;
 						optimizationHistory?: OptimizationHistoryEntry[];
 				  }
@@ -320,6 +421,15 @@ export class AIPortfolioOptimizer {
 			}
 			if (typeof state.calibratedReturnHaircut === "number" && state.calibratedReturnHaircut >= 0.6 && state.calibratedReturnHaircut <= 1.05) {
 				this.calibratedReturnHaircut = state.calibratedReturnHaircut;
+			}
+			if (state.calibratedCategoryHaircuts && typeof state.calibratedCategoryHaircuts === "object" && !Array.isArray(state.calibratedCategoryHaircuts)) {
+				const cleanMap: Record<string, number> = {};
+				for (const [k, v] of Object.entries(state.calibratedCategoryHaircuts)) {
+					if (typeof v === "number" && Number.isFinite(v) && v >= 0.6 && v <= 1.05) {
+						cleanMap[k] = v;
+					}
+				}
+				this.calibratedCategoryHaircuts = cleanMap;
 			}
 			if (typeof state.calibratedShrinkageAlpha === "number" && state.calibratedShrinkageAlpha >= 0 && state.calibratedShrinkageAlpha <= 0.5) {
 				this.calibratedShrinkageAlpha = state.calibratedShrinkageAlpha;
@@ -338,6 +448,7 @@ export class AIPortfolioOptimizer {
 				calibratedMaxSingleWeight: this.calibratedMaxSingleWeight,
 				calibratedCovRidge: this.calibratedCovRidge,
 				calibratedReturnHaircut: this.calibratedReturnHaircut,
+				calibratedCategoryHaircuts: this.calibratedCategoryHaircuts,
 				calibratedShrinkageAlpha: this.calibratedShrinkageAlpha,
 				optimizationHistory: this.optimizationHistory.slice(-50),
 				updatedAt: new Date().toISOString(),
@@ -513,8 +624,13 @@ export class AIPortfolioOptimizer {
 								? (macroMvoTilts.Fixed_Income ?? 0)
 								: 0;
 			const macroFactor = Math.max(0.85, Math.min(1.15, 1 + macroTiltPct / 100));
-			const adjustedExpectedReturn =
-				c.expectedReturn * rFactor * synergyMultiplier * macroFactor * this.calibratedReturnHaircut;
+			const catHaircut =
+				this.calibratedCategoryHaircuts[c.assetClass] ?? this.calibratedReturnHaircut;
+			const frictionDrag = resolveAssetSegmentFrictionDrag(c.assetClass, sym || c.symbol);
+			const adjustedExpectedReturn = Math.max(
+				-0.5,
+				c.expectedReturn * rFactor * synergyMultiplier * macroFactor * catHaircut - frictionDrag,
+			);
 			const adjustedSharpe =
 				c.volatility > 0
 					? (adjustedExpectedReturn - cfg.riskFreeRate) / c.volatility
@@ -547,7 +663,11 @@ export class AIPortfolioOptimizer {
 
 		const rawCovMatrix =
 			aiAnalyticsEngine.computeCovarianceMatrix(returnSeriesArr);
-		const covMatrix = applyCovarianceShrinkage(rawCovMatrix, this.calibratedShrinkageAlpha);
+		const dynamicShrinkageAlpha = computeDynamicShrinkageAlpha(
+			this.calibratedShrinkageAlpha,
+			macroCtx,
+		);
+		const covMatrix = applyCovarianceShrinkage(rawCovMatrix, dynamicShrinkageAlpha);
 
 		// H-03: Track data quality — if any selected asset fell back to synthetic returns
 		const usedSynthetic = syntheticAssetIds.length > 0;
@@ -1684,10 +1804,27 @@ export class AIPortfolioOptimizer {
 		totalClosedPicks: number;
 		overallHitRate: number;
 		overallAvgReturn: number;
+		byCategory?: ReadonlyArray<{
+			category: string;
+			totalClosed: number;
+			hitRate: number;
+			avgReturn: number;
+		}>;
 	}): PortfolioReturnHaircutResult {
 		const res = calibratePortfolioReturnHaircut(report, this.calibratedReturnHaircut);
+		let shouldPersist = false;
 		if (res.calibrated) {
 			this.calibratedReturnHaircut = res.returnHaircut;
+			shouldPersist = true;
+		}
+		if (Array.isArray(report.byCategory) && report.byCategory.length > 0) {
+			this.calibratedCategoryHaircuts = calibrateCategoryReturnHaircuts(
+				report.byCategory,
+				this.calibratedCategoryHaircuts,
+			);
+			shouldPersist = true;
+		}
+		if (shouldPersist) {
 			void this.persistLearningState();
 		}
 		return res;
@@ -1756,12 +1893,14 @@ export class AIPortfolioOptimizer {
 		maxWeight: number;
 		covRidge: number;
 		returnHaircut: number;
+		categoryHaircuts: Record<string, number>;
 		shrinkageAlpha: number;
 	} {
 		return {
 			maxWeight: this.calibratedMaxSingleWeight,
 			covRidge: this.calibratedCovRidge,
 			returnHaircut: this.calibratedReturnHaircut,
+			categoryHaircuts: { ...this.calibratedCategoryHaircuts },
 			shrinkageAlpha: this.calibratedShrinkageAlpha,
 		};
 	}

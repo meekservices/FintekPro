@@ -48,7 +48,7 @@ import {
 	validateAlgoDispatchGovernance,
 } from "./algo-execution-optimizer-service";
 
-export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.2.1";
+export const PROP_PAPER_ENGINE_VERSION = "prop-paper-v2.3.0";
 export const DEFAULT_LIVE_PILOT_MAX_ORDER_INR = Number(
 	process.env.PROP_LIVE_PILOT_MAX_ORDER_INR || 50_000,
 );
@@ -69,6 +69,51 @@ export type MarketRegionFilter = "all" | "india" | "us";
 export type PaperSegment = "NSE_EQ" | "NSE_FO" | "US_EQ";
 
 /**
+ * Non-equity NSE ETFs (Gold, Silver, Liquid, G-Sec) exempt from equity delivery STT (0% STT).
+ */
+export const NON_EQUITY_ZERO_STT_ETFS = new Set<string>([
+	"GOLDBEES",
+	"HDFCGOLD",
+	"SETFGOLD",
+	"KOTAKGOLD",
+	"AXISGOLD",
+	"TATAGOLD",
+	"SILVERBEES",
+	"HDFCSILVER",
+	"LIQUIDBEES",
+	"LIQUIDETF",
+	"GSEC10IETF",
+]);
+
+export const INDIA_SAFE_HAVEN_ETFS = [
+	"GOLDBEES",
+	"GSEC10IETF",
+	"LIQUIDBEES",
+	"SILVERBEES",
+] as const;
+
+export const INDIA_BARBELL_DEFENSIVE_POOL = [
+	"GOLDBEES",
+	"GSEC10IETF",
+	"PHARMABEES",
+	"NIFTYBEES",
+	"LIQUIDBEES",
+	"HINDUNILVR",
+	"SUNPHARMA",
+	"ITC",
+] as const;
+
+export const INDIA_OFFENSIVE_GROWTH_ETFS = [
+	"MID150BEES",
+	"JUNIORBEES",
+	"BANKBEES",
+	"CPSEETF",
+	"ITBEES",
+	"PHARMABEES",
+	"NIFTYBEES",
+] as const;
+
+/**
  * Default ₹20,00,000 virtual capital split: ₹10L India (Upstox NSE/BSE) + ₹10L US (Alpaca API).
  */
 const DEFAULT_ENGINE_SEEDS = [
@@ -80,7 +125,20 @@ const DEFAULT_ENGINE_SEEDS = [
 		market: "india" as const,
 		initialCapital: 300_000,
 		segment: "NSE_EQ" as PaperSegment,
-		universe: ["RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY", "SBIN"],
+		universe: [
+			"RELIANCE",
+			"TCS",
+			"HDFCBANK",
+			"ICICIBANK",
+			"INFY",
+			"SBIN",
+			"TRENT",
+			"BEL",
+			"HAL",
+			"M&M",
+			"DIXON",
+			"BHARTIARTL",
+		],
 	},
 	{
 		engineId: "bharat-alpha-baskets",
@@ -90,7 +148,20 @@ const DEFAULT_ENGINE_SEEDS = [
 		market: "india" as const,
 		initialCapital: 250_000,
 		segment: "NSE_EQ" as PaperSegment,
-		universe: ["BHARTIARTL", "LT", "ITC", "AXISBANK", "BAJFINANCE", "SUNPHARMA"],
+		universe: [
+			"BHARTIARTL",
+			"LT",
+			"ITC",
+			"AXISBANK",
+			"BAJFINANCE",
+			"SUNPHARMA",
+			"PERSISTENT",
+			"POLYCAB",
+			"SIEMENS",
+			"CHOLAFIN",
+			"TRENT",
+			"HAL",
+		],
 	},
 	{
 		engineId: "long-short-derivatives",
@@ -100,17 +171,35 @@ const DEFAULT_ENGINE_SEEDS = [
 		market: "india" as const,
 		initialCapital: 250_000,
 		segment: "NSE_FO" as PaperSegment,
-		universe: ["NIFTY", "BANKNIFTY", "RELIANCE", "HDFCBANK", "ICICIBANK"],
+		universe: ["NIFTY", "BANKNIFTY", "RELIANCE", "HDFCBANK", "ICICIBANK", "TCS", "INFY"],
 	},
 	{
 		engineId: "model-portfolio-core",
 		engineName: "Model Portfolio Algo",
-		strategyTrack: "Drift-Triggered Core Asset Rebalancer",
+		strategyTrack: "Dynamic Multi-Asset ETF & Core Regime Rotator",
 		marketFeed: "Upstox Live NSE/BSE",
 		market: "india" as const,
 		initialCapital: 200_000,
 		segment: "NSE_EQ" as PaperSegment,
-		universe: ["TCS", "HDFCBANK", "INFY", "HINDUNILVR", "KOTAKBANK", "MARUTI"],
+		universe: [
+			"NIFTYBEES",
+			"JUNIORBEES",
+			"MID150BEES",
+			"BANKBEES",
+			"ITBEES",
+			"PHARMABEES",
+			"CPSEETF",
+			"GOLDBEES",
+			"SILVERBEES",
+			"GSEC10IETF",
+			"LIQUIDBEES",
+			"TCS",
+			"HDFCBANK",
+			"INFY",
+			"HINDUNILVR",
+			"KOTAKBANK",
+			"MARUTI",
+		],
 	},
 	{
 		engineId: "alpaca-us-momentum",
@@ -173,6 +262,7 @@ export function computeStatutoryCharges(
 	action: "BUY" | "SELL",
 	segment: PaperSegment,
 	quantity = 1,
+	symbol?: string,
 ): IndianStatutoryCostBreakdown {
 	const safeGross = Math.max(0, Number(grossValueInr) || 0);
 	const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -196,9 +286,15 @@ export function computeStatutoryCharges(
 		};
 	}
 
+	const isZeroSttEtf =
+		segment === "NSE_EQ" &&
+		typeof symbol === "string" &&
+		NON_EQUITY_ZERO_STT_ETFS.has(symbol.toUpperCase().trim());
+
 	const brokerage = safeGross > 0 ? 20 : 0; // ₹20 flat per executed leg
-	const stt =
-		segment === "NSE_EQ"
+	const stt = isZeroSttEtf
+		? 0
+		: segment === "NSE_EQ"
 			? safeGross * 0.001 // 0.1% equity delivery both sides
 			: action === "SELL"
 				? safeGross * 0.000625 // 0.0625% F&O sell side
@@ -224,8 +320,9 @@ export function computeStatutoryCharges(
 		stampDuty: r2(stampDuty),
 		gst: r2(gst),
 		totalCharges: r2(totalCharges),
-		formulaApplied:
-			segment === "NSE_EQ"
+		formulaApplied: isZeroSttEtf
+			? "NSE_EQ Non-Equity ETF (0% STT): Brokerage ₹20 + NSE 0.00297% + SEBI 0.0001% + Stamp 0.015%(Buy) + GST 18%"
+			: segment === "NSE_EQ"
 				? "NSE_EQ Delivery: STT 0.10% + Brokerage ₹20 + NSE 0.00297% + SEBI 0.0001% + Stamp 0.015%(Buy) + GST 18%"
 				: "NSE_FO: STT 0.0625%(Sell) + Brokerage ₹20 + NSE 0.03503% + SEBI 0.0001% + Stamp 0.003%(Buy) + GST 18%",
 	};
@@ -463,15 +560,42 @@ const SYMBOL_SECTOR_MAP: Readonly<Record<string, string>> = {
 	AXISBANK: "FINANCIALS",
 	KOTAKBANK: "FINANCIALS",
 	BAJFINANCE: "FINANCIALS",
+	CHOLAFIN: "FINANCIALS",
+	BANKBEES: "FINANCIALS",
 	TCS: "IT",
 	INFY: "IT",
+	PERSISTENT: "IT",
+	DIXON: "IT",
+	ITBEES: "IT",
 	RELIANCE: "ENERGY",
 	BHARTIARTL: "TELECOM",
 	LT: "INDUSTRIALS",
+	BEL: "INDUSTRIALS",
+	HAL: "INDUSTRIALS",
+	SIEMENS: "INDUSTRIALS",
+	POLYCAB: "INDUSTRIALS",
+	CPSEETF: "PSU_CAPEX",
 	ITC: "CONSUMER",
 	HINDUNILVR: "CONSUMER",
+	TRENT: "CONSUMER",
 	MARUTI: "AUTO",
+	"M&M": "AUTO",
 	SUNPHARMA: "HEALTHCARE",
+	PHARMABEES: "HEALTHCARE",
+	NIFTYBEES: "BROAD_INDEX_ETF",
+	JUNIORBEES: "BROAD_INDEX_ETF",
+	MID150BEES: "BROAD_INDEX_ETF",
+	GOLDBEES: "PRECIOUS_METALS",
+	HDFCGOLD: "PRECIOUS_METALS",
+	SETFGOLD: "PRECIOUS_METALS",
+	KOTAKGOLD: "PRECIOUS_METALS",
+	AXISGOLD: "PRECIOUS_METALS",
+	TATAGOLD: "PRECIOUS_METALS",
+	SILVERBEES: "PRECIOUS_METALS",
+	HDFCSILVER: "PRECIOUS_METALS",
+	GSEC10IETF: "SOVEREIGN_DEBT",
+	LIQUIDBEES: "SOVEREIGN_DEBT",
+	LIQUIDETF: "SOVEREIGN_DEBT",
 	AAPL: "US_TECH",
 	MSFT: "US_TECH",
 	NVDA: "US_TECH",
@@ -774,6 +898,7 @@ export function selectStrategyDifferentiatedFallback(params: {
 		dayChangePct: number;
 		isin: string | null;
 	}>;
+	regime?: IntradayMarketRegime;
 }): {
 	symbol: string;
 	price: number;
@@ -817,6 +942,9 @@ export function selectStrategyDifferentiatedFallback(params: {
 	}
 
 	if (isMomentum) {
+		if (params.regime === "TRENDING_BEARISH" && params.engineId === "potd-tactical-alpha") {
+			return null;
+		}
 		// Strict positive momentum hurdle: never buy red-day negative movers in a momentum pod
 		const movers = params.candidates
 			.filter((c) => c.dayChangePct >= 0.3 && c.dayChangePct <= 6.5)
@@ -838,9 +966,14 @@ export function selectStrategyDifferentiatedFallback(params: {
 		};
 	}
 
-	// Core / Factor pods (`bharat-alpha-baskets`, `model-portfolio-core`): constructive non-chasing entry
+	// Core / Factor pods (`bharat-alpha-baskets`, `model-portfolio-core`):
+	// In TRENDING_BEARISH require genuine green relative-strength outliers (>= +0.50%).
+	const minConstructivePct =
+		params.regime === "TRENDING_BEARISH" && params.engineId === "bharat-alpha-baskets"
+			? 0.5
+			: -0.25;
 	const constructive = params.candidates
-		.filter((c) => c.dayChangePct >= -0.25 && c.dayChangePct <= 3.5)
+		.filter((c) => c.dayChangePct >= minConstructivePct && c.dayChangePct <= 3.5)
 		.sort((a, b) => b.dayChangePct - a.dayChangePct);
 	if (constructive.length === 0) return null;
 	const pick = constructive[0];
@@ -856,6 +989,315 @@ export function selectStrategyDifferentiatedFallback(params: {
 			"chinese_wall_isolated",
 		],
 	};
+}
+
+export type IndiaAllocationMode = "SAFE_HAVEN_SHIELD" | "DEFENSIVE_BARBELL" | "OFFENSIVE_ALPHA";
+
+/**
+ * Pure deterministic domestic India macro & institutional flow overlay (DMIE + FII/DII).
+ *
+ * Purpose   : Modulates India single-stock equity sizing when domestic liquidity is stressed
+ *             or FII cash outflows are unabsorbed by DIIs, while preserving/tilting toward
+ *             zero-STT safe-haven ETFs (`GOLDBEES`, `GSEC10IETF`, `LIQUIDBEES`, `SILVERBEES`).
+ * Inputs    : market, engineId, optional symbol, domesticScore, domesticRegime, fiiCashNetCr,
+ *             diiAbsorptionRatio, fiiFavoredSectors, fiiPrunedSectors.
+ * Outputs   : { multiplier, posture, preferSafeHavenEtfs, reason }.
+ * Edge cases: Always returns neutral 1.0x for US pods and hedged F&O spreads; clamps to [0.40, 1.15].
+ */
+export function evaluateIndiaDomesticMacroOverlay(params: {
+	market: "india" | "us";
+	engineId: string;
+	symbol?: string;
+	domesticScore?: number | null;
+	domesticRegime?: string | null;
+	fiiCashNetCr?: number | null;
+	diiAbsorptionRatio?: number | null;
+	fiiFavoredSectors?: ReadonlyArray<string>;
+	fiiPrunedSectors?: ReadonlyArray<string>;
+}): {
+	multiplier: number;
+	posture: "NEUTRAL" | "DOMESTIC_BULL_BOOST" | "DOMESTIC_STRESS_THROTTLE" | "SAFE_HAVEN_ROTATION";
+	preferSafeHavenEtfs: boolean;
+	reason: string;
+} {
+	if (params.market !== "india" || params.engineId === "long-short-derivatives") {
+		return {
+			multiplier: 1.0,
+			posture: "NEUTRAL",
+			preferSafeHavenEtfs: false,
+			reason: "Domestic India macro overlay not applicable to US or hedged F&O pod",
+		};
+	}
+
+	const upperSym = params.symbol?.toUpperCase().trim() ?? "";
+	const isSafeHavenEtf = Boolean(upperSym && NON_EQUITY_ZERO_STT_ETFS.has(upperSym));
+	const score =
+		typeof params.domesticScore === "number" && Number.isFinite(params.domesticScore)
+			? params.domesticScore
+			: null;
+	const domesticStress =
+		params.domesticRegime === "DOMESTIC_LIQUIDITY_STRESS" || (score !== null && score < 45);
+	const fiiNet =
+		typeof params.fiiCashNetCr === "number" && Number.isFinite(params.fiiCashNetCr)
+			? params.fiiCashNetCr
+			: 0;
+	const diiAbs =
+		typeof params.diiAbsorptionRatio === "number" && Number.isFinite(params.diiAbsorptionRatio)
+			? params.diiAbsorptionRatio
+			: 1;
+	const unabsorbedFiiOutflow = fiiNet < -1500 && diiAbs < 0.85;
+
+	let multiplier = 1.0;
+	let posture: "NEUTRAL" | "DOMESTIC_BULL_BOOST" | "DOMESTIC_STRESS_THROTTLE" | "SAFE_HAVEN_ROTATION" =
+		"NEUTRAL";
+	const reasons: string[] = [];
+	const preferSafeHavenEtfs = domesticStress || unabsorbedFiiOutflow;
+
+	if (domesticStress) {
+		if (isSafeHavenEtf) {
+			multiplier = 1.05;
+			posture = "SAFE_HAVEN_ROTATION";
+			reasons.push(
+				`DMIE domestic stress (${score ?? params.domesticRegime}) -> safe-haven ETF ballast boost (1.05x)`,
+			);
+		} else {
+			multiplier *= 0.65;
+			posture = "DOMESTIC_STRESS_THROTTLE";
+			reasons.push(
+				`DMIE domestic stress (${score ?? params.domesticRegime}) -> equity throttle (0.65x)`,
+			);
+		}
+	} else if (score !== null && score >= 65 && !isSafeHavenEtf) {
+		multiplier *= 1.05;
+		posture = "DOMESTIC_BULL_BOOST";
+		reasons.push(`DMIE expansion (${score}) -> domestic tailwind (1.05x)`);
+	}
+
+	if (!isSafeHavenEtf && unabsorbedFiiOutflow) {
+		multiplier *= 0.8;
+		if (posture === "NEUTRAL" || posture === "DOMESTIC_BULL_BOOST") {
+			posture = "DOMESTIC_STRESS_THROTTLE";
+		}
+		reasons.push(`Unabsorbed FII outflow (₹${fiiNet.toFixed(0)}Cr, DII abs ${diiAbs.toFixed(2)}x) -> 0.80x`);
+	}
+
+	if (upperSym && !isSafeHavenEtf) {
+		const sector = SYMBOL_SECTOR_MAP[upperSym] ?? "";
+		const norm = (s: string) => s.toUpperCase().replace(/[^A-Z]/g, "");
+		const normSector = norm(sector);
+		if (normSector) {
+			const prunedMatch = (params.fiiPrunedSectors ?? []).some((s) => {
+				const ns = norm(s);
+				return ns && (ns.includes(normSector) || normSector.includes(ns));
+			});
+			const favoredMatch = (params.fiiFavoredSectors ?? []).some((s) => {
+				const ns = norm(s);
+				return ns && (ns.includes(normSector) || normSector.includes(ns));
+			});
+			if (prunedMatch) {
+				multiplier *= 0.82;
+				reasons.push(`FII pruned sector (${sector}) -> 0.82x`);
+			} else if (favoredMatch) {
+				multiplier *= 1.08;
+				reasons.push(`FII favored sector (${sector}) -> 1.08x`);
+			}
+		}
+	}
+
+	const clamped = Number(Math.min(1.15, Math.max(0.4, multiplier)).toFixed(3));
+	return {
+		multiplier: clamped,
+		posture,
+		preferSafeHavenEtfs,
+		reason:
+			reasons.length > 0
+				? reasons.join("; ")
+				: "Neutral domestic India macro conditions (1.00x)",
+	};
+}
+
+/**
+ * Selects a regime-matched candidate for India's dynamic multi-asset rotator (`model-portfolio-core`).
+ *
+ * Purpose   : Rotates dynamically across Safe-Haven Zero-STT ETFs (`GOLDBEES`, `GSEC10IETF`, `LIQUIDBEES`,
+ *             `SILVERBEES`), Defensive Barbell, and Offensive Index/Sector ETFs based on live regime & DMIE.
+ * Inputs    : regime, preferSafeHavenEtfs, domesticScore, excludedSymbols, priceMap, nativeSignal.
+ * Outputs   : Selected candidate with mode tag & rationale, or null if no liquid quote is available.
+ * Edge cases: Falls back to `LIQUIDBEES` capital shield during stress regimes if gold/gilt are held or red.
+ */
+export function selectDynamicIndiaMultiAssetCandidate(params: {
+	regime: IntradayMarketRegime;
+	preferSafeHavenEtfs?: boolean;
+	domesticScore?: number | null;
+	excludedSymbols: ReadonlySet<string>;
+	priceMap: ReadonlyMap<string, { price: number; dayChangePct: number; isin: string | null }>;
+	nativeSignal?: {
+		symbol: string;
+		price: number;
+		isin: string | null;
+		stopLoss?: number;
+		targetPrice?: number;
+		rationale: string;
+		factors: string[];
+	} | null;
+}): {
+	mode: IndiaAllocationMode;
+	symbol: string;
+	price: number;
+	isin: string | null;
+	stopLoss?: number;
+	targetPrice?: number;
+	rationale: string;
+	factors: string[];
+} | null {
+	const score =
+		typeof params.domesticScore === "number" && Number.isFinite(params.domesticScore)
+			? params.domesticScore
+			: null;
+
+	const mode: IndiaAllocationMode =
+		params.regime === "TRENDING_BEARISH" ||
+		params.regime === "HIGH_VOL_STRESS" ||
+		params.regime === "CRISIS_SHOCK" ||
+		params.preferSafeHavenEtfs === true
+			? "SAFE_HAVEN_SHIELD"
+			: params.regime === "CHOPPY_ROTATION" || (score !== null && score < 52)
+				? "DEFENSIVE_BARBELL"
+				: "OFFENSIVE_ALPHA";
+
+	const pickFromPool = (
+		pool: ReadonlyArray<string>,
+		minDayChangePct: number,
+		rationalePrefix: string,
+		tag: string,
+		allowLiquidShieldFallback = false,
+	) => {
+		const avail = pool
+			.filter((sym) => !params.excludedSymbols.has(sym) && params.priceMap.has(sym))
+			.map((sym) => ({ sym, ...params.priceMap.get(sym)! }));
+		if (avail.length === 0) return null;
+
+		const qualifying = avail
+			.filter((c) => c.dayChangePct >= minDayChangePct)
+			.sort((a, b) => b.dayChangePct - a.dayChangePct);
+		const chosen =
+			qualifying[0] ??
+			(allowLiquidShieldFallback
+				? avail.find((c) => c.sym === "LIQUIDBEES") ??
+					avail.sort((a, b) => b.dayChangePct - a.dayChangePct)[0]
+				: null);
+		if (!chosen) return null;
+		return {
+			mode,
+			symbol: chosen.sym,
+			price: chosen.price,
+			isin: chosen.isin,
+			rationale: `${rationalePrefix} (${chosen.sym}, ${chosen.dayChangePct >= 0 ? "+" : ""}${chosen.dayChangePct.toFixed(2)}%)`,
+			factors: [
+				tag,
+				`india_alloc_mode:${mode}`,
+				...(NON_EQUITY_ZERO_STT_ETFS.has(chosen.sym) ? ["zero_stt_etf_ballast"] : []),
+				"live_exchange_ltp",
+				"chinese_wall_isolated",
+			],
+		};
+	};
+
+	if (mode === "SAFE_HAVEN_SHIELD") {
+		return pickFromPool(
+			INDIA_SAFE_HAVEN_ETFS,
+			-0.1,
+			`Safe-Haven Zero-STT Shield [${params.regime}]`,
+			"dynamic_safe_haven_etf_rotation",
+			true,
+		);
+	}
+
+	if (mode === "DEFENSIVE_BARBELL") {
+		if (
+			params.nativeSignal &&
+			!params.excludedSymbols.has(params.nativeSignal.symbol) &&
+			(INDIA_BARBELL_DEFENSIVE_POOL as ReadonlyArray<string>).includes(params.nativeSignal.symbol)
+		) {
+			return {
+				mode,
+				...params.nativeSignal,
+				factors: [...params.nativeSignal.factors, `india_alloc_mode:${mode}`],
+			};
+		}
+		return pickFromPool(
+			INDIA_BARBELL_DEFENSIVE_POOL,
+			-0.25,
+			`Defensive Barbell Rotation [${params.regime}]`,
+			"dynamic_defensive_barbell_rotation",
+			true,
+		);
+	}
+
+	// OFFENSIVE_ALPHA
+	if (
+		params.nativeSignal &&
+		!params.excludedSymbols.has(params.nativeSignal.symbol) &&
+		params.nativeSignal.symbol !== "LIQUIDBEES" &&
+		params.nativeSignal.symbol !== "LIQUIDETF"
+	) {
+		return {
+			mode,
+			...params.nativeSignal,
+			factors: [...params.nativeSignal.factors, `india_alloc_mode:${mode}`],
+		};
+	}
+
+	const offensivePool = [
+		...INDIA_OFFENSIVE_GROWTH_ETFS,
+		"TCS",
+		"HDFCBANK",
+		"INFY",
+		"KOTAKBANK",
+		"MARUTI",
+	];
+	return pickFromPool(
+		offensivePool,
+		0.15,
+		`Offensive Multi-Asset ETF Rotation [${params.regime}]`,
+		"dynamic_offensive_etf_rotation",
+		false,
+	);
+}
+
+/**
+ * Evaluates whether an open cyclical equity holding inside `model-portfolio-core` should be
+ * exited early on a shift into `TRENDING_BEARISH` / `CRISIS_SHOCK` to rotate into safe-haven ETFs.
+ *
+ * Inputs    : engineId, symbol, regime, entryPrice, currentPrice, heldDays.
+ * Outputs   : { shouldExit, reason }.
+ * Edge cases: Never exits non-equity safe-haven ETFs or `PHARMABEES`, nor positions held < 0.5d.
+ */
+export function evaluateDynamicMultiAssetRegimeExit(params: {
+	engineId: string;
+	symbol: string;
+	regime: IntradayMarketRegime;
+	entryPrice: number;
+	currentPrice: number;
+	heldDays: number;
+}): { shouldExit: boolean; reason: string } {
+	const upper = params.symbol.toUpperCase().trim();
+	if (params.engineId !== "model-portfolio-core") {
+		return { shouldExit: false, reason: "Not dynamic multi-asset rotator" };
+	}
+	if (params.regime !== "TRENDING_BEARISH" && params.regime !== "CRISIS_SHOCK") {
+		return { shouldExit: false, reason: "Regime does not require safe-haven rotation" };
+	}
+	if (NON_EQUITY_ZERO_STT_ETFS.has(upper) || upper === "PHARMABEES") {
+		return { shouldExit: false, reason: "Holding is already defensive ballast" };
+	}
+	if (params.heldDays >= 0.5 && params.entryPrice > 0 && params.currentPrice < params.entryPrice * 0.995) {
+		return {
+			shouldExit: true,
+			reason: `Dynamic regime-shift rotation (${params.regime}): exiting lagging cyclical ${upper} at ₹${params.currentPrice.toFixed(2)} to rotate into safe-haven zero-STT ETF ballast`,
+		};
+	}
+	return { shouldExit: false, reason: "Holding still resilient within defensive tolerance" };
 }
 
 /**
@@ -927,16 +1369,100 @@ export function computeVolatilityScaledStops(params: {
 	dayChangePct: number;
 	baselineAtrPct?: number;
 	atrStopMultiplier?: number;
+	realAtrPct?: number | null;
+	isLowVolEtf?: boolean;
 }): { stopLossPrice: number; targetPrice: number; stopDistancePct: number; targetDistancePct: number } {
-	const realizedProxyPct = Math.max(params.baselineAtrPct ?? 1.6, Math.abs(params.dayChangePct));
+	const hasRealAtr =
+		typeof params.realAtrPct === "number" &&
+		Number.isFinite(params.realAtrPct) &&
+		params.realAtrPct > 0;
+	const realizedProxyPct = hasRealAtr
+		? params.realAtrPct!
+		: Math.max(params.baselineAtrPct ?? 1.6, Math.abs(params.dayChangePct));
 	const atrMult = Math.min(2.4, Math.max(1.5, params.atrStopMultiplier ?? 1.8));
-	const stopDistancePct = Number(Math.min(7.5, Math.max(2.5, realizedProxyPct * atrMult)).toFixed(2));
-	const targetDistancePct = Number(Math.min(14.0, Math.max(5.0, realizedProxyPct * 3.2)).toFixed(2));
+	const slMin = params.isLowVolEtf ? 1.2 : 2.5;
+	const slMax = params.isLowVolEtf ? 4.2 : 7.5;
+	const tgtMin = params.isLowVolEtf ? 2.8 : 5.0;
+	const tgtMax = params.isLowVolEtf ? 8.5 : 14.0;
+	const stopDistancePct = Number(
+		Math.min(slMax, Math.max(slMin, realizedProxyPct * atrMult)).toFixed(2),
+	);
+	const targetDistancePct = Number(
+		Math.min(tgtMax, Math.max(tgtMin, realizedProxyPct * 3.2)).toFixed(2),
+	);
 	return {
 		stopLossPrice: Number((params.entryPrice * (1 - stopDistancePct / 100)).toFixed(4)),
 		targetPrice: Number((params.entryPrice * (1 + targetDistancePct / 100)).toFixed(4)),
 		stopDistancePct,
 		targetDistancePct,
+	};
+}
+
+/**
+ * Pre-trade friction-to-reward gate for single-leg equity/ETF delivery entries.
+ *
+ * Purpose   : Prevents churn on setups whose target upside cannot comfortably clear
+ *             round-trip statutory charges (STT/GST/Stamp/Brokerage) and execution slippage.
+ * Inputs    : symbol, segment, entryPrice, targetPrice, quantity, slippageBps, optional
+ *             isDefensiveCashPark and minMultiple (default 4.0x).
+ * Outputs   : { passed, roundTripFrictionInr, expectedGrossProfitInr, rewardToFrictionRatio, reason }.
+ * Edge cases: Exempts `LIQUIDBEES` / `LIQUIDETF` when `isDefensiveCashPark === true`.
+ */
+export function evaluateEquityFrictionExpectancyGate(params: {
+	symbol: string;
+	segment: PaperSegment;
+	entryPrice: number;
+	targetPrice: number;
+	quantity: number;
+	slippageBps: number;
+	isDefensiveCashPark?: boolean;
+	minMultiple?: number;
+}): {
+	passed: boolean;
+	roundTripFrictionInr: number;
+	expectedGrossProfitInr: number;
+	rewardToFrictionRatio: number;
+	reason: string;
+} {
+	const upper = params.symbol.toUpperCase().trim();
+	if (
+		params.isDefensiveCashPark === true &&
+		(upper === "LIQUIDBEES" || upper === "LIQUIDETF")
+	) {
+		return {
+			passed: true,
+			roundTripFrictionInr: 0,
+			expectedGrossProfitInr: 0,
+			rewardToFrictionRatio: 99,
+			reason: `Defensive cash-park shield (${upper}) exempt from reward/friction hurdle`,
+		};
+	}
+
+	const qty = Math.max(1, Math.floor(params.quantity));
+	const buyGross = Math.max(0, params.entryPrice * qty);
+	const sellGross = Math.max(0, params.targetPrice * qty);
+	const buyCharges = computeStatutoryCharges(buyGross, "BUY", params.segment, qty, upper);
+	const sellCharges = computeStatutoryCharges(sellGross, "SELL", params.segment, qty, upper);
+	const roundTripSlippageInr = (buyGross + sellGross) * (Math.max(0, params.slippageBps) / 10_000);
+	const roundTripFrictionInr = Number(
+		(buyCharges.totalCharges + sellCharges.totalCharges + roundTripSlippageInr).toFixed(2),
+	);
+	const expectedGrossProfitInr = Number(Math.max(0, sellGross - buyGross).toFixed(2));
+	const minMultiple = params.minMultiple ?? 4.0;
+	const rewardToFrictionRatio =
+		roundTripFrictionInr > 0
+			? Number((expectedGrossProfitInr / roundTripFrictionInr).toFixed(2))
+			: 99;
+	const passed = expectedGrossProfitInr >= minMultiple * roundTripFrictionInr;
+
+	return {
+		passed,
+		roundTripFrictionInr,
+		expectedGrossProfitInr,
+		rewardToFrictionRatio,
+		reason: passed
+			? `Friction Gate Passed (${upper}): target ₹${expectedGrossProfitInr.toFixed(0)} = ${rewardToFrictionRatio}x RT friction ₹${roundTripFrictionInr.toFixed(0)} (>= ${minMultiple}x)`
+			: `Friction Gate Rejected (${upper}): target ₹${expectedGrossProfitInr.toFixed(0)} = ${rewardToFrictionRatio}x RT friction ₹${roundTripFrictionInr.toFixed(0)} (< ${minMultiple}x hurdle)`,
 	};
 }
 
@@ -1560,12 +2086,23 @@ export function buildSequencedOptionSpreadBasket(params: {
 	expiryTag?: string;
 	lots?: number;
 	regime?: IntradayMarketRegime;
+	breadthRatio?: number;
+	pcr?: number;
 	/** Optional TCA rolling slippage bps override per leg (defaults to DEFAULT_INDIA_SLIPPAGE_BPS) */
 	slippageBpsPerLeg?: number;
 	/** Optional live Upstox option-chain quotes keyed by `${strike}:${CE|PE}` */
 	optionChainQuotes?: ReadonlyMap<
 		string,
-		{ ltp: number; bid: number; ask: number; instrumentKey?: string }
+		{
+			ltp: number;
+			bid: number;
+			ask: number;
+			instrumentKey?: string;
+			delta?: number;
+			iv?: number;
+			pop?: number;
+			oi?: number;
+		}
 	>;
 }): SequencedOptionSpreadPlan {
 	const upper = params.underlying.toUpperCase().trim();
@@ -1601,6 +2138,10 @@ export function buildSequencedOptionSpreadBasket(params: {
 		params.regime === "CHOPPY_ROTATION" ||
 		params.regime === "HIGH_VOL_STRESS" ||
 		params.regime === "CRISIS_SHOCK";
+	const useBearishCreditVertical =
+		params.regime === "TRENDING_BEARISH" && Math.abs(params.dayChangePct) <= 1.8;
+	const useBearishBreakdownDebit =
+		params.regime === "TRENDING_BEARISH" && params.dayChangePct < -1.8;
 	const useCreditVertical =
 		params.regime === "TRENDING_CALM" && Math.abs(params.dayChangePct) <= 1.6;
 
@@ -1645,6 +2186,25 @@ export function buildSequencedOptionSpreadBasket(params: {
 			{ contractSymbol: `${upper}${expiryTag}${wingCeStrike}CE`, instrumentKey: resolveOptionInstrumentKey(wingCeStrike, "CE"), side: "buy", optionType: "CE", strikePrice: wingCeStrike, price: wingCePrem },
 			{ contractSymbol: `${upper}${expiryTag}${wingPeStrike}PE`, instrumentKey: resolveOptionInstrumentKey(wingPeStrike, "PE"), side: "buy", optionType: "PE", strikePrice: wingPeStrike, price: wingPePrem },
 		];
+	} else if (useBearishCreditVertical) {
+		const shortStep = 1;
+		const wingStep = 3;
+		const optType: "CE" = "CE";
+		const shortStrike = atmStrike + spec.strikeStep * shortStep;
+		const wingStrike = atmStrike + spec.strikeStep * wingStep;
+		const shortPrem = resolveOptionPrice(shortStrike, optType, shortStep);
+		const wingPrem = resolveOptionPrice(wingStrike, optType, wingStep);
+
+		strategyName = "Bear Call Credit Spread";
+		structureType = "NET_CREDIT";
+		popPct = 74;
+		widthPoints = spec.strikeStep * (wingStep - shortStep);
+		netCreditOrDebitPerUnit = Math.max(4, shortPrem - wingPrem);
+
+		rawLegs = [
+			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optType}`, instrumentKey: resolveOptionInstrumentKey(shortStrike, optType), side: "sell", optionType: optType, strikePrice: shortStrike, price: shortPrem },
+			{ contractSymbol: `${upper}${expiryTag}${wingStrike}${optType}`, instrumentKey: resolveOptionInstrumentKey(wingStrike, optType), side: "buy", optionType: optType, strikePrice: wingStrike, price: wingPrem },
+		];
 	} else if (useCreditVertical) {
 		const shortStep = 1;
 		const wingStep = 3;
@@ -1670,13 +2230,14 @@ export function buildSequencedOptionSpreadBasket(params: {
 		];
 	} else {
 		// Default / Strong Breakout: Bull Call Spread or Bear Put Spread (100% backward-compatible)
-		const optionType: "CE" | "PE" = isBullish ? "CE" : "PE";
+		const forceBearishDebit = useBearishBreakdownDebit;
+		const optionType: "CE" | "PE" = forceBearishDebit ? "PE" : isBullish ? "CE" : "PE";
 		const hedgeStrike = atmStrike;
-		const shortStrike = isBullish ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
+		const shortStrike = optionType === "CE" ? atmStrike + spec.strikeStep * 2 : atmStrike - spec.strikeStep * 2;
 		const atmPremium = resolveOptionPrice(hedgeStrike, optionType, 0);
 		const otmPremium = resolveOptionPrice(shortStrike, optionType, 2);
 
-		strategyName = isBullish ? "Bull Call Spread" : "Bear Put Spread";
+		strategyName = optionType === "CE" ? "Bull Call Spread" : "Bear Put Spread";
 		structureType = "NET_DEBIT";
 		popPct = 56;
 		widthPoints = spec.strikeStep * 2;
@@ -1687,6 +2248,33 @@ export function buildSequencedOptionSpreadBasket(params: {
 			{ contractSymbol: `${upper}${expiryTag}${shortStrike}${optionType}`, instrumentKey: resolveOptionInstrumentKey(shortStrike, optionType), side: "sell", optionType, strikePrice: shortStrike, price: otmPremium },
 			{ contractSymbol: `${upper}${expiryTag}${hedgeStrike}${optionType}`, instrumentKey: resolveOptionInstrumentKey(hedgeStrike, optionType), side: "buy", optionType, strikePrice: hedgeStrike, price: atmPremium },
 		];
+	}
+
+	// Refine POP from live option-chain Greeks (pop or short-leg delta) when supplied
+	if (params.optionChainQuotes && params.optionChainQuotes.size > 0) {
+		const shortLegs = rawLegs.filter((l) => l.side === "sell");
+		const liveShortQuotes = shortLegs
+			.map((l) => params.optionChainQuotes?.get(`${l.strikePrice}:${l.optionType}`))
+			.filter((q): q is NonNullable<typeof q> => Boolean(q));
+		const popValues = liveShortQuotes
+			.map((q) => q.pop)
+			.filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 40 && v <= 92);
+		const deltaValues = liveShortQuotes
+			.map((q) => q.delta)
+			.filter(
+				(v): v is number =>
+					typeof v === "number" && Number.isFinite(v) && Math.abs(v) > 0 && Math.abs(v) < 0.5,
+			);
+		if (popValues.length === shortLegs.length && shortLegs.length > 0) {
+			const avgPop =
+				structureType === "NET_CREDIT" && shortLegs.length === 2
+					? Math.max(50, Math.min(88, Math.round(popValues[0] + popValues[1] - 100)))
+					: Math.max(50, Math.min(88, Math.round(popValues[0])));
+			popPct = avgPop;
+		} else if (deltaValues.length === shortLegs.length && shortLegs.length > 0) {
+			const sumAbsDelta = deltaValues.reduce((s, d) => s + Math.abs(d), 0);
+			popPct = Math.max(50, Math.min(88, Math.round((1 - sumAbsDelta) * 100)));
+		}
 	}
 
 	const maxRiskPerUnit =
@@ -2591,13 +3179,25 @@ class PropAlgoPaperEngine {
 		const startMs = Date.now();
 		try {
 			const targetSeeds = DEFAULT_ENGINE_SEEDS.filter((seed) => {
-				if (marketFilter === "india") return seed.engineId === "model-portfolio-core";
+				if (marketFilter === "india") {
+					return (
+						seed.engineId === "model-portfolio-core" ||
+						seed.engineId === "potd-tactical-alpha" ||
+						seed.engineId === "bharat-alpha-baskets"
+					);
+				}
 				if (marketFilter === "us") return US_ENGINE_IDS.has(seed.engineId);
-				return seed.engineId === "model-portfolio-core" || US_ENGINE_IDS.has(seed.engineId);
+				return seed.engineId !== "long-short-derivatives";
 			});
-			const regionalSymbols = Array.from(
-				new Set(targetSeeds.flatMap((seed) => [...seed.universe])),
-			);
+			const prioritizedSymbols =
+				marketFilter === "india"
+					? [
+							...INDIA_SAFE_HAVEN_ETFS,
+							...INDIA_OFFENSIVE_GROWTH_ETFS,
+							...targetSeeds.flatMap((seed) => [...seed.universe]),
+						]
+					: targetSeeds.flatMap((seed) => [...seed.universe]);
+			const regionalSymbols = Array.from(new Set(prioritizedSymbols));
 			if (regionalSymbols.length === 0) {
 				return { refreshed: 0, skippedFresh: true };
 			}
@@ -2965,6 +3565,7 @@ class PropAlgoPaperEngine {
 	): Promise<{
 		executedTrades: number;
 		skippedNoPrice: number;
+		noQualifiedSetup?: number;
 		rmsBlocked: number;
 		whipsawBlocked?: number;
 		intradayRegime?: IntradayMarketRegime;
@@ -3018,6 +3619,9 @@ class PropAlgoPaperEngine {
 		await Promise.all([
 			propTradeOutcomeLearner.ensureHydrated(),
 			this.ensureFreshPropUniverseSignals(activeSeeds),
+			typeof centralMacroContextBus.getLiveContext === "function"
+				? centralMacroContextBus.getLiveContext().catch(() => null)
+				: Promise.resolve(null),
 		]);
 		const activeEngineIds = new Set<string>(activeSeeds.map((s) => s.engineId));
 		const openPosSymbols = (await db.select({ engineId: propPaperPositions.engineId, symbol: propPaperPositions.symbol }).from(propPaperPositions))
@@ -3055,10 +3659,12 @@ class PropAlgoPaperEngine {
 
 		let executedTrades = 0;
 		let skippedNoPrice = 0;
+		let noQualifiedSetup = 0;
 		const unresolvedSymbols = new Set<string>();
 		let rmsBlocked = 0;
 		let whipsawBlocked = 0;
 		const cycleStamp = new Date().toISOString().slice(0, 16); // minute-level idempotency window
+		const cmcbSnapshot = centralMacroContextBus.getSynchronousSnapshot();
 
 		for (const seed of activeSeeds) {
 			const account = accounts.find((a) => a.engineId === seed.engineId);
@@ -3094,17 +3700,26 @@ class PropAlgoPaperEngine {
 				});
 			}
 
-			// 1a) Atomic multi-leg option spread MTM & exit (55% Credit Harvester + 14:45 IST Expiry STT Guard + Short-First Unwind)
+			// 1a) Atomic multi-leg option spread MTM & exit grouped INDEPENDENTLY per underlying (supports dual-underlying NIFTY + BANKNIFTY)
 			const isOptionContract = (sym: string) => /^[A-Z]+\d{4}\d+(CE|PE)$/i.test(sym);
 			const optionPositions = openPositions.filter((p) => isOptionContract(p.symbol));
 			const equityPositions = openPositions.filter((p) => !isOptionContract(p.symbol));
 
-			if (optionPositions.length > 0) {
+			const optionGroupsByUnderlying = new Map<string, typeof optionPositions>();
+			for (const optPos of optionPositions) {
+				const uMatch = optPos.symbol.toUpperCase().match(/^([A-Z]+)\d{4}\d+(CE|PE)$/);
+				const undKey = uMatch?.[1] ?? "UNKNOWN";
+				const grp = optionGroupsByUnderlying.get(undKey) ?? [];
+				grp.push(optPos);
+				optionGroupsByUnderlying.set(undKey, grp);
+			}
+
+			for (const [, underlyingOptionPositions] of optionGroupsByUnderlying.entries()) {
 				const markedLegs: Array<{
 					pos: (typeof optionPositions)[number];
 					markPrice: number;
 				}> = [];
-				for (const optPos of optionPositions) {
+				for (const optPos of underlyingOptionPositions) {
 					const uMatch = optPos.symbol.toUpperCase().match(/^([A-Z]+)\d{4}\d+(CE|PE)$/);
 					const underlyingSym = uMatch?.[1] ?? "";
 					const spotQ = priceMap.get(underlyingSym);
@@ -3126,7 +3741,7 @@ class PropAlgoPaperEngine {
 					}
 				}
 
-				if (markedLegs.length === optionPositions.length) {
+				if (markedLegs.length === underlyingOptionPositions.length) {
 					const baseSpreadExit = evaluateOptionSpreadExit({
 						legs: markedLegs.map(({ pos, markPrice }) => ({
 							symbol: pos.symbol,
@@ -3365,11 +3980,20 @@ class PropAlgoPaperEngine {
 						.set({ stopLoss: sl.toFixed(4), updatedAt: new Date() })
 						.where(eq(propPaperPositions.id, pos.id));
 				}
+				const regimeRotationExit = evaluateDynamicMultiAssetRegimeExit({
+					engineId: seed.engineId,
+					symbol: pos.symbol,
+					regime: intradayRegime.regime,
+					entryPrice: entry,
+					currentPrice: quote.price,
+					heldDays,
+				});
 				const shouldExit =
 					profitTargetKill ||
 					(sl > 0 && quote.price <= sl) ||
 					(tgt > 0 && quote.price >= tgt) ||
-					timeStopEval.shouldExit;
+					timeStopEval.shouldExit ||
+					regimeRotationExit.shouldExit;
 
 				if (shouldExit) {
 					const reason = forceDailyLiquidate
@@ -3380,7 +4004,9 @@ class PropAlgoPaperEngine {
 								? `Stop-loss triggered at ₹${quote.price.toFixed(2)} (SL ₹${sl.toFixed(2)})`
 								: tgt > 0 && quote.price >= tgt
 									? `Target achieved at ₹${quote.price.toFixed(2)} (Target ₹${tgt.toFixed(2)})`
-									: timeStopEval.reason;
+									: regimeRotationExit.shouldExit
+										? regimeRotationExit.reason
+										: timeStopEval.reason;
 					const latestExitAcc =
 						(
 							await db
@@ -3447,81 +4073,125 @@ class PropAlgoPaperEngine {
 					status: "blocked",
 				});
 			} else if (seed.engineId === "long-short-derivatives") {
-				// Strictly locked to multi-leg hedged NSE F&O option spreads — never falls through to single-leg spot/equity buys
-				if (openOptionCount === 0) {
+				// Strictly locked to multi-leg hedged NSE F&O option spreads — supports up to 2 concurrent uncorrelated underlyings (NIFTY + BANKNIFTY)
+				const activeOptionUnderlyings = new Set<string>();
+				for (const p of refreshedPositions) {
+					const m = p.symbol.toUpperCase().match(/^([A-Z]+)\d{4}\d+(CE|PE)$/);
+					if (m?.[1]) activeOptionUnderlyings.add(m[1]);
+				}
+				if (activeOptionUnderlyings.size < 2) {
 					const freshAccount = (
 						await db
 							.select()
-						.from(propPaperAccounts)
-						.where(eq(propPaperAccounts.engineId, seed.engineId))
-						.limit(1)
-				)[0];
-				const indexSym = priceMap.has("NIFTY")
-					? "NIFTY"
-					: priceMap.has("BANKNIFTY")
-						? "BANKNIFTY"
-						: seed.universe.find((u) => priceMap.has(u));
-				const spotQuote = indexSym ? priceMap.get(indexSym) : undefined;
+							.from(propPaperAccounts)
+							.where(eq(propPaperAccounts.engineId, seed.engineId))
+							.limit(1)
+					)[0];
+					const preferredUnderlyings = ["NIFTY", "BANKNIFTY"];
+					let indexSym = preferredUnderlyings.find(
+						(u) => !activeOptionUnderlyings.has(u) && priceMap.has(u),
+					);
+					if (!indexSym) {
+						// Fallback: check OU cointegrated stock option underlyings via longShortAlgoEngine
+						try {
+							const { longShortAlgoEngine } = await import("./derivatives/long-short-algo-engine");
+							const ouSignals = await longShortAlgoEngine.getActiveSignals();
+							const pairSym = ouSignals
+								.flatMap((sig) => sig.legs.map((l) => l.symbol))
+								.find((s) => !activeOptionUnderlyings.has(s) && priceMap.has(s));
+							indexSym = pairSym ?? seed.universe.find((u) => !activeOptionUnderlyings.has(u) && priceMap.has(u));
+						} catch {
+							indexSym = seed.universe.find((u) => !activeOptionUnderlyings.has(u) && priceMap.has(u));
+						}
+					}
+					const spotQuote = indexSym ? priceMap.get(indexSym) : undefined;
 
-				if (freshAccount && indexSym && spotQuote) {
-					// Pull live Upstox NSE Option Chain (5s/300s Redis-cached) when available, binding official NSE_FO instrument_key
-					const liveOptionQuotes = new Map<
-						string,
-						{ ltp: number; bid: number; ask: number; instrumentKey?: string }
-					>();
-					try {
-						const { upstoxMarketDataService } = await import("./upstox-market-data-service");
-						if (upstoxMarketDataService.isReady()) {
-							const chainRes = await upstoxMarketDataService.getOptionChain(indexSym);
-							if (chainRes.success && Array.isArray(chainRes.data)) {
-								for (const row of chainRes.data) {
-									const k = Math.round(Number(row.strike_price));
-									if (row.call_options?.market_data?.ltp) {
-										liveOptionQuotes.set(`${k}:CE`, {
-											ltp: row.call_options.market_data.ltp,
-											bid: row.call_options.market_data.bid_price ?? 0,
-											ask: row.call_options.market_data.ask_price ?? 0,
-											instrumentKey: row.call_options.instrument_key,
-										});
-									}
-									if (row.put_options?.market_data?.ltp) {
-										liveOptionQuotes.set(`${k}:PE`, {
-											ltp: row.put_options.market_data.ltp,
-											bid: row.put_options.market_data.bid_price ?? 0,
-											ask: row.put_options.market_data.ask_price ?? 0,
-											instrumentKey: row.put_options.instrument_key,
-										});
+					if (freshAccount && indexSym && spotQuote) {
+						// Pull live Upstox NSE Option Chain (5s/300s Redis-cached) with Greeks (delta, iv, pop, oi) & official NSE_FO instrument_key
+						const liveOptionQuotes = new Map<
+							string,
+							{
+								ltp: number;
+								bid: number;
+								ask: number;
+								instrumentKey?: string;
+								delta?: number;
+								iv?: number;
+								pop?: number;
+								oi?: number;
+							}
+						>();
+						let livePcr: number | undefined;
+						try {
+							const { upstoxMarketDataService } = await import("./upstox-market-data-service");
+							if (upstoxMarketDataService.isReady()) {
+								const chainRes = await upstoxMarketDataService.getOptionChain(indexSym);
+								if (chainRes.success && Array.isArray(chainRes.data)) {
+									for (const row of chainRes.data) {
+										const k = Math.round(Number(row.strike_price));
+										if (livePcr === undefined && typeof row.pcr === "number" && Number.isFinite(row.pcr)) {
+											livePcr = row.pcr;
+										}
+										if (row.call_options?.market_data?.ltp) {
+											liveOptionQuotes.set(`${k}:CE`, {
+												ltp: row.call_options.market_data.ltp,
+												bid: row.call_options.market_data.bid_price ?? 0,
+												ask: row.call_options.market_data.ask_price ?? 0,
+												instrumentKey: row.call_options.instrument_key,
+												delta: row.call_options.option_greeks?.delta,
+												iv: row.call_options.option_greeks?.iv,
+												pop: row.call_options.option_greeks?.pop,
+												oi: row.call_options.market_data.oi,
+											});
+										}
+										if (row.put_options?.market_data?.ltp) {
+											liveOptionQuotes.set(`${k}:PE`, {
+												ltp: row.put_options.market_data.ltp,
+												bid: row.put_options.market_data.bid_price ?? 0,
+												ask: row.put_options.market_data.ask_price ?? 0,
+												instrumentKey: row.put_options.instrument_key,
+												delta: row.put_options.option_greeks?.delta,
+												iv: row.put_options.option_greeks?.iv,
+												pop: row.put_options.option_greeks?.pop,
+												oi: row.put_options.market_data.oi,
+											});
+										}
 									}
 								}
 							}
+						} catch {
+							/* non-fatal fallback to deterministic VRP curve in paper mode */
 						}
-					} catch {
-						/* non-fatal fallback to deterministic VRP curve in paper mode */
-					}
 
-					const eventGuard = evaluateMacroEventRiskMultiplier();
-					const spreadModifiers = propTradeOutcomeLearner.getEntryModifiersSync({
-						engineId: seed.engineId,
-						signalSource: "MULTI_LEG_OPTION_SPREAD",
-						regime: intradayRegime.regime,
-						segment: "NSE_FO",
-					});
-					const effectiveSpreadMult = Math.min(
-						1.15,
-						Math.max(0.35, sizingMultiplier * profitTargetGuard.multiplier * spreadModifiers.combinedMultiplier),
-					);
-					const spreadPlan = buildSequencedOptionSpreadBasket({
-						underlying: indexSym,
-						spotPrice: spotQuote.price,
-						dayChangePct: spotQuote.dayChangePct,
-						availableCapitalInr: Number(freshAccount.cashBalance) * effectiveSpreadMult,
-						regime:
-							eventGuard.forceDefinedRiskWings || profitTargetGuard.forceDefinedRisk
-								? "HIGH_VOL_STRESS"
-								: intradayRegime.regime,
-						slippageBpsPerLeg: spreadModifiers.effectiveSlippageBps,
-						optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
-					});
+						const eventGuard = evaluateMacroEventRiskMultiplier();
+						const spreadModifiers = propTradeOutcomeLearner.getEntryModifiersSync({
+							engineId: seed.engineId,
+							signalSource: "MULTI_LEG_OPTION_SPREAD",
+							regime: intradayRegime.regime,
+							segment: "NSE_FO",
+						});
+						const effectiveSpreadMult = Math.min(
+							1.15,
+							Math.max(0.35, sizingMultiplier * profitTargetGuard.multiplier * spreadModifiers.combinedMultiplier),
+						);
+						const perBasketCapital =
+							activeOptionUnderlyings.size === 0
+								? Number(freshAccount.cashBalance) * 0.55 * effectiveSpreadMult
+								: Number(freshAccount.cashBalance) * effectiveSpreadMult;
+						const spreadPlan = buildSequencedOptionSpreadBasket({
+							underlying: indexSym,
+							spotPrice: spotQuote.price,
+							dayChangePct: spotQuote.dayChangePct,
+							availableCapitalInr: perBasketCapital,
+							regime:
+								eventGuard.forceDefinedRiskWings || profitTargetGuard.forceDefinedRisk
+									? "HIGH_VOL_STRESS"
+									: intradayRegime.regime,
+							breadthRatio: intradayRegime.breadthRatio,
+							pcr: livePcr,
+							slippageBpsPerLeg: spreadModifiers.effectiveSlippageBps,
+							optionChainQuotes: liveOptionQuotes.size > 0 ? liveOptionQuotes : undefined,
+						});
 
 					const isSpreadBrokerRouted =
 						freshAccount.executionMode === "UPSTOX_SANDBOX" ||
@@ -3754,16 +4424,41 @@ class PropAlgoPaperEngine {
 					.filter((sym) => !excludedSymbols.has(sym) && priceMap.has(sym))
 					.map((sym) => ({ sym, ...priceMap.get(sym)! }));
 
+				const domesticPreCheck = evaluateIndiaDomesticMacroOverlay({
+					market: seed.market,
+					engineId: seed.engineId,
+					domesticScore: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.domesticScore,
+					domesticRegime: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.domesticRegime,
+					fiiCashNetCr: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.fiiCashNetCr,
+					diiAbsorptionRatio: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.diiAbsorptionRatio,
+					fiiFavoredSectors: cmcbSnapshot.isDegraded ? [] : cmcbSnapshot.fiiFavoredSectors,
+					fiiPrunedSectors: cmcbSnapshot.isDegraded ? [] : cmcbSnapshot.fiiPrunedSectors,
+				});
+
 				const chosen =
-					nativePick ??
-					selectStrategyDifferentiatedFallback({
-						engineId: seed.engineId,
-						engineName: seed.engineName,
-						candidates: universeQuotes,
-					});
+					seed.engineId === "model-portfolio-core"
+						? selectDynamicIndiaMultiAssetCandidate({
+								regime: intradayRegime.regime,
+								preferSafeHavenEtfs: domesticPreCheck.preferSafeHavenEtfs,
+								domesticScore: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.domesticScore,
+								excludedSymbols,
+								priceMap,
+								nativeSignal: nativePick,
+							})
+						: nativePick ??
+							selectStrategyDifferentiatedFallback({
+								engineId: seed.engineId,
+								engineName: seed.engineName,
+								candidates: universeQuotes,
+								regime: intradayRegime.regime,
+							});
 
 				if (!chosen) {
-					skippedNoPrice++;
+					if (universeQuotes.length === 0) {
+						skippedNoPrice++;
+					} else {
+						noQualifiedSetup++;
+					}
 				} else {
 					// Cross-engine UICS Quarantine Gate: never open BUY on adversely quarantined securities
 					const uicsGate = await unifiedInstrumentConsensusService
@@ -3823,6 +4518,18 @@ class PropAlgoPaperEngine {
 						segment: seed.segment,
 					});
 
+					const domesticOverlay = evaluateIndiaDomesticMacroOverlay({
+						market: seed.market,
+						engineId: seed.engineId,
+						symbol: chosen.symbol,
+						domesticScore: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.domesticScore,
+						domesticRegime: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.domesticRegime,
+						fiiCashNetCr: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.fiiCashNetCr,
+						diiAbsorptionRatio: cmcbSnapshot.isDegraded ? null : cmcbSnapshot.diiAbsorptionRatio,
+						fiiFavoredSectors: cmcbSnapshot.isDegraded ? [] : cmcbSnapshot.fiiFavoredSectors,
+						fiiPrunedSectors: cmcbSnapshot.isDegraded ? [] : cmcbSnapshot.fiiPrunedSectors,
+					});
+
 					const eventGuard = evaluateMacroEventRiskMultiplier();
 					const maxLegNotional =
 						Number(freshAccount.initialCapital) * MAX_SINGLE_LEG_CAPITAL_PCT;
@@ -3830,9 +4537,10 @@ class PropAlgoPaperEngine {
 						Number(freshAccount.cashBalance) * 0.95,
 						maxLegNotional,
 					);
-					// Apply institutional volatility-targeted regime + macro event + closed-loop learner modifiers (strictly capped at 25% SOP leg ceiling)
+					// Apply institutional volatility-targeted regime + domestic macro + macro event + closed-loop learner modifiers (strictly capped at 25% SOP leg ceiling)
 					const combinedDynamicMult =
 						sizingMultiplier *
+						domesticOverlay.multiplier *
 						eventGuard.multiplier *
 						profitTargetGuard.multiplier *
 						entryModifiers.combinedMultiplier;
@@ -3858,11 +4566,45 @@ class PropAlgoPaperEngine {
 						openPositions: regionalPositions,
 					});
 
+					// Lookup real 14-day ATR% from latest pending algo_signals.factors when available
+					let realAtrPct: number | null = null;
+					try {
+						const atrRows = await readDb
+							.select({ factors: algoSignals.factors })
+							.from(algoSignals)
+							.where(and(eq(algoSignals.symbol, chosen.symbol), eq(algoSignals.status, "pending")))
+							.orderBy(desc(algoSignals.createdAt))
+							.limit(1);
+						const fObj = (atrRows[0]?.factors as Record<string, unknown> | null) ?? null;
+						const rawAtr = Number(fObj?.atr14 ?? 0);
+						if (Number.isFinite(rawAtr) && rawAtr > 0 && chosen.price > 0) {
+							realAtrPct = (rawAtr / chosen.price) * 100;
+						}
+					} catch {
+						/* non-fatal fallback to volatility proxy */
+					}
+
+					const isLowVolEtf = NON_EQUITY_ZERO_STT_ETFS.has(chosen.symbol.toUpperCase());
 					const chosenDayChange = priceMap.get(chosen.symbol)?.dayChangePct ?? 0;
 					const volStops = computeVolatilityScaledStops({
 						entryPrice: chosen.price,
 						dayChangePct: chosenDayChange,
 						atrStopMultiplier: entryModifiers.atrStopMultiplier,
+						realAtrPct,
+						isLowVolEtf,
+					});
+
+					const effectiveTarget = chosen.targetPrice ?? volStops.targetPrice;
+					const frictionGate = evaluateEquityFrictionExpectancyGate({
+						symbol: chosen.symbol,
+						segment: seed.segment,
+						entryPrice: chosen.price,
+						targetPrice: effectiveTarget,
+						quantity: Math.max(1, qty),
+						slippageBps,
+						isDefensiveCashPark:
+							seed.engineId === "model-portfolio-core" &&
+							(chosen.symbol === "LIQUIDBEES" || chosen.symbol === "LIQUIDETF"),
 					});
 
 					if (!concGuard.allowed) {
@@ -3875,6 +4617,15 @@ class PropAlgoPaperEngine {
 							sectorSharePct: concGuard.sectorSharePct,
 							reason: concGuard.reason,
 						});
+					} else if (!frictionGate.passed) {
+						noQualifiedSetup++;
+						logger.info("[PropAlgoPaperEngine] Skipped entry failing 4x friction expectancy gate", {
+							event: "PROP_PAPER_FRICTION_GATE_SKIPPED",
+							engineId: seed.engineId,
+							symbol: chosen.symbol,
+							rewardToFrictionRatio: frictionGate.rewardToFrictionRatio,
+							roundTripFrictionInr: frictionGate.roundTripFrictionInr,
+						});
 					} else if (qty >= 1) {
 						const ok = await this.executeSimulatedFill({
 							account: freshAccount,
@@ -3885,12 +4636,13 @@ class PropAlgoPaperEngine {
 							quantity: qty,
 							signalPrice: chosen.price,
 							stopLossOverride: chosen.stopLoss ?? volStops.stopLossPrice,
-							targetPriceOverride: chosen.targetPrice ?? volStops.targetPrice,
+							targetPriceOverride: effectiveTarget,
 							slippageBpsOverride: entryModifiers.effectiveSlippageBps,
-							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${entryModifiers.combinedMultiplier.toFixed(2)}x (${entryModifiers.posture}, src=${entryModifiers.signalSourceMultiplier.toFixed(2)}x, reg=${entryModifiers.regimeMultiplier.toFixed(2)}x), TCA: ${entryModifiers.effectiveSlippageBps}bps, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%]`,
+							rationale: `${chosen.rationale} [Regime: ${intradayRegime.regime}, DMIE: ${domesticOverlay.posture}(${domesticOverlay.multiplier.toFixed(2)}x), Vol-Target: ${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x, Learned: ${entryModifiers.combinedMultiplier.toFixed(2)}x (${entryModifiers.posture}, src=${entryModifiers.signalSourceMultiplier.toFixed(2)}x, reg=${entryModifiers.regimeMultiplier.toFixed(2)}x), TCA: ${entryModifiers.effectiveSlippageBps}bps, ATR-SL: -${volStops.stopDistancePct}%/+${volStops.targetDistancePct}%${realAtrPct ? " (14D)" : ""}]`,
 							factors: [
 								...chosen.factors,
 								`intraday_regime:${intradayRegime.regime}`,
+								`domestic_macro:${domesticOverlay.posture}:${domesticOverlay.multiplier.toFixed(2)}x`,
 								`vol_target_mult:${(sizingMultiplier * eventGuard.multiplier).toFixed(2)}x`,
 								`learned_posture:${entryModifiers.posture}:${entryModifiers.combinedMultiplier.toFixed(2)}x`,
 								`learned_source_mult:${entryModifiers.signalSourceMultiplier.toFixed(2)}x`,
@@ -3898,6 +4650,7 @@ class PropAlgoPaperEngine {
 								`tca_slippage_bps:${entryModifiers.effectiveSlippageBps}`,
 								`profit_target:${profitTargetGuard.state}:${profitTargetGuard.multiplier.toFixed(2)}x`,
 								`atr_scaled_sl_${volStops.stopDistancePct}pct`,
+								"friction_gate_4x_verified",
 								"desk_concentration_20pct_verified",
 							],
 							idempotencyKey: `${seed.engineId}:BUY:${chosen.symbol}:${cycleStamp}`,
@@ -3945,6 +4698,7 @@ class PropAlgoPaperEngine {
 			usdInrRate: this.liveUsdInrRate,
 			executedTrades,
 			skippedNoPrice,
+			noQualifiedSetup,
 			...(unresolvedSymbols.size > 0 ? { unresolvedSymbols: Array.from(unresolvedSymbols) } : {}),
 			rmsBlocked,
 			whipsawBlocked,
@@ -3958,6 +4712,7 @@ class PropAlgoPaperEngine {
 		return {
 			executedTrades,
 			skippedNoPrice,
+			noQualifiedSetup,
 			rmsBlocked,
 			whipsawBlocked,
 			intradayRegime: intradayRegime.regime,
@@ -4550,7 +5305,7 @@ class PropAlgoPaperEngine {
 		}
 
 		const grossValue = fillPrice * effectiveQuantity;
-		const charges = computeStatutoryCharges(grossValue, action, segment, effectiveQuantity);
+		const charges = computeStatutoryCharges(grossValue, action, segment, effectiveQuantity, symbol);
 
 		const rmsAudit: RmsAuditDetails = {
 			singleLegCapPassed:
@@ -5184,11 +5939,47 @@ class PropAlgoPaperEngine {
 			.reduce((s, a) => s + Math.abs(Number(a.marketValue)), 0);
 		const driftTelemetry = evaluatePropDeskDrift(accounts);
 		const intradayRegime = this.lastRegimeSnapshot ?? classifyIntradayMarketRegime([]);
+		const cmcb = centralMacroContextBus.getSynchronousSnapshot();
+		const domesticStress =
+			!cmcb.isDegraded &&
+			(cmcb.domesticRegime === "DOMESTIC_LIQUIDITY_STRESS" ||
+				(typeof cmcb.domesticScore === "number" && cmcb.domesticScore < 45) ||
+				(cmcb.fiiCashNetCr < -1500 && cmcb.diiAbsorptionRatio < 0.85));
+		const indiaAllocationMode: IndiaAllocationMode =
+			intradayRegime.regime === "TRENDING_BEARISH" ||
+			intradayRegime.regime === "HIGH_VOL_STRESS" ||
+			intradayRegime.regime === "CRISIS_SHOCK" ||
+			domesticStress
+				? "SAFE_HAVEN_SHIELD"
+				: intradayRegime.regime === "CHOPPY_ROTATION" ||
+					  (!cmcb.isDegraded && typeof cmcb.domesticScore === "number" && cmcb.domesticScore < 52)
+					? "DEFENSIVE_BARBELL"
+					: "OFFENSIVE_ALPHA";
+		const baselineUsdInr = USD_INR_RATE;
+		const usFxReturnContributionPct = Number(
+			(((this.liveUsdInrRate - baselineUsdInr) / Math.max(1, baselineUsdInr)) * 100).toFixed(2),
+		);
 
 		return {
 			marketFilter: market,
 			usdInrRate: this.liveUsdInrRate,
 			intradayRegime,
+			dynamicStrategyContext: {
+				activeRegime: intradayRegime.regime,
+				indiaAllocationMode,
+				domesticMacro: {
+					domesticScore: cmcb.isDegraded ? null : (cmcb.domesticScore ?? null),
+					domesticRegime: cmcb.isDegraded ? null : (cmcb.domesticRegime ?? null),
+					fiiCashNetCr: cmcb.isDegraded ? null : cmcb.fiiCashNetCr,
+					diiAbsorptionRatio: cmcb.isDegraded ? null : cmcb.diiAbsorptionRatio,
+					indiaVix: cmcb.isDegraded ? null : (cmcb.indiaVix ?? null),
+				},
+				fxAttribution: {
+					baselineUsdInr,
+					liveUsdInr: this.liveUsdInrRate,
+					usFxReturnContributionPct,
+				},
+			},
 			driftFindings: driftTelemetry.driftFindings,
 			totalInitialCapital: Number(totalInitial.toFixed(2)),
 			totalEquity: Number(totalEquity.toFixed(2)),
@@ -5727,6 +6518,7 @@ export function evaluatePropDeskDrift(accounts: PropPaperAccount[]): PropDeskLea
 
 export type IntradayMarketRegime =
 	| "TRENDING_CALM"
+	| "TRENDING_BEARISH"
 	| "CHOPPY_ROTATION"
 	| "HIGH_VOL_STRESS"
 	| "CRISIS_SHOCK";
@@ -5794,6 +6586,15 @@ export function classifyIntradayMarketRegime(
 			rationale: `Choppy mixed breadth (${(breadthRatio * 100).toFixed(0)}% advancers, ${avgAbsMovePct.toFixed(2)}% dispersion) — throttling momentum, tilting to mean-reversion/hedged pods`,
 		};
 	}
+	if (avgAbsMovePct >= 0.4 && breadthRatio <= 0.35) {
+		return {
+			regime: "TRENDING_BEARISH",
+			avgAbsMovePct,
+			breadthRatio,
+			sampleSize: valid.length,
+			rationale: `Broad bearish breadth (${(breadthRatio * 100).toFixed(0)}% advancers, ${avgAbsMovePct.toFixed(2)}% dispersion) — halting momentum longs, rotating to zero-STT safe-haven ETFs & bearish/hedged F&O spreads`,
+		};
+	}
 	return {
 		regime: "TRENDING_CALM",
 		avgAbsMovePct,
@@ -5817,19 +6618,29 @@ export function getInstitutionalRegimeSizingMultiplier(
 	const isMomentum =
 		engineId === "potd-tactical-alpha" || engineId === "alpaca-us-momentum";
 	const isHedgedSpread = engineId === "long-short-derivatives";
+	const isMultiAssetRotator = engineId === "model-portfolio-core";
 	const isDefensiveMeanRev =
 		engineId === "alpaca-us-mean-reversion" ||
 		engineId === "alpaca-us-bluechip-reversion" ||
 		engineId === "alpaca-us-etf-rotation";
 
 	if (regime === "CRISIS_SHOCK") {
+		if (isMultiAssetRotator) return 0.75; // Safe-haven LIQUIDBEES/GOLDBEES shield
 		if (isHedgedSpread || isDefensiveMeanRev) return 0.35;
 		return 0.0;
 	}
 	if (regime === "HIGH_VOL_STRESS") {
+		if (isMultiAssetRotator) return 1.0; // Rotates strictly to safe-haven ETFs
 		if (isMomentum) return 0.45;
 		if (isHedgedSpread || isDefensiveMeanRev) return 0.85;
 		return 0.6;
+	}
+	if (regime === "TRENDING_BEARISH") {
+		if (isMomentum) return 0.0;
+		if (isHedgedSpread) return 1.15;
+		if (isMultiAssetRotator) return 1.1; // Safe-haven zero-STT ETF rotation boost
+		if (isDefensiveMeanRev) return 0.9;
+		return 0.35;
 	}
 	if (regime === "CHOPPY_ROTATION") {
 		if (isMomentum) return 0.6;

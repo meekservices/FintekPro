@@ -164,6 +164,38 @@ export function calibrateModelPortfolioAlgoParams(
   };
 }
 
+/**
+ * Adjusts model-portfolio execution slippage and drift bands by asset-tier friction profile.
+ *
+ * Purpose   : Allows tighter rebalancing on zero-STT ETFs while preventing costly churn on mid/small PMS baskets.
+ * Inputs    : base ({ slippageTolerancePct, driftThresholdPct }), tier ("zero_stt_etf" | "large_cap_equity" | "mid_small_pms").
+ * Outputs   : Bounded tier-adjusted { slippageTolerancePct ∈ [0.10, 0.75], driftThresholdPct ∈ [2.5, 8.0] }.
+ * Edge cases: Always clamps both outputs within regulatory/SOP envelopes.
+ */
+export function resolveTierAdjustedAlgoParams(
+  base: { slippageTolerancePct: number; driftThresholdPct: number },
+  tier: "zero_stt_etf" | "large_cap_equity" | "mid_small_pms",
+): { slippageTolerancePct: number; driftThresholdPct: number } {
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  if (tier === "zero_stt_etf") {
+    return {
+      slippageTolerancePct: clamp(r2(base.slippageTolerancePct * 0.8), 0.1, 0.75),
+      driftThresholdPct: clamp(r2(base.driftThresholdPct - 0.75), 2.5, 8.0),
+    };
+  }
+  if (tier === "mid_small_pms") {
+    return {
+      slippageTolerancePct: clamp(r2(base.slippageTolerancePct * 1.15), 0.1, 0.75),
+      driftThresholdPct: clamp(r2(base.driftThresholdPct + 1.0), 2.5, 8.0),
+    };
+  }
+  return {
+    slippageTolerancePct: clamp(r2(base.slippageTolerancePct), 0.1, 0.75),
+    driftThresholdPct: clamp(r2(base.driftThresholdPct), 2.5, 8.0),
+  };
+}
+
 export const ALGO_DISCLAIMER =
   "⚠️ Algorithmic execution is enabled strictly for this model portfolio. " +
   "All transactions adhere to SEBI Investment Adviser Regulations and pre-trade Risk Management System (RMS) limits. " +

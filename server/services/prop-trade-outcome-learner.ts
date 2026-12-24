@@ -29,6 +29,7 @@ export type PropSignalSourceBucket =
 	| "NATIVE_FACTOR_BASKET"
 	| "NATIVE_ALGO_SIGNALS"
 	| "MULTI_LEG_OPTION_SPREAD"
+	| "DYNAMIC_MULTI_ASSET_ETF"
 	| "STRATEGY_FALLBACK"
 	| "OTHER";
 
@@ -40,6 +41,7 @@ export type PropExitReasonBucket =
 	| "SPREAD_STOP_LOSS"
 	| "EXPIRY_1445_STT_GUARD"
 	| "PROFIT_TARGET_KILL"
+	| "REGIME_ROTATION_EXIT"
 	| "OTHER_EXIT";
 
 export interface EngineAdaptiveCalibration {
@@ -55,7 +57,13 @@ export interface EngineAdaptiveCalibration {
 	adaptiveSizingMultiplier: number;
 	adaptiveAtrStopMultiplier: number;
 	sampleConfidence: number;
-	posture: "baseline_incubating" | "defensive_dampening" | "whipsaw_wider_stops" | "high_conviction_boost" | "steady_optimal";
+	posture:
+		| "baseline_incubating"
+		| "defensive_dampening"
+		| "whipsaw_wider_stops"
+		| "friction_wider_stops"
+		| "high_conviction_boost"
+		| "steady_optimal";
 	rationale: string;
 }
 
@@ -124,6 +132,14 @@ export function classifyPropSignalSource(factors: ReadonlyArray<string> | null |
 		return "MULTI_LEG_OPTION_SPREAD";
 	}
 	if (
+		joined.includes("dynamic_safe_haven_etf_rotation") ||
+		joined.includes("dynamic_defensive_barbell_rotation") ||
+		joined.includes("dynamic_offensive_etf_rotation") ||
+		joined.includes("india_alloc_mode:")
+	) {
+		return "DYNAMIC_MULTI_ASSET_ETF";
+	}
+	if (
 		joined.includes("session_momentum_rank") ||
 		joined.includes("strategy_differentiated_fallback")
 	) {
@@ -155,6 +171,7 @@ export function classifyPropExitReason(
 	if (r.includes("credit spread stop-loss") || r.includes("debit spread 50% risk cap") || f.includes("spread_stop_loss")) {
 		return "SPREAD_STOP_LOSS";
 	}
+	if (r.includes("dynamic regime-shift rotation")) return "REGIME_ROTATION_EXIT";
 	if (r.includes("kill-switch")) return "PROFIT_TARGET_KILL";
 	if (r.includes("target achieved")) return "TARGET_HIT";
 	if (r.includes("stop-loss triggered")) return "STOP_LOSS";
@@ -378,6 +395,11 @@ export function computePropClosedLoopLearning(params: {
 				atrMult = 1.8;
 				posture = "high_conviction_boost";
 				rationale = `Validated positive expectancy (PF ${profitFactor.toFixed(2)}, WR ${winRatePct.toFixed(1)}% across ${stats.closed} trades): boosted sizing to 1.10x (within 25% SOP leg cap).`;
+			} else if (stats.closed >= 6 && frictionToGrossProfitPct > 35) {
+				sizingMult = 0.88;
+				atrMult = 2.05;
+				posture = "friction_wider_stops";
+				rationale = `High statutory/slippage friction drag (${frictionToGrossProfitPct.toFixed(1)}% of gross profit across ${stats.closed} exits): widened ATR stop to 2.05x & scaled size to 0.88x to cut turnover.`;
 			} else {
 				sizingMult = 1.0;
 				atrMult = 1.8;
@@ -428,6 +450,7 @@ export function computePropClosedLoopLearning(params: {
 		NATIVE_FACTOR_BASKET: 1.0,
 		NATIVE_ALGO_SIGNALS: 1.0,
 		MULTI_LEG_OPTION_SPREAD: 1.0,
+		DYNAMIC_MULTI_ASSET_ETF: 1.0,
 		STRATEGY_FALLBACK: 1.0,
 		OTHER: 1.0,
 	};
