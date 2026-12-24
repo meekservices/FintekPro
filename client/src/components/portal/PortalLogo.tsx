@@ -43,6 +43,7 @@ const LOGO_MAP: Record<string, string> = {
 	agent: partnerLogoImg,
 	partner: partnerLogoImg,
 	ca: partnerLogoImg,
+	taxlegal: partnerLogoImg,
 	admin: adminLogoImg,
 };
 

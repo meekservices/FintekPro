@@ -137,11 +137,12 @@ function canUseFixedTesterOtp(
 
 function getTargetPortal(req: any): string {
 	const queryPortal = !isProductionRuntime() ? req.query.portal : undefined;
-	return (queryPortal ||
+	const raw = (queryPortal ||
 		req.headers["x-portal-context"] ||
 		req.session?.targetPortal ||
 		req.subdomain ||
 		"main") as string;
+	return raw === "taxlegal" ? "ca" : raw;
 }
 
 function canAccessPortal(
@@ -174,7 +175,7 @@ function canAccessPortal(
 	// Admin / Superadmin can log into and access every portal
 	if (isAdmin) return true;
 	if (targetPortal === "admin") return false;
-	if (targetPortal === "ca") return isCaPortalProfessional;
+	if (targetPortal === "ca" || targetPortal === "taxlegal") return isCaPortalProfessional;
 	if (targetPortal === "agent") return isAgent;
 	if (targetPortal === "partner") return isPartner || isAgent;
 	return true;
@@ -182,8 +183,8 @@ function canAccessPortal(
 
 
 function portalDeniedMessage(targetPortal: string): string {
-	if (targetPortal === "ca") {
-		return "Access denied. Only registered Chartered Accountants (CA), Company Secretaries (CS), and Advocates may sign in at ca.fintekpro.com.";
+	if (targetPortal === "ca" || targetPortal === "taxlegal") {
+		return "Access denied. Only registered Chartered Accountants (CA), Company Secretaries (CS), and Advocates may sign in at taxlegal.fintekpro.com.";
 	}
 	return `You do not have permission to access the ${targetPortal} portal`;
 }

@@ -92,7 +92,7 @@ export type RoleId =
   | 'tech_frontend'
   | 'tech_devops'
   
-  // Licensed Practice Network (CA, CS & Advocate Portal at ca.fintekpro.com)
+  // Licensed Practice Network (CA, CS & Advocate Portal at taxlegal.fintekpro.com)
   | 'ca'                  // Chartered Accountant (Tax Audit, Form 15CA/CB, Financials)
   | 'cs'                  // Company Secretary (MCA/ROC Filings, Secretarial Audit, KMP)
   | 'advocate'            // Advocate / Legal Counsel (Litigation, Civil, Criminal, Corporate, Legal Library)

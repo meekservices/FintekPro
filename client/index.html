@@ -44,14 +44,14 @@
         var pType = 'main';
         if (h.startsWith('partner.')) pType = 'partner';
         else if (h.startsWith('agent.')) pType = 'agent';
-        else if (h.startsWith('ca.')) pType = 'ca';
+        else if (h.startsWith('taxlegal.') || h.startsWith('ca.')) pType = 'ca';
         else if (h.startsWith('admin.')) pType = 'admin';
 
         var titleMap = {
           main: 'FintekPro - Smart Financial Services Platform',
           partner: 'FintekPro Partner | Certified Financial Advisor & MFD Cockpit',
           agent: 'FintekPro Partner | Certified Financial Advisor & MFD Cockpit',
-          ca: 'FintekPro CA Practice | Chartered Accountant Tax & Audit Cockpit',
+          ca: 'FintekPro Tax & Legal | CA, CS & Advocate Practice Cockpit',
           admin: 'FintekPro Admin | Institutional Control Center'
         };
         if (titleMap[pType]) document.title = titleMap[pType];

@@ -64,6 +64,9 @@ describe("Phase 0 Security Containment — Institutional Regression Suite", () =
 				true,
 			);
 			expect(
+				isAllowedCorsOrigin("https://taxlegal.fintekpro.com", prodOrigins),
+			).toBe(true);
+			expect(
 				isAllowedCorsOrigin("https://agent.fintekpro.com", prodOrigins),
 			).toBe(true);
 			expect(

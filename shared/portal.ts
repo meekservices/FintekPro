@@ -51,8 +51,8 @@ export const PORTAL_BRAND_CONFIG: Record<PortalType, PortalBrandConfig> = {
   [PortalType.CA]: {
     portalType: PortalType.CA,
     logoPath: '/api/system/portal-logo/ca',
-    label: 'FintekPro | CA Practice',
-    tagline: 'Tax Practice, Audit & Client Advisory Cockpit',
+    label: 'FintekPro | Tax & Legal',
+    tagline: 'CA, CS & Legal Practice Cockpit',
     primaryColor: '#0284C7',
     accentColor: '#38BDF8',
     sidebarBg: '#0C2B4E',
@@ -74,7 +74,9 @@ export function resolvePortalType(subdomain: string): PortalType {
   switch (subdomain) {
     case 'partner': return PortalType.PARTNER;
     case 'agent': return PortalType.AGENT;
-    case 'ca': return PortalType.CA;
+    case 'ca':
+    case 'taxlegal':
+      return PortalType.CA;
     case 'admin': return PortalType.ADMIN;
     default: return PortalType.MAIN;
   }

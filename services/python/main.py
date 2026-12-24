@@ -79,7 +79,7 @@ _allowed_origins = [
     o.strip()
     for o in os.getenv(
         "ALLOWED_ORIGINS",
-        "https://fintekpro.com,https://admin.fintekpro.com,https://partner.fintekpro.com,http://localhost:5000",
+        "https://fintekpro.com,https://admin.fintekpro.com,https://partner.fintekpro.com,https://taxlegal.fintekpro.com,http://localhost:5000",
     ).split(",")
     if o.strip()
 ]

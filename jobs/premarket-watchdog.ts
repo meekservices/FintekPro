@@ -167,11 +167,11 @@ async function runJobBody(): Promise<number> {
 		// 5. Domains & Subdomains Ingress Health & SSL Pre-Flight
 		const domainStart = Date.now();
 		try {
-			const subdomains = [
+			const subdomains: Array<{ name: string; host: string; fallbackHost?: string }> = [
 				{ name: "client_portal", host: "fintekpro.com" },
 				{ name: "admin_portal", host: "admin.fintekpro.com" },
 				{ name: "partner_portal", host: "partner.fintekpro.com" },
-				{ name: "ca_practice_portal", host: "ca.fintekpro.com" },
+				{ name: "tax_legal_portal", host: "taxlegal.fintekpro.com", fallbackHost: "ca.fintekpro.com" },
 			];
 
 			const isProd = process.env.NODE_ENV === "production";
@@ -189,6 +189,19 @@ async function runJobBody(): Promise<number> {
 
 						if (res && res.ok) {
 							domainResults.push(`${sub.name}: OK (${res.status})`);
+						} else if (sub.fallbackHost) {
+							const fbController = new AbortController();
+							const fbTimeoutId = setTimeout(() => fbController.abort(), 3500);
+							const fallbackRes = await fetch(`https://${sub.fallbackHost}/api/boot-status`, {
+								signal: fbController.signal,
+							}).catch(() => null);
+							clearTimeout(fbTimeoutId);
+							if (fallbackRes && fallbackRes.ok) {
+								domainResults.push(`${sub.name}: OK via transitional ${sub.fallbackHost} (${fallbackRes.status})`);
+							} else {
+								domainResults.push(`${sub.name}: reachability warning`);
+								domainDegraded = true;
+							}
 						} else {
 							domainResults.push(`${sub.name}: reachability warning`);
 							domainDegraded = true;

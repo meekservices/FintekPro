@@ -1008,7 +1008,7 @@ export default function LandingPage() {
 									<GraduationCap className="w-6 h-6" />
 								</div>
 								<div>
-									<Badge variant="secondary" className="text-[10px] font-mono mb-2">ca.fintekpro.com</Badge>
+									<Badge variant="secondary" className="text-[10px] font-mono mb-2">taxlegal.fintekpro.com</Badge>
 									<h3 className="text-xl font-bold text-foreground">For Chartered Accountants</h3>
 									<p className="text-sm text-muted-foreground mt-2 leading-relaxed">
 										Comprehensive tax compliance engine for CA firms with automated multi-broker capital gains computation, AIS/26AS reconciliation, and client tax vaults.
@@ -1430,8 +1430,8 @@ export default function LandingPage() {
 									</a>
 								</li>
 								<li>
-									<a href="https://ca.fintekpro.com" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors flex items-center gap-1">
-										CA Practice Portal <ExternalLink className="w-3 h-3 opacity-60" />
+									<a href="https://taxlegal.fintekpro.com" className="hover:text-sky-600 dark:hover:text-sky-400 transition-colors flex items-center gap-1">
+										Tax &amp; Legal Portal <ExternalLink className="w-3 h-3 opacity-60" />
 									</a>
 								</li>
 								<li>

@@ -533,7 +533,7 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 					</h1>
 					<p className="text-muted-foreground mb-2">
 						{isCaPortal
-							? "ca.fintekpro.com is restricted strictly to registered Chartered Accountants (CA), Company Secretaries (CS), and Legal Professionals."
+							? "taxlegal.fintekpro.com is restricted strictly to registered Chartered Accountants (CA), Company Secretaries (CS), and Legal Professionals."
 							: "This portal is restricted to registered Chartered Accountants (CAs), Company Secretaries (CSs), Legal Professionals, and Professional Partners."}
 					</p>
 					{user.email && (

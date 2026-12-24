@@ -20,8 +20,10 @@ import {
 	requireClientPortal,
 	requirePartnerPortal,
 	requireAgentPortal,
+	subdomainDetection,
 	validateSessionPortal,
 } from "../subdomain-middleware";
+import { PortalType, resolvePortalType } from "@shared/portal";
 
 describe("Institutional Legal Library & Problem Solver", () => {
 	const origEnv = { ...process.env };
@@ -209,5 +211,127 @@ describe("CA Portal Role Isolation Middleware (requireCaPortalRole)", () => {
 			expect(sessionNext).toBe(true);
 			expect(req.session.portalType).toBe("ca");
 		}
+	});
+
+	it("maps taxlegal.fintekpro.com to canonical ca portal context and resolves PortalType.CA", () => {
+		expect(resolvePortalType("taxlegal")).toBe(PortalType.CA);
+
+		const makeReq = (host: string, xForwardedHost?: string, originalUrl = "/ca") => {
+			const headers: Record<string, string | undefined> = {
+				host,
+				"x-forwarded-host": xForwardedHost,
+			};
+			return {
+				hostname: host,
+				originalUrl,
+				path: originalUrl.split("?")[0],
+				query: {},
+				headers,
+				get: (name: string) => headers[name.toLowerCase()],
+			} as any;
+		};
+
+		let nextCalled = false;
+		const reqDirect = makeReq("taxlegal.fintekpro.com");
+		subdomainDetection(reqDirect, {} as any, () => { nextCalled = true; });
+		expect(nextCalled).toBe(true);
+		expect(reqDirect.subdomain).toBe("ca");
+		expect(reqDirect.isCaPortal).toBe(true);
+
+		let cloudRunNext = false;
+		const reqCloudRun = makeReq(
+			"fintekpro-app-124901641600.asia-south1.run.app",
+			"taxlegal.fintekpro.com",
+		);
+		subdomainDetection(reqCloudRun, {} as any, () => { cloudRunNext = true; });
+		expect(cloudRunNext).toBe(true);
+		expect(reqCloudRun.subdomain).toBe("ca");
+		expect(reqCloudRun.isCaPortal).toBe(true);
+	});
+
+	it("301 redirects legacy ca.fintekpro.com requests to taxlegal.fintekpro.com preserving path and query", () => {
+		let redirectStatus: number | undefined;
+		let redirectUrl: string | undefined;
+		let nextCalled = false;
+		const req: any = {
+			hostname: "ca.fintekpro.com",
+			originalUrl: "/tax-law?tab=cases&id=42",
+			path: "/tax-law",
+			query: { tab: "cases", id: "42" },
+			headers: { host: "ca.fintekpro.com" },
+			get: (name: string) => (name.toLowerCase() === "host" ? "ca.fintekpro.com" : undefined),
+		};
+		const res: any = {
+			redirect: (status: number, url: string) => {
+				redirectStatus = status;
+				redirectUrl = url;
+			},
+		};
+		subdomainDetection(req, res, () => { nextCalled = true; });
+		expect(nextCalled).toBe(false);
+		expect(redirectStatus).toBe(301);
+		expect(redirectUrl).toBe("https://taxlegal.fintekpro.com/tax-law?tab=cases&id=42");
+
+		// API requests on ca.fintekpro.com must NOT cross-origin 301 redirect
+		let apiNextCalled = false;
+		const apiReq: any = {
+			hostname: "ca.fintekpro.com",
+			originalUrl: "/api/user",
+			path: "/api/user",
+			query: {},
+			headers: { host: "ca.fintekpro.com" },
+			get: (name: string) => (name.toLowerCase() === "host" ? "ca.fintekpro.com" : undefined),
+		};
+		const apiRes: any = {
+			redirect: () => {
+				throw new Error("Should not redirect /api/ requests");
+			},
+		};
+		subdomainDetection(apiReq, apiRes, () => { apiNextCalled = true; });
+		expect(apiNextCalled).toBe(true);
+		expect(apiReq.subdomain).toBe("ca");
+		expect(apiReq.isCaPortal).toBe(true);
+	});
+
+	it("references taxlegal.fintekpro.com in requirePartnerPortal redirectTo and 403 message", () => {
+		let redirectPayload: any;
+		let redirectStatus = 200;
+		requirePartnerPortal(
+			{
+				user: { id: "u1", roles: ["partner"] },
+				hostname: "fintekpro.com",
+				isCaPortal: false,
+				isPartnerPortal: false,
+			} as any,
+			{
+				status: (code: number) => {
+					redirectStatus = code;
+					return { json: (body: any) => { redirectPayload = body; } };
+				},
+			} as any,
+			() => {},
+		);
+		expect(redirectStatus).toBe(403);
+		expect(redirectPayload.redirectTo).toBe("https://taxlegal.fintekpro.com");
+
+		let rolePayload: any;
+		let roleStatus = 200;
+		requirePartnerPortal(
+			{
+				user: { id: "u2", roles: ["partner"] },
+				hostname: "taxlegal.fintekpro.com",
+				isCaPortal: true,
+				isPartnerPortal: false,
+			} as any,
+			{
+				status: (code: number) => {
+					roleStatus = code;
+					return { json: (body: any) => { rolePayload = body; } };
+				},
+			} as any,
+			() => {},
+		);
+		expect(roleStatus).toBe(403);
+		expect(rolePayload.message).toContain("taxlegal.fintekpro.com");
 	});
 });

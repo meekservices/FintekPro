@@ -110,7 +110,7 @@ function Router() {
 		);
 	}
 
-	// Render partner portal on CA subdomain (ca.fintekpro.com)
+	// Render Tax & Legal practice portal on taxlegal.fintekpro.com
 	if (isCaPortal) {
 		return (
 			<ErrorBoundary>

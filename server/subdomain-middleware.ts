@@ -1,5 +1,19 @@
+import dns from "dns";
 import { Request, Response, NextFunction } from "express";
 import { logger } from "./logger";
+
+let taxLegalDnsLive = false;
+let taxLegalDnsLastCheckedAt = 0;
+
+function refreshTaxLegalDnsStatus(): void {
+	const now = Date.now();
+	const ttlMs = taxLegalDnsLive ? 5 * 60 * 1000 : 30 * 1000;
+	if (now - taxLegalDnsLastCheckedAt < ttlMs) return;
+	taxLegalDnsLastCheckedAt = now;
+	dns.lookup("taxlegal.fintekpro.com", (err) => {
+		taxLegalDnsLive = !err;
+	});
+}
 
 // Extend Express Request interface to include subdomain info
 declare global {
@@ -18,12 +32,13 @@ declare global {
  * Middleware to detect subdomain from hostname and set portal context
  * Supports:
  * - admin.fintekpro.com → Admin Portal
- * - ca.fintekpro.com → Partner / CA Portal
+ * - taxlegal.fintekpro.com → CA / CS / Legal Portal
+ * - ca.fintekpro.com → CA / CS / Legal Portal (legacy alias, 301 redirects to taxlegal.fintekpro.com)
  * - partner.fintekpro.com → Agent / Partner Portal
  * - agent.fintekpro.com → Agent Portal (legacy alias)
  * - fintekpro.com / www.fintekpro.com → Client Portal
  * - admin.localhost:5000 → Admin Portal (dev)
- * - ca.localhost:5000 → Partner / CA Portal (dev)
+ * - taxlegal.localhost:5000 / ca.localhost:5000 → CA / CS / Legal Portal (dev)
  * - partner.localhost:5000 → Agent Portal (dev)
  * - agent.localhost:5000 → Agent Portal (dev)
  * - localhost:5000 → Client Portal (dev)
@@ -54,6 +69,35 @@ export function subdomainDetection(
 			url: req.originalUrl,
 		});
 		return res.redirect(301, `https://partner.fintekpro.com${req.originalUrl}`);
+	}
+
+	// ── Graceful Decommission: 301 Permanent Redirect ca.fintekpro.com → taxlegal.fintekpro.com ──
+	// Only redirect non-/api/ document requests once taxlegal.fintekpro.com resolves in DNS
+	// (or when explicitly forced/tested) so live API calls and pre-DNS traffic never break.
+	if (
+		hostname === "ca.fintekpro.com" ||
+		hostname.startsWith("ca.fintekpro.")
+	) {
+		const isApiRequest = (req.path || req.originalUrl || "").startsWith("/api/");
+		if (!isApiRequest) {
+			refreshTaxLegalDnsStatus();
+			const shouldRedirect =
+				taxLegalDnsLive ||
+				process.env.NODE_ENV === "test" ||
+				process.env.FORCE_TAXLEGAL_REDIRECT === "true";
+			if (shouldRedirect) {
+				logger.info("REDIRECT_LEGACY_CA_SUBDOMAIN", {
+					event: "REDIRECT_LEGACY_CA_SUBDOMAIN",
+					from: hostname,
+					to: "taxlegal.fintekpro.com",
+					url: req.originalUrl,
+				});
+				return res.redirect(
+					301,
+					`https://taxlegal.fintekpro.com${req.originalUrl}`,
+				);
+			}
+		}
 	}
 
 	const debugEnabled =
@@ -94,9 +138,14 @@ export function subdomainDetection(
 		const forwardedParts = (xForwardedHost || originHost || "").split(".");
 		if (forwardedParts.length > 2 &&
 			forwardedParts[0] !== "www" &&
-			["admin", "partner", "agent", "ca"].includes(forwardedParts[0])
+			["admin", "partner", "agent", "ca", "taxlegal"].includes(forwardedParts[0])
 		) {
-			subdomain = forwardedParts[0] === "agent" ? "partner" : forwardedParts[0];
+			subdomain =
+				forwardedParts[0] === "agent"
+					? "partner"
+					: forwardedParts[0] === "taxlegal"
+						? "ca"
+						: forwardedParts[0];
 			logger.info("SUBDOMAIN_GCP_RECOVERED", { event: "SUBDOMAIN_GCP_RECOVERED", subdomain, hostname });
 		} else {
 			subdomain = "";
@@ -106,7 +155,7 @@ export function subdomainDetection(
 			logger.info("SUBDOMAIN_GCP_HEADERS", { event: "SUBDOMAIN_GCP_HEADERS", headers: req.headers });
 		}
 	}
-	// For localhost development (admin.localhost, ca.localhost, partner.localhost, agent.localhost, or just localhost)
+	// For localhost development (admin.localhost, taxlegal.localhost, ca.localhost, partner.localhost, agent.localhost, or just localhost)
 	else if (
 		hostname.includes("localhost") ||
 		hostname.includes("0.0.0.0") ||
@@ -114,7 +163,7 @@ export function subdomainDetection(
 	) {
 		if (parts[0] === "admin") {
 			subdomain = "admin";
-		} else if (parts[0] === "ca") {
+		} else if (parts[0] === "ca" || parts[0] === "taxlegal") {
 			subdomain = "ca";
 		} else if (parts[0] === "partner" || parts[0] === "agent") {
 			subdomain = "partner";
@@ -122,12 +171,17 @@ export function subdomainDetection(
 			subdomain = "";
 		}
 	}
-	// For production domains (e.g. partner.fintekpro.com, ca.fintekpro.com or fintekpro.com)
+	// For production domains (e.g. partner.fintekpro.com, taxlegal.fintekpro.com or fintekpro.com)
 	else if (parts.length >= 2) {
 		// If we have more than 2 parts, the first part is likely a subdomain
 		// Example: partner.fintekpro.com -> parts = ['partner', 'fintekpro', 'com'] -> length 3
 		if (parts.length > 2 && parts[0] !== "www") {
-			subdomain = parts[0] === "agent" ? "partner" : parts[0];
+			subdomain =
+				parts[0] === "agent"
+					? "partner"
+					: parts[0] === "taxlegal"
+						? "ca"
+						: parts[0];
 		} else {
 			subdomain = "";
 		}
@@ -137,10 +191,15 @@ export function subdomainDetection(
 	if (process.env.NODE_ENV !== "production") {
 		if (req.query.portal) {
 			const portalStr = String(req.query.portal);
-			subdomain = portalStr === "agent" ? "partner" : portalStr;
+			subdomain =
+				portalStr === "agent"
+					? "partner"
+					: portalStr === "taxlegal"
+						? "ca"
+						: portalStr;
 		} else if (req.query.admin === "true") {
 			subdomain = "admin";
-		} else if (req.query.ca === "true") {
+		} else if (req.query.ca === "true" || req.query.taxlegal === "true") {
 			subdomain = "ca";
 		} else if (req.query.partner === "true" || req.query.agent === "true") {
 			subdomain = "partner";
@@ -222,8 +281,8 @@ export function isAdminUser(user: any): boolean {
 }
 
 /**
- * Middleware to restrict routes to partner portal only (ca.fintekpro.com or partner.fintekpro.com)
- * SECURITY: Requires CA/Partner subdomain AND partner/agent/ca user role. Admin/Superadmin may access from any portal.
+ * Middleware to restrict routes to partner portal only (taxlegal.fintekpro.com or partner.fintekpro.com)
+ * SECURITY: Requires CA/Tax & Legal/Partner subdomain AND partner/agent/ca user role. Admin/Superadmin may access from any portal.
  */
 export async function requirePartnerPortal(
 	req: Request,
@@ -248,7 +307,7 @@ export async function requirePartnerPortal(
 		return res.status(403).json({
 			error: "Access denied",
 			message: "This resource is only available on the partner / CA portal",
-			redirectTo: `https://ca.${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.)/, "")}`,
+			redirectTo: `https://taxlegal.${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.|taxlegal\.)/, "")}`,
 		});
 	}
 
@@ -274,7 +333,7 @@ export async function requirePartnerPortal(
 	if (req.isCaPortal && !isCaProfessional) {
 		return res.status(403).json({
 			error: "Access denied",
-			message: "Only CA, CS, and Advocate roles may access ca.fintekpro.com",
+			message: "Only CA, CS, and Advocate roles may access taxlegal.fintekpro.com",
 		});
 	}
 
@@ -315,7 +374,7 @@ export async function requireAgentPortal(
 		return res.status(403).json({
 			error: "Access denied",
 			message: "This resource is only available on the partner portal",
-			redirectTo: `https://partner.${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.)/, "")}`,
+			redirectTo: `https://partner.${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.|taxlegal\.)/, "")}`,
 		});
 	}
 
@@ -357,7 +416,7 @@ export function requireClientPortal(
 			error: "Access denied",
 			message:
 				"This resource is not available on the admin, CA, partner, or agent portal",
-			redirectTo: `https://${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.)/, "")}`,
+			redirectTo: `https://${req.hostname.replace(/^(admin\.|partner\.|agent\.|ca\.|taxlegal\.)/, "")}`,
 		});
 	}
 	next();
@@ -412,7 +471,7 @@ export function validateSessionPortal(
 	}
 
 	const isPrivilegedPortal = (p: string) =>
-		["admin", "partner", "agent", "ca"].includes(p);
+		["admin", "partner", "agent", "ca", "taxlegal"].includes(p);
 
 	// ── CLOUD RUN INTERNAL ROUTING SAFEGUARD ────────────────────────────────────
 	// When requests arrive via the Cloud Run internal URL (*.a.run.app), subdomain
@@ -430,7 +489,7 @@ export function validateSessionPortal(
 				userRoles.includes("admin") ||
 				userRoles.includes("superadmin") ||
 				userRoles.includes("super_admin");
-		} else if (sessionPortal === "ca") {
+		} else if (sessionPortal === "ca" || sessionPortal === "taxlegal") {
 			hasSessionPortalRole =
 				userRoles.includes("ca") ||
 				userRoles.includes("chartered_accountant") ||
@@ -454,18 +513,21 @@ export function validateSessionPortal(
 			// Trust the session's portal binding — the user legitimately belongs there
 			req.subdomain = sessionPortal;
 			req.isAdminPortal = sessionPortal === "admin";
-			req.isCaPortal = sessionPortal === "ca";
+			req.isCaPortal = sessionPortal === "ca" || sessionPortal === "taxlegal";
 			req.isPartnerPortal = sessionPortal === "partner";
 			req.isAgentPortal = sessionPortal === "agent";
 			return next();
 		}
 	}
 
-	// Also allow partner <-> agent interchange without mismatch
+	// Also allow partner <-> agent and ca <-> taxlegal interchange without mismatch
 	const isPartnerAgentInterchange =
 		(sessionPortal === "partner" && currentPortal === "agent") ||
 		(sessionPortal === "agent" && currentPortal === "partner");
-	if (isPartnerAgentInterchange) {
+	const isCaTaxLegalInterchange =
+		(sessionPortal === "ca" && currentPortal === "taxlegal") ||
+		(sessionPortal === "taxlegal" && currentPortal === "ca");
+	if (isPartnerAgentInterchange || isCaTaxLegalInterchange) {
 		(req.session as any).portalType = currentPortal;
 		return next();
 	}
@@ -486,7 +548,7 @@ export function validateSessionPortal(
 				userRoles.includes("admin") ||
 				userRoles.includes("superadmin") ||
 				userRoles.includes("super_admin");
-		} else if (currentPortal === "ca") {
+		} else if (currentPortal === "ca" || currentPortal === "taxlegal") {
 			hasAccess =
 				userRoles.includes("ca") ||
 				userRoles.includes("chartered_accountant") ||

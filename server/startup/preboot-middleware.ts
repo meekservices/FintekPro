@@ -14,6 +14,7 @@ const PROD_ORIGINS = [
 	"https://fintekpro.com",
 	"https://admin.fintekpro.com",
 	"https://partner.fintekpro.com",
+	"https://taxlegal.fintekpro.com",
 	"https://ca.fintekpro.com",
 	"https://ins.fintekpro.com",
 	"https://fintekpro-app-7f3fb64pqq-el.a.run.app",

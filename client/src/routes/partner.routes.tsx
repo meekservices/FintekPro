@@ -114,7 +114,7 @@ function CaPortalRoleGate({
 				<h2 className="text-xl font-bold">Role-Restricted Portal</h2>
 				<p className="text-sm text-muted-foreground">
 					The <strong>{portalName}</strong> workspace is restricted to{" "}
-					{allowed.map((r) => r.toUpperCase()).join(" / ")} role accounts on ca.fintekpro.com.
+					{allowed.map((r) => r.toUpperCase()).join(" / ")} role accounts on taxlegal.fintekpro.com.
 				</p>
 				<Button asChild>
 					<Link href="/">Return to Your Portal</Link>

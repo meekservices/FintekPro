@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 
-const KNOWN_SUBDOMAINS = ["admin", "partner", "ca", "academy"] as const;
+const KNOWN_SUBDOMAINS = ["admin", "partner", "ca", "taxlegal", "academy"] as const;
 type KnownSubdomain = (typeof KNOWN_SUBDOMAINS)[number];
+
+let legacyCaRedirectProbed = false;
 
 function detectSubdomain(): string {
 	const hostname = window.location.hostname.toLowerCase();
@@ -21,6 +23,32 @@ function detectSubdomain(): string {
 		return "partner";
 	}
 
+	// Graceful zero-downtime redirect if landing on legacy ca.fintekpro.com:
+	// Render the portal immediately ("ca") while probing taxlegal.fintekpro.com over HTTPS;
+	// once DNS + TLS are active, replace URL automatically without breaking pre-DNS traffic.
+	if (
+		typeof window !== "undefined" &&
+		(hostname === "ca.fintekpro.com" ||
+			hostname.startsWith("ca.fintekpro."))
+	) {
+		if (!legacyCaRedirectProbed) {
+			legacyCaRedirectProbed = true;
+			const targetUrl = `https://taxlegal.fintekpro.com${window.location.pathname}${window.location.search}`;
+			fetch("https://taxlegal.fintekpro.com/favicon.png", {
+				method: "HEAD",
+				mode: "no-cors",
+				cache: "no-store",
+			})
+				.then(() => {
+					window.location.replace(targetUrl);
+				})
+				.catch(() => {
+					// taxlegal.fintekpro.com DNS/TLS still propagating — keep serving on ca.fintekpro.com
+				});
+		}
+		return "ca";
+	}
+
 	const urlParams = new URLSearchParams(search);
 	const isReplitEnv =
 		hostname.includes("replit.dev") || hostname.includes("replit.app");
@@ -30,7 +58,7 @@ function detectSubdomain(): string {
 	if (urlParams.get("admin") === "true") {
 		return "admin";
 	}
-	if (urlParams.get("ca") === "true") {
+	if (urlParams.get("ca") === "true" || urlParams.get("taxlegal") === "true") {
 		return "ca";
 	}
 	if (urlParams.get("academy") === "true") {
@@ -42,7 +70,12 @@ function detectSubdomain(): string {
 
 	// PRIORITY 2: Path-based portal detection — DEV / REPLIT ONLY
 	if (isDev) {
-		if (pathname.startsWith("/ca/") || pathname === "/ca") {
+		if (
+			pathname.startsWith("/ca/") ||
+			pathname === "/ca" ||
+			pathname.startsWith("/taxlegal/") ||
+			pathname === "/taxlegal"
+		) {
 			return "ca";
 		}
 		if (
@@ -63,7 +96,7 @@ function detectSubdomain(): string {
 		if (parts[0] === "admin") {
 			return "admin";
 		}
-		if (parts[0] === "ca") {
+		if (parts[0] === "ca" || parts[0] === "taxlegal") {
 			return "ca";
 		}
 		if (parts[0] === "academy") {
@@ -75,8 +108,13 @@ function detectSubdomain(): string {
 		return "";
 	}
 
-	// PRIORITY 4: Production subdomain detection (admin.fintekpro.com, ca.fintekpro.com, partner.fintekpro.com)
-	const firstPart = parts[0] === "agent" ? "partner" : parts[0];
+	// PRIORITY 4: Production subdomain detection (admin.fintekpro.com, taxlegal.fintekpro.com, partner.fintekpro.com)
+	const firstPart =
+		parts[0] === "agent"
+			? "partner"
+			: parts[0] === "taxlegal"
+				? "ca"
+				: parts[0];
 	if (
 		parts.length >= 2 &&
 		KNOWN_SUBDOMAINS.includes(firstPart as KnownSubdomain)
@@ -88,9 +126,12 @@ function detectSubdomain(): string {
 	if (hostname.startsWith("agent.") || hostname.startsWith("agent-")) {
 		return "partner";
 	}
+	if (hostname.startsWith("taxlegal.") || hostname.startsWith("taxlegal-")) {
+		return "ca";
+	}
 	for (const sub of KNOWN_SUBDOMAINS) {
 		if (hostname.startsWith(`${sub}.`) || hostname.startsWith(`${sub}-`)) {
-			return sub;
+			return sub === "taxlegal" ? "ca" : sub;
 		}
 	}
 
@@ -101,11 +142,13 @@ export function getPortalQueryParams(): string {
 	const urlParams = new URLSearchParams(window.location.search);
 	const adminParam = urlParams.get("admin");
 	const caParam = urlParams.get("ca");
+	const taxlegalParam = urlParams.get("taxlegal");
 	const partnerParam = urlParams.get("partner") || urlParams.get("agent");
 
 	if (adminParam === "true") return "?admin=true";
 	const academyParam = urlParams.get("academy");
 	if (academyParam === "true") return "?academy=true";
+	if (taxlegalParam === "true") return "?taxlegal=true";
 	if (caParam === "true") return "?ca=true";
 	if (partnerParam === "true") return "?partner=true";
 	return "";

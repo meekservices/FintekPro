@@ -77,6 +77,7 @@ const PORTAL_LOGO_MAP: Record<string, string> = {
 	agent: agentLogoImg,
 	partner: partnerLogoImg,
 	ca: partnerLogoImg,
+	taxlegal: partnerLogoImg,
 };
 
 const loginSchema = z.object({
@@ -231,7 +232,32 @@ const PORTAL_DESCRIPTIONS: Record<
 		],
 	},
 	ca: {
-		hero: "Chartered Accountant & Tax Practice Cockpit. Streamline client ITR filing, grandfathering capital gains, Form 16/26AS/AIS reconciliation, and client wealth advisory.",
+		hero: "Chartered Accountant, Company Secretary & Legal Practice Cockpit. Streamline client ITR & audit compliance, ROC/MCA filings, legal research, and advisory workflows.",
+		features: [
+			{
+				icon: "shield",
+				title: "ITR & Audit Compliance",
+				desc: "Seamless filing from ITR-1 to ITR-6 with automated AIS/26AS reconciliation",
+			},
+			{
+				icon: "trending",
+				title: "Capital Gains Engine",
+				desc: "Multi-broker P&L imports and tax-loss harvesting calculations",
+			},
+			{
+				icon: "chart",
+				title: "Client Tax Vault",
+				desc: "Consolidated client portfolios, financial statements, and audit trails",
+			},
+			{
+				icon: "message",
+				title: "Practice Growth Hub",
+				desc: "White-labeled client advisory and advance tax planning proposals",
+			},
+		],
+	},
+	taxlegal: {
+		hero: "Chartered Accountant, Company Secretary & Legal Practice Cockpit. Streamline client ITR & audit compliance, ROC/MCA filings, legal research, and advisory workflows.",
 		features: [
 			{
 				icon: "shield",
@@ -2853,12 +2879,12 @@ export default function AuthPage() {
 															</a>
 														</span>
 														<span>•</span>
-														<span>CA Partner?{" "}
+														<span>CA / CS / Legal?{" "}
 															<a
-																href="https://ca.fintekpro.com"
+																href="https://taxlegal.fintekpro.com"
 																className="font-medium underline [color:var(--portal-color)]"
 															>
-																CA Portal
+																Tax &amp; Legal Portal
 															</a>
 														</span>
 													</p>
@@ -3187,12 +3213,12 @@ export default function AuthPage() {
 														</a>
 													</span>
 													<span>•</span>
-													<span>CA Partner?{" "}
+													<span>CA / CS / Legal?{" "}
 														<a
-															href="https://ca.fintekpro.com?mode=register"
+															href="https://taxlegal.fintekpro.com?mode=register"
 															className="font-medium underline [color:var(--portal-color)]"
 														>
-															Register as CA
+															Register on Tax &amp; Legal
 														</a>
 													</span>
 												</p>
