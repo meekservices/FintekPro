@@ -4,6 +4,8 @@ import { logger } from "./logger";
 
 let taxLegalDnsLive = false;
 let taxLegalDnsLastCheckedAt = 0;
+let uprankDnsLive = false;
+let uprankDnsLastCheckedAt = 0;
 
 function refreshTaxLegalDnsStatus(): void {
 	const now = Date.now();
@@ -12,6 +14,16 @@ function refreshTaxLegalDnsStatus(): void {
 	taxLegalDnsLastCheckedAt = now;
 	dns.lookup("taxlegal.fintekpro.com", (err) => {
 		taxLegalDnsLive = !err;
+	});
+}
+
+function refreshUprankDnsStatus(): void {
+	const now = Date.now();
+	const ttlMs = uprankDnsLive ? 5 * 60 * 1000 : 30 * 1000;
+	if (now - uprankDnsLastCheckedAt < ttlMs) return;
+	uprankDnsLastCheckedAt = now;
+	dns.lookup("uprank.fintekpro.com", (err) => {
+		uprankDnsLive = !err;
 	});
 }
 
@@ -95,6 +107,33 @@ export function subdomainDetection(
 				return res.redirect(
 					301,
 					`https://taxlegal.fintekpro.com${req.originalUrl}`,
+				);
+			}
+		}
+	}
+
+	// ── Perimeter Separation: 301 Permanent Redirect academy.fintekpro.com → uprank.fintekpro.com ──
+	if (
+		hostname === "academy.fintekpro.com" ||
+		hostname.startsWith("academy.fintekpro.")
+	) {
+		const isApiRequest = (req.path || req.originalUrl || "").startsWith("/api/");
+		if (!isApiRequest) {
+			refreshUprankDnsStatus();
+			const shouldRedirect =
+				uprankDnsLive ||
+				process.env.NODE_ENV === "test" ||
+				process.env.FORCE_UPRANK_REDIRECT === "true";
+			if (shouldRedirect) {
+				logger.info("REDIRECT_LEGACY_ACADEMY_SUBDOMAIN", {
+					event: "REDIRECT_LEGACY_ACADEMY_SUBDOMAIN",
+					from: hostname,
+					to: "uprank.fintekpro.com",
+					url: req.originalUrl,
+				});
+				return res.redirect(
+					301,
+					`https://uprank.fintekpro.com${req.originalUrl}`,
 				);
 			}
 		}

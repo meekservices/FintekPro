@@ -47,6 +47,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
 import { authedFetch } from "@/lib/queryClient";
+import { PartnerUprankBenefitCard } from "@/components/PartnerUprankBenefitCard";
 
 interface DashboardStats {
 	hasTodaysBrief: boolean;
@@ -523,18 +524,20 @@ export default function AgentKnowledgeHub() {
 			bgColor: "bg-amber-500/10",
 		},
 		{
-			title: "FintekPro Academy (NISM • IRDAI)",
-			description: "132+ HD videos, 1,600+ CBT mocks, CPE credits & PARTNER50 Pro perks",
+			title: "UpRank Continuing Education (CE/CPE)",
+			description: "14 CE/CPE/CPD tracks + 20 cert tracks — ₹5 Cr+ AUM partners unlock 40% coupon",
 			icon: GraduationCap,
-			href: "/agent/knowledge-hub/certifications",
+			href: "https://uprank.fintekpro.com",
+			external: true,
 			color: "text-emerald-500",
 			bgColor: "bg-emerald-500/10",
 		},
 		{
-			title: "Global Finance Tracks (CFP® • FRM® • CFA®)",
-			description: "Standalone Academy portal — syllabus blueprints & EARLYBIRD25 waitlist",
+			title: "Certifications & Exam Prep (UpRank)",
+			description: "Independent NISM, IRDAI, CFP®, FRM® & CFA® portal at uprank.fintekpro.com",
 			icon: Sparkles,
-			href: "/academy",
+			href: "https://uprank.fintekpro.com",
+			external: true,
 			color: "text-amber-500",
 			bgColor: "bg-amber-500/10",
 		},
@@ -730,6 +733,18 @@ export default function AgentKnowledgeHub() {
 						</Card>
 					);
 
+					if ((link as { external?: boolean }).external) {
+						return (
+							<a
+								key={`${link.href}-${link.title}`}
+								href={link.href}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								{cardContent}
+							</a>
+						);
+					}
 					return (
 						<Link key={link.href} href={link.href}>
 							{cardContent}
@@ -737,6 +752,9 @@ export default function AgentKnowledgeHub() {
 					);
 				})}
 			</div>
+
+			{/* Independent UpRank CE Benefit Card (₹5 Cr+ AUM Coupon Gate) */}
+			<PartnerUprankBenefitCard />
 
 			{/* 3-Year Certification Expiry & CPE Renewal Tracker */}
 			{cpeData?.certifications && cpeData.certifications.length > 0 && (

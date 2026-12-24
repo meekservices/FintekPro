@@ -452,9 +452,9 @@ func draw16x9Frame(ctx: CGContext, bg: CGImage, pack: PracticePack, timings: Pra
         drawRoundedRect(ctx, CGRect(x: 140, y: 180, width: W - 280, height: 690), radius: 28, fill: cgColor(0x0F172A, alpha: 0.92), stroke: cgColor(0xF59E0B, alpha: 0.8), lineWidth: 2.5)
         drawText("HOW DID YOU SCORE?", in: CGRect(x: 200, y: 750, width: W - 400, height: 80), fontSize: 64, weight: .black, colorHex: 0xF8FAFC, align: .center)
         let bands: [(String, String, UInt32)] = [
-            ("8 – 10 / 10", "EXAM READY! Take our 100-Q Timed Mock at academy.fintekpro.com", 0x10B981),
+            ("8 – 10 / 10", "EXAM READY! Take our 100-Q Timed Mock at uprank.fintekpro.com", 0x10B981),
             ("5 – 7 / 10", "ALMOST THERE! Revise 2024 PED, SSV & Room-Rent Traps", 0xF59E0B),
-            ("0 – 4 / 10", "GRAB THE FREE 1-PAGE FORMULA SHEET at academy.fintekpro.com/tracks/irdai", 0x38BDF8),
+            ("0 – 4 / 10", "GRAB THE FREE 1-PAGE FORMULA SHEET at uprank.fintekpro.com/tracks/irdai", 0x38BDF8),
         ]
         for (i, b) in bands.enumerated() {
             let y: CGFloat = 580 - CGFloat(i) * 124
@@ -533,7 +533,7 @@ func draw16x9Frame(ctx: CGContext, bg: CGImage, pack: PracticePack, timings: Pra
     }
 
     // Subtle footer watermark
-    drawText("academy.fintekpro.com/tracks/irdai  •  Educational Prep Only (Not Affiliated with IRDAI / III)", in: CGRect(x: 56, y: 24, width: W - 112, height: 28), fontSize: 16, weight: .medium, colorHex: 0x64748B, align: .center, mono: true)
+    drawText("uprank.fintekpro.com/tracks/irdai  •  Educational Prep Only (Not Affiliated with IRDAI / III)", in: CGRect(x: 56, y: 24, width: W - 112, height: 28), fontSize: 16, weight: .medium, colorHex: 0x64748B, align: .center, mono: true)
 }
 
 // MARK: - 9:16 Vertical Short Renderer (1080x1920)

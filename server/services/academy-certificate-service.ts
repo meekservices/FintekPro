@@ -24,7 +24,7 @@ import {
 } from "../core/academy-institutional-engine";
 
 export const ACADEMY_CERT_ENGINE_VERSION = "academy-cert-v1.1.0";
-const ACADEMY_PUBLIC_ORIGIN = "https://academy.fintekpro.com";
+const ACADEMY_PUBLIC_ORIGIN = "https://uprank.fintekpro.com";
 
 export type AcademyCeCategory = "technical" | "ethics" | "regulatory" | "aml_compliance";
 export type AcademyAccreditationType = "structured_ce" | "unstructured_cpd" | "exam_prep";

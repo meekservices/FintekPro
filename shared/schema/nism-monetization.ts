@@ -283,7 +283,7 @@ export type AcademyWaitlistLeadRow = typeof academyWaitlistLeads.$inferSelect;
  * Autonomous YouTube Staging & Publishing Queue (YT-SOP v3.0.0 — Option 2: invideo Space + Cloud Run Job).
  * Stores signed invideo CDN download URLs, thumbnails, captions, and published YouTube video IDs so
  * Cloud Run Job `fintekpro-youtube-publisher` publishes unattended while MacBook sleeps and
- * `academy.fintekpro.com` reflects live YouTube embeds immediately with zero code redeploy.
+ * `uprank.fintekpro.com` reflects live YouTube embeds immediately with zero code redeploy.
  */
 export const academyYoutubeVideos = pgTable(
 	"academy_youtube_videos",

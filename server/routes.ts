@@ -25,8 +25,7 @@ import marketStreamRouter from "./routes/market-stream-routes";
 import agentRoutes from "./agent-routes";
 import agentEmpanelmentRoutes from "./routes/agent-empanelment";
 import knowledgeHubRoutes from "./routes/knowledge-hub-routes";
-import nismMonetizationRoutes from "./routes/nism-monetization-routes";
-import academyTracksRoutes from "./routes/academy-tracks-routes";
+import uprankPartnerCouponRoutes from "./routes/uprank-partner-coupon-routes";
 import cloudSchedulerRouter from "./routes/cloud-scheduler-routes";
 import userIntentRouter from "./routes/user-intent-routes";
 import agentTrackerRoutes from "./routes/agent-tracker";
@@ -462,8 +461,54 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	app.use("/api/google-calendar", googleCalendarRoutes);
 	app.use("/api/unified-cart", unifiedCartRouter);
 	app.use("/api/knowledge-hub", knowledgeHubRoutes);
-	app.use("/api/academy/nism", nismMonetizationRoutes);
-	app.use("/api/academy", academyTracksRoutes);
+	app.use("/api/partner/uprank-coupon", uprankPartnerCouponRoutes);
+
+	// Load-shedding: lazy-import legacy Academy/NISM routers only on first request so
+	// FintekPro's cold-start heap drops >3 MB of static question banks into a split chunk.
+	const createLazyRouter = (
+		loader: () => Promise<{ default: Router }>,
+	): import("express").RequestHandler => {
+		let cachedPromise: Promise<Router> | null = null;
+		return (req, res, next) => {
+			if (!cachedPromise) {
+				cachedPromise = loader().then((m) => m.default);
+			}
+			cachedPromise
+				.then((router) => router(req, res, next))
+				.catch(next);
+		};
+	};
+
+	app.use(
+		"/api/academy/nism",
+		createLazyRouter(() => import("./routes/nism-monetization-routes")),
+	);
+	app.use(
+		"/api/academy",
+		createLazyRouter(() => import("./routes/academy-tracks-routes")),
+	);
+
+	// Production offload: 301-redirect legacy /academy* and /nism* web traffic to UpRank
+	// so FintekPro sheds all continuing-education & certification frontend load.
+	if (
+		process.env.NODE_ENV === "production" &&
+		process.env.OFFLOAD_ACADEMY_TO_UPRANK !== "false"
+	) {
+		app.get(["/academy", "/academy/*", "/nism", "/nism/*"], (req, res) => {
+			const pathOnly = req.path || "/academy";
+			const queryIdx = req.originalUrl.indexOf("?");
+			const query = queryIdx >= 0 ? req.originalUrl.slice(queryIdx) : "";
+			let targetPath = "/";
+			if (pathOnly.startsWith("/academy/tracks/")) {
+				targetPath = pathOnly.slice("/academy".length);
+			} else if (pathOnly.startsWith("/academy/verify/")) {
+				targetPath = pathOnly.slice("/academy".length);
+			} else if (pathOnly.startsWith("/nism")) {
+				targetPath = pathOnly;
+			}
+			res.redirect(301, `https://uprank.fintekpro.com${targetPath}${query}`);
+		});
+	}
 	app.use("/api/cron", cloudSchedulerRouter);
 	app.use("/api/user-intent", userIntentRouter);
 

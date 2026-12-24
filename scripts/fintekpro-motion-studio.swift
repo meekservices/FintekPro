@@ -724,13 +724,13 @@ func renderFrame16x9(
     let trackFooter: String = {
         switch pack.trackSlug {
         case "cfp":
-            return "academy.fintekpro.com/tracks/cfp  •  Free CFP Exam Calculator + 187+ MCQs (EARLYBIRD25)"
+            return "uprank.fintekpro.com/tracks/cfp  •  Free CFP Exam Calculator + 187+ MCQs (EARLYBIRD25)"
         case "frm":
-            return "academy.fintekpro.com/tracks/frm  •  Free FRM Quant Calculator + 314+ MCQs (EARLYBIRD25)"
+            return "uprank.fintekpro.com/tracks/frm  •  Free FRM Quant Calculator + 314+ MCQs (EARLYBIRD25)"
         case "irdai":
-            return "academy.fintekpro.com/tracks/irdai  •  Free Videos + 400+ Updated IRDAI 2024 MCQs"
+            return "uprank.fintekpro.com/tracks/irdai  •  Free Videos + 400+ Updated IRDAI 2024 MCQs"
         default:
-            return "academy.fintekpro.com/tracks/\(pack.trackSlug)  •  Free Videos, Calculators & Exam Mocks"
+            return "uprank.fintekpro.com/tracks/\(pack.trackSlug)  •  Free Videos, Calculators & Exam Mocks"
         }
     }()
     drawText(trackFooter, in: CGRect(x: 56, y: 988, width: 1220, height: 28), font: .systemFont(ofSize: 18, weight: .bold), color: nsColor(0x94A3B8))
@@ -802,7 +802,7 @@ func renderFrame9x16(
 
     // Bottom CTA Pill & Smooth Progress Bar (safe above Shorts bottom overlay at y=1620)
     drawRoundedRect(ctx, CGRect(x: 72, y: 1525, width: W - 144, height: 78), radius: 39, fill: cgColor(0x10B981))
-    drawText("Free Mocks → academy.fintekpro.com", in: CGRect(x: 72, y: 1546, width: W - 144, height: 40), font: .systemFont(ofSize: 30, weight: .black), color: nsColor(0x040A16), align: .center)
+    drawText("Free Mocks → uprank.fintekpro.com", in: CGRect(x: 72, y: 1546, width: W - 144, height: 40), font: .systemFont(ofSize: 30, weight: .black), color: nsColor(0x040A16), align: .center)
 
     drawRoundedRect(ctx, CGRect(x: 72, y: 1630, width: W - 144, height: 12), radius: 6, fill: cgColor(0x1E293B))
     drawRoundedRect(ctx, CGRect(x: 72, y: 1630, width: max(12, (W - 144) * CGFloat(clamp01(t / max(1.0, totalDur)))), height: 12), radius: 6, fill: cgColor(0xFBBF24))

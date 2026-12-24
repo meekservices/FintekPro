@@ -7,7 +7,7 @@
   "shortsOutDir": "exports/shorts",
   "playlist": {
     "title": "CFP India 2026 Mastery: Investment, Retirement, Tax, Risk, Estate & Capstone",
-    "description": "Broadcast-grade 2-minute revision masterclasses & worked Indian numericals for all 4 FPSB India CFP Certification pathways — Investment Planning, Retirement & Tax Planning (Finance Act 2025 & Budget 2026), Risk & Estate Planning, TVM Financial Calculator & Integrated Financial Plan Capstone.\n\nPractice CFP India Free Sample Mocks, Deterministic Exam Calculator & Pro Suite (use EARLYBIRD25 for 25% OFF): https://academy.fintekpro.com/tracks/cfp\nSubscribe to FintekPro Academy: https://www.youtube.com/@fintekpro?sub_confirmation=1\n\n© FintekPro (fintekpro.com) — Independent educational exam preparation only. CFP® and CERTIFIED FINANCIAL PLANNER® are registered trademarks owned outside the U.S. by FPSB Ltd. FintekPro is not affiliated with or endorsed by FPSB Ltd. or FPSB India.\n\n#CFPIndia #FinancialPlanning #FintekProAcademy"
+    "description": "Broadcast-grade 2-minute revision masterclasses & worked Indian numericals for all 4 FPSB India CFP Certification pathways — Investment Planning, Retirement & Tax Planning (Finance Act 2025 & Budget 2026), Risk & Estate Planning, TVM Financial Calculator & Integrated Financial Plan Capstone.\n\nPractice CFP India Free Sample Mocks, Deterministic Exam Calculator & Pro Suite (use EARLYBIRD25 for 25% OFF): https://uprank.fintekpro.com/tracks/cfp\nSubscribe to FintekPro Academy: https://www.youtube.com/@fintekpro?sub_confirmation=1\n\n© FintekPro (fintekpro.com) — Independent educational exam preparation only. CFP® and CERTIFIED FINANCIAL PLANNER® are registered trademarks owned outside the U.S. by FPSB Ltd. FintekPro is not affiliated with or endorsed by FPSB Ltd. or FPSB India.\n\n#CFPIndia #FinancialPlanning #FintekProAcademy"
   },
   "videos": [
     {
@@ -47,7 +47,7 @@
           "C. 6.36% p.a.",
           "D. 5.36% p.a."
         ],
-        "footerHint": "Comment A, B, C or D! Try our Free CFP Exam Calculator → academy.fintekpro.com/tracks/cfp"
+        "footerHint": "Comment A, B, C or D! Try our Free CFP Exam Calculator → uprank.fintekpro.com/tracks/cfp"
       },
       "turns": [
         {
@@ -113,7 +113,7 @@
           "bullets": [
             "Early years are heavily interest-loaded; late years are principal-loaded",
             "Floating-rate hikes extend tenure first unless borrower opts to raise EMI",
-            "Practice instant TVM, EMI & Real Rate drills on academy.fintekpro.com/tracks/cfp"
+            "Practice instant TVM, EMI & Real Rate drills on uprank.fintekpro.com/tracks/cfp"
           ],
           "examTrap": null,
           "diagramType": "timeline_bars"
@@ -139,7 +139,7 @@
           "speaker": "ARJUN",
           "role": "faculty",
           "voice": "onyx",
-          "text": "Pause and calculate cleanly: 12% nominal return with 6% inflation — what is the EXACT Fisher real rate? Comment A, B, C, or D below and try our free deterministic CFP calculator at academy.fintekpro.com/tracks/cfp!",
+          "text": "Pause and calculate cleanly: 12% nominal return with 6% inflation — what is the EXACT Fisher real rate? Comment A, B, C, or D below and try our free deterministic CFP calculator at uprank.fintekpro.com/tracks/cfp!",
           "segmentIdx": 2,
           "tag": "1-MARK QUIZ",
           "headline": "Quick Fisher Real Rate Challenge",
@@ -147,7 +147,7 @@
           "bullets": [
             "Option A: 6.00% (Common Approximation Trap)",
             "Option B: 5.66% (Exact Fisher Ratio)",
-            "Free CFP Calculator & Mocks at academy.fintekpro.com/tracks/cfp"
+            "Free CFP Calculator & Mocks at uprank.fintekpro.com/tracks/cfp"
           ],
           "examTrap": null,
           "diagramType": "three_cards"
@@ -191,7 +191,7 @@
           "C. +1.20%",
           "D. -1.80%"
         ],
-        "footerHint": "Comment A, B, C or D! Unlock CFP Investment Planning Mocks → academy.fintekpro.com/tracks/cfp"
+        "footerHint": "Comment A, B, C or D! Unlock CFP Investment Planning Mocks → uprank.fintekpro.com/tracks/cfp"
       },
       "turns": [
         {
@@ -283,7 +283,7 @@
           "speaker": "ARJUN",
           "role": "faculty",
           "voice": "onyx",
-          "text": "Calculate fast: Rf is 7%, Market Return Rm is 13%, Beta is 1.2, and Actual Portfolio Return is 16%. What is Jensen's Alpha? Comment A, B, C, or D below and practice 180+ CFP mocks at academy.fintekpro.com/tracks/cfp!",
+          "text": "Calculate fast: Rf is 7%, Market Return Rm is 13%, Beta is 1.2, and Actual Portfolio Return is 16%. What is Jensen's Alpha? Comment A, B, C, or D below and practice 180+ CFP mocks at uprank.fintekpro.com/tracks/cfp!",
           "segmentIdx": 2,
           "tag": "1-MARK QUIZ",
           "headline": "CFP Investment Planning Alpha Quiz",
@@ -335,7 +335,7 @@
           "C. 14% of Basic + DA",
           "D. ₹50,000 flat ceiling"
         ],
-        "footerHint": "Comment A, B, C or D! Practice CFP Retirement Caselets → academy.fintekpro.com/tracks/cfp"
+        "footerHint": "Comment A, B, C or D! Practice CFP Retirement Caselets → uprank.fintekpro.com/tracks/cfp"
       },
       "turns": [
         {
@@ -427,7 +427,7 @@
           "speaker": "ARJUN",
           "role": "faculty",
           "voice": "onyx",
-          "text": "Quick 1-mark CFP test: Under Section 115BAC New Tax Regime, what is the maximum employer NPS deduction under Section 80CCD(2) for private-sector employees? Comment A, B, C, or D and practice full retirement caselets at academy.fintekpro.com/tracks/cfp!",
+          "text": "Quick 1-mark CFP test: Under Section 115BAC New Tax Regime, what is the maximum employer NPS deduction under Section 80CCD(2) for private-sector employees? Comment A, B, C, or D and practice full retirement caselets at uprank.fintekpro.com/tracks/cfp!",
           "segmentIdx": 2,
           "tag": "1-MARK QUIZ",
           "headline": "CFP Retirement Tax Precision Quiz",
@@ -435,7 +435,7 @@
           "bullets": [
             "Watch out for legacy textbooks still printing 10%!",
             "New Regime raised private employer §80CCD(2) cap to match Govt",
-            "Free CFP Mocks & Calculator → academy.fintekpro.com/tracks/cfp"
+            "Free CFP Mocks & Calculator → uprank.fintekpro.com/tracks/cfp"
           ],
           "examTrap": null,
           "diagramType": "three_cards"
@@ -479,7 +479,7 @@
           "C. Only 50% of STCG is rebated",
           "D. Only if invested in ELSS under §80C"
         ],
-        "footerHint": "Comment A, B, C or D! Practice Updated 2026 CFP Tax Mocks → academy.fintekpro.com/tracks/cfp"
+        "footerHint": "Comment A, B, C or D! Practice Updated 2026 CFP Tax Mocks → uprank.fintekpro.com/tracks/cfp"
       },
       "turns": [
         {
@@ -571,7 +571,7 @@
           "speaker": "ARJUN",
           "role": "faculty",
           "voice": "onyx",
-          "text": "1-Mark CFP Tax Challenge: ₹7L normal salary plus ₹2L Equity STCG (§111A) under New Tax Regime — does Section 87A rebate wipe out the 20% tax on STCG? Comment A, B, C, or D and practice at academy.fintekpro.com/tracks/cfp!",
+          "text": "1-Mark CFP Tax Challenge: ₹7L normal salary plus ₹2L Equity STCG (§111A) under New Tax Regime — does Section 87A rebate wipe out the 20% tax on STCG? Comment A, B, C, or D and practice at uprank.fintekpro.com/tracks/cfp!",
           "segmentIdx": 2,
           "tag": "1-MARK QUIZ",
           "headline": "CFP Tax Planning §87A Quiz",
@@ -579,7 +579,7 @@
           "bullets": [
             "Remember Finance Act 2025 clarification on §87A",
             "Check whether special-rate gains qualify for §87A rebate",
-            "Full 2026 Tax Cheat Sheet at academy.fintekpro.com/tracks/cfp"
+            "Full 2026 Tax Cheat Sheet at uprank.fintekpro.com/tracks/cfp"
           ],
           "examTrap": null,
           "diagramType": "three_cards"
@@ -623,7 +623,7 @@
           "C. Only after 3 years under Section 45",
           "D. Only through a High Court probate order"
         ],
-        "footerHint": "Comment A, B, C or D! Practice CFP Estate Caselets → academy.fintekpro.com/tracks/cfp"
+        "footerHint": "Comment A, B, C or D! Practice CFP Estate Caselets → uprank.fintekpro.com/tracks/cfp"
       },
       "turns": [
         {
@@ -715,7 +715,7 @@
           "speaker": "ARJUN",
           "role": "faculty",
           "voice": "onyx",
-          "text": "1-Mark CFP Estate Quiz: When can a married Indian male endorse a term life policy under MWP Act Section 6 to shield proceeds from creditors? Comment A, B, C, or D and practice full estate caselets at academy.fintekpro.com/tracks/cfp!",
+          "text": "1-Mark CFP Estate Quiz: When can a married Indian male endorse a term life policy under MWP Act Section 6 to shield proceeds from creditors? Comment A, B, C, or D and practice full estate caselets at uprank.fintekpro.com/tracks/cfp!",
           "segmentIdx": 2,
           "tag": "1-MARK QUIZ",
           "headline": "CFP Risk & Estate MWP §6 Quiz",
@@ -723,7 +723,7 @@
           "bullets": [
             "Think about statutory trust creation at policy issuance",
             "Can it be added retroactively to an old policy?",
-            "Unlock CFP Pro Suite with EARLYBIRD25 → academy.fintekpro.com/tracks/cfp"
+            "Unlock CFP Pro Suite with EARLYBIRD25 → uprank.fintekpro.com/tracks/cfp"
           ],
           "examTrap": null,
           "diagramType": "three_cards"
@@ -767,7 +767,7 @@
           "C. Buy a 20-year endowment insurance plan",
           "D. Prepay a 8.5% home loan first"
         ],
-        "footerHint": "Comment A, B, C or D! Unlock Full CFP Capstone Mocks → academy.fintekpro.com/tracks/cfp"
+        "footerHint": "Comment A, B, C or D! Unlock Full CFP Capstone Mocks → uprank.fintekpro.com/tracks/cfp"
       },
       "turns": [
         {
@@ -846,7 +846,7 @@
           "segmentIdx": 2,
           "tag": "FULL SUITE READY",
           "headline": "Your CFP India Exam-Day Mastery Playbook",
-          "keyBox": "Free Deterministic Calculator + 187+ CFP MCQs + Cheat Sheets → academy.fintekpro.com/tracks/cfp",
+          "keyBox": "Free Deterministic Calculator + 187+ CFP MCQs + Cheat Sheets → uprank.fintekpro.com/tracks/cfp",
           "bullets": [
             "Use launch code EARLYBIRD25 for 25% OFF the 180-Day CFP India Pro Suite",
             "Subscribe to @fintekpro for FRM Part 1, CFA Level 1, NISM & IRDAI masterclasses",
@@ -859,7 +859,7 @@
           "speaker": "ARJUN",
           "role": "faculty",
           "voice": "onyx",
-          "text": "Final 1-mark CFP Capstone check: Client has ₹3 lakh credit card debt at 36%, zero emergency fund, and ₹4 lakh idle cash — what is Priority #1? Comment A, B, C, or D and visit academy.fintekpro.com/tracks/cfp!",
+          "text": "Final 1-mark CFP Capstone check: Client has ₹3 lakh credit card debt at 36%, zero emergency fund, and ₹4 lakh idle cash — what is Priority #1? Comment A, B, C, or D and visit uprank.fintekpro.com/tracks/cfp!",
           "segmentIdx": 2,
           "tag": "1-MARK QUIZ",
           "headline": "CFP Capstone Priority Pyramid Quiz",
@@ -867,7 +867,7 @@
           "bullets": [
             "Guaranteed 36% tax-free return by killing revolving credit card debt",
             "Immediate liquidity protection prevents re-borrowing",
-            "Practice full CFP Capstone mocks → academy.fintekpro.com/tracks/cfp"
+            "Practice full CFP Capstone mocks → uprank.fintekpro.com/tracks/cfp"
           ],
           "examTrap": null,
           "diagramType": "three_cards"

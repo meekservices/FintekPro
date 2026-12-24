@@ -23,7 +23,7 @@ const MARATHONS = [
     id: "marathon-irdai-2024-all5",
     stem: "IRDAI_2024_Complete_All5Exams_OneShot_Marathon_16x9_v01",
     title: "IRDAI 2024 Complete One-Shot Revision: POSP, IC-38 (Life/Health/Gen) & BQP",
-    academyUrl: "https://academy.fintekpro.com/tracks/irdai",
+    academyUrl: "https://uprank.fintekpro.com/tracks/irdai",
     summary:
       "Complete 11-minute One-Shot Mega Revision covering ALL 5 IRDAI insurance licensing exams in one uninterrupted video — POSP (15-Hr), IC-38 Life, IC-38 Health, IC-38 General & Broker Qualified Person (BQP) — 100% updated for IRDAI Policyholder Protection Regulations 2024 & May/June 2024 Master Circulars.",
     tags: [
@@ -43,7 +43,7 @@ const MARATHONS = [
     id: "marathon-nism-xv-2026",
     stem: "NISM_XV_Research_Analyst_Complete_OneShot_Marathon_2026_16x9_v01",
     title: "NISM Series XV Research Analyst Complete One-Shot Revision (2026 Syllabus)",
-    academyUrl: "https://academy.fintekpro.com/nism/series-xv-ra",
+    academyUrl: "https://uprank.fintekpro.com/nism/series-xv-ra",
     summary:
       "Complete 22-minute One-Shot Marathon Revision for NISM Series XV: Research Analyst Certification Examination (2026 syllabus) — covering Economics, Industry & Business Moats, DuPont & Financial Ratios, Budget 2026 Buybacks & TERP ₹180, DCF Valuation, MCX Commodities, SEBI Reg 19/20, BSE RAASB 2026 & Technical Analysis.",
     tags: [
@@ -63,7 +63,7 @@ const MARATHONS = [
     id: "marathon-cfp-india-2026",
     stem: "CFP_India_2026_Complete_All4Pathways_OneShot_Marathon_16x9_v01",
     title: "CFP India 2026 Complete One-Shot Revision: All 4 Pathways & Capstone",
-    academyUrl: "https://academy.fintekpro.com/tracks/cfp",
+    academyUrl: "https://uprank.fintekpro.com/tracks/cfp",
     summary:
       "Complete 11-minute One-Shot Mega Revision covering ALL 4 FPSB India CFP Certification pathways — TVM Calculator, Investment Planning (MPT/CAPM/Duration), Retirement & 14% NPS, Tax Planning (Finance Act 2025 & Budget 2026 §87A/LTCG/SGB), Risk & Estate (MWP §6/Trusts), and Integrated Capstone Ethics.",
     tags: [

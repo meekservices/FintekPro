@@ -151,7 +151,7 @@ describe("FintekPro Academy Institutional & International Standards", () => {
 			actorEmail: "advisor@firm.in",
 			actorName: "Riya Mehta",
 			verb: "passed",
-			objectId: "https://academy.fintekpro.com/tracks/ce-pmla-aml-cscrf",
+			objectId: "https://uprank.fintekpro.com/tracks/ce-pmla-aml-cscrf",
 			objectName: "Annual PMLA/AML & CSCRF Refresher",
 			trackSlug: "ce-pmla-aml-cscrf",
 			courseId: "ce-pmla-aml-cscrf",
@@ -169,7 +169,7 @@ describe("FintekPro Academy Institutional & International Standards", () => {
 		expect(stmt.verb.id).toBe("http://adlnet.gov/expapi/verbs/passed");
 		expect(stmt.result.score.scaled).toBe(0.88);
 		expect(stmt.result.duration).toBe("PT60M");
-		expect(stmt.context.extensions["https://academy.fintekpro.com/xapi/ext/ce-hours"]).toBe(4);
+		expect(stmt.context.extensions["https://uprank.fintekpro.com/xapi/ext/ce-hours"]).toBe(4);
 	});
 
 	it("parses B2B CSV bulk rosters with quoting, deduplication, and invalid row rejection", () => {

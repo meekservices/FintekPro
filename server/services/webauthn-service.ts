@@ -35,7 +35,6 @@ const EXPECTED_ORIGIN =
 				"https://taxlegal.fintekpro.com",
 				"https://ca.fintekpro.com",
 				"https://agent.fintekpro.com",
-				"https://academy.fintekpro.com",
 				"https://client.fintekpro.com",
 				...EXTRA_ORIGINS,
 			]

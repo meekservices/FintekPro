@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 
-const KNOWN_SUBDOMAINS = ["admin", "partner", "ca", "taxlegal", "academy"] as const;
+const KNOWN_SUBDOMAINS = ["admin", "partner", "ca", "taxlegal"] as const;
 type KnownSubdomain = (typeof KNOWN_SUBDOMAINS)[number];
 
 let legacyCaRedirectProbed = false;
+let legacyAcademyRedirectProbed = false;
 
 function detectSubdomain(): string {
 	const hostname = window.location.hostname.toLowerCase();
@@ -49,6 +50,30 @@ function detectSubdomain(): string {
 		return "ca";
 	}
 
+	// Perimeter separation: redirect legacy academy.fintekpro.com → uprank.fintekpro.com
+	if (
+		typeof window !== "undefined" &&
+		(hostname === "academy.fintekpro.com" ||
+			hostname.startsWith("academy.fintekpro."))
+	) {
+		if (!legacyAcademyRedirectProbed) {
+			legacyAcademyRedirectProbed = true;
+			const targetUrl = `https://uprank.fintekpro.com${window.location.pathname}${window.location.search}`;
+			fetch("https://uprank.fintekpro.com/favicon.png", {
+				method: "HEAD",
+				mode: "no-cors",
+				cache: "no-store",
+			})
+				.then(() => {
+					window.location.replace(targetUrl);
+				})
+				.catch(() => {
+					// uprank.fintekpro.com DNS/TLS still propagating
+				});
+		}
+		return "academy";
+	}
+
 	const urlParams = new URLSearchParams(search);
 	const isReplitEnv =
 		hostname.includes("replit.dev") || hostname.includes("replit.app");
@@ -61,7 +86,7 @@ function detectSubdomain(): string {
 	if (urlParams.get("ca") === "true" || urlParams.get("taxlegal") === "true") {
 		return "ca";
 	}
-	if (urlParams.get("academy") === "true") {
+	if (isDev && urlParams.get("academy") === "true") {
 		return "academy";
 	}
 	if (urlParams.get("partner") === "true" || urlParams.get("agent") === "true") {
@@ -98,9 +123,6 @@ function detectSubdomain(): string {
 		}
 		if (parts[0] === "ca" || parts[0] === "taxlegal") {
 			return "ca";
-		}
-		if (parts[0] === "academy") {
-			return "academy";
 		}
 		if (parts[0] === "partner" || parts[0] === "agent") {
 			return "partner";

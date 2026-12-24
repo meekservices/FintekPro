@@ -236,7 +236,7 @@ export default function AcademyTrackDetailPage() {
 		if (!track) return;
 		const seoTitle = `${track.name} — Syllabus, Free Practice & Pro Mocks | FintekPro Academy`;
 		const seoDescription = `${track.tagline}. ${track.examFormat}. Pro pass from ₹${track.priceFromInr} + GST with deterministic financial calculators & watermarked cheat sheets.`;
-		const canonicalUrl = `https://academy.fintekpro.com/tracks/${track.slug}`;
+		const canonicalUrl = `https://uprank.fintekpro.com/tracks/${track.slug}`;
 		document.title = seoTitle;
 
 		let metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
@@ -268,7 +268,7 @@ export default function AcademyTrackDetailPage() {
 				provider: {
 					"@type": "Organization",
 					name: "FintekPro Academy",
-					sameAs: "https://academy.fintekpro.com",
+					sameAs: "https://uprank.fintekpro.com",
 				},
 				educationalCredentialAwarded: track.governingBody,
 				offers: {

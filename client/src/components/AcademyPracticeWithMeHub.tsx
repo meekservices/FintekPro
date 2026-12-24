@@ -600,8 +600,8 @@ h2{font-size:14px;border-bottom:2px solid #0284c7;padding-bottom:3px;margin:16px
 <h1>${trackName} — 1-Page Exam Revision Sheet</h1>
 <div class="sub">${cheatSheet?.seriesCode || governingBody} • ${cheatSheet?.regulatoryEdition || "2026 Edition"} • Issued to ${candidateLabel}</div>
 <h2>High-Yield Formulas & Worked Examples</h2>${formulasHtml || "<p class='muted'>See Academy portal for full syllabus sheet.</p>"}
-<h2>Top Regulatory Exam Traps</h2><ul>${trapsHtml || "<li>Review timed drills inside academy.fintekpro.com.</li>"}</ul>
-<div class="footer">${trademarkDisclaimer} • Generated via academy.fintekpro.com (Zero-Cost Printable Study Aid)</div>
+<h2>Top Regulatory Exam Traps</h2><ul>${trapsHtml || "<li>Review timed drills inside uprank.fintekpro.com.</li>"}</ul>
+<div class="footer">${trademarkDisclaimer} • Generated via uprank.fintekpro.com (Zero-Cost Printable Study Aid)</div>
 <script>window.onload=function(){window.print();}</script>
 </body></html>`);
 		win.document.close();

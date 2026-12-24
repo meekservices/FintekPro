@@ -59,6 +59,15 @@ describe("Phase 0 Security Containment — Institutional Regression Suite", () =
 			).toBe(false);
 		});
 
+		it("explicitly blocks ring-fenced external CE origins (uprank & legacy academy)", () => {
+			expect(
+				isAllowedCorsOrigin("https://uprank.fintekpro.com", prodOrigins),
+			).toBe(false);
+			expect(
+				isAllowedCorsOrigin("https://academy.fintekpro.com", prodOrigins),
+			).toBe(false);
+		});
+
 		it("allows legitimate FintekPro origins and anchored Cloud Run preview URLs", () => {
 			expect(isAllowedCorsOrigin("https://fintekpro.com", prodOrigins)).toBe(
 				true,

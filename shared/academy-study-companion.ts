@@ -325,7 +325,7 @@ export function buildNotebookLmStudyBriefMarkdown(input: NotebookLmBriefInput): 
 		`- **Governing Body:** ${input.governingBody}`,
 		...(editionLine ? [editionLine] : []),
 		...(ceLine ? [ceLine] : []),
-		`- **Source URL:** https://academy.fintekpro.com/tracks/${input.trackSlug}`,
+		`- **Source URL:** https://uprank.fintekpro.com/tracks/${input.trackSlug}`,
 		`- **Companion Version:** \`${ACADEMY_STUDY_COMPANION_VERSION}\``,
 		"",
 		"## Syllabus Blueprint & Weightages",
@@ -337,7 +337,7 @@ export function buildNotebookLmStudyBriefMarkdown(input: NotebookLmBriefInput): 
 		...prompts.map((p, idx) => `${idx + 1}. "${p}"`),
 		"",
 		"---",
-		"*Educational study brief prepared by FintekPro Academy. Verify final filing/compliance actions against official regulator circulars. Official CE seat-time verification, assessments, and certificates remain inside academy.fintekpro.com.*",
+		"*Educational study brief prepared by FintekPro Academy. Verify final filing/compliance actions against official regulator circulars. Official CE seat-time verification, assessments, and certificates remain inside uprank.fintekpro.com.*",
 		"",
 	].join("\n");
 }
@@ -389,7 +389,7 @@ export function buildColabStarterIpynb(params: {
 						`**FintekPro Academy Track:** ${params.trackName}  `,
 						`**Overview:** ${params.subtitle}`,
 						"",
-						`> Interactive lab companion for https://academy.fintekpro.com/tracks/${params.trackSlug}  `,
+						`> Interactive lab companion for https://uprank.fintekpro.com/tracks/${params.trackSlug}  `,
 						"> *Educational simulation only — no investment advice or guaranteed returns. Zero API keys required.*",
 					].join("\n"),
 				),

@@ -28,16 +28,37 @@ const AgentRoutes = lazy(() =>
 const PartnerRoutes = lazy(() =>
 	import("@/routes/partner.routes").then((m) => ({ default: m.PartnerRoutes })),
 );
-const AcademyRoutes = lazy(() =>
-	import("@/routes/academy.routes").then((m) => ({ default: m.AcademyRoutes })),
-);
+function UprankExternalRedirect({
+	targetPath,
+}: {
+	targetPath: string;
+}) {
+	const search = typeof window !== "undefined" ? window.location.search : "";
+	const destination = `https://uprank.fintekpro.com${targetPath}${search}`;
+	if (typeof window !== "undefined") {
+		window.location.replace(destination);
+	}
+	return (
+		<div className="min-h-screen flex items-center justify-center bg-background p-6 text-center">
+			<div className="max-w-md space-y-3">
+				<h1 className="text-lg font-semibold">Redirecting to UpRank Continuing Education…</h1>
+				<p className="text-sm text-muted-foreground">
+					Continuing education and certification tracks have moved outside FintekPro to our independent platform.
+				</p>
+				<a
+					href={destination}
+					className="inline-block text-sm font-semibold text-primary underline"
+				>
+					Continue to {destination}
+				</a>
+			</div>
+		</div>
+	);
+}
 const UserProtectedRoutes = lazy(() =>
 	import("@/routes/user.routes").then((m) => ({ default: m.UserProtectedRoutes })),
 );
 const AuthPage = lazy(() => import("@/pages/auth-page"));
-const PublicNismCoursePage = lazy(() => import("@/pages/public-nism-course"));
-const AcademyHomePage = lazy(() => import("@/pages/academy-home"));
-const AcademyTrackDetailPage = lazy(() => import("@/pages/academy-track-detail"));
 const AdminLayout = lazy(() =>
 	import("@/components/layout/admin-layout").then((m) => ({ default: m.AdminLayout })),
 );
@@ -86,16 +107,9 @@ function Router() {
 	const { isAdminPortal, isCaPortal, isPartnerPortal, isAcademyPortal } =
 		useSubdomain();
 
-	// Render standalone student Academy portal on academy.fintekpro.com (?academy=true)
+	// Standalone CE & Academy portal moved off FintekPro to uprank.fintekpro.com
 	if (isAcademyPortal) {
-		return (
-			<ErrorBoundary>
-				<Suspense fallback={<LoadingState />}>
-					<IdleTimeoutWrapper />
-					<AcademyRoutes />
-				</Suspense>
-			</ErrorBoundary>
-		);
+		return <UprankExternalRedirect targetPath={typeof window !== "undefined" ? window.location.pathname : "/"} />;
 	}
 
 	// Render admin portal on admin subdomain
@@ -173,10 +187,22 @@ function Router() {
 					<Route path="/kyc-rejections" component={KycRejectionRekyc} />
 					<Route path="/net-worth" component={NetWorthPage} />
 					<Route path="/pricing" component={PricingPage} />
-					<Route path="/academy" component={AcademyHomePage} />
-					<Route path="/academy/tracks/:trackSlug" component={AcademyTrackDetailPage} />
-					<Route path="/nism" component={PublicNismCoursePage} />
-					<Route path="/nism/:slug" component={PublicNismCoursePage} />
+					<Route path="/academy">
+						{() => <UprankExternalRedirect targetPath="/" />}
+					</Route>
+					<Route path="/academy/tracks/:trackSlug">
+						{(params) => (
+							<UprankExternalRedirect targetPath={`/tracks/${params.trackSlug}`} />
+						)}
+					</Route>
+					<Route path="/nism">
+						{() => <UprankExternalRedirect targetPath="/nism" />}
+					</Route>
+					<Route path="/nism/:slug">
+						{(params) => (
+							<UprankExternalRedirect targetPath={`/nism/${params.slug}`} />
+						)}
+					</Route>
 					<Route path="/privacy" component={Privacy} />
 					<Route path="/privacy-policy" component={Privacy} />
 					<Route path="/terms" component={Terms} />

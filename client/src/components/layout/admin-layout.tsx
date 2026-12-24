@@ -347,7 +347,7 @@ const commandOnlyItems: NavItem[] = [
 ];
 
 const portalSwitcherItems: Array<{ title: string; href: string; icon: LucideIcon; external?: boolean; colorClass?: string }> = [
-	{ title: "FintekPro Academy", href: "https://academy.fintekpro.com", icon: GraduationCap, external: true, colorClass: "text-amber-500" },
+	{ title: "UpRank CE", href: "https://uprank.fintekpro.com", icon: GraduationCap, external: true, colorClass: "text-amber-500" },
 	{ title: "Legal Library", href: "/admin/legal-library", icon: Scale },
 	{ title: "CA Practice Portal", href: "/admin/ca-portal", icon: Briefcase },
 	{ title: "CS & Tax Law Hub", href: "/admin/tax-law", icon: BookOpen },

@@ -391,7 +391,7 @@ export function AcademyFirmCompliancePanel({ cycleYear }: { cycleYear: number })
 		description: `Cohort ${selectedOrgCode} (${a.bodyCode}) — ${a.requiredCeHours} CE hrs required. Complete before ${a.dueDate} to maintain firm compliance status.`,
 		dateIso: a.dueDate,
 		reminderDaysBefore: [14, 7, 1],
-		url: "https://academy.fintekpro.com/agent/knowledge?tab=ce",
+		url: "https://uprank.fintekpro.com/agent/knowledge?tab=ce",
 	});
 
 	const handleExportAuditPack = async () => {

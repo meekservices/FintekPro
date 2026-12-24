@@ -365,7 +365,7 @@ router.put(
 
 /**
  * GET /api/academy/sitemap.xml
- * Dynamic XML sitemap covering academy.fintekpro.com home, all 55 tracks & NISM SEO pages.
+ * Dynamic XML sitemap covering uprank.fintekpro.com home, all 55 tracks & NISM SEO pages.
  */
 router.get("/sitemap.xml", (_req, res) => {
 	const xml = academyTracksService.generateSitemapXml();
@@ -560,10 +560,10 @@ router.post(
 		try {
 			await academyInstitutionalService.recordXapiEvent({
 				userId: user.id,
-				actorEmail: user.email || `${user.id}@academy.fintekpro.com`,
+				actorEmail: user.email || `${user.id}@uprank.fintekpro.com`,
 				actorName: cert.candidateName,
 				verb: "passed",
-				objectId: `https://academy.fintekpro.com/tracks/${cert.trackSlug}#${cert.courseId}`,
+				objectId: `https://uprank.fintekpro.com/tracks/${cert.trackSlug}#${cert.courseId}`,
 				objectName: cert.courseTitle,
 				trackSlug: cert.trackSlug,
 				courseId: cert.courseId,

@@ -631,13 +631,13 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 		// Programmatic SEO & Sitemap XML
 		const seo = academyTracksService.getTrackSeoMetadata("iibf");
 		expect(seo).not.toBeNull();
-		expect(seo!.canonicalUrl).toBe("https://academy.fintekpro.com/tracks/iibf");
+		expect(seo!.canonicalUrl).toBe("https://uprank.fintekpro.com/tracks/iibf");
 		expect(seo!.jsonLd.length).toBe(2);
 
 		const xml = academyTracksService.generateSitemapXml();
 		expect(xml).toContain("<urlset");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/iibf");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/islamic-finance");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/iibf");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/islamic-finance");
 
 		// HMAC-signed Verifiable Digital Certificate + LinkedIn Share + Tamper Detection
 		const issued = academyCertificateService.issueCertificate({
@@ -721,8 +721,8 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 		}
 
 		const xml = academyTracksService.generateSitemapXml();
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/campus-placements");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/student-money-ipo");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/campus-placements");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/student-money-ipo");
 	});
 
 	it("validates Wave 10 CBSE/ICSE Commerce, CUET-UG (-0.20 neg) & B.Tech Quant/FinTech Pack (4 tracks, 8 courses, 48 MCQs)", async () => {
@@ -782,10 +782,10 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 		}
 
 		const xml = academyTracksService.generateSitemapXml();
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/cbse-icse-commerce");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/cuet-ug-commerce");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/btech-quant-strats");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/btech-fintech-ml");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/cbse-icse-commerce");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/cuet-ug-commerce");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/btech-quant-strats");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/btech-fintech-ml");
 	});
 
 	it("validates Wave 11 Continuing Education (CE/CPE) tracks, 24 MCQs, NISM CPE refreshers, cheat sheets & annual CE plans", async () => {
@@ -822,10 +822,10 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 		expect(planCodes).toContain("academy_ce_b2b_25");
 
 		const xml = academyTracksService.generateSitemapXml();
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-nism-cpe-renewal");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-regulatory-circulars-2026");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-pmla-aml-cscrf");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-fiduciary-ethics-practice");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/ce-nism-cpe-renewal");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/ce-regulatory-circulars-2026");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/ce-pmla-aml-cscrf");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/ce-fiduciary-ethics-practice");
 	});
 
 	it("validates Wave 12 Product-Aligned CE & Institutional Pack (6 tracks, 7 courses, 42 MCQs, cheat sheets & plans)", async () => {
@@ -895,7 +895,7 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 			"reits-invits-smreits",
 			"gift-ifsc-fme-fema",
 		]) {
-			expect(xml).toContain(`https://academy.fintekpro.com/tracks/${slug}`);
+			expect(xml).toContain(`https://uprank.fintekpro.com/tracks/${slug}`);
 		}
 	});
 
@@ -972,7 +972,7 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 			"cisa-free-ai-governance",
 			"wealthtech-rta-ops",
 		]) {
-			expect(xml).toContain(`https://academy.fintekpro.com/tracks/${slug}`);
+			expect(xml).toContain(`https://uprank.fintekpro.com/tracks/${slug}`);
 		}
 	});
 
@@ -1002,8 +1002,8 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 		expect(annual?.courseIds).toContain("ce-icsi-secretarial-mca-v3");
 
 		const xml = academyTracksService.generateSitemapXml();
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit");
-		expect(xml).toContain("https://academy.fintekpro.com/tracks/ce-icsi-secretarial-mca-v3");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit");
+		expect(xml).toContain("https://uprank.fintekpro.com/tracks/ce-icsi-secretarial-mca-v3");
 	});
 
 	it("validates Wave 15 ICMAI CMA India CEP track, 6 MCQs, cheat sheet & statutory CA+CS+CMA trilogy completion", async () => {
@@ -1019,7 +1019,7 @@ describe("FintekPro Academy Multi-Track Portal (Full 15-Wave Expansion — 75 Tr
 		const annual = DEFAULT_NISM_PASS_PLANS.find((p) => p.code === "academy_ce_annual_pro");
 		expect(annual?.courseIds).toContain("ce-icmai-cost-audit-gst");
 		expect(academyTracksService.generateSitemapXml()).toContain(
-			"https://academy.fintekpro.com/tracks/ce-icmai-cost-audit-gst",
+			"https://uprank.fintekpro.com/tracks/ce-icmai-cost-audit-gst",
 		);
 	});
 });

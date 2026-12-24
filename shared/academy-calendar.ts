@@ -13,7 +13,7 @@
 
 export const ACADEMY_CALENDAR_ENGINE_VERSION = "academy-cal-v1.0.0";
 
-const DEFAULT_LOCATION = "FintekPro Academy (academy.fintekpro.com)";
+const DEFAULT_LOCATION = "FintekPro Academy (uprank.fintekpro.com)";
 const DEFAULT_REMINDER_DAYS = [30, 7, 1];
 const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -150,11 +150,11 @@ function formatDtstampUtc(generatedAtIso?: string): string {
 }
 
 /**
- * Sanitizes an event UID and guarantees domain scoping under @academy.fintekpro.com.
+ * Sanitizes an event UID and guarantees domain scoping under @uprank.fintekpro.com.
  *
  * Purpose: Ensure RFC 5545 global uniqueness and safe header formatting.
  * Inputs: Raw uid string.
- * Outputs: Clean UID string ending with @academy.fintekpro.com when no domain is supplied.
+ * Outputs: Clean UID string ending with @uprank.fintekpro.com when no domain is supplied.
  * Edge cases: Replaces whitespace and disallowed punctuation with hyphens.
  */
 function normalizeEventUid(uid: string): string {
@@ -162,7 +162,7 @@ function normalizeEventUid(uid: string): string {
 		.trim()
 		.replace(/\s+/g, "-")
 		.replace(/[^a-zA-Z0-9._@-]/g, "-");
-	return cleaned.includes("@") ? cleaned : `${cleaned}@academy.fintekpro.com`;
+	return cleaned.includes("@") ? cleaned : `${cleaned}@uprank.fintekpro.com`;
 }
 
 /**
@@ -275,7 +275,7 @@ export function buildCredentialReminderEvents(params: {
 	recommendedTrackSlug?: string;
 }): AcademyCalendarEventInput[] {
 	const trackSlug = params.recommendedTrackSlug?.trim() || "ce-nism-cpe-renewal";
-	const trackUrl = `https://academy.fintekpro.com/tracks/${trackSlug}`;
+	const trackUrl = `https://uprank.fintekpro.com/tracks/${trackSlug}`;
 	const label = params.seriesOrSubtype
 		? `${params.credentialType} (${params.seriesOrSubtype})`
 		: params.credentialType;
@@ -310,7 +310,7 @@ export function buildCredentialReminderEvents(params: {
  * Purpose: Provide proactive calendar alerts for Indian & global licensed professionals in Renewal Radar.
  * Inputs: cycleYear integer (e.g. 2026).
  * Outputs: Array of 4 deterministic AcademyCalendarEventInput events.
- * Edge cases: Truncates year to integer; includes direct track URLs on academy.fintekpro.com.
+ * Edge cases: Truncates year to integer; includes direct track URLs on uprank.fintekpro.com.
  */
 export function buildAnnualCpeDeadlineEvents(cycleYear: number): AcademyCalendarEventInput[] {
 	const yr = Math.trunc(Number(cycleYear)) || new Date().getUTCFullYear();
@@ -322,7 +322,7 @@ export function buildAnnualCpeDeadlineEvents(cycleYear: number): AcademyCalendar
 				"Financial year-end deadline for ICSI Company Secretaries (20 annual credits; structured + unstructured) and ICMAI Cost Accountants (15 CEP hrs). Verify official POU/Chapter logs and self-declared unstructured hours.",
 			dateIso: `${yr}-03-31`,
 			reminderDaysBefore: [30, 7, 1],
-			url: "https://academy.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit",
+			url: "https://uprank.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit",
 		},
 		{
 			uid: `cpe-icai-${yr}-12-31`,
@@ -331,7 +331,7 @@ export function buildAnnualCpeDeadlineEvents(cycleYear: number): AcademyCalendar
 				"Calendar year-end deadline for ICAI Chartered Accountants in Practice (40 CPE hrs/yr including structured + up to 20 unstructured self-declared hrs). Export your FintekPro CE Transcript CSV for records.",
 			dateIso: `${yr}-12-31`,
 			reminderDaysBefore: [30, 7, 1],
-			url: "https://academy.fintekpro.com/tracks/ce-new-income-tax-act",
+			url: "https://uprank.fintekpro.com/tracks/ce-new-income-tax-act",
 		},
 		{
 			uid: `cpe-sebi-pmla-cscrf-${yr}-12-31`,
@@ -340,7 +340,7 @@ export function buildAnnualCpeDeadlineEvents(cycleYear: number): AcademyCalendar
 				"Annual mandatory intermediary staff refresher covering PMLA/AML Master Circulars, FATF/STR red flags, and SEBI CSCRF cybersecurity readiness. Export SHA-256 sealed audit pack if applicable.",
 			dateIso: `${yr}-12-31`,
 			reminderDaysBefore: [30, 7, 1],
-			url: "https://academy.fintekpro.com/tracks/ce-pmla-aml-cscrf",
+			url: "https://uprank.fintekpro.com/tracks/ce-pmla-aml-cscrf",
 		},
 		{
 			uid: `cpe-cfp-cfa-ethics-${yr}-12-31`,
@@ -349,7 +349,7 @@ export function buildAnnualCpeDeadlineEvents(cycleYear: number): AcademyCalendar
 				"Annual continuing education & ethics sub-quota reminder for FPSB CFP® professionals and CFA Institute Professional Learning (PL) credit logging (incl. 2 Ethics/SER hrs).",
 			dateIso: `${yr}-12-31`,
 			reminderDaysBefore: [30, 7, 1],
-			url: "https://academy.fintekpro.com/tracks/ce-fiduciary-ethics-practice",
+			url: "https://uprank.fintekpro.com/tracks/ce-fiduciary-ethics-practice",
 		},
 	];
 }

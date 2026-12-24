@@ -2,7 +2,7 @@
  * FintekPro Academy — Universal Multi-Track Catalog & Early-Bird Waitlist Service
  *
  * Unifies Indian regulatory certifications (NISM, IRDAI) with upcoming global finance
- * designations (CFP®, FRM® Part 1, CFA® Level 1) on academy.fintekpro.com & /academy/*.
+ * designations (CFP®, FRM® Part 1, CFA® Level 1) on uprank.fintekpro.com & /academy/*.
  *
  * Complies with FintekPro GCR v1.0, BRAND-POLICY v1.0 & YT-SOP v2.1.0:
  * - Drizzle ORM only (zero raw SQL mutations)
@@ -141,7 +141,7 @@ const CFP_VIDEO_CATALOG: Array<Omit<AcademyVideoLesson, "youtubeId" | "shortYout
 /**
  * Resolves live YouTube video lessons for a given track slug (zero GCP video hosting).
  *
- * Purpose: Stream published youtube-nocookie.com lessons inside academy.fintekpro.com track pages.
+ * Purpose: Stream published youtube-nocookie.com lessons inside uprank.fintekpro.com track pages.
  * Inputs: trackSlug string.
  * Outputs: Array of AcademyVideoLesson items with live YouTube IDs + optional playlist URL.
  * Edge cases: Returns empty array cleanly before videos are published.
@@ -190,7 +190,7 @@ async function resolveTrackVideos(trackSlug: string): Promise<{
 		for (const row of dbRows) {
 			if (!row.youtubeVideoId) continue;
 			if (row.scheduledPublishAt && row.scheduledPublishAt.getTime() > nowMs) {
-				// Keep scheduled-private videos hidden on academy.fintekpro.com until YouTube goes Public
+				// Keep scheduled-private videos hidden on uprank.fintekpro.com until YouTube goes Public
 				continue;
 			}
 			if (!playlistId && row.playlistId) playlistId = row.playlistId;
@@ -4747,7 +4747,7 @@ class AcademyTracksService {
 	/**
 	 * List all FintekPro Academy tracks with pagination and live waitlist counts.
 	 *
-	 * Purpose: Power the standalone academy.fintekpro.com & /academy multi-track catalog.
+	 * Purpose: Power the standalone uprank.fintekpro.com & /academy multi-track catalog.
 	 * Inputs: page, limit, optional category filter.
 	 * Outputs: Paginated track blueprints with live waitlist counts and global trademark notice.
 	 * Edge cases: Gracefully defaults waitlistCount to 0 if DB is unreachable.
@@ -5016,7 +5016,7 @@ class AcademyTracksService {
 	/**
 	 * Build programmatic SEO metadata & Schema.org JSON-LD (Course + FAQPage) for any Academy track.
 	 *
-	 * Purpose: Unlock rich Google search snippets across all 41 tracks & 120+ courses on academy.fintekpro.com.
+	 * Purpose: Unlock rich Google search snippets across all 41 tracks & 120+ courses on uprank.fintekpro.com.
 	 * Inputs: trackSlug string.
 	 * Outputs: SEO title, description, canonicalUrl, and ready-to-inject JSON-LD array, or null if unknown.
 	 * Edge cases: Returns null for invalid slugs.
@@ -5026,7 +5026,7 @@ class AcademyTracksService {
 		const track = ACADEMY_TRACKS.find((t) => t.slug === norm);
 		if (!track) return null;
 
-		const canonicalUrl = `https://academy.fintekpro.com/tracks/${track.slug}`;
+		const canonicalUrl = `https://uprank.fintekpro.com/tracks/${track.slug}`;
 		const seoTitle = `${track.name} — Free Mock Quiz, Formula Sheet & Exam Prep | FintekPro Academy`;
 		const seoDescription = `${track.tagline}. ${track.examFormat}. Pro pass from ₹${track.priceFromInr} + GST with deterministic financial calculators & watermarked cheat sheets.`;
 
@@ -5039,7 +5039,7 @@ class AcademyTracksService {
 			provider: {
 				"@type": "Organization",
 				name: "FintekPro Academy",
-				sameAs: "https://academy.fintekpro.com",
+				sameAs: "https://uprank.fintekpro.com",
 			},
 			educationalCredentialAwarded: track.governingBody,
 			offers: {
@@ -5092,7 +5092,7 @@ class AcademyTracksService {
 	}
 
 	/**
-	 * Generate a dynamic XML sitemap covering academy.fintekpro.com home, all 41 tracks, and NISM SEO pages.
+	 * Generate a dynamic XML sitemap covering uprank.fintekpro.com home, all 41 tracks, and NISM SEO pages.
 	 *
 	 * Purpose: Enable full search-engine crawlability of all Academy tracks and courses.
 	 * Inputs: None.
@@ -5102,18 +5102,18 @@ class AcademyTracksService {
 	generateSitemapXml(): string {
 		const lastmod = new Date().toISOString().slice(0, 10);
 		const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
-			{ loc: "https://academy.fintekpro.com/", priority: "1.0", changefreq: "daily" },
+			{ loc: "https://uprank.fintekpro.com/", priority: "1.0", changefreq: "daily" },
 		];
 		for (const track of ACADEMY_TRACKS) {
 			urls.push({
-				loc: `https://academy.fintekpro.com/tracks/${track.slug}`,
+				loc: `https://uprank.fintekpro.com/tracks/${track.slug}`,
 				priority: track.status === "live" ? "0.9" : "0.7",
 				changefreq: "weekly",
 			});
 		}
 		for (const nism of PUBLIC_SEO_COURSE_SLUGS) {
 			urls.push({
-				loc: `https://academy.fintekpro.com/nism/${nism.slug}`,
+				loc: `https://uprank.fintekpro.com/nism/${nism.slug}`,
 				priority: "0.85",
 				changefreq: "weekly",
 			});

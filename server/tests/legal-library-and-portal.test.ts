@@ -334,4 +334,46 @@ describe("CA Portal Role Isolation Middleware (requireCaPortalRole)", () => {
 		expect(roleStatus).toBe(403);
 		expect(rolePayload.message).toContain("taxlegal.fintekpro.com");
 	});
+
+	it("301 redirects legacy academy.fintekpro.com document requests to uprank.fintekpro.com", () => {
+		let redirectStatus: number | undefined;
+		let redirectUrl: string | undefined;
+		let nextCalled = false;
+		const req: any = {
+			hostname: "academy.fintekpro.com",
+			originalUrl: "/tracks/ce-nism-cpe-renewal?ref=nav",
+			path: "/tracks/ce-nism-cpe-renewal",
+			query: { ref: "nav" },
+			headers: { host: "academy.fintekpro.com" },
+			get: (name: string) => (name.toLowerCase() === "host" ? "academy.fintekpro.com" : undefined),
+		};
+		const res: any = {
+			redirect: (status: number, url: string) => {
+				redirectStatus = status;
+				redirectUrl = url;
+			},
+		};
+		subdomainDetection(req, res, () => { nextCalled = true; });
+		expect(nextCalled).toBe(false);
+		expect(redirectStatus).toBe(301);
+		expect(redirectUrl).toBe("https://uprank.fintekpro.com/tracks/ce-nism-cpe-renewal?ref=nav");
+
+		// /api/ requests must NOT cross-origin 301 redirect
+		let apiNextCalled = false;
+		const apiReq: any = {
+			hostname: "academy.fintekpro.com",
+			originalUrl: "/api/health",
+			path: "/api/health",
+			query: {},
+			headers: { host: "academy.fintekpro.com" },
+			get: (name: string) => (name.toLowerCase() === "host" ? "academy.fintekpro.com" : undefined),
+		};
+		const apiRes: any = {
+			redirect: () => {
+				throw new Error("Should not redirect /api/ requests");
+			},
+		};
+		subdomainDetection(apiReq, apiRes, () => { apiNextCalled = true; });
+		expect(apiNextCalled).toBe(true);
+	});
 });

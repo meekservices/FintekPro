@@ -18,7 +18,7 @@
 import crypto from "crypto";
 
 export const ACADEMY_INSTITUTIONAL_ENGINE_VERSION = "academy-inst-v1.0.0";
-export const ACADEMY_PUBLIC_ORIGIN = "https://academy.fintekpro.com";
+export const ACADEMY_PUBLIC_ORIGIN = "https://uprank.fintekpro.com";
 
 const ED25519_PKCS8_PREFIX_HEX = "302e020100300506032b657004220420";
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -537,11 +537,11 @@ export function buildXapiStatement(input: XapiStatementInput): Record<string, un
 		context: {
 			platform: "FintekPro Academy",
 			extensions: {
-				"https://academy.fintekpro.com/xapi/ext/track-slug": input.trackSlug,
-				"https://academy.fintekpro.com/xapi/ext/course-id": input.courseId,
-				"https://academy.fintekpro.com/xapi/ext/governing-body": input.governingBody,
-				"https://academy.fintekpro.com/xapi/ext/ce-hours": input.ceHours ?? 0,
-				"https://academy.fintekpro.com/xapi/ext/engine-version": ACADEMY_INSTITUTIONAL_ENGINE_VERSION,
+				"https://uprank.fintekpro.com/xapi/ext/track-slug": input.trackSlug,
+				"https://uprank.fintekpro.com/xapi/ext/course-id": input.courseId,
+				"https://uprank.fintekpro.com/xapi/ext/governing-body": input.governingBody,
+				"https://uprank.fintekpro.com/xapi/ext/ce-hours": input.ceHours ?? 0,
+				"https://uprank.fintekpro.com/xapi/ext/engine-version": ACADEMY_INSTITUTIONAL_ENGINE_VERSION,
 			},
 		},
 	};

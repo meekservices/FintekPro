@@ -48,7 +48,7 @@ describe("FintekPro Academy Calendar (.ics & Google Calendar) Utility", () => {
 					title: "NISM X-A, Renewal; Reminder",
 					description: "Line 1\nLine 2 with, comma; semicolon",
 					dateIso: "2026-11-15",
-					url: "https://academy.fintekpro.com/tracks/ce-nism-cpe-renewal",
+					url: "https://uprank.fintekpro.com/tracks/ce-nism-cpe-renewal",
 				},
 			],
 			"2026-01-10T08:30:00.000Z",
@@ -58,7 +58,7 @@ describe("FintekPro Academy Calendar (.ics & Google Calendar) Utility", () => {
 		expect(ics.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
 		expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
 		expect(ics).toContain("VERSION:2.0\r\n");
-		expect(ics).toContain("UID:nism-xa-2026@academy.fintekpro.com\r\n");
+		expect(ics).toContain("UID:nism-xa-2026@uprank.fintekpro.com\r\n");
 		expect(ics).toContain("DTSTAMP:20260110T083000Z\r\n");
 		expect(ics).toContain("DTSTART;VALUE=DATE:20261115\r\n");
 		expect(ics).toContain("DTEND;VALUE=DATE:20261116\r\n");
@@ -67,7 +67,7 @@ describe("FintekPro Academy Calendar (.ics & Google Calendar) Utility", () => {
 		expect(ics).toContain("TRIGGER:-P30D\r\n");
 		expect(ics).toContain("TRIGGER:-P7D\r\n");
 		expect(ics).toContain("TRIGGER:-P1D\r\n");
-		expect(ics).toContain("URL:https://academy.fintekpro.com/tracks/ce-nism-cpe-renewal\r\n");
+		expect(ics).toContain("URL:https://uprank.fintekpro.com/tracks/ce-nism-cpe-renewal\r\n");
 	});
 
 	it("builds an encoded Google Calendar template URL", () => {
@@ -76,7 +76,7 @@ describe("FintekPro Academy Calendar (.ics & Google Calendar) Utility", () => {
 			title: "ICAI CPE Deadline (40 Hrs)",
 			description: "Complete & export CSV transcript.",
 			dateIso: "2026-12-31",
-			url: "https://academy.fintekpro.com/tracks/ce-new-income-tax-act",
+			url: "https://uprank.fintekpro.com/tracks/ce-new-income-tax-act",
 		});
 
 		const parsed = new URL(url);
@@ -86,7 +86,7 @@ describe("FintekPro Academy Calendar (.ics & Google Calendar) Utility", () => {
 		expect(parsed.searchParams.get("text")).toBe("ICAI CPE Deadline (40 Hrs)");
 		expect(parsed.searchParams.get("dates")).toBe("20261231/20270101");
 		expect(parsed.searchParams.get("details")).toContain(
-			"https://academy.fintekpro.com/tracks/ce-new-income-tax-act",
+			"https://uprank.fintekpro.com/tracks/ce-new-income-tax-act",
 		);
 	});
 

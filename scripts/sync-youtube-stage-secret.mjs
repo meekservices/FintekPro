@@ -51,8 +51,8 @@ function buildChapters(video, timings) {
 function buildDescription(pack, video, chapters) {
   const isIrdai = pack.trackSlug === "irdai";
   const ctaLine = isIrdai
-    ? "Practice 400+ Free & Pro IRDAI 2024 MCQs + Cheat Sheets: https://academy.fintekpro.com/tracks/irdai"
-    : `Practice Free Sample Mocks & Formula Sheets (EARLYBIRD25 for 25% OFF): https://academy.fintekpro.com/tracks/${pack.trackSlug}`;
+    ? "Practice 400+ Free & Pro IRDAI 2024 MCQs + Cheat Sheets: https://uprank.fintekpro.com/tracks/irdai"
+    : `Practice Free Sample Mocks & Formula Sheets (EARLYBIRD25 for 25% OFF): https://uprank.fintekpro.com/tracks/${pack.trackSlug}`;
   const disclaimer = isIrdai
     ? "© FintekPro (fintekpro.com) — Independent educational exam preparation only. Not affiliated with IRDAI or Insurance Institute of India (III)."
     : "© FintekPro (fintekpro.com) — Independent educational exam preparation only. Not affiliated with FPSB Ltd., GARP, or CFA Institute.";
@@ -83,7 +83,7 @@ function buildShortMeta(pack, video, parentYoutubeId) {
   const isIrdai = pack.trackSlug === "irdai";
   const rawTitle = `${video.shortSpec.hookLine1} ${video.shortSpec.hookLine2} | ${video.thumbBadge} #Shorts`;
   const title = rawTitle.replace(/[<>]/g, "").slice(0, 98);
-  const trackUrl = `https://academy.fintekpro.com/tracks/${pack.trackSlug}`;
+  const trackUrl = `https://uprank.fintekpro.com/tracks/${pack.trackSlug}`;
   const disclaimer = isIrdai
     ? "Disclosure: AI-assisted educational voiceover. Independent educational prep — not affiliated with IRDAI or III."
     : "Disclosure: AI-assisted educational voiceover. Independent educational prep — not affiliated with FPSB Ltd., GARP, or CFA Institute.";

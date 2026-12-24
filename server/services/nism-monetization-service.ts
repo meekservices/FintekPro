@@ -953,7 +953,7 @@ export const DEFAULT_NISM_PASS_PLANS: NismPlanCatalogItem[] = [
 		code: "academy_all_access_annual",
 		name: "FintekPro Academy Master All-Access Annual Pass (365 Days)",
 		description:
-			"Unlocks EVERY course on academy.fintekpro.com — all NISM series, 7 IRDAI courses, PFRDA/NPS, 5 IIBF banking tracks, IBBI Valuer/LIE, CFP®, FRM® P1/P2, CAIA®, CFA® L1–L3/ESG, CWM®, CMT®, NCFM, and all 4 Practitioner Bootcamps.",
+			"Unlocks EVERY course on uprank.fintekpro.com — all NISM series, 7 IRDAI courses, PFRDA/NPS, 5 IIBF banking tracks, IBBI Valuer/LIE, CFP®, FRM® P1/P2, CAIA®, CFA® L1–L3/ESG, CWM®, CMT®, NCFM, and all 4 Practitioner Bootcamps.",
 		tier: "annual",
 		selectionMode: "all",
 		courseIds: [],

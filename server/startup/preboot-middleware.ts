@@ -37,11 +37,18 @@ function getAllowedOrigins(): string[] {
 const FINTEKPRO_CLOUD_RUN_ORIGIN_RE =
 	/^https:\/\/(?:[a-z0-9-]+---)?fintekpro-app-(?:7f3fb64pqq-el\.a|124901641600\.asia-south1)\.run\.app$/;
 
+// External independent platforms explicitly excluded from FintekPro's *.fintekpro.com CORS perimeter
+const RING_FENCED_EXTERNAL_ORIGINS = new Set([
+	"https://uprank.fintekpro.com",
+	"https://academy.fintekpro.com",
+]);
+
 export function isAllowedCorsOrigin(
 	origin: string | undefined,
 	allowedOrigins: string[],
 ) {
 	if (!origin) return true; // same-origin requests
+	if (RING_FENCED_EXTERNAL_ORIGINS.has(origin.toLowerCase())) return false;
 
 	return (
 		allowedOrigins.includes(origin) ||

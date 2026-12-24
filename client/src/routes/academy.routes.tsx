@@ -14,7 +14,7 @@ const AgentKnowledgeCertifications = lazy(
 const AgentTrainingPage = lazy(() => import("@/pages/agent-training"));
 
 /**
- * Dedicated route tree for academy.fintekpro.com (?academy=true in dev/staging).
+ * Dedicated route tree for uprank.fintekpro.com (?academy=true in dev/staging).
  * Zero CRM/Loans/AUM clutter — pure student & institutional exam-prep experience.
  */
 export function AcademyRoutes() {

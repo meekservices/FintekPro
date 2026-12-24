@@ -6,7 +6,7 @@
  * Streams queued .mp4 masters directly from signed invideo CloudFront CDN URLs to YouTube Data API v3,
  * schedules peak-hour IST drip publishing (08:00 / 13:15 / 19:30 IST), attaches custom thumbnails &
  * soft .srt captions, and records live YouTube IDs into PostgreSQL `academy_youtube_videos` so
- * `academy.fintekpro.com` updates automatically with zero code redeploys.
+ * `uprank.fintekpro.com` updates automatically with zero code redeploys.
  *
  * Compliance (FintekPro GCR v1.0 + YT-SOP v3.0.0):
  *   - Distributed lock prevents overlapping executions (Rule 4)
@@ -311,7 +311,7 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 			.filter((r) => !r.quizCommentPosted && r.commentsCount === 0)
 			.slice(0, 3);
 		for (const row of needQuiz) {
-			const trackUrl = `https://academy.fintekpro.com/tracks/${row.trackSlug}`;
+			const trackUrl = `https://uprank.fintekpro.com/tracks/${row.trackSlug}`;
 			const commentText =
 				`1-Mark Exam Check (${row.badge}): Drop your score & toughest exam trap from "${row.title}" below! ` +
 				`Practice 400+ free timed mocks & 1-page formula cheat sheets here: ${trackUrl}`;

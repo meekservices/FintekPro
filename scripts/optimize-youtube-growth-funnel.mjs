@@ -4,7 +4,7 @@
  *
  * Fixes key live channel growth & monetization bottlenecks discovered in telemetry audit:
  *   1. Replaces legacy `partner.fintekpro.com` login-wall CTAs with direct public storefront
- *      `https://academy.fintekpro.com` (deep-linked to NISM/IRDAI/CFP/FRM tracks + Free Sample Mocks).
+ *      `https://uprank.fintekpro.com` (deep-linked to NISM/IRDAI/CFP/FRM tracks + Free Sample Mocks).
  *   2. Injects valid `00:00`-anchored YouTube Chapters on any video missing them (for Google Key Moments).
  *   3. Upgrades channel branding keywords to include IRDAI, IC-38, BQP, CFP, FRM & all 16 NISM series.
  *   4. Seeds engaging 1-Mark Exam Quiz comments on comment-less videos to boost comment velocity.
@@ -123,22 +123,22 @@ async function getAccessToken() {
  * @returns {{ url: string, trackLabel: string }}
  */
 function resolveAcademyTarget(title) {
-  if (/Series\s+V-D|MF-SIF/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-vd-sif", trackLabel: "NISM Series V-D" };
-  if (/Series\s+V-A/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-va-mfd", trackLabel: "NISM Series V-A" };
-  if (/Series\s+VIII/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-viii-ed", trackLabel: "NISM Series VIII" };
-  if (/Series\s+XV\b/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-xv-ra", trackLabel: "NISM Series XV" };
-  if (/Series\s+X-A/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-xa-ia1", trackLabel: "NISM Series X-A" };
-  if (/Series\s+X-B/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-xb-ia2", trackLabel: "NISM Series X-B" };
-  if (/Series\s+XXI-A/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-xxia-pms", trackLabel: "NISM Series XXI-A" };
-  if (/Series\s+XIX/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-xixa-aif1", trackLabel: "NISM Series XIX-A/B" };
-  if (/Series\s+IV\b/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-iv-ird", trackLabel: "NISM Series IV" };
-  if (/Series\s+I\b|Currency/i.test(title)) return { url: "https://academy.fintekpro.com/nism/series-i-cd", trackLabel: "NISM Series I" };
-  if (/IRDAI|POSP|IC-38|Broker\s+BQP/i.test(title)) return { url: "https://academy.fintekpro.com/tracks/irdai", trackLabel: "IRDAI 2024 Suite" };
-  return { url: "https://academy.fintekpro.com/tracks/nism", trackLabel: "FintekPro Academy" };
+  if (/Series\s+V-D|MF-SIF/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-vd-sif", trackLabel: "NISM Series V-D" };
+  if (/Series\s+V-A/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-va-mfd", trackLabel: "NISM Series V-A" };
+  if (/Series\s+VIII/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-viii-ed", trackLabel: "NISM Series VIII" };
+  if (/Series\s+XV\b/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xv-ra", trackLabel: "NISM Series XV" };
+  if (/Series\s+X-A/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xa-ia1", trackLabel: "NISM Series X-A" };
+  if (/Series\s+X-B/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xb-ia2", trackLabel: "NISM Series X-B" };
+  if (/Series\s+XXI-A/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xxia-pms", trackLabel: "NISM Series XXI-A" };
+  if (/Series\s+XIX/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xixa-aif1", trackLabel: "NISM Series XIX-A/B" };
+  if (/Series\s+IV\b/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-iv-ird", trackLabel: "NISM Series IV" };
+  if (/Series\s+I\b|Currency/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-i-cd", trackLabel: "NISM Series I" };
+  if (/IRDAI|POSP|IC-38|Broker\s+BQP/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/irdai", trackLabel: "IRDAI 2024 Suite" };
+  return { url: "https://uprank.fintekpro.com/tracks/nism", trackLabel: "FintekPro Academy" };
 }
 
 /**
- * Rewrites description to fix the academy.fintekpro.com revenue CTA and inject 00:00 chapters if absent.
+ * Rewrites description to fix the uprank.fintekpro.com revenue CTA and inject 00:00 chapters if absent.
  * Preserves existing disclaimers and avoids angle brackets (< / >).
  * @param {object} v
  * @returns {{ updated: boolean, newDesc: string, changes: string[] }}
@@ -159,7 +159,7 @@ function optimizeDescription(v) {
     }
   }
 
-  // 2. Add top-of-description conversion CTA line if first 280 chars lack academy.fintekpro.com
+  // 2. Add top-of-description conversion CTA line if first 280 chars lack uprank.fintekpro.com
   const topFold = desc.slice(0, 280);
   if (!/academy\.fintekpro\.com/i.test(topFold)) {
     const ctaBanner = `Free ${trackLabel} Mock Tests & Formula Cheat Sheets: ${url}\n\n`;

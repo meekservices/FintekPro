@@ -134,7 +134,7 @@ function buildChapters(video, timings) {
 
 function buildDescription(video, chapters, playlistId) {
   return [
-    "Free CFP India Exam Calculator, Sample Mocks & Formula Sheets (use EARLYBIRD25 for 25% OFF): https://academy.fintekpro.com/tracks/cfp",
+    "Free CFP India Exam Calculator, Sample Mocks & Formula Sheets (use EARLYBIRD25 for 25% OFF): https://uprank.fintekpro.com/tracks/cfp",
     "",
     video.summary.replace(/[<>]/g, ""),
     "",
@@ -160,7 +160,7 @@ function buildDescription(video, chapters, playlistId) {
 function buildShortMeta(video, mainVideoId) {
   const title = `${video.shortSpec.hookLine1} ${video.shortSpec.hookLine2} | ${video.thumbBadge} #Shorts`.replace(/[<>]/g, "").slice(0, 98);
   const description = [
-    "Free CFP Exam Calculator & Mocks: https://academy.fintekpro.com/tracks/cfp",
+    "Free CFP Exam Calculator & Mocks: https://uprank.fintekpro.com/tracks/cfp",
     "",
     video.shortSpec.formula.replace(/[<>]/g, ""),
     "",
