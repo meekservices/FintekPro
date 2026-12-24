@@ -64,8 +64,15 @@ import {
 	GraduationCap,
 	ArrowRight,
 } from "lucide-react";
-import { usePortalMeta } from "@/components/portal/PortalLogo";
-import { PORTAL_BRAND_CONFIG, resolvePortalType } from "@shared/portal";
+import {
+	TaxLegalBrandMark,
+	usePortalMeta,
+} from "@/components/portal/PortalLogo";
+import {
+	PORTAL_BRAND_CONFIG,
+	TAXLEGAL_ISOLATION_POLICY,
+	resolvePortalType,
+} from "@shared/portal";
 import mainLogoImg from "@assets/fintekpro_main_1772539048013.png";
 import adminLogoImg from "@assets/fintekpro_admin_1772539048012.png";
 import agentLogoImg from "@assets/fintekpro_agent_1772539048012.png";
@@ -232,52 +239,52 @@ const PORTAL_DESCRIPTIONS: Record<
 		],
 	},
 	ca: {
-		hero: "Chartered Accountant, Company Secretary & Legal Practice Cockpit. Streamline client ITR & audit compliance, ROC/MCA filings, legal research, and advisory workflows.",
+		hero: "Isolated practice platform for Chartered Accountants, Company Secretaries & Advocates. Powered by FintekPro with strict Chinese-Wall separation from wealth distribution.",
 		features: [
 			{
 				icon: "shield",
-				title: "ITR & Audit Compliance",
-				desc: "Seamless filing from ITR-1 to ITR-6 with automated AIS/26AS reconciliation",
+				title: "ITR & Tax Audit (3CB-3CD)",
+				desc: "ITR-1 to ITR-6, AIS/26AS reconciliation & Sec 112A capital gains",
 			},
 			{
 				icon: "trending",
-				title: "Capital Gains Engine",
-				desc: "Multi-broker P&L imports and tax-loss harvesting calculations",
+				title: "MCA / ROC & Secretarial",
+				desc: "Corporate governance, secretarial audit & statutory compliance",
 			},
 			{
 				icon: "chart",
-				title: "Client Tax Vault",
-				desc: "Consolidated client portfolios, financial statements, and audit trails",
+				title: "Legal Library & Citator",
+				desc: "BNS/IPC crosswalks, case precedents, overruled alerts & drafting",
 			},
 			{
 				icon: "message",
-				title: "Practice Growth Hub",
-				desc: "White-labeled client advisory and advance tax planning proposals",
+				title: "Chinese-Wall Vault Isolation",
+				desc: "Encrypted client vaults isolated from wealth sales & solicitation",
 			},
 		],
 	},
 	taxlegal: {
-		hero: "Chartered Accountant, Company Secretary & Legal Practice Cockpit. Streamline client ITR & audit compliance, ROC/MCA filings, legal research, and advisory workflows.",
+		hero: "Isolated practice platform for Chartered Accountants, Company Secretaries & Advocates. Powered by FintekPro with strict Chinese-Wall separation from wealth distribution.",
 		features: [
 			{
 				icon: "shield",
-				title: "ITR & Audit Compliance",
-				desc: "Seamless filing from ITR-1 to ITR-6 with automated AIS/26AS reconciliation",
+				title: "ITR & Tax Audit (3CB-3CD)",
+				desc: "ITR-1 to ITR-6, AIS/26AS reconciliation & Sec 112A capital gains",
 			},
 			{
 				icon: "trending",
-				title: "Capital Gains Engine",
-				desc: "Multi-broker P&L imports and tax-loss harvesting calculations",
+				title: "MCA / ROC & Secretarial",
+				desc: "Corporate governance, secretarial audit & statutory compliance",
 			},
 			{
 				icon: "chart",
-				title: "Client Tax Vault",
-				desc: "Consolidated client portfolios, financial statements, and audit trails",
+				title: "Legal Library & Citator",
+				desc: "BNS/IPC crosswalks, case precedents, overruled alerts & drafting",
 			},
 			{
 				icon: "message",
-				title: "Practice Growth Hub",
-				desc: "White-labeled client advisory and advance tax planning proposals",
+				title: "Chinese-Wall Vault Isolation",
+				desc: "Encrypted client vaults isolated from wealth sales & solicitation",
 			},
 		],
 	},
@@ -2651,11 +2658,15 @@ export default function AuthPage() {
 							<Card className="w-full max-w-md shadow-lg">
 								<CardHeader className="space-y-1 text-center">
 									<div className="flex items-center justify-center mb-4">
-										<img
-											src={PORTAL_LOGO_MAP[portalType] || PORTAL_LOGO_MAP.main}
-											alt={portalLabel}
-											className="h-16 object-contain"
-										/>
+										{portalType === "ca" || portalType === "taxlegal" ? (
+											<TaxLegalBrandMark size="lg" />
+										) : (
+											<img
+												src={PORTAL_LOGO_MAP[portalType] || PORTAL_LOGO_MAP.main}
+												alt={portalLabel}
+												className="h-16 object-contain"
+											/>
+										)}
 									</div>
 									<CardTitle className="text-2xl">
 										Sign In to {portalLabel}
@@ -2665,7 +2676,9 @@ export default function AuthPage() {
 											? "Access the platform control center"
 											: portalType === "partner" || portalType === "agent"
 												? "Access your partner workspace"
-												: "Access your financial services platform"}
+												: portalType === "ca" || portalType === "taxlegal"
+													? "Isolated workspace for CAs, Company Secretaries & Advocates"
+													: "Access your financial services platform"}
 									</CardDescription>
 								</CardHeader>
 								<CardContent>
@@ -2687,22 +2700,31 @@ export default function AuthPage() {
 												Register Partner →
 											</Button>
 										</div>
-									) : portalType === "ca" ? (
-										<div className="mb-4 p-3 rounded-xl bg-sky-500/10 border border-sky-500/20 text-xs flex items-center justify-between gap-2.5">
-											<div className="flex items-center gap-2 text-sky-900 dark:text-sky-200">
-												<GraduationCap className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
-												<div>
-													<span className="font-semibold block">CA, CS &amp; Advocate Practice Portal</span>
-													<span className="text-[11px] text-muted-foreground">Role-isolated login for CAs, Company Secretaries &amp; Advocates</span>
+									) : portalType === "ca" || portalType === "taxlegal" ? (
+										<div className="mb-4 p-3 rounded-xl bg-sky-500/10 border border-sky-500/20 text-xs space-y-2">
+											<div className="flex items-center justify-between gap-2.5">
+												<div className="flex items-center gap-2 text-sky-900 dark:text-sky-200">
+													<GraduationCap className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+													<div>
+														<span className="font-semibold block">CA, CS &amp; Advocate Practice Portal</span>
+														<span className="text-[11px] text-muted-foreground">Role-isolated login for CAs, Company Secretaries &amp; Advocates</span>
+													</div>
 												</div>
+												<Button
+													size="sm"
+													className="h-8 text-xs bg-sky-600 hover:bg-sky-700 text-white font-medium shrink-0 shadow-sm"
+													onClick={() => navigate("/ca-registration")}
+												>
+													Practice Onboarding →
+												</Button>
 											</div>
-											<Button
-												size="sm"
-												className="h-8 text-xs bg-sky-600 hover:bg-sky-700 text-white font-medium shrink-0 shadow-sm"
-												onClick={() => navigate("/ca-registration")}
+											<div
+												className="flex items-center gap-1.5 text-[10px] text-sky-800/90 dark:text-sky-300/90 border-t border-sky-500/15 pt-1.5"
+												title={TAXLEGAL_ISOLATION_POLICY.nonSolicitationGuarantee}
 											>
-												CA Onboarding →
-											</Button>
+												<Lock className="h-3 w-3 shrink-0" />
+												<span>Zero wealth cross-selling · Encrypted client &amp; portal vault</span>
+											</div>
 										</div>
 									) : (
 										<div className="mb-4 p-2.5 rounded-xl bg-primary/5 border border-primary/20 text-xs flex items-center justify-between gap-2">

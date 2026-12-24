@@ -23,7 +23,12 @@ import {
 	subdomainDetection,
 	validateSessionPortal,
 } from "../subdomain-middleware";
-import { PortalType, resolvePortalType } from "@shared/portal";
+import {
+	PORTAL_BRAND_CONFIG,
+	PortalType,
+	TAXLEGAL_ISOLATION_POLICY,
+	resolvePortalType,
+} from "@shared/portal";
 
 describe("Institutional Legal Library & Problem Solver", () => {
 	const origEnv = { ...process.env };
@@ -375,5 +380,42 @@ describe("CA Portal Role Isolation Middleware (requireCaPortalRole)", () => {
 		};
 		subdomainDetection(apiReq, apiRes, () => { apiNextCalled = true; });
 		expect(apiNextCalled).toBe(true);
+	});
+
+	it("exposes TaxLegal brand config and sets X-FintekPro-Portal-Boundary header only on taxlegal portal", () => {
+		expect(PORTAL_BRAND_CONFIG[PortalType.CA].label).toBe("TaxLegal");
+		expect(TAXLEGAL_ISOLATION_POLICY.boundaryHeader).toBe("taxlegal-isolated");
+
+		const runWithHost = (host: string) => {
+			const resHeaders: Record<string, string> = {};
+			const req: any = {
+				hostname: host,
+				originalUrl: "/api/system/portal-meta",
+				path: "/api/system/portal-meta",
+				query: {},
+				headers: { host },
+				get: (name: string) => (name.toLowerCase() === "host" ? host : undefined),
+			};
+			const res: any = {
+				setHeader: (key: string, value: string) => {
+					resHeaders[key] = value;
+				},
+			};
+			let nextCalled = false;
+			subdomainDetection(req, res, () => { nextCalled = true; });
+			return { nextCalled, resHeaders };
+		};
+
+		const taxLegalRes = runWithHost("taxlegal.fintekpro.com");
+		expect(taxLegalRes.nextCalled).toBe(true);
+		expect(taxLegalRes.resHeaders["X-FintekPro-Portal-Boundary"]).toBe("taxlegal-isolated");
+
+		const partnerRes = runWithHost("partner.fintekpro.com");
+		expect(partnerRes.nextCalled).toBe(true);
+		expect(partnerRes.resHeaders["X-FintekPro-Portal-Boundary"]).toBeUndefined();
+
+		const mainRes = runWithHost("fintekpro.com");
+		expect(mainRes.nextCalled).toBe(true);
+		expect(mainRes.resHeaders["X-FintekPro-Portal-Boundary"]).toBeUndefined();
 	});
 });

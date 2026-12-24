@@ -252,6 +252,10 @@ export function subdomainDetection(
 	req.isPartnerPortal = subdomain === "partner";
 	req.isAgentPortal = subdomain === "partner"; // legacy alias to partner
 
+	if (req.isCaPortal && typeof res?.setHeader === "function") {
+		res.setHeader("X-FintekPro-Portal-Boundary", "taxlegal-isolated");
+	}
+
 	// Log only for portal requests to reduce noise (disabled by default)
 	// Enable with DEBUG_SUBDOMAIN=true for troubleshooting
 	if (process.env.DEBUG_SUBDOMAIN === "true" &&

@@ -66,6 +66,85 @@ interface PortalLogoProps {
 	iconOnly?: boolean;
 }
 
+export function TaxLegalBrandMark({
+	size = "md",
+	iconOnly = false,
+	showTagline = false,
+	tagline = "CA · CS · Legal Practice Platform — Powered by FintekPro",
+	className,
+}: {
+	size?: "sm" | "md" | "lg" | "xl";
+	iconOnly?: boolean;
+	showTagline?: boolean;
+	tagline?: string;
+	className?: string;
+}) {
+	const sizeMap = {
+		sm: { box: "h-7 w-7 rounded-lg", icon: "h-4 w-4", title: "text-base", pill: "text-[9px]", tagline: "text-[10px]" },
+		md: { box: "h-9 w-9 rounded-xl", icon: "h-5 w-5", title: "text-lg", pill: "text-[10px]", tagline: "text-[11px]" },
+		lg: { box: "h-12 w-12 rounded-xl", icon: "h-6 w-6", title: "text-2xl", pill: "text-[11px]", tagline: "text-xs" },
+		xl: { box: "h-16 w-16 rounded-2xl", icon: "h-8 w-8", title: "text-3xl", pill: "text-xs", tagline: "text-sm" },
+	};
+	const s = sizeMap[size];
+
+	const emblem = (
+		<div
+			className={cn(
+				"bg-gradient-to-br from-sky-600 to-cyan-400 text-white flex items-center justify-center shrink-0 shadow-sm",
+				s.box,
+				iconOnly && className,
+			)}
+			aria-hidden="true"
+		>
+			<svg
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.9"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+				className={s.icon}
+			>
+				<path d="M12 3v18" />
+				<path d="M5 7h14" />
+				<path d="M6 7l-3 7a3 3 0 0 0 6 0L6 7Z" />
+				<path d="M18 7l-3 7a3 3 0 0 0 6 0l-3-7Z" />
+				<path d="M8 21h8" />
+			</svg>
+		</div>
+	);
+
+	if (iconOnly) {
+		return emblem;
+	}
+
+	return (
+		<div className={cn("inline-flex items-center gap-2.5", className)}>
+			{emblem}
+			<div className="flex flex-col min-w-0 leading-tight text-left">
+				<div className="flex items-baseline gap-1.5">
+					<span className={cn("font-bold tracking-tight text-sky-600 dark:text-sky-400", s.title)}>
+						TaxLegal
+					</span>
+					<span
+						className={cn(
+							"font-medium text-muted-foreground whitespace-nowrap",
+							s.pill,
+						)}
+					>
+						by FintekPro
+					</span>
+				</div>
+				{showTagline && (
+					<span className={cn("text-muted-foreground truncate", s.tagline)}>
+						{tagline}
+					</span>
+				)}
+			</div>
+		</div>
+	);
+}
+
 export function PortalLogo({
 	className,
 	size = "md",
@@ -75,6 +154,19 @@ export function PortalLogo({
 	const { data: meta } = usePortalMeta();
 	const { subdomain } = useSubdomain();
 	const config = meta || FALLBACK_META;
+	const frontendType = subdomain || config.portal_type || "main";
+
+	if (frontendType === "ca" || frontendType === "taxlegal") {
+		return (
+			<TaxLegalBrandMark
+				size={size}
+				iconOnly={iconOnly}
+				showTagline={showTagline}
+				tagline={config.tagline}
+				className={className}
+			/>
+		);
+	}
 
 	const sizeMap = {
 		sm: { icon: "h-7 w-7", text: "text-base", tagline: "text-[10px]" },
@@ -133,6 +225,11 @@ export function PortalSvgLogo({
 	const { data: meta } = usePortalMeta();
 	const { subdomain } = useSubdomain();
 	const config = meta || FALLBACK_META;
+	const frontendType = subdomain || config.portal_type || "main";
+
+	if (frontendType === "ca" || frontendType === "taxlegal") {
+		return <TaxLegalBrandMark size={size} className={className} />;
+	}
 
 	const sizeMap = {
 		sm: { w: 140, h: 32 },

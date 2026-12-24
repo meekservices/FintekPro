@@ -51,8 +51,8 @@ export const PORTAL_BRAND_CONFIG: Record<PortalType, PortalBrandConfig> = {
   [PortalType.CA]: {
     portalType: PortalType.CA,
     logoPath: '/api/system/portal-logo/ca',
-    label: 'FintekPro | Tax & Legal',
-    tagline: 'CA, CS & Legal Practice Cockpit',
+    label: 'TaxLegal',
+    tagline: 'CA · CS · Legal Practice Platform — Powered by FintekPro',
     primaryColor: '#0284C7',
     accentColor: '#38BDF8',
     sidebarBg: '#0C2B4E',
@@ -69,6 +69,17 @@ export const PORTAL_BRAND_CONFIG: Record<PortalType, PortalBrandConfig> = {
     sidebarText: '#FEE2E2',
   },
 };
+
+export const TAXLEGAL_ISOLATION_POLICY = {
+  productName: 'TaxLegal',
+  attribution: 'Powered by FintekPro',
+  domain: 'taxlegal.fintekpro.com',
+  boundaryHeader: 'taxlegal-isolated',
+  nonSolicitationGuarantee:
+    'Practice client rosters, working papers, and encrypted ITD/GSTN/MCA portal credentials are logically isolated from wealth distribution and never used for cross-selling.',
+  isolatedApiPrefixes: ['/api/ca', '/api/legal-library', '/api/tax-law'] as const,
+  isolatedSchemaPrefixes: ['ca_', 'legal_'] as const,
+} as const;
 
 export function resolvePortalType(subdomain: string): PortalType {
   switch (subdomain) {

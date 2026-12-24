@@ -16,6 +16,9 @@ function generatePortalSvg(portalType: PortalType): string {
 	const primary = config.primaryColor;
 	const label = config.label;
 	const tagline = config.tagline;
+	const monogram = portalType === PortalType.CA ? "TL" : "FP";
+	const heading =
+		portalType === PortalType.CA ? "TaxLegal · by FintekPro" : label;
 
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" width="280" height="64">
   <defs>
@@ -25,8 +28,8 @@ function generatePortalSvg(portalType: PortalType): string {
     </linearGradient>
   </defs>
   <rect x="2" y="8" width="44" height="44" rx="10" fill="url(#grad-${portalType})" />
-  <text x="24" y="38" font-family="system-ui,-apple-system,sans-serif" font-size="22" font-weight="700" fill="white" text-anchor="middle">FP</text>
-  <text x="56" y="32" font-family="system-ui,-apple-system,sans-serif" font-size="20" font-weight="700" fill="${primary}">${escapeXml(label)}</text>
+  <text x="24" y="38" font-family="system-ui,-apple-system,sans-serif" font-size="22" font-weight="700" fill="white" text-anchor="middle">${monogram}</text>
+  <text x="56" y="32" font-family="system-ui,-apple-system,sans-serif" font-size="20" font-weight="700" fill="${primary}">${escapeXml(heading)}</text>
   <text x="56" y="50" font-family="system-ui,-apple-system,sans-serif" font-size="11" font-weight="400" fill="#94A3B8">${escapeXml(tagline)}</text>
 </svg>`;
 }
@@ -85,10 +88,15 @@ router.get(
 		const config = PORTAL_BRAND_CONFIG[portalType];
 		const icon = PORTAL_ICON_MAP[portalType] || "/icon-192.png";
 
+		const isTaxLegal = portalType === PortalType.CA;
 		const manifest = {
-			name: `${config.label} - Financial Services Platform`,
-			short_name: config.label,
-			description: `A comprehensive SEBI-compliant financial services platform - ${config.tagline}`,
+			name: isTaxLegal
+				? "TaxLegal by FintekPro - CA, CS & Legal Practice Platform"
+				: `${config.label} - Financial Services Platform`,
+			short_name: isTaxLegal ? "TaxLegal" : config.label,
+			description: isTaxLegal
+				? "Isolated statutory practice cockpit for Chartered Accountants, Company Secretaries & Advocates — Powered by FintekPro"
+				: `A comprehensive SEBI-compliant financial services platform - ${config.tagline}`,
 			start_url: "/",
 			scope: "/",
 			// Desktop-first display: window-controls-overlay gives a native app title bar
@@ -141,36 +149,67 @@ router.get(
 			],
 			related_applications: [],
 			prefer_related_applications: false,
-			shortcuts: [
-				{
-					name: "Dashboard",
-					short_name: "Dashboard",
-					description: "Open financial dashboard",
-					url: "/",
-					icons: [{ src: icon, sizes: "192x192" }],
-				},
-				{
-					name: "Pick of the Day",
-					short_name: "Picks",
-					description: "View AI stock and fund picks",
-					url: "/agent/picks",
-					icons: [{ src: icon, sizes: "192x192" }],
-				},
-				{
-					name: "Leads & CRM",
-					short_name: "CRM",
-					description: "Manage client leads",
-					url: "/leads",
-					icons: [{ src: icon, sizes: "192x192" }],
-				},
-				{
-					name: "Clients",
-					short_name: "Clients",
-					description: "View and manage clients",
-					url: "/clients",
-					icons: [{ src: icon, sizes: "192x192" }],
-				},
-			],
+			shortcuts: isTaxLegal
+				? [
+						{
+							name: "CA Tax & Audit",
+							short_name: "CA Desk",
+							description: "ITR, Form 3CB-3CD & Client Tax Vault",
+							url: "/ca",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+						{
+							name: "CS & Corporate Law",
+							short_name: "CS Desk",
+							description: "MCA/ROC Filings & Governance",
+							url: "/cs",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+						{
+							name: "Legal Library",
+							short_name: "Legal",
+							description: "Statutes, Precedents & Citator",
+							url: "/legal-library",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+						{
+							name: "Tax Law Hub",
+							short_name: "Tax Law",
+							description: "Direct/Indirect Tax Research",
+							url: "/tax-law",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+					]
+				: [
+						{
+							name: "Dashboard",
+							short_name: "Dashboard",
+							description: "Open financial dashboard",
+							url: "/",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+						{
+							name: "Pick of the Day",
+							short_name: "Picks",
+							description: "View AI stock and fund picks",
+							url: "/agent/picks",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+						{
+							name: "Leads & CRM",
+							short_name: "CRM",
+							description: "Manage client leads",
+							url: "/leads",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+						{
+							name: "Clients",
+							short_name: "Clients",
+							description: "View and manage clients",
+							url: "/clients",
+							icons: [{ src: icon, sizes: "192x192" }],
+						},
+					],
 		};
 
 		res.setHeader("Content-Type", "application/manifest+json");

@@ -590,18 +590,25 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 							)}
 						</Button>
 						<div className="flex items-center gap-3">
-							<PortalLogo size="md" showTagline />
+							<PortalLogo size="md" showTagline={!isPracticeBookMode && !isCaPortal} />
 							<div className="hidden sm:block">
-								<h1 className="text-sm font-bold text-white">
-									{isPracticeBookMode
-										? "FintekPro CA · CS · Legal"
-										: "FintekPro Partner"}
-								</h1>
-								<p className="text-[10px] text-indigo-300">
-									{isPracticeBookMode
-										? "Tax Practice, Corporate Governance & Legal Portal"
-										: "Advisory, Proposals & Partner Practice Portal"}
-								</p>
+								{isPracticeBookMode || isCaPortal ? (
+									<Badge
+										variant="outline"
+										className="border-sky-400/40 bg-sky-500/15 text-sky-200 text-[10px] font-medium px-2 py-0.5 whitespace-nowrap"
+									>
+										CA · CS · Legal Practice Cockpit
+									</Badge>
+								) : (
+									<>
+										<h1 className="text-sm font-bold text-white">
+											FintekPro Partner
+										</h1>
+										<p className="text-[10px] text-indigo-300">
+											Advisory, Proposals &amp; Partner Practice Portal
+										</p>
+									</>
+								)}
 							</div>
 						</div>
 					</div>
@@ -711,13 +718,19 @@ export function PartnerLayout({ children }: PartnerLayoutProps) {
 										: user?.email?.split("@")[0] || "Partner"}
 								</p>
 								<p className="text-xs text-indigo-400 capitalize">
-									{user?.roles?.includes("master_agent")
-										? "Master Partner"
-										: user?.roles?.includes("sales_support")
-										? "Sales Support"
-										: user?.roles?.includes("client_support")
-										? "Client Support"
-										: "Partner"}
+									{isAdvocateRole
+										? "Advocate / Legal Counsel"
+										: isCsRole
+											? "Company Secretary"
+											: isCaRole
+												? "Chartered Accountant"
+												: user?.roles?.includes("master_agent")
+													? "Master Partner"
+													: user?.roles?.includes("sales_support")
+														? "Sales Support"
+														: user?.roles?.includes("client_support")
+															? "Client Support"
+															: "Partner"}
 								</p>
 							</div>
 							{isCaPortal && (
