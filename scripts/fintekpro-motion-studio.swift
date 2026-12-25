@@ -11,6 +11,22 @@ import Foundation
 // Staged Cubic-Eased Reveals • Voice-Ducked Ambient Bed • 16:9 + 9:16 + Thumbs
 // ============================================================================
 
+struct ActiveGreenSopConfig: Codable {
+    let beat_duration_sec: Double?
+    let thumbnail_max_words: Int?
+    let hook_max_sec: Double?
+}
+
+var ACTIVE_BEAT_SCALE: Double = 1.0
+var ACTIVE_THUMB_MAX_WORDS: Int = 5
+
+func clampHeadlineWords(_ text: String, maxWords: Int) -> String {
+    let limit = max(3, min(5, maxWords))
+    let parts = text.split(whereSeparator: { $0.isWhitespace })
+    guard parts.count > limit else { return text }
+    return parts.prefix(limit).joined(separator: " ")
+}
+
 struct PackConfig: Codable {
     let packId: String
     let trackSlug: String
@@ -708,9 +724,9 @@ func renderFrame16x9(
             drawText(video.trustStrip, in: CGRect(x: leftX, y: 836, width: leftW, height: 28), font: .monospacedSystemFont(ofSize: 16, weight: .semibold), color: nsColor(0x64748B))
         }
 
-        // Right Animated Vector Diagram Panel (x: 1184..1864)
+        // Right Animated Vector Diagram Panel (x: 1184..1864) — pacing governed by active Green-Zone beat_duration_sec
         let diagRect = CGRect(x: 1184, y: 132, width: 680, height: 758)
-        drawAnimatedDiagram(ctx, type: turn.diagramType, rect: diagRect, accent: accent, progress: localFrac * 1.8 + 0.15, turn: turn)
+        drawAnimatedDiagram(ctx, type: turn.diagramType, rect: diagRect, accent: accent, progress: localFrac * 1.8 * ACTIVE_BEAT_SCALE + 0.15, turn: turn)
     }
 
     // Bottom Smooth 0%->100% Chapter Scrub Progress Bar (Safe above bottom edge)
@@ -841,11 +857,13 @@ func generateThumbnail(_ video: VideoSpec, outUrl: URL) throws {
     drawRoundedRect(ctx, CGRect(x: 292, y: 48, width: 215, height: 46), radius: 23, fill: cgColor(0x1E293B), stroke: cgColor(0xFBBF24, alpha: 0.7), lineWidth: 2)
     drawText("2-MIN REVISION", in: CGRect(x: 292, y: 59, width: 215, height: 28), font: .monospacedSystemFont(ofSize: 18, weight: .bold), color: nsColor(0xFBBF24), align: .center)
 
-    // Giant Mobile-Legible 2-Line Hero Headline
-    let l1Font = fitFont(video.thumbLine1, maxW: 720, maxSize: 78, minSize: 54, weight: .black)
-    let l2Font = fitFont(video.thumbLine2, maxW: 720, maxSize: 78, minSize: 54, weight: .black)
-    drawText(video.thumbLine1, in: CGRect(x: 56, y: 140, width: 730, height: 96), font: l1Font, color: .white)
-    drawText(video.thumbLine2, in: CGRect(x: 56, y: 232, width: 730, height: 96), font: l2Font, color: nsColor(0xFBBF24))
+    // Giant Mobile-Legible 2-Line Hero Headline (clamped by active Green-Zone thumbnail_max_words)
+    let thumbL1 = clampHeadlineWords(video.thumbLine1, maxWords: ACTIVE_THUMB_MAX_WORDS)
+    let thumbL2 = clampHeadlineWords(video.thumbLine2, maxWords: ACTIVE_THUMB_MAX_WORDS)
+    let l1Font = fitFont(thumbL1, maxW: 720, maxSize: 78, minSize: 54, weight: .black)
+    let l2Font = fitFont(thumbL2, maxW: 720, maxSize: 78, minSize: 54, weight: .black)
+    drawText(thumbL1, in: CGRect(x: 56, y: 140, width: 730, height: 96), font: l1Font, color: .white)
+    drawText(thumbL2, in: CGRect(x: 56, y: 232, width: 730, height: 96), font: l2Font, color: nsColor(0xFBBF24))
 
     // Sub-headline statutory strip
     drawRoundedRect(ctx, CGRect(x: 56, y: 364, width: 710, height: 56), radius: 14, fill: cgColor(accent, alpha: 0.18), stroke: cgColor(accent, alpha: 0.7), lineWidth: 2)
@@ -1097,6 +1115,14 @@ let thumbsOnly = args.contains("--thumbs-only")
 let rootUrl = URL(fileURLWithPath: packPath).deletingLastPathComponent().deletingLastPathComponent()
 let packData = try Data(contentsOf: URL(fileURLWithPath: packPath))
 let pack = try JSONDecoder().decode(PackConfig.self, from: packData)
+
+let sopConfigUrl = rootUrl.appendingPathComponent("scripts/active-green-zone-sop.json")
+if let sopData = try? Data(contentsOf: sopConfigUrl),
+   let sopCfg = try? JSONDecoder().decode(ActiveGreenSopConfig.self, from: sopData) {
+    let clampedBeat = max(6.0, min(11.0, sopCfg.beat_duration_sec ?? 9.0))
+    ACTIVE_BEAT_SCALE = 9.0 / clampedBeat
+    ACTIVE_THUMB_MAX_WORDS = max(3, min(5, sopCfg.thumbnail_max_words ?? 5))
+}
 
 let fm = FileManager.default
 let audioBase = rootUrl.appendingPathComponent(pack.audioOutDir)

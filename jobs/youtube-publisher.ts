@@ -28,12 +28,14 @@ import {
 	type ActiveGreenZoneSopParameters,
 } from "../server/core/academy-audience-quality-engine";
 import {
+	fetchUprankExecutiveTelemetry,
 	getActiveSopParameters,
 	runCboAudienceEvolutionCycle,
 } from "../server/services/executive-sop-governance-service";
 
 const JOB_NAME = "fintekpro-youtube-publisher";
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
+const UPRANK_CHANNEL_ID = "UCmYaciIu5DxAZ5w0ydgjomg";
 // Separate GCP OAuth project (fintekpro) has 100 video_insert/day + 10,000 general units/day (~500/chapter, 0/short).
 // 15/day safely maximizes full Academy quota while respecting YouTube channel upload limits (auto-stops on uploadLimitExceeded).
 const MAX_UPLOADS_PER_DAY = Number(process.env.YT_MAX_UPLOADS_PER_DAY || 15);
@@ -230,25 +232,261 @@ function computeGrowthCadencePublishAt(
 	return candidates[slotIdx] || candidates[0];
 }
 
+function parseIsoDurationSec(iso: string | undefined): number {
+	if (!iso) return 0;
+	const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(iso);
+	if (!m) return 0;
+	return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+}
+
+function formatDurationLabel(totalSec: number): string {
+	const safe = Math.max(1, Math.floor(totalSec));
+	const h = Math.floor(safe / 3600);
+	const m = Math.floor((safe % 3600) / 60);
+	const s = safe % 60;
+	if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+	return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function inferTrackSlugFromMetadata(title: string, description: string): string {
+	const text = `${title} ${description}`.toLowerCase();
+	if (/\b(ce\/cpe|continuing education|cpe|cpd|icai|icsi|icmai|schedule fa|lrs|pmla|cscrf|lodr|gst)\b/.test(text)) {
+		return "ce";
+	}
+	if (/\b(irdai|ic-38|ic38|posp|bqp|insurance)\b/.test(text)) return "irdai";
+	if (/\b(cfp|fpsb)\b/.test(text)) return "cfp";
+	if (/\b(frm|garp)\b/.test(text)) return "frm";
+	if (/\b(cfa)\b/.test(text)) return "cfa";
+	if (/\b(jaiib|caiib|iibf)\b/.test(text)) return "jaiib";
+	if (/\b(ibbi|insolvency)\b/.test(text)) return "ibbi";
+	return "nism";
+}
+
+function inferVideoKind(title: string, durationSec: number): "short" | "marathon" | "main" {
+	if (durationSec > 0 && durationSec <= 75) return "short";
+	if (/#shorts?\b/i.test(title)) return "short";
+	if (durationSec >= 600 || /\b(marathon|one[- ]?shot)\b/i.test(title)) return "marathon";
+	return "main";
+}
+
 /**
- * YT-SOP v3.5.0 Post-Publish Autonomous Telemetry, Quiz Seeding & Clara-CBO SOP Evolution Pass.
- * Syncs live YouTube statistics (1 quota unit per 50 videos), computes deterministic AQS scores,
- * seeds 1-Mark Exam Quiz comments on newly live videos, triggers Clara-CBO Green-Zone SOP evolution
- * (gated by Clara-CCO Veto Firewall), and emits YT_QUEUE_RUNWAY_REPORT / YT_QUEUE_RUNWAY_LOW.
+ * Discovers active public & scheduled-private uploads on @uprankbyfintekpro and backfills
+ * missing rows into `academy_youtube_videos` idempotently so nightly AQS scoring covers
+ * 100% of channel videos (including CLI/Studio uploads). Enforces Dual-Channel Firewall.
+ */
+async function discoverAndBackfillChannelUploads(token: string): Promise<number> {
+	const t0 = Date.now();
+	try {
+		const chRes = await fetchWithRetry(
+			"https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true",
+			{ headers: { Authorization: `Bearer ${token}` } },
+		);
+		if (!chRes.ok) {
+			logger.warn(`[${JOB_NAME}] Backfill skipped — channels lookup failed (${chRes.status})`, {
+				event: "YT_CHANNEL_BACKFILL_SKIP",
+				status: "degraded",
+			});
+			return 0;
+		}
+		const chData = (await chRes.json()) as {
+			items?: Array<{ id?: string; contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+		};
+		const ch = chData.items?.[0];
+		if (!ch?.id || ch.id !== UPRANK_CHANNEL_ID) {
+			logger.warn(`[${JOB_NAME}] Dual-Channel Firewall blocked backfill for unexpected channel`, {
+				event: "YT_DUAL_CHANNEL_FIREWALL_BLOCK",
+				expectedChannelId: UPRANK_CHANNEL_ID,
+				actualChannelId: ch?.id ?? null,
+				status: "blocked",
+			});
+			return 0;
+		}
+		const uploadsPlaylistId = ch.contentDetails?.relatedPlaylists?.uploads;
+		if (!uploadsPlaylistId) return 0;
+
+		const allIds: string[] = [];
+		let pageToken: string | undefined;
+		for (let page = 0; page < 6; page++) {
+			const pageUrl =
+				`https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=50` +
+				(pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+			const pRes = await fetchWithRetry(pageUrl, {
+				headers: { Authorization: `Bearer ${token}` },
+			});
+			if (!pRes.ok) break;
+			const pJson = (await pRes.json()) as {
+				items?: Array<{ contentDetails?: { videoId?: string } }>;
+				nextPageToken?: string;
+			};
+			for (const item of pJson.items || []) {
+				const vid = item.contentDetails?.videoId;
+				if (vid) allIds.push(vid);
+			}
+			if (!pJson.nextPageToken) break;
+			pageToken = pJson.nextPageToken;
+		}
+
+		const existingRows = await db
+			.select({ youtubeVideoId: academyYoutubeVideos.youtubeVideoId })
+			.from(academyYoutubeVideos)
+			.where(isNotNull(academyYoutubeVideos.youtubeVideoId));
+		const existingSet = new Set(existingRows.map((r) => r.youtubeVideoId).filter(Boolean));
+		const missingIds = [...new Set(allIds)].filter((id) => !existingSet.has(id));
+
+		let insertedCount = 0;
+		const now = new Date();
+		for (let i = 0; i < missingIds.length; i += 50) {
+			const batchIds = missingIds.slice(i, i + 50);
+			const vRes = await fetchWithRetry(
+				`https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status,statistics&id=${encodeURIComponent(batchIds.join(","))}`,
+				{ headers: { Authorization: `Bearer ${token}` } },
+			);
+			if (!vRes.ok) continue;
+			const vJson = (await vRes.json()) as {
+				items?: Array<{
+					id: string;
+					snippet?: {
+						title?: string;
+						description?: string;
+						tags?: string[];
+						publishedAt?: string;
+					};
+					contentDetails?: { duration?: string };
+					status?: { privacyStatus?: string; publishAt?: string };
+					statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+				}>;
+			};
+
+			for (const v of vJson.items || []) {
+				const privacy = v.status?.privacyStatus;
+				const scheduledIso = v.status?.publishAt;
+				const isActive = privacy === "public" || (privacy === "private" && Boolean(scheduledIso));
+				if (!isActive) continue;
+
+				const title = (v.snippet?.title || "UpRank Video").slice(0, 160);
+				const description = v.snippet?.description || "";
+				const durSec = parseIsoDurationSec(v.contentDetails?.duration);
+				const kind = inferVideoKind(title, durSec);
+				const trackSlug = inferTrackSlugFromMetadata(title, description);
+				const commentsCount = Number(v.statistics?.commentCount || 0);
+
+				await db
+					.insert(academyYoutubeVideos)
+					.values({
+						packId: "channel-backfill",
+						trackSlug,
+						courseId: `${trackSlug}-channel`,
+						videoKey: `yt-${v.id}`,
+						kind,
+						sortOrder: 900,
+						badge: trackSlug.toUpperCase(),
+						durationLabel: durSec > 0 ? formatDurationLabel(durSec) : "2:00",
+						title,
+						description,
+						tagsJson: Array.isArray(v.snippet?.tags) ? v.snippet!.tags! : [],
+						status: "published",
+						youtubeVideoId: v.id,
+						scheduledPublishAt: scheduledIso ? new Date(scheduledIso) : null,
+						publishedAt: v.snippet?.publishedAt ? new Date(v.snippet.publishedAt) : now,
+						viewsCount: Number(v.statistics?.viewCount || 0),
+						likesCount: Number(v.statistics?.likeCount || 0),
+						commentsCount,
+						quizCommentPosted: commentsCount > 0,
+						source: "cron",
+					})
+					.onConflictDoNothing();
+				insertedCount++;
+			}
+		}
+
+		logger.info(`[${JOB_NAME}] @uprankbyfintekpro channel upload discovery & backfill complete`, {
+			event: "YT_CHANNEL_BACKFILL_COMPLETE",
+			channelId: UPRANK_CHANNEL_ID,
+			discoveredTotal: allIds.length,
+			missingBeforeBackfill: missingIds.length,
+			insertedCount,
+			latency_ms: Date.now() - t0,
+			status: "ok",
+		});
+		return insertedCount;
+	} catch (err) {
+		logger.warn(`[${JOB_NAME}] Channel upload backfill failed (non-fatal)`, {
+			event: "YT_CHANNEL_BACKFILL_WARN",
+			error: err instanceof Error ? err.message : String(err),
+			latency_ms: Date.now() - t0,
+			status: "degraded",
+		});
+		return 0;
+	}
+}
+
+/**
+ * Best-effort YouTube Analytics API fetch for per-video `averageViewPercentage` (AVD %).
+ * Returns empty Map cleanly if the OAuth token lacks `yt-analytics.readonly` scope.
+ */
+async function fetchYouTubeAnalyticsAvdMap(token: string): Promise<Map<string, number>> {
+	const avdMap = new Map<string, number>();
+	try {
+		const endDate = new Date().toISOString().slice(0, 10);
+		const url =
+			`https://youtubeanalytics.googleapis.com/v2/reports` +
+			`?ids=channel==${UPRANK_CHANNEL_ID}` +
+			`&startDate=2024-01-01&endDate=${endDate}` +
+			`&metrics=views,averageViewPercentage&dimensions=video&maxResults=200&sort=-views`;
+		const res = await fetchWithRetry(
+			url,
+			{ headers: { Authorization: `Bearer ${token}` } },
+			2,
+		);
+		if (!res.ok) return avdMap;
+		const json = (await res.json()) as {
+			columnHeaders?: Array<{ name?: string }>;
+			rows?: Array<Array<string | number>>;
+		};
+		const headers = (json.columnHeaders || []).map((h) => h.name);
+		const vidIdx = headers.indexOf("video");
+		const avdIdx = headers.indexOf("averageViewPercentage");
+		if (vidIdx === -1 || avdIdx === -1) return avdMap;
+		for (const row of json.rows || []) {
+			const vid = String(row[vidIdx] || "");
+			const avd = Number(row[avdIdx]);
+			if (vid && Number.isFinite(avd) && avd >= 0) {
+				avdMap.set(vid, Math.min(100, Math.round(avd)));
+			}
+		}
+	} catch {
+		// Graceful fallback to deterministic retention proxy
+	}
+	return avdMap;
+}
+
+/**
+ * YT-SOP v3.6.0 Post-Publish Autonomous Telemetry, Full-Channel Backfill, Quiz Seeding & Clara-CBO SOP Evolution Pass.
+ * Discovers missing @uprankbyfintekpro uploads, syncs live YouTube statistics & optional AVD %,
+ * fetches standalone UpRank CAPS/conversion telemetry, computes deterministic AQS scores,
+ * seeds 1-Mark Exam Quiz comments on newly live videos (never duplicating), triggers Clara-CBO
+ * profit-weighted Green-Zone SOP evolution (gated by Clara-CCO Veto Firewall), and emits runway alerts.
  */
 async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<void> {
 	const passStart = Date.now();
 	const now = new Date();
 	try {
-		const publishedRows = await db
-			.select()
-			.from(academyYoutubeVideos)
-			.where(
-				and(
-					eq(academyYoutubeVideos.status, "published"),
-					isNotNull(academyYoutubeVideos.youtubeVideoId),
+		// 0. Discover & backfill any CLI/Studio uploads on @uprankbyfintekpro
+		const backfilledCount = await discoverAndBackfillChannelUploads(token);
+
+		const [publishedRows, avdMap, uprankTelemetry] = await Promise.all([
+			db
+				.select()
+				.from(academyYoutubeVideos)
+				.where(
+					and(
+						eq(academyYoutubeVideos.status, "published"),
+						isNotNull(academyYoutubeVideos.youtubeVideoId),
+					),
 				),
-			);
+			fetchYouTubeAnalyticsAvdMap(token),
+			fetchUprankExecutiveTelemetry(),
+		]);
 
 		const liveRows = publishedRows.filter(
 			(r) => !r.scheduledPublishAt || r.scheduledPublishAt.getTime() <= now.getTime(),
@@ -256,6 +494,7 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 
 		// 1. Batch sync YouTube statistics (50 IDs per 1-unit API call) & recompute deterministic AQS
 		let syncedCount = 0;
+		const freshCommentsById = new Map<number, number>();
 		for (let i = 0; i < liveRows.length; i += 50) {
 			const batch = liveRows.slice(i, i + 50);
 			const ids = batch.map((r) => r.youtubeVideoId!).join(",");
@@ -278,16 +517,25 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 				const viewsCount = Number(st.viewCount || 0);
 				const likesCount = Number(st.likeCount || 0);
 				const commentsCount = Number(st.commentCount || 0);
+				freshCommentsById.set(row.id, commentsCount);
 				const liveAt = row.scheduledPublishAt ?? row.publishedAt ?? row.createdAt;
 				const hoursSinceLive = Math.max(1, (now.getTime() - liveAt.getTime()) / 3_600_000);
+				const resolvedAvgViewPct = avdMap.get(row.youtubeVideoId!) ?? row.avgViewPct;
+				const academyConversionRatePct = uprankTelemetry.reachable
+					? (uprankTelemetry.trackConversionMap[row.trackSlug] ??
+						(uprankTelemetry.revenue.totalOrdersCreated > 0
+							? uprankTelemetry.revenue.conversionRatePct
+							: null))
+					: null;
 				const aqs = computeAudienceQualityScore({
 					viewsCount,
 					likesCount,
 					commentsCount,
-					avgViewPct: row.avgViewPct,
+					avgViewPct: resolvedAvgViewPct,
 					ctrPct: typeof row.ctrPct === "number" ? row.ctrPct / 10 : null,
 					hoursSinceLive,
 					kind: row.kind,
+					academyConversionRatePct,
 				});
 
 				await db
@@ -296,6 +544,7 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 						viewsCount,
 						likesCount,
 						commentsCount,
+						...(typeof resolvedAvgViewPct === "number" ? { avgViewPct: resolvedAvgViewPct } : {}),
 						aqsScore: aqs.aqsScore,
 						telemetrySyncedAt: now,
 						updatedAt: now,
@@ -305,10 +554,13 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 			}
 		}
 
-		// 2. Auto-seed 1-Mark Exam Quiz comments on up to 3 newly public videos per cycle
+		// 2. Auto-seed 1-Mark Exam Quiz comments on up to 3 newly public videos per cycle (using fresh Step-1 counts!)
 		let quizSeeded = 0;
 		const needQuiz = liveRows
-			.filter((r) => !r.quizCommentPosted && r.commentsCount === 0)
+			.filter((r) => {
+				const freshComments = freshCommentsById.get(r.id) ?? r.commentsCount ?? 0;
+				return !r.quizCommentPosted && freshComments === 0;
+			})
 			.slice(0, 3);
 		for (const row of needQuiz) {
 			const trackUrl = `https://uprank.fintekpro.com/tracks/${row.trackSlug}`;
@@ -344,7 +596,11 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 		const evolution = await runCboAudienceEvolutionCycle(`system:${JOB_NAME}`, "cron");
 		logger.info(`[${JOB_NAME}] Post-publish AQS telemetry & Executive Desk SOP evolution complete`, {
 			event: "YT_QUEUE_RUNWAY_REPORT",
+			backfilledCount,
 			syncedVideos: syncedCount,
+			analyticsAvdRows: avdMap.size,
+			uprankReachable: uprankTelemetry.reachable,
+			uprankAvgCaps: uprankTelemetry.acceptability.avgCapsScore,
 			quizCommentsSeeded: quizSeeded,
 			avgAqsScore: evolution.telemetry.avgAqsScore,
 			runway: evolution.runway,
@@ -355,7 +611,7 @@ async function runPostPublishTelemetryAndCboEvolution(token: string): Promise<vo
 		});
 
 		if (evolution.runway.runwayLow) {
-			logger.warn(`[${JOB_NAME}] Scheduled YouTube queue runway below 5-day YT-SOP v3.5.0 SLA`, {
+			logger.warn(`[${JOB_NAME}] Scheduled YouTube queue runway below 5-day YT-SOP v3.6.0 SLA`, {
 				event: "YT_QUEUE_RUNWAY_LOW",
 				runway: evolution.runway,
 				status: "alert",

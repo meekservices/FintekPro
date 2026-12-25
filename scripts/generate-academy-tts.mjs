@@ -139,11 +139,12 @@ function splitIntoCaptionLines(text, maxChars = 76) {
   return chunks;
 }
 
-async function synthesizeTurn(apiKey, text, voice, role, outPath) {
+async function synthesizeTurn(apiKey, text, voice, role, outPath, speakingRate = 1.0) {
   if (fs.existsSync(outPath) && fs.statSync(outPath).size > 4000) {
     return { cached: true, bytes: fs.statSync(outPath).size };
   }
   const phonetic = toPhoneticTts(text);
+  const clampedRate = Math.max(0.95, Math.min(1.12, Number(speakingRate) || 1.0));
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -157,6 +158,7 @@ async function synthesizeTurn(apiKey, text, voice, role, outPath) {
           model: "gpt-4o-mini-tts",
           voice,
           input: phonetic,
+          speed: clampedRate,
           instructions: VOICE_INSTRUCTIONS[role] || VOICE_INSTRUCTIONS.faculty,
           response_format: "wav",
         }),
@@ -180,6 +182,11 @@ async function synthesizeTurn(apiKey, text, voice, role, outPath) {
 
 async function main() {
   const pack = JSON.parse(fs.readFileSync(PACK_PATH, "utf8"));
+  const sopPath = path.join(ROOT, "scripts", "active-green-zone-sop.json");
+  const activeSop = fs.existsSync(sopPath)
+    ? JSON.parse(fs.readFileSync(sopPath, "utf8"))
+    : { tts_speaking_rate: 1.0 };
+  const ttsSpeakingRate = Math.max(0.95, Math.min(1.12, Number(activeSop.tts_speaking_rate ?? 1.0)));
   const env = loadEnv(path.join(ROOT, ".env"));
   const apiKey = process.env.OPENAI_API_KEY || env.OPENAI_API_KEY;
   if (!DRY_RUN && !apiKey) {
@@ -216,7 +223,7 @@ async function main() {
         continue;
       }
 
-      const info = await synthesizeTurn(apiKey, turn.text, turn.voice, turn.role, wavPath);
+      const info = await synthesizeTurn(apiKey, turn.text, turn.voice, turn.role, wavPath, ttsSpeakingRate);
       const dur = readWavDurationSec(wavPath);
       const startSec = Number(cursor.toFixed(3));
       const endSec = Number((cursor + dur).toFixed(3));
@@ -298,6 +305,7 @@ async function main() {
       event: "ACADEMY_TTS_PACK_COMPLETE",
       packId: pack.packId,
       videos: pack.videos.length,
+      ttsSpeakingRate,
       totalChars,
       estCostUsd: Number(((totalChars / 1_000_000) * 15).toFixed(4)),
     })

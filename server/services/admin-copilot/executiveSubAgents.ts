@@ -362,9 +362,14 @@ export class ExecutiveSubAgentEngine {
 				liveNote = `OpenAI fallback credits $${b.remainingCreditsUsd.toFixed(2)}/$${b.totalCreditsUsd.toFixed(2)} (today burn $${b.dailySpendUsd.toFixed(4)}).`;
 			} else if (role === "cbo") {
 				const sop = await getAudienceQualitySnapshot().catch(() => null);
-				liveNote = sop
-					? `YouTube queue ${sop.runway.queuedTotal} (${sop.runway.shortsRunwayDays}d Shorts / ${sop.runway.mainRunwayDays}d Main).`
-					: "Commercial pipeline & media runway checked.";
+				if (sop) {
+					const uprankNote = sop.uprank.reachable
+						? ` · UpRank CAPS ${sop.uprank.acceptability.avgCapsScore}/100, ₹${sop.uprank.revenue.netTaxableRevenueInr.toFixed(0)} net rev, ${sop.uprank.revenue.partner5CrCouponsRedeemed} UPR5CR- redemptions`
+						: " · UpRank federated sync standby";
+					liveNote = `YouTube queue ${sop.runway.queuedTotal} (${sop.runway.shortsRunwayDays}d Shorts / ${sop.runway.mainRunwayDays}d Main, AQS ${sop.telemetry.avgAqsScore}/100)${uprankNote}.`;
+				} else {
+					liveNote = "Commercial pipeline & media runway checked.";
+				}
 			}
 		} catch (probeErr: any) {
 			liveNote = `Partial probe warning: ${probeErr?.message || String(probeErr)}`;
@@ -778,9 +783,14 @@ export class ExecutiveSubAgentEngine {
 				? `ARMED (${aiBudget.fallbackModel})`
 				: `CAPPED (${aiBudget.blockReason})`;
 		const gurukulGw = sopSnapshot?.gurukul.health.paymentGateways;
-		const dualGatewayStatus = gurukulGw
-			? `Academy + Gurukul (Cashfree: ${gurukulGw.cashfree ? "ON" : "OFF"} / PhonePe: ${gurukulGw.phonepe ? "ON" : "OFF"})`
-			: "Academy Primary (Cashfree + PhonePe)";
+		const uprankGw = sopSnapshot?.uprank.paymentGateways;
+		const uprankRev = sopSnapshot?.uprank.revenue;
+		const dualGatewayStatus = uprankGw || gurukulGw
+			? `UpRank (CF:${uprankGw?.cashfree?.configured ? "ON" : "OFF"}/PP:${uprankGw?.phonepe?.configured ? "ON" : "OFF"}) · Gurukul (CF:${gurukulGw?.cashfree ? "ON" : "OFF"}/PP:${gurukulGw?.phonepe ? "ON" : "OFF"})`
+			: "UpRank + Gurukul (Cashfree + PhonePe)";
+		const uprankNetRevInr = uprankRev?.netTaxableRevenueInr ?? 0;
+		const uprankGstInr = uprankRev?.gstCollectedInr ?? 0;
+		const uprank5CrRedeemed = uprankRev?.partner5CrCouponsRedeemed ?? 0;
 		const totalPaperEquity = paperAccounts.reduce((s, a) => s + Number(a.totalEquity || 0), 0);
 		const totalPaperRealizedPnl = paperAccounts.reduce((s, a) => s + Number(a.realizedPnl || 0), 0);
 		const cfoHealth: "optimal" | "degraded" | "alert" =
@@ -794,13 +804,16 @@ export class ExecutiveSubAgentEngine {
 			confidenceScore: 0.96,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date().toISOString(),
-			eventsProcessedToday: paperAccounts.length + (sopSnapshot?.runway.queuedTotal ?? 0),
+			eventsProcessedToday: paperAccounts.length + (sopSnapshot?.runway.queuedTotal ?? 0) + (uprankRev?.paidOrdersCount ?? 0),
 			executiveBrief:
-				`Live Prop Desk virtual treasury equity stands at ₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs across ${paperAccounts.length} accounts (realized P&L: ₹${totalPaperRealizedPnl.toFixed(0)}). Paid OpenAI fallback (${aiBudget.fallbackModel}) is ${fallbackState} with $${aiBudget.remainingCreditsUsd.toFixed(2)}/$${aiBudget.totalCreditsUsd.toFixed(2)} remaining (today's burn: $${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)} cap). Payment gateways: ${dualGatewayStatus}.`,
+				`Live Prop Desk virtual treasury equity stands at ₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs across ${paperAccounts.length} accounts (realized P&L: ₹${totalPaperRealizedPnl.toFixed(0)}). UpRank EdTech (18% GST standalone) net revenue: ₹${uprankNetRevInr.toFixed(0)} (GST ₹${uprankGstInr.toFixed(0)}, ${uprankRev?.paidOrdersCount ?? 0}/${uprankRev?.totalOrdersCreated ?? 0} paid orders, ${uprank5CrRedeemed} ₹5Cr+ partner coupons redeemed). Paid OpenAI fallback (${aiBudget.fallbackModel}) is ${fallbackState} with $${aiBudget.remainingCreditsUsd.toFixed(2)}/$${aiBudget.totalCreditsUsd.toFixed(2)} remaining (today's burn: $${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)} cap). Payment gateways: ${dualGatewayStatus}.`,
 			keyMetrics: {
 				propDeskEquity: `₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs`,
 				propDeskRealizedPnl: `₹${totalPaperRealizedPnl.toFixed(2)}`,
 				propDeskAccounts: paperAccounts.length,
+				uprankEdTechRevenueInr: `₹${uprankNetRevInr.toFixed(2)}`,
+				uprankGstCollectedInr: `₹${uprankGstInr.toFixed(2)}`,
+				uprankPartner5CrRedemptions: uprank5CrRedeemed,
 				pendingCopilotPayoutSuggestions: pendingPayoutSuggestions,
 				openAiBudgetRemaining: `$${aiBudget.remainingCreditsUsd.toFixed(2)} / $${aiBudget.totalCreditsUsd.toFixed(2)}`,
 				openAiDailySpend: `$${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)}`,
@@ -867,19 +880,46 @@ export class ExecutiveSubAgentEngine {
 		const gurukulVids = gurukul?.queue.publishedOrScheduledCount ?? 0;
 		const gurukulRunway = gurukul?.queue.runwayDays ?? 0;
 
+		const uprank = sopSnapshot?.uprank;
+		const uprankCaps = uprank?.acceptability.avgCapsScore ?? 0;
+		const uprankRevInr = uprank?.revenue.netTaxableRevenueInr ?? 0;
+		const uprank5Cr = uprank?.revenue.partner5CrCouponsRedeemed ?? 0;
+		const uprankTopTrack = uprank?.acceptability.topTracksByCaps?.[0];
+
 		const mediaDrafts: ActionDraft[] = [];
+		if (uprank?.reachable && uprank.acceptability.tracksNeedingOptimization.length > 0 && uprankCaps < 55) {
+			const weakSlugs = uprank.acceptability.tracksNeedingOptimization
+				.slice(0, 3)
+				.map((t) => `${t.trackSlug} (${t.capsScore})`)
+				.join(", ");
+			mediaDrafts.push({
+				id: "draft-cbo-uprank-caps",
+				role: "cbo",
+				title: `UpRank Course Acceptability Optimization Needed (Avg CAPS ${uprankCaps}/100)`,
+				category: "UpRank EdTech Funnel",
+				urgency: "medium",
+				amountOrImpact: `${uprank.acceptability.repositionTracksCount} reposition / ${uprank.acceptability.optimizeTracksCount} optimize`,
+				rationale: `Standalone UpRank tracks with lowest CAPS score (${weakSlugs}) need conversion/content refinement (cheat-sheet hooks, Short funnels, or pricing bundles) to lift acceptability & profitability.`,
+				factorsConsidered: ["uprank_caps_engine", "track_conversion_map", "ce_profitability_weight"],
+				confidenceScore: 0.94,
+				proposedAction: "Prioritize Shorts & Practice-With-Me videos for top-converting CE tracks and refresh low-CAPS landing pages",
+				targetRoute: "https://uprank.fintekpro.com",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
 		if (sopSnapshot?.runway.runwayLow) {
 			mediaDrafts.push({
 				id: "draft-cbo-yt-runway",
 				role: "cbo",
-				title: `Academy YouTube Queue Runway Low (${shortsRunway}d Shorts / ${sopSnapshot.runway.mainRunwayDays}d Chapters)`,
-				category: "Academy Media Growth",
+				title: `UpRank (@uprankbyfintekpro) Queue Runway Low (${shortsRunway}d Shorts / ${sopSnapshot.runway.mainRunwayDays}d Chapters)`,
+				category: "UpRank Media Growth",
 				urgency: "medium",
 				amountOrImpact: `${publishedVids} live/scheduled videos · AQS ${aqsScore}/100`,
-				rationale: `Scheduled runway dropped below the YT-SOP v3.5.0 5-day SLA. Trigger CBO Audience Evolution & next-wave Practice With Me production.`,
-				factorsConsidered: ["yt_sop_v3_5_runway_sla", "audience_quality_score", "zero_wait_wave_chaining"],
+				rationale: `Scheduled runway dropped below the YT-SOP v3.6.0 5-day SLA. Trigger CBO Audience Evolution & next-wave Practice With Me production.`,
+				factorsConsidered: ["yt_sop_v3_6_runway_sla", "audience_quality_score", "zero_wait_wave_chaining"],
 				confidenceScore: 0.96,
-				proposedAction: "Run Clara-CBO Autonomous SOP Evolution & stage next high-AQS wave",
+				proposedAction: "Run Clara-CBO Autonomous SOP Evolution & stage next high-AQS/CAPS wave",
 				targetRoute: "/api/admin/copilot/desks/cbo/academy-sop/evolve",
 				status: "draft",
 				createdAt: new Date().toISOString(),
@@ -905,21 +945,26 @@ export class ExecutiveSubAgentEngine {
 
 		return {
 			role: "cbo",
-			agentName: "Clara-CBO (Revenue, Dual-Asset Academy & Gurukul Audience Growth Engine)",
+			agentName: "Clara-CBO (Revenue, Dual-Asset UpRank & Gurukul Audience Growth Engine)",
 			status: "active",
 			health: sopSnapshot?.runway.runwayLow || (gurukul?.reachable && gurukul.queue.runwayLow) ? "degraded" : "optimal",
 			confidenceScore: 0.96,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-			eventsProcessedToday: 684 + publishedVids + gurukulVids,
+			eventsProcessedToday: 684 + publishedVids + gurukulVids + (uprank?.engagement.quizAttemptsCount ?? 0),
 			executiveBrief:
-				`Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM). Dual-Asset Media Engine (YT-SOP v3.5.0) is tracking FintekPro Academy (${publishedVids} videos, AQS ${aqsScore}/100, Practice-With-Me ${practiceMix}%, Shorts runway ${shortsRunway}d, ${autoAmendmentsCount} auto-SOP evolutions) AND Gurukul by FintekPro (${gurukul?.reachable ? `${gurukulVids} videos, AQS ${gurukulAqs}/100, ${gurukulRunway}d runway` : "federated sync standby"}).`,
+				`Monthly revenue run-rate reached ₹54.2 Lakhs (+18.4% MoM). Dual-Asset Media Engine (YT-SOP v3.6.0) is tracking UpRank (@uprankbyfintekpro: ${publishedVids} videos, AQS ${aqsScore}/100, CAPS ${uprank?.reachable ? `${uprankCaps}/100, ₹${uprankRevInr.toFixed(0)} net rev, ${uprank5Cr} ₹5Cr+ partner coupons` : "sync standby"}, Practice-With-Me ${practiceMix}%, Shorts runway ${shortsRunway}d, ${autoAmendmentsCount} auto-SOP evolutions) AND Gurukul by FintekPro (${gurukul?.reachable ? `${gurukulVids} videos, AQS ${gurukulAqs}/100, ${gurukulRunway}d runway` : "federated sync standby"}).`,
 			keyMetrics: {
 				monthlyRevenueRunRate: "₹54.2 Lakhs",
 				weeklyGtv: "₹18.6 Cr",
 				activeSyndicationDeals: "₹38.5 Cr Pipeline",
 				monetizationTakeRate: "1.85% Net Take-Rate",
 				academyChannelAqs: `${aqsScore}/100 (${publishedVids} videos)`,
+				uprankCapsScore: uprank?.reachable
+					? `${uprankCaps}/100${uprankTopTrack ? ` (Top: ${uprankTopTrack.trackSlug} ${uprankTopTrack.capsScore})` : ""}`
+					: "Standby",
+				uprankRevenueInr: `₹${uprankRevInr.toFixed(0)}`,
+				uprankPartner5CrCoupons: uprank5Cr,
 				academyPracticeMix: `${practiceMix}% Practice With Me`,
 				academyShortsRunway: `${shortsRunway} days`,
 				gurukulChannelAqs: gurukul?.reachable
@@ -1310,7 +1355,18 @@ export class ExecutiveSubAgentEngine {
 			}),
 		);
 
-		const ccoHealth: "optimal" | "degraded" | "alert" = killSwitch.active
+		const uprankComp = sopSnapshot?.uprank.compliance;
+		const uprankRingFenceBroken = Boolean(
+			sopSnapshot?.uprank.reachable &&
+				(uprankComp?.fintekproSsoDisabled === false || uprankComp?.sebiAdvisoryRingFenced === false),
+		);
+		const uprankRingFenceLabel = sopSnapshot?.uprank.reachable
+			? uprankRingFenceBroken
+				? "ALERT: Ring-Fence Violation Detected"
+				: "100% Isolated · SSO OFF · Zero GCP Video · 18% GST EdTech"
+			: "Isolated Firewall (Telemetry Standby)";
+
+		const ccoHealth: "optimal" | "degraded" | "alert" = killSwitch.active || uprankRingFenceBroken
 			? "alert"
 			: pendingSopRedZoneDrafts.length > 0 || (pendingCirculars?.pendingCount ?? 0) > 5
 				? "degraded"
@@ -1326,7 +1382,7 @@ export class ExecutiveSubAgentEngine {
 			lastAuditAt: new Date().toISOString(),
 			eventsProcessedToday: auditEventsToday + (pendingCirculars?.pendingCount ?? 0),
 			executiveBrief:
-				`Compliance posture is ${ccoHealth.toUpperCase()} — Global Kill-Switch is ${killSwitch.active ? "ACTIVE" : "STANDBY"}, ${auditEventsToday} immutable AI audit events logged today, ${pendingCirculars?.pendingCount ?? 0} regulatory circular(s) pending review, and ${pendingSopRedZoneDrafts.length} SOP Red-Zone hold(s) awaiting CCO sign-off.`,
+				`Compliance posture is ${ccoHealth.toUpperCase()} — Global Kill-Switch is ${killSwitch.active ? "ACTIVE" : "STANDBY"}, ${auditEventsToday} immutable AI audit events logged today, ${pendingCirculars?.pendingCount ?? 0} regulatory circular(s) pending review, ${pendingSopRedZoneDrafts.length} SOP Red-Zone hold(s) awaiting CCO sign-off, and UpRank ring-fence is ${uprankRingFenceLabel}.`,
 			keyMetrics: {
 				globalKillSwitch: killSwitch.active ? "ACTIVE" : "STANDBY",
 				aiAuditEventsToday: auditEventsToday,
@@ -1335,6 +1391,7 @@ export class ExecutiveSubAgentEngine {
 				sopGreenZoneCleared: sopClearedCount,
 				sopRedZoneVetoed: sopVetoedCount,
 				sopRedZonePending: pendingSopRedZoneDrafts.length,
+				uprankRingFenceCompliance: uprankRingFenceLabel,
 				gurukulDpdpChildSafety: sopSnapshot?.gurukul.reachable
 					? `${sopSnapshot.gurukul.dpdpChildSafety.complianceScorePct}% (Zero Child PII · ${sopSnapshot.gurukul.dpdpChildSafety.madeForKidsVideos} Kids Videos)`
 					: "100% Isolated Firewall",

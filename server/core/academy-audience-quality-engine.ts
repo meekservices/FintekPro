@@ -8,8 +8,8 @@
  *   3. Clara-CBO Autonomous Green-Zone SOP Evolution recommendations to increase views & acceptance.
  */
 
-export const AQS_ENGINE_VERSION = "fintekpro-aqs-v1.0.0";
-export const CURRENT_SOP_VERSION = "YT-SOP v3.5.0";
+export const AQS_ENGINE_VERSION = "fintekpro-aqs-v1.1.0";
+export const CURRENT_SOP_VERSION = "YT-SOP v3.6.0";
 
 export type GreenZoneSopParameterKey =
 	| "shorts_per_day"
@@ -105,6 +105,8 @@ export interface ChannelTelemetrySummary {
 	avgViewPct: number | null;
 	topTrackSlug: string | null;
 	trackAvgAqs: Record<string, number>;
+	trackCapsScores?: Record<string, number>;
+	trackRevenueInr?: Record<string, number>;
 }
 
 const RED_ZONE_KEY_PATTERN =
@@ -130,12 +132,15 @@ export function computeAudienceQualityScore(
 	const safeComments = Math.max(0, Math.floor(input.commentsCount));
 	const safeHours = Math.max(1, input.hoursSinceLive);
 
-	// 1. Retention score (0..100): prefer true AVD %, fallback to deterministic engagement-weighted retention proxy
+	// 1. Retention score (0..100): prefer true AVD %, fallback to deterministic engagement-weighted retention proxy (likes + 3x comments)
 	const targetAvd = input.kind === "short" ? 75 : input.kind === "marathon" ? 38 : 55;
 	const retentionScore =
 		typeof input.avgViewPct === "number" && Number.isFinite(input.avgViewPct)
 			? Math.min(100, Math.max(0, Math.round((input.avgViewPct / targetAvd) * 85)))
-			: Math.min(100, Math.round(45 + Math.min(40, (safeLikes / Math.max(1, safeViews)) * 600)));
+			: Math.min(
+					100,
+					Math.round(45 + Math.min(40, ((safeLikes + safeComments * 3) / Math.max(1, safeViews)) * 600)),
+				);
 
 	// 2. Hook / CTR score (0..100): prefer true CTR %, fallback to deterministic view-velocity benchmark by format
 	const targetViewsPerDay = input.kind === "short" ? 250 : input.kind === "marathon" ? 120 : 80;
@@ -401,23 +406,27 @@ export function recommendExecutiveSopEvolutions(
 
 	const proposals: SopAmendmentProposal[] = [];
 
-	// 1. Shorts Velocity Boost: if Shorts average >= 2.5x long-form views, raise daily Shorts slot from 2 -> 3
+	// 1. Stage-Aware Shorts Velocity Boost: raise daily Shorts slot 2 -> 3 when Shorts outperform long-form >=2.2x
+	const shortsMeetStageThreshold =
+		summary.avgShortViews >= 150 || (summary.scoredVideos >= 10 && summary.avgShortViews >= 15);
 	if (
-		summary.avgShortViews >= 150 &&
-		summary.avgShortViews >= Math.max(1, summary.avgMainViews) * 2.5 &&
+		shortsMeetStageThreshold &&
+		summary.avgShortViews >= Math.max(1, summary.avgMainViews) * 2.2 &&
 		current.shorts_per_day < 3
 	) {
+		const liftRatio = (summary.avgShortViews / Math.max(1, summary.avgMainViews)).toFixed(1);
 		proposals.push({
 			parameterKey: "shorts_per_day",
 			previousValue: current.shorts_per_day,
 			proposedValue: 3,
-			rationale: `Shorts average ${Math.round(summary.avgShortViews)} views vs ${Math.round(summary.avgMainViews)} on long-form (>=2.5x discovery lift). Expanding Shorts cadence to 3/day to compound cold reach.`,
+			rationale: `Shorts average ${Math.round(summary.avgShortViews)} views vs ${Math.round(summary.avgMainViews)} on long-form (${liftRatio}x discovery lift across ${summary.scoredVideos} scored videos). Expanding Shorts cadence to 3/day to compound cold reach.`,
 			proposedByDesk: "cbo",
 			aqsScore: summary.avgAqsScore,
 			evidenceMetrics: {
 				avgShortViews: summary.avgShortViews,
 				avgMainViews: summary.avgMainViews,
 				scoredVideos: summary.scoredVideos,
+				liftRatio: Number(liftRatio),
 			},
 		});
 	}
@@ -481,25 +490,61 @@ export function recommendExecutiveSopEvolutions(
 		});
 	}
 
-	// 4. Demand-Led Track Prioritization: move highest-AQS track to #1 slot
+	// 4. Demand- & Profit-Weighted Track Prioritization (0.50 * VideoAQS + 0.50 * TrackCAPS when UpRank CAPS is available)
+	const capsMap = summary.trackCapsScores ?? {};
+	const hasCaps = Object.keys(capsMap).length > 0;
+	let bestSlug: string | null = summary.topTrackSlug;
+	let bestScore = bestSlug ? (summary.trackAvgAqs[bestSlug] ?? 0) : 0;
+
+	if (hasCaps) {
+		const candidateSlugs = new Set([
+			...Object.keys(summary.trackAvgAqs),
+			...Object.keys(capsMap).filter((s) => !s.includes("-") || s in summary.trackAvgAqs),
+		]);
+		bestSlug = null;
+		bestScore = -1;
+		for (const slug of candidateSlugs) {
+			if (!/^[a-z0-9-]{2,32}$/.test(slug)) continue;
+			const aqs = summary.trackAvgAqs[slug];
+			const caps = capsMap[slug];
+			if (typeof aqs !== "number" && typeof caps !== "number") continue;
+			const blended =
+				typeof aqs === "number" && typeof caps === "number"
+					? Math.round(0.5 * aqs + 0.5 * caps)
+					: typeof aqs === "number"
+						? aqs
+						: caps!;
+			if (blended > bestScore) {
+				bestScore = blended;
+				bestSlug = slug;
+			}
+		}
+	}
+
+	const promotionThreshold = hasCaps ? 58 : 65;
 	if (
-		summary.topTrackSlug &&
-		current.priority_exam_tracks[0] !== summary.topTrackSlug &&
-		(summary.trackAvgAqs[summary.topTrackSlug] ?? 0) >= 65
+		bestSlug &&
+		current.priority_exam_tracks[0] !== bestSlug &&
+		bestScore >= promotionThreshold
 	) {
 		const reordered = [
-			summary.topTrackSlug,
-			...current.priority_exam_tracks.filter((t) => t !== summary.topTrackSlug),
-		];
+			bestSlug,
+			...current.priority_exam_tracks.filter((t) => t !== bestSlug),
+		].slice(0, 8);
+		const aqsPart = summary.trackAvgAqs[bestSlug];
+		const capsPart = capsMap[bestSlug];
 		proposals.push({
 			parameterKey: "priority_exam_tracks",
 			previousValue: current.priority_exam_tracks,
 			proposedValue: reordered,
-			rationale: `Track "${summary.topTrackSlug}" leads audience acceptance (AQS ${summary.trackAvgAqs[summary.topTrackSlug]}/100). Promoting to #1 next-wave production priority.`,
+			rationale: hasCaps
+				? `Track "${bestSlug}" leads profit-weighted score (${bestScore}/100: VideoAQS=${aqsPart ?? "n/a"}, TrackCAPS=${capsPart ?? "n/a"}). Promoting to #1 next-wave production priority.`
+				: `Track "${bestSlug}" leads audience acceptance (AQS ${bestScore}/100). Promoting to #1 next-wave production priority.`,
 			proposedByDesk: "cbo",
-			aqsScore: summary.trackAvgAqs[summary.topTrackSlug],
+			aqsScore: bestScore,
 			evidenceMetrics: {
 				trackAvgAqs: summary.trackAvgAqs,
+				...(hasCaps ? { trackCapsScores: capsMap, blendedScore: bestScore } : {}),
 			},
 		});
 	}

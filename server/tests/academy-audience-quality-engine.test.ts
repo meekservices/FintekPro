@@ -118,3 +118,52 @@ test("Clara-CBO Evolution Engine: autonomously generates Green-Zone SOP upgrades
 		assert.equal(check.allowed, true, `Expected Green-Zone proposal ${p.parameterKey} to pass CCO gate`);
 	}
 });
+
+test("Clara-CBO Evolution Engine: growth-stage Shorts velocity boost fires on >=2.2x lift with >=10 scored videos", () => {
+	const proposals = recommendExecutiveSopEvolutions(
+		{
+			totalPublished: 106,
+			scoredVideos: 45,
+			avgAqsScore: 60,
+			avgMainViews: 7,
+			avgShortViews: 26,
+			avgPracticeAqs: null,
+			avgConceptAqs: null,
+			avgCtrPct: null,
+			avgViewPct: null,
+			topTrackSlug: "nism",
+			trackAvgAqs: { nism: 60 },
+		},
+		DEFAULT_GREEN_ZONE_SOP,
+	);
+	const shortsProposal = proposals.find((p) => p.parameterKey === "shorts_per_day");
+	assert.ok(shortsProposal, "Expected growth-stage shorts_per_day proposal");
+	assert.equal(shortsProposal.proposedValue, 3);
+	assert.equal(evaluateSopAmendmentCompliance(shortsProposal).allowed, true);
+});
+
+test("Clara-CBO Evolution Engine: profit-weighted CAPS + AQS promotes higher-profitability track to #1", () => {
+	const proposals = recommendExecutiveSopEvolutions(
+		{
+			totalPublished: 50,
+			scoredVideos: 25,
+			avgAqsScore: 64,
+			avgMainViews: 40,
+			avgShortViews: 60,
+			avgPracticeAqs: null,
+			avgConceptAqs: null,
+			avgCtrPct: 4.5,
+			avgViewPct: 50,
+			topTrackSlug: "nism",
+			trackAvgAqs: { nism: 68, ce: 64 },
+			trackCapsScores: { nism: 52, ce: 88 },
+		},
+		DEFAULT_GREEN_ZONE_SOP,
+	);
+	const trackProposal = proposals.find((p) => p.parameterKey === "priority_exam_tracks");
+	assert.ok(trackProposal, "Expected priority_exam_tracks proposal");
+	const reordered = trackProposal.proposedValue as string[];
+	assert.equal(reordered[0], "ce");
+	assert.ok(reordered.length <= 8);
+	assert.equal(evaluateSopAmendmentCompliance(trackProposal).allowed, true);
+});
