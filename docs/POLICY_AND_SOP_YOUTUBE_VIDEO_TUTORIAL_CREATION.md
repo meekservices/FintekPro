@@ -12,7 +12,7 @@
 
 ## 1. Purpose, Regulatory Mandate & Non-Negotiable Invariants
 
-This Policy and SOP governs the end-to-end scripting, rendering, captioning, branding, SEO optimization, publication, LMS synchronization, and continuous regulatory maintenance of all videos, Shorts, and walkthrough tutorials published on FintekPro's official YouTube channel (`https://www.youtube.com/@fintekpro`, Channel ID `UCmYaciIu5DxAZ5w0ydgjomg`).
+This Policy and SOP governs the end-to-end scripting, rendering, captioning, branding, SEO optimization, publication, LMS synchronization, and continuous regulatory maintenance of all videos, Shorts, and walkthrough tutorials published on FintekPro's official YouTube channel (`https://www.youtube.com/@uprankbyfintekpro`, Channel ID `UCmYaciIu5DxAZ5w0ydgjomg`).
 
 All FintekPro video content operates under Indian financial-sector regulatory mandates and platform rules:
 1. **SEBI (Investment Advisers) Regulations, 2013, SEBI (Mutual Funds) Regulations, 1996, & SEBI Advertising Master Circulars**:
@@ -125,7 +125,7 @@ Every description follows this ordered structure:
 2. **Official Syllabus / Regulatory Version**: Workbook/Circular edition & effective date.
 3. **`Chapters:`**: Valid `00:00`-anchored timestamps.
 4. **`Course Navigation:`**: Full Course Playlist URL + Previous Chapter URL + Next Chapter URL.
-5. **Conversion & UpRank CTA**: `https://uprank.fintekpro.com/<track>` (public, zero login wall; never legacy `academy.fintekpro.com` or login-walled `partner.fintekpro.com`) + `https://www.youtube.com/@fintekpro`.
+5. **Conversion & UpRank CTA**: `https://uprank.fintekpro.com/<track>` (public, zero login wall; never legacy `academy.fintekpro.com` or login-walled `partner.fintekpro.com`) + `https://www.youtube.com/@uprankbyfintekpro`.
 6. **Copyright & Mandatory Risk Disclaimer**.
 7. **Hashtags**: Exactly **3 targeted hashtags** at the bottom (e.g., `#NISMSeriesVD #MFSIF #MutualFundDistributor`).
 8. **Video Tags & Defaults**: 10–15 specific tags (`≤480` chars), `categoryId: "27"` (Education), `defaultLanguage: "en-IN"`, `defaultAudioLanguage: "en-IN"`.

@@ -29,7 +29,7 @@ const ENV_YOUTUBE_PATH = path.join(ROOT, ".env.youtube");
 const ENV_PATH = path.join(ROOT, ".env");
 
 const REDIRECT_URI = "https://developers.google.com/oauthplayground";
-const EXPECTED_CHANNEL_ID = "UCmYaciIu5DxAZ5w0ydgjomg"; // @fintekpro (UpRank / Finance)
+const EXPECTED_CHANNEL_ID = "UCmYaciIu5DxAZ5w0ydgjomg"; // @uprankbyfintekpro (formerly @fintekpro; UpRank CE)
 const FORBIDDEN_GURUKUL_ID = "UCzxXnlATkv0RTZFXV1BJC9A"; // @fintekprogurukul (K-12)
 const GCP_PROJECT = "fintekpro";
 const SECRET_NAME = "YOUTUBE_REFRESH_TOKEN";
@@ -201,14 +201,14 @@ async function main() {
 
   if (!codeInput && shouldPrintUrl) {
     const authUrl = buildAuthUrl(clientId);
-    console.log("\n🔐 @fintekpro YouTube OAuth2 Re-Authorization (YT-SOP v3.6.0)");
-    console.log(`   Expected Channel : @fintekpro (${EXPECTED_CHANNEL_ID})`);
+    console.log("\n🔐 @uprankbyfintekpro YouTube OAuth2 Re-Authorization (YT-SOP v3.6.0)");
+    console.log(`   Expected Channel : @uprankbyfintekpro (${EXPECTED_CHANNEL_ID})`);
     console.log(`   Redirect URI     : ${REDIRECT_URI}`);
     console.log(`   Scopes           : ${SCOPES.join(", ")}`);
     console.log("\nOpen this consent URL in your browser:\n");
     console.log(authUrl);
     console.log("\nNext steps:");
-    console.log("  1. Sign in and select the @fintekpro brand/channel account (NOT @fintekprogurukul).");
+    console.log("  1. Sign in and select the UpRank by FintekPro (@uprankbyfintekpro) brand/channel account (NOT @fintekprogurukul).");
     console.log("  2. Click Allow / Continue.");
     console.log("  3. Copy the redirected https://developers.google.com/oauthplayground/?code=... URL");
     console.log("     from your browser address bar (do NOT click Exchange inside OAuth Playground).");

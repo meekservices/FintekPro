@@ -435,7 +435,7 @@ func draw16x9Frame(ctx: CGContext, bg: CGImage, pack: PracticePack, timings: Pra
     drawRoundedRect(ctx, CGRect(x: 56, y: H - 104, width: W - 112, height: 64), radius: 14, fill: cgColor(0x0F172A, alpha: 0.88), stroke: cgColor(accent, alpha: 0.45), lineWidth: 1.5)
     drawRoundedRect(ctx, CGRect(x: 74, y: H - 90, width: 255, height: 36), radius: 8, fill: cgColor(accent))
     drawText(pack.badge, in: CGRect(x: 74, y: H - 86, width: 255, height: 28), fontSize: 18, weight: .black, colorHex: 0x04101E, align: .center, mono: true)
-    drawText("FINTEKPRO ACADEMY  •  IRDAI 2024 TIMED DRILL", in: CGRect(x: 348, y: H - 86, width: 920, height: 30), fontSize: 21, weight: .bold, colorHex: 0xE2E8F0)
+    drawText("UPRANK BY FINTEKPRO  •  IRDAI 2024 TIMED DRILL", in: CGRect(x: 348, y: H - 86, width: 920, height: 30), fontSize: 21, weight: .bold, colorHex: 0xE2E8F0)
     drawRoundedRect(ctx, CGRect(x: W - 360, y: H - 90, width: 286, height: 36), radius: 8, fill: cgColor(0x1E293B), stroke: cgColor(0x10B981, alpha: 0.6))
     drawText(pack.markingRule, in: CGRect(x: W - 360, y: H - 85, width: 286, height: 26), fontSize: 17, weight: .bold, colorHex: 0x34D399, align: .center, mono: true)
 
@@ -462,7 +462,7 @@ func draw16x9Frame(ctx: CGContext, bg: CGImage, pack: PracticePack, timings: Pra
             drawText(b.0, in: CGRect(x: 250, y: y + 26, width: 250, height: 48), fontSize: 34, weight: .black, colorHex: b.2, mono: true)
             drawText(b.1, in: CGRect(x: 520, y: y + 30, width: W - 780, height: 46), fontSize: 25, weight: .bold, colorHex: 0xF8FAFC)
         }
-        drawText("DROP YOUR SCORE (/10) IN COMMENTS!  •  SUBSCRIBE @FINTEKPRO", in: CGRect(x: 200, y: 215, width: W - 400, height: 42), fontSize: 24, weight: .heavy, colorHex: 0xFBBF24, align: .center, mono: true)
+        drawText("DROP YOUR SCORE (/10) IN COMMENTS!  •  SUBSCRIBE @UPRANKBYFINTEKPRO", in: CGRect(x: 140, y: 215, width: W - 280, height: 42), fontSize: 24, weight: .heavy, colorHex: 0xFBBF24, align: .center, mono: true)
     } else if let qt = timings.questions.first(where: { t >= $0.qStart && t < $0.qEnd + 0.15 }) ?? timings.questions.last {
         let q = pack.questions[qt.index]
         let isCounting = t >= qt.countdownStart && t < qt.countdownEnd

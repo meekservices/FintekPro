@@ -1,0 +1,868 @@
+{
+  "packId": "phaseD1-uprank-ce-2026",
+  "trackSlug": "ce",
+  "audioOutDir": "assets/youtube/phaseD1-uprank-ce-audio",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "videos": [
+    {
+      "id": "uprank-trailer-2026",
+      "courseId": "uprank-platform",
+      "unitNum": "OVERVIEW",
+      "seriesLabel": "UPRANK BY FINTEKPRO  •  34 TRACKS",
+      "weightLabel": "CE/CPE/CPD + CERTIFICATIONS",
+      "stem": "UpRank_Trailer_2026_16x9_v01",
+      "shortStem": "UpRank_Trailer_Short_9x16_v01",
+      "title": "Welcome to UpRank by FintekPro: 34 Continuing Education & Exam Tracks (2026)",
+      "summary": "Meet UpRank by FintekPro (https://uprank.fintekpro.com) — an independent Continuing Education (CE / CPE / CPD) and professional certification preparation platform for Indian financial, compliance, accounting, and insurance professionals. Explore 14 CE/CPE/CPD regulatory refresher tracks plus 20 NISM, IRDAI 2024, CFP India, CFA, FRM, IIBF, and IBBI certification tracks with free CBT mocks, deterministic formula simulators, printable 1-page cheat sheets, and verifiable UPR- credentials.",
+      "accentHex": "0xF59E0B",
+      "thumbBadge": "UPRANK 2026",
+      "thumbLine1": "34 CE & EXAM TRACKS",
+      "thumbLine2": "ONE PLATFORM",
+      "thumbSub": "14 CE/CPE/CPD • NISM • IRDAI • CFP • CFA • FRM",
+      "trustStrip": "Independent CE Platform • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "UPRANK BY FINTEKPRO",
+        "hookLine1": "34 CE & EXAM TRACKS",
+        "hookLine2": "IN ONE PLATFORM!",
+        "formula": "14 CE/CPE/CPD + 20 Exam Prep Tracks",
+        "bullets": [
+          "NISM CPE, ICAI, ICSI, ICMAI & AML/CSCRF CE",
+          "NISM, IRDAI 2024, CFP, CFA, FRM, IIBF & IBBI",
+          "Free CBT Mocks, Formula Tools & Cheat Sheets"
+        ],
+        "trapText": "Use code UPRANK20 for 20% OFF CE Annual & Pro Passes!"
+      },
+      "quiz": {
+        "question": "Which exam or continuing education track are you preparing for next on UpRank?",
+        "options": [
+          "A. NISM CPE / Licensing",
+          "B. ICAI / ICSI / ICMAI CE",
+          "C. IRDAI 2024 / CFP India",
+          "D. CFA / FRM / IIBF / IBBI"
+        ],
+        "footerHint": "Comment A, B, C or D! Start Free at uprank.fintekpro.com"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Welcome to UpRank by FintekPro! Whether you are renewing a license or mastering a new financial certification, staying sharp in India's fast-changing regulatory world should be clear, fast, and practical.",
+          "segmentIdx": 0,
+          "tag": "CHANNEL TRAILER",
+          "headline": "Independent Continuing Education for Professionals",
+          "keyBox": "uprank.fintekpro.com  |  34 Tracks  •  2,580+ MCQs  •  Free CBT Mocks",
+          "bullets": [
+            "Dedicated exclusively to continuing education & exam preparation",
+            "Built for RIAs, MFDs, CAs, CSs, CMAs, brokers & compliance teams",
+            "Always independent — zero investment, tax, or legal advice"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "First, our flagship fourteen Continuing Education tracks translate fresh circulars into concise study drills — covering NISM CPE renewals, Budget 2026 tax updates, PMLA and CSCRF cybersecurity, ICSI LODR, ICMAI cost audit, and Schedule FA.",
+          "segmentIdx": 0,
+          "tag": "14 CE / CPE / CPD TRACKS",
+          "headline": "Circular-Ready Continuing Education Refreshers",
+          "keyBox": "60% Pass Threshold  •  0 Negative Marking  •  Verifiable UPR- Credentials",
+          "bullets": [
+            "NISM Multi-Series CPE, Regulatory Circulars & Fiduciary Ethics CE",
+            "PMLA/AML, SEBI CSCRF 6-Hr Cyber Rule & DPDP Act 2023",
+            "ICAI Schedule FA, Unlisted/ESOP, ICSI LODR & ICMAI Cost Audit"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Second, prepare for twenty professional certification tracks — from NISM mutual funds, derivatives, IA and RA exams to IRDAI 2024, CFP India, CFA, FRM, IIBF, and IBBI.",
+          "segmentIdx": 1,
+          "tag": "20 EXAM TRACKS",
+          "headline": "Full-Spectrum Certification Exam Preparation",
+          "keyBox": "NISM  •  IRDAI 2024  •  CFP®  •  CFA®  •  FRM®  •  IIBF  •  IBBI",
+          "bullets": [
+            "Two-minute revision masterclasses + One-Shot Exam Marathons",
+            "Practice With Me whiteboard drills on high-frequency traps",
+            "Companion vertical Shorts for rapid daily formula recall"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Every track comes with deterministic financial calculators, statutory formula sheets, and timed computer-based mock tests with instant explanations — zero login wall to start sampling.",
+          "segmentIdx": 1,
+          "tag": "STUDY TOOLKIT",
+          "headline": "CBT Mocks, Calculators & Cheat Sheets",
+          "keyBox": "Free Sample Mocks  •  Exact Formulas  •  Printable Revision Sheets",
+          "bullets": [
+            "Timed CBT scoring matching real official exam blueprints",
+            "TVM, Bond Duration, DCF/WACC, Option Greeks & VaR simulators",
+            "Verified UPR- digital certificates on passing assessments"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "New Shorts drop twice daily and full revision episodes go live every evening at seven-thirty IST. Hit subscribe and turn on notifications so you never miss a regulatory update.",
+          "segmentIdx": 2,
+          "tag": "RELEASE SCHEDULE",
+          "headline": "Daily Shorts, Evening Masterclasses & Sunday Marathons",
+          "keyBox": "08:00 & 13:15 IST Shorts  |  19:30 IST Full Chapters  |  Sun 11:00 IST Marathons",
+          "bullets": [
+            "Bite-sized regulatory traps that save marks on exam day",
+            "Always aligned with latest statutory editions and circulars",
+            "Use coupon UPRANK20 for 20% off CE Annual & Pro Passes"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Visit uprank.fintekpro.com right now to pick your track — and tell us in the comments which exam or continuing education briefing you want next!",
+          "segmentIdx": 2,
+          "tag": "START FREE TODAY",
+          "headline": "Visit uprank.fintekpro.com",
+          "keyBox": "Explore All 34 Tracks Free  •  No Advisory Strings Attached",
+          "bullets": [
+            "Instant public access to tracks, free mock questions & formulas",
+            "Upgrade anytime with UPRANK20 for full annual CE access",
+            "Independent prep — not affiliated with SEBI, NISM, IRDAI or FPSB"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "ce-01-nism-cpe-2026",
+      "courseId": "ce-nism-cpe-multi",
+      "unitNum": "CE MODULE 01",
+      "seriesLabel": "UPRANK CE  •  NISM CPE RENEWAL",
+      "weightLabel": "4.0 CE HOURS • 2026 EDITION",
+      "stem": "CE_01_NISM_CPE_Renewal_2026_16x9_v01",
+      "shortStem": "CE_01_NISM_CPE_Renewal_Short_9x16_v01",
+      "title": "NISM CPE Renewal 2026: ₹10L MF-SIF, ₹25L PMS PRIM & AIF Reg 29B (2-Min)",
+      "summary": "Fast-track Continuing Education (CE/CPE) briefing for ARN-renewing Mutual Fund Distributors, RIAs, RAs, PMS and AIF professionals. Covers the 12-month pre-expiry CPE renewal window and three major 2026 regulatory deltas: ₹10L SEBI MF-SIF, ₹25L PMS PRIM direct MF route, and AIF Reg 29B Dissolution Period.",
+      "accentHex": "0x10B981",
+      "thumbBadge": "NISM CPE CE",
+      "thumbLine1": "NISM CPE 2026",
+      "thumbLine2": "3 NEW DELTAS",
+      "thumbSub": "₹10L MF-SIF • ₹25L PRIM • AIF REG 29B",
+      "trustStrip": "Independent UpRank CE • Not affiliated with NISM or SEBI",
+      "shortSpec": {
+        "badge": "NISM CPE • 2026 CE",
+        "hookLine1": "RENEWING NISM ARN",
+        "hookLine2": "OR RIA? 3 NEW RULES!",
+        "formula": "MF-SIF ₹10L | PRIM ₹25L | Standard PMS ₹50L",
+        "bullets": [
+          "Complete CPE within 12 months before expiry",
+          "MF-SIF bridges MFs & PMS with ₹10L floor",
+          "AIF Reg 29B replaces Liquidation Schemes"
+        ],
+        "trapText": "CE TRAP: Expired certificates cannot be renewed via CPE!"
+      },
+      "quiz": {
+        "question": "What is the minimum investment threshold for SEBI Specialized Investment Funds (MF-SIF) across permitted strategies?",
+        "options": [
+          "A. ₹5 Lakh",
+          "B. ₹10 Lakh",
+          "C. ₹25 Lakh",
+          "D. ₹50 Lakh"
+        ],
+        "footerHint": "Comment A, B, C or D! Free CE Practice → uprank.fintekpro.com/tracks/ce-nism-cpe-renewal"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Renewing your NISM certificate in 2026? Missing just one new circular threshold can trip you up in CPE discussions and client compliance. Arjun, what are the three must-know regulatory shifts?",
+          "segmentIdx": 0,
+          "tag": "CPE RENEWAL ALERT",
+          "headline": "12-Month Pre-Expiry CPE Window & 2026 Deltas",
+          "keyBox": "Renew via CPE ONLY Before Expiry (12-Month Window)  |  3-Year Certificate Validity",
+          "bullets": [
+            "Once expired, candidates must re-take the full certification exam",
+            "CPE keeps ARN, RIA, RA, PMS & AIF credentials active seamlessly",
+            "Focus on 2026 product minimums and governance rule changes"
+          ],
+          "examTrap": "TRAP: Never wait past the certificate expiry date to book CPE!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "First, SEBI Specialized Investment Funds — MF-SIF — fill the gap between mutual funds and PMS with a ten lakh rupee minimum per PAN across eligible strategies, plus defined equity long-short and debt frameworks.",
+          "segmentIdx": 0,
+          "tag": "MF-SIF RULE",
+          "headline": "SEBI MF-SIF (₹10L) vs PMS (₹50L) vs AIF (₹1 Cr)",
+          "keyBox": "MF: No Statutory Floor  |  MF-SIF: ₹10L  |  PRIM: ₹25L  |  PMS: ₹50L  |  AIF: ₹1 Cr",
+          "bullets": [
+            "MF-SIF accepts ₹10 Lakh minimum (exempt for Accredited Investors)",
+            "PMS PRIM MF-only route sets a ₹25 Lakh floor under 2026 framework",
+            "Standard discretionary/non-discretionary PMS remains ₹50 Lakh"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Second, what changed for Alternative Investment Funds holding illiquid securities past tenure expiry?",
+          "segmentIdx": 1,
+          "tag": "AIF REG 29B",
+          "headline": "AIF Regulation 29B Dissolution Period",
+          "keyBox": "Dissolution Period: ≥75% Investor Approval by Value + ≥25% Unliquidated Bids",
+          "bullets": [
+            "Replaces fresh Liquidation Schemes under SEBI AIF amendments",
+            "Manager must arrange bids for at least 25% of unliquidated value",
+            "Pro-rata & pari-passu investor rights enforced under Reg 20"
+          ],
+          "examTrap": "TRAP: Approval threshold is 75% by VALUE — not headcount!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Third, SEBI tightened nomination and fee-segregation hygiene. For RIAs and RAs, remember Regulation 22 strictly segregates fee-only advisory from trail-based distribution, and fixed fee ceilings moved to CII-linked slabs.",
+          "segmentIdx": 1,
+          "tag": "IAASB & RAASB",
+          "headline": "Segregation, Lien Deposits & Annual Compliance",
+          "keyBox": "Reg 22 Zero-Mixing  |  Lien Deposits: ₹1L / ₹2L / ₹5L / ₹10L by Client Count",
+          "bullets": [
+            "No simultaneous advisory fee and distribution commission per client family",
+            "Deposits replace legacy fixed net-worth requirements",
+            "Document client suitability before every allocation recommendation"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Quick recap: ten lakh for MF-SIF, twenty-five lakh for PRIM, fifty lakh for PMS, one crore for AIF, and seventy-five percent by value for AIF Dissolution Period.",
+          "segmentIdx": 2,
+          "tag": "MEMORY ANCHOR",
+          "headline": "The 2026 Product-Threshold Ladder",
+          "keyBox": "₹10L MF-SIF  →  ₹25L PRIM  →  ₹50L PMS  →  ₹1 Cr AIF",
+          "bullets": [
+            "Test all 4 CE hours with zero negative marking on UpRank",
+            "Earn a verifiable UPR- continuing education certificate at 60%+",
+            "Use code UPRANK20 at uprank.fintekpro.com"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Drop your answer to the MF-SIF minimum threshold quiz right now in the comments, and keep your license ahead of every renewal deadline!",
+          "segmentIdx": 2,
+          "tag": "QUIZ CALL",
+          "headline": "Ready for the 1-Mark CE Check?",
+          "keyBox": "Comment A, B, C, or D  •  Free CE Drills on uprank.fintekpro.com",
+          "bullets": [
+            "Full scenario bank aligned with latest 2026 circular deltas",
+            "Instant score explanation and printable 1-page refresher",
+            "Independent CE study aid — verify filings against official circulars"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "ce-02-pmla-cscrf-dpdp",
+      "courseId": "ce-pmla-aml-cscrf",
+      "unitNum": "CE MODULE 02",
+      "seriesLabel": "UPRANK CE  •  PMLA / CSCRF / DPDP",
+      "weightLabel": "4.0 CE HOURS • STAFF REFRESHER",
+      "stem": "CE_02_PMLA_CSCRF_DPDP_2026_16x9_v01",
+      "shortStem": "CE_02_PMLA_CSCRF_DPDP_Short_9x16_v01",
+      "title": "PMLA/AML, SEBI CSCRF 6-Hr Cyber Rule & DPDP Compliance CE (2-Min | 2026)",
+      "summary": "Annual intermediary staff compliance refresher covering FIU-IND PMLA 2002 STR (7 days) vs CTR (15th of next month) deadlines, 5-year recordkeeping, SEBI CSCRF 6-hour cybersecurity incident reporting, and DPDP Act 2023 itemized consent and data minimization duties.",
+      "accentHex": "0x0EA5E9",
+      "thumbBadge": "AML & CSCRF",
+      "thumbLine1": "STR VS CTR &",
+      "thumbLine2": "6-HR CYBER RULE",
+      "thumbSub": "PMLA 2002 • SEBI CSCRF • DPDP ACT 2023",
+      "trustStrip": "Independent UpRank CE • Not affiliated with FIU-IND or SEBI",
+      "shortSpec": {
+        "badge": "PMLA • CSCRF • DPDP",
+        "hookLine1": "7 DAYS FOR STR VS",
+        "hookLine2": "15TH FOR CTR!",
+        "formula": "Cyber Incident Alert = 6 Hours (CERT-In / CSCRF)",
+        "bullets": [
+          "STR: 7 days from suspicion conclusion",
+          "CTR: 15th of following month (>₹10L cash)",
+          "DPDP 2023: Itemized consent & PII masking"
+        ],
+        "trapText": "CE TRAP: Never tip off a client when filing an STR!"
+      },
+      "quiz": {
+        "question": "Under PMLA 2002 rules, what is the deadline for filing a Suspicious Transaction Report (STR) with FIU-IND?",
+        "options": [
+          "A. Within 24 hours",
+          "B. Within 7 days of concluding suspicion",
+          "C. By the 15th of the next month",
+          "D. Within 30 days"
+        ],
+        "footerHint": "Comment A, B, C or D! Free AML/CSCRF CE → uprank.fintekpro.com/tracks/ce-pmla-aml-cscrf"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Every SEBI intermediary must complete annual staff training on anti-money laundering, cybersecurity, and data privacy. Arjun, what exact reporting clocks trip teams up during inspections?",
+          "segmentIdx": 0,
+          "tag": "ANNUAL ATTESTATION",
+          "headline": "FIU-IND PMLA Reporting Clocks: STR vs CTR",
+          "keyBox": "STR: 7 Days (from conclusion)  |  CTR: 15th of Next Month (>₹10L Cash)  |  5-Yr Records",
+          "bullets": [
+            "CTR captures single or series of cash transactions above ₹10 Lakh",
+            "STR applies even to attempted transactions with no cash threshold",
+            "Principal Officer signs off prior to submission to FIU-IND"
+          ],
+          "examTrap": "TRAP: Zero tipping-off! Never inform the client about an STR filing!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And remember recordkeeping: identity, KYC, and transaction records must be maintained for at least five years after the business relationship ends or transaction completes — longer if under investigation.",
+          "segmentIdx": 0,
+          "tag": "CDD & SANCTIONS",
+          "headline": "KYC, PEP Screening & 5-Year Recordkeeping",
+          "keyBox": "Daily MHA UAPA / UNSC / PEP Screening  +  Enhanced Due Diligence (EDD)",
+          "bullets": [
+            "Politically Exposed Persons require senior management onboarding approval",
+            "Freeze-and-report obligations apply instantly on UNSC matches",
+            "Separate Designated Director and Principal Officer roles clearly"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Now shift to cybersecurity: when a breach or ransomware alert hits, how fast must CERT-In and SEBI CSCRF desks be notified?",
+          "segmentIdx": 1,
+          "tag": "SEBI CSCRF",
+          "headline": "6-Hour Incident Reporting & SOC Governance",
+          "keyBox": "6 Hours: Initial Incident Report (CERT-In & SEBI CSCRF)  |  NTP IST Time Sync",
+          "bullets": [
+            "Maintain synchronized Indian NTP system clocks for forensic audit logs",
+            "Retain security logs securely inside India for 180+ days (up to 5–7 yrs SEBI)",
+            "Conduct annual VAPT and tabletop cyber-drill exercises"
+          ],
+          "examTrap": "TRAP: Wait for full root-cause? NO — initial notice is due in 6 HOURS!",
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Under DPDP Act 2023, consent notices must be clear, itemized, and purpose-specific — with an easy withdrawal path and zero exposure of raw Aadhaar, PAN, or bank numbers in logs or external AI prompts.",
+          "segmentIdx": 1,
+          "tag": "DPDP ACT 2023",
+          "headline": "Data Minimization, Consent & PII Masking",
+          "keyBox": "Mask Aadhaar (XXXX-XXXX-1234)  •  Mask PAN  •  Zero Raw PII to External LLMs",
+          "bullets": [
+            "Collect strictly necessary personal data for stated lawful purpose",
+            "Clients hold rights to access, correction, erasure & grievance redressal",
+            "Report personal data breaches promptly to affected principals & Board"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Memorize the four compliance numbers: seven days for STR, fifteenth of next month for CTR, five years for PMLA records, and six hours for cyber incident reporting.",
+          "segmentIdx": 2,
+          "tag": "INSPECTION CHECKLIST",
+          "headline": "4 Clocks Every Compliance Officer Memorizes",
+          "keyBox": "7d STR  •  15th CTR  •  5-Yr Records  •  6-Hr Cyber Notice",
+          "bullets": [
+            "Document annual staff refresher certificates for audit files",
+            "Earn 4.0 structured CE hours with UpRank assessment (60%+ pass)",
+            "Visit uprank.fintekpro.com/tracks/ce-pmla-aml-cscrf"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Answer the 1-mark STR deadline question in the comments below and strengthen your team's annual compliance readiness!",
+          "segmentIdx": 2,
+          "tag": "QUIZ CALL",
+          "headline": "1-Mark PMLA Clock Check",
+          "keyBox": "Comment A, B, C, or D  •  Free Refresher Mocks on UpRank",
+          "bullets": [
+            "Covers FIU-IND, CSCRF cybersecurity & DPDP Act 2023 scenarios",
+            "Zero negative marking & instant statutory explanations",
+            "Educational training aid — follow official board/regulator directives"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "ce-03-icsi-lodr-pit",
+      "courseId": "ce-icsi-lodr-rpt-pit",
+      "unitNum": "CE MODULE 03",
+      "seriesLabel": "UPRANK CE  •  ICSI GOVERNANCE",
+      "weightLabel": "4.0 CE HOURS • LODR & PIT",
+      "stem": "CE_03_ICSI_LODR_RPT_PIT_2026_16x9_v01",
+      "shortStem": "CE_03_ICSI_LODR_RPT_PIT_Short_9x16_v01",
+      "title": "ICSI Governance CE: SEBI LODR Material RPT (₹1,000 Cr / 10%) & PIT Window (2-Min)",
+      "summary": "Continuing education refresher for Company Secretaries and governance officers on SEBI LODR Regulation 23 Material Related Party Transactions (₹1,000 Cr or 10% consolidated turnover, whichever is lower), 5% brand royalty threshold, and SEBI PIT trading-window closure (quarter-end to 48 hours post results).",
+      "accentHex": "0x8B5CF6",
+      "thumbBadge": "ICSI LODR CE",
+      "thumbLine1": "MATERIAL RPT &",
+      "thumbLine2": "PIT 48-HR RULE",
+      "thumbSub": "₹1,000 CR / 10% • 5% ROYALTY • REG 23",
+      "trustStrip": "Independent UpRank CE • Not affiliated with ICSI or SEBI",
+      "shortSpec": {
+        "badge": "ICSI • SEBI LODR CE",
+        "hookLine1": "₹1,000 CR OR 10%?",
+        "hookLine2": "WHICHEVER IS LOWER!",
+        "formula": "Material RPT = Lower of ₹1,000 Cr or 10% Turnover",
+        "bullets": [
+          "Brand/royalty RPT triggers at 5% of turnover",
+          "No related party may vote to approve RPT",
+          "PIT window opens 48 hrs post financial results"
+        ],
+        "trapText": "CE TRAP: Pick the LOWER threshold — NOT the higher!"
+      },
+      "quiz": {
+        "question": "Under SEBI LODR Regulation 23, a general related party transaction is 'material' if it exceeds what limit in a financial year?",
+        "options": [
+          "A. Higher of ₹1,000 Cr or 10% turnover",
+          "B. Lower of ₹1,000 Cr or 10% turnover",
+          "C. 5% of standalone net worth",
+          "D. ₹500 Cr flat for all entities"
+        ],
+        "footerHint": "Comment A, B, C or D! Free ICSI CE Prep → uprank.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Company Secretaries face strict scrutiny on Related Party Transactions and insider trading windows. Arjun, what exact SEBI LODR and PIT numbers must every board meeting check?",
+          "segmentIdx": 0,
+          "tag": "LODR REG 23",
+          "headline": "Material Related Party Transaction Threshold",
+          "keyBox": "Material RPT = LOWER of ₹1,000 Cr OR 10% Annual Consolidated Turnover",
+          "bullets": [
+            "Applies individually or taken together with prior transactions in the FY",
+            "Brand usage / royalty payments trigger materiality at 5% of turnover",
+            "Requires prior Audit Committee approval (Independent Directors only)"
+          ],
+          "examTrap": "TRAP: ALWAYS apply 'whichever is LOWER' — ₹1,000 Cr caps mega-caps!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Once a transaction crosses materiality, shareholders must approve it by ordinary resolution — and crucially, NO related party can vote to approve it, regardless of whether they are a party to that specific contract!",
+          "segmentIdx": 0,
+          "tag": "VOTING RULE",
+          "headline": "Related Party Voting Disqualification",
+          "keyBox": "All Related Parties Barred from Voting 'FOR' Approval Under Reg 23(4)",
+          "bullets": [
+            "Disqualification applies even to unrelated entity-level related parties",
+            "Verify consolidated turnover from the last audited financial statements",
+            "Disclose half-yearly RPT filings alongside financial results"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What about SEBI Prohibition of Insider Trading — when does the trading window close, and when does it reopen?",
+          "segmentIdx": 1,
+          "tag": "SEBI PIT REGS",
+          "headline": "Trading Window Closure & 48-Hour Post-Results Rule",
+          "keyBox": "Closes: End of Every Quarter  →  Opens: 48 Hours After Results Declared",
+          "bullets": [
+            "Applies automatically to Designated Persons and immediate relatives",
+            "Maintain tamper-proof Structured Digital Database (SDD) for 8 years",
+            "Contra-trade restriction bars opposite trades within 6 months"
+          ],
+          "examTrap": "TRAP: Window opens 48 HOURS after results — not on the board-meeting day!",
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And under Reg 30, material events require tight clockwork disclosure — 30 minutes for board-meeting outcomes, 12 hours for internal events, and 24 hours for external events.",
+          "segmentIdx": 1,
+          "tag": "LODR REG 30",
+          "headline": "Material Event Disclosure Timelines",
+          "keyBox": "30 Min: Board Outcomes  |  12 Hrs: Internal Events  |  24 Hrs: External Events",
+          "bullets": [
+            "Verify materiality policy criteria approved by the Board annually",
+            "Log all UPSI sharing in SDD with exact timestamp & purpose",
+            "Pre-clearance mandatory above threshold during open windows"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Four governance numbers to lock in: lower of one thousand crore or ten percent for general RPTs, five percent for brand royalty, forty-eight hours for PIT window reopening, and eight years for SDD retention.",
+          "segmentIdx": 2,
+          "tag": "CS SUMMARY",
+          "headline": "Board-Room Governance Numbers at a Glance",
+          "keyBox": "₹1,000 Cr / 10% RPT  •  5% Royalty  •  48-Hr PIT  •  8-Yr SDD",
+          "bullets": [
+            "Practice full scenario-based ICSI CE drills on UpRank",
+            "Zero negative marking with verifiable UPR- completion certificate",
+            "Visit uprank.fintekpro.com/tracks/ce-icsi-lodr-rpt-pit"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Test your instinct on the Reg 23 materiality quiz in the comments below and subscribe for more governance refreshers!",
+          "segmentIdx": 2,
+          "tag": "QUIZ CALL",
+          "headline": "1-Mark LODR Reg 23 Check",
+          "keyBox": "Comment A, B, C, or D  •  Free ICSI CE Drills on UpRank",
+          "bullets": [
+            "Includes LODR, PIT, RPT & Secretarial Standards scenarios",
+            "Instant statutory citations for board compliance reference",
+            "Independent CE aid — verify against official SEBI LODR text"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "ce-04-icai-schedule-fa-lrs",
+      "courseId": "ce-us-equities-schedule-fa",
+      "unitNum": "CE MODULE 04",
+      "seriesLabel": "UPRANK CE  •  SCHEDULE FA & LRS",
+      "weightLabel": "4.0 CE HOURS • ICAI / TAX CE",
+      "stem": "CE_04_ICAI_ScheduleFA_LRS_2026_16x9_v01",
+      "shortStem": "CE_04_ICAI_ScheduleFA_LRS_Short_9x16_v01",
+      "title": "ICAI Tax & Cross-Border CE: Schedule FA ₹10L BMA §43, LRS TCS & UCITS (2-Min)",
+      "summary": "Continuing education refresher for CAs, RIAs, and wealth advisors on Indian foreign-asset compliance: Schedule FA calendar-year reporting (Jan–Dec), ₹10 Lakh/year Black Money Act §43 penalty, USD 250k LRS limit, Form 67 Foreign Tax Credit deadline, and US $60k NRA estate tax vs Irish-domiciled UCITS ETFs.",
+      "accentHex": "0xF97316",
+      "thumbBadge": "SCHEDULE FA CE",
+      "thumbLine1": "SCHEDULE FA",
+      "thumbLine2": "₹10L BMA TRAP",
+      "thumbSub": "JAN-DEC YEAR • LRS $250K • FORM 67 • UCITS",
+      "trustStrip": "Independent UpRank CE • Not affiliated with ICAI or CBDT",
+      "shortSpec": {
+        "badge": "ICAI CE • SCHEDULE FA",
+        "hookLine1": "FORGOT SCHEDULE FA?",
+        "hookLine2": "₹10 LAKH PENALTY!",
+        "formula": "Schedule FA Year = Calendar Year (1 Jan – 31 Dec)",
+        "bullets": [
+          "Applies to ROR residents even with zero income",
+          "BMA §43 penalty: ₹10L per year (non-movable >₹20L)",
+          "US $60k NRA estate tax vs Irish UCITS ETFs"
+        ],
+        "trapText": "CE TRAP: Schedule FA uses JAN–DEC, NOT April–March!"
+      },
+      "quiz": {
+        "question": "Which accounting period is mandatory for reporting overseas stocks and bank accounts in Schedule FA of an Indian ITR?",
+        "options": [
+          "A. Financial Year (1 Apr – 31 Mar)",
+          "B. Calendar Year (1 Jan – 31 Dec)",
+          "C. US Tax Year (1 May – 30 Apr)",
+          "D. Any 12-month period chosen by taxpayer"
+        ],
+        "footerHint": "Comment A, B, C or D! Free Schedule FA CE → uprank.fintekpro.com/tracks/ce-us-equities-schedule-fa"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "More Indian clients hold US stocks, RSUs, and ESOPs than ever — and Schedule FA mistakes carry brutal penalties. Arjun, what four rules protect clients and CAs?",
+          "segmentIdx": 0,
+          "tag": "SCHEDULE FA",
+          "headline": "Calendar-Year Reporting (Jan–Dec) & ROR Scope",
+          "keyBox": "Schedule FA Period = 1 Jan to 31 Dec  |  Applies to ROR Even With Zero Dividend/Sale",
+          "bullets": [
+            "Report peak balance, closing balance & gross dividends in INR",
+            "Convert using official SBI TT Buying Rate on prescribed dates",
+            "Disclose overseas RSUs/ESOPs once vested and credited"
+          ],
+          "examTrap": "TRAP: Schedule FA is Jan–Dec — NEVER copy April–March FY statements!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Under Black Money Act Section 43, non-disclosure attracts a flat ten lakh rupee penalty per assessment year — with statutory relief updated for small movable foreign assets aggregating up to twenty lakh rupees.",
+          "segmentIdx": 0,
+          "tag": "BMA §43 PENALTY",
+          "headline": "₹10L Penalty & Small-Asset Threshold Check",
+          "keyBox": "BMA §43: ₹10L / Year Penalty  |  Small Movable Assets Relief: Aggregate ≤ ₹20L",
+          "bullets": [
+            "Always verify aggregate value including bank balances & unexercised options",
+            "Zero capital gain does NOT waive disclosure obligation",
+            "File revised/belated return promptly if an omission is caught"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What about funding US investments under RBI LRS, claiming US withholding tax credit, and protecting heirs from US estate tax?",
+          "segmentIdx": 1,
+          "tag": "LRS & FORM 67",
+          "headline": "LRS $250k Cap, TCS & Form 67 Foreign Tax Credit",
+          "keyBox": "LRS Cap: USD 250,000 / FY  |  20% TCS (>₹10L)  |  25% US Dividend WHT (W-8BEN)",
+          "bullets": [
+            "W-8BEN reduces US dividend withholding from 30% to 25% under India-US DTAA",
+            "File Form 67 to claim Foreign Tax Credit (FTC) in the Indian return",
+            "FEMA strictly bans LRS remittances for overseas margin FX or CFDs"
+          ],
+          "examTrap": "TRAP: Unclaimed Form 67 forfeits your 25% US dividend tax credit!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And flag estate-tax exposure above sixty thousand dollars: US-domiciled stocks and ETFs expose non-resident aliens to up to 40% US estate tax, whereas Irish-domiciled UCITS ETFs avoid US situs estate tax and cut dividend withholding to 15%.",
+          "segmentIdx": 1,
+          "tag": "ESTATE PLANNING",
+          "headline": "US $60k NRA Estate Tax vs Irish UCITS ETFs",
+          "keyBox": "US Situs >$60k: Up to 40% Estate Tax  |  Irish UCITS: 0% US Estate Tax + 15% WHT",
+          "bullets": [
+            "Applies to US-listed single stocks and US-domiciled ETFs held at death",
+            "Accumulating Irish UCITS ETFs also defer annual Indian dividend drag",
+            "Disclose situs risk clearly in cross-border portfolio reviews"
+          ],
+          "examTrap": null,
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Lock in those four anchors: January-to-December Schedule FA, ten lakh BMA Section 43 penalty, Form 67 for DTAA credit, and sixty thousand dollar US estate-tax threshold.",
+          "segmentIdx": 2,
+          "tag": "CROSS-BORDER RECAP",
+          "headline": "4 Pillars of Overseas Equity Tax Hygiene",
+          "keyBox": "Jan–Dec FA  •  ₹10L BMA §43  •  Form 67 FTC  •  $60k Estate Limit",
+          "bullets": [
+            "Earn 4.0 CE hours covering RSUs, LRS, Schedule FA & UCITS",
+            "Pass at 60%+ with zero negative marking for UPR- credential",
+            "Explore free sample drills at uprank.fintekpro.com"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Answer the Schedule FA accounting-period question below in the comments — and remember, always verify client filings against current CBDT notifications!",
+          "segmentIdx": 2,
+          "tag": "QUIZ CALL",
+          "headline": "1-Mark Schedule FA Check",
+          "keyBox": "Comment A, B, C, or D  •  Free Tax CE Practice on UpRank",
+          "bullets": [
+            "Cross-border tax briefing for CAs, RIAs & global wealth desks",
+            "Zero personalized tax advice — educational refresher only",
+            "Code UPRANK20 saves 20% on UpRank CE Annual Pass"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "nism-viii-stt-greeks-2026",
+      "courseId": "nism-viii",
+      "unitNum": "SERIES VIII",
+      "seriesLabel": "NISM VIII & XIII  •  F&O 2026",
+      "weightLabel": "HIGH-YIELD BUDGET 2026 UPDATE",
+      "stem": "NISM_VIII_Budget2026_STT_Greeks_16x9_v01",
+      "shortStem": "NISM_VIII_Budget2026_STT_Short_9x16_v01",
+      "title": "NISM Series VIII & XIII: Budget 2026 F&O STT Hike (0.05% / 0.15%) & Greeks (2-Min)",
+      "summary": "Critical 2026 update for NISM Series VIII (Equity Derivatives) and Series XIII (Common Derivatives): Union Budget 2026 sell-side F&O STT rates (Futures 0.05%, Options Premium 0.15%, Options Exercise 0.15%) effective Apr 1, 2026, plus crisp Option Greeks recall (Delta, Gamma, Theta, Vega, Rho).",
+      "accentHex": "0x06B6D4",
+      "thumbBadge": "NISM VIII 2026",
+      "thumbLine1": "NEW F&O STT",
+      "thumbLine2": "0.05% & 0.15%",
+      "thumbSub": "FUTURES 0.05% • OPTIONS 0.15% • GREEKS",
+      "trustStrip": "Independent UpRank Prep • Not affiliated with NISM or SEBI",
+      "shortSpec": {
+        "badge": "NISM SERIES VIII • 2026",
+        "hookLine1": "F&O STT HIKED TO",
+        "hookLine2": "0.05% & 0.15%!",
+        "formula": "Fut Sell: 0.05% | Opt Sell: 0.15% | Exercise: 0.15%",
+        "bullets": [
+          "Effective April 1, 2026 (Union Budget 2026)",
+          "Futures STT jumped from 0.02% to 0.05%",
+          "Options Premium jumped from 0.10% to 0.15%"
+        ],
+        "trapText": "EXAM TRAP: Options STT is on PREMIUM (sell), NOT notional — except exercise!"
+      },
+      "quiz": {
+        "question": "Under Union Budget 2026 (effective April 1, 2026), what is the STT rate on selling Equity Index Futures?",
+        "options": [
+          "A. 0.0125%",
+          "B. 0.02%",
+          "C. 0.05%",
+          "D. 0.15%"
+        ],
+        "footerHint": "Comment A, B, C or D! Free NISM VIII Mocks → uprank.fintekpro.com/nism/series-viii-ed"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Using old 2024 or 2025 F&O STT numbers in NISM Series VIII or XIII will cost you easy marks! Arjun, what are the exact Budget 2026 rates?",
+          "segmentIdx": 0,
+          "tag": "BUDGET 2026 STT",
+          "headline": "Updated Sell-Side F&O STT (Eff. April 1, 2026)",
+          "keyBox": "Futures: 0.02% → 0.05%  |  Opt Premium: 0.10% → 0.15%  |  Exercise: 0.125% → 0.15%",
+          "bullets": [
+            "Futures sell STT is levied on total contract value (traded value)",
+            "Options sell STT is levied on option PREMIUM received",
+            "Exercised ITM options attract 0.15% on intrinsic value (buyer pays)"
+          ],
+          "examTrap": "TRAP: Old 0.02% / 0.10% / 0.125% rates are OBSOLETE from Apr 1, 2026!",
+          "diagramType": "compare_ab"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Remember who pays: on selling futures and selling options, the SELLER pays STT. Only when an option is exercised at expiry does the exercising BUYER pay STT on the intrinsic value!",
+          "segmentIdx": 0,
+          "tag": "STT PAYER CHECK",
+          "headline": "Worked Example: ₹10L Futures vs ₹50k Option",
+          "keyBox": "Sell ₹10L Fut = ₹500 STT  |  Sell ₹50k Opt Prem = ₹75 STT",
+          "bullets": [
+            "0.05% × ₹10,00,000 futures turnover = ₹500 (seller)",
+            "0.15% × ₹50,000 option premium = ₹75 (seller)",
+            "Exercise STT calculated strictly on intrinsic value — not strike value"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Pair that with the five Option Greeks — how do candidates keep Delta, Gamma, Theta, Vega, and Rho crystal clear under exam pressure?",
+          "segmentIdx": 1,
+          "tag": "OPTION GREEKS",
+          "headline": "The 5 Option Greeks in 20 Seconds",
+          "keyBox": "Delta: Spot  |  Gamma: Δ-Speed  |  Theta: Time  |  Vega: Vol  |  Rho: Rates",
+          "bullets": [
+            "Call Delta: 0 to +1  •  Put Delta: −1 to 0  •  ATM ≈ ±0.50",
+            "Gamma peaks sharply for ATM options approaching expiry",
+            "Theta is negative for long options (time decay accelerates near expiry)"
+          ],
+          "examTrap": "TRAP: Vega is POSITIVE for both long Calls AND long Puts!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "And remember Put-Call Parity for European options: Call minus Put equals Spot minus present value of Strike. Any persistent gap creates a riskless arbitrage opportunity quickly closed by market makers.",
+          "segmentIdx": 1,
+          "tag": "PUT-CALL PARITY",
+          "headline": "European Option Pricing & Expiry Checks",
+          "keyBox": "C − P = S − PV(K)   |   Same Underlying, Same Strike, Same Expiry",
+          "bullets": [
+            "Long Call + Short Put synthetically replicates Long Futures",
+            "Index options in India are European-style & cash-settled",
+            "Expiry-day short index options carry +2% ELM surcharge"
+          ],
+          "examTrap": null,
+          "diagramType": "formula_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Freeze those three numbers: zero point zero five percent on futures, zero point one five percent on option premium, and zero point one five percent on exercise.",
+          "segmentIdx": 2,
+          "tag": "EXAM RECAP",
+          "headline": "Zero-Mistake Derivatives Formula Card",
+          "keyBox": "0.05% Fut  •  0.15% Opt Prem  •  0.15% Exercise  •  C − P = S − PV(K)",
+          "bullets": [
+            "Applies to both NISM Series VIII & Series XIII candidates",
+            "Practice full timed Series VIII mocks on uprank.fintekpro.com",
+            "Use code UPRANK20 for 20% off Pro Prep"
+          ],
+          "examTrap": null,
+          "diagramType": "timeline_bars"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Drop your answer to the Budget 2026 Futures STT question in the comments below and test your Derivatives readiness today!",
+          "segmentIdx": 2,
+          "tag": "QUIZ CALL",
+          "headline": "1-Mark Budget 2026 STT Check",
+          "keyBox": "Comment A, B, C, or D  •  Free NISM VIII CBT Mocks on UpRank",
+          "bullets": [
+            "Educational exam prep only — zero live trading recommendations",
+            "Securities & derivatives trading carry high market risk",
+            "Independent prep — not affiliated with NISM or SEBI"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    }
+  ]
+}

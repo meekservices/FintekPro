@@ -556,8 +556,8 @@ func renderFrame16x9(
     // Top Broadcast Header Bar
     drawRoundedRect(ctx, CGRect(x: 56, y: 36, width: W - 112, height: 68), radius: 18, fill: cgColor(0x0B162A, alpha: 0.90), stroke: cgColor(0xFFFFFF, alpha: 0.12), lineWidth: 1.5)
     drawRoundedRect(ctx, CGRect(x: 74, y: 50, width: 40, height: 40), radius: 10, fill: cgColor(accent))
-    drawText("FP", in: CGRect(x: 74, y: 58, width: 40, height: 26), font: .systemFont(ofSize: 20, weight: .black), color: nsColor(0x050C18), align: .center)
-    drawText("FINTEKPRO ACADEMY", in: CGRect(x: 126, y: 48, width: 320, height: 24), font: .systemFont(ofSize: 18, weight: .heavy), color: .white)
+    drawText("UR", in: CGRect(x: 74, y: 58, width: 40, height: 26), font: .systemFont(ofSize: 20, weight: .black), color: nsColor(0x050C18), align: .center)
+    drawText("UPRANK BY FINTEKPRO", in: CGRect(x: 126, y: 48, width: 340, height: 24), font: .systemFont(ofSize: 18, weight: .heavy), color: .white)
     drawText(video.seriesLabel, in: CGRect(x: 126, y: 72, width: 440, height: 20), font: .monospacedSystemFont(ofSize: 13, weight: .bold), color: nsColor(accent))
 
     // Weight pill + live MM:SS studio clock
@@ -621,7 +621,7 @@ func renderFrame16x9(
         drawText(video.quiz.footerHint, in: CGRect(x: 100, y: 788, width: W - 200, height: 40), font: .systemFont(ofSize: 25, weight: .heavy), color: nsColor(0x34D399), align: .center)
 
         let disclaimerLine = video.trustStrip.isEmpty
-            ? "Educational preparation only • Independent FintekPro Academy study material"
+            ? "Educational preparation only • Independent UpRank by FintekPro study material"
             : "\(video.trustStrip) • Educational preparation only"
         drawText(disclaimerLine, in: CGRect(x: 80, y: 905, width: W - 160, height: 28), font: .systemFont(ofSize: 16, weight: .medium), color: nsColor(0x94A3B8), align: .center)
     } else {
@@ -723,18 +723,20 @@ func renderFrame16x9(
     // Footer Brand Line (Track-Aware)
     let trackFooter: String = {
         switch pack.trackSlug {
-        case "cfp":
-            return "uprank.fintekpro.com/tracks/cfp  •  Free CFP Exam Calculator + 187+ MCQs (EARLYBIRD25)"
-        case "frm":
-            return "uprank.fintekpro.com/tracks/frm  •  Free FRM Quant Calculator + 314+ MCQs (EARLYBIRD25)"
+        case "cfp", "cfp-india":
+            return "uprank.fintekpro.com/tracks/cfp-india  •  Free CFP Exam Calculator + 187+ MCQs (UPRANK20)"
+        case "frm", "frm-part1":
+            return "uprank.fintekpro.com/tracks/frm-part1  •  Free FRM Quant Calculator + 314+ MCQs (UPRANK20)"
         case "irdai":
             return "uprank.fintekpro.com/tracks/irdai  •  Free Videos + 400+ Updated IRDAI 2024 MCQs"
+        case "ce":
+            return "uprank.fintekpro.com  •  14 CE/CPE/CPD + 20 Certification Tracks • Free CBT Mocks (UPRANK20)"
         default:
             return "uprank.fintekpro.com/tracks/\(pack.trackSlug)  •  Free Videos, Calculators & Exam Mocks"
         }
     }()
-    drawText(trackFooter, in: CGRect(x: 56, y: 988, width: 1220, height: 28), font: .systemFont(ofSize: 18, weight: .bold), color: nsColor(0x94A3B8))
-    drawText("SUBSCRIBE @fintekpro", in: CGRect(x: W - 340, y: 988, width: 284, height: 28), font: .monospacedSystemFont(ofSize: 17, weight: .black), color: nsColor(0xFBBF24), align: .right)
+    drawText(trackFooter, in: CGRect(x: 56, y: 988, width: 1320, height: 28), font: .systemFont(ofSize: 18, weight: .bold), color: nsColor(0x94A3B8))
+    drawText("SUBSCRIBE @uprankbyfintekpro", in: CGRect(x: W - 430, y: 988, width: 374, height: 28), font: .monospacedSystemFont(ofSize: 17, weight: .black), color: nsColor(0xFBBF24), align: .right)
 
     NSGraphicsContext.restoreGraphicsState()
     ctx.restoreGState()
@@ -774,7 +776,7 @@ func renderFrame9x16(
 
     // Live Studio Waveform Bar
     drawRoundedRect(ctx, CGRect(x: 72, y: 465, width: W - 144, height: 86), radius: 22, fill: cgColor(0x0E1D36, alpha: 0.92), stroke: cgColor(accent, alpha: 0.55), lineWidth: 2)
-    drawText("FINTEKPRO ACADEMY", in: CGRect(x: 102, y: 493, width: 350, height: 32), font: .monospacedSystemFont(ofSize: 22, weight: .black), color: .white)
+    drawText("UPRANK BY FINTEKPRO", in: CGRect(x: 102, y: 493, width: 390, height: 32), font: .monospacedSystemFont(ofSize: 22, weight: .black), color: .white)
     drawLiveWaveform(ctx, rect: CGRect(x: 490, y: 485, width: 480, height: 46), bars: bars, accent: accent)
 
     // Formula / Key Rule Hero Card
@@ -850,7 +852,7 @@ func generateThumbnail(_ video: VideoSpec, outUrl: URL) throws {
     drawText(video.thumbSub, in: CGRect(x: 72, y: 379, width: 678, height: 30), font: .monospacedSystemFont(ofSize: 19, weight: .heavy), color: nsColor(0xFEF3C7))
 
     // Bottom-left Brand Trust Strip (bottom-right 220x110 stays 100% clear for YouTube duration badge!)
-    drawText("FINTEKPRO ACADEMY  •  FREE MOCKS", in: CGRect(x: 56, y: 636, width: 680, height: 32), font: .monospacedSystemFont(ofSize: 21, weight: .black), color: nsColor(0x34D399))
+    drawText("UPRANK BY FINTEKPRO  •  FREE MOCKS", in: CGRect(x: 56, y: 636, width: 680, height: 32), font: .monospacedSystemFont(ofSize: 21, weight: .black), color: nsColor(0x34D399))
 
     // Right-Side High-Yield Exam Card (y: 48..560 — safely above bottom-right 220x110 duration badge!)
     let cardRect = CGRect(x: 816, y: 48, width: 416, height: 500)

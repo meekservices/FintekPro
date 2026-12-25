@@ -169,6 +169,7 @@ function optimizeDescription(v) {
       .replace(/Subscribe to FintekPro Academy/gi, "Subscribe to UpRank by FintekPro")
       .replace(/FintekPro Academy/gi, "UpRank by FintekPro")
       .replace(/#FintekProAcademy\b/gi, "#UpRankByFintekPro")
+      .replace(/youtube\.com\/@fintekpro\b/gi, "youtube.com/@uprankbyfintekpro")
       .replace(/\bEARLYBIRD25\b/g, "UPRANK20")
       .replace(/25% OFF/g, "20% OFF");
     changes.push("updated_brand_copy_to_uprank");
