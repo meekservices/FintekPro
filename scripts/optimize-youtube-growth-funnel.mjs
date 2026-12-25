@@ -38,7 +38,11 @@ const MAX_COMMENTS = (() => {
 
 const UPGRADED_CHANNEL_KEYWORDS = [
   '"UpRank by FintekPro"',
-  '"FintekPro Academy"',
+  '"Continuing Education"',
+  '"CPE credits"',
+  '"ICAI CPE"',
+  '"ICSI"',
+  '"ICMAI"',
   '"NISM exam prep"',
   '"NISM Series V-A"',
   '"NISM Series V-D"',
@@ -48,14 +52,16 @@ const UPGRADED_CHANNEL_KEYWORDS = [
   '"NISM Series X-B"',
   '"NISM Series XXI-A"',
   '"NISM Series XIX-A"',
-  '"IRDAI POSP exam"',
-  '"IC-38 exam prep"',
-  '"Insurance Broker BQP"',
+  '"IRDAI POSP"',
+  '"IC-38 exam"',
+  '"Broker BQP"',
   '"CFP India"',
+  '"CFA"',
   '"FRM Part 1"',
+  '"IIBF"',
+  '"IBBI"',
   '"SEBI certification"',
-  '"Mutual Fund Distributor India"',
-  '"Research Analyst exam"',
+  '"MFD India"',
 ].join(" ");
 
 /**
@@ -131,10 +137,14 @@ function resolveAcademyTarget(title) {
   if (/Series\s+X-A/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xa-ia1", trackLabel: "NISM Series X-A" };
   if (/Series\s+X-B/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xb-ia2", trackLabel: "NISM Series X-B" };
   if (/Series\s+XXI-A/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xxia-pms", trackLabel: "NISM Series XXI-A" };
-  if (/Series\s+XIX/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xixa-aif1", trackLabel: "NISM Series XIX-A/B" };
+  if (/Series\s+XIX|AIF/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-xixa-aif1", trackLabel: "NISM Series XIX-A/B" };
   if (/Series\s+IV\b/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-iv-ird", trackLabel: "NISM Series IV" };
   if (/Series\s+I\b|Currency/i.test(title)) return { url: "https://uprank.fintekpro.com/nism/series-i-cd", trackLabel: "NISM Series I" };
   if (/IRDAI|POSP|IC-38|Broker\s+BQP/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/irdai", trackLabel: "IRDAI 2024 Suite" };
+  if (/CFP/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/cfp-india", trackLabel: "CFP® India" };
+  if (/CFA/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/cfa-level1", trackLabel: "CFA® Level 1" };
+  if (/FRM/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/frm-part1", trackLabel: "FRM® Part 1" };
+  if (/CPE|Continuing\s+Education/i.test(title)) return { url: "https://uprank.fintekpro.com/tracks/ce-nism-cpe-renewal", trackLabel: "UpRank CE Renewal" };
   return { url: "https://uprank.fintekpro.com/tracks/nism", trackLabel: "UpRank by FintekPro" };
 }
 
@@ -149,10 +159,19 @@ function optimizeDescription(v) {
   const changes = [];
   const { url, trackLabel } = resolveAcademyTarget(v.snippet.title || "");
 
-  // 0. Migrate any existing academy.fintekpro.com links in place to uprank.fintekpro.com
+  // 0. Migrate any existing academy.fintekpro.com links & legacy branding/coupons to UpRank by FintekPro
   if (/academy\.fintekpro\.com/i.test(desc)) {
     desc = desc.replace(/academy\.fintekpro\.com/gi, "uprank.fintekpro.com");
     changes.push("migrated_academy_to_uprank_url");
+  }
+  if (/FintekPro Academy|#FintekProAcademy|\bEARLYBIRD25\b/i.test(desc)) {
+    desc = desc
+      .replace(/Subscribe to FintekPro Academy/gi, "Subscribe to UpRank by FintekPro")
+      .replace(/FintekPro Academy/gi, "UpRank by FintekPro")
+      .replace(/#FintekProAcademy\b/gi, "#UpRankByFintekPro")
+      .replace(/\bEARLYBIRD25\b/g, "UPRANK20")
+      .replace(/25% OFF/g, "20% OFF");
+    changes.push("updated_brand_copy_to_uprank");
   }
 
   // 1. Replace legacy partner.fintekpro.com link with public UpRank storefront link
@@ -238,6 +257,24 @@ function buildEngagementComment(v) {
       `Reply A, B, C, or D below! Practice Free ${trackLabel} MCQs here: ${url}`,
     ].join("\n");
   }
+  if (/CFP/i.test(title) || /TAX 2025-26/i.test(title)) {
+    return [
+      "1-MARK CFP® INDIA QUICK CHECK:",
+      "If an Indian portfolio earns 12% nominal return and inflation is 6%, what is the EXACT Fisher real rate of return?",
+      "A) 6.00%   B) 5.66%   C) 5.88%   D) 6.36%",
+      "",
+      `Reply A, B, C, or D below! Practice Free ${trackLabel} Sample Mocks & Formula Simulators: ${url}`,
+    ].join("\n");
+  }
+  if (/IRDAI|IC-38|POSP|BQP/i.test(title)) {
+    return [
+      "1-MARK IRDAI 2024 QUICK CHECK:",
+      "Under the IRDAI Policyholder Protection Regulations 2024, what is the uniform free-look period across life and health policies (>=1-year term, physical & electronic)?",
+      "A) 15 days   B) 21 days   C) 30 days   D) 45 days",
+      "",
+      `Reply A, B, C, or D below! Practice Free ${trackLabel} Sample Mocks & Cheat Sheets: ${url}`,
+    ].join("\n");
+  }
   if (/Series\s+IV\b|Bond|Duration|Money Market/i.test(title)) {
     return [
       "1-MARK NISM SERIES IV IRD QUICK CHECK:",
@@ -308,7 +345,8 @@ async function main() {
     const d = await r.json();
     if (!r.ok) throw new Error(`Videos fetch failed: ${JSON.stringify(d)}`);
     for (const v of d.items || []) {
-      if (v.status?.privacyStatus === "public") videos.push(v);
+      const isScheduled = v.status?.privacyStatus === "private" && Boolean(v.status?.publishAt);
+      if (v.status?.privacyStatus === "public" || isScheduled) videos.push(v);
     }
   }
 
