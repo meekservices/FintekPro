@@ -1019,6 +1019,11 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					gstCollectedInr: number;
 					conversionRatePct: number;
 					couponsRedeemed: number;
+					gatewayBreakdown?: {
+						cashfreePaid: number;
+						phonepePaid: number;
+						failoverCount: number;
+					};
 				};
 				b2bSchools?: {
 					totalSchools: number;
@@ -1033,6 +1038,18 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					flagshipStagesCount: number;
 					optimizeStagesCount: number;
 					repositionStagesCount: number;
+					topStagesByGaps?: Array<{ stageId: string; gapsScore: number; tier: string }>;
+					stagesNeedingOptimization?: Array<{ stageId: string; gapsScore: number; tier: string }>;
+				};
+				commercialPolicy?: {
+					featuredPromoCode: string;
+					sprintPassBannerEnabled: boolean;
+					freeDailyGuruLimit: number;
+					freeWeeklyChapterLimit: number;
+					freeDailyMockLimit: number;
+					freeDailyStudioLimit: number;
+					freeDailyVivaLimit: number;
+					b2bOutreachPromoCode: string;
 				};
 				recentSopAmendments?: Array<{
 					id: number;
@@ -1234,6 +1251,91 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		},
 		onError: (err: any) => {
 			toast({ title: "Gurukul Rollback Failed", description: err.message, variant: "destructive" });
+		},
+	});
+
+	// ── Gurukul Direct Earning, Quota & Referral Coupon Controls ──
+	const [showGurukulControls, setShowGurukulControls] = useState(false);
+	const [gurPromoCode, setGurPromoCode] = useState<"NONE" | "GURUKUL15" | "BOARD20" | "FAMILY25" | "TEACHER20">("BOARD20");
+	const [gurGuruLimit, setGurGuruLimit] = useState(5);
+	const [gurChapterLimit, setGurChapterLimit] = useState(2);
+	const [gurMockLimit, setGurMockLimit] = useState(1);
+	const [gurSopParam, setGurSopParam] = useState<"shorts_per_day" | "chapters_per_day" | "hook_max_sec" | "practice_whiteboard_mix_pct">("shorts_per_day");
+	const [gurSopVal, setGurSopVal] = useState("3");
+	const [gurCouponPct, setGurCouponPct] = useState(15);
+	const [gurCouponDays, setGurCouponDays] = useState(30);
+	const [gurCouponPartner, setGurCouponPartner] = useState("MFD / School Partner");
+	const [mintedGurCoupon, setMintedGurCoupon] = useState<{ couponCode: string; discountPct: number; expiresOn: string } | null>(null);
+
+	const updateGurukulCommercialMutation = useMutation({
+		mutationFn: async () => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/cbo/gurukul-commercial", {
+				featuredPromoCode: gurPromoCode,
+				freeDailyGuruLimit: Math.max(3, Math.min(10, Number(gurGuruLimit) || 5)),
+				freeWeeklyChapterLimit: Math.max(1, Math.min(5, Number(gurChapterLimit) || 2)),
+				freeDailyMockLimit: Math.max(1, Math.min(3, Number(gurMockLimit) || 1)),
+			});
+			return res.json();
+		},
+		onSuccess: () => {
+			toast({
+				title: "Gurukul Commercial Policy Updated",
+				description: `Live promo ${gurPromoCode} & soft quotas (${gurGuruLimit} Guru/d, ${gurChapterLimit} Ch/wk, ${gurMockLimit} Mock/d) synced.`,
+			});
+			refetchDualSop();
+		},
+		onError: (err: any) => {
+			toast({ title: "Commercial Update Failed", description: err.message, variant: "destructive" });
+		},
+	});
+
+	const overrideGurukulSopMutation = useMutation({
+		mutationFn: async () => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/cbo/gurukul-sop/evolve", {
+				parameterKey: gurSopParam,
+				proposedValue: Number(gurSopVal),
+				rationale: `Executive Desk manual Green-Zone tuning for ${gurSopParam}=${gurSopVal}.`,
+			});
+			return res.json();
+		},
+		onSuccess: (res) => {
+			const blocked = res?.data?.blockedAmendments?.length ?? 0;
+			toast({
+				title: blocked > 0 ? "Blocked by Child-Safety Veto" : "Gurukul SOP Rule Updated",
+				description:
+					blocked > 0
+						? res.data.blockedAmendments[0]?.reason || "Value outside Green-Zone bounds."
+						: `Applied ${gurSopParam} = ${gurSopVal}.`,
+				variant: blocked > 0 ? "destructive" : "default",
+			});
+			refetchDualSop();
+		},
+		onError: (err: any) => {
+			toast({ title: "SOP Override Failed", description: err.message, variant: "destructive" });
+		},
+	});
+
+	const mintGurukulCouponMutation = useMutation({
+		mutationFn: async () => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/cbo/gurukul-coupons/issue", {
+				discountPct: gurCouponPct,
+				validDays: gurCouponDays,
+				partnerLabel: gurCouponPartner.trim() || "Executive Partner",
+			});
+			return res.json();
+		},
+		onSuccess: (res) => {
+			const data = res?.data;
+			if (data?.couponCode) {
+				setMintedGurCoupon(data);
+				toast({
+					title: `Minted ${data.discountPct}% Referral Coupon`,
+					description: `${data.couponCode} valid until ${data.expiresOn}.`,
+				});
+			}
+		},
+		onError: (err: any) => {
+			toast({ title: "Coupon Mint Failed", description: err.message, variant: "destructive" });
 		},
 	});
 
@@ -2277,8 +2379,208 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 								<div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono">
 									DPDP Child Safety: {dualSop.gurukul.dpdpChildSafety.complianceScorePct}% · Zero Child PII · {dualSop.gurukul.dpdpChildSafety.madeForKidsVideos} Kids Videos
 								</div>
+								{dualSop.gurukul.reachable && dualSop.gurukul.revenue?.gatewayBreakdown && (
+									<div className="text-[10px] text-muted-foreground font-mono">
+										Gateways: CF {dualSop.gurukul.revenue.gatewayBreakdown.cashfreePaid} paid / PP {dualSop.gurukul.revenue.gatewayBreakdown.phonepePaid} paid · Failovers: {dualSop.gurukul.revenue.gatewayBreakdown.failoverCount}
+										{dualSop.gurukul.commercialPolicy ? ` · Live Promo: ${dualSop.gurukul.commercialPolicy.featuredPromoCode}` : ""}
+									</div>
+								)}
+								{dualSop.gurukul.reachable &&
+									(dualSop.gurukul.acceptability?.topStagesByGaps?.length ?? 0) > 0 && (
+										<div className="flex flex-wrap gap-1 pt-0.5">
+											{dualSop.gurukul.acceptability?.topStagesByGaps?.slice(0, 3).map((s) => (
+												<Badge key={`top-${s.stageId}`} variant="outline" className="text-[9px] font-mono border-emerald-500/30 text-emerald-700 dark:text-emerald-400">
+													{s.stageId}: {s.gapsScore}
+												</Badge>
+											))}
+											{dualSop.gurukul.acceptability?.stagesNeedingOptimization?.slice(0, 2).map((s) => (
+												<Badge key={`low-${s.stageId}`} variant="outline" className="text-[9px] font-mono border-amber-500/30 text-amber-700 dark:text-amber-400">
+													Opt {s.stageId}: {s.gapsScore}
+												</Badge>
+											))}
+										</div>
+									)}
+								<div className="pt-1">
+									<Button
+										size="sm"
+										variant="ghost"
+										className="h-6 px-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+										onClick={() => {
+											if (!showGurukulControls && dualSop.gurukul.commercialPolicy) {
+												const cp = dualSop.gurukul.commercialPolicy;
+												if (["NONE", "GURUKUL15", "BOARD20", "FAMILY25", "TEACHER20"].includes(cp.featuredPromoCode)) {
+													setGurPromoCode(cp.featuredPromoCode as typeof gurPromoCode);
+												}
+												setGurGuruLimit(cp.freeDailyGuruLimit);
+												setGurChapterLimit(cp.freeWeeklyChapterLimit);
+												setGurMockLimit(cp.freeDailyMockLimit);
+											}
+											setShowGurukulControls((v) => !v);
+										}}
+									>
+										{showGurukulControls ? "Hide" : "Open"} Gurukul Earning &amp; SOP Controls
+									</Button>
+								</div>
 							</div>
 						</div>
+
+						{showGurukulControls && (
+							<div className="rounded-lg border border-amber-500/30 bg-background/90 p-3 space-y-2.5 text-xs">
+								<div className="font-semibold text-[11px] uppercase tracking-wider text-amber-800 dark:text-amber-300">
+									Direct Gurukul Commercial, Quota, SOP &amp; Partner Coupon Controls
+								</div>
+
+								{/* Row 1: Commercial Campaign & Soft-Quota Tuner */}
+								<div className="flex flex-wrap items-center gap-2">
+									<span className="w-28 text-[11px] font-semibold text-muted-foreground">Promo &amp; Quotas:</span>
+									<select
+										aria-label="Gurukul Featured Promo Code"
+										value={gurPromoCode}
+										onChange={(e) => setGurPromoCode(e.target.value as typeof gurPromoCode)}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										{(["NONE", "GURUKUL15", "BOARD20", "FAMILY25", "TEACHER20"] as const).map((code) => (
+											<option key={code} value={code}>
+												{code}
+											</option>
+										))}
+									</select>
+									<label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+										Guru/d
+										<input
+											type="number"
+											min={3}
+											max={10}
+											value={gurGuruLimit}
+											onChange={(e) => setGurGuruLimit(Number(e.target.value))}
+											className="h-7 w-12 rounded border border-border bg-background px-1.5 text-[11px] font-mono text-foreground"
+										/>
+									</label>
+									<label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+										Ch/wk
+										<input
+											type="number"
+											min={1}
+											max={5}
+											value={gurChapterLimit}
+											onChange={(e) => setGurChapterLimit(Number(e.target.value))}
+											className="h-7 w-12 rounded border border-border bg-background px-1.5 text-[11px] font-mono text-foreground"
+										/>
+									</label>
+									<label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+										Mock/d
+										<input
+											type="number"
+											min={1}
+											max={3}
+											value={gurMockLimit}
+											onChange={(e) => setGurMockLimit(Number(e.target.value))}
+											className="h-7 w-12 rounded border border-border bg-background px-1.5 text-[11px] font-mono text-foreground"
+										/>
+									</label>
+									<Button
+										size="sm"
+										variant="outline"
+										className="h-7 text-[11px]"
+										disabled={updateGurukulCommercialMutation.isPending}
+										onClick={() => updateGurukulCommercialMutation.mutate()}
+									>
+										{updateGurukulCommercialMutation.isPending ? "Saving..." : "Apply Policy"}
+									</Button>
+								</div>
+
+								{/* Row 2: Direct Green-Zone SOP Override */}
+								<div className="flex flex-wrap items-center gap-2">
+									<span className="w-28 text-[11px] font-semibold text-muted-foreground">SOP Override:</span>
+									<select
+										aria-label="Gurukul SOP Parameter"
+										value={gurSopParam}
+										onChange={(e) => setGurSopParam(e.target.value as typeof gurSopParam)}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										<option value="shorts_per_day">shorts_per_day (1–3)</option>
+										<option value="chapters_per_day">chapters_per_day (1–2)</option>
+										<option value="hook_max_sec">hook_max_sec (5–12)</option>
+										<option value="practice_whiteboard_mix_pct">practice_whiteboard_mix_pct (25–65)</option>
+									</select>
+									<input
+										type="number"
+										aria-label="Gurukul SOP Value"
+										value={gurSopVal}
+										onChange={(e) => setGurSopVal(e.target.value)}
+										className="h-7 w-16 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									/>
+									<Button
+										size="sm"
+										variant="outline"
+										className="h-7 text-[11px]"
+										disabled={overrideGurukulSopMutation.isPending}
+										onClick={() => overrideGurukulSopMutation.mutate()}
+									>
+										{overrideGurukulSopMutation.isPending ? "Applying..." : "Override SOP"}
+									</Button>
+								</div>
+
+								{/* Row 3: 1-Click Signed GRKREF Partner Coupon Minter */}
+								<div className="flex flex-wrap items-center gap-2">
+									<span className="w-28 text-[11px] font-semibold text-muted-foreground">Partner Coupon:</span>
+									<select
+										aria-label="Referral Discount Percent"
+										value={gurCouponPct}
+										onChange={(e) => setGurCouponPct(Number(e.target.value))}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										{[10, 15, 20, 25, 30].map((pct) => (
+											<option key={pct} value={pct}>
+												{pct}% OFF
+											</option>
+										))}
+									</select>
+									<select
+										aria-label="Referral Validity Days"
+										value={gurCouponDays}
+										onChange={(e) => setGurCouponDays(Number(e.target.value))}
+										className="h-7 rounded border border-border bg-background px-2 text-[11px] font-mono"
+									>
+										<option value={30}>30d</option>
+										<option value={60}>60d</option>
+										<option value={90}>90d</option>
+									</select>
+									<input
+										type="text"
+										value={gurCouponPartner}
+										onChange={(e) => setGurCouponPartner(e.target.value)}
+										placeholder="Partner / School label"
+										className="h-7 w-40 rounded border border-border bg-background px-2 text-[11px]"
+									/>
+									<Button
+										size="sm"
+										variant="outline"
+										className="h-7 text-[11px] border-emerald-500/40"
+										disabled={mintGurukulCouponMutation.isPending}
+										onClick={() => mintGurukulCouponMutation.mutate()}
+									>
+										{mintGurukulCouponMutation.isPending ? "Minting..." : "Mint GRKREF Coupon"}
+									</Button>
+									{mintedGurCoupon && (
+										<div className="flex items-center gap-1.5 rounded bg-emerald-500/10 px-2 py-1 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
+											<span>{mintedGurCoupon.couponCode}</span>
+											<Button
+												size="sm"
+												variant="ghost"
+												className="h-5 px-1.5 text-[10px]"
+												onClick={() => {
+													void navigator.clipboard?.writeText(mintedGurCoupon.couponCode);
+													toast({ title: "Copied Coupon", description: mintedGurCoupon.couponCode });
+												}}
+											>
+												Copy
+											</Button>
+										</div>
+									)}
+								</div>
+							</div>
+						)}
 
 						{dualSop.recentAmendments.length > 0 && (
 							<div className="space-y-1.5 pt-1">

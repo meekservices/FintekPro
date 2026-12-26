@@ -3,6 +3,7 @@
  * Strict /services layer using Drizzle ORM only (GCR v1.0 + FASP-AI v1.0).
  */
 
+import crypto from "node:crypto";
 import { asc, desc, eq, inArray } from "drizzle-orm";
 import { academySopAmendments, academyYoutubeVideos } from "@shared/schema";
 import { aiAuditLogs } from "@shared/schema/admin-copilot";
@@ -121,6 +122,18 @@ export interface GurukulFederatedTelemetry {
 		}>;
 	};
 	activeGreenSop: Record<string, unknown>;
+	commercialPolicy?: {
+		featuredPromoCode: string;
+		sprintPassBannerEnabled: boolean;
+		freeDailyGuruLimit: number;
+		freeWeeklyChapterLimit: number;
+		freeDailyMockLimit: number;
+		freeDailyStudioLimit: number;
+		freeDailyVivaLimit: number;
+		b2bOutreachPromoCode: string;
+		updatedBy?: string;
+		updatedAt?: string;
+	};
 	recentSopAmendments: Array<{
 		id: number;
 		parameterKey: string;
@@ -488,6 +501,169 @@ export async function triggerGurukulExecutiveSopEvolution(
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/**
+ * Purpose: Update Gurukul's runtime commercial campaign & bounded free-tier soft-paywall quotas via authenticated Executive Desk proxy.
+ * Inputs: Partial commercial policy patch, `actorId` string.
+ * Outputs: `{ ok, data?, reason? }`.
+ * Edge cases: Gracefully returns `{ ok: false, reason }` if `GURUKUL_PUBLISHER_API_KEY` is missing or Gurukul is unreachable; emits immutable `aiAuditLogs`.
+ */
+export async function updateFederatedGurukulCommercialPolicy(
+	patch: {
+		featuredPromoCode?: "NONE" | "GURUKUL15" | "BOARD20" | "FAMILY25" | "TEACHER20";
+		sprintPassBannerEnabled?: boolean;
+		freeDailyGuruLimit?: number;
+		freeWeeklyChapterLimit?: number;
+		freeDailyMockLimit?: number;
+		freeDailyStudioLimit?: number;
+		freeDailyVivaLimit?: number;
+		b2bOutreachPromoCode?: "TEACHER20" | "GURUKUL15";
+	},
+	actorId = "clara-cbo-executive",
+): Promise<{ ok: boolean; data?: unknown; reason?: string }> {
+	const apiKey = process.env.GURUKUL_PUBLISHER_API_KEY?.trim();
+	if (!apiKey) {
+		return {
+			ok: false,
+			reason: "GURUKUL_PUBLISHER_API_KEY is not configured in FintekPro environment.",
+		};
+	}
+	const endpoint = `${getGurukulApiBaseUrl()}/api/gurukul/queue/executive-commercial`;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 8000);
+	try {
+		const res = await fetch(endpoint, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Gurukul-Publisher-Key": apiKey,
+			},
+			body: JSON.stringify(patch),
+			signal: controller.signal,
+		});
+		const json = (await res.json().catch(() => ({}))) as {
+			success?: boolean;
+			data?: unknown;
+			error?: { message?: string };
+		};
+		if (!res.ok || !json.success) {
+			return {
+				ok: false,
+				reason: json.error?.message || `Gurukul commercial update returned HTTP ${res.status}`,
+			};
+		}
+
+		try {
+			await db.insert(aiAuditLogs).values({
+				agentType: "clara_cbo_agent",
+				agentAction: "gurukul_commercial_policy_updated",
+				userId: actorId,
+				entityType: "gurukul_commercial_policy",
+				entityId: "active",
+				inputContext: patch,
+				outputSummary: `Updated Gurukul live commercial policy: ${JSON.stringify(patch)}`,
+				approvalStatus: "approved",
+				confidenceScore: 1.0,
+				modelVersion: AQS_ENGINE_VERSION,
+				status: "success",
+			});
+		} catch {
+			// Non-fatal
+		}
+		return { ok: true, data: json.data };
+	} catch (err) {
+		return {
+			ok: false,
+			reason: err instanceof Error ? err.message : "Failed to reach Gurukul commercial endpoint",
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * Purpose: Deterministically mint a signed, expiry-bound `GRKREF-...` referral/partner coupon verified offline by Gurukul.
+ * Inputs: `{ discountPct, validDays, partnerLabel?, nonce?, nowMs?, secretOverride?, actorId? }`.
+ * Outputs: `{ ok, couponCode?, discountPct?, expiresOn?, partnerLabel?, reason? }`.
+ * Edge cases: Uses `GURUKUL_COUPON_SIGNING_SECRET` or domain-separated HMAC derived from `GURUKUL_PUBLISHER_API_KEY`; fails closed if neither is set.
+ */
+export async function issueFederatedGurukulReferralCoupon(params: {
+	discountPct: number;
+	validDays: number;
+	partnerLabel?: string;
+	nonce?: string;
+	nowMs?: number;
+	secretOverride?: string;
+	actorId?: string;
+}): Promise<{
+	ok: boolean;
+	couponCode?: string;
+	discountPct?: number;
+	expiresOn?: string;
+	partnerLabel?: string;
+	reason?: string;
+}> {
+	const explicit = (params.secretOverride ?? process.env.GURUKUL_COUPON_SIGNING_SECRET)?.trim();
+	const publisherKey = process.env.GURUKUL_PUBLISHER_API_KEY?.trim();
+	const secret =
+		explicit ||
+		(publisherKey
+			? crypto.createHmac("sha256", publisherKey).update("gurukul-referral-coupon-v1").digest("hex")
+			: "");
+	if (!secret) {
+		return {
+			ok: false,
+			reason: "Neither GURUKUL_COUPON_SIGNING_SECRET nor GURUKUL_PUBLISHER_API_KEY is configured.",
+		};
+	}
+
+	const safePct = Math.max(5, Math.min(40, Math.round(params.discountPct)));
+	const safeDays = Math.max(1, Math.min(180, Math.round(params.validDays)));
+	const nowMs = params.nowMs ?? Date.now();
+	const expDate = new Date(nowMs + safeDays * 86_400_000);
+	const yyyy = expDate.getUTCFullYear();
+	const mm = String(expDate.getUTCMonth() + 1).padStart(2, "0");
+	const dd = String(expDate.getUTCDate()).padStart(2, "0");
+	const expYyyymmdd = `${yyyy}${mm}${dd}`;
+	const cleanNonce = (params.nonce ?? crypto.randomBytes(2).toString("hex"))
+		.toUpperCase()
+		.replace(/[^A-Z0-9]/g, "")
+		.padEnd(4, "X")
+		.slice(0, 4);
+	const discountStr = String(safePct).padStart(2, "0");
+	const payload = `GRKREF-${discountStr}-${expYyyymmdd}-${cleanNonce}`;
+	const sigHex = crypto
+		.createHmac("sha256", secret)
+		.update(payload)
+		.digest("hex")
+		.slice(0, 10)
+		.toUpperCase();
+	const couponCode = `${payload}-${sigHex}`;
+	const expiresOn = `${yyyy}-${mm}-${dd}`;
+	const partnerLabel = (params.partnerLabel ?? "Executive Partner").trim().slice(0, 80);
+
+	if (!params.secretOverride) {
+		try {
+			await db.insert(aiAuditLogs).values({
+				agentType: "clara_cbo_agent",
+				agentAction: "gurukul_referral_coupon_issued",
+				userId: params.actorId ?? "clara-cbo-executive",
+				entityType: "gurukul_coupon",
+				entityId: couponCode,
+				inputContext: { discountPct: safePct, validDays: safeDays, partnerLabel },
+				outputSummary: `Minted signed Gurukul referral coupon ${couponCode} (${safePct}% OFF until ${expiresOn}) for "${partnerLabel}".`,
+				approvalStatus: "approved",
+				confidenceScore: 1.0,
+				modelVersion: AQS_ENGINE_VERSION,
+				status: "success",
+			});
+		} catch {
+			// Non-fatal
+		}
+	}
+
+	return { ok: true, couponCode, discountPct: safePct, expiresOn, partnerLabel };
 }
 
 /**

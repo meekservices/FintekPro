@@ -41,6 +41,7 @@ import {
 	getAudienceQualitySnapshot,
 	isFederatedGatewayConfigured,
 	triggerGurukulExecutiveSopEvolution,
+	updateFederatedGurukulCommercialPolicy,
 } from "../executive-sop-governance-service";
 
 export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio" | "ea";
@@ -370,7 +371,10 @@ export class ExecutiveSubAgentEngine {
 					const uprankNote = sop.uprank.reachable
 						? ` · UpRank CAPS ${sop.uprank.acceptability.avgCapsScore}/100, ₹${sop.uprank.revenue.netTaxableRevenueInr.toFixed(0)} net rev, ${sop.uprank.revenue.partner5CrCouponsRedeemed} UPR5CR- redemptions`
 						: " · UpRank federated sync standby";
-					liveNote = `YouTube queue ${sop.runway.queuedTotal} (${sop.runway.shortsRunwayDays}d Shorts / ${sop.runway.mainRunwayDays}d Main, AQS ${sop.telemetry.avgAqsScore}/100)${uprankNote}.`;
+					const gurukulNote = sop.gurukul.reachable
+						? ` · Gurukul GAPS ${sop.gurukul.acceptability.avgGapsScore}/100, ₹${sop.gurukul.revenue.netTaxableRevenueInr.toFixed(0)} net rev, ${sop.gurukul.b2bSchools.pilotsExpiringSoon} expiring pilot(s)`
+						: " · Gurukul federated sync standby";
+					liveNote = `YouTube queue ${sop.runway.queuedTotal} (${sop.runway.shortsRunwayDays}d Shorts / ${sop.runway.mainRunwayDays}d Main, AQS ${sop.telemetry.avgAqsScore}/100)${uprankNote}${gurukulNote}.`;
 				} else {
 					liveNote = "Commercial pipeline & media runway checked.";
 				}
@@ -474,6 +478,24 @@ export class ExecutiveSubAgentEngine {
 				executionDetails = evo.ok
 					? { gurukulEvolution: evo.data }
 					: { gurukulEvolutionSkippedReason: evo.reason };
+			} else if (draftId === "draft-cbo-gurukul-checkout-funnel") {
+				const promo = await updateFederatedGurukulCommercialPolicy(
+					{ featuredPromoCode: "BOARD20", sprintPassBannerEnabled: true },
+					adminUserId || "admin",
+				);
+				executionMode = promo.ok ? "live_dispatch" : "advisory_signoff";
+				executionDetails = promo.ok
+					? { commercialPolicy: promo.data }
+					: { commercialPolicySkippedReason: promo.reason };
+			} else if (draftId === "draft-cbo-gurukul-b2b-pilots") {
+				const promo = await updateFederatedGurukulCommercialPolicy(
+					{ b2bOutreachPromoCode: "TEACHER20", featuredPromoCode: "TEACHER20" },
+					adminUserId || "admin",
+				);
+				executionMode = promo.ok ? "live_dispatch" : "advisory_signoff";
+				executionDetails = promo.ok
+					? { commercialPolicy: promo.data }
+					: { commercialPolicySkippedReason: promo.reason };
 			}
 		}
 
@@ -1410,27 +1432,53 @@ export class ExecutiveSubAgentEngine {
 		const auditEventsToday = Number(auditCountRes[0]?.c ?? 0);
 		const openComplianceAlerts = Number(openAlertsRes[0]?.c ?? 0);
 
-		const pendingSopRedZoneDrafts: ActionDraft[] = (sopSnapshot?.recentAmendments ?? [])
-			.filter((a) => a.status === "pending_cco_approval")
-			.map((a) => ({
-				id: `sop-red-${a.id}`,
-				role: "cco",
-				title: `[YT-SOP Red-Zone Hold] ${a.parameterKey} -> ${JSON.stringify(a.proposedValue)}`,
-				category: "SOP Compliance Veto",
-				urgency: "high",
-				amountOrImpact: `Proposed by ${a.proposedByDesk.toUpperCase()}`,
-				rationale: a.ccoVetoReason || a.rationale,
-				factorsConsidered: ["yt_sop_v3_5_cco_veto", "red_zone_firewall", "sebi_irdai_compliance"],
-				confidenceScore: 0.99,
-				proposedAction: "Review Red-Zone SOP modification and either approve or keep vetoed",
-				targetRoute: "/api/admin/copilot/desks/cbo/academy-sop",
-				status: "draft",
-				createdAt: a.createdAt,
-			}));
-		const sopVetoedCount = (sopSnapshot?.recentAmendments ?? []).filter((a) => a.status === "vetoed").length;
-		const sopClearedCount = (sopSnapshot?.recentAmendments ?? []).filter(
-			(a) => a.ccoVetoPassed && (a.status === "auto_applied" || a.status === "approved"),
-		).length;
+		const gurukulAmendments = sopSnapshot?.gurukul.recentSopAmendments ?? [];
+		const pendingSopRedZoneDrafts: ActionDraft[] = [
+			...(sopSnapshot?.recentAmendments ?? [])
+				.filter((a) => a.status === "pending_cco_approval")
+				.map((a) => ({
+					id: `sop-red-${a.id}`,
+					role: "cco" as const,
+					title: `[YT-SOP Red-Zone Hold] ${a.parameterKey} -> ${JSON.stringify(a.proposedValue)}`,
+					category: "SOP Compliance Veto",
+					urgency: "high" as const,
+					amountOrImpact: `Proposed by ${a.proposedByDesk.toUpperCase()}`,
+					rationale: a.ccoVetoReason || a.rationale,
+					factorsConsidered: ["yt_sop_v3_5_cco_veto", "red_zone_firewall", "sebi_irdai_compliance"],
+					confidenceScore: 0.99,
+					proposedAction: "Review Red-Zone SOP modification and either approve or keep vetoed",
+					targetRoute: "/api/admin/copilot/desks/cbo/academy-sop",
+					status: "draft" as const,
+					createdAt: a.createdAt,
+				})),
+			...gurukulAmendments
+				.filter((a) => a.status === "pending_cco_approval")
+				.map((a) => ({
+					id: `gurukul-sop-red-${a.id}`,
+					role: "cco" as const,
+					title: `[Gurukul YT-SOP Red-Zone Hold] ${a.parameterKey} -> ${JSON.stringify(a.proposedValue)}`,
+					category: "DPDP Child-Safety Veto",
+					urgency: "high" as const,
+					amountOrImpact: "Gurukul Child-Safe Firewall",
+					rationale: a.rationale,
+					factorsConsidered: ["dpdp_act_2023", "gurukul_red_zone_firewall", "child_safety"],
+					confidenceScore: 0.99,
+					proposedAction: "Review Gurukul Red-Zone amendment before any override",
+					targetRoute: "/api/admin/copilot/desks/cbo/academy-sop",
+					status: "draft" as const,
+					createdAt: a.createdAt,
+				})),
+		];
+		const sopVetoedCount =
+			(sopSnapshot?.recentAmendments ?? []).filter((a) => a.status === "vetoed").length +
+			gurukulAmendments.filter((a) => a.status === "vetoed").length;
+		const sopClearedCount =
+			(sopSnapshot?.recentAmendments ?? []).filter(
+				(a) => a.ccoVetoPassed && (a.status === "auto_applied" || a.status === "approved"),
+			).length +
+			gurukulAmendments.filter(
+				(a) => a.ccoVetoPassed && (a.status === "auto_applied" || a.status === "approved"),
+			).length;
 
 		const circularDrafts: ActionDraft[] = (pendingCirculars?.proposals || []).map(
 			(p) => ({

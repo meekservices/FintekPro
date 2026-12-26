@@ -99,10 +99,12 @@ import { claraEaTodayService } from "../services/admin-copilot/claraEaTodayServi
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
+	issueFederatedGurukulReferralCoupon,
 	rollbackGurukulExecutiveSopAmendment,
 	rollbackSopAmendment,
 	runCboAudienceEvolutionCycle,
 	triggerGurukulExecutiveSopEvolution,
+	updateFederatedGurukulCommercialPolicy,
 } from "../services/executive-sop-governance-service";
 import { z } from "zod";
 
@@ -2123,6 +2125,72 @@ adminCopilotRouter.post("/desks/cbo/gurukul-sop/:id/rollback", async (req: Reque
 		res.json(successResponse(result.data));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message, "GURUKUL_SOP_ROLLBACK_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/gurukul-commercial
+ * Executive Desk control to tune Gurukul's live featured promo offer and bounded free-tier quotas.
+ */
+adminCopilotRouter.post("/desks/cbo/gurukul-commercial", async (req: Request, res: Response) => {
+	try {
+		const schema = z.object({
+			featuredPromoCode: z
+				.enum(["NONE", "GURUKUL15", "BOARD20", "FAMILY25", "TEACHER20"])
+				.optional(),
+			sprintPassBannerEnabled: z.boolean().optional(),
+			freeDailyGuruLimit: z.number().int().min(3).max(10).optional(),
+			freeWeeklyChapterLimit: z.number().int().min(1).max(5).optional(),
+			freeDailyMockLimit: z.number().int().min(1).max(3).optional(),
+			freeDailyStudioLimit: z.number().int().min(1).max(5).optional(),
+			freeDailyVivaLimit: z.number().int().min(1).max(3).optional(),
+			b2bOutreachPromoCode: z.enum(["TEACHER20", "GURUKUL15"]).optional(),
+		});
+		const parsed = schema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return res
+				.status(400)
+				.json(errorResponse(parsed.error.issues.map((i) => i.message).join("; "), "VALIDATION_ERROR"));
+		}
+		const user = (req as any).user;
+		const result = await updateFederatedGurukulCommercialPolicy(parsed.data, user?.id || "clara-cbo-executive");
+		if (!result.ok) {
+			return res.status(502).json(errorResponse(result.reason || "Commercial update failed", "GURUKUL_COMMERCIAL_FAILED"));
+		}
+		res.json(successResponse(result.data));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "GURUKUL_COMMERCIAL_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/gurukul-coupons/issue
+ * 1-click signed referral/partner coupon minter (`GRKREF-...`) verified offline by gurukul.fintekpro.com.
+ */
+adminCopilotRouter.post("/desks/cbo/gurukul-coupons/issue", async (req: Request, res: Response) => {
+	try {
+		const schema = z.object({
+			discountPct: z.number().int().min(5).max(40).default(15),
+			validDays: z.number().int().min(1).max(180).default(30),
+			partnerLabel: z.string().min(2).max(80).default("Executive Partner"),
+		});
+		const parsed = schema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return res
+				.status(400)
+				.json(errorResponse(parsed.error.issues.map((i) => i.message).join("; "), "VALIDATION_ERROR"));
+		}
+		const user = (req as any).user;
+		const issued = await issueFederatedGurukulReferralCoupon({
+			...parsed.data,
+			actorId: user?.id || "clara-cbo-executive",
+		});
+		if (!issued.ok) {
+			return res.status(500).json(errorResponse(issued.reason || "Coupon minting failed", "GURUKUL_COUPON_MINT_FAILED"));
+		}
+		res.json(successResponse(issued));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "GURUKUL_COUPON_MINT_ERROR"));
 	}
 });
 

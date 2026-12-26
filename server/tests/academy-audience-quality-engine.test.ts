@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 import {
 	AQS_ENGINE_VERSION,
@@ -7,7 +8,10 @@ import {
 	evaluateSopAmendmentCompliance,
 	recommendExecutiveSopEvolutions,
 } from "../core/academy-audience-quality-engine";
-import { isFederatedGatewayConfigured } from "../services/executive-sop-governance-service";
+import {
+	isFederatedGatewayConfigured,
+	issueFederatedGurukulReferralCoupon,
+} from "../services/executive-sop-governance-service";
 
 test("AQS engine: deterministic scoring across winner, optimize, and pivot videos", () => {
 	const fixedTime = "2026-12-13T03:00:00.000Z";
@@ -176,4 +180,43 @@ test("Federated gateway configured helper: handles both legacy booleans and stru
 	assert.equal(isFederatedGatewayConfigured({ configured: false, environment: "sandbox" }), false);
 	assert.equal(isFederatedGatewayConfigured(undefined), false);
 	assert.equal(isFederatedGatewayConfigured(null), false);
+});
+
+test("Federated Gurukul GRKREF coupon minter matches domain-separated HMAC format", async () => {
+	const prevPub = process.env.GURUKUL_PUBLISHER_API_KEY;
+	const prevExplicit = process.env.GURUKUL_COUPON_SIGNING_SECRET;
+	delete process.env.GURUKUL_COUPON_SIGNING_SECRET;
+	process.env.GURUKUL_PUBLISHER_API_KEY = "shared-pub-key-parity-test";
+	try {
+		const res = await issueFederatedGurukulReferralCoupon({
+			discountPct: 25,
+			validDays: 30,
+			nonce: "Z9Q4",
+			nowMs: Date.parse("2026-12-26T00:00:00.000Z"),
+			secretOverride: crypto
+				.createHmac("sha256", "shared-pub-key-parity-test")
+				.update("gurukul-referral-coupon-v1")
+				.digest("hex"),
+		});
+		assert.equal(res.ok, true);
+		assert.ok(res.couponCode);
+		assert.match(res.couponCode!, /^GRKREF-25-\d{8}-Z9Q4-[A-F0-9]{10}$/);
+		const expectedDerived = crypto
+			.createHmac("sha256", "shared-pub-key-parity-test")
+			.update("gurukul-referral-coupon-v1")
+			.digest("hex");
+		const payload = res.couponCode!.slice(0, -11);
+		const expectedSig = crypto
+			.createHmac("sha256", expectedDerived)
+			.update(payload)
+			.digest("hex")
+			.slice(0, 10)
+			.toUpperCase();
+		assert.equal(res.couponCode!.slice(-10), expectedSig);
+	} finally {
+		if (prevPub === undefined) delete process.env.GURUKUL_PUBLISHER_API_KEY;
+		else process.env.GURUKUL_PUBLISHER_API_KEY = prevPub;
+		if (prevExplicit === undefined) delete process.env.GURUKUL_COUPON_SIGNING_SECRET;
+		else process.env.GURUKUL_COUPON_SIGNING_SECRET = prevExplicit;
+	}
 });
