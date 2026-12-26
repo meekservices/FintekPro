@@ -7,6 +7,7 @@ import {
 	evaluateSopAmendmentCompliance,
 	recommendExecutiveSopEvolutions,
 } from "../core/academy-audience-quality-engine";
+import { isFederatedGatewayConfigured } from "../services/executive-sop-governance-service";
 
 test("AQS engine: deterministic scoring across winner, optimize, and pivot videos", () => {
 	const fixedTime = "2026-12-13T03:00:00.000Z";
@@ -166,4 +167,13 @@ test("Clara-CBO Evolution Engine: profit-weighted CAPS + AQS promotes higher-pro
 	assert.equal(reordered[0], "ce");
 	assert.ok(reordered.length <= 8);
 	assert.equal(evaluateSopAmendmentCompliance(trackProposal).allowed, true);
+});
+
+test("Federated gateway configured helper: handles both legacy booleans and structured objects", () => {
+	assert.equal(isFederatedGatewayConfigured(true), true);
+	assert.equal(isFederatedGatewayConfigured(false), false);
+	assert.equal(isFederatedGatewayConfigured({ configured: true, environment: "production" }), true);
+	assert.equal(isFederatedGatewayConfigured({ configured: false, environment: "sandbox" }), false);
+	assert.equal(isFederatedGatewayConfigured(undefined), false);
+	assert.equal(isFederatedGatewayConfigured(null), false);
 });

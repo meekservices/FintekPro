@@ -233,6 +233,7 @@ for WS_SECRET in \
   FAST2SMS_DLT_OTP_TEMPLATE_ID \
   FAST2SMS_DLT_RESET_OTP_TEMPLATE_ID \
   UPRANK_COUPON_SIGNING_SECRET \
+  GURUKUL_PUBLISHER_API_KEY \
   TAXLEGAL_BRIDGE_SIGNING_SECRET; do
   if has_secret "$WS_SECRET"; then
     echo "✅ $WS_SECRET detected in Secret Manager — wiring into Cloud Run"

@@ -987,6 +987,14 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 			gurukul: {
 				reachable: boolean;
 				sop_version: string;
+				health?: {
+					dbStatus?: string;
+					aiMode?: string;
+					paymentGateways?: {
+						cashfree?: boolean | { configured?: boolean; environment?: string };
+						phonepe?: boolean | { configured?: boolean; environment?: string };
+					};
+				};
 				dpdpChildSafety: { complianceScorePct: number; madeForKidsVideos: number };
 				queue: {
 					queuedCount: number;
@@ -995,6 +1003,57 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					runwayLow: boolean;
 				};
 				audience: { scoredVideos: number; avgAqsScore: number; totalViews: number };
+				engagement?: {
+					learnersCount: number;
+					quizAttemptsCount: number;
+					mockAttemptsCount: number;
+					guruSessionsCount: number;
+					conceptCacheHitRatePct: number;
+					paywallHitsCount: number;
+				};
+				revenue?: {
+					totalOrdersCreated: number;
+					paidOrdersCount: number;
+					grossRevenueInr: number;
+					netTaxableRevenueInr: number;
+					gstCollectedInr: number;
+					conversionRatePct: number;
+					couponsRedeemed: number;
+				};
+				b2bSchools?: {
+					totalSchools: number;
+					activePilots: number;
+					pilotsExpiringSoon: number;
+					paidCampuses: number;
+					totalEnrolledSeats: number;
+					estimatedPilotArrPipelineInr: number;
+				};
+				acceptability?: {
+					avgGapsScore: number;
+					flagshipStagesCount: number;
+					optimizeStagesCount: number;
+					repositionStagesCount: number;
+				};
+				recentSopAmendments?: Array<{
+					id: number;
+					parameterKey: string;
+					previousValue: unknown;
+					proposedValue: unknown;
+					zone: string;
+					status: string;
+					ccoVetoPassed: boolean;
+					createdAt: string;
+				}>;
+			};
+			uprank?: {
+				reachable: boolean;
+				revenue: {
+					totalOrdersCreated: number;
+					paidOrdersCount: number;
+					netTaxableRevenueInr: number;
+					conversionRatePct: number;
+				};
+				acceptability: { avgCapsScore: number };
 			};
 			recentAmendments: Array<{
 				id: number;
@@ -1014,8 +1073,8 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 			const res = await apiRequest("GET", "/api/admin/copilot/desks/cbo/academy-sop");
 			return res.json();
 		},
-		enabled: currentRole === "cbo" || currentRole === "cco",
-		refetchInterval: currentRole === "cbo" || currentRole === "cco" ? 60000 : false,
+		enabled: currentRole === "cbo" || currentRole === "cco" || currentRole === "cfo",
+		refetchInterval: currentRole === "cbo" || currentRole === "cco" || currentRole === "cfo" ? 60000 : false,
 		refetchIntervalInBackground: false,
 	});
 
@@ -1139,6 +1198,42 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 		onSuccess: () => {
 			toast({ title: "SOP Amendment Rolled Back", description: "Previous YT-SOP parameter value restored." });
 			refetchDualSop();
+		},
+	});
+
+	const evolveGurukulSopMutation = useMutation({
+		mutationFn: async () => {
+			const res = await apiRequest("POST", "/api/admin/copilot/desks/cbo/gurukul-sop/evolve", {});
+			return res.json();
+		},
+		onSuccess: (res) => {
+			const applied = res?.data?.appliedAmendments?.length ?? 0;
+			toast({
+				title: applied > 0 ? `Gurukul Auto-Evolved ${applied} SOP Rule(s)` : "Gurukul SOP Already Optimal",
+				description:
+					applied > 0
+						? "Profit-weighted GAPS+AQS amendments passed the DPDP Child-Safety Veto Firewall."
+						: `Evaluated Gurukul GAPS (${res?.data?.telemetry?.acceptability?.avgGapsScore ?? 0}/100) & AQS.`,
+			});
+			refetchDualSop();
+			queryClient.invalidateQueries({ queryKey: [`/api/admin/copilot/desks/${currentRole}/status`] });
+		},
+		onError: (err: any) => {
+			toast({ title: "Gurukul SOP Evolution Failed", description: err.message, variant: "destructive" });
+		},
+	});
+
+	const rollbackGurukulSopMutation = useMutation({
+		mutationFn: async (id: number) => {
+			const res = await apiRequest("POST", `/api/admin/copilot/desks/cbo/gurukul-sop/${id}/rollback`, {});
+			return res.json();
+		},
+		onSuccess: () => {
+			toast({ title: "Gurukul Amendment Rolled Back", description: "Previous GURUKUL-YT-SOP value restored." });
+			refetchDualSop();
+		},
+		onError: (err: any) => {
+			toast({ title: "Gurukul Rollback Failed", description: err.message, variant: "destructive" });
 		},
 	});
 
@@ -2071,42 +2166,65 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 					</div>
 				</div>
 
-				{/* Dual-Asset Content Quality & Self-Evolving SOP Cockpit (Academy + Gurukul) */}
-				{(currentRole === "cbo" || currentRole === "cco") && dualSop && (
+				{/* Dual-Asset Content Quality, Revenue & Self-Evolving SOP Cockpit (UpRank + Gurukul) */}
+				{(currentRole === "cbo" || currentRole === "cco" || currentRole === "cfo") && dualSop && (
 					<div className="mt-4 p-4 rounded-xl border border-amber-500/25 bg-amber-500/5 dark:bg-amber-950/15 space-y-3">
 						<div className="flex flex-wrap items-center justify-between gap-3">
 							<div className="flex flex-wrap items-center gap-2">
 								<GraduationCap className="h-4 w-4 text-amber-600 dark:text-amber-400" />
 								<span className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-									Dual-Asset Media Governance &amp; Self-Evolving SOP ({dualSop.sop_version})
+									Dual-Asset Media, Revenue &amp; Self-Evolving SOP ({dualSop.sop_version})
 								</span>
 								<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600">
 									Clara-CCO Veto Firewall Active
 								</Badge>
 							</div>
-							<Button
-								size="sm"
-								variant="outline"
-								className="h-7 text-xs border-amber-500/40 hover:bg-amber-500/10"
-								onClick={() => evolveSopMutation.mutate()}
-								disabled={evolveSopMutation.isPending}
-							>
-								{evolveSopMutation.isPending ? (
-									<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-								) : (
-									<Zap className="h-3.5 w-3.5 mr-1 text-amber-500" />
-								)}
-								Run CBO SOP Evolution
-							</Button>
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									size="sm"
+									variant="outline"
+									className="h-7 text-xs border-emerald-500/40 hover:bg-emerald-500/10"
+									onClick={() => evolveGurukulSopMutation.mutate()}
+									disabled={evolveGurukulSopMutation.isPending}
+								>
+									{evolveGurukulSopMutation.isPending ? (
+										<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+									) : (
+										<Zap className="h-3.5 w-3.5 mr-1 text-emerald-500" />
+									)}
+									Evolve Gurukul SOP
+								</Button>
+								<Button
+									size="sm"
+									variant="outline"
+									className="h-7 text-xs border-amber-500/40 hover:bg-amber-500/10"
+									onClick={() => evolveSopMutation.mutate()}
+									disabled={evolveSopMutation.isPending}
+								>
+									{evolveSopMutation.isPending ? (
+										<Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+									) : (
+										<Zap className="h-3.5 w-3.5 mr-1 text-amber-500" />
+									)}
+									Evolve UpRank SOP
+								</Button>
+							</div>
 						</div>
 
 						<div className="grid gap-3 md:grid-cols-2">
 							<div className="rounded-lg border border-border/60 bg-background/80 p-3 text-xs space-y-1">
 								<div className="flex items-center justify-between font-semibold">
-									<span>FintekPro Academy (@fintekpro)</span>
-									<Badge variant="outline" className="text-[10px] font-mono">
-										AQS {dualSop.telemetry.avgAqsScore}/100
-									</Badge>
+									<span>UpRank by FintekPro (@uprankbyfintekpro)</span>
+									<div className="flex items-center gap-1">
+										{dualSop.uprank?.reachable && (
+											<Badge variant="outline" className="text-[10px] font-mono border-indigo-500/40 text-indigo-600">
+												CAPS {dualSop.uprank.acceptability.avgCapsScore}/100
+											</Badge>
+										)}
+										<Badge variant="outline" className="text-[10px] font-mono">
+											AQS {dualSop.telemetry.avgAqsScore}/100
+										</Badge>
+									</div>
 								</div>
 								<div className="text-muted-foreground">
 									Videos: <strong className="text-foreground">{dualSop.telemetry.totalPublished}</strong> live/scheduled · Queued:{" "}
@@ -2115,6 +2233,11 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 										{dualSop.runway.shortsRunwayDays}d Shorts / {dualSop.runway.mainRunwayDays}d Main
 									</strong>
 								</div>
+								{dualSop.uprank?.reachable && (
+									<div className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300">
+										Net Rev: ₹{dualSop.uprank.revenue.netTaxableRevenueInr.toFixed(0)} · Orders: {dualSop.uprank.revenue.paidOrdersCount}/{dualSop.uprank.revenue.totalOrdersCreated} ({dualSop.uprank.revenue.conversionRatePct}%)
+									</div>
+								)}
 								<div className="text-[11px] text-muted-foreground font-mono">
 									Active SOP: {dualSop.activeParameters.shorts_per_day} Shorts/d · {dualSop.activeParameters.practice_with_me_mix_pct}% Practice · ≤{dualSop.activeParameters.thumbnail_max_words}w thumb · {dualSop.activeParameters.beat_duration_sec}s beat
 								</div>
@@ -2123,9 +2246,16 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 							<div className="rounded-lg border border-border/60 bg-background/80 p-3 text-xs space-y-1">
 								<div className="flex items-center justify-between font-semibold">
 									<span>Gurukul by FintekPro (@fintekprogurukul)</span>
-									<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600">
-										{dualSop.gurukul.reachable ? `AQS ${dualSop.gurukul.audience.avgAqsScore}/100` : "Standby"}
-									</Badge>
+									<div className="flex items-center gap-1">
+										{dualSop.gurukul.reachable && dualSop.gurukul.acceptability && (
+											<Badge variant="outline" className="text-[10px] font-mono border-amber-500/40 text-amber-600">
+												GAPS {dualSop.gurukul.acceptability.avgGapsScore}/100
+											</Badge>
+										)}
+										<Badge variant="outline" className="text-[10px] font-mono border-emerald-500/40 text-emerald-600">
+											{dualSop.gurukul.reachable ? `AQS ${dualSop.gurukul.audience.avgAqsScore}/100` : "Standby"}
+										</Badge>
+									</div>
 								</div>
 								<div className="text-muted-foreground">
 									Videos: <strong className="text-foreground">{dualSop.gurukul.queue.publishedOrScheduledCount}</strong> live/scheduled · Queued:{" "}
@@ -2134,6 +2264,16 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 										{dualSop.gurukul.queue.runwayDays}d
 									</strong>
 								</div>
+								{dualSop.gurukul.reachable && dualSop.gurukul.revenue && (
+									<div className="text-[11px] font-mono text-amber-800 dark:text-amber-300">
+										Net Rev: ₹{dualSop.gurukul.revenue.netTaxableRevenueInr.toFixed(0)} (GST ₹{dualSop.gurukul.revenue.gstCollectedInr.toFixed(0)}) · Orders: {dualSop.gurukul.revenue.paidOrdersCount}/{dualSop.gurukul.revenue.totalOrdersCreated} ({dualSop.gurukul.revenue.conversionRatePct}%) · AI Cache: {dualSop.gurukul.engagement?.conceptCacheHitRatePct ?? 0}%
+									</div>
+								)}
+								{dualSop.gurukul.reachable && dualSop.gurukul.b2bSchools && (
+									<div className="text-[11px] font-mono text-muted-foreground">
+										B2B Campuses: {dualSop.gurukul.b2bSchools.totalSchools} ({dualSop.gurukul.b2bSchools.paidCampuses} paid, {dualSop.gurukul.b2bSchools.pilotsExpiringSoon} expiring) · Est. Pilot ARR: ₹{dualSop.gurukul.b2bSchools.estimatedPilotArrPipelineInr.toLocaleString("en-IN")}
+									</div>
+								)}
 								<div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono">
 									DPDP Child Safety: {dualSop.gurukul.dpdpChildSafety.complianceScorePct}% · Zero Child PII · {dualSop.gurukul.dpdpChildSafety.madeForKidsVideos} Kids Videos
 								</div>
@@ -2143,7 +2283,7 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 						{dualSop.recentAmendments.length > 0 && (
 							<div className="space-y-1.5 pt-1">
 								<div className="text-[11px] font-semibold text-muted-foreground uppercase">
-									Recent Executive SOP Amendments
+									Recent UpRank SOP Amendments
 								</div>
 								{dualSop.recentAmendments.slice(0, 3).map((am) => (
 									<div
@@ -2163,6 +2303,38 @@ export default function ExecutiveDeskPage({ initialRole = "coo" }: { initialRole
 												className="h-6 px-2 text-[11px] text-rose-600 hover:text-rose-700"
 												onClick={() => rollbackSopMutation.mutate(am.id)}
 												disabled={rollbackSopMutation.isPending}
+											>
+												Rollback
+											</Button>
+										)}
+									</div>
+								))}
+							</div>
+						)}
+
+						{dualSop.gurukul.recentSopAmendments && dualSop.gurukul.recentSopAmendments.length > 0 && (
+							<div className="space-y-1.5 pt-1">
+								<div className="text-[11px] font-semibold text-muted-foreground uppercase">
+									Recent Gurukul SOP Amendments ({dualSop.gurukul.sop_version})
+								</div>
+								{dualSop.gurukul.recentSopAmendments.slice(0, 3).map((am) => (
+									<div
+										key={`gur-${am.id}`}
+										className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-background/70 px-2.5 py-1.5 text-xs"
+									>
+										<div className="truncate max-w-xl">
+											<span className="font-mono font-semibold text-foreground">{am.parameterKey}</span>{" "}
+											<span className="text-muted-foreground">
+												→ {JSON.stringify(am.proposedValue)} ({am.status})
+											</span>
+										</div>
+										{(am.status === "auto_applied" || am.status === "approved") && (
+											<Button
+												size="sm"
+												variant="ghost"
+												className="h-6 px-2 text-[11px] text-rose-600 hover:text-rose-700"
+												onClick={() => rollbackGurukulSopMutation.mutate(am.id)}
+												disabled={rollbackGurukulSopMutation.isPending}
 											>
 												Rollback
 											</Button>

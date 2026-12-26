@@ -99,8 +99,10 @@ import { claraEaTodayService } from "../services/admin-copilot/claraEaTodayServi
 import {
 	applyExecutiveSopAmendment,
 	getAudienceQualitySnapshot,
+	rollbackGurukulExecutiveSopAmendment,
 	rollbackSopAmendment,
 	runCboAudienceEvolutionCycle,
+	triggerGurukulExecutiveSopEvolution,
 } from "../services/executive-sop-governance-service";
 import { z } from "zod";
 
@@ -2068,6 +2070,59 @@ adminCopilotRouter.post("/desks/cbo/academy-sop/:id/rollback", async (req: Reque
 		res.json(successResponse(updated));
 	} catch (err: any) {
 		res.status(500).json(errorResponse(err.message, "SOP_ROLLBACK_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/gurukul-sop/evolve
+ * Federated proxy empowering Clara-CBO to trigger profit-weighted Gurukul GAPS+AQS SOP Evolution.
+ */
+adminCopilotRouter.post("/desks/cbo/gurukul-sop/evolve", async (req: Request, res: Response) => {
+	try {
+		const user = (req as any).user;
+		const actorId = user?.id || "clara-cbo-executive";
+		let override: { parameterKey: string; proposedValue: unknown; rationale: string } | undefined;
+		if (req.body && typeof req.body.parameterKey === "string") {
+			const parsed = sopAmendmentRequestSchema.safeParse(req.body);
+			if (!parsed.success) {
+				return res
+					.status(400)
+					.json(errorResponse(parsed.error.issues.map((i) => i.message).join("; "), "VALIDATION_ERROR"));
+			}
+			override = {
+				parameterKey: parsed.data.parameterKey,
+				proposedValue: parsed.data.proposedValue,
+				rationale: parsed.data.rationale,
+			};
+		}
+		const result = await triggerGurukulExecutiveSopEvolution(actorId, override);
+		if (!result.ok) {
+			return res.status(502).json(errorResponse(result.reason || "Gurukul evolution failed", "GURUKUL_SOP_EVOLVE_FAILED"));
+		}
+		res.json(successResponse(result.data));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "GURUKUL_SOP_EVOLVE_ERROR"));
+	}
+});
+
+/**
+ * POST /desks/cbo/gurukul-sop/:id/rollback
+ * Federated 1-click Executive Desk rollback of a Gurukul SOP amendment.
+ */
+adminCopilotRouter.post("/desks/cbo/gurukul-sop/:id/rollback", async (req: Request, res: Response) => {
+	try {
+		const amendmentId = Number(req.params.id);
+		if (!Number.isInteger(amendmentId) || amendmentId <= 0) {
+			return res.status(400).json(errorResponse("Valid numeric amendment id is required", "INVALID_ID"));
+		}
+		const user = (req as any).user;
+		const result = await rollbackGurukulExecutiveSopAmendment(amendmentId, user?.id || "admin");
+		if (!result.ok) {
+			return res.status(502).json(errorResponse(result.reason || "Gurukul rollback failed", "GURUKUL_SOP_ROLLBACK_FAILED"));
+		}
+		res.json(successResponse(result.data));
+	} catch (err: any) {
+		res.status(500).json(errorResponse(err.message, "GURUKUL_SOP_ROLLBACK_ERROR"));
 	}
 });
 

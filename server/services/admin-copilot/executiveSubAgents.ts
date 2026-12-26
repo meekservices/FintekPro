@@ -37,7 +37,11 @@ import {
 import { caProfiles, agentItrCases } from "@shared/schema/agents";
 import { propPaperAccounts, propPaperTrades } from "@shared/schema/prop-algo-paper";
 import { riskEngine } from "../compliance/riskEngine";
-import { getAudienceQualitySnapshot } from "../executive-sop-governance-service";
+import {
+	getAudienceQualitySnapshot,
+	isFederatedGatewayConfigured,
+	triggerGurukulExecutiveSopEvolution,
+} from "../executive-sop-governance-service";
 
 export type ExecutiveRole = "coo" | "cfo" | "cbo" | "cco" | "cto" | "cio" | "ea";
 
@@ -464,6 +468,12 @@ export class ExecutiveSubAgentEngine {
 				const cycle = await propAlgoPaperEngine.runPaperEvaluationCycle("api");
 				executionMode = "live_dispatch";
 				executionDetails = { executedTrades: cycle.executedTrades, rmsBlocked: cycle.rmsBlocked };
+			} else if (draftId === "draft-cbo-gurukul-runway" || draftId === "draft-cbo-gurukul-gaps") {
+				const evo = await triggerGurukulExecutiveSopEvolution(adminUserId || "admin");
+				executionMode = evo.ok ? "live_dispatch" : "advisory_signoff";
+				executionDetails = evo.ok
+					? { gurukulEvolution: evo.data }
+					: { gurukulEvolutionSkippedReason: evo.reason };
 			}
 		}
 
@@ -785,12 +795,22 @@ export class ExecutiveSubAgentEngine {
 		const gurukulGw = sopSnapshot?.gurukul.health.paymentGateways;
 		const uprankGw = sopSnapshot?.uprank.paymentGateways;
 		const uprankRev = sopSnapshot?.uprank.revenue;
+		const gurukulRev = sopSnapshot?.gurukul.revenue;
+		const gurukulSchools = sopSnapshot?.gurukul.b2bSchools;
+		const gurukulEng = sopSnapshot?.gurukul.engagement;
+		const gurukulCfOn = isFederatedGatewayConfigured(gurukulGw?.cashfree);
+		const gurukulPpOn = isFederatedGatewayConfigured(gurukulGw?.phonepe);
 		const dualGatewayStatus = uprankGw || gurukulGw
-			? `UpRank (CF:${uprankGw?.cashfree?.configured ? "ON" : "OFF"}/PP:${uprankGw?.phonepe?.configured ? "ON" : "OFF"}) · Gurukul (CF:${gurukulGw?.cashfree ? "ON" : "OFF"}/PP:${gurukulGw?.phonepe ? "ON" : "OFF"})`
+			? `UpRank (CF:${uprankGw?.cashfree?.configured ? "ON" : "OFF"}/PP:${uprankGw?.phonepe?.configured ? "ON" : "OFF"}) · Gurukul (CF:${gurukulCfOn ? "ON" : "OFF"}/PP:${gurukulPpOn ? "ON" : "OFF"})`
 			: "UpRank + Gurukul (Cashfree + PhonePe)";
 		const uprankNetRevInr = uprankRev?.netTaxableRevenueInr ?? 0;
 		const uprankGstInr = uprankRev?.gstCollectedInr ?? 0;
 		const uprank5CrRedeemed = uprankRev?.partner5CrCouponsRedeemed ?? 0;
+		const gurukulNetRevInr = gurukulRev?.netTaxableRevenueInr ?? 0;
+		const gurukulGstInr = gurukulRev?.gstCollectedInr ?? 0;
+		const gurukulConvPct = gurukulRev?.conversionRatePct ?? 0;
+		const gurukulPilotArrInr = gurukulSchools?.estimatedPilotArrPipelineInr ?? 0;
+		const gurukulCacheHitPct = gurukulEng?.conceptCacheHitRatePct ?? 0;
 		const totalPaperEquity = paperAccounts.reduce((s, a) => s + Number(a.totalEquity || 0), 0);
 		const totalPaperRealizedPnl = paperAccounts.reduce((s, a) => s + Number(a.realizedPnl || 0), 0);
 		const cfoHealth: "optimal" | "degraded" | "alert" =
@@ -804,9 +824,13 @@ export class ExecutiveSubAgentEngine {
 			confidenceScore: 0.96,
 			modelVersion: this.MODEL_VERSION,
 			lastAuditAt: new Date().toISOString(),
-			eventsProcessedToday: paperAccounts.length + (sopSnapshot?.runway.queuedTotal ?? 0) + (uprankRev?.paidOrdersCount ?? 0),
+			eventsProcessedToday:
+				paperAccounts.length +
+				(sopSnapshot?.runway.queuedTotal ?? 0) +
+				(uprankRev?.paidOrdersCount ?? 0) +
+				(gurukulRev?.paidOrdersCount ?? 0),
 			executiveBrief:
-				`Live Prop Desk virtual treasury equity stands at ₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs across ${paperAccounts.length} accounts (realized P&L: ₹${totalPaperRealizedPnl.toFixed(0)}). UpRank EdTech (18% GST standalone) net revenue: ₹${uprankNetRevInr.toFixed(0)} (GST ₹${uprankGstInr.toFixed(0)}, ${uprankRev?.paidOrdersCount ?? 0}/${uprankRev?.totalOrdersCreated ?? 0} paid orders, ${uprank5CrRedeemed} ₹5Cr+ partner coupons redeemed). Paid OpenAI fallback (${aiBudget.fallbackModel}) is ${fallbackState} with $${aiBudget.remainingCreditsUsd.toFixed(2)}/$${aiBudget.totalCreditsUsd.toFixed(2)} remaining (today's burn: $${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)} cap). Payment gateways: ${dualGatewayStatus}.`,
+				`Live Prop Desk virtual treasury equity stands at ₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs across ${paperAccounts.length} accounts (realized P&L: ₹${totalPaperRealizedPnl.toFixed(0)}). UpRank EdTech (18% GST standalone) net revenue: ₹${uprankNetRevInr.toFixed(0)} (GST ₹${uprankGstInr.toFixed(0)}, ${uprankRev?.paidOrdersCount ?? 0}/${uprankRev?.totalOrdersCreated ?? 0} paid orders, ${uprank5CrRedeemed} ₹5Cr+ partner coupons redeemed). Gurukul EdTech (18% GST standalone) net revenue: ₹${gurukulNetRevInr.toFixed(0)} (GST ₹${gurukulGstInr.toFixed(0)}, ${gurukulRev?.paidOrdersCount ?? 0}/${gurukulRev?.totalOrdersCreated ?? 0} paid, ${gurukulConvPct}% conv, B2B Pilot ARR ₹${gurukulPilotArrInr.toFixed(0)}, AI cache hit ${gurukulCacheHitPct}%). Paid OpenAI fallback (${aiBudget.fallbackModel}) is ${fallbackState} with $${aiBudget.remainingCreditsUsd.toFixed(2)}/$${aiBudget.totalCreditsUsd.toFixed(2)} remaining (today's burn: $${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)} cap). Payment gateways: ${dualGatewayStatus}.`,
 			keyMetrics: {
 				propDeskEquity: `₹${(totalPaperEquity / 100_000).toFixed(2)} Lakhs`,
 				propDeskRealizedPnl: `₹${totalPaperRealizedPnl.toFixed(2)}`,
@@ -814,6 +838,11 @@ export class ExecutiveSubAgentEngine {
 				uprankEdTechRevenueInr: `₹${uprankNetRevInr.toFixed(2)}`,
 				uprankGstCollectedInr: `₹${uprankGstInr.toFixed(2)}`,
 				uprankPartner5CrRedemptions: uprank5CrRedeemed,
+				gurukulEdTechRevenueInr: `₹${gurukulNetRevInr.toFixed(2)}`,
+				gurukulGstCollectedInr: `₹${gurukulGstInr.toFixed(2)}`,
+				gurukulConversionRatePct: `${gurukulConvPct}%`,
+				gurukulB2bPilotArrPipelineInr: `₹${gurukulPilotArrInr.toFixed(0)}`,
+				gurukulConceptCacheHitPct: `${gurukulCacheHitPct}%`,
 				pendingCopilotPayoutSuggestions: pendingPayoutSuggestions,
 				openAiBudgetRemaining: `$${aiBudget.remainingCreditsUsd.toFixed(2)} / $${aiBudget.totalCreditsUsd.toFixed(2)}`,
 				openAiDailySpend: `$${aiBudget.dailySpendUsd.toFixed(4)} / $${aiBudget.dailyCapUsd.toFixed(2)}`,
@@ -879,6 +908,10 @@ export class ExecutiveSubAgentEngine {
 		const gurukulAqs = gurukul?.audience.avgAqsScore ?? 0;
 		const gurukulVids = gurukul?.queue.publishedOrScheduledCount ?? 0;
 		const gurukulRunway = gurukul?.queue.runwayDays ?? 0;
+		const gurukulGaps = gurukul?.acceptability.avgGapsScore ?? 0;
+		const gurukulRevInr = gurukul?.revenue.netTaxableRevenueInr ?? 0;
+		const gurukulCampuses = gurukul?.b2bSchools.totalSchools ?? 0;
+		const gurukulExpiringPilots = gurukul?.b2bSchools.pilotsExpiringSoon ?? 0;
 
 		const uprank = sopSnapshot?.uprank;
 		const uprankCaps = uprank?.acceptability.avgCapsScore ?? 0;
@@ -937,7 +970,70 @@ export class ExecutiveSubAgentEngine {
 				factorsConsidered: ["gurukul_runway_sla", "dpdp_child_safe_sop", "dual_channel_firewall"],
 				confidenceScore: 0.95,
 				proposedAction: "Trigger Gurukul wave staging & child-safe SOP evolution",
-				targetRoute: "https://gurukul.fintekpro.com",
+				targetRoute: "/api/admin/copilot/desks/cbo/gurukul-sop/evolve",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+		if (
+			gurukul?.reachable &&
+			gurukulGaps < 55 &&
+			gurukul.acceptability.stagesNeedingOptimization.length > 0
+		) {
+			const weakStages = gurukul.acceptability.stagesNeedingOptimization
+				.slice(0, 3)
+				.map((s) => `${s.stageId} (${s.gapsScore})`)
+				.join(", ");
+			mediaDrafts.push({
+				id: "draft-cbo-gurukul-gaps",
+				role: "cbo",
+				title: `Gurukul Stage Acceptability Optimization Needed (Avg GAPS ${gurukulGaps}/100)`,
+				category: "Gurukul EdTech Funnel",
+				urgency: "medium",
+				amountOrImpact: `${gurukul.acceptability.repositionStagesCount} reposition / ${gurukul.acceptability.optimizeStagesCount} optimize`,
+				rationale: `Gurukul stages with lowest GAPS (${weakStages}) can lift conversion via Exam Sprint ₹49 hooks, soft-metered mocks, and profit-weighted SOP prioritization.`,
+				factorsConsidered: ["gurukul_gaps_engine", "stage_conversion_map", "dpdp_child_safe_sop"],
+				confidenceScore: 0.94,
+				proposedAction: "Run profit-weighted Gurukul GAPS+AQS SOP Evolution",
+				targetRoute: "/api/admin/copilot/desks/cbo/gurukul-sop/evolve",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+		if (gurukul?.reachable && gurukulExpiringPilots > 0) {
+			mediaDrafts.push({
+				id: "draft-cbo-gurukul-b2b-pilots",
+				role: "cbo",
+				title: `Convert ${gurukulExpiringPilots} Expiring Gurukul 60-Day School Pilot(s)`,
+				category: "Gurukul B2B Campus ARR",
+				urgency: "high",
+				amountOrImpact: `₹${(gurukul.b2bSchools.estimatedPilotArrPipelineInr / 100_000).toFixed(2)}L Est. ARR Pipeline`,
+				rationale: `${gurukulExpiringPilots} school pilot campus(es) have crossed Day 45 of their 60-day free trial. Offer 10–15% volume tier or TEACHER20 coupon for annual conversion (₹499/seat/year).`,
+				factorsConsidered: ["school_pilot_expiry_window", "campus_annual_499_seat", "volume_discount_tiers"],
+				confidenceScore: 0.95,
+				proposedAction: "Initiate Principal conversion outreach with self-serve ₹499/seat annual checkout link",
+				targetRoute: "https://gurukul.fintekpro.com/schools",
+				status: "draft",
+				createdAt: new Date().toISOString(),
+			});
+		}
+		if (
+			gurukul?.reachable &&
+			gurukul.revenue.totalOrdersCreated >= 3 &&
+			gurukul.revenue.conversionRatePct < 20
+		) {
+			mediaDrafts.push({
+				id: "draft-cbo-gurukul-checkout-funnel",
+				role: "cbo",
+				title: `Gurukul Checkout Conversion Drop (${gurukul.revenue.conversionRatePct}% paid/created)`,
+				category: "Gurukul Revenue Recovery",
+				urgency: "medium",
+				amountOrImpact: `${gurukul.revenue.paidOrdersCount}/${gurukul.revenue.totalOrdersCreated} paid · ${gurukul.engagement.paywallHitsCount} paywall hits`,
+				rationale: `Checkout completion fell below 20% despite ${gurukul.engagement.paywallHitsCount} soft-paywall triggers. Verify Cashfree/PhonePe return sync and highlight GURUKUL15 / BOARD20 coupons.`,
+				factorsConsidered: ["checkout_conversion_rate", "gateway_failover_health", "sachet_sprint_49_funnel"],
+				confidenceScore: 0.92,
+				proposedAction: "Audit Cashfree/PhonePe return flow & promote ₹49 Exam Sprint sachet pass",
+				targetRoute: "https://gurukul.fintekpro.com/plans",
 				status: "draft",
 				createdAt: new Date().toISOString(),
 			});
@@ -970,6 +1066,9 @@ export class ExecutiveSubAgentEngine {
 				gurukulChannelAqs: gurukul?.reachable
 					? `${gurukulAqs}/100 (${gurukulVids} videos · ${gurukulRunway}d runway)`
 					: "Standby",
+				gurukulGapsScore: gurukul?.reachable ? `${gurukulGaps}/100` : "Standby",
+				gurukulRevenueInr: `₹${gurukulRevInr.toFixed(0)}`,
+				gurukulB2bCampuses: `${gurukulCampuses} (${gurukul?.b2bSchools.paidCampuses ?? 0} paid)`,
 				sopAutoAmendments: autoAmendmentsCount,
 				pendingCopilotProposals: pendingProposalDrafts,
 			},
@@ -1501,7 +1600,7 @@ export class ExecutiveSubAgentEngine {
 					? `${sopSnapshot.runway.shortsRunwayDays}d Shorts / ${sopSnapshot.runway.mainRunwayDays}d Main (${sopSnapshot.runway.queuedTotal} queued)`
 					: "Nominal",
 				gurukulServiceHealth: sopSnapshot?.gurukul.reachable
-					? `LIVE (${sopSnapshot.gurukul.health.dbStatus} DB · ${sopSnapshot.gurukul.queue.runwayDays}d YT runway)`
+					? `LIVE (${sopSnapshot.gurukul.health.dbStatus} DB · ${sopSnapshot.gurukul.queue.runwayDays}d YT · AI Cache ${sopSnapshot.gurukul.engagement.conceptCacheHitRatePct}% · CF:${isFederatedGatewayConfigured(sopSnapshot.gurukul.health.paymentGateways?.cashfree) ? "ON" : "OFF"}/PP:${isFederatedGatewayConfigured(sopSnapshot.gurukul.health.paymentGateways?.phonepe) ? "ON" : "OFF"})`
 					: "Standby (Isolated Cloud Run)",
 			},
 			pendingDrafts: [

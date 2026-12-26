@@ -36,7 +36,11 @@ export interface GurukulFederatedTelemetry {
 	health: {
 		dbStatus: string;
 		aiMode: string;
-		paymentGateways?: { cashfree?: boolean; phonepe?: boolean };
+		paymentGateways?: {
+			cashfree?: boolean | { configured?: boolean; environment?: string };
+			phonepe?: boolean | { configured?: boolean; environment?: string };
+			recommendedPrimary?: string;
+		};
 	};
 	dpdpChildSafety: {
 		zeroChildPiiLeaked: boolean;
@@ -60,7 +64,75 @@ export interface GurukulFederatedTelemetry {
 		avgShortViews: number;
 		avgChapterViews: number;
 	};
+	engagement: {
+		learnersCount: number;
+		quizAttemptsCount: number;
+		mockAttemptsCount: number;
+		certificatesIssued: number;
+		guruSessionsCount: number;
+		conceptCacheHits: number;
+		conceptCacheHitRatePct: number;
+		paywallHitsCount: number;
+	};
+	revenue: {
+		totalOrdersCreated: number;
+		paidOrdersCount: number;
+		failedOrdersCount: number;
+		grossRevenueInr: number;
+		netTaxableRevenueInr: number;
+		gstCollectedInr: number;
+		discountTotalInr: number;
+		conversionRatePct: number;
+		couponsRedeemed: number;
+		planBreakdown: Record<string, { paidOrders: number; grossInr: number }>;
+		gatewayBreakdown: {
+			cashfreePaid: number;
+			phonepePaid: number;
+			failoverCount: number;
+		};
+	};
+	b2bSchools: {
+		totalSchools: number;
+		activePilots: number;
+		pilotsExpiringSoon: number;
+		paidCampuses: number;
+		totalEnrolledSeats: number;
+		estimatedPilotArrPipelineInr: number;
+	};
+	acceptability: {
+		engine_version: string;
+		avgGapsScore: number;
+		flagshipStagesCount: number;
+		optimizeStagesCount: number;
+		repositionStagesCount: number;
+		stageGapsMap: Record<string, number>;
+		stageConversionMap: Record<string, number>;
+		topStagesByGaps: Array<{
+			stageId: string;
+			gapsScore: number;
+			tier: string;
+			conversionRatePct: number;
+		}>;
+		stagesNeedingOptimization: Array<{
+			stageId: string;
+			gapsScore: number;
+			tier: string;
+			conversionRatePct: number;
+		}>;
+	};
 	activeGreenSop: Record<string, unknown>;
+	recentSopAmendments: Array<{
+		id: number;
+		parameterKey: string;
+		previousValue: unknown;
+		proposedValue: unknown;
+		rationale: string;
+		zone: string;
+		status: string;
+		ccoVetoPassed: boolean;
+		appliedAt: string | null;
+		createdAt: string;
+	}>;
 }
 
 export interface UprankFederatedTelemetry {
@@ -233,7 +305,50 @@ export async function fetchGurukulExecutiveTelemetry(): Promise<GurukulFederated
 			avgShortViews: 0,
 			avgChapterViews: 0,
 		},
+		engagement: {
+			learnersCount: 0,
+			quizAttemptsCount: 0,
+			mockAttemptsCount: 0,
+			certificatesIssued: 0,
+			guruSessionsCount: 0,
+			conceptCacheHits: 0,
+			conceptCacheHitRatePct: 0,
+			paywallHitsCount: 0,
+		},
+		revenue: {
+			totalOrdersCreated: 0,
+			paidOrdersCount: 0,
+			failedOrdersCount: 0,
+			grossRevenueInr: 0,
+			netTaxableRevenueInr: 0,
+			gstCollectedInr: 0,
+			discountTotalInr: 0,
+			conversionRatePct: 0,
+			couponsRedeemed: 0,
+			planBreakdown: {},
+			gatewayBreakdown: { cashfreePaid: 0, phonepePaid: 0, failoverCount: 0 },
+		},
+		b2bSchools: {
+			totalSchools: 0,
+			activePilots: 0,
+			pilotsExpiringSoon: 0,
+			paidCampuses: 0,
+			totalEnrolledSeats: 0,
+			estimatedPilotArrPipelineInr: 0,
+		},
+		acceptability: {
+			engine_version: "gurukul-gaps-v1.0.0",
+			avgGapsScore: 0,
+			flagshipStagesCount: 0,
+			optimizeStagesCount: 0,
+			repositionStagesCount: 0,
+			stageGapsMap: {},
+			stageConversionMap: {},
+			topStagesByGaps: [],
+			stagesNeedingOptimization: [],
+		},
 		activeGreenSop: {},
+		recentSopAmendments: [],
 	};
 
 	const controller = new AbortController();
@@ -247,9 +362,196 @@ export async function fetchGurukulExecutiveTelemetry(): Promise<GurukulFederated
 			...fallback,
 			...json.data,
 			reachable: true,
+			health: { ...fallback.health, ...(json.data.health ?? {}) },
+			dpdpChildSafety: { ...fallback.dpdpChildSafety, ...(json.data.dpdpChildSafety ?? {}) },
+			queue: { ...fallback.queue, ...(json.data.queue ?? {}) },
+			audience: { ...fallback.audience, ...(json.data.audience ?? {}) },
+			engagement: { ...fallback.engagement, ...(json.data.engagement ?? {}) },
+			revenue: {
+				...fallback.revenue,
+				...(json.data.revenue ?? {}),
+				planBreakdown: json.data.revenue?.planBreakdown ?? {},
+				gatewayBreakdown: {
+					...fallback.revenue.gatewayBreakdown,
+					...(json.data.revenue?.gatewayBreakdown ?? {}),
+				},
+			},
+			b2bSchools: { ...fallback.b2bSchools, ...(json.data.b2bSchools ?? {}) },
+			acceptability: {
+				...fallback.acceptability,
+				...(json.data.acceptability ?? {}),
+				stageGapsMap: json.data.acceptability?.stageGapsMap ?? {},
+				stageConversionMap: json.data.acceptability?.stageConversionMap ?? {},
+				topStagesByGaps: json.data.acceptability?.topStagesByGaps ?? [],
+				stagesNeedingOptimization: json.data.acceptability?.stagesNeedingOptimization ?? [],
+			},
+			activeGreenSop: json.data.activeGreenSop ?? {},
+			recentSopAmendments: json.data.recentSopAmendments ?? [],
 		};
 	} catch {
 		return fallback;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * Purpose: Safely normalize Gurukul/UpRank gateway readiness whether serialized as boolean or `{ configured, environment }`.
+ * Inputs: Raw gateway status field.
+ * Outputs: Boolean readiness flag.
+ * Edge cases: Returns `false` for `null`/`undefined`/unknown objects.
+ */
+export function isFederatedGatewayConfigured(
+	value: boolean | { configured?: boolean; environment?: string } | undefined | null,
+): boolean {
+	if (typeof value === "boolean") return value;
+	if (value && typeof value === "object") return Boolean(value.configured);
+	return false;
+}
+
+function getGurukulApiBaseUrl(): string {
+	const telemetryUrl = process.env.GURUKUL_TELEMETRY_URL?.trim();
+	if (telemetryUrl) {
+		return telemetryUrl.replace(/\/api\/gurukul\/.*$/, "");
+	}
+	return (process.env.GURUKUL_BASE_URL?.trim() || "https://gurukul.fintekpro.com").replace(/\/$/, "");
+}
+
+/**
+ * Purpose: Trigger profit-weighted Gurukul Child-Safe SOP Evolution (or explicit parameter override) from FintekPro Executive Desk.
+ * Inputs: `actorId` string, optional `{ parameterKey, proposedValue, rationale }`.
+ * Outputs: `{ ok, data?, reason? }`.
+ * Edge cases: Gracefully returns `{ ok: false, reason }` if `GURUKUL_PUBLISHER_API_KEY` is missing or Gurukul is unreachable; logs audit record.
+ */
+export async function triggerGurukulExecutiveSopEvolution(
+	actorId = "clara-cbo-executive",
+	override?: { parameterKey: string; proposedValue: unknown; rationale: string },
+): Promise<{ ok: boolean; data?: unknown; reason?: string }> {
+	const apiKey = process.env.GURUKUL_PUBLISHER_API_KEY?.trim();
+	if (!apiKey) {
+		return {
+			ok: false,
+			reason: "GURUKUL_PUBLISHER_API_KEY is not configured in FintekPro environment.",
+		};
+	}
+
+	const endpoint = `${getGurukulApiBaseUrl()}/api/gurukul/queue/executive-sop/evolve`;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 8000);
+
+	try {
+		const res = await fetch(endpoint, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"X-Gurukul-Publisher-Key": apiKey,
+			},
+			body: JSON.stringify(override ?? {}),
+			signal: controller.signal,
+		});
+		const json = (await res.json().catch(() => ({}))) as {
+			success?: boolean;
+			data?: { appliedAmendments?: unknown[]; blockedAmendments?: unknown[] };
+			error?: { message?: string };
+		};
+		if (!res.ok || !json.success) {
+			return {
+				ok: false,
+				reason: json.error?.message || `Gurukul returned HTTP ${res.status}`,
+			};
+		}
+
+		try {
+			await db.insert(aiAuditLogs).values({
+				agentType: "clara_cbo_agent",
+				agentAction: "gurukul_sop_evolution_triggered",
+				userId: actorId,
+				entityType: "gurukul_sop_amendment",
+				entityId: override?.parameterKey || "auto_cycle",
+				inputContext: override ? { override } : { mode: "auto_gaps_aqs_evolution" },
+				outputSummary: `Triggered Gurukul SOP Evolution (applied=${json.data?.appliedAmendments?.length ?? 0}, blocked=${json.data?.blockedAmendments?.length ?? 0}).`,
+				approvalStatus: "approved",
+				confidenceScore: 0.96,
+				modelVersion: AQS_ENGINE_VERSION,
+				status: "success",
+			});
+		} catch {
+			// Non-fatal
+		}
+
+		return { ok: true, data: json.data };
+	} catch (err) {
+		return {
+			ok: false,
+			reason: err instanceof Error ? err.message : "Failed to reach Gurukul SOP endpoint",
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * Purpose: 1-click Executive Desk rollback of a Gurukul SOP amendment via authenticated proxy call.
+ * Inputs: `amendmentId` numeric ID, `adminUserId` string.
+ * Outputs: `{ ok, data?, reason? }`.
+ * Edge cases: Gracefully reports missing key or HTTP failures without throwing.
+ */
+export async function rollbackGurukulExecutiveSopAmendment(
+	amendmentId: number,
+	adminUserId = "admin",
+): Promise<{ ok: boolean; data?: unknown; reason?: string }> {
+	const apiKey = process.env.GURUKUL_PUBLISHER_API_KEY?.trim();
+	if (!apiKey) {
+		return {
+			ok: false,
+			reason: "GURUKUL_PUBLISHER_API_KEY is not configured in FintekPro environment.",
+		};
+	}
+	const endpoint = `${getGurukulApiBaseUrl()}/api/gurukul/queue/executive-sop/rollback/${amendmentId}`;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 8000);
+	try {
+		const res = await fetch(endpoint, {
+			method: "POST",
+			headers: { "X-Gurukul-Publisher-Key": apiKey },
+			signal: controller.signal,
+		});
+		const json = (await res.json().catch(() => ({}))) as {
+			success?: boolean;
+			data?: unknown;
+			error?: { message?: string };
+		};
+		if (!res.ok || !json.success) {
+			return {
+				ok: false,
+				reason: json.error?.message || `Gurukul rollback returned HTTP ${res.status}`,
+			};
+		}
+
+		try {
+			await db.insert(aiAuditLogs).values({
+				agentType: "clara_cbo_agent",
+				agentAction: "gurukul_sop_amendment_rolled_back",
+				userId: adminUserId,
+				entityType: "gurukul_sop_amendment",
+				entityId: String(amendmentId),
+				inputContext: { amendmentId },
+				outputSummary: `Rolled back Gurukul SOP amendment #${amendmentId} by ${adminUserId}.`,
+				approvalStatus: "rejected",
+				approvingAdmin: adminUserId,
+				confidenceScore: 1.0,
+				modelVersion: AQS_ENGINE_VERSION,
+				status: "success",
+			});
+		} catch {
+			// Non-fatal
+		}
+		return { ok: true, data: json.data };
+	} catch (err) {
+		return {
+			ok: false,
+			reason: err instanceof Error ? err.message : "Failed to reach Gurukul rollback endpoint",
+		};
 	} finally {
 		clearTimeout(timer);
 	}
