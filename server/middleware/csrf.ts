@@ -60,6 +60,9 @@ export const createCsrfProtection = () => {
 			"/zoho/webhooks",
 			"/sandbox/webhooks",
 			"/iris/webhook",
+			// Server-to-server bridge from FintekPro-TaxLegal — protected by fail-closed HMAC-SHA256
+			// signature and timestamp replay window (verifyBridgeSignature in taxlegal-bridge-routes.ts)
+			"/taxlegal-bridge",
 		];
 		if (
 			CSRF_EXEMPT_PATHS.some(
