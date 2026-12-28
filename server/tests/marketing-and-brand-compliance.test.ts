@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
+import { TAXLEGAL_ISOLATION_POLICY } from "../../shared/portal";
 
 describe("FintekPro Brand, Trademark & SEBI Advertising Compliance (BT-AC v1.0)", () => {
 	const rootDir = path.resolve(__dirname, "../..");
@@ -84,5 +85,39 @@ describe("FintekPro Brand, Trademark & SEBI Advertising Compliance (BT-AC v1.0)"
 			expect(content).toContain("ICAI, ICSI, BCI Ethics");
 			expect(content).toContain("BSA 2023 Sec. 132");
 		}
+	});
+
+	it("synchronizes FintekPro site legal pages, policies, SOPs, and shared metadata with standalone TaxLegal v2.0", () => {
+		expect(TAXLEGAL_ISOLATION_POLICY.policyVersion).toBe("2.0.0");
+		expect(TAXLEGAL_ISOLATION_POLICY.independentFromFintekProPolicy).toBe(true);
+
+		const compliancePolicy = fs.readFileSync(
+			path.join(rootDir, "docs/COMPLIANCE_POLICY.md"),
+			"utf-8",
+		);
+		expect(compliancePolicy).toContain("TAXLEGAL-POL-SOP-2026-01 v2.0.0");
+		expect(compliancePolicy).toContain("__session");
+		expect(compliancePolicy).toContain("taxlegal-vault/vault-kek");
+		expect(compliancePolicy).toContain("SOP-TL-01");
+		expect(compliancePolicy).not.toContain("taxlegal.sid");
+
+		for (const relPath of [
+			"client/src/pages/terms.tsx",
+			"client/src/pages/privacy.tsx",
+			"client/src/pages/refund-policy.tsx",
+			"client/src/pages/disclaimer.tsx",
+		]) {
+			const page = fs.readFileSync(path.join(rootDir, relPath), "utf-8");
+			expect(page).toContain("taxlegal.fintekpro.com");
+			expect(page).toContain("TAXLEGAL-POL-SOP-2026-01 v2.0.0");
+			expect(page).toContain("December 29, 2026");
+		}
+
+		const footer = fs.readFileSync(
+			path.join(rootDir, "client/src/components/layout/footer.tsx"),
+			"utf-8",
+		);
+		expect(footer).toContain("taxlegal.fintekpro.com");
+		expect(footer).toContain("TAXLEGAL-POL-SOP-2026-01 v2.0.0");
 	});
 });

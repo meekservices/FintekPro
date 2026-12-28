@@ -55,7 +55,7 @@ export default function TermsOfService() {
 							platform.
 						</p>
 						<p className="text-sm text-muted-foreground mt-2">
-							Last updated: January 3, 2026
+							Last updated: December 29, 2026
 						</p>
 					</div>
 
@@ -289,6 +289,24 @@ export default function TermsOfService() {
 										<li>Document vault with 7-year retention</li>
 									</ul>
 								</div>
+								<div className="rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 p-3 text-sm text-sky-900 dark:text-sky-200">
+									<strong>Scope Demarcation:</strong> FintekPro provides retail
+									investor tax tools (Capital Gains statements, self-service
+									investor ITR summaries, and Form 15CA preparation). Dedicated
+									B2B statutory practice software for Chartered Accountants
+									(ICAI), Company Secretaries (ICSI), and Advocates (BCI)
+									operates independently on{" "}
+									<a
+										href="https://taxlegal.fintekpro.com"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="underline font-medium"
+									>
+										taxlegal.fintekpro.com
+									</a>{" "}
+									under its own standalone Independent Policy &amp; SOP Charter (
+									<code>TAXLEGAL-POL-SOP-2026-01 v2.0.0</code>).
+								</div>
 							</CardContent>
 						</Card>
 
@@ -484,6 +502,49 @@ export default function TermsOfService() {
 											Fulfill tax reporting obligations on investment income
 										</li>
 									</ul>
+								</div>
+							</CardContent>
+						</Card>
+
+						<Card className="border border-border/80 bg-card text-card-foreground shadow-sm">
+							<CardHeader>
+								<CardTitle className="flex items-center">
+									<LucideShield className="w-5 h-5 mr-2 text-sky-600" />
+									Ring-Fenced Satellite Platforms &amp; Independent Governance
+								</CardTitle>
+							</CardHeader>
+							<CardContent className="space-y-4 text-sm text-muted-foreground">
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										TaxLegal by FintekPro (taxlegal.fintekpro.com)
+									</h4>
+									<p>
+										Independently governed B2B Statutory &amp; Legal Practice
+										SaaS platform operating under{" "}
+										<code>TAXLEGAL-POL-SOP-2026-01 v2.0.0</code> (
+										<code>SOP-TL-01</code> through <code>SOP-TL-07</code>,{" "}
+										<code>TL-AI v1.0</code>) for licensed Chartered Accountants
+										(ICAI), Company Secretaries (ICSI), and Advocates (BCI).
+										TaxLegal runs on an isolated PostgreSQL database (
+										<code>taxlegal_db</code>), host-only{" "}
+										<code>__session</code> cookies, and dedicated Google Cloud
+										KMS vault (<code>taxlegal-vault</code>) outside FintekPro's
+										retail SEBI IA/RA/AMFI perimeter. It enforces zero
+										fee-splitting, BCI Rule 36 / ICAI / ICSI anti-solicitation,
+										and BSA 2023 Sec. 132–134 Advocate-Client Privilege.
+									</p>
+								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										UpRank (uprank.fintekpro.com) &amp; Gurukul
+										(gurukul.fintekpro.com)
+									</h4>
+									<p>
+										Out-of-perimeter independent continuing-education,
+										certification-prep, and K-12/academic platforms governed by
+										their own standalone terms, privacy notices, and isolated
+										infrastructure.
+									</p>
 								</div>
 							</CardContent>
 						</Card>
@@ -719,7 +780,7 @@ export default function TermsOfService() {
 
 					<div className="mt-12 text-center space-y-4">
 						<p className="text-sm text-muted-foreground">
-							These terms are effective as of January 3, 2026. We reserve the
+							These terms are effective as of December 29, 2026. We reserve the
 							right to update these terms with 30 days notice to registered
 							users via email.
 						</p>

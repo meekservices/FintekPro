@@ -53,7 +53,7 @@ export default function RefundPolicy() {
 							Transparent refund and cancellation terms for FintekPro services.
 						</p>
 						<p className="text-sm text-muted-foreground mt-2">
-							Last updated: January 3, 2026
+							Last updated: December 29, 2026
 						</p>
 					</div>
 
@@ -502,11 +502,50 @@ export default function RefundPolicy() {
 								</div>
 							</CardContent>
 						</Card>
+
+						<Card className="border border-border/80 bg-card text-card-foreground shadow-sm">
+							<CardHeader>
+								<CardTitle className="flex items-center">
+									<CreditCard className="w-5 h-5 mr-2 text-sky-600" />
+									Independent Satellite Platform Subscriptions (SOP-FEES-08
+									&amp; SOP-FEES-09)
+								</CardTitle>
+							</CardHeader>
+							<CardContent className="space-y-4 text-sm text-muted-foreground">
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										TaxLegal by FintekPro (taxlegal.fintekpro.com)
+									</h4>
+									<p>
+										B2B practice seat subscriptions (SAC <code>998315</code>,
+										18% GST with B2B GSTIN Input Tax Credit, flat SaaS tiers
+										with zero professional fee-splitting and SEBI IA CeFCoM
+										exemption) are billed and managed independently on{" "}
+										<code>taxlegal_db</code> under{" "}
+										<code>TAXLEGAL-POL-SOP-2026-01 v2.0.0</code> (
+										<code>SOP-TL-05</code>). Practitioner-to-client invoices
+										generated inside TaxLegal Practice ERP belong strictly to
+										the issuing CA, CS, or Law Firm.
+									</p>
+								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										UpRank by FintekPro (uprank.fintekpro.com)
+									</h4>
+									<p>
+										Independent continuing-education and certification
+										subscriptions are billed separately on{" "}
+										<code>academy_db</code> under UpRank's standalone refund and
+										commercial policy.
+									</p>
+								</div>
+							</CardContent>
+						</Card>
 					</div>
 
 					<div className="mt-12 text-center space-y-4">
 						<p className="text-sm text-muted-foreground">
-							This policy is effective as of January 3, 2026. We may update this
+							This policy is effective as of December 29, 2026. We may update this
 							policy with notice to users.
 						</p>
 						<div className="flex justify-center gap-4 text-sm">

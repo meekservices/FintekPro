@@ -51,7 +51,7 @@ export default function PrivacyPolicy() {
 							protect your financial data.
 						</p>
 						<p className="text-sm text-muted-foreground mt-2">
-							Last updated: January 3, 2026
+							Last updated: December 29, 2026
 						</p>
 					</div>
 
@@ -267,6 +267,65 @@ export default function PrivacyPolicy() {
 										<li>24/7 security monitoring and intrusion detection</li>
 										<li>Disaster recovery and business continuity protocols</li>
 									</ul>
+								</div>
+							</CardContent>
+						</Card>
+
+						<Card className="border border-border/80 bg-card text-card-foreground shadow-sm">
+							<CardHeader>
+								<CardTitle className="flex items-center">
+									<Database className="w-5 h-5 mr-2 text-sky-600" />
+									DPDP Act, 2023 Perimeter Segregation (Data Fiduciary vs. B2B
+									Data Processor)
+								</CardTitle>
+							</CardHeader>
+							<CardContent className="space-y-4 text-sm text-muted-foreground">
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										Regulated Wealth Perimeter (fintekpro.com &amp;
+										partner.fintekpro.com)
+									</h4>
+									<p>
+										FintekPro acts as the{" "}
+										<strong>
+											Data Fiduciary / Significant Data Fiduciary (SDF)
+										</strong>{" "}
+										under the DPDP Act, 2023, applying 7-year SEBI IA Reg 19
+										&amp; PMLA retention and the FASP-AI pre-prompt PII
+										sanitization firewall.
+									</p>
+								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										Independent TaxLegal Practice Perimeter
+										(taxlegal.fintekpro.com)
+									</h4>
+									<p>
+										Governed independently under{" "}
+										<code>TAXLEGAL-POL-SOP-2026-01 v2.0.0</code> and{" "}
+										<code>TAXLEGAL-SOP-SEC-2026-03</code>. On TaxLegal, the{" "}
+										<strong>
+											CA Firm, CS Firm, or Advocate Chamber is the Data
+											Fiduciary &amp; Privileged Counsel
+										</strong>
+										, and TaxLegal acts strictly as a{" "}
+										<strong>Contracted B2B Data Processor</strong> using
+										isolated PostgreSQL (<code>taxlegal_db</code>), host-only{" "}
+										<code>__session</code> cookies, hardware-backed Google Cloud
+										KMS envelope encryption (
+										<code>taxlegal-vault/vault-kek</code>),{" "}
+										<strong>BSA 2023 Sec. 132–134</strong> Advocate-Client
+										Privilege, and 8-year SA 230 / IT Act Sec. 149 WORM
+										working-paper retention.
+									</p>
+								</div>
+								<div className="rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 p-3 text-sky-900 dark:text-sky-200">
+									<strong>Strict Chinese Wall:</strong> FintekPro wealth and
+									distribution teams have zero access to TaxLegal client rosters
+									or working papers. Cross-perimeter sharing occurs solely when
+									a FintekPro investor explicitly issues a 24-hour HMAC-signed{" "}
+									<code>TLCG-</code> read-only Capital Gains consent token to
+									their practitioner.
 								</div>
 							</CardContent>
 						</Card>
@@ -574,7 +633,7 @@ export default function PrivacyPolicy() {
 
 					<div className="mt-12 text-center space-y-4">
 						<p className="text-sm text-muted-foreground">
-							This privacy policy is effective as of January 3, 2026. We may
+							This privacy policy is effective as of December 29, 2026. We may
 							update this policy with 30 days notice to registered users.
 							Continued use after changes constitutes acceptance.
 						</p>

@@ -218,22 +218,30 @@ To preserve strict regulatory clarity and prevent educational workloads from imp
 
 ## 10. Structural Ring-Fencing of B2B Statutory & Legal Practice Platform (`TaxLegal by FintekPro` — `taxlegal.fintekpro.com`)
 
-To ensure **Chartered Accountants (ICAI)**, **Company Secretaries (ICSI)**, and **Advocates (BCI)** operate strictly under their own statutory ethics codes without retail securities-intermediary interference, **TaxLegal by FintekPro (`https://taxlegal.fintekpro.com`)** operates as a **standalone B2B Statutory & Legal Practice SaaS platform** outside FintekPro's retail SEBI/AMFI/IRDAI compliance perimeter (`TAXLEGAL-POL-SOP-2026-01`, `TL-AI v1.0`):
+To ensure **Chartered Accountants (ICAI)**, **Company Secretaries (ICSI)**, and **Advocates (BCI)** operate strictly under their own statutory ethics codes without retail securities-intermediary interference, **TaxLegal by FintekPro (`https://taxlegal.fintekpro.com`)** operates as a **standalone, independently governed B2B Statutory & Legal Practice SaaS platform** outside FintekPro's retail SEBI/AMFI/IRDAI compliance perimeter (`TAXLEGAL-POL-SOP-2026-01 v2.0.0`, `SOP-TL-01`–`SOP-TL-07`, `TAXLEGAL-SOP-CORPUS-2026-01 v2.0.0`, `TAXLEGAL-SOP-OPS-2026-02 v1.0.0`, `TAXLEGAL-SOP-SEC-2026-03 v1.0.0`, `TL-AI v1.0`, `TL-GOV v2.0`, `TL-INFRA v1.0`):
+
+- **Policy Independence**: FintekPro's retail `COMPLIANCE_POLICY.md`, `FASP-AI v1.0`, and wealth SOPs **do NOT apply** inside `FintekPro-TaxLegal`, which enforces its own standalone pre-commit and pre-deploy guardrail enforcer (`scripts/enforce-taxlegal-policy.mjs`).
 
 1. **Tri-Regulator Professional Governance (`ICAI` · `ICSI` · `BCI`)**:
-   - Technology-enabler positioning only — **not** a CA firm (*CA Act, 1949*), CS firm (*CS Act, 1980*), or Law Firm (*Advocates Act, 1961*).
+   - Technology-enabler positioning only — **not** a CA firm (*CA Act, 1949*), CS firm (*CS Act, 1980*), Law Firm (*Advocates Act, 1961*), or ERI.
    - Enforces **zero fee-splitting** (ICAI First Schedule Part I Cl. 2), **zero solicitation / ranking directories** (BCI Rule 36; ICAI Cl. 6 & 7), **ICAI/ICSI UDIN & eCSin** validation, **BSA 2023 Sec. 132–134 Advocate-Client Privilege**, and hard exclusion of `overruled` precedents from automated legal strategy memos.
    - **Explicitly exempt** from retail SEBI IA/RA fee caps, CeFCoM, AMFI ARN/EUIN, SCORES 2.0, SMART ODR, and `"Investments in securities are subject to market risks"` notices.
-2. **DPDP Act, 2023 Role Segregation & Portal Credential Isolation**:
+2. **DPDP Act, 2023 Role Segregation & Cloud KMS Vault Isolation**:
    - On TaxLegal, the **CA / CS / Law Firm is the Data Fiduciary**, and **TaxLegal acts strictly as a Contracted B2B Data Processor** (unlike `fintekpro.com`, where FintekPro is the Data Fiduciary / SDF).
-   - Zero wealth/distribution access to client rosters, working papers, privileged legal briefs, or AES-256-GCM encrypted ITD/GSTN/TRACES/MCA portal credentials.
+   - Zero wealth/distribution access to client rosters, working papers, privileged legal briefs, or Google Cloud KMS envelope-encrypted ITD/GSTN/TRACES/MCA portal credentials (`projects/fintekpro/locations/asia-south1/keyRings/taxlegal-vault/cryptoKeys/vault-kek`, per-credential AES-256-GCM DEK).
 3. **Infrastructure, Session & CORS Isolation**:
-   - Standalone source repository (`FintekPro-TaxLegal`), Cloud Run service (`taxlegal-app`), isolated PostgreSQL database (`taxlegal_db`), Firebase Hosting site (`taxlegal-fintekpro`), and host-only session (`taxlegal.sid` / `TAXLEGAL_SESSION_SECRET`).
+   - Standalone source repository (`FintekPro-TaxLegal`), Cloud Run service (`taxlegal-app`), isolated PostgreSQL database (`taxlegal_db`), Firebase Hosting site (`taxlegal-fintekpro`), and host-only **`__session`** cookie (`HttpOnly; Secure; SameSite=Lax`, `/api` `Cache-Control: private, no-store, no-cache, must-revalidate` + `Vary: Cookie`, `TAXLEGAL_SESSION_SECRET`).
    - Strict CORS allowlist (zero `*.fintekpro.com` wildcard). Regulated `fintekpro-app` lazy-loads and `301`-offloads `/api/ca`, `/api/tax-law`, and `/api/legal-library`.
-4. **Only Permitted Cross-Perimeter Channel (Signed Consent Bridge)**:
-   - HMAC-SHA256 signed, client-consented, zero-raw-PAN `TLCG-` (24h read-only Capital Gains) and `TLSSO-` (60s practitioner ticket) tokens via `TAXLEGAL_BRIDGE_SIGNING_SECRET`. Zero shared DB connections or session cookies.
+4. **Only Permitted Cross-Perimeter Channel (Optional Signed Consent Bridge)**:
+   - HMAC-SHA256 signed, client-consented, zero-raw-PAN `TLCG-` (24h read-only Capital Gains) and `TLSSO-` (60s practitioner ticket) tokens via `TAXLEGAL_BRIDGE_SIGNING_SECRET`. Zero shared DB connections or session cookies. The bridge is **optional** and degrades gracefully to 100% standalone TaxLegal operation when absent or unreachable.
 
 ---
+
+## Addendum (RCP v1.4.0 — December 29, 2026): TaxLegal Independent v2.0 Policy & SOP Charter Synchronization
+
+- **Independent `v2.0.0` Charter (`TAXLEGAL-POL-SOP-2026-01 v2.0.0`)**: TaxLegal now maintains its own standalone 4-document Policy & SOP suite (`SOP-TL-01`–`SOP-TL-07`), workspace agent rules (`TL-GOV v2.0`, `TL-INFRA v1.0`), automated policy enforcer (`scripts/enforce-taxlegal-policy.mjs`), live JSON registry (`/api/system/policy-sop`), and in-app Charter dialog.
+- **Session & KMS Vault Hardening**: Reflects Firebase Hosting's required host-only **`__session`** cookie (`SameSite=Lax`, `/api` `private, no-store`) and hardware-backed Cloud KMS keyring **`taxlegal-vault/vault-kek`**.
+- **Website Legal Page Alignment**: FintekPro's public website pages (`/terms`, `/privacy`, `/refund-policy`, `/disclaimer`, and global footer) explicitly demarcate the independent TaxLegal, UpRank, and Gurukul perimeters.
 
 ## Addendum (RCP v1.3.0 — December 2026): Updated Statutory SOP Registry, TaxLegal & UpRank Perimeter Separation
 

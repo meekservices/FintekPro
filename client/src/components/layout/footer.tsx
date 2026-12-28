@@ -549,6 +549,9 @@ export function Footer() {
 							<p>
 								FintekPro operates strictly in accordance with SEBI (Investment Advisers) Regulations, 2013, RBI Payment Aggregator Guidelines, and CCPA Dark Patterns Prevention Guidelines, 2023. Client fees are 100% transparent and inclusive of applicable 18% GST with zero hidden checkout markups.
 							</p>
+							<p>
+								Standalone B2B statutory practice software (<a href="https://taxlegal.fintekpro.com" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">taxlegal.fintekpro.com</a>, governed independently by <code>TAXLEGAL-POL-SOP-2026-01 v2.0.0</code> under ICAI, ICSI, and BCI technology-enabler rules) and independent education platforms (<code>uprank.fintekpro.com</code>, <code>gurukul.fintekpro.com</code>) operate outside FintekPro's retail securities-intermediary perimeter under their own standalone Policies &amp; SOPs.
+							</p>
 						</div>
 					</div>
 

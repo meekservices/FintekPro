@@ -211,3 +211,12 @@ FintekPro maintains an administrative, hardware-backed **Global AI Kill-Switch**
 *Approved by the FintekPro Legal, Regulatory & Technology Governance Council*  
 *Document Ref: FINTEKPRO-MR-AICF-2026-V1*
 
+---
+
+## 10. Independent Satellite AI Governance Carve-Out — `TaxLegal TL-AI v1.0`
+
+`MR-AICF` and `FASP-AI` govern AI workflows strictly inside FintekPro's regulated wealth, broking, advisory, and lending perimeter (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`). Standalone **`TaxLegal by FintekPro` (`taxlegal.fintekpro.com`)** operates independently under **`TL-AI v1.0`** (`TAXLEGAL-POL-SOP-2026-01 v2.0.0`, `TAXLEGAL-SOP-SEC-2026-03`):
+- **Deterministic Tax/Audit/Legal Primacy** with human licensed COP / Bar sign-off (never auto-files returns or pleadings).
+- **Practice-Safe PII Masking**: Masks PAN, Aadhaar, and account-context Bank Account numbers; **preserves** ITD DINs, GSTN ARNs, MCA SRNs, IFSC codes, and verbatim legal/contractual clauses (no `FASP-AI` phrase-scrubbing).
+- **Zero Cross-Tenant Training & Precedent Guard**: Enforces **BSA 2023 Sec. 132–134** chamber privilege, ZDR enterprise LLM calls, and hard exclusion of `overruled` judicial precedents.
+

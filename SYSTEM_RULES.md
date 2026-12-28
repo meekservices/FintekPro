@@ -491,6 +491,11 @@ FintekPro enforces the strict statutory negative list ("What CANNOT Be Done") ac
    - ❌ CANNOT process client data without explicit, unbundled, itemized consent notices.
 5. **Enforcement**: 100% adherence, zero tolerance. All checkout, pricing, marketing, and partner endpoints must run through the `RegulatoryProhibitionEngine` pre-flight gate.
 
+35. INDEPENDENT SATELLITE GOVERNANCE CARVE-OUT (TAXLEGAL v2.0 · UPRANK · GURUKUL)
+FintekPro's retail SEBI/RBI/AMFI/FASP-AI rules govern `fintekpro.com`, `partner.fintekpro.com`, and `admin.fintekpro.com` exclusively.
+- **TaxLegal (`FintekPro-TaxLegal` / `taxlegal.fintekpro.com`)** operates independently under its own **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** (`SOP-TL-01`–`SOP-TL-07`), `TL-AI v1.0`, `TL-GOV v2.0`, `TL-INFRA v1.0`, host-only `__session` cookie, Cloud KMS `taxlegal-vault/vault-kek`, and standalone enforcer `scripts/enforce-taxlegal-policy.mjs`. Never re-import FintekPro retail SEBI/`FASP-AI` constraints into TaxLegal or couple `taxlegal_db` with `fintekpro`.
+- **UpRank (`uprank.fintekpro.com`)** and **Gurukul (`gurukul.fintekpro.com`)** operate independently outside FintekPro's regulated wealth perimeter under their own standalone policies and isolated databases (`academy_db`, `gurukul_db`).
+
 
 
 

@@ -1,8 +1,8 @@
 # Standard Operating Procedure (SOP): DPDP Data Privacy & LLM Sanitization Firewall
 
 **Document Code**: `FINTEK-SOP-DPDP-LLM-2026-02`  
-**Standard Version**: SOP-DPDP-1.1.0  
-**Effective Date**: November 2026  
+**Standard Version**: SOP-DPDP-1.2.0  
+**Effective Date**: December 29, 2026  
 **Governing Authorities**: Digital Personal Data Protection Act, 2023 (DPDP Act), Data Protection Board of India (DPBI), and Ministry of Electronics and Information Technology (MeitY)  
 **Applicability**: Software Engineering, Security Operations, Data Protection Officer (DPO), Customer Support, AI Engineering  
 
@@ -147,3 +147,13 @@ flowchart TD
        }
      }
      ```
+
+---
+
+## 8. Perimeter Carve-Out: Independent TaxLegal Data Processor & `TL-AI v1.0` Firewall (`TAXLEGAL-SOP-SEC-2026-03`)
+
+This SOP (`SOP-DPDP-1.2.0`, SDF / `FASP-AI`) governs **`fintekpro.com`** and **`partner.fintekpro.com`** exclusively. Standalone **`taxlegal.fintekpro.com`** (`FintekPro-TaxLegal`, `taxlegal-app`, `taxlegal_db`) operates independently under **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** and **`TAXLEGAL-SOP-SEC-2026-03`** (`SOP-TL-04` & `SOP-TL-06`):
+
+1. **DPDP Role Reversal**: The **CA Firm, CS Firm, or Advocate Chamber** is the **Data Fiduciary** (and privileged counsel under **BSA 2023 Sec. 132–134**); TaxLegal acts strictly as a **Contracted B2B Data Processor**.
+2. **Cloud KMS Hardware Vault**: Client ITD/GSTN/TRACES/MCA portal credentials are envelope-encrypted using per-credential AES-256-GCM DEKs wrapped by Google Cloud KMS (`projects/fintekpro/locations/asia-south1/keyRings/taxlegal-vault/cryptoKeys/vault-kek`), with **8-year SA 230 / IT Act Sec. 149 WORM retention** on working papers and immediate credential purge on mandate termination.
+3. **`TL-AI v1.0` Practice-Safe Firewall**: Masks **PAN**, **Aadhaar**, and **account-context Bank Account numbers** while preserving **ITD DINs**, **GSTN ARNs**, **MCA SRNs**, **IFSC codes**, and verbatim legal/contractual clauses (zero `FASP-AI` phrase-scrubbing).

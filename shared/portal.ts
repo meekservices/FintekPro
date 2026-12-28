@@ -75,8 +75,16 @@ export const TAXLEGAL_ISOLATION_POLICY = {
   attribution: 'Powered by FintekPro',
   domain: 'taxlegal.fintekpro.com',
   boundaryHeader: 'taxlegal-isolated',
+  compliancePerimeter: 'b2b_professional_practice_saas',
+  policyDocumentCode: 'TAXLEGAL-POL-SOP-2026-01',
+  policyVersion: '2.0.0',
+  aiGovernanceStandard: 'TL-AI v1.0',
+  independentFromFintekProPolicy: true,
+  governingBodies: ['ICAI', 'ICSI', 'BCI'] as const,
+  dpdpRole: 'data_processor',
+  privilegeStandard: 'BSA_2023_SEC_132',
   nonSolicitationGuarantee:
-    'Practice client rosters, working papers, and encrypted ITD/GSTN/MCA portal credentials are logically isolated from wealth distribution and never used for cross-selling.',
+    'Practice client rosters, working papers, privileged legal matters (BSA 2023 Sec. 132), and encrypted ITD/GSTN/MCA portal credentials are strictly isolated from wealth distribution. Zero fee-splitting, zero solicitation (BCI Rule 36 / ICAI / ICSI), and zero cross-selling.',
   isolatedApiPrefixes: ['/api/ca', '/api/legal-library', '/api/tax-law'] as const,
   isolatedSchemaPrefixes: ['ca_', 'legal_'] as const,
 } as const;

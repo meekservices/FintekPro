@@ -202,13 +202,15 @@ Every commercial FintekPro website, marketing landing page, and web application 
    - **Offline Constant-Time Verification**: UpRank validates tokens exclusively offline (`verifySignedPartnerAumCoupon()` with constant-time signature comparison and expiry check), making **zero runtime API or database calls** back to FintekPro.
 
 ### SOP-FEES-09: Ring-Fenced TaxLegal B2B Practice SaaS Billing (ICAI / ICSI / BCI Fee-Splitting Prohibition & SEBI CeFCoM Exemption)
-1. **Objective**: Segregate B2B practice-management SaaS subscriptions on **`TaxLegal by FintekPro` (`taxlegal.fintekpro.com`)** from regulated FintekPro retail advisory/distribution revenues and comply strictly with **ICAI**, **ICSI**, and **BCI** ethics rules.
+1. **Objective**: Segregate B2B practice-management SaaS subscriptions on **`TaxLegal by FintekPro` (`taxlegal.fintekpro.com`)** — governed independently under **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** & **`SOP-TL-05` (`TAXLEGAL-SOP-OPS-2026-02`)** — from regulated FintekPro retail advisory/distribution revenues and comply strictly with **ICAI**, **ICSI**, and **BCI** ethics rules.
 2. **Flat SaaS Subscription Only (Zero Fee-Splitting)**:
    - TaxLegal bills flat monthly/annual tiers (`Practice Starter`, `Practice Professional`, `Firm & Chamber Enterprise Cockpit`) under **SAC `998315`** with **18% GST** (CGST+SGST intra-state / IGST inter-state) and **B2B GSTIN Input Tax Credit** invoicing, persisted solely in isolated `taxlegal_db`.
    - Percentage shares of CA audit fees, CS secretarial fees, or Advocate litigation/contingency fees are **strictly prohibited** under *CA Act 1949 First Schedule Part I Cl. (2)*, *CS Act 1980*, and *BCI Rules Part VI Ch. II*.
-3. **Exemption from Retail SEBI IA Fee Rules**:
+3. **Separation from Practitioner-to-Client Practice ERP Invoicing**:
+   - Client fee invoices issued inside TaxLegal's Wave 4 Practice ERP (`ca_practice_invoices`) belong strictly to the issuing CA, CS, or Law Firm (implementing **CGST Rule 46** sequential tax invoicing, **Rule 33 Pure-Agent** zero-GST statutory challans, **Advocate Legal Services RCM u/s 9(3)**, and **CBDT Circular 23/2017 Sec. 194J TDS** on GST-exclusive fees only) — never commingled with platform SaaS or FintekPro wealth revenue.
+4. **Exemption from Retail SEBI IA Fee Rules**:
    - Because TaxLegal is B2B software sold to licensed practitioners — **not** investment advisory sold to retail investors — it is **exempt** from SEBI IA Regulation 15A fee caps (₹1.25L / 2.5% AUA), 2-quarter advance caps, and the SEBI CeFCoM portal mandate.
-4. **Consumer & Payment Hygiene**:
+5. **Consumer & Payment Hygiene**:
    - Full GST breakup displayed upfront (CCPA Dark Patterns Prevention 2023 — zero drip pricing, zero pre-checked renewals); recurring e-mandates provide initial AFA, **24-hour pre-debit notifications**, and 1-click self-service cancellation via RBI-authorized Payment Aggregators.
 
 ---
@@ -236,8 +238,8 @@ flowchart TD
 
 ## Addendum (v1.3.0 — December 2026): TaxLegal B2B Practice SaaS & UpRank Ring-Fenced Commercialization
 
-1. **TaxLegal B2B Practice SaaS Segregation (`SOP-FEES-09`)**:
-   - Practice SaaS billing for Chartered Accountants (**ICAI**), Company Secretaries (**ICSI**), and Advocates (**BCI**) runs exclusively on standalone **`taxlegal.fintekpro.com`** backed by isolated `taxlegal_db` (`CAT-PRACTICE-SAAS`, `SAC 998315`, 18% GST with B2B GSTIN ITC).
+1. **TaxLegal B2B Practice SaaS Segregation (`SOP-FEES-09` · `TAXLEGAL-POL-SOP-2026-01 v2.0.0` · `SOP-TL-05`)**:
+   - Practice SaaS billing for Chartered Accountants (**ICAI**), Company Secretaries (**ICSI**), and Advocates (**BCI**) runs exclusively on standalone **`taxlegal.fintekpro.com`** backed by isolated `taxlegal_db` (`CAT-PRACTICE-SAAS`, `SAC 998315`, 18% GST with B2B GSTIN ITC), separate from Wave 4 practitioner-to-client invoices (`Rule 46`, `Rule 33` Pure-Agent, `Sec. 9(3)` RCM, `CBDT Circ. 23/2017 Sec. 194J`).
    - Strictly exempt from SEBI IA fee caps & CeFCoM; strictly prohibited from percentage fee-splitting or commingling with FintekPro wealth/advisory revenues.
 
 ### Prior Addendum (v1.2.0 — December 2026): UpRank by FintekPro (`uprank.fintekpro.com`) Ring-Fenced Commercialization & Zero-PII Partner Perk Governance

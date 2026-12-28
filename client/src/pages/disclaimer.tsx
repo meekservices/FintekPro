@@ -55,7 +55,7 @@ export default function InvestmentDisclaimer() {
 							and other regulatory bodies.
 						</p>
 						<p className="text-sm text-muted-foreground mt-2">
-							Last updated: January 3, 2026
+							Last updated: December 29, 2026
 						</p>
 					</div>
 
@@ -636,6 +636,42 @@ export default function InvestmentDisclaimer() {
 								</div>
 							</CardContent>
 						</Card>
+
+						<Card className="border border-border/80 bg-card text-card-foreground shadow-sm">
+							<CardHeader>
+								<CardTitle className="flex items-center">
+									<Scale className="w-5 h-5 mr-2 text-sky-600" />
+									Regulatory Perimeter &amp; Independent Practice Software
+									Demarcation
+								</CardTitle>
+							</CardHeader>
+							<CardContent className="space-y-3 text-sm text-muted-foreground">
+								<p>
+									SEBI IA/AMFI registrations (<code>INA000017842</code>,{" "}
+									<code>BASL 1982</code>, <code>ARN-184920</code>), SEBI SCORES,
+									SMART ODR, and the securities market-risk disclosures on this
+									page govern FintekPro's regulated investment and distribution
+									platform (<code>fintekpro.com</code> &amp;{" "}
+									<code>partner.fintekpro.com</code>).
+								</p>
+								<p>
+									Standalone B2B statutory practice software on{" "}
+									<a
+										href="https://taxlegal.fintekpro.com"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="text-blue-600 underline font-medium"
+									>
+										taxlegal.fintekpro.com
+									</a>{" "}
+									operates independently for licensed Chartered Accountants
+									(ICAI), Company Secretaries (ICSI), and Advocates (BCI) under{" "}
+									<code>TAXLEGAL-POL-SOP-2026-01 v2.0.0</code>. It is technology
+									infrastructure only — not a CA firm, CS firm, Law Firm, or
+									SEBI securities intermediary.
+								</p>
+							</CardContent>
+						</Card>
 					</div>
 
 					<div className="mt-12 text-center space-y-4">
@@ -646,7 +682,7 @@ export default function InvestmentDisclaimer() {
 							</p>
 						</div>
 						<p className="text-sm text-muted-foreground">
-							This disclaimer is effective as of January 3, 2026. Updated as
+							This disclaimer is effective as of December 29, 2026. Updated as
 							required by regulatory changes.
 						</p>
 						<div className="flex justify-center gap-4 text-sm">

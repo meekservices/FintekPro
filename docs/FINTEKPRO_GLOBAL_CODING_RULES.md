@@ -111,3 +111,11 @@ All commercial fee checkout, subscription engines, pricing tables, and payment g
 - **SEBI Fee Cap Verification Gate**: In advisory/research workflows, [`fee-calculator-service.ts`](file:///Users/sangrammohanty/Documents/GitHub/FintekPro/server/services/fee-calculator-service.ts) must programmatically verify that cumulative client family fees do not exceed statutory limits (₹1.25L fixed or 2.5% AUA; max 6-month advance) and offer CeFCoM.
 - **GST Invoicing**: Successful transactions must automatically generate a compliant GST Tax Invoice with SAC 9971/9983, GSTIN, and place of supply breakdown.
 
+---
+
+## 10. Independent Satellite Platform Policy & SOP Demarcation (GCR SAT-GOV v1.0)
+
+FintekPro's `GCR v1.0`, `FASP-AI v1.0`, and retail SEBI/RBI/AMFI policies apply strictly to `FintekPro` (`fintekpro-app`, `fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`).
+- **TaxLegal by FintekPro (`FintekPro-TaxLegal` / `taxlegal.fintekpro.com`)** is an independently governed B2B Statutory & Legal Practice SaaS platform operating under **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** (`SOP-TL-01`–`SOP-TL-07`), `TL-AI v1.0`, `TL-GOV v2.0`, `TL-INFRA v1.0`, and `scripts/enforce-taxlegal-policy.mjs` (`taxlegal-app`, `taxlegal_db`, `__session`, Cloud KMS `taxlegal-vault/vault-kek`). Cross-perimeter interaction is restricted exclusively to the optional HMAC-SHA256 `TLCG-` / `TLSSO-` bridge (`TAXLEGAL_BRIDGE_SIGNING_SECRET`).
+- **UpRank (`uprank.fintekpro.com`)** and **Gurukul (`gurukul.fintekpro.com`)** remain strictly isolated under their own independent policies and databases (`academy_db`, `gurukul_db`).
+

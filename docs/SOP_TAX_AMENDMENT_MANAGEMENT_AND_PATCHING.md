@@ -1,8 +1,8 @@
 # Standard Operating Procedure (SOP): Income Tax Statutory Amendment Ingestion & Patching
 
 **Document Code**: `FINTEK-SOP-TAX-AMD-2026-01`  
-**Standard Version**: SOP-TAX-1.0.0  
-**Effective Date**: November 2026  
+**Standard Version**: SOP-TAX-1.1.0  
+**Effective Date**: December 29, 2026  
 **Governing Authorities**: Central Board of Direct Taxes (CBDT), Ministry of Finance, Institute of Chartered Accountants of India (ICAI), & SEBI (AI/ML Advisory Framework)  
 **Applicability**: Tax Engineering Desk, Compliance Officers, Head of Direct Taxation, Partner CAs, AI Governance Committee  
 
@@ -93,4 +93,11 @@ To prevent retrospective contamination of historical cases, all calculation engi
 - **Zero Hardcoded Ad-Hoc Adjustments**: Modifying tax slabs or rates directly inside controller route handlers or UI components is strictly prohibited.
 - **Zero LLM Hallucinated Rates**: Generative AI tools must never compute statutory tax liability or invent tax relief provisions; all computations must be executed by the deterministic `taxAmendmentService` and `indianTaxCalculator`.
 - **No Unversioned Overwrites**: Existing statutory rules for older Assessment Years must never be overwritten; new rules must be appended with distinct effective date windows.
+
+---
+
+## 7. Perimeter Demarcation with Standalone TaxLegal Corpus SOP (`TAXLEGAL-SOP-CORPUS-2026-01 v2.0.0`)
+
+- **FintekPro (`fintekpro.com`, this SOP)**: Governs in-perimeter retail investor Capital Gains & wealth tax calculators — including the deterministic read-only Capital Gains engine backing client-consented `TLCG-` bridge tokens.
+- **TaxLegal (`taxlegal.fintekpro.com`, independent)**: Practitioner statutory filing, audit, corporate-law, and litigation engines (`3CA/3CB-3CD`, `ITR-1..4`/`ITR-U`, `TDS 24Q–27EQ`/OLTAS `.csi`, `GSTR-1/3B/9C`, `IT Act 1961 ↔ 2025`, `BNS/BNSS/BSA`, `ICSI SS-1/SS-2`/`MR-3`, `Form 35/36/APL-01`, and `overruled`-precedent citator blocking) are governed independently inside `FintekPro-TaxLegal` under **`TAXLEGAL-SOP-CORPUS-2026-01 v2.0.0`** (`TAXLEGAL-POL-SOP-2026-01 v2.0.0`).
 
