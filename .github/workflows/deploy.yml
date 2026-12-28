@@ -130,7 +130,7 @@ jobs:
             --liveness-probe=initialDelaySeconds=30,periodSeconds=15,timeoutSeconds=5,failureThreshold=3,httpGet.port=8080,httpGet.path=/api/health \
             --allow-unauthenticated \
             --set-env-vars="NODE_ENV=production,NODE_OPTIONS=--max-old-space-size=3072,DEBUG_SUBDOMAIN=false,CUSTOM_DOMAIN=fintekpro.com,RUN_STARTUP_MIGRATIONS=false,RUN_BACKGROUND_SCHEDULERS=false,PRIVATE_OBJECT_DIR=gs://fintekpro-documents/private,ALLOW_TESTER_BYPASS=false" \
-            --set-secrets="\
+            --update-secrets="\
               ${REDIS_SECRET_FLAG}\
               GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON=GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON:latest,\
               GOOGLE_WORKSPACE_DOMAIN=GOOGLE_WORKSPACE_DOMAIN:latest,\
@@ -200,7 +200,8 @@ jobs:
               EXPLORIUM_WEBHOOK_SECRET=EXPLORIUM_WEBHOOK_SECRET:latest,\
               PROBE42_API_KEY=PROBE42_API_KEY:latest,\
               UPSTOX_ACCESS_TOKEN=UPSTOX_ACCESS_TOKEN:latest,\
-              UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest"
+              UPSTOX_TOKEN_ISSUED_AT=UPSTOX_TOKEN_ISSUED_AT:latest,\
+              TAXLEGAL_BRIDGE_SIGNING_SECRET=TAXLEGAL_BRIDGE_SIGNING_SECRET:latest"
 
       # 2. Deploy Firebase Hosting strictly AFTER schema migrations and Cloud Run backend succeed
       #    (Python service is deployed independently by deploy-python.yml to prevent secret/revision races)
