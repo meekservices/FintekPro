@@ -150,6 +150,8 @@ When translating portfolio weights into live Demat orders via Upstox:
    - IRD (`FINTEK-POL-SOP-IRD-2026-01`): ₹200 Crore / 3% OI ceilings + DV01 duration hedging governance.
 3. **Operational SLA Watchdog (`CLOUD_RUN_JOB_SLAS`)**:
    - Dead-man's-switch monitoring across all 10 scheduled Cloud Run Jobs (including `fintekpro-prop-algo-paper`, `fintekpro-rebalance`, `fintekpro-premarket-watchdog`, and `fintekpro-compliance`).
+4. **Independent Satellite Risk Perimeter Exclusion**:
+   - Portfolio suitability, LTV, prop-desk capital caps, and exchange risk controls under this policy govern FintekPro's regulated financial perimeter (`fintekpro-app`) exclusively and never cross-collateralize or apply to standalone **Gurukul** (`gurukul-app` / `gurukul_db`), **UpRank** (`academy-app` / `academy_db`), or **TaxLegal** (`taxlegal-app` / `taxlegal_db`).
 
 ---
 

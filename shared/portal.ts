@@ -89,6 +89,53 @@ export const TAXLEGAL_ISOLATION_POLICY = {
   isolatedSchemaPrefixes: ['ca_', 'legal_'] as const,
 } as const;
 
+/**
+ * Isolation metadata for independent UpRank by FintekPro continuing education platform.
+ * Purpose: Provide a canonical typed policy descriptor for UpRank's out-of-perimeter boundary.
+ */
+export const UPRANK_ISOLATION_POLICY = {
+  productName: 'UpRank',
+  attribution: 'By FintekPro',
+  domain: 'uprank.fintekpro.com',
+  legacyDomain: 'academy.fintekpro.com',
+  compliancePerimeter: 'out_of_perimeter_continuing_education',
+  policyDocumentCode: 'UPRANK-POL-SOP-2026-01',
+  policyVersion: '1.0.0',
+  independentFromFintekProPolicy: true,
+  database: 'academy_db',
+  cloudRunService: 'academy-app',
+  firebaseSite: 'academy-fintekpro',
+  permittedBridge: 'offline_hmac_upr5cr_coupon_zero_pii',
+} as const;
+
+/**
+ * Isolation metadata for independent Gurukul by FintekPro K-12 & Beyond-12 academic platform.
+ * Purpose: Provide a canonical typed policy descriptor for Gurukul's DPDP Sec. 9 child-safe boundary.
+ */
+export const GURUKUL_ISOLATION_POLICY = {
+  productName: 'Gurukul',
+  attribution: 'By FintekPro',
+  domain: 'gurukul.fintekpro.com',
+  compliancePerimeter: 'out_of_perimeter_k12_academic_education',
+  policyDocumentCode: 'GURUKUL-OPS-SOP',
+  policyVersion: '1.0.0',
+  aiGovernanceStandard: 'AI_SAFETY_AND_INTEGRITY_POLICY v1.0.0',
+  dpdpChildSafetySection: 'DPDP_2023_SEC_9',
+  independentFromFintekProPolicy: true,
+  database: 'gurukul_db',
+  cloudRunService: 'gurukul-app',
+  publisherJob: 'gurukul-youtube-publisher',
+  firebaseSite: 'gurukul-fintekpro',
+  permittedBridge: 'zero_pii_federated_telemetry_and_grkref_coupon',
+} as const;
+
+/** Unified registry of all three independently governed satellite platform boundaries. */
+export const SATELLITE_ISOLATION_POLICIES = {
+  taxlegal: TAXLEGAL_ISOLATION_POLICY,
+  uprank: UPRANK_ISOLATION_POLICY,
+  gurukul: GURUKUL_ISOLATION_POLICY,
+} as const;
+
 export function resolvePortalType(subdomain: string): PortalType {
   switch (subdomain) {
     case 'partner': return PortalType.PARTNER;

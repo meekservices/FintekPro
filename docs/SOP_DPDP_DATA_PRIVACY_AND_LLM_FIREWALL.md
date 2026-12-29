@@ -1,7 +1,7 @@
 # Standard Operating Procedure (SOP): DPDP Data Privacy & LLM Sanitization Firewall
 
 **Document Code**: `FINTEK-SOP-DPDP-LLM-2026-02`  
-**Standard Version**: SOP-DPDP-1.2.0  
+**Standard Version**: SOP-DPDP-1.3.0  
 **Effective Date**: December 29, 2026  
 **Governing Authorities**: Digital Personal Data Protection Act, 2023 (DPDP Act), Data Protection Board of India (DPBI), and Ministry of Electronics and Information Technology (MeitY)  
 **Applicability**: Software Engineering, Security Operations, Data Protection Officer (DPO), Customer Support, AI Engineering  
@@ -150,10 +150,23 @@ flowchart TD
 
 ---
 
-## 8. Perimeter Carve-Out: Independent TaxLegal Data Processor & `TL-AI v1.0` Firewall (`TAXLEGAL-SOP-SEC-2026-03`)
+## 8. Perimeter Carve-Outs: Independent Satellite Platforms (`TaxLegal` · `UpRank` · `Gurukul`)
 
-This SOP (`SOP-DPDP-1.2.0`, SDF / `FASP-AI`) governs **`fintekpro.com`** and **`partner.fintekpro.com`** exclusively. Standalone **`taxlegal.fintekpro.com`** (`FintekPro-TaxLegal`, `taxlegal-app`, `taxlegal_db`) operates independently under **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** and **`TAXLEGAL-SOP-SEC-2026-03`** (`SOP-TL-04` & `SOP-TL-06`):
+This SOP (`SOP-DPDP-1.3.0`, SDF / `FASP-AI`) governs **`fintekpro.com`**, **`partner.fintekpro.com`**, and **`admin.fintekpro.com`** exclusively. The three separated satellite platforms operate under their own independent DPDP privacy and AI firewall policies:
 
+### 8.1 TaxLegal Data Processor & `TL-AI v1.0` Firewall (`TAXLEGAL-SOP-SEC-2026-03`)
+Standalone **`taxlegal.fintekpro.com`** (`FintekPro-TaxLegal`, `taxlegal-app`, `taxlegal_db`) operates independently under **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** and **`TAXLEGAL-SOP-SEC-2026-03`** (`SOP-TL-04` & `SOP-TL-06`):
 1. **DPDP Role Reversal**: The **CA Firm, CS Firm, or Advocate Chamber** is the **Data Fiduciary** (and privileged counsel under **BSA 2023 Sec. 132–134**); TaxLegal acts strictly as a **Contracted B2B Data Processor**.
 2. **Cloud KMS Hardware Vault**: Client ITD/GSTN/TRACES/MCA portal credentials are envelope-encrypted using per-credential AES-256-GCM DEKs wrapped by Google Cloud KMS (`projects/fintekpro/locations/asia-south1/keyRings/taxlegal-vault/cryptoKeys/vault-kek`), with **8-year SA 230 / IT Act Sec. 149 WORM retention** on working papers and immediate credential purge on mandate termination.
 3. **`TL-AI v1.0` Practice-Safe Firewall**: Masks **PAN**, **Aadhaar**, and **account-context Bank Account numbers** while preserving **ITD DINs**, **GSTN ARNs**, **MCA SRNs**, **IFSC codes**, and verbatim legal/contractual clauses (zero `FASP-AI` phrase-scrubbing).
+
+### 8.2 UpRank Independent Learner Privacy (`UPRANK-POL-SOP-2026-01 v1.0.0`)
+Standalone **`uprank.fintekpro.com`** (`FintekPro-Academy`, `academy-app`, `academy_db`) operates strictly outside FintekPro's regulated SDF/KYC perimeter:
+1. **Minimal Non-KYC Data**: Stores learner email/account, exam progress, `UPR-` certificates (legacy `FPA-` continuity), and billing metadata only — **zero** PAN, Aadhaar, demat, bank, or portfolio PII.
+2. **Zero Shared Identity**: No FintekPro SSO, cookies, CORS, or WebAuthn; partner ₹5 Cr AUM 40% coupons (`UPR5CR-`) carry **zero PII** and are verified offline via HMAC-SHA256 (`UPRANK_COUPON_SIGNING_SECRET`).
+
+### 8.3 Gurukul DPDP Act 2023 Section 9 Child-Safety Privacy (`PRIVACY_AND_DPDP_POLICY.md`)
+Standalone **`gurukul.fintekpro.com`** (`Gurukul`, `gurukul-app`, `gurukul_db` / `gurukul_user` hosted in `asia-south1`) enforces dedicated minor-protection rules under **DPDP Act, 2023 Section 9**:
+1. **Verifiable Parental Consent (<18)**: Learners under 18 (Bal Vatika, Primary, Middle, Secondary) require parent or legal guardian consent.
+2. **Zero Behavioral Tracking & Zero Sensitive KYC**: Zero third-party ad trackers, behavioral profiling, or targeted ads; zero collection/storage of PAN, Aadhaar, or bank credentials; `scrypt` salted password hashing and `HttpOnly; Secure; SameSite=Lax` cookies.
+3. **Parental Rights & Zero-PII Bridges**: Verified parental deletion requests (`privacy@fintekpro.com`) are honored within **7 working days**. Cross-perimeter communication with FintekPro is strictly limited to **zero-PII federated telemetry** (`GURUKUL_PUBLISHER_API_KEY`) and stateless `GRKREF-` referral tokens.

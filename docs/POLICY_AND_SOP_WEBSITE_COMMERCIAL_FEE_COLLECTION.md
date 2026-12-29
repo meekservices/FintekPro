@@ -101,6 +101,7 @@ flowchart TD
 | **CAT-EOP** | Direct Mutual Fund Execution Services | SEBI EOP Regulations 2023, AMFI | Capped transaction/subscription fee under EOP guidelines | Exchange / MFU / AMC approved payment aggregator routes |
 | **CAT-DIST** | Regular Mutual Funds / Insurance / Corporate Bonds | SEBI Mutual Fund Regs, IRDAI, PFRDA | **Zero client fee**; Distribution fee earned solely from AMC/Issuer | Direct client payment strictly routed to AMC/Issuer escrow |
 | **CAT-EDTECH-OUT** | Out-of-Perimeter Ring-Fenced EdTech (**UpRank by FintekPro** — `uprank.fintekpro.com`) | Contract Act, Consumer Protection 2019, CCPA Dark Patterns 2023, GST SAC 9992 / 9983 | Independent CE/Pro Pass fees (e.g., `UPRANK_CE_ANNUAL` ₹1,999 + 18% GST); zero advisory/distribution bundling; optional zero-PII 40% partner coupon (`UPR5CR-`) | Independent `uprank.fintekpro.com` checkout (`academy_db`, `UPR_` order IDs) via RBI-authorized PA (Cashfree PG HMAC webhook) |
+| **CAT-GURUKUL-OUT** | Out-of-Perimeter K-12 & Beyond-12 Academic Platform (**Gurukul by FintekPro** — `gurukul.fintekpro.com`) | Contract Act, Consumer Protection 2019, CCPA Dark Patterns 2023, DPDP Act 2023 Sec. 9 (Minors), GST SAC 9992 | Free / Plus Monthly ₹299 / Plus Annual ₹2,999 / Family Annual ₹4,999 (all inclusive of 18% GST); 7-day full refund (first-time paid); zero advisory/distribution bundling | Independent `gurukul.fintekpro.com` checkout (`gurukul_db`, `GRK_` order IDs) via Cashfree PG (primary) + PhonePe PG (failover) with HMAC/checksum verification |
 
 ---
 
@@ -213,6 +214,19 @@ Every commercial FintekPro website, marketing landing page, and web application 
 5. **Consumer & Payment Hygiene**:
    - Full GST breakup displayed upfront (CCPA Dark Patterns Prevention 2023 — zero drip pricing, zero pre-checked renewals); recurring e-mandates provide initial AFA, **24-hour pre-debit notifications**, and 1-click self-service cancellation via RBI-authorized Payment Aggregators.
 
+### SOP-FEES-10: Ring-Fenced Gurukul K-12 & Beyond-12 Academic Subscription Billing, Cashfree/PhonePe Failover, 7-Day Refund & Zero-PII Referral Coupon SOP
+1. **Objective**: Maintain strict billing, database, child-safety, and regulatory segregation between FintekPro's regulated wealth/distribution revenues and independent **Gurukul by FintekPro (`gurukul.fintekpro.com`)** academic subscriptions (`GURUKUL-OPS-SOP v1.0`, `TERMS_AND_REFUND_POLICY.md`, `PRIVACY_AND_DPDP_POLICY.md`).
+2. **Independent Checkout, Pricing & 18% GST Transparency (`gurukul_db`)**:
+   - All paid Gurukul plans (**Plus Monthly** ₹299/mo, **Plus Annual** ₹2,999/yr, **Family Annual** ₹4,999/yr for up to 3 children — all inclusive of 18% GST under **SAC `9992`**) execute solely on `gurukul.fintekpro.com`, persisted in isolated `gurukul_db` using **`GRK_`** prefixed order IDs.
+   - Zero bundling with FintekPro advisory, broking, or mutual fund distribution; zero PAN, Aadhaar, or bank credential collection; zero ad-supported minor tiers.
+3. **Gateway Failover & Cryptographic Verification**:
+   - **Primary**: Cashfree PG (`2023-08-01`, `x-webhook-signature` HMAC verification); **Secondary/Failover**: PhonePe PG (`/pg/v1/pay`, payload checksum verification).
+   - Every checkout requires an `Idempotency-Key` header. Failover applies strictly to transient network/5xx errors; 4xx validation errors return immediately.
+4. **7-Day Full Refund Policy**:
+   - First-time paid subscribers qualify for a **100% full refund within 7 calendar days** of purchase (plus full auto-refund of duplicate/failed-activation charges), initiated within 2–3 business days to the original payment source (`support@fintekpro.com`, citing `GRK_` Order ID).
+5. **Zero-PII Referral Coupon Bridge (`GRKREF-`)**:
+   - Stateless referral tokens (`GRKREF-`) minted via authenticated Executive Desk workflows contain **zero child/parent/client PII** and require **zero** database coupling between `fintekpro` and `gurukul_db`.
+
 ---
 
 ## 5. Automated Verification & Breach Escalation Matrix
@@ -235,6 +249,13 @@ flowchart TD
 - **Level 3 (Regulatory Breach Event)**: Failure to dispatch 24-hr pre-debit notice or unauthorized pooling account $\rightarrow$ Immediate escalation to Compliance Officer; remediation within 6 hours.
 
 ---
+
+## Addendum (v1.4.0 — December 29, 2026): Unified Tri-Satellite Ring-Fenced Commercial Billing (`SOP-FEES-08`, `SOP-FEES-09`, `SOP-FEES-10`)
+
+1. **All Three Satellite Platforms Independently Billed**:
+   - **UpRank (`uprank.fintekpro.com`)**: `SOP-FEES-08` · `CAT-EDTECH-OUT` · `academy_db` · `UPR_` orders · offline zero-PII `UPR5CR-` coupons.
+   - **TaxLegal (`taxlegal.fintekpro.com`)**: `SOP-FEES-09` · `CAT-PRACTICE-SAAS` · `taxlegal_db` · `SAC 998315` · flat SaaS with zero fee-splitting & CeFCoM exemption.
+   - **Gurukul (`gurukul.fintekpro.com`)**: `SOP-FEES-10` · `CAT-GURUKUL-OUT` · `gurukul_db` · `GRK_` orders · Cashfree primary + PhonePe failover · 7-day full refund · zero minor ad-tracking · stateless zero-PII `GRKREF-` coupons.
 
 ## Addendum (v1.3.0 — December 2026): TaxLegal B2B Practice SaaS & UpRank Ring-Fenced Commercialization
 

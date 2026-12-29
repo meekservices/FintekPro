@@ -213,4 +213,11 @@ Google Cloud Memorystore for Redis is ACTIVATED in production under FP-INFRA-POL
 - Pre-trade risk counters, model portfolios, and AI rationales must be cached in Redis with explicit TTLs, while statutory audit trails are permanently committed to Cloud SQL PostgreSQL.
 - Statutory compliance is preserved: PostgreSQL remains the immutable system of record for SEBI/RBI audit trails (`ai_advisory_outputs`, `portfolio_ai_decisions`), while Redis provides sub-15ms cross-pod acceleration.
 
+30. INDEPENDENT SATELLITE PLATFORM EXCLUSION (GURUKUL · UPRANK · TAXLEGAL)
+`FASP-AI v1.0` governs AI workflows exclusively inside FintekPro's regulated wealth, broking, advisory, and lending perimeter (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`).
+- **TaxLegal (`taxlegal.fintekpro.com`, `taxlegal_db`)**: Independently governed under `TAXLEGAL-POL-SOP-2026-01 v2.0.0` and `TL-AI v1.0` (`TAXLEGAL-SOP-SEC-2026-03`).
+- **UpRank (`uprank.fintekpro.com`, `academy_db`)**: Independently governed under `UPRANK-POL-SOP-2026-01 v1.0.0` (deterministic CBT scoring & non-advisory exam prep).
+- **Gurukul (`gurukul.fintekpro.com`, `gurukul_db`)**: Independently governed under `AI_SAFETY_AND_INTEGRITY_POLICY.md v1.0.0` & `PRIVACY_AND_DPDP_POLICY.md` (`AI Guru` Socratic pedagogy, DPDP Act 2023 Sec. 9 child-safety, `gurukul-mastery-v1.0.0`).
+Zero cross-perimeter database access, SSO, or wealth-advisory cross-selling is permitted.
+
 

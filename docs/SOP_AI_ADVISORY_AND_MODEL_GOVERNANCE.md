@@ -1,8 +1,8 @@
 # Standard Operating Procedure (SOP): AI Advisory Governance & Model Risk Management
 
 **Document Code**: `FINTEK-SOP-AI-GOV-2026-01`  
-**Standard Version**: SOP-AI-1.1.0  
-**Effective Date**: December 2026 (Updated from November 2026)  
+**Standard Version**: SOP-AI-1.2.0  
+**Effective Date**: December 29, 2026 (Updated from December 2026)  
 **Governing Authorities**: SEBI (AI/ML Framework for Market Intermediaries, IA Regs 2013, RA Regs 2014) & RBI (Model Risk Management Framework)  
 **Applicability**: Engineering, AI Platform Desk, Investment Committee, Compliance Officers, Registered RIAs & RAs  
 
@@ -172,6 +172,14 @@ For regulatory inspections by SEBI, RBI, or Income Tax authorities:
    - Runs automatically every **Friday IST** (or on demand with `FORCE_QUANT_RETRAIN=true`) via `quantRetrainingPipeline.runFullRetrainingPipeline()`, retraining MVO expected returns, covariance matrices, Black-Litterman confidence calibration, and drift prediction models with non-fatal error isolation.
 3. **Dead-Man's-Switch SLA Watchdog (`CLOUD_RUN_JOB_SLAS`)**:
    - All 10 critical scheduled Cloud Run Jobs (including `fintekpro-prop-algo-paper`, `fintekpro-rebalance`, `fintekpro-picks`, `fintekpro-premarket-watchdog`, and `fintekpro-compliance`) are tracked in `server/services/job-sla-watchdog-service.ts` with deterministic staleness thresholds and `CRITICAL`/`WARNING` breach alerts.
+
+## 10. Independent Satellite AI Governance Carve-Outs (`TaxLegal` · `UpRank` · `Gurukul`)
+
+This SOP (`SOP-AI-1.2.0`), `FASP-AI`, and `AAGE` govern AI models and advisory pipelines **exclusively inside FintekPro's regulated wealth, broking, advisory, and lending perimeter** (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`). The three independently operated satellite platforms maintain separate AI governance frameworks:
+
+1. **TaxLegal by FintekPro (`taxlegal.fintekpro.com` — `TL-AI v1.0`)**: Governed independently under `TAXLEGAL-POL-SOP-2026-01 v2.0.0` & `TAXLEGAL-SOP-SEC-2026-03`. Enforces deterministic tax/audit/legal engines, practice-safe PII masking (preserving ITD DINs, GSTN ARNs, MCA SRNs, IFSC codes, and verbatim legal text), BSA 2023 Sec. 132–134 privilege isolation, and hard blocking of `overruled` precedents.
+2. **UpRank by FintekPro (`uprank.fintekpro.com` — `UPRANK-POL-SOP-2026-01 v1.0.0`)**: Deterministic CBT exam scoring (`cbt-exam-scoring-engine.ts`) and exam-prep explanations only; zero personalized investment, tax, or legal advice; zero live trade recommendations.
+3. **Gurukul by FintekPro (`gurukul.fintekpro.com` — `AI_SAFETY_AND_INTEGRITY_POLICY.md v1.0.0`)**: Socratic `AI Guru` academic tutor with deterministic mastery scoring (`gurukul-mastery-v1.0.0`), DPDP Act 2023 Sec. 9 minor-safety guardrails, ad-free learning for minors, and explicit non-advisory boundaries (zero medical, legal, or investment advice).
 
 ---
 

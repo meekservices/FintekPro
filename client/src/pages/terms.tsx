@@ -536,14 +536,50 @@ export default function TermsOfService() {
 								</div>
 								<div>
 									<h4 className="font-semibold text-foreground mb-1">
-										UpRank (uprank.fintekpro.com) &amp; Gurukul
-										(gurukul.fintekpro.com)
+										UpRank by FintekPro (
+										<a
+											href="https://uprank.fintekpro.com"
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 underline"
+										>
+											uprank.fintekpro.com
+										</a>
+										)
 									</h4>
 									<p>
-										Out-of-perimeter independent continuing-education,
-										certification-prep, and K-12/academic platforms governed by
-										their own standalone terms, privacy notices, and isolated
-										infrastructure.
+										Out-of-perimeter independent continuing-education (CE/CPE/CPD)
+										and professional certification-prep platform governed
+										independently under{" "}
+										<code>UPRANK-POL-SOP-2026-01 v1.0.0</code> on isolated
+										PostgreSQL (<code>academy_db</code>) with zero FintekPro
+										SSO, cookie, or CORS sharing. Non-advisory educational
+										content only.
+									</p>
+								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										Gurukul by FintekPro (
+										<a
+											href="https://gurukul.fintekpro.com"
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 underline"
+										>
+											gurukul.fintekpro.com
+										</a>
+										)
+									</h4>
+									<p>
+										Out-of-perimeter independent K-12 &amp; Beyond-12 academic
+										platform governed independently under{" "}
+										<code>GURUKUL-OPS-SOP v1.0</code>,{" "}
+										<code>PRIVACY_AND_DPDP_POLICY.md</code> (DPDP Act, 2023
+										Section 9 child-safety),{" "}
+										<code>TERMS_AND_REFUND_POLICY.md</code>, and{" "}
+										<code>AI_SAFETY_AND_INTEGRITY_POLICY.md</code> (Socratic{" "}
+										<strong>AI Guru</strong> academic-only tutor) on isolated
+										PostgreSQL (<code>gurukul_db</code>).
 									</p>
 								</div>
 							</CardContent>

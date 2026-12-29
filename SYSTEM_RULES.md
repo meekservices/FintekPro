@@ -494,7 +494,8 @@ FintekPro enforces the strict statutory negative list ("What CANNOT Be Done") ac
 35. INDEPENDENT SATELLITE GOVERNANCE CARVE-OUT (TAXLEGAL v2.0 · UPRANK · GURUKUL)
 FintekPro's retail SEBI/RBI/AMFI/FASP-AI rules govern `fintekpro.com`, `partner.fintekpro.com`, and `admin.fintekpro.com` exclusively.
 - **TaxLegal (`FintekPro-TaxLegal` / `taxlegal.fintekpro.com`)** operates independently under its own **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** (`SOP-TL-01`–`SOP-TL-07`), `TL-AI v1.0`, `TL-GOV v2.0`, `TL-INFRA v1.0`, host-only `__session` cookie, Cloud KMS `taxlegal-vault/vault-kek`, and standalone enforcer `scripts/enforce-taxlegal-policy.mjs`. Never re-import FintekPro retail SEBI/`FASP-AI` constraints into TaxLegal or couple `taxlegal_db` with `fintekpro`.
-- **UpRank (`uprank.fintekpro.com`)** and **Gurukul (`gurukul.fintekpro.com`)** operate independently outside FintekPro's regulated wealth perimeter under their own standalone policies and isolated databases (`academy_db`, `gurukul_db`).
+- **UpRank (`FintekPro-Academy` / `uprank.fintekpro.com`)** operates independently outside FintekPro's regulated wealth perimeter under **`UPRANK-POL-SOP-2026-01 v1.0.0`** (`academy-app`, `academy_db`, `academy-fintekpro`, `ACADEMY_SESSION_SECRET`, zero SSO/CORS/WebAuthn with `fintekpro.com`, offline zero-PII `UPR5CR-` coupons only).
+- **Gurukul (`Gurukul` / `gurukul.fintekpro.com`)** operates independently outside FintekPro's regulated wealth perimeter under **`GURUKUL-OPS-SOP v1.0`**, **`PRIVACY_AND_DPDP_POLICY.md`** (DPDP Act 2023 Sec. 9 child-safety, zero ads/tracking, zero PAN/Aadhaar/bank), **`TERMS_AND_REFUND_POLICY.md`**, and **`AI_SAFETY_AND_INTEGRITY_POLICY.md`** (`gurukul-app`, `gurukul-youtube-publisher`, `gurukul_db` / `gurukul_user`, `gurukul-fintekpro`, `@fintekprogurukul`). Never couple `gurukul_db`, `academy_db`, or `taxlegal_db` directly with `fintekpro`.
 
 
 

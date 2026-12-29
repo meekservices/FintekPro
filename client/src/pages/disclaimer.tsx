@@ -670,6 +670,38 @@ export default function InvestmentDisclaimer() {
 									infrastructure only — not a CA firm, CS firm, Law Firm, or
 									SEBI securities intermediary.
 								</p>
+								<p>
+									Independent continuing-education platform{" "}
+									<a
+										href="https://uprank.fintekpro.com"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="text-blue-600 underline font-medium"
+									>
+										uprank.fintekpro.com
+									</a>{" "}
+									operates under <code>UPRANK-POL-SOP-2026-01 v1.0.0</code> for
+									CE/CPE/CPD and exam preparation only (non-advisory; not
+									affiliated with, endorsed by, or sponsored by NISM, SEBI,
+									IRDAI, ICAI, ICSI, ICMAI, FPSB, CFA Institute, GARP, IIBF, or
+									IBBI).
+								</p>
+								<p>
+									Independent K-12 &amp; Beyond-12 academic platform{" "}
+									<a
+										href="https://gurukul.fintekpro.com"
+										target="_blank"
+										rel="noopener noreferrer"
+										className="text-blue-600 underline font-medium"
+									>
+										gurukul.fintekpro.com
+									</a>{" "}
+									operates under <code>GURUKUL-OPS-SOP v1.0</code> and{" "}
+									<code>AI_SAFETY_AND_INTEGRITY_POLICY.md</code> for academic
+									study only — <strong>AI Guru</strong> provides Socratic study
+									support and never dispenses medical, legal, or SEBI-regulated
+									investment advice.
+								</p>
 							</CardContent>
 						</Card>
 					</div>

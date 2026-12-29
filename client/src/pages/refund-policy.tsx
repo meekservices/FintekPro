@@ -507,8 +507,8 @@ export default function RefundPolicy() {
 							<CardHeader>
 								<CardTitle className="flex items-center">
 									<CreditCard className="w-5 h-5 mr-2 text-sky-600" />
-									Independent Satellite Platform Subscriptions (SOP-FEES-08
-									&amp; SOP-FEES-09)
+									Independent Satellite Platform Subscriptions (SOP-FEES-08,
+									SOP-FEES-09 &amp; SOP-FEES-10)
 								</CardTitle>
 							</CardHeader>
 							<CardContent className="space-y-4 text-sm text-muted-foreground">
@@ -530,13 +530,52 @@ export default function RefundPolicy() {
 								</div>
 								<div>
 									<h4 className="font-semibold text-foreground mb-1">
-										UpRank by FintekPro (uprank.fintekpro.com)
+										UpRank by FintekPro (
+										<a
+											href="https://uprank.fintekpro.com"
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 underline"
+										>
+											uprank.fintekpro.com
+										</a>
+										)
 									</h4>
 									<p>
 										Independent continuing-education and certification
-										subscriptions are billed separately on{" "}
-										<code>academy_db</code> under UpRank's standalone refund and
-										commercial policy.
+										subscriptions (<code>UPR_</code> order IDs, Cashfree PG HMAC
+										webhook, optional zero-PII <code>UPR5CR-</code> partner
+										coupons) are billed separately on <code>academy_db</code>{" "}
+										under <code>UPRANK-POL-SOP-2026-01 v1.0.0</code> and
+										UpRank's standalone refund policy.
+									</p>
+								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										Gurukul by FintekPro (
+										<a
+											href="https://gurukul.fintekpro.com"
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 underline"
+										>
+											gurukul.fintekpro.com
+										</a>
+										)
+									</h4>
+									<p>
+										Independent K-12 &amp; Beyond-12 academic subscriptions
+										(Free, Plus Monthly ₹299, Plus Annual ₹2,999, Family Annual
+										₹4,999 incl. 18% GST; <code>GRK_</code> order IDs) are
+										billed separately on <code>gurukul_db</code> via Cashfree PG
+										(primary) and PhonePe PG (failover) under{" "}
+										<code>GURUKUL-OPS-SOP v1.0</code> and{" "}
+										<code>TERMS_AND_REFUND_POLICY.md</code>. First-time paid
+										subscribers are eligible for a{" "}
+										<strong>100% full refund within 7 calendar days</strong>{" "}
+										(initiated within 2–3 business days; write to{" "}
+										<code>support@fintekpro.com</code> with your{" "}
+										<code>GRK_</code> Order ID).
 									</p>
 								</div>
 							</CardContent>

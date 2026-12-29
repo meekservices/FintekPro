@@ -1,8 +1,8 @@
 # Standard Operating Procedure (SOP): CERT-In Cyber Incident Reporting, SEBI CSCRF & NTP Synchronization
 
 **Document Code**: `FINTEK-SOP-CERTIN-CYBER-2026-05`  
-**Standard Version**: SOP-CERTIN-1.1.0  
-**Effective Date**: November 2026  
+**Standard Version**: SOP-CERTIN-1.2.0  
+**Effective Date**: December 29, 2026 (Updated from November 2026)  
 **Governing Authorities**: Indian Computer Emergency Response Team (CERT-In) under IT Act Section 70B & SEBI Cyber Security and Cyber Resilience Framework (CSCRF) (August 2024 / January 2025)  
 **Applicability**: Chief Information Security Officer (CISO), Cloud Infrastructure Ops, SRE, Engineering, Legal  
 
@@ -115,6 +115,15 @@ Under CERT-In Direction 2(iv) and SEBI CSCRF:
    - Comprehensive RCA submitted to FintekPro Board of Directors and SEBI within **14 calendar days** of incident resolution.
 3. **Mandatory Red-Team Testing**:
    - Following any major incident, third-party CERT-In empaneled security auditors must conduct an adversarial penetration test before full service restoration.
+
+## 7. Satellite Platform Blast-Radius & Incident Isolation (`TaxLegal` · `UpRank` · `Gurukul`)
+
+1. **Independent Infrastructure & Incident Blast Radii**:
+   - **FintekPro Regulated Perimeter (`fintekpro-app` / `fintekpro` DB)**: Governed by this SOP and SEBI CSCRF.
+   - **TaxLegal (`taxlegal-app` / `taxlegal_db` / Cloud KMS `taxlegal-vault/vault-kek`)**: Governed independently under `TAXLEGAL-SOP-SEC-2026-03` with separate credentials, host-only `__session` cookie, and 6-hour CERT-In reporting.
+   - **UpRank (`academy-app` / `academy_db`)**: Governed independently under `UPRANK-POL-SOP-2026-01 v1.0.0` with separate `ACADEMY_SESSION_SECRET` and zero access to FintekPro client KYC or trade data.
+   - **Gurukul (`gurukul-app` / `gurukul-youtube-publisher` / `gurukul_db`)**: Governed independently under `GURUKUL-OPS-SOP v1.0` & `PRIVACY_AND_DPDP_POLICY.md` with dedicated `gurukul_user` DB role, separate `GURUKUL_SESSION_SECRET` & `GURUKUL_YT_*` OAuth tokens, and zero PAN/Aadhaar/bank credentials.
+2. **Containment Invariant**: A security incident or compromise inside any satellite service does **not** grant access to FintekPro's regulated database, KMS keys, session secrets, or broker API credentials — and vice versa. Each platform runs its own incident triage and CERT-In 6-hour filing if reportable.
 
 ---
 

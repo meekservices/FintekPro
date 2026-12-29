@@ -327,6 +327,58 @@ export default function PrivacyPolicy() {
 									<code>TLCG-</code> read-only Capital Gains consent token to
 									their practitioner.
 								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										Independent UpRank Education Perimeter (
+										<a
+											href="https://uprank.fintekpro.com"
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 underline"
+										>
+											uprank.fintekpro.com
+										</a>
+										)
+									</h4>
+									<p>
+										Governed independently under{" "}
+										<code>UPRANK-POL-SOP-2026-01 v1.0.0</code> on isolated
+										PostgreSQL (<code>academy_db</code>). Stores learner account,
+										exam progress, <code>UPR-</code> certificates, and billing
+										metadata only — zero PAN, Aadhaar, demat, bank, or portfolio
+										PII, and zero shared SSO/cookies/CORS with{" "}
+										<code>fintekpro.com</code>.
+									</p>
+								</div>
+								<div>
+									<h4 className="font-semibold text-foreground mb-1">
+										Independent Gurukul Child-Safe Academic Perimeter (
+										<a
+											href="https://gurukul.fintekpro.com"
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 underline"
+										>
+											gurukul.fintekpro.com
+										</a>
+										)
+									</h4>
+									<p>
+										Governed independently under{" "}
+										<code>GURUKUL-OPS-SOP v1.0</code>,{" "}
+										<code>PRIVACY_AND_DPDP_POLICY.md</code>, and{" "}
+										<strong>DPDP Act, 2023 Section 9</strong> (minors under 18
+										require verifiable parent or guardian consent). Runs on
+										isolated PostgreSQL (<code>gurukul_db</code>,{" "}
+										<code>asia-south1</code>) with{" "}
+										<strong>zero third-party ad trackers</strong>,{" "}
+										<strong>zero behavioral profiling</strong>,{" "}
+										<strong>zero PAN/Aadhaar/bank credentials</strong>, salted{" "}
+										<code>scrypt</code> passwords, and a{" "}
+										<strong>7-working-day</strong> verified parental deletion
+										SLA.
+									</p>
+								</div>
 							</CardContent>
 						</Card>
 

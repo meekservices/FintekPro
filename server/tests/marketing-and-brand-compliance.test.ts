@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
-import { TAXLEGAL_ISOLATION_POLICY } from "../../shared/portal";
+import {
+	GURUKUL_ISOLATION_POLICY,
+	SATELLITE_ISOLATION_POLICIES,
+	TAXLEGAL_ISOLATION_POLICY,
+	UPRANK_ISOLATION_POLICY,
+} from "../../shared/portal";
 
 describe("FintekPro Brand, Trademark & SEBI Advertising Compliance (BT-AC v1.0)", () => {
 	const rootDir = path.resolve(__dirname, "../..");
@@ -119,5 +124,71 @@ describe("FintekPro Brand, Trademark & SEBI Advertising Compliance (BT-AC v1.0)"
 		);
 		expect(footer).toContain("taxlegal.fintekpro.com");
 		expect(footer).toContain("TAXLEGAL-POL-SOP-2026-01 v2.0.0");
+	});
+
+	it("synchronizes FintekPro policies, SOPs, rules, shared metadata, and legal pages with all three independent satellites (Gurukul, UpRank, TaxLegal)", () => {
+		expect(UPRANK_ISOLATION_POLICY.independentFromFintekProPolicy).toBe(true);
+		expect(UPRANK_ISOLATION_POLICY.policyDocumentCode).toBe("UPRANK-POL-SOP-2026-01");
+		expect(GURUKUL_ISOLATION_POLICY.independentFromFintekProPolicy).toBe(true);
+		expect(GURUKUL_ISOLATION_POLICY.dpdpChildSafetySection).toBe("DPDP_2023_SEC_9");
+		expect(Object.keys(SATELLITE_ISOLATION_POLICIES).sort()).toEqual([
+			"gurukul",
+			"taxlegal",
+			"uprank",
+		]);
+
+		const compliancePolicy = fs.readFileSync(
+			path.join(rootDir, "docs/COMPLIANCE_POLICY.md"),
+			"utf-8",
+		);
+		expect(compliancePolicy).toContain("## 9. Structural Ring-Fencing");
+		expect(compliancePolicy).toContain("## 10. Structural Ring-Fencing");
+		expect(compliancePolicy).toContain("## 11. Structural Ring-Fencing");
+		expect(compliancePolicy).toContain("Gurukul by FintekPro");
+		expect(compliancePolicy).toContain("gurukul_db");
+		expect(compliancePolicy).toContain("DPDP Act, 2023 Section 9");
+
+		const feePolicy = fs.readFileSync(
+			path.join(rootDir, "docs/POLICY_AND_SOP_WEBSITE_COMMERCIAL_FEE_COLLECTION.md"),
+			"utf-8",
+		);
+		expect(feePolicy).toContain("CAT-GURUKUL-OUT");
+		expect(feePolicy).toContain("SOP-FEES-10");
+		expect(feePolicy).toContain("GRK_");
+
+		for (const relDoc of [
+			"docs/SOP_DPDP_DATA_PRIVACY_AND_LLM_FIREWALL.md",
+			"docs/SOP_AI_ADVISORY_AND_MODEL_GOVERNANCE.md",
+			"docs/SOP_CERTIN_CYBER_INCIDENT_AND_TIME_SYNC.md",
+			"docs/POLICY_CLIENT_ACQUISITION_AND_NATIVE_CRM.md",
+			"docs/SOP_AML_PMLA_AND_SANCTIONS_SCREENING.md",
+			"docs/RISK_POLICY.md",
+			"ai-policy/multi_regulator_ai_compliance_policy.md",
+			"ai-policy/fintekpro_system_policy.md",
+			"ai-policy/sop_executive_csuite_subagents_governance.md",
+			".agents/rules/infra-policy.md",
+			"docs/FINTEKPRO_GLOBAL_CODING_RULES.md",
+			"SYSTEM_RULES.md",
+		]) {
+			const content = fs.readFileSync(path.join(rootDir, relDoc), "utf-8");
+			expect(content).toMatch(/Gurukul/i);
+			expect(content).toMatch(/UpRank/i);
+			expect(content).toMatch(/TaxLegal/i);
+		}
+
+		for (const relPath of [
+			"client/src/pages/terms.tsx",
+			"client/src/pages/privacy.tsx",
+			"client/src/pages/refund-policy.tsx",
+			"client/src/pages/disclaimer.tsx",
+			"client/src/components/layout/footer.tsx",
+		]) {
+			const page = fs.readFileSync(path.join(rootDir, relPath), "utf-8");
+			expect(page).toContain("gurukul.fintekpro.com");
+			expect(page).toContain("uprank.fintekpro.com");
+			expect(page).toContain("taxlegal.fintekpro.com");
+			expect(page).toContain("GURUKUL-OPS-SOP");
+			expect(page).toContain("UPRANK-POL-SOP-2026-01");
+		}
 	});
 });

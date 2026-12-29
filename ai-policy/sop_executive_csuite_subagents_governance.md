@@ -2,7 +2,7 @@
 
 **Document Reference:** `FP-SOP-AI-EXEC-001`  
 **Governing Framework:** FASP-AI v1.0 & GCR v1.0 (FintekPro Global Coding Rules)  
-**Effective Date:** 2026-11-24  
+**Effective Date:** 2026-12-29 (Updated from 2026-11-24)  
 **Target Roles:** COO, CFO, CBO, CCO, CTO & Clara Autonomous Copilot Sub-Agents  
 **Audit Classification:** Mandatory SEBI/RBI Regulatory Compliance Document  
 
@@ -99,6 +99,16 @@ Under **FASP-AI v1.0 Section 14–15**, each executive sub-agent is classified s
    - **Step 3 (Escrow & Margin Calculation):** `Clara-CFO` validates transaction fees, netting rules, and 10% statutory TDS deductions.
    - **Step 4 (1-Click C-Suite Execution):** CBO/CFO confirms deal execution via 1-click token on the Command Desk, creating an immutable audit log and dispatching e-Sign agreements.
 
+### 3.7 SOP-FED-01: Federated Read-Only Satellite Telemetry & Zero-PII Cross-Perimeter Governance (`Gurukul` · `UpRank` · `TaxLegal`)
+1. **Permitted Federated Scope**:
+   - Executive Desk sub-agents (`Clara-COO`, `Clara-CFO`, `Clara-CBO`, `Clara-CCO`, `Clara-CTO`) may consume **strictly aggregated, zero-PII federated telemetry** (`CAPS`/`AQS`, `GAPS`, queue runway, revenue aggregates, DPDP child-safety score) and mint stateless zero-PII promotional/partner discount tokens (`UPR5CR-` via `UPRANK_COUPON_SIGNING_SECRET`, `GRKREF-`) strictly via authenticated service APIs (`GURUKUL_PUBLISHER_API_KEY`).
+   - Any Green-Zone SOP evolution proposed by `Clara-CBO` remains strictly subject to automated `Clara-CCO` compliance veto checks.
+2. **Hard Blocks (Non-Negotiable Isolation)**:
+   - **NEVER** connect directly from `fintekpro-app` or Executive Desk jobs to `gurukul_db`, `academy_db`, or `taxlegal_db`.
+   - **NEVER** ingest or cache minor/student, learner, or CA/CS/Advocate client PII inside FintekPro telemetry or audit tables.
+   - **NEVER** dilute `madeForKids` / ad-free minor protection (`Gurukul`), NISM/SEBI non-affiliation disclosures (`UpRank`), or BCI Rule 36 / ICAI / ICSI anti-solicitation & BSA 2023 Sec. 132 privilege (`TaxLegal`).
+   - **NEVER** trigger personalized investment, tax, or legal advice inside Gurukul, UpRank, or TaxLegal from FintekPro Executive Desk sub-agents.
+
 ---
 
 ## 4. Immutable Audit Trail & Regulatory Forensics Contract
@@ -133,4 +143,5 @@ Every autonomous audit run and every human approval action MUST write an immutab
 
 | Version | Date | Author / Reviewer | Scope of Change | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **v1.0** | 2026-11-24 | FintekPro Executive Engineering | Codification of 5 Executive Desks (COO, CFO, CBO, CCO, CTO) and Clara Sub-Agent Governance SOP | **Active & Enforced** |
+| **v1.0** | 2026-11-24 | FintekPro Executive Engineering | Codification of 5 Executive Desks (COO, CFO, CBO, CCO, CTO) and Clara Sub-Agent Governance SOP | Superseded by v1.1 |
+| **v1.1** | 2026-12-29 | FintekPro Executive Engineering | Added `SOP-FED-01` codifying read-only zero-PII federated telemetry and hard isolation boundaries for independent satellites (`Gurukul`, `UpRank`, `TaxLegal`) | **Active & Enforced** |

@@ -237,6 +237,33 @@ To ensure **Chartered Accountants (ICAI)**, **Company Secretaries (ICSI)**, and 
 
 ---
 
+## 11. Structural Ring-Fencing of Independent K-12 & Beyond-12 Academic Platform (`Gurukul by FintekPro` — `gurukul.fintekpro.com`)
+
+To protect minors under the **DPDP Act, 2023 (Section 9)** and keep K-12/academic operations strictly decoupled from FintekPro's regulated wealth, broking, advisory, and distribution stack, **Gurukul by FintekPro (`https://gurukul.fintekpro.com`)** operates as a **standalone, independently governed academic education platform** outside FintekPro's SEBI/RBI/IRDAI/PMLA compliance perimeter (`GURUKUL-OPS-SOP v1.0`, `GURUKUL_YT_SOP`, `GURUKUL_CURRICULUM_SOP`, `GURUKUL_AV_QUALITY_SOP`, `PRIVACY_AND_DPDP_POLICY.md`, `TERMS_AND_REFUND_POLICY.md`, `AI_SAFETY_AND_INTEGRITY_POLICY.md`):
+
+1. **Exclusive Academic Scope & Zero Financial Advisory / Execution**:
+   - Dedicated exclusively to Bal Vatika (Preschool), Classes 1–12 (NCERT/CBSE/ICSE/State Board alignment), and Vishwavidyalaya (Beyond Class 12) academic education.
+   - Zero investment, tax, legal, or medical advice; zero securities recommendations or trade execution; zero cross-selling of FintekPro wealth/distribution products.
+2. **DPDP Act, 2023 Section 9 Child-Safety & Zero Behavioral Tracking**:
+   - Learners under 18 years of age require **verifiable parent or legal guardian consent**.
+   - **Zero** third-party ad trackers, behavioral profiling, or targeted advertising on any learner account; **zero** collection or storage of PAN, Aadhaar, or bank credentials.
+   - Parental access, correction, and deletion requests honored within **7 working days** (`privacy@fintekpro.com`), governed independently under `PRIVACY_AND_DPDP_POLICY.md`.
+3. **Infrastructure, Media Publisher & Billing Isolation**:
+   - Standalone source repository (`/Users/sangrammohanty/Documents/GitHub/Gurukul`), Cloud Run service (`gurukul-app`), dedicated PostgreSQL database (`gurukul_db` with dedicated role `gurukul_user`), Firebase Hosting site (`gurukul-fintekpro`), and isolated `GURUKUL_SESSION_SECRET`.
+   - Isolated Cloud Run Job (`gurukul-youtube-publisher`) and dedicated YouTube channel (`@fintekprogurukul`, `madeForKids` child-safety posture) with separate OAuth secrets (`GURUKUL_YT_*`).
+   - Independent billing on `gurukul_db` (`GRK_` order IDs, Cashfree PG primary + PhonePe PG failover, Plans: Free / Plus Monthly ₹299 / Plus Annual ₹2,999 / Family Annual ₹4,999 inclusive of 18% GST, 7-day no-questions-asked refund for first-time paid subscribers under `TERMS_AND_REFUND_POLICY.md`).
+4. **AI Guru Safety & Academic Integrity Governance**:
+   - `AI Guru` operates strictly as a Socratic academic study aid with deterministic mastery scoring (`gurukul-mastery-v1.0.0`), age-appropriate guardrails, and ad-free minor learning under `AI_SAFETY_AND_INTEGRITY_POLICY.md` (zero medical, legal, or investment advice).
+5. **Only Permitted Cross-Perimeter Channels**:
+   - Read-only **zero-PII federated telemetry** (`GURUKUL_PUBLISHER_API_KEY`) surfaced in FintekPro's Executive Desk (`GAPS` / child-safety compliance score / aggregate revenue) and stateless zero-PII referral coupon minting (`GRKREF-`). Zero shared databases, SSO, cookies, CORS, or WebAuthn origins with `fintekpro-app`.
+
+---
+
+## Addendum (RCP v1.5.0 — December 29, 2026): Unified Tri-Satellite Operational Independence (`Gurukul` · `UpRank` · `TaxLegal`)
+
+- **Three Fully Separated Satellite Platforms**: All three former internal modules — **Gurukul by FintekPro** (`gurukul.fintekpro.com`, `gurukul_db`, `gurukul-app`, `GURUKUL-OPS-SOP v1.0`), **UpRank by FintekPro** (`uprank.fintekpro.com`, `academy_db`, `academy-app`, `UPRANK-POL-SOP-2026-01 v1.0.0`), and **TaxLegal by FintekPro** (`taxlegal.fintekpro.com`, `taxlegal_db`, `taxlegal-app`, `TAXLEGAL-POL-SOP-2026-01 v2.0.0`) — operate independently under their own standalone Governance Charters, Policies, SOPs, databases, Cloud Run services, Firebase Hosting sites, and session secrets.
+- **Strict FintekPro Perimeter Scope**: FintekPro's regulated wealth, broking, IA/RA/AMFI/PMS/AIF/lending policies apply exclusively to `fintekpro.com`, `partner.fintekpro.com`, and `admin.fintekpro.com`. Cross-perimeter interaction is restricted exclusively to explicit, authenticated, zero-PII / client-consented bridges (`GRKREF-` & `GURUKUL_PUBLISHER_API_KEY`, offline `UPR5CR-`, and optional `TLCG-`/`TLSSO-`).
+
 ## Addendum (RCP v1.4.0 — December 29, 2026): TaxLegal Independent v2.0 Policy & SOP Charter Synchronization
 
 - **Independent `v2.0.0` Charter (`TAXLEGAL-POL-SOP-2026-01 v2.0.0`)**: TaxLegal now maintains its own standalone 4-document Policy & SOP suite (`SOP-TL-01`–`SOP-TL-07`), workspace agent rules (`TL-GOV v2.0`, `TL-INFRA v1.0`), automated policy enforcer (`scripts/enforce-taxlegal-policy.mjs`), live JSON registry (`/api/system/policy-sop`), and in-app Charter dialog.

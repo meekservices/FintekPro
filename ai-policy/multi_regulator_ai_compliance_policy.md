@@ -213,10 +213,21 @@ FintekPro maintains an administrative, hardware-backed **Global AI Kill-Switch**
 
 ---
 
-## 10. Independent Satellite AI Governance Carve-Out — `TaxLegal TL-AI v1.0`
+## 10. Independent Satellite AI Governance Carve-Outs — `TaxLegal TL-AI v1.0` · `UpRank CE/CBT AI` · `Gurukul AI Guru`
 
-`MR-AICF` and `FASP-AI` govern AI workflows strictly inside FintekPro's regulated wealth, broking, advisory, and lending perimeter (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`). Standalone **`TaxLegal by FintekPro` (`taxlegal.fintekpro.com`)** operates independently under **`TL-AI v1.0`** (`TAXLEGAL-POL-SOP-2026-01 v2.0.0`, `TAXLEGAL-SOP-SEC-2026-03`):
+`MR-AICF` and `FASP-AI` govern AI workflows strictly inside FintekPro's regulated wealth, broking, advisory, and lending perimeter (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`). Standalone satellite platforms maintain independent AI governance frameworks:
+
+### 10.1 TaxLegal (`taxlegal.fintekpro.com` — `TL-AI v1.0`)
+Operates independently under **`TAXLEGAL-POL-SOP-2026-01 v2.0.0`** and **`TAXLEGAL-SOP-SEC-2026-03`**:
 - **Deterministic Tax/Audit/Legal Primacy** with human licensed COP / Bar sign-off (never auto-files returns or pleadings).
 - **Practice-Safe PII Masking**: Masks PAN, Aadhaar, and account-context Bank Account numbers; **preserves** ITD DINs, GSTN ARNs, MCA SRNs, IFSC codes, and verbatim legal/contractual clauses (no `FASP-AI` phrase-scrubbing).
 - **Zero Cross-Tenant Training & Precedent Guard**: Enforces **BSA 2023 Sec. 132–134** chamber privilege, ZDR enterprise LLM calls, and hard exclusion of `overruled` judicial precedents.
+
+### 10.2 UpRank (`uprank.fintekpro.com` — `UPRANK-POL-SOP-2026-01 v1.0.0`)
+- Deterministic CBT scoring (`cbt-exam-scoring-engine.ts`) with `engine_version` and `calculation_timestamp`.
+- Educational CE/CPE/CPD and certification prep only; zero personalized investment/tax/legal advice or live trade recommendations.
+
+### 10.3 Gurukul (`gurukul.fintekpro.com` — `AI_SAFETY_AND_INTEGRITY_POLICY.md v1.0.0`)
+- Socratic `AI Guru` academic tutor adapted by learner stage with deterministic mastery scoring (`gurukul-mastery-v1.0.0`).
+- Enforces **DPDP Act 2023 Sec. 9** child-safety, ad-free minor learning, zero personal contact collection in chat, and strict non-advisory boundaries (zero medical, legal, or investment advice).
 

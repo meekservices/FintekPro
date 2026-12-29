@@ -97,3 +97,9 @@ flowchart LR
    - Filing of Suspicious Transaction Reports (STRs) or Cash Transaction Reports (CTRs) must be executed strictly through the **FINnet 2.0 Gateway** under the digital signature of the Principal Officer.
 3. **Statutory Non-Disclosure ("Tipping Off" Prohibition)**:
    - Under PMLA Section 14, platform staff and agents are strictly forbidden from notifying or tipping off the client that an inquiry or STR has been lodged.
+
+---
+
+## 6. Independent Satellite Perimeter Exclusion (`Gurukul` · `UpRank` · `TaxLegal`)
+
+PMLA 2002 / FIU-IND KYC, Enhanced Due Diligence (EDD), sanctions screening, and STR/CTR reporting under this SOP apply **exclusively to FintekPro's regulated financial onboarding and transaction perimeter** (`fintekpro.com`, `partner.fintekpro.com`, `admin.fintekpro.com`). Non-financial educational learner accounts (**Gurukul** `gurukul_db`, **UpRank** `academy_db`) and B2B statutory practice SaaS subscriptions (**TaxLegal** `taxlegal_db`) do **not** collect KYC/PAN/Aadhaar/bank settlement funds for securities intermediation and operate under their own independent commercial and privacy policies.

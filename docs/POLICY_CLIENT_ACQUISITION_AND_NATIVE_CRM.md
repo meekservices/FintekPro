@@ -123,3 +123,12 @@ To empower partners with automated acquisition capabilities without relying on e
 2. **Unified Audience Segmentation**: The marketing engine natively aggregates both **Non-Client Leads** (from `agent_leads` / `prospect_clients`) and **Existing Clients** (from `users` / `clients`), allowing targeted outreach by tier (`💎 UHNI`, `👑 HNI`, `Affluent`), persona (corporate directors), and funnel stage (`new`, `contacted`, `proposal_sent`).
 3. **Closed-Loop Touchpoint Logging**: Every outbound campaign (WhatsApp broadcast, transactional email, SMS blast) automatically records an activity record in `lead_activities`, ensuring complete interaction visibility on the partner Kanban board.
 4. **SEBI Advertising Code Compliance**: All promotional templates must include statutory risk disclaimers, avoid deterministic profit guarantees, and support explicit DPDP opt-out mechanisms.
+
+---
+
+## Independent Satellite Perimeter Exclusion (`Gurukul` · `UpRank` · `TaxLegal`)
+
+FintekPro CRM pipelines (`agent_leads`, `prospect_clients`, WhatsApp/email/SMS broadcast lists) MUST operate strictly inside FintekPro's regulated perimeter:
+- **Gurukul (`gurukul_db`)**: Strictly **prohibited** from ingesting student/parent/teacher accounts into FintekPro CRM or marketing broadcasts (DPDP Act 2023 Sec. 9 minor-safety & ad-free learning mandate).
+- **UpRank (`academy_db`)**: Strictly **prohibited** from syncing learner accounts into FintekPro advisory/distribution lead pools (cross-perimeter partner perks use offline zero-PII `UPR5CR-` tokens only).
+- **TaxLegal (`taxlegal_db`)**: Strictly **prohibited** from ingesting practitioner accounts or CA/CS/Advocate client rosters into FintekPro wealth CRM (BCI Rule 36 / ICAI / ICSI anti-solicitation & BSA 2023 Sec. 132–134 privilege isolation).
