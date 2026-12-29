@@ -13,6 +13,10 @@ import {
 	buildDeterministicCapitalGainsExport,
 	verifyFintekProPassword,
 } from "../core/taxlegal-consent-bridge-engine";
+import {
+	FINTEKPRO_PRIOR_ITR_SYNC_ENGINE_VERSION,
+	synthesizeCbdtCompatiblePriorItrJson,
+} from "../core/fintekpro-itr-prior-ay-sync-engine";
 
 export interface BridgeServiceError {
 	status: number;
@@ -414,4 +418,107 @@ export async function resolveConsentedClientCapitalGains(input: {
 				"Temporary database lookup failure while hydrating capital gains; returned empty fallback snapshot.",
 		};
 	}
+}
+
+/**
+ * Purpose: Export up to 8 prior-AY ITR snapshots (`itr_prefilled_forms`) for a consented FintekPro client
+ *          over the signed HMAC bridge so TaxLegal can auto-sync previous-year ITRs with zero CA clicks.
+ * Inputs: `{ pan?, fintekproUserId?, targetAy, practitionerId }`
+ * Outputs: Synthesized CBDT-compatible prior ITR JSON records (Aadhaar-masked).
+ * Edge cases: Never logs raw PAN; returns empty list gracefully if no prior ITRs exist.
+ */
+export async function resolveConsentedClientPriorItrs(input: {
+	pan?: string;
+	fintekproUserId?: string;
+	targetAy: string;
+	practitionerId: string;
+}) {
+	const t0 = Date.now();
+	let resolvedUserId = input.fintekproUserId?.trim() || null;
+
+	if (!resolvedUserId && input.pan?.trim()) {
+		const normPan = input.pan.trim().toUpperCase();
+		const [u] = await withTransientRetry(() =>
+			db
+				.select({ id: users.id })
+				.from(users)
+				.where(ilike(users.panNumber, normPan))
+				.limit(1),
+		);
+		resolvedUserId = u?.id || null;
+	}
+
+	if (!resolvedUserId) {
+		return {
+			items: [] as Array<{
+				assessmentYear: string;
+				itrForm: string;
+				filingStatus: string;
+				acknowledgmentNumber: string | null;
+				filedOn: string | null;
+				fileName: string;
+				cbdtJson: Record<string, unknown>;
+			}>,
+			sourceCount: 0,
+			engine_version: FINTEKPRO_PRIOR_ITR_SYNC_ENGINE_VERSION,
+			calculation_timestamp: new Date().toISOString(),
+		};
+	}
+
+	const rows = await withTransientRetry(() =>
+		db
+			.select()
+			.from(itrPrefilledForms)
+			.where(eq(itrPrefilledForms.userId, resolvedUserId!))
+			.orderBy(desc(itrPrefilledForms.assessmentYear))
+			.limit(8),
+	);
+
+	const items = rows
+		.filter((r) => String(r.assessmentYear) < input.targetAy)
+		.map((r) => {
+			const cbdtJson = synthesizeCbdtCompatiblePriorItrJson({
+				assessmentYear: r.assessmentYear,
+				itrForm: r.itrForm,
+				filingStatus: r.filingStatus,
+				acknowledgmentNumber: r.acknowledgmentNumber,
+				filedAt: r.filedAt,
+				personalInfo: r.personalInfo,
+				incomeFromSalary: r.incomeFromSalary,
+				incomeFromHouseProperty: r.incomeFromHouseProperty,
+				incomeFromCapitalGains: r.incomeFromCapitalGains,
+				incomeFromBusinessProfession: r.incomeFromBusinessProfession,
+				incomeFromOtherSources: r.incomeFromOtherSources,
+				deductionsChapter6A: r.deductionsChapter6A,
+				taxComputation: r.taxComputation,
+				itrJsonData: r.itrJsonData,
+			});
+			const safeAy = String(r.assessmentYear).replace(/[^0-9-]/g, "");
+			const safeForm = String(r.itrForm || "ITR1").replace(/[^A-Z0-9]/gi, "");
+			return {
+				assessmentYear: r.assessmentYear,
+				itrForm: r.itrForm,
+				filingStatus: r.filingStatus || "draft",
+				acknowledgmentNumber: r.acknowledgmentNumber || null,
+				filedOn: r.filedAt ? new Date(r.filedAt).toISOString().slice(0, 10) : null,
+				fileName: `fintekpro_prior_${safeForm}_AY${safeAy}.json`,
+				cbdtJson,
+			};
+		});
+
+	logger.info("TAXLEGAL_BRIDGE_PRIOR_ITR_EXPORTED", {
+		event: "TAXLEGAL_BRIDGE_PRIOR_ITR_EXPORTED",
+		user_id: resolvedUserId,
+		practitioner_id: input.practitionerId,
+		exported_count: items.length,
+		latency_ms: Date.now() - t0,
+		status: "ok",
+	});
+
+	return {
+		items,
+		sourceCount: items.length,
+		engine_version: FINTEKPRO_PRIOR_ITR_SYNC_ENGINE_VERSION,
+		calculation_timestamp: new Date().toISOString(),
+	};
 }

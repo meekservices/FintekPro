@@ -7472,4 +7472,53 @@ router.post(
 	},
 );
 
+/**
+ * POST /api/tax/itr/auto-sync-previous-year
+ * Automatically rolls forward a user's latest prior-AY ITR draft into `targetAy` when none exists yet.
+ */
+router.post("/itr/auto-sync-previous-year", async (req, res) => {
+	try {
+		const userId = (req as any).user?.id as string | undefined;
+		if (!userId) {
+			return res.status(401).json({
+				success: false,
+				error_code: "AUTH_REQUIRED",
+				message: "Sign in required.",
+				retryable: false,
+			});
+		}
+		const targetAy = String(req.body?.targetAy || "2026-27").trim();
+		if (!/^\d{4}-\d{2}$/.test(targetAy)) {
+			return res.status(400).json({
+				success: false,
+				error_code: "INVALID_AY",
+				message: "targetAy must be in YYYY-YY format.",
+				retryable: false,
+			});
+		}
+		const pan =
+			typeof req.body?.pan === "string" ? req.body.pan.trim().toUpperCase() : undefined;
+		const data = await itrDraftRepository.autoSyncFromPriorAyIfMissing({
+			userId,
+			targetAy,
+			pan,
+		});
+		return res.json({
+			success: true,
+			data,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: "fintekpro-prior-itr-sync-v1.0.0",
+			},
+		});
+	} catch (err: any) {
+		return res.status(500).json({
+			success: false,
+			error_code: "PRIOR_ITR_AUTOSYNC_FAILED",
+			message: err?.message || "Could not auto-sync previous year ITR.",
+			retryable: true,
+		});
+	}
+});
+
 export { router as taxRoutes, determinePANType, isNRI };

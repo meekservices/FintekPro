@@ -12,6 +12,7 @@ import {
 } from "../core/taxlegal-consent-bridge-engine";
 import {
 	resolveConsentedClientCapitalGains,
+	resolveConsentedClientPriorItrs,
 	verifyPractitionerForBridge,
 } from "../services/taxlegal-consent-bridge-service";
 
@@ -291,6 +292,72 @@ router.post("/redeem-capital-gains", async (req: Request, res: Response) => {
 			timestamp: new Date().toISOString(),
 			version: TAXLEGAL_BRIDGE_ENGINE_VERSION,
 			...(warning ? { warning } : {}),
+		},
+	});
+});
+
+const fetchPriorItrsSchema = z.object({
+	pan: z.string().regex(/^[A-Z]{5}\d{4}[A-Z]$/i).optional(),
+	fintekproUserId: z.string().min(1).optional(),
+	targetAy: z.string().regex(/^\d{4}-\d{2}$/).default("2026-27"),
+	practitionerId: z.string().min(1),
+	clientConsented: z.literal(true),
+});
+
+/**
+ * POST /api/taxlegal-bridge/fetch-prior-itrs
+ * HMAC-authenticated endpoint returning up to 8 prior-AY ITR JSON records for a consenting client.
+ */
+router.post("/fetch-prior-itrs", async (req: Request, res: Response) => {
+	const secret = getBridgeSecret();
+	if (!secret) {
+		res.status(503).json({
+			error_code: "BRIDGE_UNCONFIGURED",
+			message: "TaxLegal bridge signing secret is not configured.",
+			retryable: true,
+		});
+		return;
+	}
+	const rawBody = getRequestRawBody(req);
+	if (
+		!verifyTaxLegalBridgeSignature(
+			req.get("x-taxlegal-timestamp"),
+			req.get("x-taxlegal-signature"),
+			rawBody,
+			secret,
+		)
+	) {
+		res.status(401).json({
+			error_code: "INVALID_BRIDGE_SIGNATURE",
+			message: "Bridge signature verification failed.",
+			retryable: false,
+		});
+		return;
+	}
+
+	const parsed = fetchPriorItrsSchema.safeParse(req.body);
+	if (!parsed.success || (!parsed.data.pan && !parsed.data.fintekproUserId)) {
+		res.status(400).json({
+			error_code: "INVALID_REQUEST",
+			message: "clientConsented=true, practitionerId, and either pan or fintekproUserId are required.",
+			retryable: false,
+		});
+		return;
+	}
+
+	const data = await resolveConsentedClientPriorItrs({
+		pan: parsed.data.pan,
+		fintekproUserId: parsed.data.fintekproUserId,
+		targetAy: parsed.data.targetAy,
+		practitionerId: parsed.data.practitionerId,
+	});
+
+	res.json({
+		success: true,
+		data,
+		meta: {
+			timestamp: new Date().toISOString(),
+			version: data.engine_version,
 		},
 	});
 });

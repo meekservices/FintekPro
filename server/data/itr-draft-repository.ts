@@ -4,10 +4,11 @@
  * Compliant with FintekPro GCR v1.0 (ORM-only persistence, audit timestamps, graceful fallback).
  */
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, lt } from "drizzle-orm";
 import { db } from "../db";
 import { itrPrefilledForms } from "@shared/schema/itr";
 import { logger } from "../logger";
+import { rollForwardPriorItrDraftToTargetAy } from "../core/fintekpro-itr-prior-ay-sync-engine";
 
 export interface ItrDraftPayload {
 	id?: string | number;
@@ -251,8 +252,101 @@ export async function getDraftById(
 	return rows.length > 0 ? mapRowToDraft(rows[0]) : null;
 }
 
+/**
+ * Lists up to `limit` prior Assessment Year ITR rows strictly before `beforeAy`.
+ */
+export async function listPriorAyDraftsForUser(
+	userId: string,
+	beforeAy: string,
+	limit = 8,
+): Promise<Array<typeof itrPrefilledForms.$inferSelect>> {
+	return db
+		.select()
+		.from(itrPrefilledForms)
+		.where(
+			and(
+				eq(itrPrefilledForms.userId, userId),
+				lt(itrPrefilledForms.assessmentYear, beforeAy),
+			),
+		)
+		.orderBy(desc(itrPrefilledForms.assessmentYear))
+		.limit(limit);
+}
+
+/**
+ * Automatically creates a rolled-forward draft for `targetAy` from the user's latest prior AY
+ * `itr_prefilled_forms` row when none exists yet (zero-touch cross-year continuity).
+ */
+export async function autoSyncFromPriorAyIfMissing(params: {
+	userId: string;
+	targetAy: string;
+	pan?: string;
+}) {
+	const existing = await db
+		.select()
+		.from(itrPrefilledForms)
+		.where(
+			and(
+				eq(itrPrefilledForms.userId, params.userId),
+				eq(itrPrefilledForms.assessmentYear, params.targetAy),
+			),
+		)
+		.limit(1);
+
+	if (existing[0]) {
+		return {
+			draft: mapRowToDraft(existing[0]),
+			autoSynced: false,
+			sourceAy: null as string | null,
+			rollForwardMeta: null,
+		};
+	}
+
+	const priors = await listPriorAyDraftsForUser(params.userId, params.targetAy, 1);
+	if (!priors[0]) {
+		return {
+			draft: null,
+			autoSynced: false,
+			sourceAy: null as string | null,
+			rollForwardMeta: null,
+		};
+	}
+
+	const rolled = rollForwardPriorItrDraftToTargetAy(
+		priors[0] as unknown as Record<string, unknown>,
+		params.targetAy,
+	);
+	const saved = await upsertDraft({
+		userId: params.userId,
+		pan: params.pan,
+		assessmentYear: params.targetAy,
+		financialYear: rolled.targetFy,
+		itrForm: rolled.itrForm,
+		taxRegime: rolled.taxRegime,
+		status: "draft",
+		personalInfo: rolled.personalInfo,
+		salaryDetails: { employers: rolled.salaryEmployersCarryForward },
+		housePropertyDetails: { properties: rolled.housePropertyStructureCarryForward },
+		taxComputation: { unabsorbedLossesCfl: rolled.unabsorbedLossesCfl },
+	});
+
+	return {
+		draft: saved.draft,
+		autoSynced: true,
+		sourceAy: rolled.sourceAy,
+		rollForwardMeta: {
+			engine_version: rolled.engine_version,
+			calculation_timestamp: rolled.calculation_timestamp,
+			formula_applied: rolled.formula_applied,
+			intermediate_steps: rolled.intermediate_steps,
+		},
+	};
+}
+
 export const itrDraftRepository = {
 	upsertDraft,
 	listDraftsByUser,
 	getDraftById,
+	listPriorAyDraftsForUser,
+	autoSyncFromPriorAyIfMissing,
 };
