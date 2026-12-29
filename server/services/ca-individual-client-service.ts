@@ -391,6 +391,7 @@ export class CAIndividualClientService {
 	async verifyIndividualPanWithFallback(
 		pan: string,
 		fullName: string,
+		dateOfBirth?: string | null,
 	): Promise<PanVerificationOutcome> {
 		const validation = validateIndividualPan(pan);
 		if (!validation.valid) {
@@ -445,13 +446,26 @@ export class CAIndividualClientService {
 			}
 		}
 
-		// Provider 2: Sandbox.co.in PAN API fallback
+		// Provider 2: Sandbox.co.in PAN API fallback (requires Date of Birth for live ITD/NSDL lookup)
 		if (hasSandboxCredentials()) {
+			const cleanDob = (dateOfBirth || "").trim();
+			if (!cleanDob) {
+				return {
+					verified: false,
+					status: "format_valid_unverified",
+					source: "format_only",
+					registeredName: null,
+					aadhaarSeedingStatus: "UNKNOWN",
+					warning:
+						"Enter Date of Birth (as per PAN) to verify holder name & Aadhaar seeding live with ITD; PAN format validated locally.",
+				};
+			}
 			for (let attempt = 1; attempt <= 2; attempt++) {
 				try {
 					const sbRes = await sandboxPANService.verifyPAN(
 						validation.normalizedPan,
 						fullName.trim(),
+						cleanDob,
 					);
 					if (sbRes.status === "success" && sbRes.data) {
 						return {
@@ -689,10 +703,11 @@ export class CAIndividualClientService {
 			};
 		}
 
-		// Verify PAN with Cashfree -> Sandbox -> graceful format-only fallback
+		// Verify PAN with Cashfree -> Sandbox (forwarding DOB) -> graceful format-only fallback
 		const verifyResult = await this.verifyIndividualPanWithFallback(
 			validation.normalizedPan,
 			input.fullName,
+			input.dateOfBirth,
 		);
 
 		// Check if PAN already belongs to an existing FintekPro user
@@ -759,12 +774,18 @@ export class CAIndividualClientService {
 			targetClientUserId = createdUser.id;
 		}
 
-		// HUFs are legally ineligible for ITR-1 — auto-upgrade to ITR-2 if selected
+		// Rule 12 statutory guards:
+		// - HUFs are legally ineligible for ITR-1 (auto-upgrade to ITR-2).
+		// - NRIs and RNORs are legally ineligible for ITR-1 and ITR-4 (auto-upgrade to ITR-2).
+		const requestedItrForm = input.defaultItrForm || validation.defaultItrForm || "ITR-1";
 		const resolvedItrForm =
-			validation.taxpayerCategory === "HUF" &&
-			(!input.defaultItrForm || input.defaultItrForm === "ITR-1")
+			validation.taxpayerCategory === "HUF" && requestedItrForm === "ITR-1"
 				? "ITR-2"
-				: input.defaultItrForm || validation.defaultItrForm || "ITR-1";
+				: (input.residentialStatus === "NRI" ||
+							input.residentialStatus === "RNOR") &&
+					  (requestedItrForm === "ITR-1" || requestedItrForm === "ITR-4")
+					? "ITR-2"
+					: requestedItrForm;
 
 		const [inserted] = await db
 			.insert(caIndividualClients)

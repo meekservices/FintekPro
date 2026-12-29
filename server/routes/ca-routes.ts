@@ -3285,6 +3285,7 @@ router.patch(
 const validatePanSchema = z.object({
 	pan: z.string().min(1).max(16),
 	fullName: z.string().max(200).optional(),
+	dateOfBirth: z.string().max(20).optional().or(z.literal("")),
 	runLiveCheck: z.boolean().optional().default(false),
 });
 
@@ -3430,6 +3431,7 @@ router.post(
 					await caIndividualClientService.verifyIndividualPanWithFallback(
 						classification.normalizedPan,
 						parsed.fullName,
+						parsed.dateOfBirth,
 					);
 			}
 
@@ -3465,6 +3467,7 @@ router.post(
 					await caIndividualClientService.verifyIndividualPanWithFallback(
 						validation.normalizedPan,
 						parsed.fullName,
+						parsed.dateOfBirth,
 					);
 			}
 
