@@ -1,0 +1,439 @@
+{
+  "packId": "phaseD3-uprank-runway-2026",
+  "trackSlug": "nism",
+  "audioOutDir": "assets/youtube/phaseD3-uprank-runway-audio",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "videos": [
+    {
+      "id": "nism-xa-ria-blueprint-2026",
+      "courseId": "nism-xa",
+      "unitNum": "BLUEPRINT",
+      "seriesLabel": "NISM SERIES X-A  •  RIA BLUEPRINT",
+      "weightLabel": "60% PASS • -0.25 NEGATIVE",
+      "stem": "NISM_XA_RIA_Blueprint_2026_16x9_v01",
+      "shortStem": "NISM_XA_Lien_Deposit_Trap_Short_9x16_v01",
+      "title": "NISM Series X-A Investment Adviser Blueprint 2026: Lien Deposits, Fisher Math & Reg 22",
+      "summary": "Clear NISM Series X-A (Investment Adviser Level 1) on your first attempt with this 2026 regulatory blueprint. Covers the official 100-question / 60% cutoff / -0.25 negative marking format, the Dec 2024 SEBI IA rule abolishing ₹5L/₹50L net worth in favor of IAASB lien deposits (₹1L/₹2L/₹5L/₹10L), Exact Fisher Real Return ((1+r)/(1+i)-1 = 5.66%) numerical trap, Regulation 22 client-family segregation of advisory vs distribution, and the ₹1,51,000/yr fixed fee cap. Drill your Mistake Notebook or grab the ₹199 7-Day Crash Pass (20% OFF code: UPRANK20) at https://uprank.fintekpro.com/tracks/nism-xa?coupon=UPRANK20",
+      "accentHex": "0x10B981",
+      "thumbBadge": "NISM X-A 2026",
+      "thumbLine1": "₹50L RULE IS GONE",
+      "thumbLine2": "RIA BLUEPRINT",
+      "thumbSub": "LIEN DEPOSITS • FISHER MATH • REG 22",
+      "trustStrip": "Independent Exam Prep • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "NISM X-A 2026 TRAP",
+        "hookLine1": "₹50L NET WORTH RULE",
+        "hookLine2": "IS GONE FOR RIAS!",
+        "formula": "IAASB Lien Deposit: ₹1L / ₹2L / ₹5L / ₹10L",
+        "bullets": [
+          "Dec 2024 SEBI IA rules abolished old ₹5L/₹50L floor",
+          "Lien deposit scales by active client count slab",
+          "Drill free X-A diagnostic + Mistake Notebook"
+        ],
+        "trapText": "Old ₹50L textbook answers lose marks! Code UPRANK20 at uprank.fintekpro.com"
+      },
+      "quiz": {
+        "question": "Under the Dec 2024 SEBI IA (2nd Amendment) Regs, what replaced the ₹5L/₹50L net worth rule?",
+        "options": [
+          "A. Mandatory ₹1 Cr bank guarantee",
+          "B. Client-slab IAASB lien deposits (₹1L to ₹10L)",
+          "C. Zero financial deposit requirement",
+          "D. Annual ₹25L statutory reserve fund"
+        ],
+        "footerHint": "Comment A, B, C or D! Free 10-Q Diagnostic at uprank.fintekpro.com/tracks/nism-xa"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "The old five-lakh and fifty-lakh net worth requirement for SEBI Investment Advisers is officially gone. Welcome to the 2026 NISM Series X-A blueprint covering the exact rules that carry sixty percent passing marks.",
+          "segmentIdx": 0,
+          "tag": "EXAM BLUEPRINT",
+          "headline": "NISM X-A Format & Negative Marking",
+          "keyBox": "100 Questions  •  120 Minutes  •  60% Pass  •  −0.25 Negative Marking",
+          "bullets": [
+            "Every wrong guess costs 0.25 marks — eliminate distractors carefully",
+            "Target 70%+ on UpRank timed CBT mocks before booking your hall slot",
+            "Dec 2024 SEBI IA 2nd Amendment governs registration & fee questions"
+          ],
+          "examTrap": "Unlike NISM V-A, Series X-A enforces −0.25 negative marking!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Rule one is the new IAASB lien-marked deposit ladder: one lakh rupees for up to one hundred fifty clients, two lakh up to three hundred, five lakh up to one thousand, and ten lakh rupees above one thousand clients. Plus fixed fees remain capped at one lakh fifty-one thousand rupees per family per year.",
+          "segmentIdx": 0,
+          "tag": "RULE 1 • SEBI IA 2024",
+          "headline": "IAASB Lien Deposits & Fee Cap Slabs",
+          "keyBox": "₹1L (≤150)  •  ₹2L (151–300)  •  ₹5L (301–1,000)  •  ₹10L (>1,000)",
+          "bullets": [
+            "Old ₹5L individual / ₹50L corporate net worth mandate abolished",
+            "Fee cap: ₹1,51,000/family/yr fixed OR 2.5% AUA per annum",
+            "Part-Time IA cap: max 75 clients; corporatization above 300 clients"
+          ],
+          "examTrap": "Picking ₹50L corporate net worth is the #1 outdated X-A trap!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And in the Time Value of Money numericals, why do twelve percent nominal return minus six percent inflation give the wrong answer?",
+          "segmentIdx": 1,
+          "tag": "NUMERICAL TRAP",
+          "headline": "Exact Fisher Real Return Formula",
+          "keyBox": "r_real = [(1 + Nominal) ÷ (1 + Inflation)] − 1  =  5.66%",
+          "bullets": [
+            "Naive subtraction (12% − 6% = 6.00%) is always the top distractor",
+            "Exact division: (1.12 ÷ 1.06) − 1 = 0.056604 → 5.66%",
+            "Always compound annuity-due SIPs for 1 extra period vs ordinary"
+          ],
+          "examTrap": "Never subtract inflation directly when computing exact real return!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Exact Fisher real return is a guaranteed two-mark trap. Pair that with Regulation twenty-two client-level segregation: the same client or family PAN cannot receive both fee-based advisory and commission-based distribution from the same group entity.",
+          "segmentIdx": 1,
+          "tag": "RULE 2 • REGULATION 22",
+          "headline": "Advisory vs Distribution Segregation",
+          "keyBox": "Client / Family PAN Level  •  Zero Dual Advisory + Commission",
+          "bullets": [
+            "RIAs cannot hold client funds or securities under any circumstance",
+            "Mandatory annual compliance audit within 6 months of FY-end",
+            "Document risk profiling, suitability & fee consent before execution"
+          ],
+          "examTrap": "Segregation applies strictly at the family/PAN level — not per scheme!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "How should RIA Level 1 candidates eliminate weak chapters in the final week before exam day?",
+          "segmentIdx": 2,
+          "tag": "FINAL WEEK SPRINT",
+          "headline": "Use Mistake Notebook & Crash Pass",
+          "keyBox": "10-Q Diagnostic  →  Mistake Notebook  →  ₹199 7-Day Crash Pass",
+          "bullets": [
+            "Drill only the questions you missed using UpRank's Mistake Notebook",
+            "Verify Fisher, TVM & Sharpe math in the 7-tool deterministic Quant Lab",
+            "Use code UPRANK20 for 20% off your NISM X-A 7-Day Crash Pass"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Launch your free ten-question NISM X-A diagnostic right now, print the watermarked 2026 cheat sheet, and unlock full timed mocks with code UPRANK20 at uprank dot fintekpro dot com.",
+          "segmentIdx": 2,
+          "tag": "ACTION PLAN",
+          "headline": "Start NISM X-A Practice on UpRank",
+          "keyBox": "uprank.fintekpro.com/tracks/nism-xa  •  Code: UPRANK20 (20% OFF)",
+          "bullets": [
+            "100+ strictly scoped NISM Series X-A MCQs & rationales",
+            "Server-graded CBT mocks with −0.25 negative marking & peer percentile",
+            "Verifiable completion certificate when you clear 60% cutoff"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "jaiib-sebi-bond-caselets-2026",
+      "courseId": "iibf",
+      "unitNum": "CASELETS",
+      "seriesLabel": "JAIIB / CAIIB & SEBI GRADE A  •  MATH",
+      "weightLabel": "NUMERICAL DRILL • 2026",
+      "stem": "JAIIB_SEBI_Bond_Caselets_2026_16x9_v01",
+      "shortStem": "JAIIB_Bond_Duration_100bps_Short_9x16_v01",
+      "title": "Practice With Me: 5 JAIIB & SEBI Grade A Numericals (Modified Duration, YTM & DSCR)",
+      "summary": "Speed-drill the 5 highest-yield fixed income, credit underwriting, and corporate finance numericals tested across IIBF JAIIB/CAIIB (AFM, BFM, ABM) and SEBI Grade A / RBI Grade B exams. Master Modified Duration price shock (ΔP/P ≈ −D_mod × Δy), PV01/DV01 basis point value, Debt Service Coverage Ratio (DSCR) & FOIR underwriting limits, after-tax WACC debt shield, and current-vs-quick ratio traps. Test yourself with UpRank's Case Studies & Numericals filter, 7 deterministic calculators, and Peer Percentile CBT mocks at https://uprank.fintekpro.com/tracks/jaiib?coupon=UPRANK20",
+      "accentHex": "0x3B82F6",
+      "thumbBadge": "JAIIB & SEBI MATH",
+      "thumbLine1": "DURATION +100 BPS",
+      "thumbLine2": "5 EXAM CASELETS",
+      "thumbSub": "MOD DURATION • PV01 • DSCR • WACC",
+      "trustStrip": "Independent Exam Prep • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "JAIIB / SEBI MATH #1",
+        "hookLine1": "YIELD UP 100 BPS ON",
+        "hookLine2": "DURATION 6.8?",
+        "formula": "ΔP / P  ≈  −Modified Duration × Δy",
+        "bullets": [
+          "−6.8 × (+0.01) = −6.80% approximate bond price drop",
+          "Always divide Macaulay Duration by (1 + y/m) first",
+          "Drill Case Studies & Numericals at uprank.fintekpro.com"
+        ],
+        "trapText": "Yield UP = Price DOWN! Verify with Bond Duration Calculator + UPRANK20"
+      },
+      "quiz": {
+        "question": "A bond has Modified Duration 6.8. If YTM rises by 100 bps (+1%), what is the approximate price change?",
+        "options": [
+          "A. +6.80% increase",
+          "B. −6.80% decrease",
+          "C. −0.68% decrease",
+          "D. −3.40% decrease"
+        ],
+        "footerHint": "Comment A, B, C or D! Free Quant Lab at uprank.fintekpro.com/tracks/jaiib"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "If market yields jump one hundred basis points on a bond with Modified Duration six point eight, your bond price drops roughly six point eight percent. Welcome to Practice With Me — five high-speed JAIIB, CAIIB, and SEBI Grade A numericals.",
+          "segmentIdx": 0,
+          "tag": "CASELET 1 • DURATION",
+          "headline": "Modified Duration Price Shock Formula",
+          "keyBox": "D_mod = D_mac ÷ (1 + y/m)   •   ΔP/P ≈ −D_mod × Δy",
+          "bullets": [
+            "100 basis points (bps) = 1.00% = 0.01 decimal yield change",
+            "Inverse law: yields UP means bond prices DOWN",
+            "Higher coupon & shorter maturity mean lower duration risk"
+          ],
+          "examTrap": "Remember to divide Macaulay Duration by (1 + y/m) for semi-annual bonds!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Caselet two converts duration into rupees using PV01 — also called DV01. Multiply Modified Duration by the dirty price and point zero zero zero one. On a ten-crore bond book with duration six point eight, a single basis-point spike costs sixty-eight thousand rupees.",
+          "segmentIdx": 0,
+          "tag": "CASELET 2 • PV01 / DV01",
+          "headline": "Basis Point Value on Treasury Books",
+          "keyBox": "PV01 = D_mod × Portfolio Dirty Value × 0.0001",
+          "bullets": [
+            "₹10 Cr × 6.8 × 0.0001 = ₹68,000 loss per +1 bps yield move",
+            "Add convexity adjustment (+½ × C × Δy²) for large yield shocks",
+            "Core treasury risk question in CAIIB BFM & SEBI Grade A Phase 2"
+          ],
+          "examTrap": "PV01 uses 0.0001 (1 bps), never 0.01 (100 bps)!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Next up, credit underwriting! What is the difference between DSCR and FOIR when bank officers evaluate term loans versus retail borrowers?",
+          "segmentIdx": 1,
+          "tag": "CASELET 3 • CREDIT",
+          "headline": "DSCR (Corporate) vs FOIR (Retail Loans)",
+          "keyBox": "DSCR = NOI ÷ Total Debt Service  •  FOIR = EMIs ÷ Net Monthly Income",
+          "bullets": [
+            "DSCR above 1.25x to 1.50x indicates healthy corporate repayment buffer",
+            "DSCR below 1.00x means cash flow cannot cover principal plus interest",
+            "Retail underwriting caps FOIR typically around 40% to 50% of income"
+          ],
+          "examTrap": "DSCR uses cash operating income + depreciation before debt service!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Caselet four tests corporate valuation: Weighted Average Cost of Capital. Never plug the pre-tax cost of debt into WACC. Interest is tax-deductible, so always multiply the cost of debt by one minus the corporate tax rate before weighting equity and debt.",
+          "segmentIdx": 1,
+          "tag": "CASELET 4 • WACC",
+          "headline": "After-Tax Cost of Debt Shield in WACC",
+          "keyBox": "WACC = w_e · r_e  +  w_d · r_d · (1 − t)",
+          "bullets": [
+            "Use market-value weights — never book-value balance sheet weights",
+            "8% pre-tax debt at 25% tax rate = 6.0% effective after-tax cost",
+            "Test live scenarios in UpRank's DCF & WACC Calculator"
+          ],
+          "examTrap": "Omitting (1 − t) overstates WACC and undervalues DCF equity!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "How can working bankers practice these exact calculations faster without hunting through five-hundred-page textbooks?",
+          "segmentIdx": 2,
+          "tag": "CASELETS & PERCENTILE",
+          "headline": "Practice Smarter With Caselets & Quant Lab",
+          "keyBox": "Case Studies Filter  +  7 Calculators  +  Peer Percentile CBT",
+          "bullets": [
+            "Filter directly to Case Studies & Numericals inside UpRank's Practice Bank",
+            "Benchmark every mock scorecard with deterministic Peer Percentile rank",
+            "Print GSTIN tax invoices for bank/employer L&D reimbursement"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Try the free JAIIB and SEBI Grade A ten-question diagnostic right now, explore all seven deterministic calculators, and unlock the full bank with code UPRANK20 at uprank dot fintekpro dot com.",
+          "segmentIdx": 2,
+          "tag": "ACTION PLAN",
+          "headline": "Launch JAIIB / SEBI Practice Now",
+          "keyBox": "uprank.fintekpro.com/tracks/jaiib  •  Code: UPRANK20 (20% OFF)",
+          "bullets": [
+            "All 4 JAIIB papers + core CAIIB & SEBI/RBI Grade B numerical drills",
+            "Zero-guesswork Bond Duration, Credit Underwriting & WACC calculators",
+            "₹199 7-Day Crash Pass or ₹1,499 180-Day Banking Officer Pass"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "ce-bfsi-pmla-str-cscrf-2026",
+      "courseId": "bfsi-compliance",
+      "unitNum": "COMPLIANCE CE",
+      "seriesLabel": "BFSI COMPLIANCE  •  PMLA & CSCRF",
+      "weightLabel": "CONTINUING EDUCATION • 2026",
+      "stem": "CE_BFSI_PMLA_STR_CSCRF_2026_16x9_v01",
+      "shortStem": "CE_PMLA_7Day_STR_Trap_Short_9x16_v01",
+      "title": "Practice With Me: Top 5 BFSI PMLA, FIU-IND 7-Day STR & SEBI CSCRF Traps (2026 CE)",
+      "summary": "Continuing Education speed drill for Principal Officers, Compliance Desks, Bankers, CAs, and CSs covering the 5 highest-stakes PMLA 2002, FIU-IND, and SEBI CSCRF rules for 2026: 7-working-day STR filing deadline + strict anti-tipping-off rule vs CTR (>₹10L monthly cash) due by the 15th of the next month, Beneficial Ownership (UBO) 10% company vs 15% partnership thresholds, 5-year post-closure record retention, and SEBI CSCRF cybersecurity incident reporting. Track your annual license expiry radar & download employer-reimbursable GSTIN invoices at https://uprank.fintekpro.com/tracks/compliance?coupon=UPRANK20",
+      "accentHex": "0xF59E0B",
+      "thumbBadge": "PMLA & CSCRF CE",
+      "thumbLine1": "7-DAY STR RULE",
+      "thumbLine2": "5 COMPLIANCE TRAPS",
+      "thumbSub": "STR vs CTR • 10% UBO • 5-YR RETENTION",
+      "trustStrip": "Independent CE Drill • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "PMLA COMPLIANCE #1",
+        "hookLine1": "STR DUE IN 7 DAYS",
+        "hookLine2": "CTR BY THE 15TH!",
+        "formula": "STR: 7 Working Days  •  CTR: 15th Next Month",
+        "bullets": [
+          "Tipping off a client about STR is strictly illegal",
+          "CTR triggers above ₹10L cash transactions/month",
+          "Track CE Hours & License Radar at uprank.fintekpro.com"
+        ],
+        "trapText": "Never inform the customer before/after filing STR! Code UPRANK20"
+      },
+      "quiz": {
+        "question": "Under PMLA Rules, what is the FIU-IND filing deadline for a Suspicious Transaction Report (STR)?",
+        "options": [
+          "A. 15th of the following month",
+          "B. 7 working days of confirming suspicion",
+          "C. 30 calendar days from quarter-end",
+          "D. Only during annual compliance audit"
+        ],
+        "footerHint": "Comment A, B, C or D! Free Compliance CE at uprank.fintekpro.com/tracks/compliance"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Confusing the seven-day STR deadline with the monthly CTR deadline is the number-one compliance audit failure in Indian BFSI. Welcome to Practice With Me — five PMLA, FIU-IND, and SEBI CSCRF rules every Principal Officer must lock in.",
+          "segmentIdx": 0,
+          "tag": "TRAP 1 • STR vs CTR",
+          "headline": "FIU-IND STR (7 Days) vs CTR (15th Next Month)",
+          "keyBox": "STR: 7 Working Days of Suspicion  •  CTR (>₹10L Cash): 15th Next Month",
+          "bullets": [
+            "CTR covers aggregate cash transactions exceeding ₹10 lakh in a month",
+            "STR has ZERO minimum rupee threshold — even attempted transactions count",
+            "Anti-tipping-off: never alert a client that an STR is under review"
+          ],
+          "examTrap": "Tipping off a customer about an STR violates PMLA Section 12/13 rules!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Trap two is the updated Beneficial Ownership threshold. For companies, the controlling ownership interest threshold is now ten percent of shares, capital, or profits — down from twenty-five percent. For partnerships and trusts, remember fifteen percent and ten percent respectively.",
+          "segmentIdx": 0,
+          "tag": "TRAP 2 • UBO THRESHOLDS",
+          "headline": "Beneficial Owner (UBO) Control Thresholds",
+          "keyBox": "Company: >10%  •  Partnership: >15%  •  Trust / UOA: ≥10%",
+          "bullets": [
+            "Company UBO threshold tightened from 25% down to 10% (2023 amendment)",
+            "Identify senior managing official when no natural person crosses slab",
+            "Document PAN/OVD checks cleanly with masked PII in internal logs"
+          ],
+          "examTrap": "Answering 25% for a company UBO is the outdated pre-2023 trap!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Trap three trips up operations teams closing dormant accounts — how long must KYC and transaction records stay preserved under PMLA?",
+          "segmentIdx": 1,
+          "tag": "TRAP 3 • RETENTION",
+          "headline": "5-Year Record Retention After Closure",
+          "keyBox": "5 Years from Transaction Date  •  5 Years After Account Closure",
+          "bullets": [
+            "Applies to both client identity records and underlying transaction logs",
+            "Timer starts when business relationship ENDS — not at onboarding",
+            "Maintain tamper-evident digital trails ready for FIU-IND inspection"
+          ],
+          "examTrap": "Do not purge KYC records 5 years after onboarding if account is active!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Trap four covers SEBI's CSCRF — Cybersecurity and Cyber Resilience Framework. Regulated entities must maintain continuous SOC monitoring, periodic VAPT vulnerability testing, strict third-party vendor governance, and timely incident reporting to CERT-In and SEBI.",
+          "segmentIdx": 1,
+          "tag": "TRAP 4 • SEBI CSCRF",
+          "headline": "Cyber Resilience, SOC & Incident Governance",
+          "keyBox": "Govern  •  Identify  •  Protect  •  Detect  •  Respond  •  Recover",
+          "bullets": [
+            "Enforces tiered compliance obligations based on entity size & role",
+            "Board / Designated Director retains ultimate oversight accountability",
+            "Keep incident response playbooks tested via semi-annual cyber drills"
+          ],
+          "examTrap": "Outsourcing IT to a cloud vendor NEVER transfers regulatory liability!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And trap five is forgetting to track your own annual CE hours and compliance team invoices cleanly before audit season.",
+          "segmentIdx": 2,
+          "tag": "CE WALLET & B2B",
+          "headline": "CE Credit Wallet & GSTIN Team Invoices",
+          "keyBox": "10-Seat Team Pack + GSTIN Invoice  •  Annual CE Audit Transcript",
+          "bullets": [
+            "Track ARN, RIA, NISM, ICAI & ICSI expiry countdowns in CE Wallet",
+            "Export 1-click printable Annual CE Audit Transcript PDF anytime",
+            "Add Employer Name & 15-digit GSTIN at checkout for L&D reimbursement"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Attempt the free PMLA compliance quiz now, unlock all fourteen verifiable CE tracks on the Annual Pass with code UPRANK20, or onboard your ten-seat corporate team pack at uprank dot fintekpro dot com.",
+          "segmentIdx": 2,
+          "tag": "ACTION PLAN",
+          "headline": "Start BFSI Compliance CE Today",
+          "keyBox": "uprank.fintekpro.com/tracks/compliance  •  Code: UPRANK20 (20% OFF)",
+          "bullets": [
+            "Zero negative marking across all continuing education assessments",
+            "Verifiable UPR- credentials shareable directly to LinkedIn profiles",
+            "Independent CE platform — outside regulated advisory perimeters"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    }
+  ]
+}
