@@ -21,7 +21,7 @@ import { desc, eq, gte } from "drizzle-orm";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 
-export const PROP_OUTCOME_LEARNER_VERSION = "prop-outcome-learner-v1.2.0";
+export const PROP_OUTCOME_LEARNER_VERSION = "prop-outcome-learner-v1.3.0";
 export const PROP_LEARNING_STATE_KEY = "prop_desk_learning_state";
 
 export type PropSignalSourceBucket =
@@ -197,6 +197,131 @@ export function extractTradeRegimeTag(factors: ReadonlyArray<string> | null | un
 	return "UNCLASSIFIED";
 }
 
+const OPTION_CONTRACT_SYMBOL_RE = /\d{4,}\d+(CE|PE)$/i;
+const MULTI_LEG_EXIT_FACTORS = new Set<string>([
+	"atomic_option_spread_exit",
+	"iron_condor_wing_roll",
+	"expiry_spread_unwind",
+]);
+
+/**
+ * Extracts explicit `basket_group:<id>` factor tag from a trade when present.
+ *
+ * Purpose   : Correlate simultaneous multi-leg option unwind legs into one logical spread outcome.
+ * Inputs    : factors array.
+ * Outputs   : Basket group id or null.
+ * Edge cases: Returns null when factors are missing or lack a basket tag.
+ */
+function extractBasketGroupTag(factors: ReadonlyArray<string> | null | undefined): string | null {
+	if (!Array.isArray(factors)) return null;
+	for (const f of factors) {
+		if (typeof f === "string" && f.startsWith("basket_group:")) {
+			const id = f.slice("basket_group:".length).trim();
+			if (id.length > 0) return id;
+		}
+	}
+	return null;
+}
+
+/**
+ * Collapses simultaneous multi-leg option spread exits into single basket trade records
+ * so win rate, profit factor, and expectancy reflect net spread P&L instead of double-counting
+ * winning hedge legs and losing short legs separately.
+ *
+ * Purpose   : Fix attribution distortion (e.g. +₹7,587 / -₹3,498 unwind => 1 win +₹4,089).
+ * Inputs    : chronologically sorted trades, optional grouping windowMs (default 120_000 ms).
+ * Outputs   : Array of trades with multi-leg closed option exits merged into single basket entries.
+ * Edge cases: Open entry trades (`netPnl == null`) and single-leg equity exits pass through untouched.
+ */
+export function collapseMultiLegSpreadExitsForLearning<
+	T extends Pick<
+		PropPaperTrade,
+		| "engineId"
+		| "symbol"
+		| "action"
+		| "totalCharges"
+		| "netPnl"
+		| "signalRationale"
+		| "factorsConsidered"
+		| "executedAt"
+	>,
+>(trades: ReadonlyArray<T>, windowMs = 120_000): T[] {
+	const result: T[] = [];
+	const basketIndicesByTag = new Map<string, number>();
+	const lastSpreadExitByEngine = new Map<string, { idx: number; tsMs: number }>();
+
+	for (const t of trades) {
+		const isClosed =
+			t.netPnl !== null && t.netPnl !== undefined && Number.isFinite(Number(t.netPnl));
+		if (!isClosed) {
+			result.push(t);
+			continue;
+		}
+
+		const factors = Array.isArray(t.factorsConsidered)
+			? (t.factorsConsidered as ReadonlyArray<string>)
+			: [];
+		const explicitTag = extractBasketGroupTag(factors);
+		const isOptionContract = OPTION_CONTRACT_SYMBOL_RE.test(String(t.symbol || "").trim());
+		const hasMultiLegFactor = factors.some((f) => MULTI_LEG_EXIT_FACTORS.has(f));
+		const isMultiLegCandidate =
+			Boolean(explicitTag) ||
+			hasMultiLegFactor ||
+			(isOptionContract && t.engineId === "long-short-derivatives");
+
+		if (!isMultiLegCandidate) {
+			result.push(t);
+			continue;
+		}
+
+		const tsMs = new Date(t.executedAt).getTime();
+
+		if (explicitTag) {
+			const basketKey = `${t.engineId}:${explicitTag}`;
+			const existingIdx = basketIndicesByTag.get(basketKey);
+			if (existingIdx !== undefined) {
+				const prev = result[existingIdx];
+				const mergedPnl = (Number(prev.netPnl) || 0) + (Number(t.netPnl) || 0);
+				const mergedCharges = (Number(prev.totalCharges) || 0) + (Number(t.totalCharges) || 0);
+				result[existingIdx] = {
+					...prev,
+					netPnl: mergedPnl.toFixed(2),
+					totalCharges: mergedCharges.toFixed(2),
+				};
+				continue;
+			}
+			const newIdx = result.length;
+			basketIndicesByTag.set(basketKey, newIdx);
+			result.push({ ...t });
+			continue;
+		}
+
+		const prevSpread = lastSpreadExitByEngine.get(t.engineId);
+		if (
+			prevSpread &&
+			Number.isFinite(tsMs) &&
+			Number.isFinite(prevSpread.tsMs) &&
+			Math.abs(tsMs - prevSpread.tsMs) <= windowMs
+		) {
+			const prev = result[prevSpread.idx];
+			const mergedPnl = (Number(prev.netPnl) || 0) + (Number(t.netPnl) || 0);
+			const mergedCharges = (Number(prev.totalCharges) || 0) + (Number(t.totalCharges) || 0);
+			result[prevSpread.idx] = {
+				...prev,
+				netPnl: mergedPnl.toFixed(2),
+				totalCharges: mergedCharges.toFixed(2),
+			};
+			lastSpreadExitByEngine.set(t.engineId, { idx: prevSpread.idx, tsMs });
+		} else {
+			const newIdx = result.length;
+			lastSpreadExitByEngine.set(t.engineId, { idx: newIdx, tsMs });
+			result.push({ ...t });
+		}
+	}
+
+	return result;
+}
+
 /**
  * Pure deterministic closed-loop learning evaluator over historical `prop_paper_trades`.
  *
@@ -233,6 +358,7 @@ export function computePropClosedLoopLearning(params: {
 	const sortedChronological = [...params.trades].sort(
 		(a, b) => new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime(),
 	);
+	const normalizedTrades = collapseMultiLegSpreadExitsForLearning(sortedChronological);
 
 	const entryMetaQueue = new Map<string, Array<{ source: PropSignalSourceBucket; regime: string }>>();
 	const lastEntryMeta = new Map<string, { source: PropSignalSourceBucket; regime: string }>();
@@ -273,7 +399,7 @@ export function computePropClosedLoopLearning(params: {
 
 	let closedTradesAnalyzed = 0;
 
-	for (const t of sortedChronological) {
+	for (const t of normalizedTrades) {
 		const charges = Number(t.totalCharges) || 0;
 		const isClosed = t.netPnl !== null && t.netPnl !== undefined && Number.isFinite(Number(t.netPnl));
 		const pnl = isClosed ? Number(t.netPnl) : 0;

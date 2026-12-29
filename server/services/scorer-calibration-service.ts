@@ -26,15 +26,45 @@ import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
 import { appendEngineCalibrationAuditLog } from "../utils/calibration-audit-logger";
 
-const CALIBRATION_VERSION = "1.3.0";
+const CALIBRATION_VERSION = "1.4.0";
 const DEFAULT_THRESHOLD = 45;   // Hardcoded baseline (37.5% of 120 max, >= Good quality tier)
 const MIN_FLOOR = 35;
-const MAX_CAP = 75;
+const MAX_CAP = 65;
+const CARRY_AND_FUND_MAX_CAP = 55;
 const REDIS_KEY = "scorer:min_threshold";
 const CALIBRATION_EPOCH_KEY = "scorer:calibration_epoch";
 const CATEGORY_THRESHOLDS_KEY = "scorer:category_thresholds";
 const REDIS_TTL = 72 * 3600; // 72h — refreshed on each calibration run
 const IN_MEMORY_CACHE_TTL_MS = 5 * 60 * 1000; // 5m — keep multi-pod Cloud Run instances fresh
+
+/**
+ * Carry, yield, and diversified fund categories evaluated by profitable-close rate
+ * rather than strict equity `target_hit` rates so steady positive accrual picks never
+ * ratchet their scorer threshold to equity ceilings.
+ */
+export const CARRY_AND_FUND_CALIBRATION_CATEGORIES = new Set<string>([
+  "bonds",
+  "fixed_deposits",
+  "mutual_funds",
+  "etfs",
+  "reits_invits",
+  "sgb",
+]);
+
+/**
+ * Resolves the maximum permitted calibrated scorer threshold for a pick category.
+ *
+ * Purpose   : Enforces tighter ceilings on carry/income/fund categories (55) vs directional
+ *             categories (65) so effective thresholds including a +5 protective clamp never
+ *             starve pick generation.
+ * Inputs    : category - Pick category key (case-insensitive).
+ * Outputs   : Maximum integer threshold cap (55 or 65).
+ * Edge cases: Unknown/empty categories default to the global MAX_CAP (65).
+ */
+export function resolveCategoryMaxCap(category: string): number {
+  const cat = String(category || "").trim().toLowerCase();
+  return CARRY_AND_FUND_CALIBRATION_CATEGORIES.has(cat) ? CARRY_AND_FUND_MAX_CAP : MAX_CAP;
+}
 
 export interface CategoryThresholdCalibration {
   category: string;
@@ -42,6 +72,7 @@ export interface CategoryThresholdCalibration {
   newThreshold: number;
   action: "raised" | "lowered" | "held";
   hitRate: number;
+  effectiveSuccessRate?: number;
   totalClosed: number;
 }
 
@@ -267,10 +298,11 @@ class ScorerCalibrationService {
         const stored = await redis.get(REDIS_KEY);
         if (stored) {
           const parsed = parseInt(stored, 10);
-          if (!isNaN(parsed) && parsed >= MIN_FLOOR && parsed <= MAX_CAP) {
-            this._cachedThreshold = parsed;
+          if (!isNaN(parsed) && parsed >= MIN_FLOOR) {
+            const bounded = Math.min(MAX_CAP, parsed);
+            this._cachedThreshold = bounded;
             this._cachedThresholdExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
-            return parsed;
+            return bounded;
           }
         }
       }
@@ -290,10 +322,11 @@ class ScorerCalibrationService {
         .limit(1);
       if (rows.length > 0 && rows[0].value) {
         const val = typeof rows[0].value === "number" ? rows[0].value : parseInt(String(rows[0].value), 10);
-        if (!isNaN(val) && val >= MIN_FLOOR && val <= MAX_CAP) {
-          this._cachedThreshold = val;
+        if (!isNaN(val) && val >= MIN_FLOOR) {
+          const bounded = Math.min(MAX_CAP, val);
+          this._cachedThreshold = bounded;
           this._cachedThresholdExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
-          return val;
+          return bounded;
         }
       }
     } catch {
@@ -371,13 +404,15 @@ class ScorerCalibrationService {
     }
 
     const catVal = categoryMap?.[category];
+    const catCap = resolveCategoryMaxCap(category);
     const clampDelta = this.getProtectiveClampDelta();
-    if (typeof catVal === "number" && !isNaN(catVal) && catVal >= MIN_FLOOR && catVal <= MAX_CAP) {
-      return clampDelta > 0 ? Math.min(MAX_CAP + 5, catVal + clampDelta) : catVal;
+    if (typeof catVal === "number" && !isNaN(catVal) && catVal >= MIN_FLOOR) {
+      const bounded = Math.min(catCap, catVal);
+      return clampDelta > 0 ? Math.min(catCap + 5, bounded + clampDelta) : bounded;
     }
 
-    const baseThreshold = await this.getMinThreshold();
-    return clampDelta > 0 ? Math.min(MAX_CAP + 5, baseThreshold + clampDelta) : baseThreshold;
+    const baseThreshold = Math.min(catCap, await this.getMinThreshold());
+    return clampDelta > 0 ? Math.min(catCap + 5, baseThreshold + clampDelta) : baseThreshold;
   }
 
   /**
@@ -630,8 +665,26 @@ class ScorerCalibrationService {
    * Outputs   : Record<string, CategoryThresholdCalibration> persisted to adminSettings
    * Edge cases: Categories with < 15 closed picks hold their current/default threshold (45).
    */
+  /**
+   * Calibrates independent scorer thresholds per asset category so low hit-rates in
+   * non-equity buckets (`pre_ipo`, `fixed_deposits`, `bonds`) never saturate the
+   * equity (`listed_stocks`, `global_stocks`) scorer threshold.
+   *
+   * Purpose   : Category-isolated threshold self-calibration using profitableCloseRate for
+   *             carry/income/fund categories and enforcing per-category ceiling caps.
+   * Inputs    : categories - array of { category, hitRate, profitableCloseRate?, netOfFrictionWinRatePct?, totalClosed }.
+   * Outputs   : Record<string, CategoryThresholdCalibration> persisted to adminSettings & Redis.
+   * Edge cases: Categories with < 15 closed picks hold their bounded threshold; legacy persisted
+   *             values exceeding resolveCategoryMaxCap(category) are smoothly clamped downward.
+   */
   async calibrateCategories(
-    categories: ReadonlyArray<{ category: string; hitRate: number; totalClosed: number }>,
+    categories: ReadonlyArray<{
+      category: string;
+      hitRate: number;
+      profitableCloseRate?: number;
+      netOfFrictionWinRatePct?: number;
+      totalClosed: number;
+    }>,
   ): Promise<Record<string, CategoryThresholdCalibration>> {
     let existingMap: Record<string, number> = {};
     try {
@@ -652,36 +705,69 @@ class ScorerCalibrationService {
 
     const calibrations: Record<string, CategoryThresholdCalibration> = {};
     const nextMap: Record<string, number> = { ...existingMap };
+    const touchedCategories = new Set<string>();
+    let clampedLegacyCount = 0;
 
     for (const item of categories) {
-      const prev =
-        typeof existingMap[item.category] === "number" &&
-        existingMap[item.category] >= MIN_FLOOR &&
-        existingMap[item.category] <= MAX_CAP
-          ? existingMap[item.category]
-          : DEFAULT_THRESHOLD;
+      touchedCategories.add(item.category);
+      const catCap = resolveCategoryMaxCap(item.category);
+      const rawPrev = existingMap[item.category];
+      const hasNumericPrev = typeof rawPrev === "number" && Number.isFinite(rawPrev);
+      const prev = hasNumericPrev
+        ? Math.min(catCap, Math.max(MIN_FLOOR, Math.round(rawPrev)))
+        : DEFAULT_THRESHOLD;
+      const wasClampedFrom = hasNumericPrev && Math.round(rawPrev) > catCap ? Math.round(rawPrev) : undefined;
+
+      const isCarryOrFund = CARRY_AND_FUND_CALIBRATION_CATEGORIES.has(
+        item.category.trim().toLowerCase(),
+      );
+      const effectiveRate =
+        isCarryOrFund &&
+        typeof item.profitableCloseRate === "number" &&
+        Number.isFinite(item.profitableCloseRate)
+          ? Math.max(item.hitRate, item.profitableCloseRate)
+          : item.hitRate;
+
       let next = prev;
       let action: "raised" | "lowered" | "held" = "held";
 
       if (item.totalClosed >= 15) {
-        if (item.hitRate < 50) {
-          next = Math.min(MAX_CAP, prev + 2);
+        if (effectiveRate < 50) {
+          next = Math.min(catCap, prev + 2);
           action = next === prev ? "held" : "raised";
-        } else if (item.hitRate > 72) {
+        } else if (effectiveRate > 72) {
           next = Math.max(MIN_FLOOR, prev - 1);
           action = next === prev ? "held" : "lowered";
         }
       }
 
+      if (wasClampedFrom !== undefined && wasClampedFrom > next) {
+        action = "lowered";
+      }
+
       nextMap[item.category] = next;
       calibrations[item.category] = {
         category: item.category,
-        previousThreshold: prev,
+        previousThreshold: wasClampedFrom ?? prev,
         newThreshold: next,
         action,
         hitRate: Math.round(item.hitRate * 100) / 100,
+        effectiveSuccessRate: Math.round(effectiveRate * 100) / 100,
         totalClosed: item.totalClosed,
       };
+    }
+
+    // Clamp any persisted categories not present in the current batch back within new ceilings
+    for (const [catKey, rawVal] of Object.entries(nextMap)) {
+      if (touchedCategories.has(catKey)) continue;
+      if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+        const cap = resolveCategoryMaxCap(catKey);
+        const bounded = Math.min(cap, Math.max(MIN_FLOOR, Math.round(rawVal)));
+        if (bounded !== rawVal) {
+          nextMap[catKey] = bounded;
+          clampedLegacyCount++;
+        }
+      }
     }
 
     try {
@@ -723,7 +809,7 @@ class ScorerCalibrationService {
     this._cachedCategoryThresholdsExpiresAt = Date.now() + IN_MEMORY_CACHE_TTL_MS;
 
     const changedCategories = Object.values(calibrations).filter((c) => c.action !== "held");
-    if (changedCategories.length > 0) {
+    if (changedCategories.length > 0 || clampedLegacyCount > 0) {
       await this._bumpCalibrationEpochAsync(new Date().toISOString());
       await appendEngineCalibrationAuditLog({
         action: "CATEGORY_THRESHOLDS_UPDATED",
@@ -733,6 +819,7 @@ class ScorerCalibrationService {
         newState: nextMap,
         metadata: {
           changedCategories,
+          clampedLegacyCount,
           calibration_version: CALIBRATION_VERSION,
         },
       });

@@ -51,15 +51,16 @@ export function isAccrualNonDirectionalCategory(category: string): boolean {
 }
 
 /**
- * Purpose: Quarantine corrupted returns (negative FD returns, unadjusted split/dislocation outliers)
- *          before computing mean returns or degradation alerts.
- * Inputs:  category (string), rawReturnPct (number).
+ * Purpose: Quarantine corrupted returns (negative FD returns, unadjusted split/dislocation outliers,
+ *          and short-window FX/quote anomalies) before computing mean returns or tearsheets.
+ * Inputs:  category (string), rawReturnPct (number), optional daysHeld (number | null).
  * Outputs: { valid, value, reason? }.
  * Edge cases: Non-finite values are rejected; valid extreme returns outside bounds return valid=false.
  */
 export function sanitizeClosedPickReturnPct(
   category: string,
   rawReturnPct: number,
+  daysHeld?: number | null,
 ): { valid: boolean; value: number; reason?: string } {
   if (!Number.isFinite(rawReturnPct)) {
     return { valid: false, value: 0, reason: "non_finite" };
@@ -68,7 +69,26 @@ export function sanitizeClosedPickReturnPct(
   if (cat === "fixed_deposits" && rawReturnPct < 0) {
     return { valid: false, value: 0, reason: "corrupted_negative_fd_return" };
   }
+  const isShortWindow = typeof daysHeld === "number" && Number.isFinite(daysHeld) && daysHeld <= 1;
+  if (
+    isShortWindow &&
+    (cat === "etfs" ||
+      cat === "mutual_funds" ||
+      cat === "bonds" ||
+      cat === "sgb" ||
+      cat === "reits_invits" ||
+      cat === "fixed_deposits") &&
+    (rawReturnPct > 35 || rawReturnPct < -30)
+  ) {
+    return { valid: false, value: 0, reason: "same_day_quote_dislocation" };
+  }
+  if (isShortWindow && cat === "global_stocks" && (rawReturnPct > 35 || rawReturnPct < -28)) {
+    return { valid: false, value: 0, reason: "same_day_quote_dislocation" };
+  }
   if ((cat === "etfs" || cat === "mutual_funds") && Math.abs(rawReturnPct) > 100) {
+    return { valid: false, value: 0, reason: "outlier_return_anomaly" };
+  }
+  if (cat === "global_stocks" && Math.abs(rawReturnPct) > 120) {
     return { valid: false, value: 0, reason: "outlier_return_anomaly" };
   }
   if (cat === "listed_stocks" && Math.abs(rawReturnPct) > 150) {
@@ -510,6 +530,15 @@ export class PickOutcomeAnalyzer {
       `[PickOutcomeAnalyzer] Starting outcome analysis: last ${windowDays} days (from ${startStr})`,
     );
 
+    if (applyMutations) {
+      try {
+        const { pickOfTheDayService } = await import("./pick-of-the-day-service");
+        await pickOfTheDayService.repairCorruptedHistoricalPickOutcomes();
+      } catch {
+        /* non-fatal historical FD repair */
+      }
+    }
+
     // ── Fetch all closed picks in the window (read replica) ─────────────────
     const closedPicks = await readDb
       .select({
@@ -560,7 +589,7 @@ export class PickOutcomeAnalyzer {
     const returns = closedPicks
       .map((p) => {
         const raw = Number.parseFloat(p.returnPct ?? "NaN");
-        return sanitizeClosedPickReturnPct(p.category ?? "unknown", raw);
+        return sanitizeClosedPickReturnPct(p.category ?? "unknown", raw, p.daysHeld);
       })
       .filter((s) => s.valid)
       .map((s) => s.value);
@@ -605,7 +634,7 @@ export class PickOutcomeAnalyzer {
       if (p.status === "target_hit") entry.hits++;
       if (isProfitable) entry.profitableCloses++;
       if (isNetWin) entry.netOfFrictionWins++;
-      const sanitizedRet = sanitizeClosedPickReturnPct(cat, ret);
+      const sanitizedRet = sanitizeClosedPickReturnPct(cat, ret, p.daysHeld);
       if (sanitizedRet.valid) entry.returns.push(sanitizedRet.value);
       if (p.daysHeld != null && typeof p.daysHeld === "number" && !Number.isNaN(p.daysHeld)) {
         entry.days.push(p.daysHeld);
@@ -622,7 +651,7 @@ export class PickOutcomeAnalyzer {
       regEntry.total++;
       if (p.status === "target_hit") regEntry.hits++;
       if (isProfitable) regEntry.profitableCloses++;
-      if (Number.isFinite(ret)) regEntry.returns.push(ret);
+      if (sanitizedRet.valid) regEntry.returns.push(sanitizedRet.value);
       regimeMap.set(regimeKey, regEntry);
     }
 
@@ -716,15 +745,25 @@ export class PickOutcomeAnalyzer {
       const lift = hitRateBad > 0 ? hitRateGood / hitRateBad : hitRateGood > 0 ? 2 : 1;
 
       const goodReturns = withGood
-        .map((p) => {
-          const ret = Number.parseFloat(p.returnPct ?? "0");
-          return Number.isFinite(ret) ? ret : 0;
-        });
+        .map((p) =>
+          sanitizeClosedPickReturnPct(
+            p.category ?? "unknown",
+            Number.parseFloat(p.returnPct ?? "NaN"),
+            p.daysHeld,
+          ),
+        )
+        .filter((s) => s.valid)
+        .map((s) => s.value);
       const badReturns = withBad
-        .map((p) => {
-          const ret = Number.parseFloat(p.returnPct ?? "0");
-          return Number.isFinite(ret) ? ret : 0;
-        });
+        .map((p) =>
+          sanitizeClosedPickReturnPct(
+            p.category ?? "unknown",
+            Number.parseFloat(p.returnPct ?? "NaN"),
+            p.daysHeld,
+          ),
+        )
+        .filter((s) => s.valid)
+        .map((s) => s.value);
 
       const avgRetGood =
         goodReturns.length > 0
@@ -809,8 +848,14 @@ export class PickOutcomeAnalyzer {
       status: string;
     }> = [];
     for (const p of closedPicks) {
-      const ret = Number.parseFloat(p.returnPct ?? "NaN");
-      if (!Number.isFinite(ret)) continue;
+      const rawRet = Number.parseFloat(p.returnPct ?? "NaN");
+      const sanitizedRet = sanitizeClosedPickReturnPct(
+        p.category ?? "unknown",
+        rawRet,
+        p.daysHeld,
+      );
+      if (!sanitizedRet.valid) continue;
+      const ret = sanitizedRet.value;
       const daysHeld = typeof p.daysHeld === "number" && p.daysHeld > 0 ? p.daysHeld : 14;
       const recoDateStr = p.recoDate ? String(p.recoDate).slice(0, 10) : null;
       let exitDateStr: string | null = null;
@@ -1128,6 +1173,8 @@ export class PickOutcomeAnalyzer {
             byCategory.map((c) => ({
               category: c.category,
               hitRate: c.hitRate,
+              profitableCloseRate: c.profitableCloseRate,
+              netOfFrictionWinRatePct: c.netOfFrictionWinRatePct,
               totalClosed: c.totalClosed,
             })),
           ),

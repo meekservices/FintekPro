@@ -125,6 +125,143 @@ const ALGO_FACTOR_WEIGHTS_DB_KEY = "algo_signal_factor_weights";
 const ALGO_FACTOR_WEIGHTS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
+ * Computes deterministic technical indicator scores for composite live signal generation.
+ *
+ * Purpose   : Eliminates SMA50 dead-zone collapse on shorter holiday windows (<50 bars) and
+ *             maps genuine multi-factor trend/momentum/RSI alignments into actionable [-1, +1]
+ *             factor scores so composite confidence reaches >= 60 on real setups while choppy
+ *             ranges remain below 40 (`hold`).
+ * Inputs    : closes, highs, lows, volumes (chronological arrays), pvaBoostFactor.
+ * Outputs   : { sma20, sma50, rsi14, volumeRatio, momentum20d, momentum5d, high20d, low20d,
+ *               atr14, smaScore, rsiScore, momentumScore }.
+ * Edge cases: Handles <50 bars by anchoring `sma50` to the full available series length (>=21).
+ */
+export function computeCompositeTechnicalScores(params: {
+	closes: ReadonlyArray<number>;
+	highs: ReadonlyArray<number>;
+	lows: ReadonlyArray<number>;
+	volumes: ReadonlyArray<number>;
+	pvaBoostFactor: number;
+}): {
+	sma20: number;
+	sma50: number;
+	rsi14: number;
+	volumeRatio: number;
+	momentum20d: number;
+	momentum5d: number;
+	high20d: number;
+	low20d: number;
+	atr14: number;
+	smaScore: number;
+	rsiScore: number;
+	momentumScore: number;
+} {
+	const { closes, highs, lows, volumes, pvaBoostFactor } = params;
+	const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+	const sma = (arr: ReadonlyArray<number>, period: number) => {
+		const slice = arr.slice(-period);
+		if (slice.length === 0) return 0;
+		return slice.reduce((a, b) => a + b, 0) / slice.length;
+	};
+	const computeRsi = (series: ReadonlyArray<number>, period: number) => {
+		if (series.length < period + 1) return 50;
+		let gains = 0;
+		let losses = 0;
+		for (let i = series.length - period; i < series.length; i++) {
+			const diff = series[i] - series[i - 1];
+			if (diff >= 0) gains += diff;
+			else losses -= diff;
+		}
+		const avgGain = gains / period;
+		const avgLoss = losses / period;
+		if (avgLoss === 0) return 100;
+		const rs = avgGain / avgLoss;
+		return +(100 - 100 / (1 + rs)).toFixed(2);
+	};
+	const computeAtr = (
+		h: ReadonlyArray<number>,
+		l: ReadonlyArray<number>,
+		c: ReadonlyArray<number>,
+		period: number,
+	) => {
+		const trs: number[] = [];
+		for (let i = 1; i < h.length; i++) {
+			trs.push(Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])));
+		}
+		return sma(trs, period);
+	};
+
+	const currentPrice = closes[closes.length - 1] ?? 0;
+	const sma20 = sma(closes, 20);
+	const sma50 = closes.length >= 50 ? sma(closes, 50) : sma(closes, closes.length);
+	const rsi14 = computeRsi(closes, 14);
+
+	const vol5 = sma(volumes, 5);
+	const vol20 = sma(volumes, 20);
+	const volumeRatio = vol20 > 0 ? +(vol5 / vol20).toFixed(3) : 1;
+
+	const price20dAgo = closes[Math.max(0, closes.length - 21)] ?? currentPrice;
+	const momentum20d =
+		price20dAgo > 0 ? +(((currentPrice - price20dAgo) / price20dAgo) * 100).toFixed(2) : 0;
+
+	const price5dAgo = closes[Math.max(0, closes.length - 6)] ?? currentPrice;
+	const momentum5d =
+		price5dAgo > 0 ? +(((currentPrice - price5dAgo) / price5dAgo) * 100).toFixed(2) : 0;
+
+	const high20d = highs.length > 0 ? Math.max(...highs.slice(-20)) : currentPrice;
+	const low20d = lows.length > 0 ? Math.min(...lows.slice(-20)) : currentPrice;
+	const atr14 = computeAtr(highs, lows, closes, 14);
+
+	// Dual-anchor trend score: SMA20 vs SMA50 crossover + price position vs SMA20
+	const smaCrossDiff = sma50 > 0 ? (sma20 - sma50) / sma50 : 0;
+	const priceVsSma20 = sma20 > 0 ? (currentPrice - sma20) / sma20 : 0;
+	const smaScore = +clamp(smaCrossDiff * 22 + priceVsSma20 * 10, -1, 1).toFixed(3);
+
+	// Blend 20d institutional trend momentum (75%) with 5d velocity (25%), amplified by PVA
+	const momentumRaw = clamp((momentum20d / 10) * 0.75 + (momentum5d / 5) * 0.25, -1, 1);
+	const momentumScore = +clamp(momentumRaw * pvaBoostFactor, -1, 1).toFixed(3);
+
+	// RSI: regime-aware at extremes so confirmed breakout trends are not cancelled by mean-reversion penalties
+	const strongUptrend = smaScore >= 0.4 && momentumRaw >= 0.4;
+	const strongDowntrend = smaScore <= -0.4 && momentumRaw <= -0.4;
+	let rsiScore = 0;
+	if (rsi14 > 72) {
+		rsiScore = strongUptrend
+			? rsi14 <= 84
+				? 0.25
+				: 0.05
+			: +(-Math.min(1, (rsi14 - 72) / 20)).toFixed(3);
+	} else if (rsi14 < 35) {
+		rsiScore = strongDowntrend
+			? rsi14 >= 16
+				? -0.25
+				: -0.05
+			: +Math.min(1, (35 - rsi14) / 20).toFixed(3);
+	} else if ((smaScore > 0.12 || momentumRaw > 0.15) && rsi14 >= 45 && rsi14 <= 72) {
+		const aligned = (1 - Math.abs(rsi14 - 58) / 16) * 0.65;
+		rsiScore = +Math.max(0.15, Math.min(0.65, aligned)).toFixed(3);
+	} else if ((smaScore < -0.12 || momentumRaw < -0.15) && rsi14 >= 28 && rsi14 <= 55) {
+		const aligned = (1 - Math.abs(rsi14 - 42) / 16) * 0.65;
+		rsiScore = +(-Math.max(0.15, Math.min(0.65, aligned))).toFixed(3);
+	}
+
+	return {
+		sma20,
+		sma50,
+		rsi14,
+		volumeRatio,
+		momentum20d,
+		momentum5d,
+		high20d,
+		low20d,
+		atr14,
+		smaScore,
+		rsiScore,
+		momentumScore,
+	};
+}
+
+/**
  * Purpose: Deterministically apply region-isolated CMCB macro confidence adjustments to BUY signals.
  *          Prevents India/global `LIQUIDITY_CONTRACTION` or `DOMESTIC_LIQUIDITY_STRESS` from
  *          throttling bullish US equity signals when global tailwinds are constructive.
@@ -613,8 +750,9 @@ class AlgoSignalEngine {
 		await this._expireStaleSignals(normalizedUserId, upperSymbols);
 
 		// Dual-Market Bar Fetching (Alpaca for US, Upstox for Indian NSE/BSE)
+		// Use 120 calendar days (~82 trading sessions) so SMA50 always has >= 50 real bars across holiday stretches
 		const end = new Date();
-		const start = new Date(end.getTime() - 65 * 24 * 60 * 60 * 1000);
+		const start = new Date(end.getTime() - 120 * 24 * 60 * 60 * 1000);
 		const startStr = start.toISOString().split("T")[0];
 		const endStr = end.toISOString().split("T")[0];
 
@@ -662,7 +800,7 @@ class AlgoSignalEngine {
 						"1Day",
 						startStr,
 						endStr,
-						70,
+						90,
 					);
 					for (const [sym, b] of alpacaMap.entries()) {
 						barsMap.set(sym, b);
@@ -750,7 +888,7 @@ class AlgoSignalEngine {
 						const clean = cleanBySym.get(sym)!;
 						const series = grouped.get(clean);
 						if (series && series.length >= 21) {
-							barsMap.set(sym, series.slice(-65));
+							barsMap.set(sym, series.slice(-85));
 						} else {
 							logger.warn("[AlgoEngine] Fail-closed: skipping live signal due to insufficient real historical bars", {
 								event: "ALGO_SIGNAL_INSUFFICIENT_LIVE_BARS",
@@ -1220,58 +1358,7 @@ class AlgoSignalEngine {
 
 		const currentPrice = closes[closes.length - 1];
 
-		// ── SMA calculations ────────────────────────────────────────────────────
-		const sma20 = this._sma(closes, 20);
-		const sma50 = bars.length >= 50 ? this._sma(closes, 50) : sma20;
-
-		// ── RSI(14) ─────────────────────────────────────────────────────────────
-		const rsi14 = this._rsi(closes, 14);
-
-		// ── Volume ratio (5d avg / 20d avg) ─────────────────────────────────────
-		const vol5 = this._sma(volumes, 5);
-		const vol20 = this._sma(volumes, 20);
-		const volumeRatio = vol20 > 0 ? +(vol5 / vol20).toFixed(3) : 1;
-
-		// ── 20-day momentum (%) ─────────────────────────────────────────────────
-		const price20dAgo = closes[Math.max(0, closes.length - 21)];
-		const momentum20d =
-			price20dAgo > 0
-				? +(((currentPrice - price20dAgo) / price20dAgo) * 100).toFixed(2)
-				: 0;
-
-		// ── 20-day high/low ──────────────────────────────────────────────────────
-		const recent20h = highs.slice(-20);
-		const recent20l = lows.slice(-20);
-		const high20d = Math.max(...recent20h);
-		const low20d = Math.min(...recent20l);
-
-		// ── ATR(14) — for target/stop sizing ─────────────────────────────────────
-		const atr14 = this._atr(highs, lows, closes, 14);
-
-		// ── Strategy scores (-1 = strong sell, 0 = neutral, +1 = strong buy) ────
-
-		// SMA Crossover: SMA20 vs SMA50
-		const smaDiff = sma50 > 0 ? (sma20 - sma50) / sma50 : 0;
-		const smaScore = Math.max(-1, Math.min(1, smaDiff * 20)); // scale: 5% diff → ±1
-
-		// Momentum + Price Volume Action (PVA) Wyckoff confirmation
-		const momentumRaw = Math.max(-1, Math.min(1, momentum20d / 15)); // 15% → ±1
-
-		// RSI Mean Reversion + Constructive Trend-Aligned Regime Score
-		let rsiScore = 0;
-		if (rsi14 < 30) {
-			rsiScore = +(1 - rsi14 / 30).toFixed(3); // oversold → buy
-		} else if (rsi14 > 70) {
-			rsiScore = +(-((rsi14 - 70) / 30)).toFixed(3); // overbought → sell
-		} else if (smaScore > 0.15 && momentumRaw > 0.1 && rsi14 >= 45 && rsi14 <= 68) {
-			// Healthy trend pullback / continuation zone avoids dead-zone starvation on compounders
-			const rawAligned = (1 - Math.abs(rsi14 - 57) / 15) * 0.35;
-			rsiScore = +Math.max(0.05, Math.min(0.35, rawAligned)).toFixed(3);
-		} else if (smaScore < -0.15 && momentumRaw < -0.1 && rsi14 >= 32 && rsi14 <= 55) {
-			const rawAligned = (1 - Math.abs(rsi14 - 43) / 15) * 0.35;
-			rsiScore = +(-Math.max(0.05, Math.min(0.35, rawAligned))).toFixed(3);
-		}
-
+		// ── SMA, Momentum & RSI factor scores (pure deterministic helper) ──────
 		const pvaResult = analyzePriceVolumeAction(
 			symbol,
 			bars.map((b) => ({
@@ -1282,7 +1369,14 @@ class AlgoSignalEngine {
 			})),
 		);
 		const volBoost = pvaResult.quantBoostFactor;
-		const momentumScore = +(momentumRaw * volBoost).toFixed(3);
+		const scores = computeCompositeTechnicalScores({
+			closes,
+			highs,
+			lows,
+			volumes,
+			pvaBoostFactor: volBoost,
+		});
+		const { sma20, sma50, rsi14, volumeRatio, momentum20d, high20d, low20d, atr14, smaScore, rsiScore, momentumScore } = scores;
 
 		// ── Composite confidence (uses region-split bounded calibrated weights when warm) ─────
 		const marketBucket = isIndianSymbol(symbol) ? "india" : "us";

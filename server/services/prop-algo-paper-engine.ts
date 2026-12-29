@@ -14,7 +14,7 @@
  */
 
 import { db, readDb } from "../db";
-import { algoSignals, goldenPrices, listedStocks } from "@shared/schema";
+import { algoSignals, goldenPrices, listedStocks, modelPortfolios } from "@shared/schema";
 import { dailyPicks } from "@shared/schema/ai";
 import { alphaStrategyCohorts } from "@shared/schema/alpha-baskets";
 import {
@@ -953,7 +953,10 @@ export function selectStrategyDifferentiatedFallback(params: {
 	}
 
 	if (isMomentum) {
-		if (params.regime === "TRENDING_BEARISH" && params.engineId === "potd-tactical-alpha") {
+		if (
+			(params.regime === "TRENDING_BEARISH" || params.regime === "CRISIS_SHOCK") &&
+			params.engineId === "potd-tactical-alpha"
+		) {
 			return null;
 		}
 		// Strict positive momentum hurdle: never buy red-day negative movers in a momentum pod
@@ -978,10 +981,19 @@ export function selectStrategyDifferentiatedFallback(params: {
 	}
 
 	// Core / Factor pods (`bharat-alpha-baskets`, `model-portfolio-core`):
-	// In TRENDING_BEARISH require genuine green relative-strength outliers (>= +0.50%).
+	// Block fallback entries during CRISIS_SHOCK; in TRENDING_BEARISH / HIGH_VOL_STRESS require >= +0.75% RS leaders.
+	if (
+		params.regime === "CRISIS_SHOCK" &&
+		(params.engineId === "bharat-alpha-baskets" || params.engineId === "model-portfolio-core")
+	) {
+		return null;
+	}
+	const isBearishOrStress =
+		params.regime === "TRENDING_BEARISH" || params.regime === "HIGH_VOL_STRESS";
 	const minConstructivePct =
-		params.regime === "TRENDING_BEARISH" && params.engineId === "bharat-alpha-baskets"
-			? 0.5
+		isBearishOrStress &&
+		(params.engineId === "bharat-alpha-baskets" || params.engineId === "model-portfolio-core")
+			? 0.75
 			: -0.25;
 	const constructive = params.candidates
 		.filter((c) => c.dayChangePct >= minConstructivePct && c.dayChangePct <= 3.5)
@@ -1302,13 +1314,61 @@ export function evaluateDynamicMultiAssetRegimeExit(params: {
 	if (NON_EQUITY_ZERO_STT_ETFS.has(upper) || upper === "PHARMABEES") {
 		return { shouldExit: false, reason: "Holding is already defensive ballast" };
 	}
-	if (params.heldDays >= 0.5 && params.entryPrice > 0 && params.currentPrice < params.entryPrice * 0.995) {
+	if (params.regime === "TRENDING_BEARISH") {
+		if (params.heldDays >= 2.0 && params.entryPrice > 0 && params.currentPrice <= params.entryPrice * 0.982) {
+			return {
+				shouldExit: true,
+				reason: `Dynamic regime-shift rotation (${params.regime}): exiting lagging cyclical ${upper} (held ${params.heldDays.toFixed(1)}d <= -1.8%) at ₹${params.currentPrice.toFixed(2)} to rotate into safe-haven zero-STT ETF ballast`,
+			};
+		}
+		return { shouldExit: false, reason: "Holding within TRENDING_BEARISH cooldown/tolerance" };
+	}
+	if (params.heldDays >= 1.0 && params.entryPrice > 0 && params.currentPrice <= params.entryPrice * 0.988) {
 		return {
 			shouldExit: true,
-			reason: `Dynamic regime-shift rotation (${params.regime}): exiting lagging cyclical ${upper} at ₹${params.currentPrice.toFixed(2)} to rotate into safe-haven zero-STT ETF ballast`,
+			reason: `Dynamic regime-shift rotation (${params.regime}): exiting lagging cyclical ${upper} (held ${params.heldDays.toFixed(1)}d <= -1.2%) at ₹${params.currentPrice.toFixed(2)} to rotate into safe-haven zero-STT ETF ballast`,
 		};
 	}
 	return { shouldExit: false, reason: "Holding still resilient within defensive tolerance" };
+}
+
+/**
+ * Pure deterministic basket-level accounting aggregator for multi-leg option spread closes.
+ *
+ * Purpose   : Records a closed multi-leg spread unwind as ONE closed trade whose win/loss
+ *             status and grossProfit/grossLoss contribution reflect net basket P&L.
+ * Inputs    : currentClosed, currentWins, currentGrossProfit, currentGrossLoss, basketLegsClosed, basketNetPnl.
+ * Outputs   : Updated { closedTradesCount, winningTradesCount, grossProfit, grossLoss }.
+ * Edge cases: When `basketLegsClosed <= 0`, returns inputs unchanged.
+ */
+export function aggregateBasketCloseAccounting(params: {
+	currentClosed: number;
+	currentWins: number;
+	currentGrossProfit: number;
+	currentGrossLoss: number;
+	basketLegsClosed: number;
+	basketNetPnl: number;
+}): {
+	closedTradesCount: number;
+	winningTradesCount: number;
+	grossProfit: number;
+	grossLoss: number;
+} {
+	if (params.basketLegsClosed <= 0) {
+		return {
+			closedTradesCount: params.currentClosed,
+			winningTradesCount: params.currentWins,
+			grossProfit: params.currentGrossProfit,
+			grossLoss: params.currentGrossLoss,
+		};
+	}
+	const pnl = Number.isFinite(params.basketNetPnl) ? params.basketNetPnl : 0;
+	return {
+		closedTradesCount: params.currentClosed + 1,
+		winningTradesCount: params.currentWins + (pnl > 0 ? 1 : 0),
+		grossProfit: params.currentGrossProfit + (pnl > 0 ? pnl : 0),
+		grossLoss: params.currentGrossLoss + (pnl < 0 ? Math.abs(pnl) : 0),
+	};
 }
 
 /**
@@ -3579,6 +3639,7 @@ class PropAlgoPaperEngine {
 		engineId: string,
 		heldSymbols: Set<string>,
 		priceMap: Map<string, { price: number; dayChangePct: number; isin: string | null }>,
+		regime?: IntradayMarketRegime,
 	): Promise<{
 		symbol: string;
 		price: number;
@@ -3631,15 +3692,28 @@ class PropAlgoPaperEngine {
 					if (!sym || heldSymbols.has(sym)) continue;
 					const quote = priceMap.get(sym);
 					if (!quote) continue;
+					const confScore = Number(pick.confidenceScore ?? 0);
+					if (
+						(regime === "TRENDING_BEARISH" || regime === "CRISIS_SHOCK") &&
+						(confScore < 75 || quote.dayChangePct < 0)
+					) {
+						continue;
+					}
 					const sl = Number(pick.stoplossPrice);
 					const tgt = Number(pick.targetPrice);
+					// Enforce minimum 2.8% stop-loss breathing room so noise dips do not stop out tactical entries
+					const minSafeStop = Number((quote.price * 0.972).toFixed(4));
+					const effectiveStop =
+						Number.isFinite(sl) && sl > 0 && sl < quote.price
+							? Math.min(sl, minSafeStop)
+							: minSafeStop;
 					const km = (pick.keyMetrics as Record<string, unknown> | null) ?? {};
 					const roicVal = Number(km.roic ?? 0);
 					return {
 						symbol: sym,
 						price: quote.price,
 						isin: pick.isin ?? quote.isin,
-						stopLoss: Number.isFinite(sl) && sl > 0 && sl < quote.price ? sl : undefined,
+						stopLoss: effectiveStop,
 						targetPrice: Number.isFinite(tgt) && tgt > quote.price ? tgt : undefined,
 						rationale: `POTD Live Equity Pick (conf ${pick.confidenceScore ?? 70}%${roicVal > 0 ? `, ROIC ${roicVal.toFixed(1)}%` : ""}): ${(pick.rationale || "").slice(0, 130)}`,
 						factors: [
@@ -3780,6 +3854,38 @@ class PropAlgoPaperEngine {
 						rationale: `${seed?.engineName ?? engineId} Native Signal (${sig.strategy}, conf ${sig.confidenceScore}%): validated against live LTP`,
 						factors: ["native_algo_signals", sig.strategy, `confidence_${sig.confidenceScore}`, "live_exchange_ltp"],
 					};
+				}
+
+				// Tier 2 native lookup: published model_portfolios holdings matching pod universe with non-negative tape
+				try {
+					const published = await db
+						.select({
+							id: modelPortfolios.id,
+							name: modelPortfolios.name,
+							holdings: modelPortfolios.holdings,
+						})
+						.from(modelPortfolios)
+						.where(eq(modelPortfolios.isPublished, true))
+						.limit(10);
+					for (const mp of published) {
+						const rows = Array.isArray(mp.holdings) ? (mp.holdings as Array<Record<string, unknown>>) : [];
+						for (const h of rows) {
+							const sym = String(h.symbol ?? h.ticker ?? "").toUpperCase().trim();
+							if (!sym || heldSymbols.has(sym)) continue;
+							if (allowedUniverse.size > 0 && !allowedUniverse.has(sym)) continue;
+							const quote = priceMap.get(sym);
+							if (!quote || quote.dayChangePct < 0) continue;
+							return {
+								symbol: sym,
+								price: quote.price,
+								isin: (typeof h.isin === "string" && h.isin) || quote.isin,
+								rationale: `${seed?.engineName ?? engineId} Published Model Holding (${mp.name}): ${sym} positive relative strength`,
+								factors: ["native_model_portfolio_holding", `portfolio_${mp.id}`, "live_exchange_ltp"],
+							};
+						}
+					}
+				} catch {
+					/* non-fatal fallback */
 				}
 			}
 
@@ -4073,6 +4179,11 @@ class PropAlgoPaperEngine {
 								markPrice,
 							})),
 						);
+						const basketAcc = {
+							basketId: `SPREAD_EXIT_${seed.engineId}_${cycleStamp}`,
+							legsClosed: 0,
+							netPnl: 0,
+						};
 						for (const step of unwindPlan) {
 							const latestAcc =
 								(
@@ -4100,9 +4211,11 @@ class PropAlgoPaperEngine {
 								],
 								idempotencyKey: `${seed.engineId}:UNWIND:${step.closeAction}:${step.leg.pos.symbol}:${cycleStamp}`,
 								source: triggeredBy,
+								basketCloseAccumulator: basketAcc,
 							});
 							if (ok) executedTrades++;
 						}
+						await this.commitBasketCloseStats(seed.engineId, basketAcc);
 					} else if (markedLegs.length === 4) {
 						// Dynamic Delta Defense ("Roll the Untested Wing") on open 4-leg Iron Condors
 						const firstMatch = markedLegs[0].pos.symbol.toUpperCase().match(/^([A-Z]+)(\d{4})\d+(CE|PE)$/);
@@ -4131,6 +4244,11 @@ class PropAlgoPaperEngine {
 							) {
 								const bySym = new Map(markedLegs.map((m) => [m.pos.symbol, m]));
 								let closedBoth = true;
+								const rollBasketAcc = {
+									basketId: `ROLL_CLOSE_${seed.engineId}_${cycleStamp}`,
+									legsClosed: 0,
+									netPnl: 0,
+								};
 								for (const step of rollEval.legsToClose) {
 									const target = bySym.get(step.symbol);
 									if (!target) {
@@ -4158,10 +4276,12 @@ class PropAlgoPaperEngine {
 										factors: ["iron_condor_wing_roll", "untested_wing_profit_lock", `phase_${step.unwindPhase}`],
 										idempotencyKey: `${seed.engineId}:ROLL_CLOSE:${step.closeAction}:${target.pos.symbol}:${cycleStamp}`,
 										source: triggeredBy,
+										basketCloseAccumulator: rollBasketAcc,
 									});
 									if (ok) executedTrades++;
 									else closedBoth = false;
 								}
+								await this.commitBasketCloseStats(seed.engineId, rollBasketAcc);
 
 								if (closedBoth) {
 									const rollQty = markedLegs[0].pos.quantity;
@@ -4773,6 +4893,7 @@ class PropAlgoPaperEngine {
 					seed.engineId,
 					excludedSymbols,
 					priceMap,
+					intradayRegime.regime,
 				);
 				const nativePick =
 					rawNativePick &&
@@ -5217,6 +5338,41 @@ class PropAlgoPaperEngine {
 	}
 
 	/**
+	 * Commits aggregated net P&L, win count, and grossProfit/grossLoss for a closed
+	 * multi-leg option spread basket as a single logical trade.
+	 */
+	private async commitBasketCloseStats(
+		engineId: string,
+		acc: { basketId: string; legsClosed: number; netPnl: number },
+	): Promise<void> {
+		if (acc.legsClosed <= 0) return;
+		const [latest] = await db
+			.select()
+			.from(propPaperAccounts)
+			.where(eq(propPaperAccounts.engineId, engineId))
+			.limit(1);
+		if (!latest) return;
+		const updated = aggregateBasketCloseAccounting({
+			currentClosed: latest.closedTradesCount,
+			currentWins: latest.winningTradesCount,
+			currentGrossProfit: Number(latest.grossProfit),
+			currentGrossLoss: Number(latest.grossLoss),
+			basketLegsClosed: acc.legsClosed,
+			basketNetPnl: acc.netPnl,
+		});
+		await db
+			.update(propPaperAccounts)
+			.set({
+				closedTradesCount: updated.closedTradesCount,
+				winningTradesCount: updated.winningTradesCount,
+				grossProfit: updated.grossProfit.toFixed(2),
+				grossLoss: updated.grossLoss.toFixed(2),
+				updatedAt: new Date(),
+			})
+			.where(eq(propPaperAccounts.id, latest.id));
+	}
+
+	/**
 	 * Executes a single idempotent fill with slippage, Indian statutory costs, RMS audit,
 	 * poll-confirmed broker OMS settlement, and server-side Exchange GTT stop-loss attachment.
 	 */
@@ -5241,6 +5397,7 @@ class PropAlgoPaperEngine {
 		factors: string[];
 		idempotencyKey: string;
 		source: "api" | "cron";
+		basketCloseAccumulator?: { basketId: string; legsClosed: number; netPnl: number };
 	}): Promise<boolean> {
 		const {
 			account,
@@ -5251,10 +5408,14 @@ class PropAlgoPaperEngine {
 			quantity,
 			signalPrice,
 			rationale,
-			factors,
+			factors: rawFactors,
 			idempotencyKey,
 			source,
+			basketCloseAccumulator,
 		} = params;
+		const factors = basketCloseAccumulator
+			? [...rawFactors, `basket_group:${basketCloseAccumulator.basketId}`]
+			: rawFactors;
 
 		// Idempotency check
 		const dup = await db
@@ -5759,12 +5920,17 @@ class PropAlgoPaperEngine {
 				newRealizedPnl += netPnl;
 				const remainingQty = existingPos[0].quantity - closeQty;
 				if (remainingQty <= 0) {
-					newClosed += 1;
-					if (netPnl > 0) {
-						newWins += 1;
-						newGrossProfit += netPnl;
+					if (basketCloseAccumulator) {
+						basketCloseAccumulator.legsClosed += 1;
+						basketCloseAccumulator.netPnl += netPnl;
 					} else {
-						newGrossLoss += Math.abs(netPnl);
+						newClosed += 1;
+						if (netPnl > 0) {
+							newWins += 1;
+							newGrossProfit += netPnl;
+						} else {
+							newGrossLoss += Math.abs(netPnl);
+						}
 					}
 					await db
 						.delete(propPaperPositions)
@@ -5888,12 +6054,17 @@ class PropAlgoPaperEngine {
 				newRealizedPnl += netPnl;
 				const remainingQty = existingPos[0].quantity - closeQty;
 				if (remainingQty <= 0) {
-					newClosed += 1;
-					if (netPnl > 0) {
-						newWins += 1;
-						newGrossProfit += netPnl;
+					if (basketCloseAccumulator) {
+						basketCloseAccumulator.legsClosed += 1;
+						basketCloseAccumulator.netPnl += netPnl;
 					} else {
-						newGrossLoss += Math.abs(netPnl);
+						newClosed += 1;
+						if (netPnl > 0) {
+							newWins += 1;
+							newGrossProfit += netPnl;
+						} else {
+							newGrossLoss += Math.abs(netPnl);
+						}
 					}
 					await db
 						.delete(propPaperPositions)

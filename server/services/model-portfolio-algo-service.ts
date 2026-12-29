@@ -253,6 +253,84 @@ export interface AlgoExecutionResult {
   latencyMs: number;
 }
 
+/**
+ * Extracts drift, slippage, and statutory transaction cost telemetry from a
+ * `model_portfolio_transactions` row, falling back to `factorsConsidered.driftScore`
+ * and `totalStatutoryChargesInr` (or deterministic statutory charge math) when legacy
+ * columns are null or use updated property names.
+ *
+ * Purpose   : Ensure `calibrateFromRecentTransactions()` receives non-zero empirical
+ *             drift and friction samples so anti-churn learning activates properly.
+ * Inputs    : row - { action?, amount, driftBeforePct, executionStatus, factorsConsidered }.
+ * Outputs   : { isFailed, driftPct, slippagePct, transactionCostPct }.
+ * Edge cases: Zero/non-finite notional returns null `transactionCostPct`; missing drift returns null.
+ */
+export function extractTransactionCalibrationSample(row: {
+  action?: string | null;
+  amount: unknown;
+  driftBeforePct: unknown;
+  executionStatus: string | null;
+  factorsConsidered: unknown;
+}): {
+  isFailed: boolean;
+  driftPct: number | null;
+  slippagePct: number | null;
+  transactionCostPct: number | null;
+} {
+  const isFailed = row.executionStatus === "failed";
+  const fc =
+    row.factorsConsidered && typeof row.factorsConsidered === "object"
+      ? (row.factorsConsidered as Record<string, unknown>)
+      : null;
+
+  let driftPct: number | null = null;
+  const rawDrift = Number(row.driftBeforePct);
+  if (Number.isFinite(rawDrift) && rawDrift > 0) {
+    driftPct = rawDrift;
+  } else if (fc) {
+    const fcDrift = Number(fc.driftScore);
+    if (Number.isFinite(fcDrift) && fcDrift > 0) {
+      driftPct = fcDrift;
+    }
+  }
+
+  let slippagePct: number | null = null;
+  if (fc) {
+    const rawSlip = Number(fc.slippageTolerancePct);
+    if (Number.isFinite(rawSlip) && rawSlip > 0) {
+      slippagePct = rawSlip;
+    }
+  }
+
+  let transactionCostPct: number | null = null;
+  const amt = Number(row.amount);
+  if (Number.isFinite(amt) && amt > 0) {
+    const costObj =
+      fc && fc.indianTransactionCost && typeof fc.indianTransactionCost === "object"
+        ? (fc.indianTransactionCost as Record<string, unknown>)
+        : null;
+    const rawCharges = Number(
+      costObj?.totalStatutoryChargesInr ??
+        costObj?.totalFrictionInr ??
+        costObj?.totalCharges ??
+        NaN,
+    );
+    const resolvedCharges =
+      Number.isFinite(rawCharges) && rawCharges >= 0
+        ? rawCharges
+        : calculateIndianTransactionCost({
+            segment: "EQUITY_CNC",
+            side: String(row.action || "BUY").toUpperCase() === "SELL" ? "SELL" : "BUY",
+            notionalInr: amt,
+          }).totalStatutoryChargesInr;
+    if (Number.isFinite(resolvedCharges) && resolvedCharges >= 0) {
+      transactionCostPct = (resolvedCharges / amt) * 100;
+    }
+  }
+
+  return { isFailed, driftPct, slippagePct, transactionCostPct };
+}
+
 export class ModelPortfolioAlgoService {
   private _cachedCalibration: ModelPortfolioAlgoCalibration | null = null;
 
@@ -286,6 +364,7 @@ export class ModelPortfolioAlgoService {
     try {
       const rows = await db
         .select({
+          action: modelPortfolioTransactions.action,
           amount: modelPortfolioTransactions.amount,
           driftBeforePct: modelPortfolioTransactions.driftBeforePct,
           executionStatus: modelPortfolioTransactions.executionStatus,
@@ -297,26 +376,19 @@ export class ModelPortfolioAlgoService {
 
       for (const r of rows) {
         totalOrders++;
-        if (r.executionStatus === "failed") failedOrders++;
-        const d = Number(r.driftBeforePct);
-        if (Number.isFinite(d) && d > 0) {
-          driftSum += d;
+        const sample = extractTransactionCalibrationSample(r);
+        if (sample.isFailed) failedOrders++;
+        if (sample.driftPct !== null) {
+          driftSum += sample.driftPct;
           driftCount++;
         }
-        const amt = Number(r.amount);
-        const fc = r.factorsConsidered as Record<string, unknown> | null;
-        if (fc) {
-          const slip = Number(fc.slippageTolerancePct);
-          if (Number.isFinite(slip) && slip > 0) {
-            slipSum += slip;
-            slipCount++;
-          }
-          const costObj = fc.indianTransactionCost as { totalCharges?: number } | undefined;
-          const charges = Number(costObj?.totalCharges);
-          if (Number.isFinite(charges) && charges >= 0 && Number.isFinite(amt) && amt > 0) {
-            costPctSum += (charges / amt) * 100;
-            costCount++;
-          }
+        if (sample.slippagePct !== null) {
+          slipSum += sample.slippagePct;
+          slipCount++;
+        }
+        if (sample.transactionCostPct !== null) {
+          costPctSum += sample.transactionCostPct;
+          costCount++;
         }
       }
     } catch (err: unknown) {
@@ -1145,7 +1217,11 @@ export class ModelPortfolioAlgoService {
         nav: nav.toFixed(4),
         targetWeightPct: matchingHolding?.weight ? parseFloat(matchingHolding.weight).toFixed(2) : null,
         executedWeightPct: matchingHolding ? ((executedAmount / totalPortfolioValue) * 100).toFixed(2) : null,
-        driftBeforePct: matchingHolding?.drift ? parseFloat(matchingHolding.drift).toFixed(2) : null,
+        driftBeforePct: matchingHolding?.drift
+          ? parseFloat(matchingHolding.drift).toFixed(2)
+          : Number.isFinite(driftReport.driftScore)
+            ? driftReport.driftScore.toFixed(2)
+            : null,
         executionStatus,
         executionChannel: isPaperTrading ? "PAPER_TRADING" : channel,
         brokerOrderId: brokerOrderId ?? null,

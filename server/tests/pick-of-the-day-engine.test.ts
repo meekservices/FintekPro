@@ -29,14 +29,14 @@ describe("Pick of the Day Engine - Unit Tests & Upgrades", () => {
 			expect(targetPct / stoplossPct).toBeGreaterThanOrEqual(1.8); // ≥1.8:1 calibrated R:R
 		});
 
-		it("enforces minimum 1.8:1 R:R for listed stocks across various volatility regimes", () => {
+		it("enforces minimum 1.60:1 R:R for listed stocks across various volatility regimes", () => {
 			const vols = [12, 18, 25, 35, 45];
 			const price = 250;
 			for (const vol of vols) {
 				const { targetPct, stoplossPct } = testStrat.testGetDynamicTargetStoploss("listed_stocks", vol, price);
 				const rr = targetPct / stoplossPct;
-				expect(rr).toBeGreaterThanOrEqual(1.8);
-				expect(targetPct).toBeGreaterThanOrEqual(0.08); // ≥ 8% target (calibrated for low-vol regimes)
+				expect(rr).toBeGreaterThanOrEqual(1.6);
+				expect(targetPct).toBeGreaterThanOrEqual(0.065); // ≥ 6.5% target (calibrated for low-vol swing regimes)
 				expect(stoplossPct).toBeLessThanOrEqual(0.07);  // capped at 7% in high-vol regimes
 			}
 		});

@@ -362,6 +362,113 @@ export function shouldReanchorPreMarketIntradayDerivative(params: {
 	return { shouldReanchor: false };
 }
 
+/**
+ * Detects implausible single-session / short-window price dislocations or USD↔INR
+ * currency-unit mismatches on non-derivative POTD picks before updating status/returns.
+ *
+ * Purpose   : Prevent corrupted quotes (e.g. +2502% 0-day ETF match or FX unit mismatch on
+ *             global_stocks) from firing false `target_hit` / `stoploss_hit` transitions.
+ * Inputs    : category, recoPrice, livePrice, daysHeld, optional timeHorizon.
+ * Outputs   : { quarantined, rawReturnPct, reason? }.
+ * Edge cases: Non-positive or non-finite prices are quarantined immediately.
+ */
+export function detectImplausiblePickPriceDislocation(params: {
+	category: string;
+	recoPrice: number;
+	livePrice: number;
+	daysHeld: number;
+	timeHorizon?: string | null;
+}): { quarantined: boolean; rawReturnPct: number; reason?: string } {
+	if (
+		!Number.isFinite(params.recoPrice) ||
+		params.recoPrice <= 0 ||
+		!Number.isFinite(params.livePrice) ||
+		params.livePrice <= 0
+	) {
+		return { quarantined: true, rawReturnPct: 0, reason: "invalid_non_positive_price" };
+	}
+
+	const rawReturnPct = ((params.livePrice - params.recoPrice) / params.recoPrice) * 100;
+	const ratio = params.livePrice / params.recoPrice;
+	const cat = String(params.category || "").trim().toLowerCase();
+
+	if (cat !== "derivatives") {
+		if ((ratio >= 45 && ratio <= 120) || (ratio >= 1 / 120 && ratio <= 1 / 45)) {
+			return { quarantined: true, rawReturnPct, reason: "suspected_fx_unit_mismatch" };
+		}
+	}
+
+	const isLowVolOrFund =
+		cat === "etfs" ||
+		cat === "mutual_funds" ||
+		cat === "bonds" ||
+		cat === "sgb" ||
+		cat === "reits_invits" ||
+		cat === "fixed_deposits";
+
+	if (isLowVolOrFund) {
+		if (params.daysHeld <= 2 && (rawReturnPct > 35 || rawReturnPct < -30)) {
+			return { quarantined: true, rawReturnPct, reason: "short_window_nav_or_quote_dislocation" };
+		}
+		if (Math.abs(rawReturnPct) > 120) {
+			return { quarantined: true, rawReturnPct, reason: "extreme_non_leveraged_outlier" };
+		}
+	}
+
+	if (cat === "global_stocks" && params.daysHeld <= 2 && (rawReturnPct > 35 || rawReturnPct < -28)) {
+		return { quarantined: true, rawReturnPct, reason: "global_stock_short_window_dislocation" };
+	}
+
+	if (
+		(cat === "listed_stocks" || cat === "commodities") &&
+		params.timeHorizon !== "intraday" &&
+		params.daysHeld === 0 &&
+		(rawReturnPct > 35 || rawReturnPct < -30)
+	) {
+		return { quarantined: true, rawReturnPct, reason: "same_day_circuit_exceeding_quote_glitch" };
+	}
+
+	return { quarantined: false, rawReturnPct };
+}
+
+/**
+ * Defers same-day opening-noise stop-loss triggers on positional non-credit picks until
+ * 15:15 IST unless the live price breaches the stop-loss by >= 2.5% (catastrophic guard).
+ *
+ * Purpose   : Eliminate 0.7-day noise stop-outs while preserving emergency downside protection.
+ * Inputs    : category, timeHorizon, daysHeld, nowIstMinutes, livePrice, stoplossPrice, isCreditStrategy.
+ * Outputs   : { defer, reason? }.
+ * Edge cases: Intraday picks, credit strategies, and daysHeld >= 1 are never deferred.
+ */
+export function shouldDeferSameDayPositionalStopLoss(params: {
+	category: string;
+	timeHorizon?: string | null;
+	daysHeld: number;
+	nowIstMinutes: number;
+	livePrice: number;
+	stoplossPrice: number;
+	isCreditStrategy?: boolean;
+}): { defer: boolean; reason?: string } {
+	if (params.isCreditStrategy === true || params.timeHorizon === "intraday") {
+		return { defer: false };
+	}
+	const cat = String(params.category || "").trim().toLowerCase();
+	if (cat !== "listed_stocks" && cat !== "etfs" && cat !== "commodities") {
+		return { defer: false };
+	}
+	if (params.daysHeld !== 0 || params.nowIstMinutes >= 15 * 60 + 15) {
+		return { defer: false };
+	}
+	if (
+		Number.isFinite(params.stoplossPrice) &&
+		params.stoplossPrice > 0 &&
+		params.livePrice <= params.stoplossPrice * 0.975
+	) {
+		return { defer: false };
+	}
+	return { defer: true, reason: "same_day_positional_opening_noise_buffer_until_1515_ist" };
+}
+
 export class PickOfTheDayService {
 	private strategies: Map<PickCategory, IPickStrategy>;
 	private _isGenerating = false;
@@ -2033,6 +2140,33 @@ export class PickOfTheDayService {
 							return;
 						}
 
+						if (category !== "derivatives") {
+							const dislocationCheck = detectImplausiblePickPriceDislocation({
+								category,
+								recoPrice,
+								livePrice,
+								daysHeld,
+								timeHorizon: pick.timeHorizon,
+							});
+							if (dislocationCheck.quarantined) {
+								logger.warn(
+									`[PickOfTheDay] Quarantined implausible live quote dislocation for ${pick.symbol || pick.instrumentName}: ${recoPrice} -> ${livePrice} (${dislocationCheck.rawReturnPct.toFixed(2)}%, ${dislocationCheck.reason})`,
+									{
+										event: "POTD_QUOTE_DISLOCATION_QUARANTINED",
+										pick_id: pick.id,
+										symbol: pick.symbol,
+										category,
+										recoPrice,
+										livePrice,
+										daysHeld,
+										rawReturnPct: Number(dislocationCheck.rawReturnPct.toFixed(2)),
+										reason: dislocationCheck.reason,
+									},
+								);
+								return;
+							}
+						}
+
 						const isCreditStrategy = prevMetrics?.isCreditStrategy === true ||
 							(category === "derivatives" && targetPrice < recoPrice && recoPrice > 0);
 
@@ -2075,6 +2209,26 @@ export class PickOfTheDayService {
 									logger.warn(
 										`[PickOfTheDay] Corporate-action split guard suspended stoploss_hit for ${pick.symbol || pick.instrumentName}: ${splitCheck.reason}`,
 										{ event: "POTD_SPLIT_GUARD_SUSPENDED_SL", symbol: pick.symbol, impliedRatio: splitCheck.impliedRatio },
+									);
+									hitStoploss = false;
+								}
+							}
+
+							// Same-day positional opening-noise buffer (defers SL until 15:15 IST unless >=2.5% catastrophic breach)
+							if (hitStoploss) {
+								const deferCheck = shouldDeferSameDayPositionalStopLoss({
+									category,
+									timeHorizon: pick.timeHorizon,
+									daysHeld,
+									nowIstMinutes,
+									livePrice,
+									stoplossPrice,
+									isCreditStrategy,
+								});
+								if (deferCheck.defer) {
+									logger.info(
+										`[PickOfTheDay] Deferred same-day positional stoploss_hit for ${pick.symbol || pick.instrumentName} (${deferCheck.reason})`,
+										{ event: "POTD_SAME_DAY_SL_DEFERRED", pick_id: pick.id, symbol: pick.symbol, livePrice, stoplossPrice },
 									);
 									hitStoploss = false;
 								}
@@ -3806,6 +3960,39 @@ Rules: Be specific. No generic phrases. Risk disclosure tone. Max 20 words per l
 			logger.info(
 				`✅ [PickOfTheDay] ${existingCount} picks across ${existingCategories.size} categories for ${today}. OK.`,
 			);
+		}
+	}
+
+	/**
+	 * Idempotently heals legacy `fixed_deposits` picks erroneously marked `stoploss_hit`.
+	 *
+	 * Purpose   : Principal-protected fixed deposits cannot hit a stop-loss; reclassifies any
+	 *             historical corrupted rows back to `expired` with structured logging.
+	 * Inputs    : None.
+	 * Outputs   : { healedFixedDeposits }.
+	 * Edge cases: Non-fatal on DB errors; returns `{ healedFixedDeposits: 0 }` when none exist.
+	 */
+	async repairCorruptedHistoricalPickOutcomes(): Promise<{ healedFixedDeposits: number }> {
+		try {
+			const updatedRows = await db
+				.update(dailyPicks)
+				.set({ status: "expired", updatedAt: new Date() })
+				.where(and(eq(dailyPicks.category, "fixed_deposits"), eq(dailyPicks.status, "stoploss_hit")))
+				.returning({ id: dailyPicks.id });
+			const healedFixedDeposits = updatedRows.length;
+			if (healedFixedDeposits > 0) {
+				logger.info("[PickOfTheDay] Healed legacy fixed_deposits stoploss_hit rows to expired", {
+					event: "POTD_LEGACY_FD_REPAIRED",
+					healedFixedDeposits,
+					status: "success",
+				});
+			}
+			return { healedFixedDeposits };
+		} catch (err: unknown) {
+			logger.warn("[PickOfTheDay] Legacy fixed_deposits repair check skipped (non-fatal)", {
+				error: err instanceof Error ? err.message : String(err),
+			});
+			return { healedFixedDeposits: 0 };
 		}
 	}
 

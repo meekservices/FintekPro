@@ -38,7 +38,86 @@ import { appendEngineCalibrationAuditLog } from "../utils/calibration-audit-logg
 export const LEARNING_CONFIG_KEY = "engine_learning_mode_config";
 export const LEARNING_RUNTIME_HISTORY_KEY = "engine_learning_runtime_history";
 export const CHAMPION_CHALLENGER_KEY = "engine_champion_challenger_state";
-export const LEARNING_ORCHESTRATOR_VERSION = "engine-learning-v1.3.0";
+export const LEARNING_ORCHESTRATOR_VERSION = "engine-learning-v1.4.0";
+export const CIRCUIT_BREAKER_TTL_MS = 24 * 60 * 60 * 1000; // 24h auto-expiry for persisted circuit breakers
+
+/**
+ * Static category fallback for engines commonly referenced by persisted circuit breakers
+ * before live telemetry reports arrive after a cold start.
+ */
+const KNOWN_ENGINE_CATEGORIES_FALLBACK: Readonly<Record<string, string>> = {
+  "pick-of-the-day": "Alpha Generation",
+  "pro-thematic-screener": "Alpha Generation",
+  "fast-analytical-engine": "Alpha Generation",
+  "domestic-market-intelligence": "Risk & Regime",
+  "mcx-bhavcopy-service": "Data Quality",
+  "trade-reconciliation-engine": "Transaction",
+  "model-portfolio-algo": "Transaction",
+};
+
+export interface HydratedCircuitBreakerRecord {
+  engineId: string;
+  deltaPts: number;
+  reason: string;
+  activatedAt: string;
+  affectsPotdScorer?: boolean;
+}
+
+/**
+ * Filters expired circuit breakers (> 24h TTL) and strictly recomputes `affectsPotdScorer`
+ * from engine category metadata so legacy Transaction breakers never clamp POTD.
+ *
+ * Purpose   : Prevent stale cold-start circuit breakers from permanently inflating POTD thresholds.
+ * Inputs    : breakers (persisted breaker array), optional nowMs, optional ttlMs (default 24h),
+ *             optional categoryLookup callback.
+ * Outputs   : { activeBreakers, expiredCount, rescopedCount }.
+ * Edge cases: Breakers with missing/invalid `activatedAt` are treated as expired; unknown engine
+ *             categories resolve to `affectsPotdScorer = false` (fail-safe isolation).
+ */
+export function filterAndNormalizeHydratedCircuitBreakers(
+  breakers: ReadonlyArray<HydratedCircuitBreakerRecord>,
+  nowMs = Date.now(),
+  ttlMs = CIRCUIT_BREAKER_TTL_MS,
+  categoryLookup?: (engineId: string) => string | undefined,
+): {
+  activeBreakers: Array<Required<HydratedCircuitBreakerRecord>>;
+  expiredCount: number;
+  rescopedCount: number;
+} {
+  const activeBreakers: Array<Required<HydratedCircuitBreakerRecord>> = [];
+  let expiredCount = 0;
+  let rescopedCount = 0;
+
+  for (const cb of breakers) {
+    if (!cb?.engineId || typeof cb.deltaPts !== "number" || !Number.isFinite(cb.deltaPts)) {
+      expiredCount++;
+      continue;
+    }
+    const activatedMs = cb.activatedAt ? Date.parse(cb.activatedAt) : NaN;
+    if (!Number.isFinite(activatedMs) || nowMs - activatedMs > ttlMs) {
+      expiredCount++;
+      continue;
+    }
+    const category =
+      categoryLookup?.(cb.engineId) ??
+      KNOWN_ENGINE_CATEGORIES_FALLBACK[cb.engineId] ??
+      "";
+    const affectsPotdScorer = POTD_SCORER_DEPENDENT_CATEGORIES.has(category);
+    const normalizedDelta = affectsPotdScorer ? Math.max(0, cb.deltaPts) : 0;
+    if (cb.affectsPotdScorer !== affectsPotdScorer || cb.deltaPts !== normalizedDelta) {
+      rescopedCount++;
+    }
+    activeBreakers.push({
+      engineId: cb.engineId,
+      deltaPts: normalizedDelta,
+      reason: cb.reason || "Restored active drift circuit breaker",
+      activatedAt: cb.activatedAt,
+      affectsPotdScorer,
+    });
+  }
+
+  return { activeBreakers, expiredCount, rescopedCount };
+}
 
 export interface ChampionChallengerCheckpoint {
   checkpointId: string;
@@ -362,15 +441,45 @@ class EngineLearningOrchestrator {
           this.driftAlerts = hist.driftAlerts.slice(-EngineLearningOrchestrator.MAX_DRIFT_ALERTS);
         }
         if (Array.isArray(hist.activeCircuitBreakers)) {
-          for (const cb of hist.activeCircuitBreakers) {
-            if (cb?.engineId && typeof cb.deltaPts === "number") {
-              this.activeCircuitBreakers.set(cb.engineId, cb);
-              scorerCalibrationService.setProtectiveClamp(
-                cb.engineId,
-                cb.deltaPts,
-                cb.reason || "Restored active drift circuit breaker",
-                { affectsPotdScorer: cb.affectsPotdScorer ?? true },
-              );
+          const statusCategoryMap = new Map<string, string>(
+            telemetryBus.getAllStatuses().map((s) => [s.engineId, s.category]),
+          );
+          const { activeBreakers, expiredCount, rescopedCount } =
+            filterAndNormalizeHydratedCircuitBreakers(
+              hist.activeCircuitBreakers,
+              Date.now(),
+              CIRCUIT_BREAKER_TTL_MS,
+              (id) => statusCategoryMap.get(id),
+            );
+          for (const cb of activeBreakers) {
+            this.activeCircuitBreakers.set(cb.engineId, cb);
+            scorerCalibrationService.setProtectiveClamp(
+              cb.engineId,
+              cb.deltaPts,
+              cb.reason,
+              { affectsPotdScorer: cb.affectsPotdScorer },
+            );
+          }
+          if (expiredCount > 0 || rescopedCount > 0) {
+            logger.info("[EngineLearningOrchestrator] Pruned/normalized legacy circuit breakers on hydration", {
+              event: "CIRCUIT_BREAKER_HYDRATION_PRUNED",
+              expiredCount,
+              rescopedCount,
+              remainingCount: activeBreakers.length,
+            });
+            try {
+              const cleanedHistory = {
+                recentCalibrations: this.recentCalibrations,
+                driftAlerts: this.driftAlerts,
+                activeCircuitBreakers: activeBreakers,
+                updatedAt: new Date().toISOString(),
+              };
+              await db
+                .update(adminSettings)
+                .set({ value: cleanedHistory as Record<string, unknown>, updatedAt: new Date() })
+                .where(eq(adminSettings.key, LEARNING_RUNTIME_HISTORY_KEY));
+            } catch {
+              /* non-fatal cleanup write */
             }
           }
         }
@@ -1228,6 +1337,8 @@ class EngineLearningOrchestrator {
               efficacyReport.byCategory.map((c) => ({
                 category: c.category,
                 hitRate: c.hitRate,
+                profitableCloseRate: c.profitableCloseRate,
+                netOfFrictionWinRatePct: c.netOfFrictionWinRatePct,
                 totalClosed: c.totalClosed,
               })),
             );
@@ -1616,6 +1727,22 @@ class EngineLearningOrchestrator {
       ]);
 
       // ── Step 8: Detect Cross-Engine Quality Drift & Dispatch Necessary Action ──
+      // First expire any persisted circuit breakers older than 24h TTL so cold-start engines never remain permanently clamped
+      const nowExpiryMs = Date.now();
+      for (const [breakerEngineId, breaker] of Array.from(this.activeCircuitBreakers.entries())) {
+        const activatedMs = breaker.activatedAt ? Date.parse(breaker.activatedAt) : NaN;
+        if (!Number.isFinite(activatedMs) || nowExpiryMs - activatedMs > CIRCUIT_BREAKER_TTL_MS) {
+          this.activeCircuitBreakers.delete(breakerEngineId);
+          scorerCalibrationService.clearProtectiveClamp(breakerEngineId);
+          this.recentCalibrations.push({
+            engineId: breakerEngineId,
+            action: "CIRCUIT_BREAKER_TTL_EXPIRED",
+            reason: `Expired stale circuit breaker older than 24h TTL (activatedAt=${breaker.activatedAt})`,
+            timestamp: new Date(nowExpiryMs).toISOString(),
+          });
+        }
+      }
+
       const allStatuses = telemetryBus.getAllStatuses();
       let newDriftCount = 0;
 
