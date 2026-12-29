@@ -24,9 +24,7 @@ function detectSubdomain(): string {
 		return "partner";
 	}
 
-	// Graceful zero-downtime redirect if landing on legacy ca.fintekpro.com:
-	// Render the portal immediately ("ca") while probing taxlegal.fintekpro.com over HTTPS;
-	// once DNS + TLS are active, replace URL automatically without breaking pre-DNS traffic.
+	// Immediate canonical redirect from legacy ca.fintekpro.com to standalone taxlegal.fintekpro.com
 	if (
 		typeof window !== "undefined" &&
 		(hostname === "ca.fintekpro.com" ||
@@ -34,18 +32,9 @@ function detectSubdomain(): string {
 	) {
 		if (!legacyCaRedirectProbed) {
 			legacyCaRedirectProbed = true;
-			const targetUrl = `https://taxlegal.fintekpro.com${window.location.pathname}${window.location.search}`;
-			fetch("https://taxlegal.fintekpro.com/favicon.png", {
-				method: "HEAD",
-				mode: "no-cors",
-				cache: "no-store",
-			})
-				.then(() => {
-					window.location.replace(targetUrl);
-				})
-				.catch(() => {
-					// taxlegal.fintekpro.com DNS/TLS still propagating — keep serving on ca.fintekpro.com
-				});
+			window.location.replace(
+				`https://taxlegal.fintekpro.com${window.location.pathname}${window.location.search}${window.location.hash}`,
+			);
 		}
 		return "ca";
 	}

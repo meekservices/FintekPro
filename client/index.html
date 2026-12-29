@@ -32,6 +32,10 @@
     <link rel="apple-touch-icon" href="/icon-192.png" id="apple-touch-icon-link" />
     <script>
       (function() {
+        if (window.location.hostname.toLowerCase() === 'ca.fintekpro.com') {
+          window.location.replace('https://taxlegal.fintekpro.com' + window.location.pathname + window.location.search + window.location.hash);
+          return;
+        }
         try {
           var storedTheme = localStorage.getItem('fintekpro-theme');
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
