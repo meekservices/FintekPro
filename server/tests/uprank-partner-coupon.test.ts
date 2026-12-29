@@ -20,6 +20,9 @@ describe("UpRank ₹5 Cr AUM Partner Coupon Engine", () => {
 		expect(res.requiredAumInr).toBe(UPRANK_PARTNER_MIN_AUM_INR);
 		expect(res.shortfallInr).toBe(17_500_000);
 		expect(res.progressPct).toBe(65);
+		expect(res.fallbackCouponCode).toBe("UPRANK20");
+		expect(res.fallbackDiscountPct).toBe(20);
+		expect(res.fallbackRedeemUrl).toBe("https://uprank.fintekpro.com/?coupon=UPRANK20");
 		expect(res.intermediate_steps.length).toBeGreaterThanOrEqual(3);
 
 		expect(() =>

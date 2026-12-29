@@ -1,8 +1,10 @@
 import crypto from "crypto";
 
-export const UPRANK_COUPON_ENGINE_VERSION = "uprank-partner-coupon-v1.0.0";
+export const UPRANK_COUPON_ENGINE_VERSION = "uprank-partner-coupon-v1.1.0";
 export const UPRANK_PARTNER_MIN_AUM_INR = 50_000_000; // ₹5 Crore verified managed AUM
 export const UPRANK_PARTNER_DISCOUNT_PCT = 40;
+export const UPRANK_LAUNCH_FALLBACK_COUPON = "UPRANK20";
+export const UPRANK_LAUNCH_FALLBACK_DISCOUNT_PCT = 20;
 export const UPRANK_COUPON_TTL_DAYS = 90;
 export const UPRANK_PUBLIC_ORIGIN = "https://uprank.fintekpro.com";
 
@@ -17,6 +19,9 @@ export interface PartnerUprankEligibility {
 	progressPct: number;
 	discountPct: number;
 	uprankUrl: string;
+	fallbackCouponCode: string;
+	fallbackDiscountPct: number;
+	fallbackRedeemUrl: string;
 	engine_version: string;
 	calculation_timestamp: string;
 	inputs_used: {
@@ -84,6 +89,9 @@ export function evaluatePartnerUprankEligibility(params: {
 		progressPct,
 		discountPct: UPRANK_PARTNER_DISCOUNT_PCT,
 		uprankUrl: UPRANK_PUBLIC_ORIGIN,
+		fallbackCouponCode: UPRANK_LAUNCH_FALLBACK_COUPON,
+		fallbackDiscountPct: UPRANK_LAUNCH_FALLBACK_DISCOUNT_PCT,
+		fallbackRedeemUrl: `${UPRANK_PUBLIC_ORIGIN}/?coupon=${UPRANK_LAUNCH_FALLBACK_COUPON}`,
 		engine_version: UPRANK_COUPON_ENGINE_VERSION,
 		calculation_timestamp: new Date().toISOString(),
 		inputs_used: {

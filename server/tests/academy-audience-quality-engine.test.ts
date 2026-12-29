@@ -173,6 +173,32 @@ test("Clara-CBO Evolution Engine: profit-weighted CAPS + AQS promotes higher-pro
 	assert.equal(evaluateSopAmendmentCompliance(trackProposal).allowed, true);
 });
 
+test("Clara-CBO Evolution Engine: age-normalized daily velocity lift triggers shorts_per_day 2 -> 3", () => {
+	const proposals = recommendExecutiveSopEvolutions(
+		{
+			totalPublished: 116,
+			scoredVideos: 116,
+			avgAqsScore: 47,
+			avgMainViews: 7,
+			avgShortViews: 14,
+			avgMainViewsPerDay: 0.4,
+			avgShortViewsPerDay: 3.17,
+			avgPracticeAqs: null,
+			avgConceptAqs: null,
+			avgCtrPct: null,
+			avgViewPct: null,
+			topTrackSlug: "ce",
+			trackAvgAqs: { ce: 52, nism: 45 },
+		},
+		DEFAULT_GREEN_ZONE_SOP,
+	);
+	const shortsProposal = proposals.find((p) => p.parameterKey === "shorts_per_day");
+	assert.ok(shortsProposal, "Expected velocity-triggered shorts_per_day proposal");
+	assert.equal(shortsProposal.proposedValue, 3);
+	assert.match(shortsProposal.rationale, /views\/day/);
+	assert.equal(evaluateSopAmendmentCompliance(shortsProposal).allowed, true);
+});
+
 test("Federated gateway configured helper: handles both legacy booleans and structured objects", () => {
 	assert.equal(isFederatedGatewayConfigured(true), true);
 	assert.equal(isFederatedGatewayConfigured(false), false);

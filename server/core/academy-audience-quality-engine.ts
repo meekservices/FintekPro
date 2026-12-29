@@ -99,6 +99,8 @@ export interface ChannelTelemetrySummary {
 	avgAqsScore: number;
 	avgMainViews: number;
 	avgShortViews: number;
+	avgMainViewsPerDay?: number;
+	avgShortViewsPerDay?: number;
 	avgPracticeAqs: number | null;
 	avgConceptAqs: number | null;
 	avgCtrPct: number | null;
@@ -406,27 +408,44 @@ export function recommendExecutiveSopEvolutions(
 
 	const proposals: SopAmendmentProposal[] = [];
 
-	// 1. Stage-Aware Shorts Velocity Boost: raise daily Shorts slot 2 -> 3 when Shorts outperform long-form >=2.2x
+	// 1. Stage- & Velocity-Aware Shorts Velocity Boost: raise daily Shorts slot 2 -> 3 when Shorts outperform long-form
+	//    either in lifetime averages (>=2.2x) OR in age-normalized daily view velocity (>=2.5x).
 	const shortsMeetStageThreshold =
 		summary.avgShortViews >= 150 || (summary.scoredVideos >= 10 && summary.avgShortViews >= 15);
-	if (
-		shortsMeetStageThreshold &&
-		summary.avgShortViews >= Math.max(1, summary.avgMainViews) * 2.2 &&
-		current.shorts_per_day < 3
-	) {
+	const hasLifetimeLift =
+		shortsMeetStageThreshold && summary.avgShortViews >= Math.max(1, summary.avgMainViews) * 2.2;
+	const hasVelocityLift =
+		typeof summary.avgShortViewsPerDay === "number" &&
+		typeof summary.avgMainViewsPerDay === "number" &&
+		summary.scoredVideos >= 10 &&
+		summary.avgShortViewsPerDay >= 1.5 &&
+		summary.avgShortViewsPerDay >= Math.max(0.2, summary.avgMainViewsPerDay) * 2.5;
+
+	if ((hasLifetimeLift || hasVelocityLift) && current.shorts_per_day < 3) {
+		const velocityRatio = hasVelocityLift
+			? (summary.avgShortViewsPerDay! / Math.max(0.2, summary.avgMainViewsPerDay!)).toFixed(1)
+			: null;
 		const liftRatio = (summary.avgShortViews / Math.max(1, summary.avgMainViews)).toFixed(1);
 		proposals.push({
 			parameterKey: "shorts_per_day",
 			previousValue: current.shorts_per_day,
 			proposedValue: 3,
-			rationale: `Shorts average ${Math.round(summary.avgShortViews)} views vs ${Math.round(summary.avgMainViews)} on long-form (${liftRatio}x discovery lift across ${summary.scoredVideos} scored videos). Expanding Shorts cadence to 3/day to compound cold reach.`,
+			rationale: hasVelocityLift
+				? `Shorts generate ${summary.avgShortViewsPerDay!.toFixed(2)} views/day vs ${summary.avgMainViewsPerDay!.toFixed(2)} views/day on long-form (${velocityRatio}x daily velocity lift across ${summary.scoredVideos} scored videos). Expanding Shorts cadence to 3/day to compound cold discovery.`
+				: `Shorts average ${Math.round(summary.avgShortViews)} views vs ${Math.round(summary.avgMainViews)} on long-form (${liftRatio}x discovery lift across ${summary.scoredVideos} scored videos). Expanding Shorts cadence to 3/day to compound cold reach.`,
 			proposedByDesk: "cbo",
 			aqsScore: summary.avgAqsScore,
 			evidenceMetrics: {
 				avgShortViews: summary.avgShortViews,
 				avgMainViews: summary.avgMainViews,
+				...(hasVelocityLift
+					? {
+							avgShortViewsPerDay: summary.avgShortViewsPerDay,
+							avgMainViewsPerDay: summary.avgMainViewsPerDay,
+							velocityRatio: Number(velocityRatio),
+						}
+					: { liftRatio: Number(liftRatio) }),
 				scoredVideos: summary.scoredVideos,
-				liftRatio: Number(liftRatio),
 			},
 		});
 	}

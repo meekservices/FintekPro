@@ -29,6 +29,9 @@ interface UprankEligibilityData {
 	progressPct: number;
 	discountPct: number;
 	uprankUrl: string;
+	fallbackCouponCode?: string;
+	fallbackDiscountPct?: number;
+	fallbackRedeemUrl?: string;
 }
 
 interface IssuedCouponData {
@@ -146,10 +149,31 @@ export function PartnerUprankBenefitCard() {
 					</div>
 					<Progress value={data.progressPct} className="h-2" />
 					{!data.eligible && data.reasonCode === "INSUFFICIENT_AUM" && (
-						<p className="text-xs text-muted-foreground">
-							Add <strong>₹{shortfallCr} Cr</strong> more verified AUM to unlock a signed{" "}
-							<strong>{data.discountPct}% discount coupon</strong> for UpRank CE/CPE tracks.
-						</p>
+						<div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+							<p className="text-xs text-muted-foreground">
+								Grow verified managed AUM by <strong className="text-foreground">₹{shortfallCr} Cr</strong> more to unlock your exclusive{" "}
+								<strong className="text-amber-600 dark:text-amber-400">{data.discountPct}% Partner Tier (UPR5CR-)</strong> coupon.
+							</p>
+							<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+								<span className="text-[11px] font-medium text-foreground">
+									Need CE credits today? Use instant{" "}
+									<code className="rounded bg-background/80 px-1.5 py-0.5 font-mono font-bold text-emerald-600 dark:text-emerald-400">
+										{data.fallbackCouponCode ?? "UPRANK20"}
+									</code>{" "}
+									for {data.fallbackDiscountPct ?? 20}% OFF.
+								</span>
+								<a
+									href={data.fallbackRedeemUrl ?? `${data.uprankUrl}/?coupon=UPRANK20`}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									<Button size="sm" className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold gap-1.5 text-xs">
+										Start Today with {data.fallbackDiscountPct ?? 20}% OFF ({data.fallbackCouponCode ?? "UPRANK20"})
+										<ExternalLink className="h-3.5 w-3.5" />
+									</Button>
+								</a>
+							</div>
+						</div>
 					)}
 					{!data.eligible && data.reasonCode === "PARTNER_ROLE_REQUIRED" && (
 						<p className="text-xs text-muted-foreground">

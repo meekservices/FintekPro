@@ -883,8 +883,10 @@ export async function getAudienceQualitySnapshot(): Promise<ExecutiveAcademySopS
 	let aqsSum = 0;
 	let aqsCount = 0;
 	let mainViewSum = 0;
+	let mainVpdSum = 0;
 	let mainCount = 0;
 	let shortViewSum = 0;
+	let shortVpdSum = 0;
 	let shortCount = 0;
 	let practiceAqsSum = 0;
 	let practiceCount = 0;
@@ -919,11 +921,14 @@ export async function getAudienceQualitySnapshot(): Promise<ExecutiveAcademySopS
 		aqsSum += computed;
 		aqsCount++;
 
+		const viewsPerDay = (v.viewsCount ?? 0) / Math.max(0.25, hoursSinceLive / 24);
 		if (v.kind === "short") {
 			shortViewSum += v.viewsCount ?? 0;
+			shortVpdSum += viewsPerDay;
 			shortCount++;
 		} else if (v.kind === "main") {
 			mainViewSum += v.viewsCount ?? 0;
+			mainVpdSum += viewsPerDay;
 			mainCount++;
 			if (/practice/i.test(v.videoKey) || /practice with me/i.test(v.title)) {
 				practiceAqsSum += computed;
@@ -967,6 +972,8 @@ export async function getAudienceQualitySnapshot(): Promise<ExecutiveAcademySopS
 		avgAqsScore: aqsCount > 0 ? Math.round(aqsSum / aqsCount) : 0,
 		avgMainViews: mainCount > 0 ? Math.round(mainViewSum / mainCount) : 0,
 		avgShortViews: shortCount > 0 ? Math.round(shortViewSum / shortCount) : 0,
+		avgMainViewsPerDay: mainCount > 0 ? Number((mainVpdSum / mainCount).toFixed(2)) : 0,
+		avgShortViewsPerDay: shortCount > 0 ? Number((shortVpdSum / shortCount).toFixed(2)) : 0,
 		avgPracticeAqs: practiceCount > 0 ? Math.round(practiceAqsSum / practiceCount) : null,
 		avgConceptAqs: conceptCount > 0 ? Math.round(conceptAqsSum / conceptCount) : null,
 		avgCtrPct: ctrCount > 0 ? Number((ctrSum / ctrCount).toFixed(2)) : null,

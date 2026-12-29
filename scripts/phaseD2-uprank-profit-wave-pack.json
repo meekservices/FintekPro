@@ -1,0 +1,439 @@
+{
+  "packId": "phaseD2-uprank-profit-wave-2026",
+  "trackSlug": "nism",
+  "audioOutDir": "assets/youtube/phaseD2-uprank-profit-audio",
+  "thumbOutDir": "assets/youtube/thumbnails",
+  "videoOutDir": "exports",
+  "shortsOutDir": "exports/shorts",
+  "videos": [
+    {
+      "id": "nism-va-blueprint-2026",
+      "courseId": "nism-va",
+      "unitNum": "BLUEPRINT",
+      "seriesLabel": "NISM SERIES V-A  •  EXAM BLUEPRINT",
+      "weightLabel": "50% PASS • 0 NEGATIVE",
+      "stem": "NISM_VA_Blueprint_2026_16x9_v01",
+      "shortStem": "NISM_VA_48Hr_Blueprint_Short_9x16_v01",
+      "title": "NISM Series V-A Exam Blueprint 2026: Chapter Weights, 50% Pass Strategy & Top Traps",
+      "summary": "Your high-yield 2026 blueprint for clearing NISM Series V-A (Mutual Fund Distributors Certification) on the first attempt. Covers the official 100-question / 50% pass / zero negative marking format, the highest-weight chapters (NAV & Expense Ratio, Scheme Evaluation, Taxation & Investor Services), 2026 MF-SIF updates, and common exam traps. Start your free 10-question diagnostic mock or grab the ₹199 7-Day Exam-Eve Crash Pass (20% OFF code: UPRANK20) at https://uprank.fintekpro.com/tracks/nism-va?coupon=UPRANK20",
+      "accentHex": "0x10B981",
+      "thumbBadge": "NISM V-A 2026",
+      "thumbLine1": "PASS IN 48 HOURS",
+      "thumbLine2": "EXAM BLUEPRINT",
+      "thumbSub": "50% CUTOFF • 0 NEGATIVE • TOP CHAPTERS",
+      "trustStrip": "Independent Exam Prep • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "NISM V-A BLUEPRINT",
+        "hookLine1": "PASSING NISM V-A",
+        "hookLine2": "IN 48 HOURS?",
+        "formula": "100 Qs • 50 Marks • 0 Negative Marking",
+        "bullets": [
+          "Taxation & NAV/TER drive high exam weightage",
+          "No negative marking — attempt all 100 questions",
+          "Free 10-Q diagnostic + ₹199 7-Day Crash Pass"
+        ],
+        "trapText": "Never skip a question! 0 negative marking — use UPRANK20 at uprank.fintekpro.com"
+      },
+      "quiz": {
+        "question": "What is the official negative marking penalty on NISM Series V-A?",
+        "options": [
+          "A. -0.25 marks per wrong answer",
+          "B. -0.50 marks per wrong answer",
+          "C. Zero negative marking",
+          "D. -1.00 mark on numericals only"
+        ],
+        "footerHint": "Comment A, B, C or D! Free 10-Q Diagnostic at uprank.fintekpro.com/tracks/nism-va"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "Passing NISM Series V-A in 48 hours? Stop reading cover to cover. Hit the exact blueprint weights that unlock fifty out of one hundred marks fast.",
+          "segmentIdx": 0,
+          "tag": "EXAM BLUEPRINT",
+          "headline": "NISM V-A 2026 Format & Pass Strategy",
+          "keyBox": "100 Questions  •  120 Minutes  •  50% Pass  •  0 Negative Marking",
+          "bullets": [
+            "Zero negative marking means leaving a question blank wastes marks",
+            "Target 65%+ on timed mock drills to absorb exam-day pressure",
+            "Start with a free 10-question diagnostic at uprank.fintekpro.com"
+          ],
+          "examTrap": "Never leave blanks on V-A — unlike Series VIII, V-A has 0 penalty!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Focus first on the top three scoring clusters: NAV, Total Expense Ratio and exit load math; Mutual Fund taxation and capital gains rules; plus risk-return metrics like Sharpe, Treynor, and tracking error.",
+          "segmentIdx": 0,
+          "tag": "HIGH-WEIGHT CHAPTERS",
+          "headline": "3 Scoring Clusters That Carry the Exam",
+          "keyBox": "NAV / TER Slabs  +  Taxation (Equity vs Debt)  +  Scheme Evaluation",
+          "bullets": [
+            "NAV = (Assets minus Liabilities) divided by Outstanding Units",
+            "Direct plans always have lower TER and higher NAV than Regular plans",
+            "Watch 2026 specialized investment fund updates across equity categories"
+          ],
+          "examTrap": null,
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What single rule trips up first-time mutual fund distributor candidates the most?",
+          "segmentIdx": 1,
+          "tag": "HIGH-FREQUENCY TRAP",
+          "headline": "Commission, Cut-Off Timing & KYD Traps",
+          "keyBox": "No Upfront Commission  •  Same-Day NAV on Realized Funds  •  3-Yr EUIN",
+          "bullets": [
+            "AMFI mandates trail-only commissions — upfront payouts are banned",
+            "Equity & debt purchase NAV depends on fund realization, not cheque drop",
+            "Both ARN and EUIN must stay valid through timely CPE renewal"
+          ],
+          "examTrap": "NAV cut-off checks realization of funds into the scheme bank account!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "In the taxation cluster, keep equity and debt strictly separated. Listed equity mutual funds follow short-term and long-term capital gains rates, while specified debt funds above sixty-five percent debt are taxed at investor slab rates.",
+          "segmentIdx": 1,
+          "tag": "TAXATION CLUSTER",
+          "headline": "Equity vs Specified Mutual Fund Taxation",
+          "keyBox": "Equity >65%: 20% STCG / 12.5% LTCG (>₹1.25L)  •  Debt: Slab Rate",
+          "bullets": [
+            "Equity-oriented funds qualify for ₹1.25 lakh annual LTCG exemption",
+            "IDCW dividends are taxed directly in the hands of the investor at slab",
+            "STT applies to equity mutual fund redemptions, not debt funds"
+          ],
+          "examTrap": "Do not confuse ₹1.25L equity LTCG exemption with Section 87A rebate!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "How should a candidate structure their final forty-eight hours before entering the NISM exam hall?",
+          "segmentIdx": 2,
+          "tag": "48-HOUR SPRINT",
+          "headline": "Your Final 48-Hour Mock Exam Sprint",
+          "keyBox": "Free 10-Q Diagnostic  →  ₹199 7-Day Crash Pass  →  50-Q CBT Mocks",
+          "bullets": [
+            "Run full 50-question timed CBT mocks on UpRank to build speed",
+            "Drill weak chapters and print the 1-page 2026 formula cheat sheet",
+            "Use code UPRANK20 for 20% off your exam-eve crash or pro pass"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Test your baseline right now with our free ten-question NISM V-A diagnostic, then unlock all five hundred plus MCQs and full mock tests with the seven-day crash pass at uprank dot fintekpro dot com.",
+          "segmentIdx": 2,
+          "tag": "ACTION PLAN",
+          "headline": "Launch Your Free V-A Diagnostic Now",
+          "keyBox": "uprank.fintekpro.com/tracks/nism-va  •  Code: UPRANK20 (20% OFF)",
+          "bullets": [
+            "500+ strictly scoped NISM Series V-A practice questions",
+            "Watermarked 1-page 2026 formula & trap cheat sheet",
+            "Verifiable completion certificate when you score 50% or higher"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "ce-tax-2026-traps-drill",
+      "courseId": "ce-us-equities-schedule-fa",
+      "unitNum": "PRACTICE",
+      "seriesLabel": "ICAI / RIA / CFP  •  TAX TRAPS CE",
+      "weightLabel": "PRACTICE WITH ME • 2026",
+      "stem": "CE_Tax_2026_Traps_Drill_16x9_v01",
+      "shortStem": "CE_87A_LTCG_Trap_Short_9x16_v01",
+      "title": "Practice With Me: Top 5 CA & Advisor Tax Traps (Schedule FA ₹10L, §87A ₹12L & 12.5% LTCG)",
+      "summary": "Practice With Me speed drill for Chartered Accountants, RIAs, MFDs, and CFP candidates covering the 5 highest-penalty 2026 Indian tax traps: Section 87A ₹12L rebate exclusion on special-rate STCG/LTCG, ₹10 lakh/year Black Money Act §43 penalty on omitted Schedule FA foreign assets, ₹1.25L equity LTCG exemption, LRS TCS threshold rules, and dividend/ESOP cross-border disclosures. Practice free CE questions and earn verifiable annual CE credentials at https://uprank.fintekpro.com/tracks/ce-us-equities-schedule-fa?coupon=UPRANK20",
+      "accentHex": "0xF59E0B",
+      "thumbBadge": "TAX CE DRILL",
+      "thumbLine1": "TOP 5 TAX TRAPS",
+      "thumbLine2": "₹10L PENALTY",
+      "thumbSub": "§87A ₹12L • SCHEDULE FA • 12.5% LTCG",
+      "trustStrip": "Independent CE Drill • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "2026 TAX TRAP #1",
+        "hookLine1": "₹12L TAX REBATE",
+        "hookLine2": "EXCLUDES EQUITY!",
+        "formula": "§87A Rebate ≠ Special-Rate STCG / LTCG",
+        "bullets": [
+          "20% STCG & 12.5% LTCG still pay tax above exemption",
+          "Omitted US stock in Schedule FA = ₹10L/yr penalty",
+          "Practice 5 traps free at uprank.fintekpro.com"
+        ],
+        "trapText": "UpRank CE Annual Pass: 14 tracks + 20% OFF with code UPRANK20!"
+      },
+      "quiz": {
+        "question": "If a resident has ₹9L salary + ₹2L STCG (u/s 111A) in New Regime, does §87A rebate cover the STCG?",
+        "options": [
+          "A. Yes, total income is under ₹12L",
+          "B. No, special-rate STCG u/s 111A is excluded",
+          "C. Only 50% of STCG gets rebate",
+          "D. Only for senior citizens above 60"
+        ],
+        "footerHint": "Comment A, B, C or D! Free Tax CE Drill at uprank.fintekpro.com/tracks/ce"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "The twelve-lakh rupee tax-free rebate does not eliminate tax on equity capital gains. Welcome to Practice With Me — five high-penalty 2026 tax traps every CA, RIA, and advisor must catch.",
+          "segmentIdx": 0,
+          "tag": "TRAP 1 • SECTION 87A",
+          "headline": "₹12L Rebate Excludes Special-Rate Gains",
+          "keyBox": "§87A Applies to Slab Income  •  STCG (111A) & LTCG (112A) Excluded",
+          "bullets": [
+            "Resident individuals get zero tax up to ₹12L normal slab income",
+            "20% equity STCG and 12.5% LTCG are taxed at special statutory rates",
+            "Always split slab income and capital gains before projecting client tax"
+          ],
+          "examTrap": "Never assume ₹11L total income equals zero tax if equity gains exist!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Trap two hits global investors. If a resident Indian holds even one US share, RSU, or foreign bank account and skips Schedule FA, the Black Money Act Section forty-three can levy a flat ten lakh rupee penalty per assessment year.",
+          "segmentIdx": 0,
+          "tag": "TRAP 2 • SCHEDULE FA",
+          "headline": "₹10L/Year Penalty for Missing Schedule FA",
+          "keyBox": "Black Money Act §43  •  Calendar Year (Jan 1 – Dec 31) Disclosure",
+          "bullets": [
+            "Schedule FA follows foreign calendar year — not India's Apr–Mar FY",
+            "Covers direct US equities, ETFs, vested RSUs, ESPPs & foreign accounts",
+            "Report peak balance, closing balance & gross dividends every return"
+          ],
+          "examTrap": "Missing RSUs or zero-dividend foreign shares still trigger disclosure rules!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What is trap three when investors calculate long-term capital gains across Indian and foreign listed stocks?",
+          "segmentIdx": 1,
+          "tag": "TRAP 3 • HOLDING PERIOD",
+          "headline": "Indian vs Foreign Listed Stock LTCG Rules",
+          "keyBox": "Indian Listed: 12m + ₹1.25L Exemption  •  Foreign Listed: 24m + NO ₹1.25L",
+          "bullets": [
+            "Indian equity funds & listed shares turn long-term after 12 months",
+            "US and foreign listed shares require 24 months for 12.5% LTCG rate",
+            "Foreign equity LTCG does NOT receive the ₹1.25 lakh Section 112A exemption"
+          ],
+          "examTrap": "US stocks sold at 15 months are SHORT-TERM taxed at slab rate!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Trap four is Schedule FSI and Form sixty-seven. If US dividends suffer twenty-five percent withholding tax under the DTAA, you must file Form sixty-seven before the return due date to claim foreign tax credit cleanly.",
+          "segmentIdx": 1,
+          "tag": "TRAP 4 • FORM 67 & FTC",
+          "headline": "Foreign Tax Credit & Form 67 Timing",
+          "keyBox": "US Dividend WHT: 25% (W-8BEN)  •  Claim FTC via Form 67 + Sch TR",
+          "bullets": [
+            "Without Form 67, CPC routinely disallows foreign tax credits",
+            "Credit is capped at the lower of foreign tax paid or Indian tax payable",
+            "Convert foreign dividends using SBI TT buying rate of the prior month-end"
+          ],
+          "examTrap": "Missing Form 67 triggers preventable tax demand notices!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And trap five covers cross-border remittances under LRS — plus how professionals document annual continuing education.",
+          "segmentIdx": 2,
+          "tag": "TRAP 5 • LRS & CE PASS",
+          "headline": "LRS TCS Threshold & Annual CE Verification",
+          "keyBox": "LRS Limit: $250,000 / FY  •  TCS Adjustable Against Advance Tax",
+          "bullets": [
+            "Verify Form 26AS & AIS TCS entries before finalizing client tax filing",
+            "Keep client-side PAN/account references masked in internal review logs",
+            "Upgrade to UpRank CE Annual Pass (₹1,999, code UPRANK20) for 14 tracks"
+          ],
+          "examTrap": "TCS is NOT an extra tax — it is creditable against final tax liability!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Take the free diagnostic quiz on UpRank and unlock all fourteen verifiable continuing education tracks for CAs, CSs, CMAs, and advisors with code UPRANK20 at uprank dot fintekpro dot com.",
+          "segmentIdx": 2,
+          "tag": "UPRANK CE ANNUAL",
+          "headline": "Verify Your 2026 CE Readiness Today",
+          "keyBox": "14 CE/CPE Tracks  •  ₹1,999/yr (20% OFF: UPRANK20)  •  UPR- Credentials",
+          "bullets": [
+            "Zero negative marking across all continuing education assessments",
+            "Instant printable 2026 cheat sheets upon free account sign-in",
+            "Strict independent educational prep — zero tax filing or advisory"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    },
+    {
+      "id": "irdai-ic38-blueprint-2026",
+      "courseId": "irdai",
+      "unitNum": "BLUEPRINT",
+      "seriesLabel": "IRDAI IC-38 & POSP  •  BLUEPRINT",
+      "weightLabel": "35% PASS • 0 NEGATIVE",
+      "stem": "IRDAI_IC38_Blueprint_2026_16x9_v01",
+      "shortStem": "IRDAI_IC38_35Pct_Blueprint_Short_9x16_v01",
+      "title": "IRDAI IC-38 & POSP Exam Blueprint: 35% Cutoff, Year-1 SSV, 30d Free-Look & 5-Yr Moratorium",
+      "summary": "Fast-track IRDAI IC-38 (Life, Health & General) and POSP 2024–2026 exam blueprint! Master the 50-question / 35% pass cutoff (18 marks, 0 negative marking) plus the 4 mandatory 2024 regulatory changes that replace outdated textbook rules: 30-day free-look period, Year-1 Special Surrender Value (SSV), 36-month PED waiting period, and 60-month (5-year) moratorium. Take the free 10-question diagnostic or unlock the ₹199 7-Day Crash Pass (code: UPRANK20) at https://uprank.fintekpro.com/tracks/irdai?coupon=UPRANK20",
+      "accentHex": "0x3B82F6",
+      "thumbBadge": "IRDAI IC-38",
+      "thumbLine1": "35% TO PASS",
+      "thumbLine2": "4 NEW 2024 RULES",
+      "thumbSub": "30D FREE-LOOK • Y1 SSV • 5-YR MORATORIUM",
+      "trustStrip": "Independent Exam Prep • UpRank by FintekPro",
+      "shortSpec": {
+        "badge": "IRDAI IC-38 BLUEPRINT",
+        "hookLine1": "ONLY 35% NEEDED",
+        "hookLine2": "TO PASS IC-38!",
+        "formula": "50 Qs • 18 Marks to Pass • 0 Negative",
+        "bullets": [
+          "Free-look period is now 30 days (not 15 days!)",
+          "Year-1 Surrender Value (SSV) is mandatory law",
+          "Health moratorium slashed 8 yrs → 5 yrs (60m)"
+        ],
+        "trapText": "Old 15-day & 8-year textbook answers are WRONG! Drill 2024 rules at uprank.fintekpro.com"
+      },
+      "quiz": {
+        "question": "Under IRDAI 2024 regulations, what is the revised health insurance moratorium period?",
+        "options": [
+          "A. 36 months (3 years)",
+          "B. 60 months (5 years)",
+          "C. 84 months (7 years)",
+          "D. 96 months (8 years)"
+        ],
+        "footerHint": "Comment A, B, C or D! Free IRDAI Diagnostic at uprank.fintekpro.com/tracks/irdai"
+      },
+      "turns": [
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "You only need eighteen correct answers out of fifty to pass IRDAI IC-38 — thirty-five percent with zero negative marking. Just watch out for the four outdated rules still floating in old PDFs.",
+          "segmentIdx": 0,
+          "tag": "IC-38 BLUEPRINT",
+          "headline": "50 Qs • 18 Marks (35%) • 0 Negative",
+          "keyBox": "Pass Cutoff: 17/50 (+1 grace = 18)  •  Life, Health & General Tracks",
+          "bullets": [
+            "Zero negative marking — answer every single question on the screen",
+            "IRDAI 2024 Protection of Policyholders Master Circular governs exams",
+            "Memorize the 4 updated statutory timelines to lock in easy marks"
+          ],
+          "examTrap": "Never memorize 2019 PDFs — 4 core timelines changed in 2024!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Rule one: the free-look cancellation period is now a uniform thirty days from receipt of policy document across life and health policies — whether bought offline or online. The old fifteen-day rule is obsolete.",
+          "segmentIdx": 0,
+          "tag": "RULE 1 • FREE-LOOK",
+          "headline": "Uniform 30-Day Free-Look Cancellation",
+          "keyBox": "OLD: 15 days offline / 30 days online  →  NEW 2024: 30 Days Uniform",
+          "bullets": [
+            "Refund deducts proportionate risk premium, medicals & stamp duty",
+            "Applies across both life and long-term indemnity health policies",
+            "One of the highest-frequency 1-mark trap questions in IC-38"
+          ],
+          "examTrap": "If an option says 15 days, it is the outdated pre-2024 trap!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "What changed for life insurance surrender values and health pre-existing disease waiting periods?",
+          "segmentIdx": 1,
+          "tag": "RULE 2 • YEAR-1 SSV",
+          "headline": "Mandatory Year-1 Special Surrender Value",
+          "keyBox": "Paid-Up Policy After 1st Year Premium  •  Fair Value Exit Guaranteed",
+          "bullets": [
+            "Policyholders receive Special Surrender Value after 1 full year paid",
+            "Protects early-exit savers from 100% forfeiture of first-year premium",
+            "Guaranteed Surrender Value (GSV) still runs alongside SSV floors"
+          ],
+          "examTrap": "Do not confuse SSV (Year 1) with old 2-year GSV lock-in!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "For health insurance, two numbers dropped dramatically: the maximum Pre-Existing Disease waiting period fell from forty-eight months to thirty-six months, and the non-contestability moratorium dropped from eight years down to five years — sixty months.",
+          "segmentIdx": 1,
+          "tag": "RULES 3 & 4 • HEALTH",
+          "headline": "36-Month PED & 60-Month Moratorium",
+          "keyBox": "PED Cap: 48m → 36m (3 Yrs)  •  Moratorium: 96m → 60m (5 Yrs)",
+          "bullets": [
+            "After 60 continuous months, claims cannot be contested except for fraud",
+            "Cashless pre-auth turnaround target: 1 hr; final discharge: 3 hrs",
+            "Section 64VB requires advance premium receipt before risk commences"
+          ],
+          "examTrap": "8-year moratorium and 48-month PED are obsolete exam distractors!",
+          "diagramType": "flow_steps"
+        },
+        {
+          "speaker": "MEERA",
+          "role": "host",
+          "voice": "nova",
+          "text": "And in General Insurance, remember the two guaranteed calculation rules that appear on nearly every paper.",
+          "segmentIdx": 2,
+          "tag": "GENERAL MATH",
+          "headline": "Average Clause & Motor IDV/NCB Formula",
+          "keyBox": "Claim = Loss × (Sum Insured / Market Value)  •  NCB Max: 50%",
+          "bullets": [
+            "Under-insurance triggers proportionate claim payout reduction",
+            "Motor NCB applies only to Own Damage (OD) — never Third-Party (TP)",
+            "IDV = Manufacturer Selling Price minus statutory depreciation slab"
+          ],
+          "examTrap": "NCB discount never reduces your mandatory Third-Party premium!",
+          "diagramType": "three_cards"
+        },
+        {
+          "speaker": "ARJUN",
+          "role": "faculty",
+          "voice": "onyx",
+          "text": "Lock in your pass before exam day with our free ten-question IRDAI diagnostic, four hundred plus updated 2024 MCQs, and printable cheat sheet — grab the seven-day crash pass at uprank dot fintekpro dot com.",
+          "segmentIdx": 2,
+          "tag": "ACTION PLAN",
+          "headline": "Pass IRDAI IC-38 & POSP First Attempt",
+          "keyBox": "uprank.fintekpro.com/tracks/irdai  •  ₹199 Crash Pass (UPRANK20)",
+          "bullets": [
+            "400+ IRDAI 2024 IC-38 Life, Health, General & Broker BQP MCQs",
+            "Instant printable 1-page 2024 regulatory timeline cheat sheet",
+            "Verifiable completion certificate when you clear the 35% cutoff"
+          ],
+          "examTrap": null,
+          "diagramType": "three_cards"
+        }
+      ]
+    }
+  ]
+}
