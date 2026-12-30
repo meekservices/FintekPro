@@ -5,6 +5,7 @@ import {
 	rollForwardPriorItrDraftToTargetAy,
 	synthesizeCbdtCompatiblePriorItrJson,
 } from "../core/fintekpro-itr-prior-ay-sync-engine";
+import { selectBridgeCandidateUsers } from "../services/taxlegal-consent-bridge-service";
 
 describe("FintekPro Prior-Year ITR Auto-Sync & CBDT JSON Bridge Engine", () => {
 	it("masks 12-digit Aadhaar strings recursively while preserving PAN/TAN/IFSC", () => {
@@ -64,5 +65,38 @@ describe("FintekPro Prior-Year ITR Auto-Sync & CBDT JSON Bridge Engine", () => {
 		expect(itr.ITR2.PartA_GEN1.PersonalInfo.PAN).toBe("AMXXX1234P");
 		expect(itr.ITR2.PartA_GEN1.FilingStatus.OrigRetFiledAckNo).toBe("123456789012345");
 		expect(JSON.stringify(cbdt)).not.toContain("444455556666");
+	});
+
+	it("prioritizes PAN matches over foreign WALK_IN UUIDs and blocks conflicting PAN IDs", () => {
+		const panUser = { id: "fp-user-1", firstName: "Sangram", lastName: "Mohanty", panNumber: "AMXXX1234P" };
+		const conflictingUser = { id: "other-pan-user", firstName: "Other", lastName: "User", panNumber: "ZZZPP9999Z" };
+		const panlessUser = { id: "fp-user-2", firstName: "Sangram", lastName: "Mohanty", panNumber: null };
+
+		// Foreign WALK_IN UUID not found -> PAN match still returned
+		expect(
+			selectBridgeCandidateUsers({
+				normPan: "AMXXX1234P",
+				panMatchedUsers: [panUser],
+				idMatchedUser: null,
+			}).map((u) => u.id),
+		).toEqual(["fp-user-1"]);
+
+		// Conflicting PAN on supplied ID -> excluded to prevent cross-account leakage
+		expect(
+			selectBridgeCandidateUsers({
+				normPan: "AMXXX1234P",
+				panMatchedUsers: [panUser],
+				idMatchedUser: conflictingUser,
+			}).map((u) => u.id),
+		).toEqual(["fp-user-1"]);
+
+		// Verified linked account with missing PAN -> included alongside PAN match
+		expect(
+			selectBridgeCandidateUsers({
+				normPan: "AMXXX1234P",
+				panMatchedUsers: [panUser],
+				idMatchedUser: panlessUser,
+			}).map((u) => u.id),
+		).toEqual(["fp-user-1", "fp-user-2"]);
 	});
 });

@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or } from "drizzle-orm";
 import { db } from "../db";
 import {
 	agentItrCases,
@@ -420,12 +420,53 @@ export async function resolveConsentedClientCapitalGains(input: {
 	}
 }
 
+export interface BridgeCandidateUserRow {
+	id: string;
+	firstName: string | null;
+	lastName: string | null;
+	panNumber: string | null;
+}
+
 /**
- * Purpose: Export up to 8 prior-AY ITR snapshots (`itr_prefilled_forms`) for a consented FintekPro client
- *          over the signed HMAC bridge so TaxLegal can auto-sync previous-year ITRs with zero CA clicks.
+ * Pure helper selecting authorized FintekPro candidate user rows for prior-ITR sync.
+ * PAN matches always take priority; an explicit `fintekproUserId` is included only if
+ * it exists and does not belong to a conflicting PAN.
+ */
+export function selectBridgeCandidateUsers(params: {
+	normPan: string | null;
+	panMatchedUsers: BridgeCandidateUserRow[];
+	idMatchedUser: BridgeCandidateUserRow | null;
+}): BridgeCandidateUserRow[] {
+	const seen = new Set<string>();
+	const result: BridgeCandidateUserRow[] = [];
+
+	for (const u of params.panMatchedUsers) {
+		if (!seen.has(u.id)) {
+			seen.add(u.id);
+			result.push(u);
+		}
+	}
+
+	if (params.idMatchedUser && !seen.has(params.idMatchedUser.id)) {
+		const idPan = params.idMatchedUser.panNumber?.trim().toUpperCase() || null;
+		if (!params.normPan || !idPan || idPan === params.normPan) {
+			seen.add(params.idMatchedUser.id);
+			result.push(params.idMatchedUser);
+		}
+	}
+
+	return result;
+}
+
+/**
+ * Purpose: Export up to 8 prior-AY ITR snapshots (`itr_prefilled_forms` with Tier-2
+ *          completed/filed `agent_itr_cases` fallback) for a consented FintekPro client
+ *          over the signed HMAC bridge so TaxLegal can auto-sync previous-year ITRs
+ *          with zero CA clicks.
  * Inputs: `{ pan?, fintekproUserId?, targetAy, practitionerId }`
  * Outputs: Synthesized CBDT-compatible prior ITR JSON records (Aadhaar-masked).
- * Edge cases: Never logs raw PAN; returns empty list gracefully if no prior ITRs exist.
+ * Edge cases: Resolves by PAN first so TaxLegal `WALK_IN` local UUIDs never block
+ *             matching; rejects conflicting PANs on supplied `fintekproUserId`.
  */
 export async function resolveConsentedClientPriorItrs(input: {
 	pan?: string;
@@ -434,21 +475,50 @@ export async function resolveConsentedClientPriorItrs(input: {
 	practitionerId: string;
 }) {
 	const t0 = Date.now();
-	let resolvedUserId = input.fintekproUserId?.trim() || null;
+	const normPan = input.pan?.trim().toUpperCase() || null;
 
-	if (!resolvedUserId && input.pan?.trim()) {
-		const normPan = input.pan.trim().toUpperCase();
+	const panMatchedUsers: BridgeCandidateUserRow[] = normPan
+		? await withTransientRetry(() =>
+				db
+					.select({
+						id: users.id,
+						firstName: users.firstName,
+						lastName: users.lastName,
+						panNumber: users.panNumber,
+					})
+					.from(users)
+					.where(ilike(users.panNumber, normPan))
+					.limit(10),
+			)
+		: [];
+
+	const suppliedId = input.fintekproUserId?.trim() || null;
+	let idMatchedUser: BridgeCandidateUserRow | null = null;
+	if (suppliedId && !panMatchedUsers.some((u) => u.id === suppliedId)) {
 		const [u] = await withTransientRetry(() =>
 			db
-				.select({ id: users.id })
+				.select({
+					id: users.id,
+					firstName: users.firstName,
+					lastName: users.lastName,
+					panNumber: users.panNumber,
+				})
 				.from(users)
-				.where(ilike(users.panNumber, normPan))
+				.where(eq(users.id, suppliedId))
 				.limit(1),
 		);
-		resolvedUserId = u?.id || null;
+		idMatchedUser = u || null;
 	}
 
-	if (!resolvedUserId) {
+	const candidateUsers = selectBridgeCandidateUsers({
+		normPan,
+		panMatchedUsers,
+		idMatchedUser,
+	});
+	const candidateUserIds = Array.from(new Set(candidateUsers.map((u) => u.id)));
+	const primaryUser = candidateUsers[0] || null;
+
+	if (candidateUserIds.length === 0) {
 		return {
 			items: [] as Array<{
 				assessmentYear: string;
@@ -465,59 +535,174 @@ export async function resolveConsentedClientPriorItrs(input: {
 		};
 	}
 
-	const rows = await withTransientRetry(() =>
+	const fallbackName = [primaryUser?.firstName, primaryUser?.lastName]
+		.filter(Boolean)
+		.join(" ")
+		.trim();
+	const fallbackPan = normPan || primaryUser?.panNumber?.trim().toUpperCase() || "";
+
+	// Tier 1: itr_prefilled_forms across all matched candidate accounts (dedup by AY)
+	const prefilledRows = await withTransientRetry(() =>
 		db
 			.select()
 			.from(itrPrefilledForms)
-			.where(eq(itrPrefilledForms.userId, resolvedUserId!))
+			.where(inArray(itrPrefilledForms.userId, candidateUserIds))
 			.orderBy(desc(itrPrefilledForms.assessmentYear))
-			.limit(8),
+			.limit(16),
 	);
 
-	const items = rows
-		.filter((r) => String(r.assessmentYear) < input.targetAy)
-		.map((r) => {
-			const cbdtJson = synthesizeCbdtCompatiblePriorItrJson({
-				assessmentYear: r.assessmentYear,
-				itrForm: r.itrForm,
-				filingStatus: r.filingStatus,
-				acknowledgmentNumber: r.acknowledgmentNumber,
-				filedAt: r.filedAt,
-				personalInfo: r.personalInfo,
-				incomeFromSalary: r.incomeFromSalary,
-				incomeFromHouseProperty: r.incomeFromHouseProperty,
-				incomeFromCapitalGains: r.incomeFromCapitalGains,
-				incomeFromBusinessProfession: r.incomeFromBusinessProfession,
-				incomeFromOtherSources: r.incomeFromOtherSources,
-				deductionsChapter6A: r.deductionsChapter6A,
-				taxComputation: r.taxComputation,
-				itrJsonData: r.itrJsonData,
-			});
-			const safeAy = String(r.assessmentYear).replace(/[^0-9-]/g, "");
-			const safeForm = String(r.itrForm || "ITR1").replace(/[^A-Z0-9]/gi, "");
-			return {
-				assessmentYear: r.assessmentYear,
-				itrForm: r.itrForm,
-				filingStatus: r.filingStatus || "draft",
-				acknowledgmentNumber: r.acknowledgmentNumber || null,
-				filedOn: r.filedAt ? new Date(r.filedAt).toISOString().slice(0, 10) : null,
-				fileName: `fintekpro_prior_${safeForm}_AY${safeAy}.json`,
-				cbdtJson,
-			};
+	const coveredAys = new Set<string>();
+	const items: Array<{
+		assessmentYear: string;
+		itrForm: string;
+		filingStatus: string;
+		acknowledgmentNumber: string | null;
+		filedOn: string | null;
+		fileName: string;
+		cbdtJson: Record<string, unknown>;
+	}> = [];
+
+	for (const r of prefilledRows) {
+		const ay = String(r.assessmentYear);
+		if (ay >= input.targetAy || coveredAys.has(ay)) continue;
+		coveredAys.add(ay);
+		const rawPersonal =
+			r.personalInfo && typeof r.personalInfo === "object"
+				? (r.personalInfo as Record<string, unknown>)
+				: {};
+		const enrichedPersonal = {
+			...rawPersonal,
+			...(rawPersonal.pan ? {} : fallbackPan ? { pan: fallbackPan } : {}),
+			...(rawPersonal.name || rawPersonal.fullName || rawPersonal.firstName
+				? {}
+				: fallbackName
+					? { fullName: fallbackName }
+					: {}),
+		};
+		const cbdtJson = synthesizeCbdtCompatiblePriorItrJson({
+			assessmentYear: r.assessmentYear,
+			itrForm: r.itrForm,
+			filingStatus: r.filingStatus,
+			acknowledgmentNumber: r.acknowledgmentNumber,
+			filedAt: r.filedAt,
+			personalInfo: enrichedPersonal,
+			incomeFromSalary: r.incomeFromSalary,
+			incomeFromHouseProperty: r.incomeFromHouseProperty,
+			incomeFromCapitalGains: r.incomeFromCapitalGains,
+			incomeFromBusinessProfession: r.incomeFromBusinessProfession,
+			incomeFromOtherSources: r.incomeFromOtherSources,
+			deductionsChapter6A: r.deductionsChapter6A,
+			taxComputation: r.taxComputation,
+			itrJsonData: r.itrJsonData,
 		});
+		const safeAy = ay.replace(/[^0-9-]/g, "");
+		const safeForm = String(r.itrForm || "ITR1").replace(/[^A-Z0-9]/gi, "");
+		items.push({
+			assessmentYear: r.assessmentYear,
+			itrForm: r.itrForm,
+			filingStatus: r.filingStatus || "draft",
+			acknowledgmentNumber: r.acknowledgmentNumber || null,
+			filedOn: r.filedAt ? new Date(r.filedAt).toISOString().slice(0, 10) : null,
+			fileName: `fintekpro_prior_${safeForm}_AY${safeAy}.json`,
+			cbdtJson,
+		});
+	}
+
+	// Tier 2: completed / filed / acknowledged agent_itr_cases for prior AYs not in Tier 1
+	if (items.length < 8) {
+		const caseRows = await withTransientRetry(() =>
+			db
+				.select()
+				.from(agentItrCases)
+				.where(inArray(agentItrCases.clientId, candidateUserIds))
+				.orderBy(desc(agentItrCases.assessmentYear))
+				.limit(16),
+		);
+		for (const c of caseRows) {
+			if (items.length >= 8) break;
+			const ay = String(c.assessmentYear);
+			const statusLower = String(c.status || "").toLowerCase();
+			if (
+				ay >= input.targetAy ||
+				coveredAys.has(ay) ||
+				!["filed", "acknowledged", "completed"].includes(statusLower)
+			) {
+				continue;
+			}
+			coveredAys.add(ay);
+			const stcg = parseFiniteAmount(c.capitalGainsStcg);
+			const ltcg = parseFiniteAmount(c.capitalGainsLtcg);
+			const interest = parseFiniteAmount(c.interestIncome);
+			const dividend = parseFiniteAmount(c.dividendIncome);
+			const other = parseFiniteAmount(c.otherIncome);
+			const formLabel = c.itrFormType || "ITR-1";
+			const cbdtJson = synthesizeCbdtCompatiblePriorItrJson({
+				assessmentYear: c.assessmentYear,
+				itrForm: formLabel,
+				filingStatus: c.status,
+				acknowledgmentNumber: c.itrAcknowledgementNo,
+				filedAt: c.itrFiledDate,
+				personalInfo: {
+					pan: fallbackPan,
+					firstName: primaryUser?.firstName || "",
+					lastName: primaryUser?.lastName || "",
+				},
+				incomeFromSalary: { netSalary: parseFiniteAmount(c.salaryIncome) },
+				incomeFromCapitalGains: {
+					stcg,
+					ltcg,
+					totalCapitalGains: stcg + ltcg,
+				},
+				incomeFromBusinessProfession: {
+					netProfit: parseFiniteAmount(c.businessIncome),
+				},
+				incomeFromOtherSources: {
+					interestIncome: interest,
+					dividendIncome: dividend,
+					totalOtherSources: interest + dividend + other,
+				},
+				deductionsChapter6A: {
+					section80C: parseFiniteAmount(c.section80c),
+					section80D: parseFiniteAmount(c.section80d),
+					totalDeductions: parseFiniteAmount(c.totalDeductions),
+				},
+				taxComputation: {
+					grossTotalIncome: parseFiniteAmount(c.totalGrossIncome),
+					totalTaxableIncome: parseFiniteAmount(c.taxableIncome),
+					totalTaxLiability: parseFiniteAmount(c.taxPayable),
+				},
+			});
+			const safeAy = ay.replace(/[^0-9-]/g, "");
+			const safeForm = formLabel.replace(/[^A-Z0-9]/gi, "");
+			items.push({
+				assessmentYear: c.assessmentYear,
+				itrForm: formLabel,
+				filingStatus: c.status,
+				acknowledgmentNumber: c.itrAcknowledgementNo || null,
+				filedOn: c.itrFiledDate ? new Date(c.itrFiledDate).toISOString().slice(0, 10) : null,
+				fileName: `fintekpro_prior_case_${safeForm}_AY${safeAy}.json`,
+				cbdtJson,
+			});
+		}
+	}
+
+	const finalItems = items
+		.sort((a, b) => b.assessmentYear.localeCompare(a.assessmentYear))
+		.slice(0, 8);
 
 	logger.info("TAXLEGAL_BRIDGE_PRIOR_ITR_EXPORTED", {
 		event: "TAXLEGAL_BRIDGE_PRIOR_ITR_EXPORTED",
-		user_id: resolvedUserId,
+		user_id: primaryUser?.id || candidateUserIds[0],
 		practitioner_id: input.practitionerId,
-		exported_count: items.length,
+		exported_count: finalItems.length,
+		candidate_user_count: candidateUserIds.length,
 		latency_ms: Date.now() - t0,
 		status: "ok",
 	});
 
 	return {
-		items,
-		sourceCount: items.length,
+		items: finalItems,
+		sourceCount: finalItems.length,
 		engine_version: FINTEKPRO_PRIOR_ITR_SYNC_ENGINE_VERSION,
 		calculation_timestamp: new Date().toISOString(),
 	};
