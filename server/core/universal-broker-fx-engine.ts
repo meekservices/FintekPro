@@ -41,6 +41,94 @@ export interface ForexDailyRate {
 	referenceRate: number;
 }
 
+export const USD_PEGGED_CURRENCIES: Record<string, number> = {
+	AED: 3.6725,
+	SAR: 3.75,
+	QAR: 3.64,
+	OMR: 0.3845,
+	BHD: 0.376,
+};
+
+/**
+ * Parses an ECB / Frankfurter (`https://api.frankfurter.dev/v1/...?base=INR`) spot
+ * or historical time-series JSON payload into ascending daily INR rates per currency,
+ * deriving exact central-bank USD-pegged Gulf currencies (`AED`, `SAR`, `QAR`, `OMR`, `BHD`).
+ *
+ * Purpose: Provide live central-bank failover whenever primary Sandbox Forex returns 403/429/5xx.
+ * Inputs: raw - Frankfurter JSON response; requestedCurrencies - optional ISO filter list.
+ * Outputs: Map of uppercase ISO currency code to ascending-sorted `ForexDailyRate[]`.
+ * Edge cases: Skips zero/non-finite quotes; ignores malformed date keys.
+ */
+export function parseFrankfurterInrPayload(
+	raw: unknown,
+	requestedCurrencies?: string[],
+): Record<string, ForexDailyRate[]> {
+	const root = raw as Record<string, any> | null;
+	const ratesObj = root?.rates;
+	if (!ratesObj || typeof ratesObj !== "object") return {};
+
+	const wanted =
+		requestedCurrencies && requestedCurrencies.length > 0
+			? new Set(requestedCurrencies.map((c) => c.trim().toUpperCase()))
+			: null;
+
+	const datedMap = new Map<string, Record<string, number>>();
+	if (typeof root?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(root.date)) {
+		const sampleVal = Object.values(ratesObj)[0];
+		if (typeof sampleVal === "number") {
+			datedMap.set(root.date, ratesObj as Record<string, number>);
+		}
+	}
+	if (datedMap.size === 0) {
+		for (const [dateKey, inner] of Object.entries(ratesObj)) {
+			if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && inner && typeof inner === "object") {
+				datedMap.set(dateKey, inner as Record<string, number>);
+			}
+		}
+	}
+
+	const byCurr = new Map<string, Map<string, ForexDailyRate>>();
+	const pushRate = (curr: string, dateIso: string, inrPerUnit: number) => {
+		if (wanted && !wanted.has(curr)) return;
+		if (!Number.isFinite(inrPerUnit) || inrPerUnit <= 0) return;
+		const rounded = Math.round(inrPerUnit * 1e6) / 1e6;
+		if (!byCurr.has(curr)) byCurr.set(curr, new Map());
+		byCurr.get(curr)!.set(dateIso, {
+			currencyCode: curr,
+			rateDateEpochMs: Date.parse(`${dateIso}T12:00:00Z`),
+			rateDateIso: dateIso,
+			ttBuyRate: rounded,
+			ttSellRate: rounded,
+			referenceRate: rounded,
+		});
+	};
+
+	for (const [dateIso, quoteMap] of datedMap.entries()) {
+		let usdInr = 0;
+		for (const [currRaw, foreignPerInrRaw] of Object.entries(quoteMap)) {
+			const curr = currRaw.trim().toUpperCase();
+			const foreignPerInr = Number(foreignPerInrRaw);
+			if (!Number.isFinite(foreignPerInr) || foreignPerInr <= 0) continue;
+			const inrPerUnit = 1 / foreignPerInr;
+			if (curr === "USD") usdInr = inrPerUnit;
+			pushRate(curr, dateIso, inrPerUnit);
+		}
+		if (usdInr > 0) {
+			for (const [gulfCurr, pegRatio] of Object.entries(USD_PEGGED_CURRENCIES)) {
+				pushRate(gulfCurr, dateIso, usdInr / pegRatio);
+			}
+		}
+	}
+
+	const out: Record<string, ForexDailyRate[]> = {};
+	for (const [curr, dateEntries] of byCurr.entries()) {
+		out[curr] = Array.from(dateEntries.values()).sort((a, b) =>
+			a.rateDateIso.localeCompare(b.rateDateIso),
+		);
+	}
+	return out;
+}
+
 export interface ResolvedFxQuote {
 	requestedEventDate: string;
 	statutoryReferenceDate: string;

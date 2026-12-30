@@ -10,8 +10,10 @@ import {
 } from "./utils/sandbox-config";
 import axios from "axios";
 import {
+	USD_PEGGED_CURRENCIES,
 	buildSandboxTaxPnlWorkbook,
 	isAllowedSandboxArtifactUrl,
+	parseFrankfurterInrPayload,
 	parseSandboxForexRateWorkbook,
 	parseSandboxTaxPnlWorkbook,
 	resolveRule115TtBuyRate,
@@ -1927,25 +1929,50 @@ class SandboxITRService {
 	}
 
 	/**
-	 * Fetches cached 30-currency latest spot & TT buying/selling rates against INR.
+	 * Fetches cached 30-currency latest spot & TT buying/selling rates against INR,
+	 * failing over automatically to ECB/Frankfurter reference rates on 403/429/5xx.
 	 */
 	async getLiveSpotForexRates(currencies?: string[]) {
 		const clean = (currencies || [])
 			.map((c) => c.trim().toUpperCase())
 			.filter((c) => /^[A-Z]{3}$/.test(c));
 		const query = clean.length > 0 ? `?currency_code=${encodeURIComponent(clean.join(","))}` : "";
-		const raw = await this.makeAPICall(`/investments/currency/forex/rate${query}`, undefined, "GET");
-		const seriesMap = parseSandboxForexRateWorkbook(raw);
+		let seriesMap: Record<string, ForexDailyRate[]> = {};
+		let provider: "SANDBOX" | "ECB_REFERENCE_FALLBACK" = "SANDBOX";
+
+		try {
+			const raw = await this.makeAPICall(`/investments/currency/forex/rate${query}`, undefined, "GET");
+			seriesMap = parseSandboxForexRateWorkbook(raw);
+		} catch (err) {
+			console.warn(
+				"[Sandbox Forex] Primary spot lookup failed; failing over to ECB/Frankfurter:",
+				err instanceof Error ? err.message.slice(0, 160) : String(err),
+			);
+			provider = "ECB_REFERENCE_FALLBACK";
+			const symbols = new Set<string>();
+			for (const c of clean) {
+				if (c === "INR") continue;
+				if (c in USD_PEGGED_CURRENCIES) symbols.add("USD");
+				else symbols.add(c);
+			}
+			const symQuery = symbols.size > 0 ? `&symbols=${encodeURIComponent(Array.from(symbols).join(","))}` : "";
+			const resp = await axios.get(`https://api.frankfurter.dev/v1/latest?base=INR${symQuery}`, {
+				timeout: 15000,
+			});
+			seriesMap = parseFrankfurterInrPayload(resp.data, clean.length > 0 ? clean : undefined);
+		}
+
 		const latest: Record<string, ForexDailyRate> = {};
 		for (const [curr, list] of Object.entries(seriesMap)) {
 			if (list.length > 0) latest[curr] = list[list.length - 1];
 		}
-		return { latest, ratesByCurrency: seriesMap };
+		return { provider, latest, ratesByCurrency: seriesMap };
 	}
 
 	/**
 	 * Fetches historical Forex series (12-hour year-bucketed cache, ~1 call/currency/year)
 	 * and resolves Income Tax Rule 115 preceding-month-end TTBR + spot quotes.
+	 * Automatically fails over to ECB/Frankfurter reference rates on Sandbox 403/429/5xx.
 	 */
 	async lookupLiveForexRule115Rates(input: {
 		currency: string;
@@ -1968,45 +1995,64 @@ class SandboxITRService {
 			};
 		}
 
-		if (!hasSandboxCredentials()) {
-			return {
-				currency,
-				fxSource: "FALLBACK" as const,
-				series: [] as ForexDailyRate[],
-				quotes: validDates.map((eventDate) => ({
-					eventDate,
-					rule115Quote: resolveRule115TtBuyRate([], eventDate, fallbackRate),
-					spotQuote: resolveSpotTtBuyRateOnOrBefore([], eventDate, fallbackRate),
-				})),
-			};
-		}
-
 		const minDateMs = Date.parse(`${validDates[0]}T00:00:00Z`) - 45 * 86400_000;
 		const startYear = new Date(minDateMs).getUTCFullYear();
 		const endYear = Number(validDates[validDates.length - 1].slice(0, 4));
+		const todayIso = new Date().toISOString().slice(0, 10);
 		const merged: ForexDailyRate[] = [];
+		let usedSandbox = false;
+		let usedEcbFallback = false;
 
 		for (let yr = startYear; yr <= endYear; yr++) {
 			const cacheKey = `${currency}:${yr}`;
 			const cached = forexYearCache.get(cacheKey);
 			if (cached && cached.expiresAt > Date.now()) {
 				merged.push(...cached.series);
+				usedSandbox = true;
 				continue;
 			}
-			const fromMs = Date.parse(`${yr}-01-01T00:00:00Z`) - IST_OFFSET_MS;
-			const toMs = Date.parse(`${yr}-12-31T23:59:59.999Z`) - IST_OFFSET_MS;
-			const raw = await this.makeAPICall(
-				`/investments/currency/forex/historical-rate?from=${fromMs}&to=${toMs}&currency_code=${encodeURIComponent(currency)}&limit=2000`,
-				undefined,
-				"GET",
-			);
-			const parsed = parseSandboxForexRateWorkbook(raw)[currency] || [];
-			if (forexYearCache.size >= 100) {
-				const oldest = forexYearCache.keys().next().value;
-				if (oldest) forexYearCache.delete(oldest);
+			let parsed: ForexDailyRate[] = [];
+			if (hasSandboxCredentials()) {
+				try {
+					const fromMs = Date.parse(`${yr}-01-01T00:00:00Z`) - IST_OFFSET_MS;
+					const toMs = Date.parse(`${yr}-12-31T23:59:59.999Z`) - IST_OFFSET_MS;
+					const raw = await this.makeAPICall(
+						`/investments/currency/forex/historical-rate?from=${fromMs}&to=${toMs}&currency_code=${encodeURIComponent(currency)}&limit=2000`,
+						undefined,
+						"GET",
+					);
+					parsed = parseSandboxForexRateWorkbook(raw)[currency] || [];
+					if (parsed.length > 0) usedSandbox = true;
+				} catch (err) {
+					console.warn(
+						`[Sandbox Forex] Historical lookup failed for ${currency} ${yr}; failing over to ECB/Frankfurter:`,
+						err instanceof Error ? err.message.slice(0, 160) : String(err),
+					);
+				}
 			}
-			forexYearCache.set(cacheKey, { expiresAt: Date.now() + FOREX_CACHE_TTL_MS, series: parsed });
-			merged.push(...parsed);
+
+			if (parsed.length === 0) {
+				const startIso = `${yr}-01-01`;
+				if (startIso <= todayIso) {
+					const endIso = `${yr}-12-31` > todayIso ? todayIso : `${yr}-12-31`;
+					const reqSym = currency in USD_PEGGED_CURRENCIES ? "USD" : currency;
+					const resp = await axios.get(
+						`https://api.frankfurter.dev/v1/${startIso}..${endIso}?base=INR&symbols=${encodeURIComponent(reqSym)}`,
+						{ timeout: 20000 },
+					);
+					parsed = parseFrankfurterInrPayload(resp.data, [currency])[currency] || [];
+					if (parsed.length > 0) usedEcbFallback = true;
+				}
+			}
+
+			if (parsed.length > 0) {
+				if (forexYearCache.size >= 100) {
+					const oldest = forexYearCache.keys().next().value;
+					if (oldest) forexYearCache.delete(oldest);
+				}
+				forexYearCache.set(cacheKey, { expiresAt: Date.now() + FOREX_CACHE_TTL_MS, series: parsed });
+				merged.push(...parsed);
+			}
 		}
 
 		const byDate = new Map<string, ForexDailyRate>();
@@ -2015,7 +2061,11 @@ class SandboxITRService {
 
 		return {
 			currency,
-			fxSource: series.length > 0 ? ("SANDBOX_LIVE" as const) : ("FALLBACK" as const),
+			fxSource: usedEcbFallback
+				? ("ECB_REFERENCE_FALLBACK" as const)
+				: usedSandbox && series.length > 0
+					? ("SANDBOX_LIVE" as const)
+					: ("FALLBACK" as const),
 			series,
 			quotes: validDates.map((eventDate) => ({
 				eventDate,

@@ -3,6 +3,7 @@ import {
 	FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION,
 	buildSandboxTaxPnlWorkbook,
 	isAllowedSandboxArtifactUrl,
+	parseFrankfurterInrPayload,
 	parseSandboxForexRateWorkbook,
 	parseSandboxTaxPnlWorkbook,
 	parseUniversalBrokerStatement,
@@ -121,5 +122,20 @@ describe("FintekPro Universal Broker, Rule 115 Forex & VDA Engine", () => {
 			],
 		});
 		expect(res.totals.ltcgInr).toBe(24000);
+	});
+
+	it("parses Frankfurter/ECB spot & time-series INR rates and derives USD-pegged Gulf currencies", () => {
+		const parsed = parseFrankfurterInrPayload(
+			{
+				base: "INR",
+				date: "2026-12-30",
+				rates: { USD: 0.0117, GBP: 0.0092 },
+			},
+			["USD", "GBP", "AED", "SAR"],
+		);
+		expect(parsed.USD[0].ttBuyRate).toBeCloseTo(1 / 0.0117, 2);
+		expect(parsed.GBP[0].ttBuyRate).toBeCloseTo(1 / 0.0092, 2);
+		expect(parsed.AED[0].ttBuyRate).toBeCloseTo((1 / 0.0117) / 3.6725, 2);
+		expect(parsed.SAR[0].ttBuyRate).toBeCloseTo((1 / 0.0117) / 3.75, 2);
 	});
 });
