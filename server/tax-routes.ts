@@ -17,6 +17,12 @@ import {
 	renderComputationPdf,
 } from "./core/itr-computation-exporter";
 import { itrDraftRepository } from "./data/itr-draft-repository";
+import {
+	FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION,
+	parseUniversalBrokerStatement,
+	type ForexDailyRate,
+} from "./core/universal-broker-fx-engine";
+import { hasSandboxCredentials } from "./utils/sandbox-config";
 
 const upload = multer({
 	storage: multer.memoryStorage(),
@@ -2880,6 +2886,96 @@ const BROKER_REGISTRY: BrokerInfo[] = [
 		isSupported: true,
 	},
 	{
+		id: "etrade_us",
+		name: "E*TRADE / Morgan Stanley (RSU/ESPP)",
+		category: "us_stocks",
+		supportedFormats: ["xlsx", "csv"],
+		fileFormatHint: "G&L Expanded .xlsx or .csv export from E*TRADE Stock Plan",
+		assetTypes: ["us_equity", "esop_rsu"],
+		pdfType: "broker_etrade_us",
+		isSupported: true,
+	},
+	{
+		id: "schwab_us",
+		name: "Charles Schwab (Global/US)",
+		category: "us_stocks",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Realized Gain/Loss CSV from Schwab > History > Export",
+		assetTypes: ["us_equity"],
+		pdfType: "broker_schwab_us",
+		isSupported: true,
+	},
+	{
+		id: "ibkr_global",
+		name: "Interactive Brokers (IBKR)",
+		category: "us_stocks",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Activity Statement CSV across USD/EUR/GBP/SGD/CHF/AED",
+		assetTypes: ["us_equity"],
+		pdfType: "broker_ibkr_global",
+		isSupported: true,
+	},
+	{
+		id: "carta_esop",
+		name: "Carta (ESOP / RSU / Unlisted)",
+		category: "us_stocks",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Holdings / Exercise CSV export from Carta",
+		assetTypes: ["us_equity", "unlisted"],
+		pdfType: "broker_carta_esop",
+		isSupported: true,
+	},
+	{
+		id: "karvy_kfin",
+		name: "KFintech / Karvy (MF)",
+		category: "fund_house",
+		supportedFormats: ["csv", "pdf"],
+		fileFormatHint: "MF Capital Gains CSV or CAS from KFintech",
+		assetTypes: ["mutual_fund"],
+		pdfType: "cas_kfintech",
+		isSupported: true,
+	},
+	{
+		id: "coin_zerodha",
+		name: "Coin by Zerodha (MF)",
+		category: "fund_house",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Mutual Fund Tax P&L from Zerodha Console",
+		assetTypes: ["mutual_fund"],
+		pdfType: "aggregator_coin",
+		isSupported: true,
+	},
+	{
+		id: "coindcx_vda",
+		name: "CoinDCX (Crypto / VDA)",
+		category: "crypto_vda",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Tax P&L / Trade Report CSV for Schedule VDA (s.115BBH)",
+		assetTypes: ["vda"],
+		pdfType: "vda_coindcx",
+		isSupported: true,
+	},
+	{
+		id: "coinswitch_vda",
+		name: "CoinSwitch (Crypto / VDA)",
+		category: "crypto_vda",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Crypto Tax Report CSV for Schedule VDA (s.115BBH)",
+		assetTypes: ["vda"],
+		pdfType: "vda_coinswitch",
+		isSupported: true,
+	},
+	{
+		id: "binance_vda",
+		name: "Binance / WazirX (Crypto / VDA)",
+		category: "crypto_vda",
+		supportedFormats: ["csv", "xlsx"],
+		fileFormatHint: "Spot Trade History CSV (INR or USDT auto-converted)",
+		assetTypes: ["vda"],
+		pdfType: "vda_binance",
+		isSupported: true,
+	},
+	{
 		id: "template",
 		name: "FintekPro Template",
 		category: "aggregator",
@@ -3082,6 +3178,7 @@ router.post(
 				sttPaid: 0,
 			};
 
+			const recordExtras: Record<string, any> = {};
 			const fileExt = file.originalname.split(".").pop()?.toLowerCase();
 
 			if (fileExt === "pdf") {
@@ -3194,21 +3291,56 @@ router.post(
 					);
 				}
 			} else if (fileExt === "xlsx" || fileExt === "csv") {
-				parseConfidence = 0.5;
-				parseWarnings.push(
-					`${fileExt.toUpperCase()} file detected. Auto-parsing will attempt column mapping. Please verify extracted data.`,
-				);
 				try {
-					const text = file.buffer.toString("utf-8");
-					const lines = text.split("\n").filter((l) => l.trim());
-					if (lines.length > 1) {
-						summary.totalTransactions = lines.length - 1;
-						parseWarnings.push(
-							`Found ${lines.length - 1} rows. Column auto-detection applied.`,
-						);
+					let fxRatesByCurrency: Record<string, ForexDailyRate[]> = {};
+					if (broker.category === "us_stocks" && hasSandboxCredentials()) {
+						try {
+							const todayIso = new Date().toISOString().slice(0, 10);
+							const priorYearIso = `${Number(todayIso.slice(0, 4)) - 2}-01-01`;
+							const fxLookup = await sandboxITRService.lookupLiveForexRule115Rates({
+								currency: "USD",
+								dates: [priorYearIso, todayIso],
+								fallbackRate: 86.5,
+							});
+							if (fxLookup.series.length > 0) {
+								fxRatesByCurrency = { USD: fxLookup.series };
+							}
+						} catch {
+							parseWarnings.push("Live Sandbox Rule 115 FX unavailable; used fallback ₹86.5.");
+						}
 					}
-				} catch {
-					parseWarnings.push("Could not preview file contents.");
+
+					const universal = parseUniversalBrokerStatement({
+						buffer: file.buffer,
+						fileName: file.originalname,
+						brokerId: broker.id,
+						brokerName: broker.name,
+						category: broker.category,
+						fxRatesByCurrency,
+						fallbackFxRate: 86.5,
+					});
+
+					parseConfidence = universal.transactions.length > 0 ? 0.9 : 0.4;
+					parseWarnings.push(...universal.warnings);
+					for (const tx of universal.transactions) {
+						transactions.push(tx);
+					}
+					summary.totalSTCG = universal.summary.totalSTCG;
+					summary.totalLTCG = universal.summary.totalLTCG;
+					summary.totalSTCL = universal.summary.totalSTCL;
+					summary.totalLTCL = universal.summary.totalLTCL;
+					summary.netSTCG = universal.summary.netSTCG;
+					summary.netLTCG = universal.summary.netLTCG;
+					summary.totalTransactions = universal.summary.totalTransactions;
+					summary.sttPaid = universal.summary.sttPaid;
+					(recordExtras as any).foreignSummary = universal.foreignSummary;
+					(recordExtras as any).vdaSummary = universal.vdaSummary;
+					(recordExtras as any).engineVersion = universal.engine_version;
+				} catch (parseErr) {
+					parseConfidence = 0.2;
+					parseWarnings.push(
+						`${fileExt.toUpperCase()} parse failed: ${parseErr instanceof Error ? parseErr.message : "Unknown error"}. Check column headers or use FintekPro Template.`,
+					);
 				}
 			}
 
@@ -3266,6 +3398,10 @@ router.post(
 				parseConfidence,
 				parseWarnings,
 				summary,
+				foreignSummary: recordExtras.foreignSummary || null,
+				vdaSummary: recordExtras.vdaSummary || null,
+				engine_version: recordExtras.engineVersion || FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION,
+				calculation_timestamp: new Date().toISOString(),
 				transactionCount: transactions.length,
 				transactions: transactions.slice(0, 50),
 				status: record.status,
@@ -5371,10 +5507,29 @@ const SUPPORTED_BROKERS = [
 ];
 
 router.get("/brokers/supported", (_req: Request, res: Response) => {
+	const legacyById = new Map(SUPPORTED_BROKERS.map((b) => [b.id, b]));
+	const merged = BROKER_REGISTRY.map((b) => {
+		const extra = legacyById.get(b.id);
+		return {
+			id: b.id,
+			name: b.name,
+			category: b.category,
+			format: (extra?.format || b.supportedFormats.join("/").toUpperCase()),
+			columns: extra?.columns || [],
+			supportedFormats: b.supportedFormats,
+			fileFormatHint: b.fileFormatHint,
+			assetTypes: b.assetTypes,
+			isSupported: b.isSupported,
+		};
+	});
 	res.json({
 		success: true,
-		data: SUPPORTED_BROKERS,
-		total: SUPPORTED_BROKERS.length,
+		data: merged,
+		total: merged.length,
+		meta: {
+			timestamp: new Date().toISOString(),
+			version: FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION,
+		},
 	});
 });
 
@@ -6096,16 +6251,75 @@ router.post(
 			const result = await sandboxITRService.calculateTaxPnL(
 				assetClass,
 				transactions,
+				req.body.financialYear || "FY 2025-26",
 			);
 			if (!result.success) {
 				return res.status(400).json(result);
 			}
-			res.json({ success: true, data: result.data, source: "sandbox_api" });
+			res.json({
+				success: true,
+				data: result.data,
+				source: "sandbox_api",
+				meta: { timestamp: new Date().toISOString(), version: FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION },
+			});
 		} catch (err: any) {
 			res.status(500).json({ success: false, message: err.message });
 		}
 	},
 );
+
+router.get("/calculate/tax-pnl/:jobId", async (req: Request, res: Response) => {
+	try {
+		const assetClassRaw = String(req.query.assetClass || "domestic");
+		const validClasses = ["domestic", "foreign", "crypto", "real_estate", "other"];
+		const assetClass = validClasses.includes(assetClassRaw) ? assetClassRaw : "domestic";
+		const result = await sandboxITRService.getTaxPnLJobStatus(req.params.jobId, assetClass as any);
+		if (!result.success) {
+			return res.status(400).json(result);
+		}
+		res.json({
+			success: true,
+			data: result.data,
+			meta: { timestamp: new Date().toISOString(), version: FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION },
+		});
+	} catch (err: any) {
+		res.status(500).json({ success: false, error_code: "TAX_PNL_POLL_FAILED", message: err.message, retryable: true });
+	}
+});
+
+router.get("/forex/spot", async (req: Request, res: Response) => {
+	try {
+		const raw = typeof req.query.currencies === "string" ? req.query.currencies : "";
+		const list = raw ? raw.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+		const data = await sandboxITRService.getLiveSpotForexRates(list);
+		res.json({
+			success: true,
+			data,
+			meta: { timestamp: new Date().toISOString(), version: FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION },
+		});
+	} catch (err: any) {
+		res.status(502).json({ success: false, error_code: "FOREX_SPOT_FAILED", message: err.message, retryable: true });
+	}
+});
+
+router.post("/forex/rule115-lookup", async (req: Request, res: Response) => {
+	try {
+		const schema = z.object({
+			currency: z.string().trim().length(3).default("USD"),
+			dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(5000),
+			fallbackRate: z.number().finite().positive().default(86.5),
+		});
+		const parsed = schema.parse(req.body || {});
+		const data = await sandboxITRService.lookupLiveForexRule115Rates(parsed);
+		res.json({
+			success: true,
+			data: { currency: data.currency, fxSource: data.fxSource, quotes: data.quotes },
+			meta: { timestamp: new Date().toISOString(), version: FINTEKPRO_UNIVERSAL_TAX_ENGINE_VERSION },
+		});
+	} catch (err: any) {
+		res.status(400).json({ success: false, error_code: "FOREX_RULE115_FAILED", message: err.message, retryable: false });
+	}
+});
 
 // ==========================================
 // GAP G20: Indexed Cost Calculator (via Sandbox.co.in API)

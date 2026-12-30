@@ -6,7 +6,22 @@ import {
 	getSandboxAccessToken,
 	getSandboxApiKey,
 	clearSandboxToken,
+	hasSandboxCredentials,
 } from "./utils/sandbox-config";
+import axios from "axios";
+import {
+	buildSandboxTaxPnlWorkbook,
+	isAllowedSandboxArtifactUrl,
+	parseSandboxForexRateWorkbook,
+	parseSandboxTaxPnlWorkbook,
+	resolveRule115TtBuyRate,
+	resolveSpotTtBuyRateOnOrBefore,
+	type ForexDailyRate,
+} from "./core/universal-broker-fx-engine";
+
+const forexYearCache = new Map<string, { expiresAt: number; series: ForexDailyRate[] }>();
+const FOREX_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const IST_OFFSET_MS = 19800_000;
 
 const SANDBOX_BASE_URL = getSandboxBaseUrl();
 
@@ -1772,6 +1787,7 @@ class SandboxITRService {
 		assetClass: "domestic" | "foreign" | "crypto" | "real_estate" | "other",
 		transactions: Array<{
 			symbol?: string;
+			isin?: string;
 			buyDate: string;
 			sellDate: string;
 			buyPrice: number;
@@ -1779,10 +1795,11 @@ class SandboxITRService {
 			quantity: number;
 			brokerage?: number;
 			exchangeFees?: number;
+			currency?: string;
 		}>,
+		financialYear = "FY 2025-26",
 	): Promise<{ success: boolean; data?: any; message: string }> {
 		try {
-			// Correct endpoint URLs use hyphens: /it/calculator/tax-pnl/...
 			const endpointMap: Record<string, string> = {
 				domestic: "/it/calculator/tax-pnl/securities/domestic",
 				foreign: "/it/calculator/tax-pnl/securities/foreign",
@@ -1790,9 +1807,12 @@ class SandboxITRService {
 				real_estate: "/it/calculator/tax-pnl/real-estate",
 				other: "/it/calculator/tax-pnl/other-assets",
 			};
-			const endpoint = endpointMap[assetClass] || endpointMap.domestic;
+			const fyClean = financialYear.toUpperCase().startsWith("FY ")
+				? financialYear.toUpperCase()
+				: `FY ${financialYear}`;
+			const endpoint = `${endpointMap[assetClass] || endpointMap.domestic}?financial_year=${encodeURIComponent(fyClean)}&input=tradewise_settlement&output=tradewise_tax_pnl`;
 
-			// Step 1: POST to create a job — returns job_id + S3 presigned URL for tradebook upload
+			// Step 1: POST to create async job
 			const jobResponse = await this.makeAPICall(endpoint, undefined, "POST");
 			const jobId: string = jobResponse.data?.job_id ?? jobResponse.job_id;
 			const s3UploadUrl: string = jobResponse.data?.url ?? jobResponse.url;
@@ -1802,18 +1822,32 @@ class SandboxITRService {
 					"Tax P&L job creation failed: no job_id or S3 URL in response",
 				);
 			}
+			if (!isAllowedSandboxArtifactUrl(s3UploadUrl)) {
+				throw new Error("SSRF_GUARD_BLOCKED: Untrusted S3 upload URL.");
+			}
+
+			// Step 2: Upload canonical Sandbox v2 workbook JSON directly to S3 (NO Sandbox auth headers!)
+			const workbook = buildSandboxTaxPnlWorkbook(assetClass, transactions);
+			const body = JSON.stringify(workbook);
+			if (Buffer.byteLength(body, "utf8") > 10 * 1024 * 1024) {
+				throw new Error("Workbook exceeds 10 MB upload limit.");
+			}
+			await axios.put(s3UploadUrl, body, {
+				headers: { "Content-Type": "application/json" },
+				timeout: 30000,
+				maxBodyLength: 10 * 1024 * 1024,
+			});
 
 			return {
 				success: true,
 				data: {
 					job_id: jobId,
-					s3_upload_url: s3UploadUrl,
 					asset_class: assetClass,
-					status: "created",
+					financial_year: fyClean,
+					status: "queued",
 					transactions_count: transactions.length,
-					next_step: `Upload tradebook Excel workbook to s3_upload_url via HTTP PUT, then call getTaxPnLJobStatus("${jobId}", "${assetClass}")`,
 				},
-				message: `Tax P&L job created (job_id: ${jobId}). Upload your tradebook workbook to the S3 URL and poll for status.`,
+				message: `Tax P&L job created & workbook uploaded (job_id: ${jobId}). Poll /api/tax/calculate/tax-pnl/${jobId}?assetClass=${assetClass} for results.`,
 			};
 		} catch (error) {
 			console.error(
@@ -1831,8 +1865,8 @@ class SandboxITRService {
 	}
 
 	/**
-	 * Check the status of a Tax P&L job.
-	 * GET /it/calculator/tax-pnl/securities/domestic?job_id=...
+	 * Check the status of a Tax P&L job and download/parse S3 results when complete.
+	 * GET /it/calculator/tax-pnl/...?job_id=...
 	 */
 	async getTaxPnLJobStatus(
 		jobId: string,
@@ -1853,10 +1887,32 @@ class SandboxITRService {
 			};
 			const endpoint = `${endpointMap[assetClass] || endpointMap.domestic}?job_id=${encodeURIComponent(jobId)}`;
 			const response = await this.makeAPICall(endpoint, undefined, "GET");
+			const payload = response.data || response;
+			const status = String(payload?.status ?? "unknown").toLowerCase();
+			let parsedReport = null;
+
+			if (status === "succeeded" || status === "completed") {
+				if (Array.isArray(payload?.sheets)) {
+					parsedReport = parseSandboxTaxPnlWorkbook(payload);
+				} else if (payload?.url && isAllowedSandboxArtifactUrl(String(payload.url))) {
+					const dl = await axios.get(String(payload.url), {
+						timeout: 30000,
+						maxContentLength: 10 * 1024 * 1024,
+						responseType: "json",
+					});
+					parsedReport = parseSandboxTaxPnlWorkbook(dl.data);
+				}
+			}
+
 			return {
 				success: true,
-				data: response.data || response,
-				message: `Tax P&L job status: ${response.data?.status ?? "unknown"}`,
+				data: {
+					job_id: jobId,
+					asset_class: assetClass,
+					status,
+					parsedReport,
+				},
+				message: `Tax P&L job status: ${status}`,
 			};
 		} catch (error) {
 			console.error(`[Sandbox ITR] Tax P&L job status check failed:`, error);
@@ -1868,6 +1924,105 @@ class SandboxITRService {
 						: "Tax P&L job status check failed",
 			};
 		}
+	}
+
+	/**
+	 * Fetches cached 30-currency latest spot & TT buying/selling rates against INR.
+	 */
+	async getLiveSpotForexRates(currencies?: string[]) {
+		const clean = (currencies || [])
+			.map((c) => c.trim().toUpperCase())
+			.filter((c) => /^[A-Z]{3}$/.test(c));
+		const query = clean.length > 0 ? `?currency_code=${encodeURIComponent(clean.join(","))}` : "";
+		const raw = await this.makeAPICall(`/investments/currency/forex/rate${query}`, undefined, "GET");
+		const seriesMap = parseSandboxForexRateWorkbook(raw);
+		const latest: Record<string, ForexDailyRate> = {};
+		for (const [curr, list] of Object.entries(seriesMap)) {
+			if (list.length > 0) latest[curr] = list[list.length - 1];
+		}
+		return { latest, ratesByCurrency: seriesMap };
+	}
+
+	/**
+	 * Fetches historical Forex series (12-hour year-bucketed cache, ~1 call/currency/year)
+	 * and resolves Income Tax Rule 115 preceding-month-end TTBR + spot quotes.
+	 */
+	async lookupLiveForexRule115Rates(input: {
+		currency: string;
+		dates: string[];
+		fallbackRate?: number;
+	}) {
+		const currency = String(input.currency || "USD").trim().toUpperCase();
+		const fallbackRate = input.fallbackRate ?? (currency === "INR" ? 1 : 86.5);
+		const validDates = input.dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+		if (currency === "INR" || validDates.length === 0) {
+			return {
+				currency,
+				fxSource: "NOT_APPLICABLE" as const,
+				series: [] as ForexDailyRate[],
+				quotes: validDates.map((eventDate) => ({
+					eventDate,
+					rule115Quote: resolveRule115TtBuyRate([], eventDate, 1),
+					spotQuote: resolveSpotTtBuyRateOnOrBefore([], eventDate, 1),
+				})),
+			};
+		}
+
+		if (!hasSandboxCredentials()) {
+			return {
+				currency,
+				fxSource: "FALLBACK" as const,
+				series: [] as ForexDailyRate[],
+				quotes: validDates.map((eventDate) => ({
+					eventDate,
+					rule115Quote: resolveRule115TtBuyRate([], eventDate, fallbackRate),
+					spotQuote: resolveSpotTtBuyRateOnOrBefore([], eventDate, fallbackRate),
+				})),
+			};
+		}
+
+		const minDateMs = Date.parse(`${validDates[0]}T00:00:00Z`) - 45 * 86400_000;
+		const startYear = new Date(minDateMs).getUTCFullYear();
+		const endYear = Number(validDates[validDates.length - 1].slice(0, 4));
+		const merged: ForexDailyRate[] = [];
+
+		for (let yr = startYear; yr <= endYear; yr++) {
+			const cacheKey = `${currency}:${yr}`;
+			const cached = forexYearCache.get(cacheKey);
+			if (cached && cached.expiresAt > Date.now()) {
+				merged.push(...cached.series);
+				continue;
+			}
+			const fromMs = Date.parse(`${yr}-01-01T00:00:00Z`) - IST_OFFSET_MS;
+			const toMs = Date.parse(`${yr}-12-31T23:59:59.999Z`) - IST_OFFSET_MS;
+			const raw = await this.makeAPICall(
+				`/investments/currency/forex/historical-rate?from=${fromMs}&to=${toMs}&currency_code=${encodeURIComponent(currency)}&limit=2000`,
+				undefined,
+				"GET",
+			);
+			const parsed = parseSandboxForexRateWorkbook(raw)[currency] || [];
+			if (forexYearCache.size >= 100) {
+				const oldest = forexYearCache.keys().next().value;
+				if (oldest) forexYearCache.delete(oldest);
+			}
+			forexYearCache.set(cacheKey, { expiresAt: Date.now() + FOREX_CACHE_TTL_MS, series: parsed });
+			merged.push(...parsed);
+		}
+
+		const byDate = new Map<string, ForexDailyRate>();
+		for (const item of merged) byDate.set(item.rateDateIso, item);
+		const series = Array.from(byDate.values()).sort((a, b) => a.rateDateIso.localeCompare(b.rateDateIso));
+
+		return {
+			currency,
+			fxSource: series.length > 0 ? ("SANDBOX_LIVE" as const) : ("FALLBACK" as const),
+			series,
+			quotes: validDates.map((eventDate) => ({
+				eventDate,
+				rule115Quote: resolveRule115TtBuyRate(series, eventDate, fallbackRate),
+				spotQuote: resolveSpotTtBuyRateOnOrBefore(series, eventDate, fallbackRate),
+			})),
+		};
 	}
 
 	/**

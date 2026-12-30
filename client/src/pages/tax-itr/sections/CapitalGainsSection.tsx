@@ -78,15 +78,21 @@ export const CapitalGainsSection: React.FC = (): React.ReactElement => {
 		currentStepId,
 	} = useTax();
 
+	const [categoryFilter, setCategoryFilter] = React.useState<string>("all");
 	const brokerList = supportedBrokers?.data || [];
 	const currentValidation = validateStep(currentStepId);
 	const capitalGainsTotal = totals.capitalGains;
 
-	const filteredBrokers = brokerList.filter(
-		(b: Broker) =>
-			b.name.toLowerCase().includes(cgBrokerSearch.toLowerCase()) ||
-			b.category.toLowerCase().includes(cgBrokerSearch.toLowerCase()),
-	);
+	const filteredBrokers = brokerList.filter((b: Broker) => {
+		const cat = String(b.category || "");
+		if (categoryFilter !== "all" && cat !== categoryFilter) return false;
+		const q = cgBrokerSearch.toLowerCase();
+		if (!q) return true;
+		return (
+			String(b.name || "").toLowerCase().includes(q) ||
+			cat.toLowerCase().includes(q)
+		);
+	});
 
 	const addManualEntry = (): void => {
 		setCgManualEntries((prev: ManualCGEntry[]): ManualCGEntry[] => [
@@ -206,12 +212,35 @@ export const CapitalGainsSection: React.FC = (): React.ReactElement => {
 								</span>
 							</div>
 
+							<div className="flex flex-wrap gap-1.5">
+								{[
+									{ key: "all", label: "All Platforms" },
+									{ key: "stock_broker", label: "Indian Brokers & F&O" },
+									{ key: "fund_house", label: "Mutual Funds (CAS)" },
+									{ key: "us_stocks", label: "Global / US & RSU" },
+									{ key: "crypto_vda", label: "Crypto / VDA" },
+									{ key: "aggregator", label: "Aggregators" },
+								].map((pill) => (
+									<Button
+										key={pill.key}
+										type="button"
+										size="sm"
+										variant={categoryFilter === pill.key ? "default" : "outline"}
+										className="h-7 text-xs"
+										onClick={() => setCategoryFilter(pill.key)}
+									>
+										{pill.label}
+									</Button>
+								))}
+							</div>
+
 							{(
 								[
 									"stock_broker",
 									"fund_house",
 									"aggregator",
 									"us_stocks",
+									"crypto_vda",
 								] as const
 							).map((category) => {
 								const brokers = filteredBrokers.filter(
@@ -219,10 +248,11 @@ export const CapitalGainsSection: React.FC = (): React.ReactElement => {
 								);
 								if (brokers.length === 0) return null;
 								const categoryLabels: Record<string, string> = {
-									stock_broker: "Stock Brokers",
-									fund_house: "Fund Houses / Registrars",
+									stock_broker: "Stock Brokers & F&O",
+									fund_house: "Fund Houses / Registrars (CAS)",
 									aggregator: "Aggregators & Platforms",
-									us_stocks: "US Stocks",
+									us_stocks: "Global / US Stocks & RSU / ESPP",
+									crypto_vda: "Crypto / Virtual Digital Assets (s.115BBH)",
 								};
 								return (
 									<div key={category} className="space-y-2">
@@ -280,9 +310,7 @@ export const CapitalGainsSection: React.FC = (): React.ReactElement => {
 												<div className="flex items-center gap-2">
 													<Input
 														type="file"
-														accept={broker.supportedFormats
-															.map((f: string) => `.${f}`)
-															.join(",")}
+														accept=".pdf,.xlsx,.xls,.csv"
 														disabled={cgUploading}
 														onChange={(
 															e: React.ChangeEvent<HTMLInputElement>,

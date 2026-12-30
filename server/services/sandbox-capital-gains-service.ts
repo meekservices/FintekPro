@@ -12,14 +12,15 @@ import axios from "axios";
 import {
 	getSandboxBaseUrl,
 	getSandboxApiKey,
-	getSandboxApiSecret,
 	getSandboxAccessToken,
 	clearSandboxToken,
+	hasSandboxCredentials,
 } from "../utils/sandbox-config";
-
-const SANDBOX_BASE_URL = getSandboxBaseUrl();
-const SANDBOX_API_KEY = getSandboxApiKey();
-const SANDBOX_API_SECRET = getSandboxApiSecret();
+import {
+	buildSandboxTaxPnlWorkbook,
+	isAllowedSandboxArtifactUrl,
+	parseSandboxTaxPnlWorkbook,
+} from "../core/universal-broker-fx-engine";
 
 export type AssetType =
 	| "equity"
@@ -146,38 +147,46 @@ const MAX_CACHE_SIZE = 1000;
 class SandboxCapitalGainsService {
 	async submitTaxPnLJob(request: TaxPnLJobRequest): Promise<JobSubmitResponse> {
 		const token = await getSandboxAccessToken();
+		const baseUrl = getSandboxBaseUrl();
+		const apiKey = getSandboxApiKey();
+		const ayMatch = String(request.assessmentYear || "2026-27").match(/^(\d{4})-(\d{2})$/);
+		const financialYear = ayMatch
+			? `FY ${Number.parseInt(ayMatch[1], 10) - 1}-${ayMatch[2]}`
+			: "FY 2025-26";
 
 		try {
 			const response = await axios.post(
-				`${SANDBOX_BASE_URL}/it/v1/calculator/tax-pnl/securities/domestic/job`,
-				{
-					assessment_year: request.assessmentYear,
-					pan: request.pan,
-				},
+				`${baseUrl}/it/calculator/tax-pnl/securities/domestic?financial_year=${encodeURIComponent(financialYear)}&input=tradewise_settlement&output=tradewise_tax_pnl`,
+				undefined,
 				{
 					headers: {
-						"x-api-key": SANDBOX_API_KEY,
+						"x-api-key": apiKey,
 						Authorization: token,
-						"x-api-version": "1.0.0",
-						"Content-Type": "application/json",
+						"x-accept-type": "application/json",
 					},
 				},
 			);
 
-			const data = response.data.data;
-			if (!data?.job_id || !data?.upload_url) {
+			const data = response.data?.data ?? response.data;
+			const jobId = data?.job_id;
+			const uploadUrl = data?.url || data?.upload_url;
+			if (!jobId || !uploadUrl) {
 				throw new Error(
-					response.data.message ||
+					response.data?.message ||
 						"Invalid response: missing job_id or upload_url",
 				);
+			}
+			if (!isAllowedSandboxArtifactUrl(uploadUrl)) {
+				throw new Error("SSRF_GUARD_BLOCKED: Untrusted upload URL returned by Sandbox.");
 			}
 
 			return {
 				success: true,
-				jobId: data.job_id,
-				uploadUrl: data.upload_url,
+				jobId,
+				uploadUrl,
 			};
 		} catch (error: any) {
+			if (error?.response?.status === 401) clearSandboxToken();
 			console.error(
 				"[SandboxCapitalGains] Job submit failed:",
 				error?.response?.data || error.message,
@@ -190,28 +199,28 @@ class SandboxCapitalGainsService {
 		uploadUrl: string,
 		transactions: SecurityTransaction[],
 	): Promise<boolean> {
+		if (!isAllowedSandboxArtifactUrl(uploadUrl)) {
+			throw new Error("SSRF_GUARD_BLOCKED: Refused upload to untrusted external URL.");
+		}
 		try {
-			const payload = {
-				transactions: transactions.map((t) => ({
-					scrip_code: t.scripCode,
-					isin: t.isin,
-					scrip_name: t.scripName,
-					transaction_type: t.transactionType,
-					transaction_date: t.transactionDate,
-					quantity: t.quantity,
-					price_per_unit: t.pricePerUnit,
-					total_value: t.totalValue,
-					brokerage_charges: t.brokerageCharges || 0,
-					stt_charges: t.sttCharges || 0,
-					asset_type: this.mapAssetType(t.assetType),
-					exchange: t.exchange || "NSE",
-				})),
-			};
+			const settlements = transactions.map((t) => ({
+				symbol: t.scripName || t.scripCode || "SEC",
+				isin: t.isin,
+				buyDate: t.transactionDate,
+				sellDate: t.transactionDate,
+				buyPrice: t.pricePerUnit,
+				sellPrice: t.pricePerUnit,
+				quantity: t.quantity,
+				brokerage: t.brokerageCharges || 0,
+				currency: "INR",
+			}));
+			const workbook = buildSandboxTaxPnlWorkbook("domestic", settlements);
 
-			await axios.put(uploadUrl, payload, {
+			await axios.put(uploadUrl, JSON.stringify(workbook), {
 				headers: {
 					"Content-Type": "application/json",
 				},
+				maxBodyLength: 10 * 1024 * 1024,
 			});
 
 			return true;
@@ -226,35 +235,59 @@ class SandboxCapitalGainsService {
 
 	async getJobStatus(jobId: string): Promise<JobStatusResponse> {
 		const token = await getSandboxAccessToken();
+		const baseUrl = getSandboxBaseUrl();
+		const apiKey = getSandboxApiKey();
 
 		try {
 			const response = await axios.get(
-				`${SANDBOX_BASE_URL}/it/v1/calculator/tax-pnl/securities/domestic/job/${jobId}`,
+				`${baseUrl}/it/calculator/tax-pnl/securities/domestic?job_id=${encodeURIComponent(jobId)}`,
 				{
 					headers: {
-						"x-api-key": SANDBOX_API_KEY,
+						"x-api-key": apiKey,
 						Authorization: token,
-						"x-api-version": "1.0.0",
 					},
 				},
 			);
 
-			const data = response.data.data;
+			const data = response.data?.data ?? response.data;
+			const statusRaw = String(data?.status || "PROCESSING").toUpperCase();
 
-			if (data.status === "COMPLETED" && data.result) {
-				return {
-					success: true,
-					status: "COMPLETED",
-					result: this.parseResult(data.result),
-				};
+			if (statusRaw === "SUCCEEDED" || statusRaw === "COMPLETED") {
+				if (data.result) {
+					return {
+						success: true,
+						status: "COMPLETED",
+						result: this.parseResult(data.result),
+					};
+				}
+				const resultUrl = data?.url || data?.result_url;
+				if (resultUrl && isAllowedSandboxArtifactUrl(resultUrl)) {
+					const dl = await axios.get(resultUrl, {
+						timeout: 30000,
+						maxContentLength: 10 * 1024 * 1024,
+						responseType: "json",
+					});
+					const parsed = parseSandboxTaxPnlWorkbook(dl.data);
+					return {
+						success: true,
+						status: "COMPLETED",
+						result: this.parseResult({
+							short_term_capital_gains: parsed.totals.stcgInr,
+							long_term_capital_gains: parsed.totals.ltcgInr,
+							net_realized_gain: parsed.totals.totalNetRealizedPnlInr,
+							total_realized_gain: Math.max(0, parsed.totals.totalNetRealizedPnlInr),
+						}),
+					};
+				}
 			}
 
 			return {
 				success: true,
-				status: data.status,
-				message: data.message,
+				status: (statusRaw === "FAILED" ? "FAILED" : "PROCESSING") as any,
+				message: data?.message,
 			};
 		} catch (error: any) {
+			if (error?.response?.status === 401) clearSandboxToken();
 			console.error(
 				"[SandboxCapitalGains] Job status check failed:",
 				error?.response?.data || error.message,
@@ -489,7 +522,7 @@ class SandboxCapitalGainsService {
 	}
 
 	isServiceAvailable(): boolean {
-		return !!(SANDBOX_API_KEY && SANDBOX_API_SECRET);
+		return hasSandboxCredentials();
 	}
 
 	private mapAssetType(assetType: AssetType): string {

@@ -9,7 +9,11 @@ import {
 	Trash2,
 	CheckCircle,
 	AlertTriangle,
+	Upload,
+	RefreshCw,
 } from "lucide-react";
+import { authedFetch } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import {
 	Card,
 	CardHeader,
@@ -55,6 +59,7 @@ import {
 
 export const ForeignIncomeSection: React.FC = (): React.ReactElement => {
 	const {
+		assessmentYear,
 		foreignIncomeDetails,
 		setForeignIncomeDetails,
 		foreignTaxCredit,
@@ -65,6 +70,97 @@ export const ForeignIncomeSection: React.FC = (): React.ReactElement => {
 		validateStep,
 		currentStepId,
 	} = useTax();
+	const { toast } = useToast();
+	const [fxRefDate, setFxRefDate] = React.useState<string>(
+		new Date().toISOString().slice(0, 10),
+	);
+	const [fxFetching, setFxFetching] = React.useState(false);
+	const [foreignBrokerId, setForeignBrokerId] = React.useState("etrade_us");
+	const [foreignUploading, setForeignUploading] = React.useState(false);
+
+	const handleFetchRule115Fx = async (): Promise<void> => {
+		if (foreignIncomeDetails.currencyCode === "INR") return;
+		setFxFetching(true);
+		try {
+			const resp = await authedFetch("/api/tax/forex/rule115-lookup", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					currency: foreignIncomeDetails.currencyCode,
+					dates: [fxRefDate],
+					fallbackRate: foreignIncomeDetails.exchangeRate || 86.5,
+				}),
+			});
+			const json = await resp.json();
+			const quote = json?.data?.quotes?.[0]?.rule115Quote;
+			if (quote?.rate) {
+				setForeignIncomeDetails((prev) => ({
+					...prev,
+					exchangeRate: quote.rate,
+				}));
+				toast({
+					title: `Rule 115 ${foreignIncomeDetails.currencyCode}/INR: ₹${quote.rate}`,
+					description:
+						quote.source === "FALLBACK"
+							? quote.warning
+							: `Prev month-end ref ${quote.statutoryReferenceDate} (matched ${quote.matchedRateDate}).`,
+				});
+			}
+		} catch (e) {
+			toast({
+				title: "Rule 115 FX lookup failed",
+				description: e instanceof Error ? e.message : "Could not fetch TTBR.",
+				variant: "destructive",
+			});
+		} finally {
+			setFxFetching(false);
+		}
+	};
+
+	const handleForeignStatementUpload = async (file: File): Promise<void> => {
+		setForeignUploading(true);
+		try {
+			const formData = new FormData();
+			formData.append("file", file);
+			formData.append("brokerId", foreignBrokerId);
+			formData.append("assessmentYear", assessmentYear);
+			const resp = await authedFetch("/api/tax/capital-gains/upload", {
+				method: "POST",
+				body: formData,
+			});
+			const result = await resp.json();
+			if (!result.success) throw new Error(result.error || result.message || "Import failed");
+
+			const fs = result.foreignSummary;
+			if (fs) {
+				setForeignIncomeDetails((prev) => ({
+					...prev,
+					foreignSTCG: Number(((prev.foreignSTCG || 0) + (fs.foreignSTCG || 0)).toFixed(2)),
+					foreignLTCG: Number(((prev.foreignLTCG || 0) + (fs.foreignLTCG || 0)).toFixed(2)),
+					exchangeRate: fs.fxRateApplied || prev.exchangeRate,
+				}));
+				if (Array.isArray(fs.scheduleFaAssets) && fs.scheduleFaAssets.length > 0) {
+					setForeignAssets((prev) => ({
+						...prev,
+						hasForeignAssets: true,
+						assets: [...prev.assets, ...fs.scheduleFaAssets],
+					}));
+				}
+			}
+			toast({
+				title: `Imported ${result.transactionCount} Foreign Rows`,
+				description: `Added ${fs?.scheduleFaAssets?.length || 0} Schedule FA asset(s) (FX source: ${fs?.fxSource || "FALLBACK"}).`,
+			});
+		} catch (e) {
+			toast({
+				title: "Foreign import failed",
+				description: e instanceof Error ? e.message : "Error parsing file.",
+				variant: "destructive",
+			});
+		} finally {
+			setForeignUploading(false);
+		}
+	};
 
 	const currentValidation = validateStep(currentStepId);
 	const foreignTotalInINR =
@@ -129,11 +225,55 @@ export const ForeignIncomeSection: React.FC = (): React.ReactElement => {
 				<Globe className="h-4 w-4 text-blue-600" />
 				<AlertDescription className="text-blue-700 dark:text-blue-300">
 					<strong>Global Stock Investments</strong> — Report all foreign income
-					in INR (converted at RBI reference rate on the date of credit/sale).
+					in INR (converted at SBI TT Buying Rate under Rule 115).
 					Schedule FA disclosure is mandatory under the Black Money Act, 2015.
 					Non-disclosure attracts ₹10 lakh penalty.
 				</AlertDescription>
 			</Alert>
+
+			<Card>
+				<CardHeader className="pb-3">
+					<CardTitle className="text-sm flex items-center gap-2">
+						<Upload className="h-4 w-4" /> Bulk Foreign Broker Statement Import (Schedule CG + Schedule FA)
+					</CardTitle>
+					<CardDescription>
+						Upload E*TRADE G&amp;L (.xlsx), Charles Schwab, IBKR, INDmoney US, Vested, or Carta exports to auto-populate STCG, LTCG &amp; Schedule FA using live Rule 115 SBI TTBR.
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<div className="flex flex-wrap items-center gap-2">
+						<Select value={foreignBrokerId} onValueChange={setForeignBrokerId}>
+							<SelectTrigger className="w-60 h-9 text-xs">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="etrade_us">E*TRADE / Morgan Stanley (RSU/ESPP)</SelectItem>
+								<SelectItem value="schwab_us">Charles Schwab (Global/US)</SelectItem>
+								<SelectItem value="ibkr_global">Interactive Brokers (IBKR)</SelectItem>
+								<SelectItem value="indmoney_us">INDmoney (US Stocks)</SelectItem>
+								<SelectItem value="vested_us">Vested (US Stocks)</SelectItem>
+								<SelectItem value="groww_us">Groww (US Stocks)</SelectItem>
+								<SelectItem value="carta_esop">Carta (ESOP / Unlisted)</SelectItem>
+							</SelectContent>
+						</Select>
+						<Input
+							type="file"
+							accept=".xlsx,.csv"
+							disabled={foreignUploading}
+							className="max-w-xs h-9 text-xs"
+							onChange={(e) => {
+								const f = e.target.files?.[0];
+								if (f) handleForeignStatementUpload(f);
+							}}
+						/>
+						{foreignUploading && (
+							<span className="text-xs text-muted-foreground animate-pulse">
+								Parsing &amp; fetching Rule 115 TTBR...
+							</span>
+						)}
+					</div>
+				</CardContent>
+			</Card>
 
 			<Card>
 				<CardHeader className="pb-3">
@@ -233,25 +373,43 @@ export const ForeignIncomeSection: React.FC = (): React.ReactElement => {
 						<div className="space-y-1.5">
 							<Label>
 								Exchange Rate (1 {foreignIncomeDetails.currencyCode} = ₹)
-								<FieldHint text="Use the SBI TT Buying Rate or RBI reference rate on the date of transaction. Check rbi.org.in for official rates. The pre-filled rate is approximate." />
+								<FieldHint text="Statutory Income Tax Rule 115 uses the SBI Telegraphic Transfer Buying Rate (TTBR) on the last day of the month immediately preceding the event." />
 							</Label>
-							<Input
-								type="number"
-								step="0.01"
-								value={foreignIncomeDetails.exchangeRate}
-								onChange={(e: React.ChangeEvent<HTMLInputElement>): void =>
-									setForeignIncomeDetails(
-										(prev: ForeignIncomeDetails): ForeignIncomeDetails => ({
-											...prev,
-											exchangeRate: Number.parseFloat(e.target.value) || 0,
-										}),
-									)
-								}
-								data-testid="input-exchange-rate"
-							/>
+							<div className="flex gap-1.5">
+								<Input
+									type="number"
+									step="0.01"
+									value={foreignIncomeDetails.exchangeRate}
+									onChange={(e: React.ChangeEvent<HTMLInputElement>): void =>
+										setForeignIncomeDetails(
+											(prev: ForeignIncomeDetails): ForeignIncomeDetails => ({
+												...prev,
+												exchangeRate: Number.parseFloat(e.target.value) || 0,
+											}),
+										)
+									}
+									data-testid="input-exchange-rate"
+								/>
+								<Input
+									type="date"
+									value={fxRefDate}
+									onChange={(e) => setFxRefDate(e.target.value)}
+									className="w-36 text-xs"
+									title="Transaction / dividend date for Rule 115 lookup"
+								/>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									disabled={fxFetching || foreignIncomeDetails.currencyCode === "INR"}
+									onClick={handleFetchRule115Fx}
+									title="Fetch Live Rule 115 SBI TTBR from Sandbox"
+								>
+									<RefreshCw className={`h-3.5 w-3.5 ${fxFetching ? "animate-spin" : ""}`} />
+								</Button>
+							</div>
 							<p className="text-xs text-muted-foreground">
-								Pre-filled approximate rate. Verify from RBI/SBI for actual
-								filing.
+								Click refresh to pull statutory Rule 115 SBI TT Buying Rate for the chosen event date.
 							</p>
 						</div>
 					</div>
