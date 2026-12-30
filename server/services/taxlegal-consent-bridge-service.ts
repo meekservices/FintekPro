@@ -3,6 +3,7 @@ import { db } from "../db";
 import {
 	agentItrCases,
 	capitalGainsReports,
+	comprehensiveHoldings,
 	itrPrefilledForms,
 	users,
 } from "@shared/schema";
@@ -705,5 +706,318 @@ export async function resolveConsentedClientPriorItrs(input: {
 		sourceCount: finalItems.length,
 		engine_version: FINTEKPRO_PRIOR_ITR_SYNC_ENGINE_VERSION,
 		calculation_timestamp: new Date().toISOString(),
+	};
+}
+
+export const FINTEKPRO_HOLDINGS_BRIDGE_ENGINE_VERSION =
+	"fintekpro-holdings-bridge-v1.0.0";
+
+export type BridgedHoldingBucket =
+	| "DOMESTIC_EQUITY"
+	| "MUTUAL_FUND"
+	| "FOREIGN_EQUITY"
+	| "OTHER";
+
+export interface BridgedClientHolding {
+	id: string;
+	symbol: string;
+	isin: string | null;
+	assetName: string;
+	assetType: string;
+	assetClass: string | null;
+	bucket: BridgedHoldingBucket;
+	units: number;
+	avgPriceNative: number | null;
+	currentPriceNative: number | null;
+	investedValueNative: number | null;
+	marketValueNative: number | null;
+	currency: string;
+	exchangeMic: string | null;
+	isAdr: boolean;
+	holdingDate: string;
+	navDate: string | null;
+	dataSource: string;
+	maskedAccountRef: string | null;
+}
+
+/**
+ * Purpose: Mask folio or demat account numbers so only the trailing 4 characters cross the bridge.
+ * Inputs: raw - optional folio or demat account string.
+ * Outputs: Masked string (`****1234`) or `null`.
+ * Edge cases: Returns `null` for blank strings; masks strings shorter than 5 chars completely with `****`.
+ */
+export function maskAccountReference(raw?: string | null): string | null {
+	const cleaned = String(raw || "").trim();
+	if (!cleaned) return null;
+	if (cleaned.length <= 4) return "****";
+	return `****${cleaned.slice(-4)}`;
+}
+
+/**
+ * Purpose: Deterministically classify a FintekPro `comprehensive_holdings` row into
+ *          `FOREIGN_EQUITY`, `MUTUAL_FUND`, `DOMESTIC_EQUITY`, or `OTHER`.
+ * Inputs: holding descriptor fields (`assetType`, `isin`, `currency`, `isAdr`, `exchangeMic`, `dataSource`).
+ * Outputs: `BridgedHoldingBucket`.
+ * Edge cases: Non-INR currencies, ADRs, global MICs, US brokers, and non-IN* ISINs always route to `FOREIGN_EQUITY`
+ *             for Schedule FA Table A3 completeness.
+ */
+export function classifyHoldingBucket(row: {
+	assetType?: string | null;
+	isin?: string | null;
+	currency?: string | null;
+	isAdr?: boolean | null;
+	exchangeMic?: string | null;
+	dataSource?: string | null;
+}): BridgedHoldingBucket {
+	const currency = String(row.currency || "INR").trim().toUpperCase();
+	const isin = String(row.isin || "").trim().toUpperCase();
+	const assetType = String(row.assetType || "").trim().toLowerCase();
+	const dataSource = String(row.dataSource || "").trim().toLowerCase();
+	const exchangeMic = String(row.exchangeMic || "").trim().toUpperCase();
+
+	if (
+		(currency && currency !== "INR") ||
+		row.isAdr === true ||
+		/^(XNAS|XNYS|ARCX|BATS|XLON|XETR|XTSE|XHKG|XSES)$/.test(exchangeMic) ||
+		/^(alpaca|vested|indmoney_us|ibkr|schwab|etrade)$/.test(dataSource) ||
+		(isin.length === 12 &&
+			!/^IN[EF]/.test(isin) &&
+			/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin))
+	) {
+		return "FOREIGN_EQUITY";
+	}
+
+	if (
+		assetType === "mutual_fund" ||
+		/^INF[A-Z0-9]{9}$/.test(isin) ||
+		/^(cams|kfintech|mfcentral)$/.test(dataSource)
+	) {
+		return "MUTUAL_FUND";
+	}
+
+	if (assetType === "equity" || /^INE[A-Z0-9]{9}$/.test(isin)) {
+		return "DOMESTIC_EQUITY";
+	}
+
+	return "OTHER";
+}
+
+/**
+ * Purpose: Deduplicate holding rows across snapshots by canonical security + account key,
+ *          retaining the most recent entry and dropping fully closed zero-balance positions.
+ * Inputs: rows - ordered newest-first list of `BridgedClientHolding` candidates.
+ * Outputs: Deduplicated array of active `BridgedClientHolding`.
+ * Edge cases: Preserves distinct folios/demat accounts for the same ISIN.
+ */
+export function deduplicateBridgedHoldings(
+	rows: BridgedClientHolding[],
+): BridgedClientHolding[] {
+	const seen = new Set<string>();
+	const out: BridgedClientHolding[] = [];
+	for (const item of rows) {
+		const mv = item.marketValueNative ?? 0;
+		if (item.units <= 0 && mv <= 0) continue;
+		const key = `${(item.isin || item.symbol).toUpperCase()}::${item.maskedAccountRef || item.dataSource.toUpperCase()}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(item);
+	}
+	return out;
+}
+
+/**
+ * Purpose: Export read-only deduplicated client holdings (`comprehensive_holdings`) across Domestic Equity,
+ *          Mutual Funds, Foreign Equity, and Other assets for a consented FintekPro client over the HMAC bridge.
+ * Inputs: `{ pan?, fintekproUserId?, practitionerId }`.
+ * Outputs: Classified holdings payload with counts, `engine_version`, `calculation_timestamp`, and explainability.
+ * Edge cases: Matches users by PAN first so TaxLegal `WALK_IN` local UUIDs never leak cross-client rows;
+ *             masks folio/demat numbers and never returns or logs raw PAN.
+ */
+export async function resolveConsentedClientHoldings(input: {
+	pan?: string;
+	fintekproUserId?: string;
+	practitionerId: string;
+}) {
+	const t0 = Date.now();
+	const normPan = input.pan?.trim().toUpperCase() || null;
+
+	const panMatchedUsers: BridgeCandidateUserRow[] = normPan
+		? await withTransientRetry(() =>
+				db
+					.select({
+						id: users.id,
+						firstName: users.firstName,
+						lastName: users.lastName,
+						panNumber: users.panNumber,
+					})
+					.from(users)
+					.where(ilike(users.panNumber, normPan))
+					.limit(10),
+			)
+		: [];
+
+	const suppliedId = input.fintekproUserId?.trim() || null;
+	let idMatchedUser: BridgeCandidateUserRow | null = null;
+	if (suppliedId && !panMatchedUsers.some((u) => u.id === suppliedId)) {
+		const [u] = await withTransientRetry(() =>
+			db
+				.select({
+					id: users.id,
+					firstName: users.firstName,
+					lastName: users.lastName,
+					panNumber: users.panNumber,
+				})
+				.from(users)
+				.where(eq(users.id, suppliedId))
+				.limit(1),
+		);
+		idMatchedUser = u || null;
+	}
+
+	const candidateUsers = selectBridgeCandidateUsers({
+		normPan,
+		panMatchedUsers,
+		idMatchedUser,
+	});
+	const candidateUserIds = Array.from(new Set(candidateUsers.map((u) => u.id)));
+	const calculationTimestamp = new Date().toISOString();
+
+	if (candidateUserIds.length === 0) {
+		logger.info("BRIDGE_EXPORT_CLIENT_HOLDINGS", {
+			event: "BRIDGE_EXPORT_CLIENT_HOLDINGS",
+			user_id: input.practitionerId,
+			latency_ms: Date.now() - t0,
+			status: "ok",
+			holdings_count: 0,
+		});
+		return {
+			holdings: [] as BridgedClientHolding[],
+			summary: {
+				totalCount: 0,
+				domesticEquityCount: 0,
+				mutualFundCount: 0,
+				foreignEquityCount: 0,
+				otherCount: 0,
+			},
+			engine_version: FINTEKPRO_HOLDINGS_BRIDGE_ENGINE_VERSION,
+			calculation_timestamp: calculationTimestamp,
+			inputs_used: {
+				matched_by: normPan ? "pan" : "fintekpro_user_id",
+				candidate_user_count: 0,
+			},
+			formula_applied:
+				"deduplicate(latest comprehensive_holdings by (ISIN||symbol, masked_account)) + bucket classification",
+			intermediate_steps: ["No matching FintekPro account found for supplied identity."],
+		};
+	}
+
+	const rawRows = await withTransientRetry(() =>
+		db
+			.select({
+				id: comprehensiveHoldings.id,
+				symbol: comprehensiveHoldings.symbol,
+				isin: comprehensiveHoldings.isin,
+				assetName: comprehensiveHoldings.assetName,
+				assetType: comprehensiveHoldings.assetType,
+				assetClass: comprehensiveHoldings.assetClass,
+				quantity: comprehensiveHoldings.quantity,
+				units: comprehensiveHoldings.units,
+				avgPrice: comprehensiveHoldings.avgPrice,
+				currentPrice: comprehensiveHoldings.currentPrice,
+				investedValue: comprehensiveHoldings.investedValue,
+				marketValue: comprehensiveHoldings.marketValue,
+				currency: comprehensiveHoldings.currency,
+				isAdr: comprehensiveHoldings.isAdr,
+				exchangeMic: comprehensiveHoldings.exchangeMic,
+				holdingDate: comprehensiveHoldings.holdingDate,
+				navDate: comprehensiveHoldings.navDate,
+				dataSource: comprehensiveHoldings.dataSource,
+				folio: comprehensiveHoldings.folio,
+				dematAccountNumber: comprehensiveHoldings.dematAccountNumber,
+				sourceAccountNumber: comprehensiveHoldings.sourceAccountNumber,
+			})
+			.from(comprehensiveHoldings)
+			.where(inArray(comprehensiveHoldings.userId, candidateUserIds))
+			.orderBy(
+				desc(comprehensiveHoldings.holdingDate),
+				desc(comprehensiveHoldings.updatedAt),
+			)
+			.limit(500),
+	);
+
+	const mapped: BridgedClientHolding[] = rawRows.map((r) => {
+		const rawUnits = parseFiniteAmount(r.units);
+		const rawQty = parseFiniteAmount(r.quantity);
+		const units = rawUnits > 0 ? rawUnits : rawQty;
+		const avg = parseFiniteAmount(r.avgPrice);
+		const cur = parseFiniteAmount(r.currentPrice);
+		const inv = parseFiniteAmount(r.investedValue);
+		const mv = parseFiniteAmount(r.marketValue);
+		return {
+			id: r.id,
+			symbol: String(r.symbol || r.isin || "UNKNOWN").trim().toUpperCase(),
+			isin: r.isin ? String(r.isin).trim().toUpperCase() : null,
+			assetName: String(r.assetName || r.symbol || "Unnamed Holding").trim(),
+			assetType: String(r.assetType || "other").trim().toLowerCase(),
+			assetClass: r.assetClass ? String(r.assetClass).trim() : null,
+			bucket: classifyHoldingBucket({
+				assetType: r.assetType,
+				isin: r.isin,
+				currency: r.currency,
+				isAdr: r.isAdr,
+				exchangeMic: r.exchangeMic,
+				dataSource: r.dataSource,
+			}),
+			units,
+			avgPriceNative: avg > 0 ? avg : null,
+			currentPriceNative: cur > 0 ? cur : null,
+			investedValueNative: inv > 0 ? inv : null,
+			marketValueNative: mv > 0 ? mv : null,
+			currency: String(r.currency || "INR").trim().toUpperCase(),
+			exchangeMic: r.exchangeMic ? String(r.exchangeMic).trim().toUpperCase() : null,
+			isAdr: Boolean(r.isAdr),
+			holdingDate: String(r.holdingDate || calculationTimestamp.slice(0, 10)),
+			navDate: r.navDate ? String(r.navDate) : null,
+			dataSource: String(r.dataSource || "fintekpro").trim().toLowerCase(),
+			maskedAccountRef: maskAccountReference(
+				r.folio || r.dematAccountNumber || r.sourceAccountNumber,
+			),
+		};
+	});
+
+	const holdings = deduplicateBridgedHoldings(mapped);
+	const summary = {
+		totalCount: holdings.length,
+		domesticEquityCount: holdings.filter((h) => h.bucket === "DOMESTIC_EQUITY").length,
+		mutualFundCount: holdings.filter((h) => h.bucket === "MUTUAL_FUND").length,
+		foreignEquityCount: holdings.filter((h) => h.bucket === "FOREIGN_EQUITY").length,
+		otherCount: holdings.filter((h) => h.bucket === "OTHER").length,
+	};
+
+	logger.info("BRIDGE_EXPORT_CLIENT_HOLDINGS", {
+		event: "BRIDGE_EXPORT_CLIENT_HOLDINGS",
+		user_id: input.practitionerId,
+		latency_ms: Date.now() - t0,
+		status: "ok",
+		holdings_count: holdings.length,
+	});
+
+	return {
+		holdings,
+		summary,
+		engine_version: FINTEKPRO_HOLDINGS_BRIDGE_ENGINE_VERSION,
+		calculation_timestamp: calculationTimestamp,
+		inputs_used: {
+			matched_by: normPan ? "pan" : "fintekpro_user_id",
+			candidate_user_count: candidateUserIds.length,
+			raw_row_count: rawRows.length,
+		},
+		formula_applied:
+			"deduplicate(latest comprehensive_holdings by (ISIN||symbol, masked_account)) + bucket classification",
+		intermediate_steps: [
+			`Matched ${candidateUserIds.length} consented FintekPro account(s).`,
+			`Fetched ${rawRows.length} holding snapshot row(s); retained ${holdings.length} active deduplicated position(s).`,
+			`Classified: ${summary.domesticEquityCount} Domestic Equity, ${summary.mutualFundCount} Mutual Fund, ${summary.foreignEquityCount} Foreign Equity, ${summary.otherCount} Other.`,
+		],
 	};
 }

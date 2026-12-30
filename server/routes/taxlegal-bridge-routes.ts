@@ -12,6 +12,7 @@ import {
 } from "../core/taxlegal-consent-bridge-engine";
 import {
 	resolveConsentedClientCapitalGains,
+	resolveConsentedClientHoldings,
 	resolveConsentedClientPriorItrs,
 	verifyPractitionerForBridge,
 } from "../services/taxlegal-consent-bridge-service";
@@ -360,6 +361,91 @@ router.post("/fetch-prior-itrs", async (req: Request, res: Response) => {
 			version: data.engine_version,
 		},
 	});
+});
+
+const fetchClientHoldingsSchema = z
+	.object({
+		pan: z
+			.string()
+			.trim()
+			.regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/i)
+			.optional(),
+		fintekproUserId: z.string().trim().min(1).optional(),
+		practitionerId: z.string().trim().min(1),
+		clientConsented: z.literal(true),
+	})
+	.refine((d) => Boolean(d.pan || d.fintekproUserId), {
+		message: "Either pan or fintekproUserId is required.",
+	});
+
+/**
+ * POST /api/taxlegal-bridge/fetch-client-holdings
+ * HMAC-authenticated endpoint returning deduplicated read-only client holdings
+ * across Domestic Equity, Mutual Funds, Foreign Equity, and Other assets.
+ */
+router.post("/fetch-client-holdings", async (req: Request, res: Response) => {
+	const secret = getBridgeSecret();
+	if (!secret) {
+		res.status(503).json({
+			error_code: "BRIDGE_UNCONFIGURED",
+			message: "TaxLegal bridge signing secret is not configured.",
+			retryable: true,
+		});
+		return;
+	}
+	const rawBody = getRequestRawBody(req);
+	if (
+		!verifyTaxLegalBridgeSignature(
+			req.get("x-taxlegal-timestamp"),
+			req.get("x-taxlegal-signature"),
+			rawBody,
+			secret,
+		)
+	) {
+		res.status(401).json({
+			error_code: "INVALID_BRIDGE_SIGNATURE",
+			message: "Bridge signature verification failed.",
+			retryable: false,
+		});
+		return;
+	}
+
+	const parsed = fetchClientHoldingsSchema.safeParse(req.body);
+	if (!parsed.success) {
+		res.status(400).json({
+			error_code: "INVALID_REQUEST",
+			message:
+				"clientConsented=true, practitionerId, and either pan or fintekproUserId are required.",
+			retryable: false,
+		});
+		return;
+	}
+
+	try {
+		const data = await resolveConsentedClientHoldings({
+			pan: parsed.data.pan,
+			fintekproUserId: parsed.data.fintekproUserId,
+			practitionerId: parsed.data.practitionerId,
+		});
+
+		res.json({
+			success: true,
+			data,
+			meta: {
+				timestamp: new Date().toISOString(),
+				version: TAXLEGAL_BRIDGE_ENGINE_VERSION,
+			},
+		});
+	} catch (err) {
+		res.status(500).json({
+			error_code: "HOLDINGS_BRIDGE_FETCH_FAILED",
+			message:
+				err instanceof Error
+					? err.message
+					: "Unable to load consented client holdings.",
+			retryable: true,
+		});
+	}
 });
 
 export default router;
