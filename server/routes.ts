@@ -47,6 +47,7 @@ import { registerOrderRoutes } from "./order-routes";
 import { taxRoutes } from "./tax-routes";
 import taxCalculatorRouter from "./routes/tax-calculator-routes";
 import itrCockpitRouter from "./routes/itr-cockpit-routes";
+import diyItrAssistantRouter from "./routes/diy-itr-assistant-routes";
 import regulatorySyncRouter from "./routes/regulatory-sync-routes";
 import { registerKYCVaultRoutes } from "./kyc-vault-routes";
 import { orchestratorRouter } from "./routes/orchestrator-routes";
@@ -522,6 +523,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 	registerOrderRoutes(app);
 	app.use("/api/tax", taxCalculatorRouter);
 	app.use("/api/tax/cockpit", itrCockpitRouter);
+	app.use("/api/tax/diy", diyItrAssistantRouter);
 	app.use("/api/tax", taxRoutes);
 	app.use(
 		"/api/tax-law",

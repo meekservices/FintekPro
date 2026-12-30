@@ -44,6 +44,7 @@ COPY --from=builder --chown=node:node /app/server/proto ./dist/proto
 COPY --from=builder --chown=node:node /app/server/services/nism-*.json ./server/services/
 COPY --from=builder --chown=node:node /app/docs/POLICY_AND_SOP_PROPRIETARY_ALGO_TRADING.md /app/docs/POLICY_AND_SOP_CLIENT_ALGO_TRADING.md ./docs/
 COPY --from=builder --chown=node:node /app/migrations ./migrations
+COPY --from=builder --chown=node:node /app/extensions ./extensions
 
 USER node
 

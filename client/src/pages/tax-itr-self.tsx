@@ -27,6 +27,7 @@ import { TaxHistoryItem, Step } from "./tax-itr/types";
 import { ITRLiveRegimeBar } from "@/components/tax-itr/ITRLiveRegimeBar";
 import { ITRFloatingDrawers } from "@/components/tax-itr/ITRFloatingDrawers";
 import { ITRComputationStudio } from "@/components/tax-itr/ITRComputationStudio";
+import { DiyEasyFilingAssistant } from "@/components/tax-itr/DiyEasyFilingAssistant";
 
 function ITRWizard() {
 	const {
@@ -455,6 +456,8 @@ function ITRWizard() {
 					</Badge>
 				</div>
 			</div>
+
+			<DiyEasyFilingAssistant mode="quickstart" />
 
 			<div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-hide">
 				{activeSteps.map((step: Step, idx: number): React.ReactElement => {

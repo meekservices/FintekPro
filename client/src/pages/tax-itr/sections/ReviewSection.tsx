@@ -64,6 +64,7 @@ import {
 	BankDetailsForRefund,
 } from "../types";
 import { authedFetch } from "@/lib/queryClient";
+import { DiyEasyFilingAssistant } from "@/components/tax-itr/DiyEasyFilingAssistant";
 
 export const ReviewSection: React.FC = (): React.ReactElement => {
 	const {
@@ -1190,6 +1191,8 @@ export const ReviewSection: React.FC = (): React.ReactElement => {
 					</CardContent>
 				)}
 			</Card>
+
+			<DiyEasyFilingAssistant mode="review" />
 
 			<Card>
 				<CardHeader className="pb-3">

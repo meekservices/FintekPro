@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "FintekPro Easy ITR Assistant",
+  "version": "1.0.0",
+  "description": "Attaches your validated FintekPro CBDT offline ITR JSON file inside your visible, already-logged-in eportal.incometax.gov.in tab. Never stores passwords and never automates login, OTP, or verification gates.",
+  "permissions": ["activeTab"],
+  "host_permissions": ["https://eportal.incometax.gov.in/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "FintekPro Easy ITR Assistant"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://eportal.incometax.gov.in/*"],
+      "js": ["content-itd.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
