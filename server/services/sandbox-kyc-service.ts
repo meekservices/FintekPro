@@ -1615,21 +1615,18 @@ export class SandboxKYCService {
 		}
 
 		const token = await getSandboxAccessToken();
+		const normDocType = documentType.trim().toLowerCase();
 
 		try {
-			const response = await axios.post(
-				`${SANDBOX_BASE_URL}/kyc/digilocker/fetch`,
-				{
-					session_id: sessionId,
-					document_type: documentType,
-				},
+			const response = await axios.get(
+				`${SANDBOX_BASE_URL}/kyc/digilocker/sessions/${encodeURIComponent(sessionId)}/documents/${encodeURIComponent(normDocType)}`,
 				{
 					headers: {
 						"x-api-key": SANDBOX_API_KEY,
 						Authorization: token,
 						"x-api-version": "1.0.0",
-						"Content-Type": "application/json",
 					},
+					timeout: 15000,
 				},
 			);
 
@@ -1639,16 +1636,84 @@ export class SandboxKYCService {
 				);
 			}
 
-			const data = response.data.data;
+			const files: Array<Record<string, any>> = Array.isArray(response.data?.data?.files)
+				? response.data.data.files
+				: [];
+			let xmlData: string | undefined;
+			let pdfUrl: string | undefined;
+			const parsedIdentity: Record<string, any> = {};
+			let issuedBy = "DigiLocker";
+			let issuedOn: string | undefined;
+
+			for (const file of files) {
+				const url = String(file?.url || "");
+				const meta = file?.metadata || {};
+				const contentType = String(meta?.ContentType || "").toLowerCase();
+				if (meta?.issuer) issuedBy = String(meta.issuer);
+				if (meta?.LastModified) issuedOn = String(meta.LastModified);
+
+				let safeUrl = false;
+				try {
+					const u = new URL(url);
+					const host = u.hostname.toLowerCase();
+					safeUrl =
+						u.protocol === "https:" &&
+						(host.endsWith(".amazonaws.com") || host.endsWith(".sandbox.co.in"));
+				} catch {
+					safeUrl = false;
+				}
+				if (!safeUrl) continue;
+
+				if (contentType.includes("pdf") || url.toLowerCase().split("?")[0].endsWith(".pdf")) {
+					pdfUrl = pdfUrl || url;
+				}
+				if (contentType.includes("xml") || url.toLowerCase().split("?")[0].endsWith(".xml")) {
+					const xmlRes = await axios.get(url, {
+						responseType: "text",
+						timeout: 12000,
+						maxContentLength: 5 * 1024 * 1024,
+					});
+					const text = String(xmlRes.data || "");
+					xmlData = xmlData || text;
+					const poiMatch = /<Poi\b[^>]*>/i.exec(text);
+					if (poiMatch) {
+						const nameM = /\bname\s*=\s*["']([^"']+)["']/i.exec(poiMatch[0]);
+						const dobM = /\bdob\s*=\s*["']([^"']+)["']/i.exec(poiMatch[0]);
+						if (nameM?.[1]) parsedIdentity.name = nameM[1].trim();
+						if (dobM?.[1]) parsedIdentity.dob = dobM[1].trim();
+					}
+					const uidMatch = /<UidData\b[^>]*\buid\s*=\s*["']([^"']+)["']/i.exec(text);
+					if (uidMatch?.[1]) {
+						const digits = uidMatch[1].replace(/\D/g, "");
+						if (digits.length >= 4) {
+							parsedIdentity.maskedAadhaar = `XXXX-XXXX-${digits.slice(-4)}`;
+						}
+					}
+					const certMatch = /<Certificate\b[^>]*\bnumber\s*=\s*["']([A-Z]{5}[0-9]{4}[A-Z])["']/i.exec(text);
+					if (certMatch?.[1]) {
+						parsedIdentity.pan = certMatch[1].toUpperCase();
+					}
+					const personMatch = /<Person\b[^>]*>/i.exec(text);
+					if (personMatch) {
+						const nameM = /\bname\s*=\s*["']([^"']+)["']/i.exec(personMatch[0]);
+						const dobM = /\bdob\s*=\s*["']([^"']+)["']/i.exec(personMatch[0]);
+						if (nameM?.[1] && !parsedIdentity.name) parsedIdentity.name = nameM[1].trim();
+						if (dobM?.[1] && !parsedIdentity.dob) parsedIdentity.dob = dobM[1].trim();
+					}
+				}
+			}
+
 			return {
-				documentType: data.document_type || documentType,
-				documentId: data.document_id || data.doc_id,
-				issuedBy: data.issued_by || data.issuer,
-				issuedOn: data.issued_on || data.issue_date,
-				validUntil: data.valid_until || data.expiry_date,
-				documentData: data.document_data || data.details || {},
-				xmlData: data.xml_data,
-				pdfUrl: data.pdf_url,
+				documentType: normDocType,
+				documentId: sessionId,
+				issuedBy,
+				issuedOn,
+				documentData: {
+					...parsedIdentity,
+					filesCount: files.length,
+				},
+				xmlData,
+				pdfUrl,
 			};
 		} catch (error: any) {
 			console.error(
