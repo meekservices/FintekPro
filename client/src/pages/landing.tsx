@@ -101,8 +101,8 @@ export default function LandingPage() {
 		}
 	}, [isAuthenticated, isLoading, user, setLocation]);
 
-	// Don't show landing page flash if authenticated
-	if (isLoading || isAuthenticated) return null;
+	// Don't show landing page flash if already authenticated (still render immediately during initial auth check for crawlers)
+	if (isAuthenticated) return null;
 
 	const products = [
 		{
@@ -124,20 +124,20 @@ export default function LandingPage() {
 			color: "text-blue-500 bg-blue-500/10 border-blue-500/20",
 		},
 		{
-			title: "Unlisted & Pre-IPO",
+			title: "Private Market Analytics",
 			description:
-				"Curated private market equities and late-stage unicorn cap table shares with demat delivery.",
+				"Fundamental company research, MCA financial ratios, and valuation analytics for private & pre-IPO enterprises.",
 			icon: Sparkles,
-			badge: "Exclusive",
+			badge: "Research",
 			href: "/unlisted",
 			color: "text-purple-500 bg-purple-500/10 border-purple-500/20",
 		},
 		{
 			title: "Public IPO Center",
 			description:
-				"Instant UPI bidding for Mainboard and SME public offerings with live Grey Market Premium tracking.",
+				"Track Mainboard and SME IPO calendars, RHP summaries, subscription metrics, and allotment schedules.",
 			icon: Building,
-			badge: "Live GMP",
+			badge: "IPO Tracker",
 			href: "/ipo",
 			color: "text-amber-500 bg-amber-500/10 border-amber-500/20",
 		},
@@ -1336,6 +1336,150 @@ export default function LandingPage() {
 				</div>
 			</section>
 
+			{/* Transparent SaaS Subscription Plans (INR) */}
+			<section
+				id="pricing"
+				className="py-20 border-t border-border/50 bg-muted/20"
+			>
+				<div className="container mx-auto px-6 max-w-6xl">
+					<div className="text-center max-w-3xl mx-auto mb-12 space-y-3">
+						<Badge variant="outline" className="px-3 py-1 text-xs font-semibold">
+							SAC 998313 • Inclusive of 18% GST
+						</Badge>
+						<h2 className="text-3xl md:text-4xl font-extrabold tracking-tight">
+							Transparent SaaS Subscription Plans (INR)
+						</h2>
+						<p className="text-muted-foreground text-sm md:text-base">
+							Cloud-based financial analytics, portfolio diagnostics, tax readiness reporting, and advisor workflow software. No hidden fees.
+						</p>
+					</div>
+
+					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+						<div className="rounded-2xl border border-border bg-card p-6 flex flex-col space-y-4">
+							<div>
+								<h3 className="text-lg font-bold">Starter</h3>
+								<p className="text-xs text-muted-foreground mt-1">
+									Essential portfolio health &amp; calculator tools
+								</p>
+							</div>
+							<div className="flex items-baseline gap-1">
+								<span className="text-3xl font-extrabold font-mono">₹0</span>
+								<span className="text-sm text-muted-foreground">/month</span>
+							</div>
+							<ul className="space-y-2 text-sm text-muted-foreground flex-1">
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									1 Instant Portfolio Health Check
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									25+ Financial &amp; Tax Calculators
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									Daily Market Analytics Brief
+								</li>
+							</ul>
+							<Button
+								variant="outline"
+								className="w-full"
+								onClick={() => setLocation("/auth?mode=register")}
+							>
+								Get Started Free
+							</Button>
+						</div>
+
+						<div className="rounded-2xl border-2 border-primary bg-card p-6 flex flex-col space-y-4 shadow-lg">
+							<div>
+								<div className="flex items-center justify-between">
+									<h3 className="text-lg font-bold">Pro SaaS</h3>
+									<Badge className="text-[10px]">Most Popular</Badge>
+								</div>
+								<p className="text-xs text-muted-foreground mt-1">
+									For active investors, advisors &amp; CAs
+								</p>
+							</div>
+							<div>
+								<div className="flex items-baseline gap-1">
+									<span className="text-3xl font-extrabold font-mono">₹999</span>
+									<span className="text-sm text-muted-foreground">/month</span>
+								</div>
+								<p className="text-xs text-muted-foreground mt-1">
+									or ₹9,999/year (incl. 18% GST)
+								</p>
+							</div>
+							<ul className="space-y-2 text-sm text-muted-foreground flex-1">
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									Continuous Portfolio Risk Scoring
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									AI Fundamental Research Reports
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									Capital Gains &amp; Tax Readiness Reports
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									25 AI Proposals &amp; CRM Pipeline
+								</li>
+							</ul>
+							<Button
+								className="w-full"
+								onClick={() => setLocation("/pricing")}
+							>
+								View Pro Details <ArrowRight className="w-4 h-4 ml-1.5" />
+							</Button>
+						</div>
+
+						<div className="rounded-2xl border border-border bg-card p-6 flex flex-col space-y-4">
+							<div>
+								<h3 className="text-lg font-bold">Elite Institutional</h3>
+								<p className="text-xs text-muted-foreground mt-1">
+									For RIAs, wealth desks &amp; family offices
+								</p>
+							</div>
+							<div>
+								<div className="flex items-baseline gap-1">
+									<span className="text-3xl font-extrabold font-mono">₹25,000</span>
+									<span className="text-sm text-muted-foreground">/year</span>
+								</div>
+								<p className="text-xs text-muted-foreground mt-1">
+									Inclusive of 18% GST • Annual billing
+								</p>
+							</div>
+							<ul className="space-y-2 text-sm text-muted-foreground flex-1">
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									Multi-Asset Institutional Reporting
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									Unlimited Advisor Proposals
+								</li>
+								<li className="flex items-center gap-2">
+									<CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+									Dedicated RM &amp; B2B API Access
+								</li>
+							</ul>
+							<Button
+								variant="outline"
+								className="w-full"
+								onClick={() => setLocation("/pricing")}
+							>
+								Compare All Plans
+							</Button>
+						</div>
+					</div>
+
+					<p className="mt-8 text-center text-xs text-muted-foreground max-w-3xl mx-auto">
+						Payments collected on fintekpro.com are strictly for SaaS analytics &amp; software subscriptions. Zero client investment funds are pooled.
+					</p>
+				</div>
+			</section>
+
 			{/* Regulatory Disclaimer Banner */}
 			<div className="py-6 bg-muted/60 border-t border-border/40 text-[11px] text-muted-foreground leading-relaxed">
 				<div className="container mx-auto px-6 max-w-5xl text-center space-y-2">
@@ -1368,8 +1512,20 @@ export default function LandingPage() {
 								of investors, certified advisors, and tax professionals with institutional-grade technology, transparent
 								pricing, and SEBI-aligned decision intelligence.
 							</p>
-							<div className="pt-2 text-xs text-muted-foreground">
-								Registered Office: Mumbai, Maharashtra, India • SEBI Registered Investment Advisory Aligned
+							<div className="pt-2 text-xs text-muted-foreground space-y-1">
+								<div>
+									Registered Office: FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India
+								</div>
+								<div>
+									Phone:{" "}
+									<a href="tel:+919686854321" className="hover:text-primary transition-colors">
+										+91 96868 54321
+									</a>{" "}
+									• Email:{" "}
+									<a href="mailto:support@fintekpro.com" className="hover:text-primary transition-colors">
+										support@fintekpro.com
+									</a>
+								</div>
 							</div>
 						</div>
 						<div>
@@ -1481,7 +1637,23 @@ export default function LandingPage() {
 										Refund Policy
 									</a>
 								</li>
-								<li className="pt-2 text-xs">support@fintekpro.com</li>
+								<li>
+									<a href="/contact" className="hover:text-primary transition-colors">
+										Contact Us
+									</a>
+								</li>
+								<li className="pt-2 text-xs space-y-1">
+									<div>
+										<a href="tel:+919686854321" className="hover:text-primary transition-colors">
+											+91 96868 54321
+										</a>
+									</div>
+									<div>
+										<a href="mailto:support@fintekpro.com" className="hover:text-primary transition-colors">
+											support@fintekpro.com
+										</a>
+									</div>
+								</li>
 							</ul>
 						</div>
 					</div>
@@ -1493,8 +1665,8 @@ export default function LandingPage() {
 									Regulatory Disclosure & Intermediary Credentials
 								</h5>
 								<p className="leading-relaxed">
-									<strong>FINTEKPRO FINANCIAL SERVICES LLP</strong> • Registered Office: Mumbai, Maharashtra, India.
-									Financial technology platform. Investment advisory services are provided in association with SEBI Registered Investment Advisers. Mutual Fund distribution services provided in association with AMFI Registered Mutual Fund Distributors.
+									<strong>FINTEKPRO FINANCIAL SERVICES LLP</strong> (formerly MS FINTEKPRO ADVISORS LLP) • LLPIN: ACD-6942 • GSTIN: 29ABYFM7655C1ZJ • Registered Office: FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India.
+									Financial analytics &amp; software platform (SaaS). Payments collected online are strictly for software subscriptions; zero client investment funds are pooled.
 								</p>
 							</div>
 							<div className="space-y-1 md:text-right">

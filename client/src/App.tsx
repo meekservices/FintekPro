@@ -110,6 +110,7 @@ import {
 	KycRejectionRekyc,
 	NetWorthPage,
 	PricingPage,
+	Contact,
 	Privacy,
 	Terms,
 	RefundPolicy,
@@ -221,6 +222,7 @@ function Router() {
 					<Route path="/kyc-rejections" component={KycRejectionRekyc} />
 					<Route path="/net-worth" component={NetWorthPage} />
 					<Route path="/pricing" component={PricingPage} />
+					<Route path="/contact" component={Contact} />
 					<Route path="/academy">
 						{() => <UprankExternalRedirect targetPath="/" />}
 					</Route>

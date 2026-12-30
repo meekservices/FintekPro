@@ -358,29 +358,129 @@ function ComparisonTable({ plans }: { plans: Plan[] }) {
 	);
 }
 
+// ── Static Fallback Plans (instant first-paint for users & crawlers) ────────
+
+const FALLBACK_PLANS: Plan[] = [
+	{
+		tier: "free",
+		name: "Free / Starter Lead Engine",
+		tagline: "Instant portfolio diagnostics & starter analytics tools",
+		monthlyPriceInr: 0,
+		annualPriceInr: 0,
+		features: [
+			"1 Instant Multi-Asset Portfolio Health Check",
+			"Capital Gains & Tax Drag Preview",
+			"Curated Daily EOD Market Brief",
+			"3 Free AI Prospect Proposals (for Advisors/CAs)",
+			"25+ Financial & Tax Calculators",
+		],
+		fxSpreadPct: 1.0,
+		tradeFeeInr: 0,
+		usTrading: true,
+		realTimeData: false,
+		aiReports: false,
+		portfolioScoring: true,
+		taxReports: false,
+		advisorDashboard: false,
+		dedicatedRM: false,
+		apiAccess: false,
+		highlight: false,
+		freePortfolioDiagnostics: 1,
+		freeProspectProposals: 3,
+		leadMagnetAccess: true,
+		areaSearchAccess: true,
+		prospectProposalsAllowed: true,
+	},
+	{
+		tier: "pro",
+		name: "Pro",
+		tagline: "For active investors, CAs & wealth managers",
+		monthlyPriceInr: 999,
+		annualPriceInr: 9999,
+		features: [
+			"Continuous portfolio health & risk scoring",
+			"25 AI Prospect Proposals & CRM Pipeline Tracking",
+			"Full Area, Company & Net Worth Prospect Filtering",
+			"AI fundamental research reports (DCF + comps)",
+			"Smart alerts (valuation, earnings, risk)",
+			"India tax-ready capital gains reports",
+			"Real-time market analytics & benchmarking",
+		],
+		fxSpreadPct: 0.5,
+		tradeFeeInr: 10,
+		usTrading: true,
+		realTimeData: true,
+		aiReports: true,
+		portfolioScoring: true,
+		taxReports: true,
+		advisorDashboard: false,
+		dedicatedRM: false,
+		apiAccess: false,
+		highlight: true,
+		freePortfolioDiagnostics: null,
+		freeProspectProposals: 25,
+		leadMagnetAccess: true,
+		areaSearchAccess: true,
+		prospectProposalsAllowed: true,
+	},
+	{
+		tier: "elite",
+		name: "Elite",
+		tagline: "Institutional-grade analytics & advisor workflow suite",
+		monthlyPriceInr: null,
+		annualPriceInr: 25000,
+		features: [
+			"Everything in Pro",
+			"Unlimited AI Prospect Proposals & Lead Ingestion",
+			"Director DIN Net Worth & Multi-Company Deep Lookups",
+			"Direct advisor dashboard & Multi-asset portfolio view",
+			"Institutional-grade portfolio reports",
+			"Private company financial ratio analytics",
+			"Dedicated RM + support desk",
+			"B2B API access for advisors/RIAs",
+		],
+		fxSpreadPct: 0.3,
+		tradeFeeInr: 0,
+		usTrading: true,
+		realTimeData: true,
+		aiReports: true,
+		portfolioScoring: true,
+		taxReports: true,
+		advisorDashboard: true,
+		dedicatedRM: true,
+		apiAccess: true,
+		highlight: false,
+		freePortfolioDiagnostics: null,
+		freeProspectProposals: null,
+		leadMagnetAccess: true,
+		areaSearchAccess: true,
+		prospectProposalsAllowed: true,
+	},
+];
+
 // ── Revenue Model Info ────────────────────────────────────────────────────────
 
 function RevenueInfo() {
 	const items = [
 		{
-			icon: TrendingUp,
-			title: "FX Spread Revenue",
-			desc: "0.25–1% on every USD remittance. ₹10L investment = up to ₹10,000 FintekPro revenue per transaction.",
+			icon: BarChart3,
+			title: "SaaS Software Billing (SAC 998313)",
+			desc: "Predictable monthly or annual software subscriptions for portfolio diagnostics, AI research, and advisor productivity tools.",
 		},
 		{
-			icon: BarChart3,
-			title: "Idle Cash Yield",
-			desc: "Alpaca yields ~4–5% on uninvested cash. FintekPro retains 1–1.5%, you receive 2.5–3.5%.",
+			icon: FileText,
+			title: "18% GST Tax Invoice Included",
+			desc: "Every displayed INR price is inclusive of 18% GST. Digitally signed tax invoices are emailed automatically after payment.",
 		},
 		{
 			icon: LucideShield,
-			title: "Securities Lending",
-			desc: "30–50% of lending income shared passively. Completely hands-off income for investors.",
+			title: "Zero Investment Capital Pooling",
+			desc: "Online payments strictly cover SaaS software subscriptions. FintekPro never pools or holds client investment principal.",
 		},
 		{
 			icon: Sparkles,
-			title: "Referral Rewards",
-			desc: "₹500–₹1,000 per funded account you refer. Funded from FX spread margin.",
+			title: "1-Click Cancel & 7-Day Refund Policy",
+			desc: "Cancel recurring plans anytime in 1 click. Eligible first-time subscriptions qualify for refunds per our published Refund Policy.",
 		},
 	];
 
@@ -497,7 +597,7 @@ function PaymentModal({ tier, cycle, onClose }: PaymentModalProps) {
 					<div className="flex items-center gap-3 rounded-lg bg-muted/40 p-3">
 						<LucideShield className="h-5 w-5 text-green-500 shrink-0" />
 						<div>
-							<div className="font-medium">Secure payment via Cashfree</div>
+							<div className="font-medium">Secure payment via Cashfree &amp; PhonePe</div>
 							<div className="text-xs text-muted-foreground">
 								UPI, Netbanking, Cards (RBI Tokenized), Wallets accepted
 							</div>
@@ -557,7 +657,7 @@ export default function PricingPage() {
 	} | null>(null);
 
 	const { data: subStatus } = useSubscription();
-	const { data: plansData, isLoading: plansLoading } = useQuery<{
+	const { data: plansData } = useQuery<{
 		plans: Plan[];
 	}>({
 		queryKey: ["/api/subscriptions/plans"],
@@ -598,7 +698,7 @@ export default function PricingPage() {
 		}
 	}, [search]);
 
-	const plans = plansData?.plans ?? [];
+	const plans = plansData?.plans?.length ? plansData.plans : FALLBACK_PLANS;
 	const currentTier = subStatus?.tier ?? "free";
 
 	function handleSelectPlan(tier: string, cycle: string) {
@@ -664,26 +764,18 @@ export default function PricingPage() {
 					</div>
 				</div>
 
-				{/* Plan Cards */}
-				{plansLoading ? (
-					<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-						{[1, 2, 3].map((i) => (
-							<div key={i} className="h-96 rounded-xl bg-muted animate-pulse" />
-						))}
-					</div>
-				) : (
-					<div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
-						{plans.map((plan) => (
-							<PlanCard
-								key={plan.tier}
-								plan={plan}
-								annual={annual}
-								currentTier={currentTier}
-								onSelect={handleSelectPlan}
-							/>
-						))}
-					</div>
-				)}
+				{/* Plan Cards (always render immediately with static fallback while live catalog refreshes) */}
+				<div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+					{plans.map((plan) => (
+						<PlanCard
+							key={plan.tier}
+							plan={plan}
+							annual={annual}
+							currentTier={currentTier}
+							onSelect={handleSelectPlan}
+						/>
+					))}
+				</div>
 
 				{/* Regulatory Transparency & Anti-Dark-Pattern Disclosures */}
 				<div className="rounded-xl border border-border/80 bg-muted/30 p-4 text-xs text-muted-foreground flex flex-col md:flex-row items-center justify-between gap-3">
@@ -704,11 +796,10 @@ export default function PricingPage() {
 				<div className="rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-blue-950/20 dark:to-indigo-950/20 border border-blue-100 dark:border-blue-900 p-8">
 					<div className="text-center mb-8">
 						<h2 className="text-2xl font-bold mb-2">
-							How FintekPro makes money
+							What Your Software Subscription Covers
 						</h2>
 						<p className="text-muted-foreground text-sm">
-							Transparent revenue model — you know exactly what you pay and what
-							we earn
+							Transparent SaaS billing — you know exactly what you pay and receive
 						</p>
 					</div>
 					<RevenueInfo />
@@ -736,21 +827,21 @@ export default function PricingPage() {
 						{[
 							{
 								tier: "Free",
-								arpu: "₹1,500–₹3,000/yr",
+								arpu: "₹0/yr",
 								color: "bg-slate-100 dark:bg-slate-800",
-								desc: "Via FX spread, securities lending & cash yield share",
+								desc: "Core portfolio diagnostics, calculators & daily analytics",
 							},
 							{
 								tier: "Pro",
-								arpu: "₹12,000–₹18,000/yr",
+								arpu: "₹9,999/yr",
 								color: "bg-blue-50 dark:bg-blue-950/30",
-								desc: "Platform value + lower FX + AI alpha generation",
+								desc: "Continuous AI research reports, tax reports & CRM tools",
 							},
 							{
 								tier: "Elite",
-								arpu: "₹50,000–₹2,00,000/yr",
+								arpu: "₹25,000/yr",
 								color: "bg-amber-50 dark:bg-amber-950/30",
-								desc: "Advisory alpha, alt data, institutional-grade execution",
+								desc: "Institutional multi-asset analytics, unlimited proposals & APIs",
 							},
 						].map(({ tier, arpu, color, desc }) => (
 							<div
@@ -787,7 +878,7 @@ export default function PricingPage() {
 						},
 						{
 							q: "What payment methods are supported?",
-							a: "UPI (GPay, PhonePe, Paytm), Net Banking, Credit/Debit Cards (Visa, Mastercard, RuPay), and popular wallets — all via Cashfree.",
+							a: "UPI (GPay, PhonePe, Paytm), Net Banking, Credit/Debit Cards (Visa, Mastercard, RuPay), and popular wallets — via RBI-authorized payment gateways (Cashfree & PhonePe).",
 						},
 						{
 							q: "Elite plan custom pricing?",

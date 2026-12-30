@@ -785,17 +785,19 @@ export default function TermsOfService() {
 								</p>
 								<div className="space-y-2 text-muted-foreground">
 									<p>
-										<strong>Legal & Compliance:</strong> support@fintekpro.com
+										<strong>Legal Entity:</strong> FINTEKPRO FINANCIAL SERVICES LLP (formerly MS FINTEKPRO ADVISORS LLP) | LLPIN: ACD-6942 | GSTIN: 29ABYFM7655C1ZJ
+									</p>
+									<p>
+										<strong>Legal &amp; Compliance:</strong> support@fintekpro.com
 									</p>
 									<p>
 										<strong>Customer Support:</strong> support@fintekpro.com
 									</p>
 									<p>
-										<strong>Phone:</strong> +91-22-4000-XXXX
+										<strong>Phone:</strong> +91 96868 54321
 									</p>
 									<p>
-										<strong>Registered Office:</strong> FintekPro Financial
-										Services LLP, Mumbai, Maharashtra, India
+										<strong>Registered Office:</strong> FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India
 									</p>
 									<p>
 										<strong>Business Hours:</strong> Monday-Saturday, 9:00 AM -
@@ -804,7 +806,7 @@ export default function TermsOfService() {
 								</div>
 								<div className="mt-4 pt-4 border-t text-muted-foreground">
 									<p>
-										<strong>Grievance Officer:</strong> support@fintekpro.com
+										<strong>Grievance Officer:</strong> grievance@fintekpro.com | +91 96868 54321
 									</p>
 									<p className="text-sm">
 										Response within 48 hours as per SEBI guidelines

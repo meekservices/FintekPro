@@ -30,65 +30,7 @@
     <link rel="icon" type="image/png" href="/icon-192.png" id="favicon-link" />
     <link rel="manifest" href="/api/system/portal-manifest.json" id="manifest-link" />
     <link rel="apple-touch-icon" href="/icon-192.png" id="apple-touch-icon-link" />
-    <script>
-      (function() {
-        if (window.location.hostname.toLowerCase() === 'ca.fintekpro.com') {
-          window.location.replace('https://taxlegal.fintekpro.com' + window.location.pathname + window.location.search + window.location.hash);
-          return;
-        }
-        try {
-          var storedTheme = localStorage.getItem('fintekpro-theme');
-          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (storedTheme === 'dark' || ((!storedTheme || storedTheme === 'system') && prefersDark)) {
-            document.documentElement.classList.add('dark');
-          }
-        } catch (e) {}
-
-        var h = window.location.hostname;
-        var pType = 'main';
-        if (h.startsWith('partner.')) pType = 'partner';
-        else if (h.startsWith('agent.')) pType = 'agent';
-        else if (h.startsWith('taxlegal.') || h.startsWith('ca.')) pType = 'ca';
-        else if (h.startsWith('admin.')) pType = 'admin';
-
-        var titleMap = {
-          main: 'FintekPro - Smart Financial Services Platform',
-          partner: 'FintekPro Partner | Certified Financial Advisor & MFD Cockpit',
-          agent: 'FintekPro Partner | Certified Financial Advisor & MFD Cockpit',
-          ca: 'TaxLegal | CA, CS & Advocate Practice Platform (Powered by FintekPro)',
-          admin: 'FintekPro Admin | Institutional Control Center'
-        };
-        if (titleMap[pType]) document.title = titleMap[pType];
-
-        var iconMap = { main: '/icon-192.png', partner: '/icon-partner.png', agent: '/icon-agent.png', ca: '/icon-partner.png', admin: '/icon-admin.png' };
-        var icon = iconMap[pType] || '/icon-192.png';
-        var fav = document.getElementById('favicon-link');
-        var ati = document.getElementById('apple-touch-icon-link');
-        if (fav) fav.href = icon;
-        if (ati) ati.href = icon;
-
-        var can = document.querySelector('link[rel="canonical"]');
-        if (can && window.location.origin) can.href = window.location.origin + window.location.pathname;
-        var ogUrl = document.querySelector('meta[property="og:url"]');
-        if (ogUrl && window.location.origin) ogUrl.content = window.location.origin + window.location.pathname;
-
-        window.addEventListener('load', function() {
-          fetch('/api/system/portal-meta')
-            .then(function(r) { return r.json(); })
-            .then(function(meta) {
-              var dynIcon = iconMap[meta.portal_type] || icon;
-              if (fav) fav.href = dynIcon;
-              if (ati) ati.href = dynIcon;
-              var tc = document.querySelector('meta[name="theme-color"]');
-              if (tc && meta.primary_color) tc.content = meta.primary_color;
-              var awt = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-              if (awt && meta.label) awt.content = meta.label;
-              if (meta.label) document.title = meta.label + ' | FintekPro';
-            })
-            .catch(function() {});
-        });
-      })();
-    </script>
+    <script src="/portal-init.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300..700;1,14..32,300..700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -107,13 +49,84 @@
         @keyframes spin{to{transform:rotate(360deg)}}
         #initial-loader .hint{margin-top:14px;font-size:12px;color:#64748b}
         html.dark #initial-loader .hint{color:#94a3b8}
+        .fp-static-home{max-width:960px;margin:0 auto;padding:24px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;line-height:1.6}
+        .fp-static-home h1{font-size:28px;margin-bottom:12px}
+        .fp-static-home h2{font-size:20px;margin-top:24px;margin-bottom:8px}
+        .fp-static-home ul{padding-left:20px}
+        .fp-static-home a{color:#1e40af;margin-right:16px}
       </style>
-      <div id="initial-loader">
+      <div id="initial-loader" aria-hidden="true">
         <div class="logo">Fintek<span>Pro</span></div>
         <div class="spinner"></div>
         <div class="hint">Loading your financial dashboard…</div>
       </div>
+      <div class="fp-static-home">
+        <header>
+          <h1>FintekPro — Financial Analytics, Portfolio Intelligence &amp; Tax Software Platform</h1>
+          <nav aria-label="Primary Navigation">
+            <a href="/pricing">Pricing</a>
+            <a href="/contact">Contact Us</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+            <a href="/refund-policy">Refund &amp; Cancellation Policy</a>
+          </nav>
+        </header>
+        <main>
+          <p>FintekPro provides cloud-based financial analytics, portfolio diagnostics, tax readiness reporting, and advisor workflow software (SaaS) for Indian investors, RIAs, MFDs, and Chartered Accountants.</p>
+          <section>
+            <h2>Products &amp; SaaS Subscription Plans (SAC 998313, Inclusive of 18% GST)</h2>
+            <ul>
+              <li><strong>Starter Plan — ₹0 / month:</strong> Portfolio Health Diagnostics, 25+ Financial Calculators, Daily Market Analytics &amp; Tax Drag Preview.</li>
+              <li><strong>Pro SaaS Plan — ₹999 / month or ₹9,999 / year (incl. 18% GST):</strong> Continuous Portfolio Risk Scoring, AI Fundamental Research Reports, Capital Gains &amp; Tax Readiness Reports, Smart Alerts &amp; Advisor CRM.</li>
+              <li><strong>Elite Institutional SaaS Plan — ₹25,000 / year (incl. 18% GST):</strong> Multi-Asset Portfolio Analytics, Institutional Reporting Suite, Unlimited Advisor Proposals &amp; B2B API Access.</li>
+            </ul>
+          </section>
+          <section>
+            <h2>Payment Scope Notice</h2>
+            <p>Online payments via RBI-authorized Payment Gateways (PhonePe &amp; Cashfree) apply strictly to Software-as-a-Service (SaaS) analytics, portfolio intelligence, and tax-preparation software subscriptions. FintekPro never pools or collects client investment principal.</p>
+          </section>
+        </main>
+        <footer>
+          <p><strong>FINTEKPRO FINANCIAL SERVICES LLP</strong> (formerly MS FINTEKPRO ADVISORS LLP) • LLPIN: ACD-6942 • GSTIN: 29ABYFM7655C1ZJ</p>
+          <p>Registered Office: FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India</p>
+          <p>Phone: <a href="tel:+919686854321">+91 96868 54321</a> • Email: <a href="mailto:support@fintekpro.com">support@fintekpro.com</a> • Grievance: <a href="mailto:grievance@fintekpro.com">grievance@fintekpro.com</a></p>
+        </footer>
+      </div>
     </div>
+    <noscript>
+      <div class="fp-static-home">
+        <header>
+          <h1>FintekPro — Financial Analytics, Portfolio Intelligence &amp; Tax Software Platform</h1>
+          <nav aria-label="Primary Navigation">
+            <a href="/pricing">Pricing</a>
+            <a href="/contact">Contact Us</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+            <a href="/refund-policy">Refund &amp; Cancellation Policy</a>
+          </nav>
+        </header>
+        <main>
+          <p>FintekPro provides cloud-based financial analytics, portfolio diagnostics, tax readiness reporting, and advisor workflow software (SaaS) for Indian investors, RIAs, MFDs, and Chartered Accountants.</p>
+          <section>
+            <h2>Products &amp; SaaS Subscription Plans (SAC 998313, Inclusive of 18% GST)</h2>
+            <ul>
+              <li><strong>Starter Plan — ₹0 / month:</strong> Portfolio Health Diagnostics, 25+ Financial Calculators, Daily Market Analytics &amp; Tax Drag Preview.</li>
+              <li><strong>Pro SaaS Plan — ₹999 / month or ₹9,999 / year (incl. 18% GST):</strong> Continuous Portfolio Risk Scoring, AI Fundamental Research Reports, Capital Gains &amp; Tax Readiness Reports, Smart Alerts &amp; Advisor CRM.</li>
+              <li><strong>Elite Institutional SaaS Plan — ₹25,000 / year (incl. 18% GST):</strong> Multi-Asset Portfolio Analytics, Institutional Reporting Suite, Unlimited Advisor Proposals &amp; B2B API Access.</li>
+            </ul>
+          </section>
+          <section>
+            <h2>Payment Scope Notice</h2>
+            <p>Online payments via RBI-authorized Payment Gateways (PhonePe &amp; Cashfree) apply strictly to Software-as-a-Service (SaaS) analytics, portfolio intelligence, and tax-preparation software subscriptions. FintekPro never pools or collects client investment principal.</p>
+          </section>
+        </main>
+        <footer>
+          <p><strong>FINTEKPRO FINANCIAL SERVICES LLP</strong> (formerly MS FINTEKPRO ADVISORS LLP) • LLPIN: ACD-6942 • GSTIN: 29ABYFM7655C1ZJ</p>
+          <p>Registered Office: FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India</p>
+          <p>Phone: <a href="tel:+919686854321">+91 96868 54321</a> • Email: <a href="mailto:support@fintekpro.com">support@fintekpro.com</a> • Grievance: <a href="mailto:grievance@fintekpro.com">grievance@fintekpro.com</a></p>
+        </footer>
+      </div>
+    </noscript>
     <!-- Smallcase Gateway SDK (CDN — not on npm; window.scDK available after load) -->
     <!-- Version pinned to 2.0.0; update only after testing in sc-sandbox mode -->
     <script src="https://gateway.smallcase.com/scdk/2.0.0/scdk.min.js" async></script>

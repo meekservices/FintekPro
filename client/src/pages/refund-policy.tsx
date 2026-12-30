@@ -478,13 +478,19 @@ export default function RefundPolicy() {
 							<CardContent>
 								<div className="space-y-2 text-muted-foreground">
 									<p>
+										<strong>Legal Entity:</strong> FINTEKPRO FINANCIAL SERVICES LLP (formerly MS FINTEKPRO ADVISORS LLP) | LLPIN: ACD-6942 | GSTIN: 29ABYFM7655C1ZJ
+									</p>
+									<p>
 										<strong>Email:</strong> refunds@fintekpro.com
 									</p>
 									<p>
 										<strong>Customer Support:</strong> support@fintekpro.com
 									</p>
 									<p>
-										<strong>Phone:</strong> +91-22-4000-XXXX
+										<strong>Phone:</strong> +91 96868 54321
+									</p>
+									<p>
+										<strong>Registered Office:</strong> FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India
 									</p>
 									<p>
 										<strong>Response Time:</strong> Within 48 hours
@@ -497,7 +503,7 @@ export default function RefundPolicy() {
 								<div className="mt-4 pt-4 border-t">
 									<p className="text-sm text-muted-foreground">
 										For unresolved refund issues, escalate to our Grievance
-										Officer at grievance@fintekpro.com
+										Officer at grievance@fintekpro.com | +91 96868 54321
 									</p>
 								</div>
 							</CardContent>

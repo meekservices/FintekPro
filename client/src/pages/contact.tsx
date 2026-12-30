@@ -107,43 +107,50 @@ export default function Contact() {
 
 	const officeLocations = [
 		{
+			city: "Bengaluru (Registered & Corporate Office)",
+			address:
+				"FINTEKPRO FINANCIAL SERVICES LLP (LLPIN: ACD-6942 • GSTIN: 29ABYFM7655C1ZJ), FintekPro Campus, Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka - 560100, India",
+			phone: "+91 96868 54321",
+			email: "support@fintekpro.com",
+		},
+		{
 			city: "Mumbai",
 			address: "FintekPro Tower, Bandra Kurla Complex, Mumbai - 400051",
+			phone: "+91 96868 54321",
 			email: "mumbai@fintekpro.com",
 		},
 		{
 			city: "Delhi",
 			address: "FintekPro Plaza, Connaught Place, New Delhi - 110001",
+			phone: "+91 96868 54321",
 			email: "delhi@fintekpro.com",
-		},
-		{
-			city: "Bangalore",
-			address: "FintekPro Campus, Electronic City Phase 1, Bangalore - 560100",
-			email: "bangalore@fintekpro.com",
 		},
 	];
 
 	const contactMethods = [
 		{
 			title: "Sales Inquiries",
-			description: "New investment opportunities and portfolio services",
+			description: "SaaS plans, enterprise licensing & portfolio analytics",
 			icon: Building,
-			contact: "sales@fintekpro.com",
-			whatsapp: "9686854321",
+			contact: "support@fintekpro.com",
+			phone: "+91 96868 54321",
+			whatsapp: "+91 96868 54321",
 		},
 		{
 			title: "Customer Support",
-			description: "Account assistance and technical support",
+			description: "Account assistance, billing and technical support",
 			icon: HeadphonesIcon,
 			contact: "support@fintekpro.com",
-			whatsapp: "9686854321",
+			phone: "+91 96868 54321",
+			whatsapp: "+91 96868 54321",
 		},
 		{
-			title: "Partnership",
-			description: "Business partnerships and institutional services",
+			title: "Grievance & Compliance",
+			description: "Regulatory queries, refunds & escalation desk",
 			icon: MessageSquare,
-			contact: "partners@fintekpro.com",
-			whatsapp: "9686854321",
+			contact: "grievance@fintekpro.com",
+			phone: "+91 96868 54321",
+			whatsapp: "+91 96868 54321",
 		},
 	];
 
@@ -405,7 +412,7 @@ export default function Contact() {
 												</p>
 												<p className="text-sm">
 													<SiWhatsapp className="h-4 w-4 inline mr-1 text-green-500" />
-													{method.whatsapp}
+													Phone / WhatsApp: {method.whatsapp}
 												</p>
 											</div>
 										</div>
@@ -492,6 +499,10 @@ export default function Contact() {
 											<Mail className="h-4 w-4 text-finance-blue" />
 											{office.email}
 										</p>
+										<p className="text-sm flex items-center gap-2">
+											<SiWhatsapp className="h-4 w-4 text-green-500" />
+											{office.phone}
+										</p>
 									</div>
 									<Button
 										variant="outline"
@@ -527,7 +538,7 @@ export default function Contact() {
 								data-testid="button-whatsapp-now"
 							>
 								<SiWhatsapp className="h-5 w-5 mr-2" />
-								WhatsApp Now: 9686854321
+								WhatsApp / Call: +91 96868 54321
 							</Button>
 							<Button
 								size="lg"

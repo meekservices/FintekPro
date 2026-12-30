@@ -133,8 +133,8 @@ export function registerPrebootMiddleware(app: Express) {
 				directives: {
 					defaultSrc: ["'self'"],
 					scriptSrc: isProd
-						? ["'self'", "https://sdk.cashfree.com"]
-						: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://sdk.cashfree.com"], // Vite HMR needs unsafe-inline/eval in dev
+						? ["'self'", "https://sdk.cashfree.com", "https://gateway.smallcase.com"]
+						: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://sdk.cashfree.com", "https://gateway.smallcase.com"], // Vite HMR needs unsafe-inline/eval in dev
 					styleSrc: [
 						"'self'",
 						"'unsafe-inline'",
@@ -149,8 +149,10 @@ export function registerPrebootMiddleware(app: Express) {
 						"https://*.run.app",
 						"https://*.googleapis.com",
 						"https://*.cashfree.com",
+						"https://*.phonepe.com",
+						"https://*.smallcase.com",
 					],
-					frameSrc: ["'self'", "https://*.cashfree.com"],
+					frameSrc: ["'self'", "https://*.cashfree.com", "https://*.phonepe.com", "https://*.smallcase.com"],
 					frameAncestors: ["'none'"], // blocks clickjacking
 					objectSrc: ["'none'"],
 					baseUri: ["'self'"],

@@ -659,6 +659,8 @@ export default function PrivacyPolicy() {
 										<p className="text-muted-foreground">
 											<strong>Email:</strong> support@fintekpro.com
 											<br />
+											<strong>Phone:</strong> +91 96868 54321
+											<br />
 											<strong>Response Time:</strong> Within 30 days
 										</p>
 									</div>
@@ -669,10 +671,17 @@ export default function PrivacyPolicy() {
 										<p className="text-muted-foreground">
 											<strong>Name:</strong> Grievance Officer, FintekPro
 											<br />
-											<strong>Email:</strong> support@fintekpro.com
+											<strong>Email:</strong> grievance@fintekpro.com
 											<br />
-											<strong>Address:</strong> FINTEKPRO FINANCIAL SERVICES
-											LLP, Mumbai, Maharashtra, India
+											<strong>Phone:</strong> +91 96868 54321
+											<br />
+											<strong>Legal Entity:</strong> FINTEKPRO FINANCIAL SERVICES
+											LLP (formerly MS FINTEKPRO ADVISORS LLP) | LLPIN: ACD-6942 |
+											GSTIN: 29ABYFM7655C1ZJ
+											<br />
+											<strong>Registered Office:</strong> FintekPro Campus,
+											Hebbagodi, Electronic City Phase 1, Bengaluru, Karnataka -
+											560100, India
 											<br />
 											<strong>Response Time:</strong> Acknowledgment within 48
 											hours, resolution within 30 days
