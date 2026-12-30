@@ -84,17 +84,17 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 	const [showFullHistory, setShowFullHistory] = useState(false);
 	const [flipChart, setFlipChart] = useState(false);
 
-	// 3-Column Advance Tax Planner state
+	// 3-Column Advance Tax Planner state (zeroed defaults — populated from real draft or user input)
 	const [advLines, setAdvLines] = useState([
-		{ head: "Salary", pyIncome: 1200000, ytdAisIncome: 800000, estimatedIncome: 1200000 },
+		{ head: "Salary", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 		{ head: "BP Presumptive (u/s 58 / 44AD-44ADA)", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 		{ head: "BP Regular (Non-Presumptive)", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
-		{ head: "Capital Gains", pyIncome: 150000, ytdAisIncome: 75000, estimatedIncome: 150000 },
-		{ head: "Other Sources", pyIncome: 50000, ytdAisIncome: 25000, estimatedIncome: 50000 },
+		{ head: "Capital Gains", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
+		{ head: "Other Sources", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 		{ head: "Virtual Digital Assets (§115BBH)", pyIncome: 0, ytdAisIncome: 0, estimatedIncome: 0 },
 	]);
-	const [advTds, setAdvTds] = useState("100000");
-	const [advOldDed, setAdvOldDed] = useState("150000");
+	const [advTds, setAdvTds] = useState("0");
+	const [advOldDed, setAdvOldDed] = useState("0");
 	const [advMatAmtCredit, setAdvMatAmtCredit] = useState("0");
 	const [include234C, setInclude234C] = useState(true);
 	const [isPresumptiveAdv, setIsPresumptiveAdv] = useState(false);
@@ -243,6 +243,29 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 		noticeFilter === "pending" ? n.status.toLowerCase().includes("pend") : true,
 	);
 
+	if (!isAuthenticated) {
+		return (
+			<div className="container mx-auto p-6 max-w-2xl" data-testid="page-itr-cockpit-auth-gate">
+				<Card>
+					<CardHeader>
+						<CardTitle>Sign in to access your 360° ITR Cockpit</CardTitle>
+						<CardDescription>
+							View your real filed returns, AIS/Form 26AS reconciliation, Advance Tax planner, and prior-year ITR health checks.
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="flex flex-wrap gap-3">
+						<Button onClick={() => navigate("/auth")} className="gap-1.5">
+							Sign In / Register <ArrowRight className="h-4 w-4" />
+						</Button>
+						<Button variant="outline" onClick={() => navigate("/tax/itr")}>
+							Back to ITR Overview
+						</Button>
+					</CardContent>
+				</Card>
+			</div>
+		);
+	}
+
 	return (
 		<div className="container mx-auto p-4 sm:p-6 space-y-5 max-w-7xl" data-testid="page-itr-cockpit">
 			{/* Top Assessee Context Bar */}
@@ -324,6 +347,29 @@ export default function TaxITRCockpitPage(): React.ReactElement {
 					<Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
 					Loading 360° assessee tax cockpit...
 				</div>
+			)}
+
+			{/* Honest AIS / 26AS Import Banner when no portal snapshot is loaded */}
+			{summary && summary.aisSynced === false && (
+				<Alert className="border-blue-300 bg-blue-50 dark:bg-blue-950/30">
+					<Info className="h-4 w-4 text-blue-600" />
+					<AlertTitle className="text-sm font-semibold text-blue-900 dark:text-blue-200">
+						AIS / Form 26AS not yet imported
+					</AlertTitle>
+					<AlertDescription className="text-xs flex flex-wrap items-center justify-between gap-2 text-blue-800 dark:text-blue-300">
+						<span>
+							Upload your ITD <code>prefill.json</code> or AIS / Form 26AS in Return Workspace to reconcile tax credits and check for mismatches.
+						</span>
+						<Button
+							size="sm"
+							variant="outline"
+							className="h-7 text-xs border-blue-400"
+							onClick={() => navigate("/tax/itr/self")}
+						>
+							Import in Return Workspace
+						</Button>
+					</AlertDescription>
+				</Alert>
 			)}
 
 			{/* Proactive AIS / 26AS Tax-Credit Mismatch Banner */}

@@ -118,7 +118,14 @@ const FORM_COMPLEXITY: Record<string, "simple" | "moderate" | "complex"> = {
 
 export default function TaxITRPage(): React.ReactElement {
 	const [, navigate] = useLocation();
-	const [selectedTab, setSelectedTab] = useState("landing");
+	const [selectedTab, setSelectedTab] = useState<string>(() => {
+		if (typeof window === "undefined") return "landing";
+		const mode = new URLSearchParams(window.location.search).get("mode");
+		if (mode === "self") return "self-file";
+		if (mode === "ca" || mode === "expert") return "expert";
+		if (mode === "status") return "status";
+		return "landing";
+	});
 	const { isAuthenticated } = useAuth();
 
 	const { data: panContext, isLoading: panLoading } = useQuery<PANContext>({
@@ -135,6 +142,13 @@ export default function TaxITRPage(): React.ReactElement {
 	const { data: pricing } = useQuery<ITRPricing>({
 		queryKey: ["/api/tax/itr-pricing"],
 	});
+
+	const { data: cockpitResp, isLoading: statusLoading } = useQuery<any>({
+		queryKey: ["/api/tax/cockpit/summary", "2026-27"],
+		enabled: isAuthenticated,
+	});
+
+	const filingHistory: Array<any> = cockpitResp?.data?.itrSummary?.historyTimeline || [];
 
 	const eligibleForms = eligibleFormsData?.eligibleForms || [];
 	const isLoading = panLoading || formsLoading;
@@ -190,34 +204,58 @@ export default function TaxITRPage(): React.ReactElement {
 			{/* PAN Context Banner */}
 			<Card className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950 dark:to-indigo-950 border-blue-200 dark:border-blue-800">
 				<CardContent className="py-4">
-					<div className="flex items-center justify-between">
+					<div className="flex flex-wrap items-center justify-between gap-4">
 						<div className="flex items-center gap-4">
 							<div className="p-3 bg-blue-100 dark:bg-blue-900 rounded-full">
 								{getPANTypeIcon(panContext?.panType || "individual")}
 							</div>
 							<div>
-								<div className="flex items-center gap-2">
-									<span className="font-semibold text-lg">
-										{panContext?.name || "Loading..."}
-									</span>
-									{panContext?.isVerified && (
-										<Badge className="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300">
-											<CheckCircle className="h-3 w-3 mr-1" /> Verified
-										</Badge>
-									)}
-								</div>
-								<div className="flex items-center gap-2 text-sm text-muted-foreground">
-									<span>PAN: {panContext?.pan || "---"}</span>
-									<span>•</span>
-									<span className="capitalize">
-										{panContext?.panType?.replace("_", " ") || "Individual"}
-									</span>
-								</div>
+								{!isAuthenticated ? (
+									<>
+										<span className="font-semibold text-lg block">
+											Sign in to file your ITR &amp; check past returns
+										</span>
+										<p className="text-sm text-muted-foreground">
+											Import your ITD prefill.json, run Notice-Safe checks, or review prior Assessment Years.
+										</p>
+									</>
+								) : (
+									<>
+										<div className="flex items-center gap-2">
+											<span className="font-semibold text-lg">
+												{panContext?.name || (panLoading ? "Loading profile..." : "Taxpayer")}
+											</span>
+											{panContext?.isVerified && (
+												<Badge className="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300">
+													<CheckCircle className="h-3 w-3 mr-1" /> Verified
+												</Badge>
+											)}
+										</div>
+										<div className="flex items-center gap-2 text-sm text-muted-foreground">
+											<span>PAN: {panContext?.pan || "Not linked"}</span>
+											<span>•</span>
+											<span className="capitalize">
+												{panContext?.panType?.replace("_", " ") || "Individual"}
+											</span>
+										</div>
+									</>
+								)}
 							</div>
 						</div>
-						<Button variant="outline" size="sm" data-testid="button-update-pan">
-							Update Profile
-						</Button>
+						{!isAuthenticated ? (
+							<Button size="sm" onClick={() => navigate("/auth")} data-testid="button-itr-signin">
+								Sign In / Register <ArrowRight className="h-4 w-4 ml-1" />
+							</Button>
+						) : (
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => navigate("/profile")}
+								data-testid="button-update-pan"
+							>
+								Update Profile
+							</Button>
+						)}
 					</div>
 				</CardContent>
 			</Card>
@@ -770,92 +808,92 @@ export default function TaxITRPage(): React.ReactElement {
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
-							<div className="space-y-4">
-								{/* Current Filing */}
-								<div
-									className="p-4 border rounded-lg bg-yellow-50 dark:bg-yellow-950"
-									data-testid="current-filing"
-								>
-									<div className="flex items-center justify-between mb-3">
-										<div className="flex items-center gap-3">
-											<div className="p-2 bg-yellow-100 dark:bg-yellow-900/30 rounded-full">
-												<Clock className="h-5 w-5 text-yellow-600" />
-											</div>
-											<div>
-												<h4 className="font-semibold">AY 2025-26</h4>
-												<p className="text-sm text-muted-foreground">
-													ITR-1 (Sahaj)
-												</p>
-											</div>
-										</div>
-										<Badge className="bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-300">
-											In Progress
-										</Badge>
-									</div>
-									<Progress value={40} className="h-2 mb-2" />
-									<p className="text-xs text-muted-foreground">
-										Step 3 of 6: Deductions
+							{!isAuthenticated ? (
+								<div className="p-6 text-center space-y-3 border rounded-lg">
+									<p className="font-medium">Sign in to view your real ITR filing history</p>
+									<p className="text-sm text-muted-foreground">
+										Track drafts, filed returns, CPC processing status, and ITR-U eligibility for your PAN.
 									</p>
-									<Button
-										size="sm"
-										className="mt-3"
-										data-testid="button-continue-filing"
-									>
-										Continue Filing <ArrowRight className="h-3 w-3 ml-1" />
+									<Button size="sm" onClick={() => navigate("/auth")}>
+										Sign In / Register <ArrowRight className="h-3 w-3 ml-1" />
 									</Button>
 								</div>
-
-								{/* Past Filings */}
+							) : statusLoading ? (
+								<div className="p-6 text-center text-sm text-muted-foreground">
+									Loading your filing history...
+								</div>
+							) : filingHistory.length === 0 ? (
+								<div className="p-6 text-center space-y-3 border rounded-lg bg-muted/30">
+									<p className="font-medium">No saved or filed ITRs found yet</p>
+									<p className="text-sm text-muted-foreground">
+										Start a new return or import your Income Tax portal prefill.json / AIS to check prior years.
+									</p>
+									<div className="flex flex-wrap justify-center gap-2">
+										<Button size="sm" onClick={() => navigate("/tax/itr/self")} data-testid="button-continue-filing">
+											Start Filing <ArrowRight className="h-3 w-3 ml-1" />
+										</Button>
+										<Button size="sm" variant="outline" onClick={() => navigate("/tax/itr/dashboard")}>
+											Open 360° ITR Cockpit
+										</Button>
+									</div>
+								</div>
+							) : (
 								<div className="space-y-3">
-									<h4 className="font-medium text-sm text-muted-foreground">
-										Past Filings
-									</h4>
-									{[
-										{
-											ay: "2023-24",
-											form: "ITR-1",
-											status: "Filed",
-											date: "Jul 28, 2023",
-											refund: "₹12,500",
-										},
-										{
-											ay: "2022-23",
-											form: "ITR-1",
-											status: "Filed",
-											date: "Jul 25, 2022",
-											refund: "₹8,200",
-										},
-									].map((filing, idx) => (
-										<div
-											key={idx}
-											className="p-4 border rounded-lg"
-											data-testid={`past-filing-${idx}`}
-										>
-											<div className="flex items-center justify-between">
+									{filingHistory.map((filing: any, idx: number) => {
+										const isFiled = String(filing.status || "").toLowerCase().includes("filed");
+										return (
+											<div
+												key={filing.id || idx}
+												className="p-4 border rounded-lg flex flex-wrap items-center justify-between gap-3"
+												data-testid={`past-filing-${idx}`}
+											>
 												<div className="flex items-center gap-3">
-													<div className="p-2 bg-green-100 dark:bg-green-900/30 rounded-full">
-														<CheckCircle className="h-5 w-5 text-green-600" />
+													<div
+														className={`p-2 rounded-full ${
+															isFiled
+																? "bg-green-100 dark:bg-green-900/30"
+																: "bg-yellow-100 dark:bg-yellow-900/30"
+														}`}
+													>
+														{isFiled ? (
+															<CheckCircle className="h-5 w-5 text-green-600" />
+														) : (
+															<Clock className="h-5 w-5 text-yellow-600" />
+														)}
 													</div>
 													<div>
-														<h4 className="font-semibold">AY {filing.ay}</h4>
+														<h4 className="font-semibold">AY {filing.assessmentYear}</h4>
 														<p className="text-sm text-muted-foreground">
-															{filing.form} • Filed {filing.date}
+															{filing.itrForm} • {filing.status}
+															{filing.itrUEligibility?.eligible ? " • ITR-U Window Open" : ""}
 														</p>
 													</div>
 												</div>
-												<div className="text-right">
-													<Badge className="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300">
+												<div className="flex items-center gap-2">
+													<Badge
+														className={
+															isFiled
+																? "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300"
+																: "bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-300"
+														}
+													>
 														{filing.status}
 													</Badge>
-													<p className="text-sm text-green-600 mt-1">
-														Refund: {filing.refund}
-													</p>
+													<Button
+														size="sm"
+														variant="outline"
+														onClick={() =>
+															navigate(isFiled ? "/tax/itr/dashboard" : "/tax/itr/self")
+														}
+													>
+														{isFiled ? "Open Cockpit" : "Continue Filing"}
+													</Button>
 												</div>
 											</div>
-										</div>
-									))}
+										);
+									})}
 								</div>
-							</div>
+							)}
 						</CardContent>
 					</Card>
 				</TabsContent>
@@ -874,7 +912,11 @@ export default function TaxITRPage(): React.ReactElement {
 								</p>
 							</div>
 						</div>
-						<Button variant="outline" data-testid="button-contact-support">
+						<Button
+							variant="outline"
+							onClick={() => navigate("/tax/itr/expert")}
+							data-testid="button-contact-support"
+						>
 							Contact Support
 						</Button>
 					</div>

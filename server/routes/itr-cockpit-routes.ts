@@ -132,8 +132,8 @@ router.post("/sync-portal", async (req: Request, res: Response) => {
 			assessmentYear: ay,
 			syncedAt: new Date().toISOString(),
 			sources: ["AIS", "TIS", "Form 26AS"],
-			status: "synced",
-			note: "Latest local & portal records refreshed. Configure live ERI credentials for automated ITD pull.",
+			status: "manual_import_required",
+			note: "Saved local drafts refreshed. Automated ITD portal pull requires ERI credentials — upload prefill.json / AIS or use the FintekPro Chrome Companion in Return Workspace.",
 		}),
 	);
 });

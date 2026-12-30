@@ -1314,7 +1314,7 @@ export default function ProfilePage() {
 											{
 												label: "Tax Filing",
 												icon: <Receipt className="h-4 w-4" />,
-												path: "/tax-itr-self",
+												path: "/tax/itr/self",
 											},
 										].map((link) => (
 											<button
@@ -2285,7 +2285,7 @@ export default function ProfilePage() {
 																						icon: (
 																							<FileText className="h-4 w-4 text-red-500" />
 																						),
-																						path: "/tax-itr-self",
+																						path: "/tax/itr/self",
 																					},
 																					{
 																						label: "Family Dashboard",

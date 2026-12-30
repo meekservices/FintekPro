@@ -309,24 +309,36 @@ export async function getCockpitSummary(
 		tcs: n(compTds.tcsCollected),
 	};
 
-	// Reflect synced AIS/26AS tax credit snapshot if stored on draft
-	const aisMeta = (personal._aisTaxCredits || {}) as TaxCreditBucket;
-	const aisCredits: TaxCreditBucket = {
-		advanceTax: n(aisMeta.advanceTax ?? computationCredits.advanceTax),
-		selfAssessmentTax: n(
-			aisMeta.selfAssessmentTax ?? computationCredits.selfAssessmentTax,
-		),
-		tdsBySection: {
-			...computationCredits.tdsBySection,
-			...(aisMeta.tdsBySection || {}),
-		},
-		tcs: n(aisMeta.tcs ?? computationCredits.tcs),
-	};
-
-	const taxCreditReconciliation = computeTaxCreditReconciliation(
-		aisCredits,
-		computationCredits,
+	// Only treat AIS/26AS tax credits as reconciled when an actual AIS snapshot exists
+	const hasAisSnapshot = Boolean(
+		personal._aisTaxCredits &&
+			typeof personal._aisTaxCredits === "object" &&
+			Object.keys(personal._aisTaxCredits).length > 0,
 	);
+	const aisMeta = (hasAisSnapshot ? personal._aisTaxCredits : {}) as TaxCreditBucket;
+	const aisCredits: TaxCreditBucket = hasAisSnapshot
+		? {
+				advanceTax: n(aisMeta.advanceTax),
+				selfAssessmentTax: n(aisMeta.selfAssessmentTax),
+				tdsBySection: aisMeta.tdsBySection || {},
+				tcs: n(aisMeta.tcs),
+			}
+		: {
+				advanceTax: 0,
+				selfAssessmentTax: 0,
+				tdsBySection: {},
+				tcs: 0,
+			};
+
+	const rawRecon = computeTaxCreditReconciliation(aisCredits, computationCredits);
+	const taxCreditReconciliation = hasAisSnapshot
+		? rawRecon
+		: {
+				...rawRecon,
+				hasUnclaimedCreditAlert: false,
+				alertMessage:
+					"AIS / Form 26AS has not been imported yet. Upload prefill.json or AIS/26AS to reconcile tax credits.",
+			};
 	const yoyComparison = computeYoYComparison(curSnapshot, prevSnapshot);
 	const returnVersionDiff = computeReturnVersionDiff({
 		original: curSnapshot,
@@ -354,7 +366,18 @@ export async function getCockpitSummary(
 						cpcStatus: isFiled
 							? "Pending CPC Intimation u/s 143(1)"
 							: "Draft in progress",
-						netTotalIncome: snapshotFromDraft(draft, ay)?.salary || 0,
+						netTotalIncome: (() => {
+							const snap = snapshotFromDraft(draft, ay);
+							if (!snap) return 0;
+							return Math.max(
+								0,
+								(snap.salary || 0) +
+									(snap.houseProperty || 0) +
+									(snap.businessProfession || 0) +
+									(snap.capitalGains || 0) +
+									(snap.otherSources || 0),
+							);
+						})(),
 						taxRegime: draft.taxRegime || "new",
 						timeline: buildCpcLifecycleTimeline({
 							filedAt: draft.filedAt?.toISOString() || null,
@@ -451,6 +474,7 @@ export async function getCockpitSummary(
 			lastSyncedOn: lastSyncIso,
 		},
 		dualAct,
+		aisSynced: hasAisSnapshot,
 		taxCreditReconciliation,
 		auditSummary: {
 			status: udinRows.length > 0 ? "Audit Completed" : "Audit not started",

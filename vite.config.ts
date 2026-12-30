@@ -115,6 +115,7 @@ export default defineConfig({
           if (id.includes("/client/src/components/admin/")) return "chunk-admin-comp";
           if (id.includes("/client/src/components/reports/")) return "chunk-reports";
           if (id.includes("/client/src/components/tax/")) return "chunk-tax-comp";
+          if (id.includes("/client/src/components/tax-itr/")) return "tax-itr";
           if (
             id.includes("/client/src/components/AcademyPracticeWithMeHub") ||
             id.includes("/client/src/components/AcademyFinancialCalculator") ||
