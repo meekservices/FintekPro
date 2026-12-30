@@ -1,6 +1,6 @@
 """
 AI ML Scoring Engine — scikit-learn GradientBoostingRegressor
-py-sklearn-v1
+py-sklearn-v2-54feat
 
 Replaces the TypeScript Decision Stump Ensemble with:
   - sklearn GradientBoostingRegressor with cross-validated hyperparameters
@@ -32,9 +32,38 @@ from typing import List, Optional
 
 router = APIRouter(prefix="/api/ml", tags=["ml-scoring"])
 
-FEATURE_KEYS = ["pe", "returns1y", "returns3y", "volatility", "sharpeRatio", "yield", "confidenceScore"]
-ASSET_CLASSES = ["listed_stocks", "mutual_funds", "bonds", "unlisted", "global_stocks",
-                 "etfs", "reits_invits", "fixed_deposits", "sgb"]
+ENGINE_VERSION = "py-sklearn-v2-54feat"
+
+# Synchronized 1:1 with FintekPro/server/services/ai-ml-scoring-engine.ts (54 institutional features)
+FEATURE_KEYS = [
+    # Valuation (10)
+    "pe", "forwardPe", "pegRatio", "pbRatio", "evToEbitda",
+    "priceToSales", "dividendYield", "dividendPayout", "fairValueUpsidePct", "yield",
+    # Profitability & Quality (8)
+    "roe", "roce", "roa", "operatingMargin", "netProfitMargin",
+    "grossMargin", "piotroskiScore", "qualityScore",
+    # Solvency & Cash Flow (7)
+    "debtToEquity", "currentRatio", "quickRatio", "interestCoverage",
+    "freeCashFlowPerShare", "ocfToNetIncome", "fcfYieldPct",
+    # Multi-Horizon Growth (6)
+    "revenueGrowth", "earningsGrowth", "revenueGrowth3Y", "earningsGrowth3Y",
+    "growthScore", "eps",
+    # Price & Benchmark-Relative Momentum (11)
+    "return1W", "return1M", "return3M", "return6M", "returns1y",
+    "return2Y", "returns3y", "return5Y", "returnYTD",
+    "returnVsNifty1Y", "returnVsSector1Y",
+    # Risk, Volatility & Technical Microstructure (7)
+    "volatility", "beta", "sharpeRatio", "sortinoRatio1Y",
+    "maxDrawdown1Y", "rsi", "vcpScore",
+    # Composite & 5-Pillar Financial Health (5)
+    "financialHealthScore", "relativeValueHealth", "cashFlowHealth",
+    "profitabilityHealth", "confidenceScore",
+]
+ASSET_CLASSES = [
+    "listed_stocks", "mutual_funds", "bonds", "unlisted", "pre_ipo",
+    "global_stocks", "etfs", "reits_invits", "fixed_deposits", "sgb",
+    "derivatives", "commodities", "currency_derivatives",
+]
 
 MODEL_CACHE: dict = {}
 CACHE_TTL_S = 3600
@@ -177,24 +206,28 @@ async def train_model_internal(
                 "cvRmseMean":          round(float(cv_rmse.mean()), 4),
                 "directionalAccuracy": round(directional_acc, 4),
                 "featureImportances":  importance_dict,
-                "modelVersion":        "py-sklearn-v1",
-                "trainedAt":           pd.Timestamp.now().isoformat(),
+                "modelVersion":          ENGINE_VERSION,
+                "engine_version":        ENGINE_VERSION,
+                "calculation_timestamp": pd.Timestamp.now().isoformat(),
+                "trainedAt":             pd.Timestamp.now().isoformat(),
             },
         }
 
         return {
-            "success":            True,
-            "assetClass":         asset_class,
-            "sampleSize":         len(records),
-            "features":           available_features,
-            "trainR2":            round(train_r2, 4),
-            "trainRmse":          round(train_rmse, 4),
-            "cvR2":               {"mean": round(float(cv_r2.mean()), 4), "std": round(float(cv_r2.std()), 4)},
-            "cvRmse":             {"mean": round(float(cv_rmse.mean()), 4)},
-            "directionalAccuracy": round(directional_acc, 4),
-            "featureImportances": importance_dict,
-            "nEstimatorsActual":  int(model.n_estimators_),
-            "modelVersion":       "py-sklearn-v1",
+            "success":               True,
+            "assetClass":            asset_class,
+            "sampleSize":            len(records),
+            "features":              available_features,
+            "trainR2":               round(train_r2, 4),
+            "trainRmse":             round(train_rmse, 4),
+            "cvR2":                  {"mean": round(float(cv_r2.mean()), 4), "std": round(float(cv_r2.std()), 4)},
+            "cvRmse":                {"mean": round(float(cv_rmse.mean()), 4)},
+            "directionalAccuracy":   round(directional_acc, 4),
+            "featureImportances":    importance_dict,
+            "nEstimatorsActual":     int(model.n_estimators_),
+            "modelVersion":          ENGINE_VERSION,
+            "engine_version":        ENGINE_VERSION,
+            "calculation_timestamp": pd.Timestamp.now().isoformat(),
         }
 
     except Exception as e:
@@ -356,13 +389,15 @@ async def score_assets(
         results.sort(key=lambda x: x["predictedReturn"], reverse=True)
 
         return {
-            "assetClass": asset_class,
-            "scored": len(results),
-            "regime": regime,
-            "stale": is_stale,
-            "modelVersion": "py-sklearn-v1",
-            "cachedModelR2": entry["metadata"].get("cvR2Mean"),
-            "results": results,
+            "assetClass":            asset_class,
+            "scored":                len(results),
+            "regime":                regime,
+            "stale":                 is_stale,
+            "modelVersion":          ENGINE_VERSION,
+            "engine_version":        ENGINE_VERSION,
+            "calculation_timestamp": pd.Timestamp.now().isoformat(),
+            "cachedModelR2":         entry["metadata"].get("cvR2Mean"),
+            "results":               results,
         }
 
     except Exception as e:
@@ -426,7 +461,11 @@ async def cross_validate(
         for row in rows:
             try:
                 metrics = dict(row["key_metrics"]) if row["key_metrics"] else {}
-                feat = {k: float(metrics[k]) for k in FEATURE_KEYS if k in metrics and metrics[k] is not None}
+                feat = {}
+                for k in FEATURE_KEYS:
+                    v = metrics.get(k)
+                    if v is not None and not (isinstance(v, float) and np.isnan(v)):
+                        feat[k] = float(v)
                 if row["confidence_score"] is not None:
                     feat["confidenceScore"] = float(row["confidence_score"])
                 if len(feat) < 2:
@@ -485,8 +524,10 @@ async def cross_validate(
                 "avgRmse": round(avg_rmse, 4),
                 "avgDirectionalAccuracy": round(avg_da, 4),
             },
-            "folds": fold_results,
-            "modelVersion": "py-sklearn-v1",
+            "folds":                 fold_results,
+            "modelVersion":          ENGINE_VERSION,
+            "engine_version":        ENGINE_VERSION,
+            "calculation_timestamp": pd.Timestamp.now().isoformat(),
         }
 
     except Exception as e:
