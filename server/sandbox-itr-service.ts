@@ -1941,7 +1941,7 @@ class SandboxITRService {
 		let provider: "SANDBOX" | "ECB_REFERENCE_FALLBACK" = "SANDBOX";
 
 		try {
-			const raw = await this.makeAPICall(`/investments/currency/forex/rate${query}`, undefined, "GET");
+			const raw = await this.makeAPICall(`/investments/market-data/currency/forex/rate${query}`, undefined, "GET");
 			seriesMap = parseSandboxForexRateWorkbook(raw);
 		} catch (err) {
 			console.warn(
@@ -2017,7 +2017,7 @@ class SandboxITRService {
 					const fromMs = Date.parse(`${yr}-01-01T00:00:00Z`) - IST_OFFSET_MS;
 					const toMs = Date.parse(`${yr}-12-31T23:59:59.999Z`) - IST_OFFSET_MS;
 					const raw = await this.makeAPICall(
-						`/investments/currency/forex/historical-rate?from=${fromMs}&to=${toMs}&currency_code=${encodeURIComponent(currency)}&limit=2000`,
+						`/investments/market-data/currency/forex/historical-rate?from=${fromMs}&to=${toMs}&currency_code=${encodeURIComponent(currency)}&limit=2000`,
 						undefined,
 						"GET",
 					);
