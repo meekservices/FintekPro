@@ -846,10 +846,17 @@ class AlgoSignalEngine {
 			}
 		}
 
+		// Hoisted above `if (indianSymbols.length > 0)` so the signal loop can read intraday confirmation maps safely
+		const cleanBySym = new Map<string, string>();
+		const liveQuoteByClean = new Map<string, { lastPrice: number; vwap?: number; spreadBps?: number }>();
+		const bars30mBySym = new Map<
+			string,
+			Array<{ timestamp?: string; h: number; l: number; c: number; v: number }>
+		>();
+
 		// Fetch Indian bars strictly from real market data (Upstox API -> batched readDb screenerPriceHistory cache).
 		// DCP v2.1 & SOP-SDCG-01 Compliance: NEVER fabricate synthetic GBM bars for live user signals; fail-closed if <21 real bars.
 		if (indianSymbols.length > 0) {
-			const cleanBySym = new Map<string, string>();
 			for (const sym of indianSymbols) {
 				cleanBySym.set(sym, sym.replace(/^NSE:|^BSE:|^NSE_EQ\||^BSE_EQ\|/i, ""));
 			}
@@ -938,11 +945,6 @@ class AlgoSignalEngine {
 			}
 
 			// 3. Live NSE LTP parity, L1 spread/VWAP enrichment, 30m intraday candles, & split normalization
-			const liveQuoteByClean = new Map<string, { lastPrice: number; vwap?: number; spreadBps?: number }>();
-			const bars30mBySym = new Map<
-				string,
-				Array<{ timestamp?: string; h: number; l: number; c: number; v: number }>
-			>();
 			try {
 				const resolvedIndianSyms = indianSymbols.filter((s) => barsMap.has(s));
 				const resolvedClean = Array.from(

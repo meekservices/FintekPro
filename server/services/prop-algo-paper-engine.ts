@@ -3580,9 +3580,9 @@ class PropAlgoPaperEngine {
 			const prioritizedSymbols =
 				marketFilter === "india"
 					? [
-							...INDIA_SAFE_HAVEN_ETFS,
-							...INDIA_OFFENSIVE_GROWTH_ETFS,
 							...targetSeeds.flatMap((seed) => [...seed.universe]),
+							...INDIA_OFFENSIVE_GROWTH_ETFS,
+							...INDIA_SAFE_HAVEN_ETFS,
 						]
 					: targetSeeds.flatMap((seed) => [...seed.universe]);
 			const regionalSymbols = Array.from(new Set(prioritizedSymbols));
@@ -3610,7 +3610,7 @@ class PropAlgoPaperEngine {
 
 			const { algoSignalEngine } = await import("./algo-signal-engine");
 			const generated = await algoSignalEngine.generateSignals(
-				regionalSymbols.slice(0, 20),
+				regionalSymbols.slice(0, 30),
 				null,
 				"moderate",
 				"short",

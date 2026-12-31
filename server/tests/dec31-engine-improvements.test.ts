@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSignalMatureForOutcomeGrading } from "../services/algo-signal-engine";
+import { algoSignalEngine, isSignalMatureForOutcomeGrading } from "../services/algo-signal-engine";
 import {
 	evaluateSpreadExpectancyGate,
 	isExpiryDayNewOptionEntryBlocked,
@@ -189,6 +189,14 @@ describe("Dec 31 Engine Improvements (P0–P2)", () => {
 			expect(normalizeRoicPercent(22.4)).toBe(22.4);
 			expect(normalizeRoicPercent(null)).toBe(0);
 			expect(normalizeRoicPercent(-0.1)).toBe(0);
+		});
+	});
+
+	describe("AlgoSignalEngine Indian symbol scope safety", () => {
+		it("does not throw ReferenceError for Indian NSE symbols in generateSignals", async () => {
+			await expect(
+				algoSignalEngine.generateSignals(["RELIANCE"], null, "moderate", "short"),
+			).resolves.toSatisfy((res: unknown) => Array.isArray(res));
 		});
 	});
 });
