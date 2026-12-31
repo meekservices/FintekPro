@@ -21,9 +21,49 @@
 
 import crypto from "crypto";
 import { db } from "../db";
-import { sql } from "drizzle-orm";
+import { unlistedDeals } from "@shared/schema";
+import { and, gte, lte, sql } from "drizzle-orm";
 import { logger } from "../logger";
 import { telemetryBus } from "./engine-telemetry-bus";
+
+/**
+ * Purpose: Deterministically aggregate unlisted desk deal statuses for T+1 settlement reconciliation.
+ * Inputs:  rows - array of `{ status }` objects from `unlisted_deals`.
+ * Outputs: `{ totalOrders, matchedOrders, inFlightDiscrepancies, cancelledOrFailedCount }`.
+ * Edge cases: Normalizes casing/whitespace; treats `cancelled` and `failed` as terminal exclusions so
+ *             aborted OTC negotiations do not depress active settlement match rates.
+ */
+export function aggregateUnlistedDealReconciliation(
+	rows: ReadonlyArray<{ status: string | null | undefined }>,
+): {
+	totalOrders: number;
+	matchedOrders: number;
+	inFlightDiscrepancies: number;
+	cancelledOrFailedCount: number;
+} {
+	let totalOrders = 0;
+	let matchedOrders = 0;
+	let cancelledOrFailedCount = 0;
+
+	for (const row of rows) {
+		const s = String(row.status ?? "").trim().toLowerCase();
+		if (s === "cancelled" || s === "failed") {
+			cancelledOrFailedCount++;
+			continue;
+		}
+		totalOrders++;
+		if (s === "completed") {
+			matchedOrders++;
+		}
+	}
+
+	return {
+		totalOrders,
+		matchedOrders,
+		inFlightDiscrepancies: Math.max(0, totalOrders - matchedOrders),
+		cancelledOrFailedCount,
+	};
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -265,19 +305,20 @@ export class TradeReconciliationEngine {
 
 		// ── 4. Reconcile Unlisted Orders ─────────────────────────────────
 		try {
-			const unlistedRecon = await db.execute(sql`
-				SELECT 
-					COUNT(*)::int AS total_deals,
-					COUNT(CASE WHEN deal_status = 'COMPLETED' THEN 1 END)::int AS completed_deals
-				FROM unlisted_deals
-				WHERE created_at >= ${start} AND created_at <= ${end}
-			`);
+			const dealRows = await db
+				.select({ status: unlistedDeals.status })
+				.from(unlistedDeals)
+				.where(
+					and(
+						gte(unlistedDeals.createdAt, start),
+						lte(unlistedDeals.createdAt, end),
+					),
+				);
+			const unlistedAgg = aggregateUnlistedDealReconciliation(dealRows);
 
-			const totalUnlisted = Number(unlistedRecon.rows[0]?.total_deals || 0);
-			const completedUnlisted = Number(unlistedRecon.rows[0]?.completed_deals || 0);
-
-			venueBreakdown.UNLISTED_DESK.totalOrders = totalUnlisted;
-			venueBreakdown.UNLISTED_DESK.matchedOrders = completedUnlisted;
+			venueBreakdown.UNLISTED_DESK.totalOrders = unlistedAgg.totalOrders;
+			venueBreakdown.UNLISTED_DESK.matchedOrders = unlistedAgg.matchedOrders;
+			venueBreakdown.UNLISTED_DESK.discrepancies = unlistedAgg.inFlightDiscrepancies;
 		} catch (err: any) {
 			logger.error(`[TradeReconciliationEngine] Unlisted recon query failed (fail-closed): ${err.message}`);
 			discrepancies.push({

@@ -119,6 +119,57 @@ export function filterAndNormalizeHydratedCircuitBreakers(
   return { activeBreakers, expiredCount, rescopedCount };
 }
 
+/**
+ * Purpose: Represents a single POTD category whose active priced candidate pool is empty or too thin for healthy rotation.
+ */
+export interface PotdCandidatePoolFinding {
+  category: string;
+  pricedCandidates: number;
+  severity: "empty" | "low_rotation";
+  message: string;
+}
+
+/**
+ * Purpose: Deterministically evaluate active priced candidate counts across POTD categories to detect starvation early.
+ * Inputs:  countsByCategory - map of category name to active priced candidate count;
+ *          minHealthyPool - minimum healthy count for rotation (default 3).
+ * Outputs: `{ starvedCategories, healthyCategoriesCount }`.
+ * Edge cases: Non-finite or negative counts are floored to 0 and classified as `"empty"`.
+ */
+export function evaluatePotdCandidatePoolStarvation(
+  countsByCategory: Record<string, number>,
+  minHealthyPool = 3,
+): {
+  starvedCategories: PotdCandidatePoolFinding[];
+  healthyCategoriesCount: number;
+} {
+  const starvedCategories: PotdCandidatePoolFinding[] = [];
+  let healthyCategoriesCount = 0;
+
+  for (const [category, rawCount] of Object.entries(countsByCategory)) {
+    const count = Math.max(0, Math.floor(Number(rawCount) || 0));
+    if (count === 0) {
+      starvedCategories.push({
+        category,
+        pricedCandidates: 0,
+        severity: "empty",
+        message: `POTD category '${category}' has 0 active priced candidates (will fail closed)`,
+      });
+    } else if (count < minHealthyPool) {
+      starvedCategories.push({
+        category,
+        pricedCandidates: count,
+        severity: "low_rotation",
+        message: `POTD category '${category}' has only ${count} active priced candidate(s) (< ${minHealthyPool} minimum for healthy rotation)`,
+      });
+    } else {
+      healthyCategoriesCount++;
+    }
+  }
+
+  return { starvedCategories, healthyCategoriesCount };
+}
+
 export interface ChampionChallengerCheckpoint {
   checkpointId: string;
   engineId: string;
@@ -329,6 +380,85 @@ class EngineLearningOrchestrator {
   private championChallengerHistory: ChampionChallengerCheckpoint[] = [];
   private isCycleRunning = false;
   private lastEfficacyReport: SignalEfficacyReport | null = null;
+
+  /**
+   * Purpose: Counts active priced candidate instruments across core POTD categories and records
+   *          early-warning starvation findings (`< 3` priced candidates) in `admin_settings` and `driftAlerts`.
+   * Inputs:  None (reads live counts via `readDb`).
+   * Outputs: Promise<void> (non-fatal on DB errors).
+   * Edge cases: Emits `"warning"` severity only so active POTD circuit breakers are never tripped by thin private-market pools.
+   */
+  private async auditPotdCandidatePools(): Promise<void> {
+    try {
+      const res = await readDb.execute(sql`
+        SELECT
+          (SELECT COUNT(*)::int FROM listed_stocks WHERE is_active = true AND current_price IS NOT NULL AND current_price::numeric > 0) AS listed_stocks,
+          (SELECT COUNT(*)::int FROM mutual_funds WHERE nav IS NOT NULL AND nav::numeric > 0) AS mutual_funds,
+          (SELECT COUNT(*)::int FROM instrument_master WHERE asset_class = 'etf' AND last_price IS NOT NULL AND last_price::numeric > 0) AS etfs,
+          (SELECT COUNT(*)::int FROM global_instruments WHERE is_active = true AND last_price IS NOT NULL AND last_price::numeric > 0 AND COALESCE(asset_class, 'stock') != 'etf') AS global_stocks,
+          ((SELECT COUNT(*)::int FROM reits WHERE is_active = true) + (SELECT COUNT(*)::int FROM invits WHERE is_active = true))::int AS reits_invits,
+          (SELECT COUNT(*)::int FROM unlisted_companies WHERE status = 'active' AND listing_stage = 'unlisted' AND COALESCE(published_buy_price, draft_buy_price, published_sell_price, draft_sell_price)::numeric > 0) AS unlisted,
+          (SELECT COUNT(*)::int FROM unlisted_companies WHERE status = 'active' AND listing_stage = 'pre_ipo' AND COALESCE(published_buy_price, draft_buy_price, published_sell_price, draft_sell_price)::numeric > 0) AS pre_ipo
+      `);
+      const row = (res.rows?.[0] ?? {}) as Record<string, unknown>;
+      const counts: Record<string, number> = {
+        listed_stocks: Number(row.listed_stocks ?? 0),
+        mutual_funds: Number(row.mutual_funds ?? 0),
+        etfs: Number(row.etfs ?? 0),
+        global_stocks: Number(row.global_stocks ?? 0),
+        reits_invits: Number(row.reits_invits ?? 0),
+        unlisted: Number(row.unlisted ?? 0),
+        pre_ipo: Number(row.pre_ipo ?? 0),
+      };
+      const { starvedCategories } = evaluatePotdCandidatePoolStarvation(counts, 3);
+      const checkedAt = new Date().toISOString();
+
+      const payload = { checkedAt, counts, starvedCategories };
+      await db
+        .insert(adminSettings)
+        .values({
+          key: "potd_candidate_pool_health",
+          value: payload,
+          description: "POTD active priced candidate pool counts & starvation audit (updated each learning cycle)",
+          updatedBy: "system_learning_orchestrator",
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: adminSettings.key,
+          set: {
+            value: payload,
+            updatedBy: "system_learning_orchestrator",
+            updatedAt: new Date(),
+          },
+        });
+
+      for (const finding of starvedCategories) {
+        logger.warn("[EngineLearningOrchestrator] POTD candidate pool starvation detected", {
+          event: "POTD_CANDIDATE_POOL_STARVED",
+          category: finding.category,
+          pricedCandidates: finding.pricedCandidates,
+          severity: finding.severity,
+          message: finding.message,
+        });
+        this.driftAlerts.push({
+          engineId: `potd-pool:${finding.category}`,
+          metric: "pricedCandidatePool",
+          currentValue: finding.pricedCandidates,
+          threshold: 3,
+          severity: "warning",
+          timestamp: checkedAt,
+        });
+      }
+      if (this.driftAlerts.length > 50) {
+        this.driftAlerts = this.driftAlerts.slice(-50);
+      }
+    } catch (err: unknown) {
+      logger.warn("[EngineLearningOrchestrator] POTD candidate pool audit non-fatal", {
+        event: "POTD_POOL_AUDIT_WARN",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
 
   private async persistChampionChallengerHistory(): Promise<void> {
     this.championChallengerHistory = this.championChallengerHistory.slice(-20);
@@ -1732,6 +1862,9 @@ class EngineLearningOrchestrator {
             logger.warn("[EngineLearningOrchestrator] AlphaBaskets calibration non-fatal", { error: err?.message });
           }
         })(),
+
+        // Step 7j: Audit POTD Category Candidate-Pool Starvation (< 3 priced candidates)
+        this.auditPotdCandidatePools(),
 
         // Step 7j: Closed-Loop Long-Short OU Pair Z-Score & Slippage Calibration
         (async () => {

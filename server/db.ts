@@ -31,8 +31,55 @@ const database = "fintekpro";
 const host = "127.0.0.1";
 const port = 5432;
 
+/**
+ * Purpose: Safely extract the target PostgreSQL database name from a Cloud SQL Unix-socket or TCP URL
+ *          without exposing credentials.
+ * Inputs:  url - optional PostgreSQL connection string.
+ * Outputs: Database name string, or `null` when missing or unparseable.
+ * Edge cases: Handles both `postgresql://user:pwd@/dbname?host=/cloudsql/...` and standard TCP URLs.
+ */
+export function extractPgDatabaseName(url?: string | null): string | null {
+	if (!url || typeof url !== "string") return null;
+	const trimmed = url.trim();
+	if (!trimmed) return null;
+	const match = trimmed.match(/^(?:postgres(?:ql)?):\/\/[^/]*\/([^?#]+)/i);
+	const rawName = match?.[1]?.trim();
+	return rawName ? decodeURIComponent(rawName) : null;
+}
+
+/**
+ * Purpose: Detect configuration drift when `PRODUCTION_DATABASE_URL` and fallback `DATABASE_URL`
+ *          point to different PostgreSQL databases.
+ * Inputs:  prodUrl - `PRODUCTION_DATABASE_URL`, fallbackUrl - `DATABASE_URL`.
+ * Outputs: `{ mismatch, prodDbName, fallbackDbName }` (never includes credentials).
+ * Edge cases: Returns `mismatch: false` if either URL is unset or unparseable.
+ */
+export function detectDatabaseUrlMismatch(
+	prodUrl?: string | null,
+	fallbackUrl?: string | null,
+): { mismatch: boolean; prodDbName: string | null; fallbackDbName: string | null } {
+	const prodDbName = extractPgDatabaseName(prodUrl);
+	const fallbackDbName = extractPgDatabaseName(fallbackUrl);
+	return {
+		mismatch: Boolean(prodDbName && fallbackDbName && prodDbName !== fallbackDbName),
+		prodDbName,
+		fallbackDbName,
+	};
+}
+
 // 1. Initial Load of DATABASE_URL
 const dbUrl = process.env.PRODUCTION_DATABASE_URL || process.env.DATABASE_URL;
+if (!isTest) {
+	const dbMismatch = detectDatabaseUrlMismatch(
+		process.env.PRODUCTION_DATABASE_URL,
+		process.env.DATABASE_URL,
+	);
+	if (dbMismatch.mismatch) {
+		console.warn(
+			`[DB] ⚠️ DATABASE_URL mismatch detected: PRODUCTION_DATABASE_URL targets "${dbMismatch.prodDbName}" while DATABASE_URL targets "${dbMismatch.fallbackDbName}". Using PRODUCTION_DATABASE_URL.`,
+		);
+	}
+}
 
 // Sizing scaled for Cloud SQL db-custom-2-7680 (200 max connections total, Regional HA).
 // max: 10 per web pod (8 max pods = 80 connections) + 6 per worker/job — leaves ample headroom for Cloud Run Jobs & Read Replica.
